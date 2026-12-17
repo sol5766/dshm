@@ -1,0 +1,28 @@
+{
+  "string": [
+    { "name": "desktop_workspace_r14_chat_failed", "value": "The session action failed" },
+    { "name": "desktop_workspace_r14_session_switched", "value": "This session has changed" },
+    { "name": "desktop_workspace_r14_switched", "value": "The session has changed" },
+    { "name": "desktop_workspace_r14_send_unconfirmed", "value": "The host did not confirm the send" },
+    { "name": "desktop_workspace_r14_stop_unconfirmed", "value": "The host did not confirm the stop" },
+    { "name": "desktop_workspace_r14_export_unavailable", "value": "This session cannot be exported right now" },
+    { "name": "desktop_workspace_r14_open_feedback_failed", "value": "Could not open the feedback dialog" },
+    { "name": "desktop_workspace_r14_file_picker_unavailable", "value": "Could not open the file picker" },
+    { "name": "desktop_workspace_r14_read_selected_file_failed", "value": "Could not read the selected file" },
+    { "name": "desktop_workspace_r14_child_readonly", "value": "This subagent session is read-only" },
+    { "name": "desktop_workspace_r14_child_image_only", "value": "Subagent sessions only support image attachments" },
+    { "name": "desktop_workspace_r14_folder_file_hint", "value": "Add files from folders through the workspace files panel" },
+    { "name": "desktop_workspace_r14_clipboard_image_name", "value": "Clipboard image" },
+    { "name": "desktop_workspace_r14_clipboard_image_read_failed", "value": "%1$s: Could not read the clipboard image" },
+    { "name": "desktop_workspace_r14_clipboard_empty", "value": "The clipboard has no image or file to add" },
+    { "name": "desktop_workspace_r14_clipboard_read_failed", "value": "Could not read the clipboard attachment" },
+    { "name": "desktop_workspace_r14_attachment_read_failed", "value": "Could not read the selected attachment" },
+    { "name": "desktop_workspace_r14_attachment_upload_failed", "value": "%1$s: Attachment upload failed" },
+    { "name": "desktop_workspace_r14_copied_markdown", "value": "Session copied as Markdown" },
+    { "name": "desktop_workspace_r14_clipboard_write_failed", "value": "Could not write to the clipboard. Check permissions and try again." },
+    { "name": "desktop_workspace_r14_save_file_failed", "value": "Could not save the file" },
+    { "name": "desktop_workspace_r14_copy_image_failed", "value": "Could not copy the image" },
+    { "name": "desktop_workspace_r14_add_file_failed", "value": "Could not add the file" },
+    { "name": "desktop_workspace_r14_menu_back", "value": "‹  Back" }
+  ]
+}

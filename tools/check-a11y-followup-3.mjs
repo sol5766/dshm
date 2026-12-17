@@ -119,7 +119,11 @@ function judge(src, strings) {
   need('A', count(src.settingRow, 'Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })') >= 4,
     'SettingRow 重置/CHOICE/STRUCT/TEXT 未全部改为 Button');
   need('A', /\.accessibilitySelected\(this\.linkPickerOpen\)/.test(src.settingRow), 'SettingRow 链接打开方式缺展开态');
-  need('A', /\.accessibilityText\(this\.valueLabelOf\(this\.item\)\)/.test(src.settingRow), 'SettingRow 选择器缺可读名');
+  const rowChoiceStart = src.settingRow.indexOf('// WebUI 的设置表单把值画成 34 高');
+  const rowChoiceEnd = src.settingRow.indexOf('} else if (this.item.kind === SettingKind.STRUCT)', rowChoiceStart);
+  const rowChoice = rowChoiceStart < 0 || rowChoiceEnd < 0 ? '' : src.settingRow.slice(rowChoiceStart, rowChoiceEnd);
+  need('A', /\.accessibilityText\(this\.labelOf\(this\.item\)\)\n\s*\.accessibilityDescription\(this\.valueLabelOf\(this\.item\)\)/.test(rowChoice),
+    'SettingRow 选择器缺可读名（字段名先于当前值，R13 a11y #14）');
   need('A', /import \{ desktopFocusBox \} from '\.\.\/desktop\/DesktopFocus';/.test(src.settingRow), 'SettingRow 缺 desktopFocusBox 导入');
 
   // ---- B. TimelineSettings ----
@@ -134,7 +138,8 @@ function judge(src, strings) {
   need('C', count(src.voiceMic, focus) >= 2, 'VoiceSettingsMicrophone 焦点环不足 2 处');
 
   // ---- D. CotTranslation ----
-  need('D', count(src.cot, focus) >= 5, 'CotTranslation 焦点环不足 5 处');
+  // R13 V-16 删除了「放弃」按钮（WebUI SettingsForm 无 discard）⇒ 焦点环由 5 降为 4（重试/重置/提供方/保存）。
+  need('D', count(src.cot, focus) >= 4, 'CotTranslation 焦点环不足 4 处');
   need('D', /@State @Watch\('feedbackChanged'\) private saveFailed: boolean = false;/.test(src.cot), 'CotTranslation 保存失败未挂播报');
   need('D', /private feedbackChanged\(\): void[\s\S]{0,900}?desktop_cot_translation_invalid_language/.test(src.cot),
     'CotTranslation 无效语言未播报');
@@ -304,8 +309,10 @@ function runSelfTest() {
   const mutations = [
     ['SettingRow 重置钮退回 Text', (s) => ({ ...s, settingRow: s.settingRow.replace(/Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\n\s*Text\(\$r\('app\.string\.action_reset'\)\)/, "Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {\n          Text($r('app.string.action_reset'))") }), /\[A\]/],
     ['SettingRow 链接选择丢展开态', (s) => ({ ...s, settingRow: s.settingRow.split('.accessibilitySelected(this.linkPickerOpen)').join('') }), /\[A\]/],
+    ['SettingRow 选择器读屏顺序退回值先于名', (s) => ({ ...s, settingRow: s.settingRow.replace("          .accessibilityText(this.labelOf(this.item))\n          .accessibilityDescription(this.valueLabelOf(this.item))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n        }\n      } else if (this.item.kind === SettingKind.STRUCT)", "          .accessibilityText(this.valueLabelOf(this.item))\n          .accessibilityDescription(this.labelOf(this.item))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n        }\n      } else if (this.item.kind === SettingKind.STRUCT)") }), /\[A\]/],
     ['时间线焦点环减少', (s) => ({ ...s, timeline: s.timeline.split('focusBox(desktopFocusBox())').join('focusBox()') }), /\[B\]/],
     ['语音准备焦点环缺失', (s) => ({ ...s, voicePrep: s.voicePrep.replaceAll('focusBox(desktopFocusBox())', 'focusBox()') }), /\[C\]/],
+    ['翻译焦点环回退', (s) => ({ ...s, cot: s.cot.split('.focusBox(desktopFocusBox()).focusOnTouch(false)').join('') }), /\[D\]/],
     ['翻译保存失败未播报', (s) => ({ ...s, cot: s.cot.replace("@State @Watch('feedbackChanged') private saveFailed: boolean = false;", '@State private saveFailed: boolean = false;') }), /\[D\]/],
     ['翻译语言错误未关联', (s) => ({ ...s, cot: s.cot.replace(/\n\s*\.accessibilityDescription\(desktopCotTranslationLanguage[\s\S]{0,240}?invalid_language'\)\.id\) \?\? ''\)/, '') }), /\[D\]/],
     ['提供方端点缺读屏名', (s) => ({ ...s, provider: s.provider.replace("              .accessibilityText($r('app.string.desktop_deepseek_endpoint'))\n", '') }), /\[E\]/],

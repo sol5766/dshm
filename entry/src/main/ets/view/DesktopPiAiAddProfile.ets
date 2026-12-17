@@ -269,7 +269,7 @@ export struct DesktopPiAiAddProfile {
     Column({ space: Sp.S }) {
       if (this.candidate?.editable === false) {
         Text(this.unavailableMessage())
-          .key('desktopCatalogProviderUnavailable').width('100%').fontSize(Fs.COMPACT).fontColor($r('sys.color.alert'))
+          .key('desktopCatalogProviderUnavailable').width('100%').fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
         Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderCancel').focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick(this.onCancel)

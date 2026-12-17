@@ -118,7 +118,7 @@ export function judge(src) {
     ringIn('terminalPane', slice(tp, ".key('desktopTerminalRecoveryRetry')", ['.onClick((): void => { this.retryTerminal(); })']), '恢复重试按钮');
     ringIn('terminalPane', slice(tp, ".key('desktopTerminalLinkCancel')", ['.accessibilityText($r(\'app.string.desktop_terminal_link_cancel\'))']), '链接确认取消钮');
     ringIn('terminalPane', slice(tp, ".key('desktopTerminalLinkOpen')", ['.onClick((): void => { this.confirmTerminalLink(request); })']), '链接确认打开钮');
-    has('terminalPane', ".key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.S).defaultFocus(true)",
+    has('terminalPane', ".key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.M).defaultFocus(true)",
       'C', '链接确认取消钮默认焦点链回退');
     need('C', count(tp, /\.accessibilityRole\(AccessibilityRoleType\.ALERT_DIALOG\)/g) === 1,
       `${FILES.terminalPane}：链接确认弹层 ALERT_DIALOG 角色须 1 处`);
@@ -306,8 +306,8 @@ if (isMain) {
         ".enabled(this.state?.canCreate === true).focusOnTouch(false).focusBox(desktopFocusBox())",
         ".enabled(this.state?.canCreate === true).focusOnTouch(false)", /\[B\]|ReplaceTerminalButton/],
       ['终端链接确认取消钮丢默认焦点', 'terminalPane',
-        ".key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.S).defaultFocus(true)",
-        ".key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.S)", /默认焦点/],
+        ".key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.M).defaultFocus(true)",
+        ".key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.M)", /默认焦点/],
       ['终端链接确认降级为 DIALOG', 'terminalPane',
         '.accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)',
         '.accessibilityRole(AccessibilityRoleType.DIALOG)', /ALERT_DIALOG|DIALOG/],

@@ -303,14 +303,10 @@ export struct DesktopCotTranslationSettings {
           this.Note($r('app.string.desktop_cot_translation_invalid_language'), 'desktopCotTranslationInvalidLanguage')
         }
         if (this.saveFailed) { this.Note($r('app.string.desktop_cot_translation_save_failed'), 'desktopCotTranslationSaveFailed') }
+        // R13 V-16：删除 WebUI 不存在的"放弃"按钮（SettingsForm.tsx:50-74 无 discard 控件，与 R12 PluginSettings 同口径）；
+        // 保留占位 Blank 让保存钮保持右对齐。
         Row({ space: 8 }) {
           Blank().layoutWeight(1)
-          if (this.edits.length > 0) {
-            Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopCotTranslationDiscard').enabled(!this.saving)
-              .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.discard(); }).hoverEffect(HoverEffect.Auto)
-          }
           // WebUI SettingsForm.tsx:63-70 + SettingsForm.module.css:32-48 `.save`：label-primary 底、bg-layer-3 字、
 // radius-md 12、padding 5 14、13/1.5、无 hover 换底、禁用 opacity .4（不设字重，继承 normal）。
           Button(this.saving ? $r('app.string.desktop_cot_translation_saving') : $r('app.string.desktop_cot_translation_save'),

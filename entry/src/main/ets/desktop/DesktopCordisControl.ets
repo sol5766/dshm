@@ -1,6 +1,7 @@
 import { DesktopCordisRuntime } from './DesktopCordisRuntime';
 import type { DesktopCordisPackage, DesktopCordisRow, DesktopCordisSnapshot } from './DesktopCordisRuntime';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { accessibility } from '@kit.AccessibilityKit';
 import type { DesktopCordisNativeLocation, DesktopCordisNativeRow, DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
 import { Fs, Radius } from 'appstate';
 
@@ -19,13 +20,14 @@ export struct DesktopCordisControl {
   @Prop @Watch('restoreRequested') requestedRestore?: DesktopCordisRestoreRequest = undefined;
   onRestoreConsumed: (id: number) => void = (): void => {};
   onWeb: (session: string, location: DesktopCordisWebLocation) => void = (): void => {};
-  @State private rows: DesktopCordisRow[] = [];
-  @State private problem: string = '';
+  @State @Watch('rowsChanged') private rows: DesktopCordisRow[] = [];
+  @State @Watch('problemChanged') private problem: string = '';
   @State private opened: boolean = false;
   @State private hovered: boolean = false;
   @State private versions: Map<string, string> = new Map();
   @State private pending: Set<string> = new Set();
-  @State private errors: Map<string, string> = new Map();
+  @State @Watch('errorsChanged') private errors: Map<string, string> = new Map();
+  private lastAnnounced: string = '';
   private approvals: Set<string> = new Set();
   private stopWatch?: () => void;
   private dismissedAt: number = 0;
@@ -66,6 +68,46 @@ export struct DesktopCordisControl {
     this.panelEpoch++;
     this.stopWatch?.();
     this.stopWatch = undefined;
+  }
+
+  /** SDK 无 live region：读失败/行动错误单次播报（R13 a11y #10）。 */
+  private announce(key: string, message: string): void {
+    const text = message.trim();
+    if (!this.active || text === '') { return; }
+    const token = key + '\u0000' + text;
+    if (token === this.lastAnnounced) { return; }
+    this.lastAnnounced = token;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private problemChanged(): void {
+    if (this.problem.trim() === '') { this.lastAnnounced = ''; return; }
+    this.announce('cordis-problem', this.problem);
+  }
+
+  private errorsChanged(): void {
+    const texts: string[] = [];
+    this.errors.forEach((text: string): void => {
+      if (text.trim() !== '') { texts.push(text); }
+    });
+    if (texts.length === 0) { this.lastAnnounced = ''; return; }
+    this.announce('cordis-error', texts[texts.length - 1]);
+  }
+
+  private rowsChanged(): void {
+    let problem = '';
+    for (const row of this.rows) {
+      if (row.problem.trim() !== '') { problem = row.problem; break; }
+    }
+    if (problem === '') { return; }
+    this.announce('cordis-row', problem);
   }
 
   private showPanel(): void {
@@ -329,7 +371,10 @@ export struct DesktopCordisControl {
           .key('desktopCordisError-' + row.id)
       }
       if (row.running && row.running !== this.selected(row)?.id) {
-        Text($r('app.string.desktop_cordis_current', row.running)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+        // WebUI `CordisPanel.tsx:421-425`：`${t('status.running')}: ${activePackage?.name ?? activeId} · ${activeId}`。
+        Text($r('app.string.desktop_cordis_running_version',
+          this.packageOf(row, row.running)?.name ?? row.running, row.running))
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
     }
     .key('desktopCordisRow-' + row.id)

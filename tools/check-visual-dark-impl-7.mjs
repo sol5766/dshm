@@ -87,11 +87,11 @@ function judge(t) {
   {
     const base = strings(t.baseStrings, problems, FILES.baseStrings);
     const en = strings(t.enStrings, problems, FILES.enStrings);
-    if (base.get('desktop_visual_followup_r12_timeline_rollup_level') !== '报告 · 第 %1$d 级') {
-      problems.push('✗ base 缺少「报告 · 第 %1$d 级」模板（R12-1 #6）');
+    if (base.get('desktop_visual_followup_r12_timeline_rollup_level') !== '报告 · 层级 %1$d') {
+      problems.push('✗ base 缺少「报告 · 层级 %1$d」模板（R12-1 #6 / R14 LOC-23）');
     }
-    if (base.get('desktop_visual_followup_r12_timeline_child_reports_count') !== '子报告 · %1$d') {
-      problems.push('✗ base 缺少「子报告 · %1$d」合并计数模板（R12-1 #2）');
+    if (base.get('desktop_visual_followup_r12_timeline_child_reports_count') !== '包含的报告 · %1$d') {
+      problems.push('✗ base 缺少「包含的报告 · %1$d」合并计数模板（R12-1 #2 / R14 LOC-23）');
     }
     if (en.get('desktop_visual_followup_r12_timeline_rollup_level') !== 'Report · Level %1$d' ||
       en.get('desktop_visual_followup_r12_timeline_child_reports_count') !== 'Included reports · %1$d') {
@@ -102,13 +102,13 @@ function judge(t) {
   // ── B. Timeline（#1-#7）───────────────────────────────────────────────────
   {
     need('timeline', 'const DESKTOP_TL_TREE_STEP = 24.5;', '每级 24.5px 常量（#1）');
-    need('timeline', 'const DESKTOP_TL_TREE_CONTENT_BASE = 28.5;', '内容基线 28.5 常量（#1）');
+    need('timeline', 'const DESKTOP_TL_TREE_CONTENT_BASE = 4;', '内容基线 4 常量（R14 V-01：顶层无缩进）');
     need('timeline', 'const DESKTOP_TL_TREE_LINE_BASE = 11;', '竖线基线 11（#1）');
     need('timeline', 'const DESKTOP_TL_TREE_BRANCH_BASE = 12.5;', '横杈基线 12.5（#1）');
     need('timeline', 'x: DESKTOP_TL_TREE_LINE_BASE + index * DESKTOP_TL_TREE_STEP, y: 0', '竖线 x=11+24.5*k（#1）');
-    need('timeline', 'for (let index = 0; index <= level; index++) { guides.push(index); }', '竖线含根级 k=0..depth（#1）');
-    need('timeline', 'x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26', '横杈 x=12.5+24.5*depth（#1）');
-    need('timeline', '.padding({ left: DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP,', '行左内距 28.5+24.5*depth（#1）');
+    need('timeline', 'for (let index = 0; index < level; index++) { guides.push(index); }', '竖线仅嵌套层级 k=1..depth（R14 V-01）');
+    need('timeline', 'x: DESKTOP_TL_TREE_BRANCH_BASE + (this.taskIndentLevel(task.depth) - 1) * DESKTOP_TL_TREE_STEP, y: 26', '横杈 x=12.5+24.5*(depth-1)（R14 V-01）');
+    need('timeline', '.padding({ left: DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP,', '行左内距 4+24.5*depth（R14 V-01）');
     absent('timeline', '* 23', '不得残留 23px 旧缩进（#1）');
 
     need('timeline', '@State private subReportsOpen: boolean = false;', '子报告默认折叠（#2）');
@@ -123,11 +123,18 @@ function judge(t) {
 
     need('timeline', 'Text(report.progress[0] || $r(\'app.string.desktop_timeline_report_label\')).layoutWeight(1)\n          .fontSize(Fs.COMPACT)', '报告行摘要 13（#4）');
 
-    need('timeline', 'private reportRowHeight: number = 0;', 'hover 覆盖层实测高度状态（#5）');
-    need('timeline', 'if (this.hoveredReport === report.id && this.reportRowHeight > 0) {', 'hover 覆盖层按实测高度条件渲染（#5）');
-    need('timeline', '.height(this.reportRowHeight).borderRadius(Radius.M)', 'hover 覆盖层显式实测高度（#5）');
-    absent('timeline', ".width('100%').height('100%').borderRadius(Radius.M)", '不得在自适应 Stack 用 height(100%)（#5）');
-    need('timeline', '.onAreaChange((_old: Area, area: Area): void => {\n      this.reportRowHeight = Number(area.height);', 'hover 高度 onAreaChange 实测（#5）');
+    // R14 R-04/P-07：去掉共享 @State reportRowHeight 与每行 onAreaChange，hover 直接用按钮自身底色。
+    // 详情滚动区的 onAreaChange（滚动位置测量/恢复）不属报告行，只钉 ReportLinkBody 构建器内不得出现逐行测量。
+    absent('timeline', 'reportRowHeight', '不得残留共享 reportRowHeight 状态（R14 R-04/P-07）');
+    {
+      const reportBody = section(t.timeline, 'private ReportLinkBody(', 'private ReportRow(');
+      if (reportBody.length === 0) {
+        problems.push('✗ timeline: 找不到报告行构建器 ReportLinkBody（R14 R-04/P-07）');
+      } else if (reportBody.includes('.onAreaChange(')) {
+        problems.push('✗ timeline: 报告行不得逐行 onAreaChange（R14 R-04/P-07）');
+      }
+    }
+    need('timeline', 'this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)', '报告行 hover 换底（R14 R-04/P-07）');
 
     need('timeline', "Image($r('app.media.dsh_browser_chevron_left_outline')).width(18).height(18).supportSvg2(true)", '返回改 18px chevron-left（#6）');
     need('timeline', "Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {\n              Image($r('app.media.dsh_browser_chevron_left_outline'))", '返回为图标钮（#6）');
@@ -143,7 +150,13 @@ function judge(t) {
     need('timeline', '.margin({ top: 12, bottom: 4 })', '小节标题 margin 12/4（#7）');
     need('timeline', 'Column({ space: 6 }) {\n          ForEach(lines', '小节条目间距 6（#7）');
     need('timeline', "}.width('100%').padding({ left: 20 })", '小节列表左缩进 20（#7）');
-    need('timeline', 'Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.COMPACT).width(\'100%\')', '小节标题 13/500（#7）');
+    need('timeline', 'Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.COMPACT).layoutWeight(1)', '小节标题 13/500（#7/R14 V-17）');
+    // R14 V-17：ReportDetail 卡片（padding 16 + hairline + r12 + 顶部 3px 等级色条）与小节强调条。
+    need('timeline', '.padding(16).borderRadius(Radius.M)', 'ReportDetail 卡片 padding 16 / r12（R14 V-17）');
+    need('timeline', 'width: { top: report !== undefined ? 3 : 0.5, left: 0.5, right: 0.5, bottom: 0.5 },', 'ReportDetail 顶部 3px 等级色条（R14 V-17）');
+    need('timeline', "this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties, 'warn')", 'uncertainties warn 强调条（R14 V-17）');
+    need('timeline', "this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions, 'business')", 'userActions business 强调条（R14 V-17）');
+    need('timeline', '.backgroundColor(accent === \'warn\' ? $r(\'app.color.desktop_state_warn_primary\') :', '强调条用 warn/business 语义令牌（R14 V-17）');
   }
 
   // ── C. Schedule（#8）───────────────────────────────────────────────────────
@@ -312,7 +325,9 @@ function judge(t) {
       ["@State private hoveredAction: string = '';", '受控 hover 状态'],
       ["private actionActive(enabled: boolean): boolean {", '可用性 helper'],
       ["$r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill')) :", 'primary hover'],
-      ["$r('app.color.desktop_surface_hover') : $r('app.color.workspace_panel')))", 'outline hover'],
+      ["$r('app.color.desktop_surface_hover') : Color.Transparent)", 'outline hover 叠 secondary-fill'],
+      ["$r('app.color.onboarding_secondary_fill'))", 'outline secondary-fill 底'],
+      [".fontSize(Fs.SECONDARY).lineHeight(22)", '按钮字 14/22'],
       [".opacity(this.actionActive(enabled) ? 1 : 0.4)", '主/次禁用 0.4'],
       [".enabled(this.actionActive(enabled)).onClick(onAction).hoverEffect(HoverEffect.None)", '关系统 hover'],
       ["this.hoveredFooter === 'skip' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')", '跳过钮 hover 字色'],
@@ -399,19 +414,22 @@ function main() {
 function selfTest() {
   const texts = load();
   const mutations = [
-    ['baseStrings', (t) => t.replace('报告 · 第 %1$d 级', '第 %1$d 级'), /报告 · 第 %1\$d 级/],
+    ['baseStrings', (t) => t.replace('报告 · 层级 %1$d', '第 %1$d 级'), /报告 · 层级 %1\$d/],
     ['enStrings', (t) => t.replace('Report · Level %1$d', 'Level %1$d'), /en_US 缺少对应模板/],
     ['timeline', (t) => t.replace('x: DESKTOP_TL_TREE_LINE_BASE + index * DESKTOP_TL_TREE_STEP, y: 0', 'x: 8 + index * 23, y: 0'), /竖线 x=11\+24\.5\*k/],
-    ['timeline', (t) => t.replace('for (let index = 0; index <= level; index++) { guides.push(index); }', 'for (let index = 0; index < level; index++) { guides.push(index); }'), /竖线含根级/],
-    ['timeline', (t) => t.replace('x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26', 'x: 19 + (this.taskIndentLevel(task.depth) - 1) * 23, y: 26'), /横杈 x=12\.5/],
-    ['timeline', (t) => t.replace('.padding({ left: DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP,', '.padding({ left: 8 + this.taskIndentLevel(task.depth) * 23,'), /行左内距 28\.5/],
+    ['timeline', (t) => t.replace('for (let index = 0; index < level; index++) { guides.push(index); }', 'for (let index = 0; index <= level; index++) { guides.push(index); }'), /竖线仅嵌套层级/],
+    ['timeline', (t) => t.replace('x: DESKTOP_TL_TREE_BRANCH_BASE + (this.taskIndentLevel(task.depth) - 1) * DESKTOP_TL_TREE_STEP, y: 26', 'x: 19 + (this.taskIndentLevel(task.depth) - 1) * 23, y: 26'), /横杈 x=12\.5/],
+    ['timeline', (t) => t.replace('.padding({ left: DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP,', '.padding({ left: 8 + this.taskIndentLevel(task.depth) * 23,'), /行左内距 4\+24\.5\*depth/],
     ['timeline', (t) => t.replace('@State private subReportsOpen: boolean = false;', '@State private subReportsOpen: boolean = true;'), /子报告默认折叠/],
     ['timeline', (t) => t.replace("Text($r('app.string.desktop_visual_followup_r12_timeline_child_reports_count', report.children.length))", "Text($r('app.string.desktop_timeline_child_reports'))"), /summary 合并为单一计数文案/],
     ['timeline', (t) => t.replace('.fontSize(Fs.COMPACT).fontWeight(FontWeight.Normal).width(\'100%\')', '.fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).width(\'100%\')'), /任务标题 13\/400/],
     ['timeline', (t) => t.replace('Text(task.note).fontSize(DESKTOP_TL_EM78_FONT)', 'Text(task.note).fontSize(Fs.MICRO)'), /任务 note 10\.14/],
     ['timeline', (t) => t.replace('.constraintSize({ minWidth: DESKTOP_TL_PERCENT_MIN_WIDTH })', '.constraintSize({ minWidth: 52 })'), /任务 percent 10\.14 \/ minWidth 45/],
     ['timeline', (t) => t.replace('Text(report.progress[0] || $r(\'app.string.desktop_timeline_report_label\')).layoutWeight(1)\n          .fontSize(Fs.COMPACT)', 'Text(report.progress[0] || $r(\'app.string.desktop_timeline_report_label\')).layoutWeight(1)\n          .fontSize(Fs.SECONDARY)'), /报告行摘要 13/],
-    ['timeline', (t) => t.replace('.height(this.reportRowHeight).borderRadius(Radius.M)', ".height('100%').borderRadius(Radius.M)"), /hover 覆盖层显式实测高度|不得在自适应 Stack 用 height\(100%\)/],
+    ['timeline', (t) => t.replace('this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)', 'this.levelBackground(report.level)'), /报告行 hover 换底/],
+    ['timeline', (t) => t.replace('@State private hoveredDetailBack: boolean = false;', '@State private reportRowHeight: number = 0;\n  @State private hoveredDetailBack: boolean = false;'), /不得残留共享 reportRowHeight/],
+    ['timeline', (t) => t.replace(".onClick((): void => { this.pushDetail('', report.id); })", ".onAreaChange((_o: Area, _a: Area): void => {}).onClick((): void => { this.pushDetail('', report.id); })"), /报告行不得逐行 onAreaChange/],
+    ['timeline', (t) => t.replace('(this.taskIndentLevel(task.depth) - 1) * DESKTOP_TL_TREE_STEP, y: 26', 'this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26'), /横杈 x=12\.5/],
     ['timeline', (t) => t.replace(".fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)", ".fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)"), /h2 13\.65\/500/],
     ['timeline', (t) => t.split(".fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))").join(".fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))"), /元信息 10\.4 secondary/],
     ['timeline', (t) => t.replace('}.width(\'100%\').padding({ left: 20 })', '}.width(\'100%\')'), /小节列表左缩进 20/],
@@ -432,6 +450,7 @@ function selfTest() {
     ['quota', (t) => t.replace("type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL\n        })\n          .key('desktopAccountQuotaTopUp')", "type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED\n        })\n          .key('desktopAccountQuotaTopUp')"), /配额弹窗不得再用 EMPHASIZED/],
     ['quota', (t) => t.replace(".backgroundColor(this.topUpHovered ? $r('app.color.desktop_approval_primary_hover') :\n            $r('app.color.desktop_surface_label_primary'))", ".backgroundColor(Color.Transparent)"), /TopUp hover\/base/],
     ['onboarding', (t) => t.replace(".opacity(this.actionActive(enabled) ? 1 : 0.4)", ""), /主\/次禁用 0\.4/],
+    ['onboarding', (t) => t.replace("$r('app.color.onboarding_secondary_fill'))", "$r('app.color.workspace_panel'))"), /outline secondary-fill 底/],
     ['onboarding', (t) => t.replace("this.hoveredFooter === 'skip' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')", "$r('sys.color.font_secondary')"), /跳过钮 hover 字色/],
     ['piai', (t) => t.replace(".enabled(this.fetchEnabled()).opacity(this.fetchEnabled() ? 1 : 0.4)", ".enabled(this.fetchEnabled())"), /fetch 禁用 0\.4/],
     ['piai', (t) => t.replace(".key('desktopModelDiscoveryFetch').fontSize(Fs.CAPTION)", ".key('desktopModelDiscoveryFetch').fontSize(Fs.COMPACT).height(32)"), /fetch sm 12\/18/],

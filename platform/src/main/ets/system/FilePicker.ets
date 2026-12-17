@@ -27,6 +27,7 @@
 import { abilityAccessCtrl, common, bundleManager } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { Environment, picker } from '@kit.CoreFileKit';
+import { t, tf } from './Strings';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { fileUri } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -264,7 +265,8 @@ export async function pickFolder(context: common.Context): Promise<PickedFolder>
       uri: '',
       path: '',
       name: '',
-      reason: `当前系统没有系统文件夹选择能力，专属下载目录也无法建立：${fallback.reason}`
+      reason: tf(context, $r('app.string.platform_fp_no_folder_picker'), [fallback.reason],
+        'This system has no folder picker and the app download directory could not be created.')
     };
   }
   let uris: string[] = [];
@@ -293,13 +295,15 @@ export async function pickFolder(context: common.Context): Promise<PickedFolder>
       return {
         outcome: PickOutcome.FAILED,
         uri: '', path: '', name: fallback.name,
-        reason: `默认工作区无法建立：${fallback.reason}`
+        reason: tf(context, $r('app.string.platform_fp_default_failed'), [fallback.reason],
+          'Could not create the default workspace.')
       };
     }
     return {
       outcome: cancelled ? PickOutcome.CANCELLED : PickOutcome.FAILED,
       uri: '', path: '', name: '',
-      reason: cancelled ? '' : `系统文件夹选择器不可用：${e.message}（code=${e.code}）`
+      reason: cancelled ? '' : tf(context, $r('app.string.platform_fp_picker_unavailable'),
+        [e.message, String(e.code)], 'Folder picker unavailable.')
     };
   }
   if (uris.length === 0) {
@@ -316,7 +320,8 @@ export async function pickFolder(context: common.Context): Promise<PickedFolder>
   if (realPath.length === 0) {
     return {
       outcome: PickOutcome.FAILED, uri: uri, path: '', name: nameOfUri(uri),
-      reason: '已选中文件夹，但拿不到它的真实路径（Host 需要路径而不是 URI），因此无法作为工作区。'
+      reason: t(context, $r('app.string.platform_fp_no_real_path'),
+        'A folder was selected, but its real path could not be resolved, so it cannot be used as a workspace.')
     };
   }
   // 公共目录是 user_grant：只在用户明确选中后申请，成功后再走持久授权与探写。
@@ -371,12 +376,10 @@ export async function pickFolder(context: common.Context): Promise<PickedFolder>
         outcome: PickOutcome.PICKED, uri: fallback.uri, path: fallback.path,
         name: fallback.name,
         reason: handheld
-          ? `所选目录（${realPath}）没能建立跨启动的目录授权（${granted.note}）：手机/平板上`
-            + `选择器给的授权只对本次运行有效，重启后宿主会读不到它；已改用本应用在系统`
-            + `「文件管理 → 下载」下的专属目录，它在文件管理器里可见且 agent 可读写删。`
-          : `所选目录（${realPath}）没能建立跨启动的目录授权（${granted.note}），`
-            + `且宿主现在也写不进它；已改用本应用在系统「文件管理 → 下载」下的专属目录，`
-            + `它在文件管理器里可见且 agent 可读写删。`
+          ? tf(context, $r('app.string.platform_fp_sandbox_fallback_handheld'), [realPath, granted.note],
+            'Switched to this app\'s own folder under Downloads.')
+          : tf(context, $r('app.string.platform_fp_sandbox_fallback'), [realPath, granted.note],
+            'Switched to this app\'s own folder under Downloads.')
       };
     }
     // 兜底也拿不到 ⇒ 保持原行为（返回用户选的路径）。宁可"能读不能写"，
@@ -646,7 +649,8 @@ export async function publicDownloadFolder(context: common.Context): Promise<Pic
   if (bundleName.length === 0) {
     return {
       outcome: PickOutcome.FAILED, uri: '', path: '', name: '',
-      reason: '拿不到本应用包名，无法定位 Download 下的专属目录。'
+      reason: t(context, $r('app.string.platform_fp_no_bundle'),
+        'Could not read the app bundle name.')
     };
   }
   const dirUri: string = `file://docs/storage/Users/currentUser/Download/${bundleName}`;
@@ -711,25 +715,28 @@ export async function publicDownloadFolder(context: common.Context): Promise<Pic
         CLAIM_SAVE_TIMEOUT_MS);
       return {
         outcome: PickOutcome.FAILED, uri: '', path: '', name: bundleName,
-        reason: `公共下载目录认领超时（DOWNLOAD 模式 ${CLAIM_SAVE_TIMEOUT_MS} ms 未返回）。`
+        reason: tf(context, $r('app.string.platform_fp_claim_timeout'), [String(CLAIM_SAVE_TIMEOUT_MS)],
+          'Claiming the public Downloads folder timed out.')
       };
     }
     hilog.warn(DOMAIN, TAG, 'DOWNLOAD 模式不可用：code=%{public}d msg=%{public}s', e.code, e.message);
     return {
       outcome: PickOutcome.FAILED, uri: '', path: '', name: bundleName,
-      reason: `公共下载目录不可用（DOWNLOAD 模式失败：${e.code} ${e.message}）。`
+      reason: tf(context, $r('app.string.platform_fp_download_failed'), [String(e.code), e.message],
+        'Public Downloads folder unavailable.')
     };
   }
   if (path.length === 0) {
     return {
       outcome: PickOutcome.FAILED, uri: createdUri, path: '', name: bundleName,
-      reason: 'DOWNLOAD 模式没有返回可用路径。'
+      reason: t(context, $r('app.string.platform_fp_download_no_path'), 'DOWNLOAD mode did not return a usable path.')
     };
   }
   if (!probePathWritable(path)) {
     return {
       outcome: PickOutcome.FAILED, uri: createdUri, path: '', name: bundleName,
-      reason: `已建立 ${path}，但 Host 仍写不进去（真机需按 30 号文档 §7.2 的失败判别取证）。`
+      reason: tf(context, $r('app.string.platform_fp_not_writable'), [path],
+        'Created the folder, but the host still cannot write to it.')
     };
   }
   hilog.info(DOMAIN, TAG, '公共目录：DOWNLOAD 模式已建立 %{public}s', path);
@@ -904,7 +911,8 @@ export async function pickDocumentUris(context: common.Context, maxSelectNumber:
     hilog.info(DOMAIN, TAG, 'select rejected: code=%{public}d', e.code);
     const cancelled: boolean = isFolderPickerCancelCode(e.code);
     return { outcome: cancelled ? PickOutcome.CANCELLED : PickOutcome.FAILED, uris: [],
-      reason: cancelled ? '' : `无法拉起文件选择器：${e.message}（code=${e.code}）` };
+      reason: cancelled ? '' : tf(context, $r('app.string.platform_fp_launch_failed'),
+        [e.message, String(e.code)], 'Could not launch the file picker.') };
   }
 }
 
@@ -916,7 +924,8 @@ export async function readDocumentUri(uri: string): Promise<PickedFile> {
     return { outcome: file.outcome, uri: file.uri, name: file.name, mediaType: file.mediaType,
       bytes: file.bytes, base64: base64, reason: file.reason };
   } catch (_) {
-    return outcomeOf(PickOutcome.FAILED, uri, '无法编码所选文件');
+    return outcomeOf(PickOutcome.FAILED, uri,
+      t(undefined, $r('app.string.platform_fp_encode_failed'), 'Could not encode the selected file'));
   }
 }
 
@@ -935,7 +944,8 @@ export async function readDocumentBytes(uri: string, imageLimit?: number, maxByt
       return {
         outcome: PickOutcome.TOO_LARGE, uri: uri, name: name,
         mediaType: mediaType, bytes: size,
-        reason: `文件 ${formatBytes(size)} 超过附件上限 ${formatBytes(limit)}`
+        reason: tf(undefined, $r('app.string.platform_fp_too_large'), [formatBytes(size), formatBytes(limit)],
+          'File exceeds the attachment limit')
       };
     }
     const buffer: ArrayBuffer = new ArrayBuffer(size);
@@ -949,7 +959,8 @@ export async function readDocumentBytes(uri: string, imageLimit?: number, maxByt
     const e = err as BusinessError;
     hilog.warn(DOMAIN, TAG, 'read failed: %{public}s', e.message);
     return { outcome: PickOutcome.FAILED, uri: uri, name: name, mediaType: mediaType, bytes: 0,
-      reason: `读取文件失败：${e.message}（code=${e.code}）` };
+      reason: tf(undefined, $r('app.string.platform_fp_read_failed'), [e.message, String(e.code)],
+        'Failed to read the file') };
   } finally {
     if (file !== undefined) {
       try {

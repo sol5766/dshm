@@ -1,4 +1,6 @@
 import { util } from '@kit.ArkTS';
+import { common } from '@kit.AbilityKit';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import {
   commandsListEndpoint, commandsListPayload, filePart, fileUploadEndpoint, fileUploadPayload, followSessionAddress,
   followSubagentAddress, imagePart, makeItem,
@@ -78,6 +80,22 @@ import { commandInvocation, desktopCommandCatalog, DesktopCommand, DesktopComman
 const projectionInflight: Map<string, Promise<RpcResult>> = new Map();
 
 const STATE_ENDPOINT: string = 'session/state';
+
+/**
+ * 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源（跟随应用语言），
+ * 取不到时返回空串由调用方回落服务端错误文案。
+ */
+function desktopChatText(key: Resource): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return '';
+}
 const PROJECTIONS_ENDPOINT: string = 'session/projections';
 const PAGE_MESSAGES: number = 50;
 const FOLLOW_OPENING_GRACE_MS: number = 180;
@@ -939,8 +957,10 @@ export class DesktopConversation {
     const current = sessionId === this.sessionId;
     const child = current ? this.subagent : addressedChild;
     if (child?.id === sessionId) {
-      if (child.mode !== 'continuable' || (current && !this.historyLoaded)) { return '该子智能体会话为只读'; }
-      if (!desktopImageMime(mediaType)) { return '子智能体会话支持图片附件'; }
+      if (child.mode !== 'continuable' || (current && !this.historyLoaded)) {
+        return this.text($r('app.string.desktop_chat_r14_readonly_subagent'));
+      }
+      if (!desktopImageMime(mediaType)) { return this.text($r('app.string.desktop_chat_r14_subagent_image_only')); }
       const id = 'child-image-' + randomUuid();
       const base64 = await new util.Base64Helper().encodeToString(new Uint8Array(data));
       return { receiptId: id, name: name, bytes: data.byteLength, mediaType: mediaType,
@@ -949,21 +969,21 @@ export class DesktopConversation {
     }
     if (desktopImageMime(mediaType)) {
       const response = await this.connection.uploadSessionImage(sessionId, data, mediaType, name);
-      if (!response.ok) { return this.failure(response, '图片上传失败'); }
+      if (!response.ok) { return this.failure(response, this.text($r('app.string.desktop_chat_r14_image_upload_failed'))); }
       const receiptId = getString(response.value, 'receiptId') ?? '';
       const row = desktopMediaAttachment(getRecord(response.value, 'image'), true);
-      if (!receiptId || row === undefined) { return '宿主没有返回有效的图片回执'; }
+      if (!receiptId || row === undefined) { return this.text($r('app.string.desktop_chat_r14_image_receipt_invalid')); }
       return { receiptId: receiptId, name: row.name, bytes: row.bytes, mediaType: mediaType, picture: row };
     }
     const base64 = await new util.Base64Helper().encodeToString(new Uint8Array(data));
     const args = fileUploadPayload(sessionId, base64, name);
     const result = args === undefined ? undefined : await this.connection.call(fileUploadEndpoint(), args);
     if (!result?.ok) {
-      return this.failure(result, '附件上传失败');
+      return this.failure(result, this.text($r('app.string.desktop_chat_r14_attachment_upload_failed')));
     }
     const file = projectFileUpload(result.value);
     if (file === undefined) {
-      return '宿主没有返回有效的附件回执';
+      return this.text($r('app.string.desktop_chat_r14_attachment_receipt_invalid'));
     }
     const attachment: DesktopDraftAttachment = {
       receiptId: file.receiptId, name: file.file.name || name, bytes: file.file.bytes || data.byteLength, mediaType: mediaType
@@ -987,17 +1007,21 @@ export class DesktopConversation {
   async send(sessionId: string, text: string, attachments: DesktopDraftAttachment[],
     onExport: (sessionId: string) => Promise<string>, onFeedback: (sessionId: string) => Promise<string>,
     alternateDelivery: boolean): Promise<string> {
-    if (sessionId !== this.sessionId) { return '当前会话已切换'; }
+    if (sessionId !== this.sessionId) { return this.text($r('app.string.desktop_chat_r14_session_switched')); }
     const child = this.subagent;
-    if (child !== undefined && (child.mode !== 'continuable' || !this.historyLoaded)) { return '该子智能体会话为只读'; }
+    if (child !== undefined && (child.mode !== 'continuable' || !this.historyLoaded)) {
+      return this.text($r('app.string.desktop_chat_r14_readonly_subagent'));
+    }
     const invocation = commandInvocation(text);
     if (invocation !== undefined) {
       const commands = await this.loadCommands(sessionId);
-      if (commands === undefined) { return this.commandError || '无法读取当前会话的指令'; }
+      if (commands === undefined) {
+        return this.commandError || this.text($r('app.string.desktop_chat_r14_commands_unavailable'));
+      }
       const command = resolveDesktopCommand(commands, invocation.token);
       if (command !== undefined && (command.hint !== undefined || !invocation.suffix)) {
         if (attachments.length > 0 && !command.attachments) {
-          return `/${invocation.token} 不接受附件，请先移除附件`;
+          return this.textWith($r('app.string.desktop_chat_r14_command_no_attachments'), invocation.token);
         }
         if (command.kind === 'feedback' && !invocation.suffix) { return onFeedback(sessionId); }
         const result = await this.executeCommand(sessionId, '/' + command.name + invocation.suffix, attachments);
@@ -1018,7 +1042,9 @@ export class DesktopConversation {
       } else {
         const prefix = `data:${file.mediaType};base64,`;
         const source = file.picture?.draftImageSource;
-        if (!source?.startsWith(prefix) || source.length <= prefix.length) { return '无法读取子智能体图片附件'; }
+        if (!source?.startsWith(prefix) || source.length <= prefix.length) {
+          return this.text($r('app.string.desktop_chat_r14_subagent_image_unreadable'));
+        }
         parts.push(imagePart(file.mediaType, source.slice(prefix.length), file.name));
       }
     }
@@ -1031,7 +1057,9 @@ export class DesktopConversation {
       this.pendingRequests.set(sessionId, request);
     }
     const args = promptPayload(request.id, sessionId, mode, parts, '');
-    if (args === undefined && child === undefined) { return this.failure(undefined, '宿主未确认发送'); }
+    if (args === undefined && child === undefined) {
+      return this.failure(undefined, this.text($r('app.string.desktop_chat_r14_send_unconfirmed')));
+    }
     const requestId = request.id;
     this.pendingPromptSubmissions.set(sessionId, requestId);
     const files = attachments.map((attachment: DesktopDraftAttachment): DesktopMediaAttachment =>
@@ -1055,7 +1083,9 @@ export class DesktopConversation {
         const result = await this.host.call('subagents/prompt', {
           'childSessionId': child.id, 'requestId': requestId, 'delivery': mode, 'content': parts
         });
-        if (!result.ok || !getString(result.value, 'messageId')) { return this.failure(result, '宿主未确认发送'); }
+        if (!result.ok || !getString(result.value, 'messageId')) {
+          return this.failure(result, this.text($r('app.string.desktop_chat_r14_send_unconfirmed')));
+        }
         accepted = true;
         this.pendingRequests.delete(sessionId);
         if (this.current(generation) && !this.sending.has(sessionId)) { this.loadSelection(generation); }
@@ -1078,7 +1108,7 @@ export class DesktopConversation {
       this.pendingRequests.delete(sessionId);
       return '';
     }
-    return this.failure(response, '宿主未确认发送');
+    return this.failure(response, this.text($r('app.string.desktop_chat_r14_send_unconfirmed')));
   }
 
   private async finishQueuedSubmission(sessionId: string, requestId: string, generation: number,
@@ -1106,14 +1136,14 @@ export class DesktopConversation {
 
   async updateQueue(sessionId: string, itemId: string, action: QueueActionBody): Promise<string> {
     if (this.sessionId !== sessionId || !this.queue.rows.some((row: DesktopQueuedPrompt): boolean => row.id === itemId)) {
-      return '这条消息已离开待发送队列';
+      return this.text($r('app.string.desktop_chat_r14_queue_left'));
     }
     const generation = this.generation;
     const args = sessionUpdateQueuePayload(sessionId, itemId, action);
     const response = args === undefined ? undefined : await this.connection.call(SESSION_UPDATE_QUEUE_ENDPOINT, args);
     if (this.current(generation)) { await this.loadSelection(generation); }
     return response?.ok && getBoolean(response.value, 'accepted') === true ? '' :
-      this.failure(response, '无法更新排队消息');
+      this.failure(response, this.text($r('app.string.desktop_chat_r14_queue_update_failed')));
   }
 
   async steerQueue(sessionId: string): Promise<string> {
@@ -1128,7 +1158,7 @@ export class DesktopConversation {
         await this.loadSelection(generation);
         const code = response?.error?.code;
         return code === 'session/steer-unavailable' || code === 'session/queue-item-not-found' ?
-          '' : this.failure(response, '插话发送失败');
+          '' : this.failure(response, this.text($r('app.string.desktop_chat_r14_steer_failed')));
       }
     }
     if (queued.length > 0) { await this.loadSelection(generation); }
@@ -1156,18 +1186,18 @@ export class DesktopConversation {
 
   async setTeamMode(sessionId: string, enabled: boolean): Promise<string> {
     if (!sessionId || sessionId !== this.sessionId || this.subagent !== undefined || this.team.view === undefined ||
-      !this.team.modelReady || this.closed) { return '当前会话暂不能更改团队协作设置'; }
+      !this.team.modelReady || this.closed) { return this.text($r('app.string.desktop_chat_r14_team_unavailable')); }
     const generation = this.generation;
     const result = await this.host.call('agentTeams/setEnabled', { 'agentId': sessionId, 'enabled': enabled });
     if (this.current(generation)) { await this.loadSelection(generation); }
-    return result.ok ? '' : this.failure(result, '宿主未确认团队协作设置');
+    return result.ok ? '' : this.failure(result, this.text($r('app.string.desktop_chat_r14_team_unconfirmed')));
   }
 
   async mutateGoal(sessionId: string, action: DesktopGoalAction, expected: DesktopGoalRef,
     objective: string): Promise<string> {
     const goal = this.goals.goal;
     if (sessionId !== this.sessionId || goal?.id !== expected.id || goal.revision !== expected.revision) {
-      return '目标已更新，请重新打开编辑';
+      return this.text($r('app.string.desktop_chat_r14_goal_stale'));
     }
     const ref: Record<string, Object> = { 'id': expected.id, 'revision': expected.revision };
     const body: Record<string, Object> = { 'agentId': sessionId, 'ref': ref };
@@ -1180,7 +1210,7 @@ export class DesktopConversation {
     const generation = this.generation;
     const result = args === undefined ? undefined : await this.connection.call(endpoint, args);
     if (this.current(generation)) { await this.loadSelection(generation); }
-    return result?.ok ? '' : this.failure(result, '宿主未确认目标操作');
+    return result?.ok ? '' : this.failure(result, this.text($r('app.string.desktop_chat_r14_goal_unconfirmed')));
   }
 
   observeGoalActivation(frame: Object): void {
@@ -1205,7 +1235,7 @@ export class DesktopConversation {
     onExport: (sessionId: string) => Promise<string>): Promise<string> {
     const commands = await this.loadCommands(sessionId);
     const command = commands?.find((item: DesktopCommand): boolean => item.name === name);
-    if (command === undefined) { return this.commandError || '此指令已不可用'; }
+    if (command === undefined) { return this.commandError || this.text($r('app.string.desktop_chat_r14_command_gone')); }
     const result = await this.executeCommand(sessionId, '/' + command.name, []);
     return result === '' && command.kind === 'export' ? onExport(sessionId) : result;
   }
@@ -1274,7 +1304,8 @@ export class DesktopConversation {
     }
     this.commandTask = undefined;
     this.commands = reply?.ok ? desktopCommandCatalog(reply.value) : undefined;
-    this.commandError = this.commands === undefined ? this.failure(reply, '无法读取当前会话的指令') : '';
+    this.commandError = this.commands === undefined ?
+      this.failure(reply, this.text($r('app.string.desktop_chat_r14_commands_unavailable'))) : '';
     this.publish();
     return this.commands;
   }
@@ -1288,11 +1319,11 @@ export class DesktopConversation {
     const generation = this.generation;
     const response = args === undefined ? undefined : await this.connection.call(COMMANDS_EXECUTE_ENDPOINT, args);
     if (!response?.ok) {
-      return this.failure(response, '无法提交指令');
+      return this.failure(response, this.text($r('app.string.desktop_chat_r14_command_submit_failed')));
     }
     const result = getRecord(response.value, 'result');
     if (getString(result, 'kind') !== 'success') {
-      return getString(result, 'text') || '当前宿主未接受该指令';
+      return getString(result, 'text') || this.text($r('app.string.desktop_chat_r14_command_rejected'));
     }
     if (this.current(generation) && this.sessionId === sessionId) {
       await this.loadSelection(generation);
@@ -1305,17 +1336,20 @@ export class DesktopConversation {
   }
 
   async cancel(sessionId: string): Promise<string> {
-    if (this.closed || sessionId !== this.sessionId) { return '当前会话已切换'; }
+    if (this.closed || sessionId !== this.sessionId) { return this.text($r('app.string.desktop_chat_r14_session_switched')); }
     const child = this.subagent;
     if (child !== undefined) {
-      if (child.mode !== 'continuable' || !this.historyLoaded) { return '该子智能体会话为只读'; }
+      if (child.mode !== 'continuable' || !this.historyLoaded) {
+        return this.text($r('app.string.desktop_chat_r14_readonly_subagent'));
+      }
       const result = await this.host.call('subagents/interruptByUser', { 'childSessionId': child.id });
-      return result.ok && getBoolean(result.value, 'accepted') === true ? '' : this.failure(result, '宿主未确认停止');
+      return result.ok && getBoolean(result.value, 'accepted') === true ? '' :
+        this.failure(result, this.text($r('app.string.desktop_chat_r14_stop_unconfirmed')));
     }
     const args = sessionCancelPayload(sessionId);
     const response = args === undefined ? undefined : await this.connection.call(SESSION_CANCEL_ENDPOINT, args);
     return response?.ok && getBoolean(response.value, 'accepted') === true ? '' :
-      this.failure(response, '宿主未确认停止');
+      this.failure(response, this.text($r('app.string.desktop_chat_r14_stop_unconfirmed')));
   }
 
   private canContinue(): boolean {
@@ -1325,7 +1359,7 @@ export class DesktopConversation {
 
   async continueGeneration(sessionId: string, sequence: number): Promise<string> {
     if (this.closed || sessionId !== this.sessionId || sequence !== this.continuationSequence || !this.canContinue()) {
-      return '本轮已无法继续生成';
+      return this.text($r('app.string.desktop_chat_r14_continue_unavailable'));
     }
     const generation = this.generation;
     const signature = 'continue:' + sequence;
@@ -1337,7 +1371,7 @@ export class DesktopConversation {
     const args = promptPayload(request.id, sessionId, PromptMode.QUEUE, [], '');
     const response = args === undefined ? undefined : await this.connection.call(SESSION_PROMPT_ENDPOINT, args);
     if (response?.ok !== true || !projectSessionPrompt(response.value).accepted) {
-      return this.failure(response, '宿主未确认继续生成');
+      return this.failure(response, this.text($r('app.string.desktop_chat_r14_continue_unconfirmed')));
     }
     this.pendingRequests.delete(sessionId);
     if (this.current(generation) && this.continuationSequence === sequence) {
@@ -1348,7 +1382,9 @@ export class DesktopConversation {
   }
 
   async selectModel(sessionId: string, selection: ModelSelection): Promise<string> {
-    if (!sessionId || this.sessionId !== sessionId || this.closed) { return '当前会话暂不可操作'; }
+    if (!sessionId || this.sessionId !== sessionId || this.closed) {
+      return this.text($r('app.string.desktop_chat_r14_action_unavailable'));
+    }
     const generation = this.generation;
     const modelSequence = this.modelSequence;
     const request: Record<string, Object> = {
@@ -1360,7 +1396,7 @@ export class DesktopConversation {
     const args = argsFor(SESSION_SELECT_MODEL_ENDPOINT, request);
     const response = args === undefined ? undefined : await this.connection.call(SESSION_SELECT_MODEL_ENDPOINT, args);
     if (!response?.ok) {
-      return this.failure(response, '无法切换模型');
+      return this.failure(response, this.text($r('app.string.desktop_chat_r14_model_switch_failed')));
     }
     if (this.current(generation) && this.modelSequence === modelSequence) {
       this.model = this.readModel(getRecord(response.value, 'selected')) ?? selection;
@@ -1371,6 +1407,14 @@ export class DesktopConversation {
 
   private failure(response: RpcResult | undefined, fallback: string): string {
     return response?.error?.message || fallback;
+  }
+
+  private text(key: Resource): string {
+    return desktopChatText(key);
+  }
+
+  private textWith(key: Resource, argument: string): string {
+    return this.text(key).replace('%1$s', argument);
   }
 
   private current(generation: number): boolean {
@@ -1450,7 +1494,7 @@ export class DesktopConversation {
       }
       this.error = '';
     } else if (this.loading || earlier) {
-      this.error = this.failure(result, '无法读取会话记录');
+      this.error = this.failure(result, this.text($r('app.string.desktop_chat_r14_history_read_failed')));
       if (earlier) { this.historyError = this.error; }
     }
     this.loading = false;
@@ -1856,7 +1900,7 @@ export class DesktopConversation {
     const body: Record<string, Object> = { 'sessionId': sessionId, 'preset': preset };
     const args = argsFor('permissionPresets/set', body);
     if (args === undefined) {
-      return '当前宿主不支持切换访问模式';
+      return this.text($r('app.string.desktop_chat_r14_permission_switch_unsupported'));
     }
     this.permissionSettingGeneration = generation;
     const result = await this.connection.call('permissionPresets/set', args).finally((): void => {
@@ -1864,7 +1908,7 @@ export class DesktopConversation {
     });
     if (!this.current(generation) || version !== this.permissionCatalogVersion) { return ''; }
     if (!result.ok) {
-      return result.error?.message ?? '无法切换访问模式';
+      return result.error?.message ?? this.text($r('app.string.desktop_chat_r14_permission_switch_failed'));
     }
     if (sequence === this.permissionSequence) {
       this.permission = getString(result.value, 'currentValue') ?? preset;
@@ -1890,7 +1934,7 @@ export class DesktopConversation {
     const body: Record<string, Object> = {};
     const args = argsFor('permissionPresets/catalog', body);
     if (args === undefined) {
-      this.permissionCatalogError = '当前宿主不支持读取权限预设';
+      this.permissionCatalogError = this.text($r('app.string.desktop_chat_r14_permission_catalog_unsupported'));
       if (reportPending) { this.publish(); }
       return;
     }
@@ -1904,7 +1948,7 @@ export class DesktopConversation {
     this.permissionCatalogLoading = false;
     if (!result.ok) {
       this.permissionsRequested = false;
-      this.permissionCatalogError = this.failure(result, '无法读取权限预设');
+      this.permissionCatalogError = this.failure(result, this.text($r('app.string.desktop_chat_r14_permission_catalog_failed')));
       this.publish();
       return;
     }

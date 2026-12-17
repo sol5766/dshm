@@ -23,6 +23,9 @@ export interface DesktopPluginComponent {
 
 export interface DesktopPluginComponentView {
   component: DesktopPluginComponent;
+  /** WebUI `RowsSection`：外层 `pkg.enabled` 时每行都渲染开关（含被 Host 锁定的条目）。 */
+  showToggle: boolean;
+  /** WebUI `RowSwitch.locked`：`row.readOnlyReason !== undefined || row.entryId === undefined`；这里映射为可切换态。 */
   toggle: boolean;
   settings: boolean;
   enabled: boolean;
@@ -61,7 +64,7 @@ export function desktopPluginComponents(value: Object, locale: string = ''): Des
 
 function emptyComponentView(): DesktopPluginComponentView {
   return { component: { rowId: '', entryId: '', module: '', title: '', description: '', artwork: '' },
-    toggle: false, settings: false, enabled: false, phase: '', diagnostic: '', lockedReason: '' };
+    showToggle: false, toggle: false, settings: false, enabled: false, phase: '', diagnostic: '', lockedReason: '' };
 }
 
 @Component
@@ -181,7 +184,7 @@ struct DesktopPluginBundleComponentRow {
             .fontColor(this.row.phase === 'failed' ?
               $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
         }.alignItems(VerticalAlign.Center).flexShrink(0)
-        if (this.row.toggle) {
+        if (this.row.showToggle) {
           DesktopPluginEntrySwitch({
             entryId: this.row.component.entryId,
             title: this.row.component.title,

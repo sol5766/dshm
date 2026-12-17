@@ -15,6 +15,7 @@
  */
 
 import { notificationManager } from '@kit.NotificationKit';
+import { t } from '../system/Strings';
 import { wantAgent, WantAgent, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -426,7 +427,9 @@ export class NotificationCenter {
           normal: {
             title: title,
             text: text,
-            additionalText: failed ? '打开 DSHM 查看失败原因' : '打开 DSHM 查看结果'
+            additionalText: failed
+              ? t(this.context, $r('app.string.platform_notify_open_failure'), 'Open DSHM to see why it failed')
+              : t(this.context, $r('app.string.platform_notify_open_result'), 'Open DSHM to view the result')
           }
         },
         tapDismissed: true,

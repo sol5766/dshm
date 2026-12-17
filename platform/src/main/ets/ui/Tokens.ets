@@ -151,8 +151,10 @@ export class SemanticColor {
   static readonly BG: Resource = $r('sys.color.background_primary');
   static readonly BG_SECONDARY: Resource = $r('sys.color.background_secondary');
   static readonly DIVIDER: Resource = $r('sys.color.comp_divider');
-  static readonly BRAND: Resource = $r('sys.color.brand');
-  static readonly WARNING: Resource = $r('sys.color.warning');
-  static readonly ALERT: Resource = $r('sys.color.alert');
-  static readonly CONFIRM: Resource = $r('sys.color.confirm');
+  /* R14（R13D-19）：品牌/状态色改走 platform HAR 自带的亮暗成对资源（base/dark/element/color.json），
+     与 WebUI design-platform.css / entry desktop_state_* 同值；不再落回系统 Harmony 蓝。 */
+  static readonly BRAND: Resource = $r('app.color.platform_brand');
+  static readonly WARNING: Resource = $r('app.color.platform_warning');
+  static readonly ALERT: Resource = $r('app.color.platform_alert');
+  static readonly CONFIRM: Resource = $r('app.color.platform_confirm');
 }

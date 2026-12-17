@@ -187,6 +187,8 @@ export struct DesktopTerminalPane {
   @State private scrollbackGridPressed: boolean = false;
   @State private scrollbackLeft: number = 0;
   @State private scrollbackInk: string = '#202124';
+  @State private linkCancelHover: boolean = false;
+  @State private linkOpenHover: boolean = false;
   private scrollbackScreenHover: boolean = false;
   private scrollbackDrag?: DesktopTerminalScrollbackDrag;
   private scrollbackHideTimer: number = -1;
@@ -919,15 +921,27 @@ export struct DesktopTerminalPane {
       }.width('100%').constraintSize({ maxHeight: 160 }).scrollBar(BarState.Auto)
       .fadingEdge(true)
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_terminal_link_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.S).defaultFocus(true)
+        // R13 V-20（低置信）：dialog 动作钮按 Button.module.css md 视觉：outline = 透明底 + 0.5 hairline-l3 +
+        // label-primary 字 + hover interactive-bg-hover；primary = label-primary 实底 + foreground 字 + hover。
+        Button($r('app.string.desktop_terminal_link_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.M).defaultFocus(true)
+          .padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.desktop_surface_label_primary'))
+          .backgroundColor(this.linkCancelHover ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .onHover((hovered: boolean): void => { this.linkCancelHover = hovered; })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_terminal_link_cancel'))
-          .onClick((): void => { this.dismissTerminalLink(); }).hoverEffect(HoverEffect.Auto)
-        Button($r('app.string.desktop_terminal_link_open'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
-          .key('desktopTerminalLinkOpen').height(36).borderRadius(Radius.S)
+          .onClick((): void => { this.dismissTerminalLink(); }).hoverEffect(HoverEffect.None)
+        Button($r('app.string.desktop_terminal_link_open'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopTerminalLinkOpen').height(36).borderRadius(Radius.M)
+          .padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .backgroundColor(this.linkOpenHover ? $r('app.color.desktop_approval_primary_hover') :
+            $r('app.color.desktop_action_fill'))
+          .onHover((hovered: boolean): void => { this.linkOpenHover = hovered; })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.confirmTerminalLink(request); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.confirmTerminalLink(request); }).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopTerminalLinkConfirmDialog').width('100%').padding(24).alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)

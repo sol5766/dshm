@@ -741,6 +741,12 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     this.handleAuthReturnWant(want);
+    /* 第 14 轮 F11：把本模块沙箱目录发布给意图执行器（QueryTaskStatusImpl），不再写死 haps/phone 路径。 */
+    try {
+      AppStorage.setOrCreate<string>('dshHostFilesDir', this.context.filesDir);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '发布 dshHostFilesDir 失败：%{public}s', (e as Error).message);
+    }
     /*
      * 1.1.4 手机 HAP 名为 entry，1.1.6 改为 phone；必须先合并旧模块目录，
      * 否则下面任何一次 `filesDir/...` 写入都会把新的空目录固化成"正常首启"。
@@ -841,7 +847,7 @@ export default class EntryAbility extends UIAbility {
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG,
         'DSHM-GRANT 目录授权启动恢复异常（降级：用户自选目录可能读不到）：%{public}s', err.message);
-      return `恢复异常：${err.message}`;
+      return this.textRes($r('app.string.phone_restore_error'), '恢复异常：%s', [err.message]);
     });
     /*
      * 【2026-10-16：宿主启动链**不再在 onCreate 里跑**】
@@ -1212,6 +1218,27 @@ export default class EntryAbility extends UIAbility {
     } catch (e) {
       return '';
     }
+  }
+
+  /**
+   * 第 14 轮 F4/LOC-13：取资源文案并按序替换 %s / %d 占位；资源取不到时退回给定兜底。
+   */
+  private textRes(value: Resource, fallback: string, args?: Array<string>): string {
+    let text: string = fallback;
+    try {
+      const got: string = this.context.resourceManager.getStringSync(value.id);
+      if (got.length > 0) {
+        text = got;
+      }
+    } catch (e) {
+      text = fallback;
+    }
+    if (args !== undefined) {
+      for (let i = 0; i < args.length; i++) {
+        text = text.replace(/%[sd]/, args[i]);
+      }
+    }
+    return text;
   }
 
   /**
@@ -2342,7 +2369,8 @@ export default class EntryAbility extends UIAbility {
      * 但这里从没读过它 ⇒ 完成/进度通知挂不上路由，点击只能把应用拉到前台。
      */
     const taskSessionId: string = String(rec.sessionId ?? '');
-    const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
+    const title: string = String(rec.title ?? '').length > 0
+      ? String(rec.title) : this.textRes($r('app.string.phone_task_notify_default_title'), 'DSHM 任务');
     const state: string = String(rec.state ?? '');
     const seq: number = Number(rec.seq);
     if (!Number.isFinite(seq)) {
@@ -2353,7 +2381,8 @@ export default class EntryAbility extends UIAbility {
     const turn: number = Number(rec.turn);
     const durationMs: number = Number(rec.durationMs);
     /* "第 N 轮" + 耗时：让同一会话里反复跑的任务在通知栏可区分（用户反馈"内容都一样"）。 */
-    const turnLabel: string = Number.isFinite(turn) && turn > 0 ? `第 ${turn} 轮` : '';
+    const turnLabel: string = Number.isFinite(turn) && turn > 0
+      ? this.textRes($r('app.string.phone_task_notify_turn'), '第 %d 轮', [String(turn)]) : '';
     const secs: number = Number.isFinite(durationMs) && durationMs > 0
       ? Math.max(1, Math.round(durationMs / 1000)) : 0;
     /* 首轮只对齐基线：装包后的第一次轮询不该把"上一个已完成任务"再弹一遍。 */
@@ -2383,9 +2412,11 @@ export default class EntryAbility extends UIAbility {
        * `enabled=false` 时写 `progress SKIP …`、失败时写 `completion FAIL code=…`。
        */
       this.ensureNotifyReady().then((_ok: boolean) => {
+        const runningWord: string = this.textRes($r('app.string.phone_task_notify_running'), '正在执行');
+        const progressTitle: string = this.textRes($r('app.string.phone_task_notify_progress_title'), 'DSHM 任务进行中');
         const progressText: string = turnLabel.length > 0
-          ? `${title} · ${turnLabel} · 正在执行` : `${title} · 正在执行`;
-        this.notifier.publishProgress(taskId, 'DSHM 任务进行中', progressText, taskSessionId).then((pid: number) => {
+          ? `${title} · ${turnLabel} · ${runningWord}` : `${title} · ${runningWord}`;
+        this.notifier.publishProgress(taskId, progressTitle, progressText, taskSessionId).then((pid: number) => {
           this.diagTaskWatch(`publishProgress → id=${pid}`);
         }).catch((_e: Object) => {
         });
@@ -2399,9 +2430,15 @@ export default class EntryAbility extends UIAbility {
       this.progressTaskId = '';
       const failed: boolean = state === 'error';
       this.ensureNotifyReady().then((_ok: boolean) => {
-        const head: string = failed ? '任务失败' : '任务完成';
+        const head: string = failed
+          ? this.textRes($r('app.string.phone_task_notify_failed'), '任务失败')
+          : this.textRes($r('app.string.phone_task_notify_done'), '任务完成');
         const titleLine: string = turnLabel.length > 0 ? `${head} · ${turnLabel}` : head;
-        const tail: string = secs > 0 ? `已完成 · 耗时 ${secs} 秒` : (failed ? '执行失败' : '已完成');
+        const tail: string = secs > 0
+          ? this.textRes($r('app.string.phone_task_notify_done_with_time'), '已完成 · 耗时 %d 秒', [String(secs)])
+          : (failed
+            ? this.textRes($r('app.string.phone_task_notify_exec_failed'), '执行失败')
+            : this.textRes($r('app.string.phone_task_notify_completed'), '已完成'));
         const body: string = `${title} · ${tail}`;
         this.notifier.publishCompletion(taskId.length > 0 ? taskId : 'task', titleLine,
           body, failed, taskSessionId).then((id: number) => {
@@ -3234,9 +3271,11 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     const p: WindowParams = this.launchParams;
     if (p.kind === WindowKind.SESSION) {
       const shown: string = p.title.length > 0 ? p.title : p.sessionId;
-      return shown.length > 0 ? `会话窗：${shown}` : '会话窗';
+      return shown.length > 0
+        ? this.textRes($r('app.string.phone_window_session_prefix'), '会话窗：%s', [shown])
+        : this.textRes($r('app.string.phone_window_session'), '会话窗');
     }
-    return '主窗';
+    return this.textRes($r('app.string.phone_window_main'), '主窗');
   }
 
   /** 注册几何监听（仅主窗调用）。监听失败只降级为「不记忆几何」，不阻断窗口创建。 */
@@ -3631,7 +3670,14 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     /* 第 12 轮 P9：页面采样到的真实页面底色（AppStorage 'dshPageBg'）优先于固定 chrome.bg，
        否则系统配置变化 / 切前后台重放会把状态栏同色的采样底色覆写回固定色（深色下出现色带）。 */
     let replayBg: string = chrome.bg;
-    const sampledBg: string | undefined = AppStorage.get<string>('dshPageBg');
+    /* 第 14 轮 F9：优先读本窗专属键（dshPageBg:<windowId>），读不到再回落兼容全局键。 */
+    let sampledBg: string | undefined = undefined;
+    if (this.windowId && this.windowId.length > 0) {
+      sampledBg = AppStorage.get<string>('dshPageBg:' + this.windowId);
+    }
+    if (sampledBg === undefined) {
+      sampledBg = AppStorage.get<string>('dshPageBg');
+    }
     if (sampledBg !== undefined && /^#[0-9A-Fa-f]{6}$/.test(sampledBg)) {
       replayBg = sampledBg;
     }

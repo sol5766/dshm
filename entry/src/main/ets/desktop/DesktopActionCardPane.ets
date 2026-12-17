@@ -51,6 +51,7 @@ export struct DesktopActionCardPane {
   @State private pluginEnabled: boolean = false;
   @State private detailsHovered: boolean = false;
   @State private detailsFocused: boolean = false;
+  @State private hoveredAction: string = '';
   private active: boolean = false;
   private visible: boolean = false;
   private lookedUpPhase?: string;
@@ -661,10 +662,24 @@ export struct DesktopActionCardPane {
 
   @Builder
   private Action(verb: string, primary: boolean = false) {
-    Button(this.actionTitle(verb), { buttonStyle: primary ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL })
-      .key('desktopActionCard-' + verb).constraintSize({ minHeight: 30 }).fontSize(Fs.COMPACT)
+    // R13 V-13：对齐 Button.module.css sm = 28/r8/pad 0 10/12-18/500；primary 实底 + hover button-primary-hover，
+    // ghost 透明底 + hover interactive-bg-hover；禁用 opacity .4。
+    Button(this.actionTitle(verb), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+      .key('desktopActionCard-' + verb).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+      .fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
+      .fontColor(primary ? $r('app.color.desktop_surface_label_primary_foreground') :
+        $r('app.color.desktop_surface_label_primary'))
+      .backgroundColor(primary ?
+        (this.hoveredAction === verb ? $r('app.color.desktop_approval_primary_hover') :
+          $r('app.color.desktop_action_fill')) :
+        (this.hoveredAction === verb ? $r('app.color.desktop_surface_hover') : Color.Transparent))
+      .opacity(!!this.host && this.canAct(verb) ? 1 : 0.4)
+      .onHover((hovered: boolean): void => {
+        if (hovered) { this.hoveredAction = verb; }
+        else if (this.hoveredAction === verb) { this.hoveredAction = ''; }
+      })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .enabled(!!this.host && this.canAct(verb)).onClick((): void => { this.act(verb); }).hoverEffect(HoverEffect.Auto)
+      .enabled(!!this.host && this.canAct(verb)).onClick((): void => { this.act(verb); }).hoverEffect(HoverEffect.None)
   }
 
   build() {

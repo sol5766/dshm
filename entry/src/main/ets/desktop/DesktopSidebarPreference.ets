@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
-import { preferences } from '@kit.ArkData';
 import { getArray, getString, parseJson, toStringArray } from 'connection';
+import { desktopPreferences } from './DesktopPreferencesCache';
 import { DesktopArchiveFilter } from './DesktopSessionArchive';
 import { DesktopSessionGrouping, DesktopSessionOrdering } from './DesktopSessionOrder';
 
@@ -52,7 +52,7 @@ export function encodeDesktopSidebarView(view: DesktopSidebarView): string {
 
 export function readDesktopSidebarView(context: common.Context): DesktopSidebarView {
   try {
-    const raw = preferences.getPreferencesSync(context, { name: PREFERENCES }).getSync(KEY_SIDEBAR_VIEW, '');
+    const raw = desktopPreferences(context, PREFERENCES).getSync(KEY_SIDEBAR_VIEW, '');
     return decodeDesktopSidebarView(typeof raw === 'string' ? raw : '');
   } catch (_) {
     return decodeDesktopSidebarView('');
@@ -61,7 +61,7 @@ export function readDesktopSidebarView(context: common.Context): DesktopSidebarV
 
 export function readDesktopSidebarWidth(context: common.Context): number {
   try {
-    const raw = preferences.getPreferencesSync(context, { name: PREFERENCES }).getSync(KEY_SIDEBAR_WIDTH, 0);
+    const raw = desktopPreferences(context, PREFERENCES).getSync(KEY_SIDEBAR_WIDTH, 0);
     const width = typeof raw === 'number' ? raw : Number(raw);
     return Number.isFinite(width) && width > 0 ? width : 0;
   } catch (_) {
@@ -72,7 +72,7 @@ export function readDesktopSidebarWidth(context: common.Context): number {
 export function saveDesktopSidebarWidth(context: common.Context, width: number): void {
   if (!Number.isFinite(width) || width <= 0) { return; }
   try {
-    const prefs = preferences.getPreferencesSync(context, { name: PREFERENCES });
+    const prefs = desktopPreferences(context, PREFERENCES);
     prefs.putSync(KEY_SIDEBAR_WIDTH, Math.round(width));
     prefs.flush().catch((): void => {});
   } catch (_) {}
@@ -80,7 +80,7 @@ export function saveDesktopSidebarWidth(context: common.Context, width: number):
 
 export function saveDesktopSidebarView(context: common.Context, view: DesktopSidebarView): void {
   try {
-    const prefs = preferences.getPreferencesSync(context, { name: PREFERENCES });
+    const prefs = desktopPreferences(context, PREFERENCES);
     prefs.putSync(KEY_SIDEBAR_VIEW, encodeDesktopSidebarView(view));
     prefs.flush().catch((): void => {});
   } catch (_) {}

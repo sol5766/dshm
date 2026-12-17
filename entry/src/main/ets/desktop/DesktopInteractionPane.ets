@@ -84,6 +84,10 @@ export struct DesktopInteractionPane {
   @State private questionHeaderHeight: number = 24;
   @State private questionFooterHeight: number = 36;
   @State private planApprovalHovered: boolean = false;
+  @State private planDiscussHovered: boolean = false;
+  @State private questionHoldHovered: boolean = false;
+  @State private questionSkipHovered: boolean = false;
+  @State private questionContinueHovered: boolean = false;
   private clock: number = -1;
   private mounted: boolean = false;
   private lastQuestionFeedback: string = '';
@@ -348,11 +352,29 @@ export struct DesktopInteractionPane {
             .fontColor($r('app.color.desktop_state_error_primary'))
         } else { Blank() }
         Row({ space: 8 }) {
-          Button($r('app.string.desktop_plan_review_discuss'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPlanReviewDiscuss').enabled(!this.questionLocked())
+          // PlanReviewPanel.tsx:76-87 `Button variant="outline"` md：Button.module.css `.button`(14/22、pad 0 14、r12)
+          // + `.md`(h36) + `.outline`(0.5 border-l3、hover interactive-bg-hover、disabled .4)。
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+            Text($r('app.string.desktop_plan_review_discuss')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+              .fontColor($r('app.color.desktop_surface_label_primary'))
+          }.key('desktopPlanReviewDiscuss').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 })
+            .borderRadius(Radius.M)
+            .backgroundColor(this.planDiscussHovered && !this.questionLocked() ?
+              $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+            .enabled(!this.questionLocked()).opacity(this.questionLocked() ? 0.4 : 1)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.decidePlanReview(false); }).hoverEffect(HoverEffect.Auto)
-          Button($r('app.string.desktop_plan_review_approve')).key('desktopPlanReviewApprove').enabled(!this.questionLocked())
+            .onHover((hovered: boolean): void => { this.planDiscussHovered = hovered; })
+            .onClick((): void => { this.decidePlanReview(false); }).hoverEffect(HoverEffect.None)
+          // PlanReviewPanel.tsx:82-87 `Button variant="primary"` md：label-primary 底、foreground 字、hover button-primary-hover、disabled .4。
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+            Text($r('app.string.desktop_plan_review_approve')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+              .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          }.key('desktopPlanReviewApprove').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 })
+            .borderRadius(Radius.M)
+            .backgroundColor(this.planApprovalHovered && !this.questionLocked() ?
+              $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+            .enabled(!this.questionLocked()).opacity(this.questionLocked() ? 0.4 : 1)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityDescription(this.request?.planReview?.approveDescription ?? '')
             .onHover((hovered: boolean): void => { this.planApprovalHovered = hovered; })
@@ -411,6 +433,11 @@ export struct DesktopInteractionPane {
   }
 
   private isLast(): boolean { return this.questionIndex >= this.drafts.length - 1; }
+
+  private questionContinueEnabled(): boolean {
+    return !this.questionLocked() && this.answered(this.drafts[this.questionIndex]) &&
+      (!this.isLast() || this.questionCanSubmit());
+  }
 
   private answered(draft?: DesktopQuestionDraft): boolean {
     return draft !== undefined && (draft.selected.length > 0 || draft.custom.trim().length > 0);
@@ -675,9 +702,18 @@ export struct DesktopInteractionPane {
         Text(this.request?.waitPausedMs !== undefined ? $r('app.string.desktop_question_paused', this.waitSeconds()) :
           $r('app.string.desktop_question_countdown', this.waitSeconds())).key('desktopQuestionCountdown').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
-        Button($r('app.string.desktop_question_hold'), { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopQuestionHold')
-          .height(28).enabled(!this.questionLocked()).focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); }).hoverEffect(HoverEffect.Auto)
+        // QuestionComposer.tsx:658 `Button variant="outline"` md（wait.takeTime）：h36/r12/pad 0 14/0.5 border-l3/hover/disabled .4。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Text($r('app.string.desktop_question_hold')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+            .fontColor($r('app.color.desktop_surface_label_primary'))
+        }.key('desktopQuestionHold').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
+          .backgroundColor(this.questionHoldHovered && !this.questionLocked() ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .enabled(!this.questionLocked()).opacity(this.questionLocked() ? 0.4 : 1)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onHover((hovered: boolean): void => { this.questionHoldHovered = hovered; })
+          .onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); }).hoverEffect(HoverEffect.None)
       }
       this.IconButton(this.collapsed ? $r('app.media.dsh_queue_chevron_up_outline') :
         $r('app.media.dsh_queue_chevron_down_outline'), 18, this.collapsed ? $r('app.string.desktop_question_expand_card') :
@@ -935,14 +971,30 @@ export struct DesktopInteractionPane {
       this.IconButton($r('app.media.dsh_browser_chevron_right_outline'), 14, $r('app.string.desktop_question_next'),
         'desktopQuestionNext', !this.isLast(), true, (): void => { this.save(this.questionIndex + 1); })
       Blank()
-      Button($r('app.string.desktop_question_skip'), { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopQuestionSkip')
-        .enabled(!this.questionLocked()).focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.skip(question); }).hoverEffect(HoverEffect.Auto)
-      Button(this.isLast() ? $r('app.string.desktop_question_submit') : $r('app.string.desktop_question_next'))
-        .key('desktopQuestionContinue').enabled(!this.questionLocked() && this.answered(this.drafts[this.questionIndex]) &&
-          (!this.isLast() || this.questionCanSubmit()))
+      // QuestionComposer.tsx:850-852 `Button variant="outline"` md（skip）：h36/r12/pad 0 14/0.5 border-l3/hover/disabled .4。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+        Text($r('app.string.desktop_question_skip')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+          .fontColor($r('app.color.desktop_surface_label_primary'))
+      }.key('desktopQuestionSkip').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
+        .backgroundColor(this.questionSkipHovered && !this.questionLocked() ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+        .enabled(!this.questionLocked()).opacity(this.questionLocked() ? 0.4 : 1)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.nextQuestion(); }).hoverEffect(HoverEffect.Auto)
+        .onHover((hovered: boolean): void => { this.questionSkipHovered = hovered; })
+        .onClick((): void => { this.skip(question); }).hoverEffect(HoverEffect.None)
+      // QuestionComposer.tsx:853-861 `Button variant="primary"` md（next/submit）：label-primary 底、foreground 字、hover primary-hover、disabled .4。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+        Text(this.isLast() ? $r('app.string.desktop_question_submit') : $r('app.string.desktop_question_next'))
+          .fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+      }.key('desktopQuestionContinue').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
+        .backgroundColor(this.questionContinueHovered && this.questionContinueEnabled() ?
+          $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+        .enabled(this.questionContinueEnabled()).opacity(this.questionContinueEnabled() ? 1 : 0.4)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onHover((hovered: boolean): void => { this.questionContinueHovered = hovered; })
+        .onClick((): void => { this.nextQuestion(); }).hoverEffect(HoverEffect.None)
     }.width('100%')
   }
 

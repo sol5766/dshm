@@ -318,7 +318,8 @@ struct DesktopShortcutReference {
       return true;
     }
     const binding = desktopShortcutFromEvent(event);
-    const issue = event.metaKey === 1 ? '系统键无法用于 ArkUI 快捷键。' : desktopShortcutIssue(binding);
+    const issue: ResourceStr = event.metaKey === 1 ?
+      $r('app.string.desktop_account_r14_shortcut_meta_key_issue') : desktopShortcutIssue(binding);
     const result = this.recording.down(event.deviceId, code, issue ? undefined : binding);
     this.applyRecording(row.id, result);
     if (issue && result.status !== DesktopShortcutRecordingStatus.MULTIPLE) { this.report(issue, true); }
@@ -330,7 +331,7 @@ struct DesktopShortcutReference {
     if (result.status === DesktopShortcutRecordingStatus.MULTIPLE) {
       this.pending = EMPTY_DESKTOP_SHORTCUT;
       this.preview = [];
-      this.report('最多两枚主键：请松开后重新录制。', true);
+      this.report($r('app.string.desktop_account_r14_shortcut_max_two_keys'), true);
       return;
     }
     if (result.status === DesktopShortcutRecordingStatus.CLEAR) {

@@ -24,6 +24,7 @@
  * @module sync/PluginManifest
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
+import { t, tf } from '../system/Strings';
 
 /**
  * 一个用户插件的安装规格。
@@ -91,18 +92,18 @@ export function parsePluginManifest(packageJsonText: string): PluginManifest {
   const out: PluginManifest = { schema: PLUGIN_MANIFEST_SCHEMA, plugins: [], skipped: [] };
   const text: string = String(packageJsonText === undefined || packageJsonText === null ? '' : packageJsonText);
   if (text.trim().length === 0) {
-    out.skipped.push('package.json 为空');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_manifest_pkg_empty'), "package.json is empty"));
     return out;
   }
   let root: Record<string, Object> | null = null;
   try {
     root = JSON.parse(text) as Record<string, Object>;
   } catch (e) {
-    out.skipped.push('package.json 不是合法 JSON');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_manifest_pkg_invalid_json'), "package.json is not valid JSON"));
     return out;
   }
   if (root === null) {
-    out.skipped.push('package.json 解析为空');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_manifest_pkg_null'), "package.json parsed to null"));
     return out;
   }
 
@@ -137,7 +138,7 @@ export function parsePluginManifest(packageJsonText: string): PluginManifest {
     const name: string = bundles[i];
     const spec: string | undefined = deps[name];
     if (spec === undefined) {
-      out.skipped.push(`${name} 在 bundles 里但 dependencies 里没有（跳过）`);
+      out.skipped.push(tf(undefined, $r('app.string.platform_sync_manifest_missing_dep'), [name], "name + ' is in bundles but not in dependencies (skipped)'"));
       continue;
     }
     if (seen.has(name)) {
@@ -167,17 +168,17 @@ export function parsePluginManifest(packageJsonText: string): PluginManifest {
 export function readPluginManifest(profileDir: string): PluginManifest {
   const dir: string = String(profileDir === undefined || profileDir === null ? '' : profileDir).trim();
   if (dir.length === 0) {
-    return { schema: PLUGIN_MANIFEST_SCHEMA, plugins: [], skipped: ['profileDir 为空'] };
+    return { schema: PLUGIN_MANIFEST_SCHEMA, plugins: [], skipped: [t(undefined, $r('app.string.platform_sync_manifest_profile_dir_empty'), "profileDir is empty")] };
   }
   const path: string = `${dir}/package.json`;
   try {
     if (!fs.accessSync(path)) {
-      return { schema: PLUGIN_MANIFEST_SCHEMA, plugins: [], skipped: [`找不到 ${path}`] };
+      return { schema: PLUGIN_MANIFEST_SCHEMA, plugins: [], skipped: [tf(undefined, $r('app.string.platform_sync_manifest_not_found'), [path], "'Cannot find ' + path")] };
     }
     const text: string = fs.readTextSync(path);
     return parsePluginManifest(text);
   } catch (e) {
-    return { schema: PLUGIN_MANIFEST_SCHEMA, plugins: [], skipped: [`读取 ${path} 失败`] };
+    return { schema: PLUGIN_MANIFEST_SCHEMA, plugins: [], skipped: [tf(undefined, $r('app.string.platform_sync_manifest_read_failed'), [path], "'Failed to read ' + path")] };
   }
 }
 

@@ -53,7 +53,7 @@ export struct DesktopPluginEntrySwitch {
   }
 
   private submit(enabled: boolean): void {
-    if (this.inFlight || this.busy || !this.togglable || enabled === this.hostEnabled) {
+    if (this.inFlight || this.busy || this.lockedReason !== '' || !this.togglable || enabled === this.hostEnabled) {
       this.checked = this.hostEnabled;
       return;
     }
@@ -75,11 +75,12 @@ export struct DesktopPluginEntrySwitch {
       .key(this.controlId)
       .id(this.controlId)
       // WebUI `PluginManagerPage.tsx:254-272` `RowSwitch`：label = `partToggle`「启用组件 {name}」，
-      // disabled = busy || locked，锁定原因写在 title。
+      // disabled = busy || locked，锁定原因写在 title。锁定条目保持可见但禁用；
+      // busy/inFlight 仅以 opacity + submit 守卫表达（不切 enabled，避免读屏/键盘焦点丢失）。
       .accessibilityText($r('app.string.desktop_plugin_component_toggle', this.title))
       .accessibilityDescription(this.lockedReason)
-      .enabled(this.togglable && !this.busy)
-      .opacity(this.inFlight ? 0.6 : 1)
+      .enabled(this.togglable && this.lockedReason === '')
+      .opacity(this.busy || this.inFlight ? 0.6 : 1)
       .onChange((enabled: boolean): void => { this.submit(enabled); })
       .onKeyEvent((event: KeyEvent): boolean =>
         desktopActivateOnEnter(event, (): void => { this.submit(!this.hostEnabled); }))

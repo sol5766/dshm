@@ -1,0 +1,28 @@
+{
+  "string": [
+    { "name": "desktop_workspace_r14_chat_failed", "value": "当前会话操作失败" },
+    { "name": "desktop_workspace_r14_session_switched", "value": "当前会话已切换" },
+    { "name": "desktop_workspace_r14_switched", "value": "会话已切换" },
+    { "name": "desktop_workspace_r14_send_unconfirmed", "value": "宿主未确认发送" },
+    { "name": "desktop_workspace_r14_stop_unconfirmed", "value": "宿主未确认停止" },
+    { "name": "desktop_workspace_r14_export_unavailable", "value": "当前会话暂不可导出" },
+    { "name": "desktop_workspace_r14_open_feedback_failed", "value": "无法打开反馈弹窗" },
+    { "name": "desktop_workspace_r14_file_picker_unavailable", "value": "无法打开文件选择器" },
+    { "name": "desktop_workspace_r14_read_selected_file_failed", "value": "无法读取所选文件" },
+    { "name": "desktop_workspace_r14_child_readonly", "value": "该子智能体会话为只读" },
+    { "name": "desktop_workspace_r14_child_image_only", "value": "子智能体会话支持图片附件" },
+    { "name": "desktop_workspace_r14_folder_file_hint", "value": "请从工作区文件面板添加目录中的文件" },
+    { "name": "desktop_workspace_r14_clipboard_image_name", "value": "剪贴板图片" },
+    { "name": "desktop_workspace_r14_clipboard_image_read_failed", "value": "%1$s：无法读取剪贴板图片" },
+    { "name": "desktop_workspace_r14_clipboard_empty", "value": "剪贴板中没有可添加的图片或文件" },
+    { "name": "desktop_workspace_r14_clipboard_read_failed", "value": "无法读取剪贴板附件" },
+    { "name": "desktop_workspace_r14_attachment_read_failed", "value": "无法读取所选附件" },
+    { "name": "desktop_workspace_r14_attachment_upload_failed", "value": "%1$s：附件上传失败" },
+    { "name": "desktop_workspace_r14_copied_markdown", "value": "Session 已复制为 Markdown" },
+    { "name": "desktop_workspace_r14_clipboard_write_failed", "value": "无法写入剪贴板，请检查权限后重试" },
+    { "name": "desktop_workspace_r14_save_file_failed", "value": "无法保存文件" },
+    { "name": "desktop_workspace_r14_copy_image_failed", "value": "无法复制图片" },
+    { "name": "desktop_workspace_r14_add_file_failed", "value": "无法添加文件" },
+    { "name": "desktop_workspace_r14_menu_back", "value": "‹  返回" }
+  ]
+}

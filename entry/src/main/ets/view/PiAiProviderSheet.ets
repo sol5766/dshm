@@ -36,6 +36,7 @@ import { protocolLabel } from 'appstate';
 import type { PiAiModelRow, PiAiProviderView, PiAiReasoningProtocol } from 'appstate';
 import { DesktopRetryPolicy } from '../desktop/DesktopRetryPolicy';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
 import { DesktopPiAiModelDiscovery } from '../desktop/DesktopPiAiModelDiscovery';
@@ -134,6 +135,11 @@ export struct PiAiProviderSheet {
   onClose: () => void = () => {
   };
   @State private discovering: boolean = false;
+  /** R13 V-05：EditorFooter 两个按钮的 hover 底（WebUI secondary→hover-solid / primary→primary-hover）。 */
+  @State private cancelHovered: boolean = false;
+  @State private submitHovered: boolean = false;
+  /** R13 V-05：行内「添加模型」.addModelButton hover（interactive-bg-hover）。 */
+  @State private addModelHovered: boolean = false;
   @State private inputCatalogFor: string = '';
   @State private inputCatalog: PiAiModelRow[] = [];
   @State private advanced: boolean = false;
@@ -251,6 +257,9 @@ export struct PiAiProviderSheet {
           this.RetryField()
           this.modelsField()
         }.width('100%').visibility(this.advanced ? Visibility.Visible : Visibility.None)
+          // R13 a11y #6：Visibility 隐藏后仍可能进 Tab/读屏树（WebUI FoldSection 不渲染隐藏内容）。
+          .enabled(this.advanced)
+          .accessibilityLevel(this.advanced ? 'auto' : 'no-hide-descendants')
       } else {
           this.idField()
           this.baseURLField()
@@ -328,6 +337,9 @@ export struct PiAiProviderSheet {
         }
       }.key('desktopPiAiProviderAdvanced').height(28).padding({ left: 4, right: 6 })
         .accessibilitySelected(this.advanced).focusBox(desktopFocusBox()).focusOnTouch(false)
+        // R13 a11y #17：补展开/收起状态描述（R12-9 无障碍键），与 catalog 高级设置钮一致。
+        .accessibilityStateDescription(this.advanced ?
+          $r('app.string.desktop_a11y_section_expanded') : $r('app.string.desktop_a11y_section_collapsed'))
         .onClick((): void => {
           if (this.advanced) { this.cancelModelDrag(); }
           this.advanced = !this.advanced;
@@ -352,23 +364,39 @@ export struct PiAiProviderSheet {
         this.RetryField()
         this.modelsField()
       }.width('100%').visibility(this.advanced ? Visibility.Visible : Visibility.None)
+        // R13 a11y #6：同上，隐藏分支移出 Tab 序与读屏树。
+        .enabled(this.advanced)
+        .accessibilityLevel(this.advanced ? 'auto' : 'no-hide-descendants')
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   private ExistingFooter() {
+    // R13 V-05：EditorFooter 两个动作（ModelsSection.module.css:157-202）：
+    // secondaryButton h36/pad 0 14/r12/14-22/label-primary + 0.5 border-l3 + hover hover-solid；
+    // primaryButton h36/pad 0 14/r12/14-22/button-primary-fill(desktop_action_fill)/foreground + hover primary-hover。
     Row({ space: 8 }) {
       Blank().layoutWeight(1)
       Button(this.existingKeyClearApplied ? $r('app.string.desktop_model_provider_editor_close') :
         $r('app.string.desktop_model_provider_editor_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopPiAiProviderCancel').height(36).borderRadius(Radius.S).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 })
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .key('desktopPiAiProviderCancel').height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal)
+        .padding({ left: 14, right: 14 })
+        .fontColor($r('sys.color.font_primary'))
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+        .backgroundColor(this.cancelHovered && !this.busy ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+        .hoverEffect(HoverEffect.None)
+        .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy).onClick((): void => { if (!this.busy) { this.onClose(); } })
       Button(this.busy ? $r('app.string.desktop_model_provider_editor_applying') :
-        $r('app.string.desktop_model_provider_editor_apply'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
-        .key('desktopPiAiProviderSubmit').height(36).borderRadius(Radius.S).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-        .padding({ left: 16, right: 16 })
+        $r('app.string.desktop_model_provider_editor_apply'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+        .key('desktopPiAiProviderSubmit').height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal)
+        .padding({ left: 14, right: 14 })
+        .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        .backgroundColor(this.submitHovered && this.canSubmit() ? $r('app.color.desktop_approval_primary_hover') :
+          $r('app.color.desktop_action_fill'))
+        .hoverEffect(HoverEffect.None)
+        .onHover((hovered: boolean): void => { this.submitHovered = hovered; })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(this.canSubmit()).onClick((): void => { if (this.canSubmit()) { this.onSubmit(); } })
     }.width('100%')
@@ -839,8 +867,16 @@ export struct PiAiProviderSheet {
           Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
           Text($r('app.string.desktop_model_provider_editor_add_model')).fontSize(Fs.CAPTION)
+            .fontColor($r('sys.color.font_primary'))
         }
-      }.key('desktopPiAiProviderModelAdd').height(34).borderRadius(Radius.S)
+      }.key('desktopPiAiProviderModelAdd').height(32).padding({ left: 10, right: 10 }).borderRadius(Radius.M)
+        // R13 V-05：`.addModelButton`（ModelsSection.module.css:1040-1058）h32/pad 0 10/0.5 border-l3/r12/12-18、
+        // 透明底、hover interactive-bg-hover（desktop_surface_hover）。
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+        .backgroundColor(this.addModelHovered && this.canChangeModelFields() && !this.discovering ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .hoverEffect(HoverEffect.None)
+        .onHover((hovered: boolean): void => { this.addModelHovered = hovered; })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(this.canChangeModelFields() && !this.discovering)
         .onClick((): void => { if (this.canChangeModelFields() && !this.discovering) { this.onAddModel(); } })

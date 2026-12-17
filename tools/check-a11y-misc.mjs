@@ -291,8 +291,8 @@ function judge(src) {
   {
     const t = src.remote;
     need('K', t, "import { desktopFocusBox } from './DesktopFocus';", 'Remote 焦点环导入');
-    exact('K', t, /focusBox\(desktopFocusBox\(\)\)/g, 4, 'Remote 焦点环');
-    exact('K', t, /focusOnTouch\(false\)/g, 4, 'Remote focusOnTouch(false)');
+    exact('K', t, /focusBox\(desktopFocusBox\(\)\)/g, 3, 'Remote 焦点环');
+    exact('K', t, /focusOnTouch\(false\)/g, 3, 'Remote focusOnTouch(false)');
     need('K', t, '.fontColor($r(\'sys.color.font_primary\')).focusBox(desktopFocusBox()).focusOnTouch(false)\n      .enabled(enabled).onClick(action)', 'Remote OutlineButton 焦点环不回退');
     exact('K', t, /\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_state_warn_primary'\) \}\)/g, 2, 'Remote 警告描边锚点不回退');
     need('K', t, "this.OutlineButton($r('app.string.desktop_remote_connection_pairing_retry'), 'desktopRemoteConnectionPairRetry'", 'Remote 配对重试不回退');

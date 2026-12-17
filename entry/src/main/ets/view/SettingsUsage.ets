@@ -69,7 +69,7 @@ export struct SettingsUsage {
         Text($r('app.string.desktop_usage_refresh'))
           .key('desktopUsageRefresh')
           .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.brand'))
+          .fontColor($r('app.color.desktop_state_business_primary'))
           .onClick((): void => this.load())
           .focusable(true)
           .focusBox(desktopFocusBox())

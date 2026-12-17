@@ -57,8 +57,11 @@ import {
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-A2A';
-/** 应用开场白 —— ⚠ 与 agent_config.json 的 extension.opening 逐字一致（两处手工同步） */
-const OPENING: string = '你好，我是 DSHM 智能体，可以帮你新建 AI 会话，开始一段对话。';
+/**
+ * 应用开场白 —— base 资源值与 agent_config.json 的 extension.opening 逐字一致（手工同步）；
+ * en_US 资源为英文。资源取不到时回落英文常量（不出现中文字面量）。
+ */
+const OPENING_FALLBACK: string = 'Hi, I am the DSHM agent. I can start a new AI session for you.';
 
 /** Execute 产物负载（application/json） */
 interface ExecuteResult {
@@ -164,6 +167,16 @@ export default class AgentExtAbility extends AgentExtensionAbility {
     this.server?.stop();
   }
 
+  /** 取本地化文案；资源不可用时回落英文常量。 */
+  private t(id: Resource, fallback: string): string {
+    try {
+      const text: string = this.context.resourceManager.getStringSync(id.id);
+      return text.length > 0 ? text : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
   /** Execute：白名单唯一动作 = 新建会话（fail-closed，识别不出就 REJECTED） */
   private handleExecute(context: RequestContext): void {
     const taskId: string = context.getTaskId() ?? '';
@@ -172,12 +185,17 @@ export default class AgentExtAbility extends AgentExtensionAbility {
       return;
     }
     const userInput: string = context.getUserInput();
-    const hit: boolean = userInput.indexOf('新建会话') >= 0 || userInput.indexOf('new-session') >= 0 ||
-      userInput.indexOf('新建') >= 0;
-    this.server?.updateStatus(taskId, this.buildStatus(TaskState.WORKING, 'DSHM 收到指令，正在处理…'));
+    /* 中文与英文口语都命中（小写化后匹配；保留既有 new-session 连字符写法）。 */
+    const lowered: string = userInput.toLowerCase();
+    const hit: boolean = userInput.indexOf('新建会话') >= 0 || userInput.indexOf('新建') >= 0 ||
+      lowered.indexOf('new-session') >= 0 || lowered.indexOf('new session') >= 0 ||
+      lowered.indexOf('start a new session') >= 0;
+    this.server?.updateStatus(taskId, this.buildStatus(TaskState.WORKING,
+      this.t($r('app.string.platform_agent_processing'), 'DSHM received the command, processing…')));
     if (!hit) {
       this.server?.updateStatus(taskId,
-        this.buildStatus(TaskState.REJECTED, '暂不支持该指令，当前仅支持「新建会话」。'));
+        this.buildStatus(TaskState.REJECTED,
+          this.t($r('app.string.platform_agent_unsupported'), 'Unsupported command. Only "New session" is supported.')));
       hilog.info(DOMAIN, TAG, 'Execute 未命中白名单，已 REJECTED');
       return;
     }
@@ -193,7 +211,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
       lastChunk: true
     };
     this.server?.addArtifact(taskId, artifact);
-    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '已在 DSHM 中新建会话。'));
+    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED,
+      this.t($r('app.string.platform_agent_session_started'), 'A new session has been started in DSHM.')));
   }
 
   /** PerceptionSuggest：小艺初始化期间来询推荐 chips（AgentChips 报文格式） */
@@ -204,8 +223,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
       return;
     }
     const candidate: SuggestionCandidate = {
-      text: '新建 DSHM 会话',
-      reply: '打开 DSHM 新建会话'
+      text: this.t($r('app.string.platform_agent_chip_text'), 'New DSHM session'),
+      reply: this.t($r('app.string.platform_agent_chip_reply'), 'Open DSHM and start a new session')
     };
     const chips: ChipsData = { suggestionCandidates: [candidate] };
     const part: Part = { mediaType: 'application/json', data: chips };
@@ -216,7 +235,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
       lastChunk: true
     };
     this.server?.addArtifact(taskId, artifact);
-    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '推荐已生成'));
+    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED,
+      this.t($r('app.string.platform_agent_chips_done'), 'Suggestions ready')));
   }
 
   /** GetOpening：小艺初始化期间来询开场白（与 AgentCard extension.opening 一致） */
@@ -226,7 +246,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
       hilog.warn(DOMAIN, TAG, 'GetOpening 无 taskId，忽略');
       return;
     }
-    const part: Part = { mediaType: 'text/plain', text: OPENING };
+    const opening: string = this.t($r('app.string.platform_agent_opening'), OPENING_FALLBACK);
+    const part: Part = { mediaType: 'text/plain', text: opening };
     const artifact: TaskArtifactParam = {
       artifactId: 'opening',
       parts: [part],
@@ -234,7 +255,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
       lastChunk: true
     };
     this.server?.addArtifact(taskId, artifact);
-    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '开场白已返回'));
+    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED,
+      this.t($r('app.string.platform_agent_opening_done'), 'Opening returned')));
   }
 
   /** 构造状态更新（AGENT 角色 + 单文本 part） */

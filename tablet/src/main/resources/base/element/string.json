@@ -907,6 +907,66 @@
     {
       "name": "perm_privacy_window_reason",
       "value": "开启会话防截屏，防止会话内容被截屏或录屏"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "接收其他应用分享的文本、图片或文件"
+    },
+    {
+      "name": "desktop_task_notify_title",
+      "value": "DSHM 任务"
+    },
+    {
+      "name": "desktop_task_notify_turn",
+      "value": "第 %1$d 轮"
+    },
+    {
+      "name": "desktop_task_notify_running",
+      "value": "正在执行"
+    },
+    {
+      "name": "desktop_task_notify_progress_channel",
+      "value": "DSHM 任务进行中"
+    },
+    {
+      "name": "desktop_task_notify_failed",
+      "value": "任务失败"
+    },
+    {
+      "name": "desktop_task_notify_done",
+      "value": "任务完成"
+    },
+    {
+      "name": "desktop_task_notify_done_secs",
+      "value": "已完成 · 耗时 %1$d 秒"
+    },
+    {
+      "name": "desktop_task_notify_exec_failed",
+      "value": "执行失败"
+    },
+    {
+      "name": "desktop_task_notify_exec_done",
+      "value": "已完成"
+    },
+    {
+      "name": "desktop_task_notify_screen_off",
+      "value": "熄灭"
+    },
+    {
+      "name": "desktop_task_notify_screen_on",
+      "value": "点亮"
+    },
+    {
+      "name": "desktop_task_notify_window_session",
+      "value": "会话窗：%1$s"
+    },
+    {
+      "name": "desktop_task_notify_window_session_plain",
+      "value": "会话窗"
+    },
+    {
+      "name": "desktop_task_notify_window_main",
+      "value": "主窗"
     }
   ]
 }

@@ -187,7 +187,7 @@ export {
   uriFromPath
 } from './system/FilePreview';
 /** E147：字符串资源取值入口（状态字符串不能用 `$r`，须经此函数） */
-export { localized, localizedOr } from './system/Strings';
+export { localized, localizedOr, localizedArgs, bindStringsContext, boundStringsContext, t, tf } from './system/Strings';
 
 // ── 窗口与形态 ──
 export {

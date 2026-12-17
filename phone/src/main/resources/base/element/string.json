@@ -1079,6 +1079,58 @@
     {
       "name": "share_receiver_desc",
       "value": "接收其他应用分享的文本、图片或文件"
+    },
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "DSHM 任务"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "第 %d 轮"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "正在执行"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "DSHM 任务进行中"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "任务失败"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "任务完成"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "已完成 · 耗时 %d 秒"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "执行失败"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "已完成"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "恢复异常：%s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "会话窗：%s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "会话窗"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "主窗"
     }
   ]
 }

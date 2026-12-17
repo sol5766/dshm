@@ -27,6 +27,8 @@ export struct DesktopTimelineSettings {
   @State private edits: DesktopPluginEdit[] = [];
   @State private periods: DesktopTimelinePeriod[] = [];
   @State private level: number = -1;
+  @State private hoveredSave: boolean = false;
+  @State private hoveredAddPeriod: boolean = false;
   private active: boolean = false;
   private nextId: number = 0;
   private lastFeedback: string = '';
@@ -195,6 +197,10 @@ export struct DesktopTimelineSettings {
     return this.edits.length > 0 || desktopTimelinePeriodEdits(this.document?.value, this.periods).length > 0;
   }
 
+  private saveEnabled(): boolean {
+    return this.canEdit() && this.dirty() && this.valid() && !this.conflict;
+  }
+
   private async save(): Promise<void> {
     const host = this.host;
     const document = this.document;
@@ -348,16 +354,28 @@ export struct DesktopTimelineSettings {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_timeline_settings')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
         if (this.document !== undefined && this.dirty()) {
+          // R14 V-04：ghost md（Button.module.css .button.md h36 / pad 0 14 / r12 / 14px / label-primary）。
           Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineDiscard').enabled(!this.saving && !this.reading)
+            .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.discard(); }).hoverEffect(HoverEffect.Auto)
         }
         if (this.document !== undefined) {
-          Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
-            .key('desktopTimelineSave').enabled(this.canEdit() && this.dirty() && this.valid() && !this.conflict)
+          // R14 V-04：.timeline-primary（pad 8 14、label-primary 底、bg-base 字、r12、disabled .4、hover primary-hover）。
+          Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'), {
+            type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL
+          }).key('desktopTimelineSave').enabled(this.saveEnabled())
+            .height(38).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .fontSize(Fs.SECONDARY)
+            .backgroundColor(this.hoveredSave && this.saveEnabled() ? $r('app.color.desktop_approval_primary_hover') :
+              $r('app.color.desktop_action_fill'))
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .opacity(this.saveEnabled() ? 1 : 0.4)
+            .onHover((hovered: boolean): void => { this.hoveredSave = hovered && this.saveEnabled(); })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.save(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.save(); }).hoverEffect(HoverEffect.None)
         }
       }.width('100%')
       if (this.reading) { LoadingProgress().width(22).height(22).color($r('sys.color.font_tertiary')) }
@@ -421,10 +439,26 @@ export struct DesktopTimelineSettings {
         ForEach(this.periods, (row: DesktopTimelinePeriod, index: number): void => {
           this.Period(row, index)
         }, (row: DesktopTimelinePeriod, index: number): string => String(row.id) + ':' + index + ':' + row.hour)
-        Button($r('app.string.desktop_timeline_add_level'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTimelineAddPeriod').enabled(this.canEdit() && this.canAddPeriod())
+        // R14 V-19：.timeline-add-level（全宽 min-height 52、1.5 dashed hairline-l2、r12、label-secondary；
+        // hover 描边/字 business、底 bg-layer-1，timeline.css:320,352）。
+        Button($r('app.string.desktop_timeline_add_level'), {
+          type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL
+        }).key('desktopTimelineAddPeriod').enabled(this.canEdit() && this.canAddPeriod())
+          .width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+          .fontSize(Fs.COMPACT)
+          .fontColor(this.hoveredAddPeriod ? $r('app.color.desktop_state_business_primary') :
+            $r('app.color.desktop_surface_label_secondary'))
+          .backgroundColor(this.hoveredAddPeriod ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
+          .border({
+            width: 1.5, style: BorderStyle.Dashed,
+            color: this.hoveredAddPeriod ? $r('app.color.desktop_state_business_primary') :
+              $r('app.color.desktop_hairline_l2')
+          })
+          .onHover((hovered: boolean): void => {
+            this.hoveredAddPeriod = hovered && this.canEdit() && this.canAddPeriod();
+          }).hoverEffect(HoverEffect.None)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.addPeriod(); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.addPeriod(); })
         if (!this.valid() && this.dirty()) {
           Text($r('app.string.desktop_timeline_invalid')).fontSize(Fs.COMPACT)
             .fontColor($r('app.color.desktop_state_error_primary'))

@@ -66,6 +66,7 @@ export struct DesktopBrowserPane {
   @State private canBack: boolean = false;
   @State private canForward: boolean = false;
   @State private addressFocused: boolean = false;
+  @State private restoreHovered: boolean = false;
   private controller: webview.WebviewController = new webview.WebviewController();
   private unbindRefresh?: () => void;
   private history: DesktopBrowserHistory = { entries: [], index: -1 };
@@ -361,8 +362,16 @@ export struct DesktopBrowserPane {
             .fontColor($r('app.color.desktop_surface_label_tertiary')).textAlign(TextAlign.Center)
           Text(this.savedAddress).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))
             .textAlign(TextAlign.Center).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button($r('app.string.desktop_browser_restore'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopBrowserRestore').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.navigate(this.savedAddress); }).hoverEffect(HoverEffect.Auto)
+          // BrowserBody.tsx:124-126 `Button variant="primary" size="sm"`：Button.module.css `.sm`(h28/r8/12-18/pad 0 10) +
+          // `.primary`(label-primary 底/foreground 字/hover primary-hover/disabled .4)。
+          Button($r('app.string.desktop_browser_restore'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+            .key('desktopBrowserRestore').focusBox(desktopFocusBox()).focusOnTouch(false)
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .height(28).borderRadius(Radius.S).padding({ left: 10, right: 10, top: 0, bottom: 0 })
+            .backgroundColor(this.restoreHovered ? $r('app.color.desktop_approval_primary_hover') :
+              $r('app.color.desktop_action_fill'))
+            .onHover((hovered: boolean): void => { this.restoreHovered = hovered; })
+            .onClick((): void => { this.navigate(this.savedAddress); }).hoverEffect(HoverEffect.None)
           Blank()
         }.width('100%').layoutWeight(1).alignItems(HorizontalAlign.Center).padding(24)
       } else {

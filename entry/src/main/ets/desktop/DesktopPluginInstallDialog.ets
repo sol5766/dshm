@@ -1,4 +1,5 @@
 import { LengthMetrics, window } from '@kit.ArkUI';
+import { accessibility } from '@kit.AccessibilityKit';
 import { preferences } from '@kit.ArkData';
 import { copyText } from 'platform';
 import { StartupFrameCallback } from '../common/DesktopStartup';
@@ -28,6 +29,7 @@ export struct DesktopPluginInstallDialog {
   @State private registryMenuOpen: boolean = false;
   @State private guideOpen: boolean = false;
   @State private inputFocused: boolean = false;
+  private lastAnnounced: string = '';
   @State private hoverKey: string = '';
   @State private registryPopupWidth: number = 440;
   private openRegistryAfterEdit: boolean = false;
@@ -164,6 +166,43 @@ export struct DesktopPluginInstallDialog {
     }
   }
 
+  private fillTemplate(res: Resource, value: string): string {
+    const raw = this.localizedResourceText(res);
+    if (raw.includes('%1$s')) { return raw.replace('%1$s', value); }
+    if (raw.includes('%s')) { return raw.replace('%s', value); }
+    return raw;
+  }
+
+  /** 取错误 ResourceStr 的文本给读屏播报用（无参资源/字符串；取不到则跳过）。 */
+  private safeText(value: ResourceStr): string {
+    if (typeof value === 'string') { return value; }
+    return this.localizedResourceText(value);
+  }
+
+  /** SDK 无 live region：错误行出现时单次 announce（R13 a11y #8）。 */
+  private announce(value: ResourceStr): void {
+    const text = this.safeText(value).trim();
+    if (text === '' || text === this.lastAnnounced) { return; }
+    this.lastAnnounced = text;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private announceOnAppear(value: ResourceStr): void {
+    this.announce(value);
+  }
+
+  /** 取错误 ResourceStr 的本地化文本（供输入框 accessibilityDescription 使用）。 */
+  private inputProblemDescription(): string {
+    return this.installer.hasProblem() ? this.safeText(this.inputProblemText()) : '';
+  }
+
   private registryAnchorAppeared(): void {
     if (!this.openRegistryAfterEdit) { return; }
     this.openRegistryAfterEdit = false;
@@ -225,7 +264,7 @@ export struct DesktopPluginInstallDialog {
     if (/already installed/i.test(raw)) { return $r('app.string.desktop_plugin_install_problem_installed'); }
     if (/ships with DSH|provided by DSH/i.test(raw)) { return $r('app.string.desktop_plugin_install_problem_shipped'); }
     if (/declares no (dsh\.)?bundle/i.test(raw)) {
-      return $r('app.string.desktop_plugin_install_problem_not_bundle', raw);
+      return this.fillTemplate($r('app.string.desktop_plugin_install_problem_not_bundle'), raw);
     }
     if (/does not exist|no readable package\.json|names no package/i.test(raw)) {
       return $r('app.string.desktop_plugin_install_problem_not_package');
@@ -237,9 +276,9 @@ export struct DesktopPluginInstallDialog {
       return $r('app.string.desktop_plugin_install_problem_network');
     }
     if (/absolute path|relative path|package name|tarball|git (address|url|shorthand)|invalid spec|unsupported/i.test(raw)) {
-      return $r('app.string.desktop_plugin_install_problem_invalid', raw);
+      return this.fillTemplate($r('app.string.desktop_plugin_install_problem_invalid'), raw);
     }
-    return $r('app.string.desktop_plugin_install_problem_unknown', raw);
+    return this.fillTemplate($r('app.string.desktop_plugin_install_problem_unknown'), raw);
   }
 
   @Builder
@@ -268,6 +307,7 @@ export struct DesktopPluginInstallDialog {
       .accessibilityText(this.installer.mirrorRecovery ?
         $r('app.string.desktop_plugin_install_github_package_label') :
         $r('app.string.desktop_plugin_install_spec_label'))
+      .accessibilityDescription(this.inputProblemDescription())
       .onChange((value: string, preview?: PreviewText): void => {
         this.inputComposing = (preview?.value.length ?? 0) > 0;
         if (value !== this.installer.spec) {
@@ -289,6 +329,7 @@ export struct DesktopPluginInstallDialog {
       Text(this.inputProblemText()).key('desktopPluginInstallInputError')
         .width('100%').fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .inputError 12/18
         .fontColor($r('app.color.desktop_state_error_primary')).copyOption(CopyOptions.InApp)
+        .onAppear((): void => { this.announceOnAppear(this.inputProblemText()); })
     } else if (this.templateHint() !== undefined) {
       Text(this.templateHint() ?? '').key('desktopPluginInstallTemplateHint')
         .width('100%').fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .templateHint 12/18
@@ -366,7 +407,7 @@ export struct DesktopPluginInstallDialog {
           Text(this.registryLabel(registry)).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .registryTitle 13/20
             .fontColor($r('sys.color.font_primary')).flexShrink(1)
           if (this.registryOptionHost(registry) !== '') {
-            Text(this.registryOptionHost(registry)).fontSize(Fs.CAPTION) // token-exempt: .registryHint 12/18
+            Text(this.registryOptionHost(registry)).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: .registryHint 12/18
               .fontColor($r('sys.color.font_tertiary')).flexShrink(1)
           }
         }.width('100%').alignItems(VerticalAlign.Center).padding({ left: 10, right: 10, top: 8, bottom: 8 })
@@ -413,6 +454,7 @@ export struct DesktopPluginInstallDialog {
             .width('100%').margin({ left: 26 })
             .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .inputError 12/18
             .fontColor($r('app.color.desktop_state_error_primary'))
+            .onAppear((): void => { this.announce($r('app.string.desktop_plugin_registry_invalid')); })
         }
         Text($r('app.string.desktop_plugin_registry_custom_hint'))
           .width('100%').margin({ left: 26 })
@@ -475,7 +517,7 @@ export struct DesktopPluginInstallDialog {
   private MirrorPackageGuide() {
     Column({ space: 7 }) {
       Text($r('app.string.desktop_plugin_install_github_guide_title')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
-      Text($r('app.string.desktop_plugin_install_github_guide_hint')).fontSize(Fs.CAPTION)
+      Text($r('app.string.desktop_plugin_install_github_guide_hint')).fontSize(Fs.CAPTION).lineHeight(18)
         .fontColor($r('sys.color.font_secondary'))
       Row({ space: 6 }) {
         Text($r('app.string.desktop_plugin_install_github_example_label')).fontSize(Fs.CAPTION)
@@ -541,7 +583,7 @@ export struct DesktopPluginInstallDialog {
           .copyOption(CopyOptions.InApp)
       }
       if (this.installer.source) {
-        Text(this.installer.source).key('desktopPluginInstallSource').fontSize(Fs.CAPTION)
+        Text(this.installer.source).key('desktopPluginInstallSource').fontSize(Fs.CAPTION).lineHeight(18)
           .fontFamily(this.codeFamily).fontColor($r('sys.color.font_tertiary'))
           .copyOption(CopyOptions.InApp)
       }
@@ -1112,24 +1154,42 @@ export struct DesktopPluginInstallDialog {
     }.width('100%').padding(this.headerPadding())
   }
 
+  private dialogTitle(): Resource {
+    if (this.wizardPhase()) { return this.phaseTitle(); }
+    if (this.installer.canRecoverGithub()) {
+      return this.installer.githubTimedOut() ? $r('app.string.desktop_plugin_install_github_timeout_title') :
+        $r('app.string.desktop_plugin_install_github_failed_title');
+    }
+    if (this.installer.phase === 'review') {
+      const refused = this.installer.refused();
+      return refused ? $r('app.string.desktop_plugin_install_refused_title') :
+        $r('app.string.desktop_plugin_install_confirm_title');
+    }
+    return $r('app.string.desktop_plugin_install_add');
+  }
+
   @Builder
   private ErrorLines() {
     if (this.installer.bundleNotice) {
       Text(this.bundleMessage()).key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
         .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+        .onAppear((): void => { this.announce(this.bundleMessage()); })
     } else if (this.installer.compatibility !== undefined) {
       DesktopPluginCompatibilityNotice({ problem: this.installer.compatibility })
     } else if (this.installer.catalogTargetChanged) {
       Text($r('app.string.desktop_plugin_install_catalog_stale')).key('desktopPluginInstallCatalogStale')
         .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+        .onAppear((): void => { this.announce($r('app.string.desktop_plugin_install_catalog_stale')); })
     } else if (this.installer.hasProblem() && this.installer.phase !== 'failed') {
       Text(this.problemText())
         .key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
         .fontColor($r('app.color.desktop_state_error_primary')).width('100%').copyOption(CopyOptions.InApp)
+        .onAppear((): void => { this.announce(this.problemText()); })
     } else if (this.failureRawDiagnostic() !== '') {
       Text(this.failureRawDiagnostic())
         .key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
         .fontColor($r('app.color.desktop_state_error_primary')).width('100%').copyOption(CopyOptions.InApp)
+        .onAppear((): void => { this.announce(this.failureRawDiagnostic()); })
     }
   }
 
@@ -1199,6 +1259,7 @@ export struct DesktopPluginInstallDialog {
         }.width('100%').alignItems(HorizontalAlign.Start)
       }
     }.key('desktopPluginInstallDialog').width('100%').alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG).accessibilityText(this.dialogTitle())
       .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

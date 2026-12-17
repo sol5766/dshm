@@ -10,6 +10,20 @@ const require = createRequire(import.meta.url);
 const appRequire = createRequire(new URL('../hostcore/app/dshm-installer.js', import.meta.url));
 const root = fs.mkdtempSync(join(tmpdir(), 'review-production-'));
 const read = p => fs.readFileSync(p, 'utf8');
+/* R14-10：sync/* 文案已资源化到 platform HAR；按 base 资源真值解析 $r/t/tf。 */
+const baseStrings = JSON.parse(read('platform/src/main/resources/base/element/string.json')).string;
+const baseMap = new Map(baseStrings.map((item) => [item.name, item.value]));
+const resName = (ref) => String(ref && ref.id ? ref.id : ref).replace(/^app\.string\./, '');
+const $r = (name) => ({ id: resName(name) });
+const t = (ctx, ref, fallback) => baseMap.get(resName(ref)) ?? fallback ?? '';
+const tf = (ctx, ref, args, fallback) => {
+  let text = baseMap.get(resName(ref)) ?? fallback ?? '';
+  for (let i = 0; i < (args || []).length; i++) {
+    text = text.split('%' + (i + 1) + '$d').join(String(args[i])).split('%' + (i + 1) + '$s').join(String(args[i]));
+  }
+  return text;
+};
+const resDeps = { $r, t, tf };
 function ets(text, result, deps) {
   const code = text.replace(/^import[\s\S]*?from '[^']+';\n/gm, '')
     .replace(/^export \{[^\n]+\} from '[^']+';\n/gm, '').replaceAll('export ', '');
@@ -21,7 +35,7 @@ try {
     module: { exports: {} }, exports: {}, __dirname: process.cwd() + '/hostcore/app', process, console, Buffer, URL, setTimeout, clearTimeout };
   vm.runInNewContext(installer + '\nmodule.exports.dependencyValueFor = dependencyValueFor; module.exports.parseNpm = parseNpm; module.exports.parseGitHub = parseGitHub;', context);
   const api = context.module.exports;
-  const manifest = ets(read('platform/src/main/ets/sync/PluginManifest.ets'), '({parsePluginManifest,toInstallPayload})', {});
+  const manifest = ets(read('platform/src/main/ets/sync/PluginManifest.ets'), '({parsePluginManifest,toInstallPayload})', { ...resDeps });
   const restoreText = read('platform/src/main/ets/sync/PluginRestore.ets');
   const restoreStart = restoreText.indexOf('export function restoreInstallSpec(');
   const restore = ets(restoreText.slice(restoreStart, restoreText.indexOf('\n/**', restoreStart)), 'restoreInstallSpec', {});
@@ -46,12 +60,13 @@ try {
   console.log('R4 producer→manifest→payload→restore→real parser 7/7 PASS');
 
   const taskText = read('platform/src/main/ets/sync/SyncTask.ets');
-  const Task = ets(taskText, 'SyncTask', {});
+  const Task = ets(taskText, 'SyncTask', { ...resDeps });
   const uploadText = read('platform/src/main/ets/sync/UploadRunner.ets');
   async function cancelUpload(text, rejectHash) {
     const task = new Task();
     let enableCalls = 0, sinkAfter = 0, stageCount = 0, hashCount = 0;
     const run = ets(text, 'runUpload', {
+      ...resDeps,
       SyncTask: Task, initialProgress: () => ({ succeeded: 0, failed: 0, skipped: 0, preparedBytes: 0 }),
       UploadStage: {}, UnitOutcome: {}, UNIT_METADATA_SCHEMA: 1, UnitKind: {},
       openStore: async () => ({ ok: true, value: {} }),
@@ -154,6 +169,11 @@ try {
     unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync
   };
   const assetDeps = {
+    ...resDeps,
+    SYNC_TABLE_NAME: 'sync_units', SYNC_DB_NAME: 'DSHM.db',
+    SYNC_CONTAINER: 'DSHM', SYNC_CLOUD_OBJECT_TYPE: 'dshmsyncunits',
+    SYNC_COLUMNS: [], SYNC_COLUMN_COUNT: 12,
+    contractProblems: () => [], contractText: () => '',
     fileUri: { getUriFromPath: p => require('node:url').pathToFileURL(p).href },
     fs: io, SyncTask: Task, relationalStore: { AssetStatus: {}, ConflictResolution: {} },
     sha256OfFile: async p => require('node:crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex')
@@ -164,13 +184,16 @@ try {
   assets.discardUnregisteredAsset(first.value); assert.equal(fs.existsSync(first.value.path), false);
   const second = assets.stageAsset(ctx, input, 'skill/global/unit'); assert(second.ok);
   let registered;
-  await assets.upsertUnit({ insert: async (_table, row) => { registered = row; } },
+  await assets.upsertUnit({ insert: async (table, row) => { if (table === 'sync_units') registered = row; } },
     { unitId: 'unit', sha256: require('node:crypto').createHash('sha256').update('SAME').digest('hex') }, second.value, new Task());
   assets.discardUnregisteredAsset(second.value); assert(fs.existsSync(second.value.path));
-  const reusable = await assets.reusableAsset({ querySql: async () => ({
-    goToFirstRow: async () => true, getColumnIndex: p => p,
-    getString: () => registered.sha256, getAsset: () => registered.payload, close: async () => {}
-  }) }, 'unit', registered.sha256, new Task());
+  /* 账本查询结果集：列按 SELECT 的 path/sha256/size 取值（reusableAsset 先查本地账本）。 */
+  const ledgerRow = { path: second.value.path, sha256: registered.sha256, size: String(second.value.size) };
+  const ledgerRows = () => ({
+    goToFirstRow: async () => true, isColumnNull: () => false, getColumnIndex: p => p,
+    getString: p => ledgerRow[p], getAsset: () => registered.payload, close: async () => {}
+  });
+  const reusable = await assets.reusableAsset({ querySql: async () => ledgerRows() }, 'unit', registered.sha256, new Task());
   assert.equal(reusable.path, second.value.path);
   const binary = Buffer.from([0, 255, 13, 10, 128]);
   fs.writeFileSync(input, binary);
@@ -178,7 +201,7 @@ try {
   assert.equal(staged.ok, true);
   assert.deepEqual(fs.readFileSync(staged.value.path), binary);
   assert.equal(staged.value.size, String(binary.length));
-  assert.equal(require('node:url').fileURLToPath(staged.value.uri), staged.value.path);
+  assert.equal(require('node:path').resolve(require('node:url').fileURLToPath(staged.value.uri)), require('node:path').resolve(staged.value.path));
   assets.discardUnregisteredAsset(staged.value);
   const big = root + '/large'; fs.truncateSync(input, 513 * 1024 * 1024);
   const refused = assets.stageAsset(ctx, input, 'large'); assert.equal(refused.ok, false);
@@ -201,8 +224,9 @@ try {
     assert.match(safeBudget(ctx, input, 'large').error, /512 MiB/);
     const badReuse = ets(storeText.replace('digest === sha && fs.statSync(asset.path).size === Number(asset.size)', 'true'), 'reusableAsset', assetDeps);
     fs.writeFileSync(second.value.path, 'EDIT');
-    const rows = { querySql: async () => ({ goToFirstRow: async () => true, getColumnIndex: p => p,
-      getString: () => registered.sha256, getAsset: () => registered.payload, close: async () => {} }) };
+    const rows = { querySql: async () => ({
+      goToFirstRow: async () => true, isColumnNull: () => false, getColumnIndex: p => p,
+      getString: p => ledgerRow[p], getAsset: () => registered.payload, close: async () => {} }) };
     assert.equal(await assets.reusableAsset(rows, 'unit', registered.sha256, new Task()), undefined);
     assert.notEqual(await badReuse(rows, 'unit', registered.sha256, new Task()), undefined);
     console.log('R8 removed-budget/unchecked-reuse mutation contrasts 2/2 PASS');

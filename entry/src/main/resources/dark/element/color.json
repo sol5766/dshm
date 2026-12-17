@@ -356,6 +356,10 @@
     {
       "name": "desktop_tooltip_fill",
       "value": "#43454A"
+    },
+    {
+      "name": "onboarding_secondary_fill",
+      "value": "#48494C"
     }
   ]
 }

@@ -210,6 +210,8 @@ export struct DesktopPresetGuide {
           .focusable(this.showingUsage).align(Alignment.TopStart).edgeEffect(EdgeEffect.None)
       }.width('100%').layoutWeight(1)
     }.key('desktopPresetGuide').width('100%').height('100%')
+      // Modal.tsx:67-69 role="dialog" 带名：读屏打开引导时播报「对话框 + 预设名」；初始焦点落在默认页签（defaultFocus）。
+      .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText(this.presetName)
       .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 

@@ -1,6 +1,7 @@
 import { SessionHub, SettingsWriteOutcome, Fs, Radius } from 'appstate';
 import type { SettingItem, SettingsWriteRecovery, SettingsWriteResult } from 'appstate';
 import { image } from '@kit.ImageKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { publishDesktopAppearance } from './DesktopAppearance';
 import { DESKTOP_CODE_SIZE, DESKTOP_TERMINAL_SIZE, DESKTOP_TEXT_SIZE, DESKTOP_THEME_NS,
   desktopAppearance, desktopFontDocumentValue, desktopFontInputValue, desktopFontSize } from './DesktopTheme';
@@ -383,7 +384,9 @@ export struct DesktopThemeSettings {
   private pendingGeneration: Map<string, number> = new Map<string, number>();
   /** 本组件当前认账的宿主世代。 */
   private hostGeneration: number = -1;
-  @State private problem: string = '';
+  /** R13 a11y #10：保存失败文本（WebUI `.error` role="alert" 对应）变化时单次播报。 */
+  @State @Watch('problemChanged') private problem: string = '';
+  private announcedProblem: string = '';
   @State private problemField: string = '';
   /** 字体行正在输入的草稿（含尚未 blur 的），页面关闭时由父组件兜底提交。 */
   private drafts: Map<string, string> = new Map<string, string>();
@@ -606,6 +609,21 @@ export struct DesktopThemeSettings {
     if (field === 'textFontFamily') { return copy.textFamilyTitle; }
     if (field === 'codeFontFamily') { return copy.codeFamilyTitle; }
     return copy.terminalFamilyTitle;
+  }
+
+  /** R13 a11y #10：错误文本去重单次播报（同仓 TimelineSettings/CredentialSheet 惯用 announce 事件）。 */
+  private problemChanged(): void {
+    if (this.problem.length === 0) { this.announcedProblem = ''; return; }
+    if (this.problem === this.announcedProblem) { return; }
+    this.announcedProblem = this.problem;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = this.problem;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private showProblem(field: string, message: string): void {

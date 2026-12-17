@@ -10,8 +10,13 @@ export struct DesktopMarketInstallConfirm {
   choice: DesktopMarketInstallChoice = { indexUrl: '', name: '', title: '', author: '', artwork: '', version: '',
     spec: '', registry: '', sourceType: '', sourceRegistry: '', repository: '', commit: '', directory: '', exempted: false };
   @Prop codeFamily: string = 'monospace';
+  @State private hoverFooter: string = '';
   onCancel: () => void = (): void => {};
   onConfirm: () => void = (): void => {};
+
+  private setHover(key: string, isHover: boolean): void {
+    if (isHover) { this.hoverFooter = key; } else if (this.hoverFooter === key) { this.hoverFooter = ''; }
+  }
 
   /** WebUI DiscoverSection.tsx:436 `Modal onClose={onCancel}`：无修饰 Escape 等同取消，不触发安装确认。 */
   private dialogEscape(event: KeyEvent): boolean {
@@ -94,12 +99,27 @@ export struct DesktopMarketInstallConfirm {
       }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 8 }).alignItems(HorizontalAlign.Start)
       Row({ space: 8 }) {
         Blank().layoutWeight(1)
-        Button($r('app.string.desktop_market_confirm_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
+        // WebUI 确认弹层 footer 是标准 md 按钮：outline cancel（h36/r12/0 14/13 14/22/0.5 border-l3，
+        // hover interactive-bg-hover）+ primary confirm（label-primary 底 / label-primary-foreground 字，
+        // hover approval-primary-hover）。
+        Button($r('app.string.desktop_market_confirm_cancel'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+          .backgroundColor(this.hoverFooter === 'cancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .onHover((isHover: boolean): void => { this.setHover('cancel', isHover); })
           .key('desktopMarketInstallConfirmCancel').onClick(this.onCancel)
-          .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.Auto)
-        Button($r('app.string.desktop_market_confirm_install'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+          .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.None)
+        Button($r('app.string.desktop_market_confirm_install'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .backgroundColor(this.hoverFooter === 'confirm' ? $r('app.color.desktop_approval_primary_hover') :
+            $r('app.color.desktop_surface_label_primary'))
+          .onHover((isHover: boolean): void => { this.setHover('confirm', isHover); })
           .key('desktopMarketInstallConfirmApply').defaultFocus(true).onClick(this.onConfirm)
-          .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.Auto)
+          .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.None)
       }.width('100%').padding({ left: 24, right: 24, bottom: 24 }).margin({ top: 20 })
     }.key('desktopMarketInstallConfirm').width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)

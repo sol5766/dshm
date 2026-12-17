@@ -27,6 +27,7 @@
 import { speechRecognizer } from '@kit.CoreSpeechKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { i18n } from '@kit.LocalizationKit';
 
 /*
  * 转写文本合并（`SpeechTranscriptState` / `emptySpeechTranscript` /
@@ -279,18 +280,19 @@ export class SystemSpeechRecognizer {
      * 【为什么 short 不显式传】默认值就是 short；显式写 `recognizerMode: 'short'`
      * 在老版本 SDK 上会走"未知模式"分支（offline 引擎只认默认与 long）。
      */
+    const locale: SpeechLocaleParams = systemSpeechLocale();
     const params: speechRecognizer.CreateEngineParams = {
-      language: 'zh-CN',
+      language: locale.language,
       online: 1
     };
     if (this.mode === 'long') {
       const extra: Record<string, Object> = {};
-      extra.locate = 'CN';
+      extra.locate = locale.locate;
       extra.recognizerMode = 'long';
       params.extraParams = extra;
     } else {
       const extraShort: Record<string, Object> = {};
-      extraShort.locate = 'CN';
+      extraShort.locate = locale.locate;
       params.extraParams = extraShort;
     }
     this.engine = await speechRecognizer.createEngine(params);
@@ -445,6 +447,55 @@ export class SystemSpeechRecognizer {
 }
 
 /** 极简 sleep（ArkTS 无内置 promise 版）。 */
+interface SpeechLocaleParams {
+  language: string;
+  locate: string;
+}
+
+/**
+ * 系统语言 → 识别引擎 language/locate。
+ * zh→zh-CN/CN（繁体 zh-TW/TW）、en→en-US/US、ja→ja-JP/JP、de→de-DE/DE、fr→fr-FR/FR、
+ * es→es-ES/ES、ru→ru-RU/RU、pt→pt-BR/BR；其它/异常一律回落 zh-CN/CN。
+ */
+function systemSpeechLocale(): SpeechLocaleParams {
+  let language: string = 'zh-CN';
+  let locate: string = 'CN';
+  try {
+    const raw: string = i18n.System.getSystemLanguage().toLowerCase();
+    const base: string = raw.split('-')[0];
+    if (base === 'zh') {
+      const traditional: boolean = raw.indexOf('hant') >= 0 || raw.indexOf('-tw') >= 0 ||
+        raw.indexOf('-hk') >= 0 || raw.indexOf('-mo') >= 0;
+      language = traditional ? 'zh-TW' : 'zh-CN';
+      locate = traditional ? 'TW' : 'CN';
+    } else if (base === 'en') {
+      language = 'en-US';
+      locate = 'US';
+    } else if (base === 'ja') {
+      language = 'ja-JP';
+      locate = 'JP';
+    } else if (base === 'de') {
+      language = 'de-DE';
+      locate = 'DE';
+    } else if (base === 'fr') {
+      language = 'fr-FR';
+      locate = 'FR';
+    } else if (base === 'es') {
+      language = 'es-ES';
+      locate = 'ES';
+    } else if (base === 'ru') {
+      language = 'ru-RU';
+      locate = 'RU';
+    } else if (base === 'pt') {
+      language = 'pt-BR';
+      locate = 'BR';
+    }
+  } catch (e) {
+    // 取不到系统语言：保持 zh-CN/CN 历史行为
+  }
+  return { language: language, locate: locate };
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise<void>((resolve: () => void): void => {
     setTimeout(resolve, ms);

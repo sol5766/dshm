@@ -157,12 +157,13 @@ function judge(t) {
       }
       if (!body.includes('.hoverEffect(HoverEffect.None)')) problems.push('✗ timeline: 报告行 hover 应为 HoverEffect.None');
     }
-    need('timeline', ".backgroundColor(this.levelHover(report.level))", '报告行 hover 12% 等级底覆盖层');
+    need('timeline', "this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)", '报告行 hover 12% 等级底（R14 R-04/P-07：按钮自身换底）');
     need('timeline', 'private levelHover(level: number): Resource {', 'levelHover helper');
     for (const n of [0, 1, 2, 3, 4]) {
       need('timeline', `$r('app.color.desktop_timeline_report_level${n}_hover')`, `level${n} hover 令牌`);
     }
-    need('timeline', '.hitTestBehavior(HitTestMode.None).accessibilityLevel(\'no\').hoverEffect(HoverEffect.None)', 'hover 覆盖层穿透 + 无系统高亮');
+    absent('timeline', 'reportRowHeight', '不得残留共享 reportRowHeight 状态（R14 R-04/P-07）');
+    absent('timeline', 'this.reportRowHeight = Number(area.height);', '报告行不得逐行 onAreaChange（R14 R-04/P-07）');
     // 任务行状态 Tag 药丸
     need('timeline', 'private taskStatusInk(status: string): Resource {', '任务行状态字色 helper');
     need('timeline', 'private taskStatusFill(status: string): ResourceColor {', '任务行状态底色 helper');
@@ -181,9 +182,9 @@ function judge(t) {
     need('timeline', '.constraintSize({ minHeight: 52 })', '任务行 minHeight 52');
     need('timeline', "$r('app.color.desktop_timeline_line')", '任务树连接线令牌');
     need('timeline', 'private taskIndentLevel(depth: number): number {', '任务树缩进 helper');
-    need('timeline', 'DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP', '每级 24.5px 缩进（28.5 + 24.5*depth，R12-1 #1）');
-    need('timeline', 'x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26', '12px 横杈 top:26（12.5 + 24.5*depth，R12-1 #1）');
-    need('timeline', 'for (let index = 0; index <= level; index++) { guides.push(index); }', '竖线含根级 k=0..depth（R12-1 #1）');
+    need('timeline', 'DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP', '每级 24.5px 缩进（4 + 24.5*depth，R14 V-01）');
+    need('timeline', 'x: DESKTOP_TL_TREE_BRANCH_BASE + (this.taskIndentLevel(task.depth) - 1) * DESKTOP_TL_TREE_STEP, y: 26', '12px 横杈 top:26（12.5 + 24.5*(depth-1)，R14 V-01）');
+    need('timeline', 'for (let index = 0; index < level; index++) { guides.push(index); }', '竖线仅嵌套层级 k=1..depth（R14 V-01）');
     need('timeline', "this.hoveredTask === task.id ? $r('app.color.desktop_surface_layer1') : Color.Transparent", '任务行 hover bg-layer-1');
     // 子报告 details
     need('timeline', ".key('desktopTimelineChildReportsToggle').constraintSize({ minHeight: 30 })", '子报告折叠摘要 h30');
@@ -308,8 +309,10 @@ if (process.argv.includes('--self-test')) {
     ['timeline', (t) => t.replace("this.hoveredTask === task.id ? $r('app.color.desktop_surface_layer1') : Color.Transparent", "Color.Transparent"), /任务行 hover bg-layer-1/],
     ['timeline', (t) => t.replace('this.subReportsOpen = !this.subReportsOpen;', 'this.subReportsOpen = true;'), /子报告折叠状态切换/],
     ['timeline', (t) => t.replace('DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP', '8 + this.taskIndentLevel(task.depth) * 23'), /每级 24.5px 缩进/],
-    ['timeline', (t) => t.replace('x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26', 'x: 8 + (this.taskIndentLevel(task.depth) - 1) * 23 + 11, y: 26'), /12px 横杈 top:26/],
-    ['timeline', (t) => t.replace('for (let index = 0; index <= level; index++) { guides.push(index); }', 'for (let index = 0; index < level; index++) { guides.push(index); }'), /竖线含根级/],
+    ['timeline', (t) => t.replace('x: DESKTOP_TL_TREE_BRANCH_BASE + (this.taskIndentLevel(task.depth) - 1) * DESKTOP_TL_TREE_STEP, y: 26', 'x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26'), /12px 横杈 top:26/],
+    ['timeline', (t) => t.replace('for (let index = 0; index < level; index++) { guides.push(index); }', 'for (let index = 0; index <= level; index++) { guides.push(index); }'), /竖线仅嵌套层级/],
+    ['timeline', (t) => t.replace('this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)', 'this.levelBackground(report.level)'), /报告行 hover 12% 等级底/],
+    ['timeline', (t) => t.replace('@State private hoveredDetailBack: boolean = false;', '@State private hoveredDetailBack: boolean = false;\n  @State private reportRowHeight: number = 0;'), /不得残留共享 reportRowHeight/],
     ['timeline', (t) => t.replace("@State private subReportsOpen: boolean = false;", "@State private subReportsOpen: boolean = true;"), /子报告默认折叠/],
     ['progress', (t) => t.replace('const half = Math.min(0.5, 3 / length);', 'const half = 0.04;'), /固定 3px\/6px/],
     ['progress', (t) => t.replace('return [[stripe, 0], [stripe, half], [canvas, half], [canvas, full]];', 'return [[stripe, 0], [stripe, 0.04], [canvas, 0.04], [canvas, 0.08]];'), /stripeStops 返回|不得残留比例 stop/],

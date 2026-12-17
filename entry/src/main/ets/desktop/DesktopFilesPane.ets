@@ -84,6 +84,29 @@ interface FilesPaneRowKeyEntry {
   key: string;
 }
 
+/**
+ * 导航器行的懒加载数据源（R13 性能 P-11）：大目录 / 大搜索结果只挂载可视窗口 + 缓存行，
+ * 不再为整棵树创建节点。行对象与键仍由导航器与 rowKey() 决定，键盘遍历/滚动定位继续走行数组。
+ */
+class FilesPaneNavigatorSource implements IDataSource {
+  private rows: DesktopFileNavigatorRow[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number { return this.rows.length; }
+  getData(index: number): DesktopFileNavigatorRow { return this.rows[index]; }
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) { this.listeners.push(listener); }
+  }
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners = this.listeners.filter((other: DataChangeListener): boolean => other !== listener);
+  }
+  reset(rows: DesktopFileNavigatorRow[]): void {
+    if (this.rows === rows) { return; }
+    this.rows = rows;
+    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataReloaded(); });
+  }
+}
+
 interface DocumentOpenState {
   path: string;
   apps: DesktopOpenInAppOption[];
@@ -228,9 +251,11 @@ export struct DesktopFilesPane {
   @State private previewAssetVersion: number = 0;
   @State private documentViewState: DesktopDocumentViewState | undefined = undefined;
   @State private previewLoading: boolean = false;
-  @State private previewError: string = '';
-  @State private previewUnreachable: boolean = false;
-  @State private previewTextFailure: DesktopFilePreviewFailure | undefined = undefined;
+  @State @Watch('previewProblemChanged') private previewError: string = '';
+  @State @Watch('previewProblemChanged') private previewUnreachable: boolean = false;
+  @State @Watch('previewProblemChanged') private previewTextFailure: DesktopFilePreviewFailure | undefined = undefined;
+  /** 最近一次已播报的预览失败文案：单次播报、同一文案不重播。 */
+  private announcedPreviewProblem: string = '';
   @State private previewUnpreviewable: boolean = false;
   @State private fileOpen: DocumentOpenState | undefined = undefined;
   @State private fileOpenBusy: boolean = false;
@@ -264,6 +289,7 @@ export struct DesktopFilesPane {
   private fileMenuRead?: RpcCancellation;
   private fileAssociationUnsubscribe?: () => void;
   private readonly navigatorScroller: Scroller = new Scroller();
+  private readonly navigatorSource: FilesPaneNavigatorSource = new FilesPaneNavigatorSource();
   /** 每行菜单目标按行对象缓存：同一条目在 hover/选中/菜单更新时不重复分配对象。 */
   private readonly fileTargetCache: WeakMap<DesktopFileNavigatorRow, WorkspaceFileMenuTarget> = new WeakMap();
   /** 每行 ForEach 键按行对象 + 查询串缓存：打开/宽度/搜索态更新时不再整列表重拼字符串。 */
@@ -309,6 +335,7 @@ export struct DesktopFilesPane {
 
   private reset(): void {
     this.stopNavigator();
+    this.navigatorSource.reset([]);
     this.navigatorView = emptyDesktopFileNavigatorView();
     this.navigatorCurrent = '';
     this.revealNavigatorPath = '';
@@ -421,6 +448,7 @@ export struct DesktopFilesPane {
     if (!view.open) { this.navigatorFocusedRow = ''; }
     if (previous.query !== view.query) { this.hoveredFileRow = ''; }
     if (!sameDesktopFileNavigatorView(previous, view)) { this.navigatorView = view; }
+    this.navigatorSource.reset(view.query.trim() ? view.matches : view.rows);
     if (previous.query !== view.query || previous.found !== view.found) { this.emptyHintOpen = false; }
     this.announceSearch(view);
     const holding = this.navigatorBinding !== undefined && (view.open || !this.previewOnly);
@@ -473,6 +501,31 @@ export struct DesktopFilesPane {
       new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
     event.textResourceAnnouncedForAccessibility = message;
     accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  /** 预览失败/不可达文本单次播报（WebUI 预览失败 role="alert" 等价物），同文案不重复打断。 */
+  private previewProblemChanged(): void {
+    if (this.previewLoading) { return; }
+    let message = '';
+    if (this.previewTextFailure !== undefined) {
+      message = desktopFilePreviewFailureText(this.previewTextFailure, this.fileOpenLocale);
+    } else if (this.previewUnreachable) {
+      const resource = $r('app.string.desktop_files_preview_unreachable');
+      message = this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id) ?? '';
+    } else {
+      message = this.previewError;
+    }
+    if (message === this.announcedPreviewProblem) { return; }
+    this.announcedPreviewProblem = message;
+    if (message === '') { return; }
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    try {
+      const event: accessibility.EventInfo =
+        new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private restoreNavigatorScroll(search: boolean): void {
@@ -572,7 +625,12 @@ export struct DesktopFilesPane {
 
   private navigatorRowFocusId(path: string): string { return this.fileFocusId('desktopFileNavigatorRow-' + path); }
 
-  private navigatorRows(): DesktopFileNavigatorRow[] {
+  /** 懒加载列表数据源（R13 P-11）：List 用 LazyForEach 消费，行数组仍由 navigatorRowList() 提供。 */
+  private navigatorRows(): FilesPaneNavigatorSource {
+    return this.navigatorSource;
+  }
+
+  private navigatorRowList(): DesktopFileNavigatorRow[] {
     return this.navigatorView.query.trim() ? this.navigatorView.matches : this.navigatorView.rows;
   }
 
@@ -593,7 +651,7 @@ export struct DesktopFilesPane {
       (!down && event.keyCode !== KeyCode.KEYCODE_DPAD_UP) || event.metaKey === 1 ||
       event.getModifierKeyState?.(['Ctrl']) === true || event.getModifierKeyState?.(['Alt']) === true ||
       event.getModifierKeyState?.(['Shift']) === true) { return false; }
-    const rows = this.navigatorRows();
+    const rows = this.navigatorRowList();
     const next = nextNavigatorFocus(rows, path, down);
     if (next === undefined) { return false; }
     const revision = ++this.navigatorFocusRevision;
@@ -603,7 +661,7 @@ export struct DesktopFilesPane {
     const id = target === undefined ? this.fileFocusId('desktopFileSearchInput') : this.navigatorRowFocusId(target);
     const current = (): boolean => revision === this.navigatorFocusRevision && binding === this.navigatorBinding &&
       this.active && this.shown && (!this.previewOnly || this.navigatorView.open) && !this.searchSettingsOpen &&
-      this.fileMenu === undefined && query === this.navigatorView.query && this.navigatorRows()[next]?.path === target;
+      this.fileMenu === undefined && query === this.navigatorView.query && this.navigatorRowList()[next]?.path === target;
     // ArkUI may keep the input's focus when a focus request is made during pre-IME dispatch.
     setTimeout((): void => {
       if (!current()) { return; }
@@ -2189,7 +2247,7 @@ export struct DesktopFilesPane {
         this.SearchStatus()
       }
       List({ scroller: this.navigatorScroller }) {
-        ForEach(this.navigatorRows(), (row: DesktopFileNavigatorRow): void => {
+        LazyForEach(this.navigatorRows(), (row: DesktopFileNavigatorRow): void => {
           ListItem() { this.FileLine(row) }
         }, (row: DesktopFileNavigatorRow): string => this.rowKey(row))
         if (this.navigatorView.query.trim() && this.navigatorView.found?.truncated) {
@@ -2206,6 +2264,7 @@ export struct DesktopFilesPane {
         }
       }.width('100%').layoutWeight(1).padding({ left: 8, right: 8, bottom: 8 })
       .fadingEdge(true)
+        .cachedCount(8)
         .onScrollStop((): void => { this.captureNavigatorScroll(); })
     }.width('100%').height('100%')
   }
@@ -2248,7 +2307,8 @@ export struct DesktopFilesPane {
             this.navigatorRowWidth - this.navigatorPanelWidth() - 16 : '100%').height('100%')
           .visibility(this.previewCoveredByNavigator() ? Visibility.Hidden : Visibility.Visible)
           .enabled(!this.previewCoveredByNavigator())
-          .focusable(!this.previewCoveredByNavigator())
+          // R13 a11y #4：可见态也不把容器设成焦点节点（避免无名 Tab 停靠点）；隐藏态仍由 enabled/no-hide-descendants 兜底。
+          .focusable(false)
           .accessibilityLevel(this.previewCoveredByNavigator() ? 'no-hide-descendants' : 'auto')
       }.width('100%').height('100%')
       if (this.navigatorView.open) {

@@ -171,7 +171,17 @@ function judge(src) {
   {
     const t = src.interaction;
     if (t.includes('app.color.desktop_hover_fill')) fail('C', 'InteractionPane 仍引用不透明 desktop_hover_fill');
-    exact('C', t, /app\.color\.desktop_surface_hover/g, 2, 'InteractionPane desktop_surface_hover');
+    exact('C', t, /app\.color\.desktop_surface_hover/g, 5, 'InteractionPane desktop_surface_hover');
+    // R14-V03：PlanReview/Question 5 钮统一 outline/primary md（h36/r12/pad 0 14/0.5 border-l3/hover/disabled .4）。
+    need('C', t, ".key('desktopPlanReviewDiscuss').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 })",
+      'InteractionPane PlanReview 讨论钮 outline md');
+    need('C', t, ".key('desktopPlanReviewApprove').height(36)", 'InteractionPane PlanReview 批准钮 primary md');
+    need('C', t, ".key('desktopQuestionHold').height(36)", 'InteractionPane 等待钮 outline md');
+    need('C', t, ".key('desktopQuestionSkip').height(36)", 'InteractionPane 跳过钮 outline md');
+    need('C', t, ".key('desktopQuestionContinue').height(36)", 'InteractionPane 继续/提交钮 primary md');
+    exact('C', t, /app\.color\.desktop_approval_primary_hover/g, 2, 'InteractionPane primary hover');
+    exact('C', t, /\.enabled\(!this\.questionLocked\(\)\)\.opacity\(this\.questionLocked\(\) \? 0\.4 : 1\)/g, 4,
+      'InteractionPane disabled opacity');
     need('C', t,
       ".backgroundColor(!question.multi && this.selected(option.label) ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
       'InteractionPane 选项选中底');
@@ -218,8 +228,8 @@ function judge(src) {
     if (t.includes('desktop_approval_warning_background')) fail('F', 'RemoteConnection 仍引用旧 desktop_approval_warning_background');
     exact('F', t, /backgroundColor\(\$r\('app\.color\.desktop_surface_warn_tertiary'\)\)/g, 2, 'RemoteConnection warn 提示底');
     exact('F', t, /\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_state_warn_primary'\) \}\)/g, 2, 'RemoteConnection warn 描边');
-    exact('F', t, /focusBox\(desktopFocusBox\(\)\)/g, 4, 'RemoteConnection 焦点环');
-    exact('F', t, /focusOnTouch\(false\)/g, 4, 'RemoteConnection focusOnTouch(false)');
+    exact('F', t, /focusBox\(desktopFocusBox\(\)\)/g, 3, 'RemoteConnection 焦点环');
+    exact('F', t, /focusOnTouch\(false\)/g, 3, 'RemoteConnection focusOnTouch(false)');
   }
 
   // ── G. DesktopModelProviderRowHead：补按钮 focusBox（不改视觉/行为） ─────────────
@@ -268,6 +278,10 @@ function main() {
         (t) => t.replace('.accessibilityDescription(this.savedPeriodDescription(level))', ''), /\[B\].*保存周期说明/],
       ['InteractionPane hover 底回不透明', 'interaction',
         (t) => t.replace("$r('app.color.desktop_surface_hover')", "$r('app.color.desktop_hover_fill')"), /\[C\].*desktop_hover_fill/],
+      ['InteractionPane 跳过钮尺寸回退 h28', 'interaction',
+        (t) => t.replace(".key('desktopQuestionSkip').height(36)", ".key('desktopQuestionSkip').height(28)"), /\[C\].*跳过钮 outline md/],
+      ['InteractionPane 主按钮 hover 丢 primary-hover', 'interaction',
+        (t) => t.replace('$r(\'app.color.desktop_approval_primary_hover\') : $r(\'app.color.desktop_action_fill\'))\n            .enabled(!this.questionLocked())', '$r(\'app.color.desktop_surface_hover\') : $r(\'app.color.desktop_action_fill\'))\n            .enabled(!this.questionLocked())'), /\[C\].*primary hover/],
       ['DelimitedPreview fx 丢 fillColor', 'delimited',
         (t) => t.replace(".margin({ left: 12, right: 12 }).fillColor($r('app.color.desktop_surface_label_tertiary'))", '.margin({ left: 12, right: 12 })'), /\[D\].*fx 图标/],
       ['Connector connected 回旧令牌', 'connector',

@@ -300,8 +300,9 @@ export struct DesktopModelPicker {
     if (this.saving || this.busy) { return; }
     const version = ++this.chooseVersion;
     this.saving = true;
-    let problem: string;
-    try { problem = await this.onSelect(selection); } catch (_) { problem = '无法切换模型'; }
+    // R13 LOC-16：失败兜底文案资源化（此前硬编码中文，en_US 下仍显示中文）。
+    let problem: ResourceStr;
+    try { problem = await this.onSelect(selection); } catch (_) { problem = $r('app.string.desktop_settings_r14_model_picker_switch_failed'); }
     if (version !== this.chooseVersion) { return; }
     this.saving = false;
     if (!problem) { this.close(this.keyboard); }
@@ -489,7 +490,12 @@ export struct DesktopModelPicker {
         if (this.supportsEffort()) {
           this.DrillRow('effort', $r('app.string.desktop_chat_effort'), this.effortCaption())
         }
-        if (this.hasTeam) { this.DrillRow('team', '智能体团队协作', this.teamEnabled ? '开启' : '关闭') }
+        // R13 LOC-22：入口名与开/关态走资源（此前硬编码中文，en_US 漏译）。
+        if (this.hasTeam) {
+          this.DrillRow('team', $r('app.string.desktop_settings_r14_model_picker_team_entry'),
+            this.teamEnabled ? $r('app.string.desktop_settings_r14_model_picker_team_on') :
+              $r('app.string.desktop_settings_r14_model_picker_team_off'))
+        }
       } else if (this.pane === 'models') {
         this.ModelList()
       } else if (this.pane === 'effort') {

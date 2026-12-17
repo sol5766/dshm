@@ -88,18 +88,18 @@
         }
       },
       /*
-       * 【移动版权限面：固定 9 条】
+       * 【移动版权限面：固定 11 条（以 tools/lib/permission-surface.mjs 的 PHONE_EXPECTED 为准）】
        *
-       * 本移动包的 `requestPermissions` 固定为以下 9 条：
+       * 本移动包的 `requestPermissions` 固定为以下 11 条：
        *   INTERNET / KEEP_BACKGROUND_RUNNING / FILE_ACCESS_PERSIST /
-       *   STORE_PERSISTENT_DATA / VIBRATE / READ_PASTEBOARD / MICROPHONE /
-       *   GET_NETWORK_INFO / RUNNING_LOCK / USE_FLOAT_BALL / PRIVACY_WINDOW
+       *   STORE_PERSISTENT_DATA / VIBRATE / READ_PASTEBOARD / USE_FLOAT_BALL /
+       *   PRIVACY_WINDOW / MICROPHONE / GET_NETWORK_INFO / RUNNING_LOCK
        * 其中需要 ACL 审批的只有 `READ_PASTEBOARD`；`VIBRATE`、`FILE_ACCESS_PERSIST`
        * 是 normal / system_grant，`MICROPHONE` 是 normal / user_grant。
        * `GET_NETWORK_INFO` / `RUNNING_LOCK` 是 normal / system_grant。
        * HAP 包内原生库不需要 `ALLOW_EXTERNAL_NATIVE_CODE`，本应用不申请。
        * `MICROPHONE` 与 `READ_PASTEBOARD` 还需要在用户操作时做运行时授权。
-       * 任何第 10 条权限都不得加入：ACL 未获批准时声明受限权限会让整包按
+       * 任何第 12 条权限都不得加入（集合与 `tools/lib/permission-surface.mjs` 的 phone 期望表逐条一致）：ACL 未获批准时声明受限权限会让整包按
        * `PERMISSION_ACL_RULE` 拒装。
        *
        * 【9 条够不够用：够，但要知道边界】移动权限包的宿主域是 `u:r:debug_hap:s0`（降级域），

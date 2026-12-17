@@ -32,7 +32,7 @@ const ALLOWED_RETAINED = new Set([
   join(ETS_ROOT, 'desktop/DesktopFilesPane.ets'),
   join(ETS_ROOT, 'desktop/DesktopPluginInstallDialog.ets'),
   join(ETS_ROOT, 'desktop/DesktopPluginsPane.ets'),
-  join(ETS_ROOT, 'pages/DesktopWorkspace.ets'),
+  // R14：DesktopWorkspace 的 pending 点 / chatError 已迁 semantic warn/error 令牌，退出白名单。
   // 既有门禁钉住的保留点 / 未授权新增令牌的次色。
   // R9：DesktopJobsControl warning 点与 DesktopSubagentsControl 团队失败点已改取
   // desktop_state_warn_primary（StateDot/ActivityStatusIcon 真源），不再属于保留白名单。
@@ -172,8 +172,9 @@ function judge(texts) {
     ['desktop/DesktopConversationPane.ets', "row.outcome === 'error' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary')", 1],
     ['desktop/DesktopConversationPane.ets', ".lineHeight(20).fontColor($r('app.color.desktop_state_error_primary'))", 1],
     ['desktop/DesktopConversationPane.ets', ".lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_secondary')).width('100%')", 2],
-    ['view/SettingsDevice.ets', ".backgroundColor(h.authorized ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_primary'))", 1],
-    ['view/SettingsDevice.ets', ".fontColor(h.authorized ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_label'))", 1],
+    // R13D-11：已授权状态点/标签由 sys.color.confirm 改语义成功色（暗色适配）。
+    ['view/SettingsDevice.ets', ".backgroundColor(h.authorized ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_primary'))", 1],
+    ['view/SettingsDevice.ets', ".fontColor(h.authorized ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_label'))", 1],
     ['view/DiagnosticsPane.ets', "$r('app.color.desktop_state_warn_label')", 2],
     ['desktop/DesktopGoalBar.ets', "$r('app.color.desktop_state_error_primary')", 1],
     ['desktop/DesktopApprovalCard.ets', "$r('app.color.desktop_state_error_primary')", 1],

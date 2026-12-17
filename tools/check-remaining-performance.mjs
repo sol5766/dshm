@@ -11,6 +11,9 @@
  *   · DesktopProcessPane：`groupShimmer()` 非同值短路 + 同输入渐变对象缓存；断点直接按升序拼装（不再 sort）。
  *   · DesktopQueueDock：`renderedRows()` 按 rows 引用 + editing 缓存；键不再 JSON.stringify、不含 index，
  *     删除前面的行时后续行键保持稳定。
+ *   · 偏好获取层（R14 P-06）：`DesktopPreferencesCache.ets` 按 store name 缓存 Preferences 实例，
+ *     工作区/侧栏/上次页面/右坞/文件搜索/打开方式偏好文件里的同步 `getPreferencesSync` 全部走缓存
+ *     （仅保留既有的异步 `getPreferences` 与缓存层内唯一一次同步打开）；右坞恢复默认标题走资源键（LOC-20）。
  *
  * 用法：
  *   node tools/check-remaining-performance.mjs
@@ -18,8 +21,10 @@
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -27,6 +32,21 @@ const FILES = {
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   process: 'entry/src/main/ets/desktop/DesktopProcessPane.ets',
   queue: 'entry/src/main/ets/desktop/DesktopQueueDock.ets',
+  cache: 'entry/src/main/ets/desktop/DesktopPreferencesCache.ets',
+  workspacePreference: 'entry/src/main/ets/desktop/DesktopWorkspacePreference.ets',
+  sidebarPreference: 'entry/src/main/ets/desktop/DesktopSidebarPreference.ets',
+  lastPage: 'entry/src/main/ets/desktop/DesktopLastPage.ets',
+  rightDockPreference: 'entry/src/main/ets/desktop/DesktopRightDockPreference.ets',
+  fileSearchPreference: 'entry/src/main/ets/desktop/DesktopFileSearchPreference.ets',
+  openInAppPreference: 'entry/src/main/ets/desktop/DesktopOpenInAppPreference.ets',
+  baseDockGuide: 'entry/src/main/resources/base/element/desktop_dock_guide.json',
+  enDockGuide: 'entry/src/main/resources/en_US/element/desktop_dock_guide.json',
+  basePlanPreview: 'entry/src/main/resources/base/element/desktop_plan_preview.json',
+  enPlanPreview: 'entry/src/main/resources/en_US/element/desktop_plan_preview.json',
+  baseShell: 'entry/src/main/resources/base/element/desktop_i18n_shell.json',
+  enShell: 'entry/src/main/resources/en_US/element/desktop_i18n_shell.json',
+  baseStrings: 'entry/src/main/resources/base/element/string.json',
+  enStrings: 'entry/src/main/resources/en_US/element/string.json',
 };
 
 /** 从 `marker` 处开始，按花括号配对截出整段方法（跳过字符串与注释）。 */
@@ -563,6 +583,125 @@ function checkQueue(text) {
   assert.notEqual(tricky[0].key, tricky[1].key, 'id 互为前缀且预览错位时键仍须唯一');
 }
 
+/* ── DesktopPreferencesCache（R14 P-06）──────────────────────────── */
+
+const PREFERENCE_TARGETS = [
+  ['workspacePreference', 14],
+  ['sidebarPreference', 4],
+  ['lastPage', 2],
+  ['rightDockPreference', 4],
+  ['fileSearchPreference', 1],
+  ['openInAppPreference', 2],
+];
+
+/** 在受控 vm 里执行 DesktopPreferencesCache.ets，返回 desktopPreferences 与调用计数。 */
+function loadPreferencesCache(source) {
+  const code = stripTypeScriptTypes(
+    source.replace(/^import .*$/gm, '').replace(/^export /gm, ''));
+  let opens = 0;
+  let contexts = [];
+  let brokenFailures = 0;
+  const preferences = {
+    getPreferencesSync(context, options) {
+      opens++;
+      contexts.push(context);
+      if (options.name === 'broken' && brokenFailures === 0) {
+        brokenFailures++;
+        throw new Error('open failed');
+      }
+      return { name: options.name, isOpen: true };
+    },
+  };
+  const desktopPreferences = runInNewContext(code + '\ndesktopPreferences',
+    { preferences, Map }, { timeout: 1000 });
+  return { desktopPreferences, stats: () => ({ opens, contexts }) };
+}
+
+function hasResource(text, name) {
+  const pattern = new RegExp('"name"\\s*:\\s*"' + name + '"\\s*,\\s*"value"\\s*:\\s*"([^"]+)"');
+  return pattern.test(text);
+}
+
+function checkPreferences(texts) {
+  const cache = texts.cache;
+  assert.ok(cache.includes('Map<string, preferences.Preferences>'), '偏好缓存层缺少按 name 的 Map 缓存');
+  assert.ok(cache.includes('DESKTOP_PREFERENCES.get(name)'), '偏好缓存层未按 name 读取缓存');
+  assert.ok(cache.includes('preferences.getPreferencesSync(context, { name: name })'),
+    '偏好缓存层未在未命中时调用 getPreferencesSync 打开');
+  assert.ok(cache.includes('DESKTOP_PREFERENCES.set(name, opened)'), '偏好缓存层未写入缓存');
+  assert.ok(cache.indexOf('DESKTOP_PREFERENCES.get(name)') <
+    cache.indexOf('const opened: preferences.Preferences = preferences.getPreferencesSync(context, { name: name })'),
+    '偏好缓存层必须先查缓存再打开');
+
+  const probe = loadPreferencesCache(cache);
+  const context = { id: 'ctx' };
+  const first = probe.desktopPreferences(context, 'alpha');
+  assert.equal(probe.stats().opens, 1, '首次读取应打开一次偏好');
+  assert.equal(probe.stats().contexts[0], context, '打开偏好时应透传调用方 context');
+  const second = probe.desktopPreferences(context, 'alpha');
+  assert.equal(second, first, '同名偏好必须复用同一实例');
+  assert.equal(probe.stats().opens, 1, '同名重复读取不得再调用 getPreferencesSync');
+  const other = probe.desktopPreferences(context, 'beta');
+  assert.notEqual(other, first, '不同 name 必须得到各自的偏好实例');
+  assert.equal(probe.stats().opens, 2, '不同 name 首次读取应各自打开一次');
+  assert.equal(probe.desktopPreferences(context, 'beta'), other, '不同 name 第二次读取应命中缓存');
+  assert.equal(probe.stats().opens, 2, '不同 name 第二次读取不得再打开');
+  let threw = false;
+  try { probe.desktopPreferences(context, 'broken'); } catch (_) { threw = true; }
+  assert.ok(threw, '打开失败必须继续抛给调用方原有 try/catch');
+  assert.equal(probe.stats().opens, 3, '打开失败也走过一次 getPreferencesSync');
+  let recovered;
+  try { recovered = probe.desktopPreferences(context, 'broken'); } catch (_) { recovered = undefined; }
+  assert.ok(recovered !== undefined, '打开失败不得写入缓存（下次应重试并成功）');
+  assert.equal(probe.stats().opens, 4, '失败后重试应再次调用 getPreferencesSync');
+  assert.equal(probe.desktopPreferences(context, 'broken'), recovered, '重试成功的结果应进入缓存');
+  assert.equal(probe.stats().opens, 4, '重试成功后再读不得再打开');
+
+  for (const [file, expected] of PREFERENCE_TARGETS) {
+    const text = texts[file];
+    const uses = (text.match(/desktopPreferences\(/g) ?? []).length;
+    assert.equal(uses, expected, `${FILES[file]} 的 desktopPreferences 调用点数应为 ${expected}，实际 ${uses}`);
+    assert.ok(text.includes("import { desktopPreferences } from './DesktopPreferencesCache';"),
+      `${FILES[file]} 未导入共享偏好缓存层`);
+    assert.ok(!/getPreferencesSync\s*\(/.test(text), `${FILES[file]} 仍残留直接 getPreferencesSync`);
+  }
+  assert.ok(texts.workspacePreference.includes('const prefs = await preferences.getPreferences(context, { name: PREFERENCES });'),
+    '工作区偏好异步 getPreferences 路径不得被改写');
+  assert.ok(texts.rightDockPreference.includes('const prefs = await preferences.getPreferences(context, { name: PREFS });'),
+    '右坞偏好异步 getPreferences 路径不得被改写');
+  assert.ok(texts.fileSearchPreference.includes("this.native.on('change', this.nativeChanged)") &&
+    texts.fileSearchPreference.includes("this.native.off('change', this.nativeChanged)"),
+    '文件搜索偏好簿的 change 监听/注销行为不得被改写');
+
+  // LOC-20：右坞恢复默认标题走资源键，不再硬编码中文。
+  const dock = texts.rightDockPreference;
+  for (const field of ['files', 'timeline', 'terminal', 'browser', 'plan', 'changes']) {
+    assert.ok(dock.includes(`titles.${field}`), `右坞恢复标题未使用 titles.${field}`);
+  }
+  for (const literal of ["'工作区文件'", "'时间线'", "'终端'", "'浏览器'", "'计划预览'", "'改动审阅'"]) {
+    assert.ok(!dock.includes('title: ' + literal), `右坞恢复默认标题仍硬编码 ${literal}`);
+  }
+  const resourceKeys = ['desktop_dock_guide_files', 'desktop_timeline_title', 'desktop_terminal_chrome_title',
+    'desktop_browser_title', 'desktop_plan_preview_title', 'desktop_frame_dock_changes_tab'];
+  for (const key of resourceKeys) {
+    assert.ok(dock.includes(`'${key}'`), `右坞默认标题未引用资源键 ${key}`);
+    const baseText = key === 'desktop_dock_guide_files' ? texts.baseDockGuide :
+      key === 'desktop_plan_preview_title' ? texts.basePlanPreview :
+      key === 'desktop_frame_dock_changes_tab' ? texts.baseShell : texts.baseStrings;
+    const enText = key === 'desktop_dock_guide_files' ? texts.enDockGuide :
+      key === 'desktop_plan_preview_title' ? texts.enPlanPreview :
+      key === 'desktop_frame_dock_changes_tab' ? texts.enShell : texts.enStrings;
+    assert.ok(hasResource(baseText, key), `base 资源缺少 ${key}`);
+    assert.ok(hasResource(enText, key), `en_US 资源缺少 ${key}`);
+  }
+  assert.equal((dock.match(/decodeDesktopDock\(raw, dockDefaultTitles\(context\)\)/g) ?? []).length, 3,
+    'readDesktopDock / readDesktopDockTerminals / finishDesktopDockTerminalClose 都必须把资源化默认标题交给解码器');
+  assert.ok(dock.includes('desktopDockTerminalIds(decodeDesktopDock(raw, dockDefaultTitles(context)))'),
+    'readDesktopDockTerminals 未把资源化默认标题交给解码器');
+  assert.ok(dock.includes('encodeDesktopDock(decodeDesktopDock(raw, dockDefaultTitles(context)), remaining,'),
+    'finishDesktopDockTerminalClose 重编码前未使用资源化默认标题');
+}
+
 /* ── 入口 ────────────────────────────────────────────────────────── */
 
 function judge(texts) {
@@ -571,16 +710,16 @@ function judge(texts) {
   try { checkWorkspace(texts.workspace); } catch (error) { problems.push('DesktopWorkspace：' + error.message); }
   try { checkProcess(texts.process); } catch (error) { problems.push('DesktopProcessPane：' + error.message); }
   try { checkQueue(texts.queue); } catch (error) { problems.push('DesktopQueueDock：' + error.message); }
+  try { checkPreferences(texts); } catch (error) { problems.push('DesktopPreferencesCache：' + error.message); }
   return problems;
 }
 
 function load() {
-  return {
-    settings: readFileSync(join(ROOT, FILES.settings), 'utf8'),
-    workspace: readFileSync(join(ROOT, FILES.workspace), 'utf8'),
-    process: readFileSync(join(ROOT, FILES.process), 'utf8'),
-    queue: readFileSync(join(ROOT, FILES.queue), 'utf8'),
-  };
+  const texts = {};
+  for (const [key, file] of Object.entries(FILES)) {
+    texts[key] = readFileSync(join(ROOT, file), 'utf8');
+  }
+  return texts;
 }
 
 function mutate(texts, file, target, replacement) {
@@ -645,6 +784,25 @@ function selfTest(texts) {
     ['QueueDock renderedRows 键忽略 sending', (t) => mutate(t, 'queue',
       "(row.sending === true ? ':s:' : ':n:') + row.preview;",
       "':n:' + row.preview;")],
+    ['偏好缓存不读缓存', (t) => mutate(t, 'cache',
+      'const cached: preferences.Preferences | undefined = DESKTOP_PREFERENCES.get(name);',
+      'const cached: preferences.Preferences | undefined = undefined;')],
+    ['偏好缓存不写缓存', (t) => mutate(t, 'cache',
+      '  DESKTOP_PREFERENCES.set(name, opened);', '')],
+    ['偏好缓存忽略 name 维度', (t) => mutate(t, 'cache',
+      'DESKTOP_PREFERENCES.get(name)', "DESKTOP_PREFERENCES.get('shared')")],
+    ['工作区偏好回退直接 getPreferencesSync', (t) => mutate(t, 'workspacePreference',
+      'const prefs = desktopPreferences(context, PREFERENCES);\n    prefs.putSync(KEY_CONVERSATION_WIDTH, width);',
+      'const prefs = preferences.getPreferencesSync(context, { name: PREFERENCES });\n    prefs.putSync(KEY_CONVERSATION_WIDTH, width);')],
+    ['侧栏偏好回退直接 getPreferencesSync', (t) => mutate(t, 'sidebarPreference',
+      "desktopPreferences(context, PREFERENCES).getSync(KEY_SIDEBAR_VIEW, '')",
+      "preferences.getPreferencesSync(context, { name: PREFERENCES }).getSync(KEY_SIDEBAR_VIEW, '')")],
+    ['右坞恢复标题回退中文硬编码', (t) => mutate(t, 'rightDockPreference',
+      'title: titles.files', "title: '工作区文件'")],
+    ['右坞解码未传资源化默认标题', (t) => mutate(t, 'rightDockPreference',
+      'decodeDesktopDock(raw, dockDefaultTitles(context))', 'decodeDesktopDock(raw)')],
+    ['右坞默认标题资源键缺失', (t) => mutate(t, 'baseDockGuide',
+      '"name": "desktop_dock_guide_files"', '"name": "desktop_dock_guide_files_renamed"')],
   ];
   let failures = 0;
   for (const [name, run] of mutants) {
@@ -678,5 +836,5 @@ if (process.argv.includes('--self-test')) {
     for (const problem of problems) { console.error('✗ ' + problem); }
     process.exit(1);
   }
-  console.log('check-remaining-performance OK：四条路径的派生缓存/同值短路/键稳定化均未回退。');
+  console.log('check-remaining-performance OK：四条路径的派生缓存/同值短路/键稳定化与偏好获取层缓存均未回退。');
 }

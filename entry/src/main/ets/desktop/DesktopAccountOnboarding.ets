@@ -156,20 +156,28 @@ export struct DesktopAccountOnboarding {
 
   @Builder
   private Action(label: Resource, key: string, primary: boolean, enabled: boolean, onAction: () => void) {
-    // WebUI 主按钮 Button.module.css:36-43 + design-platform.css `button-primary-fill` / `label-primary-foreground`：
-    // 亮 #0F1115/#FFFFFF、暗 #F9FAFB/#0F1115；不再用系统品牌蓝 EMPHASIZED。
+    // DesktopOnboarding.module.css:115 `.creditActions .laterAction{background:var(--dsw-alias-onboarding-secondary-fill)}`：
+    // 次按钮底取 onboarding_secondary_fill（亮 #FFFFFF / 暗 #48494C，见 color.json）；:118 hover 时 linear-gradient(hover, hover) 叠在
+    // secondary-fill 之上（半透明 hover 不可直接替底，用子 Stack 覆盖层实现叠加）。
     // WebUI OnboardingCreditStep.tsx:29-30 + Button.module.css:18-21,36-44,56-66 + DesktopOnboarding.module.css:116-118：
-    // primary hover button-primary-hover、outline hover 叠 interactive-bg-hover、禁用 opacity .4、关系统高亮。
-    Button(label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-      .key(key).width('100%').height(44).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+    // primary hover button-primary-hover、禁用 opacity .4、关系统高亮；按钮字 14/22（Button.module.css `.button`）。
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Text(label).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+          .fontWeight(FontWeight.Medium)
+          .fontColor(primary ? $r('app.color.desktop_surface_label_primary_foreground') : $r('sys.color.font_primary'))
+      }.width('100%').height('100%')
+        .backgroundColor(!primary && this.hoveredAction === key && this.actionActive(enabled) ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
+        // hover 覆盖层为纯自绘，关掉系统按压高亮避免叠层。
+        .hoverEffect(HoverEffect.None)
+    }
+      .key(key).width('100%').height(44).padding(0).borderRadius(Radius.M)
       .backgroundColor(primary ?
         (this.hoveredAction === key && this.actionActive(enabled) ?
           $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill')) :
-        (this.hoveredAction === key && this.actionActive(enabled) ?
-          $r('app.color.desktop_surface_hover') : $r('app.color.workspace_panel')))
+        $r('app.color.onboarding_secondary_fill'))
       .border({ width: primary ? 0 : 0.5, color: $r('app.color.workspace_border') })
-      .borderRadius(Radius.M)
-      .fontColor(primary ? $r('app.color.desktop_surface_label_primary_foreground') : $r('sys.color.font_primary'))
       .opacity(this.actionActive(enabled) ? 1 : 0.4)
       .onHover((hovered: boolean): void => {
         if (hovered && this.actionActive(enabled)) { this.hoveredAction = key; }

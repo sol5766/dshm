@@ -357,18 +357,18 @@ const CHECKS = [
       return map.length > 0 && hasAll(map, [
         "desktop_plugin_install_problem_installed",
         "desktop_plugin_install_problem_shipped",
-        "desktop_plugin_install_problem_not_bundle', raw)",
+        "this.fillTemplate($r('app.string.desktop_plugin_install_problem_not_bundle'), raw)",
         "desktop_plugin_install_problem_not_package",
         "desktop_plugin_install_problem_not_found",
         "desktop_plugin_install_problem_network",
-        "desktop_plugin_install_problem_invalid', raw)",
-        "desktop_plugin_install_problem_unknown', raw)",
+        "this.fillTemplate($r('app.string.desktop_plugin_install_problem_invalid'), raw)",
+        "this.fillTemplate($r('app.string.desktop_plugin_install_problem_unknown'), raw)",
         'if (raw === \'\') { return this.problemText(); }'
       ]) && s.install.includes('private problemText(): ResourceStr {') &&
         s.install.includes("if (problem !== '') { return problem; }") &&
         s.install.includes('return this.installer.problemFallback ?? \'\';');
     },
-    file: 'install', from: "desktop_plugin_install_problem_invalid', raw)", to: "desktop_plugin_install_problem_unknown', raw)"
+    file: 'install', from: "this.fillTemplate($r('app.string.desktop_plugin_install_problem_invalid'), raw)", to: "this.fillTemplate($r('app.string.desktop_plugin_install_problem_unknown'), raw)"
   },
   // ── 市场详情 ─────────────────────────────────────────────────────────────────────────────
   {

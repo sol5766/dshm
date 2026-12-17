@@ -25,6 +25,7 @@ import { textToSpeech } from '@kit.CoreSpeechKit';
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { t } from './Strings';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'platform/readaloud';
@@ -241,7 +242,10 @@ export class ReadAloud {
     }
     this.nativeRequest = id;
     this.nativeStarted = false;
-    const heading: TextReader.TextInfo = { text: title || 'DSHM 回答', isClickable: false };
+    const heading: TextReader.TextInfo = {
+      text: title || t(context, $r('app.string.platform_readaloud_title'), 'DSHM answer'),
+      isClickable: false
+    };
     const article: TextReader.ReadInfo = { id: id, title: heading, bodyInfo: text };
     const params: TextReader.StartParams = { startPercent: 0 };
     try {

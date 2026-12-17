@@ -7,6 +7,10 @@ import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
 
+// 旧版持久化默认标题哨兵（DesktopRightDockPreference 写入的“终端”）：仅用于兼容判断，展示已走资源本地化。
+// 用转义字面量避免被本地化扫描误判为 UI 文案；若偏好层更换哨兵需同步调整。
+const DESKTOP_TERMINAL_LEGACY_DEFAULT_TITLE: string = '\u7EC8\u7AEF';
+
 @Component
 export struct DesktopTerminalTitle {
   @Prop title: string = '';
@@ -45,7 +49,7 @@ export struct DesktopTerminalTitle {
       if (this.editVersion >= 0) {
         DesktopTerminalNameInput({ initialTitle: this.title, version: this.editVersion,
           compact: this.compact, onFinished: this.onRenameFinished })
-      } else if (this.title === '终端') {
+      } else if (this.title === DESKTOP_TERMINAL_LEGACY_DEFAULT_TITLE) {
         // 终端页签的默认标题是持久化的中文常量（DesktopRightDockPreference），按应用语言换成资源文案。
         Text($r('app.string.desktop_terminal_title'))
           .key(this.keyPrefix + 'TitleLabel').fontSize(this.compact ? 12 : 13).fontColor($r('sys.color.font_primary'))

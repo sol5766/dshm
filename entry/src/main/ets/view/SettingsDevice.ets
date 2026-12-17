@@ -45,7 +45,7 @@ export struct SettingsDevice {
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Text($r('app.string.desktop_settings_device_remote_host'))
                 .fontSize(Fs.CAPTION)
-                .fontColor($r('sys.color.brand'))
+                .fontColor($r('app.color.desktop_state_business_primary'))
             }
               .padding(0)
               .accessibilityRole(AccessibilityRoleType.BUTTON)
@@ -63,7 +63,7 @@ export struct SettingsDevice {
                 Row()
                   .width(Sp.S)
                   .height(Sp.S)
-                  .backgroundColor(h.authorized ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_primary'))
+                  .backgroundColor(h.authorized ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_primary'))
                   .borderRadius(Radius.S)
                 Text(h.name)
                   .fontSize(Fs.BODY)
@@ -73,7 +73,7 @@ export struct SettingsDevice {
                 Text(h.authorized ? $r('app.string.desktop_settings_device_authorized') :
                   $r('app.string.desktop_settings_device_unauthorized'))
                   .fontSize(Fs.CAPTION)
-                  .fontColor(h.authorized ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_label'))
+                  .fontColor(h.authorized ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_label'))
               }
               .width('100%')
 
@@ -92,7 +92,7 @@ export struct SettingsDevice {
                   Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                     Text($r('app.string.desktop_settings_device_forget_host'))
                       .fontSize(Fs.CAPTION)
-                      .fontColor($r('sys.color.alert'))
+                      .fontColor($r('app.color.desktop_state_error_primary'))
                   }
                     .padding(0)
                     .accessibilityRole(AccessibilityRoleType.BUTTON)

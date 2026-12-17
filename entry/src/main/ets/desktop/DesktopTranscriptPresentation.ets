@@ -655,6 +655,46 @@ function desktopTranscriptRowsFullState(items: DesktopTranscriptItem[], turns: D
   };
 }
 
+interface DesktopTranscriptTurnsAggregate {
+  count: number;
+  closed: number;
+  sequence: number;
+  turn: number | undefined;
+  beforeLast?: DesktopTranscriptTurnsAggregate;
+}
+
+const transcriptTurnsAggregateCache = new WeakMap<DesktopTranscriptRowsState, DesktopTranscriptTurnsAggregate>();
+
+/** 仅按 turns 汇总的全局量（与全量循环同序同值），供增量调用复用前缀结果。 */
+function desktopTranscriptTurnsAggregate(turns: DesktopTranscriptTurn[], count: number): DesktopTranscriptTurnsAggregate {
+  let closed = -1;
+  let sequence = -1;
+  let turn: number | undefined = undefined;
+  for (let index = 0; index < count; index++) {
+    const row = turns[index];
+    if (row.endSequence >= 0) { closed = Math.max(closed, row.turn); }
+    for (const input of row.inputSequences) {
+      if (input > sequence) { sequence = input; turn = row.turn; }
+    }
+  }
+  return { count: count, closed: closed, sequence: sequence, turn: turn };
+}
+
+function cachedTranscriptTurnsAggregate(state: DesktopTranscriptRowsState): DesktopTranscriptTurnsAggregate {
+  const known = transcriptTurnsAggregateCache.get(state);
+  if (known !== undefined) { return known; }
+  const built = desktopTranscriptTurnsAggregate(state.turns, state.turns.length);
+  transcriptTurnsAggregateCache.set(state, built);
+  return built;
+}
+
+function previousTurnsAggregateBeforeLast(aggregate: DesktopTranscriptTurnsAggregate,
+  turns: DesktopTranscriptTurn[]): DesktopTranscriptTurnsAggregate {
+  if (aggregate.beforeLast !== undefined) { return aggregate.beforeLast; }
+  aggregate.beforeLast = desktopTranscriptTurnsAggregate(turns, Math.max(0, aggregate.count - 1));
+  return aggregate.beforeLast;
+}
+
 /**
  * 按 turn / 项前缀增量重投影：稳定前缀（引用相同或投影输入等价的 item）所属轮次不重算聚合/折叠/披露，
  * 行对象按引用或同 flags 镜像复用；只有受影响的尾部轮次与项重新分析。任何前提不满足即回退全量，
@@ -688,18 +728,32 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
   while (startedSame < previous.started.length && startedSame < started.length &&
     previous.started[startedSame] === started[startedSame]) { startedSame++; }
   if (!previous.monotonic) { return fallback(); }
-
-  const turnIndexByNumber = new Map<number, number>();
-  for (let index = 0; index < turns.length; index++) {
-    if (index > 0 && turns[index].turn <= turns[index - 1].turn) { return fallback(); }
-    turnIndexByNumber.set(turns[index].turn, index);
+  // 前缀 turns 与上一轮同引用且上轮单调，只需校验接缝与新增后缀；等价 wrapper 也按严格递增检查。
+  for (let index = Math.max(1, turnSame); index < turns.length; index++) {
+    if (turns[index].turn <= turns[index - 1].turn) { return fallback(); }
   }
-  const previousTurnIndex = new Map<number, number>();
-  for (let index = 0; index < previous.turns.length; index++) {
-    if (!previousTurnIndex.has(previous.turns[index].turn)) {
-      previousTurnIndex.set(previous.turns[index].turn, index);
+  const turnIndexByNumber = (turn: number): number => {
+    let low = 0;
+    let high = turns.length - 1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      const value = turns[middle].turn;
+      if (value === turn) { return middle; }
+      if (value < turn) { low = middle + 1; } else { high = middle - 1; }
     }
-  }
+    return -1;
+  };
+  const previousTurnIndex = (turn: number): number => {
+    let low = 0;
+    let high = previous.turns.length - 1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      const value = previous.turns[middle].turn;
+      if (value === turn) { return middle; }
+      if (value < turn) { low = middle + 1; } else { high = middle - 1; }
+    }
+    return -1;
+  };
 
   let firstAffectedTurnIndex = turnSame;
   let lastSequence = eqEnd > 0 ? items[eqEnd - 1].sequence : -Infinity;
@@ -709,30 +763,54 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
     if (item.sequence < lastSequence) { return fallback(); }
     lastSequence = item.sequence;
     const resolved = desktopTranscriptItemResolvedTurn(item, started);
-    const turnIndex = resolved === undefined ? undefined : turnIndexByNumber.get(resolved);
-    if (turnIndex !== undefined && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
+    const turnIndex = resolved === undefined ? -1 : turnIndexByNumber(resolved);
+    if (turnIndex >= 0 && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
     suffixTurns.push(resolved === undefined ? -1 : resolved);
   }
   for (let index = eqEnd; index < previous.items.length; index++) {
     const owner = previous.owners[index];
     if (owner !== undefined && owner !== -1) {
-      const turnIndex = turnIndexByNumber.get(owner);
-      if (turnIndex !== undefined && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
+      const turnIndex = turnIndexByNumber(owner);
+      if (turnIndex >= 0 && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
     }
   }
 
-  let latestClosedTurn = -1;
-  let lastInputSequence = -1;
-  let lastInputTurn: number | undefined = undefined;
-  for (const row of turns) {
+  let prefixClosed = -1;
+  let prefixSequence = -1;
+  let prefixTurn: number | undefined = undefined;
+  if (turnSame > 0) {
+    const previousAggregate = cachedTranscriptTurnsAggregate(previous);
+    if (turnSame === previous.turns.length) {
+      prefixClosed = previousAggregate.closed;
+      prefixSequence = previousAggregate.sequence;
+      prefixTurn = previousAggregate.turn;
+    } else if (turnSame === previous.turns.length - 1) {
+      const beforeLast = previousTurnsAggregateBeforeLast(previousAggregate, previous.turns);
+      prefixClosed = beforeLast.closed;
+      prefixSequence = beforeLast.sequence;
+      prefixTurn = beforeLast.turn;
+    } else {
+      const prefix = desktopTranscriptTurnsAggregate(turns, turnSame);
+      prefixClosed = prefix.closed;
+      prefixSequence = prefix.sequence;
+      prefixTurn = prefix.turn;
+    }
+  }
+  let latestClosedTurn = prefixClosed;
+  let turnInputSequence = prefixSequence;
+  let turnInputTurn = prefixTurn;
+  for (let index = turnSame; index < turns.length; index++) {
+    const row = turns[index];
     if (row.endSequence >= 0) { latestClosedTurn = Math.max(latestClosedTurn, row.turn); }
     for (const sequence of row.inputSequences) {
-      if (sequence > lastInputSequence) {
-        lastInputSequence = sequence;
-        lastInputTurn = row.turn;
+      if (sequence > turnInputSequence) {
+        turnInputSequence = sequence;
+        turnInputTurn = row.turn;
       }
     }
   }
+  let lastInputSequence = turnInputSequence;
+  let lastInputTurn = turnInputTurn;
   const userInputIndices: number[] = [];
   for (const index of previous.userInputIndices) {
     if (index < eqEnd) { userInputIndices.push(index); }
@@ -749,8 +827,8 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
   }
   const markTurn = (turn: number | undefined): void => {
     if (turn === undefined) { return; }
-    const turnIndex = turnIndexByNumber.get(turn);
-    if (turnIndex !== undefined && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
+    const turnIndex = turnIndexByNumber(turn);
+    if (turnIndex >= 0 && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
   };
   const inputStateChanged = previous.lastInputTurn !== lastInputTurn ||
     previous.lastInputSequence !== lastInputSequence || previous.latestClosedTurn !== latestClosedTurn;
@@ -767,8 +845,8 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
 
   let firstAffectedItem = eqEnd;
   for (let index = firstAffectedTurnIndex; index < turns.length; index++) {
-    const oldIndex = previousTurnIndex.get(turns[index].turn);
-    if (oldIndex === undefined) { continue; }
+    const oldIndex = previousTurnIndex(turns[index].turn);
+    if (oldIndex < 0) { continue; }
     const oldFirst = previous.turnFirstItem[oldIndex];
     if (oldFirst >= 0 && oldFirst < firstAffectedItem) { firstAffectedItem = oldFirst; }
   }
@@ -789,9 +867,9 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
   const turnLastItem: number[] = [];
   for (let index = 0; index < turns.length; index++) {
     if (index < firstAffectedTurnIndex) {
-      const oldIndex = previousTurnIndex.get(turns[index].turn);
-      turnFirstItem.push(oldIndex === undefined ? -1 : previous.turnFirstItem[oldIndex]);
-      turnLastItem.push(oldIndex === undefined ? -1 : previous.turnLastItem[oldIndex]);
+      const oldIndex = previousTurnIndex(turns[index].turn);
+      turnFirstItem.push(oldIndex < 0 ? -1 : previous.turnFirstItem[oldIndex]);
+      turnLastItem.push(oldIndex < 0 ? -1 : previous.turnLastItem[oldIndex]);
     } else {
       turnFirstItem.push(-1);
       turnLastItem.push(-1);
@@ -847,8 +925,8 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
     } else {
       const resolved = suffixTurns[index - eqEnd];
       if (resolved !== -1) {
-        const turnIndex = turnIndexByNumber.get(resolved);
-        if (turnIndex !== undefined) {
+        const turnIndex = turnIndexByNumber(resolved);
+        if (turnIndex >= 0) {
           summary = summaries.get(resolved);
           if (summary === undefined) { return fallback(); }
           owner = resolved;
@@ -872,8 +950,8 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
           processNeedsOpen(item) === true)) {
         summary.protected = true;
       }
-      const turnIndex = turnIndexByNumber.get(owner);
-      if (turnIndex !== undefined) {
+      const turnIndex = turnIndexByNumber(owner);
+      if (turnIndex >= 0) {
         if (turnFirstItem[turnIndex] < 0) { turnFirstItem[turnIndex] = index; }
         turnLastItem[turnIndex] = index;
       }
@@ -976,7 +1054,7 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
   }
 
   let monotonic = true;
-  for (let index = 1; index < turns.length; index++) {
+  for (let index = Math.max(1, turnSame); index < turns.length; index++) {
     if (turns[index].turn <= turns[index - 1].turn) { monotonic = false; break; }
   }
   if (monotonic) {
@@ -984,19 +1062,19 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
     for (let index = firstAffectedItem - 1; index >= 0; index--) {
       const owner = previous.owners[index];
       if (owner === -1) { continue; }
-      const turnIndex = turnIndexByNumber.get(owner);
-      lastOwnerTurnIndex = turnIndex === undefined ? -1 : turnIndex;
+      const turnIndex = turnIndexByNumber(owner);
+      lastOwnerTurnIndex = turnIndex < 0 ? -1 : turnIndex;
       break;
     }
     for (let index = firstAffectedItem; index < items.length; index++) {
       const owner = owners[index];
       if (owner === -1) { continue; }
-      const turnIndex = turnIndexByNumber.get(owner);
-      if (turnIndex === undefined || turnIndex < lastOwnerTurnIndex) { monotonic = false; break; }
+      const turnIndex = turnIndexByNumber(owner);
+      if (turnIndex < 0 || turnIndex < lastOwnerTurnIndex) { monotonic = false; break; }
       lastOwnerTurnIndex = turnIndex;
     }
   }
-  return {
+  const result: DesktopTranscriptRowsState = {
     items: items, turns: turns, started: started,
     displayMode: policy.displayMode, collapseTiming: policy.collapseTiming, foldedReplies: policy.foldedReplies,
     stepGrouping: policy.stepGrouping, liveProcessDetail: policy.liveProcessDetail,
@@ -1006,6 +1084,10 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
     userInputIndices: userInputIndices, lastInputSequence: lastInputSequence, lastInputTurn: lastInputTurn,
     latestClosedTurn: latestClosedTurn, monotonic: monotonic
   };
+  transcriptTurnsAggregateCache.set(result, {
+    count: turns.length, closed: latestClosedTurn, sequence: turnInputSequence, turn: turnInputTurn
+  });
+  return result;
 }
 
 /** Display rows preserve source order and never modify the durable transcript or the user's override map. */

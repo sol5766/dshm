@@ -189,11 +189,16 @@ export struct DesktopAddModelProvider {
           this.catalogEditor()
         }.key('desktopModelProviderAddCatalogPanel').width('100%').alignItems(HorizontalAlign.Start)
           .visibility(this.isCatalog() ? Visibility.Visible : Visibility.None)
+          // R13 a11y #6：Visibility 隐藏后仍可能进 Tab/读屏树（WebUI 互斥面板不渲染节点）。
+          .enabled(this.isCatalog())
+          .accessibilityLevel(this.isCatalog() ? 'auto' : 'no-hide-descendants')
       }
       if (this.customOffered && (!this.isCatalog() || this.customVisited)) {
         Column() { this.customEditor() }
           .key('desktopModelProviderAddCustomPanel').width('100%').alignItems(HorizontalAlign.Start)
           .visibility(this.isCatalog() ? Visibility.None : Visibility.Visible)
+          .enabled(!this.isCatalog())
+          .accessibilityLevel(this.isCatalog() ? 'no-hide-descendants' : 'auto')
       }
       if (this.isCatalog() && !this.catalogDraftVisible) {
         Row() {

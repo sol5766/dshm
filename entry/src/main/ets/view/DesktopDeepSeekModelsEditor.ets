@@ -26,6 +26,8 @@ export struct DesktopDeepSeekModelsEditor {
   @State private preview?: image.PixelMap = undefined;
   @State private listOpen: boolean = true;
   @State private headHovered: boolean = false;
+  /** R13 V-05：`.addModelButton:hover` interactive-bg-hover（desktop_surface_hover）。 */
+  @State private addHovered: boolean = false;
   @State private previewLeft: number = 0;
   @State private previewTop: number = 0;
   private nextKey: number = 1;
@@ -248,6 +250,9 @@ export struct DesktopDeepSeekModelsEditor {
             }
           }.key('desktopDeepSeekModelsToggle').accessibilitySelected(this.listOpen)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
+            // R13 a11y #17：补展开/收起状态描述（R12-9 无障碍键）。
+            .accessibilityStateDescription(this.listOpen ?
+              $r('app.string.desktop_a11y_section_expanded') : $r('app.string.desktop_a11y_section_collapsed'))
             .padding({ left: 4, right: 2, top: 2, bottom: 2 }).margin({ left: -4 })
             .borderRadius(Radius.S)
             .backgroundColor(this.headHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -290,12 +295,18 @@ export struct DesktopDeepSeekModelsEditor {
                 .fontColor($r('sys.color.font_primary'))
             }
           }.key('desktopDeepSeekModelAdd').height(32).padding({ left: 10, right: 10 }).margin({ top: 4 })
-            .borderRadius(Radius.M).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
+            .borderRadius(Radius.M)
+            .backgroundColor(this.addHovered && !this.disabled ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.addHovered = hovered; })
             .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.disabled).onClick((): void => { this.add(); })
         }.width('100%').alignItems(HorizontalAlign.Start)
           .visibility(this.listOpen ? Visibility.Visible : Visibility.None)
+          // R13 a11y #6：折叠后移出 Tab 序与读屏树（WebUI `.foldBody[hidden]` 不渲染）。
+          .enabled(this.listOpen)
+          .accessibilityLevel(this.listOpen ? 'auto' : 'no-hide-descendants')
         if (this.overridden && desktopDeepSeekCatalogProblem(this.rows) !== '') {
           Text(desktopDeepSeekCatalogProblem(this.rows)).key('desktopDeepSeekModelsError').width('100%')
             .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1181-1186）

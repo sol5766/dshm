@@ -34,6 +34,7 @@ import { UploadStage, UnitOutcome, initialProgress, SyncUnit } from './SyncModel
 import { discardUnregisteredAsset, enableCloudSync, openStore, reusableAsset, runCloudSync, stageAsset, statByKind, StoreResult, takeSyncNotice, upsertUnit } from './SyncStore';
 import { PlanResult, UnitPlan } from './SyncPlanner';
 import { encodeMetadata, UnitKind, deviceIdNow } from './SyncModel';
+import { t, tf } from '../system/Strings';
 
 export { sha256OfFile } from '../system/FileDigest';
 
@@ -82,7 +83,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   const progress: TaskProgress = initialProgress('upload');
   progress.stage = UploadStage.SCAN;
   progress.total = plan.plans.length;
-  progress.note = `共 ${plan.plans.length} 项待同步`;
+  progress.note = tf(undefined, $r('app.string.platform_sync_upload_total'), [String(plan.plans.length)], "plan.plans.length + ' item(s) to sync'");
   for (let i: number = 0; i < plan.plans.length; i++) {
     progress.preparedBytes += plan.plans[i].bytes;
   }
@@ -96,7 +97,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
     progress.finished = true;
     progress.note = storeRes.error;
     sink(copyOf(progress));
-    return { ok: false, summary: `打开同步库失败：${storeRes.error}`, progress: progress, results: [], cloudError: '' };
+    return { ok: false, summary: tf(undefined, $r('app.string.platform_sync_store_open_failed'), [storeRes.error], "'Failed to open sync database: ' + storeRes.error"), progress: progress, results: [], cloudError: '' };
   }
   const store: relationalStore.RdbStore = storeRes.value;
 
@@ -106,7 +107,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
     const p: UnitPlan = plan.plans[i];
     task.check();
     progress.currentUnitId = p.unitId;
-    progress.note = `准备 ${i + 1}/${plan.plans.length}：${p.displayName}`;
+    progress.note = tf(undefined, $r('app.string.platform_sync_upload_preparing'), [String(i + 1), String(plan.plans.length), p.displayName], "'Preparing ' + (i + 1) + '/' + plan.plans.length + ': ' + p.displayName");
     sink(copyOf(progress));
 
     let sha: string = '';
@@ -118,7 +119,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
       task.check();
       if (reused !== undefined) {
         results.push({ unitId: p.unitId, displayName: p.displayName,
-          outcome: UnitOutcome.SKIPPED, reason: '内容未变，复用已登记不可变资产', bytes: Number(reused.size) });
+          outcome: UnitOutcome.SKIPPED, reason: t(undefined, $r('app.string.platform_sync_upload_reused_asset'), "Content unchanged; reusing the registered immutable asset"), bytes: Number(reused.size) });
         progress.skipped += 1;
         sink(copyOf(progress));
         continue;
@@ -142,7 +143,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
       discardUnregisteredAsset(assetRes.value);
       task.check();
       results.push({ unitId: p.unitId, displayName: p.displayName,
-        outcome: UnitOutcome.FAILED, reason: `计算校验值失败：${errText(e as Object)}`, bytes: p.bytes });
+        outcome: UnitOutcome.FAILED, reason: tf(undefined, $r('app.string.platform_sync_upload_checksum_failed'), [errText(e as Object)], "'Failed to compute checksum: ' + errText(e as Object)"), bytes: p.bytes });
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
@@ -197,7 +198,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   let cloudNotice: string = '';
   if (progress.succeeded > 0 || progress.skipped > 0) {
     progress.stage = UploadStage.CLOUD_SYNC;
-    progress.note = '正在同步到云端…';
+    progress.note = t(undefined, $r('app.string.platform_sync_syncing_to_cloud'), "Syncing to the cloud…");
     progress.currentUnitId = '';
     sink(copyOf(progress));
 
@@ -209,7 +210,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
       const syncRes = await runCloudSync(store, relationalStore.SyncMode.SYNC_MODE_NATIVE_FIRST,
         (schedule: number, code: number) => {
           if (!task.isCurrent()) { return; }
-          progress.note = `云端同步中（schedule=${schedule} code=${code}）`;
+          progress.note = tf(undefined, $r('app.string.platform_sync_upload_cloud_syncing'), [String(schedule), String(code)], "'Cloud syncing (schedule=' + schedule + ' code=' + code + ')'");
           sink(copyOf(progress));
         }, 120000, () => task.isCurrent());
       task.check();
@@ -225,7 +226,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   /* ── VERIFY：读回落库统计，确认数量一致 ─────────────────────────── */
   task.check();
   progress.stage = UploadStage.VERIFY;
-  progress.note = '正在核对落库结果…';
+  progress.note = t(undefined, $r('app.string.platform_sync_verifying_written'), "Verifying stored results…");
   sink(copyOf(progress));
   let verified: string = '';
   const stat = await statByKind(store);
@@ -235,9 +236,9 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
     for (let i: number = 0; i < stat.value.length; i++) {
       total += stat.value[i].count;
     }
-    verified = `同步表共 ${total} 项`;
+    verified = tf(undefined, $r('app.string.platform_sync_table_total_items'), [String(total)], "'Sync table has ' + total + ' item(s)'");
   } else {
-    verified = '统计失败';
+    verified = t(undefined, $r('app.string.platform_sync_stat_failed_short'), "Failed to count");
   }
 
   progress.stage = UploadStage.DONE;
@@ -245,15 +246,15 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   const failedCount: number = progress.failed;
   const okAll: boolean = failedCount === 0 && cloudError.length === 0;
   progress.note = okAll
-    ? `完成：${progress.succeeded} 项，${verified}`
-    : `完成：成功 ${progress.succeeded}、失败 ${failedCount}${cloudError.length > 0 ? '、云端：' + cloudError : ''}`;
+    ? tf(undefined, $r('app.string.platform_sync_upload_done'), [String(progress.succeeded), verified], "'Done: ' + progress.succeeded + ' item(s), ' + verified")
+    : tf(undefined, $r('app.string.platform_sync_upload_done_mixed'), [String(progress.succeeded), String(failedCount), cloudError.length > 0 ? tf(undefined, $r('app.string.platform_sync_upload_cloud_error_suffix'), [cloudError], "'; cloud: ' + cloudError") : ''], "'Done: ' + progress.succeeded + ' succeeded, ' + failedCount + ' failed' + (cloudError.length > 0 ? '; cloud: ' + cloudError : '')");
   sink(copyOf(progress));
 
   const summary: string = okAll
-    ? `已同步 ${progress.succeeded} 项（${verified}）${cloudNotice.length > 0 ? '；' + cloudNotice : ''}`
+    ? tf(undefined, $r('app.string.platform_sync_upload_synced_summary'), [String(progress.succeeded), verified, cloudNotice.length > 0 ? tf(undefined, $r('app.string.platform_sync_upload_notice_suffix'), [cloudNotice], "'; ' + cloudNotice") : ''], "'Synced ' + progress.succeeded + ' item(s) (' + verified + ')' + (cloudNotice.length > 0 ? '; ' + cloudNotice : '')")
     : (failedCount > 0
-      ? `${progress.succeeded} 项成功、${failedCount} 项失败`
-      : `本地已写入 ${progress.succeeded} 项，但云端同步未成功：${cloudError}`);
+      ? tf(undefined, $r('app.string.platform_sync_upload_result_counts'), [String(progress.succeeded), String(failedCount)], "progress.succeeded + ' succeeded, ' + failedCount + ' failed'")
+      : tf(undefined, $r('app.string.platform_sync_upload_local_written_cloud_failed'), [String(progress.succeeded), cloudError], "'Wrote ' + progress.succeeded + ' item(s) locally, but cloud sync failed: ' + cloudError"));
 
   return {
     ok: okAll,

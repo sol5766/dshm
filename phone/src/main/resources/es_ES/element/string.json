@@ -1,0 +1,104 @@
+{
+  "string": [
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "Tarea de DSHM"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "Turno %d"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "En ejecución"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "Tarea de DSHM en curso"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "Error de la tarea"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "Tarea completada"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "Completado · %d s"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "Error de ejecución"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "Completado"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "Error de restauración: %s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "Ventana de sesión: %s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "Ventana de sesión"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "Ventana principal"
+    },
+    {
+      "name": "desktop_web_error_connect_title",
+      "value": "No se puede conectar al núcleo local"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "Reintentar"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "Aceptar"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "El proceso de renderizado de la página salió de forma anómala (%s)"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "No se pudo abrir la página del núcleo local"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "¿Continuar las tareas en segundo plano?"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "¿Desactivar la continuación en segundo plano?"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "La próxima vez que pase a segundo plano, las sesiones en curso podrán solicitar una tarea de transferencia de datos al sistema. El sistema puede mostrar una notificación."
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "La próxima vez que pase a segundo plano, dejará de solicitar tareas de transferencia de datos al sistema. Las respuestas pueden pausarse o interrumpirse."
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "Activar"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "Desactivar"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "Recibe texto, imágenes o archivos compartidos desde otras aplicaciones"
+    }
+  ]
+}

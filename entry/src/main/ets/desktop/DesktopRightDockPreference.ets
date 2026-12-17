@@ -7,6 +7,7 @@ import { desktopDockChatTab, desktopDockResourceId, desktopDockSplitFraction, de
 import type { DesktopDockChatTarget, DesktopDockFloat, DesktopDockLayout, DesktopDockPane, DesktopDockRect, DesktopDockTab } from './DesktopRightDock';
 import { desktopBrowserAddress } from './DesktopBrowserAddress';
 import { desktopBrowserHistory, DesktopBrowserHistory } from './DesktopBrowserHistory';
+import { desktopPreferences } from './DesktopPreferencesCache';
 
 const PREFS: string = 'dshm_desktop_dock';
 
@@ -148,7 +149,43 @@ export function encodeDesktopDock(layout: DesktopDockLayout, closes: string[] = 
   return JSON.stringify(stored);
 }
 
-function restoreTab(row: Object | undefined): DesktopDockTab | undefined {
+export interface DesktopDockDefaultTitles {
+  files: string;
+  timeline: string;
+  terminal: string;
+  browser: string;
+  plan: string;
+  changes: string;
+}
+
+/** LOC-20：恢复持久化 Dock 时标题缺省值跟随系统资源，不再固定落中文。 */
+const DESKTOP_DOCK_FALLBACK_TITLES: DesktopDockDefaultTitles = {
+  files: '工作区文件', timeline: '时间线', terminal: '终端', browser: '浏览器', plan: '计划预览', changes: '改动审阅'
+};
+
+function dockDefaultTitle(context: common.Context | undefined, name: string, fallback: string): string {
+  if (context === undefined) { return fallback; }
+  try {
+    const value: string = context.resourceManager.getStringByNameSync(name);
+    return value.length > 0 ? value : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function dockDefaultTitles(context: common.Context | undefined): DesktopDockDefaultTitles {
+  if (context === undefined) { return DESKTOP_DOCK_FALLBACK_TITLES; }
+  return {
+    files: dockDefaultTitle(context, 'desktop_dock_guide_files', DESKTOP_DOCK_FALLBACK_TITLES.files),
+    timeline: dockDefaultTitle(context, 'desktop_timeline_title', DESKTOP_DOCK_FALLBACK_TITLES.timeline),
+    terminal: dockDefaultTitle(context, 'desktop_terminal_chrome_title', DESKTOP_DOCK_FALLBACK_TITLES.terminal),
+    browser: dockDefaultTitle(context, 'desktop_browser_title', DESKTOP_DOCK_FALLBACK_TITLES.browser),
+    plan: dockDefaultTitle(context, 'desktop_plan_preview_title', DESKTOP_DOCK_FALLBACK_TITLES.plan),
+    changes: dockDefaultTitle(context, 'desktop_frame_dock_changes_tab', DESKTOP_DOCK_FALLBACK_TITLES.changes)
+  };
+}
+
+function restoreTab(row: Object | undefined, titles: DesktopDockDefaultTitles): DesktopDockTab | undefined {
   const kind = getString(row, 'kind');
   if (kind === DesktopDockKind.GUIDE) {
     const id = getString(row, 'guideId') ?? '';
@@ -157,7 +194,7 @@ function restoreTab(row: Object | undefined): DesktopDockTab | undefined {
   if (kind === DesktopDockKind.FILES) {
     const id = getString(row, 'filesTabId') ?? kind;
     return id === kind || new RegExp('^files:[a-zA-Z0-9-]{1,80}$').test(id) ?
-      { id: id, kind: kind, title: '工作区文件' } : undefined;
+      { id: id, kind: kind, title: titles.files } : undefined;
   }
   if (kind === DesktopDockKind.PLUGIN) {
     return { id: kind, kind: kind, title: '' };
@@ -165,12 +202,12 @@ function restoreTab(row: Object | undefined): DesktopDockTab | undefined {
   if (kind === DesktopDockKind.TIMELINE) {
     const id = getString(row, 'timelineTabId') ?? kind;
     return id === kind || new RegExp('^timeline:[a-zA-Z0-9-]{1,80}$').test(id) ?
-      { id: id, kind: kind, title: getString(row, 'title') || '时间线' } : undefined;
+      { id: id, kind: kind, title: getString(row, 'title') || titles.timeline } : undefined;
   }
   if (kind === DesktopDockKind.TERMINAL) {
     const id = getString(row, 'terminalId');
-    if (id && getString(row, 'terminalTabId')) { return desktopDockTerminalTab(id, getString(row, 'title') || '终端'); }
-    return { id: kind, kind: kind, title: id ? getString(row, 'title') || '终端' : '终端', terminalId: id };
+    if (id && getString(row, 'terminalTabId')) { return desktopDockTerminalTab(id, getString(row, 'title') || titles.terminal); }
+    return { id: kind, kind: kind, title: id ? getString(row, 'title') || titles.terminal : titles.terminal, terminalId: id };
   }
   if (kind === DesktopDockKind.COMPACTION) {
     const id = getString(row, 'compactionId') ?? '';
@@ -183,7 +220,7 @@ function restoreTab(row: Object | undefined): DesktopDockTab | undefined {
     const history = desktopBrowserHistory(getArray(stored, 'entries'), getNumber(stored, 'index'),
       getString(row, 'browserAddress') ?? '', '');
     const page = desktopBrowserAddress(history.entries[history.index] ?? '', '', false);
-    return { id: id, kind: DesktopDockKind.BROWSER, title: page.title || '浏览器',
+    return { id: id, kind: DesktopDockKind.BROWSER, title: page.title || titles.browser,
       browserAddress: page.href, browserHistory: page.href ? history : undefined, restoreBrowser: !!page.href };
   }
   if (kind === DesktopDockKind.CHAT) {
@@ -212,14 +249,14 @@ function restoreTab(row: Object | undefined): DesktopDockTab | undefined {
   if (kind === DesktopDockKind.PLAN) {
     const callId = getString(row, 'callId') ?? '';
     if (!callId || (sequence !== undefined && (!Number.isSafeInteger(sequence) || sequence < 0))) { return undefined; }
-    const title = getString(row, 'title') || '计划预览';
+    const title = getString(row, 'title') || titles.plan;
     return { id: desktopDockResourceId('plan', callId, source), kind: kind, title: title,
       plan: { sequence: sequence, callId: callId, title: title, markdown: '' }, sourceSessionId: source };
   }
   if (sequence === undefined || !Number.isSafeInteger(sequence) || sequence < 0) { return undefined; }
   if (kind === DesktopDockKind.CHANGES) {
     const index = getNumber(row, 'index') ?? 0;
-    return { id: desktopDockResourceId('changes', String(sequence), source), kind: kind, title: '改动审阅', sourceSessionId: source,
+    return { id: desktopDockResourceId('changes', String(sequence), source), kind: kind, title: titles.changes, sourceSessionId: source,
       changeLocation: { sequence: sequence,
       index: Number.isSafeInteger(index) && index >= 0 ? index : 0, split: getBoolean(row, 'split'),
       wrap: getBoolean(row, 'wrap') } };
@@ -227,8 +264,8 @@ function restoreTab(row: Object | undefined): DesktopDockTab | undefined {
   return undefined;
 }
 
-function restoreFloat(row: Object): DesktopDockFloat | undefined {
-  const tab = restoreTab(getRecord(row, 'tab'));
+function restoreFloat(row: Object, titles: DesktopDockDefaultTitles): DesktopDockFloat | undefined {
+  const tab = restoreTab(getRecord(row, 'tab'), titles);
   const rect = getRecord(row, 'rect');
   const x = getNumber(rect, 'x') ?? NaN;
   const y = getNumber(rect, 'y') ?? NaN;
@@ -239,7 +276,7 @@ function restoreFloat(row: Object): DesktopDockFloat | undefined {
   return { tab: tab, rect: { x: x, y: y, width: width, height: height } };
 }
 
-export function decodeDesktopDock(text: string): DesktopDockLayout {
+export function decodeDesktopDock(text: string, titles: DesktopDockDefaultTitles = DESKTOP_DOCK_FALLBACK_TITLES): DesktopDockLayout {
   const state = parseJson(text);
   if (getNumber(state, 'version') !== 1) { return emptyDesktopDock(); }
   const closes = pendingTerminalCloses(state);
@@ -251,7 +288,7 @@ export function decodeDesktopDock(text: string): DesktopDockLayout {
     layout.panes = rows.map((row: Object, index: number): DesktopDockPane => {
       const tabs: DesktopDockTab[] = [];
       for (const saved of getArray(row, 'tabs') ?? []) {
-        const tab = restoreTab(saved);
+        const tab = restoreTab(saved, titles);
         if (tab !== undefined && !seen.has(tab.id) && !closes.includes(tab.terminalId ?? '') &&
           (!desktopDockUniquePage(tab.kind) ||
             !tabs.some((other: DesktopDockTab): boolean => other.kind === tab.kind))) {
@@ -269,7 +306,7 @@ export function decodeDesktopDock(text: string): DesktopDockLayout {
     layout.fraction = rows.length === 2 ? desktopDockSplitFraction(getNumber(state, 'fraction') ?? 0.5) : 0.5;
   }
   for (const row of getArray(state, 'floats') ?? []) {
-    const panel = restoreFloat(row);
+    const panel = restoreFloat(row, titles);
     if (panel !== undefined && !seen.has(panel.tab.id) && !closes.includes(panel.tab.terminalId ?? '')) {
       seen.add(panel.tab.id);
       layout.floats.push(panel);
@@ -291,10 +328,10 @@ function hostDockPrefix(host: string): string {
 export function readDesktopDock(context: common.Context | undefined, host: string, session: string): DesktopDockLayout {
   if (context !== undefined && host && session) {
     try {
-      const prefs = preferences.getPreferencesSync(context, { name: PREFS });
+      const prefs = desktopPreferences(context, PREFS);
       const scoped = prefs.getSync(hostDockPrefix(host) + session, '');
       const raw = scoped || prefs.getSync(session, '');
-      if (typeof raw === 'string' && raw) { return decodeDesktopDock(raw); }
+      if (typeof raw === 'string' && raw) { return decodeDesktopDock(raw, dockDefaultTitles(context)); }
     } catch (_) {}
   }
   return emptyDesktopDock();
@@ -326,7 +363,7 @@ export async function readDesktopDockTerminals(context: common.Context | undefin
           }
         }
         if (!raw?.includes('"terminalId"')) { continue; }
-        const ids = desktopDockTerminalIds(decodeDesktopDock(raw));
+        const ids = desktopDockTerminalIds(decodeDesktopDock(raw, dockDefaultTitles(context)));
         if (ids.length > 0) { retained.set(session, ids); }
       }
     } catch (_) {}
@@ -339,7 +376,7 @@ export async function stageDesktopDockTerminalClose(context: common.Context | un
   id: string, layout: DesktopDockLayout, title: string = ''): Promise<boolean> {
   if (context === undefined || !host || !session || !TERMINAL_ID.test(id)) { return false; }
   try {
-    const prefs = preferences.getPreferencesSync(context, { name: PREFS });
+    const prefs = desktopPreferences(context, PREFS);
     const key = hostDockPrefix(host) + session;
     const raw = prefs.getSync(key, '');
     const state = typeof raw === 'string' && raw.includes('"pendingTerminalCloses"') ? parseJson(raw) : undefined;
@@ -366,7 +403,7 @@ export async function finishDesktopDockTerminalClose(context: common.Context | u
   id: string): Promise<boolean> {
   if (context === undefined || !host || !session) { return false; }
   try {
-    const prefs = preferences.getPreferencesSync(context, { name: PREFS });
+    const prefs = desktopPreferences(context, PREFS);
     const key = hostDockPrefix(host) + session;
     const raw = prefs.getSync(key, '');
     if (typeof raw !== 'string' || !raw) { return true; }
@@ -374,7 +411,7 @@ export async function finishDesktopDockTerminalClose(context: common.Context | u
     const closes = pendingTerminalCloses(state);
     if (!closes.includes(id)) { return true; }
     const remaining = closes.filter((pending: string): boolean => pending !== id);
-    const completed = encodeDesktopDock(decodeDesktopDock(raw), remaining, pendingTerminalCloseTitles(state, remaining));
+    const completed = encodeDesktopDock(decodeDesktopDock(raw, dockDefaultTitles(context)), remaining, pendingTerminalCloseTitles(state, remaining));
     prefs.putSync(key, completed);
     try {
       await prefs.flush();
@@ -390,7 +427,7 @@ export async function saveDesktopDock(context: common.Context | undefined, host:
   layout: DesktopDockLayout): Promise<void> {
   if (context === undefined || !host || !session) { return; }
   try {
-    const prefs = preferences.getPreferencesSync(context, { name: PREFS });
+    const prefs = desktopPreferences(context, PREFS);
     const key = hostDockPrefix(host) + session;
     const raw = prefs.getSync(key, '');
     const state = typeof raw === 'string' && raw.includes('"pendingTerminalCloses"') ? parseJson(raw) : undefined;

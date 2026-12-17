@@ -31,6 +31,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { ImportStage, TaskProgress, UnitOutcome, initialProgress, isValidSha256, SyncUnit } from './SyncModel';
 import { SYNC_TABLE } from './SyncStore';
 import { isExcludedPath } from './SyncPlanner';
+import { t, tf } from '../system/Strings';
 
 /** 一条待导入记录（来自云端同步表）。 */
 export interface ImportCandidate {
@@ -218,7 +219,9 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
   const progress: TaskProgress = initialProgress('import');
   progress.stage = ImportStage.VERIFY;
   progress.total = candidates.length;
-  progress.note = candidates.length === 0 ? '没有需要导入的内容' : `待导入 ${candidates.length} 项`;
+  progress.note = candidates.length === 0
+    ? t(undefined, $r('app.string.platform_sync_import_nothing'), "Nothing to import")
+    : tf(undefined, $r('app.string.platform_sync_import_pending_count'), [String(candidates.length)], "candidates.length + ' item(s) to import'");
   sink(copyOf(progress));
 
   const byWs: Map<string, string> = new Map<string, string>();
@@ -234,7 +237,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     task.check();
     const c: ImportCandidate = candidates[i];
     progress.currentUnitId = c.unitId;
-    progress.note = `校验 ${i + 1}/${candidates.length}：${c.sessionId} v${c.version}`;
+    progress.note = tf(undefined, $r('app.string.platform_sync_import_verifying'), [String(i + 1), String(candidates.length), c.sessionId, String(c.version)], "'Verifying ' + (i + 1) + '/' + candidates.length + ': ' + c.sessionId + ' v' + c.version");
     sink(copyOf(progress));
 
     const base: ImportOutcome = {
@@ -246,7 +249,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     const pk: string | undefined = byWs.get(c.workspaceId);
     const session: boolean = c.kind === 'session';
     if (session && (pk === undefined || pk.length === 0)) {
-      outcomes.push(derive(base, UnitOutcome.FAILED, '工作区未映射（需先确认）', ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, t(undefined, $r('app.string.platform_sync_import_unmapped'), "Workspace not mapped (must be confirmed first)"), ''));
       unmapped++;
       progress.failed += 1;
       sink(copyOf(progress));
@@ -254,7 +257,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     }
     const rel: string = session ? `${pk}/${c.sessionId}/${canonicalSessionFileName(c.version)}` : globalImportRelative(c.kind, c.workspaceId, c.unitId);
     if (!root.endsWith('/sessions') || !isSafeRelativePath(rel) || (session && (c.sessionId.includes('/') || (pk ?? '').includes('/')))) {
-      outcomes.push(derive(base, UnitOutcome.FAILED, '路径不安全（含非法段）', ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, t(undefined, $r('app.string.platform_sync_import_unsafe_path'), "Unsafe path (contains an invalid segment)"), ''));
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
@@ -262,13 +265,13 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
 
     /* ② 完整性：sha 形态 + 资产字节数 */
     if (!isValidSha256(c.sha256)) {
-      outcomes.push(derive(base, UnitOutcome.FAILED, '记录缺少有效校验值', ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, t(undefined, $r('app.string.platform_sync_import_missing_checksum'), "Record is missing a valid checksum"), ''));
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
     }
     if (c.assetPath.length === 0) {
-      outcomes.push(derive(base, UnitOutcome.FAILED, '资产尚未就绪（未从云端下载）', ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, t(undefined, $r('app.string.platform_sync_import_asset_not_ready'), "Asset is not ready (not downloaded from the cloud)"), ''));
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
@@ -277,13 +280,13 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     try {
       assetStat = fs.statSync(c.assetPath);
     } catch (e) {
-      outcomes.push(derive(base, UnitOutcome.FAILED, `资产不可读：${errText(e as Object)}`, ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, tf(undefined, $r('app.string.platform_sync_import_asset_unreadable'), [errText(e as Object)], "'Asset unreadable: ' + errText(e as Object)"), ''));
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
     }
     if (assetStat.size !== c.bytes) {
-      outcomes.push(derive(base, UnitOutcome.FAILED, `资产字节数不符（期望 ${c.bytes}，实际 ${assetStat.size}）`, ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, tf(undefined, $r('app.string.platform_sync_import_asset_size_mismatch'), [String(c.bytes), String(assetStat.size)], "'Asset size mismatch (expected ' + c.bytes + ', got ' + assetStat.size + ')'"), ''));
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
@@ -296,7 +299,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     const dir: string = target.slice(0, target.lastIndexOf('/'));
     const fileName: string = target.slice(target.lastIndexOf('/') + 1);
     if (!safeImportAncestors(home, relativeTarget)) {
-      outcomes.push(derive(base, UnitOutcome.FAILED, '目标路径含符号链接或不可检查', ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, t(undefined, $r('app.string.platform_sync_import_target_symlink'), "Target path contains a symlink or cannot be checked"), ''));
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
@@ -313,10 +316,10 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
         same = false;
       }
       if (same) {
-        outcomes.push(derive(base, UnitOutcome.SKIPPED, '本机已存在同摘要文件', target));
+        outcomes.push(derive(base, UnitOutcome.SKIPPED, t(undefined, $r('app.string.platform_sync_import_skipped_same'), "A file with the same digest already exists locally"), target));
         progress.skipped += 1;
       } else {
-        outcomes.push(derive(base, UnitOutcome.FAILED, '本机已有内容不同的会话文件（不覆盖）', target));
+        outcomes.push(derive(base, UnitOutcome.FAILED, t(undefined, $r('app.string.platform_sync_import_conflict_no_overwrite'), "A different session file already exists locally (not overwritten)"), target));
         progress.failed += 1;
       }
       sink(copyOf(progress));
@@ -325,7 +328,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
 
     /* ⑤ 原子落位：staging → rename */
     progress.stage = ImportStage.STAGE;
-    progress.note = `落位 ${i + 1}/${candidates.length}：${fileName}`;
+    progress.note = tf(undefined, $r('app.string.platform_sync_import_committing'), [String(i + 1), String(candidates.length), fileName], "'Committing ' + (i + 1) + '/' + candidates.length + ': ' + fileName");
     sink(copyOf(progress));
     const staging: string = `${ctx.cacheDir}/dshm-import-staging`;
     let tmpPath: string = '';
@@ -343,14 +346,14 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
       fs.copyFileSync(c.assetPath, tmpPath);
       /* 复制后复验字节数：跨文件系统复制也可能因空间不足截断 */
       if (fs.statSync(tmpPath).size !== c.bytes) {
-        throw new Error('暂存副本字节数不符');
+        throw new Error(t(undefined, $r('app.string.platform_sync_import_staging_size_mismatch'), "Staged copy size mismatch"));
       }
       if ((await sha256OfFile(tmpPath)) !== c.sha256.toLowerCase()) {
-        throw new Error('暂存副本SHA256不符');
+        throw new Error(t(undefined, $r('app.string.platform_sync_import_staging_sha_mismatch'), "Staged copy SHA-256 mismatch"));
       }
       task.check();
       if (!safeImportAncestors(home, relativeTarget) || fs.accessSync(target)) {
-        throw new Error('校验期间目标路径发生变化（不覆盖）');
+        throw new Error(t(undefined, $r('app.string.platform_sync_import_target_changed'), "Target path changed during verification (not overwritten)"));
       }
       progress.stage = ImportStage.COMMIT;
       fs.renameSync(tmpPath, target);
@@ -363,7 +366,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
           /* 清理失败不掩盖原错误 */
         }
       }
-      outcomes.push(derive(base, UnitOutcome.FAILED, `落位失败：${errText(e as Object)}`, ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, tf(undefined, $r('app.string.platform_sync_import_commit_failed'), [errText(e as Object)], "'Commit failed: ' + errText(e as Object)"), ''));
       task.check();
       progress.failed += 1;
       sink(copyOf(progress));
@@ -377,11 +380,11 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     let why: string = '';
     try {
       if (!fs.accessSync(target)) {
-        why = '落位后文件不存在';
+        why = t(undefined, $r('app.string.platform_sync_import_missing_after_commit'), "File does not exist after commit");
       } else {
         const st: fs.Stat = fs.statSync(target);
         if (st.size !== c.bytes) {
-          why = `验收字节数不符（${st.size} vs ${c.bytes}）`;
+          why = tf(undefined, $r('app.string.platform_sync_import_verify_size_mismatch'), [String(st.size), String(c.bytes)], "'Verification size mismatch (' + st.size + ' vs ' + c.bytes + ')'");
         } else {
           /* 真读一次头部字节，确认文件可打开（不是零长占位） */
           const f: fs.File = fs.openSync(target, fs.OpenMode.READ_ONLY);
@@ -390,7 +393,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
             const n: number = fs.readSync(f.fd, buf, { length: 64 });
             usable = n > 0;
             if (!usable) {
-              why = '文件可打开但读不到内容';
+              why = t(undefined, $r('app.string.platform_sync_import_empty_after_open'), "File opens but no content can be read");
             }
           } finally {
             fs.closeSync(f);
@@ -398,7 +401,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
         }
       }
     } catch (e) {
-      why = `验收异常：${errText(e as Object)}`;
+      why = tf(undefined, $r('app.string.platform_sync_import_verify_error'), [errText(e as Object)], "'Verification error: ' + errText(e as Object)");
     }
     if (usable) {
       outcomes.push(derive(base, UnitOutcome.OK, '', target));
@@ -408,7 +411,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
       try {
         fs.unlinkSync(target);
       } catch (e) {
-        why += '（回滚失败，请手动检查）';
+        why += t(undefined, $r('app.string.platform_sync_import_rollback_failed'), " (rollback failed; please check manually)");
       }
       outcomes.push(derive(base, UnitOutcome.FAILED, why, target));
       progress.failed += 1;
@@ -422,10 +425,11 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
   progress.currentUnitId = '';
   const failedCount: number = progress.failed;
   const firstFailure: ImportOutcome | undefined = outcomes.find((item: ImportOutcome) => item.outcome === UnitOutcome.FAILED);
-  progress.note = candidates.length === 0 ? '云端没有可拉取的会话、附件或技能文件' :
-    `导入完成：新增 ${progress.succeeded}、已存在并跳过 ${progress.skipped}、失败 ${failedCount}`;
-  if (firstFailure !== undefined) { progress.note += `；首项失败原因：${firstFailure.reason}`; }
-  if (unmapped > 0) { progress.note += `；${unmapped} 项未映射，请先选择或创建对应工作区后再拉取`; }
+  progress.note = candidates.length === 0
+    ? t(undefined, $r('app.string.platform_sync_import_cloud_empty'), "No sessions, attachments, or skill files available to pull from the cloud")
+    : tf(undefined, $r('app.string.platform_sync_import_done'), [String(progress.succeeded), String(progress.skipped), String(failedCount)], "'Import complete: ' + progress.succeeded + ' new, ' + progress.skipped + ' skipped (already exist), ' + failedCount + ' failed'");
+  if (firstFailure !== undefined) { progress.note += tf(undefined, $r('app.string.platform_sync_import_first_failure'), [firstFailure.reason], "'; first failure reason: ' + firstFailure.reason"); }
+  if (unmapped > 0) { progress.note += tf(undefined, $r('app.string.platform_sync_import_unmapped_suffix'), [String(unmapped)], "'; ' + unmapped + ' item(s) unmapped; select or create the matching workspace before pulling"); }
   sink(copyOf(progress));
 
   return {

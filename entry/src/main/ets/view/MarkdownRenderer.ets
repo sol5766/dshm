@@ -2424,7 +2424,7 @@ export struct MarkdownRenderer {
         ForEach(this.previewLinkArea(key, span)?.fragments ?? [], (fragment: MarkdownPreviewLinkRect, position: number): void => {
           Row().width(fragment.width).height(fragment.height)
             .position({ x: fragment.x + (table?.left ?? 0), y: fragment.y + (table?.top ?? 0) })
-            .border({ width: 1, color: $r('sys.color.ohos_id_color_activated'), radius: 2 })
+            .border({ width: 1, color: $r('app.color.desktop_surface_focus_ring'), radius: 2 })
             .key(id + '-fragment-' + position).id(id + '-fragment-' + position)
             .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         }, (fragment: MarkdownPreviewLinkRect, position: number): string => this.previewLinkFragmentKey(fragment, position))
@@ -2905,7 +2905,7 @@ export struct MarkdownRenderer {
           .width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
           .key('desktopMarkdownTable-' + index).id(this.previewTableViewportId(index))
           .outlineWidth(this.focusedPreviewTable === this.previewTableViewportId(index) ? 2 : 0)
-          .outlineColor($r('sys.color.ohos_id_color_activated'))
+          .outlineColor($r('app.color.desktop_surface_focus_ring'))
           .onAreaChange((_previous: Area, area: Area): void => { this.tableViewportChanged(index, area); })
       }.width('100%')
     } else {

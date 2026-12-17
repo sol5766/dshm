@@ -1,0 +1,104 @@
+{
+  "string": [
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "DSHM タスク"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "第 %d ターン"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "実行中"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "DSHM タスク進行中"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "タスク失敗"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "タスク完了"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "完了 · 所要時間 %d 秒"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "実行失敗"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "完了"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "復元エラー：%s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "セッションウィンドウ：%s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "セッションウィンドウ"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "メインウィンドウ"
+    },
+    {
+      "name": "desktop_web_error_connect_title",
+      "value": "ローカルコアに接続できません"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "再試行"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "OK"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "ページレンダラープロセスが異常終了しました（%s）"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "ローカルコアのページを開けませんでした"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "バックグラウンドでタスクを続行しますか？"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "バックグラウンドでのタスク続行をオフにしますか？"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "次回バックグラウンドに移行すると、実行中のセッションがシステムのデータ転送タスクを要求できます。システムから通知が表示される場合があります。"
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "次回バックグラウンドに移行すると、システムのデータ転送タスクを要求しなくなります。応答が一時停止または中断される場合があります。"
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "オン"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "オフ"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "他のアプリから共有されたテキスト、画像、ファイルを受信します"
+    }
+  ]
+}

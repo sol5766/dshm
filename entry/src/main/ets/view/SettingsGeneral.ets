@@ -22,6 +22,7 @@ import { DesktopLanguagePreference, hasDesktopLanguagePreference, isDesktopLangu
 import { DESKTOP_LANGUAGE_PREFERENCE_KEY, desktopLanguageResolved } from '../desktop/DesktopLanguagePreferenceModel';
 import { applyDesktopAppLanguage, writeDesktopAppLanguage } from '../desktop/DesktopAppLanguage';
 import { common } from '@kit.AbilityKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { Fs, GENERAL_OTHER_OVERRIDES, Radius, SettingGroup, SettingItem, Sp } from 'appstate';
 import { SettingRow } from './SettingRow';
 import { SettingsUsage } from './SettingsUsage';
@@ -78,7 +79,8 @@ export struct SettingsGeneral {
   @Prop permissionOptions: string[] = [];
   @Prop desktopShortcuts: boolean = false;
   @Prop localCoreVersion: string = '';
-  @Prop codingTools: DesktopCodingToolsSnapshot = emptyDesktopCodingToolsSnapshot();
+  /** R13 a11y #10：保存失败行（WebUI DeveloperToolsRow `role="alert"`）出现时单次播报。 */
+  @Prop @Watch('codingToolsChanged') codingTools: DesktopCodingToolsSnapshot = emptyDesktopCodingToolsSnapshot();
   /**
    * 语言行的实时目录来源：设置窗口在「通用」分区且已连上当前 Host 时的启动链接。
    * 空串 = 手机 / 设置其他分区 / 隐藏 ⇒ 语言行沿用随包八语（不拉 Web）。
@@ -133,6 +135,8 @@ export struct SettingsGeneral {
   private loadEpoch: number = 0;
   private toggleReadEpoch: number = 0;
   private stopGeneralHostPreferences?: () => void;
+  /** 已播报过的 coding tools 失败文本（同一失败不重复播报）。 */
+  private announcedCodingToolsError: string = '';
   private permissionReloadTimer: number = -1;
   private toggleReloadTimer: number = -1;
   // 【性能】策展视图缓存：build() 里主循环 / 显示分组 / 交互分组多次调用 otherGroups()、themeItems()、
@@ -160,6 +164,7 @@ export struct SettingsGeneral {
 
   aboutToDisappear(): void {
     this.active = false;
+    this.announcedCodingToolsError = '';
     this.loadEpoch++;
     this.toggleReadEpoch++;
     this.stopGeneralHostPreferences?.();
@@ -168,6 +173,28 @@ export struct SettingsGeneral {
     this.permissionReloadTimer = -1;
     clearTimeout(this.toggleReloadTimer);
     this.toggleReloadTimer = -1;
+  }
+
+  /** R13 a11y #10：Show coding view 保存失败（WebUI `role="alert"`）单次播报，去重键为错误文本。 */
+  private codingToolsChanged(): void {
+    if (!this.active) { this.announcedCodingToolsError = ''; return; }
+    if (this.codingTools.error.length === 0) { this.announcedCodingToolsError = ''; return; }
+    if (this.codingTools.error === this.announcedCodingToolsError) { return; }
+    this.announcedCodingToolsError = this.codingTools.error;
+    this.announce($r('app.string.desktop_coding_tools_save_failed'));
+  }
+
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private queuePermissionReload(): void {
@@ -957,7 +984,7 @@ export struct SettingsGeneral {
         .layoutWeight(1)
         Text($r('app.string.desktop_general_diagnostics_action'))
           .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.brand'))
+          .fontColor($r('app.color.desktop_state_business_primary'))
       }
       .width('100%')
     }

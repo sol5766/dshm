@@ -469,6 +469,17 @@ function checkPluginSettings(texts, problems) {
     problems.push(`✗ ${rel}：回到旧的 12 档卡片圆角 \`.padding(16).borderRadius(12)\`（${oldBorder} 处），`
       + '应换 `DESKTOP_RADIUS_XL` + `desktop_hairline_l4` 描边');
   }
+
+  // 第 14 轮（R14-3）：三处保存钮（web / subagent / worktree）按 WebUI `.save` md 主按钮落地，
+  // 不再用系统 Highlight；缺一个就判红。
+  const savePrimary = text.match(/\.backgroundColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/g)?.length ?? 0;
+  if (savePrimary < 3) {
+    problems.push(`✗ ${rel}：md 主按钮底 \`desktop_surface_label_primary\` 仅 ${savePrimary} 处，至少 3 处`
+      + '（web / subagent / worktree 保存钮，WebUI `SettingsForm.module.css:16-21`）');
+  }
+  if (!text.includes(".height(32)") || !text.includes('desktop_surface_layer3')) {
+    problems.push(`✗ ${rel}：保存钮缺少 md 主按钮尺寸/前景（height 32 / desktop_surface_layer3）`);
+  }
 }
 
 /** 判据 8：插件槽承载面（原生菜单卡 / 空态卡 / 状态卡）走同一套浮层材料。
@@ -577,11 +588,12 @@ function checkChromeHover(texts, problems) {
  * `--dsw-alias-button-info-hover`（InputBar.module.css:415-419）是**同色系加深**，
  * 所以提交钮与加号/权限/hero 一样在**非沉浸分支**改受控铺底；tabBar 形态的沉浸材质
  * 保持基线（品牌 tint）不动，hover 不换 tint。
- * 留在系统高亮上的只剩插件设置保存钮（`DesktopPluginSettings`）——那里的 wash 是
- * 半透明白/黑，压在品牌底上只会把它洗淡。设置页与桌面 chrome 一律 wash（0 处）。
+ * 第 14 轮（R14-3）：插件设置三处保存钮已按 WebUI `SettingsForm.module.css:16-21`
+ * 改成 md 主按钮（`desktop_surface_label_primary` 底 / `desktop_surface_layer3` 字 /
+ * 禁用 opacity .4 / `HoverEffect.None`），不再借用系统 Highlight；因此全站系统高亮均为 0 处。
  */
 const HIGHLIGHT_BUDGET = {
-  pluginSettings: 1,
+  pluginSettings: 0,
   settingsPane: 0,
   workspace: 0,
 };
@@ -639,10 +651,10 @@ function checkComposerSubmitHover(texts, problems) {
 
   // 禁用态（R12-1 #19）：WebUI InputBar.module.css:392-424 `.primary` 恒为 button-info-fill（品牌蓝），
   // 禁用只加整钮 opacity .4，不换灰底；sending 分支不计 disabled 淡化（:428-430）。
-  // 底色：tabBar 材质态透明 → 指针门（且未禁用）hover → 品牌 desktop_state_business_primary。
-  const paint = /inTabBar\s*&&\s*this\.composerSendMaterial !== undefined\s*\?\s*Color\.Transparent\s*:\s*\(\s*this\.hoverPointer\s*&&\s*this\.hoveredControl === 'composerSubmit'\s*&&\s*!this\.primaryShowsDisabledStyle\(\)\s*\?\s*\$r\('app\.color\.desktop_composer_submit_hover'\)\s*:\s*\$r\('app\.color\.desktop_state_business_primary'\)\s*\)/;
+  // 底色：tabBar 材质态（且未禁用；禁用态回落实底，V-02 R14）透明 → 指针门（且未禁用）hover → 品牌 desktop_state_business_primary。
+  const paint = /inTabBar\s*&&\s*this\.composerSendMaterial !== undefined\s*&&\s*!this\.primaryShowsDisabledStyle\(\)\s*\?\s*Color\.Transparent\s*:\s*\(\s*this\.hoverPointer\s*&&\s*this\.hoveredControl === 'composerSubmit'\s*&&\s*!this\.primaryShowsDisabledStyle\(\)\s*\?\s*\$r\('app\.color\.desktop_composer_submit_hover'\)\s*:\s*\$r\('app\.color\.desktop_state_business_primary'\)\s*\)/;
   if (!paint.test(block)) {
-    problems.push(`✗ ${rel}：提交钮底色契约不全（应为「tabBar 材质态→Color.Transparent；`
+    problems.push(`✗ ${rel}：提交钮底色契约不全（应为「tabBar 材质态且未禁用→Color.Transparent（禁用回落实底）；`
       + '指针 hover（未禁用）→desktop_composer_submit_hover；否则 desktop_state_business_primary」）');
   }
   const disabledFade = /\.opacity\(this\.primaryShowsDisabledStyle\(\)\s*&&\s*!this\.promptSending\(\)\s*\?\s*0\.4\s*:\s*1\)/;
@@ -1466,6 +1478,13 @@ function selfTest(sourceRoot) {
         '.opacity(1)'),
     },
     {
+      name: '㉒b2 提交钮禁用态仍透明（V-02：tabBar 禁用丢实底）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        'inTabBar && this.composerSendMaterial !== undefined && !this.primaryShowsDisabledStyle() ? Color.Transparent :',
+        'inTabBar && this.composerSendMaterial !== undefined ? Color.Transparent :'),
+    },
+    {
       name: '㉒c 提交钮 hover 丢掉 hoverPointer 门（触屏也留 hover 底）',
       fileKey: 'pane',
       mutate: (text) => text.replace(
@@ -1510,10 +1529,10 @@ function selfTest(sourceRoot) {
         '\n    }'),
     },
     {
-      name: '㉓ 插件设置保存钮的高亮被 wash 掉（品牌实底被洗淡）',
+      name: '㉓ 插件设置保存钮系统高亮回流（md 主按钮应 HoverEffect.None）',
       fileKey: 'pluginSettings',
       mutate: (text) => text.replace(
-        /\.hoverEffect\(HoverEffect\.Highlight\)/g, '.hoverEffect(HoverEffect.None)'),
+        /\.hoverEffect\(HoverEffect\.None\)/g, '.hoverEffect(HoverEffect.Highlight)'),
     },
     {
       name: '㉔ 浮板圆角回 12（WebUI .float 是 28）',

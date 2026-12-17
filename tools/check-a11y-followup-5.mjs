@@ -115,8 +115,15 @@ function judge(src, strings) {
       '原生轨迹表 visibility 切换回退');
     need('A', stack.includes('.enabled(!this.trajectoryPluginReady)'),
       '插件就绪时原生轨迹表未禁用后代（缺 .enabled(!trajectoryPluginReady)）');
-    need('A', stack.includes('.focusable(!this.trajectoryPluginReady)'),
-      '插件就绪时原生轨迹表仍可聚焦（缺 .focusable(!trajectoryPluginReady)）');
+    const trajectoryStart = stack.indexOf('Column() {\n            DesktopTrajectoryPane');
+    const trajectoryEnd = trajectoryStart >= 0 ? stack.indexOf('if (this.trajectoryPluginAvailable())', trajectoryStart) : -1;
+    const trajectoryColumn = trajectoryStart >= 0 && trajectoryEnd > trajectoryStart ?
+      stack.slice(trajectoryStart, trajectoryEnd) : '';
+    need('A', trajectoryColumn.length > 0, '找不到原生轨迹表外层 Column 片段');
+    need('A', trajectoryColumn.includes('.focusable(false)'),
+      '原生轨迹表容器不得可聚焦（应恒 .focusable(false)，避免 Tab 落入无意义停靠点）');
+    need('A', !trajectoryColumn.includes('.focusable(!this.trajectoryPluginReady)'),
+      '原生轨迹表容器不得恢复条件 focusable（R13 a11y #4）');
     need('A', stack.includes('.tabIndex(this.trajectoryPluginReady ? -1 : 0)'),
       '插件就绪时原生轨迹表未移出 Tab 序列（tabIndex 应为 -1）');
     need('A', stack.includes(".hitTestBehavior(this.trajectoryPluginReady ? HitTestMode.None : HitTestMode.Default)"),
@@ -268,7 +275,8 @@ function runSelfTest() {
   }
   const mutations = [
     ['隐藏轨迹表未禁用后代', (s) => ({ ...s, conversation: s.conversation.replace('.enabled(!this.trajectoryPluginReady)\n', '') }), /\[A\]/],
-    ['隐藏轨迹表仍可聚焦', (s) => ({ ...s, conversation: s.conversation.replace('.focusable(!this.trajectoryPluginReady)\n', '') }), /\[A\]/],
+    ['隐藏轨迹表仍可聚焦', (s) => ({ ...s, conversation: s.conversation.replace('.enabled(!this.trajectoryPluginReady)\n            .focusable(false)\n', '.enabled(!this.trajectoryPluginReady)\n') }), /\[A\]/],
+    ['隐藏轨迹表恢复条件 focusable', (s) => ({ ...s, conversation: s.conversation.replace('.enabled(!this.trajectoryPluginReady)\n            .focusable(false)\n', '.enabled(!this.trajectoryPluginReady)\n            .focusable(!this.trajectoryPluginReady)\n') }), /\[A\]/],
     ['隐藏轨迹表未移出 Tab', (s) => ({ ...s, conversation: s.conversation.replace('.tabIndex(this.trajectoryPluginReady ? -1 : 0)\n', '') }), /\[A\]/],
     ['隐藏轨迹表未移出无障碍树', (s) => ({ ...s, conversation: s.conversation.replace(".accessibilityLevel(this.trajectoryPluginReady ? 'no-hide-descendants' : 'auto')\n", '') }), /\[A\]/],
     ['Cordis 标题退回 sys.color.brand', (s) => ({ ...s, conversation: s.conversation.replace(".fontColor($r('app.color.desktop_state_business_primary'))\n                  LoadingProgress().key('desktopCordisPreparing-'", ".fontColor($r('sys.color.brand'))\n                  LoadingProgress().key('desktopCordisPreparing-'") }), /\[B\]/],

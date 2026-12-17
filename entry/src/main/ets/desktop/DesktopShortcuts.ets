@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { KeyCode } from '@kit.InputKit';
+import { i18n } from '@kit.LocalizationKit';
 import { getArray, getBoolean, getField, getNumber, getString } from 'connection';
 import { desktopFontSizeReserved } from './DesktopFontShortcutKey';
 
@@ -54,6 +55,110 @@ export const EMPTY_DESKTOP_SHORTCUT: DesktopShortcutKey = { code: 0, ctrl: false
 const PREFS = 'dshm_desktop_shortcuts';
 const BINDINGS = 'bindings_v1';
 let saving: boolean = false;
+/** 字号保留键冲突的占用者标识（语言无关；展示由 Dialog 按 binding 解析本地化字号名）。 */
+const DESKTOP_SHORTCUT_FONT_OWNER = 'font-size';
+
+type ShortcutMessageKey = 'modifier-required' | 'same-key' | 'reserved' | 'unsupported-key' | 'read-failed' |
+  'not-ready' | 'saving' | 'write-failed' | 'save-failed';
+type ShortcutLanguage = 'zh' | 'en' | 'ja' | 'es' | 'fr' | 'de' | 'ru' | 'pt';
+
+const SHORTCUT_MESSAGE_TEXT: Record<string, string> = {
+  'zh.modifier-required': '请同时按下 Ctrl 或 Alt 修饰键。',
+  'zh.same-key': '两个主键不能相同。',
+  'zh.reserved': '此组合由系统或文本编辑操作保留。',
+  'zh.unsupported-key': '暂不支持这个按键。',
+  'zh.read-failed': '无法读取快捷键配置，当前使用默认键位。',
+  'zh.not-ready': '快捷键尚未准备好，请稍后重试。',
+  'zh.saving': '快捷键配置正在保存，请稍后重试。',
+  'zh.write-failed': '保存失败。原快捷键已保留，请重试。',
+  'zh.save-failed': '无法保存快捷键配置，请重试。',
+  'en.modifier-required': 'Include Ctrl or Alt in the combination.',
+  'en.same-key': 'The two keys cannot be the same.',
+  'en.reserved': 'This combination is reserved for system or text editing actions.',
+  'en.unsupported-key': 'This key is not supported.',
+  'en.read-failed': 'Could not read shortcut settings. Default shortcuts are active.',
+  'en.not-ready': 'Shortcuts are not ready. Please try again.',
+  'en.saving': 'Shortcut settings are being saved. Please try again later.',
+  'en.write-failed': 'Could not save. Your previous shortcuts and current draft are preserved. Please retry.',
+  'en.save-failed': 'Could not save the shortcut settings. Please try again.',
+  'ja.modifier-required': '組み合わせに Ctrl、または Alt を含めてください。',
+  'ja.same-key': '2 つのキーを同じにすることはできません。',
+  'ja.reserved': 'この組み合わせはシステム操作またはテキスト編集操作に予約されています。',
+  'ja.unsupported-key': 'このキーはサポートされていません。',
+  'ja.read-failed': 'ショートカット設定を読み込めませんでした。既定のショートカットを使用します。',
+  'ja.not-ready': 'ショートカットの準備ができていません。もう一度お試しください。',
+  'ja.saving': 'ショートカット設定を保存しています。しばらくしてから再試行してください。',
+  'ja.write-failed': '保存できませんでした。以前のショートカットと現在の下書きは保持されています。再試行してください。',
+  'ja.save-failed': 'ショートカット設定を保存できませんでした。再試行してください。',
+  'es.modifier-required': 'Incluya Ctrl o Alt en la combinación.',
+  'es.same-key': 'Las dos teclas no pueden ser iguales.',
+  'es.reserved': 'Esta combinación está reservada para acciones de edición de texto o del sistema.',
+  'es.unsupported-key': 'Esta clave no es compatible.',
+  'es.read-failed': 'No se pudo leer la configuración de atajos. Se usarán los atajos predeterminados.',
+  'es.not-ready': 'Los atajos no están listos. Por favor inténtalo de nuevo.',
+  'es.saving': 'Se están guardando los ajustes de atajos. Inténtalo de nuevo más tarde.',
+  'es.write-failed': 'No se pudo guardar. Se conservan sus atajos anteriores y el borrador actual. Vuelva a intentarlo.',
+  'es.save-failed': 'No se pudo guardar la configuración de atajos. Vuelva a intentarlo.',
+  'fr.modifier-required': 'Incluez Ctrl ou Alt dans la combinaison.',
+  'fr.same-key': 'Les deux touches ne peuvent pas être identiques.',
+  'fr.reserved': "Cette combinaison est réservée aux actions système ou d'édition de texte.",
+  'fr.unsupported-key': "Cette clé n'est pas prise en charge.",
+  'fr.read-failed': "Impossible de lire les paramètres de raccourcis. Les raccourcis par défaut sont utilisés.",
+  'fr.not-ready': 'Les raccourcis ne sont pas prêts. Veuillez réessayer.',
+  'fr.saving': 'Les paramètres de raccourcis sont en cours d’enregistrement. Veuillez réessayer plus tard.',
+  'fr.write-failed': "Impossible d'enregistrer. Vos raccourcis précédents et votre brouillon actuel sont conservés. Veuillez réessayer.",
+  'fr.save-failed': "Impossible d'enregistrer les paramètres de raccourcis. Veuillez réessayer.",
+  'de.modifier-required': 'Fügen Sie Strg oder Alt in die Kombination ein.',
+  'de.same-key': 'Die beiden Tasten dürfen nicht gleich sein.',
+  'de.reserved': 'Diese Kombination ist für System- oder Textbearbeitungsaktionen reserviert.',
+  'de.unsupported-key': 'Dieser Schlüssel wird nicht unterstützt.',
+  'de.read-failed': 'Verknüpfungseinstellungen konnten nicht gelesen werden. Standardverknüpfungen sind aktiv.',
+  'de.not-ready': 'Verknüpfungen sind nicht bereit. Bitte versuchen Sie es erneut.',
+  'de.saving': 'Verknüpfungseinstellungen werden gespeichert. Bitte versuchen Sie es später erneut.',
+  'de.write-failed': 'Konnte nicht gespeichert werden. Ihre vorherigen Verknüpfungen und Ihr aktueller Entwurf bleiben erhalten. Bitte versuchen Sie es erneut.',
+  'de.save-failed': 'Verknüpfungseinstellungen konnten nicht gespeichert werden. Bitte versuchen Sie es erneut.',
+  'ru.modifier-required': 'Включите в комбинацию Ctrl или Alt.',
+  'ru.same-key': 'Две основные клавиши не могут совпадать.',
+  'ru.reserved': 'Эта комбинация зарезервирована для системных действий или действий по редактированию текста.',
+  'ru.unsupported-key': 'Этот ключ не поддерживается.',
+  'ru.read-failed': 'Не удалось прочитать настройки ярлыков. Используются ярлыки по умолчанию.',
+  'ru.not-ready': 'Ярлыки не готовы. Пожалуйста, попробуйте еще раз.',
+  'ru.saving': 'Настройки ярлыков сохраняются. Пожалуйста, попробуйте позже.',
+  'ru.write-failed': 'Не удалось сохранить. Ваши предыдущие ярлыки и текущий черновик сохраняются. Пожалуйста, повторите попытку.',
+  'ru.save-failed': 'Не удалось сохранить настройки ярлыков. Пожалуйста, повторите попытку.',
+  'pt.modifier-required': 'Inclua Ctrl ou Alt na combinação.',
+  'pt.same-key': 'As duas teclas não podem ser iguais.',
+  'pt.reserved': 'Esta combinação é reservada para ações de sistema ou edição de texto.',
+  'pt.unsupported-key': 'Esta chave não é suportada.',
+  'pt.read-failed': 'Não foi possível ler as configurações de atalhos. Os atalhos padrão estão ativos.',
+  'pt.not-ready': 'Os atalhos não estão prontos. Por favor, tente novamente.',
+  'pt.saving': 'As configurações de atalhos estão sendo salvas. Por favor, tente novamente mais tarde.',
+  'pt.write-failed': 'Não foi possível salvar. Seus atalhos anteriores e o rascunho atual serão preservados. Por favor, tente novamente.',
+  'pt.save-failed': 'Não foi possível salvar as configurações de atalhos. Por favor, tente novamente.',
+};
+
+function shortcutLanguage(locale: string): ShortcutLanguage {
+  const normalized = locale.toLowerCase();
+  if (normalized.startsWith('zh')) { return 'zh'; }
+  if (normalized.startsWith('ja')) { return 'ja'; }
+  if (normalized.startsWith('es')) { return 'es'; }
+  if (normalized.startsWith('fr')) { return 'fr'; }
+  if (normalized.startsWith('de')) { return 'de'; }
+  if (normalized.startsWith('ru')) { return 'ru'; }
+  if (normalized.startsWith('pt')) { return 'pt'; }
+  return 'en';
+}
+
+function shortcutMessage(key: ShortcutMessageKey): string {
+  let locale = 'en';
+  try {
+    const preferred: string[] = i18n.System.getPreferredLanguageList();
+    locale = preferred.length > 0 ? preferred[0] : i18n.System.getSystemLanguage();
+  } catch (_) {
+    locale = 'en';
+  }
+  return SHORTCUT_MESSAGE_TEXT[`${shortcutLanguage(locale)}.${key}`] ?? '';
+}
 
 function command(id: DesktopShortcut, label: string, alias: string, code: number,
   alt: boolean = false, shift: boolean = false): ShortcutDefinition {
@@ -207,16 +312,16 @@ function desktopShortcutReserved(key: DesktopShortcutKey, code: number): boolean
 }
 
 export function desktopShortcutIssue(key: DesktopShortcutKey): string {
-  if (!key.ctrl && !key.alt) { return '请同时按下 Ctrl 或 Alt 修饰键。'; }
+  if (!key.ctrl && !key.alt) { return shortcutMessage('modifier-required'); }
   const second: number | undefined = key.secondCode;
   const chord: boolean = second !== undefined && second !== 0;
-  if (chord && second === key.code) { return '两个主键不能相同。'; }
+  if (chord && second === key.code) { return shortcutMessage('same-key'); }
   // 保留键规则对双主键的两个成员都生效。
   if (desktopShortcutReserved(key, key.code) || (chord && second !== undefined && desktopShortcutReserved(key, second))) {
-    return '此组合由系统或文本编辑操作保留。';
+    return shortcutMessage('reserved');
   }
-  if (!keyLabel(key.code)) { return '暂不支持这个按键。'; }
-  if (chord && second !== undefined && !keyLabel(second)) { return '暂不支持这个按键。'; }
+  if (!keyLabel(key.code)) { return shortcutMessage('unsupported-key'); }
+  if (chord && second !== undefined && !keyLabel(second)) { return shortcutMessage('unsupported-key'); }
   return '';
 }
 
@@ -230,7 +335,7 @@ export function desktopShortcutRows(overrides: DesktopShortcutOverride[]): Deskt
     // 字号固定键优先：任何落在 Ctrl+= / Ctrl+Shift+= / Ctrl+- 的自定义都视为被占用，隐藏其 keyboardShortcut。
     const reserved = binding.code !== 0 && desktopFontSizeReserved(binding);
     return { id: definition.id, label: definition.label, alias: definition.alias, binding: binding,
-      modified: changed !== undefined, occupiedBy: reserved ? '桌面字号' : (owner?.label ?? '') };
+      modified: changed !== undefined, occupiedBy: reserved ? DESKTOP_SHORTCUT_FONT_OWNER : (owner?.label ?? '') };
   });
 }
 
@@ -280,7 +385,7 @@ export function readDesktopShortcuts(context: common.Context | undefined): Deskt
     if (typeof raw !== 'string') { throw new Error('Invalid shortcut preferences'); }
     return { overrides: raw ? parseShortcuts(raw) : [], raw: raw, problem: '' };
   } catch (_) {
-    return { overrides: [], raw: '', problem: '无法读取快捷键配置，当前使用默认键位。' };
+    return { overrides: [], raw: '', problem: shortcutMessage('read-failed') };
   }
 }
 
@@ -322,10 +427,10 @@ export interface DesktopShortcutSaveResult {
 export async function saveDesktopShortcuts(context: common.Context | undefined, previous: DesktopShortcutSettings,
   overrides: DesktopShortcutOverride[]): Promise<DesktopShortcutSaveResult> {
   if (context === undefined || previous.problem) {
-    return { status: DesktopShortcutSaveStatus.FAILED, problem: '快捷键尚未准备好，请稍后重试。' };
+    return { status: DesktopShortcutSaveStatus.FAILED, problem: shortcutMessage('not-ready') };
   }
   if (saving) {
-    return { status: DesktopShortcutSaveStatus.FAILED, problem: '快捷键配置正在保存，请稍后重试。' };
+    return { status: DesktopShortcutSaveStatus.FAILED, problem: shortcutMessage('saving') };
   }
   const chordDocument: boolean =
     overrides.some((entry: DesktopShortcutOverride): boolean => desktopShortcutIsChord(entry.binding));
@@ -340,11 +445,11 @@ export async function saveDesktopShortcuts(context: common.Context | undefined, 
       await prefs.flush();
     } catch (_) {
       prefs.putSync(BINDINGS, previous.raw);
-      return { status: DesktopShortcutSaveStatus.FAILED, problem: '保存失败。原快捷键已保留，请重试。' };
+      return { status: DesktopShortcutSaveStatus.FAILED, problem: shortcutMessage('write-failed') };
     }
     return { status: DesktopShortcutSaveStatus.SAVED, problem: '' };
   } catch (_) {
-    return { status: DesktopShortcutSaveStatus.FAILED, problem: '无法保存快捷键配置，请重试。' };
+    return { status: DesktopShortcutSaveStatus.FAILED, problem: shortcutMessage('save-failed') };
   } finally {
     saving = false;
   }

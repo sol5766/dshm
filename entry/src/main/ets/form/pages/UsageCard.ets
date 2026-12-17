@@ -25,9 +25,12 @@ let storage: LocalStorage = new LocalStorage();
 @Entry(storage)
 @Component
 struct UsageCard {
-  @LocalStorageProp('sessionTitle') sessionTitle: string = '暂无会话';
+  /* 首帧默认空串；真实文案由 CardState.buildCardBinding 按系统语言本地化后注入。 */
+  @LocalStorageProp('sessionTitle') sessionTitle: string = '';
   @LocalStorageProp('sessionId') sessionId: string = '';
-  @LocalStorageProp('sessionStateText') sessionStateText: string = '空闲';
+  @LocalStorageProp('sessionStateText') sessionStateText: string = '';
+  /** 稳定运行态（布尔）：配色只看它，不比较展示文案（文案随语言变化）。 */
+  @LocalStorageProp('sessionRunning') sessionRunning: boolean = false;
   @LocalStorageProp('sessionProgress') sessionProgress: string = '';
   @LocalStorageProp('useBalance') useBalance: boolean = false;
   @LocalStorageProp('balanceText') balanceText: string = '';
@@ -35,7 +38,7 @@ struct UsageCard {
   @LocalStorageProp('usage5h') usage5h: string = '0';
   @LocalStorageProp('usage7d') usage7d: string = '0';
   @LocalStorageProp('usage30d') usage30d: string = '0';
-  @LocalStorageProp('updatedText') updatedText: string = '等待数据';
+  @LocalStorageProp('updatedText') updatedText: string = '';
 
   /** 四档里的最大值（图表归一化基准；全 0 时按 1 防除零）。 */
   private usageMax(): number {
@@ -73,10 +76,10 @@ struct UsageCard {
   }
 
   @Builder
-  usageBar(label: string, value: number) {
+  usageBar(label: ResourceStr, value: number) {
     Row({ space: 6 }) {
       Text(label)
-        .width(28)
+        .width(40)
         .fontSize(HarmonyType.CARD_MICRO.size)
         .fontColor(HarmonyColor.TEXT_SECONDARY)
       Stack({ alignContent: Alignment.Start }) {
@@ -117,10 +120,10 @@ struct UsageCard {
           .fontColor(HarmonyColor.TEXT_PRIMARY)
           .margin({ left: 6 })
         Blank()
-        Text(this.sessionStateText)
+        Text(this.sessionStateText.length > 0 ? this.sessionStateText : $r('app.string.platform_card_state_idle'))
           .fontSize(HarmonyType.CARD_CAPTION.size)
-          .fontColor(this.sessionStateText === '执行中' ? HarmonyColor.CONFIRM : HarmonyColor.TEXT_SECONDARY)
-          .backgroundColor(this.sessionStateText === '执行中'
+          .fontColor(this.sessionRunning ? HarmonyColor.CONFIRM : HarmonyColor.TEXT_SECONDARY)
+          .backgroundColor(this.sessionRunning
             ? HarmonyColor.APP_ACCENT_TINT : HarmonyColor.SURFACE_TERTIARY)
           .borderRadius(HarmonyRadius.CONTROL)
           .padding({ left: 6, right: 6, top: 1, bottom: 1 })
@@ -128,7 +131,7 @@ struct UsageCard {
       .width('100%')
 
       Row({ space: 6 }) {
-        Text(this.sessionTitle)
+        Text(this.sessionTitle.length > 0 ? this.sessionTitle : $r('app.string.platform_card_no_session'))
           .fontSize(HarmonyType.CARD_BODY.size)
           .fontColor(HarmonyColor.TEXT_PRIMARY)
           .maxLines(1)
@@ -154,12 +157,12 @@ struct UsageCard {
 
       Divider().color(HarmonyColor.DIVIDER)
 
-      this.usageBar('今日', this.usageNumber(this.usageToday))
-      this.usageBar('5h', this.usageNumber(this.usage5h))
-      this.usageBar('7天', this.usageNumber(this.usage7d))
-      this.usageBar('30天', this.usageNumber(this.usage30d))
+      this.usageBar($r('app.string.platform_card_today'), this.usageNumber(this.usageToday))
+      this.usageBar($r('app.string.platform_card_5h'), this.usageNumber(this.usage5h))
+      this.usageBar($r('app.string.platform_card_7d'), this.usageNumber(this.usage7d))
+      this.usageBar($r('app.string.platform_card_30d'), this.usageNumber(this.usage30d))
 
-      Text(this.updatedText)
+      Text(this.updatedText.length > 0 ? this.updatedText : $r('app.string.platform_card_waiting'))
         .fontSize(HarmonyType.CARD_MICRO.size)
         .fontColor(HarmonyColor.TEXT_TERTIARY)
         .width('100%')
@@ -176,7 +179,7 @@ struct UsageCard {
         params: {
           dshAction: 'open-session',
           dshSessionId: this.sessionId,
-          dshTitle: this.sessionTitle
+          dshTitle: this.sessionTitle.length > 0 ? this.sessionTitle : 'DSHM'
         }
       });
     })

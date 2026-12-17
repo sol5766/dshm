@@ -63,8 +63,8 @@ const DESKTOP_TL_REPORT_TIME_LINE = 16; // token-exempt: WebUI .8em * 1.5 ≈ 15
 // 任务树（WebUI timeline.css:149-152）：每级 ul 的 margin-inline-start 11 + border-inline-start 1.5 + padding-inline-start 12 = 24.5；
 // 顶层 ul 也参与，.timeline-task padding 4 → 行内容起点 28.5 + 24.5*depth，竖线在 11 + 24.5*k，横杈从竖线右缘 12.5 + 24.5*depth 起长 12。
 const DESKTOP_TL_TREE_STEP = 24.5; // token-exempt: WebUI timeline.css:149 11 + 1.5 + 12
-const DESKTOP_TL_TREE_CONTENT_BASE = 28.5; // token-exempt: WebUI timeline.css:149-152 24.5 + padding 4
-const DESKTOP_TL_TREE_LINE_BASE = 11; // token-exempt: WebUI timeline.css:149 顶层 ul border-inline-start 位置
+const DESKTOP_TL_TREE_CONTENT_BASE = 4; // token-exempt: WebUI .timeline-task padding 4；顶层 ul.timeline-tasks 无缩进（R14 V-01）
+const DESKTOP_TL_TREE_LINE_BASE = 11; // token-exempt: WebUI timeline.css:149 嵌套 ul border-inline-start 位置（仅 depth>=1）
 const DESKTOP_TL_TREE_BRANCH_BASE = 12.5; // token-exempt: WebUI timeline.css:151 横杈起点 = 11 + 1.5
 const DESKTOP_TL_EM78_FONT = 10.14; // token-exempt: WebUI timeline.css:162,166 .78em * 13
 const DESKTOP_TL_PERCENT_MIN_WIDTH = 45; // token-exempt: WebUI timeline.css:166 min-width 8ch ≈ 45px
@@ -142,7 +142,6 @@ export struct DesktopTimelinePane {
   @State private hoveredReport: string = '';
   @State private hoveredSubReports: boolean = false;
   @State private subReportsOpen: boolean = false;
-  @State private reportRowHeight: number = 0;
   @State private hoveredDetailBack: boolean = false;
   @State private acknowledgedControls: Object[] = [];
   private controlTimer: number = -1;
@@ -1005,9 +1004,10 @@ export struct DesktopTimelinePane {
 
   @Builder
   private TaskRow(tree: DesktopTimelineTree, task: DesktopTimelineTask) {
-    // WebUI timeline.css:149-152：顶层与嵌套 ul 每级 margin-inline-start 11 + border-inline-start 1.5 + padding-inline-start 12
-    // （24.5px/级）；行内容起点 28.5 + 24.5*depth；竖线含根级 k=0..depth 在 x=11+24.5*k；li:before top:26 长 12、
-    // 起点 = 竖线右缘 11+1.5+24.5*depth；任务行 gap 6、min-height 52、r12、padding 4、hover bg-layer-1。
+    // WebUI timeline.css:149-152：顶层 ul.timeline-tasks 无缩进/无竖线；每层嵌套 ul 增加 margin-inline-start 11 +
+    // border-inline-start 1.5 + padding-inline-start 12（24.5px/级）。行内容起点 4 + 24.5*depth（.timeline-task padding 4）；
+    // 竖线仅嵌套层级 k=1..depth 在 x=11+24.5*(k-1)；li:before top:26 长 12、起点 = 横杈 12.5+24.5*(depth-1)；
+    // 任务行 gap 6、min-height 52、r12、padding 4、hover bg-layer-1。
     Stack({ alignContent: Alignment.TopStart }) {
       ForEach(this.taskGuides(task.depth), (index: number): void => {
         Row().width(1.5).height('100%').backgroundColor($r('app.color.desktop_timeline_line'))
@@ -1016,7 +1016,7 @@ export struct DesktopTimelinePane {
       }, (index: number): string => String(index))
       if (task.depth > 0) {
         Row().width(12).height(1.5).backgroundColor($r('app.color.desktop_timeline_line'))
-          .position({ x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26 })
+          .position({ x: DESKTOP_TL_TREE_BRANCH_BASE + (this.taskIndentLevel(task.depth) - 1) * DESKTOP_TL_TREE_STEP, y: 26 })
           .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
       }
       Row({ space: 6 }) {
@@ -1098,8 +1098,9 @@ export struct DesktopTimelinePane {
   private taskGuides(depth: number): number[] {
     const guides: number[] = [];
     const level = this.taskIndentLevel(depth);
-    // 含根级竖线：WebUI `.timeline-tasks ul` 顶层 ul 同样有 border-inline-start，共 depth+1 条。
-    for (let index = 0; index <= level; index++) { guides.push(index); }
+    // 仅嵌套层级有竖线：WebUI `.timeline-tasks ul` 只匹配后代 ul，顶层 ul.timeline-tasks 无 border，
+    // 故 depth 有 level 条（index 0..level-1 → x=11+24.5*index）。
+    for (let index = 0; index < level; index++) { guides.push(index); }
     return guides;
   }
 
@@ -1657,7 +1658,9 @@ export struct DesktopTimelinePane {
           .fillColor($r('sys.color.font_secondary')).accessibilityLevel('no')
       }.width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 })
     }.width('100%').constraintSize({ minHeight: 38 }).padding(0).borderRadius(Radius.M).key(key).id(key)
-      .backgroundColor(this.levelBackground(report.level))
+      // R14 R-04/P-07：hover 改为按钮自身换底色（与 WebUI .timeline-report-link:hover 等价），
+      // 不再用 Stack + onAreaChange 实测高度 + 每行 hover 覆盖层。
+      .backgroundColor(this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level))
       .borderWidth({ left: 3, top: 0.5, right: 0.5, bottom: 0.5 })
       .borderColor({ left: this.levelColor(report.level), top: this.levelBorder(report.level),
         right: this.levelBorder(report.level), bottom: this.levelBorder(report.level) })
@@ -1671,21 +1674,7 @@ export struct DesktopTimelinePane {
 
   @Builder
   private ReportRow(report: DesktopTimelineReport, key: string) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      this.ReportLinkBody(report, key)
-      // hover 层：不透明 12% 等级底覆盖 6% 等级底（等价替换），同描边；事件穿透到下方按钮。
-      // 高度取 Stack 实测值（button 撑开），避免在自适应高度父容器中写 height('100%') 拉伸/塌陷。
-      if (this.hoveredReport === report.id && this.reportRowHeight > 0) {
-        Row().width('100%').height(this.reportRowHeight).borderRadius(Radius.M)
-          .backgroundColor(this.levelHover(report.level))
-          .borderWidth({ left: 3, top: 0.5, right: 0.5, bottom: 0.5 })
-          .borderColor({ left: this.levelColor(report.level), top: this.levelBorder(report.level),
-            right: this.levelBorder(report.level), bottom: this.levelBorder(report.level) })
-          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no').hoverEffect(HoverEffect.None)
-      }
-    }.width('100%').onAreaChange((_old: Area, area: Area): void => {
-      this.reportRowHeight = Number(area.height);
-    })
+    this.ReportLinkBody(report, key)
   }
 
   private revisionProgress(row: Object): string {
@@ -1778,12 +1767,19 @@ export struct DesktopTimelinePane {
   }
 
   @Builder
-  private ReportSection(title: Resource, lines: string[]) {
+  private ReportSection(title: Resource, lines: string[], accent: string) {
     // WebUI timeline.css:55-56,277-278：h4 继承 13/500、margin-block 12px 4px；ul padding-inline-start 20、li margin 6px 0。
+    // R14 V-17：uncertainties/userActions 标题左侧 3px 强调条（warn/business）+ padding-inline-start 8。
     if (lines.length > 0) {
       Column({ space: 0 }) {
-        Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.COMPACT).width('100%')
-          .margin({ top: 12, bottom: 4 })
+        Row({ space: accent ? 8 : 0 }) {
+          if (accent) {
+            Row().width(3).height(20).borderRadius(1.5) // token-exempt: 3px 宽强调条几何半宽 // radius-exempt: 3px 宽胶囊半宽
+              .backgroundColor(accent === 'warn' ? $r('app.color.desktop_state_warn_primary') :
+                $r('app.color.desktop_state_business_primary')).accessibilityLevel('no')
+          }
+          Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.COMPACT).layoutWeight(1)
+        }.width('100%').margin({ top: 12, bottom: 4 })
         Column({ space: 6 }) {
           ForEach(lines, (line: string): void => {
             Text('• ' + line).fontSize(Fs.COMPACT).width('100%').copyOption(CopyOptions.LocalDevice)
@@ -1797,7 +1793,7 @@ export struct DesktopTimelinePane {
   private ReportDetail(report?: DesktopTimelineReport) {
     Column({ space: 8 }) {
       if (report !== undefined) {
-        // 页头（返回钮 + 「报告 · 第 N 级」+ 时长）在 build() 的 detail header 行，与 WebUI DetailHeader 同排。
+        // 页头（返回钮 + 「报告 · 层级 N」+ 时长）在 build() 的 detail header 行，与 WebUI DetailHeader 同排。
         Text(this.time(report.start) + ' – ' + this.time(report.end)).width('100%')
           .fontColor($r('sys.color.font_secondary')).fontSize(DESKTOP_TL_MUTED_FONT)
         // WebUI ReportDetails.tsx:67-73 + timeline.css:279：单段可换行元信息（.8em、secondary、· 分隔）。
@@ -1815,9 +1811,9 @@ export struct DesktopTimelinePane {
               .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
           }
         }.width('100%')
-        this.ReportSection($r('app.string.desktop_timeline_report_progress'), report.progress)
-        this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties)
-        this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions)
+        this.ReportSection($r('app.string.desktop_timeline_report_progress'), report.progress, '')
+        this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties, 'warn')
+        this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions, 'business')
         if (report.children.length > 0) {
           // WebUI ReportDetails.tsx:86-112 `<details>`（无 open 属性 → 默认折叠）+ timeline.css:264（容器上 16 内 10 + 0.5 border-l1）、
           // :243（summary h30、4/6 内距、r12、label-secondary，hover label-primary + interactive-bg-hover）、:265（列表 8px gap）。
@@ -1854,6 +1850,17 @@ export struct DesktopTimelinePane {
         Text($r('app.string.desktop_timeline_missing_detail')).width('100%').fontSize(Fs.COMPACT)
       }
     }.key('desktopTimelineReportDetail').width('100%').alignItems(HorizontalAlign.Start)
+      // R14 V-17：WebUI `.timeline-summary` 容器 padding 16 + 0.5 border-l1 + r12；有 detail header 时顶部 3px 等级色条
+      // （.timeline-summary:has(.timeline-detail-header){border-top:3px solid var(--timeline-level)}）。
+      .padding(16).borderRadius(Radius.M)
+      .border({
+        width: { top: report !== undefined ? 3 : 0.5, left: 0.5, right: 0.5, bottom: 0.5 },
+        color: {
+          top: report !== undefined ? this.levelColor(report.level) : $r('app.color.desktop_hairline_l1'),
+          left: $r('app.color.desktop_hairline_l1'), right: $r('app.color.desktop_hairline_l1'),
+          bottom: $r('app.color.desktop_hairline_l1')
+        }
+      })
   }
 
   private reportCount(): number {
@@ -1947,6 +1954,9 @@ export struct DesktopTimelinePane {
           },
           onOpen: (id: string): void => { this.pushDetail('', id); } })
           .visibility(this.rulerShown() ? Visibility.Visible : Visibility.None).layoutWeight(1)
+          // R14 a11y：隐藏的标尺内含可点节点；Visibility.None 仍可能留在无障碍/焦点树里，显式禁用并隐藏子树。
+          .enabled(this.rulerShown())
+          .accessibilityLevel(this.rulerShown() ? 'auto' : 'no-hide-descendants')
       }
       if (this.rulerShown()) { this.SessionDiscussions(true) }
       if (!this.rulerShown()) {

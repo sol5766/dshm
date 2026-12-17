@@ -57,6 +57,9 @@ export struct DesktopDeepSeekProvider {
   @State private helpFocused: boolean = false;
   @State private endpointFocused: boolean = false;
   @State private advancedHovered: boolean = false;
+  /** R13 V-05：EditorFooter 两个动作的 hover 底（secondary→hover-solid / primary→primary-hover）。 */
+  @State private cancelHovered: boolean = false;
+  @State private saveHovered: boolean = false;
   @State private editHovered: boolean = false;
   private generation: number = 0;
   private setupDismissed: boolean = false;
@@ -446,6 +449,9 @@ export struct DesktopDeepSeekProvider {
             .borderRadius(Radius.S)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .backgroundColor(this.advancedHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            // R13 a11y #17：补展开/收起状态描述（R12-9 无障碍键）。
+            .accessibilityStateDescription(this.advanced ?
+              $r('app.string.desktop_a11y_section_expanded') : $r('app.string.desktop_a11y_section_collapsed'))
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.advancedHovered = hovered; })
             .onClick((): void => { this.advanced = !this.advanced; })
@@ -484,21 +490,40 @@ export struct DesktopDeepSeekProvider {
               } })
           }
         }.width('100%').alignItems(HorizontalAlign.Start).visibility(this.advanced ? Visibility.Visible : Visibility.None)
+          // R13 a11y #6：隐藏分支移出 Tab 序与读屏树（WebUI FoldSection 不渲染隐藏内容）。
+          .enabled(this.advanced)
+          .accessibilityLevel(this.advanced ? 'auto' : 'no-hide-descendants')
       }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12 })
         .borderWidth({ top: DESKTOP_HAIRLINE_BORDER }).borderColor($r('app.color.desktop_hairline_l2'))
       if (this.notice !== '') {
         Text(this.notice).key('desktopDeepSeekProviderError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1181-1186）
           .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
       }
-      Row({ space: Sp.S }) {
+      // R13 V-05：EditorFooter 两动作（ModelsSection.module.css:157-202）：
+      // secondaryButton h36/pad 0 14/r12/14-22/label-primary + 0.5 border-l3 + hover hover-solid；
+      // primaryButton h36/pad 0 14/r12/14-22/button-primary-fill/foreground + hover primary-hover；disabled 走 Button .4。
+      Row({ space: 8 }) {
         Blank()
-        Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_deepseek_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopDeepSeekProviderCancel').enabled(!this.busy)
+          .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+          .backgroundColor(this.cancelHovered && !this.busy ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.finishEditor(false); })
-        Button($r('app.string.desktop_deepseek_save'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+        Button($r('app.string.desktop_deepseek_save'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopDeepSeekProviderSave').enabled(this.canEdit() && this.keyProblem() === '' &&
             !this.retryChange.problem && (!this.modelsOverridden || desktopDeepSeekCatalogProblem(this.models) === ''))
+          .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal)
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .backgroundColor(this.saveHovered && this.canEdit() ? $r('app.color.desktop_approval_primary_hover') :
+            $r('app.color.desktop_action_fill'))
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => { this.saveHovered = hovered; })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.save(); })
       }.width('100%')
@@ -556,7 +581,8 @@ export struct DesktopDeepSeekProvider {
           .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
       }
       if (this.loading) {
-        LoadingProgress().width(22).height(22)
+        // R13D-06：系统品牌色在暗色漏网 → 语义 tertiary（= WebUI 加载态灰）。
+        LoadingProgress().width(22).height(22).color($r('sys.color.font_tertiary'))
       } else if (this.original !== undefined) {
         this.Editor()
       } else if (this.isOpen) {

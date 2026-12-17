@@ -13,6 +13,7 @@ export struct DesktopFeedbackDialog {
   @State private closeHovered: boolean = false;
   @State private chipHovered: string = '';
   @State private noteFocused: boolean = false;
+  @State private submitHovered: boolean = false;
   private composing: boolean = false;
 
   // WebUI FeedbackDialog.tsx:87-91 + useModalLayer.ts:73-80：Escape 与关闭钮同义，组合输入时先交给输入法。
@@ -94,10 +95,18 @@ export struct DesktopFeedbackDialog {
           .onKeyPreIme((event: KeyEvent): boolean => this.dialogEscape(event))
       }.width('100%').padding({ left: 24, right: 24, top: 18 })
       Column() {
-        Button(this.submitLabel(), { type: ButtonType.Normal }).width('100%').height(44)
-          .fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY).borderRadius(Radius.L)
+        // FeedbackDialog.tsx:94-100 `variant="primary"`：Button.module.css `.primary` label-primary 底 + foreground 字 +
+        // hover button-primary-hover + disabled .4；尺寸 44/r16 由 FeedbackDialog.module.css:92-98 决定（DialogButton 规格）。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Text(this.submitLabel()).fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY)
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        }.width('100%').height(44).borderRadius(Radius.L)
+          .backgroundColor(this.submitHovered && !this.sending ? $r('app.color.desktop_approval_primary_hover') :
+            $r('app.color.desktop_action_fill'))
+          .opacity(this.sending ? 0.4 : 1)
           .key('desktopFeedbackSubmit').focusBox(desktopFocusBox()).focusOnTouch(false)
-          .enabled(!this.sending).onClick((): void => { this.submit(); }).hoverEffect(HoverEffect.Auto)
+          .enabled(!this.sending).onClick((): void => { this.submit(); })
+          .onHover((hovered: boolean): void => { this.submitHovered = hovered; }).hoverEffect(HoverEffect.None)
       }.width('100%').padding({ left: 24, right: 24, top: 24, bottom: 24 })
     }.width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText($r('app.string.desktop_feedback_title'))

@@ -275,8 +275,9 @@ function judgeSheet(source) {
     source.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)\n          .bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))'));
   check('高级设置钮: focusBox + focusOnTouch(false)',
     source.includes(".key('desktopPiAiProviderAdvanced').height(28).padding({ left: 4, right: 6 })\n        .accessibilitySelected(this.advanced).focusBox(desktopFocusBox()).focusOnTouch(false)"));
-  check('内联加模型钮: focusBox + focusOnTouch(false)',
-    source.includes(".key('desktopPiAiProviderModelAdd').height(34).borderRadius(Radius.S)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)"));
+  check('内联加模型钮: addModelButton 规格 + focusBox + focusOnTouch(false)',
+    source.includes(".key('desktopPiAiProviderModelAdd').height(32).padding({ left: 10, right: 10 }).borderRadius(Radius.M)") &&
+    /\.key\('desktopPiAiProviderModelAdd'\)[\s\S]{0,520}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(source));
   check('PiAiProviderSheet: 既有模态材质/滚动/写回未被移除',
     source.includes('Scroll(this.formScroller)') &&
     source.includes('onApiChange: (value: string) => void = () => {') &&

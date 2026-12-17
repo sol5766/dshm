@@ -62,6 +62,8 @@ export struct DesktopRetryPolicy {
   @State @Watch('failureChanged') private failure: string = '';
   @State private customCode: string = '';
   @State private backoffOpen: boolean = false;
+  /** R13 V-05：primaryButton hover 底（button-primary-hover → desktop_approval_primary_hover）。 */
+  @State private saveHovered: boolean = false;
   private active: boolean = false;
   private revision: number = 0;
   private announcedProblem: string = '';
@@ -387,11 +389,21 @@ export struct DesktopRetryPolicy {
             .accessibilityDescription(this.warningText())
         }
         if (this.document?.writable === true && !this.draftOnly) {
-          Button($r('app.string.desktop_model_retry_save'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+          // R13 V-05：EditorFooter `.primaryButton`（ModelsSection.module.css:157-184）：
+          // h36 / pad 0 14 / r12 / 14-22 / button-primary-fill(desktop_action_fill) 底 / foreground 字 /
+          // hover primary-hover / disabled .4（Button 默认禁用态）。
+          Button($r('app.string.desktop_model_retry_save'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopRetryPolicySave')
+            .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal)
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .backgroundColor(this.saveHovered && this.canEdit() ? $r('app.color.desktop_approval_primary_hover') :
+              $r('app.color.desktop_action_fill'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(this.canEdit() && !this.currentChange().problem && this.currentChange().operations.length > 0)
-            .onClick((): void => { this.save(); }).hoverEffect(HoverEffect.Auto)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.saveHovered = hovered; })
+            .onClick((): void => { this.save(); })
         }
       } else if (this.unsupported) {
         Text($r('app.string.desktop_model_retry_unavailable')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))

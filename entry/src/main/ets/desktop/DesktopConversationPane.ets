@@ -653,7 +653,11 @@ export struct DesktopConversationPane {
   private structureOutline?: DesktopTurnOutlineEntry[];
   private structureSubagents?: DesktopSubagentEntry[];
   private structureSummaries?: SessionListItem[];
-  private structureFlags: string = '';
+  private structureSessionId?: string;
+  private structureHistoryError?: string;
+  private structureError?: string;
+  // 标量指纹用位掩码，避免每个流式 tick 都拼接字符串。
+  private structureFlags: number = 0;
   /** 上次投影的等价输入缓存：数组按引用重建但元素逐项相同（强制刷新）时跳过重投影。 */
   private transcriptProjection?: DesktopTranscriptProjectionCache;
   private transcriptRowsState?: DesktopTranscriptRowsState;
@@ -661,6 +665,8 @@ export struct DesktopConversationPane {
   private nodePublishPending: boolean = false;
   private beforeMotionTimer: number = -1;
   private nodeSeatSession: string = '';
+  // 无槽位注册时的滚动只累加位移，注册瞬间一次性折算，避免空转 O(n) 遍历。
+  private nodeDormantShift: number = 0;
   private nodePaneX: number = 0;
   private nodePaneY: number = 0;
   /** 正文 Stack 的屏幕原点是否已量到：没量到之前不记矩形，避免用 (0,0) 把 seat 放歪。 */
@@ -1277,7 +1283,7 @@ export struct DesktopConversationPane {
   /** 最近一次已播报的输入区提示签名（文本 + 级别）：同值不重播，消失/换会话后允许再次播报。 */
   private announcedComposerNotice: string = '';
   @State private teamSaving: boolean = false;
-  @State private teamProblem: ResourceStr = '';
+  @State @Watch('onTeamProblemChanged') private teamProblem: ResourceStr = '';
   /** WebUI Modal/Button hover 态（关闭钮/取消 outline/确认 primary 各自 interactive-bg-hover 与 primary-hover）。 */
   @State private teamCloseHover: boolean = false;
   @State private teamCancelHover: boolean = false;
@@ -1429,17 +1435,26 @@ export struct DesktopConversationPane {
     const outline = snapshot?.turnOutline;
     const subagents = snapshot?.subagents;
     const summaries = this.sessionSummaries;
-    const flags = snapshot === undefined ? '' :
-      `${snapshot.sessionId}|${snapshot.loading ? 1 : 0}|${snapshot.historyPaging ? 1 : 0}|${snapshot.historyError}` +
-      `|${snapshot.hasEarlier ? 1 : 0}|${snapshot.coldPaint === true ? 1 : 0}|${snapshot.historyLoaded ? 1 : 0}` +
-      `|${snapshot.running ? 1 : 0}|${snapshot.runningPaused ? 1 : 0}|${snapshot.runningHolding ? 1 : 0}` +
-      `|${snapshot.waitingForInput ? 1 : 0}|${snapshot.error}`;
     if (this.structureValid && this.structureTranscript === transcript && this.structureTurns === turns &&
         this.structurePolicy === policy && this.structureEchoes === echoes && this.structureInbox === inbox &&
         this.structureOutline === outline && this.structureSubagents === subagents &&
-        this.structureSummaries === summaries && this.structureFlags === flags) {
-      return true;
+        this.structureSummaries === summaries &&
+        this.structureSessionId === snapshot?.sessionId && this.structureHistoryError === snapshot?.historyError &&
+        this.structureError === snapshot?.error) {
+      const flags = snapshot === undefined ? 512 :
+        (snapshot.loading ? 1 : 0) | (snapshot.historyPaging ? 2 : 0) | (snapshot.hasEarlier ? 4 : 0) |
+        (snapshot.coldPaint === true ? 8 : 0) | (snapshot.historyLoaded ? 16 : 0) | (snapshot.running ? 32 : 0) |
+        (snapshot.runningPaused ? 64 : 0) | (snapshot.runningHolding ? 128 : 0) |
+        (snapshot.waitingForInput ? 256 : 0);
+      if (this.structureFlags === flags) { return true; }
+      this.structureFlags = flags;
+      return false;
     }
+    const flags = snapshot === undefined ? 512 :
+      (snapshot.loading ? 1 : 0) | (snapshot.historyPaging ? 2 : 0) | (snapshot.hasEarlier ? 4 : 0) |
+      (snapshot.coldPaint === true ? 8 : 0) | (snapshot.historyLoaded ? 16 : 0) | (snapshot.running ? 32 : 0) |
+      (snapshot.runningPaused ? 64 : 0) | (snapshot.runningHolding ? 128 : 0) |
+      (snapshot.waitingForInput ? 256 : 0);
     this.structureValid = true;
     this.structureTranscript = transcript;
     this.structureTurns = turns;
@@ -1449,6 +1464,9 @@ export struct DesktopConversationPane {
     this.structureOutline = outline;
     this.structureSubagents = subagents;
     this.structureSummaries = summaries;
+    this.structureSessionId = snapshot?.sessionId;
+    this.structureHistoryError = snapshot?.historyError;
+    this.structureError = snapshot?.error;
     this.structureFlags = flags;
     return false;
   }
@@ -1620,14 +1638,27 @@ export struct DesktopConversationPane {
   }
 
   /** 可信窄 live 通道：仅当 live 与结构快照指向同一会话时生效，否则回退快照自带字段。 */
+  private liveCacheValid: boolean = false;
+  private liveCacheLive?: DesktopConversationLiveSnapshot;
+  private liveCacheSnapshot?: DesktopConversationSnapshot;
+  private liveCacheResult?: DesktopConversationLiveSnapshot;
+
   private liveSnapshotCurrent(): DesktopConversationLiveSnapshot | undefined {
+    if (this.liveCacheValid && this.liveCacheLive === this.live && this.liveCacheSnapshot === this.snapshot) {
+      return this.liveCacheResult;
+    }
     const live = this.live;
     const snapshot = this.snapshot;
+    let result: DesktopConversationLiveSnapshot | undefined = undefined;
     if (live !== undefined && snapshot !== undefined && snapshot.sessionId.length > 0 &&
       live.sessionId === snapshot.sessionId) {
-      return live;
+      result = live;
     }
-    return undefined;
+    this.liveCacheValid = true;
+    this.liveCacheLive = live;
+    this.liveCacheSnapshot = snapshot;
+    this.liveCacheResult = result;
+    return result;
   }
 
   private currentPartial(): string {
@@ -1872,6 +1903,27 @@ export struct DesktopConversationPane {
     } catch (_) {}
   }
 
+  private announcedTeamProblem: string = '';
+
+  /** R13 a11y #11：团队设置失败原因出现时单次播报（去重签名含参数，清空后允许再次播报）。 */
+  private onTeamProblemChanged(): void {
+    const value = this.teamProblem;
+    if (value === '') { this.announcedTeamProblem = ''; return; }
+    const signature = typeof value === 'string' ? 's:' + value :
+      'r:' + String(value.id) + ':' + JSON.stringify(value.params ?? []);
+    if (signature === this.announcedTeamProblem) { return; }
+    this.announcedTeamProblem = signature;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibility',
+        context.applicationInfo.name, 'common');
+      if (typeof value === 'string') { event.textAnnouncedForAccessibility = value; }
+      else { event.textResourceAnnouncedForAccessibility = value; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
   private hostStartupSendNoticeChanged(): void {
     if (this.hostStartupSendNotice !== '') { this.scheduleTailFollow(); }
   }
@@ -1890,12 +1942,35 @@ export struct DesktopConversationPane {
     }
   }
 
+  private widthAxisCacheValid: boolean = false;
+  private widthAxisCacheSnapshot?: DesktopConversationSnapshot;
+  private widthAxisCacheLive?: DesktopConversationLiveSnapshot;
+  private widthAxisCacheSummaries?: SessionListItem[];
+  private widthAxisCacheWidth: number = -1;
+  private widthAxisCacheEmbedded: boolean = false;
+  private widthAxisCacheValue: boolean = false;
+
   private hasConversationWidthAxis(): boolean {
+    if (this.widthAxisCacheValid && this.widthAxisCacheSnapshot === this.snapshot &&
+      this.widthAxisCacheLive === this.live && this.widthAxisCacheSummaries === this.sessionSummaries &&
+      this.widthAxisCacheWidth === this.transcriptWidth && this.widthAxisCacheEmbedded === this.embedded) {
+      return this.widthAxisCacheValue;
+    }
     const snapshot = this.snapshot;
-    if (this.embedded || snapshot === undefined || !snapshot.sessionId || this.transcriptWidth <= 0) { return false; }
-    return snapshot.running || snapshot.runningHolding || snapshot.transcript.length > 0 ||
-      this.currentPartial().length > 0 ||
-      snapshot.submissionEchoes.length > 0 || (snapshot.historyLoaded && this.agentPresetSummary()?.blank === false);
+    let value = false;
+    if (!this.embedded && snapshot !== undefined && !!snapshot.sessionId && this.transcriptWidth > 0) {
+      value = snapshot.running || snapshot.runningHolding || snapshot.transcript.length > 0 ||
+        this.currentPartial().length > 0 ||
+        snapshot.submissionEchoes.length > 0 || (snapshot.historyLoaded && this.agentPresetSummary()?.blank === false);
+    }
+    this.widthAxisCacheValid = true;
+    this.widthAxisCacheSnapshot = snapshot;
+    this.widthAxisCacheLive = this.live;
+    this.widthAxisCacheSummaries = this.sessionSummaries;
+    this.widthAxisCacheWidth = this.transcriptWidth;
+    this.widthAxisCacheEmbedded = this.embedded;
+    this.widthAxisCacheValue = value;
+    return value;
   }
 
   private transcriptContentWidth(): number {
@@ -4892,15 +4967,30 @@ export struct DesktopConversationPane {
       .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
   }
 
-  private visibleInteraction(): DesktopInteraction[] {
+  private interactionCacheValid: boolean = false;
+  private interactionCacheSource?: DesktopInteraction[];
+  private interactionCacheVisible: DesktopInteraction[] = [];
+  private interactionCacheHidden: DesktopInteraction[] = [];
+
+  private refreshInteractionCache(): void {
+    const source = this.interactions;
+    if (this.interactionCacheValid && this.interactionCacheSource === source) { return; }
     let chosen: DesktopInteraction | undefined;
     let priority = -1;
-    for (const row of this.interactions) {
+    for (const row of source) {
       if (row.reviewHidden || row.questionHidden) { continue; }
       const rank = row.planReview !== undefined ? 2 : row.kind === 'question' ? 1 : 0;
       if (rank >= priority) { chosen = row; priority = rank; }
     }
-    return chosen === undefined ? [] : [chosen];
+    this.interactionCacheVisible = chosen === undefined ? [] : [chosen];
+    this.interactionCacheHidden = source.filter((row: DesktopInteraction): boolean => row.questionHidden === true);
+    this.interactionCacheSource = source;
+    this.interactionCacheValid = true;
+  }
+
+  private visibleInteraction(): DesktopInteraction[] {
+    this.refreshInteractionCache();
+    return this.interactionCacheVisible;
   }
 
   private liveApproval(id: string): DesktopInteraction | undefined {
@@ -4930,7 +5020,8 @@ export struct DesktopConversationPane {
   }
 
   private hiddenQuestions(): DesktopInteraction[] {
-    return this.interactions.filter((row: DesktopInteraction): boolean => row.questionHidden === true);
+    this.refreshInteractionCache();
+    return this.interactionCacheHidden;
   }
 
   private questionReview(): DesktopQuestionHistoryRow | undefined {
@@ -5805,6 +5896,7 @@ export struct DesktopConversationPane {
       .width('100%')
       .constraintSize({ minHeight: this.projectedNodeHeights.get(this.chatNodeKey('command', item.command.id)) ?? 0 })
       .visibility(this.commandProjected(item.command.id) ? Visibility.Hidden : Visibility.Visible)
+      .enabled(!this.commandProjected(item.command.id))
       .hitTestBehavior(this.commandProjected(item.command.id) ? HitTestMode.None : HitTestMode.Default)
       .accessibilityLevel(this.commandProjected(item.command.id) ? 'no-hide-descendants' : 'auto')
     } else if (item.workflow !== undefined) {
@@ -5876,7 +5968,7 @@ export struct DesktopConversationPane {
                 card: this.snapshot?.actionCards.get(item.replyTail?.turn ?? -1) ?? card,
                 onPlugin: this.onPluginDetails, onWeb: this.onWeb })
               if (this.assistantActionsAvailable && !this.embedded) {
-                Button('原版卡片')
+                Button($r('app.string.desktop_chat_r14_original_card'))
                   .key('desktopReplyOriginalCard-' + card.id)
                   .type(ButtonType.Normal)
                   .fontSize(Fs.CAPTION)
@@ -6277,6 +6369,7 @@ export struct DesktopConversationPane {
     }.width('100%').constraintSize({ maxWidth: this.userBubbleMaxWidth(),
       minHeight: this.userSlotMinHeight(anchorId, 'images') })
       .visibility(this.userSlotProjected(anchorId, 'images') ? Visibility.Hidden : Visibility.Visible)
+      .enabled(!this.userSlotProjected(anchorId, 'images'))
       .hitTestBehavior(this.userSlotProjected(anchorId, 'images') ? HitTestMode.None : HitTestMode.Default)
       .accessibilityLevel(this.userSlotProjected(anchorId, 'images') ? 'no-hide-descendants' : 'auto')
       .onAreaChange((): void => { this.userSlotAreaChanged(anchorId, 'images'); })
@@ -6347,6 +6440,7 @@ export struct DesktopConversationPane {
               .constraintSize({ maxWidth: this.userBubbleMaxWidth(), minWidth: this.userSlotMinWidth(item.id, 'bubble'),
                 minHeight: this.userSlotMinHeight(item.id, 'bubble') })
               .visibility(this.userSlotProjected(item.id, 'bubble') ? Visibility.Hidden : Visibility.Visible)
+              .enabled(!this.userSlotProjected(item.id, 'bubble'))
               .hitTestBehavior(this.userSlotProjected(item.id, 'bubble') ? HitTestMode.None : HitTestMode.Default)
               .accessibilityLevel(this.userSlotProjected(item.id, 'bubble') ? 'no-hide-descendants' : 'auto')
               .onAreaChange((): void => { this.userSlotAreaChanged(item.id, 'bubble'); })
@@ -6362,6 +6456,7 @@ export struct DesktopConversationPane {
         .id(this.userSlotLayoutId(originalUser, pendingInbox).length > 0 ? 'desktopUserSlotContent-' + item.id : '')
         .constraintSize({ minHeight: this.userSlotMinHeight(item.id, 'content') })
         .visibility(this.userSlotProjected(item.id, 'content') ? Visibility.Hidden : Visibility.Visible)
+        .enabled(!this.userSlotProjected(item.id, 'content'))
         .hitTestBehavior(this.userSlotProjected(item.id, 'content') ? HitTestMode.None : HitTestMode.Default)
         .accessibilityLevel(this.userSlotProjected(item.id, 'content') ? 'no-hide-descendants' : 'auto')
         .onAreaChange((): void => { this.userSlotAreaChanged(item.id, 'content'); })
@@ -6504,6 +6599,7 @@ export struct DesktopConversationPane {
       .constraintSize({ maxWidth: this.userBubbleMaxWidth(), minWidth: this.userSlotMinWidth(anchorId, 'bubble'),
         minHeight: this.userSlotMinHeight(anchorId, 'bubble') }).borderRadius(Radius.XL)
       .visibility(this.userSlotProjected(anchorId, 'bubble') ? Visibility.Hidden : Visibility.Visible)
+      .enabled(!this.userSlotProjected(anchorId, 'bubble'))
       .hitTestBehavior(this.userSlotProjected(anchorId, 'bubble') ? HitTestMode.None : HitTestMode.Default)
       .accessibilityLevel(this.userSlotProjected(anchorId, 'bubble') ? 'no-hide-descendants' : 'auto')
       .onAreaChange((): void => { this.userSlotAreaChanged(anchorId, 'bubble'); })
@@ -7027,7 +7123,7 @@ export struct DesktopConversationPane {
                 // WebUI InputBar.module.css:392-424：`.primary` 恒为 `button-info-fill`（品牌蓝）+ `label-on-color` 图标，
 // 禁用只加整钮 `opacity: .4`（不换灰底）；`:428-430` sending 分支不计 disabled 淡化，保持不透明。
                 .hoverEffect(HoverEffect.None)
-                .backgroundColor(inTabBar && this.composerSendMaterial !== undefined ? Color.Transparent :
+                .backgroundColor(inTabBar && this.composerSendMaterial !== undefined && !this.primaryShowsDisabledStyle() ? Color.Transparent :
                   (this.hoverPointer && this.hoveredControl === 'composerSubmit' && !this.primaryShowsDisabledStyle() ?
                     $r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')))
                 .opacity(this.primaryShowsDisabledStyle() && !this.promptSending() ? 0.4 : 1)
@@ -7376,6 +7472,8 @@ export struct DesktopConversationPane {
           .padding({ top: TRANSCRIPT_VERTICAL_INSET })
           // 载入提示也在头部整域的覆盖范围内，让位时同样隐藏（占位保留，正文起点不跳）。
           .visibility(this.regionHeaderReplacesNative() ? Visibility.Hidden : Visibility.Visible)
+          .enabled(!this.regionHeaderReplacesNative())
+          .accessibilityLevel(this.regionHeaderReplacesNative() ? 'no-hide-descendants' : 'auto')
       }
       Stack({ alignContent: Alignment.Bottom }) {
         this.ConversationBody()
@@ -7646,6 +7744,10 @@ export struct DesktopConversationPane {
       // 这里绝不能再挂 layoutWeight / 任何固定高度兄弟 —— 它一旦被挤，正文与命中矩形同时归零。
         .width('100%').height('100%')
         .visibility(this.showTrajectory ? Visibility.None : Visibility.Visible)
+        .enabled(!this.showTrajectory)
+        .focusable(false)
+        .hitTestBehavior(this.showTrajectory ? HitTestMode.None : HitTestMode.Default)
+        .accessibilityLevel(this.showTrajectory ? 'no-hide-descendants' : 'auto')
         .onAreaChange((_old: Area, area: Area): void => {
           const width = Number(area.width);
           this.transcriptTop = Number(area.position.y);
@@ -7654,14 +7756,19 @@ export struct DesktopConversationPane {
           this.nodePaneX = Number(area.globalPosition.x);
           this.nodePaneY = Number(area.globalPosition.y);
           this.nodePaneMeasured = Number(area.width) > 0 && Number(area.height) > 0;
-          if (width > 0 && width !== this.transcriptWidth) {
+          const widthChanged = width > 0 && width !== this.transcriptWidth;
+          if (widthChanged) {
             this.transcriptWidth = width;
             this.updateConversationWidth();
             this.reflowBeforeOnWidthChange();
           }
-          this.outlineWide = this.transcriptWidth > 900;
-          this.outlineHeight = Number(area.height);
-          this.refreshTurnOutline();
+          const nextWide = this.transcriptWidth > 900;
+          const nextHeight = Number(area.height);
+          const outlineChanged = nextWide !== this.outlineWide || nextHeight !== this.outlineHeight;
+          this.outlineWide = nextWide;
+          this.outlineHeight = nextHeight;
+          // 同尺寸反复回调（焦点/子布局抖动）不重算大纲；宽度 / 高度或宽档真变了才刷新。
+          if (widthChanged || outlineChanged) { this.refreshTurnOutline(); }
         })
       if (this.showTrajectory) {
         // 轨迹承载：原生托盘与插件面是同一块 Stack 上的两层。插件未 ready 时原生表就是最终形态，
@@ -7684,7 +7791,7 @@ export struct DesktopConversationPane {
               .visibility(this.trajectoryPluginReady ? Visibility.Hidden : Visibility.Visible)
           }.width('100%').height('100%')
             .enabled(!this.trajectoryPluginReady)
-            .focusable(!this.trajectoryPluginReady)
+            .focusable(false)
             .tabIndex(this.trajectoryPluginReady ? -1 : 0)
             .hitTestBehavior(this.trajectoryPluginReady ? HitTestMode.None : HitTestMode.Default)
             .accessibilityLevel(this.trajectoryPluginReady ? 'no-hide-descendants' : 'auto')
@@ -8284,6 +8391,7 @@ export struct DesktopConversationPane {
     this.nodeCommandEnabled = false;
     this.nodeToolEnabled = false;
     this.nodeBeforeEnabled = false;
+    this.nodeDormantShift = 0;
     if (this.nodeBeforeSizes.size > 0) { this.nodeBeforeSizes.clear(); }
     if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
   }
@@ -8299,6 +8407,22 @@ export struct DesktopConversationPane {
     if (!before && this.nodeBeforeSizes.size > 0) { this.nodeBeforeSizes.clear(); }
     this.nodeCommandEnabled = command;
     this.nodeToolEnabled = tool;
+    const dormant = Number.isFinite(this.nodeDormantShift) ? this.nodeDormantShift : 0;
+    if (dormant !== 0 && this.nodeSeatRects.size > 0) {
+      const offset = dormant;
+      const limit = this.outlineHeight;
+      this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect, id: string): void => {
+        const y: number = rect.y - offset;
+        const visibleHeight = rect.confirmed ? (rect.ownerHeight ?? rect.height) : rect.height;
+        if (y + visibleHeight <= 0 || (limit > 0 && y >= limit)) {
+          this.nodeSeatRects.delete(id);
+          if (rect.measureOnly !== undefined) { this.nodeBeforeSizes.delete(id); }
+          return;
+        }
+        rect.y = y;
+      });
+    }
+    this.nodeDormantShift = 0;
     // 行未移动时不会再次触发 onAreaChange。仅撤回页面载荷，晚注册时重用原生实测值。
     this.publishNodeLaneRects();
   }
@@ -8309,6 +8433,7 @@ export struct DesktopConversationPane {
     if (this.beforeMotionTimer >= 0) { clearTimeout(this.beforeMotionTimer); this.beforeMotionTimer = -1; }
     if (this.nodeBeforeSizes.size > 0) { this.nodeBeforeSizes.clear(); }
     this.nodeSeatRects.clear();
+    this.nodeDormantShift = 0;
     this.nodeSeatSession = '';
     if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
   }
@@ -8401,18 +8526,21 @@ export struct DesktopConversationPane {
       }
       return;
     }
+    // 休眠期平移尚未折算：新写入的实测坐标先加回累计位移，注册折算时统一扣回。
+    const dormant = Number.isFinite(this.nodeDormantShift) ? this.nodeDormantShift : 0;
+    const storedY = y + dormant;
     const previous: DesktopNodeLaneRect | undefined = this.nodeSeatRects.get(key);
-    if (previous !== undefined && previous.x === x && previous.y === y &&
+    if (previous !== undefined && previous.x === x && previous.y === storedY &&
       previous.width === w && previous.height === h) {
       return;
     }
     if (previous !== undefined) {
       previous.x = x;
-      previous.y = y;
+      previous.y = storedY;
       previous.width = w;
       previous.height = h;
     } else {
-      this.nodeSeatRects.set(key, { key: key, x: x, y: y, width: w, height: h });
+      this.nodeSeatRects.set(key, { key: key, x: x, y: storedY, width: w, height: h });
     }
     if (!this.nodeCommandEnabled && !this.nodeToolEnabled) { return; }
     if (key.startsWith('7:command') ? this.nodeCommandEnabled : this.nodeToolEnabled) {
@@ -8428,6 +8556,11 @@ export struct DesktopConversationPane {
     // List.onDidScroll 的 offset 已经是本次滚动增量。
     if (!Number.isFinite(offset) || offset === 0) { return; }
     if (this.nodeSeatRects.size === 0 && this.nodeGeometryJson.length === 0) { return; }
+    if (!this.nodeCommandEnabled && !this.nodeToolEnabled && !this.nodeBeforeEnabled) {
+      // 三个槽位全关时没有命中消费方：只累加位移保住晚注册的实测坐标，注册时一次性折算。
+      this.nodeDormantShift = (Number.isFinite(this.nodeDormantShift) ? this.nodeDormantShift : 0) + offset;
+      return;
+    }
     const limit = this.outlineHeight;
     let beforeMoved = false;
     let beforeClipped = false;
@@ -8468,6 +8601,7 @@ export struct DesktopConversationPane {
       if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
       return;
     }
+    if (this.nodeSeatRects.size === 0 && this.nodeGeometryJson.length === 0) { return; }
     const command = this.nodeCommandEnabled;
     const tool = this.nodeToolEnabled;
     const rows: DesktopNodeLaneRect[] = [];

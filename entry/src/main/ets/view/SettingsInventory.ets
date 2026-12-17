@@ -51,6 +51,8 @@ export struct SettingsInventory {
         .fontSize(Fs.SECONDARY)
         .height(40)   // token-exempt: 过滤输入框高度（与设置页其它输入一致，未收敛）
         .width('100%')
+        // R13 a11y #12：只有 placeholder 不够，补字段名读屏（WebUI 有可见/可读标签）。
+        .accessibilityText($r('app.string.desktop_settings_inventory_filter_placeholder'))
         .onChange((value: string) => {
           this.filter = value;
         })
@@ -60,7 +62,8 @@ export struct SettingsInventory {
           Row()
             .width(Sp.S)
             .height(Sp.S)
-            .backgroundColor(p.phase === 'active' ? $r('sys.color.confirm') : $r('sys.color.font_tertiary'))
+            // R13D-14：active 点改 WebUI 语义令牌 state-success-primary；inactive 仍 font_tertiary（是否换 desktop_todo_idle 待 lead）。
+            .backgroundColor(p.phase === 'active' ? $r('app.color.desktop_state_success_primary') : $r('sys.color.font_tertiary'))
             .borderRadius(Radius.S)
           Column({ space: 2 }) {
             Text(p.moduleName)

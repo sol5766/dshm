@@ -109,6 +109,7 @@ struct WebPickerPanel {
           .type(InputType.Normal)
           .height(36)
           .maxLength(300)
+          .accessibilityText(this.model.page.search)
           .onChange((value: string): void => this.search(value))
       }
       if (this.model.page.status.length > 0) {

@@ -157,7 +157,7 @@ export struct DiagnosticsPane {
               .layoutWeight(1)
             Text(entry.passed ? $r('app.string.diagnostics_passed') : $r('app.string.diagnostics_failed'))
               .fontSize(Fs.CAPTION)
-              .fontColor(entry.passed ? $r('sys.color.confirm') : $r('sys.color.alert'))
+              .fontColor(entry.passed ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_error_primary'))
           }
           .width('100%')
 
@@ -170,7 +170,7 @@ export struct DiagnosticsPane {
             Row({ space: Sp.XS }) {
               Text($r('app.string.diagnostics_advice'))
                 .fontSize(Fs.CAPTION)
-                .fontColor($r('sys.color.brand'))
+                .fontColor($r('app.color.desktop_state_business_primary'))
               Text(entry.advice)
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_secondary'))
@@ -281,13 +281,13 @@ export struct DiagnosticsPane {
 
   private verdictColor(): ResourceColor {
     if (this.report.versionVerdict === 'supported') {
-      return $r('sys.color.confirm');
+      return $r('app.color.desktop_state_success_primary');
     }
     if (this.report.versionVerdict === 'unverified') {
       return $r('app.color.desktop_state_warn_label');
     }
     if (this.report.versionVerdict === 'incompatible') {
-      return $r('sys.color.alert');
+      return $r('app.color.desktop_state_error_primary');
     }
     return $r('sys.color.font_tertiary');
   }
@@ -378,7 +378,7 @@ export struct DiagnosticsPane {
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
 
-      Text('bm、aa、hilog、hidumper 或 hdc 不可用时，不模拟系统命令结果。本页与导出的本应用报告是 DSHM 的诊断出口；报告不是整机系统日志。')
+      Text($r('app.string.desktop_settings_r14_diagnostics_note'))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')

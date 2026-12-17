@@ -172,7 +172,7 @@ function judge(t) {
     need('pane', ".constraintSize({ minHeight: 38 }).padding(0).borderRadius(Radius.M)", '报告行 minHeight 38 / r12');
     need('pane', ".borderWidth({ left: 3, top: 0.5, right: 0.5, bottom: 0.5 })\n      .borderColor({ left: this.levelColor(report.level), top: this.levelBorder(report.level),\n        right: this.levelBorder(report.level), bottom: this.levelBorder(report.level) })",
       '报告行左 3px 等级竖条 + 30% 等级描边');
-    need('pane', ".backgroundColor(this.levelBackground(report.level))", '报告行 6% 等级底');
+    need('pane', "this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)", '报告行 6%/12% 等级底（R14 R-04/P-07）');
     need('pane', ".padding({ left: 10, right: 10, top: 8, bottom: 8 })", '报告行 8/10 内距');
     absent('pane', "Text(this.time(report.end)).fontSize(Fs.MICRO)", '报告行时间不得回退 Fs.MICRO');
   }

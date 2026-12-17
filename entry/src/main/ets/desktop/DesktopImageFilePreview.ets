@@ -400,7 +400,9 @@ export struct DesktopImageFilePreview {
         }
       }
     }.key('desktopImageFilePreview').width('100%').height('100%').clip(true)
+      .enabled(this.active)
       .hitTestBehavior(this.active ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.active ? 'auto' : 'no-hide-descendants')
       .onAreaChange((_old: Area, area: Area): void => {
         this.viewportMeasured(Number(area.width), Number(area.height));
       })

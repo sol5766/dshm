@@ -718,5 +718,9 @@ export struct DesktopChangesPane {
     }
     .height('100%').width('100%').backgroundColor($r('app.color.workspace_canvas'))
     .border({ width: { left: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
+    // 标签页未显示时（宿主保留常驻）整棵改动树退出焦点/读屏。
+    .enabled(this.shown)
+    .hitTestBehavior(this.shown ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.shown ? 'auto' : 'no-hide-descendants')
   }
 }

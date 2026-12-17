@@ -1283,20 +1283,19 @@ const SIDEBAR_SHIM_JS: string = `(function () {
          * 否则 syncState 会按旧意图把状态顶回去（表现为"点了没反应"）。
          */
         var onTablet = isTabletForm();
-        /* 非 zh/en 语言：文案不认识时按结构判意图（data-sidebar-opener = 展开，
-           CSS Modules 的 _toggle = 切换当前状态；点击捕获阶段读到的是点击前的态）。 */
+        /* 非 zh/en 语言：文案不认识时按官方结构属性判意图（data-sidebar-opener = 展开，
+           data-sidebar-toggle = 侧栏切换；点击捕获阶段读到的是点击前的态）。
+           第 14 轮 F1：不再用 _toggle 类名子串 —— CSS Modules 下 JSON 折叠/交付物等按钮
+           也带 _toggle 后缀，会把任意按钮误判成侧栏开关（点 JSON 展开直接折叠左栏）。 */
         var collapsing = has(COLLAPSE_LABELS, label);
         var opening = has(OPEN_LABELS, label);
         if (!collapsing && !opening) {
           if (node.hasAttribute('data-sidebar-opener')) {
             opening = true;
-          } else {
-            var clickCls = node.getAttribute('class');
-            if (clickCls !== null && clickCls.indexOf('_toggle') >= 0) {
-              var before = state();
-              if (before === 'collapsed') { opening = true; }
-              else if (before === 'expanded') { collapsing = true; }
-            }
+          } else if (node.hasAttribute('data-sidebar-toggle')) {
+            var before = state();
+            if (before === 'collapsed') { opening = true; }
+            else if (before === 'expanded') { collapsing = true; }
           }
         }
         if (collapsing) {
@@ -1313,7 +1312,7 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       node = node.parentNode;
     }
   }, true);
-  /* 官方那颗按钮：先按 aria-label 文案找（契约面），再按 CSS Modules 的 _toggle 后缀兜底。 */
+  /* 官方那颗按钮：先按 aria-label 文案找（契约面），再按官方稳定属性 data-sidebar-toggle 兜底。 */
   function findToggle() {
     var buttons = document.querySelectorAll('button');
     /* 2026-11-06 核心 0.2.2-rc.1 兼容：官方顶栏新增常驻的 data-sidebar-opener，
@@ -1327,8 +1326,7 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     }
     for (var j = 0; j < buttons.length; j++) {
       if (buttons[j].hasAttribute('data-sidebar-opener')) { continue; }
-      var cls = buttons[j].getAttribute('class');
-      if (cls !== null && cls.indexOf('_toggle') >= 0) { return buttons[j]; }
+      if (buttons[j].hasAttribute('data-sidebar-toggle')) { return buttons[j]; }
     }
     return null;
   }
@@ -1342,7 +1340,7 @@ const SIDEBAR_SHIM_JS: string = `(function () {
   /*
    * 【2026-11-11 收起/小窗态只留一颗按钮】
    * 官方在两处渲染"打开侧边栏"：
-   *   ① 图标轨顶部那颗 rail toggle（class 带本地名后缀 _toggle）；
+   *   ① 图标轨顶部那颗 rail toggle（带官方 data-sidebar-toggle 属性）；
    *   ② frame leading 座位里的 [data-sidebar-opener]（absolute；PC left:88px、drawer left:12px）。
    * 手机小窗 / 折叠单屏 / 平板把列压成 56px 轨后两条同时可见 ⇒ 用户报的"左上角两个按钮"。
    *
@@ -1360,8 +1358,7 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     }
     for (i = 0; i < list.length; i++) {
       if (list[i].hasAttribute('data-sidebar-opener')) { continue; }
-      var cls = list[i].getAttribute('class');
-      if (cls !== null && cls.indexOf('_toggle') >= 0) { return list[i]; }
+      if (list[i].hasAttribute('data-sidebar-toggle')) { return list[i]; }
     }
     return null;
   }
@@ -1403,9 +1400,8 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     var label = el.getAttribute('aria-label');
     if (has(OPEN_LABELS, label)) { return 'collapsed'; }
     if (has(COLLAPSE_LABELS, label)) { return 'expanded'; }
-    /* 非 zh/en 语言：文案不认识时按结构（_toggle）退回 frame 状态，仍无结论才 unknown。 */
-    var cls = el.getAttribute('class');
-    if (cls !== null && cls.indexOf('_toggle') >= 0) {
+    /* 非 zh/en 语言：文案不认识时按官方结构（data-sidebar-toggle）退回 frame 状态，仍无结论才 unknown。 */
+    if (el.hasAttribute('data-sidebar-toggle')) {
       var frameState = stateFromFrame();
       if (frameState !== 'unknown') { return frameState; }
     }
@@ -1561,6 +1557,10 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       + 'html[' + STATE_ATTR + '="collapsed"] button[aria-label="打开侧边栏"] [class*="_railMark"],'
       + 'html[' + STATE_ATTR + '="collapsed"] button[aria-label="Open sidebar"] [class*="_railMark"]'
       + '{display:none !important}'
+      /* 第 14 轮 F3：以上旧规则只列 zh/en 两种文案，ja/de/fr/es/ru/pt 收起态仍显示品牌标。
+         官方侧栏开关带稳定属性 data-sidebar-toggle（与 SidebarRoot 同源），结构选择器覆盖全部语言。 */
+      + 'html[' + STATE_ATTR + '="collapsed"] button[data-sidebar-toggle] [class*="_panelIcon"]{display:inline !important}'
+      + 'html[' + STATE_ATTR + '="collapsed"] button[data-sidebar-toggle] [class*="_railMark"]{display:none !important}'
       + 'html[' + RAIL_OPENER_ATTR + '="1"] button[data-sidebar-opener]{display:none !important}'
       + 'html[' + STATE_ATTR + '="collapsed"] button[data-sidebar-opener]{opacity:1 !important;visibility:visible !important;pointer-events:auto !important}'
       + 'html[' + STATE_ATTR + '="collapsed"][' + PANEL_ATTR + '="open"] button[data-sidebar-opener]{opacity:0 !important;pointer-events:none !important}'
@@ -2473,6 +2473,8 @@ const SETTINGS_SHIM_JS: string = `(function () {
         removeClass(html, MOBILE_CLASS);
         return;
       }
+      /* 第 14 轮 P-05：设置面板未打开时早退（CSS 规则全部以 .dshm-set-panel 为前提，无面板无效果）。 */
+      if (document.querySelector(PANEL_SEL) === null) { return; }
       addClass(html, MOBILE_CLASS);
       ensureStyle();
       tagPanel();
@@ -2750,6 +2752,8 @@ const COMPOSER_PIN_SHIM_JS: string = `(function () {
   var TICK_MS = 500;
   var timer = 0;
   var logged = false;
+  /* 第 14 轮 P-05：记录每个座位上次写入的钉底结论；状态未变时不重复写 classList（SPA 新节点缓存自然未命中）。 */
+  var pinState = typeof WeakMap === 'function' ? new WeakMap() : null;
   function log(msg) {
     try { console.info('[dshm-composer-pin] ' + msg); } catch (e) { /* 无 console：忽略 */ }
   }
@@ -2765,9 +2769,9 @@ const COMPOSER_PIN_SHIM_JS: string = `(function () {
   function visible(el) {
     if (!el) { return false; }
     var r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) { return false; }
     var cs = window.getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.display !== 'none'
-      && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
   }
   function mainConversationSeat(el) {
     try {
@@ -2786,17 +2790,23 @@ const COMPOSER_PIN_SHIM_JS: string = `(function () {
   }
   function tick() {
     ensureStyle();
+    if (document.visibilityState === 'hidden') { return; }
     var list = document.querySelectorAll('[data-composer-seat]');
     var pinned = 0;
     for (var i = 0; i < list.length; i++) {
       var el = list[i];
       var want = mainConversationSeat(el);
       try {
+        var prev = pinState !== null ? pinState.get(el) : undefined;
         if (want) {
-          el.classList.add(PIN_CLASS);
           pinned += 1;
-        } else {
+          if (prev !== true) {
+            el.classList.add(PIN_CLASS);
+            if (pinState !== null) { pinState.set(el, true); }
+          }
+        } else if (prev !== false) {
           el.classList.remove(PIN_CLASS);
+          if (pinState !== null) { pinState.set(el, false); }
         }
       } catch (e) { /* 单节点失败不影响其余 */ }
     }
@@ -2869,6 +2879,9 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   var pending = 0;
   var observer = null;
   var stopped = false;
+  /* 第 14 轮 P-02：mutation 突发节流（最小间隔合并），避免流式输出每次变更都全量重排。 */
+  var lastPlaceAt = 0;
+  var MIN_GAP_MS = 150;
   function log(msg) {
     try { console.info('[dshm-ai] ' + msg); } catch (e) { /* 无 console：忽略 */ }
   }
@@ -2971,13 +2984,15 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
       var session = host.getAttribute('data-conversation-session');
       for (var i = 0; i < tails.length; i++) {
         var tail = tails[i];
-        var row = tail.closest('[data-chat-node-key]');
-        var flow = tail.closest('[data-chat-flow]');
-        var scroll = tail.closest('[data-conversation-scroll]');
         var turn = tail.getAttribute('data-turn-tail');
-        if (!row || !flow || !scroll || !turn || !row.getAttribute('data-chat-node-key')) { continue; }
-        if (tail.getAttribute('data-actions-reveal') === null || row.getAttribute('data-chat-flow-kind') !== 'turn-tail') { continue; }
-        if (row.getAttribute('data-chat-turn') !== turn || row.closest('[data-chat-flow]') !== flow) { continue; }
+        if (!turn || tail.getAttribute('data-actions-reveal') === null) { continue; }
+        var row = tail.closest('[data-chat-node-key]');
+        if (!row || !row.getAttribute('data-chat-node-key')) { continue; }
+        if (row.getAttribute('data-chat-flow-kind') !== 'turn-tail' || row.getAttribute('data-chat-turn') !== turn) { continue; }
+        var flow = tail.closest('[data-chat-flow]');
+        if (!flow || row.closest('[data-chat-flow]') !== flow) { continue; }
+        var scroll = tail.closest('[data-conversation-scroll]');
+        if (!scroll) { continue; }
         if (tail.closest('[data-conversation-content]') !== host || scroll.closest('[data-conversation-content]') !== host) { continue; }
         if (inSidePanel(tail) || !visible(tail)) { continue; }
         var key = JSON.stringify([session, turn]);
@@ -3001,6 +3016,7 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   }
   function tick() {
     if (stopped || document.visibilityState === 'hidden') { return; }
+    lastPlaceAt = Date.now();
     if (observer !== null) { observer.disconnect(); }
     try { place(); } catch (e) { nodes.forEach(detach); nodes.clear(); }
     if (observer !== null && document.documentElement !== null) {
@@ -3014,7 +3030,9 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   }
   function schedule() {
     if (stopped || document.visibilityState === 'hidden' || pending !== 0) { return; }
-    pending = setTimeout(function () { pending = 0; tick(); }, 0);
+    var wait = MIN_GAP_MS - (Date.now() - lastPlaceAt);
+    if (wait < 0) { wait = 0; }
+    pending = setTimeout(function () { pending = 0; tick(); }, wait);
   }
   function pause() {
     if (observer !== null) { observer.disconnect(); }
@@ -3184,6 +3202,7 @@ const ACTIVE_SESSION_REPORTER_JS: string = `(function () {
   }
   function tick() {
     try {
+      if (document.visibilityState === 'hidden') { return; }
       var b = globalThis.__DSHM_BRIDGES__;
       if (!b || typeof b.reportActiveSession !== 'function') { return; }
       var found = readActive();
@@ -3204,6 +3223,9 @@ const ACTIVE_SESSION_REPORTER_JS: string = `(function () {
   }
   setTimeout(tick, 800);
   setInterval(tick, 1500);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'hidden') { tick(); }
+  });
 })();
 `;
 const NEW_SESSION_SCRIPT: string = `(function () {
@@ -3409,9 +3431,12 @@ const BACK_SHIM_JS: string = `(function () {
    * 【为什么排在浮层之前】二级页本身就在设置面板这个 modal 里；先走浮层分支会把**整个面板**
    * 关掉（Escape），而用户要的是"回上一层"。
    */
-  /* 8 语言（值取 dsh-client-ui-plugin-manager locales 的 backToList）+ 各语言 "Back to" 前缀兜底。 */
+  /* 8 语言（值取 dsh-client-ui-plugin-manager locales 的 backToList）+ 各语言 "Back to" 前缀兜底；
+     第 14 轮 F2：补 pt backToPackage 前缀 Voltar para 与 ja 后缀 に戻る；
+     第 14 轮 R-05：前缀/后缀兜底仅在详情态（detail !== null）启用，避免面板根列表误判。 */
   var PANEL_BACK_LABELS = ['返回插件', 'Back to plugins', 'プラグイン一覧に戻る', 'Volver a complementos', 'Retour aux plugins', 'Zurück zu Plugins', 'Вернуться к плагинам', 'Voltar aos plug-ins'];
-  var PANEL_BACK_PREFIXES = ['返回 ', 'Back to ', 'プラグイン一覧', 'Volver a ', 'Retour ', 'Zurück zu ', 'Вернуться к ', 'Voltar aos '];
+  var PANEL_BACK_PREFIXES = ['返回 ', 'Back to ', 'プラグイン一覧', 'Volver a ', 'Retour ', 'Zurück zu ', 'Вернуться к ', 'Voltar aos ', 'Voltar para '];
+  var PANEL_BACK_SUFFIXES = ['に戻る'];
   function panelBackButton() {
     var scope = document.querySelector('[data-global-panel]');
     if (scope === null) { return null; }
@@ -3426,9 +3451,13 @@ const BACK_SHIM_JS: string = `(function () {
       for (var k = 0; k < PANEL_BACK_LABELS.length; k += 1) {
         if (text === PANEL_BACK_LABELS[k]) { matched = true; }
       }
-      if (!matched) {
+      if (!matched && detail !== null) {
         for (var p = 0; p < PANEL_BACK_PREFIXES.length; p += 1) {
           if (text.indexOf(PANEL_BACK_PREFIXES[p]) === 0) { matched = true; }
+        }
+        for (var s = 0; s < PANEL_BACK_SUFFIXES.length; s += 1) {
+          var suffix = PANEL_BACK_SUFFIXES[s];
+          if (text.length > suffix.length && text.lastIndexOf(suffix) === text.length - suffix.length) { matched = true; }
         }
       }
       if (matched) { return el; }
@@ -4291,15 +4320,20 @@ const SCAN_SHIM_JS: string = `
   function findPlus() {
     /* 优先在官方输入区局部找（流式输出时全文档 button 很多）；找不到再全量兜底 */
     var buttons = document.querySelectorAll('[data-composer-seat] button,[data-composer-seat] [role=button]');
-    if (buttons.length === 0) {
+    var scoped = buttons.length > 0;
+    if (!scoped) {
       buttons = document.querySelectorAll('button,[role=button]');
     }
-    /* 第 12 轮：非 zh/en 语言文案不识别时，按官方加号的结构属性认（aria-haspopup=listbox / _add） */
+    /* 第 12 轮：非 zh/en 语言文案不识别时，按官方加号的结构属性认（aria-haspopup=listbox / _add）。
+       第 14 轮 R-06：先认 class 含 _add 的加号（官方加号独有）；aria-haspopup=listbox 仅在
+       composer 作用域内且不存在 _add 时兜底，避免输入区其它 listbox 触发钮抢占。 */
+    var listboxHit = null;
     for (var s = 0; s < buttons.length; s++) {
-      if (buttons[s].getAttribute('aria-haspopup') === 'listbox') { return buttons[s]; }
       var addCls = buttons[s].getAttribute('class') || '';
       if (addCls.indexOf('_add') >= 0) { return buttons[s]; }
+      if (listboxHit === null && scoped && buttons[s].getAttribute('aria-haspopup') === 'listbox') { listboxHit = buttons[s]; }
     }
+    if (listboxHit !== null) { return listboxHit; }
     for (var i = 0; i < buttons.length; i++) {
       var label = (buttons[i].getAttribute('aria-label') || '') + ' ' + (buttons[i].title || '');
       if (label.indexOf('添加文件') >= 0 || label.indexOf('Add files') >= 0 ||
@@ -4413,6 +4447,7 @@ const SCAN_SHIM_JS: string = `
   var lastScanAt = 0;
   var SCAN_RETRY_MS = 300;
   function requestEnsure(force) {
+    if (document.visibilityState === 'hidden') { return; }
     var now = Date.now();
     if (!force && now - lastScanAt < SCAN_RETRY_MS) { return; }
     lastScanAt = now;
@@ -4429,7 +4464,10 @@ const SCAN_SHIM_JS: string = `
         applyLang(document.getElementById('dshm-scan-sheet'), titles.sheet);
       }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
     } catch (e) { /* 语言属性监听失败：由 1.5s 轮询兜底 */ }
-    setInterval(function () { requestEnsure(true); }, 1500);
+    setInterval(function () {
+      if (document.visibilityState === 'hidden') { return; }
+      requestEnsure(true);
+    }, 1500);
   }
   if (document.readyState !== 'loading') { start(); }
   else { document.addEventListener('DOMContentLoaded', start); }
@@ -4822,6 +4860,8 @@ struct WebApp {
   @State pageBg: string = '';
   /** pageBg 是哪个主题模式下采的（第 11 轮 N1）：与当前 mode 不符即作废重采，防旧主题色残留。 */
   private pageBgMode: string = '';
+  /** 第 14 轮 F9：本窗专属底色键（dshPageBg:<windowId>），多窗口（specified 会话窗）互不覆盖；兼容键 dshPageBg 同步写。 */
+  private pageBgKey: string = '';
   /**
    * 当前生效的明暗模式（'light' | 'dark'，空串=尚未确定）。
    *
@@ -6390,6 +6430,13 @@ struct WebApp {
       this.viewportReconcileTimer = -1;
     }
     this.clearPostLoadSettle();
+    /* 第 14 轮 F9：页面销毁清掉本实例发布的页面底色，避免残留值被其它窗口/下次复用。 */
+    if (this.pageBgKey && AppStorage.get<string>(this.pageBgKey) === this.pageBg) {
+      AppStorage.setOrCreate<string>(this.pageBgKey, '');
+    }
+    if (this.pageBg.length > 0 && AppStorage.get<string>('dshPageBg') === this.pageBg) {
+      AppStorage.setOrCreate<string>('dshPageBg', '');
+    }
     if (this.decorWin !== undefined) {
       try {
         this.decorWin.off('windowTitleButtonRectChange');
@@ -6415,6 +6462,11 @@ struct WebApp {
     }
     window.getLastWindow(ctx).then((win: window.Window) => {
       this.decorWin = win;
+      try {
+        this.pageBgKey = 'dshPageBg:' + String(win.getWindowProperties().id);
+      } catch (e) {
+        this.pageBgKey = '';
+      }
       this.applyDecorRect(win.getTitleButtonRect());
       win.on('windowTitleButtonRectChange', (rect: window.TitleButtonRect) => {
         this.applyDecorRect(rect);
@@ -6930,7 +6982,7 @@ struct WebApp {
       .split('\n').join(' ');
     if (manager !== undefined) {
       try {
-        text = manager.getStringSync($r('app.string.desktop_ai_disclosure').id).split("'").join("\\'");
+        text = esc(manager.getStringSync($r('app.string.desktop_ai_disclosure').id));
       } catch (e) {
         text = '';
       }
@@ -7098,6 +7150,8 @@ struct WebApp {
    */
   private fail(message: string): void {
     this.loadFailed = true;
+    /* 第 14 轮 F8：错误/重试期间本页主题上报作废，READY 后必须重新经 THEME_SHIM 上报。 */
+    this.webThemeReported = false;
     this.errorText = message;
     hilog.warn(DOMAIN, TAG, 'web UI 加载失败：%{public}s', message);
     /*
@@ -7438,6 +7492,11 @@ struct WebApp {
 
   private onBackTickRequest(): void {
     if (this.consumeNativeOverlayBack()) { return; }
+    /* 第 14 轮 F10：BOOTING/LOADING/ERROR 期 Web 尚未就绪（__DSHM_BACK__ 缺席），返回=最小化而非被吃掉。 */
+    if (this.phase !== undefined && String(this.phase) !== 'READY') {
+      if (this.handheld) { this.minimizeToBackground(); }
+      return;
+    }
     if (!this.handheld || this.backInFlight) {
       return;
     }
@@ -7543,6 +7602,10 @@ struct WebApp {
    */
   private onPhaseChanged(): void {
     this.systemBarApplied = '';
+    /* 第 14 轮 F8：离开 READY 即复位 web 主题上报标记（整页导航/重试/错误页均以本页重新上报为准）。 */
+    if (this.phase !== WebPhase.READY) {
+      this.webThemeReported = false;
+    }
     /* 第 12 轮 P1：只有 READY 且 web 主题桥已上报才重放 web 外观；启动/加载/ERROR 一律按系统外观，
        避免 ERROR 页表面残留旧 web 主题色并被写进 AppStorage。 */
     if (this.phase === WebPhase.READY && this.webThemeReported) {
@@ -7655,8 +7718,12 @@ struct WebApp {
     this.pageBg = hex;
     this.pageBgMode = this.themeMode;
     this.windowBg = hex;
-    /* 第 12 轮 P9：发布给 EntryAbility.reassertWindowChrome（系统配置变化/三键变化后不再被固定 chrome 色覆写） */
+    /* 第 12 轮 P9：发布给 EntryAbility.reassertWindowChrome（系统配置变化/三键变化后不再被固定 chrome 色覆写）；
+       第 14 轮 F9：另写本窗专属键，EntryAbility 优先读它，避免多窗口互相覆盖。 */
     AppStorage.setOrCreate<string>('dshPageBg', hex);
+    if (this.pageBgKey) {
+      AppStorage.setOrCreate<string>(this.pageBgKey, hex);
+    }
     const win: window.Window | undefined = this.decorWin;
     if (win !== undefined) {
       try {
@@ -7729,8 +7796,12 @@ struct WebApp {
     if (this.pageBgMode !== mode) {
       this.pageBg = '';
       this.pageBgMode = '';
-      /* 第 12 轮 P9：同步清掉跨层兜底键（EntryAbility.reassertWindowChrome 读它，避免重放旧底色） */
+      /* 第 12 轮 P9：同步清掉跨层兜底键（EntryAbility.reassertWindowChrome 读它，避免重放旧底色）；
+         第 14 轮 F9：本窗专属键一并清空。 */
       AppStorage.setOrCreate<string>('dshPageBg', '');
+      if (this.pageBgKey) {
+        AppStorage.setOrCreate<string>(this.pageBgKey, '');
+      }
       this.schedulePageBackgroundResample();
     }
     // 取色只有一份真源（平台侧 windowChromeFor）：能力层在切后台时的"再收敛一次"用同一份，
@@ -8363,6 +8434,8 @@ struct WebApp {
             if (this.phase === WebPhase.READY) {
               this.phase = WebPhase.LOADING;
             }
+            /* 第 14 轮 F8：新文档必须以自己的 THEME_SHIM 重新上报为准。 */
+            this.webThemeReported = false;
             // 新一轮加载：注入脚本要等 onPageEnd 才保证 DOM 在位（docs/172 §5.2）
             this.webReady = false;
             this.clearPostLoadSettle();

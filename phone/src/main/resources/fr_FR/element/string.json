@@ -1,0 +1,104 @@
+{
+  "string": [
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "Tâche DSHM"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "Tour %d"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "En cours d’exécution"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "Tâche DSHM en cours"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "Échec de la tâche"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "Tâche terminée"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "Terminé · %d s"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "Échec de l’exécution"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "Terminé"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "Erreur de restauration : %s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "Fenêtre de session : %s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "Fenêtre de session"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "Fenêtre principale"
+    },
+    {
+      "name": "desktop_web_error_connect_title",
+      "value": "Impossible de se connecter au cœur local"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "Réessayer"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "OK"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "Le processus de rendu de la page a quitté anormalement (%s)"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "Impossible d’ouvrir la page du cœur local"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "Continuer les tâches en arrière-plan ?"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "Désactiver la continuation en arrière-plan ?"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "Lors du prochain passage en arrière-plan, les sessions en cours pourront demander une tâche de transfert de données au système. Le système peut afficher une notification."
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "Lors du prochain passage en arrière-plan, aucune tâche de transfert de données ne sera demandée. Les réponses peuvent s’interrompre ou s’arrêter."
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "Activer"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "Désactiver"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "Recevoir du texte, des images ou des fichiers partagés depuis d’autres applications"
+    }
+  ]
+}

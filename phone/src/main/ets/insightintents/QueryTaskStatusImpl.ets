@@ -48,7 +48,17 @@ export default class QueryTaskStatusImpl extends InsightIntentEntryExecutor<Quer
   onExecute(): Promise<insightIntent.IntentResult<QueryTaskStatusResultDef>> {
     let msg: string = '暂时读不到 DSHM 的任务状态。';
     try {
-      const text: string = fs.readTextSync(STATUS_PATH);
+      /* 第 14 轮 F11：优先用 EntryAbility.onCreate 发布的本模块 filesDir，不再写死 haps/phone 路径。 */
+      let statusPath: string = STATUS_PATH;
+      try {
+        const dir: string | undefined = AppStorage.get<string>('dshHostFilesDir');
+        if (dir !== undefined && dir.length > 0) {
+          statusPath = `${dir}/dsh/home/task-status.json`;
+        }
+      } catch (e) {
+        statusPath = STATUS_PATH;
+      }
+      const text: string = fs.readTextSync(statusPath);
       const data = JSON.parse(text) as TaskStatusFile;
       const running: number = typeof data.running === 'number' ? data.running : 0;
       const waiting: number = typeof data.waiting === 'number' ? data.waiting : 0;

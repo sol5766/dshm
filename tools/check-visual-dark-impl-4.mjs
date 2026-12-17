@@ -140,7 +140,7 @@ function judge(t) {
       need('pane', `case ${level}: return $r('app.color.desktop_timeline_report_level${level}_border');`, `报告行 level${level} 30% 描边映射`);
     }
     need('pane', "default: return $r('app.color.desktop_timeline_report_level0_border');", '报告行 level0/缺省 30% 描边映射');
-    need('pane', ".backgroundColor(this.levelBackground(report.level))", '报告行 6% 等级底调用');
+    need('pane', "this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)", '报告行 6% 等级底调用（R14 R-04/P-07）');
     need('pane', ".borderWidth({ left: 3, top: 0.5, right: 0.5, bottom: 0.5 })\n      .borderColor({ left: this.levelColor(report.level), top: this.levelBorder(report.level),\n        right: this.levelBorder(report.level), bottom: this.levelBorder(report.level) })",
       '报告行左 3px 等级竖条 + 其余 0.5 30% 等级描边');
     // R9-2 几何/focusBox/id 不回退
@@ -243,7 +243,7 @@ if (process.argv.includes('--self-test')) {
     ['pane', (t) => t.replace("return $r('app.color.desktop_timeline_priority_business_background');", "return $r('app.color.desktop_state_business_primary');"), /P2 8% 底/],
     ['pane', (t) => t.replace(".backgroundColor(this.taskPriorityBackground(task.priority))", ''), /优先级 8% currentColor 底/],
     ['pane', (t) => t.replace(".padding({ left: 5, right: 5, top: 1, bottom: 1 }).borderRadius(4) // token-exempt: WebUI .timeline-priority-badge 1px 5px / 4px", '.padding(0)'), /优先级 p1\/5 r4/],
-    ['pane', (t) => t.replace(".backgroundColor(this.levelBackground(report.level))", ".backgroundColor($r('app.color.workspace_canvas'))"), /报告行 6% 等级底/],
+    ['pane', (t) => t.replace("this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)", "this.levelBackground(report.level)"), /报告行 6% 等级底/],
     ['pane', (t) => t.replace("top: this.levelBorder(report.level)", "top: $r('app.color.desktop_hairline_l1')"), /30% 等级描边|30% 等级 0\.5 描边/],
     ['pane', (t) => t.replace("if (status === 'done') { return $r('app.color.desktop_timeline_done_status'); }", "if (status === 'done') { return $r('app.color.desktop_state_success_primary'); }"), /done 点/],
     ['overview', (t) => t.replace(".backgroundColor(this.statusBackground())", ''), /概览卡根 3% 状态底/],

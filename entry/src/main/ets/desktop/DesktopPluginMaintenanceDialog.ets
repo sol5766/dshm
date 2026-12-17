@@ -100,7 +100,7 @@ export struct DesktopPluginMaintenanceDialog {
           this.localizedResource($r('app.string.desktop_plugin_reason_platform_list_separator'))) +
         this.localizedResource($r('app.string.desktop_plugin_reason_platform_list_last_separator')) +
         labels[labels.length - 1];
-      return this.localizedResource($r('app.string.desktop_plugin_reason_unsupported_platform_list', joined));
+      return this.fillResource($r('app.string.desktop_plugin_reason_unsupported_platform_list'), joined);
     }
     if (code === 'incompatible-version') {
       const unnamed = this.localizedResource($r('app.string.desktop_plugin_reason_incompatible_unnamed'));
@@ -121,8 +121,16 @@ export struct DesktopPluginMaintenanceDialog {
       case 'stale-approval': return this.localizedResource($r('app.string.desktop_plugin_reason_stale_approval'));
       case 'unexpected-package': return this.localizedResource($r('app.string.desktop_plugin_reason_unexpected_package'));
       default:
-        return this.model.problem || this.localizedResource($r('app.string.desktop_plugin_reason_operation_error'));
+        return this.model.problemDiagnostic || this.localizedResource($r('app.string.desktop_plugin_reason_operation_error'));
     }
+  }
+
+  /** 取无参原文并替换 `%s`/`%1$s`（带参 getStringSync 在本机 API 26 会抛错）。 */
+  private fillResource(res: Resource, value: string): string {
+    const raw = this.localizedResource(res);
+    if (raw.includes('%1$s')) { return raw.replace('%1$s', value); }
+    if (raw.includes('%s')) { return raw.replace('%s', value); }
+    return raw + value;
   }
 
   private failureReason(): ResourceStr {
@@ -130,6 +138,10 @@ export struct DesktopPluginMaintenanceDialog {
     if (this.model.problemHasError && code !== '' && code !== 'operation-error') {
       const localized = this.codeReason(code);
       if (localized !== '') { return localized; }
+    }
+    if (this.model.problemHasError && (code === '' || code === 'operation-error')) {
+      // WebUI `presentation.ts:110-124`：operation-error/无码只认结构化 diagnostic，空则本地化兜底。
+      return this.model.problemDiagnostic || $r('app.string.desktop_plugin_reason_operation_error');
     }
     if (this.model.problem) { return this.model.problem; }
     if (this.model.problemFallback !== undefined) { return this.model.problemFallback; }

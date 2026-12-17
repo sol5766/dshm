@@ -559,6 +559,34 @@ interface DesktopWorkspaceOpenNavigation {
   id: string;
 }
 
+interface DesktopWorkspaceResumeGroupsCache {
+  groups: DesktopWorkspaceGroup[];
+  workspace: string;
+  session: string;
+  archived: Set<string>;
+  locale: string;
+  value: DesktopWorkspaceResumeGroup[];
+}
+
+interface DesktopWorkspaceResumeSnapshotCache {
+  origin: string;
+  scope: string;
+  workspace: string;
+  session: string;
+  savedSession: string;
+  groups: DesktopWorkspaceResumeGroup[];
+  chat: DesktopConversationSnapshot | undefined;
+  transcript: Object | undefined;
+  archived: Set<string>;
+  locale: string;
+  valid: boolean;
+  value: DesktopWorkspaceResumeSnapshot | undefined;
+}
+
+/** R14 P-10：把 resume 路径正则提升为模块常量，避免每 180ms 重建快照时重复 `new RegExp`。 */
+const DESKTOP_RESUME_TRAILING_SLASH = /[/\\]+$/;
+const DESKTOP_RESUME_PATH_SEPARATOR = /[/\\]/;
+
 /**
  * Resolves the sidebar menu locale once, the same way the WebUI does. An explicit
  * registered preference never touches the system list; `system` and unknown tags
@@ -674,6 +702,9 @@ struct DesktopWorkspace {
   private localResumeStoredChecked: boolean = false;
   private localResumeAccountRevoked: boolean = false;
   private localResumeSaveTimer: number = -1;
+  private resumeGroupsCache?: DesktopWorkspaceResumeGroupsCache = undefined;
+  private resumeSnapshotCache?: DesktopWorkspaceResumeSnapshotCache = undefined;
+  private lastSavedResumeSnapshot?: DesktopWorkspaceResumeSnapshot = undefined;
   private localResumeStart: number = 0;
   private localResumePreviewWorkspaceLogged: boolean = false;
   private localResumePreviewConversationLogged: boolean = false;
@@ -1734,7 +1765,7 @@ struct DesktopWorkspace {
         this.panel !== 'session' || this.settingsOpen ? '1' : '0');
     } catch (err) {
       // 标题只是观感：发不出去不影响工作台，也绝不进渲染主链
-      hilog.warn(DOMAIN, TAG, '窗口标题广播失败（不影响标题以外的任何行为）');
+      hilog.warn(DOMAIN, TAG, 'window title broadcast failed (no behavior beyond the title is affected)');
     }
   }
 
@@ -3604,7 +3635,7 @@ struct DesktopWorkspace {
             this.refreshDraftSendView();
           }
           settled = true;
-          return '当前会话操作失败';
+          return this.localized($r('app.string.desktop_workspace_r14_chat_failed'));
         }
         if (!isCurrent()) {
           settled = true;
@@ -3612,7 +3643,7 @@ struct DesktopWorkspace {
         }
         // These two refusals happen before any host call: they are not an
         // unconfirmed receipt and must not leave a fake pending intent behind.
-        if (result === '当前会话已切换' || result === '当前会话暂不可操作') {
+        if (this.chatRefused(result)) {
           this.draftSend.abort();
           settled = true;
         } else {
@@ -3620,7 +3651,7 @@ struct DesktopWorkspace {
           this.draftSend.settle(accepted);
           settled = true;
           // 通用兜底「宿主未确认发送」不重复；宿主给了具体原因就一并显示，用户才知道为什么要重发。
-          this.draftSendProblem = accepted || result === '宿主未确认发送' ? '' : result;
+          this.draftSendProblem = accepted || this.sendUnconfirmed(result) ? '' : result;
           if (accepted) {
             this.clearSubmittedDraft(target, frozen);
             this.setAttachments(id, []);
@@ -4537,6 +4568,12 @@ struct DesktopWorkspace {
   }
 
   private workspaceResumeGroups(): DesktopWorkspaceResumeGroup[] {
+    const locale = this.sessionMenuLanguage;
+    const cached = this.resumeGroupsCache;
+    if (cached !== undefined && cached.groups === this.groups && cached.workspace === this.workspaceId &&
+      cached.session === this.sessionId && cached.archived === this.archivedIds && cached.locale === locale) {
+      return cached.value;
+    }
     const selected = this.groups.find((group: DesktopWorkspaceGroup): boolean => group.id === this.workspaceId);
     const groups: DesktopWorkspaceResumeGroup[] = [];
     const known = new Set<string>();
@@ -4559,11 +4596,14 @@ struct DesktopWorkspace {
         sessions.push({ id: session.id, title: title });
       }
       if (sessions.length === 0 && !group.id) { continue; }
-      const shortPath = group.path.replace(new RegExp('[/\\\\]+$'), '').split(new RegExp('[/\\\\]')).pop() ?? '';
+      const shortPath = group.path.replace(DESKTOP_RESUME_TRAILING_SLASH, '')
+        .split(DESKTOP_RESUME_PATH_SEPARATOR).pop() ?? '';
       const name = desktopWorkspaceResumeText(group.storedTitle || shortPath ||
         this.accessibilityLabel($r('app.string.desktop_experiment_ungrouped')), DESKTOP_RESUME_TITLE_CHARS);
       if (name) { groups.push({ id: group.id, title: name, sessions: sessions }); }
     }
+    this.resumeGroupsCache = { groups: this.groups, workspace: this.workspaceId, session: this.sessionId,
+      archived: this.archivedIds, locale: locale, value: groups };
     return groups;
   }
 
@@ -4575,6 +4615,14 @@ struct DesktopWorkspace {
       this.panel !== 'session' || this.settingsOpen) { return undefined; }
     const groups = this.workspaceResumeGroups();
     if (groups.length === 0) { return undefined; }
+    const cached = this.resumeSnapshotCache;
+    if (cached !== undefined && cached.valid && cached.origin === origin && cached.scope === this.startupLocalScope &&
+      cached.workspace === this.workspaceId && cached.session === this.sessionId &&
+      cached.savedSession === this.localResumeSavedSession && cached.groups === groups &&
+      cached.chat === snapshot && cached.transcript === snapshot?.transcript &&
+      cached.archived === this.archivedIds && cached.locale === this.sessionMenuLanguage) {
+      return cached.value;
+    }
     const selectedGroup = groups.find((group: DesktopWorkspaceResumeGroup): boolean => group.id === this.workspaceId);
     const selected = selectedGroup?.sessions.find((item: DesktopWorkspaceResumeSession): boolean => item.id === this.sessionId);
     const sessionId = selected?.id ?? '';
@@ -4591,10 +4639,19 @@ struct DesktopWorkspace {
       }
     } else if (this.localResumeSavedSession && (!this.sessionId || this.localResumeSavedSession === sessionId)) {
       // Do not overwrite a completed same-session preview while its live history is still opening.
+      this.resumeSnapshotCache = { origin: origin, scope: this.startupLocalScope, workspace: this.workspaceId,
+        session: this.sessionId, savedSession: this.localResumeSavedSession, groups: groups, chat: snapshot,
+        transcript: snapshot?.transcript, archived: this.archivedIds, locale: this.sessionMenuLanguage,
+        valid: true, value: undefined };
       return undefined;
     }
-    return { version: 2, origin: origin, scope: this.startupLocalScope, workspaceId: this.workspaceId, sessionId: sessionId,
-      groups: groups, messages: messages.reverse() };
+    const value: DesktopWorkspaceResumeSnapshot = { version: 2, origin: origin, scope: this.startupLocalScope,
+      workspaceId: this.workspaceId, sessionId: sessionId, groups: groups, messages: messages.reverse() };
+    this.resumeSnapshotCache = { origin: origin, scope: this.startupLocalScope, workspace: this.workspaceId,
+      session: this.sessionId, savedSession: this.localResumeSavedSession, groups: groups, chat: snapshot,
+      transcript: snapshot?.transcript, archived: this.archivedIds, locale: this.sessionMenuLanguage,
+      valid: true, value: value };
+    return value;
   }
 
   private scheduleLocalWorkspaceResume(): void {
@@ -4612,7 +4669,10 @@ struct DesktopWorkspace {
     const context = this.getUIContext().getHostContext();
     const snapshot = this.localWorkspaceResumeSnapshot();
     if (context === undefined || snapshot === undefined) { return; }
-    saveDesktopLocalWorkspaceResume(context, snapshot);
+    if (snapshot !== this.lastSavedResumeSnapshot) {
+      saveDesktopLocalWorkspaceResume(context, snapshot);
+      this.lastSavedResumeSnapshot = snapshot;
+    }
     this.rememberLocalResumeIdentity(snapshot);
     this.localResumeStoredChecked = true;
   }
@@ -6238,7 +6298,7 @@ struct DesktopWorkspace {
   private SidebarRowMenuBody(workspace: boolean, id: string, serial: number) {
     Menu() {
       if (this.sidebarInlineMenuSerial === serial && this.sidebarInlineMenuBranch.length > 0) {
-        MenuItem({ content: '‹  返回' }).id('desktopSidebarInlineMenuBack-' + serial)
+        MenuItem({ content: $r('app.string.desktop_workspace_r14_menu_back') }).id('desktopSidebarInlineMenuBack-' + serial)
           .onKeyPreIme((event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial,
             { id: '', parentId: '', label: '', shortcutLabel: '', commandId: '', detail: '', disabled: true,
               checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '' }))
@@ -8183,12 +8243,12 @@ struct DesktopWorkspace {
     const data = this.data;
     const epoch = this.draftFenceEpoch;
     if (id.length === 0 || data === undefined || this.busySessions.includes(id)) {
-      return '当前会话暂不可操作';
+      return this.localized($r('app.string.desktop_dock_chat_unavailable'));
     }
     this.busySessions = [...this.busySessions, id];
     if (this.sessionId === id) { this.chatError = ''; }
     let error: string;
-    try { error = await run(id); } catch (_) { error = '当前会话操作失败'; }
+    try { error = await run(id); } catch (_) { error = this.localized($r('app.string.desktop_workspace_r14_chat_failed')); }
     if (!this.pageActive || this.data !== data) { return error; }
     this.busySessions = this.busySessions.filter((other: string): boolean => other !== id);
     if (epoch !== this.draftFenceEpoch) { return ''; }
@@ -8267,6 +8327,22 @@ struct DesktopWorkspace {
    *  所以资源在这里就地取字符串。与 WebUI 的 `t('tapShare.unsupported')` 同类，遵循 DesktopAccountPane.ets:322 的既有写法。 */
   private localized(key: Resource): string {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(key.id) ?? '';
+  }
+
+  private localizedArg(key: Resource, argument: string): string {
+    return this.localized(key).split('%1$s').join(argument);
+  }
+
+  /** 聊天拒绝哨兵兼容原始中文与按当前语言渲染后的文案（R14 LOC-15）。 */
+  private chatRefused(result: string): boolean {
+    return result === '当前会话已切换' || result === '当前会话暂不可操作' ||
+      result === this.localized($r('app.string.desktop_workspace_r14_session_switched')) ||
+      result === this.localized($r('app.string.desktop_dock_chat_unavailable'));
+  }
+
+  private sendUnconfirmed(result: string): boolean {
+    return result === '宿主未确认发送' ||
+      result === this.localized($r('app.string.desktop_workspace_r14_send_unconfirmed'));
   }
 
   private knockDestination(id: string): string {
@@ -8365,7 +8441,7 @@ struct DesktopWorkspace {
     current: () => boolean): Promise<string> {
     if (!current() || this.subagentAddresses.has(id)) { return ''; }
     const context = this.getUIContext().getHostContext();
-    if (context === undefined) { return '无法打开文件选择器'; }
+    if (context === undefined) { return this.localized($r('app.string.desktop_workspace_r14_file_picker_unavailable')); }
     try {
       const picked = await pickDocumentUris(context, 500);
       if (!current()) { return ''; }
@@ -8373,7 +8449,7 @@ struct DesktopWorkspace {
       if (picked.outcome !== PickOutcome.PICKED) { return picked.reason; }
       return await this.stageDocuments(data, id, picked.uris, conversation, current);
     } catch (_) {
-      return '无法读取所选文件';
+      return this.localized($r('app.string.desktop_workspace_r14_read_selected_file_failed'));
     }
   }
 
@@ -8407,9 +8483,9 @@ struct DesktopWorkspace {
   private composerChildBatchError(id: string, files: DesktopDroppedFiles): string {
     const child = this.subagentAddresses.get(id);
     if (child === undefined) { return ''; }
-    if (child.mode !== 'continuable') { return '该子智能体会话为只读'; }
+    if (child.mode !== 'continuable') { return this.localized($r('app.string.desktop_workspace_r14_child_readonly')); }
     return files.hasFolder || files.uris.some((uri: string): boolean => !this.composerImageUri(uri)) ?
-      '子智能体会话支持图片附件' : '';
+      this.localized($r('app.string.desktop_workspace_r14_child_image_only')) : '';
   }
 
   private async stageDroppedDocuments(data: DesktopWorkspaceData, id: string, files: DesktopDroppedFiles,
@@ -8420,7 +8496,7 @@ struct DesktopWorkspace {
     const problems = await this.stageDocuments(data, id, files.uris, conversation, current);
     if (!current()) { return ''; }
     if (!files.hasFolder) { return problems; }
-    const folderProblem = '请从工作区文件面板添加目录中的文件';
+    const folderProblem = this.localized($r('app.string.desktop_workspace_r14_folder_file_hint'));
     return problems ? problems + '\n' + folderProblem : folderProblem;
   }
 
@@ -8462,25 +8538,28 @@ struct DesktopWorkspace {
       const files: DesktopDroppedFiles = { uris: Array.from(uris), hasFolder: hasFolder };
       const batchError = this.composerChildBatchError(id, files);
       if (batchError) { return batchError; }
-      if (hasFolder) { problems.push('请从工作区文件面板添加目录中的文件'); }
+      if (hasFolder) { problems.push(this.localized($r('app.string.desktop_workspace_r14_folder_file_hint'))); }
       for (let index = 0; index < pictures.length; index++) {
         if (!current()) { return ''; }
-        const name = index === 0 ? '剪贴板图片.png' : '剪贴板图片-' + (index + 1) + '.png';
+        const baseName = this.localized($r('app.string.desktop_workspace_r14_clipboard_image_name'));
+        const name = index === 0 ? baseName + '.png' : baseName + '-' + (index + 1) + '.png';
         try {
           const bytes = await packDesktopClipboardPicture(pictures[index]);
           const problem = await this.stageAttachment(data, id, name, bytes, 'image/png', conversation, current);
           if (problem) { problems.push(problem); }
         } catch (_) {
-          problems.push(name + '：无法读取剪贴板图片');
+          problems.push(this.localizedArg($r('app.string.desktop_workspace_r14_clipboard_image_read_failed'), name));
         }
       }
       const problemsFromFiles = await this.stageDocuments(data, id, files.uris, conversation, current);
       if (!current()) { return ''; }
       if (problemsFromFiles) { problems.push(problemsFromFiles); }
-      if (uris.size === 0 && pictures.length === 0 && problems.length === 0) { return '剪贴板中没有可添加的图片或文件'; }
+      if (uris.size === 0 && pictures.length === 0 && problems.length === 0) {
+        return this.localized($r('app.string.desktop_workspace_r14_clipboard_empty'));
+      }
       return problems.join('\n');
     } catch (_) {
-      return '无法读取剪贴板附件';
+      return this.localized($r('app.string.desktop_workspace_r14_clipboard_read_failed'));
     } finally {
       for (const picture of pictures) { await picture.release().catch((): void => {}); }
     }
@@ -8492,7 +8571,7 @@ struct DesktopWorkspace {
     const file = await readDocumentBytes(uri, conversation.imageLimit(id));
     if (!current()) { return ''; }
     if (file.outcome !== PickOutcome.PICKED || file.data === undefined) {
-      return file.reason || '无法读取所选附件';
+      return file.reason || this.localized($r('app.string.desktop_workspace_r14_attachment_read_failed'));
     }
     return this.stageAttachment(data, id, file.name, file.data, file.mediaType, conversation, current);
   }
@@ -8516,7 +8595,7 @@ struct DesktopWorkspace {
       }
       return '';
     } catch (_) {
-      return `${label}：附件上传失败`;
+      return this.localizedArg($r('app.string.desktop_workspace_r14_attachment_upload_failed'), label);
     }
   }
 
@@ -8681,7 +8760,7 @@ struct DesktopWorkspace {
   private async openFeedback(target: DesktopFeedbackTarget, feedback?: DesktopFeedback, seat: string = ''): Promise<string> {
     const scope = this.sessionFeedbackScope(target.sessionId, seat);
     if (scope === undefined || feedback === undefined) {
-      return '当前会话暂不可反馈';
+      return this.localized($r('app.string.desktop_dock_chat_feedback_unavailable'));
     }
     if (this.feedbackDialog >= 0 || this.openingFeedback) { return ''; }
     this.openingFeedback = true;
@@ -8707,7 +8786,7 @@ struct DesktopWorkspace {
       }
       return '';
     } catch (_) {
-      return '无法打开反馈弹窗';
+      return this.localized($r('app.string.desktop_workspace_r14_open_feedback_failed'));
     } finally {
       this.openingFeedback = false;
     }
@@ -8841,7 +8920,8 @@ struct DesktopWorkspace {
       }
       const copied = await copyText(reply.value);
       if (this.pageActive) {
-        prompt.showToast({ message: copied ? 'Session 已复制为 Markdown' : '无法写入剪贴板，请检查权限后重试' });
+        prompt.showToast({ message: copied ? this.localized($r('app.string.desktop_workspace_r14_copied_markdown')) :
+          this.localized($r('app.string.desktop_workspace_r14_clipboard_write_failed')) });
       }
     } finally {
       this.copyingTranscript = false;
@@ -8851,7 +8931,9 @@ struct DesktopWorkspace {
   private async exportLog(id: string): Promise<string> {
     const conversation = this.data?.conversation;
     const context = this.getUIContext().getHostContext();
-    if (!this.pageActive || !id || conversation === undefined || context === undefined) { return '当前会话暂不可导出'; }
+    if (!this.pageActive || !id || conversation === undefined || context === undefined) {
+      return this.localized($r('app.string.desktop_workspace_r14_export_unavailable'));
+    }
     this.logExports.start(id, (save: DesktopLogSaveQueue): Promise<DesktopLogSaveResult> =>
       exportDesktopLog(context, id, (onData: (chunk: ArrayBuffer) => void): Promise<string> =>
         conversation.downloadLog(id, onData), save));
@@ -8863,7 +8945,9 @@ struct DesktopWorkspace {
     if (id.length === 0 || id !== this.sessionId || owner === undefined ||
       !this.pageActive || this.activeLogExports.includes(id)) { return; }
     let issue: string;
-    try { issue = await this.exportLog(id); } catch (_) { issue = '当前会话暂不可导出'; }
+    try { issue = await this.exportLog(id); } catch (_) {
+      issue = this.localized($r('app.string.desktop_workspace_r14_export_unavailable'));
+    }
     if (issue && this.pageActive && this.data === owner && this.sessionId === id) { this.chatError = issue; }
   }
 
@@ -9593,7 +9677,9 @@ struct DesktopWorkspace {
           break;
       }
     } catch (_) {
-      toast.showToast({ message: action === DesktopReferenceAction.DOWNLOAD ? '无法保存文件' : '无法复制图片' });
+      toast.showToast({ message: action === DesktopReferenceAction.DOWNLOAD ?
+        this.localized($r('app.string.desktop_workspace_r14_save_file_failed')) :
+        this.localized($r('app.string.desktop_workspace_r14_copy_image_failed')) });
     }
   }
 
@@ -9631,7 +9717,7 @@ struct DesktopWorkspace {
     try {
       return await conversation.cancel(session);
     } catch (_) {
-      return '宿主未确认停止';
+      return this.localized($r('app.string.desktop_workspace_r14_stop_unconfirmed'));
     } finally {
       if (this.data === owner && this.pageActive) {
         this.stoppingSessions = this.stoppingSessions.filter((id: string): boolean => id !== session);
@@ -10800,7 +10886,7 @@ struct DesktopWorkspace {
           message: message,
           buttons: [
             { text: $r('app.string.desktop_web_switch_draft_cancel'), color: $r('sys.color.font_primary'), primary: true },
-            { text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }
+            { text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('app.color.desktop_state_business_primary') }
           ]
         });
         if (result.index !== 1) { return; }
@@ -11271,7 +11357,7 @@ struct DesktopWorkspace {
   @Builder
   private WorkspaceDropMarker(cue: DesktopWorkspaceDropCue) {
     Divider().width(Math.max(0, cue.band.right - cue.band.left)).strokeWidth(2)
-      .color($r('sys.color.ohos_id_color_activated'))
+      .color($r('app.color.desktop_state_business_primary'))
       .position({ x: cue.band.left - Number(this.workbenchBounds?.globalPosition.x ?? 0),
         y: this.workspaceMarkerY(cue) })
       .zIndex(this.rightDock.floats.length + 1).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
@@ -11524,7 +11610,7 @@ struct DesktopWorkspace {
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_secondary'))
           }.width('100%').height('100%').padding(12).justifyContent(FlexAlign.Center)
             .borderRadius(12).border({ width: 1.5, style: BorderStyle.Dashed,
-              color: this.sessionDropPane === index ? $r('sys.color.ohos_id_color_activated') :
+              color: this.sessionDropPane === index ? $r('app.color.desktop_state_business_primary') :
                 $r('app.color.workspace_border') })
             .backgroundColor(controlMaterial() === undefined ? $r('app.color.workspace_panel') : Color.Transparent)
             .systemMaterial(controlMaterial())
@@ -11597,7 +11683,7 @@ struct DesktopWorkspace {
     Stack() {
       if (!archived && !session.blank) {
         if (this.sidebarPending.has(session.id)) {
-          Circle().width(7).height(7).fill($r('sys.color.warning')).key('desktopSessionPending-' + session.id)
+          Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary')).key('desktopSessionPending-' + session.id)
         } else if (this.sidebarLiveSession(session).running || this.runningSidebarChildren.has(session.id)) {
           LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')).key('desktopSessionRunning-' + session.id)
         } else if (this.unreadSession(session.id) !== undefined) {
@@ -11778,7 +11864,7 @@ struct DesktopWorkspace {
     .borderRadius(12).padding({ left: Math.min(7, depth) * 12 })
     .border({ width: { top: this.sessionInsertion?.id === session.id && !this.sessionInsertion?.after ? 2 : 0,
       bottom: this.sessionInsertion?.id === session.id && this.sessionInsertion?.after ? 2 : 0 },
-      color: $r('sys.color.ohos_id_color_activated') })
+      color: $r('app.color.desktop_state_business_primary') })
     // 选中态仍用 workspace_selection（会话行要"整行实底"才看得出选中，原版 selected 与 hover
     // 共用 interactive-bg-hover；这里只把 hover 臂换成半透明 wash，选中臂保持实底，记作有意取舍）。
     .backgroundColor(this.sessionId === session.id || this.seedRowSelected(session.id) ?
@@ -12554,10 +12640,11 @@ struct DesktopWorkspace {
           onExitPlanMode: (id: string): Promise<string> => this.pageActive && id === this.sessionId ?
             this.data?.conversation.exitPlanMode(id) ?? Promise.resolve('') : Promise.resolve(''),
           onTeamMode: (id: string, enabled: boolean): Promise<string> =>
-            this.data?.conversation.setTeamMode(id, enabled) ?? Promise.resolve('当前会话暂不可操作'),
+            this.data?.conversation.setTeamMode(id, enabled) ??
+              Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))),
           onGoalAction: (action: DesktopGoalAction, ref: DesktopGoalRef, objective: string): Promise<string> => {
             const conversation = this.data?.conversation;
-            return conversation === undefined ? Promise.resolve('当前会话暂不可操作') : this.chatAction(
+            return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
               (id: string): Promise<string> => conversation.mutateGoal(id, action, ref, objective));
           },
           onPlanPreview: (plan: DesktopPlanDocument): void => { this.showPlan(plan); },
@@ -12619,7 +12706,8 @@ struct DesktopWorkspace {
           // 不读也不改原生草稿；返回 false 表示没有发出。
           onInputRightSubmit: (text: string): boolean => this.sendComposerPayload(text),
           onQueueAction: (session: string, id: string, action: QueueActionBody): Promise<string> =>
-            this.data?.conversation.updateQueue(session, id, action) ?? Promise.resolve('当前会话暂不可操作'),
+            this.data?.conversation.updateQueue(session, id, action) ??
+              Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))),
           onSteerQueue: (): void => {
             const conversation = this.data?.conversation;
             if (conversation !== undefined) { this.chatAction((id: string): Promise<string> => conversation.steerQueue(id)); }
@@ -12633,18 +12721,18 @@ struct DesktopWorkspace {
           onLoadSkills: (): void => { this.data?.conversation.loadSkills(this.sessionId); },
           onCommand: (name: string): Promise<string> => {
             const conversation = this.data?.conversation;
-            return conversation === undefined ? Promise.resolve('当前会话暂不可操作') : this.chatAction(
+            return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
               (id: string): Promise<string> => conversation.runCommandChoice(id, name,
                 (sessionId: string): Promise<string> => this.exportLog(sessionId)));
           },
           onSelectModel: (selection: ModelSelection): Promise<string> => {
             const conversation = this.data?.conversation;
-            return conversation === undefined ? Promise.resolve('当前会话暂不可操作') : this.chatAction(
+            return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
               (id: string): Promise<string> => conversation.selectModel(id, selection));
           },
           onSlashPermission: (preset: string): Promise<string> => {
             const conversation = this.data?.conversation;
-            return conversation === undefined ? Promise.resolve('当前会话暂不可操作') : this.chatAction(
+            return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
               (id: string): Promise<string> => conversation.selectPermission(id, preset));
           },
           onStop: (): void => { this.stopMessage(); },
@@ -13316,13 +13404,16 @@ struct DesktopWorkspace {
       readAttachments: (id: string): DesktopDraftAttachment[] => this.attachmentsBySession.get(id) ?? [],
       writeAttachments: (id: string, files: DesktopDraftAttachment[]): void => this.setAttachments(id, files),
       pickAttachments: (id: string, conversation: DesktopConversation): Promise<string> => data === undefined ?
-        Promise.resolve('无法打开文件选择器') : this.pickConversationDocuments(
+        Promise.resolve(this.localized($r('app.string.desktop_workspace_r14_file_picker_unavailable'))) :
+        this.pickConversationDocuments(
           data, id, conversation, (): boolean => composerActionAllowed(id, FILE_UPLOAD_ENDPOINT)),
       dropAttachments: (id: string, conversation: DesktopConversation, files: DesktopDroppedFiles): Promise<string> =>
-        data === undefined ? Promise.resolve('无法添加文件') : this.stageDroppedDocuments(
+        data === undefined ? Promise.resolve(this.localized($r('app.string.desktop_workspace_r14_add_file_failed'))) :
+        this.stageDroppedDocuments(
           data, id, files, conversation, (): boolean => composerActionAllowed(id, FILE_UPLOAD_ENDPOINT)),
       pasteAttachments: (id: string, conversation: DesktopConversation): Promise<string> => data === undefined ?
-        Promise.resolve('无法读取剪贴板附件') : this.stageClipboard(
+        Promise.resolve(this.localized($r('app.string.desktop_workspace_r14_clipboard_read_failed'))) :
+        this.stageClipboard(
           data, id, conversation, (): boolean => composerActionAllowed(id, FILE_UPLOAD_ENDPOINT)),
       openMain: (target: DesktopDockChatTarget, title: string): void => this.openRelatedSession(target.id, title, target.subagent),
       openTimeline: (target: DesktopDockChatTarget, title: string, tree: string, task: string): void => {
@@ -13437,7 +13528,8 @@ struct DesktopWorkspace {
     const data = this.data;
     const child = this.selectedSubagent?.mode === 'continuable';
     return (owner: string, text: string): Promise<string> =>
-      data !== undefined && owner === session ? data.sendTimelineNotice(owner, text, child) : Promise.resolve('会话已切换');
+      data !== undefined && owner === session ? data.sendTimelineNotice(owner, text, child) :
+        Promise.resolve(this.localized($r('app.string.desktop_workspace_r14_switched')));
   }
 
   @Builder
@@ -13838,7 +13930,7 @@ struct DesktopWorkspace {
           .bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft))
       }
     }.height(28).borderRadius(8)
-      .border({ width: { left: DOCK_TAB_START_BORDER }, color: this.dockDropCue === tab.id ? $r('sys.color.ohos_id_color_activated') : Color.Transparent })
+      .border({ width: { left: DOCK_TAB_START_BORDER }, color: this.dockDropCue === tab.id ? $r('app.color.desktop_state_business_primary') : Color.Transparent })
       // `.tab.tabQuiet`（dockkit.module.css:535-547，0,2,0 优先级高于 `.tabActive`）不铺激活底。
       .backgroundColor(this.rightDock.panes[index]?.active === tab.id && !this.dockTabQuiet(index, tab.id) ?
         $r('app.color.desktop_dock_tab_active') : Color.Transparent)
@@ -14180,7 +14272,7 @@ struct DesktopWorkspace {
       }
       .width('100%').constraintSize({ maxWidth: $$.title ? 748 : 712 })
       if (this.chatError.length > 0) {
-        Text(this.chatError).fontSize(13).fontColor($r('sys.color.warning'))
+        Text(this.chatError).fontSize(13).fontColor($r('app.color.desktop_state_error_primary'))
       }
     }
     .width('100%').height('100%')

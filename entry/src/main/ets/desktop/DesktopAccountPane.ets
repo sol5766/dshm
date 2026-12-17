@@ -54,6 +54,10 @@ export struct DesktopAccountPane {
   @State @Watch('feedbackChanged') private signOutFailed: boolean = false;
   @State @Watch('feedbackChanged') private stateReadFailed: boolean = false;
   @State @Watch('feedbackChanged') private retryingState: boolean = false;
+  @State private outlinedHovered: string = '';
+  @State private retryStateHovered: boolean = false;
+  @State private confirmSignOutHovered: boolean = false;
+  @State private signInHovered: boolean = false;
 
   private signOutImpactChecking: boolean = false;
   private escapeHeld: boolean = false;
@@ -490,6 +494,15 @@ export struct DesktopAccountPane {
 
   private waitingForSignIn(): boolean { return (this.busy || this.activeAttempt()) && !this.failedSignIn(); }
 
+  private signOutEnabled(): boolean {
+    return !this.busy && !this.stateUnconfirmed() && this.status === 'credential-stored' && !!this.signOutImpact;
+  }
+
+  private signInEnabled(): boolean {
+    return !this.busy && this.status === 'signed-out' && this.phase !== 'committing' &&
+      (!this.activeAttempt() || this.failedSignIn());
+  }
+
   private accountTitle(): Resource {
     if (this.signOutMode) { return $r('app.string.desktop_account_sign_out'); }
     if (this.failedSignIn()) { return $r('app.string.desktop_account_login_failed'); }
@@ -511,11 +524,24 @@ export struct DesktopAccountPane {
   @Builder
   private Outlined(label: Resource, id: string, enabled: () => boolean, action: () => void) {
     // WebUI dsh-client-ui-settings-account/src/client/SignInDialog.module.css:10-12
-    // `.primaryButton,.secondaryButton{min-width:72;height:36;border-radius:var(--dsw-radius-md)=12}`；原 r8 → 12。
-    Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL }).key(id)
-      .fontSize(Fs.SECONDARY).height(36).borderRadius(Radius.M).padding({ left: 14, right: 14 })
-      .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(enabled()).focusOnTouch(false).focusBox(desktopFocusBox())
-      .onClick(action)
+    // `.primaryButton,.secondaryButton{min-width:72;height:36;border-radius:var(--dsw-radius-md)=12}`；
+    // `.secondaryButton`（:12）：padding 0 14、--dsh-button-outline-color=border-l2（SignInDialog.module.css）；
+    // Button.module.css:18-21,56-66：disabled .4、0.5 内描边、hover interactive-bg-hover。
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+      Text(label).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+        .fontColor($r('app.color.desktop_surface_label_primary'))
+    }.key(id)
+      .height(36).borderRadius(Radius.M).padding({ left: 14, right: 14, top: 0, bottom: 0 })
+      .constraintSize({ minWidth: 72 })
+      .backgroundColor(this.outlinedHovered === id && enabled() ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
+      .opacity(enabled() ? 1 : 0.4)
+      .onHover((hovered: boolean): void => {
+        if (hovered && enabled()) { this.outlinedHovered = id; }
+        else if (this.outlinedHovered === id) { this.outlinedHovered = ''; }
+      })
+      .enabled(enabled()).focusOnTouch(false).focusBox(desktopFocusBox())
+      .onClick(action).hoverEffect(HoverEffect.None)
   }
 
   private stateUnconfirmed(): boolean { return this.stateReadFailed && this.status.length === 0; }
@@ -543,20 +569,34 @@ export struct DesktopAccountPane {
       this.Outlined($r('app.string.desktop_account_quota_cancel'), 'desktopAccountCancelSignOut', (): boolean => !this.busy,
         (): void => { this.dismiss(); })
       if (this.stateUnconfirmed()) {
-        // 同 SignInDialog.module.css:10-12：主按钮 r12。
-        Button($r('app.string.desktop_account_sign_out_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
+        // 同 SignInDialog.module.css:10-12：主按钮 r12；SignOutDialog primaryButton：pad 0 16、weight 500、hover、disabled .4。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Text($r('app.string.desktop_account_sign_out_retry')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        }
           .key('desktopAccountRetryState').constraintSize({ minWidth: 72, maxWidth: '100%' }).height(36).borderRadius(Radius.M)
-          .fontSize(Fs.SECONDARY).backgroundColor($r('app.color.desktop_action_fill'))
-          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .padding({ left: 16, right: 16, top: 0, bottom: 0 })
+          .backgroundColor(this.retryStateHovered && !this.busy && !this.retryingState ?
+            $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+          .opacity(!this.busy && !this.retryingState ? 1 : 0.4)
+          .onHover((hovered: boolean): void => { this.retryStateHovered = hovered; })
           .enabled(!this.busy && !this.retryingState).focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.retryState(); })
+          .onClick((): void => { this.retryState(); }).hoverEffect(HoverEffect.None)
       }
-      Button($r('app.string.desktop_account_sign_out')).key('desktopAccountConfirmSignOut')
-        .fontSize(Fs.SECONDARY).height(36).borderRadius(Radius.M).constraintSize({ maxWidth: '100%' })
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+        Text($r('app.string.desktop_account_sign_out')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+      }.key('desktopAccountConfirmSignOut')
+        .height(36).borderRadius(Radius.M).padding({ left: 16, right: 16, top: 0, bottom: 0 })
+        .constraintSize({ minWidth: 72, maxWidth: '100%' })
+        .backgroundColor(this.confirmSignOutHovered && this.signOutEnabled() ?
+          $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+        .opacity(this.signOutEnabled() ? 1 : 0.4)
+        .onHover((hovered: boolean): void => { this.confirmSignOutHovered = hovered; })
         .enabled(!this.busy && !this.stateUnconfirmed() && this.status === 'credential-stored' &&
           !!this.signOutImpact).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => {
           this.changeAccount('account/signOut', { 'client': this.clientMetadata() });
-        }).hoverEffect(HoverEffect.Auto)
+        }).hoverEffect(HoverEffect.None)
     }.width('100%')
   }
 
@@ -610,17 +650,23 @@ export struct DesktopAccountPane {
       if (this.waitingForSignIn()) {
         this.WaitingButton()
       } else {
-        // 同 SignInDialog.module.css:10-12：主按钮 r12。
-        Button(this.failedSignIn() || this.phase === 'expired' ?
-          $r('app.string.desktop_account_retry') : $r('app.string.desktop_account_sign_in'),
-          { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopAccountSignIn')
-          .constraintSize({ minWidth: 72 }).height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
-          .backgroundColor($r('app.color.desktop_action_fill'))
-          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        // 同 SignInDialog.module.css:10-12：主按钮 r12；`.primaryButton`（:11）pad 0 16、weight 500；hover/disabled .4。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Text(this.failedSignIn() || this.phase === 'expired' ?
+            $r('app.string.desktop_account_retry') : $r('app.string.desktop_account_sign_in'))
+            .fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        }.key('desktopAccountSignIn')
+          .constraintSize({ minWidth: 72 }).height(36).borderRadius(Radius.M)
+          .padding({ left: 16, right: 16, top: 0, bottom: 0 })
+          .backgroundColor(this.signInHovered && this.signInEnabled() ?
+            $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+          .opacity(this.signInEnabled() ? 1 : 0.4)
+          .onHover((hovered: boolean): void => { this.signInHovered = hovered; })
           .enabled(!this.busy && this.status === 'signed-out' && this.phase !== 'committing' &&
             (!this.activeAttempt() || this.failedSignIn()))
           .focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.signIn(); })
+          .onClick((): void => { this.signIn(); }).hoverEffect(HoverEffect.None)
       }
     }.width('100%')
   }

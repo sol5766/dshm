@@ -3,7 +3,7 @@
  *
  * 【为什么需要它】FormExtensionAbility 只在"添加/定时刷新/用户事件"时被系统拉起；
  * 宿主 Node 进程把会话进度写进 `card-state.json` 后，没有任何系统回调能主动通知卡片进程。
- * 因此在主应用活着时（含后台常驻），每 2s 看一眼状态文件；**只有内容变化且确实存在已添加
+ * 因此在主应用活着时（含后台常驻），每 5s 看一眼状态文件；**只有内容变化且确实存在已添加
  * 卡片**时才推 `formProvider.updateForm` —— 没有卡片时零开销，有卡片时也只是两个小文件的读。
  *
  * formId 登记表由 `UsageFormAbility` 在 onAddForm/onRemoveForm 维护（`form-ids.json`）。
@@ -13,6 +13,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { buildCardBinding, loadFormIds, readCardState } from '../form/CardState';
+import { resourceManager } from '@kit.LocalizationKit';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-CARD';
@@ -20,7 +21,7 @@ const TAG: string = 'DSHM-CARD';
 /** 模块级：主窗可能被复用重建，推送器只挂一个。 */
 let watcherStarted: boolean = false;
 
-export function startCardStateWatcher(filesDir: string): () => void {
+export function startCardStateWatcher(filesDir: string, resources?: resourceManager.ResourceManager): () => void {
   if (watcherStarted) {
     return (): void => void 0;
   }
@@ -52,7 +53,7 @@ export function startCardStateWatcher(filesDir: string): () => void {
         return;
       }
       const binding: formBindingData.FormBindingData =
-        formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir)));
+        formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir), resources));
       hilog.info(DOMAIN, TAG, '准备更新卡片 forms=%{public}d rawLen=%{public}d', pending.length, raw.length);
       for (const id of pending) {
         formProvider.updateForm(id, binding).then((): void => {

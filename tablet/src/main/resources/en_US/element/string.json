@@ -237,18 +237,6 @@
       "value": "Session progress and balance; token usage when balance is unavailable"
     },
     {
-      "name": "perm_custom_sandbox_reason",
-      "value": "Run bundled signed git, rg, shell, and Python tools in the dynamic sandbox execution domain"
-    },
-    {
-      "name": "perm_ignore_library_validation_reason",
-      "value": "Load native libraries supplied by local development tools and plugins without system library signature validation"
-    },
-    {
-      "name": "perm_executable_memory_reason",
-      "value": "Provide anonymous executable memory for runtime JIT and the local virtual machine translation cache"
-    },
-    {
       "name": "perm_vibrate_reason",
       "value": "Provide light tactile feedback when copying, pasting, or starting and stopping meeting recording; degrade automatically when unavailable"
     },
@@ -899,6 +887,86 @@
     {
       "name": "settings_recommendation_hint",
       "value": "Shows recommendation cards below answers based on your personalized DSH needs"
+    },
+    {
+      "name": "perm_file_access_persist_reason",
+      "value": "Keep the workspace folder access you granted so project files stay readable and writable across sessions"
+    },
+    {
+      "name": "perm_store_persist_reason",
+      "value": "Store core runtime data in the app sandbox's persistent storage so it does not need to be unpacked again on every launch"
+    },
+    {
+      "name": "perm_microphone_reason",
+      "value": "Voice input needs the microphone: recording starts only after you confirm; audio is used only for transcription on this device or by the service you configured, and is never written into the session log"
+    },
+    {
+      "name": "pet_topmost_reason",
+      "value": "Keeps the dsh-pet desktop pet window above other app windows."
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "Block screenshots and screen recording of sessions so session content cannot be captured"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "Receive text, images, or files shared from other apps"
+    },
+    {
+      "name": "desktop_task_notify_title",
+      "value": "DSHM task"
+    },
+    {
+      "name": "desktop_task_notify_turn",
+      "value": "Turn %1$d"
+    },
+    {
+      "name": "desktop_task_notify_running",
+      "value": "Running"
+    },
+    {
+      "name": "desktop_task_notify_progress_channel",
+      "value": "DSHM task in progress"
+    },
+    {
+      "name": "desktop_task_notify_failed",
+      "value": "Task failed"
+    },
+    {
+      "name": "desktop_task_notify_done",
+      "value": "Task complete"
+    },
+    {
+      "name": "desktop_task_notify_done_secs",
+      "value": "Done · %1$d s"
+    },
+    {
+      "name": "desktop_task_notify_exec_failed",
+      "value": "Failed"
+    },
+    {
+      "name": "desktop_task_notify_exec_done",
+      "value": "Done"
+    },
+    {
+      "name": "desktop_task_notify_screen_off",
+      "value": "off"
+    },
+    {
+      "name": "desktop_task_notify_screen_on",
+      "value": "on"
+    },
+    {
+      "name": "desktop_task_notify_window_session",
+      "value": "Session window: %1$s"
+    },
+    {
+      "name": "desktop_task_notify_window_session_plain",
+      "value": "Session window"
+    },
+    {
+      "name": "desktop_task_notify_window_main",
+      "value": "Main window"
     }
   ]
 }

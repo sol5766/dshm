@@ -1079,6 +1079,58 @@
     {
       "name": "share_receiver_desc",
       "value": "Receive text, images, or files shared from other apps"
+    },
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "DSHM task"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "Turn %d"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "Running"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "DSHM task in progress"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "Task failed"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "Task completed"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "Done · %d s"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "Execution failed"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "Completed"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "Restore error: %s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "Session: %s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "Session"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "Main window"
     }
   ]
 }

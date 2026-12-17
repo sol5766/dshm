@@ -7,6 +7,7 @@ import {
   readDesktopFileSearchPreferences
 } from './DesktopFileSearchModel';
 import type { DesktopFileSearchPreferencePatch, DesktopFileSearchPreferences } from './DesktopFileSearchModel';
+import { desktopPreferences } from './DesktopPreferencesCache';
 
 const PREFERENCES: string = 'dshm_desktop_workspace';
 
@@ -87,7 +88,7 @@ export class DesktopFileSearchPreferenceBook {
 
   private preferences(): preferences.Preferences | undefined {
     if (this.native === undefined) {
-      try { this.native = preferences.getPreferencesSync(this.context, { name: PREFERENCES }); }
+      try { this.native = desktopPreferences(this.context, PREFERENCES); }
       catch (_) { return undefined; }
       if (this.hasListeners()) { this.observeNative(); }
     }

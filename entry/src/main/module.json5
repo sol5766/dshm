@@ -434,7 +434,7 @@
         "name": "ShareReceiverAbility",
         "srcEntry": "./ets/share/ShareReceiverAbility.ets",
         "type": "share",
-        "description": "接收其他应用分享的文本、图片或文件",
+        "description": "$string:share_receiver_desc",
         "exported": true,
         "label": "$string:EntryAbility_label",
         "icon": "$media:layered_image",

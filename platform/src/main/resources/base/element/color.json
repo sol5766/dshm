@@ -1,0 +1,20 @@
+{
+  "color": [
+    {
+      "name": "platform_brand",
+      "value": "#4176E6"
+    },
+    {
+      "name": "platform_warning",
+      "value": "#F59E0B"
+    },
+    {
+      "name": "platform_alert",
+      "value": "#EC1313"
+    },
+    {
+      "name": "platform_confirm",
+      "value": "#22C55E"
+    }
+  ]
+}

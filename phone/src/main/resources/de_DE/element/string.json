@@ -1,0 +1,104 @@
+{
+  "string": [
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "DSHM-Aufgabe"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "Runde %d"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "Wird ausgeführt"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "DSHM-Aufgabe läuft"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "Aufgabe fehlgeschlagen"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "Aufgabe abgeschlossen"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "Abgeschlossen · %d Sek."
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "Ausführung fehlgeschlagen"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "Abgeschlossen"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "Wiederherstellungsfehler: %s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "Sitzungsfenster: %s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "Sitzungsfenster"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "Hauptfenster"
+    },
+    {
+      "name": "desktop_web_error_connect_title",
+      "value": "Verbindung zum lokalen Kern nicht möglich"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "Erneut versuchen"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "OK"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "Seitenrenderer-Prozess unerwartet beendet (%s)"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "Lokale Kernseite konnte nicht geöffnet werden"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "Aufgaben im Hintergrund fortsetzen?"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "Fortsetzen im Hintergrund deaktivieren?"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "Beim nächsten Wechsel in den Hintergrund können laufende Sitzungen eine Datenübertragungsaufgabe des Systems anfordern. Das System zeigt möglicherweise eine Benachrichtigung an."
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "Beim nächsten Wechsel in den Hintergrund wird keine Datenübertragungsaufgabe des Systems mehr angefordert. Antworten können pausieren oder abbrechen."
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "An"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "Aus"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "Empfängt Text, Bilder oder Dateien, die von anderen Apps geteilt werden"
+    }
+  ]
+}

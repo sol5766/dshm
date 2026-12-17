@@ -1237,7 +1237,7 @@ export default class EntryAbility extends UIAbility {
     startOpenLinkBridge(this.context.filesDir, this.context);
     // 桌面卡片推送器：只主窗挂一个（模块级守卫），没添加卡片时不做任何读取。
     if (this.launchParams.kind === WindowKind.MAIN) {
-      startCardStateWatcher(this.context.filesDir);
+      startCardStateWatcher(this.context.filesDir, this.context.resourceManager);
     }
     /*
      * 应用接续（跨端迁移）·目的端标记（2026-12-08）。
@@ -3316,7 +3316,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
      * 但这里从没读过它 ⇒ 完成/进度通知挂不上路由，点击只能把应用拉到前台。
      */
     const taskSessionId: string = String(rec.sessionId ?? '');
-    const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
+    const title: string = String(rec.title ?? '').length > 0 ? String(rec.title)
+      : this.noticeText($r('app.string.desktop_task_notify_title'), 'DSHM task');
     const state: string = String(rec.state ?? '');
     const seq: number = Number(rec.seq);
     if (!Number.isFinite(seq)) {
@@ -3327,7 +3328,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     const turn: number = Number(rec.turn);
     const durationMs: number = Number(rec.durationMs);
     /* "第 N 轮" + 耗时：让同一会话里反复跑的任务在通知栏可区分（用户反馈"内容都一样"）。 */
-    const turnLabel: string = Number.isFinite(turn) && turn > 0 ? `第 ${turn} 轮` : '';
+    const turnLabel: string = Number.isFinite(turn) && turn > 0
+      ? this.noticeText($r('app.string.desktop_task_notify_turn'), `Turn ${turn}`, String(turn)) : '';
     const secs: number = Number.isFinite(durationMs) && durationMs > 0
       ? Math.max(1, Math.round(durationMs / 1000)) : 0;
     /* 首轮只对齐基线：装包后的第一次轮询不该把"上一个已完成任务"再弹一遍。 */
@@ -3357,9 +3359,12 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
        * `enabled=false` 时写 `progress SKIP …`、失败时写 `completion FAIL code=…`。
        */
       this.ensureNotifyReady().then((_ok: boolean) => {
+        const runningLabel: string = this.noticeText($r('app.string.desktop_task_notify_running'), 'Running');
         const progressText: string = turnLabel.length > 0
-          ? `${title} · ${turnLabel} · 正在执行` : `${title} · 正在执行`;
-        this.notifier.publishProgress(taskId, 'DSHM 任务进行中', progressText, taskSessionId).then((pid: number) => {
+          ? `${title} · ${turnLabel} · ${runningLabel}` : `${title} · ${runningLabel}`;
+        this.notifier.publishProgress(taskId,
+          this.noticeText($r('app.string.desktop_task_notify_progress_channel'), 'DSHM task in progress'),
+          progressText, taskSessionId).then((pid: number) => {
           this.diagTaskWatch(`publishProgress → id=${pid}`);
         }).catch((_e: Object) => {
         });
@@ -3373,9 +3378,14 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       this.progressTaskId = '';
       const failed: boolean = state === 'error';
       this.ensureNotifyReady().then((_ok: boolean) => {
-        const head: string = failed ? '任务失败' : '任务完成';
+        const head: string = failed
+          ? this.noticeText($r('app.string.desktop_task_notify_failed'), 'Task failed')
+          : this.noticeText($r('app.string.desktop_task_notify_done'), 'Task complete');
         const titleLine: string = turnLabel.length > 0 ? `${head} · ${turnLabel}` : head;
-        const tail: string = secs > 0 ? `已完成 · 耗时 ${secs} 秒` : (failed ? '执行失败' : '已完成');
+        const tail: string = secs > 0
+          ? this.noticeText($r('app.string.desktop_task_notify_done_secs'), `Done · ${secs} s`, String(secs))
+          : (failed ? this.noticeText($r('app.string.desktop_task_notify_exec_failed'), 'Failed')
+            : this.noticeText($r('app.string.desktop_task_notify_exec_done'), 'Done'));
         const body: string = `${title} · ${tail}`;
         this.notifier.publishCompletion(taskId.length > 0 ? taskId : 'task', titleLine,
           body, failed, taskSessionId).then((id: number) => {
@@ -5121,14 +5131,29 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     });
   }
 
+  /** 取本地化通知/窗口标签；资源不可用时回落英文常量（占位符取原串后自行替换）。 */
+  private noticeText(id: Resource, fallback: string, arg?: string): string {
+    try {
+      let text: string = this.context.resourceManager.getStringSync(id.id);
+      if (arg !== undefined) {
+        text = text.split('%1$d').join(arg).split('%1$s').join(arg);
+      }
+      return text.length > 0 ? text : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
   /** 台账标签：主窗固定；会话窗带标题，方便在诊断页与任务栏之间对号入座。 */
   private ledgerLabel(): string {
     const p: WindowParams = this.launchParams;
     if (p.kind === WindowKind.SESSION) {
       const shown: string = p.title.length > 0 ? p.title : p.sessionId;
-      return shown.length > 0 ? `会话窗：${shown}` : '会话窗';
+      return shown.length > 0
+        ? this.noticeText($r('app.string.desktop_task_notify_window_session'), `Session window: ${shown}`, shown)
+        : this.noticeText($r('app.string.desktop_task_notify_window_session_plain'), 'Session window');
     }
-    return '主窗';
+    return this.noticeText($r('app.string.desktop_task_notify_window_main'), 'Main window');
   }
 
   /** 注册几何监听（仅主窗调用）。监听失败只降级为「不记忆几何」，不阻断窗口创建。 */

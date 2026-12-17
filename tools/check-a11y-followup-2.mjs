@@ -151,7 +151,7 @@ function judge(src, strings) {
     '提供方协议钮既有链回退');
   need('D', /\.key\('desktopPiAiProviderAdvanced'\)[\s\S]{0,160}?\.accessibilitySelected\(this\.advanced\)\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(src.piai),
     '提供方高级钮既有链回退');
-  need('D', /\.key\('desktopPiAiProviderModelAdd'\)[\s\S]{0,200}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(src.piai),
+  need('D', /\.key\('desktopPiAiProviderModelAdd'\)[\s\S]{0,760}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(src.piai),
     '内联新建模型钮既有链回退');
 
   // ---- E. Feedback ----

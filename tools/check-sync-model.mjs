@@ -26,6 +26,19 @@ import { stripTypeScriptTypes } from 'node:module';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SRC = 'platform/src/main/ets/sync/SyncModel.ets';
+/* R14-10：SyncModel.actionLabel 等文案已资源化到 platform HAR；按 base 资源真值解析 $r/t/tf。 */
+const baseStrings = JSON.parse(readFileSync(join(ROOT, 'platform/src/main/resources/base/element/string.json'), 'utf8')).string;
+const baseMap = new Map(baseStrings.map((item) => [item.name, item.value]));
+const resName = (ref) => String(ref && ref.id ? ref.id : ref).replace(/^app\.string\./, '');
+const $r = (name) => ({ id: resName(name) });
+const t = (ctx, ref, fallback) => baseMap.get(resName(ref)) ?? fallback ?? '';
+const tf = (ctx, ref, args, fallback) => {
+  let text = baseMap.get(resName(ref)) ?? fallback ?? '';
+  for (let i = 0; i < (args || []).length; i++) {
+    text = text.split('%' + (i + 1) + '$d').join(String(args[i])).split('%' + (i + 1) + '$s').join(String(args[i]));
+  }
+  return text;
+};
 
 /**
  * 剥类型：用 Node 自带的官方类型擦除（docs/310 §7.1 的教训——手写正则连错两次）。
@@ -131,7 +144,7 @@ function buildModule(src) {
     `;
   try {
     // eslint-disable-next-line no-new-func
-    return new Function(assembled)();
+    return new Function('$r', 't', 'tf', assembled)($r, t, tf);
   } catch (e) {
     console.error(`模块求值失败：${e.message}`);
     if (process.env.DSHM_DEBUG_ASSEMBLE === '1') {

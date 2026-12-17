@@ -20,6 +20,7 @@ import { CredentialItem, Fs, ModelOption, Radius, SessionHub, SettingGroup, Sett
   settingsSectionLabelRes } from 'appstate';
 import type { ModelSelection, PiAiProviderView } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { deriveKeyRef, protocolLabel } from 'appstate';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { SettingRow } from './SettingRow';
@@ -181,6 +182,10 @@ export struct SettingsModels {
   private providerReadAgain: boolean = false;
   private providerReadTimer: number = -1;
   private announceProviderSave: boolean = false;
+  /** R13 a11y #10：已播报的反馈键（read = 提供方读取失败；saved = 保存成功 status；row = 行错误签名）。 */
+  private announcedFeedbackKey: string = '';
+  private announcedProviderErrorSig: string = '';
+  private announcedSavedName: string = '';
   private savedTargetName: string = '';
   private savedTargetId: string = '';
   private stopProviderWatch?: () => void;
@@ -215,7 +220,7 @@ export struct SettingsModels {
   private async readProviderFacts(): Promise<void> {
     const access = this.modelProviderAccess;
     if (!this.providerPageActive) { return; }
-    if (access === undefined) { this.providerReadFailed = true; return; }
+    if (access === undefined) { this.providerReadFailed = true; this.announceProviderFeedback(); return; }
     if (this.providerReadInFlight) { this.providerReadAgain = true; return; }
     const epoch = this.providerPageEpoch;
     const announce = this.announceProviderSave;
@@ -224,7 +229,7 @@ export struct SettingsModels {
       const facts = await access.read();
       if (epoch !== this.providerPageEpoch || this.providerReadAgain) { return; }
       this.providerReadFailed = facts === undefined;
-      if (facts === undefined) { return; }
+      if (facts === undefined) { this.announceProviderFeedback(); return; }
       this.providerReadiness = facts;
       const rows = new Map<string, DesktopModelProviderReadinessRow>();
       for (const row of facts.rows) {
@@ -239,13 +244,55 @@ export struct SettingsModels {
         this.savedProviderName = row?.displayName || this.savedTargetName;
         this.announceProviderSave = false;
       }
+      this.announceProviderFeedback();
     } catch (_) {
-      if (epoch === this.providerPageEpoch) { this.providerReadFailed = true; }
+      if (epoch === this.providerPageEpoch) { this.providerReadFailed = true; this.announceProviderFeedback(); }
     } finally {
       if (epoch === this.providerPageEpoch) {
         this.providerReadInFlight = false;
         if (this.providerReadAgain) { this.providerReadAgain = false; this.scheduleProviderRead(); }
       }
+    }
+  }
+
+  /** R13 a11y #10：WebUI `role="alert"`（读取失败 / provider 行错误）与 `role="status"`（保存成功）单次播报。 */
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private announceProviderFeedback(): void {
+    if (!this.providerPageActive) { return; }
+    if (this.savedProviderName.length === 0) { this.announcedSavedName = ''; }
+    else if (this.savedProviderName !== this.announcedSavedName) {
+      this.announcedSavedName = this.savedProviderName;
+      this.announce($r('app.string.desktop_model_provider_saved', this.savedProviderName));
+    }
+    if (this.providerReadFailed) {
+      if (this.announcedFeedbackKey !== 'read') {
+        this.announcedFeedbackKey = 'read';
+        this.announce($r('app.string.desktop_model_providers_unavailable'));
+      }
+    } else if (this.announcedFeedbackKey === 'read') {
+      this.announcedFeedbackKey = '';
+    }
+    const failedRows: DesktopModelProviderReadinessRow[] = (this.providerReadiness?.rows ?? [])
+      .filter((row: DesktopModelProviderReadinessRow): boolean => row.error.length > 0);
+    const signature = failedRows.map((row: DesktopModelProviderReadinessRow): string =>
+      row.provider + '\u0000' + row.error).join('\u0001');
+    if (signature === this.announcedProviderErrorSig) { return; }
+    this.announcedProviderErrorSig = signature;
+    for (const row of failedRows) {
+      const text: string = row.error;
+      if (text.length > 0) { this.announce(text); break; }
     }
   }
 
@@ -985,6 +1032,8 @@ export struct SettingsModels {
         .fontSize(Fs.CAPTION)
         .height(Sz.TOUCH_MIN)
         .width('100%')
+        // R13 a11y #12：只有 placeholder 不够，补可读字段名（复用同源文案）。
+        .accessibilityText($r('app.string.desktop_settings_models_candidates_search_placeholder'))
         .onChange((value: string) => {
           this.candidateQuery = value;
         })

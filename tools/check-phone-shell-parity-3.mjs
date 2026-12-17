@@ -9,8 +9,8 @@
  *       无 [data-composer-seat] input[type=file] 或 disabled 时不调 startScan。
  *   P6  pendingScanMode 3s TTL，过期不污染普通文件选择。
  *   P3  新建会话 8 语言。
- *   P4  侧栏 8 语言 + 点击意图结构兜底（data-sidebar-opener / _toggle）+ 快滑左右开栏 8 语言。
- *   P5  插件详情返回 8 语言 + 前缀兜底不再依赖 detail 非空。
+ *   P4  侧栏 8 语言 + 点击意图结构兜底（data-sidebar-opener / data-sidebar-toggle；第 14 轮 F1 起禁止裸 _toggle）+ 快滑左右开栏 8 语言。
+ *   P5  插件详情返回 8 语言 + 前缀/后缀兜底恢复 detail !== null 门控（第 14 轮 R-05/F2）。
  *   P7  工作区浮层嵌套 Scroll 加 nestedScroll。
  *   P8  浮层提示先挂载后播报（open=true 先于 note，note 延迟到焦点落位后）。
  *   P9  reassertWindowChrome / 主题切换重放使用采样 pageBg（dshPageBg），不被固定 chrome 色覆写。
@@ -174,7 +174,8 @@ function evaluate(src) {
     need('P4', web.includes("'" + label + "'"), `侧栏缺打开标签：${label}`);
   }
   need('P4', /node\.hasAttribute\('data-sidebar-opener'\)/.test(web), '点击意图缺 data-sidebar-opener 结构兜底');
-  need('P4', /clickCls\.indexOf\('_toggle'\) >= 0/.test(web) && /var before = state\(\);/.test(web), '点击意图缺 _toggle 结构兜底/点击前状态');
+  need('P4', /node\.hasAttribute\('data-sidebar-toggle'\)/.test(web) && /var before = state\(\);/.test(web)
+    && !/indexOf\('_toggle'\)/.test(web), '点击意图缺 data-sidebar-toggle 结构判据（第 14 轮 F1：禁止裸 _toggle 子串）');
   need('P4', /function stateOf\(el\)[\s\S]{0,700}?stateFromFrame\(\)/.test(extractJsFn(web, 'stateOf')), 'stateOf 缺非 zh/en 结构兜底');
   for (const label of ['打开右侧边栏', 'Open right sidebar', '右サイドバーを開く', 'Abrir barra lateral derecha', 'Ouvrir la barre latérale droite', 'Rechte Seitenleiste öffnen', 'Открыть правую боковую панель', 'Abrir barra lateral direita']) {
     need('P4', web.includes("'" + label + "'"), `右栏打开缺语言标签：${label}`);
@@ -188,7 +189,10 @@ function evaluate(src) {
   }
   const panelBack = web.slice(web.indexOf('function panelBackButton() {'), web.indexOf('function consumePanelBack() {'));
   need('P5', /PANEL_BACK_PREFIXES/.test(panelBack) && /text\.indexOf\(PANEL_BACK_PREFIXES\[p\]\) === 0/.test(panelBack), '面板返回缺前缀兜底');
-  need('P5', !/detail !== null && \(text\.indexOf/.test(panelBack), '前缀兜底仍被 detail !== null 限制');
+  /* 第 14 轮 R-05：前缀/后缀兜底仅限详情态；F2：补 pt backToPackage 前缀与 ja 后缀。 */
+  need('P5', /if \(!matched && detail !== null\) \{\s*for \(var p = 0; p < PANEL_BACK_PREFIXES\.length; p \+= 1\) \{/.test(panelBack),
+    '前缀兜底未恢复 detail !== null 门控（R-05）');
+  need('P5', web.includes("'Voltar para '") && web.includes("'に戻る'"), '面板返回缺 ja 后缀 / pt backToPackage 前缀（F2）');
 
   /* ---------- P7 nestedScroll ---------- */
   const overlayAt = web.indexOf('WorkspaceBrowserOverlay() {');
@@ -452,7 +456,7 @@ function selfTest(src) {
   mutate('P9', (s) => { s.web = s.web.replace("AppStorage.setOrCreate<string>('dshPageBg', hex);", ''); });
   mutate('P9', (s) => { s.entry = s.entry.replace('win.setWindowBackgroundColor(replayBg);', 'win.setWindowBackgroundColor(chrome.bg);'); });
   mutate('P2', (s) => { s.web = s.web.replace("if (lang === 'ja') { doc = '書類をスキャン'; sheet = '表を抽出'; }", ''); });
-  mutate('P2', (s) => { s.web = s.web.replace("if (buttons[s].getAttribute('aria-haspopup') === 'listbox') { return buttons[s]; }", ''); });
+  mutate('P2', (s) => { s.web = s.web.replace("if (listboxHit === null && scoped && buttons[s].getAttribute('aria-haspopup') === 'listbox') { listboxHit = buttons[s]; }", ''); });
   mutate('P2', (s) => { s.web = s.web.replace('if (!input || input.disabled) { return; }', ''); });
   mutate('P2', (s) => { s.web = s.web.replace('function syncDisabled(btn, plus) {', 'function syncDisabledOff(btn, plus) {'); });
   mutate('P6', (s) => { s.web = s.web.replace(' && Date.now() - this.pendingScanAt > 3000', ''); });

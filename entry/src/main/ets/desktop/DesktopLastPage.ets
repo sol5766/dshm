@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
-import { preferences } from '@kit.ArkData';
 import { DesktopNativeDestination, readDesktopNativeDestination } from './DesktopWorkspaceHandoff';
+import { desktopPreferences } from './DesktopPreferencesCache';
 
 // Store navigation only. The live host still owns plugin and schedule data.
 const LAST_PAGE_STORE: string = 'dshm_desktop_last_page';
@@ -25,7 +25,7 @@ function navigationOnly(from: DesktopNativeDestination): DesktopNativeDestinatio
 export function readDesktopLastPage(context: common.Context, origin: string, scope: string): DesktopNativeDestination | undefined {
   if (!origin || !scope) { return undefined; }
   try {
-    const text = preferences.getPreferencesSync(context, { name: LAST_PAGE_STORE }).getSync(pageKey(origin, scope), '');
+    const text = desktopPreferences(context, LAST_PAGE_STORE).getSync(pageKey(origin, scope), '');
     if (typeof text !== 'string' || !text || text.length > MAX_PAGE_SIZE) { return undefined; }
     const page = readDesktopNativeDestination(text);
     if (page === undefined || page.host !== origin || page.preserveSession !== true || page.sessionId ||
@@ -37,7 +37,7 @@ export function readDesktopLastPage(context: common.Context, origin: string, sco
 export function saveDesktopLastPage(context: common.Context, page: DesktopNativeDestination, scope: string): void {
   if (!page.host || !scope) { return; }
   try {
-    const store = preferences.getPreferencesSync(context, { name: LAST_PAGE_STORE });
+    const store = desktopPreferences(context, LAST_PAGE_STORE);
     const route = page.plugin || page.schedule || page.settings ? JSON.stringify(navigationOnly(page)) : '';
     const text = route.length <= MAX_PAGE_SIZE ? route : '';
     const key = pageKey(page.host, scope);

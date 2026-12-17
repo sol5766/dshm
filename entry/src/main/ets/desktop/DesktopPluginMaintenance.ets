@@ -35,6 +35,8 @@ export class DesktopPluginMaintenance {
   /** WebUI `versions.tsx:383-387`：目标变更是否带拒绝 code，及 code 本身（仅非 operation-error 才追加到回滚句）。 */
   problemHasError: boolean = false;
   problemCode: string = '';
+  /** Host 结构化 `error.diagnostic` 原文（WebUI `managementText` 只认它，不透出 `error.message`）。 */
+  problemDiagnostic: string = '';
   /** WebUI `presentation.ts:115-120`：`unsupported-platform` 拒绝带出的平台 id 列表。 */
   problemPlatforms: string[] = [];
   compatibility?: DesktopPluginCompatibilityProblem;
@@ -104,6 +106,7 @@ export class DesktopPluginMaintenance {
     this.problemFallback = undefined;
     this.problemHasError = false;
     this.problemCode = '';
+    this.problemDiagnostic = '';
     this.problemPlatforms = [];
     this.compatibility = undefined;
     this.resultStep = '';
@@ -154,6 +157,7 @@ export class DesktopPluginMaintenance {
     const problem = desktopPluginHostProblem(outcome);
     const diagnostic = getString(error, 'diagnostic') || '';
     this.problem = diagnostic !== '' ? diagnostic : problem.text;
+    this.problemDiagnostic = diagnostic;
     this.problemFallback = this.problem !== '' ? undefined : problem.fallback;
     this.problemHasError = error !== undefined;
     this.problemCode = getString(error, 'code') ?? '';
@@ -203,6 +207,7 @@ export class DesktopPluginMaintenance {
     this.problemFallback = undefined;
     this.problemHasError = false;
     this.problemCode = '';
+    this.problemDiagnostic = '';
     this.problemPlatforms = [];
     this.compatibility = undefined;
     this.resultStep = '';

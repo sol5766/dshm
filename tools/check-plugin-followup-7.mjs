@@ -129,10 +129,16 @@ export function verifyAll(s) {
     has(s.entrySwitch, '@Prop lockedReason: string = \'\';') &&
     has(s.entrySwitch, ".accessibilityText($r('app.string.desktop_plugin_component_toggle', this.title))") &&
     has(s.entrySwitch, '.accessibilityDescription(this.lockedReason)') &&
-    has(s.entrySwitch, '.enabled(this.togglable && !this.busy)') &&
+    has(s.entrySwitch, '.enabled(this.togglable && this.lockedReason === \'\')') &&
+    has(s.entrySwitch, 'this.lockedReason !== \'\'') &&
+    !has(s.entrySwitch, '.enabled(this.togglable && !this.busy)') &&
     !has(s.entrySwitch, 'desktop_plugin_list_toggle') &&
+    has(s.bundleComponents, 'showToggle: boolean;') &&
+    has(s.bundleComponents, 'if (this.row.showToggle) {') &&
     has(s.bundleComponents, 'lockedReason: this.row.lockedReason,') &&
-    has(s.pane, "lockedReason: bundle.readOnlyReason !== '' ? this.marketText(this.bundleReadOnlyLabel(bundle.readOnlyReason)) : ''"));
+    has(s.pane, "showToggle: bundle.enabled && component.entryId !== '' && live !== undefined") &&
+    has(s.pane, "lockedReason: live !== undefined && live.readOnlyReason !== '' ?") &&
+    has(s.pane, "this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : ''"));
 
   // ---------- P2-6 「文件缺失」→「包不可用」 ----------
   expect('P2-6-missing-files-copy',
@@ -225,7 +231,10 @@ function selfTest() {
     ['P2-4-state-dot', (s) => { s.bundleComponents = s.bundleComponents.replace(
       "case 'active': return 'done';", "case 'active': return 'idle';"); }],
     ['P2-4-state-dot', (s) => { s.bundleComponents = s.bundleComponents.replace('this.StateDot()', "Text('x')"); }],
-    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace('.enabled(this.togglable && !this.busy)', '.enabled(this.togglable)'); }],
+    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace('.enabled(this.togglable && this.lockedReason === \'\')', '.enabled(this.togglable)'); }],
+    ['P2-5-entry-switch', (s) => { s.bundleComponents = s.bundleComponents.replace('showToggle: boolean;', ''); }],
+    ['P2-5-entry-switch', (s) => { s.pane = s.pane.replace(
+      "lockedReason: live !== undefined && live.readOnlyReason !== '' ?", "lockedReason: bundle.readOnlyReason !== '' ?"); }],
     ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace(
       "desktop_plugin_component_toggle", "desktop_plugin_list_toggle"); }],
     ['P2-6-missing-files-copy', (s) => { s.base.desktop_plugin_list_missing_files = '文件缺失'; }],

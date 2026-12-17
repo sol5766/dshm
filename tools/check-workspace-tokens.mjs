@@ -56,9 +56,17 @@ const DIALOG_WIDTHS = [
   ['this.QuotaDialog(owner, token);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '配额对话框（既有 -48）'],
 ];
 
-/** 本任务不迁的既有 sys.color.brand 语义（系统控件 / 主按钮）。 */
-const BRAND_KEEP = [
-  ["{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }", '网页切换确认主按钮字色'],
+/** R14 D13：DesktopWorkspace 内不再保留任何 sys.color.brand（切草稿动作改 business 语义令牌）。 */
+const BRAND_KEEP = [];
+/** R14 D13：拖放指示线 / 会话插入线 / 停靠拖放提示用 business；pending 点用 warn；chatError 用 error。 */
+const D13_EXPECTED = [
+  ["{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('app.color.desktop_state_business_primary') }", '切草稿动作字色 business'],
+  ["Divider().width(Math.max(0, cue.band.right - cue.band.left)).strokeWidth(2)\n      .color($r('app.color.desktop_state_business_primary'))", '工作区拖放指示线 business'],
+  ["color: this.sessionDropPane === index ? $r('app.color.desktop_state_business_primary') :", '会话面板拖放虚线框 business'],
+  ["Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary')).key('desktopSessionPending-' + session.id)", '会话 pending 点 warn'],
+  ["bottom: this.sessionInsertion?.id === session.id && this.sessionInsertion?.after ? 2 : 0 },\n      color: $r('app.color.desktop_state_business_primary') })", '会话拖放插入线 business'],
+  ["color: this.dockDropCue === tab.id ? $r('app.color.desktop_state_business_primary') : Color.Transparent", '停靠页签拖放提示 business'],
+  ["Text(this.chatError).fontSize(13).fontColor($r('app.color.desktop_state_error_primary'))", 'chatError error'],
 ];
 /** R11-3（D10-09）：会话行运行 spinner 取 StateDot ongoing = label-tertiary。 */
 const RUNNING_SPINNER = "LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')).key('desktopSessionRunning-' + session.id)";
@@ -267,6 +275,16 @@ export function judge(sources) {
       problems.push(`✗ 既有非 business 语义被改动：${label}（应保留 sys.color.brand）`);
     }
   }
+  for (const [snippet, label] of D13_EXPECTED) {
+    if (!workspace.includes(snippet)) {
+      problems.push(`✗ R14 D13 深色语义令牌缺失或回退：${label}`);
+    }
+  }
+  for (const stale of ["sys.color.ohos_id_color_activated", "sys.color.warning"]) {
+    if (workspace.includes(stale)) {
+      problems.push(`✗ DesktopWorkspace.ets 残留 ${stale}（R14 D13 应改用语义令牌）`);
+    }
+  }
   if (!workspace.includes(RUNNING_SPINNER)) {
     problems.push('✗ 会话行运行 LoadingProgress 未取 sys.color.font_tertiary（StateDot ongoing = label-tertiary）');
   }
@@ -326,9 +344,21 @@ export function selfTest(sources) {
     ['工作区行丢失键盘焦点臂', () => mutate(sources, 'workspace',
       'return this.hoveredWorkspaceRow === id || pressed || this.focusedWorkspaceRow === id ||',
       'return this.hoveredWorkspaceRow === id || pressed ||')],
-    ['主按钮字色误迁 business', () => mutate(sources, 'workspace',
-      "{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }",
-      "{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('app.color.desktop_state_business_primary') }")],
+    ['切草稿动作回退 sys.color.brand', () => mutate(sources, 'workspace',
+      "{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('app.color.desktop_state_business_primary') }",
+      "{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }")],
+    ['工作区拖放指示线回退系统激活色', () => mutate(sources, 'workspace',
+      "Divider().width(Math.max(0, cue.band.right - cue.band.left)).strokeWidth(2)\n      .color($r('app.color.desktop_state_business_primary'))",
+      "Divider().width(Math.max(0, cue.band.right - cue.band.left)).strokeWidth(2)\n      .color($r('sys.color.ohos_id_color_activated'))")],
+    ['会话 pending 点回退 sys.color.warning', () => mutate(sources, 'workspace',
+      "Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary')).key('desktopSessionPending-' + session.id)",
+      "Circle().width(7).height(7).fill($r('sys.color.warning')).key('desktopSessionPending-' + session.id)")],
+    ['chatError 回退 sys.color.warning', () => mutate(sources, 'workspace',
+      "Text(this.chatError).fontSize(13).fontColor($r('app.color.desktop_state_error_primary'))",
+      "Text(this.chatError).fontSize(13).fontColor($r('sys.color.warning'))")],
+    ['会话面板拖放框回退系统激活色', () => mutate(sources, 'workspace',
+      "color: this.sessionDropPane === index ? $r('app.color.desktop_state_business_primary') :",
+      "color: this.sessionDropPane === index ? $r('sys.color.ohos_id_color_activated') :")],
     ['运行 LoadingProgress 回退 sys.color.brand', () => mutate(sources, 'workspace',
       "LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary'))",
       "LoadingProgress().width(13).height(13).color($r('sys.color.brand'))")],

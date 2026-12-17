@@ -109,14 +109,14 @@ export struct AboutPanel {
     return HarmonyAppColor.textFaint(this.themeDark);
   }
 
+  // R13D-10：链接/错误统一走随应用外观的语义令牌（= WebUI `--dsw-alias-link` / `state-error-primary`）；
+  // 去掉 embedded 与手写 hex 两套分支，避免暗色/亮色漂移。
   private linkTone(): ResourceColor {
-    if (this.embedded) { return $r('sys.color.font_emphasize'); }
-    return this.themeDark ? '#FF8AB4F8' : '#FF0A59F7';
+    return $r('app.color.desktop_state_business_primary');
   }
 
   private errorTone(): ResourceColor {
-    if (this.embedded) { return $r('sys.color.alert'); }
-    return this.themeDark ? '#FFFF7B72' : HarmonyAppColor.error();
+    return $r('app.color.desktop_state_error_primary');
   }
 
   private dividerTone(): ResourceColor {

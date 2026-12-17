@@ -1,4 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
+import { desktopFocusBox } from './DesktopFocus';
 import { projectModelCatalog, Fs, Radius, Sp } from 'appstate';
 import type { ModelOption } from 'appstate';
 import { controlMaterial, openExternalUrl } from 'platform';
@@ -71,11 +73,11 @@ export struct DesktopPluginSettings {
   @State private keyWritable: boolean = false;
   @State private reading: boolean = false;
   @State private saving: boolean = false;
-  @State private problem: string = '';
-  @State private webFailure: boolean = false;
+  @State @Watch('problemChanged') private problem: string = '';
+  @State @Watch('webFailureChanged') private webFailure: boolean = false;
   /** Resolved host language for the web provider names, kept live by `localeChanged`. */
   @State private resolvedLocale: string = 'en';
-  @State private providerFailure: boolean = false;
+  @State @Watch('providerFailureChanged') private providerFailure: boolean = false;
   @State private providerPickerOpen: boolean = false;
   @State private providerHoverField: string = '';
   @State private defaultModelHover: boolean = false;
@@ -98,6 +100,7 @@ export struct DesktopPluginSettings {
   private worktreeCardVisible: boolean = false;
   private worktreeRetainFocused: boolean = false;
   private worktreeRetainSpaceDown: boolean = false;
+  private lastAnnounced: string = '';
 
   aboutToAppear(): void {
     this.active = true;
@@ -147,6 +150,41 @@ export struct DesktopPluginSettings {
   private localized(label: ResourceStr): string {
     return typeof label === 'string' ? label :
       this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
+  }
+
+  /** SDK 无 live region：保存失败/provider 读失败/动态状态单次播报（R13 a11y #10）。 */
+  private announce(key: string, message: string): void {
+    const text = message.trim();
+    if (!this.active || !this.tabActive || text === '') { return; }
+    const token = key + '\u0000' + text;
+    if (token === this.lastAnnounced) { return; }
+    this.lastAnnounced = token;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private problemChanged(): void {
+    if (!this.tabActive) { return; }
+    if (this.problem.trim() === '') { this.lastAnnounced = ''; return; }
+    this.announce('plugin-settings-status', this.problem);
+  }
+
+  private webFailureChanged(): void {
+    if (!this.tabActive) { return; }
+    if (!this.webFailure) { this.lastAnnounced = ''; return; }
+    this.announce('plugin-settings-web-failure', desktopWebSearchCopy('saveFailed', this.resolvedLocale));
+  }
+
+  private providerFailureChanged(): void {
+    if (!this.tabActive) { return; }
+    if (!this.providerFailure) { this.lastAnnounced = ''; return; }
+    this.announce('plugin-settings-provider-failure', this.localized($r('app.string.desktop_web_provider_read_failed')));
   }
 
   /**
@@ -446,6 +484,14 @@ export struct DesktopPluginSettings {
       // accept any trimmed text; blank clears the override. No URL-shape filter.
       return { namespace: edit.namespace, field: edit.field, value: desktopWebBaseUrlValue(text) };
     }
+    if ((edit.namespace === BASH_SETTINGS || edit.namespace === PWSH_SETTINGS) &&
+      (edit.field === 'timeoutMs' || edit.field === 'maxOutputBytes')) {
+      // WebUI `settings-form/form-model.ts` settingsNumberField.parse：只要求 Number.isFinite，
+      // 接受小数、0、负数（Host 运行期再校验正有限数）；空串清空覆写。
+      const value = text === '' ? undefined : Number(text);
+      return text !== '' && !Number.isFinite(value) ? undefined :
+        { namespace: edit.namespace, field: edit.field, value: value };
+    }
     const number = desktopPluginInteger(text, edit.field === 'count' ? 50 : Number.MAX_SAFE_INTEGER,
       edit.namespace === SUBAGENT_SETTINGS && edit.field === 'maxDepth' ? 0 : 1);
     return text && number === undefined ? undefined :
@@ -498,6 +544,10 @@ export struct DesktopPluginSettings {
     }
     if (field === 'count') { return $r('app.string.desktop_web_invalid_count'); }
     if (field === 'maxUses') { return $r('app.string.desktop_web_invalid_max_uses'); }
+    if (namespace === AGENT_LOOP_SETTINGS && field === 'maxParallelToolCalls') {
+      // WebUI `dsh-agent-loop` 校验 z.number().step(1).min(1)，文案必须说明「≥1 的整数」。
+      return $r('app.string.desktop_plugin_settings_invalid_agent_loop');
+    }
     return $r('app.string.desktop_plugin_settings_invalid_number');
   }
 
@@ -1025,7 +1075,9 @@ export struct DesktopPluginSettings {
         .accessibilityText(ariaLabel)
         .accessibilityDescription(this.fieldInvalidText(namespace, field) !== '' ?
           this.fieldInvalidText(namespace, field) : hintValue)
-        .type(number ? InputType.Number : InputType.Normal)
+        .type((namespace === BASH_SETTINGS || namespace === PWSH_SETTINGS) &&
+          (field === 'timeoutMs' || field === 'maxOutputBytes') ?
+          InputType.NUMBER_DECIMAL : (number ? InputType.Number : InputType.Normal))
         .onChange((text: string): void => {
           if (text !== this.field(namespace, field)) { this.stage(namespace, field, text); }
         })
@@ -1060,6 +1112,22 @@ export struct DesktopPluginSettings {
       .border({ width: { top: topDivider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
   }
 
+  private canSaveScope(namespaces: string[]): boolean {
+    return this.canEdit() && this.hasDraft(namespaces) &&
+      (!namespaces.includes(WEB_SETTINGS) || !this.invalidWebLimits()) &&
+      !this.invalidIntegerFields(namespaces);
+  }
+
+  private canSaveSubagent(): boolean {
+    return this.canEdit() && this.hasDraft(SUBAGENT_SCOPE) && !this.subagentConflicted() &&
+      !this.invalidIntegerFields(SUBAGENT_SCOPE) &&
+      (!this.subagentAuthorization().enabled || this.subagentAuthorization().routes.length > 0);
+  }
+
+  private canSaveWorktree(): boolean {
+    return this.canEdit() && this.hasDraft([WORKTREE_SETTINGS]);
+  }
+
   @Builder
   private Save(namespaces: string[], key: string, failure: boolean) {
     Row({ space: 8 }) {
@@ -1069,11 +1137,17 @@ export struct DesktopPluginSettings {
       } else {
         Blank()
       }
-      Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
-        .key(key).enabled(this.canEdit() && this.hasDraft(namespaces) &&
-        (!namespaces.includes(WEB_SETTINGS) || !this.invalidWebLimits()) &&
-        !this.invalidIntegerFields(namespaces))
-        .hoverEffect(HoverEffect.Highlight)
+      // WebUI `SettingsForm.module.css:16-21` `.save`：md 主按钮（高 32、14 横内距、md 圆角、13/1.5、
+      // label-primary 底 / bg-layer-3 字，禁用 opacity .4）。同 DesktopCotTranslationSettings。
+      Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'),
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+        .key(key)
+        .height(32).padding({ left: 14, right: 14, top: 5, bottom: 5 }).borderRadius(Radius.M)
+        .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_layer3'))
+        .backgroundColor($r('app.color.desktop_surface_label_primary'))
+        .enabled(this.canSaveScope(namespaces)).opacity(this.canSaveScope(namespaces) ? 1 : 0.4)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .hoverEffect(HoverEffect.None)
         .onClick((): void => { this.save(namespaces); })
     // WebUI `SettingsForm.module.css:16-21` `.footer`：gap 8 + padding-top 16。
     }.width('100%').alignItems(VerticalAlign.Center).padding({ top: Sp.L })
@@ -1466,12 +1540,16 @@ export struct DesktopPluginSettings {
       }
       Row({ space: 8 }) {
         Blank()
-        Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
+        Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('pluginSettingsSave-subagent')
-          .enabled(this.canEdit() && this.hasDraft(SUBAGENT_SCOPE) && !this.subagentConflicted() &&
-            !this.invalidIntegerFields(SUBAGENT_SCOPE) &&
-            (!this.subagentAuthorization().enabled || this.subagentAuthorization().routes.length > 0))
-          .onClick((): void => { this.save(SUBAGENT_SCOPE); }).hoverEffect(HoverEffect.Auto)
+          .height(32).padding({ left: 14, right: 14, top: 5, bottom: 5 }).borderRadius(Radius.M)
+          .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_layer3'))
+          .backgroundColor($r('app.color.desktop_surface_label_primary'))
+          .enabled(this.canSaveSubagent()).opacity(this.canSaveSubagent() ? 1 : 0.4)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .hoverEffect(HoverEffect.None)
+          .onClick((): void => { this.save(SUBAGENT_SCOPE); })
       }.width('100%').padding({ top: Sp.L })
     }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL).alignItems(HorizontalAlign.Start)
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
@@ -1523,21 +1601,28 @@ export struct DesktopPluginSettings {
     Column({ space: 10 }) {
       if (!this.configuration.writable) { this.ReadOnlyNotice('worktree') }
       Row({ space: 10 }) {
-        Text($r('app.string.desktop_worktree_retain_on_archive')).fontSize(Fs.SECONDARY).lineHeight(22).layoutWeight(1)
+        Text($r('app.string.desktop_worktree_retain_title_r14')).fontSize(Fs.SECONDARY).lineHeight(22).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.retainOnArchive() }).systemMaterial(controlMaterial())
           .key(DESKTOP_WORKTREE_RETAIN_INPUT_ID).id(DESKTOP_WORKTREE_RETAIN_INPUT_ID)
-          .enabled(this.canEdit()).accessibilityText($r('app.string.desktop_worktree_retain_on_archive'))
+          .enabled(this.canEdit()).accessibilityText($r('app.string.desktop_worktree_retain_title_r14'))
           .onChange((enabled: boolean): void => { this.changeRetainOnArchive(enabled); })
           .onFocus((): void => { this.worktreeRetainFocused = true; })
           .onBlur((): void => { this.worktreeRetainFocused = false; this.worktreeRetainSpaceDown = false; })
           .onKeyPreIme((event: KeyEvent): boolean => this.worktreeRetainSpaceKey(event))
       }.width('100%')
-      Text($r('app.string.desktop_worktree_retain_description')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_worktree_retain_description_r14')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       Row({ space: 8 }) {
         Blank()
-        Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
-          .key('pluginSettingsSave-worktree').enabled(this.canEdit() && this.hasDraft([WORKTREE_SETTINGS]))
-          .onClick((): void => { this.save([WORKTREE_SETTINGS]); }).hoverEffect(HoverEffect.Auto)
+        Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('pluginSettingsSave-worktree')
+          .height(32).padding({ left: 14, right: 14, top: 5, bottom: 5 }).borderRadius(Radius.M)
+          .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_layer3'))
+          .backgroundColor($r('app.color.desktop_surface_label_primary'))
+          .enabled(this.canSaveWorktree()).opacity(this.canSaveWorktree() ? 1 : 0.4)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .hoverEffect(HoverEffect.None)
+          .onClick((): void => { this.save([WORKTREE_SETTINGS]); })
       }.width('100%').padding({ top: Sp.L })
     }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL)
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
@@ -1550,10 +1635,28 @@ export struct DesktopPluginSettings {
   /** WebUI `SettingsForm.tsx:59` + `SettingsForm.module.css:11-17` `.readOnly`：每张表单卡顶部、12/18、label-tertiary、下距 12。 */
   @Builder
   private ReadOnlyNotice(key: string) {
-    Text($r('app.string.desktop_plugin_settings_read_only'))
+    // WebUI forge `locales.ts:11`：worktree 卡传自己的 `settings.readOnly`，不用官方共享句。
+    Text(key === 'worktree' ? $r('app.string.desktop_worktree_read_only_r14') :
+      $r('app.string.desktop_plugin_settings_read_only'))
       .key('pluginSettingsReadOnly-' + key).width('100%')
       .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')) // token-exempt: .readOnly 12/18
       .margin({ bottom: 12 })
+  }
+
+  /** WebUI forge `WorktreeSettings.tsx` 不可用占位：forge 专有 `settings.unavailable` 文案。 */
+  @Builder
+  private WorktreeUnavailableCard() {
+    Column({ space: 8 }) {
+      if (!this.scope) {
+        Text($r('app.string.desktop_worktree_retain_title_r14')).fontSize(DESKTOP_TYPE_TABLE)
+          .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium).width('100%')
+      }
+      Text($r('app.string.desktop_worktree_unavailable_r14'))
+        .key('pluginSettingUnavailable-worktree')
+        .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%') // token-exempt: unavailable copy 13/20
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(DESKTOP_RADIUS_XL)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -1586,6 +1689,7 @@ export struct DesktopPluginSettings {
           .key('pluginSettingsStatus').width('100%')
       }
       if (this.document(WORKTREE_SETTINGS) !== undefined) { this.WorktreeCard() }
+      else if (this.scope === WORKTREE_SETTINGS) { this.WorktreeUnavailableCard() }
       if (this.document(WEB_SETTINGS) !== undefined) { this.WebCard() }
       else if (this.scope === '' || this.scope === WEB_PLUGIN_SETTINGS) {
         this.UnavailableCard($r('app.string.desktop_plugin_settings_web_title'))

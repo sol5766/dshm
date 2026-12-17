@@ -90,7 +90,9 @@ export default class AgentExtAbility extends AgentExtensionAbility {
    * 用最宽进严出的做法：识别即执行白名单里唯一允许的动作，识别不出就什么都不做。
    */
   private handleInstruction(data: string): string {
-    const hit: boolean = data.indexOf('new-session') >= 0 || data.indexOf('新建会话') >= 0;
+    const lowered: string = data.toLowerCase();
+    const hit: boolean = lowered.indexOf('new-session') >= 0 || lowered.indexOf('new session') >= 0 ||
+      lowered.indexOf('start a new session') >= 0 || data.indexOf('新建会话') >= 0;
     if (!hit) {
       return '{"code":1,"msg":"unsupported instruction"}';
     }

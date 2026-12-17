@@ -18,6 +18,7 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { buildManifest, SessionEntry, SessionGeneration, SyncManifest } from '../system/SessionSyncScope';
 import { makeUnitId, UnitKind } from './SyncModel';
+import { t, tf } from '../system/Strings';
 
 /** 一个待处理单元的来源描述（**只在内存里用**，不写进云端）。 */
 export interface UnitPlan {
@@ -86,11 +87,11 @@ export function displayNameOf(projectKey: string): string {
   const s: string = String(projectKey === undefined || projectKey === null ? '' : projectKey).trim();
   const inner: string = s.replace(/^-+/, '').replace(/-+$/, '');
   if (inner.length === 0) {
-    return '工作区';
+    return t(undefined, $r('app.string.platform_sync_default_workspace'), "Workspace");
   }
   const parts: string[] = inner.split('-').filter((p: string) => p.length > 0);
   if (parts.length === 0) {
-    return '工作区';
+    return t(undefined, $r('app.string.platform_sync_default_workspace'), "Workspace");
   }
   /* 末段通常就是目录名；取最后 3 段够可读又不长 */
   const tail: string[] = parts.slice(Math.max(0, parts.length - 3));
@@ -134,25 +135,25 @@ export function planSessions(sessionsRoot: string): PlanResult {
   const out: PlanResult = { plans: [], skipped: [], workspaces: [] };
   const root: string = String(sessionsRoot === undefined || sessionsRoot === null ? '' : sessionsRoot).trim();
   if (root.length === 0) {
-    out.skipped.push('会话根目录为空');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_session_root_empty'), "Session root directory is empty"));
     return out;
   }
   if (isExcludedPath(root.split('/').pop() ?? '')) {
-    out.skipped.push('会话根目录命中排除面');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_session_root_excluded'), "Session root directory is excluded"));
     return out;
   }
   let manifest: SyncManifest;
   try {
     manifest = buildManifest(root);
   } catch (e) {
-    out.skipped.push('扫描会话树失败');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_session_scan_failed'), "Failed to scan the session tree"));
     return out;
   }
   for (let i: number = 0; i < manifest.sessions.length; i++) {
     const entry: SessionEntry = manifest.sessions[i];
     const pk: string = entry.projectKey;
     if (isExcludedPath(pk)) {
-      out.skipped.push(`跳过 ${pk}（排除面）`);
+      out.skipped.push(tf(undefined, $r('app.string.platform_sync_plan_skip_excluded_prefix'), [pk], "'Skipped ' + pk + ' (excluded)'"));
       continue;
     }
     const wsId: string = workspaceIdOf(pk);
@@ -164,7 +165,7 @@ export function planSessions(sessionsRoot: string): PlanResult {
     for (let g: number = 0; g < entry.generations.length; g++) {
       const gen: SessionGeneration = entry.generations[g];
       if (isExcludedPath(gen.path)) {
-        out.skipped.push(`跳过 ${entry.id}/${gen.version}（排除面）`);
+        out.skipped.push(tf(undefined, $r('app.string.platform_sync_plan_skip_excluded_session'), [entry.id, String(gen.version)], "'Skipped ' + entry.id + '/' + gen.version + ' (excluded)'"));
         continue;
       }
       /*
@@ -201,16 +202,16 @@ export function planAttachments(attachmentsRoot: string): PlanResult {
   const out: PlanResult = { plans: [], skipped: [], workspaces: [] };
   const root: string = String(attachmentsRoot === undefined ? '' : attachmentsRoot).trim();
   if (root.length === 0) {
-    out.skipped.push('附件目录为空');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_attachment_root_empty'), "Attachment directory is empty"));
     return out;
   }
   try {
     if (!fs.accessSync(root)) {
-      out.skipped.push('附件目录不存在');
+      out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_attachment_root_missing'), "Attachment directory does not exist"));
       return out;
     }
   } catch (e) {
-    out.skipped.push('附件目录不可访问');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_attachment_root_unreadable'), "Attachment directory is inaccessible"));
     return out;
   }
   /* 附件是全局的（不属于某个工作区），统一挂 global */
@@ -226,14 +227,14 @@ export function planAttachments(attachmentsRoot: string): PlanResult {
 function collectFiles(root: string, dir: string, out: PlanResult, kind: UnitKind,
   depth: number): void {
   if (depth > 6) {
-    out.skipped.push(`目录过深，跳过：${dir.slice(root.length)}`);
+    out.skipped.push(tf(undefined, $r('app.string.platform_sync_plan_skip_too_deep'), [dir.slice(root.length)], "'Directory too deep, skipped: ' + dir.slice(root.length)"));
     return;
   }
   let names: string[] = [];
   try {
     names = fs.listFileSync(dir);
   } catch (e) {
-    out.skipped.push(`无法列目录：${dir.slice(root.length)}`);
+    out.skipped.push(tf(undefined, $r('app.string.platform_sync_plan_skip_list_dir_failed'), [dir.slice(root.length)], "'Cannot list directory: ' + dir.slice(root.length)"));
     return;
   }
   for (let i: number = 0; i < names.length; i++) {
@@ -249,7 +250,7 @@ function collectFiles(root: string, dir: string, out: PlanResult, kind: UnitKind
       isDir = st.isDirectory();
       size = st.size;
     } catch (e) {
-      out.skipped.push(`无法 stat：${name}`);
+      out.skipped.push(tf(undefined, $r('app.string.platform_sync_plan_skip_stat_failed'), [name], "'Cannot stat: ' + name"));
       continue;
     }
     if (isDir) {
@@ -279,16 +280,16 @@ export function planSkills(skillsRoot: string): PlanResult {
   const out: PlanResult = { plans: [], skipped: [], workspaces: [] };
   const root: string = String(skillsRoot === undefined ? '' : skillsRoot).trim();
   if (root.length === 0) {
-    out.skipped.push('技能目录为空');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_skill_root_empty'), "Skill directory is empty"));
     return out;
   }
   try {
     if (!fs.accessSync(root)) {
-      out.skipped.push('技能目录不存在');
+      out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_skill_root_missing'), "Skill directory does not exist"));
       return out;
     }
   } catch (e) {
-    out.skipped.push('技能目录不可访问');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_skip_skill_root_unreadable'), "Skill directory is inaccessible"));
     return out;
   }
   collectFiles(root, root, out, UnitKind.SKILL, 0);

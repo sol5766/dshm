@@ -1,3 +1,4 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import { JobDot, jobDotState, jobElapsedMs, jobIsLive, orderedJobs, SessionJob, Fs, Radius } from 'appstate';
 import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import { JOB_FOLLOW_ENDPOINT, JOB_KILL_ENDPOINT, JOB_LIST_ENDPOINT } from 'dshcompat';
@@ -19,7 +20,7 @@ interface DesktopJobsSectionState {
   settledMore: boolean;
 }
 
-const JOB_STOP_ARMED_FILL: string = '#1FCF2D2D';
+// 停止确认态底色：借用已核对的 error 背景强档 token（10%），替代硬编码 #1FCF2D2D（12%）；差异留报告待新 token。
 const OUTPUT_LIMIT: number = 65536;
 const FOLD_ROWS: number = 5;
 
@@ -45,7 +46,7 @@ export struct DesktopJobsControl {
   onRunningCount: (count: number) => void = (_count: number): void => {};
   onRowsChanged: (hasRows: boolean) => void = (_hasRows: boolean): void => {};
   @State private jobs: DesktopJob[] = [];
-  @State private rosterError: string = '';
+  @State @Watch('onRosterErrorChanged') private rosterError: string = '';
   @State private observed: string = '';
   @State private output: string = '';
   @State private outputGap: boolean = false;
@@ -82,6 +83,32 @@ export struct DesktopJobsControl {
   private stopRoster?: () => void;
   private stopOutput?: () => void;
   private stopAccess?: () => void;
+  private announcedRosterError: string = '';
+
+  private textOf(key: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(key) ?? '';
+  }
+
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private onRosterErrorChanged(): void {
+    const text = this.rosterError;
+    if (!text) { this.announcedRosterError = ''; return; }
+    if (!this.panelVisible || text === this.announcedRosterError) { return; }
+    this.announcedRosterError = text;
+    this.announce(text);
+  }
 
   aboutToAppear(): void { this.mounted = true; this.resetSession(); }
   aboutToDisappear(): void { this.mounted = false; this.resetSession(); }
@@ -100,6 +127,7 @@ export struct DesktopJobsControl {
     this.stopRoster = undefined;
     clearTimeout(this.rosterTimer);
     this.rosterFailures = 0;
+    this.announcedRosterError = '';
     this.jobs = [];
     this.rosterError = '';
     const state = this.sectionState.get(this.sourceSession);
@@ -247,11 +275,13 @@ export struct DesktopJobsControl {
         this.reportRows();
       },
       onError: (code: string, message: string): void => { this.rosterEnded(version, message || code); },
-      onEnd: (): void => { this.rosterEnded(version, '任务列表已断开'); }
+      onEnd: (): void => { this.rosterEnded(version, this.textOf($r('app.string.desktop_chat_r14_jobs_roster_disconnected'))); }
     });
     if (version !== this.rosterVersion) { stop?.(); return; }
     this.stopRoster = stop;
-    if (stop === undefined) { this.rosterEnded(version, '暂时无法读取后台任务'); }
+    if (stop === undefined) {
+      this.rosterEnded(version, this.textOf($r('app.string.desktop_chat_r14_jobs_roster_unavailable')));
+    }
   }
 
   private rosterEnded(version: number, message: string): void {
@@ -277,6 +307,7 @@ export struct DesktopJobsControl {
   private panelChanged(): void {
     this.syncAccess();
     this.updateClock();
+    if (this.panelVisible) { this.onRosterErrorChanged(); }
     if (!this.panelVisible) {
       if (this.killPhase !== 'pending') { this.clearKill(); }
       this.closeOutput();
@@ -352,11 +383,15 @@ export struct DesktopJobsControl {
         }
       },
       onError: (code: string, message: string): void => { this.outputInterrupted(version, id, message || code); },
-      onEnd: (): void => { this.outputInterrupted(version, id, '输出连接已断开'); }
+      onEnd: (): void => {
+        this.outputInterrupted(version, id, this.textOf($r('app.string.desktop_chat_r14_jobs_output_disconnected')));
+      }
     });
     if (version !== this.observeVersion) { stop?.(); return; }
     this.stopOutput = stop;
-    if (stop === undefined) { this.outputInterrupted(version, id, '暂时无法连接'); }
+    if (stop === undefined) {
+      this.outputInterrupted(version, id, this.textOf($r('app.string.desktop_chat_r14_jobs_output_unavailable')));
+    }
   }
 
   private appendOutput(frame: Object): void {
@@ -586,10 +621,10 @@ struct DesktopJobPanelRow {
   @Prop @Watch('scheduleOutputRender') appearance: string = 'system';
   @Prop @Watch('scheduleOutputRender') expanded: boolean = false;
   @Prop killable: boolean = false;
-  @Prop stopState: string = '';
+  @Prop @Watch('onStopStateChanged') stopState: string = '';
   @Prop @Watch('scheduleOutputRender') output: string = '';
   @Prop outputGap: boolean = false;
-  @Prop outputError: string = '';
+  @Prop @Watch('onOutputErrorChanged') outputError: string = '';
   @Prop codeFamily: string = 'monospace';
   onToggle: () => void = (): void => {};
   onStop: () => void = (): void => {};
@@ -607,6 +642,37 @@ struct DesktopJobPanelRow {
   private outputTimer: number = -1;
   private outputGeneration: number = 0;
   private formattedOutput: StyledString = new StyledString('');
+  private announcedStopState: string = '';
+  private announcedOutputError: string = '';
+
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private onStopStateChanged(): void {
+    if (this.stopState === this.announcedStopState) { return; }
+    this.announcedStopState = this.stopState;
+    if (this.stopState === 'failed') { this.announce(this.stopTitle()); }
+  }
+
+  private onOutputErrorChanged(): void {
+    const text = this.outputError;
+    if (!text) { this.announcedOutputError = ''; return; }
+    if (text === this.announcedOutputError) { return; }
+    this.announcedOutputError = text;
+    const resources = this.getUIContext().getHostContext()?.resourceManager;
+    const copy = resources?.getStringSync($r('app.string.desktop_jobs_output_error'), text) ?? text;
+    this.announce(copy);
+  }
   private readonly outputController: TextController = new TextController();
   private mounted: boolean = false;
 
@@ -771,7 +837,8 @@ struct DesktopJobPanelRow {
     }.key('desktopJobsStop-' + this.job.id).height(this.stopState === 'armed' ? 20 : 24)
       .constraintSize({ minWidth: 24 }).borderRadius(this.stopState === 'armed' ? 8 : 4)
       .padding({ left: this.stopState === 'armed' ? 6 : 0, right: this.stopState === 'armed' ? 6 : 0 })
-      .backgroundColor(this.stopState === 'armed' ? JOB_STOP_ARMED_FILL : Color.Transparent)
+      .backgroundColor(this.stopState === 'armed' ?
+        $r('app.color.desktop_state_error_background_strong') : Color.Transparent)
       .enabled(this.stopState !== 'pending')
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.stopState === 'armed' || this.stopState === 'failed' ? this.stopTitle() :

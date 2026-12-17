@@ -272,8 +272,17 @@ export struct DesktopPluginMarketDetail {
     const year = date.getFullYear();
     const month = date.getMonth();
     const day = date.getDate();
-    if (this.language().toLowerCase().startsWith('zh')) {
+    const language = this.language();
+    if (language.toLowerCase().startsWith('zh')) {
       return `${year}年${month + 1}月${day}日`;
+    }
+    try {
+      const formatter = new Intl.DateTimeFormat(language, long ?
+        { year: 'numeric', month: 'long', day: 'numeric' } :
+        { year: 'numeric', month: 'short', day: 'numeric' });
+      return formatter.format(date);
+    } catch (error) {
+      // 非中文环境按语言本地化（R13 localization LOC-16）；Intl 不可用时退回英文月份表。
     }
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',

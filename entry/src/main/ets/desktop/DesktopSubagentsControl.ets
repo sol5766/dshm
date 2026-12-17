@@ -1,3 +1,4 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { dialogMaterial } from 'platform';
 import type { SessionListItem } from 'appstate';
@@ -137,7 +138,8 @@ export struct DesktopSubagentsControl {
   @State private clockMs: number = 0;
   @State private unfolded: boolean = false;
   @State private expanded: string[] = [];
-  @State private branches: DesktopSubagentBranch[] = [];
+  @State @Watch('onBranchesChanged') private branches: DesktopSubagentBranch[] = [];
+  private announcedBranchError: string = '';
   private clockTimer: number = -1;
   private mounted: boolean = false;
   private generation: number = 0;
@@ -186,6 +188,35 @@ export struct DesktopSubagentsControl {
   private panelChanged(): void {
     if (!this.panelVisible) { this.expanded = []; }
     this.syncMetricClock();
+    if (this.panelVisible) { this.onBranchesChanged(); }
+  }
+
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  /** 分支加载失败的动态错误只在可见时单次播报（R13 a11y #10）。 */
+  private onBranchesChanged(): void {
+    if (!this.panelVisible) { return; }
+    for (const branch of this.branches) {
+      if (branch.state !== 'error') { continue; }
+      const message: ResourceStr = branch.error ? branch.error : $r('app.string.desktop_subagent_panel_load_error');
+      const key = branch.id + ':' + (branch.error ?? '');
+      if (key === this.announcedBranchError) { return; }
+      this.announcedBranchError = key;
+      this.announce(message);
+      return;
+    }
+    this.announcedBranchError = '';
   }
 
   private branch(id: string): DesktopSubagentBranch | undefined {

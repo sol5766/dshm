@@ -2,6 +2,7 @@ import { getArray, getBoolean, getNumber, getRecord, getString, parseJson } from
 import type { PluginDetailFile, RpcCancellation, RpcResult } from 'connection';
 import { i18n } from '@kit.LocalizationKit';
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { LengthMetrics } from '@kit.ArkUI';
 import { url } from '@kit.ArkTS';
 import { PLUGIN_INVENTORY_ENDPOINT, SETTINGS_DESCRIBE_ENDPOINT } from 'dshcompat';
@@ -451,7 +452,7 @@ export struct DesktopPluginsPane {
   @State private sourceInput: string = '';
   @State private sourcePath: string = '';
   @State private sourceRef: string = '';
-  @State private sourceFailure: ResourceStr = '';
+  @State @Watch('sourceFailureChanged') private sourceFailure: ResourceStr = '';
   private marketSourceEditorComposing: boolean = false;
   private marketSourceCompositionEscapeTime: number | undefined = undefined;
   private addedSource: string = '';
@@ -465,7 +466,7 @@ export struct DesktopPluginsPane {
   @State private marketDeclarations: DesktopMarketDeclarations = readDesktopMarketDeclarations();
   @State private marketLoading: boolean = false;
   @State private marketMatched: boolean = false;
-  @State private marketListError: ResourceStr = '';
+  @State @Watch('marketListErrorChanged') private marketListError: ResourceStr = '';
   /** WebUI `market-store.ts:166-168` listingFailure：'fetch' | 'invalid' | 'changed' | ''，供失败行与门禁判定分类。 */
   private marketListFailure: string = '';
   private marketRetryAppend: boolean = false;
@@ -498,13 +499,14 @@ export struct DesktopPluginsPane {
   // Entry whose version menu is currently open; used to explain a refresh that closed it.
   private marketVersionMenuOpen: string = '';
   private marketCardOrigin?: DesktopMarketCardReturn;
+  private lastAnnounced: string = '';
   private marketInstallConfirmDialog: number = -1;
   private marketInstallConfirmOpening: boolean = false;
   private marketInstallFocusGeneration: number = 0;
   @State private status: ResourceStr = '';
   @State private statusDetail: string = '';
   @State private operationCompatibility?: DesktopPluginCompatibilityProblem = undefined;
-  @State private catalogError: ResourceStr = '';
+  @State @Watch('catalogErrorChanged') private catalogError: ResourceStr = '';
   /** WebUI `manager-store.ts:432,1418,1541` highlight：安装成功 / 立即启用后的 2.4s 卡片高亮包名。 */
   @State private highlightName: string = '';
   /** WebUI `@keyframes dsh-plugin-highlight`：0–55% 满环，55–100% 淡出。 */
@@ -1722,8 +1724,95 @@ export struct DesktopPluginsPane {
     }
   }
 
+  /** SDK 无 live region：动态错误条用官方 announce 事件单次播报（R13 a11y #10）。 */
+  private announce(key: string, message: string): void {
+    const text = message.trim();
+    if (!this.active || text === '') { return; }
+    const token = key + '\u0000' + text;
+    if (token === this.lastAnnounced) { return; }
+    this.lastAnnounced = token;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private resourceText(value: ResourceStr): string {
+    if (typeof value === 'string') { return value; }
+    try {
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  private sourceFailureChanged(): void {
+    const text = this.resourceText(this.sourceFailure);
+    if (text === '') { this.lastAnnounced = ''; } else { this.announce('source', text); }
+  }
+
+  private marketListErrorChanged(): void {
+    const text = this.resourceText(this.marketListError);
+    if (text === '') { this.lastAnnounced = ''; } else { this.announce('market', text); }
+  }
+
+  private catalogErrorChanged(): void {
+    const text = this.resourceText(this.catalogError);
+    if (text === '') { this.lastAnnounced = ''; } else { this.announce('catalog', text); }
+  }
+
   private marketText(value: Resource): string {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value) ?? '';
+  }
+
+  /** WebUI `presentation.ts:60-124` `sentences()`：中文句间不加空格，英文句点后补一个空格。 */
+  private joinSentences(left: string, right: string): string {
+    if (left === '') { return right; }
+    if (right === '') { return left; }
+    return left + (left.endsWith('.') ? ' ' : '') + right;
+  }
+
+  /** 取无参原文并替换 `%s`/`%1$s`（带参 getStringSync 在本机 API 26 会抛错，同 BundleComponents）。 */
+  private fillMarketTemplate(value: Resource, arg: string): string {
+    const raw = this.marketText(value);
+    if (raw.includes('%1$s')) { return raw.replace('%1$s', arg); }
+    if (raw.includes('%s')) { return raw.replace('%s', arg); }
+    return raw + arg;
+  }
+
+  /** WebUI `locales.ts` `restartReason*`：Host 的 restartReason 映射到既有资源键。 */
+  private restartReasonLabel(reason: string): Resource | undefined {
+    switch (reason) {
+      case 'no-hmr': return $r('app.string.desktop_plugin_maintenance_restart_reason_no_hmr');
+      case 'package-moved': return $r('app.string.desktop_plugin_maintenance_restart_reason_package_moved');
+      case 'host-module': return $r('app.string.desktop_plugin_maintenance_restart_reason_host_module');
+      case 'unmanaged-plugin': return $r('app.string.desktop_plugin_maintenance_restart_reason_unmanaged_plugin');
+      case 'module-comparison': return $r('app.string.desktop_plugin_maintenance_restart_reason_module_comparison');
+      default: return undefined;
+    }
+  }
+
+  /** WebUI `presentation.ts:182-195` `restartText('restartNotice', reason, t)`。 */
+  private restartStatusText(reason: string): ResourceStr {
+    const label = this.restartReasonLabel(reason);
+    const resources = this.getUIContext().getHostContext()?.resourceManager;
+    if (label === undefined || resources === undefined) { return $r('app.string.desktop_plugin_maintenance_restart'); }
+    try {
+      let notice = resources.getStringSync($r('app.string.desktop_plugin_maintenance_restart_notice'));
+      if (notice === '') { return $r('app.string.desktop_plugin_maintenance_restart'); }
+      const reasonText = resources.getStringSync(label);
+      if (notice.includes('%1$s')) { notice = notice.replace('%1$s', reasonText); }
+      else if (notice.includes('%s')) { notice = notice.replace('%s', reasonText); }
+      else if (reasonText !== '') { notice = notice + ' ' + reasonText; }
+      const trimmed = notice.trimEnd();
+      return trimmed !== '' ? trimmed : $r('app.string.desktop_plugin_maintenance_restart');
+    } catch (_) {
+      return $r('app.string.desktop_plugin_maintenance_restart');
+    }
   }
 
   /** 来源行写回用的错误文本：Host 的 message/code 优先，静默失败退回本地化兜底。 */
@@ -1828,6 +1917,7 @@ export struct DesktopPluginsPane {
     const problem = this.hostProblem(outcome);
     const problemText = this.problemText(problem);
     const application = getString(value, 'application');
+    const restartReason = getString(value, 'restartReason') ?? '';
     const diagnostic = result.ok && application === 'failed'
       ? (getString(getRecord(value, 'error'), 'diagnostic') ?? '').trim() : '';
     await this.refresh();
@@ -1845,7 +1935,8 @@ export struct DesktopPluginsPane {
       this.statusDetail = '';
       this.status = desktopPluginTextEmpty(problemText)
         ? (application === 'restart-required' ?
-          $r('app.string.desktop_plugin_maintenance_restart') : $r('app.string.desktop_plugin_maintenance_done'))
+          (restartReason !== '' ? this.restartStatusText(restartReason) :
+            $r('app.string.desktop_plugin_maintenance_restart')) : $r('app.string.desktop_plugin_maintenance_done'))
         : this.failedStatus(action, problemText);
     }
     if (activate && desktopPluginTextEmpty(problemText) && application !== 'restart-required') {
@@ -2634,7 +2725,14 @@ export struct DesktopPluginsPane {
         this.status = '';
         this.statusDetail = '';
       } else if (this.maintenance.application === 'restart-required') {
-        this.status = $r('app.string.desktop_plugin_maintenance_restart');
+        this.status = this.restartStatusText(this.maintenance.restartReason);
+        this.statusDetail = '';
+      } else if (this.maintenance.problemHasError &&
+        (this.maintenance.problemCode === '' || this.maintenance.problemCode === 'operation-error')) {
+        // WebUI `presentation.ts:110-124`：operation-error/无码只认 diagnostic，空则本地化兜底，
+        // 绝不透出 Host 的原始 error.message / 裸 code。
+        this.status = this.failedStatus('uninstall',
+          this.maintenance.problemDiagnostic || $r('app.string.desktop_plugin_reason_operation_error'));
         this.statusDetail = '';
       } else if (this.maintenance.problem !== '') {
         this.status = this.failedStatus('uninstall', this.maintenance.problem);
@@ -2986,11 +3084,11 @@ export struct DesktopPluginsPane {
       const joined = labels.length === 1 ? labels[0] :
         labels.slice(0, labels.length - 1).join(this.marketText($r('app.string.desktop_plugin_reason_platform_list_separator'))) +
         this.marketText($r('app.string.desktop_plugin_reason_platform_list_last_separator')) + labels[labels.length - 1];
-      return this.marketText($r('app.string.desktop_plugin_reason_unsupported_platform_list', joined));
+      return this.fillMarketTemplate($r('app.string.desktop_plugin_reason_unsupported_platform_list'), joined);
     }
     if (row.errorCode === 'incompatible-version') {
-      return this.marketText($r('app.string.desktop_plugin_reason_incompatible_unnamed')) +
-        this.marketText($r('app.string.desktop_plugin_reason_incompatible_installed'));
+      return this.joinSentences(this.marketText($r('app.string.desktop_plugin_reason_incompatible_unnamed')),
+        this.marketText($r('app.string.desktop_plugin_reason_incompatible_installed')));
     }
     if (row.errorCode === 'operation-error' || row.errorCode === '') {
       return row.errorDiagnostic || this.marketText($r('app.string.desktop_plugin_reason_operation_error'));
@@ -4331,21 +4429,27 @@ export struct DesktopPluginsPane {
     return bundle.components.map((component: DesktopPluginComponent): DesktopPluginComponentView => {
       const live = component.entryId ? this.plugins.find((row: DesktopPluginRow): boolean => row.id === component.entryId) :
         undefined;
-      return { component: component, toggle: bundle.enabled && live?.toggle === true,
+      // WebUI `PluginManagerPage.tsx:254-283,598-601`：外层 `pkg.enabled` 时每行都渲染 `RowSwitch`；
+      // `locked = row.readOnlyReason !== undefined || row.entryId === undefined`，原因取条目自身 live 行。
+      return { component: component, showToggle: bundle.enabled && component.entryId !== '' && live !== undefined,
+        toggle: live?.toggle === true,
         settings: bundle.enabled && bundle.id === DESKTOP_FORGE_BUNDLE && component.rowId === WORKTREE_SETTINGS &&
           component.module === '@deepseek-ai/dsh-experimental-worktree' &&
           this.optionalNamespaces.includes(WORKTREE_SETTINGS),
         enabled: bundle.enabled && live?.enabled === true,
         phase: bundle.enabled ? live?.phase ?? '' : '', diagnostic: bundle.enabled ? live?.diagnostic ?? '' : '',
-        lockedReason: bundle.readOnlyReason !== '' ? this.marketText(this.bundleReadOnlyLabel(bundle.readOnlyReason)) : '' };
+        lockedReason: live !== undefined && live.readOnlyReason !== '' ?
+          this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };
     });
   }
 
   private openComponentSettings(rowId: string, explicit: boolean = false): void {
     const host = this.host;
     const bundle = this.bundles.find((item: DesktopPluginRow): boolean => item.id === this.detailName);
-    if (bundle === undefined || !this.bundleComponentState(bundle).some((row: DesktopPluginComponentView): boolean =>
-      row.settings && row.component.rowId === rowId)) { return; }
+    if (bundle === undefined || !bundle.enabled || bundle.id !== DESKTOP_FORGE_BUNDLE ||
+      !this.optionalNamespaces.includes(WORKTREE_SETTINGS) ||
+      !bundle.components.some((component: DesktopPluginComponent): boolean =>
+        component.rowId === rowId && component.module === '@deepseek-ai/dsh-experimental-worktree')) { return; }
     this.pendingComponent = '';
     const generation = ++this.componentFocusGeneration;
     // An explicit Configure activation (click or keyboard) owns the focus handoff. An incoming
@@ -4493,6 +4597,9 @@ export struct DesktopPluginsPane {
       }.width('100%')
     }.key('desktopPluginComponentDetail').width('100%').alignItems(HorizontalAlign.Start)
       .visibility(this.componentDetail ? Visibility.Visible : Visibility.None)
+      // 隐藏时摘出焦点链与读屏树（R13 a11y #5/#6）：Visibility.None 单独不阻止子控件被 Tab 聚焦。
+      .enabled(this.componentDetail)
+      .accessibilityLevel(this.componentDetail ? 'auto' : 'no-hide-descendants')
   }
 
   @Builder
@@ -5886,7 +5993,7 @@ export struct DesktopPluginsPane {
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .height(32).padding({ left: 10, right: 12 }).borderRadius(Radius.L)
         // 沉浸光感只给返回按钮：材质不能与 backgroundColor 同点设置，取到材质时底色让位。
-        .backgroundColor(this.navMaterial === undefined ? $r('sys.color.background_secondary') : Color.Transparent)
+        .backgroundColor(Color.Transparent)
         .systemMaterial(this.navMaterial)
         .hoverEffect(HoverEffect.None)
         .accessibilityText(this.moreOpen ? $r('app.string.desktop_plugin_list_back_more') : $r('app.string.desktop_plugin_detail_back'))
@@ -6032,8 +6139,14 @@ export struct DesktopPluginsPane {
               }.key('desktopPluginMorePage').width('100%').alignItems(HorizontalAlign.Start)
             } else {
               if (this.settingsVisited && this.canManageCatalog()) {
-                DesktopPluginSettings({ host: this.host, localePreference: this.localePreference,
-                  tabActive: this.tab === 'settings' }).visibility(this.tab === 'settings' ? Visibility.Visible : Visibility.None)
+                // 隐藏的「设置」页签不参与焦点链与读屏（R13 a11y #5）：Visibility.None 单独仍可被 Tab 聚焦。
+                Column() {
+                  DesktopPluginSettings({ host: this.host, localePreference: this.localePreference,
+                    tabActive: this.tab === 'settings' })
+                }.width('100%')
+                  .visibility(this.tab === 'settings' ? Visibility.Visible : Visibility.None)
+                  .enabled(this.tab === 'settings')
+                  .accessibilityLevel(this.tab === 'settings' ? 'auto' : 'no-hide-descendants')
               }
               if (this.tab === 'market') {
                 this.StockDiscover()

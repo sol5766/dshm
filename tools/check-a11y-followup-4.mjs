@@ -132,6 +132,10 @@ function judge(src, strings) {
     need('B', /\.enabled\(this\.item\.hostWritable && !this\.item\.readOnly && this\.item\.choices\.length > 0\)\n\s*\/\/ 键盘可达/.test(choice),
       'CHOICE 只读/不可写未禁用（仍可聚焦弹无效菜单）');
     need('B', /\.bindMenu\(desktopSettingsChoiceMenu/.test(choice), 'CHOICE 弹出菜单行为丢失');
+    need('B', /\.opacity\(1\)\n\s*\.accessibilityText\(this\.labelOf\(this\.item\)\)\n\s*\.accessibilityDescription\(this\.valueLabelOf\(this\.item\)\)/.test(choice),
+      'CHOICE 读屏顺序未对齐字段名→当前值（R13 a11y #14）');
+    need('B', /\.enabled\(this\.item\.hostWritable && !this\.item\.readOnly && this\.item\.choices\.length > 0\)[\s\S]{0,600}?\.opacity\(1\)/.test(choice),
+      'CHOICE 禁用态未显式还原不透明度（R13 R-03）');
     const structText = slice(t, "} else if (this.item.kind === SettingKind.STRUCT)", "private accessibilityLabel()");
     need('B', count(structText, '.enabled(!this.item.readOnly)') === 2, 'STRUCT/TEXT 只读未禁用');
     need('B', count(structText, '.accessibilityText(this.labelOf(this.item))') === 2, 'STRUCT/TEXT 缺字段名读屏名');
@@ -140,6 +144,7 @@ function judge(src, strings) {
       'TEXT 缺当前值描述');
     need('B', /this\.onEditStruct\(this\.item\);/.test(structText) && /this\.onEditText\(this\.item\);/.test(structText),
       'STRUCT/TEXT 编辑回调丢失');
+    need('B', count(structText, '.opacity(1)') === 2, 'STRUCT/TEXT 禁用态未显式还原不透明度（R13 R-03）');
     need('B', /\.accessibilitySelected\(this\.linkPickerOpen\)/.test(t), 'SettingRow 链接打开方式展开态回退');
   }
 
@@ -197,10 +202,10 @@ function judge(src, strings) {
       '配置远程 Host 仍是裸 Text.onClick');
     need('E', !/Text\(\$r\('app\.string\.desktop_settings_device_forget_host'\)\)\n\s*\.fontSize\(Fs\.CAPTION\)\n\s*\.fontColor\(\$r\('sys\.color\.alert'\)\)\n\s*\.onClick/.test(t),
       '撤销信任仍是裸 Text.onClick');
-    need('E', /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\n\s*Text\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.fontSize\(Fs\.CAPTION\)\n\s*\.fontColor\(\$r\('sys\.color\.brand'\)\)\n\s*\}\n\s*\.padding\(0\)\n\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\n\s*\.onClick\(\(\) => \{\n\s*this\.onPairHost\(\);/.test(t),
-      '配置远程 Host 未改为可聚焦 Button');
-    need('E', /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\n\s*Text\(\$r\('app\.string\.desktop_settings_device_forget_host'\)\)\n\s*\.fontSize\(Fs\.CAPTION\)\n\s*\.fontColor\(\$r\('sys\.color\.alert'\)\)\n\s*\}\n\s*\.padding\(0\)\n\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_settings_device_forget_host'\)\)\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\n\s*\.onClick\(\(\) => \{\n\s*this\.onRevokeHost\(h\.id\);/.test(t),
-      '撤销信任未改为可聚焦 Button');
+    need('E', /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\n\s*Text\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.fontSize\(Fs\.CAPTION\)\n\s*\.fontColor\(\$r\('app\.color\.desktop_state_business_primary'\)\)\n\s*\}\n\s*\.padding\(0\)\n\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\n\s*\.onClick\(\(\) => \{\n\s*this\.onPairHost\(\);/.test(t),
+      '配置远程 Host 未改为可聚焦 Button（R13D-11 语义色）');
+    need('E', /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\n\s*Text\(\$r\('app\.string\.desktop_settings_device_forget_host'\)\)\n\s*\.fontSize\(Fs\.CAPTION\)\n\s*\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)\n\s*\}\n\s*\.padding\(0\)\n\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_settings_device_forget_host'\)\)\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\n\s*\.onClick\(\(\) => \{\n\s*this\.onRevokeHost\(h\.id\);/.test(t),
+      '撤销信任未改为可聚焦 Button（R13D-11 语义色）');
     need('E', count(t, focus) === 2, 'SettingsDevice 焦点环数量异常');
   }
 
@@ -213,7 +218,9 @@ function judge(src, strings) {
     need('F', /\.visibility\(this\.previewCoveredByNavigator\(\) \? Visibility\.Hidden : Visibility\.Visible\)/.test(body),
       'PreviewBody 显隐条件回退');
     need('F', /\.enabled\(!this\.previewCoveredByNavigator\(\)\)/.test(body) &&
-      /\.focusable\(!this\.previewCoveredByNavigator\(\)\)/.test(body), 'PreviewBody 覆盖时未禁用/移出焦点');
+      /\.focusable\(false\)/.test(body) && !/\.focusable\(true\)/.test(body) &&
+      !/\.focusable\(!this\.previewCoveredByNavigator\(\)\)/.test(body),
+      'PreviewBody 覆盖时未禁用/移出焦点（R13 #4：可见态也不得把容器设成焦点停靠点）');
     need('F', /\.accessibilityLevel\(this\.previewCoveredByNavigator\(\) \? 'no-hide-descendants' : 'auto'\)/.test(body),
       'PreviewBody 覆盖时仍在无障碍树');
     need('F', /this\.PreviewBody\(\)/.test(body), 'PreviewBody 渲染丢失');
@@ -307,6 +314,12 @@ function judge(src, strings) {
       '页签缺方向键接线');
     need('J', /private sourceTabKey\(clientTab: boolean, event: KeyEvent\): boolean \{[\s\S]{0,700}?KEYCODE_DPAD_LEFT[\s\S]{0,900}?getFocusController\(\)\.requestFocus\(/.test(t),
       '页签方向键漫游实现缺失');
+    need('J', /const home = code === KeyCode\.KEYCODE_MOVE_HOME;/.test(t) &&
+      /const end = code === KeyCode\.KEYCODE_MOVE_END;/.test(t) &&
+      /const next = code === KeyCode\.KEYCODE_DPAD_RIGHT \|\| code === KeyCode\.KEYCODE_DPAD_DOWN;/.test(t) &&
+      /const previous = code === KeyCode\.KEYCODE_DPAD_LEFT \|\| code === KeyCode\.KEYCODE_DPAD_UP;/.test(t) &&
+      /if \(!home && !end && !next && !previous\) \{ return false; \}/.test(t),
+      '页签方向键/Home/End 漫游守卫缺失');
     need('J', /copyText\(this\.source\(\)\)/.test(t) && /this\.openWeb\(\)/.test(t), 'Cordis 复制/打开面板行为丢失');
   }
 
@@ -397,6 +410,8 @@ function runSelfTest() {
     ['PDF 密码错误描述丢失', (s) => ({ ...s, pdf: s.pdf.replace(/\.accessibilityDescription\(this\.wrongPassword \?/, '.accessibilityDescription((') }), /\[A\]/],
     ['SettingRow CHOICE 只读仍可聚焦', (s) => ({ ...s, settingRow: s.settingRow.replace(".enabled(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0)\n          // 键盘可达", '// 键盘可达') }), /\[B\]/],
     ['SettingRow STRUCT 只读仍可聚焦', (s) => ({ ...s, settingRow: s.settingRow.replace(".enabled(!this.item.readOnly)\n        .accessibilityText(this.labelOf(this.item))\n        .accessibilityDescription(this.structValueText(this.item))", ".accessibilityText(this.labelOf(this.item))\n        .accessibilityDescription(this.structValueText(this.item))") }), /\[B\]/],
+    ['SettingRow CHOICE 读屏顺序退回值先于名', (s) => ({ ...s, settingRow: s.settingRow.replace("          .accessibilityText(this.labelOf(this.item))\n          .accessibilityDescription(this.valueLabelOf(this.item))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n        }\n      } else if (this.item.kind === SettingKind.STRUCT)", "          .accessibilityText(this.valueLabelOf(this.item))\n          .accessibilityDescription(this.labelOf(this.item))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n        }\n      } else if (this.item.kind === SettingKind.STRUCT)") }), /\[B\]/],
+    ['SettingRow CHOICE 禁用态丢不透明度还原', (s) => ({ ...s, settingRow: s.settingRow.replace("          .opacity(1)\n          .accessibilityText(this.labelOf(this.item))\n          .accessibilityDescription(this.valueLabelOf(this.item))", "          .accessibilityText(this.labelOf(this.item))\n          .accessibilityDescription(this.valueLabelOf(this.item))") }), /\[B\]/],
     ['SettingRow STRUCT 缺值描述', (s) => ({ ...s, settingRow: s.settingRow.replace('        .accessibilityDescription(this.structValueText(this.item))\n', '') }), /\[B\]/],
     ['SettingRow TEXT 缺字段名', (s) => ({ ...s, settingRow: s.settingRow.replace("        .accessibilityText(this.labelOf(this.item))\n        .accessibilityDescription(this.item.textValue.length > 0 ? this.item.textValue :", "        .accessibilityDescription(this.item.textValue.length > 0 ? this.item.textValue :") }), /\[B\]/],
     ['模型重载钮丢焦点环', (s) => ({ ...s, models: s.models.replace("Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n", "Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n") }), /\[C\]/],
@@ -407,9 +422,10 @@ function runSelfTest() {
     ['分段控件丢 tablist 角色', (s) => ({ ...s, pane: s.pane.replace('          .accessibilityRole(AccessibilityRoleType.TAB_BAR)\n', '') }), /\[D\]/],
     ['分段控件丢方向键接线', (s) => ({ ...s, pane: s.pane.replace('            .onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(true, event))\n', '') }), /\[D\]/],
     ['分段控件丢 Home/End', (s) => ({ ...s, pane: s.pane.replace('      code === KeyCode.KEYCODE_MOVE_HOME || code === KeyCode.KEYCODE_MOVE_END;\n', '') }), /\[D\]/],
-    ['设备远程 Host 退回裸 Text', (s) => ({ ...s, device: s.device.replace(/Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\n\s*Text\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.fontSize\(Fs\.CAPTION\)\n\s*\.fontColor\(\$r\('sys\.color\.brand'\)\)\n\s*\}\n\s*\.padding\(0\)\n\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\n\s*/, "Text($r('app.string.desktop_settings_device_remote_host'))\n              .fontSize(Fs.CAPTION)\n              .fontColor($r('sys.color.brand'))\n              ") }), /\[E\]/],
+    ['设备远程 Host 退回裸 Text', (s) => ({ ...s, device: s.device.replace(/Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\n\s*Text\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.fontSize\(Fs\.CAPTION\)\n\s*\.fontColor\(\$r\('app\.color\.desktop_state_business_primary'\)\)\n\s*\}\n\s*\.padding\(0\)\n\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\n\s*/, "Text($r('app.string.desktop_settings_device_remote_host'))\n              .fontSize(Fs.CAPTION)\n              .fontColor($r('app.color.desktop_state_business_primary'))\n              ") }), /\[E\]/],
     ['设备撤销信任丢焦点环', (s) => ({ ...s, device: s.device.replace("                    .accessibilityText($r('app.string.desktop_settings_device_forget_host'))\n                    .focusBox(desktopFocusBox()).focusOnTouch(false)\n", "                    .accessibilityText($r('app.string.desktop_settings_device_forget_host'))\n") }), /\[E\]/],
-    ['文件预览覆盖仍进焦点/无障碍树', (s) => ({ ...s, files: s.files.replace("          .enabled(!this.previewCoveredByNavigator())\n          .focusable(!this.previewCoveredByNavigator())\n          .accessibilityLevel(this.previewCoveredByNavigator() ? 'no-hide-descendants' : 'auto')\n", '') }), /\[F\]/],
+    ['文件预览覆盖仍进焦点/无障碍树', (s) => ({ ...s, files: s.files.replace("          .enabled(!this.previewCoveredByNavigator())\n          // R13 a11y #4：可见态也不把容器设成焦点节点（避免无名 Tab 停靠点）；隐藏态仍由 enabled/no-hide-descendants 兜底。\n          .focusable(false)\n          .accessibilityLevel(this.previewCoveredByNavigator() ? 'no-hide-descendants' : 'auto')\n", '') }), /\[F\]/],
+    ['文件预览可见态退回容器 focusable(true)', (s) => ({ ...s, files: s.files.replace('          .focusable(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .focusable(!this.previewCoveredByNavigator())\n          .accessibilityLevel(this.previewCoveredByNavigator()') }), /\[F\]/],
     ['权限确认框丢 DIALOG 角色', (s) => ({ ...s, permission: s.permission.replace("      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)\n      .accessibilityText($r('app.string.desktop_default_permission_confirm_title'))\n", '') }), /\[G\]/],
     ['引导确认层丢 DIALOG 角色', (s) => ({ ...s, onboardingLayer: s.onboardingLayer.replace("      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)\n      .accessibilityText(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_title') :\n        $r('app.string.desktop_account_onboarding_no_credit_title'))\n", '') }), /\[G\]/],
     ['引导层旧播报回退', (s) => ({ ...s, onboardingLayer: s.onboardingLayer.replace("@Prop @Watch('announceView') view: DesktopOnboardingView", '@Prop view: DesktopOnboardingView') }), /\[G\]/],
@@ -422,7 +438,7 @@ function runSelfTest() {
     ['云同步恢复丢 DIALOG 角色', (s) => ({ ...s, cloudRestore: s.cloudRestore.replace('      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)\n', '') }), /\[I\]/],
     ['Cordis 页签丢焦点环', (s) => ({ ...s, cordis: s.cordis.replace("        .focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(true, event))\n", "        .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(true, event))\n") }), /\[J\]/],
     ['Cordis 复制钮丢焦点环', (s) => ({ ...s, cordis: s.cordis.replace("        .focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onClick((): void => { copyText(this.source()); })", "        .onClick((): void => { copyText(this.source()); })") }), /\[J\]/],
-    ['Cordis 页签丢方向键', (s) => ({ ...s, cordis: s.cordis.replace("    if (code !== KeyCode.KEYCODE_DPAD_LEFT && code !== KeyCode.KEYCODE_DPAD_RIGHT) { return false; }\n", '') }), /\[J\]/],
+    ['Cordis 页签丢方向键', (s) => ({ ...s, cordis: s.cordis.replace("    if (!home && !end && !next && !previous) { return false; }\n", '') }), /\[J\]/],
     ['Cordis 页签丢 id', (s) => ({ ...s, cordis: s.cordis.replace(".key('desktopCordisSourceHost-' + this.card?.id).id('desktopCordisSourceHost-' + this.card?.id)", ".key('desktopCordisSourceHost-' + this.card?.id)") }), /\[J\]/],
     ['外链目录丢 DIALOG 角色', (s) => ({ ...s, externalDir: s.externalDir.replace('      .accessibilityRole(AccessibilityRoleType.DIALOG)\n', '') }), /\[K\]/],
     ['外链目录关闭钮丢初始焦点', (s) => ({ ...s, externalDir: s.externalDir.replace('          .defaultFocus(true).focusBox(desktopFocusBox()).focusOnTouch(false)\n', '') }), /\[K\]/],

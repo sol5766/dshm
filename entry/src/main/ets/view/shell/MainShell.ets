@@ -148,7 +148,7 @@ export struct MainShell {
             .layoutWeight(1)
           Text($r('app.string.shell_command_palette_close'))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.brand'))
+            .fontColor($r('app.color.desktop_state_business_primary')) // R13D-16：= WebUI link/business-primary
             .onClick(() => {
               this.f.setPaletteOpen(false);
             })

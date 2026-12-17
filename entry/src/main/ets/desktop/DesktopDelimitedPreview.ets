@@ -805,6 +805,7 @@ export struct DesktopDelimitedPreview {
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
           .caretColor(Color.Transparent).enableKeyboardOnFocus(false).focusable(true)
           .key('desktopDelimitedAddress').id(this.keyboardId())
+          .accessibilityText($r('app.string.desktop_files_r14_delimited_address'))
           .focusBox({ strokeWidth: LengthMetrics.vp(0) })
           .onWillInsert((): boolean => false)
           .onWillDelete((): boolean => false)

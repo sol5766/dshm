@@ -25,6 +25,19 @@ import { stripTypeScriptTypes } from 'node:module';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SRC = 'platform/src/main/ets/sync/PluginManifest.ets';
+/* R14-10：skipped 原因已资源化到 platform HAR；按 base 资源真值解析 $r/t/tf。 */
+const baseStrings = JSON.parse(readFileSync(join(ROOT, 'platform/src/main/resources/base/element/string.json'), 'utf8')).string;
+const baseMap = new Map(baseStrings.map((item) => [item.name, item.value]));
+const resName = (ref) => String(ref && ref.id ? ref.id : ref).replace(/^app\.string\./, '');
+const $r = (name) => ({ id: resName(name) });
+const t = (ctx, ref, fallback) => baseMap.get(resName(ref)) ?? fallback ?? '';
+const tf = (ctx, ref, args, fallback) => {
+  let text = baseMap.get(resName(ref)) ?? fallback ?? '';
+  for (let i = 0; i < (args || []).length; i++) {
+    text = text.split('%' + (i + 1) + '$d').join(String(args[i])).split('%' + (i + 1) + '$s').join(String(args[i]));
+  }
+  return text;
+};
 
 /**
  * 剥掉 TypeScript 类型标注，让函数体能被纯 JS 求值。
@@ -67,12 +80,12 @@ function buildModule(src) {
   if (schemaMatch === null || prefixMatch === null) return null;
   try {
     // eslint-disable-next-line no-new-func
-    return new Function(`
+    return new Function('$r', 't', 'tf', `
       const BUNDLED_PREFIX = ${JSON.stringify(prefixMatch[1])};
       const PLUGIN_MANIFEST_SCHEMA = ${schemaMatch[1]};
       ${parts.map((p, i) => stripTypes(p.replace('export function', 'function'))).join('\n')}
       return { isBundledPackage, specKind, parsePluginManifest, toInstallPayload };
-    `)();
+    `)($r, t, tf);
   } catch (e) {
     console.error(`模块求值失败：${e.message}`);
     return null;

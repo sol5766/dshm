@@ -726,21 +726,27 @@ export function buildDesktopCordisPanelScript(location: DesktopCordisWebLocation
   })()`;
 }
 
+/** WebUI `dsh-client-ui-plugin-manager/src/client/locales.ts` panel/title 8 语言真源（R14 LOC-19）。 */
+const DESKTOP_PLUGIN_ENTRY_LABELS: string[] = [
+  '插件', 'Plugins', 'プラグイン', 'Complementos', 'Плагины', 'Plug-ins'
+];
+
 export function buildDesktopPluginViewScript(location: DesktopPluginLocation): string {
   return "(function () {\n" +
     "  var target = " + JSON.stringify(location) + ";\n" +
+    "  var labels = " + JSON.stringify(DESKTOP_PLUGIN_ENTRY_LABELS) + ";\n" +
     "  var visible = function (el) { return el && el.getClientRects().length > 0; };\n" +
     "  var click = function (el) { if (visible(el) && !el.disabled) el.click(); return false; };\n" +
     "  var panel = document.querySelector('[data-plugin-panel]');\n" +
     "  if (!visible(panel)) {\n" +
     "    var tab = Array.from(document.querySelectorAll('nav button[aria-label]')).find(function (el) {\n" +
-    "      return visible(el) && ['插件', 'Plugins'].includes(el.getAttribute('aria-label'));\n" +
+    "      return visible(el) && labels.includes(el.getAttribute('aria-label'));\n" +
     "    });\n" +
     "    if (tab) return click(tab);\n" +
     "    var sidebar = globalThis.__DSHM_SIDEBAR__;\n" +
     "    if (sidebar && sidebar.state() === 'collapsed') { sidebar.toggle(); return false; }\n" +
     "    var menuItem = Array.from(document.querySelectorAll('[role=menuitem]')).find(function (el) {\n" +
-    "      return visible(el) && ['插件', 'Plugins'].includes((el.textContent || '').trim());\n" +
+    "      return visible(el) && labels.includes((el.textContent || '').trim());\n" +
     "    });\n" +
     "    if (menuItem) return click(menuItem);\n" +
     "    return click(document.querySelector('nav button[aria-haspopup=menu][aria-expanded=false]'));\n" +

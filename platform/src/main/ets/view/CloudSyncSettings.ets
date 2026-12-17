@@ -45,6 +45,7 @@ import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { accessibility } from '@kit.AccessibilityKit';
+import { localized, localizedArgs, bindStringsContext } from '../system/Strings';
 
 /**
  * 一组设置块的标题 + 卡片容器（与系统设置页同一构造）。
@@ -138,10 +139,14 @@ struct SyncProgressCard {
   };
   @Prop taskTitle: string = '';
 
+  private label(id: Resource): string {
+    return localized(getContext(this) as common.Context, id);
+  }
+
   build() {
     Column({ space: Sp.S }) {
       Row({ space: Sp.S }) {
-        Text(this.progress.task === 'upload' && this.progress.stage !== 'done' ? '本地处理进度（等待云端确认）' : this.taskTitle)
+        Text(this.progress.task === 'upload' && this.progress.stage !== 'done' ? $r('app.string.platform_sync_local_progress') : this.taskTitle)
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_primary'))
           .layoutWeight(1)
@@ -159,7 +164,7 @@ struct SyncProgressCard {
       })
         .width('100%')
         .height(6)
-        .color(this.progress.failed > 0 ? $r('sys.color.warning') : $r('sys.color.brand'))
+        .color(this.progress.failed > 0 ? $r('app.color.platform_warning') : $r('app.color.platform_brand'))
 
       Text(this.progress.note)
         .fontSize(Fs.CAPTION)
@@ -167,16 +172,18 @@ struct SyncProgressCard {
         .width('100%')
 
       Row({ space: Sp.L }) {
-        Text(`${this.progress.task === 'upload' && this.progress.stage !== 'done' ? '本地已准备' : '成功'} ${this.progress.succeeded}`)
+        Text(`${this.progress.task === 'upload' && this.progress.stage !== 'done'
+            ? this.label($r('app.string.platform_sync_prepared'))
+            : this.label($r('app.string.platform_sync_success'))} ${this.progress.succeeded}`)
           .fontSize(Fs.CAPTION_XS)
-          .fontColor($r('sys.color.confirm'))
+          .fontColor($r('app.color.platform_confirm'))
         if (this.progress.failed > 0) {
-          Text(`失败 ${this.progress.failed}`)
+          Text(`${this.label($r('app.string.platform_sync_failed'))} ${this.progress.failed}`)
             .fontSize(Fs.CAPTION_XS)
-            .fontColor($r('sys.color.alert'))
+            .fontColor($r('app.color.platform_alert'))
         }
         if (this.progress.skipped > 0) {
-          Text(`跳过 ${this.progress.skipped}`)
+          Text(`${this.label($r('app.string.platform_sync_skipped'))} ${this.progress.skipped}`)
             .fontSize(Fs.CAPTION_XS)
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -198,21 +205,21 @@ struct SyncProgressCard {
   private stageText(): string {
     const st: string = this.progress.stage;
     switch (st) {
-      case 'scan': return '扫描';
-      case 'stage_file': return '准备文件';
-      case 'write_db': return '写入同步表';
-      case 'cloud_sync': return '云端同步';
-      case 'verify': return '核对';
-      case 'discover': return '发现变更';
-      case 'fetch_meta': return '取元数据';
-      case 'fetch_asset': return '下载内容';
-      case 'ready': return '待导入';
-      case 'map_workspace': return '映射工作区';
-      case 'stage': return '暂存';
-      case 'commit': return '落位';
-      case 'verify_usable': return '可用性验收';
-      case 'done': return '完成';
-      case 'failed': return '失败';
+      case 'scan': return this.label($r('app.string.platform_sync_stage_scan'));
+      case 'stage_file': return this.label($r('app.string.platform_sync_stage_stage_file'));
+      case 'write_db': return this.label($r('app.string.platform_sync_stage_write_db'));
+      case 'cloud_sync': return this.label($r('app.string.platform_sync_stage_cloud_sync'));
+      case 'verify': return this.label($r('app.string.platform_sync_stage_verify'));
+      case 'discover': return this.label($r('app.string.platform_sync_stage_discover'));
+      case 'fetch_meta': return this.label($r('app.string.platform_sync_stage_fetch_meta'));
+      case 'fetch_asset': return this.label($r('app.string.platform_sync_stage_fetch_asset'));
+      case 'ready': return this.label($r('app.string.platform_sync_stage_ready'));
+      case 'map_workspace': return this.label($r('app.string.platform_sync_stage_map_workspace'));
+      case 'stage': return this.label($r('app.string.platform_sync_stage_stage'));
+      case 'commit': return this.label($r('app.string.platform_sync_stage_commit'));
+      case 'verify_usable': return this.label($r('app.string.platform_sync_stage_verify_usable'));
+      case 'done': return this.label($r('app.string.platform_sync_stage_done'));
+      case 'failed': return this.label($r('app.string.platform_sync_stage_failed'));
       default: return st;
     }
   }
@@ -249,11 +256,11 @@ struct AccountIntro {
            * 云同步设置页头部不需要图标即可读，删掉，避免再引入跨模块资源依赖。
            */
           Column({ space: Sp.XS }) {
-            Text('华为账号与云同步')
+            Text($r('app.string.platform_sync_account_title'))
               .fontSize(Fs.TITLE_S)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text('让会话、附件和插件清单随账号流转')
+            Text($r('app.string.platform_sync_account_subtitle'))
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary'))
           }
@@ -262,7 +269,7 @@ struct AccountIntro {
         }
         .width('100%')
 
-        Text('登录后，换到另一台设备用同一个华为账号，即可拉取并导入，继续之前的工作。')
+        Text($r('app.string.platform_sync_account_desc'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .lineHeight(Fs.CAPTION * 1.6)
@@ -273,22 +280,22 @@ struct AccountIntro {
 
       /* ② 同步范围（正反两面都写清） */
       Column({ space: Sp.S }) {
-        Text('同步范围')
+        Text($r('app.string.platform_sync_scope_title'))
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_secondary'))
           .width('100%')
 
-        SyncScopeLine({ text: '会话记录与附件', included: true })
-        SyncScopeLine({ text: '技能', included: true })
-        SyncScopeLine({ text: '插件清单（只记安装地址）', included: true })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_sessions'), included: true })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_skills'), included: true })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_plugins'), included: true })
 
         Divider()
           .color($r('sys.color.comp_divider'))
           .margin({ top: Sp.XS, bottom: Sp.XS })
 
-        SyncScopeLine({ text: '核心运行库与缓存', included: false })
-        SyncScopeLine({ text: '账号凭据与授权码', included: false })
-        SyncScopeLine({ text: '本机绝对路径', included: false })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_runtime'), included: false })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_credentials'), included: false })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_paths'), included: false })
       }
       .width('100%')
       .padding(Sp.L)
@@ -298,7 +305,7 @@ struct AccountIntro {
 
       /* ③ 官方登录区：按钮动作由宿主承接，真正面板在页面层渲染 */
       Column({ space: Sp.M }) {
-        Button(this.busy ? '登录中…' : '登录华为账号')
+        Button(this.busy ? $r('app.string.platform_sync_signing_in') : $r('app.string.platform_sync_sign_in'))
           .width('100%')
           .height(Sz.TOUCH_MIN)
           .enabled(!this.busy)
@@ -311,7 +318,7 @@ struct AccountIntro {
          * （`authentication` 静默授权由系统账号状态决定，不弹协议页）。若继续写
          * "登录即表示同意……"，等于替用户确认了一件他没点过的事 ⇒ 改成陈述事实。
          */
-        Text('登录只读取账号标识用于同步归属，不获取头像昵称等资料')
+        Text($r('app.string.platform_sync_sign_in_note'))
           .fontSize(Fs.CAPTION_XS)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -331,14 +338,14 @@ struct AccountIntro {
  */
 @Component
 struct SyncScopeLine {
-  text: string = '';
+  text: ResourceStr = '';
   included: boolean = true;
 
   build() {
     Row({ space: Sp.S }) {
       Text(this.included ? '✓' : '✕')
         .fontSize(Fs.CAPTION)
-        .fontColor(this.included ? $r('sys.color.confirm') : $r('sys.color.font_tertiary'))
+        .fontColor(this.included ? $r('app.color.platform_confirm') : $r('sys.color.font_tertiary'))
       Text(this.text)
         .fontSize(Fs.CAPTION)
         .fontColor(this.included
@@ -395,7 +402,7 @@ export struct CloudSyncSettings {
   @State private checkingPlugins: boolean = false;
   @State private pluginCandidates: PluginSpec[] = [];
   @State private pluginPicked: Set<string> = new Set<string>();
-  @State private pluginRestoreText: string = '检查云端插件清单，列出本机缺少的插件';
+  @State private pluginRestoreText: string = '';
   @State private pluginInstallText: string = '';
   /**
    * 视口高度（vp）：面板高度按官方口径 `min(800, 100vh-48)` 算。
@@ -403,19 +410,28 @@ export struct CloudSyncSettings {
    */
   @State private viewportHeightVp: number = 0;
 
+  /** 本地化取值：Resource → 当前语言文本（资源缺失返回空串，不抛）。 */
+  private tr(id: Resource): string {
+    return localized(getContext(this) as common.Context, id);
+  }
+
+  /** 带位置占位符（%1$s/%1$d/%2$s）的本地化取值。 */
+  private trf(id: Resource, args: Array<string>): string {
+    return localizedArgs(getContext(this) as common.Context, id, args);
+  }
+
   /** 用户确认后发起 Account Kit 登录；系统页关闭后 Promise 返回到应用。 */
   private confirmSignIn(): void {
     this.getUIContext().showAlertDialog({
-      title: '登录华为账号',
-      message: '继续后将使用华为账号确定同步归属。若尚未登录，系统会打开华为账号登录/授权页面，完成后返回本应用。'
-        + '应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；可以取消，取消后不会登录。',
+      title: $r('app.string.platform_sync_sign_in'),
+      message: $r('app.string.platform_sync_login_confirm'),
       autoCancel: true,
       primaryButton: {
-        value: '取消',
+        value: $r('app.string.platform_sync_cancel'),
         action: (): void => {}
       },
       secondaryButton: {
-        value: '登录',
+        value: $r('app.string.platform_sync_login'),
         action: (): void => {
           this.signIn();
         }
@@ -442,7 +458,7 @@ export struct CloudSyncSettings {
         SyncEngine.adoptLogin(result.unionId);
         const generation: number = SyncEngine.currentGeneration();
         this.refresh();
-        this.setNotice('已登录华为账号', false);
+        this.setNotice(this.tr($r('app.string.platform_sync_signed_in')), false);
         /*
          * docs/378：登录成功后尽力读取账号展示名，不 await（用户可能停在授权页上），
          * `loginBusy` 立即释放；失败/拒绝授权一律降级为「已登录」。
@@ -459,7 +475,7 @@ export struct CloudSyncSettings {
         this.setNotice(result.reason, true);
       }
     } catch (e) {
-      if (request === SyncEngine.currentGeneration()) { this.setNotice('登录失败，请稍后重试', true); }
+      if (request === SyncEngine.currentGeneration()) { this.setNotice(this.tr($r('app.string.platform_sync_login_failed')), true); }
     } finally {
       this.loginBusy = false;
       SyncEngine.endLogin(request);
@@ -521,7 +537,11 @@ export struct CloudSyncSettings {
 
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    bindStringsContext(ctx);
     SyncEngine.attachAccount(ctx);
+    if (this.pluginRestoreText.length === 0) {
+      this.pluginRestoreText = this.tr($r('app.string.platform_sync_restore_desc'));
+    }
     this.refresh();
     if (this.refreshTimer === -1) {
       this.refreshTimer = setInterval((): void => {
@@ -577,7 +597,8 @@ export struct CloudSyncSettings {
       if (result.length > 0) {
         this.setNotice(result, true);
       } else {
-        this.setNotice(on ? '已开启云同步' : '已关闭云同步', false);
+        this.setNotice(on ? this.tr($r('app.string.platform_sync_enabled'))
+          : this.tr($r('app.string.platform_sync_disabled')), false);
       }
     } finally {
       this.busy = false;
@@ -593,13 +614,13 @@ export struct CloudSyncSettings {
       return;
     }
     this.busy = true;
-    this.setNotice('正在从云端拉取…', false);
+    this.setNotice(this.tr($r('app.string.platform_sync_pulling')), false);
     try {
       const ctx: common.Context = getContext(this) as common.Context;
       const result: string = await SyncEngine.pullAndImport(ctx);
       if (generation !== SyncEngine.currentGeneration()) { return; }
       this.refresh();
-      this.setNotice(result.length > 0 ? result : '拉取并导入完成', result.length > 0);
+      this.setNotice(result.length > 0 ? result : this.tr($r('app.string.platform_sync_pull_done')), result.length > 0);
     } finally {
       this.busy = false;
     }
@@ -622,7 +643,7 @@ export struct CloudSyncSettings {
       const remote: string = await SyncEngine.readRemotePluginManifest(ctx);
       if (generation !== SyncEngine.currentGeneration()) { return; }
       if (remote.length === 0) {
-        this.pluginRestoreText = '云端没有插件清单（先在另一台设备上传）';
+        this.pluginRestoreText = this.tr($r('app.string.platform_sync_no_manifest'));
         this.pluginCandidates = [];
         return;
       }
@@ -631,12 +652,13 @@ export struct CloudSyncSettings {
       this.pluginCandidates = diff.missing;
       if (diff.missing.length === 0) {
         this.pluginRestoreText = diff.differing.length > 0
-          ? `本机已装齐（${diff.differing.length} 个版本不同，默认保留本机）`
-          : '本机已装齐，无需恢复';
+          ? this.trf($r('app.string.platform_sync_all_installed_diff'), [String(diff.differing.length)])
+          : this.tr($r('app.string.platform_sync_all_installed'));
       } else {
         const differ: string = diff.differing.length > 0
-          ? `，另 ${diff.differing.length} 个版本不同（保留本机）` : '';
-        this.pluginRestoreText = `云端有 ${diff.missing.length} 个本机没有的插件${differ}`;
+          ? this.trf($r('app.string.platform_sync_differing_suffix'), [String(diff.differing.length)]) : '';
+        this.pluginRestoreText = this.trf($r('app.string.platform_sync_cloud_plugins'),
+          [String(diff.missing.length), differ]);
       }
       this.pluginPicked = new Set<string>();
       for (let i: number = 0; i < diff.missing.length; i++) {
@@ -664,7 +686,7 @@ export struct CloudSyncSettings {
       return;
     }
     this.busy = true;
-    this.pluginInstallText = `正在安装 ${picked.length} 个插件…`;
+    this.pluginInstallText = this.trf($r('app.string.platform_sync_installing'), [String(picked.length)]);
     try {
       const ctx: common.Context = getContext(this) as common.Context;
       const report: PluginRestoreReport = await SyncEngine.restorePlugins(ctx, picked);
@@ -674,7 +696,7 @@ export struct CloudSyncSettings {
        * 说"已可用"就是撒谎（docs/313 §7.3）。
        */
       this.pluginInstallText = report.needsRestart
-        ? `${report.summary} · 重启应用后生效`
+        ? this.trf($r('app.string.platform_sync_restart_suffix'), [report.summary])
         : report.summary;
       this.setNotice(this.pluginInstallText, !report.ok);
       this.refresh();
@@ -686,15 +708,15 @@ export struct CloudSyncSettings {
   /** 任务名（进度卡标题用）。 */
   private taskTitleOf(task: string): string {
     if (task === 'upload') {
-      return '上传进度';
+      return this.tr($r('app.string.platform_sync_task_upload'));
     }
     if (task === 'pull') {
-      return '拉取进度';
+      return this.tr($r('app.string.platform_sync_task_pull'));
     }
     if (task === 'import') {
-      return '导入进度';
+      return this.tr($r('app.string.platform_sync_task_import'));
     }
-    return '同步进度';
+    return this.tr($r('app.string.platform_sync_task_sync'));
   }
 
   /** 某一类内容的统计文案（读本机同步表的真实计数）。 */
@@ -702,10 +724,11 @@ export struct CloudSyncSettings {
     const st: KindStat[] = SyncEngine.stats();
     for (let i: number = 0; i < st.length; i++) {
       if (st[i].kind === kind) {
-        return `同步表 ${st[i].count} 项 · ${this.bytesText(st[i].bytes)}`;
+        return this.trf($r('app.string.platform_sync_kind_stat'),
+          [String(st[i].count), this.bytesText(st[i].bytes)]);
       }
     }
-    return '尚未同步';
+    return this.tr($r('app.string.platform_sync_never_synced'));
   }
 
   /** 立即同步一次。 */
@@ -715,7 +738,7 @@ export struct CloudSyncSettings {
       return;
     }
     this.busy = true;
-    this.setNotice('正在同步…', false);
+    this.setNotice(this.tr($r('app.string.platform_sync_syncing')), false);
     try {
       /*
        * 生产清理后 syncNow 需要应用上下文（它要建库、搬 Asset）。
@@ -726,7 +749,7 @@ export struct CloudSyncSettings {
       if (generation !== SyncEngine.currentGeneration()) { return; }
       /* 任务结束后把最终进度交给页面显示（含失败计数与原因） */
       this.refresh();
-      this.setNotice(result.length > 0 ? result : '同步完成', result.length > 0);
+      this.setNotice(result.length > 0 ? result : this.tr($r('app.string.platform_sync_sync_done')), result.length > 0);
     } finally {
       this.busy = false;
     }
@@ -757,13 +780,13 @@ export struct CloudSyncSettings {
          * 所以本面板的尺寸、圆角、内边距一律对齐官方设置面板，而不是自成一套。
          */
         Row({ space: Sp.S }) {
-          Button('‹ 返回')
+          Button($r('app.string.platform_sync_back'))
             .buttonStyle(ButtonStyleMode.TEXTUAL)
             .fontSize(Fs.SECONDARY)
             .onClick((): void => {
               this.goBack();
             })
-          Text('云同步')
+          Text($r('app.string.platform_sync_title'))
             .fontSize(Fs.TITLE_S)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
@@ -772,7 +795,7 @@ export struct CloudSyncSettings {
             LoadingProgress()
               .width(Sz.POINTER_MIN)
               .height(Sz.POINTER_MIN)
-              .color($r('sys.color.brand'))
+              .color($r('app.color.platform_brand'))
           }
         }
         .width('100%')
@@ -794,7 +817,7 @@ export struct CloudSyncSettings {
               Row({ space: Sp.S }) {
                 Text(this.noticeIsError ? '⚠' : '✓')
                   .fontSize(Fs.SECONDARY)
-                  .fontColor(this.noticeIsError ? $r('sys.color.warning') : $r('sys.color.confirm'))
+                  .fontColor(this.noticeIsError ? $r('app.color.platform_warning') : $r('app.color.platform_confirm'))
                 Text(this.notice)
                   .fontSize(Fs.CAPTION)
                   .fontColor($r('sys.color.font_secondary'))
@@ -821,7 +844,7 @@ export struct CloudSyncSettings {
                 }
               })
             } else {
-              SettingGroup({ title: '华为账号与云服务' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_account_group')) }) {
                 SettingLine({
                   title: this.engineState.displayName,
                   /*
@@ -829,16 +852,16 @@ export struct CloudSyncSettings {
                    * 旧值 `****abcd` 是脱敏 UnionID，用户反馈"很像内部代号" ⇒ 不再上 UI。
                    * 老数据/读取失败时 SyncEngine.state() 已退回「已登录」，这里直接拼即可。
                    */
-                  subtitle: `华为账号 ${this.engineState.accountLabel}`,
+                  subtitle: this.trf($r('app.string.platform_sync_account_line'), [this.engineState.accountLabel]),
                   showDivider: true
                 }) {
-                  Button('退出')
+                  Button($r('app.string.platform_sync_sign_out'))
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .onClick((): void => {
                       SyncEngine.signOut();
                       this.refresh();
-                      this.setNotice('已退出华为账号', false);
+                      this.setNotice(this.tr($r('app.string.platform_sync_signed_out')), false);
                     })
                 }
                 /*
@@ -846,18 +869,18 @@ export struct CloudSyncSettings {
                  * 登录成功 ≠ 云空间已连接；这里读的是端云同步实际可用性。
                  */
                 SettingLine({
-                  title: '云服务',
+                  title: this.tr($r('app.string.platform_sync_cloud_service')),
                   subtitle: this.engineState.cloudServiceText,
                   showDivider: true
                 }) {
                   Text(this.engineState.cloudServiceBadge)
                     .fontSize(Fs.CAPTION)
                     .fontColor(this.engineState.cloudServiceOk
-                      ? $r('sys.color.confirm') : $r('sys.color.warning'))
+                      ? $r('app.color.platform_confirm') : $r('app.color.platform_warning'))
                 }
                 SettingLine({
-                  title: '同步范围',
-                  subtitle: '会话记录与附件、技能、插件清单',
+                  title: this.tr($r('app.string.platform_sync_scope_title')),
+                  subtitle: this.tr($r('app.string.platform_sync_scope_summary')),
                   showDivider: false
                 }) {
                   Text('')
@@ -867,12 +890,12 @@ export struct CloudSyncSettings {
 
             /* ── 云同步（概览 + 三段进度，docs/313 §4.2 / §5）──── */
             if (this.engineState.signedIn) {
-              SettingGroup({ title: '云同步' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_title')) }) {
                 SettingLine({
-                  title: '开启云同步',
+                  title: this.tr($r('app.string.platform_sync_enable')),
                   subtitle: this.engineState.enabled
-                    ? '数据变更后自动同步到云端'
-                    : '关闭后仅在本机保存，不会上传'
+                    ? this.tr($r('app.string.platform_sync_enable_on'))
+                    : this.tr($r('app.string.platform_sync_enable_off'))
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.engineState.enabled })
                     /* AR-14：开关自身可读名（标题在相邻 SettingLine，不合并则开关匿名） */
@@ -889,11 +912,11 @@ export struct CloudSyncSettings {
                  * 用户需要知道"我现在是往上备份，还是往下取东西"。
                  */
                 SettingLine({
-                  title: '上传本机数据',
+                  title: this.tr($r('app.string.platform_sync_upload_title')),
                   subtitle: this.engineState.lastSyncText.length > 0
-                    ? this.engineState.lastSyncText : '尚未同步过'
+                    ? this.engineState.lastSyncText : this.tr($r('app.string.platform_sync_not_synced_yet'))
                 }) {
-                  Button('上传')
+                  Button($r('app.string.platform_sync_upload'))
                     .fontSize(Fs.SECONDARY)
                     .enabled(this.engineState.enabled && !this.busy)
                     .onClick((): void => {
@@ -902,11 +925,11 @@ export struct CloudSyncSettings {
                 }
 
                 SettingLine({
-                  title: '拉取并导入',
-                  subtitle: '从云端取回内容，校验后放回本机（可打开才算成功）',
+                  title: this.tr($r('app.string.platform_sync_pull_import')),
+                  subtitle: this.tr($r('app.string.platform_sync_pull_desc')),
                   showDivider: false
                 }) {
-                  Button('拉取')
+                  Button($r('app.string.platform_sync_pull'))
                     .fontSize(Fs.SECONDARY)
                     .enabled(this.engineState.enabled && !this.busy)
                     .onClick((): void => {
@@ -928,31 +951,31 @@ export struct CloudSyncSettings {
               }
 
               /* ── 同步内容清单（docs/313 §4.3）──────────────────────── */
-              SettingGroup({ title: '同步内容' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_content_group')) }) {
                 SettingLine({
-                  title: '会话记录与附件',
+                  title: this.tr($r('app.string.platform_sync_scope_sessions')),
                   /*
                    * 两段信息拼在一起：**已同步**（同步表里的真实计数）
                    * 与 **本机待同步**（扫描结果）。
                    * 只说"已同步"会让用户以为全部传完了；只说"待同步"又看不到进度。
                    */
-                  subtitle: `${this.kindText('session')} · 本机${this.syncScopeText()}`,
+                  subtitle: `${this.kindText('session')}${this.tr($r('app.string.platform_sync_pending_prefix'))}${this.syncScopeText()}`,
                   showDivider: true
                 }) {
                   Text('')
                 }
                 SettingLine({
-                  title: '技能',
+                  title: this.tr($r('app.string.platform_sync_scope_skills')),
                   subtitle: this.kindText('skill'),
                   showDivider: true
                 }) {
                   Text('')
                 }
                 SettingLine({
-                  title: '插件清单',
+                  title: this.tr($r('app.string.platform_sync_scope_plugins')),
                   subtitle: this.engineState.pluginCount > 0
-                    ? `${this.engineState.pluginCount} 个插件（只记安装地址）`
-                    : '本机未安装用户插件',
+                    ? this.trf($r('app.string.platform_sync_plugin_count_note'), [String(this.engineState.pluginCount)])
+                    : this.tr($r('app.string.platform_sync_no_user_plugins')),
                   showDivider: false
                 }) {
                   Text('')
@@ -960,12 +983,12 @@ export struct CloudSyncSettings {
               }
 
               /* ── 插件（docs/310：同步清单，到端重装）────────────── */
-              SettingGroup({ title: '插件' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_plugins_group')) }) {
                 SettingLine({
-                  title: '同步已装插件',
+                  title: this.tr($r('app.string.platform_sync_plugins_title')),
                   subtitle: this.engineState.pluginCount > 0
-                    ? `本机已装 ${this.engineState.pluginCount} 个用户插件，换设备后按清单自动重装`
-                    : '本机没有安装用户插件',
+                    ? this.trf($r('app.string.platform_sync_installed_auto'), [String(this.engineState.pluginCount)])
+                    : this.tr($r('app.string.platform_sync_no_plugins_installed')),
                   showDivider: false
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
@@ -973,7 +996,7 @@ export struct CloudSyncSettings {
                     .onChange((on: boolean): void => {
                       this.pluginSyncOn = on;
                       if (on && this.engineState.pluginCount === 0) {
-                        this.setNotice('本机没有可同步的插件', true);
+                        this.setNotice(this.tr($r('app.string.platform_sync_nothing_to_sync')), true);
                       }
                     })
                     .enabled(!this.busy && this.engineState.pluginCount > 0)
@@ -982,11 +1005,11 @@ export struct CloudSyncSettings {
 
               /* ── 数据说明（合规：让用户知道什么会上云）────────── */
               Column({ space: Sp.XS }) {
-                Text('同步范围')
+                Text($r('app.string.platform_sync_scope_title'))
                   .fontSize(Fs.SECONDARY)
                   .fontColor($r('sys.color.font_secondary'))
-                Text('仅同步会话记录与工作区文件索引；应用缓存、核心运行库不会上传。'
-                  + '云侧数据归属于你的华为账号，退出登录后本机数据不受影响。')
+                Text(this.tr($r('app.string.platform_sync_data_note_1'))
+                  + this.tr($r('app.string.platform_sync_data_note_2')))
                   .fontSize(Fs.CAPTION)
                   .fontColor($r('sys.color.font_tertiary'))
                   .lineHeight(Fs.CAPTION * 1.5)
@@ -1001,22 +1024,22 @@ export struct CloudSyncSettings {
                * 完整闭环：检查云端清单 → 列出本机缺哪些 → 用户勾选 → 逐个安装 → 提示重启。
                * **不自动安装**：插件组合影响应用能否启动，不替用户做决定。
                */
-              SettingGroup({ title: '插件' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_plugins_group')) }) {
                 SettingLine({
-                  title: '本机已装',
+                  title: this.tr($r('app.string.platform_sync_installed_title')),
                   subtitle: this.engineState.pluginCount > 0
-                    ? `${this.engineState.pluginCount} 个用户插件`
-                    : '没有安装用户插件',
+                    ? this.trf($r('app.string.platform_sync_user_plugin_count'), [String(this.engineState.pluginCount)])
+                    : this.tr($r('app.string.platform_sync_none_installed')),
                   showDivider: true
                 }) {
                   Text('')
                 }
                 SettingLine({
-                  title: '从云端恢复插件',
+                  title: this.tr($r('app.string.platform_sync_restore_title')),
                   subtitle: this.pluginRestoreText,
                   showDivider: this.pluginCandidates.length > 0
                 }) {
-                  Button(this.checkingPlugins ? '检查中…' : '检查')
+                  Button(this.checkingPlugins ? $r('app.string.platform_sync_checking') : $r('app.string.platform_sync_check'))
                     .fontSize(Fs.SECONDARY)
                     .enabled(!this.busy && !this.checkingPlugins)
                     .onClick((): void => {
@@ -1060,11 +1083,11 @@ export struct CloudSyncSettings {
                   }, (p: PluginSpec) => p.name)
 
                   SettingLine({
-                    title: '安装选中插件',
+                    title: this.tr($r('app.string.platform_sync_install_selected')),
                     subtitle: this.pluginInstallText,
                     showDivider: false
                   }) {
-                    Button('安装')
+                    Button($r('app.string.platform_sync_install'))
                       .fontSize(Fs.SECONDARY)
                       .enabled(!this.busy && this.pluginPicked.size > 0)
                       .onClick((): void => {
@@ -1119,12 +1142,13 @@ export struct CloudSyncSettings {
   private syncScopeText(): string {
     const s: SyncScopeSummary | null = this.summary;
     if (s === null) {
-      return '尚未统计';
+      return this.tr($r('app.string.platform_sync_stats_pending'));
     }
     if (s.sessionCount === 0) {
-      return '暂无会话记录';
+      return this.tr($r('app.string.platform_sync_no_sessions'));
     }
-    return `${s.sessionCount} 个会话 · 共 ${this.bytesText(s.totalBytes)}`;
+    return this.trf($r('app.string.platform_sync_sessions_summary'),
+      [String(s.sessionCount), this.bytesText(s.totalBytes)]);
   }
 
   private bytesText(bytes: number): string {

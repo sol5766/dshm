@@ -742,7 +742,7 @@ function selfTest(texts) {
       'if (sameSession && !desktopConversationStructureChanged(previousChat, snapshot)) {', 'if (false) {')],
     ['Workspace 未给面板接窄通道', (t) => mutate(t, 'workspace', 'live: this.chatLive,\n', '')],
     ['面板窄通道忽略会话校验', (t) => mutate(t, 'pane',
-      'live.sessionId === snapshot.sessionId) {\n      return live;', 'true) {\n      return live;')],
+      'live.sessionId === snapshot.sessionId) {\n      result = live;', 'true) {\n      result = live;')],
     ['面板实时读取忽略窄通道', (t) => mutate(t, 'pane',
       "return live !== undefined ? live.partial : (this.snapshot?.partial ?? '');",
       "return this.snapshot?.partial ?? '';")],

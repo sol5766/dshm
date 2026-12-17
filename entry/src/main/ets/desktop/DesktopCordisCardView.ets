@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { copyText } from 'platform';
 import { desktopCordisCardIcon, desktopCordisCardStatus, desktopCordisCardTitle, desktopCordisOwner }
   from './DesktopCordisCards';
@@ -24,11 +25,36 @@ export struct DesktopCordisCardView {
   @State private wrap: boolean = true;
   @State private reading: string = '';
   @State private webRequired: boolean = false;
-  @State private runProblem: string = '';
+  @State @Watch('runProblemChanged') private runProblem: string = '';
   private snapshot?: DesktopCordisSnapshot;
   private unwatch?: () => void;
+  private active: boolean = true;
+  private lastAnnounced: string = '';
+
+  private announce(message: string): void {
+    const text = message.trim();
+    if (!this.active || text === '') { return; }
+    const token = 'run-problem\u0000' + text;
+    if (token === this.lastAnnounced) { return; }
+    this.lastAnnounced = token;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private runProblemChanged(): void {
+    const text = this.runProblem.trim();
+    if (text === '') { this.lastAnnounced = ''; return; }
+    this.announce(text);
+  }
 
   aboutToAppear(): void {
+    this.active = true;
     this.updateCard();
     this.unwatch = this.runtime?.watch((snapshot: DesktopCordisSnapshot): void => {
       this.snapshot = snapshot;
@@ -36,7 +62,7 @@ export struct DesktopCordisCardView {
     });
   }
 
-  aboutToDisappear(): void { this.unwatch?.(); }
+  aboutToDisappear(): void { this.active = false; this.unwatch?.(); }
 
   private openWeb(): void {
     const card = this.card;
@@ -102,15 +128,26 @@ export struct DesktopCordisCardView {
 
   private expandable(): boolean { return !!(this.card?.hostCode || this.card?.clientCode || this.card?.output); }
 
-  /** 页签左右方向键在启用项间切换（SegmentedControl.tsx:27-53 的漫游模式，焦点跟到新页签）。 */
+  /** WAI-ARIA tabs（SegmentedControl.tsx:31-52）：方向键/Home/End 在可用项间漫游，焦点跟到新页签。 */
   private sourceTabKey(clientTab: boolean, event: KeyEvent): boolean {
     if (event.type !== KeyType.Down) { return false; }
     const code = event.keyCode;
-    if (code !== KeyCode.KEYCODE_DPAD_LEFT && code !== KeyCode.KEYCODE_DPAD_RIGHT) { return false; }
+    const home = code === KeyCode.KEYCODE_MOVE_HOME;
+    const end = code === KeyCode.KEYCODE_MOVE_END;
+    const next = code === KeyCode.KEYCODE_DPAD_RIGHT || code === KeyCode.KEYCODE_DPAD_DOWN;
+    const previous = code === KeyCode.KEYCODE_DPAD_LEFT || code === KeyCode.KEYCODE_DPAD_UP;
+    if (!home && !end && !next && !previous) { return false; }
     event.stopPropagation();
-    const targetClient = !clientTab;
-    if (targetClient && !this.card?.clientCode) { return true; }
-    if (!targetClient && !this.card?.hostCode) { return true; }
+    const hasClient = !!this.card?.clientCode;
+    const hasHost = !!this.card?.hostCode;
+    if (!hasClient && !hasHost) { return true; }
+    let targetClient = false;
+    if (home) { targetClient = hasClient; }
+    else if (end) { targetClient = !hasHost; }
+    else { targetClient = !clientTab; }
+    if (targetClient && !hasClient) { targetClient = false; }
+    if (!targetClient && !hasHost) { targetClient = true; }
+    if (targetClient === clientTab) { return true; }
     this.clientSource = targetClient;
     this.getUIContext().getFocusController().requestFocus((targetClient ? 'desktopCordisSourceClient-' :
       'desktopCordisSourceHost-') + (this.card?.id ?? ''));
@@ -163,6 +200,7 @@ export struct DesktopCordisCardView {
   @Builder
   private SourceTabs() {
     Row({ space: 3 }) {
+      Row({ space: 3 }) {
       Button('Client', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(Fs.CAPTION)
         .key('desktopCordisSourceClient-' + this.card?.id).id('desktopCordisSourceClient-' + this.card?.id)
         .enabled(!!this.card?.clientCode).accessibilitySelected(this.clientSource)
@@ -177,6 +215,7 @@ export struct DesktopCordisCardView {
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(false, event))
         .onClick((): void => { this.clientSource = false; }).hoverEffect(HoverEffect.Auto)
+      }.accessibilityRole(AccessibilityRoleType.TAB_BAR)
       Blank()
       Button($r('app.string.desktop_cordis_card_wrap'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .height(28).fontSize(Fs.MICRO).accessibilitySelected(this.wrap)
@@ -187,7 +226,7 @@ export struct DesktopCordisCardView {
       }.width(30).height(28).padding(0).accessibilityText($r('app.string.desktop_trace_copy'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { copyText(this.source()); }).hoverEffect(HoverEffect.Auto)
-    }.width('100%').accessibilityRole(AccessibilityRoleType.TAB_BAR)
+    }.width('100%')
   }
 
   @Builder

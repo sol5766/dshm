@@ -710,7 +710,8 @@ export struct SettingRow {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 4 }) {
               Text(this.valueLabelOf(this.item)).fontSize(Fs.COMPACT).lineHeight(20)
-                .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
+                .fontColor(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0 ?
+                  $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               if (!this.item.readOnly) {
                 Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
@@ -728,9 +729,13 @@ export struct SettingRow {
           .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
           // 只读/不可写/无可选项时与 Toggle 一致地禁用：不进 Tab 序列、不弹无效菜单（fields.tsx:86,104 disabled）。
           .enabled(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0)
-          // 键盘可达：Button 默认带按钮角色与 Enter/Space 触发；补可读名与焦点环（PreferenceRow.tsx:31-38）。
-          .accessibilityText(this.valueLabelOf(this.item))
-          .accessibilityDescription(this.labelOf(this.item))
+          // 键盘可达：Button 默认带按钮角色与 Enter/Space 触发；读屏顺序对齐 WebUI 的 `<label for>` + 值：
+          // 先字段名、后当前值（fields.tsx:68,95-104；R13 a11y #14）。
+          // R12-12 为消除"可聚焦死按钮"改真禁用；Button 禁用态默认 0.4 会叠加手动的 font_tertiary，
+          // 而 WebUI `.input:disabled` 只换字色、背景/描边不变（fields.module.css:132-135）⇒ 显式还原整钮不透明度。
+          .opacity(1)
+          .accessibilityText(this.labelOf(this.item))
+          .accessibilityDescription(this.valueLabelOf(this.item))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
         }
       } else if (this.item.kind === SettingKind.STRUCT) {
@@ -747,6 +752,8 @@ export struct SettingRow {
         .borderRadius(Radius.M)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .systemMaterial(controlMaterial())
+        // R13 R-03：Button 禁用态默认 0.4 会叠加手动 font_tertiary；WebUI `.input:disabled` 只换字色（fields.module.css:132-135）。
+        .opacity(1)
         // 只读项禁用（不退化为可聚焦死按钮）；字段名/当前值语义与 CHOICE 同口径（fields.tsx:68,95-104）。
         .enabled(!this.item.readOnly)
         .accessibilityText(this.labelOf(this.item))
@@ -774,6 +781,8 @@ export struct SettingRow {
         .borderRadius(Radius.M)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .systemMaterial(controlMaterial())
+        // R13 R-03：同 STRUCT，显式不透明以对齐 WebUI 禁用只换字色。
+        .opacity(1)
         // 只读项禁用；补字段名与当前值语义（fields.tsx:68,95-104）。
         .enabled(!this.item.readOnly)
         .accessibilityText(this.labelOf(this.item))

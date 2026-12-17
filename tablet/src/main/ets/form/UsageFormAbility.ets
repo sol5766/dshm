@@ -37,13 +37,13 @@ export default class UsageFormAbility extends FormExtensionAbility {
       }
     }
     hilog.info(DOMAIN, TAG, 'onAddForm formId=%{public}s', formId);
-    return formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir)));
+    return formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir), this.context.resourceManager));
   }
 
   onUpdateForm(formId: string): void {
     const filesDir: string = this.context.filesDir;
     const data: formBindingData.FormBindingData =
-      formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir)));
+      formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir), this.context.resourceManager));
     formProvider.updateForm(formId, data).catch((error: BusinessError) => {
       hilog.warn(DOMAIN, TAG, 'onUpdateForm 更新失败 code=%{public}d msg=%{public}s', error.code, error.message);
     });

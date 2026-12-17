@@ -40,6 +40,8 @@ export struct DesktopPermissionDefault {
   @State private menuOpen: boolean = false;
   /** 弹窗关闭钮 hover 底（Modal.module.css:117-121 interactive-bg-hover）。 */
   @State private closeHovered: boolean = false;
+  @State private cancelHovered: boolean = false;
+  @State private confirmHovered: boolean = false;
   private active: boolean = false;
   private dialogId: number = -1;
   private dialogVersion: number = 0;
@@ -226,17 +228,30 @@ export struct DesktopPermissionDefault {
         }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 24, right: 24 }).margin({ top: 16 })
       }
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_default_permission_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
+        // RiskConfirmation.tsx:54-59 `Button variant="outline"| "primary"` md（Button.module.css `.button` 14/22、pad 0 14、r12、
+        // `.md` h36、outline 0.5 border-l3 + hover interactive-bg-hover、primary label-primary 底 + foreground 字 + hover primary-hover、disabled .4）。
+        Button($r('app.string.desktop_default_permission_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary'))
           .key('desktopDefaultPermissionRiskCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
+          .padding({ left: 14, right: 14, top: 0, bottom: 0 })
+          .backgroundColor(this.cancelHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .constraintSize({ minWidth: 72 })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.Auto)
-        Button($r('app.string.desktop_default_permission_confirm_enable'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+          .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
+          .onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.None)
+        Button($r('app.string.desktop_default_permission_confirm_enable'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
           .key('desktopDefaultPermissionRiskConfirm').height(36).borderRadius(Radius.M)
+          .padding({ left: 14, right: 14, top: 0, bottom: 0 })
+          .backgroundColor(this.confirmHovered && this.acknowledged && this.writable && !this.saving ?
+            $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
           .constraintSize({ minWidth: 136 })
           .enabled(this.acknowledged && this.writable && !this.saving)
+          .opacity(this.acknowledged && this.writable && !this.saving ? 1 : 0.4)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.confirmFullAccess(); }).hoverEffect(HoverEffect.Auto)
+          .onHover((hovered: boolean): void => { this.confirmHovered = hovered; })
+          .onClick((): void => { this.confirmFullAccess(); }).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 }).margin({ top: 20 })
     }.key('desktopDefaultPermissionRisk').width('100%').padding({ bottom: 24 })
       // Modal.tsx:67-69：role=dialog + aria-modal + aria-label=title（风险确认框，保留现有 Escape/focusable）。

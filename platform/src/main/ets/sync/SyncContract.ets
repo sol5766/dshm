@@ -28,6 +28,7 @@
  *
  * @module sync/SyncContract
  */
+import { t, tf } from '../system/Strings';
 
 /** 云侧**容器名**（官方要求 = 本地库名去掉 `.db`，大小写一致）。 */
 export const SYNC_CONTAINER: string = 'DSHM';
@@ -79,7 +80,7 @@ export const SYNC_COLUMN_COUNT: number = 12;
 export const SYNC_COLUMNS: SyncColumn[] = [
   {
     name: 'unit_id', type: SyncColumnType.TEXT, primaryKey: true, cloud: true,
-    note: '端侧去重主键；形如 kind/workspaceId/key，全局唯一文本，禁止自增'
+    note: 'Client dedup primary key; shaped kind/workspaceId/key, globally unique text, must not auto-increment'
   },
   {
     name: 'kind', type: SyncColumnType.TEXT, primaryKey: false, cloud: true,
@@ -87,43 +88,43 @@ export const SYNC_COLUMNS: SyncColumn[] = [
   },
   {
     name: 'workspace_id', type: SyncColumnType.TEXT, primaryKey: false, cloud: true,
-    note: '稳定工作区 ID（不是本机绝对路径）'
+    note: 'Stable workspace ID (not a local absolute path)'
   },
   {
     name: 'session_id', type: SyncColumnType.TEXT, primaryKey: false, cloud: true,
-    note: '会话类记录的会话 ID；其它类型留空'
+    note: 'Session ID for session records; empty for other types'
   },
   {
     name: 'version', type: SyncColumnType.INTEGER, primaryKey: false, cloud: true,
-    note: '会话代际号；其它类型为 0'
+    note: 'Session generation number; 0 for other types'
   },
   {
     name: 'sha256', type: SyncColumnType.TEXT, primaryKey: false, cloud: true,
-    note: '内容字节校验（64 位小写十六进制）'
+    note: 'Content byte checksum (64 lowercase hex characters)'
   },
   {
     name: 'bytes', type: SyncColumnType.INTEGER, primaryKey: false, cloud: true,
-    note: '文件字节数'
+    note: 'File size in bytes'
   },
   {
     name: 'updated_at', type: SyncColumnType.INTEGER, primaryKey: false, cloud: true,
-    note: '内容修改时间（毫秒）；不是上传时间'
+    note: 'Content modification time (ms); not the upload time'
   },
   {
     name: 'metadata', type: SyncColumnType.TEXT, primaryKey: false, cloud: true,
-    note: '有 schema 的小 JSON（显示名/原文件名/格式代际）；不放密钥、不放本机路径'
+    note: 'Small JSON with schema (display name/original filename/format generation); no secrets, no local paths'
   },
   {
     name: 'payload', type: SyncColumnType.ASSET, primaryKey: false, cloud: true,
-    note: '**云侧必须选 Asset**；Asset.size 全链路统一为字节数、非负整数的字符串'
+    note: '**Must be Asset on the cloud side**; Asset.size is bytes as a non-negative integer string across the whole pipeline'
   },
   {
     name: 'device_id', type: SyncColumnType.TEXT, primaryKey: false, cloud: true,
-    note: '本机稳定设备标识（型号+短哈希，不用序列号/IMEI）'
+    note: 'Stable local device ID (model + short hash; no serial number/IMEI)'
   },
   {
     name: 'uploaded_at', type: SyncColumnType.INTEGER, primaryKey: false, cloud: true,
-    note: '本次上传时间（毫秒）；与 updated_at 分开，用于按设备+日期恢复'
+    note: 'Upload time for this sync (ms); separate from updated_at, used for restore by device + date'
   }
 ];
 
@@ -178,7 +179,7 @@ export function cloudFieldNames(): string[] {
 export function contractProblems(): string[] {
   const problems: string[] = [];
   if (SYNC_COLUMNS.length !== SYNC_COLUMN_COUNT) {
-    problems.push(`列数应为 ${SYNC_COLUMN_COUNT}，实际 ${SYNC_COLUMNS.length}`);
+    problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_count'), [String(SYNC_COLUMN_COUNT), String(SYNC_COLUMNS.length)], "'Column count should be ' + SYNC_COLUMN_COUNT + ', got ' + SYNC_COLUMNS.length"));
   }
   const seen: Set<string> = new Set<string>();
   let pkCount: number = 0;
@@ -186,47 +187,47 @@ export function contractProblems(): string[] {
   for (let i: number = 0; i < SYNC_COLUMNS.length; i++) {
     const c: SyncColumn = SYNC_COLUMNS[i];
     if (seen.has(c.name)) {
-      problems.push(`列名重复：${c.name}`);
+      problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_duplicate'), [c.name], "'Duplicate column name: ' + c.name"));
     }
     seen.add(c.name);
     if (c.primaryKey) {
       pkCount++;
       if (c.name !== 'unit_id') {
-        problems.push(`主键必须是 unit_id，实际是 ${c.name}`);
+        problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_pk_name'), [c.name], "'Primary key must be unit_id, got ' + c.name"));
       }
       if (c.type !== SyncColumnType.TEXT) {
-        problems.push(`主键必须是 TEXT（全局唯一文本），实际是 ${c.type}`);
+        problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_pk_type'), [String(c.type)], "'Primary key must be TEXT (globally unique text), got ' + c.type"));
       }
     }
     if (c.type === SyncColumnType.ASSET) {
       assetCount++;
       if (c.name !== 'payload') {
-        problems.push(`Asset 列只允许 payload，实际是 ${c.name}`);
+        problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_asset_name'), [c.name], "'Only payload may be an Asset column, got ' + c.name"));
       }
     }
     if (!c.cloud) {
-      problems.push(`列 ${c.name} 未声明为云侧字段（云侧缺列会直接导致 schema 不一致）`);
+      problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_not_cloud'), [c.name], "'Column ' + c.name + ' is not declared as a cloud field (missing cloud columns break schema consistency)'"));
     }
   }
   if (pkCount !== 1) {
-    problems.push(`必须有且只有 1 个主键，实际 ${pkCount} 个`);
+    problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_pk_count'), [String(pkCount)], "'There must be exactly 1 primary key, got ' + pkCount"));
   }
   if (assetCount !== 1) {
-    problems.push(`必须有且只有 1 个 Asset 列（payload），实际 ${assetCount} 个`);
+    problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_asset_count'), [String(assetCount)], "'There must be exactly 1 Asset column (payload), got ' + assetCount"));
   }
   /* 官方硬约束：端云同步不接受 NOT NULL */
   if (syncTableDdl().indexOf('NOT NULL') >= 0) {
-    problems.push('DDL 出现 NOT NULL（官方明文：端云同步不接受）');
+    problems.push(t(undefined, $r('app.string.platform_sync_contract_problem_not_null'), "DDL contains NOT NULL (official docs: device-cloud sync does not accept NOT NULL)"));
   }
   /* AGC 数据类型名只接受合法字母数字（下划线会让 AnalysisSchema 报 -1003） */
   if (!/^[A-Za-z0-9]+$/.test(SYNC_CLOUD_OBJECT_TYPE)) {
-    problems.push(`云侧数据类型名必须是纯字母数字：${SYNC_CLOUD_OBJECT_TYPE}`);
+    problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_object_type'), [SYNC_CLOUD_OBJECT_TYPE], "'Cloud data type name must be alphanumeric: ' + SYNC_CLOUD_OBJECT_TYPE"));
   }
   if (SYNC_DB_NAME !== `${SYNC_CONTAINER}.db`) {
-    problems.push(`本地库名必须是容器名 + .db：${SYNC_DB_NAME} vs ${SYNC_CONTAINER}`);
+    problems.push(tf(undefined, $r('app.string.platform_sync_contract_problem_db_name'), [SYNC_DB_NAME, SYNC_CONTAINER], "'Local database name must be container name + .db: ' + SYNC_DB_NAME + ' vs ' + SYNC_CONTAINER"));
   }
   if (SYNC_TABLE_NAME.length === 0) {
-    problems.push('本地表名为空');
+    problems.push(t(undefined, $r('app.string.platform_sync_contract_problem_empty_table'), "Local table name is empty"));
   }
   return problems;
 }
@@ -237,23 +238,41 @@ export function contractProblems(): string[] {
  * 门禁 `tools/check-sync-contract.mjs` 打印它；排障时也把它贴进报告，
  * 避免"控制台里到底该填什么"靠记忆。
  */
+function columnNoteText(name: string): string {
+  switch (name) {
+    case 'unit_id': return t(undefined, $r('app.string.platform_sync_col_unit_id_note'), "Client dedup primary key; shaped kind/workspaceId/key, globally unique text, must not auto-increment");
+    case 'workspace_id': return t(undefined, $r('app.string.platform_sync_col_workspace_id_note'), "Stable workspace ID (not a local absolute path)");
+    case 'session_id': return t(undefined, $r('app.string.platform_sync_col_session_id_note'), "Session ID for session records; empty for other types");
+    case 'version': return t(undefined, $r('app.string.platform_sync_col_version_note'), "Session generation number; 0 for other types");
+    case 'sha256': return t(undefined, $r('app.string.platform_sync_col_sha256_note'), "Content byte checksum (64 lowercase hex characters)");
+    case 'bytes': return t(undefined, $r('app.string.platform_sync_col_bytes_note'), "File size in bytes");
+    case 'updated_at': return t(undefined, $r('app.string.platform_sync_col_updated_at_note'), "Content modification time (ms); not the upload time");
+    case 'metadata': return t(undefined, $r('app.string.platform_sync_col_metadata_note'), "Small JSON with schema (display name/original filename/format generation); no secrets, no local paths");
+    case 'payload': return t(undefined, $r('app.string.platform_sync_col_payload_note'), "**Must be Asset on the cloud side**; Asset.size is bytes as a non-negative integer string across the whole pipeline");
+    case 'device_id': return t(undefined, $r('app.string.platform_sync_col_device_id_note'), "Stable local device ID (model + short hash; no serial number/IMEI)");
+    case 'uploaded_at': return t(undefined, $r('app.string.platform_sync_col_uploaded_at_note'), "Upload time for this sync (ms); separate from updated_at, used for restore by device + date");
+    case 'kind': return 'session / attachment / skill / plugin_manifest / workspace';
+    default: return '';
+  }
+}
+
 export function contractText(): string {
   const lines: string[] = [];
-  lines.push('AGC 云空间（端云同步）配置 —— 必须与本地逐字一致');
-  lines.push(`容器名            ：${SYNC_CONTAINER}`);
-  lines.push(`数据类型名        ：${SYNC_CLOUD_OBJECT_TYPE}   （只允许字母数字）`);
-  lines.push(`「本地表名称」    ：${SYNC_TABLE_NAME}`);
-  lines.push(`端侧去重主键      ：unit_id`);
-  lines.push(`字段数            ：${SYNC_COLUMN_COUNT}（全部可选，**任何字段都不要勾 NOT NULL**）`);
+  lines.push(t(undefined, $r('app.string.platform_sync_contract_text_title'), "AGC Cloud Space (device-cloud sync) configuration — must match the local schema verbatim"));
+  lines.push(tf(undefined, $r('app.string.platform_sync_contract_text_container'), [SYNC_CONTAINER], "'Container            : ' + SYNC_CONTAINER"));
+  lines.push(tf(undefined, $r('app.string.platform_sync_contract_text_object_type'), [SYNC_CLOUD_OBJECT_TYPE], "'Data type            : ' + SYNC_CLOUD_OBJECT_TYPE + '   (alphanumeric only)'"));
+  lines.push(tf(undefined, $r('app.string.platform_sync_contract_text_table_name'), [SYNC_TABLE_NAME], "'Local table name     : ' + SYNC_TABLE_NAME"));
+  lines.push(t(undefined, $r('app.string.platform_sync_contract_text_primary_key'), "Dedup primary key    : unit_id"));
+  lines.push(tf(undefined, $r('app.string.platform_sync_contract_text_field_count'), [String(SYNC_COLUMN_COUNT)], "'Field count          : ' + SYNC_COLUMN_COUNT + ' (all optional; do NOT check NOT NULL on any field)'"));
   lines.push('');
-  lines.push('字段名            类型       说明');
+  lines.push(t(undefined, $r('app.string.platform_sync_contract_text_header_row'), "Field              Type       Description"));
   for (let i: number = 0; i < SYNC_COLUMNS.length; i++) {
     const c: SyncColumn = SYNC_COLUMNS[i];
     const type: string = c.type === SyncColumnType.ASSET ? 'Asset' : String(c.type);
-    lines.push(`${c.name.padEnd(18)}${type.padEnd(11)}${c.note}`);
+    lines.push(c.name.padEnd(18) + type.padEnd(11) + columnNoteText(c.name));
   }
   lines.push('');
-  lines.push('本地建表 DDL（由本契约生成，勿手改）：');
+  lines.push(t(undefined, $r('app.string.platform_sync_contract_text_ddl_title'), "Local DDL (generated by this contract; do not edit by hand):"));
   lines.push(syncTableDdl());
   return lines.join('\n');
 }

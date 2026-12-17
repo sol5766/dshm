@@ -7,7 +7,9 @@ import { desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopReferenceAction } from './DesktopReferenceActions';
 import { desktopReferenceText } from './DesktopReferences';
 import type { DesktopFileReferenceOffer } from './DesktopReferenceActions';
-import type { DesktopConversation, DesktopConversationSnapshot } from './DesktopConversation';
+import type { DesktopConversation, DesktopConversationLiveSnapshot, DesktopConversationSnapshot } from './DesktopConversation';
+import { desktopConversationLiveSnapshot, desktopConversationStructureChanged,
+  sameDesktopConversationLiveSnapshot } from './DesktopConversation';
 import type { DesktopDockConversation, DesktopWorkspaceData } from './DesktopWorkspaceData';
 import type { DesktopDraftAttachment, DesktopMediaAttachment } from './DesktopAttachments';
 import type { DesktopComposerDraft } from './DesktopDraftReferences';
@@ -89,6 +91,7 @@ export struct DesktopDockChatPane {
   @Prop sessionOpenInApp?: DesktopOpenInAppMenu;
   @Prop summaries: SessionListItem[] = [];
   @State private snapshot?: DesktopConversationSnapshot = undefined;
+  @State private live?: DesktopConversationLiveSnapshot = undefined;
   @State private interactions: DesktopInteraction[] = [];
   @State private draft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
   @State private attachments: DesktopDraftAttachment[] = [];
@@ -104,6 +107,7 @@ export struct DesktopDockChatPane {
     this.generation++;
     const binding = this.binding;
     this.binding = undefined;
+    this.live = undefined;
     binding?.close();
   }
 
@@ -112,6 +116,7 @@ export struct DesktopDockChatPane {
     if (!this.shown || target === undefined) {
       this.release();
       this.snapshot = undefined;
+      this.live = undefined;
       this.referenceOffer = undefined;
       return;
     }
@@ -122,9 +127,16 @@ export struct DesktopDockChatPane {
     this.attachments = this.actions?.readAttachments(target.id) ?? [];
     this.binding = this.data?.createDockConversation((snapshot: DesktopConversationSnapshot): void => {
       if (generation !== this.generation || snapshot.sessionId !== target.id) { return; }
-      const previous = this.snapshot?.timelineCommandOpen ?? 0;
-      this.snapshot = snapshot;
-      if (snapshot.timelineCommandOpen > previous) { this.actions?.openTimeline(target, this.title, '', ''); }
+      const previousSnapshot = this.snapshot;
+      const previous = previousSnapshot?.timelineCommandOpen ?? 0;
+      const nextLive = desktopConversationLiveSnapshot(snapshot);
+      // P-01：结构未变时保持 snapshot 引用不动，只经窄 live 通道驱动面板；结构变了才整快照替换。
+      if (previousSnapshot === undefined || previousSnapshot.sessionId !== snapshot.sessionId ||
+        desktopConversationStructureChanged(previousSnapshot, snapshot)) {
+        this.snapshot = snapshot;
+        if (snapshot.timelineCommandOpen > previous) { this.actions?.openTimeline(target, this.title, '', ''); }
+      }
+      if (!sameDesktopConversationLiveSnapshot(this.live, nextLive)) { this.live = nextLive; }
     }, (items: DesktopInteraction[]): void => {
       if (generation === this.generation) { this.interactions = items; }
     });
@@ -261,7 +273,7 @@ export struct DesktopDockChatPane {
       if (this.shown && this.snapshot !== undefined && this.target !== undefined) {
         DesktopConversationPane({ host: this.data?.actions, cordis: this.data?.cordis, replyMedia: this.replyMedia,
           developerTools: this.developerTools,
-          snapshot: this.snapshot, embedded: true, sessionTitleActions: this.sessionTitleActions,
+          snapshot: this.snapshot, live: this.live, embedded: true, sessionTitleActions: this.sessionTitleActions,
           settledLinkFocusOwner: this.dockSettledLinkFocusOwner(),
           settledLinkFocusOccurrence: this.settledLinkFocusOccurrence,
           onSettledKeyboardLink: this.dockSettledKeyboardLink(),

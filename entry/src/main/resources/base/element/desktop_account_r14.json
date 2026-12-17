@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "desktop_account_r14_shortcut_meta_key_issue",
+      "value": "系统键无法用于 ArkUI 快捷键。"
+    },
+    {
+      "name": "desktop_account_r14_shortcut_max_two_keys",
+      "value": "最多两枚主键：请松开后重新录制。"
+    }
+  ]
+}

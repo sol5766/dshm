@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "desktop_account_r14_shortcut_meta_key_issue",
+      "value": "System keys cannot be used as ArkUI shortcuts."
+    },
+    {
+      "name": "desktop_account_r14_shortcut_max_two_keys",
+      "value": "At most two primary keys: release and record again."
+    }
+  ]
+}

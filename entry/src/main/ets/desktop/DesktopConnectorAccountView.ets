@@ -98,7 +98,8 @@ export struct DesktopConnectorAccountView {
       .backgroundColor(action.variant === 'primary' ?
         (this.hoveredAction === this.actionKey(action) && this.actionsEnabled ?
           $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary')) :
-        (action.variant !== 'ghost' && this.hoveredAction === this.actionKey(action) && this.actionsEnabled ?
+        // R13 V-15：ghost 同样吃 interactive-bg-hover（Button.module.css:63-65 `.ghost:hover`），此前把 ghost 排除在外。
+        (this.hoveredAction === this.actionKey(action) && this.actionsEnabled ?
           $r('app.color.desktop_surface_hover') : Color.Transparent))
       .fontColor(action.variant === 'primary' ? $r('app.color.desktop_surface_label_primary_foreground') :
         $r('sys.color.font_primary'))
@@ -168,6 +169,8 @@ export struct DesktopConnectorDialog {
   prompt: DesktopConnectorPrompt = { title: '', body: '', label: '' };
   onDismiss: () => void = (): void => {};
   onConfirm: () => void = (): void => {};
+  /** R13 V-09：ghost/primary md 两个对话框钮的 hover 泳道。 */
+  @State private hoveredDialog: string = '';
 
   /** WebUI connector-account components.tsx:98,266 `Modal onClose={onDismiss}`：无修饰 Escape 仅关闭，不触发确认动作。 */
   private dialogEscape(event: KeyEvent): boolean {
@@ -188,14 +191,35 @@ export struct DesktopConnectorDialog {
       if (this.prompt.body) {
         Text(this.prompt.body).width('100%').fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
       }
+      // R13 V-09：components.tsx:99-101（cancel=ghost md、confirm=primary md）与 :266-270（activation 层同规格）。
+      // Button.module.css：md = h36/r12/14-22/pad 0 14；ghost = 透明底 + hover interactive-bg-hover（desktop_surface_hover）；
+      // primary = button-primary-fill（desktop_action_fill）+ foreground + hover primary-hover；禁用 opacity .4 由 Button 承担。
       Row({ space: 8 }) {
         Blank()
         Button(this.activation ? $r('app.string.desktop_connector_later') : $r('app.string.desktop_connector_cancel'),
-          { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopConnectorDialogDismiss')
-          .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
-        Button(this.prompt.label).key('desktopConnectorDialogConfirm').defaultFocus(true)
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopConnectorDialogDismiss')
+          .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
+          .backgroundColor(this.hoveredDialog === 'dismiss' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => {
+            if (hovered) { this.hoveredDialog = 'dismiss'; } else if (this.hoveredDialog === 'dismiss') { this.hoveredDialog = ''; }
+          })
+          .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onDismiss)
+        Button(this.prompt.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopConnectorDialogConfirm').defaultFocus(true)
+          .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal)
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .backgroundColor(this.hoveredDialog === 'confirm' && this.accounts.linked &&
+            !this.accounts.pending.includes(this.accountKey) ?
+            $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => {
+            if (hovered) { this.hoveredDialog = 'confirm'; } else if (this.hoveredDialog === 'confirm') { this.hoveredDialog = ''; }
+          })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .enabled(this.accounts.linked && !this.accounts.pending.includes(this.accountKey)).onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
+          .enabled(this.accounts.linked && !this.accounts.pending.includes(this.accountKey)).onClick(this.onConfirm)
       }.width('100%')
     }.key('desktopConnectorDialog').width('100%').padding(20).alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)

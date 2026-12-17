@@ -27,6 +27,9 @@ export struct DesktopRemoteConnection {
   @Prop domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   @Prop codeFamily: string = 'monospace';
   @State private view: DesktopRemoteConnectionView = emptyDesktopRemoteConnection();
+  /** R13 V-08：outline sm（hover interactive-bg-hover-solid）与 primary sm（hover primary-hover）的 hover 泳道。 */
+  @State private hoveredOutlineId: string = '';
+  @State private hoveredPrimaryId: string = '';
   private model?: DesktopRemoteConnectionModel;
 
   aboutToAppear(): void {
@@ -95,12 +98,18 @@ export struct DesktopRemoteConnection {
   private OutlineButton(label: Resource, id: string, enabled: boolean, action: () => void) {
     // WebUI 的复制/取消/重试都是 `<Button variant="outline" size="sm">`。尺寸取
     // dsh-client-ui-primitives/src/Button.module.css:28-34 `.sm{height:28;font-size:12;line-height:18;
-    // padding:0 10;border-radius:radius-sm(8)}`，描边取 :56-60 `.outline{0.5px solid border-l3}`
-    // （原生对应 workspace_border），底色透明。
+    // padding:0 10;border-radius:radius-sm(8)}`；R13 V-08：描边改 `.outline` 的 border-l3
+    // （desktop_hairline_l3），hover 叠 interactive-bg-hover-solid（desktop_surface_hover_solid），
+    // disabled opacity .4 由 Button 默认禁用态承担。
     Button(label, { buttonStyle: ButtonStyleMode.NORMAL }).key(id)
       .fontSize(Fs.CAPTION).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-      .backgroundColor(Color.Transparent)
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
+      .backgroundColor(this.hoveredOutlineId === id && enabled ?
+        $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+      .hoverEffect(HoverEffect.None)
+      .onHover((hovered: boolean): void => {
+        if (hovered) { this.hoveredOutlineId = id; } else if (this.hoveredOutlineId === id) { this.hoveredOutlineId = ''; }
+      })
       .fontColor($r('sys.color.font_primary')).focusBox(desktopFocusBox()).focusOnTouch(false)
       .enabled(enabled).onClick(action)
   }
@@ -193,9 +202,20 @@ export struct DesktopRemoteConnection {
         Button(this.view.hasTicket || this.view.retainDetails || this.view.phase === 'used' ||
           this.view.phase === 'expired' || this.view.phase === 'replaced' ?
           $r('app.string.desktop_remote_connection_regenerate') : $r('app.string.desktop_remote_connection_generate'),
-          { buttonStyle: ButtonStyleMode.EMPHASIZED }).key('desktopRemoteConnectionGenerate').enabled(!this.waiting())
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }).key('desktopRemoteConnectionGenerate').enabled(!this.waiting())
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.model?.create(); }).hoverEffect(HoverEffect.Auto)
+          // R13 V-08：行内主按钮 `Button size="sm" variant="primary"`（Button.module.css）：h28/r8/12-18/pad 0 10、
+          // label-primary 底（desktop_action_fill）、foreground 字、hover primary-hover（desktop_approval_primary_hover）。
+          .height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+          .fontSize(Fs.CAPTION).fontWeight(FontWeight.Normal)
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .backgroundColor(this.hoveredPrimaryId === 'generate' && !this.waiting() ?
+            $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => {
+            if (hovered) { this.hoveredPrimaryId = 'generate'; } else if (this.hoveredPrimaryId === 'generate') { this.hoveredPrimaryId = ''; }
+          })
+          .onClick((): void => { this.model?.create(); })
         if (this.view.hasTicket || this.view.phase === 'creating') {
           this.OutlineButton($r('app.string.desktop_remote_connection_cancel'), 'desktopRemoteConnectionCancel',
             !this.waiting(), (): void => { this.model?.cancel(); })
@@ -250,14 +270,24 @@ export struct DesktopRemoteConnection {
                 .fontColor($r('sys.color.font_secondary')).wordBreak(WordBreak.BREAK_ALL)
             }.width('100%')
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Button($r('app.string.desktop_remote_connection_pairing_approve'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+          Button($r('app.string.desktop_remote_connection_pairing_approve'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopRemoteConnectionPairAllow-' + row.id).enabled(!this.view.pairingBusy)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.model?.decide(row.id, 'allow'); }).hoverEffect(HoverEffect.Auto)
-          Button($r('app.string.desktop_remote_connection_pairing_deny'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopRemoteConnectionPairDeny-' + row.id).enabled(!this.view.pairingBusy)
-            .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.model?.decide(row.id, 'deny'); }).hoverEffect(HoverEffect.Auto)
+            // R13 V-08：PairingRequests 的确认钮 = primary sm（h28/r8/12-18/pad 0 10、action fill + foreground）。
+            .height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+            .fontSize(Fs.CAPTION).fontWeight(FontWeight.Normal)
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .backgroundColor(this.hoveredPrimaryId === 'allow-' + row.id && !this.view.pairingBusy ?
+              $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (hovered) { this.hoveredPrimaryId = 'allow-' + row.id; }
+              else if (this.hoveredPrimaryId === 'allow-' + row.id) { this.hoveredPrimaryId = ''; }
+            })
+            .onClick((): void => { this.model?.decide(row.id, 'allow'); })
+          // R13 V-08：拒绝钮同属 `variant="outline" size="sm"`（PairingRequests.tsx:51-52）→ 复用 OutlineButton。
+          this.OutlineButton($r('app.string.desktop_remote_connection_pairing_deny'), 'desktopRemoteConnectionPairDeny-' + row.id,
+            !this.view.pairingBusy, (): void => { this.model?.decide(row.id, 'deny'); })
         }.width('100%').padding(12).borderRadius(Radius.M)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
       }, (row: DesktopRemotePairing): string => row.id)

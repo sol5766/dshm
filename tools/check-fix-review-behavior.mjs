@@ -5,6 +5,21 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 
+/* R14-10：sync/* 文案已资源化到 platform HAR；按 base 资源真值解析 $r/t/tf，旧断言继续生效。 */
+const baseStrings = JSON.parse(fs.readFileSync('platform/src/main/resources/base/element/string.json', 'utf8')).string;
+const baseMap = new Map(baseStrings.map((item) => [item.name, item.value]));
+const resName = (ref) => String(ref && ref.id ? ref.id : ref).replace(/^app\.string\./, '');
+const $r = (name) => ({ id: resName(name) });
+const t = (ctx, ref, fallback) => baseMap.get(resName(ref)) ?? fallback ?? '';
+const tf = (ctx, ref, args, fallback) => {
+  let text = baseMap.get(resName(ref)) ?? fallback ?? '';
+  for (let i = 0; i < (args || []).length; i++) {
+    text = text.split('%' + (i + 1) + '$d').join(String(args[i])).split('%' + (i + 1) + '$s').join(String(args[i]));
+  }
+  return text;
+};
+const resStubs = { $r, t, tf };
+
 const source = fs.readFileSync('platform/src/main/ets/system/FilePicker.ets', 'utf8');
 function probeFunction(text, io) {
   const start = text.indexOf('export function probePathWritable(');
@@ -98,8 +113,8 @@ async function runKeep(text) {
 }
 console.log(`B01 production ownership: ${await runKeep(keepSource)} cases PASS`);
 const taskSource = fs.readFileSync('platform/src/main/ets/sync/SyncTask.ets', 'utf8');
-const Task = vm.runInNewContext(taskSource.replace('export class', 'class')
-  .replace('private valid: boolean', 'valid').replaceAll(': void', '').replaceAll(': boolean', '') + '\nSyncTask');
+const Task = vm.runInNewContext(taskSource.replace(/^import[\s\S]*?;\r?\n/gm, '').replace('export class', 'class')
+  .replace('private valid: boolean', 'valid').replaceAll(': void', '').replaceAll(': boolean', '') + '\nSyncTask', resStubs);
 const task = new Task();
 task.check();
 task.cancel();
@@ -116,6 +131,7 @@ async function runEngine(text) {
   let resume;
   let uploadCount = 0;
   const deps = {
+    ...resStubs,
     SyncTask: Task, initialProgress: task => ({ task, note: '' }),
     maskUnionId: () => '', planSessions: () => [], planAttachments: () => [], planSkills: () => [],
     mergePlans: () => ({}), runUpload: async (_ctx, _plan, sink, token) => {
@@ -149,6 +165,7 @@ console.log(`E04 production engine async cancellation/lock/root: ${await runEngi
 function runMappings(text) {
   let keys = ['--first--'];
   const Engine = loadEngine(text, {
+    ...resStubs,
     SyncTask: Task, initialProgress: () => ({}),
     fs: { listFileSync: () => keys }, workspaceIdOf: k => k
   });
@@ -167,13 +184,14 @@ async function runUnmapped(text) {
     .replaceAll('export ', ''), { mode: 'strip' });
   const writes = [];
   const api = vm.runInNewContext(code + '\n({discoverImportCandidates, runImport})', {
+    ...resStubs,
     SyncTask: Task, SYNC_TABLE: 'sync_units',
     fs: { mkdirSync: (...args) => writes.push(args) },
     initialProgress: task => ({ task, total: 0, failed: 0, skipped: 0, succeeded: 0, preparedBytes: 0 }),
     UnitOutcome: { FAILED: 'failed' }, ImportStage: {}
   });
   let next = 0;
-  const row = { workspace_id: 'unmapped', unit_id: 'session/u/1', session_id: 'id', sha256: 'a'.repeat(64) };
+  const row = { kind: 'session', workspace_id: 'unmapped', unit_id: 'session/u/1', session_id: 'id', sha256: 'a'.repeat(64) };
   const store = { querySql: async () => ({
     goToNextRow: async () => ++next === 1, close: async () => {},
     getColumnIndex: key => key, getString: key => row[key], getLong: () => 1,
@@ -184,7 +202,8 @@ async function runUnmapped(text) {
   const report = await api.runImport({}, '/sessions', candidates, [], () => {});
   assert.equal(report.ok, false);
   assert.equal(report.progress.failed, 1);
-  assert.match(report.summary, /1 项工作区未映射/);
+  assert.match(report.summary, /1 项未映射/);
+  assert.ok(report.summary.includes('工作区未映射（需先确认）'), `summary 丢了未映射口径：${report.summary}`);
   assert.equal(writes.length, 0);
 }
 await runUnmapped(importSource);

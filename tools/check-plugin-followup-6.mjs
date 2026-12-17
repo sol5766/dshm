@@ -114,7 +114,7 @@ export function verifyAll(s) {
   expect('G-04-web-failure-reset',
     count(s.settings, 'this.webFailure = false;') >= 2 &&
     s.settings.includes('WEB_LEGACY_SETTINGS) {\n      this.webFailure = false;'));
-  expect('G-04-save-failure-guard', hasAll(s.settings, ["@State private webFailure: boolean = false;", '!this.webFailure;', 'this.webFailure = failed;']));
+  expect('G-04-save-failure-guard', hasAll(s.settings, ["@State @Watch('webFailureChanged') private webFailure: boolean = false;", 'private webFailureChanged(): void {', '!this.webFailure;', 'this.webFailure = failed;']));
 
   // ---------- G-05 字段无效态/提示/占位符 ----------
   need('G-05-field-invalid', s.settings, [

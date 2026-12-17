@@ -19,6 +19,25 @@ const DOMAIN: number = 0x0000;
 const TAG: string = 'DSHM-I18N';
 
 /**
+ * 模块级上下文缓存：供没有 Context 形参的平台引擎层（sync/*、system/*）取本地化文案。
+ * 由各宿主在拿到 Context 时调用 `bindStringsContext()`（attachAccount / aboutToAppear / onCreate）。
+ * 只保存引用用于取字符串，不持有生命周期所有权。
+ */
+let stringsContext: common.Context | undefined = undefined;
+
+/** 绑定/刷新平台模块的字符串取值上下文（宿主 Context 可用时调用）。 */
+export function bindStringsContext(context: common.Context): void {
+  if (context !== undefined && context !== null) {
+    stringsContext = context;
+  }
+}
+
+/** 当前绑定的上下文（可能为 undefined）。 */
+export function boundStringsContext(): common.Context | undefined {
+  return stringsContext;
+}
+
+/**
  * 取本地化文本。
  *
  * @param context - UI 上下文（由视图层传入：本模块没有 UI，`getContext()` 在这里拿不到）
@@ -39,9 +58,46 @@ export function localized(context: common.Context, id: Resource): string {
  * 取本地化文本，取不到时用 `fallback` 兜底。
  *
  * 【为什么要有兜底版本】绝大多数状态文案"必须有话说"：空白会让人以为操作没发生。
- * 调用方给出与资源内容等价的回落文案即可（通常是中文原文）。
+ * 调用方给出与资源内容等价的回落文案即可（通常是英文常量，避免在共享层硬编码中文）。
  */
 export function localizedOr(context: common.Context, id: Resource, fallback: string): string {
   const text: string = localized(context, id);
   return text.length > 0 ? text : fallback;
+}
+
+/** 取本地化文本并用位置占位符（`%1$s` / `%1$d` / `%2$s`）替换参数。 */
+export function localizedArgs(context: common.Context, id: Resource, args: Array<string>,
+  fallback?: string): string {
+  let text: string = localized(context, id);
+  if (text.length === 0) {
+    text = fallback ?? '';
+  }
+  for (let i: number = 0; i < args.length; i++) {
+    const n: string = String(i + 1);
+    text = text.split('%' + n + '$d').join(args[i]).split('%' + n + '$s').join(args[i]);
+  }
+  return text;
+}
+
+/**
+ * 平台模块层取文案：优先显式 `context`，其次模块级缓存上下文；都不可用返回 `fallback`
+ * （通常是英文常量——共享层禁止硬编码中文）。
+ */
+export function t(context: common.Context | undefined, id: Resource, fallback: string): string {
+  const ctx: common.Context | undefined = context ?? stringsContext;
+  if (ctx === undefined) {
+    return fallback;
+  }
+  const text: string = localized(ctx, id);
+  return text.length > 0 ? text : fallback;
+}
+
+/** 平台模块层取带占位符文案（优先显式 context → 缓存上下文 → fallback）。 */
+export function tf(context: common.Context | undefined, id: Resource, args: Array<string>,
+  fallback: string): string {
+  const ctx: common.Context | undefined = context ?? stringsContext;
+  if (ctx === undefined) {
+    return fallback;
+  }
+  return localizedArgs(ctx, id, args, fallback);
 }

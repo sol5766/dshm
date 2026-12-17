@@ -18,6 +18,7 @@
  *
  * @module sync/SyncModel
  */
+import { t, tf } from '../system/Strings';
 
 /**
  * 同步单元类型。
@@ -355,12 +356,12 @@ export function isAutomatic(action: UnitAction): boolean {
 /** 动作的中文说明（UI 与日志共用一张表，避免两处措辞不一致）。 */
 export function actionLabel(action: UnitAction): string {
   switch (action) {
-    case UnitAction.UPLOAD: return '待上传';
-    case UnitAction.PULL: return '可拉取';
-    case UnitAction.SKIP: return '已同步';
-    case UnitAction.CONFLICT: return '内容冲突';
-    case UnitAction.DEFER: return '待导入（会话使用中）';
-    default: return '未知';
+    case UnitAction.UPLOAD: return t(undefined, $r('app.string.platform_sync_label_upload'), "Pending upload");
+    case UnitAction.PULL: return t(undefined, $r('app.string.platform_sync_label_pull'), "Available to pull");
+    case UnitAction.SKIP: return t(undefined, $r('app.string.platform_sync_label_skip'), "Synced");
+    case UnitAction.CONFLICT: return t(undefined, $r('app.string.platform_sync_label_conflict'), "Content conflict");
+    case UnitAction.DEFER: return t(undefined, $r('app.string.platform_sync_label_defer'), "Pending import (session in use)");
+    default: return t(undefined, $r('app.string.platform_sync_label_unknown'), "Unknown");
   }
 }
 

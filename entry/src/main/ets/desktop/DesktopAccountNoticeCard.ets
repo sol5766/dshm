@@ -77,7 +77,8 @@ export struct DesktopAccountNoticeCard {
           .fadingEdge(true)
         }
         if (this.notice.actions.length > 0) {
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
+          // WebUI AccountNotifications.module.css:12 `.actions{gap:8px;margin-top:12px}` → 横纵 gap 8 + 上距 12。
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
             ForEach(this.notice.actions, (action: DesktopAccountNoticeAction, index: number): void => {
               // WebUI AccountNotifications.tsx:117-118 `size="sm" variant={primary ? 'primary' : 'outline'}` + Button.module.css:18-21,28-44,56-66：
               // sm 28/r8/0 10、12/18（`.action{font:inherit}` 卡片 14/22 见下）；primary = label-primary 实底 +
@@ -101,7 +102,7 @@ export struct DesktopAccountNoticeCard {
                   else { this.onAccount(this.notice.id); }
                 }).hoverEffect(HoverEffect.None)
             }, (action: DesktopAccountNoticeAction, index: number): string => index + ':' + action.target + ':' + action.label)
-          }.width('100%')
+          }.width('100%').margin({ top: 12 })
         }
       }.key('desktopAccountNotice').width('100%').padding(20).margin({ top: Math.min(2, this.behind) * 4 })
         .borderRadius(Radius.L).shadow({ radius: 16, color: $r('app.color.desktop_surface_shadow_prominent'), offsetY: 3 })

@@ -1,0 +1,104 @@
+{
+  "string": [
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "Задача DSHM"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "Раунд %d"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "Выполняется"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "Задача DSHM выполняется"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "Ошибка задачи"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "Задача выполнена"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "Готово · %d с"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "Ошибка выполнения"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "Готово"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "Ошибка восстановления: %s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "Окно сеанса: %s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "Окно сеанса"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "Главное окно"
+    },
+    {
+      "name": "desktop_web_error_connect_title",
+      "value": "Не удаётся подключиться к локальному ядру"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "Повторить"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "ОК"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "Процесс отрисовки страницы аварийно завершился (%s)"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "Не удалось открыть страницу локального ядра"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "Продолжать задачи в фоновом режиме?"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "Отключить продолжение в фоновом режиме?"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "При следующем переходе в фон текущие сеансы смогут запросить у системы задачу передачи данных. Система может показать уведомление."
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "При следующем переходе в фон приложение перестанет запрашивать задачу передачи данных. Ответы могут приостанавливаться или прерываться."
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "Вкл."
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "Выкл."
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "Получает текст, изображения или файлы, которыми поделились другие приложения"
+    }
+  ]
+}

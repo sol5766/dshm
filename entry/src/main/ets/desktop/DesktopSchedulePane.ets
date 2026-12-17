@@ -307,6 +307,9 @@ export struct DesktopSchedulePane {
   private orderedSource?: Object[];
   private orderedFilter: string = '';
   private orderedRows: Object[] = [];
+  /** R14 P-12：行 key / nextTime 在排序阶段预计算缓存，避免每次重建 ForEach 逐行解析时间。 */
+  private rowKeys: Map<Object, string> = new Map<Object, string>();
+  private rowNextTimes: Map<Object, string> = new Map<Object, string>();
   private searchIndex?: DesktopPluginComponentSearch;
   private searchRevision: number = 0;
   @State private paneWidth: number = 0;
@@ -512,6 +515,14 @@ export struct DesktopSchedulePane {
       this.orderedFilter = this.filter;
       this.orderedRows = desktopScheduleRows(this.tasks, this.filter);
       this.searchIndex = undefined;
+      this.rowKeys = new Map<Object, string>();
+      this.rowNextTimes = new Map<Object, string>();
+      for (const row of this.orderedRows) {
+        const nextTime = desktopScheduleNextTime(row);
+        this.rowNextTimes.set(row, nextTime);
+        this.rowKeys.set(row, (getString(row, 'id') ?? '') + ':' + (getString(row, 'updatedAt') ?? '') + ':' +
+          (getString(row, 'status') ?? '') + ':' + nextTime);
+      }
     }
     const query = this.search;
     const ordered = this.orderedRows;
@@ -659,6 +670,14 @@ export struct DesktopSchedulePane {
       getString(row, 'status') !== 'ended' && this.catalogReady;
   }
 
+  private nextTime(row: Object): string {
+    const cached = this.rowNextTimes.get(row);
+    if (cached !== undefined) { return cached; }
+    const value = desktopScheduleNextTime(row);
+    this.rowNextTimes.set(row, value);
+    return value;
+  }
+
   private storedTitle(): string {
     return getString(this.detailRow(), 'title') ?? this.title;
   }
@@ -671,7 +690,7 @@ export struct DesktopSchedulePane {
     const row = this.detailRow();
     if (row === undefined) { return ''; }
     const status = getString(row, 'status') ?? '';
-    return status === 'active' ? formatTime(desktopScheduleNextTime(row)) : this.statusLabel(status);
+    return status === 'active' ? formatTime(this.nextTime(row)) : this.statusLabel(status);
   }
 
   private closeDetail(): void {
@@ -2068,7 +2087,7 @@ export struct DesktopSchedulePane {
                   .fontColor($r('sys.color.font_tertiary'))
                 Text('·').fontSize(Fs.COMPACT).lineHeight(21).fontColor($r('sys.color.font_tertiary')).padding({ left: 4, right: 4 })
               }
-              Text(formatTime(desktopScheduleNextTime(row))).fontSize(Fs.COMPACT).lineHeight(21).maxLines(1)
+              Text(formatTime(this.nextTime(row))).fontSize(Fs.COMPACT).lineHeight(21).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
             }.width('100%')
@@ -2163,8 +2182,7 @@ export struct DesktopSchedulePane {
         Column({ space: 2 }) {
           ForEach(this.rows, (row: Object): void => {
             this.Task(row)
-          }, (row: Object): string => (getString(row, 'id') ?? '') + ':' + (getString(row, 'updatedAt') ?? '') +
-            ':' + (getString(row, 'status') ?? '') + ':' + desktopScheduleNextTime(row))
+          }, (row: Object): string => this.rowKeys.get(row) ?? (getString(row, 'id') ?? ''))
           if (this.searchPending) {
             LoadingProgress().width(18).height(18).color($r('sys.color.font_tertiary')).key('desktopScheduleSearchPending')
           } else if (this.searchFailed) {

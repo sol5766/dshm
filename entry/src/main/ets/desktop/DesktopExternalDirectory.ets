@@ -1,6 +1,7 @@
 import { webview } from '@kit.ArkWeb';
 import { Fs } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { externalDirectoryOrigin, externalDirectoryScript } from './DesktopExternalDirectoryScript';
 
 /** One authenticated external page, with no JS proxy, file picker or directory callbacks.
@@ -153,5 +154,8 @@ export struct DesktopExternalDirectory {
       // Modal.tsx:67-69：role=dialog + aria-modal + aria-label=title；关闭钮承接初始焦点。
       .accessibilityRole(AccessibilityRoleType.DIALOG)
       .accessibilityText($r('app.string.desktop_experiment_add_workspace'))
+      .onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {
+        this.stop(); this.close(this.visit);
+      }))
   }
 }

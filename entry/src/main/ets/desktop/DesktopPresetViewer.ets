@@ -53,6 +53,9 @@ export struct DesktopPresetViewer {
           .focusBox(desktopFocusBox()).focusOnTouch(false)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopPresetViewer').width('100%').padding(24)
+      // Modal.tsx:67-69 role="dialog" 带名；初始焦点落在底部关闭钮（defaultFocus(true)）。
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText($r('app.string.desktop_preset_view_title', this.presetName))
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
         event.stopPropagation();

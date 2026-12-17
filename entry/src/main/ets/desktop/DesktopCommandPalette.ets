@@ -28,6 +28,8 @@ export struct DesktopCommandPalette {
   @Prop @Watch('syncErrorAnnouncement') skillError: boolean = false;
   @Prop riskPreset: string = '';
   @Prop agreed: boolean = false;
+  @State private riskCancelHovered: boolean = false;
+  @State private riskConfirmHovered: boolean = false;
   /**
    * 宿主实测的输入卡正文宽度。ArkUI 弹层里的百分比按窗口约束解析，`width('100%')`
    * 会撑满窗口而不是贴合输入卡，所以宽度由宿主按 RichEditor 的 onAreaChange 结果传入。
@@ -144,12 +146,29 @@ export struct DesktopCommandPalette {
           }.width('100%')
           Row({ space: 6 }) {
             Blank()
-            Button($r('app.string.desktop_permission_risk_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopPermissionRiskCancel').onClick(this.onBack).hoverEffect(HoverEffect.Auto)
+            // RiskConfirmation.tsx:54-59 + Button.module.css：cancel=outline md（h36/r12/pad 0 14/minW 72/0.5 border-l3/hover），
+            // confirm=primary md（minW 136/label-primary 底/foreground 字/hover primary-hover/disabled .4）。
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+              Text($r('app.string.desktop_permission_risk_cancel')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+                .fontColor($r('app.color.desktop_surface_label_primary'))
+            }
+              .key('desktopPermissionRiskCancel').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 })
+              .borderRadius(Radius.M).constraintSize({ minWidth: 72 })
+              .backgroundColor(this.riskCancelHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+              .onHover((hovered: boolean): void => { this.riskCancelHovered = hovered; })
+              .onClick(this.onBack).hoverEffect(HoverEffect.None)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-            Button(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_enable') :
-              $r('app.string.desktop_permission_full_enable')).key('desktopPermissionRiskConfirm').enabled(this.agreed)
-              .onClick((): void => { this.onPick('confirm'); }).hoverEffect(HoverEffect.Auto)
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+              Text(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_enable') :
+                $r('app.string.desktop_permission_full_enable')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+                .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            }.key('desktopPermissionRiskConfirm').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 })
+              .borderRadius(Radius.M).constraintSize({ minWidth: 136 })
+              .backgroundColor(this.riskConfirmHovered && this.agreed ?
+                $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+              .enabled(this.agreed).opacity(this.agreed ? 1 : 0.4)
+              .onClick((): void => { this.onPick('confirm'); }).hoverEffect(HoverEffect.None)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
           }.width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
