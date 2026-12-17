@@ -15085,7 +15085,7 @@ struct DesktopWorkspace {
   private PluginCatalogBootstrap() {
     Stack() {
       DesktopNativePluginSurface({
-        launchUrl: this.hostUrl, compact: true, shareOriginalWebStorage: true,
+        launchUrl: this.hostUrl, compact: true, shareOriginalWebStorage: true, hiddenProbeSurface: true,
         onSections: (rows: DesktopNativePluginSection[]): void => { this.acceptBootstrapPluginSections(rows); },
         // 同一份常驻面顺带一次性预检侧栏槽位：只回报真有第三方注册的 id，不启动任何侧栏 WebView。
         onSidebarSlots: (ids: string[]): void => { this.acceptSidebarSlots(ids); },
@@ -15102,6 +15102,8 @@ struct DesktopWorkspace {
     }
     .width(1).height(1).position({ x: 0, y: 0 })
     .opacity(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
+    // R24：1vp 自举 ArkWeb 永不占 Tab 序（内部 Web 另由 hiddenProbeSurface 落 focusable(false)/tabIndex(-1)）。
+    .focusable(false).tabIndex(-1)
   }
 
   /**
@@ -15170,14 +15172,16 @@ struct DesktopWorkspace {
             compact: true })
             .width(420).height(120)
             .position({ x: Math.max(0, (this.workbenchWidth - 420) / 2), y: 40 })
-            .hitTestBehavior(HitTestMode.None)
+            .hitTestBehavior(HitTestMode.None).focusable(false).tabIndex(-1)
+            .accessibilityLevel('no-hide-descendants')
         }
         // root：整窗根槽；只有第三方真的遮蔽原版 AppFrame 时才会就绪。
         if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT)) {
           DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT,
             compact: true })
             .width('100%').height('100%').position({ x: 0, y: 0 })
-            .hitTestBehavior(HitTestMode.None)
+            .hitTestBehavior(HitTestMode.None).focusable(false).tabIndex(-1)
+            .accessibilityLevel('no-hide-descendants')
         }
         // 工作区选择器的目录流：居中浮层位。
         if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW)) {
@@ -15185,7 +15189,8 @@ struct DesktopWorkspace {
             mode: DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW, compact: true })
             .width(420).height(480)
             .position({ x: Math.max(0, (this.workbenchWidth - 420) / 2), y: 96 })
-            .hitTestBehavior(HitTestMode.None)
+            .hitTestBehavior(HitTestMode.None).focusable(false).tabIndex(-1)
+            .accessibilityLevel('no-hide-descendants')
         }
         // 工作区 toast：底部居中的原版通知位。
         if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST)) {
@@ -15194,7 +15199,8 @@ struct DesktopWorkspace {
             .width(420).height(96)
             .position({ x: Math.max(0, (this.workbenchWidth - 420) / 2),
               y: Math.max(0, this.workbenchHeight - 160) })
-            .hitTestBehavior(HitTestMode.None)
+            .hitTestBehavior(HitTestMode.None).focusable(false).tabIndex(-1)
+            .accessibilityLevel('no-hide-descendants')
         }
         // 上下文菜单按钮：会话头部右上角触发位。
         if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON)) {
@@ -15202,7 +15208,8 @@ struct DesktopWorkspace {
             mode: DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON, compact: true })
             .width(160).height(40)
             .position({ x: Math.max(0, this.workbenchWidth - 176), y: 0 })
-            .hitTestBehavior(HitTestMode.None)
+            .hitTestBehavior(HitTestMode.None).focusable(false).tabIndex(-1)
+            .accessibilityLevel('no-hide-descendants')
         }
         // 工作区选择器：与目录流同锚的列表位。
         if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER)) {
@@ -15210,7 +15217,8 @@ struct DesktopWorkspace {
             compact: true })
             .width(320).height(360)
             .position({ x: Math.max(0, (this.workbenchWidth - 320) / 2), y: 120 })
-            .hitTestBehavior(HitTestMode.None)
+            .hitTestBehavior(HitTestMode.None).focusable(false).tabIndex(-1)
+            .accessibilityLevel('no-hide-descendants')
         }
         // 工作区 toast 内容：与 toast 同锚的工厂内容位。
         if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT)) {
@@ -15219,7 +15227,8 @@ struct DesktopWorkspace {
             .width(420).height(96)
             .position({ x: Math.max(0, (this.workbenchWidth - 420) / 2),
               y: Math.max(0, this.workbenchHeight - 160) })
-            .hitTestBehavior(HitTestMode.None)
+            .hitTestBehavior(HitTestMode.None).focusable(false).tabIndex(-1)
+            .accessibilityLevel('no-hide-descendants')
         }
       }
       .width('100%').height('100%')

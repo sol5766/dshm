@@ -1,5 +1,6 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import type { DesktopTerminalCloseFailure } from './DesktopTerminalClosures';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -42,6 +43,7 @@ export struct DesktopTerminalCleanupOverlay {
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .border({ width: 0.5, color: $r('app.color.workspace_border') })
               .accessibilityDescription(this.notice(failure)).enabled(this.canRetry)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => { this.onRetry(failure.sessionId, failure.id); }).hoverEffect(HoverEffect.Auto)
           }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(Radius.M)
             .border({ width: 0.5, color: $r('app.color.workspace_border') })

@@ -7,6 +7,7 @@ import { DesktopHostActions, desktopLocalizedText } from './DesktopHostActions';
 import type { DesktopPluginDetailImageLoader } from './DesktopHostActions';
 import { DesktopMarketFactRow } from './DesktopMarketFactRow';
 import { DesktopPluginArtwork, desktopPluginIcon } from './DesktopPluginArtwork';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Lh, Radius } from 'appstate';
 
 export const DESKTOP_MARKET_DETAIL_BACK_ID: string = 'desktopPluginMarketDetailBack';
@@ -164,6 +165,7 @@ export struct DesktopMarketInstalledAction {
       }.key(this.updateKey).height(28).borderRadius(Radius.S).padding({ left: 10, right: 10 }).enabled(this.canUpdate)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .accessibilityText($r('app.string.desktop_plugin_discover_update_title', this.title, target.version))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).hoverEffect(HoverEffect.Auto)
     } else if (this.statusKind() !== 'not-installed') {
       // WebUI EntryAction > ghost 状态钮（已安装 / 有新版本 / 随 DSH 提供）。
@@ -171,6 +173,7 @@ export struct DesktopMarketInstalledAction {
         Text(this.label()).fontSize(Fs.COMPACT)
       }.key(this.installedKey).height(28).borderRadius(Radius.S).enabled(this.canOpen)
         .accessibilityText($r('app.string.desktop_plugin_discover_view_installed', this.title))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(this.onOpenInstalled).hoverEffect(HoverEffect.Auto)
     } else if (this.showInstall) {
       // WebUI EntryAction：未安装时显示「安装」outline；不兼容且无豁免时禁用并在无障碍名给出原因。
@@ -179,6 +182,7 @@ export struct DesktopMarketInstalledAction {
           .key(this.installKey).height(28).borderRadius(Radius.S).padding({ left: 10, right: 10 })
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).enabled(this.installEnabled)
           .accessibilityText($r('app.string.desktop_plugin_market_entry_install_title', this.title))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { if (this.installEnabled) { this.onInstall(); } }).hoverEffect(HoverEffect.Auto)
       } else {
         // WebUI DiscoverSection.tsx:139-147：不兼容且无豁免时 outline sm 禁用「安装」，
@@ -189,6 +193,7 @@ export struct DesktopMarketInstalledAction {
             .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).enabled(false)
             .accessibilityText($r('app.string.desktop_plugin_market_no_compatible',
             this.presentedVersion()?.runtime ?? ''))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onHover((hovered: boolean): void => { this.hintOpen = hovered; })
             .bindPopup(this.hintOpen, {
               builder: (): void => { this.BlockedHint(); }, placement: Placement.Bottom, enableArrow: true,
@@ -482,6 +487,7 @@ export struct DesktopPluginMarketDetail {
       .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       .enabled(!this.busy)
       .accessibilityText(aria)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick(onTap).hoverEffect(HoverEffect.Auto)
   }
 
@@ -530,6 +536,7 @@ export struct DesktopPluginMarketDetail {
       }.key(DESKTOP_MARKET_DETAIL_BACK_ID)
         .id(DESKTOP_MARKET_DETAIL_BACK_ID)
         .height(24).padding(0).borderRadius(Radius.XS)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(this.onBack)
         .onKeyEvent((event: KeyEvent): boolean => this.onBackKey(event)).hoverEffect(HoverEffect.Auto)
       // WebUI `DiscoverSection.tsx:258-268` `.detailHead`：48×48 图标框（border 0.5 border-l3、radius-lg）
@@ -601,6 +608,7 @@ export struct DesktopPluginMarketDetail {
             .key('desktopPluginMarketDetailRetry').height(28).padding({ left: 10, right: 10 })
             .borderRadius(Radius.S).fontSize(Fs.CAPTION)
             .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.readDocument(true); }).hoverEffect(HoverEffect.Auto)
         }.width('100%').key('desktopPluginMarketDetailProblem').alignItems(VerticalAlign.Center)
       } else if (this.markdown) {

@@ -348,10 +348,12 @@ export struct DesktopConversationRegionSurface {
           .mixedMode(MixedMode.None)
           .multiWindowAccess(false)
           // 未命中 / 未就绪时整层不可见也不接命中：父级的原生 UI 仍是唯一可见层。
-          // R23：同一状态同步焦点 / 使能 / Tab 序 / 无障碍——隐藏探针不再停留 Tab 序列或接收键盘焦点；
+          // R23：同一状态同步焦点 / Tab 序 / 交互 / 无障碍——隐藏探针不再停留 Tab 序列或接收键盘焦点；
           // 真实可见时全部门控恢复，宽度/高度与页面加载、测量链路不变（不改用 visibility/卸载）。
+          // R24：不得用 enabled 门控隐藏（如 enabled(pageActive())）——enabled(false) 会连带冻结 ArkWeb 的文档加载与
+          // 脚本执行（同仓 2026-12-12 真机结论），探针将永不 onPageEnd / 永不 ready；隐藏态仅靠
+          // focusable / tabIndex / opacity / hitTest / accessibility 隔离，页面始终 enabled 以保持加载。
           .focusable(this.pageActive())
-          .enabled(this.pageActive())
           .tabIndex(this.pageActive() ? 0 : -1)
           .opacity(this.pageActive() ? 1 : 0)
           .hitTestBehavior(this.pageActive() ? HitTestMode.Default : HitTestMode.None)

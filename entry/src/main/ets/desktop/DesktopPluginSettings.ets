@@ -1088,6 +1088,7 @@ export struct DesktopPluginSettings {
         if (this.overridden(namespace, field)) {
           Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .fontSize(Fs.CAPTION).enabled(this.canEdit())
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
@@ -1221,6 +1222,7 @@ export struct DesktopPluginSettings {
           $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))
         .accessibilityText(this.localized(title)).accessibilityDescription(this.localized(this.providerName(capability, field)))
         .key(this.providerButtonId(field)).id(this.providerButtonId(field)).enabled(this.canChooseWebProvider())
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onHover((hovered: boolean): void => {
           if (hovered && this.canChooseWebProvider()) { this.providerHoverField = field; }
           else if (this.providerHoverField === field) { this.providerHoverField = ''; }
@@ -1243,6 +1245,7 @@ export struct DesktopPluginSettings {
             .fontColor($r('app.color.desktop_state_business_primary'))
             .decoration({ type: this.searchGuideHovered ? TextDecorationType.Underline : TextDecorationType.None })
         }.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })
           .onClick((): void => { this.openWebSearchGuide(); }).hoverEffect(HoverEffect.None)
       }
@@ -1260,6 +1263,7 @@ export struct DesktopPluginSettings {
             .key('pluginSettingProviderRetry-' + field).height(28).padding({ left: 10, right: 10 })
             .borderRadius(Radius.S).fontSize(Fs.CAPTION)
             .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(!this.saving)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.readProviders(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
@@ -1292,10 +1296,12 @@ export struct DesktopPluginSettings {
           .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
           .systemMaterial(controlMaterial())
           .enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) &&
           this.foundEdit(WEB_API_SETTINGS, capability + 'Billing') !== undefined) {
           Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               this.stage(WEB_API_SETTINGS, capability + 'Billing',
                 desktopPluginField(this.document(WEB_API_SETTINGS), capability + 'Billing'));
@@ -1419,6 +1425,7 @@ export struct DesktopPluginSettings {
           .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).flexGrow(1)
         Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('pluginSettingCatalogRetry').enabled(!this.saving)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto)
       }
     }
@@ -1454,6 +1461,7 @@ export struct DesktopPluginSettings {
           .backgroundColor(this.defaultModelHover && this.canEdit() ?
             $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))
           .enabled(this.canEdit())
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityDescription(this.localized(this.defaultModelLabel()))
           .bindMenu(this.defaultModelChoices(), desktopMenuOptions(Placement.BottomRight))
           .onHover((hovered: boolean): void => { this.defaultModelHover = hovered && this.canEdit(); })

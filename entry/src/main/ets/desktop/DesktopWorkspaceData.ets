@@ -11,6 +11,7 @@ import { Connection, ConnectionState, getArray, getBoolean, getNumber, getRecord
 import type { EventSink, HostFacts, RpcResult, StreamSink } from 'connection';
 import { AGENT_PRESETS_SELECT_ENDPOINT, argsFor, EVENT_COMMANDS_CHANGE, EVENT_CREDENTIALS_RECORD_UPDATED,
   EVENT_CREDENTIALS_REFERENCE_UPDATED, EVENT_GOAL_ACTIVATION_CHANGED, EVENT_LLM_ADAPTERS_UPDATED,
+  EVENT_LLM_MODELS_UPDATED,
   EVENT_PERMISSION_CATALOG_CHANGED, EVENT_PLUGIN_MANAGER_CHANGED, EVENT_SESSION_STATUS,
   EVENT_SETTINGS_DOCUMENT_UPDATED,
   PLUGIN_INVENTORY_ENDPOINT, PROJECTION_AGENT_PRESET, SESSION_CREATE_ENDPOINT, SESSION_FORK_ENDPOINT, SESSION_PROMPT_ENDPOINT, SETTINGS_DESCRIBE_ENDPOINT,
@@ -426,7 +427,9 @@ export class DesktopWorkspaceData {
           this.dockConversations?.forEach((binding: DesktopDockConversation): void => binding.conversation.observeGoalActivation(frame));
         }
         if (event === 'schedule/changed') { this.scheduleCatalog.refresh(); }
-        if (event === EVENT_LLM_ADAPTERS_UPDATED) { this.actions.modelCatalogChanged(); }
+        if (event === EVENT_LLM_ADAPTERS_UPDATED || event === EVENT_LLM_MODELS_UPDATED) {
+          this.actions.modelCatalogChanged();
+        }
         if (event === EVENT_LLM_ADAPTERS_UPDATED || event === EVENT_CREDENTIALS_REFERENCE_UPDATED) {
           this.onboarding.credentialsChanged();
         }

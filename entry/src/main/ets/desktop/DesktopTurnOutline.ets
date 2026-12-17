@@ -2,6 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopTurnOutlineItem, desktopTurnOutlinePreview } from './DesktopTurnOutlineModel';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 const MARK_PITCH: number = 10;
@@ -169,6 +170,7 @@ export struct DesktopTurnOutline {
       }.width('100%').justifyContent(FlexAlign.Start)
     }.key('desktopTurnOutlineMark-' + row.turn).width(RAIL_WIDTH).height(MARK_PITCH)
       .padding(0).borderRadius(Radius.S).stateEffect(false).backgroundColor(Color.Transparent).focusOnTouch(false)
+      .focusBox(desktopFocusBox())
       .accessibilityText(this.markerLabel(row)).accessibilitySelected(this.activeTurn === row.turn)
       .onHover((entered: boolean): void => { this.hovering(row.turn, entered); })
       .onFocus((): void => { this.focusing(row.turn, true); })

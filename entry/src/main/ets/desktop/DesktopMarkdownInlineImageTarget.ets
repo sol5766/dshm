@@ -2,6 +2,7 @@ import { image } from '@kit.ImageKit';
 import { DesktopAttachmentContextMenu, DesktopAttachmentMenuState } from './DesktopAttachmentMenu';
 import { startDesktopAttachmentDrag } from './DesktopAttachmentTransfer';
 import type { DesktopImageTransferSource, DesktopPreparedAttachmentDrag } from './DesktopAttachmentTransfer';
+import { desktopFocusBox } from './DesktopFocus';
 import { Radius } from 'appstate';
 
 /** An ImageSpan supplies the painting and text metrics. The matching native hit area supplies file dragging. */
@@ -62,7 +63,7 @@ export struct DesktopMarkdownInlineImageTarget {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Stack().width('100%').height('100%').hitTestBehavior(HitTestMode.None)
     }.key(this.nodeKey).width(this.boxWidth).height(this.boxHeight).padding(0).borderRadius(Radius.S)
-      .backgroundColor(Color.Transparent).accessibilityText(this.label).focusOnTouch(false).focusable(true)
+      .backgroundColor(Color.Transparent).accessibilityText(this.label).focusOnTouch(false).focusBox(desktopFocusBox()).focusable(true)
       .draggable(true).onDragStart((event: DragEvent): DragItemInfo => this.beginDrag(event))
       .onMouse((event: MouseEvent): void => { this.imageMenu.mouse(event, this.transfer, this.boxHeight); })
       .onKeyEvent((event: KeyEvent): boolean => this.imageMenu.keyboard(event, this.transfer))

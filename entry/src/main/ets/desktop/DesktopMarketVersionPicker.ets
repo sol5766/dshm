@@ -3,6 +3,7 @@ import { desktopMenuOptions } from './DesktopMenuOptions';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { sameDesktopMarketInstallChoice } from './DesktopMarketInstallChoice';
 import type { DesktopMarketInstallChoice } from './DesktopMarketInstallChoice';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs } from 'appstate';
 
 interface DesktopMarketVersionSession {
@@ -351,7 +352,7 @@ export struct DesktopMarketVersionPicker {
           .accessibilityLevel('no').draggable(false)
       }
     }.key(this.anchorId).id(this.anchorId)
-      .height(30).padding({ left: 8, right: 8 }).borderRadius(7).focusOnTouch(false)
+      .height(30).padding({ left: 8, right: 8 }).borderRadius(7).focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilityText($r('app.string.desktop_plugin_discover_choose_version'))
       .accessibilitySelected(this.pickerOpen)
       .enabled(!this.disabled && this.choices.length > 0)

@@ -1201,3 +1201,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口/构建**：R23-M 登记 12 新门禁（559 步/329 工具脚本/393 check/73 排除）；全量 **556 步、572 次调用、546 通过、10 项既有环境基线**；dead-code/design-tokens/settings-write 0；18 个改动 `.ets` 仅既有 `app.string.app_name` 误报；default `50.447 s`、phone `18.352 s` 成功；`update-device` rc=0，安装后 App 进入插件页正常；身份 restore（8 文件）。
 - **仍开放**：tablet/entry 回退目录弹层与 CloudSync 模态焦点隔离、插件 bootstrap 1vp 聚焦、SettingsDomainSlot Web 聚焦、维护/市场等 7 文件 25 控件 focusBox、R23-5 的 Dock/Conversation 真机帧率、R23-7 的 P-09/P-17、8 语/platform 6 语/LOC-24/phone InsightIntent/DATASYNC/notify_done、Cordis PL-06/09、P1-1/deepseek/TextController 待决策/签认。
 - **证据**：`dist/acceptance/20261218-r23-*`、`20261217-r23-lead/`、`20261217-r23-device/`、`agent-tasks-r23/`。
+
+### 2026-12-17/18 第 24 轮（续一百一十）：R23 审计焦点/模态/隐藏 Web 清收 + 动态模型刷新
+
+- **基线**：`codex/arkts-ui` @ `30cc071d`。实现：R24-1 插件维护/市场/版本/事实行/终端清理/大纲/行内图片 focusBox（7 文件 25 控件）+ PluginSettings 8 处；R24-2 PluginCatalogBootstrap 1vp 与被动壳槽隐藏焦点；R24-3 SettingsDomainSlot 逐槽 focusable/a11y 状态；R24-4 entry/tablet 回退目录/CloudSync 模态隔离；R24-5 phone CloudSync wrapper；R24-11 conversation-region 移除 `enabled(false)` 冻结门控（P1）+ conversation-node/input-trigger 1vp 探针 hiddenProbeSurface；R24-12 转发 `llm/models-updated` 并调用 `modelCatalogChanged()`，修复登录 DevEco Code 后模型选择器不刷新。
+- **集成**：DevEco Code 本地插件（`@local/dsh-deveco-code`）手工侧载到平板 DSHM ondevice profile（备份 `package.json.before-deveco-code`）；登录后模型 `DeepSeek-V4.1-Flash-1017` 出现并完成真机会话测试（3 秒回复）；安装/修复证据见 `dist/acceptance/20261217-plugin-install/verification.md`。插件是运行时用户数据，不在仓库提交。 
+- **审计**：R24-6 视觉/a11y（F1 P1 已由 R24-11 修；F2 已修；K24-01/02/04/05 等留后续）；R24-7 性能（主区 live 16ms 重建、shell-slots 900ms 扇出、P-09/P-17 决策）；R24-8 plugin（O-1'/O-2'/O-3' 新观察）；R24-9 l10n（8 语/platform 6 语/LOC-24 等决策）；R24-10 keyboard（K24-01/02/04/05 等）。 
+- **收口/构建**：7 新门禁登记（573 步/336 工具脚本/400 check/73 排除）；全量 **570 步、586 次调用、576 通过、10 项既有环境基线**；dead-code/design-tokens/settings-write 0；21 改动 `.ets` 编译 rc=0、0 error；default `58.741 s`、phone `20.057 s` 成功；`update-device` rc=0；覆盖安装后模型测试通过；身份 restore。
+- **用户新要求（R25 方向）**：兼容插件及设置页插件设置分区体验接近原生控件；已启动只读性能专项审计（插件 surface / 设置页插件分区）并按热点分派实现。 
+- **证据**：`dist/acceptance/20261218-r24-*`、`20261217-r24-lead/`、`20261217-r24-device/`、`20261217-plugin-install/`、`agent-tasks-r24/`。

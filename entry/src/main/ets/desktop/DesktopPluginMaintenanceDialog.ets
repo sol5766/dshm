@@ -2,6 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { DesktopPluginMaintenance } from './DesktopPluginMaintenance';
 import { DesktopPluginCompatibilityNotice } from './DesktopPluginCompatibility';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 type MaintenanceTone = 'neutral' | 'info' | 'success' | 'warn' | 'error';
@@ -276,7 +277,8 @@ export struct DesktopPluginMaintenanceDialog {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.key('desktopPluginRemoveClose').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .accessibilityText($r('app.string.a11y_close_plugin_maintenance')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          .accessibilityText($r('app.string.a11y_close_plugin_maintenance')).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
       Text($r('app.string.desktop_plugin_remove_description')).key('desktopPluginRemoveDescription')
         .width('100%').fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Modal .description 14/22
@@ -292,6 +294,7 @@ export struct DesktopPluginMaintenanceDialog {
           .borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
           .backgroundColor(this.hoverFooter === 'removeCancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((isHover: boolean): void => { this.setHover('removeCancel', isHover); })
           .onClick(this.onClose).hoverEffect(HoverEffect.None)
         Button($r('app.string.desktop_plugin_maintenance_remove_action'),
@@ -299,6 +302,7 @@ export struct DesktopPluginMaintenanceDialog {
           .key('desktopPluginRemoveConfirm').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
           .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
           .backgroundColor($r('app.color.desktop_state_error_primary'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick(this.onConfirm).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, bottom: 24 }).margin({ top: 20 })
     }.key('desktopPluginRemoveDialog').width('100%').alignItems(HorizontalAlign.Start)
@@ -354,6 +358,7 @@ export struct DesktopPluginMaintenanceDialog {
         .key('desktopPluginMaintenanceApproveBuilds').width('100%').height(40).borderRadius(Radius.M)
         .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         .backgroundColor(this.primaryFill('approve'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onHover((isHover: boolean): void => { this.setHover('approve', isHover); })
         .onClick((): void => { this.onApproveBuilds(); }).hoverEffect(HoverEffect.None)
     }.key('desktopPluginMaintenanceBuildApproval').width('100%').alignItems(HorizontalAlign.Start)
@@ -432,6 +437,7 @@ export struct DesktopPluginMaintenanceDialog {
         }.key('desktopPluginMaintenanceHeaderClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText($r('app.string.a11y_close_plugin_maintenance'))
           // WebUI `closeDialog` 在运行中忽略关闭（`versions.tsx:413`），按钮保持原样但不可点。
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { if (this.closeAllowed()) { this.onClose(); } }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
       Column({ space: 16 }) {
@@ -496,6 +502,7 @@ export struct DesktopPluginMaintenanceDialog {
             .accessibilitySelected(this.showOutput)
             .accessibilityDescription(this.showOutput ?
               $r('app.string.desktop_plugin_details_expanded') : $r('app.string.desktop_plugin_details_collapsed'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.showOutput = !this.showOutput; }).hoverEffect(HoverEffect.Auto)
           if (this.showOutput) {
             Scroll() {
@@ -520,7 +527,7 @@ export struct DesktopPluginMaintenanceDialog {
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginMaintenanceUpdating').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
-            .enabled(false).opacity(0.4).hoverEffect(HoverEffect.None)
+            .focusBox(desktopFocusBox()).focusOnTouch(false).enabled(false).opacity(0.4).hoverEffect(HoverEffect.None)
         } else if (this.model.phase === 'confirm' || this.model.pendingBuilds.length > 0) {
           // WebUI `versions.tsx:422-430` outline：透明底 + 0.5 hairline-l3 + label-primary + h36/r12；hover interactive-bg-hover。
           Button(this.model.phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel') :
@@ -529,6 +536,7 @@ export struct DesktopPluginMaintenanceDialog {
             .key('desktopPluginMaintenanceClose').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor(this.hoverFooter === 'outline' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontColor($r('sys.color.font_primary')).onClick(this.onClose)
             .onHover((isHover: boolean): void => { this.setHover('outline', isHover); }).hoverEffect(HoverEffect.None)
           if (this.model.phase === 'confirm') {
@@ -538,6 +546,7 @@ export struct DesktopPluginMaintenanceDialog {
               .key('desktopPluginMaintenanceConfirm').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
               .backgroundColor(this.primaryFill('confirm'))
               .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onHover((isHover: boolean): void => { this.setHover('confirm', isHover); })
               .onClick(this.onConfirm).hoverEffect(HoverEffect.None)
           }
@@ -547,6 +556,7 @@ export struct DesktopPluginMaintenanceDialog {
             .key('desktopPluginMaintenanceClose').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor(this.primaryFill('finish'))
             .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onHover((isHover: boolean): void => { this.setHover('finish', isHover); })
             .onClick(this.onClose).hoverEffect(HoverEffect.None)
         }

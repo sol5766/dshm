@@ -45,6 +45,7 @@ import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { accessibility } from '@kit.AccessibilityKit';
+import { KeyCode } from '@kit.InputKit';
 import { localized, localizedArgs, bindStringsContext } from '../system/Strings';
 
 /**
@@ -241,6 +242,7 @@ struct SyncProgressCard {
 struct AccountIntro {
   busy: boolean = false;
   onLogin: () => void = (): void => {};
+  onFocusLogin: () => void = (): void => {};
 
   build() {
     Column({ space: Sp.XL }) {
@@ -308,6 +310,11 @@ struct AccountIntro {
         Button(this.busy ? $r('app.string.platform_sync_signing_in') : $r('app.string.platform_sync_sign_in'))
           .width('100%')
           .height(Sz.TOUCH_MIN)
+          .id('cloudSyncLogin')
+          .focusable(true)
+          .onFocus((): void => {
+            this.onFocusLogin();
+          })
           .enabled(!this.busy)
           .onClick((): void => {
             this.onLogin();
@@ -638,6 +645,81 @@ export struct CloudSyncSettings {
     this.onClose();
   }
 
+  /** 浮层内当前焦点控件 id（键盘 Tab 循环用；非渲染态，不触发重建）。 */
+  private cloudSyncFocusKey: string = 'cloudSyncBack';
+
+  /** 浮层内可聚焦控件的 id 顺序（只纳入当前可见且可用的控件）。 */
+  private cloudSyncFocusIds(): string[] {
+    const ids: string[] = ['cloudSyncBack'];
+    if (!this.engineState.signedIn) {
+      if (!this.loginBusy) {
+        ids.push('cloudSyncLogin');
+      }
+    } else {
+      ids.push('cloudSyncSignOut');
+      if (!this.busy) {
+        ids.push('cloudSyncToggle');
+      }
+      if (this.engineState.enabled && !this.busy) {
+        ids.push('cloudSyncUpload', 'cloudSyncPull');
+      }
+    }
+    if (!this.busy && this.engineState.pluginCount > 0) {
+      ids.push('cloudSyncPluginToggle');
+    }
+    if (!this.busy && !this.checkingPlugins) {
+      ids.push('cloudSyncCheck');
+    }
+    if (this.pluginCandidates.length > 0) {
+      for (let i: number = 0; i < this.pluginCandidates.length; i++) {
+        ids.push(`cloudSyncPlugin-${i}`);
+      }
+      if (!this.busy && this.pluginPicked.size > 0) {
+        ids.push('cloudSyncInstall');
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * 浮层键盘处理：Escape 等同返回关闭；Tab / Shift+Tab 只在浮层控件之间循环，
+   * 焦点不泄漏到被遮罩的底层页面。
+   */
+  private handleCloudSyncKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) {
+      return false;
+    }
+    const key: number = event.keyCode;
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      event.stopPropagation();
+      this.goBack();
+      return true;
+    }
+    if (key !== KeyCode.KEYCODE_TAB) {
+      return false;
+    }
+    const ids: string[] = this.cloudSyncFocusIds();
+    if (ids.length === 0) {
+      return false;
+    }
+    const shift: boolean = event.getModifierKeyState?.(['Shift']) === true;
+    const current: number = ids.indexOf(this.cloudSyncFocusKey);
+    let next: number = 0;
+    if (current < 0) {
+      next = shift ? ids.length - 1 : 0;
+    } else {
+      next = (current + (shift ? ids.length - 1 : 1)) % ids.length;
+    }
+    try {
+      this.getUIContext().getFocusController().requestFocus(ids[next]);
+    } catch (e) {
+      return false;
+    }
+    this.cloudSyncFocusKey = ids[next];
+    event.stopPropagation();
+    return true;
+  }
+
   /** 同步开关切换。 */
   private async toggleSync(on: boolean): Promise<void> {
     if (this.busy) {
@@ -836,6 +918,11 @@ export struct CloudSyncSettings {
           Button($r('app.string.platform_sync_back'))
             .buttonStyle(ButtonStyleMode.TEXTUAL)
             .fontSize(Fs.SECONDARY)
+            .id('cloudSyncBack')
+            .focusable(true)
+            .onFocus((): void => {
+              this.cloudSyncFocusKey = 'cloudSyncBack';
+            })
             .onClick((): void => {
               this.goBack();
             })
@@ -894,6 +981,9 @@ export struct CloudSyncSettings {
                 busy: this.loginBusy,
                 onLogin: (): void => {
                   this.confirmSignIn();
+                },
+                onFocusLogin: (): void => {
+                  this.cloudSyncFocusKey = 'cloudSyncLogin';
                 }
               })
             } else {
@@ -911,6 +1001,11 @@ export struct CloudSyncSettings {
                   Button($r('app.string.platform_sync_sign_out'))
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
+                    .id('cloudSyncSignOut')
+                    .focusable(true)
+                    .onFocus((): void => {
+                      this.cloudSyncFocusKey = 'cloudSyncSignOut';
+                    })
                     .onClick((): void => {
                       SyncEngine.signOut();
                       this.refresh();
@@ -953,6 +1048,11 @@ export struct CloudSyncSettings {
                   Toggle({ type: ToggleType.Switch, isOn: this.engineState.enabled })
                     /* AR-14：开关自身可读名（标题在相邻 SettingLine，不合并则开关匿名） */
                     .accessibilityText(this.syncA11yEnable)
+                    .id('cloudSyncToggle')
+                    .focusable(true)
+                    .onFocus((): void => {
+                      this.cloudSyncFocusKey = 'cloudSyncToggle';
+                    })
                     .onChange((on: boolean): void => {
                       this.toggleSync(on);
                     })
@@ -971,6 +1071,11 @@ export struct CloudSyncSettings {
                 }) {
                   Button($r('app.string.platform_sync_upload'))
                     .fontSize(Fs.SECONDARY)
+                    .id('cloudSyncUpload')
+                    .focusable(true)
+                    .onFocus((): void => {
+                      this.cloudSyncFocusKey = 'cloudSyncUpload';
+                    })
                     .enabled(this.engineState.enabled && !this.busy)
                     .onClick((): void => {
                       this.syncNow();
@@ -984,6 +1089,11 @@ export struct CloudSyncSettings {
                 }) {
                   Button($r('app.string.platform_sync_pull'))
                     .fontSize(Fs.SECONDARY)
+                    .id('cloudSyncPull')
+                    .focusable(true)
+                    .onFocus((): void => {
+                      this.cloudSyncFocusKey = 'cloudSyncPull';
+                    })
                     .enabled(this.engineState.enabled && !this.busy)
                     .onClick((): void => {
                       this.pullNow();
@@ -1046,6 +1156,11 @@ export struct CloudSyncSettings {
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
                     .accessibilityText(this.syncA11yPlugins)
+                    .id('cloudSyncPluginToggle')
+                    .focusable(true)
+                    .onFocus((): void => {
+                      this.cloudSyncFocusKey = 'cloudSyncPluginToggle';
+                    })
                     .onChange((on: boolean): void => {
                       this.pluginSyncOn = on;
                       if (on && this.engineState.pluginCount === 0) {
@@ -1094,6 +1209,11 @@ export struct CloudSyncSettings {
                 }) {
                   Button(this.checkingPlugins ? $r('app.string.platform_sync_checking') : $r('app.string.platform_sync_check'))
                     .fontSize(Fs.SECONDARY)
+                    .id('cloudSyncCheck')
+                    .focusable(true)
+                    .onFocus((): void => {
+                      this.cloudSyncFocusKey = 'cloudSyncCheck';
+                    })
                     .enabled(!this.busy && !this.checkingPlugins)
                     .onClick((): void => {
                       this.checkPlugins();
@@ -1101,12 +1221,17 @@ export struct CloudSyncSettings {
                 }
                 /* 勾选列表：只在检查出缺失项时出现 */
                 if (this.pluginCandidates.length > 0) {
-                  ForEach(this.pluginCandidates, (p: PluginSpec) => {
+                  ForEach(this.pluginCandidates, (p: PluginSpec, index: number) => {
                     Row({ space: Sp.M }) {
                       Checkbox()
                         .select(this.pluginPicked.has(p.name))
                         /* AR-14：候选插件复选框以插件名为可读名 */
                         .accessibilityText(p.name)
+                        .id('cloudSyncPlugin-' + index)
+                        .focusable(true)
+                        .onFocus((): void => {
+                          this.cloudSyncFocusKey = 'cloudSyncPlugin-' + index;
+                        })
                         .onChange((checked: boolean): void => {
                           if (checked) {
                             this.pluginPicked.add(p.name);
@@ -1142,6 +1267,11 @@ export struct CloudSyncSettings {
                   }) {
                     Button($r('app.string.platform_sync_install'))
                       .fontSize(Fs.SECONDARY)
+                      .id('cloudSyncInstall')
+                      .focusable(true)
+                      .onFocus((): void => {
+                        this.cloudSyncFocusKey = 'cloudSyncInstall';
+                      })
                       .enabled(!this.busy && this.pluginPicked.size > 0)
                       .onClick((): void => {
                         this.installPlugins();
@@ -1175,6 +1305,13 @@ export struct CloudSyncSettings {
     }
     .width('100%')
     .height('100%')
+    /* 模态焦点/读屏语义：底层由宿主壳禁焦并移出读屏树；这里负责聚焦入口与键盘循环（Tab/Escape）。 */
+    .hitTestBehavior(HitTestMode.Block)
+    .focusable(true)
+    .defaultFocus(true)
+    .onKeyEvent((event: KeyEvent): boolean => this.handleCloudSyncKey(event))
+    .accessibilityRole(AccessibilityRoleType.DIALOG)
+    .accessibilityText($r('app.string.platform_sync_title'))
   }
 
   /**

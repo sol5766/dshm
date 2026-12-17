@@ -1985,6 +1985,11 @@ export struct DesktopNativePluginSurface {
   /** Only the explicit original-plugin settings surface opts into the regular WebUI storage profile. */
   @Prop shareOriginalWebStorage: boolean = false;
   /**
+   * R24：隐藏探针面（1vp 自举目录面）。页面照常加载 / 轮询 / 回报，但永不进 Tab 序、
+   * 指针命中或无障碍树（ArkWeb 默认可聚焦；禁用 enabled 会冻结加载，故不改 enabled）。
+   */
+  @Prop hiddenProbeSurface: boolean = false;
+  /**
    * 设置模式：直达的原版分区 id（第三方 `settings.section`）。
    *
    * 空串 = 由页面自己选第一条。只在 `mode=settings`、该 id 已出现在页面目录里时生效；
@@ -7451,6 +7456,17 @@ export struct DesktopNativePluginSurface {
   /** 输入默认交给原生菜单行；只有原版浮层声明可交互时才由页面接管。 */
   private webHitTest(): HitTestMode {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive() ? HitTestMode.Default : HitTestMode.None; }
+    // R24：隐藏探针面 / pointer-passive 整壳槽不接命中（宿主包装 hitTestBehavior(None) 的内层兜底）。
+    if (this.hiddenProbeSurface) { return HitTestMode.None; }
+    if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT) {
+      return HitTestMode.None;
+    }
     // 槽位贡献：只有原版区块真的量到高度才接命中，否则让位给原生兜底 / 兄弟控件。
     // R20-A：probeOnly 探针面只负责量高，任何时候都不接命中。
     if (this.managerSlotMode()) { return !this.managerSlotProbe && this.bodyReady && this.managerSlotHeight > 0 ? HitTestMode.Default : HitTestMode.None; }
@@ -7493,7 +7509,19 @@ export struct DesktopNativePluginSurface {
 
   private webAccessible(): boolean {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }
+    // R24：隐藏探针面永不进入无障碍树（加载 / 回报链路不变）。
+    if (this.hiddenProbeSurface) { return false; }
     if (this.shellBarPaused) { return false; }
+    // R24：pointer-passive 整壳槽不进读屏；真实交互槽（shell-leading / shell-bottom）仍走 shellBar 分支。
+    if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT) {
+      return false;
+    }
     if (this.managerSlotMode()) { return !this.managerSlotProbe && this.bodyReady && this.managerSlotHeight > 0; }
     if (this.shellSlotMode()) { return this.bodyReady; }
     if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0; }
@@ -7532,7 +7560,20 @@ export struct DesktopNativePluginSurface {
    */
   private webFocusable(): boolean {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }
+    // R24：隐藏探针面（1vp 自举目录面）不占 Tab 序；加载与回调不依赖焦点，保持 enabled 不变。
+    if (this.hiddenProbeSurface) { return false; }
     if (this.shellBarMode()) { return !this.shellBarPaused && this.bodyReady && this.shellControls.length > 0; }
+    // R24：pointer-passive 整壳槽不进入键盘焦点（与宿主 hitTestBehavior(None) 语义一致）；
+    // shell-leading / shell-bottom 在上面 shellBar 分支保持可聚焦。
+    if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT) {
+      return false;
+    }
     if (this.managerSlotMode()) { return !this.managerSlotProbe && this.bodyReady && this.managerSlotHeight > 0; }
     if (this.shellSlotMode()) { return this.bodyReady; }
     // 原位通道：只有匹配区域接管命中时才把键盘焦点交给页面，空态不抢焦点。
@@ -7798,6 +7839,7 @@ export struct DesktopNativePluginSurface {
       // 未就绪时的可点性由 `hitTestBehavior` 与 `opacity` 控制，不靠禁用组件。
       .enabled(this.surfaceWebEnabled())
       .focusable(this.webFocusable())
+      .tabIndex(this.webFocusable() ? 0 : -1)
       // 页面里的内联编辑器（`conversation.input.right` 的铅笔）必须由 ArkWeb 自己持有平台焦点：
       // ArkUI 在点击之后才把焦点交给 ArkWeb，而 ArkWeb 拿到焦点会把 DOM 焦点退回 body，
       // 插件随即把这次失焦当成“点了别处”提交并退出编辑。按下时就把焦点交给 ArkWeb，

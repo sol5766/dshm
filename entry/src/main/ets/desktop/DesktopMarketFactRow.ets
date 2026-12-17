@@ -1,6 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { openExternalUrl } from 'platform';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 /**
@@ -40,6 +41,7 @@ export struct DesktopMarketFactRow {
               .decoration({ type: this.linkHovered ? TextDecorationType.Underline : TextDecorationType.None })
               .constraintSize({ maxWidth: '100%' })
           }.key(this.factKey).padding(0).backgroundColor(Color.Transparent).accessibilityText(this.factValue)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { openExternalUrl(this.factValue); })
             .onHover((hovered: boolean): void => { this.linkHovered = hovered; })
             .hoverEffect(HoverEffect.None)

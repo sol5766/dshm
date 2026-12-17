@@ -7824,6 +7824,7 @@ export struct DesktopConversationPane {
       if (this.userNodeProbeAvailable()) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,
+          hiddenProbeSurface: true,
           sessionId: this.snapshot?.sessionId ?? '',
           pluginEpoch: this.pluginEpoch,
           onNodeSlots: (kinds: string[]): void => {
@@ -7879,7 +7880,7 @@ export struct DesktopConversationPane {
       if (this.palette === 'reference' && this.referenceToken !== undefined && this.sessionId.length > 0 &&
         this.pluginLaunchUrl.length > 0) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
-          mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER, sessionId: this.sessionId,
+          mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER, hiddenProbeSurface: true, sessionId: this.sessionId,
           inputTriggerDraft: this.paletteDraft, inputTriggerCaret: this.inputTriggerCaptureCaret,
           inputTriggerRevision: this.inputTriggerRevision, inputTriggerPick: this.inputTriggerPick,
           onInputTriggerRows: (session: string, revision: number, rows: DesktopNativePluginMenuItem[]): void => {
@@ -8133,10 +8134,11 @@ export struct DesktopConversationPane {
             }
           } })
           .width('100%').height(this.conversationHeaderExtent())
-          // R23：外层与真实接管状态同步。未就绪时禁用后代、退出焦点与无障碍树，就绪后恢复；
+          // R23：外层与真实接管状态同步。未就绪时退出焦点、命中与无障碍树，就绪后恢复；
           // 只门控探针宿主，不屏蔽原生会话内容；高度仍按实测头部 extent 保留布局与测量。
+          // R24：不得按 regionHeaderReady 做 enabled 门控隐藏——enabled(false) 会冻结探针 ArkWeb 的
+          // 文档加载与脚本执行，探针永不 ready；加载态始终保持 enabled，由 focusable/hitTest/a11y 隔离。
           .focusable(false)
-          .enabled(this.regionHeaderReady)
           .hitTestBehavior(this.regionHeaderReady ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.regionHeaderReady ? 'auto' : 'no-hide-descendants')
           .zIndex(3)
@@ -8149,9 +8151,9 @@ export struct DesktopConversationPane {
             } })
             .width('100%').height(this.conversationBodyExtent())
             .position({ x: 0, y: this.conversationBodyTop })
-            // R23：正文回退面同样按 ready 状态门控焦点 / 使能 / 无障碍，隐藏时不再进 Tab 与读屏。
+            // R23：正文回退面同样按 ready 状态门控焦点 / 命中 / 无障碍，隐藏时不再进 Tab 与读屏。
+            // R24：同头部，禁止按 regionBodyReady 做 enabled 门控隐藏以免冻结探针加载；保持 enabled。
             .focusable(false)
-            .enabled(this.regionBodyReady)
             .hitTestBehavior(this.regionBodyReady ? HitTestMode.Default : HitTestMode.None)
             .accessibilityLevel(this.regionBodyReady ? 'auto' : 'no-hide-descendants')
             .zIndex(3)

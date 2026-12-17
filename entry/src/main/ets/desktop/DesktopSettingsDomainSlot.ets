@@ -480,8 +480,9 @@ export struct DesktopSettingsDomainSlot {
    * 槽面轮询闸门（R23-4）：可见（onVisibleAreaChange）+ 宿主 active + 应用前台
    * （dshDesktopVoiceForeground）三者同时成立才允许 800ms 轮询。默认全真，保证首次布局前
    * 不会误停；首次布局 / 0 高探针期的瞬时 false 由 slotEverVisible 忽略。
+   * R24-3：改为 @State，隐藏 / 被遮挡时同步收回 Web 的焦点 / Tab 序 / 读屏态。
    */
-  private slotVisible: boolean = true;
+  @State private slotVisible: boolean = true;
   private slotEverVisible: boolean = false;
   private foreground: boolean = true;
 
@@ -636,9 +637,44 @@ export struct DesktopSettingsDomainSlot {
     return this.hasVisibleContent() ? 1 : 0;
   }
 
-  /** 命中只给真的有内容的就绪面：空槽即使在固定高槽里也不许吞掉原生点击。 */
+  /**
+   * 真实可交互槽面（R24-3）：仅已注册挂载、READY 且实测非空、interactive、宿主 active 且
+   * 槽面可见时成立。加载 / 空态 / 失败 / interactive:false（header、导航图标等展示槽）/
+   * 面板隐藏或被模态遮挡时一律不成立。
+   */
+  private slotInteractiveReady(): boolean {
+    return this.alive && this.webMounted() && this.interactive && this.active && this.slotVisible
+      && this.slotState === STATE_READY && this.contentHeight > 0;
+  }
+
+  /** ArkWeb 键盘焦点门控：加载 / 空态 / 失败 / 非交互 / 隐藏时退出 Tab 序，真实交互槽恢复可聚焦。 */
+  private webFocusable(): boolean {
+    return this.slotInteractiveReady();
+  }
+
+  /** 无障碍门控（与焦点同源）：非交互装饰槽、加载 / 空 / 失败 / 隐藏时不向读屏暴露 Web 文档节点。 */
+  private webAccessible(): boolean {
+    return this.slotInteractiveReady();
+  }
+
+  /**
+   * ArkWeb 使能：仅在失败 / 卸载后关闭；加载、空态、就绪保持 enabled(true)。
+   * 真机经验（DesktopNativePluginSurface.ets:7796-7799）：ArkWeb enabled(false) 会连带冻结
+   * 文档加载与脚本执行，加载 / 非交互槽若禁用会卡死高度测量与域脚本；不可达性由
+   * focusable / tabIndex / accessibilityLevel / hitTestBehavior / opacity 共同保证。
+   */
+  private webEnabled(): boolean {
+    return this.alive && this.slotState !== STATE_FAILED;
+  }
+
+  /** Web 在父级 Tab 序中的位置：仅真实交互就绪槽占 0，其余 -1 跳过。 */
+  private webTabIndex(): number {
+    return this.webFocusable() ? 0 : -1;
+  }
+
+  /** 命中只给真的可交互就绪面：空槽 / 非交互 / 隐藏 / 被遮挡时都不许吞掉原生点击。 */
   private webHitTest(): HitTestMode {
-    if (!this.interactive || this.slotState !== STATE_READY || this.contentHeight <= 0) {
+    if (!this.slotInteractiveReady()) {
       return HitTestMode.None;
     }
     return HitTestMode.Default;
@@ -939,6 +975,13 @@ export struct DesktopSettingsDomainSlot {
     Web({ src: 'about:blank', controller: this.controller, incognitoMode: !this.shareStorage })
       .key('desktopSettingsDomainWeb-' + this.domainSlot + '-' + this.targetEpoch)
       .width('100%').height(this.webHeight())
+      // R24-3：按槽面实际状态（loading/ready/empty/error、interactive、可见/active）同步
+      // 焦点 / 使能 / Tab 序 / 无障碍。加载态 1vp 探针、空态、失败态、interactive:false 的
+      // header / 导航图标槽与隐藏 / 遮挡槽都不占 Tab 与读屏；真实交互槽就绪非空后恢复可聚焦。
+      .focusable(this.webFocusable())
+      .enabled(this.webEnabled())
+      .tabIndex(this.webTabIndex())
+      .accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')
       .darkMode(WebDarkMode.Auto)
       .forceDarkAccess(false)
       .backgroundColor(Color.Transparent)
@@ -1007,8 +1050,7 @@ export struct DesktopSettingsDomainSlot {
     .clip(true)
     .hitTestBehavior(this.webHitTest())
     .opacity(this.webOpacity())
-    .accessibilityLevel(this.slotState === STATE_READY && this.contentHeight > 0
-      ? 'auto' : 'no-hide-descendants')
+    .accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')
     // R23-4：隐藏 / 滚出视口 / 被遮挡导致可见面积归零时停轮询；恢复可见立即补读并恢复轮询。
     .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, _ratio: number): void => {
       this.onSlotVisibilityChanged(isVisible);

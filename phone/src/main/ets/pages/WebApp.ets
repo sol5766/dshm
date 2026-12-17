@@ -4602,9 +4602,11 @@ struct WebApp {
    * 官方 `LoginPanel` 只能渲染在原生页面里（SDK 原文），插件恢复要逐项勾选 ——
    * 这两件事都得落到这个原生面板上，其余动作（开关/上传/拉取/退出）在分区里直接完成。
    */
-  @State cloudSyncOpen: boolean = false;
+  @State @Watch('onCloudSyncOpenChanged') cloudSyncOpen: boolean = false;
   /** 打开面板时是否**落地即弹**官方登录面板（一次性；由 CloudSyncSettings 自己消费并清零）。 */
   @State cloudSyncAutoLogin: boolean = false;
+  /** R24-5 云同步浮层模态：当前焦点锚点（根 / 尾哨），用于首尾 Tab 循环；空串表示焦点在浮层子控件上。 */
+  private cloudSyncFocusKey: string = '';
   /** 云同步清单统计是否在刷新（同步桥 + 异步统计的并发去重，见 refreshCloudStats）。 */
   private cloudStatsInFlight: boolean = false;
   /** 上一次清单统计的时间戳（`CLOUD_STATS_MIN_GAP_MS` 的判据）。 */
@@ -5215,6 +5217,88 @@ struct WebApp {
     this.workspaceBrowserFocusKey = ids[next];
     event.stopPropagation();
     return true;
+  }
+
+  /**
+   * R24-5：云同步浮层打开状态变化。
+   * 打开时把焦点移入浮层根（同时由 defaultFocus 兜底首帧）；关闭时清掉焦点锚点。
+   */
+  private onCloudSyncOpenChanged(): void {
+    if (this.cloudSyncOpen) {
+      this.cloudSyncFocusKey = 'phoneCloudSyncOverlay';
+      setTimeout((): void => {
+        if (this.cloudSyncOpen) {
+          this.cloudSyncRequestFocus('phoneCloudSyncOverlay');
+        }
+      }, 60);
+    } else {
+      this.cloudSyncFocusKey = '';
+    }
+  }
+
+  /** 云同步浮层内请求焦点（锚点未上树/ArkUI 拒绝时保持系统默认焦点）。 */
+  private cloudSyncRequestFocus(id: string): void {
+    try {
+      this.getUIContext().getFocusController().requestFocus(id);
+    } catch (e) {
+      // 浮层尚未完成挂载时忽略
+    }
+  }
+
+  /**
+   * 云同步浮层键盘处理（R24-5）：
+   * - Escape 等同返回/关闭（与系统返回键 consumeNativeOverlayBack 同语义）；
+   * - Tab / Shift+Tab 首尾闭环：浮层根 → 平台面板内各可聚焦控件（由 ArkUI 原生顺序遍历）→ 尾哨；
+   *   尾哨上按 Tab 回到根，根上按 Shift+Tab 去尾哨；子控件到根的 Shift+Tab 由原生顺序自然接上。
+   *   因平台组件内部控件无 id（其语义由 R24-4 负责），这里用首尾两个 wrapper 锚点闭合循环，
+   *   不依赖内部控件 id，也不把 Tab 一律吞掉（否则键盘无法到达平台面板的按钮/开关）。
+   */
+  private handleCloudSyncKey(event: KeyEvent): boolean {
+    if (!this.cloudSyncOpen || event.type !== KeyType.Down) {
+      return false;
+    }
+    const key: number = event.keyCode;
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      event.stopPropagation();
+      this.closeCloudSync();
+      return true;
+    }
+    if (key !== KeyCode.KEYCODE_TAB) {
+      return false;
+    }
+    const shift: boolean = event.getModifierKeyState?.(['Shift']) === true;
+    if (shift && this.cloudSyncFocusKey === 'phoneCloudSyncOverlay') {
+      this.cloudSyncRequestFocus('phoneCloudSyncTail');
+      event.stopPropagation();
+      return true;
+    }
+    if (!shift && this.cloudSyncFocusKey === 'phoneCloudSyncTail') {
+      this.cloudSyncRequestFocus('phoneCloudSyncOverlay');
+      event.stopPropagation();
+      return true;
+    }
+    return false;
+  }
+
+  /** 关闭云同步浮层（返回按钮 / 遮罩 / Escape / 系统返回共用）并把焦点还给 Web 壳。 */
+  private closeCloudSync(): void {
+    if (!this.cloudSyncOpen) {
+      return;
+    }
+    this.cloudSyncOpen = false;
+    this.cloudSyncAutoLogin = false;
+    this.cloudSyncFocusKey = '';
+    this.restoreCloudSyncFocus();
+  }
+
+  /** 云同步浮层关闭后把焦点还给 Web 壳（其它浮层仍打开时不抢焦点）。 */
+  private restoreCloudSyncFocus(): void {
+    setTimeout((): void => {
+      if (this.workspaceBrowserOpen || this.cloudSyncOpen) {
+        return;
+      }
+      this.cloudSyncRequestFocus('webAppWebView');
+    }, 60);
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
   private readAloud: ReadAloud = new ReadAloud();
@@ -7598,9 +7682,21 @@ struct WebApp {
       return true;
     }
     if (this.cloudSyncOpen) {
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-web-back', 'native-cloud-sync');
+      /* 与 closeCloudSync 同语义（内联清状态 + 还焦；check-handheld-back 在本方法的桩环境里只注入既有字段）。 */
       this.cloudSyncOpen = false;
       this.cloudSyncAutoLogin = false;
-      this.dirPickerBridge.writeDiagMarkerPublic('diag-web-back', 'native-cloud-sync');
+      this.cloudSyncFocusKey = '';
+      setTimeout((): void => {
+        if (this.workspaceBrowserOpen || this.cloudSyncOpen) {
+          return;
+        }
+        try {
+          this.getUIContext().getFocusController().requestFocus('webAppWebView');
+        } catch (e) {
+          // 其它浮层/Web 尚未可聚焦时保持系统默认焦点
+        }
+      }, 60);
       return true;
     }
     return false;
@@ -8602,6 +8698,9 @@ struct WebApp {
   build() {
     Column() {
       Stack() {
+      /* R24-5：底层内容（Web / 启动页 / ERROR / 回退弹层）整体包一层，云同步浮层打开时
+         统一禁用并移出读屏树；内部各组件 R23 的 workspaceBrowserOpen 隔离属性原样保留。 */
+      Stack() {
       // Web 放最底层：ERROR 时也不卸载（保持 controller 可用，重试走 refresh）
       if (this.phase !== WebPhase.BOOTING || this.startupWebPrepared) {
         Web({
@@ -9036,6 +9135,14 @@ struct WebApp {
       if (this.workspaceBrowserOpen) {
         this.WorkspaceBrowserOverlay()
       }
+      }
+      .width('100%')
+      .height('100%')
+      /* R24-5 云同步浮层的底层隔离：底下的 Web / 启动页 / ERROR / 回退弹层整体禁用 + 移出读屏树
+         （enabled(false) 阻断焦点/交互，no-hide-descendants 阻断读屏；关闭后随状态恢复）。 */
+      .enabled(!this.cloudSyncOpen)
+      .hitTestBehavior(this.cloudSyncOpen ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.cloudSyncOpen ? 'no-hide-descendants' : 'auto')
       /*
        * 华为账号与云同步（2026-10-29，docs/299/300）。
        * 页内浮层，**不跳路由** —— 顶栏与 Web 都保持在场，关闭即收起。
@@ -9047,17 +9154,57 @@ struct WebApp {
        */
       /* 云同步设置页（生产界面） */
       if (this.cloudSyncOpen) {
-        Column() {
-          CloudSyncSettings({
-            autoLogin: this.cloudSyncAutoLogin,
-            onClose: (): void => {
-              this.cloudSyncOpen = false;
-              this.cloudSyncAutoLogin = false;
-            }
-          })
+        Stack() {
+          Column() {
+            CloudSyncSettings({
+              autoLogin: this.cloudSyncAutoLogin,
+              onClose: (): void => {
+                this.closeCloudSync();
+              }
+            })
+          }
+          .width('100%')
+          .height('100%')
+          /* 状态栏带也铺遮罩（P2-11）：面板内容仍在安全区内 */
+          .expandSafeArea(
+            this.handheld ? [SafeAreaType.SYSTEM] : this.bottomSafeAreaTypes(),
+            this.handheld ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : this.bottomSafeAreaEdges())
+          /* R24-5 焦点循环尾哨：1×1 透明、不进读屏，只作为 Tab 闭环的尾锚点（见 handleCloudSyncKey）。 */
+          Column()
+            .width(1)
+            .height(1)
+            .opacity(0)
+            .focusable(true)
+            .id('phoneCloudSyncTail')
+            .accessibilityLevel('no')
+            .onFocus(() => {
+              this.cloudSyncFocusKey = 'phoneCloudSyncTail';
+            })
+            .onBlur(() => {
+              if (this.cloudSyncFocusKey === 'phoneCloudSyncTail') {
+                this.cloudSyncFocusKey = '';
+              }
+            })
         }
+        .id('phoneCloudSyncOverlay')
         .width('100%')
         .height('100%')
+        /* R24-5 模态焦点/读屏隔离：拦触控穿透、聚焦入口/默认焦点、Tab 首尾闭环、Escape 关闭、DIALOG 语义。 */
+        .hitTestBehavior(HitTestMode.Block)
+        .focusable(true)
+        .defaultFocus(true)
+        .onFocus(() => {
+          this.cloudSyncFocusKey = 'phoneCloudSyncOverlay';
+        })
+        .onBlur(() => {
+          if (this.cloudSyncFocusKey === 'phoneCloudSyncOverlay') {
+            this.cloudSyncFocusKey = '';
+          }
+        })
+        .onKeyEvent((event: KeyEvent): boolean => this.handleCloudSyncKey(event))
+        .accessibilityRole(AccessibilityRoleType.DIALOG)
+        /* 可读名称复用 phone 既有本地化键（不新增资源；平台面板自身语义由 R24-4 负责）。 */
+        .accessibilityText($r('app.string.desktop_webapp_cloud_disabled'))
         /* 状态栏带也铺遮罩（P2-11）：面板内容仍在安全区内 */
         .expandSafeArea(
           this.handheld ? [SafeAreaType.SYSTEM] : this.bottomSafeAreaTypes(),

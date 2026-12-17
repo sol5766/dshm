@@ -350,7 +350,7 @@ if (!selfTest) {
 
 const arms = [
   { name: 'P1-2 返回键不再关原生浮层', mutate: (s) => ({ ...s, web: s.web.replace(/if \(this\.consumeNativeOverlayBack\(\)\) \{\s*return true;\s*\}/, '') }) },
-  { name: 'P1-2 浮层助手漏关云同步', mutate: (s) => ({ ...s, web: s.web.replace('this.cloudSyncAutoLogin = false;', '') }) },
+  { name: 'P1-2 浮层助手漏关云同步', mutate: (s) => ({ ...s, web: s.web.replace("this.cloudSyncOpen = false;\n      this.cloudSyncAutoLogin = false;\n      this.cloudSyncFocusKey = '';", "this.cloudSyncOpen = false;\n      this.cloudSyncFocusKey = '';") }) },
   { name: 'P1-3 恢复第二个 onTouch', mutate: (s) => ({ ...s, web: s.web.replace('.darkMode(WebDarkMode.Auto)', ".darkMode(WebDarkMode.Auto)\n          .onTouch((event: TouchEvent) => { void event; })") }) },
   { name: 'P1-3 快滑漏排浮层', mutate: (s) => ({ ...s, web: s.web.replace('[role="dialog"],[data-shortcut-modal],[aria-modal="true"],[role="menu"],[role="listbox"]', '[role="dialog"]') }) },
   { name: 'P1-4 设置 gate 退回 COMPACT_CLASS', mutate: (s) => ({ ...s, web: s.web.replace('if (cur.indexOf(FOLDABLE_CLASS) >= 0) { return false; }', 'if (cur.indexOf(COMPACT_CLASS) >= 0) { return true; }') }) },
@@ -364,7 +364,7 @@ const arms = [
   { name: 'P2-9 墨色退回只跟系统', mutate: (s) => ({ ...s, touch: s.touch.replace('html[data-dshm-theme="dark"] { --dshm-touch-ink: rgba(225, 230, 242, .16); }', '') }) },
   { name: 'P2-10 扫描按钮退回 20×20 透明', mutate: (s) => ({ ...s, web: s.web.replace('width:32px;height:32px;border-radius:999px;', 'width:20px;height:20px;') }) },
   { name: 'P2-10 扫描按钮英文文案丢失', mutate: (s) => ({ ...s, web: s.web.replace("zh ? '扫描文档' : 'Scan document'", "'扫描文档'") }) },
-  { name: 'P2-11 云同步浮层未包 Column 扩展层', mutate: (s) => ({ ...s, web: s.web.replace("if (this.cloudSyncOpen) {\n        Column() {", "if (this.cloudSyncOpen) {\n        Row() {") }) },
+  { name: 'P2-11 云同步浮层未包 Column 扩展层', mutate: (s) => ({ ...s, web: s.web.replace("        Stack() {\n          Column() {\n            CloudSyncSettings({", "        Stack() {\n          Row() {\n            CloudSyncSettings({") }) },
   { name: 'P3-13 英文隐私理由缺失', mutate: (s) => {
     const j = JSON.parse(s.enStrings);
     j.string = j.string.filter((x) => x.name !== 'perm_privacy_window_reason');

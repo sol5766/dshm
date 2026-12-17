@@ -1173,6 +1173,9 @@ export struct SettingsPane {
               slotWidth: 16, slotHeight: 16, interactive: false,
               onSlotVisible: (visible: boolean): void => { this.onDomainIconVisible(id, visible); } })
           }.width(16).height(16).hitTestBehavior(HitTestMode.None)
+            // R24-3：图标槽是导航 Button 内的装饰位（interactive:false），外层容器也不得成为
+            // 独立焦点停靠或读屏节点；导航行的可读名称仍由同 Button 内的 Text 提供。
+            .focusable(false).accessibilityLevel('no-hide-descendants')
         } else {
           Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)
             .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
