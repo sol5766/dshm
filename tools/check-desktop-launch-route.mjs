@@ -269,7 +269,9 @@ export function collectProblems(sources = readAll()) {
   if (workspace.includes('key=%{public}s')) {
     problems.push('日志仍在输出按目标派生的内容（可能含 sessionId）');
   }
-  const appear = methodBody(workspace, 'aboutToAppear(): void');
+  // R26-3：文件开头新增 DesktopMainConversationHost 也有 aboutToAppear，锚点必须取 DesktopWorkspace 自己的方法体。
+  const workspaceStruct = workspace.slice(workspace.indexOf('struct DesktopWorkspace {'));
+  const appear = methodBody(workspaceStruct, 'aboutToAppear(): void');
   if (!appear.includes('this.onDesktopLaunchRequestChanged();')) {
     problems.push('冷启动未在 aboutToAppear 显式消费初始值');
   }

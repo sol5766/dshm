@@ -1219,3 +1219,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机可感**：`设置 → DevEco Code` 首次仍约 8 秒整份 WebUI 冷启；切到原生 `云同步` 再切回，0.8 秒内已显示完整设置内容、不再整页加载（常驻复用生效）。任意第三方 React 页面仍由 ArkWeb 承载，无法达到原生控件帧率；首次打开/共享 WebRuntime 需后续优化。 
 - **仍开放**：首次打开冷启动、共享 WebRuntime/宿主注册清单 RPC、纯配置插件设置原生快速路径、详情页仍 4/3 整页、空可选槽 45s 等；零第三方 5→0 为代码/门禁静态审计，待干净 profile 真机复测。 
 - **证据**：`dist/acceptance/20261218-r25-*`、`20261217-r25-lead/`、`20261217-r25-device/`、`agent-tasks-r25/`。
+
+### 2026-12-18 第 26 轮（续一百一十二）：插件设置预热、详情扇出、主区 live 解耦
+
+- **基线**：`codex/arkts-ui` @ `cf222bd0`。R26-1 设置首帧后 900ms 对真实存在的插件分区目录隐藏预热 R25-2 常驻原版插件 surface（保持同一 surface，无插件/隐藏/关闭取消，`Visibility.None`+hiddenProbeSurface，不用 enabled(false)）。R26-2 探针快照返回贡献掩码：item 详情固定 4→1+N（N≤3 非空出口）、bundle 3→N，空/隐藏槽不挂；旧页/掩码缺失回退 15；启停/升级使掩码失效重探。R26-3 主区新增 `DesktopMainLiveChannel`/`DesktopMainConversationHost`，流式 live-only 不再触发 Workspace build/静态派生/菜单重建/每拍 syncDraftSend；80+ 回调实例级复用、菜单/草稿缓存，`DesktopConversationPane.ets` 未改。 
+- **只读审计**：R26-4 共享运行时：`pluginManager/listBundles`/`listPlugins` 无槽位贡献；宿主有 `dsh-client-modules.graph()` 可新 RPC；设置首开 3 份整页并发（自举A/预检B/正文C）可合到 1；ArkWeb 预热接口对 127.0.0.1 收益低、短保活需工作台级持有。R26-5 原生快速路径命中率低：当前只有 `command-launcher` 有完整 schema，cost-meter 六页签不可替换，pet/skins/plugin-health/assistants/deveco-code 无 settings schema；通用契约需先补 module 映射与纯配置证明。 
+- **收口/构建**：3 新门禁；全量 **588 步/604 次调用/594 通过/10 项既有环境基线**；check-gate-inventory 591 步/345 脚本/409 check；dead-code/design-tokens/settings-write 0；5 改动 `.ets` 编译 rc=0（仅既有 app_name 基线）；default `29.507 s`、phone `20.732 s` 成功；update-device rc=0；身份 restore。 
+- **真机**：设置打开后等待约 12 秒（预热已运行）再点 DevEco Code，0.8 秒显示「华为账号」完整页；R25 首次点击约 8 秒。若在预热完成前立即点击仍可能见加载态；预热将成本前移、不增加总冷启。R26-2/3 仅门禁/编译，未做真机详情/流式测量。 
+- **仍开放**：设置首开 3→1 共享面、宿主 client 清单 RPC、关闭设置短保活、插件表面跨会话/页签复用、详情多非空出口仍各一整页、任意第三方 React 不能达原生帧率。 
+- **证据**：`dist/acceptance/20261218-r26-*`、`20261217-r26-lead/`、`20261217-r26-device/`、`agent-tasks-r26/`。

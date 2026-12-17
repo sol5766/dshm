@@ -68,9 +68,17 @@ async function verifyNative(openWorkspaceOwner) {
   assert.match(view, /private focusInputOverlayPageOnPress\(\): void \{\s*this\.recordDirectoryPress\(\);/);
   assert.match(ets('desktop/DesktopConversationPane'), /mode: DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS,[^}]+onPickWorkspaceDirectory: this\.onPickWorkspaceDirectory/);
   assert.match(ets('desktop/DesktopSidebarSlotMount'), /mode: DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT,[^}]+onPickWorkspaceDirectory: this\.onPickWorkspaceDirectory/);
+  // R26-3：DesktopConversationPane 改由同文件 DesktopMainConversationHost 挂载并读取实例级 handlers；
+  // 仅在 handlers 单例仍把 onPickWorkspaceDirectory 绑定到 pickPluginWorkspaceDirectory() 时放行这条等价接线。
+  const handlersStart = ws.indexOf('private mainPaneHandlers(): DesktopMainPaneHandlers {');
+  const handlersEnd = handlersStart < 0 ? -1 : ws.indexOf('this.mainPaneHandlersCache = handlers;', handlersStart);
+  const handlersBindDirectory = handlersStart >= 0 && handlersEnd > handlersStart &&
+    ws.slice(handlersStart, handlersEnd).includes('onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory(),');
   for (const component of ['DesktopConversationPane', 'DesktopSidebarSlotMount', 'DesktopNativePluginSurface']) {
     assert.ok(ws.split(component + '({').slice(1).some(call =>
-      call.split('}')[0].includes('onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory()')), component);
+      call.split('}')[0].includes('onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory()') ||
+      (component === 'DesktopConversationPane' && handlersBindDirectory &&
+        call.split('}')[0].includes('onPickWorkspaceDirectory: this.handlers.onPickWorkspaceDirectory'))), component);
   }
   const testMethods = (code, names, env) => runInNewContext(stripTypeScriptTypes('class Fixture {\n' + names.map(name => {
     const at = code.indexOf(' ' + name + '(');

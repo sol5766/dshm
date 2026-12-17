@@ -267,6 +267,11 @@ export struct DesktopPluginManagerSlot {
   @Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;
   /** 探针回报：true = 量到真实贡献，false = 明确 0 贡献 / 复位。 */
   onContributionProbe: (occupied: boolean) => void = (occupied: boolean): void => {};
+  /**
+   * R26-2：探针快照同拍带回的逐出口贡献掩码（bit0 item / bit1 actions / bit2 badge / bit3 section）。
+   * 只在 `probeOnly` 且掩码变化时上报；与 `onContributionProbe(true)` 同轮先于高度到达。
+   */
+  onContributionMask: (mask: number) => void = (_mask: number): void => {};
   /** 原生兜底：页面不可隔离 / 超时 / 宿主缺地址时渲染。 */
   @BuilderParam fallbackContent: () => void = this.noFallback;
   @State private slotHeight: number = 0;
@@ -299,6 +304,7 @@ export struct DesktopPluginManagerSlot {
     this.slotHeight = 0;
     this.error = '';
     this.epoch += 1;
+    this.reportedMask = 0;
     this.reportContribution(false);
     this.armTimeout();
   }
@@ -309,12 +315,15 @@ export struct DesktopPluginManagerSlot {
     this.slotHeight = 0;
     this.error = '';
     this.epoch += 1;
+    this.reportedMask = 0;
     this.reportContribution(false);
     this.armTimeout();
   }
 
   /** 上一次已上报的探针结论（只在变化时上报，避免父级反复切布局 / 反复重挂）。 */
   private reportedProbe: boolean = false;
+  /** R26-2：上一次已上报的探针贡献掩码（0 = 尚未上报；同一掩码只报一次）。 */
+  private reportedMask: number = 0;
 
   /** 探针回报：同一结论不重复上报；只有真实翻转才通知父级。 */
   private reportContribution(occupied: boolean): void {
@@ -322,6 +331,15 @@ export struct DesktopPluginManagerSlot {
     if (this.reportedProbe === occupied) { return; }
     this.reportedProbe = occupied;
     this.onContributionProbe(occupied);
+  }
+
+  /** R26-2：探针掩码回报（只接受 1..15；同一掩码去重；非探针面不回调）。 */
+  private reportContributionMask(mask: number): void {
+    if (!this.probeOnly) { return; }
+    if (!Number.isSafeInteger(mask) || mask <= 0 || mask > 15) { return; }
+    if (this.reportedMask === mask) { return; }
+    this.reportedMask = mask;
+    if (this.onContributionMask) { this.onContributionMask(mask); }
   }
 
   private clearTimeout(): void {
@@ -401,6 +419,9 @@ export struct DesktopPluginManagerSlot {
       this.reportContribution(true);
       return;
     }
+    // R26-2：贡献归零后上一轮掩码去重账本一并清零；同一页贡献重新出现（同掩码）时必须重报，
+    // 否则父级会因「没有匹配掩码」退回 15 把空槽重新全挂。
+    this.reportedMask = 0;
     if (this.slotHeight !== 0) {
       this.slotHeight = 0;
       // 已显示过的控件回到探测态时重新计时，持续空白仍会释放，不因重复的 0 延长等待。
@@ -499,6 +520,7 @@ export struct DesktopPluginManagerSlot {
       pluginEpoch: this.pluginEpoch,
       compact: this.compact,
       onManagerSlotHeight: (height: number): void => { this.acceptHeight(height); },
+      onManagerSlotMask: (mask: number): void => { this.reportContributionMask(mask); },
       onManagerSlotFailure: (reason: string): void => { this.acceptFailure(reason); },
       onClose: (): void => { this.retry(); }
     })

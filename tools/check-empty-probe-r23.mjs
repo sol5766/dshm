@@ -318,6 +318,7 @@ function main() {
     this.slotHeight = 0;
     this.error = '';
     this.epoch += 1;
+    this.reportedMask = 0;
     this.reportContribution(false);
     this.armTimeout();
   }`,
@@ -325,6 +326,7 @@ function main() {
     this.clearTimeout();
     this.slotHeight = 0;
     this.error = '';
+    this.reportedMask = 0;
     this.reportContribution(false);
     this.armTimeout();
   }`);
@@ -337,6 +339,7 @@ function main() {
     this.slotHeight = 0;
     this.error = '';
     this.epoch += 1;
+    this.reportedMask = 0;
     this.reportContribution(false);
     this.armTimeout();
   }`,
@@ -344,6 +347,7 @@ function main() {
     this.clearTimeout();
     this.slotHeight = 0;
     this.error = '';
+    this.reportedMask = 0;
     this.reportContribution(false);
     this.armTimeout();
   }`);

@@ -227,6 +227,7 @@ import { decodeDesktopLaunchRequest } from '../desktop/DesktopLaunchRoute';
 import type { DesktopLaunchRequest } from '../desktop/DesktopLaunchRoute';
 import { DesktopCordisControl } from '../desktop/DesktopCordisControl';
 import type { DesktopCordisRestoreRequest } from '../desktop/DesktopCordisControl';
+import type { DesktopCordisRuntime } from '../desktop/DesktopCordisRuntime';
 import type { DesktopSessionCreation, DesktopWorkspaceRow, DesktopWorkspaceSnapshot } from '../desktop/DesktopWorkspaceData';
 import { desktopWorkspaceAppearance, desktopWorkspaceEnabled, saveDesktopWorkspaceAppearance, setDesktopWorkspaceEnabled,
   desktopWorkspaceLocalPublicationKey, desktopWorkspaceSelectionHost, DESKTOP_WORKSPACE_LOCAL_PUBLICATION,
@@ -598,6 +599,519 @@ function desktopWorkspaceMenuLanguage(preference: string): string {
   const systemLanguages: string[] = desktopSessionMenuExplicit(preference) ? [] :
     i18n.System.getPreferredLanguageList().concat([i18n.System.getSystemLanguage()]);
   return desktopSessionMenuLocale(preference, systemLanguages);
+}
+
+/**
+ * R26-3：主区窄 live 通道。Workspace 每次流式 live 只把 live 切片推到已挂载的主区 Host，
+ * 不再写页面级 @State chatLive（从而不重跑整个 Workspace build 与 Pane 参数/闭包）。
+ */
+class DesktopMainLiveChannel {
+  private sink?: (live: DesktopConversationLiveSnapshot | undefined) => void;
+
+  attach(sink: (live: DesktopConversationLiveSnapshot | undefined) => void): void {
+    this.sink = sink;
+  }
+
+  detach(sink: (live: DesktopConversationLiveSnapshot | undefined) => void): void {
+    if (this.sink === sink) { this.sink = undefined; }
+  }
+
+  push(live: DesktopConversationLiveSnapshot | undefined): void {
+    const sink = this.sink;
+    if (sink !== undefined) { sink(live); }
+  }
+}
+
+/** 当前 live 切片是否处于流式（决定 workbenchSeedOwns 的 streaming 分支是否可能翻转）。 */
+function desktopMainLiveStreaming(live: DesktopConversationLiveSnapshot | undefined, sessionId: string): boolean {
+  if (live === undefined || live.sessionId !== sessionId) { return false; }
+  const blocks = live.liveAttempt?.blocks;
+  return live.partial.length > 0 || (blocks !== undefined && blocks.length > 0);
+}
+
+interface DesktopMainPaneBridge {
+  snapshot: () => DesktopConversationSnapshot | undefined;
+  title: () => ResourceStr;
+  sessionTitleActions: () => MenuElement[];
+  sessionOpenInApp: () => DesktopOpenInAppMenu | undefined;
+  sessionSummaries: () => SessionListItem[];
+  interactions: () => DesktopInteraction[];
+  draft: () => DesktopComposerDraft;
+  attachments: () => DesktopDraftAttachment[];
+  referenceOffer: () => DesktopFileReferenceOffer | undefined;
+  typography: () => DesktopTypography;
+  userSlotProjection: () => DesktopUserSlotProjection | undefined;
+  host: () => DesktopHostActions | undefined;
+  cordis: () => DesktopCordisRuntime | undefined;
+  replyMedia: () => DesktopReplyMedia;
+  scheduleCatalog: () => DesktopScheduleCatalog | undefined;
+}
+
+/**
+ * R26-3：主区交互回调集合。由 Workspace 在实例生命周期内只创建一次，
+ * 每个回调在执行时读取 Workspace 当前状态（与 R23-5 Dock handlers 同口径），
+ * 避免每次 Workspace 结构 build 或 live 拍重新分配 80+ 个内联箭头闭包。
+ */
+interface DesktopMainPaneHandlers {
+  onPickWorkspaceDirectory: () => Promise<string>;
+  onSessionPanelBackChanged: (dismiss: (() => void) | undefined) => void;
+  onScheduleTask: (taskId: string) => void;
+  onHeroOptions: (sessionId: string) => void;
+  onAssistantActions: (sessionId: string, messageId: string, turn: number, endSeq: number) => void;
+  onOriginalAssistantRender: (sessionId: string, messageId: string, turn: number, endSeq: number) => void;
+  onOriginalUserSlot: (sessionId: string, mode: string, messageId: string, turn: number, seq: number) => void;
+  onTranscriptScroll: () => void;
+  onOriginalActionCard: (sessionId: string, messageId: string, turn: number, endSeq: number, cardId: string) => void;
+  onTimelineReceipt: (owner: string, tree: string, task: string) => void;
+  onTranscriptAnchor: (first: number, count: number) => void;
+  onTranscriptRestored: () => void;
+  onSubagent: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void;
+  onSubagentAside: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void;
+  onSubagentParent: (child: DesktopSubagentEntry) => void;
+  onDecision: (id: string, allow: boolean) => void;
+  onAnswer: (id: string, answers: DesktopQuestionAnswer[]) => void;
+  onQuestionProgress: (id: string, progress: DesktopQuestionProgress, engage: boolean) => void;
+  onQuestionHold: (id: string) => void;
+  onQuestionFocus: (id: string, focused: boolean) => void;
+  onQuestionClose: (id: string) => void;
+  onQuestionResume: (id: string) => void;
+  onPlanDecision: (id: string, approve: boolean) => void;
+  onExitPlanMode: (id: string) => Promise<string>;
+  onTeamMode: (id: string, enabled: boolean) => Promise<string>;
+  onGoalAction: (action: DesktopGoalAction, ref: DesktopGoalRef, objective: string) => Promise<string>;
+  onPlanPreview: (plan: DesktopPlanDocument) => void;
+  onPlanReviewMounted: (id: string, plan: DesktopPlanDocument) => void;
+  onOpenCompaction: (sequence: number, isCurrent: () => boolean) => Promise<ResourceStr | undefined>;
+  onBrowsePlugins: () => void;
+  onCreatePlugin: () => void;
+  onPlanResume: (id: string) => void;
+  onArtifactFile: (path: string, name: string) => void;
+  onReferenceFileAction: (action: DesktopReferenceAction, path: string, name: string) => void;
+  onArtifactAction: (path: string, name: string, reveal: boolean) => void;
+  onChanges: (target: DesktopChangeTarget) => void;
+  onOpenPluginCommandMenu: (session: string, leading: boolean,
+    apply: (kind: string, text: string, keepOpen: boolean) => boolean) => void;
+  onAddAttachment: () => void;
+  onDropAttachments: (files: DesktopDroppedFiles) => void;
+  onPasteAttachments: () => void;
+  onOpenImage: (row: DesktopMediaAttachment) => void;
+  onLink: (href: string) => void;
+  onRemoveAttachment: (receiptId: string) => void;
+  onSendCancel: () => void;
+  composerActionAllowed: (session: string, endpoint: string) => boolean;
+  onDraft: (session: string, value: DesktopComposerDraft) => void;
+  onSend: (alternateDelivery: boolean) => void;
+  onInputRightSubmit: (text: string) => boolean;
+  onQueueAction: (session: string, id: string, action: QueueActionBody) => Promise<string>;
+  onSteerQueue: () => void;
+  onLoadModels: (refresh: boolean) => void;
+  onModelsSettings: () => void;
+  onPluginDetails: (name: string, title: string, description: string) => void;
+  onLoadCommands: () => void;
+  onLoadSkills: () => void;
+  onCommand: (name: string) => Promise<string>;
+  onSelectModel: (selection: ModelSelection) => Promise<string>;
+  onSlashPermission: (preset: string) => Promise<string>;
+  onStop: () => void;
+  onContinue: (sequence: number) => void;
+  onEarlier: () => void;
+  onWeb: () => void;
+  onCordisWeb: (location: DesktopCordisWebLocation) => void;
+  onFork: (id: string, atSeq: number) => void;
+  onSessionFeedback: (sessionId: string) => Promise<string>;
+  onWarmFeedback: (sessionId: string) => void;
+  onReplyRating: (sessionId: string, messageId: string, rating: DesktopRating) => Promise<DesktopRatingFailure>;
+  onCopyTranscript: () => void;
+  onExportLog: (sessionId: string) => void;
+  onTimelineDockToggle: (owner: string, tree: string) => void;
+  onTimelineDockRemove: (owner: string, tree: string) => Promise<boolean>;
+  onTimeline: () => void;
+  onRightDock: () => void;
+  onFiles: () => void;
+  onTerminal: () => void;
+  onPermission: (preset: string) => void;
+}
+
+/** 仅用于 Host 未收到 handlers 时的兜底（正常路径始终由 Workspace 注入实例级单例）。 */
+const DESKTOP_MAIN_PANE_NOOP_HANDLERS: DesktopMainPaneHandlers = {
+  onPickWorkspaceDirectory: (): Promise<string> => Promise.resolve(''),
+  onSessionPanelBackChanged: (_dismiss: (() => void) | undefined): void => {},
+  onScheduleTask: (_taskId: string): void => {},
+  onHeroOptions: (_sessionId: string): void => {},
+  onAssistantActions: (_sessionId: string, _messageId: string, _turn: number, _endSeq: number): void => {},
+  onOriginalAssistantRender: (_sessionId: string, _messageId: string, _turn: number, _endSeq: number): void => {},
+  onOriginalUserSlot: (_sessionId: string, _mode: string, _messageId: string, _turn: number, _seq: number): void => {},
+  onTranscriptScroll: (): void => {},
+  onOriginalActionCard: (_sessionId: string, _messageId: string, _turn: number, _endSeq: number,
+    _cardId: string): void => {},
+  onTimelineReceipt: (_owner: string, _tree: string, _task: string): void => {},
+  onTranscriptAnchor: (_first: number, _count: number): void => {},
+  onTranscriptRestored: (): void => {},
+  onSubagent: (_entry: DesktopSubagentEntry, _parents: DesktopSubagentEntry[]): void => {},
+  onSubagentAside: (_entry: DesktopSubagentEntry, _parents: DesktopSubagentEntry[]): void => {},
+  onSubagentParent: (_child: DesktopSubagentEntry): void => {},
+  onDecision: (_id: string, _allow: boolean): void => {},
+  onAnswer: (_id: string, _answers: DesktopQuestionAnswer[]): void => {},
+  onQuestionProgress: (_id: string, _progress: DesktopQuestionProgress, _engage: boolean): void => {},
+  onQuestionHold: (_id: string): void => {},
+  onQuestionFocus: (_id: string, _focused: boolean): void => {},
+  onQuestionClose: (_id: string): void => {},
+  onQuestionResume: (_id: string): void => {},
+  onPlanDecision: (_id: string, _approve: boolean): void => {},
+  onExitPlanMode: (_id: string): Promise<string> => Promise.resolve(''),
+  onTeamMode: (_id: string, _enabled: boolean): Promise<string> => Promise.resolve(''),
+  onGoalAction: (_action: DesktopGoalAction, _ref: DesktopGoalRef, _objective: string): Promise<string> => Promise.resolve(''),
+  onPlanPreview: (_plan: DesktopPlanDocument): void => {},
+  onPlanReviewMounted: (_id: string, _plan: DesktopPlanDocument): void => {},
+  onOpenCompaction: (_sequence: number, _isCurrent: () => boolean): Promise<ResourceStr | undefined> => Promise.resolve(undefined),
+  onBrowsePlugins: (): void => {},
+  onCreatePlugin: (): void => {},
+  onPlanResume: (_id: string): void => {},
+  onArtifactFile: (_path: string, _name: string): void => {},
+  onReferenceFileAction: (_action: DesktopReferenceAction, _path: string, _name: string): void => {},
+  onArtifactAction: (_path: string, _name: string, _reveal: boolean): void => {},
+  onChanges: (_target: DesktopChangeTarget): void => {},
+  onOpenPluginCommandMenu: (_session: string, _leading: boolean,
+    _apply: (kind: string, text: string, keepOpen: boolean) => boolean): void => {},
+  onAddAttachment: (): void => {},
+  onDropAttachments: (_files: DesktopDroppedFiles): void => {},
+  onPasteAttachments: (): void => {},
+  onOpenImage: (_row: DesktopMediaAttachment): void => {},
+  onLink: (_href: string): void => {},
+  onRemoveAttachment: (_receiptId: string): void => {},
+  onSendCancel: (): void => {},
+  composerActionAllowed: (_session: string, _endpoint: string): boolean => false,
+  onDraft: (_session: string, _value: DesktopComposerDraft): void => {},
+  onSend: (_alternateDelivery: boolean): void => {},
+  onInputRightSubmit: (_text: string): boolean => false,
+  onQueueAction: (_session: string, _id: string, _action: QueueActionBody): Promise<string> => Promise.resolve(''),
+  onSteerQueue: (): void => {},
+  onLoadModels: (_refresh: boolean): void => {},
+  onModelsSettings: (): void => {},
+  onPluginDetails: (_name: string, _title: string, _description: string): void => {},
+  onLoadCommands: (): void => {},
+  onLoadSkills: (): void => {},
+  onCommand: (_name: string): Promise<string> => Promise.resolve(''),
+  onSelectModel: (_selection: ModelSelection): Promise<string> => Promise.resolve(''),
+  onSlashPermission: (_preset: string): Promise<string> => Promise.resolve(''),
+  onStop: (): void => {},
+  onContinue: (_sequence: number): void => {},
+  onEarlier: (): void => {},
+  onWeb: (): void => {},
+  onCordisWeb: (_location: DesktopCordisWebLocation): void => {},
+  onFork: (_id: string, _atSeq: number): void => {},
+  onSessionFeedback: (_sessionId: string): Promise<string> => Promise.resolve(''),
+  onWarmFeedback: (_sessionId: string): void => {},
+  onReplyRating: (_sessionId: string, _messageId: string, _rating: DesktopRating): Promise<DesktopRatingFailure> =>
+    Promise.resolve(DesktopRatingFailure.NONE),
+  onCopyTranscript: (): void => {},
+  onExportLog: (_sessionId: string): void => {},
+  onTimelineDockToggle: (_owner: string, _tree: string): void => {},
+  onTimelineDockRemove: (_owner: string, _tree: string): Promise<boolean> => Promise.resolve(false),
+  onTimeline: (): void => {},
+  onRightDock: (): void => {},
+  onFiles: (): void => {},
+  onTerminal: (): void => {},
+  onPermission: (_preset: string): void => {}
+};
+
+/**
+ * R26-3：主区会话 Host。只有它持有窄 live @State；Workspace 结构 props 变化时经 @Prop 触发更新，
+ * 流式 16ms live 只改 Host 的 liveState 并把同一个 live 切片转交 Pane，不重建 Workspace 的静态派生/菜单/闭包。
+ * build() 内不创建内联箭头闭包、不调用 Workspace 派生函数；对象/数组 prop 经 bridge 返回原始引用。
+ */
+@Component
+struct DesktopMainConversationHost {
+  bridge?: DesktopMainPaneBridge;
+  liveChannel?: DesktopMainLiveChannel;
+  handlers: DesktopMainPaneHandlers = DESKTOP_MAIN_PANE_NOOP_HANDLERS;
+  private readonly menuOptions: MenuOptions = desktopMenuOptions(Placement.TopLeft);
+  @Prop snapshot: DesktopConversationSnapshot | undefined = undefined;
+  @Prop @Watch('onLiveMirrorChanged') live: DesktopConversationLiveSnapshot | undefined = undefined;
+  @State private liveState: DesktopConversationLiveSnapshot | undefined = undefined;
+  @Prop title: ResourceStr = '';
+  @Prop sessionTitleActions: MenuElement[] = [];
+  @Prop sessionOpenInApp?: DesktopOpenInAppMenu = undefined;
+  @Prop heroOptionsAvailable: boolean = false;
+  @Prop assistantActionsAvailable: boolean = false;
+  @Prop chatBodySlotCount: number = 0;
+  @Prop userSlotProjection?: DesktopUserSlotProjection = undefined;
+  @Prop transcriptRestoreRatio: number = -1;
+  @Prop sessionSummaries: SessionListItem[] = [];
+  @Prop interactions: DesktopInteraction[] = [];
+  @Prop draft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
+  @Prop draftSessionId: string = '';
+  @Prop attachments: DesktopDraftAttachment[] = [];
+  @Prop appearance: string = 'system';
+  @Prop typography: DesktopTypography = DEFAULT_DESKTOP_TYPOGRAPHY;
+  @Prop locale: string = 'system';
+  @Prop referenceOffer?: DesktopFileReferenceOffer = undefined;
+  @Prop composerSkinLace: string = '';
+  @Prop developerTools: boolean = true;
+  @Prop pluginEpoch: number = 0;
+  @Prop pluginCompatible: boolean = false;
+  @Prop pageVisible: boolean = true;
+  @Prop settledLinkFocusOwner: string = '';
+  @Prop sessionDirectory: string = '';
+  @Prop workspaceDirectory: string = '';
+  @Prop localSessionHost: boolean = false;
+  @Prop pluginLaunchUrl: string = '';
+  @Prop busy: boolean = false;
+  @Prop stopping: boolean = false;
+  @Prop commandError: string = '';
+  @Prop copyingTranscript: boolean = false;
+  @Prop exportingLog: boolean = false;
+  @Prop choosingFeedback: boolean = false;
+  @Prop forking: boolean = false;
+  @Prop replyForkAllowed: boolean = false;
+  @Prop composerPromptAllowed: boolean = false;
+  @Prop composerCancelAllowed: boolean = false;
+  @Prop composerUploadAllowed: boolean = false;
+  @Prop composerIntentAllowed: boolean = false;
+  @Prop sendNotice: string = '';
+  @Prop sendNoticeKey: string = '';
+  @Prop sendProblem: string = '';
+  @Prop hostStartupSendNotice: string = '';
+  @Prop sendCancelVisible: boolean = false;
+  @Prop filesOpen: boolean = false;
+  @Prop rightDockOpen: boolean = false;
+  @Prop timelineOpen: boolean = false;
+  @Prop timelineRoot: string = '';
+  @Prop timelineDecimals: number = 2;
+  @Prop timelineSegmented: boolean = true;
+  @Prop terminalOpen: boolean = false;
+
+  aboutToAppear(): void {
+    this.liveChannel?.attach(this.receiveLive);
+  }
+
+  aboutToDisappear(): void {
+    this.liveChannel?.detach(this.receiveLive);
+  }
+
+  /** 页级结构镜像变化（切会话 / 重置 / 首次就绪）时同步 Host 窄 live，避免保留上一会话切片。 */
+  private onLiveMirrorChanged(): void {
+    const mirror = this.live;
+    if (!sameDesktopConversationLiveSnapshot(this.liveState, mirror)) { this.liveState = mirror; }
+  }
+
+  /** 窄通道入口：会话不匹配直接丢弃；等值 live 短路，不写 @State、不触发 build。 */
+  private readonly receiveLive = (live: DesktopConversationLiveSnapshot | undefined): void => {
+    const snapshot = this.snapshot;
+    if (live !== undefined && snapshot !== undefined && live.sessionId !== snapshot.sessionId) { return; }
+    const current = this.liveState !== undefined ? this.liveState : this.live;
+    if (!sameDesktopConversationLiveSnapshot(current, live)) { this.liveState = live; }
+  };
+
+  private paneLive(): DesktopConversationLiveSnapshot | undefined {
+    const mirror = this.live;
+    return this.liveState !== undefined ? this.liveState : mirror;
+  }
+
+  private paneSnapshot(): DesktopConversationSnapshot | undefined {
+    const local = this.snapshot;
+    return this.bridge?.snapshot() ?? local;
+  }
+
+  private paneTitle(): ResourceStr {
+    const local = this.title;
+    return this.bridge?.title() ?? local;
+  }
+
+  private paneSessionTitleActions(): MenuElement[] {
+    const local = this.sessionTitleActions;
+    return this.bridge?.sessionTitleActions() ?? local;
+  }
+
+  private paneSessionOpenInApp(): DesktopOpenInAppMenu | undefined {
+    const local = this.sessionOpenInApp;
+    return this.bridge?.sessionOpenInApp() ?? local;
+  }
+
+  private paneSessionSummaries(): SessionListItem[] {
+    const local = this.sessionSummaries;
+    return this.bridge?.sessionSummaries() ?? local;
+  }
+
+  private paneInteractions(): DesktopInteraction[] {
+    const local = this.interactions;
+    return this.bridge?.interactions() ?? local;
+  }
+
+  private paneDraft(): DesktopComposerDraft {
+    const local = this.draft;
+    return this.bridge?.draft() ?? local;
+  }
+
+  private paneAttachments(): DesktopDraftAttachment[] {
+    const local = this.attachments;
+    return this.bridge?.attachments() ?? local;
+  }
+
+  private paneReferenceOffer(): DesktopFileReferenceOffer | undefined {
+    const local = this.referenceOffer;
+    return this.bridge?.referenceOffer() ?? local;
+  }
+
+  private paneTypography(): DesktopTypography {
+    const local = this.typography;
+    return this.bridge?.typography() ?? local;
+  }
+
+  private paneUserSlotProjection(): DesktopUserSlotProjection | undefined {
+    const local = this.userSlotProjection;
+    return this.bridge?.userSlotProjection() ?? local;
+  }
+
+  private paneHost(): DesktopHostActions | undefined {
+    return this.bridge?.host();
+  }
+
+  private paneCordis(): DesktopCordisRuntime | undefined {
+    return this.bridge?.cordis();
+  }
+
+  private paneReplyMedia(): DesktopReplyMedia | undefined {
+    return this.bridge?.replyMedia();
+  }
+
+  private paneScheduleCatalog(): DesktopScheduleCatalog | undefined {
+    return this.bridge?.scheduleCatalog();
+  }
+
+  build() {
+    DesktopConversationPane({
+      onPickWorkspaceDirectory: this.handlers.onPickWorkspaceDirectory,
+      composerSkinLace: this.composerSkinLace,
+      settledLinkFocusOwner: this.settledLinkFocusOwner,
+      onSessionPanelBackChanged: this.handlers.onSessionPanelBackChanged,
+      developerTools: this.developerTools,
+      pluginEpoch: this.pluginEpoch,
+      pluginCompatible: this.pluginCompatible,
+      pageVisible: this.pageVisible,
+      host: this.paneHost(), replyMedia: this.paneReplyMedia(),
+      cordis: this.paneCordis(),
+      scheduleCatalog: this.paneScheduleCatalog(),
+      onScheduleTask: this.handlers.onScheduleTask,
+      snapshot: this.paneSnapshot(),
+      live: this.paneLive(),
+      sessionTitleActions: this.paneSessionTitleActions(),
+      sessionOpenInApp: this.paneSessionOpenInApp(),
+      heroOptionsAvailable: this.heroOptionsAvailable,
+      onHeroOptions: this.handlers.onHeroOptions,
+      assistantActionsAvailable: this.assistantActionsAvailable,
+      chatBodySlotCount: this.chatBodySlotCount,
+      onAssistantActions: this.handlers.onAssistantActions,
+      onOriginalAssistantRender: this.handlers.onOriginalAssistantRender,
+      userSlotProjection: this.paneUserSlotProjection(),
+      onOriginalUserSlot: this.handlers.onOriginalUserSlot,
+      onTranscriptScroll: this.handlers.onTranscriptScroll,
+      onOriginalActionCard: this.handlers.onOriginalActionCard,
+      onTimelineReceipt: this.handlers.onTimelineReceipt,
+      onTranscriptAnchor: this.handlers.onTranscriptAnchor,
+      transcriptRestoreRatio: this.transcriptRestoreRatio,
+      onTranscriptRestored: this.handlers.onTranscriptRestored,
+      sessionSummaries: this.paneSessionSummaries(),
+      onSubagent: this.handlers.onSubagent,
+      onSubagentAside: this.handlers.onSubagentAside,
+      onSubagentParent: this.handlers.onSubagentParent,
+      interactions: this.paneInteractions(),
+      onDecision: this.handlers.onDecision,
+      onAnswer: this.handlers.onAnswer,
+      onQuestionProgress: this.handlers.onQuestionProgress,
+      onQuestionHold: this.handlers.onQuestionHold,
+      onQuestionFocus: this.handlers.onQuestionFocus,
+      onQuestionClose: this.handlers.onQuestionClose,
+      onQuestionResume: this.handlers.onQuestionResume,
+      onPlanDecision: this.handlers.onPlanDecision,
+      onExitPlanMode: this.handlers.onExitPlanMode,
+      onTeamMode: this.handlers.onTeamMode,
+      onGoalAction: this.handlers.onGoalAction,
+      onPlanPreview: this.handlers.onPlanPreview,
+      onPlanReviewMounted: this.handlers.onPlanReviewMounted,
+      onOpenCompaction: this.handlers.onOpenCompaction,
+      onBrowsePlugins: this.handlers.onBrowsePlugins,
+      onCreatePlugin: this.handlers.onCreatePlugin,
+      onPlanResume: this.handlers.onPlanResume,
+      onArtifactFile: this.handlers.onArtifactFile,
+      onReferenceFileAction: this.handlers.onReferenceFileAction,
+      onArtifactAction: this.handlers.onArtifactAction,
+      onChanges: this.handlers.onChanges,
+      title: this.paneTitle(),
+      sessionDirectory: this.sessionDirectory,
+      workspaceDirectory: this.workspaceDirectory,
+      localSessionHost: this.localSessionHost,
+      pluginLaunchUrl: this.pluginLaunchUrl,
+      onOpenPluginCommandMenu: this.handlers.onOpenPluginCommandMenu,
+      draft: this.paneDraft(), draftSessionId: this.draftSessionId,
+      appearance: this.appearance, typography: this.paneTypography(), locale: this.locale,
+      referenceOffer: this.paneReferenceOffer(),
+      attachments: this.paneAttachments(),
+      onAddAttachment: this.handlers.onAddAttachment,
+      onDropAttachments: this.handlers.onDropAttachments,
+      onPasteAttachments: this.handlers.onPasteAttachments,
+      onOpenImage: this.handlers.onOpenImage,
+      onLink: this.handlers.onLink,
+      onRemoveAttachment: this.handlers.onRemoveAttachment,
+      busy: this.busy,
+      commandError: this.commandError,
+      menuOptions: this.menuOptions,
+      onDraft: this.handlers.onDraft,
+      composerPromptAllowed: this.composerPromptAllowed,
+      composerCancelAllowed: this.composerCancelAllowed,
+      composerUploadAllowed: this.composerUploadAllowed,
+      composerIntentAllowed: this.composerIntentAllowed,
+      sendNotice: this.sendNotice,
+      sendNoticeKey: this.sendNoticeKey,
+      sendProblem: this.sendProblem,
+      hostStartupSendNotice: this.hostStartupSendNotice,
+      sendCancelVisible: this.sendCancelVisible,
+      onSendCancel: this.handlers.onSendCancel,
+      composerActionAllowed: this.handlers.composerActionAllowed,
+      onSend: this.handlers.onSend,
+      onInputRightSubmit: this.handlers.onInputRightSubmit,
+      onQueueAction: this.handlers.onQueueAction,
+      onSteerQueue: this.handlers.onSteerQueue,
+      onLoadModels: this.handlers.onLoadModels,
+      onModelsSettings: this.handlers.onModelsSettings,
+      onPluginDetails: this.handlers.onPluginDetails,
+      onLoadCommands: this.handlers.onLoadCommands,
+      onLoadSkills: this.handlers.onLoadSkills,
+      onCommand: this.handlers.onCommand,
+      onSelectModel: this.handlers.onSelectModel,
+      onSlashPermission: this.handlers.onSlashPermission,
+      onStop: this.handlers.onStop,
+      stopping: this.stopping,
+      onContinue: this.handlers.onContinue,
+      onEarlier: this.handlers.onEarlier,
+      onWeb: this.handlers.onWeb,
+      onCordisWeb: this.handlers.onCordisWeb,
+      copyingTranscript: this.copyingTranscript,
+      exportingLog: this.exportingLog,
+      choosingFeedback: this.choosingFeedback,
+      forking: this.forking,
+      replyForkAllowed: this.replyForkAllowed,
+      onFork: this.handlers.onFork,
+      onSessionFeedback: this.handlers.onSessionFeedback,
+      onWarmFeedback: this.handlers.onWarmFeedback,
+      onReplyRating: this.handlers.onReplyRating,
+      onCopyTranscript: this.handlers.onCopyTranscript,
+      onExportLog: this.handlers.onExportLog,
+      filesOpen: this.filesOpen,
+      rightDockOpen: this.rightDockOpen,
+      timelineOpen: this.timelineOpen,
+      timelineRoot: this.timelineRoot,
+      timelineDecimals: this.timelineDecimals, timelineSegmented: this.timelineSegmented,
+      onTimelineDockToggle: this.handlers.onTimelineDockToggle,
+      onTimelineDockRemove: this.handlers.onTimelineDockRemove,
+      onTimeline: this.handlers.onTimeline,
+      onRightDock: this.handlers.onRightDock,
+      onFiles: this.handlers.onFiles,
+      terminalOpen: this.terminalOpen,
+      onTerminal: this.handlers.onTerminal,
+      onPermission: this.handlers.onPermission
+    })
+  }
 }
 
 @Entry({ useSharedStorage: true })
@@ -1155,6 +1669,24 @@ struct DesktopWorkspace {
    * 仅在字段真变化时写入，只驱动会话面板的窄 @Prop，不重写结构快照 `chat`。
    */
   @State private chatLive: DesktopConversationLiveSnapshot | undefined = undefined;
+  /** R26-3：最新 live 切片（普通字段，仅用于 workbenchSeedOwns/种子所有权翻转判定，不触发页面 build）。 */
+  private latestChatLive: DesktopConversationLiveSnapshot | undefined = undefined;
+  /** R26-3：主区窄 live 通道与 Host 结构镜像缓存（只在 Workspace build 时刷新）。 */
+  private readonly mainPaneLiveChannel = new DesktopMainLiveChannel();
+  private mainPaneBridgeCache?: DesktopMainPaneBridge;
+  private mainPaneHandlersCache?: DesktopMainPaneHandlers;
+  private mainPaneSnapshotCache: DesktopConversationSnapshot | undefined = undefined;
+  private mainPaneTitleCache: ResourceStr = '';
+  private mainPaneTitleActionsCache: MenuElement[] = [];
+  private mainPaneOpenInAppCache?: DesktopOpenInAppMenu = undefined;
+  private mainPaneDraftCache: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
+  private mainPaneSkinLaceCache: string = '';
+  private mainPaneDraftWriterCache?: (session: string, value: DesktopComposerDraft) => void;
+  private mainPaneDraftWriterHost: string = '';
+  private mainPaneDraftWriterEpoch: number = -1;
+  private mainPaneDraftWriterLease: number = -1;
+  private mainPaneDraftWriterData?: DesktopWorkspaceData = undefined;
+  private mainPaneDraftWriterSeed?: DesktopWorkbenchSeed = undefined;
   @State private timelineLocation?: DesktopTimelineLocation = undefined;
   @State private timelineLocationTab: string = '';
   private pendingTimelineLocation?: DesktopTimelineLocation;
@@ -1361,7 +1893,6 @@ struct DesktopWorkspace {
     this.syncReading();
   };
   private measured: boolean = false;
-
   aboutToAppear(): void {
     this.active = true;
     // 本窗是会话子窗：先把目标 id 挪到启动种子，选中前不要让它冒充「当前已选会话」。
@@ -2228,6 +2759,7 @@ struct DesktopWorkspace {
     this.error = '';
     this.chat = undefined;
     this.chatLive = undefined;
+    this.latestChatLive = undefined;
     this.timelineBrowses.clear();
     this.timelineViewports.clear();
     this.timelineSharedViews.clear();
@@ -2323,13 +2855,23 @@ struct DesktopWorkspace {
       const previousChat = this.chat;
       const sameSession = previousChat?.sessionId === snapshot.sessionId;
       const live = desktopConversationLiveSnapshot(snapshot);
-      if (!sameDesktopConversationLiveSnapshot(this.chatLive, live)) { this.chatLive = live; }
+      const previousLive = this.latestChatLive;
+      this.latestChatLive = live;
       // 结构字段（transcript / turns / policy / queue / subagents 等）全未变：仅流式字段在动。
-      // 窄 live 通道已更新；不重写页面 @State chat，也不重跑结构性副作用，避免每帧整页依赖重算。
+      // R26-3：live-only 拍只把窄切片推到主区 Host，不写页面级 @State（不重建 Workspace/Pane 静态参数与闭包），
+      // 也不重跑菜单/快照等静态派生与每拍 syncDraftSend。
       if (sameSession && !desktopConversationStructureChanged(previousChat, snapshot)) {
-        this.syncDraftSend();
+        const seedOwnershipChanged = this.mainPaneSeedOwnershipChanged(previousLive, live);
+        this.mainPaneLiveChannel.push(live);
+        if (seedOwnershipChanged) {
+          // 仅有种子所有权被 live 翻转的这一拍回到结构路径（写 chatLive 触发一次 Workspace 结构刷新并同步草稿发送协调）。
+          if (!sameDesktopConversationLiveSnapshot(this.chatLive, live)) { this.chatLive = live; }
+          this.syncDraftSend();
+        return;
+        }
         return;
       }
+      if (!sameDesktopConversationLiveSnapshot(this.chatLive, live)) { this.chatLive = live; }
       const previous = sameSession ? previousChat?.timelineCommandOpen ?? 0 : 0;
       this.chat = snapshot;
       this.verifyDirectWorkspaceBody(snapshot);
@@ -3243,8 +3785,11 @@ struct DesktopWorkspace {
     const seed = this.workbenchSeedModel();
     if (seed === undefined || !sessionId || !desktopWorkbenchSeedHasSession(seed, sessionId)) { return false; }
     const chat = this.chat;
-    const live = this.chatLive?.sessionId === sessionId ? this.chatLive : undefined;
-    // 结构快照不再每帧刷新，流式字段优先读窄 live 通道；会话未切到目标时沿用快照自身字段。
+    // R26-3：结构快照不再每帧刷新，流式字段优先读最新 live（latestChatLive 普通字段），
+    // 保留 chatLive 作为结构镜像回退，不把 16ms live 写回 @State。
+    const mirror = this.chatLive?.sessionId === sessionId ? this.chatLive : undefined;
+    const live = this.latestChatLive?.sessionId === sessionId ? this.latestChatLive : mirror;
+    // 会话尚未切到目标快照时沿用快照自身字段。
     const streaming = live !== undefined ?
       (live.partial.length > 0 || (live.liveAttempt?.blocks.length ?? 0) > 0) :
       (chat !== undefined && chat.sessionId === sessionId &&
@@ -12682,239 +13227,343 @@ struct DesktopWorkspace {
     // 展开态的 1px 分隔由 SidebarResizeHandle 的 Divider 承担。
   }
 
+  /** R26-3：主区 Host 结构 prop 的原始引用桥（仅返回 Workspace build 时刷新的缓存/字段，live 拍不跑派生）。 */
+  private mainPaneBridge(): DesktopMainPaneBridge {
+    const cached = this.mainPaneBridgeCache;
+    if (cached !== undefined) { return cached; }
+    const bridge: DesktopMainPaneBridge = {
+      snapshot: (): DesktopConversationSnapshot | undefined => this.mainPaneSnapshotCache,
+      title: (): ResourceStr => this.mainPaneTitleCache,
+      sessionTitleActions: (): MenuElement[] => this.mainPaneTitleActionsCache,
+      sessionOpenInApp: (): DesktopOpenInAppMenu | undefined => this.mainPaneOpenInAppCache,
+      sessionSummaries: (): SessionListItem[] => this.sessionSummaries,
+      interactions: (): DesktopInteraction[] => this.interactions,
+      draft: (): DesktopComposerDraft => this.mainPaneDraftCache,
+      attachments: (): DesktopDraftAttachment[] => this.attachments,
+      referenceOffer: (): DesktopFileReferenceOffer | undefined => this.referenceOffer,
+      typography: (): DesktopTypography => this.typography,
+      userSlotProjection: (): DesktopUserSlotProjection | undefined => this.pluginShellUserProjection,
+      host: (): DesktopHostActions | undefined => this.data?.actions,
+      cordis: (): DesktopCordisRuntime | undefined => this.data?.cordis,
+      replyMedia: (): DesktopReplyMedia => this.replyMedia,
+      scheduleCatalog: (): DesktopScheduleCatalog | undefined => this.data?.scheduleCatalog
+    };
+    this.mainPaneBridgeCache = bridge;
+    return bridge;
+  }
+
+  /** R26-3：实例级单例 handlers（只在首次 build 创建一次；回调执行时读取当前 Workspace 状态）。 */
+  private mainPaneHandlers(): DesktopMainPaneHandlers {
+    const cached = this.mainPaneHandlersCache;
+    if (cached !== undefined) { return cached; }
+    const handlers: DesktopMainPaneHandlers = {
+      onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory(),
+      onSessionPanelBackChanged: (dismiss: (() => void) | undefined): void => { this.sessionPanelBack = dismiss; },
+      onScheduleTask: (taskId: string): void => { this.openScheduleTask(taskId); },
+      onHeroOptions: (sessionId: string): void => { this.openHeroOptions(sessionId); },
+      onAssistantActions: (sessionId: string, messageId: string, turn: number,
+        endSeq: number): void => {
+        this.openAssistantActions(sessionId, messageId, turn, endSeq);
+      },
+      onOriginalAssistantRender: (sessionId: string, messageId: string, turn: number,
+        endSeq: number): void => {
+        this.onOriginalAssistantRender(sessionId, messageId, turn, endSeq);
+      },
+      onOriginalUserSlot: (sessionId: string, mode: string, messageId: string, turn: number,
+        seq: number): void => {
+        this.onOriginalUserSlot(sessionId, mode, messageId, turn, seq);
+      },
+      onTranscriptScroll: (): void => { this.refreshUserSlotAnchor(); },
+      onOriginalActionCard: (sessionId: string, messageId: string, turn: number,
+        endSeq: number, cardId: string): void => {
+        this.openAssistantActions(sessionId, messageId, turn, endSeq, cardId);
+      },
+      onTimelineReceipt: (owner: string, tree: string, task: string): void => {
+        this.requestTimeline(owner, tree, task);
+      },
+      onTranscriptAnchor: (first: number, count: number): void => {
+        this.transcriptAnchorFirst = first;
+        this.transcriptAnchorCount = count;
+      },
+      onTranscriptRestored: (): void => { this.webScrollRestoreRatio = -1; },
+      onSubagent: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]): void => {
+        this.openSubagent(entry, parents);
+      },
+      onSubagentAside: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]): void => {
+        this.openSubagent(entry, parents, true);
+      },
+      onSubagentParent: (child: DesktopSubagentEntry): void => { this.openSubagentParent(child); },
+      onDecision: (id: string, allow: boolean): void => { this.data?.interactions.approve(id, allow); },
+      onAnswer: (id: string, answers: DesktopQuestionAnswer[]): void => {
+        this.data?.interactions.answer(id, answers);
+      },
+      onQuestionProgress: (id: string, progress: DesktopQuestionProgress, engage: boolean): void => {
+        this.data?.interactions.saveQuestion(id, progress, engage);
+      },
+      onQuestionHold: (id: string): void => { this.data?.interactions.holdQuestion(id); },
+      onQuestionFocus: (id: string, focused: boolean): void => {
+        this.data?.interactions.setQuestionFocus(id, focused);
+      },
+      onQuestionClose: (id: string): void => { this.data?.interactions.closeQuestion(id); },
+      onQuestionResume: (id: string): void => { this.data?.interactions.reopenQuestion(id); },
+      onPlanDecision: (id: string, approve: boolean): void => {
+        const interactions = this.data?.interactions;
+        if (interactions !== undefined) {
+          if (approve) { interactions.approvePlanReview(id); }
+          else { interactions.dismissPlanReview(id); }
+        }
+      },
+      onExitPlanMode: (id: string): Promise<string> => this.pageActive && id === this.sessionId ?
+        this.data?.conversation.exitPlanMode(id) ?? Promise.resolve('') : Promise.resolve(''),
+      onTeamMode: (id: string, enabled: boolean): Promise<string> =>
+        this.data?.conversation.setTeamMode(id, enabled) ??
+          Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))),
+      onGoalAction: (action: DesktopGoalAction, ref: DesktopGoalRef, objective: string): Promise<string> => {
+        const conversation = this.data?.conversation;
+        return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
+          (id: string): Promise<string> => conversation.mutateGoal(id, action, ref, objective));
+      },
+      onPlanPreview: (plan: DesktopPlanDocument): void => { this.showPlan(plan); },
+      onPlanReviewMounted: (id: string, plan: DesktopPlanDocument): void => {
+        if (id === this.sessionId) { this.autoOpenPlanReview(id, plan); }
+      },
+      onOpenCompaction: (sequence: number, isCurrent: () => boolean): Promise<ResourceStr | undefined> =>
+        this.openCompaction({ id: this.sessionId, subagent: this.chat?.subagent }, sequence, isCurrent),
+      onBrowsePlugins: (): void => { this.openPlugins(); },
+      onCreatePlugin: (): void => { this.createPluginDraft($r('app.string.desktop_plugin_prompt_conversation')); },
+      onPlanResume: (id: string): void => { this.data?.interactions.reopenPlanReview(id); },
+      onArtifactFile: (path: string, name: string): void => { this.showArtifact(path, name); },
+      onReferenceFileAction: (action: DesktopReferenceAction, path: string, name: string): void => {
+        this.referenceFileAction(action, path, name);
+      },
+      onArtifactAction: (path: string, name: string, reveal: boolean): void => { this.openArtifactAction(path, name, reveal); },
+      onChanges: (target: DesktopChangeTarget): void => { this.showChanges(target); },
+      onOpenPluginCommandMenu: (session: string, leading: boolean,
+        apply: (kind: string, text: string, keepOpen: boolean) => boolean): void => {
+        this.openPluginCommandMenu(session, leading, apply);
+      },
+      onAddAttachment: (): void => this.attachDocument(),
+      onDropAttachments: (files: DesktopDroppedFiles): void => { this.attachDroppedFiles(files); },
+      onPasteAttachments: (): void => { this.attachClipboard(); },
+      onOpenImage: (row: DesktopMediaAttachment): void => { this.openImagePreview(row); },
+      onLink: (href: string): void => this.openConversationLink(href),
+      onRemoveAttachment: (receiptId: string): void => {
+        this.setAttachments(this.sessionId, this.attachments.filter((file: DesktopDraftAttachment): boolean =>
+          file.receiptId !== receiptId));
+      },
+      onSendCancel: (): void => this.cancelDraftSend(),
+      composerActionAllowed: (session: string, endpoint: string): boolean =>
+        this.mainPaneComposerActionAllowed(session, endpoint),
+      onDraft: (session: string, value: DesktopComposerDraft): void => {
+        this.mainPaneDraftWrite(session, value);
+      },
+      onSend: (alternateDelivery: boolean): void => this.sendMessage(alternateDelivery),
+      onInputRightSubmit: (text: string): boolean => this.sendComposerPayload(text),
+      onQueueAction: (session: string, id: string, action: QueueActionBody): Promise<string> =>
+        this.data?.conversation.updateQueue(session, id, action) ??
+          Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))),
+      onSteerQueue: (): void => {
+        const conversation = this.data?.conversation;
+        if (conversation !== undefined) { this.chatAction((id: string): Promise<string> => conversation.steerQueue(id)); }
+      },
+      onLoadModels: (refresh: boolean): void => { this.data?.conversation.loadModels(refresh); },
+      onModelsSettings: (): void => { this.openSettings('settings.models'); },
+      onPluginDetails: (name: string, title: string, description: string): void => {
+        this.openPlugins(name, title, description);
+      },
+      onLoadCommands: (): void => { this.data?.conversation.loadCommands(this.sessionId); },
+      onLoadSkills: (): void => { this.data?.conversation.loadSkills(this.sessionId); },
+      onCommand: (name: string): Promise<string> => {
+        const conversation = this.data?.conversation;
+        return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
+          (id: string): Promise<string> => conversation.runCommandChoice(id, name,
+            (sessionId: string): Promise<string> => this.exportLog(sessionId)));
+      },
+      onSelectModel: (selection: ModelSelection): Promise<string> => {
+        const conversation = this.data?.conversation;
+        return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
+          (id: string): Promise<string> => conversation.selectModel(id, selection));
+      },
+      onSlashPermission: (preset: string): Promise<string> => {
+        const conversation = this.data?.conversation;
+        return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
+          (id: string): Promise<string> => conversation.selectPermission(id, preset));
+      },
+      onStop: (): void => { this.stopMessage(); },
+      onContinue: (sequence: number): void => {
+        const conversation = this.data?.conversation;
+        if (conversation !== undefined && !this.draft.text.trim() && this.attachments.length === 0) {
+          this.chatAction((id: string): Promise<string> => conversation.continueGeneration(id, sequence));
+        }
+      },
+      onEarlier: (): void => this.data?.conversation.loadEarlier(),
+      onWeb: (): void => { this.openWeb(false); },
+      onCordisWeb: (location: DesktopCordisWebLocation): void => {
+        this.openCordisPage(this.sessionId, location);
+      },
+      onFork: (id: string, atSeq: number): void => { this.forkFrom(id, atSeq); },
+      onSessionFeedback: (sessionId: string): Promise<string> => this.openSessionFeedback(sessionId),
+      onWarmFeedback: (sessionId: string): void => { this.data?.conversation.feedback.ensure(sessionId); },
+      onReplyRating: (sessionId: string, messageId: string, rating: DesktopRating): Promise<DesktopRatingFailure> =>
+        this.chooseReplyRating(sessionId, messageId, rating),
+      onCopyTranscript: (): void => { this.copyTranscript(); },
+      onExportLog: (sessionId: string): void => { this.exportHeaderLog(sessionId); },
+      onTimelineDockToggle: (owner: string, tree: string): void => { this.toggleTimelineDock(owner, tree); },
+      onTimelineDockRemove: (owner: string, tree: string): Promise<boolean> =>
+        this.data?.conversation.removeTimelineDraft(owner, tree) ?? Promise.resolve(false),
+      onTimeline: (): void => { this.showTimeline(true); },
+      onRightDock: (): void => this.toggleRightDock(),
+      onFiles: (): void => this.showWorkspaceFiles(true),
+      onTerminal: (): void => this.showTerminal(false, true),
+      onPermission: (preset: string): void => {
+        const conversation = this.data?.conversation;
+        if (conversation !== undefined) {
+          this.chatAction((id: string): Promise<string> => conversation.selectPermission(id, preset));
+        }
+      }
+    };
+    this.mainPaneHandlersCache = handlers;
+    return handlers;
+  }
+
+  /** R26-3：主区结构派生只在 Workspace build（结构变化）时计算并写入桥缓存；live 拍仅读缓存。 */
+  private mainPaneSnapshot(): DesktopConversationSnapshot | undefined {
+    const value = this.workbenchSnapshot();
+    this.mainPaneSnapshotCache = value;
+    return value;
+  }
+
+  private mainPaneTitle(): ResourceStr {
+    const value: ResourceStr = this.workbenchTitle();
+    this.mainPaneTitleCache = value;
+    return value;
+  }
+
+  private mainPaneSessionTitleActions(): MenuElement[] {
+    const value: MenuElement[] = this.workbenchSessionTitleActions();
+    this.mainPaneTitleActionsCache = value;
+    return value;
+  }
+
+  private mainPaneSessionOpenInApp(): DesktopOpenInAppMenu | undefined {
+    const value = this.workbenchSessionOpenInApp();
+    this.mainPaneOpenInAppCache = value;
+    return value;
+  }
+
+  private mainPaneDraft(): DesktopComposerDraft {
+    const value = this.workbenchDraft(this.workbenchSessionId());
+    this.mainPaneDraftCache = value;
+    return value;
+  }
+
+  private mainPaneComposerSkinLace(): string {
+    const value: string = this.skinArtwork().composerLace;
+    this.mainPaneSkinLaceCache = value;
+    return value;
+  }
+
+  /** 仅当流式开始/结束可能翻转 workbenchSeedOwns 时返回 true（触发一次结构刷新，而非每拍）。 */
+  private mainPaneSeedOwnershipChanged(previous: DesktopConversationLiveSnapshot | undefined,
+    next: DesktopConversationLiveSnapshot): boolean {
+    if (this.ready && this.seedRetained === undefined) { return false; }
+    const seed = this.workbenchSeedModel();
+    if (seed === undefined) { return false; }
+    const target = this.workbenchSessionId();
+    if (target.length === 0 || !desktopWorkbenchSeedHasSession(seed, target)) { return false; }
+    const chat = this.chat;
+    if (!this.ready || chat === undefined || chat.sessionId !== target) { return false; }
+    if ((chat.historyLoaded && !chat.loading) || chat.error.length > 0 || chat.historyError.length > 0 ||
+      chat.subagent !== undefined) { return false; }
+    return desktopMainLiveStreaming(previous, target) !== desktopMainLiveStreaming(next, target);
+  }
+
+  /** 主区草稿写入：按 host/epoch/lease/data/seed 复用一个 writer 闭包，避免每次 live 拍分配。 */
+  private mainPaneDraftWrite(session: string, value: DesktopComposerDraft): void {
+    const host = this.composerDraftHost;
+    const seed = host.length > 0 ? undefined : this.workbenchSeedModel();
+    if (this.mainPaneDraftWriterCache === undefined || this.mainPaneDraftWriterHost !== host ||
+      this.mainPaneDraftWriterEpoch !== this.draftFenceEpoch || this.mainPaneDraftWriterLease !== this.composerWriterLeaseEpoch ||
+      this.mainPaneDraftWriterData !== this.data || this.mainPaneDraftWriterSeed !== seed) {
+      this.mainPaneDraftWriterCache = this.workbenchDraftWriter();
+      this.mainPaneDraftWriterHost = host;
+      this.mainPaneDraftWriterEpoch = this.draftFenceEpoch;
+      this.mainPaneDraftWriterLease = this.composerWriterLeaseEpoch;
+      this.mainPaneDraftWriterData = this.data;
+      this.mainPaneDraftWriterSeed = seed;
+    }
+    this.mainPaneDraftWriterCache(session, value);
+  }
+
+  /** 主区发送守卫：与旧调用同口径，按当前 data/session 生成（仅用户事件时调用，不在 live 拍）。 */
+  private mainPaneComposerActionAllowed(session: string, endpoint: string): boolean {
+    return this.mainComposerActionGuard(this.data, this.sessionId)(session, endpoint);
+  }
+
   @Builder
   private SessionContent() {
     Row() {
       if (this.workbenchSessionId().length > 0) {
         Column() {
-          DesktopConversationPane({
-            onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory(),
-            composerSkinLace: this.skinArtwork().composerLace,
+          DesktopMainConversationHost({
+            handlers: this.mainPaneHandlers(),
+            bridge: this.mainPaneBridge(),
+            liveChannel: this.mainPaneLiveChannel,
+            composerSkinLace: this.mainPaneComposerSkinLace(),
             settledLinkFocusOwner: this.pageActive && this.pageVisible && this.panel === 'session' &&
               !this.settingsOpen && !this.accountOnboarding.visible && this.quotaDialogToken < 0 ?
               this.workbenchSessionId() : '',
-            onSessionPanelBackChanged: (dismiss: (() => void) | undefined): void => { this.sessionPanelBack = dismiss; },
             developerTools: this.codingTools.enabled,
             pluginEpoch: this.skinPluginManagerEpoch,
             // R25-7：零第三方硬门禁 + 页面可见性（供整域探针停轮询与门控原版宿主挂载）。
             pluginCompatible: this.compatibleClientPlugins,
             pageVisible: this.pageActive && this.pageVisible,
-            host: this.data?.actions, replyMedia: this.replyMedia,
-            cordis: this.data?.cordis,
-            scheduleCatalog: this.data?.scheduleCatalog,
-            onScheduleTask: (taskId: string): void => { this.openScheduleTask(taskId); },
-            snapshot: this.workbenchSnapshot(),
+            snapshot: this.mainPaneSnapshot(),
             live: this.chatLive,
-            sessionTitleActions: this.workbenchSessionTitleActions(),
-            sessionOpenInApp: this.workbenchSessionOpenInApp(),
+            sessionTitleActions: this.mainPaneSessionTitleActions(),
+            sessionOpenInApp: this.mainPaneSessionOpenInApp(),
             heroOptionsAvailable: this.workbenchHeroOptionsAvailable(),
-            onHeroOptions: (sessionId: string): void => { this.openHeroOptions(sessionId); },
             assistantActionsAvailable: this.workbenchAssistantActionsAvailable(),
             chatBodySlotCount: this.chatBodySlotCount,
-            onAssistantActions: (sessionId: string, messageId: string, turn: number,
-              endSeq: number): void => {
-              this.openAssistantActions(sessionId, messageId, turn, endSeq);
-            },
-            onOriginalAssistantRender: (sessionId: string, messageId: string, turn: number,
-              endSeq: number): void => {
-              this.onOriginalAssistantRender(sessionId, messageId, turn, endSeq);
-            },
             userSlotProjection: this.pluginShellUserProjection,
-            onOriginalUserSlot: (sessionId: string, mode: string, messageId: string, turn: number,
-              seq: number): void => {
-              this.onOriginalUserSlot(sessionId, mode, messageId, turn, seq);
-            },
-            // 正文滚动：用户子槽浮层重读气泡矩形；滚出视口立即回收 ArkWeb。
-            onTranscriptScroll: (): void => { this.refreshUserSlotAnchor(); },
-            onOriginalActionCard: (sessionId: string, messageId: string, turn: number,
-              endSeq: number, cardId: string): void => {
-              this.openAssistantActions(sessionId, messageId, turn, endSeq, cardId);
-            },
-          onTimelineReceipt: (owner: string, tree: string, task: string): void => {
-            this.requestTimeline(owner, tree, task);
-          },
-          onTranscriptAnchor: (first: number, count: number): void => {
-            this.transcriptAnchorFirst = first;
-            this.transcriptAnchorCount = count;
-          },
-          transcriptRestoreRatio: this.webScrollRestoreRatio,
-          onTranscriptRestored: (): void => { this.webScrollRestoreRatio = -1; },
-          sessionSummaries: this.sessionSummaries,
-          onSubagent: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]): void => {
-            this.openSubagent(entry, parents);
-          },
-          onSubagentAside: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]): void => {
-            this.openSubagent(entry, parents, true);
-          },
-          onSubagentParent: (child: DesktopSubagentEntry): void => { this.openSubagentParent(child); },
-          interactions: this.interactions,
-          onDecision: (id: string, allow: boolean): void => {
-            this.data?.interactions.approve(id, allow);
-          },
-          onAnswer: (id: string, answers: DesktopQuestionAnswer[]): void => {
-            this.data?.interactions.answer(id, answers);
-          },
-          onQuestionProgress: (id: string, progress: DesktopQuestionProgress, engage: boolean): void => {
-            this.data?.interactions.saveQuestion(id, progress, engage);
-          },
-          onQuestionHold: (id: string): void => { this.data?.interactions.holdQuestion(id); },
-          onQuestionFocus: (id: string, focused: boolean): void => {
-            this.data?.interactions.setQuestionFocus(id, focused);
-          },
-          onQuestionClose: (id: string): void => {
-            this.data?.interactions.closeQuestion(id);
-          },
-          onQuestionResume: (id: string): void => { this.data?.interactions.reopenQuestion(id); },
-          onPlanDecision: (id: string, approve: boolean): void => {
-            const interactions = this.data?.interactions;
-            if (interactions !== undefined) {
-              if (approve) { interactions.approvePlanReview(id); }
-              else { interactions.dismissPlanReview(id); }
-            }
-          },
-          onExitPlanMode: (id: string): Promise<string> => this.pageActive && id === this.sessionId ?
-            this.data?.conversation.exitPlanMode(id) ?? Promise.resolve('') : Promise.resolve(''),
-          onTeamMode: (id: string, enabled: boolean): Promise<string> =>
-            this.data?.conversation.setTeamMode(id, enabled) ??
-              Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))),
-          onGoalAction: (action: DesktopGoalAction, ref: DesktopGoalRef, objective: string): Promise<string> => {
-            const conversation = this.data?.conversation;
-            return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
-              (id: string): Promise<string> => conversation.mutateGoal(id, action, ref, objective));
-          },
-          onPlanPreview: (plan: DesktopPlanDocument): void => { this.showPlan(plan); },
-          onPlanReviewMounted: (id: string, plan: DesktopPlanDocument): void => {
-            if (id === this.sessionId) { this.autoOpenPlanReview(id, plan); }
-          },
-          onOpenCompaction: (sequence: number, isCurrent: () => boolean): Promise<ResourceStr | undefined> =>
-            this.openCompaction({ id: this.sessionId, subagent: this.chat?.subagent }, sequence, isCurrent),
-          onBrowsePlugins: (): void => { this.openPlugins(); },
-          onCreatePlugin: (): void => { this.createPluginDraft($r('app.string.desktop_plugin_prompt_conversation')); },
-          onPlanResume: (id: string): void => { this.data?.interactions.reopenPlanReview(id); },
-          onArtifactFile: (path: string, name: string): void => { this.showArtifact(path, name); },
-          onReferenceFileAction: (action: DesktopReferenceAction, path: string, name: string): void => {
-            this.referenceFileAction(action, path, name);
-          },
-          onArtifactAction: (path: string, name: string, reveal: boolean): void => { this.openArtifactAction(path, name, reveal); },
-          onChanges: (target: DesktopChangeTarget): void => { this.showChanges(target); },
-          title: this.workbenchTitle(),
-          sessionDirectory: this.workbenchSessionDirectory(),
-          workspaceDirectory: this.data?.workspacePath(this.workspaceId) ?? '',
-          localSessionHost: parseTarget(this.hostUrl)?.address.isLoopback === true,
-          // 会话头部「插件工具」只在宿主**在线**时给地址：未就绪 / 出错时传空串，入口不出现。
-          pluginLaunchUrl: this.ready ? this.hostUrl : '',
-          onOpenPluginCommandMenu: (session: string, leading: boolean,
-            apply: (kind: string, text: string, keepOpen: boolean) => boolean): void => {
-            this.openPluginCommandMenu(session, leading, apply);
-          },
-          draft: this.workbenchDraft(this.workbenchSessionId()), draftSessionId: this.workbenchSessionId(),
-          appearance: this.appearance, typography: this.typography, locale: this.sessionMenuLanguage,
-          referenceOffer: this.referenceOffer,
-          attachments: this.attachments,
-          onAddAttachment: (): void => this.attachDocument(),
-          onDropAttachments: (files: DesktopDroppedFiles): void => { this.attachDroppedFiles(files); },
-          onPasteAttachments: (): void => { this.attachClipboard(); },
-          onOpenImage: (row: DesktopMediaAttachment): void => { this.openImagePreview(row); },
-          onLink: (href: string): void => this.openConversationLink(href),
-          onRemoveAttachment: (receiptId: string): void => {
-            this.setAttachments(this.sessionId, this.attachments.filter((file: DesktopDraftAttachment): boolean =>
-              file.receiptId !== receiptId));
-          },
-          busy: this.busySessions.includes(this.sessionId) ||
-            this.busySessions.includes(this.workbenchSessionId()),
-          commandError: this.chatError,
-          menuOptions: desktopMenuOptions(Placement.TopLeft),
-          onDraft: this.workbenchDraftWriter(),
-          composerPromptAllowed: this.sessionRowActionAllowed(this.sessionId, SESSION_PROMPT_ENDPOINT),
-          composerCancelAllowed: this.sessionRowActionAllowed(this.sessionId, SESSION_CANCEL_ENDPOINT),
-          composerUploadAllowed: this.sessionRowActionAllowed(this.sessionId, FILE_UPLOAD_ENDPOINT),
-          composerIntentAllowed: this.draftSendIntentAvailable(),
-          sendNotice: this.draftSendNotice,
-          sendNoticeKey: this.draftSendNoticeKey,
-          sendProblem: this.draftSendProblem,
-          hostStartupSendNotice: this.hostStartupSendNotice,
-          sendCancelVisible: this.draftSendCancelVisible,
-          onSendCancel: (): void => this.cancelDraftSend(),
-          composerActionAllowed: this.mainComposerActionGuard(this.data, this.sessionId),
-          onSend: (alternateDelivery: boolean): void => this.sendMessage(alternateDelivery),
-          // 右侧插件控件（`conversation.input.right`）的提交：只发插件给出的文本，
-          // 不读也不改原生草稿；返回 false 表示没有发出。
-          onInputRightSubmit: (text: string): boolean => this.sendComposerPayload(text),
-          onQueueAction: (session: string, id: string, action: QueueActionBody): Promise<string> =>
-            this.data?.conversation.updateQueue(session, id, action) ??
-              Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))),
-          onSteerQueue: (): void => {
-            const conversation = this.data?.conversation;
-            if (conversation !== undefined) { this.chatAction((id: string): Promise<string> => conversation.steerQueue(id)); }
-          },
-          onLoadModels: (refresh: boolean): void => { this.data?.conversation.loadModels(refresh); },
-          onModelsSettings: (): void => { this.openSettings('settings.models'); },
-          onPluginDetails: (name: string, title: string, description: string): void => {
-            this.openPlugins(name, title, description);
-          },
-          onLoadCommands: (): void => { this.data?.conversation.loadCommands(this.sessionId); },
-          onLoadSkills: (): void => { this.data?.conversation.loadSkills(this.sessionId); },
-          onCommand: (name: string): Promise<string> => {
-            const conversation = this.data?.conversation;
-            return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
-              (id: string): Promise<string> => conversation.runCommandChoice(id, name,
-                (sessionId: string): Promise<string> => this.exportLog(sessionId)));
-          },
-          onSelectModel: (selection: ModelSelection): Promise<string> => {
-            const conversation = this.data?.conversation;
-            return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
-              (id: string): Promise<string> => conversation.selectModel(id, selection));
-          },
-          onSlashPermission: (preset: string): Promise<string> => {
-            const conversation = this.data?.conversation;
-            return conversation === undefined ? Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))) : this.chatAction(
-              (id: string): Promise<string> => conversation.selectPermission(id, preset));
-          },
-          onStop: (): void => { this.stopMessage(); },
-          stopping: this.stoppingSessions.includes(this.sessionId),
-          onContinue: (sequence: number): void => {
-            const conversation = this.data?.conversation;
-            if (conversation !== undefined && !this.draft.text.trim() && this.attachments.length === 0) {
-              this.chatAction((id: string): Promise<string> => conversation.continueGeneration(id, sequence));
-            }
-          },
-          onEarlier: (): void => this.data?.conversation.loadEarlier(),
-          onWeb: (): void => { this.openWeb(false); },
-          onCordisWeb: (location: DesktopCordisWebLocation): void => {
-            this.openCordisPage(this.sessionId, location);
-          },
-          copyingTranscript: this.copyingTranscript,
-          exportingLog: this.activeLogExports.includes(this.sessionId),
-          choosingFeedback: this.choosingFeedback,
-          forking: this.forking,
-          replyForkAllowed: this.sessionRowActionAllowed(this.sessionId, SESSION_FORK_ENDPOINT),
-          onFork: (id: string, atSeq: number): void => { this.forkFrom(id, atSeq); },
-          onSessionFeedback: (sessionId: string): Promise<string> => this.openSessionFeedback(sessionId),
-          onWarmFeedback: (sessionId: string): void => { this.data?.conversation.feedback.ensure(sessionId); },
-          onReplyRating: (sessionId: string, messageId: string, rating: DesktopRating): Promise<DesktopRatingFailure> =>
-            this.chooseReplyRating(sessionId, messageId, rating),
-          onCopyTranscript: (): void => { this.copyTranscript(); },
-          onExportLog: (sessionId: string): void => { this.exportHeaderLog(sessionId); },
-          filesOpen: this.dockShows(DesktopDockKind.FILES),
-          rightDockOpen: this.rightDock.expanded,
-          timelineOpen: this.timelineSidebarOpen(),
-          timelineRoot: this.timelineSidebarOpen() ? this.timelineRoot : '',
-          timelineDecimals: this.timelinePreferences.decimals, timelineSegmented: this.timelinePreferences.segmentedProgress,
-          onTimelineDockToggle: (owner: string, tree: string): void => { this.toggleTimelineDock(owner, tree); },
-          onTimelineDockRemove: (owner: string, tree: string): Promise<boolean> =>
-            this.data?.conversation.removeTimelineDraft(owner, tree) ?? Promise.resolve(false),
-          onTimeline: (): void => { this.showTimeline(true); },
-          onRightDock: (): void => this.toggleRightDock(),
-          onFiles: (): void => this.showWorkspaceFiles(true),
-          terminalOpen: this.dockShows(DesktopDockKind.TERMINAL),
-          onTerminal: (): void => this.showTerminal(false, true),
-          onPermission: (preset: string): void => {
-            const conversation = this.data?.conversation;
-            if (conversation !== undefined) {
-              this.chatAction((id: string): Promise<string> => conversation.selectPermission(id, preset));
-            }
-          }
-        })
+            transcriptRestoreRatio: this.webScrollRestoreRatio,
+            sessionSummaries: this.sessionSummaries,
+            interactions: this.interactions,
+            title: this.mainPaneTitle(),
+            sessionDirectory: this.workbenchSessionDirectory(),
+            workspaceDirectory: this.data?.workspacePath(this.workspaceId) ?? '',
+            localSessionHost: parseTarget(this.hostUrl)?.address.isLoopback === true,
+            // 会话头部「插件工具」只在宿主**在线**时给地址：未就绪 / 出错时传空串，入口不出现。
+            pluginLaunchUrl: this.ready ? this.hostUrl : '',
+            draft: this.mainPaneDraft(), draftSessionId: this.workbenchSessionId(),
+            appearance: this.appearance, typography: this.typography, locale: this.sessionMenuLanguage,
+            referenceOffer: this.referenceOffer,
+            attachments: this.attachments,
+            busy: this.busySessions.includes(this.sessionId) ||
+              this.busySessions.includes(this.workbenchSessionId()),
+            commandError: this.chatError,
+            composerPromptAllowed: this.sessionRowActionAllowed(this.sessionId, SESSION_PROMPT_ENDPOINT),
+            composerCancelAllowed: this.sessionRowActionAllowed(this.sessionId, SESSION_CANCEL_ENDPOINT),
+            composerUploadAllowed: this.sessionRowActionAllowed(this.sessionId, FILE_UPLOAD_ENDPOINT),
+            composerIntentAllowed: this.draftSendIntentAvailable(),
+            sendNotice: this.draftSendNotice,
+            sendNoticeKey: this.draftSendNoticeKey,
+            sendProblem: this.draftSendProblem,
+            hostStartupSendNotice: this.hostStartupSendNotice,
+            sendCancelVisible: this.draftSendCancelVisible,
+            stopping: this.stoppingSessions.includes(this.sessionId),
+            copyingTranscript: this.copyingTranscript,
+            exportingLog: this.activeLogExports.includes(this.sessionId),
+            choosingFeedback: this.choosingFeedback,
+            forking: this.forking,
+            replyForkAllowed: this.sessionRowActionAllowed(this.sessionId, SESSION_FORK_ENDPOINT),
+            filesOpen: this.dockShows(DesktopDockKind.FILES),
+            rightDockOpen: this.rightDock.expanded,
+            timelineOpen: this.timelineSidebarOpen(),
+            timelineRoot: this.timelineSidebarOpen() ? this.timelineRoot : '',
+            timelineDecimals: this.timelinePreferences.decimals, timelineSegmented: this.timelinePreferences.segmentedProgress,
+            terminalOpen: this.dockShows(DesktopDockKind.TERMINAL)
+          })
         .layoutWeight(1).visibility(this.dockFullscreen() ? Visibility.None : Visibility.Visible)
         // R15 a11y F2：全屏右坞时隐藏的会话主列退出 Tab/焦点与读屏树（同列 overlay 反馈浮层不受 enabled 影响）。
         .enabled(!this.dockFullscreen())

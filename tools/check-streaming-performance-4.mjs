@@ -735,9 +735,12 @@ function selfTest(texts) {
     ['结构分类把 live 字段当结构', (t) => mutate(t, 'conversation',
       'previous.coldPaint !== next.coldPaint || previous.sessionId !== next.sessionId ||',
       'previous.partial !== next.partial || previous.coldPaint !== next.coldPaint || previous.sessionId !== next.sessionId ||')],
-    ['Workspace 忽略 live 同值守卫', (t) => mutate(t, 'workspace',
-      'if (!sameDesktopConversationLiveSnapshot(this.chatLive, live)) { this.chatLive = live; }',
-      '{ this.chatLive = live; }')],
+    ['Workspace 忽略 live 同值守卫', (t) => {
+      const guard = 'if (!sameDesktopConversationLiveSnapshot(this.chatLive, live)) { this.chatLive = live; }';
+      assert.ok(t.workspace.includes(guard), '变异锚点不存在：chatLive 同值守卫');
+      // R26-3：结构路径与 seed 翻转路径各有一处同值守卫，全部摘掉才算丢守卫。
+      return { ...t, workspace: t.workspace.replaceAll(guard, '{ this.chatLive = live; }') };
+    }],
     ['Workspace 结构回调丢失 early-out', (t) => mutate(t, 'workspace',
       'if (sameSession && !desktopConversationStructureChanged(previousChat, snapshot)) {', 'if (false) {')],
     ['Workspace 未给面板接窄通道', (t) => mutate(t, 'workspace', 'live: this.chatLive,\n', '')],

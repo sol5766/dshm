@@ -18106,7 +18106,10 @@ function checkSidebarRowProjectionPlacement(nativeSource = nativeSurface, page =
     'the footer layer must keep its transparent hit-test container so only real footer content takes hits');
   assert.ok(footerLayerBuilder.text.includes('onFooterHeight:'),
     'the footer layer must keep consuming the measured footer height');
-  const buildStart = page.indexOf('\n  build() {');
+  // R26-3：同文件前置的 DesktopMainConversationHost 也有 build()，必须取 DesktopWorkspace 自己的 build()。
+  const workspaceStructAt = page.indexOf('struct DesktopWorkspace {');
+  assert.ok(workspaceStructAt >= 0, 'DesktopWorkspace struct must stay extractable');
+  const buildStart = page.indexOf('\n  build() {', workspaceStructAt);
   assert.ok(buildStart >= 0, 'DesktopWorkspace build() must stay extractable');
   const buildEnd = page.indexOf("\n    }.width('100%').height('100%')", buildStart);
   assert.ok(buildEnd > buildStart, 'DesktopWorkspace build root Stack must stay extractable');

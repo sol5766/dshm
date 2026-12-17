@@ -986,10 +986,17 @@ async function verifySkinPreview(source, workspace) {
   for (const hook of ['this.readPreviewSkin(snapshot)', 'this.readPreviewSkin(preview)',
     'previewVisible: this.previewSkin !== undefined', 'this.skinStorageChanged(data.data',
     'DesktopSkinBackground({ backdrop: this.previewSkin.backdrop, trim: this.previewSkin.trim })',
-    'this.skinArtwork().corner', 'this.skinArtwork().swag', 'composerSkinLace: this.skinArtwork().composerLace',
+    'this.skinArtwork().corner', 'this.skinArtwork().swag',
     'this.beginSkinManagerCheck();', 'this.acceptSkinVisual(host, mode, epoch, plugins, assets, managerEpoch)']) {
     assert.ok(workspace.includes(hook), hook);
   }
+  // R26-3：composerSkinLace 经 mainPaneComposerSkinLace() 缓存后由 Workspace 传给 DesktopMainConversationHost，
+  // Host 再原样透传给 DesktopConversationPane；三段链路缺一即断链。
+  const composedLace = workspace.includes('composerSkinLace: this.skinArtwork().composerLace') ||
+    (workspace.includes('composerSkinLace: this.mainPaneComposerSkinLace(),') &&
+      /private mainPaneComposerSkinLace\(\): string \{\s*const value: string = this\.skinArtwork\(\)\.composerLace;/.test(workspace) &&
+      workspace.includes('composerSkinLace: this.composerSkinLace,'));
+  assert.ok(composedLace, 'composerSkinLace: this.skinArtwork().composerLace');
 }
 
 async function verify(source) {

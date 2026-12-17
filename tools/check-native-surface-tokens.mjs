@@ -1732,7 +1732,8 @@ function selfTest(sourceRoot) {
     {
       name: '53 Workspace 不再把 chatBodySlotCount 透传给 pane（prop 断链）',
       fileKey: 'workspace',
-      mutate: (text) => text.replace(/\s*chatBodySlotCount:\s*this\.chatBodySlotCount,/, ''),
+      // R26-3：Workspace→Host 与 Host→Pane 两处透传都摘掉，才算真正断链。
+      mutate: (text) => text.replaceAll(/\s*chatBodySlotCount:\s*this\.chatBodySlotCount,/g, ''),
     },
     {
       name: '54 嵌入坞主机又套回浮动卡（workspace_panel 底 + 圆角 + 投影 + 12/8 内边距）',

@@ -81,6 +81,20 @@ const DOMAIN_REFRESH_DEBOUNCE_MS: number = 120;
  * 首帧渲染完之后再挂，面板与正文先出；500ms 远小于注册表 30s 保鲜期，不改变预检结论。
  */
 const DOMAIN_REGISTRY_ARM_DELAY_MS: number = 500;
+/**
+ * R26-1：设置面板首帧出现后，空闲预热第三方原版设置面的延迟（毫秒）。
+ *
+ * 【为什么预热】真机首开第三方插件设置分区（如 DevEco Code）仍是 ~8 秒冷启动：第一次
+ * 点击前原版面 WebView 还没挂载，点击那一下才开始建 WebView + 加载整份 DSH WebUI。
+ * 设置面板若已从宿主镜像的真实目录（`pluginSectionRows()`）确认存在第三方原版设置分区，
+ * 就在首帧 / 原生正文稳定之后把 R25-2 的常驻原版面以隐藏态提前挂载并开始加载；用户
+ * 首次点击任一插件分区时只做显隐切换 + 页内 `api.select`，不再整页冷启动。
+ * 【为什么延迟】设置首帧只建 chrome + 导航（见 `bodyReady`），正文下一帧才补上；预热面
+ * 是整份 DSH WebUI 冷启，必须晚于原生首帧、首屏滚动 / 输入与 500ms 预检武装，避免同帧
+ * 抢渲染线程与主线程。900ms 是保守起点（不影响无插件场景与立即点击：点击会取消预热
+ * 定时器并同步挂载）。
+ */
+const PLUGIN_SURFACE_PREWARM_DELAY_MS: number = 900;
 
 
 
@@ -306,6 +320,17 @@ export struct SettingsPane {
    * 首次进入任一 `plugin-section:*` 才挂载；之后切到原生分区只隐藏不销毁，回来零重载。
    */
   @State private pluginSurfaceMounted: boolean = false;
+  /**
+   * R26-1：空闲预热的常驻原版面是否因面板隐藏 / 插件目录清空而被撤销（仅对尚未被用户
+   * 选中的预热面生效）。`pluginSurfaceMounted` 仍是 R25-2 的只进不退惰性闩：撤销由本
+   * 状态单独表达，恢复可见且目录仍存在时重新空闲预热；用户任何时候点进插件分区都会
+   * 立即清掉撤销并挂载。
+   */
+  @State private pluginPrewarmSuspended: boolean = false;
+  /** R26-1：空闲预热定时器（-1 = 空闲）；面板隐藏 / 关闭 / 目录清空 / 用户进入时清掉。 */
+  private pluginPrewarmTimer: number = -1;
+  /** R26-1：是否已经由用户 / 导航真值真正进入过第三方原版设置分区（非预热）；隐藏时只撤销未使用的预热面。 */
+  private pluginSurfaceVisited: boolean = false;
   /** 最近一次经读屏播报的写入回执 token（分区 + 文本），避免同一条回执重复播报。 */
   private lastAnnouncedWrite: string = '';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
@@ -514,6 +539,10 @@ export struct SettingsPane {
     // R25-2：分区切换（@Watch('onSectionChanged') → 这里）、可见性恢复、首屏 onAppear 都会走到这里；
     // 放在隐藏早退之前，隐藏期间换到第三方分区也能把常驻面的惰性闩置真（只置真不复位）。
     this.notePluginSectionSelected(this.section);
+    // R26-1：分区变化时同步预热状态（插件接口 WebUI 支显示时跳过 / 撤销未使用的预热，
+    // 避免同屏两份原版面；其余分区按空闲窗口排队预热）。保持 onSectionChanged 本体与
+    // R22/R23 门禁锚点不变。
+    this.syncPluginSurfacePrewarmForSection();
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
     if (this.domainRefreshTimer >= 0) { return; }
     this.domainRefreshTimer = setTimeout((): void => {
@@ -562,11 +591,18 @@ export struct SettingsPane {
       if (!this.domainPanelVisible) { this.domainPanelVisible = true; }
       // 隐藏期间若还没到点武装预检面（定时器空转取消），恢复可见时重新排队。
       this.scheduleDomainRegistryArm();
+      // R26-1：隐藏期间被撤销的预热面在恢复可见后重新排队空闲预热（仅当未被用户使用过）。
+      this.schedulePluginSurfacePrewarm();
       // 恢复可见不无条件重载：仅隐藏期间积累的脏标记 / 失败 / 过期才由闸门放行一次再探测。
       if (this.domainPaneAppeared) { this.requestDomainRefresh(); }
       return;
     }
-    if (this.domainPanelEverVisible && this.domainPanelVisible) { this.domainPanelVisible = false; }
+    if (this.domainPanelEverVisible && this.domainPanelVisible) {
+      this.domainPanelVisible = false;
+      // R26-1：面板隐藏即取消尚未到点的预热，并撤销尚未被用户选中的预热面（停止预热加载）。
+      this.cancelPluginSurfacePrewarm();
+      this.suspendUnusedPrewarmSurface();
+    }
   }
 
   /** 注册表内容签名：插件清单 + 分区清单 + 第三方分区目录；任一变化才可能改变注册表。 */
@@ -640,6 +676,11 @@ export struct SettingsPane {
   private notePluginSectionSelected(sectionId: string): void {
     if (!this.desktopShortcuts) { return; }
     if (this.pluginSectionIdOf(sectionId).length === 0) { return; }
+    // R26-1：用户 / 导航真值真正进入插件分区——停掉空闲预热定时器，清掉预热撤销；已预热
+    // 过的面直接转可见并下发 presetSection（不新建第二个 surface、不重复导航）。
+    this.pluginSurfaceVisited = true;
+    this.cancelPluginSurfacePrewarm();
+    this.clearPluginPrewarmSuspension();
     if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
   }
 
@@ -654,6 +695,84 @@ export struct SettingsPane {
    */
   private desktopNavRowKey(id: string): string {
     return id;
+  }
+
+  /**
+   * R26-1：是否满足空闲预热条件。
+   * 只认真实目录（宿主镜像的 `pluginSectionRows()`）——空目录 / 旧格式目录都不预热，不凭猜测；
+   * 面板已观测到隐藏、宿主链接为空、非桌面形态同样不预热。
+   */
+  private canPrewarmPluginSurface(): boolean {
+    if (!this.desktopShortcuts) { return false; }
+    if (!this.bodyReady) { return false; }
+    if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
+    if (this.pluginSectionRows().length === 0) { return false; }
+    if (!this.domainPanelVisible && this.domainPanelEverVisible) { return false; }
+    // 插件接口分区正在显示它自己的原版 Web UI 支（R25-2 边界 B-1）时不预热，避免同屏两份原版面；
+    // 默认原生字段支不挂 Web，正常预热。
+    if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()) { return false; }
+    return true;
+  }
+
+  /**
+   * R26-1：首帧出现后的空闲预热（延迟 `PLUGIN_SURFACE_PREWARM_DELAY_MS`）。
+   *
+   * 把 R25-2 的常驻原版面提前以隐藏态挂载并开始加载整份 DSH WebUI（只置 `pluginSurfaceMounted`
+   * / 清 `pluginPrewarmSuspended`，不新增第二个 surface、不换 key）；用户首次点击任一插件
+   * 分区时 `notePluginSectionSelected` 会取消未到点的定时器，直接转可见 + 页内 select。
+   * 已挂载且未撤销、已由用户进入、隐藏 / 无目录 / 无宿主链接、已排队都不重复排。
+   */
+  private schedulePluginSurfacePrewarm(): void {
+    if (this.pluginSurfaceVisited) { return; }
+    if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return; }
+    if (this.pluginPrewarmTimer >= 0) { return; }
+    if (!this.canPrewarmPluginSurface()) { return; }
+    this.pluginPrewarmTimer = setTimeout((): void => {
+      this.pluginPrewarmTimer = -1;
+      if (this.pluginSurfaceVisited) { return; }
+      if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return; }
+      // 到点再复核一次：延迟窗口内面板可能已隐藏 / 关闭 / 目录已清空 / 链接已换。
+      if (!this.canPrewarmPluginSurface()) { return; }
+      // 隐藏态挂载（Visibility.None + hiddenProbeSurface + 外层命中 / 读屏隔离）：
+      // 只提前开始加载，不占布局、不参与命中、不进 Tab / 读屏、不执行可见页滚动。
+      this.pluginPrewarmSuspended = false;
+      if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
+    }, PLUGIN_SURFACE_PREWARM_DELAY_MS);
+  }
+
+  /** R26-1：取消尚未到点的空闲预热（关闭 / 隐藏 / 目录清空 / 用户已进入 / 换宿主）。 */
+  private cancelPluginSurfacePrewarm(): void {
+    if (this.pluginPrewarmTimer >= 0) {
+      clearTimeout(this.pluginPrewarmTimer);
+      this.pluginPrewarmTimer = -1;
+    }
+  }
+
+  /**
+   * R26-1：撤销「尚未被用户选中」的预热面（面板隐藏 / 插件目录清空 / 链接清空时停止预热加载）。
+   * 已由用户进入的常驻面绝不受影响（R25-2 复用语义不变）；`pluginSurfaceMounted` 仍只进不退，
+   * 撤销只由 `pluginPrewarmSuspended` 表达；下次可见且目录仍在时重新空闲预热。
+   */
+  private suspendUnusedPrewarmSurface(): void {
+    if (!this.pluginSurfaceMounted) { return; }
+    if (this.pluginSurfaceVisited) { return; }
+    if (this.pluginSectionActive()) { return; }
+    if (!this.pluginPrewarmSuspended) { this.pluginPrewarmSuspended = true; }
+  }
+
+  /** R26-1：用户真正进入插件分区时清掉预热撤销（单列方法，避免在 R25-2 惰性闩函数里写入复位字面量）。 */
+  private clearPluginPrewarmSuspension(): void {
+    if (this.pluginPrewarmSuspended) { this.pluginPrewarmSuspended = false; }
+  }
+
+  /** R26-1：分区变化时同步预热状态（插件接口 WebUI 支显示时撤销未使用的预热，其余排队）。 */
+  private syncPluginSurfacePrewarmForSection(): void {
+    if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()) {
+      this.cancelPluginSurfacePrewarm();
+      this.suspendUnusedPrewarmSurface();
+    } else {
+      this.schedulePluginSurfacePrewarm();
+    }
   }
 
   build() {
@@ -694,6 +813,8 @@ export struct SettingsPane {
         this.notePluginSectionSelected(this.section);
         // R25-2：预检面推迟到首帧之后武装，错开首帧 / 正文 / 自举面同帧整页冷启。
         this.scheduleDomainRegistryArm();
+        // R26-1：首帧之后空闲预热第三方原版设置面（仅当真实目录存在插件分区；延迟 900ms）。
+        this.schedulePluginSurfacePrewarm();
         // 再次 onAppear（隐藏后复显且组件未销毁）补一次一次性再探测；首次挂载已有首轮预检。
         if (this.domainPaneAppeared) { this.requestDomainRefresh(); }
         else { this.domainPaneAppeared = true; }
@@ -701,6 +822,8 @@ export struct SettingsPane {
       .onDisAppear((): void => {
         this.cancelDomainRefresh();
         this.cancelDomainRegistryArm();
+        // R26-1：关闭 / 离开设置即取消尚未到点的空闲预热（预热面随面板整棵树一起释放）。
+        this.cancelPluginSurfacePrewarm();
       })
       .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, _ratio: number): void => {
         this.onDomainPanelVisibility(isVisible);
@@ -1054,12 +1177,26 @@ export struct SettingsPane {
     this.domainIconReadyIds = [];
     // 面板出现过之后才换到新宿主链接：首帧已出，预检面按延后窗口补排队（未出现过由 onAppear 负责）。
     if (this.domainPaneAppeared) { this.scheduleDomainRegistryArm(); }
+    // R26-1：换宿主 / 清空链接时取消旧预热；新链接可用且面板已出现时重新排队空闲预热。
+    this.cancelPluginSurfacePrewarm();
+    if (this.desktopPluginSurfaceUrl.length === 0) {
+      this.suspendUnusedPrewarmSurface();
+    } else if (this.domainPaneAppeared) {
+      this.schedulePluginSurfacePrewarm();
+    }
   }
 
   private onCatalogChanged(): void {
     if (this.pluginSectionsJson === this.domainCatalogSignature) { return; }
     this.domainCatalogSignature = this.pluginSectionsJson;
     this.domainGate.markChanged();
+    // R26-1：真实目录清空时取消 / 撤销尚未使用的预热面；目录到达后按空闲窗口排队预热。
+    if (this.pluginSectionRows().length === 0) {
+      this.cancelPluginSurfacePrewarm();
+      this.suspendUnusedPrewarmSurface();
+    } else {
+      this.schedulePluginSurfacePrewarm();
+    }
     // 第三方分区目录变化往往伴随插件启停 / 升级：先请求一次合并后的再探测。
     this.requestDomainRefresh();
     const id: string = this.pluginSectionIdOf(this.section);
@@ -1521,6 +1658,10 @@ export struct SettingsPane {
    */
   @Builder
   private pluginOriginalSection() {
+    // R26-1：只在「用户已进入过」或「空闲预热未被撤销」时挂载常驻面。面板隐藏 / 插件目录
+    // 清空撤销的只是尚未被用户选中的预热面；用户点进插件分区会立刻清掉撤销。始终只有这一处
+    // 原版面 surface（不新增第二份预热副本，不换 key，不按分区条件重建）。
+    if (!this.pluginPrewarmSuspended) {
     Stack() {
       DesktopNativePluginSurface({
         launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
@@ -1535,6 +1676,7 @@ export struct SettingsPane {
     .visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)
     .hitTestBehavior(this.pluginSectionActive() ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(this.pluginSectionActive() ? 'auto' : 'no-hide-descendants')
+    }
   }
 
   @Builder

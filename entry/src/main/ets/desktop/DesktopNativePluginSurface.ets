@@ -933,6 +933,13 @@ export interface DesktopNativePluginSnapshot {
    * 其它模式 / 未就绪 / 空态恒为 0（严格整数，0..MAX_INLINE_CONTENT_HEIGHT）。
    */
   contentHeight: number;
+  /**
+   * R26-2：`plugin-manager-slot` 探针页在**同一次 DOM 读取**里给出的逐出口贡献掩码
+   * （bit0 = `plugins.item`，bit1 = `plugins.detail.actions`，bit2 = `plugins.detail.badge`，
+   * bit3 = `plugins.detail.section`）。0 = 非探针 / 未确认贡献 / 旧页面未回传；宿主只在
+   * 探针已确认有贡献（contentHeight > 0）时消费，0 按「未知」保守放行全部旧槽位。
+   */
+  contributionMask: number;
   inputTriggerRevision: number;
   inputTriggerInsertText: string;
   inputTriggerInsertStart: number;
@@ -1029,7 +1036,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false, overlayActionRegions: [], error: '',
     attachmentRequested: false, commandDraftKind: '', commandDraftText: '', commandDraftContinue: false,
     sessionId: '', sidebarAction: '', sidebarPrompt: '',
-    dockTabMenuId: '', contentHeight: 0, inputTriggerRevision: -1,
+    dockTabMenuId: '', contentHeight: 0, contributionMask: 0, inputTriggerRevision: -1,
     inputTriggerInsertText: '', inputTriggerInsertStart: -1, inputTriggerInsertEnd: -1, inputOverlayRegions: [],
     inputOverlayRightWidth: 0, inputOverlayRightHeight: 0,
     inputOverlayLeftWidth: 0, inputOverlayLeftHeight: 0, composerDockHeight: 0,
@@ -1743,6 +1750,10 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   const rawContentHeight = getNumber(root, 'contentHeight');
   const contentHeight: number = rawContentHeight !== undefined && Number.isSafeInteger(rawContentHeight) &&
     rawContentHeight >= 0 && rawContentHeight <= MAX_INLINE_CONTENT_HEIGHT ? rawContentHeight : 0;
+  // R26-2：探针逐出口贡献掩码（0..15）。缺失 / 越界 / 非整数一律归 0（未知），宿主按旧行为保守处理。
+  const rawContributionMask: number | undefined = getNumber(root, 'contributionMask');
+  const contributionMask: number = rawContributionMask !== undefined && Number.isSafeInteger(rawContributionMask) &&
+    rawContributionMask > 0 && rawContributionMask <= 15 ? rawContributionMask : 0;
   const rawInputTriggerRevision: number = getNumber(root, 'revision') ?? -1;
   const inputTriggerRevision: number = Number.isSafeInteger(rawInputTriggerRevision) && rawInputTriggerRevision >= 0 ?
     rawInputTriggerRevision : -1;
@@ -1956,7 +1967,7 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     attachmentRequested: attachmentRequested, commandDraftKind: commandDraftKind,
     commandDraftText: commandDraftText, commandDraftContinue: commandDraftContinue,
     sessionId: sessionId, sidebarAction: sidebarAction, sidebarPrompt: sidebarPrompt,
-    dockTabMenuId: dockTabMenuId, contentHeight: contentHeight,
+    dockTabMenuId: dockTabMenuId, contentHeight: contentHeight, contributionMask: contributionMask,
     inputTriggerRevision: inputTriggerRevision, inputTriggerInsertText: inputTriggerInsertText,
     inputTriggerInsertStart: inputTriggerInsertStart, inputTriggerInsertEnd: inputTriggerInsertEnd,
     inputOverlayRegions: parseInputOverlayRegions(root),
@@ -2173,6 +2184,11 @@ export struct DesktopNativePluginSurface {
   @Prop @Watch('managerSlotRequestChanged') managerSlotProbe: boolean = false;
   /** 贡献区块实测高度（0 = 未就绪 / 不可隔离，宿主据此退兜底或保留探测条）。 */
   onManagerSlotHeight: (height: number) => void = (_height: number): void => {};
+  /**
+   * R26-2：探针页回传的逐出口贡献掩码（仅 `managerSlotProbe === true` 且量到贡献时回调）。
+   * 在 `onManagerSlotHeight(>0)` **之前**回调，宿主可一次渲染就只挂实际有贡献的槽位。
+   */
+  onManagerSlotMask: (mask: number) => void = (_mask: number): void => {};
   /** 页面明确报出的不可隔离原因（只在该形态下回调）。 */
   onManagerSlotFailure: (reason: string) => void = (_reason: string): void => {};
   /**
@@ -2268,6 +2284,8 @@ export struct DesktopNativePluginSurface {
   @State private managerSlotHeight: number = 0;
   /** 槽位形态最近一次页面结论（只在变化时回调宿主）。 */
   private managerSlotLastError: string = '';
+  /** R26-2：最近一次回传的探针贡献掩码（只在变化时回调宿主；0 = 当前无有效掩码）。 */
+  private managerSlotMaskLast: number = 0;
   /** 槽位面加载途中插件清单又变了：文档就绪后按新清单整轮重载一次（防旧注册留屏）。 */
   private managerSlotReloadPending: boolean = false;
   /**
@@ -3370,6 +3388,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotHeight = 0;
     this.managerSlotLastError = '';
     this.managerSlotReloadPending = false;
+    this.managerSlotMaskLast = 0;
     this.onManagerSlotHeight(0);
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
     // 避免用旧表把点击导到新内容上；同时把原目标高度归零交回宿主重置 y。
@@ -3953,6 +3972,7 @@ export struct DesktopNativePluginSurface {
   private managerSlotRequestChanged(): void {
     this.managerSlotHeight = 0;
     this.managerSlotLastError = '';
+    this.managerSlotMaskLast = 0;
     this.onManagerSlotHeight(0);
     this.revision++;
     this.restart();
@@ -3973,6 +3993,7 @@ export struct DesktopNativePluginSurface {
    */
   private applyManagerSlotSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     if (!snapshot.ready) {
+      this.managerSlotMaskLast = 0;
       if (this.managerSlotHeight !== 0) {
         this.managerSlotHeight = 0;
         this.onManagerSlotHeight(0);
@@ -4004,6 +4025,13 @@ export struct DesktopNativePluginSurface {
     if (snapshot.contentHeight > 0) {
       const next: number = snapshot.contentHeight < MAX_MANAGER_SLOT_HEIGHT ?
         snapshot.contentHeight : MAX_MANAGER_SLOT_HEIGHT;
+      // R26-2：探针的逐出口贡献掩码先于高度回调上提，宿主同一轮就只挂真实有贡献的槽位，
+      // 不会先按旧口径把 4/3 个整页全部扇出再收缩。掩码 0（旧页面 / 未解析）不回调 → 宿主保守全放。
+      if (this.managerSlotProbe && snapshot.contributionMask > 0 &&
+        snapshot.contributionMask !== this.managerSlotMaskLast) {
+        this.managerSlotMaskLast = snapshot.contributionMask;
+        if (this.onManagerSlotMask) { this.onManagerSlotMask(snapshot.contributionMask); }
+      }
       if (this.managerSlotHeight !== next) {
         this.managerSlotHeight = next;
         this.onManagerSlotHeight(next);
@@ -4014,6 +4042,7 @@ export struct DesktopNativePluginSurface {
       return;
     }
     if (this.bodyReady !== false) { this.bodyReady = false; }
+    this.managerSlotMaskLast = 0;
     if (this.managerSlotHeight !== 0) {
       this.managerSlotHeight = 0;
       this.onManagerSlotHeight(0);
@@ -4861,6 +4890,105 @@ export struct DesktopNativePluginSurface {
             value.contentHeight <= ${MAX_MANAGER_SLOT_HEIGHT}) {
           contentHeight = value.contentHeight;
         }
+        // R26-2：探针逐出口贡献掩码。与页面 client.js 的 pluginManagerSlotProbeElements 同一 DOM 口径
+        // （[data-slot] 出口 + [data-slot-item] 内容判定），但分别记录四个出口 → bit0 item / bit1 actions /
+        // bit2 badge / bit3 section，让宿主只挂真正有贡献的真实槽位（空槽不再各起一份整页 WebView）。
+        // 只读 DOM，不改页面；任何不确定（详情根缺失 / 异常 / 算出 0 但有高度）都回 15 保守放行旧行为。
+        var contributionMask = 0;
+        if (manager && requestProbe && contentHeight > 0) {
+          try {
+            var probeDetail = null;
+            if (requestTarget.indexOf('item:') === 0) {
+              probeDetail = document.querySelector('[data-plugin-item-detail="' + requestTarget.slice(5) + '"]');
+            } else if (requestTarget.indexOf('row:') === 0 && requestTarget.indexOf('#') > 4) {
+              probeDetail = document.querySelector('[data-plugin-row-detail="' + requestTarget.slice(4) + '"]');
+            } else if (requestTarget.indexOf('bundle:') === 0) {
+              probeDetail = document.querySelector('[data-plugin-detail="' + requestTarget.slice(7) + '"]');
+            }
+            if (!probeDetail) {
+              contributionMask = 15;
+            } else {
+              var probeIgnored = function (node) {
+                if (!node) return true;
+                var tag = typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '';
+                if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'TEMPLATE') return true;
+                try {
+                  if (node.hidden === true) return true;
+                  if (typeof node.getAttribute === 'function' &&
+                    (node.getAttribute('hidden') !== null || node.getAttribute('data-slot') !== null ||
+                     node.getAttribute('data-slot-item') !== null)) return true;
+                } catch (ignoredError) {}
+                return false;
+              };
+              var probeHasContent = function (node) {
+                if (!node) return false;
+                var text = typeof node.textContent === 'string' ? node.textContent : '';
+                if (text.trim().length > 0) return true;
+                var elements = [];
+                try {
+                  elements = typeof node.querySelectorAll === 'function' ? node.querySelectorAll('*') :
+                    (node.children ? node.children : []);
+                } catch (contentError) { elements = node.children ? node.children : []; }
+                for (var ei = 0; ei < elements.length; ei++) {
+                  if (!probeIgnored(elements[ei])) return true;
+                }
+                return false;
+              };
+              var probeOutlet = function (root, slotName) {
+                if (!root) return null;
+                try { return root.querySelector('[data-slot="' + slotName + '"]'); } catch (outletError) { return null; }
+              };
+              var probeOutletItems = function (outlet) {
+                if (!outlet) return [];
+                var items = [];
+                try { items = Array.prototype.slice.call(outlet.querySelectorAll('[data-slot-item]')); } catch (itemsError) { items = []; }
+                var resolved = [];
+                if (items.length > 0) {
+                  for (var ii = 0; ii < items.length; ii++) {
+                    var item = items[ii];
+                    if (!probeHasContent(item)) continue;
+                    var itemChildren = item.children ? item.children : [];
+                    if (itemChildren.length === 0) { resolved.push(item); continue; }
+                    for (var ci = 0; ci < itemChildren.length; ci++) resolved.push(itemChildren[ci]);
+                  }
+                  return resolved;
+                }
+                var direct = outlet.children ? outlet.children : [];
+                for (var di = 0; di < direct.length; di++) {
+                  if (probeHasContent(direct[di])) resolved.push(direct[di]);
+                }
+                return resolved;
+              };
+              var probeConfig = probeDetail.querySelector('[data-plugin-config]');
+              var probeIsBundle = requestTarget.indexOf('bundle:') === 0;
+              var probeSlots = ['plugins.item', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section'];
+              var probeRoots = [probeConfig, probeDetail, probeDetail, probeDetail];
+              var probeBits = [1, 2, 4, 8];
+              for (var ps = 0; ps < probeSlots.length; ps++) {
+                var outlet = probeOutlet(probeRoots[ps], probeSlots[ps]);
+                if (probeBits[ps] === 1) {
+                  // item / row 的官方正文槽在 [data-plugin-config] 存在时会整段呈现该配置容器（locate 的
+                  // 既有退化），只要详情已确认就保留这一份；bundle 详情没有 body 槽，按出口真实内容判定。
+                  if (!probeIsBundle) { contributionMask |= 1; continue; }
+                }
+                if (outlet !== null) {
+                  if (probeOutletItems(outlet).length > 0) contributionMask |= probeBits[ps];
+                } else if (!probeIsBundle) {
+                  // item / row 的 actions / badge / section 允许出口缺失时走几何退化（仍可能量到内容），
+                  // 出口缺失按「未知」保守置位；bundle 出口缺失时真实槽只会报不可隔离（空），不置位。
+                  contributionMask |= probeBits[ps];
+                }
+              }
+              if (!probeIsBundle) contributionMask |= 1;
+            }
+          } catch (probeMaskError) {
+            contributionMask = 15;
+          }
+          if (typeof contributionMask !== 'number' || !isFinite(contributionMask) ||
+            Math.floor(contributionMask) !== contributionMask || contributionMask <= 0 || contributionMask > 15) {
+            contributionMask = 15;
+          }
+        }
         if (${measureInline} && value.ready === true && value.error !== "general-extensions-empty") {
           var generalMarker = document.querySelector('[data-dshm-native-general-content]');
           if (generalMarker) {
@@ -5011,6 +5139,7 @@ export struct DesktopNativePluginSurface {
           sidebarPrompt: typeof value.sidebarPrompt === "string" ? value.sidebarPrompt : "",
           dockTabMenuId: typeof value.dockTabMenuId === "string" ? value.dockTabMenuId : "",
           contentHeight: contentHeight,
+          contributionMask: contributionMask,
           revision: Number.isSafeInteger(value.revision) ? value.revision : -1,
           insertText: typeof value.insertText === "string" ? value.insertText : "",
           insertStart: Number.isSafeInteger(value.insertStart) ? value.insertStart : -1,

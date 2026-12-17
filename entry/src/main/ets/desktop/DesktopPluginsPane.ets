@@ -101,6 +101,18 @@ const PLUGIN_CONTENT_MAX_WIDTH: number = 960;
 // 详情列里原生节点之间的 12vp：stock 的 `Column({ space: 12 })` 在同一对相邻节点间就是这个值，
 // 改成显式间距后详情列本身不用 `space`，空的第三方贡献位（动作 / 徽标 / 分区）就不会被父级间距计费。
 const PLUGIN_DETAIL_NODE_GAP: number = 12;
+// R26-2：详情合并探针回传的逐出口贡献掩码（与页面 `[data-slot]` 出口一一对应）。
+// bit0 = `plugins.item`（官方正文），bit1 = actions，bit2 = badge，bit3 = section。
+const DETAIL_MASK_ITEM: number = 1;
+const DETAIL_MASK_ACTIONS: number = 2;
+const DETAIL_MASK_BADGE: number = 4;
+const DETAIL_MASK_SECTION: number = 8;
+const DETAIL_MASK_ALL: number = 15;
+/** 探针掩码归一化：缺失 / 非正 / 非法一律视为「未知」→ 15（保守放行旧的全部槽位）。 */
+function desktopDetailContributionMask(value: number): number {
+  if (!Number.isSafeInteger(value) || value <= 0) { return DETAIL_MASK_ALL; }
+  return value & DETAIL_MASK_ALL;
+}
 const MARKET_TOOLBAR_COMPACT_WIDTH: number = 680;
 const MARKET_SEARCH_STACK_WIDTH: number = 420;
 // Reserve 120vp for the editor plus the leading icon, gap and inset.
@@ -793,8 +805,14 @@ export struct DesktopPluginsPane {
     this.detailName = '';
     this.bundleContributionScope = '';
     this.bundleContributionEpoch += 1;
+    this.bundleContributionMask = DETAIL_MASK_ALL;
+    this.bundleMaskScope = '';
+    this.bundleMaskEpoch = -1;
     this.itemContributionScope = '';
     this.itemContributionEpoch += 1;
+    this.itemContributionMask = DETAIL_MASK_ALL;
+    this.itemMaskScope = '';
+    this.itemMaskEpoch = -1;
     this.pendingComponent = '';
     this.componentDetail = false;
     this.worktreeVisited = false;
@@ -819,8 +837,14 @@ export struct DesktopPluginsPane {
     this.settingsDetail = '';
     this.itemContributionScope = '';
     this.itemContributionEpoch += 1;
+    this.itemContributionMask = DETAIL_MASK_ALL;
+    this.itemMaskScope = '';
+    this.itemMaskEpoch = -1;
     this.bundleContributionScope = '';
     this.bundleContributionEpoch += 1;
+    this.bundleContributionMask = DETAIL_MASK_ALL;
+    this.bundleMaskScope = '';
+    this.bundleMaskEpoch = -1;
     this.marketDetail = undefined;
     this.resetVersions();
     this.detailName = name;
@@ -1169,6 +1193,33 @@ export struct DesktopPluginsPane {
   }
 
   /**
+   * R26-2：item 详情逐出口贡献掩码（bit0 item / bit1 actions / bit2 badge / bit3 section）。
+   * 探针确认有贡献后由同拍快照回传；未回传 / 非法时保持 15（旧口径：四个槽位全挂）。
+   * 空出口（掩码位为 0）不再拉起 1vp 空槽整页 WebView —— 旧行为要等 45s 超时才静默收起。
+   */
+  @State private itemContributionMask: number = DETAIL_MASK_ALL;
+  /** 已收到掩码对应的探针请求（scope / epoch）；与当前请求不匹配时按 15 保守处理。 */
+  private itemMaskScope: string = '';
+  private itemMaskEpoch: number = -1;
+
+  private itemSlotAllows(scope: string, bit: number): boolean {
+    return this.itemHasContribution(scope) && (this.itemContributionMask & bit) !== 0;
+  }
+
+  /**
+   * R26-2：item 探针掩码回报。只接受当前请求（scope / epoch 精确匹配）；先于高度回调到达，
+   * 这样 `itemContributionScope` 翻转进有贡献布局时掩码已就位，不会先挂 4 个整页再收缩。
+   */
+  private acceptItemContributionMask(scope: string, epoch: number, mask: number): void {
+    if (!this.active || scope.length === 0 || scope !== this.settingsDetail ||
+      epoch !== this.itemContributionEpoch) { return; }
+    const next: number = desktopDetailContributionMask(mask);
+    this.itemMaskScope = scope;
+    this.itemMaskEpoch = epoch;
+    if (this.itemContributionMask !== next) { this.itemContributionMask = next; }
+  }
+
+  /**
    * R20-A：bundle 详情（actions / badge / section 三处贡献位）的合并探针结论。
    * 与 item 详情同一口径：先由单条 probeOnly 探针合并判定，确认有贡献后再挂三处真实槽位，
    * 探针随即卸载；切包 / 关闭详情时整轮作废（epoch 自增让迟到回报失效）。
@@ -1180,6 +1231,27 @@ export struct DesktopPluginsPane {
     return bundle.length > 0 && this.bundleContributionScope === bundle;
   }
 
+  /**
+   * R26-2：bundle 详情逐出口贡献掩码（bit1 actions / bit2 badge / bit3 section）。
+   * 与 item 同口径：未回传 / 非法时保持 15（旧口径：三处全挂）；空出口不再各起一份整页。
+   */
+  @State private bundleContributionMask: number = DETAIL_MASK_ALL;
+  private bundleMaskScope: string = '';
+  private bundleMaskEpoch: number = -1;
+
+  private bundleSlotAllows(bundle: string, bit: number): boolean {
+    return this.bundleHasContribution(bundle) && (this.bundleContributionMask & bit) !== 0;
+  }
+
+  private acceptBundleContributionMask(bundle: string, epoch: number, mask: number): void {
+    if (!this.active || bundle.length === 0 || bundle !== this.detailName ||
+      epoch !== this.bundleContributionEpoch) { return; }
+    const next: number = desktopDetailContributionMask(mask);
+    this.bundleMaskScope = bundle;
+    this.bundleMaskEpoch = epoch;
+    if (this.bundleContributionMask !== next) { this.bundleContributionMask = next; }
+  }
+
   private bundleProbeRequest(): DesktopPluginItemProbeRequest {
     return { scope: this.detailName, epoch: this.bundleContributionEpoch };
   }
@@ -1188,9 +1260,16 @@ export struct DesktopPluginsPane {
     if (!this.active || bundle.length === 0 || bundle !== this.detailName ||
       epoch !== this.bundleContributionEpoch) { return; }
     if (occupied) {
+      // R26-2：掩码随同拍快照先到；没收到匹配掩码（旧页面 / 未回传）时保守按 15 全挂。
+      if (this.bundleMaskScope !== bundle || this.bundleMaskEpoch !== epoch) {
+        this.bundleContributionMask = DETAIL_MASK_ALL;
+      }
       if (this.bundleContributionScope !== bundle) { this.bundleContributionScope = bundle; }
     } else if (this.bundleContributionScope === bundle) {
       this.bundleContributionScope = '';
+      this.bundleContributionMask = DETAIL_MASK_ALL;
+      this.bundleMaskScope = '';
+      this.bundleMaskEpoch = -1;
     }
   }
 
@@ -1210,9 +1289,16 @@ export struct DesktopPluginsPane {
     if (!this.active || scope.length === 0 || scope !== this.settingsDetail ||
       epoch !== this.itemContributionEpoch) { return; }
     if (occupied) {
+      // R26-2：掩码随同拍快照先到；没收到匹配掩码（旧页面 / 未回传）时保守按 15 全挂。
+      if (this.itemMaskScope !== scope || this.itemMaskEpoch !== epoch) {
+        this.itemContributionMask = DETAIL_MASK_ALL;
+      }
       if (this.itemContributionScope !== scope) { this.itemContributionScope = scope; }
     } else if (this.itemContributionScope === scope) {
       this.itemContributionScope = '';
+      this.itemContributionMask = DETAIL_MASK_ALL;
+      this.itemMaskScope = '';
+      this.itemMaskEpoch = -1;
     }
   }
 
@@ -1233,8 +1319,14 @@ export struct DesktopPluginsPane {
   private invalidateContributionProbes(): void {
     this.itemContributionScope = '';
     this.itemContributionEpoch += 1;
+    this.itemContributionMask = DETAIL_MASK_ALL;
+    this.itemMaskScope = '';
+    this.itemMaskEpoch = -1;
     this.bundleContributionScope = '';
     this.bundleContributionEpoch += 1;
+    this.bundleContributionMask = DETAIL_MASK_ALL;
+    this.bundleMaskScope = '';
+    this.bundleMaskEpoch = -1;
   }
 
   /** 目录被新清单替换且签名变化时推进槽位代号（首次装载只记录基线）。 */
@@ -4349,6 +4441,9 @@ export struct DesktopPluginsPane {
     // 切换 scope：上一页的贡献结论整轮作废（代次自增让迟到回报失效），恢复 stock 原生层级。
     this.itemContributionScope = '';
     this.itemContributionEpoch += 1;
+    this.itemContributionMask = DETAIL_MASK_ALL;
+    this.itemMaskScope = '';
+    this.itemMaskEpoch = -1;
     if (!this.active || host === undefined || !this.canManageCatalog() || !this.basicScopes.includes(scope)) { return; }
     this.settingsDetailFocusScope = scope;
     this.settingsDetailFocusReturn = false;
@@ -4363,6 +4458,9 @@ export struct DesktopPluginsPane {
     this.settingsDetail = '';
     this.itemContributionScope = '';
     this.itemContributionEpoch += 1;
+    this.itemContributionMask = DETAIL_MASK_ALL;
+    this.itemMaskScope = '';
+    this.itemMaskEpoch = -1;
     if (!this.active || host === undefined || !scope) { return; }
     this.settingsDetailFocusReturn = true;
     this.requestSettingsDetailFocus(this.settingsBasicCardId(scope), '', host, generation, 0);
@@ -4458,17 +4556,20 @@ export struct DesktopPluginsPane {
   private BundleContributionActions(bundle: string) {
     Column() {
       // R20-A：合并探针确认本包确有贡献后才挂真实槽位；确认前不并行起 3 条探测 WebView。
+      // R26-2：探针同拍掩码标明本出口是否真有内容 —— 空出口不再为它单独起一份整页 WebView。
       if (this.bundleHasContribution(bundle)) {
-        DesktopPluginManagerSlot({
-          slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
-          target: 'bundle:' + bundle,
-          launchUrl: this.surfaceUrl,
-          pluginEpoch: this.slotPluginEpoch,
-          compact: this.paneWidth < 640,
-          slotEnabled: this.hasThirdPartyBundles(),
-          optional: true,
-          spacingAbove: 8
-        })
+        if (this.bundleSlotAllows(bundle, DETAIL_MASK_ACTIONS)) {
+          DesktopPluginManagerSlot({
+            slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
+            target: 'bundle:' + bundle,
+            launchUrl: this.surfaceUrl,
+            pluginEpoch: this.slotPluginEpoch,
+            compact: this.paneWidth < 640,
+            slotEnabled: this.hasThirdPartyBundles(),
+            optional: true,
+            spacingAbove: 8
+          })
+        }
       }
     }.width('100%')
   }
@@ -4478,16 +4579,18 @@ export struct DesktopPluginsPane {
   private BundleContributionBadges(bundle: string) {
     Column() {
       if (this.bundleHasContribution(bundle)) {
-        DesktopPluginManagerSlot({
-          slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
-          target: 'bundle:' + bundle,
-          launchUrl: this.surfaceUrl,
-          pluginEpoch: this.slotPluginEpoch,
-          compact: this.paneWidth < 640,
-          slotEnabled: this.hasThirdPartyBundles(),
-          optional: true,
-          spacingAbove: 8
-        })
+        if (this.bundleSlotAllows(bundle, DETAIL_MASK_BADGE)) {
+          DesktopPluginManagerSlot({
+            slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
+            target: 'bundle:' + bundle,
+            launchUrl: this.surfaceUrl,
+            pluginEpoch: this.slotPluginEpoch,
+            compact: this.paneWidth < 640,
+            slotEnabled: this.hasThirdPartyBundles(),
+            optional: true,
+            spacingAbove: 8
+          })
+        }
       }
     }.width('100%')
   }
@@ -4497,16 +4600,18 @@ export struct DesktopPluginsPane {
   private BundleContributionSections(bundle: string) {
     Column() {
       if (this.bundleHasContribution(bundle)) {
-        DesktopPluginManagerSlot({
-          slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
-          target: 'bundle:' + bundle,
-          launchUrl: this.surfaceUrl,
-          pluginEpoch: this.slotPluginEpoch,
-          compact: this.paneWidth < 640,
-          slotEnabled: this.hasThirdPartyBundles(),
-          optional: true,
-          spacingAbove: 12
-        })
+        if (this.bundleSlotAllows(bundle, DETAIL_MASK_SECTION)) {
+          DesktopPluginManagerSlot({
+            slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
+            target: 'bundle:' + bundle,
+            launchUrl: this.surfaceUrl,
+            pluginEpoch: this.slotPluginEpoch,
+            compact: this.paneWidth < 640,
+            slotEnabled: this.hasThirdPartyBundles(),
+            optional: true,
+            spacingAbove: 12
+          })
+        }
       }
     }.width('100%')
   }
@@ -4514,29 +4619,33 @@ export struct DesktopPluginsPane {
   /** 官方插件详情的第三方贡献动作：与 bundle 级同口径，目标钉到 `item:<官方插件 id>`。 */
   @Builder
   private ItemContributionActions(scope: string) {
-    DesktopPluginManagerSlot({
-      slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
-      target: 'item:' + scope,
-      launchUrl: this.surfaceUrl,
-      pluginEpoch: this.slotPluginEpoch,
-      compact: this.paneWidth < 640,
-      optional: true,
-      spacingAbove: 12
-    })
+    if (this.itemSlotAllows(scope, DETAIL_MASK_ACTIONS)) {
+      DesktopPluginManagerSlot({
+        slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
+        target: 'item:' + scope,
+        launchUrl: this.surfaceUrl,
+        pluginEpoch: this.slotPluginEpoch,
+        compact: this.paneWidth < 640,
+        optional: true,
+        spacingAbove: 12
+      })
+    }
   }
 
   /** 官方插件详情的第三方贡献标签：没有第三方时完全不出现。 */
   @Builder
   private ItemContributionBadges(scope: string) {
-    DesktopPluginManagerSlot({
-      slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
-      target: 'item:' + scope,
-      launchUrl: this.surfaceUrl,
-      pluginEpoch: this.slotPluginEpoch,
-      compact: this.paneWidth < 640,
-      optional: true,
-      spacingAbove: 12
-    })
+    if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {
+      DesktopPluginManagerSlot({
+        slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
+        target: 'item:' + scope,
+        launchUrl: this.surfaceUrl,
+        pluginEpoch: this.slotPluginEpoch,
+        compact: this.paneWidth < 640,
+        optional: true,
+        spacingAbove: 12
+      })
+    }
   }
 
   /**
@@ -4559,6 +4668,7 @@ export struct DesktopPluginsPane {
       launchUrl: this.surfaceUrl,
       pluginEpoch: this.slotPluginEpoch,
       compact: this.paneWidth < 640,
+      slotEnabled: this.itemSlotAllows(scope, DETAIL_MASK_ITEM),
       fallbackProvided: true,
       fallbackOnEmpty: true,
       fallbackWhileProbing: true,
@@ -4571,12 +4681,14 @@ export struct DesktopPluginsPane {
   /** 官方插件详情正文之后的第三方分区。 */
   @Builder
   private ItemContributionSections(scope: string) {
+    // R26-2：掩码位为 0 时 slotEnabled=false，槽位不渲染表面（仍保留原缩进锚点）。
     DesktopPluginManagerSlot({
       slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
       target: 'item:' + scope,
       launchUrl: this.surfaceUrl,
       pluginEpoch: this.slotPluginEpoch,
       compact: this.paneWidth < 640,
+      slotEnabled: this.itemSlotAllows(scope, DETAIL_MASK_SECTION),
       optional: true,
       spacingAbove: 12
       // 单槽空结果**不再回调**贡献判定：进入有贡献分支后，section 为空不代表 actions / badge
@@ -4679,6 +4791,9 @@ export struct DesktopPluginsPane {
               fallbackOnEmpty: true,
               onContributionProbe: (occupied: boolean): void => {
                 this.acceptItemContribution(request.scope, request.epoch, occupied);
+              },
+              onContributionMask: (mask: number): void => {
+                this.acceptItemContributionMask(request.scope, request.epoch, mask);
               }
             })
           }.width(1).height(1).position({ x: 0, y: 0 }).hitTestBehavior(HitTestMode.None)
@@ -5094,6 +5209,9 @@ export struct DesktopPluginsPane {
             fallbackOnEmpty: true,
             onContributionProbe: (occupied: boolean): void => {
               this.acceptBundleContribution(request.scope, request.epoch, occupied);
+            },
+            onContributionMask: (mask: number): void => {
+              this.acceptBundleContributionMask(request.scope, request.epoch, mask);
             }
           })
         }.width(1).height(1).position({ x: 0, y: 0 }).hitTestBehavior(HitTestMode.None)
