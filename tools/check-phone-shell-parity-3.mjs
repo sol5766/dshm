@@ -468,7 +468,7 @@ function selfTest(src) {
   mutate('P5', (s) => { s.web = s.web.replace("if (text.indexOf(PANEL_BACK_PREFIXES[p]) === 0) { matched = true; }", ''); });
   mutate('P7', (s) => { s.web = s.web.replace("          .nestedScroll({\n            scrollForward: NestedScrollMode.SELF_FIRST,\n            scrollBackward: NestedScrollMode.SELF_FIRST\n          })\n", ''); });
   mutate('P8', (s) => {
-    s.web = s.web.replace("    this.workspaceBrowserNote = '';\n    this.workspaceBrowserOpen = true;\n    this.workspaceBrowserList();", "    this.workspaceBrowserNote = note;\n    this.workspaceBrowserOpen = true;\n    this.workspaceBrowserList();");
+    s.web = s.web.replace("    this.workspaceBrowserNote = '';\n    this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';\n    this.workspaceBrowserOpen = true;\n    this.workspaceBrowserList();", "    this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';\n    this.workspaceBrowserNote = note;\n    this.workspaceBrowserOpen = true;\n    this.workspaceBrowserList();");
   });
   mutate('P12', (s) => { s.cloud = s.cloud.replace('syncA11yPlugins: Resource = $r(\'app.string.platform_cloud_sync_a11y_plugins\');', ''); });
   mutate('P12', (s) => { s.platformEn = s.platformEn.replace('Enable cloud sync', '开启云同步'); });

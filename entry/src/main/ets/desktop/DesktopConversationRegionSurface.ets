@@ -325,6 +325,12 @@ export struct DesktopConversationRegionSurface {
     });
   }
 
+  /** R23：探针页此刻是否真实可见/激活。隐藏时除透明与不接命中外还必须退出焦点 / 交互 / 无障碍树，
+   * 否则 ArkWeb 默认可聚焦，无插件会话里按 Tab 会停在这块不可见探针上。 */
+  private pageActive(): boolean {
+    return this.visible && this.target.length > 0;
+  }
+
   build() {
     Column() {
       if (this.target.length > 0) {
@@ -342,9 +348,14 @@ export struct DesktopConversationRegionSurface {
           .mixedMode(MixedMode.None)
           .multiWindowAccess(false)
           // 未命中 / 未就绪时整层不可见也不接命中：父级的原生 UI 仍是唯一可见层。
-          .opacity(this.visible ? 1 : 0)
-          .hitTestBehavior(this.visible ? HitTestMode.Default : HitTestMode.None)
-          .accessibilityLevel(this.visible ? 'auto' : 'no-hide-descendants')
+          // R23：同一状态同步焦点 / 使能 / Tab 序 / 无障碍——隐藏探针不再停留 Tab 序列或接收键盘焦点；
+          // 真实可见时全部门控恢复，宽度/高度与页面加载、测量链路不变（不改用 visibility/卸载）。
+          .focusable(this.pageActive())
+          .enabled(this.pageActive())
+          .tabIndex(this.pageActive() ? 0 : -1)
+          .opacity(this.pageActive() ? 1 : 0)
+          .hitTestBehavior(this.pageActive() ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(this.pageActive() ? 'auto' : 'no-hide-descendants')
           // 像素裁到父级按真实布局量出的盒内：页面比槽位高时绝不会画到输入区或相邻原生区上。
           .clip(true)
           .runJavaScriptOnDocumentStart(this.startScripts())

@@ -224,6 +224,8 @@ export struct DesktopTimelinePane {
   private detailFocusFallback: string = '';
   private detailFocusAttempts: number = 0;
   private detailFocusScrollTried: boolean = false;
+  /** R23-6：最近一次时间线推送时当前详情可见内容的指纹（无详情时为 ''），用于避免无关推送重建详情。 */
+  private detailFingerprint: string = '';
   private stopDraftWatch?: () => void;
   private stopViewWatch?: () => void;
   @State private controlNow: number = 0;
@@ -318,7 +320,12 @@ export struct DesktopTimelinePane {
     this.scheduleControlTimer();
     this.reportById.clear();
     for (const row of this.view.reports) { this.reportById.set(row.id, row); }
-    this.viewRevision++;
+    // R23-6：只在当前打开的详情可见内容（正文/讨论）实际变化时递增重建键，无关子树推送不重建详情 ListItem。
+    const nextDetailFingerprint = this.detailContentFingerprint();
+    if (nextDetailFingerprint !== this.detailFingerprint) {
+      this.detailFingerprint = nextDetailFingerprint;
+      this.viewRevision++;
+    }
     this.ready = true;
     this.failed = false;
     this.applyLocation();
@@ -595,6 +602,28 @@ export struct DesktopTimelinePane {
     return JSON.stringify([this.viewRevision, target?.id ?? '']);
   }
 
+  /**
+   * R23-6（V23-02 / R23-7 N-3）：当前详情可见内容指纹。
+   * accept() 只在指纹变化时递增 viewRevision，避免与当前报告/任务无关的时间线推送整块重建正文与讨论；
+   * 序列化整份报告/任务对象与目标讨论（不挑字段），新增字段也能触发刷新；无详情（列表/标尺）返回 ''。
+   */
+  private detailContentFingerprint(): string {
+    const target = this.target();
+    if (target === undefined) { return ''; }
+    if (this.tab === 'tasks') {
+      const tree = this.view.trees.find((row: DesktopTimelineTree): boolean => row.id === target.tree);
+      const task = this.task(target);
+      const parent = task === undefined ? undefined :
+        tree?.tasks.find((row: DesktopTimelineTask): boolean => row.id === task.parent);
+      const taskRow = task === undefined ? '' : JSON.stringify(task);
+      return JSON.stringify([this.tab, target.tree, target.id, tree?.title ?? '', taskRow, parent?.priority ?? '',
+        this.targetAnnotations('task', target.tree, target.id)]);
+    }
+    const report = this.report(target.id);
+    const reportRow = report === undefined ? '' : JSON.stringify(report);
+    return JSON.stringify([this.tab, target.id, reportRow, this.targetAnnotations('report', '', target.id)]);
+  }
+
   private recordedScrollOffset(): number {
     if (this.pendingScroll !== undefined) { return this.pendingScroll; }
     try { return this.scroll.currentOffset().yOffset; }
@@ -607,6 +636,11 @@ export struct DesktopTimelinePane {
   }
 
   private moveScroll(offset: number): void {
+    if (this.rulerShown()) {
+      // R23-6：标尺不经面板 List 的 Scroller，不挂起滚动恢复（否则返回标尺时 pendingScroll 永不落定，焦点归还一直等待）。
+      this.pendingScroll = undefined;
+      return;
+    }
     this.pendingScroll = Math.max(0, offset);
     this.scrollVersion++;
     this.saveScroll(this.pendingScroll);
@@ -921,7 +955,8 @@ export struct DesktopTimelinePane {
     }
     if (rowId.startsWith('desktopTimelineReport-')) {
       const id = rowId.slice('desktopTimelineReport-'.length);
-      return this.tab === 'reports' && this.rulerShown() && this.report(id) !== undefined;
+      // R23-6：标尺报告块已带稳定 .id（DesktopTimelineRuler.ets Block）；需标尺确实已挂载才认为可聚焦。
+      return this.tab === 'reports' && this.rulerShown() && this.rulerVisited && this.report(id) !== undefined;
     }
     return false;
   }
@@ -974,7 +1009,9 @@ export struct DesktopTimelinePane {
     this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
       if (!this.mounted || !this.active || token !== this.detailFocusToken) { return; }
       this.detailFocusAttempts++;
-      if (this.pendingScroll !== undefined || !this.scrollMeasured) {
+      if (this.rulerShown()) {
+        // R23-6：标尺视图不是面板 List，无滚动恢复/量高等待；直接尝试聚焦标尺报告行（缺失时由 continueDetailFocus 回退页签）。
+      } else if (this.pendingScroll !== undefined || !this.scrollMeasured) {
         this.continueDetailFocus(ids, token, false);
         return;
       }
@@ -1014,6 +1051,9 @@ export struct DesktopTimelinePane {
       }
       if (this.detailFocusAttempts < TIMELINE_FOCUS_MAX_FRAMES) {
         this.scheduleDetailFocusFrame(ids, token);
+      } else if (existing.startsWith('desktopTimelineReport-')) {
+        // R23-6：标尺报告行不是虚拟列表行（全量块、带稳定 id）；超限仍不可聚焦（例如暂不在标尺可视时间窗）时回退报告页签，避免焦点丢失。
+        this.settleDetailFocus(existing !== '' && this.detailFocusFallback !== '');
       } else {
         // 行仍在数据中但迟迟不可聚焦：不把焦点强行落到列表容器（不抢用户焦点）。
         this.settleDetailFocus(false);

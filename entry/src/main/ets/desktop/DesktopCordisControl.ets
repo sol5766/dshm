@@ -65,6 +65,8 @@ export struct DesktopCordisControl {
 
   aboutToDisappear(): void {
     this.active = false;
+    this.hovered = false;
+    this.hoveredAction = '';
     this.inventoryReady = false;
     this.inventoryRows = [];
     this.panelEpoch++;
@@ -132,6 +134,8 @@ export struct DesktopCordisControl {
       this.panelEpoch++;
       this.opened = false;
     }
+    // R21-3 收口：面板关闭 / 卸载后自绘动作 hover 不残留。
+    if (this.hoveredAction !== '') { this.hoveredAction = ''; }
   }
 
   private panelWidth(): number {
@@ -473,7 +477,8 @@ export struct DesktopCordisControl {
         $r('app.color.workspace_selection') : Color.Transparent)
       .hoverEffect(HoverEffect.None)
       .onHover((hovered: boolean): void => { this.hovered = hovered; })
-      .focusOnTouch(false).accessibilityText($r('app.string.desktop_cordis_title')).accessibilitySelected(this.opened)
+      .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText($r('app.string.desktop_cordis_title'))
+      .accessibilitySelected(this.opened)
       .onClick((): void => {
         // ArkUI can dismiss the popup on pointer down and then deliver the anchor's click on release.
         if (!this.opened && Date.now() - this.dismissedAt < 150) { return; }

@@ -556,7 +556,7 @@ export struct DesktopTimelineRuler {
       .position({ x: this.leading(block.report.level) + 3, y: block.top })
       .backgroundColor($r('app.color.workspace_panel')).borderWidth({ left: 3 })
       .borderColor(block.report.source === 'no-activity' ? $r('app.color.desktop_hairline_l2') : this.levelColor(block.report.level))
-      .key('desktopTimelineReport-' + block.report.id)
+      .key('desktopTimelineReport-' + block.report.id).id('desktopTimelineReport-' + block.report.id)
       .accessibilityText(this.blockAccessibilityText(block))
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick((): void => { this.activate(block); }).hoverEffect(HoverEffect.Auto)

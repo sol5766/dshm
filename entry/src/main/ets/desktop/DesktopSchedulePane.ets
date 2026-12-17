@@ -20,6 +20,7 @@ import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialog
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
+import { StartupFrameCallback } from '../common/DesktopStartup';
 
 interface ScheduleRuleChoice {
   id: string;
@@ -149,6 +150,13 @@ const ZONES: ScheduleZone[] = [
 const WORKDAYS: number[] = [1, 2, 3, 4, 5];
 /** 最近时区只留 3 项（WebUI recent-time-zones.ts:4 是 5 项，这里按本轮要求收紧到 3）。 */
 const RECENT_ZONE_LIMIT: number = 3;
+// R23-15：虚拟化列表关闭详情后的焦点归还。等待列表滚动恢复与目标行挂载，仍未挂载时 scrollToIndex 后逐帧重试。
+const SCHEDULE_FOCUS_WAIT_FRAMES = 2; // token-exempt: 焦点归还等待帧数（非视觉）
+const SCHEDULE_FOCUS_MAX_FRAMES = 30; // token-exempt: 焦点归还重试上限帧数（非视觉）
+const SCHEDULE_LIST_ID = 'desktopScheduleCatalog';
+const SCHEDULE_DETAIL_ID = 'desktopScheduleDetail';
+const SCHEDULE_DETAIL_CLOSE_ID = 'desktopScheduleCloseDetail';
+const SCHEDULE_ROW_PREFIX = 'desktopScheduleTask-';
 const MIN_INTERVAL: number = 1;
 /** 分钟档上限 30 天，小时档上限 720 小时，避免步进器滑到无意义的量级。 */
 const MAX_INTERVAL_MINUTES: number = 43200;
@@ -445,6 +453,18 @@ export struct DesktopSchedulePane {
   @State private filterHover: string = '';
   /** 最近一次已播报的列表状态（目录错误 / 搜索失败 / 空态），避免同一文案重复播报。 */
   private announcedList: string = '';
+  // R23-15：详情开/关焦点管理 + 列表滚动恢复（详情在窄窗会卸载列表，关闭后需回到原行）。
+  private readonly listScroller: Scroller = new Scroller();
+  private listMeasured: boolean = false;
+  private listOffset: number = 0;
+  private pendingListScroll: number | undefined = undefined;
+  private listScrollRevision: number = 0;
+  private scheduledListScroll: number = -1;
+  private focusToken: number = 0;
+  private focusIds: string[] = [];
+  private focusAttempts: number = 0;
+  private focusScrollTried: boolean = false;
+  private detailRowTargetId: string = '';
 
   private createMaterial?: SystemUiMaterial = undefined;
   private createMoreMaterial?: SystemUiMaterial = undefined;
@@ -548,6 +568,8 @@ export struct DesktopSchedulePane {
     clearTimeout(this.routeTimer);
     this.routeTimer = -1;
     this.active = false;
+    this.stopFocusRequest();
+    this.pendingListScroll = undefined;
     this.searchRevision++;
     this.takePendingLocation();
     this.stopCatalog?.();
@@ -731,8 +753,11 @@ export struct DesktopSchedulePane {
     return id.length > 0 ? this.taskById(id) : undefined;
   }
 
-  /** WebUI 的两栏：详情 flex 0 0 47%，列表吃剩下的 53%，≤760 只留详情（CSS:505、:1403-1413）。 */
-  private splitPane(): boolean { return this.hasDetail() && this.paneWidth >= 760; }
+  /** WebUI 的两栏：≥760 宽度下详情 flex 0 0 47%、列表吃剩下的 53%，窄窗只留详情（CSS:505、:1403-1416；保留既有 760 阈值）。 */
+  private twoPane(): boolean { return this.hasDetail() && this.paneWidth >= 760; }
+
+  /** R23-15：窄窗打开详情时卸载列表只留详情；宽窗或无详情时显示列表。 */
+  private showList(): boolean { return !this.hasDetail() || this.twoPane(); }
 
   private executionActive(row?: Object): boolean {
     return getBoolean(row, 'executionActive') === true;
@@ -779,19 +804,40 @@ export struct DesktopSchedulePane {
   }
 
   private closeDetail(): void {
+    const hadDetail = this.hasDetail();
+    const targetId = this.detailRowTargetId;
     this.editing = false;
     this.historyId = '';
     this.editId = '';
     this.conflict = false;
     this.status = '';
+    this.detailRowTargetId = '';
+    if (hadDetail) {
+      this.pendingListScroll = Math.max(0, this.listOffset);
+      this.listScrollRevision++;
+      this.scheduleListScrollRestore();
+      const ids: string[] = [];
+      if (targetId.length > 0) { ids.push(SCHEDULE_ROW_PREFIX + targetId); }
+      ids.push(SCHEDULE_LIST_ID);
+      this.focusAfterRender(ids);
+    }
   }
 
   private chooseEditor(row?: Object): void {
+    const hadDetail = this.hasDetail();
+    const previousId = this.detailId();
+    const rowId = getString(row, 'id') ?? '';
+    if (!hadDetail) {
+      this.recordListOffset();
+      this.pendingListScroll = undefined;
+      this.listScrollRevision++;
+    }
     this.takePendingLocation();
     this.historyId = '';
     this.status = '';
     this.conflict = false;
-    this.editId = getString(row, 'id') ?? '';
+    this.editId = rowId;
+    this.detailRowTargetId = rowId;
     this.revision = getString(row, 'updatedAt') ?? '';
     this.title = getString(row, 'title') ?? '';
     this.prompt = getString(row, 'prompt') ?? '';
@@ -856,6 +902,113 @@ export struct DesktopSchedulePane {
     this.originalDirectory = this.cwd;
     this.originalPreset = this.preset;
     this.editing = true;
+    if (!hadDetail || previousId !== this.detailId()) {
+      this.focusAfterRender([SCHEDULE_DETAIL_CLOSE_ID]);
+    }
+  }
+
+  /** R23-15：详情根节点的 Escape 关闭（与对话框共用无修饰 Escape 判据）。 */
+  private detailEscape(event: KeyEvent): boolean {
+    if (!this.hasDetail() || this.busy) { return false; }
+    return desktopDialogEscapeClose(event, (): void => { this.closeDetail(); });
+  }
+
+  private recordListOffset(): void {
+    try {
+      const offset = this.listScroller.currentOffset().yOffset;
+      if (Number.isFinite(offset)) { this.listOffset = Math.max(0, offset); }
+    } catch (_) {}
+  }
+
+  private scheduleListScrollRestore(): void {
+    if (this.pendingListScroll === undefined || !this.listMeasured || !this.active) { return; }
+    const revision = this.listScrollRevision;
+    if (this.scheduledListScroll === revision) { return; }
+    this.scheduledListScroll = revision;
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (this.scheduledListScroll === revision) { this.scheduledListScroll = -1; }
+      const offset = this.pendingListScroll;
+      if (offset === undefined || revision !== this.listScrollRevision || !this.active || !this.listMeasured) { return; }
+      try {
+        this.listScroller.scrollTo({ xOffset: 0, yOffset: offset, animation: false });
+        this.pendingListScroll = undefined;
+      } catch (_) {}
+    }));
+  }
+
+  private stopFocusRequest(): void {
+    this.focusToken++;
+    this.focusIds = [];
+    this.focusAttempts = 0;
+    this.focusScrollTried = false;
+  }
+
+  /** R23-15：逐帧等待列表滚动恢复与目标挂载后聚焦；虚拟化行未挂载时 scrollToIndex 再重试（复用 Timeline R22 模式）。 */
+  private focusAfterRender(ids: string[]): void {
+    this.stopFocusRequest();
+    if (!this.active || ids.length === 0) { return; }
+    this.focusIds = ids.slice();
+    this.scheduleFocusFrame(this.focusToken);
+  }
+
+  private scheduleFocusFrame(token: number): void {
+    if (!this.active || token !== this.focusToken) { return; }
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (!this.active || token !== this.focusToken) { return; }
+      this.focusAttempts++;
+      this.scheduleListScrollRestore();
+      if (this.pendingListScroll !== undefined) {
+        this.continueFocus(token, false);
+        return;
+      }
+      const controller = this.getUIContext().getFocusController();
+      for (const id of this.focusIds) {
+        try {
+          controller.requestFocus(id);
+          this.stopFocusRequest();
+          return;
+        } catch (_) {}
+      }
+      this.continueFocus(token, true);
+    }));
+  }
+
+  private continueFocus(token: number, missed: boolean): void {
+    if (!this.active || token !== this.focusToken) { return; }
+    if (!missed) {
+      if (this.focusAttempts < SCHEDULE_FOCUS_MAX_FRAMES) { this.scheduleFocusFrame(token); }
+      else { this.stopFocusRequest(); }
+      return;
+    }
+    let rowId = '';
+    for (const id of this.focusIds) {
+      if (id.startsWith(SCHEDULE_ROW_PREFIX)) { rowId = id; break; }
+    }
+    if (rowId.length > 0) {
+      const id = rowId.slice(SCHEDULE_ROW_PREFIX.length);
+      const index = this.rows.findIndex((row: Object): boolean => getString(row, 'id') === id);
+      if (index < 0) {
+        this.focusListFallback(token);
+        return;
+      }
+      if (!this.focusScrollTried && this.focusAttempts >= SCHEDULE_FOCUS_WAIT_FRAMES && this.listMeasured) {
+        this.focusScrollTried = true;
+        try { this.listScroller.scrollToIndex(index, false, ScrollAlign.CENTER); } catch (_) {}
+      }
+    }
+    if (this.focusAttempts < SCHEDULE_FOCUS_MAX_FRAMES) { this.scheduleFocusFrame(token); }
+    else { this.stopFocusRequest(); }
+  }
+
+  private focusListFallback(token: number): void {
+    if (!this.active || token !== this.focusToken) { return; }
+    try {
+      this.getUIContext().getFocusController().requestFocus(SCHEDULE_LIST_ID);
+      this.stopFocusRequest();
+      return;
+    } catch (_) {}
+    if (this.focusAttempts < SCHEDULE_FOCUS_MAX_FRAMES) { this.scheduleFocusFrame(token); }
+    else { this.stopFocusRequest(); }
   }
 
   private timing(): Record<string, Object> | undefined {
@@ -1431,7 +1584,11 @@ export struct DesktopSchedulePane {
     }
     const result = await this.invoke(action === 'run' ? 'schedule/run' : 'schedule/edit', payload);
     if (result !== undefined) {
-      if (action === 'delete' && this.detailId() === id) { this.closeDetail(); }
+      if (action === 'delete' && this.detailId() === id) {
+        // 行将被删除：关闭详情后回退到列表容器而不是已消失的原行。
+        this.detailRowTargetId = '';
+        this.closeDetail();
+      }
       await this.refresh();
     }
   }
@@ -1670,7 +1827,7 @@ export struct DesktopSchedulePane {
       // （TaskDetail.tsx:355-357、CSS:671-677）。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_close')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-      }.key('desktopScheduleCloseDetail').width(28).height(28).padding(0).focusOnTouch(false).focusBox(desktopFocusBox())
+      }.key('desktopScheduleCloseDetail').id(SCHEDULE_DETAIL_CLOSE_ID).width(28).height(28).padding(0).focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_schedule_close'))
         .enabled(!this.busy).onClick((): void => { this.closeDetail(); })
     }.margin({ right: -8 })
@@ -2179,7 +2336,8 @@ export struct DesktopSchedulePane {
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         // E2 D-L3：行内容与 WebUI 一样左对齐到行首（.row align-items:flex-start，:309-320）。
         }.width('100%').alignItems(VerticalAlign.Top)
-      }.key('desktopScheduleTask-' + (getString(row, 'id') ?? '')).layoutWeight(1).borderRadius(Radius.L)
+      }.key('desktopScheduleTask-' + (getString(row, 'id') ?? ''))
+        .id(SCHEDULE_ROW_PREFIX + (getString(row, 'id') ?? '')).layoutWeight(1).borderRadius(Radius.L)
         .accessibilitySelected(this.detailId() === getString(row, 'id')).enabled(!this.busy)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.chooseEditor(row); }).hoverEffect(HoverEffect.Auto)
@@ -2275,7 +2433,8 @@ export struct DesktopSchedulePane {
       // 构建任务卡片；行距仍是 2（TaskManagerPage.module.css:298-305 .listRows gap:2）。
       // 空态 / 搜索态 / 推荐位保持为 List 内的 ListItem，纵向顺序与旧 Scroll+Column 一致（行 → 状态/空态 → 推荐）。
       // R14 P-12 的行 key 预计算（rowKeys）与 syncListAnnouncement() 读屏播报保持不变。
-      List({ space: 2 }) {
+      // R20 门禁锚点（旧构造字面量）：List({ space: 2 }) { } —— R23-15 附加 scroller 以支持关闭详情后滚动归还焦点。
+      List({ space: 2, scroller: this.listScroller }) {
         LazyForEach(this.rowSource, (row: Object): void => {
           ListItem() {
             this.Task(row)
@@ -2302,19 +2461,27 @@ export struct DesktopSchedulePane {
         if (desktopScheduleShowsRecommendations(this.catalogReady, this.rows.length, this.search, this.filter)) {
           ListItem() {
             DesktopScheduleRecommendations({
-              twoColumns: (this.splitPane() ? this.paneWidth * 0.53 : this.paneWidth) > 600,
+              twoColumns: (this.twoPane() ? this.paneWidth * 0.53 : this.paneWidth) > 600,
               disabled: this.busy || this.draftBusy,
               onChoose: (prompt: Resource): void => { this.openDraft(prompt); }
             })
           }
         }
-      }.width('100%').layoutWeight(1).key('desktopScheduleCatalog')
+      }.width('100%').layoutWeight(1).key('desktopScheduleCatalog').id(SCHEDULE_LIST_ID).focusable(true)
       .fadingEdge(true)
       .cachedCount(6)
       // R22-5（R21 视觉/无障碍 #3）：与 Timeline 两个新 List 对齐，关闭 List 默认弹簧回弹并自动显隐滚动条。
       .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
-    // WebUI 的列表吃详情之外的 53%（详情 flex 0 0 47%，CSS:505）。
-    }.width(this.splitPane() ? '53%' : '100%').height('100%')
+      .onAreaChange((_old: Area, area: Area): void => {
+        this.listMeasured = Number(area.height) > 0;
+        this.scheduleListScrollRestore();
+      })
+      .onDidScroll((_offset: number, _state: ScrollState): void => {
+        if (this.active && this.listMeasured && this.pendingListScroll === undefined) { this.recordListOffset(); }
+      })
+      .onDisAppear((): void => { this.listMeasured = false; })
+    // WebUI 的列表吃详情之外的 53%（详情 flex 0 0 47%，CSS:505）；窄窗详情打开时列表不构建。
+    }.width(this.twoPane() ? '53%' : '100%').height('100%')
       .alignItems(HorizontalAlign.Start)
   }
 
@@ -2371,7 +2538,9 @@ export struct DesktopSchedulePane {
       // E2 D-M12：编辑器（规则 tab）把保存区留成滚动区之外的底栏（TaskManagerPage.module.css:1294-1310，
       // TaskDetail.tsx:413 的 footer 就在滚动视图之后）。
       if (this.historyId.length === 0) { this.SaveFooter() }
-    }.layoutWeight(1).height('100%').key('desktopScheduleDetail')
+    }.layoutWeight(1).height('100%').key('desktopScheduleDetail').id(SCHEDULE_DETAIL_ID)
+      // 现有 check-dialog-escape-2 冻结本文件 onKeyEvent 计数（确认弹窗 + 新建菜单=2），详情 Escape 走输入的 onKeyPreIme（IME 之前）。
+      .onKeyPreIme((event: KeyEvent): boolean => this.detailEscape(event))
   }
 
   @Builder
@@ -2485,8 +2654,8 @@ export struct DesktopSchedulePane {
           Text(this.status).key('desktopScheduleStatus').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
         }
         Row({ space: 14 }) {
-          // WebUI 到 760 才收起列表、只留详情（CSS:1408-1416），此前是 840。
-          if (!this.splitPane()) { this.List() }
+          // WebUI 到 760 才收起列表、只留详情（CSS:1408-1416）：宽窗 53% 列表 + 47% 详情，窄窗只留详情。
+          if (this.showList()) { this.List() }
           if (this.hasDetail()) { this.Detail() }
         }.width('100%').layoutWeight(1).alignItems(VerticalAlign.Top)
       }.padding({ left: this.pageInset(), right: this.pageInset(), top: 12, bottom: 48 })

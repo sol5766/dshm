@@ -11,6 +11,7 @@ import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE
   DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from './DesktopWorkspaceSkinScript';
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 
@@ -561,6 +562,10 @@ const MAX_SIDEBAR_PROMPT_CHARS: number = 4096;
 const MAX_COMMAND_DRAFT_KIND_CHARS: number = 64;
 /** 就绪文档的轮询周期：页面内点击与原生点击都会改 selected，需要跟手。 */
 const POLL_MS: number = 900;
+/** R23-2：槽位 / 设置测量面快照稳定后的退避轮询周期（ms），仍保留低频心跳刷新真实槽位。 */
+const POLL_IDLE_MS: number = 4000;
+/** R23-2：连续多少次快照完全一致后才进入低频心跳（900ms × 3 ≈ 2.7s）。 */
+const POLL_STABLE_ROUNDS: number = 3;
 /** 文档已加载但桥一直不就绪的容忍上限：超时落到失败卡，给出重试。 */
 const BRIDGE_TIMEOUT_MS: number = 12000;
 /** 插件清单变化后的重载防抖：装机 / 启停会连发多条事件，抖动期内只重载一次。 */
@@ -2498,6 +2503,10 @@ export struct DesktopNativePluginSurface {
   private readyDoc: boolean = false;
   private busy: boolean = false;
   private timer: number = -1;
+  /** R23-2：稳态槽位面的低频轮询开关（可见性恢复 / 快照变化 / 重启立即回到 POLL_MS）。 */
+  private pollIdleMode: boolean = false;
+  private pollStableRounds: number = 0;
+  private lastPollText: string = '';
   private closedOnce: boolean = false;
   private userBeforePending: boolean = false;
   /** 原版 `/file` 交接在本组件挂载周期内只允许一次（含重启文档）。 */
@@ -2579,10 +2588,14 @@ export struct DesktopNativePluginSurface {
     this.downloadDelegate = undefined;
     this.cancelInputOverlayRecovery(true);
     this.stop();
+    this.pollIdleMode = false;
+    this.pollStableRounds = 0;
+    this.lastPollText = '';
     if (this.pluginReloadTimer !== -1) {
       clearTimeout(this.pluginReloadTimer);
       this.pluginReloadTimer = -1;
     }
+    this.sectionHover = '';
     // 双世代同时作废：此刻可能还有一次 runJavaScript 在飞。
     this.documentEpoch++;
     this.revision++;
@@ -3316,6 +3329,9 @@ export struct DesktopNativePluginSurface {
     this.refreshInputOverlayRecoveryScope();
     this.cancelInputOverlayRecovery(false);
     this.stop();
+    this.pollIdleMode = false;
+    this.pollStableRounds = 0;
+    this.lastPollText = '';
     this.documentEpoch++;
     this.revision++;
     this.revokeComposerProjection();
@@ -3388,6 +3404,7 @@ export struct DesktopNativePluginSurface {
     this.inlineMenuRowsEmitted = [];
     this.bridgeDeadline = 0;
     this.sections = [];
+    this.sectionHover = '';
     this.presetSectionSent = '';
     this.selected = '';
     this.dockTabMenuId = '';
@@ -3923,6 +3940,8 @@ export struct DesktopNativePluginSurface {
    * ready 但 0 高 ⇒ 普通空态（无贡献），收成探测条；
    * 页面给出 `plugin-manager-slot-*` 结论 ⇒ 回调宿主退兜底；
    * 未 ready 且无结论 ⇒ 继续等（桥超时由既有失败卡兜底，宿主另有本地超时）。
+   * R23-13：探针的 empty 同样回调宿主（宿主经有界宽限静默收起并卸载 1vp 探针 WebView，
+   * 不是失败态）；pending / detail-missing 仍是加载中软态，不回调失败，继续等页面结论。
    */
   private applyManagerSlotSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     if (!snapshot.ready) {
@@ -3933,13 +3952,21 @@ export struct DesktopNativePluginSurface {
       this.bodyReady = false;
       // ready=false 也带着页面的明确结论：只在**不可隔离 / 失败**回退，pending / empty 与
       // 探针的 detail-missing（页面仍在加载 / React 尚未挂出详情）都是软态继续等，
-      // 否则空探针会被宿主卸载后永久锁死，稍后才注册 / 渲染的贡献再也探不到。
+      // 否则空探针会被宿主按失败卸载后永久锁死，稍后才注册 / 渲染的贡献再也探不到。
       const reason: string = snapshot.error;
       const softProbe: boolean = this.managerSlotProbe &&
         (reason === 'plugin-manager-slot-empty' || reason === 'plugin-manager-slot-pending' ||
           reason === 'plugin-manager-slot-detail-missing');
       if (reason.indexOf('plugin-manager-slot-') === 0 && !softProbe &&
         reason !== 'plugin-manager-slot-pending' && reason !== this.managerSlotLastError) {
+        this.managerSlotLastError = reason;
+        this.onManagerSlotFailure(reason);
+      }
+      // R23-13：探针确认 empty（快照脚本已把加载中的空折算回 pending，见 [data-plugin-loading]
+      // 守卫）也要通知宿主：宿主按有界宽限静默收起探针并卸载 1vp WebView，不落 error 也不锁死
+      // （pluginEpoch / 请求变化可重探）；pending / detail-missing 仍保持软态不回调。
+      if (this.managerSlotProbe && reason === 'plugin-manager-slot-empty' &&
+        reason !== this.managerSlotLastError) {
         this.managerSlotLastError = reason;
         this.onManagerSlotFailure(reason);
       }
@@ -3954,6 +3981,8 @@ export struct DesktopNativePluginSurface {
         this.onManagerSlotHeight(next);
       }
       this.bodyReady = true;
+      // 有真实高度即恢复：之后若再次 empty 仍需重新通知宿主（去重只针对连续同一结论）。
+      if (this.managerSlotLastError.length > 0) { this.managerSlotLastError = ''; }
       return;
     }
     this.bodyReady = false;
@@ -3964,6 +3993,12 @@ export struct DesktopNativePluginSurface {
     const reason: string = snapshot.error;
     if (reason.length > 0 && reason !== 'plugin-manager-slot-empty' &&
       !(this.managerSlotProbe && reason === 'plugin-manager-slot-detail-missing') &&
+      reason !== this.managerSlotLastError) {
+      this.managerSlotLastError = reason;
+      this.onManagerSlotFailure(reason);
+    }
+    // R23-13：ready 分支探针 empty（防御：正常页面空态 ready=false）同样通知宿主收起。
+    if (this.managerSlotProbe && reason === 'plugin-manager-slot-empty' &&
       reason !== this.managerSlotLastError) {
       this.managerSlotLastError = reason;
       this.onManagerSlotFailure(reason);
@@ -5221,9 +5256,16 @@ export struct DesktopNativePluginSurface {
     if (!this.alive || !this.canMeasureDocument() || !this.readyDoc) {
       return;
     }
+    // R23-2：槽位 / 设置测量面快照稳定后退避到低频心跳；内容变化或可见性恢复立即回 900ms。
+    const delay: number = this.pollIdleMode === true ? POLL_IDLE_MS : POLL_MS;
     this.timer = setInterval((): void => {
-      this.poll().catch((): void => {});
-    }, POLL_MS);
+      this.poll().then((): void => {
+        if (!this.alive || this.timer < 0) { return; }
+        // 任何路径改变稳态（含直接 poll / 预选复位）都在下一拍按当前目标周期重排定时器。
+        const currentDelay: number = this.pollIdleMode === true ? POLL_IDLE_MS : POLL_MS;
+        if (currentDelay !== delay) { this.startPolling(); }
+      }).catch((): void => {});
+    }, delay);
   }
 
   /**
@@ -5257,6 +5299,27 @@ export struct DesktopNativePluginSurface {
           this.origin !== desktopNativePluginOrigin(this.launchUrl)) { this.withdrawShell(); return; }
       }
       this.consume(text);
+      // R23-2：仅槽位 / 设置测量面在 READY 且快照连续一致时降频到 POLL_IDLE_MS；
+      // 任何内容变化（含页面内加载完成）立即回到 POLL_MS，隐藏 / 重启由 stop()/restart() 停止并复位。
+      const steadySurface: boolean = (this.mode === 'plugin-manager-slot' || this.mode === 'settings' ||
+        this.mode === 'general-extensions' || this.mode === 'sidebar-slot' ||
+        this.mode === 'sidebar-footer') && this.surfaceState === STATE_READY &&
+        (this.mode === 'settings' || this.mode === 'general-extensions' || this.bodyReady === true);
+      if (steadySurface) {
+        const sample: string = text.replace(/"revision":-?\d+/g, '"revision":0');
+        if (this.lastPollText !== sample) {
+          this.lastPollText = sample;
+          this.pollStableRounds = 0;
+          this.pollIdleMode = false;
+        } else if (this.pollStableRounds < POLL_STABLE_ROUNDS) {
+          this.pollStableRounds++;
+          if (this.pollStableRounds >= POLL_STABLE_ROUNDS) { this.pollIdleMode = true; }
+        }
+      } else {
+        this.lastPollText = '';
+        this.pollStableRounds = 0;
+        this.pollIdleMode = false;
+      }
       if (this.surfaceState === STATE_LOADING && Date.now() >= this.bridgeDeadline) {
         if (this.deferInputOverlayTimeoutWhileHidden()) { return; }
         if (this.recoverInputOverlayTimeout()) { return; }
@@ -5702,6 +5765,7 @@ export struct DesktopNativePluginSurface {
     }
     if (!sameDesktopNativePluginSections(this.sections, snapshot.sections)) {
       this.sections = snapshot.sections;
+      this.sectionHover = '';
       this.reportSettingsSections();
     }
     const moved: boolean = this.selected !== snapshot.selected;
@@ -5807,7 +5871,14 @@ export struct DesktopNativePluginSurface {
       `typeof api.select!=="function")return false;return api.select(${JSON.stringify(target)})===true}` +
       `catch(err){return false}})()`;
     this.controller.runJavaScript(script).then((result: string): void => {
-      if (!this.current(run, epoch) || result === 'true') { return; }
+      if (!this.current(run, epoch)) { return; }
+      if (result === 'true') {
+        // R23-2：预选成功立即清掉稳态计数，下一拍按 900ms 重新评估（不重排既有定时器）。
+        this.pollIdleMode = false;
+        this.pollStableRounds = 0;
+        this.lastPollText = '';
+        return;
+      }
       // 页面明确拒绝（分区刚好被卸载）：放开标记，下次目录变化再对一次。
       if (this.presetSectionSent === target) { this.presetSectionSent = ''; }
     }).catch((): void => {
@@ -6424,6 +6495,11 @@ export struct DesktopNativePluginSurface {
       } else {
         this.notice = '';
         this.selected = id;
+        // R23-2：选择成功后立即恢复高频拍，尽快同步页面确认后的分区 / 快照。
+        this.pollIdleMode = false;
+        this.pollStableRounds = 0;
+        this.lastPollText = '';
+        if (this.timer >= 0) { this.startPolling(); }
       }
     }).catch((): void => {
       if (!this.current(run, epoch)) {
@@ -6501,6 +6577,10 @@ export struct DesktopNativePluginSurface {
     this.approvalExpired = false;
     if (this.approvalSurfaceMode()) { this.onPluginBinding(false, false, false); }
     this.sections = [];
+    this.sectionHover = '';
+    this.pollIdleMode = false;
+    this.pollStableRounds = 0;
+    this.lastPollText = '';
     this.selected = '';
     this.dockTabMenuId = '';
     this.menuOpen = false;
@@ -7033,7 +7113,8 @@ export struct DesktopNativePluginSurface {
         Text(this.emptyRes())
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
         Button($r('app.string.desktop_native_plugin_shell_close'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopNativePluginAssistantEmptyClose').height(32).fontSize(Fs.CAPTION).focusOnTouch(false)
+          .key('desktopNativePluginAssistantEmptyClose').height(32).fontSize(Fs.CAPTION)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
           .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
           .fontColor($r('sys.color.font_primary')).onClick((): void => { this.onClose(); })
@@ -7079,13 +7160,15 @@ export struct DesktopNativePluginSurface {
           Row({ space: 8 }) {
             if (this.surfaceState === STATE_FAILED) {
               Button($r('app.string.desktop_native_plugin_surface_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
-                .key('desktopNativePluginShellRetry').height(32).fontSize(Fs.CAPTION).focusOnTouch(false)
+                .key('desktopNativePluginShellRetry').height(32).fontSize(Fs.CAPTION)
+                .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
                 .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
                 .fontColor($r('sys.color.font_primary')).onClick((): void => { this.reload(); })
             }
             Button($r('app.string.desktop_native_plugin_shell_close'), { buttonStyle: ButtonStyleMode.NORMAL })
-              .key('desktopNativePluginShellClose').height(32).fontSize(Fs.CAPTION).focusOnTouch(false)
+              .key('desktopNativePluginShellClose').height(32).fontSize(Fs.CAPTION)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
               .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
               .fontColor($r('sys.color.font_primary')).onClick((): void => { this.onClose(); })
@@ -7122,7 +7205,7 @@ export struct DesktopNativePluginSurface {
           this.sessionPanelMode() ? 'desktopNativePluginSessionPanelClose' :
           this.composerDockMode() ? 'desktopNativePluginComposerDockClose' :
           'desktopNativePluginAssistantClose')
-        .height(32).fontSize(Fs.CAPTION).focusOnTouch(false)
+        .height(32).fontSize(Fs.CAPTION).focusBox(desktopFocusBox()).focusOnTouch(false)
         .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
         .backgroundColor($r('app.color.workspace_panel'))
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
@@ -7188,6 +7271,7 @@ export struct DesktopNativePluginSurface {
               .constraintSize({ minWidth: 72 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
               .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => { this.reload(); })
           }
         }.width('100%').height('100%').justifyContent(FlexAlign.Center)
@@ -7233,21 +7317,21 @@ export struct DesktopNativePluginSurface {
         Button($r('app.string.desktop_native_plugin_surface_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopNativePluginSurfaceReload').height(32).fontSize(Fs.CAPTION)
           .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
-          .focusOnTouch(false)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.reload(); })
         if (this.dockTabMenuVisible()) {
           // 右坞专属：把快照里的活跃页签交回原版页面开菜单，样式与上方 reload 保持一致。
           Button($r('app.string.desktop_native_plugin_dock_tab_menu'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopNativePluginDockTabMenu').height(32).fontSize(Fs.CAPTION)
             .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
-            .focusOnTouch(false)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.openDockTabMenu(); })
         }
         if (this.showsBackButton()) {
           Button($r('app.string.desktop_native_plugin_main_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key(this.backButtonId()).height(32).fontSize(Fs.CAPTION)
             .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
-            .focusOnTouch(false)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.onClose(); })
         }
       }.width('100%').alignItems(VerticalAlign.Center)
@@ -7285,6 +7369,7 @@ export struct DesktopNativePluginSurface {
                 if (hovered) { this.sectionHover = row.id; }
                 else if (this.sectionHover === row.id) { this.sectionHover = ''; }
               })
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilitySelected(this.selected === row.id)
               .accessibilityText(safeDesktopNativePluginLabel(row.label, row.id))
               .onClick((): void => { this.choose(row.id); })
@@ -7947,8 +8032,24 @@ export struct DesktopNativePluginSurface {
     .id('desktopNativePluginMenuBack')
     .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
     .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
+    // R23-2：与同卡菜单行一致的自绘 hover / focus 底色（menuHover / menuFocus），补统一焦点环。
+    .backgroundColor(this.menuHover === 'desktopNativePluginMenuBack' ||
+      this.menuFocus === 'desktopNativePluginMenuBack' ?
+      $r('app.color.desktop_surface_hover') : Color.Transparent)
     .focusable(true)
     .accessibilityText($r('app.string.desktop_native_plugin_menu_back'))
+    .onHover((hovered: boolean): void => {
+      if (hovered) {
+        this.menuHover = 'desktopNativePluginMenuBack';
+      } else if (this.menuHover === 'desktopNativePluginMenuBack') {
+        this.menuHover = '';
+      }
+    })
+    .onFocus((): void => { this.menuFocus = 'desktopNativePluginMenuBack'; })
+    .onBlur((): void => {
+      if (this.menuFocus === 'desktopNativePluginMenuBack') { this.menuFocus = ''; }
+    })
+    .focusBox(desktopFocusBox()).focusOnTouch(false)
     .onClick((): void => { this.backMenu(); })
     .onKeyEvent((event: KeyEvent): boolean => this.menuActivationKey(event,
       (): void => { this.backMenu(); }))
@@ -7970,8 +8071,24 @@ export struct DesktopNativePluginSurface {
     .id('desktopNativePluginOriginalMenu')
     .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
     .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
+    // R23-2：与同卡菜单行一致的自绘 hover / focus 底色（menuHover / menuFocus），补统一焦点环。
+    .backgroundColor(this.menuHover === 'desktopNativePluginOriginalMenu' ||
+      this.menuFocus === 'desktopNativePluginOriginalMenu' ?
+      $r('app.color.desktop_surface_hover') : Color.Transparent)
     .focusable(true)
     .accessibilityText($r('app.string.desktop_native_plugin_original_menu'))
+    .onHover((hovered: boolean): void => {
+      if (hovered) {
+        this.menuHover = 'desktopNativePluginOriginalMenu';
+      } else if (this.menuHover === 'desktopNativePluginOriginalMenu') {
+        this.menuHover = '';
+      }
+    })
+    .onFocus((): void => { this.menuFocus = 'desktopNativePluginOriginalMenu'; })
+    .onBlur((): void => {
+      if (this.menuFocus === 'desktopNativePluginOriginalMenu') { this.menuFocus = ''; }
+    })
+    .focusBox(desktopFocusBox()).focusOnTouch(false)
     .onClick((): void => { this.onShowOriginalMenu(); })
     .onKeyEvent((event: KeyEvent): boolean => this.menuActivationKey(event,
       (): void => { this.onShowOriginalMenu(); }))
@@ -8179,11 +8296,18 @@ export struct DesktopNativePluginSurface {
     .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, ratio: number): void => {
       this.hostVisible = isVisible || ratio > 0;
       if (this.canMeasureDocument()) {
+        // R23-2：可见性恢复立即退出低频心跳并复位稳定计数，首拍按 900ms 重新确认槽位。
+        this.pollIdleMode = false;
+        this.pollStableRounds = 0;
+        this.lastPollText = '';
         if (this.hostVisible && this.resumeInputOverlayAfterVisibility()) { return; }
         if (this.hostVisible) { this.schedulePendingInputOverlayRecovery(); }
         this.startPolling();
         this.poll().catch((): void => {});
       } else {
+        this.pollIdleMode = false;
+        this.pollStableRounds = 0;
+        this.lastPollText = '';
         this.cancelInputOverlayRecovery(false);
         if (this.mode === 'shell-leading' || this.mode === 'shell-bottom') { this.withdrawShell(); }
         if (this.nodeLaneMode()) {

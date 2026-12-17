@@ -2280,6 +2280,102 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-tablet-ai-observer-r22.mjs --self-test
 
+      - name: 门禁 · check-plugin-slot-gating-r23（插件槽位门控 / hasThirdPartyBundles 收紧 / AddMenu catalogEpoch）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-slot-gating-r23.mjs
+
+      - name: 自检 · check-plugin-slot-gating-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-slot-gating-r23.mjs --self-test
+
+      - name: 门禁 · check-native-focus-poll-r23（插件原生面焦点环 / 菜单兜底 hover / 900ms 降频轮询 / hover 复位）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-focus-poll-r23.mjs
+
+      - name: 自检 · check-native-focus-poll-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-focus-poll-r23.mjs --self-test
+
+      - name: 门禁 · check-phone-fallback-r23（phone 回退弹层表面层级 / 模态焦点隔离 / 按钮单行）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-fallback-r23.mjs
+
+      - name: 自检 · check-phone-fallback-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-fallback-r23.mjs --self-test
+
+      - name: 门禁 · check-settings-poll-r23（设置域槽 800ms 轮询可见 / active / 前台闸门）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-poll-r23.mjs
+
+      - name: 自检 · check-settings-poll-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-poll-r23.mjs --self-test
+
+      - name: 门禁 · check-conversation-perf-r23（流式发布快照等值短路 + 右坞 live 通道）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-perf-r23.mjs
+
+      - name: 自检 · check-conversation-perf-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-perf-r23.mjs --self-test
+
+      - name: 门禁 · check-timeline-focus-r23（Timeline 报告详情返回标尺焦点 + 内容指纹）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-focus-r23.mjs
+
+      - name: 自检 · check-timeline-focus-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-focus-r23.mjs --self-test
+
+      - name: 门禁 · check-phone-tools-gate-r23（check-phone-tools-r22 干净检出可用性）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-tools-gate-r23.mjs
+
+      - name: 自检 · check-phone-tools-gate-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-tools-gate-r23.mjs --self-test
+
+      - name: 门禁 · check-empty-probe-r23（空贡献探针有界宽限静默卸载）
+        if: ${{ !cancelled() }}
+        run: node tools/check-empty-probe-r23.mjs
+
+      - name: 自检 · check-empty-probe-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-empty-probe-r23.mjs --self-test
+
+      - name: 门禁 · check-precheck-reload-r23（设置预检按需最小刷新）
+        if: ${{ !cancelled() }}
+        run: node tools/check-precheck-reload-r23.mjs
+
+      - name: 自检 · check-precheck-reload-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-precheck-reload-r23.mjs --self-test
+
+      - name: 门禁 · check-schedule-columns-r23（Schedule 两栏条件 + 详情开/关焦点管理）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-columns-r23.mjs
+
+      - name: 自检 · check-schedule-columns-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-columns-r23.mjs --self-test
+
+      - name: 门禁 · check-conversation-region-focus-r23（隐藏 conversation-region 探针退出 Tab / 焦点 / 读屏）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-region-focus-r23.mjs
+
+      - name: 自检 · check-conversation-region-focus-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-region-focus-r23.mjs --self-test
+
+      - name: 门禁 · check-external-directory-modal-r23（外部目录模态焦点 / 读屏隔离）
+        if: ${{ !cancelled() }}
+        run: node tools/check-external-directory-modal-r23.mjs
+
+      - name: 自检 · check-external-directory-modal-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-external-directory-modal-r23.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

@@ -351,11 +351,34 @@ export interface DesktopConversationLiveSnapshot {
   preparingTool: string;
 }
 
+/**
+ * R23-5：结构快照里空的 models/permissions 复用同一常量数组，避免每个流式 tick 新建 [] 让
+ * 消费者按引用比较时产生无意义的“新数组”；结构与界面行为不变（空数组本来就不可变消费）。
+ */
+const EMPTY_MODEL_OPTIONS: ModelOption[] = [];
+const EMPTY_PERMISSION_OPTIONS: DesktopPermissionOption[] = [];
+
+/**
+ * R23-5：同一快照对象、同一组 live 字段时复用上次的窄 live 包装。
+ * 流式 tick 只改 partial/liveAttempt/preparingTool 时才需要新包装；结构 tick / 无变化 tick
+ * 不再每帧 new 一个与上次等值的包装对象（右坞与主区各自读取时稳定同一引用）。
+ */
+const desktopLiveSnapshotCache: WeakMap<DesktopConversationSnapshot, DesktopConversationLiveSnapshot> =
+  new WeakMap<DesktopConversationSnapshot, DesktopConversationLiveSnapshot>();
+
 export function desktopConversationLiveSnapshot(snapshot: DesktopConversationSnapshot): DesktopConversationLiveSnapshot {
-  return {
+  const cached = desktopLiveSnapshotCache.get(snapshot);
+  if (cached !== undefined && cached.sessionId === snapshot.sessionId && cached.partial === snapshot.partial &&
+    cached.liveAttempt === snapshot.liveAttempt && cached.liveAssistantCommit === snapshot.liveAssistantCommit &&
+    cached.preparingTool === snapshot.preparingTool) {
+    return cached;
+  }
+  const next: DesktopConversationLiveSnapshot = {
     sessionId: snapshot.sessionId, partial: snapshot.partial, liveAttempt: snapshot.liveAttempt,
     liveAssistantCommit: snapshot.liveAssistantCommit, preparingTool: snapshot.preparingTool
   };
+  desktopLiveSnapshotCache.set(snapshot, next);
+  return next;
 }
 
 /** 窄 live 通道同值判定：任一字段（引用或标量）变化才需要通知面板。 */
@@ -564,6 +587,21 @@ export class DesktopConversation {
   private latestPageLoading: boolean = false;
   private fullProjectionCursor: number = -1;
   private timer: number = -1;
+  /**
+   * R23-5：最近一次发布的快照。结构字段未变时不再每拍分配整份新对象/新数组：
+   * - 结构变化：新建快照对象并替换引用（消费者按引用比较可感知）；
+   * - 仅 live 字段变化：原位更新该快照对象的 live 字段并复用同一快照引用；
+   * - 内容与状态都未变：直接短路，不调用 listener。
+   */
+  private publishedSnapshot?: DesktopConversationSnapshot;
+  /** R23-5：publish 派生数组按输入引用缓存（queue / inboxSteering），输入未变时复用上次数组。 */
+  private queueCacheRows?: DesktopQueuedPrompt[];
+  private queueCacheEchoes?: DesktopSubmissionEcho[];
+  private queueCacheSending?: DesktopQueuedPrompt;
+  private queueCache?: DesktopQueuedPrompt[];
+  private steeringCachePending?: DesktopSubmissionEcho[];
+  private steeringCacheEchoes?: DesktopSubmissionEcho[];
+  private steeringCache?: DesktopSubmissionEcho[];
   private transcript: DesktopTranscriptItem[] = [];
   private readonly recallLabels: Map<number, string[]> = new Map();
   private readonly turnArtifacts: Map<number, DesktopTurnArtifacts> = new Map();
@@ -840,6 +878,15 @@ export class DesktopConversation {
     this.clearAssistantAttempt();
     this.liveAssistantCommit = undefined;
     this.publishedAssistantSettlements.clear();
+    // R23-5：换会话/重开时丢弃发布缓存，保证首帧按新会话完整发布（与旧行为一致，必通知一次）。
+    this.publishedSnapshot = undefined;
+    this.queueCacheRows = undefined;
+    this.queueCacheEchoes = undefined;
+    this.queueCacheSending = undefined;
+    this.queueCache = undefined;
+    this.steeringCachePending = undefined;
+    this.steeringCacheEchoes = undefined;
+    this.steeringCache = undefined;
     this.publish();
     if (sessionId.length === 0) {
       return;
@@ -2610,6 +2657,38 @@ export class DesktopConversation {
     this.running = true;
   }
 
+  /** R23-5：队列可见行按 (rows, echoes, sending) 引用缓存，输入未变时复用上次数组。 */
+  private publishQueue(echoes: DesktopSubmissionEcho[], sending: DesktopQueuedPrompt | undefined): DesktopQueuedPrompt[] {
+    const rows = this.queue.rows;
+    const cached = this.queueCache;
+    if (cached !== undefined && this.queueCacheRows === rows && this.queueCacheEchoes === echoes &&
+      this.queueCacheSending === sending) {
+      return cached;
+    }
+    const queue = desktopVisiblePromptQueue(rows, echoes, sending);
+    this.queueCacheRows = rows;
+    this.queueCacheEchoes = echoes;
+    this.queueCacheSending = sending;
+    this.queueCache = queue;
+    return queue;
+  }
+
+  /** R23-5：nextStepSteering 合并结果按 (pending, echoes) 引用缓存；空 pending 恒为 undefined。 */
+  private publishInboxSteering(echoes: DesktopSubmissionEcho[]): DesktopSubmissionEcho[] | undefined {
+    if (this.nextStepSteering.length === 0) {
+      return undefined;
+    }
+    const cached = this.steeringCache;
+    if (this.steeringCachePending === this.nextStepSteering && this.steeringCacheEchoes === echoes) {
+      return cached;
+    }
+    const steering = desktopMergeInboxSteering(this.nextStepSteering, echoes);
+    this.steeringCachePending = this.nextStepSteering;
+    this.steeringCacheEchoes = echoes;
+    this.steeringCache = steering;
+    return steering;
+  }
+
   private publish(): void {
     clearTimeout(this.streamPresentationTimer);
     this.streamPresentationTimer = -1;
@@ -2619,55 +2698,129 @@ export class DesktopConversation {
     const selection = this.model ?? this.modelCatalog?.defaultModel;
     const sending = this.sending.get(this.sessionId);
     const submissionEchoes = this.echoes.forSession(this.sessionId);
-    const queue = desktopVisiblePromptQueue(this.queue.rows, submissionEchoes, sending);
+    const queue = this.publishQueue(submissionEchoes, sending);
+    const inboxSteering = this.publishInboxSteering(submissionEchoes);
     const transcriptTurns = this.transcriptTimeline.turns();
     const latestTurn = transcriptTurns[transcriptTurns.length - 1];
     const openTurn = latestTurn !== undefined && latestTurn.startSequence >= 0 && latestTurn.endSequence < 0;
     const connectionState = this.connection.getState();
     this.hostHome = this.connection.getHostHome();
-    this.listener({
-      sessionId: this.sessionId, workingDirectory: this.sessionDirectory.value(), hostHome: this.hostHome,
+    const workingDirectory = this.sessionDirectory.value();
+    const partial = this.partialActionCardFilter.filter(this.partial);
+    const liveAttempt = this.activeAssistantPresentation();
+    const chatUsage = this.chatUsage.stats();
+    const trajectoryRevision = this.trajectory.version();
+    const promptSending = this.pendingPromptSubmissions.has(this.sessionId);
+    const trajectoryHasEarlier = this.hasEarlier;
+    const historyPaging = this.pageLoading && !this.loading;
+    const historyRepair: 'loading' | 'failed' | undefined = this.historyGaps.length === 0 ? undefined :
+      (this.historyGaps.some((gap: DesktopHistoryGap): boolean => !gap.failed) ? 'loading' : 'failed');
+    const hasEarlier = this.hasEarlier && !this.pageLoading;
+    const runningPaused = this.runningPaused || connectionState === ConnectionState.CONNECTING ||
+      connectionState === ConnectionState.DISCONNECTED;
+    const runningStartedAt = openTurn && latestTurn.startTime > 0 ? latestTurn.startTime : undefined;
+    const runningHolding = !this.running && openTurn;
+    const continuationSequence = this.canContinue() && sending === undefined ? this.continuationSequence : -1;
+    const models = this.modelCatalog?.models ?? EMPTY_MODEL_OPTIONS;
+    const permissions = this.permission.length > 0 ? this.permissions : EMPTY_PERMISSION_OPTIONS;
+    const commandLoading = this.commandTask !== undefined;
+    const skillsLoading = this.skillsTask !== undefined;
+    const previous = this.publishedSnapshot;
+    if (previous !== undefined && previous.coldPaint === undefined && previous.sessionId === this.sessionId &&
+      previous.workingDirectory === workingDirectory && previous.hostHome === this.hostHome &&
+      previous.todos === this.composerProjection.todos && previous.contextPressure === this.composerProjection.pressure &&
+      previous.contextBreakdown === this.composerProjection.breakdown && previous.transcript === this.transcript &&
+      previous.turnOutline === this.turnOutline && previous.chatUsage === chatUsage &&
+      previous.compactUsage === this.compactUsage && previous.stopSequenceMs === this.stopSequenceMs &&
+      previous.transcriptPolicy === this.transcriptPolicy && previous.transcriptTurns === transcriptTurns &&
+      previous.submissionEchoes === submissionEchoes && previous.inboxSteering === inboxSteering &&
+      previous.promptSending === promptSending && previous.loadTurnHistory === this.loadTurnHistory &&
+      previous.readTrajectory === this.readTrajectory && previous.readApprovalCommand === this.readApprovalCommand &&
+      previous.readQuestionHistory === this.readQuestionHistory && previous.trajectoryRevision === trajectoryRevision &&
+      previous.trajectoryHasEarlier === trajectoryHasEarlier && previous.wasPartialHistory === this.wasPartialHistory &&
+      previous.historyPaging === historyPaging && previous.historyError === this.historyError &&
+      previous.historyRepair === historyRepair && previous.retryHistoryRepair === this.retryHistoryRepair &&
+      previous.loading === this.loading && previous.hasEarlier === hasEarlier && previous.running === this.running &&
+      previous.waitingForInput === this.waitingForInput && previous.runningPaused === runningPaused &&
+      previous.runningStartedAt === runningStartedAt && previous.runningHolding === runningHolding &&
+      previous.continuationSequence === continuationSequence && previous.historyLoaded === this.historyLoaded &&
+      previous.timeline === this.timeline && previous.timelineTree === this.timelineTree &&
+      previous.timelineLinkLost === this.timelineLinkLost && previous.timelineCommandOpen === this.timelineCommandOpen &&
+      previous.receivedTurn === this.receivedTurn &&
+      (previous.models === models || (previous.models.length === 0 && models.length === 0)) &&
+      previous.modelsLoading === this.modelsLoading && previous.modelCatalog === this.modelCatalog &&
+      previous.modelError === this.modelError && previous.selection === selection && previous.error === this.error &&
+      (previous.permissions === permissions || (previous.permissions.length === 0 && permissions.length === 0)) &&
+      previous.permission === this.permission && previous.permissionCatalogVersion === this.permissionCatalogVersion &&
+      previous.permissionCatalogLoading === this.permissionCatalogLoading &&
+      previous.permissionCatalogError === this.permissionCatalogError &&
+      previous.loadPermissionCatalog === this.loadPermissionCatalog && previous.planMode === this.planMode &&
+      previous.goal === this.goals.goal && previous.commands === this.commands &&
+      previous.commandLoading === commandLoading && previous.commandError === this.commandError &&
+      previous.skills === this.skills && previous.skillsLoading === skillsLoading &&
+      previous.skillError === this.skillError && previous.feedbackRows === this.feedback.rows &&
+      previous.feedbackLoadFailed === this.feedback.loadFailed && previous.actionCards === this.actionCards.cards &&
+      previous.queue === queue && previous.busyEnterSteers === this.busyEnterSteers &&
+      previous.team === this.team.view && previous.teamModelReady === this.team.modelReady &&
+      previous.teamModelUsed === this.team.lastModelUsed && previous.subagent === this.subagent &&
+      previous.subagents === this.subagents) {
+      // 结构内容与上次完全一致（引用/标量都相等）：只检查 4 个 live 字段。
+      if (previous.partial === partial && previous.liveAttempt === liveAttempt &&
+        previous.liveAssistantCommit === this.liveAssistantCommit && previous.preparingTool === this.preparingTool) {
+        // R23-5：等值短路——不新建快照/包装，不通知 listener（避免无意义重绘与分配）。
+        return;
+      }
+      // 仅 live 字段变化：复用同一快照对象引用，原位更新 live 切片后通知（窄通道照常驱动面板）。
+      previous.partial = partial;
+      previous.liveAttempt = liveAttempt;
+      previous.liveAssistantCommit = this.liveAssistantCommit;
+      previous.preparingTool = this.preparingTool;
+      this.listener(previous);
+      return;
+    }
+    const next: DesktopConversationSnapshot = {
+      sessionId: this.sessionId, workingDirectory: workingDirectory, hostHome: this.hostHome,
       todos: this.composerProjection.todos, contextPressure: this.composerProjection.pressure,
       contextBreakdown: this.composerProjection.breakdown,
-      transcript: this.transcript, partial: this.partialActionCardFilter.filter(this.partial),
-      liveAttempt: this.activeAssistantPresentation(), liveAssistantCommit: this.liveAssistantCommit,
+      transcript: this.transcript, partial: partial,
+      liveAttempt: liveAttempt, liveAssistantCommit: this.liveAssistantCommit,
       turnOutline: this.turnOutline, loadTurnHistory: this.loadTurnHistory,
-      chatUsage: this.chatUsage.stats(), compactUsage: this.compactUsage, stopSequenceMs: this.stopSequenceMs,
+      chatUsage: chatUsage, compactUsage: this.compactUsage, stopSequenceMs: this.stopSequenceMs,
       transcriptPolicy: this.transcriptPolicy, transcriptTurns: transcriptTurns,
-      submissionEchoes: submissionEchoes, inboxSteering: desktopMergeInboxSteering(this.nextStepSteering, submissionEchoes),
-      promptSending: this.pendingPromptSubmissions.has(this.sessionId),
-      readTrajectory: this.readTrajectory, trajectoryRevision: this.trajectory.version(),
+      submissionEchoes: submissionEchoes, inboxSteering: inboxSteering,
+      promptSending: promptSending,
+      readTrajectory: this.readTrajectory, trajectoryRevision: trajectoryRevision,
       readApprovalCommand: this.readApprovalCommand,
       readQuestionHistory: this.readQuestionHistory,
-      trajectoryHasEarlier: this.hasEarlier, wasPartialHistory: this.wasPartialHistory,
-      historyPaging: this.pageLoading && !this.loading, historyError: this.historyError,
-      historyRepair: this.historyGaps.length === 0 ? undefined :
-        (this.historyGaps.some((gap: DesktopHistoryGap): boolean => !gap.failed) ? 'loading' : 'failed'),
+      trajectoryHasEarlier: trajectoryHasEarlier, wasPartialHistory: this.wasPartialHistory,
+      historyPaging: historyPaging, historyError: this.historyError,
+      historyRepair: historyRepair,
       retryHistoryRepair: this.retryHistoryRepair,
       preparingTool: this.preparingTool, loading: this.loading,
-      hasEarlier: this.hasEarlier && !this.pageLoading, running: this.running, waitingForInput: this.waitingForInput,
-      runningPaused: this.runningPaused || connectionState === ConnectionState.CONNECTING ||
-        connectionState === ConnectionState.DISCONNECTED,
-      runningStartedAt: openTurn && latestTurn.startTime > 0 ? latestTurn.startTime : undefined,
-      runningHolding: !this.running && openTurn,
-      continuationSequence: this.canContinue() && sending === undefined ? this.continuationSequence : -1,
+      hasEarlier: hasEarlier, running: this.running, waitingForInput: this.waitingForInput,
+      runningPaused: runningPaused,
+      runningStartedAt: runningStartedAt,
+      runningHolding: runningHolding,
+      continuationSequence: continuationSequence,
       historyLoaded: this.historyLoaded, timeline: this.timeline, timelineTree: this.timelineTree,
       timelineLinkLost: this.timelineLinkLost, timelineCommandOpen: this.timelineCommandOpen,
       receivedTurn: this.receivedTurn,
-      models: this.modelCatalog?.models ?? [], modelsLoading: this.modelsLoading, modelCatalog: this.modelCatalog,
+      models: models, modelsLoading: this.modelsLoading, modelCatalog: this.modelCatalog,
       modelError: this.modelError, selection: selection, error: this.error,
-      permissions: this.permission.length > 0 ? this.permissions : [], permission: this.permission,
+      permissions: permissions, permission: this.permission,
       permissionCatalogVersion: this.permissionCatalogVersion,
       permissionCatalogLoading: this.permissionCatalogLoading, permissionCatalogError: this.permissionCatalogError,
       loadPermissionCatalog: this.loadPermissionCatalog,
       planMode: this.planMode,
       goal: this.goals.goal,
-      commands: this.commands, commandLoading: this.commandTask !== undefined, commandError: this.commandError,
-      skills: this.skills, skillsLoading: this.skillsTask !== undefined, skillError: this.skillError,
+      commands: this.commands, commandLoading: commandLoading, commandError: this.commandError,
+      skills: this.skills, skillsLoading: skillsLoading, skillError: this.skillError,
       feedbackRows: this.feedback.rows, feedbackLoadFailed: this.feedback.loadFailed,
       actionCards: this.actionCards.cards, queue: queue, busyEnterSteers: this.busyEnterSteers,
       team: this.team.view, teamModelReady: this.team.modelReady, teamModelUsed: this.team.lastModelUsed,
       subagent: this.subagent, subagents: this.subagents
-    });
+    };
+    this.publishedSnapshot = next;
+    this.listener(next);
   }
 }

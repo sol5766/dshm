@@ -38,7 +38,7 @@ import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { inputDevice } from '@kit.InputKit';
+import { inputDevice, KeyCode } from '@kit.InputKit';
 import { connection } from '@kit.NetworkKit';
 import { picker, fileUri } from '@kit.CoreFileKit';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
@@ -48,7 +48,7 @@ import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback } from '@kit.ArkUI';
-import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
+import { Border, Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer, SemanticColor } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
 import { finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS } from 'dshcompat';
@@ -4985,6 +4985,8 @@ struct WebApp {
   @State @Watch('onWorkspaceBrowserNoteChanged') workspaceBrowserNote: string = '';
   /** 等待内置浏览器把结果回传给 Web 侧 pick()；生命周期与浮层一一对应。 */
   private workspaceBrowserResolver: ((result: WorkspaceBrowserPickResult) => void) | undefined = undefined;
+  /** 回退目录弹层内当前焦点控件 id（Tab 循环用；非渲染态，不触发重建）。 */
+  private workspaceBrowserFocusKey: string = 'workspaceBrowserTitle';
 
   /**
    * API 23–25 的系统能力表里没有 FolderSelection，任意用户目录选择不可用。
@@ -5012,6 +5014,7 @@ struct WebApp {
     /* 第 12 轮 P8：先挂载浮层（workspaceBrowserOpen=true）并列表，再延迟播报提示；
        旧顺序先写 note，@Watch 的 announce 早于节点挂载，读屏漏读。 */
     this.workspaceBrowserNote = '';
+    this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
     this.workspaceBrowserOpen = true;
     this.workspaceBrowserList();
     /* AR-15：打开后把焦点移入面板标题（id 见 WorkspaceBrowserOverlay），读屏从对话框起点浏览。 */
@@ -5136,6 +5139,7 @@ struct WebApp {
     this.workspaceBrowserOpen = false;
     this.workspaceBrowserDirs = [];
     this.workspaceBrowserNote = '';
+    this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
     this.dirPickerBridge.writeDiagMarkerPublic(
       result.path === null ? 'diag-workspace-browser-cancel' : 'diag-workspace-browser-choice',
       result.path === null ? result.error : result.path);
@@ -5144,6 +5148,73 @@ struct WebApp {
     if (resolve !== undefined) {
       resolve(result);
     }
+    this.restoreWorkspaceBrowserFocus();
+  }
+
+  /** 弹层关闭后把焦点还给 Web 壳（模态期间底层 Web 已禁焦并移出读屏树）。 */
+  private restoreWorkspaceBrowserFocus(): void {
+    setTimeout((): void => {
+      if (this.workspaceBrowserOpen || this.cloudSyncOpen) {
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus('webAppWebView');
+      } catch (e) {
+        // Web 尚未可聚焦时保持系统默认焦点
+      }
+    }, 60);
+  }
+
+  /** 回退目录弹层内可聚焦控件的 id 顺序（标题 → 根切换 → 目录行 → 操作按钮）。 */
+  private workspaceBrowserFocusIds(): string[] {
+    const ids: string[] = ['workspaceBrowserTitle'];
+    for (let i = 0; i < this.workspaceBrowserRoots.length; i++) {
+      ids.push(`workspaceBrowserRoot-${i}`);
+    }
+    for (let i = 0; i < this.workspaceBrowserDirs.length; i++) {
+      ids.push(`workspaceBrowserDir-${i}`);
+    }
+    ids.push('workspaceBrowserUp', 'workspaceBrowserNewFolder', 'workspaceBrowserCancel', 'workspaceBrowserConfirm');
+    return ids;
+  }
+
+  /**
+   * 回退目录弹层键盘处理：Escape 取消关闭（与返回键/取消同语义）；
+   * Tab / Shift+Tab 只在弹层控件之间循环，焦点不泄漏到被遮罩的底层页面。
+   */
+  private handleWorkspaceBrowserKey(event: KeyEvent): boolean {
+    if (!this.workspaceBrowserOpen || event.type !== KeyType.Down) {
+      return false;
+    }
+    const key: number = event.keyCode;
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      event.stopPropagation();
+      this.closeWorkspaceBrowser({ path: null, error: '' });
+      return true;
+    }
+    if (key !== KeyCode.KEYCODE_TAB) {
+      return false;
+    }
+    const ids: string[] = this.workspaceBrowserFocusIds();
+    if (ids.length === 0) {
+      return false;
+    }
+    const shift: boolean = event.getModifierKeyState?.(['Shift']) === true;
+    const current: number = ids.indexOf(this.workspaceBrowserFocusKey);
+    let next: number = 0;
+    if (current < 0) {
+      next = shift ? ids.length - 1 : 0;
+    } else {
+      next = (current + (shift ? ids.length - 1 : 1)) % ids.length;
+    }
+    try {
+      this.getUIContext().getFocusController().requestFocus(ids[next]);
+    } catch (e) {
+      return false;
+    }
+    this.workspaceBrowserFocusKey = ids[next];
+    event.stopPropagation();
+    return true;
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
   private readAloud: ReadAloud = new ReadAloud();
@@ -8226,6 +8297,9 @@ struct WebApp {
           Text($r('app.string.desktop_webapp_pick_workspace'))
             .id('workspaceBrowserTitle')
             .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
+            })
             .accessibilityRole(AccessibilityRoleType.TEXT)
             .accessibilityText($r('app.string.desktop_webapp_pick_workspace'))
             .fontSize(Fs.TITLE_M)
@@ -8240,12 +8314,32 @@ struct WebApp {
             ForEach(this.workspaceBrowserRoots, (root: WorkspaceBrowserRoot, index: number) => {
               Button(root.label)
                 .fontSize(Fs.CAPTION)
+                .labelStyle({
+                  maxLines: 1,
+                  overflow: TextOverflow.Ellipsis,
+                  minFontSize: Fs.CAPTION_XS,
+                  maxFontSize: Fs.CAPTION,
+                  heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+                })
                 .backgroundColor(index === this.workspaceBrowserRootIndex
                   ? SemanticColor.BG : SemanticColor.BG_SECONDARY)
+                /* 选中态不只靠颜色：加粗 + 2vp 品牌描边 + 高对比主文字；
+                   旧 #4176E6 on #FFFFFF 约 4.24:1 低于 AA，改走 sys.color.font_primary（亮暗均 > 4.5:1）。 */
                 .fontColor(index === this.workspaceBrowserRootIndex
-                  ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
+                  ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                .fontWeight(index === this.workspaceBrowserRootIndex ? FontWeight.Bold : FontWeight.Normal)
+                .border({
+                  width: index === this.workspaceBrowserRootIndex ? 2 : Border.HAIRLINE,
+                  color: index === this.workspaceBrowserRootIndex
+                    ? $r('app.color.desktop_state_business_primary') : SemanticColor.DIVIDER
+                })
                 /* AR-15：根切换暴露选中态（读屏可听出当前根，而非只靠颜色） */
                 .accessibilitySelected(index === this.workspaceBrowserRootIndex)
+                .id('workspaceBrowserRoot-' + index)
+                .focusable(true)
+                .onFocus(() => {
+                  this.workspaceBrowserFocusKey = 'workspaceBrowserRoot-' + index;
+                })
                 .onClick(() => {
                   this.workspaceBrowserSwitchRoot(index);
                 })
@@ -8268,7 +8362,7 @@ struct WebApp {
                   .fontColor($r('sys.color.font_tertiary'))
                   .width('100%')
               }
-              ForEach(this.workspaceBrowserDirs, (name: string) => {
+              ForEach(this.workspaceBrowserDirs, (name: string, index: number) => {
                 /* AR-15 / N6：目录行改 Button，读屏按「按钮 + 目录名」播报且可聚焦激活 */
                 Button() {
                   Row({ space: Sp.S }) {
@@ -8294,7 +8388,12 @@ struct WebApp {
                 .backgroundColor(SemanticColor.BG)
                 .accessibilityRole(AccessibilityRoleType.BUTTON)
                 .accessibilityText(name)
+                .border({ width: Border.HAIRLINE, color: SemanticColor.DIVIDER })
+                .id('workspaceBrowserDir-' + index)
                 .focusable(true)
+                .onFocus(() => {
+                  this.workspaceBrowserFocusKey = 'workspaceBrowserDir-' + index;
+                })
                 .onClick(() => {
                   this.workspaceBrowserEnter(name);
                 })
@@ -8321,15 +8420,41 @@ struct WebApp {
           Row({ space: Sp.S }) {
             Button($r('app.string.desktop_webapp_up_one_level'))
               .layoutWeight(1)
+              .labelStyle({
+                maxLines: 1,
+                overflow: TextOverflow.Ellipsis,
+                minFontSize: Fs.CAPTION_XS,
+                maxFontSize: Fs.BODY,
+                heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+              })
               .backgroundColor(SemanticColor.BG)
               .fontColor($r('sys.color.font_primary'))
+              .border({ width: Border.HAIRLINE, color: SemanticColor.DIVIDER })
+              .id('workspaceBrowserUp')
+              .focusable(true)
+              .onFocus(() => {
+                this.workspaceBrowserFocusKey = 'workspaceBrowserUp';
+              })
               .onClick(() => {
                 this.workspaceBrowserUp();
               })
             Button($r('app.string.desktop_webapp_new_folder'))
               .layoutWeight(1)
+              .labelStyle({
+                maxLines: 1,
+                overflow: TextOverflow.Ellipsis,
+                minFontSize: Fs.CAPTION_XS,
+                maxFontSize: Fs.BODY,
+                heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+              })
               .backgroundColor(SemanticColor.BG)
               .fontColor($r('sys.color.font_primary'))
+              .border({ width: Border.HAIRLINE, color: SemanticColor.DIVIDER })
+              .id('workspaceBrowserNewFolder')
+              .focusable(true)
+              .onFocus(() => {
+                this.workspaceBrowserFocusKey = 'workspaceBrowserNewFolder';
+              })
               .onClick(() => {
                 this.workspaceBrowserCreate();
               })
@@ -8339,13 +8464,38 @@ struct WebApp {
           Row({ space: Sp.S }) {
             Button($r('app.string.desktop_common_cancel'))
               .layoutWeight(1)
+              .labelStyle({
+                maxLines: 1,
+                overflow: TextOverflow.Ellipsis,
+                minFontSize: Fs.CAPTION_XS,
+                maxFontSize: Fs.BODY,
+                heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+              })
               .backgroundColor(SemanticColor.BG_SECONDARY)
               .fontColor($r('sys.color.font_primary'))
+              .border({ width: Border.HAIRLINE, color: SemanticColor.DIVIDER })
+              .id('workspaceBrowserCancel')
+              .focusable(true)
+              .onFocus(() => {
+                this.workspaceBrowserFocusKey = 'workspaceBrowserCancel';
+              })
               .onClick(() => {
                 this.closeWorkspaceBrowser({ path: null, error: '' });
               })
             Button($r('app.string.desktop_webapp_use_this_folder'))
               .layoutWeight(1)
+              .labelStyle({
+                maxLines: 1,
+                overflow: TextOverflow.Ellipsis,
+                minFontSize: Fs.CAPTION_XS,
+                maxFontSize: Fs.BODY,
+                heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+              })
+              .id('workspaceBrowserConfirm')
+              .focusable(true)
+              .onFocus(() => {
+                this.workspaceBrowserFocusKey = 'workspaceBrowserConfirm';
+              })
               /* R21-5（R20 dark #6）：手机无 desktop_action_fill 资源且本轮不新增色键；
                  用现有系统主文字色作反色主按钮底、app 启动底色作反色字（浅黑底白字 / 深白底深字），
                  与桌面主按钮同口径（对标 #0F1115/#FFFFFF 18.90:1、#F9FAFB/#151517 17.45:1），
@@ -8361,6 +8511,7 @@ struct WebApp {
         .width('100%')
         .padding(Sp.L)
         .borderRadius(Radius.L)
+        .border({ width: Border.HAIRLINE, color: SemanticColor.DIVIDER })
         .backgroundColor(SemanticColor.BG_SECONDARY)
       }
       .width('100%')
@@ -8372,6 +8523,11 @@ struct WebApp {
     .justifyContent(FlexAlign.Center)
     .padding(HarmonySpacing.CONTAINER)
     .backgroundColor('#66000000') // token-exempt: 原生模态遮罩
+    /* 模态焦点隔离：拦截触控穿透，聚焦入口/键盘事件留在弹层（Tab 循环、Escape 取消）。 */
+    .hitTestBehavior(HitTestMode.Block)
+    .focusable(true)
+    .defaultFocus(true)
+    .onKeyEvent((event: KeyEvent): boolean => this.handleWorkspaceBrowserKey(event))
     /* AR-15 / N6：对话框语义 + 可读名称（标题同文）；子按钮保持独立可聚焦，不合并成单节点。 */
     .accessibilityRole(AccessibilityRoleType.DIALOG)
     .accessibilityText($r('app.string.desktop_webapp_pick_workspace'))
@@ -8741,6 +8897,11 @@ struct WebApp {
           })
           .width('100%')
           .height('100%')
+          .id('webAppWebView')
+          /* 目录回退弹层打开时，底层 Web 禁焦/禁交互并移出读屏树（模态焦点隔离；关闭后恢复）。 */
+          .enabled(!this.workspaceBrowserOpen)
+          .focusable(!this.workspaceBrowserOpen)
+          .accessibilityLevel(this.workspaceBrowserOpen ? 'no-hide-descendants' : 'auto')
           /*
            * 【2026-12-07 用户反馈：composer 底边贴住小白条】安全区只挡"压进手势区"，
            * 输入框底栏视觉上仍贴边 ⇒ 手持档再留 WEB_BOTTOM_BREATH_VP 呼吸位，把 Web 内容框
@@ -8803,6 +8964,8 @@ struct WebApp {
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
         .backgroundColor($r('app.color.start_window_background')) // 启动页底色：随系统深浅色（与 module.json5 的 startWindowBackground 同源）
+        .enabled(!this.workspaceBrowserOpen)
+        .accessibilityLevel(this.workspaceBrowserOpen ? 'no-hide-descendants' : 'auto')
         /*
          * 【启动页要真正"沉浸"进状态栏那一条】（2026-10-16 用户报"启动的时候 APP 区跟状态栏就不是一个色"）
          *
@@ -8853,6 +9016,8 @@ struct WebApp {
             .fontColor($r('sys.color.font_tertiary'))
             .textAlign(TextAlign.Center)
           Button($r('app.string.desktop_web_error_retry'))
+            .enabled(!this.workspaceBrowserOpen)
+            .focusable(!this.workspaceBrowserOpen)
             .onClick(() => {
               this.retry();
             })
@@ -8862,6 +9027,8 @@ struct WebApp {
         .justifyContent(FlexAlign.Center)
         .padding(24)
         .backgroundColor($r('app.color.start_window_background'))
+        .enabled(!this.workspaceBrowserOpen)
+        .accessibilityLevel(this.workspaceBrowserOpen ? 'no-hide-descendants' : 'auto')
         .expandSafeArea(
           this.handheld ? [SafeAreaType.SYSTEM] : this.bottomSafeAreaTypes(),
           this.handheld ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : this.bottomSafeAreaEdges())

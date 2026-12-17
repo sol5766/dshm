@@ -55,8 +55,9 @@ import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProvider
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface } from '../desktop/DesktopNativePluginSurface';
-import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, desktopDomainSectionId,
-  desktopDomainSlotHas, desktopDomainSlotSignature } from '../desktop/DesktopSettingsDomainSlot';
+import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, DesktopDomainRefreshGate,
+  desktopDomainSectionId, desktopDomainSlotHas, desktopDomainSlotSignature }
+  from '../desktop/DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_VERSION_PREFIX, desktopPluginSectionId }
   from '../desktop/DesktopPluginSections';
@@ -275,6 +276,13 @@ export struct SettingsPane {
   /** 最近一次已处理的插件清单 / 分区清单签名，用于识别宿主注册表变化。 */
   private domainPluginsSignature: string = '';
   private domainSectionListSignature: string = '';
+  /** 最近一次已处理的第三方分区目录 JSON（同值去重，避免重复触发再探测）。 */
+  private domainCatalogSignature: string = '[]';
+  /**
+   * 按需刷新闸门（R23-7）：普通分区切换 / 可见性恢复 / 重新 onAppear 不重载整页隐藏宿主页；
+   * 只有首次未确认、内容签名实际变化、上次失败重试或超过保鲜期才放行一次性再探测。
+   */
+  private domainGate: DesktopDomainRefreshGate = new DesktopDomainRefreshGate();
   /** 原生面板是否已经 onAppear 过：再次 onAppear（隐藏后复显）才补再探测。 */
   private domainPaneAppeared: boolean = false;
   /** 最近一次经读屏播报的写入回执 token（分区 + 文本），避免同一条回执重复播报。 */
@@ -300,22 +308,26 @@ export struct SettingsPane {
           Row({ space: 8 }) {
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.header')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+                active: this.domainPanelVisible,
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.header'),
                 domainSlot: 'settings.header', slotHeight: 32, interactive: false })
             }
             Blank()
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.trigger')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+                active: this.domainPanelVisible,
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.trigger'),
                 domainSlot: 'settings.trigger', slotHeight: 32 })
             }
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.action')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+                active: this.domainPanelVisible,
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.action'),
                 domainSlot: 'settings.action', slotHeight: 32 })
             }
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.close')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+                active: this.domainPanelVisible,
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.close'),
                 domainSlot: 'settings.close', slotHeight: 32 })
             }
@@ -323,11 +335,13 @@ export struct SettingsPane {
         }
         if (desktopDomainSlotHas(this.domainRegistrations, 'settings.notice')) {
           DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+            active: this.domainPanelVisible,
             domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.notice'),
             domainSlot: 'settings.notice' })
         }
         if (desktopDomainSlotHas(this.domainRegistrations, 'settings.onboarding')) {
           DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+            active: this.domainPanelVisible,
             domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.onboarding'),
             domainSlot: 'settings.onboarding' })
         }
@@ -351,6 +365,9 @@ export struct SettingsPane {
           active: this.domainPanelVisible,
           onRegistrations: (rows: DesktopSettingsDomainRegistration[]): void => {
             this.applyDomainRegistrations(rows);
+          },
+          onProbeSettled: (ok: boolean, rows: DesktopSettingsDomainRegistration[]): void => {
+            this.onDomainProbeSettled(ok, rows);
           } })
       }
       .width(1)
@@ -463,15 +480,21 @@ export struct SettingsPane {
   }
 
   /**
-   * 请求隐藏预检面做一次一次性再探测（不恢复常驻轮询）。
-   * 同一帧内多个信号（插件清单 + 分区清单 + 目录）由短定时器合并成一次；隐藏期间不排队，
-   * 恢复可见由 active prop 变化补探测。组件销毁时必须清掉定时器。
+   * 请求一次按需预检（不恢复常驻轮询）。
+   * 同一帧内多个信号（插件清单 + 分区清单 + 目录 + 分区切换）由短定时器合并成一次；
+   * 定时器到点后由 domainRefreshAction() 按内容签名 / 失败 / 保鲜期判定是否真的递增
+   * domainRefreshToken —— 普通分区切换、可见性恢复不再销毁重建整页隐藏宿主页。
+   * 隐藏期间不排队：脏标记保留，恢复可见由 onDomainPanelVisibility 补一次判定。
+   * 组件销毁时必须清掉定时器。
    */
   private requestDomainRefresh(): void {
+    if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
     if (this.domainRefreshTimer >= 0) { return; }
     this.domainRefreshTimer = setTimeout((): void => {
       this.domainRefreshTimer = -1;
       if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+      const action: string = this.domainRefreshAction();
+      if (action !== 'probe') { return; }
       this.domainRefreshToken++;
     }, DOMAIN_REFRESH_DEBOUNCE_MS);
   }
@@ -483,35 +506,74 @@ export struct SettingsPane {
     }
   }
 
-  /** 宿主插件清单（启停 / 升级 / 阶段）变化：注册表可能随之改变，触发一次再探测。 */
+  /** 宿主插件清单（启停 / 升级 / 阶段）变化：注册表可能随之改变，标脏并请求合并判定。 */
   private onPluginsChanged(): void {
     const next: string = this.domainPluginsSignatureOf();
     if (next === this.domainPluginsSignature) { return; }
     this.domainPluginsSignature = next;
+    this.domainGate.markChanged();
     this.requestDomainRefresh();
   }
 
-  /** 可用分区清单变化（插件注册 / 注销了分区）：注册表可能已变，触发一次再探测。 */
+  /** 可用分区清单变化（插件注册 / 注销了分区）：注册表可能已变，标脏并请求合并判定。 */
   private onSectionListChanged(): void {
     const next: string = this.domainSectionListSignatureOf();
     if (next === this.domainSectionListSignature) { return; }
     this.domainSectionListSignature = next;
+    this.domainGate.markChanged();
     this.requestDomainRefresh();
   }
 
-  /** 切换设置分区 = 用户驱动的设置域激活：合并窗口内做一次一次性再探测。 */
+  /** 切换设置分区：注册表内容未必变化，经闸门判定；仅脏 / 失败 / 过期时才再探测一次。 */
   private onSectionChanged(): void {
     this.requestDomainRefresh();
   }
 
-  /** 可见性变化：只有曾在可见后再次变为可见才补探测；首次布局前的瞬时 false 忽略。 */
+  /** 可见性变化：只有曾在可见后再次变为可见才补判定；首次布局前的瞬时 false 忽略。 */
   private onDomainPanelVisibility(visible: boolean): void {
     if (visible) {
       this.domainPanelEverVisible = true;
       if (!this.domainPanelVisible) { this.domainPanelVisible = true; }
+      // 恢复可见不无条件重载：仅隐藏期间积累的脏标记 / 失败 / 过期才由闸门放行一次再探测。
+      if (this.domainPaneAppeared) { this.requestDomainRefresh(); }
       return;
     }
     if (this.domainPanelEverVisible && this.domainPanelVisible) { this.domainPanelVisible = false; }
+  }
+
+  /** 注册表内容签名：插件清单 + 分区清单 + 第三方分区目录；任一变化才可能改变注册表。 */
+  private domainRegistrySignature(): string {
+    return this.domainPluginsSignature + '\u0003' + this.domainSectionListSignature +
+      '\u0003' + this.pluginSectionsJson;
+  }
+
+  /**
+   * 合并窗口到点后的实际判定（R23-7）：
+   * · probe ⇒ 记在途签名并递增 domainRefreshToken，触发一次性再探测；
+   * · cache ⇒ 签名回到已确认值且缓存新鲜，直接复用已确认注册表，不重载宿主页；
+   * · skip ⇒ 普通分区切换 / 可见性恢复 / 内容未变，不创建任何预检 WebView。
+   */
+  private domainRefreshAction(): string {
+    const now: number = Date.now();
+    const signature: string = this.domainRegistrySignature();
+    const action: string = this.domainGate.decide(signature, now);
+    if (action === 'cache') {
+      const cached: DesktopSettingsDomainRegistration[] | undefined = this.domainGate.cachedRows(signature, now);
+      if (cached !== undefined) { this.applyDomainRegistrations(cached); }
+    } else if (action === 'probe') {
+      this.domainGate.beginProbe(signature);
+    }
+    return action;
+  }
+
+  /** 预检收口回执：更新闸门新鲜度 / 失败态 / 已确认域缓存；在途期间的新变化合并补探一次。 */
+  private onDomainProbeSettled(ok: boolean, rows: DesktopSettingsDomainRegistration[]): void {
+    const now: number = Date.now();
+    this.domainGate.settle(ok, rows, now);
+    if (!ok) { return; }
+    if (this.domainGate.needsFollowUp(this.domainRegistrySignature())) {
+      this.requestDomainRefresh();
+    }
   }
 
   /**
@@ -912,13 +974,17 @@ export struct SettingsPane {
    * 目录为空（还没读到）时不动，避免首次打开设置时误跳。
    */
   private onPluginSurfaceUrlChanged(): void {
-    // 换了宿主 / 设置入口时旧注册表与图标就绪态不能沿用：先清空，等新预检页回报。
+    // 换了宿主 / 设置入口时旧注册表、闸门与图标就绪态不能沿用：先清空，等新预检页回报。
+    this.domainGate.reset();
     const empty: DesktopSettingsDomainRegistration[] = [];
     this.domainRegistrations = empty;
     this.domainIconReadyIds = [];
   }
 
   private onCatalogChanged(): void {
+    if (this.pluginSectionsJson === this.domainCatalogSignature) { return; }
+    this.domainCatalogSignature = this.pluginSectionsJson;
+    this.domainGate.markChanged();
     // 第三方分区目录变化往往伴随插件启停 / 升级：先请求一次合并后的再探测。
     this.requestDomainRefresh();
     const id: string = this.pluginSectionIdOf(this.section);
@@ -1004,11 +1070,13 @@ export struct SettingsPane {
         if (this.desktopPluginSurfaceUrl.length > 0) {
           if (desktopDomainSlotHas(this.domainRegistrations, 'settings.launcher')) {
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              active: this.domainPanelVisible,
               domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.launcher'),
               domainSlot: 'settings.launcher' })
           }
           if (desktopDomainSlotHas(this.domainRegistrations, 'settings.launcher.notifications')) {
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              active: this.domainPanelVisible,
               domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations,
                 'settings.launcher.notifications'),
               domainSlot: 'settings.launcher.notifications' })
@@ -1097,6 +1165,7 @@ export struct SettingsPane {
               .accessibilityLevel('no')
               .visibility(this.domainIconReady(id) ? Visibility.None : Visibility.Visible)
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              active: this.domainPanelVisible,
               domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations,
                 'settings.section.icon', desktopDomainSectionId(id)),
               domainSlot: 'settings.section.icon', domainSection: desktopDomainSectionId(id),

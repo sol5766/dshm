@@ -19,6 +19,11 @@ export struct DesktopPluginAddMenu {
   host?: DesktopHostActions;
   /** Host 同源页地址：添加菜单里的 `plugins.add.actions` 贡献项挂在这份页面上。 */
   @Prop surfaceUrl: string = '';
+  /**
+   * R23-1：目录代号（来自 `DesktopPluginsPane.slotPluginEpoch`，随启用/安装/升级/卸载签名推进）。
+   * 透传给 `plugins.add.actions` 槽位，菜单保持打开且后台清单变化时贡献项随之重探 / 重载。
+   */
+  @Prop catalogEpoch: number = 0;
   /** 没有任何第三方包时连探测面都不挂：菜单只保留原生两项。 */
   @Prop contributionsEnabled: boolean = true;
   @Prop @Watch('availabilityChanged') canAdd: boolean = false;
@@ -144,6 +149,7 @@ export struct DesktopPluginAddMenu {
           slot: DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS,
           target: 'add',
           launchUrl: this.surfaceUrl,
+          pluginEpoch: this.catalogEpoch,
           compact: true,
           slotEnabled: this.contributionsEnabled,
           optional: true

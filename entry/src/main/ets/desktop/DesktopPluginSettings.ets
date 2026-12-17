@@ -1046,7 +1046,7 @@ export struct DesktopPluginSettings {
       Image($r('app.media.dsh_question_outline')).width(15).height(15).supportSvg2(true)
         .accessibilityLevel('no')
     // WebUI `fields.module.css:41-54` `.helpButton`：24×24、`--dsw-radius-sm`（8）、无底色。
-    }.width(24).height(24).padding(0).borderRadius(Radius.S).focusOnTouch(false)
+    }.width(24).height(24).padding(0).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_plugin_settings_help_label',
         typeof label === 'string' ? label : this.localized(label)))
       .key('pluginSettingHelp-' + field)

@@ -68,6 +68,18 @@ const PROBE_PROMOTE_MS: number = 1600;
 /** 注册表预检的轮询周期与首帧等待上限。 */
 const REGISTRY_POLL_INTERVAL_MS: number = 1000;
 const REGISTRY_POLL_TIMEOUT_MS: number = 12000;
+/**
+ * 设置预检按需刷新策略（R23-7）：
+ * · 上次成功确认超过保鲜期后，下一次用户驱动的激活（分区切换 / 可见性恢复 / 重新进入）
+ *   补一次一次性重验，避免“永久不刷新”；
+ * · 预检失败后的最小重试间隔，防止可见性抖动触发连续整页重载；
+ * · 已确认注册表按内容签名缓存：插件启停往返回到已确认签名且仍在缓存期内时直接复用，
+ *   不再重载隐藏宿主页。
+ */
+const DOMAIN_PRECHECK_STALE_MS: number = 30000;
+const DOMAIN_PRECHECK_RETRY_MS: number = 1000;
+const DOMAIN_CONFIRMED_CACHE_MS: number = 15000;
+const DOMAIN_CONFIRMED_CACHE_LIMIT: number = 4;
 const MAX_REGISTRY_SLOTS: number = 17;
 const MAX_REGISTRY_KEYS: number = 64;
 const MAX_REGISTRY_KEY_CHARS: number = 256;
@@ -260,6 +272,133 @@ function parseDomainSnapshot(text: string): DesktopSettingsDomainSnapshot | unde
   };
 }
 
+/**
+ * 设置注册表预检的按需刷新闸门（R23-7）。
+ *
+ * 一次预检 = 在隐藏 1vp 处重新加载完整宿主页，成本远高于普通状态更新，因此只在
+ * 「首次尚未确认 / 内容签名确实变化 / 上次失败需重试 / 超过保鲜期」时才放行：
+ * · 普通分区切换、面板可见性恢复、重新 onAppear 不改变注册表内容 ⇒ decide 返回 skip，
+ *   不换 WebviewController，不重挂整页宿主页；
+ * · 插件清单 / 分区清单 / 第三方目录签名变化 ⇒ 宿主调用 markChanged()，decide 返回
+ *   probe 或 cache（签名回到已确认值且缓存仍新鲜时复用，不重载）；
+ * · 探测在途期间内容又变化 ⇒ markChanged 重新置脏，settle 后 needsFollowUp 为真，
+ *   宿主合并后补探一次，不丢更新；
+ * · 预检失败保留已确认注册表，并在最小重试间隔后允许下一次激活重试；
+ * · 超过 DOMAIN_PRECHECK_STALE_MS 后下一次激活强制重验一次，不会退回永久不刷新。
+ */
+export class DesktopDomainRefreshGate {
+  private settled: boolean = false;
+  private failed: boolean = false;
+  private settledAt: number = 0;
+  private confirmedSignature: string = '';
+  private inFlightSignature: string = '';
+  private dirty: boolean = false;
+  private cacheSignature: string[] = [];
+  private cacheRows: DesktopSettingsDomainRegistration[][] = [];
+  private cacheAt: number[] = [];
+
+  /** 换宿主 / 设置入口时整体复位：旧注册表与缓存不能沿用。 */
+  reset(): void {
+    this.settled = false;
+    this.failed = false;
+    this.settledAt = 0;
+    this.confirmedSignature = '';
+    this.inFlightSignature = '';
+    this.dirty = false;
+    this.cacheSignature = [];
+    this.cacheRows = [];
+    this.cacheAt = [];
+  }
+
+  /** 注册表相关信号（插件清单 / 分区清单 / 第三方目录签名变化）来了：标脏待合并判定。 */
+  markChanged(): void {
+    this.dirty = true;
+  }
+
+  /**
+   * 决定本次激活是否需要再探测：'probe' = 一次性再探测；'cache' = 复用已确认缓存；
+   * 'skip' = 内容未变且仍新鲜，不重载隐藏宿主页。本方法只更新闸门判定状态，不创建定时器。
+   */
+  decide(signature: string, now: number): string {
+    if (this.inFlightSignature.length > 0) {
+      // 已有一轮一次性探测在途（含被隐藏打断、恢复续上的那次）：不堆叠新探测；
+      // 在途期间的新变化保留脏标记，由 settle 后 needsFollowUp 合并补探一次。
+      return 'skip';
+    }
+    if (this.dirty) {
+      if (this.settled && !this.failed && signature === this.confirmedSignature) {
+        // 信号来回变化又回到已确认签名：内容未变，清脏跳过。
+        this.dirty = false;
+        return 'skip';
+      }
+      if (!this.failed) {
+        const cached: DesktopSettingsDomainRegistration[] | undefined = this.cachedRows(signature, now);
+        if (cached !== undefined) {
+          this.dirty = false;
+          this.confirmedSignature = signature;
+          return 'cache';
+        }
+      }
+      return 'probe';
+    }
+    if (!this.settled || this.failed) {
+      if (this.settled && now - this.settledAt < DOMAIN_PRECHECK_RETRY_MS) { return 'skip'; }
+      return 'probe';
+    }
+    return now - this.settledAt >= DOMAIN_PRECHECK_STALE_MS ? 'probe' : 'skip';
+  }
+
+  /** 最近确认的注册表按内容签名取回（缓存过期或未命中返回 undefined）。 */
+  cachedRows(signature: string, now: number): DesktopSettingsDomainRegistration[] | undefined {
+    if (signature.length === 0) { return undefined; }
+    for (let i = 0; i < this.cacheSignature.length; i++) {
+      if (this.cacheSignature[i] !== signature) { continue; }
+      return now - this.cacheAt[i] <= DOMAIN_CONFIRMED_CACHE_MS ? this.cacheRows[i] : undefined;
+    }
+    return undefined;
+  }
+
+  /** 真正发起一次一次性再探测前调用：记录在途签名并消费当前脏标记。 */
+  beginProbe(signature: string): void {
+    this.inFlightSignature = signature;
+    this.dirty = false;
+  }
+
+  /** 预检收口（成功确认 / 失败）：更新新鲜度、在途签名与已确认缓存。 */
+  settle(ok: boolean, rows: DesktopSettingsDomainRegistration[], now: number): void {
+    this.settled = true;
+    this.settledAt = now;
+    this.failed = !ok;
+    const signature: string = this.inFlightSignature;
+    this.inFlightSignature = '';
+    if (!ok || signature.length === 0) { return; }
+    this.confirmedSignature = signature;
+    this.remember(signature, rows, now);
+  }
+
+  /** 探测在途期间内容又有新变化：完成后需要宿主合并补探一次。 */
+  needsFollowUp(signature: string): boolean {
+    return this.dirty && signature !== this.confirmedSignature;
+  }
+
+  private remember(signature: string, rows: DesktopSettingsDomainRegistration[], now: number): void {
+    for (let i = 0; i < this.cacheSignature.length; i++) {
+      if (this.cacheSignature[i] !== signature) { continue; }
+      this.cacheRows[i] = rows;
+      this.cacheAt[i] = now;
+      return;
+    }
+    if (this.cacheSignature.length >= DOMAIN_CONFIRMED_CACHE_LIMIT) {
+      this.cacheSignature.shift();
+      this.cacheRows.shift();
+      this.cacheAt.shift();
+    }
+    this.cacheSignature.push(signature);
+    this.cacheRows.push(rows);
+    this.cacheAt.push(now);
+  }
+}
+
 @Component
 export struct DesktopSettingsDomainSlot {
   /** 宿主启动链接（已认证）。空串 = 不挂载。 */
@@ -294,6 +433,11 @@ export struct DesktopSettingsDomainSlot {
   @Prop @Watch('onRegistrationSignatureChanged') domainRegistrationSignature: string = '';
   /** 是否共享主工作台存储（公告已读、主题等）。 */
   @Prop shareStorage: boolean = true;
+  /**
+   * 宿主活动信号（R23-4）：设置面板不可见 / 被模态遮挡时由宿主置 false，暂停 800ms 轮询；
+   * 恢复 true 时立即刷新一次并恢复必要轮询。默认 true 兼容未传该参数的宿主。
+   */
+  @Prop @Watch('onHostActiveChanged') active: boolean = true;
   /** 内容高度变化回执（0 = 空）。 */
   onContentHeight: (height: number) => void = (_height: number): void => {};
   /**
@@ -332,6 +476,14 @@ export struct DesktopSettingsDomainSlot {
   private lastActiveSection: string = '';
   /** 当前文档最近一次实际写入页面的 activeSection（换文档后清空，用于就绪时补同步）。 */
   private appliedActiveSection: string = '';
+  /**
+   * 槽面轮询闸门（R23-4）：可见（onVisibleAreaChange）+ 宿主 active + 应用前台
+   * （dshDesktopVoiceForeground）三者同时成立才允许 800ms 轮询。默认全真，保证首次布局前
+   * 不会误停；首次布局 / 0 高探针期的瞬时 false 由 slotEverVisible 忽略。
+   */
+  private slotVisible: boolean = true;
+  private slotEverVisible: boolean = false;
+  private foreground: boolean = true;
 
   aboutToAppear(): void {
     this.alive = true;
@@ -626,8 +778,63 @@ export struct DesktopSettingsDomainSlot {
     }
   }
 
-  private startPolling(): void {
-    this.stopPolling();
+  /** 轮询闸门：仅当槽面可见、宿主激活且应用在前台时才允许读快照。 */
+  private pollingAllowed(): boolean {
+    return this.alive && this.slotVisible && this.active && this.foreground;
+  }
+
+  /** 当前文档是否处于可轮询状态（已就绪、已注册、非失败且闸门放行）。 */
+  private canPollDocument(): boolean {
+    return this.alive && this.documentReady && this.registered && this.hostUrl().length > 0
+      && this.slotState !== STATE_FAILED && this.pollingAllowed();
+  }
+
+  private onHostActiveChanged(): void {
+    this.syncPolling();
+  }
+
+  private onHostForegroundChanged(foreground: boolean): void {
+    if (this.foreground === foreground) { return; }
+    this.foreground = foreground;
+    this.syncPolling();
+  }
+
+  /**
+   * 槽面可见性变化（R23-4）：隐藏 / 滚出视口时停掉 800ms 轮询并丢弃在途读数；恢复可见时
+   * 立即补读一次并重新挂上必要轮询。首帧布局前的瞬时 false（以及 0 高探针期的 ratio=0）
+   * 不当作隐藏，否则自动高槽永远量不到高度。
+   */
+  private onSlotVisibilityChanged(visible: boolean): void {
+    if (visible) {
+      this.slotEverVisible = true;
+      if (!this.slotVisible) {
+        this.slotVisible = true;
+        this.syncPolling();
+      }
+      return;
+    }
+    if (!this.slotEverVisible && (this.slotState !== STATE_READY || this.containerHeight() <= 0)) {
+      return;
+    }
+    if (this.slotVisible) {
+      this.slotVisible = false;
+      this.pauseSlotPolling();
+    }
+  }
+
+  /** 暂停轮询但保留 acceptedRaw 去重缓存：恢复可见时同值快照仍可直接复用。 */
+  private pauseSlotPolling(): void {
+    this.readSerial++;
+    this.readDeadline = 0;
+    if (this.pollTimer >= 0) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+  }
+
+  /** 起 800ms 定时器并立即读一次；调用方保证闸门已放行且文档就绪。 */
+  private armPollTimer(): void {
+    if (this.pollTimer >= 0) { return; }
     this.pollStarted = Date.now();
     this.pollDeadline = this.pollStarted + POLL_TIMEOUT_MS;
     this.pollTimer = setInterval((): void => {
@@ -636,8 +843,36 @@ export struct DesktopSettingsDomainSlot {
     this.poll().catch((): void => {});
   }
 
+  /**
+   * 可见性 / 宿主激活 / 前后台变化后同步轮询：闸门关闭时停表并丢弃在途读数；闸门放行且
+   * 文档就绪时立即刷新一次并恢复定时器。READY 后仍需轮询：页面侧只经 ResizeObserver /
+   * 图标探针更新高度快照，没有推送通道，永久停轮询会漏掉内容尺寸变化。
+   */
+  private syncPolling(): void {
+    if (!this.alive) { return; }
+    if (!this.pollingAllowed()) {
+      this.pauseSlotPolling();
+      return;
+    }
+    if (!this.canPollDocument() || this.pollTimer >= 0) { return; }
+    this.armPollTimer();
+  }
+
+  private startPolling(): void {
+    this.stopPolling();
+    this.pollStarted = Date.now();
+    this.pollDeadline = this.pollStarted + POLL_TIMEOUT_MS;
+    // 加载完成时若已隐藏 / 后台 / 宿主非活动：不挂定时器，等恢复信号由 syncPolling 立即补读。
+    if (!this.canPollDocument()) { return; }
+    this.armPollTimer();
+  }
+
   private async poll(): Promise<void> {
     if (!this.alive || !this.documentReady) { return; }
+    if (!this.pollingAllowed()) {
+      this.pauseSlotPolling();
+      return;
+    }
     const surface: string = this.surfaceKey();
     // 自动高槽：页面在 PROBE_PROMOTE_MS 内一声不响，就把 1vp 探针提升为真实占位，
     // 强制 ArkWeb 布局后再继续测（探针默认不参与排版的自愈兜底）。
@@ -761,6 +996,10 @@ export struct DesktopSettingsDomainSlot {
       if (this.webMounted()) {
         this.pageWeb(this.surfaceKey())
       }
+      // 零占位前景探针：镜像 dshDesktopVoiceForeground，把前后台变化回传给槽轮询闸门。
+      DesktopSettingsDomainForegroundProbe({
+        onChanged: (foreground: boolean): void => { this.onHostForegroundChanged(foreground); }
+      })
     }
     .width(this.slotWidth > 0 ? this.slotWidth : '100%')
     // 外层高度与 Web 自身高度分开：固定高槽一开始就占满固定高，探针不进父容器排版。
@@ -770,6 +1009,38 @@ export struct DesktopSettingsDomainSlot {
     .opacity(this.webOpacity())
     .accessibilityLevel(this.slotState === STATE_READY && this.contentHeight > 0
       ? 'auto' : 'no-hide-descendants')
+    // R23-4：隐藏 / 滚出视口 / 被遮挡导致可见面积归零时停轮询；恢复可见立即补读并恢复轮询。
+    .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, _ratio: number): void => {
+      this.onSlotVisibilityChanged(isVisible);
+    })
+  }
+}
+
+/**
+ * 单槽前景探针（R23-4）：镜像 AppStorage `dshDesktopVoiceForeground`（EntryAbility 在
+ * 前后台切换时维护），把应用前后台变化回传给所属槽，后台时暂停 800ms 轮询。独立成零占位
+ * 小组件，而不是给槽结构体本身加 @StorageProp，避免改变既有沙箱门禁对槽成员的抽取。
+ */
+@Component
+struct DesktopSettingsDomainForegroundProbe {
+  @StorageProp('dshDesktopVoiceForeground') @Watch('onForegroundChanged') private foreground: boolean = true;
+  onChanged: (foreground: boolean) => void = (_foreground: boolean): void => {};
+
+  aboutToAppear(): void {
+    this.onChanged(this.foreground);
+  }
+
+  private onForegroundChanged(): void {
+    this.onChanged(this.foreground);
+  }
+
+  build() {
+    Column() {
+    }
+    .width(0)
+    .height(0)
+    .hitTestBehavior(HitTestMode.None)
+    .accessibilityLevel('no-hide-descendants')
   }
 }
 
@@ -806,6 +1077,12 @@ export struct DesktopSettingsDomainRegistry {
   /** 注册表变化回执（只在内容真的变化时触发）。 */
   onRegistrations: (rows: DesktopSettingsDomainRegistration[]) => void =
     (_rows: DesktopSettingsDomainRegistration[]): void => {};
+  /**
+   * 预检收口回执（R23-7）：成功确认 (true, rows) 或失败 (false, []) 时通知宿主，
+   * 宿主据此维护按需刷新闸门的新鲜度 / 失败重试 / 已确认域缓存。
+   */
+  onProbeSettled: (ok: boolean, rows: DesktopSettingsDomainRegistration[]) => void =
+    (_ok: boolean, _rows: DesktopSettingsDomainRegistration[]): void => {};
 
   private controller: webview.WebviewController = new webview.WebviewController();
   @State private registryState: string = STATE_LOADING;
@@ -813,6 +1090,10 @@ export struct DesktopSettingsDomainRegistry {
   private origin: string = '';
   private controllerAttached: boolean = false;
   private documentReady: boolean = false;
+  /** 隐藏 / 非活动时是否打断了一次进行中的一次性探测（恢复可见只需续上该探测）。 */
+  private probeSuspended: boolean = false;
+  /** 加载在途期间又收到 refreshToken：旧快照作废，完成后立即按最新注册表再探一次。 */
+  private probeQueued: boolean = false;
   /** 文档代数：换面 / 新文档开始 / 卸载都递增，防止旧文档的异步轮询回写。 */
   private documentEpoch: number = 0;
   private alive: boolean = true;
@@ -842,6 +1123,8 @@ export struct DesktopSettingsDomainRegistry {
     this.registryState = STATE_LOADING;
     this.lastJson = '';
     this.confirmedRows = undefined;
+    this.probeSuspended = false;
+    this.probeQueued = false;
   }
 
   private onLaunchChanged(): void {
@@ -852,6 +1135,8 @@ export struct DesktopSettingsDomainRegistry {
     this.documentReady = false;
     this.documentEpoch++;
     this.controllerAttached = false;
+    this.probeSuspended = false;
+    this.probeQueued = false;
     this.registryState = this.hostUrl().length > 0 ? STATE_LOADING : STATE_FAILED;
     this.lastJson = '';
     this.confirmedRows = undefined;
@@ -866,6 +1151,8 @@ export struct DesktopSettingsDomainRegistry {
     this.documentEpoch++;
     this.stopPolling();
     this.confirmedRows = undefined;
+    this.probeSuspended = false;
+    this.probeQueued = false;
     this.registryState = STATE_FAILED;
   }
 
@@ -966,13 +1253,19 @@ export struct DesktopSettingsDomainRegistry {
     this.refreshProbe();
   }
 
-  /** 可见性变化：隐藏时暂停加载中的探测，恢复可见时补一次再探测。 */
+  /**
+   * 可见性变化：隐藏时暂停加载中的探测；恢复可见时**只续上被隐藏打断的那次探测**，
+   * 不再无条件重载整页宿主页（R23-7）。未被打断的 READY/FAILED 状态由 SettingsPane
+   * 按内容签名 / 失败重试 / 保鲜期闸门经 refreshToken 驱动，避免每次可见性恢复都换页。
+   */
   private onActiveChanged(): void {
     if (!this.active) {
       this.suspendProbe();
       return;
     }
-    this.refreshProbe();
+    if (this.probeSuspended) {
+      this.refreshProbe();
+    }
   }
 
   /**
@@ -983,7 +1276,12 @@ export struct DesktopSettingsDomainRegistry {
    */
   private refreshProbe(): void {
     if (!this.alive || this.hostUrl().length === 0) { return; }
+    if (this.registryState === STATE_LOADING) {
+      // 在途探测读到的是旧注册表：排队作废旧快照，完成后立即再探一次，不丢更新。
+      this.probeQueued = true;
+    }
     if (this.registryState === STATE_LOADING) { return; }
+    this.probeSuspended = false;
     this.revision++;
     this.targetEpoch++;
     this.controller = new webview.WebviewController();
@@ -999,6 +1297,8 @@ export struct DesktopSettingsDomainRegistry {
     if (this.registryState !== STATE_LOADING) { return; }
     this.revision++;
     this.stopPolling();
+    this.probeSuspended = true;
+    this.probeQueued = false;
     this.documentReady = false;
     this.documentEpoch++;
     this.controllerAttached = false;
@@ -1009,6 +1309,14 @@ export struct DesktopSettingsDomainRegistry {
     // READY 后预检面已卸载：迟到的卸载/渲染事件不得清空已确认的注册表。
     if (!this.alive || this.registryState === STATE_READY) { return; }
     this.stopPolling();
+    if (this.probeQueued) {
+      // 在途期间有更新请求：这次失败按旧内容作废，立即按最新注册表再探一次。
+      this.probeQueued = false;
+      this.registryState = this.confirmedRows !== undefined ? STATE_READY : STATE_FAILED;
+      this.refreshProbe();
+      return;
+    }
+    this.onProbeSettled(false, []);
     if (this.confirmedRows !== undefined) {
       // 一次性再探测失败：保留上次已确认的注册表并回到 READY（预检面卸载），
       // 等下一次刷新信号再试，不能把已上屏的设置槽清空。
@@ -1071,8 +1379,17 @@ export struct DesktopSettingsDomainRegistry {
       return;
     }
     if (this.registryState !== STATE_READY) { this.registryState = STATE_READY; }
+    if (this.probeQueued) {
+      // 在途期间又收到 refreshToken：丢弃这份旧快照，立即按最新注册表再探一次，
+      // 不把旧结果误标成新签名；新探测完成后照常 onProbeSettled + 停轮询 + 卸载。
+      this.probeQueued = false;
+      this.stopPollTimer();
+      this.refreshProbe();
+      return;
+    }
     this.acceptedRaw = raw.length <= 262144 ? raw : '';
     this.confirmedRows = snapshot.slots;
+    this.onProbeSettled(true, snapshot.slots);
     this.report(snapshot.slots);
     // 注册表已 READY（预检完成）：停止 1Hz 轮询并卸载预检 WebView，避免面板常开时持续唤醒。
     this.stopPollTimer();

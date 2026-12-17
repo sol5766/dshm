@@ -86,6 +86,17 @@ const MAX_PLUGIN_MANAGER_SLOT_ROW_ID_CHARS: number = 128;
 const MAX_PLUGIN_MANAGER_SLOT_HEIGHT: number = 4000;
 /** 页面迟迟不报高度时的兜底：超时后走调用方的原生兜底，而不是永远等。 */
 const PLUGIN_MANAGER_SLOT_TIMEOUT_MS: number = 45000;
+/**
+ * R23-13：探针确认无贡献（empty）后的宽限。
+ * 页面给出 empty 后再留一拍 900ms 轮询给迟到渲染的贡献；仍为空即静默收起并卸载 1vp 探针
+ * WebView，不把它常驻到 45s 槽位超时。
+ */
+const PLUGIN_MANAGER_SLOT_PROBE_EMPTY_GRACE_MS: number = 1800;
+/**
+ * R23-13：探针 pending / 加载中的超时上限（短于真实槽位的 45s 兜底）。
+ * 到点仍无贡献即按「确认无贡献」静默收起并卸载 WebView（非错误态）；真实槽位仍走 45s 超时兜底。
+ */
+const PLUGIN_MANAGER_SLOT_PROBE_TIMEOUT_MS: number = 15000;
 
 /**
  * 包名 / 官方插件 id 的字符集。
@@ -261,7 +272,14 @@ export struct DesktopPluginManagerSlot {
   @State private slotHeight: number = 0;
   @State private error: string = '';
   @State private epoch: number = 0;
+  /**
+   * R23-13：探针确认无贡献后的静默收代号（-1 = 未收起）。
+   * 等于当前 `epoch` 时卸载 1vp 探针 WebView，但**不落 error 失败态**；请求 / 清单代号变化令
+   * `epoch += 1` 后自然恢复重探 —— 既不常驻隐藏 WebView，也不会被 empty 永久锁死。
+   */
+  @State private probeSettledEpoch: number = -1;
   private timeoutTimer: number = -1;
+  private probeSettleTimer: number = -1;
 
   aboutToAppear(): void {
     this.armTimeout();
@@ -311,26 +329,67 @@ export struct DesktopPluginManagerSlot {
       clearTimeout(this.timeoutTimer);
       this.timeoutTimer = -1;
     }
+    if (this.probeSettleTimer !== -1) {
+      clearTimeout(this.probeSettleTimer);
+      this.probeSettleTimer = -1;
+    }
   }
 
   private armTimeout(): void {
     this.clearTimeout();
-    if (!this.slotEnabled || this.launchUrl.length === 0) {
+    if (!this.slotEnabled || this.launchUrl.length === 0 || this.target.length === 0 ||
+      desktopPluginManagerSlotTarget(this.slot, this.target) !== this.target) {
       return;
     }
     const epoch: number = this.epoch;
+    const delay: number = this.probeOnly ? PLUGIN_MANAGER_SLOT_PROBE_TIMEOUT_MS : PLUGIN_MANAGER_SLOT_TIMEOUT_MS;
     this.timeoutTimer = setTimeout((): void => {
       this.timeoutTimer = -1;
       if (this.epoch !== epoch || this.slotHeight > 0 || !this.slotEnabled) { return; }
+      if (this.probeOnly) {
+        // R23-13：探针 pending / 加载超时也属「确认无贡献」：静默收起并卸载 1vp WebView，不落错误态；
+        // 后续 pluginEpoch / 请求变化（epoch 递增）可重新探测。真实槽位仍走下面的超时错误 → 兜底。
+        this.settleProbeEmpty();
+        return;
+      }
       this.error = 'plugin-manager-slot-timeout';
-    }, PLUGIN_MANAGER_SLOT_TIMEOUT_MS);
+    }, delay);
   }
 
-  /** 槽位 / 目标 / 地址都合法才挂原版页；否则整层退兜底。 */
+  /** 探针是否已确认无贡献并静默收起（不是失败态；epoch 递增即复活重探）。 */
+  private probeSettled(): boolean {
+    return this.probeOnly && this.probeSettledEpoch === this.epoch;
+  }
+
+  /** 确认探针无贡献：卸载 1vp 探针 WebView，但保持可重探（epoch 变化自动复活）。 */
+  private settleProbeEmpty(): void {
+    if (!this.probeOnly || this.probeSettled()) { return; }
+    this.slotHeight = 0;
+    if (this.error.length > 0) { this.error = ''; }
+    this.probeSettledEpoch = this.epoch;
+    this.clearTimeout();
+  }
+
+  /**
+   * 探针 empty 宽限：页面报 empty 后再留一小拍（≤ 1800ms，约 1–2 次 900ms 轮询），
+   * 期间若迟到贡献量到高度立即取消；仍为空则静默收起卸载 WebView（不再驻留到 45s）。
+   */
+  private scheduleProbeSettle(): void {
+    if (!this.probeOnly || this.probeSettled() || this.slotHeight > 0) { return; }
+    if (this.probeSettleTimer !== -1) { return; }
+    const epoch: number = this.epoch;
+    this.probeSettleTimer = setTimeout((): void => {
+      this.probeSettleTimer = -1;
+      if (this.epoch !== epoch || this.slotHeight > 0 || !this.slotEnabled) { return; }
+      this.settleProbeEmpty();
+    }, PLUGIN_MANAGER_SLOT_PROBE_EMPTY_GRACE_MS);
+  }
+
+  /** 槽位 / 目标 / 地址都合法且探针未静默收起才挂原版页；否则整层退兜底。 */
   private mounted(): boolean {
     return this.slotEnabled && desktopPluginManagerSlotKnown(this.slot) &&
       this.target.length > 0 && desktopPluginManagerSlotTarget(this.slot, this.target) === this.target &&
-      this.launchUrl.length > 0 && this.error.length === 0;
+      this.launchUrl.length > 0 && this.error.length === 0 && !this.probeSettled();
   }
 
   private acceptHeight(value: number): void {
@@ -346,18 +405,23 @@ export struct DesktopPluginManagerSlot {
       this.slotHeight = 0;
       // 已显示过的控件回到探测态时重新计时，持续空白仍会释放，不因重复的 0 延长等待。
       if (this.slot === DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL) { this.armTimeout(); }
+      this.scheduleProbeSettle();
     }
     this.reportContribution(false);
   }
 
   private acceptFailure(reason: string): void {
-    // 探针的空 / 加载中 / 详情尚未挂载是软态：不落错、不收面（否则空值把探针卸载后永久锁死，
-    // 稍后注册或加载完成的贡献再也探不到）；页面轮询会继续重探，超时仍由 armTimeout 兜底。
+    // 探针的空 / 加载中 / 详情尚未挂载先按软态处理：不落 error 失败态（避免旧实现把 empty 当错误
+    // 永久卸载锁死）。R23-13：确认 empty 后走有界宽限再静默收起探针卸载 WebView（不是错误锁死，
+    // epoch 变化自动复活重探）；pending / detail-missing 仍在加载中，继续等页面给出结论或超时兜底。
     const softProbe: boolean = this.probeOnly &&
       (reason === 'plugin-manager-slot-empty' || reason === 'plugin-manager-slot-pending' ||
         reason === 'plugin-manager-slot-detail-missing');
     if (softProbe) {
-      if (reason === 'plugin-manager-slot-empty') { this.reportContribution(false); }
+      if (reason === 'plugin-manager-slot-empty') {
+        this.reportContribution(false);
+        this.scheduleProbeSettle();
+      }
       return;
     }
     if (reason.length > 0) { this.reportContribution(false); }

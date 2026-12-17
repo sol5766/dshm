@@ -8133,7 +8133,12 @@ export struct DesktopConversationPane {
             }
           } })
           .width('100%').height(this.conversationHeaderExtent())
+          // R23：外层与真实接管状态同步。未就绪时禁用后代、退出焦点与无障碍树，就绪后恢复；
+          // 只门控探针宿主，不屏蔽原生会话内容；高度仍按实测头部 extent 保留布局与测量。
+          .focusable(false)
+          .enabled(this.regionHeaderReady)
           .hitTestBehavior(this.regionHeaderReady ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(this.regionHeaderReady ? 'auto' : 'no-hide-descendants')
           .zIndex(3)
         if (this.regionBodyMounted && this.regionBodySession === this.sessionId &&
           this.conversationBodyExtent() > 0) {
@@ -8144,7 +8149,11 @@ export struct DesktopConversationPane {
             } })
             .width('100%').height(this.conversationBodyExtent())
             .position({ x: 0, y: this.conversationBodyTop })
+            // R23：正文回退面同样按 ready 状态门控焦点 / 使能 / 无障碍，隐藏时不再进 Tab 与读屏。
+            .focusable(false)
+            .enabled(this.regionBodyReady)
             .hitTestBehavior(this.regionBodyReady ? HitTestMode.Default : HitTestMode.None)
+            .accessibilityLevel(this.regionBodyReady ? 'auto' : 'no-hide-descendants')
             .zIndex(3)
         }
       }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)

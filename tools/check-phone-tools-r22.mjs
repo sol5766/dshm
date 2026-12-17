@@ -8,6 +8,10 @@
  *      agent_config.json / shortcuts_config.json（共 8 个 profile/身份文件）；
  *      不得越界到应用源码/模块清单；README 说明八文件；在隔离临时目录真实执行
  *      apply→restore，逐字节验证替换范围、manifest 备份与回滚。
+ *      R23-12：根目录 `build-profile.json5` 被 `.gitignore:74` 忽略、不入库，
+ *      干净检出/CI 不存在；QA 沙箱夹具改从**已提交**的
+ *      `build-profile.portable.json5`（次选 `tools/build-profile.template.json5`）
+ *      取源，不再硬读本机生成文件（旧实现会在干净检出 ENOENT rc=1）。
  *   G  玻璃诊断：`check-phone-glass-diagnostics.mjs` 只按实际桥暴露面判
  *      （PLUGIN_COMPAT_JS 能力表文本不算暴露，三壳同表被 plugin-compat 锁定），
  *      新判据对真实暴露（methodList / bridges 实现 / 调用路径）仍判红。
@@ -34,9 +38,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FROM = 'com.dshm.dshclient';
 const TO = 'com.dshm.dshmstartupqa';
 const SHELLS = ['entry', 'phone', 'tablet'];
+const BUILD_PROFILE_REL = 'build-profile.json5';
+/**
+ * 已提交的 build-profile 模板源（按优先级）。根 `build-profile.json5` 含本机签名口令，
+ * 被 `.gitignore:74` 忽略；干净检出/CI 只能用仓库内的模板源构造 QA 夹具。
+ */
+const BUILD_PROFILE_COMMITTED_SOURCES = [
+  'build-profile.portable.json5',
+  'tools/build-profile.template.json5'
+];
 const EXPECTED_QA_FILES = [
   'AppScope/app.json5',
-  'build-profile.json5',
+  BUILD_PROFILE_REL,
   ...SHELLS.flatMap((shell) => [
     `${shell}/src/main/resources/base/profile/agent_config.json`,
     `${shell}/src/main/resources/base/profile/shortcuts_config.json`
@@ -77,6 +90,44 @@ function loadStringMap(rel) {
 }
 
 /* ───────────────────────── Q：QA identity ───────────────────────── */
+
+/**
+ * 解析 QA 夹具用的 build-profile 文本：只接受已提交模板源（顺序 BUILD_PROFILE_COMMITTED_SOURCES），
+ * 绝不读取被 gitignore 的本机 `build-profile.json5`（干净检出不存在）。
+ * 返回 { problems, source, text }；缺全部模板源或模板不含 FROM 均判红（不静默 SKIP）。
+ */
+export function resolveBuildProfileFixture(sources) {
+  const problems = [];
+  let chosen = null;
+  for (const rel of BUILD_PROFILE_COMMITTED_SOURCES) {
+    const text = sources?.[rel];
+    if (typeof text === 'string' && text.length > 0) {
+      chosen = { rel, text };
+      break;
+    }
+  }
+  if (!chosen) {
+    problems.push(`Q 缺已提交的 build-profile 模板源（${BUILD_PROFILE_COMMITTED_SOURCES.join(' / ')} 均不存在），无法构造 QA 夹具`);
+    return { problems, source: null, text: null };
+  }
+  if (!chosen.text.includes(FROM)) {
+    problems.push(`Q 已提交 build-profile 模板源 ${chosen.rel} 不含 ${FROM}（无法验证 QA bundleName 替换）`);
+  }
+  return { problems, source: chosen.rel, text: chosen.text };
+}
+
+/**
+ * 旧实现（R22-4）判红基线：`loadRepoData` 对 EXPECTED_QA_FILES 全部 `readText`，
+ * 包括被 gitignore 的 `build-profile.json5`；干净检出该文件不存在 ⇒ 抛错 ENOENT rc=1。
+ * 仅供 `--self-test` 与 R23 新门禁钉住旧缺陷，不再用于主跑。
+ */
+export function judgeLegacyBuildProfileRead(localText) {
+  const problems = [];
+  if (typeof localText !== 'string') {
+    problems.push(`旧实现强制 readText('${BUILD_PROFILE_REL}')：干净检出缺该 gitignore 文件 ⇒ ENOENT 失败（rc=1）`);
+  }
+  return problems;
+}
 
 export function parseApplyFiles(applyText) {
   const match = /const FILES\s*=\s*\[([\s\S]*?)\];/.exec(applyText);
@@ -123,6 +174,11 @@ export function runQaSandbox(input) {
   const problems = [];
   const files = parseApplyFiles(input.applyText);
   if (files === null) return { problems: ['sandbox：apply.mjs 无 FILES 清单'], applied: 0, restored: 0 };
+  for (const rel of EXPECTED_QA_FILES) {
+    if (typeof input.fixtures?.[rel] !== 'string') {
+      return { problems: [`sandbox：缺 QA 夹具源 ${rel}（build-profile 应由已提交模板派生）`], applied: 0, restored: 0 };
+    }
+  }
   const dir = mkdtempSync(join(tmpdir(), 'dshm-r22-qa-'));
   let applied = 0;
   let restored = 0;
@@ -376,7 +432,16 @@ function loadRepoData() {
     }
   }
   const fixtures = {};
-  for (const rel of EXPECTED_QA_FILES) fixtures[rel] = readText(rel);
+  for (const rel of EXPECTED_QA_FILES) {
+    if (rel === BUILD_PROFILE_REL) continue; // 被 gitignore 的本机文件：改由已提交模板源派生，不读本地
+    fixtures[rel] = readText(rel);
+  }
+  const buildProfileSources = {};
+  for (const rel of BUILD_PROFILE_COMMITTED_SOURCES) {
+    if (existsSync(join(ROOT, rel))) buildProfileSources[rel] = readText(rel);
+  }
+  const buildProfileFixture = resolveBuildProfileFixture(buildProfileSources);
+  if (buildProfileFixture.text !== null) fixtures[BUILD_PROFILE_REL] = buildProfileFixture.text;
   const phoneStrings = { base: loadStringMap('phone/src/main/resources/base/element/string.json'),
     en_US: loadStringMap('phone/src/main/resources/en_US/element/string.json') };
   for (const loc of PHONE_LOCALES) {
@@ -402,6 +467,9 @@ function loadRepoData() {
     readmeText: readText('tools/qa-identity/README.md'),
     profiles,
     fixtures,
+    buildProfileSources,
+    buildProfileFixture,
+    hasLocalBuildProfile: existsSync(join(ROOT, BUILD_PROFILE_REL)),
     phoneShell: readText('phone/src/main/ets/pages/WebApp.ets'),
     verifyText: readText('tools/dshm-verify.mjs'),
     phoneStrings,
@@ -412,6 +480,7 @@ function loadRepoData() {
 
 function runStatic(data) {
   const problems = [];
+  problems.push(...resolveBuildProfileFixture(data.buildProfileSources).problems);
   problems.push(...judgeQaIdentity(data));
   problems.push(...judgeGlass(data));
   problems.push(...judgePhoneLocales(data.phoneStrings));
@@ -450,6 +519,25 @@ function selfTest(data) {
         `const FILES = ['entry/src/main/ets/pages/WebApp.ets', 'AppScope/app.json5', 'build-profile.json5', 'entry/src/main/resources/base/profile/agent_config.json', 'entry/src/main/resources/base/profile/shortcuts_config.json', 'phone/src/main/resources/base/profile/agent_config.json', 'phone/src/main/resources/base/profile/shortcuts_config.json', 'tablet/src/main/resources/base/profile/agent_config.json', 'tablet/src/main/resources/base/profile/shortcuts_config.json'];`) }));
   add('Q README 退回 four files',
     judgeQaIdentity({ ...data, readmeText: data.readmeText.replace(/eight/gi, 'four') }));
+
+  /* Q（R23-12）：build-profile 夹具只来自已提交模板源，干净检出无本地文件也判绿 */
+  const portableText = data.buildProfileSources['build-profile.portable.json5'];
+  add('Q 干净检出（无本机 build-profile.json5）已提交模板源判绿',
+    resolveBuildProfileFixture({ 'build-profile.portable.json5': portableText }).problems, false);
+  add('Q 次选模板 tools/build-profile.template.json5 判绿',
+    resolveBuildProfileFixture({
+      'tools/build-profile.template.json5': data.buildProfileSources['tools/build-profile.template.json5'] ?? portableText
+    }).problems, false);
+  add('Q 缺全部已提交模板源判红',
+    resolveBuildProfileFixture({}).problems);
+  add('Q 已提交模板源不含 FROM 判红',
+    resolveBuildProfileFixture({ 'build-profile.portable.json5': portableText.replaceAll(FROM, 'com.example.other') }).problems);
+  add('Q 旧实现硬读 gitignore build-profile.json5（干净检出差集）判红',
+    judgeLegacyBuildProfileRead(undefined));
+  add('Q 旧实现在本机存在 build-profile.json5 时不判红（记录缺陷仅在干净检出触发）',
+    judgeLegacyBuildProfileRead(data.fixtures[BUILD_PROFILE_REL]), false);
+  add('Q 干净检出夹具（模板源）沙箱 apply→restore 判绿',
+    runQaSandbox({ ...data, fixtures: { ...data.fixtures, [BUILD_PROFILE_REL]: portableText } }).problems, false);
 
   /* G：旧玻璃误报与新判据 */
   add('G 旧玻璃判据误命中 PLUGIN_COMPAT_JS 表文本（旧门禁判红基线）',
@@ -544,8 +632,10 @@ if (isDirect) {
     for (const p of problems) console.error('  ✗ ' + p);
     process.exit(1);
   }
+  const fixtureSource = data.buildProfileFixture?.source ?? '(none)';
   const files = parseApplyFiles(data.applyText) ?? [];
   console.log(`✅ 通过：QA identity apply=${files.length} 文件（entry/phone/tablet profile + AppScope/build-profile），`
+    + `build-profile 夹具来源=${fixtureSource}（不读本机 gitignore 文件），`
     + `沙箱 apply ${sandbox.applied} / restore ${sandbox.restored} 逐字节回滚，未改应用源码；`
     + `玻璃诊断按实际桥暴露面判绿（PLUGIN_COMPAT_JS 能力表文本除外）；`
     + `phone 六语 CJK（非 ja 0 中文/全角，ja 仅 3 品牌键同 base）；`

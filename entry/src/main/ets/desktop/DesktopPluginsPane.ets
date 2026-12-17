@@ -1113,12 +1113,15 @@ export struct DesktopPluginsPane {
   }
 
   /**
-   * 是否有第三方包可能注册 `plugins.*` 贡献。
-   * 没有第三方时连探测面都不挂：官方配置 / 市场全部原生即时可用，也不会常驻 WebView。
-   * 有第三方才挂探测面，页面报 empty 后可选贡献位自己收起（见 DesktopPluginManagerSlot）。
+   * 是否有**已启用且文件可用**的第三方包可能注册 `plugins.*` 贡献。
+   * 没有第三方贡献时连探测面都不挂：官方配置 / 市场全部原生即时可用，也不会常驻 WebView。
+   * 停用或文件缺失（availability === 'missing'）的第三方包不会注册贡献，不能计入：
+   * 否则只留停用/缺失包时每条详情仍会挂 1vp 探针空转 45s（R23-1）。
+   * 有贡献才挂探测面，页面报 empty 后可选贡献位自己收起（见 DesktopPluginManagerSlot）。
    */
   private hasThirdPartyBundles(): boolean {
-    return this.bundles.some((row: DesktopPluginRow): boolean => !row.official);
+    return this.bundles.some((row: DesktopPluginRow): boolean => !row.official && row.enabled &&
+      row.availability !== 'missing');
   }
 
   /**
@@ -4420,7 +4423,8 @@ export struct DesktopPluginsPane {
    */
   @Builder
   private BundleActivationSlot() {
-    if (this.slotActivationBundle.length > 0) {
+    // R23-1：没有已启用的第三方贡献时整块不挂（不建槽位 → 不拉起整页 WebView / 空探针）。
+    if (this.slotActivationBundle.length > 0 && this.hasThirdPartyBundles()) {
       Column() {
         DesktopPluginManagerSlot({
           slot: DESKTOP_PLUGIN_MANAGER_SLOT_ACTIVATION,
@@ -6262,6 +6266,7 @@ export struct DesktopPluginsPane {
           .onClick((): void => { this.openInstall(); }).hoverEffect(HoverEffect.None)
       } else if (this.canManageCatalog() && this.tab === 'bundles') {
         DesktopPluginAddMenu({ host: this.host, surfaceUrl: this.surfaceUrl,
+          catalogEpoch: this.slotPluginEpoch,
           contributionsEnabled: this.hasThirdPartyBundles(),
           canAdd: !this.catalogBusy || this.catalogLoaded,
           onInstall: (): void => { this.openInstall(); }, onCreate: (): void => { this.onCreatePlugin(); } })

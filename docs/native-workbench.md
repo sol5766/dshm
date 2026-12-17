@@ -1193,3 +1193,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口/构建**：R22-M 登记 7 新门禁（含 tablet AI），全量 532 步/548 调用/522 通过/10 环境基线；`check-a11y-followup-4` 7→8、`check-visual-dark-impl-7` Timeline 锚点同步。首次 default 构建因 R22-2 `ListItem` 多子节点失败，R22-13 将 `ForEach` 上移到 List 层后 default 构建成功；phone 20.300s 成功；`update-device` rc=0，安装后 App 正常进入插件页；身份 restore（8 文件）。证据 `dist/acceptance/20261217-r22-device/verification.md`。
 - **下轮优先**：R22-8/R22-9 P2（插件菜单焦点、phone 回退弹层、BundleActivationSlot），再处理 8 语/platform 6 语、LOC-24、P-09/P-17/phone 决策与 P3 轮询优化。
 - **证据**：`dist/acceptance/20261218-r22-*`、`20261217-r22-lead/`、`20261217-r22-device/`、`agent-tasks-r22/`。
+
+### 2026-12-17 第 23 轮（续一百零八）：R22 审计 P2 清收
+
+- **基线**：`codex/arkts-ui` @ `0206ebe5`。R23-1 插件槽位门控（BundleActivationSlot slotEnabled、hasThirdPartyBundles 收紧、AddMenu catalogEpoch）；R23-2 原生面 9 按钮/菜单兜底行/Cordis 入口/设置帮助 focusBox、900ms→4s 心跳、hover 复位；R23-3 phone 回退弹层描边/对比度、模态焦点隔离、maxLines；R23-4 设置域 800ms 轮询三闸门（可见/active/前台）；R23-5 Conversation 等值短路/复用快照/Dock live 通道；R23-11 Timeline 标尺 id 与返回焦点；R23-12 check-phone-tools 干净检出 P1；R23-13 空探针 1.8s 宽限/15s 超时卸载；R23-14 设置预检刷新闸门；R23-15 Schedule 两栏 P1+焦点；R23-16 conversation-region 隐藏探针 focusable；R23-17 ExternalDirectory 模态隔离。
+- **审计**：R23-6 visual（V23-01 Timeline 返回焦点、7 文件 25 控件 focusBox、详情重建）；R23-7 performance（预检整页重载 P2、空探针常驻 P2，均已由 R23-13/14 修；P-09/P-17 待决策）；R23-8 plugin（BundleActivationSlot P2 已由 R23-1 修；Cordis PL-06/09、P1-1/deepseek/TextController 决策）；R23-9 l10n（check-phone-tools 干净检出 P1 已由 R23-12 修；8 语/platform 6 语/LOC-24/phone 权限等决策）；R23-10 keyboard（Schedule 两栏 P1 由 R23-15 修；conversation-region/ExternalDirectory P2 由 R23-16/17 修）。
+- **收口/构建**：R23-M 登记 12 新门禁（559 步/329 工具脚本/393 check/73 排除）；全量 **556 步、572 次调用、546 通过、10 项既有环境基线**；dead-code/design-tokens/settings-write 0；18 个改动 `.ets` 仅既有 `app.string.app_name` 误报；default `50.447 s`、phone `18.352 s` 成功；`update-device` rc=0，安装后 App 进入插件页正常；身份 restore（8 文件）。
+- **仍开放**：tablet/entry 回退目录弹层与 CloudSync 模态焦点隔离、插件 bootstrap 1vp 聚焦、SettingsDomainSlot Web 聚焦、维护/市场等 7 文件 25 控件 focusBox、R23-5 的 Dock/Conversation 真机帧率、R23-7 的 P-09/P-17、8 语/platform 6 语/LOC-24/phone InsightIntent/DATASYNC/notify_done、Cordis PL-06/09、P1-1/deepseek/TextController 待决策/签认。
+- **证据**：`dist/acceptance/20261218-r23-*`、`20261217-r23-lead/`、`20261217-r23-device/`、`agent-tasks-r23/`。

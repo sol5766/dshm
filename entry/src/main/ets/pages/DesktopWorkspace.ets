@@ -277,6 +277,8 @@ import { desktopRunningSidebarChildren, desktopSidebarAge, DesktopSidebarAgeUnit
 
 const DOMAIN: number = 0xD000;
 const TAG: string = 'DshDesktopWorkspace';
+// 外部目录模态的打开入口（侧栏头部加号）；模态关闭后焦点回到这个按钮。
+const EXTERNAL_DIRECTORY_TRIGGER_ID: string = 'desktopWorkspaceAddWorkspace';
 /**
  * 窗口标题事件（页面 → EntryAbility 的 eventHub 通道）。
  *
@@ -609,6 +611,8 @@ struct DesktopWorkspace {
   @State private externalDirectoryOwner: boolean = false;
   @State private externalDirectoryVisit: number = 0;
   private externalDirectorySerial: number = 0;
+  private externalDirectoryReturnFocus: string = '';
+  private externalDirectoryFocusTimer: number = -1;
   /**
    * 第三方原版设置分区目录（`id\u0001label` 的行格式）。
    *
@@ -1576,6 +1580,10 @@ struct DesktopWorkspace {
     if (this.pluginBootstrapSettleTimer !== -1) {
       clearTimeout(this.pluginBootstrapSettleTimer);
       this.pluginBootstrapSettleTimer = -1;
+    }
+    if (this.externalDirectoryFocusTimer >= 0) {
+      clearTimeout(this.externalDirectoryFocusTimer);
+      this.externalDirectoryFocusTimer = -1;
     }
     // 外观订阅与切色快照都属于本页面生命周期，销毁前必须收回，避免页面走掉后回调仍改状态。
     if (this.appearanceUnsubscribe !== undefined) {
@@ -5907,8 +5915,36 @@ struct DesktopWorkspace {
     if (stop === undefined) { ended(); }
   }
 
+  private externalDirectoryOpen(): boolean {
+    return this.externalDirectoryVisit > 0 && this.externalDirectoryCurrent(this.externalDirectoryVisit);
+  }
+
+  private openExternalDirectory(): void {
+    if (!this.externalDirectoryAvailable() || !this.readingFocused) { return; }
+    this.externalDirectoryReturnFocus = EXTERNAL_DIRECTORY_TRIGGER_ID;
+    this.externalDirectoryVisit = ++this.externalDirectorySerial;
+  }
+
   private closeExternalDirectory(): void {
-    if (this.externalDirectoryVisit > 0) { this.externalDirectoryVisit = 0; }
+    if (this.externalDirectoryVisit > 0) {
+      this.externalDirectoryVisit = 0;
+      this.restoreExternalDirectoryFocus();
+    }
+  }
+
+  /** 外部目录模态关闭后把焦点还给打开它的按钮（模态打开期间底层已 enabled(false)/no-hide-descendants）。 */
+  private restoreExternalDirectoryFocus(): void {
+    const target: string = this.externalDirectoryReturnFocus;
+    this.externalDirectoryReturnFocus = '';
+    if (!target) { return; }
+    if (this.externalDirectoryFocusTimer >= 0) { clearTimeout(this.externalDirectoryFocusTimer); }
+    this.externalDirectoryFocusTimer = setTimeout((): void => {
+      this.externalDirectoryFocusTimer = -1;
+      if (!this.pageActive || !this.pageVisible || !this.readingFocused || this.externalDirectoryVisit > 0 ||
+        this.settingsOpen || this.accountOnboarding.visible || this.accountDialog >= 0 || this.shortcutsOpen ||
+        this.renameOpen || this.searchOpen || this.pluginShellVisible()) { return; }
+      try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}
+    }, 60);
   }
 
   private withdrawExternalDirectory(): void {
@@ -10965,7 +11001,8 @@ struct DesktopWorkspace {
     .width(28).height(28).borderRadius(8).backgroundColor(this.chromeHoverFill('iconButton'))
     // WebUI 的 hover 只有 8% 白；ArkUI Button 默认再叠一层 20% 白，必须关掉内建 hover 效果。
     .hoverEffect(HoverEffect.None)
-    .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.accessibilityLabel(label)).onClick(action)
+    .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.accessibilityLabel(label))
+    .id(EXTERNAL_DIRECTORY_TRIGGER_ID).onClick(action)
     .onHover((hovered: boolean): void => { this.chromeHover('iconButton', hovered); })
   }
 
@@ -12075,7 +12112,7 @@ struct DesktopWorkspace {
           this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),
             (): void => {
               if (this.externalDirectoryAvailable() && this.readingFocused) {
-                this.externalDirectoryVisit = ++this.externalDirectorySerial;
+                this.openExternalDirectory();
               } else { this.addWorkspace(); }
             })
         }.width(28).height(28).enabled(this.directoryAccessGranted || this.externalDirectoryAvailable())
@@ -15193,7 +15230,11 @@ struct DesktopWorkspace {
   build() {
     // The ability color mode drives the workspace and its native material surfaces.
     Stack() {
-      this.WorkbenchContent()
+      // 外部目录模态打开期间：底层工作台不可聚焦/不可读屏（与账号引导同样的模态隔离，关闭即恢复）。
+      Stack() {
+        this.WorkbenchContent()
+      }.width('100%').height('100%').enabled(!this.externalDirectoryOpen())
+        .accessibilityLevel(this.externalDirectoryOpen() ? 'no-hide-descendants' : 'auto')
       // 整壳槽位注册探针：先聚合台账，再按清单挂载，未注册不启九份 ArkWeb。
       this.ShellSlotRegistryProbe()
       // 整壳槽位：九个第三方槽各按原生位置挂一块透明宿主，未注册时不出现。
@@ -15231,7 +15272,7 @@ struct DesktopWorkspace {
             this.data?.terminalClosures.retry(sessionId, id);
           } })
       }
-      if (this.externalDirectoryVisit > 0 && this.externalDirectoryCurrent(this.externalDirectoryVisit)) {
+      if (this.externalDirectoryOpen()) {
         DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,
           current: (visit: number): boolean => this.externalDirectoryCurrent(visit),
           close: (visit: number): void => {

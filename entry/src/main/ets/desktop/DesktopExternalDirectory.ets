@@ -1,8 +1,13 @@
 import { webview } from '@kit.ArkWeb';
+import { KeyCode } from '@kit.InputKit';
 import { Fs } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { externalDirectoryOrigin, externalDirectoryScript } from './DesktopExternalDirectoryScript';
+
+const EXTERNAL_DIRECTORY_CLOSE_ID: string = 'desktopExternalDirectoryClose';
+const EXTERNAL_DIRECTORY_PAGE_ID: string = 'desktopExternalDirectoryPage';
+const EXTERNAL_DIRECTORY_FOCUS_DELAY: number = 30;
 
 /** One authenticated external page, with no JS proxy, file picker or directory callbacks.
  * Only the stock workspace owner can adopt a selection, via the page's original Peer.
@@ -18,8 +23,10 @@ export struct DesktopExternalDirectory {
   private readonly page: webview.WebviewController = new webview.WebviewController();
   private timer: number = -1;
   private timeout: number = -1;
+  private focusTimer: number = -1;
   private alive: boolean = false;
   private committed: boolean = false;
+  private focusKey: string = EXTERNAL_DIRECTORY_CLOSE_ID;
 
   private valid(): boolean {
     return this.alive && !this.failed && this.current(this.visit);
@@ -36,9 +43,40 @@ export struct DesktopExternalDirectory {
   aboutToAppear(): void {
     this.alive = true;
     this.timeout = setTimeout((): void => { this.fail(); }, 20000);
+    // defaultFocus(true) 承接初始焦点；再补一次显式请求，保证遮罩层出现后焦点确实进入模态。
+    this.focusTimer = setTimeout((): void => {
+      this.focusTimer = -1;
+      try { this.getUIContext().getFocusController().requestFocus(EXTERNAL_DIRECTORY_CLOSE_ID); } catch (_) {}
+    }, EXTERNAL_DIRECTORY_FOCUS_DELAY);
   }
 
-  aboutToDisappear(): void { this.stop(); }
+  aboutToDisappear(): void {
+    clearTimeout(this.focusTimer);
+    this.focusTimer = -1;
+    this.stop();
+  }
+
+  /**
+   * 模态内 Tab 循环：加载期只停留在关闭钮（Web 不可聚焦/不可读）；
+   * 就绪后关闭钮与页面互转，页面内未被消费而冒泡到容器的 Tab 也兜回关闭钮，不逃逸到底层。
+   */
+  private externalDirectoryTabKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_TAB) { return false; }
+    const ids: string[] = this.ready ? [EXTERNAL_DIRECTORY_CLOSE_ID, EXTERNAL_DIRECTORY_PAGE_ID] :
+      [EXTERNAL_DIRECTORY_CLOSE_ID];
+    const shift: boolean = event.getModifierKeyState?.(['Shift']) === true;
+    const current: number = ids.indexOf(this.focusKey);
+    const next: number = current < 0 ? (shift ? ids.length - 1 : 0) :
+      (current + (shift ? ids.length - 1 : 1)) % ids.length;
+    try {
+      this.getUIContext().getFocusController().requestFocus(ids[next]);
+      this.focusKey = ids[next];
+    } catch (_) {
+      this.focusKey = EXTERNAL_DIRECTORY_CLOSE_ID;
+    }
+    event.stopPropagation();
+    return true;
+  }
 
   private fail(): void {
     if (!this.alive) { return; }
@@ -109,15 +147,19 @@ export struct DesktopExternalDirectory {
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
         Button($r('app.string.desktop_common_close')).key('desktopExternalDirectoryClose')
           .defaultFocus(true).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .id(EXTERNAL_DIRECTORY_CLOSE_ID)
+          .onFocus((): void => { this.focusKey = EXTERNAL_DIRECTORY_CLOSE_ID; })
+          .onKeyEvent((event: KeyEvent): boolean => this.externalDirectoryTabKey(event))
           .onClick((): void => { this.stop(); this.close(this.visit); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding(12)
       Stack() {
         if (!this.failed) {
           Web({ src: 'about:blank', controller: this.page, incognitoMode: true })
-            .key('desktopExternalDirectoryPage').width('100%').height('100%')
+            .key('desktopExternalDirectoryPage').id(EXTERNAL_DIRECTORY_PAGE_ID).width('100%').height('100%')
             .javaScriptAccess(true).domStorageAccess(true).databaseAccess(false)
             .fileAccess(false).geolocationAccess(false).mixedMode(MixedMode.None).multiWindowAccess(false)
             .opacity(this.ready ? 1 : 0).hitTestBehavior(this.ready ? HitTestMode.Default : HitTestMode.None)
+            .focusable(this.ready).onFocus((): void => { this.focusKey = EXTERNAL_DIRECTORY_PAGE_ID; })
             .accessibilityLevel(this.ready ? 'auto' : 'no-hide-descendants').clip(true)
             .runJavaScriptOnDocumentStart(this.scripts())
             .onControllerAttached((): void => { this.timer = setTimeout((): void => { this.load(); }, 20); })
@@ -149,6 +191,7 @@ export struct DesktopExternalDirectory {
             .fontColor($r('sys.color.font_secondary')).fontSize(Fs.SECONDARY)
         }
       }.layoutWeight(1).width('100%')
+        .onKeyEvent((event: KeyEvent): boolean => this.externalDirectoryTabKey(event))
     }.width('100%').height('100%').backgroundColor($r('app.color.workspace_canvas'))
       .hitTestBehavior(HitTestMode.Block)
       // Modal.tsx:67-69：role=dialog + aria-modal + aria-label=title；关闭钮承接初始焦点。
