@@ -333,7 +333,7 @@ const CHECKS = [
         "Button($r('app.string.desktop_plugin_install_retry_action'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })",
         "this.primaryFill('retry', true)",
         "key('desktopPluginInstallChangeRegistry')",
-        "Button($r('app.string.desktop_plugin_registry_change'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })"
+        "Button($r('app.string.desktop_plugin_registry_change'),\n          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })"
       ]) && hasAll(wide, [
         "Button($r('app.string.desktop_plugin_install_enable_now'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })",
         "key('desktopPluginInstallDoneClose')",

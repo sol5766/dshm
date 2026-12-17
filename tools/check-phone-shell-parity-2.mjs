@@ -45,6 +45,8 @@ function load() {
     cloud: read('platform/src/main/ets/view/CloudSyncSettings.ets'),
     base: read('phone/src/main/resources/base/element/string.json'),
     en: read('phone/src/main/resources/en_US/element/string.json'),
+    platformBase: read('platform/src/main/resources/base/element/string.json'),
+    platformEn: read('platform/src/main/resources/en_US/element/string.json'),
   };
 }
 
@@ -154,7 +156,7 @@ function evaluate(src) {
   need('N3', /@StorageProp\('dshConfigTick'\) @Watch\('onSystemConfigChanged'\)/.test(web), '页面未监听 dshConfigTick');
   const onCfg = extractMethod(web, 'onSystemConfigChanged');
   need('N3', /this\.splashDark = this\.systemAppearance\(\) === 'dark'/.test(onCfg), 'onSystemConfigChanged 未刷新 splashDark');
-  need('N3', /this\.systemBarApplied === ''/.test(onCfg), 'onSystemConfigChanged 未限定未接管态');
+  need('N3', /this\.phase !== WebPhase\.READY \|\| !this\.webThemeReported/.test(onCfg), 'onSystemConfigChanged 未限定未接管态（非 READY 或 web 未上报）');
 
   /* ---------- N4 扫描按钮语言热更新 ---------- */
   need('N4', /document\.documentElement\.lang/.test(scan) && /function scanTitles\(\)/.test(scan),
@@ -254,8 +256,25 @@ function evaluate(src) {
   const announce = extractMethod(cloud, 'announceNotice');
   need('AR-14', /announceForAccessibility' : 'announceForAccessibilityNotInterrupt'/.test(announce)
     && /accessibility\.sendAccessibilityEvent/.test(announce), 'announceNotice 未按错误/普通语气播报');
-  need('AR-14', /\.accessibilityText\('开启云同步'\)/.test(cloud), '开启云同步开关缺可读名');
-  need('AR-14', /\.accessibilityText\('同步已装插件'\)/.test(cloud), '同步已装插件开关缺可读名');
+  need('AR-14', /\.accessibilityText\(this\.syncA11yEnable\)/.test(cloud), '开启云同步开关缺可读名');
+  need('AR-14', /\.accessibilityText\(this\.syncA11yPlugins\)/.test(cloud), '同步已装插件开关缺可读名');
+  /* 第 12 轮：两条可读名资源化（platform HAR 自带 base/en） */
+  need('AR-14', /syncA11yEnable: Resource = \$r\('app\.string\.platform_cloud_sync_a11y_enable'\)/.test(cloud)
+    && /syncA11yPlugins: Resource = \$r\('app\.string\.platform_cloud_sync_a11y_plugins'\)/.test(cloud),
+    'CloudSyncSettings 开关可读名未走 platform 资源');
+  {
+    const pb = JSON.parse(src.platformBase);
+    const pe = JSON.parse(src.platformEn);
+    const find = (j, n) => (j.string || []).find((x) => x.name === n);
+    need('AR-14', find(pb, 'platform_cloud_sync_a11y_enable')?.value === '开启云同步'
+      && find(pb, 'platform_cloud_sync_a11y_plugins')?.value === '同步已装插件',
+      'platform base 资源缺 CloudSync 开关可读名');
+    need('AR-14', typeof find(pe, 'platform_cloud_sync_a11y_enable')?.value === 'string'
+      && find(pe, 'platform_cloud_sync_a11y_enable').value.length > 0
+      && !/[\u4e00-\u9fff]/.test(find(pe, 'platform_cloud_sync_a11y_enable').value)
+      && !/[\u4e00-\u9fff]/.test(find(pe, 'platform_cloud_sync_a11y_plugins')?.value || ''),
+      'platform en_US 资源缺 CloudSync 开关可读名或含中文');
+  }
   need('AR-14', /\.accessibilityText\(p\.name\)/.test(cloud), '插件复选框缺可读名');
   need('AR-14', /\.accessibilityLevel\('no'\)/.test(cloud), '遮罩未移出无障碍焦点树');
   /* 原有功能不回退 */
@@ -546,12 +565,13 @@ function sidebarBehavior(shim) {
 
 function themeFixture(web) {
   const names = ['applySystemBarTheme', 'samplePageBackground', 'schedulePageBackgroundResample',
-    'applyPageBackground', 'onSystemConfigChanged'];
+    'applyPageBackground', 'onSystemConfigChanged', 'replayPageBackground'];
   const methods = names.map((n) => extractMethod(web, n)).join('\n');
   const src = stripTs(`class Probe {
   pageBg = '';
   pageBgMode = '';
   systemBarApplied = '';
+  webThemeReported = false;
   themeMode = '';
   windowBg = '';
   phase = 'ready';
@@ -643,21 +663,27 @@ function themeBehavior(web) {
   assert.equal(p.pageBg, '', '旧主题采样回调把旧色写回了');
   assert.equal(p.pageBgMode, '');
 
-  /* N3：系统切深浅且页面未接管（systemBarApplied===''）⇒ splashDark 与窗口外观立即刷新 */
+  /* N3：系统切深浅且页面未接管（非 READY / web 主题桥未上报）⇒ splashDark 与窗口外观立即刷新 */
   f = themeFixture(web);
   p = f.make();
   p.phase = 'booting';
   p.everReady = false;
   p.fakeSystem = 'dark';
   p.systemBarApplied = '';
+  p.webThemeReported = false;
   p.onSystemConfigChanged();
   assert.equal(p.splashDark, true, '系统切深色后 splashDark 未刷新');
   assert.equal(p.systemBarApplied, 'dark', '启动页未按系统新外观重放窗口外观');
+  /* 第 12 轮 P1：启动期第二次系统切换仍生效（旧判据 systemBarApplied==='' 会挡住第二次） */
+  p.fakeSystem = 'light';
+  p.onSystemConfigChanged();
+  assert.equal(p.systemBarApplied, 'light', '启动期第二次系统切换未生效');
 
-  /* N3：web 已接管（systemBarApplied 非空）⇒ 不覆盖 web 上报的外观 */
+  /* N3：web 已接管（READY + webThemeReported）⇒ 不覆盖 web 上报的外观，并按采样底色重放窗口底色 */
   f = themeFixture(web);
   p = f.make();
   p.phase = 'ready';
+  p.webThemeReported = true;
   p.themeMode = 'light';
   p.pageBg = '#FFFFFF';
   p.pageBgMode = 'light';
@@ -750,7 +776,7 @@ function selfTest(src) {
     arms.push({ name, red, fails });
   };
 
-  mutate('N1', (s) => { s.web = s.web.replace("      this.pageBg = '';\n      this.pageBgMode = '';\n      this.schedulePageBackgroundResample();", ''); });
+  mutate('N1', (s) => { s.web = s.web.replace('if (this.pageBgMode !== mode) {', 'if (false) {'); });
   mutate('N1', (s) => { s.web = s.web.replace('if (sampledMode !== this.themeMode) {', 'if (false) {'); });
   mutate('N2', (s) => { s.web = s.web.replace('setFlag(htmlEl, HANDHELD_CLASS, !desktop);', ''); });
   mutate('N2', (s) => { s.web = s.web.replace('if (on === has) { return; }', ''); });
@@ -772,7 +798,7 @@ function selfTest(src) {
   mutate('N8', (s) => { s.en = s.en.replace(/\{\s*"name": "desktop_webapp_pick_timeout",\s*"value": "[^"]*"\s*\},?/, ''); });
   mutate('N10', (s) => { s.web = s.web.replace('    if (existingDoc && existingDoc.isConnected && existingSheet && existingSheet.isConnected) {', '    if (false) {'); });
   mutate('N10', (s) => { s.web = s.web.replace('    if (!force && now - lastScanAt < SCAN_RETRY_MS) { return; }', ''); });
-  mutate('AR-14', (s) => { s.cloud = s.cloud.replace("                    .accessibilityText('开启云同步')\n", ''); });
+  mutate('AR-14', (s) => { s.cloud = s.cloud.replace('                    .accessibilityText(this.syncA11yEnable)\n', ''); });
   mutate('AR-14', (s) => { s.cloud = s.cloud.replace('this.noticeSeq += 1;', ''); });
   mutate('AR-14', (s) => { s.cloud = s.cloud.replace("        .accessibilityLevel('no')\n", ''); });
   mutate('AR-15', (s) => { s.web = s.web.replace('                .accessibilitySelected(index === this.workspaceBrowserRootIndex)\n', ''); });

@@ -510,7 +510,7 @@ export struct DesktopModelPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 4 }) {
         if (this.compactTrigger()) {
-          if (this.saving) { LoadingProgress().width(13).height(13) }
+          if (this.saving) { LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')) }
           else {
             Image($r('app.media.dsh_model_data_outline')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
           }
@@ -526,7 +526,7 @@ export struct DesktopModelPicker {
             Text(this.triggerEffortCaption()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
               .maxLines(1).fontColor($r('sys.color.font_tertiary'))
           }
-          if (this.saving) { LoadingProgress().width(13).height(13) }
+          if (this.saving) { LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')) }
           else {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
               .rotate({ angle: this.opened ? 180 : 0 }).accessibilityLevel('no')

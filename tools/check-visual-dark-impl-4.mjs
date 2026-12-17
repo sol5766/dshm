@@ -196,8 +196,11 @@ function judge(t) {
     absent('schedule', 'desktop_action_fill', 'SchedulePane 不得再消费旧系统蓝 desktop_action_fill');
     absent('schedule', 'HarmonyColor.ON_BRAND_TEXT', 'SchedulePane 主按钮不得残留品牌白字');
     // R9-2 D8-19 页签不回退
-    need('schedule', "Divider().strokeWidth(2).width('100%').color(selected ? $r('app.color.desktop_state_business_primary') : Color.Transparent)",
+    // R12-1 #8：选中底线保持 2px 圆角 Row + offset y1，不再用流布局 Divider（原会把文字顶到 13px）。
+    need('schedule', "if (selected) {\n          Row().width('100%').height(2).borderRadius(2)",
       '日程页签选中底线保持');
+    need('schedule', ".backgroundColor($r('app.color.desktop_state_business_primary')).offset({ y: 1 })",
+      '日程页签选中底线色/外探保持');
   }
 
   return problems;

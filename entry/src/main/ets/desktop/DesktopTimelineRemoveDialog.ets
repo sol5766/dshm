@@ -67,7 +67,7 @@ export struct DesktopTimelineRemoveDialog {
           activate: (): void => { this.perform(false); }
         })
         Blank()
-        if (this.busy) { LoadingProgress().width(18).height(18) }
+        if (this.busy) { LoadingProgress().width(18).height(18).color($r('sys.color.font_tertiary')) }
         DesktopDialogButton({
           label: $r('app.string.desktop_timeline_discussion_cancel'), variant: DesktopDialogButtonVariant.GHOST,
           isDisabled: this.busy, buttonKey: 'desktopTimelineRemoveCancel', activate: this.onClose

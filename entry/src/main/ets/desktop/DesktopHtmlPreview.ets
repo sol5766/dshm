@@ -211,7 +211,7 @@ export struct DesktopHtmlPreview {
         Text($r('app.string.desktop_html_preview_failed')).key('desktopHtmlPreviewProblem')
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(14)
       } else if (!this.loaded) {
-        LoadingProgress().width(25).height(25)
+        LoadingProgress().width(25).height(25).color($r('sys.color.font_tertiary'))
       }
     }.width('100%').height('100%')
   }

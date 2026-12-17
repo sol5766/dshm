@@ -236,7 +236,7 @@ export struct DesktopVoiceSettings {
         }
       } else if (this.connectionProblem === '') {
         Row({ space: 8 }) {
-          LoadingProgress().width(18).height(18)
+          LoadingProgress().width(18).height(18).color($r('sys.color.font_tertiary'))
           Text($r('app.string.desktop_voice_preparing')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         }
       }

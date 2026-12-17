@@ -141,7 +141,7 @@ export struct DesktopPlanPreviewPane {
   build() {
     Column() {
       if (this.loading) {
-        LoadingProgress().width(24).height(24).margin(12)
+        LoadingProgress().width(24).height(24).margin(12).color($r('sys.color.font_tertiary'))
           .key('desktopPlanPreviewLoading').id('desktopPlanPreviewLoading')
           .accessibilityText($r('app.string.desktop_plan_preview_loading'))
       } else if (this.failure !== undefined) {

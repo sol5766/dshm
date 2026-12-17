@@ -62,7 +62,7 @@
     },
     {
       "name": "desktop_plugin_list_missing_files",
-      "value": "文件缺失"
+      "value": "包不可用"
     },
     {
       "name": "desktop_plugin_list_not_installed",

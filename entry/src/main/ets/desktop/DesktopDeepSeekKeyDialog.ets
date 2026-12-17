@@ -68,6 +68,14 @@ export struct DesktopDeepSeekKeyDialog {
     return validation !== '' ? validation : this.failure;
   }
 
+  /** aria-invalid/aria-describedby 等价物：错误/当前失败原因随输入框重读时一并告知。 */
+  private feedbackDescription(): string {
+    const message = this.feedback();
+    if (message === '') { return ''; }
+    if (typeof message === 'string') { return message; }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(message.id) ?? '';
+  }
+
   private syncFeedbackAnnouncement(): void {
     const message = this.feedback();
     if (message === '') { this.announcedFeedback = ''; return; }
@@ -182,6 +190,7 @@ export struct DesktopDeepSeekKeyDialog {
           .onBlur((): void => { this.inputFocused = false; })
           .padding({ left: 10, right: this.draft.length > 0 && !this.busy ? 40 : 10 })
           .accessibilityText($r('app.string.desktop_deepseek_key_label'))
+          .accessibilityDescription(this.feedbackDescription())
           .onKeyPreIme((event: KeyEvent): boolean => this.dialogEscape(event))
           .onChange((value: string): void => {
             if (value === this.draft) { return; }

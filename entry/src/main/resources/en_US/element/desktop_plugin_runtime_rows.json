@@ -1,7 +1,7 @@
 {
   "string": [
-    { "name": "desktop_plugin_runtime_filter", "value": "Filter running plugins" },
-    { "name": "desktop_plugin_runtime_no_matches", "value": "No matching plugins" },
+    { "name": "desktop_plugin_runtime_filter", "value": "Filter components" },
+    { "name": "desktop_plugin_runtime_no_matches", "value": "No component matches." },
     { "name": "desktop_plugin_runtime_active", "value": "Running" },
     { "name": "desktop_plugin_runtime_pending", "value": "Waiting for dependencies" },
     { "name": "desktop_plugin_runtime_loading", "value": "Loading" },

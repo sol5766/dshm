@@ -239,6 +239,9 @@ export struct DesktopPermissionDefault {
           .onClick((): void => { this.confirmFullAccess(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 }).margin({ top: 20 })
     }.key('desktopDefaultPermissionRisk').width('100%').padding({ bottom: 24 })
+      // Modal.tsx:67-69：role=dialog + aria-modal + aria-label=title（风险确认框，保留现有 Escape/focusable）。
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText($r('app.string.desktop_default_permission_confirm_title'))
       .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 

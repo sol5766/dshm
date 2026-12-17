@@ -345,7 +345,10 @@ export struct DesktopCordisControl {
       Scroll() {
         Column({ space: 6 }) {
           if (this.problem) {
-            Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
+            // WebUI `CordisPanel.tsx:527-529` + `locales.ts:31`：`panel.readFailed`「读取插件清单失败：{message}」。
+            Text($r('app.string.desktop_cordis_read_failed', this.problem)).key('desktopCordisProblem')
+              .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
+              .accessibilityGroup(true)
           }
           if (this.group(true).length > 0) {
             Text($r('app.string.desktop_cordis_group_current')).fontSize(Fs.CAPTION)

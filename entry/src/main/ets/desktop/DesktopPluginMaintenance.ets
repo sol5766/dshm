@@ -35,6 +35,8 @@ export class DesktopPluginMaintenance {
   /** WebUI `versions.tsx:383-387`：目标变更是否带拒绝 code，及 code 本身（仅非 operation-error 才追加到回滚句）。 */
   problemHasError: boolean = false;
   problemCode: string = '';
+  /** WebUI `presentation.ts:115-120`：`unsupported-platform` 拒绝带出的平台 id 列表。 */
+  problemPlatforms: string[] = [];
   compatibility?: DesktopPluginCompatibilityProblem;
   resultStep: string = '';
   restore: string = '';
@@ -102,6 +104,7 @@ export class DesktopPluginMaintenance {
     this.problemFallback = undefined;
     this.problemHasError = false;
     this.problemCode = '';
+    this.problemPlatforms = [];
     this.compatibility = undefined;
     this.resultStep = '';
     this.restore = '';
@@ -154,6 +157,9 @@ export class DesktopPluginMaintenance {
     this.problemFallback = this.problem !== '' ? undefined : problem.fallback;
     this.problemHasError = error !== undefined;
     this.problemCode = getString(error, 'code') ?? '';
+    this.problemPlatforms = (getArray(error, 'platforms') ?? [])
+      .map((item: Object): string => typeof item === 'string' ? item : '')
+      .filter((item: string): boolean => item !== '');
     this.resultStep = result.ok && this.action === 'update' ? getString(result.value, 'step') ?? '' : '';
     this.restore = getString(restore, 'application') ?? '';
     this.restoreReported = restore !== undefined;
@@ -197,6 +203,7 @@ export class DesktopPluginMaintenance {
     this.problemFallback = undefined;
     this.problemHasError = false;
     this.problemCode = '';
+    this.problemPlatforms = [];
     this.compatibility = undefined;
     this.resultStep = '';
     this.restore = '';

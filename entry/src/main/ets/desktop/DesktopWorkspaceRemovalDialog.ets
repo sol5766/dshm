@@ -88,7 +88,7 @@ export struct DesktopWorkspaceRemovalDialog {
         .fontColor($r('sys.color.font_primary')).width('100%')
       if (this.pending) {
         Row({ space: 8 }) {
-          LoadingProgress().width(16).height(16).accessibilityLevel('no')
+          LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
           Text(this.labels().removePending).key('desktopWorkspaceRemovalPending')
             .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         }.width('100%')

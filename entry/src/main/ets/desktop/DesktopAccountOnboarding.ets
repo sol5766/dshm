@@ -74,6 +74,12 @@ export struct DesktopAccountOnboarding {
   @State private viewportWidth: number = 1000;
   @State private viewportHeight: number = 640;
   @State private hoveredCard: string = '';
+  @State private hoveredAction: string = '';
+  @State private hoveredFooter: string = '';
+
+  private actionActive(enabled: boolean): boolean {
+    return enabled && !this.finishing;
+  }
 
   /** DesktopOnboarding.tsx:141 `role="alert"`：保存失败出现时单次动态播报（SDK 无 live region）。 */
   private errorChanged(): void {
@@ -152,14 +158,25 @@ export struct DesktopAccountOnboarding {
   private Action(label: Resource, key: string, primary: boolean, enabled: boolean, onAction: () => void) {
     // WebUI 主按钮 Button.module.css:36-43 + design-platform.css `button-primary-fill` / `label-primary-foreground`：
     // 亮 #0F1115/#FFFFFF、暗 #F9FAFB/#0F1115；不再用系统品牌蓝 EMPHASIZED。
+    // WebUI OnboardingCreditStep.tsx:29-30 + Button.module.css:18-21,36-44,56-66 + DesktopOnboarding.module.css:116-118：
+    // primary hover button-primary-hover、outline hover 叠 interactive-bg-hover、禁用 opacity .4、关系统高亮。
     Button(label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
       .key(key).width('100%').height(44).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-      .backgroundColor(primary ? $r('app.color.desktop_action_fill') : $r('app.color.workspace_panel'))
+      .backgroundColor(primary ?
+        (this.hoveredAction === key && this.actionActive(enabled) ?
+          $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill')) :
+        (this.hoveredAction === key && this.actionActive(enabled) ?
+          $r('app.color.desktop_surface_hover') : $r('app.color.workspace_panel')))
       .border({ width: primary ? 0 : 0.5, color: $r('app.color.workspace_border') })
       .borderRadius(Radius.M)
       .fontColor(primary ? $r('app.color.desktop_surface_label_primary_foreground') : $r('sys.color.font_primary'))
+      .opacity(this.actionActive(enabled) ? 1 : 0.4)
+      .onHover((hovered: boolean): void => {
+        if (hovered && this.actionActive(enabled)) { this.hoveredAction = key; }
+        else if (this.hoveredAction === key) { this.hoveredAction = ''; }
+      })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .enabled(enabled && !this.finishing).onClick(onAction).hoverEffect(HoverEffect.Auto)
+      .enabled(this.actionActive(enabled)).onClick(onAction).hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -316,22 +333,34 @@ export struct DesktopAccountOnboarding {
   @Builder
   private Footer() {
     Row({ space: 10 }) {
+      // WebUI DesktopOnboarding.module.css:244-247：footer 两个纯文字钮透明底、hover 只把 label-tertiary 提到 label-primary，无系统灰底。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 10 }) {
           Image($r('app.media.dsh_account_onboarding_back')).width(17).height(14).supportSvg2(true)
             .accessibilityLevel('no')
           Text($r('app.string.desktop_account_onboarding_back')).fontSize(Fs.TITLE_S).lineHeight(32)
-            .fontColor($r('sys.color.font_secondary'))
+            .fontColor(this.hoveredFooter === 'back' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }
       }.key('desktopAccountOnboardingBack').height(40).borderRadius(Radius.S).enabled(!this.finishing)
+      .opacity(this.finishing ? 0.4 : 1)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .accessibilityText($r('app.string.desktop_account_onboarding_back')).onClick(this.onBack).hoverEffect(HoverEffect.Auto)
+      .onHover((hovered: boolean): void => {
+        if (hovered && !this.finishing) { this.hoveredFooter = 'back'; }
+        else if (this.hoveredFooter === 'back') { this.hoveredFooter = ''; }
+      })
+      .accessibilityText($r('app.string.desktop_account_onboarding_back')).onClick(this.onBack).hoverEffect(HoverEffect.None)
       Blank()
       Button($r('app.string.desktop_account_onboarding_skip'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountOnboardingSkip').height(40).borderRadius(Radius.S).fontSize(Fs.TITLE_S)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .fontColor($r('sys.color.font_secondary')).enabled(!this.finishing).onClick(this.onSkip).hoverEffect(HoverEffect.Auto)
+        .fontColor(this.hoveredFooter === 'skip' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+        .enabled(!this.finishing).opacity(this.finishing ? 0.4 : 1)
+        .onHover((hovered: boolean): void => {
+          if (hovered && !this.finishing) { this.hoveredFooter = 'skip'; }
+          else if (this.hoveredFooter === 'skip') { this.hoveredFooter = ''; }
+        })
+        .onClick(this.onSkip).hoverEffect(HoverEffect.None)
     }.width('100%').height(52).constraintSize({ maxWidth: 1210 }).padding({ left: 16, right: 16 })
   }
 

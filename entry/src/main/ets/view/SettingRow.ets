@@ -726,6 +726,8 @@ export struct SettingRow {
           .systemMaterial(controlMaterial())
           // WebUI 的 CHOICE 是贴着值框展开的 select；原生此前走居中 Sheet，离控件很远且层级突兀。
           .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
+          // 只读/不可写/无可选项时与 Toggle 一致地禁用：不进 Tab 序列、不弹无效菜单（fields.tsx:86,104 disabled）。
+          .enabled(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0)
           // 键盘可达：Button 默认带按钮角色与 Enter/Space 触发；补可读名与焦点环（PreferenceRow.tsx:31-38）。
           .accessibilityText(this.valueLabelOf(this.item))
           .accessibilityDescription(this.labelOf(this.item))
@@ -745,6 +747,10 @@ export struct SettingRow {
         .borderRadius(Radius.M)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .systemMaterial(controlMaterial())
+        // 只读项禁用（不退化为可聚焦死按钮）；字段名/当前值语义与 CHOICE 同口径（fields.tsx:68,95-104）。
+        .enabled(!this.item.readOnly)
+        .accessibilityText(this.labelOf(this.item))
+        .accessibilityDescription(this.structValueText(this.item))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(() => {
           if (!this.item.readOnly) {
@@ -768,6 +774,11 @@ export struct SettingRow {
         .borderRadius(Radius.M)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .systemMaterial(controlMaterial())
+        // 只读项禁用；补字段名与当前值语义（fields.tsx:68,95-104）。
+        .enabled(!this.item.readOnly)
+        .accessibilityText(this.labelOf(this.item))
+        .accessibilityDescription(this.item.textValue.length > 0 ? this.item.textValue :
+          this.resText($r('app.string.settings_not_set')))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(() => {
           if (!this.item.readOnly) {

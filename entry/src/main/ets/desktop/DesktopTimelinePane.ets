@@ -60,6 +60,17 @@ const DESKTOP_TL_TAB_COUNT_FONT = 9.75; // token-exempt: WebUI .timeline-tab-cou
 const DESKTOP_TL_TAB_COUNT_LINE = 10; // token-exempt: WebUI .timeline-tab-count line-height 1
 const DESKTOP_TL_REPORT_TIME_FONT = 10.4; // token-exempt: WebUI .timeline-report-link time .8em
 const DESKTOP_TL_REPORT_TIME_LINE = 16; // token-exempt: WebUI .8em * 1.5 ≈ 15.6
+// 任务树（WebUI timeline.css:149-152）：每级 ul 的 margin-inline-start 11 + border-inline-start 1.5 + padding-inline-start 12 = 24.5；
+// 顶层 ul 也参与，.timeline-task padding 4 → 行内容起点 28.5 + 24.5*depth，竖线在 11 + 24.5*k，横杈从竖线右缘 12.5 + 24.5*depth 起长 12。
+const DESKTOP_TL_TREE_STEP = 24.5; // token-exempt: WebUI timeline.css:149 11 + 1.5 + 12
+const DESKTOP_TL_TREE_CONTENT_BASE = 28.5; // token-exempt: WebUI timeline.css:149-152 24.5 + padding 4
+const DESKTOP_TL_TREE_LINE_BASE = 11; // token-exempt: WebUI timeline.css:149 顶层 ul border-inline-start 位置
+const DESKTOP_TL_TREE_BRANCH_BASE = 12.5; // token-exempt: WebUI timeline.css:151 横杈起点 = 11 + 1.5
+const DESKTOP_TL_EM78_FONT = 10.14; // token-exempt: WebUI timeline.css:162,166 .78em * 13
+const DESKTOP_TL_PERCENT_MIN_WIDTH = 45; // token-exempt: WebUI timeline.css:166 min-width 8ch ≈ 45px
+const DESKTOP_TL_H2_FONT = 13.65; // token-exempt: WebUI timeline.css:230 h2 1.05em * 13
+const DESKTOP_TL_MUTED_FONT = 11.05; // token-exempt: WebUI timeline.css:67,229 .85em * 13
+const DESKTOP_TL_META_FONT = 10.4; // token-exempt: WebUI timeline.css:279 .timeline-report-meta .8em * 13
 
 @Component
 export struct DesktopTimelinePane {
@@ -130,7 +141,9 @@ export struct DesktopTimelinePane {
   @State private hoveredTask: string = '';
   @State private hoveredReport: string = '';
   @State private hoveredSubReports: boolean = false;
-  @State private subReportsOpen: boolean = true;
+  @State private subReportsOpen: boolean = false;
+  @State private reportRowHeight: number = 0;
+  @State private hoveredDetailBack: boolean = false;
   @State private acknowledgedControls: Object[] = [];
   private controlTimer: number = -1;
   private controlAttempt?: TimelineControlAttempt;
@@ -930,7 +943,9 @@ export struct DesktopTimelinePane {
             .key('desktopTimelineDiscuss').height(30).enabled(this.canWrite() && !this.discussionDraft.busy)
             .focusOnTouch(false).focusBox(desktopFocusBox())
             .accessibilitySelected(this.isDiscussionOpen(scope)).onClick((): void => { this.toggleDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
-          if (this.editBusy || this.discussionDraft.busy) { LoadingProgress().width(16).height(16) }
+          if (this.editBusy || this.discussionDraft.busy) {
+            LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary'))
+          }
         }.width('100%')
         if (this.discussionDraft.notice) {
           Text(this.discussionDraft.notice).key('desktopTimelineDiscussionStatus').width('100%')
@@ -990,16 +1005,18 @@ export struct DesktopTimelinePane {
 
   @Builder
   private TaskRow(tree: DesktopTimelineTree, task: DesktopTimelineTask) {
-    // WebUI timeline.css:149-163：嵌套 ul 每级 margin-inline-start 11 + border-inline-start 1.5 + padding-inline-start 12
-    // （约 23px/级）；每行 li:before 在 top:26px 画 12px 横杈；任务行 gap 6、min-height 52、r12、padding 4、hover bg-layer-1。
+    // WebUI timeline.css:149-152：顶层与嵌套 ul 每级 margin-inline-start 11 + border-inline-start 1.5 + padding-inline-start 12
+    // （24.5px/级）；行内容起点 28.5 + 24.5*depth；竖线含根级 k=0..depth 在 x=11+24.5*k；li:before top:26 长 12、
+    // 起点 = 竖线右缘 11+1.5+24.5*depth；任务行 gap 6、min-height 52、r12、padding 4、hover bg-layer-1。
     Stack({ alignContent: Alignment.TopStart }) {
       ForEach(this.taskGuides(task.depth), (index: number): void => {
         Row().width(1.5).height('100%').backgroundColor($r('app.color.desktop_timeline_line'))
-          .position({ x: 8 + index * 23 + 11, y: 0 }).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+          .position({ x: DESKTOP_TL_TREE_LINE_BASE + index * DESKTOP_TL_TREE_STEP, y: 0 })
+          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
       }, (index: number): string => String(index))
       if (task.depth > 0) {
         Row().width(12).height(1.5).backgroundColor($r('app.color.desktop_timeline_line'))
-          .position({ x: 8 + (this.taskIndentLevel(task.depth) - 1) * 23 + 11, y: 26 })
+          .position({ x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26 })
           .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
       }
       Row({ space: 6 }) {
@@ -1010,6 +1027,9 @@ export struct DesktopTimelinePane {
               .rotate({ angle: this.isFolded(task.id) ? 0 : 90 }).accessibilityLevel('no')
           }.width(20).height(28).padding(0).key('desktopTimelineFold-' + task.id)
             .focusOnTouch(false).focusBox(desktopFocusBox())
+            // WebUI TaskTree.tsx:181-188：aria-expanded={expanded}。
+            .accessibilityStateDescription(this.isFolded(task.id) ?
+              $r('app.string.desktop_a11y_section_collapsed') : $r('app.string.desktop_a11y_section_expanded'))
             .accessibilityText($r('app.string.desktop_a11y_timeline_fold', task.title)).onClick((): void => { this.fold(task.id); }).hoverEffect(HoverEffect.None)
         } else {
           // WebUI timeline.css:154-158：叶子 20×28 容器；done 为 14px 对勾，其余 6×6 空心环（仅 active 实心）。
@@ -1027,7 +1047,8 @@ export struct DesktopTimelinePane {
         }
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Column({ space: 4 }) {
-            Text(task.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).width('100%')
+            // WebUI timeline.css:160-161 `.timeline-task-title>span` 不设字号字重 → 继承 .dsh-timeline 13/400。
+            Text(task.title).fontSize(Fs.COMPACT).fontWeight(FontWeight.Normal).width('100%')
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             Row({ space: 6 }) {
               // WebUI Tag（Tag.module.css:4-52）+ status.ts:2-8 tone 映射；任务行内 11/16、0 6 内距、999 药丸、500 字重。
@@ -1042,7 +1063,7 @@ export struct DesktopTimelinePane {
                   .backgroundColor(this.taskPriorityBackground(task.priority))
               }
               if (task.note) {
-                Text(task.note).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+                Text(task.note).fontSize(DESKTOP_TL_EM78_FONT).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               }
             }.width('100%').alignItems(VerticalAlign.Center)
@@ -1056,10 +1077,11 @@ export struct DesktopTimelinePane {
             parts: this.segmentedProgress ? task.parts : undefined, decimals: this.progressDecimals,
             progressKey: 'desktopTimelineTaskProgress-' + task.id })
         }.width(40)
-        Text(desktopTimelinePercent(task.progress, this.progressDecimals) + '%').fontSize(Fs.MICRO)
-          .fontColor($r('sys.color.font_secondary')).constraintSize({ minWidth: 52 }).textAlign(TextAlign.End)
+        Text(desktopTimelinePercent(task.progress, this.progressDecimals) + '%').fontSize(DESKTOP_TL_EM78_FONT)
+          .fontColor($r('sys.color.font_secondary')).constraintSize({ minWidth: DESKTOP_TL_PERCENT_MIN_WIDTH }).textAlign(TextAlign.End)
       }.width('100%').constraintSize({ minHeight: 52 }) // token-exempt: WebUI .timeline-task min-height 52
-        .padding({ left: 8 + this.taskIndentLevel(task.depth) * 23, right: 4, top: 4, bottom: 4 })
+        .padding({ left: DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP,
+          right: 4, top: 4, bottom: 4 })
         .borderRadius(Radius.M)
         .backgroundColor(this.hoveredTask === task.id ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
         .onHover((hovered: boolean): void => {
@@ -1076,7 +1098,8 @@ export struct DesktopTimelinePane {
   private taskGuides(depth: number): number[] {
     const guides: number[] = [];
     const level = this.taskIndentLevel(depth);
-    for (let index = 0; index < level; index++) { guides.push(index); }
+    // 含根级竖线：WebUI `.timeline-tasks ul` 顶层 ul 同样有 border-inline-start，共 depth+1 条。
+    for (let index = 0; index <= level; index++) { guides.push(index); }
     return guides;
   }
 
@@ -1624,8 +1647,9 @@ export struct DesktopTimelinePane {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 8 }) {
         Circle({ width: 6, height: 6 }).fill(this.levelColor(report.level)).accessibilityLevel('no')
+        // WebUI timeline.css:44,266-269：.timeline-report-link 未设字号，继承 .dsh-timeline 13px。
         Text(report.progress[0] || $r('app.string.desktop_timeline_report_label')).layoutWeight(1)
-          .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).maxLines(1)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary')).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(desktopTimelineDuration(report.end - report.start)).fontSize(DESKTOP_TL_REPORT_TIME_FONT)
           .lineHeight(DESKTOP_TL_REPORT_TIME_LINE).fontColor($r('sys.color.font_secondary'))
@@ -1650,15 +1674,18 @@ export struct DesktopTimelinePane {
     Stack({ alignContent: Alignment.TopStart }) {
       this.ReportLinkBody(report, key)
       // hover 层：不透明 12% 等级底覆盖 6% 等级底（等价替换），同描边；事件穿透到下方按钮。
-      if (this.hoveredReport === report.id) {
-        Row().width('100%').height('100%').borderRadius(Radius.M)
+      // 高度取 Stack 实测值（button 撑开），避免在自适应高度父容器中写 height('100%') 拉伸/塌陷。
+      if (this.hoveredReport === report.id && this.reportRowHeight > 0) {
+        Row().width('100%').height(this.reportRowHeight).borderRadius(Radius.M)
           .backgroundColor(this.levelHover(report.level))
           .borderWidth({ left: 3, top: 0.5, right: 0.5, bottom: 0.5 })
           .borderColor({ left: this.levelColor(report.level), top: this.levelBorder(report.level),
             right: this.levelBorder(report.level), bottom: this.levelBorder(report.level) })
           .hitTestBehavior(HitTestMode.None).accessibilityLevel('no').hoverEffect(HoverEffect.None)
       }
-    }.width('100%')
+    }.width('100%').onAreaChange((_old: Area, area: Area): void => {
+      this.reportRowHeight = Number(area.height);
+    })
   }
 
   private revisionProgress(row: Object): string {
@@ -1680,6 +1707,8 @@ export struct DesktopTimelinePane {
         }
       }.key('desktopTimelineTaskHistoryToggle').borderRadius(Radius.M).height(34)
       .focusOnTouch(false).focusBox(desktopFocusBox())
+      .accessibilityStateDescription(this.historyKey === key ?
+        $r('app.string.desktop_a11y_section_expanded') : $r('app.string.desktop_a11y_section_collapsed'))
       .onClick((): void => { this.historyKey = this.historyKey === key ? '' : key; }).hoverEffect(HoverEffect.Auto)
       if (this.historyKey === key) {
         if (task.history.length === 0) {
@@ -1750,46 +1779,58 @@ export struct DesktopTimelinePane {
 
   @Builder
   private ReportSection(title: Resource, lines: string[]) {
+    // WebUI timeline.css:55-56,277-278：h4 继承 13/500、margin-block 12px 4px；ul padding-inline-start 20、li margin 6px 0。
     if (lines.length > 0) {
-      Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY).width('100%')
-      ForEach(lines, (line: string): void => {
-        Text('• ' + line).fontSize(Fs.COMPACT).width('100%').copyOption(CopyOptions.LocalDevice)
-      }, (line: string, index: number): string => String(index) + ':' + line)
+      Column({ space: 0 }) {
+        Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.COMPACT).width('100%')
+          .margin({ top: 12, bottom: 4 })
+        Column({ space: 6 }) {
+          ForEach(lines, (line: string): void => {
+            Text('• ' + line).fontSize(Fs.COMPACT).width('100%').copyOption(CopyOptions.LocalDevice)
+          }, (line: string, index: number): string => String(index) + ':' + line)
+        }.width('100%').padding({ left: 20 })
+      }.width('100%').alignItems(HorizontalAlign.Start)
     }
   }
 
   @Builder
   private ReportDetail(report?: DesktopTimelineReport) {
-    Column({ space: 9 }) {
+    Column({ space: 8 }) {
       if (report !== undefined) {
-        Text($r('app.string.desktop_timeline_level', report.level + 1)).width('100%')
-          .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)
+        // 页头（返回钮 + 「报告 · 第 N 级」+ 时长）在 build() 的 detail header 行，与 WebUI DetailHeader 同排。
         Text(this.time(report.start) + ' – ' + this.time(report.end)).width('100%')
-          .fontColor($r('sys.color.font_secondary')).fontSize(Fs.CAPTION)
-        Text($r('app.string.desktop_timeline_tool_calls', report.toolCount)).fontSize(Fs.CAPTION)
-        if (report.savedPeriod !== undefined) {
-          Text($r('app.string.desktop_timeline_saved_period', desktopTimelineDuration(report.savedPeriod))).fontSize(Fs.CAPTION)
-        }
-        if (report.workMs !== undefined && report.workMs !== report.savedPeriod) {
-          Text($r('app.string.desktop_timeline_work_duration', desktopTimelineDuration(report.workMs))).fontSize(Fs.CAPTION)
-        }
+          .fontColor($r('sys.color.font_secondary')).fontSize(DESKTOP_TL_MUTED_FONT)
+        // WebUI ReportDetails.tsx:67-73 + timeline.css:279：单段可换行元信息（.8em、secondary、· 分隔）。
+        Flex({ wrap: FlexWrap.Wrap }) {
+          Text($r('app.string.desktop_timeline_tool_calls', report.toolCount))
+            .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
+          if (report.savedPeriod !== undefined) {
+            Text(' · ').fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
+            Text($r('app.string.desktop_timeline_saved_period', desktopTimelineDuration(report.savedPeriod)))
+              .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
+          }
+          if (report.workMs !== undefined && report.workMs !== report.savedPeriod) {
+            Text(' · ').fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
+            Text($r('app.string.desktop_timeline_work_duration', desktopTimelineDuration(report.workMs)))
+              .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
+          }
+        }.width('100%')
         this.ReportSection($r('app.string.desktop_timeline_report_progress'), report.progress)
         this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties)
         this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions)
         if (report.children.length > 0) {
-          // WebUI ReportDetails.tsx:86-112 `<details>` + timeline.css:264（容器上 16 内 10 + 0.5 border-l1）、
+          // WebUI ReportDetails.tsx:86-112 `<details>`（无 open 属性 → 默认折叠）+ timeline.css:264（容器上 16 内 10 + 0.5 border-l1）、
           // :243（summary h30、4/6 内距、r12、label-secondary，hover label-primary + interactive-bg-hover）、:265（列表 8px gap）。
+          // summary 文本为纯文本「children · n」；保留 12px chevron 作为浏览器默认 marker 的近似（旋转 90° 表展开）。
           Column({ space: 0 }) {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Row({ space: 6 }) {
+              Row({ space: 4 }) {
                 Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
                   .fillColor(this.hoveredSubReports ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
                   .rotate({ angle: this.subReportsOpen ? 90 : 0 }).accessibilityLevel('no')
-                Text($r('app.string.desktop_timeline_child_reports'))
+                Text($r('app.string.desktop_visual_followup_r12_timeline_child_reports_count', report.children.length))
                   .fontSize(Fs.SECONDARY).fontColor(this.hoveredSubReports ? $r('sys.color.font_primary') :
                     $r('sys.color.font_secondary'))
-                Text(' · ' + report.children.length).fontSize(Fs.SECONDARY)
-                  .fontColor(this.hoveredSubReports ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
               }.alignItems(VerticalAlign.Center)
             }.key('desktopTimelineChildReportsToggle').constraintSize({ minHeight: 30 })
               .padding({ left: 6, right: 6, top: 4, bottom: 4 }).borderRadius(Radius.M)
@@ -1848,11 +1889,37 @@ export struct DesktopTimelinePane {
         .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
         .margin({ bottom: 20 })
       if (this.target() !== undefined) {
-        Row() {
-          Button($r('app.string.desktop_timeline_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineDetailBack').id(TIMELINE_DETAIL_BACK_ID).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
-            .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto)
-        }.width('100%')
+        if (this.tab === 'reports' && this.report(this.target()?.id ?? '') !== undefined) {
+          // WebUI DetailHeader.tsx:10-30 + timeline.css:229-231：返回 18px chevron 图标钮（30×30、p5、r12、负 6 外边距）
+          // 与标题 h2（1.05em/500、flex:1）、右侧时长（.timeline-muted .85em、secondary）同排，header gap 8、下边距 12。
+          // 外层 Column 已有 space 8，这里补 margin-bottom 4 合计 12。
+          Row({ space: 8 }) {
+            Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Image($r('app.media.dsh_browser_chevron_left_outline')).width(18).height(18).supportSvg2(true)
+                .fillColor(this.hoveredDetailBack ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                .accessibilityLevel('no')
+            }.key('desktopTimelineDetailBack').id(TIMELINE_DETAIL_BACK_ID).width(30).height(30).padding(5)
+              .margin({ left: -6 }).borderRadius(Radius.M)
+              .backgroundColor(this.hoveredDetailBack ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
+              .focusOnTouch(false).focusBox(desktopFocusBox())
+              .accessibilityText($r('app.string.desktop_timeline_back'))
+              .onHover((hovered: boolean): void => { this.hoveredDetailBack = hovered; }).hoverEffect(HoverEffect.None)
+              .onClick((): void => { this.back(); })
+            Text($r('app.string.desktop_visual_followup_r12_timeline_rollup_level',
+              this.report(this.target()?.id ?? '')!.level + 1)).layoutWeight(1)
+              .fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(desktopTimelineDuration(this.report(this.target()?.id ?? '')!.end -
+              this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)
+              .fontColor($r('sys.color.font_secondary'))
+          }.width('100%').alignItems(VerticalAlign.Center).margin({ bottom: 4 })
+        } else {
+          Row() {
+            Button($r('app.string.desktop_timeline_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .key('desktopTimelineDetailBack').id(TIMELINE_DETAIL_BACK_ID).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
+              .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto)
+          }.width('100%')
+        }
       }
       if (this.failed || this.linkLost) {
         Row({ space: 6 }) {

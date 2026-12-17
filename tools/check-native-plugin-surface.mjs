@@ -12919,7 +12919,8 @@ if (process.argv.includes('--self-test')) {
     /never block the native tray/, 'unready trajectory plugin');
 
   const trayFillDropped = conversationPane.replace(
-    "            .width('100%').height('100%')\n            // 整面替换（wave6）", '            // 整面替换（wave6）');
+    "              .width('100%').height('100%')\n              // 整面替换（wave6）", '              // 整面替换（wave6）').replace(
+    "          }.width('100%').height('100%')\n            .enabled(!this.trajectoryPluginReady)", "          }\n            .enabled(!this.trajectoryPluginReady)");
   assert.ok(trayFillDropped !== conversationPane, 'expected the native tray fill anchor was not found');
   expectRed(() => checkConversationBodyOverlay(trayFillDropped),
     /native tray must fill the same Stack/, 'native tray size');

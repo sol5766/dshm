@@ -36,6 +36,15 @@ export struct DesktopPiAiModelDiscovery {
   @State private searchPending: boolean = false;
   @State private searchFailed: boolean = false;
   @State private closeHovered: boolean = false;
+  @State private hoveredButton: string = '';
+
+  private fetchEnabled(): boolean {
+    return this.host !== undefined && !this.unavailable && !this.probing && this.blockedLabel() === '';
+  }
+
+  private applyEnabled(): boolean {
+    return !this.searchPending && !this.wouldClear();
+  }
   private active: boolean = false;
   private announcedProbe: string = '';
   private announcedSearch: string = '';
@@ -386,15 +395,33 @@ export struct DesktopPiAiModelDiscovery {
           .padding({ left: 24, right: 24 })
           .fontColor($r('sys.color.font_secondary'))
       }
+      // WebUI ModelListEditor.tsx:480-491 + Button.module.css:2-25,56-66：底部两钮均为 outline md（h36/r12/0 14/14 22/
+      // 0.5 border-l3/透明底，hover interactive-bg-hover），应用钮禁用（emptiesList/searchPending）opacity .4，非主蓝实底。
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_model_discover_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelDiscoveryCancel').height(36).borderRadius(Radius.M)
+        Button($r('app.string.desktop_model_discover_cancel'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopModelDiscoveryCancel').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+          .backgroundColor(this.hoveredButton === 'pickerCancel' ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .onHover((isHover: boolean): void => { this.hoveredButton = isHover ? 'pickerCancel' : ''; })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.closePicker(); }).hoverEffect(HoverEffect.Auto)
-        Button($r('app.string.desktop_model_discover_apply'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelDiscoveryApply').enabled(!this.searchPending && !this.wouldClear()).height(36).borderRadius(Radius.M)
+          .onClick((): void => { this.closePicker(); }).hoverEffect(HoverEffect.None)
+        Button($r('app.string.desktop_model_discover_apply'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopModelDiscoveryApply').enabled(this.applyEnabled()).height(36)
+          .padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+          .backgroundColor(this.hoveredButton === 'pickerApply' && this.applyEnabled() ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .opacity(this.applyEnabled() ? 1 : 0.4)
+          .onHover((isHover: boolean): void => {
+            this.hoveredButton = isHover && this.applyEnabled() ? 'pickerApply' : '';
+          })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.applySelection(); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.applySelection(); }).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 24 })
     }.key('desktopModelDiscoveryDialog').width('100%')
       .accessibilityRole(AccessibilityRoleType.DIALOG)
@@ -416,14 +443,24 @@ export struct DesktopPiAiModelDiscovery {
   build() {
     Column({ space: 4 }) {
       Row() {
+        // WebUI ModelListEditor.tsx:415-426 + Button.module.css:18-21,28-34,56-66：获取模型 outline sm（h28/r8/0 10/12 18/
+        // 0.5 border-l3/透明底，hover interactive-bg-hover，禁用 opacity .4）。
         Button(this.probing ? $r('app.string.desktop_model_discover_loading') : $r('app.string.desktop_model_discover_fetch'),
-          { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopModelDiscoveryFetch').fontSize(Fs.COMPACT).height(32)
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopModelDiscoveryFetch').fontSize(Fs.CAPTION) // token-exempt: Button.module.css .sm 12/18
+          .height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+          .fontColor($r('sys.color.font_primary'))
+          .backgroundColor(this.hoveredButton === 'fetch' && this.fetchEnabled() ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .accessibilityDescription(this.blockedDescription())
           .accessibilityStateDescription(this.probeStateDescription())
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .enabled(this.host !== undefined && !this.unavailable && !this.probing && this.blockedLabel() === '')
-          .onClick((): void => { this.fetchModels(); }).hoverEffect(HoverEffect.Auto)
+          .enabled(this.fetchEnabled()).opacity(this.fetchEnabled() ? 1 : 0.4)
+          .onHover((isHover: boolean): void => {
+            this.hoveredButton = isHover && this.fetchEnabled() ? 'fetch' : '';
+          })
+          .onClick((): void => { this.fetchModels(); }).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End)
       if (this.probeError !== '') {
         Text(this.probeError).key('desktopModelDiscoveryError').fontSize(Fs.COMPACT).width('100%')

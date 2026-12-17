@@ -186,7 +186,7 @@ export struct DesktopCommandPalette {
         }
         if (this.loading) {
           LoadingProgress().key(this.viewMode === 'permission' ? 'desktopPermissionCatalogLoading' : 'desktopSlashLoading')
-            .width(20).height(20).margin(4)
+            .width(20).height(20).margin(4).color($r('sys.color.font_tertiary'))
         }
         if (this.error || this.skillError) {
           // WebUI ModelSelect.module.css `.error/.warning`：padding 6px 7px、radius 12、

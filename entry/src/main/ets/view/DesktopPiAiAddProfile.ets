@@ -10,6 +10,7 @@ import { desktopCatalogActivationOperations } from '../desktop/DesktopProviderAd
 import type { DesktopAddProviderDocument, DesktopCatalogCandidate } from '../desktop/DesktopProviderAddModel';
 import { desktopPiAiAdoptedKeys, desktopPiAiModelInsertionIndex } from '../desktop/DesktopPiAiModelOrder';
 import { desktopPiAiReasoningLabel } from '../desktop/DesktopPiAiReasoning';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { desktopPiAiEditOperations } from '../desktop/DesktopPiAiEditModel';
 import type { DesktopPiAiExistingProfile } from '../desktop/DesktopPiAiEditModel';
 import { readDesktopRetryDocument } from '../desktop/DesktopRetryPolicyModel';
@@ -270,7 +271,8 @@ export struct DesktopPiAiAddProfile {
         Text(this.unavailableMessage())
           .key('desktopCatalogProviderUnavailable').width('100%').fontSize(Fs.COMPACT).fontColor($r('sys.color.alert'))
         Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPiAiProviderCancel').onClick(this.onCancel)
+          .key('desktopPiAiProviderCancel').focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick(this.onCancel)
       } else {
         PiAiProviderSheet({ inline: true, mode: this.existing !== undefined ? PiAiSheetMode.EDIT :
           this.candidate === undefined ? PiAiSheetMode.CREATE : PiAiSheetMode.CATALOG,

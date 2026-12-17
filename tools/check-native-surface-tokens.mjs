@@ -628,7 +628,7 @@ function checkComposerSubmitHover(texts, problems) {
     problems.push(`✗ ${rel}：找不到提交钮锚点 \`${SUBMIT_ANCHOR}\`（无法核对受控 hover 契约）`);
     return;
   }
-  const block = text.slice(Math.max(0, at - 200), at + 1200);
+  const block = text.slice(Math.max(0, at - 200), at + 1700);
 
   if (!block.includes('.hoverEffect(HoverEffect.None)')) {
     problems.push(`✗ ${rel}：提交钮未显式关系统高亮（缺 \`.hoverEffect(HoverEffect.None)\`）`);
@@ -637,14 +637,21 @@ function checkComposerSubmitHover(texts, problems) {
     problems.push(`✗ ${rel}：提交钮 hover 未接 \`controlHover('composerSubmit', hovered)\``);
   }
 
-  // 禁用优先 + tabBar 材质态 + 指针门 + hover 档 + 品牌回退，五段必须同一条底色表达式。
-  // R11-4（D10-03）：回退取 `desktop_state_business_primary`（WebUI InputBar.module.css:392-405
-  // `.primary { background: var(--dsw-alias-button-info-fill) }` = state-business-primary #4176E6/#7AAAFF）。
-  const paint = /this\.primaryShowsDisabledStyle\(\)\s*\?\s*\$r\('app\.color\.composer_selector_fill'\)\s*:\s*\(\s*inTabBar\s*&&\s*this\.composerSendMaterial !== undefined\s*\?\s*Color\.Transparent\s*:\s*\(\s*this\.hoverPointer\s*&&\s*this\.hoveredControl === 'composerSubmit'\s*\?\s*\$r\('app\.color\.desktop_composer_submit_hover'\)\s*:\s*\$r\('app\.color\.desktop_state_business_primary'\)\s*\)\s*\)/;
+  // 禁用态（R12-1 #19）：WebUI InputBar.module.css:392-424 `.primary` 恒为 button-info-fill（品牌蓝），
+  // 禁用只加整钮 opacity .4，不换灰底；sending 分支不计 disabled 淡化（:428-430）。
+  // 底色：tabBar 材质态透明 → 指针门（且未禁用）hover → 品牌 desktop_state_business_primary。
+  const paint = /inTabBar\s*&&\s*this\.composerSendMaterial !== undefined\s*\?\s*Color\.Transparent\s*:\s*\(\s*this\.hoverPointer\s*&&\s*this\.hoveredControl === 'composerSubmit'\s*&&\s*!this\.primaryShowsDisabledStyle\(\)\s*\?\s*\$r\('app\.color\.desktop_composer_submit_hover'\)\s*:\s*\$r\('app\.color\.desktop_state_business_primary'\)\s*\)/;
   if (!paint.test(block)) {
-    problems.push(`✗ ${rel}：提交钮底色契约不全（应为「禁用→composer_selector_fill；`
-      + 'tabBar 材质态→Color.Transparent；指针 hover→desktop_composer_submit_hover；'
-      + '否则 desktop_state_business_primary」）');
+    problems.push(`✗ ${rel}：提交钮底色契约不全（应为「tabBar 材质态→Color.Transparent；`
+      + '指针 hover（未禁用）→desktop_composer_submit_hover；否则 desktop_state_business_primary」）');
+  }
+  const disabledFade = /\.opacity\(this\.primaryShowsDisabledStyle\(\)\s*&&\s*!this\.promptSending\(\)\s*\?\s*0\.4\s*:\s*1\)/;
+  if (!disabledFade.test(block)) {
+    problems.push(`✗ ${rel}：提交钮禁用态应为整钮 opacity 0.4（sending 分支保持 1），`
+      + '不得换 composer_selector_fill 灰底或 icon_tertiary 图标');
+  }
+  if (block.includes("app.color.composer_selector_fill") || block.includes('sys.color.icon_tertiary')) {
+    problems.push(`✗ ${rel}：提交钮禁用态仍回退灰底/灰图标（WebUI .primary:disabled 只降 opacity 保持品牌蓝）`);
   }
 
   // 材质保护：与基线一致——只在 tabBar 且未禁用时挂品牌材质，hover 不改材质。
@@ -1452,18 +1459,18 @@ function selfTest(sourceRoot) {
       },
     },
     {
-      name: '㉒b 提交钮 hover 不再判禁用（禁用态也换 hover 底）',
+      name: '㉒b 提交钮禁用态不再 0.4 淡化（变回不透明）',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        ".backgroundColor(this.primaryShowsDisabledStyle() ? $r('app.color.composer_selector_fill') :",
-        ".backgroundColor(false ? $r('app.color.composer_selector_fill') :"),
+        '.opacity(this.primaryShowsDisabledStyle() && !this.promptSending() ? 0.4 : 1)',
+        '.opacity(1)'),
     },
     {
       name: '㉒c 提交钮 hover 丢掉 hoverPointer 门（触屏也留 hover 底）',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        "(this.hoverPointer && this.hoveredControl === 'composerSubmit' ?",
-        "(this.hoveredControl === 'composerSubmit' ?"),
+        "this.hoverPointer && this.hoveredControl === 'composerSubmit' && !this.primaryShowsDisabledStyle() ?",
+        "this.hoveredControl === 'composerSubmit' ?"),
     },
     {
       name: '㉒d 提交钮品牌回退被 wash 覆盖（品牌蓝被洗淡）',

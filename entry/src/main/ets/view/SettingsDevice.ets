@@ -14,6 +14,7 @@
  */
 import { Fs, HostRecord, Radius, Sp } from 'appstate';
 import type { AboutInfo } from 'appstate';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 @Component
 export struct SettingsDevice {
@@ -40,9 +41,16 @@ export struct SettingsDevice {
               .layoutWeight(1)
             // 措辞刻意写全「远程」：端侧自足运行后，本机核心是默认路径，
             // 连别人的 Host 是**可选能力**，不是"添加 Host 才能用"（D7 §3）
-            Text($r('app.string.desktop_settings_device_remote_host'))
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.brand'))
+            // R12-2：裸 Text.onClick 不在 Tab 序列、无按钮角色/Enter/Space/焦点环；改 Button 保留原视觉。
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Text($r('app.string.desktop_settings_device_remote_host'))
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.brand'))
+            }
+              .padding(0)
+              .accessibilityRole(AccessibilityRoleType.BUTTON)
+              .accessibilityText($r('app.string.desktop_settings_device_remote_host'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.onPairHost();
               })
@@ -81,9 +89,15 @@ export struct SettingsDevice {
 
               if (!h.isLoopback) {
                 Row({ space: Sp.L }) {
-                  Text($r('app.string.desktop_settings_device_forget_host'))
-                    .fontSize(Fs.CAPTION)
-                    .fontColor($r('sys.color.alert'))
+                  Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                    Text($r('app.string.desktop_settings_device_forget_host'))
+                      .fontSize(Fs.CAPTION)
+                      .fontColor($r('sys.color.alert'))
+                  }
+                    .padding(0)
+                    .accessibilityRole(AccessibilityRoleType.BUTTON)
+                    .accessibilityText($r('app.string.desktop_settings_device_forget_host'))
+                    .focusBox(desktopFocusBox()).focusOnTouch(false)
                     .onClick(() => {
                       this.onRevokeHost(h.id);
                     })

@@ -28,6 +28,8 @@ export interface DesktopPluginComponentView {
   enabled: boolean;
   phase: string;
   diagnostic: string;
+  /** WebUI `RowSwitch` `title`：所在包被 Host 锁定时的本地化原因，空串表示未锁定。 */
+  lockedReason: string;
 }
 
 function componentTextVariants(meta: Object | undefined, field: string): string[] {
@@ -59,7 +61,7 @@ export function desktopPluginComponents(value: Object, locale: string = ''): Des
 
 function emptyComponentView(): DesktopPluginComponentView {
   return { component: { rowId: '', entryId: '', module: '', title: '', description: '', artwork: '' },
-    toggle: false, settings: false, enabled: false, phase: '', diagnostic: '' };
+    toggle: false, settings: false, enabled: false, phase: '', diagnostic: '', lockedReason: '' };
 }
 
 @Component
@@ -86,6 +88,35 @@ struct DesktopPluginBundleComponentRow {
     if (raw.includes('%1$s')) { return raw.replace('%1$s', value); }
     if (raw.includes('%s')) { return raw.replace('%s', value); }
     return raw + value;
+  }
+
+  /**
+   * WebUI `PluginManagerPage.tsx:183-189,281-284` `PHASE_STATES` / `rowDotState`：
+   * 未启用或阶段空 → idle；active → done；failed → error；loading/unloading → ongoing；pending → idle。
+   */
+  private dotState(): string {
+    if (!this.row.enabled || this.row.phase === '') { return 'idle'; }
+    switch (this.row.phase) {
+      case 'active': return 'done';
+      case 'failed': return 'error';
+      case 'loading':
+      case 'unloading': return 'ongoing';
+      default: return 'idle';
+    }
+  }
+
+  /** WebUI `StateDot.tsx` + `StateDot.module.css:17-31`：done=success(10px 槽/6px 芯)、error=error、idle=state-idle(neutral)、ongoing=14px 进行中环。 */
+  @Builder
+  private StateDot() {
+    if (this.dotState() === 'ongoing') {
+      LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
+    } else {
+      Stack() {
+        Circle().width(6).height(6).fill(this.dotState() === 'done' ?
+          $r('app.color.desktop_state_success_primary') : this.dotState() === 'error' ?
+            $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_todo_idle'))
+      }.width(10).height(10).accessibilityLevel('no')
+    }
   }
 
   build() {
@@ -118,7 +149,8 @@ struct DesktopPluginBundleComponentRow {
             }.key(desktopWorktreeComponentSettingsId(this.row.component.rowId))
               .id(desktopWorktreeComponentSettingsId(this.row.component.rowId))
               .height(20).padding(0).borderRadius(Radius.XS).enabled(!this.busy)
-              .accessibilityText(this.row.component.title)
+              // WebUI `PluginManagerPage.tsx:353`：`aria-label` = `configureRow`「配置 {name}」。
+              .accessibilityText($r('app.string.desktop_plugin_component_configure_row', this.row.component.title))
               .onHover((hovered: boolean): void => { this.titleHovered = hovered && !this.busy; })
               .onClick((): void => { this.onSettings(this.row.component.rowId); }).hoverEffect(HoverEffect.None)
           } else {
@@ -143,12 +175,10 @@ struct DesktopPluginBundleComponentRow {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         // WebUI `.rowState{display:inline-flex;gap:6px;font-size:12.5px;line-height:18px}` + StateDot。
         Row({ space: 6 }) {
-          Text('').width(6).height(6).borderRadius(Radius.PILL).accessibilityLevel('no')
-            .backgroundColor(this.row.enabled && this.row.phase === 'failed' ?
-              $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_surface_label_tertiary'))
+          this.StateDot()
           Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
             .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(12.5).lineHeight(18) // token-exempt: WebUI .rowState 12.5/18
-            .fontColor(this.row.enabled && this.row.phase === 'failed' ?
+            .fontColor(this.row.phase === 'failed' ?
               $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
         }.alignItems(VerticalAlign.Center).flexShrink(0)
         if (this.row.toggle) {
@@ -159,6 +189,7 @@ struct DesktopPluginBundleComponentRow {
             hostEnabled: this.row.enabled,
             togglable: this.row.toggle,
             busy: this.busy,
+            lockedReason: this.row.lockedReason,
             onToggle: (id: string, enabled: boolean): Promise<boolean | undefined> => this.onToggle(id, enabled)
           })
         }
@@ -300,7 +331,7 @@ export struct DesktopPluginBundleComponents {
     if (resources === undefined) { return ''; }
     const running = this.rows.filter((row: DesktopPluginComponentView): boolean => row.enabled && row.phase === 'active').length;
     const off = this.rows.filter((row: DesktopPluginComponentView): boolean => !row.enabled).length;
-    const failed = this.rows.filter((row: DesktopPluginComponentView): boolean => row.enabled && row.phase === 'failed').length;
+    const failed = this.rows.filter((row: DesktopPluginComponentView): boolean => row.phase === 'failed').length;
     const labels: string[] = [];
     const add = (text: string): void => {
       if (text.length > 0) { labels.push(text); }

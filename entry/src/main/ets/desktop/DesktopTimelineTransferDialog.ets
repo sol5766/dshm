@@ -169,7 +169,7 @@ export struct DesktopTimelineTransferDialog {
       }
       Row({ space: 8 }) {
         Blank()
-        if (this.busy) { LoadingProgress().width(18).height(18) }
+        if (this.busy) { LoadingProgress().width(18).height(18).color($r('sys.color.font_tertiary')) }
         // WebUI TreeTransfer.tsx:157-167：取消是 ghost，导入确认是 primary。
         DesktopDialogButton({
           label: $r('app.string.desktop_timeline_discussion_cancel'), variant: DesktopDialogButtonVariant.GHOST,

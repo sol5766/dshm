@@ -2529,7 +2529,7 @@ export struct DesktopConversationPane {
   private ConversationWidthHandle(side: DesktopConversationWidthSide) {
     if ((side === 'left' ? this.widthGeometry.leftHandleWidth : this.widthGeometry.rightHandleWidth) > 0 ||
       this.widthDragSide === side) {
-      DesktopConversationWidthHandle({ leftSide: side === 'left', appearance: this.appearance,
+      DesktopConversationWidthHandle({ leftSide: side === 'left',
         hitWidth: Math.max(this.widthDragSide === side ? 1 : 0,
           side === 'left' ? this.widthGeometry.leftHandleWidth : this.widthGeometry.rightHandleWidth),
         dragActive: this.widthDragSide === side,
@@ -7015,8 +7015,8 @@ export struct DesktopConversationPane {
                   } else {
                     Image(this.primaryStops() ? $r('app.media.dsh_composer_stop') : $r('app.media.dsh_composer_send'))
                       .width(16).height(16).draggable(false).accessibilityLevel('no')
-                      .fillColor(this.primaryShowsDisabledStyle() ? $r('sys.color.icon_tertiary') :
-                        $r('sys.color.font_on_primary'))
+                      // WebUI InputBar.module.css:392-408 `.primary` 图标恒为 label-on-color（白），禁用态由整钮 opacity .4 淡化。
+                      .fillColor($r('sys.color.font_on_primary'))
                   }
                 }
                 .key('desktopComposerSubmit').width(32).height(32)
@@ -7024,11 +7024,13 @@ export struct DesktopConversationPane {
                 // 亮档 deepseek-400 #7AAAFF / 暗档 deepseek-500 #4176E6。系统 Highlight 是灰档，
                 // 会把品牌蓝压灰，所以与加号/权限/hero 一样在**非沉浸分支**改成受控铺底；
                 // tabBar 形态的沉浸材质（品牌 tint）保持原样，不随 hover 换材质。
+                // WebUI InputBar.module.css:392-424：`.primary` 恒为 `button-info-fill`（品牌蓝）+ `label-on-color` 图标，
+// 禁用只加整钮 `opacity: .4`（不换灰底）；`:428-430` sending 分支不计 disabled 淡化，保持不透明。
                 .hoverEffect(HoverEffect.None)
-                .backgroundColor(this.primaryShowsDisabledStyle() ? $r('app.color.composer_selector_fill') :
-                  (inTabBar && this.composerSendMaterial !== undefined ? Color.Transparent :
-                    (this.hoverPointer && this.hoveredControl === 'composerSubmit' ?
-                      $r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary'))))
+                .backgroundColor(inTabBar && this.composerSendMaterial !== undefined ? Color.Transparent :
+                  (this.hoverPointer && this.hoveredControl === 'composerSubmit' && !this.primaryShowsDisabledStyle() ?
+                    $r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')))
+                .opacity(this.primaryShowsDisabledStyle() && !this.promptSending() ? 0.4 : 1)
                 .onHover((hovered: boolean): void => { this.controlHover('composerSubmit', hovered); })
                 .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ? this.composerSendMaterial : undefined)
                 .focusOnTouch(false).focusBox(desktopFocusBox())
@@ -7551,12 +7553,16 @@ export struct DesktopConversationPane {
                 } else if (desktopCordisAction(this.currentPreparingTool())) {
                   Image(desktopCordisCardIcon(desktopCordisAction(this.currentPreparingTool())))
                     .width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+                  // WebUI CordisRunRow.module.css:18-25：卡片标题 = state-business-primary。
                   Text(desktopCordisCardTitle(desktopCordisAction(this.currentPreparingTool()))).fontSize(Fs.SECONDARY)
-                    .fontColor($r('sys.color.brand'))
+                    .fontColor($r('app.color.desktop_state_business_primary'))
                   LoadingProgress().key('desktopCordisPreparing-' + this.currentPreparingTool()).width(14).height(14)
+                    .color($r('sys.color.font_tertiary'))
                     .accessibilityText($r('app.string.desktop_cordis_card_preparing'))
                 } else {
+                  // WebUI StateDot.module.css:53-57：spinner = label-tertiary。
                   LoadingProgress().width(16).height(16)
+                    .color($r('sys.color.font_tertiary'))
                   Text(desktopConversationTemplate(this.conversationCopy.preparing,
                     this.currentPreparingTool())).fontSize(Fs.COMPACT)
                 }
@@ -7662,17 +7668,26 @@ export struct DesktopConversationPane {
         // 插件层透明、不接命中、不进无障碍树 —— 永远不挡原生托盘；两层同尺寸，切换不改任何几何。
         Stack({ alignContent: Alignment.TopStart }) {
           // 原生托盘兜底：轨迹表由 ArkUI 自绘；插件面未就绪时这块就是最终形态。
-          DesktopTrajectoryPane({ host: this.host, readRecords: this.snapshot?.readTrajectory,
-            inspectCall: this.inspectTrajectoryCall,
-            revision: this.snapshot?.trajectoryRevision ?? 0,
-            sessionId: this.snapshot?.sessionId ?? '', hasEarlier: this.snapshot?.hasEarlier ?? false,
-            historyIncomplete: this.snapshot?.trajectoryHasEarlier ?? false,
-            loading: this.snapshot?.loading ?? false, codeFamily: this.typography.codeFamily,
-            codeSize: this.typography.codeSize, onEarlier: this.onEarlier })
-            .width('100%').height('100%')
-            // 整面替换（wave6）：原版轨迹表就绪后铺满承载面，原生表让位（保留节点与滚动位置，
-            // 只是不再绘制），避免两张表叠在一起；未就绪 / 未注册时原生表照常是最终形态。
-            .visibility(this.trajectoryPluginReady ? Visibility.Hidden : Visibility.Visible)
+          // Visibility.Hidden 仍可能进 Tab 序列与读屏树（同 6718 权限药丸约定）：插件接管时
+          // 用外层 Column 禁用后代并移出焦点/无障碍树，未就绪时保持原生表可用。
+          Column() {
+            DesktopTrajectoryPane({ host: this.host, readRecords: this.snapshot?.readTrajectory,
+              inspectCall: this.inspectTrajectoryCall,
+              revision: this.snapshot?.trajectoryRevision ?? 0,
+              sessionId: this.snapshot?.sessionId ?? '', hasEarlier: this.snapshot?.hasEarlier ?? false,
+              historyIncomplete: this.snapshot?.trajectoryHasEarlier ?? false,
+              loading: this.snapshot?.loading ?? false, codeFamily: this.typography.codeFamily,
+              codeSize: this.typography.codeSize, onEarlier: this.onEarlier })
+              .width('100%').height('100%')
+              // 整面替换（wave6）：原版轨迹表就绪后铺满承载面，原生表让位（保留节点与滚动位置，
+              // 只是不再绘制），避免两张表叠在一起；未就绪 / 未注册时原生表照常是最终形态。
+              .visibility(this.trajectoryPluginReady ? Visibility.Hidden : Visibility.Visible)
+          }.width('100%').height('100%')
+            .enabled(!this.trajectoryPluginReady)
+            .focusable(!this.trajectoryPluginReady)
+            .tabIndex(this.trajectoryPluginReady ? -1 : 0)
+            .hitTestBehavior(this.trajectoryPluginReady ? HitTestMode.None : HitTestMode.Default)
+            .accessibilityLevel(this.trajectoryPluginReady ? 'no-hide-descendants' : 'auto')
           // 插件优先（wave5）：同一会话的原版轨迹视图行由宿主打成规范 seat（可重入标记），
           // 这里只把已核验 seat 投影到原生托盘之上；未就绪时透明、不拦指针，原生表照常可用。
           if (this.trajectoryPluginAvailable()) {
@@ -7768,7 +7783,7 @@ export struct DesktopConversationPane {
         Row() {
           Row({ space: 8 }) {
             if (this.snapshot?.historyRepair === 'loading') {
-              LoadingProgress().width(14).height(14).accessibilityLevel('no')
+              LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
               Text($r('app.string.desktop_history_repair_loading')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
             } else {
               Text($r('app.string.desktop_history_repair_failed')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))

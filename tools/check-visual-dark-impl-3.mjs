@@ -274,7 +274,7 @@ function judge(t) {
 
     need('ruler', ".fontColor($r('app.color.desktop_state_business_primary')).position({ x: 0, y: 2 }).hitTestBehavior(HitTestMode.None)",
       'Ruler 当前时间 business-primary');
-    need('trajectory', ".backgroundColor($r('app.color.desktop_state_business_primary')).opacity(0.4).hitTestBehavior(HitTestMode.None)",
+    need('trajectory', ".backgroundColor($r('app.color.desktop_state_business_primary')).opacity(1).hitTestBehavior(HitTestMode.None)",
       'Trajectory 播放头 business-primary');
     absent('ruler', 'sys.color.brand', 'Ruler 不得残留 sys.color.brand');
     absent('trajectory', 'sys.color.brand', 'TrajectoryPane 不得残留 sys.color.brand');
@@ -324,8 +324,11 @@ function judge(t) {
     // R11-3（D10-15）：日程筛选页签 active 底为 interactive-bg-hover（desktop_surface_hover），非系统 comp_background_tertiary。
     need('schedule', ".backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '日程筛选页签选中底 hover 令牌');
     absent('schedule', 'sys.color.comp_background_tertiary', '日程筛选页签不得残留系统 tertiary 底');
-    need('schedule', "Divider().strokeWidth(2).width('100%').color(selected ? $r('app.color.desktop_state_business_primary') : Color.Transparent)",
-      '日程页签底线 business-primary');
+    // R12-1 #8：选中底线改为 2px 圆角 Row + offset y1 外探 0.5 底线（Timeline Tab 既有写法）。
+    need('schedule', "if (selected) {\n          Row().width('100%').height(2).borderRadius(2)",
+      '日程页签选中底线 2px 圆角 Row');
+    need('schedule', ".backgroundColor($r('app.color.desktop_state_business_primary')).offset({ y: 1 })",
+      '日程页签底线 business-primary 并外探底线');
     absent('schedule', 'sys.color.brand', 'SchedulePane 不得残留 sys.color.brand');
   }
 

@@ -1750,11 +1750,11 @@
     },
     {
       "name": "desktop_plugin_component_disabled",
-      "value": "Disabled"
+      "value": "Off"
     },
     {
       "name": "desktop_plugin_component_failed",
-      "value": "Startup failed"
+      "value": "Problem"
     },
     {
       "name": "desktop_plugin_component_changing",
@@ -9967,6 +9967,14 @@
     {
       "name": "desktop_plan_open_named",
       "value": "Open plan %1$s"
+    },
+    {
+      "name": "desktop_a11y_section_expanded",
+      "value": "Expanded"
+    },
+    {
+      "name": "desktop_a11y_section_collapsed",
+      "value": "Collapsed"
     }
   ]
 }

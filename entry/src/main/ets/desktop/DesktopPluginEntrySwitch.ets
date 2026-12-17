@@ -31,6 +31,8 @@ export struct DesktopPluginEntrySwitch {
   @Prop controlId: string = '';
   @Prop togglable: boolean = false;
   @Prop busy: boolean = false;
+  /** WebUI `RowSwitch` `title`：行被 Host 锁定时解释原因（`managementText({ code: readOnlyReason })`）。 */
+  @Prop lockedReason: string = '';
   onToggle: (entryId: string, enabled: boolean) => Promise<boolean | undefined> =
     (_entryId: string, _enabled: boolean): Promise<boolean | undefined> => Promise.resolve(undefined);
   @State private checked: boolean = false;
@@ -72,8 +74,11 @@ export struct DesktopPluginEntrySwitch {
     Toggle({ type: ToggleType.Switch, isOn: $$this.checked }).systemMaterial(controlMaterial()).width(36).height(22)
       .key(this.controlId)
       .id(this.controlId)
-      .accessibilityText($r('app.string.desktop_plugin_list_toggle', this.title))
-      .enabled(this.togglable)
+      // WebUI `PluginManagerPage.tsx:254-272` `RowSwitch`：label = `partToggle`「启用组件 {name}」，
+      // disabled = busy || locked，锁定原因写在 title。
+      .accessibilityText($r('app.string.desktop_plugin_component_toggle', this.title))
+      .accessibilityDescription(this.lockedReason)
+      .enabled(this.togglable && !this.busy)
       .opacity(this.inFlight ? 0.6 : 1)
       .onChange((enabled: boolean): void => { this.submit(enabled); })
       .onKeyEvent((event: KeyEvent): boolean =>

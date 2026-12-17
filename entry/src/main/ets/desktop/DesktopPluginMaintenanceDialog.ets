@@ -78,7 +78,59 @@ export struct DesktopPluginMaintenanceDialog {
     return $r('app.string.desktop_plugin_maintenance_step_restoring', this.model.fromVersion);
   }
 
+  /**
+   * WebUI `versions.tsx:367-369` `reason(change) = managementText({ code: 'operation-error', ...change.error, installing: true }, t)`：
+   * 类型化拒绝码走 `presentation.ts:66-123` 的本地化码表，仅 `operation-error`/无码才透出 Host diagnostic。
+   */
+  private codeReason(code: string): string {
+    if (code === 'unsupported-platform') {
+      const platforms = this.model.problemPlatforms;
+      if (platforms.length === 0) {
+        return this.localizedResource($r('app.string.desktop_plugin_reason_unsupported_platform'));
+      }
+      const labels = platforms.map((name: string): string => {
+        if (name === 'darwin') { return 'macOS'; }
+        if (name === 'win32') { return 'Windows'; }
+        if (name === 'linux') { return 'Linux'; }
+        if (name === 'wsl') { return 'WSL'; }
+        return name;
+      });
+      const joined = labels.length === 1 ? labels[0] :
+        labels.slice(0, labels.length - 1).join(
+          this.localizedResource($r('app.string.desktop_plugin_reason_platform_list_separator'))) +
+        this.localizedResource($r('app.string.desktop_plugin_reason_platform_list_last_separator')) +
+        labels[labels.length - 1];
+      return this.localizedResource($r('app.string.desktop_plugin_reason_unsupported_platform_list', joined));
+    }
+    if (code === 'incompatible-version') {
+      const unnamed = this.localizedResource($r('app.string.desktop_plugin_reason_incompatible_unnamed'));
+      const remedy = this.localizedResource($r('app.string.desktop_plugin_reason_incompatible_install'));
+      return unnamed + (unnamed.endsWith('.') ? ' ' : '') + remedy;
+    }
+    switch (code) {
+      case 'management-required': return this.localizedResource($r('app.string.desktop_plugin_reason_management_required'));
+      case 'unaddressable': return this.localizedResource($r('app.string.desktop_plugin_reason_unaddressable'));
+      case 'unknown-plugin': return this.localizedResource($r('app.string.desktop_plugin_reason_unknown_plugin'));
+      case 'invalid-spec': return this.localizedResource($r('app.string.desktop_plugin_reason_invalid_spec'));
+      case 'already-installed': return this.localizedResource($r('app.string.desktop_plugin_reason_already_installed'));
+      case 'ambiguous-install': return this.localizedResource($r('app.string.desktop_plugin_reason_ambiguous_install'));
+      case 'not-bundle': return this.localizedResource($r('app.string.desktop_plugin_reason_not_bundle'));
+      case 'not-removable': return this.localizedResource($r('app.string.desktop_plugin_reason_not_removable'));
+      case 'stop-profile': return this.localizedResource($r('app.string.desktop_plugin_reason_stop_profile'));
+      case 'bundle-in-use': return this.localizedResource($r('app.string.desktop_plugin_reason_bundle_in_use'));
+      case 'stale-approval': return this.localizedResource($r('app.string.desktop_plugin_reason_stale_approval'));
+      case 'unexpected-package': return this.localizedResource($r('app.string.desktop_plugin_reason_unexpected_package'));
+      default:
+        return this.model.problem || this.localizedResource($r('app.string.desktop_plugin_reason_operation_error'));
+    }
+  }
+
   private failureReason(): ResourceStr {
+    const code = this.model.problemCode;
+    if (this.model.problemHasError && code !== '' && code !== 'operation-error') {
+      const localized = this.codeReason(code);
+      if (localized !== '') { return localized; }
+    }
     if (this.model.problem) { return this.model.problem; }
     if (this.model.problemFallback !== undefined) { return this.model.problemFallback; }
     return $r('app.string.desktop_plugin_maintenance_failed');
@@ -219,11 +271,23 @@ export struct DesktopPluginMaintenanceDialog {
         .fontColor($r('sys.color.font_primary'))
         .padding({ left: 24, right: 24 })
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_plugin_maintenance_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopPluginRemoveCancel').defaultFocus(true).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+        // WebUI PluginManagerPage.tsx:1628-1634：cancel = outline md（h36/r12/0 14/0.5 border-l3/透明底，hover interactive-bg-hover，
+        // 禁用 0.4）；confirm = primary md + `.dangerButton`（PluginManagerPage.module.css:1487-1490：
+        // primary-fill 与 hover 均为 state-error-primary，前景 label-primary-foreground）。
+        Button($r('app.string.desktop_plugin_maintenance_cancel'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopPluginRemoveCancel').defaultFocus(true).height(36).padding({ left: 14, right: 14 })
+          .borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+          .backgroundColor(this.hoverFooter === 'removeCancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .onHover((isHover: boolean): void => { this.setHover('removeCancel', isHover); })
+          .onClick(this.onClose).hoverEffect(HoverEffect.None)
         Button($r('app.string.desktop_plugin_maintenance_remove_action'),
-          { buttonStyle: ButtonStyleMode.EMPHASIZED, role: ButtonRole.ERROR })
-          .key('desktopPluginRemoveConfirm').onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopPluginRemoveConfirm').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .backgroundColor($r('app.color.desktop_state_error_primary'))
+          .onClick(this.onConfirm).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, bottom: 24 }).margin({ top: 20 })
     }.key('desktopPluginRemoveDialog').width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)

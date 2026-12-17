@@ -401,7 +401,7 @@ export struct DesktopRetryPolicy {
             .onClick((): void => { this.onFallback?.(); }).hoverEffect(HoverEffect.Auto)
         }
       }
-      if (this.loading || this.saving) { LoadingProgress().width(20).height(20) }
+      if (this.loading || this.saving) { LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary')) }
       if (this.failure) {
         Text(this.failure).key('desktopRetryPolicyError').fontSize(Fs.CAPTION)
           .fontColor($r('app.color.desktop_state_error_primary')).width('100%')

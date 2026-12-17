@@ -10,6 +10,7 @@
  *   - 设备页列出 Host、接入级别（L0/L1）与授权状态，并给出配对/吊销入口（D1 §6.4）。
  */
 
+import { KeyCode } from '@kit.InputKit';
 import {
   AboutInfo,
   AgentPresetRow,
@@ -810,6 +811,7 @@ export struct SettingsPane {
         .key('desktopSettingsOpenWebCompatibility').height(36).fontSize(Fs.SECONDARY).fontWeight(500)
         .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .enabled(this.onOpenWebCompatibility !== undefined)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.onOpenWebCompatibility?.(false); })
       Divider().color($r('sys.color.comp_divider'))
       Text($r('app.string.settings_compatibility_default_intro'))
@@ -821,6 +823,7 @@ export struct SettingsPane {
         .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .fontColor($r('sys.color.font_primary'))
         .enabled(this.onOpenWebCompatibility !== undefined)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.onOpenWebCompatibility?.(true); })
       Text($r('app.string.settings_compatibility_hint'))
         .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
@@ -1157,6 +1160,31 @@ export struct SettingsPane {
     return this.pluginInterfaceNative && this.nativePluginFieldsAvailable();
   }
 
+  /**
+   * WebUI SegmentedControl.tsx:27-53,96-101,111-136：`role="tablist"` 内方向键在启用分段间漫游并回绕，
+   * Home/End 跳到首/末启用项；选中变化后焦点跟到新页签（roving tabindex）。
+   */
+  private pluginViewTabKey(nativeTab: boolean, event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    const code = event.keyCode;
+    const isWalk = code === KeyCode.KEYCODE_DPAD_LEFT || code === KeyCode.KEYCODE_DPAD_RIGHT ||
+      code === KeyCode.KEYCODE_DPAD_UP || code === KeyCode.KEYCODE_DPAD_DOWN ||
+      code === KeyCode.KEYCODE_MOVE_HOME || code === KeyCode.KEYCODE_MOVE_END;
+    if (!isWalk) { return false; }
+    event.stopPropagation();
+    const nativeEnabled = this.nativePluginFieldsAvailable();
+    let targetNative = nativeTab;
+    if (code === KeyCode.KEYCODE_MOVE_HOME) { targetNative = nativeEnabled; }
+    else if (code === KeyCode.KEYCODE_MOVE_END) { targetNative = false; }
+    else if (nativeEnabled) { targetNative = !nativeTab; }
+    if (targetNative !== nativeTab) {
+      this.pluginInterfaceNative = targetNative;
+      this.getUIContext().getFocusController().requestFocus(targetNative ?
+        'desktopPluginViewNative' : 'desktopPluginViewWeb');
+    }
+    return true;
+  }
+
   // ───────────── 通用 · 插件设置扩展（原位内嵌） ─────────────
 
   /**
@@ -1193,19 +1221,26 @@ export struct SettingsPane {
         // 选中块 bg-layer-1（`desktop_surface_layer1`）+ label-primary 字、未选 label-secondary 字。
         Row({ space: 2 }) {
           Button($r('app.string.desktop_plugin_fields_native'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopPluginViewNative').height(32).fontSize(12).focusOnTouch(false)
+            .key('desktopPluginViewNative').id('desktopPluginViewNative').height(32).fontSize(12)
             .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
             .enabled(this.nativePluginFieldsAvailable())
+            .accessibilitySelected(this.useNativePluginFields())
             .backgroundColor(this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
             .fontColor(this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(true, event))
             .onClick((): void => { this.pluginInterfaceNative = true; })
           Button($r('app.string.desktop_plugin_fields_web'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopPluginViewWeb').height(32).fontSize(12).focusOnTouch(false)
+            .key('desktopPluginViewWeb').id('desktopPluginViewWeb').height(32).fontSize(12)
             .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
+            .accessibilitySelected(!this.useNativePluginFields())
             .backgroundColor(!this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
             .fontColor(!this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(false, event))
             .onClick((): void => { this.pluginInterfaceNative = false; })
         }.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))
+          .accessibilityRole(AccessibilityRoleType.TAB_BAR)
           .alignItems(VerticalAlign.Center)
         .width('100%')
         if (!this.nativePluginFieldsAvailable()) {

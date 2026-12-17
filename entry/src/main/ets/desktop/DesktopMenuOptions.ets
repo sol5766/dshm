@@ -45,9 +45,13 @@ export function desktopMenuOptions(placement: Placement): MenuOptions {
 export function desktopSettingsChoiceMenu(items: DesktopSettingsChoiceItem[]): void {
   Menu() {
     ForEach(items, (item: DesktopSettingsChoiceItem): void => {
+      // W:MenuRow.tsx:43-52：role=menuitem，选中以尾随 check 标记（Menu.module.css:340-344 选中行保持透明底），
+      // 禁用行不可激活。MenuItem 通用属性 accessibilitySelected（SDK common.d.ts:22258，API 13）补读屏选中态；
+      // 扁平选项无子菜单，不设展开态（SDK 无 accessibilityExpanded 通用属性）。
       MenuItem({ content: item.label,
         endIcon: item.selected ? $r('app.media.dsh_dock_check') : undefined })
         .key(item.key).id(item.key).enabled(item.enabled ?? true)
+        .accessibilitySelected(item.selected)
         .onChange((): void => { item.action(); })
     }, (item: DesktopSettingsChoiceItem): string => item.key)
   }

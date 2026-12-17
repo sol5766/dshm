@@ -60,7 +60,7 @@ export function judge(src, opts = {}) {
   let shim;
   try { shim = shimOf(src); } catch (err) { return [String(err.message)]; }
 
-  const skips = (shim.match(/hasAttribute\('data-sidebar-opener'\)/g) ?? []).length;
+  const skips = (shim.match(/hasAttribute\('data-sidebar-opener'\)\)\s*\{\s*continue;\s*\}/g) ?? []).length;
   if (skips < 2) {
     problems.push(`findToggle 两个循环都要跳过官方 opener，当前只有 ${skips} 处`);
   }

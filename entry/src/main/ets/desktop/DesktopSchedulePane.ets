@@ -1448,6 +1448,10 @@ export struct DesktopSchedulePane {
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
         .margin({ top: 20, bottom: 24 })
     }.key('desktopScheduleClearConfirm').width('100%').alignItems(HorizontalAlign.Start)
+      // Modal.tsx:67-69：role=dialog + aria-modal + aria-label=title（删除/清理确认框）。
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText(row === undefined ? $r('app.string.desktop_schedule_clear') :
+        $r('app.string.desktop_schedule_delete'))
       .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.deleteDialogEscape(event, row))
   }
 
@@ -2145,7 +2149,7 @@ export struct DesktopSchedulePane {
         }
       // E2 D-M9：搜索行下留 16（TaskManagerPage.module.css:196-202 .searchTools margin-bottom:16）。
       }.width('100%').margin({ bottom: 16 })
-      if (this.catalogLoading) { LoadingProgress().width(18).height(18) }
+      if (this.catalogLoading) { LoadingProgress().width(18).height(18).color($r('sys.color.font_tertiary')) }
       if (this.catalogError) {
         Row({ space: 7 }) {
           Text(this.catalogError).fontSize(Fs.CAPTION).key('desktopScheduleCatalogError').layoutWeight(1)
@@ -2162,7 +2166,7 @@ export struct DesktopSchedulePane {
           }, (row: Object): string => (getString(row, 'id') ?? '') + ':' + (getString(row, 'updatedAt') ?? '') +
             ':' + (getString(row, 'status') ?? '') + ':' + desktopScheduleNextTime(row))
           if (this.searchPending) {
-            LoadingProgress().width(18).height(18).key('desktopScheduleSearchPending')
+            LoadingProgress().width(18).height(18).color($r('sys.color.font_tertiary')).key('desktopScheduleSearchPending')
           } else if (this.searchFailed) {
             Row({ space: 7 }) {
               Text($r('app.string.desktop_schedule_search_failed')).fontSize(Fs.CAPTION).layoutWeight(1)
@@ -2190,14 +2194,18 @@ export struct DesktopSchedulePane {
 
   @Builder
   private DetailTab(tabKey: string, label: Resource, selected: boolean, onChoose: () => void) {
-    // E2 D-H6：13/16、500、下留 13 + 2 高下划线（TaskManagerPage.module.css:682-712 .detailTab/::after）。
+    // E2 D-H6 / R12：13/16、500、下留 13（29 高，底对齐 → 文字顶 44-29=15），2 高下划线
+    // 圆角 2、offset y1 骑在 0.5 底线上并外探 1px（TaskManagerPage.module.css:682-712 .detailTab/::after）。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Column() {
+      Stack({ alignContent: Alignment.Bottom }) {
         Text(label).fontSize(Fs.COMPACT).lineHeight(16).fontWeight(500)
           .fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))
           .padding({ bottom: 13 })
-        Divider().strokeWidth(2).width('100%').color(selected ? $r('app.color.desktop_state_business_primary') : Color.Transparent)
-      }.height(44).justifyContent(FlexAlign.End)
+        if (selected) {
+          Row().width('100%').height(2).borderRadius(2) // token-exempt: WebUI .detailTab::after 2px 高 / 圆角 2
+            .backgroundColor($r('app.color.desktop_state_business_primary')).offset({ y: 1 }) // token-exempt: 外探 0.5 底线 1px
+        }
+      }.width('100%').height(44)
     }.key(tabKey).height(44).padding(0).borderRadius(0).accessibilitySelected(selected)
       .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(onChoose)
   }
@@ -2310,7 +2318,7 @@ export struct DesktopSchedulePane {
     Navigation() {
       // TaskManagerPage.module.css：.pageContent 底 48、.listRows 行距 2（:40-48、:298-305）。
       Column({ space: 24 }) {
-        if (this.busy) { LoadingProgress().width(20).height(20) }
+        if (this.busy) { LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary')) }
         if (this.status !== '') {
           Text(this.status).key('desktopScheduleStatus').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
         }

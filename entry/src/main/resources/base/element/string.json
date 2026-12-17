@@ -1886,11 +1886,11 @@
     },
     {
       "name": "desktop_plugin_component_disabled",
-      "value": "未启用"
+      "value": "已关闭"
     },
     {
       "name": "desktop_plugin_component_failed",
-      "value": "启动失败"
+      "value": "异常"
     },
     {
       "name": "desktop_plugin_component_changing",
@@ -2506,11 +2506,11 @@
     },
     {
       "name": "desktop_cordis_pending",
-      "value": "等待批准"
+      "value": "待审批"
     },
     {
       "name": "desktop_cordis_client_pending",
-      "value": "等待网页客户端"
+      "value": "Client 待激活"
     },
     {
       "name": "desktop_cordis_running",
@@ -2518,7 +2518,7 @@
     },
     {
       "name": "desktop_cordis_idle",
-      "value": "就绪"
+      "value": "待激活"
     },
     {
       "name": "desktop_cordis_version",
@@ -2582,7 +2582,7 @@
     },
     {
       "name": "desktop_cordis_count",
-      "value": "%d 个运行中"
+      "value": "%d running"
     },
     {
       "name": "desktop_plugin_entry_browse",
@@ -9971,6 +9971,14 @@
     {
       "name": "desktop_plan_open_named",
       "value": "打开计划 %1$s"
+    },
+    {
+      "name": "desktop_a11y_section_expanded",
+      "value": "已展开"
+    },
+    {
+      "name": "desktop_a11y_section_collapsed",
+      "value": "已折叠"
     }
   ]
 }

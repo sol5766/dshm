@@ -73,7 +73,8 @@ export struct DesktopFeedbackDialog {
             .onClick((): void => { this.category = this.category === option.id ? '' : option.id; }).hoverEffect(HoverEffect.None)
         }, (option: FeedbackCategory): string => option.id)
       }.width('100%').padding({ left: 24, right: 24, top: 8 })
-      .accessibilityGroup(false).accessibilityText($r('app.string.desktop_feedback_category'))
+      // WebUI FeedbackDialog.tsx:104：`role="group" aria-label=分类`；不合并子芯片，容器自身作为带名节点播报。
+      .accessibilityGroup(false).accessibilityLevel('yes').accessibilityText($r('app.string.desktop_feedback_category'))
       Column() {
         TextArea({ text: this.note, placeholder: $r('app.string.desktop_feedback_placeholder') })
           .key('desktopFeedbackNote').accessibilityText($r('app.string.desktop_feedback_detail')).width('100%').height(116).fontSize(Fs.SECONDARY).lineHeight(22)

@@ -359,6 +359,7 @@ export struct SettingsModels {
           .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:32-35）
           .fontColor($r('app.color.desktop_state_error_primary'))
         Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.scheduleProviderRead(); })
       }.width('100%')
     }
@@ -537,6 +538,7 @@ export struct SettingsModels {
           Text($r('app.string.desktop_model_provider_advanced_file', this.nativeRow(provider)?.namespace ?? '')).width('100%')
             .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.closeInlineEdit(); })
         }
       }.key('desktopModelProviderInlineEditor-' + provider).width('100%')
@@ -909,6 +911,10 @@ export struct SettingsModels {
                 $r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             }
           }.key('desktopPiAiRetryPolicy-' + p.route)
+            .accessibilitySelected(this.expandedPiAiRetry === p.route)
+            .accessibilityStateDescription(this.expandedPiAiRetry === p.route ?
+              $r('app.string.desktop_a11y_section_expanded') : $r('app.string.desktop_a11y_section_collapsed'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.expandedPiAiRetry = this.expandedPiAiRetry === p.route ? '' : p.route; })
           if (this.expandedPiAiRetry === p.route) {
             DesktopRetryPolicy({ host: this.settingsHost, namespace: 'llm-pi-ai',
@@ -925,7 +931,9 @@ export struct SettingsModels {
 
     if (!this.nativeProviderAdd) {
       Button($r('app.string.desktop_settings_models_piai_add')).width('100%').backgroundColor($r('app.color.desktop_settings_panel'))
-        .fontColor($r('app.color.desktop_state_business_primary')).onClick((): void => { this.onAddProvider(); })
+        .fontColor($r('app.color.desktop_state_business_primary'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => { this.onAddProvider(); })
     }
   }
 

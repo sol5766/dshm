@@ -1898,6 +1898,80 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-a11y-followup-3.mjs --self-test
 
+      # 2026-12-18（第 12 轮收尾）：第 12 轮新增的 9 条纯源码门禁，主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-minor-followup-1（第 12 轮 minor follow-up 1：工作簿提示底色 / 语言重置 / 菜单语义）
+        if: ${{ !cancelled() }}
+        run: node tools/check-minor-followup-1.mjs
+
+      - name: 自检 · check-minor-followup-1（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-minor-followup-1.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-7（第 12 轮视觉 / 深色 follow-up 落地 7：Timeline / Schedule / 插件 / 表单）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-7.mjs
+
+      - name: 自检 · check-visual-dark-impl-7（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-7.mjs --self-test
+
+      - name: 门禁 · check-phone-shell-parity-3（第 12 轮手机原生壳语言 / 主题 / 页面背景）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity-3.mjs
+
+      - name: 自检 · check-phone-shell-parity-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity-3.mjs --self-test
+
+      - name: 门禁 · check-a11y-followup-4（第 12 轮桌面无障碍 follow-up 4：焦点环 / 角色 / 错误关联 / 播报）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-4.mjs
+
+      - name: 自检 · check-a11y-followup-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-4.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-8（第 12 轮视觉 / 深色 follow-up 落地 8：轨迹 / HoverCard / tooltip / spinner）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-8.mjs
+
+      - name: 自检 · check-visual-dark-impl-8（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-8.mjs --self-test
+
+      - name: 门禁 · check-plugin-followup-7（第 12 轮插件 follow-up 7：状态文案 / 错误码 / 草稿生命周期 / 组件开关）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-7.mjs
+
+      - name: 自检 · check-plugin-followup-7（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-7.mjs --self-test
+
+      - name: 门禁 · check-a11y-followup-5（第 12 轮无障碍 / 深色残差 follow-up 5：隐藏轨迹表 / 弹窗角色 / 折叠状态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-5.mjs
+
+      - name: 自检 · check-a11y-followup-5（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-5.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-9（第 12 轮深色残差 9：Onboarding / Files / Pdf / Timeline / Voice 加载指示器）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-9.mjs
+
+      - name: 自检 · check-visual-dark-impl-9（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-9.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-10（第 12 轮深色残差 10：插件市场 / 插件页 / Cot 加载指示器与既有视觉锚点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-10.mjs
+
+      - name: 自检 · check-visual-dark-impl-10（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-10.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

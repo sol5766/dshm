@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "platform_cloud_sync_a11y_enable",
+      "value": "开启云同步"
+    },
+    {
+      "name": "platform_cloud_sync_a11y_plugins",
+      "value": "同步已装插件"
+    }
+  ]
+}

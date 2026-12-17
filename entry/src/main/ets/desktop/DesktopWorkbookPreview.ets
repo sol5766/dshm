@@ -115,7 +115,8 @@ export struct DesktopWorkbookPreview {
       Text($r('app.string.desktop_table_unsupported', this.features())).fontSize(Fs.COMPACT)
         .fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1).key('desktopWorkbookUnsupported')
     }.width('100%').alignItems(VerticalAlign.Top).padding({ top: 8, bottom: 8, left: 12, right: 12 })
-      .backgroundColor($r('app.color.workspace_panel'))
+      // W:ExcelBody.module.css:72-83 `.notice`：color state-warn-label + background state-warn-tertiary（R8-8/R10-4）。
+      .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
   build() {

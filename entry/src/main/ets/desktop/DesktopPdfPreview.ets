@@ -61,6 +61,14 @@ struct DesktopPdfReader {
   @State private fitWidth: boolean = true;
   @State private password: string = '';
   @State @Watch('passwordChanged') private wrongPassword: boolean = false;
+  /**
+   * 每次进入密码态（首次需密码 / 再次输错）递增并触发播报：
+   * `load()` 先切 `phase='loading'` 再设 `wrongPassword`，只观察 `wrongPassword` 时
+   * 回调发生在 `phase` 仍为 loading 的窗口内会被丢弃；同时把「同一错误再次提交」当作新事件。
+   */
+  @State @Watch('passwordChanged') private passwordFeedback: number = 0;
+  private passwordAttempt: number = 0;
+  private lastPasswordAnnouncement: number = 0;
 
   private readonly controller: pdfViewManager.PdfController = new pdfViewManager.PdfController();
   private mounted: boolean = false;
@@ -103,9 +111,12 @@ struct DesktopPdfReader {
 
   private ready(): boolean { return this.mounted && this.phase === 'ready'; }
 
-  /** 密码错误/需密码提示变化时单次动态播报（PDF 阅读器状态层无 live region）。 */
+  /** 密码错误/需密码提示变化时单次动态播报（PDF 阅读器状态层无 live region；pdf.tsx:198-203 role="alert"）。 */
   private passwordChanged(): void {
     if (this.phase !== 'password') { return; }
+    const attempt = this.passwordAttempt;
+    if (attempt === 0 || attempt === this.lastPasswordAnnouncement) { return; }
+    this.lastPasswordAnnouncement = attempt;
     const context = this.getUIContext().getHostContext();
     if (context === undefined) { return; }
     try {
@@ -136,8 +147,10 @@ struct DesktopPdfReader {
       const result = await this.loadAtPage(password, index);
       if (!this.mounted) { return; }
       if (result === pdfService.ParseResult.PARSE_ERROR_PASSWORD) {
+        this.passwordAttempt += 1;
         this.wrongPassword = password.length > 0;
         this.phase = 'password';
+        this.passwordFeedback = this.passwordAttempt;
       } else if (result === pdfService.ParseResult.PARSE_SUCCESS) {
         const count = this.controller.getPageCount();
         if (count <= 0) {
@@ -245,7 +258,7 @@ struct DesktopPdfReader {
   private Status() {
     Column({ space: 12 }) {
       if (this.phase === 'loading') {
-        LoadingProgress().width(22).height(22).accessibilityLevel('no')
+        LoadingProgress().width(22).height(22).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
         Text($r('app.string.desktop_pdf_loading')).key('desktopPdfLoading')
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       } else if (this.phase === 'password') {

@@ -296,7 +296,7 @@ function selfTest(models, sheet) {
     ['目录行删 focusable', 'models', '.focusable(true)\n          .tabIndex(0)', '.tabIndex(0)'],
     ['目录行删 tabIndex', 'models', '.focusable(true)\n          .tabIndex(0)', '.focusable(true)'],
     ['目录行删 focusBox', 'models', '.focusBox(desktopFocusBox())\n          .focusOnTouch(false)', '.focusOnTouch(false)'],
-    ['目录行 focusOnTouch 回 true', 'models', '.focusOnTouch(false)', '.focusOnTouch(true)'],
+    ['目录行 focusOnTouch 回 true', 'models', '.focusOnTouch(false)\n          .onKeyEvent((event: KeyEvent): boolean => {\n            if (!this.activationKey(event)) { return false; }', '.focusOnTouch(true)\n          .onKeyEvent((event: KeyEvent): boolean => {\n            if (!this.activationKey(event)) { return false; }'],
     ['目录行删 onKeyEvent', 'models',
       '.onKeyEvent((event: KeyEvent): boolean => {\n            if (!this.activationKey(event)) { return false; }\n            this.onSelectModel(m.provider, m.modelId, this.effortFor(m));\n            return true;\n          })\n          ', ''],
     ['目录行删 SourceType.KEY 过滤', 'models', 'if (event.source !== SourceType.KEY) {', 'if (true) {'],

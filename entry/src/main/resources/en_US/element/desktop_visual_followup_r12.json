@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_visual_followup_r12_timeline_rollup_level", "value": "Report · Level %1$d" },
+    { "name": "desktop_visual_followup_r12_timeline_child_reports_count", "value": "Included reports · %1$d" }
+  ]
+}

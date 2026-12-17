@@ -13,9 +13,9 @@ import { desktopFocusBox } from './DesktopFocus';
 
 const FOLD_LIMIT: number = 5;
 const HOVER_DELAY_MS: number = 500;
-const HOVER_COLOR: string = '#2C2C2E';
-const HOVER_SECONDARY: string = '#CFD3D6';
-const HOVER_TERTIARY: string = '#ADB2B8';
+// HoverCard `.surfaceTheme` 随主题（HoverCard.module.css:66-72 bg-layer-1 / label-primary/secondary/tertiary；
+// R12 D12D-03）：图标/文字取 sys.color.font_*，popupColor 取 desktop_surface_layer1（亮 #FFFFFF / 暗 #232324）。
+// 侧栏 AsideTip 是 tooltip：底 desktop_tooltip_fill（亮 #2C2C2E / 暗 #43454A），字 desktop_toast_label（#FFFFFF）。
 
 export interface DesktopSubagentPanelCounts {
   completed: number;
@@ -451,25 +451,27 @@ struct DesktopPanelSubagentRow {
   @Builder
   private Details() {
     Column({ space: 8 }) {
-      Text(this.row.title).fontSize(Fs.SECONDARY).lineHeight(20).fontColor('#FFFFFF')
+      Text(this.row.title).fontSize(Fs.SECONDARY).lineHeight(20).fontColor($r('sys.color.font_primary'))
       if (this.namedOwner()) {
         Text($r('app.string.desktop_subagent_panel_owner', this.namedOwner())).fontSize(Fs.CAPTION).lineHeight(16)
-          .fontColor(HOVER_SECONDARY).maxLines(6)
+          .fontColor($r('sys.color.font_secondary')).maxLines(6)
       }
       Row({ space: 8 }) {
         Circle().width(7).height(7).fill(this.dot()).accessibilityLevel('no')
-        Text(this.activity()).fontSize(Fs.CAPTION).lineHeight(20).fontColor(HOVER_TERTIARY)
+        Text(this.activity()).fontSize(Fs.CAPTION).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
       }
       if (this.row.tokens !== undefined || this.row.settledMs !== undefined) {
         Row({ space: 12 }) {
           if (this.row.tokens !== undefined) {
-            Text(desktopSubagentTokenLabel(this.row.tokens)).fontSize(Fs.CAPTION).lineHeight(20).fontColor(HOVER_TERTIARY)
+            Text(desktopSubagentTokenLabel(this.row.tokens)).fontSize(Fs.CAPTION).lineHeight(20)
+              .fontColor($r('sys.color.font_tertiary'))
           }
           if (this.row.settledMs !== undefined) {
             Row({ space: 4 }) {
               Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true)
-                .draggable(false).accessibilityLevel('no')
-              Text(subagentPanelDuration(this.row, this.nowMs, true)).fontSize(Fs.CAPTION).fontColor(HOVER_TERTIARY)
+                .fillColor($r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
+              Text(subagentPanelDuration(this.row, this.nowMs, true)).fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_tertiary'))
             }
           }
         }
@@ -479,7 +481,8 @@ struct DesktopPanelSubagentRow {
 
   @Builder
   private AsideTip() {
-    Text($r('app.string.desktop_subagent_panel_open_sidebar')).fontSize(Fs.CAPTION).fontColor('#FFFFFF').padding(6)
+    Text($r('app.string.desktop_subagent_panel_open_sidebar')).fontSize(Fs.CAPTION)
+      .fontColor($r('app.color.desktop_toast_label')).padding(6)
   }
 
   @Builder
@@ -526,13 +529,13 @@ struct DesktopPanelSubagentRow {
           .accessibilityText($r('app.string.desktop_subagent_panel_open_sidebar_aria', this.row.title)).onClick(this.onAside)
           .onHover((value: boolean): void => { this.asideHovering = value; this.updateHover(); })
           .bindPopup(this.showAsideTip, { builder: this.AsideTip(), placement: Placement.BottomRight, targetSpace: 4,
-            popupColor: HOVER_COLOR, enableArrow: false, focusable: false, mask: false, autoCancel: false,
+            popupColor: $r('app.color.desktop_tooltip_fill'), enableArrow: false, focusable: false, mask: false, autoCancel: false,
             systemMaterial: dialogMaterial() }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').height(28).padding({ left: 6, right: 6 }).borderRadius(Radius.S)
       .onHover((value: boolean): void => { this.hovering = value; this.updateHover(); })
       .bindPopup(this.showDetails, { builder: this.Details(), placement: Placement.Left, targetSpace: 8,
-        popupColor: HOVER_COLOR, enableArrow: false, focusable: false, mask: false, autoCancel: false,
+        popupColor: $r('app.color.desktop_surface_layer1'), enableArrow: false, focusable: false, mask: false, autoCancel: false,
         systemMaterial: dialogMaterial() }).hoverEffect(HoverEffect.None)
   }
 }
@@ -645,16 +648,16 @@ struct DesktopPanelTeamTaskRow {
   @Builder
   private Details() {
     Column({ space: 8 }) {
-      Text(this.task.subject).fontSize(Fs.SECONDARY).lineHeight(20).fontColor('#FFFFFF')
+      Text(this.task.subject).fontSize(Fs.SECONDARY).lineHeight(20).fontColor($r('sys.color.font_primary'))
       Text($r('app.string.desktop_team_panel_hover_owner', this.ownerName())).fontSize(Fs.CAPTION).lineHeight(16)
-        .fontColor(HOVER_SECONDARY).maxLines(6)
+        .fontColor($r('sys.color.font_secondary')).maxLines(6)
       if (this.task.description) {
-        Text(this.task.description).fontSize(Fs.CAPTION).lineHeight(16).fontColor(HOVER_SECONDARY)
+        Text(this.task.description).fontSize(Fs.CAPTION).lineHeight(16).fontColor($r('sys.color.font_secondary'))
           .maxLines(6).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       Row({ space: 8 }) {
         Circle().width(7).height(7).fill(this.dot()).accessibilityLevel('no')
-        Text(this.status()).fontSize(Fs.CAPTION).lineHeight(20).fontColor(HOVER_TERTIARY)
+        Text(this.status()).fontSize(Fs.CAPTION).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
       }
     }.padding(10).constraintSize({ maxWidth: 260 }).alignItems(HorizontalAlign.Start)
   }
@@ -684,7 +687,7 @@ struct DesktopPanelTeamTaskRow {
         .accessibilityText(this.task.subject).accessibilityDescription(this.status()).accessibilitySelected(this.expanded)
         .onClick(this.onToggle).onHover((value: boolean): void => { this.hover(value); })
         .bindPopup(this.showDetails, { builder: this.Details(), placement: Placement.Left, targetSpace: 8,
-          popupColor: HOVER_COLOR, enableArrow: false, focusable: false, mask: false, autoCancel: false,
+          popupColor: $r('app.color.desktop_surface_layer1'), enableArrow: false, focusable: false, mask: false, autoCancel: false,
           systemMaterial: dialogMaterial() }).hoverEffect(HoverEffect.None)
       if (this.expanded) {
         Column({ space: 6 }) {

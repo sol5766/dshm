@@ -1,5 +1,4 @@
 import { pointer } from '@kit.InputKit';
-import { resourceManager } from '@kit.LocalizationKit';
 
 const GLOW_WIDTH: number = 2;
 const GLOW_HEIGHT: number = 72;
@@ -12,7 +11,6 @@ export struct DesktopConversationWidthHandle {
   @Prop leftSide: boolean = false;
   @Prop hitWidth: number = 10;
   @Prop dragActive: boolean = false;
-  @Prop appearance: string = 'system';
   onBegin: () => boolean = (): boolean => false;
   onMove: (offset: number) => void = (): void => {};
   onEnd: (offset: number) => void = (): void => {};
@@ -32,10 +30,11 @@ export struct DesktopConversationWidthHandle {
     this.cancel();
   }
 
-  private glowColor(): string {
-    const systemDark = this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode ===
-      resourceManager.ColorMode.DARK;
-    return this.appearance === 'dark' || (this.appearance === 'system' && systemDark) ? '#3C3C3D' : '#E5E5E5';
+  // WebUI ConversationRoot.module.css:365-378 宽柄发光 = --dsw-alias-scrollbar-bg-l1，
+  // 对应 desktop_scrollbar_thumb（亮 #FFE5E5E5 / 暗 #FF3C3C3D，desktop_surface_tokens.json）；
+  // 资源随应用级 setColorMode 自动分档（R12 D12D-12）。
+  private glowColor(): ResourceColor {
+    return $r('app.color.desktop_scrollbar_thumb');
   }
 
   private glowTop(): number {

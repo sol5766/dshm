@@ -472,15 +472,18 @@ export struct DesktopTrajectoryPane {
     }
   }
 
+  // WebUI TrajectoryTimeline.module.css:174-220：user=state-business-primary、context=68% success+label-secondary、
+  // message=60% brand-primary-new+state-error-secondary、tool/subtool=state-warn-label、默认=label-secondary。
+  // 亮暗两档由 base/dark color.json 预乘令牌自动分档（R12 D12D-01）。
   private color(row: DesktopTraceRow): ResourceColor {
     if (row.failed) { return $r('app.color.desktop_state_error_primary'); }
     switch (row.kind) {
-      case 'user': return '#6A9BE4';
-      case 'assistant': return '#4777E8';
-      case 'request': return '#71AF98';
-      case 'tool': return '#7F69C7';
-      case 'subtool': return '#AE93DE';
-      default: return $r('sys.color.font_tertiary');
+      case 'user': return $r('app.color.desktop_state_business_primary');
+      case 'assistant': return $r('app.color.desktop_trajectory_message');
+      case 'request': return $r('app.color.desktop_trajectory_context');
+      case 'tool': return $r('app.color.desktop_state_warn_label');
+      case 'subtool': return $r('app.color.desktop_state_warn_label');
+      default: return $r('app.color.desktop_surface_label_secondary');
     }
   }
 
@@ -492,12 +495,13 @@ export struct DesktopTrajectoryPane {
   @Builder
   private LaneLabels() {
     Stack({ alignContent: Alignment.TopEnd }) {
+      // TrajectoryTimeline.module.css:25 `.labels{color:var(--dsw-alias-label-caption)}`（亮 #ADB2B8 / 暗 #81858C）。
       Text($r('app.string.desktop_trace_lane_input')).fontSize(Fs.CAPTION_XS).height(TIMELINE_BAR_HEIGHT)
-        .fontColor($r('sys.color.font_tertiary')).position({ x: 0, y: TIMELINE_TOP })
+        .fontColor($r('app.color.desktop_surface_label_caption')).position({ x: 0, y: TIMELINE_TOP })
       Text($r('app.string.desktop_trace_lane_model')).fontSize(Fs.CAPTION_XS).height(TIMELINE_BAR_HEIGHT)
-        .fontColor($r('sys.color.font_tertiary')).position({ x: 0, y: TIMELINE_TOP + TIMELINE_LANE_HEIGHT })
+        .fontColor($r('app.color.desktop_surface_label_caption')).position({ x: 0, y: TIMELINE_TOP + TIMELINE_LANE_HEIGHT })
       Text($r('app.string.desktop_trace_lane_tools')).fontSize(Fs.CAPTION_XS).height(TIMELINE_BAR_HEIGHT)
-        .fontColor($r('sys.color.font_tertiary')).position({ x: 0, y: TIMELINE_TOP + TIMELINE_LANE_HEIGHT * 2 })
+        .fontColor($r('app.color.desktop_surface_label_caption')).position({ x: 0, y: TIMELINE_TOP + TIMELINE_LANE_HEIGHT * 2 })
     }.width(40).height(50).padding({ right: 3 })
       // WebUI TrajectoryTimeline.module.css:32-35 `.labels{border-right:0.5px solid var(--dsw-alias-border-l1)}`
       .border({ width: { right: 0.5 }, color: $r('app.color.workspace_border') })
@@ -507,7 +511,7 @@ export struct DesktopTrajectoryPane {
   private TimelineTrack() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.traceSpans().length === 0) {
-        Text($r('app.string.desktop_trace_empty')).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
+        Text($r('app.string.desktop_trace_empty')).fontSize(Fs.MICRO).fontColor($r('app.color.desktop_surface_label_caption'))
           .width('100%').height(50).textAlign(TextAlign.Center)
       } else {
         // 已提交的选区（拖选过程中跟着手指走）。
@@ -515,7 +519,8 @@ export struct DesktopTrajectoryPane {
           Row()
             .width(this.selectionX(this.rangeStart, this.rangeEnd).width)
             .height(42).position({ x: this.selectionX(this.rangeStart, this.rangeEnd).x, y: 4 })
-            .backgroundColor('#1F4777E8').borderRadius(2)
+            // TrajectoryTimeline.module.css:263-267：state-business-primary 12%（亮 #1F4176E6 / 暗 #1F7AAAFF）。
+            .backgroundColor($r('app.color.desktop_trajectory_selection')).borderRadius(2)
             .hitTestBehavior(HitTestMode.None)
         }
         if (this.dragAnchor >= 0 && this.dragPoint >= 0) {
@@ -524,7 +529,8 @@ export struct DesktopTrajectoryPane {
               Math.max(this.dragAnchor, this.dragPoint)).width)
             .height(42).position({ x: this.selectionX(Math.min(this.dragAnchor, this.dragPoint),
               Math.max(this.dragAnchor, this.dragPoint)).x, y: 4 })
-            .backgroundColor('#334777E8').borderRadius(2)
+            // TrajectoryTimeline.module.css:323-327：拖拽中 state-business-primary 18%（亮 #2E4176E6 / 暗 #2E7AAAFF）。
+            .backgroundColor($r('app.color.desktop_trajectory_selection_drag')).borderRadius(2)
             .hitTestBehavior(HitTestMode.None)
         }
         // 轮次分隔线。
@@ -543,8 +549,9 @@ export struct DesktopTrajectoryPane {
           }, (span: TraceSpanView): string => span.key)
         // 悬停指示线（拖动时不画，和 WebUI 一致）。
         if (this.hoverAt >= 0 && this.dragAnchor < 0) {
+          // TrajectoryTimeline.module.css:285-298：state-business-primary 全值不透明度。
           Row().width(0.5).height(50).position({ x: this.hoverAt * this.trackWidth, y: 0 })
-            .backgroundColor($r('app.color.desktop_state_business_primary')).opacity(0.4).hitTestBehavior(HitTestMode.None)
+            .backgroundColor($r('app.color.desktop_state_business_primary')).opacity(1).hitTestBehavior(HitTestMode.None)
         }
       }
     }.width('100%').height(50)

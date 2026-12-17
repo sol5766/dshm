@@ -669,7 +669,7 @@ export struct DesktopChangesPane {
       .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
       if (this.loading) {
         Row({ space: 12 }) {
-          LoadingProgress().width(24).height(24).accessibilityLevel('no')
+          LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
           Text(this.diffCopy().loading).id('desktopReviewDiffLoading').fontSize(Fs.COMPACT)
             .fontColor($r('sys.color.font_secondary'))
         }.padding(16)

@@ -69,6 +69,7 @@ export struct DesktopAccountQuotaDialog {
   onDismiss: () => void = (): void => {};
   onTopUp: () => void = (): void => {};
   @State private cancelHovered: boolean = false;
+  @State private topUpHovered: boolean = false;
 
   /** WebUI AccountQuotaNotice.tsx:42-47 `Modal onClose={dismiss}`：无修饰 Escape 等同关闭/取消。 */
   private dialogEscape(event: KeyEvent): boolean {
@@ -102,12 +103,18 @@ export struct DesktopAccountQuotaDialog {
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
           .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onDismiss)
-        // Button.module.css:1-11 `.button` radius-md 12；:23-25 `.md` 36 高；:36-39 `.primary`。
+        // Button.module.css:1-25,36-44 `.button.md.primary`：label-primary(button-primary-fill) 底 +
+        // label-primary-foreground 字 + hover button-primary-hover；不用系统 EMPHASIZED 蓝。
         Button($r('app.string.desktop_account_quota_top_up'), {
-          type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED
+          type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL
         })
           .key('desktopAccountQuotaTopUp').height(36).padding({ left: 14, right: 14 })
-          .fontSize(Fs.SECONDARY).borderRadius(Radius.M).focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onTopUp).hoverEffect(HoverEffect.Auto)
+          .fontSize(Fs.SECONDARY).borderRadius(Radius.M)
+          .backgroundColor(this.topUpHovered ? $r('app.color.desktop_approval_primary_hover') :
+            $r('app.color.desktop_surface_label_primary'))
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .onHover((hovered: boolean): void => { this.topUpHovered = hovered; })
+          .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onTopUp).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })
     }.key('desktopAccountQuotaDialog').width('100%').padding({ left: 24, right: 24, bottom: 24 })
       .alignItems(HorizontalAlign.Start).accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)

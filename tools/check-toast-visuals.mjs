@@ -203,11 +203,27 @@ export function judge(sources) {
     if (!/@State private cancelHovered: boolean = false;/.test(dialog)) {
       problems.push('额度弹窗缺少 cancelHovered 状态（取消钮无法显式切换 hover 底）');
     }
-    if (!/\.borderRadius\(Radius\.M\)(?:\.focusBox\(desktopFocusBox\(\)\))?\.focusOnTouch\(false\)\.onClick\(this\.onTopUp\)\.hoverEffect\(HoverEffect\.Auto\)/.test(dialog)) {
-      problems.push('充值主按钮的 radius-md 12 / EMPHASIZED 焦点 / 回调 / hoverEffect(HoverEffect.Auto) 被回退');
+    const topUpStart = dialog.indexOf("Button($r('app.string.desktop_account_quota_top_up')");
+    const topUp = topUpStart >= 0 ? dialog.slice(topUpStart) : '';
+    if (!/\.borderRadius\(Radius\.M\)/.test(topUp)) {
+      problems.push('充值主按钮 radius-md 12 被回退');
     }
-    if (!/Button\(\$r\('app\.string\.desktop_account_quota_top_up'\), \{\s*\n\s*type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.EMPHASIZED/.test(dialog)) {
-      problems.push('充值主按钮不再是 EMPHASIZED（design-platform primary）');
+    if (!/type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL/.test(topUp)) {
+      problems.push('充值主按钮应为 NORMAL + 显式 token（R12-1 #16：不得回退系统蓝 EMPHASIZED）');
+    }
+    if (/ButtonStyleMode\.EMPHASIZED/.test(dialog)) {
+      problems.push('额度弹窗不得再用 EMPHASIZED（R12-1 #16：WebUI primary = label-primary 实底）');
+    }
+    if (!/\.backgroundColor\(this\.topUpHovered \? \$r\('app\.color\.desktop_approval_primary_hover'\) :\s*\n?\s*\$r\('app\.color\.desktop_surface_label_primary'\)\)/.test(topUp)
+      || !/\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary_foreground'\)\)/.test(topUp)) {
+      problems.push('充值主按钮底色/前景未对齐 label-primary + button-primary-hover + label-primary-foreground');
+    }
+    if (!/\.onHover\(\(hovered: boolean\): void => \{ this\.topUpHovered = hovered; \}\)/.test(topUp)
+      || !/\.hoverEffect\(HoverEffect\.None\)/.test(topUp)) {
+      problems.push('充值主按钮 hover 应为受控 topUpHovered + HoverEffect.None');
+    }
+    if (!/\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\.onClick\(this\.onTopUp\)/.test(topUp)) {
+      problems.push('充值主按钮的焦点 / 回调被回退');
     }
     const cancel = sliceUntil(dialog, ".key('desktopAccountQuotaCancel')", [".key('desktopAccountQuotaTopUp')"]);
     if (cancel.length === 0) {
@@ -334,11 +350,14 @@ function selfTest(sources) {
     ['取消钮丢掉 onHover', () => mutate(sources, 'quota',
       '\n          .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })', '')],
     ['主按钮圆角回 Radius.S', () => mutate(sources, 'quota',
-      '.fontSize(Fs.SECONDARY).borderRadius(Radius.M).focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onTopUp)',
-      '.fontSize(Fs.SECONDARY).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onTopUp)')],
-    ['主按钮回 NORMAL 样式', () => mutate(sources, 'quota',
-      'type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED',
-      'type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL')],
+      '.borderRadius(Radius.M)\n          .backgroundColor(this.topUpHovered',
+      '.borderRadius(Radius.S)\n          .backgroundColor(this.topUpHovered')],
+    ['主按钮回系统 EMPHASIZED 蓝', () => mutate(sources, 'quota',
+      'type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL\n        })\n          .key(\'desktopAccountQuotaTopUp\')',
+      'type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED\n        })\n          .key(\'desktopAccountQuotaTopUp\')')],
+    ['主按钮 hover 底回透明', () => mutate(sources, 'quota',
+      'this.topUpHovered ? $r(\'app.color.desktop_approval_primary_hover\') :',
+      'this.topUpHovered ? Color.Transparent :')],
     ['主按钮丢掉回调', () => mutate(sources, 'quota',
       '.onClick(this.onTopUp)', '')],
     ['弹窗丢掉 ALERT_DIALOG 角色', () => mutate(sources, 'quota',

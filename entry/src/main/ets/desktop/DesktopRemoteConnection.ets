@@ -125,7 +125,7 @@ export struct DesktopRemoteConnection {
     Column({ space: 16 }) {
       Text($r('app.string.desktop_remote_connection_address_title')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       if (this.view.phase === 'loading' && !this.view.address) {
-        LoadingProgress().width(20).height(20).key('desktopRemoteConnectionLoading')
+        LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary')).key('desktopRemoteConnectionLoading')
           .accessibilityText($r('app.string.desktop_remote_connection_loading'))
       }
       if (this.view.availability !== 'available' && this.view.statusError) { this.StatusProblem() }
@@ -163,7 +163,7 @@ export struct DesktopRemoteConnection {
               .borderRadius(Radius.M).key('desktopRemoteConnectionQr')
               .accessibilityText($r('app.string.desktop_remote_connection_qr'))
           } else {
-            LoadingProgress().width(20).height(20).key('desktopRemoteConnectionQrBusy')
+            LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary')).key('desktopRemoteConnectionQrBusy')
               .accessibilityText(this.view.phase === 'cancelling' ? $r('app.string.desktop_remote_connection_cancelling') :
                 (this.view.phase === 'creating' ? $r('app.string.desktop_remote_connection_creating') :
                   $r('app.string.desktop_remote_connection_loading')))
@@ -229,7 +229,8 @@ export struct DesktopRemoteConnection {
         this.OutlineButton($r('app.string.desktop_remote_connection_pairing_retry'), 'desktopRemoteConnectionPairRetry',
           true, (): void => { this.model?.readPairing(); })
       } else if (this.view.pairingLoading && !this.view.pairingVisible) {
-        LoadingProgress().width(20).height(20).accessibilityText($r('app.string.desktop_remote_connection_pairing_loading'))
+        LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary'))
+          .accessibilityText($r('app.string.desktop_remote_connection_pairing_loading'))
       }
       ForEach(this.view.pairing, (row: DesktopRemotePairing): void => {
         // WebUI 配对请求行 dsh-client-remote-connection/src/client/PairingRequests.module.css:20-36

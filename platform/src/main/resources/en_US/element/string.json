@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "platform_cloud_sync_a11y_enable",
+      "value": "Enable cloud sync"
+    },
+    {
+      "name": "platform_cloud_sync_a11y_plugins",
+      "value": "Sync installed plugins"
+    }
+  ]
+}

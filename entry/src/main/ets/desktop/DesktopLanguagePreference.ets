@@ -84,6 +84,8 @@ export struct DesktopLanguagePreference {
   @State private itemsFocusable: boolean = false;
   /** WebUI `.selector:hover`（LanguageRow.module.css:53-57）：interactive-bg-hover 铺底。 */
   @State private hovered: boolean = false;
+  /** 重置动作 hover（settings-form/fields.module.css:105-109 `.reset:hover`：label-primary）。 */
+  @State private resetHovered: boolean = false;
   private picker?: DesktopLanguagePicker;
   private pickerId: number = 0;
   /** 上一次见到的偏好原值（非状态：只用于判"真的变了"，对象重建不会触发重建探针）。 */
@@ -387,15 +389,21 @@ export struct DesktopLanguagePreference {
           }
         }.layoutWeight(1).padding({ right: 48 }) // W:LanguageRow.module.css:12-19 `.rowText{padding-right:48px}`
         if (this.item.userSet && this.writable()) {
-          // WebUI 重置动作是 `<button>`：可 Tab 聚焦、Enter/Space 激活；12/18、brand 色、28 高命中区。
+          // 保留为清空 `locale.preference`、回到自动跟随系统语言的唯一入口：
+          // Host 字段可缺省（dsh-client-locale/src/locale-settings.ts:8-9,24-27），WebUI `setLocale`
+          // 只会写入语言 id、从不删除（dsh-client-locale/src/client/index.ts:256-262），LanguageRow 本身无重置。
+          // WebUI 重置动作是 `<button>`（可 Tab 聚焦、Enter/Space 激活），外观对齐设置表单 `.reset`
+          // （settings-form/fields.module.css:94-113）：12/18、label-secondary、hover label-primary、无底色无边框，
+          // 与 SettingRow.ets:666-673 同口径（不再用系统品牌蓝抢主操作）；命中区 28。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Text($r('app.string.action_reset')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 动作文字 12/18，行高与字号成对
-              .fontColor($r('sys.color.brand'))
+              .fontColor(this.resetHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
           }
             .height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S)
             .hoverEffect(HoverEffect.None)
             .accessibilityText($r('app.string.action_reset'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onHover((hovered: boolean): void => { this.resetHovered = hovered; })
             .onClick((): void => {
               this.onResetSetting(this.item.key);
             })

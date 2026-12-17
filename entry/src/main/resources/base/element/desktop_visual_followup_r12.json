@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_visual_followup_r12_timeline_rollup_level", "value": "报告 · 第 %1$d 级" },
+    { "name": "desktop_visual_followup_r12_timeline_child_reports_count", "value": "子报告 · %1$d" }
+  ]
+}

@@ -159,6 +159,10 @@ export struct DesktopAccountOnboardingLayer {
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
         .margin({ top: 20, bottom: 24 })
     }.key('desktopAccountOnboardingConfirm').width('100%').alignItems(HorizontalAlign.Start)
+      // Modal.tsx:67-69：role=dialog + aria-modal + aria-label=title（退出/跳过确认层，保留现有流程）。
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_title') :
+        $r('app.string.desktop_account_onboarding_no_credit_title'))
       .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 
@@ -179,7 +183,7 @@ export struct DesktopAccountOnboardingLayer {
               .key('desktopAccountOnboardingRetry').enabled(!this.view.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => { this.controller?.retry(); }).hoverEffect(HoverEffect.Auto)
           } else {
-            LoadingProgress().width(24).height(24)
+            LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
             Text($r('app.string.desktop_account_onboarding_loading')).fontColor($r('sys.color.font_secondary'))
           }
         }.key('desktopAccountOnboardingLoading').width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
@@ -207,7 +211,7 @@ export struct DesktopAccountOnboardingLayer {
       // 可见的工作台只作背景。加载提示避开中央正文，整窗仍阻断操作。
       Column() {
         Row({ space: 8 }) {
-          LoadingProgress().width(16).height(16).accessibilityLevel('no')
+          LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
           Text($r('app.string.desktop_account_onboarding_loading')).fontSize(Fs.SECONDARY)
             .fontColor($r('sys.color.font_primary'))
         }.key('desktopAccountOnboardingLoading').padding({ left: 14, right: 14, top: 9, bottom: 9 })

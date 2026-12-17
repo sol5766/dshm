@@ -1,4 +1,3 @@
-import { resourceManager } from '@kit.LocalizationKit';
 import { JobDot, jobDotState, jobElapsedMs, jobIsLive, orderedJobs, SessionJob, Fs, Radius } from 'appstate';
 import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import { JOB_FOLLOW_ENDPOINT, JOB_KILL_ENDPOINT, JOB_LIST_ENDPOINT } from 'dshcompat';
@@ -666,12 +665,6 @@ struct DesktopJobPanelRow {
     return '$ ' + command.replace(new RegExp('\n', 'g'), '\n$ ');
   }
 
-  private dark(): boolean {
-    return this.appearance === 'dark' || (this.appearance === 'system' &&
-      this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode ===
-      resourceManager.ColorMode.DARK);
-  }
-
   private observable(): boolean { return jobIsLive(this.job) || this.job.outputTotal > 0; }
 
   private status(): Resource {
@@ -725,25 +718,30 @@ struct DesktopJobPanelRow {
     this.copyTimer = setTimeout((): void => { this.copied = false; }, 2000);
   }
 
+  // WebUI PanelDetails.tsx:37 + PanelDetails.module.css:12-49：HoverCard `.surfaceTheme`
+  // 随主题（HoverCard.module.css:66-72 bg-layer-1 / label-primary / secondary / tertiary；R12 D12D-02）。
   @Builder
   private CardDetails() {
     Column({ space: 8 }) {
-      Text(this.job.kind).fontSize(Fs.CAPTION).lineHeight(16).fontColor('#CFD3D6').maxLines(6)
+      Text(this.job.kind).fontSize(Fs.CAPTION).lineHeight(16).fontColor($r('sys.color.font_primary')).maxLines(6)
       Row({ space: 8 }) {
         Circle().width(7).height(7).fill(this.dotColor).accessibilityLevel('no')
-        Text(this.job.detail || this.status()).fontSize(Fs.CAPTION).fontColor('#ADB2B8')
+        // 状态行（dot + statusLabel）取 label-tertiary（PanelDetails.module.css:42-49）。
+        Text(this.job.detail || this.status()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
       }
       Row({ space: 4 }) {
         Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true).draggable(false)
-          .accessibilityLevel('no')
-        Text(this.duration()).fontSize(Fs.CAPTION).fontColor('#ADB2B8')
+          .fillColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
+        Text(this.duration()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
       }
     }.alignItems(HorizontalAlign.Start).padding(10).constraintSize({ maxWidth: 240 })
   }
 
   @Builder
   private StopTip() {
-    Text(this.stopTitle()).fontSize(Fs.CAPTION).fontColor('#F9FAFB').padding({ left: 8, right: 8, top: 4, bottom: 4 })
+    // tooltip-label = neutral-bluish-00 #FFFFFF 两档（design-platform.css:307,464）。
+    Text(this.stopTitle()).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_toast_label'))
+      .padding({ left: 8, right: 8, top: 4, bottom: 4 })
   }
 
   @Builder
@@ -781,7 +779,8 @@ struct DesktopJobPanelRow {
       .onClick((): void => { if (this.killable && this.stopState !== 'pending') { this.onStop(); } })
       .onHover((hover: boolean): void => { this.stopHover = hover; this.updateTips(); })
       .bindPopup(this.showStopTip, { builder: this.StopTip(), placement: Placement.BottomRight, targetSpace: 4,
-        popupColor: '#29292A', enableArrow: false, focusable: false, mask: false, autoCancel: false,
+        // design-platform.css:305,462 tooltip-bg：亮 #2C2C2E / 暗 #43454A（desktop_tooltip_fill）。
+        popupColor: $r('app.color.desktop_tooltip_fill'), enableArrow: false, focusable: false, mask: false, autoCancel: false,
         systemMaterial: dialogMaterial(),
         onStateChange: (event): void => { if (!event.isVisible) { this.showStopTip = false; } } }).hoverEffect(HoverEffect.None)
   }
@@ -856,13 +855,14 @@ struct DesktopJobPanelRow {
           .onClick((): void => { if (this.observable()) { this.onToggle(); } })
       }.width('100%').height(28).borderRadius(Radius.S).padding({ left: 6, right: 6 })
         .backgroundColor((this.hover || this.pressing) && this.observable() ?
-          (this.dark() ? '#14FFFFFF' : '#0F263148') : Color.Transparent)
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
         .onHover((hover: boolean): void => { this.hover = hover; this.updateTips(); })
         .onTouch((event: TouchEvent): void => {
           this.pressing = event.type === TouchType.Down || event.type === TouchType.Move;
         })
         .bindPopup(this.showDetails, { builder: this.CardDetails(), placement: Placement.Left, targetSpace: 8,
-          popupColor: '#29292A', enableArrow: false, focusable: false, mask: false, autoCancel: false,
+          // HoverCard `.surfaceTheme` background = bg-layer-1（亮 #FFFFFF / 暗 #232324）。
+          popupColor: $r('app.color.desktop_surface_layer1'), enableArrow: false, focusable: false, mask: false, autoCancel: false,
           systemMaterial: dialogMaterial(),
           onStateChange: (event): void => { if (!event.isVisible) { this.showDetails = false; } } }).hoverEffect(HoverEffect.None)
       if (this.expanded) { this.OutputPanel() }

@@ -1,5 +1,6 @@
 import { webview } from '@kit.ArkWeb';
 import { Fs } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 import { externalDirectoryOrigin, externalDirectoryScript } from './DesktopExternalDirectoryScript';
 
 /** One authenticated external page, with no JS proxy, file picker or directory callbacks.
@@ -106,6 +107,7 @@ export struct DesktopExternalDirectory {
         Text($r('app.string.desktop_experiment_add_workspace')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
         Button($r('app.string.desktop_common_close')).key('desktopExternalDirectoryClose')
+          .defaultFocus(true).focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.stop(); this.close(this.visit); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding(12)
       Stack() {
@@ -148,5 +150,8 @@ export struct DesktopExternalDirectory {
       }.layoutWeight(1).width('100%')
     }.width('100%').height('100%').backgroundColor($r('app.color.workspace_canvas'))
       .hitTestBehavior(HitTestMode.Block)
+      // Modal.tsx:67-69：role=dialog + aria-modal + aria-label=title；关闭钮承接初始焦点。
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText($r('app.string.desktop_experiment_add_workspace'))
   }
 }

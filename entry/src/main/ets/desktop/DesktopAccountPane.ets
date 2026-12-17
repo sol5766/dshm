@@ -132,6 +132,9 @@ export struct DesktopAccountPane {
   aboutToAppear(): void {
     this.active = true;
     if (this.signOutMode) { this.signOutImpact = this.initialSignOutImpact; }
+    // 首屏 status 仍为空时不会触发 @Watch：挂载即检查一次，让「加载中」初始态也被播报
+    //（WebUI AccountSection.tsx:153-156,180 role="status" 首帧即输出 loading）。
+    this.feedbackChanged();
     this.connectWatch();
     this.schedulePoll(FALLBACK_DELAY_MS);
   }

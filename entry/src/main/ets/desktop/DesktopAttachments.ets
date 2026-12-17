@@ -733,7 +733,8 @@ export struct DesktopAttachmentViewer {
                 })
             ))
         } else if (this.loading) {
-          LoadingProgress().width(24).height(24).accessibilityText($r('app.string.desktop_image_loading'))
+          LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
+            .accessibilityText($r('app.string.desktop_image_loading'))
         } else {
           Text($r('app.string.desktop_image_failed')).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
         }

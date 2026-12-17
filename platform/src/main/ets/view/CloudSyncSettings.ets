@@ -363,6 +363,13 @@ export struct CloudSyncSettings {
    */
   autoLogin: boolean = false;
 
+  /**
+   * 第 12 轮 P12：两个开关的可读名（资源化，随系统/应用语言解析；宿主可覆盖）。
+   * 默认值落在 platform HAR 自带资源里（base 中文 / en_US 英文）。
+   */
+  syncA11yEnable: Resource = $r('app.string.platform_cloud_sync_a11y_enable');
+  syncA11yPlugins: Resource = $r('app.string.platform_cloud_sync_a11y_plugins');
+
   @State private engineState: SyncEngineState = SyncEngine.initialState();
   @State private summary: SyncScopeSummary | null = null;
   /** 交互登录进行中（按钮显示"登录中…"并禁用，避免连点）。 */
@@ -869,7 +876,7 @@ export struct CloudSyncSettings {
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.engineState.enabled })
                     /* AR-14：开关自身可读名（标题在相邻 SettingLine，不合并则开关匿名） */
-                    .accessibilityText('开启云同步')
+                    .accessibilityText(this.syncA11yEnable)
                     .onChange((on: boolean): void => {
                       this.toggleSync(on);
                     })
@@ -962,7 +969,7 @@ export struct CloudSyncSettings {
                   showDivider: false
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
-                    .accessibilityText('同步已装插件')
+                    .accessibilityText(this.syncA11yPlugins)
                     .onChange((on: boolean): void => {
                       this.pluginSyncOn = on;
                       if (on && this.engineState.pluginCount === 0) {

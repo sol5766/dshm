@@ -37,6 +37,8 @@ export struct DesktopAccountSettings {
   @State private infoUrl: string = '';
   @State private usageUrl: string = '';
   @State private topUpUrl: string = '';
+  @State private usageHovered: boolean = false;
+  @State private topUpHovered: boolean = false;
   private active: boolean = false;
   private stopDetails?: () => void;
   private profileRevision: number = -1;
@@ -307,15 +309,27 @@ export struct DesktopAccountSettings {
           Button($r('app.string.desktop_account_settings_usage'), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopAccountSettingsUsage').height(36).fontSize(Fs.SECONDARY)
             .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-            .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
-            .fontColor($r('sys.color.font_primary'))
+            .backgroundColor(this.usageHovered && this.usageUrl.length > 0 ?
+              $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).fontColor($r('sys.color.font_primary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .enabled(this.usageUrl.length > 0).onClick((): void => { this.followLink(this.usageUrl, false); })
-          Button($r('app.string.desktop_account_settings_top_up'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+            .enabled(this.usageUrl.length > 0).opacity(this.usageUrl.length > 0 ? 1 : 0.4)
+            .onHover((hovered: boolean): void => { this.usageHovered = hovered; }).hoverEffect(HoverEffect.None)
+            .onClick((): void => { this.followLink(this.usageUrl, false); })
+          // AccountSection.tsx:219-221 `.linkButton.primary` + AccountSection.module.css:143-152：label-primary 底、
+          // label-primary-foreground 字、500、hover button-primary-hover；非系统 EMPHASIZED 蓝。
+          Button($r('app.string.desktop_account_settings_top_up'),
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopAccountSettingsTopUp').height(36).fontSize(Fs.SECONDARY).fontWeight(500)
             .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .backgroundColor(this.topUpHovered && this.topUpUrl.length > 0 ?
+              $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary'))
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .border({ width: 0.5, color: Color.Transparent })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .enabled(this.topUpUrl.length > 0).onClick((): void => { this.followLink(this.topUpUrl, true); }).hoverEffect(HoverEffect.Auto)
+            .enabled(this.topUpUrl.length > 0).opacity(this.topUpUrl.length > 0 ? 1 : 0.4)
+            .onHover((hovered: boolean): void => { this.topUpHovered = hovered; }).hoverEffect(HoverEffect.None)
+            .onClick((): void => { this.followLink(this.topUpUrl, true); })
         }
       }.width('100%').constraintSize({ minHeight: 40 })
     }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })

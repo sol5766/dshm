@@ -366,7 +366,7 @@ export struct DesktopPluginInstallDialog {
           Text(this.registryLabel(registry)).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .registryTitle 13/20
             .fontColor($r('sys.color.font_primary')).flexShrink(1)
           if (this.registryOptionHost(registry) !== '') {
-            Text(this.registryOptionHost(registry)).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: .registryHint 12/18
+            Text(this.registryOptionHost(registry)).fontSize(Fs.CAPTION) // token-exempt: .registryHint 12/18
               .fontColor($r('sys.color.font_tertiary')).flexShrink(1)
           }
         }.width('100%').alignItems(VerticalAlign.Center).padding({ left: 10, right: 10, top: 8, bottom: 8 })
@@ -475,7 +475,7 @@ export struct DesktopPluginInstallDialog {
   private MirrorPackageGuide() {
     Column({ space: 7 }) {
       Text($r('app.string.desktop_plugin_install_github_guide_title')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
-      Text($r('app.string.desktop_plugin_install_github_guide_hint')).fontSize(Fs.CAPTION).lineHeight(18)
+      Text($r('app.string.desktop_plugin_install_github_guide_hint')).fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_secondary'))
       Row({ space: 6 }) {
         Text($r('app.string.desktop_plugin_install_github_example_label')).fontSize(Fs.CAPTION)
@@ -541,7 +541,7 @@ export struct DesktopPluginInstallDialog {
           .copyOption(CopyOptions.InApp)
       }
       if (this.installer.source) {
-        Text(this.installer.source).key('desktopPluginInstallSource').fontSize(Fs.CAPTION).lineHeight(18)
+        Text(this.installer.source).key('desktopPluginInstallSource').fontSize(Fs.CAPTION)
           .fontFamily(this.codeFamily).fontColor($r('sys.color.font_tertiary'))
           .copyOption(CopyOptions.InApp)
       }
@@ -933,14 +933,18 @@ export struct DesktopPluginInstallDialog {
 
   @Builder
   private Buttons() {
-    // WebUI `PluginManagerPage.tsx:1230-1253` 已确认弹层底栏：outline 关闭 + primary 安装（无返回编辑钮）。
+    // WebUI `PluginManagerPage.tsx:1236-1241` + `Button.module.css:2-25,56-66`：outline md（h36/r12/0 14/0.5 border-l3/
+    // 透明底、label-primary 字，hover interactive-bg-hover）；primary 安装钮已对齐（NORMAL + primaryFill）。
     Row({ space: 8 }) {
       Blank()
       Button($r('app.string.desktop_plugin_install_close'),
-        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopPluginInstallCloseFooter').height(36).borderRadius(Radius.S)
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+        .key('desktopPluginInstallCloseFooter').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+        .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+        .backgroundColor(this.hoverKey === 'closeFooter' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
-        .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+        .onHover((isHover: boolean): void => { this.setHover('closeFooter', isHover); })
+        .onClick(this.onClose).hoverEffect(HoverEffect.None)
       Button(this.installer.refused() ? $r('app.string.desktop_plugin_install_retry_action') :
         $r('app.string.desktop_plugin_install_run'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
@@ -959,27 +963,43 @@ export struct DesktopPluginInstallDialog {
     // 右侧动作：pending 取消（outline）、failed 更换安装源（outline）/重试（primary）；`.footAction` 高 32、radius-md。
     if (this.installer.busy()) {
       if (this.installer.phase === 'unconfirmed' || (this.installer.phase === 'applying' && this.installer.hasProblem())) {
-        Button($r('app.string.desktop_plugin_install_recover'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPluginInstallRecover').height(32).borderRadius(Radius.M)
+        // WebUI `PluginManagerPage.tsx:1551-1564` + `.footAction`（css:1330-1333）+ `Button.module.css:18-21,28-34,56-66`：
+        // sm outline + footAction 覆盖为 h32/r12，0 10 内距、12/18、0.5 border-l3、透明底，hover interactive-bg-hover。
+        Button($r('app.string.desktop_plugin_install_recover'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopPluginInstallRecover').height(32).borderRadius(Radius.M).padding({ left: 10, right: 10 })
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')) // token-exempt: Button.module.css sm 12/18
+          .backgroundColor(this.hoverKey === 'recover' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
-          .onClick((): void => { this.installer.recover(); }).hoverEffect(HoverEffect.Auto)
+          .onHover((isHover: boolean): void => { this.setHover('recover', isHover); })
+          .onClick((): void => { this.installer.recover(); }).hoverEffect(HoverEffect.None)
       }
       if (this.installer.phase !== 'applying') {
         Button(this.installer.phase === 'cancelling' ? $r('app.string.desktop_plugin_install_phase_cancelling') :
-          $r('app.string.desktop_plugin_install_cancel_run'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPluginInstallCancel').height(32).borderRadius(Radius.M).enabled(this.installer.canCancel())
+          $r('app.string.desktop_plugin_install_cancel_run'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopPluginInstallCancel').height(32).borderRadius(Radius.M).padding({ left: 10, right: 10 })
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')) // token-exempt: Button.module.css sm 12/18
+          .backgroundColor(this.hoverKey === 'cancelRun' && this.installer.canCancel() ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
-          .onClick((): void => { this.installer.cancel(); }).hoverEffect(HoverEffect.Auto)
+          .enabled(this.installer.canCancel()).opacity(this.installer.canCancel() ? 1 : 0.4)
+          .onHover((isHover: boolean): void => { this.setHover('cancelRun', isHover && this.installer.canCancel()); })
+          .onClick((): void => { this.installer.cancel(); }).hoverEffect(HoverEffect.None)
       }
     } else if (this.installer.phase === 'failed' && !this.installer.canApproveBuilds()) {
       if (this.installer.canChangeFailedRegistry()) {
-        Button($r('app.string.desktop_plugin_registry_change'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPluginInstallChangeRegistry').height(32).borderRadius(Radius.M)
+        Button($r('app.string.desktop_plugin_registry_change'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopPluginInstallChangeRegistry').height(32).borderRadius(Radius.M).padding({ left: 10, right: 10 })
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')) // token-exempt: Button.module.css sm 12/18
+          .backgroundColor(this.hoverKey === 'changeRegistry' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .onHover((isHover: boolean): void => { this.setHover('changeRegistry', isHover); })
           .onClick((): void => {
             this.openRegistryAfterEdit = true;
             if (!this.installer.changeFailedRegistry()) { this.openRegistryAfterEdit = false; }
-          }).hoverEffect(HoverEffect.Auto)
+          }).hoverEffect(HoverEffect.None)
       }
       Button($r('app.string.desktop_plugin_install_retry_action'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })

@@ -26,6 +26,8 @@
  */
 
 import { Fs, HarmonySpacing, Radius, Sp } from 'appstate';
+import { accessibility } from '@kit.AccessibilityKit';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /** 凭据配置浮层 */
 @Component
@@ -37,9 +39,9 @@ export struct CredentialSheet {
   /** 用户正在输入的凭据值（真值在宿主；提交后立即清空） */
   @Prop draft: string = '';
   /** 结果 / 进度文案（空串 = 不显示） */
-  @Prop note: string = '';
+  @Prop @Watch('noteChanged') note: string = '';
   /** 这一层的回执是否属于自己（归属标记由宿主统一管，见 E353） */
-  @Prop noteOwned: boolean = false;
+  @Prop @Watch('noteChanged') noteOwned: boolean = false;
   /** 请求进行中（防重复提交） */
   @Prop busy: boolean = false;
   /** 输入变化（宿主落状态） */
@@ -57,6 +59,30 @@ export struct CredentialSheet {
 
   private resText1(res: Resource, a: string): string {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
+  }
+
+  private lastAnnouncedNote: string = '';
+
+  /** 写入回执（保存中/失败/冲突）变化单次动态播报；清空时复位以便同文案再次播报。 */
+  private noteChanged(): void {
+    if (!this.noteOwned || this.note.length === 0) {
+      this.lastAnnouncedNote = '';
+      return;
+    }
+    if (this.note === this.lastAnnouncedNote) { return; }
+    this.lastAnnouncedNote = this.note;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = this.note;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private noteDescription(): string {
+    return this.noteOwned ? this.note : '';
   }
 
   build() {
@@ -77,6 +103,9 @@ export struct CredentialSheet {
           // 【显式高度（E95）】不给高度时，输入框会跟着父级约束变化；真机上出现过
           // "凭据值铺满整屏"的观感。44vp 是单行输入的标准高度，明确写出来最省事。
           .height(44)
+          // fields.tsx:125-149：label htmlFor + aria-describedby/aria-invalid 等价物（字段名 + 当前回执/错误）。
+          .accessibilityText($r('app.string.settings_credential_placeholder'))
+          .accessibilityDescription(this.noteDescription())
           .onChange((v: string) => {
             this.onDraftChange(v);
           })
@@ -87,6 +116,7 @@ export struct CredentialSheet {
             .backgroundColor($r('sys.color.background_secondary'))
             .fontColor($r('sys.color.font_primary'))
             .enabled(!this.busy)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onClose();
             })
@@ -94,6 +124,7 @@ export struct CredentialSheet {
             ? $r('app.string.settings_credential_saving') : $r('app.string.settings_credential_save'))
             .layoutWeight(1)
             .enabled(this.draft.length > 0 && !this.busy)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onSubmit();
             })
@@ -106,6 +137,7 @@ export struct CredentialSheet {
             .enabled(!this.busy)
             .backgroundColor($r('sys.color.background_secondary'))
             .fontColor($r('app.color.desktop_state_error_primary'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onClear();
             })

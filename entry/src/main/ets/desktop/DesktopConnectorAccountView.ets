@@ -64,6 +64,11 @@ export struct DesktopConnectorAccountView {
   onAction: (account: DesktopConnectorAccount, action: DesktopConnectorAction) => void =
     (_account: DesktopConnectorAccount, _action: DesktopConnectorAction): void => {};
   private announcedFailure: string = '';
+  @State private hoveredAction: string = '';
+
+  private actionKey(action: DesktopConnectorAction): string {
+    return 'desktopConnectorAction-' + action.kind + (action.operation ? '-' + action.operation : '');
+  }
 
   /** components.tsx:187 `<p className={css.failure} role="alert">`：失败文本出现/变化单次动态播报。 */
   private accountChanged(): void {
@@ -83,20 +88,33 @@ export struct DesktopConnectorAccountView {
 
   @Builder
   private Action(action: DesktopConnectorAction) {
-    // 动作钮：components.tsx:121 `item.variant ?? 'outline'` + size="sm" → Button.module.css:28-30（28/12/r8/pad 0 10）;
-    // 默认态是 outline（透明底 + 0.5 描边，`:56-59`），原生无 outline 模式，用 TEXTUAL 底 + 0.5 描边等价。
-    Button(action.label, { buttonStyle: action.variant === 'primary' ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL })
+    // 动作钮：components.tsx:124 `variant={item.variant ?? 'outline'} size="sm"` → Button.module.css:2-25,28-44,56-66：
+  // sm 28/r8/0 10/12/18；primary = label-primary 实底 + label-primary-foreground 字 + hover button-primary-hover；
+  // outline = 透明底 + 0.5 border-l3 + label-primary 字 + hover interactive-bg-hover；禁用 opacity .4；关系统高亮。
+  Button(action.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
       .key('desktopConnectorAction-' + action.kind + (action.operation ? '-' + action.operation : ''))
-      .height(28).borderRadius(Radius.S).fontSize(Fs.CAPTION).padding({ left: 10, right: 10 })
+      .height(28).borderRadius(Radius.S).fontSize(Fs.CAPTION) // token-exempt: Button.module.css .sm 12/18
+      .padding({ left: 10, right: 10 })
+      .backgroundColor(action.variant === 'primary' ?
+        (this.hoveredAction === this.actionKey(action) && this.actionsEnabled ?
+          $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary')) :
+        (action.variant !== 'ghost' && this.hoveredAction === this.actionKey(action) && this.actionsEnabled ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent))
+      .fontColor(action.variant === 'primary' ? $r('app.color.desktop_surface_label_primary_foreground') :
+        $r('sys.color.font_primary'))
       .borderWidth(action.variant === 'primary' || action.variant === 'ghost' ? 0 : 0.5)
-      .borderColor($r('app.color.workspace_border'))
-      .enabled(this.actionsEnabled)
+      .borderColor($r('app.color.desktop_hairline_l3'))
+      .enabled(this.actionsEnabled).opacity(this.actionsEnabled ? 1 : 0.4)
+      .onHover((hovered: boolean): void => {
+        if (hovered && this.actionsEnabled) { this.hoveredAction = this.actionKey(action); }
+        else if (this.hoveredAction === this.actionKey(action)) { this.hoveredAction = ''; }
+      })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityDescription(this.account?.failure ?? '')
       .onClick((): void => {
         const account = this.account;
         if (account !== undefined) { this.onAction(account, action); }
-      })
+      }).hoverEffect(HoverEffect.None)
   }
 
   build() {

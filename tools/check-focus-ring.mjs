@@ -223,6 +223,17 @@ function mutate(sources, key, from, to) {
   return { ...sources, [key]: sources[key].replace(from, to) };
 }
 
+// 只在指定源码片段内做替换（用于同名链式调用出现多处的文件，避免首处命中漂移）。
+function mutateIn(sources, key, start, ends, from, to) {
+  const whole = sources[key] || '';
+  const scope = slice(whole, start, ends);
+  if (!scope || !scope.includes(from)) {
+    throw new Error(`变异锚点未命中（${key} / ${start}）：${from}`);
+  }
+  const at = whole.indexOf(scope);
+  return { ...sources, [key]: whole.slice(0, at) + scope.replace(from, to) + whole.slice(at + scope.length) };
+}
+
 const texts = load();
 const problems = judge(texts);
 if (problems.length) {
@@ -263,11 +274,11 @@ if (process.argv.includes('--self-test')) {
       '.focusOnTouch(false)', ''), /DesktopDialogButton.*focusOnTouch/],
     ['DialogButton 去掉 import', () => mutate(texts, 'dialogButton',
       "import { desktopFocusBox } from './DesktopFocus';", ''), /DesktopDialogButton 未导入/],
-    ['SettingsPane 去掉 focusBox', () => mutate(texts, 'settingsPane',
+    ['SettingsPane 去掉 focusBox', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],
       '.focusBox(desktopFocusBox())', ''), /SettingsPane 导航项未接/],
-    ['SettingsPane 去掉 focusOnTouch(false)', () => mutate(texts, 'settingsPane',
+    ['SettingsPane 去掉 focusOnTouch(false)', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],
       '.focusOnTouch(false)', ''), /SettingsPane 导航项缺少 focusOnTouch/],
-    ['SettingsPane 去掉 onFocus 滚动', () => mutate(texts, 'settingsPane',
+    ['SettingsPane 去掉 onFocus 滚动', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],
       '.onFocus((): void => { this.desktopNavScroller.scrollToIndex(index, false, ScrollAlign.AUTO); })',
       ''), /onFocus 滚动/],
     ['ChangesPane split 去掉 focusBox', () => mutate(texts, 'changesPane',

@@ -163,6 +163,12 @@ function judge(root) {
         /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\s*\n\s*Text\(\$r\('app\.string\.action_reset'\)\)[\s\S]{0,420}?\.accessibilityText\(\$r\('app\.string\.action_reset'\)\)/,
         '语言重置动作无障碍名称', problems);
       expectMatch(t, rel, /\.onResetSetting\(this\.item\.key\);/, '语言重置回写保留', problems);
+      // R12：重置动作保留（Host 字段可缺省，是清空 locale.preference 的唯一入口），色值对齐
+      // WebUI 设置表单重置原语 settings-form/fields.module.css:94-113 `.reset`：label-secondary + hover label-primary。
+      expectMatch(t, rel,
+        /\.fontColor\(this\.resetHovered \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/,
+        '语言重置动作 label-secondary / hover label-primary（`.reset`）', problems);
+      expectAbsent(t, rel, /sys\.color\.brand/, '语言行仍残留 sys.color.brand（重置动作应为 label-secondary）', problems);
       expectMatch(t, rel, /\.onClick\(\(\): void => \{ this\.togglePicker\(false\); \}\)/, '语言选择器点击打开保留', problems);
       expectMatch(t, rel, /\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.buttonKey\(event\)\)/, '语言选择器键盘处理保留', problems);
     }
@@ -287,8 +293,14 @@ function selfTest(sourceRoot) {
     {
       name: '语言重置动作退回裸 Text.onClick',
       fileKey: 'language',
-      mutate: (s) => s.replace(/Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{[\s\S]{0,560}?this\.onResetSetting\(this\.item\.key\);[\s\S]{0,40}?\}\)/,
-        "Text($r('app.string.action_reset')).fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).onClick((): void => {\n              this.onResetSetting(this.item.key);\n            })"),
+      mutate: (s) => s.replace(/Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{[\s\S]{0,900}?this\.onResetSetting\(this\.item\.key\);[\s\S]{0,40}?\}\)/,
+        "Text($r('app.string.action_reset')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).onClick((): void => {\n              this.onResetSetting(this.item.key);\n            })"),
+    },
+    {
+      name: '语言重置动作色回 sys.color.brand（WebUI `.reset` 是 label-secondary）',
+      fileKey: 'language',
+      mutate: (s) => s.replace(".fontColor(this.resetHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))",
+        ".fontColor($r('sys.color.brand'))"),
     },
     {
       name: '预设「复制」退回裸 Text.onClick',

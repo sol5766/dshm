@@ -1,9 +1,11 @@
+import { KeyCode } from '@kit.InputKit';
 import { copyText } from 'platform';
 import { desktopCordisCardIcon, desktopCordisCardStatus, desktopCordisCardTitle, desktopCordisOwner }
   from './DesktopCordisCards';
 import type { DesktopCordisCard } from './DesktopCordisCards';
 import type { DesktopCordisPackage, DesktopCordisRuntime, DesktopCordisSnapshot } from './DesktopCordisRuntime';
 import type { DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -100,6 +102,21 @@ export struct DesktopCordisCardView {
 
   private expandable(): boolean { return !!(this.card?.hostCode || this.card?.clientCode || this.card?.output); }
 
+  /** 页签左右方向键在启用项间切换（SegmentedControl.tsx:27-53 的漫游模式，焦点跟到新页签）。 */
+  private sourceTabKey(clientTab: boolean, event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    const code = event.keyCode;
+    if (code !== KeyCode.KEYCODE_DPAD_LEFT && code !== KeyCode.KEYCODE_DPAD_RIGHT) { return false; }
+    event.stopPropagation();
+    const targetClient = !clientTab;
+    if (targetClient && !this.card?.clientCode) { return true; }
+    if (!targetClient && !this.card?.hostCode) { return true; }
+    this.clientSource = targetClient;
+    this.getUIContext().getFocusController().requestFocus((targetClient ? 'desktopCordisSourceClient-' :
+      'desktopCordisSourceHost-') + (this.card?.id ?? ''));
+    return true;
+  }
+
   private source(): string {
     return this.clientSource ? this.card?.clientCode ?? '' : this.card?.hostCode ?? '';
   }
@@ -110,6 +127,7 @@ export struct DesktopCordisCardView {
       Image($r('app.media.dsh_cordis_inspect_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
     }.key('desktopCordisInspect-' + this.card?.id).width(28).height(28).padding(0).borderRadius(7)
       .accessibilityText($r('app.string.desktop_cordis_card_inspect'))
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick((): void => { if (this.card !== undefined) { this.onInspect(this.card.id); } }).hoverEffect(HoverEffect.Auto)
   }
 
@@ -134,8 +152,10 @@ export struct DesktopCordisCardView {
     Text(this.summary()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontColor(this.card?.error ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
       .constraintSize({ maxWidth: isDefine && !this.card?.error ? '42%' : '100%' }).layoutWeight(1)
-    if (isDefine && !this.card?.error && this.card?.purpose) {
-      Text(this.card?.purpose ?? '').fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    // WebUI `CordisDefineRow.tsx:106-108`：用途无条件渲染，缺省用 `purpose.missing`「（未填写用途）」。
+    if (isDefine && !this.card?.error) {
+      Text(this.card?.purpose || $r('app.string.desktop_cordis_purpose_missing'))
+        .fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
     }
   }
@@ -144,24 +164,30 @@ export struct DesktopCordisCardView {
   private SourceTabs() {
     Row({ space: 3 }) {
       Button('Client', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(Fs.CAPTION)
-        .key('desktopCordisSourceClient-' + this.card?.id)
+        .key('desktopCordisSourceClient-' + this.card?.id).id('desktopCordisSourceClient-' + this.card?.id)
         .enabled(!!this.card?.clientCode).accessibilitySelected(this.clientSource)
         .backgroundColor(this.clientSource ? $r('app.color.workspace_selection') : Color.Transparent)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(true, event))
         .onClick((): void => { this.clientSource = true; }).hoverEffect(HoverEffect.Auto)
       Button('Host', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(Fs.CAPTION)
-        .key('desktopCordisSourceHost-' + this.card?.id)
+        .key('desktopCordisSourceHost-' + this.card?.id).id('desktopCordisSourceHost-' + this.card?.id)
         .enabled(!!this.card?.hostCode).accessibilitySelected(!this.clientSource)
         .backgroundColor(this.clientSource ? Color.Transparent : $r('app.color.workspace_selection'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(false, event))
         .onClick((): void => { this.clientSource = false; }).hoverEffect(HoverEffect.Auto)
       Blank()
       Button($r('app.string.desktop_cordis_card_wrap'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .height(28).fontSize(Fs.MICRO).accessibilitySelected(this.wrap)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.wrap = !this.wrap; }).hoverEffect(HoverEffect.Auto)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_copy')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.width(30).height(28).padding(0).accessibilityText($r('app.string.desktop_trace_copy'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { copyText(this.source()); }).hoverEffect(HoverEffect.Auto)
-    }.width('100%')
+    }.width('100%').accessibilityRole(AccessibilityRoleType.TAB_BAR)
   }
 
   @Builder
@@ -250,6 +276,7 @@ export struct DesktopCordisCardView {
         Button(this.reading === 'client' ? $r('app.string.desktop_cordis_open_panel') :
           $r('app.string.desktop_cordis_open_web'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCordisCardOpenWeb-' + this.card?.id).height(30).fontSize(Fs.CAPTION)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.openWeb(); })
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 8, right: 8 })

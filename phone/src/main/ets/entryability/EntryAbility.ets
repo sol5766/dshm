@@ -3628,8 +3628,15 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
           why, (e as BusinessError).message);
       }
     }
+    /* 第 12 轮 P9：页面采样到的真实页面底色（AppStorage 'dshPageBg'）优先于固定 chrome.bg，
+       否则系统配置变化 / 切前后台重放会把状态栏同色的采样底色覆写回固定色（深色下出现色带）。 */
+    let replayBg: string = chrome.bg;
+    const sampledBg: string | undefined = AppStorage.get<string>('dshPageBg');
+    if (sampledBg !== undefined && /^#[0-9A-Fa-f]{6}$/.test(sampledBg)) {
+      replayBg = sampledBg;
+    }
     try {
-      win.setWindowBackgroundColor(chrome.bg);
+      win.setWindowBackgroundColor(replayBg);
     } catch (e) {
       hilog.debug(DOMAIN, TAG, '窗口外观重放（%{public}s）：窗口底色失败', why);
     }

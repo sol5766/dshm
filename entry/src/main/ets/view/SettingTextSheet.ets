@@ -23,6 +23,8 @@ import type { SettingItem } from 'appstate';
 import { HarmonySpacing } from 'appstate';
 import type { EditorHints } from 'appstate';
 import { textSettingEditorHints } from 'appstate';
+import { accessibility } from '@kit.AccessibilityKit';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /** 文本 / 数字设置项的编辑浮层 */
 @Component
@@ -41,9 +43,9 @@ export struct SettingTextSheet {
   /** 用户正在编辑的文本（真值在宿主） */
   @Prop draft: string = '';
   /** 结果 / 进度文案（空串 = 不显示） */
-  @Prop note: string = '';
+  @Prop @Watch('noteChanged') note: string = '';
   /** 这一层的回执是否属于自己（归属标记由宿主统一管，见 E353） */
-  @Prop noteOwned: boolean = false;
+  @Prop @Watch('noteChanged') noteOwned: boolean = false;
   /** 写入进行中（按钮防重复提交） */
   @Prop busy: boolean = false;
   /** 输入变化（宿主落状态） */
@@ -74,6 +76,30 @@ export struct SettingTextSheet {
 
   private resText(res: Resource): string {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private lastAnnouncedNote: string = '';
+
+  /** 写入回执（写入中/校验失败/冲突）变化单次动态播报；清空时复位。 */
+  private noteChanged(): void {
+    if (!this.noteOwned || this.note.length === 0) {
+      this.lastAnnouncedNote = '';
+      return;
+    }
+    if (this.note === this.lastAnnouncedNote) { return; }
+    this.lastAnnouncedNote = this.note;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = this.note;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private noteDescription(): string {
+    return this.noteOwned ? this.note : '';
   }
 
   /**
@@ -120,6 +146,9 @@ export struct SettingTextSheet {
           TextInput({ placeholder: this.hints().placeholder, text: this.draft })
             .type(InputType.Normal)
             .width('100%')
+            // fields.tsx:68,95-104：label htmlFor + aria-invalid/aria-describedby 等价物。
+            .accessibilityText(this.label)
+            .accessibilityDescription(this.noteDescription())
             .onChange((v: string) => {
               this.onDraftChange(v);
             })
@@ -129,12 +158,14 @@ export struct SettingTextSheet {
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_secondary'))
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.onClose();
               })
             Button($r('app.string.desktop_settings_struct_write_host'))
               .layoutWeight(1)
               .enabled(this.draft.length > 0 && !this.busy)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.onSubmit();
               })

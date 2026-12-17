@@ -523,6 +523,7 @@ export struct DesktopPluginsPane {
   /** WebUI `EnableSwitch`：正在应用某一插件开关更改的包名（进行中圆点 + status 播报）。 */
   @State private applyingBundle: string = '';
   @State private primaryHover: string = '';
+  @State private refreshHovered: boolean = false;
   @State private versionOwner: string = '';
   @State private versionChecking: boolean = false;
   @State private versions: DesktopPluginVersionEntry[] = [];
@@ -4335,7 +4336,8 @@ export struct DesktopPluginsPane {
           component.module === '@deepseek-ai/dsh-experimental-worktree' &&
           this.optionalNamespaces.includes(WORKTREE_SETTINGS),
         enabled: bundle.enabled && live?.enabled === true,
-        phase: bundle.enabled ? live?.phase ?? '' : '', diagnostic: bundle.enabled ? live?.diagnostic ?? '' : '' };
+        phase: bundle.enabled ? live?.phase ?? '' : '', diagnostic: bundle.enabled ? live?.diagnostic ?? '' : '',
+        lockedReason: bundle.readOnlyReason !== '' ? this.marketText(this.bundleReadOnlyLabel(bundle.readOnlyReason)) : '' };
     });
   }
 
@@ -5289,6 +5291,8 @@ export struct DesktopPluginsPane {
         // 首次加载/无缓存保持静态 refresh 图标（按钮禁用），已有结果重载时才转进行中圆点。
         if (this.marketLoading && this.market.length > 0) {
           LoadingProgress().width(13).height(13)
+            // WebUI `PluginManagerPage.tsx:1845` / `DiscoverSection.tsx:732` busy = StateDot ongoing → StateDot.module.css:53-57 label-tertiary。
+            .color($r('sys.color.font_tertiary'))
             .focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         } else {
           Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)
@@ -5757,6 +5761,11 @@ export struct DesktopPluginsPane {
     return this.bundles.some((row: DesktopPluginRow): boolean => row.installed && row.update === 'registry');
   }
 
+  /** WebUI PluginManagerPage.tsx:1842-1849 outline sm 刷新钮可用条件（Button.module.css:18-21 禁用 opacity 0.4）。 */
+  private refreshEnabled(): boolean {
+    return !this.busy && !this.catalogBusy && !this.catalogUnavailable && !this.versionScanState.scanning;
+  }
+
   @Builder
   private PageHeader() {
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
@@ -5797,14 +5806,17 @@ export struct DesktopPluginsPane {
             .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
         }
       }.key('desktopPluginRefresh').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+        .backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .accessibilityText(this.versionScanState.scanning ?
         $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
           String(this.versionScanState.total)) : $r('app.string.desktop_plugin_updates_refresh'))
         .accessibilityDescription(this.refreshDescription())
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .enabled(!this.busy && !this.catalogBusy && !this.catalogUnavailable && !this.versionScanState.scanning)
-        .onClick((): void => { this.refreshInstalledPlugins(); }).hoverEffect(HoverEffect.Auto)
+        .enabled(this.refreshEnabled())
+        .opacity(this.refreshEnabled() ? 1 : 0.4)
+        .onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })
+        .onClick((): void => { this.refreshInstalledPlugins(); }).hoverEffect(HoverEffect.None)
       if (this.catalogBusy || this.versionScanState.scanning) {
         // WebUI `PluginManagerPage.tsx:571-584,1841` role=status 进度播报：刷新期间可被读屏实时读到。
         Text(this.versionScanState.scanning ?
@@ -5971,7 +5983,8 @@ export struct DesktopPluginsPane {
             ], desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
           Blank()
           if (this.busy) {
-            LoadingProgress().width(24).height(24)
+            // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。
+            LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
           }
         }.width('100%').constraintSize({ maxWidth: PLUGIN_CONTENT_MAX_WIDTH })
       }
@@ -6019,7 +6032,8 @@ export struct DesktopPluginsPane {
               }.key('desktopPluginMorePage').width('100%').alignItems(HorizontalAlign.Start)
             } else {
               if (this.settingsVisited && this.canManageCatalog()) {
-                DesktopPluginSettings({ host: this.host, localePreference: this.localePreference }).visibility(this.tab === 'settings' ? Visibility.Visible : Visibility.None)
+                DesktopPluginSettings({ host: this.host, localePreference: this.localePreference,
+                  tabActive: this.tab === 'settings' }).visibility(this.tab === 'settings' ? Visibility.Visible : Visibility.None)
               }
               if (this.tab === 'market') {
                 this.StockDiscover()

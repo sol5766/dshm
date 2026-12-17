@@ -1075,6 +1075,10 @@
     {
       "name": "desktop_webapp_pick_not_started",
       "value": "Folder picker could not start (state: %s)"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "Receive text, images, or files shared from other apps"
     }
   ]
 }

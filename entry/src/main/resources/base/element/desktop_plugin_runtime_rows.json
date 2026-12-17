@@ -1,11 +1,11 @@
 {
   "string": [
-    { "name": "desktop_plugin_runtime_filter", "value": "筛选运行条目" },
-    { "name": "desktop_plugin_runtime_no_matches", "value": "没有匹配的运行条目" },
+    { "name": "desktop_plugin_runtime_filter", "value": "筛选组件" },
+    { "name": "desktop_plugin_runtime_no_matches", "value": "没有匹配的组件。" },
     { "name": "desktop_plugin_runtime_active", "value": "运行中" },
     { "name": "desktop_plugin_runtime_pending", "value": "等待依赖" },
-    { "name": "desktop_plugin_runtime_loading", "value": "正在加载" },
-    { "name": "desktop_plugin_runtime_unloading", "value": "正在卸载" },
+    { "name": "desktop_plugin_runtime_loading", "value": "加载中" },
+    { "name": "desktop_plugin_runtime_unloading", "value": "卸载中" },
     { "name": "desktop_plugin_runtime_idle", "value": "未运行" }
   ]
 }

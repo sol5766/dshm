@@ -17,6 +17,7 @@ export struct DesktopAccountNoticeCard {
   onDismiss: (id: string) => void = (_id: string): void => {};
   private visible: boolean = false;
   private announcedId: string = '';
+  @State private hoveredAction: string = '';
 
   aboutToDisappear(): void { this.visible = false; this.announcedId = ''; }
 
@@ -78,14 +79,27 @@ export struct DesktopAccountNoticeCard {
         if (this.notice.actions.length > 0) {
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
             ForEach(this.notice.actions, (action: DesktopAccountNoticeAction, index: number): void => {
-              Button(action.label, { buttonStyle: action.primary ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
+              // WebUI AccountNotifications.tsx:117-118 `size="sm" variant={primary ? 'primary' : 'outline'}` + Button.module.css:18-21,28-44,56-66：
+              // sm 28/r8/0 10、12/18（`.action{font:inherit}` 卡片 14/22 见下）；primary = label-primary 实底 +
+              // label-primary-foreground 字 + hover button-primary-hover；outline = 透明底 + 0.5 border-l3 +
+              // hover interactive-bg-hover；关系统高亮。
+              Button(action.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
                 // WebUI AccountNotifications.module.css:12 `.action{font:inherit}`（卡片 14/22）。
                 .key('desktopAccountNoticeAction-' + index).fontSize(Fs.SECONDARY).constraintSize({ minHeight: 28, maxWidth: '100%' })
+                .padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+                .backgroundColor(action.primary ?
+                  (this.hoveredAction === String(index) ? $r('app.color.desktop_approval_primary_hover') :
+                    $r('app.color.desktop_surface_label_primary')) :
+                  (this.hoveredAction === String(index) ? $r('app.color.desktop_surface_hover') : Color.Transparent))
+                .fontColor(action.primary ? $r('app.color.desktop_surface_label_primary_foreground') :
+                  $r('sys.color.font_primary'))
+                .borderWidth(action.primary ? 0 : 0.5).borderColor($r('app.color.desktop_hairline_l3'))
+                .onHover((isHover: boolean): void => { this.hoveredAction = isHover ? String(index) : ''; })
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => {
                   if (action.target === 'dismiss') { this.onDismiss(this.notice.id); }
                   else { this.onAccount(this.notice.id); }
-                }).hoverEffect(HoverEffect.Auto)
+                }).hoverEffect(HoverEffect.None)
             }, (action: DesktopAccountNoticeAction, index: number): string => index + ':' + action.target + ':' + action.label)
           }.width('100%')
         }

@@ -263,7 +263,8 @@ export struct DesktopCotTranslationSettings {
       this.Note(this.paidProvider() ? $r('app.string.desktop_cot_translation_paid') :
         $r('app.string.desktop_cot_translation_anonymous'), 'desktopCotTranslationProviderNotice')
       if (this.reading) {
-        LoadingProgress().width(16).height(16).accessibilityLevel('no')
+        // WebUI ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。
+        LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
       } else if (this.document === undefined || this.limits === undefined) {
         this.Note($r('app.string.desktop_cot_translation_unavailable'), 'desktopCotTranslationUnavailable')
         Button($r('app.string.desktop_plugin_authority_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -310,10 +311,16 @@ export struct DesktopCotTranslationSettings {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => { this.discard(); }).hoverEffect(HoverEffect.Auto)
           }
+          // WebUI SettingsForm.tsx:63-70 + SettingsForm.module.css:32-48 `.save`：label-primary 底、bg-layer-3 字、
+// radius-md 12、padding 5 14、13/1.5、无 hover 换底、禁用 opacity .4（不设字重，继承 normal）。
           Button(this.saving ? $r('app.string.desktop_cot_translation_saving') : $r('app.string.desktop_cot_translation_save'),
-            { buttonStyle: ButtonStyleMode.EMPHASIZED }).key('desktopCotTranslationSave').enabled(this.canSave())
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }).key('desktopCotTranslationSave')
+            .height(32).padding({ left: 14, right: 14, top: 5, bottom: 5 }).borderRadius(Radius.M)
+            .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_layer3'))
+            .backgroundColor($r('app.color.desktop_surface_label_primary'))
+            .enabled(this.canSave()).opacity(this.canSave() ? 1 : 0.4)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.save(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.save(); }).hoverEffect(HoverEffect.None)
         }.width('100%')
       }
     }.key('desktopCotTranslationSettings').width('100%').alignItems(HorizontalAlign.Start)

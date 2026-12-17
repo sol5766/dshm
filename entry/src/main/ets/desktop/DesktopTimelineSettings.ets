@@ -360,7 +360,7 @@ export struct DesktopTimelineSettings {
             .onClick((): void => { this.save(); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
-      if (this.reading) { LoadingProgress().width(22).height(22) }
+      if (this.reading) { LoadingProgress().width(22).height(22).color($r('sys.color.font_tertiary')) }
       // timeline.css:68-70 `.timeline-error` 取 --dsw-alias-state-error-primary；:67 `.timeline-muted` 为 label-secondary。
       if (this.conflict) {
         Text($r('app.string.desktop_timeline_conflict')).fontSize(Fs.COMPACT).key('desktopTimelineConflict')

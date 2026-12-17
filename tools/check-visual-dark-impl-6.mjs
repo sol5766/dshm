@@ -181,8 +181,9 @@ function judge(t) {
     need('timeline', '.constraintSize({ minHeight: 52 })', '任务行 minHeight 52');
     need('timeline', "$r('app.color.desktop_timeline_line')", '任务树连接线令牌');
     need('timeline', 'private taskIndentLevel(depth: number): number {', '任务树缩进 helper');
-    need('timeline', 'this.taskIndentLevel(task.depth) * 23', '每级 23px 缩进');
-    need('timeline', '.position({ x: 8 + (this.taskIndentLevel(task.depth) - 1) * 23 + 11, y: 26 })', '12px 横杈 top:26');
+    need('timeline', 'DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP', '每级 24.5px 缩进（28.5 + 24.5*depth，R12-1 #1）');
+    need('timeline', 'x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26', '12px 横杈 top:26（12.5 + 24.5*depth，R12-1 #1）');
+    need('timeline', 'for (let index = 0; index <= level; index++) { guides.push(index); }', '竖线含根级 k=0..depth（R12-1 #1）');
     need('timeline', "this.hoveredTask === task.id ? $r('app.color.desktop_surface_layer1') : Color.Transparent", '任务行 hover bg-layer-1');
     // 子报告 details
     need('timeline', ".key('desktopTimelineChildReportsToggle').constraintSize({ minHeight: 30 })", '子报告折叠摘要 h30');
@@ -190,7 +191,7 @@ function judge(t) {
     need('timeline', 'if (this.subReportsOpen) {', '子报告列表受折叠态控制');
     need('timeline', ".margin({ top: 16 }).padding({ top: 10 })\n            .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })", '子报告容器上分隔');
     need('timeline', 'Column({ space: 8 }) {\n                ForEach(report.children', '子报告列表 8px gap');
-    need('timeline', "@State private subReportsOpen: boolean = true;", '子报告默认展开');
+    need('timeline', "@State private subReportsOpen: boolean = false;", '子报告默认折叠（R12-1 #2）');
   }
 
   // ── C. ProgressBar / Overview / Schedule / AddProvider / Removal ────────────
@@ -303,10 +304,13 @@ if (process.argv.includes('--self-test')) {
     ['timeline', (t) => t.replace("Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)", "Image($r('app.media.dsh_dock_check')).width(12).height(12).supportSvg2(true)"), /done 对勾 14/],
     ['timeline', (t) => t.replace('Row({ space: 6 }) {\n        if (task.children > 0) {', 'Row({ space: 5 }) {\n        if (task.children > 0) {'), /任务行 gap 6/],
     ['timeline', (t) => t.replace('.constraintSize({ minHeight: 52 })', '.constraintSize({ minHeight: 38 })'), /任务行 minHeight 52/],
-    ['timeline', (t) => t.replace('this.taskIndentLevel(task.depth) * 23', 'this.taskIndentLevel(task.depth) * 10'), /每级 23px 缩进/],
+    ['timeline', (t) => t.replace('DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP', 'this.taskIndentLevel(task.depth) * 10'), /每级 24.5px 缩进/],
     ['timeline', (t) => t.replace("this.hoveredTask === task.id ? $r('app.color.desktop_surface_layer1') : Color.Transparent", "Color.Transparent"), /任务行 hover bg-layer-1/],
     ['timeline', (t) => t.replace('this.subReportsOpen = !this.subReportsOpen;', 'this.subReportsOpen = true;'), /子报告折叠状态切换/],
-    ['timeline', (t) => t.replace("@State private subReportsOpen: boolean = true;", "@State private subReportsOpen: boolean = false;"), /子报告默认展开|子报告列表受折叠态控制/],
+    ['timeline', (t) => t.replace('DESKTOP_TL_TREE_CONTENT_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP', '8 + this.taskIndentLevel(task.depth) * 23'), /每级 24.5px 缩进/],
+    ['timeline', (t) => t.replace('x: DESKTOP_TL_TREE_BRANCH_BASE + this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26', 'x: 8 + (this.taskIndentLevel(task.depth) - 1) * 23 + 11, y: 26'), /12px 横杈 top:26/],
+    ['timeline', (t) => t.replace('for (let index = 0; index <= level; index++) { guides.push(index); }', 'for (let index = 0; index < level; index++) { guides.push(index); }'), /竖线含根级/],
+    ['timeline', (t) => t.replace("@State private subReportsOpen: boolean = false;", "@State private subReportsOpen: boolean = true;"), /子报告默认折叠/],
     ['progress', (t) => t.replace('const half = Math.min(0.5, 3 / length);', 'const half = 0.04;'), /固定 3px\/6px/],
     ['progress', (t) => t.replace('return [[stripe, 0], [stripe, half], [canvas, half], [canvas, full]];', 'return [[stripe, 0], [stripe, 0.04], [canvas, 0.04], [canvas, 0.08]];'), /stripeStops 返回|不得残留比例 stop/],
     ['progress', (t) => t.replace('colors: this.stripeStops()', 'colors: []'), /blocked 条带走 stripeStops/],

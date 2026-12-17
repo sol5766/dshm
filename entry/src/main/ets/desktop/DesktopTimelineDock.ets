@@ -97,7 +97,7 @@ export struct DesktopTimelineDock {
         this.Action()
         if (this.removable) {
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            if (this.removing) { LoadingProgress().width(16).height(16) }
+            if (this.removing) { LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')) }
             else {
               Image($r('app.media.dsh_dock_close')).width(16).height(16).supportSvg2(true)
                 .draggable(false).accessibilityLevel('no')

@@ -336,6 +336,26 @@
     {
       "name": "desktop_state_warn_secondary",
       "value": "#F7AD31"
+    },
+    {
+      "name": "desktop_trajectory_context",
+      "value": "#59C984"
+    },
+    {
+      "name": "desktop_trajectory_message",
+      "value": "#9474BC"
+    },
+    {
+      "name": "desktop_trajectory_selection",
+      "value": "#1F7AAAFF"
+    },
+    {
+      "name": "desktop_trajectory_selection_drag",
+      "value": "#2E7AAAFF"
+    },
+    {
+      "name": "desktop_tooltip_fill",
+      "value": "#43454A"
     }
   ]
 }

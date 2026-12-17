@@ -1904,7 +1904,7 @@ export struct DesktopFilesPane {
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (row.loading) {
-        LoadingProgress().width(14).height(14)
+        LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary'))
       }
     }.width('100%').height(FILE_ROW_HEIGHT).padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10 })
       .borderRadius(Radius.M)
@@ -2051,7 +2051,7 @@ export struct DesktopFilesPane {
   private PreviewBody() {
     if (this.previewLoading) {
       Row({ space: 8 }) {
-        LoadingProgress().width(25).height(25)
+        LoadingProgress().width(25).height(25).color($r('sys.color.font_tertiary'))
         if (desktopDelimitedFormat(this.selected?.name ?? '') || desktopWorkbookFormat(this.selected?.name ?? '')) {
           Text($r('app.string.desktop_table_loading')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         }
@@ -2183,7 +2183,7 @@ export struct DesktopFilesPane {
         Column() { this.SearchBar() }.width('100%').height(42).padding({ top: 8, right: 8, bottom: 4, left: 8 })
       }
       if (this.navigatorView.searching) {
-        LoadingProgress().width(22).height(22).margin(6)
+        LoadingProgress().width(22).height(22).color($r('sys.color.font_tertiary')).margin(6)
       }
       if (this.navigatorView.query.trim()) {
         this.SearchStatus()
@@ -2234,6 +2234,11 @@ export struct DesktopFilesPane {
     return this.isDarkTheme() ? $r('app.color.desktop_hairline_l3') : $r('app.color.desktop_hairline_l2');
   }
 
+  /** 导航器 FILL 全宽覆盖时预览被隐藏；Visibility.Hidden 仍可能进 Tab 序列/读屏树。 */
+  private previewCoveredByNavigator(): boolean {
+    return this.navigatorView.open && this.navigatorMode() === DesktopFileNavigatorMode.FILL;
+  }
+
   @Builder
   private PreviewWithNavigator() {
     Stack({ alignContent: Alignment.TopEnd }) {
@@ -2241,8 +2246,10 @@ export struct DesktopFilesPane {
         Column() { this.PreviewBody() }
           .width(this.navigatorView.open && this.navigatorMode() === DesktopFileNavigatorMode.PUSH ?
             this.navigatorRowWidth - this.navigatorPanelWidth() - 16 : '100%').height('100%')
-          .visibility(this.navigatorView.open && this.navigatorMode() === DesktopFileNavigatorMode.FILL ?
-            Visibility.Hidden : Visibility.Visible)
+          .visibility(this.previewCoveredByNavigator() ? Visibility.Hidden : Visibility.Visible)
+          .enabled(!this.previewCoveredByNavigator())
+          .focusable(!this.previewCoveredByNavigator())
+          .accessibilityLevel(this.previewCoveredByNavigator() ? 'no-hide-descendants' : 'auto')
       }.width('100%').height('100%')
       if (this.navigatorView.open) {
         Row() {

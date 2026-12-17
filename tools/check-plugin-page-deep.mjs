@@ -142,7 +142,9 @@ const CHECKS = [
       'desktop_plugin_maintenance_update_output',
       'desktop_plugin_maintenance_update_finish',
       "phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel')",
-      'ButtonStyleMode.EMPHASIZED',
+      'ButtonStyleMode.NORMAL',
+      '$r(\'app.color.desktop_state_error_primary\')',
+      '$r(\'app.color.desktop_surface_label_primary_foreground\')',
       'AccessibilityRoleType.DIALOG',
       'desktopDialogEscapeClose',
       'Row({ space: 10 })'

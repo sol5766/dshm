@@ -60,6 +60,8 @@ export struct DesktopPluginSettings {
    * names follow it live; they are not read from system resources.
    */
   @Prop @Watch('localeChanged') localePreference: string = 'system';
+  /** 常驻实例的所在标签是否可见；切离设置标签时按 WebUI `SettingsForm` 卸载语义丢弃全部草稿。 */
+  @Prop @Watch('tabActiveChanged') tabActive: boolean = true;
   @State private configuration: DesktopPluginConfiguration = { writable: false, documents: [] };
   @State private edits: DesktopPluginEdit[] = [];
   @State private providers?: Object = undefined;
@@ -93,7 +95,6 @@ export struct DesktopPluginSettings {
   private catalogQueued: boolean = false;
   private stopCatalogWatch?: () => void;
   private agentLoopParallelInputFocused: boolean = false;
-  private worktreeFocusGeneration: number = 0;
   private worktreeCardVisible: boolean = false;
   private worktreeRetainFocused: boolean = false;
   private worktreeRetainSpaceDown: boolean = false;
@@ -111,14 +112,36 @@ export struct DesktopPluginSettings {
 
   aboutToDisappear(): void {
     this.active = false;
-    this.worktreeRetainFocused = false;
-    this.worktreeRetainSpaceDown = false;
-    this.worktreeFocusGeneration++;
+    this.discardAll();
     this.credentialRead++;
     this.providerRead++;
-    this.keyDraft = '';
-    this.cancelProviderPicker();
     this.stopCatalogWatch?.();
+  }
+
+  /**
+   * WebUI `SettingsForm.tsx:7-10,34-43`：离开表单即丢弃全部草稿，且不提供放弃控件。
+   * 常驻设置标签用 `visibility` 显隐挂载，切走时不会触发 `aboutToDisappear`，由该 watch 补齐；
+   * 切回时像 WebUI 重新挂载一样重新读取配置。
+   */
+  private tabActiveChanged(): void {
+    if (!this.tabActive) {
+      this.discardAll();
+    } else if (this.active) {
+      this.load();
+    }
+  }
+
+  private discardAll(): void {
+    this.edits = [];
+    this.subagentDraft = undefined;
+    this.keyDraft = '';
+    this.problem = '';
+    this.webFailure = false;
+    this.feedbackScope = '';
+    this.subagentHelp = '';
+    this.worktreeRetainFocused = false;
+    this.worktreeRetainSpaceDown = false;
+    this.cancelProviderPicker();
   }
 
   private localized(label: ResourceStr): string {
@@ -390,12 +413,6 @@ export struct DesktopPluginSettings {
     return items;
   }
 
-  private discardSubagent(): void {
-    this.subagentDraft = undefined;
-    this.edits = this.edits.filter((edit: DesktopPluginEdit): boolean => edit.namespace !== SUBAGENT_SETTINGS);
-    this.problem = '';
-    if (this.subagentAuthorization().enabled && this.catalogStatus === 'idle') { this.loadCatalog(); }
-  }
 
   private async loadCatalog(): Promise<void> {
     if (this.catalogStatus === 'loading') { this.catalogQueued = true; return; }
@@ -1205,6 +1222,7 @@ export struct DesktopPluginSettings {
         Text($r('app.string.desktop_plugin_settings_web_title')).fontSize(DESKTOP_TYPE_TABLE)
           .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium).width('100%')
       }
+      if (!this.configuration.writable) { this.ReadOnlyNotice('web') }
       this.Provider('search', SEARCH, $r('app.string.desktop_plugin_settings_web_search_provider'))
       if (this.providerKind('search', SEARCH) === 'deepseek' && this.document(WEB_API_SETTINGS) !== undefined) {
         // WebUI `WebSearchCard.tsx:97-106` `.panel`：count 在上、billing 在下，灰底面板（bg-module-platform）。
@@ -1274,6 +1292,7 @@ export struct DesktopPluginSettings {
         Text($r('app.string.desktop_shell_settings_title')).fontSize(DESKTOP_TYPE_TABLE)
           .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium).width('100%')
       }
+      if (!this.configuration.writable) { this.ReadOnlyNotice(namespace) }
       this.Field(namespace, 'timeoutMs', $r('app.string.desktop_shell_settings_timeout'), true, false,
         $r('app.string.desktop_shell_settings_timeout_hint'))
       this.Field(namespace, 'maxOutputBytes', $r('app.string.desktop_shell_settings_output'), true, true,
@@ -1421,6 +1440,7 @@ export struct DesktopPluginSettings {
         Text($r('app.string.desktop_plugin_settings_subagent_title')).fontSize(DESKTOP_TYPE_TABLE)
           .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium)
       }
+      if (!this.configuration.writable) { this.ReadOnlyNotice('subagent') }
       if (this.document(SUBAGENT_SETTINGS) !== undefined) {
         Text($r('app.string.desktop_plugin_settings_run_limits')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(600)
         Flex({ direction: this.subagentLimitsSideBySide() ? FlexDirection.Row : FlexDirection.Column,
@@ -1446,10 +1466,6 @@ export struct DesktopPluginSettings {
       }
       Row({ space: 8 }) {
         Blank()
-        if (this.hasDraft(SUBAGENT_SCOPE)) {
-          Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.saving)
-            .key('pluginSettingsDiscard-subagent').onClick((): void => { this.discardSubagent(); }).hoverEffect(HoverEffect.Auto)
-        }
         Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
           .key('pluginSettingsSave-subagent')
           .enabled(this.canEdit() && this.hasDraft(SUBAGENT_SCOPE) && !this.subagentConflicted() &&
@@ -1501,33 +1517,11 @@ export struct DesktopPluginSettings {
   }
 
 
-  // Discarding only drops the staged draft; it never writes to the host. Restore focus to the
-  // toggle that was just reset so keyboard users are not dropped back into the app sidebar.
-  private discardWorktree(): void {
-    this.edits = this.edits.filter((edit: DesktopPluginEdit): boolean => edit.namespace !== WORKTREE_SETTINGS);
-    this.problem = '';
-    const host = this.host;
-    const generation = ++this.worktreeFocusGeneration;
-    this.restoreWorktreeToggleFocus(host, generation, 0);
-  }
-
-  private restoreWorktreeToggleFocus(host: DesktopHostActions | undefined, generation: number, attempt: number): void {
-    if (host === undefined) { return; }
-    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
-      if (!this.active || this.host !== host || this.scope !== WORKTREE_SETTINGS ||
-        this.worktreeFocusGeneration !== generation || !this.worktreeCardVisible || !this.canEdit() ||
-        this.hasDraft([WORKTREE_SETTINGS])) { return; }
-      try {
-        this.getUIContext().getFocusController().requestFocus(DESKTOP_WORKTREE_RETAIN_INPUT_ID);
-      } catch (_) {
-        if (attempt < 2) { this.restoreWorktreeToggleFocus(host, generation, attempt + 1); }
-      }
-    }));
-  }
 
   @Builder
   private WorktreeCard() {
     Column({ space: 10 }) {
+      if (!this.configuration.writable) { this.ReadOnlyNotice('worktree') }
       Row({ space: 10 }) {
         Text($r('app.string.desktop_worktree_retain_on_archive')).fontSize(Fs.SECONDARY).lineHeight(22).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.retainOnArchive() }).systemMaterial(controlMaterial())
@@ -1541,10 +1535,6 @@ export struct DesktopPluginSettings {
       Text($r('app.string.desktop_worktree_retain_description')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       Row({ space: 8 }) {
         Blank()
-        if (this.hasDraft([WORKTREE_SETTINGS])) {
-          Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.saving)
-            .key('pluginSettingsDiscard-worktree').onClick((): void => { this.discardWorktree(); }).hoverEffect(HoverEffect.Auto)
-        }
         Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
           .key('pluginSettingsSave-worktree').enabled(this.canEdit() && this.hasDraft([WORKTREE_SETTINGS]))
           .onClick((): void => { this.save([WORKTREE_SETTINGS]); }).hoverEffect(HoverEffect.Auto)
@@ -1557,6 +1547,15 @@ export struct DesktopPluginSettings {
   }
 
   /** WebUI 各官方设置卡在文档缺失（插件未加载）时的占位：同一句 `unavailable`。 */
+  /** WebUI `SettingsForm.tsx:59` + `SettingsForm.module.css:11-17` `.readOnly`：每张表单卡顶部、12/18、label-tertiary、下距 12。 */
+  @Builder
+  private ReadOnlyNotice(key: string) {
+    Text($r('app.string.desktop_plugin_settings_read_only'))
+      .key('pluginSettingsReadOnly-' + key).width('100%')
+      .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')) // token-exempt: .readOnly 12/18
+      .margin({ bottom: 12 })
+  }
+
   @Builder
   private UnavailableCard(title: Resource) {
     Column({ space: 8 }) {
@@ -1579,14 +1578,10 @@ export struct DesktopPluginSettings {
           Text($r('app.string.desktop_plugin_settings_plugin_configuration')).fontSize(Fs.TITLE_M)
             .fontWeight(FontWeight.Medium).layoutWeight(1)
         } else { Blank() }
-        if (this.reading) { LoadingProgress().width(20).height(20) }
-        Button($r('app.string.desktop_plugin_settings_refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .enabled(!this.reading && !this.saving)
-          .onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto)
+        if (this.reading) { LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary')) }
       }.width('100%')
-      if ((this.problem && this.feedbackScope !== SUBAGENT_SETTINGS) ||
-        (!this.configuration.writable && this.configuration.documents.length > 0)) {
-        Text(this.problem || $r('app.string.desktop_plugin_settings_read_only')).fontSize(Fs.COMPACT)
+      if (this.problem && this.feedbackScope !== SUBAGENT_SETTINGS) {
+        Text(this.problem).fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary'))
           .key('pluginSettingsStatus').width('100%')
       }
@@ -1604,6 +1599,7 @@ export struct DesktopPluginSettings {
               .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium)
               .width('100%')
           }
+          if (!this.configuration.writable) { this.ReadOnlyNotice('agent-loop') }
           this.Field(AGENT_LOOP_SETTINGS, 'maxParallelToolCalls',
             $r('app.string.desktop_plugin_settings_parallel_tool_calls'), true, false,
             $r('app.string.desktop_plugin_settings_parallel_tool_calls_hint'))

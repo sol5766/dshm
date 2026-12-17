@@ -1140,9 +1140,11 @@ const SIDEBAR_STATE_ATTR: string = 'data-dshm-sidebar';
  */
 const SIDEBAR_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_SIDEBAR__) { return; }
-  /* 官方按钮的两个文案（zh 为准，en 兜底）。只用于"是不是它"与"现在什么态"。 */
-  var COLLAPSE_LABELS = ['收起侧边栏', 'Collapse sidebar'];
-  var OPEN_LABELS = ['打开侧边栏', 'Open sidebar'];
+  /* 官方按钮的两个文案（8 语言，值取 dsh-client-ui-sidebar locales 的 toggle.collapse / toggle.open）。只用于"是不是它"与"现在什么态"。 */
+  var COLLAPSE_LABELS = ['收起侧边栏', 'Collapse sidebar', 'サイドバーを折りたたむ', 'Contraer barra lateral', 'Réduire la barre latérale', 'Seitenleiste einklappen', 'Свернуть боковую панель', 'Recolher barra lateral'];
+  var OPEN_LABELS = ['打开侧边栏', 'Open sidebar', 'サイドバーを開く', 'Abrir barra lateral', 'Ouvrir la barre latérale', 'Seitenleiste öffnen', 'Открыть боковую панель', 'Abrir barra lateral'];
+  /* 右栏展开按钮文案（8 语言，值取 dsh-client-ui-sidebar-right locales 的 chrome.expandAria）。 */
+  var RIGHT_OPEN_LABELS = ['打开右侧边栏', 'Open right sidebar', '右サイドバーを開く', 'Abrir barra lateral derecha', 'Ouvrir la barre latérale droite', 'Rechte Seitenleiste öffnen', 'Открыть правую боковую панель', 'Abrir barra lateral direita'];
   /* 我们自己挂的钩子：CSS 只认这些名字，不认官方哈希类名（见头注 §C）。 */
   var FRAME_CLASS = 'dshm-frame';
   var COL_CLASS = 'dshm-sbcol';
@@ -1281,12 +1283,28 @@ const SIDEBAR_SHIM_JS: string = `(function () {
          * 否则 syncState 会按旧意图把状态顶回去（表现为"点了没反应"）。
          */
         var onTablet = isTabletForm();
-        if (has(COLLAPSE_LABELS, label)) {
+        /* 非 zh/en 语言：文案不认识时按结构判意图（data-sidebar-opener = 展开，
+           CSS Modules 的 _toggle = 切换当前状态；点击捕获阶段读到的是点击前的态）。 */
+        var collapsing = has(COLLAPSE_LABELS, label);
+        var opening = has(OPEN_LABELS, label);
+        if (!collapsing && !opening) {
+          if (node.hasAttribute('data-sidebar-opener')) {
+            opening = true;
+          } else {
+            var clickCls = node.getAttribute('class');
+            if (clickCls !== null && clickCls.indexOf('_toggle') >= 0) {
+              var before = state();
+              if (before === 'collapsed') { opening = true; }
+              else if (before === 'expanded') { collapsing = true; }
+            }
+          }
+        }
+        if (collapsing) {
           manualTabletCollapsed = true;
           if (onTablet) { tabletWantsExpanded = false; applyState('collapsed', '(tablet user)'); }
           return;
         }
-        if (has(OPEN_LABELS, label)) {
+        if (opening) {
           manualTabletCollapsed = false;
           if (onTablet) { tabletWantsExpanded = true; applyState('expanded', '(tablet user)'); }
           return;
@@ -1385,6 +1403,12 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     var label = el.getAttribute('aria-label');
     if (has(OPEN_LABELS, label)) { return 'collapsed'; }
     if (has(COLLAPSE_LABELS, label)) { return 'expanded'; }
+    /* 非 zh/en 语言：文案不认识时按结构（_toggle）退回 frame 状态，仍无结论才 unknown。 */
+    var cls = el.getAttribute('class');
+    if (cls !== null && cls.indexOf('_toggle') >= 0) {
+      var frameState = stateFromFrame();
+      if (frameState !== 'unknown') { return frameState; }
+    }
     return 'unknown';
   }
   /*
@@ -2000,15 +2024,27 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       }
       return null;
     }
+    /* 非 zh/en 语言：官方常驻顶栏按钮带 data-sidebar-opener（核心 0.2.2-rc.1+），恒为"打开侧边栏"。 */
+    function findLeftOpener() {
+      var list = document.querySelectorAll('button[aria-label]');
+      for (var i = 0; i < list.length; i += 1) {
+        if (list[i].hasAttribute('data-sidebar-opener')) { return list[i]; }
+      }
+      return null;
+    }
     function openLeft() {
-      var btn = findButton(['打开侧边栏', 'Open sidebar']);
+      var btn = findButton(OPEN_LABELS);
+      if (!isVisible(btn)) {
+        var alt = findLeftOpener();
+        if (isVisible(alt)) { btn = alt; }
+      }
       if (!isVisible(btn)) { return false; }
       try { btn.click(); } catch (e) { return false; }
       log('flick: open left sidebar');
       return true;
     }
     function openRight() {
-      var btn = findButton(['打开右侧边栏', 'Open right sidebar']);
+      var btn = findButton(RIGHT_OPEN_LABELS);
       if (!isVisible(btn)) { return false; }
       try { btn.click(); } catch (e) { return false; }
       log('flick: open right sidebar');
@@ -3172,7 +3208,7 @@ const ACTIVE_SESSION_REPORTER_JS: string = `(function () {
 `;
 const NEW_SESSION_SCRIPT: string = `(function () {
   try {
-    var labels = ['新建会话', 'New session'];
+    var labels = ['新建会话', 'New session', '新規セッション', 'Nueva sesión', 'Nouvelle séance', 'Neue Sitzung', 'Новая сессия', 'Nova sessão'];
     var buttons = document.querySelectorAll('button[aria-label]');
     for (var i = 0; i < buttons.length; i++) {
       var label = buttons[i].getAttribute('aria-label') || '';
@@ -3373,7 +3409,9 @@ const BACK_SHIM_JS: string = `(function () {
    * 【为什么排在浮层之前】二级页本身就在设置面板这个 modal 里；先走浮层分支会把**整个面板**
    * 关掉（Escape），而用户要的是"回上一层"。
    */
-  var PANEL_BACK_LABELS = ['返回插件', 'Back to plugins'];
+  /* 8 语言（值取 dsh-client-ui-plugin-manager locales 的 backToList）+ 各语言 "Back to" 前缀兜底。 */
+  var PANEL_BACK_LABELS = ['返回插件', 'Back to plugins', 'プラグイン一覧に戻る', 'Volver a complementos', 'Retour aux plugins', 'Zurück zu Plugins', 'Вернуться к плагинам', 'Voltar aos plug-ins'];
+  var PANEL_BACK_PREFIXES = ['返回 ', 'Back to ', 'プラグイン一覧', 'Volver a ', 'Retour ', 'Zurück zu ', 'Вернуться к ', 'Voltar aos '];
   function panelBackButton() {
     var scope = document.querySelector('[data-global-panel]');
     if (scope === null) { return null; }
@@ -3384,9 +3422,16 @@ const BACK_SHIM_JS: string = `(function () {
       if (!visible(el)) { continue; }
       var aria = el.getAttribute('aria-label');
       var text = aria !== null && aria.length > 0 ? aria : (el.textContent === null ? '' : el.textContent);
+      var matched = false;
       for (var k = 0; k < PANEL_BACK_LABELS.length; k += 1) {
-        if (text === PANEL_BACK_LABELS[k] || (detail !== null && (text.indexOf('返回 ') === 0 || text.indexOf('Back to ') === 0))) { return el; }
+        if (text === PANEL_BACK_LABELS[k]) { matched = true; }
       }
+      if (!matched) {
+        for (var p = 0; p < PANEL_BACK_PREFIXES.length; p += 1) {
+          if (text.indexOf(PANEL_BACK_PREFIXES[p]) === 0) { matched = true; }
+        }
+      }
+      if (matched) { return el; }
     }
     return null;
   }
@@ -4215,12 +4260,26 @@ const SCAN_SHIM_JS: string = `
    * document.documentElement.lang（设置里也能实时切）；旧实现只在插入瞬间读一次。
    * 现每次调用现读，按钮带 data-dshm-scan-label 做变化比对，变了才改 title/aria-label。
    */
+  /* 第 12 轮：按 8 语言（与官方 LocaleRuntime 同集合）给扫描/表格按钮取文案；
+     除 zh/en 外未命中语言仍回落到英文。保留 zh ? ... : ... 三元形态供旧门禁锚定。 */
+  function scanLang() {
+    var raw = (document.documentElement.lang || 'zh').toLowerCase();
+    var cut = raw.indexOf('-');
+    if (cut < 0) { cut = raw.indexOf('_'); }
+    return cut > 0 ? raw.slice(0, cut) : raw;
+  }
   function scanTitles() {
-    var zh = (document.documentElement.lang || 'zh').toLowerCase().indexOf('zh') === 0;
-    return {
-      doc: zh ? '扫描文档' : 'Scan document',
-      sheet: zh ? '提取表格' : 'Extract table'
-    };
+    var lang = scanLang();
+    var zh = lang.indexOf('zh') === 0;
+    var doc = zh ? '扫描文档' : 'Scan document';
+    var sheet = zh ? '提取表格' : 'Extract table';
+    if (lang === 'ja') { doc = '書類をスキャン'; sheet = '表を抽出'; }
+    else if (lang === 'de') { doc = 'Dokument scannen'; sheet = 'Tabelle extrahieren'; }
+    else if (lang === 'fr') { doc = 'Numériser un document'; sheet = 'Extraire le tableau'; }
+    else if (lang === 'es') { doc = 'Escanear documento'; sheet = 'Extraer tabla'; }
+    else if (lang === 'ru') { doc = 'Сканировать документ'; sheet = 'Извлечь таблицу'; }
+    else if (lang === 'pt') { doc = 'Digitalizar documento'; sheet = 'Extrair tabela'; }
+    return { doc: doc, sheet: sheet };
   }
   function applyLang(btn, title) {
     if (!btn) { return; }
@@ -4235,11 +4294,20 @@ const SCAN_SHIM_JS: string = `
     if (buttons.length === 0) {
       buttons = document.querySelectorAll('button,[role=button]');
     }
+    /* 第 12 轮：非 zh/en 语言文案不识别时，按官方加号的结构属性认（aria-haspopup=listbox / _add） */
+    for (var s = 0; s < buttons.length; s++) {
+      if (buttons[s].getAttribute('aria-haspopup') === 'listbox') { return buttons[s]; }
+      var addCls = buttons[s].getAttribute('class') || '';
+      if (addCls.indexOf('_add') >= 0) { return buttons[s]; }
+    }
     for (var i = 0; i < buttons.length; i++) {
       var label = (buttons[i].getAttribute('aria-label') || '') + ' ' + (buttons[i].title || '');
       if (label.indexOf('添加文件') >= 0 || label.indexOf('Add files') >= 0 ||
           label.indexOf('input.commands') >= 0 || label.indexOf('attach') >= 0 ||
-          label.indexOf('附件') >= 0) {
+          label.indexOf('附件') >= 0 ||
+          label.indexOf('ファイル') >= 0 || label.indexOf('Dateien') >= 0 ||
+          label.indexOf('fichiers') >= 0 || label.indexOf('archivos') >= 0 ||
+          label.indexOf('файлы') >= 0 || label.indexOf('arquivos') >= 0) {
         return buttons[i];
       }
     }
@@ -4275,20 +4343,26 @@ const SCAN_SHIM_JS: string = `
       + 'color:var(--dsw-alias-label-primary);';
     btn.addEventListener('click', function () {
       try {
+        /* 第 12 轮：只在官方输入区有可用文件输入时启动扫描；缺失/禁用时不打标、不弹原生面板 */
+        var input = document.querySelector('[data-composer-seat] input[type=file]');
+        if (!input || input.disabled) { return; }
         var bridges = window.__DSHM_BRIDGES__;
         if (bridges && typeof bridges.startScan === 'function') { bridges.startScan(mode); }
-        var input = document.querySelector('input[type=file]');
-        if (!input) {
-          input = document.createElement('input');
-          input.type = 'file';
-          input.style.display = 'none';
-          document.body.appendChild(input);
-        }
         input.value = '';
         input.click();
       } catch (e) { /* 垫片失败不影响网页自身交互 */ }
     });
     return btn;
+  }
+  /* 第 12 轮：镜像官方加号的禁用态（网页在上传/生成中会禁用加号） */
+  function syncDisabled(btn, plus) {
+    if (!btn || !plus) { return; }
+    var dis = !!plus.disabled;
+    if (btn.disabled !== dis) { btn.disabled = dis; }
+    if (btn.style) {
+      var op = dis ? '0.5' : '';
+      if (btn.style.opacity !== op) { btn.style.opacity = op; }
+    }
   }
   function removeStale(el) {
     try {
@@ -4303,6 +4377,12 @@ const SCAN_SHIM_JS: string = `
     if (existingDoc && existingDoc.isConnected && existingSheet && existingSheet.isConnected) {
       applyLang(existingDoc, titles.doc);
       applyLang(existingSheet, titles.sheet);
+      /* O(1) 同步禁用态：doc 是紧跟在加号后面的插入节点，前兄弟就是加号（不查 DOM） */
+      var mirrorPlus = existingDoc.previousElementSibling;
+      if (mirrorPlus) {
+        syncDisabled(existingDoc, mirrorPlus);
+        syncDisabled(existingSheet, mirrorPlus);
+      }
       return;
     }
     var plus = findPlus();
@@ -4315,8 +4395,12 @@ const SCAN_SHIM_JS: string = `
     /* 宿主换了（SPA 重渲染）：先摘旧节点，再按「加号 → 扫描 → 表格」顺序重插 */
     removeStale(existingDoc);
     removeStale(existingSheet);
-    host.insertBefore(makeButton('dshm-scan-sheet', titles.sheet, 1), plus.nextSibling);
-    host.insertBefore(makeButton('dshm-scan-doc', titles.doc, 0), plus.nextSibling);
+    var sheetBtn = makeButton('dshm-scan-sheet', titles.sheet, 1);
+    var docBtn = makeButton('dshm-scan-doc', titles.doc, 0);
+    host.insertBefore(sheetBtn, plus.nextSibling);
+    host.insertBefore(docBtn, plus.nextSibling);
+    syncDisabled(docBtn, plus);
+    syncDisabled(sheetBtn, plus);
   }
   /*
    * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
@@ -4420,6 +4504,8 @@ struct WebApp {
   private pendingFileSelector: OnShowFileSelectorEvent | undefined = undefined;
   /** 垫片按钮点「扫描文档/提取表格」时预埋的模式；>=0 表示直接起扫描 */
   private pendingScanMode: number = -1;
+  /** 第 12 轮：预埋时刻；超过 3s 未触发 onShowFileSelector 视为过期，避免残留模式污染后续普通文件选择 */
+  private pendingScanAt: number = 0;
   // ── 启动加载页品牌动效 ────────────────────────────────────────────────
   // 两个属性分工与 PC / 平板壳一致（docs/320）：brandOpacity 负责淡入、
   // brandBreath 负责常驻呼吸缩放。手机壳原先只有呼吸、没有淡入 —— 换标后两端
@@ -4755,6 +4841,13 @@ struct WebApp {
   /** 胶囊上的时长（由面板 onTick 回传，面板隐藏时也在跑）。 */
   /** 已应用到窗口的状态栏模式（幂等闸门；与 themeMode 分开是为了"设置失败可重试"） */
   private systemBarApplied: string = '';
+  /**
+   * 第 12 轮 P1：web 主题桥是否已上报过外观。
+   * 【为什么不用 systemBarApplied 非空当"已接管"】启动页/ERROR 页也会把系统外观写进
+   * systemBarApplied；用它当判据会让"系统切两次深浅"只生效一次，且 AppStorage 里留下的
+   * 具体模式会让 EntryAbility 把系统后续变化顶掉。接管与否只认这条。
+   */
+  private webThemeReported: boolean = false;
 
   private controller: webview.WebviewController = new webview.WebviewController();
   /* 侧栏左右滑只在网页垫片 __DSHM_FLICK__ 里做（与 entry 同源）；原生 onTouch 仅保留触感收尾。 */
@@ -4801,7 +4894,9 @@ struct WebApp {
     this.workspaceBrowserRoots = roots;
     this.workspaceBrowserRootIndex = 0;
     this.workspaceBrowserPath = roots[0].path;
-    this.workspaceBrowserNote = note;
+    /* 第 12 轮 P8：先挂载浮层（workspaceBrowserOpen=true）并列表，再延迟播报提示；
+       旧顺序先写 note，@Watch 的 announce 早于节点挂载，读屏漏读。 */
+    this.workspaceBrowserNote = '';
     this.workspaceBrowserOpen = true;
     this.workspaceBrowserList();
     /* AR-15：打开后把焦点移入面板标题（id 见 WorkspaceBrowserOverlay），读屏从对话框起点浏览。 */
@@ -4812,6 +4907,14 @@ struct WebApp {
         // 焦点请求失败不影响浮层（仍可按返回/按钮浏览）
       }
     }, 60);
+    if (note.length > 0) {
+      /* 等挂载 + 焦点落位后再播提示；期间浮层被关掉或已有列表错误提示则不覆盖。 */
+      setTimeout((): void => {
+        if (this.workspaceBrowserOpen && this.workspaceBrowserNote.length === 0) {
+          this.workspaceBrowserNote = note;
+        }
+      }, 140);
+    }
     this.dirPickerBridge.writeDiagMarkerPublic('diag-workspace-browser-open',
       `api=${deviceInfo.sdkApiVersion} roots=${roots.length}`);
     return await new Promise<WorkspaceBrowserPickResult>(
@@ -4931,6 +5034,8 @@ struct WebApp {
   private readAloud: ReadAloud = new ReadAloud();
   /** 外观跟随桥（报告 5 §2.2）：web 侧观测到明暗变化 → 同步回调这里 */
   private themeBridge: DshThemeBridge = new DshThemeBridge((mode: string): void => {
+    /* 第 12 轮 P1：web 主题桥真正上报过 ⇒ 之后系统切深浅不再覆盖 web 外观 */
+    this.webThemeReported = true;
     this.applySystemBarTheme(mode);
   });
   /**
@@ -4948,6 +5053,7 @@ struct WebApp {
             // 网页垫片「扫描文档/提取表格」入口：只打标，input.click 在网页侧同步发起
             'startScan': (mode: number): string => {
               this.pendingScanMode = mode;
+              this.pendingScanAt = Date.now();
               hilog.info(DOMAIN, TAG, '网页垫片请求扫描 mode=%{public}d', mode);
               return 'ok';
             },
@@ -7437,7 +7543,13 @@ struct WebApp {
    */
   private onPhaseChanged(): void {
     this.systemBarApplied = '';
-    this.applySystemBarTheme(this.themeMode);
+    /* 第 12 轮 P1：只有 READY 且 web 主题桥已上报才重放 web 外观；启动/加载/ERROR 一律按系统外观，
+       避免 ERROR 页表面残留旧 web 主题色并被写进 AppStorage。 */
+    if (this.phase === WebPhase.READY && this.webThemeReported) {
+      this.applySystemBarTheme(this.themeMode);
+    } else {
+      this.applySystemBarTheme(this.systemAppearance());
+    }
     /* R10（2026-11-11）：每次启动都留一行耗时（口径与 entry 壳一致）。 */
     if (this.phase === WebPhase.READY && !this.bootSummaryWritten) {
       this.bootSummaryWritten = true;
@@ -7543,6 +7655,8 @@ struct WebApp {
     this.pageBg = hex;
     this.pageBgMode = this.themeMode;
     this.windowBg = hex;
+    /* 第 12 轮 P9：发布给 EntryAbility.reassertWindowChrome（系统配置变化/三键变化后不再被固定 chrome 色覆写） */
+    AppStorage.setOrCreate<string>('dshPageBg', hex);
     const win: window.Window | undefined = this.decorWin;
     if (win !== undefined) {
       try {
@@ -7556,13 +7670,33 @@ struct WebApp {
 
   /**
    * 系统配置变化（EntryAbility.onConfigurationUpdate 转发）：刷新启动页深浅；
-   * 页面还没被 web 主题桥接管（systemBarApplied 为空：启动等待页 / ERROR 页）时立即按
-   * 系统新外观重放窗口外观，避免旧图标色一直留到下次整页加载。
+   * 第 12 轮 P1：接管判据从旧 `systemBarApplied === ''` 改为「非 READY 或 web 主题桥尚未上报」——
+   * 旧判据在启动期第一次系统切换就把 systemBarApplied 锁成具体模式，导致第二次切换不再生效；
+   * 且 AppStorage 会被写入具体模式，EntryAbility 后续重放时沿用旧值。
+   * 已接管（READY + 已上报）时不动 web 外观，但 EntryAbility.reassertWindowChrome 刚把窗口底色
+   * 覆写回固定 chrome 色（P9），这里按当前真实 pageBg 重放一次。
    */
   private onSystemConfigChanged(): void {
     this.splashDark = this.systemAppearance() === 'dark';
-    if (this.systemBarApplied === '') {
+    if (this.phase !== WebPhase.READY || !this.webThemeReported) {
       this.applySystemBarTheme(this.systemAppearance());
+      return;
+    }
+    this.replayPageBackground();
+  }
+
+  /** 第 12 轮 P9：系统配置变化后把已采样的页面底色重放回窗口（对齐 EntryAbility 的 dshPageBg）。 */
+  private replayPageBackground(): void {
+    const chrome = windowChromeFor(this.themeMode === 'dark' ? 'dark' : 'light');
+    const bg: string = this.pageBg.length > 0 ? this.pageBg : chrome.bg;
+    this.windowBg = bg;
+    const win: window.Window | undefined = this.decorWin;
+    if (win !== undefined) {
+      try {
+        win.setWindowBackgroundColor(bg);
+      } catch (e) {
+        // 窗口未就绪：忽略
+      }
     }
   }
 
@@ -7570,10 +7704,16 @@ struct WebApp {
     // 【2026-10-10 加固：先发布外观 + 重设三键，再吃幂等闸门】
     // ① 发布：能力层在窗口状态变化时要按"当前外观"重放三键配色，而它拿不到页面的 @State
     //    ⇒ 必须有这条跨层约定键（口径与 KEY_DECOR_KEYS_VISIBLE 同）。
+    //    第 12 轮 P1：只有 web 真正接管（READY + 已上报）才写具体模式；启动/ERROR 期写空串
+    //    让 EntryAbility.appearanceMode() 回落系统外观，系统后续切深浅不会被旧值顶掉。
     // ② 重设三键：闸门只挡"状态栏属性 / 窗口底色"（重复设没有意义），**不挡三键** —— 三键配色
     //    属于窗口装饰态，平台可能丢弃；被闸门挡住就再没机会补上（2026-10-05「深色外观下黑底黑键」
     //    那次回归的另一半根因）。顺带修掉"窗口未就绪那次调用丢了、同模式的后续通知不重设"的空窗。
-    AppStorage.setOrCreate<string>(KEY_APPEARANCE_MODE, mode);
+    if (this.phase === WebPhase.READY && this.webThemeReported) {
+      AppStorage.setOrCreate<string>(KEY_APPEARANCE_MODE, mode);
+    } else {
+      AppStorage.setOrCreate<string>(KEY_APPEARANCE_MODE, '');
+    }
     this.applyDecorButtonMode(mode);
     if (this.systemBarApplied === mode) {
       return; // 幂等：同一个模式不重复设（web 侧已做过变化判断，这里是第二道闸）
@@ -7589,6 +7729,8 @@ struct WebApp {
     if (this.pageBgMode !== mode) {
       this.pageBg = '';
       this.pageBgMode = '';
+      /* 第 12 轮 P9：同步清掉跨层兜底键（EntryAbility.reassertWindowChrome 读它，避免重放旧底色） */
+      AppStorage.setOrCreate<string>('dshPageBg', '');
       this.schedulePageBackgroundResample();
     }
     // 取色只有一份真源（平台侧 windowChromeFor）：能力层在切后台时的"再收敛一次"用同一份，
@@ -8011,6 +8153,11 @@ struct WebApp {
             .width('100%')
           }
           .fadingEdge(true)
+          /* 第 12 轮 P7：内层目录列表嵌在外层 Scroll 里，先滚内层再交给外层（避免滚不动） */
+          .nestedScroll({
+            scrollForward: NestedScrollMode.SELF_FIRST,
+            scrollBackward: NestedScrollMode.SELF_FIRST
+          })
           .constraintSize({ maxHeight: 240 })
           .width('100%')
 
@@ -8344,6 +8491,10 @@ struct WebApp {
               return false;
             }
             this.pendingFileSelector = event;
+            if (this.pendingScanMode >= 0 && Date.now() - this.pendingScanAt > 3000) {
+              hilog.info(DOMAIN, TAG, '扫描请求已过期（>3s），按普通文件选择处理');
+              this.pendingScanMode = -1;
+            }
             if (this.pendingScanMode >= 0) {
               this.scanDocType = this.pendingScanMode;
               this.pendingScanMode = -1;
