@@ -1129,7 +1129,12 @@ function snapshot(ctx) {
 		 */
 		sidebarPanelSlots: readSidebarPanelSlots(ctx),
 		/* Forge 评审入口预检：真实注册 + main key 双闸门；原生据此决定菜单入口是否露出。 */
-		forgeReview: readForgeReviewHit(ctx)
+		forgeReview: readForgeReviewHit(ctx),
+		/*
+		 * R27-1：设置原版面同时带回域注册表快照（只读槽 id / 项数 / key，与独立预检页同一口径）。
+		 * 原生用它直接喂设置面板的注册表，不再为首开另起一份整页预检；其它形态不返回该字段。
+		 */
+		domainRegistry: activeMode === MODE_SETTINGS ? domainRegistrySnapshot(ctx) : undefined
 	};
 }
 

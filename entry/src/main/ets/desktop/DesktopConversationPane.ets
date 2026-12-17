@@ -91,6 +91,7 @@ import { desktopTurnOutlineItems } from './DesktopTurnOutlineModel';
 import type { DesktopTurnOutlineEntry, DesktopTurnOutlineItem } from './DesktopTurnOutlineModel';
 import { DesktopCordisCardView } from './DesktopCordisCardView';
 import { desktopCordisAction, desktopCordisCardIcon, desktopCordisCardTitle } from './DesktopCordisCards';
+import type { DesktopCordisCard } from './DesktopCordisCards';
 import type { DesktopCordisRuntime } from './DesktopCordisRuntime';
 import type { DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
 import { DesktopCommandPalette, DesktopPaletteRow } from './DesktopCommandPalette';
@@ -1162,6 +1163,15 @@ export struct DesktopConversationPane {
   private pendingLiveRetention?: DesktopPendingLiveRetention = undefined;
   private transcriptCellCache: WeakMap<DesktopTranscriptRow, DesktopTranscriptCellCache> =
     new WeakMap<DesktopTranscriptRow, DesktopTranscriptCellCache>();
+  /**
+   * R27-3：稳定键 cell 表（键 = 会话 id + 行/消息/部件身份）。同一行内容换 row 对象时
+   * 复用同一 cell 对象并原地换 row，键不变 ⇒ LazyForEach 不销毁行组件（焦点/读屏位置保留）。
+   */
+  private transcriptLiveCells?: Map<string, DesktopTranscriptListItem>;
+  /** R27-3：按行 key（消息/部件 id）索引的当前 row；行内 builder 更新时据此读取最新进度/展开状态。 */
+  private transcriptLiveRows?: Map<string, DesktopTranscriptRow>;
+  /** R27-3：稳定键行内容被就地替换时递增；行内读取它的 props/文案节点随状态刷新，不换 key。 */
+  @State private transcriptRowRevision: number = 0;
   private scrollTimer: number = -1;
   /** 上次真正滚到底的时间戳（尾部跟随节流基准）。 */
   private tailFollowAt: number = 0;
@@ -2855,18 +2865,39 @@ export struct DesktopConversationPane {
     const reasoningFlags = new Map<string, number>();
     let reasoningFlagsChanged = false;
     const cells: DesktopTranscriptListItem[] = [];
+    const nextLiveCells: Map<string, DesktopTranscriptListItem> = new Map<string, DesktopTranscriptListItem>();
+    const nextLiveRows: Map<string, DesktopTranscriptRow> = new Map<string, DesktopTranscriptRow>();
+    let stableRowUpdated = false;
     const disclosures = new Map<number, DesktopTranscriptDisclosure>();
     rows.forEach((row: DesktopTranscriptRow, index: number): void => {
+      nextLiveRows.set(row.key, row);
       // 逐行键/cell 缓存：结构不变的稳定前缀行由投影复用同一 row 对象，同会话同前缀直接复用 cell，
       // 不重复拼接键字符串，也让 LazyForEach 的 key/row 引用在全量重投影后保持稳定。
       const cachedCell = this.transcriptCellCache?.get(row);
       if (cachedCell !== undefined && cachedCell.sessionId === this.sessionId &&
         cachedCell.prefix === previewPrefix && cachedCell.row === row) {
         cells.push(cachedCell.cell);
+        nextLiveCells.set(cachedCell.cell.key, cachedCell.cell);
       } else {
-        const cell: DesktopTranscriptListItem = { key: previewPrefix + this.transcriptRowKey(row), row: row };
+        const cellKey: string = previewPrefix + this.transcriptRowKey(row);
+        const previousCell = this.transcriptLiveCells?.get(cellKey);
+        let cell: DesktopTranscriptListItem;
+        if (previousCell !== undefined && previousCell.key === cellKey) {
+          // R27-3：键只编码结构身份；同一行的进度/展开/状态变化换 row 对象但不换键，
+          // 复用同一个 cell 对象并原地换 row（清 response 分类缓存），随后递增
+          // transcriptRowRevision 让依赖行数据的 props/文案按状态刷新，LazyForEach 不销毁节点。
+          cell = previousCell;
+          if (cell.row !== row) {
+            cell.row = row;
+            cell.response = undefined;
+            stableRowUpdated = true;
+          }
+        } else {
+          cell = { key: cellKey, row: row };
+        }
         this.transcriptCellCache?.set(row, { sessionId: this.sessionId, prefix: previewPrefix, row: row, cell: cell });
         cells.push(cell);
+        nextLiveCells.set(cellKey, cell);
       }
       const process = row.process;
       if (process !== undefined && !disclosures.has(process.turn)) { disclosures.set(process.turn, process); }
@@ -2900,7 +2931,10 @@ export struct DesktopConversationPane {
     }
     const resetList = this.transcriptListSession !== this.sessionId;
     this.transcriptListSession = this.sessionId;
+    this.transcriptLiveCells = nextLiveCells;
+    this.transcriptLiveRows = nextLiveRows;
     this.transcriptList.replace(cells, resetList);
+    if (stableRowUpdated) { this.transcriptRowRevision = (this.transcriptRowRevision || 0) + 1; }
     this.transcriptEmpty = cells.length === 0;
     this.historyRowVisible = this.historyRowOffset() > 0;
     const storedPolicy = snapshot?.transcriptPolicy;
@@ -2956,6 +2990,8 @@ export struct DesktopConversationPane {
   }
 
   private transcriptDisclosure(turn: number): DesktopTranscriptDisclosure | undefined {
+    // R27-3：读取 @State transcriptRowRevision，让稳定键披露行在行内容刷新后同步状态/时长/开放判定。
+    if (this.transcriptRowRevision < 0) { return undefined; }
     return this.transcriptDisclosures.get(turn);
   }
 
@@ -4931,18 +4967,25 @@ export struct DesktopConversationPane {
   }
 
   @Builder
-  private TeamCommand(row: DesktopCommandRecord) {
+  private TeamCommand(row: DesktopCommandRecord, ownerId: string) {
     Column({ space: 6 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 8 }) {
           Image($r('app.media.dsh_team_users_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
           Text(this.conversationCopy.teamCollaboration).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
-          Text(row.completed < 0 ? this.conversationCopy.running : row.outcome === 'error' ?
-            (row.text ? this.conversationCopy.failedPrefix + row.text.trim().split('\n')[0] :
-              this.conversationCopy.failed) : row.text || this.conversationCopy.completed)
+          // R27-3：进度/结果文案在更新作用域里现查最新 command（transcriptRowRevision 触发），Button key 只认稳定 command id。
+          Text(this.liveTranscriptCommand(ownerId, row).completed < 0 ? this.conversationCopy.running :
+            this.liveTranscriptCommand(ownerId, row).outcome === 'error' ?
+              (this.liveTranscriptCommand(ownerId, row).text ?
+                this.conversationCopy.failedPrefix + this.liveTranscriptCommand(ownerId, row).text.trim().split('\n')[0] :
+                this.conversationCopy.failed) :
+              this.liveTranscriptCommand(ownerId, row).text || this.conversationCopy.completed)
             .fontSize(Fs.COMPACT).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(row.outcome === 'error' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
-          if (row.text && (row.outcome === 'error' || row.text.includes('\n'))) {
+            .fontColor(this.liveTranscriptCommand(ownerId, row).outcome === 'error' ?
+              $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
+          if (this.liveTranscriptCommand(ownerId, row).text &&
+            (this.liveTranscriptCommand(ownerId, row).outcome === 'error' ||
+              this.liveTranscriptCommand(ownerId, row).text.includes('\n'))) {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
               .rotate({ angle: this.expandedTeamCommands.includes(row.id) ? 180 : 0 }).accessibilityLevel('no')
           }
@@ -4950,7 +4993,8 @@ export struct DesktopConversationPane {
       }.key('desktopTeamCommand-' + row.id).width('100%').height(32).padding({ left: 0, right: 0 })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilitySelected(this.expandedTeamCommands.includes(row.id)).onClick((): void => {
-          if (!row.text || (row.outcome !== 'error' && !row.text.includes('\n'))) { return; }
+          const current = this.liveTranscriptCommand(ownerId, row);
+          if (!current.text || (current.outcome !== 'error' && !current.text.includes('\n'))) { return; }
           this.expandedTeamCommands = this.expandedTeamCommands.includes(row.id) ?
             this.expandedTeamCommands.filter((id: string): boolean => id !== row.id) : this.expandedTeamCommands.concat([row.id]);
         })
@@ -4958,10 +5002,12 @@ export struct DesktopConversationPane {
         // 展开体是代码块面：padding 12·16、r16、0.5 l1 边、markdown-code-block 底、11/16 等宽字、
         // 最高 260 内部滚动（TeamCommandRow.module.css:32-44）。
         Scroll() {
-          Text(row.text).fontSize(this.typography.codeSize).lineHeight(this.typography.codeSize + 5)
+          Text(this.liveTranscriptCommand(ownerId, row).text)
+            .fontSize(this.typography.codeSize).lineHeight(this.typography.codeSize + 5)
             .fontFamily(this.typography.codeFamily)
             .wordBreak(WordBreak.BREAK_WORD).width('100%').copyOption(CopyOptions.LocalDevice)
-            .fontColor(row.outcome === 'error' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
+            .fontColor(this.liveTranscriptCommand(ownerId, row).outcome === 'error' ?
+              $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
         }.width('100%').constraintSize({ maxHeight: 260 }).align(Alignment.TopStart)
         .fadingEdge(true)
         .scrollable(ScrollDirection.Vertical).scrollBar(BarState.Auto)
@@ -4974,16 +5020,20 @@ export struct DesktopConversationPane {
   }
 
   @Builder
-  private CommandCard(row: DesktopCommandRecord) {
+  private CommandCard(row: DesktopCommandRecord, ownerId: string) {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
         Text(`/${row.name}${row.args.trim() ? ' ' + row.args.trimStart() : ''}`).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1).copyOption(CopyOptions.LocalDevice)
-        Text(row.completed < 0 ? this.conversationCopy.running :
-          (row.outcome === 'success' ? this.conversationCopy.done : this.conversationCopy.failedShort))
+        Text(this.liveTranscriptCommand(ownerId, row).completed < 0 ? this.conversationCopy.running :
+          (this.liveTranscriptCommand(ownerId, row).outcome === 'success' ?
+            this.conversationCopy.done : this.conversationCopy.failedShort))
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }.width('100%')
-      if (row.text) { MarkdownRenderer({ text: row.text, onLink: this.onLink, typography: this.typography }) }
+      if (this.liveTranscriptCommand(ownerId, row).text) {
+        MarkdownRenderer({ text: this.liveTranscriptCommand(ownerId, row).text, onLink: this.onLink,
+          typography: this.typography })
+      }
     }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() }).alignItems(HorizontalAlign.Start).padding(12)
       .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
   }
@@ -5741,10 +5791,14 @@ export struct DesktopConversationPane {
   private transcriptRowKey(row: DesktopTranscriptRow): string {
     const item = row.item;
     if (item === undefined) { return this.sessionId + ':' + row.key; }
-    // A structured reply keeps the same cell when only its reasoning visibility changes.
-    const flags = item.assistantBlocks === undefined && item.message?.reasoning ?
-      `:${row.showReasoning}:${row.previewReasoning}` :
-      item.process !== undefined ? `:${row.groupProcess}:${row.liveProcessDetail}` : '';
+    /*
+     * R27-3（K24-05）：结构身份只编码稳定字段——会话 id、行/消息/部件 id（row.key，含 turn 级
+     * process-disclosure:<turn>、message id、command/cordis 的部件 id）、引用标签与 fileMentions 部件。
+     * process.version、旧式 showReasoning/previewReasoning、groupProcess/liveProcessDetail、
+     * command.completed 与 cordis 状态都是随时间/交互变化的进度或可交互状态，不再入键；
+     * 它们由行内 props/状态（transcriptRowRevision + 行内查表）刷新，键不变 ⇒ LazyForEach
+     * 不销毁行，ProcessPane 按钮、推理头展开/折叠钮与回复操作（复制/重试）按钮的焦点与读屏位置保持。
+     */
     let referenceKey = '';
     if (item.referenceLabels !== undefined) {
       const cachedReference = this.transcriptReferenceKeyCache?.get(item);
@@ -5759,9 +5813,47 @@ export struct DesktopConversationPane {
         this.transcriptReferenceKeyCache?.set(item, referenceKey);
       }
     }
-    return this.sessionId + ':' + row.key + flags + (item.process?.version ?? '') + (item.command?.completed ?? '') +
-      (item.cordis === undefined ? '' : `:${item.cordis.resultSequence}:${item.cordis.state}:${item.cordis.superseded}`) +
-      referenceKey + (item.fileMentions === undefined ? '' : ':' + item.fileMentions.key);
+    return this.sessionId + ':' + row.key + referenceKey +
+      (item.fileMentions === undefined ? '' : ':' + item.fileMentions.key);
+  }
+
+  /**
+   * R27-3：行内查表辅助。方法在节点更新作用域里被调用、读取 @State transcriptRowRevision，
+   * 因此稳定键行内容就地变化后，依赖它的 props/文案节点会重算并拿到最新 row/item，而节点身份不变。
+   */
+  private liveTranscriptRow(id: string, fallback: DesktopTranscriptRow): DesktopTranscriptRow {
+    if (this.transcriptRowRevision < 0) { return fallback; }
+    return this.transcriptLiveRows?.get(id) ?? fallback;
+  }
+
+  private liveTranscriptProcess(id: string, fallback: DesktopProcessGroup): DesktopProcessGroup {
+    if (this.transcriptRowRevision < 0) { return fallback; }
+    return this.transcriptLiveRows?.get(id)?.item?.process ?? fallback;
+  }
+
+  private liveTranscriptCommand(id: string, fallback: DesktopCommandRecord): DesktopCommandRecord {
+    if (this.transcriptRowRevision < 0) { return fallback; }
+    return this.transcriptLiveRows?.get(id)?.item?.command ?? fallback;
+  }
+
+  private liveTranscriptCordis(id: string, fallback: DesktopCordisCard): DesktopCordisCard {
+    if (this.transcriptRowRevision < 0) { return fallback; }
+    return this.transcriptLiveRows?.get(id)?.item?.cordis ?? fallback;
+  }
+
+  private liveTranscriptShowReasoning(id: string, fallback: boolean): boolean {
+    if (this.transcriptRowRevision < 0) { return fallback; }
+    return this.transcriptLiveRows?.get(id)?.showReasoning ?? fallback;
+  }
+
+  private liveTranscriptPreviewReasoning(id: string, fallback: boolean): boolean {
+    if (this.transcriptRowRevision < 0) { return fallback; }
+    return this.transcriptLiveRows?.get(id)?.previewReasoning ?? fallback;
+  }
+
+  private liveTranscriptStatus(id: string): DesktopTranscriptItem | undefined {
+    if (this.transcriptRowRevision < 0) { return undefined; }
+    return this.transcriptStatusRows.get(id);
   }
 
   private toggleTranscriptDetails(key: string): void {
@@ -5884,18 +5976,18 @@ export struct DesktopConversationPane {
   @Builder
   private TranscriptContent(item: DesktopTranscriptItem, row: DesktopTranscriptRow) {
     if (item.questionReply !== undefined) {
-      DesktopQuestionHistoryView({ row: this.transcriptStatusRows.get(item.id)?.questionReply ?? item.questionReply,
+      DesktopQuestionHistoryView({ row: this.liveTranscriptStatus(item.id)?.questionReply ?? item.questionReply,
         contentMaxWidth: this.transcriptContentWidth(), bodySize: this.typography.textSize,
         bodyFamily: this.typography.textFamily, locale: this.sessionLocale })
     } else if (item.contextMessage !== undefined) {
-      this.ContextMessage(this.transcriptStatusRows.get(item.id)?.contextMessage ?? item.contextMessage)
+      this.ContextMessage(this.liveTranscriptStatus(item.id)?.contextMessage ?? item.contextMessage)
     } else if (item.notice !== undefined) {
-      DesktopTranscriptNoticeRow({ notice: this.transcriptStatusRows.get(item.id)?.notice ?? item.notice,
+      DesktopTranscriptNoticeRow({ notice: this.liveTranscriptStatus(item.id)?.notice ?? item.notice,
         contentMaxWidth: this.transcriptContentWidth(), fontSize: this.typography.textSize,
         secondaryFontSize: desktopSecondaryFontSize(this.typography.textSize),
         codeFamily: this.typography.codeFamily })
     } else if (item.compaction !== undefined) {
-      DesktopCompactionRow({ row: this.transcriptStatusRows.get(item.id)?.compaction ?? item.compaction,
+      DesktopCompactionRow({ row: this.liveTranscriptStatus(item.id)?.compaction ?? item.compaction,
         previewAvailable: true, bodySize: this.typography.textSize, fontFamily: this.typography.textFamily,
         codeFamily: this.typography.codeFamily,
         expanded: this.expandedTranscriptDetails.includes(item.id), onExpand: (): void => this.toggleTranscriptDetails(item.id),
@@ -5905,14 +5997,15 @@ export struct DesktopConversationPane {
     } else if (item.command !== undefined) {
       // 保留命令行的布局与外层测量，只有已在本行成功渲染的 Web 节点才接管交互。
       Column() {
-        if (item.command.name === 'team') { this.TeamCommand(item.command) }
+        if (item.command.name === 'team') { this.TeamCommand(item.command, item.id) }
         else if (item.command.name === 'compact') {
-          DesktopCompactionRow({ row: this.compactionCommand(item.command), bodySize: this.typography.textSize,
+          DesktopCompactionRow({ row: this.compactionCommand(this.liveTranscriptCommand(item.id, item.command)),
+            bodySize: this.typography.textSize,
             fontFamily: this.typography.textFamily, codeFamily: this.typography.codeFamily,
             expanded: this.expandedTranscriptDetails.includes(item.id),
             onExpand: (): void => this.toggleTranscriptDetails(item.id) })
         }
-        else { this.CommandCard(item.command) }
+        else { this.CommandCard(item.command, item.id) }
       }
       .width('100%')
       .constraintSize({ minHeight: this.projectedNodeHeights.get(this.chatNodeKey('command', item.command.id)) ?? 0 })
@@ -6053,17 +6146,19 @@ export struct DesktopConversationPane {
         },
         onReview: this.onChanges })
     } else if (item.cordis !== undefined) {
-      DesktopCordisCardView({ runtime: this.cordis, card: item.cordis,
+      DesktopCordisCardView({ runtime: this.cordis, card: this.liveTranscriptCordis(item.id, item.cordis),
         contentMaxWidth: this.transcriptContentWidth(), sessionId: this.snapshot?.sessionId ?? '',
         codeSize: this.typography.codeSize,
         codeFamily: this.typography.codeFamily, inspectAvailable: this.developerTools,
         onInspect: (call: string): void => { this.inspectToolInTrajectory(call); },
         onWeb: this.onCordisWeb })
     } else if (item.process !== undefined) {
-      DesktopProcessPane({ group: item.process, grouped: row.groupProcess, liveProcessDetail: row.liveProcessDetail,
+      DesktopProcessPane({ group: this.liveTranscriptProcess(item.id, item.process),
+        grouped: this.liveTranscriptRow(item.id, row).groupProcess,
+        liveProcessDetail: this.liveTranscriptRow(item.id, row).liveProcessDetail,
         projectedNodeKeys: this.projectedNodeKeys, projectedNodeHeights: this.projectedNodeHeights,
         contentMaxWidth: this.transcriptContentWidth(), expanded: this.expandedProcesses.includes(item.id),
-        questionPanels: this.questionToolPanels(item.process),
+        questionPanels: this.questionToolPanels(this.liveTranscriptProcess(item.id, item.process)),
         expandedSkills: this.expandedSkills, skillInspection: this.developerTools,
         bodySize: this.typography.textSize, bodyFamily: this.typography.textFamily,
         codeSize: this.typography.codeSize, codeFamily: this.typography.codeFamily, timelineDecimals: this.timelineDecimals,
@@ -6193,7 +6288,8 @@ export struct DesktopConversationPane {
       Column() {
         DesktopReasoningStickyHeader({ rowKey: 'desktopReasoning-' + this.assistantBlockKey(item.id, index),
           previewKey: 'desktopReasoningPreview-' + this.assistantBlockKey(item.id, index),
-          preview: (index < 0 ? preview : ((this.assistantReasoningFlags.get(item.id) ?? 0) & 2) !== 0) ?
+          preview: (index < 0 ? this.liveTranscriptPreviewReasoning(item.id, preview) :
+            ((this.assistantReasoningFlags.get(item.id) ?? 0) & 2) !== 0) ?
             this.reasoningPreview(text, false) : '', expanded: this.expandedReasoning.get(item.id)?.includes(index) ?? false,
           bodySize: this.typography.textSize, bodyFamily: this.typography.textFamily,
           groupId: this.reasoningStickyScroll.groupId('desktopReasoning-' + this.assistantBlockKey(item.id, index)),
@@ -6511,7 +6607,8 @@ export struct DesktopConversationPane {
               this.SettledResponseBlock(item, block, assistantBlocks, fileMentions)
             }, (block: DesktopSettledAssistantBlock): string => String(block.index))
         } else {
-          if (showReasoning && desktopAssistantReasoningText(item.reasoning).trim()) {
+          if (this.liveTranscriptShowReasoning(item.id, showReasoning) &&
+            desktopAssistantReasoningText(item.reasoning).trim()) {
             this.SettledReasoning(item, desktopAssistantReasoningText(item.reasoning), -1, previewReasoning)
           }
           if (item.body) { this.AssistantText(item, item.body, item.id, fileMentions) }

@@ -35,7 +35,7 @@ import { DesktopTimelineTaskMetrics } from './DesktopTimelineTaskMetrics';
 import { DesktopTimelinePriorityControl } from './DesktopTimelinePriorityControl';
 import { desktopTimelineDuration, desktopTimelinePeriodLabel, desktopTimelineWeight } from './DesktopTimelineMetricsModel';
 import { Fs, Radius } from 'appstate';
-import type { DesktopTimelineBrowseState, DesktopTimelineLocation, DesktopTimelineReport, DesktopTimelineSource, DesktopTimelineTask, DesktopTimelineTree,
+import type { DesktopTimelineBrowseState, DesktopTimelineLocation, DesktopTimelineParts, DesktopTimelineReport, DesktopTimelineSource, DesktopTimelineTask, DesktopTimelineTree,
   DesktopTimelineView } from './DesktopTimelineModel';
 
 interface TimelineRemoveTarget {
@@ -52,6 +52,87 @@ interface TimelineControlAttempt {
   key: string;
   id: string;
   text: string;
+}
+
+interface TimelineTaskContent {
+  id: string;
+  parent: string;
+  title: string;
+  description: string;
+  note: string;
+  details: string;
+  priority: string;
+  ownPriority: string;
+  depth: number;
+  children: number;
+}
+
+interface TimelineReportContent {
+  id: string;
+  level: number;
+  start: number;
+  source: string;
+  children: string[];
+  uncertainties: string[];
+  actions: string[];
+}
+
+/**
+ * R27-2：任务行/任务详情的实时视图。结构字段沿用创建时对象；所有字段 getter 通过 resolve 读取面板 @State view，
+ * 元素更新闭包在求值这些 getter 时登记 view 依赖，进度/状态/单位/历史等实时文字原地刷新而不换行/详情 key。
+ */
+class TimelineTaskLive implements DesktopTimelineTask {
+  private readonly base: DesktopTimelineTask;
+  private readonly resolve: () => DesktopTimelineTask | undefined;
+
+  constructor(base: DesktopTimelineTask, resolve: () => DesktopTimelineTask | undefined) {
+    this.base = base;
+    this.resolve = resolve;
+  }
+
+  private current(): DesktopTimelineTask { return this.resolve() ?? this.base; }
+  get id(): string { return this.base.id; }
+  get parent(): string { return this.current().parent; }
+  get title(): string { return this.current().title; }
+  get description(): string { return this.current().description; }
+  get note(): string { return this.current().note; }
+  get details(): string { return this.current().details; }
+  get status(): string { return this.current().status; }
+  get priority(): string { return this.current().priority; }
+  get ownPriority(): string { return this.current().ownPriority; }
+  get share(): number { return this.current().share; }
+  get unitsDone(): number { return this.current().unitsDone; }
+  get unitsTotal(): number { return this.current().unitsTotal; }
+  get progress(): number { return this.current().progress; }
+  get parts(): DesktopTimelineParts { return this.current().parts; }
+  get depth(): number { return this.current().depth; }
+  get children(): number { return this.current().children; }
+  get history(): Object[] { return this.current().history; }
+}
+
+/** R27-2：报告行/报告详情/标尺块的实时视图（同上，getter 读取面板/标尺当前状态，供文本原地刷新）。 */
+class TimelineReportLive implements DesktopTimelineReport {
+  private readonly base: DesktopTimelineReport;
+  private readonly resolve: () => DesktopTimelineReport | undefined;
+
+  constructor(base: DesktopTimelineReport, resolve: () => DesktopTimelineReport | undefined) {
+    this.base = base;
+    this.resolve = resolve;
+  }
+
+  private current(): DesktopTimelineReport { return this.resolve() ?? this.base; }
+  get id(): string { return this.base.id; }
+  get level(): number { return this.current().level; }
+  get start(): number { return this.current().start; }
+  get end(): number { return this.current().end; }
+  get workMs(): number | undefined { return this.current().workMs; }
+  get savedPeriod(): number | undefined { return this.current().savedPeriod; }
+  get toolCount(): number { return this.current().toolCount; }
+  get source(): string { return this.current().source; }
+  get children(): string[] { return this.current().children; }
+  get progress(): string[] { return this.current().progress; }
+  get uncertainties(): string[] { return this.current().uncertainties; }
+  get actions(): string[] { return this.current().actions; }
 }
 
 const TIMELINE_DETAIL_BACK_ID: string = 'desktopTimelineDetailBack';
@@ -241,6 +322,7 @@ export struct DesktopTimelinePane {
   private actionScope: string = '';
   private readonly scroll = new Scroller();
   private reportById: Map<string, DesktopTimelineReport> = new Map();
+  private taskById: Map<string, DesktopTimelineTask> = new Map();
   private mounted: boolean = false;
   private generation: number = 0;
   private sequence: number = -2;
@@ -259,6 +341,16 @@ export struct DesktopTimelinePane {
   private reportListView: DesktopTimelineView | undefined = undefined;
   private reportListTarget: string = '';
   private reportListOpen: boolean = false;
+  // R27-2：结构签名未变化（仅进度/状态/时间/计数等实时文字变化）时不再重置数据源/换 key；
+  // reportViews 缓存按 id 解析当前 view 的实时报告视图。
+  private taskListSignature: string = '\u0000';
+  private reportListSignature: string = '\u0000';
+  // R27-2：按 (treeId, taskId) 记住已渲染行的 key 与结构，结构未变时即使列表因其他行增删重排也复用旧 key，只重建结构变化的行。
+  private readonly taskRowKeys: Map<string, string> = new Map();
+  private readonly taskRowKeyStructures: Map<string, string> = new Map();
+  private readonly reportRowKeys: Map<string, string> = new Map();
+  private readonly reportRowKeyStructures: Map<string, string> = new Map();
+  private readonly reportViews: Map<string, DesktopTimelineReport> = new Map();
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -320,6 +412,10 @@ export struct DesktopTimelinePane {
     this.scheduleControlTimer();
     this.reportById.clear();
     for (const row of this.view.reports) { this.reportById.set(row.id, row); }
+    this.taskById.clear();
+    for (const tree of this.view.trees) {
+      for (const task of tree.tasks) { this.taskById.set(tree.id + '\u0000' + task.id, task); }
+    }
     // R23-6：只在当前打开的详情可见内容（正文/讨论）实际变化时递增重建键，无关子树推送不重建详情 ListItem。
     const nextDetailFingerprint = this.detailContentFingerprint();
     if (nextDetailFingerprint !== this.detailFingerprint) {
@@ -388,6 +484,7 @@ export struct DesktopTimelinePane {
       this.acknowledgedControls = [];
       this.scheduleControlTimer();
       this.reportById.clear();
+      this.taskById.clear();
       this.viewRevision++;
       this.ready = true;
       this.publishTaskRoot();
@@ -480,6 +577,37 @@ export struct DesktopTimelinePane {
     return rows;
   }
 
+  /** 主任务行结构键（R27-2）：只含任务增删/顺序/折叠及标题/备注/优先级/层级/子任务数；不含 progress/status 等实时文字。 */
+  private taskRowStructureKey(task: DesktopTimelineTask): string {
+    return task.id + '\u0001' + task.title + '\u0001' + task.note + '\u0001' + task.priority + '\u0001' +
+      task.depth + '\u0001' + task.children;
+  }
+
+  private taskListLayoutKey(tree: DesktopTimelineTree | undefined, rows: DesktopTimelineTask[]): string {
+    if (tree === undefined) { return ''; }
+    return tree.id + '\u0002' + rows.map((task: DesktopTimelineTask): string => this.taskRowStructureKey(task)).join('\u0002');
+  }
+
+  private liveTaskRecord(tree: string, id: string): DesktopTimelineTask | undefined {
+    // R27-2：读取 @State view 让行/详情内通过代理 getter 求值的元素登记实时刷新依赖。
+    if (this.view.trees.length < 0) { return undefined; }
+    return this.taskById.get(tree + '\u0000' + id);
+  }
+
+  private taskRowView(tree: string, task: DesktopTimelineTask): DesktopTimelineTask {
+    const taskId = task.id;
+    return new TimelineTaskLive(task, (): DesktopTimelineTask | undefined => this.liveTaskRecord(tree, taskId));
+  }
+
+  private taskDetailView(target?: DesktopTimelineDetailTarget): DesktopTimelineTask | undefined {
+    if (target === undefined) { return undefined; }
+    const treeId = target.tree;
+    const taskId = target.id;
+    const raw = this.taskById.get(treeId + '\u0000' + taskId);
+    if (raw === undefined) { return undefined; }
+    return new TimelineTaskLive(raw, (): DesktopTimelineTask | undefined => this.liveTaskRecord(treeId, taskId));
+  }
+
   /** 主任务行稳定 key（与旧 ForEach key 完全一致：内容变化即换 key 重建，未变则复用）。 */
   private taskRowKey(tree: DesktopTimelineTree, task: DesktopTimelineTask): string {
     const cached = this.taskKeyCache.get(task);
@@ -490,16 +618,40 @@ export struct DesktopTimelinePane {
     return key;
   }
 
-  /** 视图 / 浏览态（树、折叠）/ 选中树变化时，把 visibleTasks 增量同步到 List 数据源。 */
+  /**
+   * 视图 / 浏览态（树、折叠）/ 选中树变化时，把 visibleTasks 增量同步到 List 数据源。
+   * R27-2：仅当结构签名（任务增删/顺序/折叠/标题/备注/优先级/层级/子任务数）变化才 reset；
+   * 进度/状态/单位等实时 tick 不再换 key，行内文本经 TimelineTaskLive 原地刷新。
+   */
   private syncTaskList(): void {
     const tree = this.selectedTree();
-    if (this.taskListView === this.view && this.taskListBrowse === this.browse && this.taskListTree === tree) { return; }
+    const visible = tree === undefined ? [] : this.visibleTasks(tree);
+    const signature = this.taskListLayoutKey(tree, visible);
+    if (this.taskListSignature === signature) { return; }
+    this.taskListSignature = signature;
     this.taskListView = this.view;
     this.taskListBrowse = this.browse;
     this.taskListTree = tree;
-    const rows = tree === undefined ? [] : this.visibleTasks(tree);
-    const keys = tree === undefined ? [] :
-      rows.map((task: DesktopTimelineTask): string => this.taskRowKey(tree, task));
+    let rows: DesktopTimelineTask[] = [];
+    let keys: string[] = [];
+    if (tree !== undefined) {
+      const treeId = tree.id;
+      for (const task of visible) { rows.push(this.taskRowView(treeId, task)); }
+      for (let index = 0; index < visible.length; index++) {
+        const raw = visible[index];
+        const rowId = treeId + '\u0000' + raw.id;
+        const structure = this.taskRowStructureKey(raw);
+        const priorKey = this.taskRowKeys.get(rowId);
+        if (priorKey !== undefined && this.taskRowKeyStructures.get(rowId) === structure) {
+          keys.push(priorKey);
+        } else {
+          const key = this.taskRowKey(tree, rows[index]);
+          this.taskRowKeys.set(rowId, key);
+          this.taskRowKeyStructures.set(rowId, structure);
+          keys.push(key);
+        }
+      }
+    }
     this.taskListSource.reset(rows, keys);
   }
 
@@ -507,28 +659,72 @@ export struct DesktopTimelinePane {
   private reportRowKey(id: string): string {
     const report = this.report(id);
     if (report === undefined) { return id; }
+    // R27-2：结构未变行复用旧 key（进度/时间文字变化不换行 key；结构变化才换 key 重建该行）。
+    const cached = this.reportRowKeys.get(id);
+    if (cached !== undefined && this.reportRowKeyStructures.get(id) === this.reportRowStructureKey(report)) {
+      return cached;
+    }
     return id + ':' + report.level + ':' + report.start + ':' + report.end + ':' +
       (report.progress[0] ?? '') + ':' + report.children.length;
   }
 
-  /** 报告目标 / 子报告折叠 / 视图变化时同步子报告懒加载数据源。 */
+  /** 子报告结构键（R27-2）：id/层级/开始时间/来源/子报告列表/内容章节；不含进度、结束时间、计数等实时文字。 */
+  private reportRowStructureKey(report: DesktopTimelineReport): string {
+    return [report.id, report.level, report.start, report.source, report.children.join(','),
+      report.uncertainties.join('\u0001'), report.actions.join('\u0001')].join('\u0002');
+  }
+
+  /**
+   * 报告目标 / 子报告折叠 / 视图变化时同步子报告懒加载数据源。
+   * R27-2：只有结构签名变化（目标切换/折叠/子报告列表或内容章节变化）才 reset；进度 tick 不换行 key。
+   */
   private syncReportList(): void {
     const targetId = this.tab === 'reports' ? this.target()?.id ?? '' : '';
     const report = targetId ? this.report(targetId) : undefined;
     const open = report !== undefined && this.subReportsOpen && report.children.length > 0;
-    if (this.reportListView === this.view && this.reportListTarget === targetId && this.reportListOpen === open) { return; }
+    const ids = open && report !== undefined ?
+      report.children.filter((id: string): boolean => this.report(id) !== undefined) : [];
+    const signature = JSON.stringify([targetId, open, ids.map((id: string): string => {
+      const row = this.reportById.get(id);
+      return row === undefined ? id : this.reportRowStructureKey(row);
+    })]);
+    if (this.reportListSignature === signature) { return; }
+    this.reportListSignature = signature;
     this.reportListView = this.view;
     this.reportListTarget = targetId;
     this.reportListOpen = open;
-    const ids = open && report !== undefined ?
-      report.children.filter((id: string): boolean => this.report(id) !== undefined) : [];
+    // R27-2：为新增/结构变化的子报告行计算并记录新 key；结构未变行由 reportRowKey() 复用旧 key，避免无关行重建。
+    for (const id of ids) {
+      const raw = this.reportById.get(id);
+      if (raw === undefined) { continue; }
+      const structure = this.reportRowStructureKey(raw);
+      if (this.reportRowKeys.get(id) === undefined || this.reportRowKeyStructures.get(id) !== structure) {
+        this.reportRowKeys.set(id, this.reportRowKey(id));
+        this.reportRowKeyStructures.set(id, structure);
+      }
+    }
     this.reportListSource.reset(ids, ids.map((id: string): string => this.reportRowKey(id)));
+  }
+
+  private liveReportRecord(id: string): DesktopTimelineReport | undefined {
+    // R27-2：读取 @State view 让报告行/详情/标尺文本在进度 tick 时原地刷新而不重建 key。
+    if (this.view.reports.length < 0) { return undefined; }
+    return this.reportById.get(id);
   }
 
   private report(id: string): DesktopTimelineReport | undefined {
     // R22-2：reportById 是普通 Map；读取 @State viewRevision 让详情卡等级条/头部等直接查表节点登记视图刷新依赖。
+    // R27-2：返回解析当前 view 的实时视图，行/详情内文本 getter 直接登记 view 依赖。
     if (this.viewRevision < 0) { return undefined; }
-    return this.reportById.get(id);
+    const raw = this.reportById.get(id);
+    if (raw === undefined) { return undefined; }
+    let view = this.reportViews.get(id);
+    if (view === undefined) {
+      const reportId = id;
+      view = new TimelineReportLive(raw, (): DesktopTimelineReport | undefined => this.liveReportRecord(reportId));
+      this.reportViews.set(id, view);
+    }
+    return view;
   }
 
   private task(target?: DesktopTimelineDetailTarget): DesktopTimelineTask | undefined {
@@ -602,24 +798,39 @@ export struct DesktopTimelinePane {
     return JSON.stringify([this.viewRevision, target?.id ?? '']);
   }
 
+  private structuralTask(task: DesktopTimelineTask): TimelineTaskContent {
+    return { id: task.id, parent: task.parent, title: task.title, description: task.description, note: task.note,
+      details: task.details, priority: task.priority, ownPriority: task.ownPriority, depth: task.depth,
+      children: task.children };
+  }
+
+  private structuralReport(report: DesktopTimelineReport): TimelineReportContent {
+    return { id: report.id, level: report.level, start: report.start, source: report.source,
+      children: report.children, uncertainties: report.uncertainties, actions: report.actions };
+  }
+
   /**
    * R23-6（V23-02 / R23-7 N-3）：当前详情可见内容指纹。
    * accept() 只在指纹变化时递增 viewRevision，避免与当前报告/任务无关的时间线推送整块重建正文与讨论；
-   * 序列化整份报告/任务对象与目标讨论（不挑字段），新增字段也能触发刷新；无详情（列表/标尺）返回 ''。
+   * R27-2：指纹只序列化详情结构内容（任务/报告的非实时字段）与目标讨论；
+   * 进度/状态/单位/历史/结束时间/耗时/计数等实时文字变化不递增 viewRevision、不换详情 key，由详情内实时文本原地刷新；
+   * 无详情（列表/标尺）返回 ''。
    */
   private detailContentFingerprint(): string {
     const target = this.target();
     if (target === undefined) { return ''; }
     if (this.tab === 'tasks') {
       const tree = this.view.trees.find((row: DesktopTimelineTree): boolean => row.id === target.tree);
-      const task = this.task(target);
-      const parent = task === undefined ? undefined :
-        tree?.tasks.find((row: DesktopTimelineTask): boolean => row.id === task.parent);
+      const liveTask = this.task(target);
+      const task: TimelineTaskContent | undefined = liveTask === undefined ? undefined : this.structuralTask(liveTask);
+      const parent = liveTask === undefined ? undefined :
+        tree?.tasks.find((row: DesktopTimelineTask): boolean => row.id === liveTask.parent);
       const taskRow = task === undefined ? '' : JSON.stringify(task);
       return JSON.stringify([this.tab, target.tree, target.id, tree?.title ?? '', taskRow, parent?.priority ?? '',
         this.targetAnnotations('task', target.tree, target.id)]);
     }
-    const report = this.report(target.id);
+    const liveReport = this.reportById.get(target.id);
+    const report: TimelineReportContent | undefined = liveReport === undefined ? undefined : this.structuralReport(liveReport);
     const reportRow = report === undefined ? '' : JSON.stringify(report);
     return JSON.stringify([this.tab, target.id, reportRow, this.targetAnnotations('report', '', target.id)]);
   }
@@ -1911,7 +2122,7 @@ export struct DesktopTimelinePane {
           }
         }
       } else {
-        DesktopTimelineOverview({ tree: tree, active: this.active, running: this.running,
+        DesktopTimelineOverview({ tree: this.selectedTree(), active: this.active, running: this.running,
           decimals: this.progressDecimals, segmented: this.segmentedProgress })
         if (tree.description) { Text(tree.description).fontSize(Fs.COMPACT).width('100%') }
         this.TreeControl({ kind: 'tree', tree: tree.id, id: '' })
@@ -2023,13 +2234,6 @@ export struct DesktopTimelinePane {
     this.ReportLinkBody(report, key)
   }
 
-  private revisionProgress(row: Object): string {
-    const progress = desktopTimelinePercent(getNumber(row, 'progress') ?? 0, this.progressDecimals);
-    const previous = getNumber(row, 'previousProgress');
-    const before = previous === undefined ? progress : desktopTimelinePercent(previous, this.progressDecimals);
-    return before === progress ? progress + '%' : before + '% → ' + progress + '%';
-  }
-
   @Builder
   private TaskHistory(task: DesktopTimelineTask, key: string) {
     Column({ space: 8 }) {
@@ -2046,39 +2250,12 @@ export struct DesktopTimelinePane {
         $r('app.string.desktop_a11y_section_expanded') : $r('app.string.desktop_a11y_section_collapsed'))
       .onClick((): void => { this.historyKey = this.historyKey === key ? '' : key; }).hoverEffect(HoverEffect.Auto)
       if (this.historyKey === key) {
-        if (task.history.length === 0) {
-          Text($r('app.string.desktop_timeline_metric_history_empty')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-        }
-        ForEach(task.history.slice().reverse(), (row: Object, index: number): void => {
-          this.HistoryRevision(task.title, row, index)
-        }, (row: Object, index: number): string => String(getNumber(row, 'at') ?? 0) + ':' + index)
+        // R27-2：历史条目列表独立子组件，@Prop task 随 view tick 更新；折叠开关留在外层不重建，焦点保持。
+        TimelineTaskHistoryList({ task: this.task(this.target()), currentTitle: task.title,
+          decimals: this.progressDecimals, onLink: this.onLink })
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 9 })
       .border({ width: { top: 0.5 }, color: $r('app.color.workspace_border') })
-  }
-
-  @Builder
-  private HistoryRevision(currentTitle: string, row: Object, index: number) {
-    Column({ space: 6 }) {
-      Row({ space: 8 }) {
-        Text(this.time(getNumber(row, 'at') ?? 0)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
-        Text(desktopTimelineStatus(getString(row, 'status') ?? 'pending')).fontSize(Fs.MICRO)
-          .fontColor($r('sys.color.font_secondary'))
-      }.width('100%')
-      if (getString(row, 'title') && getString(row, 'title') !== currentTitle) {
-        Text(getString(row, 'title') ?? '').fontSize(Fs.COMPACT).width('100%')
-      }
-      Flex({ wrap: FlexWrap.Wrap }) {
-        this.RevisionMetric($r('app.string.desktop_timeline_metric_progress'), this.revisionProgress(row),
-          'desktopTimelineTaskHistoryProgress-' + index)
-        this.RevisionMetric($r('app.string.desktop_timeline_metric_weight'), desktopTimelineWeight(getNumber(row, 'weight') ?? 1),
-          'desktopTimelineTaskHistoryWeight-' + index)
-      }.width('100%')
-      if (getString(row, 'description')) { MarkdownRenderer({ text: getString(row, 'description') ?? '', onLink: this.onLink }) }
-      if (getString(row, 'note')) { MarkdownRenderer({ text: getString(row, 'note') ?? '', onLink: this.onLink }) }
-      if (getString(row, 'details')) { MarkdownRenderer({ text: getString(row, 'details') ?? '', onLink: this.onLink }) }
-    }.width('100%').padding(9).alignItems(HorizontalAlign.Start).borderRadius(Radius.S)
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
   }
 
   @Builder
@@ -2102,7 +2279,7 @@ export struct DesktopTimelinePane {
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         if (task.description) { MarkdownRenderer({ text: task.description, onLink: this.onLink }) }
         if (task.note) { MarkdownRenderer({ text: task.note, onLink: this.onLink }) }
-        DesktopTimelineTaskMetrics({ task: task, decimals: this.progressDecimals })
+        DesktopTimelineTaskMetrics({ task: this.task(target), decimals: this.progressDecimals })
         if (task.details) { MarkdownRenderer({ text: task.details, onLink: this.onLink }) }
         this.Discussions('task', target.tree, target.id)
         this.TaskHistory(task, target.tree + ':' + target.id)
@@ -2112,27 +2289,50 @@ export struct DesktopTimelinePane {
     }.key('desktopTimelineTaskDetail').width('100%').alignItems(HorizontalAlign.Start)
   }
 
+  /** R27-2：报告详情章节行按当前报告实时解析（进度/未知项/行动项文字 tick 原地刷新，不重建详情 key）。 */
+  private reportSectionLines(title: Resource, lines: string[]): string[] {
+    const target = this.target();
+    const live = target === undefined ? undefined : this.liveReportRecord(target.id);
+    if (live === undefined) { return lines; }
+    if (title.id === $r('app.string.desktop_timeline_report_progress').id) { return live.progress; }
+    if (title.id === $r('app.string.desktop_timeline_report_unknowns').id) { return live.uncertainties; }
+    if (title.id === $r('app.string.desktop_timeline_report_actions').id) { return live.actions; }
+    return lines;
+  }
+
+  private reportSectionKey(title: Resource, lines: string[]): string {
+    return JSON.stringify([title.id, this.reportSectionLines(title, lines)]);
+  }
+
+  @Builder
+  private ReportSectionLines(lines: string[]) {
+    Column({ space: 6 }) {
+          ForEach(lines, (line: string): void => {
+            Text('• ' + line).fontSize(Fs.COMPACT).width('100%').copyOption(CopyOptions.LocalDevice)
+          }, (line: string, index: number): string => String(index) + ':' + line)
+    }.width('100%').padding({ left: 20 })
+  }
+
   @Builder
   private ReportSection(title: Resource, lines: string[], accent: string) {
     // WebUI timeline.css:55-56,277-278：h4 继承 13/500、margin-block 12px 4px；ul padding-inline-start 20、li margin 6px 0。
     // R14 V-17：uncertainties/userActions 标题左侧 3px 强调条（warn/business）+ padding-inline-start 8。
-    if (lines.length > 0) {
-      Column({ space: 0 }) {
-        Row({ space: accent ? 8 : 0 }) {
-          if (accent) {
-            Row().width(3).height(20).borderRadius(1.5) // token-exempt: 3px 宽强调条几何半宽 // radius-exempt: 3px 宽胶囊半宽
-              .backgroundColor(accent === 'warn' ? $r('app.color.desktop_state_warn_primary') :
+    // R27-2：仅章节文本行随实时内容变化重建（无聚焦节点），详情外层 ForEach key 保持稳定。
+    ForEach([this.reportSectionKey(title, lines)], (_sectionKey: string): void => {
+      if (this.reportSectionLines(title, lines).length > 0) {
+        Column({ space: 0 }) {
+          Row({ space: accent ? 8 : 0 }) {
+            if (accent) {
+              Row().width(3).height(20).borderRadius(1.5) // token-exempt: 3px 宽强调条几何半宽 // radius-exempt: 3px 宽胶囊半宽
+                .backgroundColor(accent === 'warn' ? $r('app.color.desktop_state_warn_primary') :
                 $r('app.color.desktop_state_business_primary')).accessibilityLevel('no')
-          }
-          Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.COMPACT).layoutWeight(1)
-        }.width('100%').margin({ top: 12, bottom: 4 })
-        Column({ space: 6 }) {
-          ForEach(lines, (line: string): void => {
-            Text('• ' + line).fontSize(Fs.COMPACT).width('100%').copyOption(CopyOptions.LocalDevice)
-          }, (line: string, index: number): string => String(index) + ':' + line)
-        }.width('100%').padding({ left: 20 })
-      }.width('100%').alignItems(HorizontalAlign.Start)
-    }
+            }
+            Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.COMPACT).layoutWeight(1)
+          }.width('100%').margin({ top: 12, bottom: 4 })
+          this.ReportSectionLines(this.reportSectionLines(title, lines))
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      }
+    }, (sectionKey: string): string => sectionKey)
   }
 
   @Builder
@@ -2398,7 +2598,7 @@ export struct DesktopTimelinePane {
             Scroll(this.scroll) {
               Column({ space: 9 }) {
                 ForEach([this.detailSceneKey()], (_revision: string): void => {
-                  this.TaskDetail(this.task(this.target()), this.target())
+                  this.TaskDetail(this.taskDetailView(this.target()), this.target())
                 }, (revision: string): string => revision)
               }.width('100%').alignItems(HorizontalAlign.Start)
                 .onAreaChange((_old: Area, area: Area): void => {
@@ -2423,5 +2623,82 @@ export struct DesktopTimelinePane {
       }
     }.key('desktopTimelinePane').width('100%').height('100%')
       .padding({ left: 16, right: 16, top: 16, bottom: 16 }).alignItems(HorizontalAlign.Start)
+  }
+}
+
+/**
+ * R27-2：任务历史展开列表。父级把当前 view 的 task 以 @Prop 传入，进度 tick 时只刷新历史条目，
+ * 外层任务历史开关（desktopTimelineTaskHistoryToggle）不销毁、焦点保持。
+ */
+@Component
+struct TimelineTaskHistoryList {
+  @Prop task?: DesktopTimelineTask = undefined;
+  @Prop currentTitle: string = '';
+  @Prop decimals: number = 2;
+  onLink: (href: string) => void = (): void => {};
+
+  private time(value: number): string { return new Date(value).toLocaleString(); }
+
+  private revisionProgress(row: Object): string {
+    const progress = desktopTimelinePercent(getNumber(row, 'progress') ?? 0, this.decimals);
+    const previous = getNumber(row, 'previousProgress');
+    const before = previous === undefined ? progress : desktopTimelinePercent(previous, this.decimals);
+    return before === progress ? progress + '%' : before + '% → ' + progress + '%';
+  }
+
+  private historyRevisionKey(): string {
+    return this.currentTitle + ':' + JSON.stringify(this.task?.history ?? []);
+  }
+
+  @Builder
+  private HistoryItems(task: DesktopTimelineTask) {
+    if (task.history.length === 0) {
+      Text($r('app.string.desktop_timeline_metric_history_empty')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+    }
+    ForEach(task.history.slice().reverse(), (row: Object, index: number): void => {
+      this.HistoryRevision(task.title, row, index)
+    }, (row: Object, index: number): string => String(getNumber(row, 'at') ?? 0) + ':' + index + ':' +
+      String(getNumber(row, 'progress') ?? '') + ':' + (getString(row, 'status') ?? ''))
+  }
+
+  @Builder
+  private HistoryRevision(currentTitle: string, row: Object, index: number) {
+    Column({ space: 6 }) {
+      Row({ space: 8 }) {
+        Text(this.time(getNumber(row, 'at') ?? 0)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
+        Text(desktopTimelineStatus(getString(row, 'status') ?? 'pending')).fontSize(Fs.MICRO)
+          .fontColor($r('sys.color.font_secondary'))
+      }.width('100%')
+      if (getString(row, 'title') && getString(row, 'title') !== currentTitle) {
+        Text(getString(row, 'title') ?? '').fontSize(Fs.COMPACT).width('100%')
+      }
+      Flex({ wrap: FlexWrap.Wrap }) {
+        this.RevisionMetric($r('app.string.desktop_timeline_metric_progress'), this.revisionProgress(row),
+          'desktopTimelineTaskHistoryProgress-' + index)
+        this.RevisionMetric($r('app.string.desktop_timeline_metric_weight'), desktopTimelineWeight(getNumber(row, 'weight') ?? 1),
+          'desktopTimelineTaskHistoryWeight-' + index)
+      }.width('100%')
+      if (getString(row, 'description')) { MarkdownRenderer({ text: getString(row, 'description') ?? '', onLink: this.onLink }) }
+      if (getString(row, 'note')) { MarkdownRenderer({ text: getString(row, 'note') ?? '', onLink: this.onLink }) }
+      if (getString(row, 'details')) { MarkdownRenderer({ text: getString(row, 'details') ?? '', onLink: this.onLink }) }
+    }.width('100%').padding(9).alignItems(HorizontalAlign.Start).borderRadius(Radius.S)
+      .border({ width: 0.5, color: $r('app.color.workspace_border') })
+  }
+
+  @Builder
+  private RevisionMetric(label: Resource, value: string, id: string) {
+    Column({ space: 3 }) {
+      Text(label).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
+      Text(value).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).key(id)
+    }.padding(8).margin({ right: 6, bottom: 6 }).constraintSize({ minWidth: 92 }).alignItems(HorizontalAlign.Start)
+      .backgroundColor($r('app.color.workspace_panel')).borderRadius(Radius.S)
+  }
+
+  build() {
+    Column({ space: 8 }) {
+      ForEach([this.historyRevisionKey()], (_key: string): void => {
+        if (this.task !== undefined) { this.HistoryItems(this.task) }
+      }, (key: string): string => key)
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 }

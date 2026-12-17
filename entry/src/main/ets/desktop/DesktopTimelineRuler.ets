@@ -21,6 +21,25 @@ import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 const RULER_WIDTH: number = 52;
 const MIN_COLUMN: number = 48;
 
+/**
+ * R27-2：标尺块实时视图。块 key 固定为 report.id，位置/高度/进度文字/可访问文本通过 resolve 读取标尺 @State blocks，
+ * 进度 tick、缩放或滚动重建可见块集合时元素原地刷新而不销毁聚焦块。
+ */
+class TimelineRulerBlockLive implements DesktopTimelineRulerBlock {
+  private readonly base: DesktopTimelineRulerBlock;
+  private readonly resolve: () => DesktopTimelineRulerBlock | undefined;
+
+  constructor(base: DesktopTimelineRulerBlock, resolve: () => DesktopTimelineRulerBlock | undefined) {
+    this.base = base;
+    this.resolve = resolve;
+  }
+
+  private current(): DesktopTimelineRulerBlock { return this.resolve() ?? this.base; }
+  get report(): DesktopTimelineReport { return this.current().report; }
+  get top(): number { return this.current().top; }
+  get height(): number { return this.current().height; }
+}
+
 @Component
 export struct DesktopTimelineRuler {
   host?: DesktopHostActions;
@@ -41,6 +60,7 @@ export struct DesktopTimelineRuler {
   private rendered: boolean = false;
   private weekCheckedAt: number = -1;
   @State private blocks: DesktopTimelineRulerBlock[] = [];
+  private blockRecords: Map<string, DesktopTimelineRulerBlock> = new Map();
   @State private ticks: DesktopTimelineRulerTick[] = [];
   @State private viewport: number = 380;
   @State private availableWidth: number = 320;
@@ -201,7 +221,11 @@ export struct DesktopTimelineRuler {
   private rebuild(): void {
     if (!this.active && this.rendered) { return; }
     const scale = this.timeScale();
-    this.blocks = this.index.visible(scale, this.scrollTop, this.viewport);
+    const visible = this.index.visible(scale, this.scrollTop, this.viewport);
+    const records = new Map<string, DesktopTimelineRulerBlock>();
+    for (const block of visible) { records.set(block.report.id, block); }
+    this.blockRecords = records;
+    this.blocks = visible;
     this.ticks = desktopTimelineRulerTicks(scale, this.scrollTop, this.viewport);
     if (this.weekCheckedAt !== this.anchor) {
       this.weekCheckedAt = this.anchor;
@@ -511,6 +535,17 @@ export struct DesktopTimelineRuler {
     return /[A-Za-z0-9]$/.test(action) ? action + ' ' + report : action + report;
   }
 
+  private liveBlockRecord(id: string): DesktopTimelineRulerBlock | undefined {
+    // R27-2：读取 @State blocks 让 Block 内进度/时间/可访问文本等元素登记实时刷新依赖。
+    if (this.blocks.length < 0) { return undefined; }
+    return this.blockRecords.get(id);
+  }
+
+  private blockView(block: DesktopTimelineRulerBlock): DesktopTimelineRulerBlock {
+    const id = block.report.id;
+    return new TimelineRulerBlockLive(block, (): DesktopTimelineRulerBlock | undefined => this.liveBlockRecord(id));
+  }
+
   private blockAccessibilityText(block: DesktopTimelineRulerBlock): string {
     return this.reportActionLabel(this.needsFocus(block)) + ': ' + (block.report.progress[0] ?? '') + ' · ' +
       this.clockText(block.report.end);
@@ -580,9 +615,8 @@ export struct DesktopTimelineRuler {
       }, (tick: DesktopTimelineRulerTick): string => String(tick.time) + ':' + tick.position + ':' + tick.major)
       Text(this.clockText(this.anchor)).width(RULER_WIDTH - 5).textAlign(TextAlign.End).fontSize(9)
         .fontColor($r('app.color.desktop_state_business_primary')).position({ x: 0, y: 2 }).hitTestBehavior(HitTestMode.None)
-      ForEach(this.blocks, (block: DesktopTimelineRulerBlock): void => { this.Block(block) },
-        (block: DesktopTimelineRulerBlock): string => block.report.id + ':' + block.top + ':' + block.height + ':' +
-          this.columnWidth(block.report.level) + ':' + (block.report.progress[0] ?? ''))
+      ForEach(this.blocks, (block: DesktopTimelineRulerBlock): void => { this.Block(this.blockView(block)) },
+        (block: DesktopTimelineRulerBlock): string => block.report.id)
     }.width(this.rulerWidth()).height(this.timeScale().height).clip(true)
   }
 

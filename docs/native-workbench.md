@@ -1228,3 +1228,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：设置打开后等待约 12 秒（预热已运行）再点 DevEco Code，0.8 秒显示「华为账号」完整页；R25 首次点击约 8 秒。若在预热完成前立即点击仍可能见加载态；预热将成本前移、不增加总冷启。R26-2/3 仅门禁/编译，未做真机详情/流式测量。 
 - **仍开放**：设置首开 3→1 共享面、宿主 client 清单 RPC、关闭设置短保活、插件表面跨会话/页签复用、详情多非空出口仍各一整页、任意第三方 React 不能达原生帧率。 
 - **证据**：`dist/acceptance/20261218-r26-*`、`20261217-r26-lead/`、`20261217-r26-device/`、`agent-tasks-r26/`。
+
+### 2026-12-18 第 27 轮（续一百一十三）：设置首开共享探针 + Timeline/推理稳定 key
+
+- **基线**：`codex/arkts-ui` @ `1838e425`。R27-1 设置首开共享探针：hostcore settings 快照增加只读 `domainRegistry`（17 槽，复用 `domainRegistrySnapshot`），SURF 解析/回调 `onDomainRegistry`；C（R25-2/R26-1 常驻/预热 surface）同时回传 sections/sidebarSlots/sidebarPanelSlots/forgeReview，SettingsPane 用其喂原生域槽而不挂 B，Workspace 在 C 在场/宽限期时不挂 A；回退（C 丢失/未回报）按 2s、400ms、8s 恢复 A，C 无域注册表/超时恢复 B；零第三方 C/A/B 均 0。R27-2 Timeline 行/子报告/标尺结构签名 + `TimelineTaskLive`/`TimelineReportLive` 代理，进度 tick 不换 key/viewRevision，文字仍实时更新。R27-3 transcript key 去掉 `process.version`/`showReasoning` 等，非结构更新复用 cell 原地改 row/清 response + `transcriptRowRevision`，推理头按钮稳定 id/key。 
+- **收口/构建**：3 新门禁；全量 **594 步/610 次调用/600 通过/10 项既有环境基线**；check-gate-inventory 597 步等；dead-code/design-tokens/settings-write 0；7 改动 `.ets` 编译 rc=0（仅既有 app_name 基线）；core 重打成功 sha `0755873d…`/130.9MB，resfile 41/41、core-zip 校验通过；default `40.349 s`、phone `19.422 s`；update-device rc=0；身份 restore。 
+- **真机**：设置打开预热后再点 DevEco Code 约 1s 出现完整华为账号页；关闭重开立即滚动点击约 6.98s（C 冷启仍在）。3→1 为代码/门禁静态证据；R27-2/3 仅门禁/编译，未真机测进度/推理焦点。首击未开设置、第二击正常（可能窗口稳定前，未确认回归）。 
+- **仍开放**：C 冷启约 7s；M2 宿主 `dsh-client-modules.graph()` RPC + rev 缓存（稳态 0 隐藏页）、M3 关设置后保活/预热池；原生快速路径命中率低；多非空出口整页等。 
+- **证据**：`dist/acceptance/20261218-r27-*`、`20261217-r27-lead/`、`20261217-r27-device/`、`agent-tasks-r27/`。

@@ -168,8 +168,10 @@ function judge(texts) {
     ['desktop/DesktopWorkflowPane.ets', "case DesktopWorkflowStatus.FAILED: return $r('app.color.desktop_state_error_primary');", 1],
     ['desktop/DesktopWorkflowPane.ets', "case DesktopWorkflowStatus.INTERRUPTED: return $r('app.color.desktop_state_warn_primary');", 1],
     ['desktop/DesktopCordisCardView.ets', "if (this.reading === 'client' || this.reading === 'approval') {\n      return $r('app.color.desktop_state_warn_label');\n    }\n    if (this.reading === 'failed') {\n      return $r('app.color.desktop_state_error_primary');\n    }", 1],
-    ['desktop/DesktopConversationPane.ets', "row.outcome === 'error' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary')", 1],
-    ['desktop/DesktopConversationPane.ets', "row.outcome === 'error' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary')", 1],
+    // R27-3：TeamCommand 结果文案/展开体改在更新作用域里现查 liveTranscriptCommand(ownerId, row)
+    // （transcriptRowRevision 触发，Button key 只认稳定 command id），错误色与基准色断言不变。
+    ['desktop/DesktopConversationPane.ets', "this.liveTranscriptCommand(ownerId, row).outcome === 'error' ?\n              $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary')", 1],
+    ['desktop/DesktopConversationPane.ets', "this.liveTranscriptCommand(ownerId, row).outcome === 'error' ?\n              $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary')", 1],
     ['desktop/DesktopConversationPane.ets', ".lineHeight(20).fontColor($r('app.color.desktop_state_error_primary'))", 1],
     ['desktop/DesktopConversationPane.ets', ".lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_secondary')).width('100%')", 2],
     // R13D-11：已授权状态点/标签由 sys.color.confirm 改语义成功色（暗色适配）。

@@ -54,7 +54,9 @@ import type { DesktopGeneralHostAccess } from '../desktop/DesktopGeneralHostPref
 import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProviderReadiness';
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
-import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface } from '../desktop/DesktopNativePluginSurface';
+import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface,
+  reportDesktopSettingsSharedPresence } from '../desktop/DesktopNativePluginSurface';
+import type { DesktopNativeDomainRegistrySlot } from '../desktop/DesktopNativePluginSurface';
 import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, DesktopDomainRefreshGate,
   desktopDomainSectionId, desktopDomainSlotHas, desktopDomainSlotSignature }
   from '../desktop/DesktopSettingsDomainSlot';
@@ -95,6 +97,13 @@ const DOMAIN_REGISTRY_ARM_DELAY_MS: number = 500;
  * 定时器并同步挂载）。
  */
 const PLUGIN_SURFACE_PREWARM_DELAY_MS: number = 900;
+/**
+ * R27-1：共享设置原版面承担域预检的收口窗口（毫秒）。
+ *
+ * 共享设置面（C）已挂载但超过该窗口仍未交出可用的域注册表（旧页面没有 `domainRegistry` /
+ * 页面加载失败 / 卡死 / 预热被撤销），就放行独立 1vp 预检面（B）兜底，避免原生槽位迟到或缺失。
+ */
+const SHARED_DOMAIN_FALLBACK_MS: number = 12000;
 
 
 
@@ -278,6 +287,11 @@ export struct SettingsPane {
    * 这里镜像成导航条目，选中即用 `presetSection` 让原版面直接落到该分区。
    */
   @StorageProp('dshPluginSettingsSections') @Watch('onCatalogChanged') private pluginSectionsJson: string = '[]';
+  /**
+   * R27-1：与工作台共享的零第三方硬门禁镜像（AppStorage `dshPluginCompatible`）。
+   * 已知零第三方（false）时设置壳不武装独立预检面、不预热共享设置面；翻真后恢复调度。
+   */
+  @StorageProp('dshPluginCompatible') @Watch('onPluginCompatChanged') private pluginCompatible: boolean = false;
   /** 真实槽位注册表（预检页现读 `ctx.slots.entriesOfSlot`；空 = 尚未到达 / 无注册项）。 */
   @State private domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   /** 图标槽已真实就绪（READY 且非空）的分区 id；加载 / 失效 / 空态不在列内，回退原生图标。 */
@@ -331,6 +345,17 @@ export struct SettingsPane {
   private pluginPrewarmTimer: number = -1;
   /** R26-1：是否已经由用户 / 导航真值真正进入过第三方原版设置分区（非预热）；隐藏时只撤销未使用的预热面。 */
   private pluginSurfaceVisited: boolean = false;
+  /** R27-1：共享设置面已交出可用域注册表（C 覆盖独立预检面 B）。 */
+  @State private sharedDomainRegistryLive: boolean = false;
+  /** R27-1：共享设置面缺域注册表 / 已确认不可用 / 超时未回：放行独立预检面 B 兜底。 */
+  @State private sharedDomainRegistryMissing: boolean = false;
+  /** R27-1：共享设置面即时补拍信号（不重载整页；仅在 C 覆盖域预检时递增）。 */
+  @State private sharedProbeRefreshToken: number = 0;
+  /** R27-1：共享设置面缺域注册表的收口定时器（-1 = 空闲）。 */
+  private sharedDomainFallbackTimer: number = -1;
+  /** R27-1：最近一次上报给工作台的共享设置面在场宿主与状态（去重 / 撤销用）。 */
+  private sharedProbePresenceHost: string = '';
+  private sharedProbePresenceActive: boolean = false;
   /** 最近一次经读屏播报的写入回执 token（分区 + 文本），避免同一条回执重复播报。 */
   private lastAnnouncedWrite: string = '';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
@@ -407,6 +432,9 @@ export struct SettingsPane {
     // R25-2：首帧后才武装（scheduleDomainRegistryArm）；武装前不创建这份 1vp ArkWeb，
     // 避免设置首次打开那一拍与自举目录面 / 原版正文面同帧三连发整页冷启。
     if (this.domainRegistryArmed && this.desktopPluginSurfaceUrl.length > 0) {
+      // R27-1：零第三方不挂载独立预检面；共享设置面（C）在场或已排队预热/已交注册表时由 C 兼任域预检，
+      // C 缺席 / 缺字段 / 超时 / 预热撤销时此闸门恢复放行，B 兜底。原有武装条件与 1vp 语义不变。
+      if (this.pluginCompatible && !this.sharedSettingsProbeCoversDomainRegistry()) {
       Stack() {
         DesktopSettingsDomainRegistry({ launchUrl: this.desktopPluginSurfaceUrl,
           refreshToken: this.domainRefreshToken,
@@ -423,6 +451,7 @@ export struct SettingsPane {
       .position({ x: 0, y: 0 })
       .hitTestBehavior(HitTestMode.None)
       .accessibilityLevel('no-hide-descendants')
+      }
     }
   }
 
@@ -548,6 +577,12 @@ export struct SettingsPane {
     this.domainRefreshTimer = setTimeout((): void => {
       this.domainRefreshTimer = -1;
       if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+      // R27-1：共享设置面兼任域预检时不再递增 domainRefreshToken（那会重挂独立预检页）；
+      // 改为让同一份常驻面立刻补拍一次快照（不重载整页），注册表变化经 onDomainRegistry 回传。
+      if (this.sharedSettingsProbeCoversDomainRegistry()) {
+        this.sharedProbeRefreshToken++;
+        return;
+      }
       const action: string = this.domainRefreshAction();
       if (action !== 'probe') { return; }
       this.domainRefreshToken++;
@@ -595,6 +630,7 @@ export struct SettingsPane {
       this.schedulePluginSurfacePrewarm();
       // 恢复可见不无条件重载：仅隐藏期间积累的脏标记 / 失败 / 过期才由闸门放行一次再探测。
       if (this.domainPaneAppeared) { this.requestDomainRefresh(); }
+      this.syncSharedSettingsProbePresence();
       return;
     }
     if (this.domainPanelEverVisible && this.domainPanelVisible) {
@@ -602,6 +638,8 @@ export struct SettingsPane {
       // R26-1：面板隐藏即取消尚未到点的预热，并撤销尚未被用户选中的预热面（停止预热加载）。
       this.cancelPluginSurfacePrewarm();
       this.suspendUnusedPrewarmSurface();
+      // R27-1：面板隐藏即撤销共享设置面在场标记（轮询由 hiddenPollActive 同步停表）。
+      this.syncSharedSettingsProbePresence();
     }
   }
 
@@ -645,11 +683,13 @@ export struct SettingsPane {
    * 隐藏期间不排队（等恢复可见再调度）；已武装 / 已排队 / 宿主链接为空都是空操作。
    */
   private scheduleDomainRegistryArm(): void {
+    if (!this.pluginCompatible) { return; }
     if (this.domainRegistryArmed || this.domainRegistryArmTimer >= 0) { return; }
     if (this.desktopPluginSurfaceUrl.length === 0) { return; }
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
     this.domainRegistryArmTimer = setTimeout((): void => {
       this.domainRegistryArmTimer = -1;
+      if (!this.pluginCompatible) { return; }
       if (this.desktopPluginSurfaceUrl.length === 0) { return; }
       if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
       this.domainRegistryArmed = true;
@@ -675,6 +715,7 @@ export struct SettingsPane {
    */
   private notePluginSectionSelected(sectionId: string): void {
     if (!this.desktopShortcuts) { return; }
+    if (!this.pluginCompatible) { return; }
     if (this.pluginSectionIdOf(sectionId).length === 0) { return; }
     // R26-1：用户 / 导航真值真正进入插件分区——停掉空闲预热定时器，清掉预热撤销；已预热
     // 过的面直接转可见并下发 presetSection（不新建第二个 surface、不重复导航）。
@@ -682,6 +723,7 @@ export struct SettingsPane {
     this.cancelPluginSurfacePrewarm();
     this.clearPluginPrewarmSuspension();
     if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
+    this.syncSharedSettingsProbePresence();
   }
 
   /**
@@ -723,20 +765,29 @@ export struct SettingsPane {
    * 已挂载且未撤销、已由用户进入、隐藏 / 无目录 / 无宿主链接、已排队都不重复排。
    */
   private schedulePluginSurfacePrewarm(): void {
+    // R27-1：零第三方硬门禁：不预热任何共享设置整页面。
+    if (!this.pluginCompatible) { return; }
     if (this.pluginSurfaceVisited) { return; }
     if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return; }
     if (this.pluginPrewarmTimer >= 0) { return; }
-    if (!this.canPrewarmPluginSurface()) { return; }
+    if (!this.canPrewarmSharedSettingsSurface()) {
+      if (!this.canPrewarmPluginSurface()) { return; }
+    }
     this.pluginPrewarmTimer = setTimeout((): void => {
       this.pluginPrewarmTimer = -1;
+      if (!this.pluginCompatible) { return; }
       if (this.pluginSurfaceVisited) { return; }
       if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return; }
       // 到点再复核一次：延迟窗口内面板可能已隐藏 / 关闭 / 目录已清空 / 链接已换。
-      if (!this.canPrewarmPluginSurface()) { return; }
+      if (!this.canPrewarmSharedSettingsSurface()) {
+        if (!this.canPrewarmPluginSurface()) { return; }
+      }
       // 隐藏态挂载（Visibility.None + hiddenProbeSurface + 外层命中 / 读屏隔离）：
       // 只提前开始加载，不占布局、不参与命中、不进 Tab / 读屏、不执行可见页滚动。
       this.pluginPrewarmSuspended = false;
       if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
+      // R27-1：共享设置面挂载即向工作台登记在场；若承担域预检则开始收口计时。
+      this.syncSharedSettingsProbePresence();
     }, PLUGIN_SURFACE_PREWARM_DELAY_MS);
   }
 
@@ -749,6 +800,133 @@ export struct SettingsPane {
   }
 
   /**
+   * R27-1：首开只冷启共享设置原版面（C）的条件判据。
+   *
+   * 工作台真实清单确认存在第三方插件（`pluginCompatible`），但持久化目录尚未到达（目录为空）时，
+   * 仍把 R26-1 的同一个常驻原版面在空闲窗口后隐藏预热；它加载完成后会把目录 / 侧栏槽 / Forge /
+   * 域注册表摘要一并回报，设置首开因此不再先起目录自举面 A 或独立预检面 B。
+   */
+  private canPrewarmSharedSettingsSurface(): boolean {
+    if (!this.pluginCompatible) { return false; }
+    if (!this.desktopShortcuts) { return false; }
+    if (!this.bodyReady) { return false; }
+    if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
+    if (this.pluginSectionRows().length > 0) { return false; }
+    if (!this.domainPanelVisible && this.domainPanelEverVisible) { return false; }
+    if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()) { return false; }
+    return true;
+  }
+
+  /** R27-1：共享设置面（C）当前确实在场并承担目录 / 预检回报（面板可见、已挂载、未被撤销）。 */
+  private sharedSettingsProbeServing(): boolean {
+    if (!this.pluginCompatible) { return false; }
+    if (!this.desktopShortcuts) { return false; }
+    if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
+    if (!this.domainPanelVisible) { return false; }
+    if (!this.pluginSurfaceMounted || this.pluginPrewarmSuspended) { return false; }
+    return true;
+  }
+
+  /**
+   * R27-1：共享设置面（C）能否覆盖独立域预检面（B）。
+   * C 已挂载或已在空闲预热队列 / 满足预热条件时都不挂 B（首开只起一份整页）；
+   * 零第三方 / C 缺字段或确认不可用 / 超时 / 预热撤销后恢复 false，让 B 兜底。
+   */
+  private sharedSettingsProbeCoversDomainRegistry(): boolean {
+    if (!this.pluginCompatible) { return false; }
+    if (!this.desktopShortcuts) { return false; }
+    if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
+    if (this.sharedDomainRegistryMissing) { return false; }
+    if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return true; }
+    if (this.pluginPrewarmTimer >= 0 || this.canPrewarmPluginSurface() ||
+      this.canPrewarmSharedSettingsSurface()) { return true; }
+    return false;
+  }
+
+  /** R27-1：按宿主 / 在场状态去重向工作台登记 / 撤销共享设置面在场；在场期间排域预检收口计时。 */
+  private syncSharedSettingsProbePresence(): void {
+    const host: string = this.desktopPluginSurfaceUrl;
+    const active: boolean = this.sharedSettingsProbeServing() && host.length > 0;
+    if (this.sharedProbePresenceActive && (this.sharedProbePresenceHost !== host || !active)) {
+      reportDesktopSettingsSharedPresence(this.sharedProbePresenceHost, false);
+      this.sharedProbePresenceActive = false;
+      this.sharedProbePresenceHost = '';
+    }
+    if (!active) {
+      this.cancelSharedDomainFallback();
+      return;
+    }
+    if (!this.sharedProbePresenceActive || this.sharedProbePresenceHost !== host) {
+      reportDesktopSettingsSharedPresence(host, true);
+      this.sharedProbePresenceActive = true;
+      this.sharedProbePresenceHost = host;
+    }
+    this.scheduleSharedDomainFallback();
+  }
+
+  /** R27-1：共享设置面在场后开始域预检收口计时（已有可用注册表 / 已判定缺失时不重复排）。 */
+  private scheduleSharedDomainFallback(): void {
+    if (this.sharedDomainFallbackTimer >= 0) { return; }
+    if (this.sharedDomainRegistryLive || this.sharedDomainRegistryMissing) { return; }
+    if (!this.pluginCompatible) { return; }
+    this.sharedDomainFallbackTimer = setTimeout((): void => {
+      this.sharedDomainFallbackTimer = -1;
+      if (!this.pluginCompatible) { return; }
+      if (!this.pluginSurfaceMounted || this.pluginPrewarmSuspended) { return; }
+      if (this.sharedDomainRegistryLive || this.sharedDomainRegistryMissing) { return; }
+      // 共享设置面已挂载但超时没有交出可用的 domainRegistry（旧页面 / 加载失败 / 卡死 / 预热被撤销）：
+      // 放行独立 1vp 预检面兜底，不让原生槽位迟到或永远缺失。
+      this.sharedDomainRegistryMissing = true;
+    }, SHARED_DOMAIN_FALLBACK_MS);
+  }
+
+  /** R27-1：取消域预检收口计时。 */
+  private cancelSharedDomainFallback(): void {
+    if (this.sharedDomainFallbackTimer >= 0) {
+      clearTimeout(this.sharedDomainFallbackTimer);
+      this.sharedDomainFallbackTimer = -1;
+    }
+  }
+
+  /** R27-1：关闭设置 / 组件销毁时撤销共享设置面在场标记并复位域预检兜底状态。 */
+  private disposeSharedSettingsProbe(): void {
+    this.cancelSharedDomainFallback();
+    if (this.sharedProbePresenceActive && this.sharedProbePresenceHost.length > 0) {
+      reportDesktopSettingsSharedPresence(this.sharedProbePresenceHost, false);
+    }
+    this.sharedProbePresenceActive = false;
+    this.sharedProbePresenceHost = '';
+    this.sharedDomainRegistryLive = false;
+    this.sharedDomainRegistryMissing = false;
+  }
+
+  /**
+   * R27-1：接收共享设置原版面（C）回传的域注册表摘要。
+   * · available=false（旧页面 / 确认不可用）⇒ 标记缺失，放行独立预检面 B 兜底；
+   * · available=true ⇒ 转成原生注册表结构喂给既有槽位与闸门，并收口闸门，不再挂 B。
+   */
+  private acceptSharedDomainRegistry(rows: DesktopNativeDomainRegistrySlot[], available: boolean): void {
+    if (!this.pluginCompatible) { return; }
+    if (!available) {
+      this.sharedDomainRegistryLive = false;
+      this.sharedDomainRegistryMissing = true;
+      this.cancelSharedDomainFallback();
+      return;
+    }
+    this.sharedDomainRegistryLive = true;
+    this.sharedDomainRegistryMissing = false;
+    this.cancelSharedDomainFallback();
+    const converted: DesktopSettingsDomainRegistration[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row: DesktopNativeDomainRegistrySlot = rows[i];
+      converted.push({ slot: row.slot, count: row.count, keys: row.keys.slice() });
+    }
+    this.applyDomainRegistrations(converted);
+    this.domainGate.beginProbe(this.domainRegistrySignature());
+    this.onDomainProbeSettled(true, converted);
+  }
+
+  /**
    * R26-1：撤销「尚未被用户选中」的预热面（面板隐藏 / 插件目录清空 / 链接清空时停止预热加载）。
    * 已由用户进入的常驻面绝不受影响（R25-2 复用语义不变）；`pluginSurfaceMounted` 仍只进不退，
    * 撤销只由 `pluginPrewarmSuspended` 表达；下次可见且目录仍在时重新空闲预热。
@@ -758,11 +936,13 @@ export struct SettingsPane {
     if (this.pluginSurfaceVisited) { return; }
     if (this.pluginSectionActive()) { return; }
     if (!this.pluginPrewarmSuspended) { this.pluginPrewarmSuspended = true; }
+    this.syncSharedSettingsProbePresence();
   }
 
   /** R26-1：用户真正进入插件分区时清掉预热撤销（单列方法，避免在 R25-2 惰性闩函数里写入复位字面量）。 */
   private clearPluginPrewarmSuspension(): void {
     if (this.pluginPrewarmSuspended) { this.pluginPrewarmSuspended = false; }
+    this.syncSharedSettingsProbePresence();
   }
 
   /** R26-1：分区变化时同步预热状态（插件接口 WebUI 支显示时撤销未使用的预热，其余排队）。 */
@@ -773,6 +953,28 @@ export struct SettingsPane {
     } else {
       this.schedulePluginSurfacePrewarm();
     }
+  }
+
+  /** R27-1：零第三方门禁变化（工作台清单读数）：翻假撤掉预热 / 预检调度与旧注册表，翻真恢复调度。 */
+  private onPluginCompatChanged(): void {
+    if (!this.pluginCompatible) {
+      this.cancelPluginSurfacePrewarm();
+      this.suspendUnusedPrewarmSurface();
+      this.cancelDomainRegistryArm();
+      this.cancelSharedDomainFallback();
+      this.sharedDomainRegistryLive = false;
+      this.sharedDomainRegistryMissing = false;
+      this.domainGate.reset();
+      const empty: DesktopSettingsDomainRegistration[] = [];
+      this.domainRegistrations = empty;
+      this.domainIconReadyIds = [];
+      this.syncSharedSettingsProbePresence();
+      return;
+    }
+    this.notePluginSectionSelected(this.section);
+    if (this.domainPaneAppeared) { this.scheduleDomainRegistryArm(); }
+    this.schedulePluginSurfacePrewarm();
+    this.syncSharedSettingsProbePresence();
   }
 
   build() {
@@ -824,6 +1026,8 @@ export struct SettingsPane {
         this.cancelDomainRegistryArm();
         // R26-1：关闭 / 离开设置即取消尚未到点的空闲预热（预热面随面板整棵树一起释放）。
         this.cancelPluginSurfacePrewarm();
+        // R27-1：关闭设置即撤销共享设置面在场标记并复位域预检兜底状态（重开重新走首开序列）。
+        this.disposeSharedSettingsProbe();
       })
       .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, _ratio: number): void => {
         this.onDomainPanelVisibility(isVisible);
@@ -1175,6 +1379,10 @@ export struct SettingsPane {
     const empty: DesktopSettingsDomainRegistration[] = [];
     this.domainRegistrations = empty;
     this.domainIconReadyIds = [];
+    // R27-1：换宿主时共享设置面回传的注册表可用性一并失效（避免旧宿主结论粘到新宿主）。
+    this.sharedDomainRegistryLive = false;
+    this.sharedDomainRegistryMissing = false;
+    this.cancelSharedDomainFallback();
     // 面板出现过之后才换到新宿主链接：首帧已出，预检面按延后窗口补排队（未出现过由 onAppear 负责）。
     if (this.domainPaneAppeared) { this.scheduleDomainRegistryArm(); }
     // R26-1：换宿主 / 清空链接时取消旧预热；新链接可用且面板已出现时重新排队空闲预热。
@@ -1184,6 +1392,7 @@ export struct SettingsPane {
     } else if (this.domainPaneAppeared) {
       this.schedulePluginSurfacePrewarm();
     }
+    this.syncSharedSettingsProbePresence();
   }
 
   private onCatalogChanged(): void {
@@ -1663,13 +1872,24 @@ export struct SettingsPane {
     // 原版面 surface（不新增第二份预热副本，不换 key，不按分区条件重建）。
     if (!this.pluginPrewarmSuspended) {
     Stack() {
+      // R27-1：零第三方硬门禁：已知没有任何可贡献的原版客户端插件时不挂载常驻原版面（含预热面）。
+      if (this.pluginCompatible) {
       DesktopNativePluginSurface({
         launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
         shareOriginalWebStorage: true,
         presetSection: this.pluginSectionIdOf(this.section),
         hiddenProbeSurface: !this.pluginSectionActive(),
+        // R27-1：同一份常驻原版面兼任目录 / 侧栏槽 / Forge / 域注册表预检（C 覆盖 A/B），
+        // 面板可见时隐藏态仍允许快照轮询；零第三方 / 预热撤销时由服务判据停表。
+        sharedSettingsProbe: true,
+        hiddenPollActive: this.sharedSettingsProbeServing(),
+        sharedProbeRefresh: this.sharedProbeRefreshToken,
+        onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean): void => {
+          this.acceptSharedDomainRegistry(rows, available);
+        },
         onClose: (): void => { this.onSelectSection('settings.general'); }
       }).width('100%').height('100%')
+      }
     }
     .width('100%')
     .layoutWeight(1)

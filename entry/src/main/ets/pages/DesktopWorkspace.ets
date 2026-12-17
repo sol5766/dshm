@@ -68,6 +68,9 @@ import { DesktopHostActions, desktopHostItems, desktopHostProblem } from '../des
 import type { DesktopNativePluginMenuItem } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativeSidebarPanelSlot } from '../desktop/DesktopNativePluginSurface';
+import type { DesktopSettingsSharedProbeSink } from '../desktop/DesktopNativePluginSurface';
+import { registerDesktopSettingsSharedProbeSink,
+  unregisterDesktopSettingsSharedProbeSink } from '../desktop/DesktopNativePluginSurface';
 import { desktopSidebarPanelFactorySlot, desktopSidebarPanelId,
   desktopSidebarSlotIds } from '../desktop/DesktopNativePluginSurface';
 import { DesktopSidebarSlotMount } from '../desktop/DesktopSidebarSlotMount';
@@ -352,6 +355,17 @@ const KNOCK_OWNER_PREFIX: string = 'desktop:';
 const KNOCK_MIME_FALLBACK: string = 'application/octet-stream';
 /** 建窗 bootstrap 与页面挂载的竞态：只补查一次，不做轮询。 */
 const KNOCK_LOOKUP_DELAY_MS: number = 250;
+/**
+ * R27-1：设置首开共享设置面（C）兜底窗口（毫秒）。
+ * 打开设置后的这段宽限期内，目录自举面 A 不挂载，把整页启动机会留给常驻设置原版面 C；
+ * 宽限期内 C 没有登记在场（旧页面 / 加载失败 / 预热撤销），宽限期到点恢复 A 传统兜底，
+ * 保证设置插件目录不会长时间为空。
+ */
+const SETTINGS_SHARED_PROBE_FALLBACK_MS: number = 2000;
+/** R27-1：共享设置面在场后消失的快速接管窗口（毫秒）：C 撤下后尽快恢复 A 兜底，避免目录长时间断档。 */
+const SETTINGS_SHARED_PROBE_FAILOVER_MS: number = 400;
+/** R27-1：共享设置面在场但迟迟不回报目录的收口窗口（毫秒）：到点仍无回报（加载失败 / 卡死）恢复 A 兜底。 */
+const SETTINGS_SHARED_PROBE_REPORT_MS: number = 8000;
 
 /** KnockFile.base64 → ArrayBuffer（沿用 DesktopAttachmentTransfer 的 ArkTS 解码写法）。 */
 async function decodeKnockBytes(base64: string): Promise<ArrayBuffer> {
@@ -1154,6 +1168,19 @@ struct DesktopWorkspace {
   private pluginBootstrapArmedOnce: boolean = false;
   /** 自举面收尾计时器：每报到一次就往后推，静默满 4 秒才算读完。 */
   private pluginBootstrapSettleTimer: number = -1;
+  /**
+   * R27-1：设置共享设置面（C）是否已在场并回报预检（目录 / 侧栏槽 / Forge / 域注册表）。
+   * 在场期间不挂载目录自举面 A；C 撤下 / 缺席时由兜底窗口恢复 A，目录不会长时间为空。
+   */
+  @State private settingsSharedProbePresent: boolean = false;
+  /** R27-1：共享设置面缺席兜底已放行（A 恢复挂载）。 */
+  @State private settingsSharedProbeFallback: boolean = false;
+  /** R27-1：共享设置面是否已回报过目录（关设置时据此收尾 A，避免关闭后又冷启整页）。 */
+  private settingsSharedProbeReported: boolean = false;
+  /** R27-1：共享设置面缺席兜底 / 掉落接管定时器（-1 = 空闲）。 */
+  private settingsSharedProbeFallbackTimer: number = -1;
+  /** R27-1：登记给 DesktopNativePluginSurface 模块桥的只读接收器（页面销毁时注销）。 */
+  private settingsSharedProbeSink: DesktopSettingsSharedProbeSink | undefined = undefined;
   /**
    * R25-7 零第三方硬门禁：是否存在可能向原版 WebUI 槽位贡献内容的客户端插件。
    *
@@ -1972,6 +1999,8 @@ struct DesktopWorkspace {
     this.onHostChanged();
     this.beginDirectWorkspaceRead();
     this.startKnockReceiver();
+    // R27-1：登记共享设置面模块桥接收器：设置常驻原版面（C）回传的目录 / 槽位 / Forge 直接走这里的既有接收方法。
+    this.registerSettingsSharedProbeSink();
   }
 
   /**
@@ -2116,6 +2145,8 @@ struct DesktopWorkspace {
   }
 
   aboutToDisappear(): void {
+    // R27-1：页面销毁前注销共享设置面桥接收器并取消首开兜底定时器。
+    this.releaseSettingsSharedProbeSink();
     this.releaseShellInspector(false);
     this.cancelSidebarAnimation();
     this.cancelRowProjectionHold();
@@ -2446,6 +2477,137 @@ struct DesktopWorkspace {
     this.armPluginBootstrapSettle();
   }
 
+  /** R27-1：登记共享设置面（C）模块桥接收器（重复调用先注销旧接收器）。 */
+  private registerSettingsSharedProbeSink(): void {
+    this.releaseSettingsSharedProbeSink();
+    const sink: DesktopSettingsSharedProbeSink = {
+      hostUrl: (): string => this.hostUrl,
+      onSections: (rows: DesktopNativePluginSection[]): void => { this.acceptSettingsSharedProbeSections(rows); },
+      onSidebarSlots: (ids: string[]): void => { this.acceptSettingsSharedProbeSidebarSlots(ids); },
+      onSidebarPanelSlots: (panels: DesktopNativeSidebarPanelSlot[]): void => {
+        this.acceptSettingsSharedProbeSidebarPanelSlots(panels);
+      },
+      onForgeReview: (registered: boolean): void => { this.acceptSettingsSharedProbeForgeReview(registered); },
+      onPresence: (hostUrl: string, active: boolean): void => {
+        this.acceptSettingsSharedProbePresence(hostUrl, active);
+      }
+    };
+    this.settingsSharedProbeSink = sink;
+    registerDesktopSettingsSharedProbeSink(sink);
+  }
+
+  /** R27-1：注销共享设置面桥接收器并收起首开窗口（页面销毁 / 重建时清理）。 */
+  private releaseSettingsSharedProbeSink(): void {
+    const sink: DesktopSettingsSharedProbeSink | undefined = this.settingsSharedProbeSink;
+    if (sink !== undefined) { unregisterDesktopSettingsSharedProbeSink(sink); }
+    this.settingsSharedProbeSink = undefined;
+    this.endSettingsSharedProbeWindow();
+  }
+
+  /** R27-1：共享设置面（C）回报的目录与自举面同一口径接收；登记共享面已回报，关设置时不再冷启 A。 */
+  private noteSettingsSharedProbeReported(): void {
+    this.settingsSharedProbeReported = true;
+    this.clearSettingsSharedProbeFallbackTimer();
+  }
+
+  /** R27-1：共享设置面（C）回报的目录与自举面同一口径接收。 */
+  private acceptSettingsSharedProbeSections(rows: DesktopNativePluginSection[]): void {
+    this.noteSettingsSharedProbeReported();
+    this.acceptBootstrapPluginSections(rows);
+  }
+
+  /** R27-1：共享设置面（C）回报侧栏槽位（与 A 同一口径接收）。 */
+  private acceptSettingsSharedProbeSidebarSlots(ids: string[]): void {
+    this.noteSettingsSharedProbeReported();
+    this.acceptSidebarSlots(ids);
+  }
+
+  /** R27-1：共享设置面（C）回报面板行清单（与 A 同一口径接收）。 */
+  private acceptSettingsSharedProbeSidebarPanelSlots(panels: DesktopNativeSidebarPanelSlot[]): void {
+    this.noteSettingsSharedProbeReported();
+    this.acceptSidebarPanelSlots(panels);
+  }
+
+  /** R27-1：接收共享设置面回报的 Forge 评审入口预检（离线时收起入口）。 */
+  private acceptSettingsSharedProbeForgeReview(registered: boolean): void {
+    this.noteSettingsSharedProbeReported();
+    this.forgeReviewRegistered = registered;
+    if (!registered && this.panel === 'forge-review') { this.panel = 'session'; }
+  }
+
+  /**
+   * R27-1：接收共享设置面（C）的在场状态。
+   * · active ⇒ 首开宽限期内的 C 在场，暂停 A 并取消兜底计时；
+   * · inactive ⇒ C 撤下（关闭预热 / 面板隐藏 / 加载失败）；设置仍开且非关闭收尾时，短窗口后放行 A 兜底。
+   */
+  private acceptSettingsSharedProbePresence(hostUrl: string, active: boolean): void {
+    if (hostUrl.length === 0 || hostUrl !== this.hostUrl) { return; }
+    if (active) {
+      this.settingsSharedProbePresent = true;
+      this.settingsSharedProbeFallback = false;
+      this.clearSettingsSharedProbeFallbackTimer();
+      // C 已挂载但迟迟不回报目录（加载失败 / 卡死）：收口窗口到点恢复 A 兜底（已回报则不需）。
+      if (!this.settingsSharedProbeReported) {
+        this.armSettingsSharedProbeFallback(SETTINGS_SHARED_PROBE_REPORT_MS);
+      }
+      return;
+    }
+    this.settingsSharedProbePresent = false;
+    if (!this.settingsOpen || !this.compatibleClientPlugins || this.settingsClosing) { return; }
+    if (this.settingsSharedProbeFallback) { return; }
+    this.armSettingsSharedProbeFallback(SETTINGS_SHARED_PROBE_FAILOVER_MS);
+  }
+
+  /** R27-1：排共享设置面缺席 / 掉落 / 未回报的 A 兜底放行计时器。 */
+  private armSettingsSharedProbeFallback(delay: number): void {
+    this.clearSettingsSharedProbeFallbackTimer();
+    this.settingsSharedProbeFallbackTimer = setTimeout((): void => {
+      this.settingsSharedProbeFallbackTimer = -1;
+      if (!this.settingsOpen || this.settingsClosing || !this.compatibleClientPlugins) { return; }
+      if (delay === SETTINGS_SHARED_PROBE_REPORT_MS) {
+        if (this.settingsSharedProbePresent && !this.settingsSharedProbeReported) {
+          this.settingsSharedProbeFallback = true;
+        }
+        return;
+      }
+      if (this.settingsSharedProbePresent) { return; }
+      this.settingsSharedProbeFallback = true;
+    }, delay);
+  }
+
+  /** R27-1：清掉共享设置面缺席兜底 / 掉落接管定时器。 */
+  private clearSettingsSharedProbeFallbackTimer(): void {
+    if (this.settingsSharedProbeFallbackTimer !== -1) {
+      clearTimeout(this.settingsSharedProbeFallbackTimer);
+      this.settingsSharedProbeFallbackTimer = -1;
+    }
+  }
+
+  /** R27-1：打开设置时重置共享设置面窗口；存在第三方时宽限期后若 C 仍未在场则放行 A 兜底。 */
+  private beginSettingsSharedProbeWindow(): void {
+    this.clearSettingsSharedProbeFallbackTimer();
+    this.settingsSharedProbePresent = false;
+    this.settingsSharedProbeFallback = false;
+    this.settingsSharedProbeReported = false;
+    if (!this.compatibleClientPlugins) { return; }
+    this.armSettingsSharedProbeFallback(SETTINGS_SHARED_PROBE_FALLBACK_MS);
+  }
+
+  /** R27-1：设置打开期间目录是否已由共享设置面（C）覆盖（覆盖时 A 不挂载）。 */
+  private settingsSharedCatalogCovered(): boolean {
+    if (!this.settingsOpen || !this.compatibleClientPlugins) { return false; }
+    if (!this.ready || this.hostUrl.length === 0) { return false; }
+    if (this.settingsSharedProbeFallback) { return false; }
+    return this.settingsSharedProbePresent || !this.settingsSharedProbeFallback;
+  }
+
+  /** R27-1：关闭设置 / 页面销毁时收起共享设置面窗口与定时器。 */
+  private endSettingsSharedProbeWindow(): void {
+    this.clearSettingsSharedProbeFallbackTimer();
+    this.settingsSharedProbePresent = false;
+    this.settingsSharedProbeFallback = false;
+  }
+
   /**
    * 接收侧栏槽位预检：只保留白名单里的真实槽位，并按固定清单顺序去重。
    * 清单没变就不动 @State；变了也只挂命中槽位，未命中槽位不创建任何 ArkWeb。
@@ -2568,7 +2730,13 @@ struct DesktopWorkspace {
 
   /** R25-7：接受一次清单读数；归零时同步撤回所有旧贡献清单与整壳探针。 */
   private acceptCompatibleClientPlugins(next: boolean): void {
+    // R27-1：零第三方硬门禁镜像到 AppStorage，供设置面板同步停止 / 恢复共享设置面预热与预检。
+    AppStorage.setOrCreate<boolean>('dshPluginCompatible', next);
     if (next === this.compatibleClientPlugins) { return; }
+    if (next) {
+      if (this.settingsOpen) { this.beginSettingsSharedProbeWindow(); }
+    }
+    if (!next) { this.endSettingsSharedProbeWindow(); }
     this.compatibleClientPlugins = next;
     if (next) { return; }
     this.shellSlotModes = '';
@@ -2581,7 +2749,9 @@ struct DesktopWorkspace {
   /** R25-7：换宿主时作废旧读数；新宿主在 onPluginManagerChanged（onReady）时重查。 */
   private resetCompatibleClientPlugins(): void {
     this.compatibleClientPluginsGeneration++;
+    AppStorage.setOrCreate<boolean>('dshPluginCompatible', false);
     if (this.compatibleClientPlugins) { this.compatibleClientPlugins = false; }
+    this.endSettingsSharedProbeWindow();
   }
 
   /**
@@ -10737,6 +10907,8 @@ struct DesktopWorkspace {
     // 无显式分区（侧栏/菜单/快捷键入口）一律落在第一项「账号与余额」；显式入口（模型、插件、通知卡等）仍直达目标分区。
     this.settingsSection = section.length > 0 ? section : 'account';
     this.settingsOpen = true;
+    // R27-1：重开设置重新走共享设置面首开窗口（关闭销毁后重开重置，不沿用上一轮在场 / 兜底状态）。
+    this.beginSettingsSharedProbeWindow();
     this.rememberLocalPage();
     this.resetShortcutChord();
     this.syncReading();
@@ -10781,6 +10953,8 @@ struct DesktopWorkspace {
     if (content === undefined || this.settingsClosing) { return; }
     this.settingsClosing = true;
     this.settingsClosingByUser = byUser;
+    // R27-1：关闭设置即取消共享设置面缺席兜底 / 掉落接管窗口（重开重新计时）。
+    this.endSettingsSharedProbeWindow();
     if (byUser) { this.settingsUserCloseEpoch += 1; }
     this.settingsRestoreVersion++;
     if (this.settingsSurfaceReady) { this.dismissSettingsSurface(content); }
@@ -10830,6 +11004,12 @@ struct DesktopWorkspace {
     this.settingsClosingByUser = false;
     if (content !== undefined) { disposeOverlayContent(content); }
     this.settingsOpen = false;
+    // R27-1：共享设置面已回报目录 ⇒ 关设置时直接标记自举收尾，避免关闭后再冷启目录自举整页 A；
+    // 未回报过（C 缺席 / 失败）则保持旧兜底路径（A 仍可收尾补读）。
+    const sharedProbeReported: boolean = this.settingsSharedProbeReported;
+    this.endSettingsSharedProbeWindow();
+    this.settingsSharedProbeReported = false;
+    if (sharedProbeReported) { this.pluginCatalogBootstrapDone = true; }
     this.earlyGeneralPage = undefined;
     if (earlyPage !== undefined) {
       if (closedByUser) { this.forgetEarlyGeneralPage(earlyPage); }
@@ -15812,6 +15992,9 @@ struct DesktopWorkspace {
    */
   @Builder
   private PluginCatalogBootstrap() {
+    // R27-1：设置打开期间共享设置面（C）在场 / 在首开宽限期内时由 C 兼任目录与预检，A 不挂载；
+    // C 缺席（宽限期到点）、撤下（掉落接管）、未回报（收口超时）或非设置期冷启时恢复原自举面挂载。
+    if (!this.settingsSharedCatalogCovered()) {
     Stack() {
       DesktopNativePluginSurface({
         launchUrl: this.hostUrl, compact: true, shareOriginalWebStorage: true, hiddenProbeSurface: true,
@@ -15833,6 +16016,7 @@ struct DesktopWorkspace {
     .opacity(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
     // R24：1vp 自举 ArkWeb 永不占 Tab 序（内部 Web 另由 hiddenProbeSurface 落 focusable(false)/tabIndex(-1)）。
     .focusable(false).tabIndex(-1)
+    }
   }
 
   /**

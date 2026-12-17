@@ -995,6 +995,12 @@ export interface DesktopNativePluginSnapshot {
    * 宿主据此决定会话标题菜单是否露出 Forge 评审入口；未注册时入口不出现。
    */
   forgeReview: boolean;
+  /**
+   * R27-1：设置原版面顺带回报的域注册表摘要（白名单槽 + 项数 + key）；其它形态 / 旧页面为空。
+   * `domainRegistryAvailable` 只在页面明确带回 `ready=true` 的注册表快照时为真。
+   */
+  domainRegistry: DesktopNativeDomainRegistrySlot[];
+  domainRegistryAvailable: boolean;
   /** composer-seats 探测：同一份输入浮层快照现读，是否存在第三方真实槽贡献。 */
   composerSeatContribution: boolean;
   /**
@@ -1020,6 +1026,30 @@ export interface DesktopNativeSidebarPanelSlot {
   label: string;
 }
 
+/**
+ * R27-1：设置域注册表摘要（只读槽 id / 项数 / key；不含内容与用户数据）。
+ * 与 `DesktopSettingsDomainRegistration` 结构等价，单独声明避免本组件反向 import 设置槽文件造成循环。
+ */
+export interface DesktopNativeDomainRegistrySlot {
+  slot: string;
+  count: number;
+  keys: string[];
+}
+
+/** 设置域真实存在的 17 槽白名单副本（与 DesktopSettingsDomainSlot 的 DOMAIN_SLOT_IDS 保持逐项一致）。 */
+export const DESKTOP_DOMAIN_REGISTRY_SLOT_IDS: string[] = [
+  'settings.header', 'settings.close', 'settings.action', 'settings.notice',
+  'settings.launcher', 'settings.launcher.notifications', 'settings.trigger',
+  'settings.onboarding', 'settings.section.icon',
+  'settings.models.sign-in', 'settings.models.provider-card', 'settings.models.footer',
+  'settings.remoteConnection.content', 'settings.remoteConnection.extensions',
+  'connectors.actions', 'connectors.custom', 'connector.account'
+];
+const DOMAIN_REGISTRY_MAX_SLOTS: number = 17;
+const DOMAIN_REGISTRY_MAX_KEYS: number = 64;
+const DOMAIN_REGISTRY_MAX_KEY_CHARS: number = 256;
+const DOMAIN_REGISTRY_MAX_COUNT: number = 1024;
+
 /** composer-seats 单槽读数：ready=false 即该槽回退原生控件（其余槽不受影响）。 */
 export interface DesktopNativeSeatSnapshot {
   id: string;
@@ -1043,6 +1073,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     chatBodySlotCount: 0, chatBodySlotNames: [], seatNodes: [], seatSlotNames: [], composerSeats: [],
     requestKey: '', callId: '', registered: false, expired: false, sidebarSlots: [],
     sidebarPanelSlots: [], forgeReview: false,
+    domainRegistry: [], domainRegistryAvailable: false,
     composerSeatContribution: false, heroFrameContribution: false,
     userSlotWidth: 0, userSlotHeight: 0, userActionHeld: false,
     nodeAnchors: [], nodeBeforeSizes: [], nodeAnchorSessionId: '', nodeGeometryVersion: '' };
@@ -1959,6 +1990,34 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
       trailing: getBoolean(panelRow, 'trailing') ?? false,
       label: safeDesktopNativePluginLabel(getString(panelRow, 'label') ?? '', '') });
   }
+  // R27-1：设置原版面顺带回报的域注册表摘要：只放行 17 槽白名单 + 有界整数 + 有界 key 清单。
+  const domainRegistryAvailable: boolean = getBoolean(root, 'domainRegistryAvailable') ?? false;
+  const domainRegistry: DesktopNativeDomainRegistrySlot[] = [];
+  const rawDomainSlots: Object[] = domainRegistryAvailable ? (getArray(root, 'domainRegistry') ?? []) : [];
+  const domainWhitelist: string[] = ['settings.header', 'settings.close', 'settings.action', 'settings.notice',
+    'settings.launcher', 'settings.launcher.notifications', 'settings.trigger', 'settings.onboarding',
+    'settings.section.icon', 'settings.models.sign-in', 'settings.models.provider-card',
+    'settings.models.footer', 'settings.remoteConnection.content', 'settings.remoteConnection.extensions',
+    'connectors.actions', 'connectors.custom', 'connector.account'];
+  for (let i = 0; i < rawDomainSlots.length && domainRegistry.length < 17; i++) {
+    const row: Object = rawDomainSlots[i];
+    const slot: string = getString(row, 'slot') ?? '';
+    if (slot.length === 0 || domainWhitelist.indexOf(slot) < 0) { continue; }
+    if (domainRegistry.some((entry: DesktopNativeDomainRegistrySlot): boolean => entry.slot === slot)) { continue; }
+    const rawCount = getNumber(row, 'count');
+    const count: number = rawCount !== undefined && Number.isSafeInteger(rawCount) && rawCount >= 0 &&
+      rawCount <= 1024 ? rawCount : 0;
+    const keys: string[] = [];
+    const rawKeys: Object[] = getArray(row, 'keys') ?? [];
+    const rawKeyList: string[] = isStringArray(rawKeys) ? toStringArray(rawKeys) : [];
+    for (let k = 0; k < rawKeyList.length && keys.length < 64; k++) {
+      const key: string = rawKeyList[k];
+      if (key.length === 0 || key.length > 256) { continue; }
+      if (keys.indexOf(key) >= 0) { continue; }
+      keys.push(key);
+    }
+    domainRegistry.push({ slot: slot, count: count, keys: keys });
+  }
   const forgeReview: boolean = getBoolean(root, 'forgeReview') ?? false;
   return { ready: ready, sections: sections, selected: selected, closeRequested: closeRequested,
     details: sessionPanelDetails, fold: sessionPanelFold,
@@ -1990,8 +2049,65 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     userActionHeld: measuredUserSlot && getBoolean(root, 'userActionHeld') === true,
     requestKey: requestKey, callId: callId, registered: registered, expired: expired,
     sidebarSlots: sidebarSlots, sidebarPanelSlots: sidebarPanelSlots, forgeReview: forgeReview,
+    domainRegistry: domainRegistry, domainRegistryAvailable: domainRegistryAvailable,
     composerSeatContribution: getBoolean(root, 'composerSeatContribution') ?? false,
     heroFrameContribution: getBoolean(root, 'heroFrameContribution') ?? false };
+}
+
+/**
+ * R27-1：共享设置探针 sink。设置宿主登记一份只读接收器；共享设置原版面（C，`sharedSettingsProbe=true`）
+ * 把本来由独立目录自举面 / 独立域预检面带回的同一份快照字段直接交给宿主，避免首开同时冷启 3 份整页。
+ * 仅当宿主链接逐字等于登记宿主当前链接时才转发；旧页面 / 未登记 / 未开启共享模式的挂载点完全不经过这里。
+ */
+export interface DesktopSettingsSharedProbeSink {
+  hostUrl: () => string;
+  onSections: (rows: DesktopNativePluginSection[]) => void;
+  onSidebarSlots: (ids: string[]) => void;
+  onSidebarPanelSlots: (panels: DesktopNativeSidebarPanelSlot[]) => void;
+  onForgeReview: (registered: boolean) => void;
+  onPresence: (hostUrl: string, active: boolean) => void;
+}
+let desktopSettingsSharedProbeSink: DesktopSettingsSharedProbeSink | undefined = undefined;
+
+export function registerDesktopSettingsSharedProbeSink(sink: DesktopSettingsSharedProbeSink): void {
+  desktopSettingsSharedProbeSink = sink;
+}
+
+export function unregisterDesktopSettingsSharedProbeSink(sink: DesktopSettingsSharedProbeSink): void {
+  if (desktopSettingsSharedProbeSink === sink) { desktopSettingsSharedProbeSink = undefined; }
+}
+
+function desktopSettingsSharedSink(hostUrl: string): DesktopSettingsSharedProbeSink | undefined {
+  const sink: DesktopSettingsSharedProbeSink | undefined = desktopSettingsSharedProbeSink;
+  if (sink === undefined || hostUrl.length === 0 || sink.hostUrl() !== hostUrl) { return undefined; }
+  return sink;
+}
+
+export function reportDesktopSettingsSharedSections(hostUrl: string,
+  rows: DesktopNativePluginSection[]): void {
+  const sink: DesktopSettingsSharedProbeSink | undefined = desktopSettingsSharedSink(hostUrl);
+  if (sink !== undefined) { sink.onSections(rows); }
+}
+
+export function reportDesktopSettingsSharedSidebarSlots(hostUrl: string, ids: string[]): void {
+  const sink: DesktopSettingsSharedProbeSink | undefined = desktopSettingsSharedSink(hostUrl);
+  if (sink !== undefined) { sink.onSidebarSlots(ids); }
+}
+
+export function reportDesktopSettingsSharedSidebarPanelSlots(hostUrl: string,
+  panels: DesktopNativeSidebarPanelSlot[]): void {
+  const sink: DesktopSettingsSharedProbeSink | undefined = desktopSettingsSharedSink(hostUrl);
+  if (sink !== undefined) { sink.onSidebarPanelSlots(panels); }
+}
+
+export function reportDesktopSettingsSharedForgeReview(hostUrl: string, registered: boolean): void {
+  const sink: DesktopSettingsSharedProbeSink | undefined = desktopSettingsSharedSink(hostUrl);
+  if (sink !== undefined) { sink.onForgeReview(registered); }
+}
+
+export function reportDesktopSettingsSharedPresence(hostUrl: string, active: boolean): void {
+  const sink: DesktopSettingsSharedProbeSink | undefined = desktopSettingsSharedProbeSink;
+  if (sink !== undefined && hostUrl.length > 0) { sink.onPresence(hostUrl, active); }
 }
 
 @Component
@@ -2061,6 +2177,21 @@ export struct DesktopNativePluginSurface {
    * false 时入口不出现，也不创建任何评审页 ArkWeb。
    */
   onForgeReview: (registered: boolean) => void = (_registered: boolean): void => {};
+  /**
+   * R27-1：是否作为「共享设置原版面」承担目录 / 侧栏槽 / Forge / 域注册表预检。
+   * 只有设置壳的常驻原版面传 true；目录自举面与插件接口支保持 false，行为不变。
+   */
+  @Prop sharedSettingsProbe: boolean = false;
+  /** R27-1：共享设置面按需立即补拍（插件启停 / 目录刷新时递增；不重载整页）。 */
+  @Prop @Watch('sharedProbeRefreshChanged') sharedProbeRefresh: number = 0;
+  /**
+   * R27-1：共享设置面被隐藏时仍允许快照轮询（面板可见且共享面承担预检时由宿主置真）。
+   * 隐藏 / 零第三方 / 预热被撤销时为 false，轮询立即停表，保持 R25-3 隐藏不轮询。
+   */
+  @Prop @Watch('hiddenPollChanged') hiddenPollActive: boolean = false;
+  /** R27-1：共享设置面回报域注册表摘要（只读槽 id / 项数 / key）。 */
+  onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean) => void =
+    (_rows: DesktopNativeDomainRegistrySlot[], _available: boolean): void => {};
   /** 右侧坞形态归属的原生会话；由宿主按**当前**会话传入，切会话即重载，不沿用旧值。 */
   @Prop @Watch('sessionChanged') sessionId: string = '';
   /**
@@ -2329,6 +2460,9 @@ export struct DesktopNativePluginSurface {
   private seatSlotNamesReported: string = '';
   /** 上一次上报的 Forge 评审入口预检（-1 = 还没报过）：首份快照必须上报，避免新宿主沿用旧 true。 */
   private forgeReviewReported: number = -1;
+  /** R27-1：上一次上报的域注册表摘要（序列化值）与可用性；同值不重复回调。 */
+  private domainRegistryReported: string = '';
+  private domainRegistryAvailableReported: number = -1;
   /** 槽位高度变化回调：宿主据此在侧栏语义位置让位（0 表示不占位）。 */
   onSlotHeight: (height: number) => void = (height: number): void => {};
   /** assistant-render 正文槽注册计数（0 = 无注册）；只在快照结果变化时上提一次。 */
@@ -3403,6 +3537,9 @@ export struct DesktopNativePluginSurface {
     this.onSlotHeight(0);
     // Forge 入口预检同理：换宿主后首份快照必须重新上报，不能沿用上一份宿主的 true。
     this.forgeReviewReported = -1;
+    // R27-1：域注册表摘要同理：换宿主 / 重载后首份快照必须重新上报。
+    this.domainRegistryReported = '';
+    this.domainRegistryAvailableReported = -1;
     // 正文槽注册清单同理：换宿主 / 重载时先收回上一轮的计数与槽名，避免旧会话注册项残留。
     this.chatBodySlotCount = 0;
     this.chatBodySlotNames = [];
@@ -3775,6 +3912,27 @@ export struct DesktopNativePluginSurface {
         this.poll().catch((): void => {});
       }
     }
+  }
+
+  /** R27-1：共享设置面的隐藏轮询开关变化（宿主按面板可见性 / 预热撤销置真或置假）。 */
+  private hiddenPollChanged(): void {
+    if (!this.alive || !this.readyDoc) { return; }
+    if (!this.hiddenPollActive || !this.canMeasureDocument()) {
+      this.stop();
+      return;
+    }
+    this.pollIdleMode = false;
+    this.pollStableRounds = 0;
+    this.lastPollText = '';
+    this.startPolling();
+    this.poll().catch((): void => {});
+  }
+
+  /** R27-1：共享设置面收到即时补拍信号（插件清单 / 目录 / 预检失败 / 插件启停后的追拍）。 */
+  private sharedProbeRefreshChanged(): void {
+    if (!this.alive || !this.readyDoc || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }
+    if (!this.controllerAttached || !this.canMeasureDocument()) { return; }
+    this.refreshSurfaceNow();
   }
 
   private withdrawShell(): void {
@@ -4827,6 +4985,29 @@ export struct DesktopNativePluginSurface {
           if (!id) { continue; }
           sections.push({ id: id, label: typeof row.label === "string" ? row.label : "" });
         }
+        var domainRegistry = null;
+        var domainRegistryMode = ${this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ? 'true' : 'false'};
+        if (sidebar && domainRegistryMode && value.domainRegistry && typeof value.domainRegistry === "object" &&
+            value.domainRegistry.ready === true && Array.isArray(value.domainRegistry.slots)) {
+          domainRegistry = [];
+          for (var d = 0; d < value.domainRegistry.slots.length && d < 17; d++) {
+            var ds = value.domainRegistry.slots[d];
+            if (!ds || typeof ds !== "object" || typeof ds.slot !== "string" || ds.slot.length === 0 ||
+                ds.slot.length > 64 || ds.slot === "connector.account") continue;
+            if (domainRegistry.some(r => r.slot === ds.slot)) continue;
+            if (!Array.isArray(ds.keys) || ds.keys.length > 64) continue;
+            var dkeys = [];
+            for (var k = 0; k < ds.keys.length; k++) {
+              if (typeof ds.keys[k] === "string" && ds.keys[k].length > 0 &&
+                  ds.keys[k].length <= 256) {
+                dkeys.push(ds.keys[k]);
+              }
+            }
+            var dcount = typeof ds.count === "number" && isFinite(ds.count) && ds.count >= 0 ?
+              Math.min(1024, Math.floor(ds.count)) : 0;
+            domainRegistry.push({ slot: ds.slot, count: dcount, keys: dkeys });
+          }
+        }
         var menuList = Array.isArray(value.menuItems) ? value.menuItems : [];
         var menuItems = [];
         for (var j = 0; j < menuList.length && menuItems.length < ${MAX_MENU_ITEMS}; j++) {
@@ -5177,6 +5358,8 @@ export struct DesktopNativePluginSurface {
           expired: value.expired === true,
           sidebarSlots: sidebarSlots,
           forgeReview: value.forgeReview === true,
+          domainRegistryAvailable: domainRegistry !== null,
+          domainRegistry: domainRegistry === null ? [] : domainRegistry,
           seats: (${desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ? 'true' : 'false'}) && Array.isArray(value.seats)
             ? value.seats.slice(0, ${MAX_COMPOSER_SEATS}).filter((entry) => !!entry && typeof entry === "object") : [],
           composerSeatContribution: value.composerSeatContribution === true,
@@ -5407,6 +5590,11 @@ export struct DesktopNativePluginSurface {
     // R25-3：被插件壳浮层遮挡（暂停）的壳槽面停止 snapshotScript；解除遮挡立即补拍恢复。
     if (this.shellBarPaused && (this.shellBarMode() || this.mode === 'shell-slots')) { return false; }
     if (this.hostVisible || this.inlineMode()) { return true; }
+    // R27-1：共享设置原版面被隐藏预热 / 离屏但仍承担目录与域预检（面板可见、未被撤销）时允许轮询；
+    // 面板隐藏 / 零第三方 / 预热撤销时宿主置 hiddenPollActive=false，轮询随即回到停止状态。
+    if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS && this.hiddenPollActive && this.controllerAttached) {
+      return true;
+    }
     if (this.managerCardsMode() && !this.bodyReady && this.controllerAttached) { return true; }
     // 父操作行只在屏内且展开时挂载此面。首次回传尺寸前透明的 1vp 探针
     // 可能收到不可见回调；此时停止读数会让操作行一直等不到撑开所需的尺寸。
@@ -5604,6 +5792,7 @@ export struct DesktopNativePluginSurface {
       this.reportSidebarPanelSlots(snapshot.sidebarPanelSlots);
       if (surfaceMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
         this.reportForgeReview(snapshot.forgeReview);
+        if (this.sharedSettingsProbe === true && snapshot.ready) { this.reportDomainRegistry(snapshot); }
       }
     }
     // 主区 cordis 定向：目标插件的客户端半包还没注册它的面板 ⇒ 页面报这一条。
@@ -6011,6 +6200,9 @@ export struct DesktopNativePluginSurface {
   private reportSettingsSections(): void {
     if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }
     this.onSections(this.sections);
+    if (this.sharedSettingsProbe === true) {
+      reportDesktopSettingsSharedSections(this.launchUrl, this.sections.slice());
+    }
     this.applyPresetSection();
   }
 
@@ -6027,6 +6219,9 @@ export struct DesktopNativePluginSurface {
     if (sameDesktopNativePluginSlotNames(this.sidebarSlotsReported, slots)) { return; }
     this.sidebarSlotsReported = slots.slice();
     this.onSidebarSlots(slots.slice());
+    if (this.sharedSettingsProbe === true) {
+      reportDesktopSettingsSharedSidebarSlots(this.launchUrl, slots.slice());
+    }
   }
 
   /**
@@ -6048,6 +6243,9 @@ export struct DesktopNativePluginSurface {
         trailing: panels[i].trailing, label: panels[i].label });
     }
     this.onSidebarPanelSlots(next);
+    if (this.sharedSettingsProbe === true) {
+      reportDesktopSettingsSharedSidebarPanelSlots(this.launchUrl, next.slice());
+    }
   }
 
   /**
@@ -6071,6 +6269,37 @@ export struct DesktopNativePluginSurface {
     if (this.forgeReviewReported === next) { return; }
     this.forgeReviewReported = next;
     this.onForgeReview(registered);
+    if (this.sharedSettingsProbe === true) {
+      reportDesktopSettingsSharedForgeReview(this.launchUrl, registered);
+    }
+  }
+
+  /**
+   * R27-1：把设置原版面快照里的域注册表摘要上报给设置宿主（同值去重）。
+   * 只转发快照里已经按白名单解析过的槽摘要；旧页面没有该字段时 available=false，宿主据此放行独立预检兜底。
+   */
+  private reportDomainRegistry(snapshot: DesktopNativePluginSnapshot): void {
+    const available: boolean = snapshot.domainRegistryAvailable === true;
+    const availableKey: number = available ? 1 : 0;
+    const parts: string[] = [];
+    if (available) {
+      for (let i = 0; i < snapshot.domainRegistry.length; i++) {
+        const row: DesktopNativeDomainRegistrySlot = snapshot.domainRegistry[i];
+        parts.push(row.slot + '\u0001' + row.count + '\u0001' + row.keys.join('\u0002'));
+      }
+    }
+    const key: string = parts.join('\u0003');
+    if (this.domainRegistryAvailableReported === availableKey && this.domainRegistryReported === key) { return; }
+    this.domainRegistryAvailableReported = availableKey;
+    this.domainRegistryReported = key;
+    const rows: DesktopNativeDomainRegistrySlot[] = [];
+    if (available) {
+      for (let i = 0; i < snapshot.domainRegistry.length; i++) {
+        const row: DesktopNativeDomainRegistrySlot = snapshot.domainRegistry[i];
+        rows.push({ slot: row.slot, count: row.count, keys: row.keys.slice() });
+      }
+    }
+    this.onDomainRegistry(rows, available);
   }
 
   /**

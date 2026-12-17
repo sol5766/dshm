@@ -236,7 +236,7 @@ export struct DesktopReasoningHeader {
         if (this.showPreview()) {
           Circle({ width: SEPARATOR_WIDTH, height: SEPARATOR_WIDTH }).fill(this.dots())
             .margin({ left: 2, right: 2 }).accessibilityLevel('no')
-          Text(this.preview).key(this.previewKey).fontSize(this.secondarySize()).fontFamily(this.bodyFamily)
+          Text(this.preview).key(this.previewKey).id(this.previewKey).fontSize(this.secondarySize()).fontFamily(this.bodyFamily)
             .maxLines(1).layoutWeight(1).fontColor(this.ink()).shaderStyle(this.shader(true))
             .textOverflow({ overflow: this.running ? TextOverflow.Clip : TextOverflow.Ellipsis })
             .onAreaChange((_previous: Area, current: Area): void => {
@@ -245,7 +245,10 @@ export struct DesktopReasoningHeader {
             })
         }
       }.width('100%')
-    }.height(this.bodySize + 10).width('100%').padding({ left: 0, right: 2 }).borderRadius(Radius.XS).key(this.rowKey)
+    }.height(this.bodySize + 10).width('100%').padding({ left: 0, right: 2 }).borderRadius(Radius.XS)
+      // R27-3：展开/折叠钮只认稳定的 rowKey（消息/部件 id + 块序号），展开态与预览文案走 props/状态更新，
+      // 流式进度或旧式推理展开都不换 key/id，键盘焦点与读屏选中态留在同一节点上。
+      .key(this.rowKey).id(this.rowKey)
       .accessibilitySelected(this.expanded).accessibilityDescription(this.runningDescription())
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onVisibleAreaChange([0], (visible: boolean, ratio: number): void => {
