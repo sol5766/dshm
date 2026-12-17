@@ -2189,6 +2189,12 @@ export struct DesktopNativePluginSurface {
    * 隐藏 / 零第三方 / 预热被撤销时为 false，轮询立即停表，保持 R25-3 隐藏不轮询。
    */
   @Prop @Watch('hiddenPollChanged') hiddenPollActive: boolean = false;
+  /**
+   * R28-1：工作台级设置保活池停放（设置面板关闭后隐藏保活）。
+   * 停放期间立即停止快照轮询 / 即时补拍定时器（`canMeasureDocument` 直接返回 false 且 @Watch 调 `stop()`），
+   * 但不销毁暖实例、不碰文档状态、不改 `enabled`；恢复由宿主重新置假并按既有闸门续跑。
+   */
+  @Prop @Watch('poolParkChanged') poolParked: boolean = false;
   /** R27-1：共享设置面回报域注册表摘要（只读槽 id / 项数 / key）。 */
   onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean) => void =
     (_rows: DesktopNativeDomainRegistrySlot[], _available: boolean): void => {};
@@ -3935,6 +3941,21 @@ export struct DesktopNativePluginSurface {
     this.refreshSurfaceNow();
   }
 
+  /** R28-1：工作台保活池停放 / 恢复。停放只停表（stop），不销毁暖实例、不卸载文档。 */
+  private poolParkChanged(): void {
+    if (this.poolParked) {
+      this.stop();
+      return;
+    }
+    if (!this.alive || !this.readyDoc) { return; }
+    if (!this.canMeasureDocument()) { return; }
+    this.pollIdleMode = false;
+    this.pollStableRounds = 0;
+    this.lastPollText = '';
+    this.startPolling();
+    this.poll().catch((): void => {});
+  }
+
   private withdrawShell(): void {
     if (this.mode !== 'shell-leading' && this.mode !== 'shell-bottom' && this.mode !== 'shell-slots' &&
       !(this.shellExpiry >= 0)) { return; }
@@ -5587,6 +5608,8 @@ export struct DesktopNativePluginSurface {
   }
 
   private canMeasureDocument(): boolean {
+    // R28-1：工作台保活池停放（隐藏保活）立即停表：轮询 / 补拍 / 续拍一律不排，暖实例保持存活。
+    if (this.poolParked) { return false; }
     // R25-3：被插件壳浮层遮挡（暂停）的壳槽面停止 snapshotScript；解除遮挡立即补拍恢复。
     if (this.shellBarPaused && (this.shellBarMode() || this.mode === 'shell-slots')) { return false; }
     if (this.hostVisible || this.inlineMode()) { return true; }

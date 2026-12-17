@@ -1,6 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { accessibility } from '@kit.AccessibilityKit';
-import { common } from '@kit.AbilityKit';
+import { AbilityConstant, common } from '@kit.AbilityKit';
 import { ComponentContent, FrameCallback, LengthMetrics, curves, window } from '@kit.ArkUI';
 import { emitter, pasteboard } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
@@ -264,6 +264,11 @@ import { applyDesktopColorMode, publishDesktopAppearance, subscribeDesktopAppear
   from '../desktop/DesktopAppearance';
 import lazy { buildDesktopSettingsSurface, desktopSettingsSize } from '../desktop/DesktopSettingsSurface';
 import type { DesktopSettingsSize, DesktopSettingsSurfaceParams } from '../desktop/DesktopSettingsSurface';
+import { DesktopSettingsSurfacePool, attachSettingsSurfacePoolMemoryGuard, detachSettingsSurfacePoolMemoryGuard,
+  encodeSettingsSurfacePoolCommandSignal, encodeSettingsSurfacePoolParkedSignal, publishSettingsSurfacePoolCommand,
+  publishSettingsSurfacePoolParked, resolveSettingsSurfacePoolKeepAliveMs, SETTINGS_SURFACE_POOL_KEEPALIVE_MS,
+  SETTINGS_SURFACE_POOL_TIMEOUT_KEY, settingsSurfacePoolOwnerToken, shouldKeepDesktopSettingsSurfacePool }
+  from '../desktop/DesktopSettingsSurfacePool';
 import lazy { DESKTOP_REMOTE_CONNECTION } from '../desktop/DesktopRemoteConnectionModel';
 import { bindDesktopRemoteFeedback, DesktopRemoteFeedback } from '../desktop/DesktopRemoteFeedback';
 import type { DesktopRemoteFeedbackAccess, DesktopRemoteFeedbackNotice, DesktopRemoteFeedbackLane, DesktopRemoteFeedbackOutcome }
@@ -1456,6 +1461,18 @@ struct DesktopWorkspace {
   private webSwitchConfirming: boolean = false;
   @State @Watch('publishWindowTitle') private settingsOpen: boolean = false;
   private settingsSurface?: ComponentContent<DesktopSettingsSurfaceParams>;
+  /**
+   * R28-1：设置面工作台级保活池。关闭设置后暂存同一份 ComponentContent（暖 ArkWeb），
+   * 30–60s 内重开直接复挂（attach / loadUrl = 0）；超时 / 后台 / 换宿主 / 插件变更 / 零第三方 /
+   * 内存压力立即释放。实际释放由 disposeOverlayContent 统一在框架 detach 后销毁。
+   */
+  private settingsSurfacePool: DesktopSettingsSurfacePool = new DesktopSettingsSurfacePool();
+  /** R28-1：插件启停 / 升级代次（插件管理器回调递增；保活池按代次失效，不把旧插件目录带进新设置）。 */
+  private settingsPoolPluginRevision: number = 0;
+  /** R28-1：保活暖实例重开时的分区选择命令序列号（单调递增，SettingsPane 防重放）。 */
+  private settingsPoolCommandSerial: number = 0;
+  /** R28-1：内存压力监听回调 id（-1 = 未注册 / 不可用；页面销毁时注销）。 */
+  private settingsPoolMemoryCallbackId: number = -1;
   private remoteFeedback?: DesktopRemoteFeedback;
   private remoteFeedbackAccess?: DesktopRemoteFeedbackAccess;
   @State private remoteFeedbackNotices: DesktopRemoteFeedbackNotice[] = [];
@@ -2001,6 +2018,8 @@ struct DesktopWorkspace {
     this.startKnockReceiver();
     // R27-1：登记共享设置面模块桥接收器：设置常驻原版面（C）回传的目录 / 槽位 / Forge 直接走这里的既有接收方法。
     this.registerSettingsSharedProbeSink();
+    // R28-1：挂系统内存压力监听：低 / 严重档立即释放设置保活池暖实例。
+    this.attachSettingsSurfacePoolMemoryGuard();
   }
 
   /**
@@ -2148,6 +2167,9 @@ struct DesktopWorkspace {
     // R27-1：页面销毁前注销共享设置面桥接收器并取消首开兜底定时器。
     this.releaseSettingsSharedProbeSink();
     this.releaseShellInspector(false);
+    // R28-1：页面销毁即释放设置保活池暖实例并摘掉内存压力监听（不留僵尸 WebView / 定时器 / 回调）。
+    this.releaseSettingsSurfacePool('destroy');
+    this.detachSettingsSurfacePoolMemoryGuard();
     this.cancelSidebarAnimation();
     this.cancelRowProjectionHold();
     if (this.pluginBootstrapSettleTimer !== -1) {
@@ -2247,6 +2269,8 @@ struct DesktopWorkspace {
 
   onPageHide(): void {
     this.releaseShellInspector(false);
+    // R28-1：页面进入后台即释放设置保活池暖实例（后台不保活；回前台重开走正常首开 / R26-1 预热）。
+    this.releaseSettingsSurfacePool('background');
     if (this.sidebarRowContext !== undefined && this.sidebarInlineMenuSerial === this.sidebarRowContext.serial) {
       this.closeSidebarRowContext();
     }
@@ -2737,6 +2761,7 @@ struct DesktopWorkspace {
       if (this.settingsOpen) { this.beginSettingsSharedProbeWindow(); }
     }
     if (!next) { this.endSettingsSharedProbeWindow(); }
+    if (!next) { this.releaseSettingsSurfacePool('zero-thirdparty'); }
     this.compatibleClientPlugins = next;
     if (next) { return; }
     this.shellSlotModes = '';
@@ -2752,6 +2777,8 @@ struct DesktopWorkspace {
     AppStorage.setOrCreate<boolean>('dshPluginCompatible', false);
     if (this.compatibleClientPlugins) { this.compatibleClientPlugins = false; }
     this.endSettingsSharedProbeWindow();
+    // R28-1：零第三方 / 换宿主复位时旧读数作废，暖实例一并释放（零第三方不保活）。
+    this.releaseSettingsSurfacePool('zero-thirdparty');
   }
 
   /**
@@ -2775,6 +2802,8 @@ struct DesktopWorkspace {
   private onHostChanged(): void {
     this.withdrawExternalDirectory();
     this.releaseShellInspector(false);
+    // R28-1：换宿主 / 宿主失联：旧宿主的暖实例立即释放（宿主失配绝不把旧会话 / 旧目录串到新设置）。
+    this.releaseSettingsSurfacePool('host-change');
     this.resetCompatibleClientPlugins();
     this.shellSlotModes = '';
     this.shellBottomMeasured = 0;
@@ -3122,6 +3151,9 @@ struct DesktopWorkspace {
         }
         this.skinHostConnected = true;
         this.beginSkinManagerCheck();
+        // R28-1：插件启停 / 升级 / 安装：推进插件代次并立即释放设置保活池暖实例（旧目录 / 旧插件会话不跨代复用）。
+        this.settingsPoolPluginRevision++;
+        this.releaseSettingsSurfacePool('plugin-change');
         // 插件启停会改变侧栏槽位的第三方注册；复用常驻自举面重读一次命中清单。
         this.rearmSidebarSlotProbe();
         // R25-7：清单变化（安装 / 启停 / 卸载）重查零第三方硬门禁，装完插件立即恢复原版表面。
@@ -10876,8 +10908,112 @@ struct DesktopWorkspace {
   }
 
   private settingsOwnerChanged(): void {
+    // R28-1：owner 代次变化（账号 / 宿主绑定换 owner）时暖实例失效，先释放再递增（不复用旧 owner 整页）。
+    if (this.settingsSurfacePool.isParked()) { this.releaseSettingsSurfacePool('owner-change'); }
     this.settingsOwnerEpoch++;
     if (this.settingsSurfaceReady) { this.refreshSettingsSurface(); }
+  }
+
+  /** R28-1：当前窗口在保活池信号里的归属 token（与 SettingsPane 同一口径：窗口名，缺省 default）。 */
+  private settingsPoolOwner(): string {
+    return settingsSurfacePoolOwnerToken(this.getUIContext().getWindowName());
+  }
+
+  /** R28-1：保活窗口（毫秒）：默认 45s；可由 AppStorage 数值键覆盖并夹在 5–120s 内。 */
+  private settingsPoolKeepAliveMs(): number {
+    const configured: number | undefined = AppStorage.get<number>(SETTINGS_SURFACE_POOL_TIMEOUT_KEY);
+    return resolveSettingsSurfacePoolKeepAliveMs(configured !== undefined ? configured : SETTINGS_SURFACE_POOL_KEEPALIVE_MS);
+  }
+
+  /** R28-1：挂系统内存压力监听；低 / 严重档立即释放暖实例（释放后不留回调）。 */
+  private attachSettingsSurfacePoolMemoryGuard(): void {
+    if (this.settingsPoolMemoryCallbackId >= 0) { return; }
+    const context = this.getUIContext().getHostContext();
+    this.settingsPoolMemoryCallbackId = attachSettingsSurfacePoolMemoryGuard(
+      context as common.UIAbilityContext | undefined,
+      (level: AbilityConstant.MemoryLevel): void => {
+        if (level === AbilityConstant.MemoryLevel.MEMORY_LEVEL_LOW ||
+          level === AbilityConstant.MemoryLevel.MEMORY_LEVEL_CRITICAL) {
+          this.releaseSettingsSurfacePool('memory-pressure');
+        }
+      });
+  }
+
+  /** R28-1：页面销毁时注销内存压力监听。 */
+  private detachSettingsSurfacePoolMemoryGuard(): void {
+    if (this.settingsPoolMemoryCallbackId < 0) { return; }
+    const context = this.getUIContext().getHostContext();
+    detachSettingsSurfacePoolMemoryGuard(context as common.UIAbilityContext | undefined,
+      this.settingsPoolMemoryCallbackId);
+    this.settingsPoolMemoryCallbackId = -1;
+  }
+
+  /** R28-1：保活窗口到点（池内定时器触发，池状态已回 idle）：清信号并销毁暖实例。 */
+  private onSettingsSurfacePoolExpired(content: ComponentContent<DesktopSettingsSurfaceParams>): void {
+    publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+    publishSettingsSurfacePoolCommand('');
+    disposeOverlayContent(content);
+  }
+
+  /** R28-1：释放设置保活池（超时走 onSettingsSurfacePoolExpired；其余释放路径经这里销毁暖实例）。 */
+  private releaseSettingsSurfacePool(reason: 'timeout' | 'background' | 'host-change' | 'owner-change' |
+    'plugin-change' | 'zero-thirdparty' | 'memory-pressure' | 'reopen-failed' | 'destroy' | 'replaced' |
+    'not-eligible' | 'web-intent'): void {
+    const content: ComponentContent<DesktopSettingsSurfaceParams> | undefined =
+      this.settingsSurfacePool.release(reason);
+    publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+    if (content !== undefined) {
+      publishSettingsSurfacePoolCommand('');
+      disposeOverlayContent(content);
+    }
+  }
+
+  /** R28-1：开始新建整页（清掉任何残留暖实例、登记新宿主 / owner / 插件代次、清停放信号）。 */
+  private beginFreshSettingsSurface(ownerEpoch: number): void {
+    this.releaseSettingsSurfacePool('replaced');
+    this.settingsSurfacePool.beginOpen(this.hostUrl, ownerEpoch, this.settingsPoolPluginRevision);
+    publishSettingsSurfacePoolCommand('');
+    publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+  }
+
+  /**
+   * R28-1：取停放中的暖实例（同宿主 / 同 owner / 同插件代次 / 有第三方兼容插件 / 前台）。
+   * 命中：清停放信号、经共享命令驱动目标分区、恢复 R27-1 共享面在场与已回报标记（不触发 A/B 兜底冷启）。
+   */
+  private takePooledSettingsSurface(ownerEpoch: number): ComponentContent<DesktopSettingsSurfaceParams> | undefined {
+    if (!this.settingsSurfacePool.canReuse(this.hostUrl, ownerEpoch, this.settingsPoolPluginRevision,
+      this.compatibleClientPlugins, this.pageActive, this.pageVisible)) { return undefined; }
+    const content: ComponentContent<DesktopSettingsSurfaceParams> | undefined =
+      this.settingsSurfacePool.takeForReuse();
+    if (content === undefined) { return undefined; }
+    publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+    this.issueSettingsPoolSelection();
+    this.acceptSettingsSharedProbePresence(this.hostUrl, true);
+    this.noteSettingsSharedProbeReported();
+    return content;
+  }
+
+  /** R28-1：复用暖实例重开时下发目标分区（与 settingsSurfaceParams().section 同一口径）。 */
+  private issueSettingsPoolSelection(): void {
+    const actions = this.data?.actions;
+    const section: string = actions === undefined && this.settingsSection === DESKTOP_REMOTE_CONNECTION ?
+      'settings.general' : this.settingsSection;
+    this.settingsPoolCommandSerial++;
+    publishSettingsSurfacePoolCommand(encodeSettingsSurfacePoolCommandSignal(this.settingsPoolOwner(),
+      this.settingsPoolCommandSerial, section));
+  }
+
+  /** R28-1：bindSheet 选项（新建与复用暖实例共用同一套尺寸 / 材质 / 消失回调）。 */
+  private settingsSheetOptions(content: ComponentContent<DesktopSettingsSurfaceParams>,
+    size: DesktopSettingsSize): SheetOptions {
+    const material = dialogMaterial();
+    return {
+      preferType: SheetType.CENTER, width: size.width, height: size.height,
+      dragBar: false, showClose: false, radius: LengthMetrics.vp(size.compact ? 0 : 28), systemMaterial: material,
+      maskColor: $r('app.color.desktop_settings_mask'),
+      backgroundColor: material === undefined ? $r('app.color.desktop_settings_surface') : undefined,
+      onDisappear: (): void => { if (this.settingsSurface === content) { this.settingsDismissed(); } }
+    };
   }
 
   private resizeSettingsSurface(): void {
@@ -10916,32 +11052,48 @@ struct DesktopWorkspace {
     // 也不会因为打开失败或中途关闭而丢掉这次加载。
     this.data?.accountNotices.refreshForSettings();
     const ui = this.getUIContext();
-    let opening: ComponentContent<DesktopSettingsSurfaceParams> | undefined;
     try {
       const size = desktopSettingsSize(this.workbenchWidth, this.workbenchHeight);
       this.settingsSurfaceSize = size;
       const ownerEpoch = this.settingsOwnerEpoch;
-      const content = new ComponentContent<DesktopSettingsSurfaceParams>(ui, wrapBuilder(buildDesktopSettingsSurface),
-        this.settingsSurfaceParams());
-      this.settingsSurface = content;
-      opening = content;
-      const material = dialogMaterial();
-      await ui.openBindSheet(content, {
-        preferType: SheetType.CENTER, width: size.width, height: size.height,
-        dragBar: false, showClose: false, radius: LengthMetrics.vp(size.compact ? 0 : 28), systemMaterial: material,
-        maskColor: $r('app.color.desktop_settings_mask'),
-        backgroundColor: material === undefined ? $r('app.color.desktop_settings_surface') : undefined,
-        onDisappear: (): void => { if (this.settingsSurface === content) { this.settingsDismissed(); } }
-      });
+      // R28-1：保活池命中同一宿主 / owner / 插件代次的暖实例 ⇒ 直接复挂同一份 ComponentContent
+      // （不新建整页、不重建 IndexContent / 常驻原版面 C：attach / loadUrl = 0）。
+      let content: ComponentContent<DesktopSettingsSurfaceParams> | undefined =
+        this.takePooledSettingsSurface(ownerEpoch);
+      if (content !== undefined) {
+        this.settingsSurface = content;
+        try {
+          content.update(this.settingsSurfaceParams());
+          await ui.openBindSheet(content, this.settingsSheetOptions(content, size));
+        } catch (_) {
+          // 暖实例复挂失败：释放暖池并回退到新建整页（不让一次复用失败变成设置打不开）。
+          this.settingsSurfacePool.markFailed();
+          this.settingsSurface = undefined;
+          disposeOverlayContent(content);
+          content = undefined;
+          // 复用预先恢复的在场 / 已回报标记一并撤销，重新走首开窗口等待新整页回报。
+          this.settingsSharedProbeReported = false;
+        }
+      }
+      if (content === undefined) {
+        this.beginFreshSettingsSurface(ownerEpoch);
+        const fresh = new ComponentContent<DesktopSettingsSurfaceParams>(ui, wrapBuilder(buildDesktopSettingsSurface),
+          this.settingsSurfaceParams());
+        content = fresh;
+        this.settingsSurface = content;
+        await ui.openBindSheet(content, this.settingsSheetOptions(content, size));
+      }
       if (this.settingsSurface !== content) { return; }
       this.settingsSurfaceReady = true;
+      this.settingsSurfacePool.markOpen();
       if (this.settingsClosing || !this.pageActive) { this.dismissSettingsSurface(content); }
       else {
         if (ownerEpoch !== this.settingsOwnerEpoch) { this.refreshSettingsSurface(); }
         this.resizeSettingsSurface();
       }
     } catch (_) {
-      if (opening === undefined || this.settingsSurface === opening) {
+      if (this.settingsSurface !== undefined) {
+        this.settingsSurfacePool.markFailed();
         this.settingsDismissed();
         if (this.pageActive) { ui.getPromptAction().showToast({ message: $r('app.string.desktop_settings_failed') }); }
       }
@@ -10955,6 +11107,11 @@ struct DesktopWorkspace {
     this.settingsClosingByUser = byUser;
     // R27-1：关闭设置即取消共享设置面缺席兜底 / 掉落接管窗口（重开重新计时）。
     this.endSettingsSharedProbeWindow();
+    // R28-1：关闭即把本轮实例标为保活候选并先发停放信号：C 立刻停表 / 撤销在场（暖实例暂存工作台）；
+    // 消失回调里再按全部闸门决定 park（保活）还是立即 dispose。
+    if (this.settingsSurfacePool.markParking()) {
+      publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), true));
+    }
     if (byUser) { this.settingsUserCloseEpoch += 1; }
     this.settingsRestoreVersion++;
     if (this.settingsSurfaceReady) { this.dismissSettingsSurface(content); }
@@ -10988,6 +11145,11 @@ struct DesktopWorkspace {
         this.settingsClosingByUser = false;
         this.settingsWebSection = '';
         this.settingsWebIntent = '';
+        // R28-1：关闭失败 ⇒ 面板仍在显示：撤销停放候选并清停放信号，C 恢复轮询 / 在场。
+        if (this.settingsSurfacePool.stateName() === 'parking') {
+          this.settingsSurfacePool.cancelParking();
+          publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+        }
       }
     });
   }
@@ -10996,17 +11158,48 @@ struct DesktopWorkspace {
     const content = this.settingsSurface;
     const earlyPage = this.earlyGeneralPage;
     const closedByUser = this.settingsClosingByUser;
+    // R27-1：共享设置面已回报目录 ⇒ 关设置时直接标记自举收尾，避免关闭后再冷启目录自举整页 A；
+    // 未回报过（C 缺席 / 失败）则保持旧兜底路径（A 仍可收尾补读）。
+    const sharedProbeReported: boolean = this.settingsSharedProbeReported;
     this.settingsSurface = undefined;
     this.settingsSurfaceSize = undefined;
     this.settingsSurfaceReady = false;
     this.settingsSizing = false;
     this.settingsClosing = false;
     this.settingsClosingByUser = false;
-    if (content !== undefined) { disposeOverlayContent(content); }
+    // R28-1：关闭设置后不立即销毁，满足全部闸门（真实清单有第三方兼容插件 / 前台 / 同宿主 / 同 owner /
+    // 同插件代次 / C 已回报过目录 / 非跳去 Web 设置 / 池未被释放）时交给工作台保活池隐藏停放；
+    // 任一不满足（含零第三方、被释放作废）照旧立即 dispose（旧行为不回退）。
+    const keepAlive: boolean = content !== undefined && shouldKeepDesktopSettingsSurfacePool({
+      compatibleClientPlugins: this.compatibleClientPlugins,
+      pageActive: this.pageActive,
+      pageVisible: this.pageVisible,
+      hostUrl: this.hostUrl,
+      pooledHostUrl: this.settingsSurfacePool.hostUrlValue(),
+      ownerEpoch: this.settingsOwnerEpoch,
+      pooledOwnerEpoch: this.settingsSurfacePool.ownerEpochValue(),
+      pluginRevision: this.settingsPoolPluginRevision,
+      pooledPluginRevision: this.settingsSurfacePool.pluginRevisionValue(),
+      sharedProbeReported: sharedProbeReported,
+      sharedProbeFallback: this.settingsSharedProbeFallback,
+      leavingToWeb: this.settingsWebSection.length > 0 || this.settingsWebIntent.length > 0,
+      poolReadyToPark: this.settingsSurfacePool.stateName() === 'parking'
+    });
+    let parked: boolean = false;
+    if (keepAlive && content !== undefined) {
+      parked = this.settingsSurfacePool.park(content, this.hostUrl, this.settingsOwnerEpoch,
+        this.settingsPoolPluginRevision, this.settingsPoolKeepAliveMs(),
+        (expired: ComponentContent<DesktopSettingsSurfaceParams>): void => {
+          this.onSettingsSurfacePoolExpired(expired);
+        });
+    }
+    if (!parked && content !== undefined) {
+      this.settingsSurfacePool.clear();
+      publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+      publishSettingsSurfacePoolCommand('');
+      disposeOverlayContent(content);
+    }
     this.settingsOpen = false;
-    // R27-1：共享设置面已回报目录 ⇒ 关设置时直接标记自举收尾，避免关闭后再冷启目录自举整页 A；
-    // 未回报过（C 缺席 / 失败）则保持旧兜底路径（A 仍可收尾补读）。
-    const sharedProbeReported: boolean = this.settingsSharedProbeReported;
     this.endSettingsSharedProbeWindow();
     this.settingsSharedProbeReported = false;
     if (sharedProbeReported) { this.pluginCatalogBootstrapDone = true; }

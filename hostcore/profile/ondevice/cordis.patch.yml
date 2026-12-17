@@ -795,6 +795,25 @@
     - id: dshm-native-plugin-surface
       name: '@deepseek-ai/dshm-native-plugin-surface'
 
+# ⑯ 宿主 client 清单只读 RPC（2026-12-18，R28-2 / M2）
+#
+# 【做什么】`@deepseek-ai/dshm-surface-manifest` 是纯宿主插件（无客户端半边）：
+# 以 TypertRemoteService 注册 `dshmSurface` 服务并暴露只读方法 `manifest`，
+# 即 ArkTS `host.call('dshmSurface/manifest', {})`。它现读上游 `clientModules`
+# 服务的 `graph()`/`graphFor(undefined)`，只返回元数据：rev、release、是否含第三方
+# client、clientEntries（id/inject/immediately/external/isolation）、batches；不返回
+# url、bundle 路径、用户数据或任何凭据。
+#
+# 【为什么要这行】dsh 的 Loader 只装载 profile patch 里声明（或 bundle 自带 patch
+# 声明）的行；只把包落进核心树 node_modules 不会激活服务。行 id 用独立名
+# `dshm-surface-manifest`（与包名同尾，不占用上游 id 空间）。
+#
+# 【恢复/回退】删掉本 insert 行 + pack-core 的 DSHM_PLUGIN_PACKAGES 对应项即可；
+# 原生侧对 RPC 失败按“未知”保守回退旧启发式，因此摘掉该行不会影响启动或已有功能。
+- insert:
+    - id: dshm-surface-manifest
+      name: '@deepseek-ai/dshm-surface-manifest'
+
 # ⑬c2 设备与连接面板（2026-12-07）
 #
 # 设备控制和远程连接由同一客户端插件提供；保持服务依赖与侧栏面板注册一致。

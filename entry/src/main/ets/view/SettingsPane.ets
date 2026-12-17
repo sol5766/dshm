@@ -63,6 +63,9 @@ import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, DesktopDomain
 import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_VERSION_PREFIX, desktopPluginSectionId }
   from '../desktop/DesktopPluginSections';
+import { parseSettingsSurfacePoolCommand, settingsSurfacePoolOwnerToken, settingsSurfacePoolParkedForOwner }
+  from '../desktop/DesktopSettingsSurfacePool';
+import type { DesktopSettingsSurfacePoolCommand } from '../desktop/DesktopSettingsSurfacePool';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
 
@@ -292,6 +295,16 @@ export struct SettingsPane {
    * 已知零第三方（false）时设置壳不武装独立预检面、不预热共享设置面；翻真后恢复调度。
    */
   @StorageProp('dshPluginCompatible') @Watch('onPluginCompatChanged') private pluginCompatible: boolean = false;
+  /**
+   * R28-1：工作台级设置保活池（DesktopSettingsSurfacePool）停放 / 选区分发信号（AppStorage 镜像）。
+   * 关闭设置后暖实例由工作台持有：停放信号为真时立即停表（取消预热 / 预检 / 兜底定时器、撤销共享面在场），
+   * 但保留已挂载的常驻原版面 C 与共享域注册表结论；关闭时真销毁由工作台 dispose 完成。
+   * 复用重开时工作台发命令信号（带 serial 防重放），这里经 onSelectSection 驱动分区切换（不重建 IndexContent）。
+   */
+  @StorageProp('dshSettingsSurfacePoolParked') @Watch('onPoolSignalChanged') private poolSignal: string = '';
+  @StorageProp('dshSettingsSurfacePoolCommand') @Watch('onPoolCommandChanged') private poolCommandSignal: string = '';
+  @State private poolParked: boolean = false;
+  private poolCommandAppliedSerial: number = 0;
   /** 真实槽位注册表（预检页现读 `ctx.slots.entriesOfSlot`；空 = 尚未到达 / 无注册项）。 */
   @State private domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   /** 图标槽已真实就绪（READY 且非空）的分区 id；加载 / 失效 / 空态不在列内，回退原生图标。 */
@@ -822,9 +835,66 @@ export struct SettingsPane {
     if (!this.pluginCompatible) { return false; }
     if (!this.desktopShortcuts) { return false; }
     if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
+    // R28-1：工作台保活池停放（关闭后隐藏保活）期间停表并撤销在场；恢复由信号清除。
+    if (this.poolParkedNow()) { return false; }
     if (!this.domainPanelVisible) { return false; }
     if (!this.pluginSurfaceMounted || this.pluginPrewarmSuspended) { return false; }
     return true;
+  }
+
+  /** R28-1：当前窗口在保活池信号里的归属 token（与工作台同一口径：窗口名，缺省 default）。 */
+  private settingsPoolOwner(): string {
+    return settingsSurfacePoolOwnerToken(this.getUIContext().getWindowName());
+  }
+
+  /** R28-1：实时读停放信号（不依赖 @Watch 在离线树上一定触发；复挂重算同样正确）。 */
+  private poolParkedNow(): boolean {
+    return settingsSurfacePoolParkedForOwner(this.poolSignal, this.settingsPoolOwner());
+  }
+
+  /** R28-1：同步停放状态并执行停放 / 恢复的停表与补登记。 */
+  private syncSettingsPoolSignal(): void {
+    const parked: boolean = this.poolParkedNow();
+    if (parked === this.poolParked) { return; }
+    this.poolParked = parked;
+    this.onPoolParkedChanged();
+  }
+
+  private onPoolSignalChanged(): void {
+    this.syncSettingsPoolSignal();
+  }
+
+  /**
+   * R28-1：保活池停放 / 恢复。
+   * 停放：取消合并刷新 / 延后武装 / 空闲预热 / 域预检收口定时器并撤销共享面在场（暖实例保留不销毁）；
+   * 恢复：补登记在场（C 仍挂载即直接覆盖 A/B）并在可见时走一次既有闸门补拍，不重建任何 surface。
+   */
+  private onPoolParkedChanged(): void {
+    if (this.poolParked) {
+      this.cancelDomainRefresh();
+      this.cancelDomainRegistryArm();
+      this.cancelPluginSurfacePrewarm();
+      this.cancelSharedDomainFallback();
+      this.syncSharedSettingsProbePresence();
+      return;
+    }
+    this.syncSharedSettingsProbePresence();
+    if (this.domainPanelVisible && this.domainPaneAppeared) { this.requestDomainRefresh(); }
+  }
+
+  private onPoolCommandChanged(): void {
+    this.applySettingsPoolCommand();
+  }
+
+  /** R28-1：复用暖实例重开设置时由工作台经共享命令驱动分区选择（同一 SettingsPane / IndexContent，不冷启 C）。 */
+  private applySettingsPoolCommand(): void {
+    const command: DesktopSettingsSurfacePoolCommand | undefined =
+      parseSettingsSurfacePoolCommand(this.poolCommandSignal, this.settingsPoolOwner());
+    if (command === undefined || command.serial <= this.poolCommandAppliedSerial) { return; }
+    this.poolCommandAppliedSerial = command.serial;
+    if (command.section === this.section) { return; }
+    this.notePluginSectionSelected(command.section);
+    this.onSelectSection(command.section);
   }
 
   /**
@@ -896,8 +966,12 @@ export struct SettingsPane {
     }
     this.sharedProbePresenceActive = false;
     this.sharedProbePresenceHost = '';
-    this.sharedDomainRegistryLive = false;
-    this.sharedDomainRegistryMissing = false;
+    // R28-1：保活池停放（关闭后暖实例保留）时保留 C 已给出的域注册表结论，复用重开不再等 12s 兜底；
+    // 真销毁（信号未停放）照旧复位，重开走 R27-1 首开序列。
+    if (!this.poolParkedNow()) {
+      this.sharedDomainRegistryLive = false;
+      this.sharedDomainRegistryMissing = false;
+    }
   }
 
   /**
@@ -1009,6 +1083,8 @@ export struct SettingsPane {
       this.settingsDomainRegistry()
     }.width('100%').height('100%')
       .onAppear((): void => {
+        // R28-1：先按当前停放信号同步（复用暖实例复挂时可能需要恢复停表状态）。
+        this.syncSettingsPoolSignal();
         // 见 `bodyReady`：面板先出来，正文下一帧再建。
         if (!this.bodyReady) { this.bodyReady = true; }
         // 首屏就是第三方分区（恢复上次分区 / 冷启直达）时，惰性闩在首帧就置真。
@@ -1017,6 +1093,10 @@ export struct SettingsPane {
         this.scheduleDomainRegistryArm();
         // R26-1：首帧之后空闲预热第三方原版设置面（仅当真实目录存在插件分区；延迟 900ms）。
         this.schedulePluginSurfacePrewarm();
+        // R28-1：复用暖实例重开时按共享命令驱动目标分区（不重建 IndexContent / 不冷启 C）。
+        this.applySettingsPoolCommand();
+        // R27-1：已挂载 C 的共享面在场重登记（复用重开不再等 A 缺席兜底）。
+        this.syncSharedSettingsProbePresence();
         // 再次 onAppear（隐藏后复显且组件未销毁）补一次一次性再探测；首次挂载已有首轮预检。
         if (this.domainPaneAppeared) { this.requestDomainRefresh(); }
         else { this.domainPaneAppeared = true; }
@@ -1884,6 +1964,7 @@ export struct SettingsPane {
         sharedSettingsProbe: true,
         hiddenPollActive: this.sharedSettingsProbeServing(),
         sharedProbeRefresh: this.sharedProbeRefreshToken,
+        poolParked: this.poolParkedNow(),
         onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean): void => {
           this.acceptSharedDomainRegistry(rows, available);
         },

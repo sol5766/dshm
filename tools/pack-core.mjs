@@ -1418,6 +1418,13 @@ const DSHM_PLUGIN_PACKAGES = [
    */
   { name: '@deepseek-ai/dshm-cloud-sync', dir: 'dshm-cloud-sync' },
   { name: '@deepseek-ai/dshm-native-plugin-surface', dir: 'dshm-native-plugin-surface' },
+  // 宿主 client 清单只读 RPC（2026-12-18，R28-2 / M2；见 hostcore/plugins/dshm-surface-manifest/lib/index.js 头注）：
+  // 上游 `@deepseek-ai/dsh-client-modules` 的 graph()/graphFor() 只有宿主内部可读、没有 RPC 端点；
+  // 本插件用 TypertRemoteService + SRC 描述符暴露 `dshmSurface/manifest`（只返回 rev/release/
+  // hasThirdPartyClient/clientEntries/batches 元数据，不含 url/路径/用户数据/凭据）。原生侧下一轮按
+  // 它的 rev 缓存探针结果、按 hasThirdPartyClient 精确门禁。`lib/index.js` 需在核心树里才能解析
+  // `@deepseek-ai/dsh-typert-protocol`；profile ⑯ 的 insert 行负责让 Loader 装载它。
+  { name: '@deepseek-ai/dshm-surface-manifest', dir: 'dshm-surface-manifest' },
   /*
    * 工作区目录选择流程（2026-12-14）：核心 0.3.0 把三个 `directoryFlow` 槽位
    * 的注册职责从 native 包挪到了 `directory-picker-auto` 的 client；端侧必须禁用

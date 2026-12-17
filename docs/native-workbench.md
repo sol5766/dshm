@@ -1236,3 +1236,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：设置打开预热后再点 DevEco Code 约 1s 出现完整华为账号页；关闭重开立即滚动点击约 6.98s（C 冷启仍在）。3→1 为代码/门禁静态证据；R27-2/3 仅门禁/编译，未真机测进度/推理焦点。首击未开设置、第二击正常（可能窗口稳定前，未确认回归）。 
 - **仍开放**：C 冷启约 7s；M2 宿主 `dsh-client-modules.graph()` RPC + rev 缓存（稳态 0 隐藏页）、M3 关设置后保活/预热池；原生快速路径命中率低；多非空出口整页等。 
 - **证据**：`dist/acceptance/20261218-r27-*`、`20261217-r27-lead/`、`20261217-r27-device/`、`agent-tasks-r27/`。
+
+### 2026-12-18 第 28 轮（续一百一十四）：设置关闭保活池 + 宿主 client manifest RPC
+
+- **基线**：`codex/arkts-ui` @ `b216620b`。R28-1 新 `DesktopSettingsSurfacePool.ets` 将设置原版 surface 的 ComponentContent 在关闭 bindSheet 后隐藏停放 45s（可配 5–120s），停放时 `poolParked` 使预热/域预检/兜底停表，`canMeasureDocument=false/stop`，不用 enabled(false)；重开复用同 content（报告 attach/loadUrl=0）；超时/隐藏/换宿主/owner 变化/插件启停升级/零第三方/内存压力/Web 设置跳转/销毁等释放并清理；保留 R27-1 A/B 回退与零第三方。首开前工作台级后台预热因 ArkWeb 在 bindSheet overlay ComponentContent 树中、不能迁移到工作台页面树且另起会多第二份整页，未实现。R28-2 host `@deepseek-ai/dshm-surface-manifest` 插件提供 owner-only Typert 远程 `dshmSurface/manifest`（`clientModules.graphFor(undefined)`，`{rev,release,hasThirdPartyClient,thirdPartyClientIds,clientEntries(不含url/凭据),batches}`），注册 pack-core 与 ondevice patch；未接 native。R28-3 只读给出 native 接线/rev 缓存/失效矩阵/T1–T6 方案。 
+- **收口/构建**：2 新门禁；全量 **598 步/614 次调用/604 通过/10 项既有环境基线**；check-gate-inventory 601 步/350 脚本/414 检查；dead-code/design-tokens/settings-write 0；改动 `.ets` 仅 Workspace 既有 app_name 基线；core 重打成功 sha `c0cdebf7…`/130.9MB，resfile 41/41、core-zip 校验、manifest RPC gate 通过；default `25.784 s`、phone `17.325 s`；update-device rc=0；身份 restore。 
+- **真机**：进入插件设置→关闭→45s 内重开并点 DevEco Code，点击后 1.5s 见华为账号页（R27 无池冷开立即点约 6.98s）；未直接读 attach 计数；首次打开/工作台级预热仍缺。R28-2 未 native 接线，未做真机 RPC/p95。 
+- **仍开放**：M2 原生接线（dshcompat endpoint、rev 缓存、按 rev 跳过整页探针）、工作台级首开预热/首次打开 C 冷启、原生快速路径低命中；任意第三方 React 不能达 ArkUI 原生帧率。 
+- **证据**：`dist/acceptance/20261218-r28-*`、`20261217-r28-lead/`、`20261217-r28-device/`、`agent-tasks-r28/`。
