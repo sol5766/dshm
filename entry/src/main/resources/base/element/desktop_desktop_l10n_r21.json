@@ -1,0 +1,64 @@
+{
+  "string": [
+    {
+      "name": "desktop_l10n_r21_host_unsupported_action",
+      "value": "当前宿主协议不提供此操作"
+    },
+    {
+      "name": "desktop_l10n_r21_host_bytes_unsupported",
+      "value": "当前宿主协议不支持文件字节读取"
+    },
+    {
+      "name": "desktop_l10n_r21_schedule_conflict",
+      "value": "任务已在其他窗口修改，请刷新后重试"
+    },
+    {
+      "name": "desktop_l10n_r21_schedule_execution_pending",
+      "value": "任务已在排队或运行"
+    },
+    {
+      "name": "desktop_l10n_r21_schedule_not_found",
+      "value": "任务或投递记录已变化，请刷新后重试"
+    },
+    {
+      "name": "desktop_l10n_r21_host_request_failed",
+      "value": "宿主请求失败"
+    },
+    {
+      "name": "desktop_l10n_r21_host_application_failed",
+      "value": "宿主未能应用修改"
+    },
+    {
+      "name": "desktop_l10n_r21_host_overridden",
+      "value": "当前配置覆盖了本次操作"
+    },
+    {
+      "name": "desktop_l10n_r21_host_cancelled",
+      "value": "操作已取消"
+    },
+    {
+      "name": "desktop_l10n_r21_reference_workspace",
+      "value": "工作区"
+    },
+    {
+      "name": "desktop_l10n_r21_unnamed_session",
+      "value": "未命名会话"
+    },
+    {
+      "name": "desktop_l10n_r21_plan_title",
+      "value": "计划"
+    },
+    {
+      "name": "desktop_l10n_r21_unnamed_activity",
+      "value": "未命名"
+    },
+    {
+      "name": "desktop_l10n_r21_tool_call_fallback",
+      "value": "工具调用"
+    },
+    {
+      "name": "desktop_l10n_r21_diff_fragment",
+      "value": "工具记录的改动片段"
+    }
+  ]
+}

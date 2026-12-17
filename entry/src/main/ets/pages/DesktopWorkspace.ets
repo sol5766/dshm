@@ -11992,6 +11992,8 @@ struct DesktopWorkspace {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image($r('app.media.dsh_workspace_search_outline')).width(this.sidebarCollapsed ? 18 : 14)
         .height(this.sidebarCollapsed ? 18 : 14).supportSvg2(true).accessibilityLevel('no')
+        // WebUI WorkspaceBrowser.module.css:78/208：`.sectionHeader`/`.searchExpanded` 图标随 label-tertiary。
+        .colorFilter($r('sys.color.font_tertiary'))
     }.key('desktopWorkspaceSearchToggle').id('desktopWorkspaceSearchToggle')
       .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
       .padding(0).borderRadius(this.sidebarCollapsed ? 12 : 8).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(this.ready)
@@ -12009,10 +12011,13 @@ struct DesktopWorkspace {
     Row({ space: 5 }) {
       Image($r('app.media.dsh_workspace_search_outline')).width(11).height(11)
         .supportSvg2(true).accessibilityLevel('no')
+        // WebUI WorkspaceBrowser.module.css:208/252/262-264：字段图标与占位 label-tertiary，输入字 label-primary。
+        .colorFilter($r('sys.color.font_tertiary'))
       TextInput({ text: this.query, placeholder: $r('app.string.desktop_workspace_search_placeholder') })
         // WebUI WorkspaceBrowser.module.css:241-260 `.searchInput{font-size:13;line-height:18}`。
         .key('desktopWorkspaceSearch').id('desktopWorkspaceSearch').height(28).layoutWeight(1).fontSize(13).maxLength(500)
         .padding(0).backgroundColor(Color.Transparent)
+        .fontColor($r('sys.color.font_primary')).placeholderColor($r('sys.color.font_tertiary'))
         .accessibilityText($r('app.string.desktop_workspace_search_placeholder'))
         .onChange((value: string): void => { this.query = desktopWorkspaceSearchQuery(value); })
         .onBlur((): void => { if (this.searchOpen && !this.query.trim()) { this.closeSearch(); } })

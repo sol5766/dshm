@@ -238,7 +238,7 @@
     },
     {
       "name": "perm_vibrate_reason",
-      "value": "Provide subtle haptic feedback when copying, pasting, or starting and stopping meeting recording; gracefully degrade when vibration is unavailable"
+      "value": "Provide light tactile feedback when copying, pasting, or starting and stopping meeting recording; degrade automatically when unavailable"
     },
     {
       "name": "perm_get_network_info_reason",

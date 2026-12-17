@@ -450,11 +450,14 @@ export struct DesktopCordisControl {
     if (this.rows.length > 0) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 8 }) {
+          // R21-2：WebUI `CordisPanel.module.css:19-35` `.badge{color:label-primary}`，图标随 currentColor。
           Image($r('app.media.dsh_cordis_plugin_outline'))
             .width(this.collapsed ? 18 : 16).height(this.collapsed ? 18 : 16).supportSvg2(true)
+            .colorFilter($r('sys.color.font_primary'))
             .draggable(false).accessibilityLevel('no')
           if (!this.collapsed) {
-            Text('Cordis Plugin').fontSize(Fs.SECONDARY).layoutWeight(1).maxLines(1)
+            Text('Cordis Plugin').fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+              .layoutWeight(1).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text($r('app.string.desktop_cordis_count', this.runningCount())).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))

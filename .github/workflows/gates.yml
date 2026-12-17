@@ -2176,6 +2176,54 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-phone-profile-strings-r20.mjs --self-test
 
+      - name: 门禁 · check-entry-webapp-r21（entry WebApp 返回胶囊箭头着色 + 选择器/渲染退出中文本地化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-entry-webapp-r21.mjs
+
+      - name: 自检 · check-entry-webapp-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-entry-webapp-r21.mjs --self-test
+
+      - name: 门禁 · check-plugin-dark-r21（NavCell 去描边/hover、重试蓝、AddMenu hover、Cordis 入口、Schedule chip hover）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-dark-r21.mjs
+
+      - name: 自检 · check-plugin-dark-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-dark-r21.mjs --self-test
+
+      - name: 门禁 · check-settings-dark-r21（设置 tab hover、Workspace 搜索 token、CloudSync 登录、Timeline 开关）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-dark-r21.mjs
+
+      - name: 自检 · check-settings-dark-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-dark-r21.mjs --self-test
+
+      - name: 门禁 · check-desktop-l10n-r21（Desktop 6 文件兜底中文本地化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-l10n-r21.mjs
+
+      - name: 自检 · check-desktop-l10n-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-l10n-r21.mjs --self-test
+
+      - name: 门禁 · check-phone-visual-r21（手机系统背景/主按钮反色/门禁覆盖）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-visual-r21.mjs
+
+      - name: 自检 · check-phone-visual-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-visual-r21.mjs --self-test
+
+      - name: 门禁 · check-shared-string-parity-r21（entry↔phone/tablet 共享字符串对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-shared-string-parity-r21.mjs
+
+      - name: 自检 · check-shared-string-parity-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-shared-string-parity-r21.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

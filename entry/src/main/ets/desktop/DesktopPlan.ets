@@ -1,7 +1,22 @@
+import { common } from '@kit.AbilityKit';
 import { projectSessionPage } from 'appstate';
 import { getBoolean, getNumber, getRecord, getString, parseJson, RemoteFailure, RpcResult, rpcFail, rpcOk } from 'connection';
 import { SESSION_EVENTS_ENDPOINT, SESSION_PAGE_ENDPOINT } from 'dshcompat';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import type { DesktopHostActions } from './DesktopHostActions';
+
+/** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源；无资源回落英文。 */
+function desktopPlanText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 export const DESKTOP_PLAN_INVALID_ADDRESS: string = 'plan/invalid-address';
 export const DESKTOP_PLAN_NOT_FOUND: string = 'plan/not-found';
@@ -29,7 +44,8 @@ export interface DesktopPlanReview {
 
 export function desktopPlanTitle(markdown: string): string {
   const first = markdown.trim().split('\n', 1)[0] ?? '';
-  return first.replace(new RegExp('^#{1,6}\\s+'), '').trim() || '计划';
+  return first.replace(new RegExp('^#{1,6}\\s+'), '').trim() ||
+    desktopPlanText($r('app.string.desktop_l10n_r21_plan_title'), 'Plan');
 }
 
 const SUBMITTED_PLAN_HEADING: RegExp = new RegExp('^#\\s+(\\S[^\\r\\n]*)');

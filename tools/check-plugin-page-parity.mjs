@@ -365,12 +365,14 @@ function hostProblemHarness(source) {
     const field = isRecord(value) ? value[key] : undefined;
     return isRecord(field) ? field : undefined;
   };
-  const detail = new Function('getString', 'getRecord', ...keys,
+  const rStub = (name) => ({ id: name });
+  const actionTextStub = (key, fallback) => fallback;
+  const detail = new Function('getString', 'getRecord', '$r', 'desktopHostActionText', ...keys,
     `return function desktopHostProblemDetail(result) {${detailBody}};`)(
-    getString, getRecord, ...Object.values(HOST_KEYS));
-  const build = new Function('getString', 'getRecord', 'desktopHostProblemDetail', ...keys,
+    getString, getRecord, rStub, actionTextStub, ...Object.values(HOST_KEYS));
+  const build = new Function('getString', 'getRecord', 'desktopHostProblemDetail', '$r', 'desktopHostActionText', ...keys,
     `return function desktopHostProblem(result, text) {${body}};`);
-  const problem = build(getString, getRecord, detail, ...Object.values(HOST_KEYS));
+  const problem = build(getString, getRecord, detail, rStub, actionTextStub, ...Object.values(HOST_KEYS));
   return { detail, problem };
 }
 
@@ -393,9 +395,11 @@ function pluginHostHarness(hostSource, textSource) {
     const field = isRecord(value) ? value[key] : undefined;
     return isRecord(field) ? field : undefined;
   };
-  const detail = new Function('getString', 'getRecord', ...keys,
+  const rStub = (name) => ({ id: name });
+  const actionTextStub = (key, fallback) => fallback;
+  const detail = new Function('getString', 'getRecord', '$r', 'desktopHostActionText', ...keys,
     `return function desktopHostProblemDetail(result) {${detailBody}};`)(
-    getString, getRecord, ...Object.values(HOST_KEYS));
+    getString, getRecord, rStub, actionTextStub, ...Object.values(HOST_KEYS));
   const resource = new Function('$r', ...keys,
     `return function desktopPluginHostResource(kind) {${resourceBody}};`)(
     (name) => ({ id: name }), ...Object.values(HOST_KEYS));
@@ -428,7 +432,7 @@ function hostProblemFailures(hostProblem) {  const failures = [];
     'EACCES: host said no');
   check('失败且无 message 用插件文案', hostProblem({ ok: false, error: {} }, plugin), 'plugin:request-failed');
   check('失败且无 error 用插件文案', hostProblem({ ok: false }, plugin), 'plugin:request-failed');
-  check('非插件默认中文（请求失败）', hostProblem({ ok: false }), '宿主请求失败');
+  check('非插件默认兜底（请求失败）', hostProblem({ ok: false }), 'The host request failed');
   check('failed 无 message 用插件文案',
     hostProblem({ ok: true, value: { 'application': 'failed', 'error': {} } }, plugin), 'plugin:application-failed');
   check('failed 宿主 message 优先',
@@ -439,14 +443,17 @@ function hostProblemFailures(hostProblem) {  const failures = [];
     hostProblem({ ok: true, value: { 'application': 'overridden' } }, plugin), 'plugin:overridden');
   check('cancelled 无 message 用插件文案',
     hostProblem({ ok: true, value: { 'application': 'cancelled' } }, plugin), 'plugin:cancelled');
-  check('非插件默认中文（覆盖）', hostProblem({ ok: true, value: { 'application': 'overridden' } }),
-    '当前配置覆盖了本次操作');
-  check('非插件默认中文（取消）', hostProblem({ ok: true, value: { 'application': 'cancelled' } }), '操作已取消');
-  check('非插件默认中文（应用失败）', hostProblem({ ok: true, value: { 'application': 'failed' } }), '宿主未能应用修改');
+  check('非插件默认兜底（覆盖）', hostProblem({ ok: true, value: { 'application': 'overridden' } }),
+    'A higher-priority configuration overrode this change');
+  check('非插件默认兜底（取消）', hostProblem({ ok: true, value: { 'application': 'cancelled' } }),
+    'The operation was cancelled');
+  check('非插件默认兜底（应用失败）', hostProblem({ ok: true, value: { 'application': 'failed' } }),
+    'The host could not apply the change');
   check('无 application 保持空串', hostProblem({ ok: true, value: {} }, plugin), '');
-  check('日程冲突仍走共享中文（非插件）',
-    hostProblem({ ok: true, value: { 'code': 'schedule_conflict' } }, plugin), '任务已在其他窗口修改，请刷新后重试');
-  check('解析器空串时仍给出非空中文兜底（绝不误显示成功）', hostProblem({ ok: false }, () => ''), '宿主请求失败');
+  check('日程冲突仍走共享兜底（非插件）',
+    hostProblem({ ok: true, value: { 'code': 'schedule_conflict' } }, plugin),
+    'The task was modified in another window. Refresh and try again.');
+  check('解析器空串时仍给出非空兜底（绝不误显示成功）', hostProblem({ ok: false }, () => ''), 'The host request failed');
   return { failures, count };
 }
 
@@ -688,6 +695,11 @@ export function collectProblems(input) {
   }
   if (!hostActions.includes(HOST_DETAIL_SIGNATURE)) {
     problems.push('desktopHostProblem 没有共享的 detail 分支（插件无法在保留宿主原文的同时拿到兜底键）');
+  }
+  if (!hostActions.includes('function desktopHostActionText(key: Resource, fallback: string): string {') ||
+    !hostActions.includes('context.resourceManager.getStringSync(key.id)') ||
+    !hostActions.includes('return fallback;')) {
+    problems.push('desktopHostActionText 丢失 getStringSync(.id) 资源读取或英文兜底');
   }
   for (const [name, key] of Object.entries(HOST_KEYS)) {
     if (!hostActions.includes(`export const ${name}: string = '${key}';`)) {
@@ -1080,9 +1092,14 @@ function main() {
           "return { text: result.error?.message || '', kind: '' };"); },
       },
       {
-        name: '非插件默认兜底被翻成英文',
+        name: '非插件默认兜底被翻成中文',
         mutate: (value) => { value.texts.hostActions = value.texts.hostActions.replace(
-          "text === undefined ? '宿主请求失败'", "text === undefined ? 'The host request failed'"); },
+          "'The host request failed'", "'宿主请求失败'"); },
+      },
+      {
+        name: '宿主动作兜底回退非 .id 查找',
+        mutate: (value) => { value.texts.hostActions = value.texts.hostActions.replace(
+          'getStringSync(key.id)', 'getStringSync(key)'); },
       },
       {
         name: '非插件调用点擅自加第二参',

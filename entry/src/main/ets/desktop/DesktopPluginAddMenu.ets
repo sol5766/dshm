@@ -27,6 +27,8 @@ export struct DesktopPluginAddMenu {
   @State private open: boolean = false;
   @State private hovered: boolean = false;
   @State private moreHovered: boolean = false;
+  /** R21-2：弹层行（WebUI `Menu.module.css` `.item:hover`）自绘 hover 的归属行 key。 */
+  @State private hoverRow: string = '';
   @State private creator: DesktopPluginCreatorState = DesktopPluginCreatorState.CHECKING;
   private revision: number = 0;
   private focusTimer: number = -1;
@@ -89,11 +91,19 @@ export struct DesktopPluginAddMenu {
     }
   }
 
+  private rowEnabled(creatorRow: boolean): boolean {
+    return this.canAdd && (!creatorRow || this.creator === DesktopPluginCreatorState.AVAILABLE);
+  }
+
   @Builder
   private MenuRow(id: string, title: Resource, icon: Resource, creatorRow: boolean) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 10 }) {
+        // WebUI `Menu.module.css:295` `.itemIcon{color:var(--dsw-alias-menu-icon)}`：亮 neutral-bluish-800 /
+        // 暗 label-primary-dimmed。无新增资源，取现有 label-primary-dimmed（暗 #EBEEF2 与真源同值；
+        // 亮 #151517 比真源 #353638 略深一档，仍比烘焙 label-secondary 更贴近菜单图标档）。
         Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+          .colorFilter($r('app.color.desktop_surface_label_primary_dimmed'))
         Column({ space: 2 }) {
           Text(title).fontSize(Fs.SECONDARY).lineHeight(20).fontColor($r('sys.color.font_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -102,13 +112,21 @@ export struct DesktopPluginAddMenu {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%')
     }.key(id).id(id).width('100%').height(72).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
-      .enabled(this.canAdd && (!creatorRow || this.creator === DesktopPluginCreatorState.AVAILABLE))
+      .enabled(this.rowEnabled(creatorRow))
+      // WebUI `Menu.module.css:223-228` `.item:hover{background:interactive-bg-hover}`：自绘 6%/8% wash，
+      // 关闭系统 hover 灰底（HoverEffect.None）；禁用行不亮 hover。
+      .backgroundColor(this.hoverRow === id && this.rowEnabled(creatorRow) ?
+        $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick((): void => {
         if (creatorRow) { this.create(); }
         else { this.install(); }
-      }).hoverEffect(HoverEffect.Auto)
+      }).hoverEffect(HoverEffect.None)
+      .onHover((hovered: boolean): void => {
+        if (hovered && this.rowEnabled(creatorRow)) { this.hoverRow = id; }
+        else if (this.hoverRow === id) { this.hoverRow = ''; }
+      })
   }
 
   @Builder

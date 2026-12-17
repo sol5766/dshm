@@ -1,8 +1,23 @@
 import { accessibility } from '@kit.AccessibilityKit';
+import { common } from '@kit.AbilityKit';
 import { getArray, getString, parseJson } from 'connection';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { desktopFocusBox } from './DesktopFocus';
+
+/** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源；无资源回落英文。 */
+function desktopArchiveActivityText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 export enum DesktopArchiveFilter {
   HIDE = 'default',
@@ -35,7 +50,8 @@ export function desktopArchiveActivity(details: string, sessionId: string): Desk
     if (!kind) { continue; }
     const names: string[] = [];
     for (const item of getArray(entry, 'items') ?? []) {
-      names.push(getString(item, 'label') || getString(item, 'id') || '未命名');
+      names.push(getString(item, 'label') || getString(item, 'id') ||
+        desktopArchiveActivityText($r('app.string.desktop_l10n_r21_unnamed_activity'), 'Unnamed'));
     }
     activity.push({ kind: kind, names: names });
   }

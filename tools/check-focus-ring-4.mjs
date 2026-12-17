@@ -221,7 +221,7 @@ export function judge(src) {
     ['.enabled(this.canWrite() && !this.discussionDraft.busy && this.discussionDraft.text.trim().length > 0)\n              .focusOnTouch(false).focusBox(desktopFocusBox())', '讨论保存钮'],
     [".key('desktopTimelineDiscuss').height(30).enabled(this.canWrite() && !this.discussionDraft.busy)\n            .focusOnTouch(false).focusBox(desktopFocusBox())", '讨论切换钮'],
     [".accessibilityText($r('app.string.desktop_a11y_timeline_fold', task.title)).onClick", '折叠钮焦点环前置锚点'],
-    [".key('desktopTimelineDiscussionHistoryToggle').height(34).borderRadius(7)\n          .focusOnTouch(false).focusBox(desktopFocusBox())", '讨论历史开关'],
+    ["}.key('desktopTimelineDiscussionHistoryToggle').constraintSize({ minHeight: 30 })\n          // WebUI timeline.css:243 `summary`：min-height 30 / padding 4 6 / radius-md 12。\n          .padding({ top: 4, bottom: 4, left: 6, right: 6 }).borderRadius(Radius.M)\n          .focusOnTouch(false).focusBox(desktopFocusBox())", '讨论历史开关'],
     ['.enabled(index >= 0 && index < this.view.trees.length)\n      .focusOnTouch(false).focusBox(desktopFocusBox())', '树切换箭头'],
     ["Button(tree.title, { buttonStyle: ButtonStyleMode.TEXTUAL }).width('100%').key('desktopTimelineTree')\n              .focusOnTouch(false).focusBox(desktopFocusBox())", '树标题菜单钮'],
     [".key('desktopTimelineTreeMenu').accessibilityText($r('app.string.desktop_timeline_tree_options'))\n            .focusOnTouch(false).focusBox(desktopFocusBox())", '树更多菜单钮'],

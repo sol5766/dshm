@@ -49,7 +49,7 @@ import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback } from '@kit.ArkUI';
 import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
-import { BackgroundTransfer } from 'platform';
+import { BackgroundTransfer, SemanticColor } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
 import { finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS } from 'dshcompat';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
@@ -8225,7 +8225,7 @@ struct WebApp {
               Button(root.label)
                 .fontSize(Fs.CAPTION)
                 .backgroundColor(index === this.workspaceBrowserRootIndex
-                  ? $r('sys.color.background_primary') : $r('sys.color.background_secondary'))
+                  ? SemanticColor.BG : SemanticColor.BG_SECONDARY)
                 .fontColor(index === this.workspaceBrowserRootIndex
                   ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
                 /* AR-15：根切换暴露选中态（读屏可听出当前根，而非只靠颜色） */
@@ -8275,7 +8275,7 @@ struct WebApp {
                 .width('100%')
                 .padding(Sp.S)
                 .borderRadius(Radius.S)
-                .backgroundColor($r('sys.color.background_primary'))
+                .backgroundColor(SemanticColor.BG)
                 .accessibilityRole(AccessibilityRoleType.BUTTON)
                 .accessibilityText(name)
                 .focusable(true)
@@ -8305,14 +8305,14 @@ struct WebApp {
           Row({ space: Sp.S }) {
             Button($r('app.string.desktop_webapp_up_one_level'))
               .layoutWeight(1)
-              .backgroundColor($r('sys.color.background_primary'))
+              .backgroundColor(SemanticColor.BG)
               .fontColor($r('sys.color.font_primary'))
               .onClick(() => {
                 this.workspaceBrowserUp();
               })
             Button($r('app.string.desktop_webapp_new_folder'))
               .layoutWeight(1)
-              .backgroundColor($r('sys.color.background_primary'))
+              .backgroundColor(SemanticColor.BG)
               .fontColor($r('sys.color.font_primary'))
               .onClick(() => {
                 this.workspaceBrowserCreate();
@@ -8323,13 +8323,19 @@ struct WebApp {
           Row({ space: Sp.S }) {
             Button($r('app.string.desktop_common_cancel'))
               .layoutWeight(1)
-              .backgroundColor($r('sys.color.background_secondary'))
+              .backgroundColor(SemanticColor.BG_SECONDARY)
               .fontColor($r('sys.color.font_primary'))
               .onClick(() => {
                 this.closeWorkspaceBrowser({ path: null, error: '' });
               })
             Button($r('app.string.desktop_webapp_use_this_folder'))
               .layoutWeight(1)
+              /* R21-5（R20 dark #6）：手机无 desktop_action_fill 资源且本轮不新增色键；
+                 用现有系统主文字色作反色主按钮底、app 启动底色作反色字（浅黑底白字 / 深白底深字），
+                 与桌面主按钮同口径（对标 #0F1115/#FFFFFF 18.90:1、#F9FAFB/#151517 17.45:1），
+                 避免默认系统蓝胶囊。 */
+              .backgroundColor($r('sys.color.font_primary'))
+              .fontColor($r('app.color.start_window_background'))
               .onClick(() => {
                 this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });
               })
@@ -8339,7 +8345,7 @@ struct WebApp {
         .width('100%')
         .padding(Sp.L)
         .borderRadius(Radius.L)
-        .backgroundColor($r('sys.color.background_secondary'))
+        .backgroundColor(SemanticColor.BG_SECONDARY)
       }
       .width('100%')
       .constraintSize({ maxHeight: '100%' })
@@ -8839,7 +8845,7 @@ struct WebApp {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .padding(24)
-        .backgroundColor($r('sys.color.background_primary'))
+        .backgroundColor($r('app.color.start_window_background'))
         .expandSafeArea(
           this.handheld ? [SafeAreaType.SYSTEM] : this.bottomSafeAreaTypes(),
           this.handheld ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : this.bottomSafeAreaEdges())

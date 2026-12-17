@@ -1,6 +1,21 @@
+import { common } from '@kit.AbilityKit';
 import { fileReferencesEndpoint, projectFileReferences, projectSessionReferences, sessionReferencesEndpoint } from 'appstate';
 import { getArray, getString } from 'connection';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
+
+/** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源；无资源回落英文。 */
+function desktopReferencesText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 export function desktopRecallLabels(source?: Object): string[] {
   if (getString(source, 'kind') !== 'session-reference') { return []; }
@@ -92,7 +107,8 @@ export function desktopReferenceCrumbs(token?: DesktopReferenceToken): DesktopRe
   if (token === undefined) { return []; }
   const slash = token.query.lastIndexOf('/');
   if (slash < 0) { return []; }
-  const result: DesktopReferenceCrumb[] = [{ label: '工作区', text: token.quoted ? '@"' : '@' }];
+  const result: DesktopReferenceCrumb[] = [{ label: desktopReferencesText(
+    $r('app.string.desktop_l10n_r21_reference_workspace'), 'Workspace'), text: token.quoted ? '@"' : '@' }];
   const parts = token.query.slice(0, slash).split('/').filter((part: string): boolean => part !== '');
   let path = token.query.startsWith('/') ? '/' : '';
   for (const part of parts) {
@@ -122,7 +138,8 @@ export async function desktopReferenceChoices(host: DesktopHostActions, sessionI
       detail: slash < 0 ? '' : path.slice(0, slash), mention: '' });
   }
   for (const row of sessions) {
-    rows.push({ id: row.insert, kind: row.kind, path: '', label: row.label || '未命名会话',
+    rows.push({ id: row.insert, kind: row.kind, path: '',
+      label: row.label || desktopReferencesText($r('app.string.desktop_l10n_r21_unnamed_session'), 'Untitled session'),
       detail: row.detail, mention: row.insert });
   }
   const error = fileReply.ok || sessionReply?.ok ? '' : desktopHostProblem(fileReply);

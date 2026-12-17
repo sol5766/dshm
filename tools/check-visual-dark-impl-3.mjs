@@ -324,7 +324,7 @@ function judge(t) {
     need('schedule', ".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))",
       '日程页签选中 business/未选 label-tertiary（R11-3 修正 R9-9 回归）');
     // R11-3（D10-15）：日程筛选页签 active 底为 interactive-bg-hover（desktop_surface_hover），非系统 comp_background_tertiary。
-    need('schedule', ".backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '日程筛选页签选中底 hover 令牌');
+    need('schedule', ".backgroundColor(this.filter === item || this.filterHover === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)", '日程筛选页签选中底 hover 令牌');
     absent('schedule', 'sys.color.comp_background_tertiary', '日程筛选页签不得残留系统 tertiary 底');
     // R12-1 #8：选中底线改为 2px 圆角 Row + offset y1 外探 0.5 底线（Timeline Tab 既有写法）。
     need('schedule', "if (selected) {\n          Row().width('100%').height(2).borderRadius(2)",
@@ -418,7 +418,7 @@ if (process.argv.includes('--self-test')) {
     ['files', (t) => t.replace(".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", ".width('100%').padding(16)"), /分隔\/工作簿问题块 warning 底/],
     ['files', (t) => t.replace("Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')", "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).width('100%')"), /分隔预览提示/],
     ['schedule', (t) => t.replace(".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))", ".fontColor(selected ? $r('sys.color.brand') : $r('sys.color.font_secondary'))"), /日程页签选中/],
-    ['schedule', (t) => t.replace(".backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)", ".backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)"), /日程筛选页签选中底/],
+    ['schedule', (t) => t.replace(".backgroundColor(this.filter === item || this.filterHover === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)", ".backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)"), /日程筛选页签选中底/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

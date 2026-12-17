@@ -209,6 +209,14 @@ export struct SettingsPane {
    */
   @State private hoveredChipId: string = '';
   /**
+   * 插件接口分区视图分段 tab 上当前 hover 的段 key（空串 = 无）。
+   *
+   * WebUI SegmentedControl.module.css:60-64 `.tab:hover:not(:disabled){color:label-primary}`：
+   * hover 只提升前景到 label-primary、不改轨道/指示块底色，因此走状态切字色 +
+   * `HoverEffect.None`，不让系统灰底胶囊叠在分段轨道上。
+   */
+  @State private hoveredPluginViewTab: string = '';
+  /**
    * 插件接口分区的视图选择：`true` = 原生字段，`false` = 原版 Web UI。
    *
    * 只是**用户选择**，真正的分支还要看当前是否能投影出可呈现字段：
@@ -1262,7 +1270,9 @@ export struct SettingsPane {
             // WebUI SegmentedControl.module.css:48-50 `.tab`：13/20/500。
             Text($r('app.string.desktop_plugin_fields_native'))
               .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(FontWeight.Medium).maxLines(1) // token-exempt: WebUI SegmentedControl .tab 13/20
-              .fontColor(this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+              // WebUI SegmentedControl.module.css:60-64：`:hover:not(:disabled)` 前景提升到 label-primary。
+              .fontColor(this.useNativePluginFields() || this.hoveredPluginViewTab === 'native' ?
+                $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
           }
             .key('desktopPluginViewNative').id('desktopPluginViewNative').height(28)
             .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
@@ -1270,19 +1280,31 @@ export struct SettingsPane {
             .accessibilitySelected(this.useNativePluginFields())
             .backgroundColor(this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (hovered) { this.hoveredPluginViewTab = 'native'; }
+              else if (this.hoveredPluginViewTab === 'native') { this.hoveredPluginViewTab = ''; }
+            })
             .onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(true, event))
             .onClick((): void => { this.pluginInterfaceNative = true; })
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
             // WebUI SegmentedControl.module.css:48-50 `.tab`：13/20/500。
             Text($r('app.string.desktop_plugin_fields_web'))
               .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(FontWeight.Medium).maxLines(1) // token-exempt: WebUI SegmentedControl .tab 13/20
-              .fontColor(!this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+              // WebUI SegmentedControl.module.css:60-64：`:hover:not(:disabled)` 前景提升到 label-primary。
+              .fontColor(!this.useNativePluginFields() || this.hoveredPluginViewTab === 'web' ?
+                $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
           }
             .key('desktopPluginViewWeb').id('desktopPluginViewWeb').height(28)
             .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
             .accessibilitySelected(!this.useNativePluginFields())
             .backgroundColor(!this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (hovered) { this.hoveredPluginViewTab = 'web'; }
+              else if (this.hoveredPluginViewTab === 'web') { this.hoveredPluginViewTab = ''; }
+            })
             .onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(false, event))
             .onClick((): void => { this.pluginInterfaceNative = false; })
         }.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))

@@ -1,0 +1,48 @@
+{
+  "string": [
+    {
+      "name": "desktop_webapp_pick_unavailable",
+      "value": "原生目录选择器不可用（桥 __DSHM_BRIDGES__.startPick 未注册）"
+    },
+    {
+      "name": "desktop_webapp_pick_timeout",
+      "value": "目录选择超时（未收到系统选择器结果）"
+    },
+    {
+      "name": "desktop_webapp_pick_not_started",
+      "value": "目录选择器未能启动（状态：%s）"
+    },
+    {
+      "name": "desktop_webapp_pick_watchdog_timeout",
+      "value": "目录选择超时：系统选择器未在 25 秒内返回结果"
+    },
+    {
+      "name": "desktop_webapp_pick_failed",
+      "value": "目录选择失败：%s"
+    },
+    {
+      "name": "desktop_webapp_browser_failed",
+      "value": "内置工作区浏览器失败：%s"
+    },
+    {
+      "name": "desktop_webapp_picker_substituted_handheld",
+      "value": "所选目录（%s）没能建立跨启动的目录授权（%s）：手机/平板上选择器给的授权只对本次运行有效，重启后宿主会读不到它；已改用本应用在系统下载目录下的专属目录"
+    },
+    {
+      "name": "desktop_webapp_picker_substituted_desktop",
+      "value": "所选目录（%s）没能建立跨启动的目录授权（%s），且宿主现在也写不进它；已改用本应用在系统下载目录下的专属目录"
+    },
+    {
+      "name": "desktop_webapp_default_workspace_failed",
+      "value": "默认工作区无法建立：%s"
+    },
+    {
+      "name": "desktop_webapp_new_folder_prefix",
+      "value": "工作区-"
+    },
+    {
+      "name": "desktop_webapp_render_exit",
+      "value": "页面渲染进程异常退出（%s）"
+    }
+  ]
+}

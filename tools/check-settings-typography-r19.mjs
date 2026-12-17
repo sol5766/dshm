@@ -58,10 +58,13 @@ export function judge(t) {
       need(seg.includes('.constraintSize({ minWidth: 64, maxWidth: 220 })'), '✗ surface：导航钮 min/max 宽度约束回退');
       need(seg.includes('.padding({ top: 9, bottom: 9, left: 12, right: 16 }).borderRadius(Radius.M)'),
         '✗ surface：导航钮内距 9 16 9 12 / r12 几何回退');
-      need(seg.includes(".backgroundColor(this.selected === row.id ? $r('app.color.desktop_settings_nav_selected') : Color.Transparent)"),
-        '✗ surface：导航钮选中态底色回退');
-      need(seg.includes(".border({ width: this.selected === row.id ? 0 : 0.5, color: $r('app.color.workspace_border') })"),
-        '✗ surface：导航钮描边回退');
+      // R21-2：`.navCell{border:none}` 未选中行不再画 0.5px 描边；`:hover` 走 desktop_surface_hover 自绘 wash。
+      need(seg.includes(".backgroundColor(this.selected === row.id ? $r('app.color.desktop_settings_nav_selected') :\n                (this.sectionHover === row.id ? $r('app.color.desktop_surface_hover') : Color.Transparent))"),
+        '✗ surface：导航钮选中态底色/未选中 hover 底回退');
+      need(!seg.includes('.border('), '✗ surface：导航钮应无描边（.navCell border:none，R21-2）');
+      need(seg.includes('.hoverEffect(HoverEffect.None)') &&
+        seg.includes('.onHover((hovered: boolean): void => {\n                if (hovered) { this.sectionHover = row.id; }\n                else if (this.sectionHover === row.id) { this.sectionHover = \'\'; }\n              })'),
+        '✗ surface：导航钮 hover 自绘（HoverEffect.None + sectionHover）回退');
       need(seg.includes('.accessibilitySelected(this.selected === row.id)') &&
         seg.includes('.accessibilityText(safeDesktopNativePluginLabel(row.label, row.id))') &&
         seg.includes('.onClick((): void => { this.choose(row.id); })'),
@@ -95,10 +98,14 @@ export function judge(t) {
         need(new RegExp(`\\.key\\('${key}'\\)\\.id\\('${key}'\\)\\.height\\(28\\)\\n\\s+\\.constraintSize\\(\\{ minWidth: 72 \\}\\)\\.padding\\(\\{ left: 16, right: 16 \\}\\)\\.borderRadius\\(Radius\\.S\\)`).test(seg),
           `✗ settings：分段 tab ${key} 应为 padding 0 16 / r8（minWidth 72 保持）`);
       }
-      need(seg.includes(".fontColor(this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))"),
-        '✗ settings：原生 tab 文字颜色（选中 label-primary / 未选 label-secondary）回退');
-      need(seg.includes(".fontColor(!this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))"),
-        '✗ settings：Web tab 文字颜色（选中 label-primary / 未选 label-secondary）回退');
+      // R21-3：选中态或 hover 前景提升到 label-primary。
+      need(seg.includes(".fontColor(this.useNativePluginFields() || this.hoveredPluginViewTab === 'native' ?\n                $r('sys.color.font_primary') : $r('sys.color.font_secondary'))"),
+        '✗ settings：原生 tab 文字颜色（选中/hover label-primary / 未选 label-secondary）回退');
+      need(seg.includes(".fontColor(!this.useNativePluginFields() || this.hoveredPluginViewTab === 'web' ?\n                $r('sys.color.font_primary') : $r('sys.color.font_secondary'))"),
+        '✗ settings：Web tab 文字颜色（选中/hover label-primary / 未选 label-secondary）回退');
+      need(seg.includes('.hoverEffect(HoverEffect.None)') &&
+        seg.includes("this.hoveredPluginViewTab = 'native';") && seg.includes("this.hoveredPluginViewTab = 'web';"),
+        '✗ settings：分段 tab hover 自绘（HoverEffect.None + hoveredPluginViewTab）回退');
       need((seg.match(/\.backgroundColor\((?:!)?this\.useNativePluginFields\(\) \? \$r\('app\.color\.desktop_surface_layer1'\) : Color\.Transparent\)/g) || []).length === 2,
         '✗ settings：分段 tab 选中指示块底色（desktop_surface_layer1）回退');
       need((seg.match(/\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/g) || []).length === 2,
@@ -191,6 +198,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       ['NavCell 丢行高 22', FILES.surface, navOld, '.fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal)', /导航钮文案/],
       ['NavCell 回 h32', FILES.surface, '.height(40)\n              .constraintSize({ minWidth: 64, maxWidth: 220 })', '.height(32)\n              .constraintSize({ minWidth: 64, maxWidth: 220 })', /导航钮高度/],
       ['NavCell 丢 ellipsis', FILES.surface, '.maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })', '', /单行省略/],
+      ['NavCell 回描边', FILES.surface, '.hoverEffect(HoverEffect.None)\n              .onHover((hovered: boolean): void => {\n                if (hovered) { this.sectionHover = row.id; }', ".border({ width: 0.5, color: $r('app.color.workspace_border') })\n              .hoverEffect(HoverEffect.None)\n              .onHover((hovered: boolean): void => {\n                if (hovered) { this.sectionHover = row.id; }", /导航钮应无描边/],
+      ['NavCell 丢 hover 自绘', FILES.surface, '.hoverEffect(HoverEffect.None)\n              .onHover((hovered: boolean): void => {\n                if (hovered) { this.sectionHover = row.id; }', '.onHover((hovered: boolean): void => {\n                if (hovered) { this.sectionHover = row.id; }', /hover 自绘/],
+      ['分段 tab hover 前景回退', FILES.settings, "this.useNativePluginFields() || this.hoveredPluginViewTab === 'native' ?", 'this.useNativePluginFields() ?', /原生 tab 文字颜色/],
       ['分段 tab 原生回 12', FILES.settings, nativeText, "Text($r('app.string.desktop_plugin_fields_native'))\n              .fontSize(12)", /desktopPluginViewNative/],
       ['分段 tab 原生丢 500', FILES.settings, nativeText, "Text($r('app.string.desktop_plugin_fields_native'))\n              .fontSize(Fs.COMPACT).lineHeight(20).maxLines(1)", /desktopPluginViewNative/],
       ['分段 tab Web 回 12/400', FILES.settings,

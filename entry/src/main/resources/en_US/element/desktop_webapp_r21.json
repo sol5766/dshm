@@ -1,0 +1,48 @@
+{
+  "string": [
+    {
+      "name": "desktop_webapp_pick_unavailable",
+      "value": "Native folder picker is unavailable (bridge __DSHM_BRIDGES__.startPick is not registered)"
+    },
+    {
+      "name": "desktop_webapp_pick_timeout",
+      "value": "Folder selection timed out (no result from the system picker)"
+    },
+    {
+      "name": "desktop_webapp_pick_not_started",
+      "value": "Folder picker could not start (state: %s)"
+    },
+    {
+      "name": "desktop_webapp_pick_watchdog_timeout",
+      "value": "Folder selection timed out: the system picker did not return a result within 25 seconds"
+    },
+    {
+      "name": "desktop_webapp_pick_failed",
+      "value": "Folder selection failed: %s"
+    },
+    {
+      "name": "desktop_webapp_browser_failed",
+      "value": "Built-in workspace browser failed: %s"
+    },
+    {
+      "name": "desktop_webapp_picker_substituted_handheld",
+      "value": "The selected folder (%s) could not be granted access across restarts (%s): on phones and tablets the grant from the picker is valid only for this run, so the host cannot read it after a restart. Switched to this app's own folder under the system Downloads folder."
+    },
+    {
+      "name": "desktop_webapp_picker_substituted_desktop",
+      "value": "The selected folder (%s) could not be granted access across restarts (%s), and the host cannot write to it right now either. Switched to this app's own folder under the system Downloads folder."
+    },
+    {
+      "name": "desktop_webapp_default_workspace_failed",
+      "value": "Could not set up the default workspace: %s"
+    },
+    {
+      "name": "desktop_webapp_new_folder_prefix",
+      "value": "Workspace-"
+    },
+    {
+      "name": "desktop_webapp_render_exit",
+      "value": "The page renderer exited unexpectedly (%s)"
+    }
+  ]
+}

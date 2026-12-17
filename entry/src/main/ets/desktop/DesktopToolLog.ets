@@ -1,5 +1,7 @@
+import { common } from '@kit.AbilityKit';
 import { makeItem, projectWireRecord, ToolState, TrajectoryItem, TrajectoryKind } from 'appstate';
 import { getArray, getBoolean, getNumber, getRecord, getString, parseJson, stringifyJson } from 'connection';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import { desktopCordisAction, desktopCordisCard, desktopCordisRunKey } from './DesktopCordisCards';
 import type { DesktopCordisCard } from './DesktopCordisCards';
 import { readDesktopTimelineReceipt } from './DesktopTimelineReceipt';
@@ -11,6 +13,19 @@ import type { DesktopSkillToolResult, DesktopSkillToolView } from './DesktopSkil
 import { desktopQuestionExit } from './DesktopQuestionExit';
 import type { DesktopQuestionExit } from './DesktopQuestionExit';
 import type { DesktopTranscriptItem } from './DesktopConversation';
+
+/** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源；无资源回落英文。 */
+function desktopToolLogText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 interface ApprovalToolCall {
   sequence: number;
@@ -265,7 +280,8 @@ export class DesktopToolLog {
     const call = entry.call;
     const result = entry.result;
     const item = makeItem(entry.id, TrajectoryKind.TOOL, call?.at ?? result?.at ?? 0);
-    item.toolName = call?.toolName || result?.toolName || '工具调用';
+    item.toolName = call?.toolName || result?.toolName ||
+      desktopToolLogText($r('app.string.desktop_l10n_r21_tool_call_fallback'), 'Tool call');
     item.toolArgs = call?.toolArgs || result?.toolArgs || '';
     item.toolOutput = result?.toolOutput ?? '';
     item.toolState = result?.toolState ?? ToolState.RUNNING;

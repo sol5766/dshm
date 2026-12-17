@@ -58,6 +58,7 @@ export struct DesktopCloudSyncSettings {
   @State private progress: TaskProgress = initialProgress('upload');
   @State private busy: boolean = false;
   @State private loginBusy: boolean = false;
+  @State private signInHovered: boolean = false;
   @State private running: boolean = false;
   @State @Watch('noticeChanged') private notice: ResourceStr = '';
   @State private noticeError: boolean = false;
@@ -389,7 +390,14 @@ export struct DesktopCloudSyncSettings {
       Button(this.loginBusy ? $r('app.string.desktop_cloud_signing_in') : $r('app.string.desktop_cloud_login'))
         .key('desktopCloudSignIn').id(SIGN_IN_FOCUS_ID).fontSize(Fs.COMPACT).height(34).enabled(!this.loginBusy)
         .focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.confirmLogin(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.confirmLogin(); })
+        // WebUI Button.module.css:36-44 primary：label-primary 底（desktop_action_fill）、反色字、hover primary-hover。
+        .backgroundColor(this.signInHovered && !this.loginBusy ?
+          $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+        .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        .borderRadius(Radius.M).opacity(this.loginBusy ? 0.4 : 1)
+        .onHover((hovered: boolean): void => { this.signInHovered = hovered; })
+        .hoverEffect(HoverEffect.None)
     }
   }
 

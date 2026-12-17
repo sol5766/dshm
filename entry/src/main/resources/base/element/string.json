@@ -394,7 +394,7 @@
     },
     {
       "name": "perm_read_pasteboard_reason",
-      "value": "用户主动执行粘贴时读取剪贴板纯文本并插入当前输入框；不会后台读取、读取图片或上传剪贴板内容"
+      "value": "用户主动使用“编辑-粘贴”时，读取系统剪贴板中的纯文本并插入当前输入框；不会后台读取、读取图片或上传剪贴板内容"
     },
     {
       "name": "perm_documents_directory_reason",

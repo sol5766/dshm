@@ -1,4 +1,6 @@
+import { common } from '@kit.AbilityKit';
 import { Connection, getArray, getBoolean, getField, getRecord, getString, RemoteFailure, RpcCancellation, rpcFail } from 'connection';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import type { DuplexStream, PluginDetailFile, RpcResult, StreamSink } from 'connection';
 import { argsFor, MODEL_CATALOG_ENDPOINT, REMOTE_ACCESS_FOLLOW_ENDPOINT, SKILLS_LIST_ENDPOINT, TIMELINE_EDIT_ROUTE } from 'dshcompat';
 import { desktopChangeSummary, desktopFileDiff, DesktopChangeSummary, DesktopDiff } from './DesktopArtifacts';
@@ -21,6 +23,22 @@ export enum DesktopArtifactOpenOutcome {
 
 const MAX_APPLICATION_ICONS: number = 34;
 const MAX_CHANGE_DIFFS: number = 32;
+
+/**
+ * 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源（跟随应用语言）；
+ * 读不到资源时回落英文，不在英文环境回落中文。
+ */
+function desktopHostActionText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 // Count both projections of the 5,000-line WebUI comparison limit.
 const MAX_CACHED_CHANGE_DIFF_ROWS: number = 10000;
 const MAX_CACHED_CHANGE_DIFF_TEXT: number = 256 * 1024;
@@ -456,7 +474,9 @@ export class DesktopHostActions {
     cancellation?: RpcCancellation): Promise<RpcResult> {
     const args = argsFor(endpoint, body);
     if (args === undefined) {
-      return rpcFail(new RemoteFailure('unsupported', '当前宿主协议不提供此操作', ''));
+      return rpcFail(new RemoteFailure('unsupported',
+        desktopHostActionText($r('app.string.desktop_l10n_r21_host_unsupported_action'),
+          'The current host protocol does not provide this action'), ''));
     }
     return this.connection.call(endpoint, args,
       { timeoutMs: optionsTimeoutMs, responseLimit: responseLimit, sensitiveBody: sensitiveBody,
@@ -474,7 +494,9 @@ export class DesktopHostActions {
     const body: Record<string, Object> = { 'workspaceFileScopeId': sessionId, 'path': path, 'options': options };
     const args = argsFor(endpoint, body);
     if (args === undefined) {
-      return Promise.resolve(rpcFail(new RemoteFailure('unsupported', '当前宿主协议不支持文件字节读取', '')));
+      return Promise.resolve(rpcFail(new RemoteFailure('unsupported',
+        desktopHostActionText($r('app.string.desktop_l10n_r21_host_bytes_unsupported'),
+          'The current host protocol does not support reading file bytes'), '')));
     }
     return this.connection.call(endpoint, args, { byteAttachment: true, responseLimit: limit + 64 * 1024,
       sensitiveBody: true, timeoutMs: timeoutMs });
@@ -634,13 +656,16 @@ export function desktopHostProblemDetail(result: RpcResult): DesktopHostProblemD
   const value = result.value;
   const code = getString(value, 'code');
   if (code === 'schedule_conflict') {
-    return { text: '任务已在其他窗口修改，请刷新后重试', kind: '' };
+    return { text: desktopHostActionText($r('app.string.desktop_l10n_r21_schedule_conflict'),
+      'The task was modified in another window. Refresh and try again.'), kind: '' };
   }
   if (code === 'schedule_execution_pending') {
-    return { text: '任务已在排队或运行', kind: '' };
+    return { text: desktopHostActionText($r('app.string.desktop_l10n_r21_schedule_execution_pending'),
+      'The task is already queued or running'), kind: '' };
   }
   if (code === 'schedule_not_found' || code === 'delivery_cursor_not_found') {
-    return { text: '任务或投递记录已变化，请刷新后重试', kind: '' };
+    return { text: desktopHostActionText($r('app.string.desktop_l10n_r21_schedule_not_found'),
+      'The task or delivery record has changed. Refresh and try again.'), kind: '' };
   }
   const outcome = getString(value, 'application');
   if (outcome === 'failed' || outcome === 'overridden' || outcome === 'cancelled') {
@@ -660,16 +685,24 @@ export function desktopHostProblem(result: RpcResult, text?: DesktopHostProblemT
   const detail = desktopHostProblemDetail(result);
   if (detail.text !== '') { return detail.text; }
   if (detail.kind === DESKTOP_HOST_PROBLEM_REQUEST_FAILED) {
-    return text === undefined ? '宿主请求失败' : (text(DESKTOP_HOST_PROBLEM_REQUEST_FAILED) || '宿主请求失败');
+    const fallback = desktopHostActionText($r('app.string.desktop_l10n_r21_host_request_failed'),
+      'The host request failed');
+    return text === undefined ? fallback : (text(DESKTOP_HOST_PROBLEM_REQUEST_FAILED) || fallback);
   }
   if (detail.kind === DESKTOP_HOST_PROBLEM_OVERRIDDEN) {
-    return text === undefined ? '当前配置覆盖了本次操作' : (text(DESKTOP_HOST_PROBLEM_OVERRIDDEN) || '当前配置覆盖了本次操作');
+    const fallback = desktopHostActionText($r('app.string.desktop_l10n_r21_host_overridden'),
+      'A higher-priority configuration overrode this change');
+    return text === undefined ? fallback : (text(DESKTOP_HOST_PROBLEM_OVERRIDDEN) || fallback);
   }
   if (detail.kind === DESKTOP_HOST_PROBLEM_CANCELLED) {
-    return text === undefined ? '操作已取消' : (text(DESKTOP_HOST_PROBLEM_CANCELLED) || '操作已取消');
+    const fallback = desktopHostActionText($r('app.string.desktop_l10n_r21_host_cancelled'),
+      'The operation was cancelled');
+    return text === undefined ? fallback : (text(DESKTOP_HOST_PROBLEM_CANCELLED) || fallback);
   }
   if (detail.kind === DESKTOP_HOST_PROBLEM_APPLICATION_FAILED) {
-    return text === undefined ? '宿主未能应用修改' : (text(DESKTOP_HOST_PROBLEM_APPLICATION_FAILED) || '宿主未能应用修改');
+    const fallback = desktopHostActionText($r('app.string.desktop_l10n_r21_host_application_failed'),
+      'The host could not apply the change');
+    return text === undefined ? fallback : (text(DESKTOP_HOST_PROBLEM_APPLICATION_FAILED) || fallback);
   }
   return '';
 }

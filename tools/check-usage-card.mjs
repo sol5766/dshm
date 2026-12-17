@@ -17,9 +17,9 @@
  *   ④ 主应用推送器（`CardStateWatcher.ets`）：轮询状态文件 → formProvider.updateForm（只对已登记 formId）。
  *   ⑤ form_config.json：名称/源码路径/2*2+2*4/动态/周期刷新。
  *
- * 【对照臂】12 个变异体（摘余额查询 / 摘用量聚合 / 改 form src / 摘推送 / 把"余额可用"判据写反 /
+ * 【对照臂】13 个变异体（摘余额查询 / 摘用量聚合 / 改 form src / 摘推送 / 把"余额可用"判据写反 /
  * 重开系统定时刷新 / 轮询恢复 2s / 去掉条形图 / 背景改回纯黑 / 摘掉 data-row-key 直达 /
- * 更新失败也记成功 / 四档 token 恢复 number 绑定）都必须判红。
+ * 更新失败也记成功 / 四档 token 恢复 number 绑定 / 拆掉 !useBalance 条件让四档条始终显示）都必须判红。
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -79,8 +79,9 @@ function inspect(files) {
   ok(ui.includes("@LocalStorageProp('usageToday') usageToday: string = '0'") &&
     ui.includes('private usageNumber(value: string): number'),
     '卡片 UI：四档 token 按字符串接收并显式转 number（防真机全 0）');
-  ok(ui.includes('if (this.useBalance)') && ui.includes('this.usageBar('),
-    '卡片 UI：余额行按需显示 + 四档用量条形图始终显示');
+  ok(/if \(this\.useBalance\)/.test(ui) &&
+    /if \(!this\.useBalance\) \{\s*Divider\(\)\.color\(HarmonyColor\.DIVIDER\)\s*this\.usageBar\(\$r\('app\.string\.platform_card_today'\), this\.usageNumber\(this\.usageToday\)\)\s*this\.usageBar\(\$r\('app\.string\.platform_card_5h'\), this\.usageNumber\(this\.usage5h\)\)\s*this\.usageBar\(\$r\('app\.string\.platform_card_7d'\), this\.usageNumber\(this\.usage7d\)\)\s*this\.usageBar\(\$r\('app\.string\.platform_card_30d'\), this\.usageNumber\(this\.usage30d\)\)\s*\}/.test(ui),
+    '卡片 UI：有余额只显示余额；余额不可用（!useBalance）才显示四档 token 用量条形图（R16 F11）');
   ok(ui.includes('backgroundColor(HarmonyColor.SURFACE_RAISED)'),
     '卡片 UI：表面色令牌随系统深浅（P0-1 令牌化，不再是裸值白底/纯黑）');
   ok(ui.includes('private barWidth(value: number): string') && ui.includes('backgroundColor(HarmonyColor.APP_ACCENT)'),
@@ -212,6 +213,16 @@ const arms = [
     files: {
       ...files,
       state: files.state.replace("'usageToday': String(state.usage.today)", "'usageToday': state.usage.today"),
+    },
+  },
+  {
+    name: 'M：拆掉 !useBalance 条件（四档条退回始终显示，有余额也挤在卡片里）',
+    files: {
+      ...files,
+      ui: files.ui.replace(
+        /if \(!this\.useBalance\) \{\s*Divider\(\)\.color\(HarmonyColor\.DIVIDER\)/,
+        'if (true) {\n        Divider().color(HarmonyColor.DIVIDER)',
+      ),
     },
   },
 ];

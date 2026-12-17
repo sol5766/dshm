@@ -1405,7 +1405,9 @@ export struct DesktopTimelinePane {
               .rotate({ angle: this.browse.discussionOpen ? 90 : 0 }).accessibilityLevel('no')
             Text($r('app.string.desktop_timeline_discussion_history', this.controlAnnotations().length)).fontSize(Fs.COMPACT)
           }
-        }.key('desktopTimelineDiscussionHistoryToggle').height(34).borderRadius(7)
+        }.key('desktopTimelineDiscussionHistoryToggle').constraintSize({ minHeight: 30 })
+          // WebUI timeline.css:243 `summary`：min-height 30 / padding 4 6 / radius-md 12。
+          .padding({ top: 4, bottom: 4, left: 6, right: 6 }).borderRadius(Radius.M)
           .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.saveBrowse({ tree: this.browse.tree, folded: this.browse.folded,
             discussionOpen: !this.browse.discussionOpen }); }).hoverEffect(HoverEffect.Auto)

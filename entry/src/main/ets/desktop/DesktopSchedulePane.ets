@@ -392,6 +392,8 @@ export struct DesktopSchedulePane {
   @State private clearConfirmHovered: boolean = false;
   @State private createHovered: boolean = false;
   @State private createMoreHovered: boolean = false;
+  /** R21-2：列表筛选 chip（WebUI `TaskManagerPage.module.css` `.filterTab:hover`）自绘 hover 的归属项。 */
+  @State private filterHover: string = '';
   /** 最近一次已播报的列表状态（目录错误 / 搜索失败 / 空态），避免同一文案重复播报。 */
   private announcedList: string = '';
 
@@ -2171,17 +2173,26 @@ export struct DesktopSchedulePane {
       // 14/22 字号，选中项用 interactive-bg-hover 底色；.filterTabs 的 chip 间距 12，整组左对齐。
       Row({ space: 12 }) {
         ForEach(['active', 'paused', 'ended', 'all'], (item: string): void => {
+          // R21-2：WebUI `TaskManagerPage.module.css:181-185` `.filterTab:hover{background:interactive-bg-hover}`；
+          // 选中底保持同一档；未选中 hover 用 desktop_surface_hover 自绘 wash，关闭系统灰底（HoverEffect.None）。
           Button(this.statusLabel(item), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopScheduleFilter-' + item).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontSize(Fs.SECONDARY).fontColor(this.filter === item ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
-            .backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-            .accessibilitySelected(this.filter === item).focusBox(desktopFocusBox()).focusOnTouch(false)
+            .backgroundColor(this.filter === item || this.filterHover === item ?
+              $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (hovered) { this.filterHover = item; }
+              else if (this.filterHover === item) { this.filterHover = ''; }
+            })
+            .accessibilitySelected(this.filter === item)
             .onClick((): void => {
               this.takePendingLocation();
               this.filter = item;
               this.refilter();
               this.syncListAnnouncement();
-            }).hoverEffect(HoverEffect.Auto)
+            })
         }, (item: string): string => item)
       // E2 D-M9：筛选行下留 14（TaskManagerPage.module.css:148-154 .filters margin-bottom:14）。
       }.width('100%').justifyContent(FlexAlign.Start).margin({ bottom: 14 })

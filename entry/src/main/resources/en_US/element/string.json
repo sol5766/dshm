@@ -378,7 +378,7 @@
     },
     {
       "name": "perm_read_pasteboard_reason",
-      "value": "Read plain text from the clipboard only after the user chooses Paste; never read in the background, read images, or upload clipboard content"
+      "value": "Read plain text from the system clipboard only when the user invokes Edit > Paste, then insert it into the focused input; the app never reads the clipboard in the background, reads images, or uploads clipboard contents"
     },
     {
       "name": "perm_documents_directory_reason",

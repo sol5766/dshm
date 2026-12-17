@@ -2212,6 +2212,8 @@ export struct DesktopNativePluginSurface {
   /** 已经下发过的 `presetSection`：同一拍只发一次，文档重载时清空。 */
   private presetSectionSent: string = '';
   @State private selected: string = '';
+  /** R21-2：设置分区导航格（`SettingsRoot .navCell:hover`）自绘 hover 的归属 id；离开即清空。 */
+  @State private sectionHover: string = '';
   /**
    * 右侧坞页面报告的**当前活跃 Web 页签** id；只在受验证的同源快照里同步，
    * 重启 / 失败即清空，保证按钮显示的就是最近一次可信快照里的那一个页签。
@@ -7145,9 +7147,10 @@ export struct DesktopNativePluginSurface {
               .padding({ left: 24, right: 24 })
           }
           if (this.surfaceState === STATE_FAILED) {
+            // R21-2 / R19 #6：通用 Button.md（Button.module.css:2-25）h36 / radius-md 12 / 14-22 / padding 0 14。
             Button($r('app.string.desktop_native_plugin_surface_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
-              .key('desktopNativePluginSurfaceRetry').height(36).fontSize(Fs.COMPACT)
-              .constraintSize({ minWidth: 72 }).padding({ left: 14, right: 14 }).borderRadius(10)
+              .key('desktopNativePluginSurfaceRetry').height(36).fontSize(Fs.SECONDARY)
+              .constraintSize({ minWidth: 72 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
               .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
               .fontColor($r('sys.color.font_primary'))
               .onClick((): void => { this.reload(); })
@@ -7237,8 +7240,16 @@ export struct DesktopNativePluginSurface {
               .constraintSize({ minWidth: 64, maxWidth: 220 })
               .padding({ top: 9, bottom: 9, left: 12, right: 16 }).borderRadius(Radius.M)
               // WebUI `SettingsRoot.module.css:173-200`：选中项中性灰底 + label-primary 字，不用系统 brand 蓝。
-              .backgroundColor(this.selected === row.id ? $r('app.color.desktop_settings_nav_selected') : Color.Transparent)
-              .border({ width: this.selected === row.id ? 0 : 0.5, color: $r('app.color.workspace_border') })
+              // R21-2：`.navCell{border:none}` —— 未选中行不再画 0.5px 描边；
+              // `:hover{background:interactive-bg-hover}` —— 未选中 hover 走 desktop_surface_hover 自绘 wash，
+              // 关闭系统 20% 灰底（HoverEffect.None）。选中态底色优先，不被 hover 覆盖。
+              .backgroundColor(this.selected === row.id ? $r('app.color.desktop_settings_nav_selected') :
+                (this.sectionHover === row.id ? $r('app.color.desktop_surface_hover') : Color.Transparent))
+              .hoverEffect(HoverEffect.None)
+              .onHover((hovered: boolean): void => {
+                if (hovered) { this.sectionHover = row.id; }
+                else if (this.sectionHover === row.id) { this.sectionHover = ''; }
+              })
               .accessibilitySelected(this.selected === row.id)
               .accessibilityText(safeDesktopNativePluginLabel(row.label, row.id))
               .onClick((): void => { this.choose(row.id); })

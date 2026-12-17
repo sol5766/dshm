@@ -1,5 +1,20 @@
+import { common } from '@kit.AbilityKit';
 import { DiffLine, DiffLineKind, diffLines } from 'appstate';
 import { getArray, getBoolean, getField, getNumber, getRecord, getString, isStringArray, parseJson, toStringArray } from 'connection';
+import { OPEN_LINK_CTX_KEY } from 'platform';
+
+/** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源；无资源回落英文。 */
+function desktopArtifactsText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 export interface DesktopDeliveredFile {
   id: string;
@@ -259,7 +274,8 @@ export function desktopFileDiff(value?: Object, showNumbers: boolean = true): De
     if (oldNumber < 0 || newNumber < 0 || oldLines < 0 || newLines < 0 || raw === undefined || !isStringArray(raw)) {
       return undefined;
     }
-    const title = showNumbers ? `@@ -${oldNumber},${oldLines} +${newNumber},${newLines} @@` : '工具记录的改动片段';
+    const title = showNumbers ? `@@ -${oldNumber},${oldLines} +${newNumber},${newLines} @@` :
+      desktopArtifactsText($r('app.string.desktop_l10n_r21_diff_fragment'), 'Changes recorded by the tool');
     rows.push({ id: rows.length, title: title });
     split.push({ id: split.length, title: title });
     const removed: DesktopDiffCell[] = [];

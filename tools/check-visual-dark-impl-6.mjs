@@ -210,7 +210,7 @@ function judge(t) {
     need('overview', "Span('\\u200A').fontSize(16).accessibilityLevel('no') // 1px 间距（timeline.css:91）", '% 前 1px 间距');
 
     need('schedule', ".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))", '未选详情页签 label-tertiary');
-    need('schedule', ".backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '筛选页签选中底 surface_hover');
+    need('schedule', ".backgroundColor(this.filter === item || this.filterHover === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)", '筛选页签选中底 surface_hover');
     absent('schedule', 'sys.color.comp_background_tertiary', '不得残留系统 tertiary 底');
 
     need('addProvider', 'this.hoveredMode === key && this.modeEnabled(mode)', '分段钮 hover 字色');
@@ -322,7 +322,7 @@ if (process.argv.includes('--self-test')) {
     ['overview', (t) => t.replace(".width('100%').alignItems(VerticalAlign.Top).margin({ bottom: 16 })", ".width('100%').margin({ bottom: 16 })"), /标题行顶对齐/],
     ['overview', (t) => t.replace("Span('\\u200A').fontSize(16).accessibilityLevel('no') // 1px 间距（timeline.css:91）\n          ", ''), /% 前 1px 间距/],
     ['schedule', (t) => t.replace(".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))", ".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))"), /未选详情页签 label-tertiary/],
-    ['schedule', (t) => t.replace(".backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)", ".backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)"), /筛选页签选中底|不得残留系统 tertiary 底/],
+    ['schedule', (t) => t.replace(".backgroundColor(this.filter === item || this.filterHover === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)", ".backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)"), /筛选页签选中底|不得残留系统 tertiary 底/],
     ['addProvider', (t) => t.replace('this.hoveredMode === key && this.modeEnabled(mode)', 'false'), /分段钮 hover 字色/],
     ['addProvider', (t) => t.replace('.opacity(this.modeEnabled(mode) ? 1 : 0.4)', ''), /分段钮禁用 0\.4/],
     ['addProvider', (t) => t.replace('.animation({ duration: 160, curve: Curve.Ease })', ''), /分段选中 160ms 过渡/],

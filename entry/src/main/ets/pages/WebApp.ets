@@ -684,6 +684,15 @@ function pluginCompatScript(): string {
 
 const PICKER_SHIM_JS: string = `(function () {
   var pending = {};
+  /*
+   * 【第 21 轮 R21-1：错误文案随系统语言】三条 reject 原因优先读注入的
+   * globalThis.__DSHM_PICK_TEXT__（由 localizedShimScripts 在注入期拼装，值来自
+   * desktop_webapp_pick_* 资源）；取不到时用 ASCII 英文兜底，模板内不再写死中文。
+   */
+  function pickText(key, fallback) {
+    var t = globalThis.__DSHM_PICK_TEXT__;
+    return t && typeof t[key] === 'string' && t[key].length > 0 ? t[key] : fallback;
+  }
   globalThis.__DSH_DIR_PICKER_RESOLVE__ = function (id, result) {
     var entry = pending[id];
     if (!entry) { return; }
@@ -705,7 +714,7 @@ const PICKER_SHIM_JS: string = `(function () {
         if (!native) {
           /* 【不许静默】桥不可用时旧实现 resolve(null) ⇒ 界面"点了没反应"。
              改为 reject，让官方 UI 走 onError 分支显示可读原因。 */
-          reject(new Error('原生目录选择器不可用（桥 __DSHM_BRIDGES__.startPick 未注册）'));
+          reject(new Error(pickText('unavailable', 'Native folder picker is unavailable (bridge __DSHM_BRIDGES__.startPick is not registered)')));
           return;
         }
         var id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -713,7 +722,7 @@ const PICKER_SHIM_JS: string = `(function () {
         entry.timer = setTimeout(function () {
           delete pending[id];
           /* 【不许静默】超时也要让 UI 看到原因，而不是当作用户取消。 */
-          reject(new Error('目录选择超时（未收到系统选择器结果）'));
+          reject(new Error(pickText('timeout', 'Folder selection timed out (no result from the system picker)')));
         }, 20000);
         pending[id] = entry;
         var started = '';
@@ -728,7 +737,8 @@ const PICKER_SHIM_JS: string = `(function () {
         if (started !== 'ok') {
           delete pending[id];
           clearTimeout(entry.timer);
-          reject(new Error('目录选择器未能启动（状态：' + started + '）'));
+          var notStarted = pickText('notStarted', 'Folder picker could not start (state: %s)');
+          reject(new Error(notStarted.indexOf('%s') >= 0 ? notStarted.replace('%s', started) : notStarted + started));
         }
       });
     }
@@ -4375,6 +4385,29 @@ class DshDirectoryPickerBridge {
   }
 
   /**
+   * 同 WebApp.textResOr：取本地化文案（按系统语言），取不到资源时退回 ASCII 兜底。
+   * 第 21 轮 R21-1：选择器错误必须非空（空串在官方契约里等于"用户取消"），兜底不放中文。
+   */
+  private textResOr(res: Resource, fallback: string, arg?: string | number, arg2?: string | number): string {
+    let value: string = '';
+    try {
+      const manager = this.hostContext()?.resourceManager;
+      if (manager !== undefined) {
+        if (arg !== undefined && arg2 !== undefined) {
+          value = manager.getStringSync(res.id, arg, arg2);
+        } else if (arg !== undefined) {
+          value = manager.getStringSync(res.id, arg);
+        } else {
+          value = manager.getStringSync(res.id);
+        }
+      }
+    } catch (e) {
+      value = '';
+    }
+    return value.length > 0 ? value : fallback;
+  }
+
+  /**
    * 诊断标记：在 filesDir 追加一行「ISO 时间戳 + 详情」。追加而非覆盖：
    * 多次事件按序累积，既能证明发生过，又能看到时间线。写失败静默
    * （诊断辅助，不碰业务路径）。
@@ -4482,7 +4515,8 @@ class DshDirectoryPickerBridge {
     const watchdog: number = setTimeout((): void => {
       this.writeDiagMarker('diag-pick-watchdog', 'timeout');
       this.picking = false;
-      this.dispatchResolve(id, null, '目录选择超时：系统选择器未在 25 秒内返回结果');
+      this.dispatchResolve(id, null, this.textResOr($r('app.string.desktop_webapp_pick_watchdog_timeout'),
+        'Folder selection timed out: the system picker did not return a result within 25 seconds'));
     }, 25000);
     // 异步主体 fire-and-forget：无论成败都要复位单飞行守卫
     this.doPick(id).then((): void => {
@@ -4493,7 +4527,9 @@ class DshDirectoryPickerBridge {
       this.picking = false;
       /* 【一次性修好·关键】异常必须回传，否则 H5 永远等下去（= 无反应）。 */
       this.writeDiagMarker('diag-pick-rejected', `${err && err.message ? err.message : err}`);
-      this.dispatchResolve(id, null, `目录选择失败：${err && err.message ? err.message : err}`);
+      const pickDetail: string = err && err.message ? err.message : String(err);
+      this.dispatchResolve(id, null, this.textResOr($r('app.string.desktop_webapp_pick_failed'),
+        `Folder selection failed: ${pickDetail}`, pickDetail));
     });
     return 'ok';
   }
@@ -4514,7 +4550,9 @@ class DshDirectoryPickerBridge {
         const picked: WorkspaceBrowserPickResult = await this.openWorkspaceBrowser(ctx);
         this.dispatchResolve(id, picked.path, picked.error);
       } catch (err) {
-        this.dispatchResolve(id, null, `内置工作区浏览器失败：${(err as Error).message}`);
+        const browserDetail: string = (err as Error).message;
+        this.dispatchResolve(id, null, this.textResOr($r('app.string.desktop_webapp_browser_failed'),
+          `Built-in workspace browser failed: ${browserDetail}`, browserDetail));
       }
       return;
     }
@@ -4621,10 +4659,14 @@ class DshDirectoryPickerBridge {
         // 壳层收到后打开自己的目录浮层、把原因写在其顶部（壳里没有 toast 通道，
         // 见 `platform/notify` 的分层说明）。此前这里只落 diag 标记 ⇒ 用户完全看不到。
         const pickerPayload: Record<string, Object> = {};
-        pickerPayload[EVENT_KEY_PICKER_REASON] =
-          handheld
-            ? `所选目录（${path}）没能建立跨启动的目录授权（${granted.note}）：手机/平板上选择器给的授权只对本次运行有效，重启后宿主会读不到它；已改用本应用在系统下载目录下的专属目录`
-            : `所选目录（${path}）没能建立跨启动的目录授权（${granted.note}），且宿主现在也写不进它；已改用本应用在系统下载目录下的专属目录`;
+        const substitutedReason: string = handheld
+          ? this.textResOr($r('app.string.desktop_webapp_picker_substituted_handheld'),
+            `The selected folder (${path}) could not be granted access across restarts (${granted.note}): on phones and tablets the picker's grant is valid only for this run, so the host cannot read it after a restart. Switched to this app's own folder under the system Downloads folder.`,
+            path, granted.note)
+          : this.textResOr($r('app.string.desktop_webapp_picker_substituted_desktop'),
+            `The selected folder (${path}) could not be granted access across restarts (${granted.note}), and the host cannot write to it right now either. Switched to this app's own folder under the system Downloads folder.`,
+            path, granted.note);
+        pickerPayload[EVENT_KEY_PICKER_REASON] = substitutedReason;
         pickerPayload[EVENT_KEY_PICKER_PATH] = pub.path;
         emitter.emit({ eventId: EVENT_PICKER_SUBSTITUTED }, { data: pickerPayload });
         this.dispatchResolve(id, pub.path, '');
@@ -4652,7 +4694,8 @@ class DshDirectoryPickerBridge {
       return;
     }
     this.writeDiagMarker('diag-picker-auto-fallback-failed', `reason=${pub.reason}`);
-    this.dispatchResolve(id, null, `默认工作区无法建立：${pub.reason}`);
+    this.dispatchResolve(id, null, this.textResOr($r('app.string.desktop_webapp_default_workspace_failed'),
+      `Could not set up the default workspace: ${pub.reason}`, pub.reason));
   }
 
   /**
@@ -5327,7 +5370,9 @@ struct WebApp {
     const stamp: string = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
       + `${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}`
       + `${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
-    const path: string = `${this.workspaceBrowserPath}/工作区-${stamp}`;
+    /* 第 21 轮 R21-1：目录名前缀随系统语言（base 工作区- / en Workspace-）；取不到用 ASCII 兜底 */
+    const prefix: string = this.textRes($r('app.string.desktop_webapp_new_folder_prefix'));
+    const path: string = `${this.workspaceBrowserPath}/${prefix.length > 0 ? prefix : 'workspace-'}${stamp}`;
     try {
       fileIo.mkdirSync(path);
       this.workspaceBrowserPath = path;
@@ -7587,29 +7632,46 @@ struct WebApp {
   /**
    * AI 标识：Web 垫片里的文案按当前语言注入。模板里的中文字面量是
    * tools/check-ai-disclosure-scope.mjs 的判据（模板上不能插值），所以只在注入时改写。
+   *
+   * 【第 21 轮 R21-1：目录选择垫片错误文案】PICKER_SHIM_JS 的三条 reject 原因改为读
+   * 注入的 globalThis.__DSHM_PICK_TEXT__（desktop_webapp_pick_* 资源，与 phone 同机制）；
+   * 在 PICKER_SHIM_JS 之前插一条独立注入项，模板内不再写死中文。
    */
   private localizedShimScripts(items: Array<ScriptItem>): Array<ScriptItem> {
     const text: string = this.textRes($r('app.string.desktop_ai_disclosure')).split("'").join("\\'");
     const sync: string = this.textRes($r('app.string.index_panel_cloud_sync')).split("'").join("\\'");
+    const esc = (v: string): string => v.split('\\').join('\\\\').split("'").join("\\'")
+      .split('\n').join(' ');
+    const pickUnavailable: string = esc(this.textRes($r('app.string.desktop_webapp_pick_unavailable')));
+    const pickTimeout: string = esc(this.textRes($r('app.string.desktop_webapp_pick_timeout')));
+    const pickNotStarted: string = esc(this.textRes($r('app.string.desktop_webapp_pick_not_started')));
+    const pickScript: string = pickUnavailable.length > 0 && pickTimeout.length > 0 && pickNotStarted.length > 0
+      ? 'globalThis.__DSHM_PICK_TEXT__ = {unavailable:\'' + pickUnavailable + '\',timeout:\''
+        + pickTimeout + '\',notStarted:\'' + pickNotStarted + '\'};'
+      : '';
     const mark: string = "var TEXT = '";
-    return items.map((item: ScriptItem): ScriptItem => {
+    const out: Array<ScriptItem> = [];
+    for (let i: number = 0; i < items.length; i++) {
+      const item: ScriptItem = items[i];
       // 右键菜单里的「云同步」同样只保留模板中文字面量，注入时按界面语言替换。
-      let script: string = sync.length === 0 ? item.script :
+      const script: string = sync.length === 0 ? item.script :
         item.script.split("</svg><span>云同步</span>").join("</svg><span>" + sync + "</span>");
       const start: number = script.indexOf(mark);
+      let resolved: ScriptItem;
       if (start < 0 || text.length === 0) {
-        return start < 0 && script === item.script ? item : { script: script, scriptRules: item.scriptRules };
+        resolved = start < 0 && script === item.script ? item : { script: script, scriptRules: item.scriptRules };
+      } else {
+        const from: number = start + mark.length;
+        const end: number = script.indexOf("';", from);
+        resolved = end < 0 ? { script: script, scriptRules: item.scriptRules }
+          : { script: script.slice(0, from) + text + script.slice(end), scriptRules: item.scriptRules };
       }
-      const from: number = start + mark.length;
-      const end: number = script.indexOf("';", from);
-      if (end < 0) {
-        return { script: script, scriptRules: item.scriptRules };
+      if (pickScript.length > 0 && item.script === PICKER_SHIM_JS) {
+        out.push({ script: pickScript, scriptRules: item.scriptRules });
       }
-      return {
-        script: script.slice(0, from) + text + script.slice(end),
-        scriptRules: item.scriptRules
-      };
-    });
+      out.push(resolved);
+    }
+    return out;
   }
 
   private prepareDesktopWebAfterFrame(): void {
@@ -9727,6 +9789,30 @@ struct WebApp {
     }
   }
 
+  /**
+   * 同 textRes，但取不到资源（无宿主上下文/异常/空串）时退回 ASCII 兜底。
+   * 第 21 轮 R21-1：目录选择/渲染退出的用户可见错误必须非空（空串在官方选择器契约里
+   * 等于"用户取消"），兜底不放中文，避免非中文环境再次显示中文。
+   */
+  private textResOr(res: Resource, fallback: string, arg?: string | number, arg2?: string | number): string {
+    let value: string = '';
+    try {
+      const manager = this.getUIContext().getHostContext()?.resourceManager;
+      if (manager !== undefined) {
+        if (arg !== undefined && arg2 !== undefined) {
+          value = manager.getStringSync(res.id, arg, arg2);
+        } else if (arg !== undefined) {
+          value = manager.getStringSync(res.id, arg);
+        } else {
+          value = manager.getStringSync(res.id);
+        }
+      }
+    } catch (e) {
+      value = '';
+    }
+    return value.length > 0 ? value : fallback;
+  }
+
   @Builder
   WorkspaceBrowserOverlay() {
     Column() {
@@ -10286,7 +10372,9 @@ struct WebApp {
             this.preparedLaunchUrl = '';
             this.dirPickerBridge.writeDiagMarkerPublic('diag-web-render-exit',
               `reason=${event.renderExitReason}（清 preparedLaunchUrl，强制完整重载）`);
-            this.fail(`页面渲染进程异常退出（${event.renderExitReason}）`);
+            this.fail(this.textResOr($r('app.string.desktop_webapp_render_exit'),
+              `The page renderer exited unexpectedly (${event.renderExitReason})`,
+              String(event.renderExitReason)));
           })
           .onHttpErrorReceive((event?: OnHttpErrorReceiveEvent) => {
             if (event === undefined || !event.request.isMainFrame() ||
@@ -10447,7 +10535,9 @@ struct WebApp {
             Row({ space: 6 }) {
               Image($r('app.media.dsh_browser_chevron_left_outline'))
                 .width(13).height(13).supportSvg2(true)
-
+                // 第 21 轮 R21-1（暗色审计 #1）：胶囊固定半透明黑底 + 白字（Text 用 font_on_primary），
+                // 箭头必须同色；烘焙描边 #61666B 在浅色 #666666 合成底上仅 1.01:1，几乎不可见。
+                .colorFilter($r('sys.color.font_on_primary'))
                 .accessibilityLevel('no')
               Text($r('app.string.desktop_back_to_native'))
                 .fontSize(Fs.CAPTION)
