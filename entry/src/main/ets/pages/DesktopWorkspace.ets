@@ -640,6 +640,17 @@ struct DesktopWorkspace {
   private pluginBootstrapArmedOnce: boolean = false;
   /** 自举面收尾计时器：每报到一次就往后推，静默满 4 秒才算读完。 */
   private pluginBootstrapSettleTimer: number = -1;
+  /**
+   * R25-7 零第三方硬门禁：是否存在可能向原版 WebUI 槽位贡献内容的客户端插件。
+   *
+   * 口径来自宿主真实清单 `pluginManager/listBundles`：已启用的非 stock 随包 bundle
+   * （第三方已安装 / 官方可选或连接器；排除随主 WebUI 内置的 stock 核心 bundle）。
+   * 未知 / 清单读取失败时保守放行（true）；已知零贡献时恒 false —— 所有原版整页宿主
+   * 与轮询都不挂载。插件安装 / 启停后由 onPluginManagerChanged 重查并当场恢复。
+   */
+  @State private compatibleClientPlugins: boolean = false;
+  /** 清单查询代数：换宿主 / 新查询作废旧读数，避免慢响应把旧结论写回来。 */
+  private compatibleClientPluginsGeneration: number = 0;
   @StorageProp('dshHostBootError') @Watch('onDirectWorkspaceHostError') private hostError: string = '';
   @LocalStorageLink('dshDesktopWorkspaceActive') private active: boolean = false;
   @LocalStorageLink('dshDesktopWorkspaceId') private workspaceId: string = '';
@@ -1657,6 +1668,8 @@ struct DesktopWorkspace {
 
   onPageShow(): void {
     this.pageVisible = true;
+    // R25-7：后台期间可能启停过插件；回前台补查一次零第三方门禁（隐藏期间回调会被跳过）。
+    this.refreshCompatibleClientPlugins();
     this.noteQuotaBrowserFocus(true);
     this.noteOnboardingBrowserFocus(true);
     this.showQuotaSurface();
@@ -1995,13 +2008,73 @@ struct DesktopWorkspace {
    * 原生导航当场跟着变（不用关掉设置再开）。壳关掉后自举已收尾，面自然卸掉。
    */
   private pluginCatalogBootstrapNeeded(): boolean {
+    // R25-7：已知没有任何可贡献的原版客户端插件时，自举目录面（整页 ArkWeb）与轮询一律不启动。
+    if (!this.compatibleClientPlugins) { return false; }
     if (!this.ready || this.hostUrl.length === 0) { return false; }
     return this.settingsOpen || (this.pluginCatalogBootstrapArmed && !this.pluginCatalogBootstrapDone);
+  }
+
+  /** R25-7：随主 WebUI 内置、永不单独贡献外部 client 模块的 stock 核心 bundle。 */
+  private stockWebBundle(name: string): boolean {
+    return name === '@deepseek-ai/dsh-base' || name === '@deepseek-ai/dsh-web-app' ||
+      name === '@deepseek-ai/dsh-desktop-host' || name === '@deepseek-ai/dsh-headless' ||
+      name === '@deepseek-ai/dsh-sdk-app' || name === '@deepseek-ai/dsh-sdk-preset' ||
+      name === '@deepseek-ai/dsh-acp-app' || name === '@deepseek-ai/dsh-sdk-minimal' ||
+      name === '@deepseek-ai/dsh-experimental-tool-worktree' || name === '@deepseek-ai/dsh-client-ui-exec-host';
+  }
+
+  /** R25-7：从真实 bundle 清单判定是否存在已启用、可能贡献原版槽位的客户端插件。 */
+  private compatibleClientPluginsFrom(result: RpcResult): boolean {
+    for (const row of desktopHostItems(result)) {
+      const name: string = getString(row, 'name') ?? '';
+      if (name.length === 0 || this.stockWebBundle(name)) { continue; }
+      if (getBoolean(row, 'enabled') !== true) { continue; }
+      if ((getString(row, 'availability') ?? '') === 'missing') { continue; }
+      return true;
+    }
+    return false;
+  }
+
+  /** R25-7：接受一次清单读数；归零时同步撤回所有旧贡献清单与整壳探针。 */
+  private acceptCompatibleClientPlugins(next: boolean): void {
+    if (next === this.compatibleClientPlugins) { return; }
+    this.compatibleClientPlugins = next;
+    if (next) { return; }
+    this.shellSlotModes = '';
+    this.shellBottomMeasured = 0;
+    if (this.sidebarSlotHits.length > 0) { this.sidebarSlotHits = []; }
+    if (this.sidebarPanelSlots.length > 0) { this.sidebarPanelSlots = []; }
+    this.releaseShellInspector(false);
+  }
+
+  /** R25-7：换宿主时作废旧读数；新宿主在 onPluginManagerChanged（onReady）时重查。 */
+  private resetCompatibleClientPlugins(): void {
+    this.compatibleClientPluginsGeneration++;
+    if (this.compatibleClientPlugins) { this.compatibleClientPlugins = false; }
+  }
+
+  /**
+   * R25-7：按需查一次真实 bundle 清单（单次宿主 RPC，不新增任何整页 WebView）。
+   * 清单失败 / 旧宿主保守放行；插件启停走 onPluginManagerChanged → 本方法重查并恢复表面。
+   */
+  private refreshCompatibleClientPlugins(): void {
+    const data = this.data;
+    const host = this.hostUrl;
+    if (data === undefined || host.length === 0) { return; }
+    const generation: number = ++this.compatibleClientPluginsGeneration;
+    data.actions.call('pluginManager/listBundles').then((result: RpcResult): void => {
+      if (generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) { return; }
+      this.acceptCompatibleClientPlugins(result.ok ? this.compatibleClientPluginsFrom(result) : true);
+    }).catch((): void => {
+      if (generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) { return; }
+      this.acceptCompatibleClientPlugins(true);
+    });
   }
 
   private onHostChanged(): void {
     this.withdrawExternalDirectory();
     this.releaseShellInspector(false);
+    this.resetCompatibleClientPlugins();
     this.shellSlotModes = '';
     this.shellBottomMeasured = 0;
     // 换宿主 / 宿主失联：浮层宿主必须立刻销毁，不能把旧宿主的菜单留在新宿主上。
@@ -2339,6 +2412,8 @@ struct DesktopWorkspace {
         this.beginSkinManagerCheck();
         // 插件启停会改变侧栏槽位的第三方注册；复用常驻自举面重读一次命中清单。
         this.rearmSidebarSlotProbe();
+        // R25-7：清单变化（安装 / 启停 / 卸载）重查零第三方硬门禁，装完插件立即恢复原版表面。
+        this.refreshCompatibleClientPlugins();
         hilog.info(0x0D5A, 'DshPluginEpoch', 'manager changed epoch=%{public}d', this.skinPluginManagerEpoch);
       }
     };
@@ -12621,6 +12696,9 @@ struct DesktopWorkspace {
             onSessionPanelBackChanged: (dismiss: (() => void) | undefined): void => { this.sessionPanelBack = dismiss; },
             developerTools: this.codingTools.enabled,
             pluginEpoch: this.skinPluginManagerEpoch,
+            // R25-7：零第三方硬门禁 + 页面可见性（供整域探针停轮询与门控原版宿主挂载）。
+            pluginCompatible: this.compatibleClientPlugins,
+            pageVisible: this.pageActive && this.pageVisible,
             host: this.data?.actions, replyMedia: this.replyMedia,
             cordis: this.data?.cordis,
             scheduleCatalog: this.data?.scheduleCatalog,
@@ -14530,6 +14608,8 @@ struct DesktopWorkspace {
 
   /** 页脚投影是否上屏：宿主地址就绪、侧栏展开、且侧栏真的在布局里。 */
   private sidebarFooterVisible(): boolean {
+    // R25-7：已知零第三方贡献时不挂整页页脚 ArkWeb（装 / 启用插件后门禁放开自动恢复）。
+    if (!this.compatibleClientPlugins) { return false; }
     return this.hostUrl.length > 0 && !this.sidebarCollapsed &&
       !(this.panel === 'session' && this.dockFullscreen());
   }
@@ -15060,7 +15140,7 @@ struct DesktopWorkspace {
    */
   @Builder
   private SidebarRowProjectionLayer() {
-    if (this.rowProjectionRect(this.rowProjectionTarget()).width > 0) {
+    if (this.compatibleClientPlugins && this.rowProjectionRect(this.rowProjectionTarget()).width > 0) {
       DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW,
         sessionId: this.rowProjectionTarget(), compact: true,
         rowProjectionMaxHeight: this.rowProjectionMaxCardHeight(),
@@ -15115,7 +15195,7 @@ struct DesktopWorkspace {
    */
   @Builder
   private ShellSlotRegistryProbe() {
-    if (this.ready && this.pageVisible && !this.settingsOpen) {
+    if (this.ready && this.pageVisible && !this.settingsOpen && this.compatibleClientPlugins) {
       ForEach([this.inspectorProfile()], (profile: string) => {
         DesktopNativePluginSurface({
           launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS, compact: true,
@@ -15151,7 +15231,7 @@ struct DesktopWorkspace {
    */
   @Builder
   private ShellSlotProjectionLayer() {
-    if (this.ready && this.pageVisible && !this.settingsOpen) {
+    if (this.ready && this.pageVisible && !this.settingsOpen && this.compatibleClientPlugins) {
       Stack() {
         // leading lives in TopBar. Only the bottom owner's measured controls receive events here.
         if (this.shellBarsVisible() && this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) {

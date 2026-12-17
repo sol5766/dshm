@@ -72,6 +72,15 @@ interface PluginSectionRow {
 
 /** 合并同一帧内多项注册表信号的窗口（毫秒）：只触发一次一次性再探测。 */
 const DOMAIN_REFRESH_DEBOUNCE_MS: number = 120;
+/**
+ * 设置面板首帧出现后延后武装 1vp 预检面的窗口（毫秒，R25-2）。
+ *
+ * 【为什么延后】设置面板第一次出现那一拍，宿主侧的自举目录面（`PluginCatalogBootstrap`）
+ * 已经在冷启整份 DSH WebUI；若首屏直接落在第三方分区，常驻原版正文面也从第二帧开始整页加载。
+ * 预检面是第三份完整 WebUI——同一帧三连发会一起抢渲染线程与宿主响应。把预检面推迟到
+ * 首帧渲染完之后再挂，面板与正文先出；500ms 远小于注册表 30s 保鲜期，不改变预检结论。
+ */
+const DOMAIN_REGISTRY_ARM_DELAY_MS: number = 500;
 
 
 
@@ -285,6 +294,18 @@ export struct SettingsPane {
   private domainGate: DesktopDomainRefreshGate = new DesktopDomainRefreshGate();
   /** 原生面板是否已经 onAppear 过：再次 onAppear（隐藏后复显）才补再探测。 */
   private domainPaneAppeared: boolean = false;
+  /**
+   * R25-2：1vp 预检面是否已武装。面板首帧出现后延后 `DOMAIN_REGISTRY_ARM_DELAY_MS` 才置真，
+   * 错开设置首帧 / 正文 / 自举面同帧冷启整页；武装后在本面板生命周期内一直为真。
+   */
+  @State private domainRegistryArmed: boolean = false;
+  /** 预检面延后武装定时器（-1 = 空闲）；面板销毁（onDisAppear）时清掉。 */
+  private domainRegistryArmTimer: number = -1;
+  /**
+   * R25-2：第三方原版设置面是否已进入过（惰性闩：只从 false 置 true，面板生命周期内不复位）。
+   * 首次进入任一 `plugin-section:*` 才挂载；之后切到原生分区只隐藏不销毁，回来零重载。
+   */
+  @State private pluginSurfaceMounted: boolean = false;
   /** 最近一次经读屏播报的写入回执 token（分区 + 文本），避免同一条回执重复播报。 */
   private lastAnnouncedWrite: string = '';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
@@ -358,7 +379,9 @@ export struct SettingsPane {
    */
   @Builder
   private settingsDomainRegistry() {
-    if (this.desktopPluginSurfaceUrl.length > 0) {
+    // R25-2：首帧后才武装（scheduleDomainRegistryArm）；武装前不创建这份 1vp ArkWeb，
+    // 避免设置首次打开那一拍与自举目录面 / 原版正文面同帧三连发整页冷启。
+    if (this.domainRegistryArmed && this.desktopPluginSurfaceUrl.length > 0) {
       Stack() {
         DesktopSettingsDomainRegistry({ launchUrl: this.desktopPluginSurfaceUrl,
           refreshToken: this.domainRefreshToken,
@@ -488,6 +511,9 @@ export struct SettingsPane {
    * 组件销毁时必须清掉定时器。
    */
   private requestDomainRefresh(): void {
+    // R25-2：分区切换（@Watch('onSectionChanged') → 这里）、可见性恢复、首屏 onAppear 都会走到这里；
+    // 放在隐藏早退之前，隐藏期间换到第三方分区也能把常驻面的惰性闩置真（只置真不复位）。
+    this.notePluginSectionSelected(this.section);
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
     if (this.domainRefreshTimer >= 0) { return; }
     this.domainRefreshTimer = setTimeout((): void => {
@@ -534,6 +560,8 @@ export struct SettingsPane {
     if (visible) {
       this.domainPanelEverVisible = true;
       if (!this.domainPanelVisible) { this.domainPanelVisible = true; }
+      // 隐藏期间若还没到点武装预检面（定时器空转取消），恢复可见时重新排队。
+      this.scheduleDomainRegistryArm();
       // 恢复可见不无条件重载：仅隐藏期间积累的脏标记 / 失败 / 过期才由闸门放行一次再探测。
       if (this.domainPaneAppeared) { this.requestDomainRefresh(); }
       return;
@@ -577,21 +605,55 @@ export struct SettingsPane {
   }
 
   /**
-   * 导航行签名：分区 id + 是否注册 + 宿主链接的确定哈希。切换页签不改变签名 ⇒
-   * 行与图标槽原地复用；注册表或宿主链接变化才换 key 重建槽生命周期。
+   * R25-2：首帧出现后延后武装 1vp 预检面（见 `DOMAIN_REGISTRY_ARM_DELAY_MS`）。
+   * 隐藏期间不排队（等恢复可见再调度）；已武装 / 已排队 / 宿主链接为空都是空操作。
    */
-  private domainIconSignature(id: string): string {
-    if (!this.domainIconRegistered(id)) { return '0'; }
-    const url: string = this.desktopPluginSurfaceUrl;
-    let hash: number = 0;
-    for (let i = 0; i < url.length; i++) {
-      hash = (hash * 31 + url.charCodeAt(i)) | 0;
-    }
-    return '1|' + (hash >>> 0).toString(16);
+  private scheduleDomainRegistryArm(): void {
+    if (this.domainRegistryArmed || this.domainRegistryArmTimer >= 0) { return; }
+    if (this.desktopPluginSurfaceUrl.length === 0) { return; }
+    if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+    this.domainRegistryArmTimer = setTimeout((): void => {
+      this.domainRegistryArmTimer = -1;
+      if (this.desktopPluginSurfaceUrl.length === 0) { return; }
+      if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+      this.domainRegistryArmed = true;
+    }, DOMAIN_REGISTRY_ARM_DELAY_MS);
   }
 
+  /** 面板销毁（onDisAppear）时清掉未到点的延后武装定时器。 */
+  private cancelDomainRegistryArm(): void {
+    if (this.domainRegistryArmTimer >= 0) {
+      clearTimeout(this.domainRegistryArmTimer);
+      this.domainRegistryArmTimer = -1;
+    }
+  }
+
+  /** 当前是否停在第三方原版设置分区（`plugin-section:*`）。 */
+  private pluginSectionActive(): boolean {
+    return this.pluginSectionIdOf(this.section).length > 0;
+  }
+
+  /**
+   * R25-2：记下「已经进入过第三方原版设置分区」——惰性闩只置真、不复位。
+   * 点击导航时同步调用（早于宿主回写 `section`），首次进入不会先闪一帧空白。
+   */
+  private notePluginSectionSelected(sectionId: string): void {
+    if (!this.desktopShortcuts) { return; }
+    if (this.pluginSectionIdOf(sectionId).length === 0) { return; }
+    if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
+  }
+
+  /**
+   * R25-2：导航行 key 只取分区 id（稳定 key）。
+   *
+   * 【为什么不再混入 domainIconSignature】预检注册表到达时签名 '0' → '1|hash'，
+   * ForEach 会把整行 ListItem 销毁重建（焦点 / 悬停态 / 图标槽生命周期一起丢）。
+   * 行内图标槽由 `if (this.domainIconRegistered(id))` 条件分支自己增删：注册表到达只换
+   * 图标分支，行本体原地复用；宿主链接变化时 applyDomainRegistrations 会先清空注册表，
+   * 槽照样随分支销毁重建，不靠换 key。
+   */
   private desktopNavRowKey(id: string): string {
-    return id + '|' + this.domainIconSignature(id);
+    return id;
   }
 
   build() {
@@ -605,11 +667,17 @@ export struct SettingsPane {
               // 插件接口：有可原生投影的字段时默认原生；否则维持既有原版 Web UI。
               // 两个分支互斥（if/else），任何时刻只挂载一个。
               this.pluginInterfaceSection()
-            } else if (this.pluginSectionIdOf(this.section).length > 0) {
-              this.pluginOriginalSection()
-            } else {
+            } else if (!this.pluginSectionActive()) {
               this.options()
             }
+          }
+          // R25-2：第三方原版设置分区正文不再住在 if/else 分支里（过去切到原生分区即销毁，
+          // 再进任一插件分区就是新 WebViewController + 整份 DSH WebUI 冷启）。
+          // 这里固定挂在同一个 Flex 父级：`pluginSurfaceMounted` 是只进不退的惰性闩
+          // （首次进入任一 plugin-section:* 才为真），分区 A↔B / A↔原生只改 presetSection
+          // 与显隐，不换 key、不换实例；隐藏时 Visibility.None 不占布局，Flex 跳过不排。
+          if (this.bodyReady && this.pluginSurfaceMounted) {
+            this.pluginOriginalSection()
           }
         }.layoutWeight(1).width('100%')
       } else {
@@ -622,12 +690,17 @@ export struct SettingsPane {
       .onAppear((): void => {
         // 见 `bodyReady`：面板先出来，正文下一帧再建。
         if (!this.bodyReady) { this.bodyReady = true; }
+        // 首屏就是第三方分区（恢复上次分区 / 冷启直达）时，惰性闩在首帧就置真。
+        this.notePluginSectionSelected(this.section);
+        // R25-2：预检面推迟到首帧之后武装，错开首帧 / 正文 / 自举面同帧整页冷启。
+        this.scheduleDomainRegistryArm();
         // 再次 onAppear（隐藏后复显且组件未销毁）补一次一次性再探测；首次挂载已有首轮预检。
         if (this.domainPaneAppeared) { this.requestDomainRefresh(); }
         else { this.domainPaneAppeared = true; }
       })
       .onDisAppear((): void => {
         this.cancelDomainRefresh();
+        this.cancelDomainRegistryArm();
       })
       .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, _ratio: number): void => {
         this.onDomainPanelVisibility(isVisible);
@@ -979,6 +1052,8 @@ export struct SettingsPane {
     const empty: DesktopSettingsDomainRegistration[] = [];
     this.domainRegistrations = empty;
     this.domainIconReadyIds = [];
+    // 面板出现过之后才换到新宿主链接：首帧已出，预检面按延后窗口补排队（未出现过由 onAppear 负责）。
+    if (this.domainPaneAppeared) { this.scheduleDomainRegistryArm(); }
   }
 
   private onCatalogChanged(): void {
@@ -1201,7 +1276,11 @@ export struct SettingsPane {
       .backgroundColor(this.section === id ? $r('app.color.desktop_settings_nav_selected') :
         (this.hoveredNavId === id ? $r('app.color.desktop_surface_hover') : Color.Transparent))
       .onFocus((): void => { this.desktopNavScroller.scrollToIndex(index, false, ScrollAlign.AUTO); })
-      .onClick((): void => { this.onSelectSection(id); })
+      .onClick((): void => {
+        // R25-2：点击即置惰性闩（早于宿主回写 section），首次进入常驻原版面不闪空帧。
+        this.notePluginSectionSelected(id);
+        this.onSelectSection(id);
+      })
   }
 
   @Builder
@@ -1421,20 +1500,41 @@ export struct SettingsPane {
   // ───────────── 通用 · 插件设置扩展（原位内嵌） ─────────────
 
   /**
-   * 第三方原版设置分区：在原生设置外壳里直接铺开原版面，并让页面落到该分区。
+   * 第三方原版设置分区：设置面板生命周期内常驻的一块原版面（R25-2）。
    *
    * 正文不重画——stock `settings.section.view` 的 Factory 渲染仍由插件面承担，
    * 宿主只提供外壳（标题 / 导航 / 返回）。`presetSection` 是这次的选择，
    * 页面目录到达后再下发一次（见 `DesktopNativePluginSurface.applyPresetSection`）。
+   *
+   * 【为什么固定挂载 + 显隐，而不是放回条件分支】切分区时分支重排会销毁整棵子树，
+   * 连带销毁 ArkWeb；再进来就是新 WebViewController + `loadUrl` 整份 DSH WebUI 冷启。
+   * 这里由外层惰性闩 `pluginSurfaceMounted` 决定首次挂载（只进不退），分区变化只更新：
+   *   · `presetSection` —— 插件 A↔B 由页面内 `api.select` 换分区，同一实例不换 key；
+   *   · 显隐三闸门（隐藏态 = 不占位、不进 Tab、不进读屏、不命中）：
+   *       - `Visibility.None`：不参与布局（`Visibility.Hidden` 仍占位，会挤原生分区）；
+   *       - `hiddenProbeSurface: true`：内部 ArkWeb 同步落 `focusable(false)` / `tabIndex(-1)` /
+   *         `accessibilityLevel('no-hide-descendants')` / `hitTestBehavior(None)`（R24 同一机制：
+   *         只摘交互与读屏，不停加载、不碰文档状态）；
+   *       - 外层 Stack 同步落 `hitTestBehavior(None)` 与 `no-hide-descendants` 兜底。
+   * 【不用 `.enabled(false)` 隐藏】ArkWeb 被禁用会冻结文档加载与脚本（R24 F1 真机先例）。
+   * 关闭设置面板时随 SettingsPane 整棵树一起释放（沿用既有生命周期，不另做保活）。
    */
   @Builder
   private pluginOriginalSection() {
-    DesktopNativePluginSurface({
-      launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
-      shareOriginalWebStorage: true,
-      presetSection: this.pluginSectionIdOf(this.section),
-      onClose: (): void => { this.onSelectSection('settings.general'); }
-    }).layoutWeight(1)
+    Stack() {
+      DesktopNativePluginSurface({
+        launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
+        shareOriginalWebStorage: true,
+        presetSection: this.pluginSectionIdOf(this.section),
+        hiddenProbeSurface: !this.pluginSectionActive(),
+        onClose: (): void => { this.onSelectSection('settings.general'); }
+      }).width('100%').height('100%')
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)
+    .hitTestBehavior(this.pluginSectionActive() ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.pluginSectionActive() ? 'auto' : 'no-hide-descendants')
   }
 
   @Builder

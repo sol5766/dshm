@@ -1155,6 +1155,15 @@ export struct DesktopPluginsPane {
   /** 版本扫描进度播报的节流档位（0 未播 / 1..3 四分位 / -1 复位）。 */
   private versionScanProgressBucket: number = -1;
 
+  /**
+   * R25-6：零第三方贡献时收起整页槽位的门控别名（与 R23-1 的 `hasThirdPartyBundles()` 同一口径：
+   * 只认已启用且文件可用的第三方包）。供 Worktree 行配置这类「零第三方直接走原生兜底」的
+   * 槽位使用；目录签名变化推进 `slotPluginEpoch` 后，页面原地重武装 / 重探。
+   */
+  private thirdPartySlotEnabled(): boolean {
+    return this.hasThirdPartyBundles();
+  }
+
   private itemHasContribution(scope: string): boolean {
     return scope.length > 0 && this.itemContributionScope === scope;
   }
@@ -3559,20 +3568,24 @@ export struct DesktopPluginsPane {
       // Retain the native settings cards and forms. A single optional surface hosts
       // the official live controls and their own exact ItemDetail navigation.
       // acceptCatalog 已确认当前 Host 的清单。市场索引仍可能在读取，不能等它结束才挂载。
-      if (this.active && this.tab === 'bundles' && this.canManageCatalog() && this.catalogLoaded &&
-        desktopPluginTextEmpty(this.catalogError)) {
-        DesktopPluginManagerSlot({
-          slot: DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL,
-          target: 'cards',
-          launchUrl: this.surfaceUrl,
-          pluginEpoch: this.slotPluginEpoch,
-          compact: this.paneWidth < 640,
-          slotEnabled: !this.busy,
-          optional: true,
-          // 异步注册或卡片与详情交接时可能短暂为空，继续等待同一页面的高度回报。
-          fallbackOnEmpty: false,
-          spacingBelow: 12
-        })
+      // R25-6：`plugins.item.control` 只可能来自第三方贡献；零第三方时不创建控制卡整页
+      // （旧实现每次进列表都拉起一整份 WebUI，量不到卡片还要驻留到 45s 超时）。
+      if (this.hasThirdPartyBundles()) {
+        if (this.active && this.tab === 'bundles' && this.canManageCatalog() && this.catalogLoaded &&
+          desktopPluginTextEmpty(this.catalogError)) {
+          DesktopPluginManagerSlot({
+            slot: DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL,
+            target: 'cards',
+            launchUrl: this.surfaceUrl,
+            pluginEpoch: this.slotPluginEpoch,
+            compact: this.paneWidth < 640,
+            slotEnabled: !this.busy,
+            optional: true,
+            // 异步注册或卡片与详情交接时可能短暂为空，继续等待同一页面的高度回报。
+            fallbackOnEmpty: false,
+            spacingBelow: 12
+          })
+        }
       }
       Column({ space: 32 }) {
       if (this.basicScopes.length > 0) { this.BasicSettingsCards() }
@@ -4860,6 +4873,9 @@ export struct DesktopPluginsPane {
           launchUrl: this.surfaceUrl,
           pluginEpoch: this.slotPluginEpoch,
           compact: this.paneWidth < 640,
+          // R25-6：零第三方贡献时整槽不建整页 WebView（mounted() 为假 → 直接渲染下面的原生配置）；
+          // 有第三方时才挂原版行配置，探测期仍先显示原生兜底。
+          slotEnabled: this.thirdPartySlotEnabled(),
           fallbackProvided: true,
           fallbackOnEmpty: true,
           fallbackWhileProbing: true
@@ -4879,7 +4895,12 @@ export struct DesktopPluginsPane {
   private BundleDetail() {
     Column({ space: 12 }) {
       if (!this.componentDetail) { this.BundleOverview() }
-      if (this.worktreeVisited && this.detailName === DESKTOP_FORGE_BUNDLE) { this.WorktreeDetail() }
+      // R25-6：Worktree 组件配置在概览页里是隐藏态（`visibility(None)`）。旧实现仍把整棵
+      // 子树挂在树上 → 返回概览后行配置 WebView 继续存活，与概览的探针 / 贡献槽叠加。
+      // 只在真正处于组件配置时挂载：返回概览即卸载旧 target，重新进入再按需重建。
+      if (this.componentDetail && this.worktreeVisited && this.detailName === DESKTOP_FORGE_BUNDLE) {
+        this.WorktreeDetail()
+      }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -5908,17 +5929,24 @@ export struct DesktopPluginsPane {
   @Builder
   private StockDiscover() {
     Column() {
-      DesktopPluginManagerSlot({
-        slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,
-        target: 'discover',
-        launchUrl: this.surfaceUrl,
-        pluginEpoch: this.slotPluginEpoch,
-        compact: this.paneWidth < 640,
-        fallbackProvided: true,
-        fallbackOnEmpty: true,
-        // 官方市场即时可用：探测期先显示原生 Discover，stock 面板量到后再原位替换。
-        fallbackWhileProbing: true
-      }) {
+      // R25-6：零第三方贡献时直接用原生 Discover（不创建 manager-slot → 不拉起整页
+      // WebView，切到市场页签即原生可用）；有第三方贡献时才挂原版 `plugins.tab` 面板，
+      // 探测期仍先由原生 Discover 兜底，量到 stock 面板后原位替换。
+      if (this.hasThirdPartyBundles()) {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,
+          target: 'discover',
+          launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
+          compact: this.paneWidth < 640,
+          fallbackProvided: true,
+          fallbackOnEmpty: true,
+          // 官方市场即时可用：探测期先显示原生 Discover，stock 面板量到后再原位替换。
+          fallbackWhileProbing: true
+        }) {
+          this.Discover()
+        }
+      } else {
         this.Discover()
       }
     }.width('100%')

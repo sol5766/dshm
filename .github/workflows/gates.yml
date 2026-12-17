@@ -2432,6 +2432,56 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-llm-models-event-r24.mjs --self-test
 
+      # 2026-12-18（第 25 轮收尾）：第 25 轮新增的 6 条纯源码门禁（兼容插件 / 插件设置页性能），
+      # 主跑 + 自检均为 rc=0；均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-runtime-r25（设置页第三方插件分区常驻复用：零重载 / 隐藏隔离 / 导航行稳定 key）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-runtime-r25.mjs
+
+      - name: 自检 · check-settings-runtime-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-runtime-r25.mjs --self-test
+
+      - name: 门禁 · check-native-plugin-surface-perf-r25（插件表面切换下一帧刷新 / 稳态退避 / 隐藏停止轮询）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface-perf-r25.mjs
+
+      - name: 自检 · check-native-plugin-surface-perf-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface-perf-r25.mjs --self-test
+
+      - name: 门禁 · check-settings-domain-adaptive-r25（设置域槽自适应刷新与隐藏停止轮询）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-domain-adaptive-r25.mjs
+
+      - name: 自检 · check-settings-domain-adaptive-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-domain-adaptive-r25.mjs --self-test
+
+      - name: 门禁 · check-native-plugin-surface-dom-r25（plugin-manager-slot 缓存 / 缩圈 / 去重与快照去抖）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface-dom-r25.mjs
+
+      - name: 自检 · check-native-plugin-surface-dom-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface-dom-r25.mjs --self-test
+
+      - name: 门禁 · check-plugins-pane-fanout-r25（PluginsPane 原版 WebView 扇出按需挂载收敛）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugins-pane-fanout-r25.mjs
+
+      - name: 自检 · check-plugins-pane-fanout-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugins-pane-fanout-r25.mjs --self-test
+
+      - name: 门禁 · check-zero-thirdparty-surfaces-r25（零第三方不挂整页宿主 / 零贡献零轮询 / 可恢复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-zero-thirdparty-surfaces-r25.mjs
+
+      - name: 自检 · check-zero-thirdparty-surfaces-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-zero-thirdparty-surfaces-r25.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

@@ -37,6 +37,9 @@ import {
 const REGION_POLL_MS: number = 600;
 /** 已就绪后的轮询周期：停用 / 启用插件时区域要能自己退回原生或重新长出内容。 */
 const REGION_SETTLE_MS: number = 1200;
+/** R25-7：连续稳定拍数达到后降到稳态心跳（与整壳 surface 的 POLL_IDLE_MS 同档）。 */
+const REGION_IDLE_MS: number = 4000;
+const REGION_STABLE_ROUNDS: number = 3;
 /** 文档开始后等待 controller 再接导航的短暂延迟（与既有插件面同一条纪律）。 */
 const REGION_NAVIGATE_DELAY_MS: number = 50;
 
@@ -101,6 +104,13 @@ export struct DesktopConversationRegionSurface {
   /** 目标会话；宿主保证非空，空串时本组件恒不就绪。 */
   @Prop @Watch('reload') sessionId: string = '';
   /**
+   * R25-7：页面真实可见性（工作台 pageActive && pageVisible）。不可见时停轮询 / 停读快照脚本，
+   * 回前台立即补一拍；文档保持挂载以便瞬时恢复，不反复重载 ArkWeb。
+   */
+  @Prop @Watch('onPageVisibleChanged') pageVisible: boolean = true;
+  /** R25-7：插件清单变化代号：启停 / 安装后立即整篇重探，不等稳态低频心跳。 */
+  @Prop @Watch('reload') pluginEpoch: number = 0;
+  /**
    * 是否确有第三方注册并把区域露出来了：父级据此收起 / 恢复原生 UI。
    * `slot` / `plugin` 只用于日志与门禁读数，不参与布局。
    */
@@ -128,6 +138,8 @@ export struct DesktopConversationRegionSurface {
   private reportedPlugin: string = '';
   /** 上一次上报的「正文段有第三方注册」：同样只在变化时回调父级。 */
   private reportedBodyRegistered: boolean = false;
+  /** R25-7：连续稳定读数拍数（稳态退避用）；文档重载 / 清单变化 / 可见性切换清零。 */
+  private stableRounds: number = 0;
 
   aboutToAppear(): void {
     this.alive = true;
@@ -141,6 +153,7 @@ export struct DesktopConversationRegionSurface {
     this.alive = false;
     this.attached = false;
     this.readyDoc = false;
+    this.stableRounds = 0;
     this.cancelNavigate();
     this.stopPolling();
     if (this.visible) {
@@ -164,14 +177,31 @@ export struct DesktopConversationRegionSurface {
     this.documentEpoch++;
     this.cancelNavigate();
     this.readyDoc = false;
+    this.stableRounds = 0;
     this.stopPolling();
     this.report(false, '', '');
     this.withdrawBodyRegistration();
     this.target = desktopNativePluginTarget(this.launchUrl);
     this.origin = desktopNativePluginOrigin(this.launchUrl);
-    if (this.attached && this.target.length > 0) {
+    if (this.attached && this.target.length > 0 && this.pageVisible) {
       this.navigate();
     }
+  }
+
+  /** R25-7：页面不可见时停掉快照轮询；回前台立刻恢复一次（必要时补导航）。 */
+  private onPageVisibleChanged(): void {
+    if (!this.alive) { return; }
+    if (!this.pageVisible) {
+      this.stopPolling();
+      return;
+    }
+    this.stableRounds = 0;
+    this.stopPolling();
+    if (!this.readyDoc) {
+      if (this.attached && this.target.length > 0) { this.navigate(); }
+      return;
+    }
+    this.poll();
   }
 
   /** 撤掉尚未触发的导航回调：仅整篇重载与卸载调用，文档事件不得撤掉新导航。 */
@@ -298,12 +328,19 @@ export struct DesktopConversationRegionSurface {
     if (!this.alive || !this.readyDoc) {
       return;
     }
+    // R25-7：不可见时不发 snapshotScript；恢复可见由 onPageVisibleChanged 重新起拍。
+    if (!this.pageVisible) {
+      return;
+    }
     const epoch: number = this.documentEpoch;
     const script: string = this.regionReadScript();
     this.controller.runJavaScript(script).then((text: string): void => {
-      if (!this.alive || epoch !== this.documentEpoch) {
+      if (!this.alive || epoch !== this.documentEpoch || !this.pageVisible) {
         return;
       }
+      const previousReady: boolean = this.visible;
+      const previousPlugin: string = this.reportedPlugin;
+      const previousBody: boolean = this.reportedBodyRegistered;
       const snapshot: DesktopConversationRegionSnapshot = parseDesktopConversationRegionSnapshot(text);
       const ready: boolean = desktopConversationRegionVisible(snapshot, this.sessionId);
       this.report(ready, ready ? snapshot.slot : '', ready ? snapshot.plugin : '');
@@ -316,12 +353,27 @@ export struct DesktopConversationRegionSurface {
         this.reportedBodyRegistered = bodyRegistered;
         this.onRegionBodyRegistered(bodyRegistered);
       }
-      this.pollTimer = setTimeout((): void => { this.poll(); }, this.visible ? REGION_SETTLE_MS : REGION_POLL_MS);
+      // R25-7：连续读数一致才进入 4s 稳态心跳；任何变化立刻回到快节奏。
+      if (ready === previousReady && (ready ? snapshot.plugin : '') === previousPlugin &&
+        bodyRegistered === previousBody) {
+        this.stableRounds++;
+      } else {
+        this.stableRounds = 0;
+      }
+      if (this.stableRounds >= REGION_STABLE_ROUNDS) {
+        this.pollTimer = setTimeout((): void => { this.poll(); }, REGION_IDLE_MS);
+      } else {
+        this.pollTimer = setTimeout((): void => { this.poll(); }, this.visible ? REGION_SETTLE_MS : REGION_POLL_MS);
+      }
     }).catch((): void => {
-      if (!this.alive || epoch !== this.documentEpoch) {
+      if (!this.alive || epoch !== this.documentEpoch || !this.pageVisible) {
         return;
       }
-      this.pollTimer = setTimeout((): void => { this.poll(); }, REGION_SETTLE_MS);
+      if (this.stableRounds >= REGION_STABLE_ROUNDS) {
+        this.pollTimer = setTimeout((): void => { this.poll(); }, REGION_IDLE_MS);
+      } else {
+        this.pollTimer = setTimeout((): void => { this.poll(); }, REGION_SETTLE_MS);
+      }
     });
   }
 
@@ -373,6 +425,7 @@ export struct DesktopConversationRegionSurface {
             // 旧文档的 ready 读数、正文注册信号与旧像素都不允许在新文档上继续生效。
             this.documentEpoch++;
             this.readyDoc = false;
+            this.stableRounds = 0;
             this.stopPolling();
             this.report(false, '', '');
             this.withdrawBodyRegistration();
@@ -383,6 +436,7 @@ export struct DesktopConversationRegionSurface {
             }
             this.documentEpoch++;
             this.readyDoc = true;
+            this.stableRounds = 0;
             this.stopPolling();
             this.poll();
           })

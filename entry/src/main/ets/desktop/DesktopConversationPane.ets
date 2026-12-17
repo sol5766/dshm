@@ -411,6 +411,13 @@ export struct DesktopConversationPane {
   @Prop @Watch('codingToolsChanged') developerTools: boolean = true;
   /** 插件清单变化代号：透传给原版输入浮层，让它在停用 / 启用后重载、右槽跟着来去。 */
   @Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;
+  /**
+   * R25-7 零第三方硬门禁：来自 DesktopWorkspace 的真实 bundle 清单结论。
+   * false（已知零第三方贡献）时所有原版整页宿主都不挂载；翻真后按既有探针路径恢复。
+   */
+  @Prop @Watch('pluginCompatibleChanged') pluginCompatible: boolean = false;
+  /** R25-7：页面真实可见性（工作台 pageActive && pageVisible）；整域探针不可见时停轮询。 */
+  @Prop pageVisible: boolean = true;
   onTimelineReceipt: (session: string, tree: string, task: string) => void = (): void => {};
   onSubagent: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void = (): void => {};
   onSubagentAside: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void = (): void => {};
@@ -893,6 +900,17 @@ export struct DesktopConversationPane {
     this.resetUserNodeSlots();
   }
 
+  /** R25-7：门禁翻假时立刻撤回逐槽结论与整域接管态；翻真由既有探针按真实台账重新上报。 */
+  private pluginCompatibleChanged(): void {
+    if (this.pluginCompatible) { return; }
+    this.pluginEpochChanged();
+    if (this.regionHeaderReady) { this.regionHeaderReady = false; }
+    if (this.regionBodyReady) { this.regionBodyReady = false; }
+    if (this.regionBodyMounted) { this.regionBodyMounted = false; }
+    if (this.regionBodySession.length > 0) { this.regionBodySession = ''; }
+    if (this.trajectoryPluginReady) { this.trajectoryPluginReady = false; }
+  }
+
   /** 用户族注册结论作废（换会话 / 插件清单变化 / 探针卸载）：入口随之消失，等真实读数。 */
   private resetUserNodeSlots(): void {
     this.userNodeSlotsKnown = false;
@@ -906,7 +924,7 @@ export struct DesktopConversationPane {
    * 且宿主在线。缺一条就不建这块 1vp 的透明页面（无插件不付页面成本）。
    */
   private userNodeProbeAvailable(): boolean {
-    return !this.embedded && this.sessionId.length > 0 &&
+    return this.pluginCompatible && !this.embedded && this.sessionId.length > 0 &&
       (this.snapshot?.sessionId ?? '') === this.sessionId && this.pluginCommandEntryAvailable();
   }
 
@@ -7878,7 +7896,7 @@ export struct DesktopConversationPane {
   private ConversationFooter() {
     Column() {
       if (this.palette === 'reference' && this.referenceToken !== undefined && this.sessionId.length > 0 &&
-        this.pluginLaunchUrl.length > 0) {
+        this.pluginLaunchUrl.length > 0 && this.pluginCompatible) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER, hiddenProbeSurface: true, sessionId: this.sessionId,
           inputTriggerDraft: this.paletteDraft, inputTriggerCaret: this.inputTriggerCaptureCaret,
@@ -7928,6 +7946,7 @@ export struct DesktopConversationPane {
               request: this.liveInteraction(row.id),
               contentMaxWidth: this.transcriptContentWidth(),
               pluginLaunchUrl: this.pluginLaunchUrl,
+              pluginCompatible: this.pluginCompatible,
               approvalCommand: row.kind === 'approval' ? this.approvalCommand(row.id) : '',
               onAnswer: this.onAnswer,
               onDecision: (id: string, allow: boolean): void => { this.decideApproval(id, allow); },
@@ -8113,11 +8132,12 @@ export struct DesktopConversationPane {
    */
   @Builder
   private ConversationRegionLayers() {
-    if (!this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&
+    if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&
       this.sessionId.length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         DesktopConversationRegionSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_HEADER, sessionId: this.sessionId,
+          pageVisible: this.pageVisible, pluginEpoch: this.pluginEpoch,
           onRegionReady: (ready: boolean, _slot: string, _plugin: string): void => {
             if (ready !== this.regionHeaderReady) { this.regionHeaderReady = ready; }
           },
@@ -8146,6 +8166,7 @@ export struct DesktopConversationPane {
           this.conversationBodyExtent() > 0) {
           DesktopConversationRegionSurface({ launchUrl: this.pluginLaunchUrl,
             mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_BODY, sessionId: this.sessionId,
+            pageVisible: this.pageVisible, pluginEpoch: this.pluginEpoch,
             onRegionReady: (ready: boolean, _slot: string, _plugin: string): void => {
               if (ready !== this.regionBodyReady) { this.regionBodyReady = ready; }
             } })
@@ -8697,7 +8718,7 @@ export struct DesktopConversationPane {
       this.ConversationContents()
       this.ConversationRegionLayers()
       if (this.inputOverlaySurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
-        this.composerControlsVisible() && !this.pluginToolsOpen) {
+        this.composerControlsVisible() && !this.pluginToolsOpen && this.pluginCompatible) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY, sessionId: this.sessionId,
           // 插件清单变化（停用/启用/升级）时让这块原版输入浮层重载一次，右槽才会跟着来去。
@@ -8743,7 +8764,8 @@ export struct DesktopConversationPane {
       }
       // composer / input / hero 族原版原位面：与输入浮层同源同窗，逐槽把真实原版控件钉到原生控件几何。
       if (this.composerSeatSurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
-        this.composerControlsVisible() && !this.showTrajectory && !this.embedded && !this.pluginToolsOpen) {
+        this.composerControlsVisible() && !this.showTrajectory && !this.embedded && !this.pluginToolsOpen &&
+        this.pluginCompatible) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS, sessionId: this.sessionId,
           onPickWorkspaceDirectory: this.onPickWorkspaceDirectory,
@@ -8759,7 +8781,7 @@ export struct DesktopConversationPane {
       }
       // conversation.hero.frame HOC：只隔离第三方包裹层，官方正文与输入区保持原生绘制。
       // 页面快照同时校验"目标会话 / 唯一 hero 锚点 + 第三方注册"，未命中整层透明且永不接命中。
-      if (this.showsHeroFrameSurface()) {
+      if (this.pluginCompatible && this.showsHeroFrameSurface()) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME, sessionId: this.sessionId,
           pluginEpoch: this.pluginEpoch })

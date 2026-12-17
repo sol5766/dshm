@@ -1210,3 +1210,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口/构建**：7 新门禁登记（573 步/336 工具脚本/400 check/73 排除）；全量 **570 步、586 次调用、576 通过、10 项既有环境基线**；dead-code/design-tokens/settings-write 0；21 改动 `.ets` 编译 rc=0、0 error；default `58.741 s`、phone `20.057 s` 成功；`update-device` rc=0；覆盖安装后模型测试通过；身份 restore。
 - **用户新要求（R25 方向）**：兼容插件及设置页插件设置分区体验接近原生控件；已启动只读性能专项审计（插件 surface / 设置页插件分区）并按热点分派实现。 
 - **证据**：`dist/acceptance/20261218-r24-*`、`20261217-r24-lead/`、`20261217-r24-device/`、`20261217-plugin-install/`、`agent-tasks-r24/`。
+
+### 2026-12-18 第 25 轮（续一百一十一）：兼容插件/插件设置页性能
+
+- **用户新要求**：兼容插件（原版 DSH WebUI/ArkWeb）性能接近原生控件，包括设置页里的插件设置页面；仍由豆包 CLI 执行。两路只读审计：`20261218-r25-plugin-surface-performance-audit`（每表面加载 813KB 整份 WebUI；零第三方稳态 5 份整页/冷启 6 份；约 367 次/分钟快照轮询；切会话/插件面重载）与 `20261218-r25-settings-plugin-performance-audit`（切原生分区销毁插件 surface；设置打开 3 面并发冷启；800/900/4s 轮询）。 
+- **实现（R25-2..7）**：R25-2 设置页第三方原版分区改为持久可复用 surface（惰性首开、原生/插件切换不清毁、`Visibility.None`+hiddenProbeSurface 隐藏不用 enabled(false)、预检 500ms、稳定导航 key）；R25-3 NativePluginSurface 切 section 后下一帧/140ms 快拍、全模式稳态 900ms→4s、隐藏停表、状态去重；R25-4 DomainSlot 自适应 800ms→4s（40s 稳态 @State 0 写/解析 0），快照签名去重；R25-5 hostcore `plugin-manager-slot` DOM 局部观察/缓存/去重/有界重试（client.js +473/-95）；R25-6 PluginsPane 零第三方无整页（3→0）、Worktree 隐藏页卸载；R25-7 零第三方硬门禁（按 `pluginManager/listBundles` 真实 enabled 第三方清单）使工作台/会话常驻整页 5→0、轮询→0，插件变化恢复，region surface 停表/4000ms 退避。 
+- **收口/构建**：6 新门禁登记；全量 **582 步/598 次调用/588 通过/10 项既有环境基线**；dead-code/design-tokens/settings-write 0；8 改动 `.ets` 编译 rc=0；pack-core 重打成功（GNU tar；为既有 reveal-bridge 补丁变体放行已知 hash），容器 sha `c8664c8c…`/130.9MB，resfile 41/41、core-zip 校验通过；default `31.091 s`、phone `21.618 s` 成功；update-device rc=0；真机运行中 core archiveStamp 为新 sha（R25-5 生效）；身份 restore。 
+- **真机可感**：`设置 → DevEco Code` 首次仍约 8 秒整份 WebUI 冷启；切到原生 `云同步` 再切回，0.8 秒内已显示完整设置内容、不再整页加载（常驻复用生效）。任意第三方 React 页面仍由 ArkWeb 承载，无法达到原生控件帧率；首次打开/共享 WebRuntime 需后续优化。 
+- **仍开放**：首次打开冷启动、共享 WebRuntime/宿主注册清单 RPC、纯配置插件设置原生快速路径、详情页仍 4/3 整页、空可选槽 45s 等；零第三方 5→0 为代码/门禁静态审计，待干净 profile 真机复测。 
+- **证据**：`dist/acceptance/20261218-r25-*`、`20261217-r25-lead/`、`20261217-r25-device/`、`agent-tasks-r25/`。

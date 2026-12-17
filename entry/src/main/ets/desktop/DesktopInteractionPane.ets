@@ -52,6 +52,11 @@ export struct DesktopInteractionPane {
   @Prop typography: DesktopTypography | undefined = undefined;
   /** 宿主启动链接：空串时审批 / 计划评审的原版插件面不出现，原生自绘面保持原样。 */
   @Prop pluginLaunchUrl: string = '';
+  /**
+   * R25-7 零第三方硬门禁（由 DesktopConversationPane 透传真实 bundle 清单结论）。
+   * 已知没有可贡献插件时两块原版审批 / 计划评审宿主都不挂载；原生审批 / 计划审阅照常可用。
+   */
+  @Prop @Watch('pluginCompatibleChanged') pluginCompatible: boolean = true;
   /** 原版审批卡是否已按精确请求在屏（就绪或过期都算"占位"，过期由页面自身禁用点击）。 */
   @State private pluginApprovalReady: boolean = false;
   @State private pluginApprovalExpired: boolean = false;
@@ -113,6 +118,17 @@ export struct DesktopInteractionPane {
       this.onQuestionFocus(this.focusedAnswer, true);
     }
   };
+
+  /** R25-7：门禁翻假时撤掉原版宿主占位，原生审批卡 / 原生动作条立即接管。 */
+  private pluginCompatibleChanged(): void {
+    if (this.pluginCompatible) { return; }
+    if (this.pluginApprovalReady) { this.pluginApprovalReady = false; }
+    if (this.pluginApprovalExpired) { this.pluginApprovalExpired = false; }
+    if (this.pluginApprovalRegistered) { this.pluginApprovalRegistered = false; }
+    if (this.pluginApprovalHeight !== 0) { this.pluginApprovalHeight = 0; }
+    if (this.pluginPlanActionsRegistered) { this.pluginPlanActionsRegistered = false; }
+    if (this.pluginPlanActionsHeight !== 0) { this.pluginPlanActionsHeight = 0; }
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -314,7 +330,7 @@ export struct DesktopInteractionPane {
           }).hoverEffect(HoverEffect.Auto)
         // 原版 `conversation.plan-review.actions`：只有第三方真实注册且有实测高度时才占位；
         // 没有注册时本支不构建，原生「讨论 / 批准」按钮保持原样（不降级、不遮挡）。
-        if (this.pluginLaunchUrl.length > 0 && (this.request?.sessionId ?? '').length > 0) {
+        if (this.pluginCompatible && this.pluginLaunchUrl.length > 0 && (this.request?.sessionId ?? '').length > 0) {
           DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
             mode: DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS,
             sessionId: this.request?.sessionId ?? '', pluginRequestKey: this.request?.id ?? '',
@@ -1003,7 +1019,7 @@ export struct DesktopInteractionPane {
       if (this.request?.kind === 'approval') {
         // 原版审批卡（工厂 + detail 子槽）：只在第三方真实注册且精确绑定成立时占位。
         // 高度 0 / 未绑定时不占位、不吃命中，原生自绘卡继续承担（不降级、不遮挡）。
-        if (this.pluginLaunchUrl.length > 0 && this.request.sessionId.length > 0) {
+        if (this.pluginCompatible && this.pluginLaunchUrl.length > 0 && this.request.sessionId.length > 0) {
           DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
             mode: DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD,
             sessionId: this.request.sessionId, pluginRequestKey: this.request.id, pluginCallId: this.request.callId,

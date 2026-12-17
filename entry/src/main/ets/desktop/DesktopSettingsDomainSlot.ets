@@ -50,6 +50,14 @@ const STATE_LOADING: string = 'loading';
 const STATE_READY: string = 'ready';
 const STATE_FAILED: string = 'failed';
 const POLL_INTERVAL_MS: number = 800;
+/**
+ * R25-4 自适应快照节奏：刚加载 / 换面 / 恢复可见 / 激活 / 内容或高度变化时按
+ * POLL_INTERVAL_MS（800ms）快拍；连续 POLL_STABLE_ROUNDS 拍归一化快照签名一致后
+ * 降到 4s 低频心跳，继续兜底页面内异步内容 / 动态高度变化；任何真实变化立即回到
+ * 800ms 快拍档。
+ */
+const POLL_HEARTBEAT_MS: number = 4000;
+const POLL_STABLE_ROUNDS: number = 3;
 const POLL_TIMEOUT_MS: number = 15000;
 /**
  * 自动高槽的排版上限（vp）。原 2400 会把更长的长表单截断在 2400vp，底部永远滚不到；
@@ -465,6 +473,12 @@ export struct DesktopSettingsDomainSlot {
   private readDeadline: number = 0;
   private acceptedRaw: string = '';
   private acceptedSlot: DesktopSettingsDomainSnapshot | undefined = undefined;
+  /** 上一次已接受快照的归一化签名（只含会驱动 @State / 布局 / 回执的字段）。 */
+  private acceptedSignature: string = '';
+  /** 当前轮询档位（ms）：快拍 800 / 稳定心跳 4000。 */
+  private pollCadenceMs: number = POLL_INTERVAL_MS;
+  /** 连续稳定快拍次数：达到 POLL_STABLE_ROUNDS 后降到心跳档，真实变化清零。 */
+  private stableRounds: number = 0;
   private pollStarted: number = 0;
   private lastReported: number = -1;
   private lastVisibleReported: boolean = false;
@@ -498,6 +512,9 @@ export struct DesktopSettingsDomainSlot {
     this.scrollUnlocked = false;
     this.probePromoted = false;
     this.pollStarted = 0;
+    this.acceptedSignature = '';
+    this.pollCadenceMs = POLL_INTERVAL_MS;
+    this.stableRounds = 0;
     this.lastReported = -1;
     this.lastVisibleReported = false;
     this.lastActiveSection = this.activeSection;
@@ -808,6 +825,9 @@ export struct DesktopSettingsDomainSlot {
     this.readDeadline = 0;
     this.acceptedRaw = '';
     this.acceptedSlot = undefined;
+    this.acceptedSignature = '';
+    this.pollCadenceMs = POLL_INTERVAL_MS;
+    this.stableRounds = 0;
     if (this.pollTimer >= 0) {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
@@ -873,6 +893,9 @@ export struct DesktopSettingsDomainSlot {
     if (this.pollTimer >= 0) { return; }
     this.pollStarted = Date.now();
     this.pollDeadline = this.pollStarted + POLL_TIMEOUT_MS;
+    // 每次重新武装（加载完成 / 可见性恢复 / 激活 / 回前台）都从快拍档开始并立即补读。
+    this.stableRounds = 0;
+    this.pollCadenceMs = POLL_INTERVAL_MS;
     this.pollTimer = setInterval((): void => {
       this.poll().catch((): void => {});
     }, POLL_INTERVAL_MS);
@@ -954,15 +977,48 @@ export struct DesktopSettingsDomainSlot {
       this.acceptedRaw = raw.length <= 4096 ? raw : '';
       this.acceptedSlot = raw.length <= 4096 ? snapshot : undefined;
     }
-    if (this.slotState !== STATE_READY) { this.slotState = STATE_READY; }
     const nextHeight: number = empty ? 0 : snapshot.height;
-    if (this.contentHeight !== nextHeight) { this.contentHeight = nextHeight; }
-    if (!empty && (snapshot.clipped
-      || (this.isFixedSlot() && snapshot.height > this.containerHeight()))) {
-      this.unlockPageScroll(surface);
+    const signature: string = this.snapshotSignature(snapshot, empty, nextHeight);
+    if (signature !== this.acceptedSignature) {
+      // 只有归一化快照签名真的变化才写 @State / 触发高度与可见性回执 / 解锁滚动，
+      // 避免稳定页每拍重复 setState 驱动 ArkUI 重建与 observer 抖动。
+      this.acceptedSignature = signature;
+      this.stableRounds = 0;
+      if (this.slotState !== STATE_READY) { this.slotState = STATE_READY; }
+      if (this.contentHeight !== nextHeight) { this.contentHeight = nextHeight; }
+      if (!empty && (snapshot.clipped
+        || (this.isFixedSlot() && snapshot.height > this.containerHeight()))) {
+        this.unlockPageScroll(surface);
+      }
+      this.notifyHeight();
+      this.notifyVisible();
+    } else if (this.stableRounds < POLL_STABLE_ROUNDS) {
+      // 同一快照连续复现：累计稳定拍数，达到阈值后由 retunePollCadence 降到低频心跳。
+      this.stableRounds++;
     }
-    this.notifyHeight();
-    this.notifyVisible();
+    this.retunePollCadence(this.stableRounds >= POLL_STABLE_ROUNDS ? POLL_HEARTBEAT_MS : POLL_INTERVAL_MS);
+  }
+
+  /** 归一化快照签名：仅包含真正影响状态 / 布局 / 回执的字段（高度、空态、是否超高裁切）。 */
+  private snapshotSignature(snapshot: DesktopSettingsDomainSnapshot, empty: boolean, nextHeight: number): string {
+    return (empty ? 'e' : 'c') + '|' + String(nextHeight) + '|' + (snapshot.clipped ? '1' : '0');
+  }
+
+  /**
+   * 自适应轮询档位切换：
+   * · 快拍档（POLL_INTERVAL_MS ≤ 800ms）用于刚加载 / 换面 / 恢复可见 / 激活 / 内容或高度变化；
+   * · 连续 POLL_STABLE_ROUNDS 拍签名一致后切到 POLL_HEARTBEAT_MS 低频心跳，保留对页面内
+   *   异步字段 / 动态高度的兜底发现能力，最长一个心跳周期即可重新回到快拍档。
+   * 仅当定时器仍在运行且目标档位不同才重挂 interval，避免每拍重建定时器。
+   */
+  private retunePollCadence(targetMs: number): void {
+    if (this.pollTimer < 0 || this.pollCadenceMs === targetMs) { return; }
+    if (typeof setInterval !== 'function' || typeof clearInterval !== 'function') { return; }
+    clearInterval(this.pollTimer);
+    this.pollTimer = setInterval((): void => {
+      this.poll().catch((): void => {});
+    }, targetMs);
+    this.pollCadenceMs = targetMs;
   }
 
   /**

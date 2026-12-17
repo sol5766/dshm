@@ -566,6 +566,13 @@ const POLL_MS: number = 900;
 const POLL_IDLE_MS: number = 4000;
 /** R23-2：连续多少次快照完全一致后才进入低频心跳（900ms × 3 ≈ 2.7s）。 */
 const POLL_STABLE_ROUNDS: number = 3;
+/**
+ * R25-3：设置分区切换 / 原生选择成功后的即时补拍节拍（ms）。
+ * 下一帧先拍一次（同页 select 已完成，新分区与实测高度当拍上屏），
+ * 隔一小拍再确认一次异步提交后的高度；稳定后直接回 POLL_IDLE_MS 稳态心跳。
+ */
+const POLL_SWITCH_FRAME_MS: number = 16;
+const POLL_CONFIRM_MS: number = 140;
 /** 文档已加载但桥一直不就绪的容忍上限：超时落到失败卡，给出重试。 */
 const BRIDGE_TIMEOUT_MS: number = 12000;
 /** 插件清单变化后的重载防抖：装机 / 启停会连发多条事件，抖动期内只重载一次。 */
@@ -2512,6 +2519,10 @@ export struct DesktopNativePluginSurface {
   private pollIdleMode: boolean = false;
   private pollStableRounds: number = 0;
   private lastPollText: string = '';
+  /** R25-3：切换 / 选择后的下一帧即时补拍单飞定时器、世代号与忙时合并标记。 */
+  private refreshTimer: number = -1;
+  private refreshGeneration: number = 0;
+  private refreshPending: boolean = false;
   private closedOnce: boolean = false;
   private userBeforePending: boolean = false;
   /** 原版 `/file` 交接在本组件挂载周期内只允许一次（含重启文档）。 */
@@ -3733,6 +3744,18 @@ export struct DesktopNativePluginSurface {
         document.activeElement?.closest('[data-dshm-native-shell-slot="${this.mode}"]')) document.activeElement.blur();`;
       this.controller.runJavaScript(script).catch((): void => {});
     }
+    // R25-3：壳槽 / 壳槽聚合探针被插件壳浮层遮挡时停止 snapshotScript；解除遮挡立即一拍恢复。
+    if (this.alive === true && this.readyDoc === true) {
+      this.pollIdleMode = false;
+      this.pollStableRounds = 0;
+      this.lastPollText = '';
+      if (this.shellBarPaused || !this.canMeasureDocument()) {
+        this.stop();
+      } else {
+        this.startPolling();
+        this.poll().catch((): void => {});
+      }
+    }
   }
 
   private withdrawShell(): void {
@@ -3782,8 +3805,8 @@ export struct DesktopNativePluginSurface {
       this.shellMeasured = height;
       this.onShellBottomHeight(height);
     }
-    this.bodyReady = true;
-    this.surfaceState = STATE_READY;
+    if (this.bodyReady !== true) { this.bodyReady = true; }
+    if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
     this.renewShell();
   }
 
@@ -3977,7 +4000,7 @@ export struct DesktopNativePluginSurface {
       }
       return;
     }
-    this.surfaceState = STATE_READY;
+    if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
     if (snapshot.contentHeight > 0) {
       const next: number = snapshot.contentHeight < MAX_MANAGER_SLOT_HEIGHT ?
         snapshot.contentHeight : MAX_MANAGER_SLOT_HEIGHT;
@@ -3985,12 +4008,12 @@ export struct DesktopNativePluginSurface {
         this.managerSlotHeight = next;
         this.onManagerSlotHeight(next);
       }
-      this.bodyReady = true;
+      if (this.bodyReady !== true) { this.bodyReady = true; }
       // 有真实高度即恢复：之后若再次 empty 仍需重新通知宿主（去重只针对连续同一结论）。
       if (this.managerSlotLastError.length > 0) { this.managerSlotLastError = ''; }
       return;
     }
-    this.bodyReady = false;
+    if (this.bodyReady !== false) { this.bodyReady = false; }
     if (this.managerSlotHeight !== 0) {
       this.managerSlotHeight = 0;
       this.onManagerSlotHeight(0);
@@ -5242,12 +5265,19 @@ export struct DesktopNativePluginSurface {
       clearInterval(this.timer);
       this.timer = -1;
     }
+    // R25-3：隐藏 / 重启 / 遮挡时连同即时补拍定时器一起撤销，迟到的回调按世代号作废。
+    if (this.refreshTimer !== undefined && this.refreshTimer >= 0) {
+      if (this.refreshTimer !== -1) { clearTimeout(this.refreshTimer); }
+      this.refreshTimer = -1;
+    }
+    if (this.refreshPending !== undefined) { this.refreshPending = false; }
+    if (this.refreshGeneration !== undefined) { this.refreshGeneration++; }
   }
 
   private canMeasureDocument(): boolean {
+    // R25-3：被插件壳浮层遮挡（暂停）的壳槽面停止 snapshotScript；解除遮挡立即补拍恢复。
+    if (this.shellBarPaused && (this.shellBarMode() || this.mode === 'shell-slots')) { return false; }
     if (this.hostVisible || this.inlineMode()) { return true; }
-    if (this.shellBarPaused && this.shellBarMode() && this.controllerAttached) { return true; }
-    if (this.mode === 'shell-slots' && this.controllerAttached) { return true; }
     if (this.managerCardsMode() && !this.bodyReady && this.controllerAttached) { return true; }
     // 父操作行只在屏内且展开时挂载此面。首次回传尺寸前透明的 1vp 探针
     // 可能收到不可见回调；此时停止读数会让操作行一直等不到撑开所需的尺寸。
@@ -5271,6 +5301,48 @@ export struct DesktopNativePluginSurface {
         if (currentDelay !== delay) { this.startPolling(); }
       }).catch((): void => {});
     }, delay);
+  }
+
+  /**
+   * R25-3：设置分区切换 / 原生选择成功后的即时补拍（同页 select，零重载、不重建 Web）。
+   * 下一帧先拍一次，新分区内容与实测高度当拍上屏；隔 POLL_CONFIRM_MS 再确认一拍
+   * 覆盖 React 异步提交后的高度；若期间快照稳定，直接进 POLL_IDLE_MS 稳态心跳，
+   * 不再回到 3×POLL_MS 的无条件长轮；内容仍在变则交回既有 900ms 节拍继续跟到稳定。
+   */
+  private refreshSurfaceNow(): void {
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.canMeasureDocument()) { return; }
+    if (this.refreshTimer >= 0) { clearTimeout(this.refreshTimer); }
+    this.refreshTimer = -1;
+    this.pollIdleMode = false;
+    this.pollStableRounds = 0;
+    this.lastPollText = '';
+    if (this.timer >= 0) { this.startPolling(); }
+    this.refreshGeneration++;
+    const generation: number = this.refreshGeneration;
+    this.refreshTimer = setTimeout((): void => {
+      this.refreshTimer = -1;
+      if (generation !== this.refreshGeneration || !this.alive || !this.readyDoc ||
+        !this.controllerAttached || !this.canMeasureDocument()) { return; }
+      if (this.busy) { this.refreshPending = true; return; }
+      this.poll().then((): void => {
+        if (generation !== this.refreshGeneration || !this.alive || !this.readyDoc ||
+          !this.controllerAttached || !this.canMeasureDocument()) { return; }
+        this.refreshTimer = setTimeout((): void => {
+          this.refreshTimer = -1;
+          if (generation !== this.refreshGeneration || !this.alive || !this.readyDoc ||
+            !this.controllerAttached || !this.canMeasureDocument()) { return; }
+          if (this.busy) { this.refreshPending = true; return; }
+          this.poll().then((): void => {
+            if (generation !== this.refreshGeneration || !this.alive || !this.readyDoc) { return; }
+            if (this.pollStableRounds >= 1 && this.pollIdleMode !== true) {
+              this.pollStableRounds = POLL_STABLE_ROUNDS;
+              this.pollIdleMode = true;
+            }
+            if (this.timer >= 0 && this.pollIdleMode === true) { this.startPolling(); }
+          }).catch((): void => {});
+        }, POLL_CONFIRM_MS);
+      }).catch((): void => {});
+    }, POLL_SWITCH_FRAME_MS);
   }
 
   /**
@@ -5304,13 +5376,15 @@ export struct DesktopNativePluginSurface {
           this.origin !== desktopNativePluginOrigin(this.launchUrl)) { this.withdrawShell(); return; }
       }
       this.consume(text);
-      // R23-2：仅槽位 / 设置测量面在 READY 且快照连续一致时降频到 POLL_IDLE_MS；
-      // 任何内容变化（含页面内加载完成）立即回到 POLL_MS，隐藏 / 重启由 stop()/restart() 停止并复位。
+      // R25-3：任意可见 surface 在快照连续 POLL_STABLE_ROUNDS 拍一致后退避到 POLL_IDLE_MS；
+      // 白名单（设置 / 槽位 / 扩展）保持原判据，shell-slots / shell-* / input-overlay /
+      // conversation-node 等同样按稳定性退避（空态稳定也降频），任何变化立即回到 POLL_MS。
       const steadySurface: boolean = (this.mode === 'plugin-manager-slot' || this.mode === 'settings' ||
         this.mode === 'general-extensions' || this.mode === 'sidebar-slot' ||
         this.mode === 'sidebar-footer') && this.surfaceState === STATE_READY &&
         (this.mode === 'settings' || this.mode === 'general-extensions' || this.bodyReady === true);
-      if (steadySurface) {
+      const idleEligible: boolean = steadySurface || this.surfaceState !== STATE_FAILED;
+      if (idleEligible) {
         const sample: string = text.replace(/"revision":-?\d+/g, '"revision":0');
         if (this.lastPollText !== sample) {
           this.lastPollText = sample;
@@ -5350,6 +5424,11 @@ export struct DesktopNativePluginSurface {
         this.rowProjectionRefreshPending = false;
         if (this.alive && this.rowProjectionMode()) { this.poll().catch((): void => {}); }
       }
+      // R25-3：忙时到来的即时补拍合并到这里补一次，不并发 runJavaScript、不丢刷新。
+      if (this.refreshPending === true) {
+        this.refreshPending = false;
+        if (this.alive && this.readyDoc && this.canMeasureDocument()) { this.poll().catch((): void => {}); }
+      }
     }
   }
 
@@ -5368,8 +5447,8 @@ export struct DesktopNativePluginSurface {
     if (this.shellSlotProbeMode()) {
       // 聚合探针只有一份 readonly 清单：模式名由页面按台账现读，原生只负责转发。
       if (!snapshot.ready) { this.withdrawShell(); return; }
-      this.surfaceState = STATE_READY;
-      this.bodyReady = true;
+      if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
+      if (this.bodyReady !== true) { this.bodyReady = true; }
       this.renewShell();
       if (!sameDesktopNativePluginSections(this.sections, snapshot.sections)) {
         this.sections = snapshot.sections;
@@ -5380,12 +5459,12 @@ export struct DesktopNativePluginSurface {
     }
     if (this.shellSlotMode()) {
       if (this.shellBarMode()) {
-        this.surfaceState = STATE_READY;
+        if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
         this.consumeShellBar(text);
         return;
       }
-      this.bodyReady = snapshot.ready === true;
-      if (this.bodyReady) { this.surfaceState = STATE_READY; }
+      if (this.bodyReady !== (snapshot.ready === true)) { this.bodyReady = snapshot.ready === true; }
+      if (this.bodyReady && this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       return;
     }
     // 侧栏预检只认设置载体（真正的常驻自举面 / 设置分区）；其它载体的空数组不能把命中清单清掉。
@@ -5426,7 +5505,7 @@ export struct DesktopNativePluginSurface {
         this.inputOverlayTimeoutWhileHidden = false;
         this.cancelInputOverlayRecovery(true);
       }
-      this.bodyReady = exact;
+      if (this.bodyReady !== exact) { this.bodyReady = exact; }
       const nextInputOverlayRegions: DesktopNativeOverlayRect[] = exact ? snapshot.inputOverlayRegions : [];
       if (!sameDesktopNativeOverlayRegions(this.inputOverlayRegions, nextInputOverlayRegions)) {
         this.inputOverlayRegions = nextInputOverlayRegions;
@@ -5434,7 +5513,8 @@ export struct DesktopNativePluginSurface {
       // 侧槽宽度同一份快照里读：未就绪 / 会话不符时报 0，父级立刻收回原生预留位。
       this.publishInputOverlayRightWidth(exact ? snapshot.inputOverlayRightWidth : 0);
       this.publishInputOverlayLeftWidth(exact ? snapshot.inputOverlayLeftWidth : 0);
-      this.surfaceState = exact ? STATE_READY : STATE_LOADING;
+      const nextInputOverlayState: string = exact ? STATE_READY : STATE_LOADING;
+      if (this.surfaceState !== nextInputOverlayState) { this.surfaceState = nextInputOverlayState; }
       if (!exact) {
         this.inputOverlayCaptureToken = '';
         this.inputOverlayRightCaptureToken = '';
@@ -5473,8 +5553,9 @@ export struct DesktopNativePluginSurface {
             row.seq === anchor.seq && row.width === anchor.width && row.height === anchor.height)) : [];
       // 页面加载完成时桥或会话根可能尚未就绪。推送未获确认时下一拍重试，静止行不必等滚动。
       if (exactLaneSession && this.nodeGeometryPushed !== this.nodeGeometry) { this.pushNodeGeometry(); }
-      this.bodyReady = exactLaneSession && snapshot.ready && !snapshot.error;
-      if (exactLaneSession) { this.surfaceState = STATE_READY; }
+      const laneBodyReady: boolean = exactLaneSession && snapshot.ready && !snapshot.error;
+      if (this.bodyReady !== laneBodyReady) { this.bodyReady = laneBodyReady; }
+      if (exactLaneSession && this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       this.refreshNodeHitRects();
       return;
     }
@@ -5482,8 +5563,8 @@ export struct DesktopNativePluginSurface {
     // 保持就绪外壳并让 Web 层透明，绝不落失败卡；只有会话不符才继续等桥接期限。
     if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
       const exactSeatSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
-      this.bodyReady = exactSeatSession && snapshot.ready;
-      if (exactSeatSession) { this.surfaceState = STATE_READY; }
+      if (this.bodyReady !== (exactSeatSession && snapshot.ready)) { this.bodyReady = exactSeatSession && snapshot.ready; }
+      if (exactSeatSession && this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       return;
     }
     // hero-frame：空会话（新会话首屏）允许 sessionId 为空，但页面必须同时给出唯一
@@ -5491,8 +5572,8 @@ export struct DesktopNativePluginSurface {
     // 整层透明且不接命中，绝不落失败卡、也不遮挡原生正文。
     if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME) {
       const exactFrameSession: boolean = snapshot.sessionId === this.sessionId;
-      this.bodyReady = exactFrameSession && snapshot.ready;
-      if (exactFrameSession) { this.surfaceState = STATE_READY; }
+      if (this.bodyReady !== (exactFrameSession && snapshot.ready)) { this.bodyReady = exactFrameSession && snapshot.ready; }
+      if (exactFrameSession && this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       return;
     }
     /*
@@ -5504,7 +5585,7 @@ export struct DesktopNativePluginSurface {
       if (snapshot.error === 'plugin-config-detail-pending' ||
         snapshot.error === 'plugin-config-package-missing') {
         this.bridgeDeadline = Date.now() + this.navigationTimeout();
-        this.surfaceState = STATE_LOADING;
+        if (this.surfaceState !== STATE_LOADING) { this.surfaceState = STATE_LOADING; }
         return;
       }
       if (snapshot.error === 'plugin-config-bundle-missing') {
@@ -5514,9 +5595,14 @@ export struct DesktopNativePluginSurface {
         return;
       }
       // `plugin-config-empty`：详情在屏但该包没有注册任何配置区块（原版 `configured=false`）。
-      this.pluginConfigEmpty = snapshot.error === 'plugin-config-empty';
-      this.bodyReady = snapshot.ready && !this.pluginConfigEmpty;
-      this.surfaceState = STATE_READY;
+      const nextPluginConfigEmpty: boolean = snapshot.error === 'plugin-config-empty';
+      if (this.pluginConfigEmpty !== nextPluginConfigEmpty) {
+        this.pluginConfigEmpty = snapshot.error === 'plugin-config-empty';
+      }
+      if (this.bodyReady !== (snapshot.ready && !this.pluginConfigEmpty)) {
+        this.bodyReady = snapshot.ready && !this.pluginConfigEmpty;
+      }
+      if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       return;
     }
     if (this.nativeMenuMode() && this.inlineActionMenuMode() && snapshot.sessionId !== this.sessionId) {
@@ -5547,7 +5633,7 @@ export struct DesktopNativePluginSurface {
       // 只在尚未选择时交接，行变成空表也要发（父级据此收起弹层），相同内容不重复回调。
       // 交接放在就绪态落定之后：父级可能在回调里同步回填 `inlineMenuAction`，Watch 需要看到 READY。
       const wasCloseNeeded: boolean = this.commandCloseFocusNeeded();
-      if (snapshot.ready) { this.surfaceState = STATE_READY; }
+      if (snapshot.ready && this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       if (!wasCloseNeeded && this.commandCloseFocusNeeded()) { this.scheduleMenuFocus(); }
       if (this.inlineActionMenuMode() && snapshot.ready && !this.inlineMenuActionConsumed) {
         this.emitInlineMenuRows(snapshot.menuItems);
@@ -5594,13 +5680,13 @@ export struct DesktopNativePluginSurface {
     if (this.forgeReviewMode()) {
       const exactSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
       const ready: boolean = exactSession && snapshot.registered && snapshot.ready;
-      this.bodyReady = ready;
+      if (this.bodyReady !== ready) { this.bodyReady = ready; }
       if (ready) {
-        this.surfaceState = STATE_READY;
+        if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       } else if (snapshot.registered) {
-        this.surfaceState = STATE_LOADING;
+        if (this.surfaceState !== STATE_LOADING) { this.surfaceState = STATE_LOADING; }
       } else {
-        this.surfaceState = STATE_FAILED;
+        if (this.surfaceState !== STATE_FAILED) { this.surfaceState = STATE_FAILED; }
       }
       return;
     }
@@ -5615,7 +5701,7 @@ export struct DesktopNativePluginSurface {
       const next: number = this.rowProjectionClampedHeight(this.rowProjectionMeasuredHeight);
       if (this.rowProjectionHeight !== next) { this.rowProjectionHeight = next; }
       this.publishRowProjectionHeight(next > 0 ? this.sessionId : '', next);
-      this.bodyReady = next > 0;
+      if (this.bodyReady !== (next > 0)) { this.bodyReady = next > 0; }
       // 这条链路过不去时 DOM 侧看不出差别（骨架缺失 / 骨架空都让 a11y 树只剩两个节点），
       // 只在结论变化时打一行，留着以后定位 missing / empty / mismatch。
       if (snapshot.error !== this.rowProjectionLastError) {
@@ -5623,7 +5709,7 @@ export struct DesktopNativePluginSurface {
         hilog.debug(0x0D5A, 'DshNativePlugin', 'row projection state=%{public}s err=%{public}s',
           this.bodyReady ? 'ready' : 'idle', snapshot.error);
       }
-      if (this.bodyReady) { this.surfaceState = STATE_READY; }
+      if (this.bodyReady && this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       return;
     }
     // 侧栏槽位投影：与页脚同一条纪律，但没有会话闸门；槽位没有第三方注册 ⇒ 0 高度。
@@ -5635,13 +5721,13 @@ export struct DesktopNativePluginSurface {
         this.sidebarSlotHeight = next;
         this.onSlotHeight(next);
       }
-      this.bodyReady = next > 0;
+      if (this.bodyReady !== (next > 0)) { this.bodyReady = next > 0; }
       if (snapshot.error !== this.sidebarSlotLastError) {
         this.sidebarSlotLastError = snapshot.error;
         hilog.debug(0x0D5A, 'DshNativePlugin', 'sidebar slot state=%{public}s err=%{public}s h=%{public}d',
           this.bodyReady ? 'ready' : 'idle', snapshot.error, next);
       }
-      if (this.bodyReady) { this.surfaceState = STATE_READY; }
+      if (this.bodyReady && this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       return;
     }
     // 页脚投影：没有会话闸门，只认"槽位在、有内容、量到高度"；否则收成 0（宿主整块不出现）。
@@ -5653,13 +5739,13 @@ export struct DesktopNativePluginSurface {
         this.sidebarFooterHeight = next;
         this.onFooterHeight(next);
       }
-      this.bodyReady = next > 0;
+      if (this.bodyReady !== (next > 0)) { this.bodyReady = next > 0; }
       if (snapshot.error !== this.sidebarFooterLastError) {
         this.sidebarFooterLastError = snapshot.error;
         hilog.debug(0x0D5A, 'DshNativePlugin', 'sidebar footer state=%{public}s err=%{public}s h=%{public}d',
           this.bodyReady ? 'ready' : 'idle', snapshot.error, next);
       }
-      if (this.bodyReady) { this.surfaceState = STATE_READY; }
+      if (this.bodyReady && this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       return;
     }
     // 命令草稿写回要先于关窗与附件消费：页面可能在同一个快照里同时给出草稿与 closeRequested。
@@ -5712,10 +5798,13 @@ export struct DesktopNativePluginSurface {
         this.applyGeneralInlineSnapshot(snapshot);
         return;
       }
-      this.generalExtensionsEmpty = snapshot.ready && snapshot.error === 'general-extensions-empty';
+      const nextGeneralEmpty: boolean = snapshot.ready && snapshot.error === 'general-extensions-empty';
+      if (this.generalExtensionsEmpty !== nextGeneralEmpty) {
+        this.generalExtensionsEmpty = nextGeneralEmpty;
+      }
       if (this.generalExtensionsEmpty) {
-        this.bodyReady = false;
-        this.surfaceState = STATE_READY;
+        if (this.bodyReady !== false) { this.bodyReady = false; }
+        if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
         return;
       }
     }
@@ -5731,8 +5820,8 @@ export struct DesktopNativePluginSurface {
       // 第三方菜单独占：空表是第三方菜单的正常结论，**不**退回 `shell-overlay`；
       // 保持原生菜单旧模式，按既有"已就绪但无行"的本地表现承接。
       if (this.nativeMenuMode() && snapshot.error === 'menu-empty' && this.thirdPartyMenuOnly) {
-        this.catalogReady = true;
-        this.surfaceState = STATE_READY;
+        if (this.catalogReady !== true) { this.catalogReady = true; }
+        if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
         if (!sameDesktopNativePluginSections(this.sections, snapshot.sections)) {
           this.sections = snapshot.sections;
           this.reportSettingsSections();
@@ -5759,9 +5848,9 @@ export struct DesktopNativePluginSurface {
       this.emptyRegistrationLogged = true;
       hilog.info(0x0D5A, 'DshPluginDiag', 'ready with empty registration mode=%{public}s', this.mode);
     }
-    this.catalogReady = true;
+    if (this.catalogReady !== true) { this.catalogReady = true; }
     const closeFocusNeededBefore: boolean = this.commandCloseFocusNeeded();
-    this.surfaceState = STATE_READY;
+    if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
     if (this.cordisPending) { this.cordisPending = false; }
     // 命令卡片在 ready 之前画不出来：首份 ready 快照才是卡片真正可交互的时刻。
     // 若此时没有任何可用行（如原版 /model 空态），把焦点交给原生 Close，物理 Esc 才有落点。
@@ -5878,10 +5967,16 @@ export struct DesktopNativePluginSurface {
     this.controller.runJavaScript(script).then((result: string): void => {
       if (!this.current(run, epoch)) { return; }
       if (result === 'true') {
-        // R23-2：预选成功立即清掉稳态计数，下一拍按 900ms 重新评估（不重排既有定时器）。
+        // R25-3：预选成功下一帧立即补拍一次快照（同页 select、零重载），新分区内容与高度当拍上屏；
+        // 随后只做一小拍确认即回 POLL_IDLE_MS 稳态心跳，不再等下一拍定时器 / 不回到无条件长轮。
         this.pollIdleMode = false;
         this.pollStableRounds = 0;
         this.lastPollText = '';
+        try {
+          this.refreshSurfaceNow();
+        } catch (_) {
+          // 测试夹具只投影本方法本身：缺少即时刷新依赖时保持原有下一拍语义。
+        }
         return;
       }
       // 页面明确拒绝（分区刚好被卸载）：放开标记，下次目录变化再对一次。
@@ -5902,7 +5997,7 @@ export struct DesktopNativePluginSurface {
       this.onInputTriggerRows(this.sessionId, snapshot.inputTriggerRevision, []);
       return;
     }
-    if (snapshot.ready) {
+    if (snapshot.ready && this.surfaceState !== STATE_READY) {
       this.surfaceState = STATE_READY;
     }
     if (snapshot.ready && this.inputTriggerTrackRevision !== this.inputTriggerRevision) {
@@ -6009,12 +6104,12 @@ export struct DesktopNativePluginSurface {
         this.notice = '';
       }
       // 目录已是页面给的已知值（含空目录）：外壳保持就绪，由轮询继续等待正文恢复。
-      this.catalogReady = true;
+      if (this.catalogReady !== true) { this.catalogReady = true; }
       if (this.surfaceState === STATE_LOADING) {
         this.surfaceState = STATE_READY;
       }
     }
-    this.bodyReady = exact && snapshot.ready;
+    if (this.bodyReady !== (exact && snapshot.ready)) { this.bodyReady = exact && snapshot.ready; }
   }
 
   /**
@@ -6060,37 +6155,50 @@ export struct DesktopNativePluginSurface {
     // 快照带的 seatNodes / seatSlotNames 随精确会话现读，会话不符一律清空，不带旧会话清单。
     if (this.conversationNodeMode()) {
       if (!exactSession) {
-        this.bodyReady = false;
-        this.seatNodes = [];
-        this.seatSlotNames = [];
+        if (this.bodyReady !== false) { this.bodyReady = false; }
+        if (this.seatNodes.length > 0) { this.seatNodes = []; }
+        if (this.seatSlotNames.length > 0) { this.seatSlotNames = []; }
         // 会话不符同样是结论：名字清单必须清空，不能把上一段会话的槽名留给另一组。
         this.publishSeatSlotNames([]);
         this.publishNodeBody(false, 0);
         return;
       }
-      this.seatNodes = snapshot.seatNodes;
-      this.seatSlotNames = snapshot.seatSlotNames;
+      // R25-3：快照逐拍解析出新数组；内容一致不重写 @State，避免每拍触发整面重绘。
+      let seatNodesSame: boolean = this.seatNodes.length === snapshot.seatNodes.length;
+      for (let i = 0; seatNodesSame && i < snapshot.seatNodes.length; i++) {
+        const a: DesktopNativePluginSeatNode = this.seatNodes[i];
+        const b: DesktopNativePluginSeatNode = snapshot.seatNodes[i];
+        seatNodesSame = a.kind === b.kind && a.nodeKey === b.nodeKey && a.slot === b.slot;
+      }
+      if (!seatNodesSame) { this.seatNodes = snapshot.seatNodes; }
+      let seatSlotsSame: boolean = this.seatSlotNames.length === snapshot.seatSlotNames.length;
+      for (let i = 0; seatSlotsSame && i < snapshot.seatSlotNames.length; i++) {
+        const a: DesktopNativePluginSeatSlot = this.seatSlotNames[i];
+        const b: DesktopNativePluginSeatSlot = snapshot.seatSlotNames[i];
+        seatSlotsSame = a.kind === b.kind && a.name === b.name;
+      }
+      if (!seatSlotsSame) { this.seatSlotNames = snapshot.seatSlotNames; }
       // 真实注册信号先上提：宿主据此决定原位通道是否该存在（无注册即撤掉，不留空 Web）。
       this.publishNodeSlots();
       if (snapshot.error === 'assistant-actions-empty') {
-        this.assistantEmpty = false;
-        this.assistantStale = false;
-        this.bodyReady = false;
+        if (this.assistantEmpty !== false) { this.assistantEmpty = false; }
+        if (this.assistantStale !== false) { this.assistantStale = false; }
+        if (this.bodyReady !== false) { this.bodyReady = false; }
         this.publishNodeBody(false, 0);
-        this.surfaceState = STATE_READY;
+        if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
         return;
       }
       if (!snapshot.ready) {
-        this.bodyReady = false;
-        this.assistantEmpty = false;
+        if (this.bodyReady !== false) { this.bodyReady = false; }
+        if (this.assistantEmpty !== false) { this.assistantEmpty = false; }
         this.publishNodeBody(false, snapshot.seatNodes.length);
         return;
       }
-      this.assistantEmpty = false;
-      this.assistantStale = false;
-      this.bodyReady = true;
+      if (this.assistantEmpty !== false) { this.assistantEmpty = false; }
+      if (this.assistantStale !== false) { this.assistantStale = false; }
+      if (this.bodyReady !== true) { this.bodyReady = true; }
       this.publishNodeBody(true, snapshot.seatNodes.length);
-      this.surfaceState = STATE_READY;
+      if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
       return;
     }
     const exactTarget: boolean = this.assistantTargetId.length > 0 &&
@@ -6207,25 +6315,25 @@ export struct DesktopNativePluginSurface {
    */
   private applyGeneralInlineSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     if (!snapshot.ready) {
-      this.generalExtensionsEmpty = false;
-      this.bodyReady = false;
+      if (this.generalExtensionsEmpty !== false) { this.generalExtensionsEmpty = false; }
+      if (this.bodyReady !== false) { this.bodyReady = false; }
       if (this.generalInlineHeight !== 0) {
         this.generalInlineHeight = 0;
       }
       return;
     }
-    this.surfaceState = STATE_READY;
+    if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
     if (snapshot.error === 'general-extensions-empty') {
-      this.generalExtensionsEmpty = true;
-      this.bodyReady = false;
+      if (this.generalExtensionsEmpty !== true) { this.generalExtensionsEmpty = true; }
+      if (this.bodyReady !== false) { this.bodyReady = false; }
       if (this.generalInlineHeight !== 0) {
         this.generalInlineHeight = 0;
       }
       return;
     }
-    this.generalExtensionsEmpty = false;
-    this.catalogReady = true;
-    this.bodyReady = true;
+    if (this.generalExtensionsEmpty !== false) { this.generalExtensionsEmpty = false; }
+    if (this.catalogReady !== true) { this.catalogReady = true; }
+    if (this.bodyReady !== true) { this.bodyReady = true; }
     if (this.generalInlineHeight !== snapshot.contentHeight) {
       this.generalInlineHeight = snapshot.contentHeight;
     }
@@ -6500,11 +6608,11 @@ export struct DesktopNativePluginSurface {
       } else {
         this.notice = '';
         this.selected = id;
-        // R23-2：选择成功后立即恢复高频拍，尽快同步页面确认后的分区 / 快照。
+        // R25-3：选择成功下一帧立即补拍（同页 select、零重载），新分区 / 高度当拍上屏。
         this.pollIdleMode = false;
         this.pollStableRounds = 0;
         this.lastPollText = '';
-        if (this.timer >= 0) { this.startPolling(); }
+        this.refreshSurfaceNow();
       }
     }).catch((): void => {
       if (!this.current(run, epoch)) {
@@ -8345,6 +8453,8 @@ export struct DesktopNativePluginSurface {
         if (this.hostVisible && this.resumeInputOverlayAfterVisibility()) { return; }
         if (this.hostVisible) { this.schedulePendingInputOverlayRecovery(); }
         this.startPolling();
+        // R25-3：恢复可见立即补一拍；若上一拍仍在飞则合并到其 finally 再补，不丢刷新。
+        if (this.busy === true) { this.refreshPending = true; }
         this.poll().catch((): void => {});
       } else {
         this.pollIdleMode = false;

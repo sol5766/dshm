@@ -12367,8 +12367,9 @@ if (process.argv.includes('--self-test')) {
     'expected conversation views session binding mutation anchor was not found');
   assert.throws(() => checkConversationViews(conversationSignalBypass));
   // 插件配置面：只按包名文字认详情、重复点开卡片、不标祖先链，fixture 都必须红。
-  const configMatchesByNameOnly = original.replace(
-    "\t\tif (details[i].getAttribute('data-plugin-detail') === bundle) return details[i];\n", '');
+  // R25-5：pluginConfigDetail 加了缓存命中（pluginConfigDetailMatches）与精确属性匹配块，两处精确匹配一并摘掉才算「只按包名文字认」。
+  const configMatchesByNameOnly = original.replaceAll(
+    "getAttribute('data-plugin-detail') === bundle", 'false');
   assert.ok(configMatchesByNameOnly !== original, 'expected plugin config detail match mutation anchor was not found');
   assert.throws(() => checkPluginConfig(configMatchesByNameOnly));
   const configClicksEveryScan = original.replace(
@@ -12555,11 +12556,24 @@ if (process.argv.includes('--self-test')) {
     { nativeSurface, settingsPane: paneFallbackBeforeCatalog, pluginSectionsModule, workspacePage }));
   // 设置壳里的原版面重新变成写者 ⇒ 半份目录可能把完整目录覆盖掉（真机丢过「费用」）。
   const paneWritesCatalog = settingsPane.replace(
-    '      presetSection: this.pluginSectionIdOf(this.section),',
-    '      presetSection: this.pluginSectionIdOf(this.section),\n      onSections: (rows: DesktopNativePluginSection[]): void => { },');
+    '        presetSection: this.pluginSectionIdOf(this.section),',
+    '        presetSection: this.pluginSectionIdOf(this.section),\n        onSections: (rows: DesktopNativePluginSection[]): void => { },');
   assert.ok(paneWritesCatalog !== settingsPane, 'expected pane catalog writer mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane: paneWritesCatalog, pluginSectionsModule, workspacePage }));
+  // R25-2 常驻复用：退回「切原生即销毁」/ 原生 options 对插件分区放行，均判红。
+  const paneDestroyingRoute = settingsPane.replace(
+    '          if (this.bodyReady && this.pluginSurfaceMounted) {\n            this.pluginOriginalSection()\n          }',
+    '          if (this.bodyReady && this.pluginSectionActive()) {\n            this.pluginOriginalSection()\n          }');
+  assert.ok(paneDestroyingRoute !== settingsPane, 'expected persistent plugin surface mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane: paneDestroyingRoute, pluginSectionsModule, workspacePage }));
+  const panePluginShowsOptions = settingsPane.replace(
+    '            } else if (!this.pluginSectionActive()) {\n              this.options()',
+    '            } else {\n              this.options()');
+  assert.ok(panePluginShowsOptions !== settingsPane, 'expected plugin section options guard mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane: panePluginShowsOptions, pluginSectionsModule, workspacePage }));
   const mirrorNoVersion = pluginSectionsModule.replace("const PLUGIN_SECTIONS_VERSION: string = 'v2|';", '');
   assert.ok(mirrorNoVersion !== pluginSectionsModule, 'expected mirror version mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
@@ -12970,10 +12984,18 @@ function checkSettingsSectionMirror(input) {
     'settings navigation must render the third-party sections through the shared prefix');
   assert.equal((pane.match(/pluginSectionRows\(\)/g) ?? []).length >= 2, true,
     'both navigation shapes (rail and strip) must mirror the catalog');
-  assert.ok(pane.includes('} else if (this.pluginSectionIdOf(this.section).length > 0) {'),
-    'the shell must route plugin sections to the original surface');
+  // R25-2：原版设置面在设置面板生命周期内常驻复用（首次进入 plugin-section:* 才挂载，
+  // 之后 A↔B / 原生↔插件只换 presetSection 与显隐），不再走「切原生即销毁」的旧 else-if 分支。
+  assert.ok(pane.includes('} else if (!this.pluginSectionActive()) {\n              this.options()\n            }'),
+    'the shell must route plugin sections to the original surface instead of the native options');
+  assert.ok(pane.includes('if (this.bodyReady && this.pluginSurfaceMounted) {\n            this.pluginOriginalSection()\n          }'),
+    'the original surface must stay mounted across section switches once activated');
+  assert.ok(!pane.includes('} else if (this.pluginSectionIdOf(this.section).length > 0) {'),
+    'the shell must not destroy the original surface through a plugin-section branch');
   assert.ok(pane.includes('presetSection: this.pluginSectionIdOf(this.section),'),
     'the original surface must receive the selected section');
+  assert.ok(pane.includes('hiddenProbeSurface: !this.pluginSectionActive(),'),
+    'the original surface must leave interaction/accessibility while a native section is shown');
   // 目录只有一个写者（宿主侧那块静默收尾的目录面）：设置壳里的原版面只读不写，
   // 否则同一份 AppStorage 会被"刚打开、还没注册全"的页面用半份目录覆盖（真机丢过「费用」）。
   assert.ok(!pane.includes('onSections'),
@@ -15435,6 +15457,9 @@ function checkConversationRegionSurfaceBehavior(regionSource = conversationRegio
     '    this.alive = false; this.attached = false; this.readyDoc = false; this.documentEpoch = 0;',
     '    this.navigateGeneration = 0; this.navigateTimer = -1; this.pollTimer = -1; this.visible = false;',
     '    this.reportedPlugin = ""; this.reportedBodyRegistered = false; this.target = ""; this.origin = "";',
+    // R25-7：pageVisible（不可见停轮询）与 stableRounds（连续稳定拍计数）是 poll 的真实状态字段；
+    // 行为门禁默认页面可见，各用例按原语义驱动轮询。
+    '    this.pageVisible = true; this.stableRounds = 0;',
     '    this.sessionId = ""; this.mode = ""; this.launchUrl = "";',
     '    this.readyCalls = []; this.bodyCalls = []; this.loads = []; this.scripts = [];',
     '    this.nextText = ""; this.onScript = null;',
@@ -19763,7 +19788,8 @@ if (process.argv.includes('--self-test')) {
     ['poll running on unready document', mutateRegion(
       'if (!this.alive || !this.readyDoc) {', 'if (!this.alive) {')],
     ['stale document callback accepted', mutateRegion(
-      'if (!this.alive || epoch !== this.documentEpoch) {', 'if (!this.alive) {')],
+      'if (!this.alive || epoch !== this.documentEpoch || !this.pageVisible) {',
+      'if (!this.alive || !this.pageVisible) {')],
     ['onPageBegin cancelling pending navigation', mutateRegion(
       '            this.documentEpoch++;\n            this.readyDoc = false;',
       '            this.cancelNavigate();\n            this.documentEpoch++;\n            this.readyDoc = false;')],

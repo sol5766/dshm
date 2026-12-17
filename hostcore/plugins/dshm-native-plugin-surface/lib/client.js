@@ -8474,6 +8474,8 @@ function pluginConfigBundle() {
 
 /** plugin-config 快照：没有可选目录（展示的就是唯一目标包的配置）。 */
 function pluginConfigSnapshot(state) {
+	// R25-5：观察器只标脏；轮询 / 订阅方读快照时同步补扫，保证不丢更新。
+	if (typeof state.refresh === 'function' && state.refresh()) notify();
 	return {
 		mode: MODE_PLUGIN_CONFIG,
 		ready: state.ready === true,
@@ -8485,20 +8487,42 @@ function pluginConfigSnapshot(state) {
 }
 
 /** 目标包的详情容器：原版给详情根写了 `data-plugin-detail="<包名>"`，精确比对即可。 */
-function pluginConfigDetail(bundle) {
+function pluginConfigDetail(bundle, state) {
 	if (typeof document === 'undefined' || document === null) return null;
+	const cached = state !== null && state !== undefined ? state.detail : null;
+	if (cached !== null && cached !== undefined) {
+		if (cached.isConnected !== false && pluginConfigDetailMatches(cached, bundle)) return cached;
+		if (state !== null && state !== undefined) state.detail = null;
+	}
 	let details = [];
 	try { details = Array.from(document.querySelectorAll('[data-plugin-detail]')); } catch (error) { return null; }
 	for (let i = 0; i < details.length; i++) {
-		if (details[i].getAttribute('data-plugin-detail') === bundle) return details[i];
+		if (details[i].getAttribute('data-plugin-detail') === bundle) {
+			if (state !== null && state !== undefined) state.detail = details[i];
+			return details[i];
+		}
 	}
 	// 兼容 item / row 详情：它们的 `data-plugin-detail` 是 id，只能靠详情里的包名文字认。
 	for (let i = 0; i < details.length; i++) {
 		const name = details[i].querySelector('[data-plugin-name]');
 		if (name === null || typeof name.textContent !== 'string') continue;
-		if (name.textContent.trim() === bundle) return details[i];
+		if (name.textContent.trim() === bundle) {
+			if (state !== null && state !== undefined) state.detail = details[i];
+			return details[i];
+		}
 	}
 	return null;
+}
+
+/** 缓存的详情节点是否仍对应当前目标包（属性被改写 / 换成别的包时失效）。 */
+function pluginConfigDetailMatches(detail, bundle) {
+	if (detail === null || detail === undefined) return false;
+	try {
+		if (detail.getAttribute('data-plugin-detail') === bundle) return true;
+		const name = detail.querySelector('[data-plugin-name]');
+		return name !== null && name !== undefined && typeof name.textContent === 'string' &&
+			name.textContent.trim() === bundle;
+	} catch (error) { return false; }
 }
 
 /**
@@ -8547,7 +8571,7 @@ function scanPluginConfig(state) {
 	if (state.bundle.length === 0) {
 		error = 'plugin-config-bundle-missing';
 	} else {
-		const detail = pluginConfigDetail(state.bundle);
+		const detail = pluginConfigDetail(state.bundle, state);
 		if (detail !== null) {
 			const count = tagPluginConfigSections(detail, state.bundle);
 			ready = count > 0;
@@ -8569,11 +8593,13 @@ function scanPluginConfig(state) {
 /** 包卡片 / 详情的加载宽限：250ms × 40 ≈ 10s，足够管理器首屏取数。 */
 const PLUGIN_CONFIG_RETRY_MS = 250;
 const PLUGIN_CONFIG_RETRY_BUDGET = 40;
+const PLUGIN_CONFIG_DEBOUNCE_MS = 80;
 
 function applyPluginConfigMode(ctx) {
 	activeMode = MODE_PLUGIN_CONFIG;
 	const bundle = pluginConfigBundle();
-	const state = { bundle, opened: false, ready: false, error: bundle.length > 0 ? 'plugin-config-package-missing' : 'plugin-config-bundle-missing' };
+	const state = { bundle, opened: false, ready: false, error: bundle.length > 0 ? 'plugin-config-package-missing' : 'plugin-config-bundle-missing',
+		dirty: true, detail: null, refresh: null };
 	const bridge = {
 		mode: MODE_PLUGIN_CONFIG,
 		snapshot() { return pluginConfigSnapshot(state); }
@@ -8594,26 +8620,50 @@ function applyPluginConfigMode(ctx) {
 		if (bundle.length > 0 && activePanelId(ctx) !== 'plugins') selectMainPanel(ctx, 'plugins');
 		let retryTimer = -1;
 		let retryLeft = PLUGIN_CONFIG_RETRY_BUDGET;
+		let debounceTimer = -1;
 		const stopRetry = () => { if (retryTimer !== -1) { clearTimeout(retryTimer); retryTimer = -1; } };
+		const cancelDebounce = () => { if (debounceTimer !== -1) { clearTimeout(debounceTimer); debounceTimer = -1; } };
+		const refresh = () => {
+			cancelDebounce();
+			if (!state.dirty) return false;
+			state.dirty = false;
+			const changed = scanPluginConfig(state);
+			if (state.ready) stopRetry();
+			return changed;
+		};
+		state.refresh = refresh;
+		const scheduleFlush = () => {
+			if (debounceTimer !== -1) return;
+			debounceTimer = setTimeout(() => {
+				debounceTimer = -1;
+				if (refresh()) notify();
+			}, PLUGIN_CONFIG_DEBOUNCE_MS);
+		};
 		const step = () => {
 			retryTimer = -1;
-			if (scanPluginConfig(state)) notify();
+			state.dirty = true;
+			if (refresh()) notify();
 			if (state.ready || retryLeft <= 0) return;
 			retryLeft -= 1;
 			retryTimer = setTimeout(step, PLUGIN_CONFIG_RETRY_MS);
 		};
 		let observer = null;
 		try {
-			if (typeof MutationObserver === 'function' && document !== null && document.body) {
-				observer = new MutationObserver(() => { if (scanPluginConfig(state)) notify(); });
+			if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document !== null && document.body) {
+				// R25-5：观察器只标脏 + 80ms 合并，不再每条 mutation 同步全局扫描 / 重复打标。
+				observer = new MutationObserver(() => { state.dirty = true; scheduleFlush(); });
 				observer.observe(document.body, { childList: true, subtree: true });
 			}
 		} catch (error) { /* 观察器失败：有界重试仍然会收敛 */ }
-		if (scanPluginConfig(state)) notify();
-		retryTimer = setTimeout(step, PLUGIN_CONFIG_RETRY_MS);
+		if (refresh()) notify();
+		if (!state.ready) retryTimer = setTimeout(step, PLUGIN_CONFIG_RETRY_MS);
 		return () => {
 			stopRetry();
+			cancelDebounce();
 			if (observer !== null) { try { observer.disconnect(); } catch (error) { /* already disconnected */ } }
+			state.refresh = null;
+			state.detail = null;
+			state.dirty = false;
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
@@ -11084,7 +11134,13 @@ const PLUGIN_MANAGER_SLOT_IDS = [
 /** 管理器数据首读宽限：250ms × 40 ≈ 10s。 */
 const PLUGIN_MANAGER_SLOT_RETRY_MS = 250;
 const PLUGIN_MANAGER_SLOT_RETRY_BUDGET = 40;
+const PLUGIN_MANAGER_SLOT_OBSERVER_DEBOUNCE_MS = 80;
 const PLUGIN_MANAGER_SLOT_MAX_HEIGHT = 4000;
+// R25-5：观察器只做「失效缓存 + rAF 合并」，不再在回调里同步全量扫描 / 清打属性。
+const PLUGIN_MANAGER_SLOT_OBSERVE_ATTRS = ['role', 'aria-selected', 'aria-controls', 'aria-modal', 'aria-busy',
+	'data-plugin-item', 'data-plugin-item-detail', 'data-plugin-row-detail', 'data-plugin-detail', 'data-plugin-config',
+	'data-plugin-loading', 'data-plugin-panel', 'data-global-panel', 'hidden', 'inert', 'data-sidebar-collapsed',
+	'data-sidebar-drawer', 'style', 'class', 'data-slot', 'data-plugin'];
 const PLUGIN_MANAGER_SLOT_CSS = [
 	// The stock main region reserves toolbar space. Only flatten the ancestor
 	// path of managed cards, keeping the card and dialog subtrees intact.
@@ -11143,15 +11199,26 @@ function itemControlProjection(state) {
 		return { elements: [detail] };
 	}
 	const cards = Array.from(panel.querySelectorAll('li[data-plugin-item]'));
+	// R25-5：单趟计数替代原来每张卡都 filter 全表（O(n²) 全局读取）的重复 id 判定。
+	const seenIds = new Set();
+	const duplicateIds = new Set();
+	const ids = [];
+	for (let i = 0; i < cards.length; i++) {
+		const id = cards[i].getAttribute('data-plugin-item');
+		ids.push(id);
+		if (!id) continue;
+		if (seenIds.has(id)) duplicateIds.add(id);
+		else seenIds.add(id);
+	}
 	const keys = new Set();
 	const elements = [];
-	for (const card of cards) {
-		const id = card.getAttribute('data-plugin-item');
-		if (!id || cards.filter(row => row.getAttribute('data-plugin-item') === id).length !== 1) continue;
-		const outlet = itemControlOwner(card, id, state.ctx);
+	for (let i = 0; i < cards.length; i++) {
+		const id = ids[i];
+		if (!id || duplicateIds.has(id)) continue;
+		const outlet = itemControlOwner(cards[i], id, state.ctx);
 		if (!outlet) continue;
 		keys.add(id);
-		elements.push(card);
+		elements.push(cards[i]);
 	}
 	if (cards.length > 0) state.controlKeys = keys;
 	return { elements };
@@ -11175,32 +11242,106 @@ function pluginManagerSlotEsc(value) {
 	return String(value).split('"').join('\\"').split('\\').join('\\\\');
 }
 
-/** 清掉上一轮打的所有标记（换目标 / 卸载时不留 DOM 残留）。 */
-function clearPluginManagerSlotTags() {
-	if (typeof document === 'undefined' || document === null) return;
-	let marked = [];
-	try { marked = Array.from(document.querySelectorAll('[' + PLUGIN_MANAGER_SLOT_ATTR + '],[' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']')); } catch (error) { return; }
-	for (let i = 0; i < marked.length; i++) {
-		try {
-			marked[i].removeAttribute(PLUGIN_MANAGER_SLOT_ATTR);
-			marked[i].removeAttribute(PLUGIN_MANAGER_SLOT_PATH_ATTR);
-		} catch (error) { /* detached */ }
+/**
+ * R25-5：清掉本页**自己打过**的标记（只撤 state 里登记过的节点，不再全文档 querySelectorAll）。
+ * 换目标 / 卸载时不留 DOM 残留；未登记的兄弟节点一个都不碰。
+ */
+function clearPluginManagerSlotTags(state) {
+	if (state === null || state === undefined) return;
+	const elements = Array.isArray(state.taggedElements) ? state.taggedElements : [];
+	const paths = Array.isArray(state.taggedPaths) ? state.taggedPaths : [];
+	for (let i = 0; i < elements.length; i++) {
+		try { elements[i].removeAttribute(PLUGIN_MANAGER_SLOT_ATTR); } catch (error) { /* detached */ }
 	}
+	for (let i = 0; i < paths.length; i++) {
+		try { paths[i].removeAttribute(PLUGIN_MANAGER_SLOT_PATH_ATTR); } catch (error) { /* detached */ }
+	}
+	state.taggedElements = [];
+	state.taggedPaths = [];
 }
 
-/** 给目标块与它的祖先链打标；其余兄弟块由 CSS 收起。 */
-function tagPluginManagerSlot(elements, slot, target) {
+function pluginManagerSlotSetAttr(node, name, value) {
+	if (node === null || node === undefined) return;
+	try {
+		if (typeof node.getAttribute === 'function' && node.getAttribute(name) === value) return;
+		if (typeof node.setAttribute === 'function') node.setAttribute(name, value);
+	} catch (error) { /* 节点已脱离 */ }
+}
+
+/**
+ * 给目标块与它的祖先链打标；其余兄弟块由 CSS 收起。
+ * R25-5：只对「值变了」的节点写属性，并登记本轮打过的节点，供下一次只撤自己的旧标记。
+ */
+function tagPluginManagerSlot(state, elements, slot, target) {
 	const value = slot + '|' + target;
+	const nextElements = [];
+	const nextPaths = [];
+	const seenElements = new Set();
+	const seenPaths = new Set();
 	for (let i = 0; i < elements.length; i++) {
 		const element = elements[i];
 		if (element === null || element === undefined || typeof element.setAttribute !== 'function') continue;
-		element.setAttribute(PLUGIN_MANAGER_SLOT_ATTR, value);
+		if (!seenElements.has(element)) { seenElements.add(element); nextElements.push(element); }
 		let node = element.parentElement;
-		while (node !== null && node !== undefined && node !== document.body && node !== document.documentElement) {
-			node.setAttribute(PLUGIN_MANAGER_SLOT_PATH_ATTR, value);
+		let steps = 0;
+		while (node !== null && node !== undefined && node !== document.body && node !== document.documentElement && steps < 128) {
+			steps += 1;
+			if (!seenPaths.has(node)) { seenPaths.add(node); nextPaths.push(node); }
 			node = node.parentElement;
 		}
 	}
+	const prevElements = Array.isArray(state.taggedElements) ? state.taggedElements : [];
+	const prevPaths = Array.isArray(state.taggedPaths) ? state.taggedPaths : [];
+	for (let i = 0; i < prevElements.length; i++) {
+		if (seenElements.has(prevElements[i])) continue;
+		try { prevElements[i].removeAttribute(PLUGIN_MANAGER_SLOT_ATTR); } catch (error) { /* detached */ }
+	}
+	for (let i = 0; i < prevPaths.length; i++) {
+		if (seenPaths.has(prevPaths[i])) continue;
+		try { prevPaths[i].removeAttribute(PLUGIN_MANAGER_SLOT_PATH_ATTR); } catch (error) { /* detached */ }
+	}
+	for (let i = 0; i < nextElements.length; i++) pluginManagerSlotSetAttr(nextElements[i], PLUGIN_MANAGER_SLOT_ATTR, value);
+	for (let i = 0; i < nextPaths.length; i++) pluginManagerSlotSetAttr(nextPaths[i], PLUGIN_MANAGER_SLOT_PATH_ATTR, value);
+	state.taggedElements = nextElements;
+	state.taggedPaths = nextPaths;
+}
+
+/** 观察器缩圈用的目标根：目标在 body 下的最顶层祖先（body 之下的应用根 / portal 子树）。 */
+function pluginManagerSlotWatchRoot(elements) {
+	if (elements.length === 0 || typeof document === 'undefined' || document === null) return null;
+	let node = elements[0];
+	let steps = 0;
+	while (node !== null && node !== undefined && node.parentElement !== null && node.parentElement !== undefined &&
+		node.parentElement !== document.body && node.parentElement !== document.documentElement && steps < 128) {
+		steps += 1;
+		node = node.parentElement;
+	}
+	return node === null || node === undefined ? null : node;
+}
+
+/**
+ * R25-5：只在目标块当前不在视口内时才滚动（目标变高 / 换锚点后仍能恢复可见）；
+ * 滚动本身会触发一次布局，量高排在滚动之后以拿到滚定后的几何。
+ */
+function scrollPluginManagerSlotIfNeeded(state, elements) {
+	if (state.slot === ITEM_CONTROL_SLOT) return;
+	const first = elements[0];
+	if (first === null || first === undefined || typeof first.scrollIntoView !== 'function') return;
+	let rect = null;
+	try { rect = first.getBoundingClientRect(); } catch (error) { rect = null; }
+	const viewportWidth = Number(globalThis.innerWidth);
+	const viewportHeight = Number(globalThis.innerHeight);
+	let visible = false;
+	if (rect !== null && rect !== undefined && Number.isFinite(rect.top) && Number.isFinite(rect.bottom) &&
+		Number.isFinite(rect.left) && Number.isFinite(rect.right)) {
+		const heightOk = rect.top >= 0 && rect.bottom > 0 &&
+			(!(viewportHeight > 0) || rect.height > viewportHeight || rect.bottom <= viewportHeight);
+		const widthOk = rect.left >= 0 && rect.right > 0 &&
+			(!(viewportWidth > 0) || rect.width > viewportWidth || rect.right <= viewportWidth);
+		visible = heightOk && widthOk;
+	}
+	if (visible) return;
+	try { first.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (error) { /* 没有 scrollIntoView：几何仍可量 */ }
 }
 
 /** 贡献块的自然高度（多块取和 + 2px 间距）。 */
@@ -11539,11 +11680,13 @@ function locatePluginManagerSlot(state) {
 	return { error: 'plugin-manager-slot-target-invalid' };
 }
 
-/** 一次扫描：导航未完成 ⇒ pending；命中 ⇒ 打标并量高；不可隔离 ⇒ 明确错误。 */
+/** 一次脏扫描：导航未完成 ⇒ pending；命中 ⇒ 打标（仅变更节点）并量高；不可隔离 ⇒ 明确错误。 */
 function scanPluginManagerSlot(state) {
 	let ready = false;
 	let error = '';
 	let height = 0;
+	let locatedElements = null;
+	let locatedModal = false;
 	if (state.slot.length === 0 || state.target.length === 0) {
 		error = 'plugin-manager-slot-request-missing';
 	} else {
@@ -11558,21 +11701,29 @@ function scanPluginManagerSlot(state) {
 			if (elements.length === 0) {
 				error = 'plugin-manager-slot-empty';
 			} else {
-				clearPluginManagerSlotTags();
-				tagPluginManagerSlot(elements, state.slot, state.target);
-				// 目标可能在原版页的滚动容器里：先滚到可见处，量到的才是完整块（页面本身隐藏，滚动无观感）。
-				try {
-					if (state.slot !== ITEM_CONTROL_SLOT && typeof elements[0].scrollIntoView === 'function') {
-						elements[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
-					}
-				} catch (error) { /* 没有 scrollIntoView：几何仍可量 */ }
-				height = located.modal === true ? 640 : measurePluginManagerSlot(elements);
+				tagPluginManagerSlot(state, elements, state.slot, state.target);
+				// 目标可能在原版页的滚动容器里：只在当前不满足可见条件时滚一次（不再每拍滚）。
+				scrollPluginManagerSlotIfNeeded(state, elements);
+				locatedModal = located.modal === true;
+				height = locatedModal ? 640 : measurePluginManagerSlot(elements);
 				ready = height > 0;
-				if (!ready) error = 'plugin-manager-slot-empty';
+				if (ready) {
+					locatedElements = elements;
+				} else {
+					error = 'plugin-manager-slot-empty';
+				}
 			}
 		}
 	}
-	if (!ready && state.slot === ITEM_CONTROL_SLOT) clearPluginManagerSlotTags();
+	if (ready) {
+		state.located = { elements: locatedElements, modal: locatedModal };
+		state.watchRoot = pluginManagerSlotWatchRoot(locatedElements);
+	} else {
+		state.located = null;
+		state.watchRoot = null;
+		if (state.slot === ITEM_CONTROL_SLOT) clearPluginManagerSlotTags(state);
+	}
+	state.dirty = false;
 	const changed = state.ready !== ready || state.error !== error || state.height !== height;
 	state.ready = ready;
 	state.error = error;
@@ -11581,6 +11732,8 @@ function scanPluginManagerSlot(state) {
 }
 
 function pluginManagerSlotSnapshot(state) {
+	// R25-5：缓存有效（未失效 / 目标仍在文档）时零 DOM 读取；失效时在这里同步补扫，轮询轮不丢更新。
+	if (typeof state.refresh === 'function' && state.refresh()) notify();
 	return {
 		mode: MODE_PLUGIN_MANAGER_SLOT,
 		slot: state.slot,
@@ -11615,7 +11768,15 @@ function applyPluginManagerSlotMode(ctx) {
 		// 探针请求：一次真实 DOM 读取合并四个详情槽，避免只认 section 时漏掉 actions / badge。
 		probe: request !== null && request.probe === true,
 		clicked: new Set(),
-		menuClickedAt: 0
+		menuClickedAt: 0,
+		// R25-5：缓存 / 失效状态。仅结构、目标、几何或视口变化时重算标记与几何。
+		dirty: true,
+		cached: false,
+		located: null,
+		watchRoot: null,
+		taggedElements: [],
+		taggedPaths: [],
+		refresh: null
 	};
 	const bridge = {
 		mode: MODE_PLUGIN_MANAGER_SLOT,
@@ -11640,32 +11801,141 @@ function applyPluginManagerSlotMode(ctx) {
 		let retryTimer = -1;
 		let retryLeft = PLUGIN_MANAGER_SLOT_RETRY_BUDGET;
 		const stopRetry = () => { if (retryTimer !== -1) { clearTimeout(retryTimer); retryTimer = -1; } };
+		let observer = null;
+		let observedRoot = null;
+		let observedMode = 'none';
+		let resizeObserver = null;
+		let resizeObserved = [];
+		let rafId = -1;
+		let debounceTimer = -1;
+		const cancelScheduled = () => {
+			if (rafId !== -1) {
+				try { if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId); } catch (error) { /* ignore */ }
+				rafId = -1;
+			}
+			if (debounceTimer !== -1) { clearTimeout(debounceTimer); debounceTimer = -1; }
+		};
+		const markDirty = () => { state.dirty = true; state.cached = false; };
+		// R25-5：定位成功前观察 body（必须能找到晚到的目标）；成功后缩圈到目标所在 body 顶层子树。
+		const syncObservation = () => {
+			if (observer === null) return;
+			const targetMode = state.located !== null && state.located.elements.length > 0 && state.watchRoot !== null;
+			const nextMode = targetMode ? 'target' : 'body';
+			const nextRoot = targetMode ? state.watchRoot
+				: (typeof document !== 'undefined' && document !== null ? document.body : null);
+			if (nextRoot === null) return;
+			if (observedRoot === nextRoot && observedMode === nextMode) return;
+			try { observer.disconnect(); } catch (error) { /* ignore */ }
+			try {
+				observer.observe(nextRoot, { childList: true, subtree: true, attributes: true,
+					attributeFilter: PLUGIN_MANAGER_SLOT_OBSERVE_ATTRS });
+				// item 控制卡片：弹层 / 菜单是 body 级 portal，只额外看 body 直接子节点的增删。
+				if (targetMode && state.slot === ITEM_CONTROL_SLOT && typeof document !== 'undefined' && document !== null &&
+					document.body && document.body !== nextRoot) {
+					observer.observe(document.body, { childList: true });
+				}
+				observedRoot = nextRoot;
+				observedMode = nextMode;
+			} catch (error) { /* 观察器失败：有界重试 / 轮询仍会收敛 */ }
+		};
+		const syncResizeObservation = () => {
+			if (typeof ResizeObserver !== 'function') return;
+			const elements = state.located !== null ? state.located.elements : [];
+			let same = elements.length === resizeObserved.length;
+			if (same) {
+				for (let i = 0; i < elements.length; i++) {
+					if (elements[i] !== resizeObserved[i]) { same = false; break; }
+				}
+			}
+			if (same) return;
+			if (resizeObserver === null) {
+				try {
+					resizeObserver = new ResizeObserver(() => { markDirty(); scheduleFlush(); });
+				} catch (error) { resizeObserver = null; return; }
+			}
+			try { resizeObserver.disconnect(); } catch (error) { /* ignore */ }
+			for (let i = 0; i < elements.length; i++) {
+				try { resizeObserver.observe(elements[i]); } catch (error) { /* detached */ }
+			}
+			resizeObserved = elements.slice();
+		};
+		const armRetry = () => {
+			if (retryTimer !== -1 || state.ready || retryLeft <= 0) return;
+			retryLeft -= 1;
+			retryTimer = setTimeout(step, PLUGIN_MANAGER_SLOT_RETRY_MS);
+		};
+		const refresh = () => {
+			const located = state.located;
+			let cacheValid = state.cached === true && state.dirty !== true && observer !== null;
+			if (cacheValid && located !== null) {
+				for (let i = 0; i < located.elements.length; i++) {
+					const element = located.elements[i];
+					if (element === null || element === undefined || element.isConnected === false) { cacheValid = false; break; }
+				}
+				if (cacheValid && state.watchRoot !== null && state.watchRoot.isConnected === false) cacheValid = false;
+			}
+			if (cacheValid) return false;
+			const wasReady = state.ready;
+			state.dirty = true;
+			const changed = scanPluginManagerSlot(state);
+			state.cached = true;
+			syncObservation();
+			syncResizeObservation();
+			if (state.ready) {
+				stopRetry();
+			} else {
+				if (wasReady) retryLeft = PLUGIN_MANAGER_SLOT_RETRY_BUDGET;
+				armRetry();
+			}
+			return changed;
+		};
+		state.refresh = refresh;
+		const scheduleFlush = () => {
+			if (rafId !== -1 || debounceTimer !== -1) return;
+			if (typeof requestAnimationFrame === 'function') {
+				try {
+					rafId = requestAnimationFrame(() => { rafId = -1; if (refresh()) notify(); });
+					return;
+				} catch (error) { rafId = -1; }
+			}
+			debounceTimer = setTimeout(() => {
+				debounceTimer = -1;
+				if (refresh()) notify();
+			}, PLUGIN_MANAGER_SLOT_OBSERVER_DEBOUNCE_MS);
+		};
 		const step = () => {
 			retryTimer = -1;
+			if (state.ready) return;
 			if (state.slot === ITEM_CONTROL_SLOT && !state.ready && !document.querySelector('[role="dialog"][aria-modal="true"]') && activePanelId(ctx) !== 'plugins' &&
 				liveEntries(ctx, 'main').some(entry => entry.options?.key === 'plugins')) {
 				selectMainPanel(ctx, 'plugins');
 			}
-			if (scanPluginManagerSlot(state)) notify();
-			if (state.ready || retryLeft <= 0) return;
-			retryLeft -= 1;
-			retryTimer = setTimeout(step, PLUGIN_MANAGER_SLOT_RETRY_MS);
+			markDirty();
+			if (refresh()) notify();
 		};
-		let observer = null;
 		try {
-			if (typeof MutationObserver === 'function' && document !== null && document.body) {
-				observer = new MutationObserver(() => { if (scanPluginManagerSlot(state)) notify(); });
-				observer.observe(document.body, { childList: true, subtree: true, attributes: true,
-					attributeFilter: ['role', 'aria-selected', 'data-plugin-item', 'data-plugin-item-detail',
-						'data-plugin-row-detail', 'data-plugin-detail', 'data-plugin-config', 'hidden', 'inert', 'data-sidebar-collapsed', 'data-sidebar-drawer', 'style', 'class', 'data-slot', 'data-plugin'] });
+			if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document !== null && document.body) {
+				observer = new MutationObserver(() => { markDirty(); scheduleFlush(); });
 			}
-		} catch (error) { /* 观察器失败：有界重试仍然会收敛 */ }
-		if (scanPluginManagerSlot(state)) notify();
-		retryTimer = setTimeout(step, PLUGIN_MANAGER_SLOT_RETRY_MS);
+		} catch (error) { observer = null; }
+		const onViewportChange = () => { markDirty(); scheduleFlush(); };
+		if (typeof window !== 'undefined' && window !== null && typeof window.addEventListener === 'function') {
+			try { window.addEventListener('resize', onViewportChange); } catch (error) { /* ignore */ }
+		}
+		if (refresh()) notify();
 		return () => {
 			stopRetry();
+			cancelScheduled();
 			if (observer !== null) { try { observer.disconnect(); } catch (error) { /* already disconnected */ } }
-			clearPluginManagerSlotTags();
+			if (resizeObserver !== null) { try { resizeObserver.disconnect(); } catch (error) { /* ignore */ } }
+			if (typeof window !== 'undefined' && window !== null && typeof window.removeEventListener === 'function') {
+				try { window.removeEventListener('resize', onViewportChange); } catch (error) { /* ignore */ }
+			}
+			clearPluginManagerSlotTags(state);
+			state.refresh = null;
+			state.located = null;
+			state.watchRoot = null;
+			state.cached = false;
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
@@ -16831,28 +17101,21 @@ function scanPlanReviewActions(pending, sessionId, callId) {
 	};
 }
 
-/** 审批 / 计划评审共用快照：每次现读 DOM 与待处理交互，状态变化才 notify。 */
+/** 审批 / 计划评审共用快照：R25-5 缓存未失效时零 DOM 查询 / 零几何读取，失效时现扫。 */
 function approvalSurfaceSnapshot(state) {
-	const scan = state.planReview
-		? scanPlanReviewActions(readPendingPlanReview(state.ctx, state.sessionId), state.sessionId, state.callId)
-		: scanApprovalCard(readPendingApproval(state.ctx, state.sessionId), state.sessionId, state.callId);
-	let height = 0;
-	if (scan.node !== null && scan.node !== undefined) {
-		try {
-			const rect = scan.node.getBoundingClientRect();
-			height = Math.ceil(rect.height);
-			if (!Number.isFinite(height) || height < 0) height = 0;
-		} catch (error) { height = 0; }
-	}
+	if (typeof state.refresh === 'function') state.refresh();
+	const scan = state.scan;
+	let height = state.height;
+	if (!Number.isFinite(height) || height < 0) height = 0;
 	return {
 		mode: state.mode,
 		sessionId: state.sessionId,
 		requestKey: state.requestKey,
 		callId: state.callId,
-		registered: scan.registered,
+		registered: scan.registered === true,
 		// 过期但卡仍在屏时也算"可见"：页面已把整卡切到不可点击，原生按同一请求占位。
-		ready: scan.node !== null && (scan.status === 'ready' || scan.expired),
-		expired: scan.expired,
+		ready: scan.node !== null && scan.node !== undefined && (scan.status === 'ready' || scan.expired),
+		expired: scan.expired === true,
 		error: scan.error,
 		contentHeight: height,
 		closeRequested: false
@@ -16876,7 +17139,13 @@ function applyApprovalSurfaceMode(ctx, mode) {
 		requestKey: readRequestKey(),
 		callId: readCallId(),
 		visibleNode: null,
-		last: ''
+		last: '',
+		scan: { status: 'missing', node: null, registered: false, expired: false, error: '' },
+		height: 0,
+		pendingSig: null,
+		scanReady: false,
+		dirty: true,
+		refresh: null
 	};
 	const bridge = {
 		mode,
@@ -16902,34 +17171,117 @@ function applyApprovalSurfaceMode(ctx, mode) {
 
 		const visibleAttr = planReview ? PLAN_ACTIONS_VISIBLE_ATTR : APPROVAL_VISIBLE_ATTR;
 		const expiredAttr = planReview ? PLAN_ACTIONS_EXPIRED_ATTR : APPROVAL_EXPIRED_ATTR;
-		const publish = () => {
-			const scan = planReview
-				? scanPlanReviewActions(readPendingPlanReview(ctx, state.sessionId), state.sessionId, state.callId)
-				: scanApprovalCard(readPendingApproval(ctx, state.sessionId), state.sessionId, state.callId);
+		const pendingNow = () => (planReview
+			? readPendingPlanReview(ctx, state.sessionId) : readPendingApproval(ctx, state.sessionId));
+		const pendingSignature = (pending) => (pending === null || pending === undefined ? '' :
+			String(pending.key || '') + '|' + String(pending.callId || '') + '|' +
+			String(pending.answerable) + '|' + String(pending.closed));
+		const setAttrIfChanged = (node, name, value) => {
+			try {
+				if (value === null) {
+					if (typeof node.hasAttribute === 'function' ? node.hasAttribute(name) : node.getAttribute(name) !== null) {
+						node.removeAttribute(name);
+					}
+					return;
+				}
+				if (typeof node.getAttribute === 'function' && node.getAttribute(name) === value) return;
+				if (typeof node.setAttribute === 'function') node.setAttribute(name, value);
+			} catch (error) { /* 节点已脱离文档 */ }
+		};
+		const syncVisible = () => {
+			const scan = state.scan;
 			const next = scan.node !== null && scan.node !== undefined ? scan.node : null;
 			if (state.visibleNode !== next) {
 				clearVisibleAttribute(state.visibleNode, visibleAttr);
+				clearVisibleAttribute(state.visibleNode, expiredAttr);
 				state.visibleNode = next;
 			}
 			if (state.visibleNode !== null) {
-				try { state.visibleNode.setAttribute(visibleAttr, ''); } catch (error) { /* 节点已脱离文档 */ }
-				try {
-					if (scan.expired) state.visibleNode.setAttribute(expiredAttr, 'true');
-					else state.visibleNode.removeAttribute(expiredAttr);
-				} catch (error) { /* 同上 */ }
+				setAttrIfChanged(state.visibleNode, visibleAttr, '');
+				setAttrIfChanged(state.visibleNode, expiredAttr, scan.expired ? 'true' : null);
 			}
-			const signature = scan.status + ':' + (scan.expired ? 'expired' : 'live') + ':' + (scan.node !== null ? 'shown' : 'blank');
+		};
+		let resizeObserver = null;
+		let resizedNode = null;
+		const syncResizeWatch = () => {
+			if (typeof ResizeObserver !== 'function') return;
+			const node = state.scan.node !== null && state.scan.node !== undefined ? state.scan.node : null;
+			if (node === resizedNode) return;
+			if (resizeObserver === null) {
+				try {
+					resizeObserver = new ResizeObserver(() => { state.dirty = true; schedulePublish(); });
+				} catch (error) { resizeObserver = null; return; }
+			}
+			try { resizeObserver.disconnect(); } catch (error) { /* ignore */ }
+			if (node !== null) {
+				try { resizeObserver.observe(node); } catch (error) { /* detached */ }
+			}
+			resizedNode = node;
+		};
+		const refresh = () => {
+			const pending = pendingNow();
+			const sig = pendingSignature(pending);
+			const node = state.scan.node;
+			const connected = node === null || node === undefined || node.isConnected !== false;
+			if (!state.dirty && state.scanReady && sig === state.pendingSig && connected) return false;
+			state.dirty = false;
+			state.pendingSig = sig;
+			state.scanReady = true;
+			const scan = planReview
+				? scanPlanReviewActions(pending, state.sessionId, state.callId)
+				: scanApprovalCard(pending, state.sessionId, state.callId);
+			let height = 0;
+			if (scan.node !== null && scan.node !== undefined) {
+				try {
+					const rect = scan.node.getBoundingClientRect();
+					height = Math.ceil(rect.height);
+					if (!Number.isFinite(height) || height < 0) height = 0;
+				} catch (error) { height = 0; }
+			}
+			state.scan = scan;
+			state.height = height;
+			syncVisible();
+			syncResizeWatch();
+			return true;
+		};
+		state.refresh = refresh;
+		const publish = () => {
+			state.dirty = true;
+			refresh();
+			const scan = state.scan;
+			const signature = scan.status + ':' + (scan.expired ? 'expired' : 'live') + ':' +
+				(scan.node !== null && scan.node !== undefined ? 'shown' : 'blank');
 			if (signature !== state.last) {
 				state.last = signature;
 				notify();
 			}
+		};
+		let scheduledRaf = -1;
+		let scheduledTimer = -1;
+		const cancelScheduled = () => {
+			if (scheduledRaf !== -1) {
+				try { if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scheduledRaf); } catch (error) { /* ignore */ }
+				scheduledRaf = -1;
+			}
+			if (scheduledTimer !== -1) { clearTimeout(scheduledTimer); scheduledTimer = -1; }
+		};
+		const schedulePublish = () => {
+			if (scheduledRaf !== -1 || scheduledTimer !== -1) return;
+			if (typeof requestAnimationFrame === 'function') {
+				try {
+					scheduledRaf = requestAnimationFrame(() => { scheduledRaf = -1; publish(); });
+					return;
+				} catch (error) { scheduledRaf = -1; }
+			}
+			scheduledTimer = setTimeout(() => { scheduledTimer = -1; publish(); }, 80);
 		};
 
 		let observer = null;
 		try {
 			if (typeof MutationObserver === 'function'
 				&& typeof document !== 'undefined' && document !== null && document.body) {
-				observer = new MutationObserver(publish);
+				// R25-5：观察器只标脏 + rAF 合并，不再每条 mutation 同步全量扫描 / 重写可见属性。
+				observer = new MutationObserver(() => { state.dirty = true; schedulePublish(); });
 				observer.observe(document.body, {
 					childList: true,
 					subtree: true,
@@ -16938,6 +17290,11 @@ function applyApprovalSurfaceMode(ctx, mode) {
 				});
 			}
 		} catch (error) { /* 没有观察器：退回 ArkUI 侧轮询快照 */ }
+
+		const onViewportChange = () => { state.dirty = true; schedulePublish(); };
+		if (typeof window !== 'undefined' && window !== null && typeof window.addEventListener === 'function') {
+			try { window.addEventListener('resize', onViewportChange); } catch (error) { /* ignore */ }
+		}
 
 		let offPending = () => {};
 		try {
@@ -16950,13 +17307,22 @@ function applyApprovalSurfaceMode(ctx, mode) {
 		publish();
 
 		return () => {
+			cancelScheduled();
 			if (observer !== null) {
 				try { observer.disconnect(); } catch (error) { /* 已断开 */ }
 				observer = null;
 			}
+			if (resizeObserver !== null) {
+				try { resizeObserver.disconnect(); } catch (error) { /* ignore */ }
+				resizeObserver = null;
+			}
+			if (typeof window !== 'undefined' && window !== null && typeof window.removeEventListener === 'function') {
+				try { window.removeEventListener('resize', onViewportChange); } catch (error) { /* ignore */ }
+			}
 			try { offPending(); } catch (error) { /* 退订缺失 */ }
 			clearVisibleAttribute(state.visibleNode, visibleAttr);
 			state.visibleNode = null;
+			state.refresh = null;
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
@@ -17252,42 +17618,54 @@ function unpinHeroFrame(root) {
 
 /**
  * 一次现读：第三方注册 + 唯一目标正文 + 唯一滚动正文 + 真实包裹层 + 几何钉住。
- * @param state - `{sessionId, pinned}`。
+ * R25-5：同一正文根 + 同一几何时不重复写 14 条内联样式（原实现每拍写一次强制样式重算）。
+ * @param state - `{sessionId, pinned, pinSignature}`。
  * @returns `{ready, error}`；未就绪时摘掉上一拍钉住的正文根。
  */
 function scanHeroFrame(state) {
-	if (!heroFrameContributionProbe()) {
+	const dropPin = () => {
 		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		state.pinSignature = '';
+	};
+	if (!heroFrameContributionProbe()) {
+		dropPin();
 		return { ready: false, error: 'hero-frame-native-fallback' };
 	}
 	const roots = heroFrameOwnedRoots(state.sessionId);
 	if (roots.length === 0) {
-		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		dropPin();
 		return { ready: false, error: 'hero-frame-missing' };
 	}
 	if (roots.length > 1) {
-		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		dropPin();
 		return { ready: false, error: 'hero-frame-ambiguous' };
 	}
 	const root = roots[0];
 	const scroll = heroFrameScrollOf(root);
 	if (scroll.error.length > 0) {
-		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		dropPin();
 		return { ready: false, error: scroll.error };
 	}
 	if (!heroFrameHasWrapping(root, scroll.scroll)) {
-		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		dropPin();
 		return { ready: false, error: 'hero-frame-empty-decoration' };
 	}
 	const rect = heroFrameRect();
-	if (rect === null || !pinHeroFrame(root, rect)) {
-		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+	if (rect === null) {
+		dropPin();
 		return { ready: false, error: 'hero-frame-unpinnable' };
 	}
-	if (state.pinned !== root) {
-		if (state.pinned !== null) unpinHeroFrame(state.pinned);
-		state.pinned = root;
+	const signature = Math.round(rect.x) + ',' + Math.round(rect.y) + ',' + Math.round(rect.width) + ',' + Math.round(rect.height);
+	if (state.pinned === root && state.pinSignature === signature) {
+		return { ready: true, error: '' };
 	}
+	if (!pinHeroFrame(root, rect)) {
+		dropPin();
+		return { ready: false, error: 'hero-frame-unpinnable' };
+	}
+	if (state.pinned !== root && state.pinned !== null) unpinHeroFrame(state.pinned);
+	state.pinned = root;
+	state.pinSignature = signature;
 	return { ready: true, error: '' };
 }
 
@@ -17309,7 +17687,7 @@ function heroFrameSnapshot(state) {
  */
 function applyHeroFrameMode(ctx) {
 	activeMode = MODE_HERO_FRAME;
-	const state = { sessionId: readSessionId(), pinned: null };
+	const state = { sessionId: readSessionId(), pinned: null, pinSignature: '' };
 	const bridge = {
 		mode: MODE_HERO_FRAME,
 		sessionId: state.sessionId,
