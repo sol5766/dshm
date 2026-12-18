@@ -2201,6 +2201,7 @@ export struct SettingsPane {
         onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean): void => {
           this.acceptSharedDomainRegistry(rows, available);
         },
+        embeddedSettingsHost: true,
         onClose: (): void => { this.onSelectSection('settings.general'); }
       }).width('100%').height('100%')
       }
@@ -2317,6 +2318,7 @@ export struct SettingsPane {
           onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean): void => {
             this.acceptSharedDomainRegistry(rows, available);
           },
+          embeddedSettingsHost: true,
           onClose: (): void => { this.onSelectSection('settings.general'); } }).layoutWeight(1)
       } else if (!this.nativePluginFieldsAvailable()) {
         // R32-5 #9：零第三方且没有可原生呈现的字段——原先只在头部挤一行小字、正文整块空白，

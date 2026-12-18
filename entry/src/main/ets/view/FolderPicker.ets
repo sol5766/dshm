@@ -259,14 +259,14 @@ export struct FolderPicker {
           }
 
           Row({ space: Sp.S }) {
-            Button($r('app.string.workspace_folder_up'))
+            Button($r('app.string.workspace_folder_up'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
               .fontColor($r('sys.color.font_primary'))
               .onClick(() => {
                 this.goUp();
               })
-            Button($r('app.string.workspace_folder_new'))
+            Button($r('app.string.workspace_folder_new'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
               .fontColor($r('sys.color.font_primary'))
@@ -277,14 +277,14 @@ export struct FolderPicker {
           .width('100%')
 
           Row({ space: Sp.S }) {
-            Button($r('app.string.desktop_common_cancel'))
+            Button($r('app.string.desktop_common_cancel'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_secondary'))
               .fontColor($r('sys.color.font_primary'))
               .onClick(() => {
                 this.close();
               })
-            Button($r('app.string.workspace_folder_choose'))
+            Button($r('app.string.workspace_folder_choose'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .onClick(() => {
                 const chosen: string = this.path;

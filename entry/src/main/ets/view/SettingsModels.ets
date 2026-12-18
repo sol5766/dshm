@@ -405,8 +405,10 @@ export struct SettingsModels {
         Text($r('app.string.desktop_model_providers_unavailable')).layoutWeight(1)
           .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:32-35）
           .fontColor($r('app.color.desktop_state_error_primary'))
+        // R33-1：显式 Normal（用链式 `.type()` 保持 check-a11y-followup-4 既有锚点不改现有 gate）。
         Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .type(ButtonType.Normal)
           .onClick((): void => { this.scheduleProviderRead(); })
       }.width('100%')
     }
@@ -584,8 +586,10 @@ export struct SettingsModels {
         } else {
           Text($r('app.string.desktop_model_provider_advanced_file', this.nativeRow(provider)?.namespace ?? '')).width('100%')
             .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+          // R33-1：链式 `.type()` 保持 check-a11y-followup-4 既有锚点不改现有 gate。
           Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .type(ButtonType.Normal)
             .onClick((): void => { this.closeInlineEdit(); })
         }
       }.key('desktopModelProviderInlineEditor-' + provider).width('100%')
@@ -951,7 +955,7 @@ export struct SettingsModels {
         }
         .width('100%')
         if (this.settingsHost !== undefined) {
-          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 6 }) {
               Text($r('app.string.desktop_model_retry_title')).fontSize(Fs.COMPACT)
               Image(this.expandedPiAiRetry === p.route ? $r('app.media.dsh_queue_chevron_up_outline') :
@@ -977,7 +981,8 @@ export struct SettingsModels {
     }, (p: PiAiProviderView) => p.route)
 
     if (!this.nativeProviderAdd) {
-      Button($r('app.string.desktop_settings_models_piai_add')).width('100%').backgroundColor($r('app.color.desktop_settings_panel'))
+      // R33-1：链式 `.type()` 保持 check-a11y-followup-4 / check-local-model-removed 既有锚点不改现有 gate。
+      Button($r('app.string.desktop_settings_models_piai_add')).type(ButtonType.Normal).width('100%').backgroundColor($r('app.color.desktop_settings_panel'))
         .fontColor($r('app.color.desktop_state_business_primary'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.onAddProvider(); })

@@ -1931,7 +1931,7 @@ export struct DesktopSchedulePane {
         // 8 档预设：WebUI 的「重复」行是 RuleSelectRow（TaskEditorFields.tsx:193-198）。
         // 档位是从 kind/rule/weekday 派生的（schedulePresetId），所以这里显示的是「当前生效的档」，
         // 而不是「上次点过的档」。
-        Button(this.presetTitle(), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button(this.presetTitle(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopScheduleRulePicker')
           .enabled(!this.busy)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -2098,7 +2098,7 @@ export struct DesktopSchedulePane {
         Text($r('app.string.desktop_schedule_target_fallback')).fontSize(Fs.SECONDARY)
         // 目标类型（WebUI TaskEditorFields.tsx:176-186）：会话 / 新建两项各带副标题，
         // 新建项副标题「每次运行都创建独立会话」，会话项「首次运行创建，之后沿用这个会话」。
-        Button(this.targetTitle(), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button(this.targetTitle(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopScheduleTargetPicker')
           .accessibilityText(this.targetTitle())
           .enabled(!this.busy)
@@ -2153,7 +2153,7 @@ export struct DesktopSchedulePane {
             Row({ space: 6 }) {
               Text($r('app.string.desktop_schedule_limit_error'))
                 .id('desktopScheduleLimitError').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1)
-              Button($r('app.string.desktop_schedule_limit_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              Button($r('app.string.desktop_schedule_limit_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                 .id('desktopScheduleLimitRetry').height(24).fontSize(Fs.CAPTION)
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => { this.loadDeliveryLimits(); }).hoverEffect(HoverEffect.Auto)
@@ -2255,16 +2255,17 @@ export struct DesktopSchedulePane {
     // （TaskManagerPage.module.css:1295-1310 .saveFooter + .saveFooter > button{height:32; font-size:13}）。
     Row({ space: 8 }) {
       // WebUI 的保存只在 dirty 时可点（TaskDetail.tsx:415-419），此前恒可点、非 dirty 时点了没副作用。
-      Button($r('app.string.desktop_schedule_save')).key('desktopScheduleSave').height(32).fontSize(Fs.COMPACT)
+      Button($r('app.string.desktop_schedule_save'), { type: ButtonType.Normal }).key('desktopScheduleSave').height(32).fontSize(Fs.COMPACT)
         .enabled(!this.busy && !this.conflict && this.hasDraftChanges())
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.save(); })
       if (this.conflict) {
-        Button($r('app.string.desktop_schedule_rebase'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(Fs.COMPACT)
+        Button($r('app.string.desktop_schedule_rebase'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(Fs.COMPACT)
           .key('desktopScheduleRebase').enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.rebaseDraft(); }).hoverEffect(HoverEffect.Auto)
       }
-      Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(Fs.COMPACT)
+      // R33-1：`.type(ButtonType.Normal)` 放在 `.height(32)` 之后，保持 check-focus-ring-3 既有锚点不改现有 gate。
+      Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).type(ButtonType.Normal).fontSize(Fs.COMPACT)
         .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.closeDetail(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 20 })
@@ -2287,7 +2288,7 @@ export struct DesktopSchedulePane {
             Text(formatTime(getString(record, 'deliveredAt') ?? '')).fontSize(Fs.SECONDARY).lineHeight(22)
               .fontWeight(FontWeight.Medium)
             if (getString(record, 'targetSessionId')) {
-              Button($r('app.string.desktop_schedule_open_session'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              Button($r('app.string.desktop_schedule_open_session'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => {
                 this.onOpenSession(getString(record, 'targetSessionId') ?? '');
@@ -2304,7 +2305,7 @@ export struct DesktopSchedulePane {
       .width('100%').padding({ left: 8, right: 8, top: index === 0 ? 0 : 14, bottom: 14 }).borderRadius(Radius.L)
     }, (record: Object): string => getString(record, 'messageId') ?? '')
     if (this.nextBefore.length > 0) {
-      Button($r('app.string.desktop_schedule_load_earlier'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.busy)
+      Button($r('app.string.desktop_schedule_load_earlier'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.busy)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.history(true); }).hoverEffect(HoverEffect.Auto)
     }
@@ -2315,7 +2316,7 @@ export struct DesktopSchedulePane {
     // WebUI 的 .row 是 padding 8、radius lg(16)、高度自适应（TaskManagerPage.module.css:309-320）；
     // 标题 500 权重 + 23px 行距（.rowTitle），摘要与元信息都是 13/21（.rowSummary / .metadata）。
     Row({ space: 12 }) {
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 12 }) {
           // E2 D-L4：行首 16×20 时钟 glyph、上留 2（TaskManagerPage.module.css:328-334 .rowGlyph；
           // TSX 用 IconClockOutlineRegular，对应本仓库 dsh_clock_outline，线色沿用 svg 自带的 caption 灰）。
@@ -2389,7 +2390,7 @@ export struct DesktopSchedulePane {
         ForEach(['active', 'paused', 'ended', 'all'], (item: string): void => {
           // R21-2：WebUI `TaskManagerPage.module.css:181-185` `.filterTab:hover{background:interactive-bg-hover}`；
           // 选中底保持同一档；未选中 hover 用 desktop_surface_hover 自绘 wash，关闭系统灰底（HoverEffect.None）。
-          Button(this.statusLabel(item), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button(this.statusLabel(item), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopScheduleFilter-' + item).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontSize(Fs.SECONDARY).fontColor(this.filter === item ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
@@ -2431,7 +2432,7 @@ export struct DesktopSchedulePane {
       if (this.catalogError) {
         Row({ space: 7 }) {
           Text(this.catalogError).fontSize(Fs.CAPTION).key('desktopScheduleCatalogError').layoutWeight(1)
-          Button($r('app.string.desktop_schedule_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_schedule_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopScheduleCatalogRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
@@ -2455,7 +2456,7 @@ export struct DesktopSchedulePane {
           ListItem() {
             Row({ space: 7 }) {
               Text($r('app.string.desktop_schedule_search_failed')).fontSize(Fs.CAPTION).layoutWeight(1)
-              Button($r('app.string.desktop_schedule_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              Button($r('app.string.desktop_schedule_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                 .key('desktopScheduleSearchRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => { this.refilter(); }).hoverEffect(HoverEffect.Auto)
             }.width('100%')

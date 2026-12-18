@@ -1275,3 +1275,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **只读审计**：R32-3 首开替代建议（不做任何 Visibility.None 预热；先做页面树 overlay 仅可见态诊断、通过才试 opacity(0) 预热；DevEco Code 专用原生页需先解决 `/api/deveco-code/*` 同源授权，约 2–4 天）；R32-4 UI 1:1 剩余 Top10：#1 插件分区 C 重复 selectorRow、#2 插件接口双级头+互斥卸载再冷启、#4 其余遗留胶囊按钮、#10 市场双实现待决策；#3/#5/#6/#7/#8/#9 已做。
 - **仍开放**：首次 C 冷启、M2 真机隐藏页数、原生快速路径低命中、任意第三方 React 非原生帧率、R32-4 #1/#2/#4/#10。
 - **证据**：`dist/acceptance/20261218-r32-*`、`20261217-r32-lead/`、`20261217-r32-device/`、`agent-tasks-r32/`。
+
+### 2026-12-18 第 33 轮（续一百一十九）：默认胶囊按钮批量对齐 + 嵌入设置隐藏重复原生 chrome
+
+- **基线**：`codex/arkts-ui` @ `1bf93c00`（R32）。R33-1 设置/弹层/云同步/模型/插件字段等 15 个文件 84 个 Button 中修 54 个缺省胶囊（31 个审计明列 + 23 个同形态），保留 4 个设计胶囊/图标；已有高度/圆角/样式/focusBox/事件不变（登录华为账号仍 34 高）。R33-2 `DesktopNativePluginSurface` 8 个普通矩形按钮补 `ButtonType.Normal`（C 失败卡重试等）；分区 chip 原已 Normal。R33-4 新增 `@Prop embeddedSettingsHost`，设 settings 原版 C/插件接口 WebUI 支传 true，`build()` selectorRow 条件追加 `&& !embeddedSettingsHost`；其它宿主默认仍显示，不动 C/hostcore/JS；消除 DevEco Code 分区内重复的“原始插件设置/重新载入/分区 chips”原生外壳与插件接口双级头。R33-3 只读确认 selectorRow 是 ArkUI 原生外壳（非 WebUI DOM），共享 C 去互斥重载的方案 B 留 lead 决策。
+- **收口/构建**：3 新门禁；全量 620 步/636 次调用/626 通过/10 环境基线（R33 零新增失败）；inventory 623 步/361 脚本/425 check；dead-code/design-tokens/settings-write 0；16 `.ets` 编译 0 errors；default `32.325 s`、phone `15.498 s`；update-device rc=0；身份 restore。
+- **真机**：设置 bindSheet 正常打开（首次点击未开，重试成功）；动态点击 DevEco Code 后找到「华为账号」heading（y572，较 R32 y827 上移），截图 `03-deveco.png` 证实重复“原始插件设置”头/chips 消失、正文完整显示；R33-1/2 按钮圆角未逐个真机测。
+- **仍开放**：首次 C 冷启、R32-4 #2 方案 B（共享 C 去互斥重载）、#4 个别豁免/其它文件胶囊、#10 市场双实现、M2 真机隐藏页数、原生快速路径低命中、任意第三方 React 非原生帧率。
+- **证据**：`dist/acceptance/20261218-r33-*`、`20261217-r33-lead/`、`20261217-r33-device/`、`agent-tasks-r33/`。

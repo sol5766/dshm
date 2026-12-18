@@ -111,7 +111,7 @@ export struct CredentialSheet {
           })
 
         Row({ space: Sp.S }) {
-          Button($r('app.string.desktop_common_cancel'))
+          Button($r('app.string.desktop_common_cancel'), { type: ButtonType.Normal })
             .layoutWeight(1)
             .backgroundColor($r('app.color.desktop_surface_layer2'))
             .fontColor($r('sys.color.font_primary'))
@@ -121,7 +121,7 @@ export struct CredentialSheet {
               this.onClose();
             })
           Button(this.busy
-            ? $r('app.string.settings_credential_saving') : $r('app.string.settings_credential_save'))
+            ? $r('app.string.settings_credential_saving') : $r('app.string.settings_credential_save'), { type: ButtonType.Normal })
             .layoutWeight(1)
             .enabled(this.draft.length > 0 && !this.busy)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -132,7 +132,7 @@ export struct CredentialSheet {
         .width('100%')
 
         if (this.configured) {
-          Button($r('app.string.settings_credential_clear'))
+          Button($r('app.string.settings_credential_clear'), { type: ButtonType.Normal })
             .width('100%')
             .enabled(!this.busy)
             .backgroundColor($r('app.color.desktop_surface_layer2'))

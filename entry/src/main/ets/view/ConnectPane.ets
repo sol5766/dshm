@@ -109,7 +109,7 @@ export struct ConnectPane {
         .width('100%')
         .accessibilityText($r('app.string.a11y_connect_url'))
 
-      Button(this.busy ? $r('app.string.connect_connecting') : $r('app.string.connect_connect_authorize'))
+      Button(this.busy ? $r('app.string.connect_connecting') : $r('app.string.connect_connect_authorize'), { type: ButtonType.Normal })
         .width('100%')
         .enabled(!this.busy && this.address.trim().length > 0)
         .onClick(() => {
@@ -206,7 +206,7 @@ export struct ConnectPane {
         .width('100%')
 
       Button(this.discoveryAvailable
-        ? $r('app.string.connect_start_discovery') : $r('app.string.connect_discovery_unavailable'))
+        ? $r('app.string.connect_start_discovery') : $r('app.string.connect_discovery_unavailable'), { type: ButtonType.Normal })
         .width('100%')
         .enabled(this.discoveryAvailable && !this.busy)
         .onClick(() => {

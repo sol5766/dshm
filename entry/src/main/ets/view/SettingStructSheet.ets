@@ -116,7 +116,7 @@ export struct SettingStructSheet {
           })
 
         Row({ space: Sp.S }) {
-          Button($r('app.string.desktop_settings_struct_restore_current'))
+          Button($r('app.string.desktop_settings_struct_restore_current'), { type: ButtonType.Normal })
             .layoutWeight(1)
             .backgroundColor($r('app.color.desktop_surface_layer2'))
             .fontColor($r('sys.color.font_primary'))
@@ -124,7 +124,7 @@ export struct SettingStructSheet {
             .onClick(() => {
               this.onRestore();
             })
-          Button($r('app.string.desktop_settings_struct_cancel'))
+          Button($r('app.string.desktop_settings_struct_cancel'), { type: ButtonType.Normal })
             .layoutWeight(1)
             .backgroundColor($r('app.color.desktop_surface_layer2'))
             .fontColor($r('sys.color.font_primary'))
@@ -135,7 +135,7 @@ export struct SettingStructSheet {
         }
         .width('100%')
 
-        Button($r('app.string.desktop_settings_struct_write_host'))
+        Button($r('app.string.desktop_settings_struct_write_host'), { type: ButtonType.Normal })
           .width('100%')
           .enabled(this.draft.length > 0 && !this.busy)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -146,7 +146,7 @@ export struct SettingStructSheet {
         // 只有**已被用户覆盖**的项才显示这个入口：对继承默认的项执行 unset 是无操作，
         // 给它一个按钮等于让用户白点一次。
         if (this.item.userSet) {
-          Button($r('app.string.desktop_settings_struct_reset_default'))
+          Button($r('app.string.desktop_settings_struct_reset_default'), { type: ButtonType.Normal })
             .width('100%')
             .enabled(!this.busy)
             .backgroundColor($r('app.color.desktop_surface_layer2'))

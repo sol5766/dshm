@@ -382,12 +382,13 @@ export struct DesktopCloudSyncSettings {
       this.Fact(this.view?.displayName ?? '',
         $r('app.string.desktop_cloud_account_label', this.view?.accountLabel ?? ''),
         this.view?.cloudBadge ?? '', this.view?.cloudOk ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_label'))
-      Button($r('app.string.desktop_cloud_signout'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_cloud_signout'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopCloudSignOut').fontSize(Fs.COMPACT).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.signOut(); }).hoverEffect(HoverEffect.Auto)
     } else {
       this.Fact($r('app.string.desktop_cloud_signed_out'), $r('app.string.desktop_cloud_signed_out_hint'))
-      Button(this.loginBusy ? $r('app.string.desktop_cloud_signing_in') : $r('app.string.desktop_cloud_login'))
+      Button(this.loginBusy ? $r('app.string.desktop_cloud_signing_in') : $r('app.string.desktop_cloud_login'),
+        { type: ButtonType.Normal })
         .key('desktopCloudSignIn').id(SIGN_IN_FOCUS_ID).fontSize(Fs.COMPACT).height(34).enabled(!this.loginBusy)
         .focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.confirmLogin(); })
@@ -429,12 +430,13 @@ export struct DesktopCloudSyncSettings {
     this.Fact($r('app.string.desktop_cloud_service'), this.view?.cloudText ?? '', this.view?.cloudBadge ?? '',
       this.view?.cloudOk ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_label'))
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
-      Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_upload'))
+      Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_upload'),
+        { type: ButtonType.Normal })
         .key('desktopCloudUpload').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running && this.view?.enabled === true)
         .focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.sync(true); }).hoverEffect(HoverEffect.Auto)
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_pull'),
-        { buttonStyle: ButtonStyleMode.TEXTUAL })
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopCloudPull').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running)
         .focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.sync(false); }).hoverEffect(HoverEffect.Auto)
@@ -454,7 +456,7 @@ export struct DesktopCloudSyncSettings {
     this.Fact($r('app.string.desktop_cloud_plugins'), this.pluginText(),
       this.unitText('plugin_manifest', (this.view?.pluginCount ?? 0) > 0 ?
         $r('app.string.desktop_cloud_plugin_count', this.view?.pluginCount ?? 0) : $r('app.string.desktop_cloud_no_plugins')))
-    Button($r('app.string.desktop_cloud_restore'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+    Button($r('app.string.desktop_cloud_restore'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT).focusOnTouch(false).focusBox(desktopFocusBox())
       .onClick((): void => { this.openRestore(); }).hoverEffect(HoverEffect.Auto)
     this.Scopes()

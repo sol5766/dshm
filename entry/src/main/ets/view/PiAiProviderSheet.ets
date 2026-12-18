@@ -246,7 +246,7 @@ export struct PiAiProviderSheet {
         this.ExistingFields()
       } else if (this.mode === PiAiSheetMode.CATALOG) {
         if (!this.hideKey) { this.keyField() }
-        Button($r('app.string.desktop_catalog_provider_advanced'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_catalog_provider_advanced'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCatalogProviderAdvanced').accessibilitySelected(this.advanced)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityStateDescription(this.advanced ?
@@ -295,20 +295,20 @@ export struct PiAiProviderSheet {
         this.ExistingFooter()
       } else {
         Row({ space: Sp.S }) {
-          Button($r('app.string.desktop_common_cancel'))
+          Button($r('app.string.desktop_common_cancel'), { type: ButtonType.Normal })
             .key('desktopPiAiProviderCancel').layoutWeight(1).enabled(!this.inline || (!this.busy && !this.discovering))
             .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('sys.color.font_primary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.onClose(); })
           Button(this.isCreate()
-            ? $r('app.string.settings_provider_add') : $r('app.string.settings_provider_save'))
+            ? $r('app.string.settings_provider_add') : $r('app.string.settings_provider_save'), { type: ButtonType.Normal })
             .key('desktopPiAiProviderSubmit').layoutWeight(1).enabled(this.canSubmit())
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.onSubmit(); })
         }.width('100%')
       }
       if (!this.inline && this.mode === PiAiSheetMode.EDIT) {
-        Button($r('app.string.settings_provider_delete')).width('100%').enabled(!this.busy && !this.discovering)
+        Button($r('app.string.settings_provider_delete'), { type: ButtonType.Normal }).width('100%').enabled(!this.busy && !this.discovering)
           .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('app.color.desktop_state_error_primary'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.onDelete(); })
@@ -762,7 +762,7 @@ export struct PiAiProviderSheet {
           .systemMaterial(controlMaterial())
           .enabled(this.canChangeModelFields()).bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))
       } else if (this.inline) {
-        Button(protocolLabel(this.draft.api), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button(protocolLabel(this.draft.api), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderProtocol').width('100%').enabled(!this.locked && !this.busy && !this.profileCommitted)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))
@@ -823,7 +823,7 @@ export struct PiAiProviderSheet {
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if ((this.catalogStandard || this.isInlineEdit()) && this.modelsOverridden) {
-        Button($r('app.string.desktop_model_catalog_restore'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_model_catalog_restore'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiRestoreModels').fontSize(Fs.CAPTION).height(32)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.catalogWritable && this.canChangeModelFields() && !this.discovering)
@@ -883,7 +883,7 @@ export struct PiAiProviderSheet {
         .enabled(this.canChangeModelFields() && !this.discovering)
         .onClick((): void => { if (this.canChangeModelFields() && !this.discovering) { this.onAddModel(); } })
     } else {
-      Button($r('app.string.settings_provider_add_model'))
+      Button($r('app.string.settings_provider_add_model'), { type: ButtonType.Normal })
         .key('desktopPiAiProviderModelAdd').width('100%').enabled(this.canChangeModelFields() && !this.discovering)
         .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('sys.color.font_primary'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -930,7 +930,7 @@ export struct PiAiProviderSheet {
           return false;
         } })
       if (this.savedKeyCanClear()) {
-        Button($r('app.string.desktop_model_provider_editor_key_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_model_provider_editor_key_clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderKeyClear').height(28).fontSize(Fs.CAPTION).enabled(this.canTypeExistingKey())
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.clearExistingKey(); })

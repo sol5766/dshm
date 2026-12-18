@@ -175,14 +175,14 @@ export struct DesktopCloudSyncRestore {
     Column({ space: 14 }) {
       Row({ space: 10 }) {
         Text($r('app.string.desktop_cloud_restore')).fontSize(Fs.TITLE_L).fontWeight(FontWeight.Medium).layoutWeight(1)
-        Button($r('app.string.desktop_cloud_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_cloud_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCloudRestoreClose').height(34).onClick(this.onClose)
           .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Scroll() {
         Column({ space: 10 }) {
           Text(this.detail).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
-          Button($r('app.string.desktop_cloud_restore_check'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_cloud_restore_check'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopCloudRestoreCheck').height(34).enabled(!this.busy).onClick((): void => { this.check(); })
             .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.Auto)
           ForEach(this.candidates, (plugin: DesktopCloudPlugin): void => {
@@ -197,7 +197,7 @@ export struct DesktopCloudSyncRestore {
             }.width('100%').constraintSize({ minHeight: 38 })
           }, (plugin: DesktopCloudPlugin): string => plugin.name)
           if (this.candidates.length > 0) {
-            Button($r('app.string.desktop_cloud_restore_install')).key('desktopCloudRestoreInstall').height(34)
+            Button($r('app.string.desktop_cloud_restore_install'), { type: ButtonType.Normal }).key('desktopCloudRestoreInstall').height(34)
               .enabled(!this.busy && this.picked.length > 0)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => { this.install(); }).hoverEffect(HoverEffect.Auto)

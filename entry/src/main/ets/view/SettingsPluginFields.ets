@@ -293,7 +293,7 @@ export struct SettingsPluginFields {
     Scroll(this.fieldsScroller) {
       Column({ space: Sp.L }) {
         if (this.selection.selected()) {
-          Button($r('app.string.desktop_plugin_fields_all'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_plugin_fields_all'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopPluginNativeGroupsBack')
             .onClick((): void => {
               this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
@@ -349,7 +349,7 @@ export struct SettingsPluginFields {
         } else {
           ForEach(this.groupsShown(), (group: DesktopPluginFieldGroup): void => {
             Button(group.moduleName.length > 0 ? group.moduleName : group.title,
-              { buttonStyle: ButtonStyleMode.TEXTUAL })
+              { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopPluginNativeGroup-' + group.title)
               .width('100%').height(36).align(Alignment.Start)
               .padding({ left: 8, right: 8 })

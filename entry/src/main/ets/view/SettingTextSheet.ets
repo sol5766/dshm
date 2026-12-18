@@ -154,7 +154,7 @@ export struct SettingTextSheet {
             })
 
           Row({ space: Sp.S }) {
-            Button($r('app.string.desktop_common_cancel'))
+            Button($r('app.string.desktop_common_cancel'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('app.color.desktop_surface_layer2'))
               .fontColor($r('sys.color.font_primary'))
@@ -162,7 +162,7 @@ export struct SettingTextSheet {
               .onClick(() => {
                 this.onClose();
               })
-            Button($r('app.string.desktop_settings_struct_write_host'))
+            Button($r('app.string.desktop_settings_struct_write_host'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .enabled(this.draft.length > 0 && !this.busy)
               .focusBox(desktopFocusBox()).focusOnTouch(false)

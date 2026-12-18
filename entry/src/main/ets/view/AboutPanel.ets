@@ -626,7 +626,7 @@ export struct AboutPanel {
             .fontWeight(FontWeight.Bold)
             .fontColor(this.textStrong())
             .layoutWeight(1)
-          Button($r('app.string.desktop_about_close'))
+          Button($r('app.string.desktop_about_close'), { type: ButtonType.Normal })
             .fontSize(13)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
             .height(30)
             .backgroundColor(HarmonyAppColor.groupSurface(this.themeDark))

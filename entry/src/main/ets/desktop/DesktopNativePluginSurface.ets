@@ -2223,6 +2223,13 @@ export struct DesktopNativePluginSurface {
   /** R27-1：共享设置面回报域注册表摘要（只读槽 id / 项数 / key）。 */
   onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean) => void =
     (_rows: DesktopNativeDomainRegistrySlot[], _available: boolean): void => {};
+  /**
+   * R33：嵌入原生设置壳（SettingsPane）时的宿主形态。
+   * 原生 212 导航轨 / 设置 header 已承担分区导航与标题，本组件不再画自带的
+   * selectorRow（原始插件设置标题 + 重新载入 + 分区 chips），避免重复 chrome；
+   * 其它宿主保持默认 false，渲染路径不变。只影响 build() 的 chrome 分支。
+   */
+  @Prop embeddedSettingsHost: boolean = false;
   /** R29-1：SURF 权威快照（刷新轮供数；不替代既有去重回调，只增一条只读通道）。 */
   onProbeSnapshot: (report: DesktopSurfaceProbeReport) => void =
     (_report: DesktopSurfaceProbeReport): void => {};
@@ -7681,7 +7688,7 @@ export struct DesktopNativePluginSurface {
       Column({ space: 10 }) {
         Text(this.emptyRes())
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
-        Button($r('app.string.desktop_native_plugin_shell_close'), { buttonStyle: ButtonStyleMode.NORMAL })
+        Button($r('app.string.desktop_native_plugin_shell_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopNativePluginAssistantEmptyClose').height(32).fontSize(Fs.CAPTION)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
@@ -7728,14 +7735,14 @@ export struct DesktopNativePluginSurface {
           }
           Row({ space: 8 }) {
             if (this.surfaceState === STATE_FAILED) {
-              Button($r('app.string.desktop_native_plugin_surface_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
+              Button($r('app.string.desktop_native_plugin_surface_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
                 .key('desktopNativePluginShellRetry').height(32).fontSize(Fs.CAPTION)
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
                 .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
                 .fontColor($r('sys.color.font_primary')).onClick((): void => { this.reload(); })
             }
-            Button($r('app.string.desktop_native_plugin_shell_close'), { buttonStyle: ButtonStyleMode.NORMAL })
+            Button($r('app.string.desktop_native_plugin_shell_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopNativePluginShellClose').height(32).fontSize(Fs.CAPTION)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
@@ -7768,7 +7775,7 @@ export struct DesktopNativePluginSurface {
   @Builder
   private assistantCloseButton() {
     Stack({ alignContent: Alignment.TopEnd }) {
-      Button($r('app.string.desktop_native_plugin_shell_close'), { buttonStyle: ButtonStyleMode.NORMAL })
+      Button($r('app.string.desktop_native_plugin_shell_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key(this.heroOptionsMode() ? 'desktopNativePluginHeroOptionsClose' :
           this.sidebarSessionDetailsMode() ? 'desktopNativePluginSidebarSessionDetailsClose' :
           this.sessionPanelMode() ? 'desktopNativePluginSessionPanelClose' :
@@ -7835,7 +7842,7 @@ export struct DesktopNativePluginSurface {
           }
           if (this.surfaceState === STATE_FAILED) {
             // R21-2 / R19 #6：通用 Button.md（Button.module.css:2-25）h36 / radius-md 12 / 14-22 / padding 0 14。
-            Button($r('app.string.desktop_native_plugin_surface_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
+            Button($r('app.string.desktop_native_plugin_surface_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopNativePluginSurfaceRetry').height(36).fontSize(Fs.SECONDARY)
               .constraintSize({ minWidth: 72 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
               .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
@@ -7883,21 +7890,21 @@ export struct DesktopNativePluginSurface {
         Text(this.headerRes())
           .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-        Button($r('app.string.desktop_native_plugin_surface_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_native_plugin_surface_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopNativePluginSurfaceReload').height(32).fontSize(Fs.CAPTION)
           .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.reload(); })
         if (this.dockTabMenuVisible()) {
           // 右坞专属：把快照里的活跃页签交回原版页面开菜单，样式与上方 reload 保持一致。
-          Button($r('app.string.desktop_native_plugin_dock_tab_menu'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_native_plugin_dock_tab_menu'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopNativePluginDockTabMenu').height(32).fontSize(Fs.CAPTION)
             .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.openDockTabMenu(); })
         }
         if (this.showsBackButton()) {
-          Button($r('app.string.desktop_native_plugin_main_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_native_plugin_main_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key(this.backButtonId()).height(32).fontSize(Fs.CAPTION)
             .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -8820,7 +8827,8 @@ export struct DesktopNativePluginSurface {
 
   build() {
     Column({ space: 0 }) {
-      if (!this.overlayMode() && !this.inlineMode() && !this.managerSlotMode()) {
+      if (!this.overlayMode() && !this.inlineMode() && !this.managerSlotMode() &&
+        !this.embeddedSettingsHost) {
         this.selectorRow()
         Divider().color($r('app.color.desktop_hairline_l2'))
       }

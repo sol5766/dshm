@@ -364,7 +364,7 @@ export struct CorePane {
         .width('100%')
       // 恢复默认 + 结果提示：把"改了哪一行、要不要重启"讲清楚，不留需要用户猜的状态
       Row({ space: Sp.S }) {
-        Button($r('app.string.core_reset_plugins'))
+        Button($r('app.string.core_reset_plugins'), { type: ButtonType.Normal })
           .fontSize(Fs.CAPTION)
           .height(28)
           .backgroundColor($r('sys.color.background_secondary'))

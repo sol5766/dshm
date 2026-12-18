@@ -225,7 +225,7 @@ export struct SettingsPlugins {
             .onChange((v: string) => {
               this.installSpecInput = v;
             })
-          Button(this.installButtonLabel())
+          Button(this.installButtonLabel(), { type: ButtonType.Normal })
             .key('desktopSettingsInstallSubmit')
             .focusBox(desktopFocusBox())
             .focusOnTouch(false)
@@ -266,13 +266,13 @@ export struct SettingsPlugins {
             .onChange((v: string) => {
               this.compatPkgInput = v;
             })
-          Button($r('app.string.desktop_settings_compat_grant'))
+          Button($r('app.string.desktop_settings_compat_grant'), { type: ButtonType.Normal })
             .key('desktopSettingsCompatGrant')
             .focusBox(desktopFocusBox())
             .focusOnTouch(false)
             .enabled(this.compatPhase !== 'busy' && this.compatAcceptRisk)
             .onClick(() => this.startCompat(true))
-          Button($r('app.string.desktop_settings_compat_revoke'))
+          Button($r('app.string.desktop_settings_compat_revoke'), { type: ButtonType.Normal })
             .key('desktopSettingsCompatRevoke')
             .focusBox(desktopFocusBox())
             .focusOnTouch(false)
