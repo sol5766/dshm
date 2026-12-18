@@ -12523,7 +12523,8 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: restoreNeverReopens }));
   // 用户关设置也计入补开 ⇒ 用户关掉的面板会被启动恢复强行弹回来。
-  const reopenIgnoresUserClose = workspacePage.replace(
+  // R37-1 起 overlay 关闭路径与 bindSheet 关闭路径各有一处 userCloseEpoch 自增，自测须全部摘掉。
+  const reopenIgnoresUserClose = workspacePage.replaceAll(
     '    if (byUser) { this.settingsUserCloseEpoch += 1; }\n', '');
   assert.ok(reopenIgnoresUserClose !== workspacePage,
     'expected user close epoch mutation anchor was not found');

@@ -1308,3 +1308,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **未逐项真机**：零第三方 0 宿主、45s 暖池在接口 WebUI 停放/重开、插件启停、浅色、键盘/读屏、notice/UNAVAILABLE 重试（门禁/静态覆盖）。
 - **仍开放**：首次 C 冷启（方案 B 不解决首次）、#10 市场双实现、M2 真机隐藏页数、原生快速路径低命中、任意 React 非原生帧率。
 - **证据**：`dist/acceptance/20261218-r36-*`、`20261217-r36-lead/`、`20261217-r36-device/`、`agent-tasks-r36/`。
+
+### 2026-12-18 第 37 轮（续一百二十三）：页面树可见态 overlay 诊断（临时真机通过，默认仍 bindSheet）
+
+- **基线**：`codex/arkts-ui` @ `23a98255`（R36）。R37-1 新增 `DesktopSettingsOverlay.ets`：仅可见态页面树 overlay（打开设置时挂工作台根 Stack 最上层，关闭动画后整棵卸载；不建隐藏根/Visibility.None/opacity(0)/enabled(false)/后台预热/第二 C）；承载 `buildDesktopSettingsSurface(params)` 同一 SettingsPane、方案 B 单 C。背景固定不透明实底 `desktop_settings_surface`；焦点入口/3 次重试、Escape/遮罩关闭、DIALOG 读屏角色、底层整窗隔离。Workspace 条件路由+失败回退 bindSheet；SurfacePool 加 `DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED` 默认 false（bindSheet + R28 45s 暖池保留；overlay 关闭卸载无法安全复用暖池）。
+- **诊断真机**：临时把开关置 true 构建/安装 rc=0、启动正常；设置页可见态 overlay 不透明实底、无 R30 透底；DevEco Code heading y594、插件设置正常。验证后恢复常量 false，重建并安装最终 default false；最终设备为 bindSheet+暖池（update-device rc=1 仅既有 exec 基线 678→678，安装 OK/Host 7244→7273，启动正常）。
+- **收口**：新门禁 `check-settings-visible-overlay-r37`；全量 632 步/648 次调用/638 通过/10 环境基线；inventory 635 步/367 脚本/431 check；dead-code/design-tokens/settings-write 0；3 `.ets` 编译新增 error 0；最终 default `12.589 s`、phone `20.716 s`；诊断构建 default `21.570 s`；身份 restore。
+- **结论/下一步**：可见态页面树 overlay 真机通过，页面树承载 settings 可行；下一步评估 opacity(0)/常驻 overlay 预热以解决首次 C 冷启；当前默认仍 bindSheet 保 R28 暖池。R30 的隐藏 Visibility.None 路线仍禁用。
+- **证据**：`dist/acceptance/20261218-r37-*`、`20261217-r37-lead/`、`20261217-r37-device/`、`agent-tasks-r37/`。

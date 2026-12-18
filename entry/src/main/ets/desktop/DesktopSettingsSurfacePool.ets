@@ -37,6 +37,26 @@ export const SETTINGS_SURFACE_POOL_COMMAND_KEY: string = 'dshSettingsSurfacePool
 /** 可选的 AppStorage 数值覆盖键（毫秒）；缺省 / 非法时回落 SETTINGS_SURFACE_POOL_KEEPALIVE_MS。 */
 export const SETTINGS_SURFACE_POOL_TIMEOUT_KEY: string = 'dshSettingsSurfacePoolKeepaliveMs';
 
+/**
+ * R37-1：设置面板「仅可见态」页面树 overlay 承载开关（R32-3 E1 诊断）。
+ *
+ * true ：打开设置时优先挂载工作台 Stack 上的可见 overlay（仅在打开 + 关闭动画期间存在于页面树，
+ *        关闭动画结束即整棵卸载；不设 Visibility.None / 隐藏根 / opacity(0) / 不可见占位预热，
+ *        不启动任何后台预热），打开失败 / 状态不满足时安全回退既有 bindSheet。
+ * false：完全走既有 bindSheet 路径（R28-1 关闭→45s 重开保活语义不变）。
+ *
+ * 【默认值说明】可见态 overlay 关闭即卸载，SettingsPane / 共享 C 随页面树销毁，无法在不引入
+ * 隐藏树的前提下复用 R28-1 的 ComponentContent 暖池（关闭→45s 重开保活会退化为冷启）。
+ * 按 R37-1 回退条款「overlay 生命周期不能安全复用暖池时保持原 bindSheet 作为默认」，此处默认
+ * false；lead 真机验收 E1（可见态页面树承载诊断）时将此常量置 true（一行回退），
+ * 默认路径行为与 R36 完全一致（R28-1 暖池保留在原 bindSheet 路径）。
+ */
+export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = false;
+/** R37-1：页面树可见态 overlay 打开 / 关闭动画时长（毫秒），与 R30 诊断一致。 */
+export const SETTINGS_OVERLAY_MOTION_MS: number = 200;
+/** R37-1：关闭动画结束到卸载 overlay 的收口余量（毫秒），保证淡出完成后才卸载整棵子树。 */
+export const SETTINGS_OVERLAY_CLOSE_SETTLE_MS: number = 80;
+
 export type DesktopSettingsSurfacePoolState = 'idle' | 'opening' | 'open' | 'parking' | 'parked';
 
 export type DesktopSettingsSurfacePoolReleaseReason = 'timeout' | 'background' | 'host-change' | 'owner-change' |
