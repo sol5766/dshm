@@ -11,6 +11,7 @@
  */
 
 import { Fs, HostRecord, Radius, Sp, Sz } from 'appstate';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 @Component
 export struct ConnectPane {
@@ -112,6 +113,7 @@ export struct ConnectPane {
       Button(this.busy ? $r('app.string.connect_connecting') : $r('app.string.connect_connect_authorize'), { type: ButtonType.Normal })
         .width('100%')
         .enabled(!this.busy && this.address.trim().length > 0)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(() => {
           this.onSubmit();
         }).borderRadius(Radius.M)
@@ -209,6 +211,7 @@ export struct ConnectPane {
         ? $r('app.string.connect_start_discovery') : $r('app.string.connect_discovery_unavailable'), { type: ButtonType.Normal })
         .width('100%')
         .enabled(this.discoveryAvailable && !this.busy)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(() => {
           this.onStartDiscovery();
         }).borderRadius(Radius.M)

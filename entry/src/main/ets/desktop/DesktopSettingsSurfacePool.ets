@@ -34,6 +34,13 @@ export const SETTINGS_SURFACE_POOL_KEEPALIVE_MAX_MS: number = 120000;
 /** AppStorage 信号键。 */
 export const SETTINGS_SURFACE_POOL_PARKED_KEY: string = 'dshSettingsSurfacePoolParked';
 export const SETTINGS_SURFACE_POOL_COMMAND_KEY: string = 'dshSettingsSurfacePoolCommand';
+/**
+ * R39-2：设置 overlay 透明预热 / 停放期信号键（与停放信号同口径 `<windowOwner>|1` 休眠 / `<windowOwner>|0` 恢复）。
+ * 透明态期间 SettingsPane 据此停域槽轮询并给整棵面板加祖先焦点 / 命中隔离；可见 open/closing 与 bindSheet 恒为 0。
+ */
+export const SETTINGS_OVERLAY_DORMANT_KEY: string = 'dshSettingsOverlayDormant';
+/** R39-2：真实清单确认存在第三方兼容插件（预热硬门禁）；legacy fail-open 只放行 UI，不置真。 */
+export const PLUGIN_COMPATIBLE_CONFIRMED_KEY: string = 'dshPluginCompatibleConfirmed';
 /** 可选的 AppStorage 数值覆盖键（毫秒）；缺省 / 非法时回落 SETTINGS_SURFACE_POOL_KEEPALIVE_MS。 */
 export const SETTINGS_SURFACE_POOL_TIMEOUT_KEY: string = 'dshSettingsSurfacePoolKeepaliveMs';
 
@@ -165,6 +172,19 @@ export function publishSettingsSurfacePoolParked(signal: string): void {
 
 export function publishSettingsSurfacePoolCommand(signal: string): void {
   AppStorage.setOrCreate<string>(SETTINGS_SURFACE_POOL_COMMAND_KEY, signal);
+}
+
+/** R39-2：透明休眠信号编解码（窗口名归属，多窗口互不串扰）。 */
+export function encodeSettingsOverlayDormantSignal(owner: string, dormant: boolean): string {
+  return owner + '|' + (dormant ? '1' : '0');
+}
+
+export function settingsOverlayDormantForOwner(signal: string, owner: string): boolean {
+  return signal === encodeSettingsOverlayDormantSignal(owner, true);
+}
+
+export function publishSettingsOverlayDormant(signal: string): void {
+  AppStorage.setOrCreate<string>(SETTINGS_OVERLAY_DORMANT_KEY, signal);
 }
 
 /**

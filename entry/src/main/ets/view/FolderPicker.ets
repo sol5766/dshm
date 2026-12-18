@@ -30,6 +30,7 @@
 
 import { Fs, HarmonySpacing, Radius, Sp } from 'appstate';
 import { fileIo as fs } from '@kit.CoreFileKit';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /**
  * 打开沙箱文件夹选择器（宿主持句柄、组件注册实现）。
@@ -263,6 +264,7 @@ export struct FolderPicker {
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.goUp();
               }).borderRadius(Radius.M)
@@ -270,6 +272,7 @@ export struct FolderPicker {
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.create();
               }).borderRadius(Radius.M)
@@ -281,11 +284,13 @@ export struct FolderPicker {
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_secondary'))
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.close();
               }).borderRadius(Radius.M)
             Button($r('app.string.workspace_folder_choose'), { type: ButtonType.Normal })
               .layoutWeight(1)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 const chosen: string = this.path;
                 this.close();

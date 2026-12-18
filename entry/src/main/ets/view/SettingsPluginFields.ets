@@ -19,6 +19,7 @@
 
 import { Fs, PluginItem, Radius, SettingGroup, SettingItem, SettingKind, SettingValueType, Sp } from 'appstate';
 import { SettingRow } from './SettingRow';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /** 一个可原生呈现的插件设置分组 */
 export interface DesktopPluginFieldGroup {
@@ -295,6 +296,7 @@ export struct SettingsPluginFields {
         if (this.selection.selected()) {
           Button($r('app.string.desktop_plugin_fields_all'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopPluginNativeGroupsBack')
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
               this.selectedGroup = '';
@@ -353,6 +355,7 @@ export struct SettingsPluginFields {
               .key('desktopPluginNativeGroup-' + group.title)
               .width('100%').height(36).align(Alignment.Start)
               .padding({ left: 8, right: 8 })
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => {
                 this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
                 this.selectedGroup = group.title;

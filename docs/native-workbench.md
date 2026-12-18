@@ -1325,3 +1325,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **未逐项真机**：早点击加载态、关闭 45s 内重开、透明停放期间底层可交互/Tab/读屏隔离、零第三方不预热、后台释放（门禁/静态覆盖）。
 - **结论/下一步**：opacity(0) 页面树 overlay 预热真机可行，首次打开不再等待整份 C 冷启；默认 true，若发现交互/暖池回归可两开关单行改 false 回 R37 bindSheet。
 - **证据**：`dist/acceptance/20261218-r38-*`、`20261217-r38-lead/`、`20261217-r38-device/`、`agent-tasks-r38/`。
+
+### 2026-12-18 第 39 轮（续一百二十五）：修 R38 透明预热触摸/键盘隔离 P1 + 嵌入 C padding/focusBox
+
+- **基线**：`codex/arkts-ui` @ `efa5bee6`（R38）。R39-1 只读审计发现 P1：透明 prewarm/parked 根 `HitTestMode.None` 不阻止子节点命中（遮罩/按钮吞点击、穿透或误触），根 `focusable(false)/tabIndex(-1)` 不阻止子节点获焦。R39-2 修复：透明态根/面板/遮罩动态 `HitTestMode.BLOCK_DESCENDANTS`（API 20+），overlay 根 `Stack.focusable(overlayVisible())` + SettingsPane 根按透明休眠信号 focusable(false) + BLOCK_DESCENDANTS；不 enabled(false)/不改变 Visibility。P2：bindSheet fallback 前释放残留 overlay；停放信号令域槽 domainPanelVisible=false 停 4s/1s 预检；overlay 移到 onboarding/外部目录之前并排除更高模态；45s 停放超时释放后可空闲重排预热；legacy RPC 失败 fail-open 仅放行功能 UI（confirmed=false），真实 `pluginCompatibleConfirmed` 才允许隐藏 C 预热/停放。默认两开关恢复 true。R39-3 嵌入 C 正文加 24vp（紧凑 16）左右/底部 padding，R35 notice 去重复水平 padding；R39-4 SettingsPluginFields/FolderPicker/AboutPanel/ConnectPane 9 个按钮补 `.focusBox(desktopFocusBox()).focusOnTouch(false)`。
+- **收口/构建**：3 新门禁；全量 640 步/656 次调用，10 项既有环境基线失败（R39 零新增）；inventory 643 步/371 脚本/435 check/73 排除；dead-code/design-tokens/settings-write 0；9 `.ets` 编译 rc=0（仅既有 app_name 基线）；default `1m4.830 s`、phone `21.294 s`；update-device rc=0；身份 restore。
+- **真机**：启动等约 12s 后**单次点击设置即开**（R38 要多次重试），overlay 不透明正常；点 DevEco Code 6s 仍加载、再等 12s 显示完整账号/额度/模型 1 个，并见 24vp padding（正文与原生卡片对齐/右侧不裁）；关闭后约 1s 再次单击设置即开，复现同一 overlay/C 暖实例（45s 停放复用）。confirmed 门禁后的预热 timing 是否 12s 足够需进一步打点（R38 未加 confirmed 时 12s 后首开已显示正文；R39 首开仍加载约 18s）。
+- **未逐项真机**：透明态 Tab/Enter 隔离、零第三方不预热、后台释放、R39-4 focusBox；门禁/静态覆盖。
+- **仍开放**：预热 timing/confirmed RPC 延迟、插件账号数据 API 延迟、首开仍可能落在预热完成前；#10 市场双实现、M2 真机隐藏页数、原生快速路径低命中、React 非原生帧率。
+- **证据**：`dist/acceptance/20261218-r39-*`、`20261217-r39-lead/`、`20261217-r39-device/`、`agent-tasks-r39/`。

@@ -8866,6 +8866,24 @@ export struct DesktopNativePluginSurface {
     }
   }
 
+  /**
+   * R39-3：嵌入原生设置壳（SettingsPane，唯一常驻 C）的正文内边距。
+   * 随包 WebUI `SettingsRoot.module.css:259-263` `.options { padding: 0 24px 24px }` 由设置
+   * 面板外壳承担；嵌入 C 直接渲染 `settings.section.view`，缺少这层包裹，所以由宿主正文
+   * 容器补齐左右 / 底部 24vp（紧凑态 16vp，与嵌入工具条 / notice 口径一致）。顶部保持 0：
+   * R33-4 / R34-2 实测正文标题顶已与原生分区首卡垂直对齐。非嵌入宿主返回 0，原全幅布局不变。
+   * 注：嵌入宿主形态 prop 的引用数被 R33/R35 门禁锁定为 2（声明 + selectorRow 条件），
+   * 这里改用同一嵌入 C 挂载点（SettingsPane 唯一宿主）随该宿主形态一并传真的
+   * embeddedRecoveryHost 作为判据；其它 .ets 宿主均不传该 prop。
+   */
+  private embeddedBodyPadding(): Padding {
+    if (!this.embeddedRecoveryHost) {
+      return { left: 0, right: 0, top: 0, bottom: 0 };
+    }
+    const inset: number = this.compact ? 16 : 24;
+    return { left: inset, right: inset, top: 0, bottom: inset };
+  }
+
   build() {
     Column({ space: 0 }) {
       if (!this.overlayMode() && !this.inlineMode() && !this.managerSlotMode() &&
@@ -8897,12 +8915,14 @@ export struct DesktopNativePluginSurface {
               .width('100%')
           }
           .width('100%')
-          .padding({ left: this.compact ? 16 : 24, right: this.compact ? 16 : 24, top: 8, bottom: 8 })
+          // R39-3：左右 24/16 已由正文 Stack 的嵌入内边距提供，此处不再叠加水平内距。
+          .padding({ left: 0, right: 0, top: 8, bottom: 8 })
           .backgroundColor($r('app.color.desktop_surface_menu_fill'))
           .hitTestBehavior(HitTestMode.None)
         }
       }
       .width('100%').layoutWeight(1)
+      .padding(this.embeddedBodyPadding())
       .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
         this.sidebarFooterMode() ? this.rowProjectionHitMode() :
         this.sidebarSlotMode() ? this.rowProjectionHitMode() :

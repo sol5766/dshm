@@ -119,11 +119,12 @@ export function judge(data) {
     'overlay 组件自身不得包含任何预热（prewarm/warm）逻辑（预热排队 / 定时器归 Workspace）');
   need('HIDDEN', overlay.includes('private overlayVisible(): boolean {\n    return this.shown || this.closing;\n  }') &&
     overlayBuildIncludes(overlay, '.opacity(this.overlayVisible() ? 1 : 0)') &&
-    overlayBuildIncludes(overlay, '.hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.None)') &&
+    overlayBuildIncludes(overlay, '.hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)') &&
+    !/\.hitTestBehavior\s*\(\s*HitTestMode\.None\s*\)/.test(overlayCode) &&
     overlayBuildIncludes(overlay, '.focusable(this.overlayVisible())') &&
     overlayBuildIncludes(overlay, '.tabIndex(this.overlayVisible() ? 0 : -1)') &&
     overlayBuildIncludes(overlay, ".accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')"),
-    '透明预热 / 停放态必须动态 opacity(0) + 不命中 + 不聚焦 + 不读屏（overlayVisible() 驱动）');
+    '透明预热 / 停放态必须动态 opacity(0) + BLOCK_DESCENDANTS（R39-2，不走旧 HitTestMode.None 穿透）+ 不聚焦 + 不读屏（overlayVisible() 驱动）');
   need('HIDDEN', overlayBuildIncludes(overlay,
     ".accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')\n        .onKeyEvent"),
     '设置面板在透明态也必须同步 no-hide-descendants（读屏兜底）');
@@ -207,6 +208,8 @@ export function judge(data) {
       '    // 命中时由 overlay 路径完成打开状态登记（含复用已预热 / 停放的同一 overlay 同一 C）；\n' +
       '    // 未启用 / 状态不满足 / 异常时返回 false 继续下方 bindSheet 路径（不产生双 C）。\n' +
       '    if (this.tryOpenVisibleSettingsOverlay()) { return; }\n' +
+      '    // R39-2：bindSheet 回退前先释放残留的透明预热 / 停放 overlay，避免双设置树 / 双 C。\n' +
+      "    this.releaseSettingsOverlay('replaced');\n" +
       '    this.settingsOpen = true;'),
     'openSettings 必须在 settingsOpen = true 之前优先尝试页面树 overlay（未命中回退 bindSheet）');
   need('ROUTE', openSlice.indexOf('this.tryOpenVisibleSettingsOverlay()') >= 0 &&
@@ -355,20 +358,24 @@ export function judge(data) {
     methodSlice(ws, 'private mountSettingsOverlayPrewarm(): void {').includes('this.settingsOverlayMounted = true;') &&
     !/settingsOverlayMounted = true/.test(after(ws, 'aboutToAppear(): void {', 2000)),
     'settingsOverlayMounted 只能在空闲预热挂载（R38-1）与打开设置时置真（禁止启动 / 首屏抢挂）');
+  const onboardIdx = wsBuild.indexOf('DesktopAccountOnboardingLayer({');
   const extIdx = wsBuild.indexOf('DesktopExternalDirectory({');
   const overlayIdx = wsBuild.indexOf('if (this.settingsOverlayMounted) {');
   const isoIdx = wsBuild.indexOf('.enabled(!this.settingsVisibleOverlayModalOpen())');
-  need('MOUNT', extIdx >= 0 && overlayIdx > extIdx && isoIdx > 0 && isoIdx < overlayIdx,
-    'overlay 必须挂在隔离容器之外、外部目录 / 引导模态之后的最上层');
+  need('MOUNT', onboardIdx >= 0 && extIdx >= 0 && overlayIdx >= 0 && isoIdx > 0 &&
+    overlayIdx > isoIdx && overlayIdx < onboardIdx && overlayIdx < extIdx,
+    'overlay 必须挂在隔离容器之外、账号引导 / 外部目录更高模态之前（R39-2 z-order 不盖过更高模态）');
   const eligible = methodSlice(ws, 'private settingsOverlayPrewarmEligible(): boolean {');
   need('PREWARM', eligible.length > 0 &&
     eligible.includes('!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED || !DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED') &&
     eligible.includes('if (!this.compatibleClientPlugins) { return false; }') &&
+    eligible.includes('if (!this.compatibleClientPluginsConfirmed) { return false; }') &&
     eligible.includes('!this.pageActive || !this.pageVisible || !this.ready || this.switching') &&
+    eligible.includes('this.accountOnboarding.visible || this.externalDirectoryOpen() || this.pluginShellVisible()') &&
     eligible.includes("this.settingsOverlayState !== 'idle'") &&
     eligible.includes('this.settingsSurface !== undefined') &&
     eligible.includes("this.settingsSurfacePool.stateName() !== 'idle'"),
-    'opacity(0) 预热资格缺失（开关 / 真实第三方兼容 / 就绪可见 / 空闲 / 无 bindSheet / 暖池 idle）');
+    'opacity(0) 预热资格缺失（开关 / 真实第三方确认 / 就绪可见 / 更高模态排除 / 空闲 / 无 bindSheet / 暖池 idle）');
   const prewarmMount = methodSlice(ws, 'private mountSettingsOverlayPrewarm(): void {');
   need('PREWARM', prewarmMount.length > 0 &&
     prewarmMount.includes('if (!this.settingsOverlayPrewarmEligible()) { return; }') &&
@@ -384,7 +391,7 @@ export function judge(data) {
     schedule.includes('serial !== this.settingsOverlayPrewarmSerial') &&
     schedule.includes('this.mountSettingsOverlayPrewarm();'),
     '空闲预热必须按 1.2s 延迟 + 串行号防晚到回调挂载');
-  need('PREWARM', after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 1300)
+  need('PREWARM', after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 1900)
       .includes('if (next) { this.scheduleSettingsOverlayPrewarm(); }') &&
     after(ws, 'onPageShow(): void {', 900).includes('this.scheduleSettingsOverlayPrewarm();') &&
     after(ws, 'private onPluginShellHostReadyChanged(): void {', 1400)

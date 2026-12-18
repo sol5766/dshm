@@ -8,9 +8,13 @@
  *     会半透明透出底层会话 / 终端。
  *   · R38-1 透明预热 / 停放态（shown=false && closing=false）：工作台可把同一 overlay 以 opacity(0)
  *     保持挂载 / 布局（让 SettingsPane 内 R26-1 900ms 预热加载同一份 C），此时根层把透明度 / 命中 /
- *     Tab 焦点 / 读屏全部收回（opacity 0 + HitTestMode.None + focusable(false) + tabIndex(-1) +
- *     accessibilityLevel('no-hide-descendants')，K24-02 同口径）；**绝不使用 Visibility.None /
- *     Hidden 根，也不使用 `enabled(false)`（会冻结内部 ArkWeb 加载）**，不创建第二份 C（方案 B 单 C）。
+ *     Tab 焦点 / 读屏全部收回；R39-2 起命中改用 API 20+ `HitTestMode.BLOCK_DESCENDANTS`（自身与全部
+ *     后代不参与触摸测试、不阻塞底层兄弟），根 Stack 仍为内置容器 `focusable(false)`：ArkUI
+ *     FocusHub.IsFocusableWholePath 会校验全部祖先 `IsFocusableNode()`，任一祖先 focusable=false
+ *     即整棵子树不可获焦（Tab 走焦 / requestFocus 均拒绝，SDK 150002 祖先不可获焦），且由设置面板
+ *     根 Column 休眠信号再兜一层；读屏 `accessibilityLevel('no-hide-descendants')`（K36 同口径）；
+ *     **绝不使用 Visibility.None / Hidden 根，也不使用 `enabled(false)`（会冻结内部 ArkWeb 加载）**，
+ *     不创建第二份 C（方案 B 单 C）。可见 / closing 时恢复 R37 遮罩关闭 / 面板交互 / 焦点 / Escape。
  *   · 设置面板仍由同一份 `buildDesktopSettingsSurface(params)` 承载（同一 SettingsPane / 同一
  *     常驻设置原版面 C / 方案 B 单 C 共享），不迁移节点、不移动 ArkWeb、不重建第二 C。
  *   · 隐藏态不排焦点 / 不播打开动画；关闭动画结束由工作台决定原位透明停放 45s（等效 R28 暖池）
@@ -64,6 +68,8 @@ export struct DesktopSettingsOverlay {
   @State private scaleValue: number = 0.96;
   private focusTimer: number = -1;
   private focusAttempts: number = 0;
+  /** R39-2：仅当 overlay 曾处于可见（shown / closing）后转回透明停放时主动清焦点，避免焦点滞留在隐藏树。 */
+  private wasPresentedVisible: boolean = false;
 
   aboutToAppear(): void {
     const bridge: DesktopSettingsOverlayBridge | undefined = this.bridge;
@@ -117,11 +123,25 @@ export struct DesktopSettingsOverlay {
     if (this.closing) {
       // 关闭动画期间保持可见，只把面板与遮罩淡出；动画结束由工作台决定透明停放或卸载整棵 overlay。
       this.animatePanel(false);
+      this.wasPresentedVisible = true;
       return;
+    }
+    // R39-2：可见 → 透明停放：主动把焦点交回页面根容器（不留在隐藏子树），再保持 0 / 0.96。
+    if (this.wasPresentedVisible) {
+      this.wasPresentedVisible = false;
+      this.releaseOverlayFocus();
     }
     // 透明预热 ↔ 停放：保持 0 / 0.96（不播动画 / 不占焦点）。
     this.appear = 0;
     this.scaleValue = 0.96;
+  }
+
+  /** R39-2：把焦点从 overlay 子树交还页面根容器（clearFocus 失败时由根 Stack focusable(false) 自动失焦兜底）。 */
+  private releaseOverlayFocus(): void {
+    try {
+      this.getUIContext().getFocusController().clearFocus();
+    } catch (_) {
+    }
   }
 
   private animatePanel(visible: boolean): void {
@@ -148,6 +168,8 @@ export struct DesktopSettingsOverlay {
 
   /** 打开后把焦点送到当前设置分区行（读屏 / 键盘入口）；行还没上树时最多重试 3 次。 */
   private scheduleFocus(): void {
+    // R39-2：scheduleFocus 只在 shown=true 可见态调用；标记曾可见，停放转透明时据此把焦点交还页面根。
+    this.wasPresentedVisible = true;
     this.focusAttempts = 0;
     this.clearFocusTimer();
     this.requestSettingsFocus();
@@ -197,6 +219,7 @@ export struct DesktopSettingsOverlay {
           .height('100%')
           .backgroundColor($r('app.color.desktop_settings_mask'))
           .opacity(this.appear)
+          .hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
           .accessibilityLevel('no')
           .onClick((): void => {
             this.onBackdropClose();
@@ -218,10 +241,15 @@ export struct DesktopSettingsOverlay {
         })
         .opacity(this.appear)
         .scale({ x: this.scaleValue, y: this.scaleValue })
+        .hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
         .accessibilityRole(AccessibilityRoleType.DIALOG)
         .accessibilityText($r('app.string.desktop_workspace_settings'))
         .accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')
         .onKeyEvent((event: KeyEvent): void => {
+          if (!this.overlayVisible()) {
+            event.stopPropagation();
+            return;
+          }
           desktopDialogEscapeClose(event, (): void => {
             this.onBackdropClose();
           });
@@ -230,14 +258,20 @@ export struct DesktopSettingsOverlay {
     }
     .width('100%')
     .height('100%')
-    // R38-1：透明预热 / 停放（shown=false && closing=false）保持挂载与布局（opacity 0），
-    // 但整棵子树退出命中 / Tab 焦点 / 读屏（K24-02 同口径）；可见 / 关闭动画期恢复 R37 行为。
+    // R38-1 / R39-2：透明预热 / 停放（shown=false && closing=false）保持挂载与布局（opacity 0），
+    // 但整棵子树退出命中 / Tab 焦点 / 读屏：BLOCK_DESCENDANTS 让根与所有后代都不参与触摸测试且
+    // 不阻塞底层兄弟（API 20+ 语义）；根为内置 Stack，focusable(false) 对全部后代生效（祖先不可获焦
+    // 拦截 Tab/方向键走焦与 requestFocus）；可见 / 关闭动画期恢复 R37 行为。
     .opacity(this.overlayVisible() ? 1 : 0)
-    .hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.None)
+    .hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
     .focusable(this.overlayVisible())
     .tabIndex(this.overlayVisible() ? 0 : -1)
     .accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')
     .onKeyEvent((event: KeyEvent): void => {
+      if (!this.overlayVisible()) {
+        event.stopPropagation();
+        return;
+      }
       desktopDialogEscapeClose(event, (): void => {
         this.onBackdropClose();
       });

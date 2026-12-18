@@ -123,11 +123,12 @@ export function judge(data) {
     'overlay 不得常驻 opacity(0) / HitTestMode.None / no-hide-descendants / focusable(false) / tabIndex(-1)（必须随 overlayVisible() 动态切换）');
   need('HIDDEN', overlay.includes('private overlayVisible(): boolean {\n    return this.shown || this.closing;\n  }') &&
     overlayBuild.includes('.opacity(this.overlayVisible() ? 1 : 0)') &&
-    overlayBuild.includes('.hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.None)') &&
+    overlayBuild.includes('.hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)') &&
+    !/\.hitTestBehavior\s*\(\s*HitTestMode\.None\s*\)/.test(overlayCode) &&
     overlayBuild.includes('.focusable(this.overlayVisible())') &&
     overlayBuild.includes('.tabIndex(this.overlayVisible() ? 0 : -1)') &&
     overlayBuild.includes(".accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')"),
-    'overlay 透明态动态隔离（opacity 0 / 不命中 / 不聚焦 / 不进 Tab / 不读屏）缺失');
+    'overlay 透明态动态隔离（opacity 0 / BLOCK_DESCENDANTS 阻断全部后代触摸 / 祖先 focusable(false) 阻断后代获焦 / 不进 Tab / 不读屏）缺失');
   need('HIDDEN', overlayBuild.includes(".accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')\n        .onKeyEvent"),
     '设置面板透明态需同步 no-hide-descendants');
   need('HIDDEN', !/prewarm/i.test(overlayCode) && !/warm/i.test(overlayCode),
@@ -146,7 +147,9 @@ export function judge(data) {
   need('PREWARM', eligible.length > 0 &&
     eligible.includes('if (!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED || !DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED) { return false; }') &&
     eligible.includes('if (!this.compatibleClientPlugins) { return false; }') &&
+    eligible.includes('if (!this.compatibleClientPluginsConfirmed) { return false; }') &&
     eligible.includes('if (!this.pageActive || !this.pageVisible || !this.ready || this.switching) { return false; }') &&
+    eligible.includes('if (this.accountOnboarding.visible || this.externalDirectoryOpen() || this.pluginShellVisible()) { return false; }') &&
     eligible.includes('if (this.settingsOpen || this.settingsClosing || this.settingsOverlayState !== \'idle\') { return false; }') &&
     eligible.includes('if (this.settingsSurface !== undefined) { return false; }') &&
     eligible.includes("if (this.settingsSurfacePool.stateName() !== 'idle') { return false; }") &&
@@ -181,7 +184,7 @@ export function judge(data) {
     methodSlice(ws, 'private resetSettingsOverlayPrewarmAfterFailure(): void {')
       .includes('this.settingsOverlayMounted = false;'),
     '预热挂载异常必须只复位 overlay 自身状态（不碰暖池 / 不开设置 / 后续可回退 bindSheet）');
-  need('PREWARM', after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 1400)
+  need('PREWARM', after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 1900)
       .includes('if (next) { this.scheduleSettingsOverlayPrewarm(); }') &&
     after(ws, 'onPageShow(): void {', 900).includes('this.scheduleSettingsOverlayPrewarm();') &&
     after(ws, 'private onPluginShellHostReadyChanged(): void {', 1600)
@@ -340,14 +343,16 @@ export function judge(data) {
 
   // ── ZEROTP：零第三方 0 预热 / 不保留透明停放树（R25-7） ──────────────────────────────────
   need('ZEROTP', eligible.includes('if (!this.compatibleClientPlugins) { return false; }') &&
-    after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 1500)
+    after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 1900)
       .includes('if (!next) { this.releaseSettingsOverlay(\'zero-thirdparty\'); }') &&
-    after(ws, 'private resetCompatibleClientPlugins(): void {', 1200)
+    after(ws, 'private resetCompatibleClientPlugins(): void {', 1300)
       .includes("this.releaseSettingsOverlay('zero-thirdparty');"),
     '零第三方（compatibleClientPlugins=false）必须不排队 / 不预热 / 立即释放透明停放树');
-  need('ZEROTP', after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 900)
-      .indexOf('if (next) { this.scheduleSettingsOverlayPrewarm(); }') >= 0,
-    '真实第三方兼容清单为真时必须触发空闲预热排队');
+  need('ZEROTP', after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 1000)
+      .indexOf('if (next) { this.scheduleSettingsOverlayPrewarm(); }') >= 0 &&
+    after(ws, 'private scheduleSettingsOverlayPrewarm(): void {', 300)
+      .includes('if (!this.settingsOverlayPrewarmEligible()) { return; }'),
+    '真实第三方兼容清单为真时必须触发空闲预热排队（实际是否挂载由含真实确认门禁的资格判定）');
 
   // ── SINGLE：方案 B 单 C（overlay 路径不新建 ComponentContent / 不挂第二 C） ─────────────────
   const overlayHelpers = [
@@ -490,7 +495,7 @@ function selfTest(data) {
       name: '旧零第三方预热：预热资格去掉 compatibleClientPlugins 硬门禁',
       expect: /\[PREWARM\]|\[ZEROTP\]/,
       mutate: (d) => ({ workspace: replaceOnce(d.workspace,
-        '    if (!this.compatibleClientPlugins) { return false; }\n    if (!this.pageActive || !this.pageVisible || !this.ready || this.switching) { return false; }',
+        "    if (!this.compatibleClientPlugins) { return false; }\n    // R39-2：预热隐藏 C 必须真实清单确认第三方（legacy fail-open 仅放行功能 UI，不预热）。\n    if (!this.compatibleClientPluginsConfirmed) { return false; }\n    if (!this.pageActive || !this.pageVisible || !this.ready || this.switching) { return false; }",
         '    if (!this.pageActive || !this.pageVisible || !this.ready || this.switching) { return false; }') }),
     },
     {

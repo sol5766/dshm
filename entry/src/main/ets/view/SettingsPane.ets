@@ -65,7 +65,8 @@ import { decodeSurfaceDomainRows } from '../desktop/DesktopSurfaceCache';
 import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_VERSION_PREFIX, desktopPluginSectionId }
   from '../desktop/DesktopPluginSections';
 import { parseSettingsSurfacePoolCommand, settingsSurfacePoolOwnerToken, settingsSurfacePoolParkedForOwner,
-  SETTINGS_SURFACE_POOL_PARKED_KEY } from '../desktop/DesktopSettingsSurfacePool';
+  settingsOverlayDormantForOwner, SETTINGS_SURFACE_POOL_PARKED_KEY,
+  SETTINGS_OVERLAY_DORMANT_KEY } from '../desktop/DesktopSettingsSurfacePool';
 import type { DesktopSettingsSurfacePoolCommand } from '../desktop/DesktopSettingsSurfacePool';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
@@ -310,6 +311,12 @@ export struct SettingsPane {
    */
   @StorageProp('dshPluginCompatible') @Watch('onPluginCompatChanged') private pluginCompatible: boolean = false;
   /**
+   * R39-2：真实清单确认存在第三方兼容插件（预热硬门禁）。工作台 legacy fail-open 只把 pluginCompatible
+   * 置真放行功能 UI，本信号保持 false ⇒ 不预热隐藏 C（真实零第三方设备 RPC 失败时不会误起整页）。
+   */
+  @StorageProp('dshPluginCompatibleConfirmed') @Watch('onPluginCompatibleConfirmedChanged')
+  private pluginCompatibleConfirmed: boolean = false;
+  /**
    * R28-1：工作台级设置保活池（DesktopSettingsSurfacePool）停放 / 选区分发信号（AppStorage 镜像）。
    * 关闭设置后暖实例由工作台持有：停放信号为真时立即停表（取消预热 / 预检 / 兜底定时器、撤销共享面在场），
    * 但保留已挂载的常驻原版面 C 与共享域注册表结论；关闭时真销毁由工作台 dispose 完成。
@@ -317,7 +324,14 @@ export struct SettingsPane {
    */
   @StorageProp('dshSettingsSurfacePoolParked') @Watch('onPoolSignalChanged') private poolSignal: string = '';
   @StorageProp('dshSettingsSurfacePoolCommand') @Watch('onPoolCommandChanged') private poolCommandSignal: string = '';
+  /**
+   * R39-2：R38 overlay 透明预热 / 停放期信号（`<owner>|1` 休眠 / `<owner>|0` 恢复）。透明态用于停域槽轮询
+   * 并给整棵面板加祖先焦点 / 命中隔离（built-in 容器 focusable(false) + BLOCK_DESCENDANTS）；可见 open/closing
+   * 与 bindSheet 恒为 0。
+   */
+  @StorageProp('dshSettingsOverlayDormant') @Watch('onOverlayDormantChanged') private overlayDormantSignal: string = '';
   @State private poolParked: boolean = false;
+  @State private overlayDormant: boolean = false;
   private poolCommandAppliedSerial: number = 0;
   /** 真实槽位注册表（预检页现读 `ctx.slots.entriesOfSlot`；空 = 尚未到达 / 无注册项）。 */
   @State private domainRegistrations: DesktopSettingsDomainRegistration[] = [];
@@ -978,6 +992,8 @@ export struct SettingsPane {
     // R27-1：零第三方硬门禁：不预热任何共享设置整页面。
     if (!this.pluginCompatible) { return; }
     if (this.pluginSurfaceVisited) { return; }
+    // R39-2：预热隐藏 C 必须真实清单确认有第三方；legacy fail-open 只放行功能 UI。
+    if (!this.pluginCompatibleConfirmed) { return; }
     // R36：插件接口 WebUI 支激活即复用同一常驻 C（同用户进入插件分区，立即挂载 / 清撤销 / 不新建第二份）。
     if (this.pluginInterfaceWebSurfaceActive()) {
       this.notePluginInterfaceWebSelected();
@@ -991,6 +1007,7 @@ export struct SettingsPane {
     this.pluginPrewarmTimer = setTimeout((): void => {
       this.pluginPrewarmTimer = -1;
       if (!this.pluginCompatible) { return; }
+      if (!this.pluginCompatibleConfirmed) { return; }
       if (this.pluginSurfaceVisited) { return; }
       if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return; }
       // 到点再复核一次：延迟窗口内面板可能已隐藏 / 关闭 / 目录已清空 / 链接已换。
@@ -1025,6 +1042,7 @@ export struct SettingsPane {
    */
   private canPrewarmSharedSettingsSurface(): boolean {
     if (!this.pluginCompatible) { return false; }
+    if (!this.pluginCompatibleConfirmed) { return false; }
     if (!this.desktopShortcuts) { return false; }
     if (!this.bodyReady) { return false; }
     if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
@@ -1064,6 +1082,25 @@ export struct SettingsPane {
     return signal !== undefined && settingsSurfacePoolParkedForOwner(signal, this.settingsPoolOwner());
   }
 
+  /** R39-2：设置 overlay 透明预热 / 停放期实时判据（含刚发布、@Watch 尚未送达的 AppStorage 信号）。 */
+  private overlayDormantNow(): boolean {
+    const owner: string = this.settingsPoolOwner();
+    if (settingsOverlayDormantForOwner(this.overlayDormantSignal, owner)) { return true; }
+    const signal: string | undefined = AppStorage.get<string>(SETTINGS_OVERLAY_DORMANT_KEY);
+    return signal !== undefined && settingsOverlayDormantForOwner(signal, owner);
+  }
+
+  /** R39-2：预热 / 停放 / 恢复可见时同步初始休眠状态（@Watch 之外再实时读一次信号）。 */
+  private syncOverlayDormant(): void {
+    const dormant: boolean = this.overlayDormantNow();
+    if (dormant === this.overlayDormant) { return; }
+    this.overlayDormant = dormant;
+  }
+
+  private onOverlayDormantChanged(): void {
+    this.syncOverlayDormant();
+  }
+
   /** R28-1：同步停放状态并执行停放 / 恢复的停表与补登记。 */
   private syncSettingsPoolSignal(): void {
     const parked: boolean = this.poolParkedNow();
@@ -1081,8 +1118,15 @@ export struct SettingsPane {
    * 停放：取消合并刷新 / 延后武装 / 空闲预热 / 域预检收口定时器并撤销共享面在场（暖实例保留不销毁）；
    * 恢复：补登记在场（C 仍挂载即直接覆盖 A/B）并在可见时走一次既有闸门补拍，不重建任何 surface。
    */
+  /**
+   * R39-2：停放期停轮询接入点。停放信号（R28 暖池 / R38 overlay 关闭停放共用）为真时把域槽活动信号
+   * domainPanelVisible 置 false ⇒ 全部槽位 / 域注册表 active=false 停 800ms 快拍 / 4s 心跳 / 1s 预检；
+   * 恢复停放信号时仅按既有可见性状态恢复 true（可见态 onVisibleAreaChange 仍按 R23-4 维护）。
+   */
   private onPoolParkedChanged(): void {
     if (this.poolParked) {
+      // R39-2：停放期停域槽 / 域注册表 active（透明停放树不再 4s 轮询）。
+      if (this.domainPanelVisible) { this.domainPanelVisible = false; }
       this.cancelDomainRefresh();
       this.cancelDomainRegistryArm();
       this.cancelPluginSurfacePrewarm();
@@ -1090,6 +1134,8 @@ export struct SettingsPane {
       this.syncSharedSettingsProbePresence();
       return;
     }
+    // R39-2：恢复停放：域槽重新 active（同 C 实例不重建），按既有闸门补一次刷新。
+    if (!this.domainPanelVisible && this.domainPanelEverVisible) { this.domainPanelVisible = true; }
     this.syncSharedSettingsProbePresence();
     if (this.domainPanelVisible && this.domainPaneAppeared) { this.requestDomainRefresh(); }
   }
@@ -1330,6 +1376,16 @@ export struct SettingsPane {
     this.syncSharedSettingsProbePresence();
   }
 
+  /** R39-2：真实清单确认信号变化：未确认只撤未使用的预热，确认后恢复空闲预热（功能 UI 不受影响）。 */
+  private onPluginCompatibleConfirmedChanged(): void {
+    if (!this.pluginCompatibleConfirmed) {
+      this.cancelPluginSurfacePrewarm();
+      this.suspendUnusedPrewarmSurface();
+      return;
+    }
+    if (this.pluginCompatible) { this.schedulePluginSurfacePrewarm(); }
+  }
+
   build() {
     Column() {
       this.settingsDomainChrome()
@@ -1363,7 +1419,14 @@ export struct SettingsPane {
       }
       this.settingsDomainRegistry()
     }.width('100%').height('100%')
+      // R39-2：overlay 透明预热 / 停放期整棵面板退出命中与 Tab 焦点 —— 内置容器祖先
+      // hitTestBehavior(BLOCK_DESCENDANTS) 拦全部后代触摸、focusable(false) 使全部后代不可获焦
+      // （ArkUI FocusHub.IsFocusableWholePath 校验祖先），不冻结 ArkWeb / 不改 Visibility；可见或 bindSheet 恢复。
+      .hitTestBehavior(this.overlayDormant ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+      .focusable(!this.overlayDormant)
       .onAppear((): void => {
+        // R39-2：按当前 overlay 透明休眠信号同步（预挂首帧即生效）。
+        this.syncOverlayDormant();
         // R28-1：先按当前停放信号同步（复用暖实例复挂时可能需要恢复停表状态）。
         this.syncSettingsPoolSignal();
         // 见 `bodyReady`：面板先出来，正文下一帧再建。

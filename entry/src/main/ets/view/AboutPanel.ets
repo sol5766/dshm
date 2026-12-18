@@ -46,6 +46,7 @@ import { bundleManager, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-ABOUT';
@@ -631,6 +632,7 @@ export struct AboutPanel {
             .height(30)
             .backgroundColor(HarmonyAppColor.groupSurface(this.themeDark))
             .fontColor(this.textStrong())
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               this.onClose();
             }).borderRadius(Radius.M)
