@@ -60,7 +60,22 @@ function methodSlice(src, head) {
   return src.slice(i, end + 4);
 }
 
-export function judge(d) {
+function switchLiteral(pool, name) {
+  const m = new RegExp(`export const ${name}: boolean = (true|false);`).exec(pool);
+  return m ? m[1] === 'true' : null;
+}
+
+export function setOverlaySwitches(pool, value) {
+  let out = pool;
+  for (const name of ['DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED', 'DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED']) {
+    const re = new RegExp(`(export const ${name}: boolean = )(true|false);`);
+    if (!re.test(out)) throw new Error('switch anchor missing: ' + name);
+    out = out.replace(re, `$1${value};`);
+  }
+  return out;
+}
+
+export function judge(d, options = {}) {
   const fails = [];
   const need = (tag, ok, msg) => { if (!ok) { fails.push(`[${tag}] ${msg}`); } };
   const { overlay, pool, workspace: ws, pane } = d;
@@ -68,10 +83,13 @@ export function judge(d) {
   const overlayBuild = after(overlay, '  build() {', 9000);
   const overlayCode = overlay.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*\n/g, '\n');
 
-  // ── 开关恢复启用 ───────────────────────────────────────────────
-  need('SWITCH', pool.includes('export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = true;') &&
-    pool.includes('export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;'),
-    'R39-2 修复成立后两个开关必须恢复 true（DEAD-SWITCH 失败）');
+  // ── R43 默认 false = bindSheet；overlay/R39 隔离代码保留在开关后，显式启用时约束不变 ──
+  const requireDefaultDisabled = options.requireDefaultDisabled !== false;
+  const visibleSwitch = switchLiteral(pool, 'DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED');
+  const prewarmSwitch = switchLiteral(pool, 'DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED');
+  need('SWITCH', visibleSwitch !== null && prewarmSwitch !== null &&
+    (!requireDefaultDisabled || (visibleSwitch === false && prewarmSwitch === false)),
+    'R43 默认两开关必须为 false（默认回退 bindSheet + R28 暖池，沉浸感优先；overlay 隔离代码保留在开关后，显式 true 时约束不变）');
 
   // ── P1-1 触摸隔离 ──────────────────────────────────────────────
   const blockExpr = '.hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)';
@@ -259,24 +277,48 @@ function runSelfTest(base) {
         'DesktopAccountOnboardingLayer({', 'RemovedOnboardingLayerCall({') }),
     },
     {
-      name: '旧开关回退：DEAD-SWITCH 开关未恢复启用',
-      mutate: (d) => ({ ...d, pool: replaceOnce(d.pool,
-        'export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = true;',
-        'export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = false;') }),
+      name: 'R43 旧默认开启：默认开关改回 true（默认路径未回退 bindSheet）',
+      expect: /\[SWITCH\]/,
+      mutate: (d) => ({ ...d, pool: setOverlaySwitches(d.pool, true) }),
+    },
+    {
+      name: 'R43 显式启用契约：两开关 true 时触摸 / 焦点 / 释放 / 轮询隔离全部保持（基线必须全绿）',
+      expectGreen: true,
+      options: { requireDefaultDisabled: false },
+      mutate: (d) => ({ ...d, pool: setOverlaySwitches(d.pool, true) }),
+    },
+    {
+      name: 'R43 显式启用回归：开关 true 但遮罩 hitTest 改回 HitTestMode.None 仍必须判红',
+      expect: /\[TOUCH\]/,
+      options: { requireDefaultDisabled: false },
+      mutate: (d) => ({
+        ...d,
+        pool: setOverlaySwitches(d.pool, true),
+        overlay: d.overlay.split('.hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)')
+          .join('.hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.None)'),
+      }),
     },
   ];
   let passed = 0;
   for (const arm of arms) {
-    let red = false;
-    let detail = '';
-    try {
-      const fails = judge(arm.mutate(base));
-      red = fails.length > 0;
-      detail = fails.length > 0 ? fails[0].slice(0, 60) : '';
-    } catch (e) {
-      red = false;
-      detail = '变异抛错：' + String(e && e.message ? e.message : e);
+    let mutated;
+    try { mutated = arm.mutate(base); } catch (e) {
+      console.log(`  FAIL 自检（变异抛错）：${arm.name} — ${String(e && e.message ? e.message : e)}`);
+      continue;
     }
+    const fails = judge(mutated, arm.options);
+    if (arm.expectGreen) {
+      const green = fails.length === 0;
+      if (green) {
+        passed++;
+        console.log(`  PASS 自检：${arm.name}`);
+      } else {
+        console.log(`  FAIL 自检（显式启用臂判红）：${arm.name} — ${fails[0].slice(0, 80)}`);
+      }
+      continue;
+    }
+    const red = fails.length > 0 && (!arm.expect || arm.expect.test(fails[0]) || fails.some((f) => arm.expect.test(f)));
+    const detail = fails.length > 0 ? fails[0].slice(0, 60) : '';
     if (red) {
       passed++;
       console.log(`  PASS 自检：${arm.name}`);
@@ -300,5 +342,5 @@ if (isMain) {
     console.log(`FAIL overlay-isolation-r39：${fails.length} 条`);
     process.exit(1);
   }
-  console.log('PASS R39-2 透明预热/停放 overlay 触摸 + 键盘焦点隔离与释放/兜底（BLOCK_DESCENDANTS / 祖先 focusable(false) / 休眠信号停域槽轮询 / 回退先释放 / z-order 不盖更高模态 / 超时重预热 / fail-open 不预热隐藏 C）');
+  console.log('PASS R39-2 透明预热/停放 overlay 触摸 + 键盘焦点隔离与释放/兜底（R43 默认 false 回退 bindSheet；overlay 隔离代码保留，显式启用时 BLOCK_DESCENDANTS / 祖先 focusable(false) / 休眠信号停域槽轮询 / 回退先释放 / z-order 不盖更高模态 / 超时重预热 / fail-open 不预热隐藏 C）');
 }

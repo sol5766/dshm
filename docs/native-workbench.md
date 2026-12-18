@@ -1358,3 +1358,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：R42-3 最终构建安装启动等待 20s，点击设置（560,696）后 1.5s 截图 `03-settings-glass-final.png`：设置保持打开、面板半透明模糊（可透见底层会话环境色、文字仍可读）；本机 `isImmersiveMaterialSupported()=false` 走 blur+tint 回退；THICK 真材质分支需支持设备再验。
 - **风险/调优**：85% tint 透出 15%；若过透可将 base/dark tint 改 #E0/#E6 并同步 R42 gate；点外关闭冷却后/Escape 已门禁未逐项真机。
 - **证据**：`dist/acceptance/20261218-r42-*`、`20261217-r42-lead/`、`20261217-r42-device/`、`agent-tasks-r42/`。
+
+### 2026-12-18 第 43 轮（续一百二十九）：用户反馈 R42 仍透明——默认回 bindSheet 沉浸材质
+
+- **用户反馈**：“设置页还是没有沉浸光感，现在变透明了”。R42 overlay 在本机 `isImmersiveMaterialSupported()=false` 的 85% tint+backdropBlur 仍偏透明，不如原生 bindSheet 材质。
+- **决策/改动**：`DesktopSettingsSurfacePool` 两个开关改为默认 **false**（`VISIBLE_OVERLAY=false`、`OVERLAY_PREWARM=false`）：默认回到 bindSheet + R28 45s 暖池，恢复原设置页沉浸外观；overlay/R38 prewarm/R39 isolation/R42 glass/open-click guard 全部保留在开关后。R43-1 同步 `check-settings-overlay-prewarm-r38`/`check-overlay-isolation-r39`/`check-settings-immersive-r42` 从“必须 true”改为“默认 false”；显式开启时原约束仍被检查；新 gate `check-settings-bindsheet-default-r43` 锁默认/门禁。
+- **构建/真机**：default `34.887 s`、phone `22.138 s`；update-device rc=0（Host 7460→7469）；等约 12s 后单击设置（560,696）2s 截图 `20261217-r42-bindsheet/01-settings-bindsheet.png`：bindSheet 设置正常打开，较原 R42 overlay 更实/更沉浸、底层文字不明显透出；登录/profile 保留；身份 git 恢复默认。
+- **收口**：全量 **656 步/672 次调用，10 项既有环境基线失败（R43 零新增）**；inventory 659 步/379 工具/443 check/73 排除；只改开关与 gate，未改 `.ets` 业务。
+- **取舍**：首开性能退回 bindSheet 冷启/暖池；overlay prewarm 暂默认关闭，后续只在能真正复现沉浸材质的设备/方案上再评估。
+- **证据**：`dist/acceptance/20261218-r43-*`、`20261217-r42-lead/`、`20261217-r42-bindsheet/`、`20261217-r43-device/`。

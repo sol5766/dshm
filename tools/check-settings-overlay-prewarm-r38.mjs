@@ -3,8 +3,9 @@
  * R38-1 门禁：页面树 overlay opacity(0) 空闲预热 + 关闭后原位透明停放（R32-3 第二步 E2）。
  *
  * 受检矩阵：
- *   SWITCH    默认启用 overlay + 预热：DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED=true、
- *             DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED=true、SETTINGS_OVERLAY_PREWARM_DELAY_MS=1200；
+ *   SWITCH    R43 默认回退 bindSheet（沉浸感优先）：DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED=false、
+ *             DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED=false、SETTINGS_OVERLAY_PREWARM_DELAY_MS=1200；
+ *             overlay / 预热代码保留在开关后，显式置 true 时本矩阵全部约束不变（--self-test 显式启用臂全绿）；
  *             R37 动效常量与 R28-1 45s 暖池常量 / 闸门原样保留。
  *   HIDDEN    透明预热 / 停放只用 opacity(0) 保持挂载 / 布局（不用 Visibility.None / Hidden / enabled(false)）；
  *             根层由 overlayVisible()=shown||closing 动态收回 opacity / hitTest / focusable / tabIndex /
@@ -85,7 +86,22 @@ function replaceOnce(text, needle, replacement) {
   return text.slice(0, i) + replacement + text.slice(i + needle.length);
 }
 
-export function judge(data) {
+function switchLiteral(pool, name) {
+  const m = new RegExp(`export const ${name}: boolean = (true|false);`).exec(pool);
+  return m ? m[1] === 'true' : null;
+}
+
+export function setOverlaySwitches(pool, value) {
+  let out = pool;
+  for (const name of ['DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED', 'DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED']) {
+    const re = new RegExp(`(export const ${name}: boolean = )(true|false);`);
+    if (!re.test(out)) throw new Error(`开关锚点未命中：${name}`);
+    out = out.replace(re, `$1${value};`);
+  }
+  return out;
+}
+
+export function judge(data, options = {}) {
   const overlay = String(data?.overlay ?? '').replace(/\r\n/g, '\n');
   const ws = String(data?.workspace ?? '').replace(/\r\n/g, '\n');
   const pool = String(data?.pool ?? '').replace(/\r\n/g, '\n');
@@ -97,11 +113,15 @@ export function judge(data) {
   const poolCode = stripComments(pool);
   const overlayBuild = overlay.slice(overlay.indexOf('  build() {'));
 
-  // ── SWITCH：默认启用 overlay + opacity(0) 预热 + 延迟 1.2s；旧常量保留 ─────────────────────
-  need('SWITCH', pool.includes('export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = true;') &&
-    pool.includes('export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;') &&
+  // ── SWITCH：R43 默认 false = bindSheet + R28 暖池（沉浸感优先）；overlay 代码保留在开关后 ──
+  const requireDefaultDisabled = options.requireDefaultDisabled !== false;
+  const visibleSwitch = switchLiteral(pool, 'DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED');
+  const prewarmSwitch = switchLiteral(pool, 'DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED');
+  need('SWITCH', visibleSwitch !== null && prewarmSwitch !== null &&
     pool.includes('export const SETTINGS_OVERLAY_PREWARM_DELAY_MS: number = 1200;'),
-    '默认路径必须启用 overlay + opacity(0) 预热（两开关 true / 延迟 1200ms；保留一行回退开关）');
+    '两开关必须保留为 boolean 字面量导出，预热延迟保留 1200ms');
+  need('SWITCH', !requireDefaultDisabled || (visibleSwitch === false && prewarmSwitch === false),
+    'R43 默认两开关必须为 false（默认回退 bindSheet + R28 45s 暖池，沉浸感优先；overlay 保留在开关后）');
   need('SWITCH', pool.includes('export const SETTINGS_OVERLAY_MOTION_MS: number = 200;') &&
     pool.includes('export const SETTINGS_OVERLAY_CLOSE_SETTLE_MS: number = 80;') &&
     /R3[78]-1[\s\S]{0,1200}export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED/.test(pool) &&
@@ -446,9 +466,11 @@ export function judge(data) {
     overlayBuild.includes('.borderRadius(this.panelRadius())') && overlayBuild.includes('.clip(true)') &&
     overlayBuild.includes('.shadow({') && overlay.includes('return this.panelCompact ? 0 : 28;'),
     '面板尺寸 / 圆角 / 裁切 / 阴影锚点回退');
-  need('GLASS', poolCode.includes('DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;') &&
-    wsCode.includes('scheduleSettingsOverlayPrewarm'),
-    '默认路径未启用 overlay 预热（需保留一行开关并默认真实首开快）');
+  need('GLASS', visibleSwitch !== null && prewarmSwitch !== null &&
+    wsCode.includes('scheduleSettingsOverlayPrewarm') &&
+    eligible.includes('if (!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED || !DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED) { return false; }') &&
+    tryOpen.includes('if (!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED) { return false; }'),
+    'overlay / 预热代码必须保留在开关后（R43 默认 false 走 bindSheet，显式 true 时仍走 R38 预热 + R42 玻璃）');
 
   return fails;
 }
@@ -559,6 +581,26 @@ function selfTest(data) {
         "  private readonly panelMaterial = settingsGlassMaterial($r('app.color.desktop_settings_glass_tint'));",
         '  private readonly panelMaterial = undefined;') }),
     },
+    {
+      name: 'R43 旧默认开启：默认开关改回 true（默认路径未回退 bindSheet）',
+      expect: /\[SWITCH\]/,
+      mutate: (d) => ({ pool: setOverlaySwitches(d.pool, true) }),
+    },
+    {
+      name: 'R43 显式启用契约：两开关 true 时 overlay 预热 / 玻璃 / 隔离约束全部保持（基线必须全绿）',
+      expectGreen: true,
+      options: { requireDefaultDisabled: false },
+      mutate: (d) => ({ pool: setOverlaySwitches(d.pool, true) }),
+    },
+    {
+      name: 'R43 显式启用回归：开关 true 但根节点 focusable(true) 仍必须判红（强度保留）',
+      expect: /\[HIDDEN\]|\[FOCUS\]/,
+      options: { requireDefaultDisabled: false },
+      mutate: (d) => ({
+        pool: setOverlaySwitches(d.pool, true),
+        overlay: replaceOnce(d.overlay, '    .focusable(this.overlayVisible())', '    .focusable(true)'),
+      }),
+    },
   ];
 
   let bad = 0;
@@ -574,7 +616,17 @@ function selfTest(data) {
     }
     const changed = mutated.overlay !== data.overlay || mutated.workspace !== data.workspace ||
       mutated.pool !== data.pool || mutated.pane !== data.pane;
-    const fails = judge(mutated);
+    const fails = judge(mutated, arm.options);
+    if (arm.expectGreen) {
+      const green = changed && fails.length === 0;
+      console.log(`  ${green ? 'PASS' : 'FAIL'} 自检：${arm.name}`);
+      if (!green) {
+        bad += 1;
+        if (!changed) console.log('    变异臂未命中源码锚点（anchor drift）');
+        else console.log('    显式启用臂竟然判红：' + fails.join(' | '));
+      }
+      continue;
+    }
     const red = changed && fails.length > 0 && fails.some((f) => arm.expect.test(f));
     console.log(`  ${red ? 'PASS' : 'FAIL'} 自检：${arm.name}`);
     if (!red) {
@@ -605,6 +657,6 @@ if (isMain) {
     console.error(`FAIL settings-overlay-prewarm-r38：${fails.length} 条`);
     process.exitCode = 1;
   } else {
-    console.log('PASS R38-1 opacity(0) 页面树 overlay 空闲预热 + 关闭后原位透明停放 45s（首开复用同一 C / 早点击不重复 / 零第三方 0 预热 / 焦点·命中·读屏隔离 / R28 暖池与 R37 不透明实底保留 / 方案 B 单 C）');
+    console.log('PASS R38-1 opacity(0) 页面树 overlay 空闲预热 + 关闭后原位透明停放 45s（R43 默认 false 回退 bindSheet + R28 暖池 / overlay 代码保留 / 显式启用时首开复用同一 C·早点击不重复·零第三方 0 预热·焦点·命中·读屏隔离 / 方案 B 单 C）');
   }
 }

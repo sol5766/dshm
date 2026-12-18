@@ -58,7 +58,7 @@ export const SETTINGS_SURFACE_POOL_TIMEOUT_KEY: string = 'dshSettingsSurfacePool
  * 即一行回退到既有 bindSheet + R28-1 45s 暖池（R36 行为）；运行期 overlay 状态不满足 /
  * 打开异常仍自动回退 bindSheet 且不产生双 C。
  */
-export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = true;
+export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = false;
 /**
  * R38-1：页面树 overlay opacity(0) 空闲预热 + 关闭后原位透明停放开关（R32-3 第二步 E2）。
  *
@@ -69,7 +69,7 @@ export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = true;
  *        （45s，等效 R28 暖池）再卸载；零第三方不挂 / 不预热。
  * false：退回 R37 仅可见态 overlay（打开才挂 / 关闭即卸载，无预热）。
  */
-export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;
+export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = false;
 /** R38-1：工作台就绪 / 可见且有真实第三方兼容插件后的空闲预热延迟（毫秒）。 */
 export const SETTINGS_OVERLAY_PREWARM_DELAY_MS: number = 1200;
 /**

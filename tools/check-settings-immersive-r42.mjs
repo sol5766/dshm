@@ -18,8 +18,10 @@
  *   ISOLATION     必须保留 R39-2 透明/停放 BLOCK_DESCENDANTS + 根 focusable(false) + 守卫 stopPropagation /
  *                 clearFocus；R39 模态底层隔离、SettingsPane 休眠双保险；不得回退 HitTestMode.None /
  *                 enabled(false) / Visibility.None。
- *   R38-41        必须保留 R38 预热默认 true / 动效与停放常量、R40 confirmed 短延迟与 confirmed 硬门禁、
- *                 R41 休眠 / 轮询 / STALE-SNAPSHOT / R28 45s 暖池锚点。
+ *   R38-41        必须保留 R38 动效与停放常量 / R40 confirmed 短延迟与 confirmed 硬门禁 /
+ *                 R41 休眠 / 轮询 / STALE-SNAPSHOT / R28 45s 暖池锚点；R43 起两开关默认 false
+ *                 （默认回退 bindSheet + R28 暖池，沉浸感优先），overlay / R42 玻璃代码保留在开关后，
+ *                 显式置 true 时本矩阵全部约束不变（--self-test 显式启用臂全绿）。
  *
  * 只读源码断言 + `--self-test` 变异臂必须判红（旧实底无材质 / 旧完全透明无底色 / focus·hit 回退 /
  * R38–41 关键锚点回退 / 材质冲突纪律）。不改 gates.yml（由 lead 收口登记）。
@@ -68,7 +70,22 @@ function colorValue(text, name) {
   return m ? m[1].toUpperCase() : '';
 }
 
-export function judge(data) {
+function switchLiteral(pool, name) {
+  const m = new RegExp(`export const ${name}: boolean = (true|false);`).exec(pool);
+  return m ? m[1] === 'true' : null;
+}
+
+export function setOverlaySwitches(pool, value) {
+  let out = pool;
+  for (const name of ['DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED', 'DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED']) {
+    const re = new RegExp(`(export const ${name}: boolean = )(true|false);`);
+    if (!re.test(out)) throw new Error(`开关锚点未命中：${name}`);
+    out = out.replace(re, `$1${value};`);
+  }
+  return out;
+}
+
+export function judge(data, options = {}) {
   const overlay = String(data?.overlay ?? '').replace(/\r\n/g, '\n');
   const materialKit = String(data?.materialKit ?? '').replace(/\r\n/g, '\n');
   const index = String(data?.index ?? '').replace(/\r\n/g, '\n');
@@ -216,16 +233,19 @@ export function judge(data) {
     'R37/R39 底层整窗隔离 / SettingsPane 透明休眠 focusable(false)+BLOCK_DESCENDANTS 双保险回退');
 
   // ── R38-41：预热时序 / 单 C / 停放 / 休眠 / R41 收口 / R28 暖池锚点 ───────────────────
+  const requireDefaultDisabled = options.requireDefaultDisabled !== false;
+  const visibleSwitch = switchLiteral(pool, 'DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED');
+  const prewarmSwitch = switchLiteral(pool, 'DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED');
   const confirmedDelay = /export const SETTINGS_OVERLAY_CONFIRMED_PREWARM_DELAY_MS: number = (\d+);/.exec(pool);
   need('R38-41', pool.includes('export const SETTINGS_OVERLAY_MOTION_MS: number = 200;') &&
     pool.includes('export const SETTINGS_OVERLAY_CLOSE_SETTLE_MS: number = 80;') &&
-    pool.includes('export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = true;') &&
-    pool.includes('export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;') &&
+    visibleSwitch !== null && prewarmSwitch !== null &&
+    (!requireDefaultDisabled || (visibleSwitch === false && prewarmSwitch === false)) &&
     pool.includes('export const SETTINGS_OVERLAY_PREWARM_DELAY_MS: number = 1200;') &&
     !!confirmedDelay && Number(confirmedDelay[1]) >= 0 && Number(confirmedDelay[1]) <= 300 &&
     pool.includes('export const SETTINGS_SURFACE_POOL_KEEPALIVE_MS: number = 45000;') &&
     pool.includes("export const SETTINGS_OVERLAY_DORMANT_KEY: string = 'dshSettingsOverlayDormant';"),
-    'R38–R41 开关 / 动效与 confirmed 短延迟 / 45s 暖池 / 透明休眠信号键锚点回退');
+    'R38–R41 / R43 动效与 confirmed 短延迟 / 45s 暖池 / 透明休眠信号键 / 两开关默认 false（显式 true 契约不变）锚点回退');
   need('R38-41', ws.includes('scheduleSettingsOverlayPrewarm') &&
     ws.includes('if (this.tryOpenVisibleSettingsOverlay()) { return; }') &&
     ws.includes("this.releaseSettingsOverlay('replaced');") &&
@@ -281,11 +301,26 @@ function selfTest(data) {
         '.hitTestBehavior(HitTestMode.None)') }),
     },
     {
-      name: 'R38–41 关键锚点回退：关闭 overlay 预热默认开关',
+      name: 'R43 旧默认开启 overlay：默认开关改回 true（默认路径未回退 bindSheet）',
       expect: /\[R38-41\]/,
-      mutate: (d) => ({ pool: replaceOnce(d.pool,
-        'export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;',
-        'export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = false;') }),
+      mutate: (d) => ({ pool: setOverlaySwitches(d.pool, true) }),
+    },
+    {
+      name: 'R43 显式启用契约：两开关 true 时 R42 玻璃 / R39 隔离 / R38–41 锚点全部保持（基线必须全绿）',
+      expectGreen: true,
+      options: { requireDefaultDisabled: false },
+      mutate: (d) => ({ pool: setOverlaySwitches(d.pool, true) }),
+    },
+    {
+      name: 'R43 显式启用回归：开关 true 但材质分支同点加 backgroundColor 仍必须判红（强度保留）',
+      expect: /\[MATERIAL-NODE\]/,
+      options: { requireDefaultDisabled: false },
+      mutate: (d) => ({
+        pool: setOverlaySwitches(d.pool, true),
+        overlay: replaceOnce(d.overlay,
+          '            .systemMaterial(this.panelMaterial)',
+          "            .backgroundColor($r('app.color.desktop_settings_glass_tint'))\n            .systemMaterial(this.panelMaterial)"),
+      }),
     },
     {
       name: 'R38–41 关键锚点回退：confirmed 短延迟改回固定 1.2s idle',
@@ -322,7 +357,17 @@ function selfTest(data) {
       continue;
     }
     const changed = Object.keys(mutated).some((k) => mutated[k] !== data[k]);
-    const fails = judge(mutated);
+    const fails = judge(mutated, arm.options);
+    if (arm.expectGreen) {
+      const green = changed && fails.length === 0;
+      console.log(`  ${green ? 'PASS' : 'FAIL'} 自检：${arm.name}`);
+      if (!green) {
+        bad += 1;
+        if (!changed) console.log('    变异臂未命中源码锚点（anchor drift）');
+        else console.log('    显式启用臂竟然判红：' + fails.join(' | '));
+      }
+      continue;
+    }
     const red = changed && fails.length > 0 && fails.some((f) => arm.expect.test(f));
     console.log(`  ${red ? 'PASS' : 'FAIL'} 自检：${arm.name}`);
     if (!red) {
@@ -353,6 +398,6 @@ if (isMain) {
     console.error(`FAIL settings-immersive-r42：${fails.length} 条`);
     process.exitCode = 1;
   } else {
-    console.log('PASS R42-1 设置页恢复沉浸光感（THICK tinted systemMaterial + backdropBlur/半透明 tint 回退；无实底回归；R37–R41 焦点/命中/预热隔离与方案 B 单 C 保留）');
+    console.log('PASS R42-1 设置 overlay 沉浸玻璃保留在开关后（R43 默认 false 回退 bindSheet：THICK tinted settingsGlassMaterial + backdropBlur/半透明 tint 回退；无实底回归；R37–R41 焦点/命中/预热隔离与方案 B 单 C 在显式启用时不变）');
   }
 }

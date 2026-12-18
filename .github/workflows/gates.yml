@@ -2826,6 +2826,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-open-click-backdrop-r42.mjs --self-test
 
+      # 2026-12-18（第 43 轮 · R43-1）：设置页默认回退原生 bindSheet（沉浸感优先）——
+      # 两开关默认 false = bindSheet + R28 45s 暖池；overlay / R42 玻璃 / R39 隔离保留在开关后，
+      # 显式启用契约不变；纯源码断言 + 12 条自检变异臂，不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-bindsheet-default-r43（设置页默认回退 bindSheet：两开关默认 false / settingsSheetOptions + dialogMaterial·systemMaterial / R28 45s 暖池 / overlay·R42 玻璃·R39 隔离保留在开关后）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-bindsheet-default-r43.mjs
+
+      - name: 自检 · check-settings-bindsheet-default-r43（12 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-bindsheet-default-r43.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}
