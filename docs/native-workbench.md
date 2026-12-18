@@ -1258,3 +1258,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - 目标仍是消除首次打开设置插件页的 C 冷启（R29 真机首次仍慢）。豆包实现 `DesktopSettingsOverlay` 工作台级覆盖层（非 bindSheet），在真实第三方兼容清单存在时 1.2s 空闲后挂一份 `Visibility.None` 隐藏根预热 C，用户首次打开直接显示并复用；同时 R30-2 回归审计又驱动 R30-3 修了插件接口零第三方 WebUI/双整页、缓存超时抑制、K24-02/K24-04 等。
 - **真机失败**：R30 构建（07:33）打开新覆盖层后背景半透明透出会话/终端，DevEco Code 长时间加载后显示“插件设置页加载失败，请重试”。随后 R30-5 默认禁用 overlay 预热并回退 bindSheet，但插件设置页仍加载失败；说明 R30-3 对 SettingsPane/Workspace 的耦合改动也有回归。不能发布。已把 R30 未提交改动归档到 `dist/acceptance/20261217-r30-lead/rollback-source/`（patch + 新文件），`git restore` 回 R29 工作树，重建并覆盖安装 R29 到平板；R29 真机重新验证设置正常、DevEco Code 页面可显示。
 - **结论/教训**：隐藏 `Visibility.None` 子树内的 ArkWeb 预热不可依赖，工作台覆盖层重宿不可直接上线；R30-3 的跨插件接口/C 共享改动与插件详情加载耦合，不能一次性大改后直接发布，必须独立小步验证。R30 不新增提交，HEAD 仍为 R29 `388e2166`，真机当前 R29。后续若要修更安全的 R30-3 项，应拆开重做并逐项真机回归。
+
+### 2026-12-18 第 31 轮（续一百一十七）：安全小步重做 R30 项并真机回归
+
+- **基线**：R29 `388e2166` + R30 回退文档 `477c8f64`。R31-1 Workspace 安全项：刷新超时/不完整不再永久标已验证，1.5s 后同 rev 最多补 2 轮（设置打开期间不耗预算、关闭时 resume），耗尽才 degraded；K24-02 侧栏根槽接管时条件 `focusable(!ready)/tabIndex(-1)/accessibilityLevel(no-hide-descendants)`；K24-04/F5 顶层槽层/壳层进模态隔离容器，外目录/账号引导/向导保留在外；#7 fallback 晚到 presence 不回撤 A；#8 closeBindSheet 拒绝后重排 2s 窗口。R31-2 **只改 SettingsPane**：plugin interface WebUI 条件 `pluginCompatible` 控零第三方；interface WebUI 与常驻 C 互斥（普通 `plugin-section:*` 的 preset/C 路径不改），独立宿主接 sharedProbe/hiddenPoll/domain/poolParked，切换时递增 serial；R31-3 Timeline prune caches（taskRowKeys/taskRowKeyStructures/reportRowKeys/reportRowKeyStructures/reportViews）防只增不删，保留进度 tick live proxy/稳定 key。
+- **收口/构建**：3 新门禁；全量 608 步/624 次调用/614 通过/10 环境基线（R31 引入 0）；check-gate-inventory 611 步/355 脚本/419 check；dead-code/design-tokens/settings-write 0；改动 `.ets` 仅既有 app_name 基线；default `22.742 s`、phone `20.218 s`；update-device rc=0；身份 restore。
+- **真机**：旧 bindSheet 路径正常；DevEco Code 完整原版设置页显示（`01-deveco.png`），R30 的插件页加载失败回归未复现，说明 R31-2 隔离改动未破坏普通 plugin-section。R31-1/R31-3 仅门禁/编译，未逐项真机。
+- **仍开放**：首次打开 C 冷启约数秒（隐藏 overlay 路线已否决）、M2 rev 命中隐藏页数未直接量、原生快速路径低命中、任意第三方 React 非原生帧率；R30-2 的 P3 #10 导航 key 未改。
+- **证据**：`dist/acceptance/20261218-r31-*`、`20261217-r31-lead/`、`20261217-r31-device/`、`agent-tasks-r31/`。

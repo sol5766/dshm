@@ -477,9 +477,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         return pane.replace(anchor, '');
       }, /目录清空仍预热|无插件也预热/],
       ['旧隐藏撤销失效：常驻面 builder 去掉 !pluginPrewarmSuspended 闸门', (pane) => {
-        const anchor = '    if (!this.pluginPrewarmSuspended) {\n    Stack() {';
+        // R31-2：常驻面外层 if 内部新增了「插件接口 WebUI 支激活时卸载 C」互斥闸门，
+        // Stack() 不再紧邻外层 if；按外层闸门行本身定位，仍把 !pluginPrewarmSuspended 变异为恒真。
+        const anchor = '    if (!this.pluginPrewarmSuspended) {\n';
         if (!pane.includes(anchor)) return undefined;
-        return pane.replace(anchor, '    if (true) {\n    Stack() {');
+        return pane.replace(anchor, '    if (true) {\n');
       }, /旧隐藏仍预热|两个插件原版 surface/],
       ['两个插件原版 surface：新增第二个 pluginOriginalSection() 调用点', (pane) => {
         const anchor = '          if (this.bodyReady && this.pluginSurfaceMounted) {\n            this.pluginOriginalSection()\n          }';

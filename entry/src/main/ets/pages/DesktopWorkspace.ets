@@ -382,6 +382,11 @@ const SETTINGS_SHARED_PROBE_FAILOVER_MS: number = 400;
 /** R27-1：共享设置面在场但迟迟不回报目录的收口窗口（毫秒）：到点仍无回报（加载失败 / 卡死）恢复 A 兜底。 */
 const SETTINGS_SHARED_PROBE_REPORT_MS: number = 8000;
 
+/** R31-1（R30-2 #3）：清单刷新轮超时 / 不完整后的同 rev 补轮延迟（毫秒）：不把超时当成已验证永久抑制 P。 */
+const SURFACE_ROUND_RETRY_DELAY_MS: number = 1500;
+/** R31-1（R30-2 #3）：同一 rev 的有限补轮次数（耗尽后降级收口，避免隐藏探针常驻轮询；rev 变化 / 插件事件 / 回前台仍会重新开轮）。 */
+const SURFACE_ROUND_RETRY_MAX: number = 2;
+
 /** KnockFile.base64 → ArrayBuffer（沿用 DesktopAttachmentTransfer 的 ArkTS 解码写法）。 */
 async function decodeKnockBytes(base64: string): Promise<ArrayBuffer> {
   const bytes: Uint8Array = await new util.Base64Helper().decode(base64);
@@ -1228,6 +1233,9 @@ struct DesktopWorkspace {
   private surfaceRoundShell: DesktopSurfaceProbeReport | undefined = undefined;
   private surfaceRoundSettleTimer: number = -1;
   private surfaceRoundDeadlineTimer: number = -1;
+  /** R31-1（R30-2 #3）：超时 / 不完整轮的补轮定时器与已用次数（-1 = 空闲）。 */
+  private surfaceRoundRetryTimer: number = -1;
+  private surfaceRoundRetryCount: number = 0;
   /** 清单不可用后的一次性延迟重试（每条 refresh 链最多 1 次）。 */
   private surfaceManifestRetryTimer: number = -1;
   private surfaceManifestRetryUsed: boolean = false;
@@ -2618,9 +2626,16 @@ struct DesktopWorkspace {
    */
   private acceptSettingsSharedProbePresence(hostUrl: string, active: boolean): void {
     if (hostUrl.length === 0 || hostUrl !== this.hostUrl) { return; }
+    // R31-1（R30-2 #7）：A 已被兜底放行后再收到晚到的 presence(true) 时只更新在场，
+    // 不撤回已挂载的 A（避免 A 在加载中被销毁 / 反复重建）；兜底状态保留到本次设置会话结束。
+    const catalogFallbackReleased: boolean = this.settingsSharedProbeFallback;
     if (active) {
       this.settingsSharedProbePresent = true;
       this.settingsSharedProbeFallback = false;
+      if (catalogFallbackReleased) {
+        this.settingsSharedProbeFallback = true;
+        return;
+      }
       this.clearSettingsSharedProbeFallbackTimer();
       // C 已挂载但迟迟不回报目录（加载失败 / 卡死）：收口窗口到点恢复 A 兜底（已回报则不需）。
       if (!this.settingsSharedProbeReported) {
@@ -2953,9 +2968,17 @@ struct DesktopWorkspace {
 
   private cancelSurfaceRound(): void {
     this.cancelSurfaceRoundTimers();
+    this.cancelSurfaceRoundRetry();
     this.surfaceRoundId = 0;
     this.surfaceRoundSettings = undefined;
     this.surfaceRoundShell = undefined;
+  }
+
+  private cancelSurfaceRoundRetry(): void {
+    if (this.surfaceRoundRetryTimer !== -1) {
+      clearTimeout(this.surfaceRoundRetryTimer);
+      this.surfaceRoundRetryTimer = -1;
+    }
   }
 
   private cancelSurfaceManifestRetry(): void {
@@ -2976,6 +2999,7 @@ struct DesktopWorkspace {
     this.surfaceManifestRev = '';
     this.surfaceReleaseKey = '';
     this.surfaceCacheRecord = undefined;
+    this.surfaceRoundRetryCount = 0;
     this.surfaceCacheValidated = false;
     clearDesktopSurfaceCache(this.surfaceCacheContext());
     this.clearSurfaceDomainMirror();
@@ -2986,6 +3010,7 @@ struct DesktopWorkspace {
     this.cancelSurfaceRound();
     this.cancelSurfaceManifestRetry();
     this.surfaceManifestRetryUsed = false;
+    this.surfaceRoundRetryCount = 0;
     this.surfaceCacheRecord = undefined;
     this.surfaceCacheValidated = false;
     clearDesktopSurfaceCache(this.surfaceCacheContext());
@@ -3010,6 +3035,7 @@ struct DesktopWorkspace {
     this.surfaceManifestRev = '';
     this.surfaceReleaseKey = '';
     this.cancelSurfaceRound();
+    this.surfaceRoundRetryCount = 0;
     this.surfaceCacheRecord = undefined;
     clearDesktopSurfaceCache(this.surfaceCacheContext());
     this.clearSurfaceDomainMirror();
@@ -3037,6 +3063,9 @@ struct DesktopWorkspace {
     this.surfaceManifestKnown = true;
     this.surfaceManifestRetryUsed = false;
     this.cancelSurfaceManifestRetry();
+    // R31-1：清单刷新是新的重试预算（之前的超时补轮次数不跨清单刷新累计）。
+    this.cancelSurfaceRoundRetry();
+    this.surfaceRoundRetryCount = 0;
     this.surfaceManifestHasThirdParty = manifest.hasThirdPartyClient;
     this.surfaceManifestHasInspector = manifest.hasInspectorEntry;
     const changed: boolean = this.surfaceManifestRev !== manifest.rev || this.surfaceReleaseKey !== manifest.releaseKey;
@@ -3164,11 +3193,42 @@ struct DesktopWorkspace {
       const persistedDomain: boolean = saveDesktopSurfaceCache(this.surfaceCacheContext(), record);
       if (persistedDomain) { this.mirrorSurfaceDomainRows(domainRows); }
       this.surfaceCacheValidated = true;
+      this.surfaceRoundRetryCount = 0;
       this.logSurfaceState('round-complete');
       return;
     }
     this.surfaceCacheValidated = true;
     this.logSurfaceState(timedOut ? 'round-timeout' : 'round-partial');
+    // R31-1（R30-2 #3）：超时 / 不完整 ≠ 已验证：立刻撤销上面的收口锚点赋值并安排同 rev 有限补轮；
+    // 设置打开期间 P 被 !settingsOpen 门控，等关闭设置的 resumeSurfaceRefreshIfNeeded 重新开轮。
+    this.surfaceCacheValidated = false;
+    this.scheduleSurfaceRoundRetry();
+  }
+
+  /**
+   * R31-1（R30-2 #3）：刷新轮超时 / 不完整后的同 rev 补轮。
+   * · 设置打开 / 关闭动画期间：P 不挂载，不消耗补轮预算，关闭后的 resumeSurfaceRefreshIfNeeded 按 rev 重开；
+   * · 设置关闭：按 SURFACE_ROUND_RETRY_MAX 有限补轮；耗尽才降级置 validated=true 避免隐藏探针常驻轮询
+   *   （后续清单 rev 变化 / 插件事件 / 回前台刷新仍会重新开轮）。
+   */
+  private scheduleSurfaceRoundRetry(): void {
+    if (!this.surfaceManifestKnown || !this.surfaceManifestHasThirdParty) { return; }
+    if (this.settingsOpen || this.settingsClosing) { return; }
+    if (this.surfaceRoundRetryCount >= SURFACE_ROUND_RETRY_MAX) {
+      this.surfaceCacheValidated = true;
+      this.logSurfaceState('round-degraded');
+      return;
+    }
+    this.surfaceRoundRetryCount++;
+    this.cancelSurfaceRoundRetry();
+    this.surfaceRoundRetryTimer = setTimeout((): void => {
+      this.surfaceRoundRetryTimer = -1;
+      if (this.surfaceRoundId > 0 || this.surfaceCacheValidated) { return; }
+      if (this.settingsOpen || this.settingsClosing) { return; }
+      if (!this.pageActive || !this.pageVisible) { return; }
+      if (!this.surfaceManifestKnown || !this.surfaceManifestHasThirdParty) { return; }
+      this.startSurfaceRound();
+    }, SURFACE_ROUND_RETRY_DELAY_MS);
   }
 
   /** 把设置模式权威快照写回原生状态（与既有去重回调同口径，幂等）。 */
@@ -3206,6 +3266,7 @@ struct DesktopWorkspace {
   private resumeSurfaceRefreshIfNeeded(): void {
     if (this.surfaceRoundId > 0 || this.surfaceCacheValidated) { return; }
     if (!this.surfaceManifestKnown || !this.surfaceManifestHasThirdParty) { return; }
+    this.cancelSurfaceRoundRetry();
     this.startSurfaceRound();
   }
 
@@ -11575,6 +11636,11 @@ struct DesktopWorkspace {
           this.settingsSurfacePool.cancelParking();
           publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
         }
+        // R31-1（R30-2 #8）：closeSettings 已提前 endSettingsSharedProbeWindow；拒绝后面板仍处打开态，
+        // 重开共享探针窗口（清 present/fallback/reported 并按第三方 arm 2s 缺席兜底），C 恢复在场后照常覆盖。
+        if (this.settingsOpen && !this.settingsClosing) {
+          this.beginSettingsSharedProbeWindow();
+        }
       }
     });
   }
@@ -13685,6 +13751,11 @@ struct DesktopWorkspace {
           .width('100%').height('100%')
           .opacity(this.sidebarRootSlotReady ? 0 : 1)
           .hitTestBehavior(this.sidebarRootSlotReady ? HitTestMode.None : HitTestMode.Default)
+          // R31-1（K24-02）：根槽接管后原生侧栏只剩透明隐藏：同步退出焦点 / Tab / 读屏树
+          // （不用 enabled(false) 冻结任何真实 ArkWeb；根槽未就绪即恢复原生侧栏可交互）。
+          .focusable(!this.sidebarRootSlotReady)
+          .tabIndex(this.sidebarRootSlotReady ? -1 : 0)
+          .accessibilityLevel(this.sidebarRootSlotReady ? 'no-hide-descendants' : 'auto')
         if (this.sidebarSlotHit('sidebar')) {
           DesktopSidebarSlotMount({
             launchUrl: this.hostUrl,
@@ -16786,6 +16857,10 @@ struct DesktopWorkspace {
   build() {
     // The ability color mode drives the workspace and its native material surfaces.
     Stack() {
+      // R31-1（K24-04/F5）：底层工作台 + 顶层兄弟槽层 / 壳层统一放进模态隔离容器；
+      // 外部目录 / 账号引导模态打开期间全部移出命中与读屏（与既有 WorkbenchContent 隔离链同口径）。
+      // 模态自身（引导层 / 外部目录）留在隔离容器之外，R23-17 焦点陷阱 / 还焦 / Escape 不变。
+      Stack() {
       // 外部目录模态打开期间：底层工作台不可聚焦/不可读屏（与账号引导同样的模态隔离，关闭即恢复）。
       Stack() {
         this.WorkbenchContent()
@@ -16810,13 +16885,6 @@ struct DesktopWorkspace {
         this.PluginShellOverlay(this.pluginShellSerial, this.pluginShellTarget, this.pluginShellTargetKind,
           this.pluginShellSourceOwner, this.pluginShellSourceHost, this.sidebarInlineMenuSerial)
       }
-      if (this.accountOnboarding.visible) {
-        DesktopAccountOnboardingLayer({ view: this.accountOnboarding, contentWidth: this.workbenchWidth,
-          retainPreview: this.retainOnboardingPreview(),
-          controller: this.data?.onboarding, localePreference: this.data?.accountLanguagePreference() ?? 'system',
-          onTopUp: (href: string): void => { this.openOnboardingTopUp(href); }
-        })
-      }
       if (!this.settingsOpen && this.remoteFeedbackNotices.length > 0) {
         DesktopRemoteFeedbackToast({ notices: this.remoteFeedbackNotices })
       }
@@ -16826,13 +16894,6 @@ struct DesktopWorkspace {
         DesktopTerminalCleanupOverlay({ failures: this.terminalCloseFailures, viewportWidth: this.workbenchWidth,
           canRetry: this.ready && !this.hostError, onRetry: (sessionId: string, id: string): void => {
             this.data?.terminalClosures.retry(sessionId, id);
-          } })
-      }
-      if (this.externalDirectoryOpen()) {
-        DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,
-          current: (visit: number): boolean => this.externalDirectoryCurrent(visit),
-          close: (visit: number): void => {
-            if (visit === this.externalDirectoryVisit) { this.closeExternalDirectory(); }
           } })
       }
       /* 深浅色过渡：盖住切换前的一帧，颜色落定后淡出（系统没有给三方应用做这件事）。
@@ -16845,6 +16906,26 @@ struct DesktopWorkspace {
           .opacity(this.themeFadeOpacity)
           .hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no-hide-descendants')
+      }
+      }.width('100%').height('100%')
+        .enabled(!(this.externalDirectoryOpen() || this.accountOnboarding.visible))
+        .accessibilityLevel(this.externalDirectoryOpen() || this.accountOnboarding.visible ?
+          'no-hide-descendants' : 'auto')
+      // 账号引导模态层：留在隔离容器之外，模态自身保持可聚焦 / 可读屏（既有隔离链与焦点陷阱不变）。
+      if (this.accountOnboarding.visible) {
+        DesktopAccountOnboardingLayer({ view: this.accountOnboarding, contentWidth: this.workbenchWidth,
+          retainPreview: this.retainOnboardingPreview(),
+          controller: this.data?.onboarding, localePreference: this.data?.accountLanguagePreference() ?? 'system',
+          onTopUp: (href: string): void => { this.openOnboardingTopUp(href); }
+        })
+      }
+      // 外部目录模态层：同上留在隔离容器之外（R23-17 焦点循环 / 加载期不可聚焦 / 关闭还焦原样保留）。
+      if (this.externalDirectoryOpen()) {
+        DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,
+          current: (visit: number): boolean => this.externalDirectoryCurrent(visit),
+          close: (visit: number): void => {
+            if (visit === this.externalDirectoryVisit) { this.closeExternalDirectory(); }
+          } })
       }
     }.width('100%').height('100%')
     .onKeyEvent((event: KeyEvent): boolean => {

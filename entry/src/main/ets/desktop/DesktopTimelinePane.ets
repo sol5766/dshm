@@ -416,6 +416,8 @@ export struct DesktopTimelinePane {
     for (const tree of this.view.trees) {
       for (const task of tree.tasks) { this.taskById.set(tree.id + '\u0000' + task.id, task); }
     }
+    // R31-3（R30-2 审计 #9）：按当前视图重建后的 taskById / reportById 清理已不存在 id 的缓存条目。
+    this.pruneTimelineCaches();
     // R23-6：只在当前打开的详情可见内容（正文/讨论）实际变化时递增重建键，无关子树推送不重建详情 ListItem。
     const nextDetailFingerprint = this.detailContentFingerprint();
     if (nextDetailFingerprint !== this.detailFingerprint) {
@@ -485,6 +487,8 @@ export struct DesktopTimelinePane {
       this.scheduleControlTimer();
       this.reportById.clear();
       this.taskById.clear();
+      // R31-3：空视图 reset 同样清掉已不存在的行 key / live 报告视图缓存。
+      this.pruneTimelineCaches();
       this.viewRevision++;
       this.ready = true;
       this.publishTaskRoot();
@@ -736,6 +740,37 @@ export struct DesktopTimelinePane {
   private task(target?: DesktopTimelineDetailTarget): DesktopTimelineTask | undefined {
     return this.view.trees.find((tree: DesktopTimelineTree): boolean => tree.id === target?.tree)?.tasks
       .find((task: DesktopTimelineTask): boolean => task.id === target?.id);
+  }
+
+  /**
+   * R31-3（R30-2 审计 #9）：清理已不存在 id 的 Timeline 派生缓存（taskRowKeys/taskRowKeyStructures/
+   * reportRowKeys/reportRowKeyStructures/reportViews）。调用点只在视图索引（taskById/reportById）
+   * 重建或清空之后；只删除当前视图中已不存在的条目——进度 tick 时当前任务/报告仍在索引里，
+   * 不会清掉其稳定 key 或 live 代理，LazyForEach keyGenerator 与数据源 keys 保持一致、行/详情不重建；
+   * 清理后缓存条目数不超过当前视图的任务/报告数。
+   */
+  private pruneTimelineCaches(): void {
+    for (const rowId of this.taskRowKeys.keys()) {
+      if (!this.taskById.has(rowId)) {
+        this.taskRowKeys.delete(rowId);
+        this.taskRowKeyStructures.delete(rowId);
+      }
+    }
+    for (const rowId of this.taskRowKeyStructures.keys()) {
+      if (!this.taskById.has(rowId)) { this.taskRowKeyStructures.delete(rowId); }
+    }
+    for (const id of this.reportRowKeys.keys()) {
+      if (!this.reportById.has(id)) {
+        this.reportRowKeys.delete(id);
+        this.reportRowKeyStructures.delete(id);
+      }
+    }
+    for (const id of this.reportRowKeyStructures.keys()) {
+      if (!this.reportById.has(id)) { this.reportRowKeyStructures.delete(id); }
+    }
+    for (const id of this.reportViews.keys()) {
+      if (!this.reportById.has(id)) { this.reportViews.delete(id); }
+    }
   }
 
   private trail(): DesktopTimelineDetailTarget[] { return this.tab === 'tasks' ? this.taskTrail : this.reportTrail; }
