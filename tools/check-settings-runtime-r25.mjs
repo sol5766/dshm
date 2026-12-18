@@ -188,8 +188,13 @@ export function judge(t) {
     noteFn.includes('this.pluginSurfaceMounted = true;') && !noteFn.includes('= false'),
     '✗ 持久复用：notePluginSectionSelected 未按 plugin-section:* 惰性置真（或会被复位）');
   const activeFn = slice(pane, 'private pluginSectionActive(): boolean {', ['\n  /**']);
-  need(activeFn !== undefined && activeFn.includes('return this.pluginSectionIdOf(this.section).length > 0;'),
-    '✗ settings：pluginSectionActive() 口径必须与 plugin-section:* 前缀一致');
+  need(activeFn !== undefined && activeFn.includes('return this.pluginSectionIdOf(this.section).length > 0;') &&
+    !activeFn.includes('pluginInterfaceWebSurfaceActive'),
+    '✗ settings：pluginSectionActive() 口径必须与 plugin-section:* 前缀一致（不得混入接口 WebUI 支）');
+  const originalActiveFn = slice(pane, 'private pluginOriginalSurfaceActive(): boolean {', ['\n  /**']);
+  need(originalActiveFn !== undefined &&
+    originalActiveFn.includes('return this.pluginSectionActive() || this.pluginInterfaceWebSurfaceActive();'),
+    '✗ R36：插件原始正文面判据必须 = pluginSectionActive() || pluginInterfaceWebSurfaceActive()');
 
   // 三处进入点都要记惰性闩（点击早于宿主回写、onSectionChanged 兜底、onAppear 覆盖首屏直达）。
   const navCell = slice(pane, 'private desktopNavCell(', ['\n  @Builder']);
@@ -212,17 +217,17 @@ export function judge(t) {
   need(surface !== undefined, '✗ settings：找不到 pluginOriginalSection()');
   if (surface !== undefined) {
     need(surface.includes('DesktopNativePluginSurface({') &&
-      surface.includes('presetSection: this.pluginSectionIdOf(this.section),'),
+      surface.includes('presetSection: this.pluginOriginalPresetSection(),'),
       '✗ settings：常驻面未传 presetSection（插件 A↔B 无法原位 select）');
-    need(surface.includes('hiddenProbeSurface: !this.pluginSectionActive(),'),
+    need(surface.includes('hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),'),
       '✗ 隐藏仍可聚焦：隐藏态未用 hiddenProbeSurface 摘掉内部 ArkWeb 的焦点 / Tab / 读屏 / 命中');
-    need(surface.includes('.visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)'),
+    need(surface.includes('.visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None)'),
       '✗ 隐藏仍占布局：隐藏态必须 Visibility.None（Visibility.Hidden 仍占位）');
     need(!surface.includes('Visibility.Hidden'),
       '✗ 隐藏仍占布局：常驻面不得用 Visibility.Hidden 隐藏（仍参与布局挤原生分区）');
-    need(surface.includes('.hitTestBehavior(this.pluginSectionActive() ? HitTestMode.Default : HitTestMode.None)'),
+    need(surface.includes('.hitTestBehavior(this.pluginOriginalSurfaceActive() ? HitTestMode.Default : HitTestMode.None)'),
       '✗ 隐藏仍可命中：外层容器隐藏态未落 hitTestBehavior(None)');
-    need(surface.includes(".accessibilityLevel(this.pluginSectionActive() ? 'auto' : 'no-hide-descendants')"),
+    need(surface.includes(".accessibilityLevel(this.pluginOriginalSurfaceActive() ? 'auto' : 'no-hide-descendants')"),
       '✗ 隐藏仍可读屏：外层容器隐藏态未落 no-hide-descendants');
     need(!/\.enabled\s*\(/.test(surface),
       '✗ 隐藏冻结 ArkWeb：常驻面不得用 .enabled(false) 隐藏（R24 F1：会冻结文档加载与脚本）');
@@ -388,18 +393,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           "private desktopNavRowKey(id: string): string {\n    return id + '|' + this.domainIconSignature(id);\n  }");
       }, /导航行抖动/],
       ['隐藏仍可聚焦：去掉 hiddenProbeSurface 闸门', (pane) =>
-        pane.replace('        hiddenProbeSurface: !this.pluginSectionActive(),\n', ''),
+        pane.replace('        hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),\n', ''),
         /隐藏仍可聚焦|hiddenProbeSurface/],
       ['隐藏仍占布局：Visibility.None 改 Visibility.Hidden', (pane) =>
-        pane.replace('.visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)',
-          '.visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.Hidden)'),
+        pane.replace('.visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None)',
+          '.visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.Hidden)'),
         /占布局|Hidden/],
       ['隐藏冻结 ArkWeb：加 .enabled(false)', (pane) =>
-        pane.replace(".visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)",
-          ".visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None).enabled(false)"),
+        pane.replace(".visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None)",
+          ".visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None).enabled(false)"),
         /enabled|冻结/],
       ['隐藏仍可读屏：去掉外层 no-hide-descendants', (pane) =>
-        pane.replace("\n    .accessibilityLevel(this.pluginSectionActive() ? 'auto' : 'no-hide-descendants')", ''),
+        pane.replace("\n    .accessibilityLevel(this.pluginOriginalSurfaceActive() ? 'auto' : 'no-hide-descendants')", ''),
         /读屏|accessibilityLevel/],
       ['不再惰性：pluginSurfaceMounted 默认 true（打开设置即挂整页）', (pane) =>
         pane.replace('@State private pluginSurfaceMounted: boolean = false;',

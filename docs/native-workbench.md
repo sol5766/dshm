@@ -1299,3 +1299,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：设置第二次点击成功；DevEco Code 找到「华为账号」heading（y635，因紧凑工具条下移），`02-deveco.png` 显示 header 右上「重新载入」、无重复 chrome、正文正常；notice/UNAVAILABLE 重试/接口 WebUI chips、R35-2 半径未逐项真机。
 - **仍开放**：首次 C 冷启、方案 B 共享 C、R34-2 其他 P2、#10 市场双实现、M2 真机隐藏页数、原生快速路径低命中、任意 React 非原生帧率。
 - **证据**：`dist/acceptance/20261218-r35-*`、`20261217-r35-lead/`、`20261217-r35-device/`、`agent-tasks-r35/`。
+
+### 2026-12-18 第 36 轮（续一百二十二）：方案 B 单一 C 共享，插件接口 WebUI↔插件分区消除重载
+
+- **基线**：`codex/arkts-ui` @ `b440c38e`（R35）。R36-1 按 R33-3 §4.4 实现方案 B：SettingsPane 只保留 1 处 `DesktopNativePluginSurface` 挂载，接口 WebUI 支删除第二宿主并内联渲染标题段/R35 chips/reload 工具条；新增 `pluginOriginalSurfaceActive() = pluginSectionActive() || pluginInterfaceWebSurfaceActive()`，`presetSection` 改 `pluginOriginalPresetSection()`，接口 WebUI 默认 `@first` 哨兵，由 DesktopNativePluginSurface `resolvedPresetSection()` 在目录到达后解析首分区，握手/文档开始脚本同步避免哨兵泄漏；`pluginSectionActive()` 语义不变。删除接口宿主种类与独立 serial 递增，接口支复用同一 C，共享探针 serving/covers/fallback 统一按同一 C，暖池/stopped/poolParked、R35 notice/reload/重试保留。11 个旧 gate 同步到新不变量（仅 1 挂载点/同 C/接口 WebUI 共用/零第三方 0/无第二宿主）。
+- **收口/构建**：1 新门禁；全量 630 步/646 次调用/636 通过/10 环境基线（R36 引入 0）；inventory 633 步/366 脚本/430 check；dead-code/design-tokens/settings-write 0；2 改动 `.ets` 编译 rc=0；default `35.562 s`、phone `28.519 s`；update-device rc=0；身份 restore。
+- **真机**：插件接口→原版 Web UI 显示 R35 分区 chips/reload，首次 C 冷启后正文完整（命令与技能配置）；在 interface WebUI 内点 DevEco Code chip，2s 内找到华为账号 heading；滚动左轨点 DevEco Code 导航行（814,1421）从接口切回普通插件分区，2s 内 heading（y635），无加载卡/整页冷启，方案 B 共享同一 C 生效。初进接口 WebUI 仍首次冷启（约十几秒后完成）。
+- **未逐项真机**：零第三方 0 宿主、45s 暖池在接口 WebUI 停放/重开、插件启停、浅色、键盘/读屏、notice/UNAVAILABLE 重试（门禁/静态覆盖）。
+- **仍开放**：首次 C 冷启（方案 B 不解决首次）、#10 市场双实现、M2 真机隐藏页数、原生快速路径低命中、任意 React 非原生帧率。
+- **证据**：`dist/acceptance/20261218-r36-*`、`20261217-r36-lead/`、`20261217-r36-device/`、`agent-tasks-r36/`。

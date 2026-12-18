@@ -125,75 +125,70 @@ export function judge(data) {
   const webBranch = slice(interfaceBuilder, '} else if (this.pluginCompatible) {', '} else if (!this.nativePluginFieldsAvailable()) {');
   const paneEmbedHits = (pane.match(/embeddedSettingsHost:\s*true/g) ?? []).length;
   need('EMBED',
-    paneEmbedHits === 2 &&
-    (pane.match(/embeddedSettingsHost/g) ?? []).length === 2 &&
+    paneEmbedHits === 1 &&
+    (pane.match(/embeddedSettingsHost/g) ?? []).length === 1 &&
     (originalBuilder.match(/embeddedSettingsHost: true,/g) ?? []).length === 1 &&
-    (interfaceBuilder.match(/embeddedSettingsHost: true,/g) ?? []).length === 1,
-    `SettingsPane 必须仅在常驻 C 与插件接口 WebUI 支各传 1 次 embeddedSettingsHost: true（实际 ${paneEmbedHits} 处）`);
+    !interfaceBuilder.includes('embeddedSettingsHost'),
+    `SettingsPane 必须仅在唯一常驻 C 传 1 次 embeddedSettingsHost: true（插件接口 WebUI 支共用同一 C，实际 ${paneEmbedHits} 处）`);
   need('EMBED',
-    originalBuilder.includes('this.acceptSharedDomainRegistry(rows, available);\n        },\n        embeddedSettingsHost: true,\n        onClose:') &&
-    webBranch.includes('this.acceptSharedDomainRegistry(rows, available);\n          },\n          embeddedSettingsHost: true,\n          onClose:') &&
-    (interfaceBuilder.match(/embeddedSettingsHost: true,/g) ?? []).length === 1,
-    'SettingsPane 的 embeddedSettingsHost: true 必须位于 onDomainRegistry 回调块之后、onClose 之前（常驻 C 与接口 WebUI 支）');
+    originalBuilder.includes('this.acceptSharedDomainRegistry(rows, available);\n        },\n        embeddedSettingsHost: true,\n        onClose:'),
+    'SettingsPane 的 embeddedSettingsHost: true 必须位于常驻 C 的 onDomainRegistry 回调块之后、onClose 之前');
   need('EMBED',
-    (pane.match(/DesktopNativePluginSurface\(\{/g) ?? []).length === 2 &&
+    (pane.match(/DesktopNativePluginSurface\(\{/g) ?? []).length === 1 &&
     (pane.match(/this\.pluginOriginalSection\(\)/g) ?? []).length === 1,
-    'SettingsPane 必须保持恰好 2 处整页宿主挂载点与 1 处 pluginOriginalSection() 调用');
+    'SettingsPane 必须保持恰好 1 处整页宿主挂载点（唯一常驻 C）与 1 处 pluginOriginalSection() 调用');
   const leaked = otherEts.filter((f) => /embeddedSettingsHost/.test(f.text)).map((f) => f.rel);
   need('EMBED', leaked.length === 0,
     `其它 .ets 宿主不得传 embeddedSettingsHost（会误隐藏非嵌入宿主的 selectorRow）：${leaked.join(', ')}`);
 
-  // ── MUTEX：R31-2 零第三方门禁 + 单宿主互斥 + pluginSectionActive 口径 ────────
+  // ── MUTEX：R36 唯一常驻 C 共享（插件分区 ∪ 插件接口 WebUI 支） + 零第三方门禁 ──
   need('MUTEX',
-    originalBuilder.includes('if (!this.pluginPrewarmSuspended) {\n' +
-      '    // R31-2：插件接口 WebUI 支激活时卸载常驻 C（与唯一整页宿主显式互斥；普通插件分区路径不变）。\n' +
-      '    if (!this.pluginInterfaceWebSurfaceActive()) {') &&
-    originalBuilder.includes('if (this.pluginCompatible) {'),
-    '常驻 C 与插件接口 WebUI 支的 R31-2 单宿主互斥 / 零第三方门禁被破坏');
+    originalBuilder.includes('if (!this.pluginPrewarmSuspended) {\n    Stack() {') &&
+    originalBuilder.includes('if (this.pluginCompatible) {') &&
+    originalBuilder.includes('if (this.pluginInterfaceWebSurfaceActive()) {\n          this.pluginInterfaceSection()\n        }') &&
+    !originalBuilder.includes('if (!this.pluginInterfaceWebSurfaceActive()) {'),
+    '常驻 C 必须作为唯一宿主同时承接插件分区与插件接口 WebUI 支（不得恢复旧互斥卸载 / 第二宿主）');
   need('MUTEX',
     interfaceBuilder.includes('} else if (this.pluginCompatible) {') &&
-    !/}\s*else\s*\{\s*DesktopNativePluginSurface/.test(interfaceBuilder) &&
-    webBranch.includes('DesktopNativePluginSurface({') &&
+    !interfaceBuilder.includes('DesktopNativePluginSurface({') &&
+    webBranch.includes('this.pluginInterfaceWebToolbar()') &&
     !interfaceBuilder.includes('Visibility.None') &&
     !interfaceBuilder.includes('Visibility.Hidden') &&
     !interfaceBuilder.includes('.overlay(') &&
     !interfaceBuilder.includes('.enabled(false)'),
-    '插件接口 WebUI 支的零第三方门禁 / 无隐藏预热约束被破坏');
+    '插件接口 WebUI 支不得再挂第二份宿主；零第三方门禁 / 无隐藏预热约束被破坏');
   need('MUTEX',
     pane.includes('private pluginSectionActive(): boolean {\n    return this.pluginSectionIdOf(this.section).length > 0;\n  }'),
     'pluginSectionActive 口径被改动（仍必须仅识别 plugin-section:*）');
 
-  // ── ANCHOR：R31-2 连续三行锚点 + C 既有行为锚点 ─────────────────────────────
-  const anchorHidden = 'shareOriginalWebStorage: true,\n          sharedSettingsProbe: true,\n          hiddenPollActive: this.sharedSettingsProbeServing(),\n';
-  const anchorProbeInterface = '          sharedProbeRefresh: this.sharedProbeRefreshToken,\n          poolParked: this.poolParkedNow(),\n          onDomainRegistry:';
+  // ── ANCHOR：唯一常驻 C 的连续锚点 + 既有行为锚点 ─────────────────────────────
+  const anchorHidden = 'sharedSettingsProbe: true,\n        hiddenPollActive: this.sharedSettingsProbeServing(),\n';
   const anchorProbeOriginal = '        sharedProbeRefresh: this.sharedProbeRefreshToken,\n        poolParked: this.poolParkedNow(),\n        onDomainRegistry:';
   need('ANCHOR',
+    pane.includes('shareOriginalWebStorage: true,') &&
     pane.includes(anchorHidden) &&
-    (pane.split(anchorProbeInterface).length - 1) === 1 &&
     (pane.split(anchorProbeOriginal).length - 1) === 1,
-    'R31-2 gate 依赖的连续三行锚点（sharedSettingsProbe→hiddenPollActive / poolParked→onDomainRegistry）被破坏');
+    'R36 唯一常驻 C 的连续锚点（sharedSettingsProbe→hiddenPollActive / poolParked→onDomainRegistry）被破坏');
   need('ANCHOR',
-    originalBuilder.includes('presetSection: this.pluginSectionIdOf(this.section),') &&
-    originalBuilder.includes('hiddenProbeSurface: !this.pluginSectionActive(),') &&
+    originalBuilder.includes('presetSection: this.pluginOriginalPresetSection(),') &&
+    originalBuilder.includes('hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),') &&
     originalBuilder.includes('sharedSettingsProbe: true,') &&
     originalBuilder.includes('hiddenPollActive: this.sharedSettingsProbeServing(),') &&
     originalBuilder.includes('sharedProbeRefresh: this.sharedProbeRefreshToken,') &&
     originalBuilder.includes('poolParked: this.poolParkedNow(),') &&
-    originalBuilder.includes('.visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)') &&
-    originalBuilder.includes('.hitTestBehavior(this.pluginSectionActive() ? HitTestMode.Default : HitTestMode.None)') &&
-    originalBuilder.includes(".accessibilityLevel(this.pluginSectionActive() ? 'auto' : 'no-hide-descendants')") &&
+    originalBuilder.includes('.visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None)') &&
+    originalBuilder.includes('.hitTestBehavior(this.pluginOriginalSurfaceActive() ? HitTestMode.Default : HitTestMode.None)') &&
+    originalBuilder.includes(".accessibilityLevel(this.pluginOriginalSurfaceActive() ? 'auto' : 'no-hide-descendants')") &&
     !originalBuilder.includes('onSections') &&
     !originalBuilder.includes('.key(') &&
     !originalBuilder.includes('.enabled(') &&
     !originalBuilder.includes('Visibility.Hidden'),
     '常驻 C 的 presetSection / 隐藏隔离 / 焦点 / a11y / 探针 / 无冻结锚点被改动');
   need('ANCHOR',
-    interfaceBuilder.includes('sharedSettingsProbe: true,') &&
-    interfaceBuilder.includes('hiddenPollActive: this.sharedSettingsProbeServing(),') &&
-    interfaceBuilder.includes('sharedProbeRefresh: this.sharedProbeRefreshToken,') &&
-    interfaceBuilder.includes('poolParked: this.poolParkedNow(),') &&
-    interfaceBuilder.includes('this.acceptSharedDomainRegistry(rows, available);'),
-    '插件接口 WebUI 支宿主共享探针 / 停放停表 / 域注册表回调锚点被改动');
+    !interfaceBuilder.includes('sharedSettingsProbe: true,') &&
+    !interfaceBuilder.includes('hiddenPollActive:') &&
+    !interfaceBuilder.includes('this.acceptSharedDomainRegistry(rows, available);'),
+    '插件接口 WebUI 支不得再持有独立宿主探针锚点（共享探针只走唯一常驻 C）');
 
   // ── CLIENT：hostcore 零改动（selectorRow 不在 DOM，禁止 CSS/JS 注入）──────────
   need('CLIENT',
@@ -274,12 +269,12 @@ function selfTest(data) {
           '        onClose:') }),
     },
     {
-      name: '旧插件接口 WebUI 支不传 embeddedSettingsHost（双级头残留）',
-      expect: /\[EMBED\]/,
+      name: '旧 R31-2 两宿主回退：插件接口 WebUI 支重新挂载第二份整页宿主',
+      expect: /\[(EMBED|MUTEX)\]/,
       mutate: (d) => ({ ...d,
         pane: replaceOnce(d.pane,
-          '          embeddedSettingsHost: true,\n          onClose:',
-          '          onClose:') }),
+          '        this.pluginInterfaceWebToolbar()\n      } else if (!this.nativePluginFieldsAvailable()) {',
+          '        this.pluginInterfaceWebToolbar()\n        DesktopNativePluginSurface({})\n      } else if (!this.nativePluginFieldsAvailable()) {') }),
     },
     {
       name: '旧非设置宿主误传 true（其它 .ets 调用点被隐藏 selectorRow）',
@@ -297,27 +292,35 @@ function selfTest(data) {
         client: d.client + '\n// hide selectorRow\n' }),
     },
     {
-      name: '旧 R31-2 互斥破坏：常驻 C 不再按 pluginInterfaceWebSurfaceActive 卸载',
+      name: '旧 R31-2 互斥破坏：常驻 C 恢复按 pluginInterfaceWebSurfaceActive 卸载',
       expect: /\[MUTEX\]/,
       mutate: (d) => ({ ...d,
         pane: replaceOnce(d.pane,
-          'if (!this.pluginInterfaceWebSurfaceActive()) {\n    Stack() {',
-          'if (true) {\n    Stack() {') }),
+          'if (!this.pluginPrewarmSuspended) {\n    Stack() {',
+          'if (!this.pluginPrewarmSuspended) {\n    if (!this.pluginInterfaceWebSurfaceActive()) {\n    Stack() {') }),
     },
     {
-      name: '旧 R31-2 连续锚点破坏：poolParked→onDomainRegistry 之间插入行',
+      name: '旧 R36 共享回退：接口 WebUI 支不再复用常驻 C 列内的接口 chrome',
+      expect: /\[MUTEX\]/,
+      mutate: (d) => ({ ...d,
+        pane: replaceOnce(d.pane,
+          '        if (this.pluginInterfaceWebSurfaceActive()) {\n          this.pluginInterfaceSection()\n        }\n',
+          '') }),
+    },
+    {
+      name: '旧 R36 连续锚点破坏：poolParked→onDomainRegistry 之间插入行',
       expect: /\[ANCHOR\]/,
       mutate: (d) => ({ ...d,
         pane: replaceOnce(d.pane,
-          '          sharedProbeRefresh: this.sharedProbeRefreshToken,\n          poolParked: this.poolParkedNow(),\n          onDomainRegistry:',
-          '          sharedProbeRefresh: this.sharedProbeRefreshToken,\n          poolParked: this.poolParkedNow(),\n          // R33 插入注释\n          onDomainRegistry:') }),
+          '        sharedProbeRefresh: this.sharedProbeRefreshToken,\n        poolParked: this.poolParkedNow(),\n        onDomainRegistry:',
+          '        sharedProbeRefresh: this.sharedProbeRefreshToken,\n        poolParked: this.poolParkedNow(),\n        // R33 插入注释\n        onDomainRegistry:') }),
     },
     {
       name: '旧行为锚点破坏：常驻 C 丢失 presetSection',
       expect: /\[ANCHOR\]/,
       mutate: (d) => ({ ...d,
         pane: replaceOnce(d.pane,
-          '        presetSection: this.pluginSectionIdOf(this.section),\n',
+          '        presetSection: this.pluginOriginalPresetSection(),\n',
           '') }),
     }
   ];
@@ -362,7 +365,7 @@ if (isMain) {
       console.error(`FAIL embedded-settings-chrome-r33：${fails.length} 条`);
       process.exitCode = 1;
     } else {
-      console.log('PASS R33-4 嵌入式设置宿主隐藏 C 原生 selectorRow（两处嵌入传参 + prop 位置 + R31-2 互斥/连续锚点 + 其它宿主默认不变 + client.js 零改动）');
+      console.log('PASS R33-4/R36 嵌入式设置宿主隐藏 C 原生 selectorRow（唯一常驻 C 传参 + prop 位置 + 单宿主共享/连续锚点 + 其它宿主默认不变 + client.js 零改动）');
     }
   }
 }

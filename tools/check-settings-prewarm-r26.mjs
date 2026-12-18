@@ -210,8 +210,9 @@ export function judge(t) {
       '✗ 旧无插件也预热 / 凭猜测：canPrewarmPluginSurface 必须按真实目录 pluginSectionRows().length 判定（空目录不预热）');
     need(canFn.includes('if (!this.domainPanelVisible && this.domainPanelEverVisible) { return false; }'),
       '✗ 旧隐藏仍预热：canPrewarmPluginSurface 未按面板可见性拦截');
-    need(canFn.includes('this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()'),
-      '✗ 两个插件原版 surface：插件接口 WebUI 支正在显示时仍预热（应跳过避免同屏两份原版面）');
+    need(!canFn.includes('this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()') &&
+      !canFn.includes('pluginInterfaceWebSurfaceActive'),
+      '✗ R36：插件接口 WebUI 支与插件分区共用同一常驻 C，canPrewarmPluginSurface 不得再跳过预热');
   }
 
   // ── 2. 空闲预热调度：延迟、到点复核、只挂同一个常驻面、不阻塞首帧 ──
@@ -241,13 +242,26 @@ export function judge(t) {
   const clearFn = slice(pane, 'private clearPluginPrewarmSuspension(): void {', ['\n  /**']);
   need(clearFn !== undefined && clearFn.includes('this.pluginPrewarmSuspended = false;'),
     '✗ 用户进入插件分区未清预热撤销：缺少 clearPluginPrewarmSuspension()');
-  const syncFn = slice(pane, 'private syncPluginSurfacePrewarmForSection(): void {', ['\n  build() {']);
+  const sharedCanFn = slice(pane, 'private canPrewarmSharedSettingsSurface(): boolean {', ['\n  }']);
+  need(sharedCanFn !== undefined &&
+    !sharedCanFn.includes('this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()') &&
+    !sharedCanFn.includes('pluginInterfaceWebSurfaceActive'),
+    '✗ R36：canPrewarmSharedSettingsSurface 不得再因插件接口 WebUI 支跳过预热（同一份常驻 C）');
+  const syncFn = slice(pane, 'private syncPluginSurfacePrewarmForSection(): void {', ['\n  /** R27-1：零第三方门禁变化']);
   need(syncFn !== undefined &&
-    syncFn.includes('this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()') &&
-    syncFn.includes('this.cancelPluginSurfacePrewarm();') &&
-    syncFn.includes('this.suspendUnusedPrewarmSurface();') &&
-    syncFn.includes('this.schedulePluginSurfacePrewarm();'),
-    '✗ 两个插件原版 surface：缺少 syncPluginSurfacePrewarmForSection（插件接口 WebUI 支显示时撤销预热，其余排队）');
+    syncFn.includes('this.notePluginInterfaceWebSelected();') &&
+    syncFn.includes('this.schedulePluginSurfacePrewarm();') &&
+    !syncFn.includes('this.suspendUnusedPrewarmSurface();') &&
+    !syncFn.includes('this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()'),
+    '✗ R36：syncPluginSurfacePrewarmForSection 在插件接口 WebUI 支应复用同一常驻 C（不撤销 / 不暂停），其余照常排队');
+  const interfaceNoteFn = slice(pane, 'private notePluginInterfaceWebSelected(): void {', ['\n  }']);
+  need(interfaceNoteFn !== undefined &&
+    interfaceNoteFn.includes('this.pluginInterfaceWebSurfaceActive()') &&
+    interfaceNoteFn.includes('this.pluginSurfaceVisited = true;') &&
+    interfaceNoteFn.includes('this.pluginSurfaceMounted = true;') &&
+    interfaceNoteFn.includes('this.cancelPluginSurfacePrewarm();') &&
+    !interfaceNoteFn.includes('= false'),
+    '✗ R36：notePluginInterfaceWebSelected 未把同一常驻 C 立即置为已使用（清撤销 / 挂载惰性闩且不复位）');
   const requestFn = slice(pane, 'private requestDomainRefresh(): void {', ['private cancelDomainRefresh(): void {']);
   need(requestFn !== undefined && requestFn.includes('this.notePluginSectionSelected(this.section);') &&
     requestFn.includes('this.syncPluginSurfacePrewarmForSection();'),
@@ -331,25 +345,25 @@ export function judge(t) {
   const calls = (pane.match(/this\.pluginOriginalSection\(\)/g) ?? []).length;
   need(calls === 1, `✗ 两个插件原版 surface：pluginOriginalSection() 调用点应恰好 1 处（实际 ${calls}）`);
   const surfaceMounts = (pane.match(/DesktopNativePluginSurface\(\{/g) ?? []).length;
-  need(surfaceMounts === 2,
-    `✗ 两个插件原版 surface：DesktopNativePluginSurface 挂载点应恰为 2 处（常驻原版面 + 既有插件接口支），实际 ${surfaceMounts}`);
+  need(surfaceMounts === 1,
+    `✗ 两个插件原版 surface：DesktopNativePluginSurface 挂载点应恰为 1 处（唯一常驻 C，插件分区与接口 WebUI 共用），实际 ${surfaceMounts}`);
   const surface = slice(pane, 'private pluginOriginalSection() {', ['\n  @Builder\n  private pluginInterfaceSection()']);
   need(surface !== undefined, '✗ 找不到 pluginOriginalSection()');
   if (surface !== undefined) {
     need(surface.includes('if (!this.pluginPrewarmSuspended) {') &&
       (surface.match(/DesktopNativePluginSurface\(\{/g) ?? []).length === 1,
       '✗ 旧隐藏仍预热 / 两个插件原版 surface：常驻面外层必须按 !pluginPrewarmSuspended 挂载且只挂一个 surface');
-    need(surface.includes('presetSection: this.pluginSectionIdOf(this.section),'),
+    need(surface.includes('presetSection: this.pluginOriginalPresetSection(),'),
       '✗ 常驻面未传 presetSection（点击插件 A↔B 无法原位 select，会串 section）');
-    need(surface.includes('hiddenProbeSurface: !this.pluginSectionActive(),'),
+    need(surface.includes('hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),'),
       '✗ 隐藏预热面仍可聚焦 / 读屏 / 命中：未用 hiddenProbeSurface 摘掉内部 ArkWeb 交互');
-    need(surface.includes('.visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)'),
+    need(surface.includes('.visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None)'),
       '✗ 隐藏预热面仍占布局：隐藏态必须 Visibility.None（Visibility.Hidden 仍占位）');
     need(!surface.includes('Visibility.Hidden'),
       '✗ 隐藏预热面仍占布局：不得用 Visibility.Hidden 隐藏');
-    need(surface.includes('.hitTestBehavior(this.pluginSectionActive() ? HitTestMode.Default : HitTestMode.None)'),
+    need(surface.includes('.hitTestBehavior(this.pluginOriginalSurfaceActive() ? HitTestMode.Default : HitTestMode.None)'),
       '✗ 隐藏预热面仍可命中：外层容器隐藏态未落 hitTestBehavior(None)');
-    need(surface.includes(".accessibilityLevel(this.pluginSectionActive() ? 'auto' : 'no-hide-descendants')"),
+    need(surface.includes(".accessibilityLevel(this.pluginOriginalSurfaceActive() ? 'auto' : 'no-hide-descendants')"),
       '✗ 隐藏预热面仍可读屏：外层容器隐藏态未落 no-hide-descendants');
     need(!/\.enabled\s*\(/.test(surface),
       '✗ 隐藏冻结 ArkWeb：常驻面不得用 .enabled(false) 隐藏（R24 F1：会冻结文档加载与脚本）');
@@ -490,14 +504,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           '          if (this.bodyReady && this.pluginSurfaceMounted) {\n            this.pluginOriginalSection()\n          }\n          if (this.bodyReady && this.pluginPrewarmSuspended) {\n            this.pluginOriginalSection()\n          }');
       }, /两个插件原版 surface/],
       ['隐藏仍可聚焦：常驻面去掉 hiddenProbeSurface', (pane) => {
-        const anchor = '        hiddenProbeSurface: !this.pluginSectionActive(),\n';
+        const anchor = '        hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),\n';
         if (!pane.includes(anchor)) return undefined;
         return pane.replace(anchor, '');
       }, /隐藏预热面仍可聚焦|hiddenProbeSurface/],
       ['隐藏冻结 ArkWeb：常驻面加 .enabled(false)', (pane) => {
-        const anchor = '.visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)';
+        const anchor = '.visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None)';
         if (!pane.includes(anchor)) return undefined;
-        return pane.replace(anchor, '.visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None).enabled(false)');
+        return pane.replace(anchor, '.visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None).enabled(false)');
       }, /隐藏冻结 ArkWeb|enabled/],
     ];
     let failed = 0;

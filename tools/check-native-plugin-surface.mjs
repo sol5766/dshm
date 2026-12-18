@@ -233,7 +233,7 @@ function surfaceHandshakeFixture(source) {
     projectionMethods(source, ['acceptDocument', 'beginSurfaceHandshake', 'cancelSurfaceHandshake',
       'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'startPolling', 'poll', 'consume',
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
-      'fail', 'pluginEpochChanged', 'reportSettingsSections', 'applyPresetSection']) + '\n} Host';
+      'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
     match => [match[1], Number(match[2])]));
   const origin = 'https://settings.example';
@@ -255,6 +255,7 @@ function surfaceHandshakeFixture(source) {
     const log = { storage: 0, polls: 0, starts: 0, closes: 0, failures: 0, catalog: [], selected: [], installs: 0 };
     const Host = runInNewContext(stripTypeScriptTypes(hostCode), {
       ...modeConstants, ...bounds, ...nodeSnapshotParsers(source, numericConstants), SnapshotSurface,
+      DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION: '@first',
       desktopNativePluginSurfaceMode: nativeModeFunction(source),
       sameDesktopNativePluginSections: (a, b) => JSON.stringify(a) === JSON.stringify(b),
       STATE_LOADING: 'loading', STATE_READY: 'ready', STATE_FAILED: 'failed',
@@ -956,12 +957,21 @@ function checkSettingsActivation(source, rows) {
   app.sandbox.location = { origin };
   const native = { origin, mode: 'settings', presetSection: addonId, presetSectionSent: '', alive: true,
     readyDoc: true, controllerAttached: true, sections: app.api.snapshot().sections, current: () => true,
+    resolvedPresetSection() {
+      const raw = this.presetSection.trim();
+      return raw === '@first' ? (this.sections.length > 0 ? this.sections[0].id : '') : raw;
+    },
     controller: { runJavaScript(script) {
       assert.equal(runInNewContext(script, app.sandbox), true);
       return Promise.resolve('true');
     } } };
   preset.call(native);
   assert.equal(app.api.snapshot().selected, addonId);
+  const sentinelNative = { ...native, presetSection: '@first', presetSectionSent: '' };
+  preset.call(sentinelNative);
+  assert.equal(sentinelNative.presetSectionSent, app.api.snapshot().sections[0].id,
+    '@first sentinel must resolve to the first catalog section when activated');
+  assert.equal(app.api.select(addonId), true);
   assert.equal(app.api.select('unregistered'), false);
   assert.equal(app.api.snapshot().selected, addonId, 'catalog refresh must not restore the document-start preset');
   assert.equal(fixture(0).drain(), 1);
@@ -11059,7 +11069,7 @@ if (process.argv.includes('--self-test')) {
     ['window.location.href === ${JSON.stringify(href)}', 'true', /wrong document/],
     ['value.mode !== "settings" || value.ready !== true', 'value.ready !== true', /wrong snapshot mode/],
     ['this.controller.getUrl() === href && this.acceptDocument(href)', 'this.acceptDocument(href)', /changed URL/],
-    ['preset === this.presetSection &&', 'true &&', /changed preset/],
+    ['preset === this.resolvedPresetSection() &&', 'true &&', /changed preset/],
     ['!preset || snapshot.sections.some', 'true || snapshot.sections.some', /wrong section/],
     ['if (!this.alive || this.readyDoc) { return; }', 'if (!this.alive) { return; }', /late pageEnd/],
   ]) {
@@ -12556,8 +12566,8 @@ if (process.argv.includes('--self-test')) {
     { nativeSurface, settingsPane: paneFallbackBeforeCatalog, pluginSectionsModule, workspacePage }));
   // 设置壳里的原版面重新变成写者 ⇒ 半份目录可能把完整目录覆盖掉（真机丢过「费用」）。
   const paneWritesCatalog = settingsPane.replace(
-    '        presetSection: this.pluginSectionIdOf(this.section),',
-    '        presetSection: this.pluginSectionIdOf(this.section),\n        onSections: (rows: DesktopNativePluginSection[]): void => { },');
+    '        presetSection: this.pluginOriginalPresetSection(),',
+    '        presetSection: this.pluginOriginalPresetSection(),\n        onSections: (rows: DesktopNativePluginSection[]): void => { },');
   assert.ok(paneWritesCatalog !== settingsPane, 'expected pane catalog writer mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane: paneWritesCatalog, pluginSectionsModule, workspacePage }));
@@ -12992,9 +13002,9 @@ function checkSettingsSectionMirror(input) {
     'the original surface must stay mounted across section switches once activated');
   assert.ok(!pane.includes('} else if (this.pluginSectionIdOf(this.section).length > 0) {'),
     'the shell must not destroy the original surface through a plugin-section branch');
-  assert.ok(pane.includes('presetSection: this.pluginSectionIdOf(this.section),'),
+  assert.ok(pane.includes('presetSection: this.pluginOriginalPresetSection(),'),
     'the original surface must receive the selected section');
-  assert.ok(pane.includes('hiddenProbeSurface: !this.pluginSectionActive(),'),
+  assert.ok(pane.includes('hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),'),
     'the original surface must leave interaction/accessibility while a native section is shown');
   // 目录只有一个写者（宿主侧那块静默收尾的目录面）：设置壳里的原版面只读不写，
   // 否则同一份 AppStorage 会被"刚打开、还没注册全"的页面用半份目录覆盖（真机丢过「费用」）。

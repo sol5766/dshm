@@ -54,7 +54,7 @@ import type { DesktopGeneralHostAccess } from '../desktop/DesktopGeneralHostPref
 import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProviderReadiness';
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
-import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface,
+import { DESKTOP_NATIVE_PLUGIN_SECTION, DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION, DesktopNativePluginSurface,
   reportDesktopSettingsSharedPresence } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativeDomainRegistrySlot } from '../desktop/DesktopNativePluginSurface';
 import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, DesktopDomainRefreshGate,
@@ -772,6 +772,31 @@ export struct SettingsPane {
   }
 
   /**
+   * R36：常驻 C 当前是否承担可视正文 = 第三方插件分区 ∪ 插件接口 WebUI 支。
+   * 仅用于 C 的显隐 / 焦点 / 命中 / 共享探针口径；`pluginSectionActive()` 语义保持不变
+   * （仍只识别 `plugin-section:*`），不参与导航 / 普通分区切换判定。
+   */
+  private pluginOriginalSurfaceActive(): boolean {
+    return this.pluginSectionActive() || this.pluginInterfaceWebSurfaceActive();
+  }
+
+  /**
+   * R36：唯一常驻 C 的 `presetSection` 口径。
+   * · 第三方插件分区：具体 `plugin-section:*` 分区 id；
+   * · 插件接口 WebUI 支：未显式选 chip 时传首分区哨兵（目录到达后由 Surface 解析并选中首分区，
+   *   不锁死 / 不串上次插件分区），选了 chip 时传所选分区 id；
+   * · 其它原生分区：空串。
+   */
+  private pluginOriginalPresetSection(): string {
+    if (this.pluginSectionActive()) { return this.pluginSectionIdOf(this.section); }
+    if (this.pluginInterfaceWebSurfaceActive()) {
+      if (this.pluginInterfaceSectionId.length === 0) { return DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION; }
+      return this.pluginInterfaceSectionSelection();
+    }
+    return '';
+  }
+
+  /**
    * R35-1：插件接口 WebUI 支的明确分区 id。
    * 已选分区仍在目录中则沿用；否则回落目录首分区（目录未到达时为空串，等目录到达再下发），
    * 不把选择留给页面内部默认，也不锁死在不可切换的第一个。
@@ -790,32 +815,28 @@ export struct SettingsPane {
     return this.pluginSectionRows().length > 1;
   }
 
-  /** R31-2：当前承担共享设置面 / 域预检的整页宿主种类（'' = 无，'original' = 常驻 C，'interface' = 插件接口 WebUI 支）。 */
+  /** R36：当前承担共享设置面 / 域预检的常驻整页宿主种类（'' = 无，'original' = 同一份常驻 C）。 */
   private sharedProbeHostKind(): string {
     if (!this.pluginCompatible || !this.desktopShortcuts) { return ''; }
-    if (this.pluginInterfaceWebSurfaceActive()) { return 'interface'; }
     if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return 'original'; }
     return '';
   }
 
   /**
-   * R31-2：常驻 C 与插件接口 WebUI 支宿主互斥（同一时刻只渲染一份整页）。
-   * 宿主种类切换时递增实例代次并重排共享面在场 / 域预检收口，旧实例的域注册表结论不再复用。
+   * R36：常驻 C 是插件分区与插件接口 WebUI 支的唯一整页宿主；这里只跟踪 C 在场种类变化并重排共享面在场 /
+   * 域预检收口。接口 WebUI ↔ 插件分区切换复用同一实例，不再替换整页、不递增 sharedProbeInstanceSerial。
    */
   private syncSharedProbeHostInstance(): void {
     const kind: string = this.sharedProbeHostKind();
     if (kind === this.sharedProbeHostKindActive) { return; }
-    const previous: string = this.sharedProbeHostKindActive;
     this.sharedProbeHostKindActive = kind;
-    // 仅「插件接口 WebUI 支 ↔ 常驻 C」或进入 / 离开该支时替换整页实例并递增代次；
-    // 常驻 C 自己的首次挂载 / 撤销重建由既有挂载点递增（R29-3 P1 锚点保持）。
-    if (kind === 'interface' || previous === 'interface') { this.sharedProbeInstanceSerial++; }
     this.syncSharedSettingsProbePresence();
   }
 
-  /** R31-2：插件接口原生 / Web UI 分段切换时同步宿主互斥与共享探针生命周期。 */
+  /** R36：插件接口原生 / Web UI 分段切换时让同一常驻 C 立即在场并同步共享探针生命周期。 */
   private onPluginInterfaceNativeChanged(): void {
     this.syncSharedProbeHostInstance();
+    this.notePluginInterfaceWebSelected();
     if (this.domainPaneAppeared) { this.syncPluginSurfacePrewarmForSection(); }
     this.syncSharedSettingsProbePresence();
     if (this.domainPaneAppeared && this.domainPanelVisible) { this.requestDomainRefresh(); }
@@ -833,6 +854,21 @@ export struct SettingsPane {
     // 过的面直接转可见并下发 presetSection（不新建第二个 surface、不重复导航）。
     this.pluginSurfaceVisited = true;
     // R29-3 P1：撤销中 / 尚未挂载时进入插件分区会新建 C 实例，递增实例代次使旧域注册表结论失效。
+    if (this.pluginPrewarmSuspended || !this.pluginSurfaceMounted) { this.sharedProbeInstanceSerial++; }
+    this.cancelPluginSurfacePrewarm();
+    this.clearPluginPrewarmSuspension();
+    if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
+    this.syncSharedSettingsProbePresence();
+  }
+
+  /**
+   * R36：进入插件接口 WebUI 支时把同一份常驻 C 立即置为「用户已使用」（同 notePluginSectionSelected 语义）：
+   * 取消未到点的预热定时器、清预热撤销、置惰性闩、仅在真正新建 C 时递增实例代次。
+   * 已挂载 C 在插件分区 ↔ 接口 WebUI 往返时原地复用：0 冷启 / 0 reload / serial 不递增。
+   */
+  private notePluginInterfaceWebSelected(): void {
+    if (!this.pluginInterfaceWebSurfaceActive()) { return; }
+    this.pluginSurfaceVisited = true;
     if (this.pluginPrewarmSuspended || !this.pluginSurfaceMounted) { this.sharedProbeInstanceSerial++; }
     this.cancelPluginSurfacePrewarm();
     this.clearPluginPrewarmSuspension();
@@ -926,9 +962,7 @@ export struct SettingsPane {
     if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
     if (this.pluginSectionRows().length === 0) { return false; }
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return false; }
-    // 插件接口分区正在显示它自己的原版 Web UI 支（R25-2 边界 B-1）时不预热，避免同屏两份原版面；
-    // 默认原生字段支不挂 Web，正常预热。
-    if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()) { return false; }
+    // R36：插件接口 WebUI 支与插件分区共用同一份常驻 C，预热的就是它本身，不再跳过。
     return true;
   }
 
@@ -944,6 +978,11 @@ export struct SettingsPane {
     // R27-1：零第三方硬门禁：不预热任何共享设置整页面。
     if (!this.pluginCompatible) { return; }
     if (this.pluginSurfaceVisited) { return; }
+    // R36：插件接口 WebUI 支激活即复用同一常驻 C（同用户进入插件分区，立即挂载 / 清撤销 / 不新建第二份）。
+    if (this.pluginInterfaceWebSurfaceActive()) {
+      this.notePluginInterfaceWebSelected();
+      return;
+    }
     if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return; }
     if (this.pluginPrewarmTimer >= 0) { return; }
     if (!this.canPrewarmSharedSettingsSurface()) {
@@ -991,7 +1030,7 @@ export struct SettingsPane {
     if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
     if (this.pluginSectionRows().length > 0) { return false; }
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return false; }
-    if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()) { return false; }
+    // R36：接口 WebUI 支预热的是同一份常驻 C（不再有第二份原版面），目录未到达时照常预热。
     return true;
   }
 
@@ -1003,8 +1042,7 @@ export struct SettingsPane {
     // R28-1：工作台保活池停放（关闭后隐藏保活）期间停表并撤销在场；恢复由信号清除。
     if (this.poolParkedNow()) { return false; }
     if (!this.domainPanelVisible) { return false; }
-    // R31-2：插件接口 WebUI 支显示时由本分区唯一整页宿主承担共享设置面（常驻 C 同时卸载，互斥）。
-    if (this.pluginInterfaceWebSurfaceActive()) { return true; }
+    // R36：插件接口 WebUI 支与插件分区共用同一常驻 C，在场判据统一为 C 是否已挂载且未被撤销。
     if (!this.pluginSurfaceMounted || this.pluginPrewarmSuspended) { return false; }
     return true;
   }
@@ -1116,8 +1154,6 @@ export struct SettingsPane {
     if (!this.desktopShortcuts) { return false; }
     if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
     if (this.sharedDomainRegistryMissing) { return false; }
-    // R31-2：插件接口 WebUI 支由本分区宿主代行共享面域预检（与 C 互斥），不再挂独立预检面。
-    if (this.pluginInterfaceWebSurfaceActive()) { return true; }
     // R29-1：工作台按 rev+release 校验的域镜像覆盖当前签名 ⇒ B 不挂（首开稳态隐藏整页 0）。
     if (this.surfaceDomainMirrorCoversDomainRegistry()) { return true; }
     if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return true; }
@@ -1169,7 +1205,7 @@ export struct SettingsPane {
     this.sharedDomainFallbackTimer = setTimeout((): void => {
       this.sharedDomainFallbackTimer = -1;
       if (!this.pluginCompatible) { return; }
-      if (!this.pluginInterfaceWebSurfaceActive() && (!this.pluginSurfaceMounted || this.pluginPrewarmSuspended)) { return; }
+      if (!this.pluginSurfaceMounted || this.pluginPrewarmSuspended) { return; }
       if (this.sharedDomainRegistryLive || this.sharedDomainRegistryMissing) { return; }
       // 共享设置面已挂载但超时没有交出可用的 domainRegistry（旧页面 / 加载失败 / 卡死 / 预热被撤销）：
       // 放行独立 1vp 预检面兜底，不让原生槽位迟到或永远缺失。
@@ -1241,6 +1277,8 @@ export struct SettingsPane {
     if (!this.pluginSurfaceMounted) { return; }
     if (this.pluginSurfaceVisited) { return; }
     if (this.pluginSectionActive()) { return; }
+    // R36：插件接口 WebUI 支正在使用同一常驻 C，不得当作未使用的预热面撤销。
+    if (this.pluginInterfaceWebSurfaceActive()) { return; }
     // R29-3 P1：工作台保活池停放（关闭保活）期间不撤销未访问的预热 C：保留同一 C / ArkWeb 实例，
     // 45s 内复用重开不再新建整页；真销毁（未停放）照旧撤销。
     if (this.settingsSurfacePoolParkingNow()) { return; }
@@ -1254,16 +1292,14 @@ export struct SettingsPane {
     this.syncSharedSettingsProbePresence();
   }
 
-  /** R26-1：分区变化时同步预热状态（插件接口 WebUI 支显示时撤销未使用的预热，其余排队）。 */
+  /** R36：分区变化时同步常驻 C —— 插件接口 WebUI 支与插件分区共用同一 C，进入即挂载不撤销；其余按空闲预热排队。 */
   private syncPluginSurfacePrewarmForSection(): void {
-    // R31-2：常驻 C ↔ 插件接口 WebUI 支宿主切换时更新实例代次与共享探针在场。
+    // R36：同一常驻 C 贯穿各分区，这里只同步在场种类与共享探针在场。
     this.syncSharedProbeHostInstance();
-    if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION && !this.useNativePluginFields()) {
-      this.cancelPluginSurfacePrewarm();
-      this.suspendUnusedPrewarmSurface();
-    } else {
-      this.schedulePluginSurfacePrewarm();
+    if (this.pluginInterfaceWebSurfaceActive()) {
+      this.notePluginInterfaceWebSelected();
     }
+    this.schedulePluginSurfacePrewarm();
   }
 
   /** R27-1：零第三方门禁变化（工作台清单读数）：翻假撤掉预热 / 预检调度与旧注册表，翻真恢复调度。 */
@@ -1302,9 +1338,11 @@ export struct SettingsPane {
           this.desktopNavigation()
           if (this.bodyReady) {
             if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION) {
-              // 插件接口：有可原生投影的字段时默认原生；否则维持既有原版 Web UI。
-              // 两个分支互斥（if/else），任何时刻只挂载一个。
-              this.pluginInterfaceSection()
+              // R36：插件接口 WebUI 支由下方唯一常驻 C 所在列承接（标题分段 + chips/reload + 正文），
+              // 本路由不再与 C 争同一 Flex 余宽；原生字段 / 零第三方空态仍由本分支承接。
+              if (!this.pluginInterfaceWebSurfaceActive()) {
+                this.pluginInterfaceSection()
+              }
             } else if (!this.pluginSectionActive()) {
               this.options()
             }
@@ -2275,8 +2313,6 @@ export struct SettingsPane {
     // 清空撤销的只是尚未被用户选中的预热面；用户点进插件分区会立刻清掉撤销。始终只有这一处
     // 原版面 surface（不新增第二份预热副本，不换 key，不按分区条件重建）。
     if (!this.pluginPrewarmSuspended) {
-    // R31-2：插件接口 WebUI 支激活时卸载常驻 C（与唯一整页宿主显式互斥；普通插件分区路径不变）。
-    if (!this.pluginInterfaceWebSurfaceActive()) {
     Stack() {
       // R27-1：零第三方硬门禁：已知没有任何可贡献的原版客户端插件时不挂载常驻原版面（含预热面）。
       if (this.pluginCompatible) {
@@ -2284,12 +2320,17 @@ export struct SettingsPane {
         if (this.embeddedOriginalChromeVisible()) {
           this.embeddedOriginalToolbar()
         }
+        // R36：插件接口 WebUI 支复用同一常驻 C：标题分段 + R35 chips/reload 工具条与 C 同列，
+        // 不再另挂第二份整页宿主（接口 WebUI ↔ 插件分区往返 0 冷启 / 0 reload）。
+        if (this.pluginInterfaceWebSurfaceActive()) {
+          this.pluginInterfaceSection()
+        }
         Stack() {
       DesktopNativePluginSurface({
         launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
         shareOriginalWebStorage: true,
-        presetSection: this.pluginSectionIdOf(this.section),
-        hiddenProbeSurface: !this.pluginSectionActive(),
+        presetSection: this.pluginOriginalPresetSection(),
+        hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),
         // R27-1：同一份常驻原版面兼任目录 / 侧栏槽 / Forge / 域注册表预检（C 覆盖 A/B），
         // 面板可见时隐藏态仍允许快照轮询；零第三方 / 预热撤销时由服务判据停表。
         sharedSettingsProbe: true,
@@ -2311,10 +2352,9 @@ export struct SettingsPane {
     }
     .width('100%')
     .layoutWeight(1)
-    .visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)
-    .hitTestBehavior(this.pluginSectionActive() ? HitTestMode.Default : HitTestMode.None)
-    .accessibilityLevel(this.pluginSectionActive() ? 'auto' : 'no-hide-descendants')
-    }
+    .visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None)
+    .hitTestBehavior(this.pluginOriginalSurfaceActive() ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.pluginOriginalSurfaceActive() ? 'auto' : 'no-hide-descendants')
     }
   }
 
@@ -2410,26 +2450,9 @@ export struct SettingsPane {
       if (this.useNativePluginFields()) {
         this.pluginInterfaceNativeFields()
       } else if (this.pluginCompatible) {
-        // R31-2：仅第三方存在时才允许插件接口 WebUI 支挂载原版整页宿主；零第三方走原生接口或空态。
-        // 与常驻 C 互斥（C 在本支激活时卸载），并接入共享探针 / 停放停表，避免第二份隐蔽轮询宿主。
-        Column() {
-          this.pluginInterfaceWebToolbar()
-        DesktopNativePluginSurface({ launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
-          shareOriginalWebStorage: true,
-          sharedSettingsProbe: true,
-          hiddenPollActive: this.sharedSettingsProbeServing(),
-          sharedProbeRefresh: this.sharedProbeRefreshToken,
-          poolParked: this.poolParkedNow(),
-          onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean): void => {
-            this.acceptSharedDomainRegistry(rows, available);
-          },
-          embeddedSettingsHost: true,
-          onClose: (): void => { this.onSelectSection('settings.general'); },
-          embeddedRecoveryHost: true,
-          presetSection: this.pluginInterfaceSectionSelection(),
-          reloadToken: this.pluginReloadToken
-        }).layoutWeight(1)
-        }.width('100%').layoutWeight(1)
+        // R36：接口 WebUI 正文由同一常驻 C 承接（唯一挂载点在 pluginOriginalSection），
+        // 本支只保留 R35-1 的 chips + reload 工具条；零第三方仍走下方空态 / 原生字段。
+        this.pluginInterfaceWebToolbar()
       } else if (!this.nativePluginFieldsAvailable()) {
         // R32-5 #9：零第三方且没有可原生呈现的字段——原先只在头部挤一行小字、正文整块空白，
         // 且 Web UI 段仍可点。改为正文居中空态（与 C 的 generalExtensionsEmpty 同形态），
@@ -2448,7 +2471,9 @@ export struct SettingsPane {
       }
     }
     .width('100%')
-    .layoutWeight(1)
+    // R36：接口 WebUI 支激活时本构建器由常驻 C 所在纵向列调用，按内容高度排布（不再争夺 Flex 余宽）；
+    // 原生字段 / 零第三方空态仍作为正文路由的 Flex 子项占用余宽。
+    .layoutWeight(this.pluginInterfaceWebSurfaceActive() ? 0 : 1)
   }
 
   /** R32-5：插件接口原生字段正文（首次进入与零第三方回落共用一份）。 */

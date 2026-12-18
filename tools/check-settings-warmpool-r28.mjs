@@ -287,10 +287,10 @@ function verify(sources) {
   const original = between(pane, 'private pluginOriginalSection() {', '\n  @Builder\n  private pluginInterfaceSection()');
   need(original.length > 0 && original.includes('poolParked: this.poolParkedNow(),') &&
     original.includes('hiddenPollActive: this.sharedSettingsProbeServing(),') &&
-    original.includes('presetSection: this.pluginSectionIdOf(this.section),') &&
+    original.includes('presetSection: this.pluginOriginalPresetSection(),') &&
     original.includes('if (!this.pluginPrewarmSuspended) {') &&
-    !original.includes('.enabled('), 'pluginOriginalSection must pass poolParked and keep R26/R27 anchors, never enabled(false)');
-  need(count(pane, 'DesktopNativePluginSurface({') === 2, 'SettingsPane must keep exactly 2 surface mount sites (no second original surface)');
+    !original.includes('.enabled('), 'pluginOriginalSection must pass poolParked and keep R26/R27/R36 anchors, never enabled(false)');
+  need(count(pane, 'DesktopNativePluginSurface({') === 1, 'SettingsPane must keep exactly 1 surface mount site (single shared C, no second original surface)');
 
   // ---- 4. Surface：poolParked 停表不销毁 ----
   need(surf.includes("@Prop @Watch('poolParkChanged') poolParked: boolean = false;"), 'Surface must declare poolParked prop/watch');

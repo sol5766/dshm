@@ -2692,6 +2692,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-old-normal-button-radius-r35.mjs --self-test
 
+      # 2026-12-18（第 36 轮收尾）：第 36 轮新增的 1 条纯源码门禁（方案 B 共享同一常驻 C：
+      # 插件接口 WebUI ↔ 插件分区 0 冷启 / 0 reload、单宿主、@first 哨兵、serial / 暖池 /
+      # chips-reload / 零第三方），主跑 + 自检均为 rc=0；不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-shared-host-r36（方案 B 共享同一常驻 C：单宿主 / 同列共享 / @first 哨兵 / serial 不递增 / 暖池 / chips-reload / 零第三方）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-shared-host-r36.mjs
+
+      - name: 自检 · check-settings-shared-host-r36（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-shared-host-r36.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

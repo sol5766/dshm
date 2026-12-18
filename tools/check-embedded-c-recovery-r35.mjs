@@ -125,8 +125,14 @@ function judge({ surface, pane }) {
     if (!original.includes('reloadToken: this.pluginReloadToken')) {
       fails.push('[RELOAD] embedded C mount must receive reloadToken');
     }
-    if (!original.includes('if (!this.pluginInterfaceWebSurfaceActive()) {\n    Stack() {')) {
-      fails.push('[CHROME] R31-2 single-host mutex anchor missing');
+    if (!original.includes('if (!this.pluginPrewarmSuspended) {\n    Stack() {')) {
+      fails.push('[CHROME] R26/R36 single-host mount anchor missing');
+    }
+    if (!original.includes('if (this.pluginInterfaceWebSurfaceActive()) {\n          this.pluginInterfaceSection()\n        }')) {
+      fails.push('[CHROME] R36 shared C reuse anchor missing (interface WebUI chrome must render in same C column)');
+    }
+    if (!original.includes('presetSection: this.pluginOriginalPresetSection(),')) {
+      fails.push('[WEBUI-SECTION] single C must receive pluginOriginalPresetSection()');
     }
     if (!original.includes('if (this.pluginCompatible) {') || !original.includes('DesktopNativePluginSurface({')) {
       fails.push('[ZERO] embedded C zero-third-party gate missing');
@@ -175,15 +181,14 @@ function judge({ surface, pane }) {
     if (!webBranch.includes('this.pluginInterfaceWebToolbar()')) {
       fails.push('[CHIPS] WebUI branch must render section chips + reload toolbar');
     }
-    if (!webBranch.includes('presetSection: this.pluginInterfaceSectionSelection(),')) {
-      fails.push('[WEBUI-SECTION] WebUI branch must pass explicit presetSection');
+    if (webBranch.includes('DesktopNativePluginSurface({')) {
+      fails.push('[ZERO] WebUI branch must not mount a second surface (R36 single shared C)');
     }
-    if (!webBranch.includes('embeddedRecoveryHost: true,') ||
-      !webBranch.includes('reloadToken: this.pluginReloadToken')) {
-      fails.push('[RELOAD] WebUI branch must wire recovery notice + reloadToken');
-    }
-    if (!webBranch.includes('DesktopNativePluginSurface({')) {
-      fails.push('[ZERO] WebUI branch surface mount missing');
+    const presetFn = slice(pane, 'private pluginOriginalPresetSection(): string {', '\n  }');
+    if (!presetFn || !presetFn.includes('if (this.pluginSectionActive()) { return this.pluginSectionIdOf(this.section); }') ||
+      !presetFn.includes('if (this.pluginInterfaceSectionId.length === 0) { return DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION; }') ||
+      !presetFn.includes('return this.pluginInterfaceSectionSelection();')) {
+      fails.push('[WEBUI-SECTION] shared C preset helper must keep plugin id / first-section sentinel / explicit chip id');
     }
   }
 
@@ -217,10 +222,10 @@ function judge({ surface, pane }) {
     fails.push('[CHIPS] chips must appear when >=2 third-party sections exist');
   }
 
-  // 既有约束：两处嵌入挂载点 / 零第三方 / 语义不变 / 不冻结。
-  if ((pane.match(/embeddedSettingsHost: true,/g) || []).length !== 2 ||
-    (pane.match(/DesktopNativePluginSurface\(\{/g) || []).length !== 2) {
-    fails.push('[ZERO] SettingsPane must keep exactly 2 embedded mount sites');
+  // R36 既有约束：唯一常驻嵌入挂载点 / 零第三方 / 语义不变 / 不冻结。
+  if ((pane.match(/embeddedSettingsHost: true,/g) || []).length !== 1 ||
+    (pane.match(/DesktopNativePluginSurface\(\{/g) || []).length !== 1) {
+    fails.push('[ZERO] SettingsPane must keep exactly 1 embedded mount site (shared C)');
   }
   const activeFn = slice(pane, 'private pluginSectionActive(): boolean {', '\n  }');
   if (!activeFn || !activeFn.includes('return this.pluginSectionIdOf(this.section).length > 0;')) {
@@ -273,14 +278,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       {
         name: '旧接口无 chips',
         expect: /\[(CHIPS|RELOAD)\]/,
-        mutate: (t) => ({ ...t, pane: t.pane.replace('          this.pluginInterfaceWebToolbar()\n', '') }),
+        mutate: (t) => ({ ...t, pane: t.pane.replace('        this.pluginInterfaceWebToolbar()\n', '') }),
       },
       {
         name: '旧接口 presetSection 缺失/锁死',
         expect: /\[WEBUI-SECTION\]/,
         mutate: (t) => ({
           ...t,
-          pane: t.pane.replace('          presetSection: this.pluginInterfaceSectionSelection(),\n', ''),
+          pane: t.pane.replace(
+            'if (this.pluginInterfaceSectionId.length === 0) { return DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION; }\n      return this.pluginInterfaceSectionSelection();\n',
+            'return this.pluginInterfaceSectionSelection();\n'),
         }),
       },
       {
@@ -339,5 +346,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error(`FAIL R35-1 嵌入式设置恢复门禁：${fails.length} 条失败`);
     process.exit(1);
   }
-  console.log('PASS R35-1 嵌入式设置恢复（reload / notice / UNAVAILABLE 重试 + 插件接口 WebUI 分区 chips / 明确首分区 / 无重复标题）');
+  console.log('PASS R35-1/R36 嵌入式设置恢复（reload / notice / UNAVAILABLE 重试 + 唯一常驻 C 共享接口 WebUI 标题 + 分区 chips / 首分区哨兵 / 无重复标题）');
 }

@@ -313,10 +313,12 @@ function verifyStorageProfileBoundary(surface, settings, skin, webApp) {
   'only explicit original settings and identity-checked shell controls may opt in');
   verifyShellStorage(surface, workspace);
   verifyInspectorProjection(surface, workspace);
-  assert.equal((settings.match(/shareOriginalWebStorage:\s*true/g) ?? []).length, 2,
-    'only the original plugin section and default settings surface opt in');
-  assert.equal((settings.match(/DesktopNativePluginSurface\(\{\s*launchUrl: this\.desktopPluginSurfaceUrl, compact: this\.settingsCompact,\s*shareOriginalWebStorage: true,/g) ?? []).length, 2,
-    'both opt-ins must be explicit and scoped to desktop settings');
+  assert.equal((settings.match(/shareOriginalWebStorage:\s*true/g) ?? []).length, 1,
+    'only the single shared original settings surface (plugin section ∪ interface WebUI) opts in');
+  assert.equal((settings.match(/DesktopNativePluginSurface\(\{\s*launchUrl: this\.desktopPluginSurfaceUrl, compact: this\.settingsCompact,\s*shareOriginalWebStorage: true,/g) ?? []).length, 1,
+    'the opt-in must be explicit and scoped to desktop settings on the single shared C');
+  assert.equal((settings.match(/DesktopNativePluginSurface\(\{/g) ?? []).length, 1,
+    'R36: no second plugin surface mount site may re-opt in to original storage');
   assert.ok(skin.includes("Web({ src: 'about:blank', controller: controller, incognitoMode: false })"),
     'the bounded same-origin skin sampler reads the regular browser profile');
   assert.ok(webApp.includes('this.installDesktopSkinStorageSignal(event.url)') &&

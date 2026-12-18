@@ -53,6 +53,12 @@ import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKT
 
 /** 该分区在设置轨道上的 id（IndexContent 注册、SettingsPane 取文案 / 图标）。 */
 export const DESKTOP_NATIVE_PLUGIN_SECTION: string = 'settings.native-plugin-interfaces';
+/**
+ * R36：`presetSection` 的首分区哨兵。插件接口 WebUI 支默认传它而不是具体首分区 id：
+ * 宿主侧目录可能尚未到达，等到页面目录到达（onSections → reportSettingsSections）后
+ * 再按当前目录解析到首分区并下发 `api.select`，不锁死某个 id、也不沿用上次插件分区选择。
+ */
+export const DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION: string = '@first';
 
 /** 内嵌页的显式宿主形态：设置分区、右侧坞面板、主区插件面板、会话视图、会话头部与工作台浮层。 */
 export const DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS: string = 'settings';
@@ -4786,9 +4792,11 @@ export struct DesktopNativePluginSurface {
         `${JSON.stringify(managerSlotTarget)}, probe: ${this.managerSlotProbe ? 'true' : 'false'} };` : '';
     // 设置模式：宿主指定的原版分区 id（第三方 `settings.section`）。
     // 文档开始就写给页面，页面在首次渲染前就能选中它，不会"先落第一条再被切"。
+    // R36：`@first` 哨兵不能写进页面全局——目录尚未到达，等 onSections 到达后再由 applyPresetSection 解析下发。
+    const settingsPresetSection: string = this.presetSection.trim();
     const settingsSectionAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS &&
-      this.presetSection.trim().length > 0 ?
-      `globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__ = ${JSON.stringify(this.presetSection.trim())};` : '';
+      settingsPresetSection.length > 0 && settingsPresetSection !== DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__ = ${JSON.stringify(settingsPresetSection)};` : '';
     // 页脚 / 侧栏槽位投影：把原生侧栏这一条的宽度（vp，等于页面 CSS px）写给页面，
     // 由页面钉到页脚块 / 槽位锚点上。宿主页仍按整窗宽布局（窄档侧栏会退成抽屉、
     // 目标块被移出屏），只有这一条的宽度跟着侧栏走。
@@ -5546,7 +5554,7 @@ export struct DesktopNativePluginSurface {
     const settings: boolean = mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
     const cards: boolean = this.managerCardsMode();
     const node: boolean = mode === 'node-lane' || mode === 'conversation-node';
-    const preset: string = this.presetSection;
+    const preset: string = this.resolvedPresetSection();
     const session: string = this.sessionId;
     const message: string = this.assistantTargetId;
     const target: string = this.assistantTargetJson;
@@ -5568,7 +5576,7 @@ export struct DesktopNativePluginSurface {
           plugins === this.pluginEpoch && mode === this.mode && snapshot.seatSlotNames.length > 0) {
           // 同一文档、同一会话的注册读数已足以启动几何往返。首次测量前绝不据此让位或给命中。
           accepted = text;
-        } else if (!node && sameDocument && preset === this.presetSection &&
+        } else if (!node && sameDocument && preset === this.resolvedPresetSection() &&
           !snapshot.closeRequested && ((snapshot.ready && !snapshot.error) ||
             (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE && !snapshot.ready &&
               snapshot.error === 'assistant-actions-empty'))) {
@@ -6427,8 +6435,20 @@ export struct DesktopNativePluginSurface {
    * 用同源 `runJavaScript` 调页面自己的 `select(id)`（与右侧坞页签、命令菜单同一套桥），
    * 不点 DOM、不合成事件。页面目录里还没有这个 id 时什么都不发——等目录到达那一拍再来。
    */
+  /**
+   * R36：把 `presetSection` 解析成实际要下发的分区 id。
+   * `@first` 哨兵按当前目录解析到首分区；目录尚未到达返回空串（等待下一次 onSections 重试）。
+   */
+  private resolvedPresetSection(): string {
+    const raw: string = this.presetSection.trim();
+    if (raw === DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION) {
+      return this.sections.length > 0 ? this.sections[0].id : '';
+    }
+    return raw;
+  }
+
   private applyPresetSection(): void {
-    const target: string = this.presetSection;
+    const target: string = this.resolvedPresetSection();
     if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || target.length === 0 || target === this.presetSectionSent) {
       return;
     }

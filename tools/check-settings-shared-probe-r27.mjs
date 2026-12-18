@@ -172,11 +172,11 @@ function judge(src) {
     originalBuilder.includes('sharedProbeRefresh: this.sharedProbeRefreshToken,') &&
     originalBuilder.includes('onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean): void => {') &&
     originalBuilder.includes('this.acceptSharedDomainRegistry(rows, available);') &&
-    originalBuilder.includes('presetSection: this.pluginSectionIdOf(this.section),') &&
-    originalBuilder.includes('hiddenProbeSurface: !this.pluginSectionActive(),') &&
-    originalBuilder.includes('.visibility(this.pluginSectionActive() ? Visibility.Visible : Visibility.None)') &&
-    originalBuilder.includes('.hitTestBehavior(this.pluginSectionActive() ? HitTestMode.Default : HitTestMode.None)') &&
-    originalBuilder.includes(".accessibilityLevel(this.pluginSectionActive() ? 'auto' : 'no-hide-descendants')"),
+    originalBuilder.includes('presetSection: this.pluginOriginalPresetSection(),') &&
+    originalBuilder.includes('hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),') &&
+    originalBuilder.includes('.visibility(this.pluginOriginalSurfaceActive() ? Visibility.Visible : Visibility.None)') &&
+    originalBuilder.includes('.hitTestBehavior(this.pluginOriginalSurfaceActive() ? HitTestMode.Default : HitTestMode.None)') &&
+    originalBuilder.includes(".accessibilityLevel(this.pluginOriginalSurfaceActive() ? 'auto' : 'no-hide-descendants')"),
     'settings pluginOriginalSection 未接共享探针回调 / 零第三方闸门，或既有焦点与可见性锚点丢失');
   need(originalBuilder !== undefined && !originalBuilder.includes('onSections') && !originalBuilder.includes('.enabled(') &&
     !originalBuilder.includes('Visibility.Hidden'),

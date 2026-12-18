@@ -262,10 +262,10 @@ export function judge(data) {
   need('EMPTY', compatFn.length > 0 && compatFn.includes('if (!this.pluginInterfaceNative) { this.pluginInterfaceNative = true; }'),
     '零第三方回落时未把停在 Web 段的 pluginInterfaceNative 复位（过渡帧正文空白）');
   need('EMPTY', interfaceBuilder.includes('} else if (this.pluginCompatible) {') &&
-    (pane.match(/DesktopNativePluginSurface\(\{/g) ?? []).length === 2 &&
+    (pane.match(/DesktopNativePluginSurface\(\{/g) ?? []).length === 1 &&
     !/}\s*else\s*{\s*DesktopNativePluginSurface/.test(interfaceBuilder) &&
     slice(pane, 'private pluginInterfaceWebSurfaceActive(): boolean {', '\n  }').includes('if (!this.pluginCompatible) { return false; }'),
-    '零第三方不挂 WebUI 整页宿主 / 互斥契约回退（R31-2 门禁语义）');
+    '零第三方不挂 WebUI 整页宿主 / 单一常驻 C 契约回退（R36 共享宿主门禁语义）');
 
   // ── CAPSULE：#4（本文件内）所有 Button 显式 ButtonType.Normal ─────────
   const buttons = buttonOptionArgs(pane);
