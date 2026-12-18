@@ -333,8 +333,8 @@ function testSources() {
   }
   const aboutPanel = read('entry/src/main/ets/view/AboutPanel.ets');
   const entryWebSrc = read(FILES.entryWeb);
-  ok(!entryWebSrc.includes('this.DotsMenu()') && entryWebSrc.includes("items.push({ label: '关于本项目'"),
-    'PC 在账号菜单末尾提供关于本项目，顶栏不再单独显示三点菜单');
+  ok(!entryWebSrc.includes('this.DotsMenu()') && entryWebSrc.includes("label: '关于DSHM'"),
+    'PC 在账号菜单末尾提供关于DSHM，顶栏不再单独显示三点菜单');
   ok(!entryWebSrc.includes('this.appMenu') && !entryWebSrc.includes('function goHome') && !entryWebSrc.includes('function refreshView'),
     '「应用」菜单（主页 / 刷新）及其实现在顶栏删除');
   ok(aboutPanel.includes('this.appVersion') && aboutPanel.includes("Text('开源组件声明')"),

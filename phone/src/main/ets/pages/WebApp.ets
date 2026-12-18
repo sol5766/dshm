@@ -49,7 +49,8 @@ import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback } from '@kit.ArkUI';
 import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
-import { BRAND_SHIM_JS, ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
+import { BRAND_SHIM_JS } from 'dshcompat';
+import { ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
 import { AboutPanel } from '../view/AboutPanel';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';

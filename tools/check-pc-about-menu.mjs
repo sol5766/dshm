@@ -6,6 +6,8 @@ const account = readFileSync('dshcompat/src/main/ets/WebAccountMenu.ets', 'utf8'
 assert(account.includes('trigger.getBoundingClientRect()'));
 assert(account.includes('last.after(item)'));
 assert(account.includes('b.openProjectAbout()'));
+assert(account.includes("label.textContent = '关于DSHM'"));
+assert(account.includes('sourceIcon.cloneNode(true)') && account.includes('item.appendChild(icon)'));
 
 function check(text, panel) {
   assert(!text.includes('this.DotsMenu()'));
@@ -13,14 +15,25 @@ function check(text, panel) {
   const open = text.slice(start, text.indexOf('  private selectWebAccountMenuItem(', start));
   assert.match(open, /deviceInfo.sdkApiVersion < 26/);
   assert.match(open, /immersiveMaterialOf\(uiMaterial.ImmersiveStyle.THIN/);
-  assert.match(open, /labels.map[\s\S]+items.push\(\{ label: '关于本项目'/);
+  assert.match(open, /labels.map[\s\S]+items.push\(\{\s*label: '关于DSHM'/);
+  assert(open.includes('startIcon: this.accountMenuItemIcon(label, index)'));
+  assert(open.includes('startIcon: this.accountMenuAboutIcon()'));
+  assert(!open.includes('SymbolGlyphModifier'), '账号菜单不能改用系统 symbol 图标');
+  assert(text.includes('function WebMenuItemContent(item: WebContextMenuItem)'));
+  assert(text.includes('Image(item.startIcon)') && text.includes('.width(14)') && text.includes('.height(14)'));
+  assert(text.includes('MenuItem(() => { WebMenuItemContent(item) })'));
+  for (const icon of ['settings', 'paperplane', 'logout', 'user']) {
+    assert(open.includes(`dsh_account_${icon}_dark`) && open.includes(`dsh_account_${icon}_light`),
+      '账号菜单缺少 DSH 原生图标 ' + icon);
+  }
+  assert(open.includes('dsh_account_info_dark') && open.includes('dsh_account_info_light'));
   assert(open.includes('placement: Placement.TopLeft'));
   assert(!open.includes('anchorPosition:'));
   assert(open.includes("id: 'dshm-account-anchor'"));
   assert(open.includes('systemMaterial: material'));
 
   // 只收起上游菜单，绝不能用最后一项的索引触发退出登录。
-  const action = open.match(/label: '关于本项目', run: \(\): void => \{([^}]+)\}/);
+  const action = open.match(/label: '关于DSHM',[\s\S]{0,220}?run: \(\): void => \{([^}]+)\}/);
   assert(action);
   const selections = [];
   const state = { aboutOpen: false, selectWebAccountMenuItem: (...args) => selections.push(args) };
@@ -29,6 +42,7 @@ function check(text, panel) {
   assert.equal(state.aboutOpen, true);
   assert.match(text, /\.bindSheet\(\$\$this.aboutOpen, this.ProjectAboutSheet\(\), \{[^}]*SheetType.CENTER[^}]*systemMaterial: dialogMaterial\(\)/);
   assert(text.includes('onClose: (): void => { this.aboutOpen = false; }'));
+  assert(panel.includes("Text(this.showLicenses ? '开源组件声明' : '关于DSHM')"));
   assert(panel.includes("SymbolGlyph($r('sys.symbol.xmark'))"));
   assert(panel.includes(".accessibilityText('关闭')"));
   assert(panel.includes('this.onClose();'));
@@ -42,10 +56,19 @@ for (const shell of ['entry', 'tablet']) {
   const text = readFileSync(root + 'pages/WebApp.ets', 'utf8');
   const panel = readFileSync(root + 'view/AboutPanel.ets', 'utf8');
   check(text, panel);
+  const media = shell + '/src/main/resources/base/media/';
+  const official = { settings: 'M8 9.75012', paperplane: 'M4.74024 9.11029', user: 'cx="8" cy="4.5" r="2.75"', logout: 'M5.5 1.5H3', info: 'M8 7V11M8 4.5V5.5' };
+  for (const [name, needle] of Object.entries(official)) {
+    for (const mode of ['light', 'dark']) {
+      const svg = readFileSync(media + `dsh_account_${name}_${mode}.svg`, 'utf8');
+      assert(svg.includes(needle), `图标 ${name}/${mode} 未复用 DSH 原生路径`);
+      assert(svg.includes('stroke-width="1"') && svg.includes('width="14" height="14"'));
+    }
+  }
   if (process.argv.includes('--self-test')) {
     for (const [before, after] of [['Placement.TopLeft', 'Placement.BottomLeft'],
       ['this.selectWebAccountMenuItem(id, -1)', 'this.selectWebAccountMenuItem(id, 2)'],
-      ['this.ProjectAboutSheet()', 'undefined'], ["label: '关于本项目'", "label: ''"]]) {
+      ['this.ProjectAboutSheet()', 'undefined'], ["label: '关于DSHM'", "label: ''"], ['MenuItem(() => { WebMenuItemContent(item) })', 'MenuItem(() => {})'], ['.width(14)', '.width(24)'], ['.height(14)', '.height(24)']]) {
       assert.throws(() => check(text.replaceAll(before, after), panel));
     }
     for (const value of ['sys.symbol.xmark', 'this.switchPage(true)', 'this.switchPage(false)', 'this.onClose();']) {

@@ -1,5 +1,5 @@
 /**
- * 账号菜单 → 关于本项目。默认展示版本信息，可切换至开源组件声明。
+ * 账号菜单 → 关于DSHM。默认展示版本信息，可切换至开源组件声明。
  *
  * ── 它显示什么（上架规范口径）──────────────────────────────────────────────
  *   入口一「版本信息」：应用版本 / 包名 / 构建模式 / dsh 核心版本、上游归属、技术支持；
@@ -344,10 +344,10 @@ export struct AboutPanel {
           SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(Fs.TITLE_M).fontColor([this.txtPrimary()])
         }
         .width(36).height(36).backgroundColor(this.groupBg())
-        .accessibilityText('返回关于本项目')
+        .accessibilityText('返回关于DSHM')
         .onClick((): void => { this.switchPage(false); })
       }
-      Text(this.showLicenses ? '开源组件声明' : '关于本项目')
+      Text(this.showLicenses ? '开源组件声明' : '关于DSHM')
         .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Bold).fontColor(this.txtPrimary())
         .layoutWeight(1)
       Button({ type: ButtonType.Circle }) {

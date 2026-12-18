@@ -45,7 +45,20 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     item.setAttribute('data-dshm-about', '');
     var label = document.createElement('span');
     label.className = last.querySelector('span[class*="itemLabel"]').className;
-    label.textContent = '关于本项目';
+    label.textContent = '关于DSHM';
+    // 克隆原菜单图标容器，换成信息圆环图标，保持与设置/反馈/登录同一视觉体系。
+    var sourceIcon = menu.items[0].querySelector('svg');
+    if (sourceIcon) {
+      var icon = sourceIcon.cloneNode(true);
+      icon.setAttribute('viewBox', '0 0 16 16');
+      icon.setAttribute('fill', 'none');
+      icon.setAttribute('stroke-width', '1');
+      icon.setAttribute('aria-hidden', 'true');
+      /* 与 DSH 原生 product icon 'info-outline' 的 1px 描边风格一致。 */
+      icon.innerHTML = '<circle vector-effect="non-scaling-stroke" cx="8" cy="8" r="6.5" stroke="currentColor"></circle>'
+        + '<path vector-effect="non-scaling-stroke" d="M8 7V11M8 4.5V5.5" stroke="currentColor"></path>';
+      item.appendChild(icon);
+    }
     item.appendChild(label);
     item.addEventListener('click', function (event) {
       event.stopPropagation();

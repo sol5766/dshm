@@ -24,7 +24,7 @@
  * 左上角**不再自绘任何侧栏按钮** —— 官方客户端自己那颗「收起 / 打开侧边栏」恢复可见，
  * 点击即官方逻辑；收起态（56px 图标轨）由 SIDEBAR_SHIM_JS 把官方 opener 抬成常显
  * （官方默认只在鼠标移入时显形），全链路只有官方一颗按钮，不再有自绘浮动开关。
- * 「关于本项目」统一收在左下角账号菜单。
+ * 「关于DSHM」统一收在左下角账号菜单。
  * 原「应用」（主页 / 刷新）与「编辑」菜单均已按用户要求整体删除。启动画面用品牌标 `logo_dark` 资产（由
  * `tools/make-icon.py` 生成，不自绘）；应用安装名
  * 与关于对话框同改为 DSHM，关于版本直接显示当前运行的 dsh 核心版本。
@@ -209,6 +209,7 @@ const WEB_CONTEXT_MENU_COMPAT: WebContextMenuCompat = new WebContextMenuCompat()
  */
 interface WebContextMenuItem {
   label: string;
+  startIcon?: Resource;
   run: () => void;
 }
 
@@ -232,12 +233,29 @@ interface WebAccountMenu {
  * 网页上下文菜单面板（全局 @Builder，wrapBuilder 包装后交给 openMenu 的
  * ComponentContent）。WithTheme 包 Menu：菜单文字跟随应用外观而非系统外观。
  */
+/** 菜单项内容：图标固定 14×14（与 DSH 原生 AccountMenu 的 14px 图标一致），避免 MenuItem.startIcon 按系统默认尺寸放大。 */
+@Builder
+function WebMenuItemContent(item: WebContextMenuItem) {
+  Row({ space: 8 }) {
+    if (item.startIcon !== undefined) {
+      Image(item.startIcon)
+        .width(14)
+        .height(14)
+        .objectFit(ImageFit.Contain)
+    }
+    Text(item.label)
+      .fontSize(16)
+  }
+  .width('100%')
+  .alignItems(VerticalAlign.Center)
+}
+
 @Builder
 function WebContextMenuPanel(params: WebContextMenuPanelParams) {
   WithTheme({ colorMode: params.themeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
     Menu() {
       ForEach(params.items, (item: WebContextMenuItem): void => {
-        MenuItem({ content: item.label })
+        MenuItem(() => { WebMenuItemContent(item) })
           .onClick((): void => {
             item.run();
           })
@@ -8566,13 +8584,21 @@ struct WebApp {
       }
       const ui: UIContext = this.getUIContext();
       const items: WebContextMenuItem[] = labels.map((label: string, index: number): WebContextMenuItem => {
-        return { label: label, run: (): void => this.selectWebAccountMenuItem(id, index) };
+        return {
+          label: label,
+          startIcon: this.accountMenuItemIcon(label, index),
+          run: (): void => this.selectWebAccountMenuItem(id, index)
+        };
       });
       // 原菜单的三个索引始终由网页处理。关于只关闭原菜单，不触发登录或退出。
-      items.push({ label: '关于本项目', run: (): void => {
-        this.selectWebAccountMenuItem(id, -1);
-        this.aboutOpen = true;
-      } });
+      items.push({
+        label: '关于DSHM',
+        startIcon: this.accountMenuAboutIcon(),
+        run: (): void => {
+          this.selectWebAccountMenuItem(id, -1);
+          this.aboutOpen = true;
+        }
+      });
       const params: WebContextMenuPanelParams = { items: items, themeDark: this.themeMode === 'dark' };
       const content = new ComponentContent<WebContextMenuPanelParams>(ui, wrapBuilder(WebContextMenuPanel), params);
       const menu: WebAccountMenu = { content: content, requestId: id, action: -1, disposed: false };
@@ -8602,6 +8628,29 @@ struct WebApp {
       }
       return false;
     }
+  }
+
+  /**
+   * 左下角账号菜单图标：直接复用 DSH 原生 artwork（settings-outline / paper-plane-outline /
+   * user-outline / LogoutIcon），按当前明暗选择同风格 1px 描边资源。
+   */
+  private accountMenuItemIcon(label: string, index: number): Resource {
+    const dark: boolean = this.themeMode === 'dark';
+    if (index === 0) {
+      return dark ? $r('app.media.dsh_account_settings_dark') : $r('app.media.dsh_account_settings_light');
+    }
+    if (index === 1) {
+      return dark ? $r('app.media.dsh_account_paperplane_dark') : $r('app.media.dsh_account_paperplane_light');
+    }
+    if (label.indexOf('退出') >= 0) {
+      return dark ? $r('app.media.dsh_account_logout_dark') : $r('app.media.dsh_account_logout_light');
+    }
+    return dark ? $r('app.media.dsh_account_user_dark') : $r('app.media.dsh_account_user_light');
+  }
+
+  /** 关于DSHM 图标：复用 DSH 原生 info-outline 的 1px 描边风格。 */
+  private accountMenuAboutIcon(): Resource {
+    return this.themeMode === 'dark' ? $r('app.media.dsh_account_info_dark') : $r('app.media.dsh_account_info_light');
   }
 
   private selectWebAccountMenuItem(id: number, action: number): void {
