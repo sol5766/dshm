@@ -73,6 +73,11 @@ import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPlugin
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
 import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsLiteReason, desktopSettingsLiteUrl }
   from '../desktop/DesktopSettingsLite';
+import { compatIdleTree } from '../desktop/CompatUiProtocol';
+import type { CompatTree } from '../desktop/CompatUiProtocol';
+import { DESKTOP_COMPAT_SHADOW_ENABLED, DesktopCompatRuntimeCoordinator,
+  desktopCompatShadowArmed, desktopCompatSurfaceIdFor } from '../desktop/DesktopCompatRuntimeCoordinator';
+import type { DesktopCompatPushOutcome, DesktopCompatShadowSignals } from '../desktop/DesktopCompatRuntimeCoordinator';
 
 /** 第三方原版设置分区的一条目录项（导航镜像用）。 */
 interface PluginSectionRow {
@@ -420,6 +425,17 @@ export struct SettingsPane {
   private sharedProbePresenceActive: boolean = false;
   /** 最近一次经读屏播报的写入回执 token（分区 + 文本），避免同一条回执重复播报。 */
   private lastAnnouncedWrite: string = '';
+  /**
+   * R52-1：通用兼容影子承载（M2 单 surface 原型；特征开关默认 false）。
+   * 协调器只做推送解析 / 协议二次校验 / 世代与回退状态；`compatShadowSurfaceId` 恒空串且
+   * 开关关闭时，向 C 下发空 surfaceId / 0 世代 / 空闲树 / mirror=false ⇒ R51 行为原样。
+   */
+  private compatCoordinator: DesktopCompatRuntimeCoordinator = new DesktopCompatRuntimeCoordinator();
+  @State private compatShadowSurfaceId: string = '';
+  @State private compatShadowGeneration: number = 0;
+  @State private compatShadowMirror: boolean = false;
+  @State private compatShadowTree: CompatTree = compatIdleTree();
+  private compatShadowSection: string = '';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
   onSelectSection: (sectionId: string) => void = () => {
   };
@@ -1280,6 +1296,8 @@ export struct SettingsPane {
 
   /** R27-1：按宿主 / 在场状态去重向工作台登记 / 撤销共享设置面在场；在场期间排域预检收口计时。 */
   private syncSharedSettingsProbePresence(): void {
+    // R52-1：开关默认关 → 空操作；开启时在每次在场 / 停放 / 可见性 / 分区 / 插件启停切换处收敛影子订阅。
+    this.syncCompatShadowRuntime();
     // R29-3 P1：复挂 / 恢复服务前先核对域注册表结论是否仍属当前 C 实例。
     this.reconcileSharedDomainRegistryInstance();
     const host: string = this.desktopPluginSurfaceUrl;
@@ -1339,6 +1357,8 @@ export struct SettingsPane {
 
   /** R27-1：关闭设置 / 组件销毁时撤销共享设置面在场标记并复位域预检兜底状态。 */
   private disposeSharedSettingsProbe(): void {
+    // R52-1：关闭设置 / 组件销毁 → 释放影子订阅（C 退订停观察器；默认开关关时为空操作）。
+    this.releaseCompatShadowRuntime();
     this.cancelSharedDomainFallback();
     if (this.sharedProbePresenceActive && this.sharedProbePresenceHost.length > 0) {
       reportDesktopSettingsSharedPresence(this.sharedProbePresenceHost, false);
@@ -1410,6 +1430,8 @@ export struct SettingsPane {
 
   /** R36：分区变化时同步常驻 C —— 插件接口 WebUI 支与插件分区共用同一 C，进入即挂载不撤销；其余按空闲预热排队。 */
   private syncPluginSurfacePrewarmForSection(): void {
+    // R52-1：换分区 / 进出插件接口 WebUI 支 → 影子 surfaceId / 世代收敛（开关默认关时为空操作）。
+    this.syncCompatShadowRuntime();
     // R36：同一常驻 C 贯穿各分区，这里只同步在场种类与共享探针在场。
     this.syncSharedProbeHostInstance();
     if (this.pluginInterfaceWebSurfaceActive()) {
@@ -2440,7 +2462,7 @@ export struct SettingsPane {
    * 【不用 `.enabled(false)` 隐藏】ArkWeb 被禁用会冻结文档加载与脚本（R24 F1 真机先例）。
    * 关闭设置面板时随 SettingsPane 整棵树一起释放（沿用既有生命周期，不另做保活）。
    */
-  /** R51-4：设置 C 优先使用的同源轻量入口（开关默认关 → 空串，沿用原地址）。 */
+  /** R51-4：设置 C 优先使用的同源轻量入口（R52-5 默认开 → lite 地址；显式关 → 空串，沿用原地址）。 */
   private settingsLiteUrl(): string {
     return desktopSettingsLiteUrl(this.desktopPluginSurfaceUrl);
   }
@@ -2451,6 +2473,87 @@ export struct SettingsPane {
     if (clean === this.settingsLiteFallbackReason) { return; }
     this.settingsLiteFallbackReason = clean;
     hilog.warn(0x0D5A, 'DshSettingsLite', 'settings lite entry fallback reason=%{public}s', clean);
+  }
+
+  // ───────────────────────────── R52-1：兼容影子承载协调（默认关） ─────────────────────────────
+
+  /** 影子订阅是否应存在：开关开启 + 在场闸门 + 未休眠 + C 正承担可视正文 + 具体分区 id。 */
+  private compatShadowDesiredSurfaceId(): string {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return ''; }
+    const signals: DesktopCompatShadowSignals = {
+      pluginCompatible: this.pluginCompatible,
+      desktopShortcuts: this.desktopShortcuts,
+      hostUrlReady: this.desktopPluginSurfaceUrl.length > 0,
+      surfaceMounted: this.pluginSurfaceMounted,
+      prewarmSuspended: this.pluginPrewarmSuspended,
+      surfaceActive: this.pluginOriginalSurfaceActive(),
+      poolParked: this.poolParkedNow() || this.settingsSurfacePoolParkingNow(),
+      overlayDormant: this.overlayDormantNow(),
+      panelVisible: this.domainPanelVisible
+    };
+    if (!desktopCompatShadowArmed(signals)) { return ''; }
+    return desktopCompatSurfaceIdFor(this.pluginOriginalPresetSection());
+  }
+
+  /**
+   * 收敛影子运行时：期望 surfaceId 变化（换分区 / 进出前置 / 45s 暖池停放 / overlay 透明休眠 /
+   * 后台不可见 / 插件启停 / 关闭释放）才动作：换新 surfaceId → 世代 +1（旧世代迟到推送丢弃）；
+   * 不再满足 → disarm，并把空 surfaceId 下发给 C 触发退订。同值高频调用零开销。
+   */
+  private syncCompatShadowRuntime(): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    const desired: string = this.compatShadowDesiredSurfaceId();
+    if (desired === this.compatShadowSection) { return; }
+    this.compatShadowSection = desired;
+    if (desired.length === 0) {
+      this.compatCoordinator.disarm();
+      this.compatShadowSurfaceId = '';
+      this.compatShadowGeneration = this.compatShadowGeneration + 1;
+      this.compatShadowMirror = false;
+      this.compatShadowTree = compatIdleTree();
+      return;
+    }
+    const generation: number = this.compatCoordinator.armNextGeneration(desired);
+    this.compatShadowSurfaceId = desired;
+    this.compatShadowGeneration = generation;
+    this.compatShadowMirror = false;
+    this.compatShadowTree = this.compatCoordinator.currentTree();
+  }
+
+  /** 关闭设置 / 组件销毁：无条件释放影子运行时（清空 surfaceId 并经 C @Watch 触发退订）。 */
+  private releaseCompatShadowRuntime(): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    this.compatShadowSection = '';
+    this.compatCoordinator.disarm();
+    if (this.compatShadowSurfaceId.length > 0) { this.compatShadowSurfaceId = ''; }
+    this.compatShadowGeneration = this.compatShadowGeneration + 1;
+    this.compatShadowMirror = false;
+    this.compatShadowTree = compatIdleTree();
+  }
+
+  /** 页面经单一代理 `compatPush` 进入（C 已限长 + 信封浅校验）：协调器深度校验并驱动镜像。 */
+  private acceptCompatShadowPush(raw: string): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    if (this.compatShadowSurfaceId.length === 0) { return; }
+    const outcome: DesktopCompatPushOutcome = this.compatCoordinator.acceptPush(raw);
+    this.applyCompatShadowOutcome(outcome);
+  }
+
+  /** 订阅被拒 / 页面 unsupported / 协议异常 / 镜像回退：整面回退可见 WebView。 */
+  private acceptCompatShadowFallback(reason: string): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    if (this.compatShadowSurfaceId.length === 0) { return; }
+    const outcome: DesktopCompatPushOutcome = this.compatCoordinator.acceptSurfaceFallback(reason);
+    this.applyCompatShadowOutcome(outcome);
+  }
+
+  private applyCompatShadowOutcome(outcome: DesktopCompatPushOutcome): void {
+    if (outcome.changed) {
+      this.compatShadowTree = outcome.tree;
+      this.compatShadowMirror = outcome.mirrored;
+      return;
+    }
+    if (this.compatShadowMirror !== outcome.mirrored) { this.compatShadowMirror = outcome.mirrored; }
   }
 
   @Builder
@@ -2475,8 +2578,8 @@ export struct SettingsPane {
       DesktopNativePluginSurface({
         launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
         shareOriginalWebStorage: true,
-        // R51-4：特征开关默认关 → 空串（行为不变）；开启后同源优先走 /__dshm/settings-lite，
-        // 超时 / 401 / 404 / FAILED / 协议不兼容由 C 自行在同一实例回退原 launchUrl。
+        // R51-4：特征开关默认开（R52-5 真机通过）→ 同源优先走 /__dshm/settings-lite；
+        // 显式关闭 → 空串（行为不变）；超时 / 401 / 404 / FAILED / 协议不兼容由 C 自行在同一实例回退原 launchUrl。
         liteSettingsUrl: this.settingsLiteUrl(),
         liteSettingsTimeoutMs: DESKTOP_SETTINGS_LITE_TIMEOUT_MS,
         onLiteSettingsFallback: (reason: string): void => { this.recordSettingsLiteFallback(reason); },
@@ -2494,7 +2597,15 @@ export struct SettingsPane {
         embeddedSettingsHost: true,
         onClose: (): void => { this.onSelectSection('settings.general'); },
         embeddedRecoveryHost: true,
-        reloadToken: this.pluginReloadToken
+        reloadToken: this.pluginReloadToken,
+        // R52-1：通用兼容影子承载（开关默认关 → 空串 / 0 / 空闲树 / false，与 R51 行为完全一致）；
+        // 开启后同一常驻 C 内订阅 compat，页面经单一代理 compatPush 推回，协调器校验后驱动镜像。
+        compatShadowSurfaceId: this.compatShadowSurfaceId,
+        compatShadowGeneration: this.compatShadowGeneration,
+        compatShadowTree: this.compatShadowTree,
+        compatShadowMirror: this.compatShadowMirror,
+        onCompatPush: (raw: string): void => { this.acceptCompatShadowPush(raw); },
+        onCompatShadowFallback: (reason: string): void => { this.acceptCompatShadowFallback(reason); }
       }).width('100%').height('100%')
         }
         .width('100%').layoutWeight(1)

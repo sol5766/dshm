@@ -11802,8 +11802,10 @@ if (process.argv.includes('--self-test')) {
     'if (!snapshot.ready) { return; }');
   assert.ok(inputTriggerAppliesLateRows !== nativeSurface, 'expected input-trigger late revision guard mutation anchor was not found');
   assert.throws(() => checkInputTriggerSurfaceStartup(inputTriggerAppliesLateRows));
+  // R52-1：methodList 真实实现为 overlay ? 契约四项 : (settingsCompatProxyMethods() ?? [])；
+  // 变异臂把整条表达式退化为无条件暴露契约四项（非 overlay 也注入），必须判红。
   const inputOverlayProxyUnscoped = nativeSurface.replace(
-    'methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : [], controller: this.controller',
+    'methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : (this.settingsCompatProxyMethods?.() ?? []), controller: this.controller',
     'methodList: INPUT_OVERLAY_PROXY_METHODS, controller: this.controller');
   assert.ok(inputOverlayProxyUnscoped !== nativeSurface, 'expected input-overlay proxy scope mutation anchor was not found');
   assert.throws(() => checkInputOverlayProxyScope(inputOverlayProxyUnscoped));

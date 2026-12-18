@@ -13589,36 +13589,43 @@ struct DesktopWorkspace {
         this.toggleWorkspaceEntry(group.id);
       })
       if (group.id) {
-        this.RowMenu(group, desktopWorkspaceActionName(this.menuLabels().workspaceActions,
-          this.accessibilityLabel(this.sidebarLiveWorkspace(group).title)))
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          if (this.rowIconHovered('desktopWorkspaceNewSession-' + group.id)) {
-            Image($r('app.media.dsh_sidebar_workspace_new_chat')).width(14).height(14).supportSvg2(true)
-              .draggable(false).accessibilityLevel('no').colorFilter($r('sys.color.font_primary'))
-          } else {
-            Image($r('app.media.dsh_sidebar_workspace_new_chat')).width(14).height(14).supportSvg2(true)
-              .draggable(false).accessibilityLevel('no')
-          }
-        }.key('desktopWorkspaceNewSession-' + group.id).width(28).height(30).padding(0).borderRadius(8)
-          .hoverEffect(HoverEffect.None).stateEffect(false)
-          // 行底色只由行容器的 onHover 钉住；本钮只管自己的图标变色（chrome 槽），不写行槽。
-          .onHover((hovered: boolean): void => {
-            this.chromeHover('desktopWorkspaceNewSession-' + group.id, hovered);
-          })
-          .visibility(this.workspaceRowActionsVisible(group) ? Visibility.Visible : Visibility.None)
-          .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(this.canStartNewSession())
-          .accessibilityStateDescription(this.newSessionEntryState())
-          .accessibilityText(desktopWorkspaceActionName(this.menuLabels().createInWorkspace,
+        // 行尾动作槽：Rows.module.css:253-260 `.rowActions`（gap 12）+ `.iconButton`（24×24、
+        // margin -4、r-xs=4、icon14）。负 margin 保持 16 的布局占位，同时把 24×24 点击面外扩。
+        Row({ space: 12 }) {
+          this.RowMenu(group, desktopWorkspaceActionName(this.menuLabels().workspaceActions,
             this.accessibilityLabel(this.sidebarLiveWorkspace(group).title)))
-          .onClick((): void => { this.newSession(group.id); })
-          .onFocus((): void => { this.workspaceRowFocus(group.id, true); })
-          .onBlur((): void => { this.workspaceRowFocus(group.id, false); })
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            if (this.rowIconHovered('desktopWorkspaceNewSession-' + group.id)) {
+              Image($r('app.media.dsh_sidebar_workspace_new_chat')).width(14).height(14).supportSvg2(true)
+                .draggable(false).accessibilityLevel('no').colorFilter($r('sys.color.font_primary'))
+            } else {
+              Image($r('app.media.dsh_sidebar_workspace_new_chat')).width(14).height(14).supportSvg2(true)
+                .draggable(false).accessibilityLevel('no')
+            }
+          }.key('desktopWorkspaceNewSession-' + group.id).width(24).height(24).padding(0).borderRadius(4)
+            .margin({ left: -4, right: -4, top: -4, bottom: -4 })
+            .hoverEffect(HoverEffect.None).stateEffect(false)
+            // 行底色只由行容器的 onHover 钉住；本钮只管自己的图标变色（chrome 槽），不写行槽。
+            .onHover((hovered: boolean): void => {
+              this.chromeHover('desktopWorkspaceNewSession-' + group.id, hovered);
+            })
+            .visibility(this.workspaceRowActionsVisible(group) ? Visibility.Visible : Visibility.None)
+            .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(this.canStartNewSession())
+            .accessibilityStateDescription(this.newSessionEntryState())
+            .accessibilityText(desktopWorkspaceActionName(this.menuLabels().createInWorkspace,
+              this.accessibilityLabel(this.sidebarLiveWorkspace(group).title)))
+            .onClick((): void => { this.newSession(group.id); })
+            .onFocus((): void => { this.workspaceRowFocus(group.id, true); })
+            .onBlur((): void => { this.workspaceRowFocus(group.id, false); })
+        }
       }
     }
     // WebUI `.projectRow:hover / .menuOpen` 整行铺 interactive-bg-hover（desktop_surface_hover），且 border-inline 3px 内缩。
     // 底色放在父行而不是各按钮上，避免悬停时行被拆成三段。键盘焦点/按下沿用同一 wash，选中实底只留给会话行。
     .width('calc(100% - 6vp)').margin({ left: 3, right: 3 })
-    .padding({ left: Math.min(7, depth) * 12 }).borderRadius(12)
+    // Rows.module.css:10 `.projectRow` padding 0 8px；右侧 8 接住动作槽负 margin 外扩的 4vp，
+    // 使末枚 24×24 动作钮的命中面右缘与 WebUI 一致（行边缘内 4vp）。
+    .padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(12)
     .backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => { this.workspaceRowHover(group.id, hovered); })
@@ -14063,7 +14070,10 @@ struct DesktopWorkspace {
         $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
     }
     .key(this.sidebarRowMenuId(true, group.id)).id(this.sidebarRowMenuId(true, group.id))
-    .width(28).height(28).borderRadius(8).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
+    // `.iconButton`（Rows.module.css:446-460）：24×24 / padding0 / r-xs=4 / margin -4 / icon14。
+    .width(24).height(24).padding(0).borderRadius(4)
+    .margin({ left: -4, right: -4, top: -4, bottom: -4 })
+    .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
     .stateEffect(false)
     .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(label).enabled(!this.workspaceBusy)
     .visibility(this.workspaceRowActionsVisible(group) || this.focusedWorkspaceMenu === group.id ?

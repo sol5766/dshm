@@ -1,5 +1,5 @@
 /**
- * DSHM 轻量设置专用入口（R51-4）宿主半边。
+ * DSHM 轻量设置专用入口（R51-4；R52-2 修复 host 端 surface 休眠根因）宿主半边。
  *
  * 背景：设置常驻 C（R35 嵌入宿主）与完整 WebUI 共用同一份 index.html 与整张
  * `dsh-client-modules` 模块图（119 entries / ~15.62 MB raw）。设置正文只需要
@@ -13,17 +13,33 @@
  *          api-remotes / gateway / remote-access / session-controller / ui-session /
  *          file-upload / typert-registry / client-modules）；
  *        · 全部第三方 client entries（与 dshm-surface-manifest 同一口径）及其闭包；
- *        · DSHM 设置相关 client（native-plugin-surface / cloud-sync / 本插件宿主工厂）。
+ *        · DSHM 设置相关 client（native-plugin-surface / cloud-sync / 本插件宿主工厂）；
+ *        · R52-2 起追加 surface 设置桥的 Cordis 服务提供链（SURFACE_SUPPORT_CLIENT_IDS，
+ *          5 包：ui-sidebar-right / ui-dockkit / ui-context-menu / client-resources /
+ *          ui-responsive）；只沿 external 展开，不拉 ui-conversation / ui-sidebar /
+ *          ui-workspace 等无关大模块。
  *      每条 entry 原样保留 id/url/rev/inject/external/immediately/isolation/config；
  *      每条 entry 自成 batch、复用原始单 entry url（预加载与运行时命中同一 URL）；
  *      bootstrap 相位只放 client-modules（与上游 compose() 的 PARSER_PRELOAD_IDS 一致）；
  *      script 隔离行不进 batch（上游协议：从自身 url 载入）。
  *   3. 用随包 `@deepseek-ai/dsh-web-frontend/dist/index.html` 原模板 + `<base href="/">` +
- *      上游同款注册队列/预加载/引导脚本/`__DSH_BOOT__` 输出最小 HTML；
+ *      上游同款注册队列/预加载/引导脚本/`__DSH_BOOT__` 输出最小 HTML；R52-2 起同时合并
+ *      `webServer.collectIndexInjections(peer)` 里除整图 client-modules 引导行之外的行
+ *      （theme 预置样式/脚本、remote-access 基线、locale 等），保持与完整页一致的首屏环境；
  *   4. 在 `dsh-host-webserver` 注册 `kind:'exact'` 路由 `/__dshm/settings-lite`，
  *      `auth:'required'`（同源会话 cookie；401 由 webserver 统一给出），handler 内再校验
  *      peer 与 `sec-fetch-site`，任何缺失 / 冲突 / 异常一律只回通用 404 文本（不泄露图、
- *      路径、principal 或异常细节）。
+ *      路径、principal 或异常细节），并输出固定前缀的 host 诊断标记便于抓日志：
+ *        · `[dshm-settings-lite] DSHM-SETTINGS-LITE-ROUTE ...` 路由注册；
+ *        · `[dshm-settings-lite] DSHM-SETTINGS-LITE-BOOT route=ok entries=.. batches=.. ...`；
+ *        · `[dshm-settings-lite] DSHM-SETTINGS-LITE-FALLBACK reason=<固定枚举>`。
+ *
+ * R52-2 根因备忘：R51 只沿 DSHM 行 external 展开并排除 ui-sidebar-right，但
+ * `dshm-native-plugin-surface` client 的 Cordis 服务注入是
+ * `['slots','layout','locale','sidebarRight','sidebarRightTabs','uiSession']`；
+ * `sidebarRight`/`sidebarRightTabs` 只由 ui-sidebar-right 的 apply 里
+ * `ctx.reflect.provide(...)` 提供。缺提供者时 Cordis fiber 永远 PENDING 不跑 apply，
+ * 设置模式 bridge 不安装、main 面板不注册 → ArkTS snapshot 永远不 ready → 15s 失败。
  *
  * 回退：ArkTS 侧特征开关默认关；lite 超时 / 401 / 404 / FAILED / 协议不兼容时由设置 C
  * 重新加载原 `desktopPluginSurfaceUrl`（同一 C，无第二 C、无双加载循环）。
@@ -61,14 +77,42 @@ export const SEED_CLIENT_IDS = Object.freeze([
  *   · native-plugin-surface —— 设置模式桥 / settings.section 渲染宿主；
  *   · cloud-sync —— 注册第三方契约的 settings.section；
  *   · settings-lite —— 本插件极小 `settings.section.view` 转发工厂。
- * 这些行的 inject 边是 Cordis 包依赖声明（例如 surface 声明 ui-sidebar-right），
- * 设置正文用不到；运行期模块系统对「图里不存在的 inject 目标」直接跳过
- * （`client/system.ts:433-434`），因此这里只沿 external 展开，不拉进无关大模块。
+ * 这些行的 `inject` 是「包级依赖图边」（只影响到达顺序，图里没有的目标被
+ * `client/system.ts` arriveGraphRow 直接跳过），与 Cordis 服务注入不是一回事；
+ * 因此这里只沿 external 展开，不拉进无关大模块。surface 真正需要的 Cordis 服务
+ * 提供者由下方 SURFACE_SUPPORT_CLIENT_IDS 显式补齐（R52-2）。
  */
 export const DSHM_SETTINGS_CLIENT_IDS = Object.freeze([
   LITE_HOST_CLIENT_ID,
   '@deepseek-ai/dshm-native-plugin-surface',
   '@deepseek-ai/dshm-cloud-sync',
+])
+/**
+ * R52-2：设置模式 surface 的 Cordis 服务提供链（必须进 lite 子图，只沿 external 展开）。
+ *
+ * `dshm-native-plugin-surface/lib/client.js` 导出的 Cordis 服务注入是
+ * `['slots','layout','locale','sidebarRight','sidebarRightTabs','uiSession']`：
+ *   · `sidebarRight` / `sidebarRightTabs` —— 仅由 `@deepseek-ai/dsh-client-ui-sidebar-right`
+ *     的 apply 里 `ctx.reflect.provide('sidebarRightTabs'|'sidebarRight', ...)` 提供；
+ *   · ui-sidebar-right 自己的 Cordis 服务注入里还需要 `contextMenus`（ui-context-menu）、
+ *     `resources`（dsh-client-resources）、`uiResponsive`（ui-responsive），其余
+ *     slots/layout/locale/sessions/uiSession/shortcuts 已由种子 12 包闭包提供；
+ *   · `@deepseek-ai/dsh-client-ui-dockkit` 是 ui-sidebar-right 工厂运行期
+ *     `require('@deepseek-ai/dsh-client-ui-dockkit/client')` 的硬依赖（上游
+ *     `immediately:true`，由 stage-one 预取先注册工厂）。
+ *
+ * 这 5 包的 `dsh.client.inject` 里还列了 ui-conversation / ui-sidebar / ui-workspace /
+ * api-workspace-controller / ui-session-status 等设置正文用不到的大模块；包级 inject
+ * 边不需要进图（缺目标由运行期跳过），因此与 DSHM 行一样只沿 external 展开闭包。
+ * 任一提供者缺失时 buildLiteGraph 返回 `surface-support-missing` → 路由 404 →
+ * 原生立即回退完整页，而不是白等 15s。
+ */
+export const SURFACE_SUPPORT_CLIENT_IDS = Object.freeze([
+  '@deepseek-ai/dsh-client-ui-sidebar-right',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+  '@deepseek-ai/dsh-client-ui-context-menu',
+  '@deepseek-ai/dsh-client-resources',
+  '@deepseek-ai/dsh-client-ui-responsive',
 ])
 /** 与完整页面互斥的 stock 设置提供者：闭包若拉到它，直接拒绝并提供通用 404 让原生回退。 */
 export const CONFLICT_CLIENT_IDS = Object.freeze([
@@ -176,6 +220,22 @@ export function buildLiteGraph(graph) {
       }
     }
   }
+  // 3b) R52-2：surface 设置桥的 Cordis 服务提供链（sidebarRight/Tabs 等）。
+  //     任一提供者缺席即拒绝（404 → 原生立刻回退完整页），不让 surface 在 lite 页静默 PENDING。
+  //     与 DSHM 行同策略：只沿 external 展开闭包；包级 inject 边（ui-conversation /
+  //     ui-sidebar / ui-workspace 等大模块）不进图，运行期 arriveGraphRow 会跳过缺目标。
+  for (const id of SURFACE_SUPPORT_CLIENT_IDS) {
+    const entry = rows.get(id)
+    if (entry === undefined) return { ok: false, reason: 'surface-support-missing' }
+    if (!selected.has(id)) selected.add(id)
+    if (Array.isArray(entry.external)) {
+      for (const item of entry.external) {
+        if (typeof item !== 'string' || item.length === 0 || item.length > MAX_ID_LENGTH) continue
+        const dep = stripClientSuffix(item)
+        if (rows.has(dep)) visitClosure(dep)
+      }
+    }
+  }
 
   for (const id of CONFLICT_CLIENT_IDS) {
     if (selected.has(id)) return { ok: false, reason: 'settings-provider-conflict' }
@@ -212,6 +272,7 @@ export function buildLiteGraph(graph) {
     batches,
   }
   const thirdPartyIds = entries.filter((entry) => isThirdPartyClient(entry.id)).map((entry) => entry.id)
+  const supportIds = SURFACE_SUPPORT_CLIENT_IDS.filter((id) => selected.has(id))
   return {
     ok: true,
     graph: liteGraph,
@@ -222,6 +283,8 @@ export function buildLiteGraph(graph) {
       scriptIsolatedCount,
       thirdPartyCount: thirdPartyIds.length,
       thirdPartyIds,
+      supportCount: supportIds.length,
+      supportIds,
       totalEntries: graph.entries.length,
     },
   }
@@ -254,6 +317,89 @@ window.__ModuleLoader__={
 /** 与上游 dsh-host-webserver 的 READY_MARKUP 逐字一致的启动就绪尾脚本。 */
 export const LITE_READY_MARKUP = '<script>(globalThis.__DSH_BOOT_READY__ ??= Promise.withResolvers()).resolve()</script>'
 
+/**
+ * 判断一条 index-inject 行是否来自上游 dsh-client-modules 的整图引导（queue 脚本）。
+ * 整图引导行必须从 lite 页剔除，否则页面会按完整图 119 entry 预加载/引导。
+ * @param {unknown} row
+ */
+function isClientModulesQueueRow(row) {
+  if (row === null || typeof row !== 'object') return false
+  if (row.kind !== 'script' || typeof row.text !== 'string') return false
+  const text = row.text.replaceAll('\r\n', '\n')
+  if (text === LITE_QUEUE_SCRIPT) return true
+  return /^\s*\(\(\)=>\{\s*\nconst pendingQueue=\[\]\s*\nwindow\.__ModuleLoader__=\{\s*\n\s*mode:"queue",/.test(text)
+}
+
+function fullGraphBatchUrlSet(graph) {
+  const urls = new Set()
+  if (graph !== null && typeof graph === 'object' && Array.isArray(graph.batches)) {
+    for (const batch of graph.batches) {
+      if (batch !== null && typeof batch === 'object' && typeof batch.url === 'string' && batch.url.length > 0) {
+        urls.add(batch.url)
+      }
+    }
+  }
+  return urls
+}
+
+/**
+ * R52-2：把 webserver 共享 index-inject 表里除「整图 client-modules 引导行」之外的行
+ * 留给 lite 页（theme 预置样式/脚本、remote-access 基线、locale 等），保持与完整页
+ * 一致的首屏环境。剔除：
+ *   · `global` 名为 `__DSH_BOOT__`（lite 页写裁剪图）；
+ *   · queue 脚本行（lite 页写自己的队列脚本）；
+ *   · `src` 命中完整图 batch URL 的 `script-preload` / `script-src` 行。
+ * 其余行原样保留（渲染时才按上游规则转义）。
+ * @param {unknown} rows collectIndexInjections(peer) 返回的只读行表。
+ * @param {unknown} fullGraph 完整模块图（取全图 batch URL）。
+ * @returns {object[]}
+ */
+export function filterLiteIndexInjections(rows, fullGraph) {
+  if (!Array.isArray(rows)) return []
+  const batchUrls = fullGraphBatchUrlSet(fullGraph)
+  const kept = []
+  for (const row of rows) {
+    if (row === null || typeof row !== 'object') continue
+    if (row.kind === 'global' && row.name === '__DSH_BOOT__') continue
+    if (isClientModulesQueueRow(row)) continue
+    if ((row.kind === 'script-preload' || row.kind === 'script-src')
+      && typeof row.src === 'string' && batchUrls.has(row.src)) continue
+    kept.push(row)
+  }
+  return kept
+}
+
+/**
+ * 按上游 dsh-host-webserver renderRow 的同一套标记渲染一条 index-inject 行。
+ * 未知 kind 静默跳过（不让一条未来行型把整个 lite 页打成 404）。
+ * @param {unknown} row
+ * @returns {{placement: 'head' | 'body', markup: string}}
+ */
+export function renderIndexInjectionRow(row) {
+  if (row === null || typeof row !== 'object') return { placement: 'head', markup: '' }
+  switch (row.kind) {
+    case 'global': {
+      const name = JSON.stringify(row.name).replaceAll('<', '\\u003c')
+      const value = row.value === undefined
+        ? 'undefined'
+        : JSON.stringify(row.value).replaceAll('<', '\\u003c')
+      return { placement: 'head', markup: `<script>globalThis[${name}] = ${value}</script>` }
+    }
+    case 'script':
+      return { placement: row.placement === 'body' ? 'body' : 'head', markup: `<script>${String(row.text)}</script>` }
+    case 'script-src':
+      return { placement: row.placement === 'body' ? 'body' : 'head', markup: `<script src="${escapeHtmlAttribute(row.src)}"></script>` }
+    case 'script-preload':
+      return { placement: 'head', markup: `<link rel="preload" as="script" href="${escapeHtmlAttribute(row.src)}">` }
+    case 'style':
+      return { placement: 'head', markup: `<style>${String(row.text)}</style>` }
+    case 'html':
+      return { placement: row.placement === 'body' ? 'body' : 'head', markup: String(row.html) }
+    default:
+      return { placement: 'head', markup: '' }
+  }
+}
+
 function escapeHtmlAttribute(value) {
   return String(value)
     .replaceAll('&', '&amp;')
@@ -275,17 +421,28 @@ function escapeJsonForScript(value) {
  * 注册 settings.section.view，而完整页里同一工厂自动空转，不与此 stock settings-general 冲突。
  * @param {string} template 上游 index.html 原文。
  * @param {object} liteGraph buildLiteGraph 产出的裁剪图。
+ * @param {object[]} [extraRows] 已过滤的其它插件 index-inject 行（head 行插在队列入队前，body 行插在 READY 前）。
  * @returns {string}
  */
-export function renderLitePage(template, liteGraph) {
+export function renderLitePage(template, liteGraph, extraRows = []) {
   if (typeof template !== 'string' || template.length === 0) throw new Error('template-missing')
   if (liteGraph === null || typeof liteGraph !== 'object' || !Array.isArray(liteGraph.entries)) {
     throw new Error('lite-graph-invalid')
   }
   const application = liteGraph.batches.filter((batch) => batch.phase === 'application')
   const bootstrap = liteGraph.batches.filter((batch) => batch.phase === 'bootstrap')
+  let extraHead = ''
+  let extraBody = ''
+  if (Array.isArray(extraRows)) {
+    for (const row of extraRows) {
+      const rendered = renderIndexInjectionRow(row)
+      if (rendered.placement === 'body') extraBody += rendered.markup
+      else extraHead += rendered.markup
+    }
+  }
   let head = '<base href="/">'
   head += '<script>globalThis["__DSHM_SETTINGS_LITE__"] = true</script>'
+  head += extraHead
   head += `<script>${LITE_QUEUE_SCRIPT}</script>`
   for (const batch of application) {
     head += `<link rel="preload" as="script" href="${escapeHtmlAttribute(batch.url)}">`
@@ -299,13 +456,14 @@ export function renderLitePage(template, liteGraph) {
   const headOpen = /<head(?:\s[^>]*)?>/i.exec(out)
   if (headOpen === null) out = `${head}${out}`
   else out = `${out.slice(0, headOpen.index + headOpen[0].length)}${head}${out.slice(headOpen.index + headOpen[0].length)}`
+  const bodyMarkup = `${extraBody}${LITE_READY_MARKUP}`
   const bodyOpen = /<body(?:\s[^>]*)?>/i.exec(out)
   if (bodyOpen === null) {
     const htmlEnd = out.toLowerCase().lastIndexOf('</html>')
-    out = htmlEnd >= 0 ? `${out.slice(0, htmlEnd)}${LITE_READY_MARKUP}${out.slice(htmlEnd)}` : `${out}${LITE_READY_MARKUP}`
+    out = htmlEnd >= 0 ? `${out.slice(0, htmlEnd)}${bodyMarkup}${out.slice(htmlEnd)}` : `${out}${bodyMarkup}`
   } else {
     const at = bodyOpen.index + bodyOpen[0].length
-    out = `${out.slice(0, at)}${LITE_READY_MARKUP}${out.slice(at)}`
+    out = `${out.slice(0, at)}${bodyMarkup}${out.slice(at)}`
   }
   return out
 }
@@ -369,13 +527,70 @@ function readClientModules(ctx) {
   }
 }
 
+function readWebServer(ctx) {
+  try {
+    if (ctx === null || ctx === undefined || typeof ctx.get !== 'function') return undefined
+    const service = ctx.get('webServer')
+    return service !== null && typeof service === 'object' ? service : undefined
+  } catch (_) {
+    return undefined
+  }
+}
+
+/** 只允许固定枚举理由进日志，避免把服务内部异常文本 / principal / URL 带进日志。 */
+const SAFE_REASONS = new Set([
+  'graph-missing',
+  'graph-invalid',
+  'lite-client-missing',
+  'bootstrap-missing',
+  'surface-support-missing',
+  'settings-provider-conflict',
+  'build-failed',
+  'template-missing',
+  'render-failed',
+  'no-service',
+  'unauthorized',
+  'cross-site',
+  'exception',
+])
+
+function safeReason(reason) {
+  return typeof reason === 'string' && SAFE_REASONS.has(reason) ? reason : 'build-failed'
+}
+
+/**
+ * host 侧诊断标记：同时走 `ctx.logger.info`（cordis 结构化 diag）与 `console.log`（宿主
+ * stdout，排查时可直接 grep）；警告级另走 `console.warn`。只输出固定前缀 + 计数/枚举，
+ * 绝不输出 principal、cookie、token、模块图内容或请求头。
+ */
+function logLite(ctx, level, marker) {
+  const text = `[dshm-settings-lite] ${marker}`
+  try {
+    const logger = ctx?.logger
+    if (logger !== null && logger !== undefined && typeof logger[level] === 'function') logger[level](text)
+  } catch (_) { /* 日志通道不可用：忽略 */ }
+  try {
+    if (level === 'warn' || level === 'error') console.warn(text)
+    else console.log(text)
+  } catch (_) { /* ignore */ }
+}
+
+function collectExtraIndexRows(webServer, peer, fullGraph) {
+  try {
+    if (webServer === undefined || webServer === null || typeof webServer.collectIndexInjections !== 'function') return []
+    return filterLiteIndexInjections(webServer.collectIndexInjections(peer), fullGraph)
+  } catch (_) {
+    return []
+  }
+}
+
 /**
  * 处理 `/__dshm/settings-lite` 请求（导出以便门禁自测）。
  * @param {object} req Node IncomingMessage 形对象（method/url/headers）。
  * @param {object} res Node ServerResponse 形对象（writeHead/end）。
  * @param {object|undefined} peer webserver 认证后的 peer（undefined = 未认证）。
  * @param {object} ctx Cordis 上下文（只读 clientModules）。
- * @param {{template?: string, build?: typeof buildLiteGraph}} [options] 仅测试注入。
+ * @param {{template?: string, build?: typeof buildLiteGraph, webServer?: object}} [options] 仅测试注入。
  */
 export function handleLiteRequest(req, res, peer, ctx, options = {}) {
   const method = typeof req?.method === 'string' ? req.method.toUpperCase() : 'GET'
@@ -387,15 +602,18 @@ export function handleLiteRequest(req, res, peer, ctx, options = {}) {
   const headers = req?.headers ?? {}
   const fetchSite = typeof headers['sec-fetch-site'] === 'string' ? headers['sec-fetch-site'].toLowerCase() : ''
   if (fetchSite === 'cross-site') {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=cross-site')
     sendText(res, 404, 'not found')
     return 404
   }
   if (peer === null || peer === undefined || typeof peer !== 'object') {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=unauthorized')
     sendText(res, 401, 'unauthorized')
     return 401
   }
   const clientModules = readClientModules(ctx)
   if (clientModules === undefined) {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=no-service')
     sendText(res, 404, 'not found')
     return 404
   }
@@ -408,20 +626,31 @@ export function handleLiteRequest(req, res, peer, ctx, options = {}) {
     graph = undefined
   }
   const build = typeof options.build === 'function' ? options.build : buildLiteGraph
-  const result = build(graph)
+  let result
+  try {
+    result = build(graph)
+  } catch (_) {
+    result = { ok: false, reason: 'build-failed' }
+  }
   if (result === null || typeof result !== 'object' || result.ok !== true) {
+    logLite(ctx, 'warn', `DSHM-SETTINGS-LITE-FALLBACK reason=${safeReason(result?.reason)}`)
     sendText(res, 404, 'not found')
     return 404
   }
   const template = typeof options.template === 'string' ? options.template : loadFrontendTemplate()
   if (typeof template !== 'string' || template.length === 0) {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=template-missing')
     sendText(res, 404, 'not found')
     return 404
   }
+  // R52-2：合并其它插件的 index-inject 行（theme/remote-access 等），剔除整图引导行。
+  const webServer = options.webServer ?? readWebServer(ctx)
+  const extraRows = collectExtraIndexRows(webServer, peer, graph)
   let html
   try {
-    html = renderLitePage(template, result.graph)
+    html = renderLitePage(template, result.graph, extraRows)
   } catch (_) {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=render-failed')
     sendText(res, 404, 'not found')
     return 404
   }
@@ -430,6 +659,13 @@ export function handleLiteRequest(req, res, peer, ctx, options = {}) {
   } catch (_) {
     return 500
   }
+  try {
+    const stats = result.stats ?? {}
+    logLite(ctx, 'info', `DSHM-SETTINGS-LITE-BOOT route=ok entries=${Number(stats.entryCount) || 0}`
+      + ` batches=${Number(stats.batchCount) || 0} support=${Number(stats.supportCount) || 0}`
+      + ` thirdParty=${Number(stats.thirdPartyCount) || 0} extraRows=${extraRows.length}`
+      + ` rev=${typeof result.graph.rev === 'string' ? result.graph.rev : '-'}`)
+  } catch (_) { /* 日志失败不影响响应 */ }
   return 200
 }
 
@@ -448,14 +684,16 @@ export function apply(ctx) {
         auth: 'required',
         handler: (req, res, peer) => {
           try {
-            handleLiteRequest(req, res, peer, ctx)
+            handleLiteRequest(req, res, peer, ctx, { webServer })
           } catch (_) {
+            logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=exception')
             try { sendText(res, 404, 'not found') } catch (__) { /* ignore */ }
           }
         },
       })
       if (typeof webCtx.effect === 'function') webCtx.effect(registerRoute, 'dshm-settings-lite: route')
       else registerRoute()
+      logLite(ctx, 'info', `DSHM-SETTINGS-LITE-ROUTE registered path=${LITE_ROUTE}`)
     } catch (error) {
       try { console.warn('[dshm-settings-lite] route registration skipped:', error?.message ?? String(error)) } catch (_) { /* ignore */ }
     }

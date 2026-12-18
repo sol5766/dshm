@@ -6,7 +6,8 @@
 //      子图种子/DHSM/第三方/冲突、HTML base+queue+boot、401/404 不泄露）；
 //      profile cordis.patch.yml insert 行（在 dshm-user-rows 之前）+ pack-core 清单注册。
 //   B. ArkTS 侧（DesktopSettingsLite.ets 新 helper、SettingsPane.ets、DesktopNativePluginSurface.ets）：
-//      特征开关默认 false、同源校验、lite 优先、timeout/http/network/failed/protocol 回退、
+//      特征开关默认 true（R52-5 真机通过默认启用 lite；显式关闭即回退原完整页）、同源校验、lite 优先、
+//      timeout/http/network/failed/protocol 回退、
 //      同实例重启（无第二 C / 无第二 WebView / 无循环）、既有模式/预热/共享探针/域注册表/
 //      暖池/R43 默认 bindSheet 锚点不回归。
 //   C. 运行时自测（直接 import 插件 lib/index.js）：图裁剪、entry 字段保真、每 entry 自成
@@ -80,11 +81,21 @@ const REQUIRED_CLOSURE_IDS = [
   '@deepseek-ai/dsh-typert-registry',
 ];
 
+// R52-2：surface 设置桥的 Cordis 服务提供链（必须进 lite 子图；只沿 external 展开）
+const SURFACE_SUPPORT_IDS = [
+  '@deepseek-ai/dsh-client-ui-sidebar-right',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+  '@deepseek-ai/dsh-client-ui-context-menu',
+  '@deepseek-ai/dsh-client-resources',
+  '@deepseek-ai/dsh-client-ui-responsive',
+];
+
 const UNRELATED_BIG_IDS = [
   '@deepseek-ai/dsh-client-ui-chat',
   '@deepseek-ai/dsh-client-ui-conversation',
-  '@deepseek-ai/dsh-client-ui-sidebar-right',
+  '@deepseek-ai/dsh-client-ui-sidebar',
   '@deepseek-ai/dsh-client-ui-sidebar-workspaces',
+  '@deepseek-ai/dsh-client-ui-workspace',
   '@deepseek-ai/dsh-client-ui-terminal',
   '@deepseek-ai/dsh-client-ui-file-viewer',
   '@deepseek-ai/dsh-client-ui-settings-general',
@@ -150,6 +161,11 @@ export function evaluateStatic(overrides = new Map()) {
   for (const id of ['@deepseek-ai/dshm-settings-lite', '@deepseek-ai/dshm-native-plugin-surface', '@deepseek-ai/dshm-cloud-sync']) {
     if (!idx.includes(`'${id}'`)) bad('IDX_DSHM_CLIENT_MISSING', `DSHM 设置 client 清单缺失：${id}`);
   }
+  // R52-2：surface 设置桥的 Cordis 服务提供链必须显式收录（sidebarRight/Tabs 等）
+  for (const id of SURFACE_SUPPORT_IDS) {
+    if (!idx.includes(`'${id}'`)) bad('IDX_SUPPORT_MISSING', `surface 服务提供者清单缺失：${id}`);
+  }
+  need(idx, /surface-support-missing/, 'IDX_SUPPORT_GUARD', '缺 surface 服务提供者时应拒绝（surface-support-missing）让原生立即回退');
   if (!idx.includes("'@deepseek-ai/dsh-client-ui-settings-general'")) {
     bad('IDX_CONFLICT_MISSING', '必须把 stock settings-general 列为冲突提供者（避免重复 settings.section.view）');
   }
@@ -185,10 +201,14 @@ export function evaluateStatic(overrides = new Map()) {
   need(pack, /\{ name: '@deepseek-ai\/dshm-settings-lite', dir: 'dshm-settings-lite' \}/, 'PACK_REGISTER', 'pack-core DSHM_PLUGIN_PACKAGES 缺 dshm-settings-lite 项');
 
   // ── 5) ArkTS 新 helper ──
-  need(helper, /export const DESKTOP_SETTINGS_LITE_ENABLED: boolean = false;/, 'HELPER_FLAG_DEFAULT_OFF', '特征开关必须默认 false');
+  need(helper, /export const DESKTOP_SETTINGS_LITE_ENABLED: boolean = true;/, 'HELPER_FLAG_DEFAULT_ON', '特征开关必须默认 true（R52-5 真机通过默认启用 lite）');
+  need(helper, /export function desktopSettingsLiteEnabled\(\): boolean \{\s*\n\s*return DESKTOP_SETTINGS_LITE_ENABLED === true;/, 'HELPER_FLAG_STRICT', 'desktopSettingsLiteEnabled 必须严格 === true（单一读取点）');
   need(helper, /export const DESKTOP_SETTINGS_LITE_ROUTE: string = '\/__dshm\/settings-lite';/, 'HELPER_ROUTE', 'helper 路由常量应与插件一致');
   need(helper, /export function desktopSettingsLiteUrl\(launchUrl: string\): string \{\s*\n\s*if \(!desktopSettingsLiteEnabled\(\)\) \{\s*\n\s*return '';/,
-    'HELPER_FLAG_GATE', 'desktopSettingsLiteUrl 必须受特征开关门控（关闭即空串）');
+    'HELPER_FLAG_GATE', 'desktopSettingsLiteUrl 必须受特征开关门控（关闭即空串回退原地址）');
+  const urlFn = between(helper, 'export function desktopSettingsLiteUrl(', 'export function desktopSettingsLiteTarget(');
+  need(urlFn, /const candidate: string = origin \+ DESKTOP_SETTINGS_LITE_ROUTE;/, 'HELPER_URL_BUILD', '默认路径应由同源 origin + 固定 lite 路由派生地址');
+  need(urlFn, /if \(desktopSettingsLiteOrigin\(candidate\) !== origin\) \{\s*\n\s*return '';\s*\n\s*\}\s*\n\s*return candidate;/, 'HELPER_URL_RETURN', '默认路径应返回校验后的同源 lite 地址（不带 token/query）');
   need(helper, /parsed\.protocol !== 'http:' && parsed\.protocol !== 'https:'/, 'HELPER_PROTO', '只接受 http(s)');
   const targetFn = between(helper, 'export function desktopSettingsLiteTarget(', 'export function desktopSettingsLiteReason(');
   if (!/parsed\.username \|\| parsed\.password/.test(targetFn)) bad('HELPER_CREDS', 'desktopSettingsLiteTarget 必须拒绝内嵌凭据 URL');
@@ -196,7 +216,8 @@ export function evaluateStatic(overrides = new Map()) {
   if (!/parsed\.pathname !== DESKTOP_SETTINGS_LITE_ROUTE/.test(targetFn)) bad('HELPER_PATH', 'desktopSettingsLiteTarget 必须校验固定路径');
   need(helper, /export function desktopSettingsLiteReason\(raw: string\): string/, 'HELPER_REASON', '缺回退原因净化函数');
   if (!/out\.length < 64/.test(helper)) bad('HELPER_REASON_LIMIT', '回退原因应限长 64');
-  if (/DESKTOP_SETTINGS_LITE_ENABLED: boolean = true/.test(helper)) bad('HELPER_FLAG_ON', '特征开关默认必须为 false（先安全）');
+  if (/DESKTOP_SETTINGS_LITE_ENABLED: boolean = false/.test(helper)) bad('HELPER_FLAG_OFF', '特征开关不得回退为默认 false（R52-5 真机通过后默认启用 lite）');
+  if ((helper.match(/export const DESKTOP_SETTINGS_LITE_ENABLED\b/g) || []).length !== 1) bad('HELPER_FLAG_SINGLE', '特征开关声明必须全文件唯一');
 
   // ── 6) SettingsPane 接入 ──
   const mountCount = (pane.match(/DesktopNativePluginSurface\(\{/g) || []).length;
@@ -339,6 +360,38 @@ export function buildFixtureGraph() {
   for (const id of UNRELATED_BIG_IDS) {
     entries.push(makeEntry(id, { inject: ['@deepseek-ai/dsh-client-ui-react'], immediately: false }))
   }
+  // R52-2：surface 设置桥的 Cordis 服务提供链（与真实 dsh.client 元数据同形：
+  // sidebar-right 的 inject 列了 ui-conversation/ui-sidebar/ui-workspace 等大模块，
+  // 但 lite 只沿 external 展开，这些大模块绝不能被带进图）
+  entries.push(makeEntry('@deepseek-ai/dsh-client-ui-sidebar-right', {
+    inject: [
+      '@deepseek-ai/dsh-client-ui-conversation',
+      '@deepseek-ai/dsh-client-ui-sidebar',
+      '@deepseek-ai/dsh-client-ui-workspace',
+      '@deepseek-ai/dsh-client-resources',
+      '@deepseek-ai/dsh-client-ui-context-menu',
+      '@deepseek-ai/dsh-client-ui-responsive',
+      '@deepseek-ai/dsh-client-ui-session',
+      '@deepseek-ai/dsh-client-ui-layout',
+      '@deepseek-ai/dsh-client-locale',
+      '@deepseek-ai/dsh-client-shortcuts',
+      '@deepseek-ai/dsh-api-session-controller',
+    ],
+    external: [],
+  }))
+  entries.push(makeEntry('@deepseek-ai/dsh-client-ui-dockkit', { inject: [], external: [], immediately: true }))
+  entries.push(makeEntry('@deepseek-ai/dsh-client-ui-context-menu', {
+    inject: ['@deepseek-ai/dsh-client-ui-renderer', '@deepseek-ai/dsh-client-locale', '@deepseek-ai/dsh-client-shortcuts'],
+    external: [],
+  }))
+  entries.push(makeEntry('@deepseek-ai/dsh-client-resources', {
+    inject: ['@deepseek-ai/dsh-client-ui-renderer'],
+    external: [],
+  }))
+  entries.push(makeEntry('@deepseek-ai/dsh-client-ui-responsive', {
+    inject: ['@deepseek-ai/dsh-client-ui-primitives'],
+    external: [],
+  }))
   // 冲突提供者（stock settings-general）在完整图里另有一份被 filter 排除的 fixture：先删除再单独测冲突
   const settingsGeneralAt = entries.findIndex((e) => e.id === '@deepseek-ai/dsh-client-ui-settings-general')
   const settingsGeneral = entries.splice(settingsGeneralAt, 1)[0]
@@ -389,15 +442,26 @@ async function runtimeChecks(mod, opts = {}) {
   const lite = built.graph
   const liteIds = lite.entries.map((e) => e.id)
   const sourceById = new Map(graph.entries.map((e) => [e.id, e]))
-  // 1) 必须包含：18 包种子闭包 + 第三方 + DSHM 设置 client；不含无关大模块与 stock settings-general
+  // 1) 必须包含：18 包种子闭包 + 第三方 + DSHM 设置 client + R52-2 surface 服务提供链；
+  //    不含无关大模块与 stock settings-general
   for (const id of REQUIRED_CLOSURE_IDS) if (!liteIds.includes(id)) bad('RT_MISS_SEED', `lite 图缺种子闭包 ${id}`)
   for (const id of ['deveco-code', 'acme-settings-client', '@deepseek-ai/dshm-settings-lite', '@deepseek-ai/dshm-native-plugin-surface', '@deepseek-ai/dshm-cloud-sync', 'isolated-third-party']) {
     if (!liteIds.includes(id)) bad('RT_MISS_CLIENT', `lite 图缺第三方/DSHM 设置 client ${id}`)
   }
+  for (const id of SURFACE_SUPPORT_IDS) {
+    if (!liteIds.includes(id)) bad('RT_MISS_SUPPORT', `lite 图缺 surface 服务提供者 ${id}`)
+  }
+  if (built.stats?.supportCount !== SURFACE_SUPPORT_IDS.length) {
+    bad('RT_SUPPORT_STATS', `stats.supportCount 应为 ${SURFACE_SUPPORT_IDS.length}，实际 ${built.stats?.supportCount}`)
+  }
   for (const id of UNRELATED_BIG_IDS) {
     if (liteIds.includes(id)) bad('RT_UNRELATED_INCLUDED', `lite 图不应包含无关大模块 ${id}`)
   }
-  for (const id of ['@deepseek-ai/dsh-client-ui-sidebar-right', '@deepseek-ai/dshm-remote-pc-entry']) {
+  // sidebar-right 的 inject 声明里的 ui-conversation/ui-sidebar/ui-workspace 不应被带进图（只沿 external 展开）
+  for (const id of ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-workspace']) {
+    if (liteIds.includes(id)) bad('RT_SUPPORT_INJECT_LEAK', `support 提供链不应沿包级 inject 边拉进 ${id}`)
+  }
+  for (const id of ['@deepseek-ai/dshm-remote-pc-entry']) {
     if (liteIds.includes(id)) bad('RT_INJECT_EXPANSION', `lite 图不应沿 DSHM inject 边拉进 ${id}`)
   }
   if (liteIds.length >= graph.entries.length) bad('RT_NO_REDUCTION', 'lite 图条目数应明显小于完整图')
@@ -458,6 +522,14 @@ async function runtimeChecks(mod, opts = {}) {
   const noBoot = { ...graph, entries: graph.entries.filter((e) => e.id !== '@deepseek-ai/dsh-client-modules') }
   const noBootRes = mod.buildLiteGraph(noBoot)
   if (noBootRes.ok !== false || noBootRes.reason !== 'bootstrap-missing') bad('RT_NO_BOOTSTRAP', '缺 client-modules 时应拒绝（bootstrap-missing）')
+  // 5c) R52-2：surface 服务提供链缺任一包时应拒绝（404 让原生立即回退，不让 surface 静默 PENDING）
+  for (const missingId of SURFACE_SUPPORT_IDS) {
+    const noSupport = { ...graph, entries: graph.entries.filter((e) => e.id !== missingId) }
+    const noSupportRes = mod.buildLiteGraph(noSupport)
+    if (noSupportRes.ok !== false || noSupportRes.reason !== 'surface-support-missing') {
+      bad('RT_NO_SUPPORT', `缺 ${missingId} 时应拒绝（surface-support-missing）`)
+    }
+  }
   // 6) 第三方闭包：第三方依赖 ui-sidebar-right 时应被闭包拉入（与 DSHM inject 不扩展相区别）
   const depGraph = {
     ...graph,
@@ -671,7 +743,7 @@ async function selfTest() {
   await expectRed('idx-no-store', 'IDX_NO_STORE', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll("'Cache-Control': 'no-store'", "'Cache-Control': 'max-age=60'")));
   await expectRed('idx-missing-seed', 'IDX_SEED_MISSING', () => withOverride(PLUGIN_INDEX, (s) => s.replace("'@deepseek-ai/dsh-api-remotes'", "'@deepseek-ai/other'")));
   await expectRed('idx-no-conflict', 'IDX_CONFLICT_MISSING', () => withOverride(PLUGIN_INDEX, (s) => s.replace("'@deepseek-ai/dsh-client-ui-settings-general'", "'@deepseek-ai/other-conflict'")));
-  await expectRed('idx-json-no-escape', 'IDX_ESCAPE_JSON', () => withOverride(PLUGIN_INDEX, (s) => s.replace(".replaceAll('<', '\\\\u003c')", '')));
+  await expectRed('idx-json-no-escape', 'IDX_ESCAPE_JSON', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll(".replaceAll('<', '\\\\u003c')", '')));
   await expectRed('idx-leak-error', 'IDX_ERROR_LEAK', () => withOverride(PLUGIN_INDEX, (s) => s.replace("sendText(res, 404, 'not found')\n    return 404\n  }\n  const template", "sendText(res, 404, String(error?.message))\n    return 404\n  }\n  const template")));
   // 极小 client 变异
   await expectRed('client-no-guard', 'CLI_FLAG_GUARD', () => withOverride(PLUGIN_CLIENT, (s) => s.replace('if (globalThis.__DSHM_SETTINGS_LITE__ !== true) { return; }', '')));
@@ -684,8 +756,10 @@ async function selfTest() {
     return `${s.replace(block, '')}\n${block}`;
   }));
   await expectRed('pack-remove', 'PACK_REGISTER', () => withOverride(PACK_CORE, (s) => s.replace("{ name: '@deepseek-ai/dshm-settings-lite', dir: 'dshm-settings-lite' },", '')));
-  // ArkTS 变异
-  await expectRed('flag-on', ['HELPER_FLAG_DEFAULT_OFF', 'HELPER_FLAG_ON'], () => withOverride(HELPER, (s) => s.replace('DESKTOP_SETTINGS_LITE_ENABLED: boolean = false', 'DESKTOP_SETTINGS_LITE_ENABLED: boolean = true')));
+  // ArkTS 变异（R52-5：默认开启后，默认值改回 false / 非严格读取 / 默认路径不返回 lite 地址都必须判红）
+  await expectRed('flag-off', ['HELPER_FLAG_DEFAULT_ON', 'HELPER_FLAG_OFF'], () => withOverride(HELPER, (s) => s.replace('DESKTOP_SETTINGS_LITE_ENABLED: boolean = true', 'DESKTOP_SETTINGS_LITE_ENABLED: boolean = false')));
+  await expectRed('flag-not-strict', 'HELPER_FLAG_STRICT', () => withOverride(HELPER, (s) => s.replace('return DESKTOP_SETTINGS_LITE_ENABLED === true;', 'return DESKTOP_SETTINGS_LITE_ENABLED !== false;')));
+  await expectRed('url-no-return-candidate', 'HELPER_URL_RETURN', () => withOverride(HELPER, (s) => s.replace("if (desktopSettingsLiteOrigin(candidate) !== origin) {\n    return '';\n  }\n  return candidate;", "if (desktopSettingsLiteOrigin(candidate) !== origin) {\n    return '';\n  }\n  return '';")));
   await expectRed('helper-no-flag-gate', 'HELPER_FLAG_GATE', () => withOverride(HELPER, (s) => s.replace("if (!desktopSettingsLiteEnabled()) {\n    return '';\n  }", '')));
   await expectRed('helper-no-origin', 'HELPER_SAME_ORIGIN', () => withOverride(HELPER, (s) => s.replace('if (parsed.origin !== hostOrigin) {\n      return \'\';\n    }', '')));
   await expectRed('helper-no-path', 'HELPER_PATH', () => withOverride(HELPER, (s) => s.replace('if (parsed.pathname !== DESKTOP_SETTINGS_LITE_ROUTE) {\n      return \'\';\n    }', '')));
@@ -728,5 +802,5 @@ if (invokedDirectly && process.argv.includes('--self-test')) {
     for (const x of res.violations) console.error(` - [${x.code}] ${x.msg}`);
     process.exit(1);
   }
-  console.log('PASS R51-4 轻量设置专用入口门禁：宿主子图/每 entry 自成 batch+原 url/极小工厂/注册/ArkTS 默认关+lite 回退(超时-401-404-FAILED-协议)/401-404 不泄露 全部锁定');
+  console.log('PASS R51-4 轻量设置专用入口门禁：宿主子图/每 entry 自成 batch+原 url/极小工厂/注册/ArkTS 默认开（R52-5 真机通过）+lite 回退(超时-401-404-FAILED-协议)/401-404 不泄露 全部锁定');
 }

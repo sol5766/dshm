@@ -3,7 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { KeyCode } from '@kit.InputKit';
 import { url, util } from '@kit.ArkTS';
 import { emitter } from '@kit.BasicServicesKit';
-import { getArray, getBoolean, getNumber, getRecord, getString, isStringArray, toStringArray, parseJson } from 'connection';
+import { getArray, getBoolean, getNumber, getRecord, getString, isRecord, isStringArray, toStringArray, parseJson } from 'connection';
 import { INPUT_OVERLAY_PROXY_METHODS } from 'dshcompat';
 import type { InputOverlayProxy } from 'dshcompat';
 import { HostStore, installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
@@ -16,6 +16,21 @@ import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKT
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsLiteReason, desktopSettingsLiteTarget }
   from './DesktopSettingsLite';
+import { CompatMirrorSurface } from './CompatMirrorSurface';
+import { compatIdleTree } from './CompatUiProtocol';
+import type { CompatAction, CompatTree } from './CompatUiProtocol';
+import {
+  DESKTOP_COMPAT_MAX_PUSH_CHARS,
+  DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS,
+  DESKTOP_COMPAT_PUSH_METHODS,
+  DESKTOP_COMPAT_SHADOW_ENABLED,
+  DesktopCompatEnvelope,
+  desktopCompatActionScript,
+  desktopCompatEnvelopeCheck,
+  desktopCompatSubscribeScript,
+  desktopCompatUnsubscribeScript,
+  desktopCompatWireAction
+} from './DesktopCompatRuntimeCoordinator';
 
 /**
  * 原生设置里的「原始插件接口」宿主（DesktopNativePluginSurface）。
@@ -683,6 +698,20 @@ class DesktopNativePluginInputOverlayBridge implements InputOverlayProxy {
   submitInputRightAction(snapshot: string, text: string): boolean {
     if (this.submitRightHandler === undefined) { return false; }
     return this.submitRightHandler(snapshot, text);
+  }
+
+  // ── R52-1：通用兼容影子推送入口（同一 javaScriptProxy 对象上的新增方法） ──────────
+  private compatPushHandler: ((raw: string) => void) | undefined = undefined;
+
+  bindCompatPush(handler: (raw: string) => void): void {
+    this.compatPushHandler = handler;
+  }
+
+  /** 页面 compat 运行时的 sink 入口：只转发字符串，长度/JSON/信封校验在宿主侧完成。 */
+  compatPush(json: string): void {
+    if (this.compatPushHandler === undefined) { return; }
+    if (typeof json !== 'string' || json.length === 0) { return; }
+    this.compatPushHandler(json);
   }
 }
 
@@ -2149,7 +2178,8 @@ export struct DesktopNativePluginSurface {
   @Prop @Watch('launchChanged') launchUrl: string = '';
   /**
    * R51-4：设置轻量入口地址（同源 `/__dshm/settings-lite`，由 SettingsPane 经
-   * `desktopSettingsLiteUrl(desktopPluginSurfaceUrl)` 计算；特征开关默认关 → 空串）。
+   * `desktopSettingsLiteUrl(desktopPluginSurfaceUrl)` 计算；特征开关默认开 → 同源 lite 地址，
+   * 显式关闭 → 空串）。
    * 非空且满足同源/路径校验时，本次设置 C 首载优先走 lite 图；超时 / 401 / 404 /
    * FAILED / 协议不兼容时在同一实例内回退原 `launchUrl`（`liteSettingsExhausted` 置真，
    * 不建第二 C、不循环重试）。空串 = 行为与 R50 完全一致。
@@ -2159,6 +2189,20 @@ export struct DesktopNativePluginSurface {
   @Prop liteSettingsTimeoutMs: number = DESKTOP_SETTINGS_LITE_TIMEOUT_MS;
   /** R51-4：lite 回退通知（原因已净化：timeout / http-401 / http-404 / network / failed / protocol-*）。 */
   onLiteSettingsFallback: (reason: string) => void = (_reason: string): void => {};
+  /**
+   * R52-1：通用兼容影子承载（M2 单 surface 原型；特征开关默认 false）。
+   * 缺省值（空串 / 0 / 空闲树 / false）时与 R51 完全一致：不订阅、不发兼容脚本、
+   * 不改变 C 的可见性 / 焦点 / 命中 / 读屏。仅当 SettingsPane 在显式开关开启且
+   * compatible/ready/可见/未停放时下发 surfaceId + 世代，本组件才在同一 C 文档内订阅。
+   */
+  @Prop @Watch('compatShadowChanged') compatShadowSurfaceId: string = '';
+  @Prop @Watch('compatShadowChanged') compatShadowGeneration: number = 0;
+  @Prop compatShadowTree: CompatTree = compatIdleTree();
+  @Prop compatShadowMirror: boolean = false;
+  /** 页面经单一代理 `compatPush` 进入的推送（已限长 + 信封浅校验）；宿主协调器做深度校验。 */
+  onCompatPush: (raw: string) => void = (_raw: string): void => {};
+  /** 影子订阅被拒 / 页面侧 unsupported / 协议异常 / 镜像主动回退：宿主据此整面回退 WebView。 */
+  onCompatShadowFallback: (reason: string) => void = (_reason: string): void => {};
   /** 宿主形态：`settings`（设置分区）或 `right-dock`（右侧坞）。 */
   @Prop @Watch('modeChanged') mode: string = DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
   /** Only the explicit original-plugin settings surface opts into the regular WebUI storage profile. */
@@ -2801,6 +2845,13 @@ export struct DesktopNativePluginSurface {
   private liteSettingsTimer: number = -1;
   /** R51-4：最近一次回退原因（已净化，只用于避免重复上报与排障日志）。 */
   private liteSettingsFallbackLogged: string = '';
+  /** R52-1：兼容影子订阅状态（默认全空/假；开关 false 时永不置真，也不发任何 compat 脚本）。 */
+  private compatSubscribed: boolean = false;
+  private compatSubscribeSurfaceId: string = '';
+  private compatSubscribeGeneration: number = 0;
+  private compatSubscribeToken: number = 0;
+  private compatMirrorActionCount: number = 0;
+  private compatInboundRejects: number = 0;
 
   aboutToAppear(): void {
     this.alive = true;
@@ -2808,6 +2859,7 @@ export struct DesktopNativePluginSurface {
       (snapshot: string, text: string): boolean => this.insertInputOverlayTextFromProxy(snapshot, text),
       (): string => this.captureInputRightActionFromProxy(),
       (snapshot: string, text: string): boolean => this.submitInputRightActionFromProxy(snapshot, text));
+    this.inputOverlayBridge.bindCompatPush((raw: string): void => this.compatPushFromProxy(raw));
     // 挂载周期 = 一次交接额度；文档重启（模式 / 会话变化）不重置。
     this.attachmentRequestConsumed = false;
     this.sidebarActionConsumed = false;
@@ -2828,6 +2880,8 @@ export struct DesktopNativePluginSurface {
     // 销毁前把已上报的原目标高度归零，宿主不留悬空的投影定位。
     this.resetRowProjectionHeight();
     this.withdrawMeasuredSlots();
+    // R52-1：可选调用兼容离线 harness 桩对象（真实组件内恒存在；开关关闭时空操作）。
+    this.releaseCompatShadow?.();
     this.alive = false;
     this.controllerAttached = false;
     this.downloadDelegate = undefined;
@@ -2846,6 +2900,176 @@ export struct DesktopNativePluginSurface {
     this.revision++;
     this.revokeComposerProjection();
     this.busy = false;
+  }
+
+  // ───────────────────────────── R52-1：兼容影子承载（默认关） ─────────────────────────────
+
+  /**
+   * 单一 `javaScriptProxy` 在非 overlay 模式下的方法清单：
+   * 特征开关关闭（默认）时恒为空表（与 R51 完全一致）；开关开启且处于设置模式时只注入
+   * `compatPush`，与 overlay 模式四项输入浮层方法互斥，不新增第二份代理。
+   */
+  private settingsCompatProxyMethods(): string[] {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return []; }
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return []; }
+    return DESKTOP_COMPAT_PUSH_METHODS;
+  }
+
+  private compatShadowChanged(): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    this.syncCompatShadowSubscription();
+  }
+
+  /** 仅开关开启 + 设置模式 + 文档真正就绪 + 宿主下发了 surfaceId/世代时才订阅。 */
+  private compatShadowReadyToSubscribe(): boolean {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return false; }
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return false; }
+    if (!this.alive || !this.readyDoc || !this.controllerAttached) { return false; }
+    if (this.surfaceState !== STATE_READY) { return false; }
+    if (this.origin.length === 0) { return false; }
+    if (this.compatShadowSurfaceId.length === 0 || this.compatShadowGeneration <= 0) { return false; }
+    return true;
+  }
+
+  /** 收敛兼容订阅：换分区 / 换世代 / 退场 / 未就绪 → 先退订；条件满足 → 单飞订阅。 */
+  private syncCompatShadowSubscription(): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    if (!this.compatShadowReadyToSubscribe()) {
+      this.releaseCompatShadow();
+      return;
+    }
+    const surfaceId: string = this.compatShadowSurfaceId;
+    const generation: number = this.compatShadowGeneration;
+    if (this.compatSubscribed && this.compatSubscribeSurfaceId === surfaceId &&
+      this.compatSubscribeGeneration === generation) { return; }
+    this.releaseCompatShadow();
+    this.compatSubscribed = true;
+    this.compatSubscribeSurfaceId = surfaceId;
+    this.compatSubscribeGeneration = generation;
+    this.compatSubscribeToken += 1;
+    const token: number = this.compatSubscribeToken;
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    const script: string = desktopCompatSubscribeScript(this.origin, surfaceId, generation);
+    this.controller.runJavaScript(script).then((result: string): void => {
+      if (token !== this.compatSubscribeToken || !this.current(run, epoch)) { return; }
+      if (typeof result !== 'string' || result.length === 0 || result.length > DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS) {
+        this.compatSurfaceFallback('subscribe-empty');
+        return;
+      }
+      if (result === 'no-api' || result === 'origin' || result === 'no-meta' || result === 'error') {
+        this.compatSurfaceFallback(`subscribe-${result}`);
+        return;
+      }
+      const parsed: Object | undefined = parseJson(result);
+      if (parsed === undefined || !isRecord(parsed)) {
+        this.compatSurfaceFallback('subscribe-bad-meta');
+        return;
+      }
+      const status: string = getString(parsed, 'status') ?? '';
+      const reason: string = getString(parsed, 'reason') ?? '';
+      if (status !== 'ready' && status !== 'loading') {
+        this.compatSurfaceFallback(`subscribe:${status.length > 0 ? status : 'unknown'}` +
+          (reason.length > 0 ? `:${reason}` : ''));
+      }
+    }).catch((): void => {
+      if (token !== this.compatSubscribeToken || !this.current(run, epoch)) { return; }
+      this.compatSurfaceFallback('subscribe-rejected');
+    });
+  }
+
+  /** 退订 + 断开页面侧观察器（停表规则由 hostcore compatUnsubscribe 实现；此处只发一次脚本）。 */
+  private releaseCompatShadow(): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    this.compatSubscribeToken += 1;
+    if (!this.compatSubscribed) { return; }
+    this.compatSubscribed = false;
+    this.compatSubscribeSurfaceId = '';
+    this.compatSubscribeGeneration = 0;
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || this.origin.length === 0) { return; }
+    try {
+      const script: string = desktopCompatUnsubscribeScript(this.origin);
+      this.controller.runJavaScript(script).then((): void => {}).catch((): void => {});
+    } catch (_) {
+      // 退订失败不阻塞关闭 / 重启 / 换分区路径。
+    }
+  }
+
+  /** 页面经单一代理 `compatPush` 进入：限长 + 信封浅校验后只转发宿主协调器。 */
+  private compatPushFromProxy(raw: string): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    if (!this.alive || !this.compatSubscribed || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }
+    if (typeof raw !== 'string' || raw.length === 0 || raw.length > DESKTOP_COMPAT_MAX_PUSH_CHARS) {
+      this.compatInboundRejects += 1;
+      this.compatSurfaceFallback('push-limit');
+      return;
+    }
+    const env: DesktopCompatEnvelope = desktopCompatEnvelopeCheck(raw);
+    if (!env.ok) {
+      this.compatInboundRejects += 1;
+      this.compatSurfaceFallback(`push-${env.code}`);
+      return;
+    }
+    if (env.surfaceId !== this.compatSubscribeSurfaceId ||
+      env.generation !== this.compatSubscribeGeneration) {
+      // 旧世代 / 旧分区的迟到推送：丢弃，不改当前镜像。
+      this.compatInboundRejects += 1;
+      return;
+    }
+    this.onCompatPush(raw);
+  }
+
+  private compatSurfaceFallback(reason: string): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    this.onCompatShadowFallback(reason);
+  }
+
+  /** 镜像动作 → 既有兼容桥（hostcore dispatchAction wire JSON）→ 同一 C 文档内执行。 */
+  private compatMirrorAction(action: CompatAction): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    if (!this.compatSubscribed || !this.alive || !this.readyDoc || !this.controllerAttached) { return; }
+    if (this.origin.length === 0 || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }
+    if (action.surfaceId !== this.compatSubscribeSurfaceId ||
+      action.surfaceId !== this.compatShadowSurfaceId) { return; }
+    if (action.type === 'openOriginal') {
+      this.compatSurfaceFallback('open-original');
+      return;
+    }
+    const wire: string = desktopCompatWireAction(action, this.compatShadowSurfaceId);
+    if (wire.length === 0) { return; }
+    this.compatMirrorActionCount += 1;
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    try {
+      const script: string = desktopCompatActionScript(this.origin, wire);
+      this.controller.runJavaScript(script).then((result: string): void => {
+        if (!this.current(run, epoch)) { return; }
+        if (typeof result !== 'string' || result.length === 0 ||
+          result.length > DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS) { return; }
+        const parsed: Object | undefined = parseJson(result);
+        if (parsed === undefined || !isRecord(parsed)) { return; }
+        if (getBoolean(parsed, 'accepted') !== true) {
+          const reason: string = getString(parsed, 'reason') ?? '';
+          if (reason === 'stale-node' || reason === 'disabled' || reason === 'origin-changed') {
+            hilog.info(0x0D5A, 'DshCompatShadow', 'mirror action rejected reason=%{public}s', reason);
+          }
+        }
+      }).catch((): void => {});
+    } catch (_) {
+      // 动作发送异常不改镜像显示；下一次树推送会纠正状态。
+    }
+  }
+
+  /** 镜像是否真正接管画面：开关 + 设置模式 + 已订阅 + 宿主回传的当前世代 ready 树。 */
+  private compatShadowCovering(): boolean {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return false; }
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return false; }
+    if (!this.compatSubscribed || !this.compatShadowMirror) { return false; }
+    if (this.compatShadowSurfaceId.length === 0) { return false; }
+    if (this.compatShadowTree.surfaceId !== this.compatShadowSurfaceId) { return false; }
+    if (this.compatShadowTree.generation !== this.compatShadowGeneration) { return false; }
+    if (this.compatShadowTree.status !== 'ready' || this.compatShadowTree.nodes.length === 0) { return false; }
+    return true;
   }
 
   private launchChanged(): void {
@@ -3586,6 +3810,7 @@ export struct DesktopNativePluginSurface {
     this.cancelSurfaceHandshake();
     this.refreshInputOverlayRecoveryScope();
     this.cancelInputOverlayRecovery(false);
+    this.releaseCompatShadow?.();
     this.stop();
     this.pollIdleMode = false;
     this.pollStableRounds = 0;
@@ -4095,6 +4320,7 @@ export struct DesktopNativePluginSurface {
 
   /** R28-1：工作台保活池停放 / 恢复。停放只停表（stop），不销毁暖实例、不卸载文档。 */
   private poolParkChanged(): void {
+    this.releaseCompatShadow?.();
     if (this.poolParked) {
       this.stop();
       return;
@@ -4104,6 +4330,7 @@ export struct DesktopNativePluginSurface {
     this.pollIdleMode = false;
     this.pollStableRounds = 0;
     this.lastPollText = '';
+    this.syncCompatShadowSubscription?.();
     this.startPolling();
     this.poll().catch((): void => {});
   }
@@ -5746,6 +5973,7 @@ export struct DesktopNativePluginSurface {
     this.sendInputOverlayStateIfNeeded();
     this.pushNodeGeometryOnDocument();
     if (this.inputTriggerMode()) { this.sendInputTriggerUpdate(); }
+    this.syncCompatShadowSubscription?.();
     this.startPolling();
     if (initial.length > 0) { this.consume(initial); }
     else { this.poll().catch((): void => {}); }
@@ -6330,6 +6558,7 @@ export struct DesktopNativePluginSurface {
       return;
     }
     if (!snapshot.ready) {
+      if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { this.releaseCompatShadow?.(); }
       // 第三方菜单独占：空表是第三方菜单的正常结论，**不**退回 `shell-overlay`；
       // 保持原生菜单旧模式，按既有"已就绪但无行"的本地表现承接。
       if (this.nativeMenuMode() && snapshot.error === 'menu-empty' && this.thirdPartyMenuOnly) {
@@ -6364,6 +6593,7 @@ export struct DesktopNativePluginSurface {
     if (this.catalogReady !== true) { this.catalogReady = true; }
     const closeFocusNeededBefore: boolean = this.commandCloseFocusNeeded();
     if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
+    this.syncCompatShadowSubscription?.();
     if (this.cordisPending) { this.cordisPending = false; }
     // 命令卡片在 ready 之前画不出来：首份 ready 快照才是卡片真正可交互的时刻。
     // 若此时没有任何可用行（如原版 /model 空态），把焦点交给原生 Close，物理 Esc 才有落点。
@@ -7290,6 +7520,7 @@ export struct DesktopNativePluginSurface {
     // user-actions 的 onClose 只会收回行宽，仍需先使文档世代失效，阻止迟到的回执重新点亮。
     if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
     this.inputOverlayTimeoutWhileHidden = false;
+    this.releaseCompatShadow?.();
     this.stop();
     this.documentEpoch++;
     this.revision++;
@@ -8148,6 +8379,7 @@ export struct DesktopNativePluginSurface {
 
   /** 原生菜单形态下页面只承载原版提示 / 弹窗：可见性完全由 overlayVisible 决定（即使 ready=false）。 */
   private webOpacity(): number {
+    if (this.compatShadowCovering?.() === true) { return 0; }
     if (this.mode === 'shell-slots') { return this.inspectorInteractive() ? 1 : 0; }
     // 槽位贡献只在实测高度 > 0 时露出：未就绪 / 不可隔离保持透明，等宿主退兜底。
     if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0 ? 1 : 0; }
@@ -8188,6 +8420,7 @@ export struct DesktopNativePluginSurface {
 
   /** 输入默认交给原生菜单行；只有原版浮层声明可交互时才由页面接管。 */
   private webHitTest(): HitTestMode {
+    if (this.compatShadowCovering?.() === true) { return HitTestMode.None; }
     if (this.mode === 'shell-slots') { return this.inspectorInteractive() ? HitTestMode.Default : HitTestMode.None; }
     // R24：隐藏探针面 / pointer-passive 整壳槽不接命中（宿主包装 hitTestBehavior(None) 的内层兜底）。
     if (this.hiddenProbeSurface) { return HitTestMode.None; }
@@ -8241,6 +8474,7 @@ export struct DesktopNativePluginSurface {
   }
 
   private webAccessible(): boolean {
+    if (this.compatShadowCovering?.() === true) { return false; }
     if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }
     // R24：隐藏探针面永不进入无障碍树（加载 / 回报链路不变）。
     if (this.hiddenProbeSurface) { return false; }
@@ -8292,6 +8526,7 @@ export struct DesktopNativePluginSurface {
    * 其它宿主形态保持默认可聚焦。
    */
   private webFocusable(): boolean {
+    if (this.compatShadowCovering?.() === true) { return false; }
     if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }
     // R24：隐藏探针面（1vp 自举目录面）不占 Tab 序；加载与回调不依赖焦点，保持 enabled 不变。
     if (this.hiddenProbeSurface) { return false; }
@@ -8594,7 +8829,7 @@ export struct DesktopNativePluginSurface {
       .accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')
       .javaScriptAccess(true)
       .javaScriptProxy({ object: this.inputOverlayBridge, name: '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__',
-        methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : [], controller: this.controller })
+        methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : (this.settingsCompatProxyMethods?.() ?? []), controller: this.controller })
       .domStorageAccess(true)
       .databaseAccess(false)
       .fileAccess(false)
@@ -8630,6 +8865,7 @@ export struct DesktopNativePluginSurface {
             this.blankReason.length > 0 ? this.blankReason : 'normal-blank');
           return;
         }
+        this.releaseCompatShadow?.();
         this.stop();
         this.documentEpoch++;
         if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
@@ -9025,6 +9261,22 @@ export struct DesktopNativePluginSurface {
         }
         if (this.surfaceState !== STATE_UNAVAILABLE) {
           this.pageWeb()
+        }
+        // R52-1：通用兼容影子镜像（默认关）。仅开关开启 + 宿主下发当前世代 ready 树时覆盖在同尺寸 C 上；
+        // 此时 C 仍在原处同尺寸存活（只摘可见性/命中/焦点/读屏，不销毁、不新建第二份 WebView），
+        // unsupported / error / 协议异常时 compatShadowCovering() 为假，C 立即按 R51 原样可见。
+        if (this.compatShadowCovering()) {
+          Stack() {
+            CompatMirrorSurface({
+              mirrorEnabled: true,
+              tree: this.compatShadowTree,
+              onCompatAction: (action: CompatAction): void => { this.compatMirrorAction(action); },
+              onCompatFallback: (reason: string): void => { this.compatSurfaceFallback(`mirror:${reason}`); }
+            })
+          }
+          .width('100%').height('100%')
+          .backgroundColor($r('app.color.desktop_surface_layer1'))
+          .hitTestBehavior(HitTestMode.Default)
         }
         // 用户四子槽是"就地透明投影"：加载期不画居中卡，气泡原样可见，就绪后页面自己上屏。
         if (!this.inputOverlayMode() && !this.fileViewerMode() && !this.inlineMode() && !this.approvalSurfaceMode() &&

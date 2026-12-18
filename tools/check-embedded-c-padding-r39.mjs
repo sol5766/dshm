@@ -358,8 +358,8 @@ function selfTest(data) {
       expect: /\[R35\]/,
       mutate: (d) => ({ ...d,
         pane: replaceOnce(d.pane,
-          '        embeddedRecoveryHost: true,\n        reloadToken: this.pluginReloadToken\n',
-          '        embeddedRecoveryHost: true\n') }),
+          '        embeddedRecoveryHost: true,\n        reloadToken: this.pluginReloadToken,\n',
+          '        embeddedRecoveryHost: true,\n') }),
     },
     {
       name: '旧 R36 回退：接口 WebUI 支不再复用常驻 C 列内接口 chrome',

@@ -6,8 +6,9 @@
  * 用裁剪后的设置子图（18 包种子闭包 + 第三方 client + 极小宿主工厂）渲染同样的设置桥。
  *
  * 约束：
- *   · 特征开关 `DESKTOP_SETTINGS_LITE_ENABLED` 默认 **false**（先安全）：未开启时所有
- *     入口函数返回空串，`DesktopNativePluginSurface` / `SettingsPane` 行为与 R50 完全一致；
+ *   · 特征开关 `DESKTOP_SETTINGS_LITE_ENABLED` 默认 **true**（R52-5 真机验证通过后默认启用
+ *     lite）；关闭时所有入口函数返回空串，`DesktopNativePluginSurface` / `SettingsPane`
+ *     行为回退到原完整页（R50 等价）；
  *   · 只接受与 `launchUrl` 同源、无内嵌凭据、路径严格等于 `/__dshm/settings-lite` 的
  *     http(s) 地址；其它一律返回空串（回退原地址）；
  *   · lite 地址不带 token / query，认证依赖同源会话 cookie（webserver auth=required），
@@ -17,8 +18,8 @@
  */
 import { url } from '@kit.ArkTS';
 
-/** 轻量设置专用入口特征开关：默认 false（安全；开启前所有地方保持原完整页行为）。 */
-export const DESKTOP_SETTINGS_LITE_ENABLED: boolean = false;
+/** 轻量设置专用入口特征开关：默认 true（R52-5 真机通过默认启用 lite；关闭即回退原完整页）。 */
+export const DESKTOP_SETTINGS_LITE_ENABLED: boolean = true;
 /** 宿主插件注册的同源路由（`dshm-settings-lite/lib/index.js` 的 LITE_ROUTE）。 */
 export const DESKTOP_SETTINGS_LITE_ROUTE: string = '/__dshm/settings-lite';
 /**

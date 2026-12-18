@@ -1376,3 +1376,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：lite 临时 true 时 1.4s 截图已显示 bindSheet 原生账号页，但点 DevEco 5s 仍加载、15s 显示“插件设置页加载失败，请重试”，未能可感回退原版页面 → 结论 lite 首次真机未通过；lead 恢复 default false，重装后 bindSheet 设置正常显示（`06-settings-final-retry.png`）。T2/T3/T1/UI 修复未逐项真机视觉；T4 runtime 接线/CompatUI 启用、lite 路由 debug 留后续。
 - **仍开放**：通用兼容层 T4/T5（C 影子承载、compatPush 接线、运行时/回退/门禁），lite 失败原因/回退增强，UI 修复包圆角/颜色的真机逐屏验收；全仓性能其它热点（语言第二份 WebUI 等）。
 - **证据**：`dist/acceptance/20261219-r50-*`、`...r51-*`、`dist/acceptance/20261219-r51-device/verification.md`、`agent-tasks-r51/`。
+
+### 2026-12-19 第 52 轮（新目标第 2 轮，续一百三十一）：T4 单 C 影子运行时、lite 真机修复并默认启用、UI F
+
+- **T4**：`DesktopCompatRuntimeCoordinator.ets` 新协调器（CompatUI v1→中性模型、compatPush 信封、动作回发、订阅/退订/回退、默认 `DESKTOP_COMPAT_SHADOW_ENABLED=false`）；`DesktopNativePluginSurface` 在既有单一 javaScriptProxy 增 `compatPush` 并支持影子 C/CompatMirrorSurface（摘 opacity/命中/焦点/读屏但不销毁不新建 WebView）；SettingsPane 生命周期收敛；新 gate check-compat-shadow-r52。未启用真机，T4 只是 M2 管线/宿主接通。
+- **lite 修复**：主机端漏 `dsh-client-ui-sidebar-right` 支持闭包，导致 dshm-native-plugin-surface Cordis PENDING、snapshot 永不 ready；R52-2 增加 support 5 包闭包（缺则 404 回退）、collectIndexInjections/extraRows、诊断日志；核心重打 sha `50d2aa66…`。真机 lite=true 默认构建后，bindSheet 重试一次打开，DevEco Code 页面成功显示“华为账号”登录/额度/模型（`03-deveco-4000ms.png`），插件接口分区也正常（`04-plugin-interface-lite.png`）；R52-5 把 **lite 默认改为 true** 并同步 gate（新 `check-settings-lite-default-r52`）。
+- **UI F**：Workspace 行操作钮/新会话快捷钮 24×24/r4/图标14/负 margin 动作槽，保留焦点/点击/工作区逻辑；新 gate check-ui-workspace-row-r52。
+- **收口**：3 新 gate（R52-4）后全量 680 步/696 调用，670 通过/10 环境基线；lite 默认门禁新增后最终 **682 步/698 调用，672 通过/10 环境基线**（R52 零新增）；inventory 685 步/392 脚本/456 check；相关 77 命令 rc=0；3 `.ets` 0 error。构建 lite=true default 37.770s、phone 19.786s；Host 7599→7615；身份 git 恢复默认。
+- **仍开放**：T4 默认 false 镜像/影子真机（需显式打开）、UI F/其余 UI 修复逐屏真机视觉、lite 回退注入真机、10 环境基线及其它性能热点。
+- **证据**：`dist/acceptance/20261219-r52-*`、`20261219-r52-device/`、`agent-tasks-r52/`。
