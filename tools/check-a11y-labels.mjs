@@ -311,7 +311,8 @@ function judge(root) {
       expectMatch(t, rel, /import \{ accessibility \} from '@kit\.AccessibilityKit';/,
         '动态播报所需的 AccessibilityKit 导入', problems);
       expectMatch(t, rel,
-        /}\.key\(key\)\.height\(34\)\.borderRadius\(Radius\.S\)\.constraintSize\(\{ maxWidth: 250 \}\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\.accessibilityDescription\(label\)/,
+        // R51 F17：Voice Selector 改 WebUI `.preferences select` 几何（h34 / pad 0 10 / r6 / 0.5 hairline 描边 / 去 systemMaterial），字段名链不断。
+        /}\.key\(key\)\.height\(34\)\.padding\(\{ left: 10, right: 10 \}\)\.borderRadius\(6\)(?:\s*\/\/ token-exempt:[^\n]*)?[\s\S]{0,220}?\.constraintSize\(\{ maxWidth: 250 \}\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\.accessibilityDescription\(label\)/,
         'Selector 字段名（accessibilityDescription）', problems);
       if (!watched(t, 'connectionProblemChanged', /connectionProblem/)) {
         problems.push(`✗ ${rel}：connectionProblem 未挂 @Watch('connectionProblemChanged')`);

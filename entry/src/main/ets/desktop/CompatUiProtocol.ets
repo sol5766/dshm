@@ -1,0 +1,1277 @@
+/**
+ * R51-2 / T2：通用 `CompatUI v1` 节点协议（只含数据、校验与纯函数）。
+ *
+ * 边界（对齐 R50-1 §4.2–4.5 与 R50-4 §2.1）：
+ *  - 这里**不**认识 hostcore / DOM / WebView / 网络；只做版本化信封、节点白名单、
+ *    上限校验、未知/超限/非法协议 → `unsupported`（调用方据此回退原版 WebView）。
+ *  - 节点用扁平数组 + `parentId` 组织（ArkTS 友好，避免深层动态对象），渲染层按
+ *    `id + kind` 的稳定键增量复用槽位，属性变化原地更新，不重建节点与焦点。
+ *  - 字符串、节点数、深度、选项数、整树 JSON 字节长度都有硬上限，并在解析端再次校验；
+ *    超限一律回退（`status: 'unsupported'`），不静默截断成半真半假的界面。
+ *  - `secret` 字段禁止携带明文值进入树（防凭据进入树/日志）。
+ *
+ * 传输信封（v1）：
+ *   hello  { v, surfaceId, kind, sectionId?, channelKey?, widthVp, heightVp, revision }
+ *   tree   { v, surfaceId, seq, generation, status, title?, nodes[], fallbackReason?, scrollHint? }
+ *   patch  { v, surfaceId, seq, generation, upserts[], removedIds[] }
+ *   action { v, surfaceId, seq, nodeId, type, value?, editingSeq? }
+ *   ack    { v, surfaceId, seq, accepted, error? }
+ *
+ * 节点 `kind` → ArkUI 控件映射见 `COMPAT_KIND_MAPPING`；`state` 是枚举数组
+ * （disabled / readOnly / invalid / loading / required），`semantic` 是
+ * primary / secondary / danger，`action` 是 click / toggle / select / edit /
+ * link / retry / openOriginal。
+ */
+
+import {
+  getArray,
+  getField,
+  getNumber,
+  getString,
+  isRecord,
+  parseJson
+} from 'connection';
+
+/** 协议版本：仅接受 v1（失配即 unsupported 回退）。 */
+export const COMPAT_UI_PROTOCOL_VERSION: number = 1;
+
+/** 单棵树最多节点数（含容器）；超限回退（R50-4 §2.1 建议 ≤256）。 */
+export const COMPAT_UI_MAX_NODES: number = 256;
+/** 单节点 `options` 上限。 */
+export const COMPAT_UI_MAX_OPTIONS: number = 64;
+/** 任意字符串字段（label / description / placeholder / 选项文本等）上限。 */
+export const COMPAT_UI_MAX_STRING: number = 2048;
+/** 整份 tree JSON 的字符数上限（64 KiB）；超限回退。 */
+export const COMPAT_UI_MAX_TREE_JSON_CHARS: number = 65536;
+/** 稳定 id / parentId 上限。 */
+export const COMPAT_UI_MAX_ID: number = 128;
+/** 任意节点到根的层级上限（根为 0）。 */
+export const COMPAT_UI_MAX_DEPTH: number = 24;
+/**
+ * 布局容器（section / card / list）嵌套上限：root 容器算第 1 层，容器内再放容器算第 2 层；
+ * 更深容器由校验判 `container-too-deep` → unsupported 回退（渲染层按卡片分段平铺）。
+ * `row` 是字段壳层，不计入布局容器深度。
+ */
+export const COMPAT_UI_MAX_CONTAINER_DEPTH: number = 2;
+/** 单个 patch 最多移除的 id 数。 */
+export const COMPAT_UI_MAX_PATCH_REMOVED: number = 256;
+/** fallbackReason 诊断串上限（只放短码/短原因，不放页面正文）。 */
+export const COMPAT_UI_MAX_REASON: number = 192;
+
+/** tree / 渲染状态白名单。 */
+export const COMPAT_TREE_STATUSES: string[] = ['loading', 'ready', 'unsupported', 'error'];
+
+/** 节点状态白名单（R50-1 §4.2 `state`）。 */
+export const COMPAT_NODE_STATES: string[] = ['disabled', 'readOnly', 'invalid', 'loading', 'required'];
+
+/** 原生 → 影子运行时动作白名单（R50-1 §4.2 `action`）。 */
+export const COMPAT_ACTION_TYPES: string[] = ['click', 'toggle', 'select', 'edit', 'link', 'retry', 'openOriginal'];
+
+/** 语义色调白名单。 */
+export const COMPAT_SEMANTICS: string[] = ['primary', 'secondary', 'danger'];
+
+/** 容器类节点（含字段壳 `row`）。 */
+export const COMPAT_CONTAINER_KINDS: string[] = ['section', 'card', 'list', 'row'];
+
+/** 布局容器类节点（计入 `COMPAT_UI_MAX_CONTAINER_DEPTH`）。 */
+export const COMPAT_LAYOUT_CONTAINER_KINDS: string[] = ['section', 'card', 'list'];
+
+/** 渲染器落地的 ArkUI 控件类别；`Unsupported` 表示协议不认识 → 整 surface 回退。 */
+export enum CompatControl {
+  Section = 1,
+  Card,
+  List,
+  Row,
+  Text,
+  Heading,
+  Divider,
+  Switch,
+  Select,
+  TextInput,
+  Textarea,
+  Slider,
+  Button,
+  Link,
+  Notice,
+  Loading,
+  Error,
+  Empty,
+  Unsupported
+}
+
+/** 一条 `kind` 映射记录（供门禁核对协议表与渲染器实现一致）。 */
+export interface CompatKindMapping {
+  kind: string;
+  control: CompatControl;
+  arkui: string;
+}
+
+/**
+ * `CompatNode.kind` → ArkUI 控件映射（唯一真源）。
+ * 未知 kind 不在表里：`compatControlOf` 返回 `CompatControl.Unsupported`，
+ * 解析端据此产出 `status: 'unsupported'`，调用方回退 WebView。
+ */
+export const COMPAT_KIND_MAPPING: CompatKindMapping[] = [
+  { kind: 'section', control: CompatControl.Section, arkui: 'Column/Text' },
+  { kind: 'card', control: CompatControl.Card, arkui: 'Column/Text' },
+  { kind: 'list', control: CompatControl.List, arkui: 'Column/ForEach' },
+  { kind: 'row', control: CompatControl.Row, arkui: 'Row/SettingRowShell' },
+  { kind: 'text', control: CompatControl.Text, arkui: 'Text' },
+  { kind: 'heading', control: CompatControl.Heading, arkui: 'Text' },
+  { kind: 'divider', control: CompatControl.Divider, arkui: 'Divider' },
+  { kind: 'switch', control: CompatControl.Switch, arkui: 'Toggle(ToggleType.Switch)' },
+  { kind: 'select', control: CompatControl.Select, arkui: 'Button+Menu(desktopSettingsChoiceMenu)' },
+  { kind: 'text-input', control: CompatControl.TextInput, arkui: 'TextInput' },
+  { kind: 'textarea', control: CompatControl.Textarea, arkui: 'TextArea' },
+  { kind: 'slider', control: CompatControl.Slider, arkui: 'Slider' },
+  { kind: 'button', control: CompatControl.Button, arkui: 'Button(Normal)' },
+  { kind: 'link', control: CompatControl.Link, arkui: 'Button(Normal/TEXTUAL)' },
+  { kind: 'notice', control: CompatControl.Notice, arkui: 'Notice/Column' },
+  { kind: 'loading', control: CompatControl.Loading, arkui: 'LoadingProgress' },
+  { kind: 'error', control: CompatControl.Error, arkui: 'Error/Column+Button' },
+  { kind: 'empty', control: CompatControl.Empty, arkui: 'Text' }
+];
+
+/** wire `kind` → 控件类别；未知/空 → `CompatControl.Unsupported`。 */
+export function compatControlOf(kind: string): CompatControl {
+  for (let i = 0; i < COMPAT_KIND_MAPPING.length; i++) {
+    if (COMPAT_KIND_MAPPING[i].kind === kind) {
+      return COMPAT_KIND_MAPPING[i].control;
+    }
+  }
+  return CompatControl.Unsupported;
+}
+
+/** 该节点类别是否是「左侧 label/description + 右侧控件」的字段壳。 */
+export function compatControlIsField(control: CompatControl): boolean {
+  return control === CompatControl.Switch || control === CompatControl.Select ||
+    control === CompatControl.TextInput || control === CompatControl.Textarea ||
+    control === CompatControl.Slider;
+}
+
+// ───────────────────────────── DTO ─────────────────────────────
+
+export interface CompatNodeOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export interface CompatNode {
+  /** 稳定语义 id（不透明，禁止纯全局序号；解析端只校验长度/唯一性）。 */
+  id: string;
+  /** 父节点 id；根节点为空串。 */
+  parentId: string;
+  /** `COMPAT_KIND_MAPPING` 里的 kind。 */
+  kind: string;
+  label: string;
+  description?: string;
+  /** switch=boolean；slider=number；select/text-input/textarea 等=string。 */
+  value?: boolean | string | number;
+  options?: CompatNodeOption[];
+  placeholder?: string;
+  state?: string[];
+  semantic?: string;
+  action?: string;
+  secret?: boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+}
+
+export interface CompatTree {
+  v: number;
+  surfaceId: string;
+  seq: number;
+  generation: number;
+  status: string;
+  title?: string;
+  nodes: CompatNode[];
+  fallbackReason?: string;
+  scrollHint?: string;
+}
+
+export interface CompatPatch {
+  v: number;
+  surfaceId: string;
+  seq: number;
+  generation: number;
+  upserts: CompatNode[];
+  removedIds: string[];
+}
+
+export interface CompatHello {
+  v: number;
+  surfaceId: string;
+  kind: string;
+  sectionId?: string;
+  channelKey?: string;
+  widthVp: number;
+  heightVp: number;
+  revision: number;
+}
+
+/** 原生 → 影子运行时的 typed action（由上层注入回调发送，渲染器不碰 hostcore/DOM）。 */
+export interface CompatAction {
+  v: number;
+  surfaceId: string;
+  seq: number;
+  nodeId: string;
+  type: string;
+  value?: boolean | string | number;
+  editingSeq?: number;
+}
+
+export interface CompatAck {
+  v: number;
+  surfaceId: string;
+  seq: number;
+  accepted: boolean;
+  error?: string;
+}
+
+/** 整树解析结果：`tree` 永远可用——失败时是合成的 `status: 'unsupported'` 回退树。 */
+export interface CompatTreeParseResult {
+  ok: boolean;
+  tree: CompatTree;
+  code: string;
+  reason: string;
+  nodeCount: number;
+  maxDepth: number;
+}
+
+export interface CompatPatchParseResult {
+  ok: boolean;
+  patch?: CompatPatch;
+  code: string;
+  reason: string;
+}
+
+/** 渲染层一行（由 `compatRenderRows` 从扁平节点树派生；不修改原树）。 */
+export interface CompatRenderRow {
+  node: CompatNode;
+  control: CompatControl;
+  /** 布局容器缩进深度（section/card/list 计入；row 不计）。 */
+  depth: number;
+  /** 生效标签：自身为空时继承字段壳 `row` 父节点的标签（SettingRow shell）。 */
+  label: string;
+  description: string;
+  /** 是否属于某个 `card`（卡片分段背景）。 */
+  inCard: boolean;
+  cardFirst: boolean;
+  cardLast: boolean;
+  /** 卡片分组 id（空串 = 不在卡片里）。 */
+  cardId: string;
+}
+
+// ───────────────────────────── 基础小工具 ─────────────────────────────
+
+function clampReason(reason: string): string {
+  return reason.length > COMPAT_UI_MAX_REASON ? reason.substring(0, COMPAT_UI_MAX_REASON) : reason;
+}
+
+function failText(code: string, reason: string): string {
+  const body: string = reason.length > 0 ? `${code}:${reason}` : code;
+  return clampReason(body);
+}
+
+/** 合成 unsupported 回退树：节点为空，带短诊断；调用方收到后应回退原版 WebView。 */
+export function compatFallbackTree(surfaceId: string, seq: number, generation: number, reason: string): CompatTree {
+  const safeId: string = surfaceId.length > COMPAT_UI_MAX_ID ? surfaceId.substring(0, COMPAT_UI_MAX_ID) : surfaceId;
+  const tree: CompatTree = {
+    v: COMPAT_UI_PROTOCOL_VERSION,
+    surfaceId: safeId,
+    seq: seq,
+    generation: generation,
+    status: 'unsupported',
+    nodes: []
+  };
+  tree.fallbackReason = clampReason(reason);
+  return tree;
+}
+
+/** 空载入态（surface 默认未启用/尚未收到树时使用，不渲染任何原生业务节点）。 */
+export function compatIdleTree(): CompatTree {
+  return {
+    v: COMPAT_UI_PROTOCOL_VERSION,
+    surfaceId: '',
+    seq: 0,
+    generation: 0,
+    status: 'loading',
+    nodes: []
+  };
+}
+
+function treeFail(surfaceId: string, seq: number, generation: number, code: string,
+  reason: string): CompatTreeParseResult {
+  const full: string = failText(code, reason);
+  return {
+    ok: false,
+    tree: compatFallbackTree(surfaceId, seq, generation, full),
+    code: code,
+    reason: clampReason(reason),
+    nodeCount: 0,
+    maxDepth: 0
+  };
+}
+
+interface CompatOptionalText {
+  present: boolean;
+  valid: boolean;
+  value: string;
+}
+
+function optionalText(source: Object, key: string): CompatOptionalText {
+  const field: Object | undefined = getField(source, key);
+  if (field === undefined || field === null) {
+    return { present: false, valid: true, value: '' };
+  }
+  if (typeof field !== 'string') {
+    return { present: true, valid: false, value: '' };
+  }
+  const text: string = field as string;
+  if (text.length > COMPAT_UI_MAX_STRING) {
+    return { present: true, valid: false, value: '' };
+  }
+  return { present: true, valid: true, value: text };
+}
+
+interface CompatOptionalNumber {
+  present: boolean;
+  valid: boolean;
+  value: number;
+}
+
+function optionalNumber(source: Object, key: string): CompatOptionalNumber {
+  const field: Object | undefined = getField(source, key);
+  if (field === undefined || field === null) {
+    return { present: false, valid: true, value: 0 };
+  }
+  if (typeof field !== 'number') {
+    return { present: true, valid: false, value: 0 };
+  }
+  const num: number = field as number;
+  if (!isFinite(num)) {
+    return { present: true, valid: false, value: 0 };
+  }
+  return { present: true, valid: true, value: num };
+}
+
+interface CompatEnvelopeCheck {
+  ok: boolean;
+  code: string;
+  reason: string;
+  surfaceId: string;
+  seq: number;
+  generation: number;
+}
+
+/** 校验 patch/action 共用的信封四件套：v=1 / surfaceId / seq / generation。 */
+function checkEnvelope(raw: Object): CompatEnvelopeCheck {
+  const v: number | undefined = getNumber(raw, 'v');
+  const surfaceId: string | undefined = getString(raw, 'surfaceId');
+  const seq: number | undefined = getNumber(raw, 'seq');
+  const generation: number | undefined = getNumber(raw, 'generation');
+  const safeId: string = surfaceId !== undefined && surfaceId.length <= COMPAT_UI_MAX_ID ? surfaceId : '';
+  const safeSeq: number = seq !== undefined && Number.isInteger(seq) && seq >= 0 ? seq : 0;
+  const safeGen: number = generation !== undefined && Number.isInteger(generation) && generation >= 0 ? generation : 0;
+  if (v !== COMPAT_UI_PROTOCOL_VERSION) {
+    return { ok: false, code: 'unsupported-version', reason: `${v ?? -1}`, surfaceId: safeId, seq: safeSeq, generation: safeGen };
+  }
+  if (surfaceId === undefined || surfaceId.length === 0 || surfaceId.length > COMPAT_UI_MAX_ID) {
+    return { ok: false, code: 'invalid-surface', reason: '', surfaceId: safeId, seq: safeSeq, generation: safeGen };
+  }
+  if (seq === undefined || !Number.isInteger(seq) || seq < 0) {
+    return { ok: false, code: 'invalid-seq', reason: '', surfaceId: safeId, seq: safeSeq, generation: safeGen };
+  }
+  if (generation === undefined || !Number.isInteger(generation) || generation < 0) {
+    return { ok: false, code: 'invalid-generation', reason: '', surfaceId: safeId, seq: safeSeq, generation: safeGen };
+  }
+  return { ok: true, code: 'ok', reason: '', surfaceId: surfaceId, seq: seq, generation: generation };
+}
+
+// ───────────────────────────── 节点解析 ─────────────────────────────
+
+interface CompatNodeParse {
+  ok: boolean;
+  node?: CompatNode;
+  code: string;
+  reason: string;
+}
+
+function nodeFail(code: string, reason: string): CompatNodeParse {
+  return { ok: false, code: code, reason: clampReason(reason) };
+}
+
+function parseNodeState(raw: Object): string[] | undefined {
+  const field: Object | undefined = getField(raw, 'state');
+  if (field === undefined || field === null) {
+    return [];
+  }
+  const rawStates: string[] = [];
+  if (typeof field === 'string') {
+    rawStates.push(field as string);
+  } else if (Array.isArray(field)) {
+    const list: Object[] = field as Object[];
+    for (let i = 0; i < list.length; i++) {
+      if (typeof list[i] !== 'string') {
+        return undefined;
+      }
+      rawStates.push(list[i] as string);
+    }
+  } else {
+    return undefined;
+  }
+  const out: string[] = [];
+  for (let i = 0; i < rawStates.length; i++) {
+    const token: string = rawStates[i];
+    if (COMPAT_NODE_STATES.indexOf(token) < 0) {
+      return undefined;
+    }
+    if (out.indexOf(token) < 0) {
+      out.push(token);
+    }
+  }
+  return out;
+}
+
+function parseNodeOptions(raw: Object): CompatNodeOption[] | undefined {
+  const field: Object | undefined = getField(raw, 'options');
+  if (field === undefined || field === null) {
+    return [];
+  }
+  if (!Array.isArray(field)) {
+    return undefined;
+  }
+  const list: Object[] = field as Object[];
+  if (list.length > COMPAT_UI_MAX_OPTIONS) {
+    return undefined;
+  }
+  const out: CompatNodeOption[] = [];
+  const seen: string[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const item: Object = list[i];
+    if (!isRecord(item)) {
+      return undefined;
+    }
+    const value: string | undefined = getString(item, 'value');
+    const label: string | undefined = getString(item, 'label');
+    if (value === undefined || value.length === 0 || value.length > COMPAT_UI_MAX_STRING) {
+      return undefined;
+    }
+    if (label === undefined || label.length > COMPAT_UI_MAX_STRING) {
+      return undefined;
+    }
+    if (seen.indexOf(value) >= 0) {
+      return undefined;
+    }
+    const disabledField: Object | undefined = getField(item, 'disabled');
+    if (disabledField !== undefined && disabledField !== null && typeof disabledField !== 'boolean') {
+      return undefined;
+    }
+    const option: CompatNodeOption = { value: value, label: label };
+    if (disabledField === true) {
+      option.disabled = true;
+    }
+    seen.push(value);
+    out.push(option);
+  }
+  return out;
+}
+
+/**
+ * 解析单个节点（严格白名单 + 上限 + kind 对应值类型 + secret 禁止携带明文值）。
+ * 任何不合规都返回明确 code，由上层转成整 surface 的 `unsupported` 回退树。
+ */
+function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
+  if (!isRecord(raw)) {
+    return nodeFail('invalid-node', '');
+  }
+  const id: string | undefined = getString(raw, 'id');
+  if (id === undefined || id.length === 0 || id.length > COMPAT_UI_MAX_ID) {
+    return nodeFail('invalid-id', '');
+  }
+  if (seen.has(id)) {
+    return nodeFail('duplicate-id', id);
+  }
+  const kind: string | undefined = getString(raw, 'kind');
+  if (kind === undefined || kind.length === 0) {
+    return nodeFail('missing-kind', id);
+  }
+  if (kind === 'unsupported') {
+    return nodeFail('unsupported-node', id);
+  }
+  const control: CompatControl = compatControlOf(kind);
+  if (control === CompatControl.Unsupported) {
+    return nodeFail('unknown-kind', kind);
+  }
+  const parentField: Object | undefined = getField(raw, 'parentId');
+  let parentId: string = '';
+  if (parentField !== undefined && parentField !== null) {
+    if (typeof parentField !== 'string') {
+      return nodeFail('invalid-parent', id);
+    }
+    parentId = parentField as string;
+    if (parentId.length > COMPAT_UI_MAX_ID) {
+      return nodeFail('invalid-parent', id);
+    }
+  }
+  if (parentId.length > 0 && parentId === id) {
+    return nodeFail('cycle', id);
+  }
+  const labelField: CompatOptionalText = optionalText(raw, 'label');
+  if (!labelField.valid) {
+    return nodeFail('string-too-long', id);
+  }
+  const descriptionField: CompatOptionalText = optionalText(raw, 'description');
+  if (!descriptionField.valid) {
+    return nodeFail('string-too-long', id);
+  }
+  const placeholderField: CompatOptionalText = optionalText(raw, 'placeholder');
+  if (!placeholderField.valid) {
+    return nodeFail('string-too-long', id);
+  }
+  const states: string[] | undefined = parseNodeState(raw);
+  if (states === undefined) {
+    return nodeFail('invalid-state', id);
+  }
+  const semanticField: CompatOptionalText = optionalText(raw, 'semantic');
+  if (!semanticField.valid) {
+    return nodeFail('string-too-long', id);
+  }
+  if (semanticField.present && COMPAT_SEMANTICS.indexOf(semanticField.value) < 0) {
+    return nodeFail('invalid-semantic', id);
+  }
+  const actionField: CompatOptionalText = optionalText(raw, 'action');
+  if (!actionField.valid) {
+    return nodeFail('string-too-long', id);
+  }
+  if (actionField.present && COMPAT_ACTION_TYPES.indexOf(actionField.value) < 0) {
+    return nodeFail('invalid-action', id);
+  }
+  const secretField: Object | undefined = getField(raw, 'secret');
+  if (secretField !== undefined && secretField !== null && typeof secretField !== 'boolean') {
+    return nodeFail('invalid-secret-flag', id);
+  }
+  const secret: boolean = secretField === true;
+  const optionsFieldCheck: Object | undefined = getField(raw, 'options');
+  if (optionsFieldCheck !== undefined && optionsFieldCheck !== null && Array.isArray(optionsFieldCheck) &&
+    (optionsFieldCheck as Object[]).length > COMPAT_UI_MAX_OPTIONS) {
+    return nodeFail('too-many-options', id);
+  }
+  const options: CompatNodeOption[] | undefined = parseNodeOptions(raw);
+  if (options === undefined) {
+    return nodeFail('invalid-options', id);
+  }
+
+  const valueField: Object | undefined = getField(raw, 'value');
+  const valuePresent: boolean = valueField !== undefined && valueField !== null;
+  let hasValue: boolean = false;
+  let value: boolean | string | number = false;
+
+  if (control === CompatControl.Switch) {
+    if (!valuePresent) {
+      value = false;
+      hasValue = true;
+    } else if (typeof valueField === 'boolean') {
+      value = valueField as boolean;
+      hasValue = true;
+    } else {
+      return nodeFail('invalid-value', id);
+    }
+  } else if (control === CompatControl.Slider) {
+    const minField: CompatOptionalNumber = optionalNumber(raw, 'min');
+    const maxField: CompatOptionalNumber = optionalNumber(raw, 'max');
+    const stepField: CompatOptionalNumber = optionalNumber(raw, 'step');
+    if (!minField.valid || !maxField.valid || !stepField.valid) {
+      return nodeFail('invalid-range', id);
+    }
+    if (valuePresent) {
+      if (typeof valueField !== 'number') {
+        return nodeFail('invalid-value', id);
+      }
+      if (!isFinite(valueField as number)) {
+        return nodeFail('invalid-value', id);
+      }
+      value = valueField as number;
+      hasValue = true;
+    }
+  } else if (control === CompatControl.Select) {
+    if (options.length === 0) {
+      return nodeFail('missing-options', id);
+    }
+    if (valuePresent) {
+      if (typeof valueField !== 'string') {
+        return nodeFail('invalid-value', id);
+      }
+      const selected: string = valueField as string;
+      if (selected.length > COMPAT_UI_MAX_STRING) {
+        return nodeFail('string-too-long', id);
+      }
+      if (selected.length > 0) {
+        let known: boolean = false;
+        for (let i = 0; i < options.length; i++) {
+          if (options[i].value === selected) {
+            known = true;
+            break;
+          }
+        }
+        if (!known) {
+          return nodeFail('select-value-missing', id);
+        }
+      }
+      value = selected;
+      hasValue = true;
+    } else {
+      value = '';
+      hasValue = true;
+    }
+  } else if (control === CompatControl.TextInput || control === CompatControl.Textarea) {
+    if (valuePresent) {
+      if (typeof valueField !== 'string') {
+        return nodeFail('invalid-value', id);
+      }
+      const text: string = valueField as string;
+      if (text.length > COMPAT_UI_MAX_STRING) {
+        return nodeFail('string-too-long', id);
+      }
+      if (secret && text.length > 0) {
+        // 密码/凭据明文不得进入树（也不得进日志）；只允许空值 + secret 标记。
+        return nodeFail('secret-value-leak', id);
+      }
+      value = text;
+      hasValue = true;
+    }
+  } else if (valuePresent) {
+    if (typeof valueField === 'string') {
+      const text: string = valueField as string;
+      if (text.length > COMPAT_UI_MAX_STRING) {
+        return nodeFail('string-too-long', id);
+      }
+      value = text;
+      hasValue = true;
+    } else if (typeof valueField === 'number' || typeof valueField === 'boolean') {
+      value = valueField as number | boolean;
+      hasValue = true;
+    } else {
+      return nodeFail('invalid-value', id);
+    }
+  }
+
+  const node: CompatNode = { id: id, parentId: parentId, kind: kind, label: labelField.value };
+  if (descriptionField.present) {
+    node.description = descriptionField.value;
+  }
+  if (placeholderField.present) {
+    node.placeholder = placeholderField.value;
+  }
+  if (states.length > 0) {
+    node.state = states;
+  }
+  if (semanticField.present) {
+    node.semantic = semanticField.value;
+  }
+  if (actionField.present) {
+    node.action = actionField.value;
+  }
+  if (secret) {
+    node.secret = true;
+  }
+  if (options.length > 0) {
+    node.options = options;
+  }
+  if (hasValue) {
+    node.value = value;
+  }
+  if (control === CompatControl.Slider) {
+    const minField: CompatOptionalNumber = optionalNumber(raw, 'min');
+    const maxField: CompatOptionalNumber = optionalNumber(raw, 'max');
+    const stepField: CompatOptionalNumber = optionalNumber(raw, 'step');
+    const minValue: number = minField.present ? minField.value : 0;
+    const maxValue: number = maxField.present ? maxField.value : 100;
+    const stepValue: number = stepField.present ? stepField.value : 1;
+    if (maxValue <= minValue || stepValue <= 0) {
+      return nodeFail('invalid-range', id);
+    }
+    if (hasValue && (typeof node.value !== 'number' || (node.value as number) < minValue ||
+      (node.value as number) > maxValue)) {
+      return nodeFail('invalid-value', id);
+    }
+    node.min = minValue;
+    node.max = maxValue;
+    node.step = stepValue;
+    if (!hasValue) {
+      node.value = minValue;
+    }
+  }
+  seen.add(id);
+  return { ok: true, node: node, code: 'ok', reason: '' };
+}
+
+// ───────────────────────────── 整树解析 / 校验 ─────────────────────────────
+
+interface CompatHierarchyResult {
+  ok: boolean;
+  code: string;
+  reason: string;
+  maxDepth: number;
+}
+
+function validateHierarchy(nodes: CompatNode[]): CompatHierarchyResult {
+  const byId: Map<string, CompatNode> = new Map<string, CompatNode>();
+  for (let i = 0; i < nodes.length; i++) {
+    byId.set(nodes[i].id, nodes[i]);
+  }
+  let maxDepth: number = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const node: CompatNode = nodes[i];
+    let cursor: CompatNode | undefined = node;
+    let depth: number = 0;
+    const walked: string[] = [];
+    while (cursor !== undefined) {
+      if (walked.indexOf(cursor.id) >= 0) {
+        return { ok: false, code: 'cycle', reason: cursor.id, maxDepth: 0 };
+      }
+      walked.push(cursor.id);
+      if (cursor.parentId.length === 0) {
+        break;
+      }
+      const parent: CompatNode | undefined = byId.get(cursor.parentId);
+      if (parent === undefined) {
+        return { ok: false, code: 'orphan-node', reason: cursor.id, maxDepth: 0 };
+      }
+      cursor = parent;
+      depth += 1;
+      if (depth > COMPAT_UI_MAX_DEPTH) {
+        return { ok: false, code: 'too-deep', reason: node.id, maxDepth: depth };
+      }
+    }
+    if (depth > maxDepth) {
+      maxDepth = depth;
+    }
+    let containerDepth: number = 0;
+    let cursor2: CompatNode | undefined = node;
+    let guard: number = 0;
+    while (cursor2 !== undefined && guard <= COMPAT_UI_MAX_DEPTH + 1) {
+      if (COMPAT_LAYOUT_CONTAINER_KINDS.indexOf(cursor2.kind) >= 0) {
+        containerDepth += 1;
+      }
+      if (cursor2.parentId.length === 0) {
+        break;
+      }
+      cursor2 = byId.get(cursor2.parentId);
+      guard += 1;
+    }
+    if (containerDepth > COMPAT_UI_MAX_CONTAINER_DEPTH) {
+      return { ok: false, code: 'container-too-deep', reason: node.id, maxDepth: maxDepth };
+    }
+  }
+  return { ok: true, code: 'ok', reason: '', maxDepth: maxDepth };
+}
+
+function copyTreeOptional(raw: Object, tree: CompatTree): CompatOptionalText {
+  const titleField: CompatOptionalText = optionalText(raw, 'title');
+  if (!titleField.valid) {
+    return titleField;
+  }
+  if (titleField.present) {
+    tree.title = titleField.value;
+  }
+  const reasonField: CompatOptionalText = optionalText(raw, 'fallbackReason');
+  if (!reasonField.valid) {
+    return reasonField;
+  }
+  if (reasonField.present) {
+    tree.fallbackReason = reasonField.value;
+  }
+  const hintField: CompatOptionalText = optionalText(raw, 'scrollHint');
+  if (!hintField.valid) {
+    return hintField;
+  }
+  if (hintField.present) {
+    tree.scrollHint = hintField.value;
+  }
+  return hintField;
+}
+
+/**
+ * 解析并校验一份 `tree` JSON（来自影子运行时/桥）。
+ *
+ * 失败语义：**总是返回可用的 `tree`**——失败时它是 `status: 'unsupported'` 的空树，
+ * `fallbackReason` 带短诊断码（unknown-kind / too-many-nodes / invalid-json …）。
+ * 调用方（`CompatMirrorSurface` / T4）看到非 `ready` 应回退原版 WebView，不渲染残缺树。
+ */
+export function compatParseTree(raw: string): CompatTreeParseResult {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return treeFail('', 0, 0, 'empty', '');
+  }
+  if (raw.length > COMPAT_UI_MAX_TREE_JSON_CHARS) {
+    return treeFail('', 0, 0, 'tree-too-large', `${raw.length}`);
+  }
+  const parsed: Object | undefined = parseJson(raw);
+  if (parsed === undefined || !isRecord(parsed)) {
+    return treeFail('', 0, 0, 'invalid-json', '');
+  }
+  const envelope: CompatEnvelopeCheck = checkEnvelope(parsed);
+  if (!envelope.ok) {
+    return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, envelope.code, envelope.reason);
+  }
+  const status: string | undefined = getString(parsed, 'status');
+  if (status === undefined || COMPAT_TREE_STATUSES.indexOf(status) < 0) {
+    return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, 'invalid-status', status ?? '');
+  }
+  const base: CompatTree = {
+    v: COMPAT_UI_PROTOCOL_VERSION,
+    surfaceId: envelope.surfaceId,
+    seq: envelope.seq,
+    generation: envelope.generation,
+    status: status,
+    nodes: []
+  };
+  const optionalCheck: CompatOptionalText = copyTreeOptional(parsed, base);
+  if (!optionalCheck.valid) {
+    return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, 'string-too-long', '');
+  }
+  if (status !== 'ready') {
+    // loading / unsupported / error：不渲染节点；保留标题/原因供状态视图与回退诊断。
+    return { ok: true, tree: base, code: status, reason: base.fallbackReason ?? '', nodeCount: 0, maxDepth: 0 };
+  }
+  const rawNodes: Object[] | undefined = getArray(parsed, 'nodes');
+  if (rawNodes === undefined) {
+    return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, 'missing-nodes', '');
+  }
+  if (rawNodes.length > COMPAT_UI_MAX_NODES) {
+    return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, 'too-many-nodes',
+      `${rawNodes.length}`);
+  }
+  const nodes: CompatNode[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (let i = 0; i < rawNodes.length; i++) {
+    const nodeResult: CompatNodeParse = parseNode(rawNodes[i], seen);
+    if (!nodeResult.ok || nodeResult.node === undefined) {
+      return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, nodeResult.code, nodeResult.reason);
+    }
+    nodes.push(nodeResult.node);
+  }
+  const hierarchy: CompatHierarchyResult = validateHierarchy(nodes);
+  if (!hierarchy.ok) {
+    return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, hierarchy.code, hierarchy.reason);
+  }
+  base.nodes = nodes;
+  return { ok: true, tree: base, code: 'ok', reason: '', nodeCount: nodes.length, maxDepth: hierarchy.maxDepth };
+}
+
+/** 解析并校验一份 `patch` JSON；失败返回 `ok: false`（调用方请求整树或回退）。 */
+export function compatParsePatch(raw: string): CompatPatchParseResult {
+  const fail = (code: string, reason: string): CompatPatchParseResult => {
+    return { ok: false, code: code, reason: clampReason(reason) };
+  };
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return fail('empty', '');
+  }
+  if (raw.length > COMPAT_UI_MAX_TREE_JSON_CHARS) {
+    return fail('patch-too-large', `${raw.length}`);
+  }
+  const parsed: Object | undefined = parseJson(raw);
+  if (parsed === undefined || !isRecord(parsed)) {
+    return fail('invalid-json', '');
+  }
+  const envelope: CompatEnvelopeCheck = checkEnvelope(parsed);
+  if (!envelope.ok) {
+    return fail(envelope.code, envelope.reason);
+  }
+  const rawUpserts: Object[] | undefined = getArray(parsed, 'upserts');
+  if (rawUpserts === undefined) {
+    return fail('missing-upserts', '');
+  }
+  if (rawUpserts.length > COMPAT_UI_MAX_NODES) {
+    return fail('too-many-upserts', `${rawUpserts.length}`);
+  }
+  const rawRemoved: Object[] | undefined = getArray(parsed, 'removedIds');
+  if (rawRemoved === undefined) {
+    return fail('missing-removed', '');
+  }
+  if (rawRemoved.length > COMPAT_UI_MAX_PATCH_REMOVED) {
+    return fail('too-many-removed', `${rawRemoved.length}`);
+  }
+  const removedIds: string[] = [];
+  for (let i = 0; i < rawRemoved.length; i++) {
+    if (typeof rawRemoved[i] !== 'string') {
+      return fail('invalid-removed', '');
+    }
+    const id: string = rawRemoved[i] as string;
+    if (id.length === 0 || id.length > COMPAT_UI_MAX_ID) {
+      return fail('invalid-removed', id);
+    }
+    if (removedIds.indexOf(id) < 0) {
+      removedIds.push(id);
+    }
+  }
+  const upserts: CompatNode[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (let i = 0; i < rawUpserts.length; i++) {
+    const nodeResult: CompatNodeParse = parseNode(rawUpserts[i], seen);
+    if (!nodeResult.ok || nodeResult.node === undefined) {
+      return fail(nodeResult.code, nodeResult.reason);
+    }
+    upserts.push(nodeResult.node);
+  }
+  const patch: CompatPatch = {
+    v: COMPAT_UI_PROTOCOL_VERSION,
+    surfaceId: envelope.surfaceId,
+    seq: envelope.seq,
+    generation: envelope.generation,
+    upserts: upserts,
+    removedIds: removedIds
+  };
+  return { ok: true, patch: patch, code: 'ok', reason: '' };
+}
+
+/**
+ * 把已校验的 patch 合并进当前树（纯函数，不改入参）。
+ * - surfaceId / generation 失配 → `undefined`（丢弃整包）；
+ * - `patch.seq <= tree.seq` → 返回原树（幂等丢弃迟到包）；
+ * - 删除父节点会连带删除其后代；upsert 的 parentId 必须存在（空串为根）；
+ * - 合并后再跑一次层级校验（防孤儿/环/超深），失败返回 `undefined`。
+ */
+export function compatApplyPatch(tree: CompatTree, patch: CompatPatch): CompatTree | undefined {
+  if (tree.v !== COMPAT_UI_PROTOCOL_VERSION || patch.v !== COMPAT_UI_PROTOCOL_VERSION) {
+    return undefined;
+  }
+  if (tree.surfaceId.length === 0 || tree.surfaceId !== patch.surfaceId ||
+    tree.generation !== patch.generation) {
+    return undefined;
+  }
+  if (patch.seq <= tree.seq) {
+    return tree;
+  }
+  const removed: Set<string> = new Set<string>();
+  for (let i = 0; i < patch.removedIds.length; i++) {
+    removed.add(patch.removedIds[i]);
+  }
+  let grown: boolean = true;
+  let guard: number = 0;
+  while (grown && guard <= COMPAT_UI_MAX_NODES) {
+    grown = false;
+    for (let i = 0; i < tree.nodes.length; i++) {
+      const node: CompatNode = tree.nodes[i];
+      if (!removed.has(node.id) && node.parentId.length > 0 && removed.has(node.parentId)) {
+        removed.add(node.id);
+        grown = true;
+      }
+    }
+    guard += 1;
+  }
+  const merged: CompatNode[] = [];
+  const indexById: Map<string, number> = new Map<string, number>();
+  for (let i = 0; i < tree.nodes.length; i++) {
+    const node: CompatNode = tree.nodes[i];
+    if (removed.has(node.id)) {
+      continue;
+    }
+    indexById.set(node.id, merged.length);
+    merged.push(node);
+  }
+  for (let i = 0; i < patch.upserts.length; i++) {
+    const node: CompatNode = patch.upserts[i];
+    if (node.parentId.length > 0 && !removed.has(node.parentId) && !indexById.has(node.parentId) &&
+      !patch.upserts.some((other: CompatNode): boolean => other.id === node.parentId)) {
+      return undefined;
+    }
+    const existing: number | undefined = indexById.get(node.id);
+    if (existing !== undefined) {
+      merged[existing] = node;
+    } else {
+      indexById.set(node.id, merged.length);
+      merged.push(node);
+    }
+  }
+  if (merged.length > COMPAT_UI_MAX_NODES) {
+    return undefined;
+  }
+  const hierarchy: CompatHierarchyResult = validateHierarchy(merged);
+  if (!hierarchy.ok) {
+    return undefined;
+  }
+  const next: CompatTree = {
+    v: tree.v,
+    surfaceId: tree.surfaceId,
+    seq: patch.seq,
+    generation: tree.generation,
+    status: tree.status,
+    nodes: merged
+  };
+  if (tree.title !== undefined) {
+    next.title = tree.title;
+  }
+  if (tree.fallbackReason !== undefined) {
+    next.fallbackReason = tree.fallbackReason;
+  }
+  if (tree.scrollHint !== undefined) {
+    next.scrollHint = tree.scrollHint;
+  }
+  return next;
+}
+
+// ───────────────────────────── 动作 / 状态辅助 ─────────────────────────────
+
+/** 该节点是否带某个状态位（disabled / readOnly / invalid / loading / required）。 */
+export function compatNodeHasState(node: CompatNode, state: string): boolean {
+  return node.state !== undefined && node.state.indexOf(state) >= 0;
+}
+
+/** 由节点推导默认动作类型（button→click、link→link、error→retry 等）。 */
+export function compatDefaultAction(node: CompatNode): string {
+  if (node.action !== undefined && COMPAT_ACTION_TYPES.indexOf(node.action) >= 0) {
+    return node.action;
+  }
+  const control: CompatControl = compatControlOf(node.kind);
+  if (control === CompatControl.Link) {
+    return 'link';
+  }
+  if (control === CompatControl.Error) {
+    return 'retry';
+  }
+  if (control === CompatControl.Switch) {
+    return 'toggle';
+  }
+  if (control === CompatControl.Select) {
+    return 'select';
+  }
+  if (control === CompatControl.TextInput || control === CompatControl.Textarea ||
+    control === CompatControl.Slider) {
+    return 'edit';
+  }
+  return 'click';
+}
+
+/** 构造一条原生 → 影子运行时的 typed action（只填白名单字段）。 */
+export function compatMakeAction(surfaceId: string, seq: number, nodeId: string, type: string,
+  value?: boolean | string | number, editingSeq?: number): CompatAction {
+  const action: CompatAction = {
+    v: COMPAT_UI_PROTOCOL_VERSION,
+    surfaceId: surfaceId,
+    seq: seq,
+    nodeId: nodeId,
+    type: type
+  };
+  if (value !== undefined) {
+    action.value = value;
+  }
+  if (editingSeq !== undefined) {
+    action.editingSeq = editingSeq;
+  }
+  return action;
+}
+
+export interface CompatActionParseResult {
+  ok: boolean;
+  action?: CompatAction;
+  code: string;
+  reason: string;
+}
+
+/** 解析/校验一条 action（上层注入的回执/去重路径可用；未知 type 拒绝）。 */
+export function compatParseAction(raw: string): CompatActionParseResult {
+  const fail = (code: string, reason: string): CompatActionParseResult => {
+    return { ok: false, code: code, reason: clampReason(reason) };
+  };
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return fail('empty', '');
+  }
+  const parsed: Object | undefined = parseJson(raw);
+  if (parsed === undefined || !isRecord(parsed)) {
+    return fail('invalid-json', '');
+  }
+  const envelope: CompatEnvelopeCheck = checkEnvelope(parsed);
+  if (!envelope.ok) {
+    return fail(envelope.code, envelope.reason);
+  }
+  const nodeId: string | undefined = getString(parsed, 'nodeId');
+  if (nodeId === undefined || nodeId.length === 0 || nodeId.length > COMPAT_UI_MAX_ID) {
+    return fail('invalid-node-id', '');
+  }
+  const type: string | undefined = getString(parsed, 'type');
+  if (type === undefined || COMPAT_ACTION_TYPES.indexOf(type) < 0) {
+    return fail('invalid-action-type', type ?? '');
+  }
+  const editingSeqRaw: number | undefined = getNumber(parsed, 'editingSeq');
+  if (editingSeqRaw !== undefined && (!Number.isInteger(editingSeqRaw) || editingSeqRaw < 0)) {
+    return fail('invalid-editing-seq', '');
+  }
+  const action: CompatAction = {
+    v: COMPAT_UI_PROTOCOL_VERSION,
+    surfaceId: envelope.surfaceId,
+    seq: envelope.seq,
+    nodeId: nodeId,
+    type: type
+  };
+  const valueField: Object | undefined = getField(parsed, 'value');
+  if (valueField !== undefined && valueField !== null) {
+    if (typeof valueField === 'string') {
+      const text: string = valueField as string;
+      if (text.length > COMPAT_UI_MAX_STRING) {
+        return fail('string-too-long', '');
+      }
+      action.value = text;
+    } else if (typeof valueField === 'number') {
+      if (!isFinite(valueField as number)) {
+        return fail('invalid-value', '');
+      }
+      action.value = valueField as number;
+    } else if (typeof valueField === 'boolean') {
+      action.value = valueField as boolean;
+    } else {
+      return fail('invalid-value', '');
+    }
+  }
+  if (editingSeqRaw !== undefined) {
+    action.editingSeq = editingSeqRaw;
+  }
+  return { ok: true, action: action, code: 'ok', reason: '' };
+}
+
+/** 构造 ack（动作回执；上层可用）。 */
+export function compatMakeAck(surfaceId: string, seq: number, accepted: boolean, error?: string): CompatAck {
+  const ack: CompatAck = {
+    v: COMPAT_UI_PROTOCOL_VERSION,
+    surfaceId: surfaceId,
+    seq: seq,
+    accepted: accepted
+  };
+  if (error !== undefined && error.length > 0) {
+    ack.error = error.length > COMPAT_UI_MAX_REASON ? error.substring(0, COMPAT_UI_MAX_REASON) : error;
+  }
+  return ack;
+}
+
+// ───────────────────────────── 渲染行派生（纯函数） ─────────────────────────────
+
+interface CompatWalkItem {
+  node: CompatNode;
+  depth: number;
+  rowLabel: string;
+  rowDescription: string;
+  cardId: string;
+}
+
+/**
+ * 把扁平节点树按 pre-order 展开为可渲染行列表：
+ * - `section` / `card` 自身在有标题/说明时产出一行（标题/卡片头）；
+ * - `list` / `row` 是结构壳：不单独占行；`row` 的 label/description 下传给其控件子节点，
+ *   由控件行以 SettingRow shell 呈现（标签 + 说明在左、控件在右）；
+ * - 处于 `card` 内的行带 `inCard` 与 `cardFirst/cardLast`，渲染层据此画圆角分段卡片；
+ * - 原始 `tree` 不被修改；输入假定已通过 `compatParseTree` 校验。
+ */
+export function compatRenderRows(tree: CompatTree): CompatRenderRow[] {
+  if (tree.status !== 'ready' || tree.nodes.length === 0) {
+    return [];
+  }
+  const children: Map<string, CompatNode[]> = new Map<string, CompatNode[]>();
+  const roots: CompatNode[] = [];
+  for (let i = 0; i < tree.nodes.length; i++) {
+    const node: CompatNode = tree.nodes[i];
+    if (node.parentId.length === 0) {
+      roots.push(node);
+    } else {
+      const bucket: CompatNode[] | undefined = children.get(node.parentId);
+      if (bucket === undefined) {
+        children.set(node.parentId, [node]);
+      } else {
+        bucket.push(node);
+      }
+    }
+  }
+  const rows: CompatRenderRow[] = [];
+  const stack: CompatWalkItem[] = [];
+  for (let i = roots.length - 1; i >= 0; i--) {
+    stack.push({ node: roots[i], depth: 0, rowLabel: '', rowDescription: '', cardId: '' });
+  }
+  while (stack.length > 0) {
+    const item: CompatWalkItem = stack.pop() as CompatWalkItem;
+    const node: CompatNode = item.node;
+    const kind: string = node.kind;
+    const control: CompatControl = compatControlOf(kind);
+    if (control === CompatControl.Unsupported) {
+      continue;
+    }
+    const ownDescription: string = node.description ?? '';
+    let childRowLabel: string = item.rowLabel;
+    let childRowDescription: string = item.rowDescription;
+    let childCardId: string = item.cardId;
+    if (kind === 'row') {
+      if (node.label.length > 0) {
+        childRowLabel = node.label;
+      }
+      if (ownDescription.length > 0) {
+        childRowDescription = ownDescription;
+      }
+    }
+    if (kind === 'card') {
+      childCardId = node.id;
+    }
+    let visual: boolean = true;
+    if (kind === 'row' || kind === 'list') {
+      visual = false;
+    } else if (kind === 'section' || kind === 'card') {
+      visual = node.label.length > 0 || ownDescription.length > 0;
+    }
+    if (visual) {
+      const effectiveLabel: string = node.label.length > 0 ? node.label : item.rowLabel;
+      const effectiveDescription: string = ownDescription.length > 0 ? ownDescription : item.rowDescription;
+      rows.push({
+        node: node,
+        control: control,
+        depth: item.depth,
+        label: effectiveLabel,
+        description: effectiveDescription,
+        inCard: childCardId.length > 0 && kind !== 'card',
+        cardFirst: false,
+        cardLast: false,
+        cardId: childCardId
+      });
+    }
+    let childDepth: number = item.depth;
+    if (COMPAT_LAYOUT_CONTAINER_KINDS.indexOf(kind) >= 0) {
+      childDepth = item.depth + 1;
+    }
+    const kids: CompatNode[] | undefined = children.get(node.id);
+    if (kids !== undefined) {
+      for (let i = kids.length - 1; i >= 0; i--) {
+        stack.push({
+          node: kids[i],
+          depth: childDepth,
+          rowLabel: childRowLabel,
+          rowDescription: childRowDescription,
+          cardId: childCardId
+        });
+      }
+    }
+  }
+  // 卡片分段：同一 cardId 的可视行里标首/末（渲染层据此裁圆角）。
+  for (let i = 0; i < rows.length; i++) {
+    const cardId: string = rows[i].cardId;
+    if (!rows[i].inCard || cardId.length === 0) {
+      continue;
+    }
+    let first: boolean = true;
+    let last: boolean = true;
+    for (let j = 0; j < rows.length; j++) {
+      if (rows[j].inCard && rows[j].cardId === cardId) {
+        if (j < i) {
+          first = false;
+        } else if (j > i) {
+          last = false;
+        }
+      }
+    }
+    rows[i].cardFirst = first;
+    rows[i].cardLast = last;
+  }
+  return rows;
+}
+
+/** 稳定行键：同一 `id + kind` 在 patch 后保留槽位对象（不重建组件与焦点）。 */
+export function compatRowKey(node: CompatNode): string {
+  return `${node.id}|${node.kind}`;
+}

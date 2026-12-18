@@ -290,6 +290,10 @@ export struct DesktopTimelineSettings {
       TextInput({ text: row.text }).type(InputType.NUMBER_DECIMAL).layoutWeight(1).height(36)
         .key('desktopTimelinePeriod-' + index).enabled(this.canEdit())
         .accessibilityText($r('app.string.desktop_timeline_period', index + 1))
+        // R51 F18：input[type=number] r12 / 0.5 border-l1 / bg-base；周期输入用 CSS padding 6 4 的左右侧。
+        .fontSize(Fs.COMPACT).padding({ left: 4, right: 4 }).borderRadius(Radius.M)
+        .backgroundColor($r('app.color.workspace_canvas'))
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
         .onChange((text: string): void => { this.onPeriodText(row.id, text); })
       Button(row.hour ? $r('app.string.desktop_timeline_hours') : $r('app.string.desktop_timeline_minutes'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -330,6 +334,10 @@ export struct DesktopTimelineSettings {
       .height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT).enabled(this.canEdit()).key('desktopTimelineSummaryPrompt')
       .accessibilityText(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') :
         $r('app.string.desktop_timeline_level_prompt'))
+      // R51 F18：textarea r12 / 0.5 border-l1 / bg-base / padding16（保持原生高度 112）。
+      .fontSize(Fs.COMPACT).padding(16).borderRadius(Radius.M)
+      .backgroundColor($r('app.color.workspace_canvas'))
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
       .onChange((text: string): void => { if (text !== this.selectedPrompt()) { this.setSelectedPrompt(text); } })
     Text($r('app.string.desktop_timeline_count', this.selectedPrompt().length, TIMELINE_PROMPT_LIMIT))
       .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
@@ -345,6 +353,10 @@ export struct DesktopTimelineSettings {
     TextArea({ text: String(this.value('taskPrompt')) }).height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT)
       .enabled(this.canEdit()).key('desktopTimelineTaskPrompt')
       .accessibilityText($r('app.string.desktop_timeline_task_prompt'))
+      // R51 F18：textarea r12 / 0.5 border-l1 / bg-base / padding16（保持原生高度 112）。
+      .fontSize(Fs.COMPACT).padding(16).borderRadius(Radius.M)
+      .backgroundColor($r('app.color.workspace_canvas'))
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
       .onChange((text: string): void => { if (text !== this.value('taskPrompt')) { this.stage('taskPrompt', text); } })
     Text($r('app.string.desktop_timeline_count', String(this.value('taskPrompt')).length, TIMELINE_PROMPT_LIMIT))
       .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
@@ -409,8 +421,10 @@ export struct DesktopTimelineSettings {
             .key('desktopTimelineLanguage').enabled(this.canEdit())
             .accessibilityDescription($r('app.string.desktop_timeline_language'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
-            .systemMaterial(controlMaterial())
+            // R51 F18：timeline.css select r12 / 0.5 border-l1 / bg-base / padding 5 8，去 systemMaterial 覆盖。
+            .height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.workspace_canvas'))
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
             .bindMenu(desktopSettingsChoiceMenu(this.languageOptions()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
         }.width('100%')
         Row({ space: 8 }) {
@@ -419,8 +433,10 @@ export struct DesktopTimelineSettings {
             .key('desktopTimelineDecimals').enabled(this.canEdit())
             .accessibilityDescription($r('app.string.desktop_timeline_decimals'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
-            .systemMaterial(controlMaterial())
+            // R51 F18：同上（select r12 / 0.5 border-l1 / bg-base / padding 8）。
+            .height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.workspace_canvas'))
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
             .bindMenu(desktopSettingsChoiceMenu(this.decimalOptions()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
         }.width('100%')
         this.SwitchField('segmentedProgress', $r('app.string.desktop_timeline_segmented'))
@@ -430,8 +446,12 @@ export struct DesktopTimelineSettings {
         Row({ space: 8 }) {
           Text($r('app.string.desktop_timeline_reminder')).fontSize(Fs.SECONDARY).layoutWeight(1)
           TextInput({ text: String(this.value('reminderIterations')) }).type(InputType.Number)
-            .width(112).height(36).key('desktopTimelineReminder').enabled(this.canEdit())
+            .width(88).height(34).key('desktopTimelineReminder').enabled(this.canEdit())
             .accessibilityText($r('app.string.desktop_timeline_reminder'))
+            // R51 F18：input[type=number] 宽88 / r12 / 0.5 border-l1 / bg-base / padding 7 8。
+            .fontSize(Fs.COMPACT).padding({ top: 7, bottom: 7, left: 8, right: 8 })
+            .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_canvas'))
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
             .onChange((text: string): void => {
               if (text !== String(this.value('reminderIterations'))) { this.stage('reminderIterations', text); }
             })

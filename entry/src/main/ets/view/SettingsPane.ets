@@ -71,6 +71,8 @@ import { parseSettingsSurfacePoolCommand, settingsSurfacePoolOwnerToken, setting
 import type { DesktopSettingsSurfacePoolCommand } from '../desktop/DesktopSettingsSurfacePool';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
+import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsLiteReason, desktopSettingsLiteUrl }
+  from '../desktop/DesktopSettingsLite';
 
 /** 第三方原版设置分区的一条目录项（导航镜像用）。 */
 interface PluginSectionRow {
@@ -279,6 +281,8 @@ export struct SettingsPane {
   @State private pluginInterfaceSectionId: string = '';
   /** R35-1：嵌入 C / 插件接口 WebUI 支的手动重新载入令牌（递增触发 C.reload()）。 */
   @State private pluginReloadToken: number = 0;
+  /** R51-4：lite 入口最近一次回退原因（已净化；仅防重复日志 / 诊断，不触发重绘）。 */
+  private settingsLiteFallbackReason: string = '';
   /**
    * 「已为哪个分区对齐过导航轨道」。
    *
@@ -2436,6 +2440,19 @@ export struct SettingsPane {
    * 【不用 `.enabled(false)` 隐藏】ArkWeb 被禁用会冻结文档加载与脚本（R24 F1 真机先例）。
    * 关闭设置面板时随 SettingsPane 整棵树一起释放（沿用既有生命周期，不另做保活）。
    */
+  /** R51-4：设置 C 优先使用的同源轻量入口（开关默认关 → 空串，沿用原地址）。 */
+  private settingsLiteUrl(): string {
+    return desktopSettingsLiteUrl(this.desktopPluginSurfaceUrl);
+  }
+
+  /** R51-4：记录设置 C 的 lite 回退原因（已净化），只写日志，不打断界面。 */
+  private recordSettingsLiteFallback(reason: string): void {
+    const clean: string = desktopSettingsLiteReason(reason);
+    if (clean === this.settingsLiteFallbackReason) { return; }
+    this.settingsLiteFallbackReason = clean;
+    hilog.warn(0x0D5A, 'DshSettingsLite', 'settings lite entry fallback reason=%{public}s', clean);
+  }
+
   @Builder
   private pluginOriginalSection() {
     // R26-1：只在「用户已进入过」或「空闲预热未被撤销」时挂载常驻面。面板隐藏 / 插件目录
@@ -2458,6 +2475,11 @@ export struct SettingsPane {
       DesktopNativePluginSurface({
         launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
         shareOriginalWebStorage: true,
+        // R51-4：特征开关默认关 → 空串（行为不变）；开启后同源优先走 /__dshm/settings-lite，
+        // 超时 / 401 / 404 / FAILED / 协议不兼容由 C 自行在同一实例回退原 launchUrl。
+        liteSettingsUrl: this.settingsLiteUrl(),
+        liteSettingsTimeoutMs: DESKTOP_SETTINGS_LITE_TIMEOUT_MS,
+        onLiteSettingsFallback: (reason: string): void => { this.recordSettingsLiteFallback(reason); },
         presetSection: this.pluginOriginalPresetSection(),
         hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),
         // R27-1：同一份常驻原版面兼任目录 / 侧栏槽 / Forge / 域注册表预检（C 覆盖 A/B），

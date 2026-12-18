@@ -447,10 +447,10 @@ const DATA = {
     },
     {
       "file": "entry/src/main/ets/desktop/DesktopPluginsPane.ets",
-      "line": 5859,
+      "line": 5942,
       "anchor": ".key('desktopPluginDiscoverCategory-' + id)",
       "radius": [
-        "chain:Radius.M"
+        "chain:Radius.PILL"
       ],
       "text": "Button(title, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) .key('des"
     },
@@ -555,19 +555,19 @@ const DATA = {
     },
     {
       "file": "entry/src/main/ets/desktop/DesktopTimelineSettings.ets",
-      "line": 408,
+      "line": 420,
       "anchor": ".key('desktopTimelineLanguage')",
       "radius": [
-        "chain:Radius.S"
+        "chain:Radius.M"
       ],
       "text": "Button(this.languageLabel(String(this.value('language'))), { type: ButtonType.Normal, butt"
     },
     {
       "file": "entry/src/main/ets/desktop/DesktopTimelineSettings.ets",
-      "line": 418,
+      "line": 432,
       "anchor": ".key('desktopTimelineDecimals')",
       "radius": [
-        "chain:Radius.S"
+        "chain:Radius.M"
       ],
       "text": "Button(String(this.value('progressDecimals')), { type: ButtonType.Normal, buttonStyle: But"
     },

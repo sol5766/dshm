@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-17T22:21:40.460Z",
+  "generatedAt": "2026-12-18T17:40:17.433Z",
   "coreVersion": "0.3.0-rc.2+dshm.40",
   "app": {
     "name": "DSHM",
@@ -16,7 +16,7 @@
   "summary": [
     {
       "license": "MIT",
-      "count": 600
+      "count": 601
     },
     {
       "license": "Apache-2.0",
@@ -2166,6 +2166,11 @@
     },
     {
       "name": "@deepseek-ai/dshm-remote-pc-entry",
+      "version": "0.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "@deepseek-ai/dshm-settings-lite",
       "version": "0.0.0",
       "license": "MIT"
     },

@@ -1,0 +1,786 @@
+#!/usr/bin/env node
+/**
+ * R51-2 门禁：通用 `CompatUI v1` 协议 + ArkUI 原生节点渲染器（默认关闭，WebView 回退）。
+ *
+ * 受检矩阵（只读新文件 + 未接线检查）：
+ *   DTO          版本化信封 v1、节点/树/patch/action/ack DTO、五组白名单齐全；
+ *                解析错误码（invalid-json / unsupported-version / unknown-kind / secret-value-leak …）齐全。
+ *   CAPS         节点 ≤256、options ≤64、字符串 ≤2048、id ≤128、深度 ≤24、容器深度 ≤2、
+ *                整树 JSON ≤65536、patch 上限；超限走 unsupported 回退，不静默截断。
+ *   MAPPING      `COMPAT_KIND_MAPPING` 表（section/card/list/row/text/heading/divider/switch/select/
+ *                text-input/textarea/slider/button/link/notice/loading/error/empty）与
+ *                `CompatNodeView` 的 ArkUI 控件实现一一对应；未知 kind → Unsupported。
+ *   UNSUPPORTED  未知节点 / 超限 / 非法协议产出 `status:'unsupported'` 的 fallback 树（nodes 空），
+ *                渲染器有 UnsupportedContent / 状态视图。
+ *   FALLBACK     surface 在 unsupported / error 时调用注入的 `onCompatFallback(reason)`；
+ *                “在 WebUI 中打开”按钮可再次请求回退；丢弃已消失节点的迟到 action。
+ *   DIFF         槽位键 = `id|kind`；刷新时复用 `slotByKey` 中的同一对象并原地 `applyRow`，
+ *                ForEach 以 `slot.key` 为键；`@ObjectLink` 只重画本行 → 不重建组件/焦点。
+ *   A11Y         每个控件行/交互控件都有 accessibilityText/Description；根行 accessibilityGroup；
+ *                secret 值不进读屏文本；装饰图标 accessibilityLevel('no')。
+ *   BUTTON       所有 Button 均为 ButtonType.Normal + 显式 height/fontSize/borderRadius(Radius.M|S)
+ *                + desktopFocusBox()+focusOnTouch(false)+accessibilityText；md=36/14、sm=28/13。
+ *   SCOPE        三文件无 hostcore / javaScriptProxy / WebView / fetch / 定时器 / eval；
+ *                仅白名单 import；未接入 SettingsPane / DesktopWorkspace / DesktopNativePluginSurface。
+ *   DEFAULT      `COMPAT_UI_MIRROR_DEFAULT_ENABLED = false`；mirrorEnabled 默认取该常量；
+ *                无自动启用路径（false 时只渲染空 Column）。
+ *
+ * 用法：
+ *   node tools/check-compat-ui-protocol-r51.mjs
+ *   node tools/check-compat-ui-protocol-r51.mjs --self-test
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const FILES = {
+  protocol: 'entry/src/main/ets/desktop/CompatUiProtocol.ets',
+  view: 'entry/src/main/ets/desktop/CompatNodeView.ets',
+  surface: 'entry/src/main/ets/desktop/CompatMirrorSurface.ets',
+  settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+};
+
+const KIND_CONTROLS = {
+  'section': 'Section',
+  'card': 'Card',
+  'list': 'List',
+  'row': 'Row',
+  'text': 'Text',
+  'heading': 'Heading',
+  'divider': 'Divider',
+  'switch': 'Switch',
+  'select': 'Select',
+  'text-input': 'TextInput',
+  'textarea': 'Textarea',
+  'slider': 'Slider',
+  'button': 'Button',
+  'link': 'Link',
+  'notice': 'Notice',
+  'loading': 'Loading',
+  'error': 'Error',
+  'empty': 'Empty',
+};
+
+const EXPECTED_WHITELISTS = {
+  COMPAT_TREE_STATUSES: ['loading', 'ready', 'unsupported', 'error'],
+  COMPAT_NODE_STATES: ['disabled', 'readOnly', 'invalid', 'loading', 'required'],
+  COMPAT_ACTION_TYPES: ['click', 'toggle', 'select', 'edit', 'link', 'retry', 'openOriginal'],
+  COMPAT_SEMANTICS: ['primary', 'secondary', 'danger'],
+  COMPAT_CONTAINER_KINDS: ['section', 'card', 'list', 'row'],
+  COMPAT_LAYOUT_CONTAINER_KINDS: ['section', 'card', 'list'],
+};
+
+const EXPECTED_CAPS = {
+  COMPAT_UI_PROTOCOL_VERSION: 1,
+  COMPAT_UI_MAX_NODES: 256,
+  COMPAT_UI_MAX_OPTIONS: 64,
+  COMPAT_UI_MAX_STRING: 2048,
+  COMPAT_UI_MAX_TREE_JSON_CHARS: 65536,
+  COMPAT_UI_MAX_ID: 128,
+  COMPAT_UI_MAX_DEPTH: 24,
+  COMPAT_UI_MAX_CONTAINER_DEPTH: 2,
+  COMPAT_UI_MAX_PATCH_REMOVED: 256,
+  COMPAT_UI_MAX_REASON: 192,
+};
+
+const NODE_DTO_FIELDS = [
+  'id: string;', 'parentId: string;', 'kind: string;', 'label: string;',
+  'description?: string;', 'value?: boolean | string | number;', 'options?: CompatNodeOption[];',
+  'placeholder?: string;', 'state?: string[];', 'semantic?: string;', 'action?: string;',
+  'secret?: boolean;', 'min?: number;', 'max?: number;', 'step?: number;',
+];
+
+const REQUIRED_CODES = [
+  'empty', 'tree-too-large', 'patch-too-large', 'invalid-json', 'unsupported-version', 'invalid-surface',
+  'invalid-seq', 'invalid-generation', 'invalid-status', 'string-too-long', 'missing-nodes',
+  'too-many-nodes', 'invalid-node', 'invalid-id', 'duplicate-id', 'missing-kind', 'unsupported-node',
+  'unknown-kind', 'invalid-parent', 'cycle', 'invalid-state', 'invalid-semantic', 'invalid-action',
+  'invalid-options', 'invalid-value', 'missing-options', 'select-value-missing', 'invalid-range',
+  'secret-value-leak', 'invalid-secret-flag', 'orphan-node', 'too-deep', 'container-too-deep',
+  'missing-upserts', 'too-many-upserts', 'missing-removed', 'too-many-removed', 'invalid-removed',
+  'invalid-action-type', 'invalid-node-id', 'invalid-editing-seq',
+];
+
+const VIEW_CONTROLS = [
+  'Section', 'Card', 'Text', 'Heading', 'Divider', 'Switch', 'Select', 'TextInput', 'Textarea',
+  'Slider', 'Button', 'Link', 'Notice', 'Loading', 'Error', 'Empty', 'Unsupported',
+];
+
+const IMPORT_ALLOWLIST = {
+  protocol: ['connection'],
+  view: ['appstate', 'platform', './DesktopFocus', './DesktopSurfaceTokens', './DesktopMenuOptions', './CompatUiProtocol'],
+  surface: ['appstate', './DesktopFocus', './DesktopSurfaceTokens', './CompatNodeView', './CompatUiProtocol'],
+};
+
+function read(rel) {
+  const abs = join(ROOT, rel);
+  if (!existsSync(abs)) throw new Error(`缺少受检文件：${rel}`);
+  return readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+}
+
+function load() {
+  const out = {};
+  for (const [k, rel] of Object.entries(FILES)) out[k] = read(rel);
+  return out;
+}
+
+function stripComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
+
+function replaceOnce(text, needle, replacement) {
+  const i = text.indexOf(needle);
+  if (i < 0) throw new Error(`self-test 锚点未命中：${needle.slice(0, 100)}`);
+  return text.slice(0, i) + replacement + text.slice(i + needle.length);
+}
+
+function sliceBetween(text, startAnchor, endAnchor) {
+  const a = text.indexOf(startAnchor);
+  if (a < 0) return '';
+  const b = text.indexOf(endAnchor, a + startAnchor.length);
+  if (b < 0) return text.slice(a);
+  return text.slice(a, b + endAnchor.length);
+}
+
+function countOf(text, needle) {
+  let count = 0;
+  let idx = 0;
+  while (true) {
+    const i = text.indexOf(needle, idx);
+    if (i < 0) break;
+    count += 1;
+    idx = i + needle.length;
+  }
+  return count;
+}
+
+function parseStringArrayConst(text, name) {
+  const re = new RegExp(`export const ${name}: string\\[\\] = \\[([^\\]]*)\\];`);
+  const m = re.exec(text);
+  if (!m) return null;
+  const out = [];
+  const itemRe = /'([^']*)'/g;
+  let it;
+  while ((it = itemRe.exec(m[1])) !== null) out.push(it[1]);
+  return out;
+}
+
+function parseNumberConst(text, name) {
+  const re = new RegExp(`export const ${name}: number = ([0-9]+);`);
+  const m = re.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
+function parseKindMapping(protocolCode) {
+  const map = new Map();
+  const re = /\{\s*kind:\s*'([^']+)',\s*control:\s*CompatControl\.(\w+),\s*arkui:\s*'([^']+)'\s*\}/g;
+  let m;
+  while ((m = re.exec(protocolCode)) !== null) {
+    map.set(m[1], { control: m[2], arkui: m[3] });
+  }
+  return map;
+}
+
+function scanImports(code) {
+  const out = [];
+  const re = /from\s+'([^']+)'/g;
+  let m;
+  while ((m = re.exec(code)) !== null) out.push(m[1]);
+  return out;
+}
+
+function buttonWindows(code) {
+  const out = [];
+  const re = /(?<![A-Za-z0-9_])Button\s*\(/g;
+  const starts = [];
+  let m;
+  while ((m = re.exec(code)) !== null) starts.push(m.index);
+  for (let i = 0; i < starts.length; i++) {
+    const end = i + 1 < starts.length ? starts[i + 1] : Math.min(code.length, starts[i] + 1800);
+    out.push(code.slice(starts[i], end));
+  }
+  return out;
+}
+
+function sameArray(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * 参考模型（把协议里「键→控件」表与渲染行键语义独立复算一遍，避免只靠字符串锚点）：
+ *  - 键映射从受检源码 `COMPAT_KIND_MAPPING` 解析后验证；
+ *  - 槽位刷新模型：同键复用同一对象、值变化原地更新、新增才计数 rebuilt。
+ */
+function modelTests(protocolCode, fails) {
+  const mapping = parseKindMapping(protocolCode);
+  for (const [kind, control] of Object.entries(KIND_CONTROLS)) {
+    const entry = mapping.get(kind);
+    if (!entry || entry.control !== control) {
+      fails.push(`[MODEL] kind 映射失配：${kind} → ${entry ? entry.control : '缺失'}（期望 ${control}）`);
+    }
+  }
+  if (mapping.has('unsupported')) {
+    fails.push('[MODEL] COMPAT_KIND_MAPPING 不得包含 unsupported（应经默认分支回退）');
+  }
+  const unknownControl = mapping.has('canvas') ? mapping.get('canvas').control : 'Unsupported';
+  if (unknownControl !== 'Unsupported') {
+    fails.push('[MODEL] 未知 kind 应映射为 Unsupported');
+  }
+  // 槽位刷新模型：模拟 applyRows（同键复用、原地更新、新增才 rebuilt）
+  const map = new Map();
+  const refresh = (rows) => {
+    const next = [];
+    const keys = new Set();
+    let rebuilt = 0;
+    for (const row of rows) {
+      const key = `${row.id}|${row.kind}`;
+      let slot = map.get(key);
+      if (!slot) {
+        slot = { key, fields: {} };
+        map.set(key, slot);
+        rebuilt += 1;
+      }
+      for (const [k, v] of Object.entries(row.fields)) {
+        if (slot.fields[k] !== v) slot.fields[k] = v;
+      }
+      next.push(slot);
+      keys.add(key);
+    }
+    for (const k of [...map.keys()]) if (!keys.has(k)) map.delete(k);
+    return { next, rebuilt };
+  };
+  const r1 = refresh([
+    { id: 'notif', kind: 'switch', fields: { boolValue: false } },
+    { id: 'theme', kind: 'select', fields: { textValue: 'auto' } },
+  ]);
+  if (r1.rebuilt !== 2 || r1.next.length !== 2) fails.push('[MODEL] 首帧槽位创建数应为 2');
+  const notif = r1.next[0];
+  const theme = r1.next[1];
+  notif.fields.focusMarker = 'keep-me';
+  const r2 = refresh([
+    { id: 'notif', kind: 'switch', fields: { boolValue: true } },
+    { id: 'theme', kind: 'select', fields: { textValue: 'dark' } },
+  ]);
+  if (r2.rebuilt !== 0) fails.push('[MODEL] 纯值 patch 不应重建槽位（rebuilt=0）');
+  if (r2.next[0] !== notif || r2.next[1] !== theme) fails.push('[MODEL] 纯值 patch 应复用同一槽位对象（焦点保持）');
+  if (notif.fields.boolValue !== true || notif.fields.focusMarker !== 'keep-me') {
+    fails.push('[MODEL] 槽位应原地更新且保留焦点状态标记');
+  }
+  const r3 = refresh([
+    { id: 'notif', kind: 'switch', fields: { boolValue: true } },
+    { id: 'theme', kind: 'select', fields: { textValue: 'dark' } },
+    { id: 'extra', kind: 'button', fields: { label: 'ok' } },
+  ]);
+  if (r3.rebuilt !== 1) fails.push('[MODEL] 仅新增键才重建槽位（rebuilt=1）');
+  if (r3.next[0] !== notif || r3.next[1] !== theme) fails.push('[MODEL] 新增兄弟行不得重建已有槽位');
+  if (map.has('extra|button') !== true) fails.push('[MODEL] 新增键应进入槽位索引');
+  const r4 = refresh([{ id: 'notif', kind: 'slider', fields: { numberValue: 3 } }]);
+  if (r4.rebuilt !== 1) fails.push('[MODEL] 同 id 改 kind 应换组件（rebuilt=1）');
+  if (map.has('notif|switch') || map.has('theme|select')) fails.push('[MODEL] 删除/换 kind 后旧键应清理');
+}
+
+export function judge(data) {
+  const fails = [];
+  const protocol = stripComments(data.protocol);
+  const view = stripComments(data.view);
+  const surface = stripComments(data.surface);
+  const settingsPane = stripComments(data.settingsPane);
+  const workspace = stripComments(data.workspace);
+
+  // ── DTO ──
+  const version = parseNumberConst(protocol, 'COMPAT_UI_PROTOCOL_VERSION');
+  if (version !== 1) fails.push(`[DTO] COMPAT_UI_PROTOCOL_VERSION 必须为 1（当前 ${version}）`);
+  for (const iface of ['CompatNodeOption', 'CompatNode', 'CompatTree', 'CompatPatch', 'CompatHello',
+    'CompatAction', 'CompatAck', 'CompatTreeParseResult', 'CompatPatchParseResult', 'CompatRenderRow',
+    'CompatKindMapping']) {
+    if (!protocol.includes(`export interface ${iface}`)) fails.push(`[DTO] 缺少接口 ${iface}`);
+  }
+  const nodeDto = sliceBetween(protocol, 'export interface CompatNode {', '\n}');
+  for (const field of NODE_DTO_FIELDS) {
+    if (!nodeDto.includes(field)) fails.push(`[DTO] CompatNode 缺字段：${field}`);
+  }
+  for (const [name, expected] of Object.entries(EXPECTED_WHITELISTS)) {
+    const actual = parseStringArrayConst(protocol, name);
+    if (!sameArray(actual, expected)) {
+      fails.push(`[DTO] ${name} 白名单失配（当前 ${JSON.stringify(actual)}）`);
+    }
+  }
+  for (const fn of ['compatParseTree', 'compatParsePatch', 'compatParseAction', 'compatMakeAction',
+    'compatMakeAck', 'compatApplyPatch', 'compatFallbackTree', 'compatRenderRows', 'compatRowKey']) {
+    if (!new RegExp(`export function ${fn}\\s*\\(`).test(protocol)) fails.push(`[DTO] 缺少导出函数 ${fn}`);
+  }
+  for (const code of REQUIRED_CODES) {
+    if (!protocol.includes(`'${code}'`)) fails.push(`[DTO] 缺少校验错误码 ${code}`);
+  }
+
+  // ── CAPS ──
+  for (const [name, expected] of Object.entries(EXPECTED_CAPS)) {
+    const actual = parseNumberConst(protocol, name);
+    if (actual !== expected) fails.push(`[CAPS] ${name} 应为 ${expected}（当前 ${actual}）`);
+  }
+  const capAnchors = [
+    'if (raw.length > COMPAT_UI_MAX_TREE_JSON_CHARS) {',
+    'if (rawNodes.length > COMPAT_UI_MAX_NODES) {',
+    'if (rawUpserts.length > COMPAT_UI_MAX_NODES) {',
+    'if (rawRemoved.length > COMPAT_UI_MAX_PATCH_REMOVED) {',
+    'if (list.length > COMPAT_UI_MAX_OPTIONS) {',
+    'text.length > COMPAT_UI_MAX_STRING',
+    'id.length > COMPAT_UI_MAX_ID',
+    'depth > COMPAT_UI_MAX_DEPTH',
+    'containerDepth > COMPAT_UI_MAX_CONTAINER_DEPTH',
+    'if (merged.length > COMPAT_UI_MAX_NODES) {',
+  ];
+  for (const anchor of capAnchors) {
+    if (!protocol.includes(anchor)) fails.push(`[CAPS] 上限校验缺失：${anchor}`);
+  }
+  for (const code of ['too-many-nodes', 'tree-too-large', 'too-many-options', 'too-deep', 'container-too-deep',
+    'too-many-upserts', 'too-many-removed', 'invalid-id']) {
+    if (!protocol.includes(`'${code}'`)) fails.push(`[CAPS] 超限错误码缺失：${code}`);
+  }
+  if (protocol.includes('slice(0, COMPAT_UI_MAX_NODES)') || protocol.includes('splice(0, COMPAT_UI_MAX_NODES)')) {
+    fails.push('[CAPS] 不得静默截断节点数组（应 unsupported 回退）');
+  }
+
+  // ── MAPPING ──
+  const mapping = parseKindMapping(protocol);
+  for (const kind of Object.keys(KIND_CONTROLS)) {
+    if (!mapping.has(kind)) fails.push(`[MAPPING] COMPAT_KIND_MAPPING 缺少 kind=${kind}`);
+  }
+  if (mapping.size !== Object.keys(KIND_CONTROLS).length) {
+    fails.push(`[MAPPING] COMPAT_KIND_MAPPING 条目数应为 ${Object.keys(KIND_CONTROLS).length}（当前 ${mapping.size}）`);
+  }
+  const controlOfSlice = sliceBetween(protocol, 'export function compatControlOf(', '\n}');
+  if (!controlOfSlice.includes('COMPAT_KIND_MAPPING') || !controlOfSlice.includes('return CompatControl.Unsupported;')) {
+    fails.push('[MAPPING] compatControlOf 必须查表并将未知 kind 落到 CompatControl.Unsupported');
+  }
+  const fieldSlice = sliceBetween(protocol, 'export function compatControlIsField(', '\n}');
+  for (const control of ['Switch', 'Select', 'TextInput', 'Textarea', 'Slider']) {
+    if (!fieldSlice.includes(`CompatControl.${control}`)) {
+      fails.push(`[MAPPING] compatControlIsField 缺 ${control}`);
+    }
+  }
+  for (const control of VIEW_CONTROLS) {
+    if (!view.includes(`CompatControl.${control}`)) {
+      fails.push(`[MAPPING] CompatNodeView 未处理 CompatControl.${control}`);
+    }
+  }
+  for (const anchor of ['Toggle({ type: ToggleType.Switch', 'desktopSettingsChoiceMenu(',
+    'TextInput({', 'TextArea({', 'Slider({', 'LoadingProgress()', 'Divider()']) {
+    if (!view.includes(anchor)) fails.push(`[MAPPING] 渲染器缺少 ArkUI 控件锚点：${anchor}`);
+  }
+  const rowsSlice = sliceBetween(protocol, 'export function compatRenderRows(', '\n}');
+  if (!rowsSlice.includes("kind === 'row' || kind === 'list'") ||
+    !rowsSlice.includes('COMPAT_LAYOUT_CONTAINER_KINDS')) {
+    fails.push('[MAPPING] compatRenderRows 必须结构化处理 row/list 与布局容器缩进');
+  }
+  if (!rowsSlice.includes('cardFirst') || !rowsSlice.includes('cardLast')) {
+    fails.push('[MAPPING] compatRenderRows 必须计算 card 分段首尾');
+  }
+
+  // ── UNSUPPORTED ──
+  const fallbackSlice = sliceBetween(protocol, 'export function compatFallbackTree(', '\n}');
+  if (!fallbackSlice.includes("status: 'unsupported'") || !fallbackSlice.includes('nodes: []')) {
+    fails.push('[UNSUPPORTED] compatFallbackTree 必须产出 status unsupported 且 nodes 为空');
+  }
+  const treeFailSlice = sliceBetween(protocol, 'function treeFail(', '\n}');
+  if (!treeFailSlice.includes('compatFallbackTree(')) {
+    fails.push('[UNSUPPORTED] treeFail 必须复用 compatFallbackTree');
+  }
+  const parseNodeSlice = sliceBetween(protocol, 'function parseNode(', '\n}\n');
+  if (!parseNodeSlice.includes("return nodeFail('unknown-kind', kind);") ||
+    !parseNodeSlice.includes("return nodeFail('unsupported-node', id);")) {
+    fails.push('[UNSUPPORTED] parseNode 必须拒绝未知 kind / unsupported 节点');
+  }
+  if (!view.includes('UnsupportedContent') || !view.includes('CompatControl.Unsupported')) {
+    fails.push('[UNSUPPORTED] 渲染器缺 Unsupported 占位分支');
+  }
+  for (const status of ["'loading'", "'unsupported'", "'error'"]) {
+    if (!surface.includes(`this.tree.status === ${status}`)) {
+      fails.push(`[UNSUPPORTED] surface 缺状态分支 ${status}`);
+    }
+  }
+
+  // ── FALLBACK ──
+  if (!surface.includes('onCompatFallback: (reason: string) => void')) {
+    fails.push('[FALLBACK] surface 缺 onCompatFallback 注入回调');
+  }
+  if (!surface.includes('this.onCompatFallback(reason);') ||
+    !surface.includes('this.onCompatFallback(this.fallbackReasonText())')) {
+    fails.push('[FALLBACK] surface 必须在 unsupported/error 与“原版打开”时调用 onCompatFallback');
+  }
+  if (!surface.includes("this.tree.status === 'unsupported' || this.tree.status === 'error'")) {
+    fails.push('[FALLBACK] notifyFallback 触发条件缺 unsupported/error');
+  }
+  if (!surface.includes("desktop_settings_open_web_label")) {
+    fails.push('[FALLBACK] surface 缺“原版打开”回退按钮文案');
+  }
+  if (!surface.includes('if (!this.liveIds.has(nodeId))')) {
+    fails.push('[FALLBACK] surface 应丢弃已消失节点的迟到 action');
+  }
+  if (!surface.includes('onCompatAction: (action: CompatAction) => void')) {
+    fails.push('[FALLBACK] surface 缺 onCompatAction 注入回调');
+  }
+
+  // ── DIFF ──
+  if (!view.includes('@Observed') || !view.includes('export class CompatNodeSlot')) {
+    fails.push('[DIFF] CompatNodeSlot 必须是 @Observed 类');
+  }
+  if (!view.includes('@ObjectLink slot: CompatNodeSlot;')) {
+    fails.push('[DIFF] CompatNodeView 必须用 @ObjectLink 订阅槽位');
+  }
+  const applyRowSlice = sliceBetween(view, 'applyRow(row: CompatRenderRow): void {', '\n  }\n}');
+  for (const anchor of ['this.control !== row.control', 'this.label !== row.label',
+    'this.textValue !== nextText', 'compatSameOptions(this.options, node.options)',
+    'compatNodeHasState(node,']) {
+    if (!applyRowSlice.includes(anchor)) fails.push(`[DIFF] applyRow 缺原地比较更新锚点：${anchor}`);
+  }
+  if (!surface.includes('private slotByKey: Map<string, CompatNodeSlot> = new Map<string, CompatNodeSlot>();')) {
+    fails.push('[DIFF] surface 缺 slotByKey 槽位索引');
+  }
+  if (!surface.includes('let slot: CompatNodeSlot | undefined = this.slotByKey.get(key);') ||
+    !surface.includes('if (slot === undefined) {') || !surface.includes('slot.applyRow(row);')) {
+    fails.push('[DIFF] applyRows 必须复用 slotByKey 中的槽位并原地 applyRow');
+  }
+  if (!surface.includes('applyRows(compatRenderRows(this.tree))')) {
+    fails.push('[DIFF] syncTree 必须走 compatRenderRows → applyRows');
+  }
+  const applyRowsSlice = sliceBetween(surface, 'private applyRows(rows: CompatRenderRow[]): void {', '\n  }\n');
+  if (applyRowsSlice.includes('clearSlots()') || applyRowsSlice.includes('new CompatNodeSlot()')) {
+    // new 只允许出现在 slot === undefined 分支内；这里只检查 clearSlots 不得出现
+    if (applyRowsSlice.includes('clearSlots()')) {
+      fails.push('[DIFF] applyRows 不得清空全部槽位');
+    }
+  }
+  if (!applyRowsSlice.includes('this.slots = next;')) fails.push('[DIFF] applyRows 必须交回同对象新数组');
+  if (!surface.includes('ForEach(this.slots, (slot: CompatNodeSlot): void => {') ||
+    !surface.includes('(slot: CompatNodeSlot): string => slot.key)')) {
+    fails.push('[DIFF] ForEach 必须以 slot.key 为稳定键');
+  }
+  if (/ForEach\(this\.slots[^)]*index/.test(surface)) {
+    fails.push('[DIFF] ForEach 不得用 index 作为键');
+  }
+  const keySlice = sliceBetween(protocol, 'export function compatRowKey(', '\n}');
+  if (!keySlice.includes('`${node.id}|${node.kind}`')) {
+    fails.push('[DIFF] compatRowKey 必须是 id|kind');
+  }
+  // 同步树：非 ready / 代际变化 / surface 变化才允许 clearSlots
+  const syncSlice = sliceBetween(surface, 'private syncTree(): void {', '\n  }\n');
+  if (!syncSlice.includes('this.tree.surfaceId !== this.boundSurfaceId || this.tree.generation !== this.boundGeneration')) {
+    fails.push('[DIFF] syncTree 必须按 surface/generation 判定代际重置');
+  }
+
+  // ── A11Y ──
+  if (!view.includes('.accessibilityGroup(true)')) fails.push('[A11Y] 行根节点缺 accessibilityGroup(true)');
+  if (countOf(view, '.accessibilityText(') < 9) {
+    fails.push(`[A11Y] 渲染器 accessibilityText 覆盖不足（当前 ${countOf(view, '.accessibilityText(')}）`);
+  }
+  for (const [name, end] of [
+    ['SwitchControl', '\n  }\n'],
+    ['SelectControl', '\n  }\n'],
+    ['TextInputControl', '\n  }\n'],
+    ['TextareaControl', '\n  }\n'],
+    ['SliderControl', '\n  }\n'],
+    ['ButtonContent', '\n  }\n'],
+    ['LinkContent', '\n  }\n'],
+    ['ErrorContent', '\n  }\n'],
+  ]) {
+    const head = `private ${name}() {`;
+    const a = view.indexOf(head);
+    if (a < 0) {
+      fails.push(`[A11Y] 缺 @Builder ${name}`);
+      continue;
+    }
+    const b = view.indexOf(end, a + head.length);
+    const slice = b < 0 ? view.slice(a) : view.slice(a, b + end.length);
+    if (!slice.includes('.accessibilityText(')) fails.push(`[A11Y] ${name} 缺 accessibilityText`);
+  }
+  const a11ySlice = sliceBetween(view, 'a11yLabel(): string {', '\n  }\n');
+  if (!a11ySlice) {
+    fails.push('[A11Y] CompatNodeSlot 缺 a11yLabel()');
+  } else if (a11ySlice.includes('textValue') || a11ySlice.includes('draft') || a11ySlice.includes('secret')) {
+    fails.push('[A11Y] a11yLabel 不得包含输入值/secret 值');
+  }
+  if (!view.includes(".accessibilityLevel('no')")) {
+    fails.push('[A11Y] 装饰图标/进度条缺 accessibilityLevel(no)');
+  }
+  if (countOf(surface, '.accessibilityText(') < 5) {
+    fails.push('[A11Y] surface 状态视图/按钮 accessibilityText 不足');
+  }
+  if (view.includes('accessibilityDescription(this.slot.textValue')) fails.push('[A11Y] 不得把输入值塞进读屏描述');
+
+  // ── BUTTON ──
+  const allButtons = [...buttonWindows(view), ...buttonWindows(surface)];
+  if (allButtons.length < 7) fails.push(`[BUTTON] 预期至少 7 个 Normal 按钮（当前 ${allButtons.length}）`);
+  for (let i = 0; i < allButtons.length; i++) {
+    const w = allButtons[i];
+    for (const [needle, label] of [
+      ['ButtonType.Normal', 'ButtonType.Normal'],
+      ['ButtonStyleMode.', 'ButtonStyleMode'],
+      ['.borderRadius(Radius.', 'borderRadius(Radius.M|S)'],
+      ['.height(', '显式 height'],
+      ['.fontSize(Fs.', '显式 fontSize(token)'],
+      ['desktopFocusBox()', 'desktopFocusBox()'],
+      ['.focusOnTouch(false)', 'focusOnTouch(false)'],
+      ['.accessibilityText(', 'accessibilityText'],
+    ]) {
+      if (!w.includes(needle)) fails.push(`[BUTTON] 第 ${i + 1} 个 Button 缺 ${label}`);
+    }
+    if (!/\.borderRadius\(Radius\.(M|S)\)/.test(w)) fails.push(`[BUTTON] 第 ${i + 1} 个 Button 半径必须为 Radius.M|S`);
+    if (!/\.height\((36|28|34)\)/.test(w)) {
+      fails.push(`[BUTTON] 第 ${i + 1} 个 Button 高度必须为 36(md)|28(sm)|34(select)`);
+    }
+    if (!/\.fontSize\(Fs\.(SECONDARY|COMPACT)\)/.test(w)) {
+      fails.push(`[BUTTON] 第 ${i + 1} 个 Button 字号必须为 Fs.SECONDARY(md)|Fs.COMPACT(sm/select)`);
+    }
+    if (w.includes('.height(34)') && (!w.includes('.borderRadius(Radius.M)') || !w.includes('.fontSize(Fs.COMPACT)'))) {
+      fails.push(`[BUTTON] 第 ${i + 1} 个 Button（选择器 34）须配 Radius.M + Fs.COMPACT`);
+    }
+  }
+  for (const anchor of ['.height(36)', '.height(28)', '.height(34)', '.borderRadius(Radius.M)', '.borderRadius(Radius.S)',
+    'ButtonStyleMode.NORMAL', 'ButtonStyleMode.TEXTUAL']) {
+    if (!view.includes(anchor) && !surface.includes(anchor)) fails.push(`[BUTTON] 缺度量锚点 ${anchor}`);
+  }
+  if (view.includes('ButtonType.Capsule') || view.includes('ButtonType.Circle')) {
+    fails.push('[BUTTON] 不得使用 Capsule/Circle 按钮');
+  }
+
+  // ── SCOPE ──
+  const codeByFile = { protocol, view, surface };
+  const forbidden = [
+    [/\bhostcore\b/i, 'hostcore'],
+    [/javaScriptProxy/i, 'javaScriptProxy'],
+    [/WebView/i, 'WebView'],
+    [/XMLHttpRequest/, 'XMLHttpRequest'],
+    [/\bfetch\s*\(/, 'fetch'],
+    [/setInterval\s*\(/, 'setInterval'],
+    [/setTimeout\s*\(/, 'setTimeout'],
+    [/\beval\s*\(/, 'eval'],
+    [/new\s+Function/, 'new Function'],
+    [/http:\/\//i, 'http://'],
+    [/https:\/\//i, 'https://'],
+  ];
+  for (const [key, code] of Object.entries(codeByFile)) {
+    for (const [re, label] of forbidden) {
+      if (re.test(code)) fails.push(`[SCOPE] ${key} 出现禁止内容：${label}`);
+    }
+    const imports = scanImports(code);
+    for (const mod of imports) {
+      if (!IMPORT_ALLOWLIST[key].includes(mod)) {
+        fails.push(`[SCOPE] ${key} 出现白名单外 import：${mod}`);
+      }
+    }
+    if (!/^import\s/m.test(code)) fails.push(`[SCOPE] ${key} 缺少显式 import（结构异常）`);
+  }
+  for (const [name, text] of [['SettingsPane', settingsPane], ['DesktopWorkspace', workspace]]) {
+    if (text.includes('CompatMirrorSurface') || text.includes('CompatNodeView')) {
+      fails.push(`[SCOPE] ${name} 不得接入 CompatMirrorSurface/CompatNodeView（T4 才接线）`);
+    }
+  }
+  if (surface.includes('SettingsPane') || surface.includes('DesktopWorkspace') ||
+    surface.includes('DesktopNativePluginSurface')) {
+    fails.push('[SCOPE] surface 不得引用 SettingsPane/DesktopWorkspace/DesktopNativePluginSurface');
+  }
+
+  // ── DEFAULT ──
+  if (!surface.includes('export const COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = false;')) {
+    fails.push('[DEFAULT] COMPAT_UI_MIRROR_DEFAULT_ENABLED 必须导出为 false');
+  }
+  if (!surface.includes("@Prop @Watch('onSourceChanged') mirrorEnabled: boolean = COMPAT_UI_MIRROR_DEFAULT_ENABLED;")) {
+    fails.push('[DEFAULT] mirrorEnabled 默认值必须取 COMPAT_UI_MIRROR_DEFAULT_ENABLED');
+  }
+  if (surface.includes('COMPAT_UI_MIRROR_DEFAULT_ENABLED = true') ||
+    surface.includes('COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = true') ||
+    /mirrorEnabled\s*(?::\s*boolean)?\s*=\s*true\b/.test(surface) ||
+    /mirrorEnabled\s*:\s*true\b/.test(surface) ||
+    /enabled\s*:\s*true\b/.test(surface)) {
+    fails.push('[DEFAULT] 不得出现自动/硬编码启用（mirrorEnabled/enabled = true）');
+  }
+  if (!surface.includes('if (!this.mirrorEnabled) {') || !surface.includes('Column() {}')) {
+    fails.push('[DEFAULT] mirrorEnabled=false 时必须只渲染空 Column');
+  }
+  const syncHead = sliceBetween(surface, 'private syncTree(): void {', 'if (this.tree.status !==');
+  if (!syncHead.includes('if (!this.mirrorEnabled)')) {
+    fails.push('[DEFAULT] syncTree 首段必须检查 mirrorEnabled=false');
+  }
+  if (syncHead.includes('onCompatFallback') || syncHead.includes('onCompatAction')) {
+    fails.push('[DEFAULT] mirrorEnabled=false 分支不得触发任何回调');
+  }
+
+  // ── 参考模型测试 ──
+  modelTests(protocol, fails);
+
+  return fails;
+}
+
+function selfTest() {
+  const base = load();
+  const baseFails = judge(base);
+  if (baseFails.length > 0) {
+    console.error('基线不绿，无法进入 self-test：');
+    for (const f of baseFails) console.error('  ' + f);
+    process.exit(1);
+  }
+  const clone = () => ({ ...base });
+  const arms = [
+    {
+      name: 'DTO 版本号改为 2',
+      expect: '[DTO]',
+      mutate: (d) => { d.protocol = replaceOnce(d.protocol, 'COMPAT_UI_PROTOCOL_VERSION: number = 1;', 'COMPAT_UI_PROTOCOL_VERSION: number = 2;'); },
+    },
+    {
+      name: 'DTO 删除 secret-value-leak 校验',
+      expect: '[DTO]',
+      mutate: (d) => { d.protocol = replaceOnce(d.protocol, "return nodeFail('secret-value-leak', id);", "return nodeFail('invalid-value', id);"); },
+    },
+    {
+      name: 'CAPS 节点上限校验失效',
+      expect: '[CAPS]',
+      mutate: (d) => { d.protocol = replaceOnce(d.protocol, 'if (rawNodes.length > COMPAT_UI_MAX_NODES) {', 'if (rawNodes.length > 999999) {'); },
+    },
+    {
+      name: 'CAPS 选项上限常量被抬高',
+      expect: '[CAPS]',
+      mutate: (d) => { d.protocol = replaceOnce(d.protocol, 'COMPAT_UI_MAX_OPTIONS: number = 64;', 'COMPAT_UI_MAX_OPTIONS: number = 640;'); },
+    },
+    {
+      name: 'MAPPING 删除 slider 映射',
+      expect: '[MAPPING]',
+      mutate: (d) => { d.protocol = replaceOnce(d.protocol, "  { kind: 'slider', control: CompatControl.Slider, arkui: 'Slider' },\n", ''); },
+    },
+    {
+      name: 'MAPPING 渲染器漏 Select 分支',
+      expect: '[MAPPING]',
+      mutate: (d) => { d.view = d.view.split('CompatControl.Select').join('CompatControl.Empty'); },
+    },
+    {
+      name: 'UNSUPPORTED fallback 树伪装成 ready',
+      expect: '[UNSUPPORTED]',
+      mutate: (d) => { d.protocol = replaceOnce(d.protocol, "status: 'unsupported',", "status: 'ready',"); },
+    },
+    {
+      name: 'UNSUPPORTED 未知 kind 不再拒绝',
+      expect: '[UNSUPPORTED]',
+      mutate: (d) => { d.protocol = replaceOnce(d.protocol, "return nodeFail('unknown-kind', kind);", "return nodeFail('invalid-node', id);"); },
+    },
+    {
+      name: 'FALLBACK 不再回调 onCompatFallback(reason)',
+      expect: '[FALLBACK]',
+      mutate: (d) => { d.surface = replaceOnce(d.surface, 'this.onCompatFallback(reason);', '// no fallback'); },
+    },
+    {
+      name: 'DIFF 刷新时丢弃槽位复用',
+      expect: '[DIFF]',
+      mutate: (d) => {
+        d.surface = replaceOnce(d.surface,
+          'let slot: CompatNodeSlot | undefined = this.slotByKey.get(key);',
+          'let slot: CompatNodeSlot | undefined = undefined;');
+      },
+    },
+    {
+      name: 'DIFF ForEach 键退化为常量',
+      expect: '[DIFF]',
+      mutate: (d) => { d.surface = replaceOnce(d.surface, '(slot: CompatNodeSlot): string => slot.key)', '(slot: CompatNodeSlot): string => \'k\')'); },
+    },
+    {
+      name: 'DIFF applyRow 改为整槽替换语义（无比较）',
+      expect: '[DIFF]',
+      mutate: (d) => { d.view = replaceOnce(d.view, 'if (this.label !== row.label) { this.label = row.label; }', 'this.label = row.label;'); },
+    },
+    {
+      name: 'A11Y 去掉全部 accessibilityText',
+      expect: '[A11Y]',
+      mutate: (d) => { d.view = d.view.split('.accessibilityText(').join('.accessibilityGroup('); },
+    },
+    {
+      name: 'A11Y a11yLabel 泄漏输入值',
+      expect: '[A11Y]',
+      mutate: (d) => {
+        d.view = replaceOnce(d.view,
+          'return this.description;\n  }',
+          'return this.description + this.textValue;\n  }');
+      },
+    },
+    {
+      name: 'BUTTON 改为 Capsule 按钮',
+      expect: '[BUTTON]',
+      mutate: (d) => { d.view = d.view.split('ButtonType.Normal').join('ButtonType.Capsule'); },
+    },
+    {
+      name: 'BUTTON 去掉圆角度量',
+      expect: '[BUTTON]',
+      mutate: (d) => { d.view = d.view.split('Radius.M').join('Radius.XS'); },
+    },
+    {
+      name: 'SCOPE 偷偷 import hostcore',
+      expect: '[SCOPE]',
+      mutate: (d) => {
+        d.surface = replaceOnce(d.surface,
+          "import { Fs, Lh, Radius, Sp } from 'appstate';",
+          "import { Fs, Lh, Radius, Sp } from 'appstate';\nimport { compatProxy } from 'hostcore';");
+      },
+    },
+    {
+      name: 'SCOPE surface 起轮询定时器',
+      expect: '[SCOPE]',
+      mutate: (d) => {
+        d.surface = replaceOnce(d.surface, 'aboutToAppear(): void {',
+          'aboutToAppear(): void {\n    setInterval((): void => {}, 1000);');
+      },
+    },
+    {
+      name: 'SCOPE 接入 SettingsPane',
+      expect: '[SCOPE]',
+      mutate: (d) => { d.settingsPane = d.settingsPane + '\n// CompatMirrorSurface\nconst compatMirrorSurface = CompatMirrorSurface;\n'; },
+    },
+    {
+      name: 'DEFAULT 默认开关翻为 true',
+      expect: '[DEFAULT]',
+      mutate: (d) => {
+        d.surface = replaceOnce(d.surface,
+          'COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = false;',
+          'COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = true;');
+      },
+    },
+  ];
+  let failed = 0;
+  for (const arm of arms) {
+    const data = clone();
+    arm.mutate(data);
+    const fails = judge(data);
+    const hit = fails.some((f) => f.startsWith(arm.expect));
+    if (!hit) {
+      failed += 1;
+      console.error(`SELF-TEST 失败：${arm.name}（期望 ${arm.expect}，实际：${fails.slice(0, 3).join(' | ') || '无失败'}）`);
+    }
+  }
+  if (failed > 0) {
+    console.error(`self-test 失败：${failed}/${arms.length} 条变异臂未判红`);
+    process.exit(1);
+  }
+  console.log(`PASS check-compat-ui-protocol-r51 --self-test（基线绿 + ${arms.length} 条变异臂全部判红 + 参考模型）`);
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--self-test')) {
+    selfTest();
+    return;
+  }
+  const fails = judge(load());
+  if (fails.length > 0) {
+    console.error(`FAIL check-compat-ui-protocol-r51（${fails.length} 项）`);
+    for (const f of fails) console.error('  ' + f);
+    process.exit(1);
+  }
+  console.log('PASS check-compat-ui-protocol-r51（DTO/CAPS/MAPPING/UNSUPPORTED/FALLBACK/DIFF/A11Y/BUTTON/SCOPE/DEFAULT）');
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

@@ -1,5 +1,4 @@
 import { getArray, getBoolean, getString } from 'connection';
-import { controlMaterial } from 'platform';
 import { SETTINGS_CONFLICT, SETTINGS_DESCRIBE_ENDPOINT, SETTINGS_MUTATE_ENDPOINT } from 'dshcompat';
 import { desktopPluginPathOps, readDesktopPluginDocument } from './DesktopPluginSettingsModel';
 import type { DesktopPluginDocument, DesktopPluginEdit } from './DesktopPluginSettingsModel';
@@ -280,9 +279,11 @@ export struct DesktopCotTranslationSettings {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(13).height(13).supportSvg2(true)
               .draggable(false).accessibilityLevel('no')
           }.width('100%')
-        }.key('desktopCotTranslationProvider').width('100%').height(32).borderRadius(Radius.S)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
-          .systemMaterial(controlMaterial())
+        }.key('desktopCotTranslationProvider').width('100%').height(32).borderRadius(Radius.M)
+          // R51 F10：`.field select` r12 / 0.5 border-l4 / bg-base（workspace_canvas）/ padding 0 8，去 systemMaterial 覆盖。
+          .backgroundColor($r('app.color.workspace_canvas'))
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+          .padding({ left: 8, right: 8 })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_cot_translation_provider'))
           .accessibilityDescription(this.providerCaption())
@@ -293,7 +294,9 @@ export struct DesktopCotTranslationSettings {
         }
         this.FieldHeader('targetLanguage', $r('app.string.desktop_cot_translation_language'))
         TextInput({ text: this.text('targetLanguage') }).key('desktopCotTranslationLanguage').width('100%').height(32)
-          .fontSize(Fs.COMPACT).borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.workspace_border') })
+          // R51 F10：r12 / 0.5 border-l4 / bg-base / padding 0 8（保持高度 32 与输入/校验逻辑）。
+          .fontSize(Fs.COMPACT).borderRadius(Radius.M).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+          .backgroundColor($r('app.color.workspace_canvas')).padding({ left: 8, right: 8 })
           .enabled(this.canEdit()).accessibilityText($r('app.string.desktop_cot_translation_language'))
           .accessibilityDescription(desktopCotTranslationLanguage(this.text('targetLanguage')) ? '' :
             this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.desktop_cot_translation_invalid_language').id) ?? '')

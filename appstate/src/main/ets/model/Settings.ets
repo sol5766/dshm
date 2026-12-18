@@ -85,6 +85,62 @@ export interface SettingChoice {
   label: string;
 }
 
+/**
+ * 结构化 schema 节点的类型（通用描述，不绑定任何插件）。
+ *
+ * 只承载「这一层是什么形状、有哪些字段/选项/约束」——不承担校验的唯一权威，
+ * 写回仍由 Host 判定；视图用它生成通用数组/嵌套对象编辑器。
+ */
+export enum SettingSchemaKind {
+  STRING = 'string',
+  NUMBER = 'number',
+  BOOLEAN = 'boolean',
+  ENUM = 'enum',
+  ARRAY = 'array',
+  OBJECT = 'object',
+  UNKNOWN = 'unknown'
+}
+
+/** 结构化枚举选项（`raw` 保留上游 const 的原始 JSON 值，如数字/布尔） */
+export interface SettingSchemaChoice {
+  value: string;
+  label: string;
+  raw?: Object;
+}
+
+/** 结构化对象的一个字段（`key` 是上游 dict 的键） */
+export interface SettingSchemaField {
+  key: string;
+  node: SettingSchemaNode;
+}
+
+/**
+ * 一个结构化 schema 节点（递归、扁平可序列化）。
+ *
+ * `label` 来自 `meta.title`（缺省时由字段键 humanize 得到），`hint` 来自
+ * `meta.description`；枚举显示名来自 const 分支的 `meta.title`（缺省回退取值）。
+ * `defaultJson` 保留 `meta.default` 的紧凑 JSON，用于数组「添加一项」的初始值。
+ * `truncated` 表示超出深度/字段上限被截断；遇到循环引用或未知类型一律为 UNKNOWN。
+ */
+export interface SettingSchemaNode {
+  kind: SettingSchemaKind;
+  label: string;
+  hint: string;
+  choices: SettingSchemaChoice[];
+  fields: SettingSchemaField[];
+  element?: SettingSchemaNode;
+  required: boolean;
+  readOnly: boolean;
+  hasMin: boolean;
+  hasMax: boolean;
+  minValue: number;
+  maxValue: number;
+  stepValue: number;
+  pattern: string;
+  defaultJson: string;
+  truncated: boolean;
+}
+
 /** 设置项 */
 export interface SettingItem {
   /** 上游设置键（ns 内的路径，用 `.` 连接；本地项为本地键） */
@@ -164,6 +220,14 @@ export interface SettingItem {
    */
   rawJson: string;
   /**
+   * 结构化字段的**通用 schema 描述**（仅 `STRUCT` 且根为 object/array 时有值）。
+   *
+   * 由 `settings/describe` 的扁平 refs 投影得到：对象字段列表、数组元素 schema、
+   * 枚举选项与本地化 label/hint、约束与只读标记。不带任何插件名/字段名特判；
+   * 未知/异构/递归/过深的节点一律降级为 UNKNOWN（不猜）。
+   */
+  structSchema?: SettingSchemaNode;
+  /**
    * 结构化字段期望的外层类型（`'array'` / `'object'` / 空串 = 不校验）。
    *
    * 空串的情形是复杂 `union`（实测 `retryPolicy` 是
@@ -200,7 +264,7 @@ export function withSettingValue(item: SettingItem, value: Object): SettingItem 
     valueType: item.valueType,
     minValue: item.minValue, maxValue: item.maxValue, stepValue: item.stepValue,
     hasMin: item.hasMin, hasMax: item.hasMax, pattern: item.pattern, required: item.required,
-    rawJson: item.rawJson, structType: item.structType
+    rawJson: item.rawJson, structType: item.structType, structSchema: item.structSchema
   };
   if (typeof value === 'boolean') {
     next.boolValue = value;
@@ -479,8 +543,9 @@ function choicesOf(refs: Object, uid: number): SettingChoice[] {
     if (text.length === 0) {
       return [];
     }
-    // 实测：上游**没有**枚举显示名，显示值就是取值本身
-    out.push({ value: text, label: text });
+    // 通用本地化：const 分支的 meta.title 若存在则作为显示名，缺省回退到取值本身
+    const childTitle: string = schemaLocalizedText(fieldOf(child, 'meta'), 'title');
+    out.push({ value: text, label: childTitle.length > 0 ? childTitle : text });
   }
   return out;
 }
@@ -532,6 +597,298 @@ function structOuterType(refs: Object, uid: number, type: string): string {
     }
   }
   return seen;
+}
+
+/** 结构化 schema 投影的深度/字段上限：防止递归/超大 schema 拖垮投影与界面 */
+const SETTINGS_SCHEMA_MAX_DEPTH = 6;
+const SETTINGS_SCHEMA_MAX_FIELDS = 64;
+
+/**
+ * 读取 `meta.title` 这类可能本地化的文本。
+ *
+ * 通用支持三种形态：
+ *   - 普通字符串（上游最常见）；
+ *   - 本地化映射（`Record<string, string>`，优先 default / en / zh / zh-CN，再取首个非空）；
+ *   - 缺失 → 空串，由调用方回退到 humanizeKey 或取值本身。
+ */
+function schemaLocalizedText(meta: Object | undefined, key: string): string {
+  if (meta === undefined) {
+    return '';
+  }
+  const raw: Object | undefined = fieldOf(meta, key);
+  if (typeof raw === 'string') {
+    return raw as string;
+  }
+  if (raw !== undefined && isRecord(raw)) {
+    const rec: Record<string, Object> = raw as Record<string, Object>;
+    const preferred: string[] = ['default', 'en', 'zh', 'zh-CN'];
+    for (let i = 0; i < preferred.length; i++) {
+      const value: Object | undefined = rec[preferred[i]];
+      if (typeof value === 'string' && (value as string).length > 0) {
+        return value as string;
+      }
+    }
+    const keys: string[] = Object.keys(rec);
+    for (let i = 0; i < keys.length; i++) {
+      const value: Object | undefined = rec[keys[i]];
+      if (typeof value === 'string' && (value as string).length > 0) {
+        return value as string;
+      }
+    }
+  }
+  return '';
+}
+
+function settingSchemaUnknown(truncated: boolean): SettingSchemaNode {
+  return {
+    kind: SettingSchemaKind.UNKNOWN,
+    label: '',
+    hint: '',
+    choices: [],
+    fields: [],
+    required: false,
+    readOnly: true,
+    hasMin: false,
+    hasMax: false,
+    minValue: 0,
+    maxValue: 0,
+    stepValue: 0,
+    pattern: '',
+    defaultJson: '',
+    truncated: truncated
+  };
+}
+
+/** 给一个节点填上通用的 meta 派生信息（label/hint/约束/只读/default） */
+function settingSchemaNodeBase(refs: Object, uid: number): SettingSchemaNode {
+  const node: Object | undefined = fieldOf(refs, `${uid}`);
+  const meta: Object | undefined = node === undefined ? undefined : fieldOf(node, 'meta');
+  const role: string = meta === undefined ? '' : (getString(meta, 'role') ?? '');
+  const minValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'min');
+  const maxValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'max');
+  const stepValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'step');
+  const patternObj: Object | undefined = meta === undefined ? undefined : fieldOf(meta, 'pattern');
+  const pattern: string = patternObj === undefined ? '' : (getString(patternObj, 'source') ?? '');
+  const defaultRaw: Object | undefined = meta === undefined ? undefined : fieldOf(meta, 'default');
+  return {
+    kind: SettingSchemaKind.UNKNOWN,
+    label: schemaLocalizedText(meta, 'title'),
+    hint: describedHint(meta),
+    choices: [],
+    fields: [],
+    required: meta === undefined ? false : getBoolean(meta, 'required') === true,
+    readOnly: role === META_ROLE_CREDENTIAL_REF,
+    hasMin: minValue !== undefined,
+    hasMax: maxValue !== undefined,
+    minValue: minValue === undefined ? 0 : minValue,
+    maxValue: maxValue === undefined ? 0 : maxValue,
+    stepValue: stepValue === undefined ? 0 : stepValue,
+    pattern: pattern,
+    defaultJson: defaultRaw === undefined ? '' : (JSON.stringify(defaultRaw) ?? ''),
+    truncated: false
+  };
+}
+
+/** 枚举分支（const 或 union(const…)) 的选项：label 优先取 const 的 meta.title */
+function settingSchemaChoiceOf(refs: Object, uid: number): SettingSchemaChoice | undefined {
+  const node: Object | undefined = fieldOf(refs, `${uid}`);
+  if (node === undefined || getString(node, 'type') !== SCHEMA_KIND_CONST) {
+    return undefined;
+  }
+  const value: Object | undefined = fieldOf(node, 'value');
+  const text: string = scalarText(value);
+  if (text.length === 0) {
+    return undefined;
+  }
+  const meta: Object | undefined = fieldOf(node, 'meta');
+  const titled: string = schemaLocalizedText(meta, 'title');
+  const choice: SettingSchemaChoice = { value: text, label: titled.length > 0 ? titled : text };
+  if (value !== undefined) {
+    choice.raw = value;
+  }
+  return choice;
+}
+
+/** 把 object dict 的字段投影到 out.fields（按 dict 键序，去重、限流、填充 label 回退） */
+function settingSchemaFillObject(out: SettingSchemaNode, refs: Object, node: Object,
+  depth: number, seen: Set<number>): void {
+  const dict: Object | undefined = fieldOf(node, 'dict');
+  if (dict === undefined || !isRecord(dict)) {
+    return;
+  }
+  const keys: string[] = Object.keys(dict as Record<string, Object>);
+  const fields: Record<string, Object> = dict as Record<string, Object>;
+  for (let i = 0; i < keys.length; i++) {
+    if (out.fields.length >= SETTINGS_SCHEMA_MAX_FIELDS) {
+      out.truncated = true;
+      break;
+    }
+    const key: string = keys[i];
+    const childUid: Object = fields[key];
+    if (typeof childUid !== 'number') {
+      continue;
+    }
+    let duplicated: boolean = false;
+    for (let f = 0; f < out.fields.length; f++) {
+      if (out.fields[f].key === key) {
+        duplicated = true;
+        break;
+      }
+    }
+    if (duplicated) {
+      continue;
+    }
+    const child: SettingSchemaNode = settingSchemaNodeOf(refs, childUid as number, depth + 1, seen);
+    if (child.label.length === 0) {
+      child.label = humanizeKey(key);
+    }
+    out.fields.push({ key: key, node: child });
+  }
+}
+
+/**
+ * 从扁平 refs 投影一个通用 schema 节点。
+ *
+ * 保守原则（与 structOuterType 一致）：异构 union、非 uid 的内联节点、循环引用、
+ * 超深/超大结构一律降级为 UNKNOWN（`truncated` 标明原因），绝不猜测结构。
+ */
+function settingSchemaNodeOf(refs: Object, uid: number, depth: number, seen: Set<number>): SettingSchemaNode {
+  if (depth > SETTINGS_SCHEMA_MAX_DEPTH || seen.has(uid)) {
+    return settingSchemaUnknown(true);
+  }
+  const node: Object | undefined = fieldOf(refs, `${uid}`);
+  if (node === undefined) {
+    return settingSchemaUnknown(false);
+  }
+  const type: string = getString(node, 'type') ?? '';
+  const out: SettingSchemaNode = settingSchemaNodeBase(refs, uid);
+  if (type === SCHEMA_KIND_BOOLEAN) {
+    out.kind = SettingSchemaKind.BOOLEAN;
+    return out;
+  }
+  if (type === SCHEMA_KIND_STRING) {
+    out.kind = SettingSchemaKind.STRING;
+    return out;
+  }
+  if (type === SCHEMA_KIND_NUMBER) {
+    out.kind = SettingSchemaKind.NUMBER;
+    return out;
+  }
+  if (type === SCHEMA_KIND_CONST) {
+    const choice: SettingSchemaChoice | undefined = settingSchemaChoiceOf(refs, uid);
+    out.kind = SettingSchemaKind.ENUM;
+    out.readOnly = true;
+    if (choice !== undefined) {
+      out.choices.push(choice);
+    }
+    return out;
+  }
+  if (type === SCHEMA_KIND_ARRAY) {
+    out.kind = SettingSchemaKind.ARRAY;
+    const inner: Object | undefined = fieldOf(node, 'inner');
+    if (typeof inner === 'number') {
+      seen.add(uid);
+      out.element = settingSchemaNodeOf(refs, inner as number, depth + 1, seen);
+      seen.delete(uid);
+    } else {
+      out.element = settingSchemaUnknown(false);
+      out.truncated = true;
+    }
+    return out;
+  }
+  if (type === SCHEMA_KIND_OBJECT) {
+    out.kind = SettingSchemaKind.OBJECT;
+    seen.add(uid);
+    settingSchemaFillObject(out, refs, node, depth, seen);
+    seen.delete(uid);
+    return out;
+  }
+  if (type === SCHEMA_KIND_UNION) {
+    const list: Object[] | undefined = getArray(node, 'list');
+    if (list === undefined || list.length === 0) {
+      return out;
+    }
+    const choices: SettingSchemaChoice[] = [];
+    let allConst: boolean = true;
+    for (let i = 0; i < list.length; i++) {
+      const childUid: Object = list[i];
+      if (typeof childUid !== 'number') {
+        allConst = false;
+        break;
+      }
+      const choice: SettingSchemaChoice | undefined = settingSchemaChoiceOf(refs, childUid as number);
+      if (choice === undefined) {
+        allConst = false;
+        break;
+      }
+      choices.push(choice);
+    }
+    if (allConst && choices.length > 0) {
+      out.kind = SettingSchemaKind.ENUM;
+      out.choices = choices;
+      return out;
+    }
+    // 结构化 union：只有所有分支都是同一种外层类型（object / object 或 array / array）才构建；
+    // 异构 union 与 structOuterType 一样返回 UNKNOWN。
+    let outer: string = '';
+    for (let i = 0; i < list.length; i++) {
+      const childUid: Object = list[i];
+      if (typeof childUid !== 'number') {
+        return out;
+      }
+      const child: Object | undefined = fieldOf(refs, `${childUid as number}`);
+      if (child === undefined) {
+        return out;
+      }
+      const childType: string = getString(child, 'type') ?? '';
+      if (childType !== SCHEMA_KIND_ARRAY && childType !== SCHEMA_KIND_OBJECT) {
+        return out;
+      }
+      if (outer.length === 0) {
+        outer = childType;
+      } else if (outer !== childType) {
+        return out;
+      }
+    }
+    seen.add(uid);
+    if (outer === SCHEMA_KIND_ARRAY) {
+      const first: SettingSchemaNode = settingSchemaNodeOf(refs, list[0] as number, depth + 1, seen);
+      out.kind = SettingSchemaKind.ARRAY;
+      out.element = first.element === undefined ? settingSchemaUnknown(false) : first.element;
+      if (first.truncated) {
+        out.truncated = true;
+      }
+    } else if (outer === SCHEMA_KIND_OBJECT) {
+      out.kind = SettingSchemaKind.OBJECT;
+      for (let i = 0; i < list.length; i++) {
+        const branchSeen: Set<number> = new Set<number>();
+        branchSeen.add(uid);
+        const branch: SettingSchemaNode = settingSchemaNodeOf(refs, list[i] as number, depth + 1, branchSeen);
+        if (branch.truncated) {
+          out.truncated = true;
+        }
+        for (let f = 0; f < branch.fields.length; f++) {
+          if (out.fields.length >= SETTINGS_SCHEMA_MAX_FIELDS) {
+            out.truncated = true;
+            break;
+          }
+          let duplicated: boolean = false;
+          for (let e = 0; e < out.fields.length; e++) {
+            if (out.fields[e].key === branch.fields[f].key) {
+              duplicated = true;
+              break;
+            }
+          }
+          if (!duplicated) {
+            out.fields.push(branch.fields[f]);
+          }
+        }
+      }
+    }
+    seen.delete(uid);
+    return out;
+  }
+  return out;
 }
 
 /** `null` 与 `undefined` 在 JSON 里语义不同，但本层都表示「没有值」 */
@@ -695,9 +1052,10 @@ export function projectSettingsNamespace(view: Object, writable: boolean): Setti
     const hintParts: ResourceStr[][] = recommendations
       ? [recommendationPart]
       : hintPartsFor(ns, field, meta, credentialRef, structType, described);
+    const metaTitle: string = schemaLocalizedText(meta, 'title');
     const base: SettingItem = {
       key: itemKey,
-      label: humanizeKey(field),
+      label: metaTitle.length > 0 ? metaTitle : humanizeKey(field),
       hint: described,
       hintParts: hintParts,
       kind: SettingKind.INFO,
@@ -757,6 +1115,13 @@ export function projectSettingsNamespace(view: Object, writable: boolean): Setti
     //
     // Host 不接受写时仍然只读（`readOnly` 已由 `!writable` 置好）。
     base.kind = SettingKind.STRUCT;
+    // 通用结构化 schema 投影（只描述形状/约束；不接管路由，也不对具体插件做特判）
+    if (structType === 'array' || structType === 'object') {
+      const structSchema: SettingSchemaNode = settingSchemaNodeOf(refs, uid, 0, new Set<number>());
+      if (structSchema.kind === SettingSchemaKind.ARRAY || structSchema.kind === SettingSchemaKind.OBJECT) {
+        base.structSchema = structSchema;
+      }
+    }
     // 结构化项的"当前值"是一段**给人看的摘要**（`object · 123 字符` / 未设置），
     // 不含可写回的真值（真值在 `rawJson`）。它不是设置值，因此不放进 `textValue`：
     // 那里必须是能参与比较与写回的原值。摘要由视图按 `rawJson` / `structType` 现算。

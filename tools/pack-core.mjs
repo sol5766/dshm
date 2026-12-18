@@ -1425,6 +1425,14 @@ const DSHM_PLUGIN_PACKAGES = [
   // 它的 rev 缓存探针结果、按 hasThirdPartyClient 精确门禁。`lib/index.js` 需在核心树里才能解析
   // `@deepseek-ai/dsh-typert-protocol`；profile ⑯ 的 insert 行负责让 Loader 装载它。
   { name: '@deepseek-ai/dshm-surface-manifest', dir: 'dshm-surface-manifest' },
+  // 轻量设置专用入口（2026-12-19，R51-4；见 hostcore/plugins/dshm-settings-lite/lib/index.js 头注）：
+  // 纯宿主插件 + 极小 client 工厂。宿主半边在 dsh-host-webserver 注册同源 `/__dshm/settings-lite`
+  // （auth=required），现读 `clientModules.graphFor(peer.principal)` 裁剪设置子图（种子闭包 +
+  // 第三方 client + DSHM 设置相关 client）并输出最小 index.html；client 半边只在 lite 页
+  // （`__DSHM_SETTINGS_LITE__=true`）注册同名同契约 `settings.section.view` 转发 Factory，
+  // 完整页自动空转。ArkTS 侧特征开关默认关；lite 失败回退原设置 C 地址。profile ⑯b 的 insert 行
+  // 负责让 Loader 装载并纳入模块图。
+  { name: '@deepseek-ai/dshm-settings-lite', dir: 'dshm-settings-lite' },
   /*
    * 工作区目录选择流程（2026-12-14）：核心 0.3.0 把三个 `directoryFlow` 槽位
    * 的注册职责从 native 包挪到了 `directory-picker-auto` 的 client；端侧必须禁用

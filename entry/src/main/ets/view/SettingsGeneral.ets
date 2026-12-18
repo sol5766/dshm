@@ -534,34 +534,33 @@ export struct SettingsGeneral {
 
   // 【ArkUI 约束】组件的 build() 只能有一个根节点 ⇒ 多段内容包进 Column
   build() {
-    // E2 D-H1：页面不再叠加 16 间距，相邻块靠各自 16/16 内距成 32（DesktopChannelRow.module.css:7-12 .row）。
+    // R51 F01 GeneralSection.module.css:1-31（页根 padding 8 0 / 标题 18-28-500 / 组距 28），E2 D-H1 原纪律保留。
     Column({ space: 0 }) {
-          // 桌面通用设置从新会话的默认权限开始，与随包 WebUI 的阅读顺序一致。
+          Text($r('app.string.settings_general')).fontSize(Fs.TITLE_M).lineHeight(28).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')).width('100%').margin({ bottom: 10 }) // token-exempt: WebUI GeneralSection.module.css `.title` 18/28，行高与字号成对
+          // 桌面通用设置从新会话的默认权限开始；R51 F01：权限行收进 `.card`（padding 0 16 / r20 / fill+0.5 stroke）。
           if (this.desktopShortcuts && this.permissionServed) {
-            DesktopPermissionDefault({ view: this.permissionView, writable: this.writable, loading: this.permissionLoading,
+            Column() { DesktopPermissionDefault({ view: this.permissionView, writable: this.writable, loading: this.permissionLoading,
               saving: this.permissionSaving, problem: this.permissionProblem,
-              onSelect: (id: string, acknowledged: boolean): void => { this.savePermission(id, acknowledged); } })
+              onSelect: (id: string, acknowledged: boolean): void => { this.savePermission(id, acknowledged); } }) }
+            .width('100%').padding({ left: 16, right: 16 }).borderWidth(DESKTOP_HAIRLINE_BORDER)
+            .borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL).backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
           }
-          /*
-           * 语言（官方 General 段 order 0）：一次点击开原生沉浸菜单，取代
-           * `locale.preference` 原来的 generic TEXT 编辑器（原始 id 自由输入）。
-           * 只在宿主真的投影出该项时出现；缺元数据时保留原行与写入契约。
-           */
+          // 语言（官方 General 段 order 0）：沉浸菜单；R51 F01：语言行同样收进 `.card` 卡片壳。
           if (this.languageAvailable()) {
-            DesktopLanguagePreference({ item: this.languageItems()[0], localeSourceUrl: this.localeSourceUrl,
+            Column() { DesktopLanguagePreference({ item: this.languageItems()[0], localeSourceUrl: this.localeSourceUrl,
               onPickChoice: (key: string, current: string, selection: string): void => {
                 this.onPickChoice(key, current, selection);
                 if (isDesktopLanguagePreference(key) && selection.length > 0) {
                   this.applyAppLanguage(selection);
                 }
-              }, onResetSetting: this.onResetSetting })
+              }, onResetSetting: this.onResetSetting }) }
+            .width('100%').padding({ left: 16, right: 16 }).borderWidth(DESKTOP_HAIRLINE_BORDER)
+            .borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL).backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
           }
-          /*
-           * 外观 / 字体段：文案改用随包八语字典，语言取上面同一份实时解析结果。
-           * `locale` 是 @Prop ⇒ 应用内改语言后只刷新文字，不重建输入框、不影响草稿与 IME。
-           */
+          // 外观 / 字体段：R51 F01：块自身根即 `.card` 壳（见 DesktopThemeSettings），外层只给组距。
           if (this.themeItems().length > 0) {
-            DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale() })
+            Column() { DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale() }) }
+            .width('100%').margin({ top: 14, bottom: 14 })
           }
           /*
            * 显示分组（WebUI `settings.general.group.display`，group order 20）：一张卡、一个
@@ -721,6 +720,7 @@ export struct SettingsGeneral {
           if (this.desktopShortcuts && (this.appVersion || this.localCoreVersion)) { this.VersionReadouts() }
     }
     .width('100%')
+    .padding({ top: 8, bottom: 8 })
   }
 
   @Builder

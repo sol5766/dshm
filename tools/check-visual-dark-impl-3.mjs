@@ -268,8 +268,12 @@ function judge(t) {
     if (count(t.remote, "backgroundColor($r('app.color.desktop_surface_warn_tertiary'))") !== 2) {
       problems.push('\u2717 remote: warn 提示底应保持 2 处（R8-2 F）');
     }
-    if (count(t.remote, ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })") !== 2) {
+    // R51 F08：warn 描边改 0.5 hairline 语义档 desktop_state_warn_border；次数仍锁 2，旧 warn_primary 实芯描边必须判红。
+    if (count(t.remote, ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })") !== 2) {
       problems.push('\u2717 remote: warn 描边应保持 2 处（R8-2 F）');
+    }
+    if (t.remote.includes(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })")) {
+      problems.push('\u2717 remote: warn 描边回退为旧 desktop_state_warn_primary（R51 F08）');
     }
 
     need('ruler', ".fontColor($r('app.color.desktop_state_business_primary')).position({ x: 0, y: 2 }).hitTestBehavior(HitTestMode.None)",
@@ -405,6 +409,7 @@ if (process.argv.includes('--self-test')) {
     ['removal', (t) => t.replace(".backgroundColor(this.cancelHovered && !this.busy ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '.backgroundColor(Color.Transparent)'), /取消钮透明底/],
     ['palette', (t) => t.replace(".backgroundColor($r('app.color.desktop_surface_hover_danger'))", ".backgroundColor($r('app.color.desktop_error_background'))"), /命令面板/],
     ['remote', (t) => t.replace(".backgroundColor($r('app.color.desktop_state_error_background_strong'))", ".backgroundColor($r('app.color.desktop_error_background'))"), /远程连接错误底/],
+    ['remote', (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })"), /remote: warn 描边/],
     ['ruler', (t) => t.replace("$r('app.color.desktop_state_business_primary')", "$r('sys.color.brand')"), /Ruler 不得残留|Ruler 当前时间/],
     ['priority', (t) => t.replace("$r('app.color.desktop_state_business_primary')", "$r('sys.color.brand')"), /P2 business-primary|PriorityControl/],
     ['mic', (t) => t.replace("$r('app.color.desktop_state_success_primary') : $r('app.color.desktop_hairline_l1')", "$r('sys.color.brand') : $r('app.color.workspace_border')"), /麦克风电平/],

@@ -216,7 +216,7 @@ export struct DesktopCuaPermissionSettings {
   }
 
   @Builder
-  private Problem(label: ResourceStr) {
+  private Problem(label: ResourceStr, divider: boolean) {
     Row({ space: 12 }) {
       // PermissionPanel.module.css:67 `.panels .error` / :30-35 `.dangerIcon` 取 state-error-primary。
       Text(label).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
@@ -225,7 +225,9 @@ export struct DesktopCuaPermissionSettings {
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S).fontSize(Fs.COMPACT)
-    }.width('100%')
+    }.width('100%').padding(16)
+      // R51 F09：`.card > * + *` / `.notice` padding16，直接子块之间 0.5 settings-card-stroke。
+      .border({ width: { top: divider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l4') })
   }
 
   @Builder
@@ -257,7 +259,7 @@ export struct DesktopCuaPermissionSettings {
           .enabled(!this.busy() && !this.configured(defaultPreset) &&
             this.configurationAvailable(defaultPreset) && this.configurationWritable(defaultPreset))
           .onClick((): void => { this.configure(defaultPreset); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.COMPACT)
-      }.width('100%').constraintSize({ minHeight: 60 })
+      }.width('100%')
       if (!this.configured(defaultPreset) && (!this.configurationAvailable(defaultPreset) ||
         !this.configurationWritable(defaultPreset))) {
         Text(defaultPreset
@@ -271,7 +273,9 @@ export struct DesktopCuaPermissionSettings {
         Text(defaultPreset ? this.defaultError : this.persistentError).fontSize(Fs.COMPACT)
           .fontColor($r('app.color.desktop_state_error_primary'))
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).constraintSize({ minHeight: 80 })
+      // R51 F09：`.permission` padding16 + min-height80（border-box），非首项 0.5 分隔。
+      .border({ width: { top: defaultPreset ? 0 : 0.5 }, color: $r('app.color.desktop_hairline_l4') })
   }
 
   @Builder
@@ -320,7 +324,9 @@ export struct DesktopCuaPermissionSettings {
           $r('app.string.desktop_cua_perm_settings'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy()).onClick((): void => { this.changePermission(permission); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.COMPACT)
-    }.width('100%').constraintSize({ minHeight: 60 }).key('desktopCuaSystem-' + permission)
+    }.width('100%').constraintSize({ minHeight: 80 }).padding(16)
+      .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l4') })
+      .key('desktopCuaSystem-' + permission)
   }
 
   @Builder
@@ -331,22 +337,25 @@ export struct DesktopCuaPermissionSettings {
         if (detail !== undefined) { this.BodyText(detail); }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       this.BodyText(state)
-    }.width('100%').constraintSize({ minHeight: 52 }).key(key)
+    }.width('100%').constraintSize({ minHeight: 80 }).padding(16)
+      .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l4') }).key(key)
   }
 
   @Builder
   private Authorizations() {
-    Column({ space: 10 }) {
+    Column({ space: 12 }) {
       Text($r('app.string.desktop_cua_perm_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
-      Column({ space: 8 }) {
+      // R51 F08：`.card` min-width0 / r16 / settings-card-fill / 0.5 settings-card-stroke；内距下放到各直接子项。
+      Column() {
         this.Configuration(true)
         this.Configuration(false)
         if (this.view.system === undefined && this.view.providerError) {
           Text($r('app.string.desktop_cua_perm_provider_lookup_failed', this.view.providerError)).fontSize(Fs.COMPACT)
-            .fontColor($r('app.color.desktop_state_error_primary'))
+            .fontColor($r('app.color.desktop_state_error_primary')).width('100%').padding(16)
+            .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l4') })
         }
         if (this.view.systemError) {
-          this.Problem($r('app.string.desktop_cua_perm_query_failed', this.view.systemError))
+          this.Problem($r('app.string.desktop_cua_perm_query_failed', this.view.systemError), true)
         }
         if (this.view.system?.platform === 'darwin') {
           this.MacPermission('accessibility')
@@ -362,8 +371,9 @@ export struct DesktopCuaPermissionSettings {
           this.StatusOnly($r('app.string.desktop_cua_perm_screen_recording_use'), 'desktopCuaSystemUnknownCapture',
             $r('app.string.desktop_cua_perm_unknown'))
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.S)
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
+      }.width('100%').alignItems(HorizontalAlign.Start).borderRadius(Radius.L)
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
       if (this.view.system?.platform === 'windows') {
         this.BodyText($r('app.string.desktop_cua_perm_windows_instructions'))
         this.BodyText(this.view.system.elevated ? $r('app.string.desktop_cua_perm_elevated') :
@@ -375,7 +385,7 @@ export struct DesktopCuaPermissionSettings {
   }
 
   @Builder
-  private Application(row: DesktopCuaGrant, allowed: boolean) {
+  private Application(row: DesktopCuaGrant, allowed: boolean, isLast: boolean) {
     Row({ space: 12 }) {
       Row({ space: 8 }) {
         if (this.view.icons.has(row.path)) {
@@ -393,48 +403,70 @@ export struct DesktopCuaPermissionSettings {
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy() && (!allowed || this.view.applications?.persistentAvailable === true))
         .onClick((): void => { this.changeApplication(row.id, allowed); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S).fontSize(Fs.COMPACT)
-    }.width('100%').constraintSize({ minHeight: 38 }).key((allowed ? 'desktopCuaAllowed-' : 'desktopCuaBlocked-') + row.id)
+    }.width('100%').padding({ top: 12, bottom: isLast ? 0 : 12 }).key((allowed ? 'desktopCuaAllowed-' : 'desktopCuaBlocked-') + row.id)
+  }
+
+  private applicationList(allowed: boolean): DesktopCuaGrant[] {
+    return (allowed ? this.view.applications?.allowed : this.view.applications?.blocked) ?? [];
   }
 
   @Builder
-  private ApplicationGroup(allowed: boolean) {
-    Column({ space: 8 }) {
+  private ApplicationGroup(allowed: boolean, divider: boolean) {
+    Column({ space: 4 }) {
       Text(allowed ? $r('app.string.desktop_cua_perm_allowed_apps') : $r('app.string.desktop_cua_perm_blocked_apps'))
         .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-      ForEach((allowed ? this.view.applications?.allowed : this.view.applications?.blocked) ?? [],
-        (row: DesktopCuaGrant): void => { this.Application(row, allowed); },
+      ForEach(this.applicationList(allowed),
+        (row: DesktopCuaGrant, index: number): void => {
+          this.Application(row, allowed, index === this.applicationList(allowed).length - 1);
+        },
         (row: DesktopCuaGrant): string => row.id)
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
+      // R51 F09：`.group` padding16 / gap4；分组本身是 `.card` 直接子块，非首项加 0.5 分隔。
+      .border({ width: { top: divider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l4') })
+  }
+
+  @Builder
+  private EmptyState(divider: boolean) {
+    Column() {
+      this.BodyText($r('app.string.desktop_cua_perm_no_apps'))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
+      .border({ width: { top: divider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l4') })
   }
 
   @Builder
   private Applications() {
-    Column({ space: 10 }) {
+    Column({ space: 12 }) {
       Text($r('app.string.desktop_cua_perm_applications_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
-      Column({ space: 12 }) {
+      // R51 F08：同 Authorizations 卡壳；应用分组的 allowed/blocked 之间由子块 top 分隔线取代旧 Divider。
+      Column() {
         if (this.view.applicationsError) {
-          this.Problem($r('app.string.desktop_cua_perm_applications_failed', this.view.applicationsError))
+          this.Problem($r('app.string.desktop_cua_perm_applications_failed', this.view.applicationsError), false)
         }
-        if (this.view.iconsError) { this.Problem($r('app.string.desktop_cua_perm_icons_failed', this.view.iconsError)); }
+        if (this.view.iconsError) {
+          this.Problem($r('app.string.desktop_cua_perm_icons_failed', this.view.iconsError), this.view.applicationsError !== '');
+        }
         if (this.view.applications !== undefined) {
           if (this.view.applications.allowed.length === 0 && this.view.applications.blocked.length === 0) {
-            this.BodyText($r('app.string.desktop_cua_perm_no_apps'))
+            this.EmptyState(this.view.applicationsError !== '' || this.view.iconsError !== '')
           } else {
-            if (this.view.applications.allowed.length > 0) { this.ApplicationGroup(true); }
-            if (this.view.applications.allowed.length > 0 && this.view.applications.blocked.length > 0) {
-              Divider().color($r('app.color.workspace_border')).strokeWidth(0.5)
+            if (this.view.applications.allowed.length > 0) {
+              this.ApplicationGroup(true, this.view.applicationsError !== '' || this.view.iconsError !== '')
             }
-            if (this.view.applications.blocked.length > 0) { this.ApplicationGroup(false); }
+            if (this.view.applications.blocked.length > 0) {
+              this.ApplicationGroup(false, this.view.applicationsError !== '' || this.view.iconsError !== '' ||
+                this.view.applications.allowed.length > 0)
+            }
           }
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.S)
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
+      }.width('100%').alignItems(HorizontalAlign.Start).borderRadius(Radius.L)
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
   build() {
     if (this.bundleEnabled && this.view.supported) {
-      Column({ space: 18 }) {
+      Column({ space: 32 }) {
         Column({ space: 6 }) {
           this.BodyText($r('app.string.desktop_cua_perm_preview_notice'))
           if (this.view.windowsProvider) {

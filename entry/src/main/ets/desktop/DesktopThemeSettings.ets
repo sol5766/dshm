@@ -1113,8 +1113,13 @@ export struct DesktopThemeSettings {
         // E2 D-M1：错误行补上下内距，避免贴住卡片边（AppearanceRow.module.css:4-8 .group 的 16/0 同档）。
         Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).padding({ top: 8, bottom: 16 })
       }
-    // E2 D-H1：块只留左右 12 的卡片内缩，上下内距由各行自带（DesktopChannelRow.module.css:7-12 .row）。
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 12, right: 12, top: 0, bottom: 0 }).borderRadius(Radius.M)
-    .backgroundColor($r('app.color.workspace_panel'))
+    // R51 F01（WebUI GeneralSection.module.css:26-31 `.card`：padding 0 16px / 0.5px
+    // settings-card-stroke / radius-xl(20) / settings-card-fill）：旧 r12 + workspace_panel + 左右 12 内缩
+    // 在亮色下明显发灰且无描边；对齐到既有 settings-card 令牌（layer2 / hairline_l4 / Radius.XL）。
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 16, right: 16, top: 0, bottom: 0 })
+    .borderWidth(DESKTOP_HAIRLINE_BORDER)
+    .borderColor($r('app.color.desktop_hairline_l4'))
+    .borderRadius(Radius.XL)
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 }

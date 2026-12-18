@@ -19,6 +19,7 @@
 
 import { Fs, PluginItem, Radius, SettingGroup, SettingItem, SettingKind, SettingValueType, Sp } from 'appstate';
 import { SettingRow } from './SettingRow';
+import { PluginStructEditor, pluginStructEditable } from './PluginStructEditor';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /** 一个可原生呈现的插件设置分组 */
@@ -40,6 +41,7 @@ export interface DesktopPluginFieldGroup {
  * 只承认一条规则：以 `include:` 开头时去掉该前缀。空别名、或去掉后仍与原值相同，
  * 一律返回空串（不参与匹配）——避免把 `include:` 本身当成某个插件的命名空间。
  */
+// ── R51-PLUGIN-FIELDS-PURE-BEGIN ─────────────────────────────────────────────
 export function desktopPluginEntryAlias(entryId: string): string {
   const prefix: string = 'include:';
   if (!entryId.startsWith(prefix)) {
@@ -116,6 +118,44 @@ export function desktopPluginFieldGroups(groups: SettingGroup[], plugins: Plugin
   return out.sort((left: DesktopPluginFieldGroup, right: DesktopPluginFieldGroup): number =>
     Number(left.firstParty) - Number(right.firstParty));
 }
+
+/**
+ * 通用 fast path 判定（与具体插件无关）：
+ *   - 字段必须可呈现；
+ *   - 结构化字段还必须是可写且 schema 足以生成结构化编辑器（空对象 schema / 未知 /
+ *     只读 / Host 不可写一律返回 false，保留原 JSON 编辑器与 WebUI 页面）；
+ *   - 开关、选项、文本沿用既有原生行。
+ * 该函数只做能力判定，不改变任何插件的页面/分区路由。
+ */
+export function desktopPluginFieldFastPath(item: SettingItem): boolean {
+  if (!desktopPluginFieldRepresentable(item)) {
+    return false;
+  }
+  if (item.kind === SettingKind.STRUCT) {
+    return !item.readOnly && item.hostWritable && pluginStructEditable(item);
+  }
+  return true;
+}
+
+/** 直接单组模式：空 directGroup 返回 undefined；否则精确按命名空间匹配 */
+export function desktopPluginDirectGroup(groups: DesktopPluginFieldGroup[],
+  directGroup: string): DesktopPluginFieldGroup | undefined {
+  if (directGroup.length === 0) {
+    return undefined;
+  }
+  for (let i = 0; i < groups.length; i++) {
+    if (groups[i].title === directGroup) {
+      return groups[i];
+    }
+  }
+  return undefined;
+}
+
+/** 直接单组模式优先；否则沿用既有 selectedGroup（空串 = 组列表） */
+export function desktopPluginEffectiveGroupTitle(directGroup: string, selectedGroup: string): string {
+  return directGroup.length > 0 ? directGroup : selectedGroup;
+}
+// ── R51-PLUGIN-FIELDS-PURE-END ───────────────────────────────────────────────
 
 /**
  * 选中组里的一行槽位。
@@ -199,15 +239,51 @@ struct DesktopPluginFieldRow {
   }
 }
 
+/**
+ * 结构化编辑器宿主：用 `@ObjectLink` 订阅槽位，把最新 `SettingItem` 传给编辑器。
+ * 放在这里（而不是让编辑器直接持有槽位）可避免视图模块之间循环依赖。
+ */
+@Component
+struct DesktopPluginFieldStructHost {
+  @ObjectLink slot: DesktopPluginFieldSlot;
+  onBack: () => void = () => {
+  };
+  onAdvancedJson: (item: SettingItem) => void = () => {
+  };
+
+  build() {
+    PluginStructEditor({
+      item: this.slot.item,
+      onBack: (): void => {
+        this.onBack();
+      },
+      onAdvancedJson: (it: SettingItem): void => {
+        this.onAdvancedJson(it);
+      }
+    })
+  }
+}
+
 @Component
 export struct SettingsPluginFields {
   /** 分组 / 插件清单的快照由设置页每次重建传入；变化即重算选中投影 */
   @Prop @Watch('onSourceChanged') groups: SettingGroup[] = [];
   @Prop @Watch('onSourceChanged') plugins: PluginItem[] = [];
+  /**
+   * 直接单组模式（T1，R50-1 M1）：非空时精确固定到该命名空间，隐藏组列表与返回按钮；
+   * 只对已启用原版插件的可呈现字段生效（未知/停用/无字段 → 空态，不回落列表）。
+   * 默认空串保持既有行为；本组件自身不据此自动接管任何未在原生字段区内的插件分区。
+   */
+  @Prop @Watch('onDirectChanged') directGroup: string = '';
+  /** 直接单组模式的标题覆盖（空串用命名空间名） */
+  @Prop @Watch('onDirectChanged') directTitle: string = '';
   /** 选中的命名空间（空串 = 组列表）；投影的 id，保留既有语义 */
   @State @Watch('onSelectionChanged') private selectedGroup: string = '';
   /** 选中组的实时投影：行按 `item.key` 常驻，只换快照（见类注释） */
   @State private selection: DesktopPluginFieldProjection = new DesktopPluginFieldProjection();
+  /** 正在结构化编辑的字段键与订阅槽位（空/undefined = 显示字段列表） */
+  @State private editingKey: string = '';
+  @State private editingSlot: DesktopPluginFieldSlot | undefined = undefined;
   private fieldsScroller: Scroller = new Scroller();
 
   onToggleSetting: (key: string, value: boolean) => void = () => {
@@ -233,6 +309,40 @@ export struct SettingsPluginFields {
     this.refreshSelection();
   }
 
+  private onDirectChanged(): void {
+    this.editingKey = '';
+    this.editingSlot = undefined;
+    this.refreshSelection();
+  }
+
+  /**
+   * 点击结构化字段：schema 可用时进入通用结构化编辑器；不可用（只读/空对象 schema/脏数据）
+   * 时沿用既有 `onEditStruct` JSON 编辑器，保留原值编辑等价入口。
+   */
+  private handleEditStruct(item: SettingItem): void {
+    if (item.kind === SettingKind.STRUCT && desktopPluginFieldFastPath(item)) {
+      const slot: DesktopPluginFieldSlot | undefined = this.selection.fields.get(item.key);
+      if (slot !== undefined) {
+        this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
+        this.editingKey = item.key;
+        this.editingSlot = slot;
+        return;
+      }
+    }
+    this.onEditStruct(item);
+  }
+
+  private closeStructEditor(): void {
+    this.editingKey = '';
+    this.editingSlot = undefined;
+  }
+
+  private openAdvancedJson(item: SettingItem): void {
+    this.editingKey = '';
+    this.editingSlot = undefined;
+    this.onEditStruct(item);
+  }
+
   private groupsShown(): DesktopPluginFieldGroup[] {
     return desktopPluginFieldGroups(this.groups, this.plugins);
   }
@@ -246,9 +356,10 @@ export struct SettingsPluginFields {
    */
   private refreshSelection(): void {
     const groups: DesktopPluginFieldGroup[] = this.groupsShown();
+    const targetTitle: string = desktopPluginEffectiveGroupTitle(this.directGroup, this.selectedGroup);
     let found: DesktopPluginFieldGroup | undefined = undefined;
     for (let i = 0; i < groups.length; i++) {
-      if (groups[i].title === this.selectedGroup) {
+      if (groups[i].title === targetTitle) {
         found = groups[i];
         break;
       }
@@ -256,6 +367,9 @@ export struct SettingsPluginFields {
     if (found === undefined) {
       this.clearSelection();
       return;
+    }
+    if (this.selection.title !== found.title) {
+      this.closeStructEditor();
     }
     const rows: DesktopPluginFieldSlot[] = [];
     const fields: Map<string, DesktopPluginFieldSlot> = new Map<string, DesktopPluginFieldSlot>();
@@ -276,9 +390,18 @@ export struct SettingsPluginFields {
     this.selection.moduleName = found.moduleName;
     this.selection.rows = rows;
     this.selection.fields = fields;
+    if (this.editingKey.length > 0) {
+      const active: DesktopPluginFieldSlot | undefined = fields.get(this.editingKey);
+      if (active === undefined) {
+        this.closeStructEditor();
+      } else if (this.editingSlot !== active) {
+        this.editingSlot = active;
+      }
+    }
   }
 
   private clearSelection(): void {
+    this.closeStructEditor();
     this.selection.title = '';
     this.selection.entryId = '';
     this.selection.moduleName = '';
@@ -294,20 +417,33 @@ export struct SettingsPluginFields {
     Scroll(this.fieldsScroller) {
       Column({ space: Sp.L }) {
         if (this.selection.selected()) {
-          Button($r('app.string.desktop_plugin_fields_all'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginNativeGroupsBack')
-            .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => {
-              this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
-              this.selectedGroup = '';
-            }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+          if (this.directGroup.length === 0) {
+            Button($r('app.string.desktop_plugin_fields_all'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+              .key('desktopPluginNativeGroupsBack')
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick((): void => {
+                this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
+                this.selectedGroup = '';
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+          }
+          if (this.editingKey.length > 0 && this.editingSlot !== undefined) {
+            DesktopPluginFieldStructHost({
+              slot: this.editingSlot!,
+              onBack: (): void => {
+                this.closeStructEditor();
+              },
+              onAdvancedJson: (it: SettingItem): void => {
+                this.openAdvancedJson(it);
+              }
+            })
+          } else {
           /*
            * 选中组直接渲一次，不再套 `ForEach(selectedGroups())`：组键不变时生成器
            * 不重跑，会一直显示选中当时的旧快照。字段行仍按 `item.key` 常驻，
            * 只由槽位把最新 `SettingItem` 送进来（见 `DesktopPluginFieldSlot`）。
            */
           Column({ space: 0 }) {
-            Text(this.selection.title)
+            Text(this.directTitle.length > 0 ? this.directTitle : this.selection.title)
               .key('desktopPluginNativeGroupTitle-' + this.selection.title)
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
@@ -336,7 +472,7 @@ export struct SettingsPluginFields {
                     this.onEditText(it);
                   },
                   onEditStruct: (it: SettingItem): void => {
-                    this.onEditStruct(it);
+                    this.handleEditStruct(it);
                   },
                   onResetSetting: (key: string): void => {
                     this.onResetSetting(key);
@@ -348,6 +484,12 @@ export struct SettingsPluginFields {
             }, (slot: DesktopPluginFieldSlot): string => slot.item.key)
           }
           .width('100%')
+          }
+        } else if (this.directGroup.length > 0) {
+          Text($r('app.string.desktop_plugin_fields_empty'))
+            .fontSize(Fs.SECONDARY)
+            .fontColor($r('sys.color.font_tertiary'))
+            .width('100%')
         } else {
           ForEach(this.groupsShown(), (group: DesktopPluginFieldGroup): void => {
             Button(group.moduleName.length > 0 ? group.moduleName : group.title,

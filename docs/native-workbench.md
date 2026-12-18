@@ -1367,3 +1367,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：全量 **656 步/672 次调用，10 项既有环境基线失败（R43 零新增）**；inventory 659 步/379 工具/443 check/73 排除；只改开关与 gate，未改 `.ets` 业务。
 - **取舍**：首开性能退回 bindSheet 冷启/暖池；overlay prewarm 暂默认关闭，后续只在能真正复现沉浸材质的设备/方案上再评估。
 - **证据**：`dist/acceptance/20261218-r43-*`、`20261217-r42-lead/`、`20261217-r42-bindsheet/`、`20261217-r43-device/`。
+
+### 2026-12-19 第 51 轮（新目标第 1 轮，续一百三十）：通用插件兼容层 T1–T3、轻量设置入口初版、UI 圆角/颜色包
+
+- **R50 只读审计**：通用兼容层双车道（声明式 schema + DOM 语义镜像）、DOM→ArkUI 可行性、当前默认性能审计（轻量设置入口可裁剪 client 图约 119 entries/15.62MB→20–29/4.99–6.26MB raw，另语言行会起第二份整页）、当前 UI 1:1 新发现 Top20。报告 `dist/acceptance/20261219-r50-*`。
+- **R51 实现**（9 任务并发）：T1 schema 通用字段/结构化编辑器（`Settings.ets` 通用 schema 投影、`PluginStructEditor.ets`、`SettingsPluginFields` directGroup；不自动路由 plugin-section）；T2 `CompatUiProtocol.ets`/`CompatNodeView.ets`/`CompatMirrorSurface.ets`（CompatUI v1 DTO/校验/上限、节点渲染器、默认关）；T3 hostcore `compat-ui.js` + client.js 最小接入（同源语义树/diff/真实事件/懒订阅，不重复 proxy；legacy 默认关）；lite `hostcore/plugins/dshm-settings-lite`（route `/__dshm/settings-lite`、clientModules.graphFor 裁剪子图、settings.section.view 转发 factory）+ `DesktopSettingsLite.ets`/SettingsPane/NativeSurface 8s/FAILED/401 回退（默认 `DESKTOP_SETTINGS_LITE_ENABLED=false`）；UI 修复包 A/B/C/E/G（通用设置标题/卡片/间距、账号/远程卡 token+warning、市场 Pill/搜索/工具条、安装弹窗取消钮/回到底部/云同步模态、CUA/CoT/Voice/Timeline 卡片/圆角/描边/间距）。9 新门禁登记。
+- **收口/构建**：核心重打 sha `a866ba32…`/131.0MB（新 lite 插件+compat-ui.js）；resfile 41/41、core-zip、OSS notices 重生成检查通过。pack-core 前全量 674 步/690 调用，664 步通过/10 环境基线（R51 零新增）；inventory 677 步/388 脚本/452 check；21 `.ets` 编译 0 errors。lite 临时开启构建 default 50.236s/phone 21.667s，Host 7552→7561；最终 lite=false 构建 default 22.975s/phone 14.670s，Host 7575→7592；身份 git 恢复默认。
+- **真机**：lite 临时 true 时 1.4s 截图已显示 bindSheet 原生账号页，但点 DevEco 5s 仍加载、15s 显示“插件设置页加载失败，请重试”，未能可感回退原版页面 → 结论 lite 首次真机未通过；lead 恢复 default false，重装后 bindSheet 设置正常显示（`06-settings-final-retry.png`）。T2/T3/T1/UI 修复未逐项真机视觉；T4 runtime 接线/CompatUI 启用、lite 路由 debug 留后续。
+- **仍开放**：通用兼容层 T4/T5（C 影子承载、compatPush 接线、运行时/回退/门禁），lite 失败原因/回退增强，UI 修复包圆角/颜色的真机逐屏验收；全仓性能其它热点（语言第二份 WebUI 等）。
+- **证据**：`dist/acceptance/20261219-r50-*`、`...r51-*`、`dist/acceptance/20261219-r51-device/verification.md`、`agent-tasks-r51/`。

@@ -1,0 +1,310 @@
+/**
+ * R51-2 / T2：`CompatMirrorSurface`——独立可控的 `CompatUI v1` 原生镜像承载组件。
+ *
+ * 定位（R50-1 §4.1 车道 D 的 ArkUI 端最小承载；T4 才接线）：
+ *  - 只接收 `tree`（`CompatTree`，含 seq/generation/status）与 `enabled` 开关，
+ *    通过 `onCompatAction(action)` 向上层回送 typed action；通过 `onCompatFallback(reason)`
+ *    在 `unsupported` / `error` 时通知上层回退原版 WebView。
+ *  - **默认关闭**（`COMPAT_UI_MIRROR_DEFAULT_ENABLED = false`），不提供自动启用路径：
+ *    未显式传入 `enabled: true` 时只渲染空 `Column() {}`，不建槽位、不发回调、不订阅任何东西。
+ *  - 本文件**不**接入 `SettingsPane` / `DesktopNativePluginSurface` / hostcore，
+ *    不创建/持有 WebView，不注册 javaScriptProxy，不起定时器/轮询，不创建第二份页面。
+ *    T4 负责把现有唯一常驻 C 的影子层与这里的 props/callback 接起来。
+ *  - 节点 diff 按 `id|kind` 稳定键复用 `CompatNodeSlot` 对象并原地 `applyRow`；
+ *    `ForEach` 键不变的子组件不重建，输入焦点/滚动位置保留。
+ */
+
+import { Fs, Lh, Radius, Sp } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
+import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
+import { CompatNodeSlot, CompatNodeView } from './CompatNodeView';
+import {
+  CompatAction,
+  CompatRenderRow,
+  CompatTree,
+  compatIdleTree,
+  compatMakeAction,
+  compatRenderRows,
+  compatRowKey
+} from './CompatUiProtocol';
+
+/**
+ * 镜像兼容层默认开关：**必须保持 false**。
+ * T4 集成时也只在显式实验开关为 true 时传 `enabled: true`；零第三方/默认路径不得改变
+ * R43 的 bindSheet 默认行为。本文件没有任何把它自动置真的路径。
+ */
+export const COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = false;
+
+@Component
+export struct CompatMirrorSurface {
+  /** 当前镜像树（由上层注入；变化即按 id|kind 做增量槽位更新）。默认空载入态。 */
+  @Prop @Watch('onSourceChanged') tree: CompatTree = compatIdleTree();
+  /** 显式开关；默认 false（见 COMPAT_UI_MIRROR_DEFAULT_ENABLED）。 */
+  @Prop @Watch('onSourceChanged') mirrorEnabled: boolean = COMPAT_UI_MIRROR_DEFAULT_ENABLED;
+  /** 原生 → 影子运行时的 typed action 出口（由上层注入，默认空操作）。 */
+  onCompatAction: (action: CompatAction) => void = () => {
+  };
+  /** unsupported / error（或用户点“原版打开”）时通知上层回退 WebView。 */
+  onCompatFallback: (reason: string) => void = () => {
+  };
+
+  /** 渲染行顺序（新数组、旧槽位对象复用；ForEach 按 slot.key 复用组件）。 */
+  @State private slots: CompatNodeSlot[] = [];
+  /** 常驻槽位索引：`id|kind` → 槽位对象。 */
+  private slotByKey: Map<string, CompatNodeSlot> = new Map<string, CompatNodeSlot>();
+  /** 当前树里仍存在的节点 id（丢弃已消失节点的迟到动作）。 */
+  private liveIds: Set<string> = new Set<string>();
+  /** 当前绑定的 surface / generation（失配即整组槽位作废重建）。 */
+  private boundSurfaceId: string = '';
+  private boundGeneration: number = -1;
+  /** 出站动作 seq：单调递增，供影子运行时去重/对齐。 */
+  private outSeq: number = 0;
+  /** 同一回退原因只通知一次，避免重复回调风暴。 */
+  private lastFallbackKey: string = '';
+
+  aboutToAppear(): void {
+    this.syncTree();
+  }
+
+  private onSourceChanged(): void {
+    this.syncTree();
+  }
+
+  private clearSlots(): void {
+    this.slotByKey.clear();
+    this.slots = [];
+    this.liveIds = new Set<string>();
+  }
+
+  private fallbackReasonText(): string {
+    if (this.tree.fallbackReason !== undefined && this.tree.fallbackReason.length > 0) {
+      return this.tree.fallbackReason;
+    }
+    return this.tree.status;
+  }
+
+  private notifyFallback(): void {
+    if (!this.mirrorEnabled) {
+      return;
+    }
+    const reason: string = this.fallbackReasonText();
+    const key: string = `${this.tree.surfaceId}|${this.tree.generation}|${this.tree.status}|${reason}`;
+    if (key === this.lastFallbackKey) {
+      return;
+    }
+    this.lastFallbackKey = key;
+    this.onCompatFallback(reason);
+  }
+
+  /** 用户点“原版打开”/占位按钮：强制通知一次回退（绕过去重）。 */
+  private requestOriginal(): void {
+    if (!this.mirrorEnabled) {
+      return;
+    }
+    this.onCompatFallback(this.fallbackReasonText());
+  }
+
+  private syncTree(): void {
+    if (!this.mirrorEnabled) {
+      this.clearSlots();
+      this.boundSurfaceId = '';
+      this.boundGeneration = -1;
+      this.outSeq = 0;
+      this.lastFallbackKey = '';
+      return;
+    }
+    if (this.tree.status !== 'ready') {
+      this.clearSlots();
+      if (this.tree.status === 'unsupported' || this.tree.status === 'error') {
+        this.notifyFallback();
+      }
+      return;
+    }
+    if (this.tree.surfaceId.length === 0) {
+      this.clearSlots();
+      return;
+    }
+    if (this.tree.surfaceId !== this.boundSurfaceId || this.tree.generation !== this.boundGeneration) {
+      this.clearSlots();
+      this.boundSurfaceId = this.tree.surfaceId;
+      this.boundGeneration = this.tree.generation;
+      this.outSeq = 0;
+      this.lastFallbackKey = '';
+    }
+    this.applyRows(compatRenderRows(this.tree));
+  }
+
+  /**
+   * 按稳定键增量应用渲染行：已存在的键复用同一 `CompatNodeSlot` 对象并原地 `applyRow`，
+   * 仅新增键创建槽位、消失键从索引删除；不重建未变化的组件/焦点。
+   */
+  private applyRows(rows: CompatRenderRow[]): void {
+    const next: CompatNodeSlot[] = [];
+    const nextKeys: Set<string> = new Set<string>();
+    const live: Set<string> = new Set<string>();
+    for (let i = 0; i < rows.length; i++) {
+      const row: CompatRenderRow = rows[i];
+      const key: string = compatRowKey(row.node);
+      let slot: CompatNodeSlot | undefined = this.slotByKey.get(key);
+      if (slot === undefined) {
+        slot = new CompatNodeSlot();
+        slot.key = key;
+        this.slotByKey.set(key, slot);
+      }
+      slot.applyRow(row);
+      next.push(slot);
+      nextKeys.add(key);
+      live.add(row.node.id);
+    }
+    const stale: string[] = [];
+    this.slotByKey.forEach((slot: CompatNodeSlot, key: string): void => {
+      if (!nextKeys.has(key)) {
+        stale.push(key);
+      }
+    });
+    for (let i = 0; i < stale.length; i++) {
+      this.slotByKey.delete(stale[i]);
+    }
+    this.liveIds = live;
+    this.slots = next;
+  }
+
+  /** 渲染器动作 → 上层注入的 typed action（不直接访问 hostcore/DOM）。 */
+  private emitNodeAction(nodeId: string, type: string, value?: boolean | string | number): void {
+    if (!this.mirrorEnabled || this.tree.status !== 'ready' || this.tree.surfaceId.length === 0) {
+      return;
+    }
+    if (!this.liveIds.has(nodeId)) {
+      return;
+    }
+    this.outSeq += 1;
+    this.onCompatAction(compatMakeAction(this.tree.surfaceId, this.outSeq, nodeId, type, value));
+  }
+
+  build() {
+    if (!this.mirrorEnabled) {
+      // 默认关闭：不渲染任何业务节点，也不建立观察/定时器（T4 接线前保持离线）。
+      Column() {}
+    } else if (this.tree.status === 'loading') {
+      this.LoadingState()
+    } else if (this.tree.status === 'unsupported') {
+      this.UnsupportedState()
+    } else if (this.tree.status === 'error') {
+      this.ErrorState()
+    } else {
+      Scroll() {
+        Column() {
+          ForEach(this.slots, (slot: CompatNodeSlot): void => {
+            CompatNodeView({
+              slot: slot,
+              onNodeAction: (nodeId: string, type: string, value?: boolean | string | number): void => {
+                this.emitNodeAction(nodeId, type, value);
+              }
+            })
+          }, (slot: CompatNodeSlot): string => slot.key)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: Sp.L, right: Sp.L, top: Sp.S, bottom: Sp.L })
+      }
+      .width('100%')
+      .height('100%')
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.None)
+    }
+  }
+
+  @Builder
+  private LoadingState() {
+    Row({ space: Sp.S }) {
+      LoadingProgress()
+        .width(18)
+        .height(18)
+        .color($r('app.color.desktop_state_business_primary'))
+        .accessibilityLevel('no')
+      if (this.tree.title !== undefined && this.tree.title.length > 0) {
+        Text(this.tree.title)
+          .fontSize(Fs.CAPTION)
+          .lineHeight(Fs.CAPTION * Lh.BODY)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .accessibilityGroup(true)
+    .accessibilityText(this.tree.title ?? 'loading')
+  }
+
+  @Builder
+  private UnsupportedState() {
+    Column({ space: Sp.M }) {
+      Text(this.fallbackReasonText())
+        .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * Lh.BODY)
+        .fontColor($r('sys.color.font_tertiary'))
+        .width('100%')
+      Button($r('app.string.desktop_settings_open_web_label'),
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+        .height(36)
+        .fontSize(Fs.SECONDARY)
+        .fontColor($r('sys.color.font_primary'))
+        .backgroundColor(Color.Transparent)
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.workspace_border') })
+        .padding({ left: Sp.M, right: Sp.M })
+        .borderRadius(Radius.M)
+        .hoverEffect(HoverEffect.Auto)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_settings_open_web_label'))
+        .onClick((): void => {
+          this.requestOriginal();
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .padding(Sp.L)
+    .alignItems(HorizontalAlign.Start)
+    .accessibilityGroup(true)
+    .accessibilityText(this.fallbackReasonText())
+  }
+
+  @Builder
+  private ErrorState() {
+    Column({ space: Sp.M }) {
+      if (this.tree.title !== undefined && this.tree.title.length > 0) {
+        Text(this.tree.title)
+          .fontSize(Fs.SECONDARY)
+          .lineHeight(Fs.SECONDARY * Lh.BODY)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.desktop_state_error_primary'))
+          .width('100%')
+      }
+      Text(this.fallbackReasonText())
+        .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * Lh.BODY)
+        .fontColor($r('sys.color.font_secondary'))
+        .width('100%')
+      Button($r('app.string.desktop_settings_open_web_label'),
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+        .height(36)
+        .fontSize(Fs.SECONDARY)
+        .fontColor($r('sys.color.font_primary'))
+        .backgroundColor(Color.Transparent)
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.workspace_border') })
+        .padding({ left: Sp.M, right: Sp.M })
+        .borderRadius(Radius.M)
+        .hoverEffect(HoverEffect.Auto)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_settings_open_web_label'))
+        .onClick((): void => {
+          this.requestOriginal();
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .padding(Sp.L)
+    .alignItems(HorizontalAlign.Start)
+    .accessibilityGroup(true)
+    .accessibilityText(this.tree.title ?? this.fallbackReasonText())
+  }
+}

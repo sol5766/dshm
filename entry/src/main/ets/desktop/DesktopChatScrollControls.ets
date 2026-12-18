@@ -1,6 +1,8 @@
 import { composerButtonMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
+  DESKTOP_RADIUS_PILL } from './DesktopSurfaceTokens';
 
 export enum DesktopChatHistoryStatus {
   HIDDEN = 'hidden',
@@ -23,10 +25,8 @@ export function desktopChatHistoryState(hasEarlier: boolean, wasPartial: boolean
 }
 
 /**
- * WebUI 只在 `!hasMore` 时把按钮 disabled（ChatView.tsx:258-261），loading / processing 仍可点，
- * 点击会取消并重新排队一次加载（use-chat-navigation.ts:117-125）。
- * 因此这里只挡 START（已无更早页、只剩起始提示）与不渲染的 HIDDEN；
- * 原来的 MORE/RETRY 判据会把 loading/processing 误灰并挡住点击。
+ * WebUI 只在 `!hasMore` 时把按钮 disabled（ChatView.tsx:258-261），loading / processing 仍可点（点击取消并重新排队，
+ * use-chat-navigation.ts:117-125）；这里只挡 START 与不渲染的 HIDDEN，旧 MORE/RETRY 判据会误灰并挡住点击。
  */
 export function desktopChatCanLoadHistory(status: DesktopChatHistoryStatus): boolean {
   return status !== DesktopChatHistoryStatus.HIDDEN && status !== DesktopChatHistoryStatus.START;
@@ -92,8 +92,16 @@ export struct DesktopChatHistoryEdge {
 
 @Component
 export struct DesktopChatReturnToTail {
-  private readonly returnMaterial = composerButtonMaterial();
+  private readonly returnMaterialBase = composerButtonMaterial();
+  private readonly returnMaterialHover = composerButtonMaterial($r('app.color.desktop_surface_hover_solid'));
+  private returnMaterial = this.returnMaterialBase;
+  @State private returnHovered: boolean = false;
   onReturn: () => void = (): void => {};
+
+  private setReturnHovered(hovered: boolean): void {
+    this.returnHovered = hovered;
+    this.returnMaterial = hovered && this.returnMaterialHover !== undefined ? this.returnMaterialHover : this.returnMaterialBase;
+  }
 
   @Builder
   private ReturnButton() {
@@ -102,14 +110,19 @@ export struct DesktopChatReturnToTail {
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
     }
     .width(34).height(34).padding(0)
-    .backgroundColor(this.returnMaterial === undefined ? $r('app.color.workspace_panel') : Color.Transparent)
+    .backgroundColor(this.returnMaterialBase === undefined ?
+      (this.returnHovered ? $r('app.color.desktop_surface_hover_solid') : $r('app.color.desktop_surface_layer2')) : Color.Transparent)
     .systemMaterial(this.returnMaterial)
-    .border({ width: 1, radius: 999, color: $r('app.color.workspace_border') })
-    .shadow(this.returnMaterial === undefined ? { radius: 8, color: '#20000000', offsetY: 2 } : undefined)
+    .border({ width: DESKTOP_HAIRLINE_BORDER, radius: DESKTOP_RADIUS_PILL, color: $r('app.color.desktop_hairline_l3') })
+    .shadow(this.returnMaterial === undefined ? {
+      radius: DESKTOP_ELEVATION_PANEL_RADIUS, color: $r('app.color.desktop_surface_shadow_panel'),
+      offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y
+    } : undefined)
     .focusOnTouch(false).focusBox(desktopFocusBox())
     .key('desktopChatReturnToTail')
     .accessibilityText($r('app.string.desktop_chat_return_to_tail'))
-    .onClick(this.onReturn).hoverEffect(HoverEffect.Auto)
+    .onHover((hovered: boolean): void => { this.setReturnHovered(hovered); })
+    .onClick(this.onReturn).hoverEffect(HoverEffect.None)
   }
 
   @Builder

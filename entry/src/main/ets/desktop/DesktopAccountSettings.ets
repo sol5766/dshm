@@ -243,9 +243,10 @@ export struct DesktopAccountSettings {
         .onClick((): void => { this.followLink(this.infoUrl, false); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
     }.key('desktopAccountSettingsIdentity').width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
       // WebUI dsh-client-ui-settings-account/src/client/AccountSection.module.css:11-17
-      // .card,.balanceCard{border-radius:var(--dsw-radius-xl)=20px}；原生无 20 令牌，按既有做法写字面量。
-      .borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.workspace_border') })
-      .backgroundColor($r('app.color.workspace_panel'))
+      // `.card,.balanceCard{border-radius:xl(20);border:0.5px settings-card-stroke;background:settings-card-fill}`。
+      // R51-6 F02：settings-card-fill = bg-layer-2 → desktop_surface_layer2；stroke = border-l4 → desktop_hairline_l4。
+      .borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   private walletRows(bonus: boolean): DesktopAccountSettingsWallet[] {
@@ -293,11 +294,12 @@ export struct DesktopAccountSettings {
       this.WalletRow($r('app.string.desktop_account_settings_balance'), false,
         'desktopAccountSettingsBalance')
       if (this.showBonusWallet()) {
-        Divider().color($r('app.color.workspace_border')).strokeWidth(0.5)
+        // 同 AccountSection.module.css:77-79 `.divider{border-top:0.5px border-l2}`。
+        Divider().color($r('app.color.desktop_hairline_l2')).strokeWidth(0.5)
         this.WalletRow($r('app.string.desktop_account_settings_bonus'), true,
           'desktopAccountSettingsBonus')
       }
-      Divider().color($r('app.color.workspace_border')).strokeWidth(0.5)
+      Divider().color($r('app.color.desktop_hairline_l2')).strokeWidth(0.5)
       Flex({ alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, wrap: FlexWrap.Wrap,
         space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(8) } }) {
         Text($r('app.string.desktop_account_settings_more')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
@@ -333,9 +335,9 @@ export struct DesktopAccountSettings {
         }
       }.width('100%').constraintSize({ minHeight: 40 })
     }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
-      // 同上 AccountSection.module.css:11-17 `.balanceCard{border-radius:xl(20)}`。
-      .borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.workspace_border') })
-      .backgroundColor($r('app.color.workspace_panel'))
+      // 同上 AccountSection.module.css:11-17；R51-6 F02 两张卡统一 settings-card-fill/stroke。
+      .borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder

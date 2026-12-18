@@ -1,0 +1,122 @@
+/**
+ * R51-4：设置常驻 C（R35 嵌入宿主）的轻量设置专用入口地址与回退原因工具。
+ *
+ * 背景：设置 C 默认加载完整 WebUI（~119 entries / 15.62 MB raw）；宿主插件
+ * `@deepseek-ai/dshm-settings-lite` 在相同 origin 注册 `/__dshm/settings-lite`，
+ * 用裁剪后的设置子图（18 包种子闭包 + 第三方 client + 极小宿主工厂）渲染同样的设置桥。
+ *
+ * 约束：
+ *   · 特征开关 `DESKTOP_SETTINGS_LITE_ENABLED` 默认 **false**（先安全）：未开启时所有
+ *     入口函数返回空串，`DesktopNativePluginSurface` / `SettingsPane` 行为与 R50 完全一致；
+ *   · 只接受与 `launchUrl` 同源、无内嵌凭据、路径严格等于 `/__dshm/settings-lite` 的
+ *     http(s) 地址；其它一律返回空串（回退原地址）；
+ *   · lite 地址不带 token / query，认证依赖同源会话 cookie（webserver auth=required），
+ *     因此登录态与完整页共享同一 `shareOriginalWebStorage` 存储配置；
+ *   · 回退原因只保留小写 ASCII 字母/数字/`-`/`_`/`:`（≤64 字符），供日志与诊断，
+ *     绝不携带 URL、路径或页面正文。
+ */
+import { url } from '@kit.ArkTS';
+
+/** 轻量设置专用入口特征开关：默认 false（安全；开启前所有地方保持原完整页行为）。 */
+export const DESKTOP_SETTINGS_LITE_ENABLED: boolean = false;
+/** 宿主插件注册的同源路由（`dshm-settings-lite/lib/index.js` 的 LITE_ROUTE）。 */
+export const DESKTOP_SETTINGS_LITE_ROUTE: string = '/__dshm/settings-lite';
+/**
+ * lite 首屏就绪期限（毫秒）：超时即按回退原因 `timeout` 重新加载原设置地址。
+ * 取 8000 保守值：远低于设置面原导航期限 15000，又给冷启（ArkWeb 壳 + ~5MB 脚本）
+ * 留出余量，避免 lite 本可成功却被过短期限误判回退。
+ */
+export const DESKTOP_SETTINGS_LITE_TIMEOUT_MS: number = 8000;
+
+/** 特征开关读取点（单一判断点，便于后续改配置源）。 */
+export function desktopSettingsLiteEnabled(): boolean {
+  return DESKTOP_SETTINGS_LITE_ENABLED === true;
+}
+
+/** 只接受不带凭据的 http(s) origin；其余返回空串。 */
+function desktopSettingsLiteOrigin(raw: string): string {
+  const value: string = raw.trim();
+  if (value.length === 0 || value.length > 16384) {
+    return '';
+  }
+  try {
+    const parsed = url.URL.parseURL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return '';
+    }
+    const origin: string = parsed.origin;
+    return origin.length === 0 || origin === 'null' ? '' : origin;
+  } catch (_) {
+    return '';
+  }
+}
+
+/**
+ * 由设置宿主启动地址推导 lite 入口地址（同源 + 固定路径，不带 token）。
+ * 特征开关关闭 / 地址非法 / 非 http(s) / 带凭据时返回空串。
+ */
+export function desktopSettingsLiteUrl(launchUrl: string): string {
+  if (!desktopSettingsLiteEnabled()) {
+    return '';
+  }
+  const origin: string = desktopSettingsLiteOrigin(launchUrl);
+  if (origin.length === 0) {
+    return '';
+  }
+  const candidate: string = origin + DESKTOP_SETTINGS_LITE_ROUTE;
+  if (desktopSettingsLiteOrigin(candidate) !== origin) {
+    return '';
+  }
+  return candidate;
+}
+
+/**
+ * 校验 `liteUrl` 确实可作为 `launchUrl` 的同源 lite 入口；返回可加载的规范化地址，
+ * 任一条件不符返回空串（调用方回退原地址，不报错、不重试）。
+ */
+export function desktopSettingsLiteTarget(liteUrl: string, launchUrl: string): string {
+  const hostOrigin: string = desktopSettingsLiteOrigin(launchUrl);
+  if (hostOrigin.length === 0) {
+    return '';
+  }
+  const candidate: string = liteUrl.trim();
+  if (candidate.length === 0 || candidate.length > 16384) {
+    return '';
+  }
+  try {
+    const parsed = url.URL.parseURL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return '';
+    }
+    if (parsed.origin !== hostOrigin) {
+      return '';
+    }
+    if (parsed.pathname !== DESKTOP_SETTINGS_LITE_ROUTE) {
+      return '';
+    }
+    return hostOrigin + DESKTOP_SETTINGS_LITE_ROUTE;
+  } catch (_) {
+    return '';
+  }
+}
+
+/** 回退原因净化：只留小写 ASCII 字母/数字/`-`/`_`/`:`，≤64 字符；空值收敛为 `unknown`。 */
+export function desktopSettingsLiteReason(raw: string): string {
+  const value: string = raw.trim().toLowerCase();
+  let out: string = '';
+  for (let i = 0; i < value.length && out.length < 64; i++) {
+    const code: number = value.charCodeAt(i);
+    const ok: boolean = (code >= 0x61 && code <= 0x7a) || (code >= 0x30 && code <= 0x39) ||
+      code === 0x2d || code === 0x5f || code === 0x3a;
+    if (ok) {
+      out += value.charAt(i);
+    }
+  }
+  return out.length > 0 ? out : 'unknown';
+}

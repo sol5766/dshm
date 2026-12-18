@@ -88,13 +88,23 @@ const MARKET_SOURCE_BUTTON_ID: string = 'desktopPluginDiscoverSource';
 const INSTALL_TRIGGER_ID: string = 'desktopPluginOpenInstall';
 const MARKET_SEARCH_ID: string = 'desktopPluginDiscoverSearch';
 const MARKET_LABELS_ID: string = 'desktopPluginDiscoverLabels';
-const MARKET_LABELS_FONT: Font = { size: 13, weight: FontWeight.Normal };
+// R51-7 F07：工具条幽灵钮统一 WebUI Button `.sm`（h28 / pad 0 10 / r8 / 12-18 / 500）。
+const MARKET_LABELS_FONT: Font = { size: 12, weight: FontWeight.Medium };
 const MARKET_SORT_ID: string = 'desktopPluginDiscoverSort';
-const MARKET_SORT_FONT: Font = { size: 13, weight: FontWeight.Normal };
+const MARKET_SORT_FONT: Font = { size: 12, weight: FontWeight.Medium };
 const MARKET_REFRESH_ID: string = 'desktopPluginDiscoverRefresh';
 const MARKET_MANAGE_ID: string = 'desktopPluginDiscoverManageSources';
 const MARKET_SOURCE_TRIGGER_WIDTH: number = 210;
-const MARKET_SOURCE_FONT_SIZE: number = 13;
+const MARKET_SOURCE_FONT_SIZE: number = 12;
+// `.sm` 按钮：左右内距 10×2 + 内容 gap 4 + chevron 12 = 36vp 固定占位（从 max-width 预算里扣掉）。
+const MARKET_SM_BUTTON_CHROME: number = 36;
+const MARKET_SM_BUTTON_HEIGHT: number = 28;
+// 搜索框 `.wrap`（Input.module.css:1-10）：h32 / pad 0 8 / gap 6 / r12 / 0.5 border-l4。
+const MARKET_SEARCH_HEIGHT: number = 32;
+const MARKET_SEARCH_PAD: number = 8;
+const MARKET_SEARCH_GAP: number = 6;
+const MARKET_SEARCH_ICON: number = 16;
+const MARKET_SEARCH_FONT_LINE: number = 22;
 const PLUGIN_HEADER_STACK_WIDTH: number = 390;
 // WebUI 的 .page > * / .pageBody > * 都是 width:100% + max-width:960px，页面列本身居中（PluginManagerPage.module.css:38-42/87-91）。
 const PLUGIN_CONTENT_MAX_WIDTH: number = 960;
@@ -474,7 +484,10 @@ export struct DesktopPluginsPane {
   @State private marketSourcesLoaded: boolean = false;
   @State private marketQuery: DesktopMarketQuery = emptyDesktopMarketQuery();
   private marketSearchComposing: boolean = false;
-  private marketSearchFocused: boolean = false;
+  /** R51-7 F06：`:focus-within` 描边换 business-primary，状态必须是可观察的 @State 才会刷新边框。 */
+  @State private marketSearchFocused: boolean = false;
+  /** R51-7 F05：WebUI `Pill.interactive:hover`（非 active）叠 interactive-bg-hover；记录当前悬停分类 id。 */
+  @State private marketCategoryHovered: string = '';
   @State private marketDeclarations: DesktopMarketDeclarations = readDesktopMarketDeclarations();
   @State private marketLoading: boolean = false;
   @State private marketMatched: boolean = false;
@@ -5688,16 +5701,46 @@ export struct DesktopPluginsPane {
       .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
 
+  /** R51-7 F07：源选择 sm 钮的 max-width；窄栏（<680）夹到页内宽，避免换行后溢出内容区。 */
+  private marketSourceButtonMaxWidth(): number {
+    if (this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH) {
+      return Math.max(1, Math.min(MARKET_SOURCE_TRIGGER_WIDTH, this.paneWidth - 40));
+    }
+    return MARKET_SOURCE_TRIGGER_WIDTH;
+  }
+
+  /**
+   * R51-7 F05：WebUI `Pill.module.css:1-38`。
+   * 未选 bg-layer-2（desktop_surface_layer2）；hover 叠 interactive-bg-hover（desktop_surface_hover）；
+   * 选中 button-ghost-active-fill —— 与既有 desktop_settings_nav_selected 同值（亮 #EBEEF2 / 暗 #43454A）。
+   */
+  private marketCategoryFill(id: string): ResourceColor {
+    if (this.marketQuery.category === id) { return $r('app.color.desktop_settings_nav_selected'); }
+    if (!this.busy && this.marketCategoryHovered === id) { return $r('app.color.desktop_surface_hover'); }
+    return $r('app.color.desktop_surface_layer2');
+  }
+
+  /**
+   * R51-7 F05：选中 1px inset border（box-shadow inset 0 0 0 1px ghost-active-border）。
+   * 本轮资源冻结、仓库没有与 ghost-active-border 完全同值的描边令牌；取最接近的
+   * desktop_surface_label_caption（亮 #ADB2B8/暗 #81858C vs WebUI 亮 #979DA6/暗 #81858C，暗色精确）。
+   */
+  private marketCategoryStroke(id: string): ResourceColor {
+    return this.marketQuery.category === id ? $r('app.color.desktop_surface_label_caption') : Color.Transparent;
+  }
+
   @Builder
   private MarketSourceButton() {
     Row() {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Row({ space: 5 }) {
+        // WebUI `Button.module.css:1-16,28-34` `.button`（gap 4）+ `.sm`（h28 / pad 0 10 / r8 / 12-18）+
+        // `DiscoverSection.module.css:17-27` `.marketButton`（weight 500、`.marketName` 单行省略）。
+        Row({ space: 4 }) {
           Text(this.marketSourceLabel()).key('desktopPluginDiscoverSourceLabel')
-            .fontSize(MARKET_SOURCE_FONT_SIZE).maxLines(2).wordBreak(WordBreak.BREAK_WORD)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
-            // Keep the selector padding, gap and chevron inside the old width budget.
-            .constraintSize({ maxWidth: MARKET_SOURCE_TRIGGER_WIDTH - 33 })
+            .fontSize(MARKET_SOURCE_FONT_SIZE).lineHeight(18).fontWeight(FontWeight.Medium) // token-exempt: WebUI sm 12/18 weight 500
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+            // Keep padding(10×2), gap(4) and chevron(12) inside the sm width budget.
+            .constraintSize({ maxWidth: Math.max(1, this.marketSourceButtonMaxWidth() - MARKET_SM_BUTTON_CHROME) })
             .onSizeChange((_previous: SizeOptions, current: SizeOptions): void => {
               this.resizeMarketSourceLabel(Number(current.width));
             })
@@ -5707,8 +5750,8 @@ export struct DesktopPluginsPane {
       }.key(MARKET_SOURCE_BUTTON_ID).id(MARKET_SOURCE_BUTTON_ID)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .nextFocus(this.marketToolbarFocus(MARKET_SOURCE_BUTTON_ID))
-        .constraintSize({ maxWidth: MARKET_SOURCE_TRIGGER_WIDTH, minHeight: 36 })
-        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+        .constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).height(MARKET_SM_BUTTON_HEIGHT)
+        .padding({ left: 10, right: 10 })
         .accessibilityText($r('app.string.desktop_plugin_discover_market_menu', this.selectedMarketSourceName() ?? ''))
         .accessibilityDescription(this.selectedMarketSourceName() ?? '')
         .enabled(!this.busy && this.sources.length > 0)
@@ -5716,8 +5759,8 @@ export struct DesktopPluginsPane {
         .onBlur((): void => { this.marketSourceFocused = false; this.syncMarketSourceHint(); })
         .onClick((): void => { this.toggleMarketSourcePicker(false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.marketSourceButtonKey(event))
-        .bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
-    }.constraintSize({ maxWidth: MARKET_SOURCE_TRIGGER_WIDTH })
+        .bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+    }.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() })
       .onHover((hovered: boolean): void => { this.marketSourceHovered = hovered; this.syncMarketSourceHint(); })
       .onDisAppear((): void => { this.resetMarketSourceHint(); this.cancelMarketSourcePicker(); })
       .bindPopup(this.marketSourceHintVisible && !this.marketSourcePickerOpen, {
@@ -5791,13 +5834,18 @@ export struct DesktopPluginsPane {
   @Builder
   private MarketSearchFields() {
     this.MarketSourceButton()
-    Row({ space: 4 }) {
-      Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true)
+    // R51-7 F06：WebUI `Input.module.css:1-38` `.wrap`：h32 / pad 0 8 / gap 6 / r12 / 0.5 border-l4 / bg-layer-1；
+    // `.icon` 16 label-tertiary；`.input` 14/22 去底；`:focus-within` 描边换 state-business-primary。
+    Row({ space: MARKET_SEARCH_GAP }) {
+      Image($r('app.media.dsh_workspace_search_outline')).width(MARKET_SEARCH_ICON).height(MARKET_SEARCH_ICON)
+        .colorFilter($r('sys.color.font_tertiary')).supportSvg2(true)
         .accessibilityLevel('no').draggable(false)
       TextInput({ text: this.marketQuery.text, placeholder: $r('app.string.desktop_plugin_discover_search') })
         .key(MARKET_SEARCH_ID).id(MARKET_SEARCH_ID).nextFocus(this.marketToolbarFocus(MARKET_SEARCH_ID))
         .accessibilityText($r('app.string.desktop_plugin_discover_search'))
-        .fontSize(Fs.COMPACT).layoutWeight(1).height(36).backgroundColor(Color.Transparent)
+        .fontSize(Fs.SECONDARY).lineHeight(MARKET_SEARCH_FONT_LINE) // token-exempt: WebUI Input.module.css 14/22
+        .fontColor($r('sys.color.font_primary')).placeholderColor($r('sys.color.font_tertiary'))
+        .padding(0).layoutWeight(1).height(MARKET_SEARCH_HEIGHT).backgroundColor(Color.Transparent)
         .enabled(this.source.length > 0)
         .onChange((value: string, preview?: PreviewText): void => {
           this.marketSearchComposing = (preview?.value.length ?? 0) > 0;
@@ -5812,10 +5860,13 @@ export struct DesktopPluginsPane {
         })
         .onKeyPreIme((event: KeyEvent): boolean => this.marketSearchTabKey(event))
         .onSubmit((): void => { this.searchMarket(false); })
-    }.width(this.paneWidth < MARKET_SEARCH_STACK_WIDTH ? '100%' : MARKET_SEARCH_ROW_MIN_WIDTH)
+    }.height(MARKET_SEARCH_HEIGHT).padding({ left: MARKET_SEARCH_PAD, right: MARKET_SEARCH_PAD })
+      .width(this.paneWidth < MARKET_SEARCH_STACK_WIDTH ? '100%' : MARKET_SEARCH_ROW_MIN_WIDTH)
       .flexGrow(1).flexShrink(0)
       .constraintSize({ minWidth: this.paneWidth < MARKET_SEARCH_STACK_WIDTH ? 0 : MARKET_SEARCH_ROW_MIN_WIDTH })
-      .padding({ left: 6 }).backgroundColor($r('app.color.workspace_panel')).borderRadius(Radius.S)
+      .backgroundColor($r('app.color.desktop_surface_layer1')).borderRadius(Radius.M)
+      .border({ width: 0.5, color: this.marketSearchFocused ?
+        $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
   }
 
   @Builder
@@ -5828,16 +5879,16 @@ export struct DesktopPluginsPane {
           .key(MARKET_LABELS_ID).id(MARKET_LABELS_ID).nextFocus(this.marketToolbarFocus(MARKET_LABELS_ID))
           .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
           .constraintSize({ maxWidth: Math.max(1, this.paneWidth - 40) })
-          .height(this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 36 : 18)
-          .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 2 : 1,
-            font: MARKET_LABELS_FONT })
-          .padding({ left: 26, right: 8 }).enabled(!this.busy)
+          // R51-7 F07：ghost sm（h28 / r8 / 12-18 / 500）；左侧留 10 + 图标 13 + gap 4 = 27，右侧 10。
+          .height(MARKET_SM_BUTTON_HEIGHT)
+          .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_LABELS_FONT })
+          .padding({ left: 27, right: 10 }).enabled(!this.busy)
           .bindMenu(this.marketDeclarations.labels.map((row: DesktopMarketDeclaration): MenuElement => {
             return { value: row.title, icon: this.marketQuery.labels.includes(row.id) ? $r('app.media.dsh_dock_check') : undefined,
               action: (): void => { this.toggleMarketLabel(row.id); } };
           }), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
         Image($r('app.media.dsh_session_sliders_two_outline')).width(13).height(13)
-          .margin({ left: 8 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
+          .margin({ left: 10 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no').draggable(false)
       }
     }
@@ -5848,13 +5899,13 @@ export struct DesktopPluginsPane {
           .key(MARKET_SORT_ID).id(MARKET_SORT_ID).nextFocus(this.marketToolbarFocus(MARKET_SORT_ID))
           .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
           .constraintSize({ maxWidth: Math.max(1, Math.min(220, this.paneWidth - 40)) })
-          .height(this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 36 : 18)
-          .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 2 : 1,
-            font: MARKET_SORT_FONT })
-          .padding({ left: 8, right: 25 }).enabled(!this.busy)
+          // 左侧 10；右侧留 10 + chevron 12 + gap 4 = 26。
+          .height(MARKET_SM_BUTTON_HEIGHT)
+          .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_SORT_FONT })
+          .padding({ left: 10, right: 26 }).enabled(!this.busy)
           .bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
-          .margin({ right: 8 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
+          .margin({ right: 10 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no').draggable(false)
       }
       Stack({ alignContent: Alignment.Center }) {
@@ -5862,7 +5913,8 @@ export struct DesktopPluginsPane {
           .key(MARKET_REFRESH_ID).id(MARKET_REFRESH_ID).nextFocus(this.marketToolbarFocus(MARKET_REFRESH_ID))
           .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_plugin_discover_refresh')).fontColor(Color.Transparent)
-          .width(34).height(this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 36 : 14)
+          // WebUI 纯图标 sm 幽灵钮：28×28 / r8，图标 16（Button.module.css `.sm` + `.icon{16×16}`）。
+          .width(MARKET_SM_BUTTON_HEIGHT).height(MARKET_SM_BUTTON_HEIGHT)
           .padding(0).enabled(!this.busy && !this.marketLoading)
           .onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
         // WebUI `DiscoverSection.tsx`：`busy = listing.status === 'loading' && value !== null`：
@@ -5873,7 +5925,7 @@ export struct DesktopPluginsPane {
             .color($r('sys.color.font_tertiary'))
             .focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         } else {
-          Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)
+          Image($r('app.media.dsh_browser_refresh_outline')).width(16).height(16).supportSvg2(true)
             .colorFilter($r('sys.color.font_primary'))
             .focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no').draggable(false)
         }
@@ -5883,13 +5935,30 @@ export struct DesktopPluginsPane {
 
   @Builder
   private MarketCategory(id: string, title: ResourceStr) {
+    // R51-7 F05：WebUI `Pill.module.css:1-38` —— 所有项 h24 / pad 0 8 / r999 / 12-18 / label-secondary / bg-layer-2；
+    // 选中 label-primary + ghost-active-fill + inset 1px border；非选中 hover 叠 interactive-bg-hover。
+    // 注：`.border` 在 ArkUI 盒内绘制，不会把 24 高撑开。
     Button(title, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key('desktopPluginDiscoverCategory-' + id)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilitySelected(this.marketQuery.category === id)
-      .backgroundColor(this.marketQuery.category === id ? $r('app.color.workspace_panel') : Color.Transparent)
-      .fontSize(Fs.COMPACT).height(32).padding({ left: 10, right: 10 }).borderRadius(Radius.M).enabled(!this.busy)
-      .onClick((): void => { this.selectMarketCategory(id); }).hoverEffect(HoverEffect.Auto)
+      .fontSize(Fs.CAPTION)
+      .fontColor(this.marketQuery.category === id ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+      .height(24).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
+      .backgroundColor(this.marketCategoryFill(id))
+      .border({ width: 1, color: this.marketCategoryStroke(id) })
+      .enabled(!this.busy)
+      .onClick((): void => { this.selectMarketCategory(id); })
+      .onHover((hovered: boolean): void => {
+        if (hovered) {
+          if (!this.busy && this.marketQuery.category !== id && this.marketCategoryHovered !== id) {
+            this.marketCategoryHovered = id;
+          }
+        } else if (this.marketCategoryHovered === id) {
+          this.marketCategoryHovered = '';
+        }
+      })
+      .hoverEffect(HoverEffect.None)
   }
 
   @Builder

@@ -565,10 +565,10 @@ export struct DesktopPluginInstallDialog {
     Row({ space: 8 }) {
       Blank().layoutWeight(1)
       Button($r('app.string.desktop_plugin_install_github_cancel'),
-        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopPluginInstallGithubCancel').height(36).borderRadius(Radius.S)
-        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-        .focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+        .key('desktopPluginInstallGithubCancel').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+        .fontWeight(FontWeight.Regular).fontColor($r('app.color.desktop_surface_label_primary')).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+        .backgroundColor(this.hoverKey === 'githubCancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent).onHover((isHover: boolean): void => { this.setHover('githubCancel', isHover); }).onClick(this.onClose).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
       Button(this.installer.asksGithubMirror() ? $r('app.string.desktop_plugin_install_github_another_way') :
         $r('app.string.desktop_plugin_install_github_mirror'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })

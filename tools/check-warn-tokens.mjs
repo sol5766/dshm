@@ -149,7 +149,8 @@ function judge(texts) {
   const anchors = [
     ['desktop/DesktopWorkspaceSearch.ets', "if (this.marker() === 'pending') { return $r('app.color.desktop_state_warn_primary'); }", 1],
     ['desktop/DesktopTimelinePriorityControl.ets', "$r('app.color.desktop_state_warn_primary')", 1],
-    ['desktop/DesktopRemoteConnection.ets', ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })", 2],
+    // R51 F08：warn 描边改用 desktop_state_warn_border（WebUI state-warn-primary 40% 描边档），钉点次数与位置不变。
+    ['desktop/DesktopRemoteConnection.ets', ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", 2],
     ['desktop/DesktopMarketInstallConfirm.ets', ".colorFilter($r('app.color.desktop_state_warn_primary'))", 1],
     ['desktop/DesktopPluginCompatibility.ets', ".colorFilter($r('app.color.desktop_state_warn_primary'))", 1],
     ['desktop/DesktopPluginMarketDetail.ets', ".colorFilter($r('app.color.desktop_state_warn_primary'))", 1],
@@ -232,7 +233,8 @@ if (process.argv.includes('--self-test')) {
     [K('desktop/DesktopGoalBar.ets'), (t) => t.replace("$r('app.color.desktop_state_error_primary')", W), /未迁移文件残留 sys\.color\.warning/],
     [K('view/SettingsModels.ets'), (t) => t.replace("$r('app.color.desktop_state_warn_label')", W), /未迁移文件残留 sys\.color\.warning/],
     [K('desktop/DesktopWorkspaceSearch.ets'), (t) => t.replace("$r('app.color.desktop_state_warn_primary')", "$r('app.color.desktop_state_warn_label')"), /DesktopWorkspaceSearch\.ets 钉点次数/],
-    [K('desktop/DesktopRemoteConnection.ets'), (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })", '.border({ width: 0.5, color: $r(\'sys.color.font_tertiary\') })'), /DesktopRemoteConnection\.ets 钉点次数/],
+    [K('desktop/DesktopRemoteConnection.ets'), (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", '.border({ width: 0.5, color: $r(\'sys.color.font_tertiary\') })'), /DesktopRemoteConnection\.ets 钉点次数/],
+    [K('desktop/DesktopRemoteConnection.ets'), (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })"), /DesktopRemoteConnection\.ets 钉点次数/],
     [K('desktop/DesktopInteractionPane.ets'), (t) => t.replace("? $r('sys.color.font_tertiary') :\n            $r('app.color.desktop_state_warn_primary'))", "? $r('sys.color.font_tertiary') :\n            $r('sys.color.warning'))"), /残留 sys\.color\.warning|DesktopInteractionPane\.ets 钉点次数/],
     [K('desktop/DesktopWorkbookPreview.ets'), (t) => t.replace(".colorFilter($r('app.color.desktop_state_warn_label'))", ".colorFilter($r('app.color.desktop_state_warn_primary'))"), /DesktopWorkbookPreview\.ets 钉点次数/],
     [K('desktop/DesktopJobsControl.ets'), (t) => t.replace("if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }", "if (state === JobDot.WARNING) { return $r('sys.color.warning'); }"), /残留 sys\.color\.warning|warning 圆点/],

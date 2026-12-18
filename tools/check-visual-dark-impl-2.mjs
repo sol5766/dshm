@@ -227,7 +227,9 @@ function judge(src) {
     const t = src.remote;
     if (t.includes('desktop_approval_warning_background')) fail('F', 'RemoteConnection 仍引用旧 desktop_approval_warning_background');
     exact('F', t, /backgroundColor\(\$r\('app\.color\.desktop_surface_warn_tertiary'\)\)/g, 2, 'RemoteConnection warn 提示底');
-    exact('F', t, /\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_state_warn_primary'\) \}\)/g, 2, 'RemoteConnection warn 描边');
+    // R51 F08：Remote warn 描边改 0.5 hairline 语义档 desktop_state_warn_border（旧 warn_primary 实芯描边 → 回退必须判红）。
+    exact('F', t, /\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_state_warn_border'\) \}\)/g, 2, 'RemoteConnection warn 描边');
+    if (t.includes("color: $r('app.color.desktop_state_warn_primary') }")) fail('F', 'RemoteConnection 警告描边回退为旧 desktop_state_warn_primary');
     exact('F', t, /focusBox\(desktopFocusBox\(\)\)/g, 3, 'RemoteConnection 焦点环');
     exact('F', t, /focusOnTouch\(false\)/g, 3, 'RemoteConnection focusOnTouch(false)');
   }
@@ -292,6 +294,8 @@ function main() {
         (t) => t.replace("toneOutline(this.phase) ? $r('app.color.desktop_hairline_l4') : Color.Transparent", "$r('app.color.workspace_border')"), /\[E\].*DesktopConnectorBadge/],
       ['Remote 提示底回 approval', 'remote',
         (t) => t.replace("backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", "backgroundColor($r('app.color.desktop_approval_warning_background'))"), /\[F\].*approval/],
+      ['Remote warn 描边回旧 warn_primary', 'remote',
+        (t) => t.replace("color: $r('app.color.desktop_state_warn_border')", "color: $r('app.color.desktop_state_warn_primary')"), /\[F\].*warn 描边/],
       ['RowHead 编辑钮丢焦点环', 'rowHead',
         (t) => t.replace("borderRadius(Radius.S)\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))", "borderRadius(Radius.S)\n              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))"), /\[G\].*焦点环/],
       ['RowHead 移除钮丢 focusOnTouch', 'rowHead',

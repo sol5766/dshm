@@ -297,7 +297,9 @@ function judge(src) {
     exact('K', t, /focusBox\(desktopFocusBox\(\)\)/g, 3, 'Remote 焦点环');
     exact('K', t, /focusOnTouch\(false\)/g, 3, 'Remote focusOnTouch(false)');
     need('K', t, '.fontColor($r(\'sys.color.font_primary\')).focusBox(desktopFocusBox()).focusOnTouch(false)\n      .enabled(enabled).onClick(action)', 'Remote OutlineButton 焦点环不回退');
-    exact('K', t, /\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_state_warn_primary'\) \}\)/g, 2, 'Remote 警告描边锚点不回退');
+    // R51 F08：Remote 警告描边改 0.5 hairline 语义档 desktop_state_warn_border（次数锁 2，旧 warn_primary 实芯描边判红）。
+    exact('K', t, /\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_state_warn_border'\) \}\)/g, 2, 'Remote 警告描边锚点不回退');
+    if (t.includes("color: $r('app.color.desktop_state_warn_primary') }")) problems.push('[K] Remote 警告描边回退为旧 desktop_state_warn_primary');
     need('K', t, "this.OutlineButton($r('app.string.desktop_remote_connection_pairing_retry'), 'desktopRemoteConnectionPairRetry'", 'Remote 配对重试不回退');
   }
 
@@ -380,6 +382,7 @@ if (process.argv.includes('--self-test')) {
     ['Directory 隐藏分支漏 a11y 隐藏', (s) => ({ ...s, directory: s.directory.replace(".hitTestBehavior(this.showPrimary() ? HitTestMode.Default : HitTestMode.None)\n      .accessibilityLevel(this.showPrimary() ? 'auto' : 'no-hide-descendants')", ".hitTestBehavior(this.showPrimary() ? HitTestMode.Default : HitTestMode.None)") }), /\[I\]/],
     ['Environment 更多钮丢焦点环', (s) => ({ ...s, environment: s.environment.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '') }), /\[J\]/],
     ['Remote 生成钮丢焦点环', (s) => ({ ...s, remote: s.remote.replace(".key('desktopRemoteConnectionGenerate').enabled(!this.waiting())\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", ".key('desktopRemoteConnectionGenerate').enabled(!this.waiting())") }), /\[K\]/],
+    ['Remote 警告描边回旧 warn_primary', (s) => ({ ...s, remote: s.remote.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })") }), /\[K\]/],
     ['Cua 应用钮丢焦点环', (s) => ({ ...s, cua: s.cua.replace('.focusBox(desktopFocusBox())', '') }), /\[L\]/],
     ['AddProvider 取消钮丢焦点环', (s) => ({ ...s, addProvider: s.addProvider.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)\r\n            .enabled(!this.busy())', '.enabled(!this.busy())') }), /\[M\]/],
     ['Reasoning 帮助钮丢焦点环', (s) => ({ ...s, reasoning: s.reasoning.replace('.focusBox(desktopFocusBox())', '') }), /\[N\]/]

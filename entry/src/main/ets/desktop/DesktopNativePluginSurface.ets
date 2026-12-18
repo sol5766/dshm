@@ -14,6 +14,8 @@ import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
+import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsLiteReason, desktopSettingsLiteTarget }
+  from './DesktopSettingsLite';
 
 /**
  * 原生设置里的「原始插件接口」宿主（DesktopNativePluginSurface）。
@@ -2145,6 +2147,18 @@ export function reportDesktopSettingsSharedProbeSnapshot(hostUrl: string,
 export struct DesktopNativePluginSurface {
   /** 宿主启动链接（**已认证**，由 DesktopWorkspace 经设置面板传入）。 */
   @Prop @Watch('launchChanged') launchUrl: string = '';
+  /**
+   * R51-4：设置轻量入口地址（同源 `/__dshm/settings-lite`，由 SettingsPane 经
+   * `desktopSettingsLiteUrl(desktopPluginSurfaceUrl)` 计算；特征开关默认关 → 空串）。
+   * 非空且满足同源/路径校验时，本次设置 C 首载优先走 lite 图；超时 / 401 / 404 /
+   * FAILED / 协议不兼容时在同一实例内回退原 `launchUrl`（`liteSettingsExhausted` 置真，
+   * 不建第二 C、不循环重试）。空串 = 行为与 R50 完全一致。
+   */
+  @Prop @Watch('liteSettingsChanged') liteSettingsUrl: string = '';
+  /** R51-4：lite 首屏就绪期限（毫秒）；≤0 时用默认 8000。 */
+  @Prop liteSettingsTimeoutMs: number = DESKTOP_SETTINGS_LITE_TIMEOUT_MS;
+  /** R51-4：lite 回退通知（原因已净化：timeout / http-401 / http-404 / network / failed / protocol-*）。 */
+  onLiteSettingsFallback: (reason: string) => void = (_reason: string): void => {};
   /** 宿主形态：`settings`（设置分区）或 `right-dock`（右侧坞）。 */
   @Prop @Watch('modeChanged') mode: string = DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
   /** Only the explicit original-plugin settings surface opts into the regular WebUI storage profile. */
@@ -2779,6 +2793,14 @@ export struct DesktopNativePluginSurface {
   private surfaceHandshakeDeadline: number = 0;
   private settingsStorageEpoch: number = -1;
   private pluginReloadTimer: number = -1;
+  /** R51-4：当前这轮加载是否正在尝试 lite 入口（成功确认 / 回退 / 重启即复位）。 */
+  private liteSettingsAttempt: boolean = false;
+  /** R51-4：本 launchUrl 轮次已回退过原地址（置真后不再试 lite，杜绝双加载循环）。 */
+  private liteSettingsExhausted: boolean = false;
+  /** R51-4：lite 首屏就绪期限定时器（-1 = 未武装）。 */
+  private liteSettingsTimer: number = -1;
+  /** R51-4：最近一次回退原因（已净化，只用于避免重复上报与排障日志）。 */
+  private liteSettingsFallbackLogged: string = '';
 
   aboutToAppear(): void {
     this.alive = true;
@@ -2800,6 +2822,7 @@ export struct DesktopNativePluginSurface {
 
   aboutToDisappear(): void {
     this.cancelSurfaceHandshake();
+    this.clearLiteSettingsDeadline();
     if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
     if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
     // 销毁前把已上报的原目标高度归零，宿主不留悬空的投影定位。
@@ -2826,7 +2849,16 @@ export struct DesktopNativePluginSurface {
   }
 
   private launchChanged(): void {
+    // R51-4：换设置宿主地址 = 新轮次，允许重新尝试 lite。
+    this.liteSettingsExhausted = false;
+    this.liteSettingsFallbackLogged = '';
     this.restart();
+  }
+
+  /** R51-4：lite 地址变化（开关 / 登录后地址到达）时允许重新尝试；空串自然不参与。 */
+  private liteSettingsChanged(): void {
+    this.liteSettingsExhausted = false;
+    this.liteSettingsFallbackLogged = '';
   }
 
   private modeChanged(): void {
@@ -3544,6 +3576,10 @@ export struct DesktopNativePluginSurface {
   }
 
   private restart(): void {
+    // R51-4：每轮重启先撤销 lite 期限与「正在尝试」标记；`liteSettingsExhausted` 保留
+    // （回退后的重启直接走原地址，不循环；换 launchUrl / lite 地址变化才复位）。
+    this.clearLiteSettingsDeadline();
+    this.liteSettingsAttempt = false;
     if (this.beforeReceiptTimer >= 0) { this.publishNodeBeforeSizes([]); }
     this.userBeforePending = false;
     this.withdrawShell();
@@ -3744,8 +3780,76 @@ export struct DesktopNativePluginSurface {
     }
     this.origin = origin;
     this.surfaceState = STATE_LOADING;
-    this.shellUrl = target;
+    // R51-4：设置常驻 C（同源共享存储）在特征开关开启且未回退过时优先走 lite 入口；
+    // 其余模式 / 地址为空 / 非同源 / 已回退 → 原地址，行为与 R50 一致。
+    const liteTarget: string = this.liteSettingsTarget();
+    if (liteTarget.length > 0) {
+      this.liteSettingsAttempt = true;
+      this.shellUrl = liteTarget;
+      this.armLiteSettingsDeadline(this.revision, liteTarget);
+    } else {
+      this.shellUrl = target;
+    }
     this.loadSurface();
+  }
+
+  /** R51-4：本次加载可用的 lite 目标（同源、设置模式、共享原存储、未回退过）；否则空串。 */
+  private liteSettingsTarget(): string {
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || !this.shareOriginalWebStorage) { return ''; }
+    if (this.liteSettingsExhausted || this.liteSettingsUrl.length === 0) { return ''; }
+    return desktopSettingsLiteTarget(this.liteSettingsUrl, this.launchUrl);
+  }
+
+  /** R51-4：武装 lite 首屏期限；期限内未由快照确认就绪即回退原地址。 */
+  private armLiteSettingsDeadline(revision: number, liteTarget: string): void {
+    this.clearLiteSettingsDeadline();
+    const timeoutMs: number = this.liteSettingsTimeoutMs > 0 ?
+      this.liteSettingsTimeoutMs : DESKTOP_SETTINGS_LITE_TIMEOUT_MS;
+    this.liteSettingsTimer = setTimeout((): void => {
+      this.liteSettingsTimer = -1;
+      if (!this.alive || revision !== this.revision || !this.liteSettingsAttempt) { return; }
+      if (this.shellUrl !== liteTarget) { return; }
+      hilog.warn(0x0D5A, 'DshNativePlugin', 'settings lite entry timeout revision=%{public}d', revision);
+      this.tryLiteSettingsFallback('timeout');
+    }, timeoutMs);
+  }
+
+  /** R51-4：撤销 lite 期限定时器（重启 / 确认就绪 / 回退 / 销毁时统一调用）。 */
+  private clearLiteSettingsDeadline(): void {
+    if (this.liteSettingsTimer >= 0) {
+      clearTimeout(this.liteSettingsTimer);
+      this.liteSettingsTimer = -1;
+    }
+  }
+
+  /** R51-4：lite 快照确认就绪（settings + ready + 无 error）：停止期限，后续行为同完整页。 */
+  private confirmLiteSettingsReady(): void {
+    if (!this.liteSettingsAttempt) { return; }
+    this.liteSettingsAttempt = false;
+    this.clearLiteSettingsDeadline();
+    hilog.info(0x0D5A, 'DshNativePlugin', 'settings lite entry ready revision=%{public}d', this.revision);
+  }
+
+  /**
+   * R51-4：lite 失败回退原 `launchUrl`（同一 C 实例 restart 重新 load）。
+   * 只有当前轮正在尝试 lite 且未回退过才生效；置真 exhausted 后本轮不再试 lite。
+   * @param reason 内部原因码（timeout / http-<code> / network / render-exit / failed / protocol-<code>）。
+   * @returns 已接管回退（调用方不得再落失败卡）为 true。
+   */
+  private tryLiteSettingsFallback(reason: string): boolean {
+    if (!this.liteSettingsAttempt || this.liteSettingsExhausted) { return false; }
+    this.liteSettingsExhausted = true;
+    this.liteSettingsAttempt = false;
+    this.clearLiteSettingsDeadline();
+    const clean: string = desktopSettingsLiteReason('lite-' + reason);
+    if (clean !== this.liteSettingsFallbackLogged) {
+      this.liteSettingsFallbackLogged = clean;
+      hilog.warn(0x0D5A, 'DshNativePlugin', 'settings lite fallback reason=%{public}s revision=%{public}d',
+        clean, this.revision);
+      try { this.onLiteSettingsFallback(clean); } catch (_) {}
+    }
+    this.restart();
+    return true;
   }
 
   /** 宿主形态是否属于"整页宿主"（右侧坞 / 主区插件面板 / 会话视图 / 会话头部浮层 / 工作台浮层）：这类页面的首帧比设置分区慢。 */
@@ -5570,6 +5674,10 @@ export struct DesktopNativePluginSurface {
         if (!this.current(run, epoch) || serial !== this.surfaceHandshakeSerial || this.readyDoc) { return; }
         const snapshot: DesktopNativePluginSnapshot = parseDesktopNativePluginSnapshot(text);
         const sameDocument: boolean = this.controller.getUrl() === href && this.acceptDocument(href);
+        // R51-4：lite 页在握手阶段报 ready+error ⇒ 协议不兼容，不等超时直接回退原地址。
+        if (settings && sameDocument && this.liteSettingsAttempt && snapshot.ready && snapshot.error.length > 0) {
+          if (this.tryLiteSettingsFallback('protocol-' + snapshot.error)) { return; }
+        }
         if (node && sameDocument && ((snapshot.ready && !snapshot.error) ||
           (!snapshot.ready && snapshot.error === 'assistant-actions-empty')) &&
           session === this.sessionId && snapshot.sessionId === session && !snapshot.closeRequested &&
@@ -5865,6 +5973,15 @@ export struct DesktopNativePluginSurface {
       this.reportSidebarSlots(snapshot.sidebarSlots);
       this.reportSidebarPanelSlots(snapshot.sidebarPanelSlots);
       if (surfaceMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
+        // R51-4：lite 页协议校验——ready 且无 error 才算就绪（停止期限）；ready 却带 error
+        // 视为协议不兼容，立即回退原地址（同一 C，不再等待超时）。
+        if (this.liteSettingsAttempt) {
+          if (snapshot.ready && snapshot.error.length > 0) {
+            if (this.tryLiteSettingsFallback('protocol-' + snapshot.error)) { return; }
+          } else if (snapshot.ready && snapshot.error.length === 0) {
+            this.confirmLiteSettingsReady();
+          }
+        }
         this.reportForgeReview(snapshot.forgeReview);
         if (this.sharedSettingsProbe === true && snapshot.ready) { this.reportDomainRegistry(snapshot); }
         // R29-1：设置模式就绪快照 → 工作台刷新轮权威供数（先走完既有回调，再发快照）。
@@ -7158,6 +7275,10 @@ export struct DesktopNativePluginSurface {
   }
 
   private fail(): void {
+    // R51-4：lite 尝试期间任何 FAILED 都先回退原地址（同一 C；已回退过则为 false 继续真实失败）。
+    // 判 `liteSettingsAttempt` 先行：既有离线回放 harness 不注入 lite 辅助方法时保持原 fail 行为。
+    if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('failed')) { return; }
+    if (this.liteSettingsTimer >= 0) { this.clearLiteSettingsDeadline(); }
     this.cancelSurfaceHandshake();
     // The probe's parent must receive the withdrawal before sections is reset below.
     if (this.mode === 'shell-slots') { this.withdrawShell(); }
@@ -8541,16 +8662,21 @@ export struct DesktopNativePluginSurface {
       })
       .onErrorReceive((event: OnErrorReceiveEvent): void => {
         if (this.alive && event.request.isMainFrame()) {
+          // R51-4：lite 入口网络失败先回退原地址；原地址 / 其它形态照旧 fail()。
+          if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('network')) { return; }
           this.fail();
         }
       })
       .onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {
         if (this.alive && event.request.isMainFrame() && event.response.getResponseCode() >= 400) {
+          // R51-4：401/404（及其它主帧 4xx/5xx）在 lite 尝试期触发回退；原地址照旧 fail()。
+          if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('http-' + event.response.getResponseCode())) { return; }
           this.fail();
         }
       })
       .onRenderExited((_event: OnRenderExitedEvent): void => {
         if (this.alive) {
+          if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('render-exit')) { return; }
           this.fail();
         }
       })

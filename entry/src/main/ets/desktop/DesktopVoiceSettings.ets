@@ -1,6 +1,5 @@
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
 import { accessibility } from '@kit.AccessibilityKit';
-import { controlMaterial } from 'platform';
 import { DesktopVoiceSettingsMicrophone } from './DesktopVoiceSettingsMicrophone';
 import { DesktopVoiceSettingsPreparation } from './DesktopVoiceSettingsPreparation';
 import { desktopVoiceProviderPatch, desktopVoiceSelectedProvider, readDesktopVoiceCatalog } from './DesktopVoiceSettingsModel';
@@ -201,17 +200,21 @@ export struct DesktopVoiceSettings {
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             .supportSvg2(true).accessibilityLevel('no')
         }
-      }.key(key).height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 })
+      // R51 F17：WebUI `.preferences select` r6 / 0.5 border-l1 / transparent / padding 0 10，去 systemMaterial 覆盖。
+      }.key(key).height(34).padding({ left: 10, right: 10 }).borderRadius(6) // token-exempt: WebUI select r6，Radius 无 6 档
+        .backgroundColor(Color.Transparent)
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
+        .constraintSize({ maxWidth: 250 })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityDescription(label)
-        .systemMaterial(controlMaterial())
         .enabled(this.connected && !this.saving && choices.length > 0)
+        .opacity(this.connected && !this.saving && choices.length > 0 ? 1 : 0.5)
         .bindMenu(desktopSettingsChoiceMenu(choices), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 
   build() {
-    Column({ space: 10 }) {
+    Column({ space: 12 }) {
       if (this.catalog !== undefined) {
         DesktopVoiceSettingsMicrophone()
         this.Selector($r('app.string.desktop_voice_recognition_provider'), this.providerName(),
@@ -249,7 +252,10 @@ export struct DesktopVoiceSettings {
             .onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }.width('100%')
       }
-    }.width('100%').padding(14).borderRadius(Radius.M).alignItems(HorizontalAlign.Start)
-      .key('desktopVoiceSettings').backgroundColor($r('app.color.workspace_panel'))
+    // R51 F17：WebUI `.settingsCard` padding16 / r10 / 0.5 border-l1 / 无填充底（透明，去 workspace_panel）。
+    }.width('100%').padding(16).borderRadius(10) // token-exempt: WebUI settingsCard r10，Radius 无 10 档
+      .alignItems(HorizontalAlign.Start).key('desktopVoiceSettings')
+      .backgroundColor(Color.Transparent)
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
   }
 }

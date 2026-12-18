@@ -814,6 +814,22 @@
     - id: dshm-surface-manifest
       name: '@deepseek-ai/dshm-surface-manifest'
 
+# ⑯b 轻量设置专用入口（2026-12-19，R51-4）
+#
+# 【做什么】`@deepseek-ai/dshm-settings-lite` 是纯宿主插件（外加一个约 40 行的极小
+# client 工厂）：在 `dsh-host-webserver` 注册同源路由 `/__dshm/settings-lite`
+# （auth=required），现读 `clientModules.graphFor(peer.principal)` 并裁剪设置子图
+# （18 包种子闭包 + 第三方 client + DSHM 设置相关 client），输出带 `<base href="/">`
+# 与 `__DSH_BOOT__=裁剪图` 的最小 index.html。ArkTS 设置常驻 C 的特征开关默认关
+# （DESKTOP_SETTINGS_LITE_ENABLED=false），开启后优先走该路由；超时/401/404/FAILED/
+# 协议不兼容时回退原 `desktopPluginSurfaceUrl`，同一 C 重新 load。
+#
+# 【回退】删掉本 insert 行 + pack-core 的 DSHM_PLUGIN_PACKAGES 对应项即可；原生侧 lite
+# 收到 404 会自动回退完整页，因此摘掉该行不影响启动与现有设置功能。
+- insert:
+    - id: dshm-settings-lite
+      name: '@deepseek-ai/dshm-settings-lite'
+
 # ⑬c2 设备与连接面板（2026-12-07）
 #
 # 设备控制和远程连接由同一客户端插件提供；保持服务依赖与侧栏面板注册一致。

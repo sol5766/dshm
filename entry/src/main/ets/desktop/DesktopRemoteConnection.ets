@@ -64,33 +64,44 @@ export struct DesktopRemoteConnection {
 
   @Builder
   private Caution(label: Resource) {
-    // WebUI dsh-client-remote-connection/src/client/RemoteConnectionSection.module.css:190-198
-    // `.caution{padding:12px;border:0.5px 40% warn;border-radius:lg(16);background:state-warn-tertiary}`
-    // + :58-67 `.warning{13/20}`；底色对应原生 desktop_surface_warn_tertiary，描边取 warning。
-    Text(label).fontSize(Fs.COMPACT).lineHeight(20).width('100%').fontColor($r('sys.color.font_secondary'))
-      .padding(12).borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })
+    // WebUI dsh-client-remote-connection/src/client/RemoteConnectionSection.module.css:197-219
+    // `.caution{display:flex;gap:8px;padding:12px;border:0.5px 40% warn;border-radius:lg(16);
+    // background:state-warn-tertiary}` + `.cautionIcon{margin-top:2px;color:state-warn-primary}`
+    // + :64-70 `.warning{13/20}`；R51-6 F04：描边取既有 desktop_state_warn_border（= #66F59E0B，warn 40%），
+    // 图标复用 dsh_permission_warning_outline（与 WebUI warning-outline 圆叹号同路径、16px、warn 色）。
+    Row({ space: 8 }) {
+      Image($r('app.media.dsh_permission_warning_outline')).width(16).height(16).margin({ top: 2 })
+        .supportSvg2(true).draggable(false).colorFilter($r('app.color.desktop_state_warn_primary'))
+        .accessibilityLevel('no')
+      Text(label).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+    }.width('100%').alignItems(VerticalAlign.Top).padding(12).borderRadius(Radius.L)
+      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })
       .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
   @Builder
   private CredentialWarning(link: boolean) {
-    // 同 RemoteConnectionSection.module.css:190-224：`.caution`（padding 12 / r16 / 0.5 warn 描边 /
-    // state-warn-tertiary）+ `.cautionBody{gap:4}` + `.cautionTitle{13/20/500}` + `.warning{13/20 secondary}`。
-    // 图标 `.cautionIcon` 为结构新增，本批不画。
-    Column({ space: 4 }) {
-      Text(link ? $r('app.string.desktop_remote_connection_link_warning_title') :
-        $r('app.string.desktop_remote_connection_warning_title')).fontSize(Fs.COMPACT).lineHeight(20)
-        .fontWeight(FontWeight.Medium)
-      Text(link ? $r('app.string.desktop_remote_connection_link_warning') :
-        $r('app.string.desktop_remote_connection_warning')).fontSize(Fs.COMPACT).lineHeight(20)
-        .fontColor($r('sys.color.font_secondary'))
-      if (this.view.http) {
-        Text($r('app.string.desktop_remote_connection_http_warning')).fontSize(Fs.COMPACT).lineHeight(20)
+    // 同 RemoteConnectionSection.module.css:197-231：`.caution`（padding 12 / r16 / 0.5 warn 40% /
+    // state-warn-tertiary）+ `.cautionIcon` 16px 圆叹号（margin-top 2）+ `.cautionBody{gap:4}`
+    // + `.cautionTitle{13/20/500}` + `.warning{13/20 secondary}`。
+    Row({ space: 8 }) {
+      Image($r('app.media.dsh_permission_warning_outline')).width(16).height(16).margin({ top: 2 })
+        .supportSvg2(true).draggable(false).colorFilter($r('app.color.desktop_state_warn_primary'))
+        .accessibilityLevel('no')
+      Column({ space: 4 }) {
+        Text(link ? $r('app.string.desktop_remote_connection_link_warning_title') :
+          $r('app.string.desktop_remote_connection_warning_title')).fontSize(Fs.COMPACT).lineHeight(20)
+          .fontWeight(FontWeight.Medium)
+        Text(link ? $r('app.string.desktop_remote_connection_link_warning') :
+          $r('app.string.desktop_remote_connection_warning')).fontSize(Fs.COMPACT).lineHeight(20)
           .fontColor($r('sys.color.font_secondary'))
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })
+        if (this.view.http) {
+          Text($r('app.string.desktop_remote_connection_http_warning')).fontSize(Fs.COMPACT).lineHeight(20)
+            .fontColor($r('sys.color.font_secondary'))
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(VerticalAlign.Top).padding(12).borderRadius(Radius.L)
+      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })
       .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
@@ -148,16 +159,19 @@ export struct DesktopRemoteConnection {
               .fontFamily(this.codeFamily).layoutWeight(1).maxLines(2).wordBreak(WordBreak.BREAK_ALL)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }.layoutWeight(1).constraintSize({ minHeight: 28 }).padding({ left: 10, right: 10 })
-            .border({ width: 0.5, color: $r('app.color.workspace_border') }).borderRadius(Radius.S)
+            // RemoteConnectionSection.module.css:153-164 `.linkPreview{border:0.5px border-l2}`。
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') }).borderRadius(Radius.S)
           this.OutlineButton($r('app.string.desktop_remote_connection_copy'), 'desktopRemoteConnectionCopy',
             !this.view.linkBusy, (): void => { this.model?.copy(); })
         }.width('100%')
       }
       if (this.view.linkWarning) { this.CredentialWarning(true) }
-      // WebUI RemoteConnectionSection.module.css:74-84 `.card{padding:16px;border-radius:xl(20);
-      // border:0.5px settings-card-stroke}`（原生 workspace_border / workspace_panel 同族）。
+      // WebUI RemoteConnectionSection.module.css:74-91 `.card{padding:16px;border-radius:xl(20);
+      // border:0.5px settings-card-stroke;background:settings-card-fill}`。
+      // R51-6 F03：settings-card-fill → desktop_surface_layer2；stroke → desktop_hairline_l4。
     }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.XL)
-      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
+      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -229,9 +243,11 @@ export struct DesktopRemoteConnection {
           .key('desktopRemoteConnectionQrOutcome').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       }
       if (this.view.statusError) { this.StatusProblem() }
-      // 同上 RemoteConnectionSection.module.css:74-84 `.card{padding:16px;border-radius:xl(20)}`。
+      // 同上 RemoteConnectionSection.module.css:74-91 `.card{padding:16px;border-radius:xl(20)}`；
+      // R51-6 F03：补 settings-card-fill / stroke（desktop_surface_layer2 / desktop_hairline_l4）。
     }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.XL)
-      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
+      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -289,14 +305,18 @@ export struct DesktopRemoteConnection {
           this.OutlineButton($r('app.string.desktop_remote_connection_pairing_deny'), 'desktopRemoteConnectionPairDeny-' + row.id,
             !this.view.pairingBusy, (): void => { this.model?.decide(row.id, 'deny'); })
         }.width('100%').padding(12).borderRadius(Radius.M)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          // PairingRequests.module.css:20-28 `.request{border:0.5px border-l2}`。
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
       }, (row: DesktopRemotePairing): string => row.id)
     }.key('desktopRemoteConnectionPairing').width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.XL)
-      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
+      // R51-6 F03：第三张卡同 settings-card-fill / stroke。
+      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   build() {
-    Column({ space: 14 }) {
+    // WebUI RemoteConnectionSection.module.css:11-13 `.settings{gap:28px}`；原 14 → 28。
+    Column({ space: 28 }) {
       // WebUI RemoteConnectionSection.module.css:39-45 `.title{font-size:16px;line-height:24px;font-weight:500}`；
       // 原为 20 号，和插件页一级标题同为 20，层级冲突。
       Text($r('app.string.desktop_remote_connection_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)

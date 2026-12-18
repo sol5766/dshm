@@ -9,6 +9,7 @@ import { DesktopCloudSyncActivity, DesktopCloudSyncOverview, DesktopCloudSyncPor
   createDesktopCloudSyncPort } from './DesktopCloudSyncPort';
 import { DesktopCloudSyncRestore } from './DesktopCloudSyncRestore';
 import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
 import { accessibility } from '@kit.AccessibilityKit';
 
@@ -312,7 +313,7 @@ export struct DesktopCloudSyncSettings {
         alignment: DialogAlignment.Center,
         width: Math.max(180, Math.min(540, this.viewWidth + 24)),
         height: '70%',
-        isModal: true, autoCancel: true, cornerRadius: 20,
+        isModal: true, autoCancel: true, cornerRadius: DESKTOP_RADIUS_PANEL,
         systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => { this.restoreDialogId = -1; this.load(); }
