@@ -1589,10 +1589,9 @@ export default class EntryAbility extends UIAbility {
    * 启动期快照里 ArkWeb 是"主进程 + **2 个** :render"；多渲染进程模式下每个 Web 组件
    * 各起一个渲染子进程，常驻内存与 GPU 资源都翻倍。
    *
-   * 【本档只做一件事】把 ArkWeb 切到**多渲染进程**（`RenderProcessMode.MULTIPLE`）。
-   * PR #26 起平板同样挂载 1×1 ComputeView（superfast_js 计算页），必须与 UI 分渲染
-   * 进程，防止计算页崩溃/死循环带走整个工作台；代价是每个 Web 一个 :render。
-   * API 12 起可用，低版本直接跳过（不阻断启动）。
+   * 【本档只做一件事】把 ArkWeb 切到**单渲染进程**（`RenderProcessMode.SINGLE`）。
+   * 本应用只有一两个 Web 组件、没有渲染隔离需求，单进程可少一个 :render 的常驻与重复
+   * GPU 资源。API 12 起可用，低版本直接跳过（不阻断启动）。
    *
    * 【为什么必须在 Web 创建之前】该 API 是静态配置，Web 组件初始化后再调不保证生效。
    * 故调用点放在 `onCreate` 最前面（早于任何页面/窗口创建）。
@@ -1601,14 +1600,9 @@ export default class EntryAbility extends UIAbility {
     try {
       const api: number = deviceInfo.sdkApiVersion;
       if (api >= 12) {
-        if (!webEngineWarmed) {
-          webEngineWarmed = true;
-          webview.WebviewController.initializeWebEngine();
-        }
-        webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.MULTIPLE);
-        const mode: number = webview.WebviewController.getRenderProcessMode();
-        hilog.info(DOMAIN, TAG, 'Web 渲染进程模式 = 多进程（mode=%{public}d, sdkApi=%{public}d）', mode, api);
-        writeMemDiag(this.context.filesDir, `web-render-mode=multiple mode=${mode} api=${api}`);
+        webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.SINGLE);
+        hilog.info(DOMAIN, TAG, 'Web 渲染进程模式 = 单进程（sdkApi=%{public}d）', api);
+        writeMemDiag(this.context.filesDir, `web-render-mode=single api=${api}`);
       } else {
         writeMemDiag(this.context.filesDir, `web-render-mode=skip api=${api}`);
       }

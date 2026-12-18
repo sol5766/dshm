@@ -2175,6 +2175,27 @@ try {
 }
 
 /*
+ * ── DSHM 专属插件目录（默认 dshmarket policy）────────────────────────────────
+ *
+ * DSHM 的市场仍是上游 dshmarket，DSHM 专属插件只作为它的附加目录出现，不替换
+ * 上游插件/公共目录。dshmarket ≥1.78 从 `<DSH_HOME>/dsh-market/policy.json`
+ * 读取 `catalogs`；这里在核心树装载之前补一份默认 policy，用户已配置则只做
+ * 缺失追加，损坏/显式环境变量/退出开关时不动。细节见 ./dshm-market-policy.cjs。
+ */
+try {
+  const marketPolicy = require('./dshm-market-policy.cjs');
+  const mp = marketPolicy.ensureMarketPolicy({ homeDir: HOME_DIR });
+  if (mp.changed) {
+    diag('[dshm-host] DSHM 专属插件目录已登记（' + mp.reason + '）：' + mp.path);
+  } else if (mp.reason === 'invalid-json' || mp.reason === 'invalid-policy'
+    || mp.reason === 'invalid-catalogs') {
+    diag('[dshm-host] dshmarket policy 未登记 DSHM 专属目录（' + mp.reason + '）：' + mp.path);
+  }
+} catch (e) {
+  diag('DSHM 专属插件目录登记异常（不阻塞启动）：' + (e && e.message));
+}
+
+/*
  * ── 持久解析缓存（冷启动治理，2026-11-15）──────────────────────────────────
  *
  * 温编译缓存（NODE_COMPILE_CACHE，ArkTS 侧注入，ESM 亦覆盖）之后，BOOT_40→50 的

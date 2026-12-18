@@ -49,8 +49,8 @@ import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback } from '@kit.ArkUI';
 import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
-import { ComputeView } from '../common/ComputeView';
-import { BRAND_SHIM_JS } from 'dshcompat';
+import { BRAND_SHIM_JS, ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
+import { AboutPanel } from '../view/AboutPanel';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
 // 语音音频换算（路线 A）：HMS 只收 16k/单声道/16位，且 writeAudio 只收 640/1280 字节
@@ -4152,6 +4152,8 @@ struct WebApp {
    * 这两件事都得落到这个原生面板上，其余动作（开关/上传/拉取/退出）在分区里直接完成。
    */
   @State cloudSyncOpen: boolean = false;
+  /** 左下角账号菜单 → 关于本项目（与 entry/tablet 同一份 AboutPanel）。 */
+  @State aboutOpen: boolean = false;
   /** 打开面板时是否**落地即弹**官方登录面板（一次性；由 CloudSyncSettings 自己消费并清零）。 */
   @State cloudSyncAutoLogin: boolean = false;
   /** 云同步清单统计是否在刷新（同步桥 + 异步统计的并发去重，见 refreshCloudStats）。 */
@@ -4770,6 +4772,7 @@ struct WebApp {
     ,'platformOcrStart': (id: number, page: string): string => this.startOcr(id, page)
     ,'platformBackgroundTransfer': (action: string): string => this.backgroundTransfer(action)
     ,'platformNetworkType': (): string => this.networkType
+    ,'openProjectAbout': (): void => { this.aboutOpen = true; }
   };
 
   /**
@@ -5582,6 +5585,8 @@ struct WebApp {
     { script: THEME_SHIM_JS, scriptRules: ['*'] },
     { script: OPEN_LINK_SHIM_JS, scriptRules: ['*'] },
     { script: SIDEBAR_SHIM_JS, scriptRules: ['*'] },
+    /* 账号菜单 → 关于本项目（手机端复用 Web 菜单兜底；与 entry/tablet 同源）。 */
+    { script: ACCOUNT_MENU_SHIM_JS, scriptRules: ['*'] },
     /* AI 生成标识（2026-11-10）：与 entry 同源，见 AI_DISCLOSURE_SHIM_JS 头注。 */
     { script: AI_DISCLOSURE_SHIM_JS, scriptRules: ['*'] },
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
@@ -7721,6 +7726,39 @@ struct WebApp {
     return 'ok';
   }
 
+  /** 当前运行的 dsh 核心版本：core 目录名（与 entry/tablet 关于页同口径）。 */
+  private dshCoreVersion(): string {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const names: string[] = fileIo.listFileSync(`${ctx.filesDir}/dsh/cores`);
+      const versions: string[] = [];
+      for (const n of names) {
+        if (!n.endsWith('.staging') && !n.startsWith('.')) {
+          versions.push(n);
+        }
+      }
+      if (versions.length === 0) {
+        return '（核心树为空）';
+      }
+      versions.sort();
+      return versions[versions.length - 1];
+    } catch (e) {
+      return '（未知）';
+    }
+  }
+
+  @Builder
+  ProjectAboutSheet() {
+    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      AboutPanel({
+        coreVersion: this.dshCoreVersion(),
+        themeDark: this.themeMode === 'dark',
+        onLink: (url: string): void => this.openExternal(url, 'confirm'),
+        onClose: (): void => { this.aboutOpen = false; }
+      })
+    }
+  }
+
   build() {
     Column() {
       Stack() {
@@ -7772,7 +7810,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -8159,10 +8197,21 @@ struct WebApp {
         })
       }
 
+      /* 关于本项目 Sheet（账号菜单回调打开；手机宽度自适应居中）。 */
+      Column()
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .id('dshm-account-anchor')
+        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), {
+          preferType: SheetType.CENTER, width: 360, height: 448, showClose: false, dragBar: false,
+          systemMaterial: dialogMaterial(),
+          onDisappear: (): void => { this.aboutOpen = false; }
+        })
+
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
-      /* ArkWeb 计算视图（PR #26）：1×1 常驻，superfast_js 使用。 */
-      ComputeView()
 
       /*
        * 【沉浸光感（ohos.arkui.UIMaterial，API 26）最小试探结论 —— 2026-10-11，未采用】

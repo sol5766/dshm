@@ -141,12 +141,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-browser-arkweb-bridge.mjs
 
-      # PR #26：superfast_js 的 loopback 计算页协议 / 文件通道 / 超时与未连接路径。
-      - name: 门禁 · ArkWeb 计算视图桥（superfast_js）
-        if: ${{ !cancelled() }}
-        run: node tools/check-webcompute-bridge.mjs
-
-      # 未关闭 issue/PR 的回归锁：#16/#18/#19/#38/#46 + PR #26/#47 接线。
+      # 未关闭 issue/PR 的回归锁：#16/#18/#19/#38/#46 + PR #47 接线。
       - name: 门禁 · 开放 issue/PR 修复回归
         if: ${{ !cancelled() }}
         run: node tools/check-open-issue-fixes.mjs
@@ -255,6 +250,10 @@ jobs:
       - name: 门禁 · check-market-bridge（手机档插件市场的进程内包通道 · 启用判据带对照臂）
         if: ${{ !cancelled() }}
         run: node tools/check-market-bridge.mjs
+
+      - name: 门禁 · check-dshm-market-policy（DSHM 专属插件目录随装自带 · 幂等/保留用户策略/损坏不覆盖）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dshm-market-policy.mjs
 
       - name: 门禁 · check-profile-pnpm-bridge（手持档「设置 → 插件」安装/卸载的进程内包通道 · 启用判据带对照臂）
         if: ${{ !cancelled() }}

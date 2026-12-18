@@ -49,7 +49,6 @@ import { fileIo } from '@kit.CoreFileKit';
 import { curves, router, window, uiMaterial, ComponentContent } from '@kit.ArkUI';
 import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
-import { ComputeView } from '../common/ComputeView';
 import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LOADED, DESKTOP_WEB_START, DesktopHostStartupStage,
   DESKTOP_WORKBENCH_PAINTED_EVENT, DESKTOP_WORKBENCH_PAINT_OBSERVER, DESKTOP_WORKBENCH_PAINT_PREFIX,
   KEY_DESKTOP_HOST_STARTUP,
@@ -9695,8 +9694,6 @@ struct WebApp {
 
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
-      /* ArkWeb 计算视图（PR #26）：1×1 常驻，superfast_js 使用。 */
-      ComputeView()
 
       /*
        * 【沉浸光感（ohos.arkui.UIMaterial，API 26）最小试探结论 —— 2026-10-11，未采用】

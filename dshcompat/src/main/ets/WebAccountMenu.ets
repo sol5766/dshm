@@ -69,17 +69,20 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     var trigger = event.target.closest(triggerSelector);
     if (!trigger || !trigger.closest('.dshm-sbcol') || trigger.getAttribute('aria-expanded') !== 'false') { return; }
     var b = window.__DSHM_BRIDGES__;
-    if (!b || typeof b.openWebAccountMenu !== 'function') { return; }
+    if (!b || (typeof b.openWebAccountMenu !== 'function' && typeof b.openProjectAbout !== 'function')) { return; }
     var before = Array.from(document.querySelectorAll(menuSelector));
     var id = ++requestId;
     whenOpen(trigger, before, function (menu) {
       if (id !== requestId || active) { return; }
       var rect = trigger.getBoundingClientRect();
       var accepted = false;
-      try {
-        accepted = b.openWebAccountMenu(id, Math.max(0, rect.left) / window.innerWidth,
-          Math.max(0, rect.top) / window.innerHeight, menu.labels[0], menu.labels[1], menu.labels[2]) === true;
-      } catch (e) { accepted = false; }
+      if (typeof b.openWebAccountMenu === 'function') {
+        try {
+          accepted = b.openWebAccountMenu(id, Math.max(0, rect.left) / window.innerWidth,
+            Math.max(0, rect.top) / window.innerHeight, menu.labels[0], menu.labels[1], menu.labels[2]) === true;
+        } catch (e) { accepted = false; }
+      }
+      /* 手机端没有原生账号菜单：走 Web 菜单兜底，只追加独立的「关于本项目」项。 */
       if (!accepted) { addAbout(trigger, menu); return; }
       active = { id: id, trigger: trigger, menu: menu, visibility: menu.node.style.visibility };
       menu.node.style.visibility = 'hidden';

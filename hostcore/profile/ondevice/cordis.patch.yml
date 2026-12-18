@@ -1007,9 +1007,3 @@
         codex:
           enabled: false
 
-# ⑰ ArkWeb 计算视图（PR #26 / superfast_js）
-#   宿主插件起 127.0.0.2 loopback 计算页，ArkTS 侧 1×1 ComputeView 承载；
-#   计算页在独立渲染进程（RenderProcessMode.MULTIPLE），Node 宿主仍保持 jitless。
-- insert:
-    - id: webcompute
-      name: '@deepseek-ai/dshm-webcompute'

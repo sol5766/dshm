@@ -8,7 +8,6 @@
  *   #19 child_process.fork 改走随包 Node（主线程 + worker）；
  *   #38 平板「后台继续任务」开关与桥接；
  *   #46 工具链缺包时 place/fetch 失败、check-toolchain-sign 全 root 完整性；
- *   PR #26 superfast_js 在 entry/phone/tablet 的接线；
  *   PR #47 关于本项目 / Web 标题面接线与旧 TopBar 移除。
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -146,24 +145,6 @@ for (const [name, text] of [
   rmSync(dest, { recursive: true, force: true });
 }
 
-/* PR #26 */
-for (const form of ['entry', 'phone', 'tablet']) {
-  ok(read(`${form}/src/main/ets/common/ComputeView.ets`).includes('export struct ComputeView'),
-    `PR #26 ${form} 缺少 ComputeView`);
-  const web = read(`${form}/src/main/ets/pages/WebApp.ets`);
-  ok(web.includes("import { ComputeView } from '../common/ComputeView';") && web.includes('ComputeView()'),
-    `PR #26 ${form} WebApp 未挂载 ComputeView`);
-  const entry = read(`${form}/src/main/ets/entryability/EntryAbility.ets`);
-  ok(entry.includes('RenderProcessMode.MULTIPLE'), `PR #26 ${form} 未切多渲染进程`);
-}
-const profile = read('hostcore/profile/ondevice/cordis.patch.yml');
-ok(profile.includes("id: webcompute") && profile.includes("@deepseek-ai/dshm-webcompute"),
-  'PR #26 profile 未登记 webcompute');
-ok(read('hostcore/plugins/dshm-webcompute/package.json').includes('"@deepseek-ai/dsh-tools": "0.3.0-rc.4"'),
-  'PR #26 webcompute peer 版本未对齐 rc.4');
-ok(read('tools/pack-core.mjs').includes("{ name: '@deepseek-ai/dshm-webcompute', dir: 'dshm-webcompute' }"),
-  'PR #26 pack-core 未登记 webcompute');
-
 /* PR #47 */
 ok(read('platform/src/main/ets/window/WebTitleSurface.ets').includes('WEB_TITLE_SURFACE_JS'),
   'PR #47 缺少 WebTitleSurface');
@@ -177,6 +158,18 @@ for (const form of ['entry', 'tablet']) {
     `PR #47 ${form} WebApp 标题面/关于 Sheet/旧 TopBar 清理不完整`);
   ok(read(`${form}/src/main/ets/view/AboutPanel.ets`).includes('showLicenses'),
     `PR #47 ${form} AboutPanel 未切换到本页内关于结构`);
+}
+/* 三端统一：手机左下角账号菜单也要有「关于本项目」入口与原生 Sheet。 */
+{
+  const phoneWeb = read('phone/src/main/ets/pages/WebApp.ets');
+  ok(phoneWeb.includes('ACCOUNT_MENU_SHIM_JS') && phoneWeb.includes("'openProjectAbout'")
+    && phoneWeb.includes('bindSheet($$this.aboutOpen, this.ProjectAboutSheet()')
+    && phoneWeb.includes('AboutPanel({'),
+    '手机端账号菜单未接入关于本项目入口/Sheet');
+  ok(read('phone/src/main/ets/view/AboutPanel.ets').includes('showLicenses'),
+    '手机端缺少 AboutPanel');
+  ok(accountMenu.includes("typeof b.openWebAccountMenu !== 'function' && typeof b.openProjectAbout !== 'function'"),
+    '账号菜单垫片在无原生账号菜单的机型上不能注入关于本项目');
 }
 
 if (problems.length > 0) {

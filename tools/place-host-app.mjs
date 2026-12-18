@@ -114,6 +114,9 @@ FILES.push('dshm-pc-shell-env.cjs');
 FILES.push('dshm-pc-toolchain.cjs');
 FILES.push('dshm-pc-deveco-env.cjs');
 FILES.push('dshm-deveco-cli.cjs');
+// DSHM 专属插件目录的默认 dshmarket policy（2026-12-18）：main.js 在核心树装载前
+// require；漏掉会被 try/catch 吞成一行 diag，市场不再自带 DSHM 专属收集。
+FILES.push('dshm-market-policy.cjs');
 
 /*
  * 【2026-11-16 工具纪律】默认行为不变；新增两个可选开关：

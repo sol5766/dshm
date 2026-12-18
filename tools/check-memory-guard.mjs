@@ -6,7 +6,7 @@
  *
  *   A. ArkTS 侧（`EntryAbility.ets`）
  *      A1 `applyWebMemoryProfile()` 在 `onCreate` 首行被调用；
- *      A2 它调 `setRenderProcessMode(RenderProcessMode.MULTIPLE)`（PR #26 计算视图隔离）；
+ *      A2 它调 `setRenderProcessMode(RenderProcessMode.SINGLE)`（少一个 :render 常驻）；
  *      A3 覆写 `onMemoryLevel`，并调 `trimMemoryByPressureLevel(...)`；
  *      A4 危急档落持久标记 `diag-mem-critical`（下一轮 Host 读到就关预热）；
  *      A5 每档都落 `diag-mem`（时间 + 档位），供下一次现场判读。
@@ -66,8 +66,8 @@ function inspect(f) {
   /* ── A. ArkTS 侧 ─────────────────────────────────────────── */
   ok(f.entry.includes('private applyWebMemoryProfile(): void'), 'A1 applyWebMemoryProfile() 存在');
   ok(f.entry.includes('this.applyWebMemoryProfile();'), 'A1 onCreate 真的调用了它');
-  ok(f.entry.includes('setRenderProcessMode(webview.RenderProcessMode.MULTIPLE)'),
-    'A2 切多渲染进程（MULTIPLE，计算视图隔离）');
+  ok(f.entry.includes('setRenderProcessMode(webview.RenderProcessMode.SINGLE)'),
+    'A2 切单渲染进程（SINGLE）');
   ok(f.entry.includes('onMemoryLevel(level: AbilityConstant.MemoryLevel): void'),
     'A3 覆写了 onMemoryLevel');
   ok(f.entry.includes('trimMemoryByPressureLevel(pl)'), 'A3 内存压力时释放 ArkWeb 缓存');
@@ -191,7 +191,7 @@ else {
 console.log('\n== 对照臂：每条变异都必须判红 ==');
 const arms = [
   ['M1 去掉单渲染进程调用', (f) => {
-    f.entry = f.entry.replace('setRenderProcessMode(webview.RenderProcessMode.MULTIPLE)', '');
+    f.entry = f.entry.replace('setRenderProcessMode(webview.RenderProcessMode.SINGLE)', '');
   }],
   ['M2 去掉 ArkWeb 内存回收', (f) => {
     f.entry = f.entry.replace('trimMemoryByPressureLevel(pl)', '');
