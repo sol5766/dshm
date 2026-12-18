@@ -25,7 +25,8 @@
  *   FOCUS     可见态保留 R37 焦点入口 / 3 次重试 / Escape / 遮罩 / DIALOG；透明态退出 Tab / 读屏 / 命中；
  *             预热门控不请求焦点；settingsVisibleOverlayModalOpen 仅 open/closing（预热 / 停放非模态）。
  *   WARM      overlay 与 R28-1 暖池互斥（暖池非 idle 回退 bindSheet 复用同一 C）；overlay 辅助路径不碰暖池。
- *   OPAQUE    可见态面板保持不透明实底 desktop_settings_surface（无 dialogMaterial / systemMaterial 条件）。
+ *   GLASS     R42-1：可见态面板保持沉浸玻璃（THICK tinted systemMaterial + backdropBlur 半透明回退），
+ *             不是不透明实底、也不是裸 dialogMaterial 透底。
  *
  * 只读源码断言 + `--self-test` 逐条注入旧实现变异臂必须判红。
  */
@@ -432,16 +433,20 @@ export function judge(data) {
     !/releaseSettingsSurfacePool\(|disposeOverlayContent\(|markParking\(/.test(overlayHelpers),
     'overlay 路径不得修改 / 释放 / 销毁 R28-1 暖池或已有 ComponentContent');
 
-  // ── OPAQUE：可见态面板保持不透明实底（R37 真机结论不回退） ───────────────────────────────
-  need('OPAQUE', overlayBuild.includes(".backgroundColor($r('app.color.desktop_settings_surface'))") &&
-    !/dialogMaterial\s*\(/.test(overlayCode) && !/\.systemMaterial\s*\(/.test(overlayCode) &&
+  // ── GLASS：可见态面板保持 R42-1 沉浸玻璃（不回退 R37 实底 / R30 透底） ─────────────────────
+  need('GLASS', overlay.includes("private readonly panelMaterial = settingsGlassMaterial($r('app.color.desktop_settings_glass_tint'));") &&
+    overlayBuild.includes('.systemMaterial(this.panelMaterial)') &&
+    overlayBuild.includes(".backgroundColor($r('app.color.desktop_settings_glass_tint'))") &&
+    overlayBuild.includes('.backdropBlur(DESKTOP_MENU_BLUR)') &&
+    !overlayBuild.includes(".backgroundColor($r('app.color.desktop_settings_surface'))") &&
+    !/dialogMaterial\s*\(/.test(overlayCode) &&
     !/backgroundColor\s*\([^)]*\?[^)]*:/.test(overlayBuild),
-    '可见态 overlay 面板必须固定不透明实底 desktop_settings_surface（不得条件依赖 dialogMaterial / systemMaterial）');
-  need('OPAQUE', overlayBuild.includes('.width(this.panelWidth)') && overlayBuild.includes('.height(this.panelHeight)') &&
+    '可见态 overlay 面板必须走 R42-1 玻璃（settingsGlassMaterial tint + backdropBlur 半透明回退），不得回到不透明实底或裸 dialogMaterial 透底');
+  need('GLASS', overlayBuild.includes('.width(this.panelWidth)') && overlayBuild.includes('.height(this.panelHeight)') &&
     overlayBuild.includes('.borderRadius(this.panelRadius())') && overlayBuild.includes('.clip(true)') &&
     overlayBuild.includes('.shadow({') && overlay.includes('return this.panelCompact ? 0 : 28;'),
     '面板尺寸 / 圆角 / 裁切 / 阴影锚点回退');
-  need('OPAQUE', poolCode.includes('DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;') &&
+  need('GLASS', poolCode.includes('DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;') &&
     wsCode.includes('scheduleSettingsOverlayPrewarm'),
     '默认路径未启用 overlay 预热（需保留一行开关并默认真实首开快）');
 
@@ -548,11 +553,11 @@ function selfTest(data) {
         '        void prewarmReported;') }),
     },
     {
-      name: '旧不透明背景：可见态面板退回条件实底 + systemMaterial（R30 透底根因）',
-      expect: /\[OPAQUE\]/,
+      name: '旧实底无材质：可见态面板材质退回 undefined（放弃 R42-1 玻璃回归）',
+      expect: /\[GLASS\]/,
       mutate: (d) => ({ overlay: replaceOnce(d.overlay,
-        "        .backgroundColor($r('app.color.desktop_settings_surface'))",
-        "        .backgroundColor(dialogMaterial() === undefined ? $r('app.color.desktop_settings_surface') : undefined)\n        .systemMaterial(dialogMaterial())") }),
+        "  private readonly panelMaterial = settingsGlassMaterial($r('app.color.desktop_settings_glass_tint'));",
+        '  private readonly panelMaterial = undefined;') }),
     },
   ];
 

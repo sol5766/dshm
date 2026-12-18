@@ -1349,3 +1349,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口/构建**：3 新门禁；全量 650 步/666 次调用，10 项既有环境基线失败（R41 零新增）；inventory 653 步/376 工具/440 check/73 排除；83 `.ets` 编译 0 新增错误（仅既有 Workspace app_name 基线）；default `1m1.651 s`、phone `26.903 s`；update-device rc=0；身份 restore。
 - **真机**：R41 安装启动后自动点击设置最初多次未开（`01-03` 截图仍工作台），hilog 显示 overlay parked→timeout release→prewarm.arm/fire/mount（t≈103.7s）后单击设置即打开 overlay（`05-after-delayed-prewarm.png`）；随后 Escape 关闭、2s 后单击设置即打开同一 overlay/C（`06-reopen-after-park.png`）。最终点击/重开正常，但首次未开与预热/停放时序需继续打点；R41-1 关闭模态重排/停放缩放轮询/S1 保活/按钮暗浅未逐项真机。
 - **证据**：`dist/acceptance/20261218-r41-*`、`20261217-r41-lead/`、`20261217-r41-device/`、`agent-tasks-r41/`。
+
+### 2026-12-18 第 42 轮（续一百二十八）：用户反馈设置页失去沉浸光感——恢复玻璃材质并修 opening click 立即关闭
+
+- **根因**：R37 overlay 为规避 R30 `systemMaterial` 透底，改成 `.backgroundColor(desktop_settings_surface)` 不透明实底并去掉 bindSheet 的 `systemMaterial`；R38–R41 默认 overlay 后用户体验不到原沉浸光感。R42-1 新增 platform `settingsGlassMaterial(tint)`（THICK/materialColor；API<26/不支持返回 undefined）并新增 base/dark `desktop_settings_colors`；Overlay 材质可用走独立底层 `.systemMaterial(this.panelMaterial)`（不叠 backgroundColor/border/shadow），不可用走 85% 主题 tint（#D9FFFFFF/#D92C2C2E）+ `backdropBlur(12)` + 0.5px hairline + prominent 阴影；承载同一 SettingsPane/C 透明叠在玻璃层上，圆角/裁切/appear/scale 同步。R37/R38 旧 OPAQUE 断言同步为 GLASS。
+- **R42-3**：真机 hilog 发现打开设置的同一点击被新 overlay 遮罩当点击外部（`overlay.close byUser=1`→`overlay.park`）；新增 300ms 遮罩点击冷却（每次 shown 翻真/复用刷新、翻假撤防、Escape 150ms 旁路），不永久禁用遮罩；新 gate check-open-click-backdrop-r42。
+- **收口/构建**：2 新门禁；全量 654 步/670 次调用，10 项既有环境基线失败（R42 零新增）；inventory 657 步/378 工具/442 check/73 排除；3 `.ets` 编译 0 error；最终 default `27.679 s`、phone `24.525 s`（初版材质 default 56.512s/phone 27.457s）；update-device rc=0；身份 restore/手工恢复 QA identity（备份被并发覆盖，git restore 到默认）。
+- **真机**：R42-3 最终构建安装启动等待 20s，点击设置（560,696）后 1.5s 截图 `03-settings-glass-final.png`：设置保持打开、面板半透明模糊（可透见底层会话环境色、文字仍可读）；本机 `isImmersiveMaterialSupported()=false` 走 blur+tint 回退；THICK 真材质分支需支持设备再验。
+- **风险/调优**：85% tint 透出 15%；若过透可将 base/dark tint 改 #E0/#E6 并同步 R42 gate；点外关闭冷却后/Escape 已门禁未逐项真机。
+- **证据**：`dist/acceptance/20261218-r42-*`、`20261217-r42-lead/`、`20261217-r42-device/`、`agent-tasks-r42/`。

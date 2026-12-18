@@ -2,10 +2,13 @@
  * R37-1 / R38-1：工作台页面树设置覆盖层（R32-3 E1 + E2：可见态承载 + opacity(0) 空闲预热 / 停放）。
  *
  * 【与 R30 归档版的关键差异】
- *   · 可见态（打开 / 关闭动画期，`overlayVisible()` = shown || closing）保持不透明实底
- *     （`desktop_settings_surface`）、焦点入口 / Escape / 遮罩点击 / DIALOG 语义与底层模态隔离；
- *     不叠系统材质：R30 真机证据（2026-12-18 07:33）显示页面树 Stack 内 `systemMaterial` 面板
- *     会半透明透出底层会话 / 终端。
+ *   · 可见态（打开 / 关闭动画期，`overlayVisible()` = shown || closing）恢复 bindSheet 同档沉浸光感：
+ *     API≥26 且设备支持/启用时，独立底层挂 THICK `settingsGlassMaterial` + 主题半透明
+ *     `desktop_settings_glass_tint`（`materialColor`），承载面节点不设 backgroundColor / border / shadow
+ *     （SDK 材质冲突纪律）；能力缺席 / 材质禁用时回退为 `backdropBlur(DESKTOP_MENU_BLUR)` + 同一半透明
+ *     tint + 0.5px 发丝描边 + prominent 阴影。两条路径都有足够底色，不会像 R30 那样把面板让成透明透出
+ *     底层会话 / 终端，也不再是 R37-1 的无材质不透明实底。焦点入口 / Escape / 遮罩点击 / DIALOG 语义与
+ *     底层模态隔离保持不变。
  *   · R38-1 透明预热 / 停放态（shown=false && closing=false）：工作台可把同一 overlay 以 opacity(0)
  *     保持挂载 / 布局（让 SettingsPane 内 R26-1 900ms 预热加载同一份 C），此时根层把透明度 / 命中 /
  *     Tab 焦点 / 读屏全部收回；R39-2 起命中改用 API 20+ `HitTestMode.BLOCK_DESCENDANTS`（自身与全部
@@ -26,11 +29,21 @@
  * `paramsRevision` 触发同步更新 section / compact / ownerEpoch / 主题参数。
  */
 
-import { motionDuration } from 'platform';
+import { motionDuration, settingsGlassMaterial } from 'platform';
 import { buildDesktopSettingsSurface } from './DesktopSettingsSurface';
 import type { DesktopSettingsSurfaceParams } from './DesktopSettingsSurface';
 import { SETTINGS_OVERLAY_MOTION_MS } from './DesktopSettingsSurfacePool';
-import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopDialogEscapeClose, desktopDialogPlainEscape } from './DesktopDialogKeyboard';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR } from './DesktopSurfaceTokens';
+
+/**
+ * R42-3：打开设置的同一次指针事件可能在 overlay 刚变为可见的同帧落到新挂载的全屏遮罩上。
+ * 遮罩点击关闭只在本次 shown 打开后经过冷却期再接受，避免把 opening click 误当用户点外关闭；
+ * 遮罩本身不做永久禁用；Escape 走独立键盘旁路，不受冷却限制。
+ */
+const SETTINGS_OVERLAY_BACKDROP_CLOSE_COOLDOWN_MS: number = 300;
+/** R42-3：Escape 触发的关闭调用与遮罩点击共用入口，键盘旁路窗口仅覆盖同步回调栈。 */
+const SETTINGS_OVERLAY_ESCAPE_BYPASS_MS: number = 150;
 
 /**
  * 覆盖层参数桥：工作台写入 / 更新 params，覆盖层调用 `current()` 读取。
@@ -68,13 +81,37 @@ export struct DesktopSettingsOverlay {
   @State private scaleValue: number = 0.96;
   private focusTimer: number = -1;
   private focusAttempts: number = 0;
+  /**
+   * R42-1：设置面板玻璃材质（THICK + 85% 主题 tint + 材质阴影），只构造一次。
+   * API<26 / isImmersiveMaterialSupported()=false / MaterialState.DISABLE / 异常时为 undefined，
+   * 面板底层改走 backdropBlur + 同一 tint + 描边/阴影的回退玻璃。
+   */
+  private readonly panelMaterial = settingsGlassMaterial($r('app.color.desktop_settings_glass_tint'));
   /** R39-2：仅当 overlay 曾处于可见（shown / closing）后转回透明停放时主动清焦点，避免焦点滞留在隐藏树。 */
   private wasPresentedVisible: boolean = false;
+  /**
+   * R42-3：遮罩点击保护状态。
+   * · backdropGuardArmed / backdropGuardArmedAt：每次 shown 打开（含透明预热 / 停放实例复用）重新武装并计时；
+   *   shown 转假立即撤防，未武装时遮罩点击不得关闭（覆盖同帧 @Watch / onAppear 顺序不确定的 opening click）。
+   * · backdropCloseRaw：保存工作台传入的 onBackdropClose 原始回调，组件内用 guard 分发替换公共入口，
+   *   既保留遮罩 / Escape 共用锚点，又让遮罩指针路径受冷却保护。
+   * · escapeKeyBypassAt：Escape 命中的同步调用窗口，键盘关闭不受遮罩冷却影响。
+   */
+  private backdropGuardArmed: boolean = false;
+  private backdropGuardArmedAt: number = 0;
+  private backdropCloseRaw: (() => void) | undefined = undefined;
+  private escapeKeyBypassAt: number = 0;
 
   aboutToAppear(): void {
     const bridge: DesktopSettingsOverlayBridge | undefined = this.bridge;
     if (bridge !== undefined) {
       this.params = bridge.current();
+    }
+    this.installBackdropCloseGuard();
+    if (this.shown) {
+      this.armBackdropCloseGuard();
+    } else {
+      this.backdropGuardArmed = false;
     }
     // 首帧从 0 / 0.96 起步：可见打开由 onAppear animateTo 到 1 / 1；透明预热 / 停放保持 0 / 0.96。
     this.appear = 0;
@@ -92,7 +129,48 @@ export struct DesktopSettingsOverlay {
   }
 
   private onShownChanged(): void {
+    // R42-3：shown 每次翻真（首次打开 / 预热或停放实例复用）都重新武装遮罩冷却；
+    // 翻假立即撤防，覆盖同帧事件顺序早于 applyPresentation 的 opening click。
+    if (this.shown) {
+      this.armBackdropCloseGuard();
+    } else {
+      this.backdropGuardArmed = false;
+    }
     this.applyPresentation();
+  }
+
+  /** R42-3：在组件内接管 onBackdropClose（保留遮罩 / Escape 共用调用点），遮罩点击走冷却守卫。 */
+  private installBackdropCloseGuard(): void {
+    if (this.backdropCloseRaw !== undefined) { return; }
+    const raw: () => void = this.onBackdropClose;
+    this.backdropCloseRaw = raw;
+    this.onBackdropClose = (): void => {
+      this.dispatchBackdropClose();
+    };
+  }
+
+  private armBackdropCloseGuard(): void {
+    this.backdropGuardArmed = true;
+    this.backdropGuardArmedAt = Date.now();
+  }
+
+  /**
+   * R42-3：遮罩点击与 Escape 共用 onBackdropClose。
+   * 键盘 Escape 的同步窗口直接放行；遮罩指针点击必须已随 shown 武装且距本次打开 ≥ 冷却期，
+   * 真正冷却后的点外关闭照常回调工作台 closeSettings(true)。
+   */
+  private dispatchBackdropClose(): void {
+    const raw: (() => void) | undefined = this.backdropCloseRaw;
+    if (raw === undefined) { return; }
+    const now: number = Date.now();
+    if (this.escapeKeyBypassAt > 0 && now - this.escapeKeyBypassAt <= SETTINGS_OVERLAY_ESCAPE_BYPASS_MS) {
+      this.escapeKeyBypassAt = 0;
+      raw();
+      return;
+    }
+    if (!this.backdropGuardArmed || !this.shown || this.closing) { return; }
+    if (now - this.backdropGuardArmedAt < SETTINGS_OVERLAY_BACKDROP_CLOSE_COOLDOWN_MS) { return; }
+    raw();
   }
 
   private onClosingChanged(): void {
@@ -170,6 +248,8 @@ export struct DesktopSettingsOverlay {
   private scheduleFocus(): void {
     // R39-2：scheduleFocus 只在 shown=true 可见态调用；标记曾可见，停放转透明时据此把焦点交还页面根。
     this.wasPresentedVisible = true;
+    // R42-3：每次进入可见态（首挂 onAppear / @Prop shown 复用 watch）都刷新遮罩点击冷却起点。
+    this.armBackdropCloseGuard();
     this.focusAttempts = 0;
     this.clearFocusTimer();
     this.requestSettingsFocus();
@@ -224,21 +304,46 @@ export struct DesktopSettingsOverlay {
           .onClick((): void => {
             this.onBackdropClose();
           })
-        // 设置面板：不透明实底 + 同一份 buildDesktopSettingsSurface（SettingsPane / 方案 B 单 C）。
+        // R42-1：设置面板底层玻璃。材质可用时只挂 systemMaterial（THICK + materialColor tint，
+        // 节点不叠 backgroundColor/border/shadow，遵守 SDK 材质冲突纪律）；不可用时走 backdropBlur +
+        // 同色半透明 tint + 发丝描边 + 阴影的回退玻璃，绝不让面板透明或回到无材质实底。
+        if (this.panelMaterial !== undefined) {
+          Column()
+            .width(this.panelWidth)
+            .height(this.panelHeight)
+            .borderRadius(this.panelRadius())
+            .clip(true)
+            .systemMaterial(this.panelMaterial)
+            .opacity(this.appear)
+            .scale({ x: this.scaleValue, y: this.scaleValue })
+            .accessibilityLevel('no')
+        } else {
+          Column()
+            .width(this.panelWidth)
+            .height(this.panelHeight)
+            .borderRadius(this.panelRadius())
+            .clip(true)
+            .backgroundColor($r('app.color.desktop_settings_glass_tint'))
+            .backdropBlur(DESKTOP_MENU_BLUR)
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+            .shadow({
+              radius: 24,
+              color: $r('app.color.desktop_surface_shadow_prominent'),
+              offsetX: 0,
+              offsetY: 8
+            })
+            .opacity(this.appear)
+            .scale({ x: this.scaleValue, y: this.scaleValue })
+            .accessibilityLevel('no')
+        }
+        // 设置面板承载面：同一份 buildDesktopSettingsSurface（SettingsPane / 方案 B 单 C），透明叠在玻璃层上。
         Stack() {
           buildDesktopSettingsSurface(this.params)
         }
         .width(this.panelWidth)
         .height(this.panelHeight)
-        .backgroundColor($r('app.color.desktop_settings_surface'))
         .borderRadius(this.panelRadius())
         .clip(true)
-        .shadow({
-          radius: 24,
-          color: $r('app.color.desktop_surface_shadow_prominent'),
-          offsetX: 0,
-          offsetY: 8
-        })
         .opacity(this.appear)
         .scale({ x: this.scaleValue, y: this.scaleValue })
         .hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
@@ -249,6 +354,9 @@ export struct DesktopSettingsOverlay {
           if (!this.overlayVisible()) {
             event.stopPropagation();
             return;
+          }
+          if (desktopDialogPlainEscape(event)) {
+            this.escapeKeyBypassAt = Date.now();
           }
           desktopDialogEscapeClose(event, (): void => {
             this.onBackdropClose();
@@ -271,6 +379,9 @@ export struct DesktopSettingsOverlay {
       if (!this.overlayVisible()) {
         event.stopPropagation();
         return;
+      }
+      if (desktopDialogPlainEscape(event)) {
+        this.escapeKeyBypassAt = Date.now();
       }
       desktopDialogEscapeClose(event, (): void => {
         this.onBackdropClose();

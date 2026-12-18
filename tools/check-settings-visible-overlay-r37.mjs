@@ -7,8 +7,9 @@
  *              HitTestMode.None 常驻 / opacity(0) 常驻 / accessibilityLevel('no-hide-descendants') 常驻 /
  *              enabled(false)；不创建第二 C / 不挂 DesktopNativePluginSurface / 不迁移节点；
  *              承载同一份 buildDesktopSettingsSurface(this.params)（SettingsPane / 方案 B 单 C）。
- *   OPAQUE     面板背景固定不透明实底 desktop_settings_surface（不条件依赖 dialogMaterial / systemMaterial）；
- *              R30 真机证据表明页面树 Stack 内 systemMaterial 会半透明透底。
+ *   GLASS      R42-1：面板恢复玻璃质感（THICK tinted systemMaterial 或 backdropBlur + 同色半透明 tint +
+ *              发丝描边/阴影回退），不再是不透明实底，也不允许裸 dialogMaterial 透底；
+ *              面板尺寸 / 圆角 / 裁切 / 阴影锚点保留。
  *   FOCUS      打开后焦点入口（分区行 → 关闭钮兜底，3 次重试）、DIALOG 角色 + 读屏文本、
  *              Escape（desktopDialogEscapeClose）与遮罩点击关闭、根 focusable + tabIndex(0)；
  *              模态期底层整窗 enabled(false)+no-hide-descendants 隔离（不冻结 ArkWeb，仅命中/读屏隔离）。
@@ -145,17 +146,21 @@ export function judge(data) {
     overlay.includes('private onParamsRevisionChanged(): void {'),
     'overlay 必须响应 shown / closing / paramsRevision（分区 / 主题 / compact 更新）');
 
-  // ── OPAQUE：不透明实底（放弃页面树内 systemMaterial，避免 R30 透底） ──────────────────────
+  // ── GLASS：R42-1 恢复沉浸玻璃（tinted THICK 材质 + 半透明 blur 回退；不回退实底/裸透底） ──────
   const overlayBuild = overlay.slice(overlay.indexOf('  build() {'));
-  need('OPAQUE', overlayBuild.includes('.backgroundColor($r(\'app.color.desktop_settings_surface\'))') &&
-    !/dialogMaterial\s*\(/.test(overlayCode) && !/\.systemMaterial\s*\(/.test(overlayCode) &&
+  need('GLASS', overlay.includes("private readonly panelMaterial = settingsGlassMaterial($r('app.color.desktop_settings_glass_tint'));") &&
+    overlayBuild.includes('.systemMaterial(this.panelMaterial)') &&
+    overlayBuild.includes(".backgroundColor($r('app.color.desktop_settings_glass_tint'))") &&
+    overlayBuild.includes('.backdropBlur(DESKTOP_MENU_BLUR)') &&
+    !overlayBuild.includes(".backgroundColor($r('app.color.desktop_settings_surface'))") &&
+    !/dialogMaterial\s*\(/.test(overlayCode) &&
     !/backgroundColor\s*\([^)]*\?[^)]*:/.test(overlayBuild),
-    '可见态 overlay 面板必须固定不透明实底 desktop_settings_surface（不得条件依赖 dialogMaterial / systemMaterial）');
-  need('OPAQUE', overlayBuild.includes('.width(this.panelWidth)') && overlayBuild.includes('.height(this.panelHeight)') &&
+    '可见态 overlay 面板必须走 R42-1 玻璃（settingsGlassMaterial tint + backdropBlur 半透明回退），不得回到不透明实底或裸 dialogMaterial 透底');
+  need('GLASS', overlayBuild.includes('.width(this.panelWidth)') && overlayBuild.includes('.height(this.panelHeight)') &&
     overlayBuild.includes('.borderRadius(this.panelRadius())') && overlayBuild.includes('.clip(true)') &&
     overlayBuild.includes('.shadow({') && overlay.includes('return this.panelCompact ? 0 : 28;'),
     '面板尺寸 / 圆角 / 裁切 / 阴影（compact 0 / 常规 28）缺失');
-  need('OPAQUE', overlayBuild.includes('.backgroundColor($r(\'app.color.desktop_settings_mask\'))') &&
+  need('GLASS', overlayBuild.includes('.backgroundColor($r(\'app.color.desktop_settings_mask\'))') &&
     overlayBuild.includes('.accessibilityLevel(\'no\')') &&
     overlayBuild.includes('.onClick((): void => {\n            this.onBackdropClose();\n          })'),
     '遮罩层 / 点击外部关闭缺失');
@@ -507,11 +512,11 @@ function selfTest(data) {
         '          if (this.bodyReady && this.pluginSurfaceMounted) {\n            this.pluginOriginalSection()\n          }\n          if (this.bodyReady && this.pluginSurfaceMounted) {\n            this.pluginOriginalSection()\n          }') }),
     },
     {
-      name: '旧不透明背景：overlay 面板退回条件实底 + systemMaterial（R30 透底根因）',
-      expect: /\[OPAQUE\]/,
+      name: '旧实底无材质：overlay 面板材质退回 undefined（放弃 R42-1 玻璃回归）',
+      expect: /\[GLASS\]/,
       mutate: (d) => ({ overlay: replaceOnce(d.overlay,
-        "        .backgroundColor($r('app.color.desktop_settings_surface'))",
-        "        .backgroundColor(dialogMaterial() === undefined ? $r('app.color.desktop_settings_surface') : undefined)\n        .systemMaterial(dialogMaterial())") }),
+        "  private readonly panelMaterial = settingsGlassMaterial($r('app.color.desktop_settings_glass_tint'));",
+        '  private readonly panelMaterial = undefined;') }),
     },
     {
       name: '旧隐藏预热：overlay 根节点加常驻 opacity(0)（R38-1 改为动态透明，静态常驻判红）',

@@ -77,7 +77,7 @@ export { OcrService } from './system/OcrService';
 export type { FloatingStatus } from './system/FloatingBall';
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
 export { immersiveMaterialOf, dialogMaterial, shellMaterial, controlMaterial, composerMaterial, composerButtonMaterial,
-  actionButtonMaterial }
+  actionButtonMaterial, settingsGlassMaterial }
   from './ui/ImmersiveMaterialKit';
 
 // ── 输入设备采集（P3：输入模态的**真实事实**来源；SDK 枚举，不靠形态猜） ──

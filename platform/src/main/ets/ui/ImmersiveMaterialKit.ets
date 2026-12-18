@@ -151,6 +151,39 @@ export function composerButtonMaterial(tint?: ResourceColor): uiMaterial.Immersi
   return composerImmersiveMaterial(true, tint);
 }
 
+/**
+ * R42-1：页面树设置面板恢复 bindSheet 同档沉浸光感（THICK + 非交互 + materialColor tint + 材质阴影）。
+ *
+ * 与 `dialogMaterial()` 的差别：
+ *   · 显式检查 `isImmersiveMaterialSupported()` 与 `getMaterialInfo().state === DISABLE`；任一不满足
+ *     返回 `undefined`，由调用方走 `backdropBlur` + 半透明 tint 的回退玻璃（R30 真机在 API 26 但
+ *     `isImmersiveMaterialSupported()=false` 的 2in1 上把 `systemMaterial` 当已生效，结果面板透明）；
+ *   · `tint` **必须带 alpha**（材质过滤层不能被纯色堵死）；调用方必须提供非透明回退，绝不让面板无底色。
+ *   · SDK 纪律：挂 `systemMaterial` 的节点不与 `backgroundColor`/`borderWidth`/`shadow` 同点设置。
+ */
+export function settingsGlassMaterial(tint: ResourceColor): uiMaterial.ImmersiveMaterial | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    if (!uiMaterial.isImmersiveMaterialSupported()) {
+      return undefined;
+    }
+    if (uiMaterial.getMaterialInfo().state === uiMaterial.MaterialState.DISABLE) {
+      return undefined;
+    }
+    return new uiMaterial.ImmersiveMaterial({
+      style: uiMaterial.ImmersiveStyle.THICK,
+      materialColor: tint,
+      applyShadow: true,
+      interactive: false,
+      lightEffect: null
+    });
+  } catch (e) {
+    return undefined;
+  }
+}
+
 function composerImmersiveMaterial(interactive: boolean, tint?: ResourceColor): uiMaterial.ImmersiveMaterial | undefined {
   if (deviceInfo.sdkApiVersion < 26) {
     return undefined;
