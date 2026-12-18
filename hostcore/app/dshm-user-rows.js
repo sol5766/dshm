@@ -259,19 +259,243 @@ function entryCandidates(pkg) {
  *      缺失即被误判。真机证据：dsh-better-sidebar 整单被一个依赖的候选链拖垮回滚。
  */
 function userRowLoadable(profileDir, id) {
-  const pkgDir = path.join(profileDir, 'node_modules', id);
+  return packageDirLoadable(profileDir, id, path.join(profileDir, 'node_modules', id), `node_modules/${id}`);
+}
+
+/**
+ * 解析 YAML 标量（只覆盖 bundle patch 里 `id` / `name` 的常见写法）。
+ */
+function parseBundlePatchScalar(raw) {
+  const text = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (text.length === 0) return '';
+  if (text[0] === "'") {
+    let out = '';
+    for (let i = 1; i < text.length; i += 1) {
+      if (text[i] === "'") {
+        if (text[i + 1] === "'") { out += "'"; i += 1; continue; }
+        break;
+      }
+      out += text[i];
+    }
+    return out;
+  }
+  if (text[0] === '"') {
+    let out = '';
+    for (let i = 1; i < text.length; i += 1) {
+      if (text[i] === '\\' && i + 1 < text.length) { out += text[i + 1]; i += 1; continue; }
+      if (text[i] === '"') break;
+      out += text[i];
+    }
+    return out;
+  }
+  const hash = text.search(/\s#/);
+  return (hash >= 0 ? text.slice(0, hash) : text).trim();
+}
+
+function parseBundlePatchKeyValue(line) {
+  const m = /^([A-Za-z0-9_.-]+):(?:\s+(.*))?$/.exec(String(line).trim());
+  if (m === null) return null;
+  return { key: m[1], value: parseBundlePatchScalar(m[2] === undefined ? '' : m[2]) };
+}
+
+/**
+ * 从 bundle 的 cordis.patch.yml 文本里提取 `id -> name` 映射。
+ *
+ * 例：
+ *   - insert:
+ *       - id: codex-subscription
+ *         name: 'dsh-codex-subscription'
+ * 插件行账本记的是行 id（codex-subscription），真正的包目录/包名是 name 指向的
+ * dsh-codex-subscription。只读条目顶层的 id/name，不解析嵌套 config。
+ */
+function bundlePatchAliases(text) {
+  const aliases = new Map();
+  const lines = String(text === undefined || text === null ? '' : text)
+    .replace(/^\uFEFF/, '').split(/\r?\n/);
+  let item = null;
+  const finish = () => {
+    if (item !== null && typeof item.fields.id === 'string' && item.fields.id.length > 0
+      && typeof item.fields.name === 'string' && item.fields.name.length > 0) {
+      aliases.set(item.fields.id, item.fields.name);
+    }
+    item = null;
+  };
+  for (const line of lines) {
+    const dash = /^(\s*)-\s+(.*)$/.exec(line);
+    if (dash !== null) {
+      finish();
+      const contentStart = line.indexOf(dash[2], dash[1].length);
+      item = {
+        dashIndent: dash[1].length,
+        keyIndent: contentStart >= 0 ? contentStart : dash[1].length + 2,
+        fields: {},
+      };
+      const kv = parseBundlePatchKeyValue(dash[2]);
+      if (kv !== null) item.fields[kv.key] = kv.value;
+      continue;
+    }
+    if (item === null) continue;
+    const trimmed = line.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent <= item.dashIndent) { finish(); continue; }
+    if (indent === item.keyIndent) {
+      const kv = parseBundlePatchKeyValue(trimmed);
+      if (kv !== null) item.fields[kv.key] = kv.value;
+    }
+  }
+  finish();
+  return aliases;
+}
+
+/** bundle patch 里的 name 必须是可安全拼进 node_modules 的包名。 */
+function isSafePackageAlias(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 214) return false;
+  if (value.startsWith('/') || value.endsWith('/') || value.includes('\\') || value.includes('..')) return false;
+  const parts = value.split('/');
+  if (parts.length === 1) return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[0]);
+  return parts.length === 2 && parts[0].startsWith('@')
+    && /^@[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[0])
+    && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[1]);
+}
+
+/** 扫描 profile/node_modules 的包清单与 bundle patch 别名映射（一次启动可复用）。 */
+function scanProfilePackages(nmDir) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(nmDir, { withFileTypes: true });
+  } catch (e) {
+    return null;
+  }
+  const packages = [];
+  const aliases = new Map();
+  const addPackage = (dir, dirName) => {
+    const pkgPath = path.join(dir, 'package.json');
+    if (!fs.existsSync(pkgPath)) return;
+    let pkg = null;
+    try {
+      pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    } catch (e) {
+      return;
+    }
+    if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg)) return;
+    packages.push({ dir, dirName, pkg });
+  };
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    if (entry.name.startsWith('@')) {
+      let scoped = [];
+      try {
+        scoped = fs.readdirSync(path.join(nmDir, entry.name), { withFileTypes: true });
+      } catch (e) {
+        scoped = [];
+      }
+      for (const sub of scoped) {
+        if (sub.isDirectory()) addPackage(path.join(nmDir, entry.name, sub.name), `${entry.name}/${sub.name}`);
+      }
+    } else {
+      addPackage(path.join(nmDir, entry.name), entry.name);
+    }
+  }
+  for (const item of packages) {
+    const dsh = item.pkg.dsh;
+    const bundle = dsh !== null && typeof dsh === 'object' && !Array.isArray(dsh) ? dsh.bundle : null;
+    const declared = bundle !== null && typeof bundle === 'object' && !Array.isArray(bundle) ? bundle.patch : undefined;
+    const patches = typeof declared === 'string' ? [declared] : declared;
+    if (!Array.isArray(patches)) continue;
+    for (const file of patches) {
+      if (typeof file !== 'string' || file.trim().length === 0) continue;
+      const root = path.resolve(item.dir);
+      const target = path.resolve(item.dir, file);
+      const rel = path.relative(root, target);
+      if (path.isAbsolute(file) || rel === '..' || rel.startsWith('..' + path.sep)) continue;
+      let text = '';
+      try {
+        text = fs.readFileSync(target, 'utf8');
+      } catch (e) {
+        continue;
+      }
+      const found = bundlePatchAliases(text);
+      for (const [id, name] of found) {
+        if (!isSafePackageAlias(name)) continue;
+        if (!aliases.has(id)) aliases.set(id, []);
+        const list = aliases.get(id);
+        if (!list.includes(name)) list.push(name);
+      }
+    }
+  }
+  return { packages, aliases };
+}
+
+/**
+ * 把用户行账本里的行 id 解析到 profile/node_modules 下的实际包目录。
+ *
+ * 行 id 不一定是包名：bundle patch 允许 `id: codex-subscription,
+ * name: dsh-codex-subscription`。直接目录不存在时扫描已安装包的 bundle patch
+ * 反查对应包名；也兜底按 package.json 的 name 反查目录。
+ * 返回 { dir, name, via } 或 null。cache 为可选 Map，同一次预检可复用扫描结果。
+ */
+function resolveRowPackage(profileDir, rowId, cache) {
+  const nmDir = path.resolve(profileDir, 'node_modules');
+  if (typeof rowId !== 'string' || rowId.length === 0) return null;
+  const directDir = path.resolve(nmDir, rowId);
+  if (directDir.startsWith(nmDir + path.sep) && fs.existsSync(path.join(directDir, 'package.json'))) {
+    return { dir: directDir, name: rowId, via: 'direct' };
+  }
+  let index;
+  if (cache !== undefined && cache !== null && cache.has(nmDir)) {
+    index = cache.get(nmDir);
+  } else {
+    index = scanProfilePackages(nmDir);
+    if (cache !== undefined && cache !== null) cache.set(nmDir, index);
+  }
+  if (index === null) return null;
+  const candidates = index.aliases.get(rowId) || [];
+  for (const alias of candidates) {
+    if (!isSafePackageAlias(alias)) continue;
+    const directAliasDir = path.resolve(nmDir, alias);
+    if (directAliasDir.startsWith(nmDir + path.sep)
+      && fs.existsSync(path.join(directAliasDir, 'package.json'))) {
+      return { dir: directAliasDir, name: alias, via: 'bundle-patch' };
+    }
+    const match = index.packages.find((item) => item.pkg.name === alias);
+    if (match !== undefined) {
+      return { dir: match.dir, name: alias, via: 'bundle-patch' };
+    }
+  }
+  const byName = index.packages.find((item) => item.pkg.name === rowId);
+  if (byName !== undefined) return { dir: byName.dir, name: rowId, via: 'package-name' };
+  return null;
+}
+
+/**
+ * 按用户行 id 判定可加载性：先按行 id 找包目录，找不到再经 bundle patch 别名解析。
+ * 仍返回 ''（可加载）或人话原因。
+ */
+function userRowLoadableById(profileDir, id, cache) {
+  const target = resolveRowPackage(profileDir, id, cache);
+  if (target === null) {
+    return `node_modules/${id}/package.json 不存在（行 id 未匹配到已安装包）`;
+  }
+  const label = target.via === 'direct'
+    ? `node_modules/${id}`
+    : `node_modules/${target.name}（由行 id ${id} 经 bundle patch 解析）`;
+  return packageDirLoadable(profileDir, target.name, target.dir, label);
+}
+
+function packageDirLoadable(profileDir, id, pkgDir, label) {
   const pkgPath = path.join(pkgDir, 'package.json');
   if (!fs.existsSync(pkgPath)) {
-    return `node_modules/${id}/package.json 不存在`;
+    return `${label}/package.json 不存在`;
   }
   let pkg = null;
   try {
     pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   } catch (e) {
-    return `node_modules/${id}/package.json 解析失败：${e.message}`;
+    return `${label}/package.json 解析失败：${e.message}`;
   }
   if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg)) {
-    return `node_modules/${id}/package.json 不是 JSON 对象`;
+    return `${label}/package.json 不是 JSON 对象`;
   }
   const candidates = entryCandidates(pkg);
   if (candidates.length === 0) {
@@ -282,7 +506,7 @@ function userRowLoadable(profileDir, id) {
       return ''; // 任一候选可解析即通过（Node require 的回退语义）
     }
   }
-  return `入口文件缺失：node_modules/${id}/${candidates[0]}（候选 ${candidates.join('、')}）`;
+  return `入口文件缺失：${label}/${candidates[0]}（候选 ${candidates.join('、')}）`;
 }
 
 function entryFileResolves(pkgDir, rel) {
@@ -334,6 +558,7 @@ function prefilterUserRows(rowsText, profileDir, knownSeedIds = new Set()) {
   const lines = rowsText.split('\n');
   const kept = [];
   const dropped = [];
+  const packageCache = new Map();
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -368,7 +593,7 @@ function prefilterUserRows(rowsText, profileDir, knownSeedIds = new Set()) {
     }
     const disabled = block.some((b) => /^\s+disabled:\s*true\b/.test(b));
     const intentOnly = block.slice(1).length === 1 && /^\s+disabled:\s*(?:true|false)\s*$/.test(block[1]);
-    const reason = disabled || (intentOnly && knownSeedIds.has(id)) ? '' : userRowLoadable(profileDir, id);
+    const reason = disabled || (intentOnly && knownSeedIds.has(id)) ? '' : userRowLoadableById(profileDir, id, packageCache);
     if (reason.length === 0) {
       for (const b of block) {
         kept.push(b);
@@ -379,6 +604,35 @@ function prefilterUserRows(rowsText, profileDir, knownSeedIds = new Set()) {
     i = j;
   }
   return { keptText: kept.join('\n').trim(), dropped };
+}
+
+/**
+ * 收集种子 patch 里定义过的所有行 id：顶层 `- id:` 与 `- insert:` 下的子行 id。
+ * 端侧 profile 种子的内置插件多是 insert 子行（dshm-user-extensions 等），
+ * 只匹配行首顶层 id 会把它们漏掉，导致账本里只写 `disabled: false` 的行被误判为
+ * 「未安装包」而丢弃。
+ */
+function seedRowIds(text) {
+  const source = typeof text === 'string' ? text : '';
+  const ids = new Set();
+  for (const match of source.matchAll(/^-\s+id:\s*(['"]?)([^'"\s#]+)\1/gm)) {
+    ids.add(match[2]);
+  }
+  const insertBlock = /^-\s+insert:\s*\r?\n((?:[ \t]+[^\r\n]*(?:\r?\n|$))*)/gm;
+  let block;
+  while ((block = insertBlock.exec(source)) !== null) {
+    let childIndent = -1;
+    for (const line of block[1].split(/\r?\n/)) {
+      const item = /^([ \t]+)-\s+/.exec(line);
+      if (item === null) continue;
+      const indent = item[1].length;
+      if (childIndent < 0) childIndent = indent;
+      if (indent !== childIndent) continue;
+      const nested = /^[ \t]+-\s+id:\s*(['"]?)([^'"\s#]+)\1\s*(?:#.*)?$/.exec(line);
+      if (nested !== null) ids.add(nested[2]);
+    }
+  }
+  return ids;
 }
 
 /**
@@ -1042,7 +1296,7 @@ function composeUserRows(profileDir, io) {
   }
 
   const { keptText, dropped } = rows.length > 0
-    ? prefilterUserRows(rows, profileDir, new Set(Array.from(seed.matchAll(/^-\s+id:\s*['"]?([^'"\s#]+)['"]?/gm), m => m[1])))
+    ? prefilterUserRows(rows, profileDir, seedRowIds(seed))
     : { keptText: '', dropped: [] };
   if (dropped.length > 0) {
     const list = dropped.map((d) => `  - ${d.id}：${d.reason}`).join('\n');
@@ -1689,6 +1943,10 @@ module.exports = {
   entryCandidates,
   entryFileResolves,
   userRowLoadable,
+  userRowLoadableById,
+  resolveRowPackage,
+  bundlePatchAliases,
+  seedRowIds,
   prefilterUserRows,
   syncToggleOverrides,
   composeUserRows,

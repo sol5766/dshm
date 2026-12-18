@@ -8,7 +8,7 @@
  * 同属移动端，两端 ArkTS 壳保持一致、互为看齐基准；共性功能三端同步落地。
  *
  * ── 为什么需要 ───────────────────────────────────────────────────────────
- * tablet 与 phone 的 ets 目录不是全目录镜像（tablet 另有桌宠/后台/PC 侧页面等
+ * tablet 与 phone 的 ets 目录不是全目录镜像（tablet 另有后台/PC 侧页面等
  * 平板专属文件），但两者共有的**移动端共享面**必须受控：
  *   · 纯共享文件（两端职责完全相同）必须逐字节一致——只改一侧就是静默漂移，
  *     会出现"手机上能跑、平板上报错"这类只在单一形态复现的问题；
@@ -23,7 +23,7 @@
  *      未登记的新共享文件判红（逼显式归类）；
  *   2. PURE_SHARED 必须在两端都存在且逐字节一致；
  *   3. KNOWN_DIVERGENT 必须在两端都存在（从一端消失=登记过期，判红）。
- * tablet 专属文件（桌宠、后台保活、PC 侧页面等）不参与比对。
+ * tablet 专属文件（后台保活、PC 侧页面等）不参与比对。
  *
  * Usage: node tools/check-mobile-shell-parity.mjs [--self-test]
  */
@@ -43,6 +43,7 @@ const PURE_SHARED = new Set([
   'insightintents/StartNewSessionImpl.ets',
   'share/ShareReceiverAbility.ets',
   'system/CardStateWatcher.ets',
+  'view/AboutPanel.ets',
 ]);
 
 /** 已知分叉：带形态适配或历史版本差异，允许两端不同，但必须两端都在。 */

@@ -17,7 +17,8 @@
 import { readFileSync, promises as fsp } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { attachRescue, assertMutationRequest, isLoopbackAddress } from "./rescue.js";
+import { attachRescue, assertMutationRequest, isLoopbackAddress, scanInstalledPluginEntries } from "./rescue.js";
+export { scanInstalledPluginEntries };
 import { createBackupService } from "./backup-service.js";
 import { detectLegacyBackupCoexistence, unknownCoexistence } from "./coexistence.js";
 

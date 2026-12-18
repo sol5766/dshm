@@ -66,8 +66,6 @@ const FILES = [
   'dshm-deveco-cli.cjs',
   // DSHM 专属插件目录的默认 dshmarket policy（2026-12-18）。
   'dshm-market-policy.cjs',
-  'dshm-pet-host.cjs',
-  'dshm-pet-shim.js',
   // 插件独立 Node CLI（2026-10-25）：main.js 顶层 require；漏掉它 Host 直接
   // MODULE_NOT_FOUND。随包 nodecli 本体由 tools/build-node-cli.mjs 生成。
   'node-runtime-provision.cjs',

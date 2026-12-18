@@ -99,6 +99,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-otel-boot-rescue.mjs
 
+      - name: 门禁 · check-user-rows-preflight（用户插件行预检 + bundle patch 别名解析）
+        if: ${{ !cancelled() }}
+        run: node tools/check-user-rows-preflight.cjs
+
+      - name: 门禁 · check-codex-subscription-compat（resolve-cache CJS/ESM 隔离）
+        if: ${{ !cancelled() }}
+        run: node tools/check-codex-subscription-compat.mjs
+
       - name: 门禁 · check-uml-verify-script（UML 自检脚本语法/交付链/降级）
         if: ${{ !cancelled() }}
         run: node tools/check-uml-verify-script.mjs
@@ -310,10 +318,6 @@ jobs:
       - name: 门禁 · check-startup-lock（启动提速链接线 · 删任意一环即判红）
         if: ${{ !cancelled() }}
         run: node tools/check-startup-lock.mjs
-
-      - name: 门禁 · 桌宠启动查找跳过会话数据目录
-        if: ${{ !cancelled() }}
-        run: node tools/check-pet-startup.mjs
 
       - name: 门禁 · 启动授权恢复等待与异常隔离
         if: ${{ !cancelled() }}

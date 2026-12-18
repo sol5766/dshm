@@ -43,8 +43,6 @@ const tarGz = require('./tar-gz.cjs');
 // 进来的，boot 那一刻的补丁贴不到它 ⇒ 装完这一跳必须再贴一次。单列文件是为了让
 // tools/check-market-bridge.mjs 能直接 require（main.js 不可 require）。见该文件头注。
 const marketPatch = require('./dshm-market-patch.cjs');
-// dsh-pet 桌面宿主伴生层：静态路由 + DSH_PET_IN_PROCESS（见 dshm-pet-host.cjs 头注）。
-const petHost = require('./dshm-pet-host.cjs');
 // 设备操控：HDC 授权认证连接与受控操作（见 dshm-device-control.cjs 头注）。
 const deviceControl = require('./dshm-device-control.cjs');
 // 电脑控制（CUA，仅 entry/2in1）：工具语义/文件桥/权限门禁（见 dshm-computer-control.cjs 头注）。
@@ -9809,9 +9807,6 @@ async function start() {
   globalThis.__dshmUpdateTransaction = require('./dshm-update-transaction.cjs').withUpdateTransaction;
   globalThis.__dshmProfileWriter = require('./dshm-profile-writer.cjs').withProfileWriter;
   globalThis.__dshmProfileWriterToken = require('./dshm-profile-writer.cjs').currentToken;
-  // dsh-pet 桌面宿主：必须在 runProfile（插件 apply）之前生效，否则插件会去 spawn Electron。
-  process.env.DSH_PET_IN_PROCESS = '1';
-  process.env.DSH_PET_OPEN_TARGET = process.env.DSH_PET_OPEN_TARGET || 'web';
   const environment = appBootMod.loadLayeredEnv('dsh');
   const meta = JSON.parse(fs.readFileSync(path.join(CORE_DIR, 'dshm-core.json'), 'utf8'));
   /*
@@ -10058,9 +10053,6 @@ async function start() {
   if (browserAutomationEnabled()) {
     registerOpenLinkEndpoint(ctx, browserBridge && browserBridge.armAutoClose);
   }
-  // dsh-pet 渲染页同源静态路由（插件未安装时静默跳过）；
-  // PetAbility 启动前会预检 /dsh-pet-native，故保留在关键路径。
-  petHost.registerPetHost(ctx, HOME_DIR, diag);
   /*
    * 【启动提速 2026-11-21】以下四项不属于首屏关键路径，统一延后到 DSHM_READY 之后的下一 tick：
    *   · card-state 先注册实时事件，历史用量在后续 tick 分块读取；

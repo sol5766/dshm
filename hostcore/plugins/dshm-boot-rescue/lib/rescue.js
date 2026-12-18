@@ -850,7 +850,7 @@ async function readInstalledPluginEntries(profileDir) {
   return value;
 }
 
-async function scanInstalledPluginEntries(profileDir) {
+export async function scanInstalledPluginEntries(profileDir) {
   const output = [];
   const seen = new Set();
   let profileManifest = null;
@@ -928,23 +928,40 @@ async function scanInstalledPluginEntries(profileDir) {
     if (!hasBundle && !dependencyNames.has(name)) {
       continue;
     }
-    let patchRelative = "cordis.patch.yml";
-    if (dsh && dsh.bundle && typeof dsh.bundle === "object" && typeof dsh.bundle.patch === "string" && dsh.bundle.patch) {
-      patchRelative = dsh.bundle.patch;
+    /*
+     * bundle patch 声明与上游 dsh-app-boot 的 bundlePatchFiles() 同口径：
+     *   · 字符串 → 单文件；
+     *   · 字符串数组（每项非空）→ 全部文件按顺序读取，单个文件缺失不拖累其余；
+     *   · 缺省或非法声明 → 回退 cordis.patch.yml（容错降级）。
+     */
+    let patchFiles = [];
+    const declaredPatch = dsh && dsh.bundle && typeof dsh.bundle === "object" ? dsh.bundle.patch : undefined;
+    if (typeof declaredPatch === "string" && declaredPatch) {
+      patchFiles = [declaredPatch];
+    } else if (Array.isArray(declaredPatch) && declaredPatch.length > 0
+      && declaredPatch.every((file) => typeof file === "string" && file.trim().length > 0)) {
+      patchFiles = declaredPatch;
+    } else {
+      patchFiles = ["cordis.patch.yml"];
     }
-    let patchPath = "";
-    try {
-      patchPath = resolve(packageDir, patchRelative);
-    } catch (_) {
-      patchPath = "";
-    }
-    let bundleRows = [];
-    if (patchPath && isInside(packageDir, patchPath)) {
+    const bundleRows = [];
+    for (const patchRelative of patchFiles) {
+      let patchPath = "";
+      try {
+        patchPath = resolve(packageDir, patchRelative);
+      } catch (_) {
+        patchPath = "";
+      }
+      if (!patchPath || !isInside(packageDir, patchPath)) {
+        continue;
+      }
       try {
         const bundleText = await readFile(patchPath, "utf8");
-        bundleRows = parsePatchRows(bundleText);
+        for (const row of parsePatchRows(bundleText)) {
+          bundleRows.push(row);
+        }
       } catch (_) {
-        bundleRows = [];
+        // 单个 patch 文件缺失/不可读：继续读取数组中的其余文件
       }
     }
     if (bundleRows.length > 0) {

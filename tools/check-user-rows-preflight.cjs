@@ -104,6 +104,78 @@ function makePkg(profileDir, name, pkgJson, files) {
     check('坏 JSON → 报解析失败', r3.includes('解析失败'), r3);
   }
 
+  // ── 3b. 行 id ≠ 包名：bundle patch 别名解析（飞书 #135 / codex-subscription） ──
+  {
+    const { profileDir } = makeProfileDir();
+    makePkg(profileDir, 'dsh-codex-subscription', {
+      name: 'dsh-codex-subscription',
+      type: 'module',
+      main: './lib/index.js',
+      exports: { '.': './lib/index.js' },
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }, ['lib/index.js']);
+    fs.writeFileSync(path.join(profileDir, 'node_modules', 'dsh-codex-subscription', 'cordis.patch.yml'),
+      "# bundle patch\n- insert:\n    - id: codex-subscription\n      name: 'dsh-codex-subscription'\n");
+    const resolved = mod.resolveRowPackage(profileDir, 'codex-subscription');
+    check('bundle patch 别名解析到实际包目录',
+      resolved !== null && resolved.name === 'dsh-codex-subscription' && resolved.via === 'bundle-patch',
+      JSON.stringify(resolved));
+    check('userRowLoadableById 对别名行放行', mod.userRowLoadableById(profileDir, 'codex-subscription') === '',
+      mod.userRowLoadableById(profileDir, 'codex-subscription'));
+    const rows = '# 账本\n- id: codex-subscription\n  disabled: false\n';
+    const pre = mod.prefilterUserRows(rows, profileDir);
+    check('prefilter 保留 codex-subscription 行', pre.dropped.length === 0
+      && pre.keptText.includes('- id: codex-subscription') && pre.keptText.includes('disabled: false'),
+      JSON.stringify(pre));
+    fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'), '# seed\n');
+    fs.writeFileSync(path.join(profileDir, '.dshm-plugin-rows.yml'), rows);
+    const logs = [];
+    const diags = [];
+    mod.composeUserRows(profileDir, { log: (m) => logs.push(m), diag: (m) => diags.push(m) });
+    const patch = fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8');
+    check('compose 后托管块保留 codex-subscription', patch.includes('- id: codex-subscription')
+      && patch.includes('disabled: false'), patch);
+    check('不再误报 codex-subscription 包不完整', !diags.some((d) => d.includes('codex-subscription')),
+      JSON.stringify(diags));
+    check('账本原件保持不变', fs.readFileSync(path.join(profileDir, '.dshm-plugin-rows.yml'), 'utf8') === rows);
+    // 别名目标包半残时必须拒绝，且原因指向真实包目录
+    fs.unlinkSync(path.join(profileDir, 'node_modules', 'dsh-codex-subscription', 'lib', 'index.js'));
+    const broken = mod.userRowLoadableById(profileDir, 'codex-subscription');
+    check('别名目标入口缺失时拒绝并指真实目录',
+      broken.includes('入口文件缺失') && broken.includes('node_modules/dsh-codex-subscription'), broken);
+  }
+
+  // ── 3c. seedRowIds 嵌套 insert + 别名路径安全 + 非标准缩进解析 ──
+  {
+    const ids = mod.seedRowIds([
+      '- id: top-row',
+      '- insert:',
+      '    - id: nested-row',
+      "      name: 'nested-pkg'",
+      '      config:',
+      '        - id: should-not-count',
+      '- id: another-top',
+    ].join('\n'));
+    check('seedRowIds 收顶层 id', ids.has('top-row') && ids.has('another-top'), Array.from(ids).join(','));
+    check('seedRowIds 收 insert 子行 id', ids.has('nested-row'), Array.from(ids).join(','));
+    check('seedRowIds 不把 config 内数组 id 当行', !ids.has('should-not-count'), Array.from(ids).join(','));
+    const { profileDir } = makeProfileDir();
+    const pre = mod.prefilterUserRows('- id: nested-row\n  disabled: false\n', profileDir, ids);
+    check('嵌套 insert 种子的仅启停行不被误删', pre.dropped.length === 0 && pre.keptText.includes('nested-row'),
+      JSON.stringify(pre));
+    const odd = mod.bundlePatchAliases("- insert:\n    -  id: odd-row\n       name: 'odd-pkg'\n");
+    check('bundlePatchAliases 容忍减号后多空格缩进', odd.get('odd-row') === 'odd-pkg', JSON.stringify([...odd]));
+    makePkg(profileDir, 'evil-pkg', {
+      name: 'evil-pkg',
+      main: 'lib/index.js',
+      dsh: { bundle: { patch: 'cordis.patch.yml' } },
+    }, ['lib/index.js']);
+    fs.writeFileSync(path.join(profileDir, 'node_modules', 'evil-pkg', 'cordis.patch.yml'),
+      "- insert:\n    - id: evil-row\n      name: '../../escape'\n");
+    const evil = mod.resolveRowPackage(profileDir, 'evil-row');
+    check('bundle patch 的越界别名被拒绝', evil === null, JSON.stringify(evil));
+  }
+
   // ── 4. prefilterUserRows：块解析（注释/disabled 续行/多包） ──
   {
     const { profileDir } = makeProfileDir();

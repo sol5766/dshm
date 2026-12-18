@@ -132,9 +132,9 @@ function entryExists(loader, id) {
 /**
  * 某个**包名**是否已经有活条目（不论 id 是什么）。
  *
- * 【为什么需要（2026-11-27 真机：dsh-pet 仍报 `service "petApi7340" has been registered`）】
+ * 【为什么需要（2026-11-27 真机：某用户插件仍报 `service "pluginApi7340" has been registered`）】
  * HMR 重组给条目分配的是树内路径 id（`include:<行id>`），而清单里记的是**行 id**。
- * 两者在大多数插件上能对上，但用户 bundle 的行 id 与包名并不总是同构（dsh-pet 的
+ * 两者在多数插件上能对上，但用户 bundle 的行 id 与包名并不总是同构（某用户插件的
  * 若干行就属于这种），于是 `include:<行id>` 探测落空、本插件再 create 一份 ⇒
  * 同名插件的服务二次注册，留下 failed 入口。
  * 这里退一步按 `options.name` 判重：同包名已在树里就绝不再挂第二份。
@@ -174,7 +174,7 @@ function nameExists(loader, name) {
  * dsh-hmr 的 reconcile 据此把行挂成 `include:<id>` 孪生 —— **但孪生也是 disabled**。
  * 本插件原先看到「孪生存在」就 `skip`（以为 bundle 已由 patch 路径加载），
  * 于是没有任何人去解除那个 disabled ⇒ 条目停在 `fiberPhase = never started`，
- * 它提供的服务（如 `ptcRuntime`、`petApi`）根本不存在，消费者永远 `waiting for …`。
+ * 它提供的服务（如 `ptcRuntime`、`pluginApi`）根本不存在，消费者永远 `waiting for …`。
  *
  * 正确的分工：**孪生是加载路径，本插件负责把它点着**。
  *
@@ -204,7 +204,7 @@ async function enableTwin(loader, id) {
 /**
  * 判断错误是否「重复注册」型碰撞（服务/工具/路由/权限/提供方被另一份先注册）。
  * 真机样本（2026-11-27）：
- *   service "petApi7340" has been registered at <pet>
+ *   service "pluginApi7340" has been registered at <plugin>
  *   permission: preset "auto" is already registered
  *   connection: exact Fetch route "/api/experimental-inspector/bootstrap" is already registered
  *   Speech provider already registered: sensevoice-local
@@ -248,7 +248,7 @@ async function mountOne(ctx, item) {
   }
   /*
    * 【2026-11-27】同包名已在树里 ⇒ 绝不再挂第二份（见 nameExists 头注）。
-   * 覆盖"行 id 与 HMR 树内 id 不同构"的情形（dsh-pet 真机实证）。
+   * 覆盖"行 id 与 HMR 树内 id 不同构"的情形（用户插件真机实证）。
    */
   if (nameExists(loader, item.name)) {
     diag(ctx, 'BOOT-DEFER-SKIP ' + item.id + '（同包名 ' + item.name + ' 已挂载，避免重复注册）');

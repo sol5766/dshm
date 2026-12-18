@@ -978,7 +978,7 @@
 #
 # 填法（示例，核心自带的非首屏插件）：
 #   deferredBundles:
-#     - { id: deferred-pet, name: '@deepseek-ai/dsh-pet' }
+#     - { id: deferred-example, name: '@example/dsh-plugin' }
 # 然后重启验证：功能入口首次打开会多一次动态加载，属预期。
 - insert:
     - id: dshm-boot-extras
