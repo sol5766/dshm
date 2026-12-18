@@ -215,9 +215,9 @@ if (!existsSync(argvPath)) {
 // ── 5. JIT 权限只允许构建期注入到 entry，运行时按形态 + ACL 双闸 ──────────
 const jitWiring = jitWiringFailures({
   entryModule: readFileSync(join(ROOT, 'entry', 'src', 'main', 'module.json5'), 'utf8'),
+  tabletModule: readFileSync(join(ROOT, 'tablet', 'src', 'main', 'module.json5'), 'utf8'),
   phoneModule: readFileSync(join(ROOT, 'phone', 'src', 'main', 'module.json5'), 'utf8'),
   hspModule: readFileSync(join(ROOT, 'hostruntime', 'src', 'main', 'module.json5'), 'utf8'),
-  tabletModule: readFileSync(join(ROOT, 'tablet/src/main/module.json5'), 'utf8'),
   nodeRuntime: readFileSync(join(ROOT, 'hostruntime', 'src', 'main', 'ets', 'runtime', 'NodeRuntime.ets'), 'utf8'),
 });
 for (const message of jitWiring) fail(message);

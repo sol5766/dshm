@@ -358,9 +358,14 @@ html[data-dshm-hs-theme="dark"] {
 					title: '本机电脑控制（CUA）',
 					children: [
 						jsx('div', { style: { padding: '4px 16px 10px', fontSize: 12, lineHeight: '18px', color: HS.sub } },
-							'由 AI 截屏观察并按坐标点击/输入；仅 PC / 2in1。默认关闭，两项系统权限缺一不可。' + (cua && cua.toolsRegistered === false ? '（computer_* 工具未注册：请重启应用并新建会话）' : '')),
-						permissionRow('controlDevice', '辅助操作', '允许 AI 注入鼠标与键盘；需在系统设置手动开启'),
-						permissionRow('screenCapture', '截屏', '允许 AI 读取当前屏幕画面；需在系统设置开启'),
+							(supported
+								? '由 AI 截屏观察并按坐标点击/输入；仅 2in1/PC 形态安装的 entry 包可用。默认关闭，两项系统权限缺一不可。'
+								: '当前安装包或运行形态不支持本机电脑控制：仅 2in1/PC 形态安装的 entry 包可用，平板/手机安装包不注册 computer_* 工具。')
+							+ (cua && cua.toolsRegistered === false && supported ? '（computer_* 工具未注册：请重启应用并新建会话）' : '')),
+						...(supported ? [
+							permissionRow('controlDevice', '辅助操作', '允许 AI 注入鼠标与键盘；需在系统设置手动开启'),
+							permissionRow('screenCapture', '截屏', '允许 AI 读取当前屏幕画面；需在系统设置开启'),
+						] : []),
 						HRow({
 							title: '启用电脑控制',
 							desc: '打开后 Agent 才能调用 computer_* 工具操作本机',

@@ -167,31 +167,37 @@ function readPatchOverrides(appBoot, profileDir) {
    * 用户行文件不存在（从未拨过开关）时回退到 cordis.patch.yml，保持旧行为。
    */
   const userRowsPath = path.join(profileDir, '.dshm-plugin-rows.yml');
-  const patchPath = fs.existsSync(userRowsPath)
-    ? userRowsPath
-    : path.join(profileDir, 'cordis.patch.yml');
-  if (!fs.existsSync(patchPath)) {
-    return out;
-  }
-  let patches = [];
-  try {
-    patches = appBoot.loadOverlayPatches(BIN_NAME, patchPath);
-  } catch (e) {
-    return out;
-  }
-  for (const patch of Array.isArray(patches) ? patches : []) {
-    if (!isPlainObject(patch) || typeof patch.id !== 'string' || patch.id.length === 0) {
-      continue;
+  const patchPath = path.join(profileDir, 'cordis.patch.yml');
+  const readFrom = (file, includeDisabled) => {
+    if (!fs.existsSync(file)) return;
+    let patches = [];
+    try {
+      patches = appBoot.loadOverlayPatches(BIN_NAME, file);
+    } catch (e) {
+      return;
     }
-    const cur = out.get(patch.id) || {};
-    if (typeof patch.disabled === 'boolean') {
-      cur.disabled = patch.disabled;
+    for (const patch of Array.isArray(patches) ? patches : []) {
+      if (!isPlainObject(patch) || typeof patch.id !== 'string' || patch.id.length === 0) {
+        continue;
+      }
+      const cur = out.get(patch.id) || {};
+      if (includeDisabled && typeof patch.disabled === 'boolean') {
+        cur.disabled = patch.disabled;
+      }
+      if (patch.config !== undefined) {
+        cur.config = patch.config;
+      }
+      out.set(patch.id, cur);
     }
-    if (patch.config !== undefined) {
-      cur.config = patch.config;
-    }
-    out.set(patch.id, cur);
-  }
+  };
+  /*
+   * 反馈 #16：账本文件在启动时总会存在，不能因此丢掉 profile patch 里的 config 覆盖。
+   * disabled 只从用户行账本取（避免把种子平台禁用项误当用户意图）；config 两层都合并，
+   * 但让用户行最后覆盖，保持用户显式配置优先。
+   */
+  readFrom(patchPath, false);
+  if (fs.existsSync(userRowsPath)) readFrom(userRowsPath, true);
+  else readFrom(patchPath, true);
   return out;
 }
 

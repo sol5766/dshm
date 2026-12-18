@@ -114,6 +114,13 @@ export const BROWSER_BRIDGE_DEFAULT_PORT: number = 19390;
  * 核心树是可切换/回滚的，而入口脚本随应用发版，两者生命周期不同，混在一起会导致
  * "回滚核心版本把入口脚本也换掉了"。
  */
+/**
+ * V8 old-space 上限（MiB）：防止堆内对象无限增长拖垮整机（反馈 #6）。
+ * 只是第一道硬上限；堆外 Buffer/ArrayBuffer 由 main.js 内存看门狗与
+ * ArkTS onMemoryLevel 共同兜底。典型会话目标 ≤400MB，1024 留足余量。
+ */
+export const HOST_MAX_OLD_SPACE_MB: number = 1024;
+
 export function buildHostArgv(entryScript: string, jitless: boolean = false): string[] {
   const argv: string[] = [];
   if (jitless) {
@@ -136,8 +143,14 @@ export function buildHostArgv(entryScript: string, jitless: boolean = false): st
      */
     argv.push('--jitless');
   }
+  /*
+   * 【反馈 #6】没有上限时 V8 old space 默认约 4GB，极端长会话/插件异常会在系统
+   * 内存回收前把整机拖入换页抖动。显式 1024MiB old-space 上限与显式 heap 溢出
+   * 错误比静默吃满更早暴露问题；仍需在 entryScript 前（Node CLI 选项）。
+   */
+  argv.push(`--max-old-space-size=${HOST_MAX_OLD_SPACE_MB}`);
   argv.push(
-    // 【为什么没有 --no-experimental-fetch】端侧 libnode 已升级到 v24.2.0（libnode.so.137），
+    // 【为什么没有 --no-experimental-fetch】端侧 libnode 已升级到 v24.2.0（libnode.so.147），
     // fetch 在 Node 24 已转正：`--experimental-fetch` 不再是 boolean 选项，`--no-` 否定形态
     // 会让进程死在 CLI 解析（真机实测：`invalid negation because it is not a boolean option`，
     // Host 因此从未启动，见 files/node-output.log）。原 flag 的目的——不装原生 fetch、
@@ -194,7 +207,8 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
   port: number, profile: string, publicDownload: string = '', deviceForm: string = 'unknown',
   deviceModel: string = '', nativeTerminalOnly: boolean = false, deviceFamily: string = '',
   nativeLibsDir: string = '', hostResourceDir: string = '',
-  pcResfileDir: string = '', compileCacheDir: string = '', umlRootFile: string = ''): string[] {
+  pcResfileDir: string = '', compileCacheDir: string = '', umlRootFile: string = '',
+  entryModule: string = ''): string[] {
   const env: string[] = [
     `DSHM_CORE_DIR=${coreDir}`,
     `DSHM_HOME=${homeDir}`,
@@ -205,6 +219,9 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
     `DSHM_DEVICE_FORM=${deviceForm.length > 0 ? deviceForm : 'unknown'}`,
     `DSHM_DEVICE_MODEL=${deviceModel.length > 0 ? deviceModel : 'unknown'}`,
     `DSHM_DEVICE_FAMILY=${deviceFamily.length > 0 ? deviceFamily : 'unknown'}`,
+    /* 本进程由哪个 HAP 模块启动：entry=2in1/PC、tablet、phone。
+       电脑控制只允许 entry 安装包；device_* 在手持包或非 entry 的回退形态注册。 */
+    `DSHM_ENTRY_MODULE=${entryModule.length > 0 ? entryModule : 'unknown'}`,
     `DSHM_NATIVE_TERMINAL_ONLY=${nativeTerminalOnly ? '1' : '0'}`,
     // 【必须】关掉 libuv 的 io_uring。
     // 真机崩溃日志（D6 E42）：`Reason:Signal:SIGSYS(SYS_SECCOMP) syscall number is 425`，

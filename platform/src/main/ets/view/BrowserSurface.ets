@@ -28,6 +28,7 @@ const NAV_TIMEOUT_MS: number = 30000;
 const EVAL_TIMEOUT_MS: number = 20000;
 const MAX_SHOT_WIDTH: number = 1280;
 const SHOT_QUALITY: number = 70;
+const BRIDGE_PROTOCOL_VERSION: number = 1;
 
 const TREE_SCRIPT: string = `(function(){try{
   var refs = new Map();
@@ -105,6 +106,7 @@ interface BrowserCommand {
 }
 
 interface StatusRecord {
+  protocolVersion: number;
   updatedAt: number;
   mounted: boolean;
   active: boolean;
@@ -115,6 +117,7 @@ interface StatusRecord {
 }
 
 interface AckRecord {
+  protocolVersion: number;
   id: string;
   ok: boolean;
   result?: Object;
@@ -334,6 +337,7 @@ export struct BrowserSurfaceHost {
     try {
       this.ensureDir(this.queueDir);
       const status: StatusRecord = {
+        protocolVersion: BRIDGE_PROTOCOL_VERSION,
         updatedAt: Date.now(),
         mounted: this.mounted,
         active: this.active,
@@ -342,7 +346,7 @@ export struct BrowserSurfaceHost {
         title: this.title,
         loading: this.loading
       };
-      this.writeText(`${this.queueDir}/status.json`, `${JSON.stringify(status)}\n`);
+      this.writeText(`${this.queueDir}/status.json`, JSON.stringify(status));
     } catch (error) {
       // 状态心跳失败不阻塞浏览器
     }
@@ -405,7 +409,7 @@ export struct BrowserSurfaceHost {
   }
 
   private writeAck(id: string, ok: boolean, result: Object | undefined, error: string): void {
-    const ack: AckRecord = { id: id, ok: ok };
+    const ack: AckRecord = { protocolVersion: BRIDGE_PROTOCOL_VERSION, id: id, ok: ok };
     if (ok) {
       if (result !== undefined) {
         ack.result = result;
@@ -414,7 +418,7 @@ export struct BrowserSurfaceHost {
       ack.error = error.length > 0 ? error : 'browser command failed';
     }
     try {
-      this.writeText(`${this.queueDir}/ack-${id}.json`, `${JSON.stringify(ack)}\n`);
+      this.writeText(`${this.queueDir}/ack-${id}.json`, JSON.stringify(ack));
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'write ack failed: %{public}s', errorMessage(e));
     }

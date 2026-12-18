@@ -132,6 +132,25 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-node-output-bounds.mjs --self-test
 
+      - name: 门禁 · 会话头限量读取与错位隔离
+        if: ${{ !cancelled() }}
+        run: node tools/check-session-header.mjs
+
+      # 2026-12-17 反馈 #133：ArkTS 写 JSON 带尾换行，宿主旧读取器误判无效导致状态/回执全超时。
+      - name: 门禁 · ArkWeb 浏览器文件桥（尾换行/损坏/过期/回执消费）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-arkweb-bridge.mjs
+
+      # PR #26：superfast_js 的 loopback 计算页协议 / 文件通道 / 超时与未连接路径。
+      - name: 门禁 · ArkWeb 计算视图桥（superfast_js）
+        if: ${{ !cancelled() }}
+        run: node tools/check-webcompute-bridge.mjs
+
+      # 未关闭 issue/PR 的回归锁：#16/#18/#19/#38/#46 + PR #26/#47 接线。
+      - name: 门禁 · 开放 issue/PR 修复回归
+        if: ${{ !cancelled() }}
+        run: node tools/check-open-issue-fixes.mjs
+
       - name: 门禁 · check-memory-host-lifecycle
         if: ${{ !cancelled() }}
         run: node tools/check-memory-host-lifecycle.mjs --self-test
@@ -274,7 +293,9 @@ jobs:
 
       - name: 门禁 · PC设置官方配色
         if: ${{ !cancelled() }}
-        run: node tools/check-pc-settings-chrome.mjs --self-test
+        run: |
+          node tools/check-pc-settings-chrome.mjs --self-test
+          node tools/check-pc-about-menu.mjs --self-test
 
       - name: 门禁 · 启动诊断就绪后调度
         if: ${{ !cancelled() }}
@@ -286,6 +307,10 @@ jobs:
       - name: 门禁 · check-startup-lock（启动提速链接线 · 删任意一环即判红）
         if: ${{ !cancelled() }}
         run: node tools/check-startup-lock.mjs
+
+      - name: 门禁 · 桌宠启动查找跳过会话数据目录
+        if: ${{ !cancelled() }}
+        run: node tools/check-pet-startup.mjs
 
       - name: 门禁 · 启动授权恢复等待与异常隔离
         if: ${{ !cancelled() }}

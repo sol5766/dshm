@@ -652,6 +652,10 @@ async function checkAuthRetry(source) {
 function checkPetAbilityLaunch(source, moduleName) {
   const method = between(source, '  private startPetAbility(): void {', '  private ensureWindowShown(): void {');
   assert.ok(method.includes(`moduleName: ${moduleName}`), 'PetAbility must target its own module');
+  // 桌宠必须与 EntryAbility 同进程启动：StartOptions.startupVisibility 需要 processMode，
+  // 而 ProcessMode 会新开进程或绑定托盘，破坏 AppStorage 的宿主 URL/Token 传递。
+  assert.match(method, /this\.context\.startAbility\(want\)\.then\(/,
+    'pet host must start with a bare Want (startupVisibility requires processMode)');
   assert.match(method, /\.catch\(\(e: BusinessError\): void => \{\s*this\.petStarted = false;/);
   assert.match(method, /catch \(e\) \{\s*this\.petStarted = false;/);
 }
@@ -689,6 +693,9 @@ if (process.argv.includes('--self-test')) {
   await assert.rejects(() => checkPolling(node.replace('foreground ? FOREGROUND_READY_POLL_INTERVAL_MS : READY_POLL_INTERVAL_MS', 'FOREGROUND_READY_POLL_INTERVAL_MS')));
   await assert.rejects(() => checkAuthRetry(node.replace('[12, 12, 16, 16, 20, 20, 24]', '[16, 24, 40]')));
   assert.throws(() => checkPetAbilityLaunch(tabletAbility.replace('moduleName: this.context.abilityInfo.moduleName', "moduleName: 'entry'"), 'this.context.abilityInfo.moduleName'));
+  assert.throws(() => checkPetAbilityLaunch(entryAbility.replace(
+    '      this.context.startAbility(want).then((): void => {',
+    "      this.context.startAbility(want, { startupVisibility: 0 }).then((): void => {"), "'entry'"));
   assert.throws(() => checkPetAbilityLaunch(entryAbility.replace('this.petStarted = false;\n        hilog.warn(DOMAIN, TAG, \'dsh-pet 桌面宿主启动失败', 'hilog.warn(DOMAIN, TAG, \'dsh-pet 桌面宿主启动失败'), "'entry'"));
 }
 console.log('PASS desktop startup progress, paint fallback, retries and bounded foreground polling');

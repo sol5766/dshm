@@ -7,6 +7,24 @@
 // ── Web 权限裁决（纯逻辑，可单测）──
 export { isLoopbackOrigin, shouldGrantWebPermission, AUDIO_CAPTURE_RESOURCE } from './model/WebPermission';
 
+// ── 权限预设（官方 dsh-permission-presets 的呈现契约）──
+export {
+  emptyPermissionCatalog,
+  projectPermissionCatalog,
+  projectPermissionSettings,
+  permissionLabel,
+  permissionLabelOf,
+  permissionDescriptionOf,
+  permissionNeedsConfirm,
+  permissionConfirmCopy
+} from './model/Permission';
+export type {
+  PermissionOption,
+  PermissionCatalog,
+  PermissionSettingsState,
+  PermissionConfirmCopy
+} from './model/Permission';
+
 // ── 语音音频换算（路线 A：HMS 系统语音识别的 48k→16k 重采样与定长分块）──
 export {
   HMS_SAMPLE_RATE,

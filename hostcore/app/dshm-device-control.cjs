@@ -843,6 +843,28 @@ async function discoverDebugPort(options) {
 function registerDeviceControl(ctx, options) {
   const opts = options || {};
   const home = typeof opts.home === 'string' && opts.home.length > 0 ? opts.home : '';
+  const readHostToken = () => {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(home, 'host-ready.json'), 'utf8'));
+      return parsed && typeof parsed.token === 'string' ? parsed.token : '';
+    } catch { return ''; }
+  };
+  const requestToken = (request) => {
+    const header = request.headers && typeof request.headers['x-dshm-token'] === 'string'
+      ? request.headers['x-dshm-token'] : '';
+    if (header.length > 0) return header;
+    try {
+      return new URL(request.url || '/', 'http://localhost').searchParams.get('token') || '';
+    } catch { return ''; }
+  };
+  const hostTokenOk = (request) => {
+    const expected = readHostToken();
+    const provided = requestToken(request);
+    if (expected.length === 0 || provided.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i += 1) diff |= expected.charCodeAt(i) ^ provided.charCodeAt(i);
+    return diff === 0;
+  };
   const keyDir = path.join(home || os.tmpdir(), 'device-control', 'hdc');
   const portFile = path.join(home || os.tmpdir(), 'device-control', 'port');
   const settingsFile = path.join(home || os.tmpdir(), 'device-control', 'settings.json');
@@ -922,7 +944,7 @@ function registerDeviceControl(ctx, options) {
     ctx.webServer.register({
       kind: 'exact',
       path: '/dshm-device-control/auth',
-      auth: 'anonymous',
+      auth: 'required',
       handler: async (request, response) => {
         try {
           const host = request.headers.host || '';
@@ -972,7 +994,7 @@ function registerDeviceControl(ctx, options) {
     ctx.webServer.register({
       kind: 'exact',
       path: '/dshm-device-control/discover',
-      auth: 'anonymous',
+      auth: 'required',
       handler: async (request, response) => {
         try {
           const host = request.headers.host || '';
@@ -999,7 +1021,7 @@ function registerDeviceControl(ctx, options) {
     ctx.webServer.register({
       kind: 'exact',
       path: '/dshm-device-control/exec',
-      auth: 'anonymous',
+      auth: 'required',
       handler: async (request, response) => {
         try {
           const host = request.headers.host || '';
@@ -1020,17 +1042,19 @@ function registerDeviceControl(ctx, options) {
           }
           let parsed;
           try { parsed = JSON.parse(body || '{}'); } catch (e) { sendJson(response, 400, { ok: false, error: 'bad json' }); return; }
-          const requestedPort = Number(parsed.port);
-          const port = Number.isInteger(requestedPort) && requestedPort >= 1 && requestedPort <= 65535
-            ? requestedPort : savedPort();
+          /* 端口只能来自本进程认证成功的端口或上次认证成功落盘的端口，绝不接受请求体指定 */
+          const port = authenticatedPort > 0 ? authenticatedPort : savedPort();
           const command = typeof parsed.command === 'string' ? parsed.command.trim() : '';
           if (port === 0) { sendJson(response, 400, { ok: false, error: '请先在“操控设备”完成端口确认或授权连接' }); return; }
+          if (/[\r\n\0]/.test(command)) { sendJson(response, 400, { ok: false, error: 'command not allowed' }); return; }
           if (!ALLOWED_PREFIXES.some((prefix) => command === prefix.trim() || command.startsWith(prefix))) {
             sendJson(response, 400, { ok: false, error: 'command not allowed' });
             return;
           }
           if (/[;&|`$<>]/.test(command)) { sendJson(response, 400, { ok: false, error: 'command not allowed' }); return; }
-          diag(`设备操控：执行 ${command.slice(0, 80)}`);
+          /* 只记命令前缀与长度，避免 uitest uiInput text 的输入内容（密码等）明文落盘 */
+          const commandPrefix = command.split(/\s+/).slice(0, 2).join(' ');
+          diag(`设备操控：执行 ${commandPrefix.slice(0, 40)} len=${command.length}`);
           const result = await runShell(port, command, { keyDir, timeoutMs: DEFAULT_TIMEOUT_MS, commandTimeoutMs: 30000 });
           sendJson(response, result.ok ? 200 : 502, result);
         } catch (error) {
@@ -1048,6 +1072,7 @@ function registerDeviceControl(ctx, options) {
       auth: 'anonymous',
       handler: async (request, response) => {
         try {
+          if (!hostTokenOk(request)) { sendJson(response, 401, { ok: false, error: 'token required' }); return; }
           const host = request.headers.host || '';
           if (!/^127\.0\.0\.1:\d+$/.test(host)
               || !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress)) {
@@ -1066,9 +1091,7 @@ function registerDeviceControl(ctx, options) {
           }
           let parsed;
           try { parsed = JSON.parse(body || '{}'); } catch (e) { sendJson(response, 400, { ok: false, error: 'bad json' }); return; }
-          const requestedPort = Number(parsed.port);
-          const port = Number.isInteger(requestedPort) && requestedPort >= 1 && requestedPort <= 65535
-            ? requestedPort : savedPort();
+          const port = authenticatedPort > 0 ? authenticatedPort : savedPort();
           if (port === 0) { sendJson(response, 400, { ok: false, error: '请先在“操控设备”完成端口确认或授权连接' }); return; }
           const options = { keyDir, timeoutMs: DEFAULT_TIMEOUT_MS, commandTimeoutMs: 30000 };
           let result;

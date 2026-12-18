@@ -123,6 +123,7 @@ function candidateSources(env = process.env, publicDownload = '') {
   add(desktop);
   if (publicRoot) {
     add(path.join(publicRoot, 'node-brew'));
+    add(path.join(publicRoot, 'node-brew', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'));
   }
   add(explicit);
   if (userRoot) {
@@ -260,8 +261,16 @@ function ensureBundledNodeCli(options = {}) {
    * 于是 PATH 上的 `node` 是坏的，凡 spawn `node` 的路径（含开发期跑门禁）全废。
    * 现在改为：先委托这个完整 Node（存在且可执行时直接 exec），失败才回退旧路线。
    */
-  const fullNode = String(options.fullNode || '').trim();
+  let fullNode = String(options.fullNode || '').trim();
   const log = typeof options.log === 'function' ? options.log : () => {};
+  if (fullNode.length > 0) {
+    try {
+      if (fs.existsSync(fullNode) && fs.statSync(fullNode).isDirectory()) {
+        const nested = path.join(fullNode, 'bin', 'node');
+        if (fileExists(nested)) fullNode = nested;
+      }
+    } catch (e) { /* 路径不可读时保留原值 */ }
+  }
   const diag = typeof options.diag === 'function' ? options.diag : () => {};
   const base = { requested: true, ready: false, file: '', source: '', version: '', action: 'none', error: '' };
   if (binDir.length === 0) {
@@ -284,7 +293,7 @@ function ensureBundledNodeCli(options = {}) {
       '# 【P0-2（docs/267）】回退路线在真机进程域拿不到可映射的 .so（node-cli 加载',
       '# libc++_shared.so 失败）⇒ 没有下面这段短接时，PATH 上的 node 恒 rc=127。',
       `NODE_FULL=${JSON.stringify(fullNode)}`,
-      'if [ -n "$NODE_FULL" ] && [ -x "$NODE_FULL" ]; then',
+      'if [ -n "$NODE_FULL" ] && [ -f "$NODE_FULL" ] && [ -x "$NODE_FULL" ]; then',
       '  export UV_USE_IO_URING=0',
       '  exec "$NODE_FULL" "$@"',
       'fi',
@@ -294,11 +303,15 @@ function ensureBundledNodeCli(options = {}) {
       '  echo "node：随包 nodecli 尚未就位" >&2',
       '  exit 127',
       'fi',
-      'if [ ! -f "$LIBS/libnode.so.147" ]; then',
-      '  echo "node：找不到 $LIBS/libnode.so.147" >&2',
+      'LIBNODE=""',
+      'for VER in 147 137 127; do',
+      '  if [ -f "$LIBS/libnode.so.$VER" ]; then LIBNODE="$LIBS/libnode.so.$VER"; break; fi',
+      'done',
+      'if [ -z "$LIBNODE" ]; then',
+      '  echo "node：找不到 $LIBS/libnode.so.{147,137,127}" >&2',
       '  exit 127',
       'fi',
-      'export DSHM_NODE_LIBNODE="$LIBS/libnode.so.147"',
+      'export DSHM_NODE_LIBNODE="$LIBNODE"',
       'case ":${LD_LIBRARY_PATH:-}:" in',
       '  *":$LIBS:"*) ;;',
       '  *) export LD_LIBRARY_PATH="$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;',

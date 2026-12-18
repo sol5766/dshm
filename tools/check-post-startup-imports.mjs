@@ -10,7 +10,7 @@ const stageIndex = process.argv.indexOf('--stage');
 const stage = stageIndex < 0 ? '' : process.argv[stageIndex + 1];
 if (!stage) throw new Error('Usage: node --jitless tools/check-post-startup-imports.mjs --stage <core-tree> [--self-test]');
 const version = coreVersionOfStage(stage);
-if (!['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(version)) {
+if (!['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(version)) {
   throw new Error('No post-startup import checker layout registered for core version ' + version);
 }
 // 两个版本布局共享 4 个懒加载文件；cordis 目录的位置不同：
@@ -56,12 +56,12 @@ const otelRoot = join(stage, 'node_modules', '@deepseek-ai', 'dsh-otel', 'lib');
 const otelUrl = pathToFileURL(realpathSync(join(otelRoot, 'index.js')));
 const otelEntry = readFileSync(otelUrl, 'utf8');
 const reporters = readFileSync(join(otelRoot, 'dshm-reporters.js'), 'utf8');
-assert.deepEqual(postStartupReportersSource(otelEntry, reporters), { entry: otelEntry, reporters });
+assert.deepEqual(postStartupReportersSource(otelEntry, reporters, version), { entry: otelEntry, reporters });
 if (process.argv.includes('--self-test')) {
-  assert.throws(() => postStartupReportersSource(otelEntry, undefined), /Review upstream OTel/);
-  assert.throws(() => postStartupReportersSource(otelEntry, reporters + '\n'), /Review upstream OTel/);
+  assert.throws(() => postStartupReportersSource(otelEntry, undefined, version), /Review upstream OTel/);
+  assert.throws(() => postStartupReportersSource(otelEntry, reporters + '\n', version), /Review upstream OTel/);
   const eager = 'import "./dshm-reporters.js";\n' + otelEntry;
-  assert.throws(() => postStartupReportersSource(eager, reporters), /Review upstream OTel/);
+  assert.throws(() => postStartupReportersSource(eager, reporters, version), /Review upstream OTel/);
 }
 
 const modules = new Set();

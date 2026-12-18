@@ -15,7 +15,18 @@
  *  · 行渲染复用 `SettingRow`（模型域也用同一份）。
  */
 
-import { Fs, Radius, SettingGroup, SettingItem, Sp } from 'appstate';
+import {
+  Fs,
+  PermissionOption,
+  Radius,
+  SettingGroup,
+  SettingItem,
+  Sp,
+  permissionConfirmCopy,
+  permissionLabel,
+  permissionLabelOf,
+  permissionNeedsConfirm
+} from 'appstate';
 import { SettingRow } from './SettingRow';
 import { SettingsUsage } from './SettingsUsage';
 
@@ -27,29 +38,30 @@ import { SettingsUsage } from './SettingsUsage';
  * 拉平成一个模型列表就看不出"这个模型要用哪把密钥"。
  */
 
-/** 访问模式的中文名（官方译名，取自 `dsh-client-ui-permission-presets` 的 README） */
-function permissionModeLabel(value: string): string {
-  if (value === 'read-only') {
-    return '仅可查看';
-  }
-  if (value === 'workspace-write') {
-    return '工作区内修改';
-  }
-  if (value === 'danger-full-access') {
-    return '完全权限';
-  }
-  return value;
-}
-
 @Component
 export struct SettingsGeneral {
 
   /** 通用段的设置分组（宿主已按官方口径策展：白名单整组 + 其他已修改项） */
   @Prop groups: SettingGroup[] = [];
-  /** 当前权限模式（只读展示：官方在 General 里给新会话默认，本仓端点还不支持切换） */
+  /** 当前会话的权限模式（只读信息） */
   @Prop permissionCurrent: string = '';
-  /** 宿主给出的可选集合（只读展示） */
-  @Prop permissionOptions: string[] = [];
+  /** 当前会话可选权限目录（展示用） */
+  @Prop permissionOptions: PermissionOption[] = [];
+  /** 新会话默认权限可选项（官方 `defaultOptions`） */
+  @Prop permissionDefaultOptions: PermissionOption[] = [];
+  /** 新会话默认权限（settings `permission.defaultPreset`） */
+  @Prop permissionDefaultPreset: string = '';
+  @Prop permissionDefaultPresent: boolean = false;
+  @Prop permissionDefaultWritable: boolean = false;
+  @Prop permissionCatalogLoaded: boolean = false;
+  @Prop permissionSaving: boolean = false;
+  @Prop permissionError: string = '';
+  /** 保存新会话默认权限 */
+  onSetDefaultPermission: (preset: string) => void = () => {
+  };
+  /** 重新拉取权限目录 */
+  onRefreshPermissionCatalog: () => void = () => {
+  };
 
   /** 打开本地调试（连接诊断 + 协议往返验证） */
   onOpenDiagnostics: () => void = () => {
@@ -66,27 +78,21 @@ export struct SettingsGeneral {
   onResetSetting: (key: string) => void = () => {
   };
 
+  /** 待确认的风险默认权限（空串=未在确认） */
+  @State pendingPreset: string = '';
+  @State pendingAck: boolean = false;
+
   // 【ArkUI 约束】组件的 build() 只能有一个根节点 ⇒ 多段内容包进 Column
   build() {
     Column({ space: Sp.L }) {
           /* 用量统计（docs/178）：桌面卡片同源数据，应用内也能看四档 token 用量 */
           SettingsUsage()
-          /*
-           * 【权限模式：只读说明，不给假档位（E116）】
-           *
-           * 官方在这三个标签下提供可切换的预设（仅可查看 / 工作区内修改 / 完全权限），
-           * 但端侧**实测**：启用 `dsh-permission-presets` 会让整棵插件树启动失败——
-           * 它需要 `shell` 服务，而 shell 只能由 bash/pwsh 沙箱提供，两者在鸿蒙上没有对应物
-           * （无法创建进程，E15）。官方规则也写明"宿主没有权限组合时，选择器与设置行都不显示"。
-           *
-           * 于是这里既**不隐藏**（用户明确问过这三档，藏起来等于让他以为没有这个概念），
-           * 也**不给可点的假档位**：只读地说明当前生效的是什么、另外两档为什么不可选。
-           */
-          Column({ space: 2 }) {
+          /* 权限模式：官方 permission-presets 语义（设置页控制新会话默认，当前会话在输入区切换） */
+          Column({ space: Sp.XS }) {
             Row({ space: Sp.XS }) {
               Text('权限模式')
                 .fontSize(Fs.BODY)
-              Text(this.permissionCurrent.length > 0 ? '宿主报告' : '未报告')
+              Text(this.permissionDefaultPresent ? '设置' : '未报告')
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
                 .padding({ left: 6, right: 6, top: 1, bottom: 1 })
@@ -94,23 +100,100 @@ export struct SettingsGeneral {
                 .backgroundColor($r('sys.color.background_primary'))
             }
             .width('100%')
-            // E124：显示**宿主真正报告的**当前模式（此前这里是我写死的字符串）
-            Text(this.permissionCurrent.length > 0
-              ? `${permissionModeLabel(this.permissionCurrent)}（${this.permissionCurrent}）`
-              : '宿主暂未报告当前访问模式')
-              .fontSize(Fs.SECONDARY)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-            if (this.permissionOptions.length > 0) {
-              Text(`宿主给出的可选集合：${this.permissionOptions.map((v: string) => permissionModeLabel(v)).join(' / ')}`)
+            if (this.permissionCurrent.length > 0) {
+              Text(`当前会话：${permissionLabelOf(this.permissionCurrent, this.permissionOptions)}`)
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_secondary'))
+                .width('100%')
+            }
+            if (!this.permissionDefaultPresent) {
+              Text(this.permissionCatalogLoaded
+                ? '宿主没有报告 permission 设置命名空间；当前无法设置新会话默认权限。'
+                : '尚未读取权限目录或宿主未提供 permission-presets 插件。')
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
+              if (!this.permissionCatalogLoaded) {
+                Text('重新读取权限目录')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.brand'))
+                  .onClick(() => {
+                    this.onRefreshPermissionCatalog();
+                  })
+              }
+            } else {
+              Text(`新会话默认：${permissionLabelOf(this.permissionDefaultPreset, this.permissionDefaultOptions)}`)
+                .fontSize(Fs.SECONDARY)
+                .fontColor($r('sys.color.font_secondary'))
+                .width('100%')
+              if (!this.permissionDefaultWritable) {
+                Text('该设置当前为只读（由部署基线或环境变量提供），不能在此修改。')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+              }
+              if (this.permissionSaving) {
+                Text('正在保存…')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+              }
+              if (this.permissionError.length > 0) {
+                Text(`保存失败：${this.permissionError}`)
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.alert'))
+                  .width('100%')
+              }
+              if (this.pendingPreset.length > 0) {
+                this.defaultPermissionConfirm()
+              } else {
+                ForEach(this.permissionDefaultOptions, (option: PermissionOption) => {
+                  Column({ space: 2 }) {
+                    Row({ space: Sp.S }) {
+                      Text(permissionLabel(option.value, option.name))
+                        .fontSize(Fs.SECONDARY)
+                        .fontColor($r('sys.color.font_primary'))
+                      if (option.value === this.permissionDefaultPreset) {
+                        Text('当前')
+                          .fontSize(Fs.CAPTION_XS)
+                          .fontColor($r('sys.color.brand'))
+                      }
+                    }
+                    .width('100%')
+                    if (option.description.length > 0) {
+                      Text(option.description)
+                        .fontSize(Fs.CAPTION)
+                        .fontColor($r('sys.color.font_tertiary'))
+                        .width('100%')
+                    }
+                  }
+                  .width('100%')
+                  .padding(Sp.S)
+                  .borderRadius(Radius.S)
+                  .backgroundColor(option.value === this.permissionDefaultPreset
+                    ? $r('sys.color.background_primary')
+                    : $r('sys.color.background_secondary'))
+                  .opacity(this.permissionDefaultWritable && !this.permissionSaving ? 1 : 0.5)
+                  .onClick(() => {
+                    if (!this.permissionDefaultWritable || this.permissionSaving) {
+                      return;
+                    }
+                    if (permissionNeedsConfirm(option.value)) {
+                      this.pendingPreset = option.value;
+                      this.pendingAck = false;
+                      return;
+                    }
+                    this.onSetDefaultPermission(option.value);
+                  })
+                }, (option: PermissionOption) => option.value)
+              }
+              if (this.permissionDefaultOptions.length === 0) {
+                Text('宿主没有给出可设置的默认权限选项。')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+              }
             }
-            Text('端侧暂不可切换：把这几档捆绑成可切换预设的插件需要 shell 服务，而鸿蒙不允许应用创建进程（E15）。这里显示的是宿主当前生效的访问模式。')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_tertiary'))
-              .width('100%')
           }
           .width('100%')
           .padding(Sp.M)
@@ -148,6 +231,58 @@ export struct SettingsGeneral {
           }, (group: SettingGroup) => group.title)
 
           this.diagnosticsEntry()
+    }
+    .width('100%')
+  }
+
+  /** 风险默认权限的确认（与官方 PermissionRow 一致：勾选风险确认后才可启用） */
+  @Builder
+  defaultPermissionConfirm() {
+    Column({ space: Sp.S }) {
+      Text(permissionConfirmCopy(this.pendingPreset).title)
+        .fontSize(Fs.BODY)
+        .fontWeight(FontWeight.Medium)
+        .width('100%')
+      Text(permissionConfirmCopy(this.pendingPreset).description)
+        .fontSize(Fs.CAPTION)
+        .fontColor($r('sys.color.font_secondary'))
+        .width('100%')
+      Row({ space: Sp.XS }) {
+        Checkbox({ name: 'default-permission-risk-ack' })
+          .select(this.pendingAck)
+          .onChange((checked: boolean) => {
+            this.pendingAck = checked;
+          })
+        Text(permissionConfirmCopy(this.pendingPreset).ack)
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+          .layoutWeight(1)
+      }
+      .width('100%')
+      Row({ space: Sp.S }) {
+        Text(permissionConfirmCopy(this.pendingPreset).cancel)
+          .fontSize(Fs.SECONDARY)
+          .fontColor($r('sys.color.brand'))
+          .onClick(() => {
+            this.pendingPreset = '';
+            this.pendingAck = false;
+          })
+        Blank()
+        Text(permissionConfirmCopy(this.pendingPreset).enable)
+          .fontSize(Fs.SECONDARY)
+          .fontColor(this.pendingAck ? $r('sys.color.alert') : $r('sys.color.font_tertiary'))
+          .enabled(this.pendingAck)
+          .onClick(() => {
+            if (!this.pendingAck) {
+              return;
+            }
+            const preset: string = this.pendingPreset;
+            this.pendingPreset = '';
+            this.pendingAck = false;
+            this.onSetDefaultPermission(preset);
+          })
+      }
+      .width('100%')
     }
     .width('100%')
   }

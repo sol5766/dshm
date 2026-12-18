@@ -50,7 +50,7 @@ for (const [name, rel, expected] of SHELLS) {
   const types = mod?.module?.deviceTypes ?? [];
   if (JSON.stringify(types) !== JSON.stringify(expected)) {
     problems.push(`${name} deviceTypes=${JSON.stringify(types)}，期望 ${JSON.stringify(expected)}`
-      + '（平板与 2in1 必须同一个 HAP，拆开会被 AGC 包解析拒绝）');
+      + '（三端各自独立 HAP：entry=2in1 / tablet=tablet / phone=phone）');
   }
 }
 
@@ -69,8 +69,6 @@ if (!existsSync(profilePath)) {
 } else {
   const profile = JSON.parse(stripJson5(readFileSync(profilePath, 'utf8')));
   const names = new Set((profile.modules ?? []).map((item) => item?.name));
-  /* 【2026-12-01 三端 HAP 恢复】tablet 已移除 CUSTOM_SANDBOX（AGC 仅支持 2in1），
-     三端各自独立 HAP。这里只禁 pc（PC 侧载专用壳）。 */
   if (names.has('pc')) {
     problems.push('build-profile 仍注册 pc 模块；PC 侧载专用壳不得进 AGC/beta 构建图');
   }

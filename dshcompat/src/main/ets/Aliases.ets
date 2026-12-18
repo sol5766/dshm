@@ -247,6 +247,10 @@ export const MESSAGE_FEEDBACK_DELETE_ENDPOINT: string = 'messageFeedback/delete'
 
 /** 斜杠命令执行（参数名在上游发生过改名，见 `PARAM_ALIASES`） */
 export const COMMANDS_EXECUTE_ENDPOINT: string = 'commands/execute';
+/** 权限预设目录（官方 dsh-permission-presets） */
+export const PERMISSION_PRESETS_CATALOG_ENDPOINT: string = 'permissionPresets/catalog';
+/** 权限预设切换（官方 dsh-permission-presets，请求体 `{sessionId, preset}`） */
+export const PERMISSION_PRESETS_SET_ENDPOINT: string = 'permissionPresets/set';
 /**
  * 斜杠命令目录。
  *

@@ -382,10 +382,38 @@ function registerComputerControl(ctx, options) {
     return null;
   }
   const bridgeDir = bridgeDirFor(home);
+  const readHostToken = () => {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(home, 'host-ready.json'), 'utf8'));
+      return parsed && typeof parsed.token === 'string' ? parsed.token : '';
+    } catch { return ''; }
+  };
+  const requestToken = (request) => {
+    const header = request.headers && typeof request.headers['x-dshm-token'] === 'string'
+      ? request.headers['x-dshm-token'] : '';
+    if (header.length > 0) return header;
+    try {
+      return new URL(request.url || '/', 'http://localhost').searchParams.get('token') || '';
+    } catch { return ''; }
+  };
+  const hostTokenOk = (request) => {
+    const expected = readHostToken();
+    const provided = requestToken(request);
+    if (expected.length === 0 || provided.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i += 1) diff |= expected.charCodeAt(i) ^ provided.charCodeAt(i);
+    return diff === 0;
+  };
   const settingsFile = path.join(home, BRIDGE_DIR_NAME, 'settings.json');
   const auditFile = path.join(home, BRIDGE_DIR_NAME, 'audit.jsonl');
   const deviceForm = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
-  const supported = deviceForm === 'desktop';
+  const entryModule = String(process.env.DSHM_ENTRY_MODULE || '').trim().toLowerCase();
+  /*
+   * 2026-12-17：电脑控制只属于 2in1/PC 形态的 entry 安装包。
+   * 双形态平板安装 tablet 包（哪怕处于 PC 模式）不再被型号白名单强行算 desktop；
+   * 而在 PC 模式安装 entry 包时 deviceForm=desktop 且 module=entry，才可用。
+   */
+  const supported = deviceForm === 'desktop' && entryModule === 'entry';
 
   let settingsCache = null;
   let settingsMtime = -1;
@@ -534,6 +562,7 @@ function registerComputerControl(ctx, options) {
       ok: true,
       supported,
       deviceForm,
+      entryModule,
       toolsRegistered: !!(globalThis.__DSHM_CUA_TOOLS__ && Number(globalThis.__DSHM_CUA_TOOLS__.count) > 0),
       toolsForm: globalThis.__DSHM_CUA_TOOLS__ ? String(globalThis.__DSHM_CUA_TOOLS__.form || '') : '',
       enabled: current.enabled,
@@ -1058,7 +1087,7 @@ function registerComputerControl(ctx, options) {
   ctx.webServer.register({
     kind: 'exact',
     path: '/dshm-computer-control/status',
-    auth: 'anonymous',
+    auth: 'required',
     handler: async (request, response) => {
       if (!isLoopbackRequest(request)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
       if (request.method !== 'GET') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
@@ -1093,7 +1122,7 @@ function registerComputerControl(ctx, options) {
   ctx.webServer.register({
     kind: 'exact',
     path: '/dshm-computer-control/settings',
-    auth: 'anonymous',
+    auth: 'required',
     handler: async (request, response) => {
       if (!isLoopbackRequest(request)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
       if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
@@ -1104,7 +1133,7 @@ function registerComputerControl(ctx, options) {
         const body = await readJsonBody(request, 2048);
         const settings = loadSettings();
         if (body.action === 'open-permission') {
-          if (!supported) { sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1' }); return; }
+          if (!supported) { sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1 的 entry 安装包' }); return; }
           if (readToken().length === 0) {
             try {
               await waitForToken(loadSettings().timeouts.bridgeMs);
@@ -1136,7 +1165,7 @@ function registerComputerControl(ctx, options) {
         if (typeof body.enabled === 'boolean') {
           if (body.enabled === true) {
             if (!supported) {
-              sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1' });
+              sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1 的 entry 安装包' });
               return;
             }
             if (readToken().length === 0) {
@@ -1195,6 +1224,7 @@ function registerComputerControl(ctx, options) {
     auth: 'anonymous',
     handler: async (request, response) => {
       try {
+        if (!hostTokenOk(request)) { sendJson(response, 401, { ok: false, code: 'unauthorized', message: 'token required' }); return; }
         const host = request.headers.host || '';
         if (!/^127\.0\.0\.1:\d+$/.test(host)
           || !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress)) {
@@ -1206,7 +1236,7 @@ function registerComputerControl(ctx, options) {
           sendJson(response, 415, { ok: false, code: 'content_type', message: 'content-type' }); return;
         }
         if (!supported) {
-          sendJson(response, 200, { ok: false, code: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1', action_sent: false });
+          sendJson(response, 200, { ok: false, code: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1 的 entry 安装包', action_sent: false });
           return;
         }
         const body = await readJsonBody(request, 64 * 1024);
@@ -1229,7 +1259,7 @@ function registerComputerControl(ctx, options) {
   });
 
   // 桥目录无需在注册时创建：只有真正发起 start/screenshot 时才落文件（冷启动零副作用）。
-  diag(`电脑控制：已注册，supported=${supported} form=${deviceForm || 'unknown'} bridge=${bridgeDir}`);
+  diag(`电脑控制：已注册，supported=${supported} form=${deviceForm || 'unknown'} module=${entryModule || 'unknown'} bridge=${bridgeDir}`);
   return { bridgeDir, supported };
 }
 

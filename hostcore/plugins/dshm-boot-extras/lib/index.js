@@ -353,8 +353,13 @@ function apply(ctx, config) {
   const explicit = Array.isArray(conf.deferredBundles) ? conf.deferredBundles : DEFAULT_DEFERRED;
   // 【自动模式（2026-11-26）】宿主在 profile boot 前把"用户自己装的 bundle"写进
   // `.dshm-deferred-bundles.json`；这里默认读取它。false 可关闭（只吃显式清单）。
-  /* 【2026-11-30】默认不再自动延迟用户 bundle；只有显式 true 才吃延迟清单。 */
-  const auto = conf.autoDeferUserBundles === true;
+  /*
+   * 【2026-11-30】默认不再自动延迟用户 bundle；只有显式 true 才吃延迟清单。
+   * 【反馈 #16 修复】宿主只在 DSHM_DEFER_BUNDLES=1 时才生成延迟清单/标 disabled；
+   * 此时 boot-extras 也必须读取该清单，否则对照模式会把所有延迟行永久留在 disabled。
+   */
+  const auto = conf.autoDeferUserBundles === true
+    || String(process.env.DSHM_DEFER_BUNDLES || '') === '1';
   const manifest = auto ? readDeferredManifest() : { rows: [], bundles: [] };
 
   // 显式清单优先（同名 id 覆盖清单里的行），便于按实测继续微调；

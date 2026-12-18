@@ -17,7 +17,7 @@
  * 就会出现「主 Ability 一份、后台 Ability 又一份」的双份真相，而这层进程本来就是短命的。
  */
 
-import { UIAbility } from '@kit.AbilityKit';
+import { UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -25,6 +25,8 @@ import { StatusBarTray } from '../system/StatusBarTray';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'entry/background';
+
+const MAIN_ABILITY_NAME: string = 'EntryAbility';
 
 export default class BackGroundAbility extends UIAbility {
   onCreate(): void {
@@ -35,6 +37,43 @@ export default class BackGroundAbility extends UIAbility {
      */
     StatusBarTray.subscribeExitRequest((): void => {
       this.terminateSelfQuietly();
+    }, this.context.applicationInfo.name);
+    /*
+     * 【2026-12-17 修复：主进程死了/被冻结后托盘图标点不开】
+     * 托盘图标由主进程 `StatusBarTray.install()` 挂上，点击事件由 `statusBarIconClick` 监听处理；
+     * 监听原先**只装在主进程**（`EntryAbility.setupTray`）。主进程一旦被系统冻结/回收，
+     * 挂在图标上的本进程仍活着 ⇒ 图标还在，但点击事件没有任何进程在处理，
+     * 表现为「托盘图标在、点不开，只能手动退出后重进」。本进程同样订阅左键点击，
+     * 用 `startAbility` 唤回主 Ability：主实例还活着就命中 `onNewWant`，已死则新建主实例。
+     * 两个进程都订阅是安全的：`StatusBarTray.onIconClick` 本身幂等，
+     * 主进程的 `restoreMainWindow()` 与本进程的 `startAbility` 都只会把主窗带回。
+     */
+    StatusBarTray.onIconClick((clickType: string): void => {
+      hilog.info(DOMAIN, TAG, '托盘图标点击（后台进程收到）：type=%{public}s', clickType);
+      if (clickType !== 'leftClick') {
+        return;
+      }
+      this.startMainAbility();
+    });
+  }
+
+  /**
+   * 托盘图标左键 → 拉起/唤回主 Ability。
+   *
+   * 这里必须用 `startAbility` 而不是 `showAbility`：本 Ability 没有自己的窗口，
+   * `showAbility` 只会把本进程隐藏的空窗口"显示"出来，永远到不了主窗；
+   * 只有 `startAbility(EntryAbility)` 才会把已有的主实例切到前台（onNewWant），
+   * 主实例已被回收时则重新创建。
+   */
+  private startMainAbility(): void {
+    const want: Want = {
+      bundleName: this.context.abilityInfo.bundleName,
+      abilityName: MAIN_ABILITY_NAME
+    };
+    this.context.startAbility(want).then((): void => {
+      hilog.info(DOMAIN, TAG, '托盘图标左键：已请求拉起主 Ability');
+    }).catch((err: BusinessError): void => {
+      hilog.warn(DOMAIN, TAG, '托盘图标左键：拉起主 Ability 失败：%{public}s', err.message);
     });
   }
 

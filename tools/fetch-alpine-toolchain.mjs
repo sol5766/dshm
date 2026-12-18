@@ -38,7 +38,14 @@ const DEVICE_CA = '/data/storage/el2/base/haps/entry/files/toolchain/gitroot/etc
 const EXCLUDE = new Set(['musl', 'git', 'busybox', 'scanelf', 'ca-certificates-bundle']);
 
 function parseArgs(argv) {
-  const out = { out: join(ROOT, 'dist/alpine-stage'), packages: ['tmux', 'github-cli'], branch: 'v3.22', dryRun: false };
+  const out = {
+    out: join(ROOT, 'dist/alpine-stage'),
+    /* 默认覆盖 place-toolchain 的 tmux/gh/bash 全部 root 包，避免单独运行只拿到部分闭包。 */
+    packages: ['tmux', 'libevent', 'libncursesw', 'ncurses-terminfo-base',
+      'github-cli', 'libssl3', 'libcrypto3',
+      'bash', 'readline', 'utmps-libs', 'skalibs-libs'],
+    branch: 'v3.22', dryRun: false,
+  };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--out') out.out = argv[++i];
@@ -211,6 +218,7 @@ async function main() {
 
   /* 依赖闭包（BFS），并记录每个包来自哪个 repo（下载 URL 要用）。 */
   const want = new Map();
+  const missing = [];
   const queue = [...opt.packages];
   while (queue.length > 0) {
     const n = queue.shift();
@@ -220,7 +228,7 @@ async function main() {
       const e = ix.pkgs.get(n);
       if (e) { entry = e; repo = i === 0 ? 'main' : 'community'; break; }
     }
-    if (!entry) { console.warn(`[fetch] ⚠ 未找到包 ${n}（依赖缺失，可能是 so: 提供者）`); continue; }
+    if (!entry) { missing.push(n); continue; }
     want.set(n, { entry, repo });
     for (const tok of depTokens(entry)) {
       const base = tok.split(/[<>=~]/)[0];
@@ -229,6 +237,9 @@ async function main() {
         ? (provides.get(base) ?? base)              // so: → 提供它的包
         : base);
     }
+  }
+  if (missing.length > 0) {
+    throw new Error(`依赖闭包不完整（未找到 ${missing.length} 个包：${missing.join(', ')}）；拒绝产出部分工具链`);
   }
   console.log(`[fetch] 依赖闭包 ${want.size} 个包：${[...want.keys()].join(', ')}`);
 

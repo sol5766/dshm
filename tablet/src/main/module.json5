@@ -349,8 +349,8 @@
          * `launchType: multiton` —— 必须允许与主实例并存的独立实例；
          * 用默认 singleton 的话第二次启动只会走 onNewWant，拿不到第二进程。
          *
-         * 【2026-11-08 并入 entry】entry 改为 tablet+2in1 双形态壳后，PC 也由本模块承载；
-         * SuperagentAbility 必须随 entry 声明，否则合并后 PC 侧超管入口会丢。 */
+         * 【2026-12-01 三端分离】PC(2in1)、平板、手机各自独立 HAP；
+         * SuperagentAbility 随各端入口声明，避免本端超管入口丢失。 */
         "name": "SuperagentAbility",
         "srcEntry": "./ets/superagent/SuperagentAbility.ets",
         "launchType": "multiton",

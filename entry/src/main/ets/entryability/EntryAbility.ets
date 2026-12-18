@@ -31,7 +31,7 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, ConfigurationConstant, contextConstant, StartOptions, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -649,6 +649,8 @@ export default class EntryAbility extends UIAbility {
    * 释放时机：`onDestroy`。申请失败只降级（日志警告），不阻断任何功能。
    */
   private keepAlive: KeepAlive = new KeepAlive();
+  /** 系统已报告危急内存：禁止再申请后台保活，直到下次冷启动（反馈 #6）。 */
+  private memoryCritical: boolean = false;
   /** 屏幕亮灭监听是否已注册（只注册一次）。 */
   private screenWatcherReady: boolean = false;
   /** 屏幕亮灭订阅句柄（保持引用，注销时要用）。 */
@@ -944,7 +946,11 @@ export default class EntryAbility extends UIAbility {
       this.pendingAuthReturnWant = want;
     }
     /*
-     * 2026-10-19 MatePad Edge 内存风暴的**第一道收口**：把 ArkWeb 切成单渲染进程.
+     * ArkWeb 渲染进程模式。2026-10-19 MatePad Edge 内存风暴时这里是 SINGLE
+     *（省内存）；2026-12-02 起改为 MULTIPLE：superfast_js 的计算视图必须和
+     * DSH UI 分渲染进程，否则计算页的崩溃/死循环会把整个 Web UI 带走。
+     * 代价是每个 Web 一个渲染进程；内存压力由 onMemoryLevel 的
+     * trimMemoryByPressureLevel 兜底，真机读数记入 files/diag-mem。
      * 必须在任何 Web 组件创建之前调用（静态配置，后调不保证生效），故放在 onCreate 首行。
      * 失败只降级（打 diag-mem），不阻断启动。
      */
@@ -1583,9 +1589,20 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     try {
       const api: number = deviceInfo.sdkApiVersion;
       if (api >= 12) {
-        webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.SINGLE);
-        hilog.info(DOMAIN, TAG, 'Web 渲染进程模式 = 单进程（sdkApi=%{public}d）', api);
-        writeMemDiag(this.context.filesDir, `web-render-mode=single api=${api}`);
+        /*
+         * 先 initializeWebEngine() 再 setRenderProcessMode()：探针实测
+         *（2026-12-02，OHOS 7 / ArkWeb 7.0.0.111）里没有前者时 set 静默不生效，
+         * getRenderProcessMode() 仍是 0。initialize 是全局一次，warmWebEngineOnce
+         * 会复用这个守卫，不重复装载。
+         */
+        if (!webEngineWarmed) {
+          webEngineWarmed = true;
+          webview.WebviewController.initializeWebEngine();
+        }
+        webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.MULTIPLE);
+        const mode: number = webview.WebviewController.getRenderProcessMode();
+        hilog.info(DOMAIN, TAG, 'Web 渲染进程模式 = 多进程（mode=%{public}d, sdkApi=%{public}d）', mode, api);
+        writeMemDiag(this.context.filesDir, `web-render-mode=multiple mode=${mode} api=${api}`);
       } else {
         writeMemDiag(this.context.filesDir, `web-render-mode=skip api=${api}`);
       }
@@ -1627,7 +1644,23 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       writeMemDiag(this.context.filesDir, `trim-fail ${err.message}`);
     }
     if (critical) {
+      this.memoryCritical = true;
       markMemCritical(this.context.filesDir, 'onMemoryLevel=critical');
+      /*
+       * 危急内存下不再让长时任务替我们把进程钉住（反馈 #6）：立即释放本端保活，
+       * 并递增手持代次作废在途申请；Host 侧看门狗也会连续超限后主动停止。
+       */
+      try {
+        this.handheldKeepAliveHeld = false;
+        this.keepAliveGeneration++;
+        this.keepAlive.forceRelease().catch((err: BusinessError) => {
+          hilog.warn(DOMAIN, TAG, '危急内存释放保活失败：%{public}s', err.message);
+        });
+        writeMemDiag(this.context.filesDir, 'keepalive=force-release(memory-critical)');
+      } catch (e) {
+        const err = e as BusinessError;
+        writeMemDiag(this.context.filesDir, `keepalive-release-fail ${err.message}`);
+      }
     }
   }
 
@@ -1644,6 +1677,10 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     this.setupContinueImport(want);
     this.handleSpeechProbeWant(want);
     this.handleAuthReturnWant(want);
+    if (this.launchParams.kind === WindowKind.MAIN) {
+      // 托盘后台进程 / 任务栏等经 startAbility 唤回已有主实例：窗口可能仍是最小化状态
+      this.ensureWindowShown();
+    }
     if (this.windowId.length > 0) {
       // 会话被改名后再从通知点进来，任务栏/诊断页里的标签要跟上
       relabelWindow(this.windowId, this.ledgerLabel());
@@ -2973,7 +3010,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   }
 
   private maybeAcquireHandheldKeepAlive(): void {
-    if (!isHandheldForm() || this.handheldKeepAliveHeld) {
+    if (!isHandheldForm() || this.handheldKeepAliveHeld || this.memoryCritical) {
       return;
     }
     let busy: boolean = false;
@@ -3069,6 +3106,21 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG, '手持档释放长时任务异常：%{public}s', err.message);
     });
+  }
+
+  /**
+   * 发布完成通知前释放「手持档本轮后台保活」；PC/2in1 档不得调用（见 publishNotice）。
+   *
+   * 与 `releaseHandheldKeepAlive()` 同源（先递增代次作废在途申请，再按 held 释放），
+   * 区别只在于返回 Promise，让通知排在释放之后发出。
+   */
+  private releaseHeldHandheldKeepAlive(): Promise<void> {
+    this.keepAliveGeneration++;
+    if (!this.handheldKeepAliveHeld) {
+      return Promise.resolve();
+    }
+    this.handheldKeepAliveHeld = false;
+    return this.keepAlive.release().catch((_e: BusinessError) => { });
   }
 
   /**
@@ -3264,15 +3316,15 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
         moduleName: 'entry'
       };
       /*
-       * 【2026-12-07 启动闪双窗修复】裸 startAbility 会让 PetAbility 的宿主主窗按系统
-       * 默认尺寸先显示出来（直到 setup() 才缩成 24×24），启动期闪出第二个整窗。
-       * STARTUP_HIDE 让宿主窗起即隐藏，由 PetAbility.setup() 在缩窗、摆位完成后自行
-       * showWindow（与 StatusBarTray.hold 拉托盘后台 Ability 的既有写法同一模式）。
+       * 【2026-12-18 自动拉起修复】这里曾用 StartOptions.startupVisibility = STARTUP_HIDE
+       * 来避免启动闪双窗，但没有同时给 processMode。平台 NAPI 解析 StartOptions 时，
+       * 只要出现 startupVisibility 就要求同时有 processMode（UnwrapProcessOptions），
+       * 缺了会同步抛 invalid startOptions，被外层 catch 吞成「dsh-pet 桌面宿主启动异常」，
+       * PetAbility 永远拉不起来。ProcessMode 的公开取值都会新建进程或绑定托盘，而
+       * PetAbility 必须与 EntryAbility 同进程共享 AppStorage（dshLastHostUrl/dshLastHostToken），
+       * 所以这里退回裸 Want 启动。防闪双窗需另做跨进程 URL/Token 传递后再启用 STARTUP_HIDE。
        */
-      const options: StartOptions = {
-        startupVisibility: contextConstant.StartupVisibility.STARTUP_HIDE
-      };
-      this.context.startAbility(want, options).then((): void => {
+      this.context.startAbility(want).then((): void => {
         hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
       }).catch((e: BusinessError): void => {
         this.petStarted = false;
@@ -3280,7 +3332,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       });
     } catch (e) {
       this.petStarted = false;
-      hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常');
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常：%{public}d %{public}s', err.code, err.message);
     }
   }
 
@@ -3425,7 +3478,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     // 它无论成败都会把 `installed` 归零（见 StatusBarTray.remove）。
     StatusBarTray.subscribeBgTerminating(() => {
       this.exitApp('托盘后台进程被系统结束');
-    });
+    }, this.context.applicationInfo.name);
   }
 
   /** 把应用（连同最小化的主窗）唤到前台。托盘左键用。 */
@@ -4004,11 +4057,17 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
       /*
        * 【顺序：先停长时任务，再发完成通知（工程师方案二 §后台任务）】
        * 长时任务在跑时系统会把它与"常驻通知"绑定；此时再发完成通知，提醒容易被吞掉。
-       * 官方建议"任务结束 → 停止长时任务 → 再发完成通知"。这里对完成类先 release
-       * （前台时 release 是无害的空操作），发布成功与否都不影响主流程。
+       * 官方建议"任务结束 → 停止长时任务 → 再发完成通知"。
+       * 【2026-12-17 修复：PC/2in1 任务完成即失去保活 ⇒ 后台被冻结/回收】
+       * 旧写法对完成类通知无条件 `keepAlive.release()`。PC/2in1 的长时任务是在
+       * `onWindowStageCreate` 里申请的一次常驻 TASK_KEEPING（refs 只有 1），这里 release
+       * 会把引用计数减到 0 ⇒ stopBackgroundRunning ⇒ 任务一跑完就失去保活，进程在后台
+       * 被系统冻结、恢复时 Host 连接已断，呈现为「任务跑完就断开、托盘图标还在但点不开」。
+       * 因此只有手持档（按后台周期申请/释放本轮保活）才在完成通知前释放；
+       * PC/2in1 保持常驻保活，直到 Ability onDestroy 时由 forceRelease 统一回收。
        */
-      const releaseFirst: Promise<void> = isDone
-        ? this.keepAlive.release().catch((_e: BusinessError) => { })
+      const releaseFirst: Promise<void> = isDone && isHandheldForm()
+        ? this.releaseHeldHandheldKeepAlive()
         : Promise.resolve();
       releaseFirst.then(() => {
         this.notifier.publish(draft).then((id: number) => {

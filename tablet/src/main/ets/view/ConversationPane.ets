@@ -10,7 +10,7 @@
 
 import { Border, CommandCandidate, FeedbackRow, FollowSignal, Fs, HarmonyColor, HarmonyType, ModelOption, ModelSelection, PendingAttachment, PendingItem, QueuedItem, Radius, ReferenceCandidate, SessionHub, Sp, Speaker, TrajectoryItem, TrajectoryKind, cellIdForListIndex, chatRowOfItemIndex, chatVisibleItems, contextMenuGestures, defaultExpanded, followTimerShouldRun, formatDuration, groupTurns, hasProcessGroup, jobTickerNeeded, listIndexForCell, matchConversationIndices, matchTrajectoryIndices, modelSelectionLabel, nextFollowing, parseMarkdown, plainTextOf, presentTool, processSummary, shouldJumpOnNewItems, stepMatch, toolStateLabel } from 'appstate';
 /** 类型单独 import type（本仓约定：值与类型分开写） */
-import type { ActionNotice, SessionJob, SessionStatsInput, Turn } from 'appstate';
+import type { ActionNotice, PermissionOption, SessionJob, SessionStatsInput, Turn } from 'appstate';
 import type { NativeAction } from './NativePrimitives';
 import { NativeCard, NativeChip } from './NativePrimitives';
 import { Composer } from './Composer';
@@ -82,6 +82,10 @@ export struct ConversationPane {
   @Prop planActive: boolean = false;
   @Prop planPending: boolean = false;
   @Prop permissionLabel: string = '';
+  @Prop permissionCurrent: string = '';
+  @Prop permissionOptions: PermissionOption[] = [];
+  onSelectPermission: (preset: string) => void = () => {
+  };
 
   onTogglePlan: () => void = () => {
   };
@@ -936,6 +940,11 @@ export struct ConversationPane {
         planActive: this.planActive,
         planPending: this.planPending,
         permissionLabel: this.permissionLabel,
+        permissionCurrent: this.permissionCurrent,
+        permissionOptions: this.permissionOptions,
+        onSelectPermission: (preset: string) => {
+          this.onSelectPermission(preset);
+        },
         onPickModel: this.onPickModel,
         onTogglePlan: this.onTogglePlan,
         onReferenceQuery: this.onReferenceQuery,

@@ -1,15 +1,17 @@
 /*
  * nodecli —— 用随包 libnode 提供独立 `node` CLI。
  *
- * DSHM 的 Host 运行在内嵌 libnode.so.137 中，process.execPath 是 appspawn；
+ * DSHM 的 Host 运行在内嵌 libnode.so.147/.137 中，process.execPath 是 appspawn；
  * 第三方插件（例如 dsh-bili-whale）却会 spawn 一个真正的 `node` 来运行自己的
- * .mjs 工具。再随包带一份约 130 MB 的完整 node 可执行文件会重复整套 V8/ICU。
+ * .mjs 工具（或 child_process.fork 拉 sidecar）。再随包带一份约 130 MB 的完整
+ * node 可执行文件会重复整套 V8/ICU。
  *
  * 这个程序只负责把参数交给同一份 libnode 的 node::Start：
  *   - DSHM_NODE_LIBNODE 指定 libnode 的绝对路径（运行时 wrapper 注入）；
- *   - 未指定时依次尝试同目录与常见的 libs 相对路径；
+ *   - DSHM_NATIVE_LIBS 指定随包动态库目录（RuntimePort 注入；反馈 #9/#19）；
+ *   - 未指定时依次尝试同目录与常见的 libs 相对路径（.147/.137/.127）；
  *   - dlopen 使用 RTLD_GLOBAL，保证插件脚本加载 native addon 时能看到 napi_*；
- *   - 不链接 libnode，也不依赖 libc++，构建产物保持很小。
+ *   - 不链接 libnode，构建产物保持很小；运行期依赖系统提供的 libc++_shared.so。
  *
  * 注意：这是**独立进程**入口，不要与 libdshhost.so 的进程内 Node 启动混用。
  */
@@ -141,35 +143,58 @@ int main(int argc, char* argv[]) {
   }
 
   const char* configured = getenv("DSHM_NODE_LIBNODE");
+  const char* native_libs = getenv("DSHM_NATIVE_LIBS");
   void* handle = NULL;
-  const char* relative[] = {
-    "libnode.so.147",
-    /* 【设备上真实的随包库目录（2026-11-03，docs/358 §node）】手持档无 shell ⇒
-     * 包装器里的 LD_LIBRARY_PATH 与 DSHM_NODE_LIBNODE 都来不及设置，
-     * 只能在这里按绝对路径找。el1/bundle/libs/<abi> 是每个应用自己的随包库位。 */
-    "/data/storage/el1/bundle/libs/arm64/libnode.so.147",
-    "/data/storage/el1/bundle/libs/arm64-v8a/libnode.so.147",
-    "../../libs/arm64/libnode.so.147",
-    "../../libs/arm64-v8a/libnode.so.147",
-    "../../../libs/arm64/libnode.so.147",
-    "../../../libs/arm64-v8a/libnode.so.147",
-    /* 24.x 回滚基线 */
-    "libnode.so.137",
-    "/data/storage/el1/bundle/libs/arm64/libnode.so.137",
-    "/data/storage/el1/bundle/libs/arm64-v8a/libnode.so.137",
-    "../../libs/arm64/libnode.so.137",
-    "../../libs/arm64-v8a/libnode.so.137",
-    "../../../libs/arm64/libnode.so.137",
-    "../../../libs/arm64-v8a/libnode.so.137",
-  };
-  for (size_t i = 0; i < sizeof(relative) / sizeof(relative[0]); ++i) {
-    if (try_dlopen(configured, dir, relative[i], &handle, loaded, sizeof(loaded)) == 0) {
-      break;
+
+  /* 1) 显式绝对路径优先（只尝试一次，避免在每个相对候选上重复失败）。 */
+  if (configured != NULL && configured[0] != '\0') {
+    handle = dlopen(configured, RTLD_NOW | RTLD_GLOBAL);
+    if (handle != NULL) {
+      (void)snprintf(loaded, sizeof(loaded), "%s", configured);
+    }
+  }
+  /* 2) RuntimePort 注入的权威随包库目录（反馈 #9/#19：不再只认硬编码路径）。 */
+  if (handle == NULL && native_libs != NULL && native_libs[0] != '\0') {
+    const char* env_names[] = { "libnode.so.147", "libnode.so.137", "libnode.so.127" };
+    for (size_t i = 0; i < sizeof(env_names) / sizeof(env_names[0]); ++i) {
+      if (try_dlopen(NULL, native_libs, env_names[i], &handle, loaded, sizeof(loaded)) == 0) {
+        break;
+      }
+    }
+  }
+  if (handle == NULL) {
+    const char* relative[] = {
+      "libnode.so.147",
+      /* 【设备上真实的随包库目录（2026-11-03，docs/358 §node）】手持档无 shell ⇒
+       * 包装器里的 LD_LIBRARY_PATH 与 DSHM_NODE_LIBNODE 都来不及设置，
+       * 只能在这里按绝对路径找。el1/bundle/libs/<abi> 是每个应用自己的随包库位。 */
+      "/data/storage/el1/bundle/libs/arm64/libnode.so.147",
+      "/data/storage/el1/bundle/libs/arm64-v8a/libnode.so.147",
+      "../../libs/arm64/libnode.so.147",
+      "../../libs/arm64-v8a/libnode.so.147",
+      "../../../libs/arm64/libnode.so.147",
+      "../../../libs/arm64-v8a/libnode.so.147",
+      /* 回滚基线（24.x / 23.x） */
+      "libnode.so.137",
+      "/data/storage/el1/bundle/libs/arm64/libnode.so.137",
+      "/data/storage/el1/bundle/libs/arm64-v8a/libnode.so.137",
+      "../../libs/arm64/libnode.so.137",
+      "../../libs/arm64-v8a/libnode.so.137",
+      "../../../libs/arm64/libnode.so.137",
+      "../../../libs/arm64-v8a/libnode.so.137",
+      "libnode.so.127",
+      "/data/storage/el1/bundle/libs/arm64/libnode.so.127",
+      "/data/storage/el1/bundle/libs/arm64-v8a/libnode.so.127",
+    };
+    for (size_t i = 0; i < sizeof(relative) / sizeof(relative[0]); ++i) {
+      if (try_dlopen(NULL, dir, relative[i], &handle, loaded, sizeof(loaded)) == 0) {
+        break;
+      }
     }
   }
   if (handle == NULL) {
     const char* error = dlerror();
-    (void)fprintf(stderr, "nodecli: 无法加载 libnode（147/137）%s%s\n",
+    (void)fprintf(stderr, "nodecli: 无法加载 libnode（147/137/127）%s%s\n",
                   error != NULL ? ": " : "", error != NULL ? error : "");
     return 127;
   }

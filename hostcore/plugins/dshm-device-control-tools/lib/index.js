@@ -36,7 +36,16 @@ async function hostBaseUrl() {
   return baseUrl.replace(/\/+$/, '');
 }
 
-function postJson(baseUrl, body, timeoutMs = 60000) {
+async function hostToken() {
+  const home = String(process.env.DSHM_HOME ?? '').trim();
+  if (home.length === 0) return '';
+  try {
+    const info = JSON.parse(await readFile(join(home, 'host-ready.json'), 'utf8'));
+    return typeof info.token === 'string' ? info.token : '';
+  } catch { return ''; }
+}
+
+function postJson(baseUrl, body, token, timeoutMs = 60000) {
   return new Promise((resolvePromise, rejectPromise) => {
     let settled = false;
     let request = null;
@@ -57,7 +66,11 @@ function postJson(baseUrl, body, timeoutMs = 60000) {
       port: url.port,
       path: url.pathname,
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'content-length': payload.length },
+      headers: {
+        'content-type': 'application/json',
+        'content-length': payload.length,
+        ...(token.length > 0 ? { 'x-dshm-token': token } : {}),
+      },
     }, (response) => {
       const chunks = [];
       response.on('data', (chunk) => chunks.push(chunk));
@@ -80,7 +93,7 @@ function postJson(baseUrl, body, timeoutMs = 60000) {
 
 async function call(action, params) {
   const baseUrl = await hostBaseUrl();
-  return postJson(baseUrl, { action, ...params });
+  return postJson(baseUrl, { action, ...params }, await hostToken());
 }
 
 function clip(text) {
@@ -129,12 +142,17 @@ function formatNodes(result, offset, limit) {
 
 function apply(ctx) {
   const form = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
+  const entryModule = String(process.env.DSHM_ENTRY_MODULE || '').trim().toLowerCase();
   /*
    * 2026-12-16：PC / 2in1 的本机控制改用原生 CUA（computer_*）；
    * HDC 调试通道只保留手机/折叠屏/平板。desktop 不再注册 device_*，
    * PC 无线调试操控代码保留在 hostcore/app/dshm-device-control.cjs 备份。
+   * 2026-12-17：非 entry 安装包若上报 desktop（兼容/探测异常）仍注册 device_*，
+   * 但 entry 包即便上报 desktop 也绝不注册，避免与 CUA 双份工具并存。
    */
-  if (!['phone', 'foldable', 'tablet'].includes(form)) {
+  const handheld = ['phone', 'foldable', 'tablet'].includes(form);
+  const desktopFallback = form === 'desktop' && entryModule !== 'entry';
+  if (!handheld && !desktopFallback) {
     return;
   }
 

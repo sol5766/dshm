@@ -1,19 +1,25 @@
 #!/usr/bin/env node
 /**
- * 门禁：PC/2in1「启动闪双窗」与「Back/scene 销毁后托盘图标残留」两项收口（2026-12-07）。
+ * 门禁：PC/2in1「桌宠自动拉起 / 宿主窗摆位」与「Back/scene 销毁后托盘图标残留」。
  *
  * 【背景（MateBook 14 / 2in1 真机）】
- *   A. 启动闪双窗：EntryAbility.startPetAbility 裸 Want 启动 PetAbility ⇒ 宿主主窗按系统
- *      默认尺寸先显示，直到 PetAbility.setup() 才缩成 24×24 —— 启动期闪出第二个整窗。
+ *   A. 桌宠自动拉起：2026-12-07 曾用 StartOptions.startupVisibility = STARTUP_HIDE 来避免
+ *      「启动闪双窗」。但平台 NAPI 解析 StartOptions 时只要出现 startupVisibility 就要求
+ *      同时给 processMode；缺 processMode 会同步抛 invalid startOptions，被 EntryAbility
+ *      外层 catch 吞成「dsh-pet 桌面宿主启动异常」，PetAbility 永远拉不起来。PetAbility
+ *      必须与 EntryAbility 同进程共享 AppStorage（dshLastHostUrl/Token），而 ProcessMode
+ *      的公开取值都会新开进程或绑定托盘，所以自动拉起退回裸 Want 启动。本闸用平台同款
+ *      StartOptions 校验锁住这一点。
  *   B. Back/托盘残留：PC 档 onBackPressed 对非 MAIN / 退出中实例返回 false ⇒ 系统销毁该
  *      窗口 scene；若为台账最后一个窗口，进程靠 KeepAlive / 托盘后台 Ability 存活，
  *      托盘图标（闭包绑着可能已死的主窗实例）成了点不动的死按钮残留。
  *
  * 【判据（entry 与 tablet 同款，行为用 VM 跑真实源码验证）】
- *   A1 startPetAbility 用 StartOptions.startupVisibility = STARTUP_HIDE 启动（宿主窗起即
- *      隐藏；moduleName 既有差异不在本闸：entry 钉 'entry'、tablet 钉 abilityInfo.moduleName）。
+ *   A1 startPetAbility 用裸 Want 同进程启动（不得只传 startupVisibility 而缺 processMode；
+ *      moduleName 既有差异不在本闸：entry 钉 'entry'、tablet 钉 abilityInfo.moduleName）；
+ *      同步/异步启动失败都会复位 petStarted 以便重试。
  *   A2 PetAbility.setup() 在 sub.showWindow() 之前：host.moveWindowTo(宠物中心) →
- *      host.showWindow()（隐藏启动的宿主窗必须显式显示，且先摆位再显示，避免错位小框）。
+ *      host.showWindow()（先摆位再显示宿主，最后亮子窗，避免错位小框/子窗先出现）。
  *   B1 EntryAbility.onBackPressed PC 分支 return false 前调 removeTrayIfLastWindow('Back')；
  *      该方法只认台账最后一个窗口（windowCount() !== 1 早退），写 diag 后 StatusBarTray.remove
  *      （removeFromStatusBar 的 SDK 前置是「有前台窗口」，必须趁窗口还活着摘）。
@@ -73,7 +79,7 @@ const drain = () => new Promise(resolve => setImmediate(resolve));
 const hilog = { info() {}, warn() {}, error() {}, debug() {} };
 
 async function checkShell(label, abilitySource, petSource, contextModuleName) {
-  /* A1. startPetAbility：STARTUP_HIDE + 守卫 + 失败复位 */
+  /* A1. startPetAbility：同进程裸 Want 启动 + 守卫 + 失败复位；平台同款 StartOptions 校验 */
   {
     const started = [];
     let handheld = false;
@@ -86,14 +92,22 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
     inst.petStarted = false;
     inst.context = {
       abilityInfo: { bundleName: 'com.dshm.dshclient', moduleName: contextModuleName },
-      startAbility: (want, options) => { started.push({ want, options }); return Promise.resolve(); }
+      startAbility: (want, options) => {
+        /* 平台 UnwrapProcessOptions：带 startupVisibility 必须同时带合法 processMode，否则同步抛。 */
+        if (options !== undefined && options !== null
+          && options.startupVisibility !== undefined && options.processMode === undefined) {
+          throw { code: 401, message: 'Parse param startOptions failed' };
+        }
+        started.push({ want, options });
+        return Promise.resolve();
+      }
     };
     inst.startPetAbility();
     assert.equal(started.length, 1, label + ': pet host launched once');
     assert.equal(started[0].want.abilityName, 'PetAbility');
     assert.equal(started[0].want.moduleName, contextModuleName, label + ': pet host targets its own module');
-    assert.equal(started[0].options?.startupVisibility, 'STARTUP_HIDE',
-      label + ': pet host window must start hidden (no second flash window)');
+    assert.equal(started[0].options, undefined,
+      label + ': pet host must start with a bare Want (startupVisibility requires processMode)');
     assert.equal(inst.petStarted, true);
     inst.petStarted = false;
     handheld = true;
@@ -104,6 +118,12 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
     inst.startPetAbility();
     assert.equal(started.length, 1, label + ': petStarted guard blocks relaunch');
     inst.petStarted = false;
+    inst.context = {
+      abilityInfo: { bundleName: 'com.dshm.dshclient', moduleName: contextModuleName },
+      startAbility: () => { throw { code: 401, message: 'Parse param startOptions failed' }; }
+    };
+    assert.doesNotThrow(() => inst.startPetAbility(), label + ': synchronous throw is contained');
+    assert.equal(inst.petStarted, false, label + ': synchronous failure resets petStarted for retry');
     inst.context = {
       abilityInfo: { bundleName: 'com.dshm.dshclient', moduleName: contextModuleName },
       startAbility: () => Promise.reject({ code: 16000001, message: 'launch failed' })
@@ -298,17 +318,17 @@ const sources = SHELLS.map(([label, abilityRel, petRel, moduleName]) =>
 
 for (const [label, abilitySource, petSource, moduleName] of sources) {
   await checkShell(label, abilitySource, petSource, moduleName);
-  console.log('PASS ' + label + ': STARTUP_HIDE 启动、宿主窗摆位后显示、Back/scene 销毁摘托盘与最小诊断');
+  console.log('PASS ' + label + ': 同进程启动、宿主窗摆位后显示、Back/scene 销毁摘托盘与最小诊断');
 }
 
 if (process.argv.includes('--self-test')) {
   const [, entryAbility, entryPet] = sources[0];
   const abilityMutations = [
-    ['STARTUP_HIDE weakened to STARTUP_SHOW',
-      s => s.replace('startupVisibility: contextConstant.StartupVisibility.STARTUP_HIDE',
-        'startupVisibility: contextConstant.StartupVisibility.STARTUP_SHOW')],
-    ['startAbility drops the hide options',
-      s => s.replace('this.context.startAbility(want, options)', 'this.context.startAbility(want)')],
+    ['startPetAbility passes startupVisibility without processMode',
+      s => s.replace('      this.context.startAbility(want).then((): void => {',
+        "      this.context.startAbility(want, { startupVisibility: 0 }).then((): void => {")],
+    ['startPetAbility drops the synchronous-failure reset',
+      s => s.replace('    } catch (e) {\n      this.petStarted = false;', '    } catch (e) {')],
     ['Back skips the pre-destroy tray removal',
       s => s.replace("        this.removeTrayIfLastWindow('Back');\n        return false;", '        return false;')],
     ['tray removal ignores the window ledger',

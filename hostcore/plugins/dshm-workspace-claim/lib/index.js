@@ -43,7 +43,7 @@
  *
  * @module dshm-workspace-claim
  */
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 
 /** Stable Loader identity. */
@@ -75,8 +75,20 @@ function isOurRow(recorded, claimed) {
 	const b = String(claimed || "").replace(/[\\/]+$/, "");
 	if (a.length === 0 || b.length === 0) return false;
 	if (a === b) return true;
-	const tail = "/" + b.split(/[\\/]+/).filter((seg) => seg.length > 0).slice(-2).join("/");
-	return tail.length > 1 && a.endsWith(tail);
+	/* 只接受 realpath 后完整相等：不再用末两段后缀匹配，否则用户自己的
+	 * .../Documents/Download/<包名> 会被误判成认领目录并被删行。 */
+	try {
+		if (realpathSync(a) === realpathSync(b)) return true;
+	} catch {
+		/* 路径不存在时退回下面的固定形态判定。 */
+	}
+	/* 测试/离线环境里注册表路径可能不存在，或两边挂载前缀不同。此时只允许
+	 * 设备固定形态的完整前缀，绝不再放行任意 `.../Download/<包名>`
+	 * （否则用户自建 Documents/Download/<包名> 会被误删）。 */
+	const tailMatch = b.match(/(?:^|\/)(Download\/[^/]+)$/);
+	const tail = tailMatch ? tailMatch[1] : "";
+	if (tail.length === 0) return false;
+	return a === `/storage/Users/currentUser/${tail}` || a === `/data/storage/Users/currentUser/${tail}`;
 }
 
 /**

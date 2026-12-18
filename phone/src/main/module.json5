@@ -84,21 +84,22 @@
         }
       },
       /*
-       * 【移动版权限面：固定 9 条】
+       * 【移动版权限面：11 条】
        *
-       * 本移动包的 `requestPermissions` 固定为以下 9 条：
+       * 本移动包的 `requestPermissions` 为以下 11 条：
        *   INTERNET / KEEP_BACKGROUND_RUNNING / FILE_ACCESS_PERSIST /
        *   STORE_PERSISTENT_DATA / VIBRATE / READ_PASTEBOARD / MICROPHONE /
        *   GET_NETWORK_INFO / RUNNING_LOCK / USE_FLOAT_BALL / PRIVACY_WINDOW
-       * 其中需要 ACL 审批的只有 `READ_PASTEBOARD`；`VIBRATE`、`FILE_ACCESS_PERSIST`
-       * 是 normal / system_grant，`MICROPHONE` 是 normal / user_grant。
+       * 其中需要 Profile ACL 的是 `READ_PASTEBOARD`、`USE_FLOAT_BALL`；
+       * `VIBRATE`、`FILE_ACCESS_PERSIST` 是 normal / system_grant，
+       * `MICROPHONE` 是 normal / user_grant。
        * `GET_NETWORK_INFO` / `RUNNING_LOCK` 是 normal / system_grant。
        * HAP 包内原生库不需要 `ALLOW_EXTERNAL_NATIVE_CODE`，本应用不申请。
-       * `MICROPHONE` 与 `READ_PASTEBOARD` 还需要在用户操作时做运行时授权。
-       * 任何第 10 条权限都不得加入：ACL 未获批准时声明受限权限会让整包按
-       * `PERMISSION_ACL_RULE` 拒装。
+       * `MICROPHONE`、`READ_PASTEBOARD` 还需要在用户操作时做运行时授权。
+       * 受限权限（ACL/manual_settings）必须先在 AGC 获得批准并写入发布 Profile，
+       * 否则声明会让整包按 `PERMISSION_ACL_RULE` 拒装；新增权限前先核对官方设备支持与 Profile。
        *
-       * 【9 条够不够用：够，但要知道边界】移动权限包的宿主域是 `u:r:debug_hap:s0`（降级域），
+       * 【11 条够不够用：够，但要知道边界】移动权限包的宿主域是 `u:r:debug_hap:s0`（降级域），
        * 两条实测结论（2026-10-14，设备内嵌 python 桥逐条探针）：
        *   · 应用数据区里的 ELF **不能 `execve`**（`ash`/`bash`/`rg`/`python3` 全 `EPERM`）
        *     ⇒ 需要"起进程"的路线一律改**进程内**等价实现（`docs/115` 的解包、插件的

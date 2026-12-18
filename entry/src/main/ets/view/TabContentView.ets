@@ -22,7 +22,7 @@
  */
 
 import { ActionNotice, AgentPresetRow, CoreViewState, CredentialItem, FileNode, FilePreview, Fs, HostRecord, HubPhase, LayoutMode, ModelOption, ModelSelection, NavTab, PendingItem, PluginItem, SessionHub, SessionListItem, SettingGroup, SkillRow, Sp, StackPage, WorkspaceItem, aboutInfo, projectGeneralGroups } from 'appstate';
-import type { PanelDescriptor, PiAiProviderView, SettingChoice, SettingItem } from 'appstate';
+import type { PanelDescriptor, PermissionOption, PiAiProviderView, SettingChoice, SettingItem } from 'appstate';
 import { PiAiSheetMode } from './PiAiProviderSheet';
 import { LocalPrefs } from 'platform';
 import { HubBanner } from './HubBanner';
@@ -101,7 +101,16 @@ export interface TabContentFacade {
   pendingWorkspacePick: boolean;
   setPendingWorkspacePick: (value: boolean) => void;
   permissionCurrent: string;
-  permissionOptions: string[];
+  permissionOptions: PermissionOption[];
+  permissionDefaultOptions: PermissionOption[];
+  permissionDefaultPreset: string;
+  permissionDefaultPresent: boolean;
+  permissionDefaultWritable: boolean;
+  permissionCatalogLoaded: boolean;
+  permissionSaving: boolean;
+  permissionError: string;
+  onSetDefaultPermission: (preset: string) => void;
+  onRefreshPermissionCatalog: () => void;
   plugins: PluginItem[];
   presetNote: string;
   presets: AgentPresetRow[];
@@ -225,6 +234,19 @@ export struct TabContentView {
         coreView: this.f.coreView,
         permissionCurrent: this.f.permissionCurrent,
         permissionOptions: this.f.permissionOptions,
+        permissionDefaultOptions: this.f.permissionDefaultOptions,
+        permissionDefaultPreset: this.f.permissionDefaultPreset,
+        permissionDefaultPresent: this.f.permissionDefaultPresent,
+        permissionDefaultWritable: this.f.permissionDefaultWritable,
+        permissionCatalogLoaded: this.f.permissionCatalogLoaded,
+        permissionSaving: this.f.permissionSaving,
+        permissionError: this.f.permissionError,
+        onSetDefaultPermission: (preset: string) => {
+          this.f.onSetDefaultPermission(preset);
+        },
+        onRefreshPermissionCatalog: () => {
+          this.f.onRefreshPermissionCatalog();
+        },
         coreNotice: this.f.coreNotice,
         onCoreAction: (id: string) => {
           this.f.onCoreAction(id);

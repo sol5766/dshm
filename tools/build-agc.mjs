@@ -27,7 +27,7 @@ import {
 import { assertPermissions, permissions } from './lib/permission-surface.mjs';
 import { hardRemove, prepareBuildCache, withBuildExclusions } from './lib/build-cache.mjs';
 import { runTool } from './lib/deveco-exec.mjs';
-import { toolEnv } from './lib/deveco-components.mjs';
+import { buildCommand, toolEnv } from './lib/deveco-components.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const APP_SCOPE_TEXT = readFileSync(join(ROOT, 'AppScope', 'app.json5'), 'utf8');
@@ -378,8 +378,8 @@ function validateApp(app) {
 
     const entryNames = zipNames(entryHap);
     const hspNames = zipNames(hsp);
-    /* ffmpeg 是 PC/2in1 档资产（RuntimePort 只在 nativeTerminalOnly 档注入 DSHM_PC_RESFILE_DIR）。
-       entry 现在同时承载 tablet + 2in1，因此必须随 entry 携带；共享 HSP 仍不得重复打包。 */
+    /* ffmpeg 是 PC/2in1 档资产（RuntimePort 只在 nativeTerminalOnly 档注入 DSHM_PC_RESFILE_DIR），
+       因此必须随 entry 携带；共享 HSP 不得重复打包。 */
     const ffmpegBins = entryNames.filter((name) =>
       /^resources\/resfile\/toolchain\/ffmpeg\/bin\/(ffmpeg|ffprobe)$/.test(name));
     const ffmpegLibs = entryNames.filter((name) =>
@@ -435,7 +435,7 @@ try {
   /* 随包 libnode 必须带 .codesign，否则 exec 域 dlopen 被拒（tools/sign-bundled-libs.mjs）。 */
   run(process.execPath, [join(ROOT, 'tools/sign-bundled-libs.mjs')]);
   /*
-   * 【2026-11-08】独立 `pc` 薄壳已并入 entry（entry=deviceTypes: tablet+2in1），
+   * 【2026-11-08】独立 `pc` 薄壳已并入 entry（entry=deviceTypes: 2in1），
    * 不再需要为第二份源码补 cpp 类型软链。保留 place-ffmpeg：目标已改为 entry。
    */
   run(process.execPath, [join(ROOT, 'tools/place-ffmpeg.mjs')]);
@@ -470,9 +470,15 @@ try {
    * 而 CLT 的 node 不在 PATH、devecocli 只装在 ~/.deveco/bin。runTool 内部用显式
    * node + realpath 后的 cli.js 起进程，调用方只关心"跑什么参数"。
    */
-  runTool('devecocli', [
-    'build', '--product', 'release', '--build-mode', 'release',
-  ], {
+  const cliArgs = ['build', '--product', 'release', '--build-mode', 'release'];
+  const hvigorArgs = ['--mode', 'project', '-p', 'product=release', '-p', 'buildMode=release', 'assembleApp'];
+  const useDevecocli = buildCommand('devecocli', cliArgs) !== null;
+  const buildTool = useDevecocli ? 'devecocli' : 'hvigor';
+  const buildArgs = useDevecocli ? cliArgs : hvigorArgs;
+  if (buildCommand(buildTool, buildArgs) === null) {
+    fail('找不到构建入口：既没有 devecocli，也没有 CLT 的 hvigor/bin/hvigorw');
+  }
+  runTool(buildTool, buildArgs, {
     env: withBuildExclusions(
       toolEnv(DEVECO_ROOT, { DEVECO_HOME: DEVECO_ROOT, DEVECO_SDK_HOME: SDK_HOME }), ROOT),
   });

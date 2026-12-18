@@ -169,8 +169,12 @@ export interface VersionCheck {
  *                 仅 computer-use 系列包的源码路径随上游目录迁移而变化（experimental → computer-use），
  *                 因此只需重生成上表并纳入矩阵，调用代码无需改动。
  *                 证据：.research/protocol/contracts-0.3.0-rc.2.json（compat-drift 零漂移）。
+ *   0.3.0-rc.4 —— 328 个端点、44 个流式；新增 userQuestions/holdTimeout 与
+ *                 userQuestions/watchTimeout（已挂入 approvals 可选能力），其余调用契约零漂移。
+ *                 证据：.research/protocol/contracts-0.3.0-rc.4.json（compat-drift 零漂移）。
  */
 const SUPPORTED_VERSIONS: string[] = [
+  '0.3.0-rc.4', // 328 个端点、44 个流式，新增 userQuestions 超时端点
   '0.3.0-rc.2', // 326 个端点、43 个流式，与 rc.1 调用契约逐条一致
   '0.3.0-rc.1', // 326 个端点、43 个流式，已离线核对调用契约
   '0.2.2-rc.4',

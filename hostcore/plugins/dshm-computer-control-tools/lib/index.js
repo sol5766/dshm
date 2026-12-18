@@ -25,11 +25,12 @@ export function computerControlToolsEnabled(env = process.env) {
   if (mode === 'force') return true;
   const form = String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
   /*
-   * desktop 正常注册；unknown/空串也注册（宿主形态探测失败时宁可让工具存在、
-   * 由 /dshm-computer-control/status 的 supported=false 返回明确错误，
-   * 也不要让 PC 静默缺少 computer_*）。phone/tablet/foldable 仍不注册。
+   * 2026-12-17：只有 2in1/PC 形态且由 entry 安装包启动才注册 computer_*。
+   * 双形态平板装 tablet 包时即使当前处于 PC 模式也不注册，避免出现点不动的
+   * 电脑控制按钮。单测/手动宿主可用 DSHM_COMPUTER_CONTROL_TOOLS=force 强制。
    */
-  return form === 'desktop' || form === '' || form === 'unknown';
+  const entryModule = String(env.DSHM_ENTRY_MODULE || '').trim().toLowerCase();
+  return form === 'desktop' && entryModule === 'entry';
 }
 
 async function hostBaseUrl() {
@@ -46,7 +47,16 @@ async function hostBaseUrl() {
   return baseUrl.replace(/\/+$/, '');
 }
 
-function postJson(baseUrl, body) {
+async function hostToken() {
+  const home = String(process.env.DSHM_HOME ?? '').trim();
+  if (home.length === 0) return '';
+  try {
+    const info = JSON.parse(await readFile(join(home, 'host-ready.json'), 'utf8'));
+    return typeof info.token === 'string' ? info.token : '';
+  } catch { return ''; }
+}
+
+function postJson(baseUrl, body, token) {
   return new Promise((resolvePromise, rejectPromise) => {
     let settled = false;
     let request = null;
@@ -67,7 +77,11 @@ function postJson(baseUrl, body) {
       port: url.port,
       path: url.pathname,
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'content-length': payload.length },
+      headers: {
+        'content-type': 'application/json',
+        'content-length': payload.length,
+        ...(token.length > 0 ? { 'x-dshm-token': token } : {}),
+      },
     }, (response) => {
       const chunks = [];
       response.on('data', (chunk) => chunks.push(chunk));
@@ -93,7 +107,7 @@ function textOf(value) {
 
 async function callTool(toolName, args) {
   const baseUrl = await hostBaseUrl();
-  const { status, body } = await postJson(baseUrl, { tool: toolName, args: args ?? {} });
+  const { status, body } = await postJson(baseUrl, { tool: toolName, args: args ?? {} }, await hostToken());
   if (status < 200 || status >= 300 || !body || typeof body !== 'object') {
     throw new Error(`电脑控制请求失败：HTTP ${status}`);
   }

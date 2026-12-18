@@ -1603,6 +1603,51 @@ function quarantineAfterBootFailure(profileDir, homeDir, io) {
   } catch (e) {
     acts.push(`隔离半残包目录失败：${e.message}`);
   }
+  /*
+   * 反馈 #18：启动失败原因是“核心服务缺失”（如 sessionController 缺席）时，
+   * 自动停用最近启用的非内置用户行（写 boot-rescue 兼容标记，保留原配置可恢复），
+   * 打破“装一个插件后重启半砖、清数据才能恢复”的循环。
+   */
+  if (/核心服务缺失/.test(detail)) {
+    try {
+      const rowsPath = path.join(profileDir, USER_ROWS_FILENAME);
+      if (fs.existsSync(rowsPath)) {
+        const original = fs.readFileSync(rowsPath, 'utf8');
+        const lines = original.split('\n');
+        let candidateId = '';
+        for (let i = 0; i < lines.length; i += 1) {
+          const m = /^-\s+id:\s*(.+?)\s*$/.exec(lines[i]);
+          if (!m) continue;
+          let id = m[1].trim();
+          if ((id.startsWith("'") && id.endsWith("'")) || (id.startsWith('"') && id.endsWith('"'))) {
+            id = id.slice(1, -1);
+          }
+          if (!id || id.startsWith('@deepseek-ai/') || id === 'dshm-boot-rescue') continue;
+          let disabled = false;
+          for (let j = i + 1; j < lines.length; j += 1) {
+            if (/^-\s+id:/.test(lines[j])) break;
+            if (/^\s+disabled:\s*(true|false)\s*$/.test(lines[j])) disabled = /true/.test(lines[j]);
+          }
+          if (!disabled && !original.includes(`# [dshm-boot-rescue] disabled ${id}`)) candidateId = id;
+        }
+        if (candidateId.length > 0) {
+          const quoted = "'" + candidateId.replace(/'/g, "''") + "'";
+          const block = `${original.endsWith('\n') || original.length === 0 ? '' : '\n'}`
+            + `# [dshm-boot-rescue] disabled ${candidateId}\n- id: ${quoted}\n  disabled: true\n`;
+          const verdict = checkOverlayText(block);
+          if (verdict.ok) {
+            fs.writeFileSync(`${rowsPath}.dshm-auto-rescue.bak`, original, 'utf8');
+            fs.writeFileSync(rowsPath, original + block, 'utf8');
+            acts.push(`已自动停用最近启用的非内置用户插件行：${candidateId}（原行已备份到 .dshm-auto-rescue.bak）`);
+          } else {
+            acts.push(`自动停用用户插件行被护栏拦下：${verdict.reason}`);
+          }
+        }
+      }
+    } catch (e) {
+      acts.push(`自动停用最近用户插件行失败：${e.message}`);
+    }
+  }
   // 启动失败可能来自无关原因（网络、存储、系统 API 等），不能据此清空插件清单。
   // rows/package.json/home patch 保持原样；composeUserRows 与 sanitizeDependencies
   // 会在启动时逐项检查并跳过确知不可加载的引用。

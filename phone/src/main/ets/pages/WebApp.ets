@@ -49,6 +49,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback } from '@kit.ArkUI';
 import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
+import { ComputeView } from '../common/ComputeView';
 import { BRAND_SHIM_JS } from 'dshcompat';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
@@ -5013,7 +5014,24 @@ struct WebApp {
    * 不可信输入（页面脚本可伪造桥调用）。这里用 platform 的 isOpenableUrl 复校，
    * 非 http(s) 一律拒绝 —— 绝不把 file:// 之类交给 openLink。
    */
+  /** 仅允许应用自身主页面（与 launchUrl 同 origin）调用敏感桥方法。 */
+  private isTrustedBridgeCaller(): boolean {
+    try {
+      const local = /^http:\/\/127\.0\.0\.1:[0-9]+(?=\/|$)/.exec(this.launchUrl);
+      if (local === null) {
+        return false;
+      }
+      const caller: string = this.controller.getLastJavascriptProxyCallingFrameUrl();
+      return caller === local[0] || caller.startsWith(local[0] + '/');
+    } catch (err) {
+      return false;
+    }
+  }
+
   private openExternal(url: string, mode: string): void {
+    if (!this.isTrustedBridgeCaller()) {
+      return;
+    }
     const target: string = typeof url === 'string' ? url.trim() : '';
     if (target.length === 0) {
       return;
@@ -5074,30 +5092,17 @@ struct WebApp {
     if (u.length === 0) {
       return false;
     }
-    let rest: string = '';
-    if (u.startsWith('https://')) {
-      rest = u.substring(8);
-    } else if (u.startsWith('http://')) {
-      rest = u.substring(7);
-    } else {
+    const httpPrefix: boolean = u.startsWith('https://') || u.startsWith('http://');
+    if (!httpPrefix) {
       return false;
     }
-    const authority: string = rest.split('/')[0];
-    const hostPort: string = authority.split('@').pop() ?? authority;
-    let host: string = hostPort;
-    if (host.startsWith('[')) {
-      const close: number = host.indexOf(']');
-      host = close > 0 ? host.substring(0, close + 1) : host;
-    } else {
-      const colon: number = host.indexOf(':');
-      if (colon >= 0) {
-        host = host.substring(0, colon);
-      }
-    }
-    if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') {
-      return false;
-    }
-    return true;
+    /* 只有与 launcher 的 origin（含端口）完全相同才算应用内；不能信任任意回环端口。 */
+    const own: string = this.launchUrl.trim().toLowerCase();
+    const ownCut: number = own.indexOf('/', own.indexOf('//') + 2);
+    const ownOrigin: string = ownCut > 0 ? own.substring(0, ownCut) : own;
+    const cut: number = u.indexOf('/', u.indexOf('//') + 2);
+    const targetOrigin: string = cut > 0 ? u.substring(0, cut) : u;
+    return targetOrigin !== ownOrigin;
   }
 
   private launchExternal(url: string): void {
@@ -5137,6 +5142,9 @@ struct WebApp {
    * 造了也拦不住真越权，只会让合法路径被误拒。
    */
   private openFilePreview(path: string): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return 'denied';
+    }
     const target: string = typeof path === 'string' ? path.trim() : '';
     if (target.length === 0) {
       hilog.warn(DOMAIN, TAG, '系统预览被拒（空路径）');
@@ -5181,6 +5189,9 @@ struct WebApp {
 
   /** 在系统文件管理界面中定位到当前预览文件；实现契约见 platform/FilePreview.ets。 */
   private openFileLocation(path: string): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return 'denied';
+    }
     const target: string = typeof path === 'string' ? path.trim() : '';
     const ctx = this.getUIContext().getHostContext();
     if (ctx === undefined) {
@@ -6839,9 +6850,9 @@ struct WebApp {
      * diag-web-permission 记 `loopback=false => DENY (not-mic-or-not-loopback)`）。
      * 抽成纯函数后由 check-layout-fixtures.mjs 覆盖，同类回归不会再溜过去。
      */
-    const loopback: boolean = isLoopbackOrigin(origin);
+    const loopback: boolean = isLoopbackOrigin(origin, this.launchUrl);
 
-    if (!shouldGrantWebPermission(origin, requested)) {
+    if (!shouldGrantWebPermission(origin, requested, this.launchUrl)) {
       req.deny();
       this.logWebPermission(origin, requested, wantsAudio, loopback, false,
         loopback ? 'not-audio-only' : 'not-loopback');
@@ -8150,6 +8161,8 @@ struct WebApp {
 
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
+      /* ArkWeb 计算视图（PR #26）：1×1 常驻，superfast_js 使用。 */
+      ComputeView()
 
       /*
        * 【沉浸光感（ohos.arkui.UIMaterial，API 26）最小试探结论 —— 2026-10-11，未采用】

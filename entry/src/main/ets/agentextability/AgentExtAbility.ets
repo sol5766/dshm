@@ -34,9 +34,14 @@
 import { AgentExtensionAbility, common, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import fs from '@ohos.file.fs';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-A2A';
+
+interface AgentPairHandshake {
+  token?: string;
+}
 
 export default class AgentExtAbility extends AgentExtensionAbility {
   /** 连接代理（onConnect 保存、onDisconnect 清理；供将来主动推送用） */
@@ -53,8 +58,27 @@ export default class AgentExtAbility extends AgentExtensionAbility {
 
   onAuth(proxy: common.AgentHostProxy, handshakeData: string): void {
     hilog.info(DOMAIN, TAG, 'DSHM-A2A onAuth len=%{public}d', handshakeData.length);
+    let expected: string = '';
     try {
-      // 首版放行（本地联调）；平台联调阶段按 A2A 握手规范校验后回 authorize
+      const path: string = `${this.context.filesDir}/agentext-pair-token`;
+      if (fs.accessSync(path)) {
+        expected = fs.readTextSync(path).trim();
+      }
+    } catch (err) {
+      expected = '';
+    }
+    let provided: string = '';
+    try {
+      const parsed = JSON.parse(handshakeData) as AgentPairHandshake;
+      provided = typeof parsed.token === 'string' ? parsed.token : '';
+    } catch (err) {
+      provided = '';
+    }
+    if (expected.length < 16 || provided !== expected) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-A2A onAuth 拒绝：缺少或错误的配对令牌');
+      return;
+    }
+    try {
       proxy.authorize('{"code":0,"msg":"accepted"}');
     } catch (err) {
       const e = err as BusinessError;

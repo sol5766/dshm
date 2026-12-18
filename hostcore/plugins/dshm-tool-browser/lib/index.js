@@ -140,8 +140,8 @@ function clampTimeoutSec(value) {
  * @returns 客户端数组（读不到时抛错，由调用方决定是否吞）。
  */
 async function statusClients() {
-  const { baseUrl } = await bridgeEndpoint();
-  const raw = await getJson(`${baseUrl}/dshm-browser/status`, 5000);
+  const { baseUrl, token } = await bridgeEndpoint();
+  const raw = await getJson(`${baseUrl}/dshm-browser/status?token=${encodeURIComponent(token)}`, 5000);
   return Array.isArray(raw.clients) ? raw.clients : [];
 }
 
@@ -198,8 +198,8 @@ async function ensureClient(launchUrl, options = {}) {
 
 /** 读一次宿主浏览器桥状态（含扩展客户端与 ArkWeb 浏览器面心跳）。 */
 async function browserStatusRaw(timeoutSec = 30) {
-  const { baseUrl } = await bridgeEndpoint();
-  return getJson(`${baseUrl}/dshm-browser/status`, (timeoutSec + 10) * 1000);
+  const { baseUrl, token } = await bridgeEndpoint();
+  return getJson(`${baseUrl}/dshm-browser/status?token=${encodeURIComponent(token)}`, (timeoutSec + 10) * 1000);
 }
 
 /** 调一次桥；返回 Bridge/ArkWeb 侧 result 原样 JSON。 */
@@ -209,6 +209,9 @@ async function invokeTool(tool, args, timeoutSec) {
   const clients = status && Array.isArray(status.clients) ? status.clients : [];
   const arkweb = status && status.arkweb && typeof status.arkweb === 'object' ? status.arkweb : null;
   const arkwebAvailable = !!(arkweb && arkweb.available === true);
+  if (tool === 'screenshot' && arkweb && arkweb.mounted === true && arkweb.active !== true) {
+    throw new Error('browser_screenshot：内置浏览器当前未显示（active=false）。请先用 browser_navigate 让浏览器面显示，或切回浏览器页后再截图。');
+  }
   if (clients.length === 0 && !arkwebAvailable && desktop) {
     /* PC 上没有可用浏览器面时保留旧行为：拉起海泰扩展并等它回连。 */
     const target = tool === 'navigate' && typeof args.url === 'string'
@@ -262,8 +265,12 @@ async function runStatus(args) {
     .map((c) => `${c.id}: ${(c.info && c.info.displayName) || '?'} v${(c.info && c.info.extensionVersion) || '?'}`)
     .join('; ');
   const arkDetail = arkweb && arkweb.available === true
-    ? `arkweb=${arkweb.active ? 'active' : 'ready'}${arkweb.url ? ' ' + String(arkweb.url).slice(0, 120) : ''}`
-    : 'arkweb=unavailable';
+    ? `arkweb=${arkweb.active ? 'active' : 'ready'}`
+      + `(mounted=${arkweb.mounted === true} ready=${arkweb.ready === true} active=${arkweb.active === true})`
+      + `${arkweb.url ? ' ' + String(arkweb.url).slice(0, 120) : ''}`
+    : `arkweb=unavailable(available=false mounted=${arkweb ? arkweb.mounted === true : false}`
+      + ` ready=${arkweb ? arkweb.ready === true : false} active=${arkweb ? arkweb.active === true : false}`
+      + `${arkweb && arkweb.statusReason ? ` reason=${arkweb.statusReason}` : ''})`;
   return {
     ok: raw.ok === true,
     connected: clients.length + (arkweb && arkweb.available === true ? 1 : 0),

@@ -259,3 +259,4 @@ export type { ScanPersistedFile } from './system/DocumentScan';
 // 启动分段标记（docs/201 §3-P2）：S0–S7 双时间戳 + JSONL，供启动耗时取证与回归对比。
 export { StartupPhase, startupMarks } from './diagnostics/StartupMarks';
 export { Border, Breakpoint, Dur, Fs, Lh, Radius, SemanticColor, Sp, Sz } from './ui/Tokens';
+export { WEB_TITLE_SURFACE_JS } from './window/WebTitleSurface';

@@ -6,7 +6,8 @@
  *   ① 文件桥路径/文件名与 :cua 启动链（host ↔ ArkTS ↔ EntryAbility）一致；
  *   ② op 白名单只有输入注入类原子动作，没有 shell/文件 destructive 动作；
  *   ③ computer_* 工具名在 host 与插件两侧完全一致（16 个），面板有开关/权限入口；
- *   ④ 两条新权限只进 entry（2in1），tablet/phone 不得声明；不申请替代型权限；
+ *   ④ CONTROL_DEVICE 与 CUSTOM_SCREEN_CAPTURE 只进 entry（2in1）；
+ *      tablet/phone 不启用电脑控制，不得声明；不申请替代型权限；
  *   ⑤ 发布 Profile 含 CONTROL_DEVICE；CUSTOM_SCREEN_CAPTURE 按 SDK 为 user_grant/normal；
  *   ⑥ 技能只在 HSP 一份，且不含绕过本工具面的指令。
  *
@@ -123,7 +124,10 @@ function evaluate(f) {
   // ③ 工具名 / 面板
   need(JSON.stringify(f.hostTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C1 host 工具名与 16 项契约不符：' + f.hostTools.join(','));
   need(JSON.stringify(f.pluginTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C2 插件工具名与 16 项契约不符：' + f.pluginTools.join(','));
-  need(f.plugin.includes("'/dshm-computer-control/tool'") && f.plugin.includes('DSHM_DEVICE_FORM'), 'C3 插件转发/桌面门禁缺失');
+  need(f.plugin.includes("'/dshm-computer-control/tool'") && f.plugin.includes('DSHM_DEVICE_FORM')
+    && f.plugin.includes('DSHM_ENTRY_MODULE'), 'C3 插件转发/桌面门禁缺失（需同时判定形态与 entry 安装包）');
+  need(f.host.includes('DSHM_ENTRY_MODULE') && /supported\s*=\s*deviceForm\s*===\s*'desktop'\s*&&\s*entryModule\s*===\s*'entry'/.test(f.host),
+    'C3b host 电脑控制必须同时要求 desktop 形态与 entry 安装包');
   need(f.panel.includes('/dshm-computer-control/status') && f.panel.includes('/dshm-computer-control/settings')
     && f.panel.includes('本机电脑控制（CUA）') && f.panel.includes('去开启') && f.panel.includes('启用电脑控制'),
     'C4 设备与连接面板缺 CUA 状态/开关/权限入口');
@@ -165,6 +169,7 @@ if (SELF_TEST) {
   const mutations = [
     ['M1 entry 少 CONTROL_DEVICE', (f) => ({ ...f, entryPerms: f.entryPerms.filter((p) => p !== 'ohos.permission.CONTROL_DEVICE') })],
     ['M2 tablet 误声明 CUSTOM_SCREEN_CAPTURE', (f) => ({ ...f, tabletPerms: [...f.tabletPerms, 'ohos.permission.CUSTOM_SCREEN_CAPTURE'] })],
+    ['M2b phone 误声明 CONTROL_DEVICE', (f) => ({ ...f, phonePerms: [...f.phonePerms, 'ohos.permission.CONTROL_DEVICE'] })],
     ['M3 op 混入 shell', (f) => ({ ...f, opCases: [...f.opCases, 'shell'] })],
     ['M4 插件工具名缺失', (f) => ({ ...f, pluginTools: f.pluginTools.slice(0, -1) })],
     ['M5 Profile 丢 ACL', (f) => ({ ...f, profileRaw: f.profileRaw.replaceAll('CONTROL_DEVICE', '') })],

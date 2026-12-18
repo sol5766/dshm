@@ -31,7 +31,7 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, ConfigurationConstant, contextConstant, StartOptions, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -45,6 +45,7 @@ import { DshHost, NodeRuntime, probeNativeBindings, resolveHostDataDir, resolveH
 import { preverifyBundledCore } from 'hostruntime';
 import type { BundledCoreVerification, HostModulePaths, HostStartResult, OpResult } from 'hostruntime';
 // HMS 语音识别桥（ArkTS 侧）：轮询 Host 写的请求文件并调 speechRecognizer
+import { BackgroundTransfer } from 'platform';
 import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBridge';
 // 外开桥（ArkTS 侧）：轮询 Host 写的请求文件并调 openLink —— browser 工具在浏览器未启动时
 // 经它拉起浏览器（与登录"外开授权页"同一条系统路径，见 ../system/OpenLinkBridge.ets 头注）
@@ -120,7 +121,8 @@ const TAG: string = 'entry/ability';
  */
 function isTabletDevice(): boolean {
   try {
-    return readDeviceFacts().form === FormFactor.TABLET;
+    const facts = readDeviceFacts();
+    return facts.rawType === 'tablet' || facts.form === FormFactor.TABLET;
   } catch (e) {
     return false;
   }
@@ -653,6 +655,8 @@ export default class EntryAbility extends UIAbility {
    * 释放时机：`onDestroy`。申请失败只降级（日志警告），不阻断任何功能。
    */
   private keepAlive: KeepAlive = new KeepAlive();
+  /** 系统已报告危急内存：禁止再申请后台保活，直到下次冷启动（反馈 #6）。 */
+  private memoryCritical: boolean = false;
   /** 屏幕亮灭监听是否已注册（只注册一次）。 */
   private screenWatcherReady: boolean = false;
   /** 屏幕亮灭订阅句柄（保持引用，注销时要用）。 */
@@ -1585,9 +1589,10 @@ export default class EntryAbility extends UIAbility {
    * 启动期快照里 ArkWeb 是"主进程 + **2 个** :render"；多渲染进程模式下每个 Web 组件
    * 各起一个渲染子进程，常驻内存与 GPU 资源都翻倍。
    *
-   * 【本档只做一件事】把 ArkWeb 切到**单渲染进程**（`RenderProcessMode.SINGLE`）。
-   * 本应用只有一两个 Web 组件、没有渲染隔离需求，单进程可少一个 :render 的常驻与重复
-   * GPU 资源。API 12 起可用，低版本直接跳过（不阻断启动）。
+   * 【本档只做一件事】把 ArkWeb 切到**多渲染进程**（`RenderProcessMode.MULTIPLE`）。
+   * PR #26 起平板同样挂载 1×1 ComputeView（superfast_js 计算页），必须与 UI 分渲染
+   * 进程，防止计算页崩溃/死循环带走整个工作台；代价是每个 Web 一个 :render。
+   * API 12 起可用，低版本直接跳过（不阻断启动）。
    *
    * 【为什么必须在 Web 创建之前】该 API 是静态配置，Web 组件初始化后再调不保证生效。
    * 故调用点放在 `onCreate` 最前面（早于任何页面/窗口创建）。
@@ -1596,9 +1601,14 @@ export default class EntryAbility extends UIAbility {
     try {
       const api: number = deviceInfo.sdkApiVersion;
       if (api >= 12) {
-        webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.SINGLE);
-        hilog.info(DOMAIN, TAG, 'Web 渲染进程模式 = 单进程（sdkApi=%{public}d）', api);
-        writeMemDiag(this.context.filesDir, `web-render-mode=single api=${api}`);
+        if (!webEngineWarmed) {
+          webEngineWarmed = true;
+          webview.WebviewController.initializeWebEngine();
+        }
+        webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.MULTIPLE);
+        const mode: number = webview.WebviewController.getRenderProcessMode();
+        hilog.info(DOMAIN, TAG, 'Web 渲染进程模式 = 多进程（mode=%{public}d, sdkApi=%{public}d）', mode, api);
+        writeMemDiag(this.context.filesDir, `web-render-mode=multiple mode=${mode} api=${api}`);
       } else {
         writeMemDiag(this.context.filesDir, `web-render-mode=skip api=${api}`);
       }
@@ -1640,7 +1650,19 @@ export default class EntryAbility extends UIAbility {
       writeMemDiag(this.context.filesDir, `trim-fail ${err.message}`);
     }
     if (critical) {
+      this.memoryCritical = true;
       markMemCritical(this.context.filesDir, 'onMemoryLevel=critical');
+      try {
+        this.handheldKeepAliveHeld = false;
+        this.keepAliveGeneration++;
+        this.keepAlive.forceRelease().catch((err: BusinessError) => {
+          hilog.warn(DOMAIN, TAG, '危急内存释放保活失败：%{public}s', err.message);
+        });
+        writeMemDiag(this.context.filesDir, 'keepalive=force-release(memory-critical)');
+      } catch (e) {
+        const err = e as BusinessError;
+        writeMemDiag(this.context.filesDir, `keepalive-release-fail ${err.message}`);
+      }
     }
   }
 
@@ -1657,6 +1679,10 @@ export default class EntryAbility extends UIAbility {
     this.setupContinueImport(want);
     this.handleSpeechProbeWant(want);
     this.handleAuthReturnWant(want);
+    if (this.launchParams.kind === WindowKind.MAIN) {
+      // 托盘后台进程 / 任务栏等经 startAbility 唤回已有主实例：窗口可能仍是最小化状态
+      this.ensureWindowShown();
+    }
     if (this.windowId.length > 0) {
       // 会话被改名后再从通知点进来，任务栏/诊断页里的标签要跟上
       relabelWindow(this.windowId, this.ledgerLabel());
@@ -2229,6 +2255,8 @@ export default class EntryAbility extends UIAbility {
        * 只在主窗申请：与会话窗共享同一进程，一个长时任务就够；
        * 每个实例各申请一次会让引用计数虚高、且系统侧重复登记。
        */
+      BackgroundTransfer.init();
+      this.keepAlive.onTransferEvent = (event: string): void => BackgroundTransfer.record(event);
       this.keepAlive.attach(this.context);
       /*
        * 【2026-10-16：长时任务按**平台 + 时机**分开申请】
@@ -2991,7 +3019,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   private maybeAcquireHandheldKeepAlive(): void {
-    if (!isHandheldForm() || this.handheldKeepAliveHeld) {
+    if (!isHandheldForm() || this.handheldKeepAliveHeld || this.memoryCritical) {
       return;
     }
     let busy: boolean = false;
@@ -3090,6 +3118,21 @@ export default class EntryAbility extends UIAbility {
   }
 
   /**
+   * 发布完成通知前释放「手持档本轮后台保活」；PC/2in1 档不得调用（见 publishNotice）。
+   *
+   * 与 `releaseHandheldKeepAlive()` 同源（先递增代次作废在途申请，再按 held 释放），
+   * 区别只在于返回 Promise，让通知排在释放之后发出。
+   */
+  private releaseHeldHandheldKeepAlive(): Promise<void> {
+    this.keepAliveGeneration++;
+    if (!this.handheldKeepAliveHeld) {
+      return Promise.resolve();
+    }
+    this.handheldKeepAliveHeld = false;
+    return this.keepAlive.release().catch((_e: BusinessError) => { });
+  }
+
+  /**
    * 注册屏幕亮灭监听（2026-10-31，docs/326）。
    *
    * 【为什么必须监听屏幕】手持档的长时任务是 `DATA_TRANSFER`，官方契约是
@@ -3164,6 +3207,15 @@ export default class EntryAbility extends UIAbility {
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）
     /* 第二个参数 false = "正在离开前台"：手持档在这条链上一律不碰系统状态栏（见函数头注）。 */
     this.reassertWindowChrome('background', false);
+    /*
+     * 反馈 #38：平板与手机共用「后台继续任务」开关；关闭后切后台不申请保活，
+     * 不再把空闲/已禁用状态下的长时任务通知挂出来。
+     */
+    if (!BackgroundTransfer.enabled()) {
+      this.keepAlive.noteBackground(false);
+      this.releaseHandheldKeepAlive();
+      return;
+    }
     this.maybeAcquireHandheldKeepAlive();
   }
 
@@ -3282,15 +3334,15 @@ export default class EntryAbility extends UIAbility {
         moduleName: this.context.abilityInfo.moduleName
       };
       /*
-       * 【2026-12-07 启动闪双窗修复】裸 startAbility 会让 PetAbility 的宿主主窗按系统
-       * 默认尺寸先显示出来（直到 setup() 才缩成 24×24），启动期闪出第二个整窗。
-       * STARTUP_HIDE 让宿主窗起即隐藏，由 PetAbility.setup() 在缩窗、摆位完成后自行
-       * showWindow（与 StatusBarTray.hold 拉托盘后台 Ability 的既有写法同一模式）。
+       * 【2026-12-18 自动拉起修复】这里曾用 StartOptions.startupVisibility = STARTUP_HIDE
+       * 来避免启动闪双窗，但没有同时给 processMode。平台 NAPI 解析 StartOptions 时，
+       * 只要出现 startupVisibility 就要求同时有 processMode（UnwrapProcessOptions），
+       * 缺了会同步抛 invalid startOptions，被外层 catch 吞成「dsh-pet 桌面宿主启动异常」，
+       * PetAbility 永远拉不起来。ProcessMode 的公开取值都会新建进程或绑定托盘，而
+       * PetAbility 必须与 EntryAbility 同进程共享 AppStorage（dshLastHostUrl/dshLastHostToken），
+       * 所以这里退回裸 Want 启动。防闪双窗需另做跨进程 URL/Token 传递后再启用 STARTUP_HIDE。
        */
-      const options: StartOptions = {
-        startupVisibility: contextConstant.StartupVisibility.STARTUP_HIDE
-      };
-      this.context.startAbility(want, options).then((): void => {
+      this.context.startAbility(want).then((): void => {
         hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
       }).catch((e: BusinessError): void => {
         this.petStarted = false;
@@ -3298,7 +3350,8 @@ export default class EntryAbility extends UIAbility {
       });
     } catch (e) {
       this.petStarted = false;
-      hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常');
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常：%{public}d %{public}s', err.code, err.message);
     }
   }
 
@@ -3443,7 +3496,7 @@ export default class EntryAbility extends UIAbility {
     // 它无论成败都会把 `installed` 归零（见 StatusBarTray.remove）。
     StatusBarTray.subscribeBgTerminating(() => {
       this.exitApp('托盘后台进程被系统结束');
-    });
+    }, this.context.applicationInfo.name);
   }
 
   /** 把应用（连同最小化的主窗）唤到前台。托盘左键用。 */
@@ -3905,12 +3958,18 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
    * 【失败只降级】任何一步失败都只记日志：最坏情况就是"没有沉浸"，不会影响窗口可用性。
    */
   private enterTabletImmersive(): void {
-    if (!isHandheldForm()) {
+    if (!isTabletDevice()) {
       return;
     }
     const win: window.Window | undefined = this.mainWindow;
     if (win === undefined) {
       return;
+    }
+    // Edge 在普通平板模式也上报 desktopForced。仅在非自由窗口接管系统栏。
+    if (!isHandheldForm()) {
+      try {
+        if (win.isInFreeWindowMode() || win.getWindowStatus() === window.WindowStatusType.FLOATING) { return; }
+      } catch (_) { return; }
     }
     const target: window.Window = win;
     /*
@@ -4025,8 +4084,17 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
        * 官方建议"任务结束 → 停止长时任务 → 再发完成通知"。这里对完成类先 release
        * （前台时 release 是无害的空操作），发布成功与否都不影响主流程。
        */
-      const releaseFirst: Promise<void> = isDone
-        ? this.keepAlive.release().catch((_e: BusinessError) => { })
+      /*
+       * 【2026-12-17 修复：PC/2in1 任务完成即失去保活 ⇒ 后台被冻结/回收】
+       * 旧写法对完成类通知无条件 `keepAlive.release()`。PC/2in1 的长时任务是在
+       * `onWindowStageCreate` 里申请的一次常驻 TASK_KEEPING（refs 只有 1），这里 release
+       * 会把引用计数减到 0 ⇒ stopBackgroundRunning ⇒ 任务一跑完就失去保活，进程在后台
+       * 被系统冻结、恢复时 Host 连接已断，呈现为「任务跑完就断开、托盘图标还在但点不开」。
+       * 因此只有手持档（按后台周期申请/释放本轮保活）才在完成通知前释放；
+       * PC/2in1 保持常驻保活，直到 Ability onDestroy 时由 forceRelease 统一回收。
+       */
+      const releaseFirst: Promise<void> = isDone && isHandheldForm()
+        ? this.releaseHeldHandheldKeepAlive()
         : Promise.resolve();
       releaseFirst.then(() => {
         this.notifier.publish(draft).then((id: number) => {

@@ -68,6 +68,7 @@ export const FORWARDED_EVENTS: ForwardedEvent[] = [
   { event: 'cordis/inspect-query', mode: ForwardedEventMode.EMIT, purpose: '插件检视查询 → 插件页（当前未接入）' },
   { event: 'cordis/inspect-query-resolved', mode: ForwardedEventMode.EMIT, purpose: '插件检视已决 → 插件页（当前未接入）' },
   { event: 'llm/adapters-updated', mode: ForwardedEventMode.EMIT, purpose: '模型适配器变化 → 模型页刷新' },
+  { event: 'permission-presets/catalog-changed', mode: ForwardedEventMode.EMIT, purpose: '权限预设目录变化 → 权限选项刷新' },
   { event: 'settings/document-updated', mode: ForwardedEventMode.EMIT, purpose: '设置文档变化 → 设置页刷新' },
   { event: 'user-questions/request', mode: ForwardedEventMode.WATERFALL, purpose: '**用户提问 → 提问卡**（需应答）' }
 ];
@@ -102,6 +103,8 @@ export const EVENT_CREDENTIALS_REFERENCE_UPDATED: string = 'credentials/referenc
 export const EVENT_LLM_ADAPTERS_UPDATED: string = 'llm/adapters-updated';
 /** 斜杠命令集变化 */
 export const EVENT_COMMANDS_CHANGE: string = 'commands/change';
+/** 权限预设目录变化（官方 permission-presets 插件转发事件） */
+export const EVENT_PERMISSION_CATALOG_CHANGED: string = 'permission-presets/catalog-changed';
 /** 目标激活状态变化 */
 export const EVENT_GOAL_ACTIVATION_CHANGED: string = 'goal/activation-changed';
 

@@ -177,7 +177,7 @@ import {
  * 原因：`HubSnapshot` / `HubSubscriber` 在 appstate 里是 `export type` 导出的类型，
  * 与值导入分开写更贴近 ArkTS 的类型/值导入区分。
  */
-import type { AttachOutcome, PluginInventoryTotals, CredentialWriteResult, HubSnapshot, HubSubscriber, InputModality, LayoutDecision, LayoutInput, ModalityEvidence, NavState, NavigationState, OverlayState, PiAiFieldCheck, PiAiModelRow, PiAiProviderView, PluginRow, SessionJob, SessionStatsInput, SettingChoice, SettingInputResult, SettingItem, SettingsKeyParts, SettingsWriteResult, TabSelection } from 'appstate';
+import type { AttachOutcome, PluginInventoryTotals, CredentialWriteResult, HubSnapshot, HubSubscriber, InputModality, LayoutDecision, LayoutInput, ModalityEvidence, NavState, NavigationState, OverlayState, PermissionOption, PiAiFieldCheck, PiAiModelRow, PiAiProviderView, PluginRow, SessionJob, SessionStatsInput, SettingChoice, SettingInputResult, SettingItem, SettingsKeyParts, SettingsWriteResult, TabSelection } from 'appstate';
 import { emitter } from '@kit.BasicServicesKit';
 import { parseJson } from 'connection';
 import { EVENT_HOST_CONNECTED, EVENT_KEY_HOST_TOKEN, EVENT_KEY_HOST_URL } from 'platform';
@@ -485,7 +485,14 @@ struct Index {
   @State workspaces: WorkspaceItem[] = [];
   /** 宿主报告的权限组合（E124：`currentValue` + `options`；空串=宿主没投影，界面不显示） */
   @State permissionCurrent: string = '';
-  @State permissionOptions: string[] = [];
+  @State permissionOptions: PermissionOption[] = [];
+  @State permissionDefaultOptions: PermissionOption[] = [];
+  @State permissionDefaultPreset: string = '';
+  @State permissionDefaultPresent: boolean = false;
+  @State permissionDefaultWritable: boolean = false;
+  @State permissionCatalogLoaded: boolean = false;
+  @State permissionSaving: boolean = false;
+  @State permissionError: string = '';
   /** 会话统计行（E125：官方措辞「N 轮 M 步 · 缓存命中 X%」；空串=没有可显示的统计） */
   @State statsLine: string = '';
   /** 会话的 Agent 预设（E129：官方显示在会话标题上；创建后固定，只读） */
@@ -825,7 +832,14 @@ struct Index {
     this.hubConnected = s.connected;
     // E124：宿主报告的权限组合（真实事实，不是我们写死的默认值）
     this.permissionCurrent = s.permissionsCurrent;
-    this.permissionOptions = s.permissionsOptions;
+    this.permissionOptions = s.permissionOptions;
+    this.permissionDefaultOptions = s.permissionDefaultOptions;
+    this.permissionDefaultPreset = s.permissionDefaultPreset;
+    this.permissionDefaultPresent = s.permissionDefaultPresent;
+    this.permissionDefaultWritable = s.permissionDefaultWritable;
+    this.permissionCatalogLoaded = s.permissionCatalogLoaded;
+    this.permissionSaving = s.permissionSaving;
+    this.permissionError = s.permissionError;
     /*
      * E125：官方在会话里显示「{turns} 轮 {steps} 步」「缓存命中 {percent}%」。
      * 这里在应用快照时**算成一行**（把 13 个数字塞进 13 个 @State 只会让状态面变大，
@@ -3318,6 +3332,10 @@ struct Index {
     panelRegistry: this.panelRegistry,
     pending: this.pending,
     permissionCurrent: this.permissionCurrent,
+    permissionOptions: this.permissionOptions,
+    onSelectPermission: (preset: string) => {
+      this.changeSessionPermission(preset);
+    },
     pickAndAttach: () => this.pickAndAttach(),
     planActive: this.planActive,
     planPending: this.planPending,
@@ -4020,6 +4038,30 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
    * 它是上游文案，不是我们的 UI 文案，不翻译。
    */
   private noticeText(n: ActionNotice): string {
+    if (n.code === 'permission.default.set') {
+      return `新会话默认权限已设为「${n.params.preset}」。只影响此后新建的会话。`;
+    }
+    if (n.code === 'permission.default.failed') {
+      return `保存默认权限失败：${n.params.reason}`;
+    }
+    if (n.code === 'permission.default.unavailable') {
+      return '宿主没有提供 permission 设置命名空间，无法保存默认权限。';
+    }
+    if (n.code === 'permission.default.readonly') {
+      return '默认权限当前为只读（由部署基线或环境变量提供），不能修改。';
+    }
+    if (n.code === 'permission.default.busy') {
+      return '正在保存上一个权限设置，请稍候。';
+    }
+    if (n.code === 'permission.default.empty') {
+      return '没有选择要设为默认的权限预设。';
+    }
+    if (n.code === 'permission.session.none') {
+      return '请先选中一个会话，再切换权限模式。';
+    }
+    if (n.code === 'permission.session.empty') {
+      return '没有选择要切换到的权限预设。';
+    }
     if (n.code === 'workspace.deleted') {
       return this.localized($r('app.string.note_workspace_deleted'));
     }
@@ -4094,6 +4136,24 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
     }
     // 兜底：显示码与数据本身（绝不显示空白）
     return `${n.code} ${JSON.stringify(n.params)}`;
+  }
+
+  private changeSessionPermission(preset: string): void {
+    SessionHub.shared().setSessionPermission(preset).then((n: ActionNotice) => {
+      this.attachNotice = this.noticeText(n);
+      hilog.info(DOMAIN, TAG, 'DSHM-PERM 切换会话权限：%{public}s', n.code);
+    });
+  }
+
+  private setDefaultPermission(preset: string): void {
+    SessionHub.shared().setDefaultPermission(preset).then((n: ActionNotice) => {
+      this.attachNotice = this.noticeText(n);
+      hilog.info(DOMAIN, TAG, 'DSHM-PERM 保存默认权限：%{public}s', n.code);
+    });
+  }
+
+  private refreshPermissionCatalog(): void {
+    SessionHub.shared().refreshPermissionCatalog();
   }
 
   private sessionsOf(w: WorkspaceItem): SessionListItem[] {
@@ -4421,6 +4481,19 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
     },
     permissionCurrent: this.permissionCurrent,
     permissionOptions: this.permissionOptions,
+    permissionDefaultOptions: this.permissionDefaultOptions,
+    permissionDefaultPreset: this.permissionDefaultPreset,
+    permissionDefaultPresent: this.permissionDefaultPresent,
+    permissionDefaultWritable: this.permissionDefaultWritable,
+    permissionCatalogLoaded: this.permissionCatalogLoaded,
+    permissionSaving: this.permissionSaving,
+    permissionError: this.permissionError,
+    onSetDefaultPermission: (preset: string) => {
+      this.setDefaultPermission(preset);
+    },
+    onRefreshPermissionCatalog: () => {
+      this.refreshPermissionCatalog();
+    },
     plugins: this.plugins,
     presetNote: this.presetNote,
     presets: this.presets,

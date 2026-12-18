@@ -1,6 +1,7 @@
 {
   "entry": {
     "defined": [
+      "allowTitleDrag",
       "cancelNativeCapture",
       "cloudSyncAction",
       "cloudSyncState",
@@ -13,6 +14,7 @@
       "openExternal",
       "openFileLocation",
       "openFilePreview",
+      "openProjectAbout",
       "openWebAccountMenu",
       "platformForm",
       "platformHandheld",
@@ -29,9 +31,11 @@
       "startPick",
       "stopReadAloud",
       "takeNativeCapture",
+      "titleButtonInset",
       "writeGlassDiag"
     ],
     "registered": [
+      "allowTitleDrag",
       "cancelNativeCapture",
       "cloudSyncAction",
       "cloudSyncState",
@@ -44,6 +48,7 @@
       "openExternal",
       "openFileLocation",
       "openFilePreview",
+      "openProjectAbout",
       "openWebAccountMenu",
       "platformForm",
       "platformHandheld",
@@ -60,6 +65,7 @@
       "startPick",
       "stopReadAloud",
       "takeNativeCapture",
+      "titleButtonInset",
       "writeGlassDiag"
     ]
   },

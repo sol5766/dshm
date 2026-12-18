@@ -265,11 +265,12 @@
       },
       {
         /*
-         * 2026-12-16 电脑控制（CUA）：两项权限仅在 entry（2in1）声明；tablet / phone 不声明。
+         * 2026-12-16 电脑控制（CUA）：
          * CONTROL_DEVICE：辅助操作（输入注入），system_basic / manual_settings，API 26，仅 2in1；
-         *   发布 Profile allowed-acls 已含；用户需在系统设置页手动开启。
+         *   发布 Profile allowed-acls 已含；用户需在系统设置页手动开启。仅 entry 声明。
          * CUSTOM_SCREEN_CAPTURE：截屏，user_grant / normal（SDK PermissionDefinitions 实读），
          *   无需 Profile ACL；缺失时 @ohos.screenshot.capture 返回 201。
+         *   仅 entry 使用；tablet / phone 的电脑控制功能已关闭，不声明该权限。
          */
         "name": "ohos.permission.CONTROL_DEVICE",
         "reason": "$string:perm_computer_control_reason",
@@ -422,8 +423,8 @@
          * `launchType: multiton` —— 必须允许与主实例并存的独立实例；
          * 用默认 singleton 的话第二次启动只会走 onNewWant，拿不到第二进程。
          *
-         * 【2026-11-08 并入 entry】entry 改为 tablet+2in1 双形态壳后，PC 也由本模块承载；
-         * SuperagentAbility 必须随 entry 声明，否则合并后 PC 侧超管入口会丢。 */
+         * 【2026-12-01 三端分离】PC(2in1)、平板、手机各自独立 HAP；
+         * SuperagentAbility 随各端入口声明，避免本端超管入口丢失。 */
         "name": "SuperagentAbility",
         "srcEntry": "./ets/superagent/SuperagentAbility.ets",
         "launchType": "multiton",

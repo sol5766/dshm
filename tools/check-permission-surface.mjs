@@ -25,7 +25,7 @@ const MODULES = {
   },
   /*
    * 【2026-11-27 三端拆分】entry 只承载 2in1；tablet 独立成 HAP（deviceTypes=tablet）。
-   * tablet 与 entry 共用同一份声明（18 条），只是 deviceTypes 不同 ⇒ 期望值复用 EXPECTED。
+   * tablet 独立权限面 17 条（与 entry 共享大部分常规权限，无 2in1-only 项）。
    */
   tablet: {
     moduleJson5: 'tablet/src/main/module.json5',
@@ -227,7 +227,7 @@ function selfTest() {
     'perm_float_ball_reason',
     /* 2026-12-11：PRIVACY_WINDOW（normal/system_grant，声明即授）。 */
     'perm_privacy_window_reason',
-    /* 2026-12-16：电脑控制 CUA（仅 entry/2in1；CONTROL_DEVICE + CUSTOM_SCREEN_CAPTURE）。 */
+    /* 2026-12-16：电脑控制 CUA（CONTROL_DEVICE、CUSTOM_SCREEN_CAPTURE 均仅 entry/2in1）。 */
     'perm_computer_control_reason',
     'perm_screen_capture_reason',
   ]

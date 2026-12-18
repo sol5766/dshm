@@ -125,7 +125,6 @@ export function installWebDownloadDelegate(context: common.Context): void {
   if (installed && activeDelegate !== undefined) {
     return;
   }
-  installed = true;
   const delegate: webview.WebDownloadDelegate = new webview.WebDownloadDelegate();
   activeDelegate = delegate;
 
@@ -150,6 +149,10 @@ export function installWebDownloadDelegate(context: common.Context): void {
   delegate.onDownloadFinish((item: webview.WebDownloadItem): void => {
     const name: string = safeDownloadName(item.getSuggestedFileName());
     const path: string = item.getFullPath();
+    if (path.length === 0 || !fileIo.accessSync(path)) {
+      writeDiag(context, `finish-missing ${name} path=${path}`);
+      return;
+    }
     writeDiag(context, `finish ${name} ${path}`);
     void saveToPickedUri(context, path, name);
   });
@@ -160,9 +163,12 @@ export function installWebDownloadDelegate(context: common.Context): void {
 
   try {
     webview.WebDownloadManager.setDownloadDelegate(delegate);
+    installed = true;
     writeDiag(context, 'delegate-installed');
     hilog.info(DOMAIN, TAG, 'ArkWeb 下载委托已安装');
   } catch (err) {
+    installed = false;
+    activeDelegate = undefined;
     const e = err as BusinessError;
     writeDiag(context, `delegate-fail ${e.code} ${e.message}`);
     hilog.warn(DOMAIN, TAG, 'ArkWeb 下载委托安装失败：%{public}s', e.message);

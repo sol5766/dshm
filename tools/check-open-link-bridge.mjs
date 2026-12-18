@@ -145,10 +145,9 @@ function inspect(files) {
   ok(!webapp.includes("host.startsWith('127.0.0.1')")
     && !webapp.includes("host.startsWith('localhost')"),
     'G7 主机名不许用 startsWith 前缀匹配（会被 127.0.0.1.evil.com 之类绕过）');
-  ok(webapp.includes("host === '127.0.0.1'") && webapp.includes("host === 'localhost'"),
-    'G7 主机名按全等匹配回环地址');
-  ok(webapp.includes("authority.split('@').pop()"),
-    'G7 先剥掉 userinfo 再判主机（127.0.0.1@evil.com 的真主机是 evil.com）');
+  ok(webapp.includes('const ownOrigin: string = ownCut > 0 ? own.substring(0, ownCut) : own;')
+    && webapp.includes('return targetOrigin !== ownOrigin;'),
+    'G7 仅与 launchUrl 完全同 origin 的导航视为应用内（含端口，userinfo/前缀域名差异均判外部）');
 
   /* ── H. 手机壳同款判据（2026-11-19：两次"只在 entry 修"的事故）────────────
    * 手机壳是同一份垫片的另一份拷贝，但长期没有门禁 ⇒ target=_blank 与 rc.3
@@ -248,10 +247,9 @@ arms.push(
       "hilog.info(DOMAIN, TAG, '拦下子帧外链导航（不外开）：%{public}s', target);\n                return true;") },
   },
   {
-    name: 'K：主机名退回前缀匹配（127.0.0.1.evil.com 会被当成应用自身放行）',
+    name: 'K：同源判据退回前缀匹配（127.0.0.1.evil.com 会被当成应用自身放行）',
     files: { ...files, webapp: files.webapp
-      .replace("host === '127.0.0.1'", "host.startsWith('127.0.0.1')")
-      .replace("host === 'localhost'", "host.startsWith('localhost')") },
+      .replace('return targetOrigin !== ownOrigin;', 'return !targetOrigin.startsWith(ownOrigin);') },
   },
   {
     name: 'J：垫片体内出现反引号（ArkTS 模板提前闭合，编译期才炸）',

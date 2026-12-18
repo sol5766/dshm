@@ -37,7 +37,10 @@ export interface DeviceFacts {
   model: string;
   /** 系统产品型号（如 QXS-W20） */
   productModel: string;
-  /** 强制走 PC 形态的本机系列（MateBook / MatePad Edge / Pro Max / QXS-*） */
+  /**
+   * 兼容旧字段名：等价于 form === FormFactor.DESKTOP。
+   * 形态只由系统 rawType 决定；型号白名单不再把平板强制成 PC。
+   */
   desktopForced: boolean;
   /** 终端只走宿主原生实现，不再交给 guest VM */
   nativeTerminalOnly: boolean;
@@ -58,21 +61,13 @@ const MATEBOOK_MARKET_PREFIX: string = 'matebook';
 
 /**
  * Edge / Pro Max 的型号族前缀（`deviceInfo.productSeries` 大写后比较）。
- * marketName / productModel 在多语言 SKU 上可能为空或变体，型号族是最后兜底。
  *
- * 【2026-11-12 用户口径（第三次拍板，最终）】只有 **PC / 2in1 / MateBook /
- * MatePad Edge / MatePad Pro Max** 接原生终端（可用 sh / zsh / bash 三种模式）；
- * **其余所有普通平板与手机一律没有原生终端，只能走 guest VM**。
+ * 【2026-12-17 用户口径】形态只由系统 rawType / 安装时形态决定；本表仅用于
+ * 诊断“属于 PC 能力系列”，不得把 tablet 强制成 desktop，也不得参与终端路线判定。
+ * 终端路线由安装模块名决定（见 hostruntime/src/main/ets/runtime/NodeRuntime.ets）。
  *
- * 因此型号族白名单只保留 `QXS`（MatePad Edge）。Pro Max 不再靠型号族，统一由
- * 上面的 `PROMAX` + `MATEPAD` 市场名联合判定识别 —— 普通 MatePad Pro（如 `MRO-W00`）
- * 不在其中，必须回到 tablet 档走 VM。
- *
- * 【为什么必须收窄（真机事故，2026-11-12）】`MRO-W00`（MatePad Pro，非 Pro Max）
- * 曾被这份名单判成 desktop ⇒ `nativeTerminalOnly=true` ⇒ `DSHM_VM_BASH=off`
- * ⇒ 该机既没有原生 shell（`realShell=no`、`forkpty` 被拒）也没有 VM 兜底，
- * 终端直接报 `command "/bin/sh" is not an executable file`。
- * 同口径见 `docs/379` §3、`docs/386` 三端矩阵。
+ * 历史事故：`MRO-W00` 曾被型号名单判 desktop ⇒ `DSHM_VM_BASH=off`，而该机既无
+ * 原生 shell 也未拉起 VM，终端报 `command "/bin/sh" is not an executable file`。
  */
 const EDGE_FAMILY_TOKENS: string[] = ['QXS'];
 /** Pro Max 的市场名分词（归一化后比较）。 */
@@ -81,12 +76,10 @@ const PRO_MAX_MARKET_TOKEN: string = 'PROMAX';
 const TABLET_MARKET_TOKEN: string = 'MATEPAD';
 
 /**
- * MatePad Edge 系列在平板全屏模式下仍按 PC 产品处理。
+ * 历史型号识别（仅作诊断/兼容保留，不参与 form 判定）。
  *
- * 用户裁决（2026-10-19）：该系列在 PC 模式有系统原生终端，平板模式没有；
- * 为了不让同一台设备在两条终端/形态路线之间切换，整系列永久识别为 desktop。
- * 判据同时覆盖产品型号前缀与市场名：不同 SKU 的 productModel 可能不同，
- * 但只要属于 QXS-* 或 MatePad Edge 系列，就必须得到同一结论。
+ * 2026-12-17 用户裁决：双形态平板安装什么形态的包，就按什么形态运行；
+ * 不能因为型号是 Edge / Pro Max 就把平板形态强行当作 PC。
  */
 export function isDesktopPcSeries(productModel: string, marketName: string): boolean {
   return isDesktopPcSeriesFull(productModel, marketName, '');
@@ -95,9 +88,9 @@ export function isDesktopPcSeries(productModel: string, marketName: string): boo
 /**
  * 完整判据：产品型号 / 市场名 / 型号族三路并联。
  *
- * MatePad Edge 与 MatePad Pro Max 的系统原始 deviceType 仍是 tablet，必须靠
- * 产品事实识别。三个字符串字段任一稳定命中都强制 desktop；Pro Max 同时要求
- * MATEPAD 与 PROMAX 分词，避免把普通 MatePad Pro 误判成 PC。
+ * MatePad Edge 与 MatePad Pro Max 在平板形态的系统原始 deviceType 仍是 tablet。
+ * 三个字符串字段任一稳定命中只表示"属于 PC 能力系列"，供诊断使用；
+ * 实际 form 必须回到系统 rawType / 当前安装形态，不得由型号覆盖。
  */
 export function isDesktopPcSeriesFull(productModel: string, marketName: string,
   familyModel: string): boolean {
@@ -124,7 +117,9 @@ export function isDesktopPcSeriesFull(productModel: string, marketName: string,
   return false;
 }
 
-/** 兼容旧调用名；语义已扩为 MateBook / Edge / Pro Max / QXS-* 的 PC 形态系列。 */
+/**
+ * 兼容旧调用名；仅作型号诊断，不代表当前形态。
+ */
 export function isEdgePcSeries(productModel: string, marketName: string): boolean {
   return isDesktopPcSeries(productModel, marketName);
 }
@@ -161,8 +156,14 @@ export function readDeviceFacts(): DeviceFacts {
   const marketName: string = safeString(() => deviceInfo.marketName, '');
   const productModel: string = safeString(() => deviceInfo.productModel, '');
   const familyModel: string = readFamilyModel();
-  const desktopForced: boolean = isDesktopPcSeriesFull(productModel, marketName, familyModel);
-  const form: FormFactor = desktopForced ? FormFactor.DESKTOP : formOf(rawType);
+  /*
+   * 【2026-12-17 用户口径】形态以系统当前上报 / 安装时的形态为准：
+   * 双形态平板在平板模式安装 tablet 包，就是 tablet；在 PC 模式安装 entry 包，
+   * rawType=2in1 才是 desktop。型号（Edge / Pro Max / MateBook）只用于诊断，
+   * 绝不再把 rawType=tablet 强制成 desktop。
+   */
+  const form: FormFactor = formOf(rawType);
+  const desktopForced: boolean = form === FormFactor.DESKTOP;
 
   let density: number = 1;
   let widthVp: number = 0;
@@ -184,7 +185,7 @@ export function readDeviceFacts(): DeviceFacts {
     model: marketName,
     productModel: productModel,
     desktopForced: desktopForced,
-    // 普通 PC / 2in1 也是 desktop；它们和 Edge 系列一样必须走系统原生 PTY。
+    // PC / 2in1 当前形态必须走系统原生 PTY；平板与手机形态不强制。
     nativeTerminalOnly: form === FormFactor.DESKTOP,
     osFullName: safeString(() => deviceInfo.osFullName, ''),
     density: density,

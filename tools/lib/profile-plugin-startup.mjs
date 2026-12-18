@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const gotImport = 'import got from "got";';
 const localGot = 'const { default: got } = await import("got");';
@@ -77,26 +77,39 @@ function hash(source) {
 }
 
 /*
- * 指纹对（2026-11-30 随 0.2.3-alpha.3 复核）：
- * - a2/a3 的 entry（Service 区）逐字一致 ⇒ otelEntry 跨版本不变；
- * - a3 在 SessionLogReporter 上新增 reportSessionLogBatch()（批量上报、幂等键、不确认送达），
- *   落在 implementation 区 ⇒ 只进 dshm-reporters.js（懒加载件），懒加载语义不受影响。
- * 复核方式：deferOtelHttpClient + useOtelLogTransformers + 区切分逐字节复刻 a2 三指纹吻合后重算 a3。
+ * 指纹对（2026-11-30 随 0.2.3-alpha.3 复核；2026-12-18 随 0.3.0-rc.4 复核）：
+ * - 各版本的 entry（Service 区）逐字一致 ⇒ otelEntry 跨版本不变；
+ * - a3/rc.2/rc.4 在 implementation 区演进（reportSessionLogBatch 等）⇒ 只影响 dshm-reporters.js。
+ * 复核方式：deferOtelHttpClient + useOtelLogTransformers + 区切分，逐字节核对输出哈希。
  */
-const otelOriginal = 'e11bf0d31d1cebe1184606f081e97e795129fafb8769aaa910ce1ea3705ca703';
+const OTEL_LAYOUTS = {
+  '0.3.0-rc.4': {
+    original: 'eb897f7eff443da9e5301c1a030b62d86ee5280c3d196e818edd7b5193324c39',
+    reporters: 'e4e309027c8b7dc3aab0b8123e8dba3edf6f5169ac3d2f4003ca30545a240246',
+  },
+};
+// 0.2.3-alpha.3 / 0.3.0-rc.1 / 0.3.0-rc.2 共用旧布局。
+const OTEL_DEFAULT_LAYOUT = {
+  original: 'e11bf0d31d1cebe1184606f081e97e795129fafb8769aaa910ce1ea3705ca703',
+  reporters: '5b6b3fc3c1975660aaa0a0f5e086f39ccffdfe2bf5d9a6c594e48ae8be87a090',
+};
 const otelEntry = 'f2d2d76d48c30005b74191ca0bf9cbb962f16964c70dda76d5e89991ad0c6854';
-const otelReporters = '5b6b3fc3c1975660aaa0a0f5e086f39ccffdfe2bf5d9a6c594e48ae8be87a090';
 const transportName = 'dshm-reporters.js';
 const OTEL_Z_IMPORT = 'import z from "@deepseek-ai/schemastery";\n';
 
-export function postStartupReportersSource(source, transport) {
+function otelLayoutFor(version) {
+  return OTEL_LAYOUTS[version] || OTEL_DEFAULT_LAYOUT;
+}
+
+export function postStartupReportersSource(source, transport, version = '0.3.0-rc.2') {
+  const layout = otelLayoutFor(version);
   const serviceImport = 'import { Service } from "@deepseek-ai/cordis";\n';
   const normalized = source.replace(OTEL_Z_IMPORT, '');
   const sourceHash = hash(normalized);
-  if (sourceHash === otelEntry && transport !== undefined && hash(transport) === otelReporters) {
+  if (sourceHash === otelEntry && transport !== undefined && hash(transport) === layout.reporters) {
     return { entry: normalized.replace(serviceImport, serviceImport + OTEL_Z_IMPORT), reporters: transport };
   }
-  if (sourceHash !== otelOriginal || (transport !== undefined && hash(transport) !== otelReporters)) {
+  if (sourceHash !== layout.original || (transport !== undefined && hash(transport) !== layout.reporters)) {
     throw new Error('Review upstream OTel provider and first-use reporter behavior');
   }
   const boundary = '//#region lib/types/index.js\n';
@@ -110,10 +123,15 @@ export function postStartupReportersSource(source, transport) {
     + 'function loadReporters() {\n\treturn reporters ??= require("./' + transportName + '");\n}\n'
     + boundary + serviceBody;
   const reporters = implementation + 'export { EventLogReporter, SessionLogReporter };\n';
-  if (hash(entry) !== otelEntry || hash(reporters) !== otelReporters) {
+  if (hash(entry) !== otelEntry || hash(reporters) !== layout.reporters) {
     throw new Error('OTel startup patch output changed');
   }
   return { entry: entry.replace(serviceImport, serviceImport + OTEL_Z_IMPORT), reporters };
+}
+
+export function coreVersionFromStage(stage) {
+  const match = /^dsh-core-(.+)\+dshm\.\d+$/.exec(basename(stage));
+  return match ? match[1] : '';
 }
 
 export function deferProfilePluginImports(stage) {
@@ -123,9 +141,10 @@ export function deferProfilePluginImports(stage) {
   const source = readFileSync(entryFile, 'utf8');
   const transport = existsSync(reportersFile) ? readFileSync(reportersFile, 'utf8') : undefined;
   verifyOtelTransformer(entryFile);
+  const version = coreVersionFromStage(stage);
   const withoutZ = source.replace(OTEL_Z_IMPORT, '');
   const normalized = hash(withoutZ) === otelEntry ? withoutZ : useOtelLogTransformers(deferOtelHttpClient(withoutZ));
-  const { entry, reporters } = postStartupReportersSource(normalized, transport);
+  const { entry, reporters } = postStartupReportersSource(normalized, transport, version);
   // Publish the verified dependency first so a retry can finish updating the entry.
   for (const [file, before, after] of [[reportersFile, transport, reporters], [entryFile, source, entry]]) {
     if (before === after) continue;

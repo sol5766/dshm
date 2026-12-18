@@ -107,7 +107,8 @@ try {
   check('随包 nodecli 布置成功', prepared.ready && prepared.source === 'bundled-libnode', prepared.error);
   check('nodecli 字节复制', readFileSync(join(bin, 'node-cli')).equals(readFileSync(source)));
   const wrapper = readFileSync(join(bin, 'node'), 'utf8');
-  check('wrapper 注入 DSHM_NODE_LIBNODE', wrapper.includes('DSHM_NODE_LIBNODE="$LIBS/libnode.so.147"'));
+  check('wrapper 注入 DSHM_NODE_LIBNODE', wrapper.includes('DSHM_NODE_LIBNODE="$LIBNODE"')
+    && wrapper.includes('for VER in 147 137 127'));
   check('wrapper 注入 LD_LIBRARY_PATH', wrapper.includes('LD_LIBRARY_PATH="$LIBS'));
   check('wrapper 关闭 io_uring', wrapper.includes('UV_USE_IO_URING=0'));
   check('子进程 Node 不强制 jitless', wrapper.includes('exec "$CLI" "$@"')
@@ -117,6 +118,10 @@ try {
     /if \(suffix\[0\] == '\/'\)\s*\{\s*\(void\)snprintf\(candidate, sizeof\(candidate\), "%s", suffix\);\s*\}\s*else\s*\{\s*\(void\)snprintf\(candidate, sizeof\(candidate\), "%s\/%s", dir, suffix\);/s.test(nodecliSource));
   check('nodecli 包含设备实际 libs/arm64 libnode 路径',
     nodecliSource.includes('"/data/storage/el1/bundle/libs/arm64/libnode.so.147"'));
+  check('nodecli 读取 DSHM_NATIVE_LIBS 并兼容 127 回滚',
+    nodecliSource.includes('getenv("DSHM_NATIVE_LIBS")')
+    && nodecliSource.includes('"libnode.so.127"')
+    && nodecliSource.includes('（147/137/127）'));
 
   const before = [
     readFileSync(join(bin, 'node-cli')).toString('hex'),
@@ -142,6 +147,8 @@ try {
   check('发现 Harmonybrew Node', candidates.includes('/storage/Users/currentUser/.harmonybrew/opt/node/bin/node'));
   check('发现公共目录 node-brew',
     candidates.includes('/storage/Users/currentUser/Download/com.dshm.dshclient/node-brew'));
+  check('发现 node-brew/bin/node',
+    candidates.includes('/storage/Users/currentUser/Download/com.dshm.dshclient/node-brew/bin/node'));
 
   const main = readFileSync(join(ROOT, 'hostcore', 'app', 'main.js'), 'utf8');
   const bundleAt = main.indexOf('nodeRuntimeProvision.ensureBundledNodeCli');
@@ -150,6 +157,14 @@ try {
   check('main.js 布置随包 nodecli', bundleAt > 0);
   check('main.js 在 profile boot 前准备 CLI', profileAt > 0 && bootAt > profileAt);
   check('main.js 注入 DSH_NODE', main.includes('process.env.DSH_NODE = NODE_CLI_STATUS.file'));
+  check('main.js 覆盖 child_process.fork 并同步 ESM 绑定',
+    main.includes('cp.fork = function guardedFork')
+    && main.includes('syncBuiltinESMExports()')
+    && main.includes('execPath fork 兜底'));
+  const jitless = readFileSync(join(ROOT, 'hostcore', 'app', 'jitless-env.cjs'), 'utf8');
+  check('worker 线程也安装 fork 兜底',
+    jitless.includes('function installExecPathForkGuard')
+    && jitless.includes('forkGuard: installExecPathForkGuard(log)'));
 
   const place = readFileSync(join(ROOT, 'tools', 'place-host-app.mjs'), 'utf8');
   check('place-host-app 携带运行时模块', place.includes("'node-runtime-provision.cjs'"));
