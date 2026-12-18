@@ -2866,6 +2866,8 @@ export struct DesktopNativePluginSurface {
   private compatWaitKey: string = '';
   /** R53-3：镜像实际渲染行数诊断去重键（`enabled|status|rows|firstKind`）。 */
   private compatMirrorRenderKey: string = '';
+  /** R54-1：动作链路专用有界预算（与通用 160 行预算分离，避免推送繁忙时动作诊断被饿死）。 */
+  private compatActionDiagBudget: number = 96;
 
   aboutToAppear(): void {
     this.alive = true;
@@ -2960,6 +2962,35 @@ export struct DesktopNativePluginSurface {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
     if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || this.compatShadowSurfaceId.length === 0) { return; }
     this.compatShadowDiag(`surface.load.${typeof line === 'string' ? line : ''}`);
+  }
+
+  /**
+   * R54-1：动作链路专用有界诊断（独立预算 96 行 / 限长 220 / 仅 ASCII 可打印字符）。
+   * 不与通用 `compatShadowDiag` 共享预算，保证即便页面上报密集也能看到点击是否到达与回执结果。
+   */
+  private compatActionDiag(line: string): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    if (this.compatActionDiagBudget <= 0) { return; }
+    this.compatActionDiagBudget -= 1;
+    const raw: string = typeof line === 'string' ? line : '';
+    let clipped: string = '';
+    for (let i = 0; i < raw.length && clipped.length < 220; i++) {
+      const code: number = raw.charCodeAt(i);
+      clipped += code >= 32 && code < 127 ? raw.charAt(i) : '_';
+    }
+    hilog.info(0x0D5A, 'DshCompatShadow', '%{public}s', clipped);
+  }
+
+  /** R54-1：镜像子组件动作出口诊断（只含阶段 / 动作类型枚举 / 短节点 id / seq / 原因枚举）。 */
+  private compatMirrorActionDiag(stage: string, type: string, nodeId: string, seq: number, reason: string): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    const stageTag: string = this.compatDiagTag(stage);
+    const typeTag: string = this.compatDiagTag(type);
+    const nodeTag: string = nodeId.length > 0 ? this.compatDiagTag(nodeId) : '-';
+    const reasonTag: string = reason.length > 0 ? this.compatDiagTag(reason) : '-';
+    this.compatActionDiag(`mirror.action.${stageTag.length > 0 ? stageTag : 'unknown'}` +
+      ` type=${typeTag.length > 0 ? typeTag : '-'} node=${nodeTag} seq=${seq}` +
+      ` reason=${reasonTag.length > 0 ? reasonTag : '-'}`);
   }
 
   /** R53-1：诊断枚举净化（只留 [a-z0-9._:/-]，限长 48）。 */
@@ -3158,6 +3189,12 @@ export struct DesktopNativePluginSurface {
     }
     this.compatShadowDiag?.(`surface.push type=${env.type} status=${status} rev=${env.rev} seq=${env.seq}` +
       ` nodes=${nodeCount} reason=${why} len=${raw.length}`);
+    if (env.type === 'ack') {
+      const ackAccepted: boolean = body !== undefined && isRecord(body) && getBoolean(body, 'accepted') === true;
+      const ackErrorRaw: string = body !== undefined && isRecord(body) ? (getString(body, 'error') ?? '') : '';
+      this.compatShadowDiag?.(`surface.push.ack accepted=${ackAccepted ? 1 : 0} seq=${env.seq} rev=${env.rev}` +
+        ` err=${ackErrorRaw.length > 0 ? (this.compatDiagTag?.(ackErrorRaw) || '-') : '-'}`);
+    }
     this.onCompatPush(raw);
   }
 
@@ -3176,53 +3213,106 @@ export struct DesktopNativePluginSurface {
   /** 镜像动作 → 既有兼容桥（hostcore dispatchAction wire JSON）→ 同一 C 文档内执行。 */
   private compatMirrorAction(action: CompatAction): void {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
-    if (!this.compatSubscribed || !this.alive || !this.readyDoc || !this.controllerAttached) { return; }
-    if (this.origin.length === 0 || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }
+    const typeTag0: string = this.compatDiagTag(action.type);
+    const nodeTag0: string = action.nodeId.length > 0 ? this.compatDiagTag(action.nodeId) : '-';
+    const typeTag: string = typeTag0.length > 0 ? typeTag0 : '-';
+    const nodeTag: string = nodeTag0.length > 0 ? nodeTag0 : '-';
+    const seqTag: number = Number.isInteger(action.seq) ? action.seq : 0;
+    this.compatActionDiag(`surface.action.recv type=${typeTag} node=${nodeTag} seq=${seqTag}`);
+    if (!this.compatSubscribed || !this.alive || !this.readyDoc || !this.controllerAttached) {
+      const why: string = !this.compatSubscribed ? 'not-subscribed' :
+        (!this.alive ? 'not-alive' : (!this.readyDoc ? 'doc-not-ready' : 'controller-detached'));
+      this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag} reason=${why}`);
+      return;
+    }
+    if (this.origin.length === 0 || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
+      this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag} reason=origin-mode`);
+      return;
+    }
     if (action.surfaceId !== this.compatSubscribeSurfaceId ||
-      action.surfaceId !== this.compatShadowSurfaceId) { return; }
+      action.surfaceId !== this.compatShadowSurfaceId) {
+      this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+        ` reason=surface-mismatch sid=${this.compatDiagTag(action.surfaceId)}` +
+        ` sub=${this.compatDiagTag(this.compatSubscribeSurfaceId)}`);
+      return;
+    }
     if (action.type === 'openOriginal') {
+      this.compatActionDiag(`surface.action.fallback type=${typeTag} node=${nodeTag} seq=${seqTag} reason=open-original`);
       this.compatSurfaceFallback('open-original');
       return;
     }
     const wire: string = desktopCompatWireAction(action, this.compatShadowSurfaceId);
-    if (wire.length === 0) { return; }
+    if (wire.length === 0) {
+      this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag} reason=wire-empty`);
+      this.compatSurfaceFallback('action-invalid');
+      return;
+    }
     this.compatMirrorActionCount += 1;
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
-    this.compatShadowDiag?.(`surface.action.send type=${action.type} node=${this.compatDiagTag?.(action.nodeId) || '-'}` +
-      ` seq=${action.seq}`);
+    const phaseTag: string = action.type === 'edit' ?
+      (action.focus === true ? 'focus' : (action.blur === true ? 'blur' :
+        (action.commit === false ? 'input' : 'commit'))) : '-';
+    this.compatActionDiag(`surface.action.send type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+      ` phase=${phaseTag} wireLen=${wire.length}`);
     try {
       const script: string = desktopCompatActionScript(this.origin, wire);
       this.controller.runJavaScript(script).then((result: string): void => {
-        if (!this.current(run, epoch)) { return; }
+        if (!this.current(run, epoch)) {
+          this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+            ` accepted=0 reason=stale-doc`);
+          return;
+        }
         if (typeof result !== 'string' || result.length === 0 ||
           result.length > DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS) {
-          this.compatShadowDiag?.('surface.action.result empty');
+          this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+            ` accepted=0 reason=empty len=${typeof result === 'string' ? result.length : -1}`);
+          this.compatSurfaceFallback('action-empty');
           return;
         }
         // R53-1：与订阅回执同口径——兼容 ArkWeb 再包一层引号的 JSON 字符串。
         const first: Object | undefined = parseJson(result);
+        const marker: string = typeof first === 'string' ? (first as string) : result;
         const parsed: Object | undefined = typeof first === 'string' ? parseJson(first as string) : first;
         if (parsed === undefined || !isRecord(parsed)) {
-          this.compatShadowDiag?.(`surface.action.result bad-meta shape=${typeof first === 'string' ? 'json-string' : 'not-record'}`);
+          if (marker === 'origin' || marker === 'no-api' || marker === 'bad-return' || marker === 'error') {
+            this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+              ` accepted=0 reason=marker-${this.compatDiagTag(marker)}`);
+            this.compatSurfaceFallback(`action-${this.compatDiagTag(marker)}`);
+            return;
+          }
+          this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+            ` accepted=0 reason=bad-meta shape=${typeof first === 'string' ? 'json-string' : 'not-record'} len=${result.length}`);
+          this.compatSurfaceFallback('action-bad-meta');
           return;
         }
+        const ok: boolean = getBoolean(parsed, 'ok') === true;
         const accepted: boolean = getBoolean(parsed, 'accepted') === true;
         const reason: string = getString(parsed, 'reason') ?? '';
-        const reasonTag: string = this.compatDiagTag?.(reason) || '-';
+        const reasonTag: string = reason.length > 0 ? (this.compatDiagTag(reason) || '-') : '-';
         const seq: number = getNumber(parsed, 'seq') ?? 0;
-        this.compatShadowDiag?.(`surface.action.result accepted=${accepted ? 1 : 0} seq=${seq}` +
-          ` reason=${reason.length > 0 ? reasonTag : '-'}`);
+        this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seq}` +
+          ` ok=${ok ? 1 : 0} accepted=${accepted ? 1 : 0} reason=${reasonTag} len=${result.length}`);
         if (!accepted) {
-          if (reason === 'stale-node' || reason === 'disabled' || reason === 'origin-changed') {
-            hilog.info(0x0D5A, 'DshCompatShadow', 'mirror action rejected reason=%{public}s', reason);
+          // R54-1：hostcore 协议/环境类拒绝（节点失配、动作不支持、origin 变化等）→ 整面回退 C 可见；
+          // 普通业务拒绝（disabled / stale-node 等）只记日志，等下一次树/patch 纠正。
+          if (reason === 'origin-changed' || reason === 'invalid-node' || reason === 'invalid-action' ||
+            reason === 'unsupported-action' || reason === 'unsupported-node' || reason === 'action-kind-mismatch') {
+            this.compatActionDiag(`surface.action.fallback type=${typeTag} node=${nodeTag} seq=${seq}` +
+              ` reason=${reasonTag}`);
+            this.compatSurfaceFallback(`action-${reasonTag}`);
           }
         }
       }).catch((): void => {
-        this.compatShadowDiag?.('surface.action.result rejected');
+        if (!this.current(run, epoch)) { return; }
+        this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+          ` accepted=0 reason=transport`);
+        this.compatSurfaceFallback('action-rejected');
       });
     } catch (_) {
-      // 动作发送异常不改镜像显示；下一次树推送会纠正状态。
+      this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+        ` accepted=0 reason=throw`);
+      this.compatSurfaceFallback('action-throw');
     }
   }
 
@@ -9475,6 +9565,10 @@ export struct DesktopNativePluginSurface {
               onCompatFallback: (reason: string): void => { this.compatSurfaceFallback(`mirror:${reason}`); },
               onCompatMirrorRender: (rows: number, firstKind: string, status: string, enabled: boolean): void => {
                 this.compatMirrorRenderChanged(rows, firstKind, status, enabled);
+              },
+              onCompatActionDiag: (stage: string, type: string, nodeId: string, seq: number,
+                reason: string): void => {
+                this.compatMirrorActionDiag(stage, type, nodeId, seq, reason);
               }
             })
           }

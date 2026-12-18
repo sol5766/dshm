@@ -588,6 +588,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				type: MESSAGE_TYPES.ack,
 				surfaceId: state.surfaceId,
 				generation: state.generation,
+				// R54-1：ack 与 tree/patch 同信封，必须带 rev；缺 rev 会被 ArkTS 信封校验判 invalid-rev 并整面回退。
+				rev: state.rev,
 				seq,
 				accepted: accepted === true
 			};
@@ -1446,6 +1448,9 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				} else if (action.value.length > LIMITS.maxActionValue) {
 					reason = 'value-too-long';
 				} else {
+					// R54-1：原生焦点/失焦随 input 提交时，先让 DOM 激活该控件，
+					// 这样选区恢复、React onFocus/onBlur 与 el.blur() 的 focusout 才会真实触发。
+					if (action.focus === true || action.blur === true) focusElement(el, win);
 					const composing = action.composing === true;
 					const active = doc !== null && doc !== undefined && doc.activeElement === el;
 					let selectionStart = null;
@@ -1493,6 +1498,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			} else if (type === 'blur') {
 				if (typeof el.blur !== 'function') reason = 'not-focusable';
 				else {
+					// 原生已经失焦而隐藏 DOM 未激活时，先短暂激活再 blur，确保 focusout 被页面收到。
+					if (doc !== null && doc !== undefined && doc.activeElement !== el) focusElement(el, win);
 					try { el.blur(); } catch (error) { /* 忽略 */ }
 					accepted = true;
 				}

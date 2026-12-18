@@ -184,24 +184,75 @@ export struct CompatNodeView {
   /** 常驻槽位（由 surface 按 id|kind 复用；原地更新，不重建本组件）。 */
   @ObjectLink slot: CompatNodeSlot;
   /** 向上层返回 typed action 意图；由 surface 组装 `CompatAction` 后注入回调。 */
-  onNodeAction: (nodeId: string, type: string, value?: boolean | string | number) => void = () => {
-  };
+  onNodeAction: (nodeId: string, type: string, value?: boolean | string | number, phase?: string) => void =
+    () => {
+    };
   /** 文本编辑本地草稿：只在聚焦编辑期间显示，提交/失焦时经 edit action 回送。 */
   @State private editing: boolean = false;
-  @State private draft: string = '';
+  /**
+   * R54-1：文本编辑本地草稿（普通字段，不参与逐键状态刷新）：录入只在首键切 `editing=true` 触发
+   * 一次重绘，后续连续输入 / 中文 IME 组合 / 粘贴 / 清空不再重建 TextInput 的 text 属性，避免
+   * 光标回跳与组合中断；提交 / 失焦时由 `commitEdit` 一次性回送 edit input+commit。
+   */
+  private draft: string = '';
+  /** R54-1：已提交但尚未被树回执确认的草稿（等待树值时保持显示，避免提交后回跳/丢字）。 */
+  @State private pending: boolean = false;
+  private pendingBase: string = '';
+  private focused: boolean = false;
 
-  private emit(type: string, value?: boolean | string | number): void {
-    this.onNodeAction(this.slot.id, type, value);
+  private emit(type: string, value?: boolean | string | number, phase?: string): void {
+    this.onNodeAction(this.slot.id, type, value, phase);
+  }
+
+  private displayText(): string {
+    if (this.editing) {
+      return this.draft;
+    }
+    if (this.pending && this.slot.textValue === this.pendingBase) {
+      return this.draft;
+    }
+    return this.slot.textValue;
   }
 
   private beginEdit(): void {
-    this.draft = this.slot.textValue;
-    this.editing = true;
+    if (!this.slot.isEditable()) {
+      return;
+    }
+    this.focused = true;
+    if (this.pending && this.slot.textValue !== this.pendingBase) {
+      this.pending = false;
+      this.pendingBase = '';
+    }
+    if (!this.editing) {
+      this.draft = this.pending ? this.draft : this.slot.textValue;
+      this.editing = true;
+    }
+    this.emit('edit', undefined, 'focus');
   }
 
-  private commitEdit(): void {
-    if (this.editing && this.slot.isEditable() && this.draft !== this.slot.textValue) {
-      this.emit('edit', this.draft);
+  private onDraftChange(value: string): void {
+    this.draft = value;
+    if (!this.editing) {
+      this.editing = true;
+    }
+    if (this.pending && this.slot.textValue === this.pendingBase && value === this.slot.textValue) {
+      this.pending = false;
+      this.pendingBase = '';
+    }
+  }
+
+  private commitEdit(blur: boolean): void {
+    const changed: boolean = this.editing && this.slot.isEditable() && this.draft !== this.slot.textValue;
+    if (changed) {
+      this.pending = true;
+      this.pendingBase = this.slot.textValue;
+      this.emit('edit', this.draft, blur ? 'blur' : 'commit');
+    } else if (blur && this.focused && this.slot.isEditable()) {
+      // 值未变化仍需把原生失焦同步给页面（页面可能依赖 onBlur 校验/收起浮层）。
+      this.emit('edit', undefined, 'blur');
+    }
+    if (blur) {
+      this.focused = false;
     }
     this.editing = false;
   }
@@ -497,7 +548,7 @@ export struct CompatNodeView {
 
   @Builder
   private TextInputControl() {
-    TextInput({ text: this.editing ? this.draft : this.slot.textValue, placeholder: this.slot.placeholder })
+    TextInput({ text: this.displayText(), placeholder: this.slot.placeholder })
       .type(this.slot.secret ? InputType.Password : InputType.Normal)
       .showPasswordIcon(false)
       .enableAutoFill(false)
@@ -520,20 +571,19 @@ export struct CompatNodeView {
         this.beginEdit();
       })
       .onChange((value: string): void => {
-        this.draft = value;
-        this.editing = true;
+        this.onDraftChange(value);
       })
       .onSubmit((): void => {
-        this.commitEdit();
+        this.commitEdit(false);
       })
       .onBlur((): void => {
-        this.commitEdit();
+        this.commitEdit(true);
       })
   }
 
   @Builder
   private TextareaControl() {
-    TextArea({ text: this.editing ? this.draft : this.slot.textValue, placeholder: this.slot.placeholder })
+    TextArea({ text: this.displayText(), placeholder: this.slot.placeholder })
       .height(64)
       .fontSize(Fs.COMPACT)
       .fontColor($r('sys.color.font_primary'))
@@ -553,11 +603,10 @@ export struct CompatNodeView {
         this.beginEdit();
       })
       .onChange((value: string): void => {
-        this.draft = value;
-        this.editing = true;
+        this.onDraftChange(value);
       })
       .onBlur((): void => {
-        this.commitEdit();
+        this.commitEdit(true);
       })
   }
 

@@ -1,0 +1,1403 @@
+#!/usr/bin/env node
+/**
+ * R54-1 门禁：CompatUI 原生镜像动作回发 / 受控输入 / 滚动 / 回退 / 有界动作诊断。
+ *
+ * 覆盖：
+ *   MAPPING   ArkTS typed action（含 R54 focus/blur/commit/composing 标志）→ hostcore wire 字段白名单；
+ *             edit→input / edit(focus-only)→focus / edit(blur-only)→blur，非法值/节点/表面一律拒绝；
+ *             hostcore dispatchAction 真实 click→React 风格状态更新→DOM patch 推送；
+ *   INPUT     TextInput/Textarea 本地草稿不逐键回发，提交/失焦发 commit/blur，清空/输入法组合/焦点不丢；
+ *             hostcore input 原生 setter + InputEvent + 焦点/选区/IME/失焦事件；
+ *   RECEIPT   ArkWeb 双层引号 JSON 回执解析 + 标记串 + 协议异常触发回退；
+ *   SCROLL    镜像为原生 Scroll+稳定键 ForEach，外层命中默认且隐藏 C 命中为 None（触摸不穿透）；
+ *   FALLBACK  openOriginal / 协议异常 / 传输异常 / unsupported 时 C 恢复可见可点可读；
+ *   PRIVACY   有界动作诊断只输出 type/node/seq/phase/accepted/reason 枚举，不含值/文案/秘密。
+ *
+ * 用法：
+ *   node tools/check-compat-actions-r54.mjs
+ *   node tools/check-compat-actions-r54.mjs --self-test
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { stripTypeScriptTypes } from 'node:module';
+import vm from 'node:vm';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const FILES = {
+  coordinator: 'entry/src/main/ets/desktop/DesktopCompatRuntimeCoordinator.ets',
+  surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
+  mirror: 'entry/src/main/ets/desktop/CompatMirrorSurface.ets',
+  view: 'entry/src/main/ets/desktop/CompatNodeView.ets',
+  protocol: 'entry/src/main/ets/desktop/CompatUiProtocol.ets',
+  compatUi: 'hostcore/plugins/dshm-native-plugin-surface/lib/compat-ui.js',
+  client: 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js'
+};
+const ORIGIN = 'https://example.test';
+const SURFACE_ID = 'compat:dev';
+const BEGIN_MARKER = '/* ==== DSHM COMPAT UI BEGIN (byte-identical to ./compat-ui.js; embedded verbatim for single-file module loader) ==== */';
+const END_MARKER = '/* ==== DSHM COMPAT UI END ==== */';
+
+function loadSources() {
+  const out = {};
+  for (const key of Object.keys(FILES)) {
+    out[key] = readFileSync(resolve(ROOT, FILES[key]), 'utf8').replace(/\r\n/g, '\n');
+  }
+  return out;
+}
+
+// ───────────────────────────── 源码切片 / TS 转译 ─────────────────────────────
+
+function matchBrace(src, openIndex) {
+  let depth = 0;
+  let i = openIndex;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      const q = ch;
+      i += 1;
+      while (i < src.length && src[i] !== q) {
+        if (src[i] === '\\') { i += 1; }
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i);
+      i = nl < 0 ? src.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? src.length : end + 2;
+      continue;
+    }
+    if (ch === '{') { depth += 1; } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) { return i; }
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+function extractMethod(src, marker) {
+  const start = src.indexOf(marker);
+  if (start < 0) { return ''; }
+  const open = src.indexOf('{', start);
+  if (open < 0) { return ''; }
+  const close = matchBrace(src, open);
+  if (close < 0) { return ''; }
+  return src.slice(start, close + 1);
+}
+
+function sliceBetween(src, startMarker, endMarker) {
+  const a = src.indexOf(startMarker);
+  if (a < 0) { return ''; }
+  const b = src.indexOf(endMarker, a + startMarker.length);
+  if (b < 0) { return ''; }
+  return src.slice(a, b + endMarker.length);
+}
+
+function removeModuleSyntax(code) {
+  const lines = code.split('\n');
+  const out = [];
+  let skipping = false;
+  for (const line of lines) {
+    if (!skipping && /^\s*import\s/.test(line)) {
+      if (/from\s+['"][^'"]+['"]\s*;?\s*$/.test(line) || /^\s*import\s+['"][^'"]+['"]\s*;?\s*$/.test(line)) {
+        continue;
+      }
+      skipping = true;
+      continue;
+    }
+    if (skipping) {
+      if (/from\s+['"][^'"]+['"]/.test(line)) { skipping = false; }
+      continue;
+    }
+    if (/^\s*export\s*\{[^}]*\}\s*from\s+['"][^'"]+['"]\s*;?\s*$/.test(line)) {
+      continue;
+    }
+    out.push(line.replace(/^(\s*)export\s+/, '$1'));
+  }
+  return out.join('\n').replace(/\*\/\s*export\s+/g, '*/ ');
+}
+
+function sanitizeTs(source) {
+  return stripTypeScriptTypes(removeModuleSyntax(source), { mode: 'transform' });
+}
+
+function tick() {
+  return new Promise((resolveTick) => setTimeout(resolveTick, 0));
+}
+
+// ───────────────────────────── 协调器 / 协议运行时装载 ─────────────────────────────
+
+function makeConnection() {
+  const conn = {};
+  conn.isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  conn.parseJson = (s) => {
+    if (typeof s !== 'string' || s.length === 0) { return undefined; }
+    try {
+      const v = JSON.parse(s);
+      return v === null || v === undefined ? undefined : v;
+    } catch (_) {
+      return undefined;
+    }
+  };
+  conn.getString = (o, k) => (o && typeof o === 'object' && typeof o[k] === 'string') ? o[k] : undefined;
+  conn.getNumber = (o, k) => (o && typeof o === 'object' && typeof o[k] === 'number' && Number.isFinite(o[k])) ? o[k] : undefined;
+  conn.getBoolean = (o, k) => (o && typeof o === 'object' && typeof o[k] === 'boolean') ? o[k] : undefined;
+  conn.getArray = (o, k) => (o && typeof o === 'object' && Array.isArray(o[k])) ? o[k] : undefined;
+  conn.getRecord = (o, k) => (o && typeof o === 'object' && conn.isRecord(o[k])) ? o[k] : undefined;
+  conn.getField = (o, k) => (o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k)) ? o[k] : undefined;
+  return conn;
+}
+
+const CONN_NAMES = ['getArray', 'getBoolean', 'getNumber', 'getString', 'isRecord', 'parseJson', 'getField', 'getRecord'];
+const PROTO_NAMES = ['COMPAT_ACTION_TYPES', 'COMPAT_UI_MAX_ID', 'COMPAT_UI_PROTOCOL_VERSION',
+  'compatApplyPatch', 'compatFallbackTree', 'compatIdleTree', 'compatMakeAction', 'compatParseAction',
+  'compatParsePatch', 'compatParseTree'];
+const COORD_NAMES = ['DESKTOP_COMPAT_SHADOW_ENABLED', 'DESKTOP_COMPAT_PUSH_METHODS',
+  'DESKTOP_COMPAT_PROXY_GLOBAL', 'DESKTOP_COMPAT_MAX_PUSH_CHARS', 'DESKTOP_COMPAT_MAX_SURFACE_ID_CHARS',
+  'DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS', 'desktopCompatShadowArmed', 'desktopCompatSurfaceIdFor',
+  'desktopCompatEnvelopeCheck', 'desktopCompatWireAction', 'desktopCompatUnsubscribeScript',
+  'desktopCompatSubscribeScript', 'desktopCompatTreeScript', 'desktopCompatStateScript',
+  'desktopCompatActionScript', 'DesktopCompatRuntimeCoordinator'];
+
+function loadCore(coordSrc, protocolSrc) {
+  const conn = makeConnection();
+  const protocolJs = sanitizeTs(protocolSrc);
+  const protocol = new Function(...CONN_NAMES,
+    `${protocolJs}\nreturn { ${PROTO_NAMES.join(', ')} };`)(...CONN_NAMES.map((n) => conn[n]));
+  const coordJs = sanitizeTs(coordSrc);
+  const coord = new Function(...CONN_NAMES, ...PROTO_NAMES,
+    `${coordJs}\nreturn { ${COORD_NAMES.join(', ')} };`)(...CONN_NAMES.map((n) => conn[n]),
+    ...PROTO_NAMES.map((n) => protocol[n]));
+  return { protocol, coord };
+}
+
+function loadCompatModule(compatSrc) {
+  const context = vm.createContext({});
+  const api = vm.runInContext(compatSrc + '\n;__DSHM_COMPAT_UI_MODULE__', context, { timeout: 3000 });
+  if (!api || api.version !== 1 || typeof api.createCompatUi !== 'function') {
+    throw new Error('compat-ui module api missing');
+  }
+  return api;
+}
+
+// ───────────────────────────── 轻量假 DOM（支持按钮 click→状态更新 + 受控 input） ─────────────────────────────
+
+function createFakeEnv() {
+  let rootRef = null;
+  const pushedRaw = [];
+  const pushed = [];
+  const events = [];
+  const rafQueue = new Map();
+  const timerQueue = new Map();
+  const observers = [];
+  const counters = { focus: 0, blur: 0 };
+  let nextId = 1;
+
+  class FakeEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = init.bubbles === true;
+      this.cancelable = init.cancelable === true;
+      this.defaultPrevented = false;
+      this.target = null;
+      this.currentTarget = null;
+      this.inputType = init.inputType === undefined ? '' : init.inputType;
+      this.data = init.data === undefined ? null : init.data;
+      this.isInputEvent = false;
+    }
+    preventDefault() { if (this.cancelable) { this.defaultPrevented = true; } }
+    stopPropagation() {}
+  }
+  class FakeMouseEvent extends FakeEvent {}
+  class FakeInputEvent extends FakeEvent {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.isInputEvent = true;
+    }
+  }
+  class FakeMutationObserver {
+    constructor(callback) { this.callback = callback; this.active = false; observers.push(this); }
+    observe(target, options) { this.target = target; this.options = options; this.active = true; }
+    disconnect() { this.active = false; }
+    takeRecords() { return []; }
+  }
+  function FakeHTMLInputElement() {}
+  function FakeHTMLTextAreaElement() {}
+  for (const Ctor of [FakeHTMLInputElement, FakeHTMLTextAreaElement]) {
+    Object.defineProperty(Ctor.prototype, 'value', {
+      configurable: true,
+      get() { return this._value === undefined ? '' : this._value; },
+      set(v) {
+        this._value = String(v);
+        this._nativeValueSets = (this._nativeValueSets || 0) + 1;
+      }
+    });
+  }
+
+  class FakeElement {
+    constructor(tag) {
+      this.nodeType = 1;
+      this.tagName = String(tag).toUpperCase();
+      this.attrs = new Map();
+      this.childNodes = [];
+      this.parentElement = null;
+      this.parentNode = null;
+      this.ownerDocument = document;
+      this.isConnected = true;
+      this.style = {};
+      this._listeners = new Map();
+      this._value = '';
+      this._checked = false;
+      this.selectionStart = 0;
+      this.selectionEnd = 0;
+      const self = this;
+      Object.defineProperty(this, 'children', {
+        configurable: true,
+        get() { return self.childNodes.filter((node) => node.nodeType === 1); }
+      });
+      Object.defineProperty(this, 'textContent', {
+        configurable: true,
+        get() { return self._textContent(); },
+        set(value) {
+          self.childNodes = [{ nodeType: 3, nodeValue: String(value), parentNode: self }];
+        }
+      });
+      Object.defineProperty(this, 'hidden', {
+        configurable: true,
+        get() { return self.attrs.has('hidden'); },
+        set(value) { if (value) { self.attrs.set('hidden', ''); } else { self.attrs.delete('hidden'); } }
+      });
+      Object.defineProperty(this, 'disabled', {
+        configurable: true,
+        get() { return self.attrs.has('disabled'); },
+        set(value) { if (value) { self.attrs.set('disabled', ''); } else { self.attrs.delete('disabled'); } }
+      });
+      Object.defineProperty(this, 'readOnly', {
+        configurable: true,
+        get() { return self.attrs.has('readonly'); },
+        set(value) { if (value) { self.attrs.set('readonly', ''); } else { self.attrs.delete('readonly'); } }
+      });
+      if (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA') {
+        Object.defineProperty(this, 'value', {
+          configurable: true,
+          enumerable: true,
+          get() { return self._value; },
+          set(value) { self._value = String(value); }
+        });
+      }
+      if (this.tagName === 'INPUT') {
+        Object.defineProperty(this, 'checked', {
+          configurable: true,
+          get() { return self._checked; },
+          set(value) { self._checked = value === true; }
+        });
+      }
+    }
+    _textContent() {
+      const parts = [];
+      for (const node of this.childNodes) {
+        if (node.nodeType === 3) { parts.push(node.nodeValue); }
+        else if (node.nodeType === 1) { parts.push(node._textContent()); }
+      }
+      return parts.join('');
+    }
+    getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
+    setAttribute(name, value) { this.attrs.set(name, String(value)); }
+    removeAttribute(name) { this.attrs.delete(name); }
+    hasAttribute(name) { return this.attrs.has(name); }
+    appendChild(child) {
+      if (child === null || child === undefined) { return child; }
+      this.childNodes.push(child);
+      if (child.nodeType === 1) {
+        child.parentElement = this;
+        child.parentNode = this;
+        child.ownerDocument = this.ownerDocument;
+      }
+      return child;
+    }
+    removeChild(child) {
+      const index = this.childNodes.indexOf(child);
+      if (index >= 0) { this.childNodes.splice(index, 1); }
+      if (child && child.nodeType === 1) { child.parentElement = null; child.parentNode = null; }
+      return child;
+    }
+    contains(node) {
+      let current = node;
+      while (current !== null && current !== undefined) {
+        if (current === this) { return true; }
+        current = current.parentElement;
+      }
+      return false;
+    }
+    getBoundingClientRect() { return { x: 0, y: 0, width: 120, height: 24 }; }
+    focus() {
+      if (document.activeElement === this) { return; }
+      document.activeElement = this;
+      counters.focus += 1;
+      this.dispatchEvent(new FakeEvent('focus', { bubbles: false }));
+    }
+    blur() {
+      if (document.activeElement !== this) { return; }
+      document.activeElement = null;
+      counters.blur += 1;
+      this.dispatchEvent(new FakeEvent('blur', { bubbles: false }));
+    }
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+    addEventListener(type, listener) {
+      if (!this._listeners.has(type)) { this._listeners.set(type, []); }
+      this._listeners.get(type).push(listener);
+    }
+    removeEventListener(type, listener) {
+      const list = this._listeners.get(type);
+      if (!list) { return; }
+      const index = list.indexOf(listener);
+      if (index >= 0) { list.splice(index, 1); }
+    }
+    dispatchEvent(event) {
+      event.target = this;
+      events.push(event);
+      let current = this;
+      while (current !== null && current !== undefined) {
+        const list = current._listeners ? current._listeners.get(event.type) : null;
+        if (list) { for (const listener of list.slice()) { listener.call(current, event); } }
+        if (event.bubbles !== true) { break; }
+        current = current.parentElement;
+      }
+      return !event.defaultPrevented;
+    }
+    click() {
+      const tag = this.tagName;
+      const type = (this.getAttribute('type') || '').toLowerCase();
+      if (tag === 'INPUT' && type === 'checkbox' && !this.disabled) {
+        this._checked = !this._checked;
+        this.dispatchEvent(new FakeInputEvent('input', { bubbles: true }));
+        this.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+      }
+      this.dispatchEvent(new FakeMouseEvent('click', { bubbles: true, cancelable: true }));
+    }
+  }
+
+  const document = {
+    documentElement: null,
+    body: null,
+    head: null,
+    activeElement: null,
+    defaultView: null,
+    querySelector(selector) {
+      if (selector === '[data-dshm-native-surface-root]') { return rootRef; }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    getElementById(id) {
+      const stack = [document.documentElement];
+      while (stack.length > 0) {
+        const node = stack.pop();
+        if (!node || node.nodeType !== 1) { continue; }
+        if (node.attrs.has('id') && node.attrs.get('id') === id) { return node; }
+        for (const child of node.childNodes) { if (child.nodeType === 1) { stack.push(child); } }
+      }
+      return null;
+    },
+    createElement(tag) {
+      const el = new FakeElement(tag);
+      el.ownerDocument = document;
+      return el;
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  document.documentElement = document.createElement('html');
+  document.body = document.createElement('body');
+  document.head = document.createElement('head');
+  document.documentElement.appendChild(document.head);
+  document.documentElement.appendChild(document.body);
+
+  function raf(callback) {
+    const id = nextId;
+    nextId += 1;
+    rafQueue.set(id, callback);
+    return id;
+  }
+  function cancelRaf(id) { rafQueue.delete(id); }
+  function setTimeoutFn(callback, ms) {
+    const id = nextId;
+    nextId += 1;
+    timerQueue.set(id, { callback, ms });
+    return id;
+  }
+  function clearTimeoutFn(id) { timerQueue.delete(id); }
+  function getComputedStyle(el) {
+    return {
+      display: el && el.style && el.style.display ? el.style.display : 'block',
+      visibility: el && el.style && el.style.visibility ? el.style.visibility : 'visible'
+    };
+  }
+
+  const win = {
+    document,
+    location: { origin: ORIGIN },
+    top: null,
+    frameElement: null,
+    Event: FakeEvent,
+    InputEvent: FakeInputEvent,
+    MouseEvent: FakeMouseEvent,
+    MutationObserver: FakeMutationObserver,
+    HTMLInputElement: FakeHTMLInputElement,
+    HTMLTextAreaElement: FakeHTMLTextAreaElement,
+    requestAnimationFrame: raf,
+    cancelAnimationFrame: cancelRaf,
+    setTimeout: setTimeoutFn,
+    clearTimeout: clearTimeoutFn,
+    getComputedStyle,
+    console: { log() {}, error() {}, warn() {}, info() {}, debug() {} },
+    __DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__: {
+      compatPush(text) {
+        pushedRaw.push(String(text));
+        pushed.push(JSON.parse(String(text)));
+      }
+    }
+  };
+  win.top = win;
+  document.defaultView = win;
+
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === false || value === undefined || value === null) { continue; }
+      node.attrs.set(key, value === true ? '' : String(value));
+    }
+    for (const child of children) {
+      if (typeof child === 'string') {
+        node.childNodes.push({ nodeType: 3, nodeValue: child, parentNode: node });
+      } else if (child !== null && child !== undefined) {
+        node.appendChild(child);
+      }
+    }
+    return node;
+  }
+
+  return {
+    win,
+    document,
+    pushed,
+    pushedRaw,
+    events,
+    counters,
+    rafQueue,
+    timerQueue,
+    el,
+    setRoot(root) {
+      if (!root.attrs.has('data-dshm-native-surface-root')) {
+        root.attrs.set('data-dshm-native-surface-root', '');
+      }
+      document.body.appendChild(root);
+      rootRef = root;
+      return root;
+    },
+    runRaf() {
+      const callbacks = [...rafQueue.values()];
+      rafQueue.clear();
+      for (const callback of callbacks) { callback(0); }
+    },
+    fireMutation() {
+      for (const observer of observers) {
+        if (observer.active) { observer.callback([{ type: 'characterData' }], observer); }
+      }
+    },
+    makeUi(moduleApi) {
+      return moduleApi.createCompatUi({
+        window: win,
+        document,
+        location: win.location,
+        MutationObserver: FakeMutationObserver,
+        requestAnimationFrame: raf,
+        cancelAnimationFrame: cancelRaf,
+        setTimeout: setTimeoutFn,
+        clearTimeout: clearTimeoutFn,
+        getComputedStyle
+      });
+    }
+  };
+}
+
+function latestTreeNodes(pushed) {
+  const map = new Map();
+  for (const msg of pushed) {
+    if (!msg || typeof msg !== 'object') { continue; }
+    if (msg.type === 'tree' && Array.isArray(msg.nodes)) {
+      map.clear();
+      for (const node of msg.nodes) { map.set(node.id, node); }
+    } else if (msg.type === 'patch') {
+      if (Array.isArray(msg.upserts)) { for (const node of msg.upserts) { map.set(node.id, node); } }
+      if (Array.isArray(msg.removedIds)) { for (const id of msg.removedIds) { map.delete(id); } }
+    }
+  }
+  return map;
+}
+
+async function flushEnv(env) {
+  await tick();
+  env.runRaf();
+  await tick();
+}
+
+// ───────────────────────────── 静态判官 ─────────────────────────────
+
+function collectDiagLines(source) {
+  const lines = source.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes('compatShadowDiag') || lines[i].includes('compatActionDiag')) {
+      let chunk = lines[i];
+      for (let j = 1; j <= 2 && i + j < lines.length; j++) { chunk += '\n' + lines[i + j]; }
+      out.push(chunk);
+    }
+  }
+  return out.join('\n');
+}
+
+function extractEmbedded(client) {
+  const begin = client.indexOf(BEGIN_MARKER);
+  const end = client.indexOf(END_MARKER);
+  if (begin < 0 || end < 0 || end <= begin) { return null; }
+  return client.slice(begin + BEGIN_MARKER.length, end).trim();
+}
+
+function validateStatic(src, problems) {
+  const check = (cond, tag, msg) => { if (!cond) { problems.push(`${tag} ${msg}`); } };
+  const { surface, mirror, view, coordinator, compatUi, client } = src;
+
+  // ── SCROLL：原生 Scroll + 稳定键 ForEach + 默认命中（不穿透到隐藏 C） ──
+  const mirrorBuild = sliceBetween(mirror, 'build() {', '\n  @Builder\n  private LoadingState()');
+  check(mirror.includes('Scroll() {') && mirror.includes('Column() {'),
+    '[SCROLL]', '镜像 ready 分支必须使用原生 Scroll + Column');
+  check(mirror.includes('ForEach(this.slots, (slot: CompatNodeSlot): void => {') &&
+    mirror.includes('(slot: CompatNodeSlot): string => slot.key)'),
+  '[SCROLL]', '镜像必须用稳定 slot.key 的 ForEach（刷新保持滚动与焦点）');
+  for (const anchor of ['.width(\'100%\')', '.height(\'100%\')', '.scrollBar(BarState.Auto)',
+    '.edgeEffect(EdgeEffect.None)', '.hitTestBehavior(HitTestMode.Default)']) {
+    check(mirrorBuild.includes(anchor), '[SCROLL]', `镜像 Scroll 缺滚动/命中锚点 ${anchor}`);
+  }
+  check(!/ScrollDirection\.None/.test(mirror), '[SCROLL]', '镜像 Scroll 不得禁用滚动方向');
+  check(surface.includes('if (this.compatShadowCovering?.() === true) { return HitTestMode.None; }'),
+    '[SCROLL]', 'C 覆盖期必须 hitTest None，触摸不能穿透隐藏 WebView');
+  check(surface.includes('if (this.compatShadowCovering()) {\n          Stack() {\n            CompatMirrorSurface({'),
+    '[SCROLL]', '镜像必须挂在 surface 同一 Stack 内由 covering 守卫显示');
+
+  // ── INPUT：本地草稿 + 提交/失焦发送 + 不逐键风暴 + 焦点/清空不丢 ──
+  const textInputCtl = sliceBetween(view, 'private TextInputControl() {', '\n  @Builder\n  private TextareaControl()');
+  const textareaCtl = sliceBetween(view, 'private TextareaControl() {', '\n  @Builder\n  private SliderControl()');
+  check(view.includes('TextInput({ text: this.displayText()') && view.includes('TextArea({ text: this.displayText()'),
+    '[INPUT]', 'TextInput/Textarea 必须绑定 displayText()（等待树回执期间保持草稿）');
+  check(textInputCtl.includes('.onFocus((): void => {') && textInputCtl.includes('this.beginEdit();'),
+    '[INPUT]', 'TextInput onFocus 必须进入编辑并同步页面焦点');
+  check(textInputCtl.includes('.onChange((value: string): void => {\n        this.onDraftChange(value);'),
+    '[INPUT]', 'TextInput onChange 必须只更新本地草稿');
+  check(textInputCtl.includes('.onSubmit((): void => {\n        this.commitEdit(false);') &&
+    textInputCtl.includes('.onBlur((): void => {\n        this.commitEdit(true);'),
+  '[INPUT]', 'TextInput onSubmit/onBlur 必须发送 commit/blur');
+  check(textareaCtl.includes('.onChange((value: string): void => {\n        this.onDraftChange(value);') &&
+    textareaCtl.includes('.onBlur((): void => {\n        this.commitEdit(true);'),
+  '[INPUT]', 'Textarea onChange/onBlur 必须走本地草稿与 blur 提交');
+  const onDraftChange = extractMethod(view, 'private onDraftChange(');
+  check(onDraftChange.includes('this.draft = value;') && onDraftChange.includes('this.editing = true;') &&
+    !onDraftChange.includes('this.emit('),
+  '[INPUT]', 'onChange 不得逐键 emit action（禁止动作风暴）');
+  const beginEdit = extractMethod(view, 'private beginEdit(');
+  check(beginEdit.includes("this.focused = true;") &&
+    beginEdit.includes("this.emit('edit', undefined, 'focus');") &&
+    countOf(beginEdit, "this.emit('edit', undefined, 'focus');") === 1,
+  '[INPUT]', 'beginEdit 必须每次聚焦只发一条 focus 动作');
+  const commitEdit = extractMethod(view, 'private commitEdit(');
+  check(commitEdit.includes("this.emit('edit', this.draft, blur ? 'blur' : 'commit');") &&
+    commitEdit.includes("this.emit('edit', undefined, 'blur');") &&
+    commitEdit.includes('this.pending = true;') && commitEdit.includes('this.pendingBase = this.slot.textValue;'),
+  '[INPUT]', 'commitEdit 必须区分 commit/blur，空改动 blur 也回送失焦');
+  check(extractMethod(view, 'private displayText(').includes('this.pending && this.slot.textValue === this.pendingBase'),
+    '[INPUT]', 'displayText 缺少 pending 树回执等待（提交后回跳/丢字）');
+  const switchCtl = sliceBetween(view, 'private SwitchControl() {', '\n  @Builder\n  private SelectControl()');
+  check(switchCtl.includes("this.emit('toggle', on);"), '[INPUT]', 'Switch 必须回发 toggle');
+  check(view.includes("this.emit('select', option.value);"), '[INPUT]', 'Select 必须回发 select 选项值');
+  check(view.includes('onNodeAction: (nodeId: string, type: string, value?: boolean | string | number, phase?: string)'),
+    '[INPUT]', 'CompatNodeView onNodeAction 必须承载 phase（focus/commit/blur/input）');
+  for (const fn of ['ButtonContent', 'LinkContent']) {
+    const body = sliceBetween(view, `private ${fn}() {`, '\n  }\n');
+    check(body.includes('this.emit(this.slot.action, undefined);'), '[DISPATCH]', `${fn} 必须发出节点 action`);
+  }
+
+  // ── MIRROR：动作标志构造 + 诊断（只含枚举/id/seq） ──
+  const emitNodeAction = extractMethod(mirror, 'private emitNodeAction(');
+  check(emitNodeAction.includes("this.onCompatActionDiag('drop', type, nodeId, 0, 'disabled');") &&
+    emitNodeAction.includes("this.onCompatActionDiag('drop', type, nodeId, 0, 'tree-not-ready');") &&
+    emitNodeAction.includes("this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');") &&
+    emitNodeAction.includes("this.onCompatActionDiag('emit', type, nodeId, this.outSeq, phase ?? '-');"),
+  '[DIAG]', '镜像动作发出/丢弃必须有诊断（含 type/node/seq/阶段）');
+  check(emitNodeAction.includes('flags = { focus: true };') &&
+    emitNodeAction.includes('flags = value === undefined ? { blur: true } : { blur: true, commit: true };') &&
+    emitNodeAction.includes('flags = { commit: false };') &&
+    emitNodeAction.includes('flags = { commit: true };') &&
+    emitNodeAction.includes('compatMakeAction(this.tree.surfaceId, this.outSeq, nodeId, type, value,\n      undefined, flags)'),
+  '[MIRROR]', '镜像 emitNodeAction 必须把 edit phase 映射为 focus/blur/commit/composing 标志');
+  check(mirror.includes('onCompatActionDiag: (stage: string, type: string, nodeId: string, seq: number, reason: string) => void'),
+    '[MIRROR]', 'CompatMirrorSurface 缺少有界动作诊断回调');
+  check(mirror.includes('onNodeAction: (nodeId: string, type: string, value?: boolean | string | number,\n                phase?: string): void => {') &&
+    mirror.includes('this.emitNodeAction(nodeId, type, value, phase);'),
+  '[MIRROR]', 'CompatMirrorSurface 未把 phase 传给 emitNodeAction');
+
+  // ── SURFACE：发送/丢弃/结果日志与回退 ──
+  const actionMethod = extractMethod(surface, 'private compatMirrorAction(');
+  check(actionMethod.startsWith('private compatMirrorAction(action: CompatAction): void {\n    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }'),
+    '[SCOPE]', 'compatMirrorAction 首行必须保留 flag 守卫');
+  check(actionMethod.includes('surface.action.recv type=${typeTag} node=${nodeTag} seq=${seqTag}') &&
+    actionMethod.includes('surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag}') &&
+    actionMethod.includes('surface.action.send type=${typeTag} node=${nodeTag} seq=${seqTag}') &&
+    actionMethod.includes('phase=${phaseTag} wireLen=${wire.length}') &&
+    actionMethod.includes('surface.action.result type=${typeTag} node=${nodeTag} seq=${seq}') &&
+    actionMethod.includes('accepted=${accepted ? 1 : 0} reason='),
+  '[DIAG]', 'surface 动作接收/发送/丢弃/结果诊断缺 type/node/seq/结果/原因');
+  check(actionMethod.includes('reason=${why}') &&
+    actionMethod.includes('reason=origin-mode') && actionMethod.includes('reason=surface-mismatch') &&
+    actionMethod.includes('reason=wire-empty'),
+  '[DIAG]', 'surface 动作前置守卫丢弃缺少枚举原因');
+  check(actionMethod.includes('this.compatSurfaceFallback(\'open-original\');') &&
+    actionMethod.includes('this.compatSurfaceFallback(\'action-invalid\');') &&
+    actionMethod.includes('this.compatSurfaceFallback(`action-${this.compatDiagTag(marker)}`);') &&
+    actionMethod.includes('this.compatSurfaceFallback(\'action-bad-meta\');') &&
+    actionMethod.includes('this.compatSurfaceFallback(`action-${reasonTag}`);') &&
+    actionMethod.includes('this.compatSurfaceFallback(\'action-rejected\');') &&
+    actionMethod.includes('this.compatSurfaceFallback(\'action-throw\');'),
+  '[FALLBACK]', '动作协议/传输异常必须触发 C 回退');
+  check(actionMethod.includes('const parsed: Object | undefined = typeof first === \'string\' ? parseJson(first as string) : first;'),
+    '[RECEIPT]', '动作回执缺少 ArkWeb 双层引号 JSON 解析');
+  check(actionMethod.includes("marker === 'origin' || marker === 'no-api' || marker === 'bad-return' || marker === 'error'"),
+    '[RECEIPT]', '动作回执缺少标记串（origin/no-api/bad-return/error）分类回退');
+  check(actionMethod.includes("reason === 'origin-changed'") &&
+    actionMethod.includes("reason=wire-empty"),
+  '[FALLBACK]', 'hostcore 协议异常原因（origin-changed/wire 非法）未触发整面回退');
+
+  // 回退时 C 恢复可见可点可读（R51/R52 原锚点）
+  check(surface.includes('if (this.compatShadowCovering?.() === true) { return 0; }') &&
+    surface.includes('if (this.compatShadowCovering?.() === true) { return HitTestMode.None; }') &&
+    countOf(surface, 'if (this.compatShadowCovering?.() === true) { return false; }') === 2,
+  '[FALLBACK]', 'C 恢复可见/命中/读屏/焦点锚点缺失');
+  check(surface.includes('private compatShadowCovering(): boolean {') &&
+    surface.includes('if (!this.compatSubscribed || !this.compatShadowMirror) { return false; }'),
+  '[FALLBACK]', 'compatShadowCovering 必须随订阅/镜像回退立即为假');
+
+  // ── WIRE / SCRIPT：静态字段白名单与同源守卫 ──
+  check(coordinator.includes('wire.commit = action.commit !== false;') &&
+    coordinator.includes('if (action.composing === true) { wire.composing = true; }') &&
+    coordinator.includes('if (action.focus === true) { wire.focus = true; }') &&
+    coordinator.includes('if (action.blur === true) { wire.blur = true; }'),
+  '[MAPPING]', 'wireAction 缺少 commit/composing/focus/blur 字段映射');
+  check(coordinator.includes("return \"origin\";") && coordinator.includes("return \"no-api\";") &&
+    coordinator.includes("return \"bad-return\";") && coordinator.includes("return \"error\";"),
+  '[RECEIPT]', 'compatAction 脚本缺少失败标记串');
+  check(!/deveco/i.test(coordinator.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')),
+    '[SCOPE]', '协调器不得按插件名分支');
+  check(!/setInterval|setTimeout|requestAnimationFrame|setImmediate/.test(coordinator),
+    '[SCOPE]', '协调器不得引入定时器/轮询');
+  check(!/setInterval|setTimeout|requestAnimationFrame|setImmediate/.test(mirror),
+    '[SCOPE]', '镜像组件不得引入定时器/轮询');
+
+  // ── HOSTCORE：焦点/失焦 + 内嵌副本逐字节一致 ──
+  check(compatUi.includes('if (action.focus === true || action.blur === true) focusElement(el, win);'),
+    '[INPUT-HOST]', 'hostcore input 缺原生焦点同步（选区/React onFocus/onBlur）');
+  check(compatUi.includes("if (doc !== null && doc !== undefined && doc.activeElement !== el) focusElement(el, win);"),
+    '[INPUT-HOST]', 'hostcore blur 在 DOM 未激活时缺先聚焦再失焦（focusout 丢失）');
+  const embedded = extractEmbedded(client);
+  check(embedded !== null && embedded === compatUi.trim(),
+    '[SYNC]', 'client.js 内嵌 compat-ui.js 与独立文件不是逐字节一致（需重打 core 前同步）');
+  const compatActionApi = sliceBetween(client, 'compatAction(action) {', '\n\t\t\t},');
+  check(compatActionApi.length > 0 && !/compatAction\(action\)\s*\{\s*if \(compatUi === null\) compatController\(\);/.test(compatActionApi),
+    '[SCOPE]', 'compatAction 未启用时不得创建适配器');
+
+  // ── PRIVACY：动作诊断不含值/文案/秘密/整树 ──
+  const diagArea = collectDiagLines(actionMethod + '\n' + extractMethod(surface, 'private compatMirrorActionDiag(') +
+    '\n' + extractMethod(surface, 'private compatActionDiag('));
+  for (const pattern of [/\.value\b/, /\.label\b/, /\.text\b/, /\.description\b/, /JSON\.stringify/,
+    /getString\([^)]*'value'/, /getString\([^)]*'text'/, /getString\([^)]*'label'/]) {
+    check(!pattern.test(diagArea), '[PRIVACY]', `动作诊断区域命中禁用模式: ${pattern}`);
+  }
+  check(!/value=\$\{|label=\$\{|text=\$\{/.test(diagArea), '[PRIVACY]', '动作诊断不得拼接值/文案');
+  check(surface.includes('compatDiagBudget') && surface.includes('if (this.compatDiagBudget <= 0) { return; }') &&
+    surface.includes('compatActionDiagBudget') && surface.includes('if (this.compatActionDiagBudget <= 0) { return; }') &&
+    surface.includes('clipped.length < 220'), '[PRIVACY]', '动作/影子诊断预算或限长守卫缺失');
+  check(!/secret/i.test(diagArea), '[PRIVACY]', '动作诊断不得触碰 secret');
+}
+
+function countOf(src, needle) {
+  let count = 0;
+  let at = 0;
+  while (true) {
+    const found = src.indexOf(needle, at);
+    if (found < 0) { return count; }
+    count += 1;
+    at = found + needle.length;
+  }
+}
+
+// ───────────────────────────── 动态夹具 ─────────────────────────────
+
+const MIRROR_HARNESS_JS = (mirrorSrc) => {
+  const raw = extractMethod(mirrorSrc, 'private emitNodeAction(').replace(/^private\s+/, '');
+  return sanitizeTs(`
+class MirrorHarness {
+  constructor() {
+    this.mirrorEnabled = true;
+    this.tree = { status: 'ready', surfaceId: 'compat:dev' };
+    this.liveIds = new Set(['btn1', 'inp1']);
+    this.outSeq = 0;
+    this.actions = [];
+    this.diags = [];
+    this.onCompatActionDiag = (stage, type, nodeId, seq, reason) => {
+      this.diags.push([stage, type, nodeId, seq, reason]);
+    };
+    this.onCompatAction = (action) => { this.actions.push(action); };
+  }
+  ${raw}
+}`);
+};
+
+const SURFACE_HARNESS_JS = (surfaceSrc) => {
+  const raw = extractMethod(surfaceSrc, 'private compatMirrorAction(').replace(/^private\s+/, '');
+  return sanitizeTs(`
+class SurfaceHarness {
+  constructor() {
+    this.compatSubscribed = true;
+    this.alive = true;
+    this.readyDoc = true;
+    this.controllerAttached = true;
+    this.origin = 'https://example.test';
+    this.mode = 'settings';
+    this.compatSubscribeSurfaceId = 'compat:dev';
+    this.compatShadowSurfaceId = 'compat:dev';
+    this.revision = 3;
+    this.documentEpoch = 2;
+    this.compatMirrorActionCount = 0;
+    this.jsCalls = [];
+    this.diags = [];
+    this.fallbacks = [];
+    this.jsResults = [];
+    this.failMode = '';
+    const self = this;
+    this.controller = {
+      runJavaScript: (script) => {
+        self.jsCalls.push(script);
+        if (self.failMode === 'reject') { return Promise.reject(new Error('x')); }
+        if (self.failMode === 'throw') { throw new Error('sync'); }
+        const next = self.jsResults.length > 0 ? self.jsResults.shift() : '';
+        return Promise.resolve(next);
+      }
+    };
+  }
+  current(run, epoch) { return this.revision === run && this.documentEpoch === epoch; }
+  compatDiagTag(raw) {
+    let out = '';
+    for (let i = 0; i < raw.length && out.length < 96; i += 1) {
+      const c = raw.charCodeAt(i);
+      out += ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+        raw[i] === '-' || raw[i] === '_' || raw[i] === ':') ? raw[i] : '_';
+    }
+    return out;
+  }
+  compatActionDiag(line) { this.diags.push(String(line)); }
+  compatSurfaceFallback(reason) { this.fallbacks.push(String(reason)); }
+  ${raw}
+}`);
+};
+
+function loadMirrorHarness(mirrorSrc, protocol) {
+  const js = MIRROR_HARNESS_JS(mirrorSrc);
+  const factory = new Function('compatMakeAction', `${js}\nreturn MirrorHarness;`)(protocol.compatMakeAction);
+  return factory;
+}
+
+function loadSurfaceHarness(surfaceSrc, core) {
+  const js = SURFACE_HARNESS_JS(surfaceSrc);
+  const factory = new Function(
+    'DESKTOP_COMPAT_SHADOW_ENABLED', 'DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS', 'DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS',
+    'desktopCompatWireAction', 'desktopCompatActionScript', 'parseJson', 'isRecord', 'getBoolean', 'getString', 'getNumber',
+    `${js}\nreturn SurfaceHarness;`)(
+    core.coord.DESKTOP_COMPAT_SHADOW_ENABLED, 'settings', core.coord.DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS,
+    core.coord.desktopCompatWireAction, core.coord.desktopCompatActionScript,
+    makeConnection().parseJson, makeConnection().isRecord, makeConnection().getBoolean,
+    makeConnection().getString, makeConnection().getNumber);
+  return factory;
+}
+
+async function validateDynamic(src, problems) {
+  const push = (tag, msg) => { problems.push(`${tag} ${msg}`); };
+  const core = loadCore(src.coordinator, src.protocol);
+  const { coord, protocol } = core;
+
+  // ── 1) 协议 flags 往返 ──
+  try {
+    const made = protocol.compatMakeAction(SURFACE_ID, 7, 'inp1', 'edit', '你好', undefined,
+      { commit: false, composing: true, focus: false, blur: false });
+    if (made.commit !== false || made.composing !== true || made.focus !== false || made.blur !== false) {
+      push('[MAPPING]', 'compatMakeAction 未写入 R54 标志');
+    }
+    const text = JSON.stringify(made);
+    const rawAction = JSON.stringify(Object.assign({ generation: 0 }, made));
+    const parsed = protocol.compatParseAction(rawAction);
+    if (!parsed.ok || parsed.action.commit !== false || parsed.action.composing !== true ||
+      parsed.action.focus !== false || parsed.action.blur !== false) {
+      push('[MAPPING]', `compatParseAction 未往返 R54 标志（got ${parsed.code}）`);
+    }
+    const bad = JSON.parse(rawAction);
+    bad.commit = 'yes';
+    const badParsed = protocol.compatParseAction(JSON.stringify(bad));
+    if (badParsed.ok || badParsed.code !== 'invalid-value') {
+      push('[MAPPING]', `compatParseAction 应拒绝非布尔 commit（got ${badParsed.code}）`);
+    }
+  } catch (err) {
+    push('[MAPPING]', `协议 flags 夹具异常: ${err && err.message ? err.message : String(err)}`);
+  }
+
+  // ── 2) wire 映射 ──
+  const baseAction = (type, extra) => Object.assign(
+    { v: 1, surfaceId: SURFACE_ID, seq: 1, nodeId: 'inp1', type }, extra || {});
+  const wireCases = [
+    [baseAction('click', { nodeId: 'btn1' }), '{"nodeId":"btn1","type":"click","seq":1}', 'click'],
+    [baseAction('toggle', { nodeId: 'sw1', seq: 2 }), '{"nodeId":"sw1","type":"toggle","seq":2}', 'toggle'],
+    [baseAction('select', { nodeId: 'sel1', value: 'b', seq: 0 }), '{"nodeId":"sel1","type":"select","value":"b","seq":0}', 'select'],
+    [baseAction('select', { nodeId: 'sel1', value: 'a', seq: -1 }), '{"nodeId":"sel1","type":"select","value":"a"}', 'select-seq-negative'],
+    [baseAction('edit', { value: '你好' }), '{"nodeId":"inp1","type":"input","value":"你好","commit":true,"seq":1}', 'edit-default-commit'],
+    [baseAction('edit', { value: '' }), '{"nodeId":"inp1","type":"input","value":"","commit":true,"seq":1}', 'edit-clear'],
+    [baseAction('edit', { value: 'abc', commit: false }), '{"nodeId":"inp1","type":"input","value":"abc","commit":false,"seq":1}', 'edit-no-commit'],
+    [baseAction('edit', { value: 'a', commit: true, composing: true }), '{"nodeId":"inp1","type":"input","value":"a","commit":true,"composing":true,"seq":1}', 'edit-composing'],
+    [baseAction('edit', { value: 'bye', commit: true, blur: true }), '{"nodeId":"inp1","type":"input","value":"bye","commit":true,"blur":true,"seq":1}', 'edit-blur-value'],
+    [baseAction('edit', { focus: true }), '{"nodeId":"inp1","type":"focus","seq":1}', 'edit-focus-only'],
+    [baseAction('edit', { blur: true }), '{"nodeId":"inp1","type":"blur","seq":1}', 'edit-blur-only'],
+    [baseAction('link', { nodeId: 'lnk1' }), '{"nodeId":"lnk1","type":"click","seq":1}', 'link'],
+    [baseAction('retry', { nodeId: 'err1' }), '{"nodeId":"err1","type":"click","seq":1}', 'retry'],
+    [baseAction('edit', { value: 5 }), '', 'edit-number-invalid'],
+    [baseAction('edit', {}), '', 'edit-empty-invalid'],
+    [baseAction('openOriginal'), '', 'open-original'],
+    [baseAction('click', { surfaceId: 'compat:other' }), '', 'surface-mismatch'],
+    [baseAction('click', { nodeId: 'bad id' }), '', 'bad-node-space'],
+    [baseAction('click', { nodeId: 'A1' }), '', 'bad-node-upper'],
+    [baseAction('click', { v: 2 }), '', 'bad-version']
+  ];
+  for (const [action, expected, name] of wireCases) {
+    const got = coord.desktopCompatWireAction(action, SURFACE_ID);
+    if (got !== expected) {
+      push('[MAPPING]', `wireAction(${name}) 期望 ${expected} 实得 ${got}`);
+    }
+  }
+
+  // ── 3) 镜像 emitNodeAction → typed action 标志 / seq / 丢弃诊断 ──
+  try {
+    const MirrorHarness = loadMirrorHarness(src.mirror, protocol);
+    const mh = new MirrorHarness();
+    mh.emitNodeAction('btn1', 'click');
+    mh.emitNodeAction('inp1', 'edit', undefined, 'focus');
+    mh.emitNodeAction('inp1', 'edit', '你好', 'commit');
+    mh.emitNodeAction('inp1', 'edit', '', 'blur');
+    mh.emitNodeAction('inp1', 'edit', undefined, 'blur');
+    mh.emitNodeAction('inp1', 'edit', 'a', 'input');
+    if (mh.actions.length !== 6) {
+      push('[MIRROR]', `emitNodeAction 应发 6 条动作，实得 ${mh.actions.length}`);
+    } else {
+      const seqs = mh.actions.map((a) => a.seq);
+      if (JSON.stringify(seqs) !== JSON.stringify([1, 2, 3, 4, 5, 6])) {
+        push('[MIRROR]', `动作 seq 应单调 1..6，实得 ${JSON.stringify(seqs)}`);
+      }
+      const a0 = mh.actions[0];
+      const a1 = mh.actions[1];
+      const a2 = mh.actions[2];
+      const a3 = mh.actions[3];
+      const a4 = mh.actions[4];
+      const a5 = mh.actions[5];
+      if (a0.type !== 'click' || a0.nodeId !== 'btn1' || a0.commit !== undefined) {
+        push('[MIRROR]', 'click 动作字段污染');
+      }
+      if (a1.type !== 'edit' || a1.value !== undefined || a1.focus !== true || a1.commit !== undefined) {
+        push('[MIRROR]', 'focus-only edit 动作应为 focus 标志且无值');
+      }
+      if (a2.value !== '你好' || a2.commit !== true || a2.blur !== undefined) {
+        push('[MIRROR]', 'commit edit 动作应为 commit:true');
+      }
+      if (a3.value !== '' || a3.blur !== true || a3.commit !== true) {
+        push('[MIRROR]', 'blur 带值 edit 动作应为 blur+commit（含清空空串）');
+      }
+      if (a4.value !== undefined || a4.blur !== true || a4.commit !== undefined) {
+        push('[MIRROR]', 'blur 无改动应只发 blur 标志');
+      }
+      if (a5.value !== 'a' || a5.commit !== false) {
+        push('[MIRROR]', 'input 中间态动作应为 commit:false');
+      }
+      const wires = mh.actions.map((a) => coord.desktopCompatWireAction(a, SURFACE_ID));
+      const expectWires = [
+        '{"nodeId":"btn1","type":"click","seq":1}',
+        '{"nodeId":"inp1","type":"focus","seq":2}',
+        '{"nodeId":"inp1","type":"input","value":"你好","commit":true,"seq":3}',
+        '{"nodeId":"inp1","type":"input","value":"","commit":true,"blur":true,"seq":4}',
+        '{"nodeId":"inp1","type":"blur","seq":5}',
+        '{"nodeId":"inp1","type":"input","value":"a","commit":false,"seq":6}'
+      ];
+      if (JSON.stringify(wires) !== JSON.stringify(expectWires)) {
+        push('[MAPPING]', `mirror→wire 组合不符：${JSON.stringify(wires)}`);
+      }
+      if (mh.diags.length !== 6 || !mh.diags.every((d) => d[0] === 'emit')) {
+        push('[DIAG]', '镜像动作 emit 诊断条数/阶段不符');
+      }
+      for (const d of mh.diags) {
+        if (String(d[2]).includes('你好') || String(d[4]).includes('你好')) {
+          push('[PRIVACY]', '镜像动作诊断泄漏输入值');
+        }
+      }
+    }
+    const before = mh.actions.length;
+    mh.emitNodeAction('gone1', 'click');
+    mh.mirrorEnabled = false;
+    mh.emitNodeAction('btn1', 'click');
+    mh.mirrorEnabled = true;
+    mh.tree = { status: 'loading', surfaceId: SURFACE_ID };
+    mh.emitNodeAction('btn1', 'click');
+    if (mh.actions.length !== before) { push('[MIRROR]', '丢弃态不得发出动作'); }
+    const reasons = mh.diags.slice(-3).map((d) => d[4]);
+    if (JSON.stringify(reasons) !== JSON.stringify(['stale-node', 'disabled', 'tree-not-ready'])) {
+      push('[DIAG]', `镜像丢弃原因不符：${JSON.stringify(reasons)}`);
+    }
+  } catch (err) {
+    push('[MIRROR]', `镜像动作夹具异常: ${err && err.message ? err.message : String(err)}`);
+  }
+
+  // ── 4) action 脚本 + 双层引号回执 + 标记串 ──
+  try {
+    const script = coord.desktopCompatActionScript(ORIGIN, '{"nodeId":"btn1","type":"click","seq":1}');
+    const api = {
+      mode: 'settings',
+      compatAction(action) {
+        return { ok: true, accepted: true, seq: action.seq, reason: '' };
+      }
+    };
+    const run = (s, apiObj, origin = ORIGIN) => {
+      const sandbox = { window: { location: { origin } } };
+      sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__ = apiObj;
+      return vm.runInNewContext(s, sandbox);
+    };
+    const out = run(script, api);
+    const parsed = JSON.parse(out);
+    if (parsed.accepted !== true || parsed.seq !== 1) {
+      push('[RECEIPT]', 'action 脚本成功回执异常');
+    }
+    if (run(script, api, 'https://evil.test') !== 'origin') {
+      push('[RECEIPT]', 'action 脚本缺少同源守卫');
+    }
+    if (run(script, undefined) !== 'no-api') {
+      push('[RECEIPT]', 'action 脚本缺少 no-api 标记');
+    }
+    if (run(script, { mode: 'settings', compatAction() { return null; } }) !== 'bad-return') {
+      push('[RECEIPT]', 'action 脚本缺少 bad-return 标记');
+    }
+    if (run(script, { mode: 'settings', compatAction() { throw new Error('boom'); } }) !== 'error') {
+      push('[RECEIPT]', 'action 脚本缺少 error 标记');
+    }
+  } catch (err) {
+    push('[RECEIPT]', `action 脚本夹具异常: ${err && err.message ? err.message : String(err)}`);
+  }
+
+  // ── 5) surface.compatMirrorAction 运行时（双层回执 / 隐私 / 丢弃 / 回退） ──
+  try {
+    const SurfaceHarness = loadSurfaceHarness(src.surface, core);
+    const sh = new SurfaceHarness();
+    const acceptedPayload = JSON.stringify({ ok: true, accepted: true, seq: 9, reason: '' });
+    sh.jsResults.push(JSON.stringify(acceptedPayload)); // ArkWeb 再包一层引号
+    sh.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 9, nodeId: 'inp1', type: 'edit', value: 'TOP_SECRET_中文', commit: true });
+    await tick();
+    const all = sh.diags.join('\n');
+    if (!all.includes('surface.action.send type=edit node=inp1 seq=9 phase=commit')) {
+      push('[DIAG]', `send 诊断缺字段: ${all}`);
+    }
+    if (!all.includes('surface.action.result type=edit node=inp1 seq=9 ok=1 accepted=1 reason=-')) {
+      push('[DIAG]', `result 诊断缺字段或双层引号回执未解析: ${all}`);
+    }
+    if (sh.fallbacks.length !== 0) { push('[RECEIPT]', `成功动作不应回退（got ${sh.fallbacks.join(',')}）`); }
+    if (all.includes('TOP_SECRET') || all.includes('中文') || all.includes('value=')) {
+      push('[PRIVACY]', `动作诊断泄漏值: ${all}`);
+    }
+
+    // 丢弃：未订阅 / 表面不符 → 不调用 JS，只记枚举原因
+    const shDrop = new SurfaceHarness();
+    shDrop.compatSubscribed = false;
+    shDrop.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 1, nodeId: 'btn1', type: 'click' });
+    shDrop.compatSubscribed = true;
+    shDrop.compatShadowSurfaceId = 'compat:old';
+    shDrop.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 2, nodeId: 'btn1', type: 'click' });
+    if (shDrop.jsCalls.length !== 0) { push('[DIAG]', '未就绪/表面不符不应执行 JS'); }
+    if (!shDrop.diags.join('\n').includes('reason=not-subscribed') ||
+      !shDrop.diags.join('\n').includes('reason=surface-mismatch')) {
+      push('[DIAG]', '丢弃诊断缺少 not-subscribed / surface-mismatch 枚举');
+    }
+
+    // openOriginal → 立即回退
+    const shOpen = new SurfaceHarness();
+    shOpen.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 1, nodeId: 'err1', type: 'openOriginal' });
+    if (shOpen.fallbacks[0] !== 'open-original') { push('[FALLBACK]', 'openOriginal 未触发 open-original 回退'); }
+
+    // wire-empty → 回退
+    const shBad = new SurfaceHarness();
+    shBad.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 1, nodeId: 'inp1', type: 'edit', value: 5 });
+    if (shBad.fallbacks[0] !== 'action-invalid') { push('[FALLBACK]', '非法 wire 未触发 action-invalid 回退'); }
+
+    // 标记串/协议异常 → 回退
+    const markerCases = [
+      [JSON.stringify('no-api'), 'action-no-api', '[RECEIPT]'],
+      ['error', 'action-error', '[RECEIPT]'],
+      ['"not json"', 'action-bad-meta', '[RECEIPT]'],
+      [JSON.stringify(JSON.stringify({ ok: false, accepted: false, seq: 3, reason: 'origin-changed' })), 'action-origin-changed', '[FALLBACK]'],
+      [JSON.stringify(JSON.stringify({ ok: false, accepted: false, seq: 4, reason: 'stale-node' })), null, '[SCOPE]']
+    ];
+    for (const [result, expectedFallback, tag] of markerCases) {
+      const shm = new SurfaceHarness();
+      shm.jsResults.push(result);
+      shm.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 3, nodeId: 'btn1', type: 'click' });
+      await tick();
+      if (expectedFallback === null) {
+        if (shm.fallbacks.length !== 0) { push(tag, `stale-node 不应回退（got ${shm.fallbacks.join(',')}）`); }
+      } else if (shm.fallbacks[0] !== expectedFallback) {
+        push(tag, `回执 ${String(result).slice(0, 24)} 期望回退 ${expectedFallback} 实得 ${shm.fallbacks.join(',')}`);
+      }
+    }
+
+    // 空结果 / rejected / throw → 回退
+    const shEmpty = new SurfaceHarness();
+    shEmpty.jsResults.push('');
+    shEmpty.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 5, nodeId: 'btn1', type: 'click' });
+    await tick();
+    if (shEmpty.fallbacks[0] !== 'action-empty') { push('[FALLBACK]', '空回执未触发 action-empty 回退'); }
+
+    const shReject = new SurfaceHarness();
+    shReject.failMode = 'reject';
+    shReject.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 6, nodeId: 'btn1', type: 'click' });
+    await tick();
+    if (shReject.fallbacks[0] !== 'action-rejected') { push('[FALLBACK]', 'runJavaScript reject 未触发 action-rejected 回退'); }
+
+    const shThrow = new SurfaceHarness();
+    shThrow.failMode = 'throw';
+    shThrow.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 7, nodeId: 'btn1', type: 'click' });
+    await tick();
+    if (shThrow.fallbacks[0] !== 'action-throw') { push('[FALLBACK]', 'runJavaScript throw 未触发 action-throw 回退'); }
+  } catch (err) {
+    push('[DIAG]', `surface 动作夹具异常: ${err && err.message ? err.stack || err.message : String(err)}`);
+  }
+
+  // ── 6) hostcore dispatchAction 真实 click→页面状态更新→patch 推送 + 受控输入 ──
+  try {
+    const api = loadCompatModule(src.compatUi);
+    const env = createFakeEnv();
+    const el = env.el;
+    const quotaBtn = el('button', { type: 'button' }, ['查询额度']);
+    const quotaText = el('span', {}, ['0 / 500,000,000']);
+    const input = el('input', { type: 'text', 'aria-label': 'Name', placeholder: 'Name' }, []);
+    input.value = 'initial';
+    const area = el('textarea', { 'aria-label': 'Note' }, []);
+    area.value = 'bio';
+    const select = el('select', { 'aria-label': 'Mode' }, [
+      el('option', { value: 'a' }, ['A']),
+      el('option', { value: 'b' }, ['B'])
+    ]);
+    select.value = 'a';
+    const checkbox = el('input', { type: 'checkbox', 'aria-label': 'Notify' }, []);
+    checkbox.checked = true;
+    const root = el('div', {}, [
+      el('h2', {}, ['Account']),
+      quotaBtn,
+      quotaText,
+      el('label', {}, ['Name']),
+      input,
+      el('label', {}, ['Note']),
+      area,
+      el('label', {}, ['Mode']),
+      select,
+      el('label', {}, ['Notify']),
+      checkbox
+    ]);
+    env.setRoot(root);
+    const ui = env.makeUi(api);
+    const meta = ui.subscribe({ surfaceId: SURFACE_ID, generation: 1 });
+    if (!meta || meta.status !== 'ready') {
+      push('[DISPATCH]', `hostcore 夹具 subscribe 未 ready（${meta && meta.status}）`);
+    }
+    await flushEnv(env);
+    let nodes = latestTreeNodes(env.pushed);
+    const findNode = (pred) => {
+      for (const node of nodes.values()) { if (pred(node)) { return node; } }
+      return null;
+    };
+    const btnNode = findNode((n) => n.kind === 'button' && n.label === '查询额度');
+    if (!btnNode) { push('[DISPATCH]', '夹具树未包含查询额度按钮'); }
+
+    // click → 页面监听器切换 loading/disabled → patch 推送
+    let clicks = 0;
+    quotaBtn.addEventListener('click', () => {
+      clicks += 1;
+      quotaBtn.disabled = true;
+      quotaBtn.textContent = '加载中...';
+    });
+    let clickAccepted = false;
+    if (btnNode) {
+      const r = ui.dispatch({ nodeId: btnNode.id, type: 'click', seq: 1 });
+      clickAccepted = r && r.accepted === true;
+    }
+    if (clicks !== 1 || !clickAccepted) { push('[DISPATCH]', 'click 未触发页面事件或未 accepted'); }
+    await flushEnv(env);
+    nodes = latestTreeNodes(env.pushed);
+    const loadingNode = [...nodes.values()].find((n) => n.kind === 'button' && n.label === '加载中...');
+    if (!loadingNode || loadingNode.disabled !== true) {
+      push('[DISPATCH]', `click 后页面 loading/disabled 状态未进入 patch（${loadingNode ? JSON.stringify(loadingNode) : 'missing'}）`);
+    }
+    const ack = env.pushed.find((m) => m && m.type === 'ack' && m.seq === 1);
+    if (!ack || ack.accepted !== true) { push('[DISPATCH]', 'click 未回传 accepted ack'); }
+
+    // 模拟接口返回：额度数字变化 → MutationObserver 触发 → patch 推送
+    quotaBtn.disabled = false;
+    quotaBtn.textContent = '查询额度';
+    quotaText.textContent = '12,345 / 500,000,000';
+    env.fireMutation();
+    await flushEnv(env);
+    nodes = latestTreeNodes(env.pushed);
+    const hasQuota = [...nodes.values()].some((n) =>
+      (typeof n.text === 'string' && n.text.includes('12,345')) ||
+      (typeof n.label === 'string' && n.label.includes('12,345')));
+    if (!hasQuota) { push('[DISPATCH]', 'React 风格额度数字更新未进入 patch 推送'); }
+
+    // 受控输入
+    const inputNode = findNode((n) => n.kind === 'text-input' && n.label === 'Name');
+    const areaNode = findNode((n) => n.kind === 'textarea');
+    const selectNode = findNode((n) => n.kind === 'select');
+    const switchNode = findNode((n) => n.kind === 'switch' || n.kind === 'checkbox');
+    if (!inputNode || !areaNode || !selectNode || !switchNode) {
+      push('[INPUT-HOST]', `夹具树缺输入节点（input=${!!inputNode} area=${!!areaNode} select=${!!selectNode} switch=${!!switchNode}）`);
+    } else {
+      // focus 动作
+      env.events.length = 0;
+      let r = ui.dispatch({ nodeId: inputNode.id, type: 'focus', seq: 10 });
+      if (!r || r.accepted !== true || env.document.activeElement !== input) {
+        push('[INPUT-HOST]', 'focus 动作未激活 DOM 输入框');
+      }
+      // input 无 commit：只原生 setter + input，不抢焦点、不发 change
+      env.events.length = 0;
+      input._nativeValueSets = 0;
+      input.selectionStart = 1;
+      input.selectionEnd = 1;
+      const focusBefore = env.counters.focus;
+      r = ui.dispatch({ nodeId: inputNode.id, type: 'input', value: 'a' });
+      let types = env.events.map((e) => e.type);
+      if (!r || !r.accepted || JSON.stringify(types) !== JSON.stringify(['input']) ||
+        input._nativeValueSets !== 1 || input.value !== 'a' || env.counters.focus !== focusBefore ||
+        input.selectionStart !== 1) {
+        push('[INPUT-HOST]', `input 中间态异常 events=${JSON.stringify(types)} nativeSets=${input._nativeValueSets} sel=${input.selectionStart}`);
+      }
+      // 中文 IME composing：即使 commit:true 也不发 change
+      env.events.length = 0;
+      r = ui.dispatch({ nodeId: inputNode.id, type: 'input', value: '你好', commit: true, composing: true });
+      types = env.events.map((e) => e.type);
+      if (!r || JSON.stringify(types) !== JSON.stringify(['input']) || input.value !== '你好') {
+        push('[INPUT-HOST]', `composing 输入异常 events=${JSON.stringify(types)}`);
+      }
+      // 提交：input + change
+      env.events.length = 0;
+      input.selectionStart = 2;
+      input.selectionEnd = 2;
+      r = ui.dispatch({ nodeId: inputNode.id, type: 'input', value: '你好!', commit: true });
+      types = env.events.map((e) => e.type);
+      if (!r || JSON.stringify(types) !== JSON.stringify(['input', 'change']) ||
+        input.selectionStart !== 2) {
+        push('[INPUT-HOST]', `commit 输入异常 events=${JSON.stringify(types)} sel=${input.selectionStart}`);
+      }
+      // 清空 + blur：从前台态失焦，必须发 input/change/blur
+      env.events.length = 0;
+      r = ui.dispatch({ nodeId: inputNode.id, type: 'input', value: '', commit: true, blur: true });
+      types = env.events.map((e) => e.type);
+      if (!r || JSON.stringify(types) !== JSON.stringify(['input', 'change', 'blur']) ||
+        input.value !== '' || env.document.activeElement !== null) {
+        push('[INPUT-HOST]', `清空+blur 异常 events=${JSON.stringify(types)} value=${JSON.stringify(input.value)}`);
+      }
+      // 非激活状态直接 blur：先激活再失焦，确保页面收到 blur
+      env.events.length = 0;
+      r = ui.dispatch({ nodeId: inputNode.id, type: 'blur', seq: 11 });
+      types = env.events.map((e) => e.type);
+      if (!r || JSON.stringify(types) !== JSON.stringify(['focus', 'blur']) || env.document.activeElement !== null) {
+        push('[INPUT-HOST]', `独立 blur 未产生 focusout 语义 events=${JSON.stringify(types)}`);
+      }
+      // 非激活 + blur:true 的 input 提交：先聚焦再 input/change/blur
+      env.events.length = 0;
+      r = ui.dispatch({ nodeId: inputNode.id, type: 'input', value: 'z', commit: true, blur: true });
+      types = env.events.map((e) => e.type);
+      if (!r || JSON.stringify(types) !== JSON.stringify(['focus', 'input', 'change', 'blur'])) {
+        push('[INPUT-HOST]', `inactive blur-input 异常 events=${JSON.stringify(types)}`);
+      }
+      // 不抢焦点：无 focus/blur 标志的 input 不改 activeElement
+      env.events.length = 0;
+      const activeBefore = env.document.activeElement;
+      r = ui.dispatch({ nodeId: areaNode.id, type: 'input', value: 'bio1', commit: true });
+      types = env.events.map((e) => e.type);
+      if (!r || JSON.stringify(types) !== JSON.stringify(['input', 'change']) ||
+        env.document.activeElement !== activeBefore) {
+        push('[INPUT-HOST]', `textarea 提交异常 events=${JSON.stringify(types)}`);
+      }
+      // select 动作
+      env.events.length = 0;
+      r = ui.dispatch({ nodeId: selectNode.id, type: 'select', value: 'b' });
+      types = env.events.map((e) => e.type);
+      if (!r || !r.accepted || JSON.stringify(types) !== JSON.stringify(['input', 'change'])) {
+        push('[DISPATCH]', `select 动作异常 events=${JSON.stringify(types)}`);
+      }
+      // switch/checkbox 动作（真实 click 翻转 checked）
+      env.events.length = 0;
+      const checkedBefore = checkbox.checked;
+      r = ui.dispatch({ nodeId: switchNode.id, type: 'toggle' });
+      types = env.events.map((e) => e.type);
+      if (!r || !r.accepted || checkbox.checked === checkedBefore || !types.includes('change')) {
+        push('[DISPATCH]', `toggle 动作异常 events=${JSON.stringify(types)}`);
+      }
+    }
+  } catch (err) {
+    push('[DISPATCH]', `hostcore 动作夹具异常: ${err && err.stack ? err.stack : String(err)}`);
+  }
+}
+
+async function validate(src) {
+  const problems = [];
+  validateStatic(src, problems);
+  await validateDynamic(src, problems);
+  return problems;
+}
+
+// ───────────────────────────── 自检变异 ─────────────────────────────
+
+const SELF_TEST_ARMS = [
+  ['wire-focus-branch-broken', '[MAPPING]', (s) => {
+    s.coordinator = s.coordinator.replace("if (action.focus === true) {\n        wireType = 'focus';", 'if (false) {\n        wireType = \'focus\';');
+  }],
+  ['wire-commit-default-broken', '[MAPPING]', (s) => {
+    s.coordinator = s.coordinator.replace('wire.commit = action.commit !== false;', 'wire.commit = action.commit === true;');
+  }],
+  ['wire-blur-branch-broken', '[MAPPING]', (s) => {
+    s.coordinator = s.coordinator.replace("wireType = 'blur';", "wireType = 'input';");
+  }],
+  ['node-id-4min-breaks-sw1', '[MAPPING]', (s) => {
+    s.coordinator = s.coordinator.replace('if (id.length === 0 || id.length > 48) { return false; }',
+      'if (id.length < 4 || id.length > 48) { return false; }');
+  }],
+  ['mirror-phase-dropped', '[MIRROR]', (s) => {
+    s.mirror = s.mirror.replace('this.emitNodeAction(nodeId, type, value, phase);',
+      'this.emitNodeAction(nodeId, type, value);');
+  }],
+  ['mirror-stale-diag-dropped', '[DIAG]', (s) => {
+    s.mirror = s.mirror.replace("this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');", '');
+  }],
+  ['input-onchange-emits-directly', '[INPUT]', (s) => {
+    s.view = s.view.replace('.onChange((value: string): void => {\n        this.onDraftChange(value);\n      })\n      .onSubmit',
+      '.onChange((value: string): void => {\n        this.emit(\'edit\', value, \'input\');\n      })\n      .onSubmit');
+  }],
+  ['input-pending-display-dropped', '[INPUT]', (s) => {
+    s.view = s.view.replace('if (this.pending && this.slot.textValue === this.pendingBase) {', 'if (false) {');
+  }],
+  ['input-focus-not-emitted', '[INPUT]', (s) => {
+    s.view = s.view.replace("this.emit('edit', undefined, 'focus');", '');
+  }],
+  ['hostcore-focus-line-dropped', '[INPUT-HOST]', (s) => {
+    s.compatUi = s.compatUi.replace('if (action.focus === true || action.blur === true) focusElement(el, win);', '');
+  }],
+  ['hostcore-composing-guard-dropped', '[INPUT-HOST]', (s) => {
+    s.compatUi = s.compatUi.replace(
+      'if (!composing && (action.commit === true || action.blur === true)) {',
+      'if (action.commit === true || action.blur === true) {');
+  }],
+  ['hostcore-blur-focus-dropped', '[INPUT-HOST]', (s) => {
+    s.compatUi = s.compatUi.replace(
+      'if (doc !== null && doc !== undefined && doc.activeElement !== el) focusElement(el, win);\n\t\t\t\t\ttry { el.blur(); }',
+      'try { el.blur(); }');
+  }],
+  ['surface-double-parse-dropped', '[RECEIPT]', (s) => {
+    s.surface = s.surface.replaceAll(
+      "const parsed: Object | undefined = typeof first === 'string' ? parseJson(first as string) : first;",
+      'const parsed: Object | undefined = first;');
+  }],
+  ['surface-marker-fallback-dropped', '[FALLBACK]', (s) => {
+    s.surface = s.surface.replace('this.compatSurfaceFallback(`action-${this.compatDiagTag(marker)}`);', '');
+  }],
+  ['surface-reject-fallback-dropped', '[FALLBACK]', (s) => {
+    s.surface = s.surface.replace("this.compatSurfaceFallback('action-rejected');", '');
+  }],
+  ['surface-send-fields-dropped', '[DIAG]', (s) => {
+    s.surface = s.surface.replace(
+      '`surface.action.send type=${typeTag} node=${nodeTag} seq=${seqTag}`',
+      "'surface.action.send'");
+  }],
+  ['surface-privacy-value-leak', '[PRIVACY]', (s) => {
+    s.surface = s.surface.replace('this.compatActionDiag(`surface.action.recv type=${typeTag} node=${nodeTag} seq=${seqTag}`);',
+      'this.compatActionDiag(`surface.action.recv type=${typeTag} node=${nodeTag} seq=${seqTag}` + ` value=${action.value}`);');
+  }],
+  ['scroll-hit-none-regression', '[SCROLL]', (s) => {
+    s.mirror = s.mirror.replace('.hitTestBehavior(HitTestMode.Default)', '.hitTestBehavior(HitTestMode.None)');
+  }],
+  ['scroll-unsupported-regression', '[SCROLL]', (s) => {
+    s.mirror = s.mirror.replace('Scroll() {', 'Scroll() {\n        ScrollDirection.None');
+  }],
+  ['embedded-core-desync', '[SYNC]', (s) => {
+    s.compatUi = s.compatUi.replace('focusElement(el, win);', 'focusElement(el, win); ');
+  }]
+];
+
+async function main() {
+  const selfTest = process.argv.includes('--self-test');
+  const sources = loadSources();
+  const problems = await validate(sources);
+
+  if (!selfTest) {
+    if (problems.length > 0) {
+      console.error(`✗ check-compat-actions-r54 FAIL（${problems.length} 项）`);
+      for (const p of problems) { console.error(`  ${p}`); }
+      process.exit(1);
+    }
+    console.log('PASS check-compat-actions-r54（动作映射/派发/双层回执/受控输入/滚动/回退/诊断隐私；' +
+      '含真实按钮 click→loading→额度更新夹具与 IME/清空/失焦夹具）');
+    return;
+  }
+
+  if (problems.length > 0) {
+    console.error('✗ 自检基线未通过：');
+    for (const p of problems) { console.error(`  ${p}`); }
+    process.exit(1);
+  }
+  let failed = 0;
+  for (const [name, expectedTag, mutate] of SELF_TEST_ARMS) {
+    const mutated = {};
+    for (const key of Object.keys(sources)) { mutated[key] = sources[key]; }
+    mutate(mutated);
+    let out;
+    try {
+      out = await validate(mutated);
+    } catch (err) {
+      out = [`[RUNTIME] harness throw: ${err && err.message ? err.message : String(err)}`];
+    }
+    const hit = out.some((p) => p.startsWith(expectedTag));
+    if (!hit) {
+      failed += 1;
+      console.error(`✗ 自检变异未命中 ${expectedTag}: ${name}（actual=${out.slice(0, 4).join(' | ') || 'clean'}）`);
+    }
+  }
+  if (failed > 0) {
+    console.error(`✗ self-test 失败 ${failed}/${SELF_TEST_ARMS.length}`);
+    process.exit(1);
+  }
+  console.log(`PASS check-compat-actions-r54 --self-test（${SELF_TEST_ARMS.length} 个变异全部命中预期失败标签）`);
+}
+
+main().catch((err) => {
+  console.error(`✗ check-compat-actions-r54 异常: ${err && err.stack ? err.stack : String(err)}`);
+  process.exit(1);
+});

@@ -20,6 +20,7 @@ import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
 import { CompatNodeSlot, CompatNodeView } from './CompatNodeView';
 import {
   CompatAction,
+  CompatActionFlags,
   CompatRenderRow,
   CompatTree,
   compatIdleTree,
@@ -54,6 +55,13 @@ export struct CompatMirrorSurface {
    */
   onCompatMirrorRender: (rows: number, firstKind: string, status: string, enabled: boolean) => void = () => {
   };
+  /**
+   * R54-1：有界动作诊断出口（只含阶段 / 动作类型枚举 / 节点 id / seq / 错误枚举，不含值或文案）。
+   * 宿主据此输出 `mirror.action.*` / `surface.action.*` 单行日志，定位点击是否到达镜像及回执结果。
+   */
+  onCompatActionDiag: (stage: string, type: string, nodeId: string, seq: number, reason: string) => void =
+    () => {
+    };
 
   /** 渲染行顺序（新数组、旧槽位对象复用；ForEach 按 slot.key 复用组件）。 */
   @State private slots: CompatNodeSlot[] = [];
@@ -189,15 +197,36 @@ export struct CompatMirrorSurface {
   }
 
   /** 渲染器动作 → 上层注入的 typed action（不直接访问 hostcore/DOM）。 */
-  private emitNodeAction(nodeId: string, type: string, value?: boolean | string | number): void {
-    if (!this.mirrorEnabled || this.tree.status !== 'ready' || this.tree.surfaceId.length === 0) {
+  private emitNodeAction(nodeId: string, type: string, value?: boolean | string | number,
+    phase?: string): void {
+    if (!this.mirrorEnabled) {
+      this.onCompatActionDiag('drop', type, nodeId, 0, 'disabled');
+      return;
+    }
+    if (this.tree.status !== 'ready' || this.tree.surfaceId.length === 0) {
+      this.onCompatActionDiag('drop', type, nodeId, 0, 'tree-not-ready');
       return;
     }
     if (!this.liveIds.has(nodeId)) {
+      this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');
       return;
     }
     this.outSeq += 1;
-    this.onCompatAction(compatMakeAction(this.tree.surfaceId, this.outSeq, nodeId, type, value));
+    let flags: CompatActionFlags | undefined = undefined;
+    if (type === 'edit') {
+      if (phase === 'focus') {
+        flags = { focus: true };
+      } else if (phase === 'blur') {
+        flags = value === undefined ? { blur: true } : { blur: true, commit: true };
+      } else if (phase === 'input') {
+        flags = { commit: false };
+      } else {
+        flags = { commit: true };
+      }
+    }
+    this.onCompatActionDiag('emit', type, nodeId, this.outSeq, phase ?? '-');
+    this.onCompatAction(compatMakeAction(this.tree.surfaceId, this.outSeq, nodeId, type, value,
+      undefined, flags));
   }
 
   build() {
@@ -216,8 +245,9 @@ export struct CompatMirrorSurface {
           ForEach(this.slots, (slot: CompatNodeSlot): void => {
             CompatNodeView({
               slot: slot,
-              onNodeAction: (nodeId: string, type: string, value?: boolean | string | number): void => {
-                this.emitNodeAction(nodeId, type, value);
+              onNodeAction: (nodeId: string, type: string, value?: boolean | string | number,
+                phase?: string): void => {
+                this.emitNodeAction(nodeId, type, value, phase);
               }
             })
           }, (slot: CompatNodeSlot): string => slot.key)
@@ -230,6 +260,7 @@ export struct CompatMirrorSurface {
       .height('100%')
       .scrollBar(BarState.Auto)
       .edgeEffect(EdgeEffect.None)
+      .hitTestBehavior(HitTestMode.Default)
     }
   }
 

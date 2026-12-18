@@ -1124,7 +1124,7 @@ function checkSettingsNavCell(texts, problems) {
   if (text.length === 0) return;
 
   const anchors = [
-    [/\.height\(40\)/, '高度 40px'],
+    [/\.width\(this\.settingsCompact \? LayoutPolicy\.wrapContent : '100%'\)\.height\(40\)/, '高度 40px'],
     [/\.borderRadius\(12\)/, '圆角 md=12'],
     [/Row\(\{ space: 8 \}\)/, '格内 gap 8'],
     [/fontSize\(14\)\.lineHeight\(22\)/, '字号 14 / 行高 22'],
@@ -1598,7 +1598,9 @@ function selfTest(sourceRoot) {
     {
       name: '㉜ 设置导航格高度回 44（WebUI .navCell 是 40）',
       fileKey: 'settingsPane',
-      mutate: (text) => text.replace('.height(40)', '.height(44)'),
+      mutate: (text) => text.replace(
+        ".width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(40)",
+        ".width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(44)"),
     },
     {
       name: '㉝ 紧凑页签 minWidth 回 96（WebUI 紧凑档是 108）',

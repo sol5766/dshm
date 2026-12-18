@@ -81,6 +81,7 @@ export struct DesktopPluginSettings {
   @State @Watch('providerFailureChanged') private providerFailure: boolean = false;
   @State private providerPickerOpen: boolean = false;
   @State private providerHoverField: string = '';
+  @State private billingHoverField: string = '';
   @State private defaultModelHover: boolean = false;
   @State private searchGuideHovered: boolean = false;
   @State private subagentDraft?: DesktopSubagentAuthorization = undefined;
@@ -1293,11 +1294,23 @@ export struct DesktopPluginSettings {
       Row({ space: 8 }) {
         Button(this.billingLabel(this.field(WEB_API_SETTINGS, capability + 'Billing')), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('pluginSetting-' + capability + 'Billing')
-          .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
-          .systemMaterial(controlMaterial())
+          // F11（R50-2）：与同页 Provider 选择器同规格——h34 / padding12 / r12(MD) / 0.5 border-l4 /
+          // bg-layer-3，hover 自绘 desktop_surface_hover 洗色；去 systemMaterial 覆盖与旧 r8 孤例。
+          .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+          .backgroundColor(this.billingHoverField === capability && this.canEdit() &&
+            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?
+            $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))
           .enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
+          .onHover((hovered: boolean): void => {
+            const editable = this.canEdit() &&
+              !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability);
+            if (hovered && editable) { this.billingHoverField = capability; }
+            else if (this.billingHoverField === capability) { this.billingHoverField = ''; }
+          })
+          .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft))
+          .hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY)
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) &&
           this.foundEdit(WEB_API_SETTINGS, capability + 'Billing') !== undefined) {
           Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })

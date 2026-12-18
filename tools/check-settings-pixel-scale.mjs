@@ -110,7 +110,8 @@ function checkNavRail(texts, problems) {
   expectMatch(text, rel, /\.width\(212\)/, '轨道宽 212px（`.panel` 第一列）', problems);
   expectMatch(text, rel, /List\(\{ space: 4/, '导航列 gap 4（`.navList{gap:4px}`）', problems);
   expectMatch(text, rel, /Row\(\{ space: 8 \}\)/, '导航格内 gap 8（`.navCell{gap:8px}`）', problems);
-  expectMatch(text, rel, /\.height\(40\)/, '导航格高 40px（`.navCell{height:40px}`）', problems);
+  expectMatch(text, rel, /\.width\(this\.settingsCompact \? LayoutPolicy\.wrapContent : '100%'\)\.height\(40\)/,
+    '导航格高 40px（`.navCell{height:40px}`）', problems);
   expectMatch(text, rel, /\.borderRadius\(12\)/, '导航格圆角 md=12（`--dsw-radius-md`）', problems);
   expectMatch(text, rel, /fontSize\(14\)\.lineHeight\(22\)/, '导航格字号 14 / 行高 22', problems);
   expectMatch(text, rel, /app\.color\.desktop_settings_nav_selected/,
@@ -389,7 +390,9 @@ function selfTest(sourceRoot) {
     {
       name: '① 导航格高度回 44（WebUI `.navCell` 是 40）',
       fileKey: 'settingsPane',
-      mutate: (text) => text.replace('.height(40)', '.height(44)'),
+      mutate: (text) => text.replace(
+        ".width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(40)",
+        ".width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(44)"),
     },
     {
       name: '② 导航格字号回 13（WebUI `.navCell` 是 14/22）',

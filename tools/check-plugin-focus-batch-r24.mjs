@@ -193,7 +193,11 @@ export function judge(src) {
     ["}.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", '搜索指南链接钮焦点环 + key 保留'],
     [".accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })", '搜索指南 HYPERLINK/hover 保留'],
     [".key('pluginSettingProviderRetry-' + field).height(28).padding({ left: 10, right: 10 })\n            .borderRadius(Radius.S).fontSize(Fs.CAPTION)\n            .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(!this.saving)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)", 'provider 重试钮焦点环 + key/enabled 保留'],
-    [".key('pluginSetting-' + capability + 'Billing')\n          .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)\n          .systemMaterial(controlMaterial())\n          .enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", 'billing 选择钮焦点环 + key/材质/禁用保留'],
+    [".key('pluginSetting-' + capability + 'Billing')", 'billing 选择钮 key 保留'],
+    [".height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)\n          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })", 'billing 选择钮 h34/padding12/Radius.M/l4 描边保留'],
+    [".backgroundColor(this.billingHoverField === capability && this.canEdit() &&\n            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?\n            $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))", 'billing 选择钮 layer3 底/hover 薄纱保留'],
+    [".enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", 'billing 选择钮焦点环 + 禁用保留'],
+    [".hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY)", 'billing 选择钮 hoverEffect/类型/字号保留'],
     ["Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n            .focusBox(desktopFocusBox()).focusOnTouch(false)", 'revert 钮焦点环'],
     [".key('pluginSettingCatalogRetry').enabled(!this.saving)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", 'catalog 重试钮焦点环 + key/enabled 保留'],
     [".key('pluginSetting-subagentDefaultModel').height(34).padding({ left: 10, right: 10 })", '子代理默认模型钮 key/几何'],
@@ -270,7 +274,7 @@ if (isMain) {
     process.exit(1);
   }
   console.log('PASS plugin-focus-batch-r24：7 文件 25 个 Button/可聚焦控件与 DesktopPluginSettings 帮助钮外 8 处均接共享 focusBox + focusOnTouch(false)，'
-    + '模态 DIALOG/ALERT_DIALOG + Escape、既有 id/key/禁用/材质/键盘/读屏不变量保留');
+    + '模态 DIALOG/ALERT_DIALOG + Escape、既有 id/key/禁用/描边底色/键盘/读屏不变量保留');
 
   if (process.argv.includes('--self-test')) {
     let missed = 0;
@@ -314,7 +318,7 @@ if (isMain) {
       ['terminal', '.enabled(this.canRetry)', ''],
       ['outline', '.onFocus((): void => { this.focusing(row.turn, true); })', ''],
       ['inlineImage', ".draggable(true).onDragStart((event: DragEvent): DragItemInfo => this.beginDrag(event))", ''],
-      ['settings', '.systemMaterial(controlMaterial())\n          .enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))', '.enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))'],
+      ['settings', ".enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", '.enabled(true)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)'],
       ['settings', ".accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })", ''],
       ['marketDetail', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })\n      .key(key).height(28)', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })']
     ];

@@ -1393,3 +1393,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：R53-4 将 `DESKTOP_COMPAT_SHADOW_ENABLED` 默认从 false 改 **true**，同步 check-compat-shadow-r52 / bridge-methodlist；新 gate `check-compat-shadow-debug-r53`、`check-compat-shadow-load-r53-2`、`check-compat-mirror-visible-r53` 登记；全量 **688 步/704 调用，678 通过/10 环境基线（R53 零新增）**；inventory 691 步/395 脚本/459 check；4 `.ets` 编译 0 error；身份 git 恢复默认。最后行为构建 R53-3 default 29.884s、phone 25.241s，Host 7717→7728。
 - **仍开放**：动作回发/受控输入/滚动/旋转/分屏/回退演练真机，其它真实第三方页面，T1/UI 逐屏真机，lite 首次 8s timeout 根因，其它性能热点。
 - **证据**：`dist/acceptance/20261219-r53-*`、`20261219-r53-device/`、`agent-tasks-r53/`。
+
+### 2026-12-19 第 54 轮（新目标第 4 轮，续一百三十三）：CompatUI 动作回发闭环、UI D、只读 UI/性能复审
+
+- **R54-1**：修复 hostcore `ack` 信封缺 `rev` 被 ArkTS 判 `invalid-rev` 导致回退；补动作链路有界诊断 `mirror.action.*` / `surface.action.*`；受控输入 `commit/composing/focus/blur` + 本地草稿（提交/失焦回送），Scroll 默认命中；hostcore compat-ui.js/client.js 修改，核心重打 sha `df2e5680…`。真机点击可见原生“查询额度”按钮（约 1314,1427）：emit→recv→send→ack accepted→action.result ok→patch rev4，镜像出现“正在读取账号状态…”，动作回灌闭环。
+- **R54-2**：UI D 修复 F11 Billing 选择器 h34/r12/layer3/hover、F12 Web 分区 chips 对齐 navCell、F13 旧插件页三卡 r20/layer2/输入 h34/r12；新 gate `check-ui-plugin-legacy-r54`。
+- **只读复审**：R54-3 新 Top15（P1 通用命令 fallback 仍常驻全量展开；P2 命令/压缩输出正文、重命名弹窗、Feedback/SessionLog/AccountDialog 缺 r28、语言行 divider、反馈 toast、工作区错误弹窗等），报告 `20261219-r54-ui-audit-round2`。R54-4 性能 Top：语言行 second full WebUI 仍在、lite 8s timeout 首开 full 回退缺剖面、镜像覆盖期 C 快照轮询未停、compat 首树/DOM 扫描、域槽整页等，报告 `20261219-r54-performance-audit-round2`。
+- **收口**：2 新 gate 登记；全量 **692 步/708 调用，682 通过/10 环境基线（R54 零新增）**；inventory 695 步/397 脚本/461 check；8 `.ets` 编译 0 error；构建 default 33.658s、phone 21.299s，Host 7742→7753；身份 git 恢复默认。
+- **仍开放**：输入/IME、滚动、旋转/分屏、回退真机；其它真实页面；新 UI Top15；性能语言 lite/locale/覆盖期轮询；lite 首次 timeout。
+- **证据**：`dist/acceptance/20261219-r54-*`、`20261219-r54-device/`、`agent-tasks-r54/`。

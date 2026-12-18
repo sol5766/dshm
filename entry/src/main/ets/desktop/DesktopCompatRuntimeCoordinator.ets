@@ -145,7 +145,10 @@ export function desktopCompatEnvelopeCheck(raw: string): DesktopCompatEnvelope {
   if (generation === undefined || !Number.isInteger(generation) || generation < 1) {
     return bad('invalid-generation');
   }
-  const rev: number | undefined = getNumber(parsed, 'rev');
+  // R54-1：hostcore 旧版 ack 不带 rev（仅 tree/patch 带）；为兼容旧 core，ack 缺 rev 时按 0 处理。
+  // tree/patch 仍严格要求 rev 为非负整数（缺失一律 invalid-rev）。
+  let rev: number | undefined = getNumber(parsed, 'rev');
+  if (rev === undefined && type === 'ack') { rev = 0; }
   if (rev === undefined || !Number.isInteger(rev) || rev < 0) { return bad('invalid-rev'); }
   const seqRaw: number | undefined = getNumber(parsed, 'seq');
   const seq: number = seqRaw === undefined ? 0 : seqRaw;
@@ -325,17 +328,21 @@ interface DesktopCompatWireAction {
   nodeId: string;
   type: string;
   value?: boolean | string | number;
-  seq?: number;
   commit?: boolean;
+  composing?: boolean;
+  focus?: boolean;
+  blur?: boolean;
+  seq?: number;
 }
 
 function compatSafeNodeId(id: string): boolean {
-  if (id.length === 0 || id.length > COMPAT_UI_MAX_ID) { return false; }
+  // 与 hostcore dispatchAction 的 nodeId 字符集对齐（小写字母/数字/连字符，限长 48）；
+  // 既有夹具存在 3 位 id（如 sw1），故这里不强制 4 位下限，由 hostcore 最终校验。
+  if (id.length === 0 || id.length > 48) { return false; }
   for (let i = 0; i < id.length; i++) {
     const ch: string = id.charAt(i);
     const code: number = id.charCodeAt(i);
-    const ok: boolean = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) ||
-      (code >= 97 && code <= 122) || ch === '-' || ch === '_' || ch === '.' || ch === ':';
+    const ok: boolean = (code >= 48 && code <= 57) || (code >= 97 && code <= 122) || ch === '-';
     if (!ok) { return false; }
   }
   return true;
@@ -343,8 +350,10 @@ function compatSafeNodeId(id: string): boolean {
 
 /**
  * ArkTS typed action → hostcore `dispatchAction` 认识的 wire JSON（字段严格白名单：
- * nodeId / type / value / seq / commit）；无法映射（surface 不符 / openOriginal / 非法 id）返回空串。
- * 类型映射：click→click，toggle→toggle，select→select，edit→input(+commit)，link/retry→click。
+ * nodeId / type / value / commit / composing / focus / blur / seq）；无法映射返回空串。
+ * 类型映射：click→click，toggle→toggle，select→select，
+ * edit→input(+commit/composing/focus/blur)，edit(仅 focus/blur 无值)→focus/blur，
+ * link/retry→click。
  */
 export function desktopCompatWireAction(action: CompatAction, surfaceId: string): string {
   if (action.v !== COMPAT_UI_PROTOCOL_VERSION) { return ''; }
@@ -355,7 +364,18 @@ export function desktopCompatWireAction(action: CompatAction, surfaceId: string)
   if (action.type === 'click' || action.type === 'toggle' || action.type === 'select') {
     wireType = action.type;
   } else if (action.type === 'edit') {
-    wireType = 'input';
+    if (action.value === undefined) {
+      if (action.focus === true) {
+        wireType = 'focus';
+      } else if (action.blur === true) {
+        wireType = 'blur';
+      } else {
+        return '';
+      }
+    } else {
+      if (typeof action.value !== 'string') { return ''; }
+      wireType = 'input';
+    }
   } else if (action.type === 'link' || action.type === 'retry') {
     wireType = 'click';
   } else {
@@ -367,9 +387,11 @@ export function desktopCompatWireAction(action: CompatAction, surfaceId: string)
       wire.value = action.value;
     }
   } else if (wireType === 'input') {
-    if (typeof action.value !== 'string') { return ''; }
     wire.value = action.value;
-    wire.commit = true;
+    wire.commit = action.commit !== false;
+    if (action.composing === true) { wire.composing = true; }
+    if (action.focus === true) { wire.focus = true; }
+    if (action.blur === true) { wire.blur = true; }
   }
   if (Number.isInteger(action.seq) && action.seq >= 0 && action.seq <= 2147483647) {
     wire.seq = action.seq;
@@ -418,14 +440,14 @@ export function desktopCompatStateScript(origin: string): string {
 }
 
 export function desktopCompatActionScript(origin: string, wireJson: string): string {
-  return '(function(){try{if(window.location.origin!==' + JSON.stringify(origin) + ')return "";' +
+  return '(function(){try{if(window.location.origin!==' + JSON.stringify(origin) + ')return "origin";' +
     'var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;' +
-    'if(!api||api.mode!=="settings"||typeof api.compatAction!=="function")return "";' +
+    'if(!api||api.mode!=="settings"||typeof api.compatAction!=="function")return "no-api";' +
     'var r=api.compatAction(' + wireJson + ');' +
-    'if(!r||typeof r!=="object")return "";' +
+    'if(!r||typeof r!=="object")return "bad-return";' +
     'return JSON.stringify({ok:r.ok===true,accepted:r.accepted===true,' +
     'seq:typeof r.seq==="number"?r.seq:0,' +
-    'reason:typeof r.reason==="string"?r.reason.slice(0,64):""});}catch(err){return "";}})()';
+    'reason:typeof r.reason==="string"?r.reason.slice(0,64):""});}catch(err){return "error";}})()';
 }
 
 // ───────────────────────────── 协调器 ─────────────────────────────
@@ -492,7 +514,10 @@ export class DesktopCompatRuntimeCoordinator {
       ` firstUnsupportedReason=${this.diagFirstReason.length > 0 ? this.diagFirstReason : '-'}` +
       ` firstUnsupportedParent=${this.diagFirstParentId.length > 0 ? this.diagFirstParentId : '-'}` +
       ` firstUnsupportedId=${this.diagFirstNodeId.length > 0 ? this.diagFirstNodeId : '-'}` +
-      ` proto=${this.diagProtocol.length > 0 ? this.diagProtocol : '-'}`;
+      ` proto=${this.diagProtocol.length > 0 ? this.diagProtocol : '-'}` +
+      ` ack=${this.lastAck === undefined ? '-' :
+        `${this.lastAck.seq}:${this.lastAck.accepted ? 1 : 0}:` +
+        `${this.lastAck.error.length > 0 ? compatDiagClip(this.lastAck.error, 32) : '-'}`}`;
   }
 
   armNextGeneration(surfaceId: string): number {

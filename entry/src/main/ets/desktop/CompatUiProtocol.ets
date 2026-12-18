@@ -211,6 +211,14 @@ export interface CompatHello {
   revision: number;
 }
 
+/** R54-1：受控输入/焦点语义标志（只允许布尔枚举，不携带文本/秘密）。 */
+export interface CompatActionFlags {
+  commit?: boolean;
+  composing?: boolean;
+  focus?: boolean;
+  blur?: boolean;
+}
+
 /** 原生 → 影子运行时的 typed action（由上层注入回调发送，渲染器不碰 hostcore/DOM）。 */
 export interface CompatAction {
   v: number;
@@ -220,6 +228,10 @@ export interface CompatAction {
   type: string;
   value?: boolean | string | number;
   editingSeq?: number;
+  commit?: boolean;
+  composing?: boolean;
+  focus?: boolean;
+  blur?: boolean;
 }
 
 export interface CompatAck {
@@ -1047,7 +1059,7 @@ export function compatDefaultAction(node: CompatNode): string {
 
 /** 构造一条原生 → 影子运行时的 typed action（只填白名单字段）。 */
 export function compatMakeAction(surfaceId: string, seq: number, nodeId: string, type: string,
-  value?: boolean | string | number, editingSeq?: number): CompatAction {
+  value?: boolean | string | number, editingSeq?: number, flags?: CompatActionFlags): CompatAction {
   const action: CompatAction = {
     v: COMPAT_UI_PROTOCOL_VERSION,
     surfaceId: surfaceId,
@@ -1060,6 +1072,12 @@ export function compatMakeAction(surfaceId: string, seq: number, nodeId: string,
   }
   if (editingSeq !== undefined) {
     action.editingSeq = editingSeq;
+  }
+  if (flags !== undefined) {
+    if (flags.commit !== undefined) { action.commit = flags.commit; }
+    if (flags.composing !== undefined) { action.composing = flags.composing; }
+    if (flags.focus !== undefined) { action.focus = flags.focus; }
+    if (flags.blur !== undefined) { action.blur = flags.blur; }
   }
   return action;
 }
@@ -1127,6 +1145,26 @@ export function compatParseAction(raw: string): CompatActionParseResult {
   }
   if (editingSeqRaw !== undefined) {
     action.editingSeq = editingSeqRaw;
+  }
+  const commitField: Object | undefined = getField(parsed, 'commit');
+  if (commitField !== undefined && commitField !== null) {
+    if (typeof commitField !== 'boolean') { return fail('invalid-value', 'commit'); }
+    action.commit = commitField as boolean;
+  }
+  const composingField: Object | undefined = getField(parsed, 'composing');
+  if (composingField !== undefined && composingField !== null) {
+    if (typeof composingField !== 'boolean') { return fail('invalid-value', 'composing'); }
+    action.composing = composingField as boolean;
+  }
+  const focusField: Object | undefined = getField(parsed, 'focus');
+  if (focusField !== undefined && focusField !== null) {
+    if (typeof focusField !== 'boolean') { return fail('invalid-value', 'focus'); }
+    action.focus = focusField as boolean;
+  }
+  const blurField: Object | undefined = getField(parsed, 'blur');
+  if (blurField !== undefined && blurField !== null) {
+    if (typeof blurField !== 'boolean') { return fail('invalid-value', 'blur'); }
+    action.blur = blurField as boolean;
   }
   return { ok: true, action: action, code: 'ok', reason: '' };
 }

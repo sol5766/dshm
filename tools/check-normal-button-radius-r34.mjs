@@ -411,10 +411,10 @@ const DATA = {
     },
     {
       "file": "entry/src/main/ets/desktop/DesktopPluginSettings.ets",
-      "line": 1294,
+      "line": 1295,
       "anchor": ".key('pluginSetting-' + capability + 'Billing')",
       "radius": [
-        "chain:Radius.S"
+        "chain:Radius.M"
       ],
       "text": "Button(this.billingLabel(this.field(WEB_API_SETTINGS, capability + 'Billing')), { type: Bu"
     },

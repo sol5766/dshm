@@ -284,6 +284,8 @@ export struct SettingsPane {
   @State @Watch('onPluginInterfaceNativeChanged') private pluginInterfaceNative: boolean = true;
   /** R35-1：插件接口 WebUI 支当前明确选中的第三方分区 id（空 / 失效时回落到目录首分区）。 */
   @State private pluginInterfaceSectionId: string = '';
+  /** F12：插件接口 Web 分区 chips 上当前 hover 的分区 id（空串 = 无），hover 走 desktop_surface_hover 薄纱。 */
+  @State private hoveredWebSectionId: string = '';
   /** R35-1：嵌入 C / 插件接口 WebUI 支的手动重新载入令牌（递增触发 C.reload()）。 */
   @State private pluginReloadToken: number = 0;
   /** R51-4：lite 入口最近一次回退原因（已净化；仅防重复日志 / 诊断，不触发重绘）。 */
@@ -2415,16 +2417,24 @@ export struct SettingsPane {
           ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
               Text(row.label.length > 0 ? row.label : row.id)
-                .fontSize(Fs.CAPTION)
+                // F12（R50-2）：对齐 WebUI `SettingsRoot.module.css:171-190` `.navCell`——label 14/22/400。
+                .fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Normal)
                 .fontColor($r('sys.color.font_primary'))
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             }
               .key('desktopPluginWebSection-' + row.id)
-              .height(32)
-              .constraintSize({ minWidth: 56, maxWidth: 200 })
-              .padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+              // F12：`.navCell` 高 40、r12、padding 9 16 9 12（左 12 右 16）；未选中透明底，hover 薄纱。
+              .height(40)
+              .constraintSize({ minWidth: 64, maxWidth: 220 })
+              .padding({ top: 9, bottom: 9, left: 12, right: 16 }).borderRadius(Radius.M)
               .backgroundColor(this.pluginInterfaceSectionSelection() === row.id ?
-                $r('app.color.desktop_settings_nav_selected') : Color.Transparent)
+                $r('app.color.desktop_settings_nav_selected') :
+                (this.hoveredWebSectionId === row.id ? $r('app.color.desktop_surface_hover') : Color.Transparent))
+              .hoverEffect(HoverEffect.None)
+              .onHover((hovered: boolean): void => {
+                if (hovered) { this.hoveredWebSectionId = row.id; }
+                else if (this.hoveredWebSectionId === row.id) { this.hoveredWebSectionId = ''; }
+              })
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilitySelected(this.pluginInterfaceSectionSelection() === row.id)
               .accessibilityText(row.label.length > 0 ? row.label : row.id)

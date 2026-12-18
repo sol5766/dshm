@@ -49,6 +49,7 @@ import { common } from '@kit.AbilityKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { controlMaterial } from 'platform';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from '../desktop/DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 
@@ -202,13 +203,15 @@ export struct SettingsPlugins {
             .backgroundColor($r('app.color.desktop_settings_badge_fill'))
         }
         .width('100%')
-        .padding(Sp.M)
-        .borderRadius(Radius.M)
-        .backgroundColor($r('sys.color.background_secondary'))
+        // F13（R50-2）：官方 `.card` r20 / settings-card-fill(layer2) / 0.5 l4 描边；行内左右 16、上下 12。
+        .padding({ top: 12, bottom: 12, left: 16, right: 16 })
+        .borderRadius(Radius.XL)
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
       }, (p: PluginItem) => p.entryId)
 
       // ── D26 安装区块：文件队列（.req → .done/.fail），与模型 skill 同一通道 ──
-      Column({ space: Sp.S }) {
+      Column({ space: Sp.M }) {
         Text($r('app.string.desktop_settings_plugins_install_title'))
           .fontSize(Fs.SECONDARY)
           .width('100%')
@@ -222,6 +225,12 @@ export struct SettingsPlugins {
             .layoutWeight(1)
             .accessibilityText($r('app.string.desktop_settings_plugins_install_title'))
             .accessibilityDescription($r('app.string.desktop_settings_plugins_install_hint'))
+            // F13：字段输入 h34 / r12 / 0.5 l4 / bg-layer3（与官方 `.field` 同规格）。
+            .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.desktop_surface_layer3'))
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
+            .placeholderColor($r('sys.color.font_tertiary'))
             .onChange((v: string) => {
               this.installSpecInput = v;
             })
@@ -244,12 +253,14 @@ export struct SettingsPlugins {
         }
       }
       .width('100%')
-      .padding(Sp.M)
-      .borderRadius(Radius.M)
-      .backgroundColor($r('sys.color.background_secondary'))
+      // F13：官方 `.card` r20 / layer2 / 0.5 l4；内边距 0 16，行内上下 12。
+      .padding({ top: 12, bottom: 12, left: 16, right: 16 })
+      .borderRadius(Radius.XL)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
 
       // ── P1-3 兼容性豁免区块：文件队列（.compat-req → .done/.fail）──
-      Column({ space: Sp.S }) {
+      Column({ space: Sp.M }) {
         Text($r('app.string.desktop_settings_compat_title'))
           .fontSize(Fs.SECONDARY)
           .width('100%')
@@ -263,6 +274,12 @@ export struct SettingsPlugins {
             .layoutWeight(1)
             .accessibilityText($r('app.string.desktop_settings_compat_title'))
             .accessibilityDescription($r('app.string.desktop_settings_compat_hint'))
+            // F13：字段输入 h34 / r12 / 0.5 l4 / bg-layer3（与官方 `.field` 同规格）。
+            .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.desktop_surface_layer3'))
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
+            .placeholderColor($r('sys.color.font_tertiary'))
             .onChange((v: string) => {
               this.compatPkgInput = v;
             })
@@ -307,9 +324,11 @@ export struct SettingsPlugins {
         }
       }
       .width('100%')
-      .padding(Sp.M)
-      .borderRadius(Radius.M)
-      .backgroundColor($r('sys.color.background_secondary'))
+      // F13：官方 `.card` r20 / layer2 / 0.5 l4；内边距 0 16，行内上下 12。
+      .padding({ top: 12, bottom: 12, left: 16, right: 16 })
+      .borderRadius(Radius.XL)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
 
       Text($r('app.string.desktop_settings_plugins_host_note'))
         .fontSize(Fs.CAPTION)
