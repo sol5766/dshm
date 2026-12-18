@@ -234,9 +234,12 @@ export function judge(t) {
       '✗ 目录写者回退：设置壳常驻面只读，不得写回目录（onSections）');
   }
 
-  // ── 3. 稳定导航行 key（P1）──
-  need(pane.includes('private desktopNavRowKey(id: string): string {\n    return id;\n  }'),
-    '✗ 旧导航行抖动：desktopNavRowKey 仍混入图标槽 / 注册表签名（预检到达整行重建）');
+  // ── 3. 稳定导航行 key（P1 / R32-2 host 作用域 + 行类别）──
+  const navRowKey = slice(pane, 'private desktopNavRowKey(id: string): string {', ['\n  }']);
+  need(navRowKey !== undefined && navRowKey.includes('this.desktopNavHostScope()') &&
+    navRowKey.includes('this.desktopNavRowKind(id)') && /return\s+id\s*;/.test(navRowKey) === false &&
+    !/domainIcon|iconSignature|domainIconReadyIds|domainRegistrations/.test(navRowKey),
+    '✗ 旧导航行抖动：desktopNavRowKey 未保持 host 作用域稳定 key（或混入图标槽 / 注册表签名）');
   need(!/private\s+domainIconSignature\s*\(/.test(pane),
     '✗ 旧导航行抖动：domainIconSignature 仍存在（行 key 会随预检到达变化）');
   const keyUses = (pane.match(/this\.desktopNavRowKey\(descriptor\.id\)/g) ?? []).length;
@@ -379,9 +382,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           '    if (this.pluginSectionIdOf(sectionId).length === 0) { this.pluginSurfaceMounted = false; return; }'),
         /复位|旧每次切原生重建/],
       ['旧导航行抖动：行 key 混入 domainIconSignature', (pane) => {
-        if (!pane.includes('private desktopNavRowKey(id: string): string {\n    return id;\n  }')) return undefined;
-        return pane.replace('private desktopNavRowKey(id: string): string {\n    return id;\n  }',
-          'private desktopNavRowKey(id: string): string {\n    return id + \'|\' + this.domainIconSignature(id);\n  }');
+        const stable = "private desktopNavRowKey(id: string): string {\n    return this.desktopNavHostScope() + '\\u0000' + this.desktopNavRowKind(id) + '\\u0000' + id;\n  }";
+        if (!pane.includes(stable)) return undefined;
+        return pane.replace(stable,
+          "private desktopNavRowKey(id: string): string {\n    return id + '|' + this.domainIconSignature(id);\n  }");
       }, /导航行抖动/],
       ['隐藏仍可聚焦：去掉 hiddenProbeSurface 闸门', (pane) =>
         pane.replace('        hiddenProbeSurface: !this.pluginSectionActive(),\n', ''),

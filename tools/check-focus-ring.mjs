@@ -279,7 +279,7 @@ if (process.argv.includes('--self-test')) {
     ['SettingsPane 去掉 focusOnTouch(false)', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],
       '.focusOnTouch(false)', ''), /SettingsPane 导航项缺少 focusOnTouch/],
     ['SettingsPane 去掉 onFocus 滚动', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],
-      '.onFocus((): void => { this.desktopNavScroller.scrollToIndex(index, false, ScrollAlign.AUTO); })',
+      '.onFocus((): void => { this.desktopNavScroller.scrollToIndex(this.desktopNavRowIndex(id, index), false, ScrollAlign.AUTO); })',
       ''), /onFocus 滚动/],
     ['ChangesPane split 去掉 focusBox', () => mutate(texts, 'changesPane',
       ".focusBox(desktopFocusBox())\n          .focusOnTouch(false)\n          .onHover((hovered: boolean): void => {\n            if (this.diff?.allowSplit === true) { this.setToolHover('split', hovered); }",

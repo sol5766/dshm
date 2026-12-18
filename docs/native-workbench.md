@@ -1266,3 +1266,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：旧 bindSheet 路径正常；DevEco Code 完整原版设置页显示（`01-deveco.png`），R30 的插件页加载失败回归未复现，说明 R31-2 隔离改动未破坏普通 plugin-section。R31-1/R31-3 仅门禁/编译，未逐项真机。
 - **仍开放**：首次打开 C 冷启约数秒（隐藏 overlay 路线已否决）、M2 rev 命中隐藏页数未直接量、原生快速路径低命中、任意第三方 React 非原生帧率；R30-2 的 P3 #10 导航 key 未改。
 - **证据**：`dist/acceptance/20261218-r31-*`、`20261217-r31-lead/`、`20261217-r31-device/`、`agent-tasks-r31/`。
+
+### 2026-12-18 第 32 轮（续一百一十八）：剩余焦点修复 + UI 1:1 安全小改 + 首开/视觉审计
+
+- **基线**：`codex/arkts-ui` @ `ed625dcd`（R31）。R32-1 F3/F4：`DesktopOriginalSkin` 隐藏 1vp 采样 Web 补 `focusable(false)/tabIndex(-1)`（根也不可聚焦，不 enabled(false) 冻结）；Schedule `closeDetail` 只有在无原行时才把列表容器纳入候选，原行先 `scrollToIndex(CENTER)` 再逐帧聚焦（保留 R23-15 两栏/还焦/Escape）。R32-2 设置导航 nav key 改为 host 作用域+行类别+id（同 host 图标/注册表刷新稳定，换 host 清 hover/chip 并重建）。R32-5 安全 UI 1:1：插件接口分段控件轨道 120vp 两段等宽/选中 0.5px 描边+`elevation-soft`/禁用段 0.4；设置 header 两按钮 focusBox、在 WebUI 打开自绘 hover wash/HoverEffect.None；导航 focus/selected index 按完整行模型（sections+pluginIndex）；顶部 padding 12→10、接口头左右 20→24（紧凑 16）；零第三方空态移入正文、Web 段禁用 0.4 并跳过漫游；兼容模式两按钮 Normal（仅一部分 #4）。
+- **收口/构建**：3 新门禁；全量 614 步/630 次调用/604 通过/10 环境基线（R32 引入 0）；check-gate-inventory 617 步/358 脚本/422 check/73 排除；dead-code/design-tokens/settings-write/startup 0；4 `.ets` 编译 0 errors；default `51.284 s`、phone `19.529 s`；update-device rc=0；身份 restore。
+- **真机**：应用非全屏窗口，动态定位设置（352,634）点击正常打开；滚动并动态点 DevEco Code（814,1506），等待 15s 后找到「华为账号」heading，完整插件设置页显示（`03-deveco.png`），R30 加载失败未复现。R32-1/2/5 其余小项仅门禁/编译，未逐项真机。
+- **只读审计**：R32-3 首开替代建议（不做任何 Visibility.None 预热；先做页面树 overlay 仅可见态诊断、通过才试 opacity(0) 预热；DevEco Code 专用原生页需先解决 `/api/deveco-code/*` 同源授权，约 2–4 天）；R32-4 UI 1:1 剩余 Top10：#1 插件分区 C 重复 selectorRow、#2 插件接口双级头+互斥卸载再冷启、#4 其余遗留胶囊按钮、#10 市场双实现待决策；#3/#5/#6/#7/#8/#9 已做。
+- **仍开放**：首次 C 冷启、M2 真机隐藏页数、原生快速路径低命中、任意第三方 React 非原生帧率、R32-4 #1/#2/#4/#10。
+- **证据**：`dist/acceptance/20261218-r32-*`、`20261217-r32-lead/`、`20261217-r32-device/`、`agent-tasks-r32/`。

@@ -108,6 +108,15 @@ const PLUGIN_SURFACE_PREWARM_DELAY_MS: number = 900;
  * 页面加载失败 / 卡死 / 预热被撤销），就放行独立 1vp 预检面（B）兜底，避免原生槽位迟到或缺失。
  */
 const SHARED_DOMAIN_FALLBACK_MS: number = 12000;
+/**
+ * R32-5：插件接口分段控件单段宽度（WebUI `SegmentedControl.module.css:11-20`
+ * `.control { display:inline-grid; grid-auto-columns:1fr }`：轨道按最宽标签定宽、两段等宽）。
+ * 取 120 同时容纳中英文字符串「原版 Web UI」/「Original Web UI」与 0 16 内边距。
+ */
+const PLUGIN_SEGMENT_WIDTH: number = 120;
+/** R32-5：WebUI `--dsw-elevation-soft` 选中块柔光（`0 4px 16px rgba(0,0,0,0.03)`；描边走 0.5px hairline-l4）。 */
+const PLUGIN_SEGMENT_SHADOW_RADIUS: number = 16;
+const PLUGIN_SEGMENT_SHADOW_OFFSET_Y: number = 4;
 
 
 
@@ -804,16 +813,78 @@ export struct SettingsPane {
   }
 
   /**
-   * R25-2：导航行 key 只取分区 id（稳定 key）。
+   * R32-2：导航行 key 的宿主作用域令牌（R30-2 审计 P3 #10）。
    *
-   * 【为什么不再混入 domainIconSignature】预检注册表到达时签名 '0' → '1|hash'，
+   * 【为什么需要】`desktopPluginSurfaceUrl` 在桌面设置里就是工作台的宿主启动链接
+   * （`dshHostLaunchUrl`，含 origin + 会话 token）。把它做 32 位 FNV-1a 短哈希作为 key
+   * 前缀：换宿主 / 换会话（拓扑代次变化）时作用域变化，即使新旧宿主分区 id 集合完全重合，
+   * ForEach 也会销毁旧 ListItem 并新建，旧宿主的聚焦 / 悬停状态不会复用到新宿主同名行；
+   * 同一宿主内插件清单 / 目录 / 图标注册表刷新不改链接，作用域不变，行仍原地复用。
+   * 空链接（宿主失联 / 未投影）用固定 'none'，恢复连接时再按新宿主重建。
+   */
+  private desktopNavHostScope(): string {
+    const raw: string = this.desktopPluginSurfaceUrl;
+    if (raw.length === 0) { return 'none'; }
+    let hash: number = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+      hash = (hash ^ raw.charCodeAt(i)) >>> 0;
+      // 32 位 FNV 素数 16777619 用左移展开（=== hash * 16777619 mod 2^32），避免双精度乘法丢位。
+      hash = (hash + (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24)) >>> 0;
+    }
+    return 'h' + hash.toString(16) + '-' + raw.length;
+  }
+
+  /** R32-2：分区行类别（原生 / 第三方目录）。同 id 在 native↔plugin 目录间迁移时 key 变化，不复用错行。 */
+  private desktopNavRowKind(id: string): string {
+    return this.pluginSectionIdOf(id).length > 0 ? 'plugin' : 'native';
+  }
+
+  /**
+   * R25-2 / R32-2：导航行稳定 key = 宿主作用域 + 行类别 + 分区 id。
+   *
+   * 【为什么不混入 domainIconSignature】预检注册表到达时签名 '0' → '1|hash'，
    * ForEach 会把整行 ListItem 销毁重建（焦点 / 悬停态 / 图标槽生命周期一起丢）。
    * 行内图标槽由 `if (this.domainIconRegistered(id))` 条件分支自己增删：注册表到达只换
    * 图标分支，行本体原地复用；宿主链接变化时 applyDomainRegistrations 会先清空注册表，
    * 槽照样随分支销毁重建，不靠换 key。
+   * 【为什么包含 host 作用域 / 行类别】R30-2 #10：只取 id 会让换宿主（或同 id 分区在
+   * native↔plugin 目录间切换）时的同名行命中同一个 ForEach key，ArkUI 复用旧 ListItem，
+   * 旧焦点 / 悬停残留到新宿主行；host 作用域与行类别都只随拓扑变，不随图标 / 内容刷新变。
    */
   private desktopNavRowKey(id: string): string {
-    return id;
+    return this.desktopNavHostScope() + '\u0000' + this.desktopNavRowKind(id) + '\u0000' + id;
+  }
+
+  /** R32-5：第三方目录里某条分区行自己的下标（不在目录中返回 -1）。 */
+  private desktopNavPluginRowIndex(rowId: string): number {
+    const rows: PluginSectionRow[] = this.pluginSectionRows();
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].id === rowId) { return i; }
+    }
+    return -1;
+  }
+
+  /**
+   * R32-5：导航轨 / 横条完整行模型里的真实下标。
+   * List 行序 = 官方分区（`index`）在前 + 第三方目录行（`this.sections.length + i`）在后；
+   * 第三方行的 ForEach 调用点仍按 R25-2 既有契约传 `this.sections.length`，这里按 id 映射回
+   * 真实行号，避免焦点进入第 2+ 个第三方分区行时滚动永远落回第一个第三方行。
+   */
+  private desktopNavRowIndex(id: string, index: number): number {
+    const pluginId: string = this.pluginSectionIdOf(id);
+    if (pluginId.length === 0) { return index; }
+    const pluginIndex: number = this.desktopNavPluginRowIndex(pluginId);
+    return pluginIndex < 0 ? index : this.sections.length + pluginIndex;
+  }
+
+  /** R32-5：当前选中分区在完整行模型里的下标（含第三方目录行）；找不到返回 -1。 */
+  private desktopNavSelectedIndex(): number {
+    const pluginId: string = this.pluginSectionIdOf(this.section);
+    if (pluginId.length > 0) {
+      const pluginIndex: number = this.desktopNavPluginRowIndex(pluginId);
+      return pluginIndex < 0 ? -1 : this.sections.length + pluginIndex;
+    }
+    return this.sections.findIndex((descriptor: PanelDescriptor): boolean => descriptor.id === this.section);
   }
 
   /**
@@ -1170,6 +1241,8 @@ export struct SettingsPane {
   /** R27-1：零第三方门禁变化（工作台清单读数）：翻假撤掉预热 / 预检调度与旧注册表，翻真恢复调度。 */
   private onPluginCompatChanged(): void {
     if (!this.pluginCompatible) {
+      // R32-5 #9：Web UI 段在零第三方时禁用；若此前停在 Web 段，回落到原生字段，避免正文空白。
+      if (!this.pluginInterfaceNative) { this.pluginInterfaceNative = true; }
       this.syncSharedProbeHostInstance();
       this.cancelPluginSurfacePrewarm();
       this.suspendUnusedPrewarmSurface();
@@ -1603,6 +1676,10 @@ export struct SettingsPane {
     const empty: DesktopSettingsDomainRegistration[] = [];
     this.domainRegistrations = empty;
     this.domainIconReadyIds = [];
+    // R32-2：换宿主 / 拓扑代次时旧导航行的悬停状态一并作废（行 key 的 host 作用域同时变化，
+    // ListItem 整行重建；重建后的当前分区行由既有 defaultFocus(this.section === id) 承接）。
+    this.hoveredNavId = '';
+    this.hoveredChipId = '';
     // R27-1：换宿主时共享设置面回传的注册表可用性一并失效（避免旧宿主结论粘到新宿主）。
     this.sharedDomainRegistryLive = false;
     this.sharedDomainRegistryMissing = false;
@@ -1679,7 +1756,7 @@ export struct SettingsPane {
       Text($r('app.string.settings_compatibility_intro'))
         .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
         .width('100%').textAlign(TextAlign.Start)
-      Button($r('app.string.settings_compatibility_open'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+      Button($r('app.string.settings_compatibility_open'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
         .key('desktopSettingsOpenWebCompatibility').height(36).fontSize(Fs.SECONDARY).fontWeight(500)
         .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .enabled(this.onOpenWebCompatibility !== undefined)
@@ -1689,7 +1766,7 @@ export struct SettingsPane {
       Text($r('app.string.settings_compatibility_default_intro'))
         .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
         .width('100%').textAlign(TextAlign.Start)
-      Button($r('app.string.settings_compatibility_default'), { buttonStyle: ButtonStyleMode.NORMAL })
+      Button($r('app.string.settings_compatibility_default'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key('desktopSettingsMakeWebDefault').height(36).fontSize(Fs.SECONDARY)
         .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
@@ -1757,10 +1834,10 @@ export struct SettingsPane {
       .listDirection(Axis.Vertical)
       // WebUI 的设置导航列在网格里是 212px（SettingsRoot.module.css .panel 的 grid-template-columns），
       // 轨道自身左右 12px 内边距，正好容下 40 高、12/16 内边距的导航格。
-      // 标题行删掉后，列表自己补一点上内边距（与原来标题的底边距同量级）。
+      // 标题行删掉后，列表自己补 WebUI `.nav` 的顶部 padding（`SettingsRoot.module.css:146`：10px 12px 0）。
       .width('100%')
       .layoutWeight(1)
-      .padding({ left: 12, right: 12, top: 12 })
+      .padding({ left: 12, right: 12, top: 10 })
       .edgeEffect(EdgeEffect.None).scrollBar(BarState.Auto)
       .onAreaChange((): void => { this.alignNavRail(); })
   }
@@ -1768,7 +1845,7 @@ export struct SettingsPane {
   /** 只在「当前分区」和上次对齐的分区不同时滚一次；见 `navAlignedFor` 的注释。 */
   private alignNavRail(): void {
     if (this.navAlignedFor === this.section) { return; }
-    const selected: number = this.sections.findIndex((descriptor: PanelDescriptor): boolean => descriptor.id === this.section);
+    const selected: number = this.desktopNavSelectedIndex();
     if (selected < 0) { return; }
     this.navAlignedFor = this.section;
     this.desktopNavScroller.scrollToIndex(selected, false, ScrollAlign.AUTO);
@@ -1845,7 +1922,7 @@ export struct SettingsPane {
       .key('desktopSettingsSection-' + id).accessibilitySelected(this.section === id).defaultFocus(this.section === id)
       .backgroundColor(this.section === id ? $r('app.color.desktop_settings_nav_selected') :
         (this.hoveredNavId === id ? $r('app.color.desktop_surface_hover') : Color.Transparent))
-      .onFocus((): void => { this.desktopNavScroller.scrollToIndex(index, false, ScrollAlign.AUTO); })
+      .onFocus((): void => { this.desktopNavScroller.scrollToIndex(this.desktopNavRowIndex(id, index), false, ScrollAlign.AUTO); })
       .onClick((): void => {
         // R25-2：点击即置惰性闩（早于宿主回写 section），首次进入常驻原版面不闪空帧。
         this.notePluginSectionSelected(id);
@@ -2055,10 +2132,20 @@ export struct SettingsPane {
     if (!isWalk) { return false; }
     event.stopPropagation();
     const nativeEnabled = this.nativePluginFieldsAvailable();
+    // R32-5 #9：零第三方时 Web UI 段禁用（不可聚焦 / 不可选），方向键 / Home / End 只在启用分段间漫游。
+    const webEnabled = this.pluginCompatible;
     let targetNative = nativeTab;
-    if (code === KeyCode.KEYCODE_MOVE_HOME) { targetNative = nativeEnabled; }
-    else if (code === KeyCode.KEYCODE_MOVE_END) { targetNative = false; }
-    else if (nativeEnabled) { targetNative = !nativeTab; }
+    if (code === KeyCode.KEYCODE_MOVE_HOME) {
+      if (nativeEnabled) { targetNative = true; }
+      else if (webEnabled) { targetNative = false; }
+    } else if (code === KeyCode.KEYCODE_MOVE_END) {
+      if (webEnabled) { targetNative = false; }
+      else if (nativeEnabled) { targetNative = true; }
+    } else if (nativeTab) {
+      if (webEnabled) { targetNative = false; }
+    } else if (nativeEnabled) {
+      targetNative = true;
+    }
     if (targetNative !== nativeTab) {
       this.pluginInterfaceNative = targetNative;
       this.getUIContext().getFocusController().requestFocus(targetNative ?
@@ -2142,7 +2229,8 @@ export struct SettingsPane {
         }
         // WebUI SegmentedControl.module.css:11-69：轨道 interactive-bg-hover（`desktop_surface_hover`）、
         // `.control` padding 4 / r12 ✓，`.tab` 高 28 / padding 0 16 / r8 ✓；
-        // 选中块 bg-layer-1（`desktop_surface_layer1`）+ label-primary 字、未选 label-secondary 字。
+        // 选中块 bg-layer-1（`desktop_surface_layer1`）+ elevation-soft + label-primary 字、未选 label-secondary 字。
+        // R32-5 #3：轨道按 WebUI `.control` inline-grid 只包住两段等宽分段（不再 width 100% 撑满整列）。
         Row({ space: 2 }) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
             // WebUI SegmentedControl.module.css:48-50 `.tab`：13/20/500。
@@ -2154,9 +2242,19 @@ export struct SettingsPane {
           }
             .key('desktopPluginViewNative').id('desktopPluginViewNative').height(28)
             .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
+            .width(PLUGIN_SEGMENT_WIDTH)
             .enabled(this.nativePluginFieldsAvailable())
+            // R32-5 #3：WebUI `SegmentedControl.module.css:66-69` `.tab:disabled { opacity: 0.4 }`。
+            .opacity(this.nativePluginFieldsAvailable() ? 1 : 0.4)
             .accessibilitySelected(this.useNativePluginFields())
             .backgroundColor(this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
+            // R32-5 #3：WebUI `.indicator`（`:22-35`）border:0 + box-shadow `--dsw-elevation-soft`：
+            // 0.5px hairline-l4 描边 + 0 4px 16px rgba(0,0,0,0.03) 柔光（desktop_surface_shadow_panel = #08000000）。
+            .border({ width: 0.5, color: this.useNativePluginFields() ?
+              $r('app.color.desktop_hairline_l4') : Color.Transparent })
+            .shadow(this.useNativePluginFields() ?
+              { radius: PLUGIN_SEGMENT_SHADOW_RADIUS, color: $r('app.color.desktop_surface_shadow_panel'),
+                offsetX: 0, offsetY: PLUGIN_SEGMENT_SHADOW_OFFSET_Y } : undefined)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => {
@@ -2175,8 +2273,17 @@ export struct SettingsPane {
           }
             .key('desktopPluginViewWeb').id('desktopPluginViewWeb').height(28)
             .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
-            .accessibilitySelected(!this.useNativePluginFields())
+            .width(PLUGIN_SEGMENT_WIDTH)
+            // R32-5 #9：零第三方时 Web UI 支不可用（不挂整页宿主），分段禁用并置 0.4 不透明度。
+            .enabled(this.pluginCompatible)
+            .opacity(this.pluginCompatible ? 1 : 0.4)
+            .accessibilitySelected(this.pluginCompatible && !this.useNativePluginFields())
             .backgroundColor(!this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
+            .border({ width: 0.5, color: !this.useNativePluginFields() && this.pluginCompatible ?
+              $r('app.color.desktop_hairline_l4') : Color.Transparent })
+            .shadow(!this.useNativePluginFields() && this.pluginCompatible ?
+              { radius: PLUGIN_SEGMENT_SHADOW_RADIUS, color: $r('app.color.desktop_surface_shadow_panel'),
+                offsetX: 0, offsetY: PLUGIN_SEGMENT_SHADOW_OFFSET_Y } : undefined)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => {
@@ -2188,40 +2295,16 @@ export struct SettingsPane {
         }.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))
           .accessibilityRole(AccessibilityRoleType.TAB_BAR)
           .alignItems(VerticalAlign.Center)
-        .width('100%')
-        if (!this.nativePluginFieldsAvailable()) {
-          Text($r('app.string.desktop_plugin_fields_empty'))
-            .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.font_tertiary'))
-            .width('100%')
-        }
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding({ left: this.settingsCompact ? 16 : 20, right: this.settingsCompact ? 16 : 20, top: 12, bottom: 12 })
+      // R32-5 #8：对齐 WebUI `.options` 与其余原生分区的左右 24（紧凑 16），避免切分区时内容左缘跳动。
+      .padding({ left: this.settingsCompact ? 16 : 24, right: this.settingsCompact ? 16 : 24, top: 12, bottom: 12 })
 
       Divider().color($r('app.color.desktop_hairline_l2'))
 
       if (this.useNativePluginFields()) {
-        SettingsPluginFields({
-          groups: this.pluginFieldSourceGroups(),
-          plugins: this.plugins,
-          onToggleSetting: (key: string, value: boolean) => {
-            this.onToggleSetting(key, value);
-          },
-          onPickChoice: (key: string, current: string, selection?: string) => {
-            this.onPickChoice(key, current, selection);
-          },
-          onEditText: (item: SettingItem) => {
-            this.onEditText(item);
-          },
-          onEditStruct: (item: SettingItem) => {
-            this.onEditStruct(item);
-          },
-          onResetSetting: (key: string) => {
-            this.onResetSetting(key);
-          }
-        }).layoutWeight(1)
+        this.pluginInterfaceNativeFields()
       } else if (this.pluginCompatible) {
         // R31-2：仅第三方存在时才允许插件接口 WebUI 支挂载原版整页宿主；零第三方走原生接口或空态。
         // 与常驻 C 互斥（C 在本支激活时卸载），并接入共享探针 / 停放停表，避免第二份隐蔽轮询宿主。
@@ -2235,10 +2318,49 @@ export struct SettingsPane {
             this.acceptSharedDomainRegistry(rows, available);
           },
           onClose: (): void => { this.onSelectSection('settings.general'); } }).layoutWeight(1)
+      } else if (!this.nativePluginFieldsAvailable()) {
+        // R32-5 #9：零第三方且没有可原生呈现的字段——原先只在头部挤一行小字、正文整块空白，
+        // 且 Web UI 段仍可点。改为正文居中空态（与 C 的 generalExtensionsEmpty 同形态），
+        // Web 段已在上方禁用 + 0.4 不透明度，不再出现“可点但无变化”的伪页签。
+        Column() {
+          Text($r('app.string.desktop_plugin_fields_empty'))
+            .fontSize(Fs.COMPACT).lineHeight(20)
+            .fontColor($r('sys.color.font_secondary'))
+            .textAlign(TextAlign.Center)
+            .padding({ left: 24, right: 24 })
+        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+        .hitTestBehavior(HitTestMode.None)
+      } else {
+        // R32-5 #9：有原生字段但此前停在已禁用的 Web 段（第三方刚被移除的过渡帧）→ 回落原生字段。
+        this.pluginInterfaceNativeFields()
       }
     }
     .width('100%')
     .layoutWeight(1)
+  }
+
+  /** R32-5：插件接口原生字段正文（首次进入与零第三方回落共用一份）。 */
+  @Builder
+  private pluginInterfaceNativeFields() {
+    SettingsPluginFields({
+      groups: this.pluginFieldSourceGroups(),
+      plugins: this.plugins,
+      onToggleSetting: (key: string, value: boolean) => {
+        this.onToggleSetting(key, value);
+      },
+      onPickChoice: (key: string, current: string, selection?: string) => {
+        this.onPickChoice(key, current, selection);
+      },
+      onEditText: (item: SettingItem) => {
+        this.onEditText(item);
+      },
+      onEditStruct: (item: SettingItem) => {
+        this.onEditStruct(item);
+      },
+      onResetSetting: (key: string) => {
+        this.onResetSetting(key);
+      }
+    }).layoutWeight(1)
   }
 
   /**

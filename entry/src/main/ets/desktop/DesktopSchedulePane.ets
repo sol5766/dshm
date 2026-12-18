@@ -817,8 +817,10 @@ export struct DesktopSchedulePane {
       this.listScrollRevision++;
       this.scheduleListScrollRestore();
       const ids: string[] = [];
+      // R32 F4：有原行时只等原行（虚拟行由 continueFocus→scrollToIndex 拉回；行被删/筛选掉或超限才由
+      // focusListFallback 兜底）；无原行（新建草稿/删除）才直接回退列表容器，避免容器兜底同帧成功短路原行归还。
       if (targetId.length > 0) { ids.push(SCHEDULE_ROW_PREFIX + targetId); }
-      ids.push(SCHEDULE_LIST_ID);
+      else { ids.push(SCHEDULE_LIST_ID); }
       this.focusAfterRender(ids);
     }
   }
@@ -996,7 +998,12 @@ export struct DesktopSchedulePane {
         try { this.listScroller.scrollToIndex(index, false, ScrollAlign.CENTER); } catch (_) {}
       }
     }
-    if (this.focusAttempts < SCHEDULE_FOCUS_MAX_FRAMES) { this.scheduleFocusFrame(token); }
+    if (this.focusAttempts < SCHEDULE_FOCUS_MAX_FRAMES) {
+      this.scheduleFocusFrame(token);
+      return;
+    }
+    // R32 F4：原行存在但 30 帧内仍不可达（列表持续重排/未挂载）才回退列表容器；无原行时逐帧循环已重试列表容器。
+    if (rowId.length > 0) { this.focusListFallback(token); }
     else { this.stopFocusRequest(); }
   }
 

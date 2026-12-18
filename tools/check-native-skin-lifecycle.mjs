@@ -387,6 +387,7 @@ function makeSkin(source, calls = []) {
     width() { return this; } height() { return this; } opacity() { return this; } position() { return this; }
     incognitoMode(value) { this.incognito = value; return this; }
     hitTestBehavior() { return this; } accessibilityLevel() { return this; } javaScriptAccess() { return this; }
+    focusable() { return this; } tabIndex() { return this; }
     domStorageAccess() { return this; } databaseAccess() { return this; } fileAccess() { return this; }
     geolocationAccess() { return this; } darkMode() { return this; } forceDarkAccess() { return this; }
     mixedMode() { return this; } allowWindowOpenMethod() { return this; } multiWindowAccess() { return this; }

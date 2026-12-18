@@ -33,6 +33,7 @@ import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults'
 import { desktopPiAiReasoningLabel } from '../desktop/DesktopPiAiReasoning';
 import { isDesktopPiAiCatalogRoute } from '../desktop/DesktopPiAiInheritance';
 import { DESKTOP_NATIVE_PLUGIN_SECTION } from '../desktop/DesktopNativePluginSurface';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import type { SettingsNamespaceState, SettingsPathWrite } from 'appstate';
 import { emptyDesktopCodingToolsSnapshot } from '../desktop/DesktopCodingTools';
 import type { DesktopCodingToolsSnapshot } from '../desktop/DesktopCodingTools';
@@ -418,6 +419,8 @@ export struct IndexContent {
   @State private desktopSettingsEntry: boolean = false;
   @State private desktopSettingsVisible: boolean = false;
   @State private settingsCloseHovered: boolean = false;
+  /** R32-5 #5：设置 header「在 WebUI 打开」自绘 hover wash（对齐 WebUI `interactive-bg-hover`）。 */
+  @State private settingsOpenWebHovered: boolean = false;
   private diagnosticsFocusEpoch: number = 0;
   @State private desktopShortcutOpen: boolean = false;
   @State private desktopShortcutReferenceKey: DesktopShortcutKey = EMPTY_DESKTOP_SHORTCUT;
@@ -2863,7 +2866,10 @@ export struct IndexContent {
                     .textOverflow({ overflow: TextOverflow.Ellipsis }).accessibilityLevel('no')
                 }
               }.height(32).margin({ top: 18, right: 8 }).padding({ left: 8, right: 8 }).borderRadius(Radius.S)
-                .focusOnTouch(false).key('desktopSettingsOpenWeb')
+                .backgroundColor(this.settingsOpenWebHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+                .hoverEffect(HoverEffect.None)
+                .focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopSettingsOpenWeb')
+                .onHover((hovered: boolean): void => { this.settingsOpenWebHovered = hovered; })
                 .accessibilityText($r('app.string.desktop_settings_open_web_section'))
                 .onClick((): void => { this.onOpenWebSettingsSection?.(this.nav.settingsSection); })
             }
@@ -2872,7 +2878,7 @@ export struct IndexContent {
                 .draggable(false).accessibilityLevel('no')
             }.width(28).height(28).margin({ top: 20 }).padding(0).borderRadius(Radius.S)
             .backgroundColor(this.settingsCloseHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-            .focusOnTouch(false).key('desktopSettingsClose')
+            .focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopSettingsClose')
             .accessibilityText($r('app.string.desktop_settings_close'))
             .onHover((hovered: boolean): void => { this.settingsCloseHovered = hovered; })
             .hoverEffect(HoverEffect.None)

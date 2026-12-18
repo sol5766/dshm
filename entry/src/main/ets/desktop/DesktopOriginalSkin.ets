@@ -713,7 +713,7 @@ export struct DesktopOriginalSkin {
     }
   }
 
-  /** 隐藏的 1vp 采集器：不可见、不可命中、从辅助树隐藏，也不参与布局。 */
+  /** 隐藏的 1vp 采集器：不可见、不可命中、不进 Tab 序、从辅助树隐藏，也不参与布局。 */
   @Builder
   private probeWeb(controller: webview.WebviewController, generation: number) {
     Web({ src: 'about:blank', controller: controller, incognitoMode: false })
@@ -721,6 +721,9 @@ export struct DesktopOriginalSkin {
       .height(1)
       .opacity(0)
       .position({ x: 0, y: 0 })
+      // R32 F3：采样期隐藏探针不得进入 Tab 序 / 读屏 / 命中（不用 enabled(false)，避免冻结 ArkWeb 加载与脚本）。
+      .focusable(false)
+      .tabIndex(-1)
       .hitTestBehavior(HitTestMode.None)
       .accessibilityLevel('no-hide-descendants')
       .javaScriptAccess(true)
@@ -772,6 +775,9 @@ export struct DesktopOriginalSkin {
     .width('100%')
     .height('100%')
     .hitTestBehavior(HitTestMode.None)
+    // R32 F3：采集探针只在 webMounted 期间挂载；结束后随状态卸载，原生皮肤层本身永不参与焦点/读屏。
+    .focusable(false)
+    .tabIndex(-1)
     .accessibilityLevel('no-hide-descendants')
   }
 }

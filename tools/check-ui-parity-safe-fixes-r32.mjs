@@ -1,0 +1,448 @@
+#!/usr/bin/env node
+/**
+ * R32-5 门禁：按 R32-4 UI 1:1 审计落地的安全视觉/a11y 小改（只锚定 SettingsPane.ets / IndexContent.ets）。
+ *
+ * 受检契约：
+ *   SEG     #3 插件接口 SegmentedControl：轨道不再 width 100%（只包两段）、两段等宽固定宽、
+ *           选中块 0.5 hairline-l4 描边 + elevation-soft 柔光（4 / 16px / #08000000）、
+ *           禁用段 opacity 0.4；保留 R25/R26 既有 h28 / r8 / 13-20-500 / padding 0 16 / focusBox / HOVER 自绘。
+ *   HEADER  #5 设置 header 两按钮补 focusBox(desktopFocusBox())；「在 WebUI 打开」补自绘 hover wash
+ *           （settingsOpenWebHovered + desktop_surface_hover + HoverEffect.None），与关闭钮一致。
+ *   NAV     #6 导航轨/横条第三方分区的真实行下标映射（sections.length + pluginIndex）；
+ *           焦点滚动与 alignNavRail 选中滚动不再落回第一个第三方行 / 直接返回；保留 R32-2 host 作用域 key。
+ *   PADDING #7 导航轨顶部 padding 12 → 10；#8 插件接口头部左右 20 → 24（紧凑 16）。
+ *   EMPTY   #9 零第三方且无可原生字段：正文居中空态（Fs.COMPACT / font_secondary / hit None），
+ *           Web UI 段禁用 + 0.4 不透明度 + 去掉 accessibilitySelected(true)，键盘漫游不聚焦禁用段；
+ *           保留 R31-2 零第三方不挂 WebUI 整页宿主的门禁语义。
+ *   CAPSULE #4（本文件内安全部分）：SettingsPane 内所有 Button 显式 type: ButtonType.Normal（不再默认胶囊）。
+ *
+ * 只读源码断言 + 确定性模型 + `--self-test` 逐条注入旧实现/回退变异必须判红。不登记 gates.yml。
+ * 用法：node tools/check-ui-parity-safe-fixes-r32.mjs [--self-test]
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SETTINGS = 'entry/src/main/ets/view/SettingsPane.ets';
+const INDEX = 'entry/src/main/ets/pages/IndexContent.ets';
+
+function read(rel) {
+  const abs = join(ROOT, rel);
+  if (!existsSync(abs)) throw new Error(`缺少受检文件：${rel}`);
+  return readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+}
+
+function load() {
+  return { pane: read(SETTINGS), index: read(INDEX) };
+}
+
+function slice(text, start, end) {
+  const a = text.indexOf(start);
+  if (a < 0) return '';
+  const b = text.indexOf(end, a + start.length);
+  if (b < 0) return '';
+  return text.slice(a, b + end.length);
+}
+
+function replaceOnce(text, needle, replacement) {
+  const i = text.indexOf(needle);
+  if (i < 0) throw new Error(`self-test 锚点未命中：${needle.slice(0, 80)}`);
+  return text.slice(0, i) + replacement + text.slice(i + needle.length);
+}
+
+/** 列出源码里所有组件 Button(...) 调用的选项参数字面量（跳过 `Button(` 的标识符前缀，如 OutlineButton）。 */
+export function buttonOptionArgs(text) {
+  const out = [];
+  let i = 0;
+  while ((i = text.indexOf('Button(', i)) >= 0) {
+    const prev = i > 0 ? text[i - 1] : '';
+    if (/[A-Za-z0-9_]/.test(prev)) { i += 'Button('.length; continue; }
+    let depth = 1;
+    let j = i + 'Button('.length;
+    for (; j < text.length; j++) {
+      const c = text[j];
+      if (c === '(') depth += 1;
+      else if (c === ')') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    out.push({ pos: i, args: text.slice(i + 'Button('.length, j) });
+    i = j + 1;
+  }
+  return out;
+}
+
+/** 确定性模型：导航完整行模型 sections + pluginRows 下的焦点 / 选中下标。 */
+export function navIndexModel(mode, sections, pluginRows, id, passedIndex) {
+  const pluginPrefix = 'plugin-section:';
+  const sectionCount = sections.length;
+  if (mode === 'old-focus') return passedIndex;
+  if (mode === 'old-selected') return sections.indexOf(id);
+  if (mode === 'new-focus') {
+    if (!id.startsWith(pluginPrefix)) return passedIndex;
+    const rowId = id.slice(pluginPrefix.length);
+    const pi = pluginRows.indexOf(rowId);
+    return pi < 0 ? passedIndex : sectionCount + pi;
+  }
+  if (mode === 'new-selected') {
+    if (id.startsWith(pluginPrefix)) {
+      const pi = pluginRows.indexOf(id.slice(pluginPrefix.length));
+      return pi < 0 ? -1 : sectionCount + pi;
+    }
+    return sections.indexOf(id);
+  }
+  throw new Error(`unknown nav index model mode: ${mode}`);
+}
+
+export function checkNavIndexModel() {
+  const fails = [];
+  const want = (ok, msg) => { if (!ok) fails.push(`[NAV] ${msg}`); };
+  const sections = ['settings.general', 'settings.models', 'settings.plugins', 'settings.about'];
+  const pluginRows = ['deveco', 'skin', 'third'];
+  // 第三方行 ForEach 调用点按既有契约传 sections.length（4）。
+  const oldFocusThird = navIndexModel('old-focus', sections, pluginRows, 'plugin-section:third', sections.length);
+  want(oldFocusThird === 4, '模型异常：旧焦点下标本应恒为首个第三方行 4');
+  want(oldFocusThird !== 4 + 2, '模型异常：旧焦点下标应错位到首个第三方行（4 + 2 才是真实下标）');
+  const newFocusThird = navIndexModel('new-focus', sections, pluginRows, 'plugin-section:third', sections.length);
+  want(newFocusThird === 4 + 2, '新焦点下标未映射到真实行号（sections.length + pluginIndex）');
+  want(navIndexModel('new-focus', sections, pluginRows, 'settings.models', 1) === 1,
+    '新焦点下标破坏了官方分区的既有 index');
+  want(navIndexModel('old-selected', sections, pluginRows, 'plugin-section:third', 0) === -1,
+    '模型异常：旧选中下标对第三方分区本应 findIndex 返回 -1（不滚动）');
+  want(navIndexModel('new-selected', sections, pluginRows, 'plugin-section:third', 0) === 4 + 2,
+    '新选中下标未把第三方选中行映射到完整行模型');
+  want(navIndexModel('new-selected', sections, pluginRows, 'settings.general', 0) === 0,
+    '新选中下标破坏了官方分区选中行');
+  want(navIndexModel('new-selected', sections, pluginRows, 'plugin-section:missing', 0) === -1,
+    '新选中下标对目录里不存在的分区应返回 -1');
+  return fails;
+}
+
+export function judge(data) {
+  const pane = String(data?.pane ?? '').replace(/\r\n/g, '\n');
+  const index = String(data?.index ?? '').replace(/\r\n/g, '\n');
+  const fails = [];
+  const need = (area, ok, msg) => { if (!ok) fails.push(`[${area}] ${msg}`); };
+
+  // ── 切片 ─────────────────────────────────────────────────────────────
+  const interfaceBuilder = slice(pane, 'private pluginInterfaceSection() {', '\n  /** R32-5：插件接口原生字段正文');
+  const seg = slice(pane, 'Row({ space: 2 }) {',
+    "}.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))");
+  const headerBeforeDivider = slice(pane, 'private pluginInterfaceSection() {', 'Divider().color($r(\'app.color.desktop_hairline_l2\'))');
+  const railFn = slice(pane, 'private desktopNavRail() {', '\n  /** 只在「当前分区」和上次对齐的分区不同时滚一次');
+  const alignFn = slice(pane, 'private alignNavRail(): void {', '\n  }');
+  const cellFn = slice(pane, 'private desktopNavCell(id: string, index: number) {', '\n  @Builder\n  tabBar()');
+  const rowIndexFn = slice(pane, 'private desktopNavRowIndex(id: string, index: number): number {', '\n  }');
+  const selectedIndexFn = slice(pane, 'private desktopNavSelectedIndex(): number {', '\n  }');
+  const pluginRowFn = slice(pane, 'private desktopNavPluginRowIndex(rowId: string): number {', '\n  }');
+  const keyFn = slice(pane, 'private desktopNavRowKey(id: string): string {', '\n  }');
+  const walkFn = slice(pane, 'private pluginViewTabKey(nativeTab: boolean, event: KeyEvent): boolean {', '\n  }');
+  const compatFn = slice(pane, 'private onPluginCompatChanged(): void {', '\n  }');
+
+  // ── SEG：#3 分段控件度量 / 选中块 elevation-soft / 禁用 0.4 ────────────
+  need('SEG', pane.includes('const PLUGIN_SEGMENT_WIDTH: number = 120;') &&
+    pane.includes('const PLUGIN_SEGMENT_SHADOW_RADIUS: number = 16;') &&
+    pane.includes('const PLUGIN_SEGMENT_SHADOW_OFFSET_Y: number = 4;'),
+    '缺少分段控件等宽 / elevation-soft 常量（120 / 16 / 4）');
+  need('SEG', seg.length > 0 && seg.includes("}.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))"),
+    '分段轨道外框 padding 4 / r12 / interactive-bg-hover 回退');
+  need('SEG', !/\.alignItems\(VerticalAlign\.Center\)\s*\n\s*\.width\('100%'\)/.test(pane) &&
+    !seg.includes(".width('100%')"),
+    '分段轨道仍 width 100% 撑满整列（WebUI .control 为 inline-grid 只包住分段）');
+  need('SEG', (seg.match(/\.width\(PLUGIN_SEGMENT_WIDTH\)/g) ?? []).length === 2,
+    '两段未按同一固定宽度等宽（WebUI grid-auto-columns:1fr）');
+  need('SEG', (seg.match(/\.border\(\{ width: 0\.5, color:/g) ?? []).length === 2 &&
+    seg.includes("$r('app.color.desktop_hairline_l4')") &&
+    (seg.match(/\.shadow\(/g) ?? []).length === 2 &&
+    seg.includes("$r('app.color.desktop_surface_shadow_panel')") &&
+    seg.includes('PLUGIN_SEGMENT_SHADOW_RADIUS') && seg.includes('PLUGIN_SEGMENT_SHADOW_OFFSET_Y'),
+    '选中块缺 elevation-soft（0.5 hairline-l4 描边 + soft 柔光）');
+  need('SEG', seg.includes('.enabled(this.nativePluginFieldsAvailable())') &&
+    seg.includes('.opacity(this.nativePluginFieldsAvailable() ? 1 : 0.4)') &&
+    seg.includes('.enabled(this.pluginCompatible)') &&
+    seg.includes('.opacity(this.pluginCompatible ? 1 : 0.4)'),
+    '禁用段缺显式 opacity 0.4（WebUI .tab:disabled）或 Web 段未随 pluginCompatible 禁用');
+  need('SEG', seg.includes(".key('desktopPluginViewNative').id('desktopPluginViewNative').height(28)") &&
+    seg.includes(".key('desktopPluginViewWeb').id('desktopPluginViewWeb').height(28)") &&
+    (seg.match(/\.constraintSize\(\{ minWidth: 72 \}\)\.padding\(\{ left: 16, right: 16 \}\)\.borderRadius\(Radius\.S\)/g) ?? []).length === 2 &&
+    (seg.match(/\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/g) ?? []).length === 2 &&
+    (seg.match(/\.hoverEffect\(HoverEffect\.None\)/g) ?? []).length === 2 &&
+    interfaceBuilder.includes('.accessibilityRole(AccessibilityRoleType.TAB_BAR)') &&
+    seg.includes('.onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(true, event))') &&
+    seg.includes('.onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(false, event))'),
+    '分段控件 R25/R26 既有高度/圆角/字号保留项、焦点环、hover 或键盘接线回退');
+
+  // ── HEADER：#5 设置 header 两钮 focusBox + 打开 WebUI 自绘 hover ───────
+  need('HEADER', index.includes("import { desktopFocusBox } from '../desktop/DesktopFocus';"),
+    'IndexContent 未导入共享 desktopFocusBox');
+  need('HEADER', index.includes('@State private settingsOpenWebHovered: boolean = false;'),
+    '缺少 settingsOpenWebHovered 自绘 hover 状态');
+  const openWeb = slice(index, "Row({ space: 6 }) {",
+    "accessibilityText($r('app.string.desktop_settings_open_web_section'))");
+  need('HEADER', openWeb.length > 0 &&
+    openWeb.includes('.focusBox(desktopFocusBox())') &&
+    openWeb.includes('.focusOnTouch(false)') &&
+    openWeb.includes(".key('desktopSettingsOpenWeb')") &&
+    openWeb.includes('.backgroundColor(this.settingsOpenWebHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent)') &&
+    openWeb.includes('.hoverEffect(HoverEffect.None)') &&
+    openWeb.includes('.onHover((hovered: boolean): void => { this.settingsOpenWebHovered = hovered; })'),
+    '「在 WebUI 打开」缺 focusBox 或自绘 hover wash / HoverEffect.None');
+  const closeBtn = slice(index, "Image($r('app.media.dsh_dock_close'))",
+    '.onClick((): void => this.closeDesktopSettings())');
+  need('HEADER', closeBtn.length > 0 &&
+    closeBtn.includes('.focusBox(desktopFocusBox())') &&
+    closeBtn.includes('.focusOnTouch(false)') &&
+    closeBtn.includes(".key('desktopSettingsClose')") &&
+    closeBtn.includes(".backgroundColor(this.settingsCloseHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)") &&
+    closeBtn.includes('.hoverEffect(HoverEffect.None)'),
+    '设置关闭钮缺 focusBox 或既有 hover 语义回退');
+  
+  // ── NAV：#6 第三方分区真实行下标映射 + R32-2 key 不回退 ────────────────
+  need('NAV', pluginRowFn.length > 0 && pluginRowFn.includes('this.pluginSectionRows()') &&
+    pluginRowFn.includes('rows[i].id === rowId') && pluginRowFn.includes('return -1;'),
+    'desktopNavPluginRowIndex 未按目录查真实行下标');
+  need('NAV', rowIndexFn.length > 0 && rowIndexFn.includes('this.pluginSectionIdOf(id)') &&
+    rowIndexFn.includes('this.desktopNavPluginRowIndex(pluginId)') &&
+    rowIndexFn.includes('this.sections.length + pluginIndex') &&
+    rowIndexFn.includes('if (pluginId.length === 0) { return index; }'),
+    'desktopNavRowIndex 未把第三方行映射为 sections.length + pluginIndex');
+  need('NAV', selectedIndexFn.length > 0 && selectedIndexFn.includes('this.pluginSectionIdOf(this.section)') &&
+    selectedIndexFn.includes('this.desktopNavPluginRowIndex(pluginId)') &&
+    selectedIndexFn.includes('this.sections.length + pluginIndex') &&
+    selectedIndexFn.includes('this.sections.findIndex('),
+    'desktopNavSelectedIndex 未覆盖第三方选中分区（仍只在官方 sections 里找）');
+  need('NAV', alignFn.length > 0 && alignFn.includes('const selected: number = this.desktopNavSelectedIndex();') &&
+    !alignFn.includes('this.sections.findIndex'),
+    'alignNavRail 仍只查官方 sections（第三方分区选中时不滚动）');
+  need('NAV', cellFn.length > 0 &&
+    cellFn.includes('.onFocus((): void => { this.desktopNavScroller.scrollToIndex(this.desktopNavRowIndex(id, index), false, ScrollAlign.AUTO); })') &&
+    !cellFn.includes('scrollToIndex(index, false'),
+    'desktopNavCell 焦点滚动仍用未映射 index（第三方行永远滚到第一个第三方行）');
+  need('NAV', (pane.match(/this\.desktopNavRowKey\(descriptor\.id\)/g) ?? []).length >= 2 &&
+    (pane.match(/this\.desktopNavRowKey\(PLUGIN_SECTION_ID_PREFIX \+ row\.id\)/g) ?? []).length >= 2 &&
+    pane.includes('this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length)'),
+    'rail / strip 行 key 或既有第三方行调用契约回退');
+  need('NAV', keyFn.length > 0 &&
+    keyFn.includes("return this.desktopNavHostScope() + '\\u0000' + this.desktopNavRowKind(id) + '\\u0000' + id;"),
+    'R32-2 设置导航 key host 作用域 / 行类别回退');
+  fails.push(...checkNavIndexModel());
+
+  // ── PADDING：#7 导航轨 top 10 / #8 插件接口头部左右 24 ────────────────
+  need('PADDING', railFn.length > 0 && railFn.includes('.padding({ left: 12, right: 12, top: 10 })') &&
+    !railFn.includes('top: 12 })'),
+    '导航轨顶部内边距不是 WebUI 的 10（SettingsRoot.module.css:146）');
+  need('PADDING', interfaceBuilder.length > 0 &&
+    interfaceBuilder.includes('.padding({ left: this.settingsCompact ? 16 : 24, right: this.settingsCompact ? 16 : 24, top: 12, bottom: 12 })') &&
+    !interfaceBuilder.includes('left: this.settingsCompact ? 16 : 20'),
+    '插件接口头部左右内边距不是 24（紧凑 16）');
+
+  // ── EMPTY：#9 零第三方/无可原生字段安全空态 + Web 段禁用 ──────────────
+  need('EMPTY', headerBeforeDivider.length > 0 && !headerBeforeDivider.includes('desktop_plugin_fields_empty'),
+    '空态提示仍挤在插件接口头部（与分段头混排）');
+  need('EMPTY', interfaceBuilder.includes('} else if (!this.nativePluginFieldsAvailable()) {') &&
+    interfaceBuilder.includes("Text($r('app.string.desktop_plugin_fields_empty'))") &&
+    interfaceBuilder.includes('.fontSize(Fs.COMPACT).lineHeight(20)') &&
+    interfaceBuilder.includes("$r('sys.color.font_secondary')") &&
+    interfaceBuilder.includes('.textAlign(TextAlign.Center)') &&
+    interfaceBuilder.includes('.justifyContent(FlexAlign.Center)') &&
+    interfaceBuilder.includes('.hitTestBehavior(HitTestMode.None)') &&
+    !interfaceBuilder.includes("$r('sys.color.font_tertiary')"),
+    '零第三方/无可原生字段缺正文居中空态（或仍是头部三级字口径）');
+  need('EMPTY', seg.includes('.enabled(this.pluginCompatible)') &&
+    seg.includes('.opacity(this.pluginCompatible ? 1 : 0.4)') &&
+    seg.includes('.accessibilitySelected(this.pluginCompatible && !this.useNativePluginFields())'),
+    '零第三方时 Web UI 段仍可点 / 仍标记 accessibilitySelected(true)');
+  need('EMPTY', walkFn.length > 0 && walkFn.includes('const webEnabled = this.pluginCompatible;') &&
+    walkFn.includes('if (webEnabled) { targetNative = false; }') &&
+    walkFn.includes('if (nativeEnabled) { targetNative = true; }') &&
+    !walkFn.includes('KEYCODE_MOVE_END) { targetNative = false; }'),
+    '分段方向键 / Home / End 仍会聚焦已禁用的 Web 段');
+  need('EMPTY', compatFn.length > 0 && compatFn.includes('if (!this.pluginInterfaceNative) { this.pluginInterfaceNative = true; }'),
+    '零第三方回落时未把停在 Web 段的 pluginInterfaceNative 复位（过渡帧正文空白）');
+  need('EMPTY', interfaceBuilder.includes('} else if (this.pluginCompatible) {') &&
+    (pane.match(/DesktopNativePluginSurface\(\{/g) ?? []).length === 2 &&
+    !/}\s*else\s*{\s*DesktopNativePluginSurface/.test(interfaceBuilder) &&
+    slice(pane, 'private pluginInterfaceWebSurfaceActive(): boolean {', '\n  }').includes('if (!this.pluginCompatible) { return false; }'),
+    '零第三方不挂 WebUI 整页宿主 / 互斥契约回退（R31-2 门禁语义）');
+
+  // ── CAPSULE：#4（本文件内）所有 Button 显式 ButtonType.Normal ─────────
+  const buttons = buttonOptionArgs(pane);
+  const capsules = buttons.filter((b) => !b.args.includes('type: ButtonType.Normal'));
+  need('CAPSULE', buttons.length >= 6 && capsules.length === 0,
+    `SettingsPane 仍有 ${capsules.length} 个默认胶囊 Button（缺 type: ButtonType.Normal）`);
+  need('CAPSULE', pane.includes("Button($r('app.string.settings_compatibility_open'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })") &&
+    pane.includes("Button($r('app.string.settings_compatibility_default'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })"),
+    '兼容模式两动作钮未显式 ButtonType.Normal');
+
+  return fails;
+}
+
+function selfTest(data) {
+  const arms = [
+    {
+      name: '旧默认 Capsule：兼容模式打开钮去掉 ButtonType.Normal',
+      expect: /\[CAPSULE\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "Button($r('app.string.settings_compatibility_open'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })",
+        "Button($r('app.string.settings_compatibility_open'), { buttonStyle: ButtonStyleMode.EMPHASIZED })") }),
+    },
+    {
+      name: '旧宽度：分段轨道恢复 width 100%',
+      expect: /\[SEG\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        '          .accessibilityRole(AccessibilityRoleType.TAB_BAR)\n          .alignItems(VerticalAlign.Center)',
+        "          .accessibilityRole(AccessibilityRoleType.TAB_BAR)\n          .alignItems(VerticalAlign.Center)\n        .width('100%')") }),
+    },
+    {
+      name: '旧宽度：两段不等宽（去掉 Web 段固定 width）',
+      expect: /\[SEG\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "            .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)\n            .width(PLUGIN_SEGMENT_WIDTH)\n            // R32-5 #9：零第三方时 Web UI 支不可用",
+        "            .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)\n            // R32-5 #9：零第三方时 Web UI 支不可用") }),
+    },
+    {
+      name: '旧选中块无 elevation-soft：原生段去掉描边 + 柔光',
+      expect: /\[SEG\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "            .border({ width: 0.5, color: this.useNativePluginFields() ?\n              $r('app.color.desktop_hairline_l4') : Color.Transparent })\n            .shadow(this.useNativePluginFields() ?\n              { radius: PLUGIN_SEGMENT_SHADOW_RADIUS, color: $r('app.color.desktop_surface_shadow_panel'),\n                offsetX: 0, offsetY: PLUGIN_SEGMENT_SHADOW_OFFSET_Y } : undefined)\n", '') }),
+    },
+    {
+      name: '旧禁用段无 0.4：Web 段去掉 opacity',
+      expect: /\[(SEG|EMPTY)\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        '            .enabled(this.pluginCompatible)\n            .opacity(this.pluginCompatible ? 1 : 0.4)\n',
+        '            .enabled(this.pluginCompatible)\n') }),
+    },
+    {
+      name: '旧缺 hover：设置 header「在 WebUI 打开」去掉自绘 hover wash',
+      expect: /\[HEADER\]/,
+      mutate: (d) => ({ ...d, index: replaceOnce(d.index,
+        "                .backgroundColor(this.settingsOpenWebHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)\n                .hoverEffect(HoverEffect.None)\n                .focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopSettingsOpenWeb')\n                .onHover((hovered: boolean): void => { this.settingsOpenWebHovered = hovered; })\n",
+        "                .focusOnTouch(false).key('desktopSettingsOpenWeb')\n") }),
+    },
+    {
+      name: '旧缺 focusBox：设置关闭钮去掉 focusBox(desktopFocusBox())',
+      expect: /\[HEADER\]/,
+      mutate: (d) => ({ ...d, index: replaceOnce(d.index,
+        '.focusBox(desktopFocusBox()).focusOnTouch(false).key(\'desktopSettingsClose\')',
+        '.focusOnTouch(false).key(\'desktopSettingsClose\')') }),
+    },
+    {
+      name: '旧错索引：desktopNavCell onFocus 回 scrollToIndex(index)',
+      expect: /\[NAV\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        '.onFocus((): void => { this.desktopNavScroller.scrollToIndex(this.desktopNavRowIndex(id, index), false, ScrollAlign.AUTO); })',
+        '.onFocus((): void => { this.desktopNavScroller.scrollToIndex(index, false, ScrollAlign.AUTO); })') }),
+    },
+    {
+      name: '旧错索引：alignNavRail 回只查官方 sections.findIndex',
+      expect: /\[NAV\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        'const selected: number = this.desktopNavSelectedIndex();',
+        'const selected: number = this.sections.findIndex((descriptor: PanelDescriptor): boolean => descriptor.id === this.section);') }),
+    },
+    {
+      name: '旧错索引：desktopNavRowIndex 回退为直接用 index',
+      expect: /\[NAV\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        '    const pluginIndex: number = this.desktopNavPluginRowIndex(pluginId);\n    return pluginIndex < 0 ? index : this.sections.length + pluginIndex;',
+        '    return index;') }),
+    },
+    {
+      name: 'R32-2 key 回退：desktopNavRowKey 回 return id',
+      expect: /\[NAV\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "return this.desktopNavHostScope() + '\\u0000' + this.desktopNavRowKind(id) + '\\u0000' + id;",
+        'return id;') }),
+    },
+    {
+      name: '旧 padding：导航轨顶部回 12',
+      expect: /\[PADDING\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        '.padding({ left: 12, right: 12, top: 10 })',
+        '.padding({ left: 12, right: 12, top: 12 })') }),
+    },
+    {
+      name: '旧 padding：插件接口头部左右回 20',
+      expect: /\[PADDING\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        '.padding({ left: this.settingsCompact ? 16 : 24, right: this.settingsCompact ? 16 : 24, top: 12, bottom: 12 })',
+        '.padding({ left: this.settingsCompact ? 16 : 20, right: this.settingsCompact ? 16 : 20, top: 12, bottom: 12 })') }),
+    },
+    {
+      name: '旧空态：空态提示回头部小字、正文空 → 去掉正文空态',
+      expect: /\[EMPTY\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        '      } else if (!this.nativePluginFieldsAvailable()) {\n'
+        + '        // R32-5 #9：零第三方且没有可原生呈现的字段——原先只在头部挤一行小字、正文整块空白，\n'
+        + '        // 且 Web UI 段仍可点。改为正文居中空态（与 C 的 generalExtensionsEmpty 同形态），\n'
+        + '        // Web 段已在上方禁用 + 0.4 不透明度，不再出现“可点但无变化”的伪页签。\n'
+        + '        Column() {\n'
+        + "          Text($r('app.string.desktop_plugin_fields_empty'))\n"
+        + '            .fontSize(Fs.COMPACT).lineHeight(20)\n'
+        + "            .fontColor($r('sys.color.font_secondary'))\n"
+        + '            .textAlign(TextAlign.Center)\n'
+        + '            .padding({ left: 24, right: 24 })\n'
+        + '        }.width(\'100%\').layoutWeight(1).justifyContent(FlexAlign.Center)\n'
+        + '        .hitTestBehavior(HitTestMode.None)\n',
+        '      }') }),
+    },
+    {
+      name: '旧零第三方 Web 段仍可点：去掉 enabled(pluginCompatible) 与 accessibilitySelected 守卫',
+      expect: /\[(SEG|EMPTY)\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        '            .enabled(this.pluginCompatible)\n            .opacity(this.pluginCompatible ? 1 : 0.4)\n            .accessibilitySelected(this.pluginCompatible && !this.useNativePluginFields())',
+        '            .opacity(this.pluginCompatible ? 1 : 0.4)\n            .accessibilitySelected(!this.useNativePluginFields())') }),
+    },
+  ];
+
+  let bad = 0;
+  for (const arm of arms) {
+    let mutated;
+    try {
+      mutated = arm.mutate(data);
+    } catch (error) {
+      console.log(`  FAIL 自检：${arm.name}（锚点未命中：${error instanceof Error ? error.message : String(error)}）`);
+      bad += 1;
+      continue;
+    }
+    const changed = mutated.pane !== data.pane || mutated.index !== data.index;
+    const fails = judge(mutated);
+    const red = changed && fails.length > 0 && fails.some((f) => arm.expect.test(f));
+    console.log(`  ${red ? 'PASS' : 'FAIL'} 自检：${arm.name}`);
+    if (!red) {
+      if (!changed) console.log('    变异臂未命中源码锚点（anchor drift）');
+      else if (fails.length === 0) console.log('    变异体竟然全绿');
+      else console.log('    失败标签不符预期：' + fails.join(' | '));
+      bad += 1;
+    }
+  }
+  console.log(`自检：${arms.length - bad}/${arms.length} 条变异臂判红`);
+  return bad > 0 ? 3 : 0;
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const data = load();
+  if (process.argv.includes('--self-test')) {
+    const base = judge(data);
+    if (base.length > 0) {
+      for (const fail of base) console.error('FAIL ' + fail);
+      console.error(`BASELINE FAIL ui-parity-safe-fixes-r32：${base.length} 条`);
+      process.exitCode = 1;
+    } else {
+      process.exitCode = selfTest(data);
+    }
+  } else {
+    const fails = judge(data);
+    if (fails.length > 0) {
+      for (const fail of fails) console.error('FAIL ' + fail);
+      console.error(`FAIL ui-parity-safe-fixes-r32：${fails.length} 条`);
+      process.exitCode = 1;
+    } else {
+      console.log('PASS R32-5 UI 1:1 安全视觉修复（分段控件等宽/elevation-soft/禁用 0.4、header focusBox+hover、导航行下标映射、padding 10/24、零第三方空态/禁用、SettingsPane 显式 Normal 按钮）');
+    }
+  }
+}
