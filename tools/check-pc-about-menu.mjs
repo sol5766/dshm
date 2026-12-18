@@ -19,9 +19,17 @@ function check(text, panel) {
   assert(open.includes('startIcon: this.accountMenuItemIcon(label, index)'));
   assert(open.includes('startIcon: this.accountMenuAboutIcon()'));
   assert(!open.includes('SymbolGlyphModifier'), '账号菜单不能改用系统 symbol 图标');
-  assert(text.includes('function WebMenuItemContent(item: WebContextMenuItem)'));
+  // 菜单项内容必须是组件实例成员上的 @Builder：全局 @Builder / 箭头内 UI DSL 会在真机丢 this 导致 JS 崩溃重启。
+  assert(!text.includes('WebMenuItemContent'), 'MenuItem 不得调用全局 @Builder（会丢组件上下文）');
+  assert(text.includes('struct WebContextMenuPanelView') && text.includes('@Builder\n  itemContent(item: WebContextMenuItem)'),
+    '账号菜单缺少组件实例成员 @Builder');
+  assert(text.includes('MenuItem(() => { this.itemContent(item) })'), 'MenuItem 未绑定组件实例 builder');
   assert(text.includes('Image(item.startIcon)') && text.includes('.width(14)') && text.includes('.height(14)'));
-  assert(text.includes('MenuItem(() => { WebMenuItemContent(item) })'));
+  assert(text.includes('.height(40)') && text.includes('.constraintSize({ minWidth: 124, maxWidth: 280 })')
+    && text.includes('.padding({ left: 10, right: 10, top: 8, bottom: 8 })')
+    && text.includes('.fontSize(14)') && text.includes('.lineHeight(22)')
+    && !text.includes(".width('100%')\n    .alignItems(VerticalAlign.Center)"),
+    '账号菜单项未对齐 DSH 原生 40 高度/8×10 内边距/14px 字体/124-280 宽度');
   for (const icon of ['settings', 'paperplane', 'logout', 'user']) {
     assert(open.includes(`dsh_account_${icon}_dark`) && open.includes(`dsh_account_${icon}_light`),
       '账号菜单缺少 DSH 原生图标 ' + icon);
@@ -68,7 +76,7 @@ for (const shell of ['entry', 'tablet']) {
   if (process.argv.includes('--self-test')) {
     for (const [before, after] of [['Placement.TopLeft', 'Placement.BottomLeft'],
       ['this.selectWebAccountMenuItem(id, -1)', 'this.selectWebAccountMenuItem(id, 2)'],
-      ['this.ProjectAboutSheet()', 'undefined'], ["label: '关于DSHM'", "label: ''"], ['MenuItem(() => { WebMenuItemContent(item) })', 'MenuItem(() => {})'], ['.width(14)', '.width(24)'], ['.height(14)', '.height(24)']]) {
+      ['this.ProjectAboutSheet()', 'undefined'], ["label: '关于DSHM'", "label: ''"], ['MenuItem(() => { this.itemContent(item) })', 'MenuItem(() => {})'], ['.width(14)', '.width(24)'], ['.height(14)', '.height(24)'], ['.height(40)', '.height(20)'], ['.padding({ left: 10, right: 10, top: 8, bottom: 8 })', '']]) {
       assert.throws(() => check(text.replaceAll(before, after), panel));
     }
     for (const value of ['sys.symbol.xmark', 'this.switchPage(true)', 'this.switchPage(false)', 'this.onClose();']) {

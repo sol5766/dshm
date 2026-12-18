@@ -232,35 +232,53 @@ interface WebAccountMenu {
  * 网页上下文菜单面板（全局 @Builder，wrapBuilder 包装后交给 openMenu 的
  * ComponentContent）。WithTheme 包 Menu：菜单文字跟随应用外观而非系统外观。
  */
-/** 菜单项内容：图标固定 14×14（与 DSH 原生 AccountMenu 的 14px 图标一致），避免 MenuItem.startIcon 按系统默认尺寸放大。 */
-@Builder
-function WebMenuItemContent(item: WebContextMenuItem) {
-  Row({ space: 8 }) {
-    if (item.startIcon !== undefined) {
-      Image(item.startIcon)
-        .width(14)
-        .height(14)
-        .objectFit(ImageFit.Contain)
+/**
+ * 菜单项内容必须是组件实例成员上的 @Builder：MenuItem 回调 CustomBuilder 时不会给全局 @Builder
+ * 绑定组件上下文；直接调用全局 @Builder（或把 UI DSL 放进箭头函数）会丢 observeComponentCreation2
+ * 并触发 JS 崩溃（应用恢复重启）。图标固定 14×14，与 DSH 原生 AccountMenu 的 14px 图标一致。
+ */
+@Component
+struct WebContextMenuPanelView {
+  @Prop items: WebContextMenuItem[] = [];
+  @Prop themeDark: boolean = false;
+
+  @Builder
+  itemContent(item: WebContextMenuItem) {
+    // 对齐 DSH 原生菜单：min-height 40、8×10 内边距、8 间距、14px/22px 字体，菜单宽度 124–280。
+    Row({ space: 8 }) {
+      if (item.startIcon !== undefined) {
+        Image(item.startIcon)
+          .width(14)
+          .height(14)
+          .objectFit(ImageFit.Contain)
+      }
+      Text(item.label)
+        .fontSize(14)
+        .lineHeight(22)
     }
-    Text(item.label)
-      .fontSize(16)
+    .height(40)
+    .constraintSize({ minWidth: 124, maxWidth: 280 })
+    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
   }
-  .width('100%')
-  .alignItems(VerticalAlign.Center)
+
+  build() {
+    WithTheme({ colorMode: this.themeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Menu() {
+        ForEach(this.items, (item: WebContextMenuItem): void => {
+          MenuItem(() => { this.itemContent(item) })
+            .onClick((): void => {
+              item.run();
+            })
+        }, (item: WebContextMenuItem): string => item.label)
+      }
+    }
+  }
 }
 
 @Builder
 function WebContextMenuPanel(params: WebContextMenuPanelParams) {
-  WithTheme({ colorMode: params.themeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-    Menu() {
-      ForEach(params.items, (item: WebContextMenuItem): void => {
-        MenuItem(() => { WebMenuItemContent(item) })
-          .onClick((): void => {
-            item.run();
-          })
-      }, (item: WebContextMenuItem): string => item.label)
-    }
-  }
+  WebContextMenuPanelView({ items: params.items, themeDark: params.themeDark })
 }
 
 
