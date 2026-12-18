@@ -195,7 +195,7 @@ function judgeInputOverlay(surfaceSrc, contract, entrySrc, phoneSrc, coordinator
       const expectedBody = 'if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return []; } ' +
         'if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return []; } return DESKTOP_COMPAT_PUSH_METHODS;';
       if (body !== expectedBody) {
-        problems.push('settingsCompatProxyMethods() 必须且只能是：默认关返回 []、非 settings 模式返回 []、settings 返回 DESKTOP_COMPAT_PUSH_METHODS');
+        problems.push('settingsCompatProxyMethods() 必须且只能是：开关关闭返回 []、非 settings 模式返回 []、settings 返回 DESKTOP_COMPAT_PUSH_METHODS');
       }
     }
     if (!/import\s*\{[^}]*DESKTOP_COMPAT_PUSH_METHODS[^}]*\}\s*from\s*'\.\/DesktopCompatRuntimeCoordinator'/.test(surfaceSrc) ||
@@ -211,9 +211,9 @@ function judgeInputOverlay(surfaceSrc, contract, entrySrc, phoneSrc, coordinator
     if (!/export const DESKTOP_COMPAT_PUSH_METHOD:\s*string\s*=\s*'compatPush';/.test(coordinatorSrc)) {
       problems.push("DESKTOP_COMPAT_PUSH_METHOD 必须为 'compatPush'");
     }
-    if (!/export const DESKTOP_COMPAT_SHADOW_ENABLED:\s*boolean\s*=\s*false;/.test(coordinatorSrc) ||
-        /DESKTOP_COMPAT_SHADOW_ENABLED[^;\n]*=\s*true\s*;/.test(coordinatorSrc + surfaceSrc)) {
-      problems.push('DESKTOP_COMPAT_SHADOW_ENABLED 必须默认 false 且不得存在置真赋值');
+    if (!/export const DESKTOP_COMPAT_SHADOW_ENABLED:\s*boolean\s*=\s*true;/.test(coordinatorSrc) ||
+        /DESKTOP_COMPAT_SHADOW_ENABLED\s*(?::\s*boolean)?\s*=\s*false\s*;/.test(coordinatorSrc + surfaceSrc)) {
+      problems.push('DESKTOP_COMPAT_SHADOW_ENABLED 必须默认 true（R53-4）且不得存在置假赋值');
     }
   }
   if (!/import\s*\{[^}]*INPUT_OVERLAY_PROXY_METHODS[^}]*\}\s*from\s*'dshcompat'/.test(surfaceSrc)) {
@@ -311,8 +311,8 @@ for (const [label, mutatedSurface, mutatedContract, mutatedEntry, mutatedPhone, 
   ['compatPush 改为所有模式注入', inputOverlaySurface.replace(
     '    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return []; }\n    return DESKTOP_COMPAT_PUSH_METHODS;',
     '    return DESKTOP_COMPAT_PUSH_METHODS;'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
-  ['特征开关默认改 true', inputOverlaySurface, inputOverlayContract, srcs.entry, srcs.phone,
-    inputOverlayCoordinator.replace('DESKTOP_COMPAT_SHADOW_ENABLED: boolean = false;', 'DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;')],
+  ['特征开关默认改 false', inputOverlaySurface, inputOverlayContract, srcs.entry, srcs.phone,
+    inputOverlayCoordinator.replace('DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;', 'DESKTOP_COMPAT_SHADOW_ENABLED: boolean = false;')],
   ['overlay 分支混入 compatPush', inputOverlaySurface.replace(
     'this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS :', "this.inputOverlayMode() ? [...INPUT_OVERLAY_PROXY_METHODS, 'compatPush'] :"), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   ['删掉 bridge.compatPush 方法', inputOverlaySurface.replace(

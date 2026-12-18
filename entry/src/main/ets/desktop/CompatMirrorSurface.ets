@@ -47,6 +47,13 @@ export struct CompatMirrorSurface {
   /** unsupported / error（或用户点“原版打开”）时通知上层回退 WebView。 */
   onCompatFallback: (reason: string) => void = () => {
   };
+  /**
+   * R53-3：真实挂载后的有界渲染诊断回调（由宿主注入，缺省空操作）。
+   * 参数只含计数 / 枚举 / 布尔（行数、首行节点 kind、树状态、开关），不含任何节点文案；
+   * 仅在同步树（aboutToAppear / @Watch）后触发，供宿主按去重键输出 `mirror.render` 单行日志。
+   */
+  onCompatMirrorRender: (rows: number, firstKind: string, status: string, enabled: boolean) => void = () => {
+  };
 
   /** 渲染行顺序（新数组、旧槽位对象复用；ForEach 按 slot.key 复用组件）。 */
   @State private slots: CompatNodeSlot[] = [];
@@ -104,6 +111,14 @@ export struct CompatMirrorSurface {
     this.onCompatFallback(this.fallbackReasonText());
   }
 
+  private reportRender(rows: number): void {
+    let firstKind: string = '';
+    if (rows > 0 && this.slots.length > 0) {
+      firstKind = this.slots[0].kind;
+    }
+    this.onCompatMirrorRender(rows, firstKind, this.tree.status, this.mirrorEnabled);
+  }
+
   private syncTree(): void {
     if (!this.mirrorEnabled) {
       this.clearSlots();
@@ -111,6 +126,7 @@ export struct CompatMirrorSurface {
       this.boundGeneration = -1;
       this.outSeq = 0;
       this.lastFallbackKey = '';
+      this.reportRender(0);
       return;
     }
     if (this.tree.status !== 'ready') {
@@ -118,10 +134,12 @@ export struct CompatMirrorSurface {
       if (this.tree.status === 'unsupported' || this.tree.status === 'error') {
         this.notifyFallback();
       }
+      this.reportRender(0);
       return;
     }
     if (this.tree.surfaceId.length === 0) {
       this.clearSlots();
+      this.reportRender(0);
       return;
     }
     if (this.tree.surfaceId !== this.boundSurfaceId || this.tree.generation !== this.boundGeneration) {
@@ -132,6 +150,7 @@ export struct CompatMirrorSurface {
       this.lastFallbackKey = '';
     }
     this.applyRows(compatRenderRows(this.tree));
+    this.reportRender(this.slots.length);
   }
 
   /**

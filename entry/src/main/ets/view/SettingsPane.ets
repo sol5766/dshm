@@ -77,7 +77,7 @@ import { compatIdleTree } from '../desktop/CompatUiProtocol';
 import type { CompatTree } from '../desktop/CompatUiProtocol';
 import { DESKTOP_COMPAT_SHADOW_ENABLED, DesktopCompatRuntimeCoordinator,
   desktopCompatShadowArmed, desktopCompatSurfaceIdFor } from '../desktop/DesktopCompatRuntimeCoordinator';
-import type { DesktopCompatPushOutcome, DesktopCompatShadowSignals } from '../desktop/DesktopCompatRuntimeCoordinator';
+import type { DesktopCompatCoordinatorStats, DesktopCompatPushOutcome, DesktopCompatShadowSignals } from '../desktop/DesktopCompatRuntimeCoordinator';
 
 /** 第三方原版设置分区的一条目录项（导航镜像用）。 */
 interface PluginSectionRow {
@@ -436,6 +436,11 @@ export struct SettingsPane {
   @State private compatShadowMirror: boolean = false;
   @State private compatShadowTree: CompatTree = compatIdleTree();
   private compatShadowSection: string = '';
+  /** R53-1：有界诊断（≤160 行/通道；只输出枚举 / 计数 / 稳定 id，绝不含文案 / 用户数据 / 整树）。 */
+  private compatDiagBudget: number = 160;
+  private compatDiagSyncKey: string = '';
+  private compatDiagOutcomeKey: string = '';
+  private compatDiagPushDropKey: string = '';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
   onSelectSection: (sectionId: string) => void = () => {
   };
@@ -2477,6 +2482,53 @@ export struct SettingsPane {
 
   // ───────────────────────────── R52-1：兼容影子承载协调（默认关） ─────────────────────────────
 
+  /** R53-1：有界诊断单行输出（tag DshCompatShadow；限长 240；预算耗尽即静默）。 */
+  private compatShadowDiag(line: string): void {
+    if (this.compatDiagBudget <= 0) { return; }
+    this.compatDiagBudget -= 1;
+    const raw: string = typeof line === 'string' ? line : '';
+    let clipped: string = '';
+    for (let i = 0; i < raw.length && clipped.length < 240; i++) {
+      const code: number = raw.charCodeAt(i);
+      clipped += code >= 32 && code < 127 ? raw.charAt(i) : '_';
+    }
+    hilog.info(0x0D5A, 'DshCompatShadow', '%{public}s', clipped);
+  }
+
+  /** R53-1：诊断枚举净化（只留 [a-z0-9._:/-]，限长 48）。 */
+  private compatShadowDiagTag(raw: string): string {
+    const input: string = typeof raw === 'string' ? raw : '';
+    let out: string = '';
+    for (let i = 0; i < input.length && out.length < 48; i++) {
+      const ch: string = input.charAt(i);
+      const code: number = input.charCodeAt(i);
+      const alnum: boolean = (code >= 48 && code <= 57) || (code >= 97 && code <= 122) || (code >= 65 && code <= 90);
+      const punct: boolean = ch === '.' || ch === '_' || ch === ':' || ch === '/' || ch === '-';
+      out += alnum || punct ? ch : '_';
+    }
+    return out;
+  }
+
+  /** R53-1：pane 期望 / 信号 / 世代诊断（签名变化才打一行）。 */
+  private compatShadowDiagSync(desired: string): void {
+    const sig: string = `compat=${this.pluginCompatible ? 1 : 0}` +
+      ` shortcuts=${this.desktopShortcuts ? 1 : 0}` +
+      ` hostUrl=${this.desktopPluginSurfaceUrl.length > 0 ? 1 : 0}` +
+      ` mounted=${this.pluginSurfaceMounted ? 1 : 0}` +
+      ` prewarmSus=${this.pluginPrewarmSuspended ? 1 : 0}` +
+      ` active=${this.pluginOriginalSurfaceActive() ? 1 : 0}` +
+      ` pool=${this.poolParkedNow() || this.settingsSurfacePoolParkingNow() ? 1 : 0}` +
+      ` dormant=${this.overlayDormantNow() ? 1 : 0}` +
+      ` visible=${this.domainPanelVisible ? 1 : 0}` +
+      ` desired=${desired.length > 0 ? this.compatShadowDiagTag(desired) : '-'}` +
+      ` gen=${this.compatShadowGeneration}` +
+      ` sectionActive=${this.compatShadowSection.length > 0 ? this.compatShadowDiagTag(this.compatShadowSection) : '-'}` +
+      ` preset=${this.compatShadowDiagTag(this.pluginOriginalPresetSection()) || '-'}`;
+    if (sig === this.compatDiagSyncKey) { return; }
+    this.compatDiagSyncKey = sig;
+    this.compatShadowDiag(`pane.sync ${sig} flag=${DESKTOP_COMPAT_SHADOW_ENABLED ? 1 : 0}`);
+  }
+
   /** 影子订阅是否应存在：开关开启 + 在场闸门 + 未休眠 + C 正承担可视正文 + 具体分区 id。 */
   private compatShadowDesiredSurfaceId(): string {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return ''; }
@@ -2503,6 +2555,7 @@ export struct SettingsPane {
   private syncCompatShadowRuntime(): void {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
     const desired: string = this.compatShadowDesiredSurfaceId();
+    this.compatShadowDiagSync?.(desired);
     if (desired === this.compatShadowSection) { return; }
     this.compatShadowSection = desired;
     if (desired.length === 0) {
@@ -2511,6 +2564,7 @@ export struct SettingsPane {
       this.compatShadowGeneration = this.compatShadowGeneration + 1;
       this.compatShadowMirror = false;
       this.compatShadowTree = compatIdleTree();
+      this.compatShadowDiag?.(`pane.disarm surfaceId=- generation=${this.compatShadowGeneration}`);
       return;
     }
     const generation: number = this.compatCoordinator.armNextGeneration(desired);
@@ -2518,23 +2572,35 @@ export struct SettingsPane {
     this.compatShadowGeneration = generation;
     this.compatShadowMirror = false;
     this.compatShadowTree = this.compatCoordinator.currentTree();
+    this.compatShadowDiag?.(`pane.arm surfaceId=${(this.compatShadowDiagTag?.(desired) || '-')}` +
+      ` generation=${generation} treeStatus=${this.compatShadowTree.status}`);
   }
 
   /** 关闭设置 / 组件销毁：无条件释放影子运行时（清空 surfaceId 并经 C @Watch 触发退订）。 */
   private releaseCompatShadowRuntime(): void {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    const had: string = this.compatShadowSection;
     this.compatShadowSection = '';
     this.compatCoordinator.disarm();
     if (this.compatShadowSurfaceId.length > 0) { this.compatShadowSurfaceId = ''; }
     this.compatShadowGeneration = this.compatShadowGeneration + 1;
     this.compatShadowMirror = false;
     this.compatShadowTree = compatIdleTree();
+    this.compatShadowDiag?.(`pane.release surfaceId=${had.length > 0 ? (this.compatShadowDiagTag?.(had) || '-') : '-'}` +
+      ` generation=${this.compatShadowGeneration}`);
   }
 
   /** 页面经单一代理 `compatPush` 进入（C 已限长 + 信封浅校验）：协调器深度校验并驱动镜像。 */
   private acceptCompatShadowPush(raw: string): void {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
-    if (this.compatShadowSurfaceId.length === 0) { return; }
+    if (this.compatShadowSurfaceId.length === 0) {
+      const key: string = `nosurface:${typeof raw === 'string' ? raw.length : -1}`;
+      if (key !== this.compatDiagPushDropKey) {
+        this.compatDiagPushDropKey = key;
+        this.compatShadowDiag?.(`pane.push.drop reason=no-surface len=${typeof raw === 'string' ? raw.length : -1}`);
+      }
+      return;
+    }
     const outcome: DesktopCompatPushOutcome = this.compatCoordinator.acceptPush(raw);
     this.applyCompatShadowOutcome(outcome);
   }
@@ -2543,11 +2609,27 @@ export struct SettingsPane {
   private acceptCompatShadowFallback(reason: string): void {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
     if (this.compatShadowSurfaceId.length === 0) { return; }
+    this.compatShadowDiag?.(`pane.fallback.request reason=${this.compatShadowDiagTag?.(reason) || '-'}`);
     const outcome: DesktopCompatPushOutcome = this.compatCoordinator.acceptSurfaceFallback(reason);
     this.applyCompatShadowOutcome(outcome);
   }
 
   private applyCompatShadowOutcome(outcome: DesktopCompatPushOutcome): void {
+    const stats: DesktopCompatCoordinatorStats = this.compatCoordinator.stats();
+    const reasonRaw: string = outcome.tree.fallbackReason ?? '';
+    const reasonTag: string = reasonRaw.length > 0 ? (this.compatShadowDiagTag?.(reasonRaw) || '-') : '-';
+    const codeTag: string = this.compatShadowDiagTag(outcome.code) || '-';
+    const key: string = `${outcome.ok ? 1 : 0}|${codeTag}|${outcome.changed ? 1 : 0}|` +
+      `${outcome.mirrored ? 1 : 0}|${outcome.tree.status}|${outcome.tree.nodes.length}|${reasonTag}|` +
+      `${stats.pushCount}|${stats.dropCount}|${stats.fallbackCount}`;
+    if (key !== this.compatDiagOutcomeKey) {
+      this.compatDiagOutcomeKey = key;
+      this.compatShadowDiag?.(`pane.outcome shouldMirror=${outcome.mirrored ? 1 : 0}` +
+        ` ok=${outcome.ok ? 1 : 0} code=${codeTag} changed=${outcome.changed ? 1 : 0}` +
+        ` treeStatus=${outcome.tree.status} nodes=${outcome.tree.nodes.length}` +
+        ` fallbackReason=${reasonTag} pushCount=${stats.pushCount} dropCount=${stats.dropCount}` +
+        ` fallbackCount=${stats.fallbackCount} ${this.compatCoordinator.diagnosticsLine()}`);
+    }
     if (outcome.changed) {
       this.compatShadowTree = outcome.tree;
       this.compatShadowMirror = outcome.mirrored;

@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 /**
- * R52-1 门禁：T4 P1 单 C 影子承载 + `compatPush` 接线 + 特性开关默认 false（M2 单 surface 原型）。
+ * R52-1 门禁：T4 P1 单 C 影子承载 + `compatPush` 接线 + 特性开关（M2 单 surface 原型）。
+ *
+ * 【R53-4 同步】lead 于 R53 真机验收通过后决定 `DESKTOP_COMPAT_SHADOW_ENABLED` 默认 true；
+ * 本门禁 [DEFAULT]/[RUNTIME] 的默认值断言同步为 true，其余约束（单定义 / 空操作回退 /
+ * 订阅 / 回退 / 镜像 / 焦点 a11y / 零第三方锚点）不放宽；开关 false 路径仍以夹具显式验证空操作。
  *
  * 受检矩阵：
- *   DEFAULT    特征开关 `DESKTOP_COMPAT_SHADOW_ENABLED` 默认 false，全仓仅一处定义，无启用路径；
+ *   DEFAULT    特征开关 `DESKTOP_COMPAT_SHADOW_ENABLED` 默认 true，全仓仅一处定义，无置假赋值；
  *              开关 false 时所有 compat 入口（订阅 / 推送 / 回退 / 覆盖 / 动作 / 释放）为空操作。
  *   PROXY      全仓仅一处 `.javaScriptProxy(`（仍在 DesktopNativePluginSurface，仍复用同一
  *              `this.inputOverlayBridge` + `__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__`）；桥类仍保留
@@ -319,9 +323,9 @@ async function validate(src) {
   const check = (cond, tag, msg) => { if (!cond) { problems.push(`${tag} ${msg}`); } };
   const { pane, surface, coordinator, mirror } = src;
 
-  // ── DEFAULT：开关默认 false，全仓唯一，无启用路径 ──
-  check(/export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = false;/.test(coordinator),
-    '[DEFAULT]', 'DESKTOP_COMPAT_SHADOW_ENABLED 默认必须为 false');
+  // ── DEFAULT：开关默认 true（R53-4 lead 决定），全仓唯一，无置假赋值 ──
+  check(/export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;/.test(coordinator),
+    '[DEFAULT]', 'DESKTOP_COMPAT_SHADOW_ENABLED 默认必须为 true');
   const defCount = countOf(coordinator, 'DESKTOP_COMPAT_SHADOW_ENABLED') >= 1
     ? (coordinator.match(/export const DESKTOP_COMPAT_SHADOW_ENABLED\b/g) || []).length
     + (surface.match(/const DESKTOP_COMPAT_SHADOW_ENABLED\b/g) || []).length
@@ -329,8 +333,8 @@ async function validate(src) {
     + (mirror.match(/const DESKTOP_COMPAT_SHADOW_ENABLED\b/g) || []).length
     : 0;
   check(defCount === 1, '[DEFAULT]', `特征开关只能有一处定义，实际 ${defCount}`);
-  check(!/DESKTOP_COMPAT_SHADOW_ENABLED[^;\n]*=\s*true\s*;/.test(coordinator + surface + pane + mirror),
-    '[DEFAULT]', '不得存在把特征开关置真的赋值 / 默认启用路径');
+  check(!/DESKTOP_COMPAT_SHADOW_ENABLED\s*(?::\s*boolean)?\s*=\s*false\s*;/.test(coordinator + surface + pane + mirror),
+    '[DEFAULT]', '不得存在把特征开关置假的赋值 / 关闭路径');
   check(/export const DESKTOP_COMPAT_PUSH_METHOD: string = 'compatPush';/.test(coordinator) &&
     /export const DESKTOP_COMPAT_PUSH_METHODS: string\[\] = \['compatPush'\];/.test(coordinator),
   '[DEFAULT]', '单一代理新增方法名必须且只能是 compatPush');
@@ -372,7 +376,7 @@ async function validate(src) {
       if (body.length > 0) {
         const firstLines = body.slice(0, 240);
         check(/if \(!DESKTOP_COMPAT_SHADOW_ENABLED\) \{ return/.test(firstLines),
-          '[SCOPE]', `${where} ${marker} 首段缺少开关守卫（默认 false 必须空操作）`);
+          '[SCOPE]', `${where} ${marker} 首段缺少开关守卫（开关关闭必须空操作）`);
       }
     }
   }
@@ -495,8 +499,8 @@ async function runFixtures(src, problems) {
   const { coord, protocol } = loadCore(src.coordinator, src.protocol);
 
   // 1) 默认常量
-  if (coord.DESKTOP_COMPAT_SHADOW_ENABLED !== false) {
-    push('[RUNTIME]', '加载后的 DESKTOP_COMPAT_SHADOW_ENABLED 必须为 false');
+  if (coord.DESKTOP_COMPAT_SHADOW_ENABLED !== true) {
+    push('[RUNTIME]', '加载后的 DESKTOP_COMPAT_SHADOW_ENABLED 必须为 true');
   }
   if (protocol.COMPAT_UI_PROTOCOL_VERSION !== 1) {
     push('[RUNTIME]', '协议版本夹具漂移');
@@ -946,9 +950,9 @@ async function runFixtures(src, problems) {
 // ───────────────────────────── 自检：变异必红 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
-  ['default-on', '[DEFAULT]', (s) => {
-    s.coordinator = s.coordinator.replace('export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = false;',
-      'export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;');
+  ['default-off', '[DEFAULT]', (s) => {
+    s.coordinator = s.coordinator.replace('export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;',
+      'export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = false;');
   }],
   ['second-proxy', '[PROXY]', (s) => {
     s.surface += "\n// .javaScriptProxy({ object: this.other, name: 'x' })\nconst __dupProxy = 0;\n";
@@ -1015,8 +1019,10 @@ const SELF_TEST_ARMS = [
       'private compatShadowReadyToSubscribe(): boolean {\n');
   }],
   ['subscribe-not-ready', '[RUNTIME]', (s) => {
+    // R53-4 锚点同步：R53-2 在 not-ready 分支加入了等待诊断（compatWaitKey / surface.subscribe.wait），
+    // 变异仍按原意移除整段 not-ready 早退（release + return）。
     s.surface = s.surface.replace(
-      '    if (!this.compatShadowReadyToSubscribe()) {\n      this.releaseCompatShadow();\n      return;\n    }\n', '');
+      / {4}if \(!this\.compatShadowReadyToSubscribe\(\)\) \{[\s\S]*?\n {6}return;\n {4}\}\n/, '');
   }],
   ['no-unsubscribe-script', '[RUNTIME]', (s) => {
     s.coordinator = s.coordinator.replace(
@@ -1055,8 +1061,8 @@ async function main() {
       for (const p of problems) { console.error(`  ${p}`); }
       process.exit(1);
     }
-    console.log('PASS check-compat-shadow-r52（T4 P1：单 C 影子承载 + compatPush 单一代理 + 默认 false；' +
-      '订阅/退订/回退/镜像/动作夹具通过；R43/暖池/焦点/a11y/零第三方锚点保留）');
+    console.log('PASS check-compat-shadow-r52（T4 P1：单 C 影子承载 + compatPush 单一代理 + 默认 true（R53-4）；' +
+      '订阅/退订/回退/镜像/动作夹具与开关 false 空操作通过；R43/暖池/焦点/a11y/零第三方锚点保留）');
     return;
   }
 

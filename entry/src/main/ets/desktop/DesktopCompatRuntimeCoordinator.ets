@@ -40,8 +40,11 @@ import {
   compatParseTree
 } from './CompatUiProtocol';
 
-/** R52-1 特征开关：默认 false（不订阅 / 不发脚本 / C 可见性不变，与 R51 完全一致）。 */
-export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = false;
+/**
+ * R53-2 特征开关：R52 默认 false；本轮按 lead 决定恢复 true 供真机验证影子镜像管线
+ * （flag=false 仍为逐字等价旧路径；开关关闭时不订阅 / 不发脚本 / C 可见性不变）。
+ */
+export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;
 /** 单一 javaScriptProxy 上新增的兼容推送方法名（仅开关开启时进 methodList）。 */
 export const DESKTOP_COMPAT_PUSH_METHOD: string = 'compatPush';
 /** 开关开启时非 overlay 模式注入的方法清单（默认关 → 空表）。 */
@@ -213,6 +216,22 @@ function compatWireKind(rawKind: string): string {
   return 'unsupported';
 }
 
+/** R53-1 诊断字段净化：白名单字符 + 限长（不含文案 / 用户数据）。 */
+function compatDiagClip(raw: string, max: number): string {
+  if (typeof raw !== 'string' || raw.length === 0) { return ''; }
+  const limit: number = max > 0 && max < 96 ? max : 96;
+  let out: string = '';
+  for (let i = 0; i < raw.length && out.length < limit; i++) {
+    const ch: string = raw.charAt(i);
+    const code: number = raw.charCodeAt(i);
+    const ok: boolean = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) || ch === '.' || ch === '_' || ch === ':' || ch === '/' ||
+      ch === '@' || ch === '-';
+    out += ok ? ch : '_';
+  }
+  return out;
+}
+
 function compatWireState(raw: Object): string[] {
   const state: string[] = [];
   if (getBoolean(raw, 'disabled') === true) { state.push('disabled'); }
@@ -377,7 +396,9 @@ export function desktopCompatSubscribeScript(origin: string, surfaceId: string, 
     'if(!r||typeof r!=="object")return "no-meta";' +
     'return JSON.stringify({status:typeof r.status==="string"?r.status:"",' +
     'reason:typeof r.reason==="string"?r.reason.slice(0,96):"",' +
-    'enabled:r.enabled===true,pushAvailable:r.pushAvailable===true});' +
+    'enabled:r.enabled===true,pushAvailable:r.pushAvailable===true,' +
+    'rev:typeof r.rev==="number"?r.rev:0,seq:typeof r.seq==="number"?r.seq:0,' +
+    'nodeCount:typeof r.nodeCount==="number"?r.nodeCount:0,pushCount:typeof r.pushCount==="number"?r.pushCount:0});' +
     '}catch(err){return "error";}})()';
 }
 
@@ -450,6 +471,29 @@ export class DesktopCompatRuntimeCoordinator {
   private dropCount: number = 0;
   private fallbackCount: number = 0;
   private lastAck: DesktopCompatAckState | undefined = undefined;
+  // R53-1 有界诊断（仅枚举 / 稳定 id，不含文案 / 用户数据 / 整树）
+  private diagFirstKind: string = '';
+  private diagFirstReason: string = '';
+  private diagFirstNodeId: string = '';
+  private diagFirstParentId: string = '';
+  private diagProtocol: string = '';
+
+  private resetDiag(): void {
+    this.diagFirstKind = '';
+    this.diagFirstReason = '';
+    this.diagFirstNodeId = '';
+    this.diagFirstParentId = '';
+    this.diagProtocol = '';
+  }
+
+  /** 有界诊断摘要（供宿主 hilog 单行输出；只含枚举 / 短 id / 错误码，不含节点文案）。 */
+  diagnosticsLine(): string {
+    return `firstUnsupportedKind=${this.diagFirstKind.length > 0 ? this.diagFirstKind : '-'}` +
+      ` firstUnsupportedReason=${this.diagFirstReason.length > 0 ? this.diagFirstReason : '-'}` +
+      ` firstUnsupportedParent=${this.diagFirstParentId.length > 0 ? this.diagFirstParentId : '-'}` +
+      ` firstUnsupportedId=${this.diagFirstNodeId.length > 0 ? this.diagFirstNodeId : '-'}` +
+      ` proto=${this.diagProtocol.length > 0 ? this.diagProtocol : '-'}`;
+  }
 
   armNextGeneration(surfaceId: string): number {
     this.generation += 1;
@@ -459,6 +503,7 @@ export class DesktopCompatRuntimeCoordinator {
     this.rev = 0;
     this.lastCode = 'armed';
     this.lastAck = undefined;
+    this.resetDiag();
     this.tree = {
       v: COMPAT_UI_PROTOCOL_VERSION,
       surfaceId: surfaceId,
@@ -476,6 +521,7 @@ export class DesktopCompatRuntimeCoordinator {
     this.rev = 0;
     this.lastCode = 'disarmed';
     this.lastAck = undefined;
+    this.resetDiag();
     this.tree = compatIdleTree();
   }
 
@@ -574,6 +620,15 @@ export class DesktopCompatRuntimeCoordinator {
       const mapped: CompatWireNode | undefined =
         compatWireNode(item, id !== undefined && childIds.has(id));
       if (mapped === undefined) { return this.fallback('bad-push:bad-node'); }
+      if (this.diagFirstKind.length === 0 && mapped.kind === 'unsupported') {
+        const rawKind: string | undefined = isRecord(item) ? getString(item, 'kind') : undefined;
+        const why: string | undefined = isRecord(item) ? getString(item, 'reason') : undefined;
+        const pid: string | undefined = isRecord(item) ? getString(item, 'parentId') : undefined;
+        this.diagFirstKind = compatDiagClip(rawKind === undefined ? 'unknown' : rawKind, 24);
+        this.diagFirstReason = compatDiagClip(why === undefined ? '' : why, 48);
+        this.diagFirstNodeId = compatDiagClip(id === undefined ? '' : id, 24);
+        this.diagFirstParentId = compatDiagClip(pid === undefined ? '' : pid, 24);
+      }
       nodes.push(mapped);
     }
     const wire: CompatWireTree = {
@@ -587,11 +642,13 @@ export class DesktopCompatRuntimeCoordinator {
     const result: CompatTreeParseResult = compatParseTree(JSON.stringify(wire));
     this.rev = env.rev;
     if (!result.ok || result.tree.status !== 'ready') {
+      this.diagProtocol = compatDiagClip(`${result.code}:${result.reason}`, 64);
       this.tree = result.tree;
       this.lastCode = `protocol:${result.code}`;
       this.fallbackCount += 1;
       return this.outcome(false, this.lastCode, true);
     }
+    this.diagProtocol = 'ok';
     this.tree = result.tree;
     this.lastCode = 'ok';
     this.pushCount += 1;
@@ -640,6 +697,7 @@ export class DesktopCompatRuntimeCoordinator {
     };
     const patchResult: CompatPatchParseResult = compatParsePatch(JSON.stringify(wire));
     if (!patchResult.ok || patchResult.patch === undefined) {
+      this.diagProtocol = compatDiagClip(`${patchResult.code}:${patchResult.reason}`, 64);
       return this.fallback(`patch:${patchResult.code}`);
     }
     const patch: CompatPatch = patchResult.patch;

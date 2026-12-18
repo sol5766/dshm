@@ -1385,3 +1385,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：3 新 gate（R52-4）后全量 680 步/696 调用，670 通过/10 环境基线；lite 默认门禁新增后最终 **682 步/698 调用，672 通过/10 环境基线**（R52 零新增）；inventory 685 步/392 脚本/456 check；相关 77 命令 rc=0；3 `.ets` 0 error。构建 lite=true default 37.770s、phone 19.786s；Host 7599→7615；身份 git 恢复默认。
 - **仍开放**：T4 默认 false 镜像/影子真机（需显式打开）、UI F/其余 UI 修复逐屏真机视觉、lite 回退注入真机、10 环境基线及其它性能热点。
 - **证据**：`dist/acceptance/20261219-r52-*`、`20261219-r52-device/`、`agent-tasks-r52/`。
+
+### 2026-12-19 第 53 轮（新目标第 3 轮，续一百三十二）：CompatUI 影子镜像真机闭环（flag=true）、默认启用
+
+- **调试**：R53-1 修复 ArkWeb `runJavaScript` 返回值双重 JSON 编码导致订阅回执 `subscribe-bad-meta` 整面回退，增加 `DshCompatShadow` 有界诊断；R53-2 发现新 `@Watch` 挂载前同步期侵入导致 flag=true 页面加载失败，加 `!alive` 守卫与加载相位诊断；R53-3 发现 `compatSubscribed` 普通字段未触发依赖重建，改为 `@State` 后 `CompatMirrorSurface` 正常绘制。
+- **真机**：flag=true 默认启用后，设置→DevEco 页面加载成功，日志 `surface.push tree nodes=4` → `mirror.render rows=3 first=heading covering=1` → patch rows=16/23、`shouldMirror=1 proto=ok`；截图 `20261219-r53-device/12-shadow-mirror-visible.png` 显示原生镜像：DevEco Code 标题/说明/已登录/华为账号/实名认证/按钮/账号额度/每小时 0/500,000,000/重置等。原生动作“查询额度”点击未确认回发日志（未验证）。首次 lite=1 8s timeout→fallback lite=0 完整页后 mirror ready（观察，未改 timeout）。
+- **收口**：R53-4 将 `DESKTOP_COMPAT_SHADOW_ENABLED` 默认从 false 改 **true**，同步 check-compat-shadow-r52 / bridge-methodlist；新 gate `check-compat-shadow-debug-r53`、`check-compat-shadow-load-r53-2`、`check-compat-mirror-visible-r53` 登记；全量 **688 步/704 调用，678 通过/10 环境基线（R53 零新增）**；inventory 691 步/395 脚本/459 check；4 `.ets` 编译 0 error；身份 git 恢复默认。最后行为构建 R53-3 default 29.884s、phone 25.241s，Host 7717→7728。
+- **仍开放**：动作回发/受控输入/滚动/旋转/分屏/回退演练真机，其它真实第三方页面，T1/UI 逐屏真机，lite 首次 8s timeout 根因，其它性能热点。
+- **证据**：`dist/acceptance/20261219-r53-*`、`20261219-r53-device/`、`agent-tasks-r53/`。
