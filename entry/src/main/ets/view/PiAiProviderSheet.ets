@@ -343,7 +343,7 @@ export struct PiAiProviderSheet {
         .onClick((): void => {
           if (this.advanced) { this.cancelModelDrag(); }
           this.advanced = !this.advanced;
-        })
+        }).borderRadius(Radius.S)
       Column({ space: 12 }) {
         if (this.existingDeclared) {
           Column({ space: 6 }) {

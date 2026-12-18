@@ -12634,7 +12634,7 @@ struct DesktopWorkspace {
         .padding({ left: 8, right: 8 }).align(Alignment.Start)
         .focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_experiment_schedule'))
-        .onClick((): void => { this.sidebarPanelMenuOpen = false; this.panel = 'schedule'; }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.sidebarPanelMenuOpen = false; this.panel = 'schedule'; }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_pin_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key('desktopSidebarMoreSchedulePin').width(28).height(28).padding(0).borderRadius(8)
@@ -15558,7 +15558,7 @@ struct DesktopWorkspace {
               .onActionCancel((): void => { this.disarmDockDrag(); }),
             TapGesture({ count: 2, distanceThreshold: 6 }).onAction((): void => {
               if (tab.kind === DesktopDockKind.TERMINAL) { this.startTerminalRename(index, tab.id); }
-            }))).hoverEffect(HoverEffect.None)
+            }))).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
       }
       if (this.dockTabMayClose(index, tab)) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {

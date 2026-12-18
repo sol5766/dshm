@@ -403,7 +403,7 @@ export struct DesktopWorkspacePicker {
           .enabled(!this.snapshot.disabled).onClick((): void => { this.add(); })
           .onKeyPreIme((event: KeyEvent): boolean => this.activateAddFromKey(event))
           .onHover((hovered: boolean): void => { this.hoverRow('add', hovered); })
-          .hoverEffect(HoverEffect.None)
+          .hoverEffect(HoverEffect.None).borderRadius(Radius.S)
       }
     }.key('desktopWorkspacePickerPopup').width(312).padding(6).alignItems(HorizontalAlign.Start)
       .onAppear((): void => {

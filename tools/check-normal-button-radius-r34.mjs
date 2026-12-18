@@ -5,14 +5,14 @@
  * 背景：ArkUI ButtonType.Normal 缺省圆角为 0；R33-1/R33-2/R34-1 把大量普通按钮改成 Normal 后，
  * 若没有显式 borderRadius，原 Capsule 药丸会直接变成直角矩形。本门禁锁定：
  *   LIST       R33-1/2 + R34-1 的 80 个受检 .ets 文件全部存在且可读。
- *   RADIUS     受检文件内每个 ButtonType.Normal（预存 27 处豁免除外）必须有且仅有一处显式
+ *   RADIUS     受检文件内每个 ButtonType.Normal（预存 17 处豁免除外）必须有且仅有一处显式
  *              borderRadius（选项对象 `borderRadius:` 或链式 `.borderRadius(...)` 均识别）；
  *              选项与链式、或链式多次 borderRadius 互相覆盖判红。
  *   EXEMPT     设计豁免 69 条（71 处：图标/药丸/圆形/字形/星期/0×0 快捷键）必须仍不声明 type，
- *              且圆角签名（如 Radius.PILL / Radius.S / 无）不得变化；预存 27 处早于 R33/R34
+ *              且圆角签名（如 Radius.PILL / Radius.S / 无）不得变化；预存 17 处早于 R33/R34
  *              已是 Normal 且无半径的按钮按文件+锚点豁免，不得被误改或新增半径。
- *   LOCK       R33/R34 新增 Normal 原本已有显式半径的 45 处（另 8 处 R33-2 单独锁定）不得被
- *              覆盖、改写或删除。
+ *   LOCK       R33/R34 新增 Normal 原本已有显式半径的 45 处 + R35-2 补半径的 10 处（原 R34-3
+ *              预存豁免转原半径锁，另 8 处 R33-2 单独锁定）不得被覆盖、改写或删除。
  *   R33-2      DesktopNativePluginSurface 的 8 个 R33-2 按钮保持 Normal + 既有半径/高度/焦点链。
  *
  * 只读源码断言 + --self-test 注入旧缺省回归判红。不登记 gates.yml。
@@ -133,47 +133,7 @@ const DATA = {
       "count": 1,
       "radius": []
     },
-    {
-      "id": "DesktopSchedulePane:2112",
-      "file": "entry/src/main/ets/desktop/DesktopSchedulePane.ets",
-      "line": 2112,
-      "anchor": ".key('desktopScheduleSessionPicker')",
-      "count": 1,
-      "radius": []
-    },
-    {
-      "id": "DesktopSchedulePane:2122",
-      "file": "entry/src/main/ets/desktop/DesktopSchedulePane.ets",
-      "line": 2122,
-      "anchor": ".key('desktopScheduleWorkspacePicker')",
-      "count": 1,
-      "radius": []
-    },
-    {
-      "id": "DesktopSchedulePane:2131",
-      "file": "entry/src/main/ets/desktop/DesktopSchedulePane.ets",
-      "line": 2131,
-      "anchor": ".key('desktopSchedulePresetPicker')",
-      "count": 1,
-      "radius": []
-    },
-    {
-      "id": "PiAiProviderSheet:331",
-      "file": "entry/src/main/ets/view/PiAiProviderSheet.ets",
-      "line": 331,
-      "anchor": ".key('desktopPiAiProviderAdvanced')",
-      "count": 1,
-      "radius": []
-    },
-    {
-      "id": "DesktopConversationPane:4972",
-      "file": "entry/src/main/ets/desktop/DesktopConversationPane.ets",
-      "line": 4972,
-      "anchor": ".key('desktopTeamCommand-' + row.id)",
-      "count": 1,
-      "radius": []
-    },
-    {
+        {
       "id": "DesktopConversationPane:5567",
       "file": "entry/src/main/ets/desktop/DesktopConversationPane.ets",
       "line": 5567,
@@ -205,15 +165,7 @@ const DATA = {
       "count": 1,
       "radius": []
     },
-    {
-      "id": "DesktopModelPicker:341",
-      "file": "entry/src/main/ets/desktop/DesktopModelPicker.ets",
-      "line": 341,
-      "anchor": ".key(this.pickerKey('back')",
-      "count": 1,
-      "radius": []
-    },
-    {
+        {
       "id": "DesktopPluginSettings:1242",
       "file": "entry/src/main/ets/desktop/DesktopPluginSettings.ets",
       "line": 1242,
@@ -221,23 +173,7 @@ const DATA = {
       "count": 1,
       "radius": []
     },
-    {
-      "id": "DesktopPluginsPane:3884",
-      "file": "entry/src/main/ets/desktop/DesktopPluginsPane.ets",
-      "line": 3884,
-      "anchor": ".key('desktopPluginCatalogUpdate-' + row.id)",
-      "count": 1,
-      "radius": []
-    },
-    {
-      "id": "DesktopPluginsPane:4028",
-      "file": "entry/src/main/ets/desktop/DesktopPluginsPane.ets",
-      "line": 4028,
-      "anchor": ".key('desktopPluginVersionFailureDetails')",
-      "count": 1,
-      "radius": []
-    },
-    {
+        {
       "id": "DesktopTimelineRuler:556",
       "file": "entry/src/main/ets/desktop/DesktopTimelineRuler.ets",
       "line": 556,
@@ -269,15 +205,7 @@ const DATA = {
       "count": 1,
       "radius": []
     },
-    {
-      "id": "DesktopWorkspace:12625",
-      "file": "entry/src/main/ets/pages/DesktopWorkspace.ets",
-      "line": 12625,
-      "anchor": ".key('desktopSidebarMoreSchedule')",
-      "count": 1,
-      "radius": []
-    },
-    {
+        {
       "id": "DesktopWorkspace:12900",
       "file": "entry/src/main/ets/pages/DesktopWorkspace.ets",
       "line": 12900,
@@ -285,15 +213,7 @@ const DATA = {
       "count": 1,
       "radius": []
     },
-    {
-      "id": "DesktopWorkspace:15509",
-      "file": "entry/src/main/ets/pages/DesktopWorkspace.ets",
-      "line": 15509,
-      "anchor": ".key('desktopDockTab-' + index + '-' + tab.id)",
-      "count": 1,
-      "radius": []
-    },
-    {
+        {
       "id": "DesktopWorkspace:15625",
       "file": "entry/src/main/ets/pages/DesktopWorkspace.ets",
       "line": 15625,
@@ -731,6 +651,96 @@ const DATA = {
         "chain:Radius.S"
       ],
       "text": "Button() { Row({ space: Sp.S }) { SymbolGlyph($r('sys.symbol.folder')) .fontSize(16) .font"
+    },
+    {
+      "file": "entry/src/main/ets/desktop/DesktopSchedulePane.ets",
+      "line": 2112,
+      "anchor": ".key('desktopScheduleSessionPicker')",
+      "radius": [
+        "chain:Radius.M"
+      ],
+      "text": "R35-2 补半径：会话选择器（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/desktop/DesktopSchedulePane.ets",
+      "line": 2122,
+      "anchor": ".key('desktopScheduleWorkspacePicker')",
+      "radius": [
+        "chain:Radius.M"
+      ],
+      "text": "R35-2 补半径：工作区选择器（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/desktop/DesktopSchedulePane.ets",
+      "line": 2131,
+      "anchor": ".key('desktopSchedulePresetPicker')",
+      "radius": [
+        "chain:Radius.M"
+      ],
+      "text": "R35-2 补半径：预设选择器（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/view/PiAiProviderSheet.ets",
+      "line": 331,
+      "anchor": ".key('desktopPiAiProviderAdvanced')",
+      "radius": [
+        "chain:Radius.S"
+      ],
+      "text": "R35-2 补半径：高级设置展开钮（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/desktop/DesktopConversationPane.ets",
+      "line": 4972,
+      "anchor": ".key('desktopTeamCommand-' + row.id)",
+      "radius": [
+        "chain:Radius.M"
+      ],
+      "text": "R35-2 补半径：团队命令行（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/desktop/DesktopModelPicker.ets",
+      "line": 341,
+      "anchor": ".key(this.pickerKey('back')",
+      "radius": [
+        "chain:Radius.M"
+      ],
+      "text": "R35-2 补半径：模型面板返回钮（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/desktop/DesktopPluginsPane.ets",
+      "line": 3884,
+      "anchor": ".key('desktopPluginCatalogUpdate-' + row.id)",
+      "radius": [
+        "chain:Radius.M"
+      ],
+      "text": "R35-2 补半径：插件目录更新钮（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/desktop/DesktopPluginsPane.ets",
+      "line": 4028,
+      "anchor": ".key('desktopPluginVersionFailureDetails')",
+      "radius": [
+        "chain:Radius.M"
+      ],
+      "text": "R35-2 补半径：版本失败详情展开钮（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/pages/DesktopWorkspace.ets",
+      "line": 12625,
+      "anchor": ".key('desktopSidebarMoreSchedule')",
+      "radius": [
+        "chain:Radius.M"
+      ],
+      "text": "R35-2 补半径：侧栏更多-日程（原 R34-3 预存豁免转原半径锁）"
+    },
+    {
+      "file": "entry/src/main/ets/pages/DesktopWorkspace.ets",
+      "line": 15509,
+      "anchor": ".key('desktopDockTab-' + index + '-' + tab.id)",
+      "radius": [
+        "chain:Radius.S"
+      ],
+      "text": "R35-2 补半径：底部停靠页签 chip（原 R34-3 预存豁免转原半径锁）"
     }
   ],
   "r33_2": [

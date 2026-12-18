@@ -273,6 +273,10 @@ export struct SettingsPane {
    * 默认 native，符合"有字段就优先原生"的取向。
    */
   @State @Watch('onPluginInterfaceNativeChanged') private pluginInterfaceNative: boolean = true;
+  /** R35-1：插件接口 WebUI 支当前明确选中的第三方分区 id（空 / 失效时回落到目录首分区）。 */
+  @State private pluginInterfaceSectionId: string = '';
+  /** R35-1：嵌入 C / 插件接口 WebUI 支的手动重新载入令牌（递增触发 C.reload()）。 */
+  @State private pluginReloadToken: number = 0;
   /**
    * 「已为哪个分区对齐过导航轨道」。
    *
@@ -760,6 +764,30 @@ export struct SettingsPane {
     if (!this.pluginCompatible) { return false; }
     if (this.section !== DESKTOP_NATIVE_PLUGIN_SECTION) { return false; }
     return !this.useNativePluginFields();
+  }
+
+  /** R35-1：嵌入 C 顶部紧凑工具条仅在普通第三方分区可见（隐藏预热态不渲染、不进焦点）。 */
+  private embeddedOriginalChromeVisible(): boolean {
+    return this.pluginSectionActive();
+  }
+
+  /**
+   * R35-1：插件接口 WebUI 支的明确分区 id。
+   * 已选分区仍在目录中则沿用；否则回落目录首分区（目录未到达时为空串，等目录到达再下发），
+   * 不把选择留给页面内部默认，也不锁死在不可切换的第一个。
+   */
+  private pluginInterfaceSectionSelection(): string {
+    const rows: PluginSectionRow[] = this.pluginSectionRows();
+    if (rows.length === 0) { return ''; }
+    for (let index = 0; index < rows.length; index++) {
+      if (rows[index].id === this.pluginInterfaceSectionId) { return this.pluginInterfaceSectionId; }
+    }
+    return rows[0].id;
+  }
+
+  /** R35-1：插件接口 WebUI 支分区可切换（≥2 个第三方设置分区）。 */
+  private pluginInterfaceSectionSwitchable(): boolean {
+    return this.pluginSectionRows().length > 1;
   }
 
   /** R31-2：当前承担共享设置面 / 域预检的整页宿主种类（'' = 无，'original' = 常驻 C，'interface' = 插件接口 WebUI 支）。 */
@@ -2157,6 +2185,71 @@ export struct SettingsPane {
   // ───────────── 通用 · 插件设置扩展（原位内嵌） ─────────────
 
   /**
+   * R35-1：嵌入 C 顶部紧凑工具条——只保留手动「重新载入」，不重复原生设置 header /
+   * 自带标题 / 分区 chips（R33-4 无双级头收益保持）。按钮显式 Normal + r12 + focusBox/a11y。
+   */
+  @Builder
+  private embeddedOriginalToolbar() {
+    Row() {
+      Button($r('app.string.desktop_native_plugin_surface_reload'),
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+        .key('desktopSettingsEmbeddedPluginReload')
+        .height(28).fontSize(Fs.CAPTION)
+        .padding({ left: 10, right: 10 }).borderRadius(Radius.M)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_native_plugin_surface_reload'))
+        .onClick((): void => { this.pluginReloadToken++; })
+    }
+    .width('100%').justifyContent(FlexAlign.End).alignItems(VerticalAlign.Center)
+    .padding({ left: this.settingsCompact ? 16 : 24, right: this.settingsCompact ? 16 : 24, top: 4, bottom: 2 })
+  }
+
+  /**
+   * R35-1：插件接口 WebUI 支的紧凑分区 chips + 重新载入。
+   * 仅在 ≥2 个第三方分区时显示 chips 切换；不画重复的「原始插件设置」标题，
+   * 与上方原生分段头同一时刻只保留一层动作条。
+   */
+  @Builder
+  private pluginInterfaceWebToolbar() {
+    Row({ space: 8 }) {
+      if (this.pluginInterfaceSectionSwitchable()) {
+        Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+          ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+              Text(row.label.length > 0 ? row.label : row.id)
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_primary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+              .key('desktopPluginWebSection-' + row.id)
+              .height(32)
+              .constraintSize({ minWidth: 56, maxWidth: 200 })
+              .padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+              .backgroundColor(this.pluginInterfaceSectionSelection() === row.id ?
+                $r('app.color.desktop_settings_nav_selected') : Color.Transparent)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .accessibilitySelected(this.pluginInterfaceSectionSelection() === row.id)
+              .accessibilityText(row.label.length > 0 ? row.label : row.id)
+              .onClick((): void => { this.pluginInterfaceSectionId = row.id; })
+          }, (row: PluginSectionRow): string => row.id)
+        }.layoutWeight(1)
+      } else {
+        Blank()
+      }
+      Button($r('app.string.desktop_native_plugin_surface_reload'),
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+        .key('desktopPluginWebReload')
+        .height(28).fontSize(Fs.CAPTION)
+        .padding({ left: 10, right: 10 }).borderRadius(Radius.M)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_native_plugin_surface_reload'))
+        .onClick((): void => { this.pluginReloadToken++; })
+    }
+    .width('100%').alignItems(VerticalAlign.Center)
+    .padding({ left: this.settingsCompact ? 16 : 24, right: this.settingsCompact ? 16 : 24, top: 6, bottom: 6 })
+  }
+
+  /**
    * 第三方原版设置分区：设置面板生命周期内常驻的一块原版面（R25-2）。
    *
    * 正文不重画——stock `settings.section.view` 的 Factory 渲染仍由插件面承担，
@@ -2187,6 +2280,11 @@ export struct SettingsPane {
     Stack() {
       // R27-1：零第三方硬门禁：已知没有任何可贡献的原版客户端插件时不挂载常驻原版面（含预热面）。
       if (this.pluginCompatible) {
+      Column() {
+        if (this.embeddedOriginalChromeVisible()) {
+          this.embeddedOriginalToolbar()
+        }
+        Stack() {
       DesktopNativePluginSurface({
         launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
         shareOriginalWebStorage: true,
@@ -2202,8 +2300,13 @@ export struct SettingsPane {
           this.acceptSharedDomainRegistry(rows, available);
         },
         embeddedSettingsHost: true,
-        onClose: (): void => { this.onSelectSection('settings.general'); }
+        onClose: (): void => { this.onSelectSection('settings.general'); },
+        embeddedRecoveryHost: true,
+        reloadToken: this.pluginReloadToken
       }).width('100%').height('100%')
+        }
+        .width('100%').layoutWeight(1)
+      }.width('100%').height('100%')
       }
     }
     .width('100%')
@@ -2309,6 +2412,8 @@ export struct SettingsPane {
       } else if (this.pluginCompatible) {
         // R31-2：仅第三方存在时才允许插件接口 WebUI 支挂载原版整页宿主；零第三方走原生接口或空态。
         // 与常驻 C 互斥（C 在本支激活时卸载），并接入共享探针 / 停放停表，避免第二份隐蔽轮询宿主。
+        Column() {
+          this.pluginInterfaceWebToolbar()
         DesktopNativePluginSurface({ launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
           shareOriginalWebStorage: true,
           sharedSettingsProbe: true,
@@ -2319,7 +2424,12 @@ export struct SettingsPane {
             this.acceptSharedDomainRegistry(rows, available);
           },
           embeddedSettingsHost: true,
-          onClose: (): void => { this.onSelectSection('settings.general'); } }).layoutWeight(1)
+          onClose: (): void => { this.onSelectSection('settings.general'); },
+          embeddedRecoveryHost: true,
+          presetSection: this.pluginInterfaceSectionSelection(),
+          reloadToken: this.pluginReloadToken
+        }).layoutWeight(1)
+        }.width('100%').layoutWeight(1)
       } else if (!this.nativePluginFieldsAvailable()) {
         // R32-5 #9：零第三方且没有可原生呈现的字段——原先只在头部挤一行小字、正文整块空白，
         // 且 Web UI 段仍可点。改为正文居中空态（与 C 的 generalExtensionsEmpty 同形态），

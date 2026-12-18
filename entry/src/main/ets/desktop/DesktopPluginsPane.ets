@@ -3889,7 +3889,7 @@ export struct DesktopPluginsPane {
           .enabled(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
           .opacity(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
           .onHover((isHover: boolean): void => { this.setPrimaryHover('catalogUpdate-' + row.id, isHover); })
-          .onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None)
+          .onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None).borderRadius(Radius.M)
       }
       if (this.versionOwner === row.id && this.versionInstalled === row.version && this.recommendedVersion) {
         this.RecommendedVersionAction(row, this.recommendedVersion)
@@ -4033,7 +4033,7 @@ export struct DesktopPluginsPane {
             }
           }.key('desktopPluginVersionFailureDetails').accessibilitySelected(this.versionExpanded)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.toggleVersionList(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.toggleVersionList(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }
         // WebUI versions.tsx:302 `.versionSummaryEnd` 里的 outline sm「重试」。
         Button($r('app.string.desktop_plugin_authority_retry'),

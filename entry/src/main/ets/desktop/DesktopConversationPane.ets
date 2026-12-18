@@ -4997,7 +4997,7 @@ export struct DesktopConversationPane {
           if (!current.text || (current.outcome !== 'error' && !current.text.includes('\n'))) { return; }
           this.expandedTeamCommands = this.expandedTeamCommands.includes(row.id) ?
             this.expandedTeamCommands.filter((id: string): boolean => id !== row.id) : this.expandedTeamCommands.concat([row.id]);
-        })
+        }).borderRadius(Radius.M)
       if (this.expandedTeamCommands.includes(row.id)) {
         // 展开体是代码块面：padding 12·16、r16、0.5 l1 边、markdown-code-block 底、11/16 等宽字、
         // 最高 260 内部滚动（TeamCommandRow.module.css:32-44）。

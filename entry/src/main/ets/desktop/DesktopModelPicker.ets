@@ -345,7 +345,7 @@ export struct DesktopModelPicker {
         }.width('100%')
       }.key(this.pickerKey('back')).width('100%').height(30).padding({ left: 6, right: 6 })
         .accessibilityText($r('app.string.desktop_chat_model_back')).focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }
   }
 

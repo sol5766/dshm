@@ -57,7 +57,7 @@ export struct DesktopTodoDock {
           .accessibilityLevel('no')
       }.width('100%')
     }.key('desktopTodoToggle').width('100%').height(24).padding(0).focusOnTouch(false).focusBox(desktopFocusBox())
-      .accessibilitySelected(this.expanded).onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto)
+      .accessibilitySelected(this.expanded).onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
   }
 
   @Builder

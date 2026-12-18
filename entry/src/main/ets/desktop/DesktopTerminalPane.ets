@@ -450,7 +450,7 @@ export struct DesktopTerminalPane {
     }.key('desktopTerminalReplace').height(compact ? 28 : 36).padding({ left: 8, right: 8 })
       .accessibilityText($r('app.string.desktop_terminal_chrome_new'))
       .enabled(this.state?.canCreate === true).focusOnTouch(false).focusBox(desktopFocusBox())
-      .onClick((): void => { this.client?.replace(); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.client?.replace(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
   }
 
   @Builder

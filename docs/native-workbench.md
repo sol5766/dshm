@@ -1291,3 +1291,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：设置账号页「查询用量」「充值」为圆角矩形（`01-settings.png`）；滚动点击 DevEco Code 找到「华为账号」heading（y572），`02-deveco.png` 无重复 chrome、正文正常；R30 overlay 失败未复现。其余新增半径未逐个真机。
 - **仍开放**：首次 C 冷启、方案 B 共享 C、R34-2 嵌入 C 缺 reload/notice/重试与插件接口 WebUI 缺 chips、R32-4 #10 市场双实现、部分旧 Normal 无显式半径（报告 27 处受检内+10 外）、M2 真机隐藏页数、原生快速路径低命中、任意 React 非原生帧率。
 - **证据**：`dist/acceptance/20261218-r34-*`、`20261217-r34-lead/`、`20261217-r34-device/`、`agent-tasks-r34/`。
+
+### 2026-12-18 第 35 轮（续一百二十一）：嵌入 C 恢复重载/回执/重试 + 插件接口 chips + 旧 Normal 半径收尾
+
+- **基线**：`codex/arkts-ui` @ `c96bf42f`（R34）。R35-1 `DesktopNativePluginSurface` 新增 `embeddedRecoveryHost`/`reloadToken` Watch（触发 reload），`STATE_UNAVAILABLE` 纳入重试按钮（shellStateCard/statusOverlay），`applyPresetSection` 拒绝/异常写 notice + 嵌入紧凑回执；SettingsPane 给嵌入 C 加紧凑「重新载入」工具条（Normal/Radius.M/focusBox/a11y，不显示重复 title/chips），插件接口 WebUI 支当第三方分区≥2 时显示分区 chips + reload，并传明确 `presetSection`（优先已选，否则首分区），embeddedRecoveryHost=true；保留 R31-2 互斥/两挂载点/零第三方/selectorRow 隐藏。R35-2 剩余旧 Normal 37 处置：13 补半径（M 8/S 5）、8 已有 `.border({radius})` 保留、16 设计豁免；两个 R35-1 文件外剩余 0。
+- **收口/构建**：2 新门禁；全量 628 步/644 次调用/634 通过/10 环境基线；inventory 631 步/365 脚本/429 check；dead-code/design-tokens/settings-write 0；11 `.ets` 编译 rc=0（仅既有 Workspace app_name 基线）；default `37.363 s`、phone `17.760 s`；update-device rc=1 但覆盖安装 OK（既有 exec 探测读数不可用 676→676）、Host HTTP 7150→7180、应用启动正常；身份 restore。
+- **真机**：设置第二次点击成功；DevEco Code 找到「华为账号」heading（y635，因紧凑工具条下移），`02-deveco.png` 显示 header 右上「重新载入」、无重复 chrome、正文正常；notice/UNAVAILABLE 重试/接口 WebUI chips、R35-2 半径未逐项真机。
+- **仍开放**：首次 C 冷启、方案 B 共享 C、R34-2 其他 P2、#10 市场双实现、M2 真机隐藏页数、原生快速路径低命中、任意 React 非原生帧率。
+- **证据**：`dist/acceptance/20261218-r35-*`、`20261217-r35-lead/`、`20261217-r35-device/`、`agent-tasks-r35/`。

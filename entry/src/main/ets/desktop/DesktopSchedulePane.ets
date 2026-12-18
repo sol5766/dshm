@@ -2114,7 +2114,7 @@ export struct DesktopSchedulePane {
             }
               .key('desktopScheduleSessionPicker')
               .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-              .bindMenu(this.SessionPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+              .bindMenu(this.SessionPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
         } else {
           // 工作区（WebUI :187-190）：菜单项「名称 + 路径」，末项「未分组」禁用不可选；
@@ -2124,7 +2124,7 @@ export struct DesktopSchedulePane {
             }
             .key('desktopScheduleWorkspacePicker')
             .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-            .bindMenu(this.WorkspacePickerMenu, desktopMenuOptions(Placement.BottomLeft))
+            .bindMenu(this.WorkspacePickerMenu, desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M)
           // 预设：有名单就给菜单（含「默认」= 不写 agentPreset），没有名单就保留原来的文本输入。
           // 本页目前没有预设表（DesktopWorkspace 不持有 AgentPresetRow），见交付报告。
           if (this.targetPresets.length > 0) {
@@ -2133,7 +2133,7 @@ export struct DesktopSchedulePane {
             }
               .key('desktopSchedulePresetPicker')
               .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-              .bindMenu(this.PresetPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+              .bindMenu(this.PresetPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           } else {
             TextInput({ text: this.preset, placeholder: $r('app.string.desktop_schedule_field_preset') })
               .key('desktopSchedulePresetInput').enabled(!this.busy)

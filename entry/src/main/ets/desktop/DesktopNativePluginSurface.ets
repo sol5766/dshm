@@ -2230,6 +2230,13 @@ export struct DesktopNativePluginSurface {
    * 其它宿主保持默认 false，渲染路径不变。只影响 build() 的 chrome 分支。
    */
   @Prop embeddedSettingsHost: boolean = false;
+  /**
+   * R35-1：嵌入设置壳恢复能力开关（只影响 notice 回执展示与 reloadToken 响应；
+   * 不参与 selectorRow / 加载 / 轮询 / 快照 / 读屏）。默认 false，其它宿主路径不变。
+   */
+  @Prop embeddedRecoveryHost: boolean = false;
+  /** R35-1：宿主「重新载入」请求令牌；递增即触发 reload()。默认 0（挂载不重载）。 */
+  @Prop @Watch('reloadTokenChanged') reloadToken: number = 0;
   /** R29-1：SURF 权威快照（刷新轮供数；不替代既有去重回调，只增一条只读通道）。 */
   onProbeSnapshot: (report: DesktopSurfaceProbeReport) => void =
     (_report: DesktopSurfaceProbeReport): void => {};
@@ -6316,6 +6323,13 @@ export struct DesktopNativePluginSurface {
     this.applyPresetSection();
   }
 
+  /** R35-1：宿主「重新载入」令牌变化时重跑整轮加载（仅嵌入恢复 chrome 打开时生效）。 */
+  private reloadTokenChanged(): void {
+    if (!this.embeddedRecoveryHost) { return; }
+    if (this.reloadToken <= 0) { return; }
+    this.reload();
+  }
+
   /**
    * 侧栏槽位命中清单只在内容变化时上提一次。
    * 预检来自常驻设置自举面；空清单同样有效（插件停用后宿主据此撤掉所有槽位投影）。
@@ -6442,10 +6456,16 @@ export struct DesktopNativePluginSurface {
         }
         return;
       }
-      // 页面明确拒绝（分区刚好被卸载）：放开标记，下次目录变化再对一次。
+      // 页面明确拒绝（分区刚好被卸载）：放开标记，下次目录变化再对一次；回执不能无声。
       if (this.presetSectionSent === target) { this.presetSectionSent = ''; }
+      if (typeof this.text === 'function') {
+        this.notice = this.text($r('app.string.desktop_native_plugin_surface_select_failed'));
+      }
     }).catch((): void => {
       if (this.presetSectionSent === target) { this.presetSectionSent = ''; }
+      if (typeof this.text === 'function') {
+        this.notice = this.text($r('app.string.desktop_native_plugin_surface_select_failed'));
+      }
     });
   }
 
@@ -7734,7 +7754,7 @@ export struct DesktopNativePluginSurface {
               .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
           }
           Row({ space: 8 }) {
-            if (this.surfaceState === STATE_FAILED) {
+            if (this.surfaceState === STATE_FAILED || this.surfaceState === STATE_UNAVAILABLE) {
               Button($r('app.string.desktop_native_plugin_surface_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
                 .key('desktopNativePluginShellRetry').height(32).fontSize(Fs.CAPTION)
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -7840,8 +7860,9 @@ export struct DesktopNativePluginSurface {
               .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
               .padding({ left: 24, right: 24 })
           }
-          if (this.surfaceState === STATE_FAILED) {
+          if (this.surfaceState === STATE_FAILED || this.surfaceState === STATE_UNAVAILABLE) {
             // R21-2 / R19 #6：通用 Button.md（Button.module.css:2-25）h36 / radius-md 12 / 14-22 / padding 0 14。
+            // R35-1：不可用态（Alive=false / URL 无效等）同样保持可见可达的重试入口，不再只有文案。
             Button($r('app.string.desktop_native_plugin_surface_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopNativePluginSurfaceRetry').height(36).fontSize(Fs.SECONDARY)
               .constraintSize({ minWidth: 72 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
@@ -8846,6 +8867,20 @@ export struct DesktopNativePluginSurface {
           !this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode() &&
           !this.sidebarSlotMode() && !this.userSlotMode() && !this.managerSlotMode() &&
           desktopNativePluginSurfaceMode(this.mode) !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { this.statusOverlay() }
+        // R35-1：嵌入设置壳时不渲染自带 selectorRow，但操作/选择失败回执（notice）仍须可见。
+        if (this.embeddedRecoveryHost && this.notice.length > 0) {
+          Row() {
+            Text(this.notice)
+              .fontSize(Fs.CAPTION)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+          .width('100%')
+          .padding({ left: this.compact ? 16 : 24, right: this.compact ? 16 : 24, top: 8, bottom: 8 })
+          .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+          .hitTestBehavior(HitTestMode.None)
+        }
       }
       .width('100%').layoutWeight(1)
       .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :

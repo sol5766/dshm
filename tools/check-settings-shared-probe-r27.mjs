@@ -281,7 +281,7 @@ if (process.argv.includes('--self-test')) {
   expectRed('回退缺失：C 缺域注册表不放行 B', [['settings',
     'this.sharedDomainRegistryMissing = true;\n      this.cancelSharedDomainFallback();', 'this.sharedDomainRegistryMissing = false;\n      this.cancelSharedDomainFallback();']], /缺域注册表|回退 B/);
   expectRed('零第三方误挂：取消共享面 C 的零第三方条件', [['settings',
-    'if (this.pluginCompatible) {\n      DesktopNativePluginSurface({', 'if (true) {\n      DesktopNativePluginSurface({']], /pluginOriginalSection|零第三方/);
+    'if (this.pluginCompatible) {\n      Column() {', 'if (true) {\n      Column() {']], /pluginOriginalSection|零第三方/);
   expectRed('零第三方误挂：取消预检面 B 零第三方条件', [['settings',
     'if (this.pluginCompatible && !this.sharedSettingsProbeCoversDomainRegistry()) {', 'if (!this.sharedSettingsProbeCoversDomainRegistry()) {']], /B|零第三方/);
   expectRed('零第三方误挂：取消预热零第三方守卫', [['settings',
