@@ -405,7 +405,7 @@ export struct DesktopPluginInstallDialog {
           systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
           popupColor: undefined,
           onStateChange: (event): void => { if (!event.isVisible) { this.registryMenuOpen = false; } }
-        }).hoverEffect(HoverEffect.Auto)
+        }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
     }.width('100%')
   }
 
@@ -568,7 +568,7 @@ export struct DesktopPluginInstallDialog {
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopPluginInstallGithubCancel').height(36).borderRadius(Radius.S)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
       Button(this.installer.asksGithubMirror() ? $r('app.string.desktop_plugin_install_github_another_way') :
         $r('app.string.desktop_plugin_install_github_mirror'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
@@ -578,7 +578,7 @@ export struct DesktopPluginInstallDialog {
         .onHover((isHover: boolean): void => { this.setHover('mirror', isHover); })
         .onClick((): void => {
           this.installer.recoverGithub();
-        }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
+        }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 
@@ -990,7 +990,7 @@ export struct DesktopPluginInstallDialog {
           this.setHover('inspect', isHover && this.installer.phase === 'idle' && this.installer.spec.trim().length > 0);
         })
         .onClick((): void => { if (this.installer.phase === 'idle') { this.installer.inspect(); } })
-        .hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 
@@ -1016,7 +1016,7 @@ export struct DesktopPluginInstallDialog {
         .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         .enabled(!this.installer.catalogChecking).opacity(this.installer.catalogChecking ? 0.4 : 1)
         .onHover((isHover: boolean): void => { this.setHover('confirm', isHover && !this.installer.catalogChecking); })
-        .onClick((): void => { this.installer.start(); }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => { this.installer.start(); }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 
@@ -1070,7 +1070,7 @@ export struct DesktopPluginInstallDialog {
         .backgroundColor(this.primaryFill('retry', true))
         .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         .onHover((isHover: boolean): void => { this.setHover('retry', isHover); })
-        .onClick((): void => { this.installer.retry(); }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => { this.installer.retry(); }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.COMPACT)
     }
   }
 
@@ -1101,14 +1101,14 @@ export struct DesktopPluginInstallDialog {
         .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         .enabled(!this.installer.enabling).opacity(this.installer.enabling ? 0.4 : 1)
         .onHover((isHover: boolean): void => { this.setHover('enable', isHover && !this.installer.enabling); })
-        .onClick(this.onEnable).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick(this.onEnable).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
     } else {
       Button($r('app.string.desktop_plugin_install_finish'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key('desktopPluginInstallDoneClose').width('100%').height(40).borderRadius(Radius.M)
         .backgroundColor(this.primaryFill('done', true))
         .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         .onHover((isHover: boolean): void => { this.setHover('done', isHover); })
-        .onClick(this.onClose).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick(this.onClose).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
     }
   }
 

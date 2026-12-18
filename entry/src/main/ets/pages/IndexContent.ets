@@ -2871,7 +2871,7 @@ export struct IndexContent {
                 .focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopSettingsOpenWeb')
                 .onHover((hovered: boolean): void => { this.settingsOpenWebHovered = hovered; })
                 .accessibilityText($r('app.string.desktop_settings_open_web_section'))
-                .onClick((): void => { this.onOpenWebSettingsSection?.(this.nav.settingsSection); })
+                .onClick((): void => { this.onOpenWebSettingsSection?.(this.nav.settingsSection); }).fontSize(Fs.COMPACT)
             }
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)

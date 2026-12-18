@@ -109,7 +109,7 @@ struct DesktopWorkspaceSearchResult {
       .backgroundColor(this.selected ? $r('app.color.workspace_selection') : Color.Transparent)
       .focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilitySelected(this.selected).accessibilityDescription(this.stateDescription())
-      .onClick((): void => { this.onOpen(this.row.id); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.onOpen(this.row.id); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
       if (this.row.archived && this.mayRestore) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_unarchive_outline')).width(14).height(14).supportSvg2(true)

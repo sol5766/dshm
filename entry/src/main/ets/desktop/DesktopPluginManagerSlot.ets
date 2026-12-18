@@ -265,6 +265,13 @@ export struct DesktopPluginManagerSlot {
    * 变化即作废上一轮高度 / 失败结论并透传给内嵌页面重载；探针保留 1vp 继续等待新贡献。
    */
   @Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;
+  /**
+   * R41-2：宿主是否正在显示本槽（插件市场 discover 槽跨页签保活时由宿主切换）。
+   * false 时不卸载 WebView：Surface 侧用 `hiddenProbeSurface` 摘掉 Tab 序 / 读屏 / 命中，
+   * 用 R28 既有停放闸 `poolParked` 立即停表（轮询 / 即时补拍），本组件同时暂停槽位超时表；
+   * 恢复可见时重新放开并续跑。不写 `enabled(false)`（会冻结 ArkWeb 文档加载 / 脚本）。
+   */
+  @Prop @Watch('slotVisibleChanged') slotVisible: boolean = true;
   /** 探针回报：true = 量到真实贡献，false = 明确 0 贡献 / 复位。 */
   onContributionProbe: (occupied: boolean) => void = (occupied: boolean): void => {};
   /**
@@ -292,6 +299,17 @@ export struct DesktopPluginManagerSlot {
 
   aboutToDisappear(): void {
     this.clearTimeout();
+  }
+
+  /** R41-2：隐藏保活（停表）→ 清超时表；恢复可见且仍在探测 → 重新武装超时。 */
+  private slotVisibleChanged(): void {
+    if (!this.slotVisible) {
+      this.clearTimeout();
+      return;
+    }
+    if (this.slotHeight === 0 && this.error.length === 0 && !this.probeSettled()) {
+      this.armTimeout();
+    }
   }
 
   @Builder
@@ -355,7 +373,7 @@ export struct DesktopPluginManagerSlot {
 
   private armTimeout(): void {
     this.clearTimeout();
-    if (!this.slotEnabled || this.launchUrl.length === 0 || this.target.length === 0 ||
+    if (!this.slotEnabled || !this.slotVisible || this.launchUrl.length === 0 || this.target.length === 0 ||
       desktopPluginManagerSlotTarget(this.slot, this.target) !== this.target) {
       return;
     }
@@ -363,7 +381,7 @@ export struct DesktopPluginManagerSlot {
     const delay: number = this.probeOnly ? PLUGIN_MANAGER_SLOT_PROBE_TIMEOUT_MS : PLUGIN_MANAGER_SLOT_TIMEOUT_MS;
     this.timeoutTimer = setTimeout((): void => {
       this.timeoutTimer = -1;
-      if (this.epoch !== epoch || this.slotHeight > 0 || !this.slotEnabled) { return; }
+      if (this.epoch !== epoch || this.slotHeight > 0 || !this.slotEnabled || !this.slotVisible) { return; }
       if (this.probeOnly) {
         // R23-13：探针 pending / 加载超时也属「确认无贡献」：静默收起并卸载 1vp WebView，不落错误态；
         // 后续 pluginEpoch / 请求变化（epoch 递增）可重新探测。真实槽位仍走下面的超时错误 → 兜底。
@@ -488,7 +506,11 @@ export struct DesktopPluginManagerSlot {
   @Builder
   private unavailable() {
     if (this.fallbackProvided) {
-      this.fallbackContent()
+      // R41-2：隐藏保活期间不渲染原生兜底（避免隐藏子树残留可聚焦 / 可读屏控件）；
+      // 本槽不挂 WebView，恢复可见时立即照旧渲染。
+      if (this.slotVisible) {
+        this.fallbackContent()
+      }
     } else {
       Column({ space: 6 }) {
         Text($r('app.string.desktop_plugin_manager_slot_unavailable')).fontSize(Fs.CAPTION)
@@ -519,6 +541,9 @@ export struct DesktopPluginManagerSlot {
       managerSlotProbe: this.probeOnly,
       pluginEpoch: this.pluginEpoch,
       compact: this.compact,
+      // R41-2：隐藏保活期间只摘交互 / 焦点 / 读屏并停表，不卸载、不写 enabled(false)。
+      hiddenProbeSurface: !this.slotVisible,
+      poolParked: !this.slotVisible,
       onManagerSlotHeight: (height: number): void => { this.acceptHeight(height); },
       onManagerSlotMask: (mask: number): void => { this.reportContributionMask(mask); },
       onManagerSlotFailure: (reason: string): void => { this.acceptFailure(reason); },
@@ -583,7 +608,10 @@ export struct DesktopPluginManagerSlot {
         // 1vp 探测面绝对定位覆在兜底上，正文不等高度、立刻原生呈现。
         if (this.showsProbeFallback()) {
           Stack({ alignContent: Alignment.TopStart }) {
-            this.fallbackContent()
+            // R41-2：隐藏保活时只留 1vp 探测面（WebView 不卸载），原生兜底等可见时再渲染。
+            if (this.slotVisible) {
+              this.fallbackContent()
+            }
             this.probeSurface()
           }.width('100%')
         } else {

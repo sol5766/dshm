@@ -316,7 +316,7 @@ export struct DesktopQueueDock {
           .accessibilityText($r('app.string.desktop_queue_count', this.rows.length))
           .accessibilityStateDescription(this.listVisible() ? $r('app.string.desktop_queue_expanded') :
             $r('app.string.desktop_queue_collapsed'))
-          .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
       }
       if (this.listVisible()) {
         Scroll() {

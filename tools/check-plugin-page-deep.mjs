@@ -281,10 +281,10 @@ const CHECKS = [
       'desktop_web_provider_read_failed',
       'desktop_web_provider_retry',
       'ButtonStyleMode.NORMAL',
-      '.height(28)'
+      ".key('pluginSettingProviderRetry-' + field).height(28)"
     ]),
-    from: '.height(28)',
-    to: '.height(32)'
+    from: ".key('pluginSettingProviderRetry-' + field).height(28)",
+    to: ".key('pluginSettingProviderRetry-' + field).height(32)"
   }
 ];
 

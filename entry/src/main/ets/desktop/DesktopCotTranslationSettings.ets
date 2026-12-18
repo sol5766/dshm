@@ -242,7 +242,7 @@ export struct DesktopCotTranslationSettings {
         Button($r('app.string.desktop_cot_translation_reset'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCotTranslationReset-' + field).enabled(this.canEdit())
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.reset(field); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.reset(field); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }
     }.width('100%').constraintSize({ minHeight: 32 })
   }
@@ -269,7 +269,7 @@ export struct DesktopCotTranslationSettings {
         this.Note($r('app.string.desktop_cot_translation_unavailable'), 'desktopCotTranslationUnavailable')
         Button($r('app.string.desktop_plugin_authority_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCotTranslationRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.load(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.load(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }
       if (this.document !== undefined) {
         if (!this.writable) { this.Note($r('app.string.desktop_cot_translation_read_only'), 'desktopCotTranslationReadOnly') }
@@ -287,7 +287,7 @@ export struct DesktopCotTranslationSettings {
           .accessibilityText($r('app.string.desktop_cot_translation_provider'))
           .accessibilityDescription(this.providerCaption())
           .enabled(this.canEdit() && (this.limits?.availableProviders.length ?? 0) > 0)
-          .bindMenu(desktopSettingsChoiceMenu(this.providerItems()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+          .bindMenu(desktopSettingsChoiceMenu(this.providerItems()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
         if (this.limits !== undefined && !this.available(this.text('provider'))) {
           this.Note($r('app.string.desktop_cot_translation_unavailable_provider_note'), 'desktopCotTranslationProviderUnavailable')
         }

@@ -106,7 +106,7 @@ export struct DesktopDocumentZoomControls {
         .accessibilityText($r('app.string.desktop_document_zoom_menu'))
         .accessibilityDescription(zoomPercent(this.zoomScale))
         .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
-        .bindMenu(this.ZoomMenu, this.options()).hoverEffect(HoverEffect.Auto)
+        .bindMenu(this.ZoomMenu, this.options()).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
       this.Tool(1, $r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_document_zoom_in'), 'In',
         this.zoomScale < this.maximumScale)
     }.key(this.keyPrefix + 'Controls').padding({ left: 6, right: 6, top: 4, bottom: 4 })

@@ -151,7 +151,7 @@ export struct DesktopExternalDirectory {
           .onFocus((): void => { this.focusKey = EXTERNAL_DIRECTORY_CLOSE_ID; })
           .onKeyEvent((event: KeyEvent): boolean => this.externalDirectoryTabKey(event))
           .onClick((): void => { this.stop(); this.close(this.visit); }).hoverEffect(HoverEffect.Auto)
-          .type(ButtonType.Normal).borderRadius(Radius.M)
+          .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }.width('100%').padding(12)
       Stack() {
         if (!this.failed) {

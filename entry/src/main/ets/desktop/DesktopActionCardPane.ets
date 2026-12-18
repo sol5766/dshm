@@ -542,7 +542,7 @@ export struct DesktopActionCardPane {
             }.key('desktopActionCardLocation').height(32).enabled(!this.busy)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText(this.addToText())
-              .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.COMPACT)
           }.alignItems(VerticalAlign.Center)
           if (this.location() === 'custom') {
             // :25-28 `.customLocation` gap 6；textarea 8/10 内距、0.5 border-l4、radius-md=12、bg-layer-1、13/1.7、placeholder secondary。
@@ -586,7 +586,7 @@ export struct DesktopActionCardPane {
         if (this.card.phase === 'installed' || this.card.phase === 'kept') {
           Button($r('app.string.desktop_action_view_in_web'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.COMPACT)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .margin({ top: 8 }).onClick(this.onWeb).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .margin({ top: 8 }).onClick(this.onWeb).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(28)
         }
       }
     }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)

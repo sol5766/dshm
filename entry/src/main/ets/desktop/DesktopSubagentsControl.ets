@@ -122,7 +122,7 @@ struct DesktopSessionPanelListFold {
       }.width('100%')
     }.key(this.rowKey).height(28).width('100%').borderRadius(Radius.S).padding({ left: 6, right: 6 })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .accessibilityText(this.accessibleLabel).accessibilitySelected(this.unfolded).onClick(this.onToggle).hoverEffect(HoverEffect.Auto)
+      .accessibilityText(this.accessibleLabel).accessibilitySelected(this.unfolded).onClick(this.onToggle).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
   }
 }
 

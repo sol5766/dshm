@@ -169,7 +169,7 @@ export struct SettingsPlugins {
           Button(this.installPhase === 'busy' ? '安装中…' : '安装')
             .enabled(this.installPhase !== 'busy')
             .onClick(() => this.startInstall())
-            .type(ButtonType.Normal).borderRadius(Radius.M)
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
         if (this.installMsg.length > 0) {
@@ -205,11 +205,11 @@ export struct SettingsPlugins {
           Button('授予')
             .enabled(this.compatPhase !== 'busy' && this.compatAcceptRisk)
             .onClick(() => this.startCompat(true))
-            .type(ButtonType.Normal).borderRadius(Radius.M)
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button('撤销')
             .enabled(this.compatPhase !== 'busy')
             .onClick(() => this.startCompat(false))
-            .type(ButtonType.Normal).borderRadius(Radius.M)
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
         // 风险确认必须由用户主动勾选：上游 setProfileVersionExemption 在

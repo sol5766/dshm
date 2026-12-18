@@ -1089,7 +1089,7 @@ export struct DesktopPluginSettings {
           Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .fontSize(Fs.CAPTION).enabled(this.canEdit())
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M)
+            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M).height(28)
         }
       }.width('100%')
       TextInput({ text: this.field(namespace, field),
@@ -1229,7 +1229,7 @@ export struct DesktopPluginSettings {
         })
         .onClick((): void => { this.toggleProviderPicker(capability, field, false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.providerButtonKey(event, capability, field))
-        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None).type(ButtonType.Normal)
+        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY)
       if (capability === 'search' && this.automaticWebSearch()) {
         Text($r('app.string.desktop_web_search_automatic_hint')).key('pluginSettingWebSearchAutomaticHint')
           .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
@@ -1297,7 +1297,7 @@ export struct DesktopPluginSettings {
           .systemMaterial(controlMaterial())
           .enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+          .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) &&
           this.foundEdit(WEB_API_SETTINGS, capability + 'Billing') !== undefined) {
           Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -1305,7 +1305,7 @@ export struct DesktopPluginSettings {
             .onClick((): void => {
               this.stage(WEB_API_SETTINGS, capability + 'Billing',
                 desktopPluginField(this.document(WEB_API_SETTINGS), capability + 'Billing'));
-            }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M)
+            }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
       }.width('100%')
       // 同 `.hint`：12/1.5（18）、`label-tertiary`（fields.module.css:148-153）。
@@ -1426,7 +1426,7 @@ export struct DesktopPluginSettings {
         Button($r('app.string.desktop_web_provider_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('pluginSettingCatalogRetry').enabled(!this.saving)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }
     }
     if (this.catalogPartial) {
@@ -1465,7 +1465,7 @@ export struct DesktopPluginSettings {
           .accessibilityDescription(this.localized(this.defaultModelLabel()))
           .bindMenu(this.defaultModelChoices(), desktopMenuOptions(Placement.BottomRight))
           .onHover((hovered: boolean): void => { this.defaultModelHover = hovered && this.canEdit(); })
-          .hoverEffect(HoverEffect.None)
+          .hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }.width('100%').alignItems(VerticalAlign.Center)
       if (!this.subagentAuthorization().enabled) { this.CatalogFeedback() }
       Row({ space: 12 }) {

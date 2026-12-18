@@ -578,7 +578,7 @@ export struct DesktopChangesPane {
           .onFocus((): void => { this.setToolFocus('selector', true); })
           .onBlur((): void => { this.setToolFocus('selector', false); })
           .accessibilityDescription(this.reviewCopy().selectFile)
-          .bindMenu(this.fileOptions(), this.fileMenuOptions()).hoverEffect(HoverEffect.None)
+          .bindMenu(this.fileOptions(), this.fileMenuOptions()).hoverEffect(HoverEffect.None).fontSize(Fs.CAPTION)
         }
         if (this.selectedFile() !== undefined && this.resolvedTarget()?.summary.applied !== true) {
           Row({ space: 6 }) {
@@ -681,7 +681,7 @@ export struct DesktopChangesPane {
           if (this.error) {
             Button(this.diffCopy().retry, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .id('desktopReviewDiffRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
         }.padding(16)
       } else {

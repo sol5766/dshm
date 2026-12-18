@@ -106,7 +106,7 @@ export struct DesktopFeedbackDialog {
           .opacity(this.sending ? 0.4 : 1)
           .key('desktopFeedbackSubmit').focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.sending).onClick((): void => { this.submit(); })
-          .onHover((hovered: boolean): void => { this.submitHovered = hovered; }).hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => { this.submitHovered = hovered; }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }.width('100%').padding({ left: 24, right: 24, top: 24, bottom: 24 })
     }.width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText($r('app.string.desktop_feedback_title'))

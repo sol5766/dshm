@@ -633,10 +633,13 @@ export struct SettingsPane {
     // R22/R23 门禁锚点不变。
     this.syncPluginSurfacePrewarmForSection();
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+    // R41-1：透明预热 / 停放 / 暖池停放期不排队域刷新（C 预热加载保留；可见恢复后由休眠同步补拍）。
+    if (this.domainPanelDormantNow()) { return; }
     if (this.domainRefreshTimer >= 0) { return; }
     this.domainRefreshTimer = setTimeout((): void => {
       this.domainRefreshTimer = -1;
       if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+      if (this.domainPanelDormantNow()) { return; }
       // R27-1：共享设置面兼任域预检时不再递增 domainRefreshToken（那会重挂独立预检页）；
       // 改为让同一份常驻面立刻补拍一次快照（不重载整页），注册表变化经 onDomainRegistry 回传。
       if (this.sharedSettingsProbeCoversDomainRegistry()) {
@@ -682,6 +685,9 @@ export struct SettingsPane {
   /** 可见性变化：只有曾在可见后再次变为可见才补判定；首次布局前的瞬时 false 忽略。 */
   private onDomainPanelVisibility(visible: boolean): void {
     if (visible) {
+      // R41-1：透明预热 / 停放 / 暖池停放期（含窗口缩放 / 旋转重发的可见回调）不得复活域槽 / 预检轮询；
+      // 可见 open / bindSheet 由休眠信号解除后恢复，不依赖该回调补 true。
+      if (this.domainPanelDormantNow()) { return; }
       this.domainPanelEverVisible = true;
       if (!this.domainPanelVisible) { this.domainPanelVisible = true; }
       // 隐藏期间若还没到点武装预检面（定时器空转取消），恢复可见时重新排队。
@@ -747,11 +753,14 @@ export struct SettingsPane {
     if (this.domainRegistryArmed || this.domainRegistryArmTimer >= 0) { return; }
     if (this.desktopPluginSurfaceUrl.length === 0) { return; }
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+    // R41-1：透明预热 / 停放 / 暖池停放期不武装 1vp 域预检面（含 1s 延迟武装与到点复核）。
+    if (this.domainPanelDormantNow()) { return; }
     this.domainRegistryArmTimer = setTimeout((): void => {
       this.domainRegistryArmTimer = -1;
       if (!this.pluginCompatible) { return; }
       if (this.desktopPluginSurfaceUrl.length === 0) { return; }
       if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+      if (this.domainPanelDormantNow()) { return; }
       this.domainRegistryArmed = true;
     }, DOMAIN_REGISTRY_ARM_DELAY_MS);
   }
@@ -976,6 +985,7 @@ export struct SettingsPane {
     if (!this.bodyReady) { return false; }
     if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
     if (this.pluginSectionRows().length === 0) { return false; }
+    if (this.settingsSurfacePoolParkingNow()) { return false; }
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return false; }
     // R36：插件接口 WebUI 支与插件分区共用同一份常驻 C，预热的就是它本身，不再跳过。
     return true;
@@ -1056,6 +1066,7 @@ export struct SettingsPane {
     if (!this.bodyReady) { return false; }
     if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
     if (this.pluginSectionRows().length > 0) { return false; }
+    if (this.settingsSurfacePoolParkingNow()) { return false; }
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { return false; }
     // R36：接口 WebUI 支预热的是同一份常驻 C（不再有第二份原版面），目录未到达时照常预热。
     return true;
@@ -1091,19 +1102,56 @@ export struct SettingsPane {
     return signal !== undefined && settingsSurfacePoolParkedForOwner(signal, this.settingsPoolOwner());
   }
 
-  /** R39-2：设置 overlay 透明预热 / 停放期实时判据（含刚发布、@Watch 尚未送达的 AppStorage 信号）。 */
+  /** R39-2：设置 overlay 透明预热 / 停放期实时判据（优先 AppStorage 权威信号，避免旧真值回灌）。 */
   private overlayDormantNow(): boolean {
     const owner: string = this.settingsPoolOwner();
-    if (settingsOverlayDormantForOwner(this.overlayDormantSignal, owner)) { return true; }
     const signal: string | undefined = AppStorage.get<string>(SETTINGS_OVERLAY_DORMANT_KEY);
-    return signal !== undefined && settingsOverlayDormantForOwner(signal, owner);
+    if (signal !== undefined) { return settingsOverlayDormantForOwner(signal, owner); }
+    return settingsOverlayDormantForOwner(this.overlayDormantSignal, owner);
   }
 
-  /** R39-2：预热 / 停放 / 恢复可见时同步初始休眠状态（@Watch 之外再实时读一次信号）。 */
+  /** R41-1：透明预热 / 停放 / 暖池停放统一休眠判据（透明态停域槽 / 域注册表 / 预检 / 隐藏 C 轮询）。 */
+  private domainPanelDormantNow(): boolean {
+    return this.overlayDormantNow() || this.settingsSurfacePoolParkingNow();
+  }
+
+  /**
+   * R41-1：进入透明休眠：把域槽活动信号 domainPanelVisible 置 false（全部槽 / 域注册表 active=false，
+   * 隐藏 C 的 hiddenPollActive 同步停表）并清掉域刷新 / 武装 / 收口定时器；不撤销 / 不卸载 C，保留其预热加载。
+   */
+  private pauseDomainPollingForDormancy(): void {
+    if (this.domainPanelVisible) { this.domainPanelVisible = false; }
+    this.cancelDomainRefresh();
+    this.cancelDomainRegistryArm();
+    this.cancelSharedDomainFallback();
+    this.syncSharedSettingsProbePresence();
+  }
+
+  /**
+   * R41-1：退出透明休眠（可见 open / bindSheet 恢复）：恢复域槽 active，补登记共享面在场并按需补拍 / 预热调度。
+   * 不依赖 domainPanelEverVisible（R40-3 #5：快开快关 / 0 尺寸首帧可能未收到可见回调）。
+   */
+  private resumeDomainPollingAfterDormancy(): void {
+    if (this.domainPanelDormantNow()) { return; }
+    const wasActive: boolean = this.domainPanelVisible;
+    if (!wasActive) { this.domainPanelVisible = true; }
+    this.syncSharedSettingsProbePresence();
+    if (!wasActive && this.domainPaneAppeared) {
+      this.scheduleDomainRegistryArm();
+      this.requestDomainRefresh();
+    }
+    if (!wasActive) { this.schedulePluginSurfacePrewarm(); }
+  }
+
+  /** R39-2 / R41-1：预热 / 停放 / 恢复可见时同步休眠状态并贯穿域轮询闸门。 */
   private syncOverlayDormant(): void {
     const dormant: boolean = this.overlayDormantNow();
-    if (dormant === this.overlayDormant) { return; }
-    this.overlayDormant = dormant;
+    if (dormant !== this.overlayDormant) { this.overlayDormant = dormant; }
+    if (dormant) {
+      this.pauseDomainPollingForDormancy();
+      return;
+    }
+    this.resumeDomainPollingAfterDormancy();
   }
 
   private onOverlayDormantChanged(): void {
@@ -1145,8 +1193,17 @@ export struct SettingsPane {
     }
     // R39-2：恢复停放：域槽重新 active（同 C 实例不重建），按既有闸门补一次刷新。
     if (!this.domainPanelVisible && this.domainPanelEverVisible) { this.domainPanelVisible = true; }
+    // R41-1 / R40-3 #5：首帧未收到可见回调时，只要 overlay 休眠已解除也直接恢复 active。
+    if (!this.overlayDormantNow() && !this.domainPanelVisible) { this.domainPanelVisible = true; }
+    // R41-1：暖池解除但 overlay 仍处于透明休眠时不得借旧可见态复活轮询。
+    if (this.overlayDormantNow()) {
+      if (this.domainPanelVisible) { this.domainPanelVisible = false; }
+      this.syncSharedSettingsProbePresence();
+      return;
+    }
     this.syncSharedSettingsProbePresence();
     if (this.domainPanelVisible && this.domainPaneAppeared) { this.requestDomainRefresh(); }
+    if (!this.settingsSurfacePoolParkingNow()) { this.schedulePluginSurfacePrewarm(); }
   }
 
   private onPoolCommandChanged(): void {

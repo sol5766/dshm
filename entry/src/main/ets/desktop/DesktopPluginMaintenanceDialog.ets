@@ -527,7 +527,7 @@ export struct DesktopPluginMaintenanceDialog {
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginMaintenanceUpdating').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
-            .focusBox(desktopFocusBox()).focusOnTouch(false).enabled(false).opacity(0.4).hoverEffect(HoverEffect.None)
+            .focusBox(desktopFocusBox()).focusOnTouch(false).enabled(false).opacity(0.4).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
         } else if (this.model.phase === 'confirm' || this.model.pendingBuilds.length > 0) {
           // WebUI `versions.tsx:422-430` outline：透明底 + 0.5 hairline-l3 + label-primary + h36/r12；hover interactive-bg-hover。
           Button(this.model.phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel') :
@@ -538,7 +538,7 @@ export struct DesktopPluginMaintenanceDialog {
             .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontColor($r('sys.color.font_primary')).onClick(this.onClose)
-            .onHover((isHover: boolean): void => { this.setHover('outline', isHover); }).hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean): void => { this.setHover('outline', isHover); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
           if (this.model.phase === 'confirm') {
             // WebUI primary：button-primary-fill 底（= label-primary 色阶）+ label-primary-foreground 字，h36/r12。
             Button($r('app.string.desktop_plugin_maintenance_update_action'),
@@ -548,7 +548,7 @@ export struct DesktopPluginMaintenanceDialog {
               .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onHover((isHover: boolean): void => { this.setHover('confirm', isHover); })
-              .onClick(this.onConfirm).hoverEffect(HoverEffect.None)
+              .onClick(this.onConfirm).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
           }
         } else {
           Button($r('app.string.desktop_plugin_maintenance_update_finish'),
@@ -558,7 +558,7 @@ export struct DesktopPluginMaintenanceDialog {
             .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onHover((isHover: boolean): void => { this.setHover('finish', isHover); })
-            .onClick(this.onClose).hoverEffect(HoverEffect.None)
+            .onClick(this.onClose).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
         }
       }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 20 })
     }.key('desktopPluginMaintenanceDialog').width('100%')

@@ -541,7 +541,7 @@ export struct DesktopAccountPane {
         else if (this.outlinedHovered === id) { this.outlinedHovered = ''; }
       })
       .enabled(enabled()).focusOnTouch(false).focusBox(desktopFocusBox())
-      .onClick(action).hoverEffect(HoverEffect.None)
+      .onClick(action).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
   }
 
   private stateUnconfirmed(): boolean { return this.stateReadFailed && this.status.length === 0; }
@@ -581,7 +581,7 @@ export struct DesktopAccountPane {
           .opacity(!this.busy && !this.retryingState ? 1 : 0.4)
           .onHover((hovered: boolean): void => { this.retryStateHovered = hovered; })
           .enabled(!this.busy && !this.retryingState).focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.retryState(); }).hoverEffect(HoverEffect.None)
+          .onClick((): void => { this.retryState(); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Text($r('app.string.desktop_account_sign_out')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
@@ -596,7 +596,7 @@ export struct DesktopAccountPane {
         .enabled(!this.busy && !this.stateUnconfirmed() && this.status === 'credential-stored' &&
           !!this.signOutImpact).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => {
           this.changeAccount('account/signOut', { 'client': this.clientMetadata() });
-        }).hoverEffect(HoverEffect.None)
+        }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 
@@ -666,7 +666,7 @@ export struct DesktopAccountPane {
           .enabled(!this.busy && this.status === 'signed-out' && this.phase !== 'committing' &&
             (!this.activeAttempt() || this.failedSignIn()))
           .focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.signIn(); }).hoverEffect(HoverEffect.None)
+          .onClick((): void => { this.signIn(); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }
     }.width('100%')
   }

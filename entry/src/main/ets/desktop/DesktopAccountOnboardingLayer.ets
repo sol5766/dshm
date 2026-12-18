@@ -138,7 +138,7 @@ export struct DesktopAccountOnboardingLayer {
             this.closeConfirmation();
             if (kind === 'credit') { this.controller?.next(); }
             else if (kind === 'credit-skip') { this.controller?.skip(); }
-          }).hoverEffect(HoverEffect.None)
+          }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_confirm_enter') :
             $r('app.string.desktop_account_onboarding_go_top_up')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI Button 14/22（Button.module.css）
@@ -155,7 +155,7 @@ export struct DesktopAccountOnboardingLayer {
             this.closeConfirmation();
             if (kind === 'skip') { this.controller?.skip(); }
             else { this.onTopUp(this.view.topUpUrl); }
-          }).hoverEffect(HoverEffect.None)
+          }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
         .margin({ top: 20, bottom: 24 })
     }.key('desktopAccountOnboardingConfirm').width('100%').alignItems(HorizontalAlign.Start)
@@ -181,7 +181,7 @@ export struct DesktopAccountOnboardingLayer {
             Text($r('app.string.desktop_account_onboarding_save_failed')).fontColor($r('sys.color.font_secondary'))
             Button($r('app.string.desktop_account_onboarding_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopAccountOnboardingRetry').enabled(!this.view.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.controller?.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .onClick((): void => { this.controller?.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           } else {
             LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
             Text($r('app.string.desktop_account_onboarding_loading')).fontColor($r('sys.color.font_secondary'))

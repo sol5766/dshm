@@ -406,7 +406,7 @@ export struct DesktopLanguagePreference {
             .onHover((hovered: boolean): void => { this.resetHovered = hovered; })
             .onClick((): void => {
               this.onResetSetting(this.item.key);
-            })
+            }).fontSize(Fs.COMPACT)
         }
         Stack({ alignContent: Alignment.End }) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
@@ -428,7 +428,7 @@ export struct DesktopLanguagePreference {
             .onKeyPreIme((event: KeyEvent): boolean => this.buttonKey(event))
             .bindPopup(this.pickerOpen, this.popupOptions())
             .hoverEffect(HoverEffect.None)
-            .onHover((hovered: boolean): void => { this.hovered = hovered; })
+            .onHover((hovered: boolean): void => { this.hovered = hovered; }).fontSize(Fs.SECONDARY)
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             .colorFilter($r('app.color.desktop_surface_label_caption'))
             .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)

@@ -293,7 +293,7 @@ export struct DesktopPermissionDefault {
         .systemMaterial(controlMaterial()).enabled(this.canChooseDefault())
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { if (this.canChooseDefault()) { this.menuOpen = !this.menuOpen; } })
-        .bindMenu(this.menuOpen, desktopSettingsChoiceMenu(this.choices()), this.menuOptions())
+        .bindMenu(this.menuOpen, desktopSettingsChoiceMenu(this.choices()), this.menuOptions()).fontSize(Fs.SECONDARY)
     }.width('100%').padding({ top: 16, bottom: 16 })
       .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
   }

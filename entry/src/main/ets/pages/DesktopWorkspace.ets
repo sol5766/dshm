@@ -11879,6 +11879,10 @@ struct DesktopWorkspace {
           reuseState = this.settingsOverlayState === 'prewarm' ? 'prewarm' : 'parked';
         } else {
           this.releaseSettingsOverlay('not-eligible');
+          // R41-1 / R39-1 #8：快照失配的旧透明树必须真正卸载后再挂新树；不在同一 tick 再置
+          // settingsOverlayMounted=true（ArkUI 观察不到 false→true，会复用旧子树 / 旧 C）。
+          // 返回 false 交由 openSettings 的 bindSheet 回退（先幂等 release('replaced')）全新打开。
+          return false;
         }
       }
       const prewarmReported: boolean = this.settingsSharedProbeReported;

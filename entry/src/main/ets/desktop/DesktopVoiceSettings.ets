@@ -206,7 +206,7 @@ export struct DesktopVoiceSettings {
         .accessibilityDescription(label)
         .systemMaterial(controlMaterial())
         .enabled(this.connected && !this.saving && choices.length > 0)
-        .bindMenu(desktopSettingsChoiceMenu(choices), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+        .bindMenu(desktopSettingsChoiceMenu(choices), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 
@@ -246,7 +246,7 @@ export struct DesktopVoiceSettings {
             .fontColor($r('sys.color.font_primary'))
           Button($r('app.string.desktop_voice_catalog_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopVoiceCatalogRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }.width('100%')
       }
     }.width('100%').padding(14).borderRadius(Radius.M).alignItems(HorizontalAlign.Start)

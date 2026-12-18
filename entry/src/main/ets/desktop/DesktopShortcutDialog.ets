@@ -511,12 +511,12 @@ struct DesktopShortcutReference {
               .fontColor($r('sys.color.font_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.modified)
               .key('desktopShortcutRestore').focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.saveRow(row.id); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .onClick((): void => { this.saveRow(row.id); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(28)
             Button(this.text('clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.binding.code !== 0)
               .key('desktopShortcutRemove').focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(28)
             // E2 D-M7：录制器是 96 / 26 高 / r10 / 0.5 描边盒、12 号 secondary、模块底
             // （Reference.module.css:216 .recorder：min-width 96 / height 26 / padding 3 14 / border 0.5 l4 / radius 10 / bg module-platform）。
             Button(this.preview.length > 0 ? this.previewText() : this.text('record'),
@@ -566,13 +566,13 @@ struct DesktopShortcutReference {
             .key('desktopShortcutReviewLatest').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy && this.readable)
-            .onClick((): void => this.reviewLatest()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .onClick((): void => this.reviewLatest()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(28)
         } else if (this.retryBinding !== undefined) {
           Button(this.text('retry-save'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutRetrySave').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy && this.readable)
-            .onClick((): void => this.retrySave(row.id)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .onClick((): void => this.retrySave(row.id)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(28)
         }
       }
     }.width('100%')
@@ -685,7 +685,7 @@ struct DesktopShortcutReference {
           Button(this.text('reset-all'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopShortcutResetAll')
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).enabled(this.count > 0 && !this.busy && this.readable)
-            .onClick((): void => { this.openResetConfirmation(); }).borderRadius(Radius.M)
+            .onClick((): void => { this.openResetConfirmation(); }).borderRadius(Radius.M).height(28)
           Blank().layoutWeight(1)
           if (this.count > 0) {
             Text(this.text('modified-count', this.count.toString())).fontSize(Fs.CAPTION)
@@ -815,7 +815,7 @@ export struct DesktopShortcutSettingsRow {
         .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
         .accessibilityText(desktopShortcutText(this.locale, 'view'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick(this.onOpen)
+        .onClick(this.onOpen).fontSize(Fs.SECONDARY)
     // E2 D-M2：行 min-height 60、16/0 内距 + 0.5 分隔（Reference.module.css:7-12 .setting 的 border-bottom 是 border-l2）。
     }.width('100%').constraintSize({ minHeight: 60 }).padding({ top: 16, bottom: 16 })
       .border({ width: { bottom: this.divider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })

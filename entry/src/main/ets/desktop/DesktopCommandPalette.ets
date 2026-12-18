@@ -112,7 +112,7 @@ export struct DesktopCommandPalette {
         }.key('desktopPaletteChoice-' + index).layoutWeight(1).height(34)
           .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M).focusOnTouch(false)
           .focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)
-          .onClick((): void => { this.onPick(row.id); })
+          .onClick((): void => { this.onPick(row.id); }).fontSize(Fs.SECONDARY)
         if (row.drill === true) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
@@ -158,7 +158,7 @@ export struct DesktopCommandPalette {
               .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
               .onHover((hovered: boolean): void => { this.riskCancelHovered = hovered; })
               .onClick(this.onBack).hoverEffect(HoverEffect.None)
-              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
               Text(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_enable') :
                 $r('app.string.desktop_permission_full_enable')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
@@ -170,7 +170,7 @@ export struct DesktopCommandPalette {
               .enabled(this.agreed).opacity(this.agreed ? 1 : 0.4)
               .onHover((hovered: boolean): void => { this.riskConfirmHovered = hovered; })
               .onClick((): void => { this.onPick('confirm'); }).hoverEffect(HoverEffect.None)
-              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
           }.width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
       } else {
@@ -226,7 +226,7 @@ export struct DesktopCommandPalette {
           if (this.viewMode === 'model' && !this.filter.trim()) {
             Button($r('app.string.desktop_chat_model_settings'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           } else {
             Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') : $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(18)
               .fontColor($r('sys.color.font_tertiary')).padding(8)
@@ -291,7 +291,7 @@ export struct DesktopCommandPalette {
                   .focusBox(desktopFocusBox()).focusOnTouch(false)
                   .accessibilitySelected(this.highlight === index)
                   .backgroundColor(this.highlight === index ? $r('app.color.workspace_selection') : Color.Transparent)
-                  .onClick((): void => { this.onPick(row.id); })
+                  .onClick((): void => { this.onPick(row.id); }).fontSize(Fs.SECONDARY)
                 }.width('100%')
               }
             }, (row: DesktopPaletteRow): string => row.id + ':' + row.section + ':' + this.textValue(row.detail) + ':' + row.userOnly)

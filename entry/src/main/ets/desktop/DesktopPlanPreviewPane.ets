@@ -156,7 +156,7 @@ export struct DesktopPlanPreviewPane {
             Button($r('app.string.desktop_plan_preview_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopPlanPreviewRetry').id('desktopPlanPreviewRetry')
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
         }.width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (!this.markdown) {

@@ -332,7 +332,7 @@ export struct DesktopModelPicker {
       }.width('100%')
     }.key(this.pickerKey(id + '-entry')).width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
       .focusable(true).defaultFocus(id === 'models').enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())
-      .onClick((): void => { this.drill(id); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.drill(id); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
   }
 
   @Builder
@@ -345,7 +345,7 @@ export struct DesktopModelPicker {
         }.width('100%')
       }.key(this.pickerKey('back')).width('100%').height(30).padding({ left: 6, right: 6 })
         .accessibilityText($r('app.string.desktop_chat_model_back')).focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.CAPTION)
     }
   }
 
@@ -377,7 +377,7 @@ export struct DesktopModelPicker {
         if (hovered) { this.hoverTransition((): void => { this.highlighted = this.indexOfRow(row); }); }
       })
       .onFocus((): void => { if (!this.canSearch()) { this.highlighted = this.indexOfRow(row); } })
-      .onClick((): void => { this.chooseModel(row); }).hoverEffect(HoverEffect.None)
+      .onClick((): void => { this.chooseModel(row); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
   }
 
   @Builder
@@ -389,7 +389,7 @@ export struct DesktopModelPicker {
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Button($r('app.string.desktop_chat_model_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .height(30).enabled(!this.loading && !this.saving).focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.onLoad(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        .onClick((): void => { this.onLoad(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.CAPTION)
     }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
       .backgroundColor($r('app.color.workspace_selection'))
   }
@@ -444,7 +444,7 @@ export struct DesktopModelPicker {
     if (!this.catalog?.models.length) {
       Button($r('app.string.desktop_chat_model_settings'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key(this.pickerKey('settings')).focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.close(); this.onSettings(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        .onClick((): void => { this.close(); this.onSettings(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
     }
   }
 
@@ -462,7 +462,7 @@ export struct DesktopModelPicker {
       .padding({ left: 7, right: 7, top: 5, bottom: 5 })
       .accessibilitySelected((this.selection?.effort || this.selectedModel()?.defaultEffort || '') === id)
       .enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())
-      .onClick((): void => { this.chooseEffort(id); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.chooseEffort(id); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
   }
 
   @Builder

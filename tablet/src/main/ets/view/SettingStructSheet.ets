@@ -94,7 +94,7 @@ export struct SettingStructSheet {
             .onClick(() => {
               this.onRestore();
             })
-            .type(ButtonType.Normal).borderRadius(Radius.M)
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button('取消')
             .layoutWeight(1)
             .backgroundColor($r('sys.color.background_secondary'))
@@ -102,7 +102,7 @@ export struct SettingStructSheet {
             .onClick(() => {
               this.onClose();
             })
-            .type(ButtonType.Normal).borderRadius(Radius.M)
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
 
@@ -112,7 +112,7 @@ export struct SettingStructSheet {
           .onClick(() => {
             this.onSubmit();
           })
-          .type(ButtonType.Normal).borderRadius(Radius.M)
+          .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
 
         // 只有**已被用户覆盖**的项才显示这个入口：对继承默认的项执行 unset 是无操作，
         // 给它一个按钮等于让用户白点一次。
@@ -125,7 +125,7 @@ export struct SettingStructSheet {
             .onClick(() => {
               this.onUnset();
             })
-            .type(ButtonType.Normal).borderRadius(Radius.M)
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
 
         if (this.noteOwned && this.note.length > 0) {

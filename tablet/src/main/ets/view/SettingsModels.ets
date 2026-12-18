@@ -431,7 +431,7 @@ export struct SettingsModels {
       .onClick(() => {
         this.onAddProvider();
       })
-      .type(ButtonType.Normal).borderRadius(Radius.M)
+      .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
   }
 
   /**

@@ -711,7 +711,7 @@ export struct DesktopAttachmentViewer {
         Button(`${Math.round(this.zoom * 100)}%`, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).height(34)
           .key('desktopImageZoomReset').accessibilityText($r('app.string.desktop_image_zoom_reset'))
           .focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.adjustZoom(1); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.adjustZoom(1); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')

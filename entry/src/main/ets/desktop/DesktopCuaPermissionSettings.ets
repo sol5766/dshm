@@ -224,7 +224,7 @@ export struct DesktopCuaPermissionSettings {
         Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+        .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S).fontSize(Fs.COMPACT)
     }.width('100%')
   }
 
@@ -256,7 +256,7 @@ export struct DesktopCuaPermissionSettings {
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy() && !this.configured(defaultPreset) &&
             this.configurationAvailable(defaultPreset) && this.configurationWritable(defaultPreset))
-          .onClick((): void => { this.configure(defaultPreset); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.configure(defaultPreset); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.COMPACT)
       }.width('100%').constraintSize({ minHeight: 60 })
       if (!this.configured(defaultPreset) && (!this.configurationAvailable(defaultPreset) ||
         !this.configurationWritable(defaultPreset))) {
@@ -319,7 +319,7 @@ export struct DesktopCuaPermissionSettings {
         .accessibilityDescription(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
           $r('app.string.desktop_cua_perm_settings'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .enabled(!this.busy()).onClick((): void => { this.changePermission(permission); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        .enabled(!this.busy()).onClick((): void => { this.changePermission(permission); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.COMPACT)
     }.width('100%').constraintSize({ minHeight: 60 }).key('desktopCuaSystem-' + permission)
   }
 
@@ -392,7 +392,7 @@ export struct DesktopCuaPermissionSettings {
         .key((allowed ? 'desktopCuaRevoke-' : 'desktopCuaRetryApproval-') + row.id)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy() && (!allowed || this.view.applications?.persistentAvailable === true))
-        .onClick((): void => { this.changeApplication(row.id, allowed); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+        .onClick((): void => { this.changeApplication(row.id, allowed); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S).fontSize(Fs.COMPACT)
     }.width('100%').constraintSize({ minHeight: 38 }).key((allowed ? 'desktopCuaAllowed-' : 'desktopCuaBlocked-') + row.id)
   }
 

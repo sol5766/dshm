@@ -233,7 +233,7 @@ if (process.argv.includes('--self-test')) {
   const mutations = [
     [shared, rep(shared, '.height(36)', '.height(40)'), /高度 36/],
     [shared, rep(shared, '.borderRadius(Radius.M)', '.borderRadius(Radius.S)'), /圆角 radius-md/],
-    [shared, rep(shared, '.fontSize(Fs.SECONDARY)', '.fontSize(Fs.CAPTION)'), /字号 14/],
+    [shared, (all) => ({ ...all, [shared]: all[shared].replaceAll('.fontSize(Fs.SECONDARY)', '.fontSize(Fs.CAPTION)') }), /字号 14/],
     [shared, rep(shared, '.lineHeight(22)', '.lineHeight(20)'), /行高 22/],
     [shared, rep(shared, 'left: 14, right: 14', 'left: 12, right: 12'), /内边距 14/],
     [shared, rep(shared, ".fontWeight(FontWeight.Regular)", ".fontWeight(FontWeight.Medium)"), /字重 400/],

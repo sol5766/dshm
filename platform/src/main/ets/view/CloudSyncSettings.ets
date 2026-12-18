@@ -927,7 +927,7 @@ export struct CloudSyncSettings {
             .onClick((): void => {
               this.goBack();
             })
-            .type(ButtonType.Normal).borderRadius(Radius.M)
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
           Text($r('app.string.platform_sync_title'))
             .fontSize(Fs.TITLE_S)
             .fontWeight(FontWeight.Medium)
@@ -1013,7 +1013,7 @@ export struct CloudSyncSettings {
                       this.refresh();
                       this.setNotice(this.tr($r('app.string.platform_sync_signed_out')), false);
                     })
-                    .type(ButtonType.Normal).borderRadius(Radius.M)
+                    .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
                 }
                 /*
                  * 云服务状态：**只陈述实测结果**。
@@ -1083,7 +1083,7 @@ export struct CloudSyncSettings {
                     .onClick((): void => {
                       this.syncNow();
                     })
-                    .type(ButtonType.Normal).borderRadius(Radius.M)
+                    .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
                 }
 
                 SettingLine({
@@ -1102,7 +1102,7 @@ export struct CloudSyncSettings {
                     .onClick((): void => {
                       this.pullNow();
                     })
-                    .type(ButtonType.Normal).borderRadius(Radius.M)
+                    .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
                 }
               }
 
@@ -1223,7 +1223,7 @@ export struct CloudSyncSettings {
                     .onClick((): void => {
                       this.checkPlugins();
                     })
-                    .type(ButtonType.Normal).borderRadius(Radius.M)
+                    .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
                 }
                 /* 勾选列表：只在检查出缺失项时出现 */
                 if (this.pluginCandidates.length > 0) {
@@ -1282,7 +1282,7 @@ export struct CloudSyncSettings {
                       .onClick((): void => {
                         this.installPlugins();
                       })
-                      .type(ButtonType.Normal).borderRadius(Radius.M)
+                      .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
                   }
                 }
               }

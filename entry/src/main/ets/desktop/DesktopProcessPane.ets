@@ -808,7 +808,7 @@ export struct DesktopProcessPane {
       if (!this.localOnly && this.filePath(row)) {
         Button($r('app.string.desktop_process_open_file'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.open(row); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.open(row); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }
     }.alignItems(HorizontalAlign.Start).width('100%')
   }
@@ -868,7 +868,7 @@ export struct DesktopProcessPane {
         }.width('100%')
       }.key('desktopProcessStep-' + callId).padding({ left: 6, right: 6 }).layoutWeight(1).height(34).borderRadius(Radius.S)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .onClick((): void => { this.inspect(callId); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.inspect(callId); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_browser_right_up_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key('desktopTimelineReceiptTree-' + callId).width(32).height(32).padding(0).borderRadius(Radius.S)
@@ -919,7 +919,7 @@ export struct DesktopProcessPane {
             Text($r('app.string.desktop_timeline_receipt_more', receipt.total - receipt.tasks.length)).fontSize(Fs.CAPTION)
             Image($r('app.media.dsh_browser_right_up_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
           }
-        }.height(28).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+        }.height(28).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S).fontSize(Fs.COMPACT)
       }
     }.width('100%').padding(4).borderRadius(Radius.S).alignItems(HorizontalAlign.Start)
     .backgroundColor($r('app.color.workspace_panel'))
@@ -991,7 +991,7 @@ export struct DesktopProcessPane {
       }
     }.key('desktopProcessQuestionPanel-' + id).height(30).padding({ left: 6, right: 6 }).borderRadius(Radius.S)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .accessibilityText(this.questionActionLabel(id)).onClick((): void => { this.inspect(id); }).hoverEffect(HoverEffect.Auto)
+      .accessibilityText(this.questionActionLabel(id)).onClick((): void => { this.inspect(id); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.CAPTION)
   }
 
   @Builder

@@ -327,7 +327,7 @@ export struct DesktopInteractionPane {
           .key('desktopPlanReviewPreview').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
             const review = this.request?.planReview;
             if (review !== undefined) { this.onPlanPreview(review.document); }
-          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         // 原版 `conversation.plan-review.actions`：只有第三方真实注册且有实测高度时才占位；
         // 没有注册时本支不构建，原生「讨论 / 批准」按钮保持原样（不降级、不遮挡）。
         if (this.pluginCompatible && this.pluginLaunchUrl.length > 0 && (this.request?.sessionId ?? '').length > 0) {
@@ -381,7 +381,7 @@ export struct DesktopInteractionPane {
             .enabled(!this.questionLocked()).opacity(this.questionLocked() ? 0.4 : 1)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onHover((hovered: boolean): void => { this.planDiscussHovered = hovered; })
-            .onClick((): void => { this.decidePlanReview(false); }).hoverEffect(HoverEffect.None)
+            .onClick((): void => { this.decidePlanReview(false); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
           // PlanReviewPanel.tsx:82-87 `Button variant="primary"` md：label-primary 底、foreground 字、hover button-primary-hover、disabled .4。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
             Text($r('app.string.desktop_plan_review_approve')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
@@ -398,7 +398,7 @@ export struct DesktopInteractionPane {
             .bindPopup(this.planApprovalHovered && !this.questionLocked() && !!this.request?.planReview?.approveDescription,
               { builder: this.PlanApprovalTooltip(), placement: Placement.Top, targetSpace: 6, enableArrow: false,
                 focusable: false, mask: false, autoCancel: false,
-                systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial }).hoverEffect(HoverEffect.None)
+                systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
         }.alignItems(VerticalAlign.Center)
       }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 12 }).alignItems(VerticalAlign.Center)
       if (this.request?.questionReceipt !== undefined) {
@@ -729,7 +729,7 @@ export struct DesktopInteractionPane {
           .enabled(!this.questionLocked()).opacity(this.questionLocked() ? 0.4 : 1)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((hovered: boolean): void => { this.questionHoldHovered = hovered; })
-          .onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); }).hoverEffect(HoverEffect.None)
+          .onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }
       this.IconButton(this.collapsed ? $r('app.media.dsh_queue_chevron_up_outline') :
         $r('app.media.dsh_queue_chevron_down_outline'), 18, this.collapsed ? $r('app.string.desktop_question_expand_card') :
@@ -998,7 +998,7 @@ export struct DesktopInteractionPane {
         .enabled(!this.questionLocked()).opacity(this.questionLocked() ? 0.4 : 1)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onHover((hovered: boolean): void => { this.questionSkipHovered = hovered; })
-        .onClick((): void => { this.skip(question); }).hoverEffect(HoverEffect.None)
+        .onClick((): void => { this.skip(question); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       // QuestionComposer.tsx:853-861 `Button variant="primary"` md（next/submit）：label-primary 底、foreground 字、hover primary-hover、disabled .4。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Text(this.isLast() ? $r('app.string.desktop_question_submit') : $r('app.string.desktop_question_next'))
@@ -1010,7 +1010,7 @@ export struct DesktopInteractionPane {
         .enabled(this.questionContinueEnabled()).opacity(this.questionContinueEnabled() ? 1 : 0.4)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onHover((hovered: boolean): void => { this.questionContinueHovered = hovered; })
-        .onClick((): void => { this.nextQuestion(); }).hoverEffect(HoverEffect.None)
+        .onClick((): void => { this.nextQuestion(); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 

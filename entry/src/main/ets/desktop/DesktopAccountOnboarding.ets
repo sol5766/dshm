@@ -184,7 +184,7 @@ export struct DesktopAccountOnboarding {
         else if (this.hoveredAction === key) { this.hoveredAction = ''; }
       })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .enabled(this.actionActive(enabled)).onClick(onAction).hoverEffect(HoverEffect.None)
+      .enabled(this.actionActive(enabled)).onClick(onAction).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
   }
 
   @Builder
@@ -356,7 +356,7 @@ export struct DesktopAccountOnboarding {
         if (hovered && !this.finishing) { this.hoveredFooter = 'back'; }
         else if (this.hoveredFooter === 'back') { this.hoveredFooter = ''; }
       })
-      .accessibilityText($r('app.string.desktop_account_onboarding_back')).onClick(this.onBack).hoverEffect(HoverEffect.None)
+      .accessibilityText($r('app.string.desktop_account_onboarding_back')).onClick(this.onBack).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       Blank()
       Button($r('app.string.desktop_account_onboarding_skip'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -386,7 +386,7 @@ export struct DesktopAccountOnboarding {
                 Button($r('app.string.desktop_account_onboarding_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key('desktopAccountOnboardingRetry').height(32).enabled(!this.finishing)
                   .focusBox(desktopFocusBox()).focusOnTouch(false)
-                  .onClick(this.onRetry).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+                  .onClick(this.onRetry).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.COMPACT)
               }
             }
           }.width('100%').constraintSize({ minHeight: Math.max(0, this.viewportHeight - (this.step === 'welcome' ? 0 : 52)) })

@@ -399,7 +399,7 @@ export struct SettingsPresets {
             .onHover((hovered: boolean): void => { this.creatorHovered = hovered; })
             .enabled(!this.savingDefault && !this.correctingDefault)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.startCreator?.(); })
+            .onClick((): void => { this.startCreator?.(); }).fontSize(Fs.SECONDARY)
         }
       }
       .width('100%')
@@ -520,7 +520,7 @@ export struct SettingsPresets {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               this.onCopy(p.id, p.name);
-            })
+            }).fontSize(Fs.COMPACT)
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Text(this.viewedId === p.id ? $r('app.string.desktop_settings_presets_collapse') :
               $r('app.string.desktop_settings_presets_view'))
@@ -537,7 +537,7 @@ export struct SettingsPresets {
                 return;
               }
               this.readPreset(p.id);
-            })
+            }).fontSize(Fs.COMPACT)
         }
         if (!this.desktopViewer && !presetIsBundled(p)) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -557,7 +557,7 @@ export struct SettingsPresets {
               } else {
                 this.confirmingId = p.id;
               }
-            })
+            }).fontSize(Fs.COMPACT)
           if (this.confirmingId === p.id) {
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Text($r('app.string.desktop_settings_presets_cancel')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 动作文字 12/18，行高与字号成对
@@ -567,7 +567,7 @@ export struct SettingsPresets {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => {
                 this.confirmingId = '';
-              })
+              }).fontSize(Fs.COMPACT)
           }
         }
         if (this.desktopViewer) {

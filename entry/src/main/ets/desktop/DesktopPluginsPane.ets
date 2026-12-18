@@ -507,6 +507,12 @@ export struct DesktopPluginsPane {
   private marketNamedByName: Map<string, Object> = new Map<string, Object>();
   @State private marketDetail?: Object = undefined;
   @State private marketDetailSource: string = '';
+  /**
+   * R41-2：本次 PluginsPane 生命周期内是否进入过市场页签。
+   * 首次进入且存在第三方贡献后挂载常驻 discover 槽宿主，此后切到其它页签只隐藏 / 停表不卸载；
+   * 离开 PluginsPane（组件销毁）随之释放。零第三方永不挂保活宿主（0 WebView / 0 轮询）。
+   */
+  @State private marketSlotVisited: boolean = false;
   @State private marketDetailFocusGeneration: number = 0;
   // Entry whose version menu is currently open; used to explain a refresh that closed it.
   private marketVersionMenuOpen: string = '';
@@ -1343,6 +1349,25 @@ export struct DesktopPluginsPane {
     return this.tab === 'bundles' && this.moreOpen && !this.detailName;
   }
 
+  /**
+   * R41-2：市场 discover 槽保活宿主是否挂载。
+   * 仅当本次 Pane 生命周期内进入过市场且存在第三方贡献时挂载；零第三方保持原生 Discover 即时显示
+   * （0 WebView / 0 轮询），不创建保活宿主。
+   */
+  private marketSlotKeepAlive(): boolean {
+    return this.marketSlotVisited && this.hasThirdPartyBundles();
+  }
+
+  /**
+   * R41-2：市场 discover 正文当前是否真正处于可见主视图（市场页签、非详情、非更深子页）。
+   * 隐藏时宿主只切 Visibility / 摘焦点读屏命中并停表，绝不卸载 WebView、不写 enabled(false)。
+   */
+  private marketDiscoverActive(): boolean {
+    return this.active && this.tab === 'market' && this.detailName.length === 0 &&
+      !(this.settingsDetail.length > 0 && this.canManageCatalog()) &&
+      this.marketDetail === undefined && !this.showingMore();
+  }
+
   private invalidateMoreReturn(): void {
     this.moreNavGeneration++;
     this.moreOrigin = undefined;
@@ -1738,6 +1763,8 @@ export struct DesktopPluginsPane {
   private showMarket(query?: string): void {
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
+    // R41-2：首次进入市场后，有第三方时 discover 槽在本 Pane 生命周期内保活（切页签只隐藏 / 停表）。
+    this.marketSlotVisited = true;
     this.tab = 'market';
     if (query !== undefined) {
       if (!this.source) {
@@ -6060,7 +6087,9 @@ export struct DesktopPluginsPane {
           fallbackProvided: true,
           fallbackOnEmpty: true,
           // 官方市场即时可用：探测期先显示原生 Discover，stock 面板量到后再原位替换。
-          fallbackWhileProbing: true
+          fallbackWhileProbing: true,
+          // R41-2：仅当前真正显示市场主视图时为可见；隐藏保活期只停表 / 摘焦点读屏，不卸载。
+          slotVisible: this.marketDiscoverActive()
         }) {
           this.Discover()
         }
@@ -6068,6 +6097,23 @@ export struct DesktopPluginsPane {
         this.Discover()
       }
     }.width('100%')
+  }
+
+  /**
+   * R41-2：市场 discover 槽保活宿主（仅第三方存在且进入过市场时挂载）。
+   * 切到列表 / 设置 / 运行 / 详情子页时仅切 Visibility 与停表（Slot → Surface 既有隐藏探针 + 停放闸），
+   * 不销毁 WebView / 不重建滚动 / 不恢复占位替换；离开 Pane 随组件树一起释放。
+   * 不写 `.enabled(false)`：会连带冻结 ArkWeb 文档加载 / 脚本。
+   */
+  @Builder
+  private MarketSlotHost() {
+    Column() {
+      this.StockDiscover()
+    }
+    .width('100%')
+    .visibility(this.marketDiscoverActive() ? Visibility.Visible : Visibility.None)
+    .hitTestBehavior(this.marketDiscoverActive() ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.marketDiscoverActive() ? 'auto' : 'no-hide-descendants')
   }
 
   @Builder
@@ -6584,9 +6630,16 @@ export struct DesktopPluginsPane {
         .transition(TransitionEffect.asymmetric(
           TransitionEffect.translate({ x: '100%' }).animation({ duration: 240, curve: Curve.FastOutSlowIn }),
           TransitionEffect.translate({ x: '100%' }).animation({ duration: 200, curve: Curve.FastOutSlowIn })))
-      } else {
-        Scroll(this.pageScroller) {
-          Column({ space: 8 }) {
+      }
+      // R41-2：主 Scroll 在 Pane 生命周期内保持挂载（进入二级详情时只隐藏、不销毁），
+      // 其中的市场 discover 槽保活宿主因此不会在切页签 / 进详情 / 返回时被卸载重建。
+      // Visibility.None 不参与布局，其余分支与旧实现一致；不写 enabled(false)（会冻结 ArkWeb）。
+      Scroll(this.pageScroller) {
+        Column({ space: 8 }) {
+          if (this.marketSlotKeepAlive()) {
+            this.MarketSlotHost()
+          }
+          if (!this.detailName) {
             if (this.settingsDetail && this.canManageCatalog()) {
               this.BasicSettingsDetail()
             } else if (this.marketDetail !== undefined) {
@@ -6607,7 +6660,11 @@ export struct DesktopPluginsPane {
                   .accessibilityLevel(this.tab === 'settings' ? 'auto' : 'no-hide-descendants')
               }
               if (this.tab === 'market') {
-                this.StockDiscover()
+                // 有第三方且已进入过市场：市场正文由保活宿主承载（避免重复挂第二份 discover）；
+                // 零第三方：保持原生 Discover 即时显示，0 WebView / 0 轮询。
+                if (!this.marketSlotKeepAlive()) {
+                  this.StockDiscover()
+                }
               } else if (this.tab === 'bundles') {
                 this.InstalledBundleGroups()
               } else if (this.tab === 'entries') {
@@ -6616,15 +6673,16 @@ export struct DesktopPluginsPane {
             }
             if (this.tab !== 'market') { this.CatalogState() }
           }
-          .width('100%').alignItems(HorizontalAlign.Start)
         }
-        .id(PLUGIN_PAGE_SCROLL_ID)
-        .fadingEdge(true)
-        // WebUI 的 .page > :not(.pageBody) + .pageBody 给正文 32px 的上间距（PluginManagerPage.module.css:83-85）；
-        // 根 Column 的 space 是 14，这里补 18 凑成 32。
-        .width('100%').constraintSize({ maxWidth: PLUGIN_CONTENT_MAX_WIDTH }).layoutWeight(1).align(Alignment.TopStart)
-        .margin({ top: 18 })
+        .width('100%').alignItems(HorizontalAlign.Start)
       }
+      .id(PLUGIN_PAGE_SCROLL_ID)
+      .fadingEdge(true)
+      // WebUI 的 .page > :not(.pageBody) + .pageBody 给正文 32px 的上间距（PluginManagerPage.module.css:83-85）；
+      // 根 Column 的 space 是 14，这里补 18 凑成 32。
+      .width('100%').constraintSize({ maxWidth: PLUGIN_CONTENT_MAX_WIDTH }).layoutWeight(1).align(Alignment.TopStart)
+      .margin({ top: 18 })
+      .visibility(this.detailName ? Visibility.None : Visibility.Visible)
     }
     // PluginManagerPage.module.css 的页面内边距是 clamp(24px,4vw,48px)，顶 28（--plugin-page-top-inset）、
     // 底 48（.pageBody padding-bottom），标题行 gap 16（.pageHead）。*

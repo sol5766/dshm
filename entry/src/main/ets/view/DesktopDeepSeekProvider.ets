@@ -399,7 +399,7 @@ export struct DesktopDeepSeekProvider {
             $r('app.string.desktop_deepseek_key_clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopDeepSeekProviderKeyClear').enabled(this.canEdit())
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.keyClearPending = !this.keyClearPending; }).borderRadius(Radius.M)
+            .onClick((): void => { this.keyClearPending = !this.keyClearPending; }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         Text(this.keyClearApplied ? $r('app.string.desktop_deepseek_key_removed') : this.keyClearPending ?
           $r('app.string.desktop_deepseek_key_queued') : this.keyDraft.length > 0 ?
@@ -591,10 +591,10 @@ export struct DesktopDeepSeekProvider {
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_deepseek_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopDeepSeekProviderCancel').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.finishEditor(false); }).borderRadius(Radius.M)
+            .onClick((): void => { this.finishEditor(false); }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button($r('app.string.desktop_deepseek_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.openEditor(); }).borderRadius(Radius.M)
+            .onClick((): void => { this.openEditor(); }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }.width('100%')
       }
     }.key(this.automaticSetup ? 'desktopDeepSeekSetupCard' : 'desktopDeepSeekProviderCard')

@@ -198,7 +198,7 @@ export struct DesktopPluginAddMenu {
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_plugin_install_add'))
         .onClick((): void => { this.install(); })
-        .hoverEffect(HoverEffect.None)
+        .hoverEffect(HoverEffect.None).fontSize(Fs.COMPACT)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row() {
           Row().width(0.5).height(32).backgroundColor($r('app.color.desktop_surface_label_primary_foreground'))

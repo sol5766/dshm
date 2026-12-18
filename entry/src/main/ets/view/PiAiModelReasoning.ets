@@ -110,7 +110,7 @@ export struct PiAiModelReasoning {
         .systemMaterial(controlMaterial())
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_model_reasoning_level_at', (index + 1).toString()))
-        .enabled(this.editingEnabled).bindMenu(desktopSettingsChoiceMenu(this.levelMenu(index)), desktopMenuOptions(Placement.BottomLeft))
+        .enabled(this.editingEnabled).bindMenu(desktopSettingsChoiceMenu(this.levelMenu(index)), desktopMenuOptions(Placement.BottomLeft)).fontSize(Fs.COMPACT)
       // WebUI `.input`（ModelsSection.module.css:1065-1078）+ `.modelReasoningValueInput`（:1035-1038）：
       // 32 高 / radius-md(12) / 0.5 l4 发丝 / bg-layer-1 / 0 10 内距 / 13 号等宽。
       TextInput({ text: this.wireAt(index), placeholder: this.levelAt(index) === 'off' ?
@@ -203,7 +203,7 @@ export struct PiAiModelReasoning {
           .onHover((hovered: boolean): void => { this.addHovered = hovered; })
           .enabled(this.canAddLevel()).onClick((): void => {
             if (this.canAddLevel()) { this.onChange(desktopPiAiAddReasoningLevel(this.model, this.protocol.levels)); }
-          })
+          }).fontSize(Fs.COMPACT)
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

@@ -334,7 +334,7 @@ export struct DesktopRetryPolicy {
         Button($r('app.string.desktop_model_retry_add_code'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopRetryPolicyCodeAdd').enabled(this.canEdit() && this.customCode.trim().length > 0)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.addCode(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.addCode(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }.width('100%')
     }.width('100%')
   }
@@ -377,7 +377,7 @@ export struct DesktopRetryPolicy {
         }.key('desktopRetryPolicyMode').enabled(this.canEdit()).height(36).width('100%')
           .borderRadius(Radius.S).padding({ left: 12, right: 12 }).systemMaterial(controlMaterial())
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .bindMenu(desktopSettingsChoiceMenu(this.modeItems()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+          .bindMenu(desktopSettingsChoiceMenu(this.modeItems()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
         if (this.draft.mode === 'always') {
           Text($r('app.string.desktop_model_retry_always_hint')).fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_secondary')).width('100%')
@@ -410,7 +410,7 @@ export struct DesktopRetryPolicy {
         if (this.onFallback !== undefined) {
           Button($r('app.string.desktop_model_retry_open_value'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.onFallback?.(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .onClick((): void => { this.onFallback?.(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
       }
       if (this.loading || this.saving) { LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary')) }
@@ -421,7 +421,7 @@ export struct DesktopRetryPolicy {
         if (!this.loading && (this.conflict || this.document === undefined)) {
           Button($r('app.string.desktop_model_retry_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopRetryPolicyReload').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
       }
     }.key('desktopRetryPolicy').width('100%').alignItems(HorizontalAlign.Start)

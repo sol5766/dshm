@@ -240,7 +240,7 @@ export struct DesktopAccountSettings {
         }
       }.key('desktopAccountSettingsInfo').enabled(this.infoUrl.length > 0).height(32).borderRadius(Radius.S)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.followLink(this.infoUrl, false); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.followLink(this.infoUrl, false); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
     }.key('desktopAccountSettingsIdentity').width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
       // WebUI dsh-client-ui-settings-account/src/client/AccountSection.module.css:11-17
       // .card,.balanceCard{border-radius:var(--dsw-radius-xl)=20px}；原生无 20 令牌，按既有做法写字面量。

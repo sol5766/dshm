@@ -568,7 +568,7 @@ export struct DesktopTimelineRuler {
       .accessibilityText($r('app.string.desktop_timeline_level', level + 1))
       .accessibilityDescription(this.savedPeriodDescription(level))
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .onClick((): void => { this.levelClick(level); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.levelClick(level); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
   }
 
   @Builder
@@ -696,7 +696,7 @@ export struct DesktopTimelineRuler {
         if (this.reports.some((row: DesktopTimelineReport): boolean => row.end <= this.liveAnchor())) {
           Button($r('app.string.desktop_timeline_jump_last'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineRulerJumpLast').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.lastReport(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .onClick((): void => { this.lastReport(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
       }
     }.width('100%').height('100%').key('desktopTimelineRuler')

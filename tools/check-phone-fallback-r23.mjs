@@ -219,7 +219,7 @@ function judge(data) {
       `根 chip 选中描边对比度不足 3:1（亮 ${contrast(lightBrand, lightSurf1).toFixed(2)} / 暗 ${contrast(darkBrand, darkSurf1).toFixed(2)}）`);
   }
 
-  const primaryRe = /Button\(\$r\('app\.string\.desktop_webapp_use_this_folder'\)\)([\s\S]*?)\.onClick\(\(\) => \{([\s\S]*?)\}\)\s*\n\s*\}/;
+  const primaryRe = /Button\(\$r\('app\.string\.desktop_webapp_use_this_folder'\)\)([\s\S]*?)\.onClick\(\(\) => \{([\s\S]*?)\}\)(?:\.[A-Za-z0-9_]+\([^()]*\))*\s*\n\s*\}/;
   const primary = primaryRe.exec(overlay);
   need('FALLBACK-BG', primary !== null, '未找到“使用此文件夹”主按钮（锚点缺失）');
   if (primary) {

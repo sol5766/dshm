@@ -4997,7 +4997,7 @@ export struct DesktopConversationPane {
           if (!current.text || (current.outcome !== 'error' && !current.text.includes('\n'))) { return; }
           this.expandedTeamCommands = this.expandedTeamCommands.includes(row.id) ?
             this.expandedTeamCommands.filter((id: string): boolean => id !== row.id) : this.expandedTeamCommands.concat([row.id]);
-        }).borderRadius(Radius.M)
+        }).borderRadius(Radius.M).fontSize(Fs.COMPACT)
       if (this.expandedTeamCommands.includes(row.id)) {
         // 展开体是代码块面：padding 12·16、r16、0.5 l1 边、markdown-code-block 底、11/16 等宽字、
         // 最高 260 内部滚动（TeamCommandRow.module.css:32-44）。
@@ -5352,7 +5352,7 @@ export struct DesktopConversationPane {
           .enabled(!this.teamSaving).opacity(this.teamSaving ? 0.4 : 1)
           .hoverEffect(HoverEffect.None).onHover((active: boolean): void => { this.teamCancelHover = active; })
           .focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.dismissTeamDialog(); })
+          .onClick((): void => { this.dismissTeamDialog(); }).fontSize(Fs.SECONDARY)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Text(this.conversationCopy.confirmClose).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)
             .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
@@ -5364,7 +5364,7 @@ export struct DesktopConversationPane {
           .opacity(this.teamSaving ? 0.4 : 1)
           .hoverEffect(HoverEffect.None).onHover((active: boolean): void => { this.teamConfirmHover = active; })
           .focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { if (!this.teamSaving) { this.applyTeamMode(owner, false); } })
+          .onClick((): void => { if (!this.teamSaving) { this.applyTeamMode(owner, false); } }).fontSize(Fs.SECONDARY)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
     }.key('desktopTeamDisableDialog').width('100%').padding({ bottom: 24 }).alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
@@ -5731,7 +5731,7 @@ export struct DesktopConversationPane {
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => { this.controlHover('heroOptions', hovered); })
           .height(28).padding({ left: 8, right: 8 })
-          .onClick((): void => { this.onHeroOptions(this.sessionId); })
+          .onClick((): void => { this.onHeroOptions(this.sessionId); }).fontSize(Fs.COMPACT)
       }
       this.Composer(false)
     }

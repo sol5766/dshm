@@ -215,7 +215,7 @@ function judge(data) {
   need('WEB-BG', !/sys\.color\.background_/.test(errorRegion), 'ERROR 覆盖层仍用系统背景色');
 
   /* ---------- WEB-PRIMARY：使用此文件夹主按钮显式反色主按钮 ---------- */
-  const primaryRe = /Button\(\$r\('app\.string\.desktop_webapp_use_this_folder'\)\)([\s\S]*?)\.onClick\(\(\) => \{([\s\S]*?)\}\)\s*\n\s*\}/;
+  const primaryRe = /Button\(\$r\('app\.string\.desktop_webapp_use_this_folder'\)\)([\s\S]*?)\.onClick\(\(\) => \{([\s\S]*?)\}\)(?:\.[A-Za-z0-9_]+\([^()]*\))*\s*\n\s*\}/;
   const primary = primaryRe.exec(overlay);
   need('WEB-PRIMARY', primary !== null, '未找到“使用此文件夹”按钮（锚点缺失）');
   if (primary) {

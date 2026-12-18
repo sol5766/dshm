@@ -195,7 +195,7 @@ export struct DesktopVoiceSettingsPreparation {
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityDescription($r('app.string.desktop_voice_download_source'))
         .enabled(this.connected && !this.working && (this.provider?.downloadSources.length ?? 0) > 1)
-        .bindMenu(desktopSettingsChoiceMenu(this.sourceChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+        .bindMenu(desktopSettingsChoiceMenu(this.sourceChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
     }.width('100%')
     Text(this.selectedSource() ? $r('app.string.desktop_voice_source_manual_help') :
       $r('app.string.desktop_voice_source_auto_help')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
@@ -295,13 +295,13 @@ export struct DesktopVoiceSettingsPreparation {
           $r('app.string.desktop_voice_prepare_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopVoicePrepare-' + (this.provider?.id ?? '')).height(34).enabled(this.connected && !this.working)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.run(false); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.run(false); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
       } else if (this.canCancel()) {
         Button($r('app.string.desktop_voice_prepare_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopVoiceCancelPreparation-' + (this.provider?.id ?? '')).height(34)
           .enabled(this.connected && !this.working && this.phase() !== 'cancelling')
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.run(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.run(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
       }
       if (this.problem !== '') {
         Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))

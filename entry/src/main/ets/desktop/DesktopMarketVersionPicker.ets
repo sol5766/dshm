@@ -358,6 +358,6 @@ export struct DesktopMarketVersionPicker {
       .enabled(!this.disabled && this.choices.length > 0)
       .onClick((): void => { this.togglePicker(false); })
       .onKeyPreIme((event: KeyEvent): boolean => this.anchorKey(event))
-      .bindPopup(this.pickerOpen, this.versionPopupOptions()).hoverEffect(HoverEffect.Auto)
+      .bindPopup(this.pickerOpen, this.versionPopupOptions()).hoverEffect(HoverEffect.Auto).fontSize(Fs.CAPTION)
   }
 }

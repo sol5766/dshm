@@ -136,9 +136,10 @@ export function judge(d) {
 
   // ── P2-2 域槽位停放期停轮询（接入停放信号）────────────────────
   const parkedFn = methodSlice(pane, 'private onPoolParkedChanged(): void {');
+  const parkedBranch = parkedFn.slice(0, parkedFn.indexOf('return;'));
   need('POLL', (pane.split('active: this.domainPanelVisible,').length - 1) >= 7 &&
     !pane.includes('active: this.domainSlotActive(),') &&
-    parkedFn.includes('if (this.domainPanelVisible) { this.domainPanelVisible = false; }') &&
+    parkedBranch.includes('if (this.domainPanelVisible) { this.domainPanelVisible = false; }') &&
     parkedFn.includes('if (!this.domainPanelVisible && this.domainPanelEverVisible) { this.domainPanelVisible = true; }'),
     '停放信号必须把域槽活动信号 domainPanelVisible 置 false 停 4s 心跳 / 1s 预检，恢复时还原（active 仍保留字面量接线）');
   need('POLL', overlay.includes('this.wasPresentedVisible = false;\n      this.releaseOverlayFocus();'),
@@ -223,8 +224,12 @@ function runSelfTest(base) {
     },
     {
       name: '旧停放轮询：停放信号不再把域槽 active 置 false（停放期 4s 心跳继续跑）',
-      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
-        '      if (this.domainPanelVisible) { this.domainPanelVisible = false; }\n', '') }),
+      mutate: (d) => ({ ...d, pane: (() => {
+        const needle = '      if (this.domainPanelVisible) { this.domainPanelVisible = false; }\n';
+        const first = d.pane.indexOf(needle);
+        if (first < 0) return d.pane;
+        return d.pane.slice(0, first) + d.pane.slice(first + needle.length);
+      })() }),
     },
     {
       name: '旧 zero-thirdparty 误预热：预热资格去掉真实清单确认硬门禁',

@@ -343,7 +343,7 @@ export struct PiAiProviderSheet {
         .onClick((): void => {
           if (this.advanced) { this.cancelModelDrag(); }
           this.advanced = !this.advanced;
-        }).borderRadius(Radius.S)
+        }).borderRadius(Radius.S).fontSize(Fs.COMPACT)
       Column({ space: 12 }) {
         if (this.existingDeclared) {
           Column({ space: 6 }) {
@@ -760,7 +760,7 @@ export struct PiAiProviderSheet {
           .padding({ left: 10, right: 10 })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .systemMaterial(controlMaterial())
-          .enabled(this.canChangeModelFields()).bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))
+          .enabled(this.canChangeModelFields()).bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft)).fontSize(Fs.COMPACT)
       } else if (this.inline) {
         Button(protocolLabel(this.draft.api), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderProtocol').width('100%').enabled(!this.locked && !this.busy && !this.profileCommitted)
@@ -881,7 +881,7 @@ export struct PiAiProviderSheet {
         .onHover((hovered: boolean): void => { this.addModelHovered = hovered; })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(this.canChangeModelFields() && !this.discovering)
-        .onClick((): void => { if (this.canChangeModelFields() && !this.discovering) { this.onAddModel(); } })
+        .onClick((): void => { if (this.canChangeModelFields() && !this.discovering) { this.onAddModel(); } }).fontSize(Fs.COMPACT)
     } else {
       Button($r('app.string.settings_provider_add_model'), { type: ButtonType.Normal })
         .key('desktopPiAiProviderModelAdd').width('100%').enabled(this.canChangeModelFields() && !this.discovering)

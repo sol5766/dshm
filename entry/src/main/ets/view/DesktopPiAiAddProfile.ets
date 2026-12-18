@@ -272,7 +272,7 @@ export struct DesktopPiAiAddProfile {
           .key('desktopCatalogProviderUnavailable').width('100%').fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
         Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderCancel').focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick(this.onCancel).type(ButtonType.Normal).borderRadius(Radius.M)
+          .onClick(this.onCancel).type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       } else {
         PiAiProviderSheet({ inline: true, mode: this.existing !== undefined ? PiAiSheetMode.EDIT :
           this.candidate === undefined ? PiAiSheetMode.CREATE : PiAiSheetMode.CATALOG,

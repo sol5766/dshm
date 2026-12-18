@@ -73,7 +73,7 @@ export struct DesktopTimelinePriorityControl {
         .accessibilityStateDescription(this.menuOpen ?
           $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .bindMenu(this.PriorityMenu, this.menuOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        .bindMenu(this.PriorityMenu, this.menuOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.CAPTION)
     }.bindTips($r('app.string.desktop_timeline_priority_hint'), { appearingTime: 480, enableArrow: false,
       systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial })
   }

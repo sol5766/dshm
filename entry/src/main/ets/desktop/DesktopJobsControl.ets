@@ -561,7 +561,7 @@ export struct DesktopJobsControl {
     }.key(active ? 'desktopJobsFoldLive' : 'desktopJobsFoldSettled').width('100%').height(28).borderRadius(Radius.S)
       .padding({ left: 6, right: 6 }).accessibilityText(this.foldName(count, expanded, active))
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .accessibilitySelected(expanded).onClick((): void => { this.toggleJobGroup(active); }).hoverEffect(HoverEffect.Auto)
+      .accessibilitySelected(expanded).onClick((): void => { this.toggleJobGroup(active); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
   }
 
   @Builder

@@ -494,7 +494,7 @@ export struct SettingRow {
         .accessibilityText($r('app.string.desktop_busy_send_title'))
         .accessibilityDescription(this.busySendLabel(this.busySendValue()))
         .enabled(this.item.hostWritable && !this.item.readOnly && this.busySendChoices().length > 0)
-        .bindMenu(this.BusySendMenu, desktopMenuOptions(Placement.BottomLeft))
+        .bindMenu(this.BusySendMenu, desktopMenuOptions(Placement.BottomLeft)).fontSize(Fs.SECONDARY)
     }.key('desktopBusySendPreference').width('100%').padding({ top: 16, bottom: 16 }) // W:PreferenceRow.module.css:3-9 `.row{padding:16px 0}`
       .borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('app.color.desktop_hairline_l2'))
   }
@@ -516,7 +516,7 @@ export struct SettingRow {
       .accessibilitySelected(this.linkPickerOpen)
       .onClick((): void => { this.toggleLinkPicker(false); })
       .onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))
-      .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).type(ButtonType.Normal).borderRadius(Radius.M)
+      .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).type(ButtonType.Normal).borderRadius(Radius.M).height(34)
   }
 
   /**

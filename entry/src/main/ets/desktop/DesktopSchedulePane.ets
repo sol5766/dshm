@@ -1701,7 +1701,7 @@ export struct DesktopSchedulePane {
             .onClick((): void => {
               this.closeConfirm();
               this.deleteConfirmed(row);
-            }).hoverEffect(HoverEffect.None)
+            }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
         } else {
           DesktopDialogButton({ label: $r('app.string.desktop_schedule_cancel'),
             variant: DesktopDialogButtonVariant.GHOST, buttonKey: 'desktopScheduleDeleteCancel',
@@ -1937,7 +1937,7 @@ export struct DesktopSchedulePane {
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(PRESETS.map((row: SchedulePreset): MenuElement => {
             return { value: row.title, 'action': (): void => { this.choosePreset(row.id); } };
-          }), desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M)
+          }), desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         // 规则卡：左右 12 内距 + 0.5 描边 + r16（TaskManagerPage.module.css:804-811 .ruleRows）。
         Column({ space: 0 }) {
           if (this.rulePreset() === 'minutely' || this.rulePreset() === 'hourly') {
@@ -2055,7 +2055,7 @@ export struct DesktopSchedulePane {
                 .onClick((): void => {
                   this.zoneMenu = !this.zoneMenu;
                   this.zoneQuery = '';
-                }).hoverEffect(HoverEffect.Auto)
+                }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
               if (this.zoneMenu) {
                 Column({ space: 8 }) {
                   TextInput({ text: this.zoneQuery, placeholder: $r('app.string.desktop_schedule_zone_search') })
@@ -2077,7 +2077,7 @@ export struct DesktopSchedulePane {
                           .accessibilitySelected(this.zone === zone)
                           .enabled(!this.busy)
                           .focusBox(desktopFocusBox()).focusOnTouch(false)
-                          .onClick((): void => { this.chooseZone(zone); }).hoverEffect(HoverEffect.Auto)
+                          .onClick((): void => { this.chooseZone(zone); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
                       }, (zone: string): string => zone)
                     }.width('100%').alignItems(HorizontalAlign.Start)
                   // 时区清单会到 22 行，列表自己滚（WebUI .zoneMenu 高度上限 420，CSS:815-818）；
@@ -2103,7 +2103,7 @@ export struct DesktopSchedulePane {
           .accessibilityText(this.targetTitle())
           .enabled(!this.busy)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .bindMenu(this.TargetPickerMenu, desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M)
+          .bindMenu(this.TargetPickerMenu, desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         if (this.targetKind === 'session') {
           // 会话目标：WebUI 的 session 项就是「沿用当前会话」（:151、:178），本身没有会话清单；
           // 本仓原先把会话 id 摊成输入框，这里改成现存会话菜单（标题 + id 尾部）。
@@ -2114,7 +2114,7 @@ export struct DesktopSchedulePane {
             }
               .key('desktopScheduleSessionPicker')
               .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-              .bindMenu(this.SessionPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .bindMenu(this.SessionPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
         } else {
           // 工作区（WebUI :187-190）：菜单项「名称 + 路径」，末项「未分组」禁用不可选；
@@ -2124,7 +2124,7 @@ export struct DesktopSchedulePane {
             }
             .key('desktopScheduleWorkspacePicker')
             .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-            .bindMenu(this.WorkspacePickerMenu, desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M)
+            .bindMenu(this.WorkspacePickerMenu, desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           // 预设：有名单就给菜单（含「默认」= 不写 agentPreset），没有名单就保留原来的文本输入。
           // 本页目前没有预设表（DesktopWorkspace 不持有 AgentPresetRow），见交付报告。
           if (this.targetPresets.length > 0) {
@@ -2133,7 +2133,7 @@ export struct DesktopSchedulePane {
             }
               .key('desktopSchedulePresetPicker')
               .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-              .bindMenu(this.PresetPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .bindMenu(this.PresetPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           } else {
             TextInput({ text: this.preset, placeholder: $r('app.string.desktop_schedule_field_preset') })
               .key('desktopSchedulePresetInput').enabled(!this.busy)
@@ -2292,7 +2292,7 @@ export struct DesktopSchedulePane {
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => {
                 this.onOpenSession(getString(record, 'targetSessionId') ?? '');
-              }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
             }
           }.width('100%')
           if (getString(record, 'prompt')) {
@@ -2307,7 +2307,7 @@ export struct DesktopSchedulePane {
     if (this.nextBefore.length > 0) {
       Button($r('app.string.desktop_schedule_load_earlier'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.busy)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.history(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        .onClick((): void => { this.history(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
     }
   }
 
@@ -2434,7 +2434,7 @@ export struct DesktopSchedulePane {
           Text(this.catalogError).fontSize(Fs.CAPTION).key('desktopScheduleCatalogError').layoutWeight(1)
           Button($r('app.string.desktop_schedule_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopScheduleCatalogRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }.width('100%')
       }
       // R20 P-12 残余（R15 F-10）：rows 改 List + LazyForEach（cachedCount 6），只为可视窗口及缓存行
@@ -2458,7 +2458,7 @@ export struct DesktopSchedulePane {
               Text($r('app.string.desktop_schedule_search_failed')).fontSize(Fs.CAPTION).layoutWeight(1)
               Button($r('app.string.desktop_schedule_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                 .key('desktopScheduleSearchRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-                .onClick((): void => { this.refilter(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+                .onClick((): void => { this.refilter(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
             }.width('100%')
           }
         } else if (this.catalogReady && this.rows.length === 0) {
@@ -2508,7 +2508,7 @@ export struct DesktopSchedulePane {
         }
       }.width('100%').height(44)
     }.key(tabKey).height(44).padding(0).borderRadius(0).accessibilitySelected(selected)
-      .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(onChoose)
+      .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(onChoose).fontSize(Fs.SECONDARY)
   }
 
   @Builder
@@ -2578,7 +2578,7 @@ export struct DesktopSchedulePane {
         .enabled(!this.busy && !this.draftBusy)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_schedule_creation_new'))
-        .onClick((): void => { this.openDraft($r('app.string.desktop_schedule_creation_create_prompt')); })
+        .onClick((): void => { this.openDraft($r('app.string.desktop_schedule_creation_create_prompt')); }).fontSize(Fs.COMPACT)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row() {
           // `.createMore` border-left: 0.5px solid color-mix(in srgb, label-primary-foreground 30%, transparent)。

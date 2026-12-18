@@ -166,7 +166,7 @@ export struct DesktopMarketInstalledAction {
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .accessibilityText($r('app.string.desktop_plugin_discover_update_title', this.title, target.version))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal)
+        .onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).fontSize(Fs.COMPACT)
     } else if (this.statusKind() !== 'not-installed') {
       // WebUI EntryAction > ghost 状态钮（已安装 / 有新版本 / 随 DSH 提供）。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -174,7 +174,7 @@ export struct DesktopMarketInstalledAction {
       }.key(this.installedKey).height(28).borderRadius(Radius.S).enabled(this.canOpen)
         .accessibilityText($r('app.string.desktop_plugin_discover_view_installed', this.title))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick(this.onOpenInstalled).hoverEffect(HoverEffect.Auto)
+        .onClick(this.onOpenInstalled).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
     } else if (this.showInstall) {
       // WebUI EntryAction：未安装时显示「安装」outline；不兼容且无豁免时禁用并在无障碍名给出原因。
       if (this.canInstallPresented()) {
@@ -183,7 +183,7 @@ export struct DesktopMarketInstalledAction {
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).enabled(this.installEnabled)
           .accessibilityText($r('app.string.desktop_plugin_market_entry_install_title', this.title))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { if (this.installEnabled) { this.onInstall(); } }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { if (this.installEnabled) { this.onInstall(); } }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
       } else {
         // WebUI DiscoverSection.tsx:139-147：不兼容且无豁免时 outline sm 禁用「安装」，
         // 外裹 Tooltip（noCompatibleVersion，delayMs 300 → 悬浮即出）。
@@ -199,7 +199,7 @@ export struct DesktopMarketInstalledAction {
               builder: (): void => { this.BlockedHint(); }, placement: Placement.Bottom, enableArrow: true,
               autoCancel: false, focusable: false, mask: false
             })
-            .hoverEffect(HoverEffect.None)
+            .hoverEffect(HoverEffect.None).fontSize(Fs.COMPACT)
         }
       }
     }

@@ -17,8 +17,9 @@
  *   RADIUS      目标顶层链恰好 1 处 borderRadius 且保持 R34-3 半径值（M/S）。
  *   FOCUS       目标仍保留 focusBox(desktopFocusBox()) + focusOnTouch(false)。
  *   EXEMPT      ConnectPane 图标返回钮仍为缺省胶囊设计豁免：不得补 type/height/fontSize/radius。
- *   PREEXISTING PiAiProviderSheet 5 个早于 R33-1 的 Normal 按钮未在本轮范围（3 个残留缺 fontSize），
- *               锁定其现状，防止顺手改动。
+ *   PREEXISTING PiAiProviderSheet 5 个早于 R33-1 的 Normal 按钮不在 R40-2 范围；
+ *               R41-3 已收尾为其中 3 个补齐 fontSize（Fs.COMPACT，保留既有 h28/h32），
+ *               锁定 5 个按钮的最终 height/fontSize/radius 与 Normal 类型（防缺失 / 覆盖 / 重复）。
  *   EXTRA       受检文件内不得出现未登记 Button。
  *
  * 只读源码断言 + `--self-test` 注入旧缺 height/fontSize / 旧覆盖已有值 / 旧改类型或半径 /
@@ -191,13 +192,14 @@ export const EXEMPTIONS = [
 ];
 
 /**
- * PiAiProviderSheet 5 个早于 R33-1 的既有 Normal 按钮（不在 R34-2 #6 的 51 个命中内），本轮未改；
- * 锁定其现状（fontSize: null 表示残留缺显式字号，防止顺手改动）。
+ * PiAiProviderSheet 5 个早于 R33-1 的既有 Normal 按钮（不在 R34-2 #6 的 51 个命中内）。
+ * R41-3 已按真实实现把其中 3 个残留缺 fontSize 的按钮补齐为 Fs.COMPACT（h28/h32 原样保留），
+ * 其余 2 个既有 36/Fs.SECONDARY 原样；此处锁定 5 个按钮的最终度量（fontSize: null 仅表示未补）。
  */
 export const PREEXISTING = [
   {
-    id: 'preexisting-advanced', file: PROVIDER, height: '28', fontSize: null, radius: 'Radius.S',
-    why: '既有 Normal 折叠钮（h28；子 Text 已显式 Fs.COMPACT）',
+    id: 'preexisting-advanced', file: PROVIDER, height: '28', fontSize: 'Fs.COMPACT', radius: 'Radius.S',
+    why: '既有 Normal 折叠钮（h28 / R41-3 补齐 Fs.COMPACT；子 Text 已显式 Fs.COMPACT）',
     match: (c) => chainHas(c, "'desktopPiAiProviderAdvanced'"),
   },
   {
@@ -211,13 +213,13 @@ export const PREEXISTING = [
     match: (c) => chainHas(c, "'desktopPiAiProviderSubmit'") && arg0Includes(c, 'desktop_model_provider_editor_applying'),
   },
   {
-    id: 'preexisting-inline-protocol', file: PROVIDER, height: '32', fontSize: null, radius: 'Radius.M',
-    why: '既有 Normal 内联协议选择钮（h32；子 ProtocolLabel Text 已显式 Fs.SECONDARY）',
+    id: 'preexisting-inline-protocol', file: PROVIDER, height: '32', fontSize: 'Fs.COMPACT', radius: 'Radius.M',
+    why: '既有 Normal 内联协议选择钮（h32 / R41-3 补齐 Fs.COMPACT；子 ProtocolLabel Text 已显式 Fs.SECONDARY）',
     match: (c) => c.block.includes('this.ProtocolLabel()') && chainHas(c, "'desktopPiAiProviderProtocol'"),
   },
   {
-    id: 'preexisting-inline-add-model', file: PROVIDER, height: '32', fontSize: null, radius: 'Radius.M',
-    why: '既有 Normal 内联添加模型钮（h32；子 Text 已显式 Fs.CAPTION）',
+    id: 'preexisting-inline-add-model', file: PROVIDER, height: '32', fontSize: 'Fs.COMPACT', radius: 'Radius.M',
+    why: '既有 Normal 内联添加模型钮（h32 / R41-3 补齐 Fs.COMPACT；子 Text 已显式 Fs.CAPTION）',
     match: (c) => c.block.includes('dsh_reference_menu_plus') && chainHas(c, "'desktopPiAiProviderModelAdd'"),
   },
 ];
@@ -836,10 +838,18 @@ export function buildArms() {
       mutate: (s) => mutateExempt(s, 'connect-back-icon', (c) => `${c}.fontSize(Fs.SECONDARY)`) },
     { name: '旧豁免误改：ConnectPane 图标返回钮补 ButtonType.Normal', expect: 'EXEMPT',
       mutate: (s) => mutateExempt(s, 'connect-back-icon', (c) => `${c}.type(ButtonType.Normal)`) },
-    // 既有 Normal 残留项误改
+    // 既有 Normal 锁定项（R41-3 已补齐 3 个 fontSize）误改
     { name: '预存唤醒项误改：PiAi 高级钮 h28→h36', expect: 'PREEXISTING',
       mutate: (s) => mutatePre(s, 'preexisting-advanced', (c) => c.replace('.height(28)', '.height(36)')) },
-    { name: '预存唤醒项误改：PiAi 内联加模型钮补 fontSize', expect: 'PREEXISTING',
+    { name: '旧缺 fontSize：PiAi 高级钮去掉 .fontSize(Fs.COMPACT)', expect: 'PREEXISTING',
+      mutate: (s) => mutatePre(s, 'preexisting-advanced', (c) => c.replace('.fontSize(Fs.COMPACT)', '')) },
+    { name: '旧缺 fontSize：PiAi 内联协议选择钮去掉 .fontSize(Fs.COMPACT)', expect: 'PREEXISTING',
+      mutate: (s) => mutatePre(s, 'preexisting-inline-protocol', (c) => c.replace('.fontSize(Fs.COMPACT)', '')) },
+    { name: '旧缺 fontSize：PiAi 内联加模型钮去掉 .fontSize(Fs.COMPACT)', expect: 'PREEXISTING',
+      mutate: (s) => mutatePre(s, 'preexisting-inline-add-model', (c) => c.replace('.fontSize(Fs.COMPACT)', '')) },
+    { name: '旧覆盖已有值：PiAi 内联加模型钮字号 Fs.COMPACT→Fs.SECONDARY', expect: 'PREEXISTING',
+      mutate: (s) => mutatePre(s, 'preexisting-inline-add-model', (c) => c.replace('.fontSize(Fs.COMPACT)', '.fontSize(Fs.SECONDARY)')) },
+    { name: '预存唤醒项误改：PiAi 内联加模型钮重复追加 fontSize', expect: 'PREEXISTING',
       mutate: (s) => mutatePre(s, 'preexisting-inline-add-model', (c) => `${c}.fontSize(Fs.COMPACT)`) },
     // 清单漏项
     { name: '受检清单漏项：CHECKED_FILES 去掉 CredentialSheet', expect: 'LIST',
@@ -863,7 +873,7 @@ function main() {
   const fontOnly = TARGETS.filter((t) => t.action === 'font').length;
   const locked = TARGETS.filter((t) => t.action === 'lock').length;
   if (!selfTest) {
-    console.log(`PASS R40-2 Normal 按钮 height/fontSize 门禁（${TASK_FILES.length} 受检文件 / ${TARGETS.length} 个 R33-1 Normal 目标：${both} 补 height+fontSize、${fontOnly} 补 fontSize 保留既有 height、${locked} 既有显式值锁定 / ${PREEXISTING.length} 个既有 Normal 锁定（3 个残留缺 fontSize）/ ${EXEMPTIONS.length} 个图标豁免未改）`);
+    console.log(`PASS R40-2 Normal 按钮 height/fontSize 门禁（${TASK_FILES.length} 受检文件 / ${TARGETS.length} 个 R33-1 Normal 目标：${both} 补 height+fontSize、${fontOnly} 补 fontSize 保留既有 height、${locked} 既有显式值锁定 / ${PREEXISTING.length} 个既有 Normal 锁定（R41-3 已补齐 3 个 fontSize 并锁定最终度量）/ ${EXEMPTIONS.length} 个图标豁免未改）`);
     return;
   }
   const arms = buildArms();

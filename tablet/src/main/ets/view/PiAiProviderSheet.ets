@@ -127,14 +127,14 @@ export struct PiAiProviderSheet {
               .onClick(() => {
                 this.onClose();
               })
-              .type(ButtonType.Normal).borderRadius(Radius.M)
+              .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
             Button(this.isCreate() ? '添加' : '保存')
               .layoutWeight(1)
               .enabled(!this.busy)
               .onClick(() => {
                 this.onSubmit();
               })
-              .type(ButtonType.Normal).borderRadius(Radius.M)
+              .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           .width('100%')
 
@@ -152,7 +152,7 @@ export struct PiAiProviderSheet {
               .onClick(() => {
                 this.onDelete();
               })
-              .type(ButtonType.Normal).borderRadius(Radius.M)
+              .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
         }
         .width('100%')
@@ -335,7 +335,7 @@ export struct PiAiProviderSheet {
       .onClick(() => {
         this.onAddModel();
       })
-      .type(ButtonType.Normal).borderRadius(Radius.M)
+      .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
   }
 
   /** 密钥（官方 `keyInput`：只写不读） */

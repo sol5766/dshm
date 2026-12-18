@@ -122,7 +122,7 @@ export struct DesktopAddModelProvider {
         this.catalogEnabled : this.customEnabled) ? '' :
         (this.getUIContext().getHostContext()?.resourceManager.getStringSync(unavailable.id) ?? ''))
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .enabled(this.modeEnabled(mode)).onClick((): void => { this.changeMode(mode); })
+      .enabled(this.modeEnabled(mode)).onClick((): void => { this.changeMode(mode); }).fontSize(Fs.COMPACT)
   }
 
   @Builder
@@ -243,7 +243,7 @@ export struct DesktopAddModelProvider {
         }.key('desktopModelAddProvider').id('desktopModelAddProvider').width('100%').height(44).borderRadius(Radius.XL)
           .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .enabled(this.openEnabled()).onClick((): void => { this.open(); })
+          .enabled(this.openEnabled()).onClick((): void => { this.open(); }).fontSize(Fs.SECONDARY)
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

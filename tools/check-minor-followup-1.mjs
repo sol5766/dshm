@@ -260,7 +260,7 @@ function selfTest(sourceRoot) {
     {
       name: '语言重置按钮被整段删除（设置入口丢失）',
       fileKey: 'language',
-      mutate: (s) => s.replace(/if \(this\.item\.userSet && this\.writable\(\)\) \{[\s\S]*?this\.onResetSetting\(this\.item\.key\);\s*\n\s*\}\)\s*\n\s*\}/, ''),
+      mutate: (s) => s.replace(/if \(this\.item\.userSet && this\.writable\(\)\) \{[\s\S]*?this\.onResetSetting\(this\.item\.key\);\s*\n\s*\}\)(?:\.[A-Za-z]+\([^)]*\))*\s*\n\s*\}/, ''),
     },
     {
       name: '菜单项选中语义 accessibilitySelected 丢失',

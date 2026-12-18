@@ -100,6 +100,6 @@ export struct DesktopPiAiReorderHandle {
           LongPressGesture({ duration: 320 }).allowedTypes([SourceTool.Finger, SourceTool.Pen]),
           PanGesture({ direction: PanDirection.All, distance: 5 }).allowedTypes([SourceTool.Finger, SourceTool.Pen])
             .onActionStart((event: GestureEvent): void => { this.begin(event); })
-            .onActionUpdate(this.onDragUpdate).onActionEnd(this.onPanFinished).onActionCancel(this.onDragCancel)))).hoverEffect(HoverEffect.None)
+            .onActionUpdate(this.onDragUpdate).onActionEnd(this.onPanFinished).onActionCancel(this.onDragCancel)))).hoverEffect(HoverEffect.None).fontSize(Fs.COMPACT)
   }
 }

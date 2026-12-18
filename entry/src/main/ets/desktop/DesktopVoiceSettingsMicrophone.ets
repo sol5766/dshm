@@ -237,7 +237,7 @@ export struct DesktopVoiceSettingsMicrophone {
           .key('desktopVoiceMicrophone').enabled(!this.saving && this.context !== undefined)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityDescription($r('app.string.desktop_voice_input_device'))
-          .bindMenu(desktopSettingsChoiceMenu(this.microphoneChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+          .bindMenu(desktopSettingsChoiceMenu(this.microphoneChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
       }.width('100%')
       if (this.unavailable()) {
         Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')
@@ -247,7 +247,7 @@ export struct DesktopVoiceSettingsMicrophone {
           Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
           Button($r('app.string.desktop_voice_preview_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopVoicePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.preview(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .onClick((): void => { this.preview(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }.width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

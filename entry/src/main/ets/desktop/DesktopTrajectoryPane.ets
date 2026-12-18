@@ -644,7 +644,7 @@ export struct DesktopTrajectoryPane {
         .accessibilitySelected(this.selected === row.id)
         .backgroundColor(this.selected === row.id || this.focused === row.id ?
           $r('app.color.workspace_selection') : Color.Transparent)
-        .onClick((): void => { this.selected = row.id; }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.selected = row.id; }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
     }.width('100%').opacity(dimmed ? 0.24 : 1)
       .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
   }

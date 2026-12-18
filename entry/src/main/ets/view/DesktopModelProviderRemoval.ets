@@ -277,7 +277,7 @@ export struct DesktopModelProviderRemoval {
           .opacity(this.busy ? 0.4 : 1)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
-          .enabled(!this.busy).onClick((): void => { this.cancel(); })
+          .enabled(!this.busy).onClick((): void => { this.cancel(); }).fontSize(Fs.SECONDARY)
         // WebUI `.deleteConfirm`（ModelsSection.module.css:147-162）：outline 变体，描边/文字
         // state-error-primary，悬停底 interactive-bg-hover-danger（desktop_surface_hover_danger）。
         Button(this.busy ? $r('app.string.desktop_model_provider_removal_deleting', target.label) :
@@ -290,7 +290,7 @@ export struct DesktopModelProviderRemoval {
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_state_error_primary') })
           .opacity(!this.busy && host !== undefined ? 1 : 0.4)
           .onHover((hovered: boolean): void => { this.confirmHovered = hovered; })
-          .enabled(!this.busy && host !== undefined).onClick((): void => { this.confirm(target, host); })
+          .enabled(!this.busy && host !== undefined).onClick((): void => { this.confirm(target, host); }).fontSize(Fs.SECONDARY)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 24 })
     }.key('desktopModelProviderRemovalDialog').width('100%')
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)

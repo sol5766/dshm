@@ -124,7 +124,7 @@ export struct DesktopPresetGuide {
         this.showingUsage = !usage;
         this.getUIContext().getFocusController().requestFocus(this.tabKey(!usage));
         return true;
-      })
+      }).fontSize(Fs.SECONDARY)
   }
 
   @Builder

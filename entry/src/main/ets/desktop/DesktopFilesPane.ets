@@ -1381,7 +1381,7 @@ export struct DesktopFilesPane {
           .fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_file_results_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopFileSearchRetry').height(28).focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.queueSearch(this.navigatorView.query, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+          .onClick((): void => { this.queueSearch(this.navigatorView.query, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S).fontSize(Fs.COMPACT)
       }.alignItems(HorizontalAlign.Start).width('100%').padding(8)
     } else if (this.navigatorView.found !== undefined) {
       // WebUI FilesBody.module.css:375-385 `.searchStatus{min-height:18;padding:2px 18px 0;color:tertiary}`
@@ -2109,7 +2109,7 @@ export struct DesktopFilesPane {
           if (row !== undefined) {
             this.loadPreview(row, Math.max(1, this.previewOffset - PREVIEW_LINES));
           }
-        }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       Text(this.previewLines > 0 ? $r('app.string.desktop_files_rows', this.previewOffset,
         this.previewOffset + this.previewLines - 1) : $r('app.string.desktop_files_rows_empty'))
         .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
@@ -2119,7 +2119,7 @@ export struct DesktopFilesPane {
           if (row !== undefined) {
             this.loadPreview(row, this.previewOffset + this.previewLines);
           }
-        }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
     }
     .width('100%').padding({ left: 8, right: 8 })
   }
@@ -2133,14 +2133,14 @@ export struct DesktopFilesPane {
         Button($r('app.string.desktop_table_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopDelimitedRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
             if (this.selected !== undefined) { this.loadPreview(this.selected); }
-          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         if (systemFallback && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
         } else if (systemFallback) {
           Button($r('app.string.desktop_file_preview_system'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopWorkbookOpenSystem').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
               if (this.selected !== undefined) { this.openSystem(this.selected); }
-            }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
       }.width('100%')
     }
@@ -2164,7 +2164,7 @@ export struct DesktopFilesPane {
             .id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           if (desktopFilePreviewFailureRecourse(this.previewTextFailure?.code) === 'retry') {
             Button(desktopFilePreviewRetryLabel(this.fileOpenLocale), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('desktopFilePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .id('desktopFilePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
         }.id('desktopFilePreviewEmptyFailure').width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (this.previewUnreachable) {
@@ -2234,7 +2234,7 @@ export struct DesktopFilesPane {
           .onClick((): void => {
             const row = this.selected;
             if (row !== undefined) { this.openSystem(row); }
-          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }
     } else if (this.preview !== undefined) {
       if (this.preview.truncated || this.previewOffset > 1) {
@@ -2410,7 +2410,7 @@ export struct DesktopFilesPane {
                   value: $r('app.string.desktop_html_preview_source'),
                   action: (): void => { if (!this.sourceHtml) { this.toggleHtmlSource(); } }
                 }
-              ], desktopMenuOptions(Placement.BottomRight)).borderRadius(Radius.M)
+              ], desktopMenuOptions(Placement.BottomRight)).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           if (this.preview?.kind === PreviewKind.MARKDOWN) {
             /*
@@ -2430,7 +2430,7 @@ export struct DesktopFilesPane {
                   value: $r('app.string.desktop_files_source'),
                   action: (): void => { this.rawMarkdown = true; }
                 }
-              ], desktopMenuOptions(Placement.BottomRight)).borderRadius(Radius.M)
+              ], desktopMenuOptions(Placement.BottomRight)).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           if ((this.workbook?.unsupported.length ?? 0) > 0) {
             Button($r('app.string.desktop_file_preview_system'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -2483,7 +2483,7 @@ export struct DesktopFilesPane {
               .bindTips($r('app.string.desktop_file_results_placeholder'), FILE_PREVIEW_TOOL_TIPS)
               .onClick((): void => { this.toggleSearchBar(); }).hoverEffect(HoverEffect.Auto)
           }
-          Button($r('app.string.desktop_common_refresh'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          Button($r('app.string.desktop_common_refresh'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         if (this.selected !== undefined && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-header' })

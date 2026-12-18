@@ -445,7 +445,7 @@ export struct DesktopArtifactsPane {
                 }
               })
               .accessibilityDescription($r('app.string.desktop_artifacts_view_change', file.display))
-              .onClick((): void => { this.openReview(index); }).borderRadius(Radius.M)
+              .onClick((): void => { this.openReview(index); }).borderRadius(Radius.M).fontSize(Fs.COMPACT)
             }, (file: DesktopChangedFile): string => file.path)
         }.width('100%').border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
         if (summary.files.length > COLLAPSED_FILES) {
@@ -621,7 +621,7 @@ export struct DesktopArtifactsPane {
           .accessibilitySelected(this.expandedFiles)
           .accessibilityStateDescription(this.expandedFiles ?
             $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
-          .onClick((): void => { this.toggleDeliveredExpanded(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.toggleDeliveredExpanded(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }
     }
     .width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)

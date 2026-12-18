@@ -181,7 +181,7 @@ export struct DesktopMarkdownImagePreviewContent {
         Text($r('app.string.desktop_markdown_image_dialog')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button($r('app.string.desktop_markdown_image_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(this.nodeKey + '-close').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-          .focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.M)
+          .focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }.width('100%')
       Image(this.source).width('100%').layoutWeight(1).objectFit(ImageFit.Contain).draggable(false)
         .key(this.nodeKey + '-preview-image').accessibilityText(this.alt).focusable(true).focusOnTouch(false)
@@ -456,7 +456,7 @@ export struct DesktopMarkdownImage {
         Button($r('app.string.desktop_markdown_image_download_original'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(this.nodeKey + '-download-original').enabled(!this.downloading)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.downloadOriginal(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .onClick((): void => { this.downloadOriginal(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }
     }.width('100%').constraintSize({ maxWidth: 420 }).padding(3).borderRadius(Radius.S)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })

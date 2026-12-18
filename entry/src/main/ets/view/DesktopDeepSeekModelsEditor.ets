@@ -301,7 +301,7 @@ export struct DesktopDeepSeekModelsEditor {
             .onHover((hovered: boolean): void => { this.addHovered = hovered; })
             .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .enabled(!this.disabled).onClick((): void => { this.add(); })
+            .enabled(!this.disabled).onClick((): void => { this.add(); }).fontSize(Fs.COMPACT)
         }.width('100%').alignItems(HorizontalAlign.Start)
           .visibility(this.listOpen ? Visibility.Visible : Visibility.None)
           // R13 a11y #6：折叠后移出 Tab 序与读屏树（WebUI `.foldBody[hidden]` 不渲染）。

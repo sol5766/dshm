@@ -353,7 +353,7 @@ export struct DesktopCordisControl {
           .key('desktopCordisVersions-' + row.id).height(28).borderRadius(7) // token-exempt: WebUI 版本下拉 select 固定 7px（CordisPanel.module.css:244）
           .enabled(!row.approval && !this.pending.has(row.id))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .bindMenu(this.versionMenu(row), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+          .bindMenu(this.versionMenu(row), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
         }
       }
       if (this.selected(row)?.purpose) {

@@ -44,7 +44,7 @@ export struct DesktopTerminalCleanupOverlay {
               .border({ width: 0.5, color: $r('app.color.workspace_border') })
               .accessibilityDescription(this.notice(failure)).enabled(this.canRetry)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.onRetry(failure.sessionId, failure.id); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.onRetry(failure.sessionId, failure.id); }).hoverEffect(HoverEffect.Auto).height(28)
           }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(Radius.M)
             .border({ width: 0.5, color: $r('app.color.workspace_border') })
             .backgroundColor($r('app.color.workspace_panel'))

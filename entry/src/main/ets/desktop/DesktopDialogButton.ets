@@ -96,6 +96,6 @@ export struct DesktopDialogButton {
       else if (event.type === TouchType.Up || event.type === TouchType.Cancel) { this.pressed = false; }
     })
     .onClick((): void => { this.activate(); })
-    .hoverEffect(HoverEffect.None)
+    .hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
   }
 }

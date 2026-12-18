@@ -1342,3 +1342,10 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：覆盖安装启动后等待预热；hilog 未捕到 `DshSettingsPrewarm` 标记（缓冲区/级别），未从 hilog 读时间线。之后动态定位设置（560,696）**单次点击即打开 overlay**，账号页按钮 md 高度/字号可见；滚动动态点 DevEco Code（996,1595），**3s 内找到华为账号 heading**，C 预热文档已加载（R39 等待 12s 首开仍约 6s+12s）。P2-1/P2-2/授权外按钮未修。
 - **仍开放**：R40-3 P2-1/P2-2、R40-2 授权外按钮、预热日志未实测捕获；#10 市场双轨建议接受可选 S1、M2 真机隐藏页数、原生快速路径、React 非原生帧率。
 - **证据**：`dist/acceptance/20261218-r40-*`、`20261217-r40-lead/`、`20261217-r40-device/`、`agent-tasks-r40/`。
+
+### 2026-12-18 第 41 轮（续一百二十七）：R40 P2 收口、市场 slot 保活、剩余按钮度量、完成度终审
+
+- **基线**：`codex/arkts-ui` @ `2a5c5abf`（R40）。R41-1：SettingsPane 透明预热/停放/暖池统一休眠判据，休眠期 onDomainPanelVisibility(true) 不复活域槽、域槽/域注册表/隐藏 C 轮询停表、解除后 resume；模态关闭后 prewarm.opportunity 补排（核对已存在并锁门禁）；tryOpenVisibleSettingsOverlay 快照失配释放后同 tick return false 回 bindSheet，不再重挂。R41-2：市场 stock discover slot 提升到 PluginsPane 生命周期内保活（首次进市场才挂、切页签/进详情不卸载、隐藏 Visibility.None/HitTest None/hiddenProbeSurface/poolParked 停表，离开 Pane 释放；4 次进市场挂载/整页初始化/占位替换 4→1，零第三方仍 0 WebView）；R41-3：全仓剩余 253 个 Normal 按钮（79 `.ets`）补 height/fontSize（both-md108、font-only119、height-only26；R40 授权外 PiAi/Core/Schedule/tablet 等），仍缺 234（含排除文件 67/不确定/图标/Pill/动态），仅安全项；R41-4 只读终审：无开放 P1，唯一 P2 由 R41-1 修复，核心目标实质达成，P3/平台限制记接受/backlog。接受项：市场双轨（第三方 stock discover/零第三方 native Discover，S1 保活已做）、嵌入 C gutter 滚动死区（24vp）与 600px 媒体断点/浮层视口内移（与 stock .options 列宽同口径）、已有显式 30/32/34 平台按钮尺寸、DshSettingsPrewarm 日志尚未成功真机捕获、时间/账号 API 异步延迟等。
+- **收口/构建**：3 新门禁；全量 650 步/666 次调用，10 项既有环境基线失败（R41 零新增）；inventory 653 步/376 工具/440 check/73 排除；83 `.ets` 编译 0 新增错误（仅既有 Workspace app_name 基线）；default `1m1.651 s`、phone `26.903 s`；update-device rc=0；身份 restore。
+- **真机**：R41 安装启动后自动点击设置最初多次未开（`01-03` 截图仍工作台），hilog 显示 overlay parked→timeout release→prewarm.arm/fire/mount（t≈103.7s）后单击设置即打开 overlay（`05-after-delayed-prewarm.png`）；随后 Escape 关闭、2s 后单击设置即打开同一 overlay/C（`06-reopen-after-park.png`）。最终点击/重开正常，但首次未开与预热/停放时序需继续打点；R41-1 关闭模态重排/停放缩放轮询/S1 保活/按钮暗浅未逐项真机。
+- **证据**：`dist/acceptance/20261218-r41-*`、`20261217-r41-lead/`、`20261217-r41-device/`、`agent-tasks-r41/`。
