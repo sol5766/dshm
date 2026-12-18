@@ -177,14 +177,14 @@ export struct DesktopCloudSyncRestore {
         Text($r('app.string.desktop_cloud_restore')).fontSize(Fs.TITLE_L).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button($r('app.string.desktop_cloud_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCloudRestoreClose').height(34).onClick(this.onClose)
-          .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
       }.width('100%')
       Scroll() {
         Column({ space: 10 }) {
           Text(this.detail).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
           Button($r('app.string.desktop_cloud_restore_check'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopCloudRestoreCheck').height(34).enabled(!this.busy).onClick((): void => { this.check(); })
-            .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
           ForEach(this.candidates, (plugin: DesktopCloudPlugin): void => {
             Row({ space: 8 }) {
               Checkbox({ name: plugin.name, group: 'desktopCloudRestore' })
@@ -200,7 +200,7 @@ export struct DesktopCloudSyncRestore {
             Button($r('app.string.desktop_cloud_restore_install'), { type: ButtonType.Normal }).key('desktopCloudRestoreInstall').height(34)
               .enabled(!this.busy && this.picked.length > 0)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.install(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .onClick((): void => { this.install(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
           }
           if (this.progressNote !== '') {
             Text(this.progressNote).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))

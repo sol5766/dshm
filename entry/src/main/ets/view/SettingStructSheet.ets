@@ -123,7 +123,7 @@ export struct SettingStructSheet {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onRestore();
-            }).borderRadius(Radius.M)
+            }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button($r('app.string.desktop_settings_struct_cancel'), { type: ButtonType.Normal })
             .layoutWeight(1)
             .backgroundColor($r('app.color.desktop_surface_layer2'))
@@ -131,7 +131,7 @@ export struct SettingStructSheet {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onClose();
-            }).borderRadius(Radius.M)
+            }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
 
@@ -141,7 +141,7 @@ export struct SettingStructSheet {
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick(() => {
             this.onSubmit();
-          }).borderRadius(Radius.M)
+          }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
 
         // 只有**已被用户覆盖**的项才显示这个入口：对继承默认的项执行 unset 是无操作，
         // 给它一个按钮等于让用户白点一次。
@@ -154,7 +154,7 @@ export struct SettingStructSheet {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onUnset();
-            }).borderRadius(Radius.M)
+            }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
 
         if (this.noteOwned && this.note.length > 0) {

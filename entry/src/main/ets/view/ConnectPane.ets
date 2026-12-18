@@ -116,7 +116,7 @@ export struct ConnectPane {
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(() => {
           this.onSubmit();
-        }).borderRadius(Radius.M)
+        }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
 
       if (this.resultText.length > 0) {
         this.resultBlock()
@@ -214,7 +214,7 @@ export struct ConnectPane {
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(() => {
           this.onStartDiscovery();
-        }).borderRadius(Radius.M)
+        }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
     }
     .width('100%')
     .padding(Sp.M)

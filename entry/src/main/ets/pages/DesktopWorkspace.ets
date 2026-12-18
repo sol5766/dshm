@@ -278,6 +278,7 @@ import { DesktopSettingsSurfacePool, attachSettingsSurfacePoolMemoryGuard, detac
   encodeSettingsSurfacePoolCommandSignal, encodeSettingsSurfacePoolParkedSignal, publishSettingsSurfacePoolCommand,
   publishSettingsSurfacePoolParked, encodeSettingsOverlayDormantSignal, publishSettingsOverlayDormant,
   PLUGIN_COMPATIBLE_CONFIRMED_KEY, resolveSettingsSurfacePoolKeepAliveMs, SETTINGS_SURFACE_POOL_KEEPALIVE_MS,
+  SETTINGS_OVERLAY_CONFIRMED_PREWARM_DELAY_MS,
   SETTINGS_SURFACE_POOL_TIMEOUT_KEY, settingsSurfacePoolOwnerToken, shouldKeepDesktopSettingsSurfacePool,
   DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED, DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED,
   SETTINGS_OVERLAY_PREWARM_DELAY_MS, SETTINGS_OVERLAY_MOTION_MS, SETTINGS_OVERLAY_CLOSE_SETTLE_MS }
@@ -1222,6 +1223,12 @@ struct DesktopWorkspace {
   private compatibleClientPluginsConfirmed: boolean = false;
   /** R39-2：单次 acceptCompatibleClientPlugins 调用的真实清单确认口径（默认 true；仅 legacy 失败 fail-open 前置 false）。 */
   private compatibleAcceptConfirmed: boolean = true;
+  /** R40-1：同一宿主真实清单 RPC 在途去重（link-ready / onReady / 回前台多触发复用同一请求，不重复翻代次）。 */
+  private compatibleManifestRequestPending: boolean = false;
+  private compatibleManifestRequestData?: DesktopWorkspaceData = undefined;
+  private compatibleManifestRequestHost: string = '';
+  /** R40-1：预热时序日志相对页面 aboutToAppear 的毫秒数（bounded 数值；不打印 URL / 凭据 / 用户数据）。 */
+  private prewarmTimingOrigin: number = 0;
   /** 清单查询代数：换宿主 / 新查询作废旧读数，避免慢响应把旧结论写回来。 */
   private compatibleClientPluginsGeneration: number = 0;
   /**
@@ -2040,6 +2047,7 @@ struct DesktopWorkspace {
     }
     this.pageActive = true;
     this.pageVisible = true;
+    this.prewarmTimingOrigin = Date.now();
     this.localResumeStart = Date.now();
     this.localResumePreviewWorkspaceLogged = false;
     this.localResumePreviewConversationLogged = false;
@@ -2879,9 +2887,13 @@ struct DesktopWorkspace {
   private acceptCompatibleClientPlugins(next: boolean): void {
     // R27-1：零第三方硬门禁镜像到 AppStorage，供设置面板同步停止 / 恢复共享设置面预热与预检。
     AppStorage.setOrCreate<boolean>('dshPluginCompatible', next);
+    const confirmedPrevious: boolean = this.compatibleClientPluginsConfirmed;
     const confirmed: boolean = this.compatibleAcceptConfirmed && next;
     AppStorage.setOrCreate<boolean>(PLUGIN_COMPATIBLE_CONFIRMED_KEY, confirmed);
     this.compatibleClientPluginsConfirmed = confirmed;
+    if (confirmedPrevious !== confirmed) {
+      this.prewarmTimingLog('manifest.confirmed', 'confirmed=' + (confirmed ? 1 : 0) + ' compat=' + (next ? 1 : 0));
+    }
     if (next === this.compatibleClientPlugins) {
       // R38-1：清单仍为真实第三方（如插件变更后重查同值）时重排一次空闲预热（幂等）。
       if (next) { this.scheduleSettingsOverlayPrewarm(); }
@@ -2919,6 +2931,9 @@ struct DesktopWorkspace {
   /** R25-7：换宿主时作废旧读数；新宿主在 onPluginManagerChanged（onReady）时重查。 */
   private resetCompatibleClientPlugins(): void {
     this.compatibleClientPluginsGeneration++;
+    this.compatibleManifestRequestPending = false;
+    this.compatibleManifestRequestData = undefined;
+    this.compatibleManifestRequestHost = '';
     AppStorage.setOrCreate<boolean>('dshPluginCompatible', false);
     AppStorage.setOrCreate<boolean>(PLUGIN_COMPATIBLE_CONFIRMED_KEY, false);
     this.compatibleClientPluginsConfirmed = false;
@@ -2945,11 +2960,36 @@ struct DesktopWorkspace {
     const data = this.data;
     const host = this.hostUrl;
     if (data === undefined || host.length === 0) { return; }
+    // R40-1：链路未就绪时不提前发 RPC（避免启动早期失败耗尽重试 / fail-open 延后确认）；link-ready 回调补查。
+    if (!data.linkAvailable()) {
+      this.prewarmTimingLog('manifest.defer', 'link=0');
+      return;
+    }
+    // R40-1：同一宿主已有在途真实清单请求时复用在途结果（不重复发包 / 不翻代数作废前一次）。
+    if (this.compatibleManifestRequestPending && this.compatibleManifestRequestData === data &&
+      this.compatibleManifestRequestHost === host) {
+      this.prewarmTimingLog('manifest.reuse', 'inflight=1');
+      return;
+    }
+    this.compatibleManifestRequestPending = true;
+    this.compatibleManifestRequestData = data;
+    this.compatibleManifestRequestHost = host;
     const generation: number = ++this.compatibleClientPluginsGeneration;
+    this.prewarmTimingLog('manifest.start', 'gen=' + generation);
+    const settleManifest = (): void => {
+      if (this.compatibleManifestRequestData === data && this.compatibleManifestRequestHost === host) {
+        this.compatibleManifestRequestPending = false;
+        this.compatibleManifestRequestData = undefined;
+        this.compatibleManifestRequestHost = '';
+      }
+    };
     let settled: boolean = false;
     const legacy = (): void => {
+      this.prewarmTimingLog('manifest.legacy', 'gen=' + generation);
       data.actions.call('pluginManager/listBundles').then((result: RpcResult): void => {
         if (generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) { return; }
+        settleManifest();
+        this.prewarmTimingLog('manifest.legacyResult', 'ok=' + (result.ok ? 1 : 0));
         // R39-2：legacy 成功读数（result.ok）= 真实清单确认；失败保守 fail-open 仅放行功能 UI、不预热隐藏 C。
         this.compatibleAcceptConfirmed = result.ok;
         this.acceptCompatibleClientPlugins(result.ok ? this.compatibleClientPluginsFrom(result) : true);
@@ -2957,6 +2997,8 @@ struct DesktopWorkspace {
         this.acceptLegacySurfaceFallback();
       }).catch((): void => {
         if (generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) { return; }
+        settleManifest();
+        this.prewarmTimingLog('manifest.legacyResult', 'ok=0');
         this.compatibleAcceptConfirmed = false;
         this.acceptCompatibleClientPlugins(true);
         this.compatibleAcceptConfirmed = true;
@@ -2969,6 +3011,7 @@ struct DesktopWorkspace {
         return;
       }
       settled = true;
+      this.prewarmTimingLog('manifest.timeout', 'gen=' + generation);
       legacy();
     }, SURFACE_MANIFEST_TIMEOUT_MS);
     data.actions.call(SURFACE_MANIFEST_ENDPOINT).then((manifestResult: RpcResult): void => {
@@ -2979,6 +3022,7 @@ struct DesktopWorkspace {
       clearTimeout(timeout);
       const manifest: DesktopSurfaceManifest | undefined = parseDesktopSurfaceManifest(manifestResult);
       if (manifest === undefined) { legacy(); return; }
+      settleManifest();
       this.acceptSurfaceManifest(manifest, generation, host);
     }).catch((): void => {
       if (settled || generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) {
@@ -2986,6 +3030,7 @@ struct DesktopWorkspace {
       }
       settled = true;
       clearTimeout(timeout);
+      this.prewarmTimingLog('manifest.fail', 'error=1');
       legacy();
     });
   }
@@ -3141,6 +3186,7 @@ struct DesktopWorkspace {
    */
   private acceptSurfaceManifest(manifest: DesktopSurfaceManifest, generation: number, host: string): void {
     if (generation !== this.compatibleClientPluginsGeneration || this.hostUrl !== host) { return; }
+    this.prewarmTimingLog('manifest.ok', 'gen=' + generation + ' thirdparty=' + (manifest.hasThirdPartyClient ? 1 : 0));
     this.surfaceManifestKnown = true;
     this.surfaceManifestRetryUsed = false;
     this.cancelSurfaceManifestRetry();
@@ -3586,6 +3632,8 @@ struct DesktopWorkspace {
       this.settleWorkspaceRemoval();
       if (!this.ready && this.data !== undefined) { this.restoreTerminalHolds(this.data, host, snapshot); }
       this.ready = true;
+      this.prewarmTimingLog('workspaceReady', 'confirmed=' + (this.compatibleClientPluginsConfirmed ? 1 : 0) +
+        ' compat=' + (this.compatibleClientPlugins ? 1 : 0));
       // 权威数据已就绪：消费挂起的 MAIN 启动目标（冷路径，热路径走 @Watch 即时分发）。
       this.dispatchPendingDesktopLaunch();
       this.openSessionWindowSeed();
@@ -3736,6 +3784,11 @@ struct DesktopWorkspace {
       if (this.data !== data) { return; }
       if (ready) {
         this.syncArchivedAccess();
+        // R40-1：链路刚就绪且尚未确认真实清单时立即补查（避免启动早期请求失败耗尽重试 / 延后确认）。
+        if (!this.surfaceManifestKnown && !this.compatibleClientPluginsConfirmed) {
+          this.prewarmTimingLog('linkReady', 'manifest=0');
+          this.refreshCompatibleClientPlugins();
+        }
       } else {
         this.withdrawExternalDirectory();
         if (this.inspectorRequested) { this.releaseShellInspector(true); }
@@ -5837,6 +5890,9 @@ struct DesktopWorkspace {
     this.pluginShellMode = DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU;
     this.pluginCommandLeading = true;
     this.pluginCommandDraftApply = undefined;
+    // R40-1：插件壳浮层关闭后补排空闲预热（资格含 !pluginShellVisible；不满足自动拒绝）。
+    this.prewarmTimingLog('prewarm.opportunity', 'reason=plugin-shell-closed');
+    this.scheduleSettingsOverlayPrewarm();
   }
 
   /** 会话切换 = 浮层宿主整棵销毁（页面里的"全局菜单"属于旧会话，不能接着画在新会话上）。 */
@@ -5868,6 +5924,7 @@ struct DesktopWorkspace {
       this.suspendRowProjection();
     } else {
       // R38-1：宿主就绪（ready 翻真）后按门禁排队 opacity(0) 空闲预热（零第三方 / 未可见不排）。
+      this.prewarmTimingLog('hostReady', 'confirmed=' + (this.compatibleClientPluginsConfirmed ? 1 : 0));
       this.scheduleSettingsOverlayPrewarm();
     }
   }
@@ -7316,6 +7373,9 @@ struct DesktopWorkspace {
     if (this.externalDirectoryVisit > 0) {
       this.externalDirectoryVisit = 0;
       this.restoreExternalDirectoryFocus();
+      // R40-1：更高模态（外部目录）关闭后补排空闲预热，避免 timer 被资格拒绝后漏排。
+      this.prewarmTimingLog('prewarm.opportunity', 'reason=external-dir-closed');
+      this.scheduleSettingsOverlayPrewarm();
     }
   }
 
@@ -11652,6 +11712,12 @@ struct DesktopWorkspace {
     }
   }
 
+  /** R40-1：bounded 预热时序日志（tag DshSettingsPrewarm；只输出固定事件名 / 状态 / 计数 / 延迟，不打印 URL / 凭据 / 用户数据）。 */
+  private prewarmTimingLog(event: string, detail: string = ''): void {
+    const elapsedMs: number = this.prewarmTimingOrigin > 0 ? Math.max(0, Date.now() - this.prewarmTimingOrigin) : 0;
+    hilog.info(0x0D5A, 'DshSettingsPrewarm', 'R40-1 t=%{public}d event=%{public}s %{public}s', elapsedMs, event, detail);
+  }
+
   /** R39-2：发布 overlay 透明预热 / 停放休眠信号（SettingsPane 据此停域槽轮询并给面板子树祖先焦点 / 命中隔离）。 */
   private publishSettingsOverlayDormantState(dormant: boolean): void {
     publishSettingsOverlayDormant(encodeSettingsOverlayDormantSignal(this.settingsPoolOwner(), dormant));
@@ -11677,17 +11743,21 @@ struct DesktopWorkspace {
     return size.width > 0 && size.height > 0;
   }
 
-  /** R38-1：空闲预热排队（幂等，串行号防晚到）：约 1.2s 后把 R37 overlay 以 opacity(0) 预挂到工作台。 */
+  /** R38-1 / R40-1：已确认真实第三方的快速预热排队（幂等，串行号防晚到）；confirmed 后短延时，不再叠加 1.2s idle。 */
   private scheduleSettingsOverlayPrewarm(): void {
     if (!this.settingsOverlayPrewarmEligible()) { return; }
     if (this.settingsOverlayPrewarmTimer !== -1) { return; }
     this.settingsOverlayPrewarmSerial++;
     const serial: number = this.settingsOverlayPrewarmSerial;
+    const delayMs: number = this.compatibleClientPluginsConfirmed ?
+      SETTINGS_OVERLAY_CONFIRMED_PREWARM_DELAY_MS : SETTINGS_OVERLAY_PREWARM_DELAY_MS;
+    this.prewarmTimingLog('prewarm.arm', 'delay=' + delayMs + ' serial=' + serial);
     this.settingsOverlayPrewarmTimer = setTimeout((): void => {
       this.settingsOverlayPrewarmTimer = -1;
       if (serial !== this.settingsOverlayPrewarmSerial) { return; }
+      this.prewarmTimingLog('prewarm.fire', 'serial=' + serial);
       this.mountSettingsOverlayPrewarm();
-    }, SETTINGS_OVERLAY_PREWARM_DELAY_MS);
+    }, delayMs);
   }
 
   /**
@@ -11718,6 +11788,7 @@ struct DesktopWorkspace {
       // R39-2：先发透明休眠信号再挂载，SettingsPane 首帧即停域槽轮询并隔离命中 / Tab 焦点。
       this.publishSettingsOverlayDormantState(true);
       this.settingsOverlayMounted = true;
+      this.prewarmTimingLog('prewarm.mount', 'compact=' + (size.compact ? 1 : 0) + ' state=prewarm');
     } catch (_) {
       this.resetSettingsOverlayPrewarmAfterFailure();
     }
@@ -11753,6 +11824,7 @@ struct DesktopWorkspace {
   private releaseSettingsOverlay(_reason: 'timeout' | 'background' | 'host-change' | 'owner-change' |
     'plugin-change' | 'zero-thirdparty' | 'memory-pressure' | 'reopen-failed' | 'destroy' | 'replaced' |
     'not-eligible' | 'web-intent'): void {
+    this.prewarmTimingLog('overlay.release', 'reason=' + _reason + ' state=' + this.settingsOverlayState);
     this.clearSettingsOverlayPrewarmTimer();
     if (this.settingsOverlayState === 'open' || this.settingsOverlayState === 'closing') {
       this.settingsOverlayPoisoned = true;
@@ -11850,6 +11922,7 @@ struct DesktopWorkspace {
         }
       }
       this.data?.accountNotices.refreshForSettings();
+      this.prewarmTimingLog('overlay.open', 'reuse=' + reuseState);
       return true;
     } catch (_) {
       // 打开异常：只撤销 overlay 自身登记，不改暖池 / 不 dispose 任何 ComponentContent，交由 bindSheet 回退。
@@ -11922,6 +11995,7 @@ struct DesktopWorkspace {
    */
   private closeVisibleSettingsOverlay(byUser: boolean): void {
     if (this.settingsOverlayState !== 'open' || this.settingsClosing) { return; }
+    this.prewarmTimingLog('overlay.close', 'byUser=' + (byUser ? 1 : 0));
     this.clearSettingsOverlayPrewarmTimer();
     this.clearSettingsOverlayParkTimer();
     this.settingsClosing = true;
@@ -11988,6 +12062,7 @@ struct DesktopWorkspace {
       // R39-2：关闭动画 → 原位透明停放：发透明休眠信号（SettingsPane 停域槽轮询 + 祖先焦点 / 命中隔离）。
       this.publishSettingsOverlayDormantState(true);
       this.scheduleSettingsOverlayParkExpiry();
+      this.prewarmTimingLog('overlay.park', 'ttlMs=' + this.settingsPoolKeepAliveMs());
       return;
     }
     // 不满足停放闸门：整棵卸载（不留隐藏根 / 不保留预热树），清回停表信号并作废命令。
@@ -12004,6 +12079,7 @@ struct DesktopWorkspace {
     this.publishSettingsOverlayDormantState(false);
     publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
     publishSettingsSurfacePoolCommand('');
+    this.prewarmTimingLog('overlay.unmount', 'reason=park-gate');
   }
 
   /** R38-1 / R39-2：原位透明停放 45s 超时释放卸载；卸载后若仍满足空闲预热条件可重新预热（不保留僵尸树）。 */
@@ -12026,6 +12102,7 @@ struct DesktopWorkspace {
     this.clearSettingsOverlayParkTimer();
     this.settingsOverlayCloseSerial++;
     if (this.settingsOverlayState !== 'idle') {
+      this.prewarmTimingLog('overlay.teardown', 'state=' + this.settingsOverlayState);
       this.settingsOverlayState = 'idle';
       this.settingsOverlayMounted = false;
       this.settingsOverlayShown = false;
@@ -12566,6 +12643,11 @@ struct DesktopWorkspace {
     }
     if (!view.visible || !view.loading || view.error || view.busy) { this.onboardingPreviewBinding = ''; }
     this.accountOnboarding = view;
+    if (previous && !view.visible) {
+      // R40-1：更高模态（账号引导）关闭后补排空闲预热，避免 timer 被资格拒绝后漏排。
+      this.prewarmTimingLog('prewarm.opportunity', 'reason=onboarding-closed');
+      this.scheduleSettingsOverlayPrewarm();
+    }
     if (!view.visible) {
       this.clearOnboardingBrowser();
       this.showQuotaSurface();
@@ -13006,6 +13088,9 @@ struct DesktopWorkspace {
       }
       this.webHandoff = '';
       this.switching = false;
+      // R40-1：切页失败回到工作台后补排空闲预热（switching 门禁已解除）。
+      this.prewarmTimingLog('prewarm.opportunity', 'reason=switch-cancelled');
+      this.scheduleSettingsOverlayPrewarm();
       ui.getPromptAction().showToast({ message: $r('app.string.desktop_experiment_switch_failed') });
     }
   }

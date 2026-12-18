@@ -300,7 +300,7 @@ export struct SettingsPluginFields {
             .onClick((): void => {
               this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
               this.selectedGroup = '';
-            }).borderRadius(Radius.M)
+            }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           /*
            * 选中组直接渲一次，不再套 `ForEach(selectedGroups())`：组键不变时生成器
            * 不重跑，会一直显示选中当时的旧快照。字段行仍按 `item.key` 常驻，
@@ -359,7 +359,7 @@ export struct SettingsPluginFields {
               .onClick((): void => {
                 this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
                 this.selectedGroup = group.title;
-              }).borderRadius(Radius.M)
+              }).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
           }, (group: DesktopPluginFieldGroup): string => group.title)
         }
       }

@@ -11,6 +11,7 @@
  */
 
 import { KeyCode } from '@kit.InputKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import {
   AboutInfo,
@@ -988,6 +989,11 @@ export struct SettingsPane {
    * 分区时 `notePluginSectionSelected` 会取消未到点的定时器，直接转可见 + 页内 select。
    * 已挂载且未撤销、已由用户进入、隐藏 / 无目录 / 无宿主链接、已排队都不重复排。
    */
+  /** R40-1：bounded C 预热时序日志（只输出固定事件名 / 计数，不打印 URL / 凭据 / 用户数据）。 */
+  private prewarmTimingLog(event: string, detail: string = ''): void {
+    hilog.info(0x0D5A, 'DshSettingsPrewarm', 'R40-1 event=%{public}s %{public}s', event, detail);
+  }
+
   private schedulePluginSurfacePrewarm(): void {
     // R27-1：零第三方硬门禁：不预热任何共享设置整页面。
     if (!this.pluginCompatible) { return; }
@@ -1004,6 +1010,7 @@ export struct SettingsPane {
     if (!this.canPrewarmSharedSettingsSurface()) {
       if (!this.canPrewarmPluginSurface()) { return; }
     }
+    this.prewarmTimingLog('c.prewarm.arm', 'delay=900');
     this.pluginPrewarmTimer = setTimeout((): void => {
       this.pluginPrewarmTimer = -1;
       if (!this.pluginCompatible) { return; }
@@ -1022,6 +1029,8 @@ export struct SettingsPane {
       if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
       // R27-1：共享设置面挂载即向工作台登记在场；若承担域预检则开始收口计时。
       this.syncSharedSettingsProbePresence();
+      this.prewarmTimingLog('c.warm.mount', 'rows=' + this.pluginSectionRows().length +
+        ' shared=' + (this.pluginSectionRows().length === 0 ? 1 : 0));
     }, PLUGIN_SURFACE_PREWARM_DELAY_MS);
   }
 

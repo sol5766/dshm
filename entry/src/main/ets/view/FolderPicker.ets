@@ -267,7 +267,7 @@ export struct FolderPicker {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.goUp();
-              }).borderRadius(Radius.M)
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
             Button($r('app.string.workspace_folder_new'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
@@ -275,7 +275,7 @@ export struct FolderPicker {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.create();
-              }).borderRadius(Radius.M)
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           .width('100%')
 
@@ -287,7 +287,7 @@ export struct FolderPicker {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.close();
-              }).borderRadius(Radius.M)
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
             Button($r('app.string.workspace_folder_choose'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -295,7 +295,7 @@ export struct FolderPicker {
                 const chosen: string = this.path;
                 this.close();
                 this.onChoose(chosen);
-              }).borderRadius(Radius.M)
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           .width('100%')
         }

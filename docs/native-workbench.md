@@ -1334,3 +1334,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **未逐项真机**：透明态 Tab/Enter 隔离、零第三方不预热、后台释放、R39-4 focusBox；门禁/静态覆盖。
 - **仍开放**：预热 timing/confirmed RPC 延迟、插件账号数据 API 延迟、首开仍可能落在预热完成前；#10 市场双实现、M2 真机隐藏页数、原生快速路径低命中、React 非原生帧率。
 - **证据**：`dist/acceptance/20261218-r39-*`、`20261217-r39-lead/`、`20261217-r39-device/`、`agent-tasks-r39/`。
+
+### 2026-12-18 第 40 轮（续一百二十六）：预热时序打点/confirmed 加速 + 按钮高度字号 1:1 + 回归审计
+
+- **基线**：`codex/arkts-ui` @ `2afbcc75`（R39）。R40-1：onPageShow 链路未就绪时 manifest `defer/reuse`，link-ready 立即补查；confirmed 后 80ms 短延迟排程（保留旧 1200ms 常量）；新增 bounded `DshSettingsPrewarm` 日志（workspaceReady/manifest.defer/reuse/start/ok/confirmed/legacy/timeout/prewarm.arm/fire/mount/overlay.open/close/park/unmount/release/c.prewarm.arm/c.warm.mount；无 URL/token/用户数据）。R40-2：10 `.ets` 里 41 个 R33-1 Normal 目标补齐显式 height+fontSize（29 缺 height→0、33 缺 fontSize→0；8 个既有值保留；md 36/14，sm 28/13，平台 34/14 保留）。R40-3 只读：无新 P1；P2-1 `onDomainPanelVisibility(true)` 在停放期可复活域轮询、P2-2 账号引导/外目录/插件壳关闭后未重排预热；#10 建议接受市场双轨，可选 S1 保活 manager slot 消除占位跳动。
+- **收口/构建**：2 新门禁；全量 644 步/660 次调用，10 项既有环境基线失败（R40 零新增）；inventory 647 步/373 脚本/437 check/73 排除；dead-code/design-tokens/settings-write 0；13 `.ets` 编译 rc=0（仅既有 app_name 基线）；default `36.697 s`、phone `23.538 s`；update-device rc=0；身份 restore。
+- **真机**：覆盖安装启动后等待预热；hilog 未捕到 `DshSettingsPrewarm` 标记（缓冲区/级别），未从 hilog 读时间线。之后动态定位设置（560,696）**单次点击即打开 overlay**，账号页按钮 md 高度/字号可见；滚动动态点 DevEco Code（996,1595），**3s 内找到华为账号 heading**，C 预热文档已加载（R39 等待 12s 首开仍约 6s+12s）。P2-1/P2-2/授权外按钮未修。
+- **仍开放**：R40-3 P2-1/P2-2、R40-2 授权外按钮、预热日志未实测捕获；#10 市场双轨建议接受可选 S1、M2 真机隐藏页数、原生快速路径、React 非原生帧率。
+- **证据**：`dist/acceptance/20261218-r40-*`、`20261217-r40-lead/`、`20261217-r40-device/`、`agent-tasks-r40/`。

@@ -13428,6 +13428,9 @@ function checkColdUserSlots(pane = conversationPane, workspace = workspacePage) 
       this.pluginShellTargetKind = kind;
     },
     clearOriginalFileMenu() {},
+    // R40-1：插件壳关闭路径补排空闲预热 + bounded 时序日志；纯观测/排程副作用，替身忽略。
+    prewarmTimingLog() {},
+    scheduleSettingsOverlayPrewarm() {},
   });
   for (const override of [{ coldPaint: true }, { sessionId: 'other' }, { transcript: [live, live] },
     ...[{ turn: 4 }, { sequence: 9 }, { originalUserMessageId: 'other' }, { humanPrompt: false },
@@ -19175,6 +19178,8 @@ function checkOnboardingPreview(page = workspacePage) {
     currentLocalResumeOrigin: () => 'local', validatedLocalResumeOrigin: () => 'local',
     hostUrl: 'host', localResumeAuthenticatedUrl: 'host', data: { hasAuthenticatedResumeSession: () => true },
     closeAccount() {}, closeSettings() {}, closeQuotaSurface() {}, syncReading() {}, clearOnboardingBrowser() {}, showQuotaSurface() {},
+    // R40-1：账号引导关闭后补排空闲预热 + bounded 时序日志；纯观测/排程副作用，替身忽略。
+    prewarmTimingLog() {}, scheduleSettingsOverlayPrewarm() {},
   });
   for (const change of [{ seedRetained: undefined }, { startupMainWindow: false }, { canKeepWorkbenchSeed: () => false },
     { validatedLocalResumeOrigin: () => '' }, { startupLocalScope: 'other' }, { ready: true }]) {

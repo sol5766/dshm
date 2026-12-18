@@ -523,8 +523,8 @@ function selfTest(data) {
       name: '旧停放不清表：收口停放分支不清停表信号 / 不排超时',
       expect: /\[PARK\]/,
       mutate: (d) => ({ workspace: replaceOnce(d.workspace,
-        '      this.scheduleSettingsOverlayParkExpiry();\n      return;',
-        '      return;') }),
+        '      this.publishSettingsOverlayDormantState(true);\n      this.scheduleSettingsOverlayParkExpiry();\n',
+        '      this.publishSettingsOverlayDormantState(true);\n') }),
     },
     {
       name: '旧卸载漏树：收口卸载分支不再置 mounted=false（留下隐藏根）',

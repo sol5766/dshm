@@ -72,6 +72,11 @@ export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = true;
 export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;
 /** R38-1：工作台就绪 / 可见且有真实第三方兼容插件后的空闲预热延迟（毫秒）。 */
 export const SETTINGS_OVERLAY_PREWARM_DELAY_MS: number = 1200;
+/**
+ * R40-1：真实清单已确认（confirmed）后的快速预热延迟（毫秒）。
+ * 确认前不排队（R39-2 硬门禁）；确认到达后短延时挂载，不再叠加完整 1.2s 空闲等待。
+ */
+export const SETTINGS_OVERLAY_CONFIRMED_PREWARM_DELAY_MS: number = 80;
 /** R37-1：页面树可见态 overlay 打开 / 关闭动画时长（毫秒），与 R30 诊断一致。 */
 export const SETTINGS_OVERLAY_MOTION_MS: number = 200;
 /** R37-1：关闭动画结束到卸载 overlay 的收口余量（毫秒），保证淡出完成后才卸载整棵子树。 */

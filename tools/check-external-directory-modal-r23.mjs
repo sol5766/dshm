@@ -71,7 +71,7 @@ export function judge(data) {
     'openExternalDirectory() 未记录还焦目标或打开守卫回退');
   need('FOCUS', ws.includes('this.openExternalDirectory();'),
     '外部目录入口未调用 openExternalDirectory()');
-  need('FOCUS', /private closeExternalDirectory\(\): void \{\n    if \(this\.externalDirectoryVisit > 0\) \{\n      this\.externalDirectoryVisit = 0;\n      this\.restoreExternalDirectoryFocus\(\);\n    \}\n  \}/.test(ws),
+  need('FOCUS', /private closeExternalDirectory\(\): void \{\n    if \(this\.externalDirectoryVisit > 0\) \{\n      this\.externalDirectoryVisit = 0;\n      this\.restoreExternalDirectoryFocus\(\);\n(?:      \/\/ R40-1：[^\n]*\n      this\.prewarmTimingLog\('prewarm\.opportunity', 'reason=external-dir-closed'\);\n      this\.scheduleSettingsOverlayPrewarm\(\);\n)?    \}\n  \}/.test(ws),
     'closeExternalDirectory() 关闭后未归还焦点（旧无还焦）');
   need('FOCUS', ws.includes('private restoreExternalDirectoryFocus(): void {') &&
     ws.includes('this.getUIContext().getFocusController().requestFocus(target);'),

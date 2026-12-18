@@ -119,7 +119,7 @@ export struct CredentialSheet {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onClose();
-            }).borderRadius(Radius.M)
+            }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button(this.busy
             ? $r('app.string.settings_credential_saving') : $r('app.string.settings_credential_save'), { type: ButtonType.Normal })
             .layoutWeight(1)
@@ -127,7 +127,7 @@ export struct CredentialSheet {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onSubmit();
-            }).borderRadius(Radius.M)
+            }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
 
@@ -140,7 +140,7 @@ export struct CredentialSheet {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
               this.onClear();
-            }).borderRadius(Radius.M)
+            }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
 
         if (this.noteOwned && this.note.length > 0) {
