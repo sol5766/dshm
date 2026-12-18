@@ -38,20 +38,33 @@ export const SETTINGS_SURFACE_POOL_COMMAND_KEY: string = 'dshSettingsSurfacePool
 export const SETTINGS_SURFACE_POOL_TIMEOUT_KEY: string = 'dshSettingsSurfacePoolKeepaliveMs';
 
 /**
- * R37-1：设置面板「仅可见态」页面树 overlay 承载开关（R32-3 E1 诊断）。
+ * R37-1：设置面板「可见态」页面树 overlay 承载开关（R32-3 E1/E2；R38-1 起默认启用）。
  *
- * true ：打开设置时优先挂载工作台 Stack 上的可见 overlay（仅在打开 + 关闭动画期间存在于页面树，
- *        关闭动画结束即整棵卸载；不设 Visibility.None / 隐藏根 / opacity(0) / 不可见占位预热，
- *        不启动任何后台预热），打开失败 / 状态不满足时安全回退既有 bindSheet。
+ * true ：打开设置时优先走工作台 Stack 上的页面树 overlay（同一份 buildDesktopSettingsSurface /
+ *        方案 B 单 C）；R38-1 起配合 DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED 支持 opacity(0)
+ *        空闲预热与关闭后原位透明停放 45s（保持挂载 / 布局，不用 Visibility.None / Hidden /
+ *        enabled(false)），打开失败 / 状态不满足时安全回退既有 bindSheet。
  * false：完全走既有 bindSheet 路径（R28-1 关闭→45s 重开保活语义不变）。
  *
- * 【默认值说明】可见态 overlay 关闭即卸载，SettingsPane / 共享 C 随页面树销毁，无法在不引入
- * 隐藏树的前提下复用 R28-1 的 ComponentContent 暖池（关闭→45s 重开保活会退化为冷启）。
- * 按 R37-1 回退条款「overlay 生命周期不能安全复用暖池时保持原 bindSheet 作为默认」，此处默认
- * false；lead 真机验收 E1（可见态页面树承载诊断）时将此常量置 true（一行回退），
- * 默认路径行为与 R36 完全一致（R28-1 暖池保留在原 bindSheet 路径）。
+ * 【默认值说明】R37 真机已验证可见态页面树 overlay 不透明实底 / 焦点 / DevEco Code 正常，
+ * R38-1 默认开启 overlay + opacity(0) 预热（lead 真机验收）；若真机失败，把本常量改 false
+ * 即一行回退到既有 bindSheet + R28-1 45s 暖池（R36 行为）；运行期 overlay 状态不满足 /
+ * 打开异常仍自动回退 bindSheet 且不产生双 C。
  */
-export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = false;
+export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED: boolean = true;
+/**
+ * R38-1：页面树 overlay opacity(0) 空闲预热 + 关闭后原位透明停放开关（R32-3 第二步 E2）。
+ *
+ * true ：工作台就绪 / 可见且真实第三方兼容清单为真时，空闲 `SETTINGS_OVERLAY_PREWARM_DELAY_MS`
+ *        后把 R37 同一 overlay 以 opacity(0)（保持布局 / 挂载，不可命中 / 不可聚焦 / 不读屏、
+ *        非模态隔离）预挂到工作台；SettingsPane 内 R26-1 900ms 预热启动加载同一份 C。首开复用
+ *        同一 overlay / 同一 C（不新建整页）；关闭后原位透明停放 `SETTINGS_SURFACE_POOL_KEEPALIVE_MS`
+ *        （45s，等效 R28 暖池）再卸载；零第三方不挂 / 不预热。
+ * false：退回 R37 仅可见态 overlay（打开才挂 / 关闭即卸载，无预热）。
+ */
+export const DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED: boolean = true;
+/** R38-1：工作台就绪 / 可见且有真实第三方兼容插件后的空闲预热延迟（毫秒）。 */
+export const SETTINGS_OVERLAY_PREWARM_DELAY_MS: number = 1200;
 /** R37-1：页面树可见态 overlay 打开 / 关闭动画时长（毫秒），与 R30 诊断一致。 */
 export const SETTINGS_OVERLAY_MOTION_MS: number = 200;
 /** R37-1：关闭动画结束到卸载 overlay 的收口余量（毫秒），保证淡出完成后才卸载整棵子树。 */

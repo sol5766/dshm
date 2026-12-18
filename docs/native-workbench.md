@@ -1316,3 +1316,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：新门禁 `check-settings-visible-overlay-r37`；全量 632 步/648 次调用/638 通过/10 环境基线；inventory 635 步/367 脚本/431 check；dead-code/design-tokens/settings-write 0；3 `.ets` 编译新增 error 0；最终 default `12.589 s`、phone `20.716 s`；诊断构建 default `21.570 s`；身份 restore。
 - **结论/下一步**：可见态页面树 overlay 真机通过，页面树承载 settings 可行；下一步评估 opacity(0)/常驻 overlay 预热以解决首次 C 冷启；当前默认仍 bindSheet 保 R28 暖池。R30 的隐藏 Visibility.None 路线仍禁用。
 - **证据**：`dist/acceptance/20261218-r37-*`、`20261217-r37-lead/`、`20261217-r37-device/`、`agent-tasks-r37/`。
+
+### 2026-12-18 第 38 轮（续一百二十四）：opacity(0) 页面树 overlay 预热 + 透明停放 45s，首开不再等 C 整页冷启
+
+- **基线**：`codex/arkts-ui` @ `f58c4fe4`（R37）。R38-1 默认启用 overlay（`VISIBLE_OVERLAY=true`、`OVERLAY_PREWARM=true`）：工作台可见+真实第三方兼容时空闲 1.2s 以 `opacity(0)` 预挂 R37 `DesktopSettingsOverlay`（根 transparent、hitTest None、focusable(false)/tabIndex(-1)/no-hide-descendants、非模态隔离；保持挂载非 Visibility.None/Hidden、无 enabled(false)、无第二 C），SettingsPane 900ms 预热同一 C；打开时同一 overlay/C 透明→可见；关闭原位透明停放 45s；超时/后台/换宿主/owner 变化/插件启停升级/零第三方/内存压力/销毁释放。`DesktopSettingsOverlay` visible=shown||closing，透明停放/预热 opacity0 且隐藏交互/a11y；R37 不透明实底/焦点/3 次重试/Escape/遮罩/DIALOG 保留。R38-2 同步 `check-zero-thirdparty-surfaces-r25` anchor；新 gate 登记。
+- **收口/构建**：1 新门禁；全量 634 步/650 次调用/640 通过/10 环境基线；inventory 637 步/368 脚本/432 check/73 排除；dead-code/design-tokens/settings-write 0；3 `.ets` 新增 error 0；default `25.781 s`、phone `28.295 s`；update-device rc=0；身份 restore。
+- **真机**：启动等待约 12s 后打开设置（自动点击偶发未触发、重试成功，历轮同样有），overlay 不透明正常；滚动点 DevEco Code（814,1548），6s 截图 `05-first-open-visible.png` 已显示 DevEco Code 标题与设置正文（“正在读取账号状态…”），不再出现整页“正在载入插件设置页…”冷启占位；账号数据仍异步，6s 内未等到“华为账号”heading。
+- **未逐项真机**：早点击加载态、关闭 45s 内重开、透明停放期间底层可交互/Tab/读屏隔离、零第三方不预热、后台释放（门禁/静态覆盖）。
+- **结论/下一步**：opacity(0) 页面树 overlay 预热真机可行，首次打开不再等待整份 C 冷启；默认 true，若发现交互/暖池回归可两开关单行改 false 回 R37 bindSheet。
+- **证据**：`dist/acceptance/20261218-r38-*`、`20261217-r38-lead/`、`20261217-r38-device/`、`agent-tasks-r38/`。

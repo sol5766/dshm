@@ -304,8 +304,8 @@ if (process.argv.includes('--self-test')) {
   }, /占位/);
   expectRed('旧停用后不能恢复（旧贡献清单残留）', (m) => {
     m.workspace = replaceOnce(m.workspace,
-      "this.compatibleClientPlugins = next;\n    if (next) { return; }\n    this.shellSlotModes = '';",
-      'this.compatibleClientPlugins = next;\n    if (next) { return; }');
+      "this.compatibleClientPlugins = next;\n    // R38-1：真实第三方兼容清单为真 -> 空闲 1.2s 后 opacity(0) 预挂同一 R37 overlay。\n    if (next) { this.scheduleSettingsOverlayPrewarm(); }\n    if (next) { return; }\n    this.shellSlotModes = '';",
+      'this.compatibleClientPlugins = next;\n    if (next) { this.scheduleSettingsOverlayPrewarm(); }\n    if (next) { return; }');
   }, /撤回/);
 
   // 旧权限回退：跨源放行 / 新增 JS 代理 → 判红

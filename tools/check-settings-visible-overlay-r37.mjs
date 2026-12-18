@@ -91,6 +91,11 @@ function replaceOnce(text, needle, replacement) {
   return text.slice(0, i) + replacement + text.slice(i + needle.length);
 }
 
+function overlayBuildIncludes(overlay, needle) {
+  const i = overlay.indexOf('  build() {');
+  return i >= 0 && overlay.slice(i).includes(needle);
+}
+
 export function judge(data) {
   const overlay = String(data?.overlay ?? '').replace(/\r\n/g, '\n');
   const ws = String(data?.workspace ?? '').replace(/\r\n/g, '\n');
@@ -100,18 +105,28 @@ export function judge(data) {
   const need = (area, ok, msg) => { if (!ok) fails.push(`[${area}] ${msg}`); };
   const overlayCode = stripComments(overlay);
 
-  // ── OVERLAY / HIDDEN / PREWARM：仅可见态承载，无隐藏根 / 无常驻隐藏 / 无第二 C ──────────────
+  // ── OVERLAY / HIDDEN：仅可见态承载 + R38-1 透明预热 / 停放由 overlayVisible() 动态收回 ──────
   need('OVERLAY', overlay.length > 0 && overlay.includes('export struct DesktopSettingsOverlay {'),
     '缺少 DesktopSettingsOverlay 组件');
   need('HIDDEN', !/\.visibility\s*\(/.test(overlayCode) && !/Visibility\./.test(overlayCode),
-    '可见态 overlay 不得设置 visibility(Visibility.None) 等隐藏根属性');
+    'overlay 不得设置 visibility(Visibility.None) 等隐藏根属性（R38-1 透明预热只用 opacity(0) 保持挂载）');
   need('HIDDEN', !/\.hitTestBehavior\s*\(\s*HitTestMode\.None\s*\)/.test(overlayCode) &&
     !/\.accessibilityLevel\s*\(\s*'no-hide-descendants'\s*\)/.test(overlayCode),
-    '可见态 overlay 不得常驻 HitTestMode.None / accessibilityLevel(no-hide-descendants) 隐藏态');
+    'overlay 不得常驻 HitTestMode.None / accessibilityLevel(no-hide-descendants) 隐藏态');
   need('HIDDEN', !/\.opacity\s*\(\s*0(\.0*)?\s*\)/.test(overlayCode) && !/\.enabled\s*\(/.test(overlayCode),
-    '可见态 overlay 不得 opacity(0) 常驻预热 / enabled(false) 冻结');
+    'overlay 不得常驻 opacity(0) 或 enabled(false) 冻结 ArkWeb');
   need('HIDDEN', !/prewarm/i.test(overlayCode) && !/warm/i.test(overlayCode),
-    '可见态 overlay 不得包含任何预热（prewarm/warm）代码');
+    'overlay 组件自身不得包含任何预热（prewarm/warm）逻辑（预热排队 / 定时器归 Workspace）');
+  need('HIDDEN', overlay.includes('private overlayVisible(): boolean {\n    return this.shown || this.closing;\n  }') &&
+    overlayBuildIncludes(overlay, '.opacity(this.overlayVisible() ? 1 : 0)') &&
+    overlayBuildIncludes(overlay, '.hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.None)') &&
+    overlayBuildIncludes(overlay, '.focusable(this.overlayVisible())') &&
+    overlayBuildIncludes(overlay, '.tabIndex(this.overlayVisible() ? 0 : -1)') &&
+    overlayBuildIncludes(overlay, ".accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')"),
+    '透明预热 / 停放态必须动态 opacity(0) + 不命中 + 不聚焦 + 不读屏（overlayVisible() 驱动）');
+  need('HIDDEN', overlayBuildIncludes(overlay,
+    ".accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')\n        .onKeyEvent"),
+    '设置面板在透明态也必须同步 no-hide-descendants（读屏兜底）');
   need('MOUNT', (overlay.match(/buildDesktopSettingsSurface\(this\.params\)/g) ?? []).length === 1 &&
     overlay.includes('Stack() {\n          buildDesktopSettingsSurface(this.params)\n        }'),
     'overlay 必须直接承载同一份 buildDesktopSettingsSurface(this.params)');
@@ -156,8 +171,9 @@ export function judge(data) {
   need('FOCUS', overlayBuild.includes('.accessibilityRole(AccessibilityRoleType.DIALOG)') &&
     overlayBuild.includes('.accessibilityText($r(\'app.string.desktop_workspace_settings\'))') &&
     overlayBuild.includes('desktopDialogEscapeClose(event, (): void => {\n            this.onBackdropClose();\n          });') &&
-    overlayBuild.includes('.focusable(true)') && overlayBuild.includes('.tabIndex(0)'),
-    'DIALOG 读屏角色 / Escape 关闭 / 根节点 focusable + tabIndex(0) 缺失');
+    overlayBuildIncludes(overlay, '.focusable(this.overlayVisible())') &&
+    overlayBuildIncludes(overlay, '.tabIndex(this.overlayVisible() ? 0 : -1)'),
+    'DIALOG 读屏角色 / Escape 关闭 / 根节点动态 focusable + tabIndex（可见态 0 / 透明态 -1）缺失');
   need('FOCUS', overlay.includes('private clearFocusTimer(): void {') && overlay.includes('clearTimeout(this.focusTimer)') &&
     overlay.includes('aboutToDisappear(): void {') && overlay.includes('this.clearFocusTimer();'),
     '焦点重试定时器必须可清理且 aboutToDisappear 释放');
@@ -177,20 +193,22 @@ export function judge(data) {
     'overlay 动效 / 收口余量常量缺失');
   need('SWITCH', /R37-1[\s\S]{0,900}export const DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED/.test(pool),
     'overlay 开关必须有 R37-1 注释（默认 bindSheet 回退说明）');
-  need('SWITCH', ws.includes('DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED, SETTINGS_OVERLAY_MOTION_MS, SETTINGS_OVERLAY_CLOSE_SETTLE_MS }') &&
+  need('SWITCH', ws.includes('DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED, DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED,') &&
+    ws.includes('SETTINGS_OVERLAY_PREWARM_DELAY_MS, SETTINGS_OVERLAY_MOTION_MS, SETTINGS_OVERLAY_CLOSE_SETTLE_MS }') &&
     ws.includes("import { DesktopSettingsOverlay, DesktopSettingsOverlayBridge } from '../desktop/DesktopSettingsOverlay';"),
-    'workspace 未接入 overlay 组件 / 开关 / 动效常量');
+    'workspace 未接入 overlay 组件 / 开关 / 预热 / 动效常量');
 
   // ── ROUTE / FALLBACK：openSettings 优先 overlay，失败回退 bindSheet 不碰暖池 ──────────────
   const openSlice = slice(ws, "private async openSettings(section: string = ''): Promise<void> {",
     'private closeSettings(byUser: boolean = false): void {');
   need('ROUTE', openSlice.length > 0 &&
     openSlice.includes("    this.settingsSection = section.length > 0 ? section : 'account';\n" +
-      '    // R37-1：页面树「仅可见态」overlay 承载（常量开关；默认保持 bindSheet 以保留 R28-1 暖池）。\n' +
-      '    // 命中时由 overlay 路径完成打开状态登记；未启用 / 状态不满足 / 异常时返回 false 继续下方 bindSheet 路径。\n' +
+      '    // R37-1 / R38-1：页面树 overlay 承载（默认开启；R38-1 起空闲 opacity(0) 预热 + 关闭后透明停放）。\n' +
+      '    // 命中时由 overlay 路径完成打开状态登记（含复用已预热 / 停放的同一 overlay 同一 C）；\n' +
+      '    // 未启用 / 状态不满足 / 异常时返回 false 继续下方 bindSheet 路径（不产生双 C）。\n' +
       '    if (this.tryOpenVisibleSettingsOverlay()) { return; }\n' +
       '    this.settingsOpen = true;'),
-    'openSettings 必须在 settingsOpen = true 之前优先尝试可见态 overlay（旧 bindSheet 默认回退）');
+    'openSettings 必须在 settingsOpen = true 之前优先尝试页面树 overlay（未命中回退 bindSheet）');
   need('ROUTE', openSlice.indexOf('this.tryOpenVisibleSettingsOverlay()') >= 0 &&
     openSlice.indexOf('this.tryOpenVisibleSettingsOverlay()') < openSlice.indexOf('this.takePooledSettingsSurface(ownerEpoch)') &&
     openSlice.indexOf('this.tryOpenVisibleSettingsOverlay()') < openSlice.indexOf('await ui.openBindSheet('),
@@ -199,9 +217,10 @@ export function judge(data) {
   need('ROUTE', tryOpen.length > 0 &&
     tryOpen.includes('if (!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED) { return false; }') &&
     tryOpen.includes('if (!this.pageActive || this.switching || this.settingsOpen || this.settingsClosing) { return false; }') &&
-    tryOpen.includes('if (this.settingsSurface !== undefined || this.settingsOverlayState !== \'idle\') { return false; }') &&
+    tryOpen.includes('if (this.settingsSurface !== undefined) { return false; }') &&
+    tryOpen.includes("if (this.settingsOverlayState === 'open' || this.settingsOverlayState === 'closing') { return false; }") &&
     tryOpen.includes('if (!(size.width > 0) || !(size.height > 0)) { return false; }'),
-    'overlay 打开前置校验（开关 / 页面状态 / 尺寸）缺失');
+    'overlay 打开前置校验（开关 / 页面状态 / 已开合 / 尺寸）缺失');
   need('ROUTE', tryOpen.includes('this.settingsOverlayState = \'open\';') &&
     tryOpen.includes('this.settingsOverlayMounted = true;') &&
     tryOpen.includes('this.settingsOpen = true;') &&
@@ -228,8 +247,13 @@ export function judge(data) {
     tryOpen, resetFail,
     methodSlice(ws, 'private refreshVisibleSettingsOverlayParams(): void {'),
     methodSlice(ws, 'private resizeVisibleSettingsOverlay(): void {'),
+    methodSlice(ws, 'private scheduleSettingsOverlayPrewarm(): void {'),
+    methodSlice(ws, 'private mountSettingsOverlayPrewarm(): void {'),
+    methodSlice(ws, 'private resetSettingsOverlayPrewarmAfterFailure(): void {'),
+    methodSlice(ws, 'private releaseSettingsOverlay(_reason:'),
     methodSlice(ws, 'private closeVisibleSettingsOverlay(byUser: boolean): void {'),
     methodSlice(ws, 'private finishVisibleSettingsOverlayDismiss(): void {'),
+    methodSlice(ws, 'private scheduleSettingsOverlayParkExpiry(): void {'),
     methodSlice(ws, 'private teardownVisibleSettingsOverlay(): void {'),
   ].join('\n');
   need('FALLBACK', !/markParking\(|releaseSettingsSurfacePool\(|disposeOverlayContent\(|settingsSurfacePool\.clear\(|settingsSurfacePool\.takeForReuse\(|settingsSurfacePool\.park\(/.test(overlayHelpers),
@@ -248,9 +272,12 @@ export function judge(data) {
     tryOpen.includes('R28-1：暖池有停放暖实例'),
     '暖池非 idle 时 overlay 必须回退 bindSheet 复用同一份暖 ComponentContent（不得另起冷实例）');
   const closeSlice = after(ws, 'private closeSettings(byUser: boolean = false): void {', 1600);
-  need('CLOSE', closeSlice.includes('if (this.settingsOverlayState !== \'idle\') { this.closeVisibleSettingsOverlay(byUser); return; }') &&
+  need('CLOSE', closeSlice.includes("if (this.settingsOverlayState === 'open' || this.settingsOverlayState === 'closing') {\n" +
+      '      this.closeVisibleSettingsOverlay(byUser);\n' +
+      '      return;\n' +
+      '    }') &&
     closeSlice.indexOf('this.closeVisibleSettingsOverlay(byUser)') < closeSlice.indexOf('const content = this.settingsSurface;'),
-    'closeSettings 必须优先分流 overlay 关闭（先于 bindSheet content 判空）');
+    'closeSettings 必须优先分流 overlay 可见态关闭（先于 bindSheet content 判空）');
   need('WARM', closeSlice.includes('this.settingsSurfacePool.markParking()') &&
     closeSlice.includes('this.settingsClosingByUser = byUser;\n    // R27-1：关闭设置即取消共享设置面缺席兜底 / 掉落接管窗口（重开重新计时）。\n    this.endSettingsSharedProbeWindow();'),
     'closeSettings 的 R28-1 停放 / R27-1 清理锚点回退');
@@ -282,13 +309,21 @@ export function judge(data) {
     'overlay 关闭动画 / 单次收口定时器 / 停表信号锚点缺失');
   const finishOverlay = methodSlice(ws, 'private finishVisibleSettingsOverlayDismiss(): void {');
   need('CLOSE', finishOverlay.length > 0 &&
+    finishOverlay.includes('!this.settingsOverlayPoisoned && shouldKeepDesktopSettingsSurfacePool({') &&
+    finishOverlay.includes("this.settingsOverlayState = 'parked';") &&
+    finishOverlay.includes('this.scheduleSettingsOverlayParkExpiry();') &&
     finishOverlay.includes('this.settingsOverlayState = \'idle\';') &&
     finishOverlay.includes('this.settingsOverlayMounted = false;') &&
     finishOverlay.includes('this.settingsOverlayBridge.reset();') &&
     finishOverlay.includes('publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));') &&
     finishOverlay.includes('publishSettingsSurfacePoolCommand(\'\');') &&
     finishOverlay.includes('this.settingsDismissed();'),
-    'overlay 收口必须卸载整棵子树（不保留隐藏树）、清回停表信号并走 settingsDismissed 收尾');
+    'overlay 收口必须按 R28 闸门决定原位透明停放（45s）或卸载整棵子树、清回停表信号并走 settingsDismissed 收尾');
+  need('CLOSE', methodSlice(ws, 'private scheduleSettingsOverlayParkExpiry(): void {')
+      .includes('this.releaseSettingsOverlay(\'timeout\');') &&
+    methodSlice(ws, 'private scheduleSettingsOverlayParkExpiry(): void {')
+      .includes('this.settingsPoolKeepAliveMs()'),
+    'overlay 停放 45s 超时必须按 R28 同口径 TTL 释放卸载');
   const destroyAt = ws.indexOf("this.releaseSettingsSurfacePool('destroy');");
   const wsDisappear = destroyAt < 0 ? '' : ws.slice(Math.max(0, destroyAt - 1600), destroyAt + 900);
   need('CLOSE', wsDisappear.includes('this.detachSettingsSurfacePoolMemoryGuard();') &&
@@ -315,17 +350,47 @@ export function judge(data) {
     wsBuild.includes('panelHeight: this.settingsOverlayHeight,') &&
     wsBuild.includes('onBackdropClose: (): void => { this.closeSettings(true); }'),
     'build() 必须仅在 settingsOverlayMounted 下挂载 DesktopSettingsOverlay 并传齐 props');
-  need('MOUNT', (ws.match(/this\.settingsOverlayMounted = true;/g) ?? []).length === 1 &&
+  need('MOUNT', (ws.match(/this\.settingsOverlayMounted = true;/g) ?? []).length === 2 &&
     tryOpen.includes('this.settingsOverlayMounted = true;') &&
+    methodSlice(ws, 'private mountSettingsOverlayPrewarm(): void {').includes('this.settingsOverlayMounted = true;') &&
     !/settingsOverlayMounted = true/.test(after(ws, 'aboutToAppear(): void {', 2000)),
-    'settingsOverlayMounted 只能在打开设置时置真（禁止启动 / 首屏 / 后台预热挂载）');
+    'settingsOverlayMounted 只能在空闲预热挂载（R38-1）与打开设置时置真（禁止启动 / 首屏抢挂）');
   const extIdx = wsBuild.indexOf('DesktopExternalDirectory({');
   const overlayIdx = wsBuild.indexOf('if (this.settingsOverlayMounted) {');
   const isoIdx = wsBuild.indexOf('.enabled(!this.settingsVisibleOverlayModalOpen())');
   need('MOUNT', extIdx >= 0 && overlayIdx > extIdx && isoIdx > 0 && isoIdx < overlayIdx,
     'overlay 必须挂在隔离容器之外、外部目录 / 引导模态之后的最上层');
-  need('HIDDEN', !/settingsOverlay.*prewarm|prewarm.*settingsOverlay/i.test(ws),
-    'workspace 不得为 overlay 启动任何后台预热');
+  const eligible = methodSlice(ws, 'private settingsOverlayPrewarmEligible(): boolean {');
+  need('PREWARM', eligible.length > 0 &&
+    eligible.includes('!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED || !DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED') &&
+    eligible.includes('if (!this.compatibleClientPlugins) { return false; }') &&
+    eligible.includes('!this.pageActive || !this.pageVisible || !this.ready || this.switching') &&
+    eligible.includes("this.settingsOverlayState !== 'idle'") &&
+    eligible.includes('this.settingsSurface !== undefined') &&
+    eligible.includes("this.settingsSurfacePool.stateName() !== 'idle'"),
+    'opacity(0) 预热资格缺失（开关 / 真实第三方兼容 / 就绪可见 / 空闲 / 无 bindSheet / 暖池 idle）');
+  const prewarmMount = methodSlice(ws, 'private mountSettingsOverlayPrewarm(): void {');
+  need('PREWARM', prewarmMount.length > 0 &&
+    prewarmMount.includes('if (!this.settingsOverlayPrewarmEligible()) { return; }') &&
+    prewarmMount.includes('this.settingsOverlayShown = false;') &&
+    prewarmMount.includes("this.settingsOverlayState = 'prewarm';") &&
+    prewarmMount.includes('this.settingsOverlayMounted = true;') &&
+    !prewarmMount.includes('this.settingsOpen = true') && !prewarmMount.includes('this.settingsOpen=true'),
+    '预热挂载必须以 opacity(0)（shown=false）非模态预挂同一 overlay，且不得置 settingsOpen');
+  const schedule = methodSlice(ws, 'private scheduleSettingsOverlayPrewarm(): void {');
+  need('PREWARM', schedule.length > 0 &&
+    schedule.includes('if (!this.settingsOverlayPrewarmEligible()) { return; }') &&
+    schedule.includes('SETTINGS_OVERLAY_PREWARM_DELAY_MS') &&
+    schedule.includes('serial !== this.settingsOverlayPrewarmSerial') &&
+    schedule.includes('this.mountSettingsOverlayPrewarm();'),
+    '空闲预热必须按 1.2s 延迟 + 串行号防晚到回调挂载');
+  need('PREWARM', after(ws, 'private acceptCompatibleClientPlugins(next: boolean): void {', 1300)
+      .includes('if (next) { this.scheduleSettingsOverlayPrewarm(); }') &&
+    after(ws, 'onPageShow(): void {', 900).includes('this.scheduleSettingsOverlayPrewarm();') &&
+    after(ws, 'private onPluginShellHostReadyChanged(): void {', 1400)
+      .includes('this.scheduleSettingsOverlayPrewarm();') &&
+    methodSlice(ws, 'private resizeSettingsSurface(): void {').includes('this.scheduleSettingsOverlayPrewarm();'),
+    '预热触发点缺失（真实第三方兼容 / 回前台 / ready / 工作台尺寸）');
   need('REFRESH', methodSlice(ws, 'private refreshSettingsSurface(): void {')
     .includes('this.refreshVisibleSettingsOverlayParams();'),
     'refreshSettingsSurface 未同步 overlay 参数（分区 / 主题 / compact / owner 代次）');
@@ -362,8 +427,8 @@ function selfTest(data) {
       name: '旧隐藏根：overlay 根节点加 Visibility.None 隐藏',
       expect: /\[HIDDEN\]/,
       mutate: (d) => ({ overlay: replaceOnce(d.overlay,
-        '    .focusable(true)\n    .tabIndex(0)',
-        '    .focusable(true)\n    .visibility(Visibility.None)\n    .tabIndex(0)') }),
+        "    .accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')\n    .onKeyEvent",
+        "    .accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')\n    .visibility(Visibility.None)\n    .onKeyEvent") }),
     },
     {
       name: '旧预热：build() 无条件常驻挂载 overlay（启动即预热）',
@@ -410,15 +475,15 @@ function selfTest(data) {
       name: '旧暖池：overlay 打开绕过暖池 idle 闸门（暖实例未复用另起冷实例）',
       expect: /\[WARM\]/,
       mutate: (d) => ({ workspace: replaceOnce(d.workspace,
-        "    if (this.settingsSurfacePool.stateName() !== 'idle') { return false; }",
-        '    // pool idle guard removed') }),
+        "    if (this.settingsSurfacePool.stateName() !== 'idle') { return false; }\n    try {",
+        '    try {') }),
     },
     {
       name: '旧暖池：overlay 收口时释放 / 清空 R28-1 暖池',
       expect: /\[FALLBACK\]|\[WARM\]/,
       mutate: (d) => ({ workspace: replaceOnce(d.workspace,
-        '    publishSettingsSurfacePoolCommand(\'\');\n    this.settingsDismissed();',
-        "    publishSettingsSurfacePoolCommand('');\n    this.releaseSettingsSurfacePool('replaced');\n    this.settingsDismissed();") }),
+        '    this.settingsOverlayPoisoned = false;\n    this.settingsDismissed();',
+        "    this.releaseSettingsSurfacePool('replaced');\n    this.settingsOverlayPoisoned = false;\n    this.settingsDismissed();") }),
     },
     {
       name: '旧暖池：删掉 45s 保活默认常量',
@@ -442,18 +507,25 @@ function selfTest(data) {
         "        .backgroundColor(dialogMaterial() === undefined ? $r('app.color.desktop_settings_surface') : undefined)\n        .systemMaterial(dialogMaterial())") }),
     },
     {
-      name: '旧隐藏预热：overlay 根节点加常驻 opacity(0)（下一轮才评估）',
+      name: '旧隐藏预热：overlay 根节点加常驻 opacity(0)（R38-1 改为动态透明，静态常驻判红）',
       expect: /\[HIDDEN\]/,
       mutate: (d) => ({ overlay: replaceOnce(d.overlay,
-        '    .focusable(true)\n    .tabIndex(0)',
-        '    .focusable(true)\n    .opacity(0)\n    .tabIndex(0)') }),
+        "    .accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')\n    .onKeyEvent",
+        "    .accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')\n    .opacity(0)\n    .onKeyEvent") }),
     },
     {
-      name: '旧关闭留树：收口不卸载 overlay（保留隐藏子树）',
+      name: '旧焦点泄漏：overlay 根节点常驻 focusable(true)（透明停放仍可获焦）',
+      expect: /\[HIDDEN\]|\[FOCUS\]/,
+      mutate: (d) => ({ overlay: replaceOnce(d.overlay,
+        '    .focusable(this.overlayVisible())',
+        '    .focusable(true)') }),
+    },
+    {
+      name: '旧关闭留树：收口卸载分支不再清 mounted（保留隐藏子树）',
       expect: /\[CLOSE\]/,
       mutate: (d) => ({ workspace: replaceOnce(d.workspace,
-        '    this.settingsOverlayState = \'idle\';\n    this.settingsOverlayMounted = false;\n    this.settingsOverlayShown = false;\n    this.settingsOverlayClosing = false;\n    this.settingsOverlayParams = undefined;\n    this.settingsOverlayBridge.reset();\n    publishSettingsSurfacePoolParked',
-        '    this.settingsOverlayState = \'idle\';\n    // mounted kept\n    this.settingsOverlayShown = false;\n    this.settingsOverlayClosing = false;\n    this.settingsOverlayParams = undefined;\n    this.settingsOverlayBridge.reset();\n    publishSettingsSurfacePoolParked') }),
+        "    this.clearSettingsOverlayPrewarmTimer();\n    this.settingsOverlayState = 'idle';\n    this.settingsOverlayMounted = false;",
+        "    this.clearSettingsOverlayPrewarmTimer();\n    this.settingsOverlayState = 'idle';") }),
     },
   ];
 

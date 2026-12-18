@@ -1,22 +1,25 @@
 /**
- * R37-1：工作台页面树「仅可见态」设置覆盖层（R32-3 E1 诊断，无隐藏预热）。
+ * R37-1 / R38-1：工作台页面树设置覆盖层（R32-3 E1 + E2：可见态承载 + opacity(0) 空闲预热 / 停放）。
  *
  * 【与 R30 归档版的关键差异】
- *   · 只承载可见态：工作台仅在「打开设置（含关闭动画）」期间挂载本组件；关闭动画结束即整棵卸载
- *     （`settingsOverlayMounted = false`）。本组件根节点不存在 `Visibility.None` / 隐藏根 /
- *     `HitTestMode.None` / `opacity(0)` 常驻 / `accessibilityLevel('no-hide-descendants')` 常驻，
- *     不设 `enabled(false)`，不启动任何后台预热，也不创建第二份 C（方案 B 单宿主不变）。
- *   · 面板底色固定为不透明实底（`desktop_settings_surface`，暗色 / 浅色各一套不透明色），
+ *   · 可见态（打开 / 关闭动画期，`overlayVisible()` = shown || closing）保持不透明实底
+ *     （`desktop_settings_surface`）、焦点入口 / Escape / 遮罩点击 / DIALOG 语义与底层模态隔离；
  *     不叠系统材质：R30 真机证据（2026-12-18 07:33）显示页面树 Stack 内 `systemMaterial` 面板
- *     会半透明透出底层会话 / 终端。E1 先验证「可见态页面树承载 + 不透明硬门槛」，材质观感
- *     待可见态真机通过后再评估。
+ *     会半透明透出底层会话 / 终端。
+ *   · R38-1 透明预热 / 停放态（shown=false && closing=false）：工作台可把同一 overlay 以 opacity(0)
+ *     保持挂载 / 布局（让 SettingsPane 内 R26-1 900ms 预热加载同一份 C），此时根层把透明度 / 命中 /
+ *     Tab 焦点 / 读屏全部收回（opacity 0 + HitTestMode.None + focusable(false) + tabIndex(-1) +
+ *     accessibilityLevel('no-hide-descendants')，K24-02 同口径）；**绝不使用 Visibility.None /
+ *     Hidden 根，也不使用 `enabled(false)`（会冻结内部 ArkWeb 加载）**，不创建第二份 C（方案 B 单 C）。
  *   · 设置面板仍由同一份 `buildDesktopSettingsSurface(params)` 承载（同一 SettingsPane / 同一
  *     常驻设置原版面 C / 方案 B 单 C 共享），不迁移节点、不移动 ArkWeb、不重建第二 C。
+ *   · 隐藏态不排焦点 / 不播打开动画；关闭动画结束由工作台决定原位透明停放 45s（等效 R28 暖池）
+ *     还是整棵卸载，本组件自身不持有任何预热 / 轮询定时器。
  *
- * 【职责边界】挂载 / 卸载时机、状态校验与 bindSheet 回退全部由 DesktopWorkspace 持有；本组件只负责
- * 可见态呈现、开合动画、焦点入口与 Escape / 遮罩点击关闭。参数经 `DesktopSettingsOverlayBridge`
- * 传入（避免 @Prop 深拷贝带回调的对象），工作台通过 `paramsRevision` 触发同步更新
- * section / compact / ownerEpoch / 主题参数。
+ * 【职责边界】预热排队 / 挂载 / 卸载时机、状态校验与 bindSheet 回退全部由 DesktopWorkspace 持有；
+ * 本组件只负责呈现（可见 / 透明）、开合动画、焦点入口与 Escape / 遮罩点击关闭。参数经
+ * `DesktopSettingsOverlayBridge` 传入（避免 @Prop 深拷贝带回调的对象），工作台通过
+ * `paramsRevision` 触发同步更新 section / compact / ownerEpoch / 主题参数。
  */
 
 import { motionDuration } from 'platform';
@@ -56,9 +59,9 @@ export struct DesktopSettingsOverlay {
   @Prop panelHeight: number = 800;
   onBackdropClose: () => void = (): void => { return; };
   @State private params?: DesktopSettingsSurfaceParams = undefined;
-  /** 仅作打开 / 关闭动画的过渡值；本组件只在打开（含关闭动画）期间挂载，不存在常驻隐藏态。 */
-  @State private appear: number = 1;
-  @State private scaleValue: number = 1;
+  /** 仅作打开 / 关闭动画的过渡值；透明预热 / 停放态保持 0 / 0.96（不闪满屏）。 */
+  @State private appear: number = 0;
+  @State private scaleValue: number = 0.96;
   private focusTimer: number = -1;
   private focusAttempts: number = 0;
 
@@ -67,16 +70,19 @@ export struct DesktopSettingsOverlay {
     if (bridge !== undefined) {
       this.params = bridge.current();
     }
-    if (this.shown) {
-      // 首帧从 0 / 0.96 起步，节点上树（onAppear）后 animateTo 到 1 / 1，避免挂载瞬间闪满屏。
-      this.appear = 0;
-      this.scaleValue = 0.96;
-    }
+    // 首帧从 0 / 0.96 起步：可见打开由 onAppear animateTo 到 1 / 1；透明预热 / 停放保持 0 / 0.96。
+    this.appear = 0;
+    this.scaleValue = 0.96;
   }
 
   aboutToDisappear(): void {
     this.clearFocusTimer();
     this.focusAttempts = 0;
+  }
+
+  /** R38-1：overlay 是否处于可见态（打开或关闭动画期）；透明预热 / 停放时为 false。 */
+  private overlayVisible(): boolean {
+    return this.shown || this.closing;
   }
 
   private onShownChanged(): void {
@@ -109,9 +115,13 @@ export struct DesktopSettingsOverlay {
     this.clearFocusTimer();
     this.focusAttempts = 0;
     if (this.closing) {
-      // 关闭动画期间保持可见，只把面板与遮罩淡出；动画结束由工作台卸载整棵 overlay（不保留隐藏树）。
+      // 关闭动画期间保持可见，只把面板与遮罩淡出；动画结束由工作台决定透明停放或卸载整棵 overlay。
       this.animatePanel(false);
+      return;
     }
+    // 透明预热 ↔ 停放：保持 0 / 0.96（不播动画 / 不占焦点）。
+    this.appear = 0;
+    this.scaleValue = 0.96;
   }
 
   private animatePanel(visible: boolean): void {
@@ -210,6 +220,7 @@ export struct DesktopSettingsOverlay {
         .scale({ x: this.scaleValue, y: this.scaleValue })
         .accessibilityRole(AccessibilityRoleType.DIALOG)
         .accessibilityText($r('app.string.desktop_workspace_settings'))
+        .accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')
         .onKeyEvent((event: KeyEvent): void => {
           desktopDialogEscapeClose(event, (): void => {
             this.onBackdropClose();
@@ -219,8 +230,13 @@ export struct DesktopSettingsOverlay {
     }
     .width('100%')
     .height('100%')
-    .focusable(true)
-    .tabIndex(0)
+    // R38-1：透明预热 / 停放（shown=false && closing=false）保持挂载与布局（opacity 0），
+    // 但整棵子树退出命中 / Tab 焦点 / 读屏（K24-02 同口径）；可见 / 关闭动画期恢复 R37 行为。
+    .opacity(this.overlayVisible() ? 1 : 0)
+    .hitTestBehavior(this.overlayVisible() ? HitTestMode.Default : HitTestMode.None)
+    .focusable(this.overlayVisible())
+    .tabIndex(this.overlayVisible() ? 0 : -1)
+    .accessibilityLevel(this.overlayVisible() ? 'auto' : 'no-hide-descendants')
     .onKeyEvent((event: KeyEvent): void => {
       desktopDialogEscapeClose(event, (): void => {
         this.onBackdropClose();

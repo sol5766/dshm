@@ -278,7 +278,8 @@ import { DesktopSettingsSurfacePool, attachSettingsSurfacePoolMemoryGuard, detac
   encodeSettingsSurfacePoolCommandSignal, encodeSettingsSurfacePoolParkedSignal, publishSettingsSurfacePoolCommand,
   publishSettingsSurfacePoolParked, resolveSettingsSurfacePoolKeepAliveMs, SETTINGS_SURFACE_POOL_KEEPALIVE_MS,
   SETTINGS_SURFACE_POOL_TIMEOUT_KEY, settingsSurfacePoolOwnerToken, shouldKeepDesktopSettingsSurfacePool,
-  DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED, SETTINGS_OVERLAY_MOTION_MS, SETTINGS_OVERLAY_CLOSE_SETTLE_MS }
+  DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED, DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED,
+  SETTINGS_OVERLAY_PREWARM_DELAY_MS, SETTINGS_OVERLAY_MOTION_MS, SETTINGS_OVERLAY_CLOSE_SETTLE_MS }
   from '../desktop/DesktopSettingsSurfacePool';
 import { DesktopSettingsOverlay, DesktopSettingsOverlayBridge } from '../desktop/DesktopSettingsOverlay';
 import lazy { DESKTOP_REMOTE_CONNECTION } from '../desktop/DesktopRemoteConnectionModel';
@@ -1521,11 +1522,14 @@ struct DesktopWorkspace {
   /** R28-1：内存压力监听回调 id（-1 = 未注册 / 不可用；页面销毁时注销）。 */
   private settingsPoolMemoryCallbackId: number = -1;
   /**
-   * R37-1：页面树「仅可见态」设置 overlay（R32-3 E1 诊断）状态。
+   * R37-1 / R38-1：页面树设置 overlay 状态机（R32-3 E1 + E2：可见态承载 + opacity(0) 空闲预热 / 停放）。
    *
-   * 仅在打开（含关闭动画）期间挂载：`settingsOverlayMounted` 为真时 build() 才挂 DesktopSettingsOverlay；
-   * 关闭动画结束即置 false 卸载整棵子树，不保留隐藏根 / 不设 Visibility.None / 不设 opacity(0) 常驻预热。
-   * 默认开关 false 时这些状态保持 idle，设置完全走 R28-1 bindSheet 路径（暖池语义不变）。
+   * `idle` →（真实第三方兼容清单 + 就绪 / 可见 + 空闲 1.2s）→ `prewarm`（opacity 0 保持挂载 / 布局，
+   * 根层不可命中 / 不可聚焦 / 不读屏、非模态隔离；SettingsPane 内 R26-1 900ms 预热加载同一份 C）
+   * → 首开复用同一 overlay / 同一 C → `open` → `closing` → 满足 R28 闸门则 `parked`（原位 opacity 0
+   * 停放 45s，停表 / 停轮询信号保持 true）超时 / 释放条件卸载回 `idle`，否则直接卸载回 `idle`。
+   * 关闭 / 释放 / 销毁时所有定时器按序号作废，晚到回调不复活 overlay。默认开关（VISIBLE_OVERLAY /
+   * OVERLAY_PREWARM）为 true；任一置 false 或打开异常 / 状态不满足时安全回退既有 bindSheet（单 C）。
    */
   @State private settingsOverlayMounted: boolean = false;
   @State private settingsOverlayShown: boolean = false;
@@ -1534,11 +1538,23 @@ struct DesktopWorkspace {
   @State private settingsOverlayCompact: boolean = false;
   @State private settingsOverlayWidth: number = 824;
   @State private settingsOverlayHeight: number = 800;
-  private settingsOverlayState: 'idle' | 'open' | 'closing' = 'idle';
+  private settingsOverlayState: 'idle' | 'prewarm' | 'open' | 'closing' | 'parked' = 'idle';
   private settingsOverlayBridge: DesktopSettingsOverlayBridge = new DesktopSettingsOverlayBridge();
   private settingsOverlayParams?: DesktopSettingsSurfaceParams = undefined;
   private settingsOverlayCloseTimer: number = -1;
   private settingsOverlayCloseSerial: number = 0;
+  /** R38-1：opacity(0) 空闲预热定时器 / 序号（防晚到回调；开门 / 释放 / 销毁清掉）。 */
+  private settingsOverlayPrewarmTimer: number = -1;
+  private settingsOverlayPrewarmSerial: number = 0;
+  /** R38-1：关闭后原位透明停放 45s 超时定时器 / 序号（等效 R28-1 暖池 TTL）。 */
+  private settingsOverlayParkTimer: number = -1;
+  private settingsOverlayParkSerial: number = 0;
+  /** R38-1：预热 / 停放 C 的宿主 / owner / 插件代次快照（复用与停放闸门与 R28 暖池同口径）。 */
+  private settingsOverlayHostUrl: string = '';
+  private settingsOverlayOwnerEpoch: number = -1;
+  private settingsOverlayPluginRevision: number = -1;
+  /** R38-1：本轮打开期间被释放条件作废（关闭收口不得再停放，改为卸载）。 */
+  private settingsOverlayPoisoned: boolean = false;
   private remoteFeedback?: DesktopRemoteFeedback;
   private remoteFeedbackAccess?: DesktopRemoteFeedbackAccess;
   @State private remoteFeedbackNotices: DesktopRemoteFeedbackNotice[] = [];
@@ -2336,6 +2352,8 @@ struct DesktopWorkspace {
     this.syncDraftSend();
     // 回到前台补一次标题：页面在后台期间的会话切换 / 面板开关不会漏到系统标题
     this.publishWindowTitle();
+    // R38-1：回前台重新排 opacity(0) 空闲预热（后台已按释放条件卸载，不保留隐藏树）。
+    this.scheduleSettingsOverlayPrewarm();
   }
 
   onPageHide(): void {
@@ -2345,6 +2363,8 @@ struct DesktopWorkspace {
     this.cancelSurfaceManifestRetry();
     // R28-1：页面进入后台即释放设置保活池暖实例（后台不保活；回前台重开走正常首开 / R26-1 预热）。
     this.releaseSettingsSurfacePool('background');
+    // R38-1：页面进入后台即卸载透明预热 / 停放 overlay（后台不保活；open/closing 只作废停放资格）。
+    this.releaseSettingsOverlay('background');
     if (this.sidebarRowContext !== undefined && this.sidebarInlineMenuSerial === this.sidebarRowContext.serial) {
       this.closeSidebarRowContext();
     }
@@ -2846,13 +2866,21 @@ struct DesktopWorkspace {
   private acceptCompatibleClientPlugins(next: boolean): void {
     // R27-1：零第三方硬门禁镜像到 AppStorage，供设置面板同步停止 / 恢复共享设置面预热与预检。
     AppStorage.setOrCreate<boolean>('dshPluginCompatible', next);
-    if (next === this.compatibleClientPlugins) { return; }
+    if (next === this.compatibleClientPlugins) {
+      // R38-1：清单仍为真实第三方（如插件变更后重查同值）时重排一次空闲预热（幂等）。
+      if (next) { this.scheduleSettingsOverlayPrewarm(); }
+      return;
+    }
     if (next) {
       if (this.settingsOpen) { this.beginSettingsSharedProbeWindow(); }
     }
     if (!next) { this.endSettingsSharedProbeWindow(); }
     if (!next) { this.releaseSettingsSurfacePool('zero-thirdparty'); }
+    // R38-1：零第三方不预热 / 不保留透明停放树（R25-7 零第三方 0 预热）。
+    if (!next) { this.releaseSettingsOverlay('zero-thirdparty'); }
     this.compatibleClientPlugins = next;
+    // R38-1：真实第三方兼容清单为真 -> 空闲 1.2s 后 opacity(0) 预挂同一 R37 overlay。
+    if (next) { this.scheduleSettingsOverlayPrewarm(); }
     if (next) { return; }
     this.shellSlotModes = '';
     this.shellBottomMeasured = 0;
@@ -2876,6 +2904,8 @@ struct DesktopWorkspace {
     this.endSettingsSharedProbeWindow();
     // R28-1：零第三方 / 换宿主复位时旧读数作废，暖实例一并释放（零第三方不保活）。
     this.releaseSettingsSurfacePool('zero-thirdparty');
+    // R38-1：零第三方 / 换宿主复位时透明预热 / 停放 overlay 一并释放（零第三方 0 预热）。
+    this.releaseSettingsOverlay('zero-thirdparty');
     // R29-1：换宿主 / 稳态复位：清单缓存、域镜像、刷新轮与重试一律作废（旧宿主结论绝不粘到新宿主）。
     this.resetSurfaceCacheState();
   }
@@ -3298,6 +3328,8 @@ struct DesktopWorkspace {
     this.releaseShellInspector(false);
     // R28-1：换宿主 / 宿主失联：旧宿主的暖实例立即释放（宿主失配绝不把旧会话 / 旧目录串到新设置）。
     this.releaseSettingsSurfacePool('host-change');
+    // R38-1：换宿主 / 宿主失联：旧宿主的透明预热 / 停放 overlay 一并释放（宿主失配不跨宿主复用）。
+    this.releaseSettingsOverlay('host-change');
     this.resetCompatibleClientPlugins();
     this.shellSlotModes = '';
     this.shellBottomMeasured = 0;
@@ -3650,6 +3682,8 @@ struct DesktopWorkspace {
         // R28-1：插件启停 / 升级 / 安装：推进插件代次并立即释放设置保活池暖实例（旧目录 / 旧插件会话不跨代复用）。
         this.settingsPoolPluginRevision++;
         this.releaseSettingsSurfacePool('plugin-change');
+        // R38-1：插件启停 / 升级 / 安装：透明预热 / 停放 overlay 立即释放（旧插件代次不跨代复用；打开中只作废停放）。
+        this.releaseSettingsOverlay('plugin-change');
         // R29-1：插件启停 / 升级 / 安装：表面清单 rev 未必变化，主动作废缓存并允许下一拍重探一轮。
         if (!firstReady) { this.invalidateSurfaceCacheForPluginChange(); }
         // 插件启停会改变侧栏槽位的第三方注册；复用常驻自举面重读一次命中清单。
@@ -5793,6 +5827,8 @@ struct DesktopWorkspace {
   private onPluginShellHostReadyChanged(): void {
     if (!this.ready) {
       this.releaseShellInspector(false);
+      // R38-1：宿主失联（ready 掉线）同样释放透明预热 / 停放 overlay（有宿主才预热）。
+      this.releaseSettingsOverlay('host-change');
       if (this.sidebarRowContext?.serial === this.sidebarInlineMenuSerial) { this.closeSidebarRowContext(); }
       this.closePluginShellOverlay();
       // 宿主掉线后会话视图没有可加载的页面，同样退回原生会话面板。
@@ -5802,6 +5838,9 @@ struct DesktopWorkspace {
       if (this.panel === 'forge-review') { this.panel = 'session'; }
       this.chatBodySlotCount = 0;
       this.suspendRowProjection();
+    } else {
+      // R38-1：宿主就绪（ready 翻真）后按门禁排队 opacity(0) 空闲预热（零第三方 / 未可见不排）。
+      this.scheduleSettingsOverlayPrewarm();
     }
   }
 
@@ -11410,6 +11449,10 @@ struct DesktopWorkspace {
   private settingsOwnerChanged(): void {
     // R28-1：owner 代次变化（账号 / 宿主绑定换 owner）时暖实例失效，先释放再递增（不复用旧 owner 整页）。
     if (this.settingsSurfacePool.isParked()) { this.releaseSettingsSurfacePool('owner-change'); }
+    // R38-1：owner 代次变化时透明预热 / 停放 overlay 同样失效释放（不复用旧 owner 的预热 C）。
+    if (this.settingsOverlayState === 'parked' || this.settingsOverlayState === 'prewarm') {
+      this.releaseSettingsOverlay('owner-change');
+    }
     this.settingsOwnerEpoch++;
     if (this.settingsSurfaceReady) { this.refreshSettingsSurface(); }
   }
@@ -11435,6 +11478,8 @@ struct DesktopWorkspace {
         if (level === AbilityConstant.MemoryLevel.MEMORY_LEVEL_LOW ||
           level === AbilityConstant.MemoryLevel.MEMORY_LEVEL_CRITICAL) {
           this.releaseSettingsSurfacePool('memory-pressure');
+          // R38-1：内存压力立即释放透明预热 / 停放 overlay（不留隐藏树占内存）。
+          this.releaseSettingsOverlay('memory-pressure');
         }
       });
   }
@@ -11526,6 +11571,8 @@ struct DesktopWorkspace {
   private resizeSettingsSurface(): void {
     // R37-1：页面树可见态 overlay 打开时按工作台尺寸同步面板尺寸 / compact（不触碰 bindSheet C）。
     this.resizeVisibleSettingsOverlay();
+    // R38-1：工作台拿到有效尺寸后补排一次空闲预热（幂等；ready / 第三方兼容 / 可见 / 尺寸均满足才挂）。
+    this.scheduleSettingsOverlayPrewarm();
     const content = this.settingsSurface;
     if (content === undefined || !this.settingsSurfaceReady || this.settingsClosing || this.settingsSizing) { return; }
     const size = desktopSettingsSize(this.workbenchWidth, this.workbenchHeight);
@@ -11546,7 +11593,7 @@ struct DesktopWorkspace {
     });
   }
 
-  /** R37-1：页面树可见态设置 overlay 是否处于「打开 / 关闭动画」模态期（驱动底层隔离链）。 */
+  /** R37-1：页面树可见态设置 overlay 是否处于「打开 / 关闭动画」模态期（驱动底层隔离链；预热 / 停放不算模态）。 */
   private settingsVisibleOverlayModalOpen(): boolean {
     return this.settingsOverlayMounted && (this.settingsOverlayState === 'open' || this.settingsOverlayState === 'closing');
   }
@@ -11559,22 +11606,63 @@ struct DesktopWorkspace {
     }
   }
 
+  /** R38-1：清掉 opacity(0) 空闲预热定时器（打开 / 释放 / 销毁时防止晚到回调复活第二棵 overlay）。 */
+  private clearSettingsOverlayPrewarmTimer(): void {
+    this.settingsOverlayPrewarmSerial++;
+    if (this.settingsOverlayPrewarmTimer !== -1) {
+      clearTimeout(this.settingsOverlayPrewarmTimer);
+      this.settingsOverlayPrewarmTimer = -1;
+    }
+  }
+
+  /** R38-1：清掉关闭后原位透明停放的 45s 超时定时器（重开 / 释放 / 销毁时防止晚到卸载）。 */
+  private clearSettingsOverlayParkTimer(): void {
+    this.settingsOverlayParkSerial++;
+    if (this.settingsOverlayParkTimer !== -1) {
+      clearTimeout(this.settingsOverlayParkTimer);
+      this.settingsOverlayParkTimer = -1;
+    }
+  }
+
   /**
-   * R37-1：尝试走「仅可见态」页面树 overlay 打开设置（R32-3 E1 诊断）。
-   *
-   * 返回 true 表示 overlay 已挂载并完成打开状态登记；返回 false 表示由调用方继续既有 bindSheet
-   * 路径（常量关闭 / 状态不满足 / 暖池非空闲 / 打开异常）。本方法绝不触碰暖池状态机与已有 C：
-   * 暖池非 idle（有停放暖实例）时直接回退 bindSheet 复用暖池；异常时只复位 overlay 自身状态。
+   * R38-1：opacity(0) 空闲预热条件。
+   * 真实第三方兼容清单（R25-7 零第三方 0 预热）+ 工作台就绪 / 可见 / 前台 + 无切换 / 无设置开合 +
+   * overlay idle + 无 bindSheet 表面 + 暖池 idle + 有效面板尺寸；任一不满足都不排队 / 不挂载。
    */
-  private tryOpenVisibleSettingsOverlay(): boolean {
-    if (!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED) { return false; }
-    if (!this.pageActive || this.switching || this.settingsOpen || this.settingsClosing) { return false; }
-    if (this.settingsSurface !== undefined || this.settingsOverlayState !== 'idle') { return false; }
-    // R28-1：暖池有停放暖实例（或正在开合）时回退 bindSheet 复挂同一份 C，不在 overlay 下另起冷实例。
+  private settingsOverlayPrewarmEligible(): boolean {
+    if (!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED || !DESKTOP_SETTINGS_OVERLAY_PREWARM_ENABLED) { return false; }
+    if (!this.compatibleClientPlugins) { return false; }
+    if (!this.pageActive || !this.pageVisible || !this.ready || this.switching) { return false; }
+    if (this.settingsOpen || this.settingsClosing || this.settingsOverlayState !== 'idle') { return false; }
+    if (this.settingsSurface !== undefined) { return false; }
     if (this.settingsSurfacePool.stateName() !== 'idle') { return false; }
+    const size = desktopSettingsSize(this.workbenchWidth, this.workbenchHeight);
+    return size.width > 0 && size.height > 0;
+  }
+
+  /** R38-1：空闲预热排队（幂等，串行号防晚到）：约 1.2s 后把 R37 overlay 以 opacity(0) 预挂到工作台。 */
+  private scheduleSettingsOverlayPrewarm(): void {
+    if (!this.settingsOverlayPrewarmEligible()) { return; }
+    if (this.settingsOverlayPrewarmTimer !== -1) { return; }
+    this.settingsOverlayPrewarmSerial++;
+    const serial: number = this.settingsOverlayPrewarmSerial;
+    this.settingsOverlayPrewarmTimer = setTimeout((): void => {
+      this.settingsOverlayPrewarmTimer = -1;
+      if (serial !== this.settingsOverlayPrewarmSerial) { return; }
+      this.mountSettingsOverlayPrewarm();
+    }, SETTINGS_OVERLAY_PREWARM_DELAY_MS);
+  }
+
+  /**
+   * R38-1：把 R37 同一 overlay 以 opacity(0) 预挂到工作台（保持挂载 / 布局，让 SettingsPane 内
+   * R26-1 900ms 预热启动加载同一份 C）。不设 Visibility.None / Hidden / enabled(false)，也不置
+   * settingsOpen（底层工作台照常可操作 / 非模态隔离）；可见性 / 命中 / 焦点 / 读屏由 overlay
+   * 内部 overlayVisible() 动态关闭。挂载异常只清 overlay 自身状态，不碰暖池 / 既有 C。
+   */
+  private mountSettingsOverlayPrewarm(): void {
+    if (!this.settingsOverlayPrewarmEligible()) { return; }
     try {
       const size = desktopSettingsSize(this.workbenchWidth, this.workbenchHeight);
-      if (!(size.width > 0) || !(size.height > 0)) { return false; }
       this.settingsSurfaceSize = size;
       const params = this.settingsSurfaceParams();
       this.settingsOverlayParams = params;
@@ -11583,10 +11671,122 @@ struct DesktopWorkspace {
       this.settingsOverlayWidth = size.width;
       this.settingsOverlayHeight = size.height;
       this.settingsOverlayClosing = false;
+      this.settingsOverlayShown = false;
+      this.settingsOverlayPoisoned = false;
+      this.settingsOverlayHostUrl = this.hostUrl;
+      this.settingsOverlayOwnerEpoch = this.settingsOwnerEpoch;
+      this.settingsOverlayPluginRevision = this.settingsPoolPluginRevision;
+      this.settingsOverlayParamsRevision++;
+      this.settingsOverlayState = 'prewarm';
+      this.settingsOverlayMounted = true;
+    } catch (_) {
+      this.resetSettingsOverlayPrewarmAfterFailure();
+    }
+  }
+
+  /** R38-1：预热挂载异常 -> 复位 overlay 自身登记（不碰暖池 / 不开设置）；后续打开走 bindSheet 回退且无双 C。 */
+  private resetSettingsOverlayPrewarmAfterFailure(): void {
+    this.clearSettingsOverlayCloseTimer();
+    this.clearSettingsOverlayPrewarmTimer();
+    this.clearSettingsOverlayParkTimer();
+    this.settingsOverlayCloseSerial++;
+    this.settingsOverlayState = 'idle';
+    this.settingsOverlayMounted = false;
+    this.settingsOverlayShown = false;
+    this.settingsOverlayClosing = false;
+    this.settingsOverlayPoisoned = false;
+    this.settingsOverlayParams = undefined;
+    this.settingsOverlayBridge.reset();
+    this.settingsOverlayHostUrl = '';
+    this.settingsOverlayOwnerEpoch = -1;
+    this.settingsOverlayPluginRevision = -1;
+    publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+    publishSettingsSurfacePoolCommand('');
+  }
+
+  /**
+   * R38-1：释放透明预热 / 停放 overlay（与 R28-1 暖池释放闸门同口径）。
+   * · prewarm / parked ⇒ 立即卸载整棵 overlay（clear 所有定时器 + 清停表信号 → SettingsPane onDisappear
+   *   撤在场 / 停轮询 / 释放 C；无僵尸定时器）；
+   * · open / closing ⇒ 不打断当前可见会话，只作废本轮停放资格（关闭收口改为卸载，不碰暖池 / 不双 C）。
+   */
+  private releaseSettingsOverlay(_reason: 'timeout' | 'background' | 'host-change' | 'owner-change' |
+    'plugin-change' | 'zero-thirdparty' | 'memory-pressure' | 'reopen-failed' | 'destroy' | 'replaced' |
+    'not-eligible' | 'web-intent'): void {
+    this.clearSettingsOverlayPrewarmTimer();
+    if (this.settingsOverlayState === 'open' || this.settingsOverlayState === 'closing') {
+      this.settingsOverlayPoisoned = true;
+      return;
+    }
+    if (this.settingsOverlayState !== 'prewarm' && this.settingsOverlayState !== 'parked') { return; }
+    this.clearSettingsOverlayParkTimer();
+    this.clearSettingsOverlayCloseTimer();
+    this.settingsOverlayCloseSerial++;
+    this.settingsOverlayState = 'idle';
+    this.settingsOverlayMounted = false;
+    this.settingsOverlayShown = false;
+    this.settingsOverlayClosing = false;
+    this.settingsOverlayPoisoned = false;
+    this.settingsOverlayParams = undefined;
+    this.settingsOverlayBridge.reset();
+    this.settingsOverlayHostUrl = '';
+    this.settingsOverlayOwnerEpoch = -1;
+    this.settingsOverlayPluginRevision = -1;
+    publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+    publishSettingsSurfacePoolCommand('');
+  }
+
+  /**
+   * R37-1 / R38-1：尝试走页面树 overlay 打开设置（R32-3 E1 + E2）。
+   *
+   * 返回 true 表示 overlay 已可见并完成打开状态登记；返回 false 表示由调用方继续既有 bindSheet
+   * 路径（常量关闭 / 状态不满足 / 暖池非空闲 / 打开异常）。命中预挂（prewarm）或停放（parked）的
+   * 同一 overlay / 同一 C 时只切 shown / 命中 / a11y / 焦点并刷新参数，不新建整页、不重复挂载 C；
+   * 早点击（预热定时器未到 / 已卸载）则直接挂载可见 overlay（同样只有一棵 / 一份 C）。本方法绝不
+   * 触碰暖池状态机与 bindSheet 已有 C：暖池非 idle 时直接回退 bindSheet 复用暖池；异常时只复位
+   * overlay 自身状态（卸载已挂 overlay，避免后续 bindSheet 回退产生双 C）。
+   */
+  private tryOpenVisibleSettingsOverlay(): boolean {
+    if (!DESKTOP_SETTINGS_VISIBLE_OVERLAY_ENABLED) { return false; }
+    if (!this.pageActive || this.switching || this.settingsOpen || this.settingsClosing) { return false; }
+    if (this.settingsSurface !== undefined) { return false; }
+    if (this.settingsOverlayState === 'open' || this.settingsOverlayState === 'closing') { return false; }
+    // R28-1：暖池有停放暖实例（或正在开合）时回退 bindSheet 复挂同一份 C，不在 overlay 下另起冷实例。
+    if (this.settingsSurfacePool.stateName() !== 'idle') { return false; }
+    try {
+      const size = desktopSettingsSize(this.workbenchWidth, this.workbenchHeight);
+      if (!(size.width > 0) || !(size.height > 0)) { return false; }
+      // R38-1：复用已预挂（prewarm）/ 停放（parked）的同一 overlay / 同一 C；宿主 / owner / 插件代次
+      // 任一变化即释放旧预热树，按冷首开（或回退）处理，不跨代复用旧 C。
+      let reuseState: 'idle' | 'prewarm' | 'parked' = 'idle';
+      if (this.settingsOverlayState === 'prewarm' || this.settingsOverlayState === 'parked') {
+        if (this.settingsOverlayMounted && this.settingsOverlayHostUrl === this.hostUrl &&
+          this.settingsOverlayOwnerEpoch === this.settingsOwnerEpoch &&
+          this.settingsOverlayPluginRevision === this.settingsPoolPluginRevision) {
+          reuseState = this.settingsOverlayState === 'prewarm' ? 'prewarm' : 'parked';
+        } else {
+          this.releaseSettingsOverlay('not-eligible');
+        }
+      }
+      const prewarmReported: boolean = this.settingsSharedProbeReported;
+      this.clearSettingsOverlayPrewarmTimer();
+      this.clearSettingsOverlayParkTimer();
+      this.settingsSurfaceSize = size;
+      const params = this.settingsSurfaceParams();
+      this.settingsOverlayParams = params;
+      this.settingsOverlayBridge.update(params);
+      this.settingsOverlayCompact = size.compact;
+      this.settingsOverlayWidth = size.width;
+      this.settingsOverlayHeight = size.height;
+      this.settingsOverlayClosing = false;
+      this.settingsOverlayPoisoned = false;
       this.settingsOverlayShown = true;
       this.settingsOverlayParamsRevision++;
       this.settingsOverlayState = 'open';
       this.settingsOverlayMounted = true;
+      this.settingsOverlayHostUrl = this.hostUrl;
+      this.settingsOverlayOwnerEpoch = this.settingsOwnerEpoch;
+      this.settingsOverlayPluginRevision = this.settingsPoolPluginRevision;
       this.settingsSurfaceReady = true;
       this.settingsClosing = false;
       this.settingsClosingByUser = false;
@@ -11596,6 +11796,16 @@ struct DesktopWorkspace {
       this.rememberLocalPage();
       this.resetShortcutChord();
       this.syncReading();
+      if (reuseState !== 'idle') {
+        // R38-1：复用同一 C —— 清停放停表信号（恢复 R28 停表语义）并下发目标分区；已回报过的暖 C
+        // 直接恢复在场 / 已回报（等效 R28 confirmPooledSettingsSurfacePresented），不触发 A 缺席兜底。
+        publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+        this.issueSettingsPoolSelection();
+        if (reuseState === 'parked' || prewarmReported) {
+          this.acceptSettingsSharedProbePresence(this.hostUrl, true);
+          this.noteSettingsSharedProbeReported();
+        }
+      }
       this.data?.accountNotices.refreshForSettings();
       return true;
     } catch (_) {
@@ -11605,16 +11815,24 @@ struct DesktopWorkspace {
     }
   }
 
-  /** R37-1：overlay 打开异常后的状态回滚（暖池 / 既有 C 一律不碰）。 */
+  /** R37-1 / R38-1：overlay 打开异常后的状态回滚（暖池 / 既有 C 一律不碰；已挂 overlay 整棵卸载不再停放）。 */
   private resetVisibleSettingsOverlayAfterOpenFailure(): void {
     this.clearSettingsOverlayCloseTimer();
+    this.clearSettingsOverlayPrewarmTimer();
+    this.clearSettingsOverlayParkTimer();
     this.settingsOverlayCloseSerial++;
     this.settingsOverlayState = 'idle';
     this.settingsOverlayMounted = false;
     this.settingsOverlayShown = false;
     this.settingsOverlayClosing = false;
+    this.settingsOverlayPoisoned = false;
     this.settingsOverlayParams = undefined;
     this.settingsOverlayBridge.reset();
+    this.settingsOverlayHostUrl = '';
+    this.settingsOverlayOwnerEpoch = -1;
+    this.settingsOverlayPluginRevision = -1;
+    publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
+    publishSettingsSurfacePoolCommand('');
     this.settingsSurfaceSize = undefined;
     this.settingsSurfaceReady = false;
     this.settingsClosing = false;
@@ -11626,18 +11844,22 @@ struct DesktopWorkspace {
     }
   }
 
-  /** R37-1：overlay 挂载期间同步参数（分区 / 主题 / compact / owner 代次）到桥并触发重渲染。 */
+  /** R37-1：overlay 挂载期间（可见 / 预热 / 停放）同步参数到桥并触发重渲染（不新建 C）。 */
   private refreshVisibleSettingsOverlayParams(): void {
-    if (!this.settingsOverlayMounted || this.settingsOverlayState !== 'open') { return; }
+    if (!this.settingsOverlayMounted ||
+      (this.settingsOverlayState !== 'open' && this.settingsOverlayState !== 'prewarm' &&
+        this.settingsOverlayState !== 'parked')) { return; }
     const params = this.settingsSurfaceParams();
     this.settingsOverlayParams = params;
     this.settingsOverlayBridge.update(params);
     this.settingsOverlayParamsRevision++;
   }
 
-  /** R37-1：工作台尺寸变化时同步可见态 overlay 面板尺寸 / compact（不触碰 bindSheet C）。 */
+  /** R37-1：工作台尺寸变化时同步 overlay 面板尺寸 / compact（可见 / 预热 / 停放同口径，不触碰 bindSheet C）。 */
   private resizeVisibleSettingsOverlay(): void {
-    if (!this.settingsOverlayMounted || this.settingsOverlayState !== 'open' || this.settingsClosing) { return; }
+    if (!this.settingsOverlayMounted || this.settingsClosing ||
+      (this.settingsOverlayState !== 'open' && this.settingsOverlayState !== 'prewarm' &&
+        this.settingsOverlayState !== 'parked')) { return; }
     const size = desktopSettingsSize(this.workbenchWidth, this.workbenchHeight);
     if (!(size.width > 0) || !(size.height > 0)) { return; }
     const previous = this.settingsSurfaceSize;
@@ -11650,17 +11872,20 @@ struct DesktopWorkspace {
   }
 
   /**
-   * R37-1：关闭可见态 overlay：先停在关闭动画期间可见，动画 + 收口余量后卸载并复用 settingsDismissed 收尾。
-   * 不 park / 不 dispose / 不 clear 暖池：overlay 路径未创建 ComponentContent，暖池保持 idle 不被破坏。
+   * R37-1 / R38-1：关闭可见态 overlay：关闭动画期间保持可见（shown=false + closing=true），并发停放停表信号
+   * （SettingsPane / C 在关闭动画期间立刻停止轮询与补拍）；动画 + 收口余量后由收口决定原位透明停放 45s
+   * 或卸载整棵 overlay。不 park / 不 dispose / 不 clear 暖池（暖池保持 idle 不被破坏）。
    */
   private closeVisibleSettingsOverlay(byUser: boolean): void {
     if (this.settingsOverlayState !== 'open' || this.settingsClosing) { return; }
+    this.clearSettingsOverlayPrewarmTimer();
+    this.clearSettingsOverlayParkTimer();
     this.settingsClosing = true;
     this.settingsClosingByUser = byUser;
     // R27-1：关闭设置即取消共享设置面缺席兜底 / 掉落接管窗口（重开重新计时）。
     this.endSettingsSharedProbeWindow();
     // R28-1 同口径：关闭即发停放停表信号，SettingsPane / C 在关闭动画期间立刻停止轮询与补拍；
-    // 收尾卸载时随即清回 false（没有停放暖实例，暖池状态机保持 idle）。
+    // 收口决定停放时信号保持 true（原位透明停放），卸载时清回 false（不留下隐藏暖树）。
     publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), true));
     if (byUser) { this.settingsUserCloseEpoch += 1; }
     this.settingsRestoreVersion++;
@@ -11679,33 +11904,88 @@ struct DesktopWorkspace {
     }, duration);
   }
 
-  /** R37-1：关闭动画收口：卸载整棵 overlay（可见态结束，不保留隐藏树）并走既有 settingsDismissed 收尾。 */
+  /**
+   * R37-1 / R38-1：关闭动画收口。
+   * 满足 R28-1 停放全部闸门（真实第三方兼容 / 前台可见 / 同宿主 / 同 owner / 同插件代次 / C 已回报过 /
+   * 非跳 Web 设置 / 本轮未被释放作废）⇒ 同一 overlay 同一 C 原位 opacity(0) 透明停放 45s（停表信号
+   * 保持 true；整棵子树退出 Tab / 读屏 / 命中；超时由 scheduleSettingsOverlayParkExpiry 释放卸载）；
+   * 否则整棵卸载并清回停表信号（不留隐藏树 / 不保留预热树）再走既有 settingsDismissed 收尾。
+   */
   private finishVisibleSettingsOverlayDismiss(): void {
     if (this.settingsOverlayState !== 'closing') { return; }
     this.clearSettingsOverlayCloseTimer();
+    this.clearSettingsOverlayParkTimer();
     this.settingsOverlayCloseSerial++;
+    const sharedProbeReported: boolean = this.settingsSharedProbeReported;
+    const keepAlive: boolean = !this.settingsOverlayPoisoned && shouldKeepDesktopSettingsSurfacePool({
+      compatibleClientPlugins: this.compatibleClientPlugins,
+      pageActive: this.pageActive,
+      pageVisible: this.pageVisible,
+      hostUrl: this.hostUrl,
+      pooledHostUrl: this.settingsOverlayHostUrl,
+      ownerEpoch: this.settingsOwnerEpoch,
+      pooledOwnerEpoch: this.settingsOverlayOwnerEpoch,
+      pluginRevision: this.settingsPoolPluginRevision,
+      pooledPluginRevision: this.settingsOverlayPluginRevision,
+      sharedProbeReported: sharedProbeReported,
+      sharedProbeFallback: this.settingsSharedProbeFallback,
+      leavingToWeb: this.settingsWebSection.length > 0 || this.settingsWebIntent.length > 0,
+      poolReadyToPark: true
+    });
+    this.settingsOverlayPoisoned = false;
+    this.settingsDismissed();
+    if (keepAlive) {
+      // R38-1：同一 overlay / 同一 C 原位透明停放（保持挂载 / 布局；opacity 0 + 不命中 / 不聚焦 / 不读屏；
+      // 停表信号保持 true，C 停表 / 停轮询直到 45s 内重开复用或超时卸载）。
+      this.settingsOverlayState = 'parked';
+      this.settingsOverlayShown = false;
+      this.settingsOverlayClosing = false;
+      this.scheduleSettingsOverlayParkExpiry();
+      return;
+    }
+    // 不满足停放闸门：整棵卸载（不留隐藏根 / 不保留预热树），清回停表信号并作废命令。
+    this.clearSettingsOverlayPrewarmTimer();
     this.settingsOverlayState = 'idle';
     this.settingsOverlayMounted = false;
     this.settingsOverlayShown = false;
     this.settingsOverlayClosing = false;
     this.settingsOverlayParams = undefined;
     this.settingsOverlayBridge.reset();
+    this.settingsOverlayHostUrl = '';
+    this.settingsOverlayOwnerEpoch = -1;
+    this.settingsOverlayPluginRevision = -1;
     publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
     publishSettingsSurfacePoolCommand('');
-    this.settingsDismissed();
   }
 
-  /** R37-1：页面销毁时撤销 overlay 登记与停表信号（不触碰暖池；暖池释放仍由 aboutToDisappear 原链负责）。 */
+  /** R38-1：原位透明停放 45s 超时（等效 R28-1 暖池 keep-alive / AppStorage 覆盖键同口径），到点释放卸载。 */
+  private scheduleSettingsOverlayParkExpiry(): void {
+    this.clearSettingsOverlayParkTimer();
+    const serial: number = this.settingsOverlayParkSerial;
+    this.settingsOverlayParkTimer = setTimeout((): void => {
+      this.settingsOverlayParkTimer = -1;
+      if (serial !== this.settingsOverlayParkSerial || this.settingsOverlayState !== 'parked') { return; }
+      this.releaseSettingsOverlay('timeout');
+    }, this.settingsPoolKeepAliveMs());
+  }
+
+  /** R37-1 / R38-1：页面销毁时撤销 overlay 登记 / 所有定时器 / 停表信号（不触碰暖池；暖池释放仍由 aboutToDisappear 原链负责）。 */
   private teardownVisibleSettingsOverlay(): void {
     this.clearSettingsOverlayCloseTimer();
+    this.clearSettingsOverlayPrewarmTimer();
+    this.clearSettingsOverlayParkTimer();
     this.settingsOverlayCloseSerial++;
     if (this.settingsOverlayState !== 'idle') {
       this.settingsOverlayState = 'idle';
       this.settingsOverlayMounted = false;
       this.settingsOverlayShown = false;
       this.settingsOverlayClosing = false;
+      this.settingsOverlayPoisoned = false;
       this.settingsOverlayParams = undefined;
       this.settingsOverlayBridge.reset();
+      this.settingsOverlayHostUrl = '';
+      this.settingsOverlayOwnerEpoch = -1;
+      this.settingsOverlayPluginRevision = -1;
       publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
       publishSettingsSurfacePoolCommand('');
     }
@@ -11716,8 +11996,9 @@ struct DesktopWorkspace {
     this.clearDirectWorkspaceBodyHandoff();
     // 无显式分区（侧栏/菜单/快捷键入口）一律落在第一项「账号与余额」；显式入口（模型、插件、通知卡等）仍直达目标分区。
     this.settingsSection = section.length > 0 ? section : 'account';
-    // R37-1：页面树「仅可见态」overlay 承载（常量开关；默认保持 bindSheet 以保留 R28-1 暖池）。
-    // 命中时由 overlay 路径完成打开状态登记；未启用 / 状态不满足 / 异常时返回 false 继续下方 bindSheet 路径。
+    // R37-1 / R38-1：页面树 overlay 承载（默认开启；R38-1 起空闲 opacity(0) 预热 + 关闭后透明停放）。
+    // 命中时由 overlay 路径完成打开状态登记（含复用已预热 / 停放的同一 overlay 同一 C）；
+    // 未启用 / 状态不满足 / 异常时返回 false 继续下方 bindSheet 路径（不产生双 C）。
     if (this.tryOpenVisibleSettingsOverlay()) { return; }
     this.settingsOpen = true;
     // R27-1：重开设置重新走共享设置面首开窗口（关闭销毁后重开重置，不沿用上一轮在场 / 兜底状态）。
@@ -11782,8 +12063,12 @@ struct DesktopWorkspace {
   }
 
   private closeSettings(byUser: boolean = false): void {
-    // R37-1：页面树可见态 overlay 打开时走独立关闭动画与卸载收口（不触碰 R28-1 暖池）。
-    if (this.settingsOverlayState !== 'idle') { this.closeVisibleSettingsOverlay(byUser); return; }
+    // R37-1 / R38-1：页面树 overlay 处于可见 / 关闭动画时走独立关闭动画与停放 / 卸载收口（不触碰 R28-1 暖池）；
+    // 透明预热 / 停放态并非「设置已打开」，不进入关闭流程。
+    if (this.settingsOverlayState === 'open' || this.settingsOverlayState === 'closing') {
+      this.closeVisibleSettingsOverlay(byUser);
+      return;
+    }
     const content = this.settingsSurface;
     if (content === undefined || this.settingsClosing) { return; }
     this.settingsClosing = true;
@@ -17133,8 +17418,9 @@ struct DesktopWorkspace {
             if (visit === this.externalDirectoryVisit) { this.closeExternalDirectory(); }
           } })
       }
-      // R37-1：页面树「仅可见态」设置 overlay：仅在打开（含关闭动画）期间挂载，关闭动画结束即卸载。
-      // 不隐藏、不常驻、不预热；默认开关关闭时此分支永不挂载（设置走既有 R28-1 bindSheet）。
+      // R37-1 / R38-1：页面树设置 overlay：R38-1 起真实第三方兼容 + 就绪 / 可见时先以 opacity(0) 空闲
+      // 预热（保持挂载 / 布局，根层不可命中 / 不可聚焦 / 不可读屏，非模态隔离），首开复用同一 overlay /
+      // 同一 C 变可见；关闭后满足 R28 闸门则原位透明停放 45s 再卸载，否则立即卸载（不保留隐藏树）。
       if (this.settingsOverlayMounted) {
         DesktopSettingsOverlay({
           bridge: this.settingsOverlayBridge,
