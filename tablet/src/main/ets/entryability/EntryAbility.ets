@@ -31,7 +31,7 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, ConfigurationConstant, contextConstant, StartOptions, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -3282,15 +3282,15 @@ export default class EntryAbility extends UIAbility {
         moduleName: this.context.abilityInfo.moduleName
       };
       /*
-       * 【2026-12-07 启动闪双窗修复】裸 startAbility 会让 PetAbility 的宿主主窗按系统
-       * 默认尺寸先显示出来（直到 setup() 才缩成 24×24），启动期闪出第二个整窗。
-       * STARTUP_HIDE 让宿主窗起即隐藏，由 PetAbility.setup() 在缩窗、摆位完成后自行
-       * showWindow（与 StatusBarTray.hold 拉托盘后台 Ability 的既有写法同一模式）。
+       * 【2026-12-18 自动拉起修复】这里曾用 StartOptions.startupVisibility = STARTUP_HIDE
+       * 来避免启动闪双窗，但没有同时给 processMode。平台 NAPI 解析 StartOptions 时，
+       * 只要出现 startupVisibility 就要求同时有 processMode（UnwrapProcessOptions），
+       * 缺了会同步抛 invalid startOptions，被外层 catch 吞成「dsh-pet 桌面宿主启动异常」，
+       * PetAbility 永远拉不起来。ProcessMode 的公开取值都会新建进程或绑定托盘，而
+       * PetAbility 必须与 EntryAbility 同进程共享 AppStorage（dshLastHostUrl/dshLastHostToken），
+       * 所以这里退回裸 Want 启动。防闪双窗需另做跨进程 URL/Token 传递后再启用 STARTUP_HIDE。
        */
-      const options: StartOptions = {
-        startupVisibility: contextConstant.StartupVisibility.STARTUP_HIDE
-      };
-      this.context.startAbility(want, options).then((): void => {
+      this.context.startAbility(want).then((): void => {
         hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
       }).catch((e: BusinessError): void => {
         this.petStarted = false;
@@ -3298,7 +3298,8 @@ export default class EntryAbility extends UIAbility {
       });
     } catch (e) {
       this.petStarted = false;
-      hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常');
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常：%{public}d %{public}s', err.code, err.message);
     }
   }
 
