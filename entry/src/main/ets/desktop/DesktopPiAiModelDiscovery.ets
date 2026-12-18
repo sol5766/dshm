@@ -358,10 +358,10 @@ export struct DesktopPiAiModelDiscovery {
               this.queryChanged(text);
             })
           Button(this.allVisibleSelected() ? $r('app.string.desktop_model_discover_deselect_all') :
-            $r('app.string.desktop_model_discover_select_all'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            $r('app.string.desktop_model_discover_select_all'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopModelDiscoverySelectVisible').height(34).fontSize(Fs.COMPACT)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .enabled(this.visibleCandidates.length > 0).onClick((): void => { this.selectVisible(); }).hoverEffect(HoverEffect.Auto)
+            .enabled(this.visibleCandidates.length > 0).onClick((): void => { this.selectVisible(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }.width('100%').margin({ bottom: 6 })
       }.width('100%').padding({ left: 24, right: 24, top: 8 })
       if (this.visibleCandidates.length === 0) {

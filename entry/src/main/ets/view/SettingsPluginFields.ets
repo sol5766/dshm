@@ -17,7 +17,7 @@
  * 不必重建整组，键盘焦点与滚动位置也不动。
  */
 
-import { Fs, PluginItem, SettingGroup, SettingItem, SettingKind, SettingValueType, Sp } from 'appstate';
+import { Fs, PluginItem, Radius, SettingGroup, SettingItem, SettingKind, SettingValueType, Sp } from 'appstate';
 import { SettingRow } from './SettingRow';
 
 /** 一个可原生呈现的插件设置分组 */
@@ -298,7 +298,7 @@ export struct SettingsPluginFields {
             .onClick((): void => {
               this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
               this.selectedGroup = '';
-            })
+            }).borderRadius(Radius.M)
           /*
            * 选中组直接渲一次，不再套 `ForEach(selectedGroups())`：组键不变时生成器
            * 不重跑，会一直显示选中当时的旧快照。字段行仍按 `item.key` 常驻，
@@ -356,7 +356,7 @@ export struct SettingsPluginFields {
               .onClick((): void => {
                 this.fieldsScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
                 this.selectedGroup = group.title;
-              })
+              }).borderRadius(Radius.M)
           }, (group: DesktopPluginFieldGroup): string => group.title)
         }
       }

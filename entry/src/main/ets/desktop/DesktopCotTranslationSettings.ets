@@ -239,10 +239,10 @@ export struct DesktopCotTranslationSettings {
       Text(label).fontSize(Fs.COMPACT).layoutWeight(1)
       if (this.overridden(field)) {
         Text($r('app.string.desktop_cot_translation_overridden')).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
-        Button($r('app.string.desktop_cot_translation_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_cot_translation_reset'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCotTranslationReset-' + field).enabled(this.canEdit())
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.reset(field); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.reset(field); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
     }.width('100%').constraintSize({ minHeight: 32 })
   }
@@ -267,9 +267,9 @@ export struct DesktopCotTranslationSettings {
         LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
       } else if (this.document === undefined || this.limits === undefined) {
         this.Note($r('app.string.desktop_cot_translation_unavailable'), 'desktopCotTranslationUnavailable')
-        Button($r('app.string.desktop_plugin_authority_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_plugin_authority_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCotTranslationRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.load(true); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.load(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
       if (this.document !== undefined) {
         if (!this.writable) { this.Note($r('app.string.desktop_cot_translation_read_only'), 'desktopCotTranslationReadOnly') }

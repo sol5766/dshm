@@ -389,7 +389,7 @@ export struct DesktopArtifactsPane {
       // :3 单文件 `data-single` 外框 border-l1、
       // :4 `.header{height:60px;padding:8px 10px;gap:10;background:card-fill}`、:9 hover `card-fill-hover`、
       // :13 40×40 底板 `border-l1`、:15 `.title{13/20/500}`、:16 计数 10/16 tertiary、:47 chevron 14 → 头部定高 60、8·10 内边距、图标上底板。
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 10 }) {
           Stack({ alignContent: Alignment.Center }) {
             Image(desktopFileTypeIcon(summary.files[0]?.path ?? '')).width(20).height(20).supportSvg2(true)
@@ -414,14 +414,14 @@ export struct DesktopArtifactsPane {
       .backgroundColor(this.hoverChangeHeader ? $r('app.color.desktop_card_fill_hover') : $r('app.color.desktop_card_fill'))
       .hoverEffect(HoverEffect.None)
       .onHover((isHover: boolean): void => { this.hoverChangeHeader = isHover; })
-      .accessibilityDescription($r('app.string.desktop_artifacts_open_review')).onClick((): void => { this.openReview(0); })
+      .accessibilityDescription($r('app.string.desktop_artifacts_open_review')).onClick((): void => { this.openReview(0); }).borderRadius(Radius.M)
       if (summary.total > 1) {
         Column() {
           ForEach(this.expandedChanges ? summary.files : summary.files.slice(0, COLLAPSED_FILES),
             (file: DesktopChangedFile, index: number): void => {
               // WebUI ChangedFiles.module.css:33 `.row{min-height:24px;padding:7px 18px 7px 14px;font:11/18;color:label-tertiary}`、
               // :34,37 hover/focus `interactive-bg-hover`、:41 `.path{12px}`、:42 计数 11 → 行高 30→32（7+18+7）、左 14 右 18、路径 12/18 tertiary、计数 11。
-              Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 Row({ space: 8 }) {
                   Text(file.display).fontSize(Fs.CAPTION).lineHeight(CHANGE_ROW_LINE).fontColor($r('sys.color.font_tertiary')).maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
@@ -445,12 +445,12 @@ export struct DesktopArtifactsPane {
                 }
               })
               .accessibilityDescription($r('app.string.desktop_artifacts_view_change', file.display))
-              .onClick((): void => { this.openReview(index); })
+              .onClick((): void => { this.openReview(index); }).borderRadius(Radius.M)
             }, (file: DesktopChangedFile): string => file.path)
         }.width('100%').border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
         if (summary.files.length > COLLAPSED_FILES) {
           // WebUI ChangedFiles.module.css:43-46 展开钮 padding 10 18 10 14、12/18 tertiary、hover `interactive-bg-hover`。
-          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Text(this.expandedChanges ? $r('app.string.desktop_artifacts_collapse') :
               $r('app.string.desktop_artifacts_all_files', summary.files.length))
               .fontSize(Fs.CAPTION).lineHeight(CHANGE_ROW_LINE).fontColor($r('sys.color.font_tertiary'))
@@ -465,7 +465,7 @@ export struct DesktopArtifactsPane {
           .accessibilitySelected(this.expandedChanges)
           .accessibilityStateDescription(this.expandedChanges ?
             $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
-          .onClick((): void => { this.expandedChanges = !this.expandedChanges; })
+          .onClick((): void => { this.expandedChanges = !this.expandedChanges; }).borderRadius(Radius.M)
         }
       }
     }
@@ -510,7 +510,7 @@ export struct DesktopArtifactsPane {
     // 卡定高 60、8·10 内边距、r16 + 0.5 描边、底色 card_fill，图标加 40×40 底板。
     // 高度用 minHeight 60 而非定高：本仓无目录时说明允许 2 行（:443），定高 60 会裁掉第二行。
     Row({ space: 10 }) {
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 10 }) {
           Stack({ alignContent: Alignment.Center }) {
             Image(desktopFileTypeIcon(file.path)).width(20).height(20).supportSvg2(true)
@@ -615,13 +615,13 @@ export struct DesktopArtifactsPane {
       if ((this.artifacts?.files.length ?? 0) > COLLAPSED_FILES) {
         Button(this.expandedFiles ? $r('app.string.desktop_artifacts_collapse') :
           $r('app.string.desktop_artifacts_all_files', this.artifacts?.files.length ?? 0),
-          { buttonStyle: ButtonStyleMode.TEXTUAL })
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           // WebUI Deliverables `aria-expanded`：展开态语义独立播报，不重复可见文案+计数。
           .focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilitySelected(this.expandedFiles)
           .accessibilityStateDescription(this.expandedFiles ?
             $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
-          .onClick((): void => { this.toggleDeliveredExpanded(); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.toggleDeliveredExpanded(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
     }
     .width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)

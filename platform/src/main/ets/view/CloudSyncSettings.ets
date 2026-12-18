@@ -319,6 +319,7 @@ struct AccountIntro {
           .onClick((): void => {
             this.onLogin();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.M)
 
         /*
          * 【文案为什么必须准确（docs/322 方案 C）】静默登录**没有**协议勾选这一步
@@ -926,6 +927,7 @@ export struct CloudSyncSettings {
             .onClick((): void => {
               this.goBack();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M)
           Text($r('app.string.platform_sync_title'))
             .fontSize(Fs.TITLE_S)
             .fontWeight(FontWeight.Medium)
@@ -1011,6 +1013,7 @@ export struct CloudSyncSettings {
                       this.refresh();
                       this.setNotice(this.tr($r('app.string.platform_sync_signed_out')), false);
                     })
+                    .type(ButtonType.Normal).borderRadius(Radius.M)
                 }
                 /*
                  * 云服务状态：**只陈述实测结果**。
@@ -1080,6 +1083,7 @@ export struct CloudSyncSettings {
                     .onClick((): void => {
                       this.syncNow();
                     })
+                    .type(ButtonType.Normal).borderRadius(Radius.M)
                 }
 
                 SettingLine({
@@ -1098,6 +1102,7 @@ export struct CloudSyncSettings {
                     .onClick((): void => {
                       this.pullNow();
                     })
+                    .type(ButtonType.Normal).borderRadius(Radius.M)
                 }
               }
 
@@ -1218,6 +1223,7 @@ export struct CloudSyncSettings {
                     .onClick((): void => {
                       this.checkPlugins();
                     })
+                    .type(ButtonType.Normal).borderRadius(Radius.M)
                 }
                 /* 勾选列表：只在检查出缺失项时出现 */
                 if (this.pluginCandidates.length > 0) {
@@ -1276,6 +1282,7 @@ export struct CloudSyncSettings {
                       .onClick((): void => {
                         this.installPlugins();
                       })
+                      .type(ButtonType.Normal).borderRadius(Radius.M)
                   }
                 }
               }

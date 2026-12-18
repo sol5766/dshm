@@ -10,7 +10,7 @@ import { DesktopLoadingOutline } from './DesktopLoadingOutline';
 import { DesktopReasoningTranslation } from './DesktopReasoningTranslation';
 import type { DesktopReasoningTranslationView } from './DesktopReasoningTranslation';
 import type { DesktopTypography } from './DesktopTheme';
-import { Fs } from 'appstate';
+import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 
 @Component
@@ -141,11 +141,11 @@ export struct DesktopReasoningBody {
         Flex({ alignItems: ItemAlign.Center, wrap: FlexWrap.Wrap,
           space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) } }) {
           Button(this.original || this.view?.failed ? $r('app.string.desktop_reasoning_show_translation') :
-            $r('app.string.desktop_reasoning_show_original'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            $r('app.string.desktop_reasoning_show_original'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopReasoningTranslationToggle').height(28).fontSize(Fs.COMPACT).padding({ left: 0, right: 8 })
             .fontColor($r('sys.color.font_tertiary')).enabled(this.view?.failed !== true)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.original = !this.original; }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.original = !this.original; }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
           if (this.view?.pending) {
             Row() {
               DesktopLoadingOutline({ iconEdge: 14, tint: $r('sys.color.font_primary') })
@@ -154,10 +154,10 @@ export struct DesktopReasoningBody {
           if (this.view?.failed) {
             Text($r('app.string.desktop_reasoning_translation_failed')).key('desktopReasoningTranslationFailed')
               .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
-            Button($r('app.string.desktop_reasoning_translation_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_reasoning_translation_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopReasoningTranslationRetry').height(28).fontSize(Fs.COMPACT)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
           }
         }.width('100%').constraintSize({ minHeight: 28 }).margin({ bottom: 4 })
       }

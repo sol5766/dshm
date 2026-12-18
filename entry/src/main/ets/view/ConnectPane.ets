@@ -114,7 +114,7 @@ export struct ConnectPane {
         .enabled(!this.busy && this.address.trim().length > 0)
         .onClick(() => {
           this.onSubmit();
-        })
+        }).borderRadius(Radius.M)
 
       if (this.resultText.length > 0) {
         this.resultBlock()
@@ -211,7 +211,7 @@ export struct ConnectPane {
         .enabled(this.discoveryAvailable && !this.busy)
         .onClick(() => {
           this.onStartDiscovery();
-        })
+        }).borderRadius(Radius.M)
     }
     .width('100%')
     .padding(Sp.M)

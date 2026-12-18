@@ -722,13 +722,13 @@ export struct DesktopProcessPane {
             .fontSize(Fs.CAPTION).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         } else {
           Button(file.moveTo === undefined ? file.path : file.path + ' → ' + file.moveTo,
-            { buttonStyle: ButtonStyleMode.TEXTUAL })
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key(key + '-Open').height(26).layoutWeight(1).fontSize(Fs.CAPTION).padding(0)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               const path = file.moveTo ?? file.path;
               this.onFile(path, desktopFileName(path));
-            }).hoverEffect(HoverEffect.Auto)
+            }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
         }
         if (file.added > 0) {
           Text('+' + file.added.toString()).fontSize(Fs.MICRO).fontColor($r('app.color.desktop_diff_add_count'))
@@ -806,9 +806,9 @@ export struct DesktopProcessPane {
       .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
       .backgroundColor($r('app.color.markdown_code_block_fill')).margin({ top: 4, bottom: 4, left: 4 })
       if (!this.localOnly && this.filePath(row)) {
-        Button($r('app.string.desktop_process_open_file'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_process_open_file'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.open(row); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.open(row); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
     }.alignItems(HorizontalAlign.Start).width('100%')
   }
@@ -854,7 +854,7 @@ export struct DesktopProcessPane {
   @Builder
   private ReceiptHeader(callId: string, receipt: DesktopTimelineReceipt) {
     Row({ space: 3 }) {
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_timeline_icon')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
           Text($r('app.string.desktop_timeline_receipt_update')).fontSize(Fs.COMPACT).maxLines(1)
@@ -893,7 +893,7 @@ export struct DesktopProcessPane {
         Text(this.receiptTime(receipt)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
       }.width('100%').padding({ left: 8, right: 8, bottom: 4 })
       ForEach(receipt.tasks, (task: DesktopTimelineReceiptTask): void => {
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 8 }) {
             this.ReceiptIcon(task.status)
             Column({ space: 2 }) {
@@ -914,12 +914,12 @@ export struct DesktopProcessPane {
         .onClick((): void => { this.onTimelineReceipt(receipt.tree, task.id); }).hoverEffect(HoverEffect.Auto)
       }, (task: DesktopTimelineReceiptTask): string => task.id)
       if (receipt.total > receipt.tasks.length) {
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 4 }) {
             Text($r('app.string.desktop_timeline_receipt_more', receipt.total - receipt.tasks.length)).fontSize(Fs.CAPTION)
             Image($r('app.media.dsh_browser_right_up_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
           }
-        }.height(28).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); }).hoverEffect(HoverEffect.Auto)
+        }.height(28).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
       }
     }.width('100%').padding(4).borderRadius(Radius.S).alignItems(HorizontalAlign.Start)
     .backgroundColor($r('app.color.workspace_panel'))
@@ -983,7 +983,7 @@ export struct DesktopProcessPane {
 
   @Builder
   private QuestionPanelAction(id: string) {
-    Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 4 }) {
         Image($r('app.media.dsh_question_outline')).width(14).height(14).supportSvg2(true)
           .draggable(false).accessibilityLevel('no')
@@ -1054,7 +1054,7 @@ export struct DesktopProcessPane {
   private GenericStep(row: DesktopToolStep) {
     Column({ space: 3 }) {
       Row({ space: 4 }) {
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           // DisclosureRow：24+delta 行高、16+delta 图标槽内 14+delta 图形、6 槽后距、
           // 标题/摘要吃 secondary 档（min(body−1, max(13, body−2))）。
           // hover 着色在 DesktopProcessStepRow 内部（仅本行 @State），父层不再共享 hoveredRow。
@@ -1139,7 +1139,7 @@ export struct DesktopProcessPane {
   build() {
     Column() {
       if (this.grouped) {
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.GroupHeader(this.processHeader())
         }.key('desktopProcessGroup-' + (this.group?.id ?? ''))
           // ChatGroupSeat.module.css:10-11,98-100：`.title` 无底线；仅展开时补 8px 底部内距。

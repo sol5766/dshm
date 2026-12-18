@@ -323,7 +323,7 @@ function runSelfTest() {
     ['Onboarding 主按钮退回品牌蓝', (s) => ({ ...s, onboarding: s.onboarding.replace("$r('app.color.desktop_action_fill')", "$r('sys.color.brand')") }), /\[I\]/],
     ['OnboardingLayer 加载不播报', (s) => ({ ...s, onboardingLayer: s.onboardingLayer.replace("@Prop @Watch('announceView') view", '@Prop view') }), /\[I\]/],
     ['账户等待钮 spinner 白色', (s) => ({ ...s, account: s.account.replace("DesktopLoadingOutline({ tint: $r('app.color.desktop_surface_label_primary_foreground') })", 'DesktopLoadingOutline()') }), /\[J\]/],
-    ['CUA 退回 EMPHASIZED', (s) => ({ ...s, cua: s.cua.replace('Button({ buttonStyle: ButtonStyleMode.NORMAL }) {', 'Button({ buttonStyle: ButtonStyleMode.EMPHASIZED }) {') }), /\[K\]/],
+    ['CUA 退回 EMPHASIZED', (s) => ({ ...s, cua: s.cua.replace('Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {', 'Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED }) {') }), /\[K\]/],
     ['云同步通知不播报', (s) => ({ ...s, cloud: s.cloud.replace("@State @Watch('noticeChanged') private notice", '@State private notice') }), /\[L\]/],
     ['连接器失败未关联', (s) => ({ ...s, connector: s.connector.replace("      .accessibilityDescription(this.account?.failure ?? '')\n", '') }), /\[M\]/],
     ['动作卡 problem 不播报', (s) => ({ ...s, action: s.action.replace("@State @Watch('problemChanged') private problem", '@State private problem') }), /\[N\]/],

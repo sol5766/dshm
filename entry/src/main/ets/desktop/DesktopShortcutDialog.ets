@@ -507,16 +507,16 @@ struct DesktopShortcutReference {
           // E2 D-M7：清除 / 复位与录制器同排、间距 8（Reference.module.css:214 .inlineControls gap:8），
           // 动作字 12 号 tertiary（:215 .inlineAction 12/18 tertiary）。
           Row({ space: 8 }) {
-            Button(this.text('reset'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
+            Button(this.text('reset'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.modified)
               .key('desktopShortcutRestore').focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.saveRow(row.id); }).hoverEffect(HoverEffect.Auto)
-            Button(this.text('clear'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
+              .onClick((): void => { this.saveRow(row.id); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            Button(this.text('clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.binding.code !== 0)
               .key('desktopShortcutRemove').focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
             // E2 D-M7：录制器是 96 / 26 高 / r10 / 0.5 描边盒、12 号 secondary、模块底
             // （Reference.module.css:216 .recorder：min-width 96 / height 26 / padding 3 14 / border 0.5 l4 / radius 10 / bg module-platform）。
             Button(this.preview.length > 0 ? this.previewText() : this.text('record'),
@@ -562,17 +562,17 @@ struct DesktopShortcutReference {
         Text(this.text('record-help')).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
           .width('100%')
         if (this.needsReview) {
-          Button(this.text('review'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button(this.text('review'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutReviewLatest').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy && this.readable)
-            .onClick((): void => this.reviewLatest()).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => this.reviewLatest()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         } else if (this.retryBinding !== undefined) {
-          Button(this.text('retry-save'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button(this.text('retry-save'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutRetrySave').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy && this.readable)
-            .onClick((): void => this.retrySave(row.id)).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => this.retrySave(row.id)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }
       }
     }.width('100%')
@@ -682,10 +682,10 @@ struct DesktopShortcutReference {
         .fadingEdge(true)
         Row() {
           // E2 D-M4：底栏字 12/18（Reference.module.css:141-152 .footer）。
-          Button(this.text('reset-all'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopShortcutResetAll')
+          Button(this.text('reset-all'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopShortcutResetAll')
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).enabled(this.count > 0 && !this.busy && this.readable)
-            .onClick((): void => { this.openResetConfirmation(); })
+            .onClick((): void => { this.openResetConfirmation(); }).borderRadius(Radius.M)
           Blank().layoutWeight(1)
           if (this.count > 0) {
             Text(this.text('modified-count', this.count.toString())).fontSize(Fs.CAPTION)

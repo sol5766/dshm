@@ -98,7 +98,7 @@ export struct DesktopCommandPalette {
       }
       Row({ space: 2 }) {
         // WebUI MenuView.module.css `.item`：min-height 34、padding 6px 8px、13/20。
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
             Image(row.icon).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
             Text(row.title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary')).maxLines(1)
@@ -182,7 +182,7 @@ export struct DesktopCommandPalette {
                   Image($r('app.media.dsh_browser_chevron_right_outline')).width(10).height(10).supportSvg2(true)
                     .accessibilityLevel('no')
                 }
-                Button(crumb.label, { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20)
+                Button(crumb.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20)
                   .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(Radius.S)
                   .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(index < this.crumbs.length - 1)
                   .onClick((): void => { this.onCrumb(crumb.text); }).hoverEffect(HoverEffect.Auto)
@@ -215,18 +215,18 @@ export struct DesktopCommandPalette {
             Text(this.error || $r('app.string.desktop_skills_failed'))
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogError' : 'desktopSlashLoadError')
               .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
-            Button($r('app.string.desktop_common_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')
               .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.desktop_state_error_primary'))
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick(this.onRetry).padding(0).hoverEffect(HoverEffect.Auto)
+              .onClick(this.onRetry).padding(0).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
           .backgroundColor($r('app.color.desktop_surface_hover_danger'))
         } else if (!this.loading && this.rows.length === 0) {
           if (this.viewMode === 'model' && !this.filter.trim()) {
-            Button($r('app.string.desktop_chat_model_settings'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_chat_model_settings'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto)
+              .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           } else {
             Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') : $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(18)
               .fontColor($r('sys.color.font_tertiary')).padding(8)
@@ -257,7 +257,7 @@ export struct DesktopCommandPalette {
                       .margin({ top: index === 0 ? 0 : 3 })
                   }
                   // WebUI MenuView/ModelSelect 的选项是单行：13/20 label + 12/18 detail + 尾随 token。
-                  Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                  Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                     Row({ space: 6 }) {
                       if (row.section !== 'skill') {
                         if (this.viewMode === 'commands') {

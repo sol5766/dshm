@@ -368,7 +368,7 @@ if (process.argv.includes('--self-test')) {
     ['查看器去掉失败播报', (s) => ({ ...s, attachments: s.attachments.replace("this.announceState(picture === undefined ? $r('app.string.desktop_image_failed') : undefined);", '') }), /\[A2\]/],
     ['灯箱 Escape 跳过右键菜单', (s) => ({ ...s, markdown: s.markdown.replace('if (this.imageMenu.keyboard(event, this.transfer)) { return true; }\n    ', '') }), /\[A3\]/],
     ['归档 Escape 不守卫忙碌', (s) => ({ ...s, archive: s.archive.replace('if (this.busy) { return false; }\n    return desktopDialogEscapeClose', 'return desktopDialogEscapeClose') }), /\[A4\]/],
-    ['归档按钮丢焦点环', (s) => ({ ...s, archive: s.archive.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)\n      }.width(\'100%\').justifyContent(FlexAlign.End)', "}.width('100%').justifyContent(FlexAlign.End)") }), /\[A4\]/],
+    ['归档按钮丢焦点环', (s) => ({ ...s, archive: s.archive.replace('.focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.M)\n      }.width(\'100%\').justifyContent(FlexAlign.End)', ".borderRadius(Radius.M)\n      }.width('100%').justifyContent(FlexAlign.End)") }), /\[A4\]/],
     ['浏览器地址栏丢读屏名', (s) => ({ ...s, browser: s.browser.replace(".accessibilityText($r('app.string.desktop_browser_address'))", '') }), /\[B\]/],
     ['浏览器错误不去重', (s) => ({ ...s, browser: s.browser.replace('if (key !== this.announcedProblem) {', 'if (true) {') }), /\[B\]/],
     ['文件搜索框丢读屏名', (s) => ({ ...s, files: s.files.replace(".accessibilityText($r('app.string.desktop_file_results_placeholder'))\n        .padding({ left: 1, right: 1 })", '.padding({ left: 1, right: 1 })') }), /\[C\]/],

@@ -323,11 +323,11 @@ export struct DesktopInteractionPane {
         Text($r('app.string.desktop_plan_review_heading')).fontSize(Fs.SECONDARY)
           .lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('app.color.desktop_state_warn_primary'))
         Blank()
-        Button($r('app.string.desktop_plan_review_preview'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_plan_review_preview'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPlanReviewPreview').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
             const review = this.request?.planReview;
             if (review !== undefined) { this.onPlanPreview(review.document); }
-          }).hoverEffect(HoverEffect.Auto)
+          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         // 原版 `conversation.plan-review.actions`：只有第三方真实注册且有实测高度时才占位；
         // 没有注册时本支不构建，原生「讨论 / 批准」按钮保持原样（不降级、不遮挡）。
         if (this.pluginCompatible && this.pluginLaunchUrl.length > 0 && (this.request?.sessionId ?? '').length > 0) {

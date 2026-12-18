@@ -1,5 +1,5 @@
 import { accessibility } from '@kit.AccessibilityKit';
-import { followSessionAddress, followSubagentAddress, Fs } from 'appstate';
+import { followSessionAddress, followSubagentAddress, Fs, Radius } from 'appstate';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DESKTOP_PLAN_INVALID_ADDRESS, DESKTOP_PLAN_NOT_FOUND, desktopSubmittedPlanTitle, readDesktopPlan } from './DesktopPlan';
 import { desktopFocusBox } from './DesktopFocus';
@@ -153,10 +153,10 @@ export struct DesktopPlanPreviewPane {
               .key('desktopPlanPreviewFailureDetail').id('desktopPlanPreviewFailureDetail')
           }
           if (this.canRetry()) {
-            Button($r('app.string.desktop_plan_preview_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_plan_preview_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopPlanPreviewRetry').id('desktopPlanPreviewRetry')
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
         }.width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (!this.markdown) {

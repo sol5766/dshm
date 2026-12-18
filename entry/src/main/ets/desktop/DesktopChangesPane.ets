@@ -561,7 +561,7 @@ export struct DesktopChangesPane {
           Text(this.reviewTitle()).layoutWeight(1).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         } else {
-          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 4 }) {
               Text(this.selectedFile()?.display ?? '').fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
@@ -679,9 +679,9 @@ export struct DesktopChangesPane {
             .fontColor($r('sys.color.font_secondary'))
             .id(this.missing ? 'desktopReviewDiffMissing' : 'desktopReviewDiffError')
           if (this.error) {
-            Button(this.diffCopy().retry, { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button(this.diffCopy().retry, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .id('desktopReviewDiffRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
         }.padding(16)
       } else {

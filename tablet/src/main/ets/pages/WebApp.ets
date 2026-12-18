@@ -9360,6 +9360,7 @@ struct WebApp {
               .onClick(() => {
                 this.workspaceBrowserSwitchRoot(index);
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
           }, (root: WorkspaceBrowserRoot) => root.path)
         }
         .width('100%')
@@ -9415,6 +9416,7 @@ struct WebApp {
               .onClick(() => {
                 this.workspaceBrowserEnter(name);
               })
+              .type(ButtonType.Normal)
             }, (name: string) => name)
           }
           .width('100%')
@@ -9449,6 +9451,7 @@ struct WebApp {
             .onClick(() => {
               this.workspaceBrowserUp();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M)
           Button('新建目录')
             .layoutWeight(1)
             .labelStyle({
@@ -9468,6 +9471,7 @@ struct WebApp {
             .onClick(() => {
               this.workspaceBrowserCreate();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M)
         }
         .width('100%')
 
@@ -9491,6 +9495,7 @@ struct WebApp {
             .onClick(() => {
               this.closeWorkspaceBrowser({ path: null, error: '' });
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M)
           Button('就选这个目录')
             .layoutWeight(1)
             .labelStyle({
@@ -9508,6 +9513,7 @@ struct WebApp {
             .onClick(() => {
               this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M)
         }
         .width('100%')
       }
@@ -10103,6 +10109,7 @@ struct WebApp {
             .onClick(() => {
               this.retry();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M)
         }
         .width('100%')
         .height('100%')

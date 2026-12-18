@@ -281,7 +281,7 @@ export struct DesktopModelProviderRemoval {
         // WebUI `.deleteConfirm`（ModelsSection.module.css:147-162）：outline 变体，描边/文字
         // state-error-primary，悬停底 interactive-bg-hover-danger（desktop_surface_hover_danger）。
         Button(this.busy ? $r('app.string.desktop_model_provider_removal_deleting', target.label) :
-          $r('app.string.desktop_model_provider_removal_confirm', target.label), { buttonStyle: ButtonStyleMode.NORMAL })
+          $r('app.string.desktop_model_provider_removal_confirm', target.label), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopModelProviderRemovalConfirm').height(36).borderRadius(Radius.M)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .fontColor($r('app.color.desktop_state_error_primary'))

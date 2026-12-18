@@ -257,6 +257,7 @@ export struct FolderPicker {
               .onClick(() => {
                 this.goUp();
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
             Button('新建文件夹')
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
@@ -264,6 +265,7 @@ export struct FolderPicker {
               .onClick(() => {
                 this.create();
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
           }
           .width('100%')
 
@@ -275,6 +277,7 @@ export struct FolderPicker {
               .onClick(() => {
                 this.close();
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
             Button('就选这个文件夹')
               .layoutWeight(1)
               .onClick(() => {
@@ -282,6 +285,7 @@ export struct FolderPicker {
                 this.close();
                 this.onChoose(chosen);
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
           }
           .width('100%')
         }

@@ -384,11 +384,11 @@ export struct DesktopActionCardPane {
         .fontColor($r('sys.color.font_secondary')).margin({ top: 8 })
     }
     if (this.foldable(text, prefilled)) {
-      Button(this.foldLabel(prefilled), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button(this.foldLabel(prefilled), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .height(28).fontSize(Fs.CAPTION).margin({ top: 8 }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
           if (prefilled) { this.contentExpanded = !this.contentExpanded; }
           else { this.briefExpanded = !this.briefExpanded; }
-        }).hoverEffect(HoverEffect.Auto)
+        }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
     }
   }
 
@@ -534,7 +534,7 @@ export struct DesktopActionCardPane {
           Row({ space: 8 }) {
             Text($r('app.string.desktop_action_add_to')).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
               .fontColor($r('sys.color.font_secondary'))
-            Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
               Row({ space: 8 }) {
                 Text(this.placeText(this.location())).fontSize(Fs.COMPACT)
                 Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
@@ -542,7 +542,7 @@ export struct DesktopActionCardPane {
             }.key('desktopActionCardLocation').height(32).enabled(!this.busy)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText(this.addToText())
-              .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+              .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }.alignItems(VerticalAlign.Center)
           if (this.location() === 'custom') {
             // :25-28 `.customLocation` gap 6；textarea 8/10 内距、0.5 border-l4、radius-md=12、bg-layer-1、13/1.7、placeholder secondary。
@@ -584,9 +584,9 @@ export struct DesktopActionCardPane {
           .margin({ top: 16 }).padding({ top: 12 })
           .border(this.topRule())
         if (this.card.phase === 'installed' || this.card.phase === 'kept') {
-          Button($r('app.string.desktop_action_view_in_web'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.COMPACT)
+          Button($r('app.string.desktop_action_view_in_web'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.COMPACT)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .margin({ top: 8 }).onClick(this.onWeb).hoverEffect(HoverEffect.Auto)
+            .margin({ top: 8 }).onClick(this.onWeb).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }
       }
     }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
@@ -646,9 +646,9 @@ export struct DesktopActionCardPane {
           Text($r('app.string.desktop_action_scope')).fontSize(Fs.CAPTION).lineHeight(ACTION_HEADER_LINE).layoutWeight(1)
             .fontColor($r('sys.color.font_secondary'))
           if (this.lookup && this.lookup !== 'loading' && this.lookup !== 'available') {
-            Button($r('app.string.desktop_action_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopActionCardRetryLookup')
+            Button($r('app.string.desktop_action_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopActionCardRetryLookup')
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .enabled(!this.busy).onClick((): void => { this.describe(); }).hoverEffect(HoverEffect.Auto)
+              .enabled(!this.busy).onClick((): void => { this.describe(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
           this.Action('dismiss')
           if (!this.lookup || this.lookup === 'loading' || this.lookup === 'available') {

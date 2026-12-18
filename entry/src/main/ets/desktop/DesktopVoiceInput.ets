@@ -278,7 +278,7 @@ export struct DesktopVoiceInput {
           this.Action($r('app.media.dsh_cordis_stop_fill'), 'desktopVoiceFinish',
             $r('app.string.desktop_voice_finish'), (): void => { this.finish(); }, 14)
         } else if (this.phase === 'feedback' && this.pending.length > 0) {
-          Button($r('app.string.desktop_voice_insert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_voice_insert'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .height(30).padding({ left: 4, right: 4 }).borderRadius(7).fontSize(Fs.CAPTION)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontColor($r('app.color.desktop_surface_label_primary'))

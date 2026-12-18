@@ -245,9 +245,9 @@ export struct DesktopVoiceSettingsMicrophone {
       } else if (this.problem !== '') {
         Row({ space: 8 }) {
           Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
-          Button($r('app.string.desktop_voice_preview_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_voice_preview_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopVoicePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.preview(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.preview(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }.width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

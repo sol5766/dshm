@@ -251,7 +251,7 @@ export struct PiAiProviderSheet {
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityStateDescription(this.advanced ?
             $r('app.string.desktop_a11y_workspace_row_expanded') : $r('app.string.desktop_a11y_workspace_row_collapsed'))
-          .onClick((): void => { this.advanced = !this.advanced; })
+          .onClick((): void => { this.advanced = !this.advanced; }).borderRadius(Radius.M)
         Column({ space: 14 }) {
           this.baseURLField()
           this.RetryField()
@@ -299,19 +299,19 @@ export struct PiAiProviderSheet {
             .key('desktopPiAiProviderCancel').layoutWeight(1).enabled(!this.inline || (!this.busy && !this.discovering))
             .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('sys.color.font_primary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.onClose(); })
+            .onClick((): void => { this.onClose(); }).borderRadius(Radius.M)
           Button(this.isCreate()
             ? $r('app.string.settings_provider_add') : $r('app.string.settings_provider_save'), { type: ButtonType.Normal })
             .key('desktopPiAiProviderSubmit').layoutWeight(1).enabled(this.canSubmit())
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.onSubmit(); })
+            .onClick((): void => { this.onSubmit(); }).borderRadius(Radius.M)
         }.width('100%')
       }
       if (!this.inline && this.mode === PiAiSheetMode.EDIT) {
         Button($r('app.string.settings_provider_delete'), { type: ButtonType.Normal }).width('100%').enabled(!this.busy && !this.discovering)
           .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('app.color.desktop_state_error_primary'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.onDelete(); })
+          .onClick((): void => { this.onDelete(); }).borderRadius(Radius.M)
       }
     }.width('100%').padding(this.fieldsPadding()).borderRadius(Radius.L)
       .backgroundColor($r('app.color.desktop_surface_layer2'))
@@ -765,7 +765,7 @@ export struct PiAiProviderSheet {
         Button(protocolLabel(this.draft.api), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderProtocol').width('100%').enabled(!this.locked && !this.busy && !this.profileCommitted)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))
+          .bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M)
       } else {
         ForEach(this.protocols, (api: string) => {
           Row({ space: Sp.S }) {
@@ -829,7 +829,7 @@ export struct PiAiProviderSheet {
           .enabled(this.catalogWritable && this.canChangeModelFields() && !this.discovering)
           .onClick((): void => {
             if (this.catalogWritable && this.canChangeModelFields() && !this.discovering) { this.onRestoreModels(); }
-          })
+          }).borderRadius(Radius.M)
       }
     }.width('100%')
     if ((this.catalogStandard || this.isInlineEdit()) && this.draft.models.length === 0) {
@@ -887,7 +887,7 @@ export struct PiAiProviderSheet {
         .key('desktopPiAiProviderModelAdd').width('100%').enabled(this.canChangeModelFields() && !this.discovering)
         .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('sys.color.font_primary'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.onAddModel(); })
+        .onClick((): void => { this.onAddModel(); }).borderRadius(Radius.M)
     }
   }
 
@@ -933,7 +933,7 @@ export struct PiAiProviderSheet {
         Button($r('app.string.desktop_model_provider_editor_key_clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderKeyClear').height(28).fontSize(Fs.CAPTION).enabled(this.canTypeExistingKey())
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.clearExistingKey(); })
+          .onClick((): void => { this.clearExistingKey(); }).borderRadius(Radius.S)
       }
       if (this.existingKeyClearPending || this.existingKeyClearApplied) {
         Text(this.existingKeyClearApplied ? $r('app.string.desktop_model_provider_editor_key_clear_applied') :

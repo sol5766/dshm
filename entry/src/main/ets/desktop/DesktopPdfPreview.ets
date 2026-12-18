@@ -37,9 +37,9 @@ export struct DesktopPdfPreview {
         Column({ space: 12 }) {
           Text($r('app.string.desktop_pdf_unavailable')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           if (this.onOpenSystem !== undefined) {
-            Button($r('app.string.desktop_pdf_open_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_pdf_open_system'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopPdfOpenSystem').focusOnTouch(false).focusBox(desktopFocusBox())
-              .onClick((): void => this.onOpenSystem?.()).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => this.onOpenSystem?.()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
         }.width('100%').height('100%').justifyContent(FlexAlign.Center).padding(18)
       }
@@ -292,20 +292,20 @@ struct DesktopPdfReader {
             $r('app.string.desktop_pdf_password_required'))
           .onChange((value: string): void => { this.password = value; })
           .onSubmit((): void => { if (this.password) { this.load(this.password); } })
-        Button($r('app.string.desktop_pdf_unlock'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_pdf_unlock'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .enabled(this.password.length > 0).focusOnTouch(false).focusBox(desktopFocusBox())
-          .key('desktopPdfUnlock').onClick((): void => { this.load(this.password); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopPdfUnlock').onClick((): void => { this.load(this.password); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       } else {
         Text($r('app.string.desktop_pdf_load_failed')).key('desktopPdfLoadFailed')
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-        Button($r('app.string.desktop_pdf_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_pdf_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPdfRetry').focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.load(''); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.load(''); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
       if (this.phase !== 'loading' && this.onOpenSystem !== undefined) {
-        Button($r('app.string.desktop_pdf_open_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_pdf_open_system'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPdfOpenSystem').focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => this.onOpenSystem?.()).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => this.onOpenSystem?.()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
     }.width('100%').height('100%').justifyContent(FlexAlign.Center).padding(18)
       .backgroundColor($r('app.color.workspace_panel'))

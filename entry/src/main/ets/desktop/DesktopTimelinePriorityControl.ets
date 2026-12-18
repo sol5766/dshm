@@ -1,7 +1,7 @@
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopFocusBox } from './DesktopFocus';
 import { TIMELINE_PRIORITIES } from './DesktopTimelineActions';
-import { Fs } from 'appstate';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTimelinePriorityControl {
@@ -58,7 +58,7 @@ export struct DesktopTimelinePriorityControl {
 
   build() {
     Row() {
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 4 }) {
           Image($r('app.media.dsh_queue_queue_outline')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
           Text($r('app.string.desktop_timeline_priority_label')).fontSize(Fs.CAPTION)
@@ -73,7 +73,7 @@ export struct DesktopTimelinePriorityControl {
         .accessibilityStateDescription(this.menuOpen ?
           $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .bindMenu(this.PriorityMenu, this.menuOptions()).hoverEffect(HoverEffect.Auto)
+        .bindMenu(this.PriorityMenu, this.menuOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }.bindTips($r('app.string.desktop_timeline_priority_hint'), { appearingTime: 480, enableArrow: false,
       systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial })
   }

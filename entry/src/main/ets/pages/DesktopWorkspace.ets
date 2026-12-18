@@ -119,7 +119,7 @@ import lazy { DesktopSchedulePane } from '../desktop/DesktopSchedulePane';
 import type { DesktopScheduleTargetSessionChoice, DesktopScheduleTargetWorkspaceChoice }
   from '../desktop/DesktopSchedulePane';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { followSessionAddress, followSubagentAddress, projectSessionPage, sessionListStoredTitle, SessionHub, Speaker } from 'appstate';
+import { followSessionAddress, followSubagentAddress, projectSessionPage, Radius, sessionListStoredTitle, SessionHub, Speaker } from 'appstate';
 import type { ModelSelection, QueueActionBody, SessionListItem } from 'appstate';
 import { DesktopComposerSkinLace, DesktopConversationPane } from '../desktop/DesktopConversationPane';
 import type { DesktopUserSlotProjection } from '../desktop/DesktopConversationPane';
@@ -8437,24 +8437,24 @@ struct DesktopWorkspace {
       Text(this.archiveNoticeText(notice))
         .key('desktopArchiveNoticeText').fontSize(13).fontColor($r('sys.color.font_primary'))
       if (this.sessionRowActionAllowed(notice.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT)) {
-        Button(this.menuLabels().archiveUndo, { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveUndo')
+        Button(this.menuLabels().archiveUndo, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveUndo')
           .height(30).padding({ left: 5, right: 5 }).enabled(!this.workspaceBusy)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onFocus((): void => this.pauseArchiveNotice(true)).onBlur((): void => this.pauseArchiveNotice(false))
-          .onClick((): void => { this.restoreSession(notice.id); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.restoreSession(notice.id); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
       if (this.archiveFilter === DesktopArchiveFilter.HIDE) {
         if (this.sessionRowActionAllowed(notice.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT)) {
           Text(this.menuLabels().archiveNoticeOr).fontSize(13).fontColor($r('sys.color.font_primary'))
         }
-        Button(this.menuLabels().archiveNoticeFilter, { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveNoticeFilter')
+        Button(this.menuLabels().archiveNoticeFilter, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveNoticeFilter')
           .height(30).padding({ left: 5, right: 5 })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onFocus((): void => this.pauseArchiveNotice(true)).onBlur((): void => this.pauseArchiveNotice(false))
           .onClick((): void => {
             this.setArchiveFilter(DesktopArchiveFilter.ALL, notice.id);
             this.dismissArchiveNotice();
-          }).hoverEffect(HoverEffect.Auto)
+          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
     }.padding({ left: 14, right: 10, top: 4, bottom: 4 }).constraintSize({ maxWidth: '95%' })
       .borderRadius(DESKTOP_RADIUS_LG).margin({ bottom: 28 })
@@ -13632,9 +13632,9 @@ struct DesktopWorkspace {
               Image($r('app.media.dsh_file_folder')).width(24).height(24).supportSvg2(true)
               if (!this.query && this.archiveFilter === DesktopArchiveFilter.ONLY) {
                 Text(this.menuLabels().archivedSessionsEmpty).fontSize(14).fontColor($r('sys.color.font_secondary'))
-                Button(this.menuLabels().viewOtherSessions, { buttonStyle: ButtonStyleMode.TEXTUAL })
+                Button(this.menuLabels().viewOtherSessions, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                   .focusOnTouch(false).focusBox(desktopFocusBox())
-                  .onClick((): void => { this.setArchiveFilter(DesktopArchiveFilter.HIDE); }).hoverEffect(HoverEffect.Auto)
+                  .onClick((): void => { this.setArchiveFilter(DesktopArchiveFilter.HIDE); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
               } else {
                 Text(this.query.length > 0 ? $r('app.string.desktop_experiment_search_empty') :
                   $r('app.string.desktop_experiment_empty')).fontSize(14).fontColor($r('sys.color.font_secondary'))
@@ -13685,13 +13685,13 @@ struct DesktopWorkspace {
           ListItem() {
             Button(this.sidebarHiddenCount(this.sidebarSectionGroup(section)) > 0 ?
               $r('app.string.desktop_sidebar_show_more', this.sidebarHiddenCount(this.sidebarSectionGroup(section))) :
-              $r('app.string.desktop_sidebar_show_less'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              $r('app.string.desktop_sidebar_show_less'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopSidebarOverflow-' + section.group.id).width('100%').height(30)
               .padding({ left: 24 + Math.min(7, section.depth) * 12, right: 8 }).align(Alignment.Start)
               .fontSize(12).fontColor($r('sys.color.font_secondary')).focusOnTouch(false).focusBox(desktopFocusBox())
               .onClick((): void => { this.toggleSidebarOverflow(this.sidebarSectionGroup(section)); })
               .onAreaChange((_, area: Area): void => { this.sidebarOverflowBounds.set(section.group.id, area); })
-              .onDisAppear((): void => { this.sidebarOverflowBounds.delete(section.group.id); }).hoverEffect(HoverEffect.Auto)
+              .onDisAppear((): void => { this.sidebarOverflowBounds.delete(section.group.id); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
         }
       }

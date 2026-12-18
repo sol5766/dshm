@@ -383,10 +383,10 @@ export struct DesktopAccountOnboarding {
               Row({ space: 8 }) {
                 Text($r('app.string.desktop_account_onboarding_save_failed')).fontSize(Fs.COMPACT)
                   .fontColor($r('sys.color.font_primary'))
-                Button($r('app.string.desktop_account_onboarding_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+                Button($r('app.string.desktop_account_onboarding_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key('desktopAccountOnboardingRetry').height(32).enabled(!this.finishing)
                   .focusBox(desktopFocusBox()).focusOnTouch(false)
-                  .onClick(this.onRetry).hoverEffect(HoverEffect.Auto)
+                  .onClick(this.onRetry).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
               }
             }
           }.width('100%').constraintSize({ minHeight: Math.max(0, this.viewportHeight - (this.step === 'welcome' ? 0 : 52)) })

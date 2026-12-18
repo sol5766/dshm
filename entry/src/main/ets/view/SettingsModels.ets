@@ -409,7 +409,7 @@ export struct SettingsModels {
         Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .type(ButtonType.Normal)
-          .onClick((): void => { this.scheduleProviderRead(); })
+          .onClick((): void => { this.scheduleProviderRead(); }).borderRadius(Radius.M)
       }.width('100%')
     }
     if (this.providerReadiness?.writable === false) {
@@ -590,7 +590,7 @@ export struct SettingsModels {
           Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .type(ButtonType.Normal)
-            .onClick((): void => { this.closeInlineEdit(); })
+            .onClick((): void => { this.closeInlineEdit(); }).borderRadius(Radius.M)
         }
       }.key('desktopModelProviderInlineEditor-' + provider).width('100%')
     }
@@ -966,7 +966,7 @@ export struct SettingsModels {
             .accessibilityStateDescription(this.expandedPiAiRetry === p.route ?
               $r('app.string.desktop_a11y_section_expanded') : $r('app.string.desktop_a11y_section_collapsed'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.expandedPiAiRetry = this.expandedPiAiRetry === p.route ? '' : p.route; })
+            .onClick((): void => { this.expandedPiAiRetry = this.expandedPiAiRetry === p.route ? '' : p.route; }).borderRadius(Radius.M)
           if (this.expandedPiAiRetry === p.route) {
             DesktopRetryPolicy({ host: this.settingsHost, namespace: 'llm-pi-ai',
               path: ['providers', p.route, 'retryPolicy'],
@@ -985,7 +985,7 @@ export struct SettingsModels {
       Button($r('app.string.desktop_settings_models_piai_add')).type(ButtonType.Normal).width('100%').backgroundColor($r('app.color.desktop_settings_panel'))
         .fontColor($r('app.color.desktop_state_business_primary'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.onAddProvider(); })
+        .onClick((): void => { this.onAddProvider(); }).borderRadius(Radius.M)
     }
   }
 

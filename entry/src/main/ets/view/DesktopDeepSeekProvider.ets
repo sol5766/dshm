@@ -396,10 +396,10 @@ export struct DesktopDeepSeekProvider {
       if (this.credential?.source === 'file' && this.credential?.configured === true && this.credential?.writable === true) {
         if (this.keyDraft.length === 0 && !this.keyClearApplied) {
           Button(this.keyClearPending ? $r('app.string.desktop_deepseek_key_keep') :
-            $r('app.string.desktop_deepseek_key_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            $r('app.string.desktop_deepseek_key_clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopDeepSeekProviderKeyClear').enabled(this.canEdit())
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.keyClearPending = !this.keyClearPending; })
+            .onClick((): void => { this.keyClearPending = !this.keyClearPending; }).borderRadius(Radius.M)
         }
         Text(this.keyClearApplied ? $r('app.string.desktop_deepseek_key_removed') : this.keyClearPending ?
           $r('app.string.desktop_deepseek_key_queued') : this.keyDraft.length > 0 ?
@@ -551,7 +551,7 @@ export struct DesktopDeepSeekProvider {
           Text($r('app.string.desktop_deepseek_key_configured')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 行状态说明 12/18（W:ModelsSection.module.css:127-135）
             .fontColor($r('sys.color.font_secondary'))
         }
-        Button($r('app.string.desktop_deepseek_edit'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_deepseek_edit'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopDeepSeekProviderEdit').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
@@ -589,12 +589,12 @@ export struct DesktopDeepSeekProvider {
         Text(this.notice).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
           .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
         Row({ space: Sp.S }) {
-          Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_deepseek_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopDeepSeekProviderCancel').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.finishEditor(false); })
-          Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .onClick((): void => { this.finishEditor(false); }).borderRadius(Radius.M)
+          Button($r('app.string.desktop_deepseek_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.openEditor(); })
+            .onClick((): void => { this.openEditor(); }).borderRadius(Radius.M)
         }.width('100%')
       }
     }.key(this.automaticSetup ? 'desktopDeepSeekSetupCard' : 'desktopDeepSeekProviderCard')

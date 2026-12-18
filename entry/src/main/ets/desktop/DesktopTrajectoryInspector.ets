@@ -348,10 +348,10 @@ export struct DesktopTrajectoryInspector {
       }
       if (request.result) {
         Button(request.purpose === 'compaction' ? $r('app.string.desktop_trace_compaction') :
-          $r('app.string.desktop_trace_assistant'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          $r('app.string.desktop_trace_assistant'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTraceRequestAssistant').height(32).fontSize(Fs.CAPTION)
           .focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.onRecord(request.result ?? ''); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.onRecord(request.result ?? ''); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
     } else if (this.row?.title) {
       Text(this.row?.title ?? '').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
@@ -513,12 +513,12 @@ export struct DesktopTrajectoryInspector {
       Scroll() {
         Row({ space: 4 }) {
           ForEach(this.tabs(), (tab: string): void => {
-            Button(this.tabLabel(tab), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button(this.tabLabel(tab), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopTraceInspectorTab-' + tab).height(28).fontSize(Fs.CAPTION)
               .focusOnTouch(false).focusBox(desktopFocusBox())
               .accessibilitySelected(this.active === tab)
               .backgroundColor(this.active === tab ? $r('app.color.workspace_selection') : Color.Transparent)
-              .onClick((): void => { this.choose(tab); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.choose(tab); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
           }, (tab: string): string => tab)
         }
         .accessibilityRole(AccessibilityRoleType.TAB_BAR)

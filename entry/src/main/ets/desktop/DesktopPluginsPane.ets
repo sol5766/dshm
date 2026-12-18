@@ -744,7 +744,7 @@ export struct DesktopPluginsPane {
    */
   @Builder
   private WebCompatibilityAction() {
-    Button($r('app.string.desktop_settings_open_web_label'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+    Button($r('app.string.desktop_settings_open_web_label'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key(DESKTOP_PLUGIN_WEB_ACTION_ID).focusBox(desktopFocusBox()).focusOnTouch(false)
       .height(32).padding({ left: 10, right: 10 }).borderRadius(Radius.L)
       .accessibilityText($r('app.string.desktop_settings_open_web_label'))
@@ -3686,7 +3686,7 @@ export struct DesktopPluginsPane {
           Row({ space: 8 }) {
             Text($r('app.string.desktop_plugin_list_experimental')).fontSize(Fs.SECONDARY).lineHeight(22)
               .fontWeight(FontWeight.Medium).layoutWeight(1)
-            Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Row({ space: 4 }) {
                 Text($r('app.string.desktop_plugin_list_more')).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
                 Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14)
@@ -3696,7 +3696,7 @@ export struct DesktopPluginsPane {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => { this.showMore(true); })
               .onKeyEvent((event: KeyEvent): boolean =>
-                this.activateOnEnter(event, (): void => { this.showMore(true); })).hoverEffect(HoverEffect.Auto)
+                this.activateOnEnter(event, (): void => { this.showMore(true); })).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }.width('100%')
           if (this.bundleCards.extensions.length > 0) { this.BundleCards('extensions') }
         }.key('desktopPluginGroupExtensions').width('100%').alignItems(HorizontalAlign.Start)
@@ -3742,10 +3742,10 @@ export struct DesktopPluginsPane {
   @Builder
   private PluginManageMenu(row: DesktopPluginRow) {
     if (this.rowActions(row).length > 0) {
-      Button($r('app.string.desktop_plugin_list_more'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_plugin_list_more'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopPluginManage-' + row.id).accessibilityText($r('app.string.desktop_plugin_detail_manage', row.title))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .enabled(!this.busy).bindMenu(this.RowMenu(row), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
+        .enabled(!this.busy).bindMenu(this.RowMenu(row), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }
   }
 
@@ -3872,7 +3872,7 @@ export struct DesktopPluginsPane {
       // 原版配置：第三方插件把自己的配置项注册在 `plugins.bundle.config` 上，只有原版插件管理器
       // 能渲染它（槽位授权按注册者判定）。这里只负责把"哪个包"交出去。
       if (row.installed) {
-        Button($r('app.string.desktop_plugin_detail_stock_config'), { buttonStyle: ButtonStyleMode.NORMAL })
+        Button($r('app.string.desktop_plugin_detail_stock_config'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopPluginStockConfig-' + row.id).height(32).fontSize(Fs.COMPACT).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy)
@@ -3895,13 +3895,13 @@ export struct DesktopPluginsPane {
         this.RecommendedVersionAction(row, this.recommendedVersion)
       }
       if (this.canCheckVersions(row) && (this.versionOwner !== row.id || this.versionListed)) {
-        Button($r('app.string.desktop_plugin_maintenance_check'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_plugin_maintenance_check'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginCheckVersions-' + row.id).enabled(!this.busy && !this.versionChecking &&
             this.maintenance.phase !== 'running').focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.listVersions(row); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.listVersions(row); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
       if (row.installed || row.removable) {
-        Button({ buttonStyle: ButtonStyleMode.NORMAL, role: ButtonRole.ERROR }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL, role: ButtonRole.ERROR }) {
           Row({ space: 5 }) {
             Image($r('app.media.dsh_dock_trash_danger')).width(13).height(13).supportSvg2(true).draggable(false)
               .accessibilityLevel('no')
@@ -4735,13 +4735,13 @@ export struct DesktopPluginsPane {
   @Builder
   private BasicSettingsDetail() {
     Column({ space: 12 }) {
-      Button($r('app.string.desktop_plugin_basic_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_plugin_basic_back'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key(SETTINGS_BACK_ID).id(SETTINGS_BACK_ID).focusBox(desktopFocusBox()).focusOnTouch(false)
         .nextFocus(this.settingsDetailFieldFocus())
         .onFocus((): void => { this.settingsDetailBackFocused = true; })
         .onBlur((): void => { this.settingsDetailBackFocused = false; })
         .onKeyPreIme((event: KeyEvent): boolean => this.settingsDetailBackTabKey(event))
-        .onClick((): void => { this.backFromSettingsDetail(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.backFromSettingsDetail(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       ForEach([this.settingsDetail], (scope: string): void => {
         if (this.itemHasContribution(scope)) {
           // 仅当 1vp 探针确认**当前 item** 确有贡献时，才切到带第三方的布局。
@@ -4968,7 +4968,7 @@ export struct DesktopPluginsPane {
   @Builder
   private WorktreeDetail() {
     Column({ space: 12 }) {
-      Button($r('app.string.desktop_plugin_component_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_plugin_component_back'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key(DESKTOP_WORKTREE_BACK_ID).id(DESKTOP_WORKTREE_BACK_ID).focusBox(desktopFocusBox()).focusOnTouch(false)
         .nextFocus(this.worktreeFieldFocus())
         .onFocus((): void => { this.worktreeBackFocused = true; })
@@ -4976,7 +4976,7 @@ export struct DesktopPluginsPane {
         .onKeyPreIme((event: KeyEvent): boolean => this.worktreeBackTabKey(event))
         .onKeyEvent((event: KeyEvent): boolean =>
           this.activateOnEnter(event, (): void => { this.backFromWorktreeDetail(); }))
-        .onClick((): void => { this.backFromWorktreeDetail(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.backFromWorktreeDetail(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       Text($r('app.string.desktop_worktree_configuration')).fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
       Text('@deepseek-ai/dsh-experimental-worktree').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       // 行内配置：stock 行详情里 `plugins.row.config` 的 `page` 视图（`[data-plugin-config]` 首子）。
@@ -5664,7 +5664,7 @@ export struct DesktopPluginsPane {
   @Builder
   private MarketSourceButton() {
     Row() {
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 5 }) {
           Text(this.marketSourceLabel()).key('desktopPluginDiscoverSourceLabel')
             .fontSize(MARKET_SOURCE_FONT_SIZE).maxLines(2).wordBreak(WordBreak.BREAK_WORD)
@@ -5689,7 +5689,7 @@ export struct DesktopPluginsPane {
         .onBlur((): void => { this.marketSourceFocused = false; this.syncMarketSourceHint(); })
         .onClick((): void => { this.toggleMarketSourcePicker(false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.marketSourceButtonKey(event))
-        .bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.Auto)
+        .bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }.constraintSize({ maxWidth: MARKET_SOURCE_TRIGGER_WIDTH })
       .onHover((hovered: boolean): void => { this.marketSourceHovered = hovered; this.syncMarketSourceHint(); })
       .onDisAppear((): void => { this.resetMarketSourceHint(); this.cancelMarketSourcePicker(); })
@@ -5797,7 +5797,7 @@ export struct DesktopPluginsPane {
       Stack({ alignContent: Alignment.Start }) {
         Button(this.marketQuery.labels.length > 0 ?
           $r('app.string.desktop_plugin_discover_label_count', String(this.marketQuery.labels.length)) :
-          $r('app.string.desktop_plugin_discover_labels'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          $r('app.string.desktop_plugin_discover_labels'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(MARKET_LABELS_ID).id(MARKET_LABELS_ID).nextFocus(this.marketToolbarFocus(MARKET_LABELS_ID))
           .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
           .constraintSize({ maxWidth: Math.max(1, this.paneWidth - 40) })
@@ -5808,7 +5808,7 @@ export struct DesktopPluginsPane {
           .bindMenu(this.marketDeclarations.labels.map((row: DesktopMarketDeclaration): MenuElement => {
             return { value: row.title, icon: this.marketQuery.labels.includes(row.id) ? $r('app.media.dsh_dock_check') : undefined,
               action: (): void => { this.toggleMarketLabel(row.id); } };
-          }), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
+          }), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
         Image($r('app.media.dsh_session_sliders_two_outline')).width(13).height(13)
           .margin({ left: 8 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no').draggable(false)
@@ -5817,7 +5817,7 @@ export struct DesktopPluginsPane {
     if (this.source) {
       Stack({ alignContent: Alignment.End }) {
         Button($r('app.string.desktop_plugin_discover_sort', this.marketSortLabel()),
-          { buttonStyle: ButtonStyleMode.TEXTUAL })
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(MARKET_SORT_ID).id(MARKET_SORT_ID).nextFocus(this.marketToolbarFocus(MARKET_SORT_ID))
           .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
           .constraintSize({ maxWidth: Math.max(1, Math.min(220, this.paneWidth - 40)) })
@@ -5825,19 +5825,19 @@ export struct DesktopPluginsPane {
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 2 : 1,
             font: MARKET_SORT_FONT })
           .padding({ left: 8, right: 25 }).enabled(!this.busy)
-          .bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
+          .bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
           .margin({ right: 8 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no').draggable(false)
       }
       Stack({ alignContent: Alignment.Center }) {
-        Button($r('app.string.desktop_plugin_discover_refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_plugin_discover_refresh'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(MARKET_REFRESH_ID).id(MARKET_REFRESH_ID).nextFocus(this.marketToolbarFocus(MARKET_REFRESH_ID))
           .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_plugin_discover_refresh')).fontColor(Color.Transparent)
           .width(34).height(this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 36 : 14)
           .padding(0).enabled(!this.busy && !this.marketLoading)
-          .onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
         // WebUI `DiscoverSection.tsx`：`busy = listing.status === 'loading' && value !== null`：
         // 首次加载/无缓存保持静态 refresh 图标（按钮禁用），已有结果重载时才转进行中圆点。
         if (this.marketLoading && this.market.length > 0) {
@@ -5856,7 +5856,7 @@ export struct DesktopPluginsPane {
 
   @Builder
   private MarketCategory(id: string, title: ResourceStr) {
-    Button(title, { buttonStyle: ButtonStyleMode.TEXTUAL })
+    Button(title, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key('desktopPluginDiscoverCategory-' + id)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilitySelected(this.marketQuery.category === id)
@@ -6097,11 +6097,11 @@ export struct DesktopPluginsPane {
         if (this.canEnableMarket()) {
           Row({ space: 8 }) {
             Text($r('app.string.desktop_plugin_discover_market_disabled')).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-            Button($r('app.string.desktop_plugin_discover_enable_market'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.busy)
+            Button($r('app.string.desktop_plugin_discover_enable_market'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.busy)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => {
                 this.toggleBundle(MARKET_BUNDLE, true);
-              }).hoverEffect(HoverEffect.Auto)
+              }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
           .width('100%')
         } else {
@@ -6192,7 +6192,7 @@ export struct DesktopPluginsPane {
             Column({ space: 2 }) {
               Flex({ wrap: FlexWrap.Wrap }) {
                 Button(desktopLocalizedText(entry, 'title', this.marketLocale()) || getString(entry, 'name') || '',
-                  { buttonStyle: ButtonStyleMode.TEXTUAL })
+                  { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key(this.marketEntryId(getString(entry, 'name') ?? ''))
                   .id(this.marketEntryId(getString(entry, 'name') ?? ''))
                   .fontSize(Fs.SECONDARY).padding(0).margin({ right: 6 })
@@ -6201,7 +6201,7 @@ export struct DesktopPluginsPane {
                   .focusBox(desktopFocusBox()).focusOnTouch(false)
                   .onClick((): void => { this.openMarketDetail(entry); })
                   .onKeyEvent((event: KeyEvent): boolean =>
-                    this.activateOnEnter(event, (): void => { this.openMarketDetail(entry); })).hoverEffect(HoverEffect.Auto)
+                    this.activateOnEnter(event, (): void => { this.openMarketDetail(entry); })).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
                 ForEach(this.marketEntryLabels(entry), (row: DesktopMarketDeclaration): void => {
                   // 声明标签与插件状态标签同一套形状（.statusTag：18 高 / 左右 7 / 10 号）
                   // + 通用 Tag 的药丸圆角 999；此前 11 号 + 上下 3 + 圆角 6。
@@ -6537,7 +6537,7 @@ export struct DesktopPluginsPane {
           Button(this.tab === 'bundles' ? $r('app.string.desktop_plugin_list_tab') : this.tab === 'entries' ?
             $r('app.string.desktop_plugin_list_running') : this.tab === 'settings' ?
             $r('app.string.desktop_plugin_component_configure') : $r('app.string.desktop_plugin_list_market'),
-            { buttonStyle: ButtonStyleMode.TEXTUAL })
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key(MARKET_VIEW_ID).id(MARKET_VIEW_ID).nextFocus(this.marketToolbarFocus(MARKET_VIEW_ID)).enabled(!this.busy)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .bindMenu([
@@ -6545,7 +6545,7 @@ export struct DesktopPluginsPane {
               { value: $r('app.string.desktop_plugin_list_running'), action: (): void => { this.tab = 'entries'; } },
               { value: $r('app.string.desktop_plugin_component_configure'), action: (): void => { this.settingsVisited = true; this.tab = 'settings'; } },
               { value: $r('app.string.desktop_plugin_list_market'), action: (): void => { this.showMarket(); } }
-            ], desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+            ], desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           Blank()
           if (this.busy) {
             // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。

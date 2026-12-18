@@ -220,11 +220,11 @@ export struct DesktopCuaPermissionSettings {
     Row({ space: 12 }) {
       // PermissionPanel.module.css:67 `.panels .error` / :30-35 `.dangerIcon` 取 state-error-primary。
       Text(label).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
-      Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); }).hoverEffect(HoverEffect.Auto)
+        .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
     }.width('100%')
   }
 
@@ -240,7 +240,7 @@ export struct DesktopCuaPermissionSettings {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         // WebUI 主按钮 button-primary-fill / label-primary-foreground（亮 #0F1115/#FFF，暗 #F9FAFB/#0F1115）；
         // 已设置态为 outline（透明底 + 0.5 描边），不再用系统 EMPHASIZED 蓝。
-        Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Text(defaultPreset
             ? (this.configured(true) ? $r('app.string.desktop_cua_perm_default_set') :
               $r('app.string.desktop_cua_perm_default_confirm'))
@@ -256,7 +256,7 @@ export struct DesktopCuaPermissionSettings {
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy() && !this.configured(defaultPreset) &&
             this.configurationAvailable(defaultPreset) && this.configurationWritable(defaultPreset))
-          .onClick((): void => { this.configure(defaultPreset); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.configure(defaultPreset); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }.width('100%').constraintSize({ minHeight: 60 })
       if (!this.configured(defaultPreset) && (!this.configurationAvailable(defaultPreset) ||
         !this.configurationWritable(defaultPreset))) {
@@ -301,7 +301,7 @@ export struct DesktopCuaPermissionSettings {
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       // WebUI PermissionPanel.tsx:210-212 请求钮 `variant="primary"`：button-primary-fill / label-primary-foreground；
         // 已授权/未知态为 outline（透明底 + 0.5 描边），不再用系统 EMPHASIZED 蓝。
-        Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Row({ space: 6 }) {
             Text(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
               (this.grant(permission) === true ? $r('app.string.desktop_cua_perm_granted') :
@@ -319,7 +319,7 @@ export struct DesktopCuaPermissionSettings {
         .accessibilityDescription(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
           $r('app.string.desktop_cua_perm_settings'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .enabled(!this.busy()).onClick((): void => { this.changePermission(permission); }).hoverEffect(HoverEffect.Auto)
+        .enabled(!this.busy()).onClick((): void => { this.changePermission(permission); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }.width('100%').constraintSize({ minHeight: 60 }).key('desktopCuaSystem-' + permission)
   }
 
@@ -385,14 +385,14 @@ export struct DesktopCuaPermissionSettings {
         Text(row.name).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).accessibilityDescription(row.path)
       }.layoutWeight(1)
-      Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Text(allowed ? $r('app.string.desktop_cua_perm_revoke') : $r('app.string.desktop_cua_perm_retry_approval'))
           .fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .key((allowed ? 'desktopCuaRevoke-' : 'desktopCuaRetryApproval-') + row.id)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy() && (!allowed || this.view.applications?.persistentAvailable === true))
-        .onClick((): void => { this.changeApplication(row.id, allowed); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.changeApplication(row.id, allowed); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
     }.width('100%').constraintSize({ minHeight: 38 }).key((allowed ? 'desktopCuaAllowed-' : 'desktopCuaBlocked-') + row.id)
   }
 

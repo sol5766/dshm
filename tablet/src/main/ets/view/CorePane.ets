@@ -287,6 +287,7 @@ export struct CorePane {
           .onClick(() => {
             this.onResetPluginRows();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.S)
         if (this.pluginNotice.length > 0) {
           Text(this.pluginNotice)
             .fontSize(Fs.CAPTION)

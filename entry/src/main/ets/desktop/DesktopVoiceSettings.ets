@@ -244,9 +244,9 @@ export struct DesktopVoiceSettings {
         Row({ space: 8 }) {
           Text(this.connectionProblem).key('desktopVoiceCatalogError').fontSize(Fs.COMPACT).layoutWeight(1)
             .fontColor($r('sys.color.font_primary'))
-          Button($r('app.string.desktop_voice_catalog_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_voice_catalog_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopVoiceCatalogRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }.width('100%')
       }
     }.width('100%').padding(14).borderRadius(Radius.M).alignItems(HorizontalAlign.Start)

@@ -1089,7 +1089,7 @@ export struct DesktopPluginSettings {
           Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .fontSize(Fs.CAPTION).enabled(this.canEdit())
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.Auto)
+            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M)
         }
       }.width('100%')
       TextInput({ text: this.field(namespace, field),
@@ -1229,7 +1229,7 @@ export struct DesktopPluginSettings {
         })
         .onClick((): void => { this.toggleProviderPicker(capability, field, false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.providerButtonKey(event, capability, field))
-        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None)
+        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None).type(ButtonType.Normal)
       if (capability === 'search' && this.automaticWebSearch()) {
         Text($r('app.string.desktop_web_search_automatic_hint')).key('pluginSettingWebSearchAutomaticHint')
           .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
@@ -1291,7 +1291,7 @@ export struct DesktopPluginSettings {
         }
       }.width('100%')
       Row({ space: 8 }) {
-        Button(this.billingLabel(this.field(WEB_API_SETTINGS, capability + 'Billing')), { buttonStyle: ButtonStyleMode.NORMAL })
+        Button(this.billingLabel(this.field(WEB_API_SETTINGS, capability + 'Billing')), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('pluginSetting-' + capability + 'Billing')
           .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
           .systemMaterial(controlMaterial())
@@ -1305,7 +1305,7 @@ export struct DesktopPluginSettings {
             .onClick((): void => {
               this.stage(WEB_API_SETTINGS, capability + 'Billing',
                 desktopPluginField(this.document(WEB_API_SETTINGS), capability + 'Billing'));
-            }).hoverEffect(HoverEffect.Auto)
+            }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M)
         }
       }.width('100%')
       // 同 `.hint`：12/1.5（18）、`label-tertiary`（fields.module.css:148-153）。
@@ -1423,10 +1423,10 @@ export struct DesktopPluginSettings {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_plugin_settings_catalog_failed')).key('pluginSettingCatalogFailed')
           .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).flexGrow(1)
-        Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_web_provider_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('pluginSettingCatalogRetry').enabled(!this.saving)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
     }
     if (this.catalogPartial) {

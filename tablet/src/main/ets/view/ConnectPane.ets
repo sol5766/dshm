@@ -113,6 +113,7 @@ export struct ConnectPane {
         .onClick(() => {
           this.onSubmit();
         })
+        .type(ButtonType.Normal).borderRadius(Radius.M)
 
       if (this.resultText.length > 0) {
         this.resultBlock()
@@ -209,6 +210,7 @@ export struct ConnectPane {
         .onClick(() => {
           this.onStartDiscovery();
         })
+        .type(ButtonType.Normal).borderRadius(Radius.M)
     }
     .width('100%')
     .padding(Sp.M)

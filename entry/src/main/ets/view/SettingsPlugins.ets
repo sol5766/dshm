@@ -230,7 +230,7 @@ export struct SettingsPlugins {
             .focusBox(desktopFocusBox())
             .focusOnTouch(false)
             .enabled(this.installPhase !== 'busy')
-            .onClick(() => this.startInstall())
+            .onClick(() => this.startInstall()).borderRadius(Radius.M)
         }
         .width('100%')
         if (this.installMsg.length > 0) {
@@ -271,13 +271,13 @@ export struct SettingsPlugins {
             .focusBox(desktopFocusBox())
             .focusOnTouch(false)
             .enabled(this.compatPhase !== 'busy' && this.compatAcceptRisk)
-            .onClick(() => this.startCompat(true))
+            .onClick(() => this.startCompat(true)).borderRadius(Radius.M)
           Button($r('app.string.desktop_settings_compat_revoke'), { type: ButtonType.Normal })
             .key('desktopSettingsCompatRevoke')
             .focusBox(desktopFocusBox())
             .focusOnTouch(false)
             .enabled(this.compatPhase !== 'busy')
-            .onClick(() => this.startCompat(false))
+            .onClick(() => this.startCompat(false)).borderRadius(Radius.M)
         }
         .width('100%')
         // 风险确认必须由用户主动勾选：上游 setProfileVersionExemption 在

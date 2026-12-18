@@ -89,6 +89,7 @@ export struct DiagnosticsPane {
           .onClick(() => {
             this.onRerun();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.M)
       }
       .width('100%')
       .height(Sz.TOUCH_MIN + 8)
@@ -356,6 +357,7 @@ export struct DiagnosticsPane {
           .onClick(() => {
             this.onExportLog();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.M)
         Button($r('app.string.diagnostics_clear_cache'))
           .buttonStyle(ButtonStyleMode.NORMAL)
           .fontSize(Fs.CAPTION)
@@ -363,6 +365,7 @@ export struct DiagnosticsPane {
           .onClick(() => {
             this.onClearCache();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.M)
         // 本地调试第二步：从"哪一项没过"下钻到"哪一步错了"（token→cookie→/api→WS 逐步证据）
         Button($r('app.string.diagnostics_roundtrip'))
           .buttonStyle(ButtonStyleMode.NORMAL)
@@ -371,6 +374,7 @@ export struct DiagnosticsPane {
           .onClick(() => {
             this.onOpenPoc();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.M)
       }
       .width('100%')
 

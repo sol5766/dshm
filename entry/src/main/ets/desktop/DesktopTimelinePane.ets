@@ -1466,7 +1466,7 @@ export struct DesktopTimelinePane {
   @Builder
   private ControlButton(scope: DesktopTimelineDiscussionTarget, state: DesktopTimelinePlayback) {
     if (this.writable && (scope.kind === 'task' || state.available)) {
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 5 }) {
           Image(this.playbackIcon(state)).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
           Text(this.playbackLabel(scope, state)).fontSize(Fs.CAPTION)
@@ -1477,7 +1477,7 @@ export struct DesktopTimelinePane {
         .accessibilityText(this.playbackLabel(scope, state)).accessibilityDescription(this.playbackHint(state))
         .bindTips(this.playbackHint(state), { appearingTime: 480, enableArrow: false,
           systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial })
-        .onClick((): void => { this.sendControl(scope); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.sendControl(scope); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }
   }
 
@@ -1507,15 +1507,15 @@ export struct DesktopTimelinePane {
           Row({ space: 6 }) {
             Text($r('app.string.desktop_timeline_count', this.discussionDraft.text.length, TIMELINE_DISCUSSION_LIMIT))
               .fontSize(Fs.CAPTION_XS).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-            Button($r('app.string.desktop_timeline_discussion_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_timeline_discussion_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopTimelineDiscussionCancel').height(30).enabled(!this.discussionDraft.busy)
               .focusOnTouch(false).focusBox(desktopFocusBox())
-              .onClick((): void => { this.cancelDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
-            Button($r('app.string.desktop_timeline_save'), { buttonStyle: ButtonStyleMode.NORMAL })
+              .onClick((): void => { this.cancelDiscussion(scope); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+            Button($r('app.string.desktop_timeline_save'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopTimelineDiscussionSave').height(30)
               .enabled(this.canWrite() && !this.discussionDraft.busy && this.discussionDraft.text.trim().length > 0)
               .focusOnTouch(false).focusBox(desktopFocusBox())
-              .onClick((): void => { this.saveDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.saveDiscussion(scope); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }.width('100%')
         }
         Row({ space: 6 }) {
@@ -1530,10 +1530,10 @@ export struct DesktopTimelinePane {
               this.ControlButton(scope, this.playback(scope))
             }, (key: string): string => key)
           }
-          Button($r('app.string.desktop_timeline_discussion_add'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_timeline_discussion_add'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineDiscuss').height(30).enabled(this.canWrite() && !this.discussionDraft.busy)
             .focusOnTouch(false).focusBox(desktopFocusBox())
-            .accessibilitySelected(this.isDiscussionOpen(scope)).onClick((): void => { this.toggleDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
+            .accessibilitySelected(this.isDiscussionOpen(scope)).onClick((): void => { this.toggleDiscussion(scope); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           if (this.editBusy || this.discussionDraft.busy) {
             LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary'))
           }
@@ -1566,7 +1566,7 @@ export struct DesktopTimelinePane {
   private Tab(label: Resource, id: string, key: string, count?: number) {
     // WebUI `timeline.css:70-108`：文字页签（500 字重、selected business-primary）+ 2px 选中底线
     // 压在容器 0.5 border-l1 上；计数为 9.75/10 + 3/5 内距、r5 的 layer1 小药丸。
-    Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Stack({ alignContent: Alignment.Bottom }) {
         Row({ space: 6 }) {
           Text(label).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .tab 13/20
@@ -1839,7 +1839,7 @@ export struct DesktopTimelinePane {
   private SessionDiscussions(reportRoot: boolean) {
     if (this.controlAnnotations().length > 0) {
       Column({ space: 8 }) {
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 7 }) {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
               .rotate({ angle: this.browse.discussionOpen ? 90 : 0 }).accessibilityLevel('no')
@@ -2111,11 +2111,11 @@ export struct DesktopTimelinePane {
           if (tree !== undefined) {
             Button(tree.title, { buttonStyle: ButtonStyleMode.TEXTUAL }).width('100%').key('desktopTimelineTree')
               .focusOnTouch(false).focusBox(desktopFocusBox())
-              .bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+              .bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M)
           } else {
-            Button($r('app.string.desktop_timeline_choose_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_timeline_choose_tree'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .width('100%').key('desktopTimelineTree').focusOnTouch(false).focusBox(desktopFocusBox())
-              .bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+              .bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
           if (this.view.trees.length > 1 || tree === undefined) {
             Text((this.treeIndex(tree) + 1) + ' / ' + this.view.trees.length)
@@ -2149,7 +2149,7 @@ export struct DesktopTimelinePane {
           if (this.view.activeTree) {
             Button($r('app.string.desktop_timeline_open_active_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .focusOnTouch(false).focusBox(desktopFocusBox())
-              .onClick((): void => { this.selectTree(''); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.selectTree(''); }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M)
           }
         } else {
           Text($r('app.string.desktop_timeline_no_tasks')).width('100%').fontSize(Fs.COMPACT)
@@ -2157,9 +2157,9 @@ export struct DesktopTimelinePane {
           Text($r('app.string.desktop_timeline_plan_hint')).width('100%').fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
           if (this.writable) {
-            Button($r('app.string.desktop_timeline_import_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_timeline_import_tree'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopTimelineTreeImport').enabled(this.canImport()).focusOnTouch(false).focusBox(desktopFocusBox())
-              .onClick((): void => { this.openTransfer(); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.openTransfer(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
         }
       } else {
@@ -2278,7 +2278,7 @@ export struct DesktopTimelinePane {
   @Builder
   private TaskHistory(task: DesktopTimelineTask, key: string) {
     Column({ space: 8 }) {
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 7 }) {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
             .rotate({ angle: this.historyKey === key ? 90 : 0 }).accessibilityLevel('no')
@@ -2441,7 +2441,7 @@ export struct DesktopTimelinePane {
         // :243（summary h30、4/6 内距、r12、label-secondary，hover label-primary + interactive-bg-hover）、:265（列表 8px gap）。
         // summary 文本为纯文本「children · n」；保留 12px chevron 作为浏览器默认 marker 的近似（旋转 90° 表展开）。
         Column({ space: 0 }) {
-          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 4 }) {
               Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
                 .colorFilter(this.hoveredSubReports ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
@@ -2497,17 +2497,17 @@ export struct DesktopTimelinePane {
         .margin({ bottom: 20 })
       if (this.target() !== undefined && this.tab !== 'reports') {
         Row() {
-          Button($r('app.string.desktop_timeline_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_timeline_back'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineDetailBack').id(TIMELINE_DETAIL_BACK_ID).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
-            .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }.width('100%')
       }
       if (this.failed || this.linkLost) {
         Row({ space: 6 }) {
           Text($r('app.string.desktop_timeline_link_lost')).fontSize(Fs.CAPTION).layoutWeight(1)
-          Button($r('app.string.desktop_experiment_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_experiment_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineRetry').focusOnTouch(false).focusBox(desktopFocusBox())
-            .onClick((): void => { this.onRetry(); this.refreshEditedTimeline(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.onRetry(); this.refreshEditedTimeline(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }.width('100%')
       }
       if (!this.reportsEnabled) {

@@ -708,10 +708,10 @@ export struct DesktopAttachmentViewer {
           .key('desktopImageZoomOut').accessibilityText($r('app.string.desktop_image_zoom_out')).enabled((!!this.attachment?.draftImageSource || this.picture !== undefined) && this.zoom > 1)
           .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.adjustZoom(this.zoom / 1.5); }).hoverEffect(HoverEffect.Auto)
-        Button(`${Math.round(this.zoom * 100)}%`, { buttonStyle: ButtonStyleMode.TEXTUAL }).height(34)
+        Button(`${Math.round(this.zoom * 100)}%`, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).height(34)
           .key('desktopImageZoomReset').accessibilityText($r('app.string.desktop_image_zoom_reset'))
           .focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.adjustZoom(1); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.adjustZoom(1); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')

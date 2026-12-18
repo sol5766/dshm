@@ -1283,3 +1283,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：设置 bindSheet 正常打开（首次点击未开，重试成功）；动态点击 DevEco Code 后找到「华为账号」heading（y572，较 R32 y827 上移），截图 `03-deveco.png` 证实重复“原始插件设置”头/chips 消失、正文完整显示；R33-1/2 按钮圆角未逐个真机测。
 - **仍开放**：首次 C 冷启、R32-4 #2 方案 B（共享 C 去互斥重载）、#4 个别豁免/其它文件胶囊、#10 市场双实现、M2 真机隐藏页数、原生快速路径低命中、任意第三方 React 非原生帧率。
 - **证据**：`dist/acceptance/20261218-r33-*`、`20261217-r33-lead/`、`20261217-r33-device/`、`agent-tasks-r33/`。
+
+### 2026-12-18 第 34 轮（续一百二十）：全仓按钮 Normal 批量清理 + 半径回归修复
+
+- **基线**：`codex/arkts-ui` @ `3e9ebf1f`（R33）。R34-1 全仓 168 个含 Button 的 `.ets` 共 738 按钮：64 文件 235 处补 `ButtonType.Normal`；71 处设计豁免（图标/Pill/圆形/星期药丸/快捷键载体），14 处既有 Circle 白名单；R33-1/R33-2 保持。R34-2 只读审计发现 P1：R33-1 54 个 Normal 中 51 个未显式 borderRadius（Normal 默认 0 → 从胶囊变直角）；R34-3 修复 244 处半径（Radius.M 221/Radius.S 23，73 files），保留既有半径 53 处，豁免 69 条/71 处未改；R33-1 回归闭合。R34-2 另指嵌入 C 缺 reload/STATE_UNAVAILABLE 重试/notice 与插件接口 WebUI 缺分区 chips（仍开放）。
+- **收口/构建**：2 新门禁；全量 624 步/640 次调用/630 通过/10 环境基线（R34 零新增失败）；inventory 627 步/363 脚本/427 check；dead-code/design-tokens/settings-write 0；78 改动 `.ets` 编译 rc=0（仅既有 Workspace app_name 基线）；default `34.989 s`、phone `19.178 s`；update-device rc=0；身份 restore。
+- **真机**：设置账号页「查询用量」「充值」为圆角矩形（`01-settings.png`）；滚动点击 DevEco Code 找到「华为账号」heading（y572），`02-deveco.png` 无重复 chrome、正文正常；R30 overlay 失败未复现。其余新增半径未逐个真机。
+- **仍开放**：首次 C 冷启、方案 B 共享 C、R34-2 嵌入 C 缺 reload/notice/重试与插件接口 WebUI 缺 chips、R32-4 #10 市场双实现、部分旧 Normal 无显式半径（报告 27 处受检内+10 外）、M2 真机隐藏页数、原生快速路径低命中、任意 React 非原生帧率。
+- **证据**：`dist/acceptance/20261218-r34-*`、`20261217-r34-lead/`、`20261217-r34-device/`、`agent-tasks-r34/`。

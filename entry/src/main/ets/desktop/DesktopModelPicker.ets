@@ -387,9 +387,9 @@ export struct DesktopModelPicker {
         Text(name).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
         Text(message).fontSize(Fs.MICRO).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Button($r('app.string.desktop_chat_model_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_chat_model_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .height(30).enabled(!this.loading && !this.saving).focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.onLoad(true); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.onLoad(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
       .backgroundColor($r('app.color.workspace_selection'))
   }
@@ -442,9 +442,9 @@ export struct DesktopModelPicker {
       .fadingEdge(true)
     }
     if (!this.catalog?.models.length) {
-      Button($r('app.string.desktop_chat_model_settings'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_chat_model_settings'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key(this.pickerKey('settings')).focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.close(); this.onSettings(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.close(); this.onSettings(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }
   }
 

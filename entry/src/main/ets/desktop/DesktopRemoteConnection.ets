@@ -101,7 +101,7 @@ export struct DesktopRemoteConnection {
     // padding:0 10;border-radius:radius-sm(8)}`；R13 V-08：描边改 `.outline` 的 border-l3
     // （desktop_hairline_l3），hover 叠 interactive-bg-hover-solid（desktop_surface_hover_solid），
     // disabled opacity .4 由 Button 默认禁用态承担。
-    Button(label, { buttonStyle: ButtonStyleMode.NORMAL }).key(id)
+    Button(label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }).key(id)
       .fontSize(Fs.CAPTION).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
       .backgroundColor(this.hoveredOutlineId === id && enabled ?
         $r('app.color.desktop_surface_hover_solid') : Color.Transparent)

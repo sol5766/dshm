@@ -493,12 +493,12 @@ export struct DesktopPluginManagerSlot {
       Column({ space: 6 }) {
         Text($r('app.string.desktop_plugin_manager_slot_unavailable')).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary')).width('100%')
-        Button($r('app.string.desktop_plugin_manager_slot_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_plugin_manager_slot_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           // R21-2：TEXTUAL 不再继承 Harmony 系统品牌蓝；失败卡是原生专有面，与同仓链接/动作统一取
           // WebUI state-business-primary（design-platform.css:280/435：亮 #4176E6 / 暗 #7AAAFF）。
           .fontColor($r('app.color.desktop_state_business_primary'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }.width('100%').padding(8).borderRadius(Radius.S)
       .backgroundColor($r('app.color.workspace_canvas')).alignItems(HorizontalAlign.Start)
     }

@@ -239,20 +239,20 @@ export struct DesktopCordisCardView {
         .backgroundColor(this.clientSource ? $r('app.color.workspace_selection') : Color.Transparent)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(true, event))
-        .onClick((): void => { this.clientSource = true; }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.clientSource = true; }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.S)
       Button('Host', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(Fs.CAPTION)
         .key('desktopCordisSourceHost-' + this.card?.id).id('desktopCordisSourceHost-' + this.card?.id)
         .enabled(!!this.card?.hostCode).accessibilitySelected(!this.clientSource)
         .backgroundColor(this.clientSource ? Color.Transparent : $r('app.color.workspace_selection'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(false, event))
-        .onClick((): void => { this.clientSource = false; }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.clientSource = false; }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.S)
       }.accessibilityRole(AccessibilityRoleType.TAB_BAR)
       Blank()
-      Button($r('app.string.desktop_cordis_card_wrap'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_cordis_card_wrap'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .height(28).fontSize(Fs.MICRO).accessibilitySelected(this.wrap)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.wrap = !this.wrap; }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.wrap = !this.wrap; }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_copy')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.width(30).height(28).padding(0).accessibilityText($r('app.string.desktop_trace_copy'))
@@ -348,10 +348,10 @@ export struct DesktopCordisCardView {
         // 客户端半包待激活 ⇒ 主区直接承载它自己的客户端页（原生面板），不必整窗跌回 WebUI；
         // 需要人工审批那条仍写「在 WebUI 中打开」，审批语义只在原版页面里完整。
         Button(this.reading === 'client' ? $r('app.string.desktop_cordis_open_panel') :
-          $r('app.string.desktop_cordis_open_web'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          $r('app.string.desktop_cordis_open_web'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCordisCardOpenWeb-' + this.card?.id).height(30).fontSize(Fs.CAPTION)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.openWeb(); })
+          .onClick((): void => { this.openWeb(); }).borderRadius(Radius.M)
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 8, right: 8 })
   }

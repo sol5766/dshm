@@ -1937,7 +1937,7 @@ export struct DesktopSchedulePane {
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(PRESETS.map((row: SchedulePreset): MenuElement => {
             return { value: row.title, 'action': (): void => { this.choosePreset(row.id); } };
-          }), desktopMenuOptions(Placement.BottomLeft))
+          }), desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M)
         // 规则卡：左右 12 内距 + 0.5 描边 + r16（TaskManagerPage.module.css:804-811 .ruleRows）。
         Column({ space: 0 }) {
           if (this.rulePreset() === 'minutely' || this.rulePreset() === 'hourly') {
@@ -2103,7 +2103,7 @@ export struct DesktopSchedulePane {
           .accessibilityText(this.targetTitle())
           .enabled(!this.busy)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .bindMenu(this.TargetPickerMenu, desktopMenuOptions(Placement.BottomLeft))
+          .bindMenu(this.TargetPickerMenu, desktopMenuOptions(Placement.BottomLeft)).borderRadius(Radius.M)
         if (this.targetKind === 'session') {
           // 会话目标：WebUI 的 session 项就是「沿用当前会话」（:151、:178），本身没有会话清单；
           // 本仓原先把会话 id 摊成输入框，这里改成现存会话菜单（标题 + id 尾部）。
@@ -2156,7 +2156,7 @@ export struct DesktopSchedulePane {
               Button($r('app.string.desktop_schedule_limit_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                 .id('desktopScheduleLimitRetry').height(24).fontSize(Fs.CAPTION)
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
-                .onClick((): void => { this.loadDeliveryLimits(); }).hoverEffect(HoverEffect.Auto)
+                .onClick((): void => { this.loadDeliveryLimits(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
             }.width('100%')
           } else if (this.limitSeconds > 0) {
             Text(this.limitText()).id('desktopScheduleLimitValue')
@@ -2258,16 +2258,16 @@ export struct DesktopSchedulePane {
       Button($r('app.string.desktop_schedule_save'), { type: ButtonType.Normal }).key('desktopScheduleSave').height(32).fontSize(Fs.COMPACT)
         .enabled(!this.busy && !this.conflict && this.hasDraftChanges())
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.save(); })
+        .onClick((): void => { this.save(); }).borderRadius(Radius.M)
       if (this.conflict) {
         Button($r('app.string.desktop_schedule_rebase'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(Fs.COMPACT)
           .key('desktopScheduleRebase').enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.rebaseDraft(); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.rebaseDraft(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
       // R33-1：`.type(ButtonType.Normal)` 放在 `.height(32)` 之后，保持 check-focus-ring-3 既有锚点不改现有 gate。
       Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).type(ButtonType.Normal).fontSize(Fs.COMPACT)
         .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.closeDetail(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.closeDetail(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 20 })
       .borderWidth({ top: 0.5 }).borderColor($r('app.color.workspace_border'))
   }
@@ -2292,7 +2292,7 @@ export struct DesktopSchedulePane {
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => {
                 this.onOpenSession(getString(record, 'targetSessionId') ?? '');
-              }).hoverEffect(HoverEffect.Auto)
+              }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
             }
           }.width('100%')
           if (getString(record, 'prompt')) {
@@ -2307,7 +2307,7 @@ export struct DesktopSchedulePane {
     if (this.nextBefore.length > 0) {
       Button($r('app.string.desktop_schedule_load_earlier'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.busy)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.history(true); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.history(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }
   }
 
@@ -2434,7 +2434,7 @@ export struct DesktopSchedulePane {
           Text(this.catalogError).fontSize(Fs.CAPTION).key('desktopScheduleCatalogError').layoutWeight(1)
           Button($r('app.string.desktop_schedule_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopScheduleCatalogRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }.width('100%')
       }
       // R20 P-12 残余（R15 F-10）：rows 改 List + LazyForEach（cachedCount 6），只为可视窗口及缓存行
@@ -2458,7 +2458,7 @@ export struct DesktopSchedulePane {
               Text($r('app.string.desktop_schedule_search_failed')).fontSize(Fs.CAPTION).layoutWeight(1)
               Button($r('app.string.desktop_schedule_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                 .key('desktopScheduleSearchRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
-                .onClick((): void => { this.refilter(); }).hoverEffect(HoverEffect.Auto)
+                .onClick((): void => { this.refilter(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
             }.width('100%')
           }
         } else if (this.catalogReady && this.rows.length === 0) {

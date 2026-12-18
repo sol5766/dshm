@@ -384,7 +384,7 @@ export struct DesktopCloudSyncSettings {
         this.view?.cloudBadge ?? '', this.view?.cloudOk ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_label'))
       Button($r('app.string.desktop_cloud_signout'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopCloudSignOut').fontSize(Fs.COMPACT).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.signOut(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.signOut(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     } else {
       this.Fact($r('app.string.desktop_cloud_signed_out'), $r('app.string.desktop_cloud_signed_out_hint'))
       Button(this.loginBusy ? $r('app.string.desktop_cloud_signing_in') : $r('app.string.desktop_cloud_login'),
@@ -434,12 +434,12 @@ export struct DesktopCloudSyncSettings {
         { type: ButtonType.Normal })
         .key('desktopCloudUpload').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running && this.view?.enabled === true)
         .focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.sync(true); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.sync(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_pull'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopCloudPull').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running)
         .focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.sync(false); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.sync(false); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }.width('100%')
     Text(this.view?.lastSyncText ? $r('app.string.desktop_cloud_last_sync', this.view?.lastSyncText ?? '') :
       $r('app.string.desktop_cloud_never_synced')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
@@ -458,7 +458,7 @@ export struct DesktopCloudSyncSettings {
         $r('app.string.desktop_cloud_plugin_count', this.view?.pluginCount ?? 0) : $r('app.string.desktop_cloud_no_plugins')))
     Button($r('app.string.desktop_cloud_restore'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT).focusOnTouch(false).focusBox(desktopFocusBox())
-      .onClick((): void => { this.openRestore(); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.openRestore(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     this.Scopes()
   }
 

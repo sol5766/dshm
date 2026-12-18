@@ -161,14 +161,14 @@ export struct SettingTextSheet {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.onClose();
-              })
+              }).borderRadius(Radius.M)
             Button($r('app.string.desktop_settings_struct_write_host'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .enabled(this.draft.length > 0 && !this.busy)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.onSubmit();
-              })
+              }).borderRadius(Radius.M)
           }
           .width('100%')
 

@@ -1,6 +1,6 @@
 import { webview } from '@kit.ArkWeb';
 import { KeyCode } from '@kit.InputKit';
-import { Fs } from 'appstate';
+import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { externalDirectoryOrigin, externalDirectoryScript } from './DesktopExternalDirectoryScript';
@@ -151,6 +151,7 @@ export struct DesktopExternalDirectory {
           .onFocus((): void => { this.focusKey = EXTERNAL_DIRECTORY_CLOSE_ID; })
           .onKeyEvent((event: KeyEvent): boolean => this.externalDirectoryTabKey(event))
           .onClick((): void => { this.stop(); this.close(this.visit); }).hoverEffect(HoverEffect.Auto)
+          .type(ButtonType.Normal).borderRadius(Radius.M)
       }.width('100%').padding(12)
       Stack() {
         if (!this.failed) {

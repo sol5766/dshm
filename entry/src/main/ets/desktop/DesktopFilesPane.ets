@@ -1379,9 +1379,9 @@ export struct DesktopFilesPane {
       Column({ space: 4 }) {
         Text($r('app.string.desktop_file_results_failed', this.navigatorView.searchNotice)).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
-        Button($r('app.string.desktop_file_results_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_file_results_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopFileSearchRetry').height(28).focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.queueSearch(this.navigatorView.query, true); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.queueSearch(this.navigatorView.query, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
       }.alignItems(HorizontalAlign.Start).width('100%').padding(8)
     } else if (this.navigatorView.found !== undefined) {
       // WebUI FilesBody.module.css:375-385 `.searchStatus{min-height:18;padding:2px 18px 0;color:tertiary}`
@@ -2102,24 +2102,24 @@ export struct DesktopFilesPane {
   @Builder
   private PreviewPager() {
     Row({ space: 6 }) {
-      Button($r('app.string.desktop_files_prev'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.previewOffset > 1)
+      Button($r('app.string.desktop_files_prev'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.previewOffset > 1)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => {
           const row = this.selected;
           if (row !== undefined) {
             this.loadPreview(row, Math.max(1, this.previewOffset - PREVIEW_LINES));
           }
-        }).hoverEffect(HoverEffect.Auto)
+        }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       Text(this.previewLines > 0 ? $r('app.string.desktop_files_rows', this.previewOffset,
         this.previewOffset + this.previewLines - 1) : $r('app.string.desktop_files_rows_empty'))
         .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-      Button($r('app.string.desktop_files_next'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_files_next'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .enabled(this.preview?.truncated === true && this.previewLines > 0).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
           const row = this.selected;
           if (row !== undefined) {
             this.loadPreview(row, this.previewOffset + this.previewLines);
           }
-        }).hoverEffect(HoverEffect.Auto)
+        }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }
     .width('100%').padding({ left: 8, right: 8 })
   }
@@ -2130,17 +2130,17 @@ export struct DesktopFilesPane {
       Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')
         .key('desktopDelimitedProblem')
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_table_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_table_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopDelimitedRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
             if (this.selected !== undefined) { this.loadPreview(this.selected); }
-          }).hoverEffect(HoverEffect.Auto)
+          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         if (systemFallback && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
         } else if (systemFallback) {
-          Button($r('app.string.desktop_file_preview_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_file_preview_system'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopWorkbookOpenSystem').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
               if (this.selected !== undefined) { this.openSystem(this.selected); }
-            }).hoverEffect(HoverEffect.Auto)
+            }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }
       }.width('100%')
     }
@@ -2163,8 +2163,8 @@ export struct DesktopFilesPane {
           Text(desktopFilePreviewFailureText(this.previewTextFailure, this.fileOpenLocale))
             .id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           if (desktopFilePreviewFailureRecourse(this.previewTextFailure?.code) === 'retry') {
-            Button(desktopFilePreviewRetryLabel(this.fileOpenLocale), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('desktopFilePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto)
+            Button(desktopFilePreviewRetryLabel(this.fileOpenLocale), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+              .id('desktopFilePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
         }.id('desktopFilePreviewEmptyFailure').width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (this.previewUnreachable) {
@@ -2229,12 +2229,12 @@ export struct DesktopFilesPane {
       if (this.fileOpen !== undefined) {
         DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
       } else {
-        Button($r('app.string.desktop_file_preview_system'), { buttonStyle: ButtonStyleMode.TEXTUAL }).margin(8)
+        Button($r('app.string.desktop_file_preview_system'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).margin(8)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => {
             const row = this.selected;
             if (row !== undefined) { this.openSystem(row); }
-          }).hoverEffect(HoverEffect.Auto)
+          }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
     } else if (this.preview !== undefined) {
       if (this.preview.truncated || this.previewOffset > 1) {
@@ -2398,7 +2398,7 @@ export struct DesktopFilesPane {
              * 不是二态盲切：锚点显示当前查看器，菜单里列出两个候选，只有点中另一项才切换。
              */
             Button(this.sourceHtml ? $r('app.string.desktop_html_preview_source') :
-              $r('app.string.desktop_html_preview_rendered'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              $r('app.string.desktop_html_preview_rendered'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopHtmlPreviewSource')
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .bindMenu([
@@ -2410,7 +2410,7 @@ export struct DesktopFilesPane {
                   value: $r('app.string.desktop_html_preview_source'),
                   action: (): void => { if (!this.sourceHtml) { this.toggleHtmlSource(); } }
                 }
-              ], desktopMenuOptions(Placement.BottomRight))
+              ], desktopMenuOptions(Placement.BottomRight)).borderRadius(Radius.M)
           }
           if (this.preview?.kind === PreviewKind.MARKDOWN) {
             /*
@@ -2418,7 +2418,7 @@ export struct DesktopFilesPane {
              * 用户能看见这里一共只有两个查看器，而不是"点一下猜它切到哪"。
              * 原生候选同样只有「预览 / 源码」两项，所以只把交互改成菜单，不新增查看器。
              */
-            Button(this.previewToggleLabel(), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button(this.previewToggleLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopFilePreviewViewer')
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .bindMenu([
@@ -2430,13 +2430,13 @@ export struct DesktopFilesPane {
                   value: $r('app.string.desktop_files_source'),
                   action: (): void => { this.rawMarkdown = true; }
                 }
-              ], desktopMenuOptions(Placement.BottomRight))
+              ], desktopMenuOptions(Placement.BottomRight)).borderRadius(Radius.M)
           }
           if ((this.workbook?.unsupported.length ?? 0) > 0) {
-            Button($r('app.string.desktop_file_preview_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_file_preview_system'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopWorkbookOpenSystem').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
                 if (this.selected !== undefined) { this.openSystem(this.selected); }
-              }).hoverEffect(HoverEffect.Auto)
+              }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           }
           if (this.preview !== undefined && (this.preview.kind !== PreviewKind.MARKDOWN || this.rawMarkdown)) {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -2483,7 +2483,7 @@ export struct DesktopFilesPane {
               .bindTips($r('app.string.desktop_file_results_placeholder'), FILE_PREVIEW_TOOL_TIPS)
               .onClick((): void => { this.toggleSearchBar(); }).hoverEffect(HoverEffect.Auto)
           }
-          Button($r('app.string.desktop_common_refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
+          Button($r('app.string.desktop_common_refresh'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }
         if (this.selected !== undefined && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-header' })

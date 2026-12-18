@@ -2566,12 +2566,12 @@ export struct DesktopConversationPane {
           }, (owner: string): string => owner)
         }
         if (this.pluginCommandEntryAvailable() && !this.showsNewSessionHero()) {
-          Button($r('app.string.desktop_native_plugin_session_panel_title'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_native_plugin_session_panel_title'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopOpenOriginalSessionPanel')
             .fontSize(Fs.CAPTION)
             .height(30)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.openOriginalSessionPanel(); })
+            .onClick((): void => { this.openOriginalSessionPanel(); }).borderRadius(Radius.M)
         }
         ForEach(this.sessionPanelOrder, (section: DesktopSessionPanelSectionId): void => {
           this.SessionPanelSection(section)

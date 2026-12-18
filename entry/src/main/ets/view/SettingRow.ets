@@ -516,7 +516,7 @@ export struct SettingRow {
       .accessibilitySelected(this.linkPickerOpen)
       .onClick((): void => { this.toggleLinkPicker(false); })
       .onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))
-      .bindPopup(this.linkPickerOpen, this.linkPopupOptions())
+      .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).type(ButtonType.Normal).borderRadius(Radius.M)
   }
 
   /**
@@ -526,7 +526,7 @@ export struct SettingRow {
   @Builder
   private LinkOpeningSelector() {
     Stack({ alignContent: Alignment.End }) {
-      Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.NORMAL })
+      Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID)
         .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
         .backgroundColor($r('app.color.composer_selector_fill'))
@@ -550,7 +550,7 @@ export struct SettingRow {
   @Builder
   private PerformanceUsageSelector() {
     Stack({ alignContent: Alignment.End }) {
-      Button(this.valueLabelOf(this.item), { buttonStyle: ButtonStyleMode.NORMAL })
+      Button(this.valueLabelOf(this.item), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key('desktopPerformanceUsage').id('desktopPerformanceUsage')
         .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
         .backgroundColor($r('app.color.composer_selector_fill'))
@@ -694,7 +694,7 @@ export struct SettingRow {
           if (this.preferenceRow) {
             this.PerformanceUsageSelector()
           } else {
-            Button(this.valueLabelOf(this.item), { buttonStyle: ButtonStyleMode.NORMAL })
+            Button(this.valueLabelOf(this.item), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopPerformanceUsage')
               .fontSize(Fs.SECONDARY)
               .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)

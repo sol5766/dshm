@@ -360,7 +360,7 @@ function selfTest(data) {
     {
       name: '旧行为：主按钮字色退回系统默认（删 fontColor）',
       expect: /\[WEB-PRIMARY\]/,
-      mutate: (d) => ({ ...d, web: d.web.replace("              .fontColor($r('app.color.start_window_background'))\n              .onClick(() => {\n                this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });", "              .onClick(() => {\n                this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });") }),
+      mutate: (d) => ({ ...d, web: d.web.replace("              .fontColor($r('app.color.start_window_background'))\n              .borderRadius(Radius.M)\n              .onClick(() => {\n                this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });", "              .borderRadius(Radius.M)\n              .onClick(() => {\n                this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });") }),
     },
     {
       name: '旧行为：UsageCard 拆掉 !useBalance 包裹（四档条始终显示）',

@@ -292,16 +292,16 @@ export struct DesktopVoiceSettingsPreparation {
       if (this.canPrepare()) {
         if ((this.provider?.downloadSources.length ?? 0) > 0) { this.SourcePicker() }
         Button(this.phase() === 'unprepared' ? $r('app.string.desktop_voice_prepare') :
-          $r('app.string.desktop_voice_prepare_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
+          $r('app.string.desktop_voice_prepare_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopVoicePrepare-' + (this.provider?.id ?? '')).height(34).enabled(this.connected && !this.working)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.run(false); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.run(false); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       } else if (this.canCancel()) {
-        Button($r('app.string.desktop_voice_prepare_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_voice_prepare_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopVoiceCancelPreparation-' + (this.provider?.id ?? '')).height(34)
           .enabled(this.connected && !this.working && this.phase() !== 'cancelling')
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.run(true); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.run(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
       if (this.problem !== '') {
         Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))

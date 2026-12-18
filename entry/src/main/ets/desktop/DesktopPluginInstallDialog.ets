@@ -539,13 +539,13 @@ export struct DesktopPluginInstallDialog {
       Row({ space: 6 }) {
         Text($r('app.string.desktop_plugin_install_github_example_label')).fontSize(Fs.CAPTION)
         Text($r('app.string.desktop_plugin_install_github_example')).fontFamily(this.codeFamily).fontSize(Fs.CAPTION).layoutWeight(1)
-        Button($r('app.string.desktop_plugin_install_github_fill'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_plugin_install_github_fill'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .height(28).fontSize(Fs.CAPTION).key('desktopPluginInstallGithubFillExample').enabled(this.installer.phase === 'idle')
           .onClick((): void => {
             const example = this.getUIContext().getHostContext()?.resourceManager
               .getStringSync($r('app.string.desktop_plugin_install_github_example').id);
             if (example !== undefined) { this.installer.spec = example; }
-          }).hoverEffect(HoverEffect.Auto).focusBox(desktopFocusBox()).focusOnTouch(false)
+          }).hoverEffect(HoverEffect.Auto).focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.S)
       }.width('100%')
     }.key('desktopPluginInstallGithubGuide').width('100%').alignItems(HorizontalAlign.Start)
       .padding(10).borderRadius(Radius.S).backgroundColor($r('app.color.workspace_selection'))
@@ -766,29 +766,29 @@ export struct DesktopPluginInstallDialog {
           .fontFamily(this.codeFamily).layoutWeight(1).copyOption(CopyOptions.InApp)
         Text(this.installRunStatus(run.exitCode)).key('desktopPluginInstallRunExit-' + run.jobId).fontSize(Fs.MICRO)
           .fontColor($r('sys.color.font_secondary'))
-        Button($r('app.string.desktop_plugin_install_run_copy'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_plugin_install_run_copy'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallRunCopy-' + run.jobId).height(26).fontSize(Fs.MICRO)
           .onClick((): void => { copyText(run.command + (run.output ? '\n' + run.output : '')); }).hoverEffect(HoverEffect.Auto)
-          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.S)
       }.width('100%').alignItems(VerticalAlign.Center)
       if (!run.output && run.exitCode !== undefined) {
         Text($r('app.string.desktop_plugin_install_run_no_output')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       } else if (lines.length > 12 && !this.expandedRuns.includes(run.jobId)) {
         Text(lines.slice(0, 6).join('\n')).fontSize(Fs.CAPTION).fontFamily(this.codeFamily).width('100%')
         Button($r('app.string.desktop_plugin_install_run_more', String(lines.length - 12)),
-          { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopPluginInstallRunFold-' + run.jobId)
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopPluginInstallRunFold-' + run.jobId)
           .height(26).fontSize(Fs.MICRO).onClick((): void => { this.showRun(run.jobId); }).hoverEffect(HoverEffect.Auto)
-          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.S)
         Text(lines.slice(-6).join('\n')).key('desktopPluginInstallRunOutput-' + run.jobId)
           .fontSize(Fs.CAPTION).fontFamily(this.codeFamily).width('100%')
       } else if (run.output) {
         Text(run.output).key('desktopPluginInstallRunOutput-' + run.jobId).fontSize(Fs.CAPTION)
           .fontFamily(this.codeFamily).width('100%').copyOption(CopyOptions.InApp)
         if (lines.length > 12) {
-          Button($r('app.string.desktop_plugin_install_run_fold'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_plugin_install_run_fold'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopPluginInstallRunFold-' + run.jobId).height(26).fontSize(Fs.MICRO)
             .onClick((): void => { this.showRun(run.jobId); }).hoverEffect(HoverEffect.Auto)
-            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.S)
         }
       }
     }.key('desktopPluginInstallRun-' + run.jobId).width('100%').alignItems(HorizontalAlign.Start)

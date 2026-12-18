@@ -179,9 +179,9 @@ export struct DesktopAccountOnboardingLayer {
         Column({ space: 12 }) {
           if (this.view.error) {
             Text($r('app.string.desktop_account_onboarding_save_failed')).fontColor($r('sys.color.font_secondary'))
-            Button($r('app.string.desktop_account_onboarding_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button($r('app.string.desktop_account_onboarding_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopAccountOnboardingRetry').enabled(!this.view.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.controller?.retry(); }).hoverEffect(HoverEffect.Auto)
+              .onClick((): void => { this.controller?.retry(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
           } else {
             LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
             Text($r('app.string.desktop_account_onboarding_loading')).fontColor($r('sys.color.font_secondary'))

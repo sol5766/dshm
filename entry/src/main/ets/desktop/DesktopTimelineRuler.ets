@@ -15,7 +15,7 @@ import { DesktopTimelineRulerIndex, DesktopTimelineScale, desktopTimelineLiveAnc
   TIMELINE_RULER_REPORT_FONT_SIZE, TIMELINE_RULER_WEEK
 } from './DesktopTimelineRulerModel';
 import type { DesktopTimelineRulerBlock, DesktopTimelineRulerTick } from './DesktopTimelineRulerModel';
-import { Fs } from 'appstate';
+import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const RULER_WIDTH: number = 52;
@@ -646,9 +646,9 @@ export struct DesktopTimelineRuler {
         Blank()
         if (this.pinned || this.scrollTop > 0) {
           Button(this.unread ? $r('app.string.desktop_timeline_now_new') : $r('app.string.desktop_timeline_now'),
-            { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION).height(30).key('desktopTimelineRulerReturnNow')
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION).height(30).key('desktopTimelineRulerReturnNow')
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.now(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.now(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }
       }.width('100%')
       Scroll(this.horizontal) {
@@ -694,9 +694,9 @@ export struct DesktopTimelineRuler {
         Text($r('app.string.desktop_timeline_empty_window')).width('100%').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
         if (this.reports.some((row: DesktopTimelineReport): boolean => row.end <= this.liveAnchor())) {
-          Button($r('app.string.desktop_timeline_jump_last'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_timeline_jump_last'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineRulerJumpLast').focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.lastReport(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.lastReport(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         }
       }
     }.width('100%').height('100%').key('desktopTimelineRuler')

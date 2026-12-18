@@ -604,7 +604,7 @@ export struct DesktopAccountPane {
   private BrowserHint() {
     Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, alignItems: ItemAlign.Center }) {
       Text($r('app.string.desktop_account_browser_prompt')).fontSize(Fs.SECONDARY).lineHeight(22)
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Text(this.copyResult === 'copied' ? $r('app.string.desktop_account_link_copied') :
           this.copyResult === 'failed' ? $r('app.string.desktop_account_copy_failed') : $r('app.string.desktop_account_copy_link'))
           .fontSize(Fs.SECONDARY).lineHeight(22).decoration({ type: TextDecorationType.Underline })
@@ -614,10 +614,10 @@ export struct DesktopAccountPane {
       Text($r('app.string.desktop_account_browser_description')).fontSize(Fs.SECONDARY).lineHeight(22)
     }.width('100%')
     if (this.browserFailure && this.authorizationAvailable) {
-      Button($r('app.string.desktop_account_open_browser'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_account_open_browser'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountOpenBrowser').fontSize(Fs.SECONDARY).height(32).enabled(!this.busy)
         .focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.openAuthorization(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.openAuthorization(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }
   }
 
@@ -625,7 +625,7 @@ export struct DesktopAccountPane {
   private WaitingButton() {
     // 同 SignInDialog.module.css:10-12：主按钮（含等待态）r12。
     Stack() {
-      Button($r('app.string.desktop_account_continue_in_browser'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_account_continue_in_browser'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountSignIn').fontColor(Color.Transparent)
         .width('100%').height('100%').borderRadius(Radius.M).backgroundColor(Color.Transparent)
         .enabled(false).focusOnTouch(false).focusBox(desktopFocusBox())

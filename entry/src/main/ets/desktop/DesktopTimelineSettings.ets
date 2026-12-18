@@ -283,16 +283,16 @@ export struct DesktopTimelineSettings {
   private Period(row: DesktopTimelinePeriod, index: number) {
     Row({ space: 6 }) {
       Button($r('app.string.desktop_timeline_level', index + 1),
-        { buttonStyle: this.level === row.id ? ButtonStyleMode.NORMAL : ButtonStyleMode.TEXTUAL })
+        { type: ButtonType.Normal, buttonStyle: this.level === row.id ? ButtonStyleMode.NORMAL : ButtonStyleMode.TEXTUAL })
         .key('desktopTimelineSelectLevel-' + index).accessibilitySelected(this.level === row.id)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { this.level = row.id; }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.level = row.id; }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       TextInput({ text: row.text }).type(InputType.NUMBER_DECIMAL).layoutWeight(1).height(36)
         .key('desktopTimelinePeriod-' + index).enabled(this.canEdit())
         .accessibilityText($r('app.string.desktop_timeline_period', index + 1))
         .onChange((text: string): void => { this.onPeriodText(row.id, text); })
       Button(row.hour ? $r('app.string.desktop_timeline_hours') : $r('app.string.desktop_timeline_minutes'),
-        { buttonStyle: ButtonStyleMode.TEXTUAL })
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .enabled(this.canEdit()).key('desktopTimelinePeriodUnit-' + index).focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityDescription(row.hour ? $r('app.string.desktop_timeline_hours') : $r('app.string.desktop_timeline_minutes'))
         .bindMenu(desktopSettingsChoiceMenu([
@@ -300,7 +300,7 @@ export struct DesktopTimelineSettings {
             selected: !row.hour, action: (): void => { this.changeUnit(row.id, false); } },
           { key: 'desktopTimelineUnit-' + index + '-hours', label: $r('app.string.desktop_timeline_hours'),
             selected: row.hour, action: (): void => { this.changeUnit(row.id, true); } }
-        ]), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+        ]), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       // timeline.css:74,319 `.timeline-delete` 取 --dsw-alias-state-error-primary。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_trash')).width(16).height(16).supportSvg2(true)
@@ -318,13 +318,13 @@ export struct DesktopTimelineSettings {
     Row({ space: 8 }) {
       Text(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') : $r('app.string.desktop_timeline_level_prompt'))
         .fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
-      Button($r('app.string.desktop_timeline_reset_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button($r('app.string.desktop_timeline_reset_prompt'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopTimelineResetSummaryPrompt').enabled(this.canEdit())
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_timeline_reset_prompt'))
         .accessibilityDescription(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') :
           $r('app.string.desktop_timeline_level_prompt'))
-        .onClick((): void => { this.setSelectedPrompt(this.level < 0 ? TIMELINE_DEFAULT_SUMMARY : ''); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.setSelectedPrompt(this.level < 0 ? TIMELINE_DEFAULT_SUMMARY : ''); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }.width('100%')
     TextArea({ text: this.selectedPrompt(), placeholder: $r('app.string.desktop_timeline_level_prompt_placeholder') })
       .height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT).enabled(this.canEdit()).key('desktopTimelineSummaryPrompt')
@@ -335,12 +335,12 @@ export struct DesktopTimelineSettings {
       .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
     Row({ space: 8 }) {
       Text($r('app.string.desktop_timeline_task_prompt')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
-      Button($r('app.string.desktop_timeline_reset_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.canEdit())
+      Button($r('app.string.desktop_timeline_reset_prompt'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.canEdit())
         .key('desktopTimelineResetTaskPrompt')
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_timeline_reset_prompt'))
         .accessibilityDescription($r('app.string.desktop_timeline_task_prompt'))
-        .onClick((): void => { this.stage('taskPrompt', TIMELINE_DEFAULT_TASK); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.stage('taskPrompt', TIMELINE_DEFAULT_TASK); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
     }.width('100%')
     TextArea({ text: String(this.value('taskPrompt')) }).height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT)
       .enabled(this.canEdit()).key('desktopTimelineTaskPrompt')
@@ -358,7 +358,7 @@ export struct DesktopTimelineSettings {
         if (this.document !== undefined && this.dirty()) {
           // R14 V-04：ghost md（Button.module.css .button.md h36 / pad 0 14 / r12 / 14px / label-primary）。
           // R15 V15-03：.ghost:hover:not(:disabled) → interactive-bg-hover（desktop_surface_hover）受控 hover 覆层。
-          Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_timeline_discard'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineDiscard').enabled(!this.saving && !this.reading)
             .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary'))
@@ -397,15 +397,15 @@ export struct DesktopTimelineSettings {
       }
       if (this.document === undefined && !this.reading) {
         Text($r('app.string.desktop_timeline_unavailable')).fontSize(Fs.COMPACT)
-        Button($r('app.string.desktop_experiment_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_experiment_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
       }
       if (this.document !== undefined) {
         Text($r('app.string.desktop_timeline_general')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
         Row({ space: 8 }) {
           Text($r('app.string.desktop_timeline_language')).fontSize(Fs.SECONDARY).layoutWeight(1)
-          Button(this.languageLabel(String(this.value('language'))), { buttonStyle: ButtonStyleMode.NORMAL })
+          Button(this.languageLabel(String(this.value('language'))), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopTimelineLanguage').enabled(this.canEdit())
             .accessibilityDescription($r('app.string.desktop_timeline_language'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -415,7 +415,7 @@ export struct DesktopTimelineSettings {
         }.width('100%')
         Row({ space: 8 }) {
           Text($r('app.string.desktop_timeline_decimals')).fontSize(Fs.SECONDARY).layoutWeight(1)
-          Button(String(this.value('progressDecimals')), { buttonStyle: ButtonStyleMode.NORMAL })
+          Button(String(this.value('progressDecimals')), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopTimelineDecimals').enabled(this.canEdit())
             .accessibilityDescription($r('app.string.desktop_timeline_decimals'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -438,10 +438,10 @@ export struct DesktopTimelineSettings {
         }.width('100%')
         Text($r('app.string.desktop_timeline_reports')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
         this.SwitchField('reportsEnabled', $r('app.string.desktop_timeline_enable_reports'))
-        Button($r('app.string.desktop_timeline_global_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_timeline_global_prompt'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTimelineSelectGlobal').accessibilitySelected(this.level < 0)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.level = -1; }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.level = -1; }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
         ForEach(this.periods, (row: DesktopTimelinePeriod, index: number): void => {
           this.Period(row, index)
         }, (row: DesktopTimelinePeriod, index: number): string => String(row.id) + ':' + index + ':' + row.hour)

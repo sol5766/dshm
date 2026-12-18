@@ -265,14 +265,14 @@ export struct FolderPicker {
               .fontColor($r('sys.color.font_primary'))
               .onClick(() => {
                 this.goUp();
-              })
+              }).borderRadius(Radius.M)
             Button($r('app.string.workspace_folder_new'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
               .fontColor($r('sys.color.font_primary'))
               .onClick(() => {
                 this.create();
-              })
+              }).borderRadius(Radius.M)
           }
           .width('100%')
 
@@ -283,14 +283,14 @@ export struct FolderPicker {
               .fontColor($r('sys.color.font_primary'))
               .onClick(() => {
                 this.close();
-              })
+              }).borderRadius(Radius.M)
             Button($r('app.string.workspace_folder_choose'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .onClick(() => {
                 const chosen: string = this.path;
                 this.close();
                 this.onChoose(chosen);
-              })
+              }).borderRadius(Radius.M)
           }
           .width('100%')
         }

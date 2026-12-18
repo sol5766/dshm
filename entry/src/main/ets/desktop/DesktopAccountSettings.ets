@@ -271,7 +271,7 @@ export struct DesktopAccountSettings {
           }, (wallet: DesktopAccountSettingsWallet, index: number): string => index + ':' + wallet.currency + ':' + wallet.text)
         }.flexShrink(1)
       } else if (this.balanceLoaded) {
-        Button($r('app.string.desktop_account_settings_balance_unavailable'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        Button($r('app.string.desktop_account_settings_balance_unavailable'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(key + 'Unavailable').fontSize(Fs.COMPACT).height(32).borderRadius(Radius.S).enabled(this.usageUrl.length > 0)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.followLink(this.usageUrl, false); }).hoverEffect(HoverEffect.Auto)
@@ -306,7 +306,7 @@ export struct DesktopAccountSettings {
           // WebUI AccountSection.module.css:90-105 `.linkButton{height:36;min-width:58;padding:0 14px;
           // border:0.5px border-l3;border-radius:md(12);font-size:14;line-height:22}`，正文颜色 label-primary；
           // AccountSection.tsx:209-212 里 Usage 是 outline（无主填充），TopUp 叠加 `.primary`（填充 + 500 字重）。
-          Button($r('app.string.desktop_account_settings_usage'), { buttonStyle: ButtonStyleMode.NORMAL })
+          Button($r('app.string.desktop_account_settings_usage'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopAccountSettingsUsage').height(36).fontSize(Fs.SECONDARY)
             .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor(this.usageHovered && this.usageUrl.length > 0 ?

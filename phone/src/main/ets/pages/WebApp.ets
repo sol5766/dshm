@@ -8419,6 +8419,7 @@ struct WebApp {
                 })
                 .backgroundColor(index === this.workspaceBrowserRootIndex
                   ? SemanticColor.BG : SemanticColor.BG_SECONDARY)
+                  .type(ButtonType.Normal)
                 /* 选中态不只靠颜色：加粗 + 2vp 品牌描边 + 高对比主文字；
                    旧 #4176E6 on #FFFFFF 约 4.24:1 低于 AA，改走 sys.color.font_primary（亮暗均 > 4.5:1）。 */
                 .fontColor(index === this.workspaceBrowserRootIndex
@@ -8438,7 +8439,7 @@ struct WebApp {
                 })
                 .onClick(() => {
                   this.workspaceBrowserSwitchRoot(index);
-                })
+                }).borderRadius(Radius.M)
             }, (root: WorkspaceBrowserRoot) => root.path)
           }
           .width('100%')
@@ -8493,6 +8494,7 @@ struct WebApp {
                 .onClick(() => {
                   this.workspaceBrowserEnter(name);
                 })
+                .type(ButtonType.Normal)
               }, (name: string) => name)
             }
             .width('100%')
@@ -8534,6 +8536,7 @@ struct WebApp {
               .onClick(() => {
                 this.workspaceBrowserUp();
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
             Button($r('app.string.desktop_webapp_new_folder'))
               .layoutWeight(1)
               .labelStyle({
@@ -8554,6 +8557,7 @@ struct WebApp {
               .onClick(() => {
                 this.workspaceBrowserCreate();
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
           }
           .width('100%')
 
@@ -8578,6 +8582,7 @@ struct WebApp {
               .onClick(() => {
                 this.closeWorkspaceBrowser({ path: null, error: '' });
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
             Button($r('app.string.desktop_webapp_use_this_folder'))
               .layoutWeight(1)
               .labelStyle({
@@ -8592,12 +8597,14 @@ struct WebApp {
               .onFocus(() => {
                 this.workspaceBrowserFocusKey = 'workspaceBrowserConfirm';
               })
+              .type(ButtonType.Normal)
               /* R21-5（R20 dark #6）：手机无 desktop_action_fill 资源且本轮不新增色键；
                  用现有系统主文字色作反色主按钮底、app 启动底色作反色字（浅黑底白字 / 深白底深字），
                  与桌面主按钮同口径（对标 #0F1115/#FFFFFF 18.90:1、#F9FAFB/#151517 17.45:1），
                  避免默认系统蓝胶囊。 */
               .backgroundColor($r('sys.color.font_primary'))
               .fontColor($r('app.color.start_window_background'))
+              .borderRadius(Radius.M)
               .onClick(() => {
                 this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });
               })
@@ -9120,6 +9127,7 @@ struct WebApp {
             .onClick(() => {
               this.retry();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M)
         }
         .width('100%')
         .height('100%')

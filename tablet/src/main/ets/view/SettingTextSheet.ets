@@ -103,12 +103,14 @@ export struct SettingTextSheet {
               .onClick(() => {
                 this.onClose();
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
             Button('写入 Host')
               .layoutWeight(1)
               .enabled(this.draft.length > 0 && !this.busy)
               .onClick(() => {
                 this.onSubmit();
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M)
           }
           .width('100%')
 

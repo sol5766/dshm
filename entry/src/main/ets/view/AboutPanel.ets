@@ -40,7 +40,7 @@
  *
  * @module AboutPanel
  */
-import { Fs, HarmonyAppColor, Sp } from 'appstate';
+import { Fs, HarmonyAppColor, Radius, Sp } from 'appstate';
 import { openExternalUrl } from 'platform';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -633,7 +633,7 @@ export struct AboutPanel {
             .fontColor(this.textStrong())
             .onClick((): void => {
               this.onClose();
-            })
+            }).borderRadius(Radius.M)
         }
         .width('100%')
         .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: 10 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
