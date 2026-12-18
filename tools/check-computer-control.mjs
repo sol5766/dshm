@@ -156,6 +156,12 @@ function evaluate(f) {
   need(f.skill.includes('name: ohos-computer-use') && f.skill.includes('computer_get_state')
     && f.skill.includes('computer_stop') && f.skill.includes('read_image'), 'F2 技能正文缺关键口径');
   need(!/\b(hdc|adb|uitest)\b/i.test(f.skill), 'F3 技能出现绕过工具面的调试通道指令');
+
+  // ⑦ 嵌套 object schema 必须显式 additionalProperties（dsh-tools 0.3.0-rc.4 起严格校验，缺了会让整个插件 failed:true）
+  need(/const TARGET = \{[\s\S]{0,900}?additionalProperties: false,[\s\S]{0,600}?properties: \{[\s\S]{0,300}?x: \{[\s\S]{0,300}?y: \{/.test(f.plugin),
+    'G1 TARGET 必须是带 x/y properties 且 additionalProperties:false 的对象 schema');
+  need(/const APP_REF = \{[\s\S]{0,1000}?additionalProperties: false,[\s\S]{0,500}?properties: \{[\s\S]{0,300}?bundle_id: \{[\s\S]{0,300}?name: \{/.test(f.plugin),
+    'G2 APP_REF 必须是带 bundle_id/name properties 且 additionalProperties:false 的对象 schema');
   return fails;
 }
 
@@ -175,6 +181,7 @@ if (SELF_TEST) {
     ['M5 Profile 丢 ACL', (f) => ({ ...f, profileRaw: f.profileRaw.replaceAll('CONTROL_DEVICE', '') })],
     ['M6 技能出现绕过通道', (f) => ({ ...f, skill: f.skill + '\n请直接用 hdc shell 操作。' })],
     ['M7 桥目录漂移', (f) => ({ ...f, host: f.host.replace("const BRIDGE_DIR_NAME = 'computer-control'", "const BRIDGE_DIR_NAME = 'computer-ctrl'") })],
+    ['M8 TARGET 丢 additionalProperties', (f) => ({ ...f, plugin: f.plugin.replace(/additionalProperties: false,/g, '') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {

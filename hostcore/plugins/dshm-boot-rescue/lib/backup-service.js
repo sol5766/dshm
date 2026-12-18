@@ -70,11 +70,12 @@ const DEFAULT_CONFIG = {
   backupDir: null,
   minFreeBytes: 64 * 1024 * 1024,
   keepBaseline: 3,
-  keepEmergency: 2,
+  // 紧急备份默认只留最近 1 份，避免每次异常启动在工作区叠加几十到上百 MB。
+  keepEmergency: 1,
   // r17：自动基线默认关闭。只有 config.json 明确写 baseline.enabled === true 才开启；
   // 配置缺失、字段缺失、false 或非 true 值一律视为未开启。
   baseline: { enabled: false, delayMs: 90000, minIntervalMs: 24 * 60 * 60 * 1000 },
-  emergency: { enabled: true, minIntervalMs: 10 * 60 * 1000 },
+  emergency: { enabled: true, minIntervalMs: 10 * 60 * 1000, maxTotalBytes: 256 * 1024 * 1024 },
 };
 
 // ── 运行时对象 ─────────────────────────────────────────────────────────────
@@ -109,6 +110,7 @@ function loadConfig(paths) {
       // 异常抢备保留默认开启，只有明确 false 才关闭。
       config.emergency.enabled = raw.emergency.enabled !== false;
       if (typeof raw.emergency.minIntervalMs === "number" && raw.emergency.minIntervalMs > 0) config.emergency.minIntervalMs = raw.emergency.minIntervalMs;
+      if (typeof raw.emergency.maxTotalBytes === "number" && raw.emergency.maxTotalBytes > 0) config.emergency.maxTotalBytes = raw.emergency.maxTotalBytes;
     }
   } catch (error) {
     // 读取/解析失败一律 fail closed：不得因为配置损坏回退成“自动任务默认开启”。
@@ -883,6 +885,8 @@ async function buildState(runtime) {
     emergencyConfig: {
       enabled: runtime.config.emergency && runtime.config.emergency.enabled !== false,
       minIntervalMs: runtime.config.emergency ? runtime.config.emergency.minIntervalMs : null,
+      keepEmergency: typeof runtime.config.keepEmergency === "number" ? runtime.config.keepEmergency : 1,
+      maxTotalBytes: runtime.config.emergency && typeof runtime.config.emergency.maxTotalBytes === "number" ? runtime.config.emergency.maxTotalBytes : null,
       autoWritePaused: runtime.config.__autoWritePaused === true,
     },
     recentBackupOrigins: recentBackupOrigins(runtime, 10),
@@ -1224,6 +1228,11 @@ function scheduleStartupTasks(runtime) {
     );
     return;
   }
+  // 启动时按当前保留策略清理历史 emergency 备份（只动 emergency，手动备份永不删除）。
+  // 老版本默认保留 2 份，升级后这里会立即收敛到最近 1 份 / 总大小上限内。
+  rotateBackups(runtime, "emergency").catch(function (error) {
+    if (runtime.logger) runtime.logger.error("启动时紧急备份轮换失败（不影响启动）：" + util.errText(error));
+  });
   // Host 侧软失败扫描（异常抢备）保留；no-fiber 只记录诊断，不单独触发备份。
   if (!runtime.failureScanTimer) {
     runtime.failureScanTimer = setTimeout(function () {
@@ -1379,6 +1388,17 @@ async function runBaselineTask(runtime) {
  * 条目/materialize/字段读取任一异常都返回 ok:false，不静默返回 suspects=[]。
  * 不写状态、不触发备份；副作用只在 detectHostSidePluginFailures() 内发生。
  */
+/**
+ * 遥测/分析类插件失败只做诊断，不触发全量紧急抢备：它们不影响启动、会话与工作区数据。
+ * 例：id=otel / session-telemetry-otel，name=@deepseek-ai/dsh-otel。
+ */
+export function isNonCriticalTelemetryFailure(entry) {
+  var id = entry && entry.id ? String(entry.id) : "";
+  var name = entry && entry.name ? String(entry.name) : "";
+  var pattern = /(?:^|[^a-z0-9])(otel|telemetry|analytics)(?:[^a-z0-9]|$)/i;
+  return pattern.test(id) || pattern.test(name);
+}
+
 export function scanHostLoaderEntries(loader) {
   if (!loader || typeof loader.entries !== "function") return { ok: false, reason: "loader 不可用" };
   const materialized = materializeLoaderEntries(loader);
@@ -1386,6 +1406,7 @@ export function scanHostLoaderEntries(loader) {
   const entries = materialized.entries;
   const suspects = [];
   const failedEntries = [];
+  const nonCriticalFailedEntries = [];
   const noFiberEntries = [];
   try {
     for (let i = 0; i < entries.length; i += 1) {
@@ -1405,8 +1426,11 @@ export function scanHostLoaderEntries(loader) {
         noFiber: missingFiber === true,
       };
       suspects.push(suspect);
-      // 触发依据只认明确失败（fiber.state===3）；no-fiber 只记录诊断。
-      if (failed) failedEntries.push(suspect);
+      // 触发依据只认会影响启动/数据的明确失败（fiber.state===3）；no-fiber 与遥测类失败只记录诊断。
+      if (failed) {
+        if (isNonCriticalTelemetryFailure(suspect)) nonCriticalFailedEntries.push(suspect);
+        else failedEntries.push(suspect);
+      }
       if (missingFiber) noFiberEntries.push(suspect);
     }
   } catch (error) {
@@ -1416,8 +1440,10 @@ export function scanHostLoaderEntries(loader) {
     ok: true,
     suspects: suspects,
     failedEntries: failedEntries,
+    nonCriticalFailedEntries: nonCriticalFailedEntries,
     noFiberEntries: noFiberEntries,
     failedCount: failedEntries.length,
+    nonCriticalFailedCount: nonCriticalFailedEntries.length,
     noFiberCount: noFiberEntries.length,
   };
 }
@@ -1442,21 +1468,24 @@ async function detectHostSidePluginFailures(runtime) {
     }
     var suspects = scanned.suspects;
     var failedEntries = Array.isArray(scanned.failedEntries) ? scanned.failedEntries : [];
+    var nonCriticalFailedEntries = Array.isArray(scanned.nonCriticalFailedEntries) ? scanned.nonCriticalFailedEntries : [];
     var noFiberEntries = Array.isArray(scanned.noFiberEntries) ? scanned.noFiberEntries : [];
     if (suspects.length > 0) {
       runtime.logger.error("Host 侧插件诊断：" + JSON.stringify(suspects.slice(0, 10)));
     }
     if (failedEntries.length > 0) {
-      // 明确失败（fiber.state=3）：记录具体条目后触发一次异常抢备。
+      // 明确且非遥测的失败（fiber.state=3）：记录具体条目后触发一次异常抢备。
       runtime.state.lastPluginFailure = {
         at: util.nowIso(),
         decision: "triggered",
-        reason: "存在 fiber.state=3 的明确失败条目",
+        reason: "存在影响启动/数据的 fiber.state=3 明确失败条目",
         triggerSource: TRIGGER_SOURCES.HOST_LOADER_FAILURE,
         suspects: suspects.slice(0, 30),
         failedEntries: failedEntries.slice(0, 30),
+        nonCriticalFailedEntries: nonCriticalFailedEntries.slice(0, 30),
         noFiberEntries: noFiberEntries.slice(0, 30),
         failedCount: failedEntries.length,
+        nonCriticalFailedCount: nonCriticalFailedEntries.length,
         noFiberCount: noFiberEntries.length,
         emergency: null,
       };
@@ -1472,23 +1501,29 @@ async function detectHostSidePluginFailures(runtime) {
         ok: true,
         suspects: suspects,
         failedEntries: failedEntries,
+        nonCriticalFailedEntries: nonCriticalFailedEntries,
         noFiberEntries: noFiberEntries,
         decision: "triggered",
         triggerSource: TRIGGER_SOURCES.HOST_LOADER_FAILURE,
         emergency: runtime.state.lastPluginFailure.emergency,
       };
     }
-    if (noFiberEntries.length > 0) {
-      // no-fiber 只记录诊断，不单独触发自动异常抢备。
+    if (nonCriticalFailedEntries.length > 0 || noFiberEntries.length > 0) {
+      // 遥测/非关键插件失败与 no-fiber 只记录诊断，不单独触发自动异常抢备。
+      var reason = nonCriticalFailedEntries.length > 0
+        ? "只有遥测/非关键插件失败" + (noFiberEntries.length > 0 ? "与 no-fiber 条目" : "") + "：不触发自动异常抢备"
+        : "只有 no-fiber 条目：不触发自动异常抢备";
       runtime.state.lastPluginFailure = {
         at: util.nowIso(),
         decision: "diagnostic-only",
-        reason: "只有 no-fiber 条目：不触发自动异常抢备",
+        reason: reason,
         triggerSource: null,
         suspects: suspects.slice(0, 30),
         failedEntries: [],
+        nonCriticalFailedEntries: nonCriticalFailedEntries.slice(0, 30),
         noFiberEntries: noFiberEntries.slice(0, 30),
         failedCount: 0,
+        nonCriticalFailedCount: nonCriticalFailedEntries.length,
         noFiberCount: noFiberEntries.length,
         emergency: null,
       };
@@ -1496,13 +1531,14 @@ async function detectHostSidePluginFailures(runtime) {
       return {
         ok: true,
         suspects: suspects,
-        failedEntries: failedEntries,
+        failedEntries: [],
+        nonCriticalFailedEntries: nonCriticalFailedEntries,
         noFiberEntries: noFiberEntries,
         decision: "diagnostic-only",
         triggerSource: null,
       };
     }
-    return { ok: true, suspects: suspects, failedEntries: failedEntries, noFiberEntries: noFiberEntries, decision: "none", triggerSource: null };
+    return { ok: true, suspects: suspects, failedEntries: failedEntries, nonCriticalFailedEntries: nonCriticalFailedEntries, noFiberEntries: noFiberEntries, decision: "none", triggerSource: null };
   } catch (error) {
     runtime.diag.loader = "error: " + util.errText(error);
     return { ok: false, reason: util.errText(error) };

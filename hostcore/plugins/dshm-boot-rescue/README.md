@@ -264,7 +264,8 @@ $DSH_HOME/dshm-boot-rescue/config.json
   },
   "emergency": {
     "enabled": true,
-    "minIntervalMs": 600000
+    "minIntervalMs": 600000,
+    "maxTotalBytes": 268435456
   }
 }
 ```
@@ -276,7 +277,8 @@ $DSH_HOME/dshm-boot-rescue/config.json
 - `minIntervalMs: 86400000`：距上次基线不足 24 小时则跳过。
 - 不需要修改异常抢备时，可以省略整个 `emergency` 字段。
 - 未填写 `backupDir` 时使用默认备份目录。
-- 未填写 `keepBaseline`、`keepEmergency` 等字段时继续使用插件默认值。
+- 未填写 `keepBaseline`、`keepEmergency` 等字段时继续使用插件默认值；`keepEmergency` 默认 `1`（只保留最近一份紧急备份），`emergency.maxTotalBytes` 默认 `256 MiB`（超出时从最旧的 emergency 备份开始轮换，手动备份永不删除）。
+- 遥测/非关键插件（如 `@deepseek-ai/dsh-otel`）的失败只记录诊断，不触发自动异常抢备；no-fiber 同样只诊断。
 - 基线间隔同时参考 `state` 与磁盘上的最新 baseline，并采用较新者。
 - 手动备份不重置自动基线计时。
 - 开启后，满足间隔条件时可能在没有再次点击按钮的情况下生成 baseline ZIP 和同名 `.sha256`，这是明确开启后的预期行为。

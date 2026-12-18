@@ -95,6 +95,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-boot-rescue-id.mjs
 
+      - name: 门禁 · check-otel-boot-rescue（OTel 入口分块 + 遥测失败不触发抢备 + 紧急备份轮换）
+        if: ${{ !cancelled() }}
+        run: node tools/check-otel-boot-rescue.mjs
+
       - name: 门禁 · check-uml-verify-script（UML 自检脚本语法/交付链/降级）
         if: ${{ !cancelled() }}
         run: node tools/check-uml-verify-script.mjs

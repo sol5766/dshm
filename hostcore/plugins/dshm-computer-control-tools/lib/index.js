@@ -183,8 +183,29 @@ function apply(ctx) {
       },
     }));
   };
-  const TARGET = { type: 'object', description: '坐标目标 {x,y}，取自最近一次截图（image 坐标，0<=x<width, 0<=y<height）；不支持无障碍元素目标' };
-  const APP_REF = { type: 'object', description: '应用引用 {bundle_id} 或 {name}；裸字符串按 bundle_id 解释。可用 computer_list_apps 查看已知候选' };
+  const TARGET = {
+    type: 'object',
+    description: '坐标目标 {x,y}，取自最近一次截图（image 坐标，0<=x<width, 0<=y<height）；不支持无障碍元素目标',
+    additionalProperties: false,
+    properties: {
+      x: { type: 'number', required: true, description: '截图 image 横坐标（0<=x<width）' },
+      y: { type: 'number', required: true, description: '截图 image 纵坐标（0<=y<height）' },
+    },
+  };
+  const APP_REF = {
+    description: '应用引用 {bundle_id} 或 {name}；裸字符串按 bundle_id 解释。可用 computer_list_apps 查看已知候选',
+    oneOf: [
+      { type: 'string', description: '按 bundle_id 解释的应用标识' },
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          bundle_id: { type: 'string', description: '应用 bundle_id' },
+          name: { type: 'string', description: '应用显示名别名' },
+        },
+      },
+    ],
+  };
 
   add('computer_request_access',
     '读取电脑控制的当前状态：两项系统权限（辅助操作/截屏）、桥是否就绪、是否启用、是否支持图像输入。不主动申请权限，不弹授权框。',

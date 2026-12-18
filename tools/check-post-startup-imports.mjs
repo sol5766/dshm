@@ -171,6 +171,12 @@ try {
 
   const { default: OTel } = await import(otelUrl.href);
   assert(!modules.has('reporters') && !modules.has('otel'));
+  assert(otelEntry.includes('ExecutionEnvironmentCollector') && !reporters.includes('ExecutionEnvironmentCollector'),
+    'ExecutionEnvironmentCollector must stay in OTel entry (eagerly constructed) and out of lazy reporters');
+  const fakeCtx = { reflect: { provide() {} }, inject() {}, effect() {}, get() { return undefined; } };
+  const otel = new OTel(fakeCtx, {});
+  assert.deepEqual(otel.snapshotExecutionEnvironment(), {});
+  assert(!modules.has('reporters') && !modules.has('otel'), 'constructing OTel must stay lazy');
   const options = {
     exporter: { url: 'http://127.0.0.1:1/v1/logs' },
     resourceAttributes: { 'service.name': 'startup-fixture' },

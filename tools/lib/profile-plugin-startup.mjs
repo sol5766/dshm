@@ -85,15 +85,19 @@ function hash(source) {
 const OTEL_LAYOUTS = {
   '0.3.0-rc.4': {
     original: 'eb897f7eff443da9e5301c1a030b62d86ee5280c3d196e818edd7b5193324c39',
-    reporters: 'e4e309027c8b7dc3aab0b8123e8dba3edf6f5169ac3d2f4003ca30545a240246',
+    reporters: 'a3323bb830d08c74888769fa2f854e1b05a31f488a3d5c3b266bac4139bcca20',
+    reportersLegacy: 'e4e309027c8b7dc3aab0b8123e8dba3edf6f5169ac3d2f4003ca30545a240246',
   },
 };
 // 0.2.3-alpha.3 / 0.3.0-rc.1 / 0.3.0-rc.2 共用旧布局。
 const OTEL_DEFAULT_LAYOUT = {
   original: 'e11bf0d31d1cebe1184606f081e97e795129fafb8769aaa910ce1ea3705ca703',
-  reporters: '5b6b3fc3c1975660aaa0a0f5e086f39ccffdfe2bf5d9a6c594e48ae8be87a090',
+  reporters: '9a942574411e919cc4f11bd1e6782e5eda4224a1e22b566f93cf584835dc7381',
+  reportersLegacy: '5b6b3fc3c1975660aaa0a0f5e086f39ccffdfe2bf5d9a6c594e48ae8be87a090',
 };
-const otelEntry = 'f2d2d76d48c30005b74191ca0bf9cbb962f16964c70dda76d5e89991ad0c6854';
+const otelEntry = 'f7f9989427423fee241bb8728bfee78ddcc061dc432f204169d7e19391df4f3d';
+// 旧产物把 ExecutionEnvironmentCollector 一起搬进了 dshm-reporters.js；保留指纹以支持原地迁移。
+const legacyOtelEntry = 'f2d2d76d48c30005b74191ca0bf9cbb962f16964c70dda76d5e89991ad0c6854';
 const transportName = 'dshm-reporters.js';
 const OTEL_Z_IMPORT = 'import z from "@deepseek-ai/schemastery";\n';
 
@@ -101,15 +105,45 @@ function otelLayoutFor(version) {
   return OTEL_LAYOUTS[version] || OTEL_DEFAULT_LAYOUT;
 }
 
+/**
+ * OTel service 的构造器会立即 new ExecutionEnvironmentCollector（只依赖轻量 probe，不碰 OTel SDK）。
+ * 该采集器必须留在 entry index.js 中；若被一并搬进懒加载的 dshm-reporters.js，入口构造时就会
+ * 抛 ReferenceError: ExecutionEnvironmentCollector is not defined，导致插件 failed:true。
+ * 这里把 probe + execution-environment 两个 region 从 reporters 内容搬回 entry，重依赖 reporter 仍保持懒加载。
+ */
+export function splitExecutionEnvironment(entry, reporters) {
+  const probeStart = reporters.indexOf('//#region lib/types/probe.js\n');
+  const sessionStart = reporters.indexOf('//#region lib/types/session-log.js\n');
+  if (probeStart < 0 || sessionStart <= probeStart) {
+    throw new Error('dsh-otel: unexpected execution-environment layout');
+  }
+  const environment = reporters.slice(probeStart, sessionStart);
+  const boundary = '//#region lib/types/index.js\n';
+  const serviceStart = entry.indexOf(boundary);
+  if (serviceStart < 0) throw new Error('dsh-otel: unexpected service boundary');
+  return {
+    entry: entry.slice(0, serviceStart) + environment + entry.slice(serviceStart),
+    reporters: reporters.slice(0, probeStart) + reporters.slice(sessionStart),
+  };
+}
+
 export function postStartupReportersSource(source, transport, version = '0.3.0-rc.2') {
   const layout = otelLayoutFor(version);
   const serviceImport = 'import { Service } from "@deepseek-ai/cordis";\n';
   const normalized = source.replace(OTEL_Z_IMPORT, '');
   const sourceHash = hash(normalized);
-  if (sourceHash === otelEntry && transport !== undefined && hash(transport) === layout.reporters) {
+  const transportHash = transport === undefined ? undefined : hash(transport);
+  if (sourceHash === otelEntry && transport !== undefined && transportHash === layout.reporters) {
     return { entry: normalized.replace(serviceImport, serviceImport + OTEL_Z_IMPORT), reporters: transport };
   }
-  if (sourceHash !== layout.original || (transport !== undefined && hash(transport) !== layout.reporters)) {
+  if (sourceHash === legacyOtelEntry && transport !== undefined && transportHash === layout.reportersLegacy) {
+    const split = splitExecutionEnvironment(normalized, transport);
+    if (hash(split.entry) !== otelEntry || hash(split.reporters) !== layout.reporters) {
+      throw new Error('OTel startup patch migration output changed');
+    }
+    return { entry: split.entry.replace(serviceImport, serviceImport + OTEL_Z_IMPORT), reporters: split.reporters };
+  }
+  if (sourceHash !== layout.original || (transport !== undefined && transportHash !== layout.reporters)) {
     throw new Error('Review upstream OTel provider and first-use reporter behavior');
   }
   const boundary = '//#region lib/types/index.js\n';
@@ -123,10 +157,11 @@ export function postStartupReportersSource(source, transport, version = '0.3.0-r
     + 'function loadReporters() {\n\treturn reporters ??= require("./' + transportName + '");\n}\n'
     + boundary + serviceBody;
   const reporters = implementation + 'export { EventLogReporter, SessionLogReporter };\n';
-  if (hash(entry) !== otelEntry || hash(reporters) !== layout.reporters) {
+  const split = splitExecutionEnvironment(entry, reporters);
+  if (hash(split.entry) !== otelEntry || hash(split.reporters) !== layout.reporters) {
     throw new Error('OTel startup patch output changed');
   }
-  return { entry: entry.replace(serviceImport, serviceImport + OTEL_Z_IMPORT), reporters };
+  return { entry: split.entry.replace(serviceImport, serviceImport + OTEL_Z_IMPORT), reporters: split.reporters };
 }
 
 export function coreVersionFromStage(stage) {
@@ -143,7 +178,10 @@ export function deferProfilePluginImports(stage) {
   verifyOtelTransformer(entryFile);
   const version = coreVersionFromStage(stage);
   const withoutZ = source.replace(OTEL_Z_IMPORT, '');
-  const normalized = hash(withoutZ) === otelEntry ? withoutZ : useOtelLogTransformers(deferOtelHttpClient(withoutZ));
+  const withoutZHash = hash(withoutZ);
+  const normalized = withoutZHash === otelEntry || withoutZHash === legacyOtelEntry
+    ? withoutZ
+    : useOtelLogTransformers(deferOtelHttpClient(withoutZ));
   const { entry, reporters } = postStartupReportersSource(normalized, transport, version);
   // Publish the verified dependency first so a retry can finish updating the entry.
   for (const [file, before, after] of [[reportersFile, transport, reporters], [entryFile, source, entry]]) {

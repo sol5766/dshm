@@ -3338,7 +3338,7 @@
         "结论：" + (hostDiag.decision === "triggered"
           ? "按 fiber.state=3 触发自动异常抢备"
           : hostDiag.decision === "diagnostic-only"
-            ? "仅诊断（no-fiber 不触发自动异常抢备）"
+            ? "仅诊断（非关键/遥测失败或 no-fiber 不触发自动异常抢备）"
             : "无失败条目")));
       if (hostDiag.reason) diagCard.appendChild(el("div", "dshm-sec-sub", "原因：" + String(hostDiag.reason)));
       if (hostDiag.triggerSource) diagCard.appendChild(el("div", "dshm-sec-sub", triggerSourceText({ triggerSource: hostDiag.triggerSource })));
@@ -3346,6 +3346,10 @@
       for (var hf = 0; hf < failedItems.length; hf += 1) {
         var fi = failedItems[hf] || {};
         diagCard.appendChild(el("div", "dshm-sec-sub", "触发条目：" + String(fi.name || fi.id || "—") + " · state " + String(fi.state || "—")));
+      }
+      var nonCriticalItems = Array.isArray(hostDiag.nonCriticalFailedEntries) ? hostDiag.nonCriticalFailedEntries : [];
+      if (nonCriticalItems.length) {
+        diagCard.appendChild(el("div", "dshm-sec-sub", "仅诊断条目（遥测/非关键失败，不触发备份）：" + String(nonCriticalItems.length) + " 个"));
       }
       var noFiberItems = Array.isArray(hostDiag.noFiberEntries) ? hostDiag.noFiberEntries : [];
       if (noFiberItems.length) {
