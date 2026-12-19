@@ -181,6 +181,19 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return attrOf(el, 'aria-disabled') === 'true';
 	}
 
+	function detailsOpen(el) {
+		return el.open === true || attrOf(el, 'open') !== null;
+	}
+
+	// A user can collapse an ancestor while an action from the previous frame is in flight.
+	function hiddenByDetails(el) {
+		for (let child = el, parent = el.parentElement; parent; child = parent, parent = parent.parentElement) {
+			if (tagOf(parent) !== 'details' || detailsOpen(parent)) continue;
+			if (tagOf(child) !== 'summary' || childElements(parent)[0] !== child) return true;
+		}
+		return false;
+	}
+
 	function isReadOnly(el) {
 		if (el.readOnly === true) return true;
 		if (attrOf(el, 'readonly') !== null) return true;
@@ -458,6 +471,14 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			return { kind: 'unsupported', reason: 'input-type' };
 		}
 		if (tag === 'textarea') return { kind: 'textarea' };
+		if (tag === 'details' && !roleRaw && attrOf(el, 'contenteditable') === null) {
+			const summary = childElements(el)[0];
+			if (tagOf(summary) !== 'summary' || hasInteractiveDescendant(summary, 0) ||
+				attrOf(summary, 'contenteditable') !== null || isHiddenElement(summary, null)) {
+				return { kind: 'unsupported', hard: true, reason: 'complex-disclosure' };
+			}
+			return { kind: 'disclosure', summary };
+		}
 		if (tag === 'select') {
 			if (isMultipleSelect(el)) return { kind: 'unsupported', hard: true, reason: 'multiple-select' };
 			return { kind: 'select' };
@@ -860,6 +881,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			} else if (kind === 'button' || kind === 'link') {
 				label = resolveLabel(docRef, el, kind);
 				if (label.length === 0) label = clipText(attrOf(el, 'title'));
+				if (tag === 'summary') label = clipText((detailsOpen(el.parentElement) ? '▾ ' : '▸ ') + label);
 				if (kind === 'link') {
 					const href = (attrOf(el, 'href') || '').trim().toLowerCase();
 					node.hrefKind = href.startsWith('http://') || href.startsWith('https://') ? 'external' : 'internal';
@@ -1169,12 +1191,13 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				nodeKinds.set(id, 'text');
 			}
 
-			function walkChildren(el, parentId, parentPath, counters, depth) {
+			function walkChildren(el, parentId, parentPath, counters, depth, skip) {
 				if (aborted) return;
 				const children = childNodesList(el);
 				for (let i = 0; i < children.length; i += 1) {
 					if (aborted) return;
 					const item = children[i];
+					if (item.element === skip) continue;
 					if (item.nodeType === 3) {
 						if (item.element !== null && item.element !== undefined && typeof item.element.nodeValue === 'string') {
 							emitText(item.element.nodeValue, parentId, parentPath, counters, depth);
@@ -1197,6 +1220,17 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					// 仍走统一 unsupported 统计，但整页硬失败。
 					if (nodes.length >= LIMITS.maxNodes) { aborted = true; failure = 'node-limit'; return; }
 					emit('unsupported', el, info, parentId, parentPath, counters, depth, '');
+					return;
+				}
+				if (info.kind === 'disclosure') {
+					const summary = info.summary;
+					if (isHiddenElement(summary, computedStyle) || !resolveLabel(doc, summary, 'button')) {
+						hardFailure = 'complex-disclosure';
+						return;
+					}
+					const path = parentPath + pathSegment('details', counters).segment;
+					emit('button', summary, { kind: 'button' }, parentId, path, new Map(), depth, '');
+					if (detailsOpen(el)) walkChildren(el, parentId, path + '/body', new Map(), depth + 1, summary);
 					return;
 				}
 				if (info.flatten === true) {
@@ -1353,7 +1387,16 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					if (!nextCanonical.has(id)) removedIds.push(id);
 				}
 			}
-			const changed = firstTree || upserts.length > 0 || removedIds.length > 0;
+			// A v1 patch replaces in place and appends new rows. Send an ordered tree
+			// only if that operation cannot reproduce DOM order (e.g. opening details).
+			let reorder = false;
+			if (!firstTree && wireProjection) {
+				let index = 0;
+				for (const id of state.canonicalById.keys()) {
+					if (nextCanonical.has(id) && result.nodes[index++].id !== id) { reorder = true; break; }
+				}
+			}
+			const changed = firstTree || reorder || upserts.length > 0 || removedIds.length > 0;
 			const previousStatus = state.lastStatus;
 			state.status = 'ready';
 			state.reason = '';
@@ -1367,7 +1410,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (changed) {
 				state.rev += 1;
 				if (emitMode === 'push') {
-					if (firstTree || previousStatus !== 'ready') message = emitTree(result.nodes);
+					if (firstTree || reorder || previousStatus !== 'ready') message = emitTree(result.nodes);
 					else message = emitPatch(upserts, removedIds);
 				}
 			}
@@ -1720,7 +1763,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 
 		function nativeClick(el) {
 			const tag = tagOf(el);
-			if ((tag === 'button' || tag === 'input' || tag === 'a') && typeof el.click === 'function') {
+			if ((tag === 'button' || tag === 'input' || tag === 'a' || tag === 'summary') && typeof el.click === 'function') {
 				focusElement(el, win);
 				try {
 					el.click();
@@ -1779,7 +1822,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (typeof loc.origin !== 'string' || loc.origin !== state.origin) return rejectAction(seq, 'origin-changed');
 			const el = state.nodeElements.get(nodeId);
 			if (el === null || el === undefined) return rejectAction(seq, 'stale-node');
-			if (!elementSameOrigin(el)) return rejectAction(seq, 'stale-node');
+			if (!elementSameOrigin(el) || hiddenByDetails(el)) return rejectAction(seq, 'stale-node');
 			const kind = state.nodeKinds.get(nodeId) || '';
 			if (kind === 'unsupported' || kind === '') return rejectAction(seq, 'unsupported-node');
 			// DOM 属性可能在上次快照与本次动作之间改变。

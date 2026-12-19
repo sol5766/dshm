@@ -961,14 +961,14 @@ function testHooksFixture(compatSrc, core, problems) {
     if (!up || up.value !== '' || up.placeholder !== 'https://hooks.slack.com/…') fail('[HOOKS]', '清空后 patch 未保留 placeholder');
   }
 
-  // 受控 Select：切到 turn/start → reason 行移除（patch removedIds）；切回 → 恢复。
+  // 受控 Select：条件行改变中间节点顺序，v1 无插入索引，要求返回有序树。
   if (eventNode && reasonNode) {
     const r1 = ui.dispatch({ nodeId: eventNode.id, type: 'select', value: 'turn/start', seq: 31 });
     if (!r1 || r1.accepted !== true || fx.eventSelect.value !== 'turn/start') fail('[HOOKS]', 'Select 切 turn/start 失败');
     env.flush();
     const patch1 = env.pushed[env.pushed.length - 1];
-    if (!patch1 || patch1.type !== 'patch' || !patch1.removedIds.includes(reasonNode.id)) {
-      fail('[HOOKS]', 'Select 条件渲染移除 reason 行未进入 patch removedIds');
+    if (!patch1 || patch1.type !== 'tree' || patch1.nodes.some(node => node.id === reasonNode.id)) {
+      fail('[HOOKS]', 'Select 条件渲染移除 reason 行后未给出有序树');
     }
     const after1 = latestNodes(env.pushed);
     if (byPredicate(after1, (node) => node.id === reasonNode.id)) fail('[HOOKS]', 'reason 行移除后仍存在');
@@ -976,8 +976,11 @@ function testHooksFixture(compatSrc, core, problems) {
     if (!r2 || r2.accepted !== true || fx.eventSelect.value !== 'turn/end') fail('[HOOKS]', 'Select 切回 turn/end 失败');
     env.flush();
     const patch2 = env.pushed[env.pushed.length - 1];
-    if (!patch2 || patch2.type !== 'patch' || !patch2.upserts.some((node) => node.kind === 'text-input' && node.label === 'reason')) {
-      fail('[HOOKS]', 'Select 切回后 reason 行未恢复 patch');
+    // The fixture appends the re-created field after the last manual-test button.
+    const next = patch2?.type === 'tree' ? patch2.nodes : [];
+    const at = next.findIndex(node => node.kind === 'text-input' && node.label === 'reason');
+    if (at < 1 || next[at - 1].label !== '执行（真实触发）' || next[at].value !== 'completed') {
+      fail('[HOOKS]', 'Select 切回后 reason 行未按 DOM 顺序恢复');
     }
   }
 }

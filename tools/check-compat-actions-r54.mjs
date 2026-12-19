@@ -607,6 +607,8 @@ function validateStatic(src, problems) {
   check(textareaCtl.includes('.onChange((value: string): void => {\n        this.onDraftChange(value);') &&
     textareaCtl.includes('.onBlur((): void => {\n        this.commitEdit(true);'),
   '[INPUT]', 'Textarea onChange/onBlur 必须走本地草稿与 blur 提交');
+  check(textInputCtl.includes('.focusOnTouch(true)') && textareaCtl.includes('.focusOnTouch(true)'),
+    '[INPUT]', '原生镜像输入框点击必须可聚焦以激活输入法');
   const onDraftChange = extractMethod(view, 'private onDraftChange(');
   check(onDraftChange.includes('this.draft = value;') && onDraftChange.includes('this.editing = true;') &&
     !onDraftChange.includes('this.emit('),
@@ -1362,6 +1364,9 @@ const SELF_TEST_ARMS = [
   ['input-onchange-emits-directly', '[INPUT]', (s) => {
     s.view = s.view.replace('.onChange((value: string): void => {\n        this.onDraftChange(value);\n      })\n      .onSubmit',
       '.onChange((value: string): void => {\n        this.emit(\'edit\', value, \'input\');\n      })\n      .onSubmit');
+  }],
+  ['input-touch-focus-lost', '[INPUT]', (s) => {
+    s.view = s.view.replace('.focusOnTouch(true)', '.focusOnTouch(false)');
   }],
   ['input-pending-display-dropped', '[INPUT]', (s) => {
     s.view = s.view.replace('if (this.pending && this.slot.textValue === this.pendingBase && this.pendingRevision === this.slot.editRevision) {', 'if (false) {');

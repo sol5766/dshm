@@ -665,6 +665,7 @@ function createFakeEnv() {
 		makeUi(moduleApi, overrides = {}) {
 			return moduleApi.createCompatUi({
 				window: win,
+				checkboxAsSwitch: overrides.checkboxAsSwitch,
 				document,
 				location: win.location,
 				MutationObserver: overrides.MutationObserver !== undefined ? overrides.MutationObserver : FakeMutationObserver,
@@ -1067,6 +1068,9 @@ function testLimitsAndUnsupported(api) {
 		assert.ok(env.pushed[0].nodes.some((node) => node.kind === 'unsupported' && node.reason === 'unknown-role'));
 	}
 	for (const [name, build, reason] of [
+		['complex-summary', (env) => env.setRoot(env.el('div', {}, [
+			env.el('details', {}, [env.el('summary', {}, [env.el('button', {}, ['Nested'])])])
+		])), 'complex-disclosure'],
 		['long-option', (env) => env.setRoot(env.el('div', {}, [
 			env.el('select', {}, [env.el('option', { value: 'x'.repeat(513) }, ['Long'])])
 		])), 'option-limit'],
@@ -1087,6 +1091,39 @@ function testLimitsAndUnsupported(api) {
 		assert.equal(meta.status, 'unsupported', name + ' 必须整页回退');
 		assert.equal(meta.reason, reason, name + ' 原因');
 	}
+}
+
+function testDisclosure(api) {
+	const env = createFakeEnv();
+	const summary = env.el('summary', {}, ['Advanced']);
+	const field = env.el('input', { 'aria-label': 'Rate' }, [], { value: '15' });
+	const group = env.el('details', {}, [summary, field]);
+	summary.addEventListener('click', () => {
+		if (group.hasAttribute('open')) group.removeAttribute('open');
+		else group.setAttribute('open', '');
+	});
+	env.setRoot(env.el('div', {}, [group, env.el('button', {}, ['Next'])]));
+	const ui = env.makeUi(api, { checkboxAsSwitch: true });
+	assert.equal(ui.subscribe({ surfaceId: 'settings:disclosure', generation: 1 }).status, 'ready');
+	const initial = env.pushed[0].nodes;
+	assert.deepEqual(Array.from(initial, node => node.label), ['▸ Advanced', 'Next']);
+	const toggle = () => ui.dispatch({ nodeId: initial[0].id, type: 'click' });
+	assert.equal(toggle().accepted, true);
+	env.runRaf();
+	const expanded = env.pushed.at(-1);
+	assert.equal(expanded.type, 'tree');
+	assert.deepEqual(Array.from(expanded.nodes, node => node.label), ['▾ Advanced', 'Rate', 'Next']);
+	assert.equal(expanded.nodes[0].id, initial[0].id);
+	assert.equal(expanded.nodes[2].id, initial[1].id);
+	assert.equal(toggle().accepted, true);
+	const fieldId = expanded.nodes[1].id;
+	assert.equal(ui.dispatch({ nodeId: fieldId, type: 'input', value: 'wrong' }).reason, 'stale-node');
+	assert.equal(field.value, '15');
+	env.runRaf();
+	const collapsed = env.pushed.at(-1);
+	assert.equal(collapsed.type, 'patch');
+	assert.ok(collapsed.removedIds.includes(fieldId));
+	assert.equal(collapsed.upserts[0].label, '▸ Advanced');
 }
 
 function testSelectSemantics(api) {
@@ -1123,6 +1160,7 @@ function testSelectSemantics(api) {
 }
 
 function testEventsAndSecurity(api) {
+	testDisclosure(api);
 	testSelectSemantics(api);
 	const env = createFakeEnv();
 	env.installAccessTraps();

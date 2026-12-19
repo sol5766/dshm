@@ -569,7 +569,7 @@ export struct CompatNodeView {
       .padding({ left: Sp.M, right: Sp.M })
       .enabled(this.slot.isEditable())
       .opacity(1)
-      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .focusBox(desktopFocusBox()).focusOnTouch(true)
       .accessibilityText(this.slot.label)
       .accessibilityDescription(this.slot.description)
       .onFocus((): void => {
@@ -601,7 +601,7 @@ export struct CompatNodeView {
       .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
       .enabled(this.slot.isEditable())
       .opacity(1)
-      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .focusBox(desktopFocusBox()).focusOnTouch(true)
       .accessibilityText(this.slot.label)
       .accessibilityDescription(this.slot.description)
       .onFocus((): void => {
