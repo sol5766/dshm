@@ -20,7 +20,7 @@
  * 由系统居中 Sheet 承载，标题固定，版本信息和完整声明独立滚动。
  * @module AboutPanel
  */
-import { Fs, HarmonyAppColor, Sp } from 'appstate';
+import { Fs, HarmonyAppColor, Radius, Sp } from 'appstate';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -405,13 +405,14 @@ export struct AboutPanel {
             }
             .width('100%').padding({ left: Sp.M, right: Sp.M })
           }
-          .width('100%').height(48).borderRadius(16).backgroundColor(this.groupBg())
+          .width('100%').height(48).fontSize(Fs.BODY).borderRadius(16).backgroundColor(this.groupBg())
           .margin({ top: Sp.M })
           .onClick((): void => { this.switchPage(true); })
 
           Row() {
             ForEach(this.links, (link: SupportLink) => {
-              Button(link.label, { type: ButtonType.Capsule })
+              Button(link.label, { type: ButtonType.Normal })
+                .borderRadius(Radius.M)
                 .backgroundColor(Color.Transparent)
                 .fontColor(this.txtPrimary())
                 .fontSize(Fs.CAPTION)

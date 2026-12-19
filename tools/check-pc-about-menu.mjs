@@ -48,9 +48,15 @@ function checkEntry(text, panelText, themeText = theme) {
   assert.equal(state.aboutTab, 'version');
   const close = /onClose: \(\): void => \{([\s\S]*?)\}/.exec(text.slice(text.indexOf('        AboutPanel({')));
   assert(close);
-  const closedState = { aboutOpen: true, aboutTab: 'version', themeMode: 'light' };
+  const closeMethod = /private closeProjectAbout\(\): void \{([\s\S]*?)\n  \}/.exec(text);
+  assert(closeMethod);
+  let restored = false;
+  const closedState = { aboutOpen: true, aboutTab: 'version', themeMode: 'light',
+    restoreShellFocus() { restored = true; },
+    closeProjectAbout: vm.runInNewContext('(function () {' + closeMethod[1] + '})') };
   vm.runInNewContext(`(function () {${close[1]}})`).call(closedState);
   assert.equal(closedState.aboutOpen, false);
+  assert.equal(restored, true);
   assert.equal(closedState.themeMode, 'light');
   assert(text.includes("themeDark: this.themeMode === 'dark'"));
   assert(panelText.includes('@Prop @Watch(') && panelText.includes('@State private activeTab'));
@@ -172,8 +178,8 @@ if (process.argv.includes('--self-test')) {
   const mutants = [
     text => text.replace('ImmersiveStyle.THICK, false', 'ImmersiveStyle.THIN, false'),
     text => text.replace("label: '关于DSHM',", "label: '',"),
-    text => text.replace('onClose: (): void => {\n            this.aboutOpen = false;\n          }',
-      "onClose: (): void => {\n            this.aboutOpen = false; this.themeMode = 'dark';\n          }")
+    text => text.replace('onClose: (): void => { this.closeProjectAbout(); }',
+      "onClose: (): void => { this.closeProjectAbout(); this.themeMode = 'dark'; }")
   ];
   for (const mutate of mutants) {
     const changed = mutate(source);

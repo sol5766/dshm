@@ -231,7 +231,9 @@ if (process.argv.includes('--self-test')) {
       name: '桌面/平板/PC 回跳不再恢复主窗',
       mutate: (target, source) => target.name !== '桌面/平板/PC' ? source : {
         ...source,
-        abilityText: source.abilityText.replace('this.ensureWindowShown();', 'this.applyLaunchParams(want);'),
+        abilityText: source.abilityText.replace(
+          methodBody(source.abilityText, 'private handleAuthReturnWant(want: Want): void'),
+          body => body.replace('this.ensureWindowShown();', 'this.applyLaunchParams(want);')),
       },
     },
   ];

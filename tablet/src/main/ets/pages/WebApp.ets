@@ -5350,9 +5350,9 @@ struct WebApp {
   /** 回退目录弹层内当前焦点控件 id（Tab 循环用；非渲染态，不触发重建）。 */
   private workspaceBrowserFocusKey: string = 'workspaceBrowserTitle';
 
-  /** 原生模态（回退目录弹层 / 云同步浮层）是否打开：底层 Web/按钮需禁焦并移出读屏树。 */
+  /** 原生模态（目录 / 云同步 / 关于）是否打开：底层 Web/按钮需禁焦并移出读屏树。 */
   private nativeModalOpen(): boolean {
-    return this.workspaceBrowserOpen || this.cloudSyncOpen;
+    return this.workspaceBrowserOpen || this.cloudSyncOpen || this.aboutOpen;
   }
 
   /** 云同步浮层打开后把焦点移入面板返回钮（面板未就绪时保持 defaultFocus）。 */
@@ -5375,7 +5375,7 @@ struct WebApp {
   /** 原生模态关闭后把焦点还给 Web 壳（模态期间底层已禁焦并移出读屏树）。 */
   private restoreShellFocus(): void {
     setTimeout((): void => {
-      if (this.workspaceBrowserOpen || this.cloudSyncOpen) {
+      if (this.nativeModalOpen()) {
         return;
       }
       try {
@@ -5604,7 +5604,7 @@ struct WebApp {
      */
     ,'writeGlassDiag': (detail: string): void => this.dirPickerBridge.writeDiagMarkerPublic('diag-glass', detail)
     ,'openProjectAbout': (): void => {
-      if (this.webReady && this.startupMainWindow) { this.aboutOpen = true; }
+      if (this.webReady && this.startupMainWindow && !this.nativeModalOpen()) { this.aboutOpen = true; }
     }
     ,'openWebAccountMenu': (id: number, x: number, y: number, settings: string, feedback: string,
       account: string): boolean => this.openWebAccountMenu(id, x, y, [settings, feedback, account])
@@ -8447,6 +8447,7 @@ struct WebApp {
    * 【PC / 2in1 逐字不动】只有 handheld 走新链；桌面档仍是"有历史才后退，否则交系统"。
    */
   onBackPress(): boolean {
+    if (this.consumeNativeOverlayBack()) { return true; }
     if (this.handheld) {
       this.onBackTickRequest();
       return true;
@@ -8471,16 +8472,43 @@ struct WebApp {
   private backSettled: boolean = false;
   private backRequestId: number = 0;
 
+  // Ability 回调与页面返回可能在同一轮到达。只消费顶层弹窗，避免同时退回网页。
+  private nativeBackConsumed: boolean = false;
+
+  private consumeNativeOverlayBack(): boolean {
+    if (this.nativeBackConsumed || (!this.workspaceBrowserOpen && !this.cloudSyncOpen && !this.aboutOpen)) {
+      return this.nativeBackConsumed;
+    }
+    this.nativeBackConsumed = true;
+    setTimeout((): void => { this.nativeBackConsumed = false; }, 0);
+    if (this.cloudSyncOpen) {
+      this.cloudSyncOpen = false;
+      this.cloudSyncAutoLogin = false;
+      this.restoreShellFocus();
+    } else if (this.aboutOpen) {
+      this.closeProjectAbout();
+    } else {
+      this.closeWorkspaceBrowser({ path: null, error: '' });
+    }
+    return true;
+  }
+
   private requestWebRootBack(): void {
+    if (this.handheld && this.consumeNativeOverlayBack()) { return; }
     if (!this.handheld || this.backInFlight) { return; }
     this.consumeWebBack(true);
   }
 
   private onBackTickRequest(): void {
+    if (this.handheld && this.consumeNativeOverlayBack()) { return; }
     if (!this.handheld || this.backInFlight) {
       return;
     }
     this.consumeWebBack();
+  }
+
+  private closeProjectAbout(): void {
+    this.aboutOpen = false;
   }
 
   private consumeWebBack(rootOnly: boolean = false): void {
@@ -9797,7 +9825,7 @@ struct WebApp {
     .padding(HarmonySpacing.CONTAINER)
     .backgroundColor('#66000000') // token-exempt: 原生模态遮罩
     /* 模态焦点隔离：拦截触控穿透，聚焦入口/键盘事件留在弹层（Tab 循环、Escape 取消）。 */
-    .hitTestBehavior(HitTestMode.Block)
+    .hitTestBehavior(HitTestMode.Default)
     .focusable(true)
     .defaultFocus(true)
     .onKeyEvent((event: KeyEvent): boolean => this.handleWorkspaceBrowserKey(event))
@@ -10269,7 +10297,7 @@ struct WebApp {
         .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), {
           preferType: SheetType.CENTER, width: 460, height: 448, showClose: false, dragBar: false,
           systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.aboutOpen = false; }
+          onDisappear: (): void => { this.aboutOpen = false; this.restoreShellFocus(); }
         })
 
 

@@ -26,6 +26,7 @@ import { bundleManager, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
+import { KeyCode } from '@kit.InputKit';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 const DOMAIN: number = 0xD5A1;
@@ -629,6 +630,7 @@ export struct AboutPanel {
               this.activeTab = this.activeTab === 'version' ? 'oss' : 'version';
             }).borderRadius(Radius.M)
           Button($r('app.string.desktop_about_close'), { type: ButtonType.Normal })
+            .defaultFocus(true)
             .fontSize(13)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
             .height(30)
             .backgroundColor(HarmonyAppColor.groupSurface(this.themeDark))
@@ -679,6 +681,18 @@ export struct AboutPanel {
       }
       .width('100%')
       .height('100%')
+      .hitTestBehavior(HitTestMode.Default)
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText(this.activeTab === 'version' ? $r('app.string.desktop_about_title') :
+        $r('app.string.desktop_about_oss'))
+      .onKeyEvent((event: KeyEvent): boolean => {
+        if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) {
+          return false;
+        }
+        event.stopPropagation();
+        this.onClose();
+        return true;
+      })
     }
   }
 }

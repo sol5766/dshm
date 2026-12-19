@@ -25,6 +25,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 const FILES = {
   entry: 'entry/src/main/ets/pages/WebApp.ets',
   tablet: 'tablet/src/main/ets/pages/WebApp.ets',
+  about: 'entry/src/main/ets/view/AboutPanel.ets',
   cloud: 'platform/src/main/ets/view/CloudSyncSettings.ets',
 }
 
@@ -32,6 +33,7 @@ function load() {
   return {
     entry: readFileSync(resolve(ROOT, FILES.entry), 'utf8'),
     tablet: readFileSync(resolve(ROOT, FILES.tablet), 'utf8'),
+    about: readFileSync(resolve(ROOT, FILES.about), 'utf8'),
     cloud: readFileSync(resolve(ROOT, FILES.cloud), 'utf8'),
   }
 }
@@ -82,7 +84,7 @@ function judgeShell(tag, src, fails) {
 
   /* ---------- #5 弹层模态语义 / 焦点入口 ---------- */
   need('modal', /\.accessibilityRole\(AccessibilityRoleType\.DIALOG\)/.test(overlay), '弹层根缺 DIALOG 语义')
-  need('modal', /\.hitTestBehavior\(HitTestMode\.Block\)/.test(overlay), '弹层根未拦截触控穿透')
+  need('modal', /\.hitTestBehavior\(HitTestMode\.Default\)/.test(overlay), '弹层根未拦截触控穿透')
   need('modal', /\.focusable\(true\)/.test(overlay) && /\.defaultFocus\(true\)/.test(overlay),
     '弹层根缺焦点入口（focusable/defaultFocus）')
   need('modal', /\.onKeyEvent\(\(event: KeyEvent\): boolean => this\.handleWorkspaceBrowserKey\(event\)\)/.test(overlay),
@@ -144,12 +146,24 @@ function judgeShell(tag, src, fails) {
 
   const restoreFn = extractMethod(src, 'restoreShellFocus')
   need('focus', restoreFn.length > 0, '缺少 restoreShellFocus()')
-  need('focus', /this\.workspaceBrowserOpen \|\| this\.cloudSyncOpen/.test(restoreFn), '还焦未守卫其它原生模态')
+  need('focus', restoreFn.includes('if (this.nativeModalOpen())'), '还焦未守卫其它原生模态')
   need('focus', /requestFocus\('dshm-web-view'\)/.test(restoreFn), '还焦目标不是 Web 壳（dshm-web-view）')
 
   const modalFn = extractMethod(src, 'nativeModalOpen')
-  need('isolate', /return this\.workspaceBrowserOpen \|\| this\.cloudSyncOpen;/.test(modalFn),
-    'nativeModalOpen() 未覆盖目录弹层与云同步浮层')
+  need('isolate', modalFn.includes('return this.workspaceBrowserOpen || this.cloudSyncOpen || this.aboutOpen;'),
+    'nativeModalOpen() 必须覆盖目录、云同步与关于')
+  const consume = extractMethod(src, 'consumeNativeOverlayBack')
+  need('about', consume.includes('this.aboutOpen') && consume.includes('this.closeProjectAbout();'),
+    '关于关闭未接入模态返回')
+  for (const method of ['onBackPress', 'onBackTickRequest', 'requestWebRootBack']) {
+    const fn = extractMethod(src, method)
+    need('about', fn.includes('this.consumeNativeOverlayBack()'),
+      method + ' 未优先关闭关于面板')
+  }
+  const close = extractMethod(src, 'closeProjectAbout')
+  need('about', close.includes('this.aboutOpen = false;') && (tag === 'entry' ?
+    close.includes('this.restoreShellFocus();') :
+    src.includes('onDisappear: (): void => { this.aboutOpen = false; this.restoreShellFocus(); }')), '关于关闭未还焦')
 
   /* ---------- #5 底层隔离：Web / 启动页 / ERROR / 顶栏 ---------- */
   need('isolate', /\.id\('dshm-web-view'\)[\s\S]{0,500}?\.enabled\(!this\.nativeModalOpen\(\)\)[\s\S]{0,200}?\.focusable\(!this\.nativeModalOpen\(\)\)[\s\S]{0,200}?\.accessibilityLevel\(this\.nativeModalOpen\(\) \? 'no-hide-descendants' : 'auto'\)/.test(src),
@@ -162,10 +176,9 @@ function judgeShell(tag, src, fails) {
     && (errorRegion.match(/\.focusable\(!this\.nativeModalOpen\(\)\)/g) || []).length >= 1
     && /\.accessibilityLevel\(this\.nativeModalOpen\(\) \? 'no-hide-descendants' : 'auto'\)/.test(errorRegion),
     'ERROR 层/重试按钮未在模态打开时隔离')
-  const topBar = sliceBetween(src, 'TopBar() {', 'private bottomSafeAreaTypes')
-  need('isolate', topBar.length > 0 && /\.enabled\(!this\.nativeModalOpen\(\)\)/.test(topBar)
-    && /\.accessibilityLevel\(this\.nativeModalOpen\(\) \? 'no-hide-descendants' : 'auto'\)/.test(topBar),
-    '顶栏按钮未在模态打开时禁焦/移出读屏树')
+  // 主线已把标题栏移到 Web；同一 Web 节点的焦点和读屏隔离也覆盖标题。
+  need('isolate', !src.includes('this.TopBar()') && src.includes('script: WEB_TITLE_SURFACE_JS'),
+    '旧顶栏回流或 Web 标题垫片未注入')
   if (tag === 'entry') {
     const capsule = sliceBetween(src, 'if (this.webCameFromNative && this.desktopForced) {', '// 错误覆盖层')
     need('isolate', capsule.length > 0 && /\.enabled\(!this\.nativeModalOpen\(\)\)/.test(capsule)
@@ -179,7 +192,7 @@ function judgeShell(tag, src, fails) {
   const cloudWatch = extractMethod(src, 'onCloudSyncOpenChanged')
   need('cloud-shell', cloudWatch.length > 0 && /requestFocus\('cloudSyncBack'\)/.test(cloudWatch),
     '云同步浮层打开后未把焦点移入返回钮')
-  const cloudMountAt = src.indexOf('if (this.cloudSyncOpen) {')
+  const cloudMountAt = src.lastIndexOf('if (this.cloudSyncOpen) {')
   const cloudMount = cloudMountAt >= 0 ? src.slice(cloudMountAt, cloudMountAt + 600) : ''
   need('cloud-shell', cloudMount.includes('CloudSyncSettings({'), '找不到 CloudSyncSettings 挂载')
   need('cloud-shell', /this\.cloudSyncOpen = false;[\s\S]{0,160}this\.cloudSyncAutoLogin = false;[\s\S]{0,160}this\.restoreShellFocus\(\);/.test(cloudMount),
@@ -212,7 +225,7 @@ function judgeCloud(src, fails) {
   need('cloud-modal', build.length > 0, '找不到 CloudSyncSettings build()')
   need('cloud-modal', /\.accessibilityRole\(AccessibilityRoleType\.DIALOG\)/.test(build), '面板根缺 DIALOG 语义')
   need('cloud-modal', /\.accessibilityText\(\$r\('app\.string\.platform_sync_title'\)\)/.test(build), '面板根缺可读标题')
-  need('cloud-modal', /\.hitTestBehavior\(HitTestMode\.Block\)/.test(build), '面板根未拦截触控穿透')
+  need('cloud-modal', /\.hitTestBehavior\(HitTestMode\.Default\)/.test(build), '面板根未拦截触控穿透')
   need('cloud-modal', /\.focusable\(true\)/.test(build) && /\.defaultFocus\(true\)/.test(build), '面板根缺焦点入口')
   need('cloud-modal', /\.onKeyEvent\(\(event: KeyEvent\): boolean => this\.handleCloudSyncKey\(event\)\)/.test(build),
     '面板根未接键盘处理')
@@ -251,6 +264,11 @@ function evaluate(sources) {
   judgeShell('entry', sources.entry, fails)
   judgeShell('tablet', sources.tablet, fails)
   judgeCloud(sources.cloud, fails)
+  const modal = sources.about.slice(sources.about.indexOf('if (this.embedded) {'))
+  for (const marker of ['.defaultFocus(true)', 'AccessibilityRoleType.DIALOG', 'KeyCode.KEYCODE_ESCAPE',
+    'event.stopPropagation()', '.hitTestBehavior(HitTestMode.Default)']) {
+    if (!modal.includes(marker)) fails.push('[about] 缺少 ' + marker)
+  }
   return fails
 }
 
@@ -337,16 +355,22 @@ function selfTest(base) {
       "          .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')\n          .attributeModifier(WEB_CONTEXT_MENU_COMPAT)",
       '          .attributeModifier(WEB_CONTEXT_MENU_COMPAT)', 'tablet Web isolation')
   })
-  arm('旧 entry 顶栏未隔离', (s) => {
-    s.entry = replaceOnce(s.entry,
-      "    /* 原生模态打开时顶栏按钮禁焦并移出读屏树（关闭后自动恢复）。 */\n    .enabled(!this.nativeModalOpen())\n    .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')\n",
-      '', 'entry TopBar isolation')
+  arm('旧 entry 顶栏回流', (s) => { s.entry += '\nthis.TopBar()' })
+  arm('tablet 丢失标题注入', (s) => {
+    s.tablet = replaceOnce(s.tablet, 'script: WEB_TITLE_SURFACE_JS', 'script: missing', 'tablet title')
   })
+  arm('关于面板没隔离', (s) => {
+    s.entry = replaceOnce(s.entry, ' || this.aboutOpen;', ';', 'entry about isolation')
+  })
+  arm('弹层拦截子控件点击', (s) => {
+    s.tablet = s.tablet.replaceAll('HitTestMode.Default', 'HitTestMode.Block')
+  })
+  arm('关于面板无法 Escape 关闭', (s) => { s.about = s.about.replace('KeyCode.KEYCODE_ESCAPE', '0') })
 
   /* 旧 CloudSync 无隔离 / 无循环 / 关闭不还焦 */
   arm('旧 CloudSync 根无 DIALOG/焦点', (s) => {
     s.cloud = replaceOnce(s.cloud,
-      "    .hitTestBehavior(HitTestMode.Block)\n    .focusable(true)\n    .defaultFocus(true)\n    .onKeyEvent((event: KeyEvent): boolean => this.handleCloudSyncKey(event))\n    .accessibilityRole(AccessibilityRoleType.DIALOG)\n    .accessibilityText($r('app.string.platform_sync_title'))\n  }",
+      "    .hitTestBehavior(HitTestMode.Default)\n    .focusable(true)\n    .defaultFocus(true)\n    .onKeyEvent((event: KeyEvent): boolean => this.handleCloudSyncKey(event))\n    .accessibilityRole(AccessibilityRoleType.DIALOG)\n    .accessibilityText($r('app.string.platform_sync_title'))\n  }",
       '  }', 'CloudSync root modal')
   })
   arm('旧 CloudSync 无 Escape', (s) => {

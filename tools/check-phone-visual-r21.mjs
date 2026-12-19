@@ -17,7 +17,7 @@
  *   F3          appstate Notify 走 platform 资源（6 个标题 + 正文/占位/脱敏），
  *               phone EntryAbility attach notifier，platform NotificationCenter attach 绑定 strings context；
  *               base/en platform_cross_r16.json 含对应键。
- *   F10         rawfile 已知死资源仅 notify_done.wav + licenses/*；代码/profile 不得重新引用 notify_done.wav，
+ *   F10         rawfile 未引用项仅 notify_done.wav + 两个许可证文本文件；代码/profile 不得重新引用 notify_done.wav，
  *               代码引用的 rawfile 必须真实存在（probe-speech-16k.wav）。
  *
  * 用法：
@@ -71,7 +71,6 @@ const EXPECTED_PHONE_COLORS = {
 };
 const DEAD_RAWFILE_ALLOWLIST = [
   'licenses/LICENSES.txt',
-  'licenses/OSS-NOTICES.json',
   'licenses/OSS-NOTICES.txt',
   'notify_done.wav',
 ];
@@ -317,6 +316,9 @@ function judge(data) {
 
   /* ---------- F10：rawfile 死资源与引用完整性 ---------- */
   const rawSet = new Set(data.rawfiles);
+  need('F10', rawSet.has('licenses/OSS-NOTICES.json') &&
+    data.phoneRuntime.includes("getRawFileContentSync('licenses/OSS-NOTICES.json')"),
+  '关于页必须读取随包的开源声明清单');
   need('F10', rawSet.has('notify_done.wav'), 'phone rawfile 缺受保护既有资产 notify_done.wav（需 lead 决策后处理）');
   need('F10', rawSet.has('probe-speech-16k.wav'), 'phone rawfile 缺 probe-speech-16k.wav（语音探针声源）');
   need('F10', !data.phoneRuntime.includes('notify_done.wav'),
@@ -391,6 +393,11 @@ function selfTest(data) {
       name: '旧行为：platform NotificationCenter 不再绑定 strings context',
       expect: /\[F3\]/,
       mutate: (d) => ({ ...d, notificationCenter: d.notificationCenter.replace('bindStringsContext(context);', '// bindStringsContext(context);') }),
+    },
+    {
+      name: '关于页未加载开源声明',
+      expect: /F10/,
+      mutate: (d) => ({ ...d, phoneRuntime: d.phoneRuntime.replace("getRawFileContentSync('licenses/OSS-NOTICES.json')", 'undefined') }),
     },
     {
       name: '旧行为：phone 代码重新引用 notify_done.wav',

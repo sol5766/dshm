@@ -133,7 +133,7 @@ export function judge(data) {
     ext.includes("if (state === 'closed') { this.stop(); this.close(this.visit); return; }"),
     '外部目录拦截/轮询/关闭回调回退');
   need('BEHAVIOR', ext.includes('.accessibilityRole(AccessibilityRoleType.DIALOG)') &&
-    ext.includes('.hitTestBehavior(HitTestMode.Block)'),
+    ext.includes('.hitTestBehavior(HitTestMode.Default)'),
     '模态 DIALOG 角色/命中阻断回退');
 
   return fails;

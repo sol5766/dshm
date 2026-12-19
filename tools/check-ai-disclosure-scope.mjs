@@ -54,9 +54,12 @@ const REVIEWED = new Map([
     ['packed', ALPHA_CHAT_PACKED, '2c57e5b1808c456c14ae44a4285a46cd56e4d0829af6cc7d2e5e1212af4f2698'],
   ]],
   ['0.3.0-rc.4+dshm.41', [
-    // main 1.2.0 baseline: official chat bundle unchanged from rc.2; conversation bundle updated.
+    // The two patched rc.4 clients are byte-identical to the reviewed packed rc.2 pair.
+    // Keep stock first for the cross-pair rejection test.
     ['stock', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a',
       '0da8be15c5b2d14e1561139fe1d59c6af4818f82dac62e95c61807d2b0f16403'],
+    ['packed', '8c5aa3562c6e3873a27a8dbc7bbf7d71f2a1c3bbd347a4d2cde997feaa374d85',
+      'a3b037dc61fb2bfb462af3f8bd34248035319a15637785f25c1583a2193be36f'],
   ]],
   ['0.3.0-rc.2+dshm.40', [
     ['stock', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a',

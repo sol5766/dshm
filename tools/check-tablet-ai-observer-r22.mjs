@@ -167,7 +167,7 @@ export function staticProblems(code, shell = 'tablet') {
 }
 
 // ---------- 行为夹具：最小 DOM + 可计数样式/几何 + 可控时钟 ----------
-function fixture(code) {
+function fixture(code, withFactory = true) {
   const stats = {
     style: new Map(), rect: new Map(), clients: new Map(),
     styleCalls: 0, rectCalls: 0, clientCalls: 0,
@@ -260,7 +260,8 @@ function fixture(code) {
   const headerSlot = root.appendChild(new Element('div', { 'data-slot': 'conversation.header' }))
   const header = headerSlot.appendChild(new Element('header'))
   header.appendChild(new Element('div', { 'data-conversation-header-leading': '' }))
-  const content = root.appendChild(new Element('div', {
+  const wrapper = withFactory ? root.appendChild(new Element('div', { 'data-slot-factory': 'conversation.content' })) : root
+  const content = wrapper.appendChild(new Element('div', {
     'data-conversation-content': '', 'data-conversation-region': 'chat',
     'data-conversation-session': 'session-1', 'data-content-phase': 'active',
   }))
@@ -348,6 +349,7 @@ export function behaviorProblems(code, shell = 'tablet') {
   }
   try {
     // 1. 初始安装：一个已完成 tail 一个声明；1s 兜底存在；observer 已注册；tablet 样式契约保留
+    need(fixture(code, false).labels().length === 0, '缺少 conversation.content 工厂时不得在非目标位置插入声明')
     need(f.labels().length === 1, `初始声明数量应为 1，实际 ${f.labels().length}`)
     need(f.intervals.size === 1 && [...f.intervals.values()][0].delay === 1000, '缺少 1s 兜底 interval')
     need([...f.observers].some((o) => o.root === f.document.documentElement) &&

@@ -61,3 +61,11 @@
 - 9 个 ArkTS 文件静态检查无错误，有 181 条警告。重打核心后单容器、47 件同步、274 项补丁及 OSS 核查通过。三个 debug 产品编译成功，包内核心 SHA-256 均为 `e9a0d70f31efb9dd4ad795d7c2ddcefa0ced96e4bf9a4f086ee293cfd9f67e17`。核对了实际入包的插件文件及生成的 198 项模块表。
 - 更正本机配置记录：当前本地构建配置含 tablet，三个产品包名均为 QA。default 和 tablet 都产出 `entry`，实际设备类型均为 `2in1`，都声明全盘访问权限。phone 产出 `phone`。独立 tablet 源码通过文件检查，不在该 tablet 产品构建图中。没有再次侧载，R71 真机阻塞仍在。
 - 本机回放工作流 762 条 Node 命令，基线 59 条失败，改后 714 通过、48 条既有失败，无新增失败。工具链、平台分配、AI 声明观察器、部分尺寸和旧 UI 契约仍有失败。详见本地 `dist/acceptance/20261219-r72/` 下的 baseline.json、final.json、inspect.log 及构建日志。设备上的核心不含 R72 改动。
+
+## R73 弹层交互与装机预检（2026-12-19）
+
+- 使用 SDK 的 `verify-app` 与 `verify-profile` 核对实际签名 HAP，确认 entry 内嵌的是当前 QA 调试 Profile。SDK 权限表将 **ACCESS_USER_FULL_DISK、CONTROL_DEVICE** 均列为 system_basic，两个授权均缺失。本机另外三份同包名 Profile 也都缺 CONTROL_DEVICE。先前系统只报告了第一项。CUSTOM_SCREEN_CAPTURE 是 normal，不计入此清单。
+- `node tools/update-device.mjs --check-only --hap <签名HAP>` 仅在本机检查，不调用 HDC。安装流程也会在提交 HSP/HAP 前检查。有 SDK 权限表与验签工具时拦截验签失败、包名不匹配、非调试 Profile 及缺失的受控权限。缺少工具时离线检查失败，常规流程明确提示未执行预检。装机前须先解决授权与产品适配问题。没有变更权限、签名、版本、产品归属或设备数据。
+- 关于、目录选择与云同步弹层允许子控件接收点击，底层 Web 保持焦点和读屏隔离。关于弹层支持 Escape 关闭及还焦。同轮页面与 Ability 返回只消费顶层弹窗，三壳提取行为测试覆盖两种顺序及嵌套弹窗。关于页链接及浏览器返回聊天按钮使用普通按钮圆角。rc.4 AI 标识测试按正文工厂修正，三壳各 63 个场景通过。
+- ArkTS 检查 9 个文件无错误，183 条警告。default、phone、tablet 调试构建及核心一致性检查通过，只有 phone 包通过本机 ACL 预检。tablet 产品仍构建 entry / 2in1。没有用 phone 包替代平板原生工作台验收。
+- 回放 762 条命令，741 条直接通过。21 条失败含 20 条 R72 既有失败，另 1 条 office-transfer 在并行运行时遇到 Windows rename EPERM，独立重跑 3 次均通过。残余失败涉及宿主脚本、工具链、启动任务、平台及发布配置。证据在本机 `dist/acceptance/20261219-r73/`。新壳实际插件镜像、lite ready、输入法、旋转分屏、暖池和深浅色逐屏仍未真机确认。

@@ -1313,7 +1313,7 @@ export struct CloudSyncSettings {
     .width('100%')
     .height('100%')
     /* 模态焦点/读屏语义：底层由宿主壳禁焦并移出读屏树；这里负责聚焦入口与键盘循环（Tab/Escape）。 */
-    .hitTestBehavior(HitTestMode.Block)
+    .hitTestBehavior(HitTestMode.Default)
     .focusable(true)
     .defaultFocus(true)
     .onKeyEvent((event: KeyEvent): boolean => this.handleCloudSyncKey(event))

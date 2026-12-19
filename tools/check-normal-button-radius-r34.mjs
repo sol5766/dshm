@@ -8,7 +8,7 @@
  *   RADIUS     受检文件内每个 ButtonType.Normal（预存 17 处豁免除外）必须有且仅有一处显式
  *              borderRadius（选项对象 `borderRadius:` 或链式 `.borderRadius(...)` 均识别）；
  *              选项与链式、或链式多次 borderRadius 互相覆盖判红。
- *   EXEMPT     设计豁免 69 条（71 处：图标/药丸/圆形/字形/星期/0×0 快捷键）必须仍不声明 type，
+ *   EXEMPT     设计豁免 68 条（70 处：图标/药丸/圆形/字形/星期/0×0 快捷键）必须仍不声明 type，
  *              且圆角签名（如 Radius.PILL / Radius.S / 无）不得变化；预存 17 处早于 R33/R34
  *              已是 Normal 且无半径的按钮按文件+锚点豁免，不得被误改或新增半径。
  *   LOCK       R33/R34 新增 Normal 原本已有显式半径的 45 处 + R35-2 补半径的 10 处（原 R34-3
@@ -1367,16 +1367,6 @@ const DATA = {
       "count": 1,
       "kind": "icon",
       "radius": []
-    },
-    {
-      "id": "tablet-AboutPanel-circle-61",
-      "file": "tablet/src/main/ets/view/AboutPanel.ets",
-      "anchor": "Button('×')",
-      "count": 1,
-      "kind": "circle",
-      "radius": [
-        "chain:15"
-      ]
     },
     {
       "id": "tablet-Composer-icon-62",

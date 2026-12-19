@@ -1,6 +1,10 @@
 {
   "string": [
     {
+      "name": "platform_browser_back_to_chat",
+      "value": "Back to chat"
+    },
+    {
       "name": "platform_cloud_sync_a11y_enable",
       "value": "Enable cloud sync"
     },

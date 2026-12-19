@@ -61,6 +61,8 @@ const NON_JA_LOCALES = PHONE_LOCALES.filter((l) => l !== 'ja_JP');
 const JA_BRAND_KEYS = new Set(['module_desc', 'EntryAbility_desc', 'EntryAbility_label']);
 const CJK = /[\u3400-\u9fff\uf900-\ufaff]/;
 const FULLWIDTH = /[\u3000-\u303f\uff00-\uffef]/;
+// 对应 entry 独有的 CONTROL_DEVICE、ACCESS_USER_FULL_DISK 和 CUSTOM_SCREEN_CAPTURE。
+const ENTRY_ONLY_PERM = new Set(['perm_computer_control_reason', 'perm_full_disk_reason', 'perm_screen_capture_reason']);
 const DESKTOP_ONLY_PERM = new Set([
   'perm_custom_sandbox_reason',
   'perm_desktop_directory_reason',
@@ -402,10 +404,16 @@ export function judgePermDrift(input) {
       maps[shell] = new Map(arr.map((x) => [x.name, x.value]));
     }
     if (Object.keys(maps).length !== SHELLS.length) continue;
-    const permKeys = new Set();
+    const permKeys = new Set(ENTRY_ONLY_PERM);
     for (const shell of SHELLS) for (const key of maps[shell].keys()) if (key.startsWith('perm_')) permKeys.add(key);
     for (const key of [...permKeys].sort()) {
       const holders = SHELLS.filter((shell) => maps[shell].has(key));
+      if (ENTRY_ONLY_PERM.has(key)) {
+        if (holders.length !== 1 || holders[0] !== 'entry' || !maps.entry.get(key)?.trim()) {
+          problems.push('[R] ' + loc + ' 的 ' + key + ' 只能由 entry 提供非空理由');
+        }
+        continue;
+      }
       if (holders.length !== SHELLS.length) {
         if (!DESKTOP_ONLY_PERM.has(key)) {
           problems.push(`[R] ${loc} perm_* 跨壳漂移：${key} 只在 ${holders.join('/')} 定义（非桌面专属）`);
@@ -616,6 +624,12 @@ function selfTest(data) {
     fn(copy);
     return judgePermDrift(copy);
   };
+  add('R 电脑控制理由出现在 phone', mutPerm((c) => {
+    c.phone.base.push({ name: 'perm_computer_control_reason', value: 'test' });
+  }));
+  add('R 全盘访问理由缺少英文', mutPerm((c) => {
+    c.entry.en_US = c.entry.en_US.filter((x) => x.name !== 'perm_full_disk_reason');
+  }));
   add('R perm_read_pasteboard_reason 旧漂移回归', mutPerm((c) => {
     const row = c.entry.base.find((x) => x.name === 'perm_read_pasteboard_reason');
     row.value = `${row.value}（旧文案）`;

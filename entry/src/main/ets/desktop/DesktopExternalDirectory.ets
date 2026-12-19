@@ -194,7 +194,7 @@ export struct DesktopExternalDirectory {
       }.layoutWeight(1).width('100%')
         .onKeyEvent((event: KeyEvent): boolean => this.externalDirectoryTabKey(event))
     }.width('100%').height('100%').backgroundColor($r('app.color.workspace_canvas'))
-      .hitTestBehavior(HitTestMode.Block)
+      .hitTestBehavior(HitTestMode.Default)
       // Modal.tsx:67-69：role=dialog + aria-modal + aria-label=title；关闭钮承接初始焦点。
       .accessibilityRole(AccessibilityRoleType.DIALOG)
       .accessibilityText($r('app.string.desktop_experiment_add_workspace'))

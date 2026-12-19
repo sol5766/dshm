@@ -10,7 +10,7 @@
  * 契约：
  *   LIST      168 个含 Button(...) 的 .ets 文件全部进入受检清单且可读（漏项判红）。
  *   CAPSULE   所有非豁免 Button 必须显式 ButtonType.Normal（选项或链式），不得出现其它 ButtonType；
- *             早期轮次既有 14 处显式 ButtonType.Circle 圆形图标钮列入白名单保留，非白名单 Circle 判红。
+ *             既有 18 处显式 ButtonType.Circle 圆形图标钮列入白名单保留，非白名单 Circle 判红。
  *   EXEMPT    每条豁免按 文件+锚点(+条数) 精确命中未声明 type 的 Button；
  *             豁免被补 type / 锚点漂移 / 图标形态变成非图标都判红，另对图标/快捷键形态做复核。
  *   STATE     每个改动文件的代表 Button 链（含 type 及周边 buttonStyle/height/borderRadius/focusBox/
@@ -201,7 +201,7 @@ export const EXPECTED_FILES = [
 ];
 
 /**
- * 设计豁免（71 处）：不补 ButtonType.Normal。
+ * 设计豁免（70 处）：不补 ButtonType.Normal。
  * kind: icon | pill | circle | glyph | weekday | shortcut
  * count 默认 1；同文件内两处完全同形的图标钮合并为一条 count=2。
  */
@@ -687,14 +687,6 @@ export const EXEMPTIONS = [
     "why": "纯图标钮（Button 无文字标签 + Image/SymbolGlyph 块）"
   },
   {
-    "id": "tablet-AboutPanel-circle-61",
-    "file": "tablet/src/main/ets/view/AboutPanel.ets",
-    "kind": "circle",
-    "anchor": "Button('×')",
-    "count": 1,
-    "why": "平板关于弹层关闭圆钮 30×30 borderRadius(15)"
-  },
-  {
     "id": "tablet-Composer-icon-62",
     "file": "tablet/src/main/ets/view/Composer.ets",
     "kind": "icon",
@@ -1133,8 +1125,32 @@ export const ENABLED_FALSE_BASELINE = {
   "entry/src/main/ets/desktop/DesktopTerminalChrome.ets": 3
 };
 
-/** 既有显式 ButtonType.Circle 的圆形图标钮白名单（14 处，早期轮次已定型，非缺省胶囊，保留设计）。 */
+/** 既有显式 ButtonType.Circle 的圆形图标钮白名单（18 处，含关于页的返回与关闭，非缺省胶囊，保留设计）。 */
 export const CIRCLE_ALLOWLIST = [
+  {
+    "file": "phone/src/main/ets/view/AboutPanel.ets",
+    "anchor": "SymbolGlyph($r('sys.symbol.chevron_left'))",
+    "why": "关于面板 36×36 圆形图标按钮",
+    "id": "phone-about-chevron_left"
+  },
+  {
+    "file": "phone/src/main/ets/view/AboutPanel.ets",
+    "anchor": "SymbolGlyph($r('sys.symbol.xmark'))",
+    "why": "关于面板 36×36 圆形图标按钮",
+    "id": "phone-about-xmark"
+  },
+  {
+    "file": "tablet/src/main/ets/view/AboutPanel.ets",
+    "anchor": "SymbolGlyph($r('sys.symbol.chevron_left'))",
+    "why": "关于面板 36×36 圆形图标按钮",
+    "id": "tablet-about-chevron_left"
+  },
+  {
+    "file": "tablet/src/main/ets/view/AboutPanel.ets",
+    "anchor": "SymbolGlyph($r('sys.symbol.xmark'))",
+    "why": "关于面板 36×36 圆形图标按钮",
+    "id": "tablet-about-xmark"
+  },
   {
     "file": "entry/src/main/ets/desktop/DesktopAttachments.ets",
     "anchor": ".key('desktopImageViewerClose')",

@@ -6,7 +6,7 @@
  *   CS-ISOLATE  云同步浮层打开时，底层内容（Web / 启动页 / ERROR / 回退弹层）整体
  *               enabled(false) + hitTestBehavior(None) + accessibilityLevel('no-hide-descendants')；
  *               同时保留 R23-3 在 Web / 启动页 / ERROR 上的 workspaceBrowserOpen 隔离属性（不回归）。
- *   CS-MODAL    浮层根：hitTestBehavior(Block)、focusable(true)、defaultFocus(true)、
+ *   CS-MODAL    浮层根：hitTestBehavior(Default)、focusable(true)、defaultFocus(true)、
  *               accessibilityRole(DIALOG)、accessibilityText；@Watch 在打开时把焦点送入浮层根。
  *   CS-TRAP     Escape 走 closeCloudSync（与返回键同语义）；Tab / Shift+Tab 用
  *               「浮层根 + 尾哨」首尾闭环（root Shift+Tab -> tail；tail Tab -> root），
@@ -121,7 +121,7 @@ function judge(data) {
   const rootIdAt = overlay.indexOf(".id('phoneCloudSyncOverlay')");
   need('CS-MODAL', rootIdAt >= 0, '浮层根缺 id(phoneCloudSyncOverlay)');
   const rootAttrs = rootIdAt >= 0 ? overlay.slice(rootIdAt) : '';
-  need('CS-MODAL', rootAttrs.includes('.hitTestBehavior(HitTestMode.Block)'), '浮层根缺 hitTestBehavior(Block)');
+  need('CS-MODAL', rootAttrs.includes('.hitTestBehavior(HitTestMode.Default)'), '浮层根缺 hitTestBehavior(Default)');
   need('CS-MODAL', rootAttrs.includes('.focusable(true)'), '浮层根缺 focusable(true)');
   need('CS-MODAL', rootAttrs.includes('.defaultFocus(true)'), '浮层根缺 defaultFocus(true)');
   need('CS-MODAL', rootAttrs.includes('.onKeyEvent((event: KeyEvent): boolean => this.handleCloudSyncKey(event))'),

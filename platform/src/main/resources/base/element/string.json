@@ -1,6 +1,10 @@
 {
   "string": [
     {
+      "name": "platform_browser_back_to_chat",
+      "value": "返回聊天"
+    },
+    {
       "name": "platform_cloud_sync_a11y_enable",
       "value": "开启云同步"
     },

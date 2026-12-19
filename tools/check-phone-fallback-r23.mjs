@@ -10,7 +10,7 @@
  *                   + 加粗（非颜色通道）+ accessibilitySelected；不新增 phone 颜色资源。
  *   FALLBACK-MODAL  模态隔离：workspaceBrowserOverlay 打开时底层 Web / 启动页 / ERROR 重试
  *                   enabled(false)+focusable(false)+accessibilityLevel('no-hide-descendants')；
- *                   弹层根 hitTestBehavior(Block)+focusable/defaultFocus+onKeyEvent；
+ *                   弹层根 hitTestBehavior(Default)+focusable/defaultFocus+onKeyEvent；
  *                   Tab/Shift+Tab 在弹层焦点 id 列表内循环、Escape 取消关闭（path null）、
  *                   关闭后恢复 Web 焦点；保留打开/选择/回传/错误播报语义。
  *   FALLBACK-LABEL  等宽两列按钮与根切换全部 labelStyle({ maxLines: 1, Ellipsis, min/maxFontSize,
@@ -261,7 +261,7 @@ function judge(data) {
 
   const rootAnchor = overlay.lastIndexOf(".backgroundColor('#66000000')");
   const rootTail = rootAnchor >= 0 ? overlay.slice(rootAnchor) : '';
-  need('FALLBACK-MODAL', rootTail.includes('.hitTestBehavior(HitTestMode.Block)'), '弹层根缺 hitTestBehavior(Block)');
+  need('FALLBACK-MODAL', rootTail.includes('.hitTestBehavior(HitTestMode.Default)'), '弹层根缺 hitTestBehavior(Default)');
   need('FALLBACK-MODAL', rootTail.includes('.focusable(true)') && rootTail.includes('.defaultFocus(true)'),
     '弹层根缺 focusable/defaultFocus 焦点入口');
   need('FALLBACK-MODAL', rootTail.includes('.onKeyEvent((event: KeyEvent): boolean => this.handleWorkspaceBrowserKey(event))'),

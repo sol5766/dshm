@@ -7737,7 +7737,19 @@ struct WebApp {
    * 原生浮层（工作区浏览器 / 云同步设置）在网页层之上：返回键先关它们，
    * 不能穿透到网页再降到 minimizeToBackground（P1-2）。关掉即返回 true。
    */
+  // Ability 回调与页面返回可能在同一轮到达。只消费顶层弹窗，避免同时退回网页。
+  private nativeBackConsumed: boolean = false;
+
   private consumeNativeOverlayBack(): boolean {
+    if (this.nativeBackConsumed || (!this.workspaceBrowserOpen && !this.cloudSyncOpen && !this.aboutOpen)) {
+      return this.nativeBackConsumed;
+    }
+    this.nativeBackConsumed = true;
+    setTimeout((): void => { this.nativeBackConsumed = false; }, 0);
+    if (this.aboutOpen && !this.cloudSyncOpen) {
+      this.aboutOpen = false;
+      return true;
+    }
     if (this.workspaceBrowserOpen) {
       this.dirPickerBridge.writeDiagMarkerPublic('diag-web-back', 'native-workspace');
       this.closeWorkspaceBrowser({ path: null, error: '' });
@@ -8693,7 +8705,7 @@ struct WebApp {
     .padding(HarmonySpacing.CONTAINER)
     .backgroundColor('#66000000') // token-exempt: 原生模态遮罩
     /* 模态焦点隔离：拦截触控穿透，聚焦入口/键盘事件留在弹层（Tab 循环、Escape 取消）。 */
-    .hitTestBehavior(HitTestMode.Block)
+    .hitTestBehavior(HitTestMode.Default)
     .focusable(true)
     .defaultFocus(true)
     .onKeyEvent((event: KeyEvent): boolean => this.handleWorkspaceBrowserKey(event))
@@ -9297,7 +9309,7 @@ struct WebApp {
         .width('100%')
         .height('100%')
         /* R24-5 模态焦点/读屏隔离：拦触控穿透、聚焦入口/默认焦点、Tab 首尾闭环、Escape 关闭、DIALOG 语义。 */
-        .hitTestBehavior(HitTestMode.Block)
+        .hitTestBehavior(HitTestMode.Default)
         .focusable(true)
         .defaultFocus(true)
         .onFocus(() => {

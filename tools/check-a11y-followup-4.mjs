@@ -329,7 +329,7 @@ function judge(src, strings) {
     need('K', /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(t), 'ExternalDirectory 缺 desktopFocusBox 导入');
     need('K', /Button\(\$r\('app\.string\.desktop_common_close'\)\)\.key\('desktopExternalDirectoryClose'\)\n\s*\.defaultFocus\(true\)\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(t),
       '外链目录关闭钮缺默认焦点/焦点环');
-    need('K', /\.hitTestBehavior\(HitTestMode\.Block\)\n\s*\/\/ Modal\.tsx:67-69[\s\S]{0,160}?\.accessibilityRole\(AccessibilityRoleType\.DIALOG\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_experiment_add_workspace'\)\)/.test(t),
+    need('K', /\.hitTestBehavior\(HitTestMode\.Default\)\n\s*\/\/ Modal\.tsx:67-69[\s\S]{0,160}?\.accessibilityRole\(AccessibilityRoleType\.DIALOG\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_experiment_add_workspace'\)\)/.test(t),
       '外链目录浮层缺 DIALOG 角色/可读名');
     need('K', /this\.stop\(\); this\.close\(this\.visit\);/.test(t), '外链目录关闭行为丢失');
     need('K', /\.accessibilityLevel\(this\.ready \? 'auto' : 'no-hide-descendants'\)/.test(t), '外链目录 Web 就绪前隐藏语义回退');

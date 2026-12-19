@@ -68,7 +68,7 @@ const arg0Includes = (call, needle) => (call.args[0] ?? '').includes(needle);
 const chainHas = (call, needle) => call.chain.includes(needle);
 
 /**
- * 41 个 R33-1 Normal 目标（R34-2 #6 在 12 文件内的全部命中）。
+ * 41 个 R33-1 Normal 目标和合并后的关于页切换按钮。
  * height / fontSize 为 gate 期望的显式值（规范化后字符串）；radius 锁定 R34-3 结果。
  * action: both = 本轮补 height+fontSize；font = 保留既有 height 仅补 fontSize；lock = 既有显式值原样锁定。
  */
@@ -155,7 +155,9 @@ export const TARGETS = [
   { id: 'fields-group', file: PLUGIN_FIELDS, action: 'font', category: 'md', height: '36', fontSize: 'Fs.SECONDARY', radius: 'Radius.M',
     match: (c) => chainHas(c, "'desktopPluginNativeGroup-'") },
 
-  // ── AboutPanel（1）：既有 30/13 原样锁定 ──
+  // ── AboutPanel（2）：关闭与页签切换均保留 30/13 ──
+  { id: 'about-switch', file: ABOUT, action: 'lock', category: 'existing', height: '30', fontSize: '13', radius: 'Radius.M',
+    match: (c) => arg0Includes(c, 'desktop_about_oss') && arg0Includes(c, 'desktop_about_version') },
   { id: 'about-close', file: ABOUT, action: 'lock', category: 'existing', height: '30', fontSize: '13', radius: 'Radius.M',
     match: (c) => arg0Includes(c, 'desktop_about_close') },
 
