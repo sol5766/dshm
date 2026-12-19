@@ -1204,10 +1204,10 @@ export struct DesktopPluginSettings {
   @Builder
   private Provider(capability: string, field: string, title: ResourceStr, sectionGap: boolean = false) {
     Column({ space: 6 }) {
-      // WebUI `WebSearchCard.module.css:11-26` `.sectionTitle{font-size:14px;font-weight:500;line-height:20px}`。
       Text(title).fontSize(14).lineHeight(20).fontWeight(FontWeight.Medium).width('100%') // token-exempt: WebUI .sectionTitle 14/20/500
+        .margin({ bottom: 2 }) // 标题至选择器 8，后续说明间距保持 6。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Row({ space: 8 }) {
+        Row({ space: Sp.M }) {
           Text(this.providerName(capability, field)).fontSize(Fs.COMPACT).layoutWeight(1)
             .fontColor(this.canChooseWebProvider() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1269,11 +1269,11 @@ export struct DesktopPluginSettings {
         }.width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
-      // 卡片根列归零后（见 WebCard 顶部注释），WebUI 里每块都自带 12px 上下呼吸
-      // （dsh-client-ui-primitives/src/settings-form/fields.module.css:3 的 `.field{padding:12px 0}`）；
-      // Provider 块与 Field 同级，补回同样的上下 12，避免与相邻块贴在一起。
-      // WebUI `WebSearchCard.module.css:11-26` `.section + .section{margin-top:32px}`：换节再补 20（加本块上 12 = 32）。
-      .padding({ top: 12, bottom: 12 }).margin({ top: sectionGap ? 20 : 0 })
+      // WebSearchCard.tsx 把标题放在 ProviderSelect 的 .field 外。
+      // WebSearchCard.module.css 的 .sectionTitle 没有上边距。
+      // .field 仅在末尾留 12，开头的 8 已由标题和控件之间的距离给出。
+      // .section + .section 的 32 独立于前一节下方是否有面板。
+      .padding({ bottom: 12 }).margin({ top: sectionGap ? 32 : 0 })
   }
 
   @Builder

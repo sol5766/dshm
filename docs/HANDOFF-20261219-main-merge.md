@@ -1,6 +1,6 @@
 # 2026-12-19 交接：main 1.2.0 + rc.4 核心已安装，设备为合并后构建
 
-> 下方开篇记录的是 R70 当时的判断。R71 发现旧壳与新 HSP 混装，R74 修复 tablet 产品并核实了真机清单。平板真机验证见 R74–R86，最新三产品构建与回归结果见 R87。
+> 下方开篇记录的是 R70 当时的判断。R71 发现旧壳与新 HSP 混装，R74 修复 tablet 产品并核实了真机清单。平板真机验证见 R74–R86，三产品构建与全量回归见 R87，插件字段和搜索设置修复见 R88。
 
 ## R70 交接提交
 
@@ -187,3 +187,11 @@
 - 在隔离目录复用既有 Python 和 Git 归档副本，使用工程脚本与 SDK 签名工具准备缺失的 5 组资源。逐个用 SDK display-sign 核对新增 66 个 ELF（55 个不同文件内容），均识别为自签名。只向忽略的 toolchain 目录增加缺失的五组，原有 20 个文件的 SHA-256 均未改变。7 组签名门禁通过。未修改应用签名材料、权限、版本或产品映射。其他检出仍须本地准备归档，仓库不提交生成物。
 - default、tablet、phone 调试构建和三产品 HAP 清单检查通过。签名 HSP 内每个产品的 40 个工具链文件与工程资源逐件一致。未重复装机，真机保留 R86。本机证据位于 dist/acceptance/20261219-r87/，包括 checked.log、signatures.json、hsp-verification.log、test-final.log 和 verified.json。
 - 最终回放与 R86 的 762 条命令一致，761 条通过。唯一失败为 check-computer-control。本地缺少 signing/release/dshm1216Release.p7b，release 配置未指向该 Profile，无法验证 CONTROL_DEVICE 发布授权。未更改发布配置，未制作分发包。
+
+## R88 插件字段和 Web 搜索设置对齐（2026-12-19）
+
+- 对照 rc.4 的 fields.module.css、Button.module.css、WebSearchCard.tsx 与 WebSearchCard.module.css，原生插件镜像的单行、多行输入和选择器使用 layer3 与禁用文字色。有效空值选项保留正常前景。标准按钮左右内边距 14，小号链接按钮字号 12、内边距 10。搜索及抓取的标题至选择框 8，框内间距 12，说明间距 6，节间距 32。
+- 选项变更会替换槽位的 options 数组。菜单动作提交前核对数组身份，防止旧菜单提交已删除或刚被禁用的值。真实视图方法回放在修改前复现，修改后通过。原包未改。radio 组仍由原 WebView 承载，未扩展协议。
+- 独立平板 QA 覆盖安装保留用户数据。第一轮 Hooks 草稿从 completed 选到空值“全部原因”，取消后 0 条，未保存、未执行。首轮截图发现选择框直角且无箭头，改为约束宽度并在材质之后应用圆角。第二轮同一窗口验证箭头和圆角，点击箭头打开菜单，web 选项已勾选。裁剪图中间采样 RGB(53,54,56)，与 design-platform.css 深色 layer3 一致。关闭菜单后左侧导航曾回到顶部，右侧仍是 Hooks，原因待定位。
+- DevEco ArkTS 两文件 0 错误、132 警告。31 项相关门禁通过，动作门禁 29 个变异与焦点门禁 87 个变异、插件 follow-up 5 自检通过。default 和 tablet 调试构建、三端清单检查通过，phone 沿用既有产物。未做全量逐屏比对、物理旋转或 PC 发布授权检查。Web 搜索分区本轮只做源码和门禁比对。
+- 本机证据在 dist/acceptance/20261219-r88/，含 empty-detail.png、settled-detail.png、finalmenu-s.png、related.txt、update2.log 和 artifacts.log。

@@ -8,7 +8,7 @@
  *    行内 gap 12、上下 12、底部 0.5 hairline；卡片分段用 Radius.XL(20) + layer2 背景，
  *    与 `DesktopSurfaceTokens` / `Radius` / `Fs` / `Sp` 一致。
  *  - 按钮一律 `ButtonType.Normal` + 显式 height / fontSize / borderRadius，
- *    md=36/14/Radius.M、sm=28/13/Radius.S，带 `desktopFocusBox()`。
+ *    md=36/14/Radius.M、sm=28/12/Radius.S，带 `desktopFocusBox()`。
  *  - 事件只经 `onNodeAction(nodeId, type, value?)` 回调向上层返回 typed action 意图；
  *    不直接调用任何插件/RPC/DOM。
  *  - 未知节点/不支持类别渲染为 `Msg.Unsupported` 占位（正常情况下协议解析端已把整面
@@ -295,7 +295,8 @@ export struct CompatNodeView {
         selected: option.value === this.slot.textValue,
         enabled: option.disabled !== true && this.slot.isEditable(),
         action: (): void => {
-          if (option.disabled === true || !this.slot.isEditable()) {
+          // Patch replaces the entire options array when a label, value or disabled state changes.
+          if (this.slot.options !== options || option.disabled === true || !this.slot.isEditable()) {
             return;
           }
           this.emit('select', option.value);
@@ -534,26 +535,28 @@ export struct CompatNodeView {
   @Builder
   private SelectControl() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Row({ space: 4 }) {
+      Row({ space: Sp.M }) {
         Text(this.selectedLabel())
           .fontSize(Fs.COMPACT)
           .lineHeight(Fs.COMPACT * Lh.BODY)
-          .fontColor(this.slot.isEditable() && this.slot.textValue.length > 0 ?
-            $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+          .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+        Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
+          .colorFilter($r('sys.color.font_tertiary')).draggable(false)
           .accessibilityLevel('no')
       }.width('100%')
     }
+    .systemMaterial(controlMaterial())
+    .width('50%')
     .height(34)
     .fontSize(Fs.COMPACT)
     .constraintSize({ minWidth: 96, maxWidth: 240 })
     .padding({ left: Sp.M, right: Sp.M })
-    .borderRadius(Radius.M)
     .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
-    .systemMaterial(controlMaterial())
+    .backgroundColor($r('app.color.desktop_surface_layer3'))
+    .borderRadius(Radius.M)
     .opacity(1)
     .enabled(this.slot.isEditable() && this.slot.options.length > 0)
     .accessibilityText(this.slot.label)
@@ -571,10 +574,10 @@ export struct CompatNodeView {
       .enableAutoFill(false)
       .height(34)
       .fontSize(Fs.COMPACT)
-      .fontColor($r('sys.color.font_primary'))
+      .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
       .placeholderColor($r('sys.color.font_tertiary'))
       .borderRadius(Radius.M)
-      .backgroundColor($r('app.color.desktop_surface_layer1'))
+      .backgroundColor($r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
         $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
       .constraintSize({ minWidth: 120, maxWidth: 200 })
@@ -603,10 +606,10 @@ export struct CompatNodeView {
     TextArea({ text: this.displayText(), placeholder: this.slot.placeholder })
       .height(64)
       .fontSize(Fs.COMPACT)
-      .fontColor($r('sys.color.font_primary'))
+      .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
       .placeholderColor($r('sys.color.font_tertiary'))
       .borderRadius(Radius.M)
-      .backgroundColor($r('app.color.desktop_surface_layer1'))
+      .backgroundColor($r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
         $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
       .constraintSize({ minWidth: 160, maxWidth: 240 })
@@ -685,7 +688,7 @@ export struct CompatNodeView {
       .fontColor(this.buttonFontColor())
       .backgroundColor(this.buttonBackground())
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.buttonBorderColor() })
-      .padding({ left: Sp.M, right: Sp.M })
+      .padding({ left: 14, right: 14 })
       .borderRadius(Radius.M)
       .enabled(this.slot.isEditable())
       .opacity(this.slot.isEditable() ? 1 : 0.4)
@@ -706,9 +709,9 @@ export struct CompatNodeView {
     Button(this.slot.label.length > 0 ? this.slot.label : this.slot.description,
       { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .height(28)
-      .fontSize(Fs.COMPACT)
+      .fontSize(Fs.CAPTION)
       .fontColor($r('app.color.desktop_state_business_primary'))
-      .padding({ left: Sp.S, right: Sp.S })
+      .padding({ left: 10, right: 10 })
       .borderRadius(Radius.S)
       .enabled(this.slot.isEditable())
       .opacity(this.slot.isEditable() ? 1 : 0.4)

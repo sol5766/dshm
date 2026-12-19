@@ -187,7 +187,7 @@ export function judge(src) {
     settings: [
     [".width(24).height(24).padding(0).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)", '帮助钮焦点环保留（R23-2）'],
     ["Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n            .fontSize(Fs.CAPTION).enabled(this.canEdit())\n            .focusBox(desktopFocusBox()).focusOnTouch(false)", '重置钮焦点环 + key/enabled 保留'],
-    ["Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {\n        Row({ space: 8 }) {\n          Text(this.providerName(capability, field))", 'provider 选择钮模板'],
+    ["Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {\n        Row({ space: Sp.M }) {\n          Text(this.providerName(capability, field))", 'provider 选择钮模板'],
     [".key(this.providerButtonId(field)).id(this.providerButtonId(field)).enabled(this.canChooseWebProvider())\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", 'provider 选择钮焦点环 + 保留 key/id/enabled'],
     [".onKeyPreIme((event: KeyEvent): boolean => this.providerButtonKey(event, capability, field))\n        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None)", 'provider 选择钮键盘/popup 保留'],
     ["}.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", '搜索指南链接钮焦点环 + key 保留'],

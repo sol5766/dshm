@@ -595,6 +595,17 @@ function validateStatic(src, problems) {
   // ── INPUT：本地草稿 + 提交/失焦发送 + 不逐键风暴 + 焦点/清空不丢 ──
   const textInputCtl = sliceBetween(view, 'private TextInputControl() {', '\n  @Builder\n  private TextareaControl()');
   const textareaCtl = sliceBetween(view, 'private TextareaControl() {', '\n  @Builder\n  private SliderControl()');
+  const selectCtl = sliceBetween(view, 'private SelectControl() {', 'private TextInputControl() {');
+  for (const field of [textInputCtl, textareaCtl, selectCtl]) {
+    check(field.includes('app.color.desktop_surface_layer3') &&
+      field.includes(".fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))"),
+    '[FIELDS]', '插件字段底色或禁用文字色偏离 WebUI');
+  }
+  check(selectCtl.includes(".width('50%')") && selectCtl.lastIndexOf('.borderRadius(Radius.M)') > selectCtl.indexOf('.systemMaterial('),
+    '[FIELDS]', '选择框须约束内容宽度并保留圆角');
+  check(selectCtl.includes('Row({ space: Sp.M })') && selectCtl.includes('.width(14).height(14)') &&
+    selectCtl.includes(".colorFilter($r('sys.color.font_tertiary'))") && !selectCtl.includes('textValue.length'),
+  '[FIELDS]', '选择器间距、箭头或空值选项色阶偏离 WebUI');
   check(view.includes('TextInput({ text: this.displayText()') && view.includes('TextArea({ text: this.displayText()'),
     '[INPUT]', 'TextInput/Textarea 必须绑定 displayText()（等待树回执期间保持草稿）');
   check(textInputCtl.includes('.onFocus((): void => {') && textInputCtl.includes('this.beginEdit();'),
@@ -635,6 +646,9 @@ function validateStatic(src, problems) {
     '[INPUT]', 'CompatNodeView onNodeAction 必须承载 phase（focus/commit/blur/input）');
   for (const fn of ['ButtonContent', 'LinkContent']) {
     const body = sliceBetween(view, `private ${fn}() {`, '\n  }\n');
+    check(fn === 'ButtonContent' ? body.includes('.padding({ left: 14, right: 14 })') :
+      body.includes('.padding({ left: 10, right: 10 })') && body.includes('.fontSize(Fs.CAPTION)'),
+    '[FIELDS]', '按钮间距或小号文字偏离 Button.module.css');
     check(body.includes('this.emit(this.slot.action, undefined);'), '[DISPATCH]', `${fn} 必须发出节点 action`);
   }
 
@@ -844,6 +858,26 @@ async function testEditRejection(src, core) {
   const methods = ['emit', 'displayText', 'beginEdit', 'onDraftChange', 'commitEdit']
     .map(name => extractMethod(src.view, 'private ' + name + '(')).join('\n');
   const View = vm.runInNewContext(sanitizeTs('(class View { ' + methods + ' })'));
+  const choices = ['emit', 'choiceItems', 'selectedLabel']
+    .map(name => extractMethod(src.view, 'private ' + name + '(')).join('\n');
+  const Choice = vm.runInNewContext(sanitizeTs('(class Choice { ' + choices + ' })'));
+  const select = new Choice();
+  const selections = [];
+  select.onNodeAction = (id, type, value) => selections.push([id, type, value]);
+  select.slot = { id: 'mode', isEditable: () => true, textValue: '',
+    options: [{ label: '自动', value: '' }, { label: '本地', value: 'local' }] };
+  assert.equal(select.selectedLabel(), '自动');
+  const old = select.choiceItems();
+  assert.equal(old[0].selected, true);
+  select.slot.options = [{ label: '自动', value: '' }, { label: '本地', value: 'local', disabled: true }];
+  old[1].action();
+  select.choiceItems()[1].action();
+  assert.equal(selections.length, 0, 'stale menu cannot select a newly disabled option');
+  select.slot.options = [{ label: '自动', value: '' }, { label: '远程', value: 'remote' }];
+  old[1].action();
+  select.slot.textValue = 'remote';
+  select.choiceItems()[0].action();
+  assert.deepEqual(selections, [['mode', 'select', '']]);
   // Exercise actual edit methods before forwarding the action through the mirror.
   const input = new View();
   const events = [];
@@ -1409,6 +1443,12 @@ async function validate(src) {
 // ───────────────────────────── 自检变异 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
+  ['choice-stale-menu', '[INPUT]', s => {
+    s.view = s.view.replace('this.slot.options !== options || ', '');
+  }],
+  ['field-background', '[FIELDS]', s => {
+    s.view = s.view.replaceAll('desktop_surface_layer3', 'desktop_surface_layer1');
+  }],
   ['wire-focus-branch-broken', '[MAPPING]', (s) => {
     s.coordinator = s.coordinator.replace("if (action.focus === true) {\n        wireType = 'focus';", 'if (false) {\n        wireType = \'focus\';');
   }],

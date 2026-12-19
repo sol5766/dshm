@@ -386,9 +386,15 @@ export function verifyAll(s) {
   ]);
 
   // ---------- 视觉 #14 设置节标题/间距 ----------
-  need('VIS-settings-sections', s.settings, [
+  const provider = s.settings.slice(s.settings.indexOf('private Provider('), s.settings.indexOf('private WebCard('));
+  need('VIS-settings-sections', provider, [
+    'Column({ space: 6 })',
+    'Row({ space: Sp.M })',
     'Text(title).fontSize(14).lineHeight(20).fontWeight(FontWeight.Medium).width(\'100%\') // token-exempt: WebUI .sectionTitle 14/20/500',
-    ".padding({ top: 12, bottom: 12 }).margin({ top: sectionGap ? 20 : 0 })",
+    ".margin({ bottom: 2 })",
+    ".padding({ bottom: 12 }).margin({ top: sectionGap ? 32 : 0 })",
+  ]);
+  need('VIS-settings-sections', s.settings, [
     "this.Provider('fetch', FETCH, $r('app.string.desktop_plugin_settings_web_fetch_provider'), true)"
   ]);
 
@@ -514,6 +520,8 @@ function selfTest() {
     ['VIS-result-detail', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace('fontSize(12.5).lineHeight(18) // token-exempt: WebUI .versionSummarySub 12.5/18', 'fontSize(Fs.CAPTION)'); }],
     ['VIS-footer-buttons', (s) => { s.maintenanceDialog = s.maintenanceDialog.replaceAll('.backgroundColor(Color.Transparent).border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })', ''); }],
     ['VIS-component-row', (s) => { s.bundleComponents = s.bundleComponents.replace('Row({ space: 16 }) {', 'Row({ space: 8 }) {'); }],
+    ['VIS-settings-sections', s => { s.settings = s.settings.replaceAll('.margin({ bottom: 2 })', '.margin({ bottom: 0 })'); }],
+    ['VIS-settings-sections', s => { s.settings = s.settings.replace('sectionGap ? 32 : 0', 'sectionGap ? 20 : 0'); }],
     ['VIS-settings-sections', (s) => { s.settings = s.settings.replace("this.Provider('fetch', FETCH, $r('app.string.desktop_plugin_settings_web_fetch_provider'), true)", "this.Provider('fetch', FETCH, $r('app.string.desktop_plugin_settings_web_fetch_provider'))"); }],
     ['VIS-overridden-tag', (s) => { s.settings = s.settings.replace('.fontSize(11).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: Tag 11/17/500', '.fontSize(Fs.CAPTION)'); }],
     ['VIS-billing-tag', (s) => { s.settings = s.settings.replace("backgroundColor($r('app.color.composer_selector_fill')).borderRadius(Radius.PILL)", "backgroundColor($r('app.color.workspace_canvas')).borderRadius(Radius.PILL)"); }],
