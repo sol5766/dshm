@@ -1474,3 +1474,9 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **R63-1 commit `5c23322f`**：`apply.mjs` 不再默认 bundle，必须显式 `DSHM_QA_BUNDLE`/`--bundle`（缺失、非法、等于 shipping、env 与 CLI 不一致都写入前失败）；已有 backup/manifest 时拒绝再次 apply、不删旧备份；restore 先完整校验 sha 再写回；README 安全须知；新 gate `check-qa-identity-guard-r63`。 
 - **R64 收口**：登记 `check-qa-identity-guard-r63` main+self，inventory 731 步/415 脚本/479 check，main/self rc=0；无业务/设备操作。 
 - **未解决/需用户**：原验证包 bundle 与原始 artifact/恢复方式；本地 `build-profile.json5` 仍残留 QA bundle 名、`tools/qa-identity/backup/` 残留备份，未自行 restore。 
+
+### 2026-12-19 第 67 轮（用户确认可继续并覆盖安装后）：最新 HEAD 重装，设置 C 仍未恢复
+
+- 用户确认其分支工作已完成，可以继续并覆盖安装。lead 用显式 `DSHM_QA_BUNDLE=com.dshm.dshmstartupqa` 执行 `apply.mjs`（新 guard 生效），临时将 AppScope versionCode 匹配设备已装 1010041，重建 default 24.443s/phone 20.108s，并用 update-device 成功覆盖安装（HAP/HSP OK；exec 701→701 旧进程告警后 force-stop/start 恢复）；构建后 `restore.mjs` 成功，版本/身份回到 HEAD。 
+- 重启后经账号菜单→设置等待 12s，仍只显示原生精简分区、无 DevEco，无 DshLiteAuth/Timing/CompatShadow；host 启动日志仍停在 10:43，host.log 停在 10:45。说明在保留现有 QA app 数据的情况下，覆盖安装 HEAD 仍不能恢复设置 C/插件列表。 
+- 下一步需二选一：用新的唯一 QA bundle 启动干净 profile（需确认签名支持），或获得用户许可清除该 QA bundle 的本地数据后重试；不要擅自 uninstall/clear data。 
