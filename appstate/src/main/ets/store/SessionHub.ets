@@ -103,8 +103,7 @@ import {
   AGENT_PRESETS_READ_ENDPOINT,
   LLM_LIST_PROVIDERS_ENDPOINT,
   LLM_LIST_CONFIGURABLE_PROVIDERS_ENDPOINT,
-  PERMISSION_PRESETS_CATALOG_ENDPOINT,
-  PERMISSION_PRESETS_SET_ENDPOINT
+  PERMISSION_PRESETS_CATALOG_ENDPOINT
 } from 'dshcompat';
 import type { SessionEventShape, SlotBinding } from 'dshcompat';
 import { projectSessionList } from '../model/SessionList';

@@ -343,7 +343,7 @@ export function geometryOfCall(text, line) {
     for (;;) {
       const rest = text.slice(cursor, cursor + 400);
       const lead = /^\s*/.exec(rest)[0].length;
-      const chainHit = /^\.\s*(width|height|layoutWeight|constraintSize|position|onAreaChange|onSizeChange|flexGrow)\s*\(/
+      const chainHit = /^\.\s*(width|height|layoutWeight|constraintSize|position|onAreaChange|onSizeChange|flexGrow|key|id)\s*\(/
         .exec(rest.slice(lead));
       if (chainHit === null) { break; }
       const openAt = text.indexOf('(', cursor + lead);

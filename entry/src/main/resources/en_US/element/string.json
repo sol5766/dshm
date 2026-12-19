@@ -5013,10 +5013,6 @@
       "value": "Voice input needs the microphone: recording starts only after you confirm; audio is used only for transcription on this device or by the service you configured, and is never written into the session log"
     },
     {
-      "name": "pet_topmost_reason",
-      "value": "Keeps the dsh-pet desktop pet window above other app windows."
-    },
-    {
       "name": "desktop_browser_title",
       "value": "Browser"
     },

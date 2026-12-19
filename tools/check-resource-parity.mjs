@@ -46,6 +46,8 @@ const PERM_DESKTOP_ONLY = new Set([
 ]);
 /** LOC15-12 已裁决的跨壳 perm 漂移（不阻断，保留待产品决定）。 */
 const PERM_DRIFT_ALLOW = new Set(['perm_read_pasteboard_reason', ...PERM_DESKTOP_ONLY]);
+// These reasons belong to permissions declared exclusively by the 2in1 entry module.
+const ENTRY_ONLY_REASONS = new Set(['perm_computer_control_reason', 'perm_full_disk_reason', 'perm_screen_capture_reason']);
 const PERM_OWNERS = ['entry', 'phone', 'tablet'];
 
 function elementDir(module, locale) {
@@ -163,6 +165,10 @@ function judgeCrossShell(entryData, tabletData, phoneData) {
   const drifted = [];
   for (const key of [...allPerm].sort()) {
     const holders = PERM_OWNERS.filter((o) => byOwner[o].has(key));
+    if (ENTRY_ONLY_REASONS.has(key)) {
+      if (holders.length !== 1 || holders[0] !== 'entry') out.push(key + ' 仅应在 entry 定义');
+      continue;
+    }
     if (holders.length !== PERM_OWNERS.length) {
       drifted.push(`${key}（仅 ${holders.join('/')}）`);
       if (!PERM_DRIFT_ALLOW.has(key)) out.push(`perm_* 跨壳漂移：${key} 只在 ${holders.join('/')} 定义`);
@@ -256,6 +262,13 @@ console.log(`  ${gotAllow ? '✅' : '❌'} 白名单内 perm_read_pasteboard_rea
 const phoneBad = mk('phone', [['perm_camera_reason', '相机'], ['perm_mic_reason', '麦克风']],
   [['perm_camera_reason', 'Camera'], ['perm_mic_reason', 'Microphone']]);
 const entryBad = mk('entry', [['perm_camera_reason', '相机']], [['perm_camera_reason', 'Camera']]);
+for (const key of ENTRY_ONLY_REASONS) {
+  const entry = mk('entry', [['perm_camera_reason', '相机'], [key, '用途']], []);
+  const extra = mk('phone', [['perm_camera_reason', '相机'], [key, '用途']], []);
+  const correct = judgeCrossShell(entry, tabletData, phoneData).problems.length === 0;
+  const wrong = judgeCrossShell(entry, tabletData, extra).problems.length > 0;
+  if (!correct || !wrong) { ok = false; console.error('专属权限理由归属判定错误：' + key); }
+}
 const cross2 = judgeCrossShell(entryBad, tabletData, phoneBad);
 const gotDrift = cross2.problems.length > 0;
 if (!gotDrift) ok = false;

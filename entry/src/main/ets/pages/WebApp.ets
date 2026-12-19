@@ -68,7 +68,7 @@ import { desktopWorkspaceSkinOrigin, desktopWorkspaceSkinStorageSignalScript,
   DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT, DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from '../desktop/DesktopWorkspaceSkinScript';
 import { DesktopStartupProgress } from '../common/DesktopStartupProgress';
 import { BRAND_SHIM_JS } from 'dshcompat';
-import { finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS, WEB_ACTION_MENU_SHIM_JS, WEB_PICKER_SHIM_JS } from 'dshcompat';
+import { ACCOUNT_MENU_SHIM_JS, finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS, WEB_ACTION_MENU_SHIM_JS, WEB_PICKER_SHIM_JS } from 'dshcompat';
 import { DesktopWebPicker, disposeOverlayContent, WebPickerViewport } from '../common/DesktopWebPicker';
 import { buildWebPickerPanel, WebPickerPanelParams, WebPickerPanelState } from '../common/WebPickerPanel';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
@@ -203,6 +203,7 @@ class WebContextMenuCompat implements AttributeModifier<WebAttribute> {
   }
 }
 
+const WEB_MENU_LINE_HEIGHT: number = 22;
 const WEB_CONTEXT_MENU_COMPAT: WebContextMenuCompat = new WebContextMenuCompat();
 
 /**
@@ -283,8 +284,8 @@ struct WebContextMenuPanelView {
           .objectFit(ImageFit.Contain)
       }
       Text(item.label)
-        .fontSize(14)
-        .lineHeight(22)
+        .fontSize(Fs.SECONDARY)
+        .lineHeight(WEB_MENU_LINE_HEIGHT)
     }
     .height(40)
     .constraintSize({ minWidth: 124, maxWidth: 280 })
@@ -639,6 +640,10 @@ const PLUGIN_COMPAT_JS: string = `(function () {
     platformBackgroundTransfer: ['platformBackgroundTransfer', 0, '不显示后台传输状态'],
     probeOfficePreview: ['probeOfficePreview', 0, '不显示手持端系统预览按钮'],
     reportActiveSession: ['reportActiveSession', 0, '不更新当前会话'],
+    titleButtonInset: ['titleButtonInset', 0, '标题栏不额外预留系统按钮空间'],
+    allowTitleDrag: ['allowTitleDrag', 0, '不请求原生标题栏拖动'],
+    tabletSafeArea: ['tabletSafeArea', 0, '使用网页安全区'],
+    openProjectAbout: ['openProjectAbout', 0, '不显示原生关于入口'],
     openWebAccountMenu: ['openWebAccountMenu', 0, '退化为 WebUI 自身菜单'],
     platformNetworkType: ['platformNetworkType', 0, '返回空串（未知网络）'],
     requestSystemBack: ['requestSystemBack', 0, '不接管返回键'],
@@ -5315,8 +5320,6 @@ struct WebApp {
 
   /** 网页当前生效的明暗模式，供原生弹窗和菜单跟随。 */
   @State themeMode: string = '';
-  @State private accountAnchorX: number = 0;
-  @State private accountAnchorY: number = 0;
 
   /**
    * 会议模式面板是否打开（Task 6）。
@@ -6810,6 +6813,7 @@ struct WebApp {
     /* 外壳玻璃（docs/359 一期）：排在侧栏垫片之后——它要认 .dshm-sbcol 这个钩子。 */
     { script: GLASS_SKIN_JS, scriptRules: ['*'] },
     { script: WEB_ACTION_MENU_SHIM_JS, scriptRules: ['*'] },
+    { script: ACCOUNT_MENU_SHIM_JS, scriptRules: ['*'] },
     { script: WEB_PICKER_SHIM_JS, scriptRules: ['*'] },
     { script: TOUCH_FEEDBACK_SHIM_JS, scriptRules: ['*'] },
     /* AI 生成标识：同样认 .dshm-frame 的主列；排在侧栏/玻璃之后即可。 */
@@ -9511,8 +9515,8 @@ struct WebApp {
           .objectFit(ImageFit.Contain)
       }
       Text(item.label)
-        .fontSize(14)
-        .lineHeight(22)
+        .fontSize(Fs.SECONDARY)
+        .lineHeight(WEB_MENU_LINE_HEIGHT)
     }
     .height(40)
     .constraintSize({ minWidth: 124, maxWidth: 280 })

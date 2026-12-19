@@ -56,7 +56,7 @@ import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LO
   StartupFrameCallback,
   buildDesktopWorkbenchPaintScript, desktopWorkbenchPaintPage } from '../common/DesktopStartup';
 import { DesktopStartupProgress } from '../common/DesktopStartupProgress';
-import { BRAND_SHIM_JS } from 'dshcompat';
+import { ACCOUNT_MENU_SHIM_JS, BRAND_SHIM_JS } from 'dshcompat';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
 // 语音音频换算（路线 A）：HMS 只收 16k/单声道/16位，且 writeAudio 只收 640/1280 字节
@@ -614,6 +614,10 @@ const PLUGIN_COMPAT_JS: string = `(function () {
     platformBackgroundTransfer: ['platformBackgroundTransfer', 0, '不显示后台传输状态'],
     probeOfficePreview: ['probeOfficePreview', 0, '不显示手持端系统预览按钮'],
     reportActiveSession: ['reportActiveSession', 0, '不更新当前会话'],
+    titleButtonInset: ['titleButtonInset', 0, '标题栏不额外预留系统按钮空间'],
+    allowTitleDrag: ['allowTitleDrag', 0, '不请求原生标题栏拖动'],
+    tabletSafeArea: ['tabletSafeArea', 0, '使用网页安全区'],
+    openProjectAbout: ['openProjectAbout', 0, '不显示原生关于入口'],
     openWebAccountMenu: ['openWebAccountMenu', 0, '退化为 WebUI 自身菜单'],
     platformNetworkType: ['platformNetworkType', 0, '返回空串（未知网络）'],
     requestSystemBack: ['requestSystemBack', 0, '不接管返回键'],
@@ -6767,6 +6771,7 @@ struct WebApp {
     { script: SIDEBAR_SHIM_JS, scriptRules: ['*'] },
     /* 外壳玻璃（docs/359 一期）：排在侧栏垫片之后——它要认 .dshm-sbcol 这个钩子。 */
     { script: GLASS_SKIN_JS, scriptRules: ['*'] },
+    { script: ACCOUNT_MENU_SHIM_JS, scriptRules: ['*'] },
     /* AI 生成标识：同样认 .dshm-frame 的主列；排在侧栏/玻璃之后即可。 */
     { script: AI_DISCLOSURE_SHIM_JS, scriptRules: ['*'] },
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },

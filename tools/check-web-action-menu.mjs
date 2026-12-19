@@ -5,6 +5,10 @@ import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../dshcompat/src/main/ets/WebActionMenu.ets', import.meta.url), 'utf8');
 const literal = source.match(/= (`[\s\S]+`);/)[1];
+const accountSource = readFileSync(new URL('../dshcompat/src/main/ets/WebAccountMenu.ets', import.meta.url), 'utf8');
+const accountScript = runInNewContext(accountSource.match(/= (\x60[\s\S]+\x60);/)[1]);
+const entrySource = readFileSync(new URL('../entry/src/main/ets/pages/WebApp.ets', import.meta.url), 'utf8');
+assert.match(entrySource, /script: WEB_ACTION_MENU_SHIM_JS[\s\S]+?script: ACCOUNT_MENU_SHIM_JS/);
 const touchSource = readFileSync(new URL('../dshcompat/src/main/ets/TouchFeedback.ets', import.meta.url), 'utf8');
 const touchLiteral = touchSource.match(/= (`[\s\S]+`);/)[1];
 
@@ -47,6 +51,8 @@ function fixture(script, options = {}) {
   const frames = [];
   const calls = [];
   const selections = [];
+  const about = [];
+  let aboutCalls = 0;
   const category = options.category ?? 'account';
   trigger.setAttribute('aria-expanded', 'false');
   if (category === 'context') trigger.setAttribute('data-context-menu-trigger', '');
@@ -75,6 +81,7 @@ function fixture(script, options = {}) {
       const item = new Element();
       item.textContent = label;
       item.querySelector = () => null;
+      item.after = extra => about.push(extra);
       item.disabled = index === 1;
       if (options.checked && index === 2) {
         item.setAttribute('aria-checked', 'true');
@@ -113,7 +120,13 @@ function fixture(script, options = {}) {
     body,
     activeElement: body,
     head: { appendChild(value) { style = value; style.isConnected = true; } },
-    createElement() { return { isConnected: false, textContent: '' }; },
+    createElement(tag) {
+      if (tag === 'style') return { isConnected: false, textContent: '' };
+      const element = new Element();
+      element.appendChild = child => { element.child = child; };
+      element.addEventListener = (type, handle) => { element[type] = handle; };
+      return element;
+    },
     querySelectorAll() { return menus; },
     addEventListener(type, callback, capture) {
       assert.ok(capture === true || (capture && capture.capture === true),
@@ -142,6 +155,7 @@ function fixture(script, options = {}) {
       return !event.defaultPrevented;
     },
     __DSHM_BRIDGES__: {
+      openProjectAbout() { aboutCalls++; },
       openWebActionMenu(id, x, y, category, rows, above) {
         calls.push({ id, x, y, category, rows, above, opacity: opacity(menus.at(-1)) });
         if (options.closeOnFocus) { closeMenu(); }
@@ -150,13 +164,14 @@ function fixture(script, options = {}) {
     }
   };
   window.top = window;
-  runInNewContext(script, {
+  runInNewContext(script + '\n' + accountScript, {
     window, document, Element, Event, KeyboardEvent, CustomEvent,
     location: { origin: 'http://127.0.0.1:3120' },
     requestAnimationFrame: fn => frames.push(fn)
   });
   return {
-    calls, selections, opacity,
+    calls, selections, opacity, about,
+    get aboutCalls() { return aboutCalls; },
     isHidden(menu) {
       const covered = 'data-dshm-native-menu-source';
       return menu.hasAttribute(covered) &&
@@ -240,7 +255,8 @@ function verify(template) {
   assert.equal(cancel.menu, undefined);
   assert.equal(cancel.selections.length, 0);
 
-  for (const options of [{ accept: false }, { unsupported: true }, {}]) {
+  assert.equal(account.about.length, 0, 'native account menu must not duplicate About');
+  for (const options of [{ accept: false }, { unsupported: true }, { category: 'action', accept: false }, {}]) {
     const fallback = fixture(script, options);
     fallback.open();
     assert.equal(fallback.opacity(fallback.menu), '0');
@@ -248,6 +264,15 @@ function verify(template) {
     if (!Object.keys(options).length) { fallback.finish(-2); }
     assert.equal(fallback.opacity(fallback.menu), '1', 'the Web fallback did not reappear');
     if (options.unsupported) { assert.equal(fallback.calls.length, 0); }
+    if (options.unsupported || options.category === 'action') {
+      assert.equal(fallback.about.length, 0);
+    } else {
+      assert.equal(fallback.about.length, 1);
+      fallback.about[0].click({ stopPropagation() {} });
+      assert.equal(fallback.aboutCalls, 1);
+      assert.equal(fallback.selections.length, 0);
+      assert.equal(fallback.menu, undefined);
+    }
   }
 }
 
@@ -383,6 +408,7 @@ if (process.argv.includes('--self-test')) {
   for (const [index, mutation] of [
     literal.replace('    startCapture(entry);\n    whenOpen(entry, function (menu)', '    whenOpen(entry, function (menu)'),
     literal.replace('        cover(menu);', ''),
+    literal.replace('        revealAccountAbout(entry, menu);', ''),
     literal.replace('visibility: hidden !important;', ''),
     literal.replace('        menu.node.removeAttribute(covered);', ''),
     literal.replace('      modalitySignal();\n      requestAnimationFrame(function () {', '      requestAnimationFrame(function () {'),

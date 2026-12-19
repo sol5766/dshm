@@ -40,6 +40,15 @@ export const WEB_ACTION_MENU_SHIM_JS: string = `(function () {
     entry.before.forEach(function (menu) { menu.removeAttribute(existing); });
   }
 
+  function revealAccountAbout(entry, menu) {
+    if (!entry.account || !menu || !menu.node.isConnected || !entry.trigger.isConnected ||
+        entry.trigger.getAttribute('aria-expanded') !== 'true') { return; }
+    var add = window.__DSHM_ACTION_MENU__.addAccountAbout;
+    if (typeof add === 'function') {
+      try { add(entry.trigger, menu); } catch (e) { /* Leave the source menu usable. */ }
+    }
+  }
+
   function inspectMenu(node) {
     if (node.querySelector('[role="menu"], [aria-haspopup="menu"], input, select, textarea')) { return null; }
     var items = Array.from(node.querySelectorAll(itemSelector));
@@ -149,7 +158,7 @@ export const WEB_ACTION_MENU_SHIM_JS: string = `(function () {
     var b = window.__DSHM_BRIDGES__;
     if (!b || typeof b.openWebActionMenu !== 'function') { return; }
 
-    var entry = { id: ++requestId, trigger: trigger, menu: null };
+    var entry = { id: ++requestId, trigger: trigger, menu: null, account: category === 'account' };
     current = entry;
     interaction += 1;
     pending = null;
@@ -171,6 +180,7 @@ export const WEB_ACTION_MENU_SHIM_JS: string = `(function () {
         entry.menu = menu;
         cover(menu);
       } else {
+        revealAccountAbout(entry, menu);
         current = null;
       }
       endCapture(entry);
@@ -192,6 +202,7 @@ export const WEB_ACTION_MENU_SHIM_JS: string = `(function () {
 
       if (action === -2 && open) {
         menu.node.removeAttribute(covered);
+        revealAccountAbout(entry, menu);
         current = null;
         return;
       }

@@ -712,6 +712,11 @@ function selfTest() {
   // G. 几何解析器变异体：修饰链 / slot 尺寸 / 0 高 / 定位失败。
   {
     const parse = (text, line) => geometryOfCall(text, line);
+    const keyed = "DesktopNativePluginSurface({ mode: X }).key(this.slotKey('foo')).id('probe')";
+    expect('解析器：key/id 后仍检查同一组件的尺寸', parse(keyed + ".width('100%')", 1).sized);
+    expect('解析器：key/id 本身没有尺寸，不能借下一组件的尺寸',
+      !parse(keyed + "\nColumn().width(100)", 1).sized);
+    expect('解析器：key 后高度为 0 仍判零尺寸', parse(keyed + '.height(0)', 1).zero);
     const sized = parse(`struct S { build() { Column() {
       DesktopNativePluginSurface({ launchUrl: this.url, mode: X })
         .width('100%').height('100%')

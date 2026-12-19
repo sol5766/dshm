@@ -49,6 +49,10 @@ function judgeEntry(text) {
 function judgeTablet(text) {
   const problems = [];
   const fn = openFunction(text);
+  if (!/import\s*\{[^}]*\bACCOUNT_MENU_SHIM_JS\b[^}]*\}\s*from 'dshcompat'/.test(text) ||
+    !text.includes("{ script: ACCOUNT_MENU_SHIM_JS, scriptRules: ['*'] }")) {
+    problems.push('tablet 缺少账号菜单垫片导入或注入');
+  }
   if (/!\s*this\.desktopForced/.test(fn)) problems.push('tablet openWebAccountMenu 仍被 !this.desktopForced 拦截（平板 form=tablet 时恒为 false）');
   if (!fn.includes('if (!this.startupMainWindow || !this.webReady')) problems.push('tablet openWebAccountMenu 缺少窗口/页面就绪门槛');
   for (const needle of ['deviceInfo.sdkApiVersion < 26', 'uiMaterial.isImmersiveMaterialSupported()',
@@ -69,6 +73,9 @@ if (problems.length > 0) {
 }
 
 if (process.argv.includes('--self-test')) {
+  if (!judgeTablet(tablet.replace('script: ACCOUNT_MENU_SHIM_JS', 'script: OTHER')).length) {
+    throw new Error('未检出账号菜单垫片丢失');
+  }
   const withOldGate = tablet.replace("    if (!this.startupMainWindow || !this.webReady || this.webAccountMenu !== undefined ||",
     "    if (!this.desktopForced || !this.startupMainWindow || !this.webReady || this.webAccountMenu !== undefined ||");
   assert.notEqual(withOldGate, tablet, '加回 desktopForced 门槛的变异没有生效');

@@ -905,10 +905,6 @@
       "value": "Voice input needs the microphone: recording starts only after you confirm; audio is used only for transcription on this device or by the service you configured, and is never written into the session log"
     },
     {
-      "name": "pet_topmost_reason",
-      "value": "Keeps the dsh-pet desktop pet window above other app windows."
-    },
-    {
       "name": "perm_privacy_window_reason",
       "value": "Block screenshots and screen recording of sessions so session content cannot be captured"
     },

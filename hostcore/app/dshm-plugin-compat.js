@@ -50,12 +50,20 @@ const COMPAT_VERSION = 2;
  */
 const PLUGIN_BRIDGE_CAPABILITIES = {
   // ── 设备能力与通用能力────────────────────────────────
-  platformBackgroundTransfer: { bridge: 'platformBackgroundTransfer', shells: ['phone'], minApi: 0,
+  platformBackgroundTransfer: { bridge: 'platformBackgroundTransfer', shells: ['phone', 'tablet'], minApi: 0,
     fallback: '不显示后台传输状态' },
   probeOfficePreview: { bridge: 'probeOfficePreview', shells: ['phone', 'tablet'], minApi: 0,
     fallback: '不显示手持端系统预览按钮' },
   reportActiveSession: { bridge: 'reportActiveSession', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不更新当前会话' },
+  titleButtonInset: { bridge: 'titleButtonInset', shells: ['entry', 'tablet'], minApi: 0,
+    fallback: '标题栏不额外预留系统按钮空间' },
+  allowTitleDrag: { bridge: 'allowTitleDrag', shells: ['entry', 'tablet'], minApi: 0,
+    fallback: '不请求原生标题栏拖动' },
+  tabletSafeArea: { bridge: 'tabletSafeArea', shells: ['tablet'], minApi: 0,
+    fallback: '使用网页安全区' },
+  openProjectAbout: { bridge: 'openProjectAbout', shells: ['entry', 'phone', 'tablet'], minApi: 0,
+    fallback: '不显示原生关于入口' },
   openWebAccountMenu: { bridge: 'openWebAccountMenu', shells: ['tablet'], minApi: 0,
     fallback: '退化为 WebUI 自身菜单' },
   readAloud: { bridge: 'readAloud', shells: ['entry', 'phone', 'tablet'], minApi: 0,
