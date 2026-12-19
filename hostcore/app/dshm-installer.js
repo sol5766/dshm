@@ -1148,6 +1148,7 @@ function dependencyValueFor(item) {
     return item.exact === true ? version : '^' + version;
   }
   if (raw.startsWith('link:')) return raw;
+  if (path.isAbsolute(raw)) return 'file:' + raw;
   // git / GitHub 形态：原样记录（市场就是按这个字符串做来源比对）。
   if (parseGitHub(raw) !== null) {
     return raw;
@@ -1483,9 +1484,51 @@ async function installSpec(spec, opts) {
   return writer.withProfileWriter(profileDir, () => installSpecOwned(spec, opts), opts.writerToken);
 }
 
+// Local imports are snapshots, never live links. Only an explicit top-level
+// package in the app's import directory is eligible. Catalog links retain
+// their separate checkout and expected-version requirements.
+function localImportSpec(spec) {
+  return typeof spec === 'string' && path.isAbsolute(spec.trim());
+}
+
+function stageLocalPackage(spec, homeDir, profileDir, tmpRoot, signal) {
+  const home = fs.realpathSync(homeDir);
+  if (path.basename(home) !== 'home' || path.basename(path.dirname(home)) !== 'dsh') {
+    throw new Error('本地插件安装需要应用数据目录');
+  }
+  const root = path.join(path.dirname(path.dirname(home)), 'plugin-imports');
+  const source = path.resolve(spec);
+  const invalid = () => new Error('请选择应用 plugin-imports 下独立的已构建插件目录');
+  if (!pathInside(root, source) || !fs.existsSync(root) || fs.realpathSync(root) !== root ||
+      fs.realpathSync(source) !== source || !fs.statSync(source).isDirectory()) throw invalid();
+  const profile = fs.realpathSync(profileDir);
+  if (profile === source || pathInside(profile, source) || pathInside(source, profile)) throw invalid();
+  const staged = path.join(tmpRoot, 'local');
+  let written = 0;
+  fs.cpSync(source, staged, {
+    recursive: true, force: false, errorOnExist: true,
+    filter(file) {
+      signal?.throwIfAborted();
+      const name = path.basename(file);
+      if (file !== source && (name === 'node_modules' || name === '.git')) return false;
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory()) ||
+          fs.realpathSync(file) !== file) throw invalid();
+      if (stat.isFile()) written++;
+      return true;
+    },
+  });
+  const pkg = linkedBundleManifest(staged);
+  const patch = pkg?.dsh?.bundle?.patch;
+  const patches = Array.isArray(patch) ? patch : [patch];
+  if (!packageNameIsSafe(pkg?.name) || typeof pkg.version !== 'string' || !pkg.version.trim() ||
+      !patches.length || !patches.every(file => linkedPackageFile(staged, file))) throw invalid();
+  return { kind: 'directory', name: pkg.name, version: pkg.version, staged, written };
+}
+
 async function installSpecOwned(spec, opts) {
   const backups = new Map();
-  const ownedInstall = opts.expected !== undefined || opts.signal !== undefined;
+  const ownedInstall = opts.expected !== undefined || opts.signal !== undefined || localImportSpec(spec);
   const preserve = (dest) => {
     if (backups.has(dest)) return;
     const exists = ownedInstall ? fs.lstatSync(dest, { throwIfNoEntry: false }) !== undefined : fs.existsSync(dest);
@@ -1552,7 +1595,7 @@ async function installSpecInner(spec, opts) {
       typeof expected.version !== 'string' || !expected.version || expected.version.trim() !== expected.version)) {
     throw installRefusal('unexpected-package', '目录安装目标缺少有效的包名或版本');
   }
-  const ownedInstall = expected !== undefined || opts.signal !== undefined;
+  const ownedInstall = expected !== undefined || opts.signal !== undefined || localImportSpec(spec);
   opts.signal?.throwIfAborted();
   if (spec.trim().startsWith('link:')) {
     ensureProfileDirs(profileDir);
@@ -1609,7 +1652,9 @@ async function installSpecInner(spec, opts) {
     }
     let resolved = null;
     try {
-      resolved = await resolveSpec(job.spec, registry);
+      resolved = job.depth === 0 && localImportSpec(job.spec)
+        ? stageLocalPackage(job.spec, homeDir, profileDir, tmpRoot, opts.signal)
+        : await resolveSpec(job.spec, registry);
     } catch (e) {
       if (job.depth === 0) {
         throw e; // 顶层失败 = 整体失败
@@ -1627,7 +1672,7 @@ async function installSpecInner(spec, opts) {
       continue;
     }
     const dest = ownedInstall ? ownedModuleDestination(profileDir, resolved.name) : path.join(profileDir, 'node_modules', resolved.name);
-    if (fs.existsSync(path.join(dest, 'package.json'))) {
+    if (resolved.kind !== 'directory' && fs.existsSync(path.join(dest, 'package.json'))) {
       // 【残留自愈（2026-09-24）】市场安装失败"没有新装任何包"的根因：上次安装
       // 留下半残 node_modules/<name>（package.json 在但入口缺失，装完即含不入 UI）。
       // 既有逻辑见目录在就直接 seen+跳过 ⇒ topName 空、installed=[] ⇒ 返回"没有
@@ -1672,8 +1717,9 @@ async function installSpecInner(spec, opts) {
       beforeVersions.set(resolved.name, haveVersion);
       if (expected === undefined) opts.preserve(dest);
     }
-    log('下载 ' + resolved.name + '@' + resolved.version + ' …');
-    const tgz = await fetchBuffer(resolved.tarballUrl);
+    const local = resolved.kind === 'directory';
+    log((local ? '导入 ' : '下载 ') + resolved.name + '@' + resolved.version + ' …');
+    const tgz = local ? null : await fetchBuffer(resolved.tarballUrl);
     opts.signal?.throwIfAborted();
     /*
      * 【解包之前先验完整性（2026-10-29）】npm 形态必须是"registry 声明什么就装什么"；
@@ -1686,10 +1732,16 @@ async function installSpecInner(spec, opts) {
         throw new Error(integrityError);
       }
     }
-    const tar = zlib.gunzipSync(tgz);
-    const tmp = path.join(tmpRoot, resolved.name.replace(/[\/@:]/g, '_') + '-' + Date.now());
-    fs.rmSync(tmp, { recursive: true, force: true });
-    const ext = extractTar(tar, tmp);
+    let tmp, ext;
+    if (local) {
+      tmp = resolved.staged;
+      ext = { written: resolved.written, skipped: [] };
+    } else {
+      const tar = zlib.gunzipSync(tgz);
+      tmp = path.join(tmpRoot, resolved.name.replace(/[\/@:]/g, '_') + '-' + Date.now());
+      fs.rmSync(tmp, { recursive: true, force: true });
+      ext = extractTar(tar, tmp);
+    }
     // npm tarball 根是 package/；GitHub codeload 根是 <repo>-<ref>/
     let realRoot = tmp;
     const entries = fs.readdirSync(tmp);
@@ -1847,7 +1899,7 @@ async function installSpecInner(spec, opts) {
       }
       fs.rmSync(tmpRoot, { recursive: true, force: true });
       throw new Error('落位校验失败（已回滚，不留半残包）：' + loadableReason
-        + '；tgz=' + tgz.length + 'B，解包写入 ' + ext.written + ' 文件'
+        + '；tgz=' + (tgz?.length ?? 0) + 'B，解包写入 ' + ext.written + ' 文件'
         + (ext.skipped.length > 0 ? '，跳过 ' + ext.skipped.length + ' 个 link 条目' : ''));
     }
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -1888,7 +1940,7 @@ async function installSpecInner(spec, opts) {
     }
   }
   opts.signal?.throwIfAborted();
-  if (expected !== undefined) {
+  if (expected !== undefined || localImportSpec(spec)) {
     commitExpectedInstall(profileDir, { name: topName, version: topVersion, spec: spec.trim(), exact: opts.saveExact === true },
       opts.enabled);
     return { ok: true, name: topName, version: topVersion, beforeVersion: topBeforeVersion, afterVersion: topVersion,

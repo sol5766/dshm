@@ -23,7 +23,7 @@ function extract(source, from, to) {
   assert.ok(start >= 0 && end > start, 'compiled manager anchors');
   return source.slice(start, end);
 }
-const list = extract(managerSource, '\n\t\tlistBundles() {', '\n\t\t/** The bundle inventory before update eligibility');
+const list = extract(managerSource, '\n\t\tlistBundles(options) {', '\n\t\t/** The bundle inventory before update eligibility');
 const update = extract(managerSource, 'async updateBundle(name, version, options)', 'async dshmUpdateBundleInner(name, version, options)');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dshm-catalog-update-'));
 const external = path.join(root, 'checkout-package');
