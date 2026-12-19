@@ -4203,7 +4203,7 @@ function readMainKeys(ctx) {
 /**
  * 从真实台账现读"插件自己的原版 main 面板"目录。
  *
- * 判据只有两条，**没有包名白名单**：
+ * 普通面板沿用以下两条判据；DSHM 预留 id 还须双槽同时归属随包模块。
  *   1. `sidebar.panellist` 有这一条（id 非空）——它是原生侧栏里的那个面板；
  *   2. `main` 槽位有同名 key——`MainPanelId` 是两侧共享的身份
  *      （ui-layout service.ts:15-16），所以 id === key。
@@ -4219,6 +4219,7 @@ function readMainKeys(ctx) {
  */
 function readPanelCatalog(ctx) {
 	const mainKeys = readMainKeys(ctx);
+	let official;
 	const rows = [];
 	const seen = new Set();
 	for (const entry of liveEntries(ctx, PANEL_LIST_SLOT)) {
@@ -4226,14 +4227,20 @@ function readPanelCatalog(ctx) {
 		const id = options !== undefined && typeof options.id === 'string' ? options.id : '';
 		if (id.length === 0 || seen.has(id)) continue;
 		if (RESERVED_MAIN_KEYS.has(id) || !mainKeys.has(id)) continue;
+		if (SIDEBAR_DSHM_PANELS.has(id)) {
+			if (entry.module !== SIDEBAR_DSHM_MODULE) continue;
+			official ??= new Map(readSidebarPanelSlots(ctx, true).map(row => [row.panelId, row.label]));
+			if (!official.has(id)) continue;
+		}
 		seen.add(id);
 		const order = options !== undefined && typeof options.order === 'number' ? options.order : 0;
-		const label = resolveLabel(entry);
+		const label = official?.get(id) ?? resolveLabel(entry);
 		const moduleId = entry !== null && entry !== undefined && typeof entry.module === 'string' ? entry.module : '';
 		rows.push({ id, order, label: label.length > 0 ? label : id, module: moduleId });
 	}
 	rows.sort((left, right) => left.order - right.order);
 	const wantModule = panel.cordis.length > 0 ? CORDIS_MODULE_PREFIX + panel.cordis : '';
+	if (!wantModule && SIDEBAR_DSHM_PANELS.has(panel.target) && !seen.has(panel.target)) return [];
 	if (wantModule.length === 0) {
 		return rows.map((row) => ({ id: row.id, label: row.label, module: row.module }));
 	}
@@ -4370,6 +4377,7 @@ function syncPanel(ctx, schedule) {
 	} else if (!has(want)) {
 		want = next.length > 0 ? next[0].id : '';
 	}
+	const revoked = !want && SIDEBAR_DSHM_PANELS.has(panel.selected) && activePanelId(ctx) === panel.selected;
 	if (want !== panel.selected) {
 		panel.selected = want;
 		changed = true;
@@ -4381,6 +4389,8 @@ function syncPanel(ctx, schedule) {
 		if (activePanelId(ctx) !== panel.selected) applied = selectMainPanel(ctx, panel.selected);
 	} else {
 		clearSurfacePanelAttr();
+		// Returning this isolated surface to its empty layout also unmounts a replaced same-key main.
+		if (revoked) selectMainPanel(ctx, null);
 	}
 
 	if (refreshPanel(ctx, false)) changed = true;
@@ -4414,6 +4424,8 @@ function makePanelBridge(ctx) {
 			const target = typeof id === 'string' ? id : '';
 			if (target.length === 0) return false;
 			if (!panel.catalog.some((row) => row.id === target)) return false;
+			if ((SIDEBAR_DSHM_PANELS.has(target) || SIDEBAR_DSHM_PANELS.has(panel.target)) &&
+				!readPanelCatalog(ctx).some(row => row.id === target)) return false;
 			panel.target = target;
 			if (panel.selected !== target) panel.selected = target;
 			setSurfacePanelAttr(target);
@@ -10786,6 +10798,12 @@ function applyMainPanelMode(ctx) {
 				});
 			}
 		} catch (error) { /* 同上 */ }
+		let offSidebar = () => {};
+		try {
+			offSidebar = ctx.slots.subscribe(SIDEBAR_ROOT_SLOT, () => {
+				if (syncPanel(ctx, settle)) notify();
+			});
+		} catch (_) { /* Older slot registries. */ }
 		let offLocale = () => {};
 		try {
 			// label 可能是 locale thunk（与设置/右坞同解析时机）
@@ -10812,6 +10830,7 @@ function applyMainPanelMode(ctx) {
 			stopSettle();
 			offMain();
 			offList();
+			offSidebar();
 			offLocale();
 			offPanel();
 			if (schedulePanelSettle === settle) schedulePanelSettle = null;
@@ -17179,7 +17198,7 @@ function sidebarDshmMainKeys(ctx) {
  * and late registrations. No new subscription, WebView, or extra polling.
  * Only third-party contributions can cause icon or trailing projections.
  */
-function readSidebarPanelSlots(ctx) {
+function readSidebarPanelSlots(ctx, officialOnly = false) {
 	if (!ctx?.slots || readSidebarSlotRegistrations(ctx, SIDEBAR_ROOT_SLOT).length > 0) return [];
 	let rows;
 	let winners = false;
@@ -17188,13 +17207,13 @@ function readSidebarPanelSlots(ctx) {
 		winners = Array.isArray(rows);
 	} catch (_) { /* Older ledgers still expose third-party contributions. */ }
 	if (!winners) rows = liveEntries(ctx, PANEL_LIST_SLOT);
-	const trailingIds = sidebarPanelThirdPartyIds(ctx, sidebarPanelFactorySource('sidebar.panel.trailing'));
+	const trailingIds = officialOnly ? new Set() : sidebarPanelThirdPartyIds(ctx, sidebarPanelFactorySource('sidebar.panel.trailing'));
 	const candidates = new Map();
 	let mainKeys;
 	for (const entry of rows) {
 		const options = entry?.options;
 		const id = typeof options?.id === 'string' ? options.id : options?.key;
-		if (!sidebarPanelIdUsable(id) || id !== id.trim()) continue;
+		if (!sidebarPanelIdUsable(id) || id !== id.trim() || (officialOnly && !SIDEBAR_DSHM_PANELS.has(id))) continue;
 		if (candidates.has(id)) {
 			if (SIDEBAR_DSHM_PANELS.has(id)) candidates.set(id, null);
 			continue;

@@ -7249,6 +7249,14 @@ export struct DesktopNativePluginSurface {
         }
       }
     }
+    // Keep the initial bridge deadline for delayed registrations. Once shown, an unloaded
+    // official panel must relinquish its document, including after a same-key owner change.
+    if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL && !this.cordisPlugin &&
+      (this.requestedPanelId === 'dshm-device-control' || this.requestedPanelId === 'dshm-floating-ball') &&
+      (!snapshot.ready || snapshot.selected !== this.requestedPanelId)) {
+      if (this.surfaceState === STATE_READY && snapshot.error === 'panel-not-ready') { this.fail(); }
+      return;
+    }
     // 主区 cordis 定向：目标插件的客户端半包还没注册它的面板 ⇒ 页面报这一条。
     // 页面已订阅 main / sidebar.panellist，半包载入后会自己重扫，所以这里只保持加载态、
     // 顺延桥接期限，不落失败卡，也绝不改成"随便挑一个面板"。

@@ -100,7 +100,7 @@ const SIDEBAR_ANCHORS = [
   ['workspace', ".key('desktopSidebarOverflow-' + section.group.id)", 'private SidebarSkinCorner(', '更多/收起行钮'],
   ['workspace', ".key('desktopSidebarPluginLauncher')", 'private SidebarRowSlotProjection(', '插件入口钮'],
   ['workspace', 'private SidebarContent()', 'if (this.sidebarSlotHit(\'sidebar.toggle.badge\'))', '侧栏折叠钮'],
-  ['workspace', ".key('desktopSidebarPluginPanelsLauncher')", 'if (this.scheduleLauncherPinned)', '插件面板入口钮']
+  ['workspace', 'private SidebarSecurityCenter()', 'private externalDirectoryOpen()', '安全中心入口钮']
 ];
 
 function count(text, re) {
@@ -142,6 +142,12 @@ export function judge(src) {
     const seg = slice(src[key] || '', start, [end]);
     ring(key, seg, label);
   }
+  const catalog = slice(ws, 'private SidebarPanelMenuBody()', ['private SidebarPanelMenu()']);
+  need('A', catalog.includes("MenuItem({ content: $r('app.string.desktop_experiment_plugin_panels')") &&
+    catalog.includes(".key('desktopSidebarPluginPanelsLauncher').selectIcon(true).selected(this.sidebarPanelActive(''))") &&
+    catalog.includes(".enabled(!this.switching).accessibilityText($r('app.string.desktop_experiment_plugin_panels'))") &&
+    catalog.includes('if (!this.switching) { this.openPanelDirectory(); }') && catalog.includes('this.sidebarActions(false)'),
+    '更多菜单中缺少原生插件目录、读屏或选中态');
   // 侧栏区段（IconButton .. SessionContent）内所有 Button 都必须接环，装饰性折叠槽除外。
   {
     const body = slice(ws, 'private IconButton(', ['private SessionContent()']);

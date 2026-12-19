@@ -20,7 +20,7 @@ import { AuthOutcome, AuthSession, isAuthFailureStatus } from './AuthSession';
 import { RemoteMux } from './RemoteMux';
 import { EventStream, EventStreamPhase } from './EventStream';
 import { ReconnectController } from './Backoff';
-import { getArray, getString, parseJson, stringifyJson } from './JsonValue';
+import { getArray, getBoolean, getString, parseJson, stringifyJson } from './JsonValue';
 import { parseByteAttachment } from './ByteAttachment';
 import {
   API_CHANNEL,
@@ -861,6 +861,26 @@ export class Connection {
   }
 
   // ─────────────────────────── 交付物原生打开（固定认证路由） ───────────────────────────
+
+  /** Read only the local plugin health marker. No redirects, credential refresh or state payload. */
+  async securityCenterAvailable(launch: string, cancel: RpcCancellation): Promise<boolean> {
+    const address = this.address;
+    const generation = this.getAuthenticatedReadGeneration();
+    if (cancel.cancelled || address === undefined || !address.isLoopback || generation === undefined ||
+      !this.isSameAuthenticatedTarget(launch)) { return false; }
+    try {
+      const reply = await this.http.send(address.baseUrl + '/dshm-boot-rescue/health', address.authority,
+        false, undefined, 4000, false, 8192, true, false, cancel, 0, true);
+      if (cancel.cancelled || generation !== this.getAuthenticatedReadGeneration() ||
+        this.address !== address || !this.isSameAuthenticatedTarget(launch) || !reply.responded ||
+        reply.status !== 200 || reply.body.length > 8192) { return false; }
+      const payload = parseJson(reply.body);
+      return getBoolean(payload, 'ok') === true && getString(payload, 'route') === 'ok' &&
+        getString(payload, 'tapIndex') === 'ok';
+    } catch (_) {
+      return false;
+    }
+  }
 
   /**
    * Read desktop availability metadata from the fixed authenticated Host route.

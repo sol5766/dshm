@@ -14,7 +14,7 @@ import type { DesktopFlatSessionRow } from '../desktop/DesktopFlatSessionsSource
 import { KnockShareReceiver } from '../system/KnockShareReceiver';
 import type { KnockFile } from '../system/KnockShareReceiver';
 import { desktopDockTabRevealDelta } from '../desktop/DesktopDockTabScroll';
-import { getArray, getBoolean, getRecord, getString, parseTarget, randomUuid } from 'connection';
+import { getArray, getBoolean, getRecord, getString, parseTarget, randomUuid, RpcCancellation } from 'connection';
 import type { RpcResult } from 'connection';
 import { FILE_UPLOAD_ENDPOINT, SESSION_CANCEL_ENDPOINT, SESSION_FORK_ENDPOINT, SESSION_PAGE_ENDPOINT, SESSION_PROMPT_ENDPOINT,
   SESSION_RENAME_ENDPOINT, SESSION_STATUS_MARK_ENDPOINT,
@@ -68,6 +68,7 @@ import type { DesktopSessionFeedbackNotice } from '../desktop/DesktopSessionFeed
 import { DesktopHostActions, desktopHostItems, desktopHostProblem } from '../desktop/DesktopHostActions';
 import type { DesktopNativePluginMenuItem } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
+import { bundledPanelClientEnabled, desktopBundledPanelRows, verifiesBundledPanelClient } from '../desktop/DesktopBundledPanels';
 import type { DesktopNativeSidebarPanelSlot } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopSettingsSharedProbeSink, DesktopSurfaceProbeReport,
   DesktopNativeDomainRegistrySlot } from '../desktop/DesktopNativePluginSurface';
@@ -207,6 +208,8 @@ import { DesktopArchiveDialog, DesktopArchiveFilter, desktopArchiveActivity } fr
 import { DesktopWorkspaceRemovalDialog } from '../desktop/DesktopWorkspaceRemovalDialog';
 import { DesktopRenameDialog } from '../desktop/DesktopRenameDialog';
 import { DesktopWorkspaceFolderDialog } from '../desktop/DesktopWorkspaceFolderDialog';
+import { desktopDialogEscapeClose } from '../desktop/DesktopDialogKeyboard';
+import { DesktopSecurityCenter } from '../desktop/DesktopSecurityCenter';
 import { DesktopExternalDirectory } from '../desktop/DesktopExternalDirectory';
 import { DesktopRemoteWorkspacePicker } from '../desktop/DesktopRemoteWorkspacePicker';
 import { externalDirectoryOrigin } from '../desktop/DesktopExternalDirectoryScript';
@@ -1190,6 +1193,12 @@ struct DesktopWorkspace {
   @State private externalDirectoryOwner: boolean = false;
   @State private externalDirectoryVisit: number = 0;
   private externalDirectorySerial: number = 0;
+  @State private securityHealthy: boolean = false;
+  @State private securityVisit: number = 0;
+  private securityProbe?: RpcCancellation;
+  private securitySerial: number = 0;
+  private securityFocusTimer: number = -1;
+  private securityRetry: number = -1;
   private externalDirectoryReturnFocus: string = '';
   private externalDirectoryFocusTimer: number = -1;
   private landingDirectoryScope?: DesktopWorkspaceFolderScope;
@@ -1821,6 +1830,7 @@ struct DesktopWorkspace {
    * 面板行清单（同一份设置快照带回）：行本身由这份列表提供，逐行按 `panelId` 挂真实图标 /
    * 尾部投影；非空时不再叠加 `sidebar.panellist` 总投影，避免两块互相盖住。
    */
+  @State private bundledPanelSlots: DesktopNativeSidebarPanelSlot[] = [];
   @State private sidebarPanelSlots: DesktopNativeSidebarPanelSlot[] = [];
   /** Forge 评审入口预检：真实注册 + `main` key 双闸门；false 时菜单入口不出现。 */
   @State private forgeReviewRegistered: boolean = false;
@@ -2576,6 +2586,7 @@ struct DesktopWorkspace {
   }
 
   onBackPress(): boolean {
+    if (this.securityVisit) { this.closeSecurityCenter(this.securityVisit); return true; }
     if (this.externalDirectoryVisit > 0) { this.closeExternalDirectory(); return true; }
     const sidebarMenu = this.sidebarRowContext;
     if (sidebarMenu !== undefined) {
@@ -2853,6 +2864,55 @@ struct DesktopWorkspace {
     this.armPluginBootstrapSettle();
   }
 
+  private sidebarRows(): DesktopNativeSidebarPanelSlot[] {
+    if (this.compatibleClientPlugins) { return this.sidebarPanelSlots; }
+    return this.bundledPanelSlots.length > 0 && this.authenticatedLocalOwner() ? this.bundledPanelSlots : [];
+  }
+
+  private clearBundledPanelRows(): void {
+    if (this.bundledPanelSlots.length === 0) { return; }
+    if (this.bundledPanelSlots.some((row: DesktopNativeSidebarPanelSlot): boolean =>
+      this.sidebarPanelActive(row.panelId))) {
+      this.panel = 'session';
+      this.sidebarPanelTarget = '';
+    }
+    for (const panel of this.bundledPanelSlots) {
+      if (this.focusedPanelRow === panel.panelId) { this.focusedPanelRow = ''; }
+      if (this.hoveredChromeButton === 'panel:' + panel.panelId) { this.hoveredChromeButton = ''; }
+    }
+    this.bundledPanelSlots = [];
+  }
+
+  private invalidatePanelManifest(): void {
+    this.compatibleClientPluginsGeneration++;
+    this.compatibleManifestRequestPending = false;
+    this.compatibleManifestRequestData = undefined;
+    this.compatibleManifestRequestHost = '';
+    this.clearBundledPanelRows();
+  }
+
+  private readBundledPanelRows(manifest: DesktopSurfaceManifest, generation: number, host: string): void {
+    const owner = this.data;
+    if (owner === undefined || !desktopLocalDirectoryHost(host) || !owner.matchesDirectoryConnection(host) ||
+      !bundledPanelClientEnabled(manifest)) {
+      this.clearBundledPanelRows();
+      return;
+    }
+    verifiesBundledPanelClient(this.surfaceCacheContext()).then((verified: boolean): void => {
+      if (generation !== this.compatibleClientPluginsGeneration || this.hostUrl !== host || owner !== this.data ||
+        !this.surfaceManifestKnown || this.surfaceManifestRev !== manifest.rev || this.compatibleClientPlugins) { return; }
+      const localOwner: boolean = this.pageActive && desktopLocalDirectoryHost(host) &&
+        owner.matchesDirectoryConnection(host);
+      const rows = desktopBundledPanelRows(manifest, localOwner, verified,
+        (resource: Resource): string => this.windowTitleText(resource));
+      if (rows.length === 0) { this.clearBundledPanelRows(); return; }
+      if (this.bundledPanelSlots.length === rows.length && rows.every((row: DesktopNativeSidebarPanelSlot,
+        index: number): boolean => row.panelId === this.bundledPanelSlots[index].panelId &&
+        row.label === this.bundledPanelSlots[index].label)) { return; }
+      this.bundledPanelSlots = rows;
+    });
+  }
+
   private openPanelDirectory(): void {
     this.cordisPanelPlugin = '';
     this.sidebarPanelTarget = '';
@@ -2864,7 +2924,7 @@ struct DesktopWorkspace {
     return (): void => {
       if (!this.pageActive || !this.pageVisible || this.switching || this.sidebarRootSlotReady ||
         owner === undefined || owner !== this.data || !this.hostUrl || !id || desktopSidebarPanelId(id) !== id ||
-        !this.sidebarPanelSlots.some((row: DesktopNativeSidebarPanelSlot): boolean => row.panelId === id)) { return; }
+        !this.sidebarRows().some((row: DesktopNativeSidebarPanelSlot): boolean => row.panelId === id)) { return; }
       if (id === 'plugins') { this.openPlugins(); return; }
       if (id === 'schedules') { this.panel = 'schedule'; return; }
       this.cordisPanelPlugin = '';
@@ -3008,10 +3068,8 @@ struct DesktopWorkspace {
 
   /** R25-7：换宿主时作废旧读数；新宿主在 onPluginManagerChanged（onReady）时重查。 */
   private resetCompatibleClientPlugins(): void {
-    this.compatibleClientPluginsGeneration++;
-    this.compatibleManifestRequestPending = false;
-    this.compatibleManifestRequestData = undefined;
-    this.compatibleManifestRequestHost = '';
+    this.invalidatePanelManifest();
+    if (this.sidebarPanelSlots.length > 0) { this.sidebarPanelSlots = []; }
     AppStorage.setOrCreate<boolean>('dshPluginCompatible', false);
     AppStorage.setOrCreate<boolean>(PLUGIN_COMPATIBLE_CONFIRMED_KEY, false);
     this.compatibleClientPluginsConfirmed = false;
@@ -3049,6 +3107,8 @@ struct DesktopWorkspace {
       this.prewarmTimingLog('manifest.reuse', 'inflight=1');
       return;
     }
+    // No previous local panel snapshot can authorize a click while a new owner manifest is pending.
+    if (this.bundledPanelSlots.length > 0) { this.clearBundledPanelRows(); }
     this.compatibleManifestRequestPending = true;
     this.compatibleManifestRequestData = data;
     this.compatibleManifestRequestHost = host;
@@ -3211,6 +3271,9 @@ struct DesktopWorkspace {
 
   /** 插件启停 / 升级 / 安装（非首连 onReady）：rev 未必变，主动作废缓存并允许下一拍重探一轮。 */
   private invalidateSurfaceCacheForPluginChange(): void {
+    this.invalidatePanelManifest();
+    this.resetSecurityCenter();
+    this.checkSecurityCenter();
     this.cancelSurfaceRound();
     this.cancelSurfaceManifestRetry();
     this.surfaceManifestRetryUsed = false;
@@ -3233,6 +3296,7 @@ struct DesktopWorkspace {
    * 完全落回 R25-7 旧启发式 + R27-1 探针；清缓存与域镜像、不写缓存；1500ms 后最多重试一次。
    */
   private acceptLegacySurfaceFallback(): void {
+    this.clearBundledPanelRows();
     this.surfaceManifestKnown = false;
     this.surfaceManifestHasThirdParty = false;
     this.surfaceManifestHasInspector = false;
@@ -3284,9 +3348,11 @@ struct DesktopWorkspace {
       clearDesktopSurfaceCache(this.surfaceCacheContext());
       this.clearSurfaceDomainMirror();
       this.surfaceCacheValidated = true;
+      this.readBundledPanelRows(manifest, generation, host);
       this.logSurfaceState('manifest-zero');
       return;
     }
+    this.clearBundledPanelRows();
     this.acceptCompatibleClientPlugins(true);
     const hostKey: string = this.surfaceCacheHostKey();
     const cached: DesktopSurfaceCacheRecord | undefined = readDesktopSurfaceCache(this.surfaceCacheContext(), hostKey);
@@ -3717,6 +3783,7 @@ struct DesktopWorkspace {
       this.settleWorkspaceRemoval();
       if (!this.ready && this.data !== undefined) { this.restoreTerminalHolds(this.data, host, snapshot); }
       this.ready = true;
+      if (!this.securityProbe) { this.checkSecurityCenter(); }
       this.prewarmTimingLog('workspaceReady', 'confirmed=' + (this.compatibleClientPluginsConfirmed ? 1 : 0) +
         ' compat=' + (this.compatibleClientPlugins ? 1 : 0));
       // 权威数据已就绪：消费挂起的 MAIN 启动目标（冷路径，热路径走 @Watch 即时分发）。
@@ -3875,6 +3942,8 @@ struct DesktopWorkspace {
           this.refreshCompatibleClientPlugins();
         }
       } else {
+        this.invalidatePanelManifest();
+        if (!this.compatibleClientPlugins) { this.surfaceManifestKnown = false; }
         this.withdrawExternalDirectory();
         if (this.inspectorRequested) { this.releaseShellInspector(true); }
         // A submit that was in flight is now unconfirmed, never retried by itself.
@@ -3893,6 +3962,7 @@ struct DesktopWorkspace {
     data.start(launchUrl, (): void => {
       if (!this.pageActive || this.data !== data || this.hostUrl !== launchUrl) { return; }
       this.localResumeAuthenticatedUrl = launchUrl;
+      this.checkSecurityCenter();
       this.resumeLocalPreviewAfterAuthentication();
       this.landingPublication = false;
     });
@@ -6263,6 +6333,7 @@ struct DesktopWorkspace {
   private revokeLocalResumeForAccount(owner: DesktopWorkspaceData): void {
     if (!this.pageActive || owner !== this.data || this.localResumeAccountRevoked) { return; }
     this.localResumeAccountRevoked = true;
+    this.resetSecurityCenter();
     this.releaseShellInspector(true);
     this.shellSlotModes = '';
     this.shellBottomMeasured = 0;
@@ -7440,6 +7511,7 @@ struct DesktopWorkspace {
         this.withdrawExternalDirectory();
         this.externalDirectoryOwner = data.linkAvailable() && getString(frame, 'type') === 'baseline' &&
           getBoolean(frame, 'owner') === true && Object.keys(frame).length === 2;
+        if (this.externalDirectoryOwner) { this.checkSecurityCenter(); }
         if (this.sessionRowAccess.observe(frame)) {
           this.archivedAccessRevision++;
           this.refreshDirectoryAccess();
@@ -7451,6 +7523,90 @@ struct DesktopWorkspace {
     if (!current()) { stop?.(); return; }
     this.stopArchivedAccess = stop;
     if (stop === undefined) { ended(); }
+  }
+
+  /** The local authority, current owner-only baseline and authenticated mux must agree. */
+  private authenticatedLocalOwner(): boolean {
+    return this.pageActive && this.pageVisible && this.ready && !this.hostError && this.externalDirectoryOwner &&
+      this.shellStorageProfile() === 'local' && this.data?.matchesDirectoryConnection(this.hostUrl) === true;
+  }
+
+  private resetSecurityCenter(): void {
+    clearTimeout(this.securityRetry);
+    this.securityProbe?.cancel();
+    this.securityProbe = undefined;
+    this.securityHealthy = false;
+    this.securityVisit = 0;
+    clearTimeout(this.securityFocusTimer);
+  }
+
+  private checkSecurityCenter(allowRetry: boolean = true): void {
+    const data = this.data;
+    if (!this.authenticatedLocalOwner() || data === undefined) { return; }
+    if (this.securityProbe !== undefined) { return; }
+    const probe = new RpcCancellation();
+    this.securityProbe = probe;
+    const launch = this.hostUrl;
+    data.securityCenterAvailable(launch, probe).then((ok: boolean): void => {
+      if (this.securityProbe !== probe || probe.cancelled || data !== this.data || launch !== this.hostUrl) { return; }
+      this.securityHealthy = ok && this.authenticatedLocalOwner();
+      if (!ok && allowRetry && this.authenticatedLocalOwner()) {
+        // The owner's baseline can precede the route. Retry once, never while hidden.
+        this.securityRetry = setTimeout((): void => {
+          if (this.securityProbe !== probe || probe.cancelled || data !== this.data || launch !== this.hostUrl) { return; }
+          this.securityProbe = undefined;
+          this.checkSecurityCenter(false);
+        }, 1500);
+      }
+    });
+  }
+
+  private securityCenterCurrent(visit: number): boolean {
+    return visit > 0 && visit === this.securityVisit && this.securityHealthy && this.authenticatedLocalOwner() &&
+      !this.accountOnboarding.visible && !this.settingsOpen && !this.externalDirectoryVisit && !this.switching;
+  }
+
+  private openSecurityCenter(): void {
+    if (this.securityVisit || !this.securityHealthy || !this.authenticatedLocalOwner() || !this.workspaceShortcutsAvailable() ||
+      !this.readingFocused || this.sidebarRootSlotReady || this.pluginShellVisible() || this.switching ||
+      this.accountOnboarding.visible || this.sidebarRowContext !== undefined) { return; }
+    clearTimeout(this.securityFocusTimer);
+    this.securityVisit = ++this.securitySerial;
+  }
+
+  private closeSecurityCenter(visit: number): void {
+    if (!visit || visit !== this.securityVisit) { return; }
+    this.securityVisit = 0;
+    this.securityFocusTimer = setTimeout((): void => {
+      if (this.securitySerial !== visit || this.securityVisit || !this.securityHealthy || !this.authenticatedLocalOwner() ||
+        !this.readingFocused || this.settingsOpen || this.externalDirectoryVisit || this.accountOnboarding.visible) { return; }
+      try { this.getUIContext().getFocusController().requestFocus('desktopSecurityCenterLauncher'); } catch (_) {}
+    }, 60);
+    this.scheduleSettingsOverlayPrewarm();
+  }
+
+  @Builder
+  private SidebarSecurityCenter() {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Row({ space: 8 }) {
+        Row() {
+          Image($r('app.media.dsh_security_center')).width(17).height(17).supportSvg2(true)
+            .colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')
+        }.width(18).height(18).justifyContent(FlexAlign.Center)
+        if (!this.sidebarCollapsed) {
+          Text($r('app.string.desktop_sidebar_security_center')).fontSize(Fs.COMPACT).fontWeight(600)
+            .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+    }.id('desktopSecurityCenterLauncher').height(36).width('100%').borderRadius(Radius.S)
+      .margin({ top: this.sidebarCollapsed ? 4 : 2 }).padding({ left: this.sidebarCollapsed ? 0 : 12, right: this.sidebarCollapsed ? 0 : 12 })
+      .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
+      .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.None)
+      .accessibilityText($r('app.string.desktop_sidebar_security_center')).enabled(!this.switching)
+      .backgroundColor(this.hoveredChromeButton === 'securityCenter' ? $r('app.color.desktop_security_center_hover') : Color.Transparent)
+      .onHover((hovered: boolean): void => { this.chromeHover('securityCenter', hovered); })
+      .onDisAppear((): void => { this.chromeHover('securityCenter', false); })
+      .onClick((): void => { this.openSecurityCenter(); })
   }
 
   private externalDirectoryOpen(): boolean {
@@ -7501,6 +7657,7 @@ struct DesktopWorkspace {
   }
 
   private withdrawExternalDirectory(): void {
+    this.resetSecurityCenter();
     this.externalDirectoryOwner = false;
     this.closeExternalDirectory();
   }
@@ -7527,6 +7684,8 @@ struct DesktopWorkspace {
 
   /** Revocation invalidates pending local picks, including across a subsequent re-grant. */
   private refreshDirectoryAccess(): void {
+    if (this.securityProbe && !this.authenticatedLocalOwner()) { this.resetSecurityCenter(); }
+    else if (!this.securityProbe && this.externalDirectoryOwner) { this.checkSecurityCenter(); }
     const granted = this.directoryAccessAllowed();
     const revoked = this.directoryAccessGranted && !granted;
     this.directoryAccessGranted = granted;
@@ -8843,7 +9002,7 @@ struct DesktopWorkspace {
   }
 
   private workspaceShortcutsAvailable(): boolean {
-    return this.pageActive && this.pageVisible && this.externalDirectoryVisit === 0 && !this.settingsOpen && !this.shortcutsOpen && !this.renameOpen &&
+    return this.pageActive && this.pageVisible && !this.securityVisit && this.externalDirectoryVisit === 0 && !this.settingsOpen && !this.shortcutsOpen && !this.renameOpen &&
       !this.accountOpening && this.accountDialog < 0 && !this.openingFeedback && this.feedbackDialog < 0 &&
       this.logDialog < 0 && this.archiveRequest === undefined && this.workspaceRemoval === undefined &&
       this.workspaceFolderErrorScope === undefined &&
@@ -11936,6 +12095,7 @@ struct DesktopWorkspace {
     if (!this.compatibleClientPluginsConfirmed) { return false; }
     if (!this.pageActive || !this.pageVisible || !this.ready || this.switching) { return false; }
     // R39-2：更高模态（账号引导 / 外部目录 / 插件壳浮层）在场时不预挂，避免透明树越过更高模态层级。
+    if (this.securityVisit > 0) { return false; }
     if (this.accountOnboarding.visible || this.externalDirectoryOpen() || this.pluginShellVisible()) { return false; }
     if (this.settingsOpen || this.settingsClosing || this.settingsOverlayState !== 'idle') { return false; }
     if (this.settingsSurface !== undefined) { return false; }
@@ -12848,6 +13008,7 @@ struct DesktopWorkspace {
       this.shortcutsOpen = false;
     }
     if (!view.visible || !view.loading || view.error || view.busy) { this.onboardingPreviewBinding = ''; }
+    if (view.visible && this.securityVisit) { this.closeSecurityCenter(this.securityVisit); }
     this.accountOnboarding = view;
     if (previous && !view.visible) {
       // R40-1：更高模态（账号引导）关闭后补排空闲预热，避免 timer 被资格拒绝后漏排。
@@ -13479,6 +13640,14 @@ struct DesktopWorkspace {
   private SidebarPanelMenuBody() {
     Menu() {
       if (!this.scheduleLauncherPinned) { MenuItem(this.ScheduleMoreRow) }
+      // Registered panels launch directly in the rail. The catalog remains available with Settings.
+      MenuItem({ content: $r('app.string.desktop_experiment_plugin_panels'), startIcon: $r('app.media.dsh_sidebar_panel_outline') })
+        .key('desktopSidebarPluginPanelsLauncher').selectIcon(true).selected(this.sidebarPanelActive(''))
+        .enabled(!this.switching).accessibilityText($r('app.string.desktop_experiment_plugin_panels'))
+        .onChange((): void => {
+          this.sidebarPanelMenuOpen = false;
+          if (!this.switching) { this.openPanelDirectory(); }
+        })
       MenuItemGroup() {
         ForEach(this.sidebarActions(false), (item: MenuElement): void => {
           MenuItem({ content: item.value, startIcon: item.icon }).enabled(item.enabled !== false)
@@ -13504,9 +13673,9 @@ struct DesktopWorkspace {
       .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
       .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
       .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start).focusOnTouch(false).focusBox(desktopFocusBox())
-      .backgroundColor(this.sidebarPanelMenuOpen ? $r('app.color.desktop_surface_hover') : this.chromeHoverFill('navMore'))
+      .backgroundColor(this.sidebarPanelMenuOpen || this.sidebarPanelActive('') ? $r('app.color.desktop_surface_hover') : this.chromeHoverFill('navMore'))
       .hoverEffect(HoverEffect.None)
-      .accessibilityText($r('app.string.desktop_experiment_more')).accessibilitySelected(this.sidebarPanelMenuOpen)
+      .accessibilityText($r('app.string.desktop_experiment_more')).accessibilitySelected(this.sidebarPanelMenuOpen || this.sidebarPanelActive(''))
       .onHover((hovered: boolean): void => { this.chromeHover('navMore', hovered); })
       .onClick((): void => { this.sidebarPanelMenuOpen = !this.sidebarPanelMenuOpen; })
       .bindMenu(this.sidebarPanelMenuOpen, this.SidebarPanelMenuBody, this.sidebarMoreOptions())
@@ -14765,7 +14934,7 @@ struct DesktopWorkspace {
   @Builder
   private SidebarPanelSlotRows() {
     Column({ space: this.sidebarCollapsed ? 12 : 2 }) {
-      ForEach(this.sidebarPanelSlots, (panel: DesktopNativeSidebarPanelSlot): void => {
+      ForEach(this.sidebarRows(), (panel: DesktopNativeSidebarPanelSlot): void => {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
             if (panel.icon && this.sidebarPanelSlotHit('sidebar.panel.icon', panel.panelId)) {
@@ -14878,32 +15047,16 @@ struct DesktopWorkspace {
           }
           this.SidebarPluginLauncher()
         }.width('100%')
-        if (this.sidebarPanelSlots.length > 0) { this.SidebarPanelSlotRows() }
-        // 插件自己注册的 WebUI 主面板入口：原生主区承载，仍是 ArkTS 外壳 + 同源沙箱页。
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          this.SidebarIconLabel($r('app.media.dsh_sidebar_panel_outline'), $r('app.string.desktop_experiment_plugin_panels'))
-        }.key('desktopSidebarPluginPanelsLauncher').height(this.sidebarCollapsed ? 36 : 32)
-          .borderRadius(12)
-          .width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
-          .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
-          .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
-          .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-          .backgroundColor(this.sidebarPanelActive('') ? $r('app.color.desktop_surface_hover') :
-            this.chromeHoverFill('navPluginPanels'))
-          .hoverEffect(HoverEffect.None)
-          .accessibilityText($r('app.string.desktop_experiment_plugin_panels'))
-          .accessibilitySelected(this.sidebarPanelActive(''))
-          .enabled(!this.switching).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => { this.openPanelDirectory(); })
-          .onHover((hovered: boolean): void => { this.chromeHover('navPluginPanels', hovered); })
+        if (this.sidebarRows().length > 0) { this.SidebarPanelSlotRows() }
         if (this.scheduleLauncherPinned) { this.SidebarScheduleLauncher() }
         if (this.sidebarSlotHit('sidebar.settings')) {
           // 原版 `sidebar.settings` 有第三方注册时，由原版锚点内容承接设置入口。
           this.SidebarSlotProjection('sidebar.settings', this.sidebarCollapsed, false)
-        } else {
-          this.SidebarShortcut($r('app.media.dsh_settings_trigger'), $r('app.string.desktop_workspace_settings'),
-            (): void => { this.openSettings(); }, 'navSettings')
         }
         this.SidebarPanelMenu()
+        if (this.securityHealthy && this.authenticatedLocalOwner() && !this.sidebarRootSlotReady) {
+          this.SidebarSecurityCenter()
+        }
         if (!this.sidebarCollapsed) {
           if (this.sidebarSlotHit('sidebar.workspaces')) {
             // 保持原生列表原有的剩余空间，避免探测期间下方入口移到侧栏顶部。
@@ -17136,7 +17289,9 @@ struct DesktopWorkspace {
                     this.openWeb(false, 'schedule', this.sessionId, undefined, undefined, undefined, undefined, location);
                   }
                 })
-              } else if (this.panel === 'plugin-panels') {
+              } else if (this.panel === 'plugin-panels' && (this.compatibleClientPlugins ||
+                !this.bundledPanelSlots.some((row: DesktopNativeSidebarPanelSlot): boolean => this.sidebarPanelActive(row.panelId)) ||
+                this.authenticatedLocalOwner())) {
                 // 主区承载插件独立注册的 WebUI 主面板：原生标题 / 顶部操作 / 载入态 + 同源沙箱页。
                 // 侧栏、顶栏与右坞仍由原生工作台承担（保持非会话面板的既有行为）。
                 // `tool.view.cordis` 也走这条真实主区落点：cordis 客户端半包以 dyn/<pluginId>
@@ -17824,8 +17979,8 @@ struct DesktopWorkspace {
           .accessibilityLevel('no-hide-descendants')
       }
       }.width('100%').height('100%')
-        .enabled(!(this.externalDirectoryOpen() || this.accountOnboarding.visible))
-        .accessibilityLevel(this.externalDirectoryOpen() || this.accountOnboarding.visible ?
+        .enabled(!(this.externalDirectoryOpen() || this.accountOnboarding.visible || this.securityVisit > 0))
+        .accessibilityLevel(this.externalDirectoryOpen() || this.accountOnboarding.visible || this.securityVisit > 0 ?
           'no-hide-descendants' : 'auto')
       }.width('100%').height('100%')
         .enabled(!this.settingsVisibleOverlayModalOpen())
@@ -17857,6 +18012,11 @@ struct DesktopWorkspace {
           onTopUp: (href: string): void => { this.openOnboardingTopUp(href); }
         })
       }
+      if (this.securityCenterCurrent(this.securityVisit)) {
+        DesktopSecurityCenter({ origin: this.directoryHostOrigin, visit: this.securityVisit,
+          current: (visit: number): boolean => this.securityCenterCurrent(visit),
+          close: (visit: number): void => { this.closeSecurityCenter(visit); } })
+      }
       // 外部目录模态层：同上留在隔离容器之外、设置 overlay 之上（R23-17 焦点循环 / 加载期不可聚焦 / 关闭还焦原样保留）。
       if (this.externalDirectoryOpen() && this.landingDirectoryScope !== undefined) {
         this.LandingDirectoryPicker(this.externalDirectoryVisit, this.landingDirectoryScope)
@@ -17869,6 +18029,9 @@ struct DesktopWorkspace {
       }
     }.width('100%').height('100%')
     .onKeyEvent((event: KeyEvent): boolean => {
+      if (this.securityVisit > 0) {
+        return desktopDialogEscapeClose(event, (): void => { this.closeSecurityCenter(this.securityVisit); });
+      }
       if (this.externalDirectoryVisit > 0) {
         if (event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
           this.closeExternalDirectory();

@@ -290,3 +290,13 @@
 - 核心 0.3.0-rc.4+dshm.41，SHA-256 566f20dc8f23fdff29f7710b46eec00a0cdc245e088b6c7a386cd32949fe1dd9。12 个 .node 未变，仍有 7 项未检出 .codesign 的告警。单容器、48 件宿主资源及三端 OSS 检查通过。最终 QA 覆盖后第 15 秒读到 exec，数据指纹和 HTTP 通过。证据在 dist/acceptance/20261220-r99/ 的 sidebar/final.txt、hover.json、feature-panel-crop.png、search-host/replay.json、search-final-crop.png、home-final-crop.png、perf/result.txt、update-search.log 和 report.mjs。实拍对照含 20 项，检查通过。
 - 剩余差异包括安全中心的动态入口、原生工具栏与扩展入口占位、侧栏右沿、字体栅格、零第三方时的官方面板发现，以及 directory.browser.web、app-cast.overlay 两个原版回退项。未做物理旋转和 PC 发布 Profile。
 - 最终 7 个 ArkTS 文件静态检查为 0 错误、2084 警告。三产品 debug 构建、HAP 设备与权限、三个签名 HSP 核心及 12 项宿主脚本与策略摘要、801 条布局断言和 761 条回归均通过。以 verified.json、arkts-search.log、device-matrix.json、hsp-verified.log、host-scripts.log 和 layout.log 为准。槽位覆盖仍为 172/174。
+
+## R100 安全中心、内置面板和侧栏收敛（2026-12-20）
+
+- 原生侧栏使用随包的盾勾路径、36vp 行高、8vp 圆角和 600 字重。入口依赖本机回环 Host、认证会话、当前 owner 基线及 /dshm-boot-rescue/health 的路由与注入检查。随连接、页面、权限和插件代次撤销。首次健康探测失败时最多补查一次。安全中心与气泡偏好独立。
+- 只有点击后才挂载隔离页面，原插件负责面板内容、确认和操作。没有新增原生代理或后台探针页。要求主文档同源、正常页面、无救援状态、原版按钮及唯一正常面板到位。原生读取有限状态信号，兼容带引号的 ArkWeb 结果，加载中和失败时不放行内容层，关闭后释放。首版在平板未就绪，补主文档复核、加载期有限检查及回执兼容后复测成功。真机从状态切至使用说明、返回状态、点关闭与在网页内按 Esc 关闭均通过。未测试写操作、文件选择、备份、恢复或救援。
+- 零第三方时仅根据当前已认证的宿主清单和经校验的本机核心生成设备与连接、鸿蒙特性设置两个候选项。选择后复核真实侧栏与 main 的成对归属，撤销后的旧文档失效。离线真实网关加合成注册表回放覆盖禁用、缺少实例、owner 变更、冒用、重名、过期结果、无第三方时不创建隐藏页。真机仍是带插件的 QA 环境，未为测试卸载插件。
+- 从常驻侧栏移除两处重复入口。通用插件面板目录移至“更多”，设置保留在“更多”和底部菜单，第三方 settings 替换及面板行原位保留。平板已核对菜单显示、从菜单打开设置、定向鸿蒙特性设置。未启动可能恢复外部会话的通用目录首项。深色 2090×1394 同窗下，工作区标题中心从 y=803.5 调整到 749.5，WebUI 为 750.5。选中会话底色均为 #2D2D2D、高度 61px，原生宽度还少 10px。侧栏分隔线和顶部工具仍不同。
+- 未将合成可达性计为真实接线。导入对话框实际持有自己的工作区回调，原包回放只有显式 browse、非内嵌及无原生桥时进入 directory.browser.web，7 个场景通过。app-cast.overlay 需要真实共享纹理与帧接收能力；当前壳无此能力，纯合成两窗口与拒绝分支回放不含真实帧。仍为 172/174。
+- 证据在 dist/acceptance/20261220-r100/，包括 final-measure.txt、home-key-crop.png、center-key-crop.png、help-key-crop.png、esc-key-crop.png、more-final-crop.png、settings-via-more-crop.png、manifest/post-pack.log、import/import-report.json、app-cast/result.json、update-key.log、device-matrix.json 和 hsp-verified.log。DSHM-R100.html 的 25 组对照、三档滑杆及窄屏检查通过。
+- 核心摘要 1239d0de5384dd8a6fccecf5f1592cdffb8f68786a41d91a1a36dc0b4b8e843f。单容器、48 件宿主资源和 OSS 核验通过。12 个 .node 与 R99 相同，保留 7 个未检出 .codesign 的告警。ArkTS 检查 7 文件 0 错误、2090 警告。三产品调试构建、实际设备声明、三个签名 HSP 的核心及 12 份宿主文件摘要正确。末轮 entry 改动复建 default、tablet，phone 沿用本轮共享改动后的产物。801 条布局断言与 761 条回归全部通过，见 menu-layout.log、final.json 和 arkts-key.log。按要求跳过物理旋转和 PC 发布 Profile。

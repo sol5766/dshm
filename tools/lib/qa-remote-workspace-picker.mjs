@@ -597,7 +597,7 @@ export async function checkRemotePicker(root, selfTest) {
     for (const [file, before, after] of [
       ['data', "this.actions.call('workspace/create', { 'path': path }, 15000, undefined, true)",
         "this.actions.call('workspace/create', { 'path': path })"],
-      ['workspace', 'this.externalDirectoryOwner &&', ''],
+      ['workspace', 'this.externalDirectoryOwner && this.externalDirectoryHost.length', 'this.externalDirectoryHost.length'],
       ['workspace', 'scope.permission === this.archivedAccessGeneration &&', ''],
       ['workspace', 'this.nativeSelectionVersion === scope.selection &&', ''],
       ['workspace', 'this.landingDirectoryScope === scope && this.externalDirectoryCurrent(visit)', 'true'],

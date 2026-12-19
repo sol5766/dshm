@@ -30,6 +30,7 @@
 import { checkSidebarLocalSearch, checkSidebarSearchRequest } from './lib/qa-sidebar-local-search.mjs';
 import { checkWorkspaceRowCost } from './lib/qa-workspace-row-cost.mjs';
 import { checkWorkspaceSearchVisuals } from './lib/qa-workspace-search-visuals.mjs';
+import { checkSecurityCenter } from './lib/qa-security-center.mjs';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
@@ -232,6 +233,12 @@ function verifySidebarMetrics(source) {
     'Column({ space: this.sidebarCollapsed ? 12 : 2 })', "this.SidebarSlotProjection('sidebar.panellist.actions'",
     "this.SidebarSlotProjection('sidebar.session.action'", 'this.SidebarNewSession()'
   ]) assert.ok(top.includes(token), token);
+  assert.ok(!top.includes("key('desktopSidebarPluginPanelsLauncher')") &&
+    !top.includes("this.SidebarShortcut($r('app.media.dsh_settings_trigger')"));
+  assert.ok(top.includes("this.SidebarSlotProjection('sidebar.settings', this.sidebarCollapsed, false)"));
+  assert.ok(top.indexOf('this.SidebarPanelMenu()') < top.indexOf('this.SidebarSecurityCenter()'));
+  const actions = sliceFrom(source, 'private sidebarActions(', 'private sidebarSectionKey(');
+  assert.equal((actions.match(/this\.openSettings\(\)/g) ?? []).length, 2);
   const nav = sliceFrom(source, 'private SidebarIconLabel(', 'private SidebarNewSession(');
   assert.ok(nav.includes('Row({ space: 6 })') && nav.includes('lineHeight(DESKTOP_TYPE_TABLE_LINE)') &&
     nav.includes('app.color.desktop_surface_label_primary'));
@@ -254,7 +261,7 @@ export function judge(sources) {
   try { verifySidebarMetrics(workspace); } catch (e) { problems.push('侧栏尺寸或顺序偏差 ' + e.message); }
   try { verifyTitleAndLeading(workspace); } catch (e) { problems.push('✗ 工作台顶栏、插件位或全屏菜单 ' + e.message); }
   try { verifyMarquee(sources.marquee); } catch (e) { problems.push('✗ 侧栏标题滚动偏离 Marquee.tsx 或 CSS ' + e.message); }
-  for (const state of ["this.panel === 'plugins'", "this.sidebarPanelActive('')", "this.panel === 'schedule'", 'this.sidebarPanelMenuOpen']) {
+  for (const state of ["this.panel === 'plugins'", "this.panel === 'schedule'", "this.sidebarPanelMenuOpen || this.sidebarPanelActive('')"]) {
     if (!workspace.includes(".backgroundColor(" + state + " ? $r('app.color.desktop_surface_hover') :")) {
       problems.push('✗ 侧栏面板激活或菜单展开底色偏离 SidebarRoot.module.css ' + state);
     }
@@ -561,6 +568,7 @@ export function selfTest(sources) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  await checkSecurityCenter(ROOT, process.argv.includes('--self-test'));
   await checkSidebarSearchRequest(ROOT, process.argv.includes('--self-test'));
   checkSidebarLocalSearch(ROOT, process.argv.includes('--self-test'));
   checkWorkspaceRowCost(ROOT, process.argv.includes('--self-test'));

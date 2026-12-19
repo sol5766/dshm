@@ -140,8 +140,8 @@ export function judge(data) {
     wrapperWindow.includes(".accessibilityLevel(this.externalDirectoryOpen() ? 'no-hide-descendants' : 'auto')"),
     'R23-17 底层工作台隔离链回退');
   const isoClose = "      }.width('100%').height('100%')\n" +
-    "        .enabled(!(this.externalDirectoryOpen() || this.accountOnboarding.visible))\n" +
-    "        .accessibilityLevel(this.externalDirectoryOpen() || this.accountOnboarding.visible ?\n" +
+    "        .enabled(!(this.externalDirectoryOpen() || this.accountOnboarding.visible || this.securityVisit > 0))\n" +
+    "        .accessibilityLevel(this.externalDirectoryOpen() || this.accountOnboarding.visible || this.securityVisit > 0 ?\n" +
     "          'no-hide-descendants' : 'auto')";
   const isoEnd = build.indexOf(isoClose);
   need('MODAL', isoEnd >= 0,
@@ -271,8 +271,8 @@ function selfTest(data) {
       expect: /\[MODAL\]/,
       mutate: (d) => ({ ...d, workspace: replaceOnce(d.workspace,
         "      }.width('100%').height('100%')\n" +
-        "        .enabled(!(this.externalDirectoryOpen() || this.accountOnboarding.visible))\n" +
-        "        .accessibilityLevel(this.externalDirectoryOpen() || this.accountOnboarding.visible ?\n" +
+        "        .enabled(!(this.externalDirectoryOpen() || this.accountOnboarding.visible || this.securityVisit > 0))\n" +
+        "        .accessibilityLevel(this.externalDirectoryOpen() || this.accountOnboarding.visible || this.securityVisit > 0 ?\n" +
         "          'no-hide-descendants' : 'auto')\n",
         "      }.width('100%').height('100%')\n") }),
     },

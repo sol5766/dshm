@@ -8,7 +8,7 @@ import { projectSessionCreate, projectSessionList, projectSessionPrompt, PromptM
 import type { SessionListItem } from 'appstate';
 import { Connection, ConnectionState, getArray, getBoolean, getNumber, getRecord, getString, randomUuid, toStringArray
 } from 'connection';
-import type { EventSink, HostFacts, RpcResult, StreamSink } from 'connection';
+import type { EventSink, HostFacts, RpcCancellation, RpcResult, StreamSink } from 'connection';
 import { AGENT_PRESETS_SELECT_ENDPOINT, argsFor, EVENT_COMMANDS_CHANGE, EVENT_CREDENTIALS_RECORD_UPDATED,
   EVENT_CREDENTIALS_REFERENCE_UPDATED, EVENT_GOAL_ACTIVATION_CHANGED, EVENT_LLM_ADAPTERS_UPDATED,
   EVENT_LLM_MODELS_UPDATED,
@@ -196,6 +196,11 @@ export class DesktopWorkspaceData {
   linkAvailable(): boolean { return this.linkReady; }
   matchesDirectoryConnection(launch: string): boolean {
     return this.active && this.linkReady && this.connection.isSameAuthenticatedTarget(launch);
+  }
+
+  securityCenterAvailable(launch: string, cancel: RpcCancellation): Promise<boolean> {
+    return this.matchesDirectoryConnection(launch) ?
+      this.connection.securityCenterAvailable(launch, cancel) : Promise.resolve(false);
   }
 
   hasAuthenticatedResumeSession(): boolean {

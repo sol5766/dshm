@@ -1,5 +1,6 @@
 {
   "color": [
+    { "name": "desktop_security_center_hover", "value": "#0F000000" },
     { "name": "desktop_web_dots_pressed", "value": "#40808080" },
     { "name": "desktop_web_dots_hover", "value": "#2E808080" },
     { "name": "desktop_back_native_scrim", "value": "#99000000" },

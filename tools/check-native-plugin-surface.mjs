@@ -1,3 +1,4 @@
+import { checkBundledPanels } from './lib/qa-bundled-panels.mjs';
 import { checkNativePanelTarget } from './lib/qa-native-panel-target.mjs';
 import { checkSidebarPanelCatalog } from './lib/qa-sidebar-panel-catalog.mjs';
 import assert from 'node:assert/strict';
@@ -11030,6 +11031,7 @@ checkDock(original);
 checkMainPanel(original);
 checkNativePanelTarget(original, boot, workspacePage, nativeSurface);
 checkSidebarPanelCatalog(original, boot);
+await checkBundledPanels(original, boot, process.argv.includes('--self-test'));
 checkSessionHeader(original);
 checkSessionHeaderMissing(original);
 checkShellOverlay(original);
@@ -16991,7 +16993,7 @@ function checkSidebarSlot(source, page = workspacePage) {
   const panelEnd = page.indexOf('\n  @Builder', panelStart);
   assert.ok(panelStart >= 0 && panelEnd > panelStart, 'the per-panel row builder must stay extractable');
   const panelBuilder = page.slice(panelStart, panelEnd);
-  assert.ok(panelBuilder.includes('this.sidebarPanelSlots'),
+  assert.ok(panelBuilder.includes('this.sidebarRows()') && page.includes('if (this.compatibleClientPlugins) { return this.sidebarPanelSlots; }'),
     'the panel rows must come from the snapshot preflight list, never a heuristic');
   assert.ok(panelBuilder.includes("panel.icon && this.sidebarPanelSlotHit('sidebar.panel.icon', panel.panelId)"),
     'the panel icon sub-item must be gated on that exact panel id');

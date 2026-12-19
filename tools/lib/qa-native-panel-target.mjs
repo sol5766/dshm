@@ -9,14 +9,14 @@ function checkWorkspacePanelActions(page, native, validate) {
     assert.ok(start >= 0 && end > start, name);
     return source.slice(start, end + 4);
   };
-  const body = ['acceptSidebarPanelSlots','openPanelDirectory','sidebarPanelAction',
+  const body = ['acceptSidebarPanelSlots','sidebarRows','openPanelDirectory','sidebarPanelAction',
     'panelSelected','sidebarPanelActive','chromeHover','chromeHoverFill']
     .map(name => method(page, name)).join('\n');
   const owner = {};
   const p = runInNewContext(stripTypeScriptTypes(validate + '\nnew (class {\n' + body + '\n})()'),
     { $r: key => key, Color: { Transparent: 'clear' } });
   Object.assign(p, { panel: 'session', data: owner, hostUrl: 'https://host.invalid/', pageActive: true, pageVisible: true,
-    sidebarPanelSlots: [], switching: false, sidebarRootSlotReady: false, hoverPointer: true, hoveredChromeButton: '',
+    sidebarPanelSlots: [], compatibleClientPlugins: true, switching: false, sidebarRootSlotReady: false, hoverPointer: true, hoveredChromeButton: '',
     cordisPanelPlugin: 'old', sidebarPanelTarget: '', armPluginBootstrapSettle() {}, openPlugins(){ this.panel = 'plugins'; } });
   const row = (id, flag = true) => ({ panelId: id, label: id, icon: flag, trailing: false });
   const rows = [row('first'), row('second'), row('first'), row('dummy',false), row('dshm-floating-ball',false),
