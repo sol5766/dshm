@@ -1,34 +1,9 @@
 #!/usr/bin/env node
 /**
- * 三端拆分防漂移闸（2026-11-27 建，2026-12-14 改为「构建图感知」）。
- *
- * ── 为什么需要 ───────────────────────────────────────────────────────────
- * HarmonyOS 的 `deviceTypes` 是**模块级**属性，`build-profile` 的 product 覆盖不了它。
- * 2026-11-27 的形态是「entry（2in1）/ tablet（tablet）/ phone（phone）三个独立 HAP」，
- * 于是 `entry/src/main/ets` 与 `tablet/src/main/ets` 必须逐字节一致——两份代码一旦分叉，
- * 就会出现「平板上能跑、PC 上报错」这类只在单一形态复现的问题。
- *
- * ── 2026-12-14 为什么要改判据 ─────────────────────────────────────────────
- * 2026-12-01 起平板面并进 entry：`entry/src/main/module.json5` 的 `deviceTypes` 是
- * `["2in1","tablet","phone"]`，而 `tablet/` 目录**既不在 `build-profile.json5` 的
- * `modules` 里，也不在两份安装模板（`tools/build-profile.template.json5` /
- * `tools/build-profile.beta.template.json5`）里**——它已经不参与构建（最近一次产物
- * 是 2026-12-08 的 `tablet/build/tablet/outputs/default/tablet-default-signed.hap`）。
- *
- * 旧判据对着这个**未入构建图的历史目录**逐字节比对，必然恒红（2026-12-14 实测 458 处：
- * 372 个 desktop/ 文件「tablet 缺少」+ 64 个共享 view/* 内容漂移 + 22 个 entry 独有文件）。
- * 恒红的闸等于没有闸：它把「本轮引入的漂移」和「死目录的历史差异」混成同一个读数。
- *
- * 现在的判据分三层：
- *   1. **设备面覆盖**：entry 的 `deviceTypes` 必须含 `2in1` 与 `tablet`；phone 的必须含 `phone`。
- *      —— 平板面并进 entry 之后，这一条才是真正防「某个形态没包」的判据。
- *   2. **入图模块逐字节一致**：`PAIRS` 里的两个模块**只要都在构建图里**，就必须逐字节一致
- *      （保留 2026-12-07 审过的 EntryAbility tablet 迁移差异白名单）。
- *   3. **历史目录只告警不判红**：目录在、但不在构建图里（`LEGACY_MODULES` 显式登记 + 理由），
- *      打印漂移计数作为 WARN；一旦有人把它写回 `modules`，第 2 层立刻恢复生效并判红。
- *
- * Usage: node tools/check-triple-shell-parity.mjs [--self-test]
+ * default 与 tablet 复用原生 entry 代码，分别采用 2in1 与 tablet 的平台清单。
+ * phone 保留独立模块。--artifacts 额外校验三个签名 HAP 的真实权限、设备类型与入口。
  */
+import { checkNativeProducts } from './lib/native-product-map.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -40,19 +15,20 @@ const PAIRS = [['entry', 'tablet']];
 const EXTS = new Set(['.ets', '.ts', '.json', '.json5', '.txt']);
 
 /** 构建图取本机 build-profile 与两份安装模板的并集。移动端共享面另由 check-mobile-shell-parity 校验。 */
-const PROFILE_FILES = ['build-profile.json5', 'tools/build-profile.template.json5', 'tools/build-profile.beta.template.json5'];
+const PROFILE_FILES = ['build-profile.json5', 'build-profile.portable.json5', 'tools/build-profile.template.json5', 'tools/build-profile.beta.template.json5'];
 
 /**
  * 历史目录登记表：目录存在但**不在构建图**里。
  * 值 = 理由（写进输出，供后来人对账；不允许空理由）。
  */
 const LEGACY_MODULES = new Map([
-  ['tablet', '2026-12-01 起平板面并进 entry（deviceTypes 含 tablet）；tablet/ 未列入任何安装模板'],
+  ['tablet', 'tablet 仅提供平台清单，原生工作台由 entry 编译'],
 ]);
 
 /** 各形态面必须由哪个模块的 deviceTypes 覆盖（并进 entry 之后的真实判据）。 */
 const DEVICE_FACES = [
-  ['entry', ['2in1', 'tablet']],
+  ['entry', ['2in1']],
+  ['tablet', ['tablet']],
   ['phone', ['phone']],
 ];
 
@@ -207,6 +183,7 @@ function faceProblems(root) {
       problems.push(`${module}/src/main/module.json5 读不出 deviceTypes`);
       continue;
     }
+    if (types.length !== faces.length) problems.push(module + ' 声明了非目标设备类型');
     for (const face of faces) {
       if (!types.includes(face)) problems.push(`${module} 的 deviceTypes 缺少 ${face}（现为 ${types.join('/')}）`);
     }
@@ -258,7 +235,8 @@ function selfTest() {
     writeFileSync(join(tablet, 'system', 'LegacyStorageMigration.ets'), 'export const m = 3;\n');
     writeFileSync(join(tablet, 'insightintents', 'Q.ets'), "const p = 'haps/tablet/files';\n");
     mkdirSync(join(tmp, dir, 'entry', 'src', 'main'), { recursive: true });
-    writeFileSync(join(tmp, dir, 'entry', 'src', 'main', 'module.json5'), '{"module":{"deviceTypes":["2in1","tablet"]}}');
+    writeFileSync(join(tmp, dir, 'entry', 'src', 'main', 'module.json5'), '{"module":{"deviceTypes":["2in1"]}}');
+    writeFileSync(join(tmp, dir, 'tablet', 'src', 'main', 'module.json5'), '{"module":{"deviceTypes":["tablet"]}}');
     mkdirSync(join(tmp, dir, 'phone', 'src', 'main'), { recursive: true });
     writeFileSync(join(tmp, dir, 'phone', 'src', 'main', 'module.json5'), '{"module":{"deviceTypes":["phone"]}}');
   };
@@ -278,9 +256,9 @@ function selfTest() {
     }
 
     /* ④ 设备面缺失 → 判红；补回 → 绿。 */
-    writeFileSync(join(tmp, 'a', 'entry', 'src', 'main', 'module.json5'), '{"module":{"deviceTypes":["2in1"]}}');
-    if (faceProblems(join(tmp, 'a')).length === 0) failures.push('entry 缺 tablet 面未判红');
-    writeFileSync(join(tmp, 'a', 'entry', 'src', 'main', 'module.json5'), '{"module":{"deviceTypes":["2in1","tablet"]}}');
+    writeFileSync(join(tmp, 'a', 'tablet', 'src', 'main', 'module.json5'), '{"module":{"deviceTypes":["2in1"]}}');
+    if (faceProblems(join(tmp, 'a')).length === 0) failures.push('tablet 被误配为 2in1 未判红');
+    writeFileSync(join(tmp, 'a', 'tablet', 'src', 'main', 'module.json5'), '{"module":{"deviceTypes":["tablet"]}}');
     if (faceProblems(join(tmp, 'a')).length !== 0) failures.push('设备面齐全时误判红');
 
     /* ⑤ 历史目录被写回构建图 → 判红（历史登记失效）。 */
@@ -306,7 +284,16 @@ function selfTest() {
   process.exit(0);
 }
 
+checkNativeProducts(ROOT, { artifacts: process.argv.includes('--artifacts') });
 if (process.argv.includes('--self-test')) {
+  const source = readFileSync(join(ROOT, 'entry/hvigorfile.ts'), 'utf8');
+  for (const mutation of ["!== 'tablet'", 'config.module.deviceTypes = tablet.deviceTypes;',
+    'config.module.abilities = tablet.abilities;', 'config.module.requestPermissions = tablet.requestPermissions;']) {
+    const hookSource = source.replace(mutation, mutation.startsWith('!') ? "=== 'tablet'" : '');
+    let rejected = false;
+    try { checkNativeProducts(ROOT, { hookSource }); } catch { rejected = true; }
+    if (!rejected) throw new Error('未检测出产品映射回归：' + mutation);
+  }
   selfTest();
 }
 
@@ -314,7 +301,7 @@ const { problems, warnings, graph } = run(ROOT);
 for (const warning of warnings) console.log(warning);
 if (problems.length === 0) {
   console.log(`OK：设备面覆盖齐全（${DEVICE_FACES.map(([m, f]) => `${m}=${f.join('+')}`).join('，')}）；` +
-    `入图模块逐字节一致（构建图：${[...graph].join('/') || '无可读构建图'}）`);
+    `产品映射与原生入口检查通过（构建图：${[...graph].join('/') || '无可读构建图'}）`);
   process.exit(0);
 }
 for (const problem of problems.slice(0, 20)) console.error(`   - ${problem}`);

@@ -2,7 +2,8 @@
  * 可移植构建配置模板（2026-12-08 更新）：不参与正式构建。
  * 正式配置是 build-profile.json5（含本机签名口令，不入库）；
  * 本文件供新机器对照三端产品/模块归属，签名材料由 DevEco 自动签名补齐。
- * default / phone / tablet 三端产品都挂 entry HAP：默认原生 ArkUI 工作台，
+ * default 与 tablet 复用 entry 原生 ArkUI 工作台，tablet 通过 entry/hvigorfile.ts 采用平板清单。
+ * phone 由独立手机模块承载。
  * 兼容模式分区的「把 WebUI 设为默认」写持久化偏好，下次启动直接进入 WebUI。
  * 唯一正式身份：com.dshm.dshclient；beta 身份仅出包期间由 build-beta.mjs 临时切换。
  */
@@ -85,9 +86,18 @@
           "name": "default",
           "applyToProducts": [
             "default",
-            "phone",
             "tablet"
           ]
+        }
+      ]
+    },
+    {
+      "name": "phone",
+      "srcPath": "./phone",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": ["phone"]
         }
       ]
     },

@@ -1205,23 +1205,25 @@ export default class EntryAbility extends UIAbility {
     /*
      * 电脑控制 :cua 启动器（2026-12-16）：Host 写 `<filesDir>/computer-control/start.request`
      * 时按需拉起 CuaHelperAbility（process=":cua"）。冷启动不写请求，因此不会自动拉起、
-     * 不弹授权框；仅 entry（2in1）有此能力，tablet/phone 壳不含这段。
+     * 不弹授权框。只有 2in1 产品声明了该组件。
      */
-    startCuaLauncher(this.context.filesDir, this.context);
-    // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
-    try {
-      const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
-      if (typeof cuaSelftest === 'string' && cuaSelftest.length > 0) {
-        this.context.startAbility({
-          bundleName: this.context.applicationInfo.name,
-          abilityName: 'CuaHelperAbility',
-          parameters: { 'dshm.cua.selftest': cuaSelftest },
-        }).catch((err: BusinessError): void => {
-          hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数失败：%{public}s', err.message);
-        });
+    if (readDeviceFacts().desktopForced && this.context.abilityInfo.deviceTypes.includes('2in1')) {
+      startCuaLauncher(this.context.filesDir, this.context);
+      // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
+      try {
+        const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
+        if (typeof cuaSelftest === 'string' && cuaSelftest.length > 0) {
+          this.context.startAbility({
+            bundleName: this.context.applicationInfo.name,
+            abilityName: 'CuaHelperAbility',
+            parameters: { 'dshm.cua.selftest': cuaSelftest },
+          }).catch((err: BusinessError): void => {
+            hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数失败：%{public}s', err.message);
+          });
+        }
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数异常：%{public}s', (e as Error).message);
       }
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数异常：%{public}s', (e as Error).message);
     }
     // 桌面卡片推送器：只主窗挂一个（模块级守卫），没添加卡片时不做任何读取。
     if (this.launchParams.kind === WindowKind.MAIN) {
@@ -1989,7 +1991,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   /** 产品名（`AppScope` 的 `app_name`，与任务栏 app label 同源）；取不到返回空串。 */
   private productTitle(): string {
     try {
-      return this.context.resourceManager.getStringSync($r('app.string.app_name').id);
+      return this.context.resourceManager.getStringSync(this.context.applicationInfo.labelId);
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, '读产品名失败，本次不设窗口标题：%{public}s', e.message);
@@ -3570,15 +3572,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
      * 绝不把"前台残留长时任务/通知"留给下一轮后台回收。
      */
     const generation: number = this.keepAliveGeneration;
-    /*
-     * 【平板 / PC 走 TASK_KEEPING（2026-11-03，测试用户反馈"平板端无法后台任务"）】
-     * DATA_TRANSFER 有官方硬约束：首次进度超过 10 分钟未更新会被系统**取消**长时任务，
-     * 随后进程进入冻结 —— 长 agent turn / 长安装正是这么被打断的（MatePad Edge 真机日志
-     * 已抓到该取消）。计算型 TASK_KEEPING 没有这条约束（`backgroundModes` 里已声明
-     * `taskKeeping`，权限面不变）。设备不支持时 `acquireTaskKeeping()` 自己会降级回
-     * DATA_TRANSFER（见 KeepAlive.acquireTaskKeeping 的实现注释）。
-     */
-    this.keepAlive.acquireTaskKeeping().then((active: boolean) => {
+    // The tablet manifest declares only dataTransfer. Do not request a PC-only mode first.
+    this.keepAlive.acquire().then((active: boolean) => {
       if (!active) {
         this.handheldKeepAliveHeld = false;
         hilog.warn(DOMAIN, TAG, '手持档后台保活未授予（降级：任务可能被冻结，回前台补拉）');

@@ -485,15 +485,13 @@ export class NodeRuntime implements RuntimePort {
     hilog.info(DOMAIN, TAG, 'startHost：JIT=%{public}s（%{public}s）',
       jitless ? 'off' : 'on', jitless ? '回退 --jitless' : '原生执行');
     const facts = readDeviceFacts();
-    // The caller's HAP identifies the terminal backend even on desktop-form tablets.
-    const entryModule: string = this.abilityContext?.abilityInfo.moduleName ?? '';
-    /*
-     * 【2026-12-07：PC 兜底仍走原生 PTY】原先只认 `entryModule === 'entry'`；
-     * 一旦调用方拿不到 HAP 模块名（abilityInfo 缺失 / 上下文不完整），桌面形态的 PC
-     * 会静默回落到 UML 终端。用户口径：**只有平板和手机用 UML**，PC / 2in1 必须原生 PTY。
-     * 因此：手机 / 平板 HAP 一律 UML（它们没有原生 shell）；其余（entry / 模块名读不到
-     * 的桌面形态设备）一律原生。模块名读不到时按形态兜底，绝不让 PC 掉进 UML。
-     */
+    // entry shares native UI and storage across PC and tablet. Host policy follows
+    // the installed HAP's device declaration, falling back to DeviceFacts on older shells.
+    const moduleName: string = this.abilityContext?.abilityInfo.moduleName ?? '';
+    const devices: string[] = this.abilityContext?.abilityInfo.deviceTypes ?? [];
+    const tabletEntry: boolean = moduleName === 'entry' && (devices.length === 1 ?
+      devices[0] === 'tablet' : facts.form === FormFactor.TABLET);
+    const entryModule: string = tabletEntry ? 'tablet' : moduleName;
     const handheldShell: boolean = entryModule === 'phone' || entryModule === 'tablet';
     const nativeTerminalOnly: boolean = !handheldShell
       && (entryModule === 'entry' || facts.form === FormFactor.DESKTOP);

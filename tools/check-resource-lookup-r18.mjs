@@ -161,6 +161,8 @@ function classify(arg) {
   if (arg === '') return { ok: false, reason: '空实参' };
   if (/^\d+$/.test(arg) || /^0[xX][0-9a-fA-F]+$/.test(arg)) return { ok: true };
   if (/\.id$/.test(arg)) return { ok: true };
+  // ApplicationInfo.labelId is the numeric id of the application label.
+  if (arg === 'this.context.applicationInfo.labelId') return { ok: true };
   if (IDENT_ALLOW.test(arg)) return { ok: true };
   if (/^\$r\s*\(/.test(arg)) return { ok: false, reason: '直接传 $r(...) 的 Resource 字面量（应取 .id）' };
   if (/^['"]/.test(arg)) return { ok: true };
@@ -266,6 +268,16 @@ function selfTest(sources) {
     {
       name: '跨行链式 .getStringSync(变量)',
       code: 'const x = this.getUIContext().getHostContext()?.resourceManager\n  .getStringSync(label, String(n));',
+      expect: 1,
+    },
+    {
+      name: '安全：SDK ApplicationInfo.labelId 为 number',
+      code: 'rm.getStringSync(this.context.applicationInfo.labelId);',
+      expect: 0,
+    },
+    {
+      name: 'ApplicationInfo.labelResource 仍需取 id',
+      code: 'rm.getStringSync(this.context.applicationInfo.labelResource);',
       expect: 1,
     },
     {
