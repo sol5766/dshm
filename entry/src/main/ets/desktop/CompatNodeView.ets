@@ -113,7 +113,7 @@ export class CompatNodeSlot {
     }
     if (this.boolValue !== nextBool) { this.boolValue = nextBool; }
     if (this.textValue !== nextText) { this.textValue = nextText; this.editRevision++; }
-    if (this.numberValue !== nextNumber) { this.numberValue = nextNumber; }
+    if (this.numberValue !== nextNumber) { this.numberValue = nextNumber; this.editRevision++; }
     if (!compatSameOptions(this.options, node.options)) {
       this.options = compatCloneOptions(node.options);
     }
@@ -203,6 +203,7 @@ export struct CompatNodeView {
   @State private pending: boolean = false;
   private pendingBase: string = '';
   private pendingRevision: number = -1;
+  private sliderDraft: number = 0;
   private focused: boolean = false;
 
   private emit(type: string, value?: boolean | string | number, phase?: string): void {
@@ -628,7 +629,8 @@ export struct CompatNodeView {
 
   @Builder
   private SliderControl() {
-    Slider({ value: this.slot.numberValue, min: this.slot.min, max: this.slot.max, step: this.slot.step })
+    Slider({ value: this.pending && this.pendingRevision === this.slot.editRevision ?
+      this.sliderDraft : this.slot.numberValue, min: this.slot.min, max: this.slot.max, step: this.slot.step })
       .width(160)
       .enabled(this.slot.isEditable())
       .accessibilityText(this.slot.label)
@@ -638,6 +640,9 @@ export struct CompatNodeView {
           return;
         }
         if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+          this.sliderDraft = value;
+          this.pendingRevision = ++this.slot.editRevision;
+          this.pending = true;
           this.emit('edit', value);
         }
       })

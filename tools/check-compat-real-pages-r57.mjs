@@ -1346,12 +1346,74 @@ function subscribeProjectedRaw(moduleApi, env, root) {
 
 // ───────────────────────────── 主校验 ─────────────────────────────
 
+function testRange(compatSrc, core, problems) {
+  const api = loadCompatModule(compatSrc);
+  const env = createFakeEnv();
+  const input = env.el('input', { type: 'range', min: '-1', max: '1', step: '0.25', value: '0.5', 'aria-label': 'Gain' });
+  const { ui, treeMessage } = subscribeProjected(api, env, env.el('div', {}, [input]));
+  const { co, gen, out } = acceptProjectedTree(core, treeMessage);
+  const node = out.tree.nodes[0];
+  if (!out.mirrored || node?.kind !== 'slider' || node.label !== 'Gain' || node.min !== -1 ||
+      node.max !== 1 || node.step !== 0.25 || node.value !== 0.5) {
+    problems.push('[RANGE] range metadata did not reach the native slider');
+    return;
+  }
+  const wire = core.coord.desktopCompatWireAction({
+    v: 1, surfaceId: SURFACE_ID, nodeId: node.id, type: 'edit', commit: true, seq: 1, value: -0.25
+  }, SURFACE_ID);
+  if (!wire) { problems.push('[RANGE] committed numeric edit dropped'); return; }
+  const action = JSON.parse(wire);
+  for (const value of [0.01, 2, -2, '-0.5', null, true, NaN, Infinity]) {
+    if (ui.dispatch({ ...action, value }).accepted) problems.push('[RANGE] invalid value accepted');
+  }
+  if (env.events.length || input._nativeValueSets) problems.push('[RANGE] invalid edit produced side effects');
+  if (!ui.dispatch(action).accepted || input.value !== '-0.25' || input._nativeValueSets !== 1 ||
+      env.events.map(event => event.type).join(',') !== 'input,change') {
+    problems.push('[RANGE] expected one native setter, input and change');
+  }
+  env.flush();
+  const patch = env.pushed.at(-1);
+  if (patch.type !== 'patch' || acceptProjectedPatch(core, co, gen, patch).tree.nodes[0]?.value !== -0.25)
+    problems.push('[RANGE] range update did not round-trip');
+  input.setAttribute('step', '0.5');
+  if (ui.dispatch(action).accepted) problems.push('[RANGE] stale step accepted');
+  input.setAttribute('step', '0.25');
+  input.addEventListener('input', () => { input._value = '0.75'; });
+  const restored = ui.dispatch({ ...action, value: 0.25 });
+  if (restored.accepted || restored.reason !== 'value-replaced') problems.push('[RANGE] controlled rejection missed');
+  env.flush();
+  if (env.pushed.at(-1).upserts?.[0]?.value !== 0.75) problems.push('[RANGE] controlled patch lost');
+  input.setAttribute('disabled', '');
+  if (ui.dispatch(action).reason !== 'disabled' || input._nativeValueSets !== 2) problems.push('[RANGE] disabled slider accepted');
+  input.removeAttribute('disabled');
+  input.setAttribute('type', 'password');
+  if (ui.dispatch(action).accepted || env.counters.passwordValueReads) problems.push('[RANGE] stale password target accessed');
+  const defaults = createFakeEnv();
+  const range = defaults.el('input', { type: 'range', value: '15', 'aria-label': 'Volume' });
+  const basic = subscribeProjected(api, defaults, defaults.el('div', {}, [range]));
+  const volume = basic.treeMessage.nodes[0];
+  if (volume?.min !== 0 || volume?.max !== 100 || volume?.step !== 1) problems.push('[RANGE] missing HTML defaults');
+  const decimals = createFakeEnv();
+  const gain = decimals.el('input', { type: 'range', value: '0.1', max: '1', step: '0.1', 'aria-label': 'Gain' });
+  const sub = subscribeProjected(api, decimals, decimals.el('div', {}, [gain]));
+  const gainAction = { ...action, nodeId: sub.treeMessage.nodes[0]?.id, value: Math.fround(0.3) };
+  if (!sub.ui.dispatch(gainAction).accepted || gain.value !== '0.3') problems.push('[RANGE] float32 step drift');
+  for (const attrs of [{ step: 'any' }, { step: '0' }, { max: '0' }, { 'data-secret': 'true' },
+    { list: 'ticks' }, { 'aria-label': '' }]) {
+    const e = createFakeEnv();
+    const field = e.el('input', { type: 'range', 'aria-label': 'Test', value: '0', ...attrs });
+    const sub = subscribeProjected(api, e, e.el('div', {}, [field]));
+    if (sub.meta.status === 'ready') problems.push('[RANGE] unrepresentable range must fall back');
+  }
+}
+
 function validate(src) {
   const problems = [];
   try {
     judgeStatic(src, problems);
     const core = loadCore(src.coordinator, src.protocol);
     testHooksFixture(src.compatUi, core, problems);
+    testRange(src.compatUi, core, problems);
     testSidebarFixture(src.compatUi, core, problems);
     testPocketFixture(src.compatUi, core, problems);
     testSafetyFixture(src.compatUi, core, problems);
@@ -1365,6 +1427,15 @@ function validate(src) {
 // ───────────────────────────── 自检变异 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
+  ['slider-not-projected', '[RANGE]', (s) => {
+    s.compatUi = s.compatUi.replace('projectRange ? rangeFields(el) : null', 'null');
+  }],
+  ['slider-number-dropped', '[RANGE]', (s) => {
+    s.coordinator = s.coordinator.replace("!slider && typeof action.value !== 'string'", "typeof action.value !== 'string'");
+  }],
+  ['slider-disabled-ignored', '[RANGE]', (s) => {
+    s.compatUi = s.compatUi.replace("INTERACTIVE.has(kind) && isDisabled(el)", "kind !== 'slider' && INTERACTIVE.has(kind) && isDisabled(el)");
+  }],
   ['recovery-without-base', '[FALLBACK]', (s) => {
     s.compatUi = s.compatUi.replace('firstTree || reorder || recovered', 'firstTree || reorder');
   }],

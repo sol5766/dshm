@@ -187,6 +187,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	const ACTION_TYPES = Object.freeze(['click', 'toggle', 'select', 'input', 'change', 'focus', 'blur']);
 	const ACTION_FIELDS = new Set(['nodeId', 'type', 'value', 'seq', 'composing', 'commit', 'focus', 'blur', 'editingSeq']);
 	const OBSERVED_ATTRIBUTES = Object.freeze([
+		'min', 'max', 'step', 'list', 'orient', 'aria-orientation', 'aria-readonly', 'data-secret', 'autocomplete',
 		'disabled', 'checked', 'selected', 'multiple', 'label', 'readonly', 'required', 'placeholder', 'value',
 		'hidden', 'open', 'role', 'name', 'id', 'for', 'type', 'href', 'target', 'download',
 		'aria-busy', 'aria-checked', 'aria-current', 'aria-describedby', 'aria-disabled',
@@ -195,10 +196,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		'aria-selected', 'aria-valuenow', 'tabindex'
 	]);
 
-	const INTERACTIVE = new Set(['button', 'link', 'switch', 'checkbox', 'select', 'text-input', 'textarea']);
+	const INTERACTIVE = new Set(['button', 'link', 'switch', 'checkbox', 'select', 'text-input', 'textarea', 'slider']);
 	const LEAF_KINDS = new Set([
 		'heading', 'text', 'switch', 'checkbox', 'select', 'text-input', 'textarea',
-		'button', 'link', 'notice', 'loading', 'error', 'unsupported'
+		'button', 'link', 'notice', 'loading', 'error', 'unsupported', 'slider'
 	]);
 	const CONTAINER_KINDS = new Set(['section', 'list', 'list-item']);
 	const HARD_TAGS = new Set([
@@ -578,7 +579,41 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return false;
 	}
 
-	function classifyElement(el) {
+	// ArkUI sliders need a finite interval and a discrete, representable step grid.
+	function rangeFields(el) {
+		if (tagOf(el) !== 'input' || inputTypeOf(el) !== 'range' || isSecretInput(el, 'range') ||
+			attrOf(el, 'list') !== null || (roleOf(el) && roleOf(el) !== 'slider') || attrOf(el, 'orient') === 'vertical' ||
+			attrOf(el, 'aria-orientation') === 'vertical' || isReadOnly(el)) return null;
+		function field(name, fallback) {
+			const raw = attrOf(el, name);
+			if (raw === null) return fallback;
+			return /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ? Number(raw) : NaN;
+		}
+		const min = field('min', 0), max = field('max', 100), step = field('step', 1);
+		const steps = (max - min) / step;
+		if (![min, max, step, steps].every(Number.isFinite) || !(min < max && step > 0) ||
+			!Number.isFinite(Math.fround(min)) || !Number.isFinite(Math.fround(max)) || !Number.isFinite(Math.fround(step)) ||
+			steps < 1 || steps > 100000 || Math.abs(steps - Math.round(steps)) > 1e-7 ||
+			Math.fround(min + step) === Math.fround(min) || Math.fround(max - step) === Math.fround(max)) return null;
+		const raw = el.value;
+		const value = typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
+		const fields = { kind: 'slider', min, max, step, value };
+		return rangeValue(fields, value) === null ? null : fields;
+	}
+
+	function rangeValue(fields, value) {
+		if (!Number.isFinite(value)) return null;
+		const index = Math.round((value - fields.min) / fields.step);
+		const end = Math.round((fields.max - fields.min) / fields.step);
+		if (index < 0 || index > end) return null;
+		const snapped = index === 0 ? fields.min : index === end ? fields.max :
+			Number((fields.min + index * fields.step).toPrecision(15));
+		// Slider callbacks can round decimal steps to float32.
+		const tolerance = Math.min(fields.step / 100, Math.max(1, Math.abs(value)) * 2e-7);
+		return Math.abs(value - snapped) <= tolerance ? snapped : null;
+	}
+
+	function classifyElement(el, projectRange) {
 		const tag = tagOf(el);
 		const roleRaw = (attrOf(el, 'role') || '').trim().toLowerCase().split(/\s+/)[0] || '';
 
@@ -589,7 +624,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (roleRaw === 'switch') return { kind: 'switch' };
 			if (type === 'checkbox') return { kind: 'checkbox' };
 			if (type === 'radio') return { kind: 'checkbox', flags: ['radio'] };
-			if (type === 'range') return { kind: 'unsupported', reason: 'slider' };
+			if (type === 'range') {
+				const fields = projectRange ? rangeFields(el) : null;
+				return fields || { kind: 'unsupported', reason: 'slider' };
+			}
 			if (type === 'image') return { kind: 'unsupported', reason: 'image' };
 			if (type === 'button' || type === 'submit' || type === 'reset') return { kind: 'button' };
 			if (type === 'text' || type === 'search' || type === 'email' || type === 'url' || type === 'tel' || type === 'number' || type === 'password') {
@@ -735,7 +773,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				const own = ownTextOf(el, 0);
 				if (own.length > 0 && own.length <= 120) return clipText(own);
 			}
-		} else if (kind === 'select' || kind === 'text-input' || kind === 'textarea') {
+		} else if (kind === 'slider' || kind === 'select' || kind === 'text-input' || kind === 'textarea') {
 			const near = nearbyLabelOf(el);
 			if (near.length > 0) return near;
 			if (kind === 'text-input' || kind === 'textarea') {
@@ -1030,6 +1068,12 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					node.selected = selectedValue;
 					if (selectedIndex >= 0) node.selectedIndex = selectedIndex;
 				}
+			} else if (kind === 'slider') {
+				label = resolveLabel(docRef, el, kind);
+				node.min = kindInfo.min;
+				node.max = kindInfo.max;
+				node.step = kindInfo.step;
+				node.value = kindInfo.value;
 			} else if (kind === 'text-input' || kind === 'textarea') {
 				label = resolveLabel(docRef, el, kind);
 				const type = tag === 'input' ? inputTypeOf(el) : '';
@@ -1208,7 +1252,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				collectLabelControls(el, controls, 0);
 				if (controls.length !== 1) return null;
 				const control = controls[0];
-				const info = classifyElement(control);
+				const info = classifyElement(control, projectionOn);
 				const kind = info !== null && info !== undefined && typeof info.kind === 'string' ? info.kind : 'button';
 				const label = resolveLabel(doc, control, kind);
 				const own = ownTextOf(el, 0);
@@ -1339,7 +1383,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			function walkElement(el, parentId, parentPath, counters, depth) {
 				if (aborted || el === null || el === undefined) return;
 				if (isHiddenElement(el, computedStyle)) return;
-				const info = classifyElement(el);
+				const info = classifyElement(el, projectionOn);
 				if (info.skip === true) return;
 				if (info.hard === true) {
 					if (projectionOn && (info.reason || '') === 'svg' && isDecorativeSvg(el, root)) return;
@@ -1420,7 +1464,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 						return;
 					}
 				}
-				if (projectionOn && (effective.kind === 'select' || effective.kind === 'text-input' ||
+				if (projectionOn && (effective.kind === 'slider' || effective.kind === 'select' || effective.kind === 'text-input' ||
 					effective.kind === 'textarea' || effective.kind === 'switch' || effective.kind === 'checkbox')) {
 					if (resolveLabel(doc, el, effective.kind).length === 0) {
 						emit('unsupported', el, { kind: 'unsupported', reason: 'missing-label' }, parentId, parentPath, counters, depth, '');
@@ -1953,13 +1997,14 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			if (type === 'toggle' && kind !== 'switch' && kind !== 'checkbox') return rejectAction(seq, 'action-kind-mismatch');
 			if (type === 'select' && kind !== 'select') return rejectAction(seq, 'action-kind-mismatch');
-			if ((type === 'input' || type === 'change') && kind !== 'text-input' && kind !== 'textarea' && kind !== 'select' &&
+			if ((type === 'input' || type === 'change') && kind !== 'slider' && kind !== 'text-input' && kind !== 'textarea' && kind !== 'select' &&
 				!(type === 'change' && (kind === 'switch' || kind === 'checkbox'))) {
 				return rejectAction(seq, 'action-kind-mismatch');
 			}
 			if ((type === 'focus' || type === 'blur') && !FOCUSABLE_KINDS.has(kind)) return rejectAction(seq, 'action-kind-mismatch');
 
 			let accepted = false;
+			let sliderTarget = null;
 			let reason = '';
 			if (type === 'click' || type === 'toggle') {
 				if (tagOf(el) === 'a' && isUnsafeHref(attrOf(el, 'href'))) reason = 'unsafe-link';
@@ -2000,7 +2045,17 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					}
 				}
 			} else if (type === 'input' || type === 'change') {
-				if (kind === 'select') {
+				if (kind === 'slider') {
+					const fields = rangeFields(el);
+					const value = fields && rangeValue(fields, action.value);
+					if (type !== 'input' || action.commit !== true || action.composing || action.focus || action.blur ||
+						value === null) return rejectAction(seq, 'invalid-value');
+					sliderTarget = value;
+					if (!nativeValueSetter(el, String(value))) return rejectAction(seq, 'dispatch-failed');
+					dispatchElementEvent(el, makeEvent('input', { bubbles: true }));
+					dispatchElementEvent(el, makeEvent('change', { bubbles: true }));
+					accepted = true;
+				} else if (kind === 'select') {
 					if (type === 'change' && action.value === undefined) {
 						dispatchElementEvent(el, makeEvent('change', { bubbles: true }));
 						accepted = true;
@@ -2078,8 +2133,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				scheduleFlush();
 				// A controlled field may synchronously restore its previous value. In that
 				// case the next diff is empty, so the acknowledgement must end the draft.
-				if (type === 'input' && action.composing !== true && (action.commit === true || action.blur === true) &&
-					!isSecretInput(el, inputTypeOf(el)) && el.value !== action.value) {
+				const replaced = sliderTarget !== null ? rangeFields(el)?.value !== sliderTarget :
+					type === 'input' && action.composing !== true && (action.commit === true || action.blur === true) &&
+					!isSecretInput(el, inputTypeOf(el)) && el.value !== action.value;
+				if (replaced) {
 					accepted = false;
 					reason = 'value-replaced';
 				}

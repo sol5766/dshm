@@ -175,6 +175,9 @@ interface CompatWireNode {
   state?: string[];
   secret?: boolean;
   options?: CompatWireOption[];
+  min?: number;
+  max?: number;
+  step?: number;
   value?: boolean | string | number;
 }
 
@@ -205,6 +208,7 @@ const COMPAT_KIND_PAIRS: string[] = [
   'button', 'button',
   'link', 'link',
   'switch', 'switch',
+  'slider', 'slider',
   'select', 'select',
   'text-input', 'text-input',
   'textarea', 'textarea',
@@ -285,6 +289,16 @@ function compatWireNode(raw: Object, hasChildren: boolean): CompatWireNode | und
       const value: string | undefined = getString(raw, 'value');
       if (value !== undefined) { node.value = value; }
     }
+  } else if (kind === 'slider') {
+    const value: number | undefined = getNumber(raw, 'value');
+    const min: number | undefined = getNumber(raw, 'min');
+    const max: number | undefined = getNumber(raw, 'max');
+    const step: number | undefined = getNumber(raw, 'step');
+    if (value === undefined || min === undefined || max === undefined || step === undefined) { return undefined; }
+    node.value = value;
+    node.min = min;
+    node.max = max;
+    node.step = step;
   } else if (kind === 'switch') {
     node.value = getBoolean(raw, 'checked') === true;
   } else if (kind === 'select') {
@@ -374,7 +388,9 @@ export function desktopCompatWireAction(action: CompatAction, surfaceId: string)
         return '';
       }
     } else {
-      if (typeof action.value !== 'string') { return ''; }
+      const slider: boolean = typeof action.value === 'number' && Number.isFinite(action.value) &&
+        action.commit === true && !action.composing && !action.focus && !action.blur;
+      if (!slider && typeof action.value !== 'string') { return ''; }
       wireType = 'input';
     }
   } else if (action.type === 'link' || action.type === 'retry') {

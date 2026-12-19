@@ -200,7 +200,8 @@ export struct CompatMirrorSurface {
   private emitNodeAction(nodeId: string, type: string, value?: boolean | string | number,
     phase?: string, source?: CompatNodeSlot): void {
     // 回执只影响原槽位上的该次提交，不写入跨桥 action。
-    const edit: CompatNodeSlot | undefined = type === 'edit' && typeof value === 'string' ? source : undefined;
+    const edit: CompatNodeSlot | undefined = type === 'edit' &&
+      (typeof value === 'string' || typeof value === 'number') ? source : undefined;
     const revision: number = edit?.editRevision ?? -1;
     const reject = (): void => {
       if (edit !== undefined && edit.editRevision === revision && this.slots.indexOf(edit) >= 0) {

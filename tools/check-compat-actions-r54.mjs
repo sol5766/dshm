@@ -884,6 +884,42 @@ async function testEditRejection(src, core) {
   mirror.slots = [slot];
   view.onNodeAction = (...args) => mirror.emitNodeAction(...args, slot);
   mirror.onCompatAction = (action, reject) => surface.compatMirrorAction(action, reject);
+  // Replay the actual Slider builder. Only release/click may cross the bridge.
+  let change, displayed;
+  const builder = {
+    width() { return this; }, enabled() { return this; }, accessibilityText() { return this; },
+    accessibilityDescription() { return this; }, onChange(fn) { change = fn; }
+  };
+  const SliderView = vm.runInNewContext(sanitizeTs('(class SliderView { ' +
+    extractMethod(src.view, 'private SliderControl(') + ' })'), {
+    SliderChangeMode: { End: 1, Click: 2 },
+    Slider: props => { displayed = props.value; return builder; }
+  });
+  const slider = new SliderView();
+  slot.numberValue = 0.25;
+  slider.slot = slot;
+  slider.emit = view.emit.bind(view);
+  slider.SliderControl();
+  const beforeMoves = surface.jsCalls.length;
+  change(0.5, 0);
+  assert.equal(surface.jsCalls.length, beforeMoves, 'must not send intermediate slider positions');
+  surface.jsResults.push(JSON.stringify({ ok: false, accepted: false, seq: mirror.outSeq + 1, reason: 'value-replaced' }));
+  change(0.75, 1);
+  slider.SliderControl();
+  assert.equal(displayed, 0.75);
+  await tick();
+  slider.SliderControl();
+  assert.equal(displayed, 0.25, 'rejected slider value must revert to the last snapshot');
+  surface.jsResults.push(JSON.stringify({ ok: true, accepted: true, seq: mirror.outSeq + 1 }));
+  change(0.5, 2);
+  await tick();
+  slider.SliderControl();
+  assert.equal(displayed, 0.5);
+  assert.equal(surface.jsCalls.length, beforeMoves + 2);
+  slot.numberValue = 0.625;
+  slot.editRevision++;
+  slider.SliderControl();
+  assert.equal(displayed, 0.625, 'normalized value must retire local slider state');
   const submit = (value, accepted) => {
     view.editing = true;
     view.onDraftChange(value);
@@ -1392,6 +1428,9 @@ const SELF_TEST_ARMS = [
   }],
   ['mirror-stale-diag-dropped', '[DIAG]', (s) => {
     s.mirror = s.mirror.replace("this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');", '');
+  }],
+  ['slider-rejected-no-reset', '[INPUT]', (s) => {
+    s.mirror = s.mirror.replace(" || typeof value === 'number') ? source", ") ? source");
   }],
   ['input-preedit-leaks', '[INPUT]', (s) => {
     s.view = s.view.replace('if (this.composing) { return; }', '');
