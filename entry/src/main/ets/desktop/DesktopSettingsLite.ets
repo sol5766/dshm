@@ -233,3 +233,254 @@ export function desktopSettingsLiteTimingLine(stage: string, offsetMs: number, d
   return line.length > DESKTOP_SETTINGS_LITE_TIMING_MAX_CHARS ?
     line.slice(0, DESKTOP_SETTINGS_LITE_TIMING_MAX_CHARS) : line;
 }
+
+// ───────────────────────── R58-1：lite 会话 cookie 预置（原生 token 换取） ─────────────────────────
+//
+// 核实宿主认证链路（dsh-host-authentication-token / dsh-host-webserver）：
+//   · `GET /?token=<launchToken>` 只允许根路径，303 + Set-Cookie（host-only、Path=/、HttpOnly、
+//     SameSite=Strict）；这是唯一会用 token 换取会话 cookie 的入口；
+//   · `/__dshm/settings-lite` 路由 `auth: 'required'`，webserver/authorize 只验 Cookie，
+//     不读 query token（token 拼在 lite 路由上既不能认证，还会被 token 钩子直接 401）。
+// 因此 lite 地址保持「同源 + 固定路径、不带 token / query」，由原生在同源根路径用 launch token
+// 换取会话 cookie，再经 WebCookieManager 写入 ArkWeb 共享存储（值绝不进日志 / URL）。
+
+/** R58-1：launch token 形状（宿主为 32 字节 base64url；只接受 URL 安全字符，16–256 字符）。 */
+function desktopSettingsLiteTokenShape(value: string): boolean {
+  if (value.length < 16 || value.length > 256) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code: number = value.charCodeAt(i);
+    const ok: boolean = (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) || code === 0x2d || code === 0x5f;
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** R58-1：lite 目标同源约束（先过既有 desktopSettingsLiteTarget）；返回 origin 或空串。 */
+function desktopSettingsLiteAuthOrigin(launchUrl: string, liteTarget: string): string {
+  if (!desktopSettingsLiteEnabled()) {
+    return '';
+  }
+  const normalized: string = desktopSettingsLiteTarget(liteTarget, launchUrl);
+  if (normalized.length === 0 || liteTarget.trim() !== normalized) {
+    return '';
+  }
+  const origin: string = desktopSettingsLiteOrigin(launchUrl);
+  if (origin.length === 0 || desktopSettingsLiteOrigin(liteTarget.trim()) !== origin) {
+    return '';
+  }
+  return origin;
+}
+
+/**
+ * R58-1：提取 launchUrl 里唯一的 launch token（http(s)、无内嵌凭据、根路径、单 `token` 参数、形状合法）。
+ * 返回值只能用于同源根路径的原生换取；绝不拼进 lite 地址或写入日志。
+ */
+export function desktopSettingsLiteLaunchToken(launchUrl: string): string {
+  const raw: string = launchUrl.trim();
+  if (raw.length === 0 || raw.length > 16384) {
+    return '';
+  }
+  try {
+    const parsed = url.URL.parseURL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return '';
+    }
+    if (parsed.pathname !== '/') {
+      return '';
+    }
+    const tokens: string[] = parsed.searchParams.getAll('token');
+    if (tokens.length !== 1 || !desktopSettingsLiteTokenShape(tokens[0])) {
+      return '';
+    }
+    return tokens[0];
+  } catch (_) {
+    return '';
+  }
+}
+
+/**
+ * R58-1：原生 token 换取地址（仅同源根路径 `GET /?token=`）；无 token / 非同源 / 形状非法返回空串
+ * （调用方不得启动 lite，必须回退带 token 的原完整页）。
+ */
+export function desktopSettingsLiteAuthExchangeUrl(launchUrl: string, liteTarget: string): string {
+  const origin: string = desktopSettingsLiteAuthOrigin(launchUrl, liteTarget);
+  if (origin.length === 0) {
+    return '';
+  }
+  const token: string = desktopSettingsLiteLaunchToken(launchUrl);
+  if (token.length === 0) {
+    return '';
+  }
+  return origin + '/?token=' + token;
+}
+
+/** R58-1：ArkWeb 会话 cookie 读写使用的同源根 URL（`origin + '/'`）；非同源 / 非法地址返回空串。 */
+export function desktopSettingsLiteAuthCookieUrl(launchUrl: string, liteTarget: string): string {
+  const origin: string = desktopSettingsLiteAuthOrigin(launchUrl, liteTarget);
+  return origin.length === 0 ? '' : origin + '/';
+}
+
+/** R58-1：单条 Set-Cookie 形状校验（仅宿主生成的 dsh-auth-* 会话 cookie）；返回 plain/secure/空串。 */
+function desktopSettingsLiteCookieShape(value: string): string {
+  const parts: string[] = value.split(';');
+  if (parts.length < 4) {
+    return '';
+  }
+  const pair: string = parts[0].trim();
+  const eq: number = pair.indexOf('=');
+  if (eq <= 0 || eq === pair.length - 1) {
+    return '';
+  }
+  const name: string = pair.substring(0, eq);
+  const payload: string = pair.substring(eq + 1);
+  if (name.length !== 52 || !name.startsWith('dsh-auth-')) {
+    return '';
+  }
+  for (let i = 9; i < name.length; i++) {
+    const code: number = name.charCodeAt(i);
+    const ok: boolean = (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) || code === 0x2d || code === 0x5f;
+    if (!ok) {
+      return '';
+    }
+  }
+  if (payload.length === 0 || payload.length > 2048) {
+    return '';
+  }
+  for (let i = 0; i < payload.length; i++) {
+    const code: number = payload.charCodeAt(i);
+    const ok: boolean = (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) || code === 0x2e || code === 0x2d || code === 0x5f;
+    if (!ok) {
+      return '';
+    }
+  }
+  let pathOk: boolean = false;
+  let httpOnly: boolean = false;
+  let sameSite: boolean = false;
+  let maxAge: boolean = false;
+  let secure: boolean = false;
+  for (let i = 1; i < parts.length; i++) {
+    const attr: string = parts[i].trim();
+    if (attr.length === 0) {
+      return '';
+    }
+    const lower: string = attr.toLowerCase();
+    if (lower === 'httponly') {
+      httpOnly = true;
+    } else if (lower === 'path=/') {
+      pathOk = true;
+    } else if (lower === 'samesite=strict') {
+      sameSite = true;
+    } else if (lower === 'secure') {
+      secure = true;
+    } else if (lower.startsWith('domain=')) {
+      return '';
+    } else if (lower.startsWith('max-age=')) {
+      const secs: number = Number(attr.substring(8));
+      if (!Number.isSafeInteger(secs) || secs <= 0) {
+        return '';
+      }
+      maxAge = true;
+    } else if (lower.startsWith('expires=')) {
+      // 宿主会话 cookie 的过期时间；形状由 host 生成，这里只放行。
+    } else {
+      return '';
+    }
+  }
+  if (!pathOk || !httpOnly || !sameSite || !maxAge) {
+    return '';
+  }
+  return secure ? 'secure' : 'plain';
+}
+
+/**
+ * R58-1：从原生 HTTP 响应头提取并校验唯一宿主会话 Set-Cookie；返回可交给 WebCookieManager 的
+ * `Set-Cookie` 字符串或空串（缺失 / 多条 / 属性不符 / 含控制字符一律拒绝）。
+ * @param header HttpResponse.header（键名大小写不敏感，值兼容 string / string[]）。
+ * @param cookies HttpResponse.cookies 兜底（仅当 header 无 set-cookie 时使用）。
+ * @param cookieUrl 同源根 URL（`origin + '/'`）。
+ */
+export function desktopSettingsLiteSessionCookie(header: Object | undefined, cookies: string,
+  cookieUrl: string): string {
+  const rawUrl: string = typeof cookieUrl === 'string' ? cookieUrl.trim() : '';
+  if (rawUrl.length === 0 || rawUrl.length > 4096) {
+    return '';
+  }
+  let root: string = '';
+  try {
+    const parsed = url.URL.parseURL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (!parsed.hostname || parsed.username || parsed.password || parsed.pathname !== '/' ||
+      parsed.search.length > 0 || parsed.hash.length > 0) {
+      return '';
+    }
+    const origin: string = parsed.origin;
+    if (origin.length === 0 || origin === 'null') {
+      return '';
+    }
+    root = origin + '/';
+  } catch (_) {
+    return '';
+  }
+  const raw: string[] = [];
+  if (header !== undefined && header !== null && typeof header === 'object') {
+    const holder: Record<string, Object> = header as Record<string, Object>;
+    const keys: string[] = Object.keys(holder);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() !== 'set-cookie') {
+        continue;
+      }
+      const value: Object = holder[keys[i]];
+      if (typeof value === 'string') {
+        raw.push(value as string);
+      } else if (Array.isArray(value)) {
+        const list: Object[] = value as Object[];
+        for (let j = 0; j < list.length; j++) {
+          if (typeof list[j] === 'string') {
+            raw.push(list[j] as string);
+          }
+        }
+      }
+    }
+  }
+  if (raw.length === 0 && typeof cookies === 'string' && cookies.trim().length > 0) {
+    const lines: string[] = cookies.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].trim().length > 0) {
+        raw.push(lines[i].trim());
+      }
+    }
+  }
+  if (raw.length !== 1) {
+    return '';
+  }
+  const candidate: string = raw[0].trim();
+  if (candidate.length === 0 || candidate.length > 4096) {
+    return '';
+  }
+  for (let i = 0; i < candidate.length; i++) {
+    const code: number = candidate.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return '';
+    }
+  }
+  const mode: string = desktopSettingsLiteCookieShape(candidate);
+  if (mode.length === 0) {
+    return '';
+  }
+  if (root.startsWith('http://') && mode === 'secure') {
+    return '';
+  }
+  return candidate;
+}

@@ -1430,3 +1430,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：3 新 gate 登记；全量 **718 步/734 调用，708 通过/10 环境基线（R57 零新增）**；inventory 721/410/474；6 `.ets` 0 error；核心 sha `c1342d3d…`；构建 default 35.432s、phone 16.958s，Host 7813→7824；身份 git 恢复默认。
 - **仍开放**：lite 真机载入根本原因（最高优先）、dsh-hooks 真机、R57-3 视觉真机、输入/IME/旋转等。
 - **证据**：`dist/acceptance/20261219-r57-*`、`20261219-r57-device/`、`agent-tasks-r57/`。
+
+### 2026-12-19 第 58 轮（新目标第 8 轮，续一百三十七）：lite 认证链根因确认与 cookie 预交换修复（待真机验证）
+
+- **根因（host 探测）**：`hdc fport` 直连设备 host `/__dshm/settings-lite` 无 cookie 得 **401**；host 认证链只在根路径 `GET /?token=` 以 launch token 换会话 cookie，其余路径只认 Cookie；lite URL 设计不带 token（security/契约），ArkWeb 收到 401 不触发 `page.begin`，所以 R56/R57 表现为 8s 无 page.begin→timeout→full fallback。
+- **R58-1 修复**：`DesktopSettingsLite.ets` 新增 token 形状/同源/canonical target 唯一 token 提取与 Set-Cookie 形状校验；`DesktopNativePluginSurface.ets` 首次 lite 导航前用根路径 GET token 换 host-only `dsh-auth-*` cookie，校验单条后 `WebCookieManager` 写入并回读，再 loadSurface；任何 stage 失败 `auth-<enum>` 回退 full URL；日志不输出 token/cookie/URL；R57-1 可见后 8s/默认 lite/回退保留；hostcore 未改无需重打。
+- **验证**：新 gate `check-lite-auth-r58` 登记；全量 **720 步/736 调用，710 通过/10 环境基线（R58 零新增）**；inventory 723/411/475；2 `.ets` 0 error；构建 default 31.736s、phone 14.800s，Host 7838→7844。**真机 auth 成功未验证**：安装后设置入口/窗口状态变化，未能进入 DevEco 分区，未抓到 `DshLiteAuth`/`surface.lite.page.begin`；下一轮重新在正常设置入口验证。
+- **仍开放**：lite auth 真机结果、R57-2 dsh-hooks 真机、R57-3/UI 逐屏、其它性能/UI 项。
+- **证据**：`dist/acceptance/20261219-r58-*`、`20261219-r58-device/`、`agent-tasks-r58/`。

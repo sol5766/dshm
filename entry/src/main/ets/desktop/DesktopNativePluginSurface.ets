@@ -1,4 +1,5 @@
 import { webview } from '@kit.ArkWeb';
+import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { KeyCode } from '@kit.InputKit';
 import { url, util } from '@kit.ArkTS';
@@ -15,8 +16,10 @@ import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, DESKTOP_SETTINGS_LITE_TIMING_BUDGET,
-  desktopSettingsLiteEnabled, desktopSettingsLiteReason, desktopSettingsLiteTarget,
-  desktopSettingsLiteTimingLine, desktopSettingsLiteTimingStage } from './DesktopSettingsLite';
+  desktopSettingsLiteAuthCookieUrl, desktopSettingsLiteAuthExchangeUrl,
+  desktopSettingsLiteEnabled, desktopSettingsLiteReason, desktopSettingsLiteSessionCookie,
+  desktopSettingsLiteTarget, desktopSettingsLiteTimingLine, desktopSettingsLiteTimingStage
+} from './DesktopSettingsLite';
 import { CompatMirrorSurface } from './CompatMirrorSurface';
 import { compatIdleTree } from './CompatUiProtocol';
 import type { CompatAction, CompatTree } from './CompatUiProtocol';
@@ -33,6 +36,11 @@ import {
   desktopCompatUnsubscribeScript,
   desktopCompatWireAction
 } from './DesktopCompatRuntimeCoordinator';
+
+/** R58-1：lite 会话 cookie 原生换取（同源根路径 `GET /?token=`）的连接 / 读取上限，短于 8s 期限。 */
+const LITE_AUTH_TIMEOUT_MS: number = 2500;
+/** R58-1：token 换取响应正文上限（正常仅 303 空体；防止异常响应拉大内存）。 */
+const LITE_AUTH_BODY_LIMIT: number = 4096;
 
 /**
  * 原生设置里的「原始插件接口」宿主（DesktopNativePluginSurface）。
@@ -2857,6 +2865,14 @@ export struct DesktopNativePluginSurface {
    * 期限、不导航；等 `onVisibleAreaChange` 真正可见后再以可见时刻为 t=0 重新武装并加载。
    */
   private liteSettingsDeferred: boolean = false;
+  /**
+   * R58-1：lite 入口首次导航前的会话 cookie 预置状态。
+   * `liteAuthPending === true` 时 loadSurface 暂不导航（等原生换取并写入同源 cookie）；
+   * `liteAuthFailure` 非空（枚举）时直接走既有回退原地址；`liteAuthSerial` 让 restart 后的迟到结果作废。
+   */
+  private liteAuthPending: boolean = false;
+  private liteAuthFailure: string = '';
+  private liteAuthSerial: number = 0;
   /** R51-4：最近一次回退原因（已净化，只用于避免重复上报与排障日志）。 */
   private liteSettingsFallbackLogged: string = '';
   /**
@@ -4260,6 +4276,10 @@ export struct DesktopNativePluginSurface {
     this.liteSettingsAttempt = false;
     this.liteSettingsDeferred = false;
     this.liteTimingSession = false;
+    // R58-1：作废上一轮在途 cookie 预置（restart / 回退 / 超时后迟到结果不得再触碰本轮）。
+    this.liteAuthSerial++;
+    this.liteAuthPending = false;
+    this.liteAuthFailure = '';
     if (this.beforeReceiptTimer >= 0) { this.publishNodeBeforeSizes([]); }
     this.userBeforePending = false;
     this.withdrawShell();
@@ -4465,6 +4485,7 @@ export struct DesktopNativePluginSurface {
     // R51-4：设置常驻 C（同源共享存储）在特征开关开启且未回退过时优先走 lite 入口；
     // 其余模式 / 地址为空 / 非同源 / 已回退 → 原地址，行为与 R50 一致。
     const liteTarget: string = this.liteSettingsTarget();
+    this.startLiteSettingsAuth(this.revision, liteTarget);
     if (liteTarget.length > 0) {
       this.liteSettingsAttempt = true;
       this.shellUrl = liteTarget;
@@ -4617,6 +4638,126 @@ export struct DesktopNativePluginSurface {
     if (this.liteSettingsTimer >= 0) {
       clearTimeout(this.liteSettingsTimer);
       this.liteSettingsTimer = -1;
+    }
+  }
+
+  /**
+   * R58-1：lite 入口首次导航前预置同源会话 cookie。
+   * 根因：宿主 `/__dshm/settings-lite` 为 `auth: 'required'`，webserver/authorize 只认会话 cookie；
+   * token 只在根路径 `GET /?token=` 被换成 cookie（拼到 lite 路由既不认证也会被 token 钩子拒绝）。
+   * 这里原生在同源根路径用 launch token 换取 Set-Cookie，再写入 ArkWeb 共享存储；token 不进 URL/日志。
+   * 失败（无 token / 非同源 / 换取失败 / cookie 非法）一律保留既有回退原完整页（原地址本就带 token）。
+   */
+  private startLiteSettingsAuth(revision: number, liteTarget: string): void {
+    if (liteTarget.length === 0) { return; }
+    const exchangeUrl: string = desktopSettingsLiteAuthExchangeUrl(this.launchUrl, liteTarget);
+    const cookieUrl: string = desktopSettingsLiteAuthCookieUrl(this.launchUrl, liteTarget);
+    if (exchangeUrl.length === 0 || cookieUrl.length === 0) {
+      this.liteAuthPending = false;
+      this.liteAuthFailure = 'token';
+      this.noteLiteAuth('token', 0);
+      return;
+    }
+    this.liteAuthPending = true;
+    this.liteAuthFailure = '';
+    const serial: number = this.liteAuthSerial;
+    this.seedLiteSettingsAuth(serial, revision, exchangeUrl, cookieUrl, liteTarget).catch((): void => {
+      this.finishLiteSettingsAuth(serial, revision, liteTarget, false, 'network');
+    });
+  }
+
+  /** R58-1：cookie 预置批次是否仍属于当前这一轮（restart / 回退 / 超时 / 销毁后立即作废）。 */
+  private liteAuthCurrent(serial: number, revision: number): boolean {
+    return this.alive && this.liteSettingsAttempt && serial === this.liteAuthSerial &&
+      revision === this.revision && this.shellUrl.length > 0;
+  }
+
+  /** R58-1：固定枚举 + 数值状态码诊断（绝不输出 token / cookie / URL / 请求头）。 */
+  private noteLiteAuth(outcome: string, status: number): void {
+    const stage: string = desktopSettingsLiteReason(outcome);
+    const code: number = status >= 100 && status <= 999 ? status : 0;
+    hilog.info(0x0D5A, 'DshLiteAuth',
+      'settings lite auth stage=%{public}s status=%{public}d revision=%{public}d',
+      stage.length > 0 ? stage : 'unknown', code, this.revision);
+  }
+
+  /**
+   * R58-1：原生同源换取会话 cookie 并写入 ArkWeb（`maxRedirects: 0` 不跟随 303，避免拉完整页）。
+   * 若 ArkWeb 已有同源 cookie 则随换取请求带上，让宿主按「续期」复用既有登录而非新建浏览器会话。
+   */
+  private async seedLiteSettingsAuth(serial: number, revision: number, exchangeUrl: string,
+    cookieUrl: string, liteTarget: string): Promise<void> {
+    const request: http.HttpRequest = http.createHttp();
+    let outcome: string = 'network';
+    let status: number = 0;
+    try {
+      const header: Record<string, string> = { 'accept': 'text/html' };
+      try {
+        if (webview.WebCookieManager.isCookieAllowed()) {
+          const stored: string = webview.WebCookieManager.fetchCookieSync(cookieUrl, false);
+          if (typeof stored === 'string' && stored.length > 0 && stored.length <= 8192) {
+            header['cookie'] = stored;
+          }
+        }
+      } catch (_) {
+        // ArkWeb 尚无同源 cookie：以空 Cookie 换取（宿主会新建一份浏览器登录会话）。
+      }
+      const options: http.HttpRequestOptions = {
+        method: http.RequestMethod.GET,
+        header: header,
+        connectTimeout: LITE_AUTH_TIMEOUT_MS,
+        readTimeout: LITE_AUTH_TIMEOUT_MS,
+        expectDataType: http.HttpDataType.STRING,
+        usingCache: false,
+        maxRedirects: 0
+      };
+      options.maxLimit = LITE_AUTH_BODY_LIMIT;
+      const response: http.HttpResponse = await request.request(exchangeUrl, options);
+      if (!this.liteAuthCurrent(serial, revision)) { return; }
+      status = response.responseCode as number;
+      if (status !== 303) {
+        outcome = 'exchange';
+      } else {
+        const cookies: string = typeof response.cookies === 'string' ? response.cookies as string : '';
+        const cookie: string = desktopSettingsLiteSessionCookie(response.header, cookies, cookieUrl);
+        if (cookie.length === 0) {
+          outcome = 'cookie';
+        } else if (!webview.WebCookieManager.isCookieAllowed()) {
+          outcome = 'cookie-blocked';
+        } else {
+          try {
+            webview.WebCookieManager.configCookieSync(cookieUrl, cookie, false, true);
+            const stored: string = webview.WebCookieManager.fetchCookieSync(cookieUrl, false);
+            outcome = typeof stored === 'string' && stored.indexOf('dsh-auth-') >= 0 ? 'ready' : 'verify';
+          } catch (_) {
+            outcome = 'write';
+          }
+        }
+      }
+    } catch (_) {
+      outcome = 'network';
+    } finally {
+      try { request.destroy(); } catch (_) {}
+    }
+    if (!this.liteAuthCurrent(serial, revision)) { return; }
+    this.noteLiteAuth(outcome, status);
+    this.finishLiteSettingsAuth(serial, revision, liteTarget, outcome === 'ready', outcome);
+  }
+
+  /** R58-1：cookie 预置收尾：成功则重新进入既有 loadSurface；失败则按既有 lite 回退路径回原完整页。 */
+  private finishLiteSettingsAuth(serial: number, revision: number, liteTarget: string,
+    ok: boolean, reason: string): void {
+    if (!this.liteAuthCurrent(serial, revision)) { return; }
+    this.liteAuthPending = false;
+    if (ok) {
+      this.liteAuthFailure = '';
+      if (!this.liteSettingsDeferred) { this.loadSurface(); }
+      return;
+    }
+    const clean: string = desktopSettingsLiteReason(reason);
+    this.liteAuthFailure = clean.length > 0 ? clean : 'failed';
+    if (!this.liteSettingsDeferred) {
+      this.tryLiteSettingsFallback('auth-' + this.liteAuthFailure);
     }
   }
 
@@ -5331,6 +5472,13 @@ export struct DesktopNativePluginSurface {
     // R57-1：Visibility.None 预挂期间的 lite 先不 loadUrl（ArkWeb 不渲染，导航会被吞）；
     // 可见后由 resumeDeferredLiteSettings() 重新武装期限再进这里。
     if (this.liteSettingsDeferred) { return; }
+    // R58-1：cookie 预置在途先不导航；完成后由 finishLiteSettingsAuth 重新进入这里。
+    if (this.liteSettingsAttempt && this.liteAuthPending === true) { return; }
+    // R58-1：预置失败（无 token / 非同源 / 换取或写入失败）→ 直接走既有 lite 回退原完整页。
+    if (this.liteSettingsAttempt && typeof this.liteAuthFailure === 'string' && this.liteAuthFailure.length > 0) {
+      this.tryLiteSettingsFallback('auth-' + this.liteAuthFailure);
+      return;
+    }
     const revision = this.revision;
     this.compatShadowLoadDiag?.(`start lite=${this.liteSettingsAttempt ? 1 : 0} rev=${revision}` +
       ` state=${this.surfaceState} shellLen=${this.shellUrl.length}`);
