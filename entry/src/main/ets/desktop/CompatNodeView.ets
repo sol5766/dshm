@@ -43,7 +43,7 @@ import {
  */
 @Observed
 export class CompatNodeSlot {
-  /** 稳定行键：`id|kind`（kind 变了才换组件）。 */
+  /** 同一 surface 世代内按 id 和 kind 复用行组件。 */
   key: string = '';
   id: string = '';
   kind: string = '';
@@ -52,6 +52,8 @@ export class CompatNodeSlot {
   description: string = '';
   boolValue: boolean = false;
   textValue: string = '';
+  // 每次提交、拒绝和权威值变化都使旧草稿失效，防止 A → B → A 时旧值重现。
+  editRevision: number = 0;
   numberValue: number = 0;
   options: CompatNodeOption[] = [];
   placeholder: string = '';
@@ -110,7 +112,7 @@ export class CompatNodeSlot {
       nextNumber = value;
     }
     if (this.boolValue !== nextBool) { this.boolValue = nextBool; }
-    if (this.textValue !== nextText) { this.textValue = nextText; }
+    if (this.textValue !== nextText) { this.textValue = nextText; this.editRevision++; }
     if (this.numberValue !== nextNumber) { this.numberValue = nextNumber; }
     if (!compatSameOptions(this.options, node.options)) {
       this.options = compatCloneOptions(node.options);
@@ -198,6 +200,7 @@ export struct CompatNodeView {
   /** R54-1：已提交但尚未被树回执确认的草稿（等待树值时保持显示，避免提交后回跳/丢字）。 */
   @State private pending: boolean = false;
   private pendingBase: string = '';
+  private pendingRevision: number = -1;
   private focused: boolean = false;
 
   private emit(type: string, value?: boolean | string | number, phase?: string): void {
@@ -208,7 +211,7 @@ export struct CompatNodeView {
     if (this.editing) {
       return this.draft;
     }
-    if (this.pending && this.slot.textValue === this.pendingBase) {
+    if (this.pending && this.slot.textValue === this.pendingBase && this.pendingRevision === this.slot.editRevision) {
       return this.draft;
     }
     return this.slot.textValue;
@@ -219,7 +222,7 @@ export struct CompatNodeView {
       return;
     }
     this.focused = true;
-    if (this.pending && this.slot.textValue !== this.pendingBase) {
+    if (this.pending && (this.slot.textValue !== this.pendingBase || this.pendingRevision !== this.slot.editRevision)) {
       this.pending = false;
       this.pendingBase = '';
     }
@@ -246,6 +249,8 @@ export struct CompatNodeView {
     if (changed) {
       this.pending = true;
       this.pendingBase = this.slot.textValue;
+      this.slot.editRevision++;
+      this.pendingRevision = this.slot.editRevision;
       this.emit('edit', this.draft, blur ? 'blur' : 'commit');
     } else if (blur && this.focused && this.slot.isEditable()) {
       // 值未变化仍需把原生失焦同步给页面（页面可能依赖 onBlur 校验/收起浮层）。
@@ -312,7 +317,7 @@ export struct CompatNodeView {
     if (this.slot.semantic === 'danger') {
       return $r('app.color.desktop_state_error_primary');
     }
-    return $r('app.color.workspace_border');
+    return $r('app.color.desktop_hairline_l3');
   }
 
   private padTop(): number {
@@ -535,7 +540,7 @@ export struct CompatNodeView {
     .constraintSize({ minWidth: 96, maxWidth: 240 })
     .padding({ left: Sp.M, right: Sp.M })
     .borderRadius(Radius.M)
-    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.workspace_border') })
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
     .systemMaterial(controlMaterial())
     .opacity(1)
     .enabled(this.slot.isEditable() && this.slot.options.length > 0)
@@ -559,7 +564,7 @@ export struct CompatNodeView {
       .borderRadius(Radius.M)
       .backgroundColor($r('app.color.desktop_surface_layer1'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
-        $r('app.color.desktop_state_error_primary') : $r('app.color.workspace_border') })
+        $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
       .constraintSize({ minWidth: 120, maxWidth: 200 })
       .padding({ left: Sp.M, right: Sp.M })
       .enabled(this.slot.isEditable())
@@ -591,7 +596,7 @@ export struct CompatNodeView {
       .borderRadius(Radius.M)
       .backgroundColor($r('app.color.desktop_surface_layer1'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
-        $r('app.color.desktop_state_error_primary') : $r('app.color.workspace_border') })
+        $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
       .constraintSize({ minWidth: 160, maxWidth: 240 })
       .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
       .enabled(this.slot.isEditable())
@@ -766,7 +771,7 @@ export struct CompatNodeView {
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_primary'))
           .backgroundColor(Color.Transparent)
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.workspace_border') })
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
           .padding({ left: Sp.M, right: Sp.M })
           .borderRadius(Radius.M)
           .enabled(this.slot.isEditable())
@@ -784,7 +789,7 @@ export struct CompatNodeView {
           .fontSize(Fs.SECONDARY)
           .fontColor($r('app.color.desktop_state_business_primary'))
           .backgroundColor(Color.Transparent)
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.workspace_border') })
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
           .padding({ left: Sp.M, right: Sp.M })
           .borderRadius(Radius.M)
           .enabled(this.slot.isEditable())

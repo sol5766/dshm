@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
+  mirror: 'entry/src/main/ets/desktop/CompatNodeView.ets',
   plugin: 'entry/src/main/ets/desktop/DesktopPluginSettings.ets',
   pane: 'entry/src/main/ets/view/SettingsPane.ets',
 };
@@ -165,11 +166,28 @@ export function judge(data) {
   need('LEGACY-GONE', pane.includes("Divider().color($r('app.color.desktop_hairline_l2'))"),
     'SettingsPane compatibilitySection 既有 l2 分隔线回归');
 
+  const mirror = executableCode(data.mirror ?? '');
+  const inputs = sliceBetween(mirror, 'private SelectControl()', ['private SliderControl()']);
+  const buttons = mirror.replace(inputs, '');
+  need('MIRROR', !mirror.includes('workspace_border'), '镜像仍使用旧 workspace_border');
+  need('MIRROR', count(inputs, 'app.color.desktop_hairline_l4') === 3 &&
+    count(inputs, 'app.color.desktop_state_error_primary') === 2, '选择与文本输入框应使用 l4，保留无效态错误色');
+  need('MIRROR', count(buttons, 'app.color.desktop_hairline_l3') === 3, '镜像普通按钮和两个回退按钮应使用 l3');
   return fails;
 }
 
 function selfTest(data) {
   const arms = [
+    {
+      name: '镜像普通按钮误换 l4',
+      expect: /\[MIRROR\]/,
+      mutate: (d) => ({ mirror: d.mirror.replace('desktop_hairline_l3', 'desktop_hairline_l4') }),
+    },
+    {
+      name: '镜像输入框回退旧描边',
+      expect: /\[MIRROR\]/,
+      mutate: (d) => ({ mirror: d.mirror.replace('desktop_hairline_l4', 'workspace_border') }),
+    },
     {
       name: '旧描边：重试钮回退 workspace_border',
       expect: /\[RETRY-OUTLINE\]/,

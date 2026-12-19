@@ -3437,7 +3437,7 @@ export struct DesktopNativePluginSurface {
   }
 
   /** 镜像动作 → 既有兼容桥（hostcore dispatchAction wire JSON）→ 同一 C 文档内执行。 */
-  private compatMirrorAction(action: CompatAction): void {
+  private compatMirrorAction(action: CompatAction, reject?: () => void): void {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
     const typeTag0: string = this.compatDiagTag(action.type);
     const nodeTag0: string = action.nodeId.length > 0 ? this.compatDiagTag(action.nodeId) : '-';
@@ -3448,15 +3448,18 @@ export struct DesktopNativePluginSurface {
     if (!this.compatSubscribed || !this.alive || !this.readyDoc || !this.controllerAttached) {
       const why: string = !this.compatSubscribed ? 'not-subscribed' :
         (!this.alive ? 'not-alive' : (!this.readyDoc ? 'doc-not-ready' : 'controller-detached'));
+      reject?.();
       this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag} reason=${why}`);
       return;
     }
     if (this.origin.length === 0 || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
+      reject?.();
       this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag} reason=origin-mode`);
       return;
     }
     if (action.surfaceId !== this.compatSubscribeSurfaceId ||
       action.surfaceId !== this.compatShadowSurfaceId) {
+      reject?.();
       this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag}` +
         ` reason=surface-mismatch sid=${this.compatDiagTag(action.surfaceId)}` +
         ` sub=${this.compatDiagTag(this.compatSubscribeSurfaceId)}`);
@@ -3469,6 +3472,7 @@ export struct DesktopNativePluginSurface {
     }
     const wire: string = desktopCompatWireAction(action, this.compatShadowSurfaceId);
     if (wire.length === 0) {
+      reject?.();
       this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag} reason=wire-empty`);
       this.compatSurfaceFallback('action-invalid');
       return;
@@ -3519,9 +3523,10 @@ export struct DesktopNativePluginSurface {
         const seq: number = getNumber(parsed, 'seq') ?? 0;
         this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seq}` +
           ` ok=${ok ? 1 : 0} accepted=${accepted ? 1 : 0} reason=${reasonTag} len=${result.length}`);
+        if (!accepted || !ok || seq !== seqTag) { reject?.(); }
         if (!accepted) {
           // R54-1：hostcore 协议/环境类拒绝（节点失配、动作不支持、origin 变化等）→ 整面回退 C 可见；
-          // 普通业务拒绝（disabled / stale-node 等）只记日志，等下一次树/patch 纠正。
+          // 普通业务拒绝（disabled / stale-node 等）撤销对应提交的等待态。
           if (reason === 'origin-changed' || reason === 'invalid-node' || reason === 'invalid-action' ||
             reason === 'unsupported-action' || reason === 'unsupported-node' || reason === 'action-kind-mismatch') {
             this.compatActionDiag(`surface.action.fallback type=${typeTag} node=${nodeTag} seq=${seq}` +
@@ -10283,7 +10288,9 @@ export struct DesktopNativePluginSurface {
             CompatMirrorSurface({
               mirrorEnabled: true,
               tree: this.compatShadowTree,
-              onCompatAction: (action: CompatAction): void => { this.compatMirrorAction(action); },
+              onCompatAction: (action: CompatAction, reject?: () => void): void => {
+                this.compatMirrorAction(action, reject);
+              },
               onCompatFallback: (reason: string): void => { this.compatSurfaceFallback(`mirror:${reason}`); },
               onCompatMirrorRender: (rows: number, firstKind: string, status: string, enabled: boolean): void => {
                 this.compatMirrorRenderChanged(rows, firstKind, status, enabled);

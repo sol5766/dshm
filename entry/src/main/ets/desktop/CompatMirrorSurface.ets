@@ -43,7 +43,7 @@ export struct CompatMirrorSurface {
   /** 显式开关；默认 false（见 COMPAT_UI_MIRROR_DEFAULT_ENABLED）。 */
   @Prop @Watch('onSourceChanged') mirrorEnabled: boolean = COMPAT_UI_MIRROR_DEFAULT_ENABLED;
   /** 原生 → 影子运行时的 typed action 出口（由上层注入，默认空操作）。 */
-  onCompatAction: (action: CompatAction) => void = () => {
+  onCompatAction: (action: CompatAction, reject?: () => void) => void = () => {
   };
   /** unsupported / error（或用户点“原版打开”）时通知上层回退 WebView。 */
   onCompatFallback: (reason: string) => void = () => {
@@ -175,7 +175,7 @@ export struct CompatMirrorSurface {
       let slot: CompatNodeSlot | undefined = this.slotByKey.get(key);
       if (slot === undefined) {
         slot = new CompatNodeSlot();
-        slot.key = key;
+        slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;
         this.slotByKey.set(key, slot);
       }
       slot.applyRow(row);
@@ -198,16 +198,28 @@ export struct CompatMirrorSurface {
 
   /** 渲染器动作 → 上层注入的 typed action（不直接访问 hostcore/DOM）。 */
   private emitNodeAction(nodeId: string, type: string, value?: boolean | string | number,
-    phase?: string): void {
+    phase?: string, source?: CompatNodeSlot): void {
+    // 回执只影响原槽位上的该次提交，不写入跨桥 action。
+    const edit: CompatNodeSlot | undefined = type === 'edit' && typeof value === 'string' ? source : undefined;
+    const revision: number = edit?.editRevision ?? -1;
+    const reject = (): void => {
+      if (edit !== undefined && edit.editRevision === revision && this.slots.indexOf(edit) >= 0) {
+        edit.editRevision++;
+      }
+    };
+    if (source !== undefined && this.slots.indexOf(source) < 0) { return; }
     if (!this.mirrorEnabled) {
+      reject();
       this.onCompatActionDiag('drop', type, nodeId, 0, 'disabled');
       return;
     }
     if (this.tree.status !== 'ready' || this.tree.surfaceId.length === 0) {
+      reject();
       this.onCompatActionDiag('drop', type, nodeId, 0, 'tree-not-ready');
       return;
     }
     if (!this.liveIds.has(nodeId)) {
+      reject();
       this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');
       return;
     }
@@ -226,7 +238,7 @@ export struct CompatMirrorSurface {
     }
     this.onCompatActionDiag('emit', type, nodeId, this.outSeq, phase ?? '-');
     this.onCompatAction(compatMakeAction(this.tree.surfaceId, this.outSeq, nodeId, type, value,
-      undefined, flags));
+      undefined, flags), edit !== undefined ? reject : undefined);
   }
 
   build() {
@@ -247,7 +259,7 @@ export struct CompatMirrorSurface {
               slot: slot,
               onNodeAction: (nodeId: string, type: string, value?: boolean | string | number,
                 phase?: string): void => {
-                this.emitNodeAction(nodeId, type, value, phase);
+                this.emitNodeAction(nodeId, type, value, phase, slot);
               }
             })
           }, (slot: CompatNodeSlot): string => slot.key)

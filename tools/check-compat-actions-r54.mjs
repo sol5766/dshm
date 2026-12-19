@@ -22,6 +22,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
+import assert from 'node:assert/strict';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -622,6 +623,9 @@ function validateStatic(src, problems) {
   '[INPUT]', 'commitEdit 必须区分 commit/blur，空改动 blur 也回送失焦');
   check(extractMethod(view, 'private displayText(').includes('this.pending && this.slot.textValue === this.pendingBase'),
     '[INPUT]', 'displayText 缺少 pending 树回执等待（提交后回跳/丢字）');
+  check(view.includes('this.textValue = nextText; this.editRevision++;') &&
+    mirror.includes('slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;'),
+  '[INPUT]', '权威值变化或 surface 世代替换必须使旧草稿失效');
   const switchCtl = sliceBetween(view, 'private SwitchControl() {', '\n  @Builder\n  private SelectControl()');
   check(switchCtl.includes("this.emit('toggle', on);"), '[INPUT]', 'Switch 必须回发 toggle');
   check(view.includes("this.emit('select', option.value);"), '[INPUT]', 'Select 必须回发 select 选项值');
@@ -648,12 +652,12 @@ function validateStatic(src, problems) {
   check(mirror.includes('onCompatActionDiag: (stage: string, type: string, nodeId: string, seq: number, reason: string) => void'),
     '[MIRROR]', 'CompatMirrorSurface 缺少有界动作诊断回调');
   check(mirror.includes('onNodeAction: (nodeId: string, type: string, value?: boolean | string | number,\n                phase?: string): void => {') &&
-    mirror.includes('this.emitNodeAction(nodeId, type, value, phase);'),
+    mirror.includes('this.emitNodeAction(nodeId, type, value, phase, slot);'),
   '[MIRROR]', 'CompatMirrorSurface 未把 phase 传给 emitNodeAction');
 
   // ── SURFACE：发送/丢弃/结果日志与回退 ──
   const actionMethod = extractMethod(surface, 'private compatMirrorAction(');
-  check(actionMethod.startsWith('private compatMirrorAction(action: CompatAction): void {\n    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }'),
+  check(actionMethod.startsWith('private compatMirrorAction(action: CompatAction, reject?: () => void): void {\n    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }'),
     '[SCOPE]', 'compatMirrorAction 首行必须保留 flag 守卫');
   check(actionMethod.includes('surface.action.recv type=${typeTag} node=${nodeTag} seq=${seqTag}') &&
     actionMethod.includes('surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag}') &&
@@ -833,10 +837,61 @@ function loadSurfaceHarness(surfaceSrc, core) {
   return factory;
 }
 
+// Exercise the view → mirror → surface path, including a rejection without a new DOM patch.
+async function testEditRejection(src, core) {
+  const methods = ['emit', 'displayText', 'beginEdit', 'onDraftChange', 'commitEdit']
+    .map(name => extractMethod(src.view, 'private ' + name + '(')).join('\n');
+  const View = vm.runInNewContext(sanitizeTs('(class View { ' + methods + ' })'));
+  const Mirror = loadMirrorHarness(src.mirror, core.protocol);
+  const Surface = loadSurfaceHarness(src.surface, core);
+  const view = new View(), mirror = new Mirror(), surface = new Surface();
+  const slot = { id: 'inp1', textValue: 'base', editRevision: 0, isEditable: () => true };
+  view.slot = slot;
+  mirror.slots = [slot];
+  view.onNodeAction = (...args) => mirror.emitNodeAction(...args, slot);
+  mirror.onCompatAction = (action, reject) => surface.compatMirrorAction(action, reject);
+  const submit = (value, accepted) => {
+    view.editing = true;
+    view.onDraftChange(value);
+    surface.jsResults.push(JSON.stringify({ ok: accepted, accepted, seq: mirror.outSeq + 1,
+      reason: accepted ? '' : 'read-only' }));
+    view.commitEdit(false);
+    assert.equal(view.displayText(), value);
+  };
+  submit('拒绝', false);
+  await tick();
+  assert.equal(view.displayText(), 'base');
+  submit('first', false);
+  submit('second', true);
+  await tick();
+  assert.equal(view.displayText(), 'second', 'late rejection must not clear a newer draft');
+  slot.textValue = 'normalized';
+  slot.editRevision++;
+  assert.equal(view.displayText(), 'normalized');
+  slot.textValue = 'base';
+  slot.editRevision++;
+  assert.equal(view.displayText(), 'base');
+  submit('retired', false);
+  mirror.slots = [{ ...slot }];
+  const revision = slot.editRevision;
+  await tick();
+  assert.equal(slot.editRevision, revision, 'detached slot must not receive a result');
+  assert.equal(mirror.slots[0].editRevision, revision);
+  const calls = surface.jsCalls.length;
+  mirror.emitNodeAction(slot.id, 'edit', 'stale', 'commit', slot);
+  assert.equal(surface.jsCalls.length, calls);
+}
+
 async function validateDynamic(src, problems) {
   const push = (tag, msg) => { problems.push(`${tag} ${msg}`); };
   const core = loadCore(src.coordinator, src.protocol);
   const { coord, protocol } = core;
+
+  try {
+    await testEditRejection(src, core);
+  } catch (error) {
+    push('[INPUT]', 'edit rejection: ' + error.message);
+  }
 
   // ── 1) 协议 flags 往返 ──
   try {
@@ -1291,8 +1346,14 @@ const SELF_TEST_ARMS = [
     s.coordinator = s.coordinator.replace('if (id.length === 0 || id.length > 48) { return false; }',
       'if (id.length < 4 || id.length > 48) { return false; }');
   }],
+  ['edit-rejection-ignored', '[INPUT]', (s) => {
+    s.surface = s.surface.replace('if (!accepted || !ok || seq !== seqTag) { reject?.(); }', '');
+  }],
+  ['edit-revision-ignored', '[INPUT]', (s) => {
+    s.mirror = s.mirror.replace('edit.editRevision === revision && ', '');
+  }],
   ['mirror-phase-dropped', '[MIRROR]', (s) => {
-    s.mirror = s.mirror.replace('this.emitNodeAction(nodeId, type, value, phase);',
+    s.mirror = s.mirror.replace('this.emitNodeAction(nodeId, type, value, phase, slot);',
       'this.emitNodeAction(nodeId, type, value);');
   }],
   ['mirror-stale-diag-dropped', '[DIAG]', (s) => {
@@ -1303,7 +1364,7 @@ const SELF_TEST_ARMS = [
       '.onChange((value: string): void => {\n        this.emit(\'edit\', value, \'input\');\n      })\n      .onSubmit');
   }],
   ['input-pending-display-dropped', '[INPUT]', (s) => {
-    s.view = s.view.replace('if (this.pending && this.slot.textValue === this.pendingBase) {', 'if (false) {');
+    s.view = s.view.replace('if (this.pending && this.slot.textValue === this.pendingBase && this.pendingRevision === this.slot.editRevision) {', 'if (false) {');
   }],
   ['input-focus-not-emitted', '[INPUT]', (s) => {
     s.view = s.view.replace("this.emit('edit', undefined, 'focus');", '');

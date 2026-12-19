@@ -187,7 +187,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	const ACTION_TYPES = Object.freeze(['click', 'toggle', 'select', 'input', 'change', 'focus', 'blur']);
 	const ACTION_FIELDS = new Set(['nodeId', 'type', 'value', 'seq', 'composing', 'commit', 'focus', 'blur', 'editingSeq']);
 	const OBSERVED_ATTRIBUTES = Object.freeze([
-		'disabled', 'checked', 'selected', 'readonly', 'required', 'placeholder', 'value',
+		'disabled', 'checked', 'selected', 'multiple', 'label', 'readonly', 'required', 'placeholder', 'value',
 		'hidden', 'open', 'role', 'name', 'id', 'for', 'type', 'href', 'target', 'download',
 		'aria-busy', 'aria-checked', 'aria-current', 'aria-describedby', 'aria-disabled',
 		'aria-expanded', 'aria-hidden', 'aria-invalid', 'aria-label', 'aria-labelledby',
@@ -585,7 +585,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			return { kind: 'unsupported', reason: 'input-type' };
 		}
 		if (tag === 'textarea') return { kind: 'textarea' };
-		if (tag === 'select') return { kind: 'select' };
+		if (tag === 'select') {
+			if (isMultipleSelect(el)) return { kind: 'unsupported', hard: true, reason: 'multiple-select' };
+			return { kind: 'select' };
+		}
 		if (tag === 'button') {
 			if (roleRaw === 'switch') return { kind: 'switch' };
 			if (roleRaw === 'checkbox') return { kind: 'checkbox' };
@@ -730,22 +733,36 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return clipText(attrOf(el, 'title'));
 	}
 
-	function readOptions(el, doc) {
+	function isMultipleSelect(el) {
+		return el.multiple === true || attrOf(el, 'multiple') !== null;
+	}
+
+	function optionDisabled(option) {
+		const group = option.parentElement;
+		return isDisabled(option) || (tagOf(group) === 'optgroup' && isDisabled(group));
+	}
+
+	function optionsOfSelect(el) {
 		const raw = [];
 		if (el.options !== undefined && el.options !== null && typeof el.options.length === 'number') {
 			for (let i = 0; i < el.options.length; i += 1) raw.push(el.options[i]);
 		} else {
-			const walk = (parent, groupDisabled) => {
+			const walk = (parent) => {
 				const children = childElements(parent);
 				for (let i = 0; i < children.length; i += 1) {
 					const child = children[i];
 					const tag = tagOf(child);
 					if (tag === 'option') raw.push(child);
-					else if (tag === 'optgroup') walk(child, groupDisabled || isDisabled(child));
+					else if (tag === 'optgroup') walk(child);
 				}
 			};
-			walk(el, false);
+			walk(el);
 		}
+		return raw;
+	}
+
+	function readOptions(el) {
+		const raw = optionsOfSelect(el);
 		if (raw.length === 0) return null;
 		if (raw.length > LIMITS.maxOptions) return { overLimit: true };
 		const options = [];
@@ -754,12 +771,14 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const option = raw[i];
 			if (option === null || option === undefined) continue;
 			const rawValue = typeof option.value === 'string' ? option.value : (attrOf(option, 'value') !== null ? attrOf(option, 'value') : '');
+			// Values are action identifiers. Truncation can point to another option.
+			if (rawValue.length > 512) return { overLimit: true };
 			const label = clipText(attrOf(option, 'label') !== null ? attrOf(option, 'label') : option.textContent);
 			const selected = typeof option.selected === 'boolean' ? option.selected : (attrOf(option, 'selected') !== null || i === selectedIndex);
-			const disabled = isDisabled(option);
+			const disabled = optionDisabled(option);
 			const row = {
-				value: clipRaw(rawValue, 512),
-				label: label.length > 0 ? label : clipRaw(rawValue, 512),
+				value: rawValue,
+				label: label.length > 0 ? label : rawValue,
 				disabled: disabled === true,
 				selected: selected === true
 			};
@@ -974,8 +993,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				}
 			} else if (kind === 'select') {
 				label = resolveLabel(docRef, el, kind);
-				const parsed = readOptions(el, docRef);
-				if (parsed !== null && parsed.overLimit !== true) {
+				const parsed = kindInfo.selectOptions;
+				if (parsed) {
 					node.options = parsed.options;
 					let selectedValue = '';
 					let selectedIndex = typeof el.selectedIndex === 'number' ? el.selectedIndex : -1;
@@ -1337,7 +1356,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					return;
 				}
 				if (info.kind === 'select') {
-					const parsed = readOptions(el, doc);
+					const parsed = readOptions(el);
 					if (parsed === null) {
 						emit('unsupported', el, { kind: 'unsupported', reason: 'empty-select' }, parentId, parentPath, counters, depth, '');
 						return;
@@ -1347,6 +1366,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 						failure = 'option-limit';
 						return;
 					}
+					info.selectOptions = parsed;
 				}
 				if (info.kind === 'unsupported') {
 					emit('unsupported', el, info, parentId, parentPath, counters, depth, '');
@@ -1869,17 +1889,6 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			return false;
 		}
 
-		function optionsOfSelect(el) {
-			const raw = [];
-			if (el.options !== undefined && el.options !== null && typeof el.options.length === 'number') {
-				for (let i = 0; i < el.options.length; i += 1) raw.push(el.options[i]);
-			} else {
-				const children = childElements(el);
-				for (let i = 0; i < children.length; i += 1) if (tagOf(children[i]) === 'option') raw.push(children[i]);
-			}
-			return raw;
-		}
-
 		function dispatchAction(action) {
 			const seq = parseActionSeq(action !== null && typeof action === 'object' ? action.seq : 0);
 			if (state.seen !== true || !state.enabled) return { ok: false, accepted: false, seq, reason: 'disabled' };
@@ -1900,6 +1909,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (!elementSameOrigin(el)) return rejectAction(seq, 'stale-node');
 			const kind = state.nodeKinds.get(nodeId) || '';
 			if (kind === 'unsupported' || kind === '') return rejectAction(seq, 'unsupported-node');
+			// DOM 属性可能在上次快照与本次动作之间改变。
+			if (kind === 'select' && isMultipleSelect(el)) return rejectAction(seq, 'multiple-select');
 			if (INTERACTIVE.has(kind) && isDisabled(el)) return rejectAction(seq, 'disabled');
 			if ((type === 'click' || type === 'toggle') && kind !== 'button' && kind !== 'link' && kind !== 'switch' && kind !== 'checkbox') {
 				return rejectAction(seq, 'action-kind-mismatch');
@@ -1932,14 +1943,17 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					if (rawValue.length > LIMITS.maxActionValue) reason = 'value-too-long';
 					else {
 						const options = optionsOfSelect(el);
+						if (options.length > LIMITS.maxOptions) return rejectAction(seq, 'option-limit');
 						let target = null;
 						for (let i = 0; i < options.length; i += 1) {
 							const option = options[i];
 							const value = typeof option.value === 'string' ? option.value : (attrOf(option, 'value') !== null ? attrOf(option, 'value') : '');
-							if (value === rawValue) { target = option; break; }
+							if (value !== rawValue) continue;
+							if (target !== null) return rejectAction(seq, 'ambiguous-option');
+							target = option;
 						}
 						if (target === null) reason = 'option-not-found';
-						else if (isDisabled(target)) reason = 'option-disabled';
+						else if (optionDisabled(target)) reason = 'option-disabled';
 						else {
 							const applied = nativeSelectSetter(el, rawValue);
 							if (!applied) { try { el.value = rawValue; } catch (error) { /* 无法写入 */ } }
@@ -2026,6 +2040,13 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (accepted) {
 				state.dirty = true;
 				scheduleFlush();
+				// A controlled field may synchronously restore its previous value. In that
+				// case the next diff is empty, so the acknowledgement must end the draft.
+				if (type === 'input' && action.composing !== true && (action.commit === true || action.blur === true) &&
+					!isSecretInput(el, inputTypeOf(el)) && el.value !== action.value) {
+					accepted = false;
+					reason = 'value-replaced';
+				}
 			}
 			emitAck(seq, accepted, reason);
 			return accepted ? { ok: true, accepted: true, seq } : rejectActionNoEmit(seq, reason);

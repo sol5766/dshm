@@ -1067,6 +1067,12 @@ function testLimitsAndUnsupported(api) {
 		assert.ok(env.pushed[0].nodes.some((node) => node.kind === 'unsupported' && node.reason === 'unknown-role'));
 	}
 	for (const [name, build, reason] of [
+		['long-option', (env) => env.setRoot(env.el('div', {}, [
+			env.el('select', {}, [env.el('option', { value: 'x'.repeat(513) }, ['Long'])])
+		])), 'option-limit'],
+		['multiple', (env) => env.setRoot(env.el('div', {}, [
+			env.el('select', { multiple: true }, [env.el('option', { value: 'a' }, ['A'])])
+		])), 'multiple-select'],
 		['canvas', (env) => env.setRoot(env.el('div', {}, [env.el('canvas', {}, [])])), 'tag'],
 		['contenteditable', (env) => env.setRoot(env.el('div', {}, [env.el('div', { contenteditable: 'true' }, ['x'])])), 'contenteditable'],
 		['file', (env) => env.setRoot(env.el('div', {}, [env.el('input', { type: 'file' }, [])])), 'file-input'],
@@ -1083,7 +1089,41 @@ function testLimitsAndUnsupported(api) {
 	}
 }
 
+function testSelectSemantics(api) {
+	for (const collection of [true, false]) {
+		const env = createFakeEnv();
+		const group = env.el('optgroup', { disabled: true }, [env.el('option', { value: 'a' }, ['A'])]);
+		const select = env.el('select', { 'aria-label': 'Mode' }, [
+			env.el('option', { value: '' }, ['Default']), group,
+			env.el('option', { value: 'b' }, ['B'])
+		]);
+		if (!collection) Object.defineProperty(select, 'options', { value: undefined });
+		env.setRoot(env.el('div', {}, [select]));
+		const ui = env.makeUi(api);
+		assert.equal(ui.subscribe({ surfaceId: 'settings:groups', generation: 1 }).status, 'ready');
+		const node = nodeBy(env.pushed[0].nodes, (row) => row.kind === 'select');
+		assert.equal(node.options[1].disabled, true);
+		const choose = (value) => ui.dispatch({ nodeId: node.id, type: 'select', value });
+		assert.equal(choose('a').reason, 'option-disabled');
+		assert.equal(env.events.length, 0);
+		group.disabled = false;
+		assert.equal(choose('a').accepted, true);
+		assert.equal(choose('').accepted, true);
+		assert.equal(select.value, '');
+		const before = env.events.length;
+		group.disabled = true;
+		assert.equal(choose('a').reason, 'option-disabled');
+		select.appendChild(env.el('option', { value: 'b' }, ['Another B']));
+		assert.equal(choose('b').reason, 'ambiguous-option');
+		select.multiple = true;
+		assert.equal(choose('b').reason, 'multiple-select');
+		assert.equal(select.value, '');
+		assert.equal(env.events.length, before);
+	}
+}
+
 function testEventsAndSecurity(api) {
+	testSelectSemantics(api);
 	const env = createFakeEnv();
 	env.installAccessTraps();
 	const keysBefore = Object.keys(env.win).sort();
@@ -1230,6 +1270,19 @@ function testEventsAndSecurity(api) {
 	assert.equal(result.accepted, true);
 	assert.equal(textarea._nativeValueSets, 1);
 	assert.deepEqual(env.events.slice(eventsBefore).map((event) => event.type), ['input']);
+
+	// React 受控字段同步拒绝提交时必须返回拒绝，避免原生等待一条不会出现的补丁。
+	textInput.addEventListener('input', () => { textInput.value = 'bye'; });
+	result = ui.dispatch({ nodeId: txtId, type: 'input', value: 'discard', commit: true });
+	assert.equal(result.accepted, false);
+	assert.equal(result.reason, 'value-replaced');
+	assert.equal(textInput.value, 'bye');
+	assert.equal(ui.dispatch({ nodeId: txtId, type: 'input', value: '中', composing: true, commit: true }).accepted, true);
+
+	// 密码提交不可通过读取 DOM 值判断受控字段是否回滚。
+	result = ui.dispatch({ nodeId: pwdId, type: 'input', value: 'synthetic-placeholder', commit: true });
+	assert.equal(result.accepted, true);
+	assert.equal(env.counters.passwordValueReads, 0);
 
 	// 焦点动作。
 	result = ui.dispatch({ nodeId: btnId, type: 'focus' });

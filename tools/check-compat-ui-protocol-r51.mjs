@@ -426,7 +426,7 @@ export function judge(data) {
   if (!surface.includes('if (!this.liveIds.has(nodeId))')) {
     fails.push('[FALLBACK] surface 应丢弃已消失节点的迟到 action');
   }
-  if (!surface.includes('onCompatAction: (action: CompatAction) => void')) {
+  if (!surface.includes('onCompatAction: (action: CompatAction, reject?: () => void) => void')) {
     fails.push('[FALLBACK] surface 缺 onCompatAction 注入回调');
   }
 
