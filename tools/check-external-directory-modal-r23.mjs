@@ -11,12 +11,16 @@
  * 本门禁只读受检源码并断言 R23-17 修复契约；`--self-test` 逐条注入回归变异臂必须判红。
  * 不登记 gates.yml（由 lead 收口）。
  */
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WORKSPACE = 'entry/src/main/ets/pages/DesktopWorkspace.ets';
+const SCRIPT = 'entry/src/main/ets/desktop/DesktopExternalDirectoryScript.ets';
 const EXTERNAL = 'entry/src/main/ets/desktop/DesktopExternalDirectory.ets';
 
 function read(rel) {
@@ -26,7 +30,112 @@ function read(rel) {
 }
 
 function load() {
-  return { workspace: read(WORKSPACE), external: read(EXTERNAL) };
+  return { workspace: read(WORKSPACE), external: read(EXTERNAL), script: read(SCRIPT) };
+}
+
+// Replays the actual document-start script against an isolated page with no network or real paths.
+// The role/class selectors match Modal.tsx, WorkspaceBrowser.tsx and DirectoryBrowser.tsx in rc.2 and rc.4.
+function replayDirectory(source) {
+  const api = runInNewContext(stripTypeScriptTypes(source.replace(/^import .*$/m, '').replace(/^export /gm, '')) +
+    '\n;({ externalDirectoryOrigin, externalDirectoryScript })', { url: { URL: { parseURL: s => new URL(s) } } });
+  const origin = 'https://workspace.invalid';
+  assert.equal(api.externalDirectoryOrigin(origin), origin);
+  for (const invalid of ['http://workspace.invalid', origin + '/', origin + '/?x', 'https://example.localhost']) {
+    assert.equal(api.externalDirectoryOrigin(invalid), '', 'origin');
+  }
+  const script = api.externalDirectoryScript(origin);
+  function page(version = '0.3.0-rc.4') {
+    const listeners = {};
+    const socketEvents = {};
+    class Socket {
+      constructor(url) { this.url = url; this.readyState = 1; }
+      addEventListener(event, fn) { socketEvents[event] = fn; }
+    }
+    class Node {
+      ariaLabel = 'Add workspace';
+      visible = false;
+      open = false;
+      setAttribute(name) { if (name === 'data-dshm-external-visible') this.visible = true; }
+      removeAttribute() { this.visible = false; }
+      showPopover() { this.open = true; }
+      hidePopover() { this.open = false; }
+      matches(selector) { return selector === ':popover-open' && this.open; }
+      closest() { return this.visible ? this : null; }
+    }
+    const button = new Node();
+    const buttons = [button], dialogs = [];
+    const scripts = ['globalThis["__DSH_REMOTE_ACCESS__"] = {"type":"baseline","owner":true}',
+      'globalThis["__DSH_DIRECTORY_PICKER_BACKEND__"] = {"kind":"browse"}'].map(textContent => ({ textContent }));
+    const document = {
+      body: {}, baseURI: origin + '/', readyState: 'complete',
+      head: { querySelectorAll: () => scripts, append() {} },
+      createElement: () => ({ isConnected: true, sheet: {} }),
+      querySelectorAll: selector => {
+        if (selector === '[role="dialog"],[role="alertdialog"],dialog[open]') return dialogs;
+        assert.equal(selector, '[data-sidebar-workspace-header] .bhn1Oq_headerActions > button.bhn1Oq_iconButton:has(> svg[data-icon="dsw-icon-project-add-outline-regular"])');
+        return buttons;
+      }
+    };
+    const scope = {
+      location: new URL(document.baseURI), document, Element: Node, WebSocket: Socket,
+      addEventListener(name, fn) { listeners[name] = fn; },
+      __DSH_BOOT__: { release: { version }, entries: ['dsh-host-directory-picker-auto',
+        'dsh-client-ui-directory-picker-browse','dsh-client-ui-workspace'].map(name => ({ id: '@deepseek-ai/' + name })) },
+      __DSH_REMOTE_ACCESS__: { type: 'baseline', owner: true },
+      __DSH_DIRECTORY_PICKER_BACKEND__: { kind: 'browse' },
+    };
+    scope.top = scope.window = scope;
+    runInNewContext(script, scope);
+    const socket = new scope.WebSocket('wss://workspace.invalid/api/remote.mux');
+    const dialog = suffix => {
+      const portal = new Node();
+      portal.matches = selector => selector === 'body > ._7dXmda_root[role="presentation"]';
+      return { parentElement: portal, matches: key => key === '[role="dialog"]._7dXmda_dialog' + suffix };
+    };
+    const click = trusted => {
+      let blocked = false;
+      listeners.click({ target: button, isTrusted: trusted, preventDefault() { blocked = true; }, stopImmediatePropagation() {} });
+      return !blocked;
+    };
+    return { scope, button, buttons, dialogs, dialog, socket, socketEvents, scripts, click,
+      read: scope.__DSHM_EXTERNAL_DIRECTORY_STATE__ };
+  }
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.4']) {
+    const p = page(version);
+    assert.equal(p.read(), 'ready', version);
+    assert.ok(p.button.visible && p.button.open);
+    assert.ok(!p.click(false) && p.click(true) && !p.click(true), 'trusted single activation');
+    p.dialogs.push(p.dialog('.ZuhsRW_dialog'), p.dialog('.ZuhsRW_createDialog'));
+    assert.equal(p.read(), 'ready');
+    assert.ok(!p.button.visible && p.dialogs.every(d => d.parentElement.visible));
+    p.dialogs.splice(0, 2, p.dialog(':has(._G5b-a_modalError[role="alert"])'));
+    assert.equal(p.read(), 'ready');
+    p.dialogs.pop();
+    assert.equal(p.read(), 'closed');
+    assert.equal(p.read(), 'closed');
+  }
+  for (const version of ['0.3.0-rc.3', '0.3.0-rc.40', '0.3.0-rc.4+custom', '0.3.0']) {
+    assert.equal(page(version).read(), 'failed', version);
+  }
+  for (const invalidate of [
+    p => { p.scope.__DSH_REMOTE_ACCESS__.owner = false; },
+    p => { p.scope.__DSH_DIRECTORY_PICKER_BACKEND__.kind = 'native'; },
+    p => { p.scope.__DSH_DIRECTORY_PICKER__ = {}; },
+    p => { p.scope.__DSH_TRANSPORT__ = {}; },
+    p => { p.scope.__DSH_BOOT__.entries.pop(); },
+    p => { p.scripts.length = 0; },
+    p => { p.scope.document.baseURI = 'https://other.invalid/'; },
+    p => { p.scope.location = new URL('https://other.invalid/'); },
+    p => { p.buttons.push(p.button); },
+    p => { p.click(true); p.dialogs.push(p.dialog('.unknown')); },
+    p => { p.socketEvents.close(); }
+  ]) {
+    const p = page();
+    assert.equal(p.read(), 'ready');
+    invalidate(p);
+    assert.equal(p.read(), 'failed', String(invalidate));
+    assert.equal(p.click(true), false);
+  }
 }
 
 export function judge(data) {
@@ -136,6 +245,7 @@ export function judge(data) {
     ext.includes('.hitTestBehavior(HitTestMode.Default)'),
     '模态 DIALOG 角色/命中阻断回退');
 
+  try { replayDirectory(data.script); } catch (error) { fails.push('[DIRECTORY] ' + error.message); }
   return fails;
 }
 
@@ -146,6 +256,18 @@ function replaceOnce(text, search, replacement) {
 
 function selfTest(data) {
   const arms = [
+    ...[
+      ['旧版本硬拦截 rc.4', "version !== '0.3.0-rc.4'", 'true'],
+      ['任意版本均被接受', "version !== '0.3.0-rc.4'", 'false'],
+      ['取消 owner 检查', 'access.owner !== true', 'false'],
+      ['本地系统 picker 串入', 'window.__DSH_DIRECTORY_PICKER__ ||', ''],
+      ['错误后端被接受', "window.__DSH_DIRECTORY_PICKER_BACKEND__?.kind !== 'browse'", 'false'],
+      ['允许模拟点击', '!event.isTrusted ||', ''],
+      ['旧连接失效后继续', "socket.addEventListener('close', () => finish(), {once:true});", ''],
+    ].map(([name, before, after]) => ({
+      name, expect: /\[DIRECTORY\]/,
+      mutate: d => ({ ...d, script: replaceOnce(d.script, before, after) }),
+    })),
     {
       name: '旧无底层隔离：WorkbenchContent 包裹层去掉 enabled(false)',
       expect: /\[ISO\]/,
@@ -233,10 +355,12 @@ function selfTest(data) {
     },
   ];
 
+  const baseline = judge(data);
+  if (baseline.length) { console.error(baseline); return 1; }
   let bad = 0;
   for (const arm of arms) {
     const mutated = arm.mutate(data);
-    const changed = mutated.workspace !== data.workspace || mutated.external !== data.external;
+    const changed = mutated.workspace !== data.workspace || mutated.external !== data.external || mutated.script !== data.script;
     const fails = judge(mutated);
     const red = changed && fails.length > 0 && fails.some((f) => arm.expect.test(f));
     console.log(`  ${red ? 'PASS' : 'FAIL'} 自检：${arm.name}`);

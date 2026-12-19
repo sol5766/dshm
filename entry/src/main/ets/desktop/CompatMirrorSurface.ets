@@ -14,6 +14,7 @@
  *    `ForEach` 键不变的子组件不重建，输入焦点/滚动位置保留。
  */
 
+import { LengthMetrics } from '@kit.ArkUI';
 import { Fs, Lh, Radius, Sp } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
@@ -35,6 +36,68 @@ import {
  * R43 的 bindSheet 默认行为。本文件没有任何把它自动置真的路径。
  */
 export const COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = false;
+
+// 同一行只持有原有槽位的引用。键包含结构而不包含值，更新输入不会重建组件。
+class CompatLine {
+  key: string = '';
+  items: CompatNodeSlot[] = [];
+  panel: number = 0;
+  first: boolean = false;
+  last: boolean = false;
+  fields: boolean = false;
+  spread: boolean = false;
+  gap: number = 0;
+  space: number = 0;
+  inset: number = 0;
+  rule: number = -1;
+
+  constructor(slot: CompatNodeSlot) {
+    const style = slot.visual;
+    this.panel = style?.panel ?? 0;
+    this.spread = style?.spread === true;
+    this.gap = style?.gap ?? 0;
+    this.space = style?.space ?? 0;
+    this.inset = style?.inset ?? (this.panel > 0 ? Sp.M : 0);
+    this.rule = this.panel > 0 ? -1 : style?.rule ?? -1;
+    this.fields = style?.stack === true;
+    this.append(slot);
+  }
+
+  append(slot: CompatNodeSlot): void {
+    this.items.push(slot);
+    this.key += `${slot.key.length}:${slot.key}`;
+  }
+
+  accepts(slot: CompatNodeSlot): boolean {
+    const first = this.items[0].visual;
+    const style = slot.visual;
+    if (first?.row === undefined || style?.row !== first.row || style.panel !== first.panel) { return false; }
+    if (this.fields) { return this.items.length < 2 && style.stack === true; }
+    return this.items.length < 8 && style.stack !== true;
+  }
+}
+
+function compatLines(slots: CompatNodeSlot[]): CompatLine[] {
+  const lines: CompatLine[] = [];
+  if (!slots.some((slot: CompatNodeSlot): boolean => slot.visual !== undefined)) { return lines; }
+  for (const slot of slots) {
+    const previous = lines[lines.length - 1];
+    if (previous !== undefined && previous.accepts(slot)) {
+      previous.append(slot);
+    } else {
+      lines.push(new CompatLine(slot));
+    }
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.panel > 0) {
+      line.first = i === 0 || line.panel !== lines[i - 1].panel;
+      line.last = i + 1 === lines.length || line.panel !== lines[i + 1].panel;
+    }
+    line.key += `|${line.first}:${line.last}:${line.panel > 0}:${line.inset}:${line.space}:${line.gap}:${line.spread}:${line.fields}:${line.rule}`;
+  }
+  return lines;
+}
 
 @Component
 export struct CompatMirrorSurface {
@@ -64,6 +127,7 @@ export struct CompatMirrorSurface {
     };
 
   /** 只有行顺序或成员改变才替换数组，纯值 patch 由 @ObjectLink 刷新。 */
+  @State private lines: CompatLine[] = [];
   @State private slots: CompatNodeSlot[] = [];
   /** 常驻槽位索引：`id|kind` → 槽位对象。 */
   private slotByKey: Map<string, CompatNodeSlot> = new Map<string, CompatNodeSlot>();
@@ -87,6 +151,7 @@ export struct CompatMirrorSurface {
   }
 
   private clearSlots(): void {
+    if (this.lines.length > 0) { this.lines = []; }
     this.slotByKey.clear();
     if (this.slots.length > 0) { this.slots = []; }
     this.liveIds.clear();
@@ -168,6 +233,7 @@ export struct CompatMirrorSurface {
    */
   private applyRows(rows: CompatRenderRow[]): void {
     const current: CompatNodeSlot[] = this.slots;
+    let layoutChanged: boolean = false;
     let changed: CompatNodeSlot[] | undefined = undefined;
     for (let i = 0; i < rows.length; i++) {
       const row: CompatRenderRow = rows[i];
@@ -179,14 +245,19 @@ export struct CompatMirrorSurface {
         this.slotByKey.set(key, slot);
         this.liveIds.add(row.node.id);
       }
+      const prior = slot.visual;
       slot.applyRow(row);
+      if (prior !== slot.visual) { layoutChanged = true; }
       // 出现首个差异后才复制不变的前缀，避免纯值更新触发 ForEach 重算。
       if (changed === undefined && current[i] !== slot) {
         changed = current.slice(0, i);
       }
       if (changed !== undefined) { changed.push(slot); }
     }
-    if (changed === undefined && current.length === rows.length) { return; }
+    if (changed === undefined && current.length === rows.length) {
+      if (layoutChanged) { this.lines = compatLines(current); }
+      return;
+    }
     // 只删尾行时，已复用的前缀即为完整结果。
     const next: CompatNodeSlot[] = changed ?? current.slice(0, rows.length);
     // 协议保证节点 id 唯一。新键已插入，索引比结果大才有旧键需要清除。
@@ -198,6 +269,7 @@ export struct CompatMirrorSurface {
         this.liveIds.add(rows[i].node.id);
       }
     }
+    this.lines = compatLines(next);
     this.slots = next;
   }
 
@@ -258,15 +330,15 @@ export struct CompatMirrorSurface {
     } else {
       Scroll() {
         Column() {
-          ForEach(this.slots, (slot: CompatNodeSlot): void => {
-            CompatNodeView({
-              slot: slot,
-              onNodeAction: (nodeId: string, type: string, value?: boolean | string | number,
-                phase?: string): void => {
-                this.emitNodeAction(nodeId, type, value, phase, slot);
-              }
-            })
-          }, (slot: CompatNodeSlot): string => slot.key)
+          if (this.lines.length > 0) {
+            ForEach(this.lines, (line: CompatLine): void => {
+              this.Line(line)
+            }, (line: CompatLine): string => line.key)
+          } else {
+            ForEach(this.slots, (slot: CompatNodeSlot): void => {
+              this.Control(slot)
+            }, (slot: CompatNodeSlot): string => slot.key)
+          }
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -274,10 +346,57 @@ export struct CompatMirrorSurface {
       }
       .width('100%')
       .height('100%')
+      .align(Alignment.TopStart)
       .scrollBar(BarState.Auto)
       .edgeEffect(EdgeEffect.None)
       .hitTestBehavior(HitTestMode.Default)
     }
+  }
+
+  @Builder
+  private Control(slot: CompatNodeSlot) {
+    CompatNodeView({
+      slot: slot,
+      onNodeAction: (nodeId: string, type: string, value?: boolean | string | number,
+        phase?: string): void => {
+        this.emitNodeAction(nodeId, type, value, phase, slot);
+      }
+    })
+  }
+
+  @Builder
+  private Line(line: CompatLine) {
+    Column() {
+      if (line.items.length === 1) {
+        this.Control(line.items[0])
+      } else if (line.fields) {
+        Row({ space: line.gap }) {
+          ForEach(line.items, (item: CompatNodeSlot): void => {
+            Column() { this.Control(item) }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          }, (item: CompatNodeSlot): string => item.key)
+        }.width('100%').alignItems(VerticalAlign.Bottom)
+      } else {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+          justifyContent: line.spread ? FlexAlign.SpaceBetween : FlexAlign.Start,
+          space: { main: LengthMetrics.vp(line.gap), cross: LengthMetrics.vp(line.gap) } }) {
+          ForEach(line.items, (item: CompatNodeSlot): void => {
+            this.Control(item)
+          }, (item: CompatNodeSlot): string => item.key)
+        }.width('100%')
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .margin({ top: line.rule >= 0 ? Math.max(0, line.space - line.rule) :
+      (line.first || line.panel === 0 ? line.space : 0) })
+    .padding({ top: line.first ? line.inset : (line.panel > 0 ? line.space : Math.max(0, line.rule)),
+      bottom: line.last ? line.inset : 0, left: line.inset, right: line.inset })
+    .backgroundColor(line.panel > 0 ? $r('app.color.desktop_surface_layer2') : Color.Transparent)
+    .border({ width: { top: line.first || line.rule >= 0 ? 1 : 0, bottom: line.last ? 1 : 0,
+      left: line.panel > 0 ? 1 : 0, right: line.panel > 0 ? 1 : 0 },
+      color: $r('app.color.desktop_hairline_l2') })
+    .borderRadius({ topLeft: line.first ? Radius.M : 0, topRight: line.first ? Radius.M : 0,
+      bottomLeft: line.last ? Radius.M : 0, bottomRight: line.last ? Radius.M : 0 })
   }
 
   @Builder

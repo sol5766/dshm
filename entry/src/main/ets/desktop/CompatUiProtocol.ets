@@ -25,7 +25,9 @@
 
 import {
   getArray,
+  getBoolean,
   getField,
+  getRecord,
   getNumber,
   getString,
   isRecord,
@@ -157,6 +159,83 @@ export interface CompatNodeOption {
   disabled?: boolean;
 }
 
+/** Display hints from the opt-in DOM projection. No raw styles, colors or selectors cross the bridge. */
+export interface CompatVisual {
+  row?: number;
+  panel?: number;
+  gap?: number;
+  space?: number;
+  inset?: number;
+  rule?: number;
+  pad?: number;
+  radius?: number;
+  size?: number;
+  weight?: number;
+  height?: number;
+  maxWidth?: number;
+  spread?: boolean;
+  stack?: boolean;
+  tone?: string;
+}
+
+const COMPAT_VISUAL_TONES: string[] = [
+  'muted', 'secondary', 'badge', 'primary', 'ghost', 'danger', 'filled', 'brand'
+];
+
+function visualInteger(source: Object, key: string, min: number, max: number): number | undefined {
+  const value: number | undefined = getNumber(source, key);
+  if (value === undefined || !Number.isInteger(value) || value < min || value > max) { return undefined; }
+  return value;
+}
+
+/** A rejected hint never removes an otherwise valid interactive control. */
+export function compatSanitizeVisual(source: Object): CompatVisual | undefined {
+  if (!isRecord(source)) { return undefined; }
+  const visual: CompatVisual = {};
+  let accepted: boolean = false;
+  const row: number | undefined = visualInteger(source, 'row', 1, 256);
+  if (row !== undefined) { visual.row = row; accepted = true; }
+  const panel: number | undefined = visualInteger(source, 'panel', 1, 256);
+  if (panel !== undefined) { visual.panel = panel; accepted = true; }
+  const gap: number | undefined = visualInteger(source, 'gap', 0, 32);
+  if (gap !== undefined) { visual.gap = gap; accepted = true; }
+  const space: number | undefined = visualInteger(source, 'space', 0, 32);
+  if (space !== undefined) { visual.space = space; accepted = true; }
+  const inset: number | undefined = visualInteger(source, 'inset', 0, 24);
+  if (inset !== undefined) { visual.inset = inset; accepted = true; }
+  const rule: number | undefined = visualInteger(source, 'rule', 0, 24);
+  if (rule !== undefined) { visual.rule = rule; accepted = true; }
+  const pad: number | undefined = visualInteger(source, 'pad', 0, 24);
+  if (pad !== undefined) { visual.pad = pad; accepted = true; }
+  const radius: number | undefined = visualInteger(source, 'radius', 0, 24);
+  if (radius !== undefined) { visual.radius = radius; accepted = true; }
+  const size: number | undefined = visualInteger(source, 'size', 10, 22);
+  if (size !== undefined) { visual.size = size; accepted = true; }
+  const weight: number | undefined = visualInteger(source, 'weight', 400, 700);
+  if (weight !== undefined) { visual.weight = weight; accepted = true; }
+  const height: number | undefined = visualInteger(source, 'height', 20, 64);
+  if (height !== undefined) { visual.height = height; accepted = true; }
+  const maxWidth: number | undefined = visualInteger(source, 'maxWidth', 96, 720);
+  if (maxWidth !== undefined) { visual.maxWidth = maxWidth; accepted = true; }
+  const spread: boolean | undefined = getBoolean(source, 'spread');
+  if (spread !== undefined) { visual.spread = spread; accepted = true; }
+  const stack: boolean | undefined = getBoolean(source, 'stack');
+  if (stack !== undefined) { visual.stack = stack; accepted = true; }
+  const tone: string | undefined = getString(source, 'tone');
+  if (tone !== undefined && COMPAT_VISUAL_TONES.indexOf(tone) >= 0) { visual.tone = tone; accepted = true; }
+  return accepted ? visual : undefined;
+}
+
+export function compatSameVisual(left: CompatVisual | undefined, right: CompatVisual | undefined): boolean {
+  if (left === right) { return true; }
+  if (left === undefined || right === undefined) { return false; }
+  return left.row === right.row && left.panel === right.panel && left.gap === right.gap &&
+    left.space === right.space && left.inset === right.inset && left.rule === right.rule && left.pad === right.pad &&
+    left.radius === right.radius && left.size === right.size && left.weight === right.weight &&
+    left.height === right.height && left.maxWidth === right.maxWidth && left.spread === right.spread &&
+    left.stack === right.stack && left.tone === right.tone;
+}
+
 export interface CompatNode {
   /** 稳定语义 id（不透明，禁止纯全局序号；解析端只校验长度/唯一性）。 */
   id: string;
@@ -172,6 +251,7 @@ export interface CompatNode {
   placeholder?: string;
   state?: string[];
   semantic?: string;
+  visual?: CompatVisual;
   action?: string;
   secret?: boolean;
   min?: number;
@@ -680,6 +760,11 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   }
   if (states.length > 0) {
     node.state = states;
+  }
+  const rawVisual: Object | undefined = getRecord(raw, 'visual');
+  if (rawVisual !== undefined) {
+    const visual: CompatVisual | undefined = compatSanitizeVisual(rawVisual);
+    if (visual !== undefined) { node.visual = visual; }
   }
   if (semanticField.present) {
     node.semantic = semanticField.value;

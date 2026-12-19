@@ -39,6 +39,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   protocol: 'entry/src/main/ets/desktop/CompatUiProtocol.ets',
+  coordinator: 'entry/src/main/ets/desktop/DesktopCompatRuntimeCoordinator.ets',
   view: 'entry/src/main/ets/desktop/CompatNodeView.ets',
   surface: 'entry/src/main/ets/desktop/CompatMirrorSurface.ets',
   settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
@@ -91,7 +92,7 @@ const EXPECTED_CAPS = {
 const NODE_DTO_FIELDS = [
   'id: string;', 'parentId: string;', 'kind: string;', 'label: string;',
   'description?: string;', 'value?: boolean | string | number;', 'options?: CompatNodeOption[];',
-  'placeholder?: string;', 'state?: string[];', 'semantic?: string;', 'action?: string;',
+  'placeholder?: string;', 'state?: string[];', 'visual?: CompatVisual;', 'semantic?: string;', 'action?: string;',
   'secret?: boolean;', 'min?: number;', 'max?: number;', 'step?: number;',
 ];
 
@@ -114,7 +115,7 @@ const VIEW_CONTROLS = [
 const IMPORT_ALLOWLIST = {
   protocol: ['connection'],
   view: ['appstate', 'platform', './DesktopFocus', './DesktopSurfaceTokens', './DesktopMenuOptions', './CompatUiProtocol'],
-  surface: ['appstate', './DesktopFocus', './DesktopSurfaceTokens', './CompatNodeView', './CompatUiProtocol'],
+  surface: ['@kit.ArkUI', 'appstate', './DesktopFocus', './DesktopSurfaceTokens', './CompatNodeView', './CompatUiProtocol'],
 };
 
 function read(rel) {
@@ -250,7 +251,7 @@ export function judge(data) {
   // ── DTO ──
   const version = parseNumberConst(protocol, 'COMPAT_UI_PROTOCOL_VERSION');
   if (version !== 1) fails.push(`[DTO] COMPAT_UI_PROTOCOL_VERSION 必须为 1（当前 ${version}）`);
-  for (const iface of ['CompatNodeOption', 'CompatNode', 'CompatTree', 'CompatPatch', 'CompatHello',
+  for (const iface of ['CompatVisual', 'CompatNodeOption', 'CompatNode', 'CompatTree', 'CompatPatch', 'CompatHello',
     'CompatAction', 'CompatAck', 'CompatTreeParseResult', 'CompatPatchParseResult', 'CompatRenderRow',
     'CompatKindMapping']) {
     if (!protocol.includes(`export interface ${iface}`)) fails.push(`[DTO] 缺少接口 ${iface}`);
@@ -416,6 +417,12 @@ export function judge(data) {
     !surface.includes('(slot: CompatNodeSlot): string => slot.key)')) {
     fails.push('[DIFF] ForEach 必须以 slot.key 为稳定键');
   }
+  if (!surface.includes('.align(Alignment.TopStart)') || !surface.includes('ForEach(this.lines, (line: CompatLine)') ||
+    !surface.includes('(line: CompatLine): string => line.key)') ||
+    !surface.includes('wrap: FlexWrap.Wrap') || !surface.includes('this.Control(line.items[0])') ||
+    countOf(surface, '(item: CompatNodeSlot): string => item.key)') !== 2) {
+    fails.push('[DIFF] structured lines must wrap and use stable item keys');
+  }
   if (/ForEach\(this\.slots[^)]*index/.test(surface)) {
     fails.push('[DIFF] ForEach 不得用 index 作为键');
   }
@@ -473,7 +480,12 @@ export function judge(data) {
   if (view.includes('accessibilityDescription(this.slot.textValue')) fails.push('[A11Y] 不得把输入值塞进读屏描述');
 
   // ── BUTTON ──
-  const allButtons = [...buttonWindows(view), ...buttonWindows(surface)];
+  // For projected controls, keep checking the exact legacy defaults underneath each bounded override.
+  const defaultMetrics = view
+    .replace(/\.height\(this\.visualHeight\((\d+)\)\)/g, '.height($1)')
+    .replace(/\.fontSize\(this\.visualSize\((Fs\.\w+)\)\)/g, '.fontSize($1)')
+    .replace(/\.borderRadius\(this\.visualRadius\((Radius\.\w+)\)\)/g, '.borderRadius($1)');
+  const allButtons = [...buttonWindows(defaultMetrics), ...buttonWindows(surface)];
   if (allButtons.length < 6 || !fallback.includes('this.requestOriginal();')) fails.push(`[BUTTON] 预期至少 6 个 Normal 按钮及共享回退操作（当前 ${allButtons.length}）`);
   for (let i = 0; i < allButtons.length; i++) {
     const w = allButtons[i];
@@ -504,7 +516,7 @@ export function judge(data) {
   }
   for (const anchor of ['.height(36)', '.height(28)', '.height(34)', '.borderRadius(Radius.M)', '.borderRadius(Radius.S)',
     'ButtonStyleMode.NORMAL', 'ButtonStyleMode.TEXTUAL']) {
-    if (!view.includes(anchor) && !surface.includes(anchor)) fails.push(`[BUTTON] 缺度量锚点 ${anchor}`);
+    if (!defaultMetrics.includes(anchor) && !surface.includes(anchor)) fails.push(`[BUTTON] 缺度量锚点 ${anchor}`);
   }
   if (view.includes('ButtonType.Capsule') || view.includes('ButtonType.Circle')) {
     fails.push('[BUTTON] 不得使用 Capsule/Circle 按钮');
@@ -586,12 +598,27 @@ function selfTest() {
     for (const f of baseFails) console.error('  ' + f);
     process.exit(1);
   }
+  const visualCases = [
+    ['coordinator', 'nativeLayout:true', 'nativeLayout:false', /layout opt-in/],
+    ['coordinator', 'node.visual = visual;', '', /wire visual/],
+    ['protocol', 'node.visual = visual;', '', /tree visual/],
+    ['protocol', "visualInteger(source, 'radius', 0, 24)", "visualInteger(source, 'radius', 0, 25)", /wire visual/],
+    ['protocol', 'COMPAT_VISUAL_TONES.indexOf(tone) >= 0', 'true', /wire visual/],
+    ['protocol', 'left.tone === right.tone', 'true', /changed visual/]
+  ];
+  for (const [file, before, after, expected] of visualCases) {
+    const runtime = loadRuntime({ ...base, [file]: replaceOnce(base[file], before, after) });
+    assert.throws(() => checkVisual(runtime), expected);
+  }
   const replayCases = [
     ['protocol', 'previous.cardLast = false;', 'previous.cardLast = true;', /card boundaries/],
     ['protocol', 'pending.push(kids[j].id);', '', /cascade removal/],
     ['protocol', 'rows.push(row);', 'rows.push(row); rows.forEach(() => {});', /row operations/],
     ['view', 'this.id = node.id;', 'this.id = node.id; this.key = compatRowKey(node);', /generation must change/],
-    ['surface', 'if (changed === undefined && current.length === rows.length) { return; }', '', /value-only patch/],
+    ['surface', 'if (changed === undefined && current.length === rows.length)', 'if (false)', /value-only patch/],
+    ['surface', 'if (layoutChanged) { this.lines = compatLines(current); }', '', /style-only regroup/],
+    ['surface', 'previous.append(slot);', '', /inline membership/],
+    ['surface', 'line.last = i + 1 === lines.length || line.panel !== lines[i + 1].panel;', 'line.last = true;', /panel edges/],
     ['surface', 'if (this.slotByKey.size > rows.length)', 'if (false)', /stale slot/]
   ];
   for (const [file, before, after, expected] of replayCases) {
@@ -681,7 +708,7 @@ function selfTest() {
     {
       name: 'BUTTON 小号链接回退到 13',
       expect: '[BUTTON]',
-      mutate: d => { d.view = d.view.replace('.height(28)\n      .fontSize(Fs.CAPTION)', '.height(28)\n      .fontSize(Fs.COMPACT)'); }
+      mutate: d => { d.view = d.view.replace('.height(this.visualHeight(28))\n      .fontSize(this.visualSize(Fs.CAPTION))', '.height(this.visualHeight(28))\n      .fontSize(this.visualSize(Fs.COMPACT))'); }
     },
     {
       name: 'BUTTON 改为 Capsule 按钮',
@@ -740,7 +767,7 @@ function selfTest() {
     console.error(`self-test 失败：${failed}/${arms.length} 条变异臂未判红`);
     process.exit(1);
   }
-  console.log(`PASS check-compat-ui-protocol-r51 --self-test（基线绿 + ${arms.length} 条静态变异 + ${replayCases.length} 条运行时变异全部判红）`);
+  console.log(`PASS check-compat-ui-protocol-r51 --self-test（基线绿 + ${arms.length} 条静态变异 + ${replayCases.length + visualCases.length} 条运行时变异全部判红）`);
 }
 
 // Run the production parser, row projection, observed slot model and mirror lifecycle.
@@ -753,7 +780,8 @@ function loadRuntime(data) {
   const mirror = data.surface.slice(data.surface.indexOf('export const COMPAT_UI_MIRROR_DEFAULT_ENABLED'),
     data.surface.indexOf('  build() {')).replace('struct CompatMirrorSurface', 'class CompatMirrorSurface')
     .replace(/@Component|@State|@Prop @Watch\('[^']+'\)/g, '') + '\n}';
-  const source = [helpers, protocol, slots, mirror].join('\n').replace(/^export /gm, '');
+  const coordinator = data.coordinator.replace(/import \{[^}]+\} from '[^']+';/g, '');
+  const source = [helpers, protocol, coordinator, slots, mirror].join('\n').replace(/^export /gm, '');
   // Count array operations instead of timing a threshold sensitive to host load.
   const stats = { reads: 0, writes: 0 };
   const trackedRows = rows => new Proxy(rows, {
@@ -761,8 +789,51 @@ function loadRuntime(data) {
     set(target, key, value) { stats.writes++; target[key] = value; return true; }
   });
   return runInNewContext(stripTypeScriptTypes(source, { mode: 'transform' }) +
-    '\n;({compatParseTree, compatParsePatch, compatApplyPatch, compatRenderRows, CompatMirrorSurface, stats})',
-    { trackedRows, stats });
+    '\n;({compatParseTree, compatParsePatch, compatApplyPatch, compatRenderRows, CompatMirrorSurface, stats, compatWireNode, compatSameVisual, desktopCompatSubscribeScript})',
+    { trackedRows, stats, Sp: { M: 12 } });
+}
+
+function checkVisual(runtime) {
+  const origin = 'https://fixture.invalid';
+  const script = runtime.desktopCompatSubscribeScript(origin, 'settings:fixture', 1);
+  let subscription;
+  runInNewContext(script, { window: { location: { origin } }, __DSHM_NATIVE_PLUGIN_SURFACE__: {
+    mode: 'settings', compatSubscribe: args => { subscription = args; return {}; }
+  } });
+  assert.equal(subscription.nativeLayout, true, 'layout opt-in');
+  const base = { v: 1, surfaceId: 'settings:fixture', seq: 1, generation: 1, status: 'ready' };
+  const check = (visual, expected) => {
+    const raw = { kind: 'button', id: 'control', label: 'Save', visual };
+    const wire = runtime.compatWireNode(raw, false);
+    assert.equal(wire.kind, 'button', 'semantic control preserved');
+    assert.deepEqual(JSON.parse(JSON.stringify(wire)).visual, expected, 'wire visual');
+    const tree = runtime.compatParseTree(JSON.stringify({ ...base, nodes: [raw] }));
+    assert.equal(tree.ok, true, 'semantic tree preserved');
+    const view = tree.tree.nodes[0];
+    assert.deepEqual(JSON.parse(JSON.stringify(view)).visual, expected, 'tree visual');
+    const patch = runtime.compatParsePatch(JSON.stringify({ ...base, seq: 2, upserts: [wire], removedIds: [] }));
+    assert.equal(patch.ok, true, 'semantic patch preserved');
+    const next = runtime.compatApplyPatch(tree.tree, patch.patch).nodes[0];
+    assert.ok(runtime.compatSameVisual(expected, next.visual), 'patch visual');
+    assert.equal(next.label, 'Save');
+  };
+  for (const invalid of [null, undefined, {}, 'color:red', [], { css: 'invalid', tone: 'icon', radius: -1 }]) {
+    check(invalid, undefined);
+  }
+  const limits = { row: [1,256], panel: [1,256], gap: [0,32], space: [0,32], inset: [0,24], rule: [0,24], pad: [0,24],
+    radius: [0,24], size: [10,22], weight: [400,700], height: [20,64], maxWidth: [96,720] };
+  for (const [key, [min,max]] of Object.entries(limits)) {
+    for (const n of [min, max]) check({ [key]: n, stack: false, url: 'invalid' }, { [key]: n, stack: false });
+    for (const n of [min-1, max+1, min+0.5, String(min), true, null]) check({ [key]: n, spread: true }, { spread: true });
+    assert.equal(runtime.compatSameVisual({ [key]: min }, { [key]: max }), false, 'changed visual');
+  }
+  for (const tone of ['muted','secondary','badge','primary','ghost','danger','filled','brand']) {
+    check({ tone, weight: 500, stack: true, spread: false }, { tone, weight: 500, stack: true, spread: false });
+  }
+  check({ tone: 'custom', weight: 600, spread: 1, stack: 'true' }, { weight: 600 });
+  for (const key of ['tone','stack','spread']) {
+    assert.equal(runtime.compatSameVisual({ [key]: key === 'tone' ? 'primary' : true }, {}), false, 'changed visual');
+  }
 }
 
 function checkMirror(runtime) {
@@ -834,6 +905,32 @@ function checkMirror(runtime) {
   assert.equal(patch(tree, [text('orphan', 'missing')]), undefined);
   assert.equal(patch(tree, [text('x', 'y'), text('y', 'x')]), undefined);
   assert.equal(patch(tree, [{ kind: 'card', id: 'nested', parentId: 'b' }]), undefined);
+  const field = { kind: 'text-input', id: 'f', label: 'Name', value: 'Draft', visual: { stack: true, panel: 1 } };
+  const group = { row: 1, gap: 8, inset: 16, panel: 1 };
+  const styled = parse([
+    { ...text('title'), visual: group }, { ...text('badge'), visual: { ...group, tone: 'badge' } },
+    field, { ...text('meta'), visual: { panel: 2 } }
+  ]);
+  show(styled);
+  const lines = mirror.lines;
+  assert.deepEqual(Array.from(lines, line => line.items.map(slot => slot.id).join(',')),
+    ['title,badge', 'f', 'meta'], 'inline membership');
+  assert.deepEqual(Array.from(lines, line => [line.first, line.last]),
+    [[true, false], [false, true], [true, true]], 'panel edges');
+  const draft = mirror.slots[2];
+  show(patch(styled, [{ ...field, value: 'Updated' }]));
+  assert.equal(mirror.lines, lines, 'value-only patch rebuilt visual lines');
+  assert.equal(lines[1].items[0], draft);
+  assert.equal(draft.textValue, 'Updated');
+  show(patch(styled, [{ ...text('badge'), visual: { panel: 1 } }]));
+  assert.equal(mirror.lines.length, 4, 'style-only regroup');
+  assert.equal(mirror.slots[2], draft);
+  const pair = { stack: true, row: 7, gap: 8 };
+  show(parse([{ ...field, visual: pair }, { ...field, id: 'second', visual: pair }]));
+  assert.equal(mirror.lines[0].fields, true);
+  assert.equal(mirror.lines[0].items.length, 2);
+  show(tree);
+  assert.equal(mirror.lines.length, 0, 'legacy tree keeps flat projection');
   const sizes = [];
   for (const total of [64, 128, 256]) {
     const large = parse([{ kind: 'card', id: 'card' },
@@ -876,6 +973,7 @@ function checkSelectOptions({ compatParseTree: parse, compatParsePatch, compatAp
 
 function main() {
   const runtime = loadRuntime(load());
+  checkVisual(runtime);
   checkSelectOptions(runtime);
   const sizes = checkMirror(runtime);
   console.log('Mirror row operations: ' + sizes.join(', '));

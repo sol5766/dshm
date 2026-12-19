@@ -14,7 +14,7 @@ export function externalDirectoryOrigin(base: string): string {
   }
 }
 
-/** Only this document's stock .40 button and its three portal types can be exposed.
+/** Only the reviewed rc.2 and rc.4 workspace buttons and their three portal types can be exposed.
  * No bridge, no slot invocation, no path or credentials in either direction.
  * The Host remains responsible for authentication and authorizing every operation.
  */
@@ -55,11 +55,12 @@ export function externalDirectoryScript(origin: string): string {
     function eligible() {
       const boot = window.__DSH_BOOT__;
       const access = window.__DSH_REMOTE_ACCESS__;
+      const version = boot?.release?.version;
       if (location.href !== ${JSON.stringify(origin)} + '/' || document.baseURI !== location.href ||
           window.__DSH_TRANSPORT__ || window.__DSH_DIRECTORY_PICKER__ ||
           access?.type !== 'baseline' || access.owner !== true ||
           window.__DSH_DIRECTORY_PICKER_BACKEND__?.kind !== 'browse' ||
-          boot?.release?.version !== '0.3.0-rc.2' || !Array.isArray(boot.entries) ||
+          (version !== '0.3.0-rc.2' && version !== '0.3.0-rc.4') || !Array.isArray(boot.entries) ||
           !installed.every(name => boot.entries.filter(row => row.id === '@deepseek-ai/' + name).length === 1)) return false;
       const index = Array.from(document.head.querySelectorAll('script:not([src])'));
       return index.some(node => node.textContent === 'globalThis["__DSH_REMOTE_ACCESS__"] = {"type":"baseline","owner":true}') &&

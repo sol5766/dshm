@@ -108,7 +108,7 @@ import { DesktopAccountQuotaDialog, DesktopQuotaToast, DESKTOP_QUOTA_TOAST_HOLD_
   from '../desktop/DesktopQuotaNotice';
 import type { DesktopQuotaNotice } from '../desktop/DesktopQuotaNoticeModel';
 import { controlMaterial, copyText, dialogMaterial, mimeTypeForName, openExternalUrl, openFileLocation, openSystemPreview, PickOutcome,
-  HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration } from 'platform';
+  FormFactor, HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration } from 'platform';
 import { desktopMenuOptions, desktopPluginEntryItems } from '../desktop/DesktopMenuOptions';
 import { DesktopMenuRow } from '../desktop/DesktopMenuList';
 import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
@@ -1961,6 +1961,7 @@ struct DesktopWorkspace {
   private stopAgentTerminals?: () => void;
   private sessionPanelBack?: () => void;
   private readonly replyMedia = new DesktopReplyMedia();
+  private readonly tabletWorkbench: boolean = readDeviceFacts().form === FormFactor.TABLET;
   @State private workbenchWidth: number = 440;
   @State private workbenchHeight: number = 640;
   private accountOpening: boolean = false;
@@ -13383,35 +13384,55 @@ struct DesktopWorkspace {
     .width(16).justifyContent(FlexAlign.Center)
   }
 
+  private shellLeadingWidth(): number {
+    // 平板使用独立插件位，仅留两侧边距。桌面标题菜单和窗口按键的保留区不变。
+    const available: number = this.workbenchWidth - (this.tabletWorkbench ? 24 : 184);
+    return Math.max(0, Math.min(320, available));
+  }
+
+  private shellLeadingVisible(): boolean {
+    return this.workbenchWidth < 768 && this.workbenchWidth > 184 && this.shellBarsVisible() &&
+      this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING);
+  }
+
+  private dockWindowMenuVisible(index: number): boolean {
+    return this.tabletWorkbench && index === 0 && this.panel === 'session' && this.dockFullscreen();
+  }
+
   @Builder
   private TopBar() {
     Row() {
-      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        this.MenuDots($r('sys.color.font_primary'))
-      }
-      // WebUI HeaderLeadingControls.module.css:12-21 `.iconButton{width:28px;height:28px;border-radius:var(--dsw-radius-sm)}`
-      // radius-sm=8px → 高度 28、圆角 8（原 28×24 / r4）。
-      // WebUI AppFrame.module.css:27-32 整窗外壳（含顶条）是 sidebar-fill 底色（:40-47 顶条同色）。
-      .width(28).height(28).borderRadius(8).backgroundColor(this.chromeHoverFill('titleMenu'))
-      .hoverEffect(HoverEffect.None).focusOnTouch(false).focusBox(desktopFocusBox())
-      .accessibilityText($r('app.string.desktop_experiment_title'))
-      .onHover((hovered: boolean): void => { this.chromeHover('titleMenu', hovered); })
-      .bindMenu(this.sidebarActions(true), desktopMenuOptions(Placement.BottomLeft))
-      // AppFrame only mounts leading in the narrow drawer on this platform.
-      // Leave the menu and system caption buttons in their own hit regions.
-      if (this.shellBarsVisible() && this.workbenchWidth < 768 && this.workbenchWidth > 184 &&
-        this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING)) {
-        ForEach([this.shellStorageProfile()], (profile: string) => {
-          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING,
-            compact: true, shareOriginalWebStorage: profile === 'local', shellBarPaused: this.pluginShellVisible() })
-            .width(Math.min(320, this.workbenchWidth - 184)).height(38).margin({ left: 8 })
-            .clip(true).hitTestBehavior(HitTestMode.Transparent)
-        }, (profile: string): string => profile)
-      }
+      this.WindowMenuButton()
+      if (this.shellLeadingVisible()) { this.ShellLeading() }
       Blank()
     }
     .width('100%').height(38).padding({ left: 10, right: 132 })
     .backgroundColor($r('app.color.workspace_sidebar'))
+  }
+
+  @Builder
+  private WindowMenuButton() {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      this.MenuDots($r('sys.color.font_primary'))
+    }
+    // WebUI HeaderLeadingControls.module.css:12-21 `.iconButton{width:28px;height:28px;border-radius:var(--dsw-radius-sm)}`
+    // radius-sm=8px → 高度 28、圆角 8（原 28×24 / r4）。
+    // WebUI AppFrame.module.css:27-32 整窗外壳（含顶条）是 sidebar-fill 底色（:40-47 顶条同色）。
+    .width(28).height(28).borderRadius(8).backgroundColor(this.chromeHoverFill('titleMenu'))
+    .hoverEffect(HoverEffect.None).focusOnTouch(false).focusBox(desktopFocusBox())
+    .accessibilityText($r('app.string.desktop_experiment_title'))
+    .onHover((hovered: boolean): void => { this.chromeHover('titleMenu', hovered); })
+    .bindMenu(this.sidebarActions(true), desktopMenuOptions(Placement.BottomLeft))
+  }
+
+  @Builder
+  private ShellLeading() {
+    ForEach([this.shellStorageProfile()], (profile: string) => {
+      DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING,
+        compact: true, shareOriginalWebStorage: profile === 'local', shellBarPaused: this.pluginShellVisible() })
+        .width(this.shellLeadingWidth()).height(38).margin({ left: this.tabletWorkbench ? 12 : 8 })
+        .clip(true).hitTestBehavior(HitTestMode.Transparent)
+    }, (profile: string): string => profile)
   }
 
   private workspaceDragParents(): Map<string, string> {
@@ -16336,6 +16357,8 @@ struct DesktopWorkspace {
   private DockPane(index: number) {
     Column() {
       Row({ space: 4 }) {
+        // 全屏坞隐藏侧栏，只有第一个窗格需要补回页脚的设置和账号菜单。
+        if (this.dockWindowMenuVisible(index)) { this.WindowMenuButton() }
         Scroll(this.dockTabScrollers[index]) {
           Row({ space: 4 }) {
             ForEach(this.rightDock.panes[index]?.tabs ?? [], (tab: DesktopDockTab): void => {
@@ -16815,7 +16838,12 @@ struct DesktopWorkspace {
   private WorkbenchContent() {
       Stack({ alignContent: Alignment.Bottom }) {
         Column() {
-          this.TopBar()
+          if (!this.tabletWorkbench) {
+            this.TopBar()
+          } else if (this.shellLeadingVisible()) {
+            // 普通平板无 PC 标题栏。仅注册了交互槽的窄窗才为其预留位置。
+            Row() { this.ShellLeading() }.width('100%').hitTestBehavior(HitTestMode.Transparent)
+          }
           Row() {
             if (this.panel !== 'session' || !this.dockFullscreen()) {
               this.Sidebar()
@@ -16944,7 +16972,7 @@ struct DesktopWorkspace {
               }
             }
             .layoutWeight(1).height('100%').backgroundColor($r('app.color.workspace_canvas'))
-            .borderRadius({ topLeft: 16 }).clip(true)
+            .borderRadius({ topLeft: this.tabletWorkbench ? 0 : 16 }).clip(true)
           }
           .width('100%').layoutWeight(1)
           .backgroundColor($r('app.color.workspace_sidebar'))
@@ -17421,7 +17449,7 @@ struct DesktopWorkspace {
   private ShellSlotProjectionLayer() {
     if (this.ready && this.pageVisible && !this.settingsOpen && this.compatibleClientPlugins) {
       Stack() {
-        // leading lives in TopBar. Only the bottom owner's measured controls receive events here.
+        // Leading is mounted in the workbench flow. Only measured bottom controls receive events here.
         if (this.shellBarsVisible() && this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) {
           ForEach([this.shellStorageProfile()], (profile: string) => {
             DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM,

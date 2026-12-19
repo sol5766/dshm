@@ -158,6 +158,68 @@ function verifyMarquee(source) {
   assert.ok(source.includes('fadingEdgeLength: LengthMetrics.vp(12)'));
 }
 
+// AppFrame.module.css reserves the title row and rounded content corner only with data-windows-titlebar.
+// Replay the actual workspace guards for tablet, PC and the unknown-device fallback.
+function verifyTitleAndLeading(source) {
+  const field = source.match(/private readonly tabletWorkbench: boolean = [^;]+;/)?.[0];
+  assert.ok(field?.includes('readDeviceFacts().form === FormFactor.TABLET'), 'title bar must follow DeviceFacts');
+  const methods = ['shellLeadingWidth', 'shellLeadingVisible', 'shellBarsVisible', 'shellSlotRegistered',
+    'dockWindowMenuVisible', 'dockFullscreen', 'dockAutoFullscreen'].map(name =>
+      sliceFrom(source, 'private ' + name + '(', '\n  }') + '\n  }');
+  const content = sliceFrom(source, 'private WorkbenchContent()', 'this.SidebarResizeHandle()');
+  assert.match(content, /if \(!this\.tabletWorkbench\) \{\s*this\.TopBar\(\)\s*\} else if \(this\.shellLeadingVisible\(\)\) \{[^}]*this\.ShellLeading\(\)/);
+  assert.ok(source.includes('.borderRadius({ topLeft: this.tabletWorkbench ? 0 : 16 }).clip(true)'));
+  const title = sliceFrom(source, 'private TopBar()', 'private WindowMenuButton()');
+  assert.ok(title.includes('this.WindowMenuButton()') && title.includes('if (this.shellLeadingVisible()) { this.ShellLeading() }'));
+  assert.ok(title.includes('.height(38).padding({ left: 10, right: 132 })'));
+  const leading = sliceFrom(source, 'private ShellLeading()', 'private workspaceDragParents()');
+  for (const token of ['ForEach([this.shellStorageProfile()]', 'shareOriginalWebStorage: profile === \'local\'',
+    'shellBarPaused: this.pluginShellVisible()', 'mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING',
+    '.width(this.shellLeadingWidth()).height(38)', 'HitTestMode.Transparent']) assert.ok(leading.includes(token), token);
+  assert.ok(source.includes('if (this.dockWindowMenuVisible(index)) { this.WindowMenuButton() }'));
+  assert.ok(source.includes('this.SidebarAccountMenu()'));
+  assert.equal(source.match(/\.bindMenu\(this\.sidebarActions\(true\),/g)?.length, 2);
+  let form = 'tablet';
+  const Pane = runInNewContext(stripTypeScriptTypes('(class { ' + field + '\n' + methods.join('\n') + ' })'), {
+    readDeviceFacts: () => ({ form }), FormFactor: { TABLET: 'tablet' },
+    DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING: 'shell-leading'
+  });
+  for (form of ['tablet', 'desktop', 'unknown']) {
+    const tablet = form === 'tablet';
+    const page = Object.assign(new Pane(), {
+      ready: true, pageVisible: true, hostUrl: 'local', accountOnboarding: { visible: false },
+      shellSlotModes: '', pluginShellVisible: () => false, shellStorageProfile: () => 'isolated',
+      workbenchWidth: 400, panel: 'session', rightDock: { expanded: true, fullscreen: false },
+      dockAvailableWidth: () => 600, dockMinimumWidth: () => 300
+    });
+    assert.equal(page.tabletWorkbench, tablet);
+    assert.equal(page.shellLeadingVisible(), false, 'no registration');
+    page.shellSlotModes = 'shell-bottom,shell-leading';
+    for (const width of [184, 185, 320, 767, 768, 1024]) {
+      page.workbenchWidth = width;
+      assert.equal(page.shellLeadingVisible(), width > 184 && width < 768, 'leading at ' + width);
+      assert.equal(page.shellLeadingWidth(), Math.min(320, width - (tablet ? 24 : 184)));
+    }
+    page.workbenchWidth = 400;
+    page.settingsOpen = true;
+    assert.equal(page.shellLeadingVisible(), false, 'settings overlay');
+    page.settingsOpen = false;
+    page.pluginShellVisible = () => true;
+    assert.equal(page.shellLeadingVisible(), false, 'isolated shell');
+    page.shellStorageProfile = () => 'local';
+    assert.equal(page.shellLeadingVisible(), true, 'shared shell owner stays mounted while paused');
+    assert.equal(page.dockWindowMenuVisible(0), false);
+    page.rightDock.fullscreen = true;
+    assert.equal(page.dockWindowMenuVisible(0), tablet, 'explicit fullscreen');
+    assert.equal(page.dockWindowMenuVisible(1), false, 'no duplicate on split pane');
+    page.rightDock.fullscreen = false;
+    page.dockAvailableWidth = () => 290;
+    assert.equal(page.dockWindowMenuVisible(0), tablet, 'auto fullscreen');
+    page.panel = 'plugins';
+    assert.equal(page.dockWindowMenuVisible(0), false, 'sidebar still present');
+  }
+}
+
 export function judge(sources) {
   const problems = [];
   const { workspace } = sources;
@@ -166,6 +228,7 @@ export function judge(sources) {
     return problems;
   }
 
+  try { verifyTitleAndLeading(workspace); } catch (e) { problems.push('✗ 工作台顶栏、插件位或全屏菜单 ' + e.message); }
   try { verifyMarquee(sources.marquee); } catch (e) { problems.push('✗ 侧栏标题滚动偏离 Marquee.tsx 或 CSS ' + e.message); }
   for (const state of ["this.panel === 'plugins'", "this.panel === 'plugin-panels'", "this.panel === 'schedule'", 'this.sidebarPanelMenuOpen']) {
     if (!workspace.includes(".backgroundColor(" + state + " ? $r('app.color.desktop_surface_hover') :")) {
@@ -369,6 +432,14 @@ function setToken(text, name, value) {
 
 export function selfTest(sources) {
   const arms = [
+    ['平板重复顶栏', () => mutate(sources, 'workspace', 'if (!this.tabletWorkbench) {', 'if (true) {')],
+    ['窄窗未注册插件仍占位', () => mutate(sources, 'workspace',
+      'this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING);', 'true;')],
+    ['平板仍保留 PC 右侧三键空间', () => mutate(sources, 'workspace', 'this.tabletWorkbench ? 24 : 184', '184')],
+    ['分栏重复窗口菜单', () => mutate(sources, 'workspace', 'this.tabletWorkbench && index === 0 &&', 'this.tabletWorkbench &&')],
+    ['平板左上角沿用 PC 圆角', () => mutate(sources, 'workspace', 'topLeft: this.tabletWorkbench ? 0 : 16', 'topLeft: 16')],
+    ['全屏时菜单入口消失', () => mutate(sources, 'workspace',
+      'if (this.dockWindowMenuVisible(index)) { this.WindowMenuButton() }', '')],
     ['短溢出误滚动', () => mutate(sources, 'marquee', 'distance <= MIN_REVEAL', 'distance < MIN_REVEAL')],
     ['滚动速率偏移', () => mutate(sources, 'marquee', 'number = 0.03;', 'number = 0.036;')],
     ['面板选中误用实底', () => mutate(sources, 'workspace', "this.panel === 'plugins' ? $r('app.color.desktop_surface_hover')", "this.panel === 'plugins' ? $r('app.color.workspace_selection')")],

@@ -29,6 +29,8 @@ import {
   CompatNode,
   CompatNodeOption,
   CompatRenderRow,
+  CompatVisual,
+  compatSameVisual,
   compatControlIsField,
   compatDefaultAction,
   compatNodeHasState
@@ -61,6 +63,7 @@ export class CompatNodeSlot {
   invalid: boolean = false;
   loading: boolean = false;
   required: boolean = false;
+  visual?: CompatVisual;
   semantic: string = 'secondary';
   action: string = 'click';
   secret: boolean = false;
@@ -126,6 +129,7 @@ export class CompatNodeSlot {
     if (this.invalid !== nextInvalid) { this.invalid = nextInvalid; }
     if (this.loading !== nextLoading) { this.loading = nextLoading; }
     if (this.required !== nextRequired) { this.required = nextRequired; }
+    if (!compatSameVisual(this.visual, node.visual)) { this.visual = node.visual; }
     const nextSemantic: string = node.semantic ?? 'secondary';
     if (this.semantic !== nextSemantic) { this.semantic = nextSemantic; }
     const nextAction: string = compatDefaultAction(node);
@@ -311,7 +315,59 @@ export struct CompatNodeView {
     }
   }
 
+  private inlineItem(): boolean {
+    if (this.slot.visual?.row === undefined) { return false; }
+    const kind: CompatControl = this.slot.control;
+    return kind === CompatControl.Text || kind === CompatControl.Heading ||
+      kind === CompatControl.Button || kind === CompatControl.Link;
+  }
+
+  private visualSize(fallback: number): number {
+    return this.slot.visual?.size ?? fallback;
+  }
+
+  private visualHeight(fallback: number): number {
+    return this.slot.visual?.height ?? fallback;
+  }
+
+  private visualRadius(fallback: number): number {
+    return this.slot.visual?.radius ?? fallback;
+  }
+
+  private visualPadding(fallback: number): Padding {
+    const pad: number = this.slot.visual?.pad ?? fallback;
+    return { left: pad, right: pad };
+  }
+
+  private textSize(): number {
+    return this.visualSize(this.slot.control === CompatControl.Heading ? Fs.TITLE_S : Fs.SECONDARY);
+  }
+
+  private visualInk(): ResourceColor {
+    const tone: string = this.slot.visual?.tone ?? '';
+    if (tone === 'danger') { return $r('app.color.desktop_state_error_primary'); }
+    if (tone === 'brand') { return $r('app.color.desktop_state_business_primary'); }
+    if (this.slot.disabled || tone === 'muted' || tone === 'badge') {
+      return $r('app.color.desktop_surface_label_tertiary');
+    }
+    if (tone === 'secondary' || tone === 'ghost') {
+      return $r('app.color.desktop_surface_label_secondary');
+    }
+    return $r('app.color.desktop_surface_label_primary');
+  }
+
+  private fieldLimit(fallback: number): number {
+    return this.slot.visual?.stack === true ? this.slot.visual?.maxWidth ?? 720 : fallback;
+  }
+
   private buttonFontColor(): ResourceColor {
+    if (this.slot.visual?.tone === 'ghost' && this.slot.isEditable() && this.hoveredControl === 'button') {
+      return $r('app.color.desktop_surface_label_primary');
+    }
+    if (this.slot.visual?.tone === 'primary') {
+      return $r('app.color.desktop_surface_label_primary_foreground');
+    }
+    if (this.slot.visual !== undefined) { return this.visualInk(); }
     if (this.slot.semantic === 'primary') {
       return $r('app.color.desktop_surface_label_primary_foreground');
     }
@@ -326,6 +382,7 @@ export struct CompatNodeView {
       this.hoveredControl = control;
     } else if (this.hoveredControl === control) {
       this.hoveredControl = '';
+      this.linkPressed = false;
     }
   }
 
@@ -333,6 +390,20 @@ export struct CompatNodeView {
   private controlFill(control: string): ResourceColor {
     const enabled: boolean = this.slot.isEditable();
     const hover: boolean = enabled && this.hoveredControl === control;
+    const tone: string | undefined = this.slot.visual?.tone;
+    if ((control === 'button' || control === 'link') && tone !== undefined) {
+      if (tone === 'primary') {
+        return hover ? $r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary');
+      }
+      if (tone === 'danger') { return hover ? $r('app.color.desktop_surface_hover_danger') : Color.Transparent; }
+      if (tone === 'filled') {
+        return hover ? $r('app.color.desktop_surface_active') : $r('app.color.desktop_surface_layer3');
+      }
+      if (tone === 'badge') {
+        return hover ? $r('app.color.desktop_surface_hover_solid') : $r('app.color.desktop_surface_active');
+      }
+      if (tone === 'ghost' && enabled && this.linkPressed) { return $r('app.color.desktop_surface_active'); }
+    }
     if (control === 'button' && this.slot.semantic === 'primary') {
       return hover ? $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill');
     }
@@ -346,6 +417,14 @@ export struct CompatNodeView {
   }
 
   private buttonBorderColor(): ResourceColor {
+    const tone: string | undefined = this.slot.visual?.tone;
+    if (tone === 'primary' || tone === 'brand' || tone === 'ghost' || tone === 'badge') {
+      return Color.Transparent;
+    }
+    if (tone === 'filled' && this.hoveredControl === 'button' && this.slot.isEditable()) {
+      return $r('app.color.desktop_state_business_primary');
+    }
+    if (tone === 'danger') { return $r('app.color.desktop_state_error_primary'); }
     if (this.slot.semantic === 'primary') {
       return Color.Transparent;
     }
@@ -355,59 +434,21 @@ export struct CompatNodeView {
     return $r('app.color.desktop_hairline_l3');
   }
 
-  private padTop(): number {
+  private rowPadding(): Padding {
+    if (this.slot.visual !== undefined) {
+      return { top: 0, bottom: 0, left: 0, right: 0 };
+    }
     if (this.slot.control === CompatControl.Section || this.slot.control === CompatControl.Card) {
-      return Sp.L;
+      return { top: Sp.L, bottom: Sp.S, left: 0, right: 0 };
     }
-    if (compatControlIsField(this.slot.control) || this.slot.control === CompatControl.Error) {
-      return Sp.M;
-    }
-    if (this.slot.control === CompatControl.Divider) {
-      return 0;
-    }
-    return Sp.S;
+    const field: boolean = compatControlIsField(this.slot.control) || this.slot.control === CompatControl.Error;
+    const vertical: number = this.slot.control === CompatControl.Divider ? 0 : (field ? Sp.M : Sp.S);
+    return { top: vertical, bottom: vertical, left: this.slot.inCard || this.slot.depth > 0 ? Sp.L : 0,
+      right: this.slot.inCard ? Sp.L : 0 };
   }
 
-  private padBottom(): number {
-    if (this.slot.control === CompatControl.Section || this.slot.control === CompatControl.Card) {
-      return Sp.S;
-    }
-    if (compatControlIsField(this.slot.control) || this.slot.control === CompatControl.Error) {
-      return Sp.M;
-    }
-    if (this.slot.control === CompatControl.Divider) {
-      return 0;
-    }
-    return Sp.S;
-  }
-
-  private padLeft(): number {
-    if (this.slot.control === CompatControl.Section || this.slot.control === CompatControl.Card) {
-      return 0;
-    }
-    if (this.slot.inCard) {
-      return Sp.L;
-    }
-    return this.slot.depth > 0 ? Sp.L : 0;
-  }
-
-  private padRight(): number {
-    if (this.slot.control === CompatControl.Section || this.slot.control === CompatControl.Card) {
-      return 0;
-    }
-    return this.slot.inCard ? Sp.L : 0;
-  }
-
-  private cornerTop(): number {
-    return this.slot.inCard && this.slot.cardFirst ? Radius.XL : 0;
-  }
-
-  private cornerBottom(): number {
-    return this.slot.inCard && this.slot.cardLast ? Radius.XL : 0;
-  }
-
-  private bottomHairline(): boolean {
-    return compatControlIsField(this.slot.control) && !this.slot.cardLast;
+  private cardCorner(boundary: boolean): number {
+    return this.slot.visual === undefined && this.slot.inCard && boundary ? Radius.XL : 0;
   }
 
   build() {
@@ -417,7 +458,11 @@ export struct CompatNodeView {
       } else if (this.slot.control === CompatControl.Card) {
         this.CardHeaderContent()
       } else if (compatControlIsField(this.slot.control)) {
-        this.FieldContent()
+        if (this.slot.visual?.stack === true) {
+          this.StackedField()
+        } else {
+          this.FieldContent()
+        }
       } else if (this.slot.control === CompatControl.Text || this.slot.control === CompatControl.Heading) {
         this.TextContent()
       } else if (this.slot.control === CompatControl.Divider) {
@@ -438,13 +483,16 @@ export struct CompatNodeView {
         this.UnsupportedContent()
       }
     }
-    .width('100%')
+    .width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%')
+    .constraintSize({ maxWidth: '100%' })
     .alignItems(HorizontalAlign.Start)
-    .padding({ top: this.padTop(), bottom: this.padBottom(), left: this.padLeft(), right: this.padRight() })
-    .backgroundColor(this.slot.inCard ? $r('app.color.desktop_surface_layer2') : Color.Transparent)
-    .borderRadius({ topLeft: this.cornerTop(), topRight: this.cornerTop(),
-      bottomLeft: this.cornerBottom(), bottomRight: this.cornerBottom() })
-    .border({ width: { bottom: this.bottomHairline() ? DESKTOP_HAIRLINE_BORDER : 0 },
+    .padding(this.rowPadding())
+    .backgroundColor(this.slot.visual === undefined && this.slot.inCard ?
+      $r('app.color.desktop_surface_layer2') : Color.Transparent)
+    .borderRadius({ topLeft: this.cardCorner(this.slot.cardFirst), topRight: this.cardCorner(this.slot.cardFirst),
+      bottomLeft: this.cardCorner(this.slot.cardLast), bottomRight: this.cardCorner(this.slot.cardLast) })
+    .border({ width: { bottom: this.slot.visual === undefined && compatControlIsField(this.slot.control) &&
+      !this.slot.cardLast ? DESKTOP_HAIRLINE_BORDER : 0 },
       color: $r('app.color.desktop_hairline_l2') })
     .accessibilityGroup(true)
     .accessibilityText(this.slot.a11yLabel())
@@ -494,6 +542,22 @@ export struct CompatNodeView {
           .width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private StackedField() {
+    Column({ space: this.slot.visual?.row === undefined ? (this.slot.visual?.gap ?? 3) : 3 }) {
+      if (this.slot.label.length > 0) {
+        Text(this.slot.label).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
+          .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
+      }
+      this.FieldControl()
+      if (this.slot.description.length > 0) {
+        Text(this.slot.description).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
+          .fontColor(this.slot.invalid ? $r('app.color.desktop_state_error_primary') :
+            $r('app.color.desktop_surface_label_tertiary')).width('100%')
+      }
+    }.alignItems(HorizontalAlign.Start).width('100%').constraintSize({ maxWidth: this.fieldLimit(720) })
   }
 
   /** SettingRow 的 row shell：左 label/说明，右控件。 */
@@ -563,8 +627,8 @@ export struct CompatNodeView {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: Sp.M }) {
         Text(this.selectedLabel())
-          .fontSize(Fs.COMPACT)
-          .lineHeight(Fs.COMPACT * Lh.BODY)
+          .fontSize(this.visualSize(Fs.COMPACT))
+          .lineHeight(this.visualSize(Fs.COMPACT) * Lh.BODY)
           .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -575,22 +639,22 @@ export struct CompatNodeView {
       }.width('100%')
     }
     .systemMaterial(controlMaterial())
-    .width('50%')
-    .height(34)
-    .fontSize(Fs.COMPACT)
-    .constraintSize({ minWidth: 96, maxWidth: 240 })
-    .padding({ left: Sp.M, right: Sp.M })
+    .width(this.slot.visual?.stack === true ? '100%' : '50%')
+    .height(this.visualHeight(34))
+    .fontSize(this.visualSize(Fs.COMPACT))
+    .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : 96, maxWidth: this.fieldLimit(240) })
+    .padding(this.visualPadding(Sp.M))
     .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
     .backgroundColor(this.controlFill('select'))
-    .borderRadius(Radius.M)
-    .opacity(1)
+    .borderRadius(this.visualRadius(Radius.M))
+    .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)
     .enabled(this.slot.isEditable() && this.slot.options.length > 0)
     .accessibilityText(this.slot.label)
     .accessibilityDescription(this.selectedLabel())
     .stateEffect(false).hoverEffect(HoverEffect.None)
     .onHover((inside: boolean): void => { this.hoverControl('select', inside); })
     .focusBox(desktopFocusBox()).focusOnTouch(false)
-    .bindMenu(desktopSettingsChoiceMenu(this.choiceItems()), desktopMenuOptions(Placement.BottomLeft))
+    .bindMenu(desktopSettingsChoiceMenu(this.choiceItems()), desktopMenuOptions(this.slot.visual?.stack === true ? Placement.BottomRight : Placement.BottomLeft))
   }
 
   @Builder
@@ -599,18 +663,18 @@ export struct CompatNodeView {
       .type(this.slot.secret ? InputType.Password : InputType.Normal)
       .showPasswordIcon(false)
       .enableAutoFill(false)
-      .height(34)
-      .fontSize(Fs.COMPACT)
+      .width('100%').height(this.visualHeight(34))
+      .fontSize(this.visualSize(Fs.COMPACT))
       .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
       .placeholderColor($r('sys.color.font_tertiary'))
-      .borderRadius(Radius.M)
+      .borderRadius(this.visualRadius(Radius.M))
       .backgroundColor($r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
         $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
-      .constraintSize({ minWidth: 120, maxWidth: 200 })
-      .padding({ left: Sp.M, right: Sp.M })
+      .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : 120, maxWidth: this.fieldLimit(200) })
+      .padding(this.visualPadding(Sp.M))
       .enabled(this.slot.isEditable())
-      .opacity(1)
+      .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)
       .focusBox(desktopFocusBox()).focusOnTouch(true)
       .accessibilityText(this.slot.label)
       .accessibilityDescription(this.slot.description)
@@ -631,18 +695,18 @@ export struct CompatNodeView {
   @Builder
   private TextareaControl() {
     TextArea({ text: this.displayText(), placeholder: this.slot.placeholder })
-      .height(64)
-      .fontSize(Fs.COMPACT)
+      .width('100%').height(this.visualHeight(64))
+      .fontSize(this.visualSize(Fs.COMPACT))
       .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
       .placeholderColor($r('sys.color.font_tertiary'))
-      .borderRadius(Radius.M)
+      .borderRadius(this.visualRadius(Radius.M))
       .backgroundColor($r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
         $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
-      .constraintSize({ minWidth: 160, maxWidth: 240 })
-      .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
+      .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : 160, maxWidth: this.fieldLimit(240) })
+      .padding({ left: this.slot.visual?.pad ?? Sp.M, right: this.slot.visual?.pad ?? Sp.M, top: Sp.S, bottom: Sp.S })
       .enabled(this.slot.isEditable())
-      .opacity(1)
+      .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)
       .focusBox(desktopFocusBox()).focusOnTouch(true)
       .accessibilityText(this.slot.label)
       .accessibilityDescription(this.slot.description)
@@ -664,7 +728,7 @@ export struct CompatNodeView {
   @Builder
   private SliderControl() {
     Slider({ value: this.displayedSliderValue(), min: this.slot.min, max: this.slot.max, step: this.slot.step })
-      .width(160)
+      .width(this.slot.visual?.stack === true ? '100%' : 160)
       .enabled(this.slot.isEditable())
       .accessibilityText(this.slot.label)
       .accessibilityDescription(this.slot.description)
@@ -688,39 +752,47 @@ export struct CompatNodeView {
     Column({ space: 2 }) {
       if (this.slot.label.length > 0) {
         Text(this.slot.label)
-          .fontSize(this.slot.control === CompatControl.Heading ? Fs.TITLE_S : Fs.SECONDARY)
-          .lineHeight(this.slot.control === CompatControl.Heading ? Fs.TITLE_S * Lh.TIGHT :
-            Fs.SECONDARY * Lh.BODY)
-          .fontWeight(this.slot.control === CompatControl.Heading ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
-          .width('100%')
+          .fontSize(this.textSize())
+          .lineHeight(this.textSize() * (this.slot.control === CompatControl.Heading ? Lh.TIGHT : Lh.BODY))
+          .fontWeight(this.slot.visual?.weight ??
+            (this.slot.control === CompatControl.Heading ? FontWeight.Medium : FontWeight.Normal))
+          .fontColor(this.slot.visual !== undefined ? this.visualInk() :
+            (this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary')))
+          .width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%')
+          .constraintSize({ maxWidth: '100%', minHeight: this.visualHeight(0) })
+          .padding(this.visualPadding(0))
+          .borderRadius(this.visualRadius(0))
+          .backgroundColor(this.slot.visual?.tone === 'badge' ? $r('app.color.desktop_surface_active') : Color.Transparent)
       }
       if (this.slot.description.length > 0) {
         Text(this.slot.description)
           .fontSize(Fs.CAPTION)
           .lineHeight(Fs.CAPTION * Lh.BODY)
           .fontColor($r('sys.color.font_tertiary'))
-          .width('100%')
+          .width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%')
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%').alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   private ButtonContent() {
     Button(this.slot.label.length > 0 ? this.slot.label : this.slot.description,
       { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-      .height(36)
-      .fontSize(Fs.SECONDARY)
-      .fontWeight(FontWeight.Normal)
+      .height(this.visualHeight(36))
+      .fontSize(this.visualSize(Fs.SECONDARY))
+      .fontWeight(this.slot.visual?.weight ?? FontWeight.Normal)
       .fontColor(this.buttonFontColor())
       .backgroundColor(this.controlFill('button'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.buttonBorderColor() })
-      .padding({ left: 14, right: 14 })
-      .borderRadius(Radius.M)
+      .padding(this.visualPadding(14))
+      .borderRadius(this.visualRadius(Radius.M))
       .enabled(this.slot.isEditable())
-      .opacity(this.slot.isEditable() ? 1 : 0.4)
+      .opacity(this.slot.isEditable() ? 1 : (this.slot.visual === undefined ? 0.4 : 0.5))
       .stateEffect(false).hoverEffect(HoverEffect.None)
       .onHover((inside: boolean): void => { this.hoverControl('button', inside); })
+      .onTouch((event: TouchEvent): void => {
+        if (this.slot.visual?.tone === 'ghost') { this.onLinkTouch(event.type); }
+      })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.slot.label.length > 0 ? this.slot.label : this.slot.description)
       .accessibilityDescription(this.slot.description)
@@ -736,14 +808,15 @@ export struct CompatNodeView {
   private LinkContent() {
     Button(this.slot.label.length > 0 ? this.slot.label : this.slot.description,
       { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-      .height(28)
-      .fontSize(Fs.CAPTION)
-      .fontColor($r('app.color.desktop_state_business_primary'))
-      .padding({ left: 10, right: 10 })
+      .height(this.visualHeight(28))
+      .fontSize(this.visualSize(Fs.CAPTION))
+      .fontWeight(this.slot.visual?.weight ?? FontWeight.Normal)
+      .fontColor(this.slot.visual !== undefined ? this.buttonFontColor() : $r('app.color.desktop_state_business_primary'))
+      .padding(this.visualPadding(10))
       .backgroundColor(this.controlFill('link'))
-      .borderRadius(Radius.S)
+      .borderRadius(this.visualRadius(Radius.S))
       .enabled(this.slot.isEditable())
-      .opacity(this.slot.isEditable() ? 1 : 0.4)
+      .opacity(this.slot.isEditable() ? 1 : (this.slot.visual === undefined ? 0.4 : 0.5))
       .stateEffect(false).hoverEffect(HoverEffect.None)
       .onHover((inside: boolean): void => { this.hoverControl('link', inside); })
       .onTouch((event: TouchEvent): void => { this.onLinkTouch(event.type); })

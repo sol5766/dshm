@@ -226,3 +226,12 @@
 - 本机 dist/acceptance/20261220-r92/ 保留 general-stable、transcript-hover、start、models、hooks、deveco2、reload-hover 和 reloaded 等裁剪图。R91 的 web- 图为相同 2090×1394 窗口下的 WebUI 对照，R90 或 R91 的旧原生截图作为修复前基线。本地独立对照页 DSHM-R92.html 支持五屏、两种参照与拖动分界线，离线浏览器回放验证图片尺寸、切换和窄屏。截图和对照页不入库。
 - 遗留：原生工作台在平板额外渲染 38vp TopBar，侧栏底部有相同菜单。需对照 AppFrame 的 drawer / shell.leading 条件去重，保留窄屏真实插件入口及 PC 行为。设置面板顶部仍有间距差异。Hooks、DevEco Code 原生镜像尚未保留横排按钮、卡片和徽章布局。普通平板旋转、PC 发布 Profile 按要求跳过。
 - default、tablet 调试构建与三产品清单核验通过，phone 使用 R91 构建。13 个 ArkTS 文件 0 错误、638 警告。布局断言 801 条通过。除 PC 发布检查外，最后 761 条并发回放 760 条通过，唯一失败为 check-office-transfer 在 Windows 临时目录 rename 报 EPERM，单独复跑通过。详见 complete.json、office-isolated.log、arkts-last.log、artifacts.log 和 update-final.log。
+
+## R93 平板顶栏、插件布局和控件身份（2026-12-20）
+
+- 普通平板由 DeviceFacts 的 FormFactor.TABLET 判定，移除和页脚重复的 38vp 自绘顶栏及内容区左上圆角。PC 保留原路径，窄屏真实注册 shell.leading 时保留单独入口，全屏坞在首窗格补回窗口菜单。设置窗口的插件槽加载期间不预占空白，仅真实可见时计高度与间距。未改系统材质或手动补偿系统窗口高度。
+- 同源设置订阅显式请求 nativeLayout。DOM 适配器只复用本次可见性样式读取，投影相邻卡片、横排、标题徽章、间距、纵向和成对字段、按钮类型等有限提示。双侧白名单限定枚举、布尔和整数范围，旧版默认关闭。无新几何扫描和样式观察，超预算时先丢提示。原生按行组合并保留控件与草稿，纯值补丁沿用分行数组。对交互节点以目标、订阅代次、根和元素实例区分，修复同一位置重挂的控件接收旧点击。未改第三方插件原包。
+- 离线 Edge 以三组页面和 320/548 两宽回放，使用样本 CSS，不运行插件原包，0 网络请求。修复前同位置换根/换按钮后旧操作生效，修复后旧动作拒绝、新动作通过。R51 协议 21 静态 + 15 运行时反例、R54 动作 40 个、R57 页面回放 35 个反例通过。rc.4 远程侧栏目录版本判断改为精确允许 rc.2/rc.4，保留 HTTPS、同源、owner 和 browse 校验。两版离线 Edge 弹窗及 R23 的 24 个反例通过，未连远程 Host 或创建真实目录。
+- 重打 0.3.0-rc.4+dshm.41，最终 SHA-256 为 1c4fbda74d2c897954c0f40b595458d7b077f7ba5bdc6109a0598e78f56158ca。47 件资源同步、274 项核心补丁、单容器及 OSS 检查通过。打包器报告 7 件未检出 .codesign，逐件核对新旧核心的 12 个 .node 文件内容均未改变。三端调试构建、三端 HAP 清单和签名 HSP 内单容器哈希一致。7 个 ArkTS 文件检查无错误。跳过 PC 发布 Profile，最后一轮 761 条命令均返回 0，Windows 临时文件重命名曾报 EPERM 的 check-office-transfer 单独调度。
+- 独立平板 QA 覆盖安装验证顶部去重、通用页空槽收拢、DevEco Code 账号/额度卡片及登录按钮悬停、Hooks 横排徽章和编辑、空值选择“全部原因”、取消后 0 条。未登录、提交配置或执行 Hook。证据在 dist/acceptance/20261220-r93/ 的 verified.json、native-zip-second.log、offline-layout-results.json、update-second.log、workspace-final-crop.png、deveco-final-crop.png、hooks-final-crop.png、empty-final-crop.png、cancel-final-crop.png。远程入口离线证据在 dist/acceptance/20261220-external-directory/。本地 DSHM-R93.html 提供六屏实拍对照，浏览器验证两种来源及窄屏。
+- 遗留：插件颜色和字体按角色近似，Hooks 截断长度输入偏宽，命令输入占位文字和全宽下拉弹出位置仍需处理。面板高度和导航次序未完全一致。app-cast.overlay 及 directory.browser.web 仍走回退，后者仅现有远程侧栏入口经版本修复，另两处原生入口仍需核实。未作全主题全槽逐像素验收，跳过物理旋转。

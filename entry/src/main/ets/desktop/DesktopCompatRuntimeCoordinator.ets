@@ -20,6 +20,7 @@ import {
   getArray,
   getBoolean,
   getNumber,
+  getRecord,
   getString,
   isRecord,
   parseJson
@@ -34,6 +35,8 @@ import {
   CompatPatchParseResult,
   CompatTree,
   CompatTreeParseResult,
+  CompatVisual,
+  compatSanitizeVisual,
   compatApplyPatch,
   compatFallbackTree,
   compatIdleTree,
@@ -175,6 +178,7 @@ interface CompatWireNode {
   state?: string[];
   secret?: boolean;
   options?: CompatWireOption[];
+  visual?: CompatVisual;
   min?: number;
   max?: number;
   step?: number;
@@ -321,6 +325,11 @@ function compatWireNode(raw: Object, hasChildren: boolean): CompatWireNode | und
     if (selected !== undefined) { node.value = selected; }
     else if (selectedAlt !== undefined) { node.value = selectedAlt; }
   }
+  const rawVisual: Object | undefined = getRecord(raw, 'visual');
+  if (rawVisual !== undefined) {
+    const visual: CompatVisual | undefined = compatSanitizeVisual(rawVisual);
+    if (visual !== undefined) { node.visual = visual; }
+  }
   const state: string[] = compatWireState(raw);
   if (state.length > 0) { node.state = state; }
   return node;
@@ -431,7 +440,7 @@ export function desktopCompatSubscribeScript(origin: string, surfaceId: string, 
     'var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;' +
     'if(!api||api.mode!=="settings"||typeof api.compatSubscribe!=="function")return "no-api";' +
     'var r=api.compatSubscribe({surfaceId:' + JSON.stringify(surfaceId) + ',generation:' + `${gen}` +
-    ',sinkName:' + JSON.stringify(DESKTOP_COMPAT_PROXY_GLOBAL) + '});' +
+    ',sinkName:' + JSON.stringify(DESKTOP_COMPAT_PROXY_GLOBAL) + ',nativeLayout:true});' +
     'if(!r||typeof r!=="object")return "no-meta";' +
     'return JSON.stringify({status:typeof r.status==="string"?r.status:"",' +
     'reason:typeof r.reason==="string"?r.reason.slice(0,96):"",' +

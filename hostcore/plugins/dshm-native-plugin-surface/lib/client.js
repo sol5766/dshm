@@ -613,6 +613,112 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return Math.abs(value - snapped) <= tolerance ? snapped : null;
 	}
 
+	// 只投影受限的视觉角色和逻辑尺寸。颜色原文、选择器和插件样式表不进入消息。
+	function visualPx(raw, max = 32) {
+		if (typeof raw !== 'string' || !/^\d+(?:\.\d+)?px$/.test(raw)) return 0;
+		return Math.min(max, Math.round(parseFloat(raw)));
+	}
+
+	function visualColor(raw) {
+		if (typeof raw !== 'string') return '';
+		const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(raw);
+		if (!rgb || Number(rgb[4]) === 0) return '';
+		const r = Number(rgb[1]), g = Number(rgb[2]), b = Number(rgb[3]);
+		if (Number(rgb[4]) < 0.5) return 'tint';
+		if (b - r >= 48 && b > g) return 'brand';
+		if (r - Math.max(g, b) >= 70) return 'danger';
+		if (r >= 127 && r < 193) return 'muted';
+		return r >= 74 && r < 230 ? 'secondary' : 'neutral';
+	}
+
+	function visualFlex(css) {
+		return css && (css.display === 'flex' || css.display === 'inline-flex');
+	}
+
+	function visualBadge(css) {
+		return visualPx(css.fontSize) > 0 && visualPx(css.fontSize) <= 12 &&
+			visualPx(css.borderTopLeftRadius) >= 4 && visualPx(css.paddingLeft) >= 3;
+	}
+
+	function visualLeaf(node, css) {
+		const size = visualPx(css.fontSize, 22);
+		if (size < 10) return;
+		const visual = { size };
+		const weight = Number(css.fontWeight);
+		if (weight > 400) visual.weight = Math.min(700, Math.round(weight));
+		const ink = visualColor(css.color);
+		const fill = visualColor(css.backgroundColor);
+		const kind = node.kind;
+		if (kind === 'button' || kind === 'link' || kind === 'select' || kind === 'text-input' || kind === 'textarea') {
+			const line = visualPx(css.lineHeight, 64) || Math.round(size * 1.25);
+			// A multiline editor uses the native three-line height when no safe intrinsic height is available.
+			if (kind !== 'textarea') visual.height = Math.max(20, Math.min(64, line + visualPx(css.paddingTop) + visualPx(css.paddingBottom)
+				+ visualPx(css.borderTopWidth) + visualPx(css.borderBottomWidth)));
+			visual.radius = visualPx(css.borderTopLeftRadius, 24);
+			visual.pad = visualPx(css.paddingLeft, 24);
+			if (kind === 'link' || kind === 'button') {
+				if (fill === 'brand') visual.tone = 'primary';
+				else if (ink === 'danger') visual.tone = 'danger';
+				else if (ink === 'brand') visual.tone = 'brand';
+				else if (fill) visual.tone = 'filled';
+				else if (!visualPx(css.borderTopWidth) || !visualColor(css.borderTopColor)) visual.tone = 'ghost';
+			}
+		} else if (kind === 'text' || kind === 'heading') {
+			if (visualBadge(css)) {
+				visual.tone = 'badge';
+				visual.pad = visualPx(css.paddingLeft, 24);
+				visual.radius = visualPx(css.borderTopLeftRadius, 24);
+			} else if (ink === 'secondary' || ink === 'muted' || ink === 'brand' || ink === 'danger') {
+				visual.tone = ink;
+			}
+		} else return;
+		node.visual = visual;
+	}
+
+	// 用首次出现的序号标记相邻布局组，不产生新节点或改变动作 id。
+	function arrangeVisualGroup(nodes, start, css, tag, parentCss) {
+		const end = nodes.length;
+		if (end === start || !css) return;
+		const flex = visualFlex(css);
+		const horizontal = flex && css.flexDirection === 'row';
+		const first = nodes[start];
+		if (tag === 'label' && end === start + 1 && flex && css.flexDirection === 'column' &&
+			(first.kind === 'select' || first.kind === 'text-input' || first.kind === 'textarea')) {
+			const hint = first.visual || (first.visual = {});
+			hint.stack = true;
+			hint.gap = visualPx(css.rowGap);
+			const inRow = visualFlex(parentCss) && parentCss.flexDirection === 'row';
+			const width = visualPx(css.maxWidth, 720) || (inRow ? visualPx(css.flexBasis, 720) : 0);
+			if (width >= 96) hint.maxWidth = width;
+		}
+		const panel = visualPx(css.borderTopLeftRadius) >= 4 && visualPx(css.borderLeftWidth) > 0 &&
+			visualPx(css.borderRightWidth) > 0 && visualPx(css.paddingLeft) >= 4;
+		const row = horizontal && end - start >= 2 && end - start <= 8;
+		const pair = row && end - start === 2 && first.visual && first.visual.stack;
+		if (!panel && !row) return;
+		// 子分组已有完整边界时不将其错误并入外层。允许标题旁嵌套一组徽章。
+		for (let i = start; i < end; i++) {
+			const item = nodes[i];
+			if (item.visual && item.visual.panel) return;
+			if (row && (item.parentId !== first.parentId ||
+				(pair ? !item.visual || !item.visual.stack || !['select', 'text-input'].includes(item.kind)
+					: !['heading', 'text', 'button', 'link'].includes(item.kind)) ||
+				(item.visual && item.visual.row && item.visual.tone !== 'badge'))) return;
+		}
+		for (let i = start; i < end; i++) {
+			const hint = nodes[i].visual || (nodes[i].visual = {});
+			if (row) {
+				hint.row = start + 1;
+				hint.gap = visualPx(css.columnGap);
+				if (css.justifyContent === 'space-between') hint.spread = true;
+			}
+			if (panel) {
+				hint.panel = start + 1;
+				hint.inset = visualPx(css.paddingLeft, 24);
+			}
+		}
+	}
+
 	function classifyElement(el, projectRange) {
 		const tag = tagOf(el);
 		const roleRaw = (attrOf(el, 'role') || '').trim().toLowerCase().split(/\s+/)[0] || '';
@@ -875,6 +981,14 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		const clearTimeoutFn = typeof rawClearTimeout === 'function' ? (id) => rawClearTimeout.call(win, id) : null;
 		const computedStyleFn = typeof rawComputedStyle === 'function' ? (el) => rawComputedStyle.call(win, el) : null;
 		const MutationObserverFn = typeof MutationObserverCtor === 'function' ? MutationObserverCtor : null;
+		// A replacement at the same DOM path must not accept callbacks owned by the retired element.
+		// Weak keys keep identity stable during value/label updates without retaining detached controls.
+		const instances = new WeakMap();
+		let nextInstance = 0;
+		function instanceOf(el) {
+			if (!instances.has(el)) instances.set(el, ++nextInstance);
+			return instances.get(el);
+		}
 		const wireProjection = source.checkboxAsSwitch !== undefined
 			? source.checkboxAsSwitch === true
 			: wireCheckboxAsSwitch === true;
@@ -893,6 +1007,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			sinkName: PROXY_GLOBAL,
 			includeBounds: false,
 			includeLayout: false,
+			nativeLayout: false,
 			computedVisibility: true,
 			root: null,
 			observer: null,
@@ -1126,7 +1241,12 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const includeBounds = options.includeBounds === true;
 			const includeLayout = options.includeLayout === true;
 			const useComputed = options.computedVisibility !== false && computedStyleFn !== null;
-			const computedStyle = useComputed ? computedStyleFn : null;
+			// 有界单次扫描缓存。复用可见性检查的样式，不请求布局坐标或监听样式变化。
+			const styles = options.nativeLayout === true && options.wireProjection && useComputed ? new WeakMap() : null;
+			const computedStyle = !styles ? (useComputed ? computedStyleFn : null) : el => {
+				if (!styles.has(el)) styles.set(el, computedStyleFn(el));
+				return styles.get(el);
+			};
 			const projectionOn = options.wireProjection === true;
 			let checkboxGroupCache = null;
 
@@ -1313,7 +1433,9 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				const seg = pathSegment(kind, counters);
 				const nodePath = parentPath + seg.segment;
 				const key = explicitKeyOf(el, kind, parentPath, seg.segment);
-				const id = makeId(key);
+				const id = state.nativeLayout && projectionOn && INTERACTIVE.has(kind)
+					? makeId(state.surfaceId + ':' + state.generation + ':' + instanceOf(root) + ':' + kind + ':' + instanceOf(el))
+					: makeId(key);
 				const fields = kind === 'unsupported'
 					? { kind: 'unsupported', unsupported: true, reason: kindInfo.reason || 'unknown' }
 					: buildNodeFields(el, kindInfo, doc);
@@ -1328,6 +1450,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (typeof textOverride === 'string' && textOverride.length > 0 && node.text === undefined && node.label === undefined) {
 					node.text = textOverride;
 				}
+				if (styles && styles.get(el)) visualLeaf(node, styles.get(el));
 				nodes.push(node);
 				if (kind === 'unsupported' || node.kind === 'unsupported') unsupportedCount += 1;
 				if (el !== null && el !== undefined && typeof el === 'object') {
@@ -1364,6 +1487,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 
 			function walkChildren(el, parentId, parentPath, counters, depth, skip) {
 				if (aborted) return;
+				const css = styles && styles.get(el);
+				const gap = visualFlex(css) && css.flexDirection === 'column' ? visualPx(css.rowGap) : 0;
+				let previousBottom = 0;
+				let seen = false;
 				const children = childNodesList(el);
 				for (let i = 0; i < children.length; i += 1) {
 					if (aborted) return;
@@ -1376,11 +1503,54 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 						continue;
 					}
 					if (item.nodeType !== 1) continue;
+					const start = nodes.length;
 					walkElement(item.element, parentId, parentPath, counters, depth);
+					if (!styles || nodes.length === start) continue;
+					const child = styles.get(item.element);
+					if (!child) continue;
+					// 无标题 section 只作容器，间距归到第一条真正可见的内容。
+					let index = start;
+					while (index < nodes.length && CONTAINER_KINDS.has(nodes[index].kind) && !nodes[index].label) index++;
+					if (index === nodes.length) continue;
+					const target = nodes[index];
+					const inPanel = target.visual && target.visual.panel;
+					// 卡片内距由原生卡片统一画一次。无边框纵向容器的内距属于其内容。
+					const box = !inPanel && (CONTAINER_KINDS.has(nodes[start].kind) ||
+						(visualFlex(child) && child.flexDirection === 'column' && tagOf(item.element) !== 'label'));
+					const padding = box ? visualPx(child.paddingTop, 24) : 0;
+					if (box && visualPx(child.borderTopWidth) > 0 && !visualPx(child.borderLeftWidth)) {
+						(target.visual || (target.visual = {})).rule = padding;
+					}
+					if (box && visualPx(child.paddingLeft, 24) > 0 && visualPx(child.paddingLeft, 24) === visualPx(child.paddingRight, 24)) {
+						for (let j = index; j < nodes.length; j++) {
+							const leaf = nodes[j];
+							if (!leaf.visual || leaf.visual.panel === undefined) {
+								(leaf.visual || (leaf.visual = {})).inset = visualPx(child.paddingLeft, 24);
+							}
+						}
+					}
+					const spacing = visualPx(child.marginTop) + padding + (seen ? previousBottom + gap : 0);
+					if (spacing > 0) {
+						const hint = nodes[index].visual || (nodes[index].visual = {});
+						hint.space = Math.min(32, (hint.space || 0) + spacing);
+					}
+					previousBottom = visualPx(child.marginBottom);
+					seen = true;
 				}
 			}
 
 			function walkElement(el, parentId, parentPath, counters, depth) {
+				const start = nodes.length;
+				visit(el, parentId, parentPath, counters, depth);
+				if (!aborted && styles && nodes.length > start && (nodes.length > start + 1 || nodes[start].kind !== 'text')) {
+					const tag = tagOf(el);
+					if (NEUTRAL_TAGS.has(tag) || tag === 'section' || tag === 'label' || tag === 'span') {
+						arrangeVisualGroup(nodes, start, styles.get(el), tag, styles.get(el.parentElement));
+					}
+				}
+			}
+
+			function visit(el, parentId, parentPath, counters, depth) {
 				if (aborted || el === null || el === undefined) return;
 				if (isHiddenElement(el, computedStyle)) return;
 				const info = classifyElement(el, projectionOn);
@@ -1428,6 +1598,11 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					return;
 				}
 				if (info.kind === 'text') {
+					const css = styles && styles.get(el);
+					if (visualFlex(css) && !visualBadge(css) && childElements(el).length > 1) {
+						walkChildren(el, parentId, parentPath, counters, depth);
+						return;
+					}
 					const text = clipText(el.textContent);
 					if (text.length === 0) return;
 					emit('text', el, info, parentId, parentPath, counters, depth, text);
@@ -1489,6 +1664,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			let bytes = 0;
 			try { bytes = JSON.stringify(nodes).length; } catch (error) { bytes = LIMITS.maxTreeBytes + 1; }
+			if (styles && bytes > LIMITS.maxTreeBytes) {
+				for (const node of nodes) delete node.visual;
+				try { bytes = JSON.stringify(nodes).length; } catch (error) { bytes = LIMITS.maxTreeBytes + 1; }
+			}
 			if (bytes > LIMITS.maxTreeBytes) {
 				return { ok: false, status: 'unsupported', reason: 'tree-size-limit', nodes: [], nodeElements, nodeKinds };
 			}
@@ -1522,6 +1701,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const result = extractTree(root, {
 				includeBounds: state.includeBounds,
 				includeLayout: state.includeLayout,
+				nativeLayout: state.nativeLayout,
 				computedVisibility: state.computedVisibility,
 				wireProjection: wireProjection === true
 			});
@@ -1770,6 +1950,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			state.sinkName = nextSink;
 			state.includeBounds = opts.includeBounds === true;
 			state.includeLayout = opts.includeLayout === true;
+			state.nativeLayout = opts.nativeLayout === true;
 			state.computedVisibility = opts.computedVisibility !== false;
 			if (reset) {
 				state.rev = 0;

@@ -368,6 +368,7 @@ export struct SettingsPane {
   @State private domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   /** 图标槽已真实就绪（READY 且非空）的分区 id；加载 / 失效 / 空态不在列内，回退原生图标。 */
   @State private domainIconReadyIds: string[] = [];
+  @State private visibleChromeSlots: string[] = [];
   /**
    * 一次性再探测信号（R22-1）：插件清单 / 分区目录 / 当前分区变化、面板重新激活或
    * 可见性恢复时递增；预检面据此重挂一次读注册表，读完仍停轮询并卸载（无常驻 1Hz）。
@@ -480,47 +481,55 @@ export struct SettingsPane {
   @Builder
   private settingsDomainChrome() {
     if (this.domainChromeVisible()) {
-      Column({ space: 4 }) {
+      Column() {
         if (this.domainChromeRowVisible()) {
           Row({ space: 8 }) {
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.header')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
                 active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.header'),
-                domainSlot: 'settings.header', slotHeight: 32, interactive: false })
+                domainSlot: 'settings.header', slotHeight: 32, interactive: false,
+                onSlotVisible: (visible: boolean): void => { this.noteChromeSlot('settings.header', visible); } })
             }
             Blank()
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.trigger')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
                 active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.trigger'),
-                domainSlot: 'settings.trigger', slotHeight: 32 })
+                domainSlot: 'settings.trigger', slotHeight: 32,
+                onSlotVisible: (visible: boolean): void => { this.noteChromeSlot('settings.trigger', visible); } })
             }
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.action')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
                 active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.action'),
-                domainSlot: 'settings.action', slotHeight: 32 })
+                domainSlot: 'settings.action', slotHeight: 32,
+                onSlotVisible: (visible: boolean): void => { this.noteChromeSlot('settings.action', visible); } })
             }
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.close')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
                 active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.close'),
-                domainSlot: 'settings.close', slotHeight: 32 })
+                domainSlot: 'settings.close', slotHeight: 32,
+                onSlotVisible: (visible: boolean): void => { this.noteChromeSlot('settings.close', visible); } })
             }
-          }.width('100%')
+          }.width('100%').height(this.chromeRowHeight())
         }
         if (desktopDomainSlotHas(this.domainRegistrations, 'settings.notice')) {
           DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
             active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
             domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.notice'),
-            domainSlot: 'settings.notice' })
+            domainSlot: 'settings.notice',
+            onSlotVisible: (visible: boolean): void => { this.noteChromeSlot('settings.notice', visible); } })
+            .margin({ top: this.chromeTopGap('settings.notice') })
         }
         if (desktopDomainSlotHas(this.domainRegistrations, 'settings.onboarding')) {
           DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
             active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
             domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.onboarding'),
-            domainSlot: 'settings.onboarding' })
+            domainSlot: 'settings.onboarding',
+            onSlotVisible: (visible: boolean): void => { this.noteChromeSlot('settings.onboarding', visible); } })
+            .margin({ top: this.chromeTopGap('settings.onboarding') })
         }
       }.width('100%').padding({ left: 16, right: 16 })
     }
@@ -559,6 +568,29 @@ export struct SettingsPane {
       .accessibilityLevel('no-hide-descendants')
       }
     }
+  }
+
+  // 注册只表示存在渲染器。插件尚在加载或确实渲染为空时，保留挂载但不挤动导航和正文。
+  private noteChromeSlot(slot: string, visible: boolean): void {
+    if (visible === this.visibleChromeSlots.includes(slot)) { return; }
+    if (visible) {
+      if (!desktopDomainSlotHas(this.domainRegistrations, slot)) { return; }
+      this.visibleChromeSlots = this.visibleChromeSlots.concat(slot);
+    } else {
+      this.visibleChromeSlots = this.visibleChromeSlots.filter((key: string): boolean => key !== slot);
+    }
+  }
+
+  private chromeRowHeight(): number {
+    return this.visibleChromeSlots.some((slot: string): boolean =>
+      slot === 'settings.header' || slot === 'settings.trigger' ||
+      slot === 'settings.action' || slot === 'settings.close') ? 32 : 0;
+  }
+
+  private chromeTopGap(slot: string): number {
+    if (!this.visibleChromeSlots.includes(slot)) { return 0; }
+    return this.chromeRowHeight() > 0 ||
+      (slot === 'settings.onboarding' && this.visibleChromeSlots.includes('settings.notice')) ? 4 : 0;
   }
 
   private domainChromeRowVisible(): boolean {
@@ -637,6 +669,8 @@ export struct SettingsPane {
 
   private applyDomainRegistrations(rows: DesktopSettingsDomainRegistration[]): void {
     this.domainRegistrations = rows;
+    const chrome: string[] = this.visibleChromeSlots.filter((key: string): boolean => desktopDomainSlotHas(rows, key));
+    if (chrome.length !== this.visibleChromeSlots.length) { this.visibleChromeSlots = chrome; }
     const kept: string[] = this.domainIconReadyIds.filter((id: string): boolean =>
       desktopDomainSlotHas(rows, 'settings.section.icon', desktopDomainSectionId(id)));
     if (kept.length !== this.domainIconReadyIds.length) { this.domainIconReadyIds = kept; }
@@ -1519,6 +1553,7 @@ export struct SettingsPane {
       const empty: DesktopSettingsDomainRegistration[] = [];
       this.domainRegistrations = empty;
       this.domainIconReadyIds = [];
+      this.visibleChromeSlots = [];
       this.syncSharedSettingsProbePresence();
       return;
     }
@@ -1973,6 +2008,7 @@ export struct SettingsPane {
     const empty: DesktopSettingsDomainRegistration[] = [];
     this.domainRegistrations = empty;
     this.domainIconReadyIds = [];
+    this.visibleChromeSlots = [];
     // R32-2：换宿主 / 拓扑代次时旧导航行的悬停状态一并作废（行 key 的 host 作用域同时变化，
     // ListItem 整行重建；重建后的当前分区行由既有 defaultFocus(this.section === id) 承接）。
     this.hoveredNavId = '';

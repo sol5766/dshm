@@ -159,7 +159,8 @@ function makeConnection() {
 const CONN_NAMES = ['getArray', 'getBoolean', 'getNumber', 'getString', 'isRecord', 'parseJson', 'getField', 'getRecord'];
 const PROTO_NAMES = ['COMPAT_ACTION_TYPES', 'COMPAT_UI_MAX_ID', 'COMPAT_UI_PROTOCOL_VERSION',
   'compatApplyPatch', 'compatFallbackTree', 'compatIdleTree', 'compatMakeAction', 'compatParseAction',
-  'compatParsePatch', 'compatParseTree'];
+  'compatParsePatch', 'compatParseTree', 'compatControlOf', 'compatControlIsField', 'CompatControl',
+  'compatSanitizeVisual', 'compatSameVisual', 'compatDefaultAction', 'compatNodeHasState'];
 const COORD_NAMES = ['DESKTOP_COMPAT_SHADOW_ENABLED', 'DESKTOP_COMPAT_PUSH_METHODS',
   'DESKTOP_COMPAT_PROXY_GLOBAL', 'DESKTOP_COMPAT_MAX_PUSH_CHARS', 'DESKTOP_COMPAT_MAX_SURFACE_ID_CHARS',
   'DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS', 'desktopCompatShadowArmed', 'desktopCompatSurfaceIdFor',
@@ -611,7 +612,8 @@ function validateStatic(src, problems) {
       (control !== 'link' || body.includes('this.onLinkTouch(event.type)')),
     '[POINTER]', control + ' 缺交互状态绑定');
   }
-  check(selectCtl.includes(".width('50%')") && selectCtl.lastIndexOf('.borderRadius(Radius.M)') > selectCtl.indexOf('.systemMaterial('),
+  check(selectCtl.includes(".width(this.slot.visual?.stack === true ? '100%' : '50%')") &&
+    selectCtl.lastIndexOf('.borderRadius(this.visualRadius(Radius.M))') > selectCtl.indexOf('.systemMaterial('),
     '[FIELDS]', '选择框须约束内容宽度并保留圆角');
   check(selectCtl.includes('Row({ space: Sp.M })') && selectCtl.includes('.width(14).height(14)') &&
     selectCtl.includes(".colorFilter($r('sys.color.font_tertiary'))") && !selectCtl.includes('textValue.length'),
@@ -649,6 +651,10 @@ function validateStatic(src, problems) {
   check(view.includes('this.textValue = nextText; this.editRevision++;') &&
     mirror.includes('slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;'),
   '[INPUT]', '权威值变化或 surface 世代替换必须使旧草稿失效');
+  check(view.includes('.width(this.inlineItem() ? LayoutPolicy.wrapContent') &&
+    view.includes('this.StackedField()') && view.includes('.constraintSize({ maxWidth: this.fieldLimit(720) })') &&
+    view.includes("this.slot.visual?.tone === 'badge'") && view.includes('.padding(this.rowPadding())'),
+    '[VISUAL]', '自适应行、纵排表单、徽章或外边距绑定丢失');
   const switchCtl = sliceBetween(view, 'private SwitchControl() {', '\n  @Builder\n  private SelectControl()');
   check(switchCtl.includes("this.emit('toggle', on);"), '[INPUT]', 'Switch 必须回发 toggle');
   check(view.includes("this.emit('select', option.value);"), '[INPUT]', 'Select 必须回发 select 选项值');
@@ -656,8 +662,8 @@ function validateStatic(src, problems) {
     '[INPUT]', 'CompatNodeView onNodeAction 必须承载 phase（focus/commit/blur/input）');
   for (const fn of ['ButtonContent', 'LinkContent']) {
     const body = sliceBetween(view, `private ${fn}() {`, '\n  }\n');
-    check(fn === 'ButtonContent' ? body.includes('.padding({ left: 14, right: 14 })') :
-      body.includes('.padding({ left: 10, right: 10 })') && body.includes('.fontSize(Fs.CAPTION)'),
+    check(fn === 'ButtonContent' ? body.includes('.padding(this.visualPadding(14))') :
+      body.includes('.padding(this.visualPadding(10))') && body.includes('.fontSize(this.visualSize(Fs.CAPTION))'),
     '[FIELDS]', '按钮间距或小号文字偏离 Button.module.css');
     check(body.includes('this.emit(this.slot.action, undefined);'), '[DISPATCH]', `${fn} 必须发出节点 action`);
   }
@@ -677,8 +683,11 @@ function validateStatic(src, problems) {
   '[MIRROR]', '镜像 emitNodeAction 必须把 edit phase 映射为 focus/blur/commit/composing 标志');
   check(mirror.includes('onCompatActionDiag: (stage: string, type: string, nodeId: string, seq: number, reason: string) => void'),
     '[MIRROR]', 'CompatMirrorSurface 缺少有界动作诊断回调');
-  check(mirror.includes('onNodeAction: (nodeId: string, type: string, value?: boolean | string | number,\n                phase?: string): void => {') &&
-    mirror.includes('this.emitNodeAction(nodeId, type, value, phase, slot);'),
+  const control = sliceBetween(mirror, 'private Control(slot: CompatNodeSlot) {', '\n  }');
+  check(control.replace(/\s+/g, ' ').includes('onNodeAction: (nodeId: string, type: string, value?: boolean | string | number, phase?: string): void => {') &&
+    control.includes('this.emitNodeAction(nodeId, type, value, phase, slot);') &&
+    mirrorBuild.includes('this.Control(slot)') && mirror.includes('this.Control(line.items[0])') &&
+    (mirror.match(/this\.Control\(item\)/g) ?? []).length === 2,
   '[MIRROR]', 'CompatMirrorSurface 未把 phase 传给 emitNodeAction');
 
   // ── SURFACE：发送/丢弃/结果日志与回退 ──
@@ -1005,6 +1014,76 @@ async function testEditRejection(src, core) {
   assert.equal(surface.jsCalls.length, calls);
 }
 
+// Replay the observed slot and native button builders without mounting ArkUI.
+function testVisualHints(source, protocol) {
+  const slots = source.slice(source.indexOf('export class CompatNodeSlot'), source.indexOf('@Component'));
+  const methods = ['inlineItem', 'visualSize', 'visualHeight', 'visualRadius', 'visualPadding', 'visualInk',
+    'buttonFontColor', 'buttonBorderColor', 'controlFill', 'rowPadding', 'fieldLimit', 'hoverControl',
+    'ButtonContent', 'LinkContent', 'onLinkTouch', 'textSize', 'cardCorner']
+    .map(name => extractMethod(source, 'private ' + name + '(')).join('\n');
+  const attrs = {};
+  const button = new Proxy({}, { get: (_, key) => value => { attrs[key] = value; return button; } });
+  const { Slot, View } = vm.runInNewContext(sanitizeTs(slots + '\nclass View { ' + methods +
+    ' }\n;({ Slot: CompatNodeSlot, View })'), {
+    ...protocol, $r: name => name, Color: { Transparent: 'clear' }, Sp: { M: 12, L: 16, S: 8 },
+    Fs: { SECONDARY: 14, CAPTION: 12, TITLE_S: 16 }, Radius: { M: 12, S: 8, XL: 20 },
+    FontWeight: { Normal: 400 }, Button: () => button, ButtonType: {}, ButtonStyleMode: {},
+    DESKTOP_HAIRLINE_BORDER: 0.5, HoverEffect: {}, desktopFocusBox: () => ({}), TouchType: { Down: 1, Move: 2, Up: 3 }
+  });
+  const view = new View();
+  const slot = view.slot = new Slot();
+  const update = (kind, visual, state = []) => {
+    const node = { id: 'a', kind, parentId: '', value: 'unchanged', state, visual };
+    slot.applyRow({ node, control: protocol.compatControlOf(kind), depth: 1, inCard: true, cardFirst: true,
+      label: 'item', description: '', cardId: 'card', cardLast: false });
+  };
+  update('button');
+  view.ButtonContent();
+  assert.deepEqual([attrs.height, attrs.fontSize, attrs.padding.left, attrs.borderRadius], [36, 14, 14, 12]);
+  assert.equal(view.rowPadding().left, 16);
+  const primary = { tone: 'primary', row: 1, size: 12, weight: 560, pad: 13, radius: 8, height: 33 };
+  update('button', primary);
+  const saved = slot.visual;
+  update('button', { ...primary });
+  assert.equal(slot.visual, saved, 'equivalent hints must preserve the same object');
+  assert.equal(view.inlineItem(), true);
+  assert.deepEqual(Object.values(view.rowPadding()), [0, 0, 0, 0]);
+  assert.equal(view.cardCorner(true), 0);
+  view.ButtonContent();
+  assert.deepEqual([attrs.height, attrs.fontSize, attrs.fontWeight, attrs.padding.right, attrs.borderRadius],
+    [33, 12, 560, 13, 8]);
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_state_business_primary');
+  attrs.onHover(true);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_composer_submit_hover');
+  update('button', primary, ['disabled']);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_state_business_primary');
+  assert.equal(attrs.opacity, 0.5);
+  assert.equal(attrs.enabled, false);
+  update('button', { tone: 'ghost' });
+  attrs.onTouch({ type: 1 });
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_surface_active');
+  attrs.onHover(false);
+  assert.equal(view.controlFill('button'), 'clear');
+  update('text', { tone: 'badge', row: 1, size: 11 });
+  assert.equal(view.inlineItem(), true);
+  assert.equal(view.textSize(), 11);
+  assert.equal(view.visualInk(), 'app.color.desktop_surface_label_tertiary');
+  update('text-input', { stack: true, row: 1, maxWidth: 280 });
+  const revision = slot.editRevision;
+  assert.equal(view.inlineItem(), false, 'stacked controls use the width allocated by the parent');
+  assert.equal(view.fieldLimit(200), 280);
+  update('text-input', { stack: true, maxWidth: 150 });
+  assert.equal(view.fieldLimit(200), 150);
+  assert.equal(slot.editRevision, revision, 'visual updates must not invalidate the active draft');
+  update('link');
+  view.LinkContent();
+  assert.equal(slot.visual, undefined);
+  assert.deepEqual([attrs.height, attrs.fontSize, attrs.padding.left, attrs.borderRadius], [28, 12, 10, 8]);
+}
+
 function testControlStates(source) {
   const methods = ['controlFill', 'hoverControl', 'onLinkTouch']
     .map(name => extractMethod(source, 'private ' + name + '(')).join('\n');
@@ -1054,6 +1133,11 @@ async function validateDynamic(src, problems) {
   const core = loadCore(src.coordinator, src.protocol);
   const { coord, protocol } = core;
 
+  try {
+    testVisualHints(src.view, protocol);
+  } catch (error) {
+    push('[VISUAL]', error.message);
+  }
   try {
     testControlStates(src.view);
   } catch (error) {
@@ -1533,11 +1617,29 @@ const SELF_TEST_ARMS = [
   ['stale-transport', '[STALE]', s => {
     s.surface = s.surface.replace('if (!actionCurrent()) { return; }', 'if (!this.current(run, epoch)) { return; }');
   }],
+  ['visual-copy-on-every-patch', '[VISUAL]', s => {
+    s.view = s.view.replace('!compatSameVisual(this.visual, node.visual)', 'true');
+  }],
+  ['visual-layout-draft-reset', '[VISUAL]', s => {
+    s.view = s.view.replace('this.visual = node.visual;', 'this.visual = node.visual; this.editRevision++;');
+  }],
+  ['visual-width-limit-lost', '[VISUAL]', s => {
+    s.view = s.view.replace('this.slot.visual?.maxWidth ?? 720', '720');
+  }],
+  ['visual-inline-label-lost', '[VISUAL]', s => {
+    s.view = s.view.replace('kind === CompatControl.Text || kind === CompatControl.Heading', 'kind === CompatControl.Heading');
+  }],
+  ['visual-radius-lost', '[VISUAL]', s => {
+    s.view = s.view.replace('this.slot.visual?.radius ?? fallback', 'fallback');
+  }],
+  ['visual-stack-lost', '[VISUAL]', s => {
+    s.view = s.view.replace('this.StackedField()', 'this.FieldContent()');
+  }],
   ['disabled-hover', '[POINTER]', s => {
     s.view = s.view.replace('enabled && this.hoveredControl === control', 'this.hoveredControl === control');
   }],
   ['link-pressed', '[POINTER]', s => {
-    s.view = s.view.replace('desktop_surface_active', 'desktop_surface_hover');
+    s.view = s.view.replaceAll('desktop_surface_active', 'desktop_surface_hover');
   }],
   ['system-hover', '[POINTER]', s => {
     s.view = s.view.replace('.stateEffect(false).hoverEffect(HoverEffect.None)', '.hoverEffect(HoverEffect.Auto)');

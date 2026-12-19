@@ -20,6 +20,7 @@
  *   node tools/check-compat-real-pages-r57.mjs
  *   node tools/check-compat-real-pages-r57.mjs --self-test
  */
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -129,7 +130,7 @@ function makeConnection() {
 const CONN_NAMES = ['getArray', 'getBoolean', 'getNumber', 'getString', 'isRecord', 'parseJson', 'getField', 'getRecord'];
 const PROTO_NAMES = ['COMPAT_ACTION_TYPES', 'COMPAT_UI_MAX_ID', 'COMPAT_UI_PROTOCOL_VERSION',
   'compatApplyPatch', 'compatFallbackTree', 'compatIdleTree', 'compatMakeAction', 'compatParseAction',
-  'compatParsePatch', 'compatParseTree'];
+  'compatParsePatch', 'compatParseTree', 'compatSanitizeVisual'];
 const COORD_NAMES = ['DESKTOP_COMPAT_SHADOW_ENABLED', 'DESKTOP_COMPAT_PUSH_METHODS',
   'DESKTOP_COMPAT_PROXY_GLOBAL', 'DESKTOP_COMPAT_MAX_PUSH_CHARS', 'DESKTOP_COMPAT_MAX_SURFACE_ID_CHARS',
   'DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS', 'desktopCompatShadowArmed', 'desktopCompatSurfaceIdFor',
@@ -167,7 +168,8 @@ function createFakeEnv() {
   const rafQueue = new Map();
   const timerQueue = new Map();
   const observers = [];
-  const counters = { consoleLogs: 0, storageReads: 0, networkCalls: 0, passwordValueReads: 0 };
+  const styleTargets = new Set();
+  const counters = { styleReads: 0, geometryReads: 0, consoleLogs: 0, storageReads: 0, networkCalls: 0, passwordValueReads: 0 };
   let nextId = 1;
   let rootRef = null;
 
@@ -398,7 +400,7 @@ function createFakeEnv() {
       }
       return false;
     }
-    getBoundingClientRect() { return { x: 0, y: 0, width: 120, height: 24 }; }
+    getBoundingClientRect() { counters.geometryReads++; return { x: 0, y: 0, width: 120, height: 24 }; }
     focus() {
       if (document.activeElement === this) return;
       document.activeElement = this;
@@ -513,7 +515,10 @@ function createFakeEnv() {
   }
   function clearTimeoutFn(id) { timerQueue.delete(id); }
   function getComputedStyle(el) {
+    counters.styleReads++;
+    styleTargets.add(el);
     return {
+      ...el.style,
       display: el && el.style && el.style.display ? el.style.display : 'block',
       visibility: el && el.style && el.style.visibility ? el.style.visibility : 'visible'
     };
@@ -596,7 +601,7 @@ function createFakeEnv() {
   }
 
   return {
-    win, document, pushed, pushedRaw, events, counters, el,
+    win, document, pushed, pushedRaw, events, counters, styleTargets, el,
     setRoot(root) {
       if (!root.attrs.has('data-dshm-native-surface-root')) root.attrs.set('data-dshm-native-surface-root', '');
       document.body.appendChild(root);
@@ -1407,12 +1412,141 @@ function testRange(compatSrc, core, problems) {
   }
 }
 
+// R93. Reproduce computed styles measured in Edge, without loading plugin code or a browser.
+function layoutFixture(api, core, native) {
+  const env = createFakeEnv();
+  const { el } = env;
+  const styled = (node, style) => { node.style = style; return node; };
+  const column = { display: 'flex', flexDirection: 'column', rowGap: '3px', maxWidth: '280px' };
+  const row = { display: 'flex', flexDirection: 'row', columnGap: '8px' };
+  const title = styled(el('h3', {}, ['Service']), { fontSize: '13px', fontWeight: '600' });
+  const badge = styled(el('span', {}, ['Ready']), { fontSize: '11px', paddingLeft: '9px', borderTopLeftRadius: '999px' });
+  const header = styled(el('div', {}, [title, badge]), { ...row, columnGap: '10px', justifyContent: 'space-between' });
+  const button = styled(el('button', { id: 'apply' }, ['Apply']), {
+    fontSize: '12px', fontWeight: '560', lineHeight: '19px', paddingLeft: '13px', paddingTop: '6px',
+    paddingBottom: '6px', borderTopWidth: '1px', borderBottomWidth: '1px', borderTopLeftRadius: '8px',
+    backgroundColor: 'rgb(65, 118, 230)', backgroundImage: 'url(private-layout-marker)', cssText: 'private-layout-marker'
+  });
+  const actions = styled(el('div', {}, [button, el('button', {}, ['Cancel'])]), row);
+  const panel = styled(el('section', {}, [header, actions]), {
+    ...column, rowGap: '12px', paddingTop: '16px', borderLeftWidth: '1px', borderRightWidth: '1px', borderTopLeftRadius: '12px', paddingLeft: '16px'
+  });
+  const select = el('select', {}, [el('option', { value: '1', selected: true }, ['One']), el('option', { value: '' }, ['Any'])]);
+  const fields = styled(el('div', {}, [
+    styled(el('label', {}, [el('span', {}, ['Reason']), select]), column),
+    styled(el('label', {}, [el('span', {}, ['Event']), el('select', {}, [
+      el('option', { value: 'end', selected: true }, ['End'])
+    ])]), column)
+  ]), row);
+  const narrow = styled(el('label', {}, [el('span', {}, ['Length']), el('input', { type: 'number' })]),
+    { ...column, maxWidth: 'none', flexBasis: '150px' });
+  const section = styled(el('section', {}, [styled(el('div', {}, [narrow]), row)]),
+    { paddingTop: '12px', borderTopWidth: '1px' });
+  const root = env.setRoot(styled(el('div', {}, [panel, fields, section]), { ...column, rowGap: '14px' }));
+  api.configureWireProjection({ checkboxAsSwitch: true });
+  const ui = env.makeUi(api, false);
+  if (native) {
+    const script = core.coord.desktopCompatSubscribeScript(ORIGIN, SURFACE_ID, 1);
+    vm.runInNewContext(script, { window: env.win, __DSHM_NATIVE_PLUGIN_SURFACE__: { mode: 'settings', compatSubscribe: ui.subscribe } });
+  } else {
+    ui.subscribe({ surfaceId: SURFACE_ID, generation: 1 });
+  }
+  const message = env.pushed.find(m => m.type === 'tree');
+  assert.equal(message?.status, 'ready');
+  return { env, ui, root, panel, actions, button, select, message };
+}
+
+function testNativeLayout(compatSrc, core) {
+  const api = loadCompatModule(compatSrc);
+  const legacy = layoutFixture(api, core, false);
+  assert.ok(legacy.message.nodes.every(n => !n.visual), 'layout must be opt-in');
+  legacy.ui.dispose();
+  const { env, ui, root, panel, actions, button, select, message } = layoutFixture(api, core, true);
+  assert.equal(env.counters.geometryReads, 0);
+  const reads = env.counters.styleReads;
+  assert.ok(reads > 0 && reads <= legacy.env.counters.styleReads, 'reuse visibility reads');
+  assert.equal(reads, env.styleTargets.size, 'one computed style read per element');
+  env.flush();
+  assert.equal(env.counters.styleReads, reads, 'idle layout must not rescan');
+  const { co, gen, out } = acceptProjectedTree(core, message);
+  assert.ok(out.mirrored);
+  const get = label => out.tree.nodes.find(n => n.label === label);
+  const primary = get('Apply'), badge = get('Ready').visual, field = get('Reason');
+  assert.ok(badge.panel > 0 && badge.row > 0);
+  assert.equal(badge.tone, 'badge');
+  assert.equal(badge.row, get('Service').visual.row);
+  assert.equal(badge.spread, true);
+  assert.equal(badge.gap, 10);
+  assert.equal(badge.panel, primary.visual.panel);
+  assert.equal(primary.visual.inset, 16);
+  assert.equal(get('Service').visual.space ?? 0, 0, 'panel padding counted twice');
+  const narrow = get('Length').visual;
+  assert.equal(narrow.maxWidth, 150, 'column field in horizontal container');
+  assert.equal(narrow.rule, 12, 'top divider inset');
+  assert.equal(narrow.space, 26, 'section spacing');
+  assert.equal(primary.visual.space, 12);
+  assert.ok(primary.visual.row > 0 && primary.visual.row !== badge.row);
+  assert.equal(primary.visual.row, get('Cancel').visual.row);
+  const { size, weight, height, radius, pad, tone } = primary.visual;
+  assert.deepEqual([size, weight, height, radius, pad, tone], [12, 560, 33, 8, 13, 'primary']);
+  assert.ok(field.visual.row > 0 && field.visual.stack && get('Event').visual.stack);
+  assert.equal(field.visual.row, get('Event').visual.row);
+  assert.equal(field.visual.gap, 8);
+  assert.equal(field.visual.maxWidth, 280);
+  const allowed = new Set(['row', 'panel', 'gap', 'inset', 'spread', 'space', 'rule', 'size', 'weight', 'radius', 'pad', 'stack', 'maxWidth', 'tone', 'height']);
+  for (const n of message.nodes) {
+    for (const [key, value] of Object.entries(n.visual ?? {})) {
+      assert.ok(allowed.has(key) && (key === 'tone' ? ['badge', 'primary'].includes(value) :
+        typeof value === 'boolean' || Number.isInteger(value)), 'unexpected visual payload');
+    }
+  }
+  assert.doesNotMatch(JSON.stringify(message), /private-layout-marker|rgb\(|px\b/);
+  const dirty = structuredClone(message);
+  dirty.nodes.find(n => n.id === primary.id).visual = { size: 12, tone: 'private-layout-marker', row: 257, cssText: 'raw' };
+  const clean = acceptProjectedTree(core, dirty).out.tree.nodes.find(n => n.id === primary.id);
+  assert.deepEqual(clean.visual, { size: 12 });
+  const change = { nodeId: field.id, type: 'select', value: '', seq: 1 };
+  assert.equal(ui.dispatch(change).accepted, true);
+  env.flush();
+  assert.equal(select.value, '');
+  const patch = env.pushed.find(m => m.type === 'patch');
+  const updated = acceptProjectedPatch(core, co, gen, patch).tree.nodes.find(n => n.id === field.id);
+  assert.equal(updated.value, '');
+  assert.equal(updated.visual.row, field.visual.row);
+  let seq = 1;
+  const click = nodeId => ui.dispatch({ type: 'click', nodeId, seq: ++seq }).accepted;
+  const replaced = env.el('button', { id: 'apply' }, ['Other']);
+  // Same ordinal and explicit id, different DOM instance.
+  const cancel = actions.children[1];
+  actions.removeChild(button);
+  actions.removeChild(cancel);
+  actions.appendChild(replaced);
+  actions.appendChild(cancel);
+  assert.equal(click(primary.id), false);
+  const other = ui.getTree().nodes.find(n => n.label === 'Other');
+  assert.notEqual(other.id, primary.id, 'replacement must get its own identity');
+  assert.equal(click(primary.id), false);
+  assert.equal(click(other.id), true);
+  env.document.body.removeChild(root);
+  env.setRoot(env.el('div', {}, [panel]));
+  ui.rootChanged();
+  env.flush();
+  const remounted = ui.getTree().nodes.find(n => n.label === 'Other');
+  assert.notEqual(remounted.id, other.id, 'moving a button to another root invalidates old actions');
+  assert.equal(click(other.id), false);
+  assert.equal(click(remounted.id), true);
+  assert.equal(env.events.filter(e => e.type === 'click' && e.target === replaced).length, 2);
+  assert.equal(env.counters.geometryReads, 0);
+  ui.dispose();
+}
+
 function validate(src) {
   const problems = [];
   try {
     judgeStatic(src, problems);
     const core = loadCore(src.coordinator, src.protocol);
     testHooksFixture(src.compatUi, core, problems);
+    try { testNativeLayout(src.compatUi, core); } catch (error) { problems.push('[LAYOUT] ' + error.stack); }
     testRange(src.compatUi, core, problems);
     testSidebarFixture(src.compatUi, core, problems);
     testPocketFixture(src.compatUi, core, problems);
@@ -1427,6 +1561,29 @@ function validate(src) {
 // ───────────────────────────── 自检变异 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
+  ...[
+    ['layout-double-padding', 'compatUi', 'const box = !inPanel &&', 'const box ='],
+    ['layout-field-basis', 'compatUi', 'visualPx(css.flexBasis, 720)', '0'],
+    ['layout-missing-divider', 'compatUi', '.rule = padding;', '.rule = 0;'],
+    ['layout-not-requested', 'coordinator', 'nativeLayout:true', 'nativeLayout:false'],
+    ['layout-on-by-default', 'compatUi', 'state.nativeLayout = opts.nativeLayout === true;', 'state.nativeLayout = true;'],
+    ['layout-no-panel', 'compatUi', 'hint.panel = start + 1;', 'hint.panel = 0;'],
+    ['layout-badge-tone', 'compatUi', "visual.tone = 'badge';", "visual.tone = 'filled';"],
+    ['layout-field-width', 'compatUi', 'hint.maxWidth = width;', 'hint.maxWidth = 48;'],
+    ['layout-unpaired-select', 'compatUi', "['select', 'text-input'].includes(item.kind)", "['text-input'].includes(item.kind)"],
+    ['layout-leaks-css', 'compatUi', 'node.visual = visual;', 'visual.css = css.cssText; node.visual = visual;'],
+    ['layout-ink-injection', 'protocol', 'COMPAT_VISUAL_TONES.indexOf(tone) >= 0', 'true'],
+    ['layout-extra-geometry', 'compatUi', 'visualLeaf(node, styles.get(el));',
+      '{ el.getBoundingClientRect(); visualLeaf(node, styles.get(el)); }'],
+    ['layout-extra-style-read', 'compatUi', 'visualLeaf(node, styles.get(el));',
+      'visualLeaf(node, computedStyleFn(el));'],
+    ['layout-missing-control-identity', 'compatUi', "+ kind + ':' + instanceOf(el)", "+ kind + ':' + key"],
+    ['layout-missing-root-identity', 'compatUi', "instanceOf(root) + ':' + kind", "0 + ':' + kind"],
+    ['layout-unstable-value-update', 'compatUi', 'if (!instances.has(el)) instances.set(el, ++nextInstance);',
+      'instances.set(el, ++nextInstance);']
+  ].map(([name, file, original, regression]) => [name, '[LAYOUT]', s => {
+    s[file] = s[file].replace(original, regression);
+  }]),
   ['slider-not-projected', '[RANGE]', (s) => {
     s.compatUi = s.compatUi.replace('projectRange ? rangeFields(el) : null', 'null');
   }],
@@ -1523,7 +1680,7 @@ function main() {
       for (const p of problems) console.error('  ' + p);
       process.exit(1);
     }
-    console.log('PASS check-compat-real-pages-r57（真实页形状 fixture / label-option 去污染 / 重复标题 / checkbox→switch / radio·group·mixed·缺标签安全降级 / 装饰 svg / 动作与受控更新 / e2e 协调器 / 隐私）');
+    console.log('PASS check-compat-real-pages-r57（真实页形状 fixture / label-option 去污染 / 重复标题 / checkbox→switch / radio·group·mixed·缺标签安全降级 / 装饰 svg / 动作与受控更新 / e2e 协调器 / 布局与重挂 / 隐私）');
     return;
   }
   if (problems.length > 0) {

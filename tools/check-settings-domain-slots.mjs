@@ -1408,9 +1408,64 @@ function checkDomainSnapshotParsing(sources, errors) {
 }
 
 /** 实现事实校验：最近 settings 变更的源码级 / 行为级断言。 */
+// Replay the actual state transitions. A registration alone cannot reserve a row,
+// and a late slot callback must not revive a discarded registration.
+function checkChromeLayout(sources, errors) {
+  const pane = sources.settingsPane;
+  const chrome = extractCallable(pane, 'settingsDomainChrome');
+  const fixed = ['settings.header', 'settings.trigger', 'settings.action', 'settings.close'];
+  const automatic = ['settings.notice', 'settings.onboarding'];
+  try {
+    for (const slot of [...fixed, ...automatic]) {
+      const node = chrome.slice(chrome.indexOf("domainSlot: '" + slot + "'")).split(' })')[0];
+      assert.ok(node.includes('onSlotVisible:') && node.includes("this.noteChromeSlot('" + slot + "', visible)"), slot);
+    }
+    assert.ok(chrome.includes('.height(this.chromeRowHeight())'), 'chrome row height');
+    assert.ok(!chrome.includes('Column({ space:'), 'no unconditional vertical gap');
+    for (const slot of automatic) assert.ok(chrome.includes("this.chromeTopGap('" + slot + "')"), slot);
+    const slots = extractCallable(sources.settingsDomainEts, 'desktopDomainSlotHas').replace('export ', '');
+    const methods = ['noteChromeSlot', 'chromeRowHeight', 'chromeTopGap', 'applyDomainRegistrations']
+      .map(name => extractCallable(pane, name)).join('\n');
+    const script = stripTypeScriptTypes(slots + '\nclass Pane { ' + methods + ' }\nnew Pane()');
+    const view = runInNewContext(script);
+    view.visibleChromeSlots = [];
+    view.domainIconReadyIds = [];
+    const rows = [...fixed, ...automatic].map(slot => ({ slot, count: 1, keys: [] }));
+    view.applyDomainRegistrations(rows);
+    assert.equal(view.chromeRowHeight(), 0, 'pending row');
+    for (const slot of fixed) {
+      view.noteChromeSlot(slot, true);
+      assert.equal(view.chromeRowHeight(), 32, slot);
+      assert.equal(view.chromeTopGap(automatic[0]), 0, 'empty notice');
+      const previous = view.visibleChromeSlots;
+      view.noteChromeSlot(slot, true);
+      assert.equal(view.visibleChromeSlots, previous, 'duplicate feedback');
+      view.noteChromeSlot(slot, false);
+      assert.equal(view.chromeRowHeight(), 0, 'empty row');
+    }
+    view.noteChromeSlot(automatic[1], true);
+    assert.equal(view.chromeTopGap(automatic[1]), 0, 'onboarding only');
+    view.noteChromeSlot(automatic[0], true);
+    assert.equal(view.chromeTopGap(automatic[0]), 0, 'notice first');
+    assert.equal(view.chromeTopGap(automatic[1]), 4, 'notice and onboarding');
+    view.noteChromeSlot(fixed[1], true);
+    view.noteChromeSlot(fixed[2], true);
+    view.noteChromeSlot(fixed[1], false);
+    assert.equal(view.chromeRowHeight(), 32, 'remaining action');
+    assert.equal(view.chromeTopGap(automatic[0]), 4, 'fixed and auto');
+    view.applyDomainRegistrations([]);
+    view.noteChromeSlot(fixed[1], true);
+    assert.equal(view.chromeRowHeight(), 0, 'stale callback');
+    assert.equal(view.visibleChromeSlots.length, 0, 'registration reset');
+  } catch (error) {
+    errors.push('设置顶部槽位未按实际可见性布局 ' + error.message);
+  }
+}
+
 export function validateImplementation(sources) {
   const errors = [];
   checkSectionIconPlacement(sources, errors);
+  checkChromeLayout(sources, errors);
   checkSectionIconDomainRule(sources, errors);
   checkDomainSlotLiteBoot(sources, errors);
   checkSectionMapping(sources, errors);
@@ -1642,6 +1697,19 @@ async function main() {
         console.log(`  ok    判红：${name} → ${mutatedErrors[0]}`);
       }
     };
+    expectSourceFail('加载中的空槽多占 32vp', input => ({
+      ...input, settingsPane: replaceCallable(input.settingsPane, 'chromeRowHeight', fn => fn.replace('? 32 : 0', '? 32 : 32'))
+    }));
+    expectSourceFail('自动槽空载留间距', input => ({
+      ...input, settingsPane: replaceCallable(input.settingsPane, 'chromeTopGap', fn => fn.replace('return 0;', 'return 4;'))
+    }));
+    expectSourceFail('退订后旧回调恢复空槽', input => ({
+      ...input, settingsPane: replaceCallable(input.settingsPane, 'noteChromeSlot',
+        fn => fn.replace('if (!desktopDomainSlotHas(this.domainRegistrations, slot)) { return; }', ''))
+    }));
+    expectSourceFail('丢失 action 可见回执', input => ({
+      ...input, settingsPane: input.settingsPane.replace("this.noteChromeSlot('settings.action', visible)", '')
+    }));
     expectSourceFail('settings.section.icon 退回 chrome 条', (input) => ({
       ...input,
       settingsPane: replaceCallable(input.settingsPane, 'settingsDomainChrome',
