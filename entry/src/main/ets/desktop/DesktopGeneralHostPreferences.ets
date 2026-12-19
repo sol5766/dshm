@@ -12,6 +12,8 @@ export const DESKTOP_FULL_ACCESS_PRESET: string = 'danger-full-access';
 export interface DesktopGeneralHostAccess {
   call: (endpoint: string, body?: Record<string, Object | null>) => Promise<RpcResult>;
   watchGeneralHostPreferences?: (listener: (togglesOnly: boolean) => void) => () => void;
+  observeImport?: (listener: (visible: boolean) => void) => () => void;
+  openImport?: () => void;
 }
 
 export interface DesktopPermissionDefaultOption {

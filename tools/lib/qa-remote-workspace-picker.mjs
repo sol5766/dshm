@@ -614,7 +614,7 @@ export async function checkRemotePicker(root, selfTest) {
       ['picker', 'this.creating || this.busy) { return; }\n    this.folder', 'this.creating) { return; }\n    this.folder'],
       ['picker', "if (this.actionEnabled('remoteCreate')) { ids.push('remoteCreate'); }", "ids.push('remoteCreate');"],
       ['picker', 'this.listing = undefined;', ''],
-      ['workspace', 'this.cancelLandingDirectory();\n    return ++this.nativeSelectionVersion;', 'return ++this.nativeSelectionVersion;'],
+      ['workspace', 'this.cancelLandingDirectory();\n    if (this.chatImportRequest)', 'if (this.chatImportRequest)'],
       ['picker', 'this.address === this.listing.path', 'true'],
       ['picker', '!remoteFolderName(this.folder)', 'false'],
       ['picker', 'epoch === this.editorEpoch &&', ''],

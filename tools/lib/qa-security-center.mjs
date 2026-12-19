@@ -33,7 +33,7 @@ async function replay(text) {
     localResumeAuthenticatedUrl:host, startupMainWindow:true, pageActive:true, pageVisible:true, ready:true,
     securitySerial:0, securityVisit:0, readingFocused:true, accountOnboarding:{visible:false},
     getUIContext:()=>({getFocusController:()=>({requestFocus:id=>focus.push(id)})}),
-    workspaceShortcutsAvailable:()=>true, pluginShellVisible:()=>false, closeExternalDirectory(){},
+    workspaceShortcutsAvailable:()=>true, pluginShellVisible:()=>false, closeExternalDirectory(){}, syncChatImport(){},
     scheduleSettingsOverlayPrewarm(){}
   });
   for (const patch of [{externalDirectoryOwner:false},{hostUrl:'https://host.invalid/'},{localResumeAccountRevoked:true},

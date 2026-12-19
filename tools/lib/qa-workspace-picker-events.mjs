@@ -129,15 +129,102 @@ function play(methods) {
   open();
   assert.equal(picker.opened, false);
   assert.deepEqual(events, []);
+
+  picker.aboutToAppear();
+  picker.importField = true;
+  picker.openRequest = { version: 4, focusSearch: true };
+  picker.openRequested();
+  assert.equal(picker.opened, false, 'an external landing request cannot open the import menu');
+  assert.equal(picker.opensMenu({ type: 1, keyCode: 'ENTER' }), true);
+  open();
+  assert.equal(picker.opensMenu({ type: 1, keyCode: 'ENTER' }), false);
+  key('ESCAPE'); fire();
+  assert.deepEqual(events.splice(0), ['focus-desktopImportWorkspacePicker']);
+  picker.requestOpen(false);
+  picker.choose('b', picker.visibleRows[1], picker.menuSerial);
+  assert.deepEqual(events, [], 'a missing import callback must never select a landing session');
+  picker.onImportPick = (id, path) => events.push([id, path]);
+  const imported = open();
+  picker.choose('a', picker.visibleRows[0], imported);
+  fire();
+  assert.deepEqual(events.splice(0), [['a', '/a'], 'focus-desktopImportWorkspacePicker']);
+  picker.requestOpen(false);
+  assert.equal(picker.keyboard, false);
+  picker.choose('b', picker.visibleRows[1], picker.menuSerial);
+  fire();
+  assert.deepEqual(events.splice(0), [['b', '/b']]);
+  open(); key('ESCAPE'); snapshot.owner = 'three'; fire();
+  assert.deepEqual(events, [], 'do not restore focus to a different host');
+  snapshot.rows = []; snapshot.ready = false; snapshot.loading = true;
+  open(); snapshot.ready = true; picker.snapshotChanged();
+  assert.deepEqual(events, [], 'late empty result does not trigger an unsolicited directory chooser');
+  open(); assert.deepEqual(events.splice(0), ['add']);
+  snapshot.rows = rows;
+  const add = open();
+  picker.add(add); picker.add(add);
+  assert.deepEqual(events.splice(0), ['add']);
+  open(); key('ESCAPE'); picker.aboutToDisappear(); fire();
+  assert.deepEqual(events, [], 'a dismissed dialog cannot steal focus');
+}
+
+// A button can be clicked after its parent's rows changed but before its @Prop refresh.
+// Carry the original path through the actual dialog callback, not just the reused ID.
+function checkImportBinding(root, methods, selfTest) {
+  const read = name => readFileSync(join(root, 'entry/src/main/ets/desktop/DesktopChatImport' + name + '.ets'), 'utf8')
+    .replaceAll('\r\n', '\n');
+  const ui = read(''), session = read('Session');
+  const props = ui.match(/DesktopWorkspacePicker\((\{\s*importField:\s*true,[\s\S]*?\})\)/)?.[1];
+  assert.ok(props && props.includes('onImportPick:'));
+  assert.match(ui, /@ObjectLink session: DesktopChatImportSession/);
+  assert.match(session, /@Observed\s+export class DesktopChatImportSession/);
+  const code = [session, 'class Dialog { field() { return ' + props + '; } }',
+    'class Picker {', methods, '}', '({Dialog, Picker, DesktopChatImportSession})'].join('\n')
+    .replace(/^import .*$/gm, '').replace(/^export /gm, '').replace(/^@Observed$/gm, '');
+  const check = program => {
+    const { Dialog, Picker, DesktopChatImportSession } = runInNewContext(stripTypeScriptTypes(program), { clearTimeout() {} });
+    let row = { id: 'same', title: 'Old', path: '/old' };
+    const binding = { visit: 1, rows: () => [row], current: () => true, selected: () => '', directory: () => '' };
+    const model = new DesktopChatImportSession(binding, { account: false });
+    const dialog = Object.assign(new Dialog(), { session: model });
+    const menu = () => Object.assign(new Picker(), dialog.field(), {
+      active: true, opened: true, openOwner: model.picker.owner, menuSerial: 1, visibleRows: [{ row }]
+    });
+    const stale = menu();
+    row = { ...row, title: 'New', path: '/new' };
+    model.refreshRows();
+    stale.choose(row.id, stale.visibleRows[0], 1);
+    assert.equal(model.picker.selectedId, '', 'retained menu must reject a replacement path');
+    const live = menu();
+    live.choose(row.id, live.visibleRows[0], 1);
+    assert.equal(model.picker.selectedId, row.id);
+    assert.equal(dialog.field().selectedTitle, row.title);
+    assert.notEqual(dialog.field().snapshot, live.snapshot, 'replace the snapshot to trigger @Prop');
+  };
+  check(code);
+  if (selfTest) {
+    const mutant = code.replace('old.path !== expectedPath || ', '');
+    assert.notEqual(mutant, code);
+    assert.throws(() => check(mutant), assert.AssertionError);
+  }
 }
 
 export function checkWorkspacePickerEvents(root, selfTest) {
   const source = readFileSync(join(root, 'entry/src/main/ets/desktop/DesktopWorkspacePicker.ets'), 'utf8')
     .replaceAll('\r\n', '\n');
-  const methods = source.slice(source.indexOf('  aboutToAppear()'), source.indexOf('  @Builder'));
+  const start = source.indexOf('  private opensMenu(');
+  const methods = source.slice(source.indexOf('  aboutToAppear()'), source.indexOf('  @Builder')) +
+    source.slice(start, source.indexOf('\n  }', start) + 4);
   play(methods);
+  checkImportBinding(root, methods, selfTest);
   if (!selfTest) return;
   const mutations = [
+    ['this.onImportPick?.(id, source.row.path); return;', 'this.onImportPick?.(id, source.row.path);'],
+    ['this.onImportPick?.(id, source.row.path)', "this.onImportPick?.(id, '')"],
+    ["this.importField ? 'desktopImportWorkspacePicker' : 'desktopWorkspaceLandingPicker'", "'desktopWorkspaceLandingPicker'"],
+    ['this.importField && this.keyboard', 'false'],
+    ['this.snapshot.owner !== owner || ', ''],
+    [' || (this.importField && !gesture)', ''],
+    ['!this.importField && this.openRequest.version', 'this.openRequest.version'],
     ['(this.addVisible() ? 1 : 0)', '1'],
     ['this.menuSerial === menu &&', ''],
     ['this.openOwner === this.snapshot.owner &&', ''],

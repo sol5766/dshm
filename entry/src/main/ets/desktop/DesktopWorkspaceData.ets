@@ -8,7 +8,7 @@ import { projectSessionCreate, projectSessionList, projectSessionPrompt, PromptM
 import type { SessionListItem } from 'appstate';
 import { Connection, ConnectionState, getArray, getBoolean, getNumber, getRecord, getString, randomUuid, toStringArray
 } from 'connection';
-import type { EventSink, HostFacts, RpcCancellation, RpcResult, StreamSink } from 'connection';
+import type { ChatImportClient, ChatImportFile, EventSink, HostFacts, RpcCancellation, RpcResult, StreamSink } from 'connection';
 import { AGENT_PRESETS_SELECT_ENDPOINT, argsFor, EVENT_COMMANDS_CHANGE, EVENT_CREDENTIALS_RECORD_UPDATED,
   EVENT_CREDENTIALS_REFERENCE_UPDATED, EVENT_GOAL_ACTIVATION_CHANGED, EVENT_LLM_ADAPTERS_UPDATED,
   EVENT_LLM_MODELS_UPDATED,
@@ -196,6 +196,27 @@ export class DesktopWorkspaceData {
   linkAvailable(): boolean { return this.linkReady; }
   matchesDirectoryConnection(launch: string): boolean {
     return this.active && this.linkReady && this.connection.isSameAuthenticatedTarget(launch);
+  }
+
+  // A later authentication on the same URL cannot inherit an open file or a confirmed destination.
+  bindChatImport(launch: string, cancel: RpcCancellation, revoke: () => void): boolean {
+    const generation = this.connection.getAuthenticatedReadGeneration();
+    if (!generation || !this.matchesDirectoryConnection(launch) || generation.cancelled || cancel.cancelled) {
+      return false;
+    }
+    const unwatch = generation.watch(revoke);
+    cancel.watch(unwatch);
+    return true;
+  }
+
+  importChatArchive(launch: string, workspaceId: string, file: ChatImportFile, cancel: RpcCancellation,
+    progress: (sent: number) => void, line: (text: string) => boolean): Promise<RpcResult> {
+    return this.connection.importChatArchive(launch, workspaceId, file, file.bytes, cancel, progress, line);
+  }
+
+  importChatAccount(launch: string, workspaceId: string, client: ChatImportClient,
+    cancel: RpcCancellation, line: (text: string) => boolean): Promise<RpcResult> {
+    return this.connection.importChatAccount(launch, workspaceId, client, cancel, line);
   }
 
   securityCenterAvailable(launch: string, cancel: RpcCancellation): Promise<boolean> {

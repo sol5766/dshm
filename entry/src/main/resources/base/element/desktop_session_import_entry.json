@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_settings_data_group_title", "value": "数据管理" },
+    { "name": "desktop_session_import_title", "value": "导入 DeepSeek 会话" },
+    { "name": "desktop_session_import_description", "value": "从 DeepSeek 账号或官网导出的 ZIP 文件导入聊天记录，在 DeepSeek Harness 中继续对话" },
+    { "name": "desktop_session_import_action", "value": "导入" }
+  ]
+}

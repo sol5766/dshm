@@ -4,7 +4,7 @@ import type { StreamSink } from 'connection';
 interface RemoteAccessBaseline {
   type: string;
   owner: boolean;
-  grants: Object[];
+  grants?: Object[];
 }
 
 function resourceKey(resource?: Object): string {
@@ -36,7 +36,8 @@ export class DesktopRemoteAccessFeed {
     this.subscribers.add(sink);
     const owner = this.owner;
     if (owner !== undefined) {
-      const snapshot: RemoteAccessBaseline = { type: 'baseline', owner: owner, grants: Array.from(this.grants.values()) };
+      const snapshot: RemoteAccessBaseline = { type: 'baseline', owner: owner };
+      if (!owner) { snapshot.grants = Array.from(this.grants.values()); }
       sink.onItem(snapshot);
     }
     if (!this.opened) { this.start(); }
@@ -67,7 +68,11 @@ export class DesktopRemoteAccessFeed {
     if (type === 'baseline') {
       const owner = getBoolean(frame, 'owner');
       const grants = getArray(frame, 'grants');
-      if (owner === undefined || (!owner && (grants === undefined || !grants.every(validGrant)))) {
+      // rc.4 owner baselines contain exactly type and owner. Reject extra or inherited
+      // fields before caching, otherwise replay could turn an invalid frame into a grant.
+      const fields: string[] = owner === true ? Object.keys(frame) : [];
+      if (owner === undefined || (owner && (fields.length !== 2 || !fields.includes('type') || !fields.includes('owner'))) ||
+        (!owner && (grants === undefined || !grants.every(validGrant)))) {
         this.finish(this.generation, 'access/invalid-baseline');
         return;
       }
@@ -76,6 +81,10 @@ export class DesktopRemoteAccessFeed {
       if (!owner) {
         for (const grant of grants ?? []) { this.storeGrant(grant); }
       }
+    } else if (this.owner === true || getBoolean(frame, 'owner') === true) {
+      // The owner receives only one baseline per follow stream and never receives deltas.
+      this.finish(this.generation, 'access/invalid-owner-frame');
+      return;
     } else if (this.owner === false) {
       if (type === 'upsert') { this.storeGrant(getRecord(frame, 'grant')); }
       else if (type === 'remove') { this.grants.delete(resourceKey(getRecord(frame, 'resource'))); }

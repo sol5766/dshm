@@ -51,6 +51,7 @@ export const FILES = {
 
 /** 需要对齐 WebUI Modal.module.css:14 左右各 24 的 8 处 openCustomDialog（含既有正确 2 处做护栏）。 */
 const DIALOG_WIDTHS = [
+  ['this.ChatImportDialog(visit);', 'Math.max(1, Math.min(420, this.workbenchWidth - 48))', 'DeepSeek 会话导入'],
   ['this.RenameDialog(version);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '重命名对话框'],
   ['this.WorkspaceRemovalContent(title, version);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '删除工作区对话框'],
   ['this.ArchiveConfirmationContent(request);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '归档确认对话框'],
@@ -365,7 +366,7 @@ export function judge(sources) {
     }
   }
 
-  // ---- 10 处 openCustomDialog 宽度：视口左右各 24（Modal.module.css:14） ----
+  // ---- 11 处 openCustomDialog 宽度：视口左右各 24（Modal.module.css:14） ----
   for (const [builder, expectedWidth, label] of DIALOG_WIDTHS) {
     const at = workspace.indexOf(builder);
     if (at < 0) {
@@ -463,6 +464,7 @@ function setToken(text, name, value) {
 
 export function selfTest(sources) {
   const arms = [
+    ['导入窗口误用默认宽度', () => mutate(sources, 'workspace', 'Math.max(1, Math.min(420, this.workbenchWidth - 48))', 'Math.max(1, Math.min(380, this.workbenchWidth - 48))')],
     ['侧栏沿用了 Windows 标题栏', () => mutate(sources, 'workspace',
       'height(this.sidebarCollapsed ? 36 : 60)', 'height(this.sidebarCollapsed ? 36 : 40)')],
     ['侧栏品牌标题回退', () => mutate(sources, 'workspace', '.fontWeight(650).lineHeight(Fs.SUBHEAD)', '.fontWeight(400).lineHeight(Fs.SUBHEAD)')],
@@ -579,5 +581,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   for (const problem of problems) { console.error(problem); }
   const bad = process.argv.includes('--self-test') ? selfTest(sources) : 0;
   if (problems.length || bad) { process.exit(1); }
-  console.log('通过：工作区行 hover wash、文件夹激活 business 令牌、10 处对话框宽度（含 8 处 -48 修复）、会话未读 success/error 与事件 Shortcut -48 面板宽度均已对齐。');
+  console.log('通过：工作区行 hover wash、文件夹激活 business 令牌、11 处对话框宽度（含 8 处 -48 修复）、会话未读 success/error 与事件 Shortcut -48 面板宽度均已对齐。');
 }

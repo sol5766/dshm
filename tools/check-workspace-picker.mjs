@@ -26,6 +26,12 @@
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
+import { checkChatImportDialog } from './lib/qa-chat-import-dialog.mjs';
+import { checkChatImportModel } from './lib/qa-chat-import-model.mjs';
+import { checkChatImportOwner } from './lib/qa-chat-import-owner.mjs';
+import { checkChatImportSession } from './lib/qa-chat-import-session.mjs';
+import { checkChatImportEntry } from './lib/qa-chat-import-entry.mjs';
+import { checkChatImportTransport } from './lib/qa-chat-import-transport.mjs';
 import { checkWorkspacePickerEvents } from './lib/qa-workspace-picker-events.mjs';
 import { checkRemotePicker } from './lib/qa-remote-workspace-picker.mjs';
 import { existsSync, readFileSync } from 'node:fs';
@@ -121,8 +127,40 @@ export function judge(sources) {
   need(/const WORKSPACE_PICKER_MIN_HEIGHT = 28;/.test(picker), 'minHeight 不是 28（`.workspace { min-height: 28px }`）');
   need(/const WORKSPACE_PICKER_LINE_HEIGHT = 20;/.test(picker), '行高不是 20（`.workspace { font-size: 13px; line-height: 20px }`）');
 
-  const trigger = slice(picker, 'build() {', ['\n  }\n}']);
-  need(trigger.length > 0, '找不到 build() 触发器');
+  const trigger = slice(picker, 'private LandingTrigger() {', ['\n  }']);
+  const importTrigger = slice(picker, 'private ImportTrigger() {', ['\n  }']);
+  for (const button of [trigger, importTrigger]) {
+    need(button.includes('systemMaterial: this.popupMaterial') &&
+      button.includes("this.popupMaterial === undefined ? $r('app.color.desktop_surface_menu_fill') : Color.Transparent"),
+      '两种触发器都必须保留系统菜单材质与回退色');
+  }
+  need(trigger.length > 0, '找不到首页触发器');
+  need(picker.includes('@Prop importField: boolean = false;') &&
+    /build\(\) \{\s*if \(this\.importField\) \{ this\.ImportTrigger\(\) \}\s*else \{ this\.LandingTrigger\(\) \}/.test(picker),
+    '导入字段只能在显式指定 importField 时替代首页按钮');
+  for (const token of [
+    'Row({ space: 8 })', "Image($r('app.media.dsh_reference_folder')).width(16).height(16)",
+    'Text(this.importCaption()).layoutWeight(1).textAlign(TextAlign.Start)',
+    '.fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)', '.maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })',
+    "Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)", 'app.color.desktop_surface_label_secondary',
+    ".key('desktopImportWorkspacePicker').id('desktopImportWorkspacePicker')",
+    ".width('100%').height(36)", '.padding({ left: 12, right: 12 }).borderRadius(Radius.M)',
+    ".borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l3'))",
+    '.focusOnTouch(false).focusBox(desktopFocusBox())', '.enabled(this.canOpen()).accessibilitySelected(this.opened)',
+    ".accessibilityText($r('app.string.desktop_chat_import_workspace')).accessibilityDescription(this.importDescription())",
+    '.hoverEffect(HoverEffect.None)', 'this.hovered = hovered && this.canOpen()',
+    'this.requestOpen(event.source !== SourceType.TouchScreen)', 'this.opensMenu(event)',
+    'builder: this.Popup(this.menuSerial)', 'onStateChange: this.menuStateHandler(this.menuSerial)'
+  ]) need(importTrigger.includes(token), '导入字段缺少 ' + token);
+  need(!importTrigger.includes('folder_open') && !importTrigger.includes('.rotate('), '导入字段固定闭合文件夹与向下箭头');
+  try {
+    const color = importTrigger.match(/\.backgroundColor\(([\s\S]*?)\)\s*\.enabled/)[1];
+    const paint = runInNewContext('(function () { return ' + color + ' })', { $r: key => key });
+    for (const enabled of [true, false]) for (const hovered of [true, false]) {
+      assert.equal(paint.call({ hovered, canOpen: () => enabled }), enabled && hovered ?
+        'app.color.desktop_surface_hover_solid' : 'app.color.desktop_sidebar_new_session_fill');
+    }
+  } catch (error) { problems.push('导入字段悬停或禁用状态错误 ' + error.message); }
   if (trigger.length > 0) {
     need(/Row\(\{ space: WORKSPACE_PICKER_GAP \}\)/.test(trigger), '触发器 Row gap 未取 4（仍是旧 7）');
     need(/\.constraintSize\(\{ minHeight: WORKSPACE_PICKER_MIN_HEIGHT, maxWidth: WORKSPACE_PICKER_MAX_WIDTH \}\)/.test(trigger),
@@ -158,7 +196,7 @@ export function judge(sources) {
   need(/private hoverRow\(key: string, hovered: boolean, menu: number\): void \{/.test(picker), '缺少 hoverRow 状态切换 helper');
   const close = slice(picker, 'private close(restoreFocus: boolean = false): void {', ['\n  }']);
   need(/this\.hoveredRow = '';/.test(close), 'close() 未清理 hoveredRow（弹层关闭后残留 hover 底）');
-  need(/this\.opened = false;/.test(close) && /if \(restoreFocus\) \{ this\.focus\('desktopWorkspaceLandingPicker'\); \}/.test(close),
+  need(/this\.opened = false;/.test(close) && close.includes("if (restoreFocus) { this.focus(this.importField ? 'desktopImportWorkspacePicker' : 'desktopWorkspaceLandingPicker'); }"),
     'close() 展开状态/焦点恢复逻辑被改动');
 
   // 3. 弹层条目行：保留键盘高亮 + 新增 hover wash + 关闭系统 hover。
@@ -230,6 +268,9 @@ export function judge(sources) {
   need(/onPick: \(id: string\) => void =/.test(picker) && /onAdd: \(\) => void =/.test(picker),
     'onPick/onAdd 回调定义丢失');
   need(/this\.onPick\(id\);/.test(picker) && /this\.onAdd\(\);/.test(picker), 'onPick/onAdd 调用丢失');
+  need(picker.includes('onImportPick?: (id: string, path: string) => void;') &&
+    picker.includes('if (this.importField) { this.onImportPick?.(id, source.row.path); return; }'),
+    '导入回调应携带原选中路径，缺少回调时不能落到首页会话');
   need(/private requestOpen\(keyboard: boolean\): void \{/.test(picker) && /private popupKey\(event: KeyEvent, menu: number, fromSearch: boolean = false\): boolean \{/.test(picker),
     '菜单打开/键盘导航逻辑丢失');
 
@@ -247,6 +288,10 @@ function mutate(sources, from, to) {
 
 export function selfTest(sources) {
   const arms = [
+    ['导入条目漏传路径', () => mutate(sources, 'this.onImportPick?.(id, source.row.path)', 'this.onImportPick?.(id)')],
+    ['导入字段误用首页焦点', () => mutate(sources, ".id('desktopImportWorkspacePicker')", ".id('desktopWorkspaceLandingPicker')")],
+    ['导入按钮退回首页底色', () => mutate(sources, 'app.color.desktop_sidebar_new_session_fill', 'app.color.desktop_surface_hover')],
+    ['导入按钮错误悬停', () => mutate(sources, 'this.hovered && this.canOpen() ?\n', 'this.hovered ?\n')],
     ['搜索底色非透明', () => mutate(sources, '.padding(0).borderRadius(0).backgroundColor(Color.Transparent)', '.padding(0)')],
     ['搜索线过粗', () => mutate(sources, 'width: { bottom: 0.5 }', 'width: { bottom: 1 }')],
     ['放大镜消失', () => mutate(sources, 'dsh_workspace_search_outline', 'other')],
@@ -309,7 +354,7 @@ export function selfTest(sources) {
       ".onHover((hovered: boolean): void => { this.hoverRow('add', hovered, menu); })\n          .hoverEffect(HoverEffect.Auto)")],
     ['close 丢 hoveredRow 清理', () => mutate(sources, "    this.hoveredRow = '';\n", '')],
     ['close 丢焦点恢复', () => mutate(sources,
-      "if (restoreFocus) { this.focus('desktopWorkspaceLandingPicker'); }", '')],
+      "if (restoreFocus) { this.focus(this.importField ? 'desktopImportWorkspacePicker' : 'desktopWorkspaceLandingPicker'); }", '')],
     ['丢 onPick 回调调用', () => mutate(sources, 'this.onPick(id);', '')],
     ['bindPopup 菜单丢失', () => mutate(sources, ".bindPopup(this.opened, { builder: this.Popup(this.menuSerial), placement: Placement.BottomLeft,", ".bindPopup(false, { builder: this.Popup(this.menuSerial), placement: Placement.BottomLeft,")],
   ];
@@ -343,6 +388,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error(`前置缺失：${PICKER} 不在`);
     process.exit(3);
   }
+  const exercise = process.argv.includes('--self-test');
+  await checkChatImportDialog(ROOT, exercise);
+  checkChatImportEntry(ROOT, exercise);
+  checkChatImportModel(ROOT, exercise);
+  await checkChatImportOwner(ROOT, exercise);
+  await checkChatImportSession(ROOT, exercise);
+  await checkChatImportTransport(ROOT, exercise);
   checkWorkspacePickerEvents(ROOT, process.argv.includes('--self-test'));
   await checkRemotePicker(ROOT, process.argv.includes('--self-test'));
   const sources = loadSources();

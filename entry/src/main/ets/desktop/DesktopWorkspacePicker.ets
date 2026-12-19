@@ -12,7 +12,9 @@ import type {
   DesktopPluginComponentSearch, DesktopPluginComponentSearchFactory, DesktopPluginComponentSearchKeys
 } from './DesktopPluginComponentSearch';
 import { Fs, Radius } from 'appstate';
+import { controlMaterial } from 'platform';
 import { desktopFocusBox } from './DesktopFocus';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
 
 const VISIBLE_WORKSPACE_ROWS = 6;
 const ROW_HEIGHT = 34;
@@ -24,23 +26,18 @@ const WORKSPACE_PICKER_MIN_HEIGHT = 28;
 /** `.workspace { font-size: 13px; line-height: 20px; font-weight: 500 }`。 */
 const WORKSPACE_PICKER_LINE_HEIGHT = 20;
 
-/**
- * Landing workspace chip and its pick menu. The flow mirrors the WebUI
- * WorkspacePickFlow: a confirmed empty list makes the explicit open gesture the
- * add action itself, a pending baseline shows the waiting status next to the
- * same add entry so a real gesture can pick a folder before the first list
- * arrives, and a non-empty list opens the searchable list. All input for the
- * decision arrives in one typed snapshot so rows and ready/loading/disabled
- * cannot disagree across frames.
- */
+// The landing chip and import field share a menu. Import may request a folder
+// only from a direct gesture, never when the pending list resolves as empty.
 @Component
 export struct DesktopWorkspacePicker {
   @Prop @Watch('snapshotChanged') snapshot: DesktopWorkspacePickerSnapshot =
     { owner: '', rows: [], selectedId: '', ready: false, loading: false, disabled: false, directoryAvailable: false };
   @Prop selectedTitle: ResourceStr = '';
+  @Prop importField: boolean = false;
   @Prop locale: string = 'en';
   @Prop @Watch('openRequested') openRequest: DesktopWorkspacePickerRequest = { version: 0, focusSearch: false };
   onPick: (id: string) => void = (_id: string): void => {};
+  onImportPick?: (id: string, path: string) => void;
   onAdd: () => void = (): void => {};
 
   @State private opened: boolean = false;
@@ -109,6 +106,7 @@ export struct DesktopWorkspacePicker {
   }
 
   private snapshotChanged(): void {
+    if (this.hovered && !this.canOpen()) { this.hovered = false; }
     if (!this.opened) { return; }
     if (this.openOwner !== this.snapshot.owner || this.snapshot.disabled) { this.close(false); return; }
     if (this.waiting) {
@@ -136,7 +134,7 @@ export struct DesktopWorkspacePicker {
   }
 
   private openRequested(): void {
-    if (this.openRequest.version > 0 && !this.opened) { this.requestOpen(this.openRequest.focusSearch); }
+    if (!this.importField && this.openRequest.version > 0 && !this.opened) { this.requestOpen(this.openRequest.focusSearch); }
   }
 
   private requestOpen(keyboard: boolean): void {
@@ -149,7 +147,7 @@ export struct DesktopWorkspacePicker {
     this.menuSerial++;
     this.openOwner = this.snapshot.owner;
     if (this.snapshot.ready) {
-      if (this.snapshot.rows.length === 0) { this.startAdd(); return; }
+      if (this.snapshot.rows.length === 0) { this.startAdd(true); return; }
       this.keyboard = keyboard;
       this.waiting = false;
       this.opened = true;
@@ -163,10 +161,10 @@ export struct DesktopWorkspacePicker {
   }
 
   /** A confirmed empty list turns the open gesture itself into the add action. */
-  private startAdd(): void {
+  private startAdd(gesture: boolean = false): void {
     if (!this.snapshot.ready || this.snapshot.rows.length > 0) { return; }
     this.close(false);
-    if (this.snapshot.disabled || !this.snapshot.directoryAvailable) { return; }
+    if (this.snapshot.disabled || !this.snapshot.directoryAvailable || (this.importField && !gesture)) { return; }
     this.onAdd();
   }
 
@@ -185,7 +183,7 @@ export struct DesktopWorkspacePicker {
     this.indexEntries = undefined;
     this.searchRevision++;
     this.hoveredRow = '';
-    if (restoreFocus) { this.focus('desktopWorkspaceLandingPicker'); }
+    if (restoreFocus) { this.focus(this.importField ? 'desktopImportWorkspacePicker' : 'desktopWorkspaceLandingPicker'); }
   }
 
   private ownsMenu(menu: number): boolean {
@@ -213,8 +211,11 @@ export struct DesktopWorkspacePicker {
   private focus(key: string): void {
     clearTimeout(this.focusTimer);
     const menu = this.menuSerial;
+    const owner = this.snapshot.owner;
+    const trigger = key === 'desktopImportWorkspacePicker' || key === 'desktopWorkspaceLandingPicker';
     this.focusTimer = setTimeout((): void => {
-      if (!this.active || this.menuSerial !== menu || this.opened === (key === 'desktopWorkspaceLandingPicker')) { return; }
+      if (!this.active || this.menuSerial !== menu || this.opened === trigger ||
+        this.snapshot.owner !== owner || this.snapshot.disabled) { return; }
       try { this.getUIContext().getFocusController().requestFocus(key); } catch (_) {}
     }, 30);
   }
@@ -298,14 +299,13 @@ export struct DesktopWorkspacePicker {
     if (current === undefined || source.row.id !== id || source.row.path !== current.row.path ||
       !this.snapshot.rows.some((row: DesktopWorkspacePickerRow): boolean =>
         row.id === id && row.path === current.row.path)) { return; }
-    this.close();
+    this.close(this.importField && this.keyboard);
+    if (this.importField) { this.onImportPick?.(id, source.row.path); return; }
     this.onPick(id);
   }
 
   /**
-   * Only a real gesture reaches here: the settled add entry or the pending one.
-   * The menu closes before the parent opens the system folder picker, so a late
-   * baseline cannot reopen the same request through the implicit empty-list path.
+   * Close before the parent opens the folder picker so a late baseline cannot open it twice.
    */
   private add(menu: number): void {
     if (!this.ownsMenu(menu) || !this.snapshot.directoryAvailable ||
@@ -506,15 +506,15 @@ export struct DesktopWorkspacePicker {
     }.key('desktopWorkspacePickerPopup').width(this.workspaceMenuWidth()).padding(4).alignItems(HorizontalAlign.Start)
       .onAppear((): void => {
         if (!this.ownsMenu(menu) || !this.keyboard) { return; }
-        if (!this.snapshot.ready) {
-          this.focus(this.snapshot.loading ? 'desktopWorkspacePickerAdd' : 'desktopWorkspacePickerLoading');
-        } else if (this.showSearch()) { this.focus('desktopWorkspacePickerSearch'); }
+        if (!this.snapshot.ready) { this.focus(this.snapshot.loading ? 'desktopWorkspacePickerAdd' : 'desktopWorkspacePickerLoading'); }
+        else if (this.showSearch()) { this.focus('desktopWorkspacePickerSearch'); }
         else { this.focusHighlighted(); }
       })
       .onKeyEvent((event: KeyEvent): boolean => this.popupKey(event, menu))
   }
 
-  build() {
+  @Builder
+  private LandingTrigger() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: WORKSPACE_PICKER_GAP }) {
         Image(this.snapshot.selectedId ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_reference_folder'))
@@ -535,19 +535,71 @@ export struct DesktopWorkspacePicker {
       .onClick((event: ClickEvent): void => { this.requestOpen(event.source !== SourceType.TouchScreen); })
       .onHover((hovered: boolean): void => { this.hovered = hovered && this.canOpen(); })
       .onKeyEvent((event: KeyEvent): boolean => {
-        if (event.type !== KeyType.Down) { return false; }
-        if (this.opened) { return this.popupKey(event, this.menuSerial); }
-        if (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE ||
-          event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {
-          this.requestOpen(true);
-          return true;
-        }
-        return false;
+        if (!this.opensMenu(event)) { return this.popupKey(event, this.menuSerial); }
+        this.requestOpen(true);
+        return true;
       })
       .bindPopup(this.opened, { builder: this.Popup(this.menuSerial), placement: Placement.BottomLeft,
         focusable: true, mask: false, enableArrow: false, targetSpace: 4, radius: Radius.L,
         systemMaterial: this.popupMaterial,
         popupColor: this.popupMaterial === undefined ? $r('app.color.desktop_surface_menu_fill') : Color.Transparent,
         onStateChange: this.menuStateHandler(this.menuSerial) }).hoverEffect(HoverEffect.None)
+  }
+
+  private opensMenu(event: KeyEvent): boolean {
+    return !this.opened && event.type === KeyType.Down && (event.keyCode === KeyCode.KEYCODE_ENTER ||
+      event.keyCode === KeyCode.KEYCODE_SPACE || event.keyCode === KeyCode.KEYCODE_DPAD_DOWN);
+  }
+
+  // ImportSessions.module.css .workspaceButton uses the same elevated fill and floating hover as New Session.
+  @Builder
+  private ImportTrigger() {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Row({ space: 8 }) {
+        Image($r('app.media.dsh_reference_folder')).width(16).height(16).supportSvg2(true)
+          .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
+        Text(this.importCaption()).layoutWeight(1).textAlign(TextAlign.Start)
+          .fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE).fontColor($r('app.color.desktop_surface_label_primary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
+          .colorFilter($r('app.color.desktop_surface_label_secondary')).accessibilityLevel('no')
+      }.width('100%')
+    }.key('desktopImportWorkspacePicker').id('desktopImportWorkspacePicker')
+      .width('100%').height(36).fontSize(Fs.SECONDARY).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l3'))
+      .systemMaterial(controlMaterial()).focusOnTouch(false).focusBox(desktopFocusBox()).stateEffect(false)
+      .backgroundColor(this.hovered && this.canOpen() ?
+        $r('app.color.desktop_surface_hover_solid') : $r('app.color.desktop_sidebar_new_session_fill'))
+      .enabled(this.canOpen()).accessibilitySelected(this.opened)
+      .accessibilityText($r('app.string.desktop_chat_import_workspace')).accessibilityDescription(this.importDescription())
+      .onClick((event: ClickEvent): void => { this.requestOpen(event.source !== SourceType.TouchScreen); })
+      .onHover((hovered: boolean): void => { this.hovered = hovered && this.canOpen(); })
+      .onKeyEvent((event: KeyEvent): boolean => {
+        if (!this.opensMenu(event)) { return this.popupKey(event, this.menuSerial); }
+        this.requestOpen(true);
+        return true;
+      })
+      .bindPopup(this.opened, { builder: this.Popup(this.menuSerial), placement: Placement.BottomLeft,
+        focusable: true, mask: false, enableArrow: false, targetSpace: 4, radius: Radius.L,
+        systemMaterial: this.popupMaterial,
+        popupColor: this.popupMaterial === undefined ? $r('app.color.desktop_surface_menu_fill') : Color.Transparent,
+        onStateChange: this.menuStateHandler(this.menuSerial) }).hoverEffect(HoverEffect.None)
+  }
+
+  private importDescription(): string {
+    const caption = this.importCaption();
+    if (typeof caption === 'string') { return caption; }
+    try { return this.getUIContext().getHostContext()?.resourceManager.getStringSync(caption.id) ?? this.labels().chooseWorkspace; }
+    catch (_) { return this.labels().chooseWorkspace; }
+  }
+
+  private importCaption(): ResourceStr {
+    return this.snapshot.selectedId && this.selectedTitle ? this.selectedTitle :
+      $r('app.string.desktop_chat_import_choose_workspace');
+  }
+
+  build() {
+    if (this.importField) { this.ImportTrigger() }
+    else { this.LandingTrigger() }
   }
 }

@@ -101,6 +101,10 @@ import type { DesktopAccountNotice } from '../desktop/DesktopAccountNotices';
 import { desktopAccountPlatformLink, emptyDesktopAccountSettingsIdentity } from '../desktop/DesktopAccountSettingsModel';
 import type { DesktopAccountSettingsIdentity } from '../desktop/DesktopAccountSettingsModel';
 import type { DesktopAccountDetailsAccess, DesktopAccountDetailsSnapshot } from '../desktop/DesktopAccountDetails';
+import { DesktopChatImport } from '../desktop/DesktopChatImport';
+import { DesktopChatImportSession, readChatImportLimits } from '../desktop/DesktopChatImportSession';
+import type { DesktopChatImportBinding } from '../desktop/DesktopChatImportSession';
+import { desktopChatImportError } from '../desktop/DesktopChatImportCopy';
 import type { DesktopGeneralHostAccess } from '../desktop/DesktopGeneralHostPreferences';
 import { readDesktopModelProviderReadiness } from '../desktop/DesktopModelProviderReadiness';
 import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProviderReadiness';
@@ -108,7 +112,7 @@ import { desktopAccountContactUrl } from '../desktop/DesktopAccountContact';
 import { DesktopAccountQuotaDialog, DesktopQuotaToast, DESKTOP_QUOTA_TOAST_HOLD_MS, DESKTOP_QUOTA_TOAST_FADE_MS }
   from '../desktop/DesktopQuotaNotice';
 import type { DesktopQuotaNotice } from '../desktop/DesktopQuotaNoticeModel';
-import { controlMaterial, copyText, dialogMaterial, mimeTypeForName, openExternalUrl, openFileLocation, openSystemPreview, PickOutcome,
+import { controlMaterial, copyText, dialogMaterial, folderSelectionAvailable, mimeTypeForName, openExternalUrl, openFileLocation, openSystemPreview, PickOutcome,
   FormFactor, HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration } from 'platform';
 import { desktopMenuOptions, desktopPluginEntryItems } from '../desktop/DesktopMenuOptions';
 import { DesktopMenuRow } from '../desktop/DesktopMenuList';
@@ -254,7 +258,7 @@ import { readDesktopPluginSections, saveDesktopPluginSections, encodeDesktopPlug
   from '../desktop/DesktopPluginSections';
 import { parseDesktopSurfaceManifest, SURFACE_MANIFEST_RETRY_DELAY_MS, SURFACE_MANIFEST_TIMEOUT_MS,
   SURFACE_REFRESH_TIMEOUT_MS, surfaceManifestRevPrefix } from '../desktop/DesktopSurfaceManifest';
-import type { DesktopSurfaceManifest } from '../desktop/DesktopSurfaceManifest';
+import type { DesktopSurfaceManifest, DesktopSurfaceManifestEntry } from '../desktop/DesktopSurfaceManifest';
 import { clearDesktopSurfaceCache, encodeSurfaceDomainRows, filterSurfaceDomainRows,
   filterSurfaceSections, filterSurfaceShellModes, filterSurfaceSidebarPanels, filterSurfaceSidebarSlots,
   readDesktopSurfaceCache, saveDesktopSurfaceCache, surfaceCacheRecordMatches, SURFACE_ROUND_SETTLE_MS }
@@ -1199,6 +1203,13 @@ struct DesktopWorkspace {
   private securitySerial: number = 0;
   private securityFocusTimer: number = -1;
   private securityRetry: number = -1;
+  private readonly chatImportObservers: Set<() => void> = new Set<() => void>();
+  private chatImportInstalled: boolean = false;
+  private chatImport?: DesktopChatImportSession;
+  private chatImportRequest?: RpcCancellation;
+  private chatImportSerial: number = 0;
+  private chatImportId: number = -1;
+  private chatImportFocusTimer: number = -1;
   private externalDirectoryReturnFocus: string = '';
   private externalDirectoryFocusTimer: number = -1;
   private landingDirectoryScope?: DesktopWorkspaceFolderScope;
@@ -2595,6 +2606,7 @@ struct DesktopWorkspace {
       return true;
     }
     if (this.accountDialog >= 0) { this.accountDismissRequest++; return true; }
+    if (this.chatImportRequest) { this.closeChatImport(this.chatImportRequest); return true; }
     if (this.terminalRename !== undefined) { this.terminalRename = undefined; return true; }
     if (this.quotaDialogToken >= 0) { this.data?.dismissQuota(this.quotaDialogToken); return true; }
     if (this.settingsOpen) { this.closeSettings(true); return true; }
@@ -2884,6 +2896,7 @@ struct DesktopWorkspace {
   }
 
   private invalidatePanelManifest(): void {
+    this.registerChatImport();
     this.compatibleClientPluginsGeneration++;
     this.compatibleManifestRequestPending = false;
     this.compatibleManifestRequestData = undefined;
@@ -3296,6 +3309,7 @@ struct DesktopWorkspace {
    * 完全落回 R25-7 旧启发式 + R27-1 探针；清缓存与域镜像、不写缓存；1500ms 后最多重试一次。
    */
   private acceptLegacySurfaceFallback(): void {
+    this.registerChatImport();
     this.clearBundledPanelRows();
     this.surfaceManifestKnown = false;
     this.surfaceManifestHasThirdParty = false;
@@ -3341,6 +3355,7 @@ struct DesktopWorkspace {
     if (changed) { this.clearSurfaceDomainMirror(); }
     this.surfaceManifestRev = manifest.rev;
     this.surfaceReleaseKey = manifest.releaseKey;
+    this.registerChatImport(manifest);
     if (!manifest.hasThirdPartyClient) {
       this.acceptCompatibleClientPlugins(false);
       this.cancelSurfaceRound();
@@ -3783,6 +3798,7 @@ struct DesktopWorkspace {
       this.settleWorkspaceRemoval();
       if (!this.ready && this.data !== undefined) { this.restoreTerminalHolds(this.data, host, snapshot); }
       this.ready = true;
+      if (this.settingsOpen) { this.syncChatImport(); }
       if (!this.securityProbe) { this.checkSecurityCenter(); }
       this.prewarmTimingLog('workspaceReady', 'confirmed=' + (this.compatibleClientPluginsConfirmed ? 1 : 0) +
         ' compat=' + (this.compatibleClientPlugins ? 1 : 0));
@@ -3962,6 +3978,7 @@ struct DesktopWorkspace {
     data.start(launchUrl, (): void => {
       if (!this.pageActive || this.data !== data || this.hostUrl !== launchUrl) { return; }
       this.localResumeAuthenticatedUrl = launchUrl;
+      this.syncChatImport();
       this.checkSecurityCenter();
       this.resumeLocalPreviewAfterAuthentication();
       this.landingPublication = false;
@@ -7511,7 +7528,7 @@ struct DesktopWorkspace {
         this.withdrawExternalDirectory();
         this.externalDirectoryOwner = data.linkAvailable() && getString(frame, 'type') === 'baseline' &&
           getBoolean(frame, 'owner') === true && Object.keys(frame).length === 2;
-        if (this.externalDirectoryOwner) { this.checkSecurityCenter(); }
+        if (this.externalDirectoryOwner) { this.checkSecurityCenter(); this.syncChatImport(); }
         if (this.sessionRowAccess.observe(frame)) {
           this.archivedAccessRevision++;
           this.refreshDirectoryAccess();
@@ -7659,6 +7676,7 @@ struct DesktopWorkspace {
   private withdrawExternalDirectory(): void {
     this.resetSecurityCenter();
     this.externalDirectoryOwner = false;
+    this.syncChatImport();
     this.closeExternalDirectory();
   }
 
@@ -7690,6 +7708,7 @@ struct DesktopWorkspace {
     const revoked = this.directoryAccessGranted && !granted;
     this.directoryAccessGranted = granted;
     if (revoked) { this.directoryAccessGeneration++; }
+    if (this.settingsOpen) { this.syncChatImport(); }
   }
 
   private requestSessionRowAccess(): void {
@@ -11813,6 +11832,126 @@ struct DesktopWorkspace {
     saveDesktopLastPage(context, page, this.startupPageScope);
   }
 
+  private canOfferChatImport(owner?: DesktopWorkspaceData): boolean {
+    if (!owner || owner !== this.data || this.settingsSection !== 'settings.general' || !this.chatImportInstalled || !this.surfaceManifestKnown ||
+      !this.pageActive || !this.pageVisible || !this.settingsOpen || this.settingsClosing || !this.ready ||
+      this.switching || this.hostError || this.accountOnboarding.visible || !this.externalDirectoryOwner ||
+      !owner.matchesDirectoryConnection(this.hostUrl)) { return false; }
+    return this.authenticatedLocalOwner() || (this.externalDirectoryAvailable() &&
+      externalDirectoryOrigin(this.externalDirectoryHost) === this.externalDirectoryHost);
+  }
+
+  private observeChatImport(owner: DesktopWorkspaceData | undefined, listener: (visible: boolean) => void): () => void {
+    const refresh = (): void => listener(this.canOfferChatImport(owner));
+    this.chatImportObservers.add(refresh);
+    refresh();
+    return (): void => { this.chatImportObservers.delete(refresh); };
+  }
+
+  private syncChatImport(): void {
+    const current = this.chatImport;
+    if (this.chatImportRequest && (!this.canOfferChatImport(this.data) || (current && !current.current()))) {
+      this.closeChatImport(this.chatImportRequest);
+    }
+    for (const refresh of Array.from(this.chatImportObservers)) { refresh(); }
+    current?.refreshRows();
+  }
+
+  private registerChatImport(manifest?: DesktopSurfaceManifest): void {
+    const entries = manifest?.entriesKnown ?
+      manifest.clientEntries.filter((item: DesktopSurfaceManifestEntry): boolean =>
+        item.id === '@deepseek-ai/dsh-deepseek-chat-import') : [];
+    this.chatImportInstalled = entries.length === 1 && entries[0].thirdParty === false;
+    this.syncChatImport();
+  }
+
+  private closeChatImport(request: RpcCancellation, dismissed: boolean = false): void {
+    if (this.chatImportRequest !== request) { return; }
+    const owner = this.chatImport?.binding.data ?? this.data;
+    this.chatImportRequest = undefined;
+    request.cancel();
+    this.chatImport?.dispose();
+    this.chatImport = undefined;
+    const id = this.chatImportId;
+    this.chatImportId = -1;
+    if (id >= 0 && !dismissed) {
+      try { this.getUIContext().getPromptAction().closeCustomDialog(id); } catch (_) {}
+    }
+    clearTimeout(this.chatImportFocusTimer);
+    this.chatImportFocusTimer = setTimeout((): void => {
+      if (this.chatImportRequest || !this.readingFocused || !this.canOfferChatImport(owner)) { return; }
+      try { this.getUIContext().getFocusController().requestFocus('desktopSessionImport'); } catch (_) {}
+    }, 60);
+  }
+
+  // Creation belongs to the import dialog. Never reuse a landing-page action that creates a session.
+  private chatImportDirectory(): string {
+    if (this.workspaceBusy || this.pendingWorkspaceOpen || this.workspaceFolderErrorScope) { return ''; }
+    if (this.directoryAccessGranted && this.directoryAccessAllowed() && folderSelectionAvailable()) { return 'native:' + this.directoryAccessGeneration; }
+    if (this.externalDirectoryAvailable() && externalDirectoryOrigin(this.externalDirectoryHost) === this.externalDirectoryHost) {
+      return 'remote:' + this.archivedAccessGeneration;
+    }
+    return '';
+  }
+
+  @Builder
+  private ChatImportDialog(visit: DesktopChatImportSession) {
+    DesktopChatImport({ session: visit, viewportHeight: this.workbenchHeight, locale: this.sessionMenuLanguage })
+  }
+
+  private async openChatImport(owner?: DesktopWorkspaceData): Promise<void> {
+    if (!owner || !this.canOfferChatImport(owner) || this.chatImportRequest || !this.readingFocused) { return; }
+    const request = new RpcCancellation();
+    this.chatImportRequest = request;
+    const launch = this.hostUrl;
+    if (!owner.bindChatImport(launch, request, (): void => { this.closeChatImport(request); })) {
+      this.closeChatImport(request);
+      return;
+    }
+    const selection = this.nativeSelectionVersion;
+    const current = (): boolean => !request.cancelled && this.chatImportRequest === request &&
+      this.hostUrl === launch && this.nativeSelectionVersion === selection && this.canOfferChatImport(owner);
+    const prompt = this.getUIContext().getPromptAction();
+    try {
+      const limits = await readChatImportLimits(owner, request);
+      if (!current() || !limits || !this.readingFocused) {
+        if (current() && !limits) { prompt.showToast({ message: desktopChatImportError('preflight', 0) }); }
+        this.closeChatImport(request);
+        return;
+      }
+      const group = this.groups.find((item: DesktopWorkspaceGroup): boolean =>
+        item.sessions.some((session: SessionListItem): boolean => session.id === this.sessionId));
+      const activeWorkspace: string = group?.id ?? '';
+      const binding: DesktopChatImportBinding = {
+        data: owner, launch: launch, visit: ++this.chatImportSerial, current: current,
+        rows: (): DesktopWorkspacePickerRow[] => this.workspacePickerRows(),
+        selected: (): string => activeWorkspace,
+        directory: (): string => current() ? this.chatImportDirectory() : '',
+        signIn: (): void => { if (current()) { this.openAccount(false); } },
+        close: (): void => { this.closeChatImport(request); }
+      };
+      const visit = new DesktopChatImportSession(binding, limits);
+      this.chatImport = visit;
+      const material = dialogMaterial();
+      const id = await prompt.openCustomDialog({
+        builder: (): void => { this.ChatImportDialog(visit); },
+        alignment: DialogAlignment.Center, width: Math.max(1, Math.min(420, this.workbenchWidth - 48)),
+        autoCancel: true, cornerRadius: DESKTOP_RADIUS_PANEL, systemMaterial: material,
+        backgroundColor: material === undefined ? $r('app.color.desktop_surface_layer2') : undefined,
+        onWillDismiss: (action: DismissDialogAction): void => {
+          this.closeChatImport(request, true);
+          action.dismiss();
+        },
+        onDidDisappear: (): void => { this.closeChatImport(request, true); }
+      });
+      if (current()) { this.chatImportId = id; }
+      else { this.closeChatImport(request, true); prompt.closeCustomDialog(id); }
+    } catch (_) {
+      if (current()) { prompt.showToast({ message: desktopChatImportError('preflight', 0) }); }
+      this.closeChatImport(request);
+    }
+  }
+
   private settingsSurfaceParams(): DesktopSettingsSurfaceParams {
     const details = this.data?.accountNotices.details;
     const actions = this.data?.actions;
@@ -11830,7 +11969,10 @@ struct DesktopWorkspace {
       observe: (listener: (snapshot: DesktopAccountDetailsSnapshot) => void): () => void => details.observe(listener),
       refreshAfterCurrent: (): void => { details.refreshAfterCurrent(); }
     };
+    const importOwner = this.data;
     const generalHost: DesktopGeneralHostAccess | undefined = actions === undefined ? undefined : {
+      observeImport: (listener: (visible: boolean) => void): (() => void) => this.observeChatImport(importOwner, listener),
+      openImport: (): void => { this.openChatImport(importOwner); },
       call: (endpoint: string, body?: Record<string, Object | null>): Promise<RpcResult> => actions.call(endpoint, body),
       watchGeneralHostPreferences: (listener: (togglesOnly: boolean) => void): (() => void) =>
         actions.watchGeneralHostPreferences(listener)
@@ -11855,7 +11997,7 @@ struct DesktopWorkspace {
       startCreator: (): void => { this.startPresetCreator(); },
       capturePresetDefaultSync: (): DesktopPresetDefaultSync | undefined => this.capturePresetDefaultSync(),
       fontSizeKey: (event: KeyEvent): boolean => this.settingsFontSizeShortcut(event),
-      selectSection: (section: string): void => { this.settingsSection = section; this.rememberLocalPage(); },
+      selectSection: (section: string): void => { this.settingsSection = section; this.syncChatImport(); this.rememberLocalPage(); },
       openWebSection: (section: string): void => { this.openSettingsWebSection(section); },
       openWebCompatibility: (asDefault: boolean): void => { this.openWebFromSettings(asDefault); },
       openPlugins: (): void => { this.settingsOpeningPlugins = true; } };
@@ -12271,6 +12413,7 @@ struct DesktopWorkspace {
       this.settingsClosing = false;
       this.settingsClosingByUser = false;
       this.settingsOpen = true;
+      this.syncChatImport();
       // R27-1：与 bindSheet 路径同一套首开窗口 / 本地页 / 快捷键状态 / 账号通知预取。
       this.beginSettingsSharedProbeWindow();
       this.rememberLocalPage();
@@ -12321,6 +12464,7 @@ struct DesktopWorkspace {
     this.settingsClosingByUser = false;
     if (this.settingsOpen) {
       this.settingsOpen = false;
+      this.syncChatImport();
       this.endSettingsSharedProbeWindow();
       this.settingsSharedProbeReported = false;
     }
@@ -12364,6 +12508,7 @@ struct DesktopWorkspace {
     this.clearSettingsOverlayPrewarmTimer();
     this.clearSettingsOverlayParkTimer();
     this.settingsClosing = true;
+    this.syncChatImport();
     this.settingsClosingByUser = byUser;
     // R27-1：关闭设置即取消共享设置面缺席兜底 / 掉落接管窗口（重开重新计时）。
     this.endSettingsSharedProbeWindow();
@@ -12501,6 +12646,7 @@ struct DesktopWorkspace {
     this.rememberLocalPage();
     this.resetShortcutChord();
     this.syncReading();
+    this.syncChatImport();
     // 每次打开设置都预取第一项（账号与余额）：与弹窗动画并行，不排在 openBindSheet 之后，
     // 也不会因为打开失败或中途关闭而丢掉这次加载。
     this.data?.accountNotices.refreshForSettings();
@@ -12567,6 +12713,7 @@ struct DesktopWorkspace {
     const content = this.settingsSurface;
     if (content === undefined || this.settingsClosing) { return; }
     this.settingsClosing = true;
+    this.syncChatImport();
     this.settingsClosingByUser = byUser;
     // R27-1：关闭设置即取消共享设置面缺席兜底 / 掉落接管窗口（重开重新计时）。
     this.endSettingsSharedProbeWindow();
@@ -12670,6 +12817,7 @@ struct DesktopWorkspace {
       disposeOverlayContent(content);
     }
     this.settingsOpen = false;
+    this.syncChatImport();
     this.endSettingsSharedProbeWindow();
     this.settingsSharedProbeReported = false;
     if (sharedProbeReported) { this.pluginCatalogBootstrapDone = true; }
@@ -18134,6 +18282,7 @@ struct DesktopWorkspace {
   private advanceNativeSelection(): number {
     this.heroWorkspaceScope = undefined;
     this.cancelLandingDirectory();
+    if (this.chatImportRequest) { this.closeChatImport(this.chatImportRequest); }
     return ++this.nativeSelectionVersion;
   }
 

@@ -300,3 +300,12 @@
 - 未将合成可达性计为真实接线。导入对话框实际持有自己的工作区回调，原包回放只有显式 browse、非内嵌及无原生桥时进入 directory.browser.web，7 个场景通过。app-cast.overlay 需要真实共享纹理与帧接收能力；当前壳无此能力，纯合成两窗口与拒绝分支回放不含真实帧。仍为 172/174。
 - 证据在 dist/acceptance/20261220-r100/，包括 final-measure.txt、home-key-crop.png、center-key-crop.png、help-key-crop.png、esc-key-crop.png、more-final-crop.png、settings-via-more-crop.png、manifest/post-pack.log、import/import-report.json、app-cast/result.json、update-key.log、device-matrix.json 和 hsp-verified.log。DSHM-R100.html 的 25 组对照、三档滑杆及窄屏检查通过。
 - 核心摘要 1239d0de5384dd8a6fccecf5f1592cdffb8f68786a41d91a1a36dc0b4b8e843f。单容器、48 件宿主资源和 OSS 核验通过。12 个 .node 与 R99 相同，保留 7 个未检出 .codesign 的告警。ArkTS 检查 7 文件 0 错误、2090 警告。三产品调试构建、实际设备声明、三个签名 HSP 的核心及 12 份宿主文件摘要正确。末轮 entry 改动复建 default、tablet，phone 沿用本轮共享改动后的产物。801 条布局断言与 761 条回归全部通过，见 menu-layout.log、final.json 和 arkts-key.log。按要求跳过物理旋转和 PC 发布 Profile。
+
+## R101 通用设置中的 DeepSeek 会话导入（2026-12-20）
+
+- 通用设置的数据管理组按随包注册、当前连接和拥有者权限显示导入入口。弹窗按 rc.4 的账号和 ZIP 来源绘制，复用登录入口和工作区控件，目标独立回传 ID 与路径。新增目录沿用本机授权选择或已发布的 HTTPS 外部主机目录接口，取消、失效与缺回调不会触发首页新会话。修复拥有者权限快照重放时的形状漂移。
+- 单次导入固定到当前认证连接。用户选择的 .zip 按文件描述符分块读取，响应按 UTF-8 行限量解码并验证结局。换主机、撤权和关闭时取消，不重定向、不自动重发。发起后刷新会话，未知结果提示先核实已写入的会话。设备端要求 .zip 后缀，未支持仅 MIME 符合的无后缀文件。
+- 独立平板 QA 覆盖保留数据。实拍验证从数据管理进入导入、切换 ZIP、选回现有工作区、悬停及取消。修正分段控件和按钮圆角后复测，按 Esc 依次收起选择菜单、返回设置。2090×1394 窗口下弹窗宽 798px，ZIP 卡片和工作区字段四边与原版样式离线投影相差 0–2px。原版 CSS 离线明暗 8 态与设备深色实拍分别记录。未在真机登录、选择文件、上传或写入会话，真实长流、取消后的部分写入与远程创建目录仍待专用环境验证。
+- 原包外部目录工厂离线 28 例和启动对照 4 例显示，完整 WebUI 冷启动可自行创建空会话。当前由原生选择器提供独立路径，未启动无选择专页的外部 WebUI。契约仍为 172/174，directory.browser.web 和 app-cast.overlay 保留回退。没有真实投屏帧验收。
+- ArkTS 检查 14 文件 0 错误、2097 警告，三产品调试构建通过。default、tablet、phone 的 HAP 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项。平板沿用原生 entry，未声明 PC 的全盘、设备控制与自定义截屏权限。三个签名 HSP 核心摘要与 R100 相同，12 份宿主文件摘要一致，48 件快照及 OSS 核验通过。修复共享设置探针调用顺序后回归 761/761，布局断言 801/801。按要求跳过物理旋转和 PC 发布 Profile。
+- 证据在 dist/acceptance/20261220-r101/ 的 transport/README.md、external/README.md、visual/import-edge.json、visual/final-pixels.json、update-visual.log、device-matrix.json、arkts-visual.log、verified.json 和 lastresults.txt。DSHM-R101.html 的 31 组对照、滑杆与窄屏检查通过。

@@ -56,16 +56,11 @@ import { readDesktopPluginDocument } from '../desktop/DesktopPluginSettingsModel
 import type { DesktopPluginDocument } from '../desktop/DesktopPluginSettingsModel';
 import { DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS, DesktopNativePluginSurface, desktopNativePluginTarget }
   from '../desktop/DesktopNativePluginSurface';
-import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_TABLE_LINE }
+  from '../desktop/DesktopSurfaceTokens';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 const RECOMMENDATIONS_KEY: string = DESKTOP_RECOMMENDATIONS_SETTINGS_NS + '.enabled';
-
-/**
- * 模型目录按提供方分组后的一组（E96）。
- *
- * 【为什么要有这个类型】官方 Models 页以"提供方"为单位组织（密钥、端点、模型清单都挂它上面）；
- * 拉平成一个模型列表就看不出"这个模型要用哪把密钥"。
- */
 
 @Component
 export struct SettingsGeneral {
@@ -144,6 +139,14 @@ export struct SettingsGeneral {
   @State private uploadDocument?: DesktopPluginDocument = undefined;
   @State private uploadSaving: boolean = false;
   @State private uploadToggleEpoch: number = 0;
+  // The host confirms the import permission independently of the upload preference.
+  // A revoke and immediate re-grant must not authorize a click queued for the previous row.
+  @State private importVisit: number = 0;
+  @State private importHovered: boolean = false;
+  private importSerial: number = 0;
+  private importGeneration: number = 0;
+  private stopImport?: () => void;
+  private readonly importMaterial = controlMaterial();
   @State private recommendationDocument?: DesktopPluginDocument = undefined;
   @State private recommendationSaving: boolean = false;
   @State private recommendationFailed: boolean = false;
@@ -184,6 +187,7 @@ export struct SettingsGeneral {
       this.onWidthChange(media);
       media.on('change', this.onWidthChange);
       this.appVersion = readAppVersionText();
+      this.observeImport();
       this.stopGeneralHostPreferences = this.settingsHost?.watchGeneralHostPreferences?.((togglesOnly: boolean): void => {
         if (togglesOnly) { this.queueToggleReload(); }
         else { this.queuePermissionReload(); }
@@ -194,6 +198,7 @@ export struct SettingsGeneral {
 
   aboutToDisappear(): void {
     this.active = false;
+    this.releaseImport();
     this.extensionVisibility(false);
     this.announcedCodingToolsError = '';
     this.loadEpoch++;
@@ -784,13 +789,8 @@ export struct SettingsGeneral {
             .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL)
             .backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
           }
-          if (this.desktopShortcuts && this.uploadDocument !== undefined) {
-            // 单行组各自成卡：会话日志上传。
-            Column() { this.UploadPreference() }
-              .width('100%').padding({ left: 16, right: 16 })
-              .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL)
-              .backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
-          }
+          // The stock data group stays native even when no third-party extension surface is mounted.
+          this.dataBlock()
           if (this.desktopShortcuts && desktopNativePluginTarget(this.desktopPluginSurfaceUrl).length > 0) {
             if (this.generalExtensionsRequested) {
               DesktopNativePluginSurface({
@@ -1159,5 +1159,90 @@ export struct SettingsGeneral {
     .onClick(() => {
       this.onOpenDiagnostics();
     })
+  }
+
+  private observeImport(): void {
+    const owner = this.settingsHost;
+    if (!owner?.observeImport || !owner.openImport) { return; }
+    const generation = ++this.importGeneration;
+    const current = (): boolean => this.active && this.desktopShortcuts && this.settingsHost === owner &&
+      generation === this.importGeneration;
+    const stop = owner.observeImport((visible: boolean): void => {
+      if (!current()) { return; }
+      if (visible === true) {
+        if (this.importVisit === 0) { this.importVisit = ++this.importSerial; }
+      } else {
+        this.importVisit = 0;
+        this.importHovered = false;
+      }
+    });
+    if (!current()) { stop(); return; }
+    this.stopImport = stop;
+  }
+
+  private releaseImport(): void {
+    this.importGeneration++;
+    this.stopImport?.();
+    this.stopImport = undefined;
+    this.importVisit = 0;
+    this.importHovered = false;
+  }
+
+  private importAction(visit: number, source: string): () => void {
+    const owner = this.settingsHost;
+    return (): void => {
+      if (!this.active || !this.desktopShortcuts || !owner || owner !== this.settingsHost ||
+        source !== this.sourceOwner || visit === 0 || visit !== this.importVisit) { return; }
+      owner.openImport?.();
+    };
+  }
+
+  // rc.4 settings.general.group.data.item orders 90 and 92. Only a non-final row has a divider.
+  @Builder
+  private dataBlock() {
+    if (this.desktopShortcuts && (this.uploadDocument !== undefined || this.importVisit > 0)) {
+      Column({ space: 10 }) {
+        Text($r('app.string.desktop_settings_data_group_title'))
+          .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary')).width('100%')
+        Column() {
+          if (this.uploadDocument !== undefined) {
+            this.UploadPreference()
+            if (this.importVisit > 0) {
+              Divider().strokeWidth(DESKTOP_HAIRLINE_BORDER).color($r('app.color.desktop_hairline_l2'))
+            }
+          }
+          if (this.importVisit > 0) { this.ImportPreference() }
+        }
+        .width('100%').padding({ left: 16, right: 16 })
+        .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4'))
+        .borderRadius(Radius.XL).backgroundColor($r('app.color.desktop_surface_layer2'))
+      }
+      .width('100%').margin({ top: 14, bottom: 14 })
+    }
+  }
+
+  @Builder
+  private ImportPreference() {
+    Row({ space: 24 }) {
+      Column({ space: 4 }) {
+        Text($r('app.string.desktop_session_import_title')).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE).width('100%')
+          .fontColor($r('app.color.desktop_surface_label_primary'))
+        Text($r('app.string.desktop_session_import_description')).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).width('100%')
+          .fontColor($r('sys.color.font_secondary'))
+      }.layoutWeight(1)
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Text($r('app.string.desktop_session_import_action')).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)
+          .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+      }.id('desktopSessionImport').height(36).constraintSize({ minWidth: 58 })
+        .fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+        .systemMaterial(this.importMaterial).stateEffect(false).hoverEffect(HoverEffect.None)
+        .backgroundColor(this.importHovered ? $r('app.color.desktop_surface_hover') : $r('app.color.composer_selector_fill'))
+        .onHover((hovered: boolean): void => { this.importHovered = hovered; })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_session_import_title'))
+        .accessibilityDescription($r('app.string.desktop_session_import_description'))
+        .onClick(this.importAction(this.importVisit, this.sourceOwner))
+    }.width('100%').padding({ top: 16, bottom: 16 })
   }
 }

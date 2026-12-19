@@ -189,7 +189,7 @@ async function checkBundledPanelOwner(text, native, rows) {
   Object.assign(page, { data:owner, hostUrl:'local', compatibleClientPluginsGeneration:1, authenticated:false,
     pageActive:true, pageVisible:true, panel:'session', surfaceManifestKnown:true, surfaceManifestRev:manifest.rev,
     compatibleClientPlugins:false, bundledPanelSlots:[], authenticatedLocalOwner(){return this.authenticated;},
-    surfaceCacheContext(){}, sidebarPanelSlots:[] });
+    registerChatImport(){}, surfaceCacheContext(){}, sidebarPanelSlots:[] });
   const refresh = () => page.readBundledPanelRows(manifest,page.compatibleClientPluginsGeneration,page.hostUrl);
   const finish = async ok => { queue.shift()(ok); await Promise.resolve(); };
   refresh();

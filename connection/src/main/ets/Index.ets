@@ -11,6 +11,10 @@
 export { Connection, randomUuid, serializeCookies, deserializeCookies } from './protocol/Connection';
 export type { ConnectionOptions, CookiePersistence, PluginDetailFile } from './protocol/Connection';
 
+export { openChatImportFile } from './protocol/DeepSeekChatImportFile';
+export type { ChatImportFile, ChatImportReader } from './protocol/DeepSeekChatImportFile';
+export type { ChatImportClient } from './protocol/DeepSeekChatImport';
+
 export { FALLBACK_SURFACE } from './protocol/Surface';
 export type { CordisActionRoute, ProtocolSurface } from './protocol/Surface';
 

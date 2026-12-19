@@ -16,6 +16,9 @@ import { ProtocolSurface, FALLBACK_SURFACE } from './Surface';
 import type { CordisActionRoute } from './Surface';
 import { CookieJar } from './Cookies';
 import { HttpClient, HttpOutcome } from './HttpClient';
+import { sendChatImport } from './DeepSeekChatImport';
+import type { ChatImportBinding, ChatImportClient } from './DeepSeekChatImport';
+import type { ChatImportReader } from './DeepSeekChatImportFile';
 import { AuthOutcome, AuthSession, isAuthFailureStatus } from './AuthSession';
 import { RemoteMux } from './RemoteMux';
 import { EventStream, EventStreamPhase } from './EventStream';
@@ -861,6 +864,33 @@ export class Connection {
   }
 
   // ─────────────────────────── 交付物原生打开（固定认证路由） ───────────────────────────
+
+  /** Pin one authenticated Host for the entire non-repeatable import, including late callbacks. */
+  private chatImportBinding(launch: string, cancel: RpcCancellation): ChatImportBinding | undefined {
+    const address = this.address;
+    const generation = this.getAuthenticatedReadGeneration();
+    if (cancel.cancelled || address === undefined || generation === undefined ||
+      !this.isSameAuthenticatedTarget(launch)) { return undefined; }
+    const cookie = this.jar.headerFor(address.authority);
+    if (!cookie) { return undefined; }
+    return {
+      origin: address.baseUrl, cookie: cookie, generation: generation, cancel: cancel,
+      current: (): boolean => this.address === address && this.getAuthenticatedReadGeneration() === generation &&
+        this.isSameAuthenticatedTarget(launch) && this.jar.headerFor(address.authority) === cookie
+    };
+  }
+
+  importChatArchive(launch: string, workspaceId: string, reader: ChatImportReader, bytes: number,
+    cancel: RpcCancellation, onProgress: (sent: number) => void, onLine: (line: string) => boolean): Promise<RpcResult> {
+    return sendChatImport(this.chatImportBinding(launch, cancel), workspaceId, reader, bytes, undefined,
+      onProgress, onLine);
+  }
+
+  importChatAccount(launch: string, workspaceId: string, client: ChatImportClient,
+    cancel: RpcCancellation, onLine: (line: string) => boolean): Promise<RpcResult> {
+    return sendChatImport(this.chatImportBinding(launch, cancel), workspaceId, undefined, 0, client,
+      (): void => {}, onLine);
+  }
 
   /** Read only the local plugin health marker. No redirects, credential refresh or state payload. */
   async securityCenterAvailable(launch: string, cancel: RpcCancellation): Promise<boolean> {
