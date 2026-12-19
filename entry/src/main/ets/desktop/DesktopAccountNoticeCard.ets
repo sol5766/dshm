@@ -106,7 +106,7 @@ export struct DesktopAccountNoticeCard {
         }
       }.key('desktopAccountNotice').width('100%').padding(20).margin({ top: Math.min(2, this.behind) * 4 })
         .borderRadius(Radius.L).shadow({ radius: 16, color: $r('app.color.desktop_surface_shadow_prominent'), offsetY: 3 })
-        .backgroundColor(controlMaterial() === undefined ? $r('app.color.workspace_panel') : undefined)
+        .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)
         .systemMaterial(controlMaterial()).alignItems(HorizontalAlign.Start)
         .onVisibleAreaChange([0], (visible: boolean): void => { this.onVisibility(visible); })
       // WebUI AccountNotifications.module.css:15-16 `.close{position:absolute;top:6px;right:6px;width:18px;height:18px;padding:4px;border-radius:4px}`：

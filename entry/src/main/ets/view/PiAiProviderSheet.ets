@@ -327,7 +327,7 @@ export struct PiAiProviderSheet {
     }.width('100%')
     if (!this.hideKey) { this.ExistingKeyField() }
     Column({ space: 10 }) {
-      Divider().strokeWidth(0.5).color($r('app.color.workspace_border'))
+      Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 6 }) {
           Image(this.advanced ? $r('app.media.dsh_queue_chevron_down_outline') :

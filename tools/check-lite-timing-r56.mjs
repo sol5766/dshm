@@ -848,8 +848,9 @@ const MUTATIONS = [
       "this.liteTimingDiag('timeout', `to=${timeoutMs}`);");
   }],
   ['session-reset-removed', '[SESSION]', (s) => {
-    s.surface = s.surface.replace('this.liteSettingsAttempt = false;\n    this.liteTimingSession = false;',
-      'this.liteSettingsAttempt = false;');
+    // R57-1 在 restart 的 attempt 复位后新增 liteSettingsDeferred 复位；变异仍只删 liteTimingSession 复位。
+    s.surface = s.surface.replace('this.liteSettingsAttempt = false;\n    this.liteSettingsDeferred = false;\n    this.liteTimingSession = false;',
+      'this.liteSettingsAttempt = false;\n    this.liteSettingsDeferred = false;');
   }],
   ['fallback-async-added', '[FALLBACK]', (s) => {
     s.surface = s.surface.replace('private tryLiteSettingsFallback(reason: string): boolean {',

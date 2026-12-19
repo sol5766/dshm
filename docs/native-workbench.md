@@ -1421,3 +1421,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：4 新 gate 登记；全量 **712 步/728 调用，702 通过/10 环境基线（R56 零新增）**；inventory 715 步/471 check；9 `.ets` 0 error；构建 default 35.019s、phone 20.252s，Host 7788→7799；身份 git 恢复默认。
 - **仍开放**：lite 真机导航阻塞（最高优先级）、R56-5 候选页面/checkbox 通用规则、UI 逐屏真机、输入/IME/旋转等。
 - **证据**：`dist/acceptance/20261219-r56-*`、`20261219-r56-device/`、`agent-tasks-r56/`。
+
+### 2026-12-19 第 57 轮（新目标第 7 轮，续一百三十六）：R56 残余 UI、checkbox→switch/label 通用适配、lite 二次定位（仍未解）
+
+- **R57-1 试验失败**：假设隐藏预挂 `Visibility.None` 使 lite 不触发 `page.begin`，改为可见后才启 8s 并 loadUrl；真机日志 `vis t=8 ratio=1`→`start t=14 att=1`→`url t=65` 后 8s 仍 `pb=0 pe=0 ap=0 snap=0 probes=0`→timeout→lite=0 full 页 1s 内 ready→mirror rows=23。**隐藏可见性不是（唯一）根因；lite=1 的 loadUrl 仍不触发 page.begin，下一轮需查 route/URL/Web loadUrl/HTTP 错误路径。** 详见 `20261219-r57-device/verification.md`。
+- **R57-2**：hostcore 通用 checkbox→switch（单值布尔，radio/多选/mixed 安全回退）、label 包 select 不拼 option、label flatten 去重、role=switch/label for 命名；新增 gate；core 重打 sha `c1342d3d…`。未启用 dsh-hooks 真机。
+- **R57-3**：ScalarControl 输入 layer3/l4、AccountNotice 回退 layer2、ChatUsage divider l2、GoalBar menu_fill+blur+hairline_l1+shadow、PiAiProviderSheet divider l2；AboutPanel 白名单。
+- **收口**：3 新 gate 登记；全量 **718 步/734 调用，708 通过/10 环境基线（R57 零新增）**；inventory 721/410/474；6 `.ets` 0 error；核心 sha `c1342d3d…`；构建 default 35.432s、phone 16.958s，Host 7813→7824；身份 git 恢复默认。
+- **仍开放**：lite 真机载入根本原因（最高优先）、dsh-hooks 真机、R57-3 视觉真机、输入/IME/旋转等。
+- **证据**：`dist/acceptance/20261219-r57-*`、`20261219-r57-device/`、`agent-tasks-r57/`。

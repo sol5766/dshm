@@ -308,7 +308,7 @@ struct DesktopChatUsagePill {
           Text(this.titleValue).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
         }.width('100%').alignItems(VerticalAlign.Top).margin({ bottom: 8 })
-        Divider().strokeWidth(0.5).color($r('app.color.workspace_border'))
+        Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
         Column({ space: 6 }) {
           ForEach(this.detailRows, (row: ChatUsageDetail): void => {
             Row({ space: 16 }) {

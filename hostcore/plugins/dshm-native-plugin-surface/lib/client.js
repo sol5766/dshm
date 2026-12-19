@@ -156,6 +156,22 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	const PROXY_GLOBAL = '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__';
 	const ROOT_SELECTOR = '[data-dshm-native-surface-root]';
 
+	/**
+	 * R57-2：CompatUI v1 线上投影开关。
+	 * ArkTS 侧 v1 白名单没有 checkbox / radio 控件（CompatUiProtocol 只有 switch 等 18 kind），
+	 * 因此真实插件桥 (`client.js` 的 compatController) 在创建适配器前显式开启本投影：
+	 * 单值布尔 checkbox → switch；radio / mixed / 多选组 / 无标签 → 非硬 unsupported；
+	 * label flatten 去重；装饰性 svg 安全忽略；缺失标签的控件不输出空 label。
+	 * 默认 false 以保持独立夹具/既有门禁对原始语义树（legacy checkbox kind）的逐字节断言。
+	 */
+	let wireCheckboxAsSwitch = false;
+	function configureWireProjection(options) {
+		const previous = wireCheckboxAsSwitch;
+		const next = options !== null && typeof options === 'object' ? options : {};
+		wireCheckboxAsSwitch = next.checkboxAsSwitch === true;
+		return { checkboxAsSwitch: wireCheckboxAsSwitch, previous: previous };
+	}
+
 	const LIMITS = Object.freeze({
 		maxNodes: 256,
 		maxDepth: 24,
@@ -369,6 +385,186 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return false;
 	}
 
+	const LABEL_SKIP_TAGS = new Set([
+		'input', 'select', 'textarea', 'button', 'option', 'optgroup', 'a', 'svg',
+		'script', 'style', 'noscript', 'template'
+	]);
+	const LABEL_SKIP_ROLES = new Set([
+		'button', 'switch', 'checkbox', 'radio', 'textbox', 'searchbox', 'combobox',
+		'listbox', 'link', 'slider', 'spinbutton'
+	]);
+
+	function roleOf(el) {
+		return (attrOf(el, 'role') || '').trim().toLowerCase().split(/\s+/)[0] || '';
+	}
+
+	function previousElementSibling(el) {
+		const parent = el !== null && el !== undefined ? el.parentElement : null;
+		if (parent === null || parent === undefined) return null;
+		const children = childElements(parent);
+		for (let i = 0; i < children.length; i += 1) {
+			if (children[i] === el) {
+				return i > 0 ? children[i - 1] : null;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * R57-2：取元素自身文本，但跳过交互控件 / option / svg / 隐藏子树。
+	 * 用于 label 关联文本（修正 label 包裹 select 时把 option 文案拼进标题），
+	 * 也用于邻近标题与装饰性 svg 的"父节有文本"判定。
+	 */
+	function ownTextOf(el, depth) {
+		const guard = typeof depth === 'number' ? depth : 0;
+		if (el === null || el === undefined || guard > 8) return '';
+		const parts = [];
+		const nodes = childNodesList(el);
+		for (let i = 0; i < nodes.length; i += 1) {
+			const item = nodes[i];
+			if (item.nodeType === 3) {
+				const textNode = item.element;
+				if (textNode !== null && textNode !== undefined && typeof textNode.nodeValue === 'string' && textNode.nodeValue.length > 0) {
+					parts.push(textNode.nodeValue);
+				}
+				continue;
+			}
+			if (item.nodeType !== 1) continue;
+			const child = item.element;
+			if (child === null || child === undefined) continue;
+			const tag = tagOf(child);
+			if (LABEL_SKIP_TAGS.has(tag)) continue;
+			if (attrOf(child, 'hidden') !== null || attrOf(child, 'aria-hidden') === 'true') continue;
+			const role = roleOf(child);
+			if (role.length > 0 && LABEL_SKIP_ROLES.has(role)) continue;
+			const nested = ownTextOf(child, guard + 1);
+			if (nested.length > 0) parts.push(nested);
+		}
+		if (parts.length === 0) return '';
+		return clipText(parts.join(' '));
+	}
+
+	function nearbyLabelOf(el) {
+		let current = el;
+		for (let level = 0; level < 3 && current !== null && current !== undefined; level += 1) {
+			let sibling = previousElementSibling(current);
+			let steps = 0;
+			while (sibling !== null && sibling !== undefined && steps < 3) {
+				const tag = tagOf(sibling);
+				const role = roleOf(sibling);
+				const controllable = tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'button' || tag === 'a' ||
+					LABEL_SKIP_ROLES.has(role);
+				const hidden = attrOf(sibling, 'aria-hidden') === 'true' || attrOf(sibling, 'hidden') !== null;
+				if (!controllable && !hidden && !hasInteractiveDescendant(sibling, 0)) {
+					let allowed = true;
+					if (tag === 'label') {
+						const forAttr = attrOf(sibling, 'for');
+						const targetId = attrOf(el, 'id');
+						if (forAttr !== null && forAttr.trim().length > 0 && (targetId === null || forAttr.trim() !== targetId.trim())) {
+							allowed = false;
+						}
+					}
+					if (allowed) {
+						const candidate = ownTextOf(sibling, 0);
+						if (candidate.length > 0 && candidate.length <= 200) return clipText(candidate);
+					}
+				}
+				sibling = previousElementSibling(sibling);
+				steps += 1;
+			}
+			const parent = current.parentElement;
+			if (parent === null || parent === undefined || tagOf(parent) === 'label') break;
+			current = parent;
+		}
+		return '';
+	}
+
+	function collectLabelControls(el, out, depth) {
+		if (depth > 8 || out.length > 4) return;
+		const children = childElements(el);
+		for (let i = 0; i < children.length; i += 1) {
+			const child = children[i];
+			const tag = tagOf(child);
+			const role = roleOf(child);
+			const direct = (tag === 'input' && inputTypeOf(child) !== 'hidden') || tag === 'select' || tag === 'textarea' ||
+				tag === 'button' || tag === 'a' || LABEL_SKIP_ROLES.has(role);
+			if (direct) {
+				out.push(child);
+				continue;
+			}
+			collectLabelControls(child, out, depth + 1);
+		}
+	}
+
+	function svgHasInteractiveDescendant(el, depth) {
+		if (depth > 6) return false;
+		const children = childElements(el);
+		for (let i = 0; i < children.length; i += 1) {
+			const child = children[i];
+			const tag = tagOf(child);
+			const role = roleOf(child);
+			if (tag === 'a' || tag === 'button' || tag === 'foreignobject') return true;
+			if (attrOf(child, 'tabindex') !== null) return true;
+			if (role === 'button' || role === 'link' || role === 'checkbox' || role === 'switch') return true;
+			if (svgHasInteractiveDescendant(child, depth + 1)) return true;
+		}
+		return false;
+	}
+
+	function svgHasOwnSemantics(el) {
+		if (roleOf(el) === 'img') return true;
+		if (clipText(attrOf(el, 'aria-label')).length > 0) return true;
+		if (clipText(attrOf(el, 'title')).length > 0) return true;
+		const stack = childElements(el);
+		let guard = 0;
+		while (stack.length > 0 && guard < 128) {
+			const node = stack.pop();
+			guard += 1;
+			const tag = tagOf(node);
+			if ((tag === 'title' || tag === 'desc') && clipText(node.textContent).length > 0) return true;
+			const children = childElements(node);
+			for (let i = 0; i < children.length; i += 1) stack.push(children[i]);
+		}
+		return false;
+	}
+
+	/**
+	 * R57-2：装饰性 svg/icon 的安全忽略判据（仅在无文本 / 无交互 / 无语义时）：
+	 * 显式 aria-hidden，或处于已有可读名的 button/link 内，或紧邻 2 层内已有标签文本/aria-label 的容器。
+	 * 图表类（role=img / aria-label / title/desc / 文本）或含交互子节点的 svg 仍硬失败，不丢语义。
+	 */
+	function isDecorativeSvg(el, root) {
+		if (svgHasInteractiveDescendant(el, 0)) return false;
+		if (attrOf(el, 'aria-hidden') === 'true') return true;
+		if (svgHasOwnSemantics(el)) return false;
+		if (ownTextOf(el, 0).length > 0) return false;
+		let current = el.parentElement;
+		let depth = 0;
+		while (current !== null && current !== undefined && depth < 4) {
+			const tag = tagOf(current);
+			const role = roleOf(current);
+			if (tag === 'button' || tag === 'a' || role === 'button' || role === 'link' || role === 'switch' || role === 'checkbox') {
+				if (clipText(attrOf(current, 'aria-label')).length > 0) return true;
+				if (clipText(attrOf(current, 'title')).length > 0) return true;
+				if (ownTextOf(current, 0).length > 0) return true;
+				return false;
+			}
+			if (current === root) break;
+			current = current.parentElement;
+			depth += 1;
+		}
+		current = el.parentElement;
+		depth = 0;
+		while (current !== null && current !== undefined && current !== root && depth < 2) {
+			if (clipText(attrOf(current, 'aria-label')).length > 0) return true;
+			const text = ownTextOf(current, 0);
+			if (text.length > 0 && text.length <= 200) return true;
+			current = current.parentElement;
+			depth += 1;
+		}
+		return false;
+	}
+
 	function classifyElement(el) {
 		const tag = tagOf(el);
 		const roleRaw = (attrOf(el, 'role') || '').trim().toLowerCase().split(/\s+/)[0] || '';
@@ -472,7 +668,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			let target = null;
 			try { target = doc.getElementById(id); } catch (error) { target = null; }
 			if (target !== null && target !== undefined) {
-				const value = clipText(target.textContent);
+				const value = ownTextOf(target, 0);
 				if (value.length > 0) texts.push(value);
 			}
 		}
@@ -487,7 +683,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		if (el.labels !== null && el.labels !== undefined && typeof el.labels.length === 'number') {
 			const parts = [];
 			for (let i = 0; i < el.labels.length && i < 2; i += 1) {
-				const value = clipText(el.labels[i] !== null && el.labels[i] !== undefined ? el.labels[i].textContent : '');
+				const labelEl = el.labels[i];
+				const value = labelEl !== null && labelEl !== undefined ? ownTextOf(labelEl, 0) : '';
 				if (value.length > 0) parts.push(value);
 			}
 			if (parts.length > 0) return clipText(parts.join(' '));
@@ -496,7 +693,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		let depth = 0;
 		while (parent !== null && parent !== undefined && depth < 3) {
 			if (tagOf(parent) === 'label') {
-				const value = clipText(parent.textContent);
+				const value = ownTextOf(parent, 0);
 				if (value.length > 0) return kind === 'button' || kind === 'link' ? '' : value;
 			}
 			parent = parent.parentElement;
@@ -505,6 +702,25 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		if (kind === 'button' || kind === 'link' || kind === 'heading' || kind === 'text') {
 			return clipText(el.textContent);
 		}
+		if (kind === 'switch' || kind === 'checkbox') {
+			const near = nearbyLabelOf(el);
+			if (near.length > 0) return near;
+			const tag = tagOf(el);
+			const role = roleOf(el);
+			if (tag === 'button' || (tag !== 'input' && (role === 'switch' || role === 'checkbox'))) {
+				const own = ownTextOf(el, 0);
+				if (own.length > 0 && own.length <= 120) return clipText(own);
+			}
+		} else if (kind === 'select' || kind === 'text-input' || kind === 'textarea') {
+			const near = nearbyLabelOf(el);
+			if (near.length > 0) return near;
+			if (kind === 'text-input' || kind === 'textarea') {
+				const placeholder = clipText(attrOf(el, 'placeholder'));
+				if (placeholder.length > 0) return placeholder;
+			}
+		}
+		const title = clipText(attrOf(el, 'title'));
+		if (title.length > 0) return title;
 		return '';
 	}
 
@@ -581,6 +797,9 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		const clearTimeoutFn = typeof rawClearTimeout === 'function' ? (id) => rawClearTimeout.call(win, id) : null;
 		const computedStyleFn = typeof rawComputedStyle === 'function' ? (el) => rawComputedStyle.call(win, el) : null;
 		const MutationObserverFn = typeof MutationObserverCtor === 'function' ? MutationObserverCtor : null;
+		const wireProjection = source.checkboxAsSwitch !== undefined
+			? source.checkboxAsSwitch === true
+			: wireCheckboxAsSwitch === true;
 
 		const state = {
 			seen: false,
@@ -823,6 +1042,140 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const includeLayout = options.includeLayout === true;
 			const useComputed = options.computedVisibility !== false && computedStyleFn !== null;
 			const computedStyle = useComputed ? computedStyleFn : null;
+			const projectionOn = options.wireProjection === true;
+			let checkboxGroupCache = null;
+
+			function isCheckboxCandidate(node) {
+				const tag = tagOf(node);
+				if (tag === 'input') return inputTypeOf(node) === 'checkbox';
+				return roleOf(node) === 'checkbox';
+			}
+
+			function checkboxGroupInfo() {
+				if (checkboxGroupCache !== null) return checkboxGroupCache;
+				const byName = new Map();
+				const stack = [{ node: root, depth: 0 }];
+				let guard = 0;
+				while (stack.length > 0 && guard < 2048) {
+					const item = stack.pop();
+					guard += 1;
+					if (item.depth > 12) continue;
+					const node = item.node;
+					if (node !== root && isCheckboxCandidate(node)) {
+						const name = (attrOf(node, 'name') || '').trim();
+						if (name.length > 0) byName.set(name, (byName.get(name) || 0) + 1);
+					}
+					const children = childElements(node);
+					for (let i = children.length - 1; i >= 0; i -= 1) stack.push({ node: children[i], depth: item.depth + 1 });
+				}
+				checkboxGroupCache = byName;
+				return checkboxGroupCache;
+			}
+
+			function isCheckboxGrouped(el) {
+				const name = (attrOf(el, 'name') || '').trim();
+				if (name.length > 0) {
+					let formScope = null;
+					let scan = el.parentElement !== undefined ? el.parentElement : null;
+					let scanDepth = 0;
+					while (scan !== null && scan !== undefined && scanDepth < 12) {
+						if (tagOf(scan) === 'form') {
+							formScope = scan;
+							break;
+						}
+						if (scan === root) break;
+						scan = scan.parentElement !== undefined ? scan.parentElement : null;
+						scanDepth += 1;
+					}
+					if (formScope !== null) {
+						let sameName = 0;
+						const stack = [{ node: formScope, depth: 0 }];
+						let guard = 0;
+						while (stack.length > 0 && guard < 1024) {
+							const item = stack.pop();
+							guard += 1;
+							if (item.depth > 12) continue;
+							const node = item.node;
+							if (node !== formScope && tagOf(node) === 'input' && inputTypeOf(node) === 'checkbox' &&
+								(attrOf(node, 'name') || '').trim() === name) {
+								sameName += 1;
+								if (sameName > 1) return true;
+							}
+							const children = childElements(node);
+							for (let i = children.length - 1; i >= 0; i -= 1) stack.push({ node: children[i], depth: item.depth + 1 });
+						}
+					} else if ((checkboxGroupInfo().get(name) || 0) > 1) {
+						return true;
+					}
+				}
+				let current = el.parentElement !== undefined ? el.parentElement : null;
+				let depth = 0;
+				while (current !== null && current !== undefined && depth < 12) {
+					const tag = tagOf(current);
+					const role = roleOf(current);
+					if (tag === 'fieldset' || role === 'group' || role === 'radiogroup') {
+						let count = 0;
+						const stack = [{ node: current, depth: 0 }];
+						let guard = 0;
+						while (stack.length > 0 && guard < 1024) {
+							const item = stack.pop();
+							guard += 1;
+							if (item.depth > 10) continue;
+							const node = item.node;
+							if (node !== current) {
+								const nTag = tagOf(node);
+								const peer = (nTag === 'input' && (inputTypeOf(node) === 'checkbox' || inputTypeOf(node) === 'radio')) ||
+									(nTag !== 'input' && (roleOf(node) === 'checkbox' || roleOf(node) === 'radio'));
+								if (peer) {
+									count += 1;
+									if (count > 1) return true;
+								}
+							}
+							const children = childElements(node);
+							for (let i = children.length - 1; i >= 0; i -= 1) stack.push({ node: children[i], depth: item.depth + 1 });
+						}
+					}
+					if (current === root) break;
+					current = current.parentElement !== undefined ? current.parentElement : null;
+					depth += 1;
+				}
+				return false;
+			}
+
+			function projectCheckbox(el, info) {
+				const tag = tagOf(el);
+				const role = roleOf(el);
+				const type = tag === 'input' ? inputTypeOf(el) : '';
+				if (type === 'radio' || role === 'radio' || (Array.isArray(info.flags) && info.flags.indexOf('radio') >= 0)) {
+					return { kind: 'unsupported', reason: 'radio' };
+				}
+				if (el !== null && el !== undefined && el.indeterminate === true) {
+					return { kind: 'unsupported', reason: 'checkbox-mixed' };
+				}
+				if (attrOf(el, 'aria-checked') === 'mixed') {
+					return { kind: 'unsupported', reason: 'checkbox-mixed' };
+				}
+				if (isCheckboxGrouped(el)) {
+					return { kind: 'unsupported', reason: 'checkbox-group' };
+				}
+				return { kind: 'switch' };
+			}
+
+			function labelFlattenPlan(el) {
+				if (!projectionOn || tagOf(el) !== 'label') return null;
+				const controls = [];
+				collectLabelControls(el, controls, 0);
+				if (controls.length !== 1) return null;
+				const control = controls[0];
+				const info = classifyElement(control);
+				const kind = info !== null && info !== undefined && typeof info.kind === 'string' ? info.kind : 'button';
+				const label = resolveLabel(doc, control, kind);
+				const own = ownTextOf(el, 0);
+				if (label.length === 0 || own.length === 0) return null;
+				if (label !== own && own.indexOf(label) < 0) return null;
+				return control;
+			}
+
 			const nodes = [];
 			const nodeElements = new Map();
 			const nodeKinds = new Map();
@@ -947,6 +1300,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				const info = classifyElement(el);
 				if (info.skip === true) return;
 				if (info.hard === true) {
+					if (projectionOn && (info.reason || '') === 'svg' && isDecorativeSvg(el, root)) return;
 					hardFailure = info.reason || 'unsupported';
 					// 仍走统一 unsupported 统计，但整页硬失败。
 					if (nodes.length >= LIMITS.maxNodes) { aborted = true; failure = 'node-limit'; return; }
@@ -954,6 +1308,11 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					return;
 				}
 				if (info.flatten === true) {
+					const single = labelFlattenPlan(el);
+					if (single !== null) {
+						walkElement(single, parentId, parentPath, counters, depth);
+						return;
+					}
 					walkChildren(el, parentId, parentPath, counters, depth);
 					return;
 				}
@@ -993,7 +1352,28 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					emit('unsupported', el, info, parentId, parentPath, counters, depth, '');
 					return;
 				}
-				emit(info.kind, el, info, parentId, parentPath, counters, depth, '');
+				let effective = info;
+				if (projectionOn && info.kind === 'checkbox') {
+					const mapped = projectCheckbox(el, info);
+					if (mapped.kind === 'unsupported') {
+						emit('unsupported', el, { kind: 'unsupported', reason: mapped.reason }, parentId, parentPath, counters, depth, '');
+						return;
+					}
+					effective = { kind: mapped.kind };
+				} else if (projectionOn && info.kind === 'switch') {
+					if ((el !== null && el !== undefined && el.indeterminate === true) || attrOf(el, 'aria-checked') === 'mixed') {
+						emit('unsupported', el, { kind: 'unsupported', reason: 'checkbox-mixed' }, parentId, parentPath, counters, depth, '');
+						return;
+					}
+				}
+				if (projectionOn && (effective.kind === 'select' || effective.kind === 'text-input' ||
+					effective.kind === 'textarea' || effective.kind === 'switch' || effective.kind === 'checkbox')) {
+					if (resolveLabel(doc, el, effective.kind).length === 0) {
+						emit('unsupported', el, { kind: 'unsupported', reason: 'missing-label' }, parentId, parentPath, counters, depth, '');
+						return;
+					}
+				}
+				emit(effective.kind, el, effective, parentId, parentPath, counters, depth, '');
 			}
 
 			walkElement(root, '', '', new Map(), 0);
@@ -1044,7 +1424,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const result = extractTree(root, {
 				includeBounds: state.includeBounds,
 				includeLayout: state.includeLayout,
-				computedVisibility: state.computedVisibility
+				computedVisibility: state.computedVisibility,
+				wireProjection: wireProjection === true
 			});
 			if (result.status !== 'ready') {
 				state.nodes = [];
@@ -1525,7 +1906,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			if (type === 'toggle' && kind !== 'switch' && kind !== 'checkbox') return rejectAction(seq, 'action-kind-mismatch');
 			if (type === 'select' && kind !== 'select') return rejectAction(seq, 'action-kind-mismatch');
-			if ((type === 'input' || type === 'change') && kind !== 'text-input' && kind !== 'textarea' && kind !== 'select') {
+			if ((type === 'input' || type === 'change') && kind !== 'text-input' && kind !== 'textarea' && kind !== 'select' &&
+				!(type === 'change' && (kind === 'switch' || kind === 'checkbox'))) {
 				return rejectAction(seq, 'action-kind-mismatch');
 			}
 			if ((type === 'focus' || type === 'blur') && !FOCUSABLE_KINDS.has(kind)) return rejectAction(seq, 'action-kind-mismatch');
@@ -1535,6 +1917,13 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (type === 'click' || type === 'toggle') {
 				if (tagOf(el) === 'a' && isUnsafeHref(attrOf(el, 'href'))) reason = 'unsafe-link';
 				else accepted = nativeClick(el);
+			} else if (type === 'change' && (kind === 'switch' || kind === 'checkbox')) {
+				if (typeof action.value === 'boolean') {
+					const current = checkedOf(el) === true;
+					accepted = current === action.value ? true : nativeClick(el);
+				} else {
+					accepted = nativeClick(el);
+				}
 			} else if (type === 'select') {
 				if (tagOf(el) !== 'select') reason = 'action-kind-mismatch';
 				else if (typeof action.value !== 'string' && typeof action.value !== 'number') reason = 'invalid-value';
@@ -1669,6 +2058,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		LIMITS,
 		ACTION_TYPES,
 		OBSERVED_ATTRIBUTES,
+		configureWireProjection,
 		createCompatUi
 	};
 })();
@@ -2143,6 +2533,11 @@ function compatController() {
 	if (compatUi !== null) return compatUi;
 	if (typeof __DSHM_COMPAT_UI_MODULE__ === 'undefined' || __DSHM_COMPAT_UI_MODULE__ === null) return null;
 	if (typeof __DSHM_COMPAT_UI_MODULE__.createCompatUi !== 'function') return null;
+	if (typeof __DSHM_COMPAT_UI_MODULE__.configureWireProjection === 'function') {
+		try {
+			__DSHM_COMPAT_UI_MODULE__.configureWireProjection({ checkboxAsSwitch: true });
+		} catch (error) { /* 投影配置失败保持默认语义 */ }
+	}
 	try {
 		compatUi = __DSHM_COMPAT_UI_MODULE__.createCompatUi();
 	} catch (error) {

@@ -2851,6 +2851,12 @@ export struct DesktopNativePluginSurface {
   private liteSettingsExhausted: boolean = false;
   /** R51-4：lite 首屏就绪期限定时器（-1 = 未武装）。 */
   private liteSettingsTimer: number = -1;
+  /**
+   * R57-1：设置常驻 C 在通用/外观页预挂时，宿主父容器是 `Visibility.None`（Web 不渲染，
+   * `loadUrl` 后的 page.begin/http/error 回调都不会触发）。这一轮先保留 lite 目标但不武装
+   * 期限、不导航；等 `onVisibleAreaChange` 真正可见后再以可见时刻为 t=0 重新武装并加载。
+   */
+  private liteSettingsDeferred: boolean = false;
   /** R51-4：最近一次回退原因（已净化，只用于避免重复上报与排障日志）。 */
   private liteSettingsFallbackLogged: string = '';
   /**
@@ -4252,6 +4258,7 @@ export struct DesktopNativePluginSurface {
     // （回退后的重启直接走原地址，不循环；换 launchUrl / lite 地址变化才复位）。
     this.clearLiteSettingsDeadline();
     this.liteSettingsAttempt = false;
+    this.liteSettingsDeferred = false;
     this.liteTimingSession = false;
     if (this.beforeReceiptTimer >= 0) { this.publishNodeBeforeSizes([]); }
     this.userBeforePending = false;
@@ -4571,6 +4578,13 @@ export struct DesktopNativePluginSurface {
 
   /** R51-4：武装 lite 首屏期限；期限内未由快照确认就绪即回退原地址。 */
   private armLiteSettingsDeadline(revision: number, liteTarget: string): void {
+    // R57-1：父容器 Visibility.None 时 ArkWeb 不渲染，loadUrl 不会产生任何页面回调；
+    // 这轮只登记延后，等真正可见后从「可见时刻」重新起算 8s，避免预挂阶段白耗期限。
+    if (this.hiddenProbeSurface) {
+      this.liteSettingsDeferred = true;
+      return;
+    }
+    this.liteSettingsDeferred = false;
     this.clearLiteSettingsDeadline();
     const timeoutMs: number = this.liteSettingsTimeoutMs > 0 ?
       this.liteSettingsTimeoutMs : DESKTOP_SETTINGS_LITE_TIMEOUT_MS;
@@ -4586,6 +4600,18 @@ export struct DesktopNativePluginSurface {
     }, timeoutMs);
   }
 
+  /**
+   * R57-1：设置 C 从 `Visibility.None` 变为真正可见后，ArkWeb 才开始渲染并接受页面导航。
+   * 以此刻为 t=0 重新武装默认期限并走既有单 Web 加载；仍保留超时回退原地址的安全路径。
+   */
+  private resumeDeferredLiteSettings(): void {
+    if (!this.liteSettingsDeferred || !this.alive || this.hiddenProbeSurface) { return; }
+    if (!this.liteSettingsAttempt || this.shellUrl.length === 0) { return; }
+    this.liteSettingsDeferred = false;
+    this.armLiteSettingsDeadline(this.revision, this.shellUrl);
+    this.loadSurface();
+  }
+
   /** R51-4：撤销 lite 期限定时器（重启 / 确认就绪 / 回退 / 销毁时统一调用）。 */
   private clearLiteSettingsDeadline(): void {
     if (this.liteSettingsTimer >= 0) {
@@ -4598,6 +4624,7 @@ export struct DesktopNativePluginSurface {
   private confirmLiteSettingsReady(): void {
     if (!this.liteSettingsAttempt) { return; }
     this.liteSettingsAttempt = false;
+    this.liteSettingsDeferred = false;
     this.clearLiteSettingsDeadline();
     hilog.info(0x0D5A, 'DshNativePlugin', 'settings lite entry ready revision=%{public}d', this.revision);
     this.compatShadowLoadDiag?.(`lite-ready rev=${this.revision}`);
@@ -4614,6 +4641,7 @@ export struct DesktopNativePluginSurface {
     if (!this.liteSettingsAttempt || this.liteSettingsExhausted) { return false; }
     this.liteSettingsExhausted = true;
     this.liteSettingsAttempt = false;
+    this.liteSettingsDeferred = false;
     this.clearLiteSettingsDeadline();
     const clean: string = desktopSettingsLiteReason('lite-' + reason);
     if (clean !== this.liteSettingsFallbackLogged) {
@@ -5300,6 +5328,9 @@ export struct DesktopNativePluginSurface {
 
   private loadSurface(): void {
     if (!this.alive || !this.controllerAttached || this.surfaceState === STATE_UNAVAILABLE) { return; }
+    // R57-1：Visibility.None 预挂期间的 lite 先不 loadUrl（ArkWeb 不渲染，导航会被吞）；
+    // 可见后由 resumeDeferredLiteSettings() 重新武装期限再进这里。
+    if (this.liteSettingsDeferred) { return; }
     const revision = this.revision;
     this.compatShadowLoadDiag?.(`start lite=${this.liteSettingsAttempt ? 1 : 0} rev=${revision}` +
       ` state=${this.surfaceState} shellLen=${this.shellUrl.length}`);
@@ -10083,6 +10114,8 @@ export struct DesktopNativePluginSurface {
     })
     .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, ratio: number): void => {
       this.hostVisible = isVisible || ratio > 0;
+      // R57-1：设置 C 从 Visibility.None 进入真正可见后，才启动预挂期间延后的 lite 导航。
+      if (this.liteSettingsDeferred) { this.resumeDeferredLiteSettings(); }
       if (this.liteSettingsAttempt && this.liteTimingSession) {
         this.liteTimingDiag('vis', `v=${this.hostVisible ? 1 : 0} ratio=${ratio > 0 ? 1 : 0}` +
           ` hpoll=${this.hiddenPollActive ? 1 : 0} can=${this.canMeasureDocument() ? 1 : 0}` +

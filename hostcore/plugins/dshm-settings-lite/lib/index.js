@@ -812,6 +812,8 @@ function collectExtraIndexRows(webServer, peer, fullGraph) {
  */
 export function handleLiteRequest(req, res, peer, ctx, options = {}) {
   const method = typeof req?.method === 'string' ? req.method.toUpperCase() : 'GET'
+  const methodTag = method === 'GET' || method === 'HEAD' ? method : 'OTHER'
+  logLite(ctx, 'info', `DSHM-SETTINGS-LITE-REQUEST method=${methodTag}`)
   if (method !== 'GET' && method !== 'HEAD') {
     sendText(res, 405, 'method not allowed', { Allow: 'GET, HEAD' })
     return 405
@@ -875,8 +877,11 @@ export function handleLiteRequest(req, res, peer, ctx, options = {}) {
   try {
     sendHtml(req, res, html)
   } catch (_) {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-RESPOND status=500')
     return 500
   }
+  const bytes = Buffer.byteLength(html, 'utf8')
+  logLite(ctx, 'info', `DSHM-SETTINGS-LITE-RESPOND status=200 bytes=${bytes}`)
   try {
     const stats = result.stats ?? {}
     logLite(ctx, 'info', `DSHM-SETTINGS-LITE-BOOT route=ok entries=${Number(stats.entryCount) || 0}`

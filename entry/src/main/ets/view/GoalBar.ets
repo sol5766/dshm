@@ -17,6 +17,9 @@
  */
 
 import { Fs, SessionHub, Radius } from 'appstate';
+import {
+  DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR
+} from '../desktop/DesktopSurfaceTokens';
 
 @Component
 export struct GoalBar {
@@ -54,7 +57,8 @@ export struct GoalBar {
 
   build() {
     // WebUI 的目标条是一张 36 高的菜单材质卡片（GoalBar.module.css .bar：gap 10、padding 4 5 4 12、
-    // radius md、elevation-panel 描边；.label 13/24/500 主色、.objective 13/20 dimmed 单行省略）。
+    // radius md、border 0 + elevation-panel 阴影但 --dsw-elevation-stroke-color 重绑 border-l1；::before 底
+    // --dsw-specific-menu + --dsw-menu-backdrop-filter；.label 13/24/500 主色、.objective 13/20 dimmed 单行省略）。
     Row({ space: 10 }) {
       Image($r('app.media.dsh_dock_goal')).width(16).height(16).supportSvg2(true)
         .accessibilityLevel('no')
@@ -73,7 +77,10 @@ export struct GoalBar {
     .height(36)
     .padding({ left: 12, right: 5, top: 4, bottom: 4 })
     .borderRadius(Radius.M)
-    .backgroundColor($r('app.color.workspace_panel'))
-    .border({ width: 0.5, color: $r('app.color.workspace_border') })
+    .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+    .backdropBlur(DESKTOP_MENU_BLUR)
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l1') })
+    .shadow({ radius: DESKTOP_ELEVATION_PANEL_RADIUS, offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+      color: $r('app.color.desktop_surface_shadow_panel') })
   }
 }
