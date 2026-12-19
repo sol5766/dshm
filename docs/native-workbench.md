@@ -1455,3 +1455,9 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **额外控制实验（未提交）**：把 R58/R59 auth 两文件临时回到 R57 状态重建/安装，重启后设置仍然只显示原生精简分区（无 DevEco、无 DshLiteAuth/Timing/CompatShadow），说明 C 未挂载不是 R58/R59 auth 代码导致（更像当前设备 profile/插件兼容确认状态）；控制实验后已恢复 R59 HEAD。
 - **仍开放**：设备设置 C 未挂载状态恢复、lite auth 真机、dsh-hooks 真机、域槽 lite 真机、市场/插件管理 slot lite profile、UI 暗浅。
 - **证据**：`dist/acceptance/20261219-r60-*`、`agent-tasks-r60/`。
+
+### 2026-12-19 第 61 轮（新目标第 11 轮，续一百四十）：设备恢复诊断（未改业务代码）
+
+- **控制实验（R60 已记）**：回退 R58/R59 auth 两文件仍只显示原生精简设置，排除 auth 代码导致 C 未挂载。 
+- **新发现**：设备 `ps -ef` 看到两个陈旧 `sh -c hilog | grep ...` 进程已累计消耗 10–13 小时 CPU（来自早前诊断命令未退出），已 `kill`（61142/61145/62769/62772）；仍存在旧的 `com.dshm.dshmcompatqa` 进程。杀掉后 force-stop/start、重新走账号菜单→设置等待 15s，还是只显示原生精简分区（通用设置/模型/Agent预设/云同步/技能与命令），无 DevEco、无 DshLiteAuth/Timing/CompatShadow；插件页当前也未列出“已安装”第三方分区（可能同源于插件确认未完成）。 
+- **结论**：设备设置 C/第三方插件列表未恢复，根因不在 R58/R59 auth 代码；可能与设备上残留 host/plugin 状态、profile、插件兼容确认或更新的 QA build 状态有关。本轮未改业务代码/未提交新业务变更；下一轮需先恢复目标 QA app 的插件/设置状态或重新定位 host 插件列表失败日志，再做真机验证。 
