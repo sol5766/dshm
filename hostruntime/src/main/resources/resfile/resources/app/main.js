@@ -8926,16 +8926,6 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
         devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
         diag,
       });
-      startupWork.request('pc-deveco-wrappers', async () => {
-        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
-          env: process.env,
-          home: HOME_DIR,
-          userHome: ORIGINAL_HOME,
-          binDir,
-          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
-          diag,
-        });
-      });
     } catch (e) {
       diag(`PC DevEco wrappers：生成异常（忽略）：${String(e && e.message ? e.message : e).slice(0, 160)}`);
     }
@@ -10242,15 +10232,6 @@ async function start() {
   const readyElapsedMs = Date.now() - BOOT_T0;
   startupWork.request('boot-summary', () => writeBootSummaryAfterReady(readyElapsedMs), () => true);
   scheduleNativeRuntimeFacts(startupWork);
-  if (process.env.DSHM_DEVICE_FORM === 'desktop') {
-    startupWork.request('pc-toolchain', () => pcToolchain.probeAndRecordPcToolchain({
-      env: process.env,
-      home: HOME_DIR,
-      userHome: ORIGINAL_HOME,
-      diag,
-      record: (value) => recordRuntimeProbe('toolchain', value),
-    }));
-  }
   startupWork.markReady();
   if (storageAuthority !== undefined) {
     startupWork.request('retire-workspace-writes', async () => {
@@ -10262,6 +10243,29 @@ async function start() {
     startupWork.request('desktop-storage-binding', async () => {
       diag('desktop storage binding ' + await preparedStorageBinding.publish(ctx));
     });
+  }
+  // The idle queue is serial. Finish storage recovery and publication before
+  // launching version probes, which can wait on multiple subprocess timeouts.
+  if (process.env.DSHM_DEVICE_FORM === 'desktop') {
+    startupWork.request('pc-toolchain', () => pcToolchain.probeAndRecordPcToolchain({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      diag,
+      record: (value) => recordRuntimeProbe('toolchain', value),
+    }));
+    if (PC_DEVECO_WRAPPERS_STATUS?.binDir) {
+      startupWork.request('pc-deveco-wrappers', async () => {
+        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
+          env: process.env,
+          home: HOME_DIR,
+          userHome: ORIGINAL_HOME,
+          binDir: PC_DEVECO_WRAPPERS_STATUS.binDir,
+          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+          diag,
+        });
+      });
+    }
   }
   /*
    * 持久解析缓存落盘检查点：到这里模块图已装载完毕（BOOT_50 之后、核心树全部

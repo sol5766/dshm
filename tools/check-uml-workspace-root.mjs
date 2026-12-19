@@ -65,7 +65,15 @@ expect(WEBAPP, /await clearUmlWorkspaceRootOnConflict\(ctx, path\)/, 'WebApp 兜
 // 3) spawn 前经 env 交给 Host。
 expect(PORT, /DSHM_UML_ROOT_FILE=\$\{umlRootFile\}/, 'buildHostEnv 写 DSHM_UML_ROOT_FILE');
 expect(RUNTIME, /dshm-uml-root\.json/, 'NodeRuntime 指向同一 filesDir 状态文件');
-expect(RUNTIME, /this\.compileCacheDir, umlRootFile\)/, 'NodeRuntime 把状态文件传给 buildHostEnv');
+const hostEnvArgs = /buildHostEnv\([^;]*this\.compileCacheDir,\s*umlRootFile,\s*entryModule\)/;
+expect(RUNTIME, hostEnvArgs, 'NodeRuntime 把状态文件和入口形态按顺序传给 buildHostEnv');
+if (process.argv.includes('--self-test')) {
+  const src = read(RUNTIME);
+  for (const args of ['entryModule', 'entryModule, umlRootFile']) {
+    const changed = src.replace('umlRootFile, entryModule);', args + ');');
+    if (changed === src || hostEnvArgs.test(changed)) problems.push('未检测出 UML 根路径遗漏或参数错位');
+  }
+}
 // 4) Host 侧授权根与生命周期。
 expect(EXEC, /function readUmlRoot/, '读用户所选授权根');
 // r72：env 缺失时回退固定路径，文件名与平台 FolderGrants/NodeRuntime 统一。
