@@ -279,6 +279,10 @@
     {
       "name": "perm_privacy_window_reason",
       "value": "开启会话防截屏，防止会话内容被截屏或录屏"
+    },
+    {
+      "name": "action_paste",
+      "value": "粘贴"
     }
   ]
 }

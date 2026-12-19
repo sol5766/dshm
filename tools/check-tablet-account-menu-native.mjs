@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+/**
+ * 门禁：平板档账号菜单必须能进入原生沉浸菜单，不能被 desktopForced 误拦。
+ *
+ * 2026-12-19 真机：补上 SIDEBAR_SHIM_JS 的局部 bridges() 后 dshm-sbcol 恢复，Web fallback
+ * 已能追加「关于DSHM」，但菜单仍无系统材质、diag-webmenu 无 account native 记录。
+ * 根因是 tablet 的 openWebAccountMenu() 第一道条件仍是 !this.desktopForced，而
+ * readDeviceFacts().desktopForced 仅在 form=desktop 为真，平板恒为 false。平板应和
+ * entry 一样走原生 Menu（THIN 沉浸材质），仅按窗口/页面就绪、视口锚点、API/材质能力决定；
+ * 材质不可用时函数返回 false，由 Web 垫片 addAbout 降级，不影响粘贴等其它桥。
+ */
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+const TABLET = 'tablet/src/main/ets/pages/WebApp.ets';
+const ENTRY = 'entry/src/main/ets/pages/WebApp.ets';
+
+function openFunction(text) {
+  const start = text.indexOf('  private openWebAccountMenu(');
+  assert(start >= 0, '找不到 openWebAccountMenu');
+  const end = text.indexOf('  /**', start + 10);
+  assert(end > start);
+  return text.slice(start, end);
+}
+
+function judgeTablet(text) {
+  const problems = [];
+  const fn = openFunction(text);
+  if (/!\s*this\.desktopForced/.test(fn)) problems.push('tablet openWebAccountMenu 仍被 !this.desktopForced 拦截（平板 form=tablet 时恒为 false）');
+  if (!fn.includes('if (!this.startupMainWindow || !this.webReady')) problems.push('tablet openWebAccountMenu 缺少窗口/页面就绪门槛');
+  for (const needle of ['deviceInfo.sdkApiVersion < 26', 'uiMaterial.isImmersiveMaterialSupported()',
+    'immersiveMaterialOf(uiMaterial.ImmersiveStyle.THIN, false)', "label: '关于DSHM'", 'systemMaterial: material']) {
+    if (!fn.includes(needle)) problems.push('tablet openWebAccountMenu 缺少关键路径：' + needle);
+  }
+  return problems;
+}
+
+const tablet = readFileSync(TABLET, 'utf8');
+const entry = readFileSync(ENTRY, 'utf8');
+
+const problems = judgeTablet(tablet);
+if (!openFunction(entry).includes('if (!this.desktopForced || !this.startupMainWindow || !this.webReady')) {
+  problems.push('entry（2in1）原有的 desktopForced 门槛被误改');
+}
+if (problems.length > 0) {
+  console.error(problems.join('\n'));
+  process.exit(1);
+}
+
+if (process.argv.includes('--self-test')) {
+  const withOldGate = tablet.replace("    if (!this.startupMainWindow || !this.webReady || this.webAccountMenu !== undefined ||",
+    "    if (!this.desktopForced || !this.startupMainWindow || !this.webReady || this.webAccountMenu !== undefined ||");
+  assert.notEqual(withOldGate, tablet, '加回 desktopForced 门槛的变异没有生效');
+  assert(judgeTablet(withOldGate).length > 0, '加回 desktopForced 门槛未被检出');
+  const noAbout = tablet.replace("label: '关于DSHM',", "label: '',");
+  assert.notEqual(noAbout, tablet);
+  assert(judgeTablet(noAbout).length > 0, '删掉关于DSHM 未被检出');
+  const noMaterial = tablet.replace('systemMaterial: material,', '');
+  assert.notEqual(noMaterial, tablet);
+  assert(judgeTablet(noMaterial).length > 0, '删掉系统材质未被检出');
+}
+
+console.log('PASS tablet account menu native gate: no desktopForced block, keeps readiness/material/About paths');

@@ -307,6 +307,10 @@
     {
       "name": "perm_screen_capture_reason",
       "value": "用于在您主动开启“电脑控制”后截取本机屏幕，供 AI 识别当前界面"
+    },
+    {
+      "name": "action_paste",
+      "value": "粘贴"
     }
   ]
 }
