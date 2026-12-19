@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const officeTransfer = require('./dshm-office-transfer.cjs');
+const nativeStore = require('./dshm-native-host-store.cjs');
+const hostRegistry = require('./dshm-host-registry.cjs');
 
 /*
  * 提交即时反馈（防重复点击 + 「正在处理」状态）。
@@ -75,7 +77,7 @@ function registerRemote(ctx, options = {}) {
     const steps = '<ol><li>本页原生方案用于<strong>鸿蒙设备之间</strong>（DSHM ↔ DSHM）。让对方在其「被远程连接」生成配对码/二维码。</li><li>扫码，或把对方设备终端/面板上的 <code>dshkit://pair?…</code> 配对URI完整复制，粘贴到下方输入框。</li><li>点「配对并连接」，成功后自动进入对方工作区。配对窗口默认120秒，过期请让对方重新生成。</li></ol>';
     const connectForm = `<form method="post" action="/dshm-remote/connect"><input type="hidden" name="csrf" value="${csrf}"><label>配对URI<textarea name="uri" autocomplete="off" required placeholder="dshkit://pair?..."></textarea></label><label>DSH启动token（URI已含dshToken时可留空）<input type="password" name="token" autocomplete="off"></label><button>配对并连接</button></form>`;
     const disconnectForm = active ? `<form method="post" action="/dshm-remote/disconnect"><input type="hidden" name="csrf" value="${csrf}"><button>断开当前设备连接</button></form>` : '';
-    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>远程连接</title><style>${STYLE}</style><h1>远程连接（鸿蒙设备间）</h1><section>${status}${notice}${steps}${connectForm}${disconnectForm}<p class="note">对方核心仍只监听127.0.0.1，本机经端到端加密隧道访问。配对票据及DSH token不落盘、不写日志。连接中断后回此页重新配对。不要分享配对URI或截图。</p></section><script>${SUBMIT_SCRIPT}</script></html>`;
+    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>远程连接</title><style>${STYLE}</style><h1>远程连接（鸿蒙设备间）</h1><section>${status}${notice}${steps}${connectForm}${disconnectForm}<p class="note">对方核心仍只监听127.0.0.1，本机经端到端加密隧道访问。配对票据不落盘；DSH token 仅存本机私有凭据用于重连，不写日志。PC 重启后需重新配对。不要分享配对URI或截图。</p></section><script>${SUBMIT_SCRIPT}</script></html>`;
   };
   const html = (res, status, message, kind = 'error') => {
     res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${SCRIPT_HASH}'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'` });
@@ -90,6 +92,35 @@ function registerRemote(ctx, options = {}) {
     return /^(配对|设备公钥|缺少|公网|证书|PC身份|DSH授权|连接PC)/.test(message)
       ? message : '连接失败，请核对PC服务、防火墙、配对有效期及TLS证书';
   };
+  const nativeHome = () => home || os.tmpdir();
+  const persistNativeBinding = (tunnel, token) => {
+    try {
+      if (!tunnel || !tunnel.identity) return null;
+      const binding = nativeStore.saveNativeBinding(nativeHome(), {
+        name: tunnel.name,
+        host: tunnel.identity.host,
+        port: tunnel.identity.port,
+        tls: tunnel.identity.tls,
+        certFp: tunnel.identity.certFp,
+        hostkitPub: tunnel.identity.hostkitPub,
+        deviceId: tunnel.identity.deviceId,
+        devicePrivate: tunnel.identity.devicePrivate,
+        devicePublic: tunnel.identity.devicePublic,
+        dshToken: tunnel.identity.dshToken || token,
+      });
+      tunnel.nativeHostId = binding.hostId;
+      const host = hostRegistry.getRegistry(nativeHome()).upsert({
+        id: binding.hostId,
+        provider: 'native',
+        remoteDeviceId: binding.hostId,
+        defaultName: nativeStore.defaultNativeName(binding.name, binding.hostkitPub),
+        lastKnownStatus: 'online',
+        lastConnectedAt: Date.now(),
+        protocolVersion: 1,
+      });
+      return host;
+    } catch (e) { return null; }
+  };
   const connectTunnel = async (uri, token, parentOrigin = '') => {
     if (connecting) throw new Error('正在连接，请勿重复提交');
     connecting = true;
@@ -101,9 +132,10 @@ function registerRemote(ctx, options = {}) {
       let url;
       try { url = await next.startLocal(parentOrigin); } catch (error) { next.close(); throw error; }
       if (generation !== epoch) { next.close(); throw new Error('连接已取消'); }
+      const host = persistNativeBinding(next, token);
       current?.close();
       current = next;
-      currentPeer = { uri, name: next.name };
+      currentPeer = { uri, name: next.name, hostId: host ? host.id : '' };
       return url;
     } finally { connecting = false; }
   };
@@ -435,6 +467,110 @@ function registerRemote(ctx, options = {}) {
       } finally { connecting = false; }
     },
   });
-  return { office, close() { epoch++; current?.close(); current = undefined; currentPeer = undefined; office.close(); if (hostServer !== null) { const server = hostServer; hostServer = null; hostPairing = null; server.stop().catch(() => {}); } } };
+  const nativeError = (error) => {
+    const message = error && error.message ? String(error.message) : String(error);
+    const reauth = /DSH授权失败|缺少DSH token|缺少DSH启动令牌|重新配对|白名单|handshake rejected|PC身份|配对已过期|配对被拒绝/.test(message);
+    const next = new Error(message);
+    next.code = reauth ? 'HOST_REAUTH' : 'HOST_UNAVAILABLE';
+    return next;
+  };
+  const ensureNativeTunnel = async (hostId) => {
+    const binding = nativeStore.readNativeBinding(nativeHome(), hostId);
+    if (!binding) throw nativeError(new Error('原生主机凭据缺失，请重新配对'));
+    if (current && !current.closed && current.nativeHostId === hostId) {
+      await current.startLoopbackProxy();
+      return current;
+    }
+    let next;
+    try {
+      const { PhoneTunnel } = await load();
+      if (typeof PhoneTunnel.reconnect !== 'function') throw new Error('当前客户端不支持原生主机重连，请重新配对');
+      next = await PhoneTunnel.reconnect(binding);
+      next.nativeHostId = hostId;
+      await next.startLoopbackProxy();
+    } catch (error) {
+      try { hostRegistry.getRegistry(nativeHome()).touch(hostId, { lastKnownStatus: 'reauth' }); } catch (e) { /* 忽略 */ }
+      throw nativeError(error);
+    }
+    current?.close();
+    current = next;
+    currentPeer = { name: binding.name, hostId };
+    try {
+      hostRegistry.getRegistry(nativeHome()).touch(hostId, {
+        lastKnownStatus: 'online',
+        lastConnectedAt: Date.now(),
+        defaultName: nativeStore.defaultNativeName(binding.name, binding.hostkitPub),
+        protocolVersion: 1,
+      });
+    } catch (e) { /* 忽略 */ }
+    return next;
+  };
+  const nativeBridge = {
+    connectionStatus(hostId) {
+      const host = hostRegistry.getRegistry(nativeHome()).get(hostId);
+      if (host === null) return 'unknown';
+      if (current && !current.closed && current.nativeHostId === hostId) return 'online';
+      if (!nativeStore.readNativeBinding(nativeHome(), hostId)) return 'reauth';
+      return host.lastKnownStatus || 'unknown';
+    },
+    async ensureLocalProxy(hostId) {
+      const tunnel = await ensureNativeTunnel(hostId);
+      const proxy = await tunnel.startLoopbackProxy();
+      return Object.assign({ hostId, tunnel }, proxy);
+    },
+    async probeHost(hostId) {
+      try {
+        await ensureNativeTunnel(hostId);
+        const binding = nativeStore.readNativeBinding(nativeHome(), hostId);
+        const host = hostRegistry.getRegistry(nativeHome()).touch(hostId, {
+          lastKnownStatus: 'online',
+          lastConnectedAt: Date.now(),
+          defaultName: nativeStore.defaultNativeName(binding.name, binding.hostkitPub),
+          protocolVersion: 1,
+        });
+        return {
+          host,
+          info: {
+            protocolVersion: 1,
+            name: binding.name,
+            coreVersion: '',
+            capabilities: ['native'],
+          },
+        };
+      } catch (error) {
+        const next = nativeError(error);
+        try {
+          hostRegistry.getRegistry(nativeHome()).touch(hostId, {
+            lastKnownStatus: next.code === 'HOST_REAUTH' ? 'reauth' : 'offline',
+          });
+        } catch (e) { /* 忽略 */ }
+        throw next;
+      }
+    },
+    async disconnectHost(hostId) {
+      if (current && !current.closed && current.nativeHostId === hostId) {
+        current.close();
+        current = undefined;
+        currentPeer = undefined;
+      }
+      try { hostRegistry.getRegistry(nativeHome()).touch(hostId, { lastKnownStatus: 'offline' }); } catch (e) { /* 忽略 */ }
+      return true;
+    },
+    listBindingIds() {
+      return nativeStore.listNativeBindings(nativeHome()).map((binding) => binding.hostId);
+    },
+  };
+  return {
+    office,
+    native: nativeBridge,
+    close() {
+      epoch++;
+      current?.close();
+      current = undefined;
+      currentPeer = undefined;
+      office.close();
+      if (hostServer !== null) { const server = hostServer; hostServer = null; hostPairing = null; server.stop().catch(() => {}); }
+    },
+  };
 }
 module.exports = { registerRemote };

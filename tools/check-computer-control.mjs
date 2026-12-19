@@ -113,6 +113,13 @@ function evaluate(f) {
   for (const endpoint of ['/dshm-computer-control/status', '/dshm-computer-control/settings', '/dshm-computer-control/tool']) {
     need(f.host.includes(endpoint), `A9 host 缺端点 ${endpoint}`);
   }
+  {
+    const statusAt = f.host.indexOf("path: '/dshm-computer-control/status'");
+    const settingsAt = f.host.indexOf("path: '/dshm-computer-control/settings'", statusAt);
+    const statusBody = statusAt >= 0 && settingsAt > statusAt ? f.host.slice(statusAt, settingsAt) : '';
+    need(statusBody.length > 0 && !/writeStartRequest\s*\(/.test(statusBody),
+      'A10 状态查询不得写 start.request 拉起 :cua（打开设备与连接会闪透明窗口）');
+  }
 
   // ② op 白名单
   const ops = new Set(f.opCases);

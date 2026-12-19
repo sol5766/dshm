@@ -8,6 +8,8 @@ assert(account.includes('last.after(item)'));
 assert(account.includes('b.openProjectAbout()'));
 assert(account.includes("label.textContent = '关于DSHM'"));
 assert(account.includes('sourceIcon.cloneNode(true)') && account.includes('item.appendChild(icon)'));
+assert(!account.includes("closest('.dshm-sbcol')"), '账号菜单兜底不得限定在 .dshm-sbcol 内（平板宽侧栏会漏）');
+assert(account.includes('}, 90);'), '菜单等待帧数过短会把平板慢渲染漏掉');
 
 function check(text, panel) {
   assert(!text.includes('this.DotsMenu()'));

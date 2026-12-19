@@ -10,10 +10,23 @@ const require = createRequire(import.meta.url);
 const appRequire = createRequire(new URL('../hostcore/app/dshm-installer.js', import.meta.url));
 const root = fs.mkdtempSync(join(tmpdir(), 'review-production-'));
 const read = p => fs.readFileSync(p, 'utf8');
+function stripTypesCompat(code, mode) {
+  if (mode !== 'transform') return stripTypeScriptTypes(code, { mode: 'strip' });
+  /* Node 26 的 stripTypeScriptTypes 只接受 'strip'；这里把简单 enum 降级成 const 对象后再剥类型 */
+  const withoutEnums = code.replace(/(?:export )?enum (\w+)\s*\{([\s\S]*?)\n\}/g, (m, name, body) => {
+    const entries = body.split('\n').map((l) => l.replace(/\/\/.*$/, '').trim().replace(/,$/, ''))
+      .filter(Boolean).map((l) => {
+        const mm = /^([A-Za-z0-9_]+)\s*=\s*(.+)$/.exec(l);
+        return mm ? `${mm[1]}: ${mm[2]}` : null;
+      }).filter(Boolean);
+    return `const ${name} = { ${entries.join(', ')} };`;
+  });
+  return stripTypeScriptTypes(withoutEnums, { mode: 'strip' });
+}
 function ets(text, result, deps, mode = 'strip') {
   const code = text.replace(/^import[\s\S]*?from '[^']+';\n/gm, '')
     .replace(/^export \{[^\n]+\} from '[^']+';\n/gm, '').replaceAll('export ', '');
-  return vm.runInNewContext(stripTypeScriptTypes(code, { mode }) + '\n' + result, { ...deps });
+  return vm.runInNewContext(stripTypesCompat(code, mode) + '\n' + result, { ...deps });
 }
 try {
   const installer = read('hostcore/app/dshm-installer.js');
@@ -50,24 +63,45 @@ try {
   const uploadText = read('platform/src/main/ets/sync/UploadRunner.ets');
   async function cancelUpload(text, rejectHash) {
     const task = new Task();
-    let enableCalls = 0, sinkAfter = 0, stageCount = 0, hashCount = 0;
+    let sinkAfter = 0, stageCount = 0, hashCount = 0, nativePushes = 0, enableCalls = 0;
     const run = ets(text, 'runUpload', {
-      SyncTask: Task, initialProgress: () => ({ succeeded: 0, failed: 0, skipped: 0, preparedBytes: 0 }),
-      UploadStage: {}, UnitOutcome: {}, UNIT_METADATA_SCHEMA: 1, UnitKind: {},
+      SyncTask: Task, fs: {
+        accessSync: () => false, mkdirSync: () => {}, openSync: () => ({ fd: 1 }), writeSync: () => {}, closeSync: () => {},
+        unlinkSync: () => {}, OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 }
+      },
+      relationalStore: { SyncMode: { SYNC_MODE_CLOUD_FIRST: 1, SYNC_MODE_NATIVE_FIRST: 2 } },
+      initialProgress: () => ({ succeeded: 0, failed: 0, skipped: 0, preparedBytes: 0 }),
+      UploadStage: {}, UnitOutcome: { OK: 'ok', SKIPPED: 'skipped', FAILED: 'failed', CONFLICT: 'conflict' },
+      UNIT_METADATA_SCHEMA: 2, UnitKind: { SESSION: 'session' },
+      ReconcileAction: { ADD: 'add', UPDATE: 'update', SKIP: 'skip', DELETE: 'delete', CONFLICT: 'conflict', PULL_NEWER: 'pull_newer' },
+      reconcileUnit: () => 'add',
+      encodeMetadata: () => '', deviceIdNow: () => 'test-device',
       openStore: async () => ({ ok: true, value: {} }),
-      reusableAsset: async () => undefined,
+      enableCloudSync: async () => { enableCalls++; return { ok: true }; },
+      runCloudSync: async (store, mode) => { if (mode === 2) nativePushes++; return { ok: true, error: '' }; },
+      loadUnitSnapshot: async () => ({ ok: true, value: [] }),
+      loadLedger: async () => ({ ok: true, value: new Map() }),
       sha256OfFile: async () => {
         if (++hashCount === 4) { task.cancel(); if (rejectHash) throw new Error('HASH_FAILED'); }
         return 'a'.repeat(64);
       },
       stageAsset: () => ({ ok: true, value: { path: '/owned/' + (++stageCount), size: '3' } }),
-      discardUnregisteredAsset() {}, encodeMetadata: () => '', deviceIdNow: () => 'test',
-      upsertUnit: async () => ({ ok: true }),
-      enableCloudSync: async () => { enableCalls++; return { ok: true }; },
-      statByKind: async () => ({ ok: true, value: [] }), relationalStore: { SyncMode: {} }
+      discardUnregisteredAsset() {},
+      insertUnit: async () => ({ ok: true, error: '' }),
+      updateUnit: async () => ({ ok: true, error: '' }),
+      deleteUnits: async () => ({ ok: true, value: 0 }),
+      markSynced: async () => {},
+      gcSyncAssets: () => {},
+      statByKind: async () => ({ ok: true, value: [] })
     });
-    await assert.rejects(() => run({}, { plans: [{ unitId: '1', sourcePath: '/1', bytes: 3 }, { unitId: '2', sourcePath: '/2', bytes: 3 }] }, () => { if (!task.isCurrent()) sinkAfter++; }, task));
-    assert.equal(enableCalls, 0);
+    const plan = { plans: [
+      { unitId: '1', kind: 'session', workspaceId: 'w', sessionId: 's1', version: 4, sourcePath: '/1', assetName: 'a', displayName: 'u1', bytes: 3, updatedAt: 1, deviceForm: '', sourceCwd: '', role: '', inlineContent: '' },
+      { unitId: '2', kind: 'session', workspaceId: 'w', sessionId: 's2', version: 4, sourcePath: '/2', assetName: 'a', displayName: 'u2', bytes: 3, updatedAt: 1, deviceForm: '', sourceCwd: '', role: '', inlineContent: '' }
+    ] };
+    await assert.rejects(() => run({ cacheDir: '/tmp/none', distributedFilesDir: '/assets' }, plan,
+      () => { if (!task.isCurrent()) sinkAfter++; }, task));
+    assert.equal(enableCalls, 1);
+    assert.equal(nativePushes, 0);
     assert.equal(sinkAfter, 0);
   }
   await cancelUpload(uploadText, false); await cancelUpload(uploadText, true);
@@ -151,7 +185,7 @@ try {
     OpenMode: {}, accessSync: fs.existsSync, mkdirSync: p => fs.mkdirSync(p, { recursive: true }),
     listFileSync: p => fs.readdirSync(p), statSync: p => fs.statSync(p),
     mkdtempSync: p => fs.mkdtempSync(p.replace('XXXXXX', '')), copyFileSync: fs.copyFileSync,
-    unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync
+    unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync, renameSync: fs.renameSync
   };
   const contract = ets(read('platform/src/main/ets/sync/SyncContract.ets'),
     '({SYNC_CONTAINER,SYNC_DB_NAME,SYNC_TABLE_NAME,SYNC_CLOUD_OBJECT_TYPE,SYNC_COLUMNS,syncMigrationColumns,syncTableDdl,contractProblems,contractText})', {}, 'transform');
@@ -161,7 +195,7 @@ try {
     ...contract,
     sha256OfFile: async p => require('node:crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex')
   };
-  const assets = ets(storeText, '({stageAsset,discardUnregisteredAsset,upsertUnit,reusableAsset})', assetDeps);
+  const assets = ets(storeText, '({stageAsset,discardUnregisteredAsset,insertUnit,reusableAsset})', assetDeps);
   const ctx = { distributedFilesDir: assetRoot };
   const first = assets.stageAsset(ctx, input, 'skill/global/unit'); assert(first.ok);
   assets.discardUnregisteredAsset(first.value); assert.equal(fs.existsSync(first.value.path), false);
@@ -177,7 +211,7 @@ try {
     getAsset: p => row[p],
     close: async () => {}
   });
-  await assets.upsertUnit({ insert: async (table, row) => {
+  await assets.insertUnit({ insert: async (table, row) => {
     if (table === 'sync_units') syncRow = row;
     else ledgerRow = row;
   } }, { unitId: 'unit', sha256: require('node:crypto').createHash('sha256').update('SAME').digest('hex') }, second.value, new Task());
@@ -202,7 +236,7 @@ try {
     await assert.rejects(() => releasePending(keepText.replace('this.active && this.pendingStops === 0', 'this.active')));
     console.log('N6 pending-stop active-fastpath regression mutation rejected 1/1');
     await assert.rejects(() => lateAcquire(keepText.replaceAll('this.releaseGeneration++;', '/* generation removed */')));
-    await assert.rejects(() => cancelUpload(uploadText.replace('discardUnregisteredAsset(assetRes.value);\n      task.check();', 'discardUnregisteredAsset(assetRes.value);'), false));
+    await assert.rejects(() => cancelUpload(uploadText.replace("stagedSha = await sha256OfFile(assetRes.value.path);\n      task.check();", "stagedSha = await sha256OfFile(assetRes.value.path);"), false));
     console.log('R5/R6 actual production mutations rejected 2/2');
     const badBudget = ets(storeText.replace('retainedAssetBytes(dir) + sourceBytes > ASSET_BUDGET_BYTES', 'false')
       .replace('retainedAssetBytes(dir) > ASSET_BUDGET_BYTES', 'false'), 'stageAsset', {

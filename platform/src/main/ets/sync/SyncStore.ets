@@ -68,6 +68,24 @@ const ownedSnapshots: Set<string> = new Set<string>();
 export const ASSET_BUDGET_BYTES: number = 512 * 1024 * 1024;
 
 /**
+ * 稳定路径键：同一 unit_id 永远得到同一目录名（两路 FNV-1a 32 位拼成 16 位十六进制）。
+ * 只用于本地资产目录命名（不是加密/防碰撞安全边界）。
+ */
+export function stableKeyOf(text: string): string {
+  const s: string = String(text === undefined || text === null ? '' : text);
+  let h1: number = 0x811c9dc5;
+  let h2: number = 0x9e3779b9 ^ 0x01000193;
+  for (let i: number = 0; i < s.length; i++) {
+    const c: number = s.charCodeAt(i);
+    h1 ^= c;
+    h1 = (h1 + ((h1 << 1) + (h1 << 4) + (h1 << 7) + (h1 << 8) + (h1 << 24))) >>> 0;
+    h2 ^= c;
+    h2 = (h2 + ((h2 << 1) + (h2 << 4) + (h2 << 7) + (h2 << 8) + (h2 << 24))) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+/**
  * 运行时包名（由 {@link openStore} 从 `ctx.applicationInfo.name` 写入）。
  *
  * 【为什么要有它】排障文案里要写「AGC 已为哪个包名开启云空间」。写死包名在换包名
@@ -207,13 +225,14 @@ async function legacyPayloadAsset(store: relationalStore.RdbStore, unitId: strin
  * 用 REPLACE 而不是 insert：同一 unit_id 换快照时直接覆盖旧路径。
  */
 async function recordLocalAsset(store: relationalStore.RdbStore, unitId: string,
-  path: string, sha: string, size: string): Promise<void> {
+  path: string, sha: string, size: string, syncedSha: string = ''): Promise<void> {
   try {
     const row: relationalStore.ValuesBucket = {
       'unit_id': unitId,
       'path': path,
       'sha256': sha,
-      'size': size
+      'size': size,
+      'synced_sha': syncedSha
     };
     await store.insert(LOCAL_ASSET_TABLE, row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
   } catch (e) {
@@ -392,8 +411,15 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
       'unit_id TEXT PRIMARY KEY, ' +
       'path TEXT, ' +
       'sha256 TEXT, ' +
-      'size TEXT' +
+      'size TEXT, ' +
+      'synced_sha TEXT' +
       ')');
+    /* 老库补列：账本新增「本机上次同步确认过的摘要」（失败=列已存在） */
+    try {
+      await store.executeSql(`ALTER TABLE ${LOCAL_ASSET_TABLE} ADD COLUMN synced_sha TEXT`);
+    } catch (alterError) {
+      /* 列已存在：正常路径 */
+    }
   } catch (e) {
     /* 建表失败不阻断同步：退化为旧行为（每次重 stage） */
   }
@@ -403,21 +429,22 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
 }
 
 /**
- * 把一个文件搬进 `distributedFilesDir` 并构造 Asset 描述。
+ * 把一个文件搬进 `distributedFilesDir` 并构造 Asset 描述（稳定路径 + 原子替换）。
  *
- * 【为什么要复制而不是原地引用】官方要求资产文件本体位于**分布式文件路径**下，
- * 端云同步才会把它当资产上传。会话文件本身在 `files/` 下，不能直接当资产。
+ * 【稳定路径】`dshm-sync-assets/units/<stableKey(unitId)>/<安全文件名>`：
+ *   · 同一逻辑单元永远同一路径，内容变化时**原地替换**（临时文件 + rename）；
+ *   · 不随机建 snapshot-* 目录，不会随同步次数无限膨胀；
+ *   · 路径在设备间由 unit_id 唯一确定（另一台设备下载后也落在同一相对路径）。
  *
  * @param ctx 应用上下文
  * @param srcPath 源文件绝对路径
- * @param assetName 资产文件名（会做安全化处理）
+ * @param assetName 资产名（调用方传 unit_id，既做路径键也做云端 asset.name；必须稳定）
  * @returns 成功后 `value` 是 Asset 描述
  */
 export function stageAsset(ctx: common.Context, srcPath: string,
   assetName: string): StoreResult<relationalStore.Asset> {
   const dir: string = `${ctx.distributedFilesDir}/${ASSET_DIR}`;
-  let snapshot: string = '';
-  let dst: string = '';
+  let tmpPath: string = '';
   try {
     if (!fs.accessSync(dir)) {
       fs.mkdirSync(dir, true);
@@ -429,21 +456,30 @@ export function stageAsset(ctx: common.Context, srcPath: string,
     const safe: string = String(assetName === undefined ? '' : assetName)
       .replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
     const name: string = safe.length > 0 ? safe : `asset-${Date.now()}.bin`;
-    // 每次唯一拥有的不可变副本。登记后保留，不能假定insert已经快照。
-    snapshot = fs.mkdtempSync(`${dir}/snapshot-XXXXXX`);
-    dst = `${snapshot}/${name}`;
-    fs.copyFileSync(srcPath, dst);
-    const stat: fs.Stat = fs.statSync(dst);
+    const unitDir: string = `${dir}/units/${stableKeyOf(assetName)}`;
+    if (!fs.accessSync(unitDir)) {
+      fs.mkdirSync(unitDir, true);
+    }
+    const target: string = `${unitDir}/${name}`;
+    tmpPath = `${unitDir}/.${name}.tmp-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
+    fs.copyFileSync(srcPath, tmpPath);
+    const stat: fs.Stat = fs.statSync(tmpPath);
+    /* 覆盖旧版本：先删旧目标再 rename（rename 覆盖在部分 FS 上不可靠） */
+    if (fs.accessSync(target)) {
+      fs.unlinkSync(target);
+    }
+    fs.renameSync(tmpPath, target);
+    tmpPath = '';
     if (retainedAssetBytes(dir) > ASSET_BUDGET_BYTES) {
       throw new Error('复制期间源文件增长，资产超过512 MiB预算；本次未登记副本已拒绝');
     }
     /* 云同步 Asset.uri 必须是系统 file URI（file://docs/...），不能用 'file://' + 裸路径拼：
      * 拼出来的 URI 在云端/端侧都解析不到真实文件，表现为「文件不存在」。
-     * getUriFromPath 对非法路径/无权限会抛 401；这里不猜、不拼字符串兜底，
-     * 拿不到 URI 就按失败处理（走下方 catch 清理已复制的快照），避免登记坏资产。 */
+     * getUriFromPath 对非法路径/无权限会抛 401；不猜、不拼字符串兜底，
+     * 拿不到 URI 就按失败处理（走下方 catch 清理本次副本），避免登记坏资产。 */
     let assetUri: string = '';
     try {
-      assetUri = fileUri.getUriFromPath(dst);
+      assetUri = fileUri.getUriFromPath(target);
     } catch (err) {
       const e = err as BusinessError;
       throw new Error(`资产路径转 file URI 失败（code=${e.code}）：${e.message}`);
@@ -454,63 +490,313 @@ export function stageAsset(ctx: common.Context, srcPath: string,
     const asset: relationalStore.Asset = {
       name: name,
       uri: assetUri,
-      path: dst,
+      path: target,
       createTime: String(Math.floor(stat.atime * 1000)),
       modifyTime: String(Math.floor(stat.mtime * 1000)),
       /* ★ 字节数、非负整数的字符串（官方契约） */
       size: String(Math.max(0, Math.floor(stat.size))),
       status: relationalStore.AssetStatus.ASSET_NORMAL
     };
-    ownedSnapshots.add(dst);
+    ownedSnapshots.add(target);
     return okOf(asset);
   } catch (e) {
-    if (dst.length > 0) {
-      try { fs.unlinkSync(dst); } catch (cleanupError) { /* copy may not have created it */ }
-    }
-    if (snapshot.length > 0) {
-      try { fs.rmdirSync(snapshot); } catch (cleanupError) { /* only owned empty directory */ }
+    if (tmpPath.length > 0) {
+      try { fs.unlinkSync(tmpPath); } catch (cleanupError) { /* 可能未创建 */ }
     }
     return fail<relationalStore.Asset>(`暂存资产失败：${errText(e as Object)}`);
   }
 }
 
+/** 同步表一行的快照（对账用）。 */
+export interface SyncRow {
+  unitId: string;
+  kind: string;
+  workspaceId: string;
+  sessionId: string;
+  version: number;
+  sha256: string;
+  bytes: number;
+  updatedAt: number;
+  metadata: string;
+  deviceId: string;
+  uploadedAt: number;
+  /** payload 资产的本地路径（读不出来为空串） */
+  assetPath: string;
+  /** payload 资产的 size 字符串 */
+  assetSize: string;
+}
+
+/** 本地账本一行（unit_id → 稳定资产路径 + 上次同步确认的摘要）。 */
+export interface LedgerRow {
+  unitId: string;
+  path: string;
+  sha256: string;
+  size: string;
+  syncedSha: string;
+}
+
+function rowBucket(unit: SyncUnit, asset: relationalStore.Asset): relationalStore.ValuesBucket {
+  return {
+    'unit_id': unit.unitId,
+    'kind': String(unit.kind),
+    'workspace_id': unit.workspaceId,
+    'session_id': unit.sessionId,
+    'version': unit.version,
+    'sha256': unit.sha256,
+    'bytes': unit.bytes,
+    'updated_at': unit.updatedAt,
+    'metadata': unit.metadata,
+    'device_id': unit.deviceId,
+    'uploaded_at': unit.uploadedAt,
+    'payload': asset
+  };
+}
+
+/** 复制 Asset 并改 status（ArkTS 禁止对象展开，逐字段写）。 */
+function assetWithStatus(a: relationalStore.Asset, status: relationalStore.AssetStatus): relationalStore.Asset {
+  return {
+    name: a.name,
+    uri: a.uri,
+    path: a.path,
+    createTime: a.createTime,
+    modifyTime: a.modifyTime,
+    size: a.size,
+    status: status
+  };
+}
+
 /**
- * 写入一个同步单元（幂等 upsert）。
- *
- * 【为什么要先删同名行】`insert` 撞主键会失败；而端云同步关心的是**最终状态**，
- * 不是插入次数。先把旧行删掉再插，语义等于"以本次为准"。
- * 注意这**不会**让云端误判删除 —— 端云同步按 `unit_id` 收敛，同一事务内删+插等于更新。
+ * 新增一行同步单元（仅用于云端/本地都没有的单元）。
+ * 成功后移出 ownedSnapshots（资产已交给表/系统，本进程不再清理）。
  */
-export async function upsertUnit(store: relationalStore.RdbStore,
+export async function insertUnit(store: relationalStore.RdbStore,
   unit: SyncUnit, asset: relationalStore.Asset, task: SyncTask = new SyncTask()): Promise<StoreResult<boolean>> {
   try {
     task.check();
-    const row: relationalStore.ValuesBucket = {
-      'unit_id': unit.unitId,
-      'kind': String(unit.kind),
-      'workspace_id': unit.workspaceId,
-      'session_id': unit.sessionId,
-      'version': unit.version,
-      'sha256': unit.sha256,
-      'bytes': unit.bytes,
-      'updated_at': unit.updatedAt,
-      'metadata': unit.metadata,
-      'device_id': unit.deviceId,
-      'uploaded_at': unit.uploadedAt,
-      'payload': asset
-    };
-    // 单条replace避免取消/insert失败发生在delete之后留下缺行。
-    task.check();
-    // Once submitted, failure may be ambiguous: retain immutable path conservatively.
     ownedSnapshots.delete(asset.path);
-    await store.insert(SYNC_TABLE, row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
-    if (asset.path.length > 0) {
-      await recordLocalAsset(store, unit.unitId, asset.path, unit.sha256, String(asset.size));
-    }
+    await store.insert(SYNC_TABLE, rowBucket(unit, asset));
+    await recordLocalAsset(store, unit.unitId, asset.path, unit.sha256, String(asset.size));
     return okOf(true);
   } catch (e) {
-    return fail<boolean>(`写入单元失败：${errText(e as Object)}`);
+    return fail<boolean>(`新增单元失败：${errText(e as Object)}`);
   }
+}
+
+/**
+ * 原地更新一行同步单元。
+ *
+ * 【关键】资产 status 必须写 `ASSET_UPDATE`：上游引擎对「更新」行的资产按 status 判定是否重传，
+ * 写 `ASSET_NORMAL` 会被当成未变化（云端资产永远是旧文件）。
+ */
+export async function updateUnit(store: relationalStore.RdbStore,
+  unit: SyncUnit, asset: relationalStore.Asset, task: SyncTask = new SyncTask()): Promise<StoreResult<boolean>> {
+  try {
+    task.check();
+    const updatedAsset: relationalStore.Asset = assetWithStatus(asset, relationalStore.AssetStatus.ASSET_UPDATE);
+    const bucket: relationalStore.ValuesBucket = rowBucket(unit, updatedAsset);
+    const predicates: relationalStore.RdbPredicates = new relationalStore.RdbPredicates(SYNC_TABLE);
+    predicates.equalTo('unit_id', unit.unitId);
+    ownedSnapshots.delete(asset.path);
+    const changed: number = await store.update(bucket, predicates);
+    task.check();
+    if (changed === 0) {
+      return fail<boolean>('更新单元失败：同步表中没有对应行');
+    }
+    await recordLocalAsset(store, unit.unitId, asset.path, unit.sha256, String(asset.size));
+    return okOf(true);
+  } catch (e) {
+    return fail<boolean>(`更新单元失败：${errText(e as Object)}`);
+  }
+}
+
+/**
+ * 删除同步表里指定的行（只应由上传器对本机归属的行调用）。
+ * 同时移除本地账本对应行；本地资产文件由 gcSyncAssets 按引用统一回收。
+ */
+export async function deleteUnits(store: relationalStore.RdbStore,
+  unitIds: string[], task: SyncTask = new SyncTask()): Promise<StoreResult<number>> {
+  let deleted: number = 0;
+  try {
+    for (let i: number = 0; i < unitIds.length; i++) {
+      task.check();
+      const id: string = unitIds[i];
+      const predicates: relationalStore.RdbPredicates = new relationalStore.RdbPredicates(SYNC_TABLE);
+      predicates.equalTo('unit_id', id);
+      await store.delete(predicates);
+      await store.executeSql(`DELETE FROM ${LOCAL_ASSET_TABLE} WHERE unit_id = ?`, [id]);
+      deleted++;
+    }
+    return okOf(deleted);
+  } catch (e) {
+    return fail<number>(`删除单元失败（已删 ${deleted}）：${errText(e as Object)}`);
+  }
+}
+
+/** 读出同步表全部行的快照（对账与清理用）。 */
+export async function loadUnitSnapshot(store: relationalStore.RdbStore): Promise<StoreResult<SyncRow[]>> {
+  const out: SyncRow[] = [];
+  try {
+    const rs = await store.querySql(
+      `SELECT unit_id, kind, workspace_id, session_id, version, sha256, bytes, updated_at, metadata, payload, ` +
+      `device_id, uploaded_at FROM ${SYNC_TABLE} ORDER BY unit_id`);
+    try {
+      while (await rs.goToNextRow()) {
+        let assetPath: string = '';
+        let assetSize: string = '';
+        try {
+          const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
+          assetPath = asset.path === undefined ? '' : String(asset.path);
+          assetSize = asset.size === undefined ? '' : String(asset.size);
+        } catch (assetError) {
+          assetPath = '';
+        }
+        out.push({
+          unitId: rs.getString(rs.getColumnIndex('unit_id')),
+          kind: rs.getString(rs.getColumnIndex('kind')),
+          workspaceId: rs.getString(rs.getColumnIndex('workspace_id')),
+          sessionId: rs.getString(rs.getColumnIndex('session_id')),
+          version: rs.getLong(rs.getColumnIndex('version')),
+          sha256: rs.getString(rs.getColumnIndex('sha256')),
+          bytes: rs.getLong(rs.getColumnIndex('bytes')),
+          updatedAt: rs.getLong(rs.getColumnIndex('updated_at')),
+          metadata: rs.getString(rs.getColumnIndex('metadata')),
+          deviceId: rs.getString(rs.getColumnIndex('device_id')),
+          uploadedAt: rs.getLong(rs.getColumnIndex('uploaded_at')),
+          assetPath: assetPath,
+          assetSize: assetSize
+        });
+      }
+    } finally {
+      await rs.close();
+    }
+    return okOf(out);
+  } catch (e) {
+    return fail<SyncRow[]>(`读取同步表快照失败：${errText(e as Object)}`);
+  }
+}
+
+/** 读出本地账本（unit_id → 资产路径 + 上次同步确认的摘要）。 */
+export async function loadLedger(store: relationalStore.RdbStore): Promise<StoreResult<Map<string, LedgerRow>>> {
+  const map: Map<string, LedgerRow> = new Map<string, LedgerRow>();
+  try {
+    const rs = await store.querySql(
+      `SELECT unit_id, path, sha256, size, synced_sha FROM ${LOCAL_ASSET_TABLE}`);
+    try {
+      while (await rs.goToNextRow()) {
+        const id: string = rs.getString(rs.getColumnIndex('unit_id'));
+        const syncedIdx: number = rs.getColumnIndex('synced_sha');
+        const synced: string = syncedIdx >= 0 && !rs.isColumnNull(syncedIdx) ? rs.getString(syncedIdx) : '';
+        map.set(id, {
+          unitId: id,
+          path: rs.getString(rs.getColumnIndex('path')),
+          sha256: rs.getString(rs.getColumnIndex('sha256')),
+          size: rs.getString(rs.getColumnIndex('size')),
+          syncedSha: synced
+        });
+      }
+    } finally {
+      await rs.close();
+    }
+    return okOf(map);
+  } catch (e) {
+    /* 账本不可读不阻断对账：当作没有记录（本机改动会被判定为变化） */
+    return okOf(map);
+  }
+}
+
+/** 记下某单元「本机上次同步成功确认的摘要」（推送成功后调用）。 */
+export async function markSynced(store: relationalStore.RdbStore,
+  unitId: string, sha: string): Promise<void> {
+  try {
+    await store.executeSql(`UPDATE ${LOCAL_ASSET_TABLE} SET synced_sha = ? WHERE unit_id = ?`, [sha, unitId]);
+  } catch (e) {
+    /* 尽力而为：失败只会让下次对账更保守（按冲突处理） */
+  }
+}
+
+/** 递归删除目录树（仅用于 GC 已判定无引用的资产目录）。 */
+function removeTree(path: string): void {
+  let names: string[] = [];
+  try {
+    names = fs.listFileSync(path);
+  } catch (e) {
+    return;
+  }
+  for (let i: number = 0; i < names.length; i++) {
+    const child: string = `${path}/${names[i]}`;
+    try {
+      const st: fs.Stat = fs.statSync(child);
+      if (st.isDirectory()) {
+        removeTree(child);
+      } else {
+        fs.unlinkSync(child);
+      }
+    } catch (e) {
+      /* 单个子项删不掉：保留该目录，不视为失败 */
+    }
+  }
+  try {
+    fs.rmdirSync(path);
+  } catch (e) {
+    /* 非空或已不存在 */
+  }
+}
+
+/**
+ * 回收无引用的本地资产：
+ *   · `units/<key>`：只有当没有任何同步表行/账本引用该 key 时才删除；
+ *   · 旧版 `snapshot-*` 目录：只有没有任何同步表行/账本引用其中路径时才删除。
+ * `keepUnitIds` 必须包含同步表里**所有设备**的行（不能误删其他设备的资产缓存）。
+ */
+export function gcSyncAssets(ctx: common.Context, keepUnitIds: string[], keepPaths: string[]): void {
+  const dir: string = `${ctx.distributedFilesDir}/${ASSET_DIR}`;
+  try {
+    if (!fs.accessSync(dir)) {
+      return;
+    }
+  } catch (e) {
+    return;
+  }
+  const keepKeys: Set<string> = new Set<string>();
+  const keepPathsSet: Set<string> = new Set<string>();
+  for (let i: number = 0; i < keepUnitIds.length; i++) {
+    keepKeys.add(stableKeyOf(keepUnitIds[i]));
+  }
+  for (let i: number = 0; i < keepPaths.length; i++) {
+    const p: string = String(keepPaths[i] === undefined || keepPaths[i] === null ? '' : keepPaths[i]);
+    if (p.length > 0) {
+      keepPathsSet.add(p);
+    }
+  }
+  const unitsRoot: string = `${dir}/units`;
+  try {
+    if (fs.accessSync(unitsRoot)) {
+      const keys: string[] = fs.listFileSync(unitsRoot);
+      for (let i: number = 0; i < keys.length; i++) {
+        if (!keepKeys.has(keys[i])) {
+          removeTree(`${unitsRoot}/${keys[i]}`);
+        }
+      }
+    }
+  } catch (e) { /* 尽力而为 */ }
+  try {
+    const entries: string[] = fs.listFileSync(dir);
+    for (let i: number = 0; i < entries.length; i++) {
+      if (!entries[i].startsWith('snapshot-')) {
+        continue;
+      }
+      const snapshotDir: string = `${dir}/${entries[i]}`;
+      let referenced: boolean = false;
+      keepPathsSet.forEach((p: string) => {
+        if (p.indexOf(snapshotDir + '/') === 0 || p === snapshotDir) {
+          referenced = true;
+        }
+      });
+      if (!referenced) {
+        removeTree(snapshotDir);
+      }
+    }
+  } catch (e) { /* 尽力而为 */ }
 }
 
 /** 本机已有的单元 ID 集合（用于增量判断，避免重复搬运）。 */
@@ -542,10 +828,11 @@ export async function loadUnitIndex(store: relationalStore.RdbStore): Promise<St
  */
 export async function enableCloudSync(store: relationalStore.RdbStore): Promise<StoreResult<boolean>> {
   try {
-    const config: relationalStore.DistributedConfig = { autoSync: true };
+    /* 仅手动同步：全量对账逐条写表时避免系统中途自动触发半成品上传/限流 */
+    const config: relationalStore.DistributedConfig = { autoSync: false };
     await store.setDistributedTables([SYNC_TABLE],
       relationalStore.DistributedType.DISTRIBUTED_CLOUD, config);
-    hilog.info(DOMAIN, TAG, 'setDistributedTables ok table=%{public}s container=%{public}s objectType=%{public}s db=%{public}s',
+    hilog.info(DOMAIN, TAG, 'setDistributedTables ok(autoSync=false) table=%{public}s container=%{public}s objectType=%{public}s db=%{public}s',
       SYNC_TABLE, SYNC_CONTAINER, SYNC_CLOUD_OBJECT_TYPE, SYNC_DB_NAME);
     return okOf(true);
   } catch (e) {
@@ -559,14 +846,6 @@ export async function enableCloudSync(store: relationalStore.RdbStore): Promise<
   }
 }
 
-/**
- * 触发一次同步并等待进度回调给出结论。
- *
- * 【为什么不能只看 `cloudSync` 的 resolve】官方口径：resolve 只表示**请求被受理**；
- * 真正的结果在 `ProgressDetails.code` 里。所以这里等回调、以最后一次 code 为准。
- *
- * @param mode `SYNC_MODE_NATIVE_FIRST`（端→云）或 `SYNC_MODE_CLOUD_FIRST`（云→端）
- */
 /**
  * 上一次同步的**补充说明**（不影响 ok/fail 判定，只给 UI 加一句话）。
  *
@@ -672,14 +951,8 @@ async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalS
  * 【为什么不能只看 `cloudSync` 的 resolve】官方口径：resolve 只表示**请求被受理**；
  * 真正的结果在 `ProgressDetails.code` 里。所以这里等回调、以最后一次 code 为准。
  *
- * 【`code=1` 的特殊处理（2026-12-09 真机实测，必读）】
- * 上传成功后引擎要做「把云端 assetId 回填进本地 payload」；而当云端**已有**该记录、
- * 引擎走 `resource state is exist` 快路径时，云端不回传 assetId，回填必失败：
- * `FillAssetIdToAssets with error, ret is -1108`（CloudKit `Asset id is empty`）。
- * 此时**数据与资产其实都已落云**（`saveRecordsEx` 成功、`CreateAsset` 成功），
- * 失败的只是本地回填。所以 `code=1` 不能直接判失败：先跑一次**只拉不推**
- * （`SYNC_MODE_PULL_ONLY`），它能 `FINISH + code 0` 就证明云端链路与会话都正常、
- * 本地也没有落后 ⇒ 判「已送达」，并通过 {@link takeSyncNotice} 附一句说明。
+ * 【v2：不再用「拉取复核」把失败报成成功】只有 code=0 才算成功；其他 code 一律如实
+ * 附上诊断信息返回（由调用方决定重试/提示），不会再用一次只拉不推的探测来降级判定。
  *
  * @param mode `SYNC_MODE_NATIVE_FIRST`（端→云）或 `SYNC_MODE_CLOUD_FIRST`（云→端）
  */
@@ -691,23 +964,6 @@ export async function runCloudSync(store: relationalStore.RdbStore,
   if (first.code === 0) {
     lastSyncNotice = '';
     return okOf(true);
-  }
-  /*
-   * 只有"推"的 code=1 才有复核意义（拉取的 code=1 没有可复核的送达结论）；
-   * 用 `SYNC_MODE_PULL` 判，别用已弃用的 `SYNC_MODE_CLOUD_FIRST` 别名。
-   */
-  if (first.code === 1 && mode !== relationalStore.SyncMode.SYNC_MODE_PULL) {
-    /*
-     * 只拉不推做复核：不复用本函数的 onProgress（那条进度是"上传中"语义，会误导用户），
-     * 超时给 60s 上限——拉取通常比上传快得多，超过就说明链路真有问题。
-     */
-    const probeMs: number = Math.max(15000, Math.min(idleTimeoutMs, 60000));
-    const probe: SyncAttempt = await runSyncAttempt(store, relationalStore.SyncMode.SYNC_MODE_PULL,
-      (_schedule: number, _code: number) => { }, probeMs, isCurrent);
-    if (probe.finished && probe.code === 0) {
-      lastSyncNotice = '云端已收下本次数据；本地资产标识未回填（CloudKit -1108），不影响云端数据';
-      return okOf(true);
-    }
   }
   lastSyncNotice = '';
   /* 【诊断】把云侧原始 ProgressDetails 附在失败文案后面（API 26 起含 message）。 */
@@ -794,38 +1050,5 @@ export async function statByKind(store: relationalStore.RdbStore): Promise<Store
     return okOf(out);
   } catch (e) {
     return fail<KindStat[]>(`统计失败：${errText(e as Object)}`);
-  }
-}
-
-/** 把一个 kind 的全部单元读出来（清单页展示；不取 Asset 本体）。 */
-export async function listUnits(store: relationalStore.RdbStore,
-  kind: UnitKind): Promise<StoreResult<SyncUnit[]>> {
-  const out: SyncUnit[] = [];
-  try {
-    const rs = await store.querySql(
-      `SELECT unit_id, kind, workspace_id, session_id, version, sha256, bytes, updated_at, metadata `
-      + `FROM ${SYNC_TABLE} WHERE kind = '${String(kind)}' ORDER BY updated_at DESC`);
-    try {
-      while (await rs.goToNextRow()) {
-        out.push({
-          unitId: rs.getString(rs.getColumnIndex('unit_id')),
-          kind: kind,
-          workspaceId: rs.getString(rs.getColumnIndex('workspace_id')),
-          sessionId: rs.getString(rs.getColumnIndex('session_id')),
-          version: rs.getLong(rs.getColumnIndex('version')),
-          sha256: rs.getString(rs.getColumnIndex('sha256')),
-          bytes: rs.getLong(rs.getColumnIndex('bytes')),
-          updatedAt: rs.getLong(rs.getColumnIndex('updated_at')),
-          metadata: rs.getString(rs.getColumnIndex('metadata')),
-          deviceId: rs.getString(rs.getColumnIndex('device_id')),
-          uploadedAt: rs.getLong(rs.getColumnIndex('uploaded_at'))
-        });
-      }
-    } finally {
-      await rs.close();
-    }
-    return okOf(out);
-  } catch (e) {
-    return fail<SyncUnit[]>(`读取清单失败：${errText(e as Object)}`);
   }
 }

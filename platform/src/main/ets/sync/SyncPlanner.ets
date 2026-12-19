@@ -13,11 +13,19 @@
  * 3. **不读、不传凭据**：`.credentials.yaml` 等一律排除，且该判断独立成函数，
  *    便于门禁单独钉住。
  *
+ * ── v2 改造（2026-12-19）───────────────────────────────────────────────
+ * · 会话 `unit_id` 用稳定逻辑键 `session/<wsId>/<encodeSegment(sessionId)>`，一个会话只产出一个单元，
+ *   只取最新规范代际（代际号仍写进 `version` 列与 metadata，不再拼进 key）；
+ * · `updatedAt` 取源文件 mtime（不再由上传时间冒充）；
+ * · 技能只同步**用户自建**（排除内置技能名单），并带 `deviceForm` 平台标记；
+ * · 新增工作区元数据单元 `workspace/<wsId>/meta`（标题、原路径、会话顺序、归档/置顶），
+ *   供另一台设备映射与界面显示；内容走 `inlineContent` 由上传器落临时文件。
+ *
  * @module sync/SyncPlanner
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { buildManifest, SessionEntry, SessionGeneration, SyncManifest } from '../system/SessionSyncScope';
-import { makeUnitId, UnitKind } from './SyncModel';
+import { makeUnitId, UnitKind, canonicalSessionFileName } from './SyncModel';
 
 /** 一个待处理单元的来源描述（**只在内存里用**，不写进云端）。 */
 export interface UnitPlan {
@@ -28,11 +36,21 @@ export interface UnitPlan {
   version: number;
   /** 本机源文件绝对路径（上传时读它；云端不保存这个字段） */
   sourcePath: string;
-  /** 资产文件名（导入时用来还原，不含路径） */
+  /** 资产/元数据里的规范文件名（不含路径） */
   assetName: string;
   /** 给人看的显示名 */
   displayName: string;
   bytes: number;
+  /** schema 2：源文件修改时间（毫秒） */
+  updatedAt: number;
+  /** schema 2：技能的平台形态标记（非技能为空串） */
+  deviceForm: string;
+  /** schema 2：工作区原路径提示（非工作区为空串） */
+  sourceCwd: string;
+  /** schema 2：会话角色（当前为空；保留字段） */
+  role: string;
+  /** 非文件型单元（工作区/插件清单）的内联内容；上传器落成临时文件后再搬运 */
+  inlineContent: string;
 }
 
 /** 计划结果。 */
@@ -98,6 +116,65 @@ export function displayNameOf(projectKey: string): string {
 }
 
 /**
+ * 会话目录名编码（与核心 `dsh-session-persistence-jsonl/format` 的 `encodeSegment` 逐字一致）。
+ * 安全码元 `[A-Za-z0-9._-]` 原样；`.`/`..` 特判；其余码元写成 `~XXXX`（4 位大写十六进制）。
+ */
+export function encodeSegmentOf(raw: string): string {
+  const s: string = String(raw === undefined || raw === null ? '' : raw);
+  if (s.length === 0) {
+    return '';
+  }
+  if (s === '.') {
+    return '~002E';
+  }
+  if (s === '..') {
+    return '~002E~002E';
+  }
+  let out: string = '';
+  for (let i: number = 0; i < s.length; i++) {
+    const code: number = s.charCodeAt(i);
+    const ch: string = String.fromCharCode(code);
+    if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+      out += ch;
+    } else {
+      out += '~' + code.toString(16).toUpperCase().padStart(4, '0');
+    }
+  }
+  return out;
+}
+
+/**
+ * 由 cwd 生成核心会话目录名（与核心 `projectKey(cwd)` 逐字一致）。
+ * `/`、`\`、`:` 折叠成一个 `-`；其余规则同 encodeSegment；前缀 `--`、去首部 `-`、截断 251、后缀 `--`。
+ */
+export function projectKeyOf(cwd: string): string {
+  const s: string = String(cwd === undefined || cwd === null ? '' : cwd);
+  if (s.length === 0) {
+    return '';
+  }
+  let readable: string = '';
+  let separatorRun: boolean = false;
+  for (let i: number = 0; i < s.length; i++) {
+    const code: number = s.charCodeAt(i);
+    const ch: string = String.fromCharCode(code);
+    if (ch === '/' || ch === '\\' || ch === ':') {
+      if (!separatorRun) {
+        readable += '-';
+      }
+      separatorRun = true;
+    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+      readable += ch;
+      separatorRun = false;
+    } else {
+      readable += '~' + code.toString(16).toUpperCase().padStart(4, '0');
+      separatorRun = false;
+    }
+  }
+  const clipped: string = (readable.replace(/^-+/, '') || 'root').slice(0, 251);
+  return `--${clipped}--`;
+}
+
+/**
  * 判断一个路径/文件名是否属于**绝不同步**的那一类。
  *
  * 【为什么集中在一处】这个判断同时被"扫描会话"和"生成计划"用到；
@@ -125,8 +202,21 @@ export function isExcludedPath(name: string): boolean {
   return false;
 }
 
+/** 源文件 mtime（毫秒）；stat 失败退回 0。 */
+function mtimeMsOf(path: string): number {
+  try {
+    const st: fs.Stat = fs.statSync(path);
+    return Math.max(0, Math.floor(st.mtime * 1000));
+  } catch (e) {
+    return 0;
+  }
+}
+
 /**
  * 扫描会话树，生成会话类单元计划。
+ *
+ * 同一会话多个代际时**只取最新规范代际**（代际升序的最后一个），旧代际属格式迁移历史，
+ * 不再各占一行。`unit_id` 不含代际号：`session/<wsId>/<encodeSegment(sessionId)>`。
  *
  * @param sessionsRoot `$DSH_HOME/sessions`
  */
@@ -155,36 +245,43 @@ export function planSessions(sessionsRoot: string): PlanResult {
       out.skipped.push(`跳过 ${pk}（排除面）`);
       continue;
     }
+    if (entry.generations.length === 0) {
+      out.skipped.push(`跳过 ${entry.id}（无规范代际）`);
+      continue;
+    }
     const wsId: string = workspaceIdOf(pk);
     out.workspaces.push({
       workspaceId: wsId,
       projectKey: pk,
       displayName: displayNameOf(pk)
     });
-    for (let g: number = 0; g < entry.generations.length; g++) {
-      const gen: SessionGeneration = entry.generations[g];
-      if (isExcludedPath(gen.path)) {
-        out.skipped.push(`跳过 ${entry.id}/${gen.version}（排除面）`);
-        continue;
-      }
-      /*
-       * 【unitId 的关键段】同一会话的不同代际**各是一个单元**。
-       * 代际是不可变的：v3 存在不代表 v2 可以被覆盖，所以 key 必须带 version。
-       */
-      const key: string = `${entry.id}:v${gen.version}`;
-      out.plans.push({
-        unitId: makeUnitId(UnitKind.SESSION, wsId, key),
-        kind: UnitKind.SESSION,
-        workspaceId: wsId,
-        sessionId: entry.id,
-        version: gen.version,
-        sourcePath: gen.path,
-        /* 资产文件名：会话 id + 代际，导入时可还原成上游的规范文件名 */
-        assetName: `${entry.id}-v${gen.version}.jsonl.zstd`,
-        displayName: `${entry.id.slice(0, 24)} · v${gen.version}`,
-        bytes: gen.bytes
-      });
+    /* buildManifest 已按 version 升序：最后一个是当前最新规范代际 */
+    const latest: SessionGeneration = entry.generations[entry.generations.length - 1];
+    if (isExcludedPath(latest.path)) {
+      out.skipped.push(`跳过 ${entry.id}/${latest.version}（排除面）`);
+      continue;
     }
+    const safeId: string = encodeSegmentOf(entry.id);
+    if (safeId.length === 0) {
+      out.skipped.push(`跳过 ${entry.id}（会话 ID 无法编码）`);
+      continue;
+    }
+    out.plans.push({
+      unitId: makeUnitId(UnitKind.SESSION, wsId, safeId),
+      kind: UnitKind.SESSION,
+      workspaceId: wsId,
+      sessionId: entry.id,
+      version: latest.version,
+      sourcePath: latest.path,
+      assetName: canonicalSessionFileName(latest.version),
+      displayName: `${entry.id.slice(0, 24)} · v${latest.version}`,
+      bytes: latest.bytes,
+      updatedAt: mtimeMsOf(latest.path),
+      deviceForm: '',
+      sourceCwd: '',
+      role: '',
+      inlineContent: ''
+    });
   }
   return out;
 }
@@ -193,9 +290,6 @@ export function planSessions(sessionsRoot: string): PlanResult {
  * 扫描附件目录，生成附件类单元计划。
  *
  * 【为什么附件也要同步】会话里的图片/文件若不在，换设备后会话全是死链。
- *
- * 附件是**内容寻址**的（目录名就是 sha256 前缀），所以 unitId 直接用内容哈希：
- * 同一份内容天然只传一次。
  */
 export function planAttachments(attachmentsRoot: string): PlanResult {
   const out: PlanResult = { plans: [], skipped: [], workspaces: [] };
@@ -214,7 +308,7 @@ export function planAttachments(attachmentsRoot: string): PlanResult {
     return out;
   }
   /* 附件是全局的（不属于某个工作区），统一挂 global */
-  collectFiles(root, root, out, UnitKind.ATTACHMENT, 0);
+  collectFiles(root, root, out, UnitKind.ATTACHMENT, 0, [], '');
   return out;
 }
 
@@ -222,9 +316,10 @@ export function planAttachments(attachmentsRoot: string): PlanResult {
  * 递归收集文件并生成计划（附件/技能共用）。
  *
  * 【为什么限深度】附件目录可能很深；限制层数既防炸栈，也防把意外的深层噪声带进来。
+ * 技能单元会在 `builtinNames` 命中时跳过（内置技能按平台随包分发，不进云端）。
  */
 function collectFiles(root: string, dir: string, out: PlanResult, kind: UnitKind,
-  depth: number): void {
+  depth: number, builtinNames: string[], deviceForm: string): void {
   if (depth > 6) {
     out.skipped.push(`目录过深，跳过：${dir.slice(root.length)}`);
     return;
@@ -244,17 +339,31 @@ function collectFiles(root: string, dir: string, out: PlanResult, kind: UnitKind
     const full: string = `${dir}/${name}`;
     let isDir: boolean = false;
     let size: number = 0;
+    let mtime: number = 0;
     try {
       const st: fs.Stat = fs.statSync(full);
       isDir = st.isDirectory();
       size = st.size;
+      mtime = Math.max(0, Math.floor(st.mtime * 1000));
     } catch (e) {
       out.skipped.push(`无法 stat：${name}`);
       continue;
     }
     if (isDir) {
-      collectFiles(root, full, out, kind, depth + 1);
+      collectFiles(root, full, out, kind, depth + 1, builtinNames, deviceForm);
       continue;
+    }
+    if (kind === UnitKind.SKILL) {
+      let builtin: boolean = false;
+      for (let b: number = 0; b < builtinNames.length; b++) {
+        if (builtinNames[b] === name) {
+          builtin = true;
+          break;
+        }
+      }
+      if (builtin) {
+        continue;
+      }
     }
     /* 相对路径作为 key，保证跨端一致（不含本机前缀） */
     const rel: string = full.slice(root.length + 1);
@@ -265,17 +374,26 @@ function collectFiles(root: string, dir: string, out: PlanResult, kind: UnitKind
       sessionId: '',
       version: 0,
       sourcePath: full,
-      assetName: rel.replace(/\//g, '_'),
+      assetName: rel,
       displayName: rel.slice(-48),
-      bytes: size
+      bytes: size,
+      updatedAt: mtime,
+      deviceForm: kind === UnitKind.SKILL ? deviceForm : '',
+      sourceCwd: '',
+      role: '',
+      inlineContent: ''
     });
   }
 }
 
 /**
  * 扫描技能目录（`$DSH_HOME/skills`，都是 md 小文件）。
+ *
+ * 只同步**用户自建**技能：`builtinNames` 是随包内置技能的文件名清单（由宿主启动时写入
+ * `$DSH_HOME/dshm-builtin-skills.json`），命中的不进入计划；其余带平台形态标记，
+ * 拉取导入时由宿主按本机形态过滤。
  */
-export function planSkills(skillsRoot: string): PlanResult {
+export function planSkills(skillsRoot: string, builtinNames: string[] = [], deviceForm: string = ''): PlanResult {
   const out: PlanResult = { plans: [], skipped: [], workspaces: [] };
   const root: string = String(skillsRoot === undefined ? '' : skillsRoot).trim();
   if (root.length === 0) {
@@ -291,7 +409,133 @@ export function planSkills(skillsRoot: string): PlanResult {
     out.skipped.push('技能目录不可访问');
     return out;
   }
-  collectFiles(root, root, out, UnitKind.SKILL, 0);
+  collectFiles(root, root, out, UnitKind.SKILL, 0, builtinNames, deviceForm);
+  return out;
+}
+
+/**
+ * 读取工作区注册表，生成工作区元数据单元（每工作区一条，`workspace/<wsId>/meta`）。
+ *
+ * 注册表是核心 `workspace` 域的 single 布局 `$DSH_HOME/storages/workspace.json`
+ * （`{version:2, global, tables:{workspaces:{<id>:{path,title,sessionIds,createdAt,updatedAt}}}}`）。
+ * 云侧只保存显示所需的最小信息：标题、原路径（用于对端映射提示）、会话顺序、归档/置顶标记。
+ */
+export function planWorkspaces(sessionsRoot: string, registryPath: string): PlanResult {
+  const out: PlanResult = { plans: [], skipped: [], workspaces: [] };
+  const root: string = String(sessionsRoot === undefined || sessionsRoot === null ? '' : sessionsRoot).trim();
+  const regPath: string = String(registryPath === undefined || registryPath === null ? '' : registryPath).trim();
+  if (root.length === 0 || regPath.length === 0) {
+    return out;
+  }
+  let text: string = '';
+  try {
+    if (!fs.accessSync(regPath)) {
+      return out;
+    }
+    text = fs.readTextSync(regPath);
+  } catch (e) {
+    out.skipped.push('工作区注册表不可读');
+    return out;
+  }
+  let parsed: Record<string, Object> | null = null;
+  try {
+    parsed = JSON.parse(text) as Record<string, Object>;
+  } catch (e) {
+    out.skipped.push('工作区注册表不是合法 JSON');
+    return out;
+  }
+  if (parsed === null || typeof parsed !== 'object') {
+    out.skipped.push('工作区注册表结构异常');
+    return out;
+  }
+  const globalObj: Object | undefined = parsed['global'];
+  const tablesObj: Object | undefined = parsed['tables'];
+  if (globalObj === undefined || globalObj === null || tablesObj === undefined || tablesObj === null) {
+    return out;
+  }
+  const globalRec: Record<string, Object> = globalObj as Record<string, Object>;
+  const tablesRec: Record<string, Object> = tablesObj as Record<string, Object>;
+  const workspacesObj: Object | undefined = tablesRec['workspaces'];
+  if (workspacesObj === undefined || workspacesObj === null) {
+    return out;
+  }
+  const table: Record<string, Object> = workspacesObj as Record<string, Object>;
+  const archivedAll: string[] = readStringArray(globalRec['archivedSessionIds']);
+  const pinnedAll: string[] = readStringArray(globalRec['pinnedSessionIds']);
+  const mtime: number = mtimeMsOf(regPath);
+  const keys: string[] = Object.keys(table);
+  for (let i: number = 0; i < keys.length; i++) {
+    const recObj: Object = table[keys[i]];
+    if (recObj === undefined || recObj === null || typeof recObj !== 'object') {
+      continue;
+    }
+    const rec: Record<string, Object> = recObj as Record<string, Object>;
+    const pathText: string = rec['path'] === undefined ? '' : String(rec['path']);
+    const titleText: string = rec['title'] === undefined ? '' : String(rec['title']);
+    if (pathText.length === 0) {
+      continue;
+    }
+    const pk: string = projectKeyOf(pathText);
+    if (pk.length === 0 || isExcludedPath(pk)) {
+      out.skipped.push(`跳过工作区 ${titleText}（路径非法）`);
+      continue;
+    }
+    const wsId: string = workspaceIdOf(pk);
+    const sessionIds: string[] = readStringArray(rec['sessionIds']);
+    const archived: string[] = [];
+    const pinned: string[] = [];
+    for (let a: number = 0; a < archivedAll.length; a++) {
+      if (sessionIds.indexOf(archivedAll[a]) >= 0) {
+        archived.push(archivedAll[a]);
+      }
+    }
+    for (let p: number = 0; p < pinnedAll.length; p++) {
+      if (sessionIds.indexOf(pinnedAll[p]) >= 0) {
+        pinned.push(pinnedAll[p]);
+      }
+    }
+    const payload: string = '{"schema":1'
+      + ',"title":' + JSON.stringify(titleText.slice(0, 120))
+      + ',"sourceCwd":' + JSON.stringify(pathText.slice(0, 512))
+      + ',"sessionIds":' + JSON.stringify(sessionIds)
+      + ',"archived":' + JSON.stringify(archived)
+      + ',"pinned":' + JSON.stringify(pinned)
+      + '}';
+    out.plans.push({
+      unitId: makeUnitId(UnitKind.WORKSPACE, wsId, 'meta'),
+      kind: UnitKind.WORKSPACE,
+      workspaceId: wsId,
+      sessionId: '',
+      version: 0,
+      sourcePath: '',
+      assetName: 'workspace.json',
+      displayName: titleText.length > 0 ? titleText.slice(0, 48) : displayNameOf(pk),
+      bytes: payload.length,
+      updatedAt: mtime,
+      deviceForm: '',
+      sourceCwd: pathText.slice(0, 512),
+      role: '',
+      inlineContent: payload
+    });
+  }
+  return out;
+}
+
+/** 把任意 JSON 值安全读成字符串数组（过滤非字符串项）。 */
+function readStringArray(value: Object | undefined): string[] {
+  const out: string[] = [];
+  if (value === undefined || value === null) {
+    return out;
+  }
+  if (!Array.isArray(value)) {
+    return out;
+  }
+  const arr: Object[] = value as Object[];
+  for (let i: number = 0; i < arr.length; i++) {
+    if (typeof arr[i] === 'string') {
+      out.push(arr[i] as string);
+    }
+  }
   return out;
 }
 

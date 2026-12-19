@@ -356,6 +356,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-oss-pair.mjs && node tools/check-oss-pair.mjs --self-test
 
+      - name: 门禁 · check-host-switch（远端 DSH 主机注册表/同源代理/传输垫片/主机选择器）
+        if: ${{ !cancelled() }}
+        run: node tools/check-host-switch.mjs
+
       - name: 门禁 · check-uml-terminal（端侧 UML-only：QEMU 已移除 / UML 资产在位 / 命令脚本 UTF-8 locale / 资源分档 · 3 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-uml-terminal.mjs && node tools/check-uml-terminal.mjs --self-test
@@ -563,6 +567,21 @@ jobs:
       - name: 门禁 · check-import-path（路径穿越 · 代际文件名与上游一致）
         if: ${{ !cancelled() }}
         run: node tools/check-import-path.mjs
+      - name: 门禁 · check-sync-update（UPDATE 模式 · 按设备归属删除 · 单次推送 · 对账表）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-update.mjs
+      - name: 门禁 · check-cloud-import（宿主导入：zstd 首帧改写 · 工作区合并 · 不覆盖本机）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cloud-import.mjs
+      - name: 门禁 · check-sync-engine（上传/拉取/导入/登录状态机收敛）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-engine.mjs
+      - name: 门禁 · check-sync-contract（12 列云侧契约自洽）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-contract.mjs
+      - name: 门禁 · check-cloud-sync-plugin（云同步分区与三端壳桥启用态 · 带变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cloud-sync-plugin.mjs --self-test
 
       - name: 自检 · check-bundled-core-rollback
         if: ${{ !cancelled() }}

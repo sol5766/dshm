@@ -138,11 +138,18 @@ FILES.push('dshm-device-control.cjs');
 // 电脑控制 CUA 宿主编排（2026-12-16）：漏掉它 main.js 顶层 require 直接 MODULE_NOT_FOUND。
 FILES.push('dshm-computer-control.cjs');
 FILES.push('dshm-floating.cjs');
+FILES.push('dshm-cloud-import.cjs');
 FILES.push('dshm-remote.cjs');
 FILES.push('dshm-oss-pair.cjs');
 FILES.push('dshm-oss-connect.cjs');
 FILES.push('dshm-oss-host.cjs');
 FILES.push('dshm-oss-plugin-bridge.cjs');
+FILES.push('dshm-host-registry.cjs');
+FILES.push('dshm-oss-host-store.cjs');
+FILES.push('dshm-native-host-store.cjs');
+FILES.push('dshm-host-proxy.cjs');
+FILES.push('dshm-hosts-api.cjs');
+FILES.push('dshm-hosts-overview.cjs');
 FILES.push('dshm-yaml-guard.cjs');
 FILES.push('oss-secure-transport.mjs');
 FILES.push('vendor-qrcode.cjs');

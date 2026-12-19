@@ -92,9 +92,9 @@ import { canPreviewFile, mimeTypeForName, openFileLocation as openFileLocationPi
  * 登录/开关/上传/拉取/导入全部由**这一份**中枢（platform）执行 ——
  * 与 PC / 平板壳共用同一份实现与同一套判定，不存在"平板有、手机没有"。
  */
-import { BrowserSurfaceHost, CloudSyncSettings } from 'platform';
+import { BrowserSurfaceHost, CloudSyncSettings, openCloudBackupSettings } from 'platform';
 import {
-  SyncEngine, SyncEngineState, SyncRoot, encodeCloudState, decideCloudAction, encodeCloudActionReply,
+  SyncEngine, SyncEngineState, SyncRoot, encodeCloudState, hostOriginOf, decideCloudAction, encodeCloudActionReply,
   CloudActionDecision, silentSignIn, SilentSignInKind, fetchAccountDisplayName,
   CLOUD_ACTION_LOGIN, CLOUD_ACTION_SIGNOUT, CLOUD_ACTION_UPLOAD, CLOUD_ACTION_PULL, CLOUD_ACTION_ENABLE,
   CLOUD_ACTION_DISABLE, CLOUD_ACTION_RESTORE
@@ -447,6 +447,51 @@ const BRIDGE_CONTRACT_JS: string = `(function () {
   };
   globalThis.dshmBridge = api;
   globalThis.__DSHM_BRIDGE_CONTRACT__ = api;
+})();`;
+
+/*
+ * 远端主机传输垫片（2026-12-19）：在 DSH 前端 bundle 启动前读取当前主机。
+ *   · 本机：不安装覆盖，沿用默认相对 /api 请求与 /api/remote.mux；
+ *   · 远端：把 __DSH_TRANSPORT__ 指向本机同源代理 /__dshm_remote/<hostId>/，
+ *     上游 ui-workspace / ui-conversation 原生渲染远端工作区、会话与实时流。
+ * 只重写 connection.rpc 的 `/api` 相对路由，不碰本机 DSHM 接口（/dshm-*、__dshm_*）。
+ */
+const HOST_TRANSPORT_SHIM_JS: string = `(function () {
+  try {
+    if (globalThis.__DSHM_HOST_TRANSPORT__) { return; }
+    var id = '';
+    try { id = String(globalThis.sessionStorage && globalThis.sessionStorage.getItem('dshm.activeHostId') || ''); } catch (e) { id = ''; }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return; }
+    var origin = '';
+    try { origin = String(globalThis.location && globalThis.location.origin || ''); } catch (e) { origin = ''; }
+    if (!/^http:\\/\\/127\\.0\\.0\\.1:\\d+$/.test(origin)) { return; }
+    var base = origin + '/__dshm_remote/' + encodeURIComponent(id) + '/';
+    var enabled = { activeHostId: id, base: base };
+    globalThis.__DSHM_HOST_TRANSPORT__ = enabled;
+    var baseFetch = globalThis.fetch.bind(globalThis);
+    var remoteFetch = function (input, init) {
+      var raw = '';
+      if (typeof input === 'string') { raw = input; }
+      else if (input && typeof input.url === 'string') { raw = input.url; }
+      else if (input && typeof input.href === 'string') { raw = input.href; }
+      else { raw = String(input); }
+      if (raw.indexOf('/__dshm_remote/') === 0) { return baseFetch(input, init); }
+      var isLocalApi = raw.indexOf('api/') === 0 || raw.indexOf('/api/') === 0;
+      if (!isLocalApi) { return baseFetch(input, init); }
+      var relative = raw.charAt(0) === '/' ? raw.slice(1) : raw;
+      var target = base + relative;
+      if (typeof Request !== 'undefined' && input instanceof Request) {
+        return baseFetch(new Request(target, input), init);
+      }
+      return baseFetch(target, init);
+    };
+    var transport = globalThis.__DSH_TRANSPORT__ && typeof globalThis.__DSH_TRANSPORT__ === 'object'
+      ? globalThis.__DSH_TRANSPORT__ : {};
+    transport.fetch = remoteFetch;
+    transport.streamBaseUrl = base;
+    transport.__dshmHostTransport = id;
+    globalThis.__DSH_TRANSPORT__ = transport;
+  } catch (e) { /* 垫片失败：回退本机传输 */ }
 })();`;
 
 const PICKER_SHIM_JS: string = `(function () {
@@ -4752,8 +4797,12 @@ struct WebApp {
     /* 设置横置 / 登录引导共用的“当前只有一块可用屏”判据。 */
     ,'platformSingleScreen': (): boolean => this.phone || isFoldableSingleScreen()
     ,'requestSystemBack': (): void => this.requestWebRootBack()
+    /* 直达云备份界面（鸿蒙特性设置 → 云同步）：打开原生云备份面板。 */
+    ,'openCloudSync': (): string => this.openCloudSyncPanel()
+    /* 直达系统「云空间 → 云同步」列表（DSHM 开关所在页）。 */
+    ,'openCloudBackupSettings': (): void => this.openCloudBackupPanel()
     /*
-     * 云同步状态读数（docs/320）：「设置 → 云同步」分区每秒读一次。
+     * 云同步状态读数（docs/320）：鸿蒙特性设置 → 云同步 每秒读一次。
      * 拼 JSON 的口径在 platform 的 `encodeCloudState()` —— 与 PC / 平板壳**逐字同一份**。
      */
     ,'cloudSyncState': (): string => this.cloudSyncStateJson()
@@ -4786,15 +4835,64 @@ struct WebApp {
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       SyncRoot.attach(ctx === undefined || ctx === null ? '' : ctx.filesDir);
-      if (ctx !== undefined && ctx !== null) { SyncEngine.attachAccount(ctx); }
+      if (ctx !== undefined && ctx !== null) {
+        SyncEngine.attachAccount(ctx);
+        SyncEngine.attachHostOrigin(hostOriginOf(this.launchUrl));
+      }
     } catch (e) {
       /* 读不到就留空：分区会显示"尚未统计"，不伪造数字 */
     }
   }
 
   /** 同步状态 JSON（桥 `cloudSyncState`）。 */
+  private openCloudSyncPanel(): string {
+    try {
+      this.attachSyncRoot();
+      this.cloudSyncOpen = true;
+      return 'ok';
+    } catch (e) {
+      return `fail:${e}`;
+    }
+  }
+  private openCloudBackupPanel(): void {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      if (ctx === undefined || ctx === null) {
+        this.showCloudBackupFallback();
+        return;
+      }
+      openCloudBackupSettings(ctx).then((ok: boolean): void => {
+        if (!ok) {
+          this.showCloudBackupFallback();
+        }
+      }).catch((): void => {
+        this.showCloudBackupFallback();
+      });
+    } catch (e) {
+      this.showCloudBackupFallback();
+    }
+  }
+
+  private showCloudBackupFallback(): void {
+    try {
+      this.getUIContext().showAlertDialog({
+        title: '开启云备份',
+        message: '请前往：设置 → 华为账号 → 云空间 → 云同步 → 打开 DSHM 开关。',
+        confirm: {
+          value: '知道了',
+          action: (): void => {
+          }
+        }
+      });
+    } catch (e) {
+      /* 没有 UI 上下文：静默忽略 */
+    }
+  }
+
   private cloudSyncStateJson(): string {
-    return '{"ready":false,"disabled":true,"message":"云同步功能开发中，后续开放"}';
+    this.attachSyncRoot();
+    this.refreshCloudStats();
+    return encodeCloudState();
   }
 
   /**
@@ -4808,7 +4906,54 @@ struct WebApp {
    * @returns `{"ok":…,"message":"…"}`
    */
   private cloudSyncAction(action: string): string {
-    return JSON.stringify({ ok: false, code: 'disabled', message: '云同步功能开发中，后续开放' });
+    try {
+      this.attachSyncRoot();
+      const st: SyncEngineState = SyncEngine.state();
+      const decision: CloudActionDecision = decideCloudAction(action,
+        { signedIn: st.signedIn, enabled: st.enabled, running: SyncEngine.isRunning() });
+      if (!decision.ok) {
+        return encodeCloudActionReply(decision);
+      }
+      switch (action) {
+        case CLOUD_ACTION_LOGIN:
+          /*
+           * 【2026-10-31 修复（docs/323）】**就地静默登录，不打开任何面板**。
+           *
+           * 旧实现在这里置 `cloudSyncOpen = true`，于是点一下登录就整屏盖上
+           * `CloudSyncSettings`（800×min(800,vh-48) + 遮罩），再在面板里静默登录 ——
+           * 用户看到的仍是"跳了个二级菜单"，正是他明确要求去掉的割裂（docs/322 §7）。
+           * 静默授权本来就**不需要界面**：直接调、成功后由状态回流驱动分区刷新。
+           */
+          this.confirmCloudLogin();
+          break;
+        case 'cancel':
+          SyncEngine.cancelCurrent();
+          break;
+        case CLOUD_ACTION_SIGNOUT:
+          SyncEngine.signOut();
+          this.cloudSyncAutoLogin = false;
+          break;
+        case CLOUD_ACTION_ENABLE:
+        case CLOUD_ACTION_DISABLE:
+          this.applyCloudEnabled(action === CLOUD_ACTION_ENABLE);
+          break;
+        case CLOUD_ACTION_UPLOAD:
+        case CLOUD_ACTION_PULL:
+          this.runCloudTask(action);
+          break;
+        case CLOUD_ACTION_RESTORE:
+          /* 逐项勾选在原生面板里做（官方分区没有多选控件） */
+          this.cloudSyncAutoLogin = false;
+          this.cloudSyncOpen = true;
+          break;
+        default:
+          break;
+      }
+      return encodeCloudActionReply(decision);
+    } catch (e) {
+      const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
+      return JSON.stringify({ ok: false, message: '执行失败：' + msg });
+    }
   }
 
   /** 原生朗读入口（2026-11-15）：Web 侧已剥掉 Markdown，ArkTS 只做合成/播放。 */
@@ -5576,6 +5721,8 @@ struct WebApp {
   private pickerShimScripts: Array<ScriptItem> = [
     /* 桥接契约层（2026-11-16）：必须最先注入，供后续垫片/页面统一调用。 */
     { script: BRIDGE_CONTRACT_JS, scriptRules: ['*'] },
+    /* 主机切换传输垫片：必须早于 DSH connection 插件读取 __DSH_TRANSPORT__。 */
+    { script: HOST_TRANSPORT_SHIM_JS, scriptRules: ['*'] },
     /* 应用接续：当前会话上报（见 ACTIVE_SESSION_REPORTER_JS 头注）。 */
     { script: ACTIVE_SESSION_REPORTER_JS, scriptRules: ['*'] },
     { script: PICKER_SHIM_JS, scriptRules: ['*'] },
@@ -7811,7 +7958,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession'],
+            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)

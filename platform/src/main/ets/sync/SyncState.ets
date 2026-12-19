@@ -143,6 +143,16 @@ export function encodeUnits(): string {
   return '{' + parts.join(',') + '}';
 }
 
+/**
+ * 从壳的 launchUrl（`http://127.0.0.1:3120/?token=…`）取宿主回环 origin。
+ * 取不到返回空串（不猜端口）。
+ */
+export function hostOriginOf(launchUrl: string): string {
+  const raw: string = String(launchUrl === undefined || launchUrl === null ? '' : launchUrl).trim();
+  const m: RegExpMatchArray | null = raw.match(/^https?:\/\/[^/?#]+/);
+  return m === null ? '' : m[0];
+}
+
 /** 会话根目录是否已就绪（壳分派动作前用它给"同步目录未就绪"这种早退留余地）。 */
 export function cloudScopeReady(): boolean {
   return SyncEngine.scopeSummary() !== null;

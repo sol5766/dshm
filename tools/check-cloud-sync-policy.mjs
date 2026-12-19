@@ -50,9 +50,8 @@ const ACCOUNT = 'platform/src/main/ets/system/HuaweiCloud.ets';
 const PANEL = 'platform/src/main/ets/view/CloudSyncSettings.ets';
 const STORE = 'platform/src/main/ets/sync/SyncStore.ets';
 const CONTRACT = 'platform/src/main/ets/sync/SyncContract.ets';
-const PLUGIN_SRC = 'hostcore/plugins/dshm-cloud-sync/src/client.src.js';
-const PLUGIN_LIB = 'hostcore/plugins/dshm-cloud-sync/lib/client.js';
-const UI_FILES = [PANEL, PLUGIN_SRC, PLUGIN_LIB];
+const REMOTE_PANEL = 'hostcore/plugins/dshm-remote-pc-entry/lib/client.js';
+const UI_FILES = [PANEL, REMOTE_PANEL];
 const ALL = [...SHELLS, IMPORT, ENGINE, STATE, ACCOUNT, STORE, CONTRACT, ...UI_FILES];
 
 function judgeShell(rel, src) {
@@ -154,7 +153,7 @@ function judgeUi(rel, src) {
     return out;
   }
   /* ④ 三处 UI 都不许再拼 maskedUnionId */
-  if (/subtitle:.*maskedUnionId|hint:.*maskedUnionId|华为账号 \$\{this\.engineState\.maskedUnionId\}/.test(src)) {
+  if (/subtitle:.*maskedUnionId|hint:.*maskedUnionId|desc:.*maskedUnionId|华为账号 .*maskedUnionId|华为账号 \$\{this\.engineState\.maskedUnionId\}/.test(src)) {
     out.push(`[${tag}] 账号显示又退回 ****abcd（脱敏 UnionID）`);
   }
   if (!/accountLabel/.test(src)) {
@@ -294,7 +293,7 @@ const arms = [
       return s.slice(0, at) + s.slice(at).replace("value: '取消'", "value: '关闭'");
     }],
   ['ImportRunner 把"拒绝覆盖"改成"覆盖"', IMPORT,
-    (s) => s.replace("derive(base, UnitOutcome.FAILED, '本机已有内容不同的会话文件（不覆盖）'",
+    (s) => s.replace("derive(base, UnitOutcome.FAILED, '本机已有内容不同的文件（不覆盖）'",
       "derive(base, UnitOutcome.OK, '覆盖本机文件'")],
   ['确认框恢复「不获取资料」的旧承诺（说谎）', SHELLS[0],
     (s) => s.replace('应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；',
@@ -307,7 +306,7 @@ const arms = [
       const at = s.indexOf('aboutToAppear(): void {');
       return s.slice(0, at) + s.slice(at).replace('this.confirmSignIn();', 'this.signIn();');
     }],
-  ['网页插件把账号显示退回 ****abcd', PLUGIN_SRC,
+  ['网页面板把账号显示退回 ****abcd', REMOTE_PANEL,
     (s) => s.replace("'华为账号 ' + (state.accountLabel || '已登录')",
       "'华为账号 ' + state.maskedUnionId")],
   ['HuaweiCloud 越权申请 phone scope', ACCOUNT,

@@ -17,6 +17,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const qrcode = require('./vendor-qrcode.cjs');
 const { syncPluginState } = require('./dshm-oss-plugin-bridge.cjs');
+const hostStore = require('./dshm-oss-host-store.cjs');
+const { getRegistry } = require('./dshm-host-registry.cjs');
 
 const DEFAULT_SERVER = 'https://dsh.r2049.cn';
 const TIMEOUT_MS = 20000;
@@ -150,6 +152,25 @@ function registerOssPair(ctx, options) {
    * 官方 Remote UI（dsh.client）免登录即可见/可连已配对设备。 */
   /* 2026-12-10：只有控制端（扫码）配对需要把凭据同步给官方 Remote；受控端出码由官方 UI 负责。 */
   const syncPlugin = () => { void syncPluginState({ home: path.dirname(dir) }).catch(() => undefined); };
+  /* 2026-12-19：控制端配对完成后，把主机登记到多主机注册表（凭据按主机单独落 0600 文件）。
+   * 旧单主机文件仍保留给旧面板/旧 API 兼容；任何一步失败都不阻断配对本身。 */
+  const recordCompletedClient = (pending, credentials) => {
+    try {
+      if (!pending || !pending.host || !pending.origin || !credentials) return;
+      const binding = hostStore.saveHostBinding(home, {
+        origin: pending.origin,
+        host: pending.host,
+        credentials,
+      });
+      getRegistry(home).upsert({
+        id: binding.hostId,
+        provider: 'oss',
+        remoteDeviceId: binding.host.deviceId,
+        defaultName: hostStore.defaultNameOf(binding.host),
+        lastKnownStatus: 'unknown',
+      });
+    } catch (e) { /* 注册表写入失败不影响旧链路配对 */ }
+  };
   /* 客户端配对完成改为 node 后台轮询（2026-12-10）：面板关闭后 UI 轮询会停，
    * 手机端永远收不到 completed（DSH Go 同样是 App 内后台完成）。 */
   let clientPollTimer = null;
@@ -173,6 +194,7 @@ function registerOssPair(ctx, options) {
          * （真机 2026-12-10：清空后再点连接报“缺少对方 Host 信息”）。 */
         state.client = { ...pending, verificationCode: null, completedAt: Date.now() };
         save();
+        recordCompletedClient(pending, json.credentials);
         stopClientPoll();
         return;
       }
@@ -356,7 +378,11 @@ function registerOssPair(ctx, options) {
     const { status, json } = await postJson(pending.origin + pathName, bodyText, { 'x-dsh-pairing-proof': proof });
     if (status === 404) { state.client = null; save(); return { state: 'expired' }; }
     if (status !== 200 || !json) throw new Error(`查询失败（HTTP ${status}）`);
-    if (json.state === 'completed' && json.credentials) { saveCredentials('client', json.credentials); syncPlugin(); }
+    if (json.state === 'completed' && json.credentials) {
+      saveCredentials('client', json.credentials);
+      syncPlugin();
+      recordCompletedClient(pending, json.credentials);
+    }
     if (['completed', 'failed', 'cancelled', 'expired'].includes(json.state)) {
       if (json.state !== 'completed') state.client = null;
       save();

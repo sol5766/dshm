@@ -41,6 +41,7 @@ import { patchSettingsController } from './lib/settings-controller.mjs';
 import { patchCordisStartup } from './lib/cordis-startup.mjs';
 import { patchPostStartupImports } from './lib/post-startup-imports.mjs';
 import { patchOpenInAppReveal } from './lib/open-in-app-reveal.mjs';
+import { patchWorkspaceRemoteSlot } from './lib/workspace-remote-slot.mjs';
 import { patchTerminalFont } from './lib/terminal-font.mjs';
 import { patchSettingsNoDocumentAction } from './lib/settings-no-doc.mjs';
 import { patchWebCancellation } from './lib/web-cancellation.mjs';
@@ -1228,6 +1229,9 @@ const DSHM_PLUGIN_PACKAGES = [
    * 功能完成后再删 profile 那条 disabled 行即恢复。
    */
   { name: '@deepseek-ai/dshm-remote-pc-entry', dir: 'dshm-remote-pc-entry' },
+  // 主界面主机切换（2026-12-19）：把已配对远端 DSH 主机接进 composer 选项与侧栏标识。
+  // 纯客户端插件，数据走宿主 /dshm-hosts/api/*；页面切主机后由 WebView 传输垫片接管。
+  { name: '@deepseek-ai/dshm-host-switch', dir: 'dshm-host-switch' },
   // 原生朗读/分享动作条（2026-11-15）：纯客户端插件，注册官方
   // `conversation.chat.assistant-actions`；能力在 ArkTS 桥（ReadAloud/ShareBoard）。
   // 见 hostcore/profile/ondevice/cordis.patch.yml ⑬d 与插件头注。
@@ -6299,6 +6303,9 @@ patchPostStartupImports(STAGE);
 // 「在文件夹显示」移动端可用性（2026-11-26）：客户端菜单在 desktop=false 时
 // 改走壳层 __DSHM_BRIDGES__.openFileLocation；纯客户端补丁，不进启动路径。
 patchOpenInAppReveal(STAGE);
+/* 主界面侧栏映射槽位（2026-12-19）：在 WorkspaceBrowser 列表底部加 remoteHosts 子槽位。 */
+if (patchWorkspaceRemoteSlot(STAGE)) log('[pack-core]   侧栏映射槽位补丁：sidebar.workspaces.remoteHosts');
+else log('[pack-core]   侧栏映射槽位补丁已存在（跳过）');
 /* 终端 UI 字体兜底（2026-12-07）：monospace 无中文字形 ⇒ 中文文件名显示为 ?。 */
 patchTerminalFont(STAGE);
 /* 设置页隐藏「打开配置文件」（2026-12-07）：鸿蒙没有可用的外部打开通道。 */

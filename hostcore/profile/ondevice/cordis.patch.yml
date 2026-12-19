@@ -862,6 +862,14 @@
     - id: dshm-remote-pc-entry
       name: '@deepseek-ai/dshm-remote-pc-entry'
 
+# ⑬c3 主界面主机选择器（2026-12-19）
+#
+# 在会话输入区工具行注册「本机 / 远端 DSH 主机」下拉；
+# 数据接口由宿主 /dshm-hosts/api/* 提供，远端切换代理在 /__dshm_remote/*。
+- insert:
+    - id: dshm-host-switch
+      name: '@deepseek-ai/dshm-host-switch'
+
 # ⑬d 原生朗读 / 分享动作条（2026-11-15）
 #
 # 【做什么】在官方助手消息的 `conversation.chat.assistant-actions` 列表槽上放

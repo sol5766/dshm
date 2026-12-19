@@ -146,6 +146,8 @@ export {
   maskAccountLabel
 } from './system/HuaweiCloud';
 export type { Capability, SilentSignInResult, AccountDisplayNameResult } from './system/HuaweiCloud';
+// 云同步依赖的系统「云空间 → 云同步」开关页直达（只跳转，不改系统设置）。
+export { openCloudBackupSettings } from './system/CloudBackupSettings';
 // 【2026-10-29，docs/298 P2】会话同步的**本地清单与打包**（纯离线）。
 // 只扫描 `$DSH_HOME/sessions` 产出清单：排除面显式（cache/cores/临时文件）、
 // 代际版本按上游 `CANONICAL_LOG_FILENAME` 同款判据解析、输出顺序稳定（可 diff）。
@@ -216,12 +218,12 @@ export type { RuntimeFacts, WindowLedgerEntry } from './runtime/RuntimeSingleton
 // 判据（`SyncActions`）与快照口径（`SyncState`）也都只有一处，不可能漂移。
 export { SyncEngine } from './sync/SyncEngine';
 export type { SyncEngineState, SyncScopeSummary } from './sync/SyncEngine';
-export { initialProgress, progressRatio, makeUnitId, encodeMetadata, UNIT_METADATA_SCHEMA, UnitKind } from './sync/SyncModel';
+export { initialProgress, progressRatio, makeUnitId, encodeMetadata, UNIT_METADATA_SCHEMA, UnitKind, UnitOutcome, ReconcileAction, reconcileUnit, canonicalSessionFileName } from './sync/SyncModel';
 export type { TaskProgress, SyncUnit } from './sync/SyncModel';
-export { openStore, statByKind, SYNC_TABLE, enableCloudSync, runCloudSync, stageAsset, upsertUnit } from './sync/SyncStore';
+export { openStore, statByKind, SYNC_TABLE, enableCloudSync, runCloudSync, stageAsset, insertUnit, updateUnit, deleteUnits, loadUnitSnapshot, loadLedger, markSynced, gcSyncAssets } from './sync/SyncStore';
 export type { KindStat } from './sync/SyncStore';
-export { planSessions, planAttachments, planSkills, mergePlans, workspaceIdOf } from './sync/SyncPlanner';
-export type { PlanResult } from './sync/SyncPlanner';
+export { planSessions, planAttachments, planSkills, planWorkspaces, mergePlans, workspaceIdOf, projectKeyOf, encodeSegmentOf } from './sync/SyncPlanner';
+export type { PlanResult, UnitPlan } from './sync/SyncPlanner';
 export { runUpload } from './sync/UploadRunner';
 export { sha256OfFile } from './system/FileDigest';
 export type { UploadReport } from './sync/UploadRunner';
@@ -244,7 +246,7 @@ export {
   encodeCloudActionReply
 } from './sync/SyncActions';
 export type { CloudActionDecision, CloudActionFacts } from './sync/SyncActions';
-export { SyncRoot, encodeCloudState, encodePlugins, encodeUnits, cloudScopeReady } from './sync/SyncState';
+export { SyncRoot, encodeCloudState, encodePlugins, encodeUnits, cloudScopeReady, hostOriginOf } from './sync/SyncState';
 // 云同步的原生面板（官方 LoginPanel 只能渲染在页面里；两个壳共用同一份界面）
 export { CloudSyncSettings } from './view/CloudSyncSettings';
 // 应用内 ArkWeb 浏览器面（browser_* 的端侧后端）：三端共享同一份实现。

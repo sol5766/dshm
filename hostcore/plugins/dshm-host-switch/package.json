@@ -1,0 +1,33 @@
+{
+  "name": "@deepseek-ai/dshm-host-switch",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 端侧插件：主界面主机选择器（本机 / 已配对远端 DSH 主机）与切换提示。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  }
+}

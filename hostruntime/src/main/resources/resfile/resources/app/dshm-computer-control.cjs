@@ -1093,10 +1093,8 @@ function registerComputerControl(ctx, options) {
       if (request.method !== 'GET') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
       try {
         const settings = loadSettings();
-        // 打开面板/状态查询时按需拉起 :cua（写 start.request，不写权限请求，不弹授权框）。
-        if (supported && readToken().length === 0 && Date.now() - state.lastWakeWriteAt > 2000) {
-          try { writeStartRequest(); } catch { /* ignore */ }
-        }
+        // 状态查询只读：不在这里拉起 :cua，避免打开「设备与连接」时闪出透明执行端窗口。
+        // 仅在用户明确开启/点「去开启权限」或执行电脑控制工具时才由 waitForToken 写 start.request。
         // 已开启但任一权限被撤销 ⇒ 自动关闭（不自动重开）并给出一次性提示。
         let notice = '';
         const status = readStatus();

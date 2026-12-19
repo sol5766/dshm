@@ -28,21 +28,23 @@ const crypto = require('node:crypto');
  * 受控端与控制端经配对钉死身份，此处不再收窄（流端点另有 STREAM_ALLOWLIST）。 */
 const CALL_ALLOWLIST = new Set([
   '$events', '$events/result',
-  'agentPresets/list', 'agentPresets/read', 'agentPresets/select', 'agentTeams/setEnabled',
+  'agentPresets/list', 'agentPresets/read', 'agentPresets/select', 'agentPresets/composed', 'agentTeams/setEnabled',
   'commands/execute', 'commands/list',
   'cotTranslation/limits', 'cotTranslation/translate',
   'credentials/describe', 'credentials/set', 'credentials/unset',
   'directoryPicker/list', 'directoryPicker/createDirectory',
   'dsBot/call', 'dsBot/feed',
   'fileReferences/list',
-  'goals/clear', 'goals/complete', 'goals/create', 'goals/edit', 'goals/pause', 'goals/resume',
+  'goals/clear', 'goals/complete', 'goals/create', 'goals/edit', 'goals/get', 'goals/pause', 'goals/resume',
   'job/list', 'job/follow', 'job/kill',
   'llm/discoverModels', 'llm/listConfigurableProviders', 'llm/listProviders',
+  'models/catalog', 'models/initializeDefaultModel',
+  'execHostOption/clearSelection', 'execHostOption/listDirectories', 'execHostOption/setSelection', 'execHostOption/state',
   'messageFeedback/delete', 'messageFeedback/list', 'messageFeedback/put',
   'pluginInventory/list',
   'pluginManager/listBundles', 'pluginManager/listPlugins', 'pluginManager/listVersions',
   'pluginManager/readBundleDetail', 'pluginManager/setBundleEnabled', 'pluginManager/setPluginEnabled', 'pluginManager/updateBundle',
-  'permissionPresets/catalog',
+  'permissionPresets/catalog', 'permissionPresets/set',
   'schedule/list', 'schedule/catalog', 'schedule/history', 'schedule/create', 'schedule/update',
   'schedule/delete', 'schedule/deleteInactive', 'schedule/deliveryLimits', 'schedule/edit', 'schedule/run',
   'fileUploads/upload',
@@ -50,25 +52,26 @@ const CALL_ALLOWLIST = new Set([
   'session/create', 'session/follow', 'session/fork', 'session/list', 'session/events',
   'session/modelCatalog', 'session/page', 'session/prompt', 'session/projections',
   'session/initializeDefaultModel', 'session/workspacePathApplications', 'session/rename',
-  'session/search', 'session/selectModel', 'session/updateQueue',
+  'session/search', 'session/selectModel', 'session/state', 'session/wait', 'session/updateQueue',
   'remoteAccess/follow',
   'sessionReferenceResolver/candidates',
-  'settings/describe', 'settings/mutate', 'settings/replace', 'settings/update',
+  'settings/describe', 'settings/mutate', 'settings/replace', 'settings/update', 'settings/openSettingsDocument',
   'skills/list',
   'subagents/interruptByParent', 'subagents/list', 'subagents/prompt',
-  'userQuestions/answer', 'userQuestions/attachWait',
+  'userQuestions/answer', 'userQuestions/attachWait', 'userQuestions/holdTimeout', 'userQuestions/watchTimeout',
   'speech/catalog', 'speech/transcribe', 'speech/follow', 'speech/prepare', 'speech/configure', 'speech/cancelPreparation',
   'workspaceFiles/list', 'workspaceFiles/stat', 'workspaceFiles/read', 'workspaceFiles/readBytes',
   'workspaceFiles/readAll', 'workspaceFiles/readRelated', 'workspaceFiles/search', 'workspaceFiles/changes',
   'officeKit/render', 'officeKit/generation', 'officeToPdf/render', 'officeToPdf/generation',
   'toolResults/watch',
-  'workspace/archiveSession', 'workspace/create', 'workspace/delete', 'workspace/follow',
+  'workspace/archiveAllSessions', 'workspace/archiveSession', 'workspace/create', 'workspace/delete', 'workspace/follow',
   'workspace/insertBefore', 'workspace/insertSessionBefore', 'workspace/rename',
   'workspace/unarchiveSession', 'workspace/initializeDefault', 'workspace/pinSession', 'workspace/unpinSession',
 ]);
 /* 流端点（openWireStream）：客户端实际打开的流集合。 */
 const STREAM_ALLOWLIST = new Set([
-  '$events', 'session/control', 'session/follow', 'job/follow', 'remoteAccess/follow',
+  '$events', 'session/control', 'session/follow', 'session/observeEvent', 'session/observeProjections',
+  'session/observeState', 'job/follow', 'remoteAccess/follow',
   'workspace/follow', 'workspaceFiles/changes', 'speech/follow', 'toolResults/watch',
 ]);
 const MAX_PENDING_RPC = 128;
@@ -190,6 +193,7 @@ class OssHostControl {
     this.credentials = options.credentials; // {device:{deviceId}, tokens:{...}}（可变，随刷新更新）
     this.peerInfo = options.peerInfo; // 钉死的对端 mobile {deviceId, name, identityKey, platform}
     this.gateway = options.gateway; // typertGateway 原生服务
+    this.hostInfo = typeof options.hostInfo === 'function' ? options.hostInfo : null;
     this.refreshAccessToken = typeof options.refreshAccessToken === 'function' ? options.refreshAccessToken : null;
     this.needsTokenRefresh = false;
     this.onState = options.onState || (() => {});
@@ -806,8 +810,21 @@ class OssHostControl {
         const endpoint = isRecord(params) ? params.endpoint : undefined;
         const payload = isRecord(params) ? params.payload : undefined;
         if (typeof endpoint !== 'string' || endpoint.length === 0) throw new RpcError('INVALID_MESSAGE', 'The RPC endpoint is invalid.');
-        if (!CALL_ALLOWLIST.has(endpoint)) throw new RpcError('METHOD_NOT_ALLOWED', 'The requested Harness Remote endpoint is not allowed.');
         if (!isRecord(payload) || !isRecord(payload.args)) throw new RpcError('INVALID_MESSAGE', 'The RPC payload is invalid.');
+        /* DSHM 扩展只读端点：给主界面主机切换做兼容性/显示名握手（不暴露路径/密钥）。 */
+        if (endpoint === 'dshmHostInfo') {
+          const info = this.hostInfo !== null ? this.hostInfo() : null;
+          return {
+            ok: true,
+            value: isRecord(info) ? info : {
+              protocolVersion: 1,
+              name: String(this.peerInfo && this.peerInfo.name ? '' : ''),
+              coreVersion: '',
+              capabilities: ['session', 'workspace', 'stream'],
+            },
+          };
+        }
+        if (!CALL_ALLOWLIST.has(endpoint)) throw new RpcError('METHOD_NOT_ALLOWED', 'The requested Harness Remote endpoint is not allowed.');
         const controller = new AbortController();
         const onPeerAbort = () => controller.abort(tunnel.peerAbort.signal.reason);
         if (tunnel.peerAbort.signal.aborted) controller.abort(tunnel.peerAbort.signal.reason);
@@ -1061,12 +1078,31 @@ function registerOssHost(ctx, options) {
       Object.assign(tokensRef, json); // OssHostControl 持有同一 tokens 对象
       return json.accessToken;
     };
+    let deviceName = '';
+    try {
+      deviceName = os.hostname && os.hostname() !== 'localhost' ? os.hostname() : '';
+    } catch (e) { deviceName = ''; }
+    if (deviceName.length === 0) deviceName = String(opts.deviceName || process.env.DSHM_DEVICE_NAME || 'DSHM');
+    let coreVersion = '';
+    try {
+      const coreMeta = readJson(path.join(path.dirname(CORE_MODULES), 'dshm-core.json'));
+      if (coreMeta && typeof coreMeta.coreVersion === 'string') coreVersion = coreMeta.coreVersion;
+    } catch (e) { coreVersion = ''; }
+    if (coreVersion.length === 0) coreVersion = String(process.env.DSHM_CORE_VERSION || '');
+    const hostInfo = () => ({
+      protocolVersion: 1,
+      name: deviceName,
+      coreVersion,
+      capabilities: ['session', 'workspace', 'stream'],
+      deviceId: identity.deviceId,
+    });
     control = new OssHostControl({
       origin: peerInfo.origin,
       identity: { deviceId: identity.deviceId, publicKey: identity.publicKey, rawPrivate },
       credentials: { device: hostCredentials.device, tokens: hostCredentials.tokens },
       peerInfo: { deviceId: mobile.deviceId, identityKey: mobile.identityKey, name: mobile.name || '' },
       gateway,
+      hostInfo,
       refreshAccessToken,
       onState: persistState,
       log,

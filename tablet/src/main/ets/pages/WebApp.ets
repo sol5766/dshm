@@ -95,14 +95,14 @@ import { AboutPanel } from '../view/AboutPanel';
 // 碰一碰接收（2026-11-16，docs/418）：手机轻触本机屏幕 → Share Kit 沙箱接收 →
 // base64 推进官方输入框。仅 PC 档（desktopForced）注册，平板不启用，手机端是发送方。
 import { KnockShareReceiver, KnockFile } from '../system/KnockShareReceiver';
-import { BrowserSurfaceHost, CloudSyncSettings } from 'platform';
+import { BrowserSurfaceHost, CloudSyncSettings, openCloudBackupSettings } from 'platform';
 /*
  * 云同步（2026-10-30，docs/320）：中枢已搬到 platform，与手机壳**共用一份**。
  * 本壳只保留"取上下文 → 挂目录"与"按判定去执行"这两件壳职责。
  */
 import {
   SyncEngine, SyncEngineState,
-  SyncRoot, encodeCloudState, decideCloudAction, encodeCloudActionReply, CloudActionDecision,
+  SyncRoot, encodeCloudState, hostOriginOf, decideCloudAction, encodeCloudActionReply, CloudActionDecision,
   silentSignIn, SilentSignInKind, fetchAccountDisplayName,
   CLOUD_ACTION_LOGIN, CLOUD_ACTION_SIGNOUT, CLOUD_ACTION_UPLOAD, CLOUD_ACTION_PULL, CLOUD_ACTION_ENABLE,
   CLOUD_ACTION_DISABLE, CLOUD_ACTION_RESTORE
@@ -564,6 +564,51 @@ const BRIDGE_CONTRACT_JS: string = `(function () {
   };
   globalThis.dshmBridge = api;
   globalThis.__DSHM_BRIDGE_CONTRACT__ = api;
+})();`;
+
+/*
+ * 远端主机传输垫片（2026-12-19）：在 DSH 前端 bundle 启动前读取当前主机。
+ *   · 本机：不安装覆盖，沿用默认相对 /api 请求与 /api/remote.mux；
+ *   · 远端：把 __DSH_TRANSPORT__ 指向本机同源代理 /__dshm_remote/<hostId>/，
+ *     上游 ui-workspace / ui-conversation 原生渲染远端工作区、会话与实时流。
+ * 只重写 connection.rpc 的 `/api` 相对路由，不碰本机 DSHM 接口（/dshm-*、__dshm_*）。
+ */
+const HOST_TRANSPORT_SHIM_JS: string = `(function () {
+  try {
+    if (globalThis.__DSHM_HOST_TRANSPORT__) { return; }
+    var id = '';
+    try { id = String(globalThis.sessionStorage && globalThis.sessionStorage.getItem('dshm.activeHostId') || ''); } catch (e) { id = ''; }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return; }
+    var origin = '';
+    try { origin = String(globalThis.location && globalThis.location.origin || ''); } catch (e) { origin = ''; }
+    if (!/^http:\\/\\/127\\.0\\.0\\.1:\\d+$/.test(origin)) { return; }
+    var base = origin + '/__dshm_remote/' + encodeURIComponent(id) + '/';
+    var enabled = { activeHostId: id, base: base };
+    globalThis.__DSHM_HOST_TRANSPORT__ = enabled;
+    var baseFetch = globalThis.fetch.bind(globalThis);
+    var remoteFetch = function (input, init) {
+      var raw = '';
+      if (typeof input === 'string') { raw = input; }
+      else if (input && typeof input.url === 'string') { raw = input.url; }
+      else if (input && typeof input.href === 'string') { raw = input.href; }
+      else { raw = String(input); }
+      if (raw.indexOf('/__dshm_remote/') === 0) { return baseFetch(input, init); }
+      var isLocalApi = raw.indexOf('api/') === 0 || raw.indexOf('/api/') === 0;
+      if (!isLocalApi) { return baseFetch(input, init); }
+      var relative = raw.charAt(0) === '/' ? raw.slice(1) : raw;
+      var target = base + relative;
+      if (typeof Request !== 'undefined' && input instanceof Request) {
+        return baseFetch(new Request(target, input), init);
+      }
+      return baseFetch(target, init);
+    };
+    var transport = globalThis.__DSH_TRANSPORT__ && typeof globalThis.__DSH_TRANSPORT__ === 'object'
+      ? globalThis.__DSH_TRANSPORT__ : {};
+    transport.fetch = remoteFetch;
+    transport.streamBaseUrl = base;
+    transport.__dshmHostTransport = id;
+    globalThis.__DSH_TRANSPORT__ = transport;
+  } catch (e) { /* 垫片失败：回退本机传输 */ }
 })();`;
 
 const PICKER_SHIM_JS: string = `(function () {
@@ -5328,6 +5373,8 @@ struct WebApp {
      * 其余为拒绝原因（与其它桥保持同一契约）。
      */
     ,'openCloudSync': (): string => this.openCloudSyncPanel()
+    /* 直达系统「云空间 → 云同步」列表（DSHM 开关所在页）。 */
+    ,'openCloudBackupSettings': (): void => this.openCloudBackupPanel()
     /*
      * 云同步状态读数（2026-10-30，docs/319）。
      *
@@ -5430,7 +5477,10 @@ struct WebApp {
    * 赋值，重复调用无副作用，所以干脆每次取状态都挂一遍。
    */
   private cloudSyncStateJson(): string {
-    return '{"ready":false,"disabled":true,"message":"云同步功能开发中，后续开放"}';
+    this.attachSyncRoot();
+    /* 清单统计（会话/附件/技能/插件）由同步表聚合，缓存在 SyncEngine；这里顺手刷一次 */
+    this.refreshCloudStats();
+    return encodeCloudState();
   }
 
   /**
@@ -5443,7 +5493,54 @@ struct WebApp {
    * @returns `{"ok":true|false,"message":"…"}`；被拒时 message 是给用户看的原因
    */
   private cloudSyncAction(action: string): string {
-    return JSON.stringify({ ok: false, code: 'disabled', message: '云同步功能开发中，后续开放' });
+    try {
+      this.attachSyncRoot();
+      const st: SyncEngineState = SyncEngine.state();
+      const decision: CloudActionDecision = decideCloudAction(action,
+        { signedIn: st.signedIn, enabled: st.enabled, running: SyncEngine.isRunning() });
+      if (!decision.ok) {
+        return encodeCloudActionReply(decision);
+      }
+      switch (action) {
+        case CLOUD_ACTION_LOGIN:
+          /*
+           * 【2026-10-31 修复（docs/323）】**就地静默登录，不打开任何面板**。
+           * 与手机壳同一口径：静默授权不需要界面，旧写法（置 cloudSyncOpen）会整屏盖面板，
+           * 与用户「直接在设置 UI 里面完成」的要求相悖。
+           */
+          this.confirmCloudLogin();
+          break;
+        case 'cancel':
+          SyncEngine.cancelCurrent();
+          break;
+        case CLOUD_ACTION_SIGNOUT:
+          SyncEngine.signOut();
+          this.cloudSyncAutoLogin = false;
+          break;
+        case CLOUD_ACTION_ENABLE:
+        case CLOUD_ACTION_DISABLE:
+          this.applyCloudEnabled(action === CLOUD_ACTION_ENABLE);
+          break;
+        case CLOUD_ACTION_UPLOAD:
+        case CLOUD_ACTION_PULL:
+          this.runCloudTask(action);
+          break;
+        case CLOUD_ACTION_RESTORE:
+          /*
+           * 插件恢复要逐项勾选，官方 React 分区里没有现成的多选控件 ⇒
+           * 落到原生面板的「插件」分组（那里有完整闭环）；登录已在手，不必再点登录。
+           */
+          this.cloudSyncAutoLogin = false;
+          this.cloudSyncOpen = true;
+          break;
+        default:
+          break;
+      }
+      return encodeCloudActionReply(decision);
+    } catch (e) {
+      const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
+      return JSON.stringify({ ok: false, message: '执行失败：' + msg });
+    }
   }
 
   /**
@@ -5662,7 +5759,47 @@ struct WebApp {
   }
 
   private openCloudSyncPanel(): string {
-    return 'disabled';
+    try {
+      this.attachSyncRoot();
+      this.cloudSyncOpen = true;
+      return 'ok';
+    } catch (e) {
+      return `fail:${e}`;
+    }
+  }
+  private openCloudBackupPanel(): void {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      if (ctx === undefined || ctx === null) {
+        this.showCloudBackupFallback();
+        return;
+      }
+      openCloudBackupSettings(ctx).then((ok: boolean): void => {
+        if (!ok) {
+          this.showCloudBackupFallback();
+        }
+      }).catch((): void => {
+        this.showCloudBackupFallback();
+      });
+    } catch (e) {
+      this.showCloudBackupFallback();
+    }
+  }
+
+  private showCloudBackupFallback(): void {
+    try {
+      this.getUIContext().showAlertDialog({
+        title: '开启云备份',
+        message: '请前往：设置 → 华为账号 → 云空间 → 云同步 → 打开 DSHM 开关。',
+        confirm: {
+          value: '知道了',
+          action: (): void => {
+          }
+        }
+      });
+    } catch (e) {
+      /* 没有 UI 上下文：静默忽略 */
+    }
   }
   /**
    * 把会话根目录注入同步中枢，让设置页能显示"待同步 N 个会话"。
@@ -5769,7 +5906,10 @@ struct WebApp {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       /* 路径口径在 platform 的 SyncRoot 里只写一次（与手机壳共用，docs/320） */
       SyncRoot.attach(ctx === undefined || ctx === null ? '' : ctx.filesDir);
-      if (ctx !== undefined && ctx !== null) { SyncEngine.attachAccount(ctx); }
+      if (ctx !== undefined && ctx !== null) {
+        SyncEngine.attachAccount(ctx);
+        SyncEngine.attachHostOrigin(hostOriginOf(this.launchUrl));
+      }
     } catch (e) {
       /* 读不到就留空：设置页会显示"尚未统计"，不伪造数字 */
     }
@@ -6329,6 +6469,8 @@ struct WebApp {
   private pickerShimScripts: Array<ScriptItem> = [
     /* 桥接契约层（2026-11-16）：必须最先注入，供后续垫片/页面统一调用。 */
     { script: BRIDGE_CONTRACT_JS, scriptRules: ['*'] },
+    /* 主机切换传输垫片：必须早于 DSH connection 插件读取 __DSH_TRANSPORT__。 */
+    { script: HOST_TRANSPORT_SHIM_JS, scriptRules: ['*'] },
     /* 应用接续：当前会话上报（见 ACTIVE_SESSION_REPORTER_JS 头注）。 */
     { script: ACTIVE_SESSION_REPORTER_JS, scriptRules: ['*'] },
     { script: PICKER_SHIM_JS, scriptRules: ['*'] },
@@ -9308,7 +9450,7 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'onThemeMode', 'titleButtonInset', 'tabletSafeArea', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+            methodList: ['startPick', 'onThemeMode', 'titleButtonInset', 'tabletSafeArea', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)

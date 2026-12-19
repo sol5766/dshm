@@ -86,7 +86,7 @@ export interface SyncUnit {
 }
 
 /** `metadata` 的 schema 号；改形状必须 +1，旧端读到未知版本要拒绝而不是硬解。 */
-export const UNIT_METADATA_SCHEMA: number = 1;
+export const UNIT_METADATA_SCHEMA: number = 2;
 
 /** `metadata` 解出来之后的可选字段（缺失即不认识，按空处理）。 */
 export interface UnitMetadata {
@@ -97,6 +97,12 @@ export interface UnitMetadata {
   fileName: string;
   /** 会话格式代际（上游 v0..v4）；非会话类为 -1 */
   formatVersion: number;
+  /** schema 2：设备形态（desktop / phone / tablet / foldable）；技能按它过滤 */
+  deviceForm?: string;
+  /** schema 2：工作区记录的原路径提示（仅工作区单元使用） */
+  sourceCwd?: string;
+  /** schema 2：会话角色（main / subagent），当前仅记录不参与判定 */
+  role?: string;
 }
 
 /** 构造 metadata JSON（**只放白名单字段**，防止误把本机路径写进去）。 */
@@ -105,7 +111,10 @@ export function encodeMetadata(m: UnitMetadata): string {
     `{"schema":${UNIT_METADATA_SCHEMA}`
     + `,"displayName":${JSON.stringify(asText(m.displayName).slice(0, 120))}`
     + `,"fileName":${JSON.stringify(asText(m.fileName).slice(0, 120))}`
-    + `,"formatVersion":${Number.isFinite(m.formatVersion) ? Math.trunc(m.formatVersion) : -1}}`;
+    + `,"formatVersion":${Number.isFinite(m.formatVersion) ? Math.trunc(m.formatVersion) : -1}`
+    + `,"deviceForm":${JSON.stringify(asText(m.deviceForm).slice(0, 24))}`
+    + `,"sourceCwd":${JSON.stringify(asText(m.sourceCwd).slice(0, 512))}`
+    + `,"role":${JSON.stringify(asText(m.role).slice(0, 32))}}`;
   return obj;
 }
 
@@ -131,8 +140,10 @@ export function decodeMetadata(raw: string): UnitMetadata | null {
   }
   const schema: number = typeof parsed['schema'] === 'number' ? parsed['schema'] as number : -1;
   if (schema !== UNIT_METADATA_SCHEMA) {
-    /* 未知 schema ⇒ 明确"不认识"，绝不猜字段含义 */
-    return null;
+    /* schema 1 是上一版：字段更少，按缺省解析；其余未知 schema 明确"不认识"，绝不猜字段含义 */
+    if (schema !== 1) {
+      return null;
+    }
   }
   const fv: number = typeof parsed['formatVersion'] === 'number'
     ? parsed['formatVersion'] as number : -1;
@@ -140,7 +151,10 @@ export function decodeMetadata(raw: string): UnitMetadata | null {
     schema: schema,
     displayName: asText(parsed['displayName']),
     fileName: asText(parsed['fileName']),
-    formatVersion: fv
+    formatVersion: fv,
+    deviceForm: asText(parsed['deviceForm']),
+    sourceCwd: asText(parsed['sourceCwd']),
+    role: asText(parsed['role'])
   };
 }
 
@@ -233,7 +247,8 @@ export enum UnitOutcome {
   PENDING = 'pending',
   OK = 'ok',
   SKIPPED = 'skipped',
-  FAILED = 'failed'
+  FAILED = 'failed',
+  CONFLICT = 'conflict'
 }
 
 /**
@@ -407,4 +422,75 @@ export function setDeviceId(id: string): void {
 /** 当前设备标识；尚未初始化时返回 `unknown`（不会崩，但云端会显示 unknown）。 */
 export function deviceIdNow(): string {
   return DEVICE_ID_CACHE.length > 0 ? DEVICE_ID_CACHE : 'unknown';
+}
+
+
+// ───────────────────────── ⑥ 全量对账（按设备归属）─────────────────────────
+
+/**
+ * 上传对账的结果动作。
+ *
+ * 规则见规划 §6.4：本机是唯一会写入的行归属方（`device_id`），
+ * 只删除/覆盖本机写过的行；其他设备的行永远只读。
+ */
+export enum ReconcileAction {
+  /** 本机有、同步表无 → 新增 */
+  ADD = 'add',
+  /** 本机有变化，云端自上次同步后未被其他设备改过 → 更新 */
+  UPDATE = 'update',
+  /** 两边一致或无事可做 → 跳过 */
+  SKIP = 'skip',
+  /** 本机已无、且该行归属本机 → 删除 */
+  DELETE = 'delete',
+  /** 本机与云端都被改过 → 冲突，不覆盖 */
+  CONFLICT = 'conflict',
+  /** 本机未改、云端已被其他设备更新 → 不上传，提示可拉取 */
+  PULL_NEWER = 'pull_newer'
+}
+
+/**
+ * 全量对账判定（纯函数）。
+ *
+ * @param localSha 本机当前内容的 sha256（空串 = 本机没有该项）
+ * @param remoteSha 同步表该行的 sha256（空串 = 表里没有）
+ * @param ledgerSha 本机上次同步确认过的摘要（空串 = 从未同步过）
+ * @param remoteDeviceId 同步表该行的 device_id
+ * @param myDeviceId 本机 device_id
+ */
+export function reconcileUnit(localSha: string, remoteSha: string, ledgerSha: string,
+  remoteDeviceId: string, myDeviceId: string): ReconcileAction {
+  const l: string = asText(localSha).trim().toLowerCase();
+  const r: string = asText(remoteSha).trim().toLowerCase();
+  const g: string = asText(ledgerSha).trim().toLowerCase();
+  const rd: string = asText(remoteDeviceId).trim();
+  const md: string = asText(myDeviceId).trim();
+  if (l.length === 0) {
+    if (r.length === 0) {
+      return ReconcileAction.SKIP;
+    }
+    /* 本机已无该项：只删除本机自己上传的行，其他设备的行只读 */
+    return (rd.length > 0 && md.length > 0 && rd === md) ? ReconcileAction.DELETE : ReconcileAction.SKIP;
+  }
+  if (r.length === 0) {
+    return ReconcileAction.ADD;
+  }
+  if (l === r) {
+    return ReconcileAction.SKIP;
+  }
+  const localChanged: boolean = l !== g;
+  const remoteChangedByOther: boolean = r !== g && rd !== md;
+  if (localChanged) {
+    return remoteChangedByOther ? ReconcileAction.CONFLICT : ReconcileAction.UPDATE;
+  }
+  return ReconcileAction.PULL_NEWER;
+}
+
+/**
+ * 会话代际的规范文件名（与核心 `dsh-session-format` 的 `sessionFormatLogFilename` 一致）。
+ * v0 → session.jsonl；vN → session.vN.jsonl；压缩后缀另加 `.zstd`。
+ */
+export function canonicalSessionFileName(version: number): string {
+  const v: number = Number.isFinite(version) ? Math.trunc(version) : 0;
+  const stem: string = v <= 0 ? 'session.jsonl' : `session.v${v}.jsonl`;
+  return `${stem}.zstd`;
 }

@@ -26,7 +26,7 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     var labels = items.map(function (item) {
       // The shortcut and decorative glyphs are separate from the item label.
       var label = item.querySelector('span[class*="itemLabel"]');
-      return label ? label.textContent.trim() : '';
+      return label ? label.textContent.trim() : String(item.textContent || '').trim();
     });
     if (labels.some(function (label) { return !label || label.length > 80; }) ||
       new Set(labels).size !== labels.length) { return null; }
@@ -44,7 +44,8 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     item.setAttribute('role', 'menuitem');
     item.setAttribute('data-dshm-about', '');
     var label = document.createElement('span');
-    label.className = last.querySelector('span[class*="itemLabel"]').className;
+    var lastLabel = last.querySelector('span[class*="itemLabel"]') || last.querySelector('span');
+    if (lastLabel) { label.className = lastLabel.className; }
     label.textContent = '关于DSHM';
     // 克隆原菜单图标容器，换成信息圆环图标，保持与设置/反馈/登录同一视觉体系。
     var sourceIcon = menu.items[0].querySelector('svg');
@@ -68,6 +69,11 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     last.after(item);
   }
 
+  /*
+   * 菜单出现时机由官方 React 决定：平板宽侧栏 + 系统材质下可能比手机慢几帧，
+   * 旧值 4 帧（约 64ms）会把「关于DSHM」漏掉。这里给足 ~1s 的观察窗口，且不再要求
+   * 触发器必须位于 .dshm-sbcol 内（平板档布局/签名可能与手机不同）。
+   */
   function whenOpen(trigger, before, visit, frames) {
     requestAnimationFrame(function () {
       if (!trigger.isConnected) { return; }
@@ -80,7 +86,7 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
   document.addEventListener('click', function (event) {
     if (!event.isTrusted || active || !(event.target instanceof Element)) { return; }
     var trigger = event.target.closest(triggerSelector);
-    if (!trigger || !trigger.closest('.dshm-sbcol') || trigger.getAttribute('aria-expanded') !== 'false') { return; }
+    if (!trigger || trigger.getAttribute('aria-expanded') !== 'false') { return; }
     var b = window.__DSHM_BRIDGES__;
     if (!b || (typeof b.openWebAccountMenu !== 'function' && typeof b.openProjectAbout !== 'function')) { return; }
     var before = Array.from(document.querySelectorAll(menuSelector));
@@ -99,7 +105,7 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
       if (!accepted) { addAbout(trigger, menu); return; }
       active = { id: id, trigger: trigger, menu: menu, visibility: menu.node.style.visibility };
       menu.node.style.visibility = 'hidden';
-    }, 4);
+    }, 90);
   }, true);
 
   window.__DSHM_ACCOUNT_MENU__ = {
@@ -123,13 +129,13 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
       var before = Array.from(document.querySelectorAll(menuSelector));
       entry.trigger.click();
       if (action === -2) {
-        whenOpen(entry.trigger, before, function (menu) { addAbout(entry.trigger, menu); }, 4);
+        whenOpen(entry.trigger, before, function (menu) { addAbout(entry.trigger, menu); }, 90);
       } else if (action >= 0) {
         whenOpen(entry.trigger, before, function (menu) {
           if (requestId === id && menu.labels.join('\\n') === entry.menu.labels.join('\\n') && menu.items[action]) {
             menu.items[action].click();
           }
-        }, 4);
+        }, 90);
       }
     }
   };

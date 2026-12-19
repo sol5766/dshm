@@ -57,15 +57,17 @@ struct SettingGroup {
     Column({ space: Sp.S }) {
       Text(this.title)
         .fontSize(Fs.SECONDARY)
-        .fontColor($r('sys.color.font_secondary'))
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('sys.color.font_primary'))
         .width('100%')
-        .padding({ left: Sp.L })
+        .padding({ left: Sp.XS })
       Column() {
         this.content();
       }
       .width('100%')
       .backgroundColor($r('sys.color.background_secondary'))
-      .borderRadius(Radius.M)
+      .borderRadius(Radius.L)
+      .border({ width: 0.5, color: $r('sys.color.comp_divider') })
       .clip(true)
     }
     .width('100%')
@@ -89,6 +91,7 @@ struct SettingLine {
         Column({ space: Sp.XS }) {
           Text(this.title)
             .fontSize(Fs.BODY)
+            .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
             .width('100%')
           if (this.subtitle.length > 0) {
@@ -104,7 +107,7 @@ struct SettingLine {
         this.trailing();
       }
       .width('100%')
-      .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: Sp.M })
+      .padding({ left: Sp.L, right: Sp.L, top: 14, bottom: 14 })
       .constraintSize({ minHeight: Sz.TOUCH_MIN })
 
       if (this.showDivider) {
@@ -140,7 +143,7 @@ struct SyncProgressCard {
   build() {
     Column({ space: Sp.S }) {
       Row({ space: Sp.S }) {
-        Text(this.progress.task === 'upload' && this.progress.stage !== 'done' ? '本地处理进度（等待云端确认）' : this.taskTitle)
+        Text(this.progress.task === 'upload' && this.progress.stage !== 'done' ? '本地准备进度（等待云端确认）' : this.taskTitle)
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_primary'))
           .layoutWeight(1)
@@ -248,11 +251,11 @@ struct AccountIntro {
            * 云同步设置页头部不需要图标即可读，删掉，避免再引入跨模块资源依赖。
            */
           Column({ space: Sp.XS }) {
-            Text('华为账号与云同步')
-              .fontSize(Fs.TITLE_S)
+            Text('把数据备份到华为云空间')
+              .fontSize(Fs.TITLE_M)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text('让会话、附件和插件清单随账号流转')
+            Text('会话、附件、工作区与自建技能随华为账号流转')
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary'))
           }
@@ -261,7 +264,7 @@ struct AccountIntro {
         }
         .width('100%')
 
-        Text('登录后，换到另一台设备用同一个华为账号，即可拉取并导入，继续之前的工作。')
+        Text('登录华为账号后，可将本机数据备份到云端；换一台设备登录同一账号即可恢复并继续之前的工作。')
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .lineHeight(Fs.CAPTION * 1.6)
@@ -278,7 +281,8 @@ struct AccountIntro {
           .width('100%')
 
         SyncScopeLine({ text: '会话记录与附件', included: true })
-        SyncScopeLine({ text: '技能', included: true })
+        SyncScopeLine({ text: '工作区元数据', included: true })
+        SyncScopeLine({ text: '自建技能', included: true })
         SyncScopeLine({ text: '插件清单（只记安装地址）', included: true })
 
         Divider()
@@ -292,7 +296,8 @@ struct AccountIntro {
       .width('100%')
       .padding(Sp.L)
       .backgroundColor($r('sys.color.background_secondary'))
-      .borderRadius(Radius.M)
+      .borderRadius(Radius.L)
+      .border({ width: 0.5, color: $r('sys.color.comp_divider') })
       .alignItems(HorizontalAlign.Start)
 
       /* ③ 官方登录区：按钮动作由宿主承接，真正面板在页面层渲染 */
@@ -310,7 +315,7 @@ struct AccountIntro {
          * （`authentication` 静默授权由系统账号状态决定，不弹协议页）。若继续写
          * "登录即表示同意……"，等于替用户确认了一件他没点过的事 ⇒ 改成陈述事实。
          */
-        Text('登录只读取账号标识用于同步归属，不获取头像昵称等资料')
+        Text('登录仅用于确认同步归属；读取昵称或脱敏手机号/邮箱时会单独请求 profile 授权，可拒绝')
           .fontSize(Fs.CAPTION_XS)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -558,13 +563,13 @@ export struct CloudSyncSettings {
       return;
     }
     this.busy = true;
-    this.setNotice('正在从云端拉取…', false);
+    this.setNotice('正在从云端恢复…', false);
     try {
       const ctx: common.Context = getContext(this) as common.Context;
       const result: string = await SyncEngine.pullAndImport(ctx);
       if (generation !== SyncEngine.currentGeneration()) { return; }
       this.refresh();
-      this.setNotice(result.length > 0 ? result : '拉取并导入完成', result.length > 0);
+      this.setNotice(result.length > 0 ? result : '云端恢复完成', result.length > 0);
     } finally {
       this.busy = false;
     }
@@ -651,10 +656,10 @@ export struct CloudSyncSettings {
   /** 任务名（进度卡标题用）。 */
   private taskTitleOf(task: string): string {
     if (task === 'upload') {
-      return '上传进度';
+      return '备份进度';
     }
     if (task === 'pull') {
-      return '拉取进度';
+      return '恢复进度';
     }
     if (task === 'import') {
       return '导入进度';
@@ -680,7 +685,7 @@ export struct CloudSyncSettings {
       return;
     }
     this.busy = true;
-    this.setNotice('正在同步…', false);
+    this.setNotice('正在备份本机数据…', false);
     try {
       /*
        * 生产清理后 syncNow 需要应用上下文（它要建库、搬 Asset）。
@@ -691,7 +696,7 @@ export struct CloudSyncSettings {
       if (generation !== SyncEngine.currentGeneration()) { return; }
       /* 任务结束后把最终进度交给页面显示（含失败计数与原因） */
       this.refresh();
-      this.setNotice(result.length > 0 ? result : '同步完成', result.length > 0);
+      this.setNotice(result.length > 0 ? result : '备份完成', result.length > 0);
     } finally {
       this.busy = false;
     }
@@ -699,11 +704,7 @@ export struct CloudSyncSettings {
 
   build() {
     Stack() {
-      /*
-       * 遮罩：与官方设置面板同一形态（centered 面板浮在暗色遮罩上）。
-       * 之前本面板是全屏铺满的一层，点开时整屏被换掉；改成"面板 + 遮罩"后，
-       * 观感与用户刚离开的官方设置面板一致（docs/318）。
-       */
+      /* 与官方设置面板同款：居中面板浮在遮罩上，关闭即回到原页面。 */
       Column()
         .width('100%')
         .height('100%')
@@ -713,12 +714,7 @@ export struct CloudSyncSettings {
         })
 
       Column() {
-        /* ── 顶栏：返回 + 标题（系统设置页同构） ───────────────────── */
-        /*
-         * 顶栏照**官方设置面板 header** 的规格：高 54、padding 20/14/8/10。
-         * 用户口径（2026-10-30）：「直接内置吧……UI 就跟设置里面的一样，不要再单开」——
-         * 所以本面板的尺寸、圆角、内边距一律对齐官方设置面板，而不是自成一套。
-         */
+        /* 顶栏：返回 + 标题 */
         Row({ space: Sp.S }) {
           Button('‹ 返回')
             .buttonStyle(ButtonStyleMode.TEXTUAL)
@@ -726,10 +722,16 @@ export struct CloudSyncSettings {
             .onClick((): void => {
               this.goBack();
             })
-          Text('云同步')
-            .fontSize(Fs.TITLE_S)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_primary'))
+          Column({ space: 2 }) {
+            Text('云备份')
+              .fontSize(Fs.TITLE_M)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+            Text('华为账号与云同步')
+              .fontSize(Fs.CAPTION_XS)
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          .alignItems(HorizontalAlign.Start)
           Blank()
           if (this.busy) {
             LoadingProgress()
@@ -739,12 +741,11 @@ export struct CloudSyncSettings {
           }
         }
         .width('100%')
-        .height(54)
-        .padding({ left: 10, right: 14, top: 20, bottom: 8 })
+        .height(64)
+        .padding({ left: 10, right: 16, top: 16, bottom: 8 })
 
         Scroll() {
           Column({ space: Sp.XL }) {
-
             if (this.restoreNote.length > 0) {
               Text(this.restoreNote)
                 .fontSize(Fs.CAPTION)
@@ -752,7 +753,7 @@ export struct CloudSyncSettings {
                 .width('100%')
             }
 
-            /* ── 提示条（有话说时才出现）─────────────────────────── */
+            /* 提示条 */
             if (this.notice.length > 0) {
               Row({ space: Sp.S }) {
                 Text(this.noticeIsError ? '⚠' : '✓')
@@ -766,16 +767,10 @@ export struct CloudSyncSettings {
               .width('100%')
               .padding(Sp.M)
               .backgroundColor($r('sys.color.background_secondary'))
-              .borderRadius(Radius.S)
+              .borderRadius(Radius.M)
+              .border({ width: 0.5, color: $r('sys.color.comp_divider') })
             }
 
-            /*
-             * ── 账号区（docs/313 §4.1 / §4.1a）────────────────────────
-             * 未登录与已登录是**同一位置的两种形态**，不是两个页面：
-             *   · 未登录 → 产品介绍 + 同步范围 + 登录区（**就地静默登录**）；
-             *   · 已登录 → 账号卡（公开信息 + 云服务状态 + 同步范围）。
-             * 登录不再弹出任何二级界面（docs/322 方案 C）：点一下、留在本分区。
-             */
             if (!this.engineState.signedIn) {
               AccountIntro({
                 busy: this.loginBusy,
@@ -784,18 +779,15 @@ export struct CloudSyncSettings {
                 }
               })
             } else {
+              /* ── 账号与云服务 ───────────────────────────────────── */
               SettingGroup({ title: '华为账号与云服务' }) {
                 SettingLine({
                   title: this.engineState.displayName,
-                  /*
-                   * docs/378：账号副标题改读 accountLabel（昵称 / 匿名手机号 / 匿名邮箱）。
-                   * 旧值 `****abcd` 是脱敏 UnionID，用户反馈"很像内部代号" ⇒ 不再上 UI。
-                   * 老数据/读取失败时 SyncEngine.state() 已退回「已登录」，这里直接拼即可。
-                   */
+                  /* docs/378：账号副标题只读 accountLabel（昵称 / 匿名手机号 / 邮箱），不再展示内部代号。 */
                   subtitle: `华为账号 ${this.engineState.accountLabel}`,
                   showDivider: true
                 }) {
-                  Button('退出')
+                  Button('退出登录')
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .onClick((): void => {
@@ -804,38 +796,25 @@ export struct CloudSyncSettings {
                       this.setNotice('已退出华为账号', false);
                     })
                 }
-                /*
-                 * 云服务状态：**只陈述实测结果**。
-                 * 登录成功 ≠ 云空间已连接；这里读的是端云同步实际可用性。
-                 */
                 SettingLine({
                   title: '云服务',
                   subtitle: this.engineState.cloudServiceText,
-                  showDivider: true
+                  showDivider: false
                 }) {
                   Text(this.engineState.cloudServiceBadge)
                     .fontSize(Fs.CAPTION)
                     .fontColor(this.engineState.cloudServiceOk
                       ? $r('sys.color.confirm') : $r('sys.color.warning'))
                 }
-                SettingLine({
-                  title: '同步范围',
-                  subtitle: '会话记录与附件、技能、插件清单',
-                  showDivider: false
-                }) {
-                  Text('')
-                }
               }
-            }
 
-            /* ── 云同步（概览 + 三段进度，docs/313 §4.2 / §5）──── */
-            if (this.engineState.signedIn) {
-              SettingGroup({ title: '云同步' }) {
+              /* ── 备份与恢复 ─────────────────────────────────────── */
+              SettingGroup({ title: '备份与恢复' }) {
                 SettingLine({
-                  title: '开启云同步',
+                  title: '开启云备份',
                   subtitle: this.engineState.enabled
-                    ? '数据变更后自动同步到云端'
-                    : '关闭后仅在本机保存，不会上传'
+                    ? '已开启 · 数据变更后可同步到云端'
+                    : '已关闭 · 仅保存在本机，不会上传'
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.engineState.enabled })
                     .onChange((on: boolean): void => {
@@ -843,44 +822,50 @@ export struct CloudSyncSettings {
                     })
                     .enabled(!this.busy)
                 }
-
-                /*
-                 * 两个动作：上传（端→云）与 拉取并导入（云→端）。
-                 * 它们**不是同一件事**，所以是两个按钮而不是一个"同步"：
-                 * 用户需要知道"我现在是往上备份，还是往下取东西"。
-                 */
                 SettingLine({
-                  title: '上传本机数据',
+                  title: '备份本机数据',
                   subtitle: this.engineState.lastSyncText.length > 0
-                    ? this.engineState.lastSyncText : '尚未同步过'
+                    ? `上次同步：${this.engineState.lastSyncText}`
+                    : '尚未同步过 · 仅更新本设备的云端备份'
                 }) {
-                  Button('上传')
+                  Button(this.busy ? '处理中…' : '立即备份')
+                    .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .enabled(this.engineState.enabled && !this.busy)
                     .onClick((): void => {
                       this.syncNow();
                     })
                 }
-
                 SettingLine({
-                  title: '拉取并导入',
-                  subtitle: '从云端取回内容，校验后放回本机（可打开才算成功）',
-                  showDivider: false
+                  title: '从云端恢复',
+                  subtitle: '拉取并导入本机缺少的内容；已有不同内容的文件不会被覆盖'
                 }) {
-                  Button('拉取')
+                  Button(this.busy ? '处理中…' : '恢复')
+                    .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .enabled(this.engineState.enabled && !this.busy)
                     .onClick((): void => {
                       this.pullNow();
                     })
                 }
+                SettingLine({
+                  title: '同步已装插件',
+                  subtitle: this.engineState.pluginCount > 0
+                    ? `本机已装 ${this.engineState.pluginCount} 个用户插件，只记安装地址`
+                    : '本机没有安装用户插件',
+                  showDivider: false
+                }) {
+                  Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
+                    .onChange((on: boolean): void => {
+                      this.pluginSyncOn = on;
+                      if (on && this.engineState.pluginCount === 0) {
+                        this.setNotice('本机没有可同步的插件', true);
+                      }
+                    })
+                    .enabled(!this.busy && this.engineState.pluginCount > 0)
+                }
               }
 
-              /*
-               * ── 进度（只在进行中或刚结束时显示）──────────────────────
-               * 三段**分开画**：上传 / 拉取 / 导入各有自己的阶段名与计数。
-               * 绝不把"下载完成"显示成"同步完成"（docs/313 §5.3）。
-               */
               if (this.progress !== null && this.progress.note.length > 0) {
                 SyncProgressCard({
                   progress: this.progress,
@@ -888,22 +873,24 @@ export struct CloudSyncSettings {
                 })
               }
 
-              /* ── 同步内容清单（docs/313 §4.3）──────────────────────── */
+              /* ── 同步内容 ───────────────────────────────────────── */
               SettingGroup({ title: '同步内容' }) {
                 SettingLine({
                   title: '会话记录与附件',
-                  /*
-                   * 两段信息拼在一起：**已同步**（同步表里的真实计数）
-                   * 与 **本机待同步**（扫描结果）。
-                   * 只说"已同步"会让用户以为全部传完了；只说"待同步"又看不到进度。
-                   */
                   subtitle: `${this.kindText('session')} · 本机${this.syncScopeText()}`,
                   showDivider: true
                 }) {
                   Text('')
                 }
                 SettingLine({
-                  title: '技能',
+                  title: '工作区元数据',
+                  subtitle: this.kindText('workspace'),
+                  showDivider: true
+                }) {
+                  Text('')
+                }
+                SettingLine({
+                  title: '自建技能',
                   subtitle: this.kindText('skill'),
                   showDivider: true
                 }) {
@@ -920,48 +907,8 @@ export struct CloudSyncSettings {
                 }
               }
 
-              /* ── 插件（docs/310：同步清单，到端重装）────────────── */
-              SettingGroup({ title: '插件' }) {
-                SettingLine({
-                  title: '同步已装插件',
-                  subtitle: this.engineState.pluginCount > 0
-                    ? `本机已装 ${this.engineState.pluginCount} 个用户插件，换设备后按清单自动重装`
-                    : '本机没有安装用户插件',
-                  showDivider: false
-                }) {
-                  Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
-                    .onChange((on: boolean): void => {
-                      this.pluginSyncOn = on;
-                      if (on && this.engineState.pluginCount === 0) {
-                        this.setNotice('本机没有可同步的插件', true);
-                      }
-                    })
-                    .enabled(!this.busy && this.engineState.pluginCount > 0)
-                }
-              }
-
-              /* ── 数据说明（合规：让用户知道什么会上云）────────── */
-              Column({ space: Sp.XS }) {
-                Text('同步范围')
-                  .fontSize(Fs.SECONDARY)
-                  .fontColor($r('sys.color.font_secondary'))
-                Text('仅同步会话记录与工作区文件索引；应用缓存、核心运行库不会上传。'
-                  + '云侧数据归属于你的华为账号，退出登录后本机数据不受影响。')
-                  .fontSize(Fs.CAPTION)
-                  .fontColor($r('sys.color.font_tertiary'))
-                  .lineHeight(Fs.CAPTION * 1.5)
-              }
-              .width('100%')
-              .padding({ left: Sp.L, right: Sp.L })
-              .alignItems(HorizontalAlign.Start)
-            }
-
-              /*
-               * ── 插件（docs/313 §7，批次 D）────────────────────────────
-               * 完整闭环：检查云端清单 → 列出本机缺哪些 → 用户勾选 → 逐个安装 → 提示重启。
-               * **不自动安装**：插件组合影响应用能否启动，不替用户做决定。
-               */
-              SettingGroup({ title: '插件' }) {
+              /* ── 插件恢复（逐项勾选，不自动安装）───────────────── */
+              SettingGroup({ title: '插件恢复' }) {
                 SettingLine({
                   title: '本机已装',
                   subtitle: this.engineState.pluginCount > 0
@@ -977,13 +924,13 @@ export struct CloudSyncSettings {
                   showDivider: this.pluginCandidates.length > 0
                 }) {
                   Button(this.checkingPlugins ? '检查中…' : '检查')
+                    .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .enabled(!this.busy && !this.checkingPlugins)
                     .onClick((): void => {
                       this.checkPlugins();
                     })
                 }
-                /* 勾选列表：只在检查出缺失项时出现 */
                 if (this.pluginCandidates.length > 0) {
                   ForEach(this.pluginCandidates, (p: PluginSpec) => {
                     Row({ space: Sp.M }) {
@@ -995,7 +942,6 @@ export struct CloudSyncSettings {
                           } else {
                             this.pluginPicked.delete(p.name);
                           }
-                          /* Set 变更不会自动触发重渲染，换引用 */
                           const next: Set<string> = new Set<string>(this.pluginPicked);
                           this.pluginPicked = next;
                         })
@@ -1016,13 +962,13 @@ export struct CloudSyncSettings {
                     .constraintSize({ minHeight: Sz.TOUCH_MIN })
                     .padding({ left: Sp.L, right: Sp.L })
                   }, (p: PluginSpec) => p.name)
-
                   SettingLine({
                     title: '安装选中插件',
                     subtitle: this.pluginInstallText,
                     showDivider: false
                   }) {
                     Button('安装')
+                      .buttonStyle(ButtonStyleMode.TEXTUAL)
                       .fontSize(Fs.SECONDARY)
                       .enabled(!this.busy && this.pluginPicked.size > 0)
                       .onClick((): void => {
@@ -1031,10 +977,34 @@ export struct CloudSyncSettings {
                   }
                 }
               }
+            }
+
+            /* ── 同步范围（正反两面写清）────────────────────────── */
+            SettingGroup({ title: '同步范围' }) {
+              Column({ space: Sp.S }) {
+                SyncScopeLine({ text: '会话记录与附件', included: true })
+                SyncScopeLine({ text: '工作区元数据', included: true })
+                SyncScopeLine({ text: '自建技能', included: true })
+                SyncScopeLine({ text: '插件清单（只记安装地址）', included: true })
+                Divider()
+                  .color($r('sys.color.comp_divider'))
+                  .margin({ top: Sp.XS, bottom: Sp.XS })
+                SyncScopeLine({ text: '核心运行库与缓存', included: false })
+                SyncScopeLine({ text: '账号凭据与授权码', included: false })
+                SyncScopeLine({ text: '本机绝对路径', included: false })
+                Text('数据归属于你的华为账号；退出登录后本机数据不受影响。')
+                  .fontSize(Fs.CAPTION_XS)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+                  .lineHeight(Fs.CAPTION_XS * 1.6)
+              }
+              .width('100%')
+              .padding(Sp.L)
+              .alignItems(HorizontalAlign.Start)
+            }
 
             Blank().height(Sp.XL)
           }
-          /* 官方 options 容器的内边距：0 24 24（左右 24，底部 24，顶部 0） */
           .width('100%')
           .padding({ left: 24, right: 24, top: 0, bottom: 24 })
         }
@@ -1042,12 +1012,6 @@ export struct CloudSyncSettings {
         .width('100%')
         .scrollBar(BarState.Off)
       }
-      /*
-       * 面板本体：对齐官方设置面板的几何
-       *   宽 800、高 min(800, 100vh - 48)、圆角 radius-panel、底色 bg-layer-2。
-       * 官方源码实测（dsh-client-ui-settings-general）：
-       *   .panel{width:800px;height:min(800px, calc(100vh - 2*24px));border-radius:var(--dsw-radius-panel)}
-       */
       .width(800)
       .constraintSize({ maxWidth: '92%', maxHeight: '92%' })
       .height(this.panelHeight())

@@ -2,7 +2,7 @@
   "name": "@deepseek-ai/dshm-cloud-sync",
   "version": "0.0.0",
   "private": true,
-  "description": "DSHM 端侧插件：在官方设置面板里注册「云同步」分区（三端统一入口）。UI 由本插件用 React 渲染，与其它设置分区完全同构；真正的登录/扫描/上传/导入由 ArkTS 侧执行，经 __DSHM_BRIDGES__ 桥交互。",
+  "description": "DSHM 端侧插件：保留云同步宿主/包身份；云同步 UI 已迁入「鸿蒙特性设置」（dshm-remote-pc-entry），不再注册设置分区。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

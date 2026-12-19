@@ -56,6 +56,9 @@ const ossPair = require('./dshm-oss-pair.cjs');
 const ossConnect = require('./dshm-oss-connect.cjs');
 // 开源方案 S3：受控端 host 侧（配对完成后自动连 relay 上线，无需用户操作）。
 const ossHost = require('./dshm-oss-host.cjs');
+// 主界面多主机：本机同源远端代理 + 主机管理接口（2026-12-19）。
+const hostProxy = require('./dshm-host-proxy.cjs');
+const hostsApi = require('./dshm-hosts-api.cjs');
 // The interpreter runs in its own process group.
 const pythonBridgeAsync = require('./python-bridge-async.cjs');
 const officeContent = require('./dshm-office-content.cjs');
@@ -3775,6 +3778,14 @@ function ensureBundledSkills(resRoot) {
   const dstDir = path.join(HOME_DIR, 'skills');
   const platform = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
   const r = skillsSync.syncSkills(srcDir, dstDir, { platform });
+  /* 内置技能名单写到 $DSH_HOME（云同步规划器据此排除内置技能，只上传用户自建技能） */
+  try {
+    const builtinNames = fs.readdirSync(srcDir).filter((n) => n.endsWith('.md')).sort();
+    fs.writeFileSync(path.join(HOME_DIR, 'dshm-builtin-skills.json'),
+      JSON.stringify({ schema: 1, names: builtinNames }), 'utf8');
+  } catch (skillListError) {
+    diag(`skills：写内置名单失败（不阻塞启动）：${String(skillListError)}`);
+  }
   for (const f of r.failed) {
     diag(`skills：${f.name || '(目录)'} 同步失败（不阻塞启动）：${f.error}`);
   }
@@ -10014,8 +10025,15 @@ async function start() {
   } catch (e) {
     diag('悬浮球：注册异常 ' + String(e && e.message ? e.message : e));
   }
+  /* 云同步跨端导入（/dshm-cloud/import）：会话头改写 + 工作区注册表合并（DSHM 自有模块）。 */
   try {
-    const remotePcBridge = remotePc.registerRemote(ctx, {
+    require('./dshm-cloud-import.cjs').registerCloudImport(ctx, { home: HOME_DIR, diag });
+  } catch (e) {
+    diag('云同步导入：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  let remotePcBridge = null;
+  try {
+    remotePcBridge = remotePc.registerRemote(ctx, {
       home: HOME_DIR,
       workspace: WORKSPACE_DIR,
       roots: [WORKSPACE_DIR, ORIGINAL_HOME, SANDBOX_HOME].filter(Boolean),
@@ -10037,6 +10055,26 @@ async function start() {
     if (ossConnectBridge !== null) process.once('exit', () => ossConnectBridge.close());
   } catch (e) {
     diag('开源连接：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    hostsApi.registerHostsApi(ctx, {
+      home: HOME_DIR,
+      coreDir: CORE_DIR,
+      nativeBridge: remotePcBridge ? remotePcBridge.native : null,
+    });
+  } catch (e) {
+    diag('远端主机管理：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    const hostProxyBridge = hostProxy.registerHostProxy(ctx, {
+      home: HOME_DIR,
+      coreDir: CORE_DIR,
+      diag,
+      nativeBridge: remotePcBridge ? remotePcBridge.native : null,
+    });
+    if (hostProxyBridge !== null) process.once('exit', () => hostProxyBridge.close());
+  } catch (e) {
+    diag('远端主机代理：注册异常 ' + String(e && e.message ? e.message : e));
   }
   try {
     const ossHostBridge = ossHost.registerOssHost(ctx, { home: HOME_DIR, coreDir: CORE_DIR });
