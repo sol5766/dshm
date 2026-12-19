@@ -287,6 +287,10 @@
     {
       "name": "perm_detect_gesture_reason",
       "value": "用于悬浮球感知左右手握持姿态并自动贴边"
+    },
+    {
+      "name": "action_paste",
+      "value": "粘贴"
     }
   ]
 }

@@ -34,7 +34,6 @@ import type { PickerResult } from '../../cpp/types/libdshmpicker/index';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { webview } from '@kit.ArkWeb';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
-import { pasteboard } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { inputDevice } from '@kit.InputKit';
@@ -64,6 +63,14 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import {
+  buildWebClipboardPasteScript,
+  readWebClipboardPayload,
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_MOUSE_SELECTION_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
+} from 'platform';
+import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
@@ -6040,6 +6047,12 @@ struct WebApp {
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
     /* 触摸按压高亮去除（2026-12-09）：见 TAP_HIGHLIGHT_SHIM_JS 头注。 */
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
+    /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
+    { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
+    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
+    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
+    /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
+    { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     { script: MARKET_WIDE_SHIM_JS, scriptRules: ['*'] },
@@ -7988,7 +8001,10 @@ struct WebApp {
     }
   }
 
-  /** 粘贴：先完成运行时授权，再读系统剪贴板 → 注入 web 当前焦点处。 */
+  /**
+   * 粘贴：先完成运行时授权，再读系统剪贴板（文字 / HTML / 图片）→ 合成官方
+   * paste 路由。与 entry/tablet 共用平台层实现；图片走官方 file intake。
+   */
   private async pasteFromClipboard(): Promise<void> {
     if (this.phase === WebPhase.BOOTING) {
       return;
@@ -7999,19 +8015,20 @@ struct WebApp {
       return;
     }
     try {
-      const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
-      const data: pasteboard.PasteData = await board.getData();
-      const text: string | undefined = data.getPrimaryText();
-      if (text === undefined || text.length === 0) {
-        return; // 空剪贴板：与桌面「粘贴无内容」一致，静默
+      const payload: WebClipboardPayload = await readWebClipboardPayload();
+      if (payload.kind === 'empty') {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', 'empty or unsupported clipboard');
+        return;
       }
-      // JSON.stringify 把任意文本（引号/换行/反斜杠）编码成安全 JS 字面量
-      const js: string = `document.execCommand('insertText', false, ${JSON.stringify(text)})`;
-      this.controller.runJavaScript(js);
+      const script: string = buildWebClipboardPasteScript(payload);
+      this.controller.runJavaScript(script, (err: BusinessError, result: string): void => {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste',
+          `kind=${payload.kind} err=${err ? err.message : 'none'} result=${result}`);
+      });
       await hapticTap();
     } catch (e) {
       const err = e as BusinessError;
-      hilog.warn(DOMAIN, TAG, '剪贴板读取失败：code=%{public}d msg=%{public}s', err.code, err.message);
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', `exception ${err.message}`);
     }
   }
 

@@ -69,6 +69,15 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, dialogMaterial, immersiveMaterialOf, StartupPhase, startupMarks, WEB_TITLE_SURFACE_JS } from 'platform';
+import {
+  buildWebClipboardPasteScript,
+  readWebClipboardPayload,
+  requestClipboardReadPermission,
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_MOUSE_SELECTION_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
+} from 'platform';
+import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
 // platform/src/main/ets/system/FilePicker.ets 的注释，与
@@ -1257,6 +1266,15 @@ const SIDEBAR_SHIM_JS: string = `(function () {
   var ticks = 0;
   function log(msg) {
     try { console.info('[dshm-sidebar] ' + msg); } catch (e) { /* 无 console：忽略 */ }
+  }
+  /*
+   * 本垫片与 OPEN_LINK_SHIM_JS 各自包在独立 IIFE 里：那边的 bridges() 在本作用域不可见。
+   * 平板档 applyTabletCompact() 需要读 platformViewWidth()；这里从 javaScriptProxy
+   * 注册的全局桥安全取值，未就绪返回 null，由调用方走“按窄屏保守处理 + 600ms 重试”。
+   */
+  function bridges() {
+    var b = globalThis.__DSHM_BRIDGES__;
+    return b === undefined ? null : b;
   }
   function has(list, v) {
     for (var i = 0; i < list.length; i++) { if (list[i] === v) { return true; } }
@@ -5173,6 +5191,10 @@ struct WebApp {
   private windowDragBusy: boolean = false;
   private titleDown: TouchObject | undefined = undefined;
   private titleDragAllowed: boolean = false;
+  /** 原生 onTouch 鼠标转发：左键正按住，以及上一次已转发的组件坐标（滤掉静止重复采样）。 */
+  private nativeMouseDragging: boolean = false;
+  private nativeMouseLastX: number = -1;
+  private nativeMouseLastY: number = -1;
   /** 会议面板是否最小化为悬浮胶囊（面板不卸载，会议继续）。 */
   /** 胶囊上的时长（由面板 onTick 回传，面板隐藏时也在跑）。 */
   /** 已应用到窗口的状态栏模式（幂等闸门；与 themeMode 分开是为了"设置失败可重试"） */
@@ -6213,6 +6235,93 @@ struct WebApp {
     }
   }
 
+  /** 本会话是否已拿到剪贴板读取权限（系统授权后的快速路径，不替代系统状态）。 */
+  private pasteGranted: boolean = false;
+
+  /**
+   * 系统文本编辑菜单兜底：Web 输入框右键 / 长按若走系统默认菜单，也把「粘贴」
+   * 接到同一套原生剪贴板读取与合成 paste 注入上，避免未授权时菜单空点。
+   * 与 phone 壳的既有兜底同源；复制、剪切、全选等其它项交回系统自己处理。
+   */
+  private webEditMenuOptions: EditMenuOptions = {
+    onCreateMenu: (menuItems: Array<TextMenuItem>): Array<TextMenuItem> => {
+      let hasPaste: boolean = false;
+      for (let i: number = 0; i < menuItems.length; i++) {
+        if (menuItems[i].id.equals(TextMenuItemId.PASTE)) {
+          hasPaste = true;
+        }
+      }
+      if (!hasPaste) {
+        menuItems.push({
+          content: $r('app.string.action_paste'),
+          id: TextMenuItemId.PASTE
+        });
+      }
+      return menuItems;
+    },
+    onMenuItemClick: (menuItem: TextMenuItem, _range: TextRange): boolean => {
+      if (!menuItem.id.equals(TextMenuItemId.PASTE)) {
+        return false;
+      }
+      this.pasteFromClipboard();
+      return true;
+    }
+  };
+
+  /** 在用户点「粘贴」时申请 READ_PASTEBOARD 运行时权限。 */
+  private async ensurePastePermission(): Promise<boolean> {
+    if (this.pasteGranted) {
+      return true;
+    }
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx === undefined) {
+      return false;
+    }
+    const granted: boolean = await requestClipboardReadPermission(ctx as common.Context);
+    this.pasteGranted = granted;
+    this.dirPickerBridge.writeDiagMarkerPublic('diag-paste-permission',
+      `ensurePastePermission granted=${granted}`);
+    return granted;
+  }
+
+  /**
+   * 网页输入框原生粘贴：不依赖 ArkWeb WebContextMenuResult.paste()。
+   * 未授予 READ_PASTEBOARD 时该方法会静默无反应；且自定义菜单一关闭，内核的
+   * paste 目标也可能已失效。这里改为原生读剪贴板（文字 / HTML / 图片），把
+   * 载荷交给 document-start 垫片 __DSHM_WEB_PASTE__.paste，走官方自己的
+   * Lexical PASTE_COMMAND 与 file intake，不直接改输入框 DOM。
+   */
+  private pasteFromClipboard(): void {
+    void this.pasteFromClipboardNow();
+  }
+
+  private async pasteFromClipboardNow(): Promise<void> {
+    if (this.phase === WebPhase.BOOTING) {
+      return;
+    }
+    const granted: boolean = await this.ensurePastePermission();
+    if (!granted) {
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', 'permission denied');
+      return;
+    }
+    try {
+      const payload: WebClipboardPayload = await readWebClipboardPayload();
+      if (payload.kind === 'empty') {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste',
+          `empty or unsupported clipboard diag=${payload.diag}`);
+        return;
+      }
+      const script: string = buildWebClipboardPasteScript(payload);
+      this.controller.runJavaScript(script, (err: BusinessError, result: string): void => {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste',
+          `kind=${payload.kind} err=${err ? err.message : 'none'} result=${result} diag=${payload.diag}`);
+      });
+    } catch (e) {
+      const err = e as BusinessError;
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', `exception ${err.message}`);
+    }
+  }
+
   private nativeCaptureGeneration: number = -1;
   private nativeCaptureDisposed: boolean = false;
 
@@ -6507,6 +6616,12 @@ struct WebApp {
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
     /* 触摸按压高亮去除（2026-12-09）：见 TAP_HIGHLIGHT_SHIM_JS 头注。 */
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
+    /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
+    { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
+    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
+    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
+    /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
+    { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     /* 市场 681px 分桶（平板窄屏必需，phone 同款）。 */
@@ -8696,8 +8811,64 @@ struct WebApp {
     }
   }
 
+  /**
+   * 把 ArkUI 真正收到的鼠标拖动转发给页面里的选区垫片。
+   *
+   * 实测 ArkWeb 平板上物理/注入鼠标的 onMouse 回调并不触发，但同一个鼠标操作会在
+   * Web.onTouch 里以 sourceTool=7（mouse，不是 SDK 声明里的旧枚举值）到达：
+   * Down → 连续 Move → Up，x/y 是相对 Web 的 vp。DOM 只零星收到 mousedown/click，
+   * 拖动期间连续 mousemove 被 ArkUI 层吃掉，页面 JS 等不到第二个坐标。
+   * 这里在 onTouch 入口按 sourceTool 排除 Finger/Pen/Unknown 后转发原始坐标，
+   * 垫片按 viewport 宽度换成 CSS px，调用同一套 caret → Selection 逻辑；只在
+   * 真正位移后发 Move（滤掉静止时的重复采样）。Up 即使 touches 已空也用
+   * changedTouches 收尾。普通点击没有位移，不会产生选区。
+   */
+  private forwardMouseSelection(event: TouchEvent): void {
+    if (!this.handheld || !this.webReady || event.sourceTool === SourceTool.Finger ||
+      event.sourceTool === SourceTool.Pen || event.sourceTool === SourceTool.Unknown ||
+      event.sourceTool === SourceTool.JOYSTICK) {
+      return;
+    }
+    const point: TouchObject | undefined = event.touches.length > 0 ? event.touches[0]
+      : (event.changedTouches.length > 0 ? event.changedTouches[0] : undefined);
+    if (point === undefined) {
+      return;
+    }
+    let phase: string = '';
+    if (event.type === TouchType.Down) {
+      this.nativeMouseDragging = true;
+      this.nativeMouseLastX = point.x;
+      this.nativeMouseLastY = point.y;
+      phase = 'down';
+    } else if (event.type === TouchType.Move && this.nativeMouseDragging) {
+      if (Math.abs(point.x - this.nativeMouseLastX) + Math.abs(point.y - this.nativeMouseLastY) < 0.05) {
+        return;
+      }
+      this.nativeMouseLastX = point.x;
+      this.nativeMouseLastY = point.y;
+      phase = 'move';
+    } else if (event.type === TouchType.Up && this.nativeMouseDragging) {
+      this.nativeMouseDragging = false;
+      phase = 'up';
+    } else if (event.type === TouchType.Cancel && this.nativeMouseDragging) {
+      this.nativeMouseDragging = false;
+      phase = 'cancel';
+    } else {
+      return;
+    }
+    try {
+      const script: string = `globalThis.__DSHM_MOUSE_SELECT__ && globalThis.__DSHM_MOUSE_SELECT__.external('${phase}',${point.x.toFixed(2)},${point.y.toFixed(2)})`;
+      this.controller.runJavaScript(script).catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, '鼠标选区桥执行失败：%{public}s', err.message);
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '鼠标选区桥异常：%{public}s', (e as Error).message);
+    }
+  }
+
   // Web 命中测试决定空白范围。实际起拖留在 ArkUI Move 回调，单击不抢焦点。
   private trackTitleDrag(event: TouchEvent): void {
+    this.forwardMouseSelection(event);
     if (event.type === TouchType.Up || event.type === TouchType.Cancel || event.touches.length !== 1) {
       this.titleDown = undefined;
       this.titleDragAllowed = false;
@@ -8743,7 +8914,13 @@ struct WebApp {
   private webAccountMenu: WebAccountMenu | undefined = undefined;
 
   private openWebAccountMenu(id: number, x: number, y: number, labels: string[]): boolean {
-    if (!this.desktopForced || !this.startupMainWindow || !this.webReady || this.webAccountMenu !== undefined ||
+    /*
+     * 平板档同样走原生沉浸菜单：desktopForced 只表示设备事实 form=desktop，平板恒为 false，
+     * 不能拿它当门槛（否则平板永远退到不含系统材质的 Web 菜单）。这里以窗口/页面就绪、
+     * API ≥26、实际视口与布局锚点为条件；材质能力仍在下面用 isImmersiveMaterialSupported()
+     * 与 immersiveMaterialOf() 双保险，不支持时返回 false 交回 Web fallback（含关于DSHM）。
+     */
+    if (!this.startupMainWindow || !this.webReady || this.webAccountMenu !== undefined ||
       this.webMenuContent !== undefined || deviceInfo.sdkApiVersion < 26 || this.lastWebAreaWidth <= 0 ||
       this.lastWebAreaHeight <= 0 || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(x) ||
       !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1 ||
@@ -8944,6 +9121,27 @@ struct WebApp {
   }
 
   /**
+   * 原生右键菜单出现期间，Web 会被 ArkUI 菜单窗口夺走焦点；Chromium 对非活动 Web
+   * 的默认选区着色是灰色。这里只给 <html> 临时加一个标记：WebSelection 垫片在
+   * document-start 注入的 ::selection 规则据此恢复活动态高亮色，菜单仍保有焦点、
+   * 可正常点击。菜单关闭/失败/异常时立即摘标记，恢复官方默认选区样式。
+   *
+   * 不用 controller.requestFocus()：实测 onAppear 里一请求焦点，原生菜单就被关掉。
+   */
+  private setWebMenuSelectionMark(open: boolean): void {
+    try {
+      const script: string = open
+        ? "document.documentElement && document.documentElement.setAttribute('data-dshm-web-menu-open','');"
+        : "document.documentElement && document.documentElement.removeAttribute('data-dshm-web-menu-open');";
+      this.controller.runJavaScript(script).catch((): void => {
+        // 菜单可能已随导航销毁；标记只影响选区配色，失败不阻塞菜单。
+      });
+    } catch (e) {
+      // Web 尚未就绪或已销毁：没有选区可着色。
+    }
+  }
+
+  /**
    * 沉浸光感·混合承载（2026-11-17）：接管网页右键/长按菜单。
    *
    * 【为什么 return false 是万金油】任何拿不准的情形（事件缺参、坐标异常、
@@ -9048,16 +9246,20 @@ struct WebApp {
             }
           });
         }
-        if ((flags & ContextMenuEditStateFlags.CAN_PASTE) !== 0) {
-          items.push({
-            label: '粘贴',
-            run: (): void => {
-              this.runWebMenuItem('粘贴', (): void => {
-                result.paste();
-              });
-            }
-          });
-        }
+        /*
+         * 始终提供「粘贴」，不复用 ArkWeb WebContextMenuResult.paste()。
+         * 平板未授予 READ_PASTEBOARD 时内核方法静默无反应；自定义 ArkUI 菜单
+         * 关闭后内核的粘贴目标也会失效。原生读剪贴板 → 合成 paste 事件
+         * 由 __DSHM_WEB_PASTE__ 垫片交给官方输入框，文字 / HTML / 图片都可。
+         */
+        items.push({
+          label: '粘贴',
+          run: (): void => {
+            this.runWebMenuItem('粘贴', undefined, (): void => {
+              this.pasteFromClipboard();
+            });
+          }
+        });
         if ((flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
           items.push({
             label: '全选',
@@ -9116,6 +9318,7 @@ struct WebApp {
         },
         onDisappear: (): void => {
           this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'dismiss');
+          this.setWebMenuSelectionMark(false);
           this.dismissWebContextMenu();
           this.disposeWebMenuContent();
         }
@@ -9127,10 +9330,12 @@ struct WebApp {
         `show x=${px} y=${py} src=${param.getSourceType()} media=${param.getMediaType()} `
         + `link=${link.length > 0 ? 1 : 0} sel=${selText.length} editable=${editable ? 1 : 0} `
         + `flags=${flags} items=${items.length} mat=${mat !== undefined ? 1 : 0}`);
+      this.setWebMenuSelectionMark(true);
       ui.getPromptAction().openMenu(content, { id: 'dshm-web-menu-anchor' }, opts).then((): void => {
         this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'open ok');
       }, (e: Error): void => {
         this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `open fail ${e.message}`);
+        this.setWebMenuSelectionMark(false);
         this.dismissWebContextMenu();
         this.disposeWebMenuContent();
       });
@@ -9139,6 +9344,7 @@ struct WebApp {
       // return false 路径不能调 closeContextMenu（系统默认菜单还要用 result）
       this.webMenuResult = undefined;
       this.disposeWebMenuContent();
+      this.setWebMenuSelectionMark(false);
       this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `fallback exception ${(e as Error).message}`);
       return false;
     }
@@ -9423,6 +9629,8 @@ struct WebApp {
           .onContextMenuShow((event?: OnContextMenuShowEvent): boolean => {
             return this.handleWebContextMenuShow(event);
           })
+          /* 系统文本编辑菜单路径（部分触控长按 / Web 默认菜单）同样走原生粘贴。 */
+          .editMenuOptions(this.webEditMenuOptions)
           .javaScriptAccess(true)
           .domStorageAccess(true)
           .fileAccess(false)

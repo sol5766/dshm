@@ -269,6 +269,10 @@
     {
       "name": "perm_running_lock_reason",
       "value": "Keep the CPU awake while a long task (core unpack, host startup, package install) runs, so it is not throttled or suspended halfway"
+    },
+    {
+      "name": "action_paste",
+      "value": "Paste"
     }
   ]
 }
