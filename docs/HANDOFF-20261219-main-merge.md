@@ -1,6 +1,6 @@
 # 2026-12-19 交接：main 1.2.0 + rc.4 核心已安装，设备为合并后构建
 
-> 下方开篇记录的是 R70 当时的判断。R71 发现旧壳与新 HSP 混装，R74 修复 tablet 产品并核实了真机清单。最新验证见末尾 R74–R77。
+> 下方开篇记录的是 R70 当时的判断。R71 发现旧壳与新 HSP 混装，R74 修复 tablet 产品并核实了真机清单。平板真机验证见 R74–R86，最新三产品构建与回归结果见 R87。
 
 ## R70 交接提交
 
@@ -177,3 +177,13 @@
 - 最终实现只在可见 Lite 页调用 loadUrl 后 2 秒仍没有开始导航时，暂停尚未显示可交互内容的辅助槽。已有交互内容的槽保留，页面就绪、回退或销毁时撤销等待。保留同一主控制器、8 秒硬期限、同源校验和原有备用页面。R57 回放覆盖过期回调、正常快速导航、隐藏、停放、不同文档和槽恢复。
 - 平板 QA 两次先在通用页停留超过 12 秒再进入 Hooks，第二次在关闭超过 45 秒后重新打开。两次都触发等待保护，认证 200；page.begin 分别为 3215 与 3211 ms，ready 为 3847 与 3854 ms，没有发生超时或完整页回退。DevEco Code 切换后镜像正常。已关闭设置回到原生工作台。两次成功不能保证所有设备和负载下的时延。证据在本地 dist/acceptance/20261219-r86/，参见 covered/nav.log、yield/nav.log、after-expiry/DshLiteTiming.log。
 - ArkTS 四文件检查 0 错误、637 条警告。default 和 tablet 调试构建以及三产品 HAP 声明检查通过。QA 覆盖安装前通过权限及签名预检，home 指纹未变。 R26 19、R27 15、R28 17、R57 17 项变异全部检出。更新了 R23 与 R24 的 active 传参变异定位，分别 13、23 项通过。最终全量 760/762，命令集与 R85 一致，缺少 PC 工具链归档和发布签名配置的失败摘要未变。见 yield/verified.json。物理旋转继续按用户要求暂缓。
+
+
+## R87 补齐本地工具链和签名失败处理（2026-12-19）
+
+- 在 Windows 复现 tools/fetch-alpine-toolchain.mjs 的依赖解析失败。Alpine v3.22 aarch64 的 bash 5.2.37-r0 声明 /bin/sh，索引使用 cmd:sh 发布提供者。改为从提供表选取并保留仓库优先级，缺少提供者仍会失败。实测默认采集解析出 12 个包，覆盖 tmux、gh 和 bash 各自需要的依赖。
+- 使用项目原有版本 npm 11.21.1 和 pnpm 9.15.9，从 npm 官方 registry 执行 npm pack --ignore-scripts。按 pack 返回的 SHA-512 核对，移除归档外层 package/ 后分别放在隔离目录的 dist/npm-stage/npm 和 dist/npm-stage/pnpm，未打入 Windows 和 macOS 的二进制附件。两个归档解包后的命令行版本与预期一致。
+- tools/sign-tar-elf.py 遇到缺失归档或任一 ELF 签名失败时返回非零，失败归档保留原文件，并防止复用上一个 ELF 的签名输出。tools/place-toolchain.mjs 替换 Python、Git 归档前撤销旧标记，只有签名成功才生成新标记。用临时目录回放等长旧标记和失败签名器，连同单文件失败、缺包、输出残留、全部成功，共 5 项测试通过。运行方式为 python tools/test-sign-tar-elf.py 和 node tools/fetch-alpine-toolchain.mjs --self-test。
+- 在隔离目录复用既有 Python 和 Git 归档副本，使用工程脚本与 SDK 签名工具准备缺失的 5 组资源。逐个用 SDK display-sign 核对新增 66 个 ELF（55 个不同文件内容），均识别为自签名。只向忽略的 toolchain 目录增加缺失的五组，原有 20 个文件的 SHA-256 均未改变。7 组签名门禁通过。未修改应用签名材料、权限、版本或产品映射。其他检出仍须本地准备归档，仓库不提交生成物。
+- default、tablet、phone 调试构建和三产品 HAP 清单检查通过。签名 HSP 内每个产品的 40 个工具链文件与工程资源逐件一致。未重复装机，真机保留 R86。本机证据位于 dist/acceptance/20261219-r87/，包括 checked.log、signatures.json、hsp-verification.log、test-final.log 和 verified.json。
+- 最终回放与 R86 的 762 条命令一致，761 条通过。唯一失败为 check-computer-control。本地缺少 signing/release/dshm1216Release.p7b，release 配置未指向该 Profile，无法验证 CONTROL_DEVICE 发布授权。未更改发布配置，未制作分发包。
