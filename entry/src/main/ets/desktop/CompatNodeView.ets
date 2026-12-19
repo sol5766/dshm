@@ -197,6 +197,8 @@ export struct CompatNodeView {
    * 光标回跳与组合中断；提交 / 失焦时由 `commitEdit` 一次性回送 edit input+commit。
    */
   private draft: string = '';
+  private composing: boolean = false;
+  private draftChanged: boolean = false;
   /** R54-1：已提交但尚未被树回执确认的草稿（等待树值时保持显示，避免提交后回跳/丢字）。 */
   @State private pending: boolean = false;
   private pendingBase: string = '';
@@ -233,7 +235,11 @@ export struct CompatNodeView {
     this.emit('edit', undefined, 'focus');
   }
 
-  private onDraftChange(value: string): void {
+  private onDraftChange(value: string, preview?: PreviewText): void {
+    // 候选词由输入法管理。保留最后一次已确认的粘贴或编辑，取消预编辑时也不会丢失。
+    this.composing = (preview?.value.length ?? 0) > 0;
+    if (this.composing) { return; }
+    if (this.draft !== value) { this.draftChanged = true; }
     this.draft = value;
     if (!this.editing) {
       this.editing = true;
@@ -245,7 +251,12 @@ export struct CompatNodeView {
   }
 
   private commitEdit(blur: boolean): void {
-    const changed: boolean = this.editing && this.slot.isEditable() && this.draft !== this.slot.textValue;
+    if (this.composing && !blur) { return; }
+    this.composing = false;
+    // 仅获焦未修改时，不能把聚焦前的值写回已经刷新的受控字段。
+    const changed: boolean = this.editing && this.draftChanged && this.slot.isEditable() &&
+      this.draft !== this.slot.textValue;
+    this.draftChanged = false;
     if (changed) {
       this.pending = true;
       this.pendingBase = this.slot.textValue;
@@ -575,8 +586,8 @@ export struct CompatNodeView {
       .onFocus((): void => {
         this.beginEdit();
       })
-      .onChange((value: string): void => {
-        this.onDraftChange(value);
+      .onChange((value: string, preview?: PreviewText): void => {
+        this.onDraftChange(value, preview);
       })
       .onSubmit((): void => {
         this.commitEdit(false);
@@ -607,8 +618,8 @@ export struct CompatNodeView {
       .onFocus((): void => {
         this.beginEdit();
       })
-      .onChange((value: string): void => {
-        this.onDraftChange(value);
+      .onChange((value: string, preview?: PreviewText): void => {
+        this.onDraftChange(value, preview);
       })
       .onBlur((): void => {
         this.commitEdit(true);

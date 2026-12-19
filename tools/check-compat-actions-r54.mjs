@@ -599,12 +599,12 @@ function validateStatic(src, problems) {
     '[INPUT]', 'TextInput/Textarea 必须绑定 displayText()（等待树回执期间保持草稿）');
   check(textInputCtl.includes('.onFocus((): void => {') && textInputCtl.includes('this.beginEdit();'),
     '[INPUT]', 'TextInput onFocus 必须进入编辑并同步页面焦点');
-  check(textInputCtl.includes('.onChange((value: string): void => {\n        this.onDraftChange(value);'),
+  check(textInputCtl.includes('.onChange((value: string, preview?: PreviewText): void => {\n        this.onDraftChange(value, preview);'),
     '[INPUT]', 'TextInput onChange 必须只更新本地草稿');
   check(textInputCtl.includes('.onSubmit((): void => {\n        this.commitEdit(false);') &&
     textInputCtl.includes('.onBlur((): void => {\n        this.commitEdit(true);'),
   '[INPUT]', 'TextInput onSubmit/onBlur 必须发送 commit/blur');
-  check(textareaCtl.includes('.onChange((value: string): void => {\n        this.onDraftChange(value);') &&
+  check(textareaCtl.includes('.onChange((value: string, preview?: PreviewText): void => {\n        this.onDraftChange(value, preview);') &&
     textareaCtl.includes('.onBlur((): void => {\n        this.commitEdit(true);'),
   '[INPUT]', 'Textarea onChange/onBlur 必须走本地草稿与 blur 提交');
   check(textInputCtl.includes('.focusOnTouch(true)') && textareaCtl.includes('.focusOnTouch(true)'),
@@ -844,6 +844,38 @@ async function testEditRejection(src, core) {
   const methods = ['emit', 'displayText', 'beginEdit', 'onDraftChange', 'commitEdit']
     .map(name => extractMethod(src.view, 'private ' + name + '(')).join('\n');
   const View = vm.runInNewContext(sanitizeTs('(class View { ' + methods + ' })'));
+  // Exercise actual edit methods before forwarding the action through the mirror.
+  const input = new View();
+  const events = [];
+  input.slot = { id: 'field', textValue: '旧值', editRevision: 0, isEditable: () => true };
+  input.onNodeAction = (_id, _type, value, phase) => events.push([phase, value]);
+  input.beginEdit();
+  input.onDraftChange('拼', { offset: 0, value: 'pin' });
+  input.commitEdit(false);
+  assert.deepEqual(events, [['focus', undefined]], 'candidate confirmation must not submit preedit');
+  assert.equal(input.displayText(), '旧值');
+  input.onDraftChange('拼音', { offset: 2, value: '' });
+  input.commitEdit(false);
+  input.commitEdit(true);
+  assert.deepEqual(events.slice(1), [['commit', '拼音'], ['blur', undefined]]);
+  events.length = 0;
+  input.beginEdit();
+  input.slot.textValue = '插件回执';
+  input.slot.editRevision++;
+  input.commitEdit(true);
+  assert.deepEqual(events, [['focus', undefined], ['blur', undefined]], 'focus alone must not overwrite an authoritative update');
+  assert.equal(input.displayText(), '插件回执');
+  events.length = 0;
+  input.beginEdit();
+  input.onDraftChange('粘贴\n多行🙂');
+  input.onDraftChange('粘贴\n多行🙂he', { offset: 7, value: 'he' });
+  input.commitEdit(true);
+  assert.deepEqual(events, [['focus', undefined], ['blur', '粘贴\n多行🙂']], 'blur must preserve only confirmed edits');
+  events.length = 0;
+  input.beginEdit();
+  input.onDraftChange('');
+  input.commitEdit(true);
+  assert.deepEqual(events, [['focus', undefined], ['blur', '']], 'clear after composition');
   const Mirror = loadMirrorHarness(src.mirror, core.protocol);
   const Surface = loadSurfaceHarness(src.surface, core);
   const view = new View(), mirror = new Mirror(), surface = new Surface();
@@ -1361,8 +1393,14 @@ const SELF_TEST_ARMS = [
   ['mirror-stale-diag-dropped', '[DIAG]', (s) => {
     s.mirror = s.mirror.replace("this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');", '');
   }],
+  ['input-preedit-leaks', '[INPUT]', (s) => {
+    s.view = s.view.replace('if (this.composing) { return; }', '');
+  }],
+  ['input-focus-replays-stale-value', '[INPUT]', (s) => {
+    s.view = s.view.replace('this.editing && this.draftChanged &&', 'this.editing &&');
+  }],
   ['input-onchange-emits-directly', '[INPUT]', (s) => {
-    s.view = s.view.replace('.onChange((value: string): void => {\n        this.onDraftChange(value);\n      })\n      .onSubmit',
+    s.view = s.view.replace('.onChange((value: string, preview?: PreviewText): void => {\n        this.onDraftChange(value, preview);\n      })\n      .onSubmit',
       '.onChange((value: string): void => {\n        this.emit(\'edit\', value, \'input\');\n      })\n      .onSubmit');
   }],
   ['input-touch-focus-lost', '[INPUT]', (s) => {
