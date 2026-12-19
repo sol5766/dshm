@@ -140,7 +140,6 @@
     { "name": "desktop_attachment_remove_fill", "value": "#F9FAFB" },
     { "name": "desktop_attachment_remove_ink", "value": "#353638" },
     { "name": "desktop_question_recommend_fill", "value": "#353638" },
-    { "name": "desktop_preview_badge_fill", "value": "#34415B" },
     { "name": "desktop_process_diff_add_ink", "value": "#22C55E" },
     { "name": "desktop_process_diff_del_ink", "value": "#F25A5A" },
     { "name": "desktop_process_diff_add_fill", "value": "#1F22C55E" },

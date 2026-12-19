@@ -23,8 +23,6 @@
     { "name": "desktop_surface_label_tertiary", "value": "#81858C" },
     { "name": "desktop_surface_label_primary_dimmed", "value": "#151517" },
     { "name": "desktop_surface_label_primary_foreground", "value": "#FFFFFF" },
-    { "name": "desktop_question_recommend_ink", "value": "#0E3074" },
-    { "name": "desktop_question_recommend_stroke", "value": "#0F263148" },
     { "name": "desktop_surface_focus_ring", "value": "#FF4176E6" },
     { "name": "desktop_scrollbar_thumb", "value": "#FFE5E5E5" },
     { "name": "desktop_composer_submit_hover", "value": "#FF7AAAFF" },

@@ -142,7 +142,7 @@ function verifyDraftWriter(source) {
     source.slice(hostPatchStart, hostPatchEnd), source.slice(selectionPatchStart, selectionPatchEnd)].join('\n');
   const dataOwnerSource = source.slice(dataOwnerStart, dataOwnerEnd);
   const selectionStart = source.indexOf('  private cancelLandingDirectory(): void {');
-  const selectionEnd = source.indexOf('  private addLandingWorkspace(): void {', selectionStart);
+  const selectionEnd = source.indexOf('  private addLandingWorkspace(', selectionStart);
   assert.ok(selectionStart >= 0 && selectionEnd > selectionStart, 'selection invalidation must remain extractable');
   const sessionLifecycleSource = source.slice(selectionStart, selectionEnd) + source.slice(clearSessionStart, clearSessionEnd) +
     source.slice(pickWorkspaceStart, pickWorkspaceEnd) + source.slice(selectSessionStart, selectSessionEnd) +

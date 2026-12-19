@@ -586,7 +586,21 @@ interface DesktopDockDrop {
   side: string;
 }
 
+interface DesktopHeroWorkspaceScope {
+  owner: DesktopWorkspaceData;
+  session: string;
+  selection: number;
+  snapshot: DesktopWorkspacePickerSnapshot;
+  groups: DesktopWorkspaceGroup[];
+  locale: string;
+}
+
+const EMPTY_HERO_WORKSPACE: DesktopWorkspacePickerSnapshot = {
+  owner: '', rows: [], selectedId: '', ready: false, loading: false, disabled: true, directoryAvailable: false
+};
+
 interface DesktopWorkspaceFolderScope {
+  heroSession?: string;
   owner: DesktopWorkspaceData;
   selection: number;
   panel: string;
@@ -698,6 +712,8 @@ interface DesktopMainPaneHandlers {
   onPickWorkspaceDirectory: () => Promise<string>;
   onSessionPanelBackChanged: (dismiss: (() => void) | undefined) => void;
   onScheduleTask: (taskId: string) => void;
+  onHeroWorkspacePick: (id: string) => void;
+  onHeroWorkspaceAdd: () => void;
   onHeroOptions: (sessionId: string) => void;
   onAssistantActions: (sessionId: string, messageId: string, turn: number, endSeq: number) => void;
   onOriginalAssistantRender: (sessionId: string, messageId: string, turn: number, endSeq: number) => void;
@@ -779,6 +795,8 @@ const DESKTOP_MAIN_PANE_NOOP_HANDLERS: DesktopMainPaneHandlers = {
   onPickWorkspaceDirectory: (): Promise<string> => Promise.resolve(''),
   onSessionPanelBackChanged: (_dismiss: (() => void) | undefined): void => {},
   onScheduleTask: (_taskId: string): void => {},
+  onHeroWorkspacePick: (_id: string): void => {},
+  onHeroWorkspaceAdd: (): void => {},
   onHeroOptions: (_sessionId: string): void => {},
   onAssistantActions: (_sessionId: string, _messageId: string, _turn: number, _endSeq: number): void => {},
   onOriginalAssistantRender: (_sessionId: string, _messageId: string, _turn: number, _endSeq: number): void => {},
@@ -874,6 +892,9 @@ struct DesktopMainConversationHost {
   @Prop title: ResourceStr = '';
   @Prop sessionTitleActions: MenuElement[] = [];
   @Prop sessionOpenInApp?: DesktopOpenInAppMenu = undefined;
+  @Prop heroWorkspace: DesktopWorkspacePickerSnapshot = EMPTY_HERO_WORKSPACE;
+  @Prop heroWorkspaceTitle: ResourceStr = '';
+  @Prop heroWindowWidth: number = 0;
   @Prop heroOptionsAvailable: boolean = false;
   @Prop assistantActionsAvailable: boolean = false;
   @Prop chatBodySlotCount: number = 0;
@@ -1039,6 +1060,8 @@ struct DesktopMainConversationHost {
       live: this.paneLive(),
       sessionTitleActions: this.paneSessionTitleActions(),
       sessionOpenInApp: this.paneSessionOpenInApp(),
+      heroWorkspace: this.heroWorkspace, heroWorkspaceTitle: this.heroWorkspaceTitle, heroWindowWidth: this.heroWindowWidth,
+      onHeroWorkspacePick: this.handlers.onHeroWorkspacePick, onHeroWorkspaceAdd: this.handlers.onHeroWorkspaceAdd,
       heroOptionsAvailable: this.heroOptionsAvailable,
       onHeroOptions: this.handlers.onHeroOptions,
       assistantActionsAvailable: this.assistantActionsAvailable,
@@ -1170,6 +1193,8 @@ struct DesktopWorkspace {
   private externalDirectoryReturnFocus: string = '';
   private externalDirectoryFocusTimer: number = -1;
   private landingDirectoryScope?: DesktopWorkspaceFolderScope;
+  private heroWorkspaceScope?: DesktopHeroWorkspaceScope;
+  private heroWorkspaceSerial: number = 0;
   /**
    * 第三方原版设置分区目录（`id\u0001label` 的行格式）。
    *
@@ -2352,6 +2377,7 @@ struct DesktopWorkspace {
     this.stopLinkWatch = undefined;
     this.scheduleSessionTaskCounts = new Map<string, number>();
     this.data?.stop();
+    this.heroWorkspaceScope = undefined;
     this.data = undefined;
     this.workspaceApplicationOwner = undefined;
     this.workspaceOpenInAppChoice = '';
@@ -3535,6 +3561,7 @@ struct DesktopWorkspace {
     this.stopLinkWatch = undefined;
     this.scheduleSessionTaskCounts = new Map<string, number>();
     previousOwner?.stop();
+    this.heroWorkspaceScope = undefined;
     this.data = undefined;
     this.workspaceApplicationOwner = undefined;
     this.workspaceOpenInAppChoice = '';
@@ -11239,13 +11266,86 @@ struct DesktopWorkspace {
     return this.hostUrl.length > 0 && !this.ready && this.error.length === 0;
   }
 
+  private workspacePickerRows(): DesktopWorkspacePickerRow[] {
+    return this.groups.filter((group: DesktopWorkspaceGroup): boolean => !!group.id)
+      .map((group: DesktopWorkspaceGroup): DesktopWorkspacePickerRow => ({
+        id: group.id, title: this.accessibilityLabel(group.title), path: group.path
+      }));
+  }
+
+  private heroWorkspaceSessionReady(session: string): boolean {
+    const chat = this.chat;
+    return !!session && session === this.sessionId && this.ready && !this.switching && !this.hostError && !this.error &&
+      chat !== undefined && chat.sessionId === session && !chat.coldPaint && !chat.loading && !chat.running &&
+      !chat.runningHolding && !chat.promptSending && chat.transcript.length === 0 && !chat.hasEarlier &&
+      this.selectedSubagent === undefined && !this.archivedIds.has(session) && !this.busySessions.includes(session) &&
+      this.sessionSummaries.some((item: SessionListItem): boolean => item.id === session && item.blank) &&
+      !this.workbenchSeedOwns(session);
+  }
+
+  // The menu owns an opaque selection generation, never the launch URL. Live transcript ticks
+  // stay in DesktopMainConversationHost and never enumerate the workspace list.
+  private mainPaneHeroWorkspace(): DesktopWorkspacePickerSnapshot {
+    const owner = this.data;
+    const session = this.sessionId;
+    if (owner === undefined || !this.heroWorkspaceSessionReady(session)) {
+      this.heroWorkspaceScope = undefined;
+      return EMPTY_HERO_WORKSPACE;
+    }
+    const previous = this.heroWorkspaceScope;
+    const same = previous !== undefined && previous.owner === owner && previous.session === session &&
+      previous.selection === this.nativeSelectionVersion && previous.snapshot.selectedId === this.workspaceId;
+    const directoryAvailable = this.directoryAccessGranted || this.externalDirectoryAvailable();
+    const disabled = this.creating || this.workspaceBusy || this.settingsOpen || this.accountOnboarding.visible;
+    const groups = this.groups;
+    const locale = this.sessionMenuLanguage;
+    const reuseRows = same && previous !== undefined && previous.groups === groups && previous.locale === locale;
+    if (reuseRows && previous !== undefined && previous.snapshot.disabled === disabled &&
+      previous.snapshot.directoryAvailable === directoryAvailable) { return previous.snapshot; }
+    const snapshot: DesktopWorkspacePickerSnapshot = {
+      owner: same && previous !== undefined ? previous.snapshot.owner : 'hero:' + (++this.heroWorkspaceSerial),
+      rows: reuseRows && previous !== undefined ? previous.snapshot.rows : this.workspacePickerRows(),
+      selectedId: this.workspaceId, ready: true, loading: false, disabled: disabled, directoryAvailable: directoryAvailable
+    };
+    this.heroWorkspaceScope = { owner: owner, session: session, selection: this.nativeSelectionVersion,
+      snapshot: snapshot, groups: groups, locale: locale };
+    return snapshot;
+  }
+
+  private currentHeroWorkspace(): DesktopHeroWorkspaceScope | undefined {
+    const scope = this.heroWorkspaceScope;
+    if (scope === undefined || scope.snapshot.disabled || scope.owner !== this.data ||
+      scope.selection !== this.nativeSelectionVersion || scope.snapshot.selectedId !== this.workspaceId ||
+      !this.draftSendPageVisible() || !this.readingFocused || this.creating || this.workspaceBusy ||
+      this.externalDirectoryVisit > 0 || this.pluginShellTarget || !this.heroWorkspaceSessionReady(scope.session) ||
+      this.draftSend.phase() !== DesktopDraftSendPhase.Idle || !scope.owner.linkAvailable()) { return undefined; }
+    const live = this.latestChatLive;
+    if (live?.sessionId === scope.session && (live.partial || live.preparingTool || live.liveAttempt !== undefined)) {
+      return undefined;
+    }
+    return scope;
+  }
+
+  private pickHeroWorkspace(id: string): void {
+    const scope = this.currentHeroWorkspace();
+    if (!id || scope === undefined || scope.snapshot.selectedId === id) { return; }
+    const row = scope.snapshot.rows.find((item: DesktopWorkspacePickerRow): boolean => item.id === id);
+    if (row === undefined || !this.groups.some((group: DesktopWorkspaceGroup): boolean =>
+      group.id === id && group.path === row.path)) { return; }
+    // Keep both sessions' draft and attachment stores intact. Reuse the existing blank-session selection path.
+    this.newSession(id);
+  }
+
+  private addHeroWorkspace(): void {
+    const scope = this.currentHeroWorkspace();
+    if (scope === undefined || !scope.snapshot.directoryAvailable) { return; }
+    this.addLandingWorkspace(scope.session);
+  }
+
   private workspacePickerSnapshot(): DesktopWorkspacePickerSnapshot {
     return {
       owner: this.hostUrl,
-      rows: this.groups.filter((group: DesktopWorkspaceGroup): boolean => !!group.id)
-        .map((group: DesktopWorkspaceGroup): DesktopWorkspacePickerRow => ({
-          id: group.id, title: this.accessibilityLabel(group.title), path: group.path
-        })),
+      rows: this.workspacePickerRows(),
       selectedId: this.workspaceId,
       ready: this.ready,
       loading: this.workspacePickerLoading(),
@@ -11276,7 +11376,8 @@ struct DesktopWorkspace {
    * settled-list gate; a successful create while loading is parked until the
    * authoritative workspace rows arrive.
    */
-  private async addWorkspace(fromPicker: boolean = false, returnPath?: (path: string) => void): Promise<void> {
+  private async addWorkspace(fromPicker: boolean = false, returnPath?: (path: string) => void,
+    heroSession: string = ''): Promise<void> {
     if (returnPath && (!this.pageVisible || this.settingsOpen)) { return; }
     const data = this.data;
     const ui = this.getUIContext();
@@ -11289,7 +11390,7 @@ struct DesktopWorkspace {
     }
     const scope: DesktopWorkspaceFolderScope = {
       owner: data, selection: this.nativeSelectionVersion, panel: this.panel, picker: fromPicker,
-      permission: this.directoryAccessGeneration
+      permission: this.directoryAccessGeneration, heroSession: heroSession
     };
     this.workspaceBusy = true;
     try {
@@ -11370,7 +11471,7 @@ struct DesktopWorkspace {
 
   private workspaceFolderScopeCurrent(scope: DesktopWorkspaceFolderScope): boolean {
     return this.pageActive && this.data === scope.owner && this.nativeSelectionVersion === scope.selection &&
-      this.panel === scope.panel;
+      this.panel === scope.panel && (!scope.heroSession || this.heroWorkspaceSessionReady(scope.heroSession));
   }
 
   @Builder
@@ -11382,7 +11483,7 @@ struct DesktopWorkspace {
         if (this.workspaceFolderErrorScope !== scope || !this.workspaceFolderScopeCurrent(scope) ||
           !this.directoryAccessAllowed()) { return; }
         this.closeWorkspaceFolderError();
-        this.addWorkspace(scope.picker);
+        this.addWorkspace(scope.picker, undefined, scope.heroSession ?? '');
       } })
   }
 
@@ -14812,6 +14913,8 @@ struct DesktopWorkspace {
       onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory(),
       onSessionPanelBackChanged: (dismiss: (() => void) | undefined): void => { this.sessionPanelBack = dismiss; },
       onScheduleTask: (taskId: string): void => { this.openScheduleTask(taskId); },
+      onHeroWorkspacePick: (id: string): void => { this.pickHeroWorkspace(id); },
+      onHeroWorkspaceAdd: (): void => { this.addHeroWorkspace(); },
       onHeroOptions: (sessionId: string): void => { this.openHeroOptions(sessionId); },
       onAssistantActions: (sessionId: string, messageId: string, turn: number,
         endSeq: number): void => {
@@ -15074,6 +15177,8 @@ struct DesktopWorkspace {
             live: this.chatLive,
             sessionTitleActions: this.mainPaneSessionTitleActions(),
             sessionOpenInApp: this.mainPaneSessionOpenInApp(),
+            heroWorkspace: this.mainPaneHeroWorkspace(), heroWorkspaceTitle: this.selectedWorkspaceTitle,
+            heroWindowWidth: this.workbenchWidth,
             heroOptionsAvailable: this.workbenchHeroOptionsAvailable(),
             assistantActionsAvailable: this.workbenchAssistantActionsAvailable(),
             chatBodySlotCount: this.chatBodySlotCount,
@@ -17786,22 +17891,23 @@ struct DesktopWorkspace {
   }
 
   private advanceNativeSelection(): number {
+    this.heroWorkspaceScope = undefined;
     this.cancelLandingDirectory();
     return ++this.nativeSelectionVersion;
   }
 
   // The remote landing picker owns its result. It never opens the sidebar flow
   // or hands a remote Host path to the system picker or a plugin bridge.
-  private addLandingWorkspace(): void {
-    if (this.directoryAccessGranted) { this.addWorkspace(true); return; }
+  private addLandingWorkspace(heroSession: string = ''): void {
+    if (this.directoryAccessGranted) { this.addWorkspace(true, undefined, heroSession); return; }
     const owner = this.data;
     if (owner === undefined || !this.readingFocused || this.externalDirectoryVisit > 0 ||
-      this.panel !== 'session' || this.workbenchSessionId().length > 0 || this.creating || this.workspaceBusy ||
+      this.panel !== 'session' || this.workbenchSessionId() !== heroSession || this.creating || this.workspaceBusy ||
       this.settingsOpen || this.workspaceFolderErrorScope !== undefined || this.pendingWorkspaceOpen !== undefined ||
       !this.externalDirectoryAvailable() || externalDirectoryOrigin(this.externalDirectoryHost) !== this.externalDirectoryHost) { return; }
     this.landingDirectoryScope = {
       owner: owner, selection: this.nativeSelectionVersion, panel: this.panel, picker: true,
-      permission: this.archivedAccessGeneration
+      permission: this.archivedAccessGeneration, heroSession: heroSession
     };
     this.externalDirectoryReturnFocus = 'desktopWorkspaceLandingPicker';
     this.externalDirectoryVisit = ++this.externalDirectorySerial;
@@ -17811,7 +17917,7 @@ struct DesktopWorkspace {
   private landingDirectoryCurrent(visit: number, scope: DesktopWorkspaceFolderScope): boolean {
     return this.landingDirectoryScope === scope && this.externalDirectoryCurrent(visit) &&
       scope.permission === this.archivedAccessGeneration && this.workspaceFolderScopeCurrent(scope) &&
-      !this.creating && !this.workspaceBusy && this.workbenchSessionId().length === 0;
+      !this.creating && !this.workspaceBusy && this.workbenchSessionId() === (scope.heroSession ?? '');
   }
 
   private async adoptLandingDirectory(visit: number, scope: DesktopWorkspaceFolderScope, path: string): Promise<boolean> {

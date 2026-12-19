@@ -565,14 +565,6 @@
       "value": "Open current session in WebUI"
     },
     {
-      "name": "desktop_new_session_hero_headline",
-      "value": "Explore the Uncharted"
-    },
-    {
-      "name": "desktop_new_session_hero_preview",
-      "value": "Preview"
-    },
-    {
       "name": "desktop_experiment_unnamed",
       "value": "Untitled session"
     },

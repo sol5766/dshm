@@ -569,14 +569,6 @@
       "value": "用旧 WebUI 打开当前会话"
     },
     {
-      "name": "desktop_new_session_hero_headline",
-      "value": "探索未至之境"
-    },
-    {
-      "name": "desktop_new_session_hero_preview",
-      "value": "预览版"
-    },
-    {
       "name": "desktop_experiment_unnamed",
       "value": "未命名会话"
     },

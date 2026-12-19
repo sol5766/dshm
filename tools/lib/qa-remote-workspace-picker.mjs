@@ -26,7 +26,8 @@ function load(root) {
 }
 
 function scenario({ workspace, picker, json, origin }) {
-  const methods = ['addLandingWorkspace', 'externalDirectoryAvailable', 'externalDirectoryCurrent',
+  const methods = ['workspacePickerRows', 'heroWorkspaceSessionReady', 'mainPaneHeroWorkspace', 'currentHeroWorkspace',
+    'pickHeroWorkspace', 'addHeroWorkspace', 'draftSendPageVisible', 'addLandingWorkspace', 'externalDirectoryAvailable', 'externalDirectoryCurrent',
     'workspaceFolderScopeCurrent', 'landingDirectoryCurrent', 'adoptLandingDirectory', 'closeExternalDirectory',
     'externalDirectoryOpen', 'advanceNativeSelection', 'cancelLandingDirectory', 'LandingDirectoryPicker',
     'restoreExternalDirectoryFocus'].map(name => method(workspace, name)).join('\n');
@@ -47,6 +48,7 @@ function scenario({ workspace, picker, json, origin }) {
   let props, button;
   const runtime = runInNewContext(stripTypeScriptTypes(source), {
     url: { URL: { parseURL: value => new URL(value) } },
+    EMPTY_HERO_WORKSPACE: { owner: '', rows: [] }, DesktopDraftSendPhase: { Idle: 0 },
     KeyCode: { KEYCODE_TAB: 2049, KEYCODE_ESCAPE: 2070 }, KeyType: { Down: 1 }, dialogMaterial: () => undefined,
     DesktopRemoteWorkspacePicker: value => { props = value; },
     DESKTOP_HAIRLINE_BORDER: 0.5, ButtonType: {}, ButtonStyleMode: {}, Radius: {}, Fs: {}, HoverEffect: {}, Color: {}, desktopFocusBox() {},
@@ -311,6 +313,67 @@ async function checkRemoteTargets(sources) {
   assert.ok(calls.every(name => name === 'directoryPicker/list'));
 }
 
+async function checkSelectedHero(sources) {
+  const setup = () => {
+    const s = scenario(sources);
+    const o = s.owner;
+    s.data.linkAvailable = () => true;
+    Object.assign(o, { sessionId: 's', workspaceId: 'original', heroWorkspaceSerial: 0, sessionMenuLanguage: 'en',
+      sessionSummaries: [{ id: 's', blank: true }], chat: { sessionId: 's', transcript: [] }, busySessions: [],
+      archivedIds: new Set(), quotaDialogToken: -1, workspaceBusy: false, creating: false, settingsOpen: false,
+      pluginShellTarget: '', accountOnboarding: { visible: false }, draftSend: { phase: () => 0 },
+      workbenchSeedOwns: () => false, workbenchSessionId: () => o.sessionId, accessibilityLabel: text => text,
+      groups: [{ id: 'original', title: 'First', path: '/one' }, { id: 'chosen', title: 'Second', path: '/two' }] });
+    return s;
+  };
+  const { owner, calls } = setup();
+  const menu = owner.mainPaneHeroWorkspace();
+  assert.ok(menu.owner && !menu.owner.includes(owner.hostUrl) && !menu.disabled);
+  for (let i = 0; i < 100; i++) assert.equal(owner.mainPaneHeroWorkspace(), menu, 'cache menu on stable projection');
+  owner.settingsOpen = true;
+  assert.equal(owner.mainPaneHeroWorkspace().rows, menu.rows, 'modal changes reuse rows');
+  owner.settingsOpen = false;
+  owner.mainPaneHeroWorkspace();
+  owner.pickHeroWorkspace('original');
+  owner.pickHeroWorkspace('absent');
+  assert.deepEqual(calls, []);
+  owner.pickHeroWorkspace('chosen');
+  assert.deepEqual(calls, [['session','chosen']]);
+  owner.nativeSelectionVersion++;
+  assert.notEqual(owner.mainPaneHeroWorkspace().owner, menu.owner, 'new selection generation');
+  for (const invalidate of [
+    o => { o.data = {}; }, o => { o.nativeSelectionVersion++; }, o => { o.sessionId = 'other'; },
+    o => { o.groups[1].path = '/different'; }, o => { o.chat.running = true; }, o => { o.chat.loading = true; },
+    o => { o.chat.transcript.push({}); }, o => { o.readingFocused = false; }, o => { o.settingsOpen = true; },
+    o => { o.archivedIds.add('s'); }, o => { o.data.linkAvailable = () => false; },
+    o => { o.draftSend.phase = () => 2; }, o => { o.latestChatLive = { sessionId:'s', partial:'busy' }; },
+    o => { o.workbenchSeedOwns = () => true; }, o => { o.chat.coldPaint = true; }
+  ]) {
+    const sample = setup();
+    sample.owner.mainPaneHeroWorkspace();
+    invalidate(sample.owner);
+    sample.owner.pickHeroWorkspace('chosen');
+    assert.deepEqual(sample.calls, [], String(invalidate));
+  }
+  const local = setup();
+  local.owner.directoryAccessGranted = true;
+  local.owner.addWorkspace = (picker, callback, session) => local.calls.push([picker, callback, session]);
+  local.owner.mainPaneHeroWorkspace();
+  local.owner.addHeroWorkspace();
+  assert.deepEqual(local.calls, [[true, undefined, 's']]);
+  for (const valid of [false,true]) {
+    const s = setup();
+    s.owner.mainPaneHeroWorkspace();
+    s.owner.addHeroWorkspace();
+    const scope = s.owner.landingDirectoryScope;
+    assert.equal(scope.heroSession, 's');
+    assert.equal(s.owner.landingDirectoryCurrent(1, scope), true);
+    if (!valid) s.owner.chat.running = true;
+    assert.equal(await s.owner.adoptLandingDirectory(1, scope, '/target'), valid, 'running session invalidates picker');
+    assert.deepEqual(s.calls, valid ? [['workspace/create','/target'],['reveal','chosen'],['session','chosen']] : []);
+  }
+}
+
 async function replay(sources) {
   await checkRemoteTargets(sources);
   await checkMiller(sources);
@@ -516,8 +579,21 @@ async function replay(sources) {
 
 export async function checkRemotePicker(root, selfTest) {
   const sources = load(root);
+  await checkSelectedHero(sources);
   await replay(sources);
   if (selfTest) {
+    for (const [file, before, after] of [
+      ['workspace', 'scope.selection !== this.nativeSelectionVersion || scope.snapshot.selectedId', 'scope.snapshot.selectedId'],
+      ['workspace', 'group.id === id && group.path === row.path', 'group.id === id'],
+      ['workspace', 'this.draftSend.phase() !== DesktopDraftSendPhase.Idle || !scope.owner.linkAvailable()', '!scope.owner.linkAvailable()'],
+      ['workspace', 'this.addWorkspace(true, undefined, heroSession)', 'this.addWorkspace(true)'],
+      ['workspace', '(!scope.heroSession || this.heroWorkspaceSessionReady(scope.heroSession))', 'true'],
+      ['workspace', 'this.addLandingWorkspace(scope.session);', 'this.addLandingWorkspace();'],
+    ]) {
+      assert.ok(sources[file].includes(before), before);
+      await assert.rejects(checkSelectedHero({ ...sources, [file]: sources[file].replace(before, after) }),
+        assert.AssertionError, 'undetected hero mutation: ' + before);
+    }
     for (const [file, before, after] of [
       ['data', "this.actions.call('workspace/create', { 'path': path }, 15000, undefined, true)",
         "this.actions.call('workspace/create', { 'path': path })"],

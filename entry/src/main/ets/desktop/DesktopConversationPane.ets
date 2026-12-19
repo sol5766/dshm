@@ -35,6 +35,8 @@ import type { DesktopPlanDocument } from './DesktopPlan';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopArtifactsPane } from './DesktopArtifactsPane';
 import { desktopFileTypeIcon } from './DesktopFileType';
+import { DesktopWorkspacePicker } from './DesktopWorkspacePicker';
+import type { DesktopWorkspacePickerSnapshot } from './DesktopWorkspacePickerModel';
 import { DesktopAgentPresetPicker } from './DesktopAgentPresetPicker';
 import { DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK, DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS,
   DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME,
@@ -182,6 +184,8 @@ const TAIL_FOLLOW_DELAY_MS: number = 30;
 const TAIL_FOLLOW_MIN_INTERVAL_MS: number = 80;
 const COMPOSER_SIDE_INSET: number = 16;
 const COMPOSER_FRAME_EXTRA: number = 32;
+// ConversationRoot leaves 2vp at the outer edge and 5vp for the reserved scrollbar.
+const HERO_SCROLL_GUTTER: number = 7;
 const COMPOSER_DOCK_INSET: number = 8;
 const COMPOSER_MIN_HEIGHT: number = 36;
 // WebUI 的 hero 输入区有更高的下限：`.hero .input { min-height: 52px }`（InputBar.module.css:255-259，
@@ -530,6 +534,12 @@ export struct DesktopConversationPane {
   onReplyRating: (sessionId: string, messageId: string, rating: DesktopRating) => Promise<DesktopRatingFailure> =
     (_sessionId: string, _messageId: string, _rating: DesktopRating): Promise<DesktopRatingFailure> =>
       Promise.resolve(DesktopRatingFailure.NONE);
+  @Prop heroWorkspace: DesktopWorkspacePickerSnapshot =
+    { owner: '', rows: [], selectedId: '', ready: false, loading: false, disabled: true, directoryAvailable: false };
+  @Prop heroWorkspaceTitle: ResourceStr = '';
+  @Prop heroWindowWidth: number = 0;
+  onHeroWorkspacePick: (id: string) => void = (_id: string): void => {};
+  onHeroWorkspaceAdd: () => void = (): void => {};
   @Prop heroOptionsAvailable: boolean = false;
   onPickWorkspaceDirectory?: () => Promise<string>;
   onHeroOptions: (sessionId: string) => void = (_sessionId: string): void => {};
@@ -2007,8 +2017,12 @@ export struct DesktopConversationPane {
   }
 
   private composerContentWidth(): number {
-    return this.hasConversationWidthAxis() ? Math.min(this.widthGeometry.idealWidth + COMPOSER_FRAME_EXTRA,
-      Math.max(0, this.transcriptWidth - this.sessionPanelInset() - 2 * COMPOSER_SIDE_INSET)) : EMBEDDED_CONTENT_MAX;
+    // Blank sessions have no width drag handles, but their cards still follow the saved width.
+    const hero = this.transcriptWidth > 0 && !this.embedded && this.showsNewSessionHero();
+    if (!hero && !this.hasConversationWidthAxis()) { return EMBEDDED_CONTENT_MAX; }
+    const available = this.transcriptWidth - this.sessionPanelInset() - 2 * COMPOSER_SIDE_INSET;
+    return Math.min(this.widthGeometry.idealWidth + COMPOSER_FRAME_EXTRA,
+      Math.max(0, available - (hero ? HERO_SCROLL_GUTTER : 0)));
   }
 
   private dockContentWidth(inset: number): number {
@@ -5609,9 +5623,6 @@ export struct DesktopConversationPane {
     return items;
   }
 
-  // 随包 WebUI 的新会话首屏是 HeroShell（dsh-client-ui-conversation 的 skeleton/EmptyHero.tsx）：
-  // 34x25 品牌标 + 26/32 标题「探索未至之境」+ 右上「预览版」胶囊（12/18、0.5 描边、999 圆角），
-  // 整块在内容区居中、位于输入卡上方；原生此前这块是空白。文案取自同一包的 locales.ts。
   /**
    * WebUI 的空白会话头部只留全局导航（ConversationHeader.tsx 的 blank 判定传 hideChrome，
    * 标题行渲染成空行、会话级动作全部收起）。原生对齐：空白会话里标题与 Agent 预设不显示，
@@ -5634,95 +5645,66 @@ export struct DesktopConversationPane {
     return this.transcriptEmpty;
   }
 
-  /**
-   * WebUI 的 HeroShell 允许宿主把会话标题当首屏大标题（EmptyHero.tsx 的 HeroShellProps.headline：
-   * 「Text shown instead of the default headline and preview badge」）。空白会话的标题是字符串时
-   * 用它当标题并收起「预览版」胶囊；标题还是资源（未命名的新会话）时退回品牌标题 + 胶囊。
-   */
-  private heroHeadline(): string {
-    const value = this.title;
-    return typeof value === 'string' ? value.trim() : '';
+  // ConversationMainPanel uses the application headline. WebBrand supplies the mark and hides the badge.
+  private compactHero(): boolean {
+    return (this.heroWindowWidth > 0 ? this.heroWindowWidth : this.transcriptWidth) <= 640;
   }
 
   @Builder
   private NewSessionHero() {
-    Row({ space: 10 }) {
-      Image($r('app.media.logo_dark')).width(34).height(25).objectFit(ImageFit.Contain).accessibilityLevel('no')
+    Row({ space: this.compactHero() ? 15 : 17 }) {
+      Image($r('app.media.logo_dark')).width(this.compactHero() ? 26 : 32).height(this.compactHero() ? 26 : 32)
+        .objectFit(ImageFit.Contain).accessibilityLevel('no')
         .visibility(this.composerSeatReady('conversation.hero.brand.mark') ? Visibility.Hidden : Visibility.Visible)
         .onAreaChange((_previous: Area, area: Area): void => {
           this.takeComposerSeatRect('conversation.hero.brand.mark', area);
         })
-      Row({ space: 7 }) {
-        if (this.heroHeadline() !== '') {
-          Text(this.heroHeadline())
-            .fontSize(26).lineHeight(32).fontWeight(FontWeight.Medium)
-            .fontFamily(this.typography.textFamily).fontColor($r('sys.color.font_primary'))
-            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .accessibilityText(this.heroHeadline())
-        } else {
-          Text($r('app.string.desktop_new_session_hero_headline'))
-            .fontSize(26).lineHeight(32).fontWeight(FontWeight.Medium)
-            .fontFamily(this.typography.textFamily).fontColor($r('sys.color.font_primary'))
-            .accessibilityText($r('app.string.desktop_new_session_hero_headline'))
-          // WebUI 的 .previewBadge 是「淡业务底 + 淡描边 + 蓝墨」（HeroShell.module.css:62-76）；
-          // 三档取值按 design-platform.css 落成资源（亮/暗由资源限定词切换）：
-          // 底 = state-business-tertiary（desktop_preview_badge_fill：亮档 deepseek-100、
-          //      暗档 deepseek-800，design-platform.css:281/:32 与 :436/:22），
-          // 墨 = label-primary-bluish（desktop_question_recommend_ink），
-          // 描边 = interactive-bg-hover（desktop_question_recommend_stroke）。
-          // 底不复用问题推荐卡的 desktop_question_recommend_fill：那张卡暗档取的是 bluish-800
-          // （QuestionComposer 的 active-accent），与徽章要的 deepseek-800 不是同一档。
-          Text($r('app.string.desktop_new_session_hero_preview'))
-            .fontSize(DESKTOP_TYPE_SMALL).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontWeight(FontWeight.Medium)
-            .fontFamily(this.typography.codeFamily)
-            .fontColor($r('app.color.desktop_question_recommend_ink'))
-            .padding({ left: 7, right: 7, top: 1 }).borderRadius(DESKTOP_RADIUS_PILL)
-            .backgroundColor($r('app.color.desktop_preview_badge_fill'))
-            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_question_recommend_stroke') })
-            .margin({ top: 2 })
-        }
-      }.alignItems(VerticalAlign.Top)
-    }
-    .key('desktopNewSessionHero')
-    .alignItems(VerticalAlign.Center)
-    .onAreaChange((_previous: Area, area: Area): void => {
-      this.takeComposerSeatRect('conversation.hero.workspace', area);
-    })
+        .onDisAppear((): void => { this.dropComposerSeatRect('conversation.hero.brand.mark'); })
+      Text($r('app.string.desktop_experiment_welcome'))
+        .fontSize(this.compactHero() ? 21 : 26).lineHeight(this.compactHero() ? 26 : 32)
+        .fontWeight(FontWeight.Medium).fontFamily(this.typography.textFamily)
+        .fontColor($r('app.color.desktop_surface_label_primary'))
+        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+    }.key('desktopNewSessionHero').alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
   }
 
-  // WebUI 的空会话把「品牌标 + 输入卡」当成一个整体在列里垂直居中（ConversationRoot.module.css 的
-  // .composerHero：align-self center、gap 8px、padding-bottom 32px），输入卡不再钉在底部。
   @Builder
-  private NewSessionHeroStack() {
-    Column({ space: 8 }) {
-      this.NewSessionHero()
-      // WebUI 把预设 chip 放在 HeroShell 的工作区行里（ConversationContent.tsx:141）；
-      // 空白会话的头部行按 hideChrome 收起，原生若只挂头部就永远看不到预设入口。
+  private HeroWorkspaceRow() {
+    Row({ space: 2 }) {
+      if (this.heroWorkspace.owner.length > 0) {
+        Row() {
+          DesktopWorkspacePicker({ snapshot: this.heroWorkspace, selectedTitle: this.heroWorkspaceTitle,
+            locale: this.sessionLocale, onPick: this.onHeroWorkspacePick, onAdd: this.onHeroWorkspaceAdd })
+        }.constraintSize({ minWidth: 0, maxWidth: '48%' }).flexShrink(1)
+          .onAreaChange((_previous: Area, area: Area): void => {
+            this.takeComposerSeatRect('conversation.hero.workspace', area);
+          })
+          .onDisAppear((): void => { this.dropComposerSeatRect('conversation.hero.workspace'); })
+      }
       if (this.showAgentPreset()) {
         Row() {
           DesktopAgentPresetPicker({ host: this.host, sessionId: this.snapshot?.sessionId ?? '',
-            presetId: this.agentPresetId(), editable: this.canSelectAgentPreset(),
-            developerTools: this.developerTools })
-            .constraintSize({ maxWidth: 180 })
-        }.width('100%').justifyContent(FlexAlign.Center)
+            presetId: this.agentPresetId(), editable: this.canSelectAgentPreset(), developerTools: this.developerTools })
+        }.constraintSize({ minWidth: 0, maxWidth: 180 }).flexShrink(1)
           .visibility(this.composerSeatReady('conversation.hero.agentPreset') ? Visibility.Hidden : Visibility.Visible)
-          // 原版槽就绪时本块只是 Hidden 占位，禁用后代控件避免隐藏的预设按钮仍进 Tab/读屏。
           .enabled(!this.composerSeatReady('conversation.hero.agentPreset'))
           .accessibilityLevel(this.composerSeatReady('conversation.hero.agentPreset') ? 'no-hide-descendants' : 'auto')
           .onAreaChange((_previous: Area, area: Area): void => {
             this.takeComposerSeatRect('conversation.hero.agentPreset', area);
           })
+          .onDisAppear((): void => { this.dropComposerSeatRect('conversation.hero.agentPreset'); })
       }
       if (this.heroOptionsAvailable && this.snapshot?.sessionId === this.sessionId && this.sessionId.length > 0) {
+        Blank().layoutWeight(1)
         // 徽章口径：WebUI `.workspace`（HeroShell.module.css:152-167）min-height 28 / padding 0 8 /
         // radius-sm 8 / 13·20 字重 500，字色 label-primary（:164），hover 铺 `interactive-bg-hover`（:170-176）。
         // ArkUI 的 ButtonAttribute 没有 lineHeight，20 行高落在内部 Text 上（按钮仍是 TEXTUAL 无底色）。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Text($r('app.string.desktop_native_plugin_hero_options_title'))
             .fontSize(DESKTOP_TYPE_TABLE).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_primary'))
+            .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
-          .key('desktopHeroOriginalOptions')
+          .key('desktopHeroOriginalOptions').accessibilityText($r('app.string.desktop_native_plugin_hero_options_title'))
           .focusOnTouch(false).focusBox(desktopFocusBox())
           // hover 接线紧贴 key 放：check-composer-hover 以 key 取窗口，长注释把接线挤到窗口外会判红。
           .borderRadius(DESKTOP_RADIUS_SM)
@@ -5730,18 +5712,24 @@ export struct DesktopConversationPane {
           .backgroundColor(this.hoverPointer && this.hoveredControl === 'heroOptions' ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => { this.controlHover('heroOptions', hovered); })
-          .height(28).padding({ left: 8, right: 8 })
+          .height(28).padding({ left: 8, right: 8 }).constraintSize({ maxWidth: '38%' })
           .onClick((): void => { this.onHeroOptions(this.sessionId); }).fontSize(Fs.COMPACT)
       }
+    }.width('100%').constraintSize({ minHeight: 28, maxWidth: this.composerContentWidth() })
+      .padding({ left: 4 }).margin({ top: 16 }).alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private NewSessionHeroStack() {
+    Column({ space: 8 }) {
+      this.NewSessionHero()
+      this.HeroWorkspaceRow()
       this.Composer(false)
     }
     .key('desktopNewSessionComposerStack')
     .width('100%').alignItems(HorizontalAlign.Center)
-    .padding({
-      left: this.hasConversationWidthAxis() ? COMPOSER_SIDE_INSET : TRANSCRIPT_SIDE_INSET,
-      right: (this.hasConversationWidthAxis() ? COMPOSER_SIDE_INSET : TRANSCRIPT_SIDE_INSET) + this.sessionPanelInset(),
-      bottom: 32
-    })
+    .padding({ left: COMPOSER_SIDE_INSET,
+      right: COMPOSER_SIDE_INSET + HERO_SCROLL_GUTTER + this.sessionPanelInset(), bottom: 32 })
   }
 
   // WebUI 的 .header 是「拥有底部分隔线」的整条，页签只是它内部一行（ConversationRoot.module.css:23-31）。

@@ -262,3 +262,12 @@
 - 本轮平板 QA 覆盖后第 10 秒出现新 exec，数据指纹与 HTTP 通过，无重拉。Hooks 宽屏标题与三枚徽章保持同行，点击空执行历史后展开并收起成功，未执行命令、发送会话或保存。上轮两次缺少新 exec 的首次启动均有新 mux 记录，尚不能确认延迟原因。
 - 核心 SHA-256 20a6211e109fbd0cf8728786c3bb43d3fa23db5c559e3f57e88aeaf322636e8f，三产品调试构建、实际 HAP 和 HSP、单容器、47 件同步和 OSS 检查通过。12 个 .node 哈希保持不变，仍有 7 个未检出 .codesign 的告警。ArkTS 4 文件 0 错误、93 警告，801 条布局断言和 761 条回归命令通过，跳过物理旋转和 PC 发布 Profile。槽位仍为 172/174。
 - 证据在 dist/acceptance/20261220-r96/ 下 inline/inline-results.json、inline/native-projection.json、check-viz.mjs、hooks96-crop.png、history96-crop.png、history-closed96-crop.png、final.json、hsp-verified.log、arkts-verified.log 和 update.log。已选工作区的空会话入口另由 DesktopConversationPane 渲染。与 R91 的 web-home-crop.png 对照，ready96-crop.png 中的输入卡较宽，标题、工作区入口和预设仍有差异。
+
+## R97 已选工作区的空会话首页（2026-12-20）
+
+- 对照 rc.4 ConversationContent.tsx、ConversationMainPanel.tsx、WebBrand.ets 和 R91 的 web-home-crop.png。主工作台使用应用品牌标题，选择器、Agent 预设和原版插件选项放入同一行。工作区槽改用真实按钮坐标，预设和品牌槽仍可接管，离开时撤回矩形。移除五个退役键及其十条资源记录。仍保留全局工具和原版插件入口、命令可用性说明及语音按钮。
+- 空会话采用现有理想宽度、滚动留白和会话面板避让，不显示正文宽度手柄。实测同为深色 Desktop 空会话、2090×1394 浮窗，侧栏会话名称不同。R96 输入卡 (607,735) 1421×224，R97 (634,717) 1353×224，WebUI (633,717) 1354×223。底色均为 #2C2C2E。只核对该状态的外框和底色，仍有字体、工具栏和侧栏差异。
+- 已选工作区复用原生菜单，打开时校验当前连接、会话、可用权限和目录路径。未选页和空白会话页复用同一目录流程，选择回执必须属于原会话。保持各会话原有草稿和附件归属，不自动跨会话搬移。100 次相同投影回放复用同一快照。平板实测当前入口、悬停、展开、行悬停和关闭。未实际切换目录、多工作区搜索、发送消息或搬移草稿。
+- ArkTS 两文件 0 错误、2084 警告，default 和 tablet 调试构建、三个产品的实际清单及核心哈希、801 条布局断言和 761 条回归命令通过。phone 沿用 R96 同核心产物。按要求跳过物理旋转和 PC 发布 Profile。
+- 本机 dist/acceptance/20261220-r97/ 保留 hero-metrics.json、ready97-crop.png、workspace-hover-crop.png、workspace-open-crop.png、workspace-row-hover-crop.png、workspace-dismiss-crop.png、hero-events-final.log、update.log 与 final.json。DSHM-R97.html 含 14 组实拍对照。
+- 初次启动 boot 与 mux 有新记录，已能使用工作区菜单，150 秒没有新增 exec。脚本重拉后命令、数据保留与 HTTP 通过。startup-replay 仅以离线双页面回放确认空轮询可阻塞启动诊断，尚未确定设备上超时的唯一原因。

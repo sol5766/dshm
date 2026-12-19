@@ -788,6 +788,58 @@ async function verifyLandingPublication(start, origin, scope, binding) {
   }
 }
 
+// Exercise the empty, selected session separately from the not-yet-selected landing preview.
+function verifyBlankSessionHero(source) {
+  const method = name => {
+    const start = source.indexOf('  private ' + name + '(');
+    const end = source.indexOf('\n  }', start);
+    assert.ok(start > 0 && end > start, name);
+    return source.slice(start, end + 4);
+  };
+  const constants = source.match(/^const (?:COMPOSER_SIDE_INSET|COMPOSER_FRAME_EXTRA|HERO_SCROLL_GUTTER|EMBEDDED_CONTENT_MAX): number = [0-9]+;/gm);
+  assert.equal(constants.length, 4);
+  const code = read('entry/src/main/ets/desktop/DesktopConversationWidth.ets').replace(/^export /gm, '') + '\n' +
+    constants.join('\n') + '\nclass Hero {\n' + method('compactHero') + '\n' +
+    method('composerContentWidth') + '\n}\n;({ Hero, desktopConversationWidthGeometry })';
+  const { Hero, desktopConversationWidthGeometry } = runInNewContext(stripTypeScriptTypes(code));
+  const hero = new Hero();
+  let blank = true, axis = false, inset = 0;
+  Object.assign(hero, { sessionPanelInset: () => inset, showsNewSessionHero: () => blank,
+    hasConversationWidthAxis: () => axis, heroWindowWidth: 1100 });
+  for (const [width, preference, reserved, expected] of [
+    [813, undefined, 0, 712], [320, undefined, 0, 281], [1100, undefined, 0, 736],
+    [1450, undefined, 0, 912], [1100, 820, 0, 852], [813, undefined, 200, 574]
+  ]) {
+    inset = reserved;
+    hero.transcriptWidth = width;
+    hero.widthGeometry = desktopConversationWidthGeometry(width, preference, reserved);
+    assert.equal(hero.composerContentWidth(), expected, 'blank session card width');
+  }
+  for (const [width, compact] of [[640,true],[641,false],[1100,false]]) {
+    hero.heroWindowWidth = width;
+    assert.equal(hero.compactHero(), compact, 'brand breakpoint uses the full window');
+  }
+  hero.embedded = true;
+  assert.equal(hero.composerContentWidth(), 748, 'embedded panes keep their original cap');
+  hero.embedded = false;
+  blank = false;
+  assert.equal(hero.composerContentWidth(), 748);
+  axis = true;
+  assert.equal(hero.composerContentWidth(), 581, 'existing conversation has no hero gutter');
+  const stack = method('NewSessionHeroStack');
+  const row = method('HeroWorkspaceRow');
+  assert.ok(stack.indexOf('this.NewSessionHero()') < stack.indexOf('this.HeroWorkspaceRow()') &&
+    stack.indexOf('this.HeroWorkspaceRow()') < stack.indexOf('this.Composer(false)'));
+  for (const point of ['Row({ space: 2 })', 'DesktopWorkspacePicker({ snapshot: this.heroWorkspace',
+    'onPick: this.onHeroWorkspacePick', 'onAdd: this.onHeroWorkspaceAdd', 'this.showAgentPreset()',
+    'this.heroOptionsAvailable', 'this.onHeroOptions(this.sessionId)', 'maxWidth: this.composerContentWidth()',
+    ".padding({ left: 4 }).margin({ top: 16 })", "this.takeComposerSeatRect('conversation.hero.workspace', area);",
+    "this.dropComposerSeatRect('conversation.hero.workspace')", "this.dropComposerSeatRect('conversation.hero.agentPreset')",
+    ".enabled(!this.composerSeatReady('conversation.hero.agentPreset'))"]) assert.ok(row.includes(point), point);
+  assert.ok(!method('NewSessionHero').includes('conversation.hero.workspace'));
+  assert.ok(stack.includes('COMPOSER_SIDE_INSET + HERO_SCROLL_GUTTER + this.sessionPanelInset()'));
+}
+
 function verifyLandingLace(workspace, pane) {
   const landing = workspace.slice(workspace.indexOf('  private SessionPane('), workspace.indexOf('  private scheduleTargetSessions('));
   assert.ok(workspace.includes('this.SessionPane({ title: this.previewLandingWorkspaceTitle() })'));
@@ -1067,6 +1119,7 @@ async function verify(source) {
 const source = read(skinPath);
 const workspace = read(workspacePath);
 const pane = read('entry/src/main/ets/desktop/DesktopConversationPane.ets');
+verifyBlankSessionHero(pane);
 verifyLandingLace(workspace, pane);
 await verifySkinPreview(source, workspace);
 await verify(source);
@@ -1119,6 +1172,18 @@ if (process.argv.includes('--self-test')) {
     const start = workspace.indexOf('  private shellStorageProfile()');
     const mutant = workspace.slice(0, start) + workspace.slice(start).replace(guard, '');
     assert.throws(() => verifyShellStorage(surfaceSource, mutant), assert.AssertionError, guard);
+  }
+  for (const [needle, replacement] of [
+    ['hero ? HERO_SCROLL_GUTTER : 0', '0'],
+    ['this.heroWindowWidth > 0 ? this.heroWindowWidth', 'false ? this.heroWindowWidth'],
+    ['this.HeroWorkspaceRow()', 'this.NewSessionHero()'],
+    ["this.takeComposerSeatRect('conversation.hero.workspace', area);", ''],
+    ['!this.embedded && this.showsNewSessionHero()', 'this.showsNewSessionHero()'],
+    ['onPick: this.onHeroWorkspacePick', 'onPick: () => {}']
+  ]) {
+    const mutant = pane.replace(needle, replacement);
+    assert.notEqual(mutant, pane, needle);
+    assert.throws(() => verifyBlankSessionHero(mutant), assert.AssertionError, needle);
   }
   for (const [needle, regression] of [
     ['.constraintSize({ minHeight: 116 }).padding(7)', '.constraintSize({ minHeight: 84 }).padding(7)'],

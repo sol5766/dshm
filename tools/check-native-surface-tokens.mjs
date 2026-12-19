@@ -15,11 +15,9 @@
  *   3. `DesktopSurfaceTokens.ets` 的数值档与上表逐项相等，抽不到名字也判红；
  *   4. 深色缺口：`dark/element/color.json` 保留 `workspace_timeline_done`，
  *      `desktop_hairline_l2` 必须是 `#1FFFFFFF`（旧值 `#0FFFFFFF` 判红）；
- *   4b. 预览徽章独立底色 `desktop_preview_badge_fill` 必须在两档颜色资源里登记
- *      （亮 `#E4EDFD` / 暗 `#34415B`，WebUI `state-business-tertiary` 的 deepseek-100/800），
- *      且会话承载面不得再借问题推荐卡令牌（那是 bluish-800，暗档发灰）；
+ *   4b. 新会话主视图沿用 WebBrand 的品牌图和固定标题，禁止回到会话标题与预览徽章。
  *   5. `DesktopConversationPane.ets` 不得残留十个写死浮层色（注释里也不行），
- *      必须 import 令牌文件并引用六个表面资源；
+ *      必须 import 令牌文件并引用四个表面资源；
  *   5b. 菜单材料浮层的描边取 `desktop_hairline_l3`（`[data-menu-material]` 把描边降档）；
  *   6. `DesktopPluginSettings.ets` 三张原生卡与 WebUI `.card` 同档：import 令牌、
  *      `DESKTOP_RADIUS_XL` ≥ 3 处、含 `desktop_hairline_l4`，不得回到 `.padding(16).borderRadius(12)`；
@@ -64,6 +62,9 @@ const DEFAULT_ROOT = resolve(SCRIPT_DIR, '..');
 
 /** 受检文件相对根目录的路径。 */
 const FILES = {
+  webBrand: 'dshcompat/src/main/ets/WebBrand.ets',
+  baseStrings: 'entry/src/main/resources/base/element/string.json',
+  enStrings: 'entry/src/main/resources/en_US/element/string.json',
   baseTokens: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
   darkTokens: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
   tokensEts: 'entry/src/main/ets/desktop/DesktopSurfaceTokens.ets',
@@ -99,7 +100,6 @@ const FILES = {
  *   · hover_solid    → `--dsw-alias-interactive-bg-solid`（无透明度的实色 hover 底）
  *   · shadow_prominent→ elevation 投影色（WebUI `box-shadow` prominent 档）
  *   · label_*        → `--dsw-alias-label-primary/secondary/tertiary`
- *   · question_recommend_* → 问题推荐卡墨色 / 描边（描边与 hover 同组变量）
  *
  * R16 D15-04：零引用计划令牌 desktop_surface_hover_accent / desktop_surface_caret /
  * desktop_scrollbar_thumb_hover 已从 base/dark `desktop_surface_tokens.json` 与下表同步删除，
@@ -152,10 +152,6 @@ const TOKENS = [
     webui: 'WebUI `--dsw-alias-label-secondary`' },
   { name: 'desktop_surface_label_tertiary', base: '#81858C', dark: '#ADB2B8',
     webui: 'WebUI `--dsw-alias-label-tertiary`' },
-  { name: 'desktop_question_recommend_ink', base: '#0E3074', dark: '#F9FAFB',
-    webui: 'WebUI 问题推荐卡墨色（主文字/按钮墨色）' },
-  { name: 'desktop_question_recommend_stroke', base: '#0F263148', dark: '#14FFFFFF',
-    webui: 'WebUI 问题推荐描边，与 `--dsw-alias-interactive-bg-hover` 同组' },
   { name: 'desktop_surface_focus_ring', base: '#FF4176E6', dark: '#FF7AAAFF',
     webui: 'WebUI `--dsw-focus-ring-color` = `--dsw-alias-state-business-primary`'
       + '（focus.css:11；business-primary design-platform.css:280/435）' },
@@ -205,18 +201,13 @@ const FORBIDDEN_PANE_COLORS = [
   '#34415B', '#0E3074', '#F9FAFB', '#ECEDF0', '#33343A',
 ];
 
-/** 会话承载面必须引用的六个表面资源。 */
+/** 会话承载面必须引用的四个表面资源。 */
 const REQUIRED_PANE_RESOURCES = [
   'app.color.desktop_surface_layer2',
   'app.color.desktop_surface_shadow_prominent',
-  'app.color.desktop_question_recommend_ink',
-  'app.color.desktop_question_recommend_stroke',
+  'app.color.desktop_surface_label_primary',
   'app.color.desktop_surface_hover_solid',
-  'app.color.desktop_preview_badge_fill',
 ];
-
-/** 预览徽章底：亮/暗两档终值（WebUI `state-business-tertiary` = deepseek-100 / deepseek-800）。 */
-const BADGE_FILL = { base: '#E4EDFD', dark: '#34415B' };
 
 function normHex(value) {
   if (typeof value !== 'string') return null;
@@ -365,31 +356,40 @@ function importsTokens(text) {
   return statements.some((stmt) => /\bimport\b/.test(stmt) && /DesktopSurfaceTokens/.test(stmt));
 }
 
-/** 判据 4b：预览徽章独立底色两档登记，且不再借用问题推荐卡令牌。 */
-function checkBadgeFill(texts, problems) {
-  for (const [key, rel, field] of [
-    ['baseColor', FILES.baseColor, 'base'],
-    ['darkColor', FILES.darkColor, 'dark'],
-  ]) {
-    const map = parseColorEntries(texts[key], rel, problems);
-    if (!map) continue;
-    const value = map.desktop_preview_badge_fill;
-    if (value === undefined) {
-      problems.push(`✗ ${rel}：缺少 \`desktop_preview_badge_fill\`（预览徽章的独立底色，`
-        + `WebUI state-business-tertiary 的 ${field} 档应为 ${BADGE_FILL[field]}）`);
-      continue;
-    }
-    if (normHex(value) !== normHex(BADGE_FILL[field])) {
-      problems.push(`✗ ${rel}：\`desktop_preview_badge_fill\` = ${value}，期望 ${BADGE_FILL[field]}`
-        + '（WebUI `--dsw-alias-state-business-tertiary`：亮 deepseek-100 / 暗 deepseek-800；'
-        + '借问题推荐卡的令牌会拿到 bluish-800，暗档发灰）');
+/** 判据 4b：主会话 Hero 显示 WebBrand 的固定品牌标题。 */
+function checkBrandHero(texts, problems) {
+  const brand = texts.webBrand.match(/^const HERO_LINE: string = "([^"\r\n]+)";/m)?.[1];
+  const retired = /\bdesktop_(?:new_session_hero_(?:headline|preview)|preview_badge_fill|question_recommend_(?:ink|stroke))\b/;
+  for (const key of ['baseStrings', 'enStrings']) {
+    try {
+      const entries = JSON.parse(texts[key]).string;
+      const welcome = entries.filter(item => item.name === 'desktop_experiment_welcome');
+      if (!brand || welcome.length !== 1 || welcome[0].value !== brand) {
+        problems.push('✗ ' + FILES[key] + ' 的 desktop_experiment_welcome 必须与 WebBrand.HERO_LINE 一致');
+      }
+    } catch {
+      problems.push('✗ 无法读取 ' + FILES[key] + ' 的标题资源');
     }
   }
-
-  const text = texts.pane;
-  if (text.includes('app.color.desktop_question_recommend_fill')) {
-    problems.push(`✗ ${FILES.pane}：预览徽章又借回 \`desktop_question_recommend_fill\``
-      + '（该令牌暗档是 bluish-800，徽章要用 desktop_preview_badge_fill）');
+  for (const key of ['baseStrings', 'enStrings', 'baseColor', 'darkColor', 'baseTokens', 'darkTokens', 'pane']) {
+    if (retired.test(texts[key])) problems.push('✗ ' + FILES[key] + ' 仍含已退役的空会话标题或预览徽章资源');
+  }
+  const hero = bodyOfFunction(texts.pane, 'private NewSessionHero()').replace(/\/\/[^\n]*/g, '');
+  const compact = bodyOfFunction(texts.pane, 'private compactHero()');
+  if (!compact.includes('(this.heroWindowWidth > 0 ? this.heroWindowWidth : this.transcriptWidth) <= 640') ||
+    !hero.includes('Row({ space: this.compactHero() ? 15 : 17 })') ||
+    !hero.includes(".width(this.compactHero() ? 26 : 32).height(this.compactHero() ? 26 : 32)") ||
+    !hero.includes('.fontSize(this.compactHero() ? 21 : 26).lineHeight(this.compactHero() ? 26 : 32)')) {
+    problems.push('✗ Hero 品牌图、间距和标题行高应与 WebBrand 的 640px 断点一致');
+  }
+  if (!hero.includes("Text($r('app.string.desktop_experiment_welcome'))") ||
+    !hero.includes(".fontColor($r('app.color.desktop_surface_label_primary'))") ||
+    !hero.includes("Image($r('app.media.logo_dark'))") || !hero.includes('.fontWeight(FontWeight.Medium)')) {
+    problems.push('✗ NewSessionHero 缺少品牌图、标题资源、字重或主文字颜色');
+  }
+  if (/\bthis\.(title|heroHeadline)\b/.test(hero) || (hero.match(/\bText\(/g) ?? []).length !== 1 ||
+    hero.includes('desktop_question_recommend_fill')) {
+    problems.push('✗ NewSessionHero 不能改用会话标题或额外显示预览徽章');
   }
 }
 
@@ -826,9 +826,8 @@ function checkHeaderHairline(texts, problems) {
  * `DESKTOP_TYPE_SMALL_LINE`=20、圆角 `DESKTOP_RADIUS_SM`=8 已在共享数值档。
  */
 function checkHeroWorkspaceButton(texts, problems) {
-  const text = texts.pane;
+  const text = bodyOfFunction(texts.pane, 'private HeroWorkspaceRow()');
   const rel = FILES.pane;
-  if (text.length === 0) return;
   const at = text.indexOf("'desktopHeroOriginalOptions'");
   if (at < 0) {
     problems.push(`✗ ${rel}：找不到 Hero 原版选项钮 \`desktopHeroOriginalOptions\``);
@@ -844,7 +843,7 @@ function checkHeroWorkspaceButton(texts, problems) {
     [/\.height\(28\)/, '高度 28px'],
     [/\.padding\(\{\s*left:\s*8,\s*right:\s*8\s*\}\)/, '内边距 0 8px'],
     [/\.borderRadius\(DESKTOP_RADIUS_SM\)/, '圆角 sm=8'],
-    [/\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/, '文字色显式绑 label-primary'],
+    [/\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/, '文字色显式绑 label-primary'],
   ];
   for (const [re, label] of anchors) {
     if (!re.test(block)) {
@@ -1239,7 +1238,7 @@ function judge(root) {
   checkTokens(texts, problems);
   checkNumericTokens(texts, problems);
   checkDarkColor(texts, problems);
-  checkBadgeFill(texts, problems);
+  checkBrandHero(texts, problems);
   checkTimelineDone(texts, problems);
   checkMenuStroke(texts, problems);
   checkConversationPane(texts, problems);
@@ -1347,10 +1346,37 @@ function selfTest(sourceRoot) {
       mutate: (text) => `${text}\n.padding(16).borderRadius(12)\n`,
     },
     {
-      name: '⑦ 预览徽章又借回问题推荐卡令牌',
+      name: '⑦ 空会话重新显示预览徽章',
       fileKey: 'pane',
-      mutate: (text) => text.replace(
-        /app\.color\.desktop_preview_badge_fill/g, 'app.color.desktop_question_recommend_fill'),
+      mutate: text => text.replace('private NewSessionHero() {',
+        "private NewSessionHero() {\n    Text($r('app.string.desktop_new_session_hero_preview'))"),
+    },
+    {
+      name: '⑦b 会话标题覆盖 WebBrand 标题',
+      fileKey: 'pane',
+      mutate: text => text.replace("Text($r('app.string.desktop_experiment_welcome'))", 'Text(this.title)'),
+    },
+    {
+      name: '⑦c 空会话恢复按标题分支',
+      fileKey: 'pane',
+      mutate: text => text.replace('private NewSessionHero() {',
+        'private NewSessionHero() {\n    if (this.heroHeadline()) { this.Title() }'),
+    },
+    {
+      name: '⑦d 品牌图退回固定宽度',
+      fileKey: 'pane',
+      mutate: text => text.replace('.width(this.compactHero() ? 26 : 32)', '.width(34)'),
+    },
+    {
+      name: '⑦e Hero 字号未适配窄窗口',
+      fileKey: 'pane',
+      mutate: text => text.replace('.fontSize(this.compactHero() ? 21 : 26)', '.fontSize(26)'),
+    },
+    {
+      name: '⑦f Hero 错用列宽而非窗口宽度',
+      fileKey: 'pane',
+      mutate: text => text.replace('(this.heroWindowWidth > 0 ? this.heroWindowWidth : this.transcriptWidth) <= 640',
+        'this.transcriptWidth <= 640'),
     },
     {
       name: '⑧ 菜单材料浮层描边回 l4',
@@ -1358,11 +1384,19 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(/app\.color\.desktop_hairline_l3/g, 'app.color.desktop_hairline_l4'),
     },
     {
-      name: '⑨ dark 的预览徽章底写成 bluish-800',
+      name: '⑨ 暗色资源重新引入退役徽章底色',
       fileKey: 'darkColor',
-      mutate: (text) => text.replace(
-        /("name":\s*"desktop_preview_badge_fill",\s*"value":\s*)"#[0-9A-Fa-f]+"/,
-        '$1"#353638"'),
+      mutate: text => text.replace('"color": [', '"color": [{"name":"desktop_preview_badge_fill","value":"#34415B"},'),
+    },
+    {
+      name: '⑨b 英文标题与 WebBrand 分叉',
+      fileKey: 'enStrings',
+      mutate: text => text.replace(/("name":\s*"desktop_experiment_welcome",\s*"value":\s*)"[^"]+"/, '$1"Old headline"'),
+    },
+    {
+      name: '⑨c 亮色资源重新引入已退役的预览标题',
+      fileKey: 'baseStrings',
+      mutate: text => text.replace('"string": [', '"string": [{"name":"desktop_new_session_hero_preview","value":"Preview"},'),
     },
     {
       name: '⑩ 徽章行高常量改回 20（与 SMALL_LINE 混档）',
@@ -1653,7 +1687,7 @@ function selfTest(sourceRoot) {
       name: '㊶ Hero 选项钮去掉显式 label-primary 字色',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        /\.fontSize\(DESKTOP_TYPE_TABLE\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)\.fontWeight\(FontWeight\.Medium\)\n\s*\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/,
+        /\.fontSize\(DESKTOP_TYPE_TABLE\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)\.fontWeight\(FontWeight\.Medium\)\n\s*\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/,
         '.fontSize(DESKTOP_TYPE_TABLE).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)'),
     },
     {
