@@ -69,3 +69,15 @@
 - 关于、目录选择与云同步弹层允许子控件接收点击，底层 Web 保持焦点和读屏隔离。关于弹层支持 Escape 关闭及还焦。同轮页面与 Ability 返回只消费顶层弹窗，三壳提取行为测试覆盖两种顺序及嵌套弹窗。关于页链接及浏览器返回聊天按钮使用普通按钮圆角。rc.4 AI 标识测试按正文工厂修正，三壳各 63 个场景通过。
 - ArkTS 检查 9 个文件无错误，183 条警告。default、phone、tablet 调试构建及核心一致性检查通过，只有 phone 包通过本机 ACL 预检。tablet 产品仍构建 entry / 2in1。没有用 phone 包替代平板原生工作台验收。
 - 回放 762 条命令，741 条直接通过。21 条失败含 20 条 R72 既有失败，另 1 条 office-transfer 在并行运行时遇到 Windows rename EPERM，独立重跑 3 次均通过。残余失败涉及宿主脚本、工具链、启动任务、平台及发布配置。证据在本机 `dist/acceptance/20261219-r73/`。新壳实际插件镜像、lite ready、输入法、旋转分屏、暖池和深浅色逐屏仍未真机确认。
+
+## R74 平板原生工作台与第三方设置实测（2026-12-19）
+
+**R71–R73 装机阻塞已解除。** 对照 `main` 的 `b3be3b04`，全盘访问、电脑控制和辅助截屏只属于 PC 产品。旧构建把 tablet 映射到 entry 时同时继承了 PC 清单。修复见 `c0797841`。没有改签名、版本或 PC 授权。
+
+- `entry/hvigorfile.ts` 仅在 tablet 产品使用 `tablet/src/main/module.json5` 的设备、权限和 ability 声明。保留 entry 原生代码、资源、工作台路由和 `haps/entry/files`。Host 从安装包设备声明识别平板，采用手持端终端策略，不启动 PC 电脑控制助手。此变更覆盖三种调试产品，不涉及 AGC 或 beta 合包。
+- 三产品调试构建、真实 HAP 清单、工作台字节码和核心容器核验通过。default 为 entry / 2in1 / 23 项权限，tablet 为 entry / tablet / 16 项，phone 为 phone / phone / 11 项。按 `tools/qa-identity/README.md` 的平板路径执行。安装器自动按设备选择产品和对应 HSP。独立运行 `node tools/check-triple-shell-parity.mjs --artifacts` 可校验产物。
+- 平板 QA 覆盖升级后设备实读 1.2.0 / 1010041，entry 为 tablet，16 项权限，无 ACCESS_USER_FULL_DISK、CONTROL_DEVICE。home 子目录计数保持 15，Host HTTP 就绪。原生工作台启动，Hooks 与 DevEco Code 均在原设置位置。最终记录为 DshLiteAuth ready 200，surface.lite.ready 511 ms，未触发 8 秒超时。此读数为单次实测。
+- 兼容层支持普通 details/summary 的原生展开与折叠，拒绝已折叠内容的迟到动作，复杂交互标题走整面回退。v1 增量消息无法表示中间插入时发送有序树，普通字段变化仍发 patch。真机覆盖空值选择、滚动、展开、中文输入提交和失焦、checkbox 映射的开关、关闭重开及窗口最大化。未修改第三方源码，未登录、粘贴凭据、保存或执行 Hook。已取消草稿，显示 0 条 Hook。
+- 本地插件安装支持应用私有 `files/plugin-imports/<包目录>` 的已构建包，入口为插件页“添加插件”里的绝对路径。导入使用副本，拒绝符号链接和越界目录，保留现有目录链接与注册表完整性检查。DevEco Code 0.1.0 按原包安装并启用。隔离 QA 目录下保留导入源和首次传输的中转文件，不进入仓库。
+- 设置页按系统配置实际生效的颜色更新，避免从浅色切回跟随系统时留住旧前景色。实测浅色及恢复跟随系统深色，恢复了原设置。主题写入队列 40 个反例、外观检查 51 个反例通过。
+- 证据位于本地 `dist/acceptance/20261219-r74/`。核心 SHA-256 为 `e7b53dd01beecc2409f40e42ff67e48300f503dbe0fa97aabd429a7b6606d600`。回放 762 条 Node 命令，743 条通过，19 条为此前已存在的失败，详见 applied-regression.json。未逐屏验收全部主题，未实测物理旋转、系统分屏、未登录时的首次 303 换取及真实账号服务。

@@ -2074,7 +2074,15 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    * 右上角三键配色。缺这一跳时，实时切浅色后三键仍是深色外观的白色图标，
    * 落在浅色标题栏上就是“三个按钮看不见”（2026-12-08 用户复报）。
    */
-  onConfigurationUpdate(_newConfig: Configuration): void {
+  onConfigurationUpdate(newConfig: Configuration): void {
+    // setColorMode is asynchronous. Publish the applied palette, not the old
+    // resource-manager value from the preference change event.
+    const color = newConfig.colorMode ?? this.context.config.colorMode;
+    if (color === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
+      color === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT) {
+      AppStorage.setOrCreate<string>('dshAppliedPalette',
+        color === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light');
+    }
     this.reassertWindowChrome('configuration');
   }
 

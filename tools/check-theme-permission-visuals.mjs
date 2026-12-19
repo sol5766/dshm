@@ -19,6 +19,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   theme: 'entry/src/main/ets/desktop/DesktopThemeSettings.ets',
+  sheet: 'entry/src/main/ets/desktop/DesktopSettingsSurface.ets',
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  ability: 'entry/src/main/ets/entryability/EntryAbility.ets',
   permission: 'entry/src/main/ets/desktop/DesktopPermissionDefault.ets',
   baseColor: 'entry/src/main/resources/base/element/color.json',
   darkColor: 'entry/src/main/resources/dark/element/color.json',
@@ -72,6 +75,18 @@ function slice(text, start, end) {
 
 function judge(texts) {
   const problems = [];
+
+  if (!texts.sheet.includes('WithTheme({ colorMode: params.mode })') ||
+    !texts.workspace.includes("this.appearance === 'system' ? (this.appliedPalette || this.skinMode) : this.appearance") ||
+    !texts.ability.includes("AppStorage.setOrCreate<string>('dshAppliedPalette',") ||
+    !texts.workspace.includes("@StorageProp('dshAppliedPalette') @Watch('onAppliedPalette')") ||
+    !/private onAppliedPalette\(\)[^}]*this\.refreshSettingsSurface\(\)/.test(texts.workspace) ||
+    !texts.workspace.includes('compact: this.settingsSurfaceSize?.compact ?? false, mode: mode,')) {
+    problems.push('✗ 设置面须跟随实际系统颜色变更');
+  }
+  if (!texts.workspace.includes('applyDesktopColorMode(context as common.UIAbilityContext, appearance);')) {
+    problems.push('✗ 工作台外观变更必须同步应用颜色模式');
+  }
 
   // 一、新令牌精确亮 / 暗值。
   const base = colorMap(texts.baseColor, problems, FILES.baseColor);
@@ -323,6 +338,9 @@ console.log('PASS 主题外观 / 字号步进器 / 字体族行 / 默认权限�
 
 if (process.argv.includes('--self-test')) {
   const mutations = [
+    ['sheet', t => t.replace('WithTheme({ colorMode: params.mode })', 'Column()'), /设置面须跟随实际系统颜色/],
+    ['workspace', t => t.replace("this.appearance === 'system' ? (this.appliedPalette || this.skinMode) : this.appearance", 'this.appearance'), /设置面须跟随实际系统颜色/],
+    ['workspace', t => t.replace('applyDesktopColorMode(context as common.UIAbilityContext, appearance);', ''), /必须同步应用颜色模式/],
     ['baseColor', (t) => setColor(t, 'appearance_selected_fill', '#EBEEF3'), /base appearance_selected_fill/],
     ['darkColor', (t) => setColor(t, 'appearance_selected_fill', '#43454B'), /dark appearance_selected_fill/],
     ['baseColor', (t) => dropColor(t, 'appearance_selected_fill'), /base appearance_selected_fill.*缺失/],

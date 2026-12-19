@@ -33,9 +33,24 @@ here. These two scripts swap and restore that identity.
 # 1. Confirm the QA bundle is unique and not used by any other verification package.
 export DSHM_QA_BUNDLE=<your.unique.qa.bundle>   # PowerShell: $env:DSHM_QA_BUNDLE = '<your.unique.qa.bundle>'
 node tools/qa-identity/apply.mjs               # or: node tools/qa-identity/apply.mjs --bundle <your.unique.qa.bundle>
-# ... devecocli build --product default --modules entry@default --build-mode debug
-# ... hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
-node tools/qa-identity/restore.mjs             # back to the shipping identity
+# Build the product matching the connected device, then restore even if the build fails.
+devecocli build --product tablet --build-mode debug
+node tools/qa-identity/restore.mjs
+```
+
+For the native tablet workbench, the HAP module is `entry` so that existing
+QA data stays in its original directory. The `tablet` product takes its
+device type, permissions and abilities from `tablet/src/main/module.json5`.
+The PC product is `default`. The phone product and module are both `phone`.
+Do not install the PC HAP on a tablet.
+
+After a successful tablet build, check the signed package before updating
+the intended QA device. The installer verifies the HAP identity and uses
+the HSP from the matching product.
+
+```sh
+node tools/update-device.mjs --check-only --hap entry/build/tablet/outputs/default/entry-default-signed.hap
+node tools/update-device.mjs --target <device> --skip-build --hap entry/build/tablet/outputs/default/entry-default-signed.hap --hsp hostruntime/build/tablet/outputs/default/hostruntime-default-signed.hsp
 ```
 
 `--bundle <name>` / `--bundle=<name>` and `DSHM_QA_BUNDLE` are equivalent; if

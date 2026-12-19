@@ -41,16 +41,6 @@ const PHONE_DIR = path.join(ROOT, 'phone/src/main/ets');
 
 const OUTCOME = { OK: 'ok', CONFLICT: 'conflict', REJECTED: 'rejected', FAILED: 'failed' };
 
-const COPY = {
-  appearanceTitle: '外观',
-  textSizeTitle: '字号大小',
-  codeSizeTitle: '代码字号',
-  terminalSizeTitle: '终端字号',
-  textFamilyTitle: '正文字体',
-  codeFamilyTitle: '代码字体',
-  terminalFamilyTitle: '终端字体'
-};
-
 const TEXT_SIZE = { field: 'fontSize', minimum: 10, maximum: 22, defaultValue: 14 };
 const CODE_SIZE = { field: 'codeFontSize', minimum: 10, maximum: 16, defaultValue: 11 };
 const TERMINAL_SIZE = { field: 'terminalFontSize', minimum: 10, maximum: 20, defaultValue: 13 };
@@ -63,14 +53,10 @@ const ROW_AUTHORITY = {
   settingWriteGeneration() { return this.generation; }
 };
 
-const GENERIC_FONTS = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui',
-  'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong',
-  '-apple-system', 'blinkmacsystemfont']);
-
-function desktopFontDocumentValue(value) {
-  return value.split(',').map((part) => part.trim()).filter((part) => part.length > 0)
-    .map((name) => GENERIC_FONTS.has(name.toLowerCase()) ? name : `"${name}"`).join(', ');
-}
+const fontSource = fs.readFileSync(path.join(path.dirname(THEME_FILE), 'DesktopTheme.ets'), 'utf8');
+const { desktopFontInputValue, desktopFontDocumentValue } = new Function(stripTypeScriptTypes(
+  fontSource.slice(fontSource.indexOf('const GENERIC_FONTS:'), fontSource.indexOf('export function desktopFontSize('))
+    .replaceAll('export function ', 'function ')) + '\nreturn { desktopFontInputValue, desktopFontDocumentValue };')();
 
 function desktopFontSize(value, spec) {
   return Number.isInteger(value) && value >= spec.minimum && value <= spec.maximum ? value : spec.defaultValue;
@@ -95,6 +81,7 @@ function buildHostChangeCopyApi() {
 }
 
 const desktopThemeHostChangeCopy = buildHostChangeCopyApi();
+const desktopThemeCopy = new Function(strip(fs.readFileSync(COPY_FILE, 'utf8')) + '\nreturn desktopThemeCopy;')();
 
 function loadSources() {
   return {
@@ -154,6 +141,7 @@ const THEME_METHODS = {
   commitDraft: ['  private commitDraft(field: string, value: string, generation: number = -1): void {', '  private flushDrafts(): void {'],
   flushDrafts: ['  private flushDrafts(): void {', '  private currentSize(spec: DesktopFontSizeSpec): number {'],
   currentSize: ['  private currentSize(spec: DesktopFontSizeSpec): number {', '  private async write(field: string, value: string | number): Promise<void> {'],
+  dismissEditing: ['  private dismissEditing(): void {', '  private async write(field: string, value: string | number): Promise<void> {'],
   write: ['  private async write(field: string, value: string | number): Promise<void> {', '  private step(spec: DesktopFontSizeSpec, delta: number): void {'],
   step: ['  private step(spec: DesktopFontSizeSpec, delta: number): void {', '  private appearanceValue(): string {'],
   appearanceValue: ['  private appearanceValue(): string {', '  @Builder']
@@ -168,7 +156,8 @@ const ROW_METHODS = {
   inputArmed: ['  private inputArmed(): boolean {', '  private syncDraft(): void {'],
   syncDraft: ['  private syncDraft(): void {', '  private syncConfirmed(): void {'],
   syncConfirmed: ['  private syncConfirmed(): void {', '  private changeDraft(value: string, preview?: PreviewText): void {'],
-  changeDraft: ['  private changeDraft(value: string, preview?: PreviewText): void {', '  private commit(): void {'],
+  changeDraft: ['  private changeDraft(value: string, preview?: PreviewText): void {', '  private shown(): string {'],
+  shown: ['  private shown(): string {', '  private commit(): void {'],
   commit: ['  private commit(): void {', '  private submit(event: SubmitEvent): void {'],
   submit: ['  private submit(event: SubmitEvent): void {', '  aboutToDisappear(): void {'],
   aboutToDisappear: ['  aboutToDisappear(): void {', '  build() {']
@@ -200,18 +189,27 @@ function buildRecoveryApi(hubSource) {
   });
 }
 
+// Other methods can appear between neighboring anchors. Only extract the
+// requested class member, including its closing brace.
+function themeMethod(source, start, end) {
+  const fragment = slice(source, start, end);
+  const close = fragment.indexOf('\n  }');
+  assert.ok(close >= 0, '缺少方法结束位置：' + start);
+  return asFunction(fragment.slice(0, close + 4));
+}
+
 function buildThemeApi(themeSource, SessionHub) {
   let code = '';
   for (const key of Object.keys(THEME_METHODS)) {
     const [start, end] = THEME_METHODS[key];
-    code += `${asFunction(slice(themeSource, start, end))}\n\n`;
+    code += `${themeMethod(themeSource, start, end)}\n\n`;
   }
   const body = stripTypeScriptTypes(code);
   const names = Object.keys(THEME_METHODS).join(', ');
-  return new Function('SettingsWriteOutcome', 'SessionHub', 'desktopFontSize', 'desktopAppearance',
+  return new Function('publishDesktopAppearance', 'SettingsWriteOutcome', 'SessionHub', 'desktopFontSize', 'desktopAppearance',
     'desktopFontDocumentValue', 'DESKTOP_TEXT_SIZE', 'DESKTOP_CODE_SIZE', 'DESKTOP_TERMINAL_SIZE',
     'DESKTOP_THEME_NS', 'desktopThemeHostChangeCopy',
-    `${body}\nreturn { ${names} };`)(OUTCOME, SessionHub, desktopFontSize, desktopAppearance,
+    `${body}\nreturn { ${names} };`)(() => {}, OUTCOME, SessionHub, desktopFontSize, desktopAppearance,
     desktopFontDocumentValue, TEXT_SIZE, CODE_SIZE, TERMINAL_SIZE, THEME_NS, desktopThemeHostChangeCopy);
 }
 
@@ -219,12 +217,12 @@ function buildRowApi(themeSource) {
   let code = '';
   for (const key of Object.keys(ROW_METHODS)) {
     const [start, end] = ROW_METHODS[key];
-    code += `${asFunction(slice(themeSource, start, end))}\n\n`;
+    code += `${themeMethod(themeSource, start, end)}\n\n`;
   }
   const body = stripTypeScriptTypes(code);
   const names = Object.keys(ROW_METHODS).join(', ');
-  return new Function('desktopFontDocumentValue', 'SessionHub',
-    `${body}\nreturn { ${names} };`)(desktopFontDocumentValue, ROW_AUTHORITY);
+  return new Function('desktopFontInputValue', 'desktopFontDocumentValue', 'SessionHub',
+    `${body}\nreturn { ${names} };`)(desktopFontInputValue, desktopFontDocumentValue, ROW_AUTHORITY);
 }
 
 function makeItem(field, textValue, extra = {}) {
@@ -241,7 +239,8 @@ function makeThemeUi(api, hub, items, pending = new Map(), locale = 'en') {
     problem: '', problemField: '', drafts: new Map(),
     draftGeneration: new Map(), disposed: false, recoveriesRead: false, focusClears: [],
     item(field) { return this.items.find((entry) => entry.key === `${THEME_NS}.${field}`); },
-    copy() { return COPY; },
+    captureSurfaceSnapshot() { return undefined; },
+    copy() { return desktopThemeCopy(this.locale); },
     getUIContext() {
       return {
         getFocusController: () => ({
@@ -645,7 +644,7 @@ async function runAll(sources) {
 
     row.current = '"987654321"';
     row.syncDraft();
-    assert.equal(row.draft, '"987654321"', '成功后接受 Host 值');
+    assert.equal(row.draft, '987654321', '成功后接受 Host 值');
     row.changeDraft('New Font');
     row.current = '"987654321"';
     row.syncDraft();
@@ -667,7 +666,7 @@ async function runAll(sources) {
     optimistic.confirmed = false;
     optimistic.current = '"PendingDraft"';
     optimistic.syncDraft();
-    assert.equal(optimistic.draft, '"PendingDraft"');
+    assert.equal(optimistic.draft, 'PendingDraft');
     assert.equal(optimistic.edited, true, 'pending 未确认时不能把草稿标成已确认');
     optimistic.commit();
     assert.equal(optimistic.edited, true, 'pending 未确认时重复 blur 也不能清除草稿状态');
@@ -676,7 +675,7 @@ async function runAll(sources) {
     optimistic.syncDraft();
     optimistic.syncConfirmed();
     await flush();
-    assert.equal(optimistic.draft, '"PendingDraft"', '失败回退后仍要保留草稿');
+    assert.equal(optimistic.draft, 'PendingDraft', '失败回退后仍要保留草稿');
   }
 
   // Review 回归：Host 还是 old，在飞的写是 new；用户改回 old 后关闭页面。
@@ -1052,7 +1051,7 @@ async function runAll(sources) {
     row.generation = 2;
     row.current = '"hostNew"';
     row.onGenerationChange();
-    assert.equal(row.draft, '"hostNew"', '换代后不得继续展示旧草稿');
+    assert.equal(row.draft, 'hostNew', '换代后不得继续展示旧草稿');
     assert.equal(row.edited, false, '换代后旧输入必须作废');
     assert.equal(row.editGeneration, -1, '作废后不得把旧输入重绑到新世代');
     assert.equal(ui.drafts.has('textFontFamily'), false, '作废后父组件不得保留这份旧草稿');
@@ -1162,7 +1161,7 @@ async function runAll(sources) {
     stale.hasDraftSeed = true;
     stale.onDraftClear = (generation) => { ui.clearDraft('textFontFamily', generation); };
     stale.aboutToAppear();
-    assert.equal(stale.draft, '"hostNew"', '旧世代种子不得展示');
+    assert.equal(stale.draft, 'hostNew', '旧世代种子不得展示');
     assert.equal(stale.edited, false);
     assert.equal(stale.editGeneration, -1);
   }
@@ -1184,7 +1183,9 @@ async function runAll(sources) {
     row.syncDraft();
     row.changeDraft('OldComposing', { value: 'OldComposing' });
     assert.equal(row.composing, true, 'G1 旧组合应在进行中');
-    assert.equal(row.editGeneration, -1, '组合过程中不得绑定世代');
+    assert.equal(row.editGeneration, 1, '组合暂存必须绑定原世代');
+    assert.equal(row.compositionDraft, 'OldComposing');
+    assert.equal(row.draft, 'hostOld');
 
     hub.generation = 2;
     ui.items = [makeItem('textFontFamily', '"hostNew"')];
@@ -1194,11 +1195,11 @@ async function runAll(sources) {
     row.onGenerationChange();
     assert.equal(row.composing, false, '换代必须清掉旧组合状态');
     assert.equal(row.armedGeneration, -1, '换代后旧焦点不得保持武装');
-    assert.equal(row.draft, '"hostNew"', '组合中的旧值必须回到新 Host 值');
+    assert.equal(row.draft, 'hostNew', '组合中的旧值必须回到新 Host 值');
 
     // 旧 IME 的最终 onChange（preview 为空）迟到：未重新聚焦，不能当新输入。
     row.changeDraft('OldComposingValue', undefined);
-    assert.equal(row.draft, '"hostNew"', '迟到的旧 onChange 不得改写新世代草稿');
+    assert.equal(row.draft, 'hostNew', '迟到的旧 onChange 不得改写新世代草稿');
     assert.equal(row.editGeneration, -1, '迟到的旧 onChange 不得重新绑定世代');
     assert.equal(ui.draftGeneration.has('textFontFamily'), false, '不得产生当前世代伪草稿');
 
@@ -1213,7 +1214,7 @@ async function runAll(sources) {
   }
 
   // 22) 换代后经显式失焦/重新聚焦，再用正常 IME 组合输入：必须能提交；
-  //     同世代回读不丢草稿，组合中的中间态不提前绑定世代。
+  //     同世代回读不丢草稿，组合中的中间态保留起始世代但不改写显示草稿。
   {
     const calls = [];
     const { hub } = makeQueue(QueueClass, (ns, path, value) => {
@@ -1240,7 +1241,7 @@ async function runAll(sources) {
 
     row.changeDraft('NewCompose', { value: 'NewCompose' });
     assert.equal(row.composing, true, '正常 IME 组合应进入组合态');
-    assert.equal(row.editGeneration, -1, '组合中间态不得提前绑定世代');
+    assert.equal(row.editGeneration, 2, '组合中间态必须归属当前世代');
     row.changeDraft('NewCompose', undefined);
     assert.equal(row.editGeneration, 2, '组合结束的真实输入应绑定当前世代');
     assert.equal(row.draft, 'NewCompose');
@@ -1266,7 +1267,7 @@ async function runAll(sources) {
     row.armedGeneration = -1;
     row.syncDraft();
     row.changeDraft('NotFocusedTyping');
-    assert.equal(row.draft, '"hostNew"', '未聚焦的 change 不得算作用户输入');
+    assert.equal(row.draft, 'hostNew', '未聚焦的 change 不得算作用户输入');
     assert.equal(row.editGeneration, -1);
   }
 
@@ -1340,7 +1341,7 @@ async function runAll(sources) {
     assert.equal(row.focusResets.length, 1);
     assert.equal(row.focused, false, 'clearFocus 后子行必须退出聚焦态');
     assert.equal(row.armedGeneration, -1, '清焦后不得保持武装');
-    assert.equal(row.draft, '"hostNew"', '旧草稿失效后显示新 Host 值');
+    assert.equal(row.draft, 'hostNew', '旧草稿失效后显示新 Host 值');
     assert.match(ui.problem, /host or account changed/i, '提示必须跟随英文主题语言');
     assert.equal(ui.drafts.has('textFontFamily'), false, '旧草稿不得留在关闭兜底');
 
@@ -1798,8 +1799,8 @@ const MUTANTS = [
   {
     name: '子行提交改用当前世代',
     file: 'theme',
-    from: '      this.onCommit(this.draft, this.editGeneration);',
-    to: '      this.onCommit(this.draft, this.generation);'
+    from: '      this.onCommit(next, this.editGeneration);',
+    to: '      this.onCommit(next, this.generation);'
   },
   {
     name: '换代不作废子行旧输入',

@@ -132,6 +132,7 @@ struct DesktopSettingsThemeFade {
 
 @Builder
 export function buildDesktopSettingsSurface(params: DesktopSettingsSurfaceParams) {
+  // The retained sheet needs an explicit palette even when the preference follows the system.
   WithTheme({ colorMode: params.mode }) {
     Stack() {
       // Host handles are mount-only on the settings page and its descendants.

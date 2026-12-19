@@ -1499,6 +1499,7 @@ struct DesktopWorkspace {
   private searchFocusRevision: number = 0;
   @State private selectedWorkspaceTitle: ResourceStr = '';
   @State @Watch('refreshSettingsSurface') private appearance: string = 'system';
+  @StorageProp('dshAppliedPalette') @Watch('onAppliedPalette') private appliedPalette: string = '';
   /**
    * 切深浅色时的整窗快照遮罩。
    *
@@ -3836,6 +3837,13 @@ struct DesktopWorkspace {
     Promise.resolve().then((): void => {
       if (this.pageActive) { this.refreshSkinMode(); }
     });
+  }
+
+  private onAppliedPalette(): void {
+    if (this.pageActive && this.appearance === 'system') {
+      this.refreshSkinMode();
+      this.refreshSettingsSurface();
+    }
   }
 
   private refreshSkinMode(): void {
@@ -11486,7 +11494,12 @@ struct DesktopWorkspace {
     };
     const section = actions === undefined && this.settingsSection === DESKTOP_REMOTE_CONNECTION ?
       'settings.general' : this.settingsSection;
-    return { compact: this.settingsSurfaceSize?.compact ?? false, mode: this.workspaceColorMode(),
+    // A retained WithTheme can keep its previous overrides when reset to SYSTEM.
+    // Resolve the current palette after configuration changes, without recreating plugin surfaces.
+    const appearance: string = this.appearance === 'system' ? (this.appliedPalette || this.skinMode) : this.appearance;
+    const mode: ThemeColorMode = appearance === 'dark' ? ThemeColorMode.DARK :
+      appearance === 'light' ? ThemeColorMode.LIGHT : ThemeColorMode.SYSTEM;
+    return { compact: this.settingsSurfaceSize?.compact ?? false, mode: mode,
       ownerEpoch: this.settingsOwnerEpoch,
       section: section, launchUrl: this.hostUrl, accountNotices: this.data?.accountNotices, accountDetails: accountDetails,
       host: actions, remoteFeedback: this.remoteFeedbackAccess, generalHost: generalHost, modelProviders: modelProviders,
@@ -14592,7 +14605,7 @@ struct DesktopWorkspace {
               Column() { this.SidebarSlotProjection('sidebar.brand.name', true, false) }.layoutWeight(1)
             } else {
               // WebUI 侧栏品牌名 18/24/400、字距 0.04em（SidebarRoot.module.css:308-318、:76-78）。
-              Text($r('app.string.app_name')).fontSize(18).fontWeight(400).lineHeight(24).letterSpacing(0.72)
+              Text($r('app.string.EntryAbility_label')).fontSize(18).fontWeight(400).lineHeight(24).letterSpacing(0.72)
                 .fontColor($r('sys.color.font_primary')).layoutWeight(1)
             }
           }
