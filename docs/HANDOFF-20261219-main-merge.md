@@ -309,3 +309,11 @@
 - 原包外部目录工厂离线 28 例和启动对照 4 例显示，完整 WebUI 冷启动可自行创建空会话。当前由原生选择器提供独立路径，未启动无选择专页的外部 WebUI。契约仍为 172/174，directory.browser.web 和 app-cast.overlay 保留回退。没有真实投屏帧验收。
 - ArkTS 检查 14 文件 0 错误、2097 警告，三产品调试构建通过。default、tablet、phone 的 HAP 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项。平板沿用原生 entry，未声明 PC 的全盘、设备控制与自定义截屏权限。三个签名 HSP 核心摘要与 R100 相同，12 份宿主文件摘要一致，48 件快照及 OSS 核验通过。修复共享设置探针调用顺序后回归 761/761，布局断言 801/801。按要求跳过物理旋转和 PC 发布 Profile。
 - 证据在 dist/acceptance/20261220-r101/ 的 transport/README.md、external/README.md、visual/import-edge.json、visual/final-pixels.json、update-visual.log、device-matrix.json、arkts-visual.log、verified.json 和 lastresults.txt。DSHM-R101.html 的 31 组对照、滑杆与窄屏检查通过。
+
+## R102 通用设置分组、控件与插件停表（2026-12-20）
+
+- 按随包 rc.4 的注册顺序合并会话偏好与交互卡。个性化推荐移至工作步骤和代码视图之间，接入已提供配置的新版文件预览开关。繁忙时发送移至链接和快捷键之前，旧菜单的来源或现值变化时不再写入。内部并发上传上限默认隐藏，已修改项保留重置入口。欢迎提示版本按新旧命名空间本地化，原生偏好行去掉重复 Host 键名。切换来源时丢弃旧文档，延迟响应不得改写新来源。
+- 设置关闭保活或透明预热时暂停通用扩展页测量，取消延迟挂载，恢复时重新检查视口。用实际 ArkTS 方法离线重放，45 秒稳态停放的脚本调用由 11 次降为 0 次，恢复后立即刷新一次。计数只覆盖该模块，不代表整机功耗或其他插件开销。新版预览读写回放含只读、撤回、预期版本、冲突补读、失败恢复、重复点击及跨来源响应。分组与分隔线覆盖 128 组可见性条件。
+- 保留原生控件与系统材质，调整外观行高、语言箭头、字号图标、开关、滚动边缘和说明悬停。外观卡改为容器宽度 359vp 及以下纵排。原版明暗和 4 种宽度用离线 Edge 核对。深色平板 QA 同窗实拍，语言按钮宽从 152px 变为 155px，外观第一张卡顶部从 y=621 调至 633，原版同高投影 y=636。开关约 68×38px，发送选择器悬停由 #353638 变为 #3D3D3D。验证推荐说明浮层、预览开关与交互顺序、关闭再开、权限菜单展开及取消，未切换真实设置。末轮修正了性能与用量说明。默认权限选择器文字在部分截图偏暗，实测仍可打开菜单。未验原生超窄窗口、浅色真机、预览持久化或 CodeMirror 实际渲染。
+- ArkTS 检查 9 文件 0 错误、768 警告。复建 default 与 tablet 调试产品，phone 沿用 R101。解包仍为 2in1、tablet、phone 各 23、16、11 项，三份 HSP 核心摘要及 12 份宿主脚本一致，48 件同步及 OSS 核验通过。首轮 758/761，替换两处裸行高并同步语言箭头尺寸断言后 761/761，布局 801/801。R41 仅同步 8 个按钮行号。插件契约仍为 172/174，外部 Web 目录和投屏保留回退。跳过物理旋转及 PC 发布 Profile。
+- 证据见 dist/acceptance/20261220-r102/ 的 visual/general-edge.json、visual/latest.json、perf/report.json、interaction-final-crop.png、permission-check-crop.png、reopen-crop.png、update-final.log、postresults.txt、verified.json、device-matrix.json、hsp-verified.log 及 arkts.log。DSHM-R102.html 共 38 组对照，图片尺寸、三档滑杆和窄屏检查通过。

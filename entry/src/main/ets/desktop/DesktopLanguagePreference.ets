@@ -443,7 +443,7 @@ export struct DesktopLanguagePreference {
               .fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }
-            .key(LANGUAGE_BUTTON_ID).id(LANGUAGE_BUTTON_ID).height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
+            .key(LANGUAGE_BUTTON_ID).id(LANGUAGE_BUTTON_ID).height(36).padding({ left: 14, right: 40 }).borderRadius(Radius.M)
             // WebUI `.selector`（LanguageRow.module.css:37-57）：radius-md(12)、bg-module-platform、
             // 14/22 label-primary；hover 切 interactive-bg-hover。
             .backgroundColor(this.hovered && this.writable() ?
@@ -458,7 +458,8 @@ export struct DesktopLanguagePreference {
             .bindPopup(this.pickerOpen, this.popupOptions())
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.hovered = hovered; }).fontSize(Fs.SECONDARY)
-          Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
+          // LanguageRow.tsx 的默认箭头为 14，右侧预留间隔 12、箭头 14、内距 14。
+          Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)
             .colorFilter($r('app.color.desktop_surface_label_primary'))
             .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
             .accessibilityLevel('no')

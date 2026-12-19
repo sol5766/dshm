@@ -780,7 +780,7 @@ export function collectProblems(sources = readAll(), web = undefined) {
 
     // 7. SettingsGeneral / SettingsPane 的来源令牌与稳定 key。
     const general = sources.general;
-    if (!general.includes('@Prop sourceOwner: string = "";') && !general.includes("@Prop sourceOwner: string = '';")) {
+    if (!general.includes("@Prop @Watch('preferenceSourceChanged') sourceOwner: string = '';")) {
       problems.push('SettingsGeneral 没有接收 Host/账号来源令牌');
     }
     // 链接行由 SettingsGeneral 里遍历 chatPreferenceItems('ui-chat.linkOpening') 的
@@ -947,7 +947,7 @@ export function collectProblems(sources = readAll(), web = undefined) {
       {
         name: 'SettingsGeneral 不再传来源令牌',
         mutate: (value) => ({ ...value, general: value.general.replace(
-          'sourceOwner: this.linkSourceOwner(),\n', '') }),
+          /(ForEach\(this\.chatPreferenceItems\('ui-chat\.linkOpening'\)[\s\S]*?)sourceOwner: this\.linkSourceOwner\(\),\n/, '$1') }),
       },
       {
         name: '链接来源令牌丢掉通用页可写权限',

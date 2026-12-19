@@ -263,7 +263,7 @@ function judge(src, strings) {
     .test(src.lang), '语言重置钮缺焦点环');
   need('P', /\.focusable\(this\.itemsFocusable\)\s*\n?\s*\.accessibilitySelected\(this\.locale\(\) === option\.id\)/.test(src.lang),
     '语言菜单项缺选中态');
-  need('P', /\.key\(LANGUAGE_BUTTON_ID\)\.id\(LANGUAGE_BUTTON_ID\)\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/.test(src.lang),
+  need('P', /\.key\(LANGUAGE_BUTTON_ID\)\.id\(LANGUAGE_BUTTON_ID\)\.height\(36\)\.padding\(\{ left: 14, right: 40 \}\)\.borderRadius\(Radius\.M\)/.test(src.lang),
     '语言选择器尺寸链回退');
   need('P', /\.hoverEffect\(HoverEffect\.None\)\s*\n?\s*\.onHover\(/.test(src.lang), '语言选择器 hover 链回退');
 

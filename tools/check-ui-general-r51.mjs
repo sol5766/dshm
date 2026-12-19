@@ -45,17 +45,26 @@ function method(source, name) {
 }
 
 function checkGroupStates(general, theme) {
-  const groupMethods = ['displayGroupVisible', 'displayRowAfterPermission'].map(name => method(general, name));
+  const groupMethods = ['displayGroupVisible', 'displayRowAfterPermission', 'displayRowAfterTranscript',
+    'displayRowAfterRecommendations', 'displayRowAfterCodingTools', 'previewVisible'].map(name => method(general, name));
   const Group = runInNewContext(stripTypeScriptTypes('(class { ' + groupMethods.join('\n') + ' })'));
   const row = new Group();
   row.usesTranscriptRows = () => true;
-  for (let mask = 0; mask < 32; mask++) {
+  for (let mask = 0; mask < 128; mask++) {
     row.desktopShortcuts = Boolean(mask & 1);
     row.permissionServed = Boolean(mask & 2);
     row.otherGroups = () => mask & 4 ? [{}] : [];
     row.codingTools = { available: Boolean(mask & 8) };
     row.chatPreferenceItems = () => mask & 16 ? [{}] : [];
-    const later = Boolean(mask & 28);
+    row.recommendationDocument = mask & 32 ? {} : undefined;
+    row.previewDocument = mask & 64 ? {} : undefined;
+    const preview = row.desktopShortcuts && Boolean(mask & 64);
+    const recommended = row.desktopShortcuts && Boolean(mask & 32);
+    const later = Boolean(mask & 28) || recommended || preview;
+    assert.equal(row.previewVisible(), preview);
+    assert.equal(row.displayRowAfterCodingTools(), Boolean(mask & 16) || preview);
+    assert.equal(row.displayRowAfterRecommendations(), Boolean(mask & 24) || preview);
+    assert.equal(row.displayRowAfterTranscript(), Boolean(mask & 24) || recommended || preview);
     assert.equal(row.displayRowAfterPermission(), later);
     assert.equal(row.displayGroupVisible(), (mask & 3) === 3 || later);
   }
@@ -168,7 +177,7 @@ export function evaluate(overrides = new Map()) {
   }
   need(perm, /Button\(\$r\('[^']+'\),\s*\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL \}\)[\s\S]{0,400}?\.height\(36\)\.borderRadius\(Radius\.M\)/, 'PERM_BTN_METRICS', '权限确认/取消按钮度量(h36/r12)回归');
   need(perm, /\.key\('desktopDefaultPermission'\)\.height\(36\)\.padding\(\{ left: 14, right: 14 \}\)\.borderRadius\(Radius\.M\)/, 'PERM_SELECTOR_METRICS', '权限选择器 h36/pad14/r12 回归');
-  need(lang, /\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/, 'LANG_BTN_METRICS', '语言选择按钮 h36/pad14-38/r12 回归');
+  need(lang, /\.height\(36\)\.padding\(\{ left: 14, right: 40 \}\)\.borderRadius\(Radius\.M\)/, 'LANG_BTN_METRICS', '语言选择按钮 h36/pad14-40/r12 回归');
   need(lang, /\.accessibilityText\(this\.title\(\)\)\.accessibilityDescription\(this\.valueLabel\(\)\)/, 'LANG_A11Y', '语言按钮 a11y 文案回归');
   need(theme, /\.accessibilityText\(this\.appearanceLabel\(value\)\)\.accessibilitySelected\(this\.appearanceValue\(\) === value\)/, 'THEME_A11Y', '外观选项 a11y 选中态回归');
   // SettingsGeneral 里 diagnosticsEntry 的既有 Normal 按钮（r41 残留台账：合并 main 后行号会随设置页改动位移，按 builder 锚点锁定）

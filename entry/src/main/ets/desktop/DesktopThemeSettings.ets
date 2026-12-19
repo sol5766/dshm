@@ -8,7 +8,7 @@ import { DESKTOP_CODE_SIZE, DESKTOP_TERMINAL_SIZE, DESKTOP_TEXT_SIZE, DESKTOP_TH
 import type { DesktopFontSizeSpec } from './DesktopTheme';
 import { desktopThemeCopy, desktopThemeHostChangeCopy } from './DesktopThemeCopy';
 import type { DesktopThemeCopy } from './DesktopThemeCopy';
-import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
 
 @Component
@@ -895,7 +895,7 @@ export struct DesktopThemeSettings {
           .fontColor($r('sys.color.font_primary')).maxLines(1)
       }
     }
-    .key('desktopThemeAppearance-' + value).layoutWeight(1)
+    .key('desktopThemeAppearance-' + value).width('100%')
     // WebUI `.themeCube`（AppearanceRow.module.css:32-49）：padding 20px 12px、radius-xl、14/22 primary；
     // 默认底 bg-module-platform（composer_selector_fill）+ 0.5px 透明描边；hover 未选中态切 interactive-bg-hover。
     .padding({ top: 20, bottom: 20, left: 12, right: 12 }).borderRadius(Radius.XL)
@@ -987,8 +987,8 @@ export struct DesktopThemeSettings {
         if (spec.field === DESKTOP_TEXT_SIZE.field) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
-              $r('app.media.dsh_queue_chevron_down_outline')).width(16).height(16).supportSvg2(true).draggable(false)
-              .accessibilityLevel('no').colorFilter($r('sys.color.font_tertiary'))
+              $r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true).draggable(false)
+              .accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_tertiary'))
           // E2 D-H7：展开箭头 24×24、r4、label-tertiary、hover interactive-bg-hover（FontSizeRow.module.css:142-160）。
           }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).key('desktopThemeMoreFonts')
             .backgroundColor(this.expanderHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -1022,11 +1022,22 @@ export struct DesktopThemeSettings {
     Column({ space: 0 }) {
       if (this.item('preference') !== undefined) {
         Column({ space: 8 }) {
-          Text(this.copy().appearanceTitle).fontSize(Fs.SECONDARY)
-          Row({ space: 8 }) {
-            this.AppearanceOption('light', $r('app.media.dsh_theme_light_outline'))
-            this.AppearanceOption('dark', $r('app.media.dsh_theme_dark_outline'))
-            this.AppearanceOption('system', $r('app.media.dsh_theme_followsystem_outline'))
+          Text(this.copy().appearanceTitle).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)
+          // AppearanceRow.module.css 按容器宽度切换，359px 及以下纵排。复用同一组按钮以保留焦点。
+          GridRow({
+            columns: { xs: 1, sm: 3 },
+            breakpoints: { value: ['360vp'], reference: BreakpointsReference.ComponentSize },
+            gutter: { x: 8, y: 8 }
+          }) {
+            GridCol({ span: 1 }) {
+              this.AppearanceOption('light', $r('app.media.dsh_theme_light_outline'))
+            }
+            GridCol({ span: 1 }) {
+              this.AppearanceOption('dark', $r('app.media.dsh_theme_dark_outline'))
+            }
+            GridCol({ span: 1 }) {
+              this.AppearanceOption('system', $r('app.media.dsh_theme_followsystem_outline'))
+            }
           }.width('100%').key('desktopThemeAppearance')
         // E2 D-M1：外观组 16/0 上下内距 + 组底 0.5 border-l2（AppearanceRow.module.css:3-11 .group）。
         }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 16, bottom: 16 })

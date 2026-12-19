@@ -47,6 +47,8 @@
  *   node tools/check-settings-chat-group.mjs --root <仓库根目录>
  *   node tools/check-settings-chat-group.mjs --self-test
  */
+import { checkGeneralOrder } from './lib/qa-settings-general-order.mjs';
+import { checkGeneralPreview } from './lib/qa-general-preview.mjs';
 import {
   existsSync,
   mkdirSync,
@@ -359,8 +361,8 @@ function checkDisplayGroupStructure(texts, problems) {
     /\.border\(\{ width: \{ bottom: this\.displayRowAfterTranscript\(\) \? 0\.5 : 0 \},\s*\n\s*color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/,
     '显示分组工作步骤块尾部分隔 0.5 desktop_hairline_l2（有后续行时）', problems);
   expectMatch(general, relGeneral,
-    /private displayRowAfterTranscript\(\): boolean \{\s*\n\s*return this\.codingTools\.available \|\| this\.chatPreferenceItems\('ui-chat\.performanceUsage'\)\.length > 0;\s*\n\s*\}/,
-    'displayRowAfterTranscript() 判据（codingTools 可见或 performanceUsage 存在）', problems);
+    /private displayRowAfterTranscript\(\): boolean \{\s*return \(this\.desktopShortcuts && this\.recommendationDocument !== undefined\) \|\| this\.displayRowAfterRecommendations\(\);\s*\}/,
+    'displayRowAfterTranscript() 应包含个性化推荐与后续行', problems);
 
   // Show coding view 行：卡内行度量（DeveloperToolsRow.module.css:1-20），不再带独立面板底/圆角。
   const codingRow = sliceBetween(general, 'private codingToolsRow()', 'diagnosticsEntry()');
@@ -373,10 +375,10 @@ function checkDisplayGroupStructure(texts, problems) {
       'Show coding view 行内距 16/16（DeveloperToolsRow.module.css:7 padding:16px 0）', problems);
     expectMatch(codingRow, relGeneral,
       /\.border\(\{ width: \{ bottom: this\.displayRowAfterCodingTools\(\) \? 0\.5 : 0 \},\s*\n\s*color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/,
-      'Show coding view 行底分隔 0.5 desktop_hairline_l2（仅当 performanceUsage 紧随其后）', problems);
+      'Show coding view 行底分隔 0.5 desktop_hairline_l2（仅当后有性能与用量或新版文件预览）', problems);
     expectMatch(general, relGeneral,
-      /private displayRowAfterCodingTools\(\): boolean \{\s*\n\s*return this\.chatPreferenceItems\('ui-chat\.performanceUsage'\)\.length > 0;\s*\n\s*\}/,
-      'displayRowAfterCodingTools() 判据（performanceUsage 存在）', problems);
+      /private displayRowAfterCodingTools\(\): boolean \{\s*return this\.previewVisible\(\) \|\| this\.chatPreferenceItems\('ui-chat\.performanceUsage'\)\.length > 0;\s*\}/,
+      'displayRowAfterCodingTools() 应包含性能与用量或新版文件预览', problems);
     expectMatch(codingRow, relGeneral, /fontSize\(Fs\.SECONDARY\)\.lineHeight\(20\)/,
       'Show coding view 标题 14/20（DeveloperToolsRow.module.css:11）', problems);
     expectMatch(codingRow, relGeneral, /fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)/,
@@ -402,8 +404,8 @@ function checkDisplayGroupStructure(texts, problems) {
       'performanceUsage 行遍历 chatPreferenceItems(key)', problems);
     expectMatch(perfRow, relGeneral, /preferenceRow: true,/,
       'performanceUsage 行走 PreferenceRow 变体', problems);
-    expectMatch(perfRow, relGeneral, /divider: false,/,
-      'performanceUsage 行（卡内末行）不画底边（divider: false）', problems);
+    expectMatch(perfRow, relGeneral, /divider: this\.previewVisible\(\),/,
+      'performanceUsage 仅当后面还有文件预览行才画底边', problems);
     expectMatch(perfRow, relGeneral, /desktopBusySend: this\.desktopShortcuts,/,
       'performanceUsage 行弹层忙碌态透传', problems);
     expectMatch(perfRow, relGeneral, /locale: key === 'ui-chat\.linkOpening' \? this\.settingsLocale\(\) : 'zh',/,
@@ -702,8 +704,8 @@ function selfTest(sourceRoot) {
       name: '㉚ 交互分组挪到显示分组之前（WebUI display 20 < interaction 30）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text.replace(
-        "          this.displayBlock()\n          // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。\n          this.interactionBlock()",
-        "          // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。\n          this.interactionBlock()\n          this.displayBlock()"),
+        /this\.displayBlock\(\)\s*(?:\/\/[^\n]*\s*)?this\.interactionBlock\(\)/,
+        "this.interactionBlock()\n          this.displayBlock()"),
     },
     {
       name: '㉛ 交互卡快捷键末行仍传 divider: true（多一条底线）',
@@ -780,7 +782,7 @@ function selfTest(sourceRoot) {
       name: '㊶ performanceUsage 末行 divider 回 true（卡末行多底线）',
       fileKey: 'settingsGeneral',
       mutate: (text) => mutateWithin(text, 'private chatPreferenceRow(', 'private codingToolsRow()',
-        (b) => b.replace('divider: false,', 'divider: true,')),
+        (b) => b.replace('divider: this.previewVisible(),', 'divider: true,')),
     },
     {
       name: '㊷ performanceUsage 行不再走 PreferenceRow 变体',
@@ -915,6 +917,8 @@ function selfTest(sourceRoot) {
 
 const { root: cliRoot, selfTest: runSelfTest } = parseArgv(process.argv.slice(2));
 const root = resolve(cliRoot ?? DEFAULT_ROOT);
+await checkGeneralOrder(root, runSelfTest);
+await checkGeneralPreview(root, runSelfTest);
 
 if (runSelfTest) {
   selfTest(root);

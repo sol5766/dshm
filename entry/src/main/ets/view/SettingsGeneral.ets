@@ -31,6 +31,7 @@ import {
   Radius,
   SettingGroup,
   SettingItem,
+  SettingKind,
   Sp,
   permissionConfirmCopy,
   permissionLabel,
@@ -58,6 +59,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS, DesktopNativePluginSurfa
   from '../desktop/DesktopNativePluginSurface';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_TABLE_LINE }
   from '../desktop/DesktopSurfaceTokens';
+import { desktopGeneralSwitchStyle } from '../desktop/DesktopGeneralSwitch';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 const RECOMMENDATIONS_KEY: string = DESKTOP_RECOMMENDATIONS_SETTINGS_NS + '.enabled';
@@ -102,11 +104,13 @@ export struct SettingsGeneral {
   @Prop desktopPluginSurfaceUrl: string = '';
   /** 插件扩展页的紧凑形态（与设置面板的紧凑开关同源）。 */
   @Prop desktopPluginSurfaceCompact: boolean = false;
+  @Prop @Watch('pluginPoolChanged') pluginPoolParked: boolean = false;
+  private extensionInViewport: boolean = false;
   /**
-   * Host / 账号来源令牌：只给链接打开方式的选择弹窗做 fail-closed 复核。
+   * Host / 账号来源令牌用于隔离不同来源的菜单和设置文档。
    * 来源变了（切 Host、换账号、Host 列表变化）旧菜单回调必须零写。
    */
-  @Prop sourceOwner: string = '';
+  @Prop @Watch('preferenceSourceChanged') sourceOwner: string = '';
   settingsHost?: DesktopGeneralHostAccess;
   onOpenShortcuts: () => void = () => {};
   onCodingToolsChange: (enabled: boolean) => void = (_enabled: boolean): void => {};
@@ -151,6 +155,11 @@ export struct SettingsGeneral {
   @State private recommendationSaving: boolean = false;
   @State private recommendationFailed: boolean = false;
   @State private recommendationToggleEpoch: number = 0;
+  @State private previewDocument?: DesktopPluginDocument = undefined;
+  private preferenceReloadPending: boolean = false;
+  @State private previewSaving: boolean = false;
+  @State private previewFailed: boolean = false;
+  @State private previewToggleEpoch: number = 0;
   @State private appVersion: string = '';
   @State private generalExtensionsRequested: boolean = false;
   private generalExtensionsTimer: number = -1;
@@ -168,7 +177,9 @@ export struct SettingsGeneral {
   private curatedSource?: SettingGroup[] = undefined;
   private curatedShortcuts: boolean = false;
   private curatedCodingTools: boolean = false;
+  private curatedPreview: boolean = false;
   private curatedValid: boolean = false;
+  private curatedBusyItems: SettingItem[] = [];
   private curatedOtherGroups: SettingGroup[] = [];
   private curatedThemeItems: SettingItem[] = [];
   private curatedLanguageItems: SettingItem[] = [];
@@ -235,12 +246,19 @@ export struct SettingsGeneral {
     } catch (_) {}
   }
 
+  // 透明预热和关闭保活期间保留已有页面，停止测量与新建页面，重新显示时复核视口。
+  private pluginPoolChanged(): void {
+    this.extensionVisibility(this.extensionInViewport);
+    if (this.preferenceReloadPending && !this.pluginPoolParked) { this.queuePermissionReload(); }
+  }
+
   private extensionVisibility(visible: boolean): void {
+    this.extensionInViewport = visible;
     if (this.generalExtensionsTimer >= 0) {
       clearTimeout(this.generalExtensionsTimer);
       this.generalExtensionsTimer = -1;
     }
-    if (!visible || !this.active || this.generalExtensionsRequested) { return; }
+    if (!visible || !this.active || this.generalExtensionsRequested || this.pluginPoolParked) { return; }
     // 冷启时宿主数据尚未返回，页尾会短暂进入视口。等原生行排版后再决定是否加载。
     // 目录不可用时也要让持续在屏幕内的插件可达，不能永久依赖语言行。
     if (this.languageAvailable()) {
@@ -249,12 +267,37 @@ export struct SettingsGeneral {
     }
     this.generalExtensionsTimer = setTimeout((): void => {
       this.generalExtensionsTimer = -1;
-      if (this.active && this.desktopPluginSurfaceUrl.length > 0) { this.generalExtensionsRequested = true; }
+      if (this.active && !this.pluginPoolParked && this.extensionInViewport && this.desktopPluginSurfaceUrl.length > 0) {
+        this.generalExtensionsRequested = true;
+      }
     }, 3000);
   }
 
+  private preferenceSourceChanged(): void {
+    if (!this.active || !this.desktopShortcuts) { return; }
+    // A replacement Host may start revisions again at zero. Discard the old documents before comparing revisions.
+    this.loadEpoch++;
+    this.toggleReadEpoch++;
+    this.previewToggleEpoch++;
+    this.uploadToggleEpoch++;
+    this.recommendationToggleEpoch++;
+    this.previewSaving = false;
+    this.previewFailed = false;
+    this.recommendationFailed = false;
+    this.writable = false;
+    this.permissionServed = false;
+    this.permissionView = undefined;
+    this.permissionProblem = '';
+    this.uploadDocument = undefined;
+    this.recommendationDocument = undefined;
+    this.previewDocument = undefined;
+    this.queuePermissionReload();
+  }
+
   private queuePermissionReload(): void {
+    if (this.pluginPoolParked) { this.preferenceReloadPending = true; return; }
     if (!this.active || this.permissionReloadTimer !== -1) { return; }
+    this.preferenceReloadPending = false;
     this.loadEpoch++;
     this.permissionLoading = true;
     this.permissionReloadTimer = setTimeout((): void => {
@@ -265,7 +308,8 @@ export struct SettingsGeneral {
 
   /** A toggle-only emit never touches the permission load or its authorization epoch. */
   private queueToggleReload(): void {
-    if (!this.active || this.toggleReloadTimer !== -1) { return; }
+    if (this.pluginPoolParked) { this.preferenceReloadPending = true; return; }
+    if (!this.active || this.toggleReloadTimer !== -1 || this.permissionReloadTimer !== -1) { return; }
     this.toggleReloadTimer = setTimeout((): void => {
       this.toggleReloadTimer = -1;
       this.loadTogglePreferences();
@@ -275,44 +319,56 @@ export struct SettingsGeneral {
   private async loadTogglePreferences(): Promise<void> {
     const host = this.settingsHost;
     if (!this.active || host === undefined) { return; }
+    if (this.pluginPoolParked) { this.preferenceReloadPending = true; return; }
+    const owner = this.sourceOwner;
     const epoch = ++this.toggleReadEpoch;
     try {
       const described = await host.call(SETTINGS_DESCRIBE_ENDPOINT);
-      if (!this.active || epoch !== this.toggleReadEpoch) { return; }
+      if (!this.active || epoch !== this.toggleReadEpoch || owner !== this.sourceOwner || host !== this.settingsHost) { return; }
       if (!described.ok) { return; }
-      this.applyToggleDocuments(readDesktopGeneralHostDocuments(described.value), false);
+      const documents = readDesktopGeneralHostDocuments(described.value);
+      this.writable = documents.writable;
+      this.applyToggleDocuments(documents);
     } catch (_) {
       // Keep the accepted toggle state; a later notification retries.
     }
   }
 
-  private applyToggleDocuments(documents: DesktopGeneralHostDocuments, allowMissing: boolean): void {
+  private applyToggleDocuments(documents: DesktopGeneralHostDocuments): void {
     const uploads = documents.uploads;
-    if (uploads === undefined ? allowMissing : uploads.revision >= (this.uploadDocument?.revision ?? -1)) {
+    if (uploads === undefined || uploads.revision >= (this.uploadDocument?.revision ?? -1)) {
       this.uploadDocument = uploads;
     }
     const recommendations = documents.recommendations;
-    if (recommendations === undefined ? allowMissing : recommendations.revision >= (this.recommendationDocument?.revision ?? -1)) {
+    if (recommendations === undefined || recommendations.revision >= (this.recommendationDocument?.revision ?? -1)) {
       this.recommendationDocument = recommendations;
+    }
+    const preview = documents.preview;
+    if (preview === undefined || preview.revision >= (this.previewDocument?.revision ?? -1)) {
+      this.previewDocument = preview;
     }
   }
 
   private async loadHostPreferences(keepPermissionProblem: boolean = false): Promise<void> {
     const host = this.settingsHost;
     if (!this.active || host === undefined) { return; }
+    if (this.pluginPoolParked) { this.preferenceReloadPending = true; return; }
+    const owner = this.sourceOwner;
     const epoch = ++this.loadEpoch;
     const toggleEpoch = ++this.toggleReadEpoch;
     this.permissionLoading = true;
     try {
       const described = await host.call(SETTINGS_DESCRIBE_ENDPOINT);
-      if (!this.active || epoch !== this.loadEpoch) { return; }
+      if (!this.active || epoch !== this.loadEpoch || owner !== this.sourceOwner || host !== this.settingsHost) { return; }
       if (!described.ok) {
         this.permissionProblem = described.error?.message || $r('app.string.desktop_default_permission_unavailable');
         return;
       }
       const documents = readDesktopGeneralHostDocuments(described.value);
-      this.writable = documents.writable;
-      this.applyToggleDocuments(documents, toggleEpoch === this.toggleReadEpoch);
+      if (toggleEpoch === this.toggleReadEpoch) {
+        this.writable = documents.writable;
+        this.applyToggleDocuments(documents);
+      }
       this.permissionServed = documents.permission !== undefined;
       if (documents.permission === undefined) {
         this.permissionView = undefined;
@@ -320,7 +376,7 @@ export struct SettingsGeneral {
         return;
       }
       const catalog = await host.call('permissionPresets/catalog');
-      if (!this.active || epoch !== this.loadEpoch) { return; }
+      if (!this.active || epoch !== this.loadEpoch || owner !== this.sourceOwner || host !== this.settingsHost) { return; }
       const next = catalog.ok ? desktopPermissionDefaultView(documents.permission, catalog.value) : undefined;
       if (next === undefined) {
         this.permissionProblem = catalog.error?.message || $r('app.string.desktop_default_permission_unavailable');
@@ -344,11 +400,12 @@ export struct SettingsGeneral {
         this.desktopPermissionSaving || !allowsDesktopPermissionDefault(view, id, acknowledged)) { return; }
     this.desktopPermissionSaving = true;
     this.permissionProblem = '';
+    const owner = this.sourceOwner;
     const epoch = this.loadEpoch;
     try {
       if (id === DESKTOP_FULL_ACCESS_PRESET) {
         const authorization = await host.call(SETTINGS_DESCRIBE_ENDPOINT);
-        if (!this.active || epoch !== this.loadEpoch) { return; }
+        if (!this.active || epoch !== this.loadEpoch || owner !== this.sourceOwner || host !== this.settingsHost) { return; }
         const current = readDesktopGeneralHostDocuments(authorization.ok ? authorization.value : undefined);
         if (!current.writable || current.permission === undefined) {
           this.writable = current.writable;
@@ -358,7 +415,7 @@ export struct SettingsGeneral {
         }
       }
       const catalog = await host.call('permissionPresets/catalog');
-      if (!this.active || epoch !== this.loadEpoch || !this.writable) { return; }
+      if (!this.active || epoch !== this.loadEpoch || owner !== this.sourceOwner || host !== this.settingsHost || !this.writable) { return; }
       const fresh = catalog.ok ? desktopPermissionDefaultView(view.document, catalog.value) : undefined;
       if (!allowsDesktopPermissionDefault(fresh, id, acknowledged)) {
         this.permissionProblem = $r('app.string.desktop_default_permission_unavailable');
@@ -366,7 +423,7 @@ export struct SettingsGeneral {
         return;
       }
       const result = await writeDesktopGeneralHostPreference(host, view.document, 'defaultPreset', id);
-      if (!this.active) { return; }
+      if (!this.active || owner !== this.sourceOwner || host !== this.settingsHost) { return; }
       const accepted = result.ok ? readDesktopPluginDocument(result.value) : undefined;
       if (accepted?.id === view.document.id && accepted.revision >= view.document.revision &&
           getString(accepted.value, 'defaultPreset') === id) {
@@ -386,19 +443,21 @@ export struct SettingsGeneral {
 
   private async saveUpload(enabled: boolean): Promise<void> {
     const host = this.settingsHost;
+    const owner = this.sourceOwner;
     const document = this.uploadDocument;
-    if (!this.active || host === undefined || document === undefined || !this.writable || this.uploadSaving ||
+    if (!this.active || this.pluginPoolParked || host === undefined || document === undefined || !this.writable || this.uploadSaving ||
         enabled === getBoolean(document.value, 'enabled')) { return; }
     const prompt = this.getUIContext().getPromptAction();
     this.uploadSaving = true;
-    this.uploadToggleEpoch++;
+    const epoch = ++this.uploadToggleEpoch;
     let accepted = false;
     try {
       const result = await writeDesktopGeneralHostPreference(host, document, 'enabled', enabled);
+      if (!this.active || this.settingsHost !== host || this.sourceOwner !== owner || epoch !== this.uploadToggleEpoch) { return; }
       const saved = result.ok ? readDesktopPluginDocument(result.value) : undefined;
       if (saved?.id === document.id && saved.revision >= document.revision && getBoolean(saved.value, 'enabled') === enabled) {
         accepted = true;
-        if (this.active && saved.revision >= (this.uploadDocument?.revision ?? -1)) { this.uploadDocument = saved; }
+        if (this.uploadDocument !== undefined && saved.revision >= this.uploadDocument.revision) { this.uploadDocument = saved; }
       } else if (this.active && (result.error?.code === SETTINGS_CONFLICT || result.ok)) {
         await this.loadHostPreferences();
       }
@@ -406,10 +465,12 @@ export struct SettingsGeneral {
       // Keep the accepted Host state and report the failed save.
     } finally {
       if (this.active) { this.uploadSaving = false; }
-      try {
-        prompt.showToast({ message: accepted ? $r('app.string.desktop_general_preference_saved') :
-          $r('app.string.desktop_general_preference_failed') });
-      } catch (_) {}
+      if (this.active && this.settingsHost === host && this.sourceOwner === owner && epoch === this.uploadToggleEpoch) {
+        try {
+          prompt.showToast({ message: accepted ? $r('app.string.desktop_general_preference_saved') :
+            $r('app.string.desktop_general_preference_failed') });
+        } catch (_) {}
+      }
     }
   }
 
@@ -424,6 +485,8 @@ export struct SettingsGeneral {
       }.layoutWeight(1)
       ForEach([this.uploadToggleEpoch], (_epoch: number): void => {
         Toggle({ type: ToggleType.Switch, isOn: getBoolean(this.uploadDocument?.value, 'enabled') === true }).systemMaterial(controlMaterial())
+          .width(36).height(20).hoverEffect(HoverEffect.None)
+          .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(getBoolean(this.uploadDocument?.value, 'enabled') === true))
           .key('desktopSessionLogUpload').accessibilityText($r('app.string.desktop_session_log_upload_title'))
           .enabled(this.writable && !this.uploadSaving).onChange((enabled: boolean): void => { this.saveUpload(enabled); })
       }, (epoch: number): string => epoch.toString())
@@ -433,15 +496,16 @@ export struct SettingsGeneral {
 
   private async saveRecommendations(enabled: boolean): Promise<void> {
     const host = this.settingsHost;
+    const owner = this.sourceOwner;
     const document = this.recommendationDocument;
-    if (!this.active || host === undefined || document === undefined || !this.writable || this.recommendationSaving ||
+    if (!this.active || this.pluginPoolParked || host === undefined || document === undefined || !this.writable || this.recommendationSaving ||
         enabled === getBoolean(document.value, 'enabled')) { return; }
     this.recommendationSaving = true;
     this.recommendationFailed = false;
-    this.recommendationToggleEpoch++;
+    const epoch = ++this.recommendationToggleEpoch;
     try {
       const result = await writeDesktopGeneralHostPreference(host, document, 'enabled', enabled);
-      if (!this.active) { return; }
+      if (!this.active || this.settingsHost !== host || this.sourceOwner !== owner || epoch !== this.recommendationToggleEpoch) { return; }
       const saved = result.ok ? readDesktopPluginDocument(result.value) : undefined;
       if (saved?.id === document.id && saved.revision >= document.revision && getBoolean(saved.value, 'enabled') === enabled) {
         if (this.recommendationDocument !== undefined && saved.revision >= this.recommendationDocument.revision) {
@@ -452,9 +516,39 @@ export struct SettingsGeneral {
         if (result.error?.code === SETTINGS_CONFLICT || result.ok) { await this.loadHostPreferences(true); }
       }
     } catch (_) {
-      if (this.active) { this.recommendationFailed = true; }
+      if (this.active && epoch === this.recommendationToggleEpoch) { this.recommendationFailed = true; }
     } finally {
       if (this.active) { this.recommendationSaving = false; }
+    }
+  }
+
+  private async savePreview(enabled: boolean): Promise<void> {
+    const host = this.settingsHost;
+    const document = this.previewDocument;
+    if (!this.active || this.pluginPoolParked || host === undefined || document === undefined || !this.writable ||
+      this.previewSaving || enabled === getBoolean(document.value, 'newFilePreview')) { return; }
+    const owner = this.sourceOwner;
+    this.previewSaving = true;
+    this.previewFailed = false;
+    const epoch = ++this.previewToggleEpoch;
+    try {
+      const result = await writeDesktopGeneralHostPreference(host, document, 'newFilePreview', enabled);
+      if (!this.active || this.settingsHost !== host || owner !== this.sourceOwner || epoch !== this.previewToggleEpoch ||
+        this.previewDocument === undefined) { return; }
+      const saved = result.ok ? readDesktopPluginDocument(result.value) : undefined;
+      if (saved?.id === document.id && saved.revision >= document.revision &&
+        getBoolean(saved.value, 'newFilePreview') === enabled) {
+        if (saved.revision >= this.previewDocument.revision) { this.previewDocument = saved; }
+      } else {
+        this.previewFailed = true;
+        if (result.error?.code === SETTINGS_CONFLICT || result.ok) { await this.loadTogglePreferences(); }
+      }
+    } catch (_) {
+      if (this.active && owner === this.sourceOwner && this.settingsHost === host && epoch === this.previewToggleEpoch) {
+        this.previewFailed = true;
+      }
+    } finally {
+      if (this.active && epoch === this.previewToggleEpoch) { this.previewSaving = false; }
     }
   }
 
@@ -462,6 +556,7 @@ export struct SettingsGeneral {
   private syncCuratedGroups(): void {
     if (this.curatedValid && this.curatedSource === this.groups &&
       this.curatedShortcuts === this.desktopShortcuts &&
+      this.curatedPreview === (this.previewDocument !== undefined) &&
       this.curatedCodingTools === this.codingTools.available) {
       return;
     }
@@ -469,6 +564,7 @@ export struct SettingsGeneral {
     this.curatedSource = this.groups;
     this.curatedShortcuts = this.desktopShortcuts;
     this.curatedCodingTools = this.codingTools.available;
+    this.curatedPreview = this.previewDocument !== undefined;
     const shortcuts: boolean = this.desktopShortcuts;
     const codingTools: boolean = this.codingTools.available;
     this.curatedThemeItems = shortcuts ? this.groups.flatMap((group: SettingGroup): SettingItem[] =>
@@ -477,18 +573,47 @@ export struct SettingsGeneral {
       group.items.filter((item: SettingItem): boolean => isDesktopLanguagePreference(item.key))) : [];
     const hasTheme: boolean = this.curatedThemeItems.length > 0;
     const hasLanguage: boolean = hasDesktopLanguagePreference(this.curatedLanguageItems);
+    this.curatedBusyItems = [];
     if (!shortcuts && !hasTheme && !codingTools) {
       this.curatedOtherGroups = this.groups;
       return;
     }
-    this.curatedOtherGroups = this.groups.map((group: SettingGroup): SettingGroup => ({ title: group.title,
+    // rc.4 的 ui-conversation 仅向交互分组注册 busyEnter。保留用户手动覆盖的内部项及重置入口。
+    const overrides: SettingItem[] = [];
+    const regular: SettingGroup[] = [];
+    for (const group of this.groups) {
+      if (shortcuts && group.title === 'ui-conversation') {
+        for (const item of group.items) {
+          if (item.key === 'ui-conversation.busyEnter' && item.kind === SettingKind.CHOICE) {
+            this.curatedBusyItems.push(item);
+          } else if (item.userSet) { overrides.push(item); }
+        }
+      } else {
+        regular.push(group);
+      }
+    }
+    this.curatedOtherGroups = regular.map((group: SettingGroup): SettingGroup => ({ title: group.title,
       items: group.items.filter((item: SettingItem): boolean =>
         (!hasTheme || (!item.key.startsWith(DESKTOP_THEME_NS + '.') && item.key !== 'local.themeMode')) &&
         (!hasLanguage || item.key !== DESKTOP_LANGUAGE_PREFERENCE_KEY) &&
         (!codingTools || item.key !== 'ui-settings.enabled') &&
         (!shortcuts || (item.key !== 'permission.defaultPreset' && item.key !== 'session-log-deepseek.enabled' &&
-          item.key !== RECOMMENDATIONS_KEY)))
+          item.key !== RECOMMENDATIONS_KEY && (item.key !== 'ui-sidebar-documentpreview.newFilePreview' ||
+            this.previewDocument === undefined))))
     })).filter((group: SettingGroup): boolean => group.items.length > 0);
+    if (overrides.length > 0) {
+      const other = this.curatedOtherGroups.find((group: SettingGroup): boolean => group.title === GENERAL_OTHER_OVERRIDES);
+      if (other === undefined) {
+        this.curatedOtherGroups.push({ title: GENERAL_OTHER_OVERRIDES, items: overrides });
+      } else {
+        other.items.push(...overrides);
+      }
+    }
+  }
+
+  private busyItems(): SettingItem[] {
+    this.syncCuratedGroups();
+    return this.curatedBusyItems;
   }
 
   private themeItems(): SettingItem[] {
@@ -595,7 +720,7 @@ export struct SettingsGeneral {
           Text($r('app.string.desktop_settings_general_title')).fontSize(Fs.TITLE_M).lineHeight(28).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')).width('100%').margin({ bottom: 10 }) // token-exempt: WebUI GeneralSection.module.css `.title` 18/28，行高与字号成对
           this.generalBlock()
           this.displayBlock()
-          // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。
+          // 交互分组按随包顺序显示繁忙时发送、链接打开方式和快捷键。
           this.interactionBlock()
           /* 用量统计（docs/178）：桌面卡片同源数据，应用内也能看四档 token 用量；放在通用页末尾。 */
           SettingsUsage()
@@ -776,19 +901,6 @@ export struct SettingsGeneral {
             .margin({ top: 14, bottom: 14 })
           }, (group: SettingGroup): string => this.generalGroupKey(group))
 
-          if (this.desktopShortcuts && this.recommendationDocument !== undefined) {
-            // 单行组各自成卡：推荐开关。
-            Column() {
-              DesktopRecommendationPreference({ checked: getBoolean(this.recommendationDocument.value, 'enabled') === true,
-                controlAvailable: this.writable && !this.recommendationSaving, saveError: this.recommendationFailed,
-                toggleEpoch: this.recommendationToggleEpoch, onChoose: (enabled: boolean): void => {
-                  this.saveRecommendations(enabled);
-                } })
-            }
-            .width('100%').padding({ left: 16, right: 16 })
-            .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL)
-            .backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
-          }
           // The stock data group stays native even when no third-party extension surface is mounted.
           this.dataBlock()
           if (this.desktopShortcuts && desktopNativePluginTarget(this.desktopPluginSurfaceUrl).length > 0) {
@@ -797,6 +909,7 @@ export struct SettingsGeneral {
                 launchUrl: this.desktopPluginSurfaceUrl,
                 mode: DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS,
                 compact: this.desktopPluginSurfaceCompact,
+                poolParked: this.pluginPoolParked,
                 generalInline: true
               }).width('100%')
             } else {
@@ -872,22 +985,29 @@ export struct SettingsGeneral {
    */
   private displayRowAfterPermission(): boolean {
     if (this.otherGroups().some((group: SettingGroup): boolean => this.usesTranscriptRows(group))) { return true; }
-    if (this.codingTools.available) { return true; }
-    return this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
+    return this.displayRowAfterTranscript();
   }
 
   /** 显示分组里工作步骤三行之后是否还有行（有则工作步骤末行保留 border-l2 分隔）。 */
   private displayRowAfterTranscript(): boolean {
-    return this.codingTools.available || this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
+    return (this.desktopShortcuts && this.recommendationDocument !== undefined) || this.displayRowAfterRecommendations();
+  }
+
+  private displayRowAfterRecommendations(): boolean {
+    return this.codingTools.available || this.displayRowAfterCodingTools();
   }
 
   /** 显示分组里 Show coding view 之后是否还有行（有则它保留 border-l2 分隔）。 */
   private displayRowAfterCodingTools(): boolean {
-    return this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
+    return this.previewVisible() || this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
+  }
+
+  private previewVisible(): boolean {
+    return this.desktopShortcuts && this.previewDocument !== undefined;
   }
 
   /** 会话偏好按 rc.4 注册顺序共用一张卡，末行不画底线。
-   * 依次为权限 0、工作步骤 12、开发工具 15、性能与用量 30。
+   * 依次为权限 0、工作步骤 12、个性化推荐 13、开发工具 15、性能与用量 30、新版文件预览 35。
    */
   @Builder
   private displayBlock() {
@@ -920,9 +1040,20 @@ export struct SettingsGeneral {
                 .border({ width: { bottom: this.displayRowAfterTranscript() ? 0.5 : 0 },
                   color: $r('app.color.desktop_hairline_l2') })
               }, (group: SettingGroup): string => this.generalGroupKey(group))
+            if (this.desktopShortcuts && this.recommendationDocument !== undefined) {
+              DesktopRecommendationPreference({
+                checked: getBoolean(this.recommendationDocument.value, 'enabled') === true,
+                divider: this.displayRowAfterRecommendations(),
+                controlAvailable: this.writable && !this.recommendationSaving, saveError: this.recommendationFailed,
+                toggleEpoch: this.recommendationToggleEpoch, onChoose: (enabled: boolean): void => {
+                  this.saveRecommendations(enabled);
+                }
+              })
+            }
             if (this.codingTools.available) { this.codingToolsRow() }
-            // 性能与用量（display order 30）排在 Show coding view（order 15）之后，是卡片末行。
+            // 性能与用量（display order 30）排在 Show coding view（order 15）之后。
             this.chatPreferenceRow('ui-chat.performanceUsage')
+            if (this.previewVisible()) { this.previewRow() }
           }
           .width('100%')
           .padding({ left: 16, right: 16 })
@@ -938,7 +1069,7 @@ export struct SettingsGeneral {
     }
   }
 
-  /** 链接打开方式（10）与快捷键（20）共用一个交互分组。 */
+  /** 繁忙时发送（0）、链接打开方式（10）、快捷键（20）。 */
   @Builder
   private interactionBlock() {
     if (this.chatPreferenceItems('ui-chat.linkOpening').length > 0 || this.desktopShortcuts) {
@@ -950,6 +1081,17 @@ export struct SettingsGeneral {
           .fontColor($r('sys.color.font_primary'))
           .width('100%')
         Column() {
+          ForEach(this.busyItems(), (item: SettingItem) => {
+            SettingRow({
+              item: item,
+              divider: true,
+              desktopBusySend: true,
+              sourceOwner: this.linkSourceOwner(),
+              onPickChoice: (key: string, current: string, selection?: string): void => {
+                this.onPickChoice(key, current, selection);
+              }
+            })
+          }, (item: SettingItem): string => item.key)
           ForEach(this.chatPreferenceItems('ui-chat.linkOpening'), (item: SettingItem) => {
             SettingRow({
               item: item,
@@ -1000,8 +1142,8 @@ export struct SettingsGeneral {
    *
    * 由 `displayBlock()` 的显示分组卡片调用：WebUI 把它注册到
    * `settings.general.group.display`（order 30，`dsh-client-ui-chat/src/client/apply.ts:202-211`），
-   * 与工作步骤三行、Show coding view 同属同一张 `.card`，自身不再套卡壳/标题。它是卡片末行，
-   * 不画底边（`GeneralSection.module.css:54-57`）；行级样式由 `SettingRow` 的
+   * 与工作步骤三行、Show coding view 同属同一张 `.card`，自身不再套卡壳/标题。当后面还有新版文件预览时保留分隔线，
+   * 否则不画底边（`GeneralSection.module.css:54-57`）；行级样式由 `SettingRow` 的
    * `preferenceRow` 变体落成 PreferenceRow 度量。
    */
   @Builder
@@ -1011,7 +1153,7 @@ export struct SettingsGeneral {
         ForEach(this.chatPreferenceItems(key), (item: SettingItem) => {
           SettingRow({
             item: item,
-            divider: false,
+            divider: this.previewVisible(),
             desktopBusySend: this.desktopShortcuts,
             preferenceRow: true,
             locale: key === 'ui-chat.linkOpening' ? this.settingsLocale() : 'zh',
@@ -1038,6 +1180,37 @@ export struct SettingsGeneral {
     }
   }
 
+  private previewErrorDescription(): string {
+    if (!this.previewFailed) { return ''; }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(
+      $r('app.string.desktop_general_preview_error').id) ?? '';
+  }
+
+  @Builder
+  private previewRow() {
+    Row({ space: Sp.XL }) {
+      Column({ space: 4 }) {
+        Text($r('app.string.desktop_general_preview_title')).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+        if (this.previewFailed) {
+          Text($r('app.string.desktop_general_preview_error')).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)
+            .fontColor($r('app.color.desktop_state_error_primary'))
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      ForEach([this.previewToggleEpoch], (epoch: number): void => {
+        Toggle({ type: ToggleType.Switch, isOn: getBoolean(this.previewDocument?.value, 'newFilePreview') === true })
+          .systemMaterial(controlMaterial())
+          .width(36).height(20).hoverEffect(HoverEffect.None)
+          .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(getBoolean(this.previewDocument?.value, 'newFilePreview') === true))
+          .key('desktopNewFilePreview').accessibilityText($r('app.string.desktop_general_preview_title'))
+          .accessibilityDescription(this.previewErrorDescription())
+          .enabled(this.writable && !this.previewSaving && !this.pluginPoolParked)
+          .onChange((enabled: boolean): void => {
+            if (epoch === this.previewToggleEpoch) { this.savePreview(enabled); }
+          })
+      }, (epoch: number): string => epoch.toString())
+    }.width('100%').padding({ top: 16, bottom: 16 })
+  }
+
   /**
    * 显示分组内的 Show coding view 行（WebUI `settings.general.group.display.item` id
    * `developer-tools`，order 15；`DeveloperToolsRow.module.css:1-20 .row`：
@@ -1058,6 +1231,8 @@ export struct SettingsGeneral {
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Toggle({ type: ToggleType.Switch, isOn: this.codingTools.enabled }).systemMaterial(controlMaterial())
+          .width(36).height(20).hoverEffect(HoverEffect.None)
+          .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(this.codingTools.enabled))
         .key('desktopCodingToolsSwitch').enabled(this.codingTools.writable && !this.codingTools.busy)
         .accessibilityText($r('app.string.desktop_coding_tools_title'))
         .accessibilityDescription($r('app.string.desktop_coding_tools_description'))

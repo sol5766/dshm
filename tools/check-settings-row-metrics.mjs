@@ -401,8 +401,8 @@ function checkLanguageRow(texts, problems) {
     '语言行标题 14/22（W:LanguageRow.module.css:29-34 `.title`）', problems);
   expectMatch(row, rel, /\.layoutWeight\(1\)\.padding\(\{ right: this\.rowGutter \}\)/,
     '语言行文本列响应式 沟槽（W:LanguageRow.module.css:12-19 `.rowText`）', problems);
-  expectMatch(row, rel, /\.key\(LANGUAGE_BUTTON_ID\)\.id\(LANGUAGE_BUTTON_ID\)\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/,
-    '语言选择器 36 / 左右 14·38 / radius-md（W:LanguageRow.module.css:37-57）', problems);
+  expectMatch(row, rel, /\.key\(LANGUAGE_BUTTON_ID\)\.id\(LANGUAGE_BUTTON_ID\)\.height\(36\)\.padding\(\{ left: 14, right: 40 \}\)\.borderRadius\(Radius\.M\)/,
+    '语言选择器 36 / 左 14 / 右 12+14+14 / radius-md（W:LanguageRow.module.css:37-57）', problems);
   expectMatch(row, rel, /Text\(this\.valueLabel\(\)\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/,
     '语言选择器文字 14/22（同 `.selector`）', problems);
   expectMatch(row, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: this\.divider \? 0\.5 : 0 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,

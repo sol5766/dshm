@@ -262,10 +262,10 @@ export function staticProblems(sources, problems = []) {
     bad('B-05：语言行底边应为 0.5 desktop_hairline_l2（保留上下 16 内距）');
   }
   if (row.includes('comp_divider')) bad('B-05：语言行不得再引用 sys.color.comp_divider');
-  if (!row.includes("Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)\n            .colorFilter($r('app.color.desktop_surface_label_primary'))")) {
+  if (!row.includes("Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)\n            .colorFilter($r('app.color.desktop_surface_label_primary'))")) {
     bad('B-05：chevron 应继承 label-primary（desktop_surface_label_primary）');
   }
-  if (!row.includes('Row({ space: 8 })') || !row.includes(".height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)")) {
+  if (!row.includes('Row({ space: 8 })') || !row.includes(".height(36).padding({ left: 14, right: 40 }).borderRadius(Radius.M)")) {
     bad('B-05：语言行既有 gap 8 / selector 36 度量不得回退');
   }
   if (!provider.includes('Web({ src: this.shellUrl')) {

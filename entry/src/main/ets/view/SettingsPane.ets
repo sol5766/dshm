@@ -1782,6 +1782,7 @@ export struct SettingsPane {
               localeRouteUrl: this.pluginCompatible && this.desktopShortcuts ? this.localeRouteUrl : '',
               desktopPluginSurfaceUrl: this.pluginCompatible ? this.desktopPluginSurfaceUrl : '',
               desktopPluginSurfaceCompact: this.settingsCompact,
+              pluginPoolParked: this.poolParkedNow() || this.overlayDormant,
               sourceOwner: this.settingsSourceOwner(),
               localCoreVersion: this.localCoreVersion(),
               settingsHost: this.desktopGeneralHost,
@@ -1899,11 +1900,13 @@ export struct SettingsPane {
           left: this.settingsCompact ? 16 : 24, right: this.settingsCompact ? 16 : 24, bottom: 24
         } : Sp.M)
       }
-      .fadingEdge(true)
+      .fadingEdge(!this.desktopShortcuts)
       .layoutWeight(1)
       .width('100%')
       .align(Alignment.TopStart)
       .scrollBar(BarState.Auto)
+      .scrollBarWidth(this.desktopShortcuts ? 5 : undefined)
+      .scrollBarColor(this.desktopShortcuts ? $r('app.color.desktop_settings_scroll_thumb') : undefined)
       .onAreaChange((_old: Area, area: Area): void => { this.modelViewport = area; })
     }
     .width('100%')

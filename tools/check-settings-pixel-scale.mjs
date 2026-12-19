@@ -46,6 +46,8 @@ const FILES = {
   settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
   pluginSettings: 'entry/src/main/ets/desktop/DesktopPluginSettings.ets',
   settingsGeneral: 'entry/src/main/ets/view/SettingsGeneral.ets',
+  settingsTheme: 'entry/src/main/ets/desktop/DesktopThemeSettings.ets',
+  settingsLanguage: 'entry/src/main/ets/desktop/DesktopLanguagePreference.ets',
   settingsTranscript: 'entry/src/main/ets/desktop/DesktopTranscriptPreferences.ets',
   settingsModels: 'entry/src/main/ets/view/SettingsModels.ets',
   settingsPresets: 'entry/src/main/ets/view/SettingsPresets.ets',
@@ -211,9 +213,9 @@ function checkGeneralCardShell(texts, problems) {
   if (text.length === 0) return;
 
   // C1. 卡片壳：左右内距 16 / 0.5 描边 / l4 描边色 / Radius.XL(20) / layer2 底。
-  //   四处卡：分组 ForEach 卡 + 推荐单行卡 + 上传单行卡 + 工作步骤（transcript）卡。
+  //   常规、会话偏好、交互、数据管理均使用同一套卡片度量。扩展组可另有卡片。
   expectCount(text, rel, /\.padding\(\{ left: 16, right: 16 \}\)/g, 4,
-    '卡片左右内距 16（`.card{padding:0 16px}`：分组/推荐/上传/工作步骤各一）', problems);
+    '卡片左右内距 16（`.card{padding:0 16px}`）', problems);
   expectCount(text, rel, /\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)/g, 4,
     '卡片 0.5px 描边宽（`.card` border 0.5px = DESKTOP_HAIRLINE_BORDER）', problems);
   expectCount(text, rel, /app\.color\.desktop_hairline_l4/g, 4,
@@ -223,14 +225,14 @@ function checkGeneralCardShell(texts, problems) {
   expectCount(text, rel, /app\.color\.desktop_surface_layer2/g, 4,
     '卡片底色 `desktop_surface_layer2`（settings-card-fill=bg-layer-2）', problems);
 
-  // C2. 组间距：WebUI `.section{gap:28px}` ⇒ 每张卡上下各 14（分组/推荐/上传/工作步骤）。
+  // C2. 组间距：WebUI `.section{gap:28px}` ⇒ 每张卡上下各 14。
   expectCount(text, rel, /\.margin\(\{ top: 14, bottom: 14 \}\)/g, 4,
     '卡片组间距 28（`.section{gap:28px}` = 上下各 14）', problems);
 
-  // C2b. 显示分组卡（单卡：工作步骤三行 + Show coding view + performanceUsage）仍保留
-  //   `.card` 的 l4 描边与 28 组距；多张卡时计数断言不能替它兜底。
-  expectMatch(text, rel,
-    /DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]{0,900}?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)[\s\S]{0,200}?\.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)[\s\S]{0,400}?\.margin\(\{ top: 14, bottom: 14 \}\)/,
+  // C2b. 只检查显示组本身，推荐行并入后，卡外框不再位于工作步骤组件的 900 字符窗口内。
+  const display = text.match(/private displayBlock\(\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
+  expectMatch(display, rel,
+    /DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]*?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\s*\.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)[\s\S]{0,400}?\.margin\(\{ top: 14, bottom: 14 \}\)/,
     '显示分组卡保持 `.card` l4 描边 + 组距 28', problems);
 
   // C3. 性能：分组键不得在 build 期序列化整组（此前普通组 `JSON.stringify(group)`）。
@@ -357,12 +359,38 @@ function checkTranscriptRows(texts, problems) {
     '选择器底色 `composer_selector_fill`（bg-module-platform 同值令牌）', problems);
 }
 
+// LanguageRow.tsx uses the 14px chevron from icons/artwork.ts. AppearanceRow.module.css
+// queries its own inline size, including when the settings surface is narrower than the window.
+function checkGeneralControls(texts, problems) {
+  const language = texts.settingsLanguage;
+  expectMatch(language, FILES.settingsLanguage,
+    /\.id\(LANGUAGE_BUTTON_ID\)\.height\(36\)\.padding\(\{ left: 14, right: 40 \}\)[\s\S]*?dsh_queue_chevron_down_outline'\)\)\.width\(14\)\.height\(14\)[\s\S]{0,140}?\.margin\(\{ right: 14 \}\)/,
+    '语言选择器的 12 间距、14 箭头和 14 右内距', problems);
+  const theme = texts.settingsTheme;
+  const appearance = theme.match(/Text\(this\.copy\(\)\.appearanceTitle\)[\s\S]*?\.key\('desktopThemeAppearance'\)/)?.[0] ?? '';
+  expectMatch(appearance, FILES.settingsTheme,
+    /\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(DESKTOP_TYPE_TABLE_LINE\)/, '外观标题 14/22', problems);
+  expectMatch(appearance, FILES.settingsTheme,
+    /GridRow\(\{\s*columns: \{ xs: 1, sm: 3 \},\s*breakpoints: \{ value: \['360vp'\], reference: BreakpointsReference\.ComponentSize \},\s*gutter: \{ x: 8, y: 8 \}/,
+    '外观按容器宽度在 360vp 切换一列和三列，水平和垂直间距均为 8', problems);
+  const choices = [...appearance.matchAll(/GridCol\(\{ span: 1 \}\) \{\s*this\.AppearanceOption\('(\w+)'/g)];
+  if (choices.map(m => m[1]).join(',') !== 'light,dark,system') {
+    problems.push('✗ ' + FILES.settingsTheme + '：外观三种模式必须各占一个单元格');
+  }
+  expectMatch(theme, FILES.settingsTheme, /\.key\('desktopThemeAppearance-' \+ value\)\.width\('100%'\)/,
+    '外观按钮占满单元格', problems);
+  expectMatch(theme, FILES.settingsTheme,
+    /Image\(this\.expanded \?[\s\S]{0,160}?\.width\(12\)\.height\(12\)[\s\S]{0,350}?\.width\(24\)\.height\(24\)[^\n]*\.key\('desktopThemeMoreFonts'\)/,
+    '字号展开按钮保留 24 命中区和 12 图标', problems);
+}
+
 /** 跑全部判据，返回问题字符串数组；空数组即通过。 */
 function judge(root) {
   const { texts, problems } = loadSources(root);
   checkNavRail(texts, problems);
   checkPluginFieldCards(texts, problems);
   checkGeneralCardShell(texts, problems);
+  checkGeneralControls(texts, problems);
   checkTranscriptRows(texts, problems);
   checkModelsCards(texts, problems);
   checkPresetCards(texts, problems);
@@ -468,9 +496,8 @@ function selfTest(sourceRoot) {
     {
       name: '⑭ 显示分组卡描边回 comp_divider（WebUI `.card` 是 border-l4）',
       fileKey: 'settingsGeneral',
-      mutate: (text) => text.replace(
-        /(DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]{0,900}?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\n\s+\.borderColor\(\$r\(')app\.color\.desktop_hairline_l4('\)\))/,
-        '$1sys.color.comp_divider$2'),
+      mutate: (text) => text.replace(/private displayBlock\(\) \{[\s\S]*?\n  \}/,
+        block => block.replace('app.color.desktop_hairline_l4', 'sys.color.comp_divider')),
     },
     {
       name: '⑮ 分组建模键回 JSON.stringify(group)（每次 build 序列化整组）',
@@ -585,6 +612,16 @@ function selfTest(sourceRoot) {
       fileKey: 'settingsPresets',
       mutate: (text) => text.replaceAll(/(\.fontSize\(Fs\.MICRO\)\s*\n\s*\.lineHeight\()17(\))/g, '$116$2'),
     },
+    ...[
+      ['语言箭头回退为 12', 'settingsLanguage', "dsh_queue_chevron_down_outline')).width(14).height(14)", "dsh_queue_chevron_down_outline')).width(12).height(12)"],
+      ['语言选择器漏留 2vp', 'settingsLanguage', 'left: 14, right: 40', 'left: 14, right: 38'],
+      ['外观标题失去行高', 'settingsTheme', 'appearanceTitle).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)', 'appearanceTitle).fontSize(Fs.SECONDARY)'],
+      ['外观断点误用窗口宽度', 'settingsTheme', 'BreakpointsReference.ComponentSize', 'BreakpointsReference.WindowSize'],
+      ['窄屏仍挤在一行', 'settingsTheme', 'xs: 1, sm: 3', 'xs: 3, sm: 3'],
+      ['外观纵向间距丢失', 'settingsTheme', 'gutter: { x: 8, y: 8 }', 'gutter: { x: 8, y: 0 }'],
+      ['外观第三格重复', 'settingsTheme', "this.AppearanceOption('system'", "this.AppearanceOption('dark'"],
+      ['展开图标回退为 16', 'settingsTheme', "dsh_queue_chevron_down_outline')).width(12).height(12)", "dsh_queue_chevron_down_outline')).width(16).height(16)"]
+    ].map(([name, fileKey, from, to]) => ({ name, fileKey, mutate: text => text.replace(from, to) })),
   ];
 
   let passed = 0;

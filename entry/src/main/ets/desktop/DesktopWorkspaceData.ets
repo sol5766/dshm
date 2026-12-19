@@ -31,7 +31,7 @@ import type { DesktopOnboardingView } from './DesktopAccountOnboardingState';
 import { DESKTOP_CODING_TOOLS_NS, DesktopCodingTools } from './DesktopCodingTools';
 import { DESKTOP_PRESET_SETTINGS_NS } from './DesktopPresetDefaults';
 import { DESKTOP_PERMISSION_SETTINGS_NS, DESKTOP_RECOMMENDATIONS_SETTINGS_NS,
-  DESKTOP_SESSION_LOG_SETTINGS_NS } from './DesktopGeneralHostPreferences';
+  DESKTOP_PREVIEW_SETTINGS_NS, DESKTOP_SESSION_LOG_SETTINGS_NS } from './DesktopGeneralHostPreferences';
 import type { DesktopCodingToolsSnapshot } from './DesktopCodingTools';
 import { desktopAccountLocale } from './DesktopAccountClient';
 import { DESKTOP_COT_TRANSLATION_BUNDLE, DESKTOP_COT_TRANSLATION_NS } from './DesktopCotTranslationSettingsModel';
@@ -476,7 +476,7 @@ export class DesktopWorkspaceData {
             this.actions.permissionDefaultsChanged();
           }
           if (this.active && emitted && (namespace === DESKTOP_RECOMMENDATIONS_SETTINGS_NS ||
-            namespace === DESKTOP_SESSION_LOG_SETTINGS_NS)) {
+            namespace === DESKTOP_PREVIEW_SETTINGS_NS || namespace === DESKTOP_SESSION_LOG_SETTINGS_NS)) {
             this.actions.generalHostPreferencesChanged(true);
           }
           if (namespace === DESKTOP_PRESET_SETTINGS_NS) {

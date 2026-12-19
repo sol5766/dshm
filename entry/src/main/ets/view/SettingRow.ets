@@ -454,13 +454,16 @@ export struct SettingRow {
   }
 
   private busySendRows(): DesktopSettingsChoiceItem[] {
+    const owner = this.sourceOwner;
+    const selected = this.item.textValue;
     return this.busySendChoices().map((value: string): DesktopSettingsChoiceItem => ({
       key: 'desktopBusySendBehavior-' + value, label: this.busySendLabel(value),
       selected: this.busySendValue() === value,
       enabled: this.item.hostWritable && !this.item.readOnly && this.busySendValue() !== value,
       action: (): void => {
         const current: string = this.busySendValue();
-        if (this.active && this.item.key === 'ui-conversation.busyEnter' && current !== value && this.choiceWritable(value)) {
+        if (this.active && owner === this.sourceOwner && selected === this.item.textValue &&
+          this.item.key === 'ui-conversation.busyEnter' && current !== value && this.choiceWritable(value)) {
           this.onPickChoice(this.item.key, current, value);
         }
       }
@@ -874,6 +877,11 @@ export struct SettingRow {
     let out: string = item.hint;
     for (let i = 0; i < sentences.length; i++) {
       const tokens: ResourceStr[] = sentences[i];
+      if ((this.preferenceRow || item.key === 'ui-settings-general.welcomeNoticeVersion' || item.key === 'ui-onboarding.welcomeNoticeVersion' ||
+        item.key === 'ui-conversation.maxConcurrentFileUploads') && tokens.length === 2 &&
+        tokens[1] === item.key && typeof tokens[0] !== 'string' && tokens[0].id === $r('app.string.settings_hint_host_key').id) {
+        continue;
+      }
       let sentence: string = '';
       for (let j = 0; j < tokens.length; j++) {
         const token: ResourceStr = tokens[j];
@@ -923,10 +931,13 @@ export struct SettingRow {
     if (ns === 'ui-chat' && key === 'transcriptView') {
       return this.resText($r('app.string.settings_ui_chat_transcript_view'));
     }
+    if (ns === 'ui-conversation' && key === 'maxConcurrentFileUploads') {
+      return this.resText($r('app.string.desktop_general_max_uploads'));
+    }
     if (ns === 'ui-conversation' && key === 'busyEnter') {
       return this.resText($r('app.string.settings_ui_conversation_busy_enter'));
     }
-    if (ns === 'ui-onboarding' && key === 'welcomeNoticeVersion') {
+    if ((ns === 'ui-onboarding' || ns === 'ui-settings-general') && key === 'welcomeNoticeVersion') {
       return this.resText($r('app.string.settings_ui_onboarding_welcome_notice_version'));
     }
     // 个性化推荐开关：官方给的是「个性化推荐」而不是 schema 里的 `enabled`。

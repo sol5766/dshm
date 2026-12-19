@@ -4,6 +4,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { controlMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
+import { desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
 import { desktopFocusBox } from './DesktopFocus';
 
 const DETAILS_BUTTON_ID: string = 'desktopRecommendationsInfo';
@@ -18,11 +19,13 @@ interface RecommendationDetails {
 
 @Component
 export struct DesktopRecommendationPreference {
+  @Prop divider: boolean = false;
   @Prop checked: boolean = false;
   @Prop controlAvailable: boolean = false;
   @Prop @Watch('saveErrorChanged') saveError: boolean = false;
   @Prop toggleEpoch: number = 0;
   onChoose: (next: boolean) => void = (_next: boolean): void => {};
+  @State private infoHovered: boolean = false;
   @State private detailsOpen: boolean = false;
   @State private detailsPinned: boolean = false;
   private detailsTimer: number = -1;
@@ -218,7 +221,11 @@ export struct DesktopRecommendationPreference {
     }.key(DETAILS_BUTTON_ID).id(DETAILS_BUTTON_ID).width(20).height(20).padding(0).borderRadius(Radius.S)
       .accessibilityText($r('app.string.desktop_recommendations_details_label')).accessibilitySelected(this.detailsOpen)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .onHover((hovered: boolean): void => { this.hoverDetails(hovered); })
+      .backgroundColor(this.infoHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .onHover((hovered: boolean): void => {
+        this.infoHovered = hovered;
+        this.hoverDetails(hovered);
+      })
       .onFocus((): void => { this.buttonFocused = true; })
       .onBlur((): void => {
         this.buttonFocused = false;
@@ -245,12 +252,15 @@ export struct DesktopRecommendationPreference {
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         ForEach([this.toggleEpoch], (_epoch: number): void => {
-          Toggle({ type: ToggleType.Switch, isOn: this.checked }).systemMaterial(controlMaterial()).width(36).height(22)
+          Toggle({ type: ToggleType.Switch, isOn: this.checked }).systemMaterial(controlMaterial())
+          .width(36).height(20).hoverEffect(HoverEffect.None)
+          .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(this.checked))
             .key('desktopRecommendationsToggle').accessibilityText($r('app.string.desktop_recommendations_title'))
             .accessibilityDescription(this.toggleErrorDescription())
             .enabled(this.controlAvailable).onChange((enabled: boolean): void => { this.onChoose(enabled); })
         }, (epoch: number): string => epoch.toString())
       }.width('100%').padding({ top: 16, bottom: 16 })
     }.key('desktopRecommendations').width('100%').alignItems(HorizontalAlign.Start)
+      .borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('app.color.desktop_hairline_l2'))
   }
 }

@@ -36,6 +36,7 @@
  *
  * 用法：node tools/check-settings-prewarm-r26.mjs [--self-test]
  */
+import { checkGeneralInlinePark } from './lib/qa-general-inline-park.mjs';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
@@ -448,6 +449,7 @@ function mutateSource(texts, mutator, file = FILES.settings) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await checkGeneralInlinePark(ROOT, process.argv.includes('--self-test'));
   const texts = load();
   const problems = judge(texts);
   if (problems.length) {

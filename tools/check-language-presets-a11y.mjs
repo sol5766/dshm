@@ -142,7 +142,7 @@ function judge(root) {
         /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL \}\) \{\s*\n\s*Text\(this\.valueLabel\(\)\)/,
         '选择器按钮保留 valueLabel 子文本（`.selector`）', problems);
       expectMatch(t, rel,
-        /\.key\(LANGUAGE_BUTTON_ID\)\.id\(LANGUAGE_BUTTON_ID\)\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/,
+        /\.key\(LANGUAGE_BUTTON_ID\)\.id\(LANGUAGE_BUTTON_ID\)\.height\(36\)\.padding\(\{ left: 14, right: 40 \}\)\.borderRadius\(Radius\.M\)/,
         '选择器 36 高 / 左右 14 / radius-md(12)（`.selector`）', problems);
       expectMatch(t, rel,
         /\.backgroundColor\(this\.hovered && this\.writable\(\) \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : \$r\('app\.color\.composer_selector_fill'\)\)/,
@@ -154,7 +154,7 @@ function judge(root) {
       expectMatch(t, rel, /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{ this\.hovered = hovered; \}\)/,
         '选择器自定义 hover（`HoverEffect.None` + onHover，对齐 `.selector:hover`）', problems);
       expectMatch(t, rel,
-        /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/,
+        /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(14\)\.height\(14\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/,
         'chevron 主色（`.chevron` / label-primary，R55-1 B-05）', problems);
       expectMatch(t, rel,
         /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\s*\n\s*Text\(\$r\('app\.string\.action_reset'\)\)[\s\S]{0,420}?\.height\(28\)/,
@@ -261,12 +261,12 @@ function selfTest(sourceRoot) {
     {
       name: '语言选择器圆角回 Radius.S(8)（WebUI radius-md=12）',
       fileKey: 'language',
-      mutate: (s) => s.replace('.padding({ left: 14, right: 38 }).borderRadius(Radius.M)', '.padding({ left: 14, right: 38 }).borderRadius(Radius.S)'),
+      mutate: (s) => s.replace('.padding({ left: 14, right: 40 }).borderRadius(Radius.M)', '.padding({ left: 14, right: 40 }).borderRadius(Radius.S)'),
     },
     {
       name: '语言选择器高度回 32（WebUI 36）',
       fileKey: 'language',
-      mutate: (s) => s.replace('.height(36).padding({ left: 14, right: 38 })', '.height(32).padding({ left: 14, right: 38 })'),
+      mutate: (s) => s.replace('.height(36).padding({ left: 14, right: 40 })', '.height(32).padding({ left: 14, right: 40 })'),
     },
     {
       name: '语言选择器底色丢 hover（WebUI interactive-bg-hover）',
