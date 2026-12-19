@@ -28,6 +28,7 @@ const FILES = {
   route: 'entry/src/main/ets/desktop/DesktopLocaleRouteSource.ets',
   lite: 'entry/src/main/ets/desktop/DesktopSettingsLite.ets',
   catalog: 'entry/src/main/ets/desktop/DesktopLocaleCatalog.ets',
+  hub: 'appstate/src/main/ets/store/SessionHub.ets',
   index: 'entry/src/main/ets/pages/IndexContent.ets',
   tab: 'entry/src/main/ets/view/TabContentView.ets',
   pane: 'entry/src/main/ets/view/SettingsPane.ets',
@@ -307,6 +308,134 @@ function ctxWithDescriptor(descriptor, capture) {
   };
 }
 
+async function replayLocaleSource({ index, hub }) {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { runInNewContext } = await import('node:vm');
+  const assert = (await import('node:assert/strict')).default;
+  const target = 'https://one.invalid/?token=first';
+  const matches = methodBody(hub, 'hasAuthenticatedTarget(address: string): boolean');
+  const source = methodBody(index, 'private desktopSettingsLocaleSourceUrl(): string');
+  const session = {
+    unaryReady: true, conn: { isSameAuthenticatedTarget: value => value === target },
+    hasAuthenticatedTarget: runInNewContext(stripTypeScriptTypes('(function(address)' + matches + ')'))
+  };
+  const get = runInNewContext(stripTypeScriptTypes('(function()' + source + ')'), {
+    SessionHub: { shared: () => session }
+  });
+  const state = { desktopSettingsEntry: true, desktopSettingsVisible: true,
+    nav: { settingsSection: 'settings.general' }, hubConnected: true, connectSettled: true,
+    connectBusy: false, desktopSettingsUrl: '', desktopHostUrl: target };
+  assert.equal(get.call(state), target, 'recover when the original connection failed but the hub reconnected');
+  assert.equal(get.call({ ...state, desktopSettingsUrl: target }), target);
+  for (const patch of [{ desktopSettingsEntry: false }, { desktopSettingsVisible: false },
+    { nav: { settingsSection: 'settings.models' } }, { hubConnected: false }, { connectSettled: false },
+    { connectBusy: true }, { desktopSettingsUrl: 'https://old.invalid' }, { desktopHostUrl: '' },
+    { desktopHostUrl: 'https://one.invalid/?token=other' }, { desktopHostUrl: 'https://other.invalid/' }]) {
+    assert.equal(get.call({ ...state, ...patch }), '', 'reject stale, hidden and unrelated sessions');
+  }
+  session.unaryReady = false;
+  assert.equal(get.call(state), '');
+}
+
+// Run the production lifecycle with deferred network and cookie responses.
+async function replayRouteLifecycle(source) {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { runInNewContext } = await import('node:vm');
+  const assert = (await import('node:assert/strict')).default;
+  const fields = source.slice(source.indexOf('  private alive:'), source.indexOf('  build()'));
+  const code = stripTypeScriptTypes('(class Route {\n' + fields + '\n})');
+  const timers = new Map(), requests = [], reports = [], failures = [];
+  let serial = 0, cookie = '', createFails = false;
+  const Route = runInNewContext(code, {
+    DESKTOP_SETTINGS_LOCALE_ROUTE: '/locale', desktopSettingsLocaleRouteTarget: url => url,
+    parseDesktopLocaleCatalog: text => JSON.parse(text), sameDesktopLocaleCatalog: () => false,
+    webview: { WebCookieManager: { fetchCookie: () => cookie } },
+    i18n: { System: { getPreferredLanguageList: () => [], getSystemLanguage: () => 'en' } },
+    http: {
+      RequestMethod: { GET: 'GET' }, HttpDataType: { STRING: 'string' },
+      createHttp() {
+        if (createFails) throw Error('unavailable');
+        const record = { destroyed: 0 };
+        return {
+          request(url) {
+            record.url = url;
+            requests.push(record);
+            return new Promise((resolve, reject) => { record.resolve = resolve; record.reject = reject; });
+          },
+          destroy() { record.destroyed++; }
+        };
+      }
+    },
+    setInterval(fn, ms) { assert.equal(ms, 5000); timers.set(++serial, fn); return serial; },
+    clearInterval(id) { timers.delete(id); },
+    hilog: { info() {}, warn() {} }, DOMAIN: 0, TAG: '', POLL_MS: 5000,
+    MAX_COOKIE_BYTES: 8192, REQUEST_TIMEOUT_MS: 2500, RESPONSE_MAX_BYTES: 65536
+  });
+  const route = new Route();
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  Object.assign(route, { launchGeneration: 1, routeUrl: 'https://one.invalid/locale',
+    onCatalog: (_, gen) => reports.push(gen), onUnavailable: gen => failures.push(gen) });
+  route.aboutToAppear();
+  await tick();
+  assert.equal(requests.length, 1);
+  route.hostVisibility(false);
+  assert.equal(timers.size, 0);
+  requests[0].reject(Error('hidden'));
+  await tick();
+  assert.deepEqual(failures, [], 'hidden request cannot force Web fallback');
+  assert.equal(requests[0].destroyed, 1);
+  route.hostVisibility(true);
+  await tick();
+  assert.equal(requests.length, 2);
+  route.routeUrl = 'https://two.invalid/locale';
+  route.launchGeneration++;
+  route.routeChanged();
+  await tick();
+  assert.equal(requests.length, 3, 'new host must sample immediately');
+  assert.equal(requests[1].destroyed, 1);
+  assert.equal(requests[2].url, route.routeUrl);
+  requests[1].resolve({ responseCode: 401 });
+  await tick();
+  for (const sample of timers.values()) sample();
+  await tick();
+  assert.equal(requests.length, 3, 'stale finally must not release current request');
+  requests[2].resolve({ responseCode: 200, result: '{}' });
+  await tick();
+  assert.deepEqual(reports, [2]);
+  assert.deepEqual(failures, []);
+  let release;
+  cookie = new Promise(resolve => { release = resolve; });
+  for (const sample of timers.values()) sample();
+  route.hostVisibility(false);
+  cookie = '';
+  route.hostVisibility(true);
+  await tick();
+  assert.equal(requests.length, 4, 'stale cookie read must not block resume');
+  release('');
+  await tick();
+  assert.equal(requests.length, 4);
+  route.aboutToDisappear();
+  requests[3].reject(Error('disposed'));
+  await tick();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(failures, []);
+  assert.ok(requests.every(record => record.destroyed === 1));
+  route.aboutToAppear();
+  await tick();
+  requests[4].resolve({ responseCode: 401 });
+  await tick();
+  assert.deepEqual(failures, [2]);
+  assert.equal(requests[4].destroyed, 1);
+  assert.equal(timers.size, 0);
+  route.aboutToDisappear();
+  createFails = true;
+  route.launchGeneration++;
+  route.aboutToAppear();
+  await tick();
+  assert.deepEqual(failures, [2, 3], 'construction failure must stop polling and fall back');
+  assert.equal(timers.size, 0);
+}
+
 export async function runtimeProblems(problems = []) {
   const bad = (msg) => problems.push(msg);
   const mod = await import(pathToFileURL(join(ROOT, FILES.host)).href);
@@ -503,6 +632,10 @@ export async function runtimeProblems(problems = []) {
     const legacy = JSON.stringify({ revision: 1, active: 'en', title: 'Language', options: snapshot.locales });
     if (!parseDesktopLocaleCatalog(legacy)) bad('runtime：解析器必须继续兼容旧 options 形状');
   }
+  try { await replayLocaleSource(loadSources()); }
+  catch (error) { bad('locale source: ' + error.message); }
+  try { await replayRouteLifecycle(loadSources().route); }
+  catch (error) { bad('route lifecycle: ' + error.message); }
   return problems;
 }
 
@@ -646,6 +779,28 @@ async function main() {
         console.log(`  ✗ 对照臂没判红：${arm.name}`);
       } else {
         console.log(`  ✓ 对照臂判红：${arm.name}（${problems.length} 条，首条：${problems[0]}）`);
+      }
+    }
+    const { rejects } = await import('node:assert/strict');
+    await rejects(replayLocaleSource({ ...sources,
+      hub: sources.hub.replace('this.unaryReady && this.conn.isSameAuthenticatedTarget(address)', 'this.unaryReady')
+    }), { code: 'ERR_ASSERTION' }, 'must not trust connection readiness alone');
+    await rejects(replayLocaleSource({ ...sources,
+      index: sources.index.replace('SessionHub.shared().hasAuthenticatedTarget(url)', 'this.desktopSettingsUrl === url')
+    }), { code: 'ERR_ASSERTION' }, 'must recover after the initial connect failed');
+    for (const [name, from, to] of [
+      ['旧请求在隐藏后触发回退', 'this.revision++;', ''],
+      ['新宿主等待旧请求', 'this.releaseRequest();', ''],
+      ['旧回调释放新连接', 'if (this.current(run)) { this.releaseRequest(); }', 'this.releaseRequest();']
+    ]) {
+      const changed = sources.route.replace(from, to);
+      try {
+        await replayRouteLifecycle(changed);
+        failures++;
+        console.log('  ✗ 未检出: ' + name);
+      } catch (error) {
+        if (error.code !== 'ERR_ASSERTION') throw error;
+        console.log('  ✓ 运行时检出: ' + name);
       }
     }
     // 运行时自身也要能跑通

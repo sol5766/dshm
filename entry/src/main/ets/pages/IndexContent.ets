@@ -1405,9 +1405,10 @@ export struct IndexContent {
     if (!this.desktopSettingsEntry || !this.desktopSettingsVisible) { return ''; }
     if (this.nav.settingsSection !== 'settings.general' || !this.hubConnected || !this.connectSettled ||
       this.connectBusy) { return ''; }
-    const url = this.desktopSettingsUrl;
-    if (url.length === 0 || url !== this.desktopHostUrl) { return ''; }
-    return url;
+    const url: string = this.desktopHostUrl;
+    if (url.length === 0 || (this.desktopSettingsUrl.length > 0 && this.desktopSettingsUrl !== url)) { return ''; }
+    // 冷启首连失败会清空本窗口的地址。中枢自动重连后须核对完整认证目标，不能仅凭 connected 复用。
+    return SessionHub.shared().hasAuthenticatedTarget(url) ? url : '';
   }
 
   /**

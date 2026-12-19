@@ -51,6 +51,9 @@ export struct DesktopLocaleRouteSource {
   /** 每次重启 +1：在飞请求 / 迟到回调据此作废。 */
   private revision: number = 0;
   private busy: boolean = false;
+  private activeRequest: http.HttpRequest | undefined = undefined;
+  private requests: number = 0;
+  private successes: number = 0;
   private timer: number = -1;
   private origin: string = '';
   private target: string = '';
@@ -65,7 +68,6 @@ export struct DesktopLocaleRouteSource {
   aboutToDisappear(): void {
     this.alive = false;
     this.stop();
-    this.revision++;
   }
 
   private routeChanged(): void {
@@ -74,7 +76,6 @@ export struct DesktopLocaleRouteSource {
 
   private restart(): void {
     this.stop();
-    this.revision++;
     this.lastCatalog = undefined;
     this.lastGeneration = -1;
     if (!this.alive) {
@@ -104,18 +105,34 @@ export struct DesktopLocaleRouteSource {
     return this.alive && run === this.revision;
   }
 
+  private releaseRequest(): void {
+    const request: http.HttpRequest | undefined = this.activeRequest;
+    this.activeRequest = undefined;
+    this.busy = false;
+    if (request !== undefined) {
+      try {
+        request.destroy();
+      } catch (_) { /* already closed */ }
+    }
+  }
+
   private stop(): void {
+    // 作废仍在读会话的任务，并释放当前请求。旧任务的 finally 不能释放新世代的连接。
+    this.revision++;
+    this.releaseRequest();
     if (this.timer >= 0) {
       clearInterval(this.timer);
       this.timer = -1;
+      hilog.info(DOMAIN, TAG, 'stop requests=%{public}d successes=%{public}d', this.requests, this.successes);
     }
   }
 
   private schedule(): void {
-    this.stop();
-    if (!this.alive || !this.hostVisible || this.origin.length === 0) {
+    if (this.timer >= 0 || !this.alive || !this.hostVisible || this.origin.length === 0) {
       return;
     }
+    this.requests = 0;
+    this.successes = 0;
     this.timer = setInterval((): void => { this.sample().catch((): void => {}); }, POLL_MS);
   }
 
@@ -153,7 +170,6 @@ export struct DesktopLocaleRouteSource {
 
   private unavailable(generation: number): void {
     this.stop();
-    this.revision++;
     this.origin = '';
     this.target = '';
     hilog.warn(DOMAIN, TAG, '只读语言目录路由不可用，回退 WebUI 探针');
@@ -168,7 +184,6 @@ export struct DesktopLocaleRouteSource {
     const generation: number = this.launchGeneration;
     const requestUrl: string = this.target;
     this.busy = true;
-    const request: http.HttpRequest = http.createHttp();
     try {
       const cookie: string = await this.readCookie();
       if (!this.current(run) || !this.hostVisible) {
@@ -194,6 +209,9 @@ export struct DesktopLocaleRouteSource {
         usingCache: false
       };
       options.maxLimit = RESPONSE_MAX_BYTES;
+      const request: http.HttpRequest = http.createHttp();
+      this.activeRequest = request;
+      this.requests++;
       const response: http.HttpResponse = await request.request(requestUrl, options);
       if (!this.current(run) || !this.hostVisible) {
         return;
@@ -210,6 +228,10 @@ export struct DesktopLocaleRouteSource {
         this.unavailable(generation);
         return;
       }
+      this.successes++;
+      if (this.successes === 1) {
+        hilog.info(DOMAIN, TAG, 'ready status=200');
+      }
       if (sameDesktopLocaleCatalog(this.lastCatalog, catalog) && this.lastGeneration === generation) {
         return;
       }
@@ -221,10 +243,7 @@ export struct DesktopLocaleRouteSource {
         this.unavailable(generation);
       }
     } finally {
-      try {
-        request.destroy();
-      } catch (_) { /* ignore */ }
-      this.busy = false;
+      if (this.current(run)) { this.releaseRequest(); }
     }
   }
 

@@ -51,6 +51,7 @@ export struct DesktopLocaleProvider {
   private lastGeneration: number = -1;
 
   aboutToAppear(): void {
+    hilog.info(DOMAIN, TAG, 'mount source=web');
     this.alive = true;
     this.restart();
   }

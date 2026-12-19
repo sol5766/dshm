@@ -2028,6 +2028,11 @@ export class SessionHub {
     return await this.settingWrites.enqueue(ns, path.slice(), value);
   }
 
+  /** 只核对当前可读连接的地址和会话，不重配连接或对外返回认证信息。 */
+  hasAuthenticatedTarget(address: string): boolean {
+    return this.unaryReady && this.conn.isSameAuthenticatedTarget(address);
+  }
+
   /**
    * 当前设置写入的宿主世代。面板在页面关闭前用它判断：将要提交的草稿
    * 是否仍属于用户输入时的同一个 Host/账号；世代变了就不提交到新宿主。
