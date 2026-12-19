@@ -297,9 +297,9 @@ function main() {
       ['Remote warn 描边回旧 warn_primary', 'remote',
         (t) => t.replace("color: $r('app.color.desktop_state_warn_border')", "color: $r('app.color.desktop_state_warn_primary')"), /\[F\].*warn 描边/],
       ['RowHead 编辑钮丢焦点环', 'rowHead',
-        (t) => t.replace("borderRadius(Radius.S)\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))", "borderRadius(Radius.S)\n              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))"), /\[G\].*焦点环/],
+        (t) => t.replace(/(\.key\('desktopModelProviderEdit-'[^\n]*\n\s*)\.focusBox\(desktopFocusBox\(\)\)/, '$1'), /\[G\].*焦点环/],
       ['RowHead 移除钮丢 focusOnTouch', 'rowHead',
-        (t) => t.replace("borderRadius(Radius.S)\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)\n", "borderRadius(Radius.S)\n              .focusBox(desktopFocusBox())\n              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)\n"), /\[G\].*focusOnTouch/],
+        (t) => t.replace(/(\.key\('desktopModelProviderRemove-'[^\n]*\n\s*\.focusBox\(desktopFocusBox\(\)\))\.focusOnTouch\(false\)/, '$1'), /\[G\].*focusOnTouch/],
     ];
     let failed = 0;
     for (const [name, key, mutate, expected] of mutations) {

@@ -81,7 +81,7 @@ const ED_BUILDER_END = '\n  @Builder';
 
 const L4_BORDER = ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })";
 const LAYER3_FALLBACK =
-  ".backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(controlMaterial())";
+  ".backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(this.rowMaterial)";
 
 export function judge(data) {
   const settingRow = String(data?.settingRow ?? '');
@@ -154,8 +154,8 @@ export function judge(data) {
   need('REGRESS', settingRow.length > 0 && !settingRow.includes('workspace_border') &&
     !settingRow.includes('desktop_surface_hover_danger') && settingRow.includes('import { desktopFocusBox }'),
     'SettingRow 残留旧 workspace_border 或焦点导入回退');
-  need('REGRESS', settingRow.includes("Toggle({ type: ToggleType.Switch, isOn: this.item.boolValue }).systemMaterial(controlMaterial())") &&
-    settingRow.includes(".systemMaterial(controlMaterial())\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .accessibilityText(this.labelOf(this.item))\n              .accessibilityDescription(this.valueLabelOf(this.item))\n              .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))"),
+  need('REGRESS', settingRow.includes("Toggle({ type: ToggleType.Switch, isOn: this.item.boolValue }).systemMaterial(this.rowMaterial)") &&
+    settingRow.includes(".systemMaterial(this.rowMaterial)\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .accessibilityText(this.labelOf(this.item))\n              .accessibilityDescription(this.valueLabelOf(this.item))\n              .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))"),
     'SettingRow Toggle / 性能/用量选择器与材质路径被误改');
 
   // ── R2-07：PluginStructEditor 头钮 / enum / 文本钮 / ScalarControl ──────────────────────────
@@ -270,19 +270,19 @@ export function selfTest(data) {
       name: 'R2-04 CHOICE 缺 layer3 回退底',
       expect: /\[R2-04\]/,
       mutate: (d) => ({ settingRow: replaceInside(d.settingRow, SR_CHOICE_START, SR_STRUCT_START,
-        LAYER3_FALLBACK, '.systemMaterial(controlMaterial())', 'choice fallback') }),
+        LAYER3_FALLBACK, '.systemMaterial(this.rowMaterial)', 'choice fallback') }),
     },
     {
       name: 'R2-04 STRUCT 缺 layer3 回退底',
       expect: /\[R2-04\]/,
       mutate: (d) => ({ settingRow: replaceInside(d.settingRow, SR_STRUCT_START, SR_TEXT_START,
-        LAYER3_FALLBACK, '.systemMaterial(controlMaterial())', 'struct fallback') }),
+        LAYER3_FALLBACK, '.systemMaterial(this.rowMaterial)', 'struct fallback') }),
     },
     {
       name: 'R2-04 TEXT 缺 layer3 回退底',
       expect: /\[R2-04\]/,
       mutate: (d) => ({ settingRow: replaceInside(d.settingRow, SR_TEXT_START, SR_END,
-        LAYER3_FALLBACK, '.systemMaterial(controlMaterial())', 'text fallback') }),
+        LAYER3_FALLBACK, '.systemMaterial(this.rowMaterial)', 'text fallback') }),
     },
     {
       name: 'R2-04 CHOICE 半径回退 Radius.S',

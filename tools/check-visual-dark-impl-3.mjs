@@ -193,8 +193,10 @@ function judge(t) {
   {
     need('addProvider', ".padding({ top: 14, bottom: 14, left: 16, right: 16 }).borderRadius(Radius.XL)\n      .backgroundColor($r('app.color.composer_selector_fill'))",
       '添加卡 r20 + bg-module-platform');
-    need('addProvider', ".width('100%').height(44).borderRadius(Radius.XL)\n          .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') })",
+    need('addProvider', ".width('100%').height(44)\n          .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') }).borderRadius(Radius.XL)",
       '虚线入口 r20 + border-l3');
+    need('addProvider', ".backgroundColor(this.addHovered && this.openEnabled() ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
+      '虚线入口可用时才显示悬停底色');
     need('addProvider', ".padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))", '分段轨道 p4/r12/hover 底');
     need('addProvider', ".key(key).id(key).height(28).padding({ left: 16, right: 16 }).borderRadius(Radius.S)", '分段按钮 h28/p16/r8');
     need('addProvider', ".fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI SegmentedControl .tab 13/20\n        .fontWeight(FontWeight.Medium)",
@@ -398,6 +400,7 @@ if (process.argv.includes('--self-test')) {
     ['overview', (t) => t.replace(".key('desktopTimelineTreeLeaves').fontSize(DESKTOP_TL_OVERVIEW_STATS_FONT)", ".key('desktopTimelineTreeLeaves').fontSize(Fs.MICRO)"), /统计字号 10/],
     ['progress', (t) => t.replace(".backgroundColor($r('app.color.desktop_surface_layer1'))", ".backgroundColor($r('app.color.workspace_selection'))"), /轨道 bg-layer-1/],
     ['progress', (t) => t.replace("if (this.status === 'blocked') { return $r('app.color.desktop_state_warn_primary'); }", "if (this.status === 'blocked') { return $r('app.color.workspace_selection'); }"), /非分段 blocked warn/],
+    ['addProvider', t => t.replace('this.addHovered && this.openEnabled()', 'this.addHovered'), /虚线入口可用/],
     ['addProvider', (t) => t.replace('borderRadius(Radius.XL)\n      .backgroundColor($r(\'app.color.composer_selector_fill\'))', 'borderRadius(Radius.L)\n      .backgroundColor($r(\'sys.color.background_secondary\'))'), /添加卡 r20/],
     ['addProvider', (t) => t.replace(".padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))", ".padding(3).borderRadius(10).backgroundColor($r('app.color.workspace_selection'))"), /分段轨道 p4\/r12/],
     ['terminal', (t) => t.replace(".fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17", '.fontSize(Fs.CAPTION).lineHeight(18)'), /徽标 11\/17\/500/],

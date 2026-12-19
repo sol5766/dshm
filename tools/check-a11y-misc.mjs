@@ -384,7 +384,7 @@ if (process.argv.includes('--self-test')) {
     ['Remote 生成钮丢焦点环', (s) => ({ ...s, remote: s.remote.replace(".key('desktopRemoteConnectionGenerate').enabled(!this.waiting())\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", ".key('desktopRemoteConnectionGenerate').enabled(!this.waiting())") }), /\[K\]/],
     ['Remote 警告描边回旧 warn_primary', (s) => ({ ...s, remote: s.remote.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })") }), /\[K\]/],
     ['Cua 应用钮丢焦点环', (s) => ({ ...s, cua: s.cua.replace('.focusBox(desktopFocusBox())', '') }), /\[L\]/],
-    ['AddProvider 取消钮丢焦点环', (s) => ({ ...s, addProvider: s.addProvider.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)\r\n            .enabled(!this.busy())', '.enabled(!this.busy())') }), /\[M\]/],
+    ['AddProvider 取消钮丢焦点环', (s) => ({ ...s, addProvider: s.addProvider.replace(/\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\r?\n\s+\.enabled\(!this\.busy\(\)\)/, '.enabled(!this.busy())') }), /\[M\]/],
     ['Reasoning 帮助钮丢焦点环', (s) => ({ ...s, reasoning: s.reasoning.replace('.focusBox(desktopFocusBox())', '') }), /\[N\]/]
   ];
   let failed = 0;

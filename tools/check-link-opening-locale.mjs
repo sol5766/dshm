@@ -521,10 +521,10 @@ export function collectProblems(sources = readAll(), web = undefined) {
     if (!methodByName(row, 'focusLinkEntry').includes('this.requestLinkFocus(this.linkEntryId())')) {
       problems.push('键盘打开没有把焦点放进菜单入口');
     }
-    if (!rowNorm.includes("this.item.key === LINK_OPENING_KEY && !this.item.readOnly && this.item.choices.length > 0")) {
+    if (!rowNorm.includes("this.item.key === LINK_OPENING_KEY && (this.preferenceRow || (!this.item.readOnly && this.item.choices.length > 0))")) {
       problems.push('链接行没有走独立 popup 分支');
     }
-    if (!rowNorm.includes("} else if (this.item.key === 'ui-chat.performanceUsage' && !this.item.readOnly && this.item.choices.length > 0)")) {
+    if (!rowNorm.includes("} else if (this.item.key === 'ui-chat.performanceUsage' && (this.preferenceRow || (!this.item.readOnly && this.item.choices.length > 0)))")) {
       problems.push('performanceUsage 的原有 bindMenu 分支被改掉');
     }
     for (const text of HARD_CODED) {
@@ -1049,8 +1049,8 @@ export function collectProblems(sources = readAll(), web = undefined) {
       {
         name: 'PreferenceRow 链接选择器还在用旧 bindMenu',
         mutate: (value) => ({ ...value, row: value.row.replace(
-          '.bindPopup(this.linkPickerOpen, this.linkPopupOptions()).hoverEffect(HoverEffect.Auto)',
-          '.bindMenu(this.inlineChoices(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)') }),
+          '.bindPopup(this.linkPickerOpen, this.linkPopupOptions()).hoverEffect(HoverEffect.None)',
+          '.bindMenu(this.inlineChoices(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None)') }),
       },
       {
         name: '来源令牌不再包含账号 revision',

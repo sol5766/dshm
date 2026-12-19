@@ -47,6 +47,9 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { tmpdir } from 'node:os';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -148,6 +151,68 @@ function checkPreferenceRowDecorations(texts, problems) {
 }
 
 /** B. `BusySendSetting`（ui-conversation.busyEnter）PreferenceRow 度量。 */
+function replayPreferenceSelectors(source) {
+  const body = sliceBetween(source, 'private watchSelectorWidth()', 'private resText(');
+  const listen = sliceBetween(source, 'private readonly rowMaterial', 'private active:');
+  let materialCalls = 0;
+  assert.equal((source.match(/\bcontrolMaterial\(\)/g) ?? []).length, 1);
+  const life = sliceBetween(source, 'aboutToAppear()', 'private onLinkItemChanged()');
+  const actions = sliceBetween(source, 'private inlineChoices()', 'private linkWritable()');
+  const Row = runInNewContext(stripTypeScriptTypes('(class Row { ' + listen + life + actions + body + ' })'), {
+    controlMaterial: () => ++materialCalls, $r: key => key, LINK_OPENING_KEY: 'ui-chat.linkOpening', splitSettingKey: () => undefined
+  });
+  const row = new Row();
+  const events = [];
+  let listener;
+  row.getUIContext = () => ({ getMediaQuery: () => ({ matchMediaSync: query => {
+    assert.equal(query, '(max-width: 767vp)');
+    return {
+      matches: false,
+      on: (event, cb) => { listener = cb; },
+      off: (event, cb) => { assert.equal(listener, cb); listener = undefined; }
+    };
+  } }) });
+  row.preferenceRow = true;
+  row.item = { key: 'ui-chat.performanceUsage', hostWritable: true, readOnly: false, textValue: 'a',
+    choices: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] };
+  row.onPickChoice = (...args) => events.push(args);
+  row.aboutToAppear();
+  assert.equal(row.selectorGutter(), 48);
+  listener({ matches: true });
+  assert.equal(row.selectorGutter(), 16);
+  listener({ matches: false });
+  assert.equal(row.selectorGutter(), 48);
+  const options = row.inlineChoices();
+  assert.equal(options[0].selected, true);
+  options[1].action();
+  assert.equal(row.selectorFill(false), 'app.color.composer_selector_fill');
+  assert.equal(row.selectorFill(true), undefined);
+  row.selectorHover(true);
+  assert.equal(row.selectorFill(false), 'app.color.desktop_surface_hover');
+  assert.equal(row.selectorFill(true), 'app.color.desktop_surface_hover');
+  row.item.readOnly = true;
+  options[1].action();
+  assert.equal(row.selectorFill(false), 'app.color.composer_selector_fill');
+  row.item.readOnly = false;
+  row.item.hostWritable = false;
+  options[1].action();
+  assert.equal(row.selectorFill(true), undefined);
+  row.item.hostWritable = true;
+  row.selectorHover(false);
+  assert.equal(row.selectorFill(false), 'app.color.composer_selector_fill');
+  row.item.choices.pop();
+  options[1].action();
+  row.item.key = 'ui-conversation.busyEnter';
+  assert.equal(row.selectorWritable(), false);
+  row.item.choices.push({ value: 'queue' });
+  assert.equal(row.selectorWritable(), true);
+  options[0].action();
+  row.aboutToDisappear();
+  assert.equal(listener, undefined);
+  assert.equal(materialCalls, 1);
+  assert.deepEqual(events, [['ui-chat.performanceUsage', 'a', 'b']]);
+}
+
 function checkBusySendRow(texts, problems) {
   const rel = FILES.row;
   const text = texts.row;
@@ -163,8 +228,8 @@ function checkBusySendRow(texts, problems) {
     'busyEnter 标题 14/22（W:EnterBehaviorRow.module.css:28-33 `.title`）', problems);
   expectMatch(block, rel, /Text\(\$r\('app\.string\.desktop_busy_send_description'\)\)\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)/,
     'busyEnter 说明 12/18（W:EnterBehaviorRow.module.css:35-40 `.desc`）', problems);
-  expectMatch(block, rel, /Column\(\{ space: 4 \}\)[\s\S]{0,600}?\}\.layoutWeight\(1\)\.padding\(\{ right: 48 \}\)/,
-    'busyEnter 文本列 gap 4 + 右 48 沟槽（W:EnterBehaviorRow.module.css:11-18 `.rowText`）', problems);
+  expectMatch(block, rel, /Column\(\{ space: 4 \}\)[\s\S]{0,600}?\}\.layoutWeight\(1\)\.padding\(\{ right: this\.selectorGutter\(\) \}\)/,
+    'busyEnter 文本列 gap 4 + 响应式沟槽（W:EnterBehaviorRow.module.css:11-18 `.rowText`）', problems);
   expectMatch(block, rel, /Text\(this\.busySendLabel\(this\.busySendValue\(\)\)\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/,
     'busyEnter 选择器文字 14/22（W:EnterBehaviorRow.module.css:42-56 `.selector`）', problems);
   expectMatch(block, rel, /\.height\(36\)\.padding\(\{ left: 14, right: 14 \}\)\.borderRadius\(Radius\.M\)/,
@@ -197,15 +262,15 @@ function checkGeneralSettingMetrics(texts, problems) {
     '标题字重：PreferenceRow 400 / fields 500', problems);
   expectMatch(block, rel, /\.fontSize\(Fs\.CAPTION\)\.lineHeight\(this\.preferenceRow \? 18 : 19\)/,
     '说明行高：PreferenceRow 18 / fields 19', problems);
-  expectMatch(block, rel, /\.padding\(\{ right: this\.preferenceRow \? 48 : 0 \}\)/,
-    'PreferenceRow 文本列右 48 沟槽（W:PreferenceRow.module.css:11-18 `.rowText`）', problems);
+  expectMatch(block, rel, /\.padding\(\{ right: this\.preferenceRow \? this\.selectorGutter\(\) : 0 \}\)/,
+    'PreferenceRow 文本列响应式沟槽（W:PreferenceRow.module.css:11-18 `.rowText`）', problems);
   expectMatch(block, rel, /\.padding\(\{ top: this\.preferenceRow \? 16 : 12, bottom: this\.preferenceRow \? 16 : 12 \}\)/,
     '行上下内距：PreferenceRow 16 / fields 12', problems);
   expectMatch(block, rel, /\.border\(\{ width: \{ bottom: this\.divider \? 0\.5 : 0 \}, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/,
     '行底分隔按 divider + l2（W:PreferenceRow.module.css:6-9）', problems);
 
   // fields 兜底行控件能力保留（不得因收口装饰而删掉）。
-  expectMatch(block, rel, /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.item\.boolValue \}\)\.systemMaterial\(controlMaterial\(\)\)/,
+  expectMatch(block, rel, /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.item\.boolValue \}\)\.systemMaterial\(this\.rowMaterial\)/,
     'fields TOGGLE 开关保留', problems);
   expectMatch(block, rel, /\.constraintSize\(\{ minWidth: 96, maxWidth: 240, minHeight: 34 \}\)[\s\S]{0,280}?\.padding\(\{ left: 12, right: 12 \}\)[\s\S]{0,200}?\.borderRadius\(Radius\.M\)/,
     'fields CHOICE 34 高 / 0 12 / radius-md 盒保留（W:fields.module.css:115-125）', problems);
@@ -221,8 +286,15 @@ function checkGeneralSettingMetrics(texts, problems) {
   const selectors = sliceBetween(text, 'private LinkOpeningSelector()', 'build() {');
   expectMatch(selectors, rel, /\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/,
     '链接/性能选择器 36 / 左右 14·38 / radius-md', problems);
-  expectExact(selectors, rel, /\.backgroundColor\(\$r\('app\.color\.composer_selector_fill'\)\)/g, 2,
-    '两个 PreferenceRow 选择器底色 bg-module-platform=composer_selector_fill', problems);
+  expectExact(selectors, rel, /\.backgroundColor\(this\.selectorFill\(false\)\)\.stateEffect\(false\)/g, 2,
+    '两个 PreferenceRow 选择器均使用专用底色且禁用系统叠色', problems);
+  const busy = sliceBetween(text, 'private BusySendSetting()', 'private LinkOpeningButton()');
+  expectMatch(busy, rel, /\.systemMaterial\(this\.rowMaterial\)\s*\.backgroundColor\(this\.selectorFill\(this\.rowMaterial !== undefined\)\)/,
+    'busyEnter 保留材质与无材质底色', problems);
+  expectExact(busy + selectors, rel, /\.hoverEffect\(HoverEffect\.None\)/g, 3, '三项选择器禁用自动 hover', problems);
+  expectExact(busy + selectors, rel, /this\.selectorHover\(hovered\)/g, 3, '三项选择器须驱动 hover', problems);
+  expectExact(busy + selectors, rel, /desktopMenuOptions\(Placement\.BottomRight\)/g, 2, '两处菜单末端对齐', problems);
+  try { replayPreferenceSelectors(text); } catch (error) { problems.push('选择器状态回放失败 ' + error.message); }
   expectMatch(text, rel, /private build\(\) \{|build\(\) \{\s*\n\s*if \(this\.desktopBusySend && this\.item\.key === 'ui-conversation\.busyEnter' && this\.item\.kind === SettingKind\.CHOICE\) \{/,
     'busyEnter 走 BusySendSetting 的路由保留', problems);
 }
@@ -403,6 +475,16 @@ function replaceOnce(text, from, to) {
 
 function selfTest(sourceRoot) {
   const mutants = [
+    { name: '悬停重复创建材质', fileKey: 'row',
+      mutate: text => replaceOnce(text, 'this.selectorFill(this.rowMaterial !== undefined)', 'this.selectorFill(controlMaterial() !== undefined)') },
+    { name: '浅色选择框悬停底色被覆盖', fileKey: 'row',
+      mutate: text => replaceOnce(text, "return $r('app.color.desktop_surface_hover');", "return $r('app.color.composer_selector_fill');") },
+    { name: '窄屏文本列保留大沟槽', fileKey: 'row',
+      mutate: text => replaceOnce(text, 'this.narrowSelector ? 16 : 48', 'this.narrowSelector ? 48 : 48') },
+    { name: '已禁用菜单仍可回写', fileKey: 'row',
+      mutate: text => replaceOnce(text, 'this.choiceWritable(choice.value)', 'true') },
+    { name: '离场未解绑宽度监听', fileKey: 'row',
+      mutate: text => replaceOnce(text, "this.selectorMedia?.off('change', this.onSelectorWidth);", '') },
     {
       name: '① 本地来源徽标丢掉 !preferenceRow 守卫',
       fileKey: 'row',
@@ -474,7 +556,7 @@ function selfTest(sourceRoot) {
       name: '⑪ GeneralSetting PreferenceRow 文本列丢 48 沟槽',
       fileKey: 'row',
       mutate: (text) => replaceOnce(text,
-        '.padding({ right: this.preferenceRow ? 48 : 0 })',
+        '.padding({ right: this.preferenceRow ? this.selectorGutter() : 0 })',
         '.padding({ right: this.preferenceRow ? 0 : 0 })'),
     },
     {

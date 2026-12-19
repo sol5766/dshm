@@ -209,3 +209,11 @@
 - 平板 QA 覆盖安装后用鼠标轨迹复验。2090×1394 的深色窗口中，侧栏从 #1B1B1B 悬停到 #2D2D2D，选中底色也为 #2D2D2D。原包 dsh-hooks 编辑按钮悬停 #232323 → #343434，移出后复原，选择框 #353638 → #343434。切换 DevEco Code 和 Hooks 后能返回 Hooks。未登录或执行插件命令。QA 安装后将标题的 20 改用同值令牌，并收窄预选成功清理提示的范围，这两处仅复跑静态检查、构建和本地测试。
 - 跳过 PC 发布 Profile。工作流其余 761 条首轮仅设计令牌失败，修复后单独重跑通过。R41 按钮行号核验在隔离下一批改动后通过。default 和 tablet 调试构建与三端产物检查通过。151 槽和 23 工厂对账，172 项由原生区域承载，app-cast.overlay 与 directory.browser.web 仍回退。未逐槽逐屏验收。额外的 check-layout-fixtures 发现早期模型目录路径错误，转 R91 处理。
 - 本机证据位于 dist/acceptance/20261220-r90/，含 results.json、before-stale.log、colors.txt、hooks-hover-crop.png、plugins-back-crop.png、r41-clean.log 和 artifacts.log。
+
+## R91 模型目录、模型页、设置选择器和市场详情（2026-12-20）
+
+- 对照 main 的 b3be3b04，081fd4e3 曾把 piAiModelsPath 改成负测 D 的错误路径。恢复 providers/<route>/models 整数组写回，避免按字符串下标写入或重置。改前 801 条布局断言中对应项失败，改后 801 条通过。tools/neg-test-piai.mjs 的四个反例改为只变异 dist 中的编译副本，必须命中目标错误，实际检查前后源码哈希相同。未用真实供应商或密钥写入。
+- 原生模型行补缺失密钥的可见文字，校正按钮字号、悬停、禁用、焦点和添加入口间距。Map 分组和 Set 筛选保留候选顺序。Node 22 回放 3072 个模型、256 个提供方、512 个候选，8 轮中位耗时约 68.8 → 2.2ms，输出相同。性能数值只适用该合成输入。
+- 偏好选择器按窄屏调整沟槽，复用系统材质，退出、权限变化和选项移除后不接受旧菜单回调。市场详情按钮和版本行对齐随包样式；不兼容安装保持禁止操作，悬停时 300ms 后说明，离开取消。
+- 独立 QA 平板覆盖安装后首轮 exec 探测超时，脚本重拉后探测、数据留存和 Host HTTP 通过。模型编辑按钮中心从约 #2C2C2E 到 #353638。后补的缺失密钥文案、编辑和添加入口圆角与间距已编译，待随下一批复验。深色同窗 2090×1394 对照见 dist/acceptance/20261220-r91/ 下 web- 和 native- 开头图片。通用页分组和标题、预设说明和 chat 分类、第三方镜像间距与横排仍不一致。工作步骤展示由 DesktopTranscriptPreferences 单独实现，悬停实测 #5D5E60，仍用系统 Auto。
+- 三产品调试构建、实际清单、ArkTS 6 文件（0 错误，379 警告）通过。跳过 PC 发布 Profile 后回放 761 条，最后一轮仅 check-a11y-misc 自检依赖 CRLF，修为兼容两种换行后该门禁及 33 项变异复跑通过。证据包括 verified.json、a11y-last.log、negative.log、final-layout.log、artifacts.log 和 colors.txt。

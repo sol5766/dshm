@@ -992,7 +992,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/view/SettingRow.ets",
     "label": "R34-1 形状类型小改保留 #48",
-    "snippet": "Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID) .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M) .backgroundColor($r('app.c"
+    "snippet": "Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID) .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M) .backgroundColor(this.selectorFill(false)).stateEffect(false) .onHover((hovered: boolean): void => { this.selectorHover(hovered); })"
   },
   {
     "file": "phone/src/main/ets/pages/WebApp.ets",
@@ -1657,8 +1657,8 @@ export function selfTest(base) {
       expect: /\[CAPSULE\]/,
       mutate: (d) => ({
         sources: withFile(d.sources, 'entry/src/main/ets/desktop/DesktopPluginMarketDetail.ets', (s) => replaceOnce(s,
-          ".onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal)",
-          ".onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).hoverEffect(HoverEffect.Auto)")),
+          ".onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).type(ButtonType.Normal)",
+          ".onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } })")),
         checkedFiles: d.checkedFiles,
       }),
     },
@@ -1752,6 +1752,16 @@ export function selfTest(base) {
       }),
     },
     {
+      name: '业务样式改动：设置链接选择器恢复自动按压叠色',
+      expect: /\[STATE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/view/SettingRow.ets', (s) => replaceOnce(s,
+          '.backgroundColor(this.selectorFill(false)).stateEffect(false)',
+          '.backgroundColor(this.selectorFill(false)).stateEffect(true)')),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
       name: '业务样式改动：设置行链接按钮 buttonStyle 被改',
       expect: /\[STATE\]/,
       mutate: (d) => ({
@@ -1797,7 +1807,7 @@ if (isMain) {
   const base = load();
   if (process.argv.includes('--self-test')) {
     const ok = selfTest(base);
-    if (ok) console.log(`✓ check-all-buttons-normal-r34 --self-test 通过（${EXEMPTIONS.length} 条豁免 / ${STATE_LOCKS.length} 条状态锁 / 13 条注入用例）`);
+    if (ok) console.log(`✓ check-all-buttons-normal-r34 --self-test 通过（${EXEMPTIONS.length} 条豁免 / ${STATE_LOCKS.length} 条状态锁 / 14 条注入用例）`);
     process.exitCode = ok ? 0 : 1;
   } else {
     const { fails, stats } = evaluate(base.sources, base.checkedFiles);

@@ -22,7 +22,7 @@
     },
     {
       "name": "desktop_model_provider_row_credential_missing",
-      "value": "API 密钥缺失"
+      "value": "未配置 API 密钥"
     },
     {
       "name": "desktop_model_provider_row_credential_configured",

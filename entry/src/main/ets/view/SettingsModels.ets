@@ -16,7 +16,7 @@
  *  · 【一处例外，如实记录】`providerCandidates()` 直接读中枢的 `snapshot().providerCatalog`
  *    （提供方目录是**只读查询**，宿主当前没有现成投影）。将来若把目录投影到宿主，这里应改成 prop。
  */
-import { CredentialItem, Fs, ModelOption, Radius, SessionHub, SettingGroup, SettingItem, Sp, Sz,
+import { CredentialItem, Fs, ModelOption, Radius, SessionHub, SettingGroup, SettingItem, Sp,
   settingsSectionLabelRes } from 'appstate';
 import type { ModelSelection, PiAiProviderView } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
@@ -40,7 +40,7 @@ import { DesktopPiAiAddProfile } from './DesktopPiAiAddProfile';
 import { desktopModelProviderBadge, DesktopModelProviderRowHead } from './DesktopModelProviderRowHead';
 import { DesktopModelProviderRemoval } from './DesktopModelProviderRemoval';
 import type { DesktopModelProviderRemovalTarget } from './DesktopModelProviderRemoval';
-import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';
 import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from '../desktop/DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 
@@ -160,7 +160,8 @@ export struct SettingsModels {
   @State expandedProvider: string = '';
   /** 当前悬停的模型目录行（`provider/modelId`），只驱动 WebUI `.modelEntry:hover` 淡底 */
   @State private hoveredCatalogRow: string = '';
-  /** 候选模型过滤词 */
+  /** 候选搜索框的焦点与过滤词 */
+  @State private candidateFocused: boolean = false;
   @State candidateQuery: string = '';
   @State private expandedPiAiRetry: string = '';
   @State private providerReadiness: DesktopModelProviderReadiness | undefined = undefined;
@@ -174,8 +175,8 @@ export struct SettingsModels {
   @State private editingDocument: DesktopAddProviderDocument = desktopAddProviderDocument(undefined, []);
   @State private removalTarget: DesktopModelProviderRemovalTarget | undefined = undefined;
   @State private dismissAdd: number = 0;
-  private readonly busyProviders: Set<string> = new Set<string>();
-  private addProviderBusy: boolean = false;
+  @State private busyProviders: Set<string> = new Set<string>();
+  @State private addProviderBusy: boolean = false;
   private providerPageActive: boolean = false;
   private providerPageEpoch: number = 0;
   private providerReadInFlight: boolean = false;
@@ -320,11 +321,14 @@ export struct SettingsModels {
     else { this.busyProviders.delete(provider); }
   }
 
+  private providerActionsReady(): boolean {
+    return this.busyProviders.size === 0 && !this.addProviderBusy && this.removalTarget === undefined;
+  }
+
   private toggleNativeEditor(provider: string): void {
     const facts = this.providerReadiness;
     const row = this.nativeRow(provider);
-    if (facts === undefined || row === undefined || this.busyProviders.size > 0 || this.addProviderBusy ||
-      this.removalTarget !== undefined) { return; }
+    if (facts === undefined || row === undefined || !this.providerActionsReady()) { return; }
     const wasOpen = this.editingProvider === provider;
     this.closeInlineEdit();
     this.savedProviderName = '';
@@ -348,8 +352,7 @@ export struct SettingsModels {
   private removeNativeProvider(provider: string): void {
     const row = this.nativeRow(provider);
     if (this.providerReadiness?.writable !== true || row === undefined || !row.removable || row.revision < 0 ||
-      this.busyProviders.size > 0 ||
-      this.addProviderBusy || this.removalTarget !== undefined) { return; }
+      !this.providerActionsReady()) { return; }
     const ref = row.credentialRef;
     const shared = this.providerReadiness.rows.some((entry: DesktopModelProviderReadinessRow): boolean =>
       entry.provider !== row.provider && entry.credentialRef === ref);
@@ -519,8 +522,10 @@ export struct SettingsModels {
       credential: desktopModelProviderBadge(provider === DEEPSEEK_ACCOUNT_ROUTE,
         this.nativeRow(provider)?.credentialRef ?? '', this.nativeRow(provider)?.credential?.configured),
       declared: this.nativeRow(provider)?.declared === true,
-      editable: provider !== DEEPSEEK_ACCOUNT_ROUTE, removable: this.nativeRow(provider)?.removable === true,
-      editing: this.editingProvider === provider, writable: this.providerReadiness?.writable === true,
+      editable: provider !== DEEPSEEK_ACCOUNT_ROUTE && this.editingProvider !== provider,
+      editReady: this.providerActionsReady(), removable: this.nativeRow(provider)?.removable === true,
+      editing: this.editingProvider === provider, writable: this.providerReadiness?.writable === true &&
+        (this.nativeRow(provider)?.revision ?? -1) >= 0 && this.providerActionsReady(),
       onEdit: (): void => { this.toggleNativeEditor(provider); },
       onRemove: (): void => { this.removeNativeProvider(provider); } })
     /*
@@ -642,6 +647,7 @@ export struct SettingsModels {
         inlineViewport: this.modelViewport, inlineScroller: this.modelScroller,
         onBusy: (busy: boolean): void => { this.addProviderBusy = busy; },
         onSaved: (): void => { this.scheduleProviderRead(); } })
+        .margin({ top: this.providerRows.size > 0 ? Sp.M : 0 })
       if (this.removalTarget !== undefined) {
         DesktopModelProviderRemoval({ target: this.removalTarget, host: this.settingsHost,
           onClose: (changed: boolean): void => { this.removalFinished(changed); } })
@@ -1040,9 +1046,15 @@ export struct SettingsModels {
         .width('100%')
       // E211：候选搜索（官方 candidateSearch）。纯前端过滤——候选多时不必翻找
       TextInput({ text: this.candidateQuery, placeholder: $r('app.string.desktop_settings_models_candidates_search_placeholder') })
-        .fontSize(Fs.CAPTION)
-        .height(Sz.TOUCH_MIN)
-        .width('100%')
+        .width('100%').height(32).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)
+        .padding({ left: 10, right: 10 }).borderRadius(Radius.M)
+        .backgroundColor($r('app.color.desktop_surface_layer1'))
+        .fontColor($r('app.color.desktop_surface_label_primary'))
+        .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.candidateFocused ?
+          $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
+        .onFocus((): void => { this.candidateFocused = true; })
+        .onBlur((): void => { this.candidateFocused = false; })
         // R13 a11y #12：只有 placeholder 不够，补可读字段名（复用同源文案）。
         .accessibilityText($r('app.string.desktop_settings_models_candidates_search_placeholder'))
         .onChange((value: string) => {
@@ -1317,46 +1329,29 @@ export struct SettingsModels {
   }
 
   private providerGroups(): ModelProviderGroup[] {
-    const out: ModelProviderGroup[] = [];
-    for (let i = 0; i < this.models.length; i++) {
-      const m: ModelOption = this.models[i];
-      let found: ModelProviderGroup | undefined = undefined;
-      for (let j = 0; j < out.length; j++) {
-        if (out[j].provider === m.provider) {
-          found = out[j];
-        }
-      }
-      if (found === undefined) {
-        out.push({ provider: m.provider, providerName: m.providerName, models: [m] });
+    const byProvider = new Map<string, ModelProviderGroup>();
+    for (const model of this.models) {
+      const group = byProvider.get(model.provider);
+      if (group === undefined) {
+        const first: ModelProviderGroup = { provider: model.provider, providerName: model.providerName, models: [model] };
+        byProvider.set(model.provider, first);
       } else {
-        found.models.push(m);
+        group.models.push(model);
       }
     }
-    return out;
+    return Array.from(byProvider.values());
   }
 
   private providerCandidates(): string[] {
     const catalog: string[] = SessionHub.shared().snapshot().providerCatalog;
-    const configured: ModelProviderGroup[] = this.providerGroups();
-    const out: string[] = [];
-    for (let i = 0; i < catalog.length; i++) {
-      const id: string = catalog[i];
-      if (id.length === 0 || id === DEEPSEEK_ACCOUNT_ROUTE || (id === DEEPSEEK_API_ROUTE &&
-          this.allGroups.some((group: SettingGroup): boolean => group.title === DEEPSEEK_SETTINGS_NS))) {
-        continue;
-      }
-      let already: boolean = false;
-      for (let j = 0; j < configured.length; j++) {
-        // 提供方 id 可能带后缀（deepseek-official），按首段比较以避免"已配置的还出现在可添加里"
-        if (configured[j].provider === id || configured[j].provider.split('-')[0] === id.split('-')[0]) {
-          already = true;
-        }
-      }
-      if (!already) {
-        out.push(id);
-      }
+    // 已配置提供方只按首段去重，保留目录本来的顺序和路由后缀。
+    const configured = new Set<string>();
+    for (const model of this.models) {
+      configured.add(model.provider.split('-')[0]);
     }
-    return out;
+    const hasDeepSeekSettings = this.allGroups.some((group: SettingGroup): boolean => group.title === DEEPSEEK_SETTINGS_NS);
+    return catalog.filter((id: string): boolean => id.length > 0 && id !== DEEPSEEK_ACCOUNT_ROUTE &&
+      !(id === DEEPSEEK_API_ROUTE && hasDeepSeekSettings) && !configured.has(id.split('-')[0]));
   }
 
   private filteredCandidates(): string[] {

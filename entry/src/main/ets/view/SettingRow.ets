@@ -18,6 +18,7 @@
  */
 
 import { Fs, SettingChoice, SettingItem, SettingKind, SettingOrigin, Sp, splitSettingKey, Radius } from 'appstate';
+import { mediaquery } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
@@ -53,28 +54,13 @@ interface DesktopChatLinkPicker {
   selection: string;
 }
 
-/**
- * 设置项的**官方措辞**（E120）。
- *
- * 【为什么需要一张表】设置项的 label / 选项值是 **Host 给的**（真机上是英文：
- * `Preference` / `Font size` / `Busy enter` / `Transcript view`，选项 `system` / `compact`），
- * 而官方 web 显示的是它自己内嵌的文案。用户要求"设置-通用里默认中文、措辞与官方一致"，
- * 所以这里按 `命名空间.键` 覆盖成官方译名——文案取自官方客户端包内嵌的 locale 表
- * （`dsh-client-ui-theme/lib/client.js` 的 `"appearance.title": "外观"` 等，同一批还给了
- * 选项值「浅色/深色/跟随系统」「字号大小」「语言」「对话显示/标准/紧凑」）。
- * 覆盖不到的键**保持 Host 原文**：宁可显示英文，也不自创一个官方没有的说法。
- * 译文改走资源，跟随应用内语言。
- */
-
+/** 官方设置优先取本地资源，未覆盖的键保留 Host 原文。 */
 @Component
 export struct SettingRow {
   /** 要显示（并可能被修改）的设置项 */
   @Prop @Watch('onLinkItemChanged') item: SettingItem;
   @Prop desktopBusySend: boolean = false;
-  /**
-   * 是否在该行底部画 0.5 的 hairline。默认 true；组内最后一行由调用侧传 false，
-   * 避免组尾多出一条重复的线（行组件自己不知道是不是末行）。
-   */
+  /** 组内最后一行由调用侧传 false，避免重复分隔线。 */
   divider: boolean = true;
   /**
    * 按 WebUI `PreferenceRow` 度量呈现（`dsh-client-ui-chat/src/client/settings/PreferenceRow.module.css`）：
@@ -94,8 +80,15 @@ export struct SettingRow {
    * 只给链接打开方式的选择弹窗做 fail-closed 复核。
    */
   @Prop @Watch('onLinkSourceChanged') sourceOwner: string = '';
+  @State private selectorHovered: boolean = false;
+  @State private narrowSelector: boolean = false;
+  private selectorMedia?: mediaquery.MediaQueryListener;
   @State private linkPickerOpen: boolean = false;
   @State private linkItemsFocusable: boolean = false;
+  private readonly rowMaterial = controlMaterial();
+  private readonly onSelectorWidth = (result: mediaquery.MediaQueryResult): void => {
+    if (this.active && this.narrowSelector !== result.matches) { this.narrowSelector = result.matches; }
+  };
   private active: boolean = false;
   private linkPickerId: number = 0;
   private linkPicker?: DesktopChatLinkPicker;
@@ -113,14 +106,19 @@ export struct SettingRow {
 
   aboutToAppear(): void {
     this.active = true;
+    this.watchSelectorWidth();
   }
 
   aboutToDisappear(): void {
     this.active = false;
     if (this.item.key === LINK_OPENING_KEY) { this.cancelLinkPicker(); }
+    this.selectorHovered = false;
+    this.selectorMedia?.off('change', this.onSelectorWidth);
+    this.selectorMedia = undefined;
   }
 
   private onLinkItemChanged(): void {
+    if (this.selectorHovered && !this.selectorWritable()) { this.selectorHovered = false; }
     this.dismissLinkPickerForContextChange();
   }
 
@@ -151,11 +149,14 @@ export struct SettingRow {
   }
 
   private inlineChoices(): DesktopSettingsChoiceItem[] {
+    const key: string = this.item.key;
     const parts = splitSettingKey(this.item.key);
     return this.item.choices.map((choice: SettingChoice): DesktopSettingsChoiceItem => {
       const label = (parts === undefined ? '' : this.officialSettingValue(parts.ns, parts.fieldPath, choice.value)) || choice.label;
       return { key: choice.value, label: label, selected: choice.value === this.item.textValue,
-        action: (): void => { this.onPickChoice(this.item.key, this.item.textValue, choice.value); } };
+        action: (): void => {
+          if (this.active && this.item.key === key && this.choiceWritable(choice.value)) { this.onPickChoice(key, this.item.textValue, choice.value); }
+        } };
     });
   }
 
@@ -397,7 +398,7 @@ export struct SettingRow {
     const picker = this.linkPicker;
     const options: CustomPopupOptions = {
       builder: (): void => { this.LinkOpeningMenu(picker); },
-      placement: Placement.BottomLeft, targetSpace: 4, focusable: true, mask: false,
+      placement: this.preferenceRow ? Placement.BottomRight : Placement.BottomLeft, targetSpace: 4, focusable: true, mask: false,
       enableArrow: false, autoCancel: true,
       systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
       onWillDismiss: (action: DismissPopupAction): void => {
@@ -459,7 +460,7 @@ export struct SettingRow {
       enabled: this.item.hostWritable && !this.item.readOnly && this.busySendValue() !== value,
       action: (): void => {
         const current: string = this.busySendValue();
-        if (this.item.hostWritable && !this.item.readOnly && current !== value) {
+        if (this.active && this.item.key === 'ui-conversation.busyEnter' && current !== value && this.choiceWritable(value)) {
           this.onPickChoice(this.item.key, current, value);
         }
       }
@@ -478,8 +479,7 @@ export struct SettingRow {
         Text($r('app.string.desktop_busy_send_title')).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
         Text($r('app.string.desktop_busy_send_description')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: PreferenceRow `.desc` 12/18（W:PreferenceRow.module.css:35-40）
           .fontColor($r('sys.color.font_tertiary')).width('100%')
-      }.layoutWeight(1).padding({ right: 48 }) // W:PreferenceRow.module.css:11-18 `.rowText{padding-right:48px}`
-      // 值框统一挂沉浸光感材质（NORMAL 样式才吃材质；材质缺失时就是 NORMAL 的常规浅底）。
+      }.layoutWeight(1).padding({ right: this.selectorGutter() })
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Row({ space: 12 }) {
           Text(this.busySendLabel(this.busySendValue())).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: `.selector` 14/22（W:PreferenceRow.module.css:42-56）
@@ -488,24 +488,24 @@ export struct SettingRow {
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
       }.key('desktopBusySendBehavior').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-        .systemMaterial(controlMaterial())
+        .systemMaterial(this.rowMaterial)
+        .backgroundColor(this.selectorFill(this.rowMaterial !== undefined))
+        .hoverEffect(HoverEffect.None).stateEffect(false)
+        .onHover((hovered: boolean): void => { this.selectorHover(hovered); })
         .constraintSize({ maxWidth: '48%' })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_busy_send_title'))
         .accessibilityDescription(this.busySendLabel(this.busySendValue()))
-        .enabled(this.item.hostWritable && !this.item.readOnly && this.busySendChoices().length > 0)
-        .bindMenu(this.BusySendMenu, desktopMenuOptions(Placement.BottomLeft)).fontSize(Fs.SECONDARY)
+        .enabled(this.selectorWritable())
+        .bindMenu(this.BusySendMenu, desktopMenuOptions(Placement.BottomRight)).fontSize(Fs.SECONDARY)
     }.key('desktopBusySendPreference').width('100%').padding({ top: 16, bottom: 16 }) // W:PreferenceRow.module.css:3-9 `.row{padding:16px 0}`
       .borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('app.color.desktop_hairline_l2'))
   }
 
   @Builder
   private LinkOpeningButton() {
-    /*
-     * 链接打开方式是唯一需要「可主动关闭的 native popup」的设置项：
-     * 语言 / Host / 账号 / 权限变化时要能收起旧菜单，而不是让 bindMenu 留在屏上。
-     * 行的其余呈现（标题、说明、徽标、重置、只读原因）仍走 GeneralSetting。
-     */
+    // 上下文失效时必须主动关闭链接弹窗。
+    // 非偏好行保留原有 fields 标题、徽标和重置入口。
     Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.TEXTUAL })
       .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID)
       .fontSize(Fs.SECONDARY)
@@ -519,17 +519,16 @@ export struct SettingRow {
       .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).type(ButtonType.Normal).borderRadius(Radius.M).height(34)
   }
 
-  /**
-   * 链接打开方式的 PreferenceRow 选择器（WebUI `.selector`）：36 高 / 0 14 内距 / radius-md /
-   * bg-module-platform，右侧固定 12 箭头；交互仍是可主动关闭的 native popup。
-   */
+  /** PreferenceRow 的 12 号箭头和左右 14 内边距。可主动关闭的链接弹窗独立于菜单。 */
+
   @Builder
   private LinkOpeningSelector() {
     Stack({ alignContent: Alignment.End }) {
       Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID)
         .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
-        .backgroundColor($r('app.color.composer_selector_fill'))
+        .backgroundColor(this.selectorFill(false)).stateEffect(false)
+        .onHover((hovered: boolean): void => { this.selectorHover(hovered); })
         .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
         .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -539,7 +538,7 @@ export struct SettingRow {
         .enabled(this.linkWritable()).focusable(true).tabIndex(0)
         .onClick((): void => { this.toggleLinkPicker(false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))
-        .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).hoverEffect(HoverEffect.Auto)
+        .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).hoverEffect(HoverEffect.None)
       Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
         .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no')
@@ -553,15 +552,16 @@ export struct SettingRow {
       Button(this.valueLabelOf(this.item), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key('desktopPerformanceUsage').id('desktopPerformanceUsage')
         .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
-        .backgroundColor($r('app.color.composer_selector_fill'))
+        .backgroundColor(this.selectorFill(false)).stateEffect(false)
+        .onHover((hovered: boolean): void => { this.selectorHover(hovered); })
         .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
         .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.labelOf(this.item))
         .accessibilityDescription(this.valueLabelOf(this.item))
-        .enabled(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0)
-        .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
-        .hoverEffect(HoverEffect.Auto)
+        .enabled(this.selectorWritable())
+        .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomRight))
+        .hoverEffect(HoverEffect.None)
       Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
         .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no')
@@ -659,7 +659,7 @@ export struct SettingRow {
         }
       }
       .layoutWeight(1)
-      .padding({ right: this.preferenceRow ? 48 : 0 }) // W:PreferenceRow.module.css:11-18 `.rowText{padding-right:48px}`
+      .padding({ right: this.preferenceRow ? this.selectorGutter() : 0 })
 
       // 重置为部署默认（只对"已覆盖"的项出现，见 `onResetSetting` 的说明；fields 专属，PreferenceRow 无重置入口）
       if (!this.preferenceRow && this.item.userSet && this.item.hostWritable && !this.item.readOnly) {
@@ -679,7 +679,7 @@ export struct SettingRow {
       }
 
       if (this.item.kind === SettingKind.TOGGLE) {
-        Toggle({ type: ToggleType.Switch, isOn: this.item.boolValue }).systemMaterial(controlMaterial())
+        Toggle({ type: ToggleType.Switch, isOn: this.item.boolValue }).systemMaterial(this.rowMaterial)
           .enabled(!this.item.readOnly)
           .onChange((on: boolean) => {
             // 同值回调来自宿主回显，跳过它以免复位后再写入用户覆盖。
@@ -687,10 +687,10 @@ export struct SettingRow {
             this.onToggleSetting(this.item.key, on);
           })
       } else if (this.item.kind === SettingKind.CHOICE) {
-        if (this.item.key === LINK_OPENING_KEY && !this.item.readOnly && this.item.choices.length > 0) {
+        if (this.item.key === LINK_OPENING_KEY && (this.preferenceRow || (!this.item.readOnly && this.item.choices.length > 0))) {
           if (this.preferenceRow) { this.LinkOpeningSelector() } else { this.LinkOpeningButton() }
         } else if (this.item.key === 'ui-chat.performanceUsage' &&
-          !this.item.readOnly && this.item.choices.length > 0) {
+          (this.preferenceRow || (!this.item.readOnly && this.item.choices.length > 0))) {
           if (this.preferenceRow) {
             this.PerformanceUsageSelector()
           } else {
@@ -698,7 +698,7 @@ export struct SettingRow {
               .key('desktopPerformanceUsage')
               .fontSize(Fs.SECONDARY)
               .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
-              .systemMaterial(controlMaterial())
+              .systemMaterial(this.rowMaterial)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText(this.labelOf(this.item))
               .accessibilityDescription(this.valueLabelOf(this.item))
@@ -724,7 +724,7 @@ export struct SettingRow {
           .borderRadius(Radius.M)
           // R56 R2-04：fields `.input` border-l4 / bg-layer-3；材质可用走 systemMaterial，缺失时显式 layer3 回退。
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
-          .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(controlMaterial())
+          .backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(this.rowMaterial)
           // WebUI 的 CHOICE 是贴着值框展开的 select；原生此前走居中 Sheet，离控件很远且层级突兀。
           .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
           // 只读/不可写/无可选项时与 Toggle 一致地禁用：不进 Tab 序列、不弹无效菜单（fields.tsx:86,104 disabled）。
@@ -751,7 +751,7 @@ export struct SettingRow {
         .padding({ left: 12, right: 12 })
         .borderRadius(Radius.M)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
-        .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(controlMaterial())
+        .backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(this.rowMaterial)
         // R13 R-03：Button 禁用态默认 0.4 会叠加手动 font_tertiary；WebUI `.input:disabled` 只换字色（fields.module.css:132-135）。
         .opacity(1)
         // 只读项禁用（不退化为可聚焦死按钮）；字段名/当前值语义与 CHOICE 同口径（fields.tsx:68,95-104）。
@@ -780,7 +780,7 @@ export struct SettingRow {
         .padding({ left: 12, right: 12 })
         .borderRadius(Radius.M)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
-        .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(controlMaterial())
+        .backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(this.rowMaterial)
         // R13 R-03：同 STRUCT，显式不透明以对齐 WebUI 禁用只换字色。
         .opacity(1)
         // 只读项禁用；补字段名与当前值语义（fields.tsx:68,95-104）。
@@ -808,6 +808,40 @@ export struct SettingRow {
       return `${copy.title}。${copy.description}`;
     }
     return `${this.item.label}。${this.localHintText(this.item)}`;
+  }
+
+  private watchSelectorWidth(): void {
+    if (!this.preferenceRow && !(this.desktopBusySend && this.item.key === 'ui-conversation.busyEnter')) { return; }
+    const media = this.getUIContext().getMediaQuery().matchMediaSync('(max-width: 767vp)');
+    this.selectorMedia = media;
+    this.onSelectorWidth(media);
+    media.on('change', this.onSelectorWidth);
+  }
+
+  private choiceWritable(value: string): boolean {
+    return this.item.hostWritable && !this.item.readOnly &&
+      this.item.choices.some((option: SettingChoice): boolean => option.value === value);
+  }
+
+  private selectorGutter(): number {
+    return this.narrowSelector ? 16 : 48;
+  }
+
+  private selectorWritable(): boolean {
+    if (!this.item.hostWritable || this.item.readOnly) { return false; }
+    if (this.item.key === 'ui-conversation.busyEnter') {
+      return this.item.choices.some((choice: SettingChoice): boolean => choice.value === 'queue' || choice.value === 'steer');
+    }
+    return this.item.choices.length > 0;
+  }
+
+  private selectorHover(hovered: boolean): void {
+    this.selectorHovered = hovered && this.selectorWritable();
+  }
+
+  private selectorFill(material: boolean): ResourceColor | undefined {
+    if (this.selectorHovered && this.selectorWritable()) { return $r('app.color.desktop_surface_hover'); }
+    return material ? undefined : $r('app.color.composer_selector_fill');
   }
 
   private resText(res: Resource): string {

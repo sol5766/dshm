@@ -257,21 +257,21 @@ const CHECKS = [
   // ── 市场详情头部（.crumb / .detailHead / Tag）──────────────────────────────────────────────
   {
     id: 'detail-crumb',
-    message: 'DesktopPluginMarketDetail：详情返回是 `.crumb` 形态（chevron-down 12px 旋转 90° + 12.5 tertiary 文案，gap 6），不丢 key/id',
+    message: 'DesktopPluginMarketDetail：详情返回是 `.crumb` 形态（chevron-down 12px 旋转 90° + 12.5 文案，图文同步切换 tertiary 与 primary，gap 6），不丢 key/id',
     verify: (s) => {
       const d = s.detail;
       return hasAll(d, [
         'Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {',
         'Row({ space: 6 })',
         'Image($r(\'app.media.dsh_queue_chevron_down_outline\')).width(12).height(12)',
-        '.rotate({ angle: 90 }).colorFilter($r(\'sys.color.font_tertiary\'))',
+        '.rotate({ angle: 90 }).colorFilter(this.pointer.crumbInk())',
         'Text($r(\'app.string.desktop_plugin_market_detail_back\')).fontSize(12.5) // token-exempt: WebUI .crumb 12.5',
-        '.fontColor($r(\'sys.color.font_tertiary\'))',
+        '.fontColor(this.pointer.crumbInk())',
         '.height(24).padding(0).borderRadius(Radius.XS)',
         '.key(DESKTOP_MARKET_DETAIL_BACK_ID)'
       ]);
     },
-    file: 'detail', from: '.rotate({ angle: 90 }).colorFilter($r(\'sys.color.font_tertiary\'))', to: '.colorFilter($r(\'sys.color.font_tertiary\'))'
+    file: 'detail', from: '.rotate({ angle: 90 }).colorFilter(this.pointer.crumbInk())', to: '.colorFilter(this.pointer.crumbInk())'
   },
   {
     id: 'detail-head-icon',

@@ -31,8 +31,11 @@
  *   node tools/check-ui-pane-models-r56.mjs --self-test
  *
  * 退出码：0 通过；1 基线判定失败；2 前置缺失；3 自检臂失败。
- * 不登记 gates.yml（本轮任务约定）。
+ * R91 同步检查模型状态、候选筛选和操作按钮。
  */
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +43,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   pane: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets',
+  head: 'entry/src/main/ets/view/DesktopModelProviderRowHead.ets',
   models: 'entry/src/main/ets/view/SettingsModels.ets',
   settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
   baseColor: 'entry/src/main/resources/base/element/color.json',
@@ -271,7 +275,7 @@ export function judge(data) {
     groupCard.includes("Text($r('app.string.desktop_settings_models_reasoning_hint'))") &&
     groupCard.includes(".focusBox(desktopFocusBox())"),
     '补充分组卡模型目录/选模型回调/展开折叠/焦点回退');
-  need('R2-08-REG', models.includes("import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';"),
+  need('R2-08-REG', models.includes("import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';"),
     'SettingsModels 缺少 DESKTOP_HAIRLINE_BORDER 导入');
 
   // ── R55-6：compat 镜像下 settings.models 仍原生承载 ───────────────────────
@@ -473,6 +477,108 @@ export function selfTest(data) {
   return bad > 0 ? 3 : 0;
 }
 
+function checkButtons(source) {
+  assert.ok(source.includes("Text($r('app.string.desktop_model_provider_row_credential_missing'))") &&
+    source.includes('.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)'), 'missing key visible label');
+  for (const [name, enabled, hover, token] of [
+    ['Edit', 'editReady', 'editHovered', 'desktop_surface_hover_solid'],
+    ['Remove', 'writable', 'removeHovered', 'desktop_surface_hover_danger']
+  ]) {
+    const button = source.split(".key('desktopModelProvider" + name + "-' + this.rowKey)")[1].split('\n          }')[0];
+    for (const expected of ['.height(28)', '.borderRadius(Radius.S)', '.padding({ left: 10, right: 10 })',
+      '.fontSize(Fs.CAPTION)', '.hoverEffect(HoverEffect.None)', '.stateEffect(false)',
+      '.enabled(this.' + enabled + ')', '.focusBox(desktopFocusBox()).focusOnTouch(false)']) {
+      assert.ok(button.includes(expected), name + ' missing ' + expected);
+    }
+    const color = button.match(/\.backgroundColor\((.+)\)/)[1];
+    const opacity = button.match(/\.opacity\((.+)\)/)[1];
+    const handler = button.match(/\.onHover\((.+)\)/)[1];
+    const State = runInNewContext(stripTypeScriptTypes('(class State { update(value: boolean) { (' +
+      handler + ')(value); } paint() {return [' + color + ', ' + opacity + '];} })'),
+    { Color: { Transparent: 'clear' }, $r: key => key });
+    const state = new State();
+    state[enabled] = true;
+    state.update(true);
+    assert.equal(state[hover], true);
+    assert.deepEqual([...state.paint()], ['app.color.' + token, 1], name + ' hover');
+    state[enabled] = false;
+    assert.deepEqual([...state.paint()], ['clear', 0.4], name + ' disabled under pointer');
+    state.update(false);
+    state[enabled] = true;
+    assert.deepEqual([...state.paint()], ['clear', 1], name + ' after exit');
+  }
+}
+
+function checkSearch(source) {
+  const search = source.split('TextInput({ text: this.candidateQuery')[1].split('.onChange(')[0];
+  for (const expected of ['.height(32).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)',
+    '.padding({ left: 10, right: 10 }).borderRadius(Radius.M)', 'desktop_surface_layer1',
+    'desktop_surface_label_primary', 'desktop_surface_label_tertiary', 'width: DESKTOP_HAIRLINE_BORDER',
+    "this.candidateFocused ?\n          $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4')",
+    '.onFocus((): void => { this.candidateFocused = true; })',
+    '.onBlur((): void => { this.candidateFocused = false; })', '.accessibilityText(']) {
+    assert.ok(search.includes(expected), 'candidate search missing ' + expected);
+  }
+}
+
+function checkProviders(source) {
+  assert.ok(source.includes('editable: provider !== DEEPSEEK_ACCOUNT_ROUTE && this.editingProvider !== provider,'));
+  assert.ok(source.includes('editReady: this.providerActionsReady()'));
+  assert.ok(source.includes('(this.nativeRow(provider)?.revision ?? -1) >= 0 && this.providerActionsReady()'));
+  const methods = ['providerActionsReady', 'providerGroups', 'providerCandidates', 'filteredCandidates'].map(name => {
+    const start = source.indexOf('private ' + name + '(');
+    assert.notEqual(start, -1, name);
+    return source.slice(start, source.indexOf('\n  }', start) + 4);
+  });
+  const catalog = ['', 'a-local', 'b', 'c-2', 'account', 'deepseek', 'a', 'B2'];
+  const Providers = runInNewContext(stripTypeScriptTypes('(class Providers { ' + methods.join('\n') + ' })'), {
+    SessionHub: { shared: () => ({ snapshot: () => ({ providerCatalog: catalog }) }) },
+    DEEPSEEK_ACCOUNT_ROUTE: 'account', DEEPSEEK_API_ROUTE: 'deepseek', DEEPSEEK_SETTINGS_NS: 'llm-deepseek'
+  });
+  const pane = new Providers();
+  pane.busyProviders = new Set();
+  pane.addProviderBusy = false;
+  assert.equal(pane.providerActionsReady(), true);
+  pane.busyProviders.add('saving');
+  assert.equal(pane.providerActionsReady(), false);
+  pane.busyProviders.clear();
+  pane.removalTarget = {};
+  assert.equal(pane.providerActionsReady(), false);
+  pane.removalTarget = undefined;
+  pane.addProviderBusy = true;
+  assert.equal(pane.providerActionsReady(), false);
+  pane.allGroups = [];
+  pane.models = ['c', 'a-remote', 'c'].map((provider, id) => ({ provider, id, providerName: 'title' + id }));
+  const groups = pane.providerGroups();
+  assert.deepEqual(Array.from(groups, entry => entry.provider), ['c', 'a-remote']);
+  assert.deepEqual(Array.from(groups[0].models, entry => entry.id), [0, 2]);
+  assert.equal(groups[0].providerName, 'title0');
+  assert.deepEqual([...pane.providerCandidates()], ['b', 'deepseek', 'B2']);
+  pane.allGroups = [{ title: 'llm-deepseek' }];
+  assert.deepEqual([...pane.providerCandidates()], ['b', 'B2']);
+  pane.candidateQuery = ' b ';
+  assert.deepEqual([...pane.filteredCandidates()], ['b', 'B2']);
+}
+
+function checkModelStates({ head, models }, selfTest) {
+  checkButtons(head);
+  checkSearch(models);
+  checkProviders(models);
+  if (selfTest) {
+    assert.throws(() => checkButtons(head.replace("Text($r('app.string.desktop_model_provider_row_credential_missing'))",
+      "Text('')")), /visible label/);
+    assert.throws(() => checkButtons(head.replace('desktop_surface_hover_solid', 'desktop_surface_hover')), /Edit hover/);
+    assert.throws(() => checkButtons(head.replace('this.writable && this.removeHovered', 'this.removeHovered')), /Remove disabled/);
+    assert.throws(() => checkSearch(models.replace('.height(32).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)',
+      '.height(36).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)')), /candidate search/);
+    assert.throws(() => checkSearch(models.replace('this.candidateFocused = false;', 'this.candidateFocused = true;')), /candidate search/);
+    assert.throws(() => checkProviders(models.replace('&& !this.addProviderBusy', '')), /true !== false/);
+    assert.throws(() => checkProviders(models.replace("configured.add(model.provider.split('-')[0]);",
+      "configured.add(model.provider);")), /deep-equal/);
+  }
+  console.log('PASS model provider actions, search focus, grouping and filtering');
+}
+
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   let data;
@@ -482,6 +588,7 @@ if (isMain) {
     console.error(`✗ ${e.message}`);
     process.exit(2);
   }
+  checkModelStates(data, process.argv.includes('--self-test'));
   const fails = judge(data);
   if (fails.length > 0) {
     for (const fail of fails) console.error('FAIL ' + fail);

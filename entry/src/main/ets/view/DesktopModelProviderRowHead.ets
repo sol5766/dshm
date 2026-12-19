@@ -1,5 +1,5 @@
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_RADIUS_XS } from '../desktop/DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_BADGE_LINE } from '../desktop/DesktopSurfaceTokens';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 export enum DesktopModelProviderBadge {
   NONE,
@@ -27,6 +27,9 @@ export struct DesktopModelProviderRowHead {
   @Prop removable: boolean = false;
   @Prop editing: boolean = false;
   @Prop writable: boolean = false;
+  @Prop editReady: boolean = true;
+  @State private editHovered: boolean = false;
+  @State private removeHovered: boolean = false;
   onEdit: () => void = (): void => {};
   onRemove: () => void = (): void => {};
 
@@ -54,6 +57,12 @@ export struct DesktopModelProviderRowHead {
         .accessibilityText(this.credential === DesktopModelProviderBadge.MISSING ?
           $r('app.string.desktop_model_provider_row_credential_missing') :
           $r('app.string.desktop_model_provider_row_credential_configured'))
+      if (this.credential === DesktopModelProviderBadge.MISSING) {
+        // 可见文字与圆点共用同一资源，读屏由圆点播报一次。
+        Text($r('app.string.desktop_model_provider_row_credential_missing'))
+          .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_state_error_primary'))
+          .accessibilityLevel('no').flexShrink(0)
+      }
     }
   }
 
@@ -61,11 +70,11 @@ export struct DesktopModelProviderRowHead {
     Row({ space: 10 }) {
       Row({ space: 6 }) {
         Text(this.label).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.font_primary')).flexShrink(1).maxLines(1)
+          .fontColor($r('app.color.desktop_surface_label_primary')).flexShrink(1).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.declared) {
           Text($r('app.string.desktop_model_provider_row_custom')).key('desktopModelProviderCustom-' + this.rowKey)
-            .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('sys.color.font_secondary')).flexShrink(0)
+            .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('app.color.desktop_surface_label_secondary')).flexShrink(0)
             .padding({ top: 1, bottom: 1, left: 6, right: 6 }).borderRadius(DESKTOP_RADIUS_XS)
             // WebUI `.rowTag`（ModelsSection.module.css:98-106）0.5px border-l3 → desktop_hairline_l3
             //（亮 #1F000000 / 暗 #29FFFFFF，与 desktop_chrome_divider 同值）。
@@ -80,11 +89,15 @@ export struct DesktopModelProviderRowHead {
           if (this.editable) {
             Button($r('app.string.desktop_model_provider_row_edit'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopModelProviderEdit-' + this.rowKey).height(28).borderRadius(Radius.S)
+              .key('desktopModelProviderEdit-' + this.rowKey).height(28)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
+              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_primary'))
+              .enabled(this.editReady).opacity(this.editReady ? 1 : 0.4)
+              .hoverEffect(HoverEffect.None).stateEffect(false)
+              .backgroundColor(this.editReady && this.editHovered ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+              .onHover((hovered: boolean): void => { this.editHovered = hovered; })
               // WebUI `.secondaryButton`（ModelsSection.module.css:185-190）：0.5px border-l3。
-              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).borderRadius(Radius.S)
               .accessibilityText($r('app.string.desktop_model_provider_row_edit_named', this.providerName()))
               .accessibilitySelected(this.editing).onClick(this.onEdit)
           }
@@ -93,6 +106,9 @@ export struct DesktopModelProviderRowHead {
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopModelProviderRemove-' + this.rowKey).height(28).borderRadius(Radius.S)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .hoverEffect(HoverEffect.None).stateEffect(false).opacity(this.writable ? 1 : 0.4)
+              .backgroundColor(this.writable && this.removeHovered ? $r('app.color.desktop_surface_hover_danger') : Color.Transparent)
+              .onHover((hovered: boolean): void => { this.removeHovered = hovered; })
               .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)
               // WebUI `.rowActions .dangerButton`（ModelsSection.module.css:204-219, 228-235）：
               // 12 号字、state-error-primary 墨色。

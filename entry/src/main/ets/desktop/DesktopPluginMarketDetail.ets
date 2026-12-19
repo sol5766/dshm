@@ -110,6 +110,40 @@ export function desktopMarketPresentedVersion(entry?: Object): string {
   return marketPresentedVersion(entry, marketVersions(entry))?.version ?? '';
 }
 
+// DiscoverSection.module.css 的面包屑只换前景，Button.module.css 仅 ghost 按下时切换底色。
+@Observed
+class MarketDetailPointer {
+  private hovered: string = '';
+  private pressed: string = '';
+
+  hover(key: string, entered: boolean): void {
+    if (entered) {
+      this.hovered = key;
+    } else {
+      if (this.hovered === key) { this.hovered = ''; }
+      if (this.pressed === key) { this.pressed = ''; }
+    }
+  }
+
+  touch(key: string, type: TouchType): void {
+    if (type === TouchType.Down) {
+      this.pressed = key;
+    } else if ((type === TouchType.Up || type === TouchType.Cancel) && this.pressed === key) {
+      this.pressed = '';
+    }
+  }
+
+  fill(key: string, enabled: boolean): ResourceColor {
+    if (!enabled) { return Color.Transparent; }
+    if (this.pressed === key) { return $r('app.color.desktop_surface_active'); }
+    return this.hovered === key ? $r('app.color.desktop_surface_hover') : Color.Transparent;
+  }
+
+  crumbInk(): ResourceColor {
+    return this.hovered === 'back' ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary');
+  }
+}
+
 @Component
 export struct DesktopMarketInstalledAction {
   @Prop entry?: Object = undefined;
@@ -126,6 +160,7 @@ export struct DesktopMarketInstalledAction {
   onUpdate: (version: string, spec: string) => void = (_version: string, _spec: string): void => {};
   onInstall: () => void = (): void => {};
 
+  @State private pointer: MarketDetailPointer = new MarketDetailPointer();
   @State private hintOpen: boolean = false;
 
   private label(): Resource {
@@ -151,7 +186,7 @@ export struct DesktopMarketInstalledAction {
   @Builder
   private BlockedHint() {
     Text($r('app.string.desktop_plugin_market_no_compatible', this.presentedVersion()?.runtime ?? ''))
-      .key(this.installKey + 'Hint').fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary')) // token-exempt: WebUI parity lineHeight
+      .key(this.installKey + 'Hint').fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_primary')) // token-exempt: WebUI parity lineHeight
       .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
       .backgroundColor($r('app.color.composer_selector_fill'))
   }
@@ -161,20 +196,32 @@ export struct DesktopMarketInstalledAction {
     if (target !== undefined) {
       // WebUI EntryAction > UpdateAction：outline sm（DiscoverSection.tsx:107-119）。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Text($r('app.string.desktop_plugin_maintenance_update_action')).fontSize(Fs.COMPACT)
+        Text($r('app.string.desktop_plugin_maintenance_update_action')).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_primary'))
       }.key(this.updateKey).height(28).borderRadius(Radius.S).padding({ left: 10, right: 10 }).enabled(this.canUpdate)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .accessibilityText($r('app.string.desktop_plugin_discover_update_title', this.title, target.version))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).fontSize(Fs.COMPACT)
+        .backgroundColor(this.pointer.fill('update', this.canUpdate))
+        .opacity(this.canUpdate ? 1 : 0.4)
+        .stateEffect(false).hoverEffect(HoverEffect.None)
+        .onHover((entered: boolean): void => { this.pointer.hover('update', entered); })
+        .onDisAppear((): void => { this.pointer.hover('update', false); })
+        .onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).type(ButtonType.Normal).fontSize(Fs.CAPTION)
     } else if (this.statusKind() !== 'not-installed') {
       // WebUI EntryAction > ghost 状态钮（已安装 / 有新版本 / 随 DSH 提供）。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Text(this.label()).fontSize(Fs.COMPACT)
+        Text(this.label()).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_primary'))
       }.key(this.installedKey).height(28).borderRadius(Radius.S).enabled(this.canOpen)
         .accessibilityText($r('app.string.desktop_plugin_discover_view_installed', this.title))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onClick(this.onOpenInstalled).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
+        .padding({ left: 10, right: 10 })
+        .backgroundColor(this.pointer.fill('installed', this.canOpen))
+        .opacity(this.canOpen ? 1 : 0.4)
+        .stateEffect(false).hoverEffect(HoverEffect.None)
+        .onHover((entered: boolean): void => { this.pointer.hover('installed', entered); })
+        .onTouch((event: TouchEvent): void => { this.pointer.touch('installed', event.type); })
+        .onDisAppear((): void => { this.pointer.hover('installed', false); })
+        .onClick(this.onOpenInstalled).fontSize(Fs.CAPTION)
     } else if (this.showInstall) {
       // WebUI EntryAction：未安装时显示「安装」outline；不兼容且无豁免时禁用并在无障碍名给出原因。
       if (this.canInstallPresented()) {
@@ -183,10 +230,16 @@ export struct DesktopMarketInstalledAction {
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).enabled(this.installEnabled)
           .accessibilityText($r('app.string.desktop_plugin_market_entry_install_title', this.title))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { if (this.installEnabled) { this.onInstall(); } }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
+          .fontColor($r('app.color.desktop_surface_label_primary'))
+          .backgroundColor(this.pointer.fill('install', this.installEnabled))
+          .opacity(this.installEnabled ? 1 : 0.4)
+          .stateEffect(false).hoverEffect(HoverEffect.None)
+          .onHover((entered: boolean): void => { this.pointer.hover('install', entered); })
+          .onDisAppear((): void => { this.pointer.hover('install', false); })
+          .onClick((): void => { if (this.installEnabled) { this.onInstall(); } }).fontSize(Fs.CAPTION)
       } else {
         // WebUI DiscoverSection.tsx:139-147：不兼容且无豁免时 outline sm 禁用「安装」，
-        // 外裹 Tooltip（noCompatibleVersion，delayMs 300 → 悬浮即出）。
+        // 禁用按钮不接收鼠标事件，由外层 Row 触发不兼容说明。
         Row() {
           Button($r('app.string.desktop_market_confirm_install'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key(this.installKey).height(28).borderRadius(Radius.S).padding({ left: 10, right: 10 })
@@ -194,15 +247,29 @@ export struct DesktopMarketInstalledAction {
             .accessibilityText($r('app.string.desktop_plugin_market_no_compatible',
             this.presentedVersion()?.runtime ?? ''))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onHover((hovered: boolean): void => { this.hintOpen = hovered; })
-            .bindPopup(this.hintOpen, {
-              builder: (): void => { this.BlockedHint(); }, placement: Placement.Bottom, enableArrow: true,
-              autoCancel: false, focusable: false, mask: false
-            })
-            .hoverEffect(HoverEffect.None).fontSize(Fs.COMPACT)
-        }
+            .fontColor($r('app.color.desktop_surface_label_primary')).fontSize(Fs.CAPTION)
+            .opacity(0.5).backgroundColor(this.pointer.fill('blocked', true)).stateEffect(false).hoverEffect(HoverEffect.None)
+        }.onHover((hovered: boolean): void => { this.hoverBlocked(hovered); })
+          .onDisAppear((): void => { this.hoverBlocked(false); })
+          .bindPopup(this.hintOpen, {
+            builder: (): void => { this.BlockedHint(); }, placement: Placement.Bottom, enableArrow: true,
+            autoCancel: false, focusable: false, mask: false
+          })
       }
     }
+  }
+
+  private hintTimer: number = -1;
+
+  private hoverBlocked(inside: boolean): void {
+    this.pointer.hover('blocked', inside);
+    if (this.hintTimer !== -1) { clearTimeout(this.hintTimer); this.hintTimer = -1; }
+    if (!inside) { this.hintOpen = false; return; }
+    // DiscoverSection 的 aria-disabled 保留悬停底色，说明延时 300ms。
+    this.hintTimer = setTimeout((): void => {
+      this.hintTimer = -1;
+      this.hintOpen = true;
+    }, 300);
   }
 
   build() {
@@ -236,6 +303,7 @@ export struct DesktopPluginMarketDetail {
   onUpdate: (name: string, version: string, spec: string) => void =
     (_name: string, _version: string, _spec: string): void => {};
 
+  @State private pointer: MarketDetailPointer = new MarketDetailPointer();
   @State private markdown: string = '';
   /** Host detail-document id (`PluginDetail.document`), needed for relative images beside the document. */
   @State private documentId: string = '';
@@ -436,8 +504,8 @@ export struct DesktopPluginMarketDetail {
     Row({ space: 8 }) {
       Column({ space: 2 }) {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
-          Text(row.version).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI .strong 14/20/500
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          Text(row.version).fontColor($r('app.color.desktop_surface_label_primary')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI .strong 14/20/500
             .fontWeight(FontWeight.Medium)
           if (row.version === getString(this.entry, 'defaultVersion')) {
             this.VersionTag($r('app.string.desktop_plugin_market_version_recommended'), 'info')
@@ -456,11 +524,11 @@ export struct DesktopPluginMarketDetail {
         if (row.compatible) {
           if (this.marketDate(row.publishTimestamp, false) !== '') {
             Text(this.marketDate(row.publishTimestamp, false)).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .meta 12/18
-              .fontColor($r('sys.color.font_tertiary')).width('100%')
+              .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
           }
         } else {
           Text(this.versionMeta(row)).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .meta 12/18
-            .fontColor($r('sys.color.font_tertiary')).width('100%')
+            .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
         }
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       if (marketInstallable(row) && row.update) {
@@ -481,14 +549,38 @@ export struct DesktopPluginMarketDetail {
   }
 
   @Builder
+  private VersionList(versions: DesktopMarketDetailVersion[]) {
+    if (versions.length > 0) {
+      Column({ space: 12 }) {
+        Text($r('app.string.desktop_plugin_market_detail_versions')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: .sectionTitle 14/20
+          .fontWeight(FontWeight.Medium)
+        Column() {
+          ForEach(versions, (row: DesktopMarketDetailVersion): void => {
+            this.Version(row)
+          }, (row: DesktopMarketDetailVersion): string =>
+            `${row.version}:${row.spec}:${row.registry}:${row.compatible}:${row.exempted}:${row.runtime}:${row.requiredRuntime}:${row.update}:${row.publishTimestamp}`)
+        }.width('100%')
+      }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 })
+        .accessibilityGroup(true)
+        .accessibilityText($r('app.string.desktop_plugin_market_detail_versions_label', this.title()))
+    }
+  }
+
+  @Builder
   private MarketVersionButton(label: Resource, key: string, aria: Resource, onTap: () => void) {
     Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })
       .key(key).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+      .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_primary'))
       .enabled(!this.busy)
       .accessibilityText(aria)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .onClick(onTap).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal)
+      .backgroundColor(this.pointer.fill(key, !this.busy))
+      .opacity(!this.busy ? 1 : 0.4)
+      .stateEffect(false).hoverEffect(HoverEffect.None)
+      .onHover((entered: boolean): void => { this.pointer.hover(key, entered); })
+      .onTouch((event: TouchEvent): void => { this.pointer.touch(key, event.type); })
+      .onDisAppear((): void => { this.pointer.hover(key, false); })
+      .onClick(onTap).type(ButtonType.Normal)
   }
 
   @Builder
@@ -528,17 +620,20 @@ export struct DesktopPluginMarketDetail {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
-            .rotate({ angle: 90 }).colorFilter($r('sys.color.font_tertiary'))
+            .rotate({ angle: 90 }).colorFilter(this.pointer.crumbInk())
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
           Text($r('app.string.desktop_plugin_market_detail_back')).fontSize(12.5) // token-exempt: WebUI .crumb 12.5
-            .fontColor($r('sys.color.font_tertiary'))
+            .fontColor(this.pointer.crumbInk())
         }
       }.key(DESKTOP_MARKET_DETAIL_BACK_ID)
         .id(DESKTOP_MARKET_DETAIL_BACK_ID)
         .height(24).padding(0).borderRadius(Radius.XS)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .backgroundColor(Color.Transparent).stateEffect(false).hoverEffect(HoverEffect.None)
+        .onHover((entered: boolean): void => { this.pointer.hover('back', entered); })
+        .onDisAppear((): void => { this.pointer.hover('back', false); })
         .onClick(this.onBack)
-        .onKeyEvent((event: KeyEvent): boolean => this.onBackKey(event)).hoverEffect(HoverEffect.Auto)
+        .onKeyEvent((event: KeyEvent): boolean => this.onBackKey(event))
       // WebUI `DiscoverSection.tsx:258-268` `.detailHead`：48×48 图标框（border 0.5 border-l3、radius-lg）
       // + 标题行（20/28/500 标题 + Tag neutral 版本号，gap 8 可换行）+ meta 12/18 + EntryAction。
       Row({ space: 14 }) {
@@ -609,7 +704,12 @@ export struct DesktopPluginMarketDetail {
             .borderRadius(Radius.S).fontSize(Fs.CAPTION)
             .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.readDocument(true); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.readDocument(true); })
+            .fontColor($r('app.color.desktop_surface_label_primary'))
+            .backgroundColor(this.pointer.fill('retry', true))
+            .stateEffect(false).hoverEffect(HoverEffect.None)
+            .onHover((entered: boolean): void => { this.pointer.hover('retry', entered); })
+            .onDisAppear((): void => { this.pointer.hover('retry', false); })
         }.width('100%').key('desktopPluginMarketDetailProblem').alignItems(VerticalAlign.Center)
       } else if (this.markdown) {
         Column() {
@@ -617,18 +717,7 @@ export struct DesktopPluginMarketDetail {
             detailImageLoader: this.detailImageLoader }).key('desktopPluginMarketDetailMarkdown')
         }.width('100%').accessibilityText($r('app.string.desktop_plugin_document_title'))
       }
-      if (marketVersions(this.entry).length > 0) {
-        Column({ space: 12 }) {
-          Text($r('app.string.desktop_plugin_market_detail_versions')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: .sectionTitle 14/20
-            .fontWeight(FontWeight.Medium)
-          ForEach(marketVersions(this.entry), (row: DesktopMarketDetailVersion): void => {
-            this.Version(row)
-          }, (row: DesktopMarketDetailVersion): string =>
-            `${row.version}:${row.spec}:${row.registry}:${row.compatible}:${row.exempted}:${row.runtime}:${row.requiredRuntime}:${row.update}:${row.publishTimestamp}`)
-        }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 })
-          .accessibilityGroup(true)
-          .accessibilityText($r('app.string.desktop_plugin_market_detail_versions_label', this.title()))
-      }
+      this.VersionList(marketVersions(this.entry))
       Column({ space: 12 }) {
         Text($r('app.string.desktop_plugin_source_title')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: .sectionTitle 14/20
           .fontWeight(FontWeight.Medium)

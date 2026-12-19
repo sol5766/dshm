@@ -26,6 +26,9 @@
  * 退出码：0 通过；1 判定失败；3 前置文件缺失。
  */
 import { readFileSync, existsSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
+import { buttonChains } from './check-plugin-focus-batch-r24.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -83,7 +86,97 @@ function checkNoticeCard(source, label, anchor) {
     label + '：提示条正文必须是 12/18（.notice{font-size:12;line-height:18}）');
 }
 
+// DiscoverSection.module.css (.crumb, .blocked, .versions) and Button.module.css (.sm, .ghost, .outline).
+function checkMarketActions(detail) {
+  const actions = buttonChains(detail).map(chain => chain.text);
+  const version = block(detail, 'private Version(row:');
+  expect(version.includes('main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8)') &&
+    version.includes(".padding({ top: 8, bottom: 8 })") &&
+    version.includes(".fontColor($r('app.color.desktop_surface_label_tertiary'))"),
+    '版本行换行间距、纵向留白或副标题色偏离 DiscoverSection.module.css');
+  const action = anchor => actions.find(text => text.includes(anchor)) ?? '';
+  const crumb = action('.key(DESKTOP_MARKET_DETAIL_BACK_ID)');
+  expect(crumb.includes('.colorFilter(this.pointer.crumbInk())') &&
+    crumb.includes('.fontColor(this.pointer.crumbInk())') && crumb.includes('.backgroundColor(Color.Transparent)') &&
+    crumb.includes("this.pointer.hover('back', entered)"), '市场详情面包屑悬停只切换图标与文字的前景色');
+  expect(actions.length === 7 && actions.every(text => text.includes('.stateEffect(false).hoverEffect(HoverEffect.None)')),
+    '市场动作需禁用系统默认灰色覆盖');
+  for (const text of actions.filter(text => text !== crumb)) {
+    expect(text.includes('.height(28)') && text.includes('.borderRadius(Radius.S)') &&
+      text.includes('.padding({ left: 10, right: 10 })') && text.includes('.fontSize(Fs.CAPTION)') &&
+      !text.includes('.fontSize(Fs.COMPACT)') && text.includes(".fontColor($r('app.color.desktop_surface_label_primary'))"),
+      '市场小号操作按钮应为 28 高、12 字号、左右 10 内边距、sm 圆角');
+  }
+  for (const [anchor, key, enabled, ghost] of [
+    ['.key(this.updateKey)', "'update'", 'this.canUpdate', false],
+    ['.key(this.installedKey)', "'installed'", 'this.canOpen', true],
+    ['.enabled(this.installEnabled)', "'install'", 'this.installEnabled', false],
+    ['.key(key)', 'key', '!this.busy', true],
+    [".key('desktopPluginMarketDetailRetry')", "'retry'", 'true', false]
+  ]) {
+    const text = action(anchor);
+    expect(text.includes('this.pointer.fill(' + key + ', ' + enabled + ')') &&
+      text.includes('this.pointer.hover(' + key + ', entered)') &&
+      text.includes('this.pointer.hover(' + key + ', false)') &&
+      text.includes('this.pointer.touch(' + key + ', event.type)') === ghost &&
+      (enabled === 'true' || text.includes('.opacity(' + enabled + ' ? 1 : 0.4)')),
+      '市场按钮 hover / active / disabled 状态不完整 ' + anchor);
+  }
+  expect(action('.enabled(false)').includes('.opacity(0.5)') &&
+    action('.enabled(false)').includes("this.pointer.fill('blocked', true)") &&
+    !action('.enabled(false)').includes('.onClick(') &&
+    detail.includes('}.onHover((hovered: boolean): void => { this.hoverBlocked(hovered); })') &&
+    detail.includes('.onDisAppear((): void => { this.hoverBlocked(false); })'),
+    '兼容限制安装按钮应半透明，悬停说明由外层触发');
+  expect(/Column\(\)\s*\{\s*ForEach\(versions,/.test(block(detail, 'private VersionList(')),
+    '版本列表的标题间距不能插入版本行之间');
+
+  // Run the actual pointer state transitions including a late leave from a sibling row.
+  const TouchType = { Down: 0, Up: 1, Cancel: 2, Move: 3 };
+  const body = block(detail, 'class MarketDetailPointer');
+  if (!body) { expect(false, '缺少市场按钮交互状态'); return; }
+  const pointer = runInNewContext(stripTypeScriptTypes('new (class MarketDetailPointer ' + body + ')()'),
+    { TouchType, Color: { Transparent: 'transparent' }, $r: name => name });
+  const timers = new Map();
+  const hint = runInNewContext(stripTypeScriptTypes('new (class { hoverBlocked(inside: boolean) ' +
+    block(detail, 'private hoverBlocked(') + ' })()'), {
+    setTimeout(fn, ms) { timers.set(1, { fn, ms }); return 1; },
+    clearTimeout(id) { timers.delete(id); }
+  });
+  Object.assign(hint, { pointer, hintTimer: -1, hintOpen: false });
+  hint.hoverBlocked(true);
+  expect(pointer.fill('blocked', true) === 'app.color.desktop_surface_hover' &&
+    !hint.hintOpen && timers.get(1)?.ms === 300, '禁装提示须延迟，悬停底色须即时响应');
+  hint.hoverBlocked(false);
+  expect(timers.size === 0 && !hint.hintOpen, '移出不能留下说明计时器');
+  hint.hoverBlocked(true);
+  timers.get(1)?.fn();
+  expect(hint.hintOpen, '兼容性提示未展开');
+  hint.hoverBlocked(false);
+  expect(!hint.hintOpen, '兼容性提示未关闭');
+  pointer.hover('back', true);
+  expect(pointer.crumbInk() === 'app.color.desktop_surface_label_primary', '面包屑 hover 颜色错误');
+  pointer.hover('version', true);
+  pointer.hover('back', false);
+  expect(pointer.crumbInk() === 'app.color.desktop_surface_label_tertiary' &&
+    pointer.fill('version', true) === 'app.color.desktop_surface_hover', '迟到的离开事件清除了另一项悬停');
+  pointer.touch('version', TouchType.Down);
+  pointer.touch('version', TouchType.Move);
+  expect(pointer.fill('version', true) === 'app.color.desktop_surface_active' &&
+    pointer.fill('version', false) === 'transparent' && pointer.fill('other', true) === 'transparent',
+    '按下反馈应限于当前可操作项');
+  pointer.touch('version', TouchType.Cancel);
+  expect(pointer.fill('version', true) === 'app.color.desktop_surface_hover', '取消按压应恢复悬停');
+  pointer.touch('version', TouchType.Down);
+  pointer.touch('version', TouchType.Up);
+  expect(pointer.fill('version', true) === 'app.color.desktop_surface_hover', '松开按压应恢复悬停');
+  pointer.touch('version', TouchType.Down);
+  pointer.hover('version', false);
+  expect(pointer.fill('version', true) === 'transparent', '离开应清除悬停与按下');
+}
+
 function checkVisuals(sources) {
+  checkMarketActions(sources.detail);
   checkNoticeCard(sources.compat, 'DesktopPluginCompatibilityNotice', 'build()');
 
   const note = block(sources.confirm, 'private Note(');
@@ -236,6 +329,10 @@ for (const [label, file] of Object.entries(FILES)) {
 
 const read = (file) => readFileSync(file, 'utf8');
 const sources = checkAll(read);
+if (errors.length) {
+  for (const message of errors) console.error('  ✗ ' + message);
+  process.exit(1);
+}
 
 if (process.argv.includes('--self-test')) {
   const mutations = [];
@@ -252,6 +349,21 @@ if (process.argv.includes('--self-test')) {
     mutations.push(name);
   };
 
+  for (const [name, before, after] of [
+    ['面包屑不换图标颜色', '.colorFilter(this.pointer.crumbInk())', '.colorFilter(Color.Black)'],
+    ['版本行间距多 12', 'Column() {\n          ForEach(versions,', 'Column({ space: 12 }) {\n          ForEach(versions,'],
+    ['禁装按钮漏悬停底', "this.pointer.fill('blocked', true)", 'Color.Transparent'],
+    ['禁装提示无延迟', '}, 300);', '}, 0);'],
+    ['移出后提示仍会展开', 'clearTimeout(this.hintTimer);', ''],
+    ['禁装颜色混用', '.opacity(0.5)', '.opacity(0.4)'],
+    ['忙时仍有悬停', 'if (!enabled) { return Color.Transparent; }', ''],
+    ['版本行换行间距压缩', 'main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8)', 'main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4)'],
+    ['松开后保留按下', 'type === TouchType.Up || ', ''],
+    ['取消后保留按下', ' || type === TouchType.Cancel', ''],
+    ['版本操作丢失按下', 'this.pointer.touch(key, event.type)', '']
+  ]) {
+    run(name, file => file === FILES.detail ? mutate('detail', before, after) : read(file));
+  }
   run('提示条去掉 warn 底色', (file) => file === FILES.compat ?
     mutate('compat', "backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", "backgroundColor($r('app.color.workspace_panel'))") : read(file));
   run('提示条改成裸文本外距', (file) => file === FILES.confirm ?
@@ -283,14 +395,7 @@ if (process.argv.includes('--self-test')) {
     : read(file));
   run('槽位可达性缺失', (file) => file === FILES.pane ?
     mutate('pane', 'DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION', 'DESKTOP_PLUGIN_MANAGER_SLOT_ITEM', true) : read(file));
-  errors.length = 0;
-  checkAll(read);
   console.log('插件面视觉 / 性能 / 槽位门禁 self-test 通过（' + mutations.length + ' 个变异体均判红）。');
 } else {
-  if (errors.length > 0) {
-    for (const message of errors) { console.error('  ✗ ' + message); }
-    console.error('插件面视觉 / 性能 / 槽位门禁失败（' + errors.length + ' 项）。');
-    process.exit(1);
-  }
   console.log('插件面视觉 / 性能 / 槽位门禁通过：提示条 / 弹层宽度与圆角 / 页内距 / 卡片 hover / 版本图标 / 性能约束 / plugins.* 可达性。');
 }

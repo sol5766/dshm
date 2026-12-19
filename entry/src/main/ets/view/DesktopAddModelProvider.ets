@@ -42,7 +42,7 @@ export struct DesktopAddModelProvider {
   @State private customVisited: boolean = false;
   @State private hoveredMode: string = '';
   @State private cancelHovered: boolean = false;
-
+  @State private addHovered: boolean = false;
   aboutToAppear(): void { this.syncVisits(); }
 
   private activeMode(): DesktopAddModelProviderMode {
@@ -240,8 +240,13 @@ export struct DesktopAddModelProvider {
             Text($r('app.string.desktop_model_add_entry')).fontSize(Fs.SECONDARY).lineHeight(22)
               .fontColor($r('sys.color.font_primary'))
           }
-        }.key('desktopModelAddProvider').id('desktopModelAddProvider').width('100%').height(44).borderRadius(Radius.XL)
-          .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') })
+        }.key('desktopModelAddProvider').id('desktopModelAddProvider').width('100%').height(44)
+          .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') }).borderRadius(Radius.XL)
+          .stateEffect(false).hoverEffect(HoverEffect.None)
+          .backgroundColor(this.addHovered && this.openEnabled() ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .opacity(this.openEnabled() ? 1 : 0.4)
+          .onHover((inside: boolean): void => { this.addHovered = inside; })
+          .onDisAppear((): void => { this.addHovered = false; })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.openEnabled()).onClick((): void => { this.open(); }).fontSize(Fs.SECONDARY)
       }

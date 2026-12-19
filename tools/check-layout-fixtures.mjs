@@ -31,7 +31,21 @@ import { runInNewContext } from 'node:vm';
 import { devecoRootCandidates } from './lib/deveco-home.mjs';
 
 const ROOT = process.cwd();
-const WORK = join(ROOT, 'dist', 'layout-fixtures');
+// 仅改编译副本。负测中断时，工程里的 ArkTS 源码和正常 fixture 输出都不受影响。
+const mutation = process.argv.find(arg => arg.startsWith('--piai-mutation='))?.split('=')[1];
+const WORK = join(ROOT, 'dist', mutation ? 'layout-fixtures-piai-negative' : 'layout-fixtures');
+
+function mutateProvider(source) {
+  const variants = new Map([
+    ['key', ["return `${route.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`;", "return 'WRONG_KEY';"]],
+    ['url', ['export function isHttpUrl(value: string): boolean {', '$& return true;']],
+    ['empty', ['if (models.length === 0) {', 'if (false) {']],
+    ['index', ["return ['providers', route, 'models'];", "return ['providers', route, 'models', '0'];"]]
+  ]);
+  const pair = variants.get(mutation);
+  if (!pair || source.split(pair[0]).length !== 2) throw Error('模型负测缺少唯一锚点 ' + mutation);
+  return source.replace(pair[0], pair[1]);
+}
 const SRC = join(WORK, 'src');
 const OUT = join(WORK, 'out');
 
@@ -154,7 +168,11 @@ function buildAndLoad() {
       process.exit(2);
     }
     const to = join(SRC, rel.split('/').pop().replace(/\.ets$/, '.ts'));
-    cpSync(from, to);
+    if (mutation && rel.endsWith('/PiAiProviders.ets')) {
+      writeFileSync(to, mutateProvider(readFileSync(from, 'utf8')), 'utf8');
+    } else {
+      cpSync(from, to);
+    }
     tsFiles.push(to);
   }
   const globals = join(SRC, 'globals.d.ts');
