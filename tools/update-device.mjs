@@ -53,6 +53,7 @@ import {
   resolveDevecoRoot,
 } from './lib/deveco-home.mjs'
 import { listTargets, probeHdc, resolveHdc, runHdc } from './lib/hdc-client.mjs'
+import { installationVerdict, verifyInstalledApp } from './lib/device-install-result.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)) // tools/.. = 仓库根
 const SELF = fileURLToPath(import.meta.url)
@@ -505,15 +506,17 @@ function readZipEntryText(zipPath, entryName) {
   }
 }
 
+let expectedApp
 let hapDebug = null
 try {
   const mjText = readZipEntryText(OPT.hap, 'module.json')
   if (mjText !== null) {
+    expectedApp = JSON.parse(mjText).app
     const mDebug = mjText.match(/"debug"\s*:\s*(true|false)/)
     if (mDebug) hapDebug = mDebug[1] === 'true'
   }
 } catch (e) {
-  Info(`读包内 module.json 失败（${e && e.message ? e.message : e}）—— 第 8 步判据按从严处理`)
+  Info(`读包内 module.json 失败（${e && e.message ? e.message : e}）—— 无法核验身份，停止安装`)
 }
 if (hapDebug === null) {
   Info('包形态：未知（第 8 步 exec 判据按「逐项全 ok」从严）')
@@ -523,45 +526,24 @@ if (hapDebug === null) {
 
 // ── 5) 覆盖安装（唯一的装机动作）─────────────────────────────────────────
 Step(5, '覆盖安装（hdc install -r —— 保留用户数据）')
-// 【为什么不能只看 `successfully`（2026-10-10 真机踩到）】`hdc install -r` 会**偶发回空输出**：
-// 现场得到空串 ⇒ 旧判据「不含 successfully」当场判「安装失败」，可手动重跑同一条命令却
-// `rc=0` + `install bundle successfully`（`docs/143` §7）。
-// ⇒ 判据改三态：含 successfully ⇒ ok；含 fail ⇒ fail；**回空**（既非成功也非失败）⇒ 重跑一次，
-//    仍空就改用 `bm dump` 的 `updateTime` 正面判定（那是安装/更新时刻的毫秒数，变了=这次真装上去了）。
-function BundleUpdateTime() {
-  const dump = shell(`bm dump -n ${bundle}`)
-  const m = dump.match(/"updateTime"\s*:\s*(\d+)/)
-  return m ? m[1] : ''
-}
-const before = BundleUpdateTime()
+if (!expectedApp || expectedApp.bundleName !== bundle || !expectedApp.versionName ||
+    !Number.isInteger(expectedApp.versionCode)) fail('HAP 身份或版本不完整，停止安装')
+// HSP 单独成功也会改变 updateTime。不能用时间戳或单条成功消息掩盖 HAP 失败。
 const installArgs = ['install', '-r', '-p', OPT.hap, OPT.hsp]
 let installOut = runHdc(hdcPath, OPT.target, installArgs)
-let out = (installOut.stdout + installOut.stderr).trim()
-let verdict = 'unknown'
-if (/successfully/.test(out)) { verdict = 'ok' }
-else if (/fail/i.test(out)) { verdict = 'fail' }
-else {
-  Info(`hdc install -r 回空/无法判读（原文：'${out}'）⇒ 重跑一次`)
+if (installationVerdict(installOut) === 'unknown') {
+  Info('hdc install -r 未返回明确结果，重试一次')
   installOut = runHdc(hdcPath, OPT.target, installArgs)
-  out = (installOut.stdout + installOut.stderr).trim()
-  if (/successfully/.test(out)) { verdict = 'ok' }
-  else if (/fail/i.test(out)) { verdict = 'fail' }
-  else {
-    const after = BundleUpdateTime()
-    if (before !== '' && after !== '' && after !== before) {
-      verdict = 'ok'
-      Info(`两次输出都判不出来，但 bm dump 的 updateTime 已变（${before} → ${after}）⇒ 认定安装成功`)
-    }
-  }
 }
-if (verdict !== 'ok') {
-  Bad(`安装失败（判读=${verdict}），原始输出：`)
-  console.log(out)
-  console.log('')
-  Note('若报签名冲突（signature verification failed）：')
-  Note('    · 先问用户，不要自行卸载')
-  Note('    · 确需卸载时用 hdc uni' + 'nstall -k，且卸载后立即验证数据仍在')
-  fail('安装失败')
+if (installationVerdict(installOut) !== 'ok') {
+  Bad('覆盖安装未成功，HSP 和 HAP 可能处于不同版本')
+  console.log(installOut.stdout, installOut.stderr, installOut.error ?? '')
+  fail('安装失败，请核对签名、Profile 和权限，保留应用数据')
+}
+try {
+  verifyInstalledApp(shell(`bm dump -n ${bundle}`), expectedApp)
+} catch (error) {
+  fail(`覆盖安装后应用身份或版本核验失败：${error.message}`)
 }
 Ok('覆盖安装成功')
 

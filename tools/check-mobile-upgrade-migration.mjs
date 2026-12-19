@@ -128,8 +128,12 @@ mustContain(cmake, 'vendor/node-addon-system/flock.c',
   'HSP 使用仓库内固定版本的 flock 源');
 mustNotContain(cmake, 'file(GLOB DSHM_CORE_SYSTEM_DIRS', 'HSP 不再依赖 dist/core/work 的 glob');
 mustNotContain(cmake, 'dist/core/work/__missing__', '不再以 __missing__ 路径静默降级');
-mustContain(cmake, 'add_library(system MODULE ${SYSTEM_ADDON_SRC})',
-  'CMake 明确构建 system 模块 → libsystem.so');
+// The system module now includes the storage authority alongside flock.c.
+const systemSources = cmake.replace(/#.*$/gm, '')
+  .match(/\badd_library\s*\(\s*system\s+MODULE\s+([^)]*)\)/)?.[1].trim().split(/\s+/) ?? [];
+for (const source of ['${SYSTEM_ADDON_SRC}', 'storage-authority/node_authority.c', 'storage-authority/DshAuthority.cpp']) {
+  check(systemSources.includes(source), 'CMake system 模块包含 ' + source);
+}
 check((cmake.match(/message\(FATAL_ERROR/g) ?? []).length >= 2,
   '源或 libnode 缺失时构建立即失败');
 mustContain(flock, 'NAPI_MODULE_INIT()', 'vendored flock 是完整 Node-API 模块');

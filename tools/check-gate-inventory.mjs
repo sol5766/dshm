@@ -92,7 +92,6 @@ export const EXCLUDED = {
   'tools/check-standard-run-code.mjs': '主跑 rc=1（当前树未通过）',
   'tools/check-store-readiness.mjs': '主跑 rc=1（当前树未通过）',
   'tools/check-theme-write-queue.mjs': '主跑 rc=1、自检 rc=1',
-  'tools/check-toolchain-sign.mjs': '检查 gitignore 的 hostruntime resfile/toolchain 归档',
   'tools/check-two-project-parity.mjs': '需要项目参数（无 arg 时 rc=2）',
   'tools/check-uml-resources.mjs': '主跑 rc=1（当前树未通过）',
   'tools/check-undici-shim-exports.mjs': '扫 dist/core 核心树与已装插件的 undici import',
@@ -112,7 +111,20 @@ export function parseSteps(yamlText) {
     let run = null;
     for (let j = i + 1; j < Math.min(i + 5, lines.length); j += 1) {
       const runMatch = /^\s*run:\s*(.+?)\s*$/.exec(lines[j]);
-      if (runMatch !== null) { run = runMatch[1]; break; }
+      if (runMatch !== null) {
+        run = runMatch[1];
+        if (/^[|>][+-]?$/.test(run)) {
+          const indent = lines[j].search(/\S/);
+          const body = [];
+          for (const line of lines.slice(j + 1)) {
+            if (!line.trim()) continue;
+            if (line.search(/\S/) <= indent) break;
+            if (!line.trimStart().startsWith('#')) body.push(line.trim());
+          }
+          run = body.join(run.startsWith('>') ? ' ' : '\n');
+        }
+        break;
+      }
       if (/^\s*- name:/.test(lines[j])) break;
     }
     steps.push({ line: i + 1, name: nameMatch[1], run });
@@ -201,6 +213,29 @@ function runSelfTest() {
   const baseScripts = ['tools/check-a.mjs', 'tools/check-b.mjs'];
   const alwaysExists = () => true;
   const arms = [
+    {
+      name: '多行命令登记全部脚本，跳过注释并在同级字段停止',
+      expectProblems: 0,
+      input: {
+        yamlText: [
+          '  - name: group',
+          '    run: |',
+          '      node tools/check-a.mjs',
+          '',
+          '      # node tools/missing.mjs',
+          '      node tools/check-b.mjs',
+          '    env:',
+          '      EXAMPLE: node tools/missing.mjs',
+          '  - name: folded',
+          '    run: >-',
+          '      node',
+          '      tools/check-c.mjs',
+        ].join('\n'),
+        exists: rel => rel !== 'tools/missing.mjs',
+        checkScripts: [...baseScripts, 'tools/check-c.mjs'],
+        excluded: {},
+      },
+    },
     {
       name: '基线',
       expectProblems: 0,
