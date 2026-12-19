@@ -650,6 +650,7 @@ function createFakeEnv() {
 			return root;
 		},
 		detach(el) {
+			if (el === rootRef) rootRef = null;
 			if (el.parentNode) el.parentNode.removeChild(el);
 			el.isConnected = false;
 			return el;
@@ -1414,7 +1415,7 @@ function bootClient(env) {
 			entriesOfSlot: (name) => (name === 'settings.section' ? rows : []),
 			subscribe: () => () => {},
 			inject: (_name, register) => register(),
-			register: (entry) => { panel = { key: entry.key }; return () => {}; }
+			register: (entry, render) => { if (entry.name === 'main') panel = { key: entry.key, render }; return () => {}; }
 		},
 		layout: { selectPanel: (id) => { active = id; } }
 	};
@@ -1445,6 +1446,52 @@ function bootClient(env) {
 	vm.runInNewContext(CLIENT, sandbox, { timeout: 5000 });
 	apply(ctx);
 	return { api: sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, sandbox, ctx, cleanups, panel, getActive: () => active };
+}
+
+function testRootLifecycle() {
+	const env = createFakeEnv();
+	const { panel, api } = bootClient(env);
+	const ref = panel.render({}).props.ref;
+	assert.equal(typeof ref, 'function');
+	assert.equal(panel.render({}).props.ref, ref, '普通重渲染不应重置根');
+	assert.equal(api.compatSubscribe({ surfaceId: 'settings:late', generation: 3 }).status, 'loading');
+	const mount = label => {
+		const root = env.setRoot(env.el('div', {}, [env.el('button', {}, [label])]));
+		ref(root);
+		return root;
+	};
+	const first = mount('First');
+	env.runRaf();
+	assert.equal(env.pushed.at(-1).nodes[0].label, 'First');
+	const firstId = env.pushed.at(-1).nodes[0].id;
+	env.resetCounters();
+	env.detach(first);
+	ref(null);
+	const next = mount('Second');
+	assert.equal(env.counters.queries, 0, 'ref 回调只标脏，不同步查询 DOM');
+	assert.equal(api.compatAction({ type: 'click', nodeId: firstId, seq: 9 }).reason, 'stale-node');
+	env.runRaf();
+	assert.equal(env.getActiveObservers().length, 1);
+	assert.equal(env.getActiveObservers()[0].target, next);
+	env.triggerMutations(first);
+	assert.equal(env.getPending(), 0);
+	next.childNodes[0].textContent = 'Updated';
+	env.triggerMutations(next);
+	env.runTimers();
+	assert.equal(env.pushed.at(-1).type, 'patch');
+	assert.equal(env.pushed.at(-1).upserts[0].label, 'Updated');
+	env.detach(next);
+	ref(null);
+	env.runRaf();
+	assert.equal(env.pushed.at(-1).status, 'loading');
+	mount('Third');
+	env.runRaf();
+	assert.equal(env.pushed.at(-1).type, 'tree');
+	assert.equal(env.pushed.at(-1).nodes[0].label, 'Third');
+	api.compatUnsubscribe();
+	ref(null);
+	assert.equal(env.getPending(), 0);
+	assert.equal(env.getActiveObservers().length, 0);
 }
 
 function testClientIntegration() {
@@ -1592,6 +1639,7 @@ function main() {
 	testSteadyStateZeroScan(api);
 	testLimitsAndUnsupported(api);
 	testEventsAndSecurity(api);
+	testRootLifecycle();
 	testClientIntegration();
 	if (process.argv.includes('--self-test')) {
 		try {

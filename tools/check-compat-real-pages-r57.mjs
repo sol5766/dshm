@@ -1181,6 +1181,30 @@ function testSafetyFixture(compatSrc, core, problems) {
     return { treeMessage, meta };
   }
 
+  // 少数不支持的控件让原生端放弃基线。恢复时第一条消息必须能独立重建整树。
+  {
+    const env = createFakeEnv();
+    const unsupported = env.el('my-widget', {}, ['Custom']);
+    const root = env.el('div', {}, [...makeFillers(env, 20), unsupported]);
+    const { treeMessage } = subscribeProjected(moduleApi, env, root);
+    const { co, gen, out } = acceptProjectedTree(core, treeMessage);
+    if (out.mirrored || treeMessage.status !== 'ready') fail('[FALLBACK]', '应先触发节点级不兼容导致的整面回退');
+    root.removeChild(unsupported);
+    env.fireMutation();
+    env.flush();
+    const recovered = env.pushed.at(-1);
+    if (recovered.type !== 'tree' || !acceptProjectedPatch(core, co, gen, recovered).mirrored) {
+      fail('[FALLBACK]', '移除不支持节点后没有自动重建原生镜像');
+    }
+    root.appendChild(env.el('button', {}, ['Added']));
+    env.fireMutation();
+    env.flush();
+    const delta = env.pushed.at(-1);
+    if (delta.type !== 'patch' || !acceptProjectedPatch(core, co, gen, delta).mirrored) {
+      fail('[FALLBACK]', '恢复后普通更新应回到增量推送');
+    }
+  }
+
   runCase('radio', (env) => env.el('div', {}, [
     env.el('fieldset', {}, [
       env.el('legend', {}, ['套餐']),
@@ -1341,6 +1365,9 @@ function validate(src) {
 // ───────────────────────────── 自检变异 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
+  ['recovery-without-base', '[FALLBACK]', (s) => {
+    s.compatUi = s.compatUi.replace('firstTree || reorder || recovered', 'firstTree || reorder');
+  }],
   ['embedded-desync', '[SYNC]', (s) => {
     s.compatUi = s.compatUi.replace('focusElement(el, win);', 'focusElement(el, win); ');
   }],

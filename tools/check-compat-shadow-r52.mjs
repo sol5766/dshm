@@ -326,6 +326,9 @@ async function validate(src) {
   // ── DEFAULT：开关默认 true（R53-4 lead 决定），全仓唯一，无置假赋值 ──
   check(/export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;/.test(coordinator),
     '[DEFAULT]', 'DESKTOP_COMPAT_SHADOW_ENABLED 默认必须为 true');
+  check(!/DESKTOP_COMPAT_SHADOW_ENABLED[^\n]{0,12}默认\s*.?(?:false|关闭|关)/.test(coordinator) &&
+    !/兼容影子[^\n]{0,28}默认\s*(?:false|关闭|关)/.test(coordinator + surface + pane),
+    '[DEFAULT]', '兼容镜像注释与默认开启的开关冲突');
   const defCount = countOf(coordinator, 'DESKTOP_COMPAT_SHADOW_ENABLED') >= 1
     ? (coordinator.match(/export const DESKTOP_COMPAT_SHADOW_ENABLED\b/g) || []).length
     + (surface.match(/const DESKTOP_COMPAT_SHADOW_ENABLED\b/g) || []).length
@@ -985,6 +988,9 @@ async function runFixtures(src, problems) {
 // ───────────────────────────── 自检：变异必红 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
+  ['default-doc-drift', '[DEFAULT]', (s) => {
+    s.coordinator += '\n// DESKTOP_COMPAT_SHADOW_ENABLED 默认 false';
+  }],
   ['default-off', '[DEFAULT]', (s) => {
     s.coordinator = s.coordinator.replace('export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;',
       'export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = false;');

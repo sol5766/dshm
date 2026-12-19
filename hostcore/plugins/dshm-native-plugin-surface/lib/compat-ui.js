@@ -1331,6 +1331,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		function applyScan(emitMode) {
 			state.scanCount += 1;
 			const root = findRoot();
+			if (root !== state.root || (root === null && !state.waitingRoot)) observeCurrentRoot(root);
 			if (root === null) {
 				const nextStatus = state.lastStatus === 'ready' ? 'loading' : (state.lastStatus === '' ? 'loading' : state.status);
 				state.status = nextStatus;
@@ -1347,7 +1348,6 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (emitMode === 'push' && changed) message = emitTree([]);
 				return { changed, status: state.status, reason: state.reason, nodes: [], message };
 			}
-			state.root = root;
 			const result = extractTree(root, {
 				includeBounds: state.includeBounds,
 				includeLayout: state.includeLayout,
@@ -1397,7 +1397,9 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				}
 			}
 			const changed = firstTree || reorder || upserts.length > 0 || removedIds.length > 0;
-			const previousStatus = state.lastStatus;
+			// ArkUI discards the entire baseline when even one projected node is unsupported.
+			const recovered = wireProjection && changed && state.nodes.some(node => node.kind === 'unsupported')
+				&& !result.nodes.some(node => node.kind === 'unsupported');
 			state.status = 'ready';
 			state.reason = '';
 			state.nodes = result.nodes;
@@ -1410,7 +1412,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (changed) {
 				state.rev += 1;
 				if (emitMode === 'push') {
-					if (firstTree || reorder || previousStatus !== 'ready') message = emitTree(result.nodes);
+					if (firstTree || reorder || recovered) message = emitTree(result.nodes);
 					else message = emitPatch(upserts, removedIds);
 				}
 			}
@@ -1432,14 +1434,6 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			cancelScheduled();
 			if (!state.enabled || !state.dirty) return;
 			state.dirty = false;
-			if (state.waitingRoot) {
-				const root = findRoot();
-				if (root === null) {
-					if (state.lastStatus === '') applyScan('push');
-					return;
-				}
-				observeCurrentRoot();
-			}
 			applyScan('push');
 		}
 
@@ -1482,10 +1476,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			state.observedTarget = null;
 		}
 
-		function observeCurrentRoot() {
+		function observeCurrentRoot(root) {
 			disconnectObserver();
 			if (!state.enabled) return;
-			const root = findRoot();
+			state.root = root;
 			if (root === null) {
 				state.waitingRoot = true;
 				if (MutationObserverFn !== null && doc !== null && doc !== undefined && doc.documentElement !== null && doc.documentElement !== undefined) {
@@ -1500,7 +1494,6 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				return;
 			}
 			state.waitingRoot = false;
-			state.root = root;
 			if (MutationObserverFn !== null) {
 				try {
 					state.observer = new MutationObserverFn(onMutation);
@@ -1520,6 +1513,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 
 		function stopRuntime() {
 			disconnectObserver();
+			state.root = null;
 			cancelScheduled();
 			state.dirty = false;
 			state.waitingRoot = false;
@@ -1618,7 +1612,6 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			state.enabled = true;
 			state.dirty = true;
-			observeCurrentRoot();
 			flushNow();
 			return meta();
 		}
@@ -1982,6 +1975,9 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			dispatch: dispatchAction,
 			meta,
 			snapshotMeta,
+			rootChanged() {
+				if (state.enabled) onMutation();
+			},
 			flush: flushNow
 		};
 	}
