@@ -9274,8 +9274,71 @@ struct WebApp {
     }
   }
 
+  // 平板 ArkWeb 的物理鼠标可能只经 onTouch 连续报告坐标，DOM 收不到完整拖选序列。
+  private nativeMouseDragging: boolean = false;
+  private nativeMouseLastX: number = -1;
+  private nativeMouseLastY: number = -1;
+
+  private forwardMouseSelection(event: TouchEvent): void {
+    if (!this.handheld || !this.webReady || event.sourceTool === SourceTool.Finger ||
+      event.sourceTool === SourceTool.Pen || event.sourceTool === SourceTool.Unknown ||
+      event.sourceTool === SourceTool.JOYSTICK) {
+      return;
+    }
+    const point: TouchObject | undefined = event.touches.length > 0 ? event.touches[0]
+      : (event.changedTouches.length > 0 ? event.changedTouches[0] : undefined);
+    if (point === undefined) {
+      return;
+    }
+    let phase: string = '';
+    if (event.type === TouchType.Down) {
+      this.nativeMouseDragging = true;
+      this.nativeMouseLastX = point.x;
+      this.nativeMouseLastY = point.y;
+      phase = 'down';
+    } else if (event.type === TouchType.Move && this.nativeMouseDragging) {
+      if (Math.abs(point.x - this.nativeMouseLastX) + Math.abs(point.y - this.nativeMouseLastY) < 0.05) {
+        return;
+      }
+      this.nativeMouseLastX = point.x;
+      this.nativeMouseLastY = point.y;
+      phase = 'move';
+    } else if (event.type === TouchType.Up && this.nativeMouseDragging) {
+      this.nativeMouseDragging = false;
+      phase = 'up';
+    } else if (event.type === TouchType.Cancel && this.nativeMouseDragging) {
+      this.nativeMouseDragging = false;
+      phase = 'cancel';
+    } else {
+      return;
+    }
+    try {
+      const script: string = `globalThis.__DSHM_MOUSE_SELECT__ && globalThis.__DSHM_MOUSE_SELECT__.external('${phase}',${point.x.toFixed(2)},${point.y.toFixed(2)})`;
+      this.controller.runJavaScript(script).catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, '鼠标选区桥执行失败：%{public}s', err.message);
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '鼠标选区桥异常：%{public}s', (e as Error).message);
+    }
+  }
+
+  private setWebMenuSelectionMark(open: boolean): void {
+    if (!this.handheld) { return; }
+    try {
+      const script: string = open
+        ? "document.documentElement && document.documentElement.setAttribute('data-dshm-web-menu-open','');"
+        : "document.documentElement && document.documentElement.removeAttribute('data-dshm-web-menu-open');";
+      this.controller.runJavaScript(script).catch((): void => {
+        // 菜单可能已随导航销毁；标记只影响选区配色，失败不阻塞菜单。
+      });
+    } catch (e) {
+      // Web 尚未就绪或已销毁：没有选区可着色。
+    }
+  }
+
   // Web 命中测试决定空白范围。实际起拖留在 ArkUI Move 回调，单击不抢焦点。
   private trackTitleDrag(event: TouchEvent): void {
+    this.forwardMouseSelection(event);
     if (event.type === TouchType.Up || event.type === TouchType.Cancel || event.touches.length !== 1) {
       this.titleDown = undefined;
       this.titleDragAllowed = false;
@@ -9434,7 +9497,9 @@ struct WebApp {
   }
 
   private openWebActionMenu(id: number, x: number, y: number, category: string, rows: string, above: boolean): boolean {
-    if (!this.desktopForced || !this.startupMainWindow || !this.webReady || this.webActionMenu !== undefined ||
+    // tablet 也由 entry 编译，仅账号菜单沿用平板的轻薄材质，其余类别仍由网页处理。
+    const tabletAccount: boolean = category === 'account' && readDeviceFacts().form === FormFactor.TABLET;
+    if ((!this.desktopForced && !tabletAccount) || !this.startupMainWindow || !this.webReady || this.webActionMenu !== undefined ||
       this.webMenuContent !== undefined || this.desktopWebPicker.isActive() || deviceInfo.sdkApiVersion < 26 || this.lastWebAreaWidth <= 0 ||
       this.lastWebAreaHeight <= 0 || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(x) ||
       !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1 || rows.length > 2623 ||
@@ -9446,7 +9511,8 @@ struct WebApp {
       if (!this.isWorkbenchMenuCaller() || !uiMaterial.isImmersiveMaterialSupported()) {
         return false;
       }
-      const material = immersiveMaterialOf(uiMaterial.ImmersiveStyle.THICK, false);
+      const material = tabletAccount ? immersiveMaterialOf(uiMaterial.ImmersiveStyle.THIN, false) :
+        immersiveMaterialOf(uiMaterial.ImmersiveStyle.THICK, false);
       if (material === undefined) {
         return false;
       }
@@ -9455,15 +9521,19 @@ struct WebApp {
         return false;
       }
       const serial = ++this.webActionMenuSerial;
-      const items: WebContextMenuItem[] = lines.map((line: string, index: number): WebContextMenuItem => {
+      const items: WebContextMenuItem[] = [];
+      lines.forEach((line: string, index: number): void => {
         const flags: number = Number(line.charAt(0));
         const label: string = line.slice(1);
-        return {
-          label: label,
-          startIcon: category === 'account' ? this.accountMenuItemIcon(label, index) : undefined,
+        // Web 兜底可能已经插入关于项。只保留原生入口，其余动作仍按网页原始下标回放。
+        if (category === 'account' && label === '关于DSHM') { return; }
+        const nativeIndex: number = items.length;
+        items.push({
+          label: label, action: index,
+          startIcon: category === 'account' ? this.accountMenuItemIcon(label, nativeIndex) : undefined,
           enabled: (flags & 1) === 0, selected: (flags & 2) !== 0,
-          run: (): void => this.selectWebActionMenuItem(serial, index)
-        };
+          run: (): void => this.selectWebActionMenuItem(serial, nativeIndex)
+        });
       });
       if (category === 'account') {
         // main 1.2.0：账号菜单末尾原生追加「关于DSHM」（等价于旧 WebAccountMenu 垫片的 addAbout）。
@@ -10003,6 +10073,7 @@ struct WebApp {
           this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'dismiss');
           const post: (() => void) | undefined = this.webMenuPost;
           this.dismissWebContextMenu();
+          this.setWebMenuSelectionMark(false);
           this.disposeWebMenuContent();
           if (post !== undefined) post();
         }
@@ -10014,17 +10085,20 @@ struct WebApp {
         `show x=${px} y=${py} src=${param.getSourceType()} media=${param.getMediaType()} `
         + `link=${link.length > 0 ? 1 : 0} sel=${selText.length} editable=${editable ? 1 : 0} `
         + `flags=${flags} items=${items.length} mat=${mat !== undefined ? 1 : 0}`);
+      this.setWebMenuSelectionMark(true);
       ui.getPromptAction().openMenu(content, { id: 'dshm-web-menu-anchor' }, opts).then((): void => {
         this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'open ok');
       }, (e: Error): void => {
         this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `open fail ${e.message}`);
         this.dismissWebContextMenu();
+        this.setWebMenuSelectionMark(false);
         this.disposeWebMenuContent();
       });
       return true;
     } catch (e) {
       // return false 路径不能调 closeContextMenu（系统默认菜单还要用 result）
       this.webMenuResult = undefined;
+      this.setWebMenuSelectionMark(false);
       this.disposeWebMenuContent();
       this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `fallback exception ${(e as Error).message}`);
       return false;
@@ -10916,7 +10990,7 @@ struct WebApp {
        * 读屏才会把它念成可点区域。
        * 背景色刻意用半透明黑 + 白字，不跟随明暗，避免在任意网页底色上失去对比度。
        */
-      if (this.webCameFromNative && this.desktopForced) {
+      if (this.webCameFromNative) {
         Column() {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 6 }) {

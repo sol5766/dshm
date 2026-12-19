@@ -3,7 +3,7 @@
  * 第 21 轮任务 1 门禁：entry WebApp 返回胶囊箭头着色 + 目录选择/工作区浏览器/渲染退出中文本地化。
  *
  * 【钉什么】
- *   COLOR   返回原生工作台胶囊（webCameFromNative && desktopForced）：
+ *   COLOR   返回原生工作台胶囊（webCameFromNative）：
  *             - 箭头 Image(dsh_browser_chevron_left_outline) 必须使用 .colorFilter($r('sys.color.font_on_primary'))，
  *               不得 .fillColor（描线 SVG 会被填实），不得留烘焙色；
  *             - 胶囊按钮/形状/材质/语义/无障碍保留：TEXTUAL 按钮、Radius.PILL、desktop_back_native_scrim、
@@ -109,8 +109,8 @@ export function judge(data) {
   const web = typeof data.web === 'string' ? data.web : '';
 
   /* ---------- COLOR：返回胶囊 ---------- */
-  const pill = sliceBetween(web, 'if (this.webCameFromNative && this.desktopForced) {', '// 错误覆盖层');
-  need('COLOR', pill.length > 0, '找不到返回原生工作台胶囊块（webCameFromNative && desktopForced）');
+  const pill = sliceBetween(web, 'if (this.webCameFromNative) {', '// 错误覆盖层');
+  need('COLOR', pill.length > 0, '找不到返回原生工作台胶囊块（webCameFromNative）');
   if (pill.length > 0) {
     const imgAt = pill.indexOf("Image($r('app.media.dsh_browser_chevron_left_outline'))");
     need('COLOR', imgAt >= 0, '胶囊内找不到 dsh_browser_chevron_left_outline 箭头');
@@ -268,7 +268,7 @@ function selfTest(data) {
     d.web = d.web.replace("          .accessibilityText($r('app.string.desktop_back_to_native'))\n", '');
   }, /accessibilityText/);
   mutate('COLOR', '胶囊丢 onClick', (d) => {
-    const a = d.web.indexOf('if (this.webCameFromNative && this.desktopForced) {');
+    const a = d.web.indexOf('if (this.webCameFromNative) {');
     const b = d.web.indexOf('// 错误覆盖层', a);
     d.web = d.web.slice(0, a) + d.web.slice(a, b).replace('this.openDesktopWorkspace();', '') + d.web.slice(b);
   }, /onClick/);

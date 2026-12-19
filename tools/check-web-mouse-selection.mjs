@@ -20,6 +20,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { stripTypeScriptTypes } from 'node:module';
 
 const FILE = 'platform/src/main/ets/system/WebSelection.ets';
 const SHIM = 'WEB_MOUSE_SELECTION_SHIM_JS';
@@ -189,24 +190,62 @@ function checkRegistration() {
   }
   const index = readFileSync('platform/src/main/ets/Index.ets', 'utf8');
   assert(index.includes("export { WEB_MOUSE_SELECTION_SHIM_JS } from './system/WebSelection';"), 'platform 没有导出选择垫片');
-  const tabletNative = readFileSync('tablet/src/main/ets/pages/WebApp.ets', 'utf8');
-  assert(tabletNative.includes('private forwardMouseSelection(event: TouchEvent): void {'), 'tablet 缺少原生 onTouch 鼠标转发实现');
-  const titleStart = tabletNative.indexOf('private trackTitleDrag(event: TouchEvent): void {');
-  assert(titleStart >= 0, 'tablet 找不到 trackTitleDrag');
-  const titleHead = tabletNative.slice(titleStart, titleStart + 420);
+  for (const shell of ['entry', 'tablet']) {
+    checkNativeSelection(readFileSync(shell + '/src/main/ets/pages/WebApp.ets', 'utf8'), shell);
+  }
+}
+
+function checkNativeSelection(native, shell) {
+  assert(native.includes('private forwardMouseSelection(event: TouchEvent): void {'), shell + ' 缺少原生 onTouch 鼠标转发实现');
+  const start = native.indexOf('private forwardMouseSelection(');
+  const body = native.slice(start, native.indexOf('\n  }', start) + 4);
+  const events = [];
+  const Page = vm.runInNewContext(stripTypeScriptTypes('(class Page {' + body + '})'), {
+    SourceTool: { Finger: 1, Pen: 2, Unknown: 0, JOYSTICK: 3 },
+    TouchType: { Down: 0, Move: 1, Up: 2, Cancel: 3 }
+  });
+  const page = Object.assign(new Page(), {
+    handheld: true, webReady: true,
+    controller: { runJavaScript(script) {
+      vm.runInNewContext(script, { __DSHM_MOUSE_SELECT__: { external: (...args) => events.push(args) } });
+      return Promise.resolve();
+    } }
+  });
+  const touch = (type, x, sourceTool = 7) => page.forwardMouseSelection({
+    sourceTool, type, touches: type > 1 ? [] : [{ x, y: 12 }], changedTouches: [{ x, y: 12 }]
+  });
+  for (const tool of [0, 1, 2, 3]) touch(0, 0, tool);
+  page.handheld = false;
+  touch(0, 1);
+  page.handheld = true;
+  touch(0, 5);
+  touch(1, 5);
+  touch(1, 15);
+  touch(2, 21);
+  touch(1, 25);
+  touch(0, 30);
+  touch(3, 31);
+  assert.deepEqual(events, [['down', 5, 12], ['move', 15, 12], ['up', 21, 12],
+    ['down', 30, 12], ['cancel', 31, 12]], shell + ' 鼠标序列、空 touches 收尾、触摸和 PC 隔离');
+  const titleStart = native.indexOf('private trackTitleDrag(event: TouchEvent): void {');
+  assert(titleStart >= 0, shell + ' 找不到 trackTitleDrag');
+  const titleHead = native.slice(titleStart, titleStart + 420);
   assert(titleHead.includes('this.forwardMouseSelection(event);'), 'trackTitleDrag 未入口调用原生鼠标转发（Up/Cancel 提前 return 会漏收尾）');
-  assert(tabletNative.includes('this.controller.runJavaScript(script)'), 'tablet 未把鼠标坐标转发到页面');
-  assert(tabletNative.includes('event.sourceTool === SourceTool.Finger') && tabletNative.includes('event.sourceTool === SourceTool.Pen'),
+  assert(native.includes('this.controller.runJavaScript(script)'), shell + ' 未把鼠标坐标转发到页面');
+  assert(native.includes('event.sourceTool === SourceTool.Finger') && native.includes('event.sourceTool === SourceTool.Pen'),
     '原生转发未排除触摸/手写笔');
-  assert(tabletNative.includes(".external('${phase}'"), '原生转发未调用垫片 external 入口');
-  assert(!tabletNative.includes('.onMouse((event: MouseEvent)'), 'Web.onMouse 在真机不触发，不应作为唯一转发路径');
-  assert(tabletNative.includes('private setWebMenuSelectionMark(open: boolean): void {'), 'tablet 缺少右键菜单选区保活标记切换');
-  const menuMarkOn = tabletNative.indexOf('this.setWebMenuSelectionMark(true);');
-  const menuOpen = tabletNative.indexOf("ui.getPromptAction().openMenu(content, { id: 'dshm-web-menu-anchor' }, opts)", menuMarkOn);
+  assert(native.includes(".external('${phase}'"), '原生转发未调用垫片 external 入口');
+  assert(!native.includes('.onMouse((event: MouseEvent)'), 'Web.onMouse 在真机不触发，不应作为唯一转发路径');
+  assert(native.includes('private setWebMenuSelectionMark(open: boolean): void {'), shell + ' 缺少右键菜单选区保活标记切换');
+  const menuMarkOn = native.indexOf('this.setWebMenuSelectionMark(true);');
+  const menuOpen = native.indexOf("ui.getPromptAction().openMenu(content, { id: 'dshm-web-menu-anchor' }, opts)", menuMarkOn);
   assert(menuMarkOn > 0 && menuOpen > menuMarkOn, '必须在原生右键 openMenu 之前打上选区保活标记');
-  assert(tabletNative.includes("document.documentElement.setAttribute('data-dshm-web-menu-open','')"), '原生没有设置菜单打开的保活属性');
-  assert(tabletNative.includes("document.documentElement.removeAttribute('data-dshm-web-menu-open')"), '原生没有在菜单关闭时摘掉保活属性');
-  assert(!/this\.controller\.requestFocus\(\)\s*;/.test(tabletNative), '真机上菜单打开时 requestFocus 会立即关闭原生菜单，不能使用');
+  assert(native.includes("document.documentElement.setAttribute('data-dshm-web-menu-open','')"), '原生没有设置菜单打开的保活属性');
+  assert(native.includes("document.documentElement.removeAttribute('data-dshm-web-menu-open')"), '原生没有在菜单关闭时摘掉保活属性');
+  assert(!/this\.controller\.requestFocus\(\)\s*;/.test(native), '真机上菜单打开时 requestFocus 会立即关闭原生菜单，不能使用');
+  assert(native.includes('.onTouch((event: TouchEvent): void => { this.trackTitleDrag(event); })'));
+  assert((native.match(/this\.setWebMenuSelectionMark\(false\);/g) ?? []).length >= 3,
+    shell + ' 菜单关闭、异步失败与异常都需清理标记');
 }
 
 function exercise(body, options = {}) {
@@ -410,6 +449,11 @@ if (process.argv.includes('--self-test')) {
     .replace("export { WEB_MOUSE_SELECTION_SHIM_JS } from './system/WebSelection';", '');
   assert(!indexMissing.includes('WEB_MOUSE_SELECTION_SHIM_JS'));
   assert.throws(() => assert(indexMissing.includes("export { WEB_MOUSE_SELECTION_SHIM_JS } from './system/WebSelection';")), '删导出未检出');
+  const entry = readFileSync('entry/src/main/ets/pages/WebApp.ets', 'utf8');
+  for (const required of ['this.forwardMouseSelection(event);', 'this.setWebMenuSelectionMark(true);',
+    'this.setWebMenuSelectionMark(false);', 'event.sourceTool === SourceTool.Pen']) {
+    assert.throws(() => checkNativeSelection(entry.replace(required, ''), 'entry'), required);
+  }
   const realTablet = readFileSync('tablet/src/main/ets/pages/WebApp.ets', 'utf8');
   assert.throws(() => {
     const mutated = realTablet.replace("{ script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },", '');

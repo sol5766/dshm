@@ -74,7 +74,7 @@ function buildQueueModule() {
 const SNAPSHOT_METHODS = [
   ['writeSettingPath',
     '  async writeSettingPath(ns: string, path: string[], value: Object): Promise<SettingsWriteResult> {',
-    '  /**\n   * 当前设置写入的宿主世代'],
+    '  hasAuthenticatedTarget(address: string): boolean {'],
   ['executeSettingPathWrite',
     '  private async executeSettingPathWrite(ns: string, path: string[], value: Object,',
     '  /**\n   * 删除一个设置命名空间里的路径取值'],

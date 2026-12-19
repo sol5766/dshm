@@ -11,6 +11,8 @@
  */
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 
 const TABLET = 'tablet/src/main/ets/pages/WebApp.ets';
 const ENTRY = 'entry/src/main/ets/pages/WebApp.ets';
@@ -31,12 +33,59 @@ function entryActionFunction(text) {
   return text.slice(start, end);
 }
 
+// The native tablet build compiles entry, so run its real bridge handler in both forms.
+function replayEntry(source) {
+  function open(form, category, options = {}) {
+    const Page = runInNewContext(stripTypeScriptTypes('(class Page { ' + entryActionFunction(source) + ' })'), {
+      readDeviceFacts: () => ({ form }), FormFactor: { TABLET: 'tablet' },
+      deviceInfo: { sdkApiVersion: options.api ?? 26 },
+      uiMaterial: { ImmersiveStyle: { THIN: 'thin', THICK: 'thick' },
+        isImmersiveMaterialSupported: () => options.material !== false },
+      immersiveMaterialOf: style => style, Placement: { TopLeft: 1, BottomLeft: 2 }
+    });
+    const page = Object.assign(new Page(), {
+      desktopForced: form === 'desktop', startupMainWindow: true, webReady: true,
+      desktopWebPicker: { isActive: () => false }, lastWebAreaWidth: 800, lastWebAreaHeight: 600,
+      webActionMenuSerial: 0, desktopWebDocument: 1, launchUrl: 'http://127.0.0.1:80/',
+      accountMenuItemIcon() {}, accountMenuAboutIcon() {}, webActionMenuOpening() {},
+      isWorkbenchMenuCaller: () => true, ...options
+    });
+    const ok = page.openWebActionMenu(1, 0.3, 0.4, category, options.rows ?? '0Item', true);
+    assert.equal(ok, Boolean(page.webActionMenu));
+    return page.webActionMenu;
+  }
+  const account = open('tablet', 'account');
+  assert.equal(account?.material, 'thin', 'tablet product must reach the native account menu');
+  assert.equal(account.items.at(-1).action, -1);
+  for (const form of ['tablet', 'desktop']) {
+    let selected = -1;
+    const menu = open(form, 'account', {
+      rows: '0设置\n0关于DSHM\n0登录\n0关于DSHM',
+      selectWebActionMenuItem: (_serial, index) => { selected = index; }
+    });
+    assert.deepEqual(Array.from(menu.items, item => item.label), ['设置', '登录', '关于DSHM']);
+    menu.items[1].run();
+    assert.equal(selected, 1);
+    assert.equal(menu.items[selected].action, 2, 'native index must replay the original web row');
+    menu.items[2].run();
+    assert.equal(menu.items[selected].action, -1, 'About must never replay login');
+  }
+  assert.equal(open('desktop', 'account')?.material, 'thick');
+  for (const category of ['sidebar', 'navigation', 'context', 'action']) {
+    assert.equal(open('tablet', category), undefined);
+    assert.equal(open('desktop', category)?.material, 'thick');
+  }
+  assert.equal(open('phone', 'account'), undefined);
+  for (const guard of [{ startupMainWindow: false }, { webReady: false }, { api: 25 }, { material: false },
+    { lastWebAreaWidth: 0 }, { isWorkbenchMenuCaller: () => false }]) {
+    assert.equal(open('tablet', 'account', guard), undefined);
+  }
+}
+
 function judgeEntry(text) {
   const problems = [];
   const fn = entryActionFunction(text);
-  if (!fn.includes('if (!this.desktopForced || !this.startupMainWindow || !this.webReady')) {
-    problems.push('entry openWebActionMenu 原有的 desktopForced/就绪门槛被误改');
-  }
+  try { replayEntry(text); } catch (error) { problems.push('entry: ' + error.message); }
   if (!fn.includes("category === 'account'") || !fn.includes("label: '关于DSHM'")) {
     problems.push('entry openWebActionMenu 缺少账号菜单末尾的关于DSHM 入口');
   }
@@ -86,12 +135,18 @@ if (process.argv.includes('--self-test')) {
   const noMaterial = tablet.replace('systemMaterial: material,', '');
   assert.notEqual(noMaterial, tablet);
   assert(judgeTablet(noMaterial).length > 0, '删掉系统材质未被检出');
-  const entryNoGate = entry.replaceAll('if (!this.desktopForced || !this.startupMainWindow || !this.webReady || this.webActionMenu !== undefined ||', 'if (!this.startupMainWindow || !this.webReady || this.webActionMenu !== undefined ||');
+  const entryNoGate = entry.replace('(!this.desktopForced && !tabletAccount) || ', '');
+  const desktopOnly = entry.replace('(!this.desktopForced && !tabletAccount)', '!this.desktopForced');
+  assert.notEqual(desktopOnly, entry);
+  assert(judgeEntry(desktopOnly).length > 0, '未检出平板账号被 PC 门槛拦截');
   assert.notEqual(entryNoGate, entry);
   assert(judgeEntry(entryNoGate).length > 0, 'entry 门槛被改未被检出');
+  const duplicate = entry.replace("if (category === 'account' && label === '关于DSHM') { return; }", '');
+  assert.notEqual(duplicate, entry);
+  assert(judgeEntry(duplicate).length > 0, '未检出重复的关于入口');
   const entryNoAbout = entry.replace("label: '关于DSHM',", "label: '',");
   assert.notEqual(entryNoAbout, entry);
   assert(judgeEntry(entryNoAbout).length > 0, 'entry 删掉关于DSHM 未被检出');
 }
 
-console.log('PASS account menu native gate: tablet no desktopForced block + readiness/material/About; entry action menu keeps gate/About isolation');
+console.log('PASS account menu native gate: tablet no desktopForced block + readiness/material/About; entry tablet/PC category, material and caller isolation');

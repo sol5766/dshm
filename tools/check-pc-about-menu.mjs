@@ -30,7 +30,8 @@ function checkEntry(text, panelText, themeText = theme) {
   const fnEnd = text.indexOf('  private webActionMenuOwned(', fnStart);
   assert(fnEnd > fnStart);
   const fn = text.slice(fnStart, fnEnd);
-  assert(fn.includes('this.desktopForced || !this.startupMainWindow || !this.webReady'));
+  assert(fn.includes("category === 'account' && readDeviceFacts().form === FormFactor.TABLET"));
+  assert(fn.includes('(!this.desktopForced && !tabletAccount) || !this.startupMainWindow || !this.webReady'));
   assert(fn.includes('deviceInfo.sdkApiVersion < 26'));
   assert(fn.includes('uiMaterial.isImmersiveMaterialSupported()'));
   assert(fn.includes('ImmersiveStyle.THICK, false'));

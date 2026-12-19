@@ -180,7 +180,7 @@ function judgeShell(tag, src, fails) {
   need('isolate', !src.includes('this.TopBar()') && src.includes('script: WEB_TITLE_SURFACE_JS'),
     '旧顶栏回流或 Web 标题垫片未注入')
   if (tag === 'entry') {
-    const capsule = sliceBetween(src, 'if (this.webCameFromNative && this.desktopForced) {', '// 错误覆盖层')
+    const capsule = sliceBetween(src, 'if (this.webCameFromNative) {', '// 错误覆盖层')
     need('isolate', capsule.length > 0 && /\.enabled\(!this\.nativeModalOpen\(\)\)/.test(capsule)
       && /\.accessibilityLevel\(this\.nativeModalOpen\(\) \? 'no-hide-descendants' : 'auto'\)/.test(capsule),
       '返回原生工作台胶囊未在模态打开时隔离')
