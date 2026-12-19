@@ -281,6 +281,10 @@
     {
       "name": "perm_screen_capture_reason",
       "value": "After you turn on Computer Control, captures this device's screen so the AI can see the current interface"
+    },
+    {
+      "name": "action_paste",
+      "value": "Paste"
     }
   ]
 }

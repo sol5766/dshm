@@ -683,6 +683,26 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-phone-sidebar-core-compat.mjs --self-test
 
+      - name: 自检 · check-web-paste（焦点记忆 / 文字与 HTML / PNG 图片 / 普通输入框回退 / 三端接入，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-paste.mjs --self-test
+
+      - name: 自检 · check-web-touch-scrollbar（全局 CSS / 滚动活动 / 按住加粗松手缩回 / 嵌套与横向 / 三端登记，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-touch-scrollbar.mjs --self-test
+
+      - name: 自检 · check-sidebar-shim-bridges（局部 bridges 声明 / 未就绪桥降级 / 三端检查，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sidebar-shim-bridges.mjs --self-test
+
+      - name: 自检 · check-web-mouse-selection（鼠标直接拖选 / 反向 / 短按不吞 / 触摸、PC、控件、滚动条互斥，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-mouse-selection.mjs --self-test
+
+      - name: 自检 · check-tablet-account-menu-native（平板不能再被 desktopForced 拦出原生菜单；就绪/材质/关于路径必须保留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tablet-account-menu-native.mjs --self-test
+
       - name: 自检 · check-brand-surface（3 个变异体：保留鲸鱼 / 删 DSHM 名称 / 标题未去品牌）
         if: ${{ !cancelled() }}
         run: node tools/check-brand-surface.mjs --self-test

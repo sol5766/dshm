@@ -68,6 +68,15 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, dialogMaterial, immersiveMaterialOf, StartupPhase, startupMarks, WEB_TITLE_SURFACE_JS } from 'platform';
+import {
+  buildWebClipboardPasteScript,
+  readWebClipboardPayload,
+  requestClipboardReadPermission,
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_MOUSE_SELECTION_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
+} from 'platform';
+import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
 // platform/src/main/ets/system/FilePicker.ets 的注释，与
@@ -1195,6 +1204,15 @@ const SIDEBAR_SHIM_JS: string = `(function () {
   var ticks = 0;
   function log(msg) {
     try { console.info('[dshm-sidebar] ' + msg); } catch (e) { /* 无 console：忽略 */ }
+  }
+  /*
+   * 本垫片与 OPEN_LINK_SHIM_JS 各自包在独立 IIFE 里：那边的 bridges() 在本作用域不可见。
+   * 平板档 applyTabletCompact() 需要读 platformViewWidth()；这里从 javaScriptProxy
+   * 注册的全局桥安全取值，未就绪返回 null，由调用方走“按窄屏保守处理 + 600ms 重试”。
+   */
+  function bridges() {
+    var b = globalThis.__DSHM_BRIDGES__;
+    return b === undefined ? null : b;
   }
   function has(list, v) {
     for (var i = 0; i < list.length; i++) { if (list[i] === v) { return true; } }
@@ -5903,6 +5921,92 @@ struct WebApp {
     }
   }
 
+  /** 本会话是否已拿到剪贴板读取权限（系统授权后的快速路径，不替代系统状态）。 */
+  private pasteGranted: boolean = false;
+
+  /**
+   * 系统文本编辑菜单兜底：Web 输入框右键 / 长按若走系统默认菜单，也把「粘贴」
+   * 接到同一套原生剪贴板读取与合成 paste 注入上，避免未授权时菜单空点。
+   * 与 phone 壳的既有兜底同源；复制、剪切、全选等其它项交回系统自己处理。
+   */
+  private webEditMenuOptions: EditMenuOptions = {
+    onCreateMenu: (menuItems: Array<TextMenuItem>): Array<TextMenuItem> => {
+      let hasPaste: boolean = false;
+      for (let i: number = 0; i < menuItems.length; i++) {
+        if (menuItems[i].id.equals(TextMenuItemId.PASTE)) {
+          hasPaste = true;
+        }
+      }
+      if (!hasPaste) {
+        menuItems.push({
+          content: $r('app.string.action_paste'),
+          id: TextMenuItemId.PASTE
+        });
+      }
+      return menuItems;
+    },
+    onMenuItemClick: (menuItem: TextMenuItem, _range: TextRange): boolean => {
+      if (!menuItem.id.equals(TextMenuItemId.PASTE)) {
+        return false;
+      }
+      this.pasteFromClipboard();
+      return true;
+    }
+  };
+
+  /** 在用户点「粘贴」时申请 READ_PASTEBOARD 运行时权限。 */
+  private async ensurePastePermission(): Promise<boolean> {
+    if (this.pasteGranted) {
+      return true;
+    }
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx === undefined) {
+      return false;
+    }
+    const granted: boolean = await requestClipboardReadPermission(ctx as common.Context);
+    this.pasteGranted = granted;
+    this.dirPickerBridge.writeDiagMarkerPublic('diag-paste-permission',
+      `ensurePastePermission granted=${granted}`);
+    return granted;
+  }
+
+  /**
+   * 网页输入框原生粘贴：不依赖 ArkWeb WebContextMenuResult.paste()。
+   * 未授予 READ_PASTEBOARD 时该方法会静默无反应；且自定义菜单一关闭，内核的
+   * paste 目标也可能已失效。这里改为原生读剪贴板（文字 / HTML / 图片），把
+   * 载荷交给 document-start 垫片 __DSHM_WEB_PASTE__.paste，走官方自己的
+   * Lexical PASTE_COMMAND 与 file intake，不直接改输入框 DOM。
+   */
+  private pasteFromClipboard(): void {
+    void this.pasteFromClipboardNow();
+  }
+
+  private async pasteFromClipboardNow(): Promise<void> {
+    if (this.phase === WebPhase.BOOTING) {
+      return;
+    }
+    const granted: boolean = await this.ensurePastePermission();
+    if (!granted) {
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', 'permission denied');
+      return;
+    }
+    try {
+      const payload: WebClipboardPayload = await readWebClipboardPayload();
+      if (payload.kind === 'empty') {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', 'empty or unsupported clipboard');
+        return;
+      }
+      const script: string = buildWebClipboardPasteScript(payload);
+      this.controller.runJavaScript(script, (err: BusinessError, result: string): void => {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste',
+          `kind=${payload.kind} err=${err ? err.message : 'none'} result=${result}`);
+      });
+    } catch (e) {
+      const err = e as BusinessError;
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', `exception ${err.message}`);
+    }
+  }
+
   private nativeCaptureGeneration: number = -1;
   private nativeCaptureDisposed: boolean = false;
 
@@ -6195,6 +6299,12 @@ struct WebApp {
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
     /* 触摸按压高亮去除（2026-12-09）：见 TAP_HIGHLIGHT_SHIM_JS 头注。 */
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
+    /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
+    { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
+    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
+    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
+    /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
+    { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     /* 市场 681px 分桶（平板窄屏必需，phone 同款）。 */
@@ -8728,16 +8838,20 @@ struct WebApp {
             }
           });
         }
-        if ((flags & ContextMenuEditStateFlags.CAN_PASTE) !== 0) {
-          items.push({
-            label: '粘贴',
-            run: (): void => {
-              this.runWebMenuItem('粘贴', (): void => {
-                result.paste();
-              });
-            }
-          });
-        }
+        /*
+         * 始终提供「粘贴」，不复用 ArkWeb WebContextMenuResult.paste()。
+         * 平板未授予 READ_PASTEBOARD 时内核方法静默无反应；自定义 ArkUI 菜单
+         * 关闭后内核的粘贴目标也会失效。原生读剪贴板 → 合成 paste 事件
+         * 由 __DSHM_WEB_PASTE__ 垫片交给官方输入框，文字 / HTML / 图片都可。
+         */
+        items.push({
+          label: '粘贴',
+          run: (): void => {
+            this.runWebMenuItem('粘贴', undefined, (): void => {
+              this.pasteFromClipboard();
+            });
+          }
+        });
         if ((flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
           items.push({
             label: '全选',
@@ -9086,6 +9200,8 @@ struct WebApp {
           .onContextMenuShow((event?: OnContextMenuShowEvent): boolean => {
             return this.handleWebContextMenuShow(event);
           })
+          /* 系统文本编辑菜单路径（部分触控长按 / Web 默认菜单）同样走原生粘贴。 */
+          .editMenuOptions(this.webEditMenuOptions)
           .javaScriptAccess(true)
           .domStorageAccess(true)
           .fileAccess(false)
