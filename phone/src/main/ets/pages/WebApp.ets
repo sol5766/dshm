@@ -35,7 +35,6 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { webview } from '@kit.ArkWeb';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
-import { pasteboard } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { inputDevice, KeyCode } from '@kit.InputKit';
@@ -51,7 +50,8 @@ import { curves, window, FrameCallback } from '@kit.ArkUI';
 import { Border, Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer, SemanticColor } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
-import { finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS } from 'dshcompat';
+import { ACCOUNT_MENU_SHIM_JS, finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS } from 'dshcompat';
+import { AboutPanel } from '../view/AboutPanel';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
 // 语音音频换算（路线 A）：HMS 只收 16k/单声道/16位，且 writeAudio 只收 640/1280 字节
@@ -63,6 +63,14 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import {
+  buildWebClipboardPasteScript,
+  readWebClipboardPayload,
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_MOUSE_SELECTION_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
+} from 'platform';
+import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
@@ -92,7 +100,7 @@ import { canPreviewFile, mimeTypeForName, openFileLocation as openFileLocationPi
  * 登录/开关/上传/拉取/导入全部由**这一份**中枢（platform）执行 ——
  * 与 PC / 平板壳共用同一份实现与同一套判定，不存在"平板有、手机没有"。
  */
-import { CloudSyncSettings } from 'platform';
+import { BrowserSurfaceHost, CloudSyncSettings } from 'platform';
 import {
   SyncEngine, SyncEngineState, SyncRoot, encodeCloudState, decideCloudAction, encodeCloudActionReply,
   CloudActionDecision, silentSignIn, SilentSignInKind, fetchAccountDisplayName,
@@ -2878,7 +2886,7 @@ const TAP_HIGHLIGHT_SHIM_JS: string = `(function () {
 const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_AI_DISCLOSURE__) { return; }
   var ID = 'dshm-ai-disclosure';
-  var TEXT = '（内容由AI生成）';
+  var TEXT = '内容由AI生成';
   var TICK_MS = 1000;
   var nodes = new Map();
   var sheet = null;
@@ -2928,13 +2936,18 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     if (content === null) { return false; }
     var session = content.getAttribute('data-conversation-session');
     if (session === null || session.trim() === '') { return false; }
-    var root = content.parentElement;
     var phase = content.getAttribute('data-content-phase');
+    var contentWrapper = content.parentElement;
+    var root = contentWrapper === null ? null : contentWrapper.parentElement;
     if (root === null || phase !== 'active') { return false; }
     if (root.getAttribute('data-phase') !== phase) { return false; }
     if (root.closest('[data-conversation-content]') !== null) { return false; }
     var header = root.firstElementChild;
-    if (header === null || header.tagName !== 'DIV' || header.getAttribute('data-slot') !== 'conversation.header' || header.nextElementSibling !== content) { return false; }
+    if (header === null || header.tagName !== 'DIV' || header.getAttribute('data-slot') !== 'conversation.header') { return false; }
+    /* 0.3.0-rc.2 起 conversation.content 是 factory slot：正文外多了一层
+       div[data-slot-factory="conversation.content"]（display:contents）。 */
+    if (contentWrapper.getAttribute('data-slot-factory') !== 'conversation.content') { return false; }
+    if (header.nextElementSibling !== contentWrapper || contentWrapper.nextElementSibling !== null) { return false; }
     header = header.firstElementChild;
     if (header === null || header.tagName !== 'HEADER' || header.nextElementSibling !== null) { return false; }
     if (header.querySelector('[data-conversation-header-leading]') === null) { return false; }
@@ -3066,7 +3079,7 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-phase', 'data-conversation-content',
           'data-conversation-scroll', 'data-composer-seat', 'data-conversation-header-leading', 'data-rightbar-col',
-          'data-slot', 'data-global-panel', 'data-shell-overlay', 'data-sidebar-mask', 'data-dshm-panel', 'role',
+          'data-slot', 'data-slot-factory', 'data-global-panel', 'data-shell-overlay', 'data-sidebar-mask', 'data-dshm-panel', 'role',
           'data-turn-tail', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-actions-reveal',
           'aria-modal', 'data-shortcut-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
     }
@@ -4603,6 +4616,8 @@ struct WebApp {
    * 这两件事都得落到这个原生面板上，其余动作（开关/上传/拉取/退出）在分区里直接完成。
    */
   @State @Watch('onCloudSyncOpenChanged') cloudSyncOpen: boolean = false;
+  /** 左下角账号菜单 → 关于本项目（与 entry/tablet 同一份 AboutPanel）。 */
+  @State aboutOpen: boolean = false;
   /** 打开面板时是否**落地即弹**官方登录面板（一次性；由 CloudSyncSettings 自己消费并清零）。 */
   @State cloudSyncAutoLogin: boolean = false;
   /** R24-5 云同步浮层模态：当前焦点锚点（根 / 尾哨），用于首尾 Tab 循环；空串表示焦点在浮层子控件上。 */
@@ -5386,6 +5401,7 @@ struct WebApp {
     ,'platformOcrStart': (id: number, page: string): string => this.startOcr(id, page)
     ,'platformBackgroundTransfer': (action: string): string => this.backgroundTransfer(action)
     ,'platformNetworkType': (): string => this.networkType
+    ,'openProjectAbout': (): void => { this.aboutOpen = true; }
   };
 
   /**
@@ -5642,7 +5658,24 @@ struct WebApp {
    * 不可信输入（页面脚本可伪造桥调用）。这里用 platform 的 isOpenableUrl 复校，
    * 非 http(s) 一律拒绝 —— 绝不把 file:// 之类交给 openLink。
    */
+  /** 仅允许应用自身主页面（与 launchUrl 同 origin）调用敏感桥方法。 */
+  private isTrustedBridgeCaller(): boolean {
+    try {
+      const local = /^http:\/\/127\.0\.0\.1:[0-9]+(?=\/|$)/.exec(this.launchUrl);
+      if (local === null) {
+        return false;
+      }
+      const caller: string = this.controller.getLastJavascriptProxyCallingFrameUrl();
+      return caller === local[0] || caller.startsWith(local[0] + '/');
+    } catch (err) {
+      return false;
+    }
+  }
+
   private openExternal(url: string, mode: string): void {
+    if (!this.isTrustedBridgeCaller()) {
+      return;
+    }
     const target: string = typeof url === 'string' ? url.trim() : '';
     if (target.length === 0) {
       return;
@@ -5711,10 +5744,21 @@ struct WebApp {
     } else {
       return false;
     }
+    /*
+     * 必须同时满足两层校验才算应用内：
+     * ① 剥掉 userinfo 与端口后，主机名与回环白名单全等（防 127.0.0.1.evil.com / 127.0.0.1@evil.com）；
+     * ② origin（含端口）与 launcher 完全相同（main 1.2.0：不能信任任意回环端口）。
+     */
+    const own: string = this.launchUrl.trim().toLowerCase();
+    const ownCut: number = own.indexOf('/', own.indexOf('//') + 2);
+    const ownOrigin: string = ownCut > 0 ? own.substring(0, ownCut) : own;
+    const cut: number = u.indexOf('/', u.indexOf('//') + 2);
+    const targetOrigin: string = cut > 0 ? u.substring(0, cut) : u;
     const authority: string = rest.split('/')[0];
     const hostPort: string = authority.split('@').pop() ?? authority;
     let host: string = hostPort;
     if (host.startsWith('[')) {
+      /* IPv6 字面量：[::1]:3120 → [::1] */
       const close: number = host.indexOf(']');
       host = close > 0 ? host.substring(0, close + 1) : host;
     } else {
@@ -5724,7 +5768,7 @@ struct WebApp {
       }
     }
     if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') {
-      return false;
+      return targetOrigin !== ownOrigin;
     }
     return true;
   }
@@ -5766,6 +5810,9 @@ struct WebApp {
    * 造了也拦不住真越权，只会让合法路径被误拒。
    */
   private openFilePreview(path: string): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return 'denied';
+    }
     const target: string = typeof path === 'string' ? path.trim() : '';
     if (target.length === 0) {
       hilog.warn(DOMAIN, TAG, '系统预览被拒（空路径）');
@@ -5810,6 +5857,9 @@ struct WebApp {
 
   /** 在系统文件管理界面中定位到当前预览文件；实现契约见 platform/FilePreview.ets。 */
   private openFileLocation(path: string): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return 'denied';
+    }
     const target: string = typeof path === 'string' ? path.trim() : '';
     const ctx = this.getUIContext().getHostContext();
     if (ctx === undefined) {
@@ -6203,11 +6253,19 @@ struct WebApp {
     { script: THEME_SHIM_JS, scriptRules: ['*'] },
     { script: OPEN_LINK_SHIM_JS, scriptRules: ['*'] },
     { script: SIDEBAR_SHIM_JS, scriptRules: ['*'] },
+    /* 账号菜单 → 关于本项目（手机端复用 Web 菜单兜底；与 entry/tablet 同源）。 */
+    { script: ACCOUNT_MENU_SHIM_JS, scriptRules: ['*'] },
     /* AI 生成标识（2026-11-10）：与 entry 同源，见 AI_DISCLOSURE_SHIM_JS 头注。 */
     { script: AI_DISCLOSURE_SHIM_JS, scriptRules: ['*'] },
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
     /* 触摸按压高亮去除（2026-12-09）：见 TAP_HIGHLIGHT_SHIM_JS 头注。 */
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
+    /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
+    { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
+    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
+    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
+    /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
+    { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     { script: MARKET_WIDE_SHIM_JS, scriptRules: ['*'] },
@@ -7556,9 +7614,9 @@ struct WebApp {
      * diag-web-permission 记 `loopback=false => DENY (not-mic-or-not-loopback)`）。
      * 抽成纯函数后由 check-layout-fixtures.mjs 覆盖，同类回归不会再溜过去。
      */
-    const loopback: boolean = isLoopbackOrigin(origin);
+    const loopback: boolean = isLoopbackOrigin(origin, this.launchUrl);
 
-    if (!shouldGrantWebPermission(origin, requested)) {
+    if (!shouldGrantWebPermission(origin, requested, this.launchUrl)) {
       req.deny();
       this.logWebPermission(origin, requested, wantsAudio, loopback, false,
         loopback ? 'not-audio-only' : 'not-loopback');
@@ -8321,7 +8379,10 @@ struct WebApp {
     }
   }
 
-  /** 粘贴：先完成运行时授权，再读系统剪贴板 → 注入 web 当前焦点处。 */
+  /**
+   * 粘贴：先完成运行时授权，再读系统剪贴板（文字 / HTML / 图片）→ 合成官方
+   * paste 路由。与 entry/tablet 共用平台层实现；图片走官方 file intake。
+   */
   private async pasteFromClipboard(): Promise<void> {
     if (this.phase === WebPhase.BOOTING) {
       return;
@@ -8332,19 +8393,20 @@ struct WebApp {
       return;
     }
     try {
-      const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
-      const data: pasteboard.PasteData = await board.getData();
-      const text: string | undefined = data.getPrimaryText();
-      if (text === undefined || text.length === 0) {
-        return; // 空剪贴板：与桌面「粘贴无内容」一致，静默
+      const payload: WebClipboardPayload = await readWebClipboardPayload();
+      if (payload.kind === 'empty') {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', 'empty or unsupported clipboard');
+        return;
       }
-      // JSON.stringify 把任意文本（引号/换行/反斜杠）编码成安全 JS 字面量
-      const js: string = `document.execCommand('insertText', false, ${JSON.stringify(text)})`;
-      this.controller.runJavaScript(js);
+      const script: string = buildWebClipboardPasteScript(payload);
+      this.controller.runJavaScript(script, (err: BusinessError, result: string): void => {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste',
+          `kind=${payload.kind} err=${err ? err.message : 'none'} result=${result}`);
+      });
       await hapticTap();
     } catch (e) {
       const err = e as BusinessError;
-      hilog.warn(DOMAIN, TAG, '剪贴板读取失败：code=%{public}d msg=%{public}s', err.code, err.message);
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', `exception ${err.message}`);
     }
   }
 
@@ -8702,6 +8764,39 @@ struct WebApp {
     return 'ok';
   }
 
+  /** 当前运行的 dsh 核心版本：core 目录名（与 entry/tablet 关于页同口径）。 */
+  private dshCoreVersion(): string {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const names: string[] = fileIo.listFileSync(`${ctx.filesDir}/dsh/cores`);
+      const versions: string[] = [];
+      for (const n of names) {
+        if (!n.endsWith('.staging') && !n.startsWith('.')) {
+          versions.push(n);
+        }
+      }
+      if (versions.length === 0) {
+        return '（核心树为空）';
+      }
+      versions.sort();
+      return versions[versions.length - 1];
+    } catch (e) {
+      return '（未知）';
+    }
+  }
+
+  @Builder
+  ProjectAboutSheet() {
+    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      AboutPanel({
+        coreVersion: this.dshCoreVersion(),
+        themeDark: this.themeMode === 'dark',
+        onLink: (url: string): void => this.openExternal(url, 'confirm'),
+        onClose: (): void => { this.aboutOpen = false; }
+      })
+    }
+  }
+
   build() {
     Column() {
       Stack() {
@@ -8757,7 +8852,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -9218,6 +9313,22 @@ struct WebApp {
           this.handheld ? [SafeAreaType.SYSTEM] : this.bottomSafeAreaTypes(),
           this.handheld ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : this.bottomSafeAreaEdges())
       }
+
+      /* 关于本项目 Sheet（账号菜单回调打开；手机宽度自适应居中）。 */
+      Column()
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .id('dshm-account-anchor')
+        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), {
+          preferType: SheetType.CENTER, width: 360, height: 448, showClose: false, dragBar: false,
+          systemMaterial: dialogMaterial(),
+          onDisappear: (): void => { this.aboutOpen = false; }
+        })
+
+      /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
+      BrowserSurfaceHost()
 
       /*
        * 【沉浸光感（ohos.arkui.UIMaterial，API 26）最小试探结论 —— 2026-10-11，未采用】

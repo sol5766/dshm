@@ -200,7 +200,9 @@ console.log(`placed   : git/*.tar.gz  ×${pkgs.length}  (${(pkgs.reduce((s, n) =
  *
  * 为什么从 dist/alpine-stage 取而不是 third_party：
  * 这些包由 `tools/fetch-alpine-toolchain.mjs` 按需从 Alpine CDN 采集（含 so: 依赖解析），
- * 体积 16MB/7 包，不必入库；缺了就跳过并告警（不阻断其他人构建 git/python）。
+ * 体积 16MB/7 包，不必入库。默认要求整 root 完整，缺包即 exit 1（反馈 #46：静默跳过
+ * 会产出「git/python 正常、tmux/gh 永远缺失」的坏包）；仅显式
+ * `DSHM_ALLOW_PARTIAL_TOOLCHAIN=1` 才允许告警跳过且不写标记。
  */
 const ALPINE_STAGE = join(ROOT, 'dist', 'alpine-stage');
 /** bash/procps 单独采集目录（2026-11-03）：保持与既有 stage 分离，避免互相覆盖。 */
@@ -238,35 +240,78 @@ const JS_TOOL_ROOTS = [
   { sub: 'npm', dir: join(NPM_STAGE, 'npm'), probe: 'bin/npm-cli.js' },
   { sub: 'pnpm', dir: join(NPM_STAGE, 'pnpm'), probe: 'bin/pnpm.cjs' },
 ];
+/*
+ * 工具链必须整 root 完整：缺任意一个依赖包就拒绝生成/保留“看起来完好”的空 root 或
+ * 自洽标记（反馈 #46：构建期静默跳过 tmux/gh 后仍打出完整包，真机永远卡在初始化）。
+ * 调试时可用 DSHM_ALLOW_PARTIAL_TOOLCHAIN=1 显式退回告警跳过，但标记不会写到不完整 root。
+ */
+const STRICT_TOOLCHAIN_ROOTS = process.env.DSHM_ALLOW_PARTIAL_TOOLCHAIN !== '1';
+const completenessErrors = [];
 for (const spec of JS_TOOL_ROOTS) {
-  const out = join(DEST, spec.sub);
-  mkdirSync(out, { recursive: true });
   if (!existsSync(join(spec.dir, spec.probe))) {
-    console.error(`place-toolchain: ⚠ 缺 ${spec.dir}/${spec.probe} —— 跳过 ${spec.sub}`);
-    continue;
-  }
-  const name = `${spec.sub}-js.tar.gz`;
-  try {
-    execFileSync('tar', ['-czf', join(out, name), '-C', spec.dir, '.'], { stdio: 'pipe' });
-    extraArchives.push(join(out, name));
-    console.log(`placed   : ${spec.sub}/${name}  (${(statSync(join(out, name)).size / 1048576).toFixed(1)}MB)`);
-  } catch (e) {
-    console.error(`place-toolchain: ⚠ 打包 ${spec.sub} 失败：${String(e && e.message ? e.message : e).slice(0, 120)}`);
+    completenessErrors.push(`缺 ${spec.dir}/${spec.probe}（${spec.sub}）`);
   }
 }
 for (const spec of EXTRA_ROOTS) {
-  const dir = join(DEST, spec.sub);
-  mkdirSync(dir, { recursive: true });
-  let bytes = 0;
-  let made = 0;
   for (const pkg of spec.pkgs) {
     /* bash/procps 从独立采集目录取；其余仍从既有 stage 取 */
     const srcDir = existsSync(join(ALPINE_STAGE_BP, pkg))
       ? join(ALPINE_STAGE_BP, pkg)
       : join(ALPINE_STAGE, pkg);
     if (!existsSync(srcDir)) {
-      continue;
+      completenessErrors.push(`缺 ${srcDir}（${spec.sub}/${pkg}）`);
     }
+  }
+}
+if (completenessErrors.length > 0) {
+  if (STRICT_TOOLCHAIN_ROOTS) {
+    console.error('place-toolchain: ✗ 工具链依赖包不完整，拒绝生成不完整 root/标记（exit 1）：');
+    for (const e of completenessErrors) console.error(`  - ${e}`);
+    console.error('  修法：node tools/fetch-alpine-toolchain.mjs --out dist/alpine-stage；');
+    console.error('        npm/pnpm 归档源放到 dist/npm-stage/{npm,pnpm}（见上方说明）。');
+    console.error('  仅调试需要时设 DSHM_ALLOW_PARTIAL_TOOLCHAIN=1 显式允许部分构建。');
+    process.exit(1);
+  }
+  console.error('place-toolchain: ⚠ 允许不完整工具链（DSHM_ALLOW_PARTIAL_TOOLCHAIN=1）；以下不完整 root 不会写标记：');
+  for (const e of completenessErrors) console.error(`  - ${e}`);
+}
+const completeRoots = new Set();
+const packageErrors = [];
+for (const spec of JS_TOOL_ROOTS) {
+  const out = join(DEST, spec.sub);
+  if (!existsSync(join(spec.dir, spec.probe))) continue;
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const name = `${spec.sub}-js.tar.gz`;
+  try {
+    execFileSync('tar', ['-czf', join(out, name), '-C', spec.dir, '.'], { stdio: 'pipe' });
+    extraArchives.push(join(out, name));
+    completeRoots.add(spec.sub);
+    console.log(`placed   : ${spec.sub}/${name}  (${(statSync(join(out, name)).size / 1048576).toFixed(1)}MB)`);
+  } catch (e) {
+    packageErrors.push(`打包 ${spec.sub} 失败：${String(e && e.message ? e.message : e).slice(0, 120)}`);
+  }
+}
+for (const spec of EXTRA_ROOTS) {
+  const dir = join(DEST, spec.sub);
+  const sources = [];
+  for (const pkg of spec.pkgs) {
+    /* bash/procps 从独立采集目录取；其余仍从既有 stage 取 */
+    const srcDir = existsSync(join(ALPINE_STAGE_BP, pkg))
+      ? join(ALPINE_STAGE_BP, pkg)
+      : join(ALPINE_STAGE, pkg);
+    if (existsSync(srcDir)) sources.push({ pkg, srcDir });
+  }
+  if (sources.length === 0) {
+    try { rmSync(join(dir, SIGN_MARKER_FILE), { force: true }); } catch { /* 无旧标记 */ }
+    console.error(`place-toolchain: ⚠ ${spec.sub} 无归档（先跑 node tools/fetch-alpine-toolchain.mjs --out dist/alpine-stage）`);
+    continue;
+  }
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  let bytes = 0;
+  let made = 0;
+  for (const { pkg, srcDir } of sources) {
     const name = `${pkg}-alpine.tar.gz`;
     const out = join(dir, name);
     try {
@@ -276,15 +321,18 @@ for (const spec of EXTRA_ROOTS) {
       made += 1;
       extraArchives.push(out);
     } catch (e) {
-      console.error(`place-toolchain: ⚠ 打包 ${pkg} 失败：${String(e && e.message ? e.message : e).slice(0, 120)}`);
+      packageErrors.push(`打包 ${spec.sub}/${pkg} 失败：${String(e && e.message ? e.message : e).slice(0, 120)}`);
     }
   }
+  if (made === spec.pkgs.length) completeRoots.add(spec.sub);
   if (made > 0) {
-    console.log(`placed   : ${spec.sub}/*.tar.gz  ×${made}  (${(bytes / 1048576).toFixed(1)}MB)`);
-  } else {
-    console.error(`place-toolchain: ⚠ ${spec.sub} 无归档（先跑 node tools/fetch-alpine-toolchain.mjs --out dist/alpine-stage）`
-      + ' —— 跳过该 root，不影响 git/python');
+    console.log(`placed   : ${spec.sub}/*.tar.gz  ×${made}/${spec.pkgs.length}  (${(bytes / 1048576).toFixed(1)}MB)`);
   }
+}
+if (packageErrors.length > 0) {
+  console.error('place-toolchain: ✗ 工具链打包失败（exit 1）：');
+  for (const e of packageErrors) console.error(`  - ${e}`);
+  process.exit(1);
 }
 
 /*
@@ -384,11 +432,13 @@ if (tool === null) {
   writeFileSync(join(DEST, 'python', SIGN_MARKER_FILE), `${markerPy}\n`, 'utf8');
   console.log(`sign     : 已写版本标记 python=${markerPy} git=${markerGit}（端侧据此强制重解归档）`);
   /* tmux / gh：按目录各写一份摘要标记（与 python/git 同口径，绝不共用总和） */
-  for (const spec of [...EXTRA_ROOTS, ...JS_TOOL_ROOTS.map((x) => ({ sub: x.sub }))]) {
+  for (const spec of [...EXTRA_ROOTS, ...JS_TOOL_ROOTS]) {
     const dir = join(DEST, spec.sub);
-    let any = false;
-    try { any = readdirSync(dir).some((f) => f.endsWith('.tar.gz')); } catch { any = false; }
-    if (!any) continue;
+    if (!completeRoots.has(spec.sub)) {
+      /* 不完整 root 绝不能带自洽标记：否则端侧按"标记一致=已就绪"卡死不重解。 */
+      try { rmSync(join(dir, SIGN_MARKER_FILE), { force: true }); } catch { /* 无旧标记 */ }
+      continue;
+    }
     const marker = `${SIGN_MARKER_PREFIX}+${archiveDigest(spec.sub)}`;
     writeFileSync(join(dir, SIGN_MARKER_FILE), `${marker}\n`, 'utf8');
     console.log(`sign     : 已写版本标记 ${spec.sub}=${marker}`);

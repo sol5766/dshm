@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * 从 Harmonybrew 采集 ffmpeg / ffprobe 及其动态库闭包，放入 entry（tablet+2in1 单壳）resfile。
+ * 从 Harmonybrew 采集 ffmpeg / ffprobe 及其动态库闭包，放入 entry（2in1）resfile，
+ * 并镜像到 tablet（MatePad Edge 桌面形态同样启用 ffmpeg）resfile。
  *
  * 产物：
  *   entry/src/main/resources/resfile/toolchain/ffmpeg/
@@ -23,6 +24,7 @@
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -42,6 +44,15 @@ import { devecoSdkHomeCandidates } from './lib/deveco-home.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEST = join(ROOT, 'entry', 'src', 'main', 'resources', 'resfile', 'toolchain', 'ffmpeg');
+const TABLET_DEST = join(ROOT, 'tablet', 'src', 'main', 'resources', 'resfile', 'toolchain', 'ffmpeg');
+
+/** 两台桌面形态 HAP 共用同一份闭包：源只采集一次、镜像到 tablet，避免漂移。 */
+function mirrorToTablet() {
+  rmSync(TABLET_DEST, { recursive: true, force: true });
+  mkdirSync(dirname(TABLET_DEST), { recursive: true });
+  cpSync(DEST, TABLET_DEST, { recursive: true });
+  console.log(`place-ffmpeg: mirrored → ${TABLET_DEST}`);
+}
 const SIGNER = join(ROOT, 'third_party', 'ohos-selfsign', 'selfsign.js');
 const SYSTEM_LIBS = new Set([
   'libc.so',
@@ -128,7 +139,11 @@ if (process.argv.includes('--check')) {
   if (!existsSync(join(DEST, 'bin', 'ffmpeg')) || !existsSync(join(DEST, 'bin', 'ffprobe')) || !existsSync(marker)) {
     fail(`ffmpeg 资产不完整：${DEST}`);
   }
-  console.log(`place-ffmpeg: OK ${DEST}`);
+  const tabletMarker = join(TABLET_DEST, 'dshm-ffmpeg.json');
+  if (!existsSync(join(TABLET_DEST, 'bin', 'ffmpeg')) || !existsSync(tabletMarker)) {
+    fail(`tablet ffmpeg 资产不完整（需与 entry 镜像）：${TABLET_DEST}`);
+  }
+  console.log(`place-ffmpeg: OK ${DEST} (+ tablet mirror)`);
   process.exit(0);
 }
 
@@ -178,6 +193,7 @@ if (process.argv.includes('--reuse-existing')
   console.log(`place-ffmpeg: ${manifest.version ?? '(清单无版本)'}`);
   console.log(`place-ffmpeg: 清单校验通过：${(manifest.libraries ?? []).length} 个库大小逐条相符`);
   console.log(`place-ffmpeg: ${DEST}`);
+  mirrorToTablet();
   process.exit(0);
 }
 
@@ -255,6 +271,7 @@ try {
   console.log(`place-ffmpeg: ${versionLine}`);
   console.log(`place-ffmpeg: ${entries.length} libraries, sha256=${digest.digest('hex')}`);
   console.log(`place-ffmpeg: ${DEST}`);
+  mirrorToTablet();
 } finally {
   try {
     rmSync(scratch, { recursive: true, force: true });

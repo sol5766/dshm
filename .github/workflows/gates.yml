@@ -110,6 +110,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-boot-rescue-id.mjs
 
+      - name: 门禁 · check-otel-boot-rescue（OTel 入口分块 + 遥测失败不触发抢备 + 紧急备份轮换）
+        if: ${{ !cancelled() }}
+        run: node tools/check-otel-boot-rescue.mjs
+
+      - name: 门禁 · check-user-rows-preflight（用户插件行预检 + bundle patch 别名解析）
+        if: ${{ !cancelled() }}
+        run: node tools/check-user-rows-preflight.cjs
+
+      - name: 门禁 · check-codex-subscription-compat（resolve-cache CJS/ESM 隔离）
+        if: ${{ !cancelled() }}
+        run: node tools/check-codex-subscription-compat.mjs
+
       - name: 门禁 · check-uml-verify-script（UML 自检脚本语法/交付链/降级）
         if: ${{ !cancelled() }}
         run: node tools/check-uml-verify-script.mjs
@@ -146,6 +158,20 @@ jobs:
       - name: 门禁 · check-node-output-bounds
         if: ${{ !cancelled() }}
         run: node tools/check-node-output-bounds.mjs --self-test
+
+      - name: 门禁 · 会话头限量读取与错位隔离
+        if: ${{ !cancelled() }}
+        run: node tools/check-session-header.mjs
+
+      # 2026-12-17 反馈 #133：ArkTS 写 JSON 带尾换行，宿主旧读取器误判无效导致状态/回执全超时。
+      - name: 门禁 · ArkWeb 浏览器文件桥（尾换行/损坏/过期/回执消费）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-arkweb-bridge.mjs
+
+      # 未关闭 issue/PR 的回归锁：#16/#18/#19/#38/#46 + PR #47 接线。
+      - name: 门禁 · 开放 issue/PR 修复回归
+        if: ${{ !cancelled() }}
+        run: node tools/check-open-issue-fixes.mjs
 
       - name: 门禁 · check-memory-host-lifecycle
         if: ${{ !cancelled() }}
@@ -230,6 +256,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-dead-code.mjs
 
+      - name: 门禁 · check-toolchain-sign（python/git/tmux/gh）
+        if: ${{ !cancelled() && hashFiles('hostruntime/src/main/resources/resfile/toolchain/python/dshm-signed.txt') != '' }}
+        run: node tools/check-toolchain-sign.mjs
+
       - name: 门禁 · check-decor-button-mode（顶栏底色 ↔ 三键配色接线；带对照臂）
         if: ${{ !cancelled() }}
         run: node tools/check-decor-button-mode.mjs
@@ -237,6 +267,16 @@ jobs:
       - name: 门禁 · check-skill-sync（判据是内容 sha256，不是字节数）
         if: ${{ !cancelled() }}
         run: node tools/check-skill-sync.cjs
+
+      # 2026-12-16 电脑控制 CUA：桥路径/op 白名单/16 个工具/权限面/技能单源接线门禁。
+      - name: 门禁 · check-computer-control（CUA 接线与边界）
+        if: ${{ !cancelled() }}
+        run: node tools/check-computer-control.mjs
+
+      # 2026-12-16 PC P0：登录 shell 环境快照 + 工具链分级探针（仅 desktop）。
+      - name: 门禁 · check-pc-toolchain（PC 环境快照/工具链探针/非 desktop 跳过）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-toolchain.mjs
 
       - name: 门禁 · check-ptc-ts-strip（纯 JS erasable-TS 擦除器 · 自带 wasm 陷阱）
         if: ${{ !cancelled() }}
@@ -253,6 +293,10 @@ jobs:
       - name: 门禁 · check-market-bridge（手机档插件市场的进程内包通道 · 启用判据带对照臂）
         if: ${{ !cancelled() }}
         run: node tools/check-market-bridge.mjs
+
+      - name: 门禁 · check-dshm-market-policy（DSHM 专属插件目录随装自带 · 幂等/保留用户策略/损坏不覆盖）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dshm-market-policy.mjs
 
       - name: 门禁 · check-profile-pnpm-bridge（手持档「设置 → 插件」安装/卸载的进程内包通道 · 启用判据带对照臂）
         if: ${{ !cancelled() }}
@@ -291,7 +335,9 @@ jobs:
 
       - name: 门禁 · PC设置官方配色
         if: ${{ !cancelled() }}
-        run: node tools/check-pc-settings-chrome.mjs --self-test
+        run: |
+          node tools/check-pc-settings-chrome.mjs --self-test
+          node tools/check-pc-about-menu.mjs --self-test
 
       - name: 门禁 · 启动诊断就绪后调度
         if: ${{ !cancelled() }}
@@ -863,6 +909,26 @@ jobs:
       - name: 自检 · check-phone-sidebar-core-compat（5 个变异体：跳过 opener / 隐藏 opener / 展开态让位 / tick 调用 / 清 inert 逐条必须判红）
         if: ${{ !cancelled() }}
         run: node tools/check-phone-sidebar-core-compat.mjs --self-test
+
+      - name: 自检 · check-web-paste（焦点记忆 / 文字与 HTML / PNG 图片 / 普通输入框回退 / 三端接入，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-paste.mjs --self-test
+
+      - name: 自检 · check-web-touch-scrollbar（全局 CSS / 滚动活动 / 按住加粗松手缩回 / 嵌套与横向 / 三端登记，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-touch-scrollbar.mjs --self-test
+
+      - name: 自检 · check-sidebar-shim-bridges（局部 bridges 声明 / 未就绪桥降级 / 三端检查，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sidebar-shim-bridges.mjs --self-test
+
+      - name: 自检 · check-web-mouse-selection（鼠标直接拖选 / 反向 / 短按不吞 / 触摸、PC、控件、滚动条互斥，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-mouse-selection.mjs --self-test
+
+      - name: 自检 · check-tablet-account-menu-native（平板不能再被 desktopForced 拦出原生菜单；就绪/材质/关于路径必须保留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tablet-account-menu-native.mjs --self-test
 
       - name: 自检 · check-brand-surface（3 个变异体：保留鲸鱼 / 删 DSHM 名称 / 标题未去品牌）
         if: ${{ !cancelled() }}

@@ -153,15 +153,9 @@
 
 
       /*
-       * 【2026-11-27 暂不声明 ACCESS_USER_FULL_DISK（上架最小版本）】
-       * 2026-11-26 正式上架审核驳回：「应用申请了 ACCESS_USER_FULL_DISK，但应用内未见
-       * 必须使用此权限的功能场景，不符合最小化原则」。
-       * 处理：本版本移除声明，先以最小权限面上架；12-08 华为应用市场评审完成后，
-       * 随下一版本恢复本条声明（原块见 git tag `backup/pre-1010021-acl-removal-20261127`
-       * 的 entry/src/main/module.json5）。
-       *
-       * 功能影响：PC / 2in1 的「全盘工作区」读写不可用，回退为系统 picker 单次/目录
-       * 授权 + FILE_ACCESS_PERSIST；会话、插件、终端、Python 等其余能力不受影响。
+       * 【2026-12-15 全盘权限评审通过：仅 entry（2in1）声明】
+       * tablet 不声明 ACCESS_USER_FULL_DISK；平板端继续使用系统 picker
+       * 目录授权 + FILE_ACCESS_PERSIST。entry 的声明见其 module.json5。
        */
       {
         "name": "ohos.permission.MICROPHONE",
@@ -186,16 +180,6 @@
       {
         "name": "ohos.permission.RUNNING_LOCK",
         "reason": "$string:perm_running_lock_reason",
-        "usedScene": {
-          "abilities": [
-            "EntryAbility"
-          ],
-          "when": "always"
-        }
-      },
-      {
-        "name": "ohos.permission.WINDOW_TOPMOST",
-        "reason": "$string:pet_topmost_reason",
         "usedScene": {
           "abilities": [
             "EntryAbility"
@@ -355,8 +339,8 @@
          * `launchType: multiton` —— 必须允许与主实例并存的独立实例；
          * 用默认 singleton 的话第二次启动只会走 onNewWant，拿不到第二进程。
          *
-         * 【2026-11-08 并入 entry】entry 改为 tablet+2in1 双形态壳后，PC 也由本模块承载；
-         * SuperagentAbility 必须随 entry 声明，否则合并后 PC 侧超管入口会丢。 */
+         * 【2026-12-01 三端分离】PC(2in1)、平板、手机各自独立 HAP；
+         * SuperagentAbility 随各端入口声明，避免本端超管入口丢失。 */
         "name": "SuperagentAbility",
         "srcEntry": "./ets/superagent/SuperagentAbility.ets",
         "launchType": "multiton",
@@ -367,25 +351,6 @@
         "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
         "backgroundModes": ["taskKeeping"]
-      },
-      {
-        "name": "PetAbility",
-        "srcEntry": "./ets/entryability/PetAbility.ets",
-        "description": "$string:EntryAbility_desc",
-        "icon": "$media:app_icon",
-        "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon",
-        "startWindowBackground": "$color:start_window_background",
-        "launchType": "specified",
-        "exported": false,
-        /*
-         * 2026-11-23 Alt+Tab 修复：桌宠宿主是纯浮层，不应出现在最近任务/切换器里。
-         * 配合窗口侧 setWindowFocusable(false)，避免切换器出现一张没有画面的 PetAbility 卡片。
-         */
-        "excludeFromMissions": true,
-        "supportWindowMode": [
-          "floating"
-        ]
       },
     ],
     "extensionAbilities": [

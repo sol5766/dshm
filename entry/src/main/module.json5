@@ -5,9 +5,7 @@
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [
-      "2in1",
-      "tablet",
-      "phone"
+      "2in1"
     ],
     "deliveryWithInstall": true,
     "installationFree": false,
@@ -205,6 +203,21 @@
         }
       },
       {
+        /*
+         * 2026-12-15 评审通过：仅在 entry（2in1）声明；tablet / phone 不声明。
+         * 用于用户主动选定的会话工作区及其全部子目录的持续读写（含符号链接、
+         * 新建/删除/重命名），覆盖会话恢复和重启后的工具链访问。
+         */
+        "name": "ohos.permission.ACCESS_USER_FULL_DISK",
+        "reason": "$string:perm_full_disk_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
+      },
+      {
         "name": "ohos.permission.MICROPHONE",
         "reason": "$string:perm_microphone_reason",
         "usedScene": {
@@ -235,16 +248,6 @@
         }
       },
       {
-        "name": "ohos.permission.WINDOW_TOPMOST",
-        "reason": "$string:pet_topmost_reason",
-        "usedScene": {
-          "abilities": [
-            "EntryAbility"
-          ],
-          "when": "always"
-        }
-      },
-      {
         "name": "ohos.permission.USE_FLOAT_BALL",
         "reason": "$string:perm_float_ball_reason",
         "usedScene": {
@@ -262,6 +265,34 @@
             "EntryAbility"
           ],
           "when": "always"
+        }
+      },
+      {
+        /*
+         * 2026-12-16 电脑控制（CUA）：
+         * CONTROL_DEVICE：辅助操作（输入注入），system_basic / manual_settings，API 26，仅 2in1；
+         *   发布 Profile allowed-acls 已含；用户需在系统设置页手动开启。仅 entry 声明。
+         * CUSTOM_SCREEN_CAPTURE：截屏，user_grant / normal（SDK PermissionDefinitions 实读），
+         *   无需 Profile ACL；缺失时 @ohos.screenshot.capture 返回 201。
+         *   仅 entry 使用；tablet / phone 的电脑控制功能已关闭，不声明该权限。
+         */
+        "name": "ohos.permission.CONTROL_DEVICE",
+        "reason": "$string:perm_computer_control_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
+      },
+      {
+        "name": "ohos.permission.CUSTOM_SCREEN_CAPTURE",
+        "reason": "$string:perm_screen_capture_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
         }
       },
     ],
@@ -396,8 +427,8 @@
          * `launchType: multiton` —— 必须允许与主实例并存的独立实例；
          * 用默认 singleton 的话第二次启动只会走 onNewWant，拿不到第二进程。
          *
-         * 【2026-11-08 并入 entry】entry 改为 tablet+2in1 双形态壳后，PC 也由本模块承载；
-         * SuperagentAbility 必须随 entry 声明，否则合并后 PC 侧超管入口会丢。 */
+         * 【2026-12-01 三端分离】PC(2in1)、平板、手机各自独立 HAP；
+         * SuperagentAbility 随各端入口声明，避免本端超管入口丢失。 */
         "name": "SuperagentAbility",
         "srcEntry": "./ets/superagent/SuperagentAbility.ets",
         "launchType": "multiton",
@@ -410,23 +441,23 @@
         "backgroundModes": ["taskKeeping"]
       },
       {
-        "name": "PetAbility",
-        "srcEntry": "./ets/entryability/PetAbility.ets",
+        /*
+         * 电脑控制执行端独立进程（2026-12-16，仅 entry / 2in1）：文件桥与输入/截屏归 :cua，
+         * 由 EntryAbility 轮询 computer-control/start.request 按需拉起；不常驻、不进最近任务。
+         * 冷启动不拉起、不弹任何授权框；停止或空闲后 terminateSelf。
+         */
+        "name": "CuaHelperAbility",
+        "srcEntry": "./ets/computercontrol/CuaHelperAbility.ets",
         "description": "$string:EntryAbility_desc",
         "icon": "$media:app_icon",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon",
-        "startWindowBackground": "$color:start_window_background",
-        "launchType": "specified",
-        "exported": false,
-        /*
-         * 2026-11-23 Alt+Tab 修复：桌宠宿主是纯浮层，不应出现在最近任务/切换器里。
-         * 配合窗口侧 setWindowFocusable(false)，避免切换器出现一张没有画面的 PetAbility 卡片。
-         */
+        "startWindowIcon": "$media:cua_transparent",
+        "startWindowBackground": "$color:cua_transparent",
+        "launchType": "singleton",
         "excludeFromMissions": true,
-        "supportWindowMode": [
-          "floating"
-        ]
+        "removeMissionAfterTerminate": true,
+        "exported": false,
+        "process": ":cua"
       },
     ],
     "extensionAbilities": [

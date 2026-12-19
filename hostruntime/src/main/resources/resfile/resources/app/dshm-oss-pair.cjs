@@ -121,7 +121,7 @@ function registerOssPair(ctx, options) {
     try { all = JSON.parse(fs.readFileSync(credentialFile, 'utf8')) || {}; } catch (e) { all = {}; }
     all[side] = credentials;
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(credentialFile + '.tmp', JSON.stringify(all));
+    fs.writeFileSync(credentialFile + '.tmp', JSON.stringify(all), { mode: 0o600 });
     fs.renameSync(credentialFile + '.tmp', credentialFile);
   };
   /* 受控端绑定成功后保存对端（控制端）设备描述符 + 服务器地址：
@@ -142,7 +142,7 @@ function registerOssPair(ctx, options) {
     };
     if (peer.mobile === null || peer.mobile.deviceId.length === 0 || peer.mobile.identityKey.length === 0) return null;
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(hostPeerFile + '.tmp', JSON.stringify(peer));
+    fs.writeFileSync(hostPeerFile + '.tmp', JSON.stringify(peer), { mode: 0o600 });
     fs.renameSync(hostPeerFile + '.tmp', hostPeerFile);
     return peer;
   };

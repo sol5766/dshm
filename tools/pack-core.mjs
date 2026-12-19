@@ -1376,6 +1376,9 @@ const DSHM_PLUGIN_PACKAGES = [
   // 设备操控 Agent 工具（2026-12-05）：observe/tap/swipe/key/input/launch。
   // 只在 phone/foldable 注册；宿主侧 DSHM /dshm-device-control/tool 提供 HDC 授权会话与 uitest。
   { name: '@deepseek-ai/dshm-device-control-tools', dir: 'dshm-device-control-tools' },
+  // 电脑控制 CUA Agent 工具（2026-12-16）：computer_* 16 个结构化工具，仅 entry/2in1 注册。
+  // 宿主侧见 dshm-computer-control.cjs；与 device_*（HDC 调试通道）分离，不互相替代。
+  { name: '@deepseek-ai/dshm-computer-control-tools', dir: 'dshm-computer-control-tools' },
   // 模型可见的浏览器自动化工具（2026-10-16，docs/173/174）：browser_* 工具 → 宿主进程内
   // 浏览器桥（/dshm-browser/*）；设备本机浏览器里的 DSHM Browser Bridge 扩展经
   // ws://127.0.0.1:19390 连入。扩展源码在 hostcore/browser-extension/。
@@ -1404,6 +1407,14 @@ const DSHM_PLUGIN_PACKAGES = [
   // `loading:"bytes-complete"` + 正文面板/工具栏按钮调 ArkTS 桥 `openFilePreview` 弹系统预览窗。
   // **只认领 `doc/docx/ppt/pptx`**：`xls/xlsx/csv/tsv` 归内置 Excel（纯客户端实现，端侧正常）。
   { name: '@deepseek-ai/dshm-office-system-preview', dir: 'dshm-office-system-preview' },
+  // 文档查看 Agent 工具（2026-12-16）：doc_outline/read/search/reveal 走宿主 /dshm-office/tool。
+  { name: '@deepseek-ai/dshm-document-tools', dir: 'dshm-document-tools' },
+  // 技能/命令创作 Agent 工具（2026-12-16）：skill_save/command_save 走 /dshm-ext/tool。
+  { name: '@deepseek-ai/dshm-extension-tools', dir: 'dshm-extension-tools' },
+  // 用户技能/命令设置分区（纯客户端插件，2026-12-16）。
+  { name: '@deepseek-ai/dshm-user-extensions', dir: 'dshm-user-extensions' },
+  // 用户斜杠命令提供方（宿主插件，2026-12-16）。
+  { name: '@deepseek-ai/dshm-user-commands', dir: 'dshm-user-commands' },
   /*
    * 云同步设置分区（2026-10-30，docs/319）。
    *
@@ -3497,7 +3508,7 @@ function patchTerminalBundleRows() {
    * 其余 5 处新/旧布局分支同样按此处理；若上游 0.2.3 的锚点与 rc.5 不符，
    * 下面的严格核对会显式 die，不会静默跳过。
    */
-  const wantsPanel = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0]);
+  const wantsPanel = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(recipe.coreVersion.split('+')[0]);
   if (hasPanel !== wantsPanel) die('终端 bundle 行补丁：配方版本与新旧终端布局不符');
   // rc.2 把两个 shell 后端合并为 terminal-panel；只接受已确认的新布局，未知变更仍判死。
   if (hasPanel) {
@@ -4636,7 +4647,7 @@ function patchFsLocalPermissionHint() {
    *   · 旧的 readFileAbortable 已不存在；
    *   · 共享层仍有 EACCES→FS_PERMISSION_DENIED 的映射。
    */
-  if (['0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])) {
+  if (['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(recipe.coreVersion.split('+')[0])) {
     const text = readFileSync(target, 'utf8');
     const shared = readFileSync(join(STAGE, 'node_modules/@deepseek-ai/dsh-fs/lib/index.js'), 'utf8');
     const statRouted = /info = await fs\.stat\(target\.targetKey\);[\s\S]{0,200}?fsErrorFromErrno\("read", target\.displayPath, error\)/.test(text);
@@ -4648,7 +4659,7 @@ function patchFsLocalPermissionHint() {
     log('[pack-core]   fs-local 权限文案：0.3.0-rc.1 已由 fsErrorFromErrno 统一归一化，无需注入');
     return;
   }
-  if (['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])) {
+  if (['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(recipe.coreVersion.split('+')[0])) {
     const text = readFileSync(target, 'utf8');
     /*
      * 0.2.3-alpha.2 upstream trimmed dsh-fs-local import (removed unused FsTargetKey /
@@ -5109,7 +5120,7 @@ function patchResourceAddressArmor() {
     if (text.includes('DSHM_RESOURCE_ARMOR_PROTOCOL')) {
       log('[pack-core]   资源地址补丁（client-resources.protocolOf）已存在（跳过）');
     } else {
-      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])
+      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(recipe.coreVersion.split('+')[0])
         ? 'if(parsed.protocol!==`${`dsh-resource`}:`)return void 0;return parsed.hostname===``?void 0:parsed.hostname.toLowerCase()'
         : '\t\t\tif (parsed.protocol !== `dsh-resource:`) return void 0;\n'
         + '\t\t\treturn parsed.hostname === "" ? void 0 : parsed.hostname.toLowerCase();\n';
@@ -5139,7 +5150,7 @@ function patchResourceAddressArmor() {
     if (text.includes('DSHM_RESOURCE_ARMOR_PATH')) {
       log('[pack-core]   资源地址补丁（sidebar-right.pathOf）已存在（跳过）');
     } else {
-      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])
+      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(recipe.coreVersion.split('+')[0])
         ? 'function pathOf(address){try{return new URL(address).pathname}catch{return}}'
         : '\t\tfunction pathOf(address) {\n'
         + '\t\t\ttry {\n'
@@ -5189,7 +5200,7 @@ function patchResourceAddressArmor() {
        * The patch below preserves upstream's decode step and only redirects the query source
        * to the armor-extracted value.
        */
-      const isV3 = ['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0]);
+      const isV3 = ['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(recipe.coreVersion.split('+')[0]);
       const before = isV3
         ? 'if(url.protocol!==`dsh-resource:`||url.hostname.toLowerCase()!==`subagentchat`)return void 0;const parts=url.pathname.split(`/`).filter(Boolean);if(parts.length!==2||parts[0]!==`session`)return void 0;let sessionId;try{sessionId=decodeURIComponent(parts[1])}catch(_invalidEncoding){return}if(url.search===``)return sessionId;const parentSessionId=url.searchParams.get(`parent`);const mode=url.searchParams.get(`mode`);'
         : ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5'].includes(recipe.coreVersion.split('+')[0])
@@ -5758,7 +5769,7 @@ function patchTerminalKeyboardResizeGuard() {
     log('[pack-core]   终端键盘 resize 守卫已存在（跳过）');
     return;
   }
-  const anchor = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])
+  const anchor = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(recipe.coreVersion.split('+')[0])
     ? 'const measure=()=>{if(!current.current.visible'
     : 'const measure = () => {\n\t\t\t\t\tif (!current.current.visible';
   const count = src.split(anchor).length - 1;
@@ -6675,6 +6686,18 @@ patchSensevoiceForHms();
   if (!patched.includes(fontDefault)) patched = patched.replace(fontAnchor, fontDefault);
   if (patched !== text) writeFileSync(file, patched);
 }
+function patchOtelSchemasteryImport() {
+  const file = join(STAGE, 'node_modules/@deepseek-ai/dsh-otel/lib/index.js');
+  if (!existsSync(file)) return;
+  let text = readFileSync(file, 'utf8');
+  if (/from\s+["']@deepseek-ai\/schemastery["']/.test(text)) return;
+  const marker = 'import { createRequire } from "node:module";';
+  if (!text.includes(marker)) die('OTel schemastery 导入锚点变化');
+  text = text.replace(marker, 'import z from "@deepseek-ai/schemastery";\n' + marker);
+  writeFileSync(file, text);
+  log('[pack-core]   OTel schemastery 导入：已补 z（修复 rc.2 包内缺失导入）');
+}
+patchOtelSchemasteryImport();
 patchVoiceInputNoiseSuppression();
 patchVoiceInputNativeCapture();
 embedProfile();

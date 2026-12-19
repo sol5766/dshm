@@ -30,7 +30,7 @@ function host(text, initial, failures = {}) {
     static now() { return now; }
   }
   const context = {
-    path, Buffer, Date: Clock, HOME_DIR: '/files/dsh/home', SANDBOX_HOME: '/files',
+    path, Buffer, setImmediate, Date: Clock, HOME_DIR: '/files/dsh/home', SANDBOX_HOME: '/files',
     process: { env: {} }, diag: message => logs.push(message), stage() {},
     setTimeout: (fn, ms) => { timeouts.push({ fn, ms }); return { unref() {} }; },
     setInterval: (fn, ms) => { intervals.push({ fn, ms }); return { unref() {} }; },
@@ -72,8 +72,9 @@ function host(text, initial, failures = {}) {
     },
   };
   vm.createContext(context);
-  const code = text.slice(start, end).replace('return { stateFile, usageFile };',
-    'return { stateFile, usageFile, inspect: () => ({ records, titles, current }), compactUsage, backfillUsage };');
+  const code = text.slice(start, end).replace('void restoreUsage();', 'const restored = restoreUsage();')
+    .replace('return { stateFile, usageFile };',
+    'return { stateFile, usageFile, restored, inspect: () => ({ records, titles, current }), compactUsage, backfillUsage };');
   vm.runInContext(code + '\nthis.register = registerCardState;', context);
   const state = context.register({ on: (name, fn) => { event = fn; } });
   assert.ok(state, logs.join('\n'));
@@ -153,10 +154,62 @@ async function checkRealTimers(text) {
   }
 }
 
-function checkUsage(text) {
+async function restoredHost(...args) {
+  const h = host(...args);
+  await h.state.restored;
+  return h;
+}
+
+async function checkStartupUsage(text) {
+  const initial = Array.from({ length: 2000 }, (_, i) => line(i)).join('');
+  const h = host(text, initial);
+  assert.equal(h.reads.length, 0, 'registration must not synchronously parse usage history');
+  const original = h.files.get(usagePath);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(h.reads.length > 0 && h.closed() === 0, 'another callback runs between chunks');
+  await h.state.restored;
+  assert.equal(h.files.get(usagePath), original, 'clean history is not rewritten');
+  assert.equal(h.state.inspect().records.length, 2000);
+
+  const live = host(text, initial);
+  live.emit('A', 'turn/start', { turn: 1 });
+  assert.equal(JSON.parse(live.files.get('/files/dsh/home/task-state.json')).active, true);
+  live.usage(2000);
+  await new Promise(resolve => setImmediate(resolve));
+  for (let i = 2001; i < 2256; i++) live.usage(i);
+  live.flush();
+  assert.equal(live.files.has('/files/dsh/home/card-state.json'), false, 'no partial summary');
+  assert.ok(live.files.get(usagePath).toString().startsWith(initial), 'no early compaction');
+  await live.state.restored;
+  assert.deepEqual(live.disk(), Array.from({ length: 2256 }, (_, i) => row(i)));
+  live.flush();
+  const state = JSON.parse(live.files.get('/files/dsh/home/card-state.json'));
+  assert.equal(state.usage.last5h, 2256 * (2255 / 2 + 2));
+  assert.equal(state.session.state, 'running');
+
+  const full = host(text, Array.from({ length: 20000 }, (_, i) => line(i)).join(''));
+  full.usage(20000);
+  await full.state.restored;
+  const retained = full.disk();
+  assert.equal(retained.length, 20000);
+  assert.equal(retained[0].in, 1);
+  assert.equal(retained.at(-1).in, 20000);
+
+  const flags = {};
+  const failed = host(text, initial, flags);
+  await new Promise(resolve => setImmediate(resolve));
+  flags.read = true;
+  failed.usage(2000);
+  await failed.state.restored;
+  failed.state.compactUsage();
+  assert.equal(failed.closed(), 1);
+  assert.equal(failed.files.get(usagePath).toString(), initial + '\n' + line(2000));
+}
+
+async function checkUsage(text) {
   const initial = line(1) + 'bad-json\n' + line(2, NOW - 36 * DAY)
     + line(3) + JSON.stringify(row(4));
-  const h = host(text, initial);
+  const h = await restoredHost(text, initial);
   assert.deepEqual(h.disk(), [row(1), row(3), row(4)]);
   assert.equal(h.closed(), 1);
   h.usage(5);
@@ -165,14 +218,14 @@ function checkUsage(text) {
   h.flush();
   const summary = JSON.parse(h.files.get('/files/dsh/home/card-state.json')).usage;
   assert.equal(summary.last30d, 21);
-  const partial = host(text, line(1) + '{"t":1800');
+  const partial = await restoredHost(text, line(1) + '{"t":1800');
   partial.usage(2);
   partial.state.compactUsage();
   assert.deepEqual(partial.disk(), [row(1), row(2)]);
   for (const content of [JSON.stringify({ ...row(99), padding: 'x'.repeat(70 * 1024) }),
     'x'.repeat(150000)]) {
     const original = line(1) + content + '\n' + line(2);
-    const oversized = host(text, original);
+    const oversized = await restoredHost(text, original);
     assert.equal(oversized.files.get(usagePath).toString(), original, 'unknown oversized line must survive startup');
     assert.equal(oversized.files.has(usagePath + '.tmp'), false);
     assert.ok(oversized.logs.some(message => message.includes('usage ledger read incomplete:')));
@@ -185,13 +238,13 @@ function checkUsage(text) {
     oversized.periodic();
     oversized.state.compactUsage();
     assert.equal(oversized.files.get(usagePath).toString(), appended, 'age and manual compaction must preserve unparsed ledger');
-    const restarted = host(text, appended);
+    const restarted = await restoredHost(text, appended);
     assert.equal(restarted.files.get(usagePath).toString(), appended, 'restart must preserve oversized record');
     assert.equal(oversized.closed(), 1);
   }
-  const crossed = host(text, line(1) + JSON.stringify({ ...row(7), padding: '\u732b'.repeat(21000) }) + '\r\n' + line(2));
+  const crossed = await restoredHost(text, line(1) + JSON.stringify({ ...row(7), padding: '\u732b'.repeat(21000) }) + '\r\n' + line(2));
   assert.deepEqual(crossed.disk(), [row(1), row(7), row(2)]);
-  const windows = host(text, [line(1), line(2, NOW - 6 * 3600000), line(3, NOW - 8 * DAY),
+  const windows = await restoredHost(text, [line(1), line(2, NOW - 6 * 3600000), line(3, NOW - 8 * DAY),
     line(4, NOW - 31 * DAY), line(5, NOW - 35 * DAY), line(6, NOW - 35 * DAY - 1)].join(''));
   assert.deepEqual(windows.disk(), [row(1), row(2, NOW - 6 * 3600000), row(3, NOW - 8 * DAY),
     row(4, NOW - 31 * DAY), row(5, NOW - 35 * DAY)]);
@@ -200,7 +253,7 @@ function checkUsage(text) {
   assert.equal(usage.last5h, 3);
   assert.equal(usage.last7d, 7);
   assert.equal(usage.last30d, 12);
-  const long = host(text, Array.from({ length: 21000 }, (_, i) => line(i)).join(''));
+  const long = await restoredHost(text, Array.from({ length: 21000 }, (_, i) => line(i)).join(''));
   assert.equal(long.disk().length, 20000);
   assert.equal(long.disk()[0].in, 1000);
   for (let i = 0; i < 256; i++) long.usage(30000 + i);
@@ -209,14 +262,14 @@ function checkUsage(text) {
   long.advance(36 * DAY);
   long.periodic();
   assert.equal(long.disk().length, 0, 'age-based periodic compaction');
-  const absent = host(text);
+  const absent = await restoredHost(text);
   absent.periodic();
   assert.equal(absent.files.has(usagePath), false, 'do not suppress initial backfill');
-  const tail = host(text, 'x'.repeat(2000000) + '\n' + Array.from({ length: 20000 }, (_, i) => line(i)).join(''));
+  const tail = await restoredHost(text, 'x'.repeat(2000000) + '\n' + Array.from({ length: 20000 }, (_, i) => line(i)).join(''));
   assert.ok(tail.reads.reduce((sum, n) => sum + Math.min(n, 997), 0) < 1500000, 'stop once enough valid records are loaded');
   for (const failure of ['read', 'write', 'rename']) {
     const flags = { [failure]: true };
-    const failed = host(text, line(9) + '{bad', flags);
+    const failed = await restoredHost(text, line(9) + '{bad', flags);
     assert.equal(failed.files.get(usagePath).toString(), line(9) + '{bad');
     if (failure === 'read') {
       failed.usage(10);
@@ -235,13 +288,17 @@ function checkUsage(text) {
 checkTimers(timers);
 await checkRealTimers(timers);
 checkTitles(main);
-checkUsage(main);
+await checkUsage(main);
+await checkStartupUsage(main);
 console.log('PASS production timer, title and usage lifecycle behavior');
 
 if (process.argv.includes('--self-test')) {
   const mutations = [
     ['interval deregistration', () => checkTimers(timers.replace('if (kind === "timeout") registry.delete(handle);', 'registry.delete(handle);'))],
     ['unbounded titles', () => checkTitles(main.replace('if (this.size > 1024)', 'if (false)'))],
+    ['no yield during restore', () => checkStartupUsage(main.replace('await new Promise(resolve => setImmediate(resolve));', ''))],
+    ['partial summary', () => checkStartupUsage(main.replace('if (usageLoading) return;', ''))],
+    ['early compaction', () => checkStartupUsage(main.replace('if (usageLoading) return;\n      if (!usageReadable', 'if (!usageReadable'))],
     ['unbounded ledger read', () => checkUsage(main.replace("const fd = fs.openSync(usageFile, 'r');", "fs.readFileSync(usageFile, 'utf8'); const fd = fs.openSync(usageFile, 'r');"))],
     ['missing append compaction', () => checkUsage(main.replace('if (usageAppends >= 256) compactUsage();', ''))],
     ['missing age compaction', () => checkUsage(main.replace('if (Date.now() - usageLastCompactAt >= 10 * 60 * 1000) compactUsage();', ''))],
@@ -250,7 +307,7 @@ if (process.argv.includes('--self-test')) {
     ['unbounded line accumulation', () => checkUsage(main.replace('if (lineBytes <= 65536) parts.push(Buffer.from(segment));', 'if (true) parts.push(Buffer.from(segment));').replace('if (lineBytes > 0 && lineBytes <= 65536)', 'if (lineBytes > 0)'))],
   ];
   for (const [name, run] of mutations) {
-    assert.throws(run, undefined, 'negative control must fail: ' + name);
+    await assert.rejects(async () => run(), undefined, 'negative control must fail: ' + name);
     console.log('PASS negative control: ' + name);
   }
 }

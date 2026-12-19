@@ -29,6 +29,51 @@ const crypto = require('node:crypto');
 const TMP_PREFIX = '.dshm-skills-tmp-';
 
 /**
+ * 内置技能的平台归属（按 `DSHM_DEVICE_FORM` 过滤）。
+ *
+ * 【为什么必须过滤】PC/2in1 专属技能（电脑控制、PC 设备实况、端侧 DevEco 判定）出现在
+ * 手机/平板上，或手机/平板专属技能（本机设备操控）出现在 PC 上，会让模型选择错误的
+ * 工具面并产生无效调用。内置技能是只读随包资源，按运行形态只同步适用的一组；从旧版
+ * 升级上来的设备（此前已把全部 11 篇同步进 $DSH_HOME/skills）会在启动时清掉不适用的
+ * 内置副本，但**绝不触碰用户自建技能**（不在下表的名字）。
+ *   桌面：desktop（2in1 也归一化为 desktop）
+ *   移动：phone / tablet / foldable
+ */
+const ALL_FORMS = ['desktop', 'phone', 'tablet', 'foldable'];
+const MOBILE_FORMS = ['phone', 'tablet', 'foldable'];
+const SKILL_PLATFORMS = Object.freeze({
+  'ohos-pc': Object.freeze(['desktop']),
+  'ohos-computer-use': Object.freeze(['desktop']),
+  'ohos-deveco': Object.freeze(['desktop']),
+  'ohos-device-control': Object.freeze(MOBILE_FORMS),
+  'ohos-document-view': Object.freeze(ALL_FORMS),
+  'ohos-extensions': Object.freeze(ALL_FORMS),
+  'ohos-office': Object.freeze(ALL_FORMS),
+  'ohos-plugin-install': Object.freeze(ALL_FORMS),
+  'ohos-python': Object.freeze(ALL_FORMS),
+  'ohos-shell': Object.freeze(ALL_FORMS),
+  'ohos-workspace': Object.freeze(ALL_FORMS),
+});
+
+/** 设备形态归一化：2in1/pc → desktop；空值或未知形态返回 ''（不过滤，保持开发态兼容）。 */
+function normalizePlatform(value) {
+  const form = String(value ?? '').trim().toLowerCase();
+  if (form === 'desktop' || form === '2in1' || form === 'pc') return 'desktop';
+  if (form === 'phone' || form === 'tablet' || form === 'foldable') return form;
+  return '';
+}
+
+/** 内置技能是否适用于给定平台；未知技能名按适用处理（避免新增内置技能被静默漏掉）。 */
+function skillAppliesToPlatform(name, platform) {
+  const key = String(name || '').replace(/\.md$/, '');
+  const forms = SKILL_PLATFORMS[key];
+  if (!forms) return true;
+  const form = normalizePlatform(platform);
+  if (form.length === 0) return true;
+  return forms.includes(form);
+}
+
+/**
  * 内容指纹：sha256(文件字节) 的十六进制。读不到（不存在/是目录/无权限）返回 ''。
  * 返回值 '' 与任何真实指纹都不相等 ⇒ 调用方自然落到"需要复制"分支。
  */
@@ -70,33 +115,62 @@ function sweepTmp(dstDir) {
 }
 
 /**
- * 把 srcDir 下的 `*.md` 同步到 dstDir（平铺，不递归子目录）。
+ * 把 srcDir 下的 `*.md` 按当前平台同步到 dstDir（平铺，不递归子目录）。
  *
  * 判等：内容指纹相同 ⇒ 跳过（真幂等，不做任何写入）；否则复制。
  * 因此"等长改动"（大小相同、内容不同）**必定**被复制。
+ * 平台过滤：不适用于 options.platform 的内置技能不同步，并清理此前遗留在 dstDir 的
+ * 同名内置副本；用户技能（SKILL_PLATFORMS 未列名）原样保留。
  *
- * @returns {{copied: string[], unchanged: string[], failed: {name: string, error: string}[]}}
- *   三个数组都是文件名（不含目录），copied 有序、与 readdirSync 同序，便于日志点名。
+ * @param {string} srcDir
+ * @param {string} dstDir
+ * @param {string|{platform?: string}} [options] 设备形态（desktop/phone/tablet/foldable）
+ * @returns {{copied: string[], unchanged: string[], skipped: string[], removed: string[],
+ *   failed: {name: string, error: string}[], platform: string}}
+ *   copied/unchanged/skipped/removed 均为文件名（不含目录）。
  *   **不抛错**：单个文件失败记入 failed，其余文件继续（skill 同步不该阻塞启动）。
  */
-function syncSkills(srcDir, dstDir) {
+function syncSkills(srcDir, dstDir, options) {
   const copied = [];
   const unchanged = [];
+  const skipped = [];
+  const removed = [];
   const failed = [];
+  const platform = normalizePlatform(typeof options === 'string' ? options : (options && options.platform));
   let names = [];
   try {
     names = fs.readdirSync(srcDir);
   } catch (e) {
     failed.push({ name: '', error: 'readdir 失败：' + String(e && e.message ? e.message : e) });
-    return { copied, unchanged, failed };
+    return { copied, unchanged, skipped, removed, failed, platform };
   }
   try {
     fs.mkdirSync(dstDir, { recursive: true });
   } catch (e) {
     failed.push({ name: '', error: '创建目标目录失败：' + String(e && e.message ? e.message : e) });
-    return { copied, unchanged, failed };
+    return { copied, unchanged, skipped, removed, failed, platform };
   }
   sweepTmp(dstDir);
+  const removeStaleBuiltin = (name) => {
+    if (!SKILL_PLATFORMS[name.replace(/\.md$/, '')]) return;
+    const target = path.join(dstDir, name);
+    if (!isRegularFile(target)) return;
+    try {
+      fs.rmSync(target, { force: true });
+      removed.push(name);
+    } catch (e) {
+      failed.push({ name, error: '清理平台不适用技能失败：' + String(e && e.message ? e.message : e) });
+    }
+  };
+  // 旧版本曾同步全部内置技能：源目录里仍有、但本平台不适用的条目先清理目标副本。
+  for (const name of names.slice().sort()) {
+    if (!name.endsWith('.md')) continue;
+    const src = path.join(srcDir, name);
+    if (!isRegularFile(src)) continue;
+    if (skillAppliesToPlatform(name, platform)) continue;
+    skipped.push(name);
+    removeStaleBuiltin(name);
+  }
   for (const name of names.slice().sort()) {
     if (!name.endsWith('.md')) {
       continue;
@@ -104,6 +178,9 @@ function syncSkills(srcDir, dstDir) {
     const src = path.join(srcDir, name);
     if (!isRegularFile(src)) {
       continue; // 目录名以 .md 结尾之类：不当技能
+    }
+    if (!skillAppliesToPlatform(name, platform)) {
+      continue; // 已在上面的平台清理循环中登记 skipped/removed
     }
     const dst = path.join(dstDir, name);
     const srcHash = contentFingerprint(src);
@@ -125,7 +202,14 @@ function syncSkills(srcDir, dstDir) {
       failed.push({ name, error: String(e && e.message ? e.message : e) });
     }
   }
-  return { copied, unchanged, failed };
+  return { copied, unchanged, skipped, removed, failed, platform };
 }
 
-module.exports = { contentFingerprint, syncSkills, TMP_PREFIX };
+module.exports = {
+  contentFingerprint,
+  syncSkills,
+  skillAppliesToPlatform,
+  normalizePlatform,
+  SKILL_PLATFORMS,
+  TMP_PREFIX,
+};

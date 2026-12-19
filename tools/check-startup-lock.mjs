@@ -19,10 +19,11 @@
  *   · 每条断言对应一个**真实踩过的坑**（见 JD/DSHM-启动提速-经验与护栏-20261126.md）。
  *   · 不检查"实现细节的美观"，只检查"速度链是否还接着"。
  */
-import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
+import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runInNewContext } from 'node:vm';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const results = [];
@@ -86,41 +87,38 @@ must('hostruntime/src/main/ets/runtime/NodeRuntime.ets', 'setStartupListeningCal
   'C 层：端口监听回调必须还在（壳层用它打 DSHM-TRACE）');
 
 /* ── D：启动期仪表 + 锁快扫（main.js）─────────────────────────────────── */
+// 跑真实的启动包装，验证原生快速路径、普通诊断调用和卸载，避免只检查开关。
 {
-  const host = read('hostcore/app/main.js').replaceAll("\r\n", "\n");
-  const start = host.indexOf('const DEVICE_SANDBOX_PREFIXES =');
-  const end = host.indexOf('const dshmRingRestore', start);
-  const diag = /^const RUNTIME_DIAG_ENABLED = .+;$/m.exec(host)?.[0];
-  const arm = /^if \(([^()\n]+)\) \{\ntry \{\n  dshmRingActive = true;/m.exec(host)?.[1];
-  if (start < 0 || end <= start || !diag || !arm) throw new Error('启动锁断裂：找不到同步环策略或实际启用条件');
-  const program = diag + '\n' + host.slice(start, end) + '\n(' + arm + ')';
-  const desktop = { DSHM_DEVICE_FORM: 'desktop', DSHM_PROFILE: 'ondevice' };
-  const devicePath = '/data/storage/el2/base/haps/entry/files';
-  const cases = [
-    ['OpenHarmony 桌面本机', 'openharmony', desktop, false],
-    ['Linux 桌面沙箱', 'linux', { ...desktop, DSHM_SANDBOX_HOME: devicePath }, false],
-    ['Linux 桌面数据目录', 'linux', { ...desktop, DSHM_HOME: devicePath + '/dsh/home' }, false],
-    ['桌面 ondevice 显式平台', 'linux', { ...desktop, DSHM_PLATFORM: 'ohos' }, false],
-    ['普通 Linux 桌面', 'linux', desktop, true],
-    ['普通 Linux 未设形态', 'linux', {}, true],
-    ['OpenHarmony 手机', 'openharmony', { ...desktop, DSHM_DEVICE_FORM: 'phone' }, true],
-    ['Linux 平板沙箱', 'linux', { ...desktop, DSHM_DEVICE_FORM: 'tablet', DSHM_SANDBOX_HOME: devicePath }, true],
-    ['桌面命名 profile', 'openharmony', { ...desktop, DSHM_PROFILE: 'alternate' }, true],
-    ['显式采样', 'openharmony', { ...desktop, DSHM_BOOT_RING: '1' }, true],
-    ['运行时诊断优先', 'openharmony', { ...desktop, DSHM_BOOT_RING: '0', DSHM_RUNTIME_DIAG: '1' }, true],
-    ['显式关闭手机采样', 'openharmony', { ...desktop, DSHM_DEVICE_FORM: 'phone', DSHM_BOOT_RING: '0' }, false],
-  ];
-  for (const [label, platform, env, expected] of cases) {
-    if (runInNewContext(program, { process: { platform, env } }) !== expected) {
-      throw new Error('启动锁断裂：同步环策略不符 ' + label);
-    }
-  }
-  results.push('hostcore/app/main.js  ✓ D 层：仅桌面本机默认关闭同步环，显式和运行时诊断可开启');
+  const host = read('hostcore/app/main.js');
+  const wrapper = host.slice(host.indexOf('const dshmRingShort ='), host.indexOf('const dshmSyncCp ='));
+  const fs = { realpathSync };
+  const dshmRingRestore = [];
+  const calls = [];
+  runInNewContext(wrapper, {
+    fs, dshmRingRestore, dshmRingPush() {}, dshmSyncNote(name) { calls.push(name); },
+  });
+  assert.notEqual(fs.realpathSync, realpathSync);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(fs.realpathSync, 'native'),
+    Object.getOwnPropertyDescriptor(realpathSync, 'native'));
+  assert.equal(fs.realpathSync.native(ROOT), realpathSync.native(ROOT));
+  assert.equal(fs.realpathSync(ROOT), realpathSync(ROOT));
+  assert.deepEqual(calls, ['realpathSync']);
+  for (const restore of dshmRingRestore) restore();
+  assert.equal(fs.realpathSync, realpathSync);
+  results.push('启动诊断保留 realpathSync.native');
 }
-must('hostcore/app/main.js', 'if (isOnDeviceHost(SANDBOX_HOME, HOME_DIR)) {',
-  'D 层：同步环与后续平台识别必须共用端侧谓词');
-must('hostcore/app/main.js', 'wrapped.native = orig.native;',
-  'D 层：同步环包装必须保留 Node 原生 realpath，供安装包查找快路径使用');
+/*
+ * 合并 main 1.2.0 与 codex/arkts-ui（6456a3dc perf：桌面本机工作台默认关闭同步环）：
+ * 设备端仍默认开启（DSHM_BOOT_RING=0 可关），桌面 + ondevice 宿主默认关闭、显式 =1/DSHM_RUNTIME_DIAG=1 可开。
+ */
+must('hostcore/app/main.js', "const DSHM_BOOT_RING_ON = process.env.DSHM_BOOT_RING === undefined",
+  'D 层：启动期同步环开关保留显式覆盖入口');
+must('hostcore/app/main.js', '  ? !DSHM_DESKTOP_RING_DEFAULT_OFF',
+  'D 层：未显式指定时设备端默认开启同步环（桌面本机由 DSHM_DESKTOP_RING_DEFAULT_OFF 关闭）');
+must('hostcore/app/main.js', "  : process.env.DSHM_BOOT_RING !== '0';",
+  'D 层：沿用 main 的 DSHM_BOOT_RING=0 关闭口径');
+must('hostcore/app/main.js', "const DSHM_DESKTOP_RING_DEFAULT_OFF = process.env.DSHM_DEVICE_FORM === 'desktop'",
+  'D 层：仅桌面本机工作台走默认关闭（保留 codex/arkts-ui 启动性能优化）');
 must('hostcore/app/main.js', 'recoverOrphanLocks(HOME_DIR, 4000)',
   'D 层：启动路径必须只做 4000 项快扫（完整巡检放 host-ready 之后）');
 

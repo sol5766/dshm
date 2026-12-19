@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SHELLS = ['entry/src/main/ets/pages/WebApp.ets', 'phone/src/main/ets/pages/WebApp.ets', 'tablet/src/main/ets/pages/WebApp.ets']
 const MARK = 'const AI_DISCLOSURE_SHIM_JS: string = `'
-const TEXT = '（内容由AI生成）'
+const TEXT = '内容由AI生成'
 const NATIVE_PANE = 'entry/src/main/ets/desktop/DesktopConversationPane.ets'
 const NATIVE_BASE_RES = 'entry/src/main/resources/base/element/string.json'
 const NATIVE_EN_RES = 'entry/src/main/resources/en_US/element/string.json'
@@ -52,6 +52,11 @@ const REVIEWED = new Map([
     ['legacy-cancellation', ALPHA_CHAT, '8a6a0cd2d020b451d9807d07d4b5e43183d9ea3599ccccb475cc85cbfe6c826a'],
     ['packed-before-trajectory', ALPHA_CHAT_PACKED, '4a7a16f9d0d82d0f9b0456443106acb96a00b60700f967dbd9e45777cb782d02'],
     ['packed', ALPHA_CHAT_PACKED, '2c57e5b1808c456c14ae44a4285a46cd56e4d0829af6cc7d2e5e1212af4f2698'],
+  ]],
+  ['0.3.0-rc.4+dshm.41', [
+    // main 1.2.0 baseline: official chat bundle unchanged from rc.2; conversation bundle updated.
+    ['stock', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a',
+      '0da8be15c5b2d14e1561139fe1d59c6af4818f82dac62e95c61807d2b0f16403'],
   ]],
   ['0.3.0-rc.2+dshm.40', [
     ['stock', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a',
@@ -210,6 +215,13 @@ function fixture(code, setup = () => {}) {
     anchor.rect = { width: 0, height: 0 }
     return anchor
   }
+  function factoryOutlet(parent, site, name) {
+    assert.ok(renderSources[site].includes("renderFactorySlot('" + name + "'"), 'Official factory render site missing: ' + name)
+    const anchor = parent.appendChild(new Element('div', { 'data-slot-factory': name }))
+    anchor.style.display = 'contents'
+    anchor.rect = { width: 0, height: 0 }
+    return anchor
+  }
   function conversation(parent = panel) {
     const mainSlot = outlet(parent, 'main', 'main')
     const conversationSlot = outlet(mainSlot, 'conversation', 'main.conversation')
@@ -218,7 +230,8 @@ function fixture(code, setup = () => {}) {
     const header = headerSlot.appendChild(new Element('header'))
     outlet(header.appendChild(new Element('div', { 'data-conversation-header-leading': '' })), 'headerContent', 'conversation.header.leading')
     outlet(header, 'headerContent', 'conversation.session.header')
-    const content = root.appendChild(new Element('div', { 'data-conversation-content': '', 'data-conversation-region': 'chat', 'data-conversation-session': 'session-1', 'data-content-phase': 'active' }))
+    const contentSlot = factoryOutlet(root, 'header', 'conversation.content')
+    const content = contentSlot.appendChild(new Element('div', { 'data-conversation-content': '', 'data-conversation-region': 'chat', 'data-conversation-session': 'session-1', 'data-content-phase': 'active' }))
     const heroSlot = outlet(content, 'hero', 'conversation.hero.frame')
     const hero = heroSlot.appendChild(new Element()), scroll = hero.appendChild(new Element('div', { 'data-conversation-scroll': '' }))
     const sessionSlot = outlet(scroll, 'session', 'conversation.session')
@@ -226,7 +239,7 @@ function fixture(code, setup = () => {}) {
     const chatFrame = viewSlot.appendChild(new Element()), chatRoot = chatFrame.appendChild(new Element()), chatScroll = chatRoot.appendChild(new Element())
     const flow = outlet(chatScroll.appendChild(new Element('div', { 'data-chat-flow': '' })), 'flow', 'conversation.chat.flow')
     const seat = scroll.appendChild(new Element('div', { 'data-composer-seat': '', 'data-conversation-region': 'composer' }))
-    return { root, header, headerSlot, mainSlot, conversationSlot, content, scroll, flow, seat }
+    return { root, header, headerSlot, mainSlot, conversationSlot, contentSlot, content, scroll, flow, seat }
   }
   function task(main, turn = 1, state = 'done', text = 'Actual assistant output') {
     const row = main.flow.appendChild(new Element('div', { 'data-chat-anchor-key': 'tail-' + turn, 'data-chat-flow-key': 'tail-' + turn, 'data-chat-node-key': 'tail-' + turn, 'data-chat-flow-kind': 'turn-tail', 'data-chat-turn': turn }))
@@ -286,6 +299,8 @@ const CASES = [
     'complete official tree in ' + attr, e => { e.panel.removeChild(e.main.mainSlot); e.task(e.conversation(e.frame.appendChild(new e.Element('div', { [attr]: '' })))) }, 0,
   ]),
   ['wrong turn', e => e.first.row.setAttribute('data-chat-turn', '2'), 0],
+  ['missing content factory wrapper', e => { const root = e.main.contentSlot.parentElement; root.removeChild(e.main.contentSlot); root.appendChild(e.main.content) }, 0],
+  ['wrong content factory slot', e => e.main.contentSlot.setAttribute('data-slot-factory', 'sidebar'), 0],
   ['missing stable key', e => e.first.row.removeAttribute('data-chat-node-key'), 0],
   ['duplicate stable task', e => e.task(e.main), 0],
   ['same turn different node key', e => e.task(e.main).row.setAttribute('data-chat-node-key', 'replacement-tail'), 0],
@@ -449,6 +464,7 @@ function selfTest(base) {
   }
   const mutations = [
     ['header wrapper support lost', "header = header.firstElementChild;", ''],
+    ['content factory slot accepted', "if (contentWrapper.getAttribute('data-slot-factory') !== 'conversation.content') { return false; }", "if (contentWrapper.getAttribute('data-slot-factory') !== 'wrong.factory') { return false; }"],
     ['main wrapper support lost', 'var panel = mainSlot.parentElement;', 'var panel = root.parentElement;'],
     ['conversation wrapper support lost', 'var mainSlot = conversationSlot.parentElement;', 'var mainSlot = root.parentElement;'],
     ...['conversation.header', 'main.conversation', 'main'].map(slot => [

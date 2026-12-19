@@ -105,7 +105,7 @@ function tarHeader(name, size, type) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 
-  // ── 2b. PAX 中文文件名 / size：长度必须按 UTF-8 字节解析（2026-11-23 dsh-pet 事故回归）──
+  // ── 2b. PAX 中文文件名 / size：长度必须按 UTF-8 字节解析（2026-11-23 第三方插件包事故回归）──
   {
     const paxRec = (k, v) => {
       const body = ` ${k}=${v}\n`;

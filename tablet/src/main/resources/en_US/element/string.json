@@ -265,6 +265,10 @@
       "value": "Keep the CPU awake while a long task (core unpack, host startup, package install) runs, so it is not throttled or suspended halfway"
     },
     {
+      "name": "action_paste",
+      "value": "Paste"
+    },
+    {
       "name": "core_action_diagnose",
       "value": "Export diagnostics"
     },

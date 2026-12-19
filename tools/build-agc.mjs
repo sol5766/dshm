@@ -27,7 +27,7 @@ import {
 import { assertPermissions, permissions } from './lib/permission-surface.mjs';
 import { hardRemove, prepareBuildCache, withBuildExclusions } from './lib/build-cache.mjs';
 import { runTool } from './lib/deveco-exec.mjs';
-import { toolEnv } from './lib/deveco-components.mjs';
+import { buildCommand, toolEnv } from './lib/deveco-components.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const APP_SCOPE_TEXT = readFileSync(join(ROOT, 'AppScope', 'app.json5'), 'utf8');
@@ -66,6 +66,9 @@ const ACL_SENSITIVE = new Set([
   'ohos.permission.ACCESS_USER_FULL_DISK',
   'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY',
   'ohos.permission.USE_FLOAT_BALL',
+  /* 2026-12-16：电脑控制输入注入（system_basic/manual_settings），新 Profile 已含。
+     CUSTOM_SCREEN_CAPTURE 是 user_grant/normal（SDK 实读），不受 ACL 约束，不加入此集合。 */
+  'ohos.permission.CONTROL_DEVICE',
 ]);
 function fail(message) {
   throw new Error(message);
@@ -375,8 +378,8 @@ function validateApp(app) {
 
     const entryNames = zipNames(entryHap);
     const hspNames = zipNames(hsp);
-    /* ffmpeg 是 PC/2in1 档资产（RuntimePort 只在 nativeTerminalOnly 档注入 DSHM_PC_RESFILE_DIR）。
-       entry 现在同时承载 tablet + 2in1，因此必须随 entry 携带；共享 HSP 仍不得重复打包。 */
+    /* ffmpeg 是 PC/2in1 档资产（RuntimePort 只在 nativeTerminalOnly 档注入 DSHM_PC_RESFILE_DIR），
+       因此必须随 entry 携带；共享 HSP 不得重复打包。 */
     const ffmpegBins = entryNames.filter((name) =>
       /^resources\/resfile\/toolchain\/ffmpeg\/bin\/(ffmpeg|ffprobe)$/.test(name));
     const ffmpegLibs = entryNames.filter((name) =>
@@ -432,7 +435,7 @@ try {
   /* 随包 libnode 必须带 .codesign，否则 exec 域 dlopen 被拒（tools/sign-bundled-libs.mjs）。 */
   run(process.execPath, [join(ROOT, 'tools/sign-bundled-libs.mjs')]);
   /*
-   * 【2026-11-08】独立 `pc` 薄壳已并入 entry（entry=deviceTypes: tablet+2in1），
+   * 【2026-11-08】独立 `pc` 薄壳已并入 entry（entry=deviceTypes: 2in1），
    * 不再需要为第二份源码补 cpp 类型软链。保留 place-ffmpeg：目标已改为 entry。
    */
   run(process.execPath, [join(ROOT, 'tools/place-ffmpeg.mjs')]);
@@ -448,15 +451,34 @@ try {
     coreStaged = true;
     copyFileSync(coreOverride, coreTarget);
   }
+  /*
+   * 核心归档必须与当前关键插件源码一致。否则 AGC 包能正常出，但桌面端拿到的是旧插件，
+   * 而 build-agc 原来看不到这类漂移（beta 构建有 assertDeviceControlCoreArchive 才暴露）。
+   */
+  {
+    const archiveRoot = `dsh-core-${CORE_VERSION}`;
+    const member = archiveRoot + '/node_modules/@deepseek-ai/dshm-remote-pc-entry/lib/client.js';
+    const archived = zipText(coreTarget, member, 32 * 1024 * 1024);
+    const source = readFileSync(join(ROOT, 'hostcore/plugins/dshm-remote-pc-entry/lib/client.js'), 'utf8');
+    if (archived !== source) {
+      fail('核心归档中的 dshm-remote-pc-entry/client.js 与源码不一致；请先运行 pack-core --place-in-app');
+    }
+  }
   configureCombinedRelease(materialInfo.config);
   /*
    * 【2026-12-13 M3】不再 spawnSync('devecocli')：那要求 PATH 里有 devecocli 与 node，
    * 而 CLT 的 node 不在 PATH、devecocli 只装在 ~/.deveco/bin。runTool 内部用显式
    * node + realpath 后的 cli.js 起进程，调用方只关心"跑什么参数"。
    */
-  runTool('devecocli', [
-    'build', '--product', 'release', '--build-mode', 'release',
-  ], {
+  const cliArgs = ['build', '--product', 'release', '--build-mode', 'release'];
+  const hvigorArgs = ['--mode', 'project', '-p', 'product=release', '-p', 'buildMode=release', 'assembleApp'];
+  const useDevecocli = buildCommand('devecocli', cliArgs) !== null;
+  const buildTool = useDevecocli ? 'devecocli' : 'hvigor';
+  const buildArgs = useDevecocli ? cliArgs : hvigorArgs;
+  if (buildCommand(buildTool, buildArgs) === null) {
+    fail('找不到构建入口：既没有 devecocli，也没有 CLT 的 hvigor/bin/hvigorw');
+  }
+  runTool(buildTool, buildArgs, {
     env: withBuildExclusions(
       toolEnv(DEVECO_ROOT, { DEVECO_HOME: DEVECO_ROOT, DEVECO_SDK_HOME: SDK_HOME }), ROOT),
   });

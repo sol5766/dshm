@@ -51,6 +51,7 @@ const INDEX = 'hostcore/plugins/dshm-vm-bash/lib/index.js';
 const MODULE = 'entry/src/main/module.json5';
 const KEEPALIVE = 'platform/src/main/ets/notify/KeepAlive.ets';
 const TRAY = 'entry/src/main/ets/system/StatusBarTray.ets';
+const RUNTIME = 'hostruntime/src/main/ets/runtime/RuntimePort.ets';
 
 function read(rel) {
   return readFileSync(join(ROOT, rel), 'utf8');
@@ -76,6 +77,11 @@ function inspect(f) {
     'A5 每档落 diag-mem');
   ok(f.entry.includes('MEMORY_LEVEL_CRITICAL') && f.entry.includes('MEMORY_LEVEL_LOW'),
     'A5 档位判据覆盖 critical/low/moderate');
+  ok(f.entry.includes('private memoryCritical') && f.entry.includes('keepalive=force-release(memory-critical)')
+    && f.entry.includes('this.keepAlive.forceRelease().catch((err: BusinessError) => {'),
+    'A6 危急内存禁止续保并立即释放长时任务（反馈 #6）');
+  ok(f.entry.includes('!isHandheldForm() || this.handheldKeepAliveHeld || this.memoryCritical'),
+    'A6 危急内存后不再重新申请手持档保活');
 
   /* ── B. Host 侧 ──────────────────────────────────────────── */
   ok(f.main.includes("readMiB('/proc/self/status'") && f.main.includes('/^VmRSS:'),
@@ -93,6 +99,17 @@ function inspect(f) {
   }
   ok(f.main.includes("DSHM_MEM_WATCH") && f.main.includes('DSHM_MEM_RSS_LIMIT_MIB')
     && f.main.includes('DSHM_MEM_AVAIL_FLOOR_MIB'), 'B5 开关与两个阈值 env');
+  ok(f.main.includes('DSHM_MEM_EXTERNAL_LIMIT_MIB') && f.main.includes('DSHM_MEM_ARRAYBUFFER_LIMIT_MIB')
+    && f.main.includes('DSHM_MEM_STOP_SAMPLES')
+    && f.main.includes('(externalMiB !== null && externalMiB > externalLimit)')
+    && f.main.includes('(arrayBuffersMiB !== null && arrayBuffersMiB > arrayBuffersLimit)'),
+    'B6 堆外 external/arrayBuffers 阈值与环境可调（反馈 #6）');
+  ok(f.main.includes('overSamples >= stopSamples') && f.main.includes('requestMemoryStop = requestStop;')
+    && f.main.includes('requestMemoryStop(reason)') && f.main.includes('ALLOW_EXIT = true; realExit(1)'),
+    'B7 连续超限后协作停止 Host，并有强制退出保底');
+  ok(f.runtime.includes('HOST_MAX_OLD_SPACE_MB') && f.runtime.includes('--max-old-space-size=')
+    && f.runtime.includes('argv.push(`--max-old-space-size=${HOST_MAX_OLD_SPACE_MB}`)'),
+    'B8 宿主 Node 带 old-space 硬上限（反馈 #6）');
 
   ok(f.index.includes('终端接管请求 #') && f.index.includes('终端接管请求 #${takenTerminal} 失败'),
     'D4 每次终端接管成功/失败都留宿主日志');
@@ -160,7 +177,7 @@ function inspect(f) {
 
 const files = {
   entry: read(ENTRY), main: read(MAIN), index: read(INDEX),
-  module: read(MODULE), keepAlive: read(KEEPALIVE), tray: read(TRAY),
+  module: read(MODULE), keepAlive: read(KEEPALIVE), tray: read(TRAY), runtime: read(RUNTIME),
 };
 
 console.log('== 正例：当前源码 ==');
@@ -206,6 +223,20 @@ const arms = [
     f.tray = f.tray.replace(
       'bundleName: context.abilityInfo.bundleName',
       "bundleName: 'com.dshm.dshclient'");
+  }],
+  ['M14 去掉堆外内存阈值（反馈 #6 只测 RSS）', (f) => {
+    f.main = f.main
+      .replace('|| (externalMiB !== null && externalMiB > externalLimit)', '')
+      .replace('|| (arrayBuffersMiB !== null && arrayBuffersMiB > arrayBuffersLimit)', '');
+  }],
+  ['M15 去掉记忆危急自停钩子', (f) => {
+    f.main = f.main.replace('requestMemoryStop = requestStop;', '');
+  }],
+  ['M16 去掉 old-space 上限', (f) => {
+    f.runtime = f.runtime.replace('argv.push(`--max-old-space-size=${HOST_MAX_OLD_SPACE_MB}`);', '');
+  }],
+  ['M17 危急内存仍保留长时任务', (f) => {
+    f.entry = f.entry.replace("writeMemDiag(this.context.filesDir, 'keepalive=force-release(memory-critical)');", '');
   }],
 ];
 

@@ -36,8 +36,9 @@
  *  ③ `DSHM_RESOLVE_CACHE=off`（也认 0/false/no）⇒ 完全不接管，钩子都不注册。
  *  ④ **任何异常都直通**：缓存层自身的任何错（读表、切片、Map 操作）都退回
  *     nextResolve；nextResolve 抛的解析错误原样上抛 —— 绝不吞掉、绝不改写。
- *  ⑤ 只接管 **ESM 解析**（registerHooks.resolve）。CJS（Module._resolveFilename，
- *     ~1200 次，收益小）与 load/compile 层（编译缓存已覆盖）一概不碰。
+ *  ⑤ 只接管 **ESM 解析**（registerHooks.resolve）。registerHooks 在 Node 26 下也会
+ *     承接 CJS require，因此按 context.conditions 是否含 "require" 显式直通；
+ *     CJS（~1200 次，收益小）与 load/compile 层（编译缓存已覆盖）一概不碰。
  *  ⑥ 与其它 registerHooks 链天然可组合：本层只对"核心树内 parent"出手，命中
  *     shortCircuit、未命中透传；jitless-env 的 undici 垫片钩子照常生效
  *     （undici 的解析目标在核心树外 ⇒ 永远不会被本层采集或命中）。
@@ -62,7 +63,7 @@ const path = require('path');
 const nodeModule = require('module');
 const { pathToFileURL } = require('url');
 
-const NS_VER = 1;
+const NS_VER = 2;
 const KILL_ENV = 'DSHM_RESOLVE_CACHE';
 
 function installResolveCache(opts) {
@@ -201,9 +202,19 @@ function installResolveCache(opts) {
     resolve(specifier, context, nextResolve) {
       try {
         const parentRel = relInsideCore(context && context.parentURL);
+        /*
+         * registerHooks.resolve 同时接管 ESM import 与 CJS require。本层只缓存 ESM：
+         * CJS 的 conditions 含 "require"，若与 ESM 共用同一条 (parent, specifier) 表项，
+         * 会把 ESM 的 index.mjs 命中返回给 require，Node 26 的 require(esm) 只给
+         * { __esModule, default } 命名空间，调用方拿不到 Schema 类（z.boolean 不存在）。
+         * CJS 次数少、收益小，整类直通最安全。
+         */
+        const isRequire = context && Array.isArray(context.conditions)
+          && context.conditions.includes('require');
         if (parentRel === null
           || typeof specifier !== 'string'
-          || specifier.startsWith('node:')) {
+          || specifier.startsWith('node:')
+          || isRequire) {
           stats.passthrough += 1;
           return nextResolve(specifier, context);
         }

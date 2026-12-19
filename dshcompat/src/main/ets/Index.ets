@@ -56,6 +56,7 @@ export { SURFACE_MANIFEST_ENDPOINT } from './SurfaceManifestEndpoint';
 // DSHM Web UI 品牌垫片（仅替换宿主内可见品牌，不改上游源码或许可证）
 export { BRAND_SHIM_JS } from './WebBrand';
 export { WEB_ACTION_MENU_SHIM_JS } from './WebActionMenu';
+export { ACCOUNT_MENU_SHIM_JS } from './WebAccountMenu';
 export { WEB_PICKER_SHIM_JS } from './WebPicker';
 export { finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS } from './TouchFeedback';
 export { INPUT_OVERLAY_PROXY_METHODS } from './InputOverlayProxy';
@@ -66,6 +67,8 @@ export {
   argsFor,
   COMMANDS_EXECUTE_ENDPOINT,
   COMMANDS_LIST_ENDPOINT,
+  PERMISSION_PRESETS_CATALOG_ENDPOINT,
+  PERMISSION_PRESETS_SET_ENDPOINT,
   /** E192：按会话切换模型/强度（官方放在会话输入区，`shape: REQUEST`） */
   SESSION_SELECT_MODEL_ENDPOINT,
   MESSAGE_FEEDBACK_LIST_ENDPOINT,

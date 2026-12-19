@@ -331,20 +331,10 @@ function testSources() {
     ok(src.includes("import { BRAND_SHIM_JS } from 'dshcompat';"), `${rel} 导入品牌垫片`);
     ok(src.includes("{ script: BRAND_SHIM_JS, scriptRules: ['*'] },"), `${rel} 注册品牌垫片`);
   }
-  /*
-   * 【2026-11-11 菜单重构】「关于」从「应用」菜单拎出来独立成第二个菜单，含
-   * 「版本信息 / 开源组件声明」两个子项（用户裁决）。入口判据跟着形态走：
-   * 仍要求 PC 端有关于入口、关于页仍保留上游版权与无隶属声明。
-   */
-  /*
-   * 【2026-11-11 菜单收敛（第三次）】顶栏只剩一颗三点菜单：「应用」（主页 / 刷新）
-   * 整条删除，入口以三个实心圆点呈现，点开仍是「版本信息 / 开源组件声明」。
-   * 反向判据守住"别再顺手加回来"。
-   */
   const aboutPanel = read('entry/src/main/ets/view/AboutPanel.ets');
   const entryWebSrc = read(FILES.entryWeb);
-  ok(entryWebSrc.includes('this.DotsMenu()') && entryWebSrc.includes('private aboutMenu(): Array<MenuElement>'),
-    'PC 端顶栏以三点菜单提供关于入口（含开源许可与版权）');
+  ok(!entryWebSrc.includes('this.DotsMenu()') && entryWebSrc.includes("label: '关于DSHM'"),
+    'PC 在账号菜单末尾提供关于DSHM，顶栏不再单独显示三点菜单');
   ok(!entryWebSrc.includes('this.appMenu') && !entryWebSrc.includes('function goHome') && !entryWebSrc.includes('function refreshView'),
     '「应用」菜单（主页 / 刷新）及其实现在顶栏删除');
   /*
@@ -366,8 +356,10 @@ function testSources() {
       return '';
     }
   };
-  const aboutMenuFromResource = entryWebSrc.includes("$r('app.string.desktop_about_version')")
-    && entryWebSrc.includes("$r('app.string.desktop_about_oss')")
+  const aboutMenuFromResource = (entryWebSrc.includes("$r('app.string.desktop_about_version')")
+    || aboutPanel.includes("$r('app.string.desktop_about_version')"))
+    && (entryWebSrc.includes("$r('app.string.desktop_about_oss')")
+    || aboutPanel.includes("$r('app.string.desktop_about_oss')"))
     && baseStringValue('desktop_about_version') === '版本信息'
     && baseStringValue('desktop_about_oss') === '开源组件声明';
   ok(aboutMenuFromCode || aboutMenuFromResource,
@@ -376,8 +368,10 @@ function testSources() {
    * 【同日二次裁决】两个子项各自单页：点哪个入口只显示哪一页，面板内不再并列页签。
    * 反向判据 —— 防止后续「顺手加回页签」把这条裁决冲掉。
    */
-  ok(!aboutPanel.includes('TabButton') && aboutPanel.includes("this.initialTab === 'version'"),
-    '关于面板两个入口各自单页（面板内不再并列页签）');
+  ok(!aboutPanel.includes('TabButton') && (aboutPanel.includes("this.activeTab === 'version'") || aboutPanel.includes("this.initialTab === 'version'")),
+    '关于面板保持版本/开源单页视图，不并列页签');
+  ok(aboutPanel.includes("this.activeTab = this.activeTab === 'version' ? 'oss' : 'version'"),
+    '关于面板浮层内可在版本信息与开源组件声明间切换');
   ok(aboutPanel.includes("Copyright (c) 2026 DeepSeek")
     || baseStringValue('about_upstream_license').includes("Copyright (c) 2026 DeepSeek"),
     'PC 关于页保留上游版权归属');
@@ -485,12 +479,13 @@ function testSources() {
     for (const [mod, oss] of Object.entries(ossOf)) {
       ok(oss.coreVersion === wantCore,
         `${mod} 的 OSS 声明核心版本与配方一致（${oss.coreVersion} vs ${wantCore}）`);
+      ok(oss.ohpm === undefined, `${mod} 的 OSS 声明不再包含 HarmonyOS 侧 ohpm 依赖`);
       ok(!JSON.stringify(oss).includes('dshm-meeting-ai'),
         `${mod} 的 OSS 声明不含已剥离的会议插件`);
     }
     /* 组件集合一致性：以 entry 为基准逐模块比对（三端同一模板，不该分叉）。 */
     if (ossOf.entry !== undefined) {
-      const keys = ['upstream', 'npm', 'ohpm', 'runtimes', 'nativeLibs', 'copyleft'];
+      const keys = ['upstream', 'npm', 'runtimes', 'nativeLibs', 'copyleft'];
       for (const mod of ['tablet', 'phone']) {
         if (ossOf[mod] === undefined) continue;
         const same = keys.every((k) => JSON.stringify(ossOf.entry[k] ?? null) === JSON.stringify(ossOf[mod][k] ?? null));

@@ -15,8 +15,7 @@
  * `register()` 原样保存 route 对象，多出的 `auth` 字段对 0.2.2 无害。
  *
  * 判据：
- *   ① main.js 里 10 条 /dshm-* 路由与 dshm-pet-host.cjs 里 1 条 /dsh-pet-native
- *      前缀路由必须齐全（防整段删除后门禁空转）；
+ *   ① main.js 里 10 条 /dshm-* 路由必须齐全（防整段删除后门禁空转）；
  *   ② 每个 `ctx.webServer.register({...})` 从开括号到 handler 之间必须显式含
  *      `auth: 'anonymous'`（防缺省回落 required 再次 401）；
  *   ③ 未来新增路由同样必须显式声明；若要故意挂会话鉴权路由，先改本门禁再改代码。
@@ -36,10 +35,6 @@ const FILES = [
       '/dshm-browser/start', '/dshm-browser/status', '/dshm-browser/invoke',
       '/dshm-open-link', '/dshm-registry/view', '/dshm-packages/list', '/dshm-shot',
     ],
-  },
-  {
-    file: 'hostcore/app/dshm-pet-host.cjs',
-    requiredPaths: ['/dsh-pet-native'],
   },
 ]
 
@@ -62,10 +57,10 @@ export function extractSites(text) {
   return sites
 }
 
-export function judgeText(mainText, petText) {
+export function judgeText(mainText) {
   const fails = []
   const seen = []
-  const texts = [mainText, petText]
+  const texts = [mainText]
   for (let f = 0; f < FILES.length; f++) {
     const sites = extractSites(texts[f])
     for (const s of sites) {
@@ -87,29 +82,23 @@ export function judgeText(mainText, petText) {
   return { fails, seen }
 }
 
-function selfTest(mainText, petText) {
+function selfTest(mainText) {
   const arms = [
     ['删掉一处 auth 声明（缺省回落 required）', () => judgeText(
       mainText.replace("      path: '/dshm-python/status',\n      auth: 'anonymous',\n",
-        "      path: '/dshm-python/status',\n"),
-      petText)],
+        "      path: '/dshm-python/status',\n"))],
     ['auth 改成 required（会话鉴权 401 回归）', () => judgeText(
       mainText.replace("      path: '/dshm-browser/invoke',\n      auth: 'anonymous',\n",
-        "      path: '/dshm-browser/invoke',\n      auth: 'required',\n"),
-      petText)],
+        "      path: '/dshm-browser/invoke',\n      auth: 'required',\n"))],
     ['auth 值打错（anonymousX）', () => judgeText(
       mainText.replace("      path: '/dshm-shot',\n      auth: 'anonymous',\n",
-        "      path: '/dshm-shot',\n      auth: 'anonymousX',\n"),
-      petText)],
+        "      path: '/dshm-shot',\n      auth: 'anonymousX',\n"))],
     ['还原旧形态：全部 auth 行移除', () => judgeText(
-      mainText.replaceAll("      auth: 'anonymous',\n", ''),
-      petText.replaceAll("      auth: 'anonymous',\n", ''))],
+      mainText.replaceAll("      auth: 'anonymous',\n", ''))],
     ['新增一条未声明 auth 的路由', () => judgeText(
-      mainText + "\nctx.webServer.register({ kind: 'exact', path: '/dshm-new-thing', handler: () => {} });",
-      petText)],
+      mainText + "\nctx.webServer.register({ kind: 'exact', path: '/dshm-new-thing', handler: () => {} });")],
     ['整段删除 python 注册（路由缺失）', () => judgeText(
-      mainText.replace("      path: '/dshm-python/exec',\n      auth: 'anonymous',\n", ''),
-      petText)],
+      mainText.replace("      path: '/dshm-python/exec',\n      auth: 'anonymous',\n", ''))],
   ]
   let bad = 0
   for (const [name, run] of arms) {
@@ -122,13 +111,12 @@ function selfTest(mainText, petText) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const mainText = readFileSync(join(ROOT, FILES[0].file), 'utf8')
-  const petText = readFileSync(join(ROOT, FILES[1].file), 'utf8')
-  const { fails, seen } = judgeText(mainText, petText)
+  const { fails, seen } = judgeText(mainText)
   console.log('== 宿主 webServer 路由 auth 声明（共 ' + seen.length + ' 条）==')
   for (const p of seen) console.log('  · ' + p)
   for (const f of fails) console.error('失败：' + f)
-  const bad = process.argv.includes('--self-test') ? selfTest(mainText, petText) : 0
+  const bad = process.argv.includes('--self-test') ? selfTest(mainText) : 0
   if (bad) console.error(`自检失败：${bad} 条变异未被识破`)
   if (fails.length || bad) process.exit(1)
-  console.log('通过：11 条路由全部显式 auth=anonymous（真实鉴权在 handler 内 token 检查 + 主机白名单 403 栅栏）。')
+  console.log('通过：10 条路由全部显式 auth=anonymous（真实鉴权在 handler 内 token 检查 + 主机白名单 403 栅栏）。')
 }

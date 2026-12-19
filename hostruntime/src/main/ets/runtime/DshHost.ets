@@ -784,8 +784,15 @@ return { ok: false, message: stopped.message };
    * 不存在「有人正在等我停」的语义；留着它唯一的效果就是让本次启动自杀。
    * 失败不抛：清不掉也不该挡住启动（宿主那边还有 1.5 s 巡检兜底）。
    */
+  private stopRequestPath(): string {
+    const name: string = this.profile === DshHost.PROFILE
+      ? 'host-stop-request'
+      : `host-stop-request-${this.profile}`;
+    return `${this.store.homeDir()}/${name}`;
+  }
+
   private clearStaleStopRequest(): void {
-    const p: string = `${this.store.homeDir()}/host-stop-request`;
+    const p: string = this.stopRequestPath();
     try {
       if (!fs.accessSync(p)) {
         return;
@@ -814,7 +821,7 @@ async stop(reason: string = ''): Promise<OpResult> {
      * 【失败时必须把文件清掉】留着请求文件会让**下一次启动**的宿主刚起来就自杀——
      * 那会变成一个"应用再也起不来、且没有任何报错"的故障，比停止失败本身糟得多。
      */
-    const requestPath: string = `${this.store.homeDir()}/host-stop-request`;
+    const requestPath: string = this.stopRequestPath();
     let wrote: boolean = false;
     try {
       const f: fs.File = fs.openSync(requestPath,

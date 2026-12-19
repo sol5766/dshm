@@ -6,15 +6,15 @@
  *   node tools/gen-compat-endpoints.mjs
  * 漂移检测：node tools/compat-drift.mjs（对当前安装/checkout 的上游重新提取并比对）
  *
- * 采集对象：@deepseek-ai/dsh 0.3.0-rc.2 · 326 个 endpoint
+ * 采集对象：@deepseek-ai/dsh 0.3.0-rc.4 · 328 个 endpoint
  */
 
 import { ArgsShape, DshCapability, DshEndpoint, UpstreamIdentity } from './CompatTypes';
 
 export const UPSTREAM_IDENTITY: UpstreamIdentity = {
-  corePackage: '0.3.0-rc.2',
-  capturedAt: '2026-12-14T16:11:05.478Z',
-  endpointCount: 326
+  corePackage: '0.3.0-rc.4',
+  capturedAt: '2026-12-18T03:34:42.340Z',
+  endpointCount: 328
 };
 
 /** 全部 endpoint 调用契约（按 endpoint 名排序） */
@@ -243,7 +243,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['id'],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/app-cast/src/index.ts:318',
+    source: 'packages/computer-use/app-cast/src/index.ts:440',
     capability: '',
     capabilities: []
   },
@@ -255,7 +255,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId'],
     stream: true,
     cancellable: true,
-    source: 'packages/computer-use/app-cast/src/index.ts:360',
+    source: 'packages/computer-use/app-cast/src/index.ts:504',
     capability: '',
     capabilities: []
   },
@@ -267,7 +267,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['id'],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/app-cast/src/index.ts:306',
+    source: 'packages/computer-use/app-cast/src/index.ts:428',
     capability: '',
     capabilities: []
   },
@@ -3687,7 +3687,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['agentId', 'callId', 'answer'],
     stream: false,
     cancellable: false,
-    source: 'packages/interaction/user-questions/src/index.ts:188',
+    source: 'packages/interaction/user-questions/src/index.ts:208',
     capability: '',
     capabilities: []
   },
@@ -3699,9 +3699,33 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['agentId', 'callId'],
     stream: true,
     cancellable: true,
-    source: 'packages/interaction/user-questions/src/index.ts:242',
+    source: 'packages/interaction/user-questions/src/index.ts:262',
     capability: '',
     capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-user-questions#userQuestions/holdTimeout',
+    ns: 'userQuestions',
+    method: 'holdTimeout',
+    shape: ArgsShape.NAMED,
+    params: ['agentId', 'id'],
+    stream: false,
+    cancellable: false,
+    source: 'packages/interaction/user-questions/src/index.ts:289',
+    capability: 'approvals',
+    capabilities: ['approvals']
+  },
+  {
+    id: '@deepseek-ai/dsh-user-questions#userQuestions/watchTimeout',
+    ns: 'userQuestions',
+    method: 'watchTimeout',
+    shape: ArgsShape.NAMED,
+    params: ['agentId', 'id'],
+    stream: true,
+    cancellable: true,
+    source: 'packages/interaction/user-questions/src/index.ts:276',
+    capability: 'approvals',
+    capabilities: ['approvals']
   },
   {
     id: '@deepseek-ai/dsh-web#web/listProviders',
@@ -3946,7 +3970,7 @@ export const DSH_CAPABILITIES: DshCapability[] = [
     id: 'approvals',
     label: '审批与提问',
     requires: [],
-    optional: ['session/control', 'session/prompt'],
+    optional: ['session/control', 'session/prompt', 'userQuestions/holdTimeout', 'userQuestions/watchTimeout'],
     missingHint: '审批与提问依赖网关转发事件流（$events / $events/result），需确认事件流已就绪'
   },
   {

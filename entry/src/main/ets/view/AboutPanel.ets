@@ -1,5 +1,5 @@
 /**
- * 「关于」面板（顶栏三点菜单 → 版本信息 / 开源组件声明）。
+ * 账号菜单 → 关于DSHM。默认展示版本信息，可切换至开源组件声明。
  *
  * ── 它显示什么（上架规范口径）──────────────────────────────────────────────
  *   入口一「版本信息」：应用版本 / 包名 / 构建模式 / dsh 核心版本、上游归属、技术支持；
@@ -13,31 +13,11 @@
  * 源码侧与**已出包件**两处原生库的并集），并对"没登记许可证的随包库"直接判失败。
  * 所以这份清单不会漂移成"及其依赖"这种模糊描述。
  *
- * ── 为什么是两个入口、清单为什么分组 ──────────────────────────────────────
- * 2026-11-11 用户要求：`关于` 从「应用」菜单拎出来独立成菜单（版本信息 / 开源组件声明
- * 两个子项），且"DSH 相关组件精简一点，太多了"。同日再次裁决：两个子项**各自单页**，
- * 面板内不再做页签并列 —— 点哪个入口就只显示那一页（`initialTab` 只读）。
  * npm 662 条里 340 条是 `@deepseek-ai/*` ⇒ 真正的第三方库被淹没。上游核心组件
  * 单独成组、默认收起（可展开、可逐条核对），其余第三方仍平铺。
  * 合规口径不变：**所有**第三方库仍完整列出，只是默认收起一组。
  *
- * ── 视觉口径（2026-12-08 晚第五次收口：实底卡，可读性优先）─────────────────
- * 【当天两轮】上午曾按"沉浸光感"给面板挂 THICK 材质（uiMaterial），真机反馈**太透、
- * 字看不清**（自绘 Column 没有 AlertDialog 那层系统底衬，材质透出 Web 内容压不住字）；
- * 按用户裁决回退为**实底卡**——即原「版本声明」页样式：96% 白（深色外观给 96% 深灰
- * `#F71C1C1E`）+ `backdropBlur(12)` + 1px 描边 + 阴影，底实字清。
- * 保留当天的两项改进：①深浅**跟随应用外观**（`themeDark` 由父组件按 `themeMode`
- * 传入，深色外观给深色卡与深色文字；不走系统 colorMode）；②鸿蒙化排版（圆角 24、
- * 圆形「×」关闭钮、版本信息五项归组圆角卡）。
- * 仍然**不用** `backgroundBlurStyle`/`sys.color.*`：两者按系统 colorMode 取色，
- * 与"跟随应用外观"口径不一致。
- * 【2026-12-09 机制化】双套色板已上移 HarmonyTheme 的 appearance 色层
- * （`HarmonyAppColor`，随 themeDark 取色）——例外成为机制，文件内自建色板与
- * 38 处 token-exempt 豁免清零；视觉与 2026-12-08 收口版完全一致
- * （见《DSHM-自定义功能界面鸿蒙化与UI统一规划-20261209》P0-3）。
- * 内容一律靠左上：`Scroll.align(Alignment.TopStart)`（默认是 Center，内容短时会居中）
- * + `Column.alignItems(Start)`；版本页内容少，下方留白，不单独缩小整卡。
- *
+ * 由系统居中 Sheet 承载，标题固定，版本信息和完整声明独立滚动。
  * @module AboutPanel
  */
 import { Fs, HarmonyAppColor, Radius, Sp } from 'appstate';
@@ -52,6 +32,11 @@ const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-ABOUT';
 
 /** 组件行（npm / ohpm / 原生库共用）。 */
+interface SupportLink {
+  label: string;
+  url: string;
+}
+
 interface OssRow {
   name: string;
   version: string;
@@ -78,7 +63,9 @@ export struct AboutPanel {
   /** 当前运行的 dsh 核心版本（父组件从 cores 目录读到）。 */
   @Prop coreVersion: string = '';
   /** 打开时定位的页签：`version`（版本信息）/ `oss`（开源组件声明）。 */
-  @Prop initialTab: string = 'version';
+  @Prop @Watch('onInitialTabChanged') initialTab: string = 'version';
+  /** 浮层内当前页：入口统一为账号菜单「关于DSHM」后，面板内提供版本/开源声明切换。 */
+  @State private activeTab: string = 'version';
   /**
    * 是否作为**设置分区的内容**渲染（2026-12-07）。
    *
@@ -93,6 +80,10 @@ export struct AboutPanel {
   /** 关闭回调（浮层形态用；设置分区形态不显示关闭按钮，因此不会被调用）。 */
   onClose: () => void = (): void => {
   };
+
+  private onInitialTabChanged(): void {
+    this.activeTab = this.initialTab;
+  }
 
   /* 颜色随形态切换：设置分区用系统 token；浮层实底卡随应用外观给浅/深两套。 */
   private textStrong(): ResourceColor {
@@ -128,7 +119,7 @@ export struct AboutPanel {
   /** 上游核心组件（`@deepseek-ai/*`）是否展开 —— 默认收起，避免 340 行把页面压满。 */
   @State private upstreamExpanded: boolean = false;
 
-  @State private ready: boolean = false;
+  private scroller: Scroller = new Scroller();
   /* 版本三项由本组件自读（`bundleManager.getBundleInfoForSelfSync`）——
      与 `platform/readAppVersionText()` 同一个来源，读不到就显示 `—`。 */
   @State private appVersion: string = '';
@@ -150,6 +141,7 @@ export struct AboutPanel {
   @State private supportRows: SupportLinkRow[] = [];
 
   aboutToAppear(): void {
+    this.activeTab = this.initialTab;
     this.loadNotices();
   }
 
@@ -162,7 +154,7 @@ export struct AboutPanel {
       /* 版本信息：与 `platform/readAppVersionText()` 同源（bundleManager），读不到就留空显示 `—`。 */
       try {
         const info: bundleManager.BundleInfo = bundleManager.getBundleInfoForSelfSync(
-          bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+          bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
         this.appVersion = `${info.versionName} (${info.versionCode})`;
         this.bundleName = info.name;
         this.buildMode = info.appInfo.debug ? $r('app.string.desktop_about_build_debug')
@@ -273,7 +265,6 @@ export struct AboutPanel {
         this.supportRows = rows;
       }
 
-      this.ready = true;
       hilog.info(DOMAIN, TAG, '开源声明已载入：npm %{public}d / 原生库 %{public}d / 运行时 %{public}d',
         this.npmRows.length, this.nativeRows.length, this.runtimeRows.length);
     } catch (err) {
@@ -386,7 +377,7 @@ export struct AboutPanel {
         .layoutWeight(1)
     }
     .width('100%')
-    .padding({ top: 6, bottom: 6 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+    .padding({ top: Sp.S, bottom: Sp.S })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
   }
 
   @Builder
@@ -459,7 +450,7 @@ export struct AboutPanel {
   @Builder
   private Content() {
     Column() {
-            if (this.initialTab === 'version') {
+            if (this.activeTab === 'version') {
               this.SectionTitle($r('app.string.desktop_about_version'), '')
               this.KeyValueRow($r('app.string.desktop_about_app'), $r('app.string.desktop_about_app_name'))
               this.KeyValueRow($r('app.string.desktop_about_app_version'), this.appVersion)
@@ -621,12 +612,22 @@ export struct AboutPanel {
         })
       Column() {
         // 顶栏：标题 + 关闭
-        Row() {
-          Text($r('app.string.desktop_about_title'))
+        Row({ space: Sp.S }) {
+          Text(this.activeTab === 'version' ? $r('app.string.desktop_about_title') : $r('app.string.desktop_about_oss'))
             .fontSize(16).lineHeight(24)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
             .fontWeight(FontWeight.Bold)
             .fontColor(this.textStrong())
             .layoutWeight(1)
+          Button(this.activeTab === 'version' ? $r('app.string.desktop_about_oss') : $r('app.string.desktop_about_version'), { type: ButtonType.Normal })
+            .fontSize(13)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
+            .height(30)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor(HarmonyAppColor.groupSurface(this.themeDark))
+            .fontColor(this.textStrong())
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => {
+              this.activeTab = this.activeTab === 'version' ? 'oss' : 'version';
+            }).borderRadius(Radius.M)
           Button($r('app.string.desktop_about_close'), { type: ButtonType.Normal })
             .fontSize(13)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
             .height(30)

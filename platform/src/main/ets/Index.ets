@@ -24,6 +24,15 @@ export type { KeepAliveFacts } from './notify/KeepAlive';
 
 // ── 系统能力 ──
 export { clearClipboard, copyText, readText } from './system/Clipboard';
+export {
+  buildWebClipboardPasteScript,
+  readWebClipboardPayload,
+  requestClipboardReadPermission,
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
+} from './system/WebClipboard';
+export type { WebClipboardPayload } from './system/WebClipboard';
+export { WEB_MOUSE_SELECTION_SHIM_JS } from './system/WebSelection';
 export { hapticTap } from './system/Haptic';
 export { isOpenableUrl, openExternalUrl, OPEN_LINK_CTX_KEY } from './system/OpenLink';
 // ArkWeb 网页下载落地（Session 日志 / 工作区文件）：见 system/WebDownloads.ets
@@ -260,6 +269,8 @@ export type { CloudActionDecision, CloudActionFacts } from './sync/SyncActions';
 export { SyncRoot, encodeCloudState, encodePlugins, encodeUnits, cloudScopeReady } from './sync/SyncState';
 // 云同步的原生面板（官方 LoginPanel 只能渲染在页面里；两个壳共用同一份界面）
 export { CloudSyncSettings } from './view/CloudSyncSettings';
+// 应用内 ArkWeb 浏览器面（browser_* 的端侧后端）：三端共享同一份实现。
+export { BrowserSurfaceHost } from './view/BrowserSurface';
 // 设计令牌（尺度原语：Sp / Radius / Border / Fs / Lh / Dur / Sz / Breakpoint / SemanticColor）。
 // 2026-10-30 从 appstate 搬到本层（docs/320）：platform 不能反向依赖 appstate，
 // 而云同步的共享面板在 platform 里要用这些令牌。appstate 侧仍以 `appstate/ui/Tokens.ets`
@@ -271,3 +282,4 @@ export type { ScanPersistedFile } from './system/DocumentScan';
 export { StartupPhase, startupMarks } from './diagnostics/StartupMarks';
 export { Border, Breakpoint, Dur, Fs, Lh, Radius, SemanticColor, Sp, Sz } from './ui/Tokens';
 export { forgetMotionPreference, motionDuration, systemReduceMotion } from './ui/Motion';
+export { WEB_TITLE_SURFACE_JS } from './window/WebTitleSurface';

@@ -1,0 +1,21 @@
+{
+  "name": "@deepseek-ai/dshm-extension-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 技能/命令创作工具：skill_list / skill_save / command_list / command_save，走宿主 /dshm-ext/tool，将用户级 SKILL.md 与斜杠命令写入 DSH_HOME 并交给上游 skill watcher / dshm-user-commands 插件生效。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
+  }
+}

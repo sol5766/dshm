@@ -31,19 +31,15 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, Configuration, ConfigurationConstant, contextConstant, StartOptions, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { commonEventManager } from '@kit.BasicServicesKit';
 import { appRecovery } from '@kit.AbilityKit';
 import { process, util } from '@kit.ArkTS';
-import { http, connection } from '@kit.NetworkKit';
-import { Connection as HostRpcConnection, getBoolean, getString } from 'connection';
-import type { EventSink } from 'connection';
-import { EVENT_PLUGIN_MANAGER_CHANGED, SURFACE } from 'dshcompat';
+import { connection } from '@kit.NetworkKit';
 import { externalDirectoryOrigin } from '../desktop/DesktopExternalDirectoryScript';
-import { desktopHostItems } from '../desktop/DesktopHostActions';
 import fs from '@ohos.file.fs';
 
 import BuildProfile from 'BuildProfile';
@@ -59,6 +55,8 @@ import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBri
 // 外开桥（ArkTS 侧）：轮询 Host 写的请求文件并调 openLink —— browser 工具在浏览器未启动时
 // 经它拉起浏览器（与登录"外开授权页"同一条系统路径，见 ../system/OpenLinkBridge.ets 头注）
 import { startOpenLinkBridge } from '../system/OpenLinkBridge';
+// 电脑控制 :cua 启动器：轮询 Host 写的 computer-control/start.request 并按需拉起 CuaHelperAbility
+import { startCuaLauncher } from '../system/CuaLauncher';
 import { DESKTOP_PROGRESSIVE_STARTUP, DesktopHostStartupStage, KEY_DESKTOP_HOST_STARTUP,
   DESKTOP_WORKBENCH_PAINTED_EVENT, StartupFrameCallback } from '../common/DesktopStartup';
 // 桌面卡片推送器（docs/178）：轮询宿主写出的 card-state.json → formProvider.updateForm
@@ -209,10 +207,6 @@ const RESTART_FALLBACK_MS: number = 5000;
  */
 const RESTART_WATCH_INTERVAL_MS: number = 4000;
 
-/** 宠物配置轮询：Host 在线时的间隔（ms，qP2-8：保持 2s 的发现时延）。 */
-const PET_POLL_MS: number = 2000;
-/** 宠物配置轮询：Host 未起（没有 Host 地址 / 请求失败）时的退避间隔（ms，qP2-8）。 */
-const PET_POLL_IDLE_MS: number = 10000;
 
 /**
  * 冷启动监视器是否已挂（报告 4 ②）。
@@ -321,9 +315,6 @@ const KEY_HOST_URL: string = 'dshLastHostUrl';
 const KEY_CORE_INSTALLING: string = 'dshm.core.installing';
 const KEY_HOST_TOKEN: string = 'dshLastHostToken';
 const KEY_HOST_TOKEN_STATE: string = 'dshLastHostTokenState';
-const PET_MANAGER_EVENT: string = 'com.dshm.dshclient.pet.manager';
-const PET_MANAGER_ACK_EVENT: string = 'com.dshm.dshclient.pet.manager.ack';
-const PET_MANAGER_SETTLE_MS: number = 250;
 const KEY_HOST_AUTOCONNECT: string = 'dshHostAutoConnect';
 /**
  * Web 壳页（pages/WebApp）要加载的**完整**启动 URL（含 token）。
@@ -723,32 +714,6 @@ export default class EntryAbility extends UIAbility {
   private knockWindowId: number = -1;
   /** 本实例的主窗口对象；几何读写与监听释放都要用它 */
   private mainWindow: window.Window | undefined = undefined;
-  /** dsh-pet 桌面宿主只启动一次；插件未装时 PetAbility 会因页面 404 自行退出。 */
-  private petStarted: boolean = false;
-  private petWatchTimer: number = -1;
-  /** 轮询链是否在跑（qP2-8：`stopPetWatcher` 置 false，在飞的请求回来也不会再排下一拍）。 */
-  private petWatchActive: boolean = false;
-  /** 连续失败拍数（qP2-8：Host 未起时据此退避到 `PET_POLL_IDLE_MS`）。 */
-  private petPollFailures: number = 0;
-  private petQueryBusy: boolean = false;
-  private petStartProbeBusy: boolean = false;
-  private petHttp: http.HttpRequest = http.createHttp();
-  /** A lightweight, PC-only authenticated loader-state stream, independent of the visible workspace mode. */
-  private petManagerConnection: HostRpcConnection | undefined = undefined;
-  private petManagerTarget: string = '';
-  private petManagerEpoch: number = 0;
-  private petManagerReadSerial: number = 0;
-  private petManagerEnabled: boolean | undefined = undefined;
-  private petManagerRevision: number = 0;
-  private petStartPending: boolean = false;
-  private petManagerRetryAt: number = 0;
-  private petChildSerial: number = 0;
-  private petActiveChildId: number = 0;
-  private petStopPending: boolean = false;
-  private petStopEpoch: number = 0;
-  private petStopRevision: number = 0;
-  private petStopChildId: number = 0;
-  private petManagerAckSubscriber: commonEventManager.CommonEventSubscriber | undefined = undefined;
   private pendingAuthReturnWant: Want | undefined = undefined;
   /** 窗口记忆（preferences 句柄），onWindowStageCreate 时 attach */
   private memory: WindowMemory = new WindowMemory();
@@ -772,6 +737,8 @@ export default class EntryAbility extends UIAbility {
    * 释放时机：`onDestroy`。申请失败只降级（日志警告），不阻断任何功能。
    */
   private keepAlive: KeepAlive = new KeepAlive();
+  /** 系统已报告危急内存：禁止再申请后台保活，直到下次冷启动（反馈 #6）。 */
+  private memoryCritical: boolean = false;
   /** 屏幕亮灭监听是否已注册（只注册一次）。 */
   private screenWatcherReady: boolean = false;
   /** 屏幕亮灭订阅句柄（保持引用，注销时要用）。 */
@@ -1126,7 +1093,7 @@ export default class EntryAbility extends UIAbility {
       this.pendingAuthReturnWant = want;
     }
     /*
-     * 2026-10-19 MatePad Edge 内存风暴的**第一道收口**：把 ArkWeb 切成单渲染进程.
+     * 2026-10-19 MatePad Edge 内存风暴的**第一道收口**：把 ArkWeb 切成单渲染进程。
      * 必须在任何 Web 组件创建之前调用（静态配置，后调不保证生效），故放在 onCreate 首行。
      * 失败只降级（打 diag-mem），不阻断启动。
      */
@@ -1235,6 +1202,27 @@ export default class EntryAbility extends UIAbility {
      * 必须在此常驻启动 —— 请求随时可能来）。context 显式传入，理由见桥文件头注。
      */
     startOpenLinkBridge(this.context.filesDir, this.context);
+    /*
+     * 电脑控制 :cua 启动器（2026-12-16）：Host 写 `<filesDir>/computer-control/start.request`
+     * 时按需拉起 CuaHelperAbility（process=":cua"）。冷启动不写请求，因此不会自动拉起、
+     * 不弹授权框；仅 entry（2in1）有此能力，tablet/phone 壳不含这段。
+     */
+    startCuaLauncher(this.context.filesDir, this.context);
+    // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
+    try {
+      const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
+      if (typeof cuaSelftest === 'string' && cuaSelftest.length > 0) {
+        this.context.startAbility({
+          bundleName: this.context.applicationInfo.name,
+          abilityName: 'CuaHelperAbility',
+          parameters: { 'dshm.cua.selftest': cuaSelftest },
+        }).catch((err: BusinessError): void => {
+          hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数失败：%{public}s', err.message);
+        });
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数异常：%{public}s', (e as Error).message);
+    }
     // 桌面卡片推送器：只主窗挂一个（模块级守卫），没添加卡片时不做任何读取。
     if (this.launchParams.kind === WindowKind.MAIN) {
       startCardStateWatcher(this.context.filesDir, this.context.resourceManager);
@@ -1820,8 +1808,6 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     this.stopTaskWatch();
     // qP2-6：Host 连接事件按同一具名回调摘除（原先只 on 不 off ⇒ 主窗每重建一次叠一个）
     emitter.off(EVENT_HOST_CONNECTED, this.onHostConnected);
-    // qP2-8：宠物配置轮询表随本 Ability 一起停（原先 setInterval 句柄没清，销毁后照跑）
-    this.stopPetWatcher();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
     /*
      * 释放长时任务。
@@ -1905,7 +1891,23 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       writeMemDiag(this.context.filesDir, `trim-fail ${err.message}`);
     }
     if (critical) {
+      this.memoryCritical = true;
       markMemCritical(this.context.filesDir, 'onMemoryLevel=critical');
+      /*
+       * 危急内存下不再让长时任务替我们把进程钉住（反馈 #6）：立即释放本端保活，
+       * 并递增手持代次作废在途申请；Host 侧看门狗也会连续超限后主动停止。
+       */
+      try {
+        this.handheldKeepAliveHeld = false;
+        this.keepAliveGeneration++;
+        this.keepAlive.forceRelease().catch((err: BusinessError) => {
+          hilog.warn(DOMAIN, TAG, '危急内存释放保活失败：%{public}s', err.message);
+        });
+        writeMemDiag(this.context.filesDir, 'keepalive=force-release(memory-critical)');
+      } catch (e) {
+        const err = e as BusinessError;
+        writeMemDiag(this.context.filesDir, `keepalive-release-fail ${err.message}`);
+      }
     }
   }
 
@@ -2008,6 +2010,10 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     this.handleSpeechProbeWant(want);
     this.handleAuthReturnWant(want);
     this.deliverNativeDesktopMainLaunch();
+    if (this.launchParams.kind === WindowKind.MAIN) {
+      // 托盘后台进程 / 任务栏等经 startAbility 唤回已有主实例：窗口可能仍是最小化状态
+      this.ensureWindowShown();
+    }
     if (this.windowId.length > 0) {
       // 会话被改名后再从通知点进来，任务栏/诊断页里的标签要跟上
       relabelWindow(this.windowId, this.ledgerLabel());
@@ -3515,7 +3521,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   }
 
   private maybeAcquireHandheldKeepAlive(): void {
-    if (!isHandheldForm() || this.handheldKeepAliveHeld) {
+    if (!isHandheldForm() || this.handheldKeepAliveHeld || this.memoryCritical) {
       return;
     }
     let busy: boolean = false;
@@ -3614,6 +3620,21 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   }
 
   /**
+   * 发布完成通知前释放「手持档本轮后台保活」；PC/2in1 档不得调用（见 publishNotice）。
+   *
+   * 与 `releaseHandheldKeepAlive()` 同源（先递增代次作废在途申请，再按 held 释放），
+   * 区别只在于返回 Promise，让通知排在释放之后发出。
+   */
+  private releaseHeldHandheldKeepAlive(): Promise<void> {
+    this.keepAliveGeneration++;
+    if (!this.handheldKeepAliveHeld) {
+      return Promise.resolve();
+    }
+    this.handheldKeepAliveHeld = false;
+    return this.keepAlive.release().catch((_e: BusinessError) => { });
+  }
+
+  /**
    * 注册屏幕亮灭监听（2026-10-31，docs/326）。
    *
    * 【为什么必须监听屏幕】手持档的长时任务是 `DATA_TRANSFER`，官方契约是
@@ -3704,479 +3725,6 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    *
    * 两者都失败时只记日志：此时窗口仍是用户自己的状态，不会比"唤不回来"更糟。
    */
-  /**
-   * 轮询 dsh-pet 配置：只有存在 desktop/both 宠物才启动桌面宿主，避免无宠时多出黑框。
-   *
-   * 【qP2-8：2s 常驻 `setInterval` → 自调度 `setTimeout` 链 + 可停】
-   * 功能不变（照旧按 `/dsh-pet-7340/config` 判断是否要起 PetAbility），但：
-   *   · Host 在线时保持 2s 的发现时延；Host 未起（没有 Host 地址或请求失败）退避到 10s，
-   *     避免 Host 掉线时每秒半次失败请求照打（原先 2s 一拍、3s 超时，等于 1800 次/小时）；
-   *   · 句柄由 `stopPetWatcher` 显式清掉并在 `onDestroy` 调用 —— 原先 `setInterval` 的返回值
-   *     只存不清，主窗销毁后这条轮询还在跑，闭包里的 Ability 也一直活着。
-   * 用 `setTimeout` 自调度而不是 `setInterval`，是因为间隔要按成败动态变；反过来改间隔
-   * 还得重建 `setInterval`，反而更容易漏清句柄。
-   */
-  private startPetWatcher(): void {
-    if (isHandheldForm() || this.petWatchActive) {
-      return;
-    }
-    this.petWatchActive = true;
-    this.setupPetManagerAckChannel();
-    this.schedulePetPoll(0);
-  }
-
-  /** 排下一拍（qP2-8）。销毁后（`petWatchActive === false`）不再排，串行化只留一条链。 */
-  private schedulePetPoll(delayMs: number): void {
-    if (!this.petWatchActive) {
-      return;
-    }
-    if (this.petWatchTimer >= 0) {
-      clearTimeout(this.petWatchTimer);
-    }
-    this.petWatchTimer = setTimeout((): void => {
-      this.petWatchTimer = -1;
-      this.pollPetConfig();
-    }, delayMs);
-  }
-
-  /** 停表（qP2-8）：清句柄 + 关链；`onDestroy` 调用，之后在飞的请求回来也不会再排下一拍。 */
-  private stopPetWatcher(): void {
-    this.petWatchActive = false;
-    if (this.petWatchTimer >= 0) {
-      clearTimeout(this.petWatchTimer);
-      this.petWatchTimer = -1;
-    }
-    const managerConnection: HostRpcConnection | undefined = this.petManagerConnection;
-    this.petManagerConnection = undefined;
-    if (managerConnection !== undefined) {
-      managerConnection.stop().catch((_e: Error): void => {});
-    }
-    const ackSubscriber: commonEventManager.CommonEventSubscriber | undefined = this.petManagerAckSubscriber;
-    this.petManagerAckSubscriber = undefined;
-    if (ackSubscriber !== undefined) {
-      commonEventManager.unsubscribe(ackSubscriber, (_err: BusinessError): void => {});
-    }
-  }
-
-  private setupPetManagerAckChannel(): void {
-    if (this.petManagerAckSubscriber !== undefined) {
-      return;
-    }
-    try {
-      const ownBundle: string = this.context.abilityInfo.bundleName;
-      const subscriber: commonEventManager.CommonEventSubscriber = commonEventManager.createSubscriberSync({
-        events: [PET_MANAGER_ACK_EVENT], publisherBundleName: ownBundle
-      });
-      this.petManagerAckSubscriber = subscriber;
-      commonEventManager.subscribe(subscriber, (err: BusinessError, data: commonEventManager.CommonEventData): void => {
-        if (err || (data.bundleName !== undefined && data.bundleName.length > 0 && data.bundleName !== ownBundle) ||
-          data.event !== PET_MANAGER_ACK_EVENT) { return; }
-        const parts: string[] = (data.data ?? '').split(':');
-        if (parts.length !== 3) { return; }
-        const epoch: number = Number(parts[0]);
-        const revision: number = Number(parts[1]);
-        const childId: number = Number(parts[2]);
-        if (this.petStopPending && epoch === this.petStopEpoch && revision <= this.petStopRevision &&
-          childId === this.petStopChildId) {
-          hilog.info(DOMAIN, TAG, 'dsh-pet native child stop ack received');
-          this.petStopPending = false;
-          this.petActiveChildId = 0;
-          if (this.petManagerEnabled === true) { this.schedulePetPoll(0); }
-          return;
-        }
-        // Also recover when the existing config watcher ended this exact child before the manager signal.
-        if (!this.petStopPending && epoch === this.petManagerEpoch && revision === this.petManagerRevision &&
-          childId === this.petActiveChildId) {
-          this.petActiveChildId = 0;
-          this.petStarted = false;
-          if (this.petManagerEnabled === true) { this.schedulePetPoll(0); }
-        }
-      });
-    } catch (_e) {
-      // No start can proceed while a child stop is outstanding; this is the safe fallback.
-    }
-  }
-
-  /** Keep one authenticated observer bound to the current Host, regardless of WebUI/native page state. */
-  private syncPetManagerConnection(): void {
-    if (!this.petWatchActive || isHandheldForm()) {
-      return;
-    }
-    const base: string = AppStorage.get<string>(KEY_HOST_URL) ?? '';
-    const tokenState: string = AppStorage.get<string>(KEY_HOST_TOKEN_STATE) ?? 'pending';
-    const token: string = tokenState === 'found' ? AppStorage.get<string>(KEY_HOST_TOKEN) ?? '' : '';
-    const target: string = base.length > 0 && token.length > 0 ? base + '\n' + token : '';
-    if (target === this.petManagerTarget) {
-      return;
-    }
-    if (target.length > 0 && Date.now() < this.petManagerRetryAt) {
-      return;
-    }
-
-    const previousEpoch: number = this.petManagerEpoch;
-    const previousConnection: HostRpcConnection | undefined = this.petManagerConnection;
-    this.petManagerConnection = undefined;
-    if (previousConnection !== undefined) {
-      previousConnection.stop().catch((_e: Error): void => {});
-    }
-    if (this.petStarted || this.petStartPending) {
-      this.requestPetAbilityStop(previousEpoch, this.petManagerRevision + 1);
-    }
-    this.petStarted = false;
-    this.petStartProbeBusy = false;
-    this.petManagerTarget = target;
-    this.petManagerEpoch++;
-    this.petManagerRevision = 0;
-    this.petManagerEnabled = undefined;
-    this.petManagerReadSerial++;
-    if (target.length === 0) {
-      return;
-    }
-
-    const epoch: number = this.petManagerEpoch;
-    const managerConnection: HostRpcConnection = new HostRpcConnection({ surface: SURFACE });
-    this.petManagerConnection = managerConnection;
-    if (managerConnection.configure(base) === undefined) {
-      this.petManagerConnection = undefined;
-      this.petManagerTarget = '';
-      this.petManagerRetryAt = Date.now() + PET_POLL_IDLE_MS;
-      this.schedulePetPoll(PET_POLL_IDLE_MS);
-      return;
-    }
-    managerConnection.authenticate(token).then((outcome): void => {
-      if (this.petManagerConnection !== managerConnection || this.petManagerEpoch !== epoch) {
-        return;
-      }
-      if (!outcome.ok) {
-        hilog.warn(DOMAIN, TAG, 'dsh-pet manager authentication unavailable status=%{public}d', outcome.status);
-        this.petManagerConnection = undefined;
-        this.petManagerTarget = '';
-        this.petManagerRetryAt = Date.now() + PET_POLL_IDLE_MS;
-        managerConnection.stop().catch((_e: Error): void => {});
-        this.schedulePetPoll(PET_POLL_IDLE_MS);
-        return;
-      }
-      const sink: EventSink = {
-        onReady: (): void => {
-          hilog.info(DOMAIN, TAG, 'dsh-pet manager event stream ready');
-          this.refreshPetManagerState(managerConnection, epoch);
-        },
-        onEvent: (frame: Object): void => {
-          if (getString(frame, 'type') === 'emit' && getString(frame, 'event') === EVENT_PLUGIN_MANAGER_CHANGED) {
-            hilog.info(DOMAIN, TAG, 'dsh-pet manager changed event received');
-            setTimeout((): void => {
-              this.refreshPetManagerState(managerConnection, epoch, true);
-            }, PET_MANAGER_SETTLE_MS);
-          }
-        },
-        onEnd: (_error?: string): void => {}
-      };
-      managerConnection.start(sink).catch((_e: Error): void => {});
-    }).catch((_e: Error): void => {
-      if (this.petManagerConnection !== managerConnection || this.petManagerEpoch !== epoch) {
-        return;
-      }
-      this.petManagerConnection = undefined;
-      this.petManagerTarget = '';
-      this.petManagerRetryAt = Date.now() + PET_POLL_IDLE_MS;
-      managerConnection.stop().catch((_stopError: Error): void => {});
-      this.schedulePetPoll(PET_POLL_IDLE_MS);
-    });
-  }
-
-  /** Re-read the exact loader row; transient and stale results never replace the last known state. */
-  private refreshPetManagerState(managerConnection: HostRpcConnection, epoch: number, verifyUnchanged: boolean = false): void {
-    if (this.petManagerConnection !== managerConnection || this.petManagerEpoch !== epoch) {
-      return;
-    }
-    const serial: number = ++this.petManagerReadSerial;
-    const args: Record<string, Object> = {};
-    managerConnection.call('pluginManager/listPlugins', args).then((result): void => {
-      if (this.petManagerConnection !== managerConnection || this.petManagerEpoch !== epoch ||
-        this.petManagerReadSerial !== serial || !result.ok || !Array.isArray(result.value)) {
-        if (this.petManagerConnection === managerConnection && this.petManagerEpoch === epoch &&
-          this.petManagerReadSerial === serial && !result.ok) {
-          hilog.warn(DOMAIN, TAG, 'dsh-pet manager list read failed');
-        }
-        return;
-      }
-      const rows = desktopHostItems(result);
-      let found: boolean = false;
-      let enabled: boolean = false;
-      for (const row of rows) {
-        if (getString(row, 'moduleName') !== 'dsh-pet') {
-          continue;
-        }
-        const rowEnabled: boolean | undefined = getBoolean(row, 'enabled');
-        if (rowEnabled === undefined) {
-          return;
-        }
-        found = true;
-        enabled = rowEnabled;
-        break;
-      }
-      const next: boolean = found && enabled;
-      hilog.info(DOMAIN, TAG, 'dsh-pet manager row found=%{public}s enabled=%{public}s prior=%{public}s',
-        String(found), String(enabled), String(this.petManagerEnabled));
-      if (this.petManagerEnabled === next) {
-        if (verifyUnchanged && this.petManagerConnection === managerConnection && this.petManagerEpoch === epoch) {
-          setTimeout((): void => { this.refreshPetManagerState(managerConnection, epoch); }, PET_MANAGER_SETTLE_MS);
-        }
-        return;
-      }
-      this.petManagerEnabled = next;
-      this.petManagerRevision++;
-      if (!next) {
-        if (this.petStarted || this.petStartPending) {
-          this.requestPetAbilityStop(epoch, this.petManagerRevision);
-        }
-      } else {
-        this.schedulePetPoll(0);
-      }
-    }).catch((_e: Error): void => {});
-  }
-
-  private publishPetManagerDisabled(epoch: number, revision: number, childId: number): void {
-    hilog.info(DOMAIN, TAG, 'dsh-pet manager stop signal publish epoch=%{public}d revision=%{public}d', epoch, revision);
-    commonEventManager.publish(PET_MANAGER_EVENT, {
-      bundleName: this.context.abilityInfo.bundleName,
-      data: String(epoch) + ':' + String(revision) + ':' + String(childId)
-    }, (err: BusinessError): void => {
-      if (err) { hilog.warn(DOMAIN, TAG, 'dsh-pet manager event publish failed code=%{public}d', err.code); }
-    });
-  }
-
-  private requestPetAbilityStop(epoch: number, revision: number): void {
-    this.petStarted = false;
-    if (this.petActiveChildId === 0) {
-      return;
-    }
-    this.petStopPending = true;
-    this.petStopEpoch = epoch;
-    this.petStopRevision = revision;
-    this.petStopChildId = this.petActiveChildId;
-    this.publishPetManagerDisabled(epoch, revision, this.petStopChildId);
-    setTimeout((): void => {
-      if (this.petStopPending && this.petStopEpoch === epoch && this.petStopRevision === revision) {
-        this.publishPetManagerDisabled(epoch, revision, this.petStopChildId);
-      }
-    }, 500);
-  }
-
-  /**
-   * 本地 dsh-pet 配置文本（`$DSH_HOME/dsh-pet/main-config.jsonc`）。
-   *
-   * 【2026-11-27】0.2.3-alpha.2 的鉴权只在 `GET /` 上用 `?token=` 换 Cookie，
-   * 其它路径只认 Cookie。本方法所在的原生 HTTP 客户端没有 Cookie ⇒
-   * `GET /dsh-pet-7340/config?token=…` 恒 404 ⇒ 桌面宠物永远起不来。
-   * 改为先读同沙箱配置文件，读不到再走原 HTTP。
-   */
-  private localPetConfigText(): string {
-    try {
-      const home: string = this.context.filesDir + '/dsh/home';
-      const paths: string[] = [
-        home + '/dsh-pet/main-config.jsonc',
-        home + '/dsh-pet/main-config.json',
-      ];
-      for (const path of paths) {
-        try {
-          const text: string = fs.readTextSync(path);
-          if (text.length > 0) {
-            return text;
-          }
-        } catch (e) {
-          // 该候选不存在：继续下一个
-        }
-      }
-    } catch (e) {
-      // 拿不到 filesDir：交给 HTTP 回退
-    }
-    return '';
-  }
-
-  private pollPetConfig(): void {
-    this.syncPetManagerConnection();
-    if (this.petQueryBusy) {
-      this.schedulePetPoll(PET_POLL_MS);
-      return;
-    }
-    /*
-     * 【2026-11-27 启动门改读本地配置】见 localPetConfigText 头注：
-     * 0.2.3 的鉴权语义变了，原生侧带 `?token=` 请求恒 404。
-     */
-    const localConfig: string = this.localPetConfigText();
-    if (localConfig.length > 0) {
-      const localHasDesktop: boolean =
-        /"display"\s*:\s*"(desktop|both)"/.test(localConfig);
-      if (localHasDesktop && this.petManagerEnabled === true && !this.petStarted) {
-        this.ensurePetAbilityStarted();
-      } else if ((!localHasDesktop || this.petManagerEnabled === false) && this.petStarted) {
-        this.petStarted = false;
-      }
-      this.schedulePetPoll(PET_POLL_MS);
-      return;
-    }
-    const base: string = AppStorage.get<string>('dshLastHostUrl') ?? '';
-    const token: string = AppStorage.get<string>('dshLastHostToken') ?? '';
-    if (base.length === 0) {
-      // Host 未起：退避，等地址被发布出来再回到正常节奏
-      this.petPollFailures = this.petPollFailures + 1;
-      this.schedulePetPoll(PET_POLL_IDLE_MS);
-      return;
-    }
-    this.petQueryBusy = true;
-    const origin: string = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
-    const url: string = origin + '/dsh-pet-7340/config'
-      + (token.length > 0 ? '?token=' + encodeURIComponent(token) : '');
-    this.petHttp.request(url, {
-      method: http.RequestMethod.GET,
-      connectTimeout: 3000,
-      readTimeout: 3000,
-      expectDataType: http.HttpDataType.STRING
-    }).then((resp: http.HttpResponse): void => {
-      this.petQueryBusy = false;
-      const body: string = String(resp.result ?? '');
-      const answered: boolean = resp.responseCode === 200;
-      // 200 = Host 在答（插件装没装都能从这里看出来）；非 200（如插件未装的 404）= 退避
-      this.petPollFailures = answered ? 0 : this.petPollFailures + 1;
-      const hasDesktop: boolean = answered
-        && /"display"\s*:\s*"(desktop|both)"/.test(body);
-      if (hasDesktop && this.petManagerEnabled === true && !this.petStarted) {
-        this.ensurePetAbilityStarted();
-      } else if ((!hasDesktop || this.petManagerEnabled === false) && this.petStarted) {
-        // PetAbility 自己也会轮询并在无桌面宠物时退出；这里复位，便于用户再次开启。
-        this.petStarted = false;
-      }
-      this.schedulePetPoll(this.petPollFailures > 0 ? PET_POLL_IDLE_MS : PET_POLL_MS);
-    }).catch((_e: BusinessError): void => {
-      this.petQueryBusy = false;
-      // 请求失败通常就是 Host 不在（连接被拒/超时）：退避，别在 2s 上死磕
-      this.petPollFailures = this.petPollFailures + 1;
-      this.schedulePetPoll(PET_POLL_IDLE_MS);
-    });
-  }
-
-  /** 先等宿主注册透明 Helper 路由，再用当前 Host 地址启动隔离进程。 */
-  private ensurePetAbilityStarted(): void {
-    if (this.petStarted || this.petStartPending || this.petStopPending || this.petStartProbeBusy ||
-      !this.petWatchActive || isHandheldForm() || this.petManagerEnabled !== true) {
-      return;
-    }
-    const base: string = AppStorage.get<string>(KEY_HOST_URL) ?? '';
-    const tokenState: string = AppStorage.get<string>(KEY_HOST_TOKEN_STATE) ?? 'pending';
-    if (base.length === 0 || (tokenState !== 'found' && tokenState !== 'absent')) {
-      return;
-    }
-    const token: string = tokenState === 'found' ? AppStorage.get<string>(KEY_HOST_TOKEN) ?? '' : '';
-    const origin: string = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
-    this.petStartProbeBusy = true;
-    this.petHttp.request(origin + '/dsh-pet-native/probe.html', {
-      method: http.RequestMethod.GET,
-      connectTimeout: 1000,
-      readTimeout: 1000,
-      expectDataType: http.HttpDataType.STRING
-    }).then((resp: http.HttpResponse): void => {
-      this.petStartProbeBusy = false;
-      const currentBase: string = AppStorage.get<string>(KEY_HOST_URL) ?? '';
-      const currentTokenState: string = AppStorage.get<string>(KEY_HOST_TOKEN_STATE) ?? 'pending';
-      const currentToken: string = currentTokenState === 'found'
-        ? AppStorage.get<string>(KEY_HOST_TOKEN) ?? '' : '';
-      if (!this.petWatchActive || this.petStarted || this.petManagerEnabled !== true || resp.responseCode !== 200 ||
-        currentBase !== base || currentTokenState !== tokenState || currentToken !== token) {
-        return;
-      }
-      const currentConfig: string = this.localPetConfigText();
-      if (currentConfig.length > 0 && !/"display"\s*:\s*"(desktop|both)"/.test(currentConfig)) {
-        return;
-      }
-      this.startPetAbility();
-    }).catch((_e: BusinessError): void => {
-      this.petStartProbeBusy = false;
-    });
-  }
-
-  /** 启动 dsh-pet 桌面宿主 Ability（仅 PC/2in1）。 */
-  private startPetAbility(): void {
-    if (this.petStarted || this.petStartPending || this.petStopPending || isHandheldForm() || this.petManagerEnabled !== true) {
-      return;
-    }
-    const hostUrl: string = AppStorage.get<string>(KEY_HOST_URL) ?? '';
-    const tokenState: string = AppStorage.get<string>(KEY_HOST_TOKEN_STATE) ?? 'pending';
-    if (hostUrl.length === 0 || (tokenState !== 'found' && tokenState !== 'absent')) {
-      return;
-    }
-    const hostToken: string = tokenState === 'found' ? AppStorage.get<string>(KEY_HOST_TOKEN) ?? '' : '';
-    this.petStarted = true;
-    this.petStartPending = true;
-    if (this.petChildSerial === 0) { this.petChildSerial = Date.now() * 1000; }
-    this.petChildSerial++;
-    this.petActiveChildId = this.petChildSerial;
-    const childId: number = this.petActiveChildId;
-    const launchEpoch: number = this.petManagerEpoch;
-    const launchRevision: number = this.petManagerRevision;
-    try {
-      const want: Want = {
-        bundleName: this.context.abilityInfo.bundleName,
-        abilityName: 'PetAbility',
-        moduleName: 'entry',
-        parameters: {
-          dshPetHostUrl: hostUrl,
-          dshPetHostToken: hostToken,
-          dshPetManagerEpoch: this.petManagerEpoch,
-          dshPetManagerRevision: this.petManagerRevision,
-          dshPetManagerChildId: childId
-        }
-      };
-      /*
-       * STARTUP_SHOW 需要与 NEW_PROCESS_ATTACH_TO_PARENT 成对；API 26 的 startSelf() 在设备上
-       * 返回不支持，因此使用原生 StartOptions 的浮窗支持、24px 初始尺寸和关闭启动动画。
-       * Want 只在本应用内部把当前 Host 地址/token 交给 exported=false 的 PetAbility。
-       */
-      const options: StartOptions = {
-        processMode: contextConstant.ProcessMode.NEW_PROCESS_ATTACH_TO_PARENT,
-        startupVisibility: contextConstant.StartupVisibility.STARTUP_SHOW,
-        supportWindowModes: [bundleManager.SupportWindowMode.FLOATING],
-        windowWidth: 24,
-        windowHeight: 24,
-        minWindowWidth: 1,
-        minWindowHeight: 1,
-        withAnimation: false,
-        startWindowBackgroundColor: '#00000000'
-      };
-      this.context.startAbility(want, options).then((): void => {
-        hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
-        this.petStartPending = false;
-        if (this.petManagerEpoch !== launchEpoch || this.petManagerEnabled !== true) {
-          const alreadyStopped: boolean = this.petStopEpoch === launchEpoch &&
-            this.petStopRevision > launchRevision && !this.petStopPending;
-          if (alreadyStopped) {
-            this.petStarted = false;
-          } else if (this.petStopPending) {
-            this.publishPetManagerDisabled(this.petStopEpoch, this.petStopRevision, this.petStopChildId);
-          } else {
-            const revision: number = this.petManagerEpoch === launchEpoch
-              ? Math.max(this.petManagerRevision, launchRevision + 1) : launchRevision + 1;
-            this.requestPetAbilityStop(launchEpoch, revision);
-          }
-          this.petStarted = false;
-        }
-        if (this.petManagerEnabled === true && !this.petStarted) {
-          this.schedulePetPoll(0);
-        }
-      }).catch((e: BusinessError): void => {
-        this.petStartPending = false;
-        this.petStarted = false;
-        if (this.petActiveChildId === childId) { this.petActiveChildId = 0; }
-        hilog.warn(DOMAIN, TAG, 'dsh-pet Ability 启动失败 code=%{public}d', e.code);
-      });
-    } catch (e) {
-      this.petStartPending = false;
-      this.petStarted = false;
-      if (this.petActiveChildId === childId) { this.petActiveChildId = 0; }
-      hilog.warn(DOMAIN, TAG, 'dsh-pet Ability 同步启动异常');
-    }
-  }
-
   private ensureWindowShown(): void {
     const win: window.Window | undefined = this.mainWindow;
     if (win === undefined) {
@@ -4318,7 +3866,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     // 它无论成败都会把 `installed` 归零（见 StatusBarTray.remove）。
     StatusBarTray.subscribeBgTerminating(() => {
       this.exitApp('托盘后台进程被系统结束');
-    });
+    }, this.context.applicationInfo.name);
   }
 
   /** 把应用（连同最小化的主窗）唤到前台。托盘左键用。 */
@@ -4445,8 +3993,6 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     if (this.launchParams.kind !== WindowKind.MAIN) {
       return;
     }
-    /* dsh-pet 桌面宿主：仅 PC/2in1；按 /dsh-pet-7340/config 的 display 决定是否启动。 */
-    this.startPetWatcher();
     /* 【2026-11-07】主窗已就绪：平板沉浸式状态栏在这之后才真正能设（见 onWindowStageCreate 的时序注）。 */
     this.enterTabletImmersive();
     /*
@@ -4965,11 +4511,17 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
       /*
        * 【顺序：先停长时任务，再发完成通知（工程师方案二 §后台任务）】
        * 长时任务在跑时系统会把它与"常驻通知"绑定；此时再发完成通知，提醒容易被吞掉。
-       * 官方建议"任务结束 → 停止长时任务 → 再发完成通知"。这里对完成类先 release
-       * （前台时 release 是无害的空操作），发布成功与否都不影响主流程。
+       * 官方建议"任务结束 → 停止长时任务 → 再发完成通知"。
+       * 【2026-12-17 修复：PC/2in1 任务完成即失去保活 ⇒ 后台被冻结/回收】
+       * 旧写法对完成类通知无条件 `keepAlive.release()`。PC/2in1 的长时任务是在
+       * `onWindowStageCreate` 里申请的一次常驻 TASK_KEEPING（refs 只有 1），这里 release
+       * 会把引用计数减到 0 ⇒ stopBackgroundRunning ⇒ 任务一跑完就失去保活，进程在后台
+       * 被系统冻结、恢复时 Host 连接已断，呈现为「任务跑完就断开、托盘图标还在但点不开」。
+       * 因此只有手持档（按后台周期申请/释放本轮保活）才在完成通知前释放；
+       * PC/2in1 保持常驻保活，直到 Ability onDestroy 时由 forceRelease 统一回收。
        */
-      const releaseFirst: Promise<void> = isDone
-        ? this.keepAlive.release().catch((_e: BusinessError) => { })
+      const releaseFirst: Promise<void> = isDone && isHandheldForm()
+        ? this.releaseHeldHandheldKeepAlive()
         : Promise.resolve();
       releaseFirst.then(() => {
         this.notifier.publish(draft).then((id: number) => {

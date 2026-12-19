@@ -962,26 +962,42 @@ export async function verifyBackupFile(paths, filePath, options) {
   return result;
 }
 
-/** 自动轮换：只删自动备份，手动备份永不删除；且只在新备份校验成功后调用。
+/** 自动轮换：只删自动备份，手动备份永不删除；且只在新备份校验成功后（或启动收敛时）调用。
+ *  紧急备份默认只保留最近 1 份，并受 emergency.maxTotalBytes 总大小上限约束（当前最新一份始终保留）。
  *  删除使用严格判定：只有确认目标已不存在才算“已删除”；失败项单独报告，不谎称删除成功。 */
 export async function rotateBackups(runtime, kind) {
   var config = runtime.config || {};
   var keepBaseline = typeof config.keepBaseline === "number" ? config.keepBaseline : 3;
-  var keepEmergency = typeof config.keepEmergency === "number" ? config.keepEmergency : 2;
+  var keepEmergency = typeof config.keepEmergency === "number" ? config.keepEmergency : 1;
   if (kind !== "baseline" && kind !== "emergency") return { removed: [], failed: [] };
   var limit = kind === "baseline" ? keepBaseline : keepEmergency;
   var entries = await util.listBackupEntries(runtime.paths.backupDir);
   var sameKind = entries.filter(function (item) {
     return item.kind === kind;
   });
-  if (sameKind.length <= limit) return { removed: [], failed: [] };
+  if (sameKind.length <= 1) return { removed: [], failed: [] };
   sameKind.sort(function (a, b) {
     return a.mtime < b.mtime ? 1 : a.mtime > b.mtime ? -1 : 0;
   });
+  var maxEmergencyTotal = kind === "emergency" && config.emergency && typeof config.emergency.maxTotalBytes === "number" && config.emergency.maxTotalBytes > 0
+    ? config.emergency.maxTotalBytes : 0;
+  var victims = [];
+  var keptBytes = 0;
+  for (var k = 0; k < sameKind.length; k += 1) {
+    var item = sameKind[k];
+    var keep = k < limit;
+    if (keep && k > 0 && maxEmergencyTotal > 0 && keptBytes + item.size > maxEmergencyTotal) keep = false;
+    if (keep) {
+      keptBytes += item.size;
+      continue;
+    }
+    victims.push(item);
+  }
+  if (victims.length === 0) return { removed: [], failed: [] };
   var removed = [];
   var failed = [];
-  for (var i = limit; i < sameKind.length; i += 1) {
-    var victim = sameKind[i];
+  for (var i = 0; i < victims.length; i += 1) {
+    var victim = victims[i];
     var fileResult = await util.removeFileStrict(victim.file);
     if (!fileResult.ok || fileResult.stillExists) {
       failed.push({ file: victim.file, error: fileResult.error || "still-exists" });

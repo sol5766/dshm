@@ -9,7 +9,7 @@
  * 配色/事件/禁用逻辑，也不得误改同文件里的设计豁免（ConnectPane 图标返回钮仍为胶囊）。
  *
  * 受检契约：
- *   LIST      4 个受检文件全部存在且可读；无未登记 Button（9 目标 + 1 豁免 = 10）。
+ *   LIST      4 个受检文件全部存在且可读；无未登记 Button（10 目标 + 1 豁免 = 11）。
  *   IMPORT    4 文件均从共享 `DesktopFocus` 导入 `desktopFocusBox`。
  *   TARGET    9 个目标按钮逐条按锚点命中且恰好 1 处：
  *               - 选项仍是 `type: ButtonType.Normal`（不得回退缺省 Capsule/其它 ButtonType）；
@@ -184,6 +184,26 @@ export const TARGETS = [
       { text: '.backgroundColor(HarmonyAppColor.groupSurface(this.themeDark))', code: 'STATE', label: '主题底色保留' },
       { text: '.fontColor(this.textStrong())', code: 'STATE', label: '文字色保留' },
       { text: '.onClick((): void => { this.onClose(); })', code: 'EVENT', label: 'onClick 关闭事件保留' },
+      { text: '.borderRadius(Radius.M)', code: 'RADIUS', label: '圆角保持 Radius.M' },
+    ],
+  },
+  {
+    id: 'about-page-toggle',
+    file: ABOUT,
+    line: 621,
+    why: '关于弹层内版本信息 / 开源组件声明切换按钮（账号菜单单一「关于DSHM」入口后保留两页可达）',
+    match: (call) => call.args.length >= 1
+      && call.args[0].includes("$r('app.string.desktop_about_oss')")
+      && call.args[0].includes("$r('app.string.desktop_about_version')"),
+    options: [{ text: 'type: ButtonType.Normal', code: 'TYPE', label: '保持 type: ButtonType.Normal' }],
+    radius: 'Radius.M',
+    enabled: null,
+    chainLocks: [
+      { text: '.fontSize(13)', code: 'STATE', label: '字号 13 保留' },
+      { text: '.height(30)', code: 'STATE', label: '高度 30 保留' },
+      { text: '.backgroundColor(HarmonyAppColor.groupSurface(this.themeDark))', code: 'STATE', label: '主题底色保留' },
+      { text: '.fontColor(this.textStrong())', code: 'STATE', label: '文字色保留' },
+      { text: ".onClick((): void => { this.activeTab = this.activeTab === 'version' ? 'oss' : 'version'; })", code: 'EVENT', label: 'onClick 两页切换事件保留' },
       { text: '.borderRadius(Radius.M)', code: 'RADIUS', label: '圆角保持 Radius.M' },
     ],
   },
@@ -610,7 +630,7 @@ export function evaluate(sources, checkedFiles = CHECKED_FILES) {
       }
       if (!target) {
         const preview = src.slice(call.pos, call.pos + 110).replace(/\s+/g, ' ');
-        fails.push(`[EXTRA] ${file}:${call.line} 出现未登记 Button（9 目标 + 1 豁免之外）：${preview}`);
+        fails.push(`[EXTRA] ${file}:${call.line} 出现未登记 Button（10 目标 + 1 豁免之外）：${preview}`);
         continue;
       }
       targetHits.set(target.id, targetHits.get(target.id) + 1);
@@ -787,7 +807,7 @@ function main() {
     process.exit(1);
   }
   if (!selfTest) {
-    console.log(`PASS R39-4 设置按钮 focusBox 门禁（4 文件，9 目标按钮均带 focusBox + focusOnTouch(false)，半径/事件/禁用锁与 1 处图标豁免保持）`);
+    console.log(`PASS R39-4 设置按钮 focusBox 门禁（4 文件，10 目标按钮均带 focusBox + focusOnTouch(false)，半径/事件/禁用锁与 1 处图标豁免保持）`);
     return;
   }
   const arms = buildArms();

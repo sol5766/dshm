@@ -65,8 +65,9 @@ const EXPECTED_APP_ID = '6917614360926110054';
 /** 当前正式包名。 */
 const EXPECTED_BUNDLE = 'com.dshm.dshclient';
 
-/** 发布 Profile 必须覆盖的 9 条 ACL（全盘 ACCESS_USER_FULL_DISK 按用户裁决不声明、不纳入口径；2026-11-30 JIT 获批；2026-12-07 USE_FLOAT_BALL 获批）。 */
+/** 发布 Profile 必须覆盖的 10 条 ACL（2026-12-15 全盘权限评审通过、仅 entry/2in1 声明；2026-11-30 JIT；2026-12-07 USE_FLOAT_BALL）。 */
 const EXPECTED_RELEASE_ACLS = [
+  'ohos.permission.ACCESS_USER_FULL_DISK',
   'ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE',
   'ohos.permission.CUSTOM_SANDBOX',
   'ohos.permission.FILE_ACCESS_PERSIST',
@@ -78,8 +79,8 @@ const EXPECTED_RELEASE_ACLS = [
   'ohos.permission.USE_FLOAT_BALL',
 ];
 
-/** AGC 侧历史已授予、但本仓三端均不声明的 Profile 残留 ACL；模块未声明则不会生效。 */
-const KNOWN_PROFILE_RESIDUAL_ACLS = new Set(['ohos.permission.ACCESS_USER_FULL_DISK']);
+/** AGC 侧历史已授予、但本仓当前不声明的 Profile 残留 ACL（当前为空）。 */
+const KNOWN_PROFILE_RESIDUAL_ACLS = new Set();
 
 /* ───────────── P7B 解析（纯函数，供自检注入） ───────────── */
 
@@ -204,7 +205,7 @@ function runOffline() {
         if (unexpected.length > 0) warn(`profile 多出未登记 ACL：${unexpected.join(', ')}（表外权限 = 会被拒装，见 AGENTS.md）`);
         if (residual.length > 0) info(`profile 保留 AGC 历史 ACL 残留：${residual.join(', ')}（三端 module 不声明，不生效；AGC 新建 Profile 仍会自动带入）`);
         if (s.acls.length === 0) problems.push('profile 的 allowed-acls 是 0 条');
-        else ok(`  ACL 共 ${s.acls.length} 条，覆盖本仓口径的 ${EXPECTED_RELEASE_ACLS.length} 条（不含全盘声明）`);
+        else ok(`  ACL 共 ${s.acls.length} 条，覆盖本仓口径的 ${EXPECTED_RELEASE_ACLS.length} 条（含全盘，仅 entry/2in1 声明）`);
         console.log(`  sha256 = ${sha}`);
       }
     }

@@ -7,8 +7,6 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 const common = read('entry/src/main/ets/common/DesktopStartup.ets');
 const progressView = read('entry/src/main/ets/common/DesktopStartupProgress.ets');
 const web = read('entry/src/main/ets/pages/WebApp.ets');
-const entryAbility = read('entry/src/main/ets/entryability/EntryAbility.ets');
-const tabletAbility = read('tablet/src/main/ets/entryability/EntryAbility.ets');
 const node = read('hostruntime/src/main/ets/runtime/NodeRuntime.ets');
 const between = (source, start, end) => {
   const from = source.indexOf(start);
@@ -658,58 +656,6 @@ async function checkAuthRetry(source) {
   }
 }
 
-async function checkPetAbilityLaunch(source, moduleName) {
-  const method = between(source, '  private startPetAbility(): void {', '  private ensureWindowShown(): void {');
-  assert.ok(method.includes(`moduleName: ${moduleName}`), 'PetAbility must target its own module');
-  const entry = moduleName === "'entry'";
-  const Ability = runInNewContext(stripTypeScriptTypes('class Ability {\n' + method + '\n}\nAbility'), {
-    isHandheldForm: () => false, KEY_HOST_URL: 'url', KEY_HOST_TOKEN_STATE: 'state',
-    AppStorage: { get: key => key === 'url' ? 'http://127.0.0.1:1234' : 'absent' },
-    contextConstant: { ProcessMode: { NEW_PROCESS_ATTACH_TO_PARENT: 1 }, StartupVisibility: { STARTUP_HIDE: 0, STARTUP_SHOW: 1 } },
-    bundleManager: { SupportWindowMode: { FLOATING: 1 } }, hilog: { info() {}, warn() {} }, DOMAIN: 0, TAG: 'test'
-  });
-  for (const failure of ['throw', 'reject']) {
-    const ability = new Ability();
-    const calls = [];
-    const pending = Promise.withResolvers();
-    Object.assign(ability, {
-      petStarted: false, petStartPending: false, petStopPending: false, petManagerEnabled: true,
-      petChildSerial: 1, petManagerEpoch: 2, petManagerRevision: 3,
-      context: { abilityInfo: { bundleName: 'test', moduleName: 'tablet' }, startAbility(want) {
-        calls.push(want);
-        if (calls.length > 1) return Promise.resolve();
-        if (failure === 'throw') throw new Error('synchronous failure');
-        return pending.promise;
-      } }
-    });
-    ability.startPetAbility();
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].moduleName, entry ? 'entry' : 'tablet');
-    assert.equal(calls[0].abilityName, 'PetAbility');
-    if (failure === 'reject') {
-      assert.equal(ability.petStarted, true);
-      if (entry) assert.equal(ability.petStartPending, true);
-      ability.startPetAbility();
-      assert.equal(calls.length, 1, 'pending launches must not duplicate');
-      pending.reject(new Error('asynchronous failure'));
-      await new Promise(resolve => setImmediate(resolve));
-    }
-    assert.equal(ability.petStarted, false, failure + ' must release the launch guard');
-    if (entry) {
-      assert.equal(ability.petStartPending, false);
-      assert.equal(ability.petActiveChildId, 0);
-    }
-    ability.startPetAbility();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.length, 2, 'a launch failure must allow retry');
-    assert.equal(ability.petStarted, true);
-    if (entry) {
-      assert.equal(ability.petStartPending, false);
-      assert.notEqual(calls[0].parameters.dshPetManagerChildId, calls[1].parameters.dshPetManagerChildId);
-    }
-  }
-}
-
 checkProgress(web);
 checkWebPreparation(web);
 checkProgressMotion(common);
@@ -720,8 +666,6 @@ checkEarlyWorkbenchPaint(common);
 await checkConsoleSink(web);
 await checkPolling(node);
 await checkAuthRetry(node);
-await checkPetAbilityLaunch(entryAbility, "'entry'");
-await checkPetAbilityLaunch(tabletAbility, 'this.context.abilityInfo.moduleName');
 if (process.argv.includes('--self-test')) {
   assert.throws(() => checkWebPreparation(web.replace("this.rawDeviceType === 'tablet'", 'false')));
   assert.throws(() => checkWebPreparation(web.replace('script: this.appFrameGuard(item.script)', 'script: item.script')));
@@ -743,20 +687,5 @@ if (process.argv.includes('--self-test')) {
   await assert.rejects(() => checkConsoleSink(web.replace('first ? fileIo.OpenMode.TRUNC', 'first ? fileIo.OpenMode.APPEND')));
   await assert.rejects(() => checkPolling(node.replace('foreground ? FOREGROUND_READY_POLL_INTERVAL_MS : READY_POLL_INTERVAL_MS', 'FOREGROUND_READY_POLL_INTERVAL_MS')));
   await assert.rejects(() => checkAuthRetry(node.replace('[12, 12, 16, 16, 20, 20, 24]', '[16, 24, 40]')));
-  await assert.rejects(checkPetAbilityLaunch(tabletAbility.replace('moduleName: this.context.abilityInfo.moduleName',
-    "moduleName: 'entry'"), 'this.context.abilityInfo.moduleName'), assert.AssertionError);
-  for (const [source, moduleName] of [[entryAbility, "'entry'"], [tabletAbility, 'this.context.abilityInfo.moduleName']]) {
-    const method = between(source, '  private startPetAbility(): void {', '  private ensureWindowShown(): void {');
-    for (const branch of ['.catch(', 'catch (e) {']) {
-      const offset = method.indexOf(branch);
-      assert.ok(offset >= 0, 'missing failure branch ' + branch);
-      const fields = source === entryAbility ? ['petStarted', 'petStartPending'] : ['petStarted'];
-      for (const field of fields) {
-        const mutant = method.slice(0, offset) + method.slice(offset).replace('this.' + field + ' = false;', '');
-        assert.notEqual(mutant, method);
-        await assert.rejects(checkPetAbilityLaunch(source.replace(method, mutant), moduleName), assert.AssertionError);
-      }
-    }
-  }
 }
 console.log('PASS desktop startup progress, paint fallback, retries and bounded foreground polling');

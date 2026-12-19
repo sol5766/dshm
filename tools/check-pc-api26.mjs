@@ -134,10 +134,10 @@ if (process.argv.includes('--self-test')) {
         '"targetSdkVersion": "6.1.1(24)"')
     },
     {
-      name: '双形态 entry 丢掉 tablet deviceType',
+      name: 'entry 丢掉 2in1 deviceType',
       sources: {
         ...sources,
-        moduleEntry: sources.moduleEntry.replace('"tablet",', '')
+        moduleEntry: sources.moduleEntry.replace(/"deviceTypes"\s*:\s*\[\s*"2in1"\s*\]/, '"deviceTypes": ["tablet"]')
       }
     },
     {
@@ -167,7 +167,7 @@ if (process.argv.includes('--self-test')) {
 console.log('# 多 HAP 工程最低 API 23 / 目标 API 26 门禁')
 const problems = collectProblems(sources)
 if (problems.length === 0) {
-  console.log('✅ 最低兼容 API 为 23、target 为 26.0.0；entry(tablet+2in1) / phone(phone) 与公共 HSP 设备面符合基线。')
+  console.log('✅ 最低兼容 API 为 23、target 为 26.0.0；entry(2in1) / tablet(tablet) / phone(phone) 与公共 HSP 设备面符合基线。')
   process.exit(0)
 }
 for (const problem of problems) console.log(`  ✗ ${problem}`)

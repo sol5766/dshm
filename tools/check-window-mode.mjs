@@ -12,10 +12,9 @@
  *      「手机和PC不要动」「忽略之前做的改动」。系统对平板应用的默认窗口能力由
  *      deviceTypes 决定，不需要显式声明 floating（那反而让系统在最近任务里按
  *      桌面/PC 应用登记）。
- *      【豁免（2026-11-23 PetAbility 之后收窄）】非主壳的附属 ability（如桌宠
- *      PetAbility 纯浮层，excludeFromMissions）允许在自己的 ability 块里声明
- *      supportWindowMode —— 判据按「该声明归属哪个 ability」定责：每次出现都
- *      回溯最近的 "name"，只有落在主壳 EntryAbility 块内才算违规。
+ *      【豁免】非主壳的附属 ability（带 excludeFromMissions 的纯浮层等）
+ *      允许在自己的 ability 块里声明 supportWindowMode —— 判据按「该声明归属哪个
+ *      ability」定责：每次出现都回溯最近的 "name"，只有落在主壳 EntryAbility 块内才算违规。
  *   ② platformForm 桥恒答 'tablet'：平板不因 pcMode（自由窗口）改答 desktop，
  *      即不切 PC 桌面档。真 PC/2in1（!handheld）仍答 desktop，逐字不动。
  *   ③ 平板独立档：form=tablet 挂 dshm-tablet（既不挂 dshm-phone 也不挂 dshm-desktop）。
@@ -44,7 +43,7 @@ function run(sources) {
   const web = sources[WEB] ?? '';
 
   // ① 回退基线：主壳 EntryAbility 不声明 supportWindowMode（手机和PC不动）。
-  //    非主壳附属 ability（PetAbility 浮层等）在自己的块内声明不算违规（见头注豁免）。
+  //    非主壳附属 ability（纯浮层等）在自己的块内声明不算违规（见头注豁免）。
   //    【归属法】只审「对象形 abilities 数组」段（锚点 `"abilities": [` 后紧跟 `{`，
   //    串形数组——如 shortcuts 引用——不匹配）：段内每次出现按段内最近前置 "name"
   //    定责；段内无前置 name ⇒ 属第一个 ability，即主壳 EntryAbility ⇒ 违规。

@@ -510,11 +510,11 @@ export class NodeRuntime implements RuntimePort {
     const env: string[] = buildHostEnv(coreDir, homeDir, this.sandboxHome, port, profile,
       publicDownload, facts.form, facts.productModel, nativeTerminalOnly,
       familyModel, this.resolvedNativeLibsDir, this.resolvedResourceDir, this.pcResfileDir,
-      this.compileCacheDir, umlRootFile);
+      this.compileCacheDir, umlRootFile, entryModule);
     hilog.info(DOMAIN, TAG,
-      'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s nativeTerminalOnly=%{public}s',
+      'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s module=%{public}s nativeTerminalOnly=%{public}s',
       facts.form, facts.productModel, facts.model, familyModel.length > 0 ? familyModel : '(空)',
-      nativeTerminalOnly ? 'true' : 'false');
+      entryModule.length > 0 ? entryModule : '(空)', nativeTerminalOnly ? 'true' : 'false');
     hilog.info(DOMAIN, TAG, 'startHost：入口=%{public}s 核心=%{public}s profile=%{public}s 端口=%{public}d',
       this.entryScript, coreDir, profile, port);
     hilog.info(DOMAIN, TAG, 'startHost：DSHM_PUBLIC_DOWNLOAD=%{public}s（空=Host 会回退沙箱工作区）',

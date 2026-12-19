@@ -1,6 +1,7 @@
 {
   "entry": {
     "defined": [
+      "allowTitleDrag",
       "cancelNativeCapture",
       "closeWebPicker",
       "cloudSyncAction",
@@ -14,6 +15,7 @@
       "openExternal",
       "openFileLocation",
       "openFilePreview",
+      "openProjectAbout",
       "openWebActionMenu",
       "openWebPicker",
       "platformForm",
@@ -31,10 +33,12 @@
       "startPick",
       "stopReadAloud",
       "takeNativeCapture",
+      "titleButtonInset",
       "updateWebPicker",
       "writeGlassDiag"
     ],
     "registered": [
+      "allowTitleDrag",
       "cancelNativeCapture",
       "closeWebPicker",
       "cloudSyncAction",
@@ -48,6 +52,7 @@
       "openExternal",
       "openFileLocation",
       "openFilePreview",
+      "openProjectAbout",
       "openWebActionMenu",
       "openWebPicker",
       "platformForm",
@@ -65,6 +70,7 @@
       "startPick",
       "stopReadAloud",
       "takeNativeCapture",
+      "titleButtonInset",
       "updateWebPicker",
       "writeGlassDiag"
     ]
@@ -82,6 +88,7 @@
       "openExternal",
       "openFileLocation",
       "openFilePreview",
+      "openProjectAbout",
       "platformBackgroundTransfer",
       "platformForm",
       "platformHandheld",
@@ -114,6 +121,7 @@
       "openExternal",
       "openFileLocation",
       "openFilePreview",
+      "openProjectAbout",
       "platformBackgroundTransfer",
       "platformForm",
       "platformHandheld",

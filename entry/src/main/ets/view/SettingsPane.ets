@@ -24,6 +24,7 @@ import {
   ModelSelection,
   Radius,
   PluginItem,
+  PermissionOption,
   SettingGroup,
   SettingItem,
   SkillRow,
@@ -134,7 +135,18 @@ const PLUGIN_SEGMENT_SHADOW_OFFSET_Y: number = 4;
 export struct SettingsPane {
   /** 宿主报告的权限组合（E124；空串=未投影，界面不显示要切换的假档位） */
   @Prop permissionCurrent: string = '';
-  @Prop permissionOptions: string[] = [];
+  @Prop permissionOptions: PermissionOption[] = [];
+  @Prop permissionDefaultOptions: PermissionOption[] = [];
+  @Prop permissionDefaultPreset: string = '';
+  @Prop permissionDefaultPresent: boolean = false;
+  @Prop permissionDefaultWritable: boolean = false;
+  @Prop permissionCatalogLoaded: boolean = false;
+  @Prop permissionSaving: boolean = false;
+  @Prop permissionError: string = '';
+  onSetDefaultPermission: (preset: string) => void = () => {
+  };
+  onRefreshPermissionCatalog: () => void = () => {
+  };
 
   /** 插件分区子页签（E114：配置 / 列表） */
   /** 插件清单的过滤词（只作用于「列表」子页签） */
@@ -1681,6 +1693,19 @@ export struct SettingsPane {
               onOpenShortcuts: this.onOpenShortcuts,
               permissionCurrent: this.permissionCurrent,
               permissionOptions: this.permissionOptions,
+              permissionDefaultOptions: this.permissionDefaultOptions,
+              permissionDefaultPreset: this.permissionDefaultPreset,
+              permissionDefaultPresent: this.permissionDefaultPresent,
+              permissionDefaultWritable: this.permissionDefaultWritable,
+              permissionCatalogLoaded: this.permissionCatalogLoaded,
+              permissionSaving: this.permissionSaving,
+              permissionError: this.permissionError,
+              onSetDefaultPermission: (preset: string) => {
+                this.onSetDefaultPermission(preset);
+              },
+              onRefreshPermissionCatalog: () => {
+                this.onRefreshPermissionCatalog();
+              },
               onOpenDiagnostics: () => {
                 this.onOpenDiagnostics();
               },

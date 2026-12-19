@@ -10,7 +10,7 @@ const stageIndex = process.argv.indexOf('--stage');
 const stage = stageIndex < 0 ? '' : process.argv[stageIndex + 1];
 if (!stage) throw new Error('Usage: node --jitless tools/check-post-startup-imports.mjs --stage <core-tree> [--self-test]');
 const version = coreVersionOfStage(stage);
-if (!['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(version)) {
+if (!['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(version)) {
   throw new Error('No post-startup import checker layout registered for core version ' + version);
 }
 // 两个版本布局共享 4 个懒加载文件；cordis 目录的位置不同：
@@ -56,12 +56,12 @@ const otelRoot = join(stage, 'node_modules', '@deepseek-ai', 'dsh-otel', 'lib');
 const otelUrl = pathToFileURL(realpathSync(join(otelRoot, 'index.js')));
 const otelEntry = readFileSync(otelUrl, 'utf8');
 const reporters = readFileSync(join(otelRoot, 'dshm-reporters.js'), 'utf8');
-assert.deepEqual(postStartupReportersSource(otelEntry, reporters), { entry: otelEntry, reporters });
+assert.deepEqual(postStartupReportersSource(otelEntry, reporters, version), { entry: otelEntry, reporters });
 if (process.argv.includes('--self-test')) {
-  assert.throws(() => postStartupReportersSource(otelEntry, undefined), /Review upstream OTel/);
-  assert.throws(() => postStartupReportersSource(otelEntry, reporters + '\n'), /Review upstream OTel/);
+  assert.throws(() => postStartupReportersSource(otelEntry, undefined, version), /Review upstream OTel/);
+  assert.throws(() => postStartupReportersSource(otelEntry, reporters + '\n', version), /Review upstream OTel/);
   const eager = 'import "./dshm-reporters.js";\n' + otelEntry;
-  assert.throws(() => postStartupReportersSource(eager, reporters), /Review upstream OTel/);
+  assert.throws(() => postStartupReportersSource(eager, reporters, version), /Review upstream OTel/);
 }
 
 const modules = new Set();
@@ -171,6 +171,12 @@ try {
 
   const { default: OTel } = await import(otelUrl.href);
   assert(!modules.has('reporters') && !modules.has('otel'));
+  assert(otelEntry.includes('ExecutionEnvironmentCollector') && !reporters.includes('ExecutionEnvironmentCollector'),
+    'ExecutionEnvironmentCollector must stay in OTel entry (eagerly constructed) and out of lazy reporters');
+  const fakeCtx = { reflect: { provide() {} }, inject() {}, effect() {}, get() { return undefined; } };
+  const otel = new OTel(fakeCtx, {});
+  assert.deepEqual(otel.snapshotExecutionEnvironment(), {});
+  assert(!modules.has('reporters') && !modules.has('otel'), 'constructing OTel must stay lazy');
   const options = {
     exporter: { url: 'http://127.0.0.1:1/v1/logs' },
     resourceAttributes: { 'service.name': 'startup-fixture' },
@@ -180,7 +186,7 @@ try {
   const eventReporter = OTel.prototype.createEventReporter(options);
   const sessionReporter = OTel.prototype.createSessionLogReporter(options);
   assert.equal(typeof eventReporter.emit, 'function');
-  assert.equal(typeof sessionReporter.reportSessionLog, 'function');
+  assert.equal(typeof (sessionReporter.reportSessionLogBatch ?? sessionReporter.reportSessionLog), 'function');
   assert.notEqual(eventReporter.provider, sessionReporter.provider);
   assert(modules.has('reporters') && modules.has('otel'));
   assert.throws(() => OTel.prototype.createSessionLogReporter({ ...options, maxRequestBytes: 0 }), /maxRequestBytes/);

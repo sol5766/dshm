@@ -28,6 +28,7 @@ const packCore = read('../tools/pack-core.mjs');
 const mainJs = read('../hostcore/app/main.js');
 const placeHost = read('../tools/place-host-app.mjs');
 const vendorManifest = read('../hostcore/thirdparty/ds-harness-remote/package.json');
+const vendorClient = read('../hostcore/thirdparty/ds-harness-remote/dist/client.js');
 
 const RISK = [
   '开源协议栈 ds-harness-remote 为第三方 MIT 项目，非本应用代码，其缺陷、漏洞与演进由上游项目与使用者自行承担。',
@@ -37,7 +38,7 @@ const RISK = [
   '因使用开源方案造成的任何损失与本应用无关。',
 ];
 
-function evaluate({ panelCode, pairCode, profileCode, packCode, mainCode, placeCode = '', vendorCode = '', connectCode = '', secureCode = '', hostCode = '' }) {
+function evaluate({ panelCode, pairCode, profileCode, packCode, mainCode, placeCode = '', vendorCode = '', vendorClientCode = '', connectCode = '', secureCode = '', hostCode = '' }) {
   const fails = [];
   const need = (cond, label) => { if (!cond) fails.push(label); };
   RISK.forEach((text, i) => need(panelCode.includes(text), `P1 风险文案第 ${i + 1} 句缺失`));
@@ -49,6 +50,8 @@ function evaluate({ panelCode, pairCode, profileCode, packCode, mainCode, placeC
   need(panelCode.includes('扫码配对') && panelCode.includes('粘贴配对二维码内容') && panelCode.includes('打开 Remote 界面'), 'P6 远程端扫码/粘贴入口或官方 Remote 入口缺失');
   need(panelCode.includes('重置 Remote 状态'), 'P7 缺少重置 Remote 状态入口（清插件存储与服务器绑定）');
   need(!panelCode.includes('DSH Go') && !panelCode.includes('dsh go'), 'P8 不得出现 DSH Go 字样');
+  need(!/DSH Go|dsh-go/.test(vendorClientCode), 'P28 上游 Remote 客户端不得出现 DSH Go/dsh-go 品牌');
+  need(vendorClientCode.includes('DSHM'), 'P29 上游 Remote 客户端必须显示 DSHM 品牌');
   need(pairCode.includes('crypto.diffieHellman') && pairCode.includes('hkdfSync') && pairCode.includes("createHmac('sha256'"), 'P9 proof 必须是 X25519+HKDF+HMAC');
   for (const route of ['/dshm-oss/api/host/create', '/dshm-oss/api/host/confirm', '/dshm-oss/api/host/status', '/dshm-oss/api/pair', '/dshm-oss/api/pair/status']) {
     need(pairCode.includes(route), `P10 缺少路由 ${route}`);
@@ -105,7 +108,7 @@ function proofTest() {
 }
 
 if (SELF_TEST) {
-  const base = { panelCode: panel, pairCode: pair, profileCode: profile, packCode: packCore, mainCode: mainJs, placeCode: placeHost, vendorCode: vendorManifest, connectCode: connectMod, secureCode: secureMod, hostCode: hostMod };
+  const base = { panelCode: panel, pairCode: pair, profileCode: profile, packCode: packCore, mainCode: mainJs, placeCode: placeHost, vendorCode: vendorManifest, vendorClientCode: vendorClient, connectCode: connectMod, secureCode: secureMod, hostCode: hostMod };
   if (evaluate(base).length > 0) { console.error('FAIL：未变异即红：' + evaluate(base).join('；')); process.exit(1); }
   const mutations = [
     ['M1 删一条风险文案', () => ({ ...base, panelCode: panel.replace(RISK[4], '') })],
@@ -120,6 +123,7 @@ if (SELF_TEST) {
     ['M10 受控端缺 Noise responder', () => ({ ...base, hostCode: hostMod.replaceAll("role: 'responder'", "role: 'initiator'") })],
     ['M11 面板删重置入口', () => ({ ...base, panelCode: panel.replaceAll('重置 Remote 状态', '清空') })],
   ['M12 打包漏插件桥接', () => ({ ...base, placeCode: placeHost.replaceAll("FILES.push('dshm-oss-plugin-bridge.cjs');", '') })],
+  ['M13 恢复 DSH Go 品牌', () => ({ ...base, vendorClientCode: vendorClient.replace('DSHM', 'DSH Go') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {
@@ -130,7 +134,7 @@ if (SELF_TEST) {
   process.exit(0);
 }
 
-const fails = evaluate({ panelCode: panel, pairCode: pair, profileCode: profile, packCode: packCore, mainCode: mainJs, placeCode: placeHost, vendorCode: vendorManifest, connectCode: connectMod, secureCode: secureMod, hostCode: hostMod });
+const fails = evaluate({ panelCode: panel, pairCode: pair, profileCode: profile, packCode: packCore, mainCode: mainJs, placeCode: placeHost, vendorCode: vendorManifest, vendorClientCode: vendorClient, connectCode: connectMod, secureCode: secureMod, hostCode: hostMod });
 if (fails.length > 0) { console.error('FAIL：' + fails.join('；')); process.exit(1); }
 const home = mkdtempSync(join(tmpdir(), 'oss-pair-'));
 try { proofTest(); } finally { rmSync(home, { recursive: true, force: true }); }

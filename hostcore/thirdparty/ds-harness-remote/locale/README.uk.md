@@ -18,9 +18,9 @@
 ## Початок роботи
 
 1. Встановіть і ввімкніть плагін на робочому компʼютері, потім відкрийте **Remote** на бічній панелі та увійдіть через Zhihu, GitHub, Google, QQ або інший доступний сервіс.
-2. Увійдіть у той самий обліковий запис через Remote на іншому компʼютері, у [браузерному клієнті](https://dsh.r2049.cn/app), у [застосунку для iOS (бета)](https://github.com/liguobao/ds-harness-remote/issues/20), у [застосунку для Android](https://github.com/liguobao/ds-harness-remote/releases/latest) або в [DSH Go](https://github.com/ccch1mneyyy/dsh-go).
+2. Увійдіть у той самий обліковий запис через Remote на іншому компʼютері, у [браузерному клієнті](https://dsh.r2049.cn/app), у [застосунку для iOS (бета)](https://github.com/liguobao/ds-harness-remote/issues/20), у [застосунку для Android](https://github.com/liguobao/ds-harness-remote/releases/latest) або в [DSHM](https://github.com/sol5766/dshm).
 3. Виберіть хост у мережі та робочий простір. Робочий компʼютер має залишатися ввімкненим і підключеним до інтернету.
 
-[DSH Go](https://github.com/ccch1mneyyy/dsh-go) — сторонній Android-клієнт DeepSeek Harness. Він може запускати DSH безпосередньо на телефоні або підключатися до DSH на компʼютері через цей плагін.
+[DSHM](https://github.com/sol5766/dshm) — сторонній Android-клієнт DeepSeek Harness. Він може запускати DSH безпосередньо на телефоні або підключатися до DSH на компʼютері через цей плагін.
 
 [Повний посібник (англ.)](https://github.com/liguobao/ds-harness-remote/blob/main/README.md) · [Власний сервер](https://github.com/liguobao/ds-harness-remote/blob/main/apps/server/README.md) · [Повідомити про проблему](https://github.com/liguobao/ds-harness-remote/issues)

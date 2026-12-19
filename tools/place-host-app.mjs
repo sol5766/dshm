@@ -106,6 +106,18 @@ const FILES = ['main.js', 'tar-gz.cjs', 'jitless-env.cjs', 'worker-bootstrap.cjs
 FILES.push('python-site-preset.cjs');
 FILES.push('dshm-office-content.cjs');
 FILES.push('dshm-office-transfer.cjs');
+// 用户技能/命令文件管理 API（2026-12-16）：main.js 顶层 require；漏掉直接 MODULE_NOT_FOUND。
+FILES.push('dshm-extensions.cjs');
+// 应用内 ArkWeb 浏览器桥（2026-12-16）：main.js 顶层 require。
+FILES.push('dshm-browser-arkweb.cjs');
+// PC 开发环境对齐（P0）：登录 shell 环境快照 + 工具链探针；漏掉会被吞成 diag，PC 静默无读数。
+FILES.push('dshm-pc-shell-env.cjs');
+FILES.push('dshm-pc-toolchain.cjs');
+FILES.push('dshm-pc-deveco-env.cjs');
+FILES.push('dshm-deveco-cli.cjs');
+// DSHM 专属插件目录的默认 dshmarket policy（2026-12-18）：main.js 在核心树装载前
+// require；漏掉会被 try/catch 吞成一行 diag，市场不再自带 DSHM 专属收集。
+FILES.push('dshm-market-policy.cjs');
 
 /*
  * 【2026-11-16 工具纪律】默认行为不变；新增两个可选开关：
@@ -120,15 +132,14 @@ const backupDir = wantBackup ? backupDirFor(ROOT, 'place-host-app') : '';
 if (!dryRun) mkdirSync(DEST, { recursive: true });
 
 FILES.push('dshm-update-transaction.cjs');
-// dsh-pet 桌面宿主伴生层（静态路由 + shim）。
-FILES.push('dshm-pet-host.cjs');
-FILES.push('dshm-pet-shim.js');
 FILES.push('dshm-profile-writer.cjs');
 FILES.push('startup-work.cjs');
 FILES.push('dshm-storage-authority.cjs');
 FILES.push('workspace-recovery-host.cjs', ...storageBindingRuntimeFiles);
 FILES.push('dshm-plugin-state.js');
 FILES.push('dshm-device-control.cjs');
+// 电脑控制 CUA 宿主编排（2026-12-16）：漏掉它 main.js 顶层 require 直接 MODULE_NOT_FOUND。
+FILES.push('dshm-computer-control.cjs');
 FILES.push('dshm-floating.cjs');
 FILES.push('dshm-remote.cjs');
 FILES.push('dshm-oss-pair.cjs');

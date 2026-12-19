@@ -148,9 +148,9 @@ for (const path of findFiles(ROOT, 'module.json5').concat(findFiles(ROOT, 'app.j
   if (/"definePermissions"\s*:\s*\[/.test(code) && /kernel\./.test(code)) {
     fail(`${rel}: definePermissions 里出现了 kernel.* 权限`);
   }
-  // 2026-11-28 用户裁决：全盘权限不声明（工作区改由 picker + FILE_ACCESS_PERSIST 承担）
-  if (/ohos\.permission\.ACCESS_USER_FULL_DISK/.test(code)) {
-    fail(`${rel}: 声明了全盘文件权限（用户裁决维持不声明）`);
+  // 2026-12-15 用户裁决：全盘权限评审通过，仅允许 entry（2in1）声明；tablet/phone/app 不得声明。
+  if (/ohos\.permission\.ACCESS_USER_FULL_DISK/.test(code) && rel !== 'entry/src/main/module.json5') {
+    fail(`${rel}: 仅 entry（2in1）可声明全盘文件权限，其他平台不得声明`);
   }
 }
 
@@ -215,9 +215,9 @@ if (!existsSync(argvPath)) {
 // ── 5. JIT 权限只允许构建期注入到 entry，运行时按形态 + ACL 双闸 ──────────
 const jitWiring = jitWiringFailures({
   entryModule: readFileSync(join(ROOT, 'entry', 'src', 'main', 'module.json5'), 'utf8'),
+  tabletModule: readFileSync(join(ROOT, 'tablet', 'src', 'main', 'module.json5'), 'utf8'),
   phoneModule: readFileSync(join(ROOT, 'phone', 'src', 'main', 'module.json5'), 'utf8'),
   hspModule: readFileSync(join(ROOT, 'hostruntime', 'src', 'main', 'module.json5'), 'utf8'),
-  tabletModule: readFileSync(join(ROOT, 'tablet/src/main/module.json5'), 'utf8'),
   nodeRuntime: readFileSync(join(ROOT, 'hostruntime', 'src', 'main', 'ets', 'runtime', 'NodeRuntime.ets'), 'utf8'),
 });
 for (const message of jitWiring) fail(message);

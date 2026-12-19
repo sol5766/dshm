@@ -3,11 +3,13 @@
  * Desktop UI facts and entry-module terminal routing are independent.
  *
  * Contract:
- *   A. DeviceFacts recognizes the whole Edge family (QXS-* product models and
- *      market name "MatePad Edge") and reports form=desktop everywhere.
+ *   A. DeviceFacts derives form only from the system rawType (install/current
+ *      form). The Edge/Pro Max/MateBook model whitelist is diagnostic only and
+ *      must never force a tablet into desktop.
  *   B. The ArkTS -> Host env carries the product model and an explicit
  *      native-terminal-only policy.
- *   C. The tablet HAP uses UML even when the model reports desktop.
+ *   C. The tablet/phone HAPs use UML; native execution belongs to the desktop
+ *      entry package only.
  */
 import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,21 +41,17 @@ ok(DEVICE.includes('PRO_MAX_MARKET_TOKEN') && DEVICE.includes('TABLET_MARKET_TOK
 ok(DEVICE.includes('readFamilyModel') && DEVICE.includes('productSeries') &&
   DEVICE.includes('productModelAlias'),
   'A2 product-family fallback is wired');
-ok(DEVICE.includes('desktopForced') && DEVICE.includes('FormFactor.DESKTOP'),
-  'A3 forced family publishes desktop form');
-ok(/desktopForced\s*\?\s*FormFactor\.DESKTOP/.test(DEVICE),
-  'A3 forced family overrides the system tablet form');
+ok(/const form:\s*FormFactor\s*=\s*formOf\(rawType\)/.test(DEVICE),
+  'A3 form comes only from the system rawType');
+ok(/const desktopForced:\s*boolean\s*=\s*form\s*===\s*FormFactor\.DESKTOP/.test(DEVICE),
+  'A3 desktopForced is only a compatibility alias of form===DESKTOP');
+ok(!/desktopForced\s*\?\s*FormFactor\.DESKTOP/.test(DEVICE),
+  'A3 model whitelist must not override the system tablet form');
 ok(/nativeTerminalOnly\s*:\s*form\s*===\s*FormFactor\.DESKTOP/.test(DEVICE),
-  'A4 every desktop form (PC / 2in1 / Edge / Pro Max) is native-terminal-only');
+  'A4 desktop form is native-terminal-only when the entry package runs it');
 /*
- * A5（2026-11-12 用户口径，最终）：型号族白名单**只留 `QXS`**（MatePad Edge）。
- *
- * 「PC / 2in1 / MateBook / MatePad Edge / MatePad Pro Max 走原生终端（sh / zsh / bash）；
- *  其余所有普通平板与手机都没有原生终端，只能走 guest VM。」
- *
- * 所以 MRX/MRR/MRD/MRO/DRA 这五个型号族**必须不在**白名单里 —— 它们在名单里就意味着
- * 普通 MatePad Pro 被判 desktop、VM 被关死、终端直接不可用（`MRO-W00` 真机事故）。
- * Pro Max 改由上面的 `PROMAX` + `MATEPAD` 市场名联合判定识别，不依赖型号族。
+ * A5（2026-12-17）：型号族只作诊断，不得扩成 PC 白名单；`QXS` 保留为诊断标记，
+ * 普通 MatePad 型号族（MRX/MRR/MRD/MRO/DRA）不得混入。
  */
 function judgeTokens(deviceText) {
   const out = [];
@@ -62,16 +60,28 @@ function judgeTokens(deviceText) {
     return ['A5 找不到 EDGE_FAMILY_TOKENS 定义'];
   }
   if (!m[1].includes("'QXS'")) {
-    out.push('A5 型号族白名单丢了 QXS（MatePad Edge 会掉回手机/平板档）');
+    out.push('A5 型号族诊断标记丢了 QXS');
   }
   for (const token of ['MRX', 'MRR', 'MRD', 'MRO', 'DRA']) {
     if (m[1].includes(`'${token}'`)) {
-      out.push(`A5 型号族 ${token} 不得在桌面白名单里（普通 MatePad 会被判 desktop ⇒ VM 关死 ⇒ 终端不可用）`);
+      out.push(`A5 型号族 ${token} 不得混入 PC 能力诊断名单`);
     }
   }
   return out;
 }
 for (const item of judgeTokens(DEVICE)) fails.push(item);
+
+function judgeForm(text) {
+  const out = [];
+  if (!/const form:\s*FormFactor\s*=\s*formOf\(rawType\)/.test(text)) {
+    out.push('A3 form 不再由系统 rawType 单独决定（型号白名单又覆盖了形态）');
+  }
+  if (/desktopForced\s*\?\s*FormFactor\.DESKTOP/.test(text)) {
+    out.push('A3 型号白名单把平板强制成 desktop（双形态平板应随安装/当前形态）');
+  }
+  return out;
+}
+for (const item of judgeForm(DEVICE)) fails.push(item);
 
 /* B. ArkTS -> Host environment */
 ok(RUNTIME_PORT.includes('deviceModel') && RUNTIME_PORT.includes('nativeTerminalOnly'),
@@ -136,9 +146,9 @@ if (vm !== null && typeof vm.terminalTakeoverEnabled === 'function') {
     'C3 native terminal policy disables terminal takeover');
   ok(vm.terminalTakeoverEnabled({ DSHM_NATIVE_TERMINAL_ONLY: '0' }) === true,
     'C3 ordinary devices keep the guest terminal route');
-  const tablet = { DSHM_PLATFORM: 'ohos', DSHM_DEVICE_FORM: 'desktop', DSHM_DEVICE_MODEL: 'QXS-W00', DSHM_NATIVE_TERMINAL_ONLY: '0' };
+  const tablet = { DSHM_PLATFORM: 'ohos', DSHM_DEVICE_FORM: 'tablet', DSHM_ENTRY_MODULE: 'tablet', DSHM_DEVICE_MODEL: 'QXS-W00', DSHM_NATIVE_TERMINAL_ONLY: '0' };
   ok(vm.terminalTakeoverEnabled(tablet) && vm.enabled(tablet, { assets: () => ({ ok: true }) }).enabled,
-    'C3 desktop-form tablet gets both UML terminal and command routes');
+    'C3 tablet package gets both UML terminal and command routes');
   ok(vm.terminalTakeoverEnabled({}) === true,
     'C3 missing policy keeps backward-compatible guest terminal route');
   ok(vm.terminalTakeoverEnabled({ DSHM_DEVICE_FORM: 'desktop' }) === false,
@@ -184,11 +194,14 @@ if (process.argv.includes('--self-test')) {
     ['白名单丢掉 QXS（Edge 必须判红）', DEVICE.replace(
       "const EDGE_FAMILY_TOKENS: string[] = ['QXS'];",
       "const EDGE_FAMILY_TOKENS: string[] = [];")],
+    ['型号白名单重新覆盖 form（平板强制变 PC，必须判红）', DEVICE.replace(
+      'const form: FormFactor = formOf(rawType);',
+      'const form: FormFactor = desktopForced ? FormFactor.DESKTOP : formOf(rawType);')],
   ];
   let bad = 0;
   console.log('== 对照臂：每条变异都必须判红 ==');
   for (const [name, mutated] of arms) {
-    const got = judgeTokens(mutated);
+    const got = judgeTokens(mutated).concat(judgeForm(mutated));
     const good = got.length > 0 && mutated !== DEVICE;
     console.log(`  ${good ? 'ok  ' : 'FAIL'}  ${name}（问题数 ${got.length}）`);
     if (!good) bad += 1;
@@ -210,7 +223,7 @@ if (process.argv.includes('--self-test')) {
     console.error(`\nFAIL  主检 ${fails.length} 条 / 对照臂 ${bad} 条未判红`);
     process.exit(1);
   }
-  console.log('\nPASS  自检通过：主检 0 问题，5 个变异体全部判红。');
+  console.log('\nPASS  自检通过：主检 0 问题，6 个变异体全部判红。');
   process.exit(0);
 }
 

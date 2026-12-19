@@ -24,8 +24,27 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const DEST = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile', 'toolchain');
+const DEST = process.env.DSHM_TOOLCHAIN_DEST
+  ? resolve(process.env.DSHM_TOOLCHAIN_DEST)
+  : join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile', 'toolchain');
 const MARKER = 'dshm-signed.txt';
+
+/*
+ * 每个工具链 root 必带归档（反馈 #46）：不能只看标记摘要，否则缺了 tmux/gh 依赖包的
+ * 空目录/残缺目录也能通过。python/git 归档名由版本常量生成，这里按必需文件校验。
+ */
+const REQUIRED_ARCHIVES = {
+  python: ['cpython-3.12.14-aarch64-musl.tar.gz'],
+  git: ['git-2.47.3-r0.tar.gz'],
+  tmux: ['tmux-alpine.tar.gz', 'libevent-alpine.tar.gz', 'libncursesw-alpine.tar.gz',
+    'ncurses-terminfo-base-alpine.tar.gz'],
+  gh: ['github-cli-alpine.tar.gz', 'libssl3-alpine.tar.gz', 'libcrypto3-alpine.tar.gz'],
+  bash: ['bash-alpine.tar.gz', 'readline-alpine.tar.gz', 'libncursesw-alpine.tar.gz',
+    'ncurses-terminfo-base-alpine.tar.gz', 'utmps-libs-alpine.tar.gz', 'skalibs-libs-alpine.tar.gz'],
+  npm: ['npm-js.tar.gz'],
+  pnpm: ['pnpm-js.tar.gz'],
+};
+const ROOTS = Object.keys(REQUIRED_ARCHIVES);
 
 const problems = [];
 const notes = [];
@@ -41,15 +60,32 @@ function digestOf(sub) {
   return sum;
 }
 
-for (const sub of ['python', 'git']) {
+/* 完全没有任何 root ⇒ 工具链尚未布置（CI 干净检出），按环境不足退出 3。
+   只要有一个 root 在，其余 root 缺失就必须判红，不能拿"环境不足"掩盖残缺包。 */
+if (!ROOTS.some((sub) => existsSync(join(DEST, sub)))) {
+  console.error(`环境不足：${DEST.replace(ROOT, '')} 下没有任何工具链 root —— 先跑 node tools/place-toolchain.mjs`);
+  process.exit(3);
+}
+
+for (const sub of ROOTS) {
   const dir = join(DEST, sub);
   if (!existsSync(dir)) {
-    /*
-     * 归档目录不存在 ⇒ 工具链尚未布置（place-toolchain 没跑过）。
-     * 这属于"环境不足"，不是"签名缺失" —— 用 3 退出，明确区分二者。
-     */
-    console.error(`环境不足：${dir.replace(ROOT, '')} 不存在 —— 先跑 node tools/place-toolchain.mjs`);
-    process.exit(3);
+    problems.push(`${sub}/ 目录缺失 ⇒ 该工具链 root 未随包（反馈 #46 类问题）`);
+    continue;
+  }
+
+  for (const archive of REQUIRED_ARCHIVES[sub]) {
+    const full = join(dir, archive);
+    if (!existsSync(full)) {
+      problems.push(`${sub}/${archive} 缺失 ⇒ 该工具链 root 不完整`);
+    } else {
+      try {
+        const st = statSync(full);
+        if (!st.isFile() || st.size <= 0) problems.push(`${sub}/${archive} 不是非空归档文件`);
+      } catch (e) {
+        problems.push(`${sub}/${archive} 无法读取：${String(e?.message || e)}`);
+      }
+    }
   }
 
   const mp = join(dir, MARKER);
@@ -70,7 +106,7 @@ for (const sub of ['python', 'git']) {
   const claimed = Number(m[1]);
   const actual = digestOf(sub);
   if (claimed === actual) {
-    notes.push(`${sub}：标记 ${val}，与归档实际大小自洽（${actual}B）`);
+    notes.push(`${sub}：${REQUIRED_ARCHIVES[sub].length} 个归档齐全，标记 ${val} 自洽（${actual}B）`);
   } else {
     problems.push(`${sub}：标记摘要 ${claimed}B ≠ 归档实际 ${actual}B`
       + ' ⇒ 归档被换过而标记未更新（或反之），端侧换代判定会失效');

@@ -14,8 +14,7 @@
  *
  * 【这条门禁断言什么】结构断言（不跑真机，因而能在 CI 里跑）：
  *   1. `applySystemBarTheme` 里出现 `applyDecorButtonMode(...)` —— 主通道也必须管三键；
- *   2. `applySystemBarTheme` 里出现 `this.topBarFg =` —— 前提成立（它确实是"改顶栏观感"的那个方法；
- *      2026-11-16 沉浸起顶栏不画底色、topBarBg/topBarBgNow 退役，观感锚点改为前景色 topBarFg）；
+ *   2. 网页明暗模式传给原生菜单和窗口背景。
  *   3. `applyDecorButtonMode` 方法本身存在，且**是唯一**调用 `setDecorButtonStyle` 的地方
  *      —— 防止再冒出一条"只改一处、另一处漂移"的分支；
  *   4. `themeBridge` 的回调确实接到 `applySystemBarTheme` —— 主通道没被改道到别处；
@@ -89,7 +88,8 @@ function inspect(src) {
   ok(helper.length > 0, '找到 applyDecorButtonMode 方法');
   /* 2026-11-16 沉浸：顶栏不再画底色（Color.Transparent），topBarBg/topBarBgNow 退役；
      本条前提随之改锚前景色 —— applySystemBarTheme 仍是"改顶栏观感"的那个方法。 */
-  ok(/this\.topBarFg\s*=/.test(sysbar), 'applySystemBarTheme 确实会改自绘顶栏观感（this.topBarFg = …）');
+  ok(sysbar.includes('this.themeMode = mode') && sysbar.includes('setWindowBackgroundColor(barBg)'),
+    'applySystemBarTheme 同步应用外观和窗口底色');
   ok(/this\.applyDecorButtonMode\(/.test(sysbar), '【核心】applySystemBarTheme（主通道）里调用了 applyDecorButtonMode');
 
   // setDecorButtonStyle 只允许出现在 helper 里
@@ -250,8 +250,8 @@ function inspectTopInset(src, entry, chrome = chromeSrc, colorJson = colorSrc, c
     ok(policy('tablet', false, true) === false, '【核心】普通平板横屏不显示 APP 顶栏');
     ok(policy('tablet', false, false) === false, '【核心】普通平板竖屏也不显示 APP 顶栏');
     ok(policy('2in1', false, false) === true, 'PC / 2in1 竖窗口仍显示 APP 顶栏');
-    ok(policy('2in1', true, true) === true, 'MatePad Edge 强制 desktop 时横屏显示 APP 顶栏');
-    ok(policy('2in1', true, false) === false, 'MatePad Edge 强制 desktop 时竖屏不显示 APP 顶栏');
+    ok(policy('2in1', true, true) === true, 'PC 模式（desktop）横屏显示 APP 顶栏');
+    ok(policy('2in1', true, false) === false, 'PC 模式（desktop）竖屏不显示 APP 顶栏');
     ok(policy('tablet', true, true) === true, 'MatePad Edge / ProMax 的 tablet 原始型横屏仍走原策略');
     ok(policy('tablet', true, false) === false, 'MatePad Edge / ProMax 的 tablet 原始型竖屏仍不显示顶栏');
   }
@@ -291,8 +291,9 @@ function inspectTopInset(src, entry, chrome = chromeSrc, colorJson = colorSrc, c
     '【核心】装饰高度不重新参与让位判据');
   ok(/\.padding\(\{\s*top:\s*this\.decorTopInsetNow\(\)\s*\}\)/.test(src),
     '【核心】build() 里 Web 容器按 decorTopInsetNow() 让位');
-  ok(/if \(this\.shouldShowTopBar\(\)\) \{\s*this\.TopBar\(\)/.test(src),
-    '【核心】顶栏由 shouldShowAppTopBar 统一裁决：PC/Edge 横屏显 / 普通平板不显 / 手机不显');
+  ok(src.includes('this.shouldShowTopBar() || (this.desktopForced && this.decorKeysVisible)') &&
+    src.includes('this.usesWebTitle() ? this.titleButtonReserve() : 0') && !src.includes('this.TopBar()'),
+    '桌面形态由网页避让三键，保留原有顶栏判据，兼顾竖向自由窗口');
   ok(/private updateOrientationFromWindow\(win: window\.Window \| undefined\): void \{[\s\S]{0,900}?getWindowProperties\(\)\.windowRect/.test(src),
     '【核心】主窗尺寸也更新横竖屏（Web 未挂载时不会停在首帧方向）');
   ok(/this\.updateOrientationFromWindow\(this\.decorWin\);/.test(src)

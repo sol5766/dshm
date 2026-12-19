@@ -43,10 +43,10 @@ const tarGz = require('./tar-gz.cjs');
 // 进来的，boot 那一刻的补丁贴不到它 ⇒ 装完这一跳必须再贴一次。单列文件是为了让
 // tools/check-market-bridge.mjs 能直接 require（main.js 不可 require）。见该文件头注。
 const marketPatch = require('./dshm-market-patch.cjs');
-// dsh-pet 桌面宿主伴生层：静态路由 + DSH_PET_IN_PROCESS（见 dshm-pet-host.cjs 头注）。
-const petHost = require('./dshm-pet-host.cjs');
 // 设备操控：HDC 授权认证连接与受控操作（见 dshm-device-control.cjs 头注）。
 const deviceControl = require('./dshm-device-control.cjs');
+// 电脑控制（CUA，仅 entry/2in1）：工具语义/文件桥/权限门禁（见 dshm-computer-control.cjs 头注）。
+const computerControl = require('./dshm-computer-control.cjs');
 const floatingBall = require('./dshm-floating.cjs');
 // 远程连接：Hostkit 配对页与端到端隧道（自有实现，MIT/Apache）。
 const remotePc = require('./dshm-remote.cjs');
@@ -59,6 +59,12 @@ const ossHost = require('./dshm-oss-host.cjs');
 // The interpreter runs in its own process group.
 const pythonBridgeAsync = require('./python-bridge-async.cjs');
 const officeContent = require('./dshm-office-content.cjs');
+const extensions = require('./dshm-extensions.cjs');
+const browserArkWeb = require('./dshm-browser-arkweb.cjs');
+// PC（2in1）开发环境对齐（P0）：登录 shell 环境快照 + 工具链分级探针；非 desktop 不执行。
+const pcShellEnv = require('./dshm-pc-shell-env.cjs');
+const pcToolchain = require('./dshm-pc-toolchain.cjs');
+const pcDevecoEnv = require('./dshm-pc-deveco-env.cjs');
 // 需要独立 Node CLI 的插件（如 dsh-bili-whale）由启动期准备受控副本。
 // 只登记已确认会 spawn node 的插件，避免所有用户无端复制 100+ MB 运行时。
 const nodeRuntimeProvision = require('./node-runtime-provision.cjs');
@@ -936,12 +942,16 @@ try {
  * 【本块做什么】
  *   ① 10 秒采样 `/proc/self/status` 的 VmRSS 与 `/proc/meminfo` 的 MemAvailable，
  *      追加到 `files/diag-mem`（与 ArkTS 侧 `onMemoryLevel` 同一份文件，按行区分来源）；
- *   ② 越过阈值（RSS > 1600 MiB 或 MemAvailable < 384 MiB）时打 `cdiag` 并在
- *      `files/diag-mem-critical` 落持久标记（≤1 次/分钟，避免写爆）；
- *   ③ 标记只用于诊断；PC 工程没有 guest VM，不再用它切换任何预热门。
+ *   ② 越过阈值（RSS > 1600 MiB、MemAvailable < 384 MiB、external > 1024 MiB 或
+ *      arrayBuffers > 768 MiB）时写 `files/diag-mem-critical` 并打告警；
+ *   ③ 连续 N 个采样（默认 2）仍超限时主动走协作式请求停止 Host，避免整机被拖死；
+ *      停止钩子尚未注册时 8 秒后强制退出保底（反馈 #6）。
  *
- * 关掉：`DSHM_MEM_WATCH=off`。阈值可调：`DSHM_MEM_RSS_LIMIT_MIB` / `DSHM_MEM_AVAIL_FLOOR_MIB`。
+ * 关掉：`DSHM_MEM_WATCH=off`。阈值可调：`DSHM_MEM_RSS_LIMIT_MIB` /
+ * `DSHM_MEM_AVAIL_FLOOR_MIB` / `DSHM_MEM_EXTERNAL_LIMIT_MIB` /
+ * `DSHM_MEM_ARRAYBUFFER_LIMIT_MIB` / `DSHM_MEM_STOP_SAMPLES`。
  */
+let requestMemoryStop = null;
 try {
   const memEnabled = String(process.env.DSHM_MEM_WATCH || '').trim().toLowerCase() !== 'off';
   const homeEnv = String(process.env.DSHM_HOME || '').trim();
@@ -961,6 +971,9 @@ try {
   const availMiB = () => readMiB('/proc/meminfo', /^MemAvailable:\s+(\d+)\s+kB/m);
   const rssLimit = Number(process.env.DSHM_MEM_RSS_LIMIT_MIB || '1600');
   const availFloor = Number(process.env.DSHM_MEM_AVAIL_FLOOR_MIB || '384');
+  const externalLimit = Number(process.env.DSHM_MEM_EXTERNAL_LIMIT_MIB || '1024');
+  const arrayBuffersLimit = Number(process.env.DSHM_MEM_ARRAYBUFFER_LIMIT_MIB || '768');
+  const stopSamples = Math.max(1, Math.trunc(Number(process.env.DSHM_MEM_STOP_SAMPLES || '2') || 2));
 
   /*
    * 读「还有没有等触发的定时任务」（2026-11-08，熄屏任务被冻结）。
@@ -1010,6 +1023,8 @@ try {
     };
     let lastCriticalAt = 0;
     let lastMemWarnAt = 0;
+    let overSamples = 0;
+    let memoryStopTriggered = false;
     const timer = setInterval(() => {
       const rss = rssMiB();
       const avail = availMiB();
@@ -1021,6 +1036,9 @@ try {
       let usage = null;
       try { usage = process.memoryUsage(); } catch (e) { /* 取不到就只记 rss */ }
       const mib = (bytes) => (typeof bytes === 'number' && Number.isFinite(bytes) ? (bytes / 1048576).toFixed(0) : '?');
+      const mibNum = (bytes) => (typeof bytes === 'number' && Number.isFinite(bytes) ? bytes / 1048576 : null);
+      const externalMiB = usage === null ? null : mibNum(usage.external);
+      const arrayBuffersMiB = usage === null ? null : mibNum(usage.arrayBuffers);
       appendMem('rss=' + (rss === null ? '?' : rss.toFixed(1)) + 'MiB avail='
         + (avail === null ? '?' : avail.toFixed(0)) + 'MiB'
         + ' heap=' + (usage === null ? '?' : mib(usage.heapUsed))
@@ -1083,27 +1101,59 @@ try {
         fs.writeFileSync(path.join(HOME_DIR, 'workload.json'),
           JSON.stringify(workload, null, 2) + '\n', 'utf8');
       } catch (e) { /* 快照写失败不影响主流程；ArkTS 侧读不到就当 refs=0 */ }
-      const over = (rss !== null && rss > rssLimit) || (avail !== null && avail < availFloor);
-      if (!over) return;
+      const over = (rss !== null && rss > rssLimit)
+        || (avail !== null && avail < availFloor)
+        || (externalMiB !== null && externalMiB > externalLimit)
+        || (arrayBuffersMiB !== null && arrayBuffersMiB > arrayBuffersLimit);
+      if (!over) {
+        overSamples = 0;
+        return;
+      }
+      overSamples += 1;
       const now = Date.now();
       if (now - lastMemWarnAt > 30000) {
         lastMemWarnAt = now;
         diag('[dshm-host] 内存告警：rss=' + (rss === null ? '?' : rss.toFixed(1))
           + 'MiB avail=' + (avail === null ? '?' : avail.toFixed(0))
-          + 'MiB（阈值 rss>' + rssLimit + ' / avail<' + availFloor + '）');
+          + 'MiB ext=' + (externalMiB === null ? '?' : externalMiB.toFixed(0))
+          + 'MiB ab=' + (arrayBuffersMiB === null ? '?' : arrayBuffersMiB.toFixed(0))
+          + 'MiB（阈值 rss>' + rssLimit + ' / avail<' + availFloor
+          + ' / ext>' + externalLimit + ' / ab>' + arrayBuffersLimit + '）');
       }
       if (memCriticalPath.length > 0 && now - lastCriticalAt > 60000) {
         lastCriticalAt = now;
         try {
           fs.writeFileSync(memCriticalPath, new Date().toISOString()
             + ' host rss=' + (rss === null ? '?' : rss.toFixed(1))
-            + ' avail=' + (avail === null ? '?' : avail.toFixed(0)) + '\n');
+            + ' avail=' + (avail === null ? '?' : avail.toFixed(0))
+            + ' ext=' + (externalMiB === null ? '?' : externalMiB.toFixed(0))
+            + ' ab=' + (arrayBuffersMiB === null ? '?' : arrayBuffersMiB.toFixed(0)) + '\n');
         } catch (e) { /* 标记写失败：下次再试 */ }
+      }
+      if (overSamples >= stopSamples && !memoryStopTriggered) {
+        memoryStopTriggered = true;
+        const reason = 'memory-critical rss=' + (rss === null ? '?' : rss.toFixed(1))
+          + ' avail=' + (avail === null ? '?' : avail.toFixed(0))
+          + ' ext=' + (externalMiB === null ? '?' : externalMiB.toFixed(0))
+          + ' ab=' + (arrayBuffersMiB === null ? '?' : arrayBuffersMiB.toFixed(0));
+        diag('[dshm-host] 内存危急连续 ' + overSamples + ' 次，主动请求停止 Host 防止拖垮整机：' + reason);
+        try {
+          if (typeof requestMemoryStop === 'function') requestMemoryStop(reason);
+        } catch (e) {
+          diag('内存危急停止请求失败：' + String(e && e.message ? e.message : e));
+        }
+        /* 协作式停止尚未就绪或关机钩子卡住时的最后保底：由 Node 自己退出。 */
+        const force = setTimeout(() => {
+          diagSync('!! 内存危急保底：强制退出 Host 进程（' + reason + '）');
+          try { ALLOW_EXIT = true; realExit(1); } catch (e) { /* ignore */ }
+        }, 8000);
+        if (force !== undefined && typeof force.unref === 'function') force.unref();
       }
     }, 10000);
     if (timer !== undefined && typeof timer.unref === 'function') timer.unref();
-    diag('[dshm-host] 内存看门狗已安装（10s 采样；rss>' + rssLimit + 'MiB 或 avail<'
-      + availFloor + 'MiB 记危急；diag-mem=' + (memDiagPath || '(无 DSHM_HOME)') + '）');
+    diag('[dshm-host] 内存看门狗已安装（10s 采样；rss>' + rssLimit + 'MiB / avail<'
+      + availFloor + 'MiB / ext>' + externalLimit + 'MiB / ab>' + arrayBuffersLimit
+      + 'MiB；连续 ' + stopSamples + ' 次停止 Host；diag-mem=' + (memDiagPath || '(无 DSHM_HOME)') + '）');
   }
 } catch (e) {
   diag('内存看门狗安装失败（不阻塞启动）：' + (e && e.message));
@@ -1278,6 +1328,21 @@ let requestAppRestart = null; // 由 start() 内注册（那时才知道 HOME_DI
     const selfExe = process.execPath;
     /** 命中判据：file 就是 process.execPath（字符串相等）。 */
     const isSelf = (file) => typeof file === 'string' && file.length > 0 && file === selfExe;
+    /*
+     * 反馈 #19：只有嵌入式运行时（process.execPath=/system/bin/appspawn）才需要兜底。
+     * 桌面/Linux 开发环境 process.execPath 是真 node，照常放行 spawn/fork。
+     */
+    const embeddedSelf = path.basename(selfExe) === 'appspawn';
+    const bundledNodeExecutable = () => {
+      const configured = String(process.env.DSH_NODE || '').trim();
+      if (configured.length > 0 && fs.existsSync(configured)) return configured;
+      const sandbox = String(process.env.DSHM_SANDBOX_HOME || process.env.HOME || '').trim();
+      if (sandbox.length > 0) {
+        const candidate = path.join(sandbox, 'bin', 'node');
+        if (fs.existsSync(candidate)) return candidate;
+      }
+      return '';
+    };
     /**
      * 是否是"重启"意图：`spawn(process.execPath, ['-e', <脚本>, …])`。
      *
@@ -1325,7 +1390,8 @@ let requestAppRestart = null; // 由 start() 内注册（那时才知道 HOME_DI
     const refuse = () => {
       const err = new Error(
         '嵌入式运行时禁止以 process.execPath 启动子进程'
-        + '（端侧 process.execPath 是 /system/bin/appspawn，不是可复用的 node）。'
+        + '（端侧 process.execPath 是 /system/bin/appspawn，不是可复用的 node；'
+        + '且当前未找到可用的随包 Node 启动器）。'
         + '插件请改用 dsh 的 subprocess/shell 服务，或在进程内完成工作。',
       );
       err.code = 'EPERM';
@@ -1339,7 +1405,7 @@ let requestAppRestart = null; // 由 start() 内注册（那时才知道 HOME_DI
         return;
       }
       cp[name] = function guarded(file, args) {
-        if (isSelf(file)) {
+        if (isSelf(file) && embeddedSelf) {
           // 【重启例外】先把意图交给整机冷启动通道；无通道（未注册）时退回拒绝。
           if (isRestartHelper(args) && typeof requestAppRestart === 'function') {
             diag(`execPath spawn 兜底：识别为重启助手（${name}），转入整机冷启动通道`);
@@ -1350,7 +1416,14 @@ let requestAppRestart = null; // 由 start() 内注册（那时才知道 HOME_DI
             }
             return stubChild();
           }
-          diag(`execPath spawn 兜底：已拦截 ${name}(process.execPath)（见 main.js 注释）`);
+          const bundled = bundledNodeExecutable();
+          if (bundled.length > 0) {
+            const nextArgs = Array.prototype.slice.call(arguments);
+            nextArgs[0] = bundled;
+            diag(`execPath spawn 兜底：${name}(process.execPath) 改用随包 Node ${bundled}`);
+            return orig.apply(this, nextArgs);
+          }
+          diag(`execPath spawn 兜底：已拦截 ${name}(process.execPath)，且无可用随包 Node（见 main.js 注释）`);
           throw refuse();
         }
         return orig.apply(this, arguments);
@@ -1359,7 +1432,44 @@ let requestAppRestart = null; // 由 start() 内注册（那时才知道 HOME_DI
     for (const name of ['spawn', 'execFile', 'execFileSync', 'spawnSync']) {
       wrap(name);
     }
-    diag('execPath spawn 兜底已安装：命中 process.execPath 时拒绝；-e 助手形态转入冷启动通道');
+    /*
+     * 反馈 #19：Node 的 fork 内部调用模块私有的 spawn，不经过上面导出的 cp.spawn，
+     * 因此必须单独包装。嵌入式运行时把默认/self execPath 换成随包 Node，保留 IPC
+     * 与全部 fork 选项；找不到可用随包 Node 时给出明确 EPERM，而不是拉起 appspawn。
+     */
+    const forkOrig = cp.fork;
+    if (typeof forkOrig === 'function') {
+      cp.fork = function guardedFork(modulePath, args, options) {
+        let forkArgs = args;
+        let forkOptions = options;
+        if (!Array.isArray(forkArgs)) {
+          forkOptions = forkArgs;
+          forkArgs = [];
+        }
+        if (forkOptions === undefined || forkOptions === null || typeof forkOptions !== 'object') {
+          forkOptions = {};
+        }
+        const requested = forkOptions.execPath;
+        const usesSelf = requested === undefined || requested === null || requested === ''
+          || isSelf(requested);
+        if (!embeddedSelf || !usesSelf) {
+          return forkOrig.apply(this, arguments);
+        }
+        const bundled = bundledNodeExecutable();
+        if (bundled.length === 0) {
+          diag('execPath fork 兜底：无可用随包 Node，拒绝 fork');
+          throw refuse();
+        }
+        const nextOptions = Object.assign({}, forkOptions, { execPath: bundled });
+        diag(`execPath fork 兜底：fork 改用随包 Node ${bundled}`);
+        return forkOrig.call(this, modulePath, forkArgs, nextOptions);
+      };
+    }
+    /* 插件可能用 ESM 具名导入 child_process；包装后同步 builtin ESM 绑定。 */
+    try {
+      require('node:module').syncBuiltinESMExports();
+    } catch (e) { /* 老版本 Node 无此 API */ }
+    diag('execPath spawn 兜底已安装：命中 process.execPath 时改用随包 Node/拒绝；-e 助手形态转入冷启动通道；fork 已覆盖');
   } catch (e) {
     diag(`execPath spawn 兜底安装失败（不阻塞）：${e && e.message}`);
   }
@@ -1581,12 +1691,13 @@ try {
     const orig = fs[name];
     if (typeof orig !== "function") { continue; }
     try {
-      const wrapped = dshmTrack(name, orig);
-      if (name === "realpathSync" && typeof orig.native === "function") {
-        // The core resolves installed packages through Node's native realpath during boot.
-        wrapped.native = orig.native;
+      const tracked = dshmTrack(name, orig);
+      // 诊断包装也会同步给 ESM。保留原生入口，否则安装树解析会退回逐级查找和重复 realpath。
+      if (name === 'realpathSync') {
+        const native = Object.getOwnPropertyDescriptor(orig, 'native');
+        if (native) Object.defineProperty(tracked, 'native', native);
       }
-      fs[name] = wrapped;
+      fs[name] = tracked;
       dshmRingRestore.push(() => { try { fs[name] = orig; } catch (e) { /* ignore */ } });
     } catch (e) { /* 只读属性就跳过 */ }
   }
@@ -1733,6 +1844,47 @@ const SANDBOX_HOME = process.env.DSHM_SANDBOX_HOME || USER_DATA || HOME_DIR;
 const PORT = process.env.DSHM_PORT || '3120';
 const PROFILE = process.env.DSHM_PROFILE || 'ondevice';
 
+// 启动自愈只取首帧，用量回填逐帧迭代。遇到不完整的帧，保留此前的完整帧。
+const ZSTD_MAGIC = 0xfd2fb528;
+function* sessionZstdFrames(buffer) {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const start = offset;
+    if (buffer.length - offset < 4) break;
+    if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) break;
+    offset += 4;
+    if (offset === buffer.length) break;
+    const descriptor = buffer.readUInt8(offset);
+    offset += 1;
+    if ((descriptor & 24) !== 0) break;
+    const contentSizeFlag = descriptor >>> 6;
+    const singleSegment = (descriptor & 32) !== 0;
+    const checksum = (descriptor & 4) !== 0;
+    const dictionaryFlag = descriptor & 3;
+    const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag;
+    const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag;
+    offset += (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes;
+    for (;;) {
+      if (buffer.length - offset < 3) return;
+      const blockHeader = buffer.readUIntLE(offset, 3);
+      offset += 3;
+      const lastBlock = (blockHeader & 1) !== 0;
+      const blockType = (blockHeader >>> 1) & 3;
+      const blockSize = blockHeader >>> 3;
+      if (blockType === 3) return;
+      const payloadBytes = blockType === 1 ? 1 : blockSize;
+      if (buffer.length - offset < payloadBytes) return;
+      offset += payloadBytes;
+      if (lastBlock) break;
+    }
+    if (checksum) {
+      if (buffer.length - offset < 4) return;
+      offset += 4;
+    }
+    yield { start, end: offset };
+  }
+}
+
 /*
  * 【会话日志落点自愈（2026-12-08，应用接续事故现场）】
  * 会话日志的存储目录必须等于 `projectKey(header.cwd)`。不一致时核心持久化会抛
@@ -1769,18 +1921,45 @@ function healMismatchedSessionLogs() {
       return `--${(readable.replace(/^-+/, '') || 'root').slice(0, 251)}--`;
     };
     const isSessionFile = (name) => /^session(\.[A-Za-z0-9]+)?\.jsonl(\.zstd)?$/.test(name);
+    // v4 把 header 单独压成一帧。直接解压拼接流会连历史事件一起展开。
+    // 通常一次读完；异常/超限头沿用“无法判断则跳过”，绝不拿截断的路径做隔离判断。
+    const headerLimit = 256 * 1024;
+    const scratch = Buffer.allocUnsafe(8192);
+    const decoder = new TextDecoder('utf-8', { fatal: true });
     const readHeaderCwd = (file) => {
-      const buf = fs.readFileSync(file);
-      let text;
-      if (buf.length >= 4 && buf.readUInt32LE(0) === 0xfd2fb528) {
-        text = zstd.zstdDecompressSync(buf).toString('utf8'); /* 只解首帧：header 单独一帧 */
-      } else {
-        text = buf.toString('utf8');
+      const fd = fs.openSync(file, 'r');
+      try {
+        let buf = scratch;
+        let used = 0;
+        for (;;) {
+          const n = fs.readSync(fd, buf, used, buf.length - used, used);
+          used += n;
+          const prefix = buf.subarray(0, used);
+          if (used >= 4 && prefix.readUInt32LE(0) === ZSTD_MAGIC) {
+            const first = sessionZstdFrames(prefix).next().value;
+            if (first) {
+              const line = zstd.zstdDecompressSync(prefix.subarray(0, first.end), {
+                maxOutputLength: headerLimit,
+              });
+              if (!line.length || line.indexOf(10) !== line.length - 1) return '';
+              return JSON.parse(decoder.decode(line)).cwd;
+            }
+          } else {
+            const end = prefix.indexOf(10);
+            if (end >= 0 || n === 0) {
+              return JSON.parse(decoder.decode(end < 0 ? prefix : prefix.subarray(0, end))).cwd;
+            }
+          }
+          if (n === 0 || used >= headerLimit) return '';
+          if (used === buf.length) {
+            const next = Buffer.allocUnsafe(buf.length * 2);
+            buf.copy(next);
+            buf = next;
+          }
+        }
+      } finally {
+        fs.closeSync(fd);
       }
-      const line = text.split('\n')[0].trim();
-      if (line.length === 0) return '';
-      const header = JSON.parse(line);
-      return typeof header.cwd === 'string' ? header.cwd : '';
     };
     let moved = 0;
     for (const project of fs.readdirSync(root, { withFileTypes: true })) {
@@ -1798,7 +1977,7 @@ function healMismatchedSessionLogs() {
         candidates.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
         let cwd = '';
         try { cwd = readHeaderCwd(path.join(sessionDir, candidates[0])); } catch (e) { continue; }
-        if (cwd.length === 0) continue;
+        if (typeof cwd !== 'string' || cwd.length === 0) continue;
         const expected = keyOf(cwd);
         if (expected === project.name) continue;
         try {
@@ -2003,6 +2182,27 @@ try {
   }
 } catch (e) {
   diag('冷启动种子装载异常（不阻塞启动）：' + (e && e.message));
+}
+
+/*
+ * ── DSHM 专属插件目录（默认 dshmarket policy）────────────────────────────────
+ *
+ * DSHM 的市场仍是上游 dshmarket，DSHM 专属插件只作为它的附加目录出现，不替换
+ * 上游插件/公共目录。dshmarket ≥1.78 从 `<DSH_HOME>/dsh-market/policy.json`
+ * 读取 `catalogs`；这里在核心树装载之前补一份默认 policy，用户已配置则只做
+ * 缺失追加，损坏/显式环境变量/退出开关时不动。细节见 ./dshm-market-policy.cjs。
+ */
+try {
+  const marketPolicy = require('./dshm-market-policy.cjs');
+  const mp = marketPolicy.ensureMarketPolicy({ homeDir: HOME_DIR });
+  if (mp.changed) {
+    diag('[dshm-host] DSHM 专属插件目录已登记（' + mp.reason + '）：' + mp.path);
+  } else if (mp.reason === 'invalid-json' || mp.reason === 'invalid-policy'
+    || mp.reason === 'invalid-catalogs') {
+    diag('[dshm-host] dshmarket policy 未登记 DSHM 专属目录（' + mp.reason + '）：' + mp.path);
+  }
+} catch (e) {
+  diag('DSHM 专属插件目录登记异常（不阻塞启动）：' + (e && e.message));
 }
 
 /*
@@ -3583,13 +3783,19 @@ function ensureBundledSkills(resRoot) {
     return;
   }
   const dstDir = path.join(HOME_DIR, 'skills');
-  const r = skillsSync.syncSkills(srcDir, dstDir);
+  const platform = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
+  const r = skillsSync.syncSkills(srcDir, dstDir, { platform });
   for (const f of r.failed) {
     diag(`skills：${f.name || '(目录)'} 同步失败（不阻塞启动）：${f.error}`);
   }
-  diag(`skills：内置技能已同步（本次复制 ${r.copied.length} 个`
+  if (r.removed.length > 0) {
+    diag(`skills：已清理本平台不适用的内置技能 ${r.removed.length} 个：${r.removed.join('、')}`);
+  }
+  diag(`skills：内置技能已同步（形态 ${r.platform || platform || 'unknown'}；本次复制 ${r.copied.length} 个`
     + `${r.copied.length > 0 ? '：' + r.copied.join('、') : ''}；`
-    + `内容未变 ${r.unchanged.length} 个）到 ${dstDir}`);
+    + `内容未变 ${r.unchanged.length} 个；`
+    + `平台不适用跳过 ${r.skipped.length} 个`
+    + `${r.skipped.length > 0 ? '：' + r.skipped.join('、') : ''}）到 ${dstDir}`);
 }
 
 /**
@@ -5492,6 +5698,105 @@ function pyBridgeTimeoutSec(url) {
   return Math.min(300, Math.max(1, Math.floor(raw)));
 }
 
+/**
+ * PC 端开发环境 HTTP 端点（仅 desktop 注册）：
+ *   GET  /dshm-pc-env/status?token=...   当前 shell 快照摘要 + runtime.toolchain
+ *   POST /dshm-pc-env/refresh?token=...  重新捕获登录 shell 环境并重跑工具链探针
+ * 手机/平板不注册、不暴露任何新面。
+ */
+function registerPcEnvHttp(ctx) {
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop') return;
+  if (!ctx || !ctx.webServer || typeof ctx.webServer.register !== 'function') return;
+  const tokenOk = (request) => {
+    try {
+      const url = new URL(request.url || '/', 'http://localhost');
+      return pyBridgeTokenOk(url);
+    } catch { return false; }
+  };
+  const sameOrigin = (request) => {
+    try {
+      const host = String(request.headers.host || '');
+      if (!/^127\.0\.0\.1:\d+$/.test(host)) return false;
+      const origin = String(request.headers.origin || '');
+      if (origin !== `http://${host}`) return false;
+      const site = String(request.headers['sec-fetch-site'] || '');
+      return site === '' || site === 'same-origin';
+    } catch { return false; }
+  };
+  const send = (response, status, body) => {
+    if (response.destroyed) return;
+    response.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+    response.end(JSON.stringify(body));
+  };
+  const currentShellEnv = () => {
+    const snap = pcShellEnv.readSnapshot(pcShellEnv.snapshotFilePath(HOME_DIR));
+    return snap ? pcShellEnv.snapshotSummary(snap) : (PC_SHELL_ENV_STATUS && PC_SHELL_ENV_STATUS.snapshot
+      ? PC_SHELL_ENV_STATUS.snapshot : null);
+  };
+  ctx.webServer.register({
+    kind: 'exact', path: '/dshm-pc-env/status', auth: 'anonymous',
+    handler: async (request, response) => {
+      if (request.method !== 'GET') { response.writeHead(405, { allow: 'GET' }); response.end(); return; }
+      // 只读诊断（路径/版本/探针状态），与 /dshm-python/status 同口径不要求 token；
+      // 会修改宿主环境并重跑探针的 /dshm-pc-env/refresh 仍要求宿主 token。
+      send(response, 200, {
+        ok: true,
+        form: 'desktop',
+        shellEnv: PC_SHELL_ENV_STATUS ? {
+          ok: PC_SHELL_ENV_STATUS.ok,
+          source: PC_SHELL_ENV_STATUS.source,
+          error: PC_SHELL_ENV_STATUS.error || '',
+          applied: PC_SHELL_ENV_STATUS.applied || [],
+          snapshot: currentShellEnv(),
+        } : { ok: false, source: 'none', snapshot: currentShellEnv() },
+        toolchain: PENDING_RUNTIME_PROBES.toolchain || null,
+        wrappers: PC_DEVECO_WRAPPERS_STATUS || pcDevecoEnv.readWrapperStatus(HOME_DIR),
+      });
+    },
+  });
+  ctx.webServer.register({
+    kind: 'exact', path: '/dshm-pc-env/refresh', auth: 'anonymous',
+    handler: async (request, response) => {
+      if (request.method !== 'POST') { response.writeHead(405, { allow: 'POST' }); response.end(); return; }
+      if (!tokenOk(request) && !sameOrigin(request)) {
+        send(response, 401, { ok: false, error: 'token or same-origin required' }); return;
+      }
+      try {
+        PC_SHELL_ENV_STATUS = pcShellEnv.refreshPcShellEnv({
+          env: process.env,
+          home: HOME_DIR,
+          userHome: ORIGINAL_HOME,
+          shell: process.env.DSHM_USER_SHELL || '/usr/bin/zsh',
+          diag,
+        });
+        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
+          env: process.env,
+          home: HOME_DIR,
+          userHome: ORIGINAL_HOME,
+          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+          diag,
+        });
+        const toolchain = await pcToolchain.probePcToolchain({
+          env: process.env, home: HOME_DIR, userHome: ORIGINAL_HOME,
+        });
+        recordRuntimeProbe('toolchain', toolchain);
+        diag(`PC shell env：手动刷新完成（${PC_SHELL_ENV_STATUS.source}）`);
+        send(response, 200, {
+          ok: PC_SHELL_ENV_STATUS.ok === true,
+          shellEnv: PC_SHELL_ENV_STATUS,
+          wrappers: PC_DEVECO_WRAPPERS_STATUS,
+          toolchain,
+        });
+      } catch (e) {
+        send(response, 500, { ok: false, error: String(e && e.message ? e.message : e).slice(0, 200) });
+      }
+    },
+  });
+}
+
 /** 在 ctx.webServer 上注册三个桥端点；任何异常只 diag（桥是增量能力）。 */
 function registerPythonHttpBridge(ctx) {
   try {
@@ -5599,14 +5904,14 @@ function registerPythonHttpBridge(ctx) {
 function browserAutomationEnabled(env = process.env) {
   const mode = String(env.DSHM_BROWSER_TOOLS || '').trim().toLowerCase();
   if (mode === 'off') return false;
-  if (mode === 'force') return true;
-  return String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
+  /* 2026-12-16：三端都有应用内 ArkWeb 浏览器面（BrowserSurfaceHost）+ 文件桥；PC 仍兼容海泰扩展。 */
+  return true;
 }
 
 function registerBrowserBridge(ctx) {
   try {
     if (!browserAutomationEnabled()) {
-      stage('BOOT_62B_BROWSER_BRIDGE_SKIP', `deviceForm=${String(process.env.DSHM_DEVICE_FORM || 'unknown')}（仅 PC / 2in1）`);
+      stage('BOOT_62B_BROWSER_BRIDGE_SKIP', `deviceForm=${String(process.env.DSHM_DEVICE_FORM || 'unknown')}（DSHM_BROWSER_TOOLS=off）`);
       return null;
     }
     const BRIDGE_PORT = Number(process.env.DSHM_BROWSER_PORT || 19390);
@@ -5616,6 +5921,7 @@ function registerBrowserBridge(ctx) {
     let nextRpcId = 1;
     let connSeq = 0;
     const logB = (m) => diag('browser-bridge: ' + m);
+    const arkWeb = browserArkWeb.create({ home: HOME_DIR, diag });
 
     // ── 最小 WebSocket 帧编解码（服务端；客户端→服务端必带掩码）──
     const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -5646,6 +5952,18 @@ function registerBrowserBridge(ctx) {
     });
     server.on('upgrade', (req, socket) => {
       try {
+        const origin = String(req.headers.origin || '');
+        const remote = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : '';
+        if (origin && !/^chrome-extension:\/\//.test(origin)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        if (remote && !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(remote)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
         const u = new URL(req.url, 'http://localhost');
         if (u.pathname !== '/browser-bridge' || u.searchParams.get('token') !== BRIDGE_TOKEN) {
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
@@ -5662,6 +5980,12 @@ function registerBrowserBridge(ctx) {
         clients.set(id, client);
         logB('extension connected id=' + id);
         socket.on('data', (chunk) => {
+          if (client.closed) return;
+          if (client.buf.length + chunk.length > MAX_WS_BUFFER_BYTES) {
+            drop('frame-too-large');
+            try { socket.destroy(); } catch { /* 忽略 */ }
+            return;
+          }
           client.buf = Buffer.concat([client.buf, chunk]);
           let off = 0;
           while (client.buf.length - off >= 2) {
@@ -5679,6 +6003,11 @@ function registerBrowserBridge(ctx) {
               if (client.buf.length - off < 10) break;
               len = Number(client.buf.readBigUInt64BE(off + 2));
               head = 10;
+            }
+            if (len > MAX_WS_FRAME_BYTES) {
+              drop('frame-too-large');
+              try { socket.destroy(); } catch { /* 忽略 */ }
+              return;
             }
             const maskLen = masked ? 4 : 0;
             if (client.buf.length - off < head + maskLen + len) break;
@@ -5742,12 +6071,15 @@ function registerBrowserBridge(ctx) {
       }
     }
 
+    const MAX_WS_FRAME_BYTES = 1024 * 1024;
+    const MAX_WS_BUFFER_BYTES = MAX_WS_FRAME_BYTES + 64 * 1024;
+
     function pickClient(clientId) {
       if (clientId) {
         const c = clients.get(clientId);
-        return c && !c.closed ? c : null;
+        return c && !c.closed && c.info ? c : null;
       }
-      for (const c of clients.values()) if (!c.closed) return c;
+      for (const c of clients.values()) if (!c.closed && c.info) return c;
       return null;
     }
 
@@ -5879,9 +6211,11 @@ function registerBrowserBridge(ctx) {
       path: '/dshm-browser/status',
       auth: 'anonymous',
       handler: async (request, response) => {
+        const url = new URL(request.url, 'http://localhost');
+        if (!pyBridgeTokenOk(url)) { pyBridgeSendJson(response, 401, { ok: false, error: 'token required' }); return; }
         const list = [];
         for (const c of clients.values()) list.push({ id: c.id, info: c.info, lastSeen: c.lastSeen });
-        pyBridgeSendJson(response, 200, { ok: true, port: BRIDGE_PORT, clients: list });
+        pyBridgeSendJson(response, 200, { ok: true, port: BRIDGE_PORT, clients: list, arkweb: arkWeb.status() });
       },
     });
     ctx.webServer.register({
@@ -5911,7 +6245,12 @@ function registerBrowserBridge(ctx) {
               return;
             }
           }
-          const result = await invokeOnClient(clientId, tool, args, timeoutSec * 1000);
+          const arkStatus = arkWeb.status();
+          const explicitClient = clientId.length > 0 && clients.has(clientId);
+          const useExtension = explicitClient || (!arkStatus.available && clients.size > 0);
+          const result = useExtension
+            ? await invokeOnClient(clientId, tool, args, timeoutSec * 1000)
+            : await arkWeb.invoke(tool, args, timeoutSec * 1000);
           pyBridgeSendJson(response, 200, { ok: true, result });
         } catch (e) {
           pyBridgeSendJson(response, 200, { ok: false, error: String(e && e.message ? e.message : e) });
@@ -6140,6 +6479,7 @@ function registerCardState(ctx) {
 
     const writeState = () => {
       writeTimer = null;
+      if (usageLoading) return; // 恢复结束后补发，避免用半份账本覆盖上次统计。
       try {
         const payload = { updatedAt: Date.now(), session: current, balance, usage: usageSummary() };
         const tmp = stateFile + '.tmp';
@@ -6186,10 +6526,12 @@ function registerCardState(ctx) {
       diag('card-state: 余额刷新（' + why + '）' + (balance.available ? balance.display : '不可用'));
     };
 
+    let usageLoading = true;
     let usageReadable = true;
     let usageAppends = 0;
     let usageLastCompactAt = Date.now();
     const compactUsage = () => {
+      if (usageLoading) return;
       if (!usageReadable || !fs.existsSync(usageFile)) return;
       try {
         const cutoff = Date.now() - 35 * DAY_MS;
@@ -6206,30 +6548,42 @@ function registerCardState(ctx) {
       }
     };
 
-    // 历史用量账本
-    try {
-      if (fs.existsSync(usageFile)) {
+    // 注册时只固定账本末尾。后续按块让出事件循环，首屏请求与 session/event
+    // 无需等两万条历史解析完。新用量仍立即追加到文件和 records，不进入本次快照。
+    const restoreUsage = async () => {
+      const history = [];
+      let needsCompact = false;
+      try {
+        if (!fs.existsSync(usageFile)) return;
         const cutoff = Date.now() - 35 * DAY_MS;
         const fd = fs.openSync(usageFile, 'r');
         try {
           let position = fs.fstatSync(fd).size;
-          const chunk = Buffer.alloc(65536);
+          const chunk = Buffer.alloc(16384);
           let parts = [];
           let lineBytes = 0;
+          const parseLine = (line) => {
+            try {
+              const r = JSON.parse(line);
+              if (r && typeof r.t === 'number' && r.t >= cutoff
+                && Number.isFinite(r.in) && Number.isFinite(r.out)) {
+                const record = { t: r.t, in: r.in, out: r.out };
+                history.push(record);
+                if (!needsCompact && JSON.stringify(record) !== line) needsCompact = true;
+                return;
+              }
+            } catch {}
+            needsCompact = true;
+          };
           const acceptLine = () => {
             if (lineBytes > 0 && lineBytes <= 65536) {
-              try {
-                const r = JSON.parse(Buffer.concat(parts.reverse()).toString('utf8'));
-                if (r && typeof r.t === 'number' && r.t >= cutoff
-                  && Number.isFinite(r.in) && Number.isFinite(r.out)) {
-                  records.push({ t: r.t, in: r.in, out: r.out });
-                }
-              } catch {}
+              parseLine(Buffer.concat(parts.reverse()).toString('utf8'));
             }
             parts = [];
             lineBytes = 0;
           };
-          while (position > 0 && records.length < MAX_RECORDS) {
+          while (position > 0 && history.length < MAX_RECORDS) {
+            await new Promise(resolve => setImmediate(resolve));
             const length = Math.min(chunk.length, position);
             position -= length;
             let read = 0;
@@ -6241,82 +6595,59 @@ function registerCardState(ctx) {
             let end = length;
             for (let i = length - 1; i >= -1; i -= 1) {
               if (i !== -1 && chunk[i] !== 10) continue;
-              const segment = chunk.subarray(i + 1, end);
-              lineBytes += segment.length;
-              if (lineBytes <= 65536) parts.push(Buffer.from(segment));
-              else {
-                parts = [];
-                if (usageReadable) diag('card-state: usage ledger read incomplete: line exceeds 65536 bytes; compaction disabled');
-                usageReadable = false;
+              // 整行在同一块内时直接解码，只有跨块的行才复制保存。
+              if (i >= 0 && lineBytes === 0) {
+                if (i + 1 < end) parseLine(chunk.toString('utf8', i + 1, end));
+              } else {
+                const segment = chunk.subarray(i + 1, end);
+                if (!segment.length && !lineBytes) continue;
+                lineBytes += segment.length;
+                if (lineBytes <= 65536) parts.push(Buffer.from(segment));
+                else {
+                  parts = [];
+                  if (usageReadable) diag('card-state: usage ledger read incomplete: line exceeds 65536 bytes; compaction disabled');
+                  usageReadable = false;
+                }
+                if (i >= 0) acceptLine();
               }
-              if (i >= 0) acceptLine();
               end = i;
-              if (records.length >= MAX_RECORDS) break;
+              if (history.length >= MAX_RECORDS) {
+                needsCompact = true;
+                break;
+              }
             }
           }
-          if (position === 0 && records.length < MAX_RECORDS) acceptLine();
-          records.reverse();
+          if (position === 0 && history.length < MAX_RECORDS) acceptLine();
         } finally {
           fs.closeSync(fd);
         }
-        compactUsage();
+      } catch (e) {
+        usageReadable = false;
+        diag('card-state: 读用量历史失败：' + String(e && e.message ? e.message : e));
+      } finally {
+        usageLoading = false;
+        history.reverse();
+        records = records.length ? history.concat(records) : history;
+        if (records.length > MAX_RECORDS) {
+          records = records.slice(-MAX_RECORDS);
+          needsCompact = true;
+        }
+        if (needsCompact || usageAppends >= 256) compactUsage();
+        scheduleWrite();
       }
-    } catch (e) {
-      usageReadable = false;
-      diag('card-state: 读用量历史失败：' + String(e && e.message ? e.message : e));
-    }
+    };
+    void restoreUsage();
 
     /**
      * 首次（没有账本）异步回填现有会话日志：结构扫描 zstd 帧 → 逐帧解压 → 抽
      * assistant/message 的 usage。只回填一次；失败只记日志（卡片随后从新事件累计）。
      */
     const backfillUsage = () => {
-      if (fs.existsSync(usageFile)) return;
+      if (usageLoading || fs.existsSync(usageFile)) return;
       try {
         const root = path.join(HOME_DIR, 'sessions');
         if (!fs.existsSync(root)) return;
         const zstdDecompressSync = require('node:zlib').zstdDecompressSync;
-        const ZSTD_MAGIC = 0xfd2fb528;
-        const scanFrames = (buffer) => {
-          const frames = [];
-          let offset = 0;
-          while (offset < buffer.length) {
-            const start = offset;
-            if (buffer.length - offset < 4) break;
-            if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) break;
-            offset += 4;
-            if (offset === buffer.length) break;
-            const descriptor = buffer.readUInt8(offset);
-            offset += 1;
-            if ((descriptor & 24) !== 0) break;
-            const contentSizeFlag = descriptor >>> 6;
-            const singleSegment = (descriptor & 32) !== 0;
-            const checksum = (descriptor & 4) !== 0;
-            const dictionaryFlag = descriptor & 3;
-            const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag;
-            const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag;
-            offset += (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes;
-            for (;;) {
-              if (buffer.length - offset < 3) return frames;
-              const blockHeader = buffer.readUIntLE(offset, 3);
-              offset += 3;
-              const lastBlock = (blockHeader & 1) !== 0;
-              const blockType = (blockHeader >>> 1) & 3;
-              const blockSize = blockHeader >>> 3;
-              if (blockType === 3) return frames;
-              const payloadBytes = blockType === 1 ? 1 : blockSize;
-              if (buffer.length - offset < payloadBytes) return frames;
-              offset += payloadBytes;
-              if (lastBlock) break;
-            }
-            if (checksum) {
-              if (buffer.length - offset < 4) return frames;
-              offset += 4;
-            }
-            frames.push({ start, end: offset });
-          }
-          return frames;
-        };
         const cutoff = Date.now() - 35 * DAY_MS;
         const files = [];
         const walk = (dir) => {
@@ -6337,7 +6668,7 @@ function registerCardState(ctx) {
           try {
             const raw = fs.readFileSync(file);
             const sid = path.basename(path.dirname(file));
-            for (const frame of scanFrames(raw)) {
+            for (const frame of sessionZstdFrames(raw)) {
               let text = '';
               try {
                 text = zstdDecompressSync(raw.subarray(frame.start, frame.end)).toString('utf8');
@@ -6652,7 +6983,6 @@ function registerCardState(ctx) {
       diag('card-state: ctx.on 不可用');
     }
 
-    scheduleWrite();
     setTimeout(() => { void refreshBalance('boot'); }, 5000);
     const balanceTimer = setInterval(() => {
       void refreshBalance('interval');
@@ -8505,6 +8835,34 @@ function finishToolchainExtraction(didPy, didGit, gitSkipped = false, childOk = 
   }
 }
 
+/*
+ * PC（desktop / 2in1）登录 shell 环境快照：必须在 busybox PATH 注入之前合并，这样
+ * 宿主包装器（bin/）仍排在第一位，同时用户 .zshenv/.zshrc 的 PATH、JAVA_HOME、
+ * DEVECO_* 等进入 Host 环境并随 core 的 scrubbedParentEnv 传给 bash/终端/插件。
+ * 手机/平板不进入此分支，行为与之前逐字一致。
+ */
+let PC_SHELL_ENV_STATUS = null;
+let PC_DEVECO_WRAPPERS_STATUS = null;
+if (process.env.DSHM_DEVICE_FORM === 'desktop') {
+  try {
+    PC_SHELL_ENV_STATUS = pcShellEnv.refreshPcShellEnv({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      shell: process.env.DSHM_USER_SHELL || '/usr/bin/zsh',
+      diag,
+    });
+    if (PC_SHELL_ENV_STATUS && PC_SHELL_ENV_STATUS.ok) {
+      diag(`PC shell env：已合并 ${PC_SHELL_ENV_STATUS.applied.join('、') || '(无)'}`
+        + `（来源 ${PC_SHELL_ENV_STATUS.source}，形态 desktop）`);
+    } else if (PC_SHELL_ENV_STATUS && !PC_SHELL_ENV_STATUS.skipped) {
+      diag(`PC shell env：未应用：${PC_SHELL_ENV_STATUS.error || '未知原因'}`);
+    }
+  } catch (e) {
+    diag(`PC shell env：异常（忽略）：${String(e && e.message ? e.message : e).slice(0, 160)}`);
+  }
+}
+
 {
   // entryScript = <resfile>/resources/app/main.js ⇒ __dirname 上两级就是 resfile 根
   const resRoot = path.resolve(__dirname, '..', '..');
@@ -8554,6 +8912,34 @@ function finishToolchainExtraction(didPy, didGit, gitSkipped = false, childOk = 
   ensureToolchainWrappers(binDir, resRoot);
   /* 最后一步：把 node/npm/npx/pnpm/dsh 覆盖成 ELF 启动器（手机档唯一能跑的形态）。 */
   installElfLaunchers(binDir, resRoot);
+  /*
+   * PC DevEco 运行时包装器（P1）：devecocli/hvigorw/ohpm/hdc → 写进 busybox bin，
+   * 让 bash 工具/终端无需自行 export CLT 环境。手机/平板不进入该分支。
+   */
+  if (process.env.DSHM_DEVICE_FORM === 'desktop' && binDir.length > 0) {
+    try {
+      PC_DEVECO_WRAPPERS_STATUS = pcDevecoEnv.installPcDevecoWrappers({
+        env: process.env,
+        home: HOME_DIR,
+        userHome: ORIGINAL_HOME,
+        binDir,
+        devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+        diag,
+      });
+      startupWork.request('pc-deveco-wrappers', async () => {
+        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
+          env: process.env,
+          home: HOME_DIR,
+          userHome: ORIGINAL_HOME,
+          binDir,
+          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+          diag,
+        });
+      });
+    } catch (e) {
+      diag(`PC DevEco wrappers：生成异常（忽略）：${String(e && e.message ? e.message : e).slice(0, 160)}`);
+    }
+  }
   /*
    * 【P0-2（docs/267）】PATH 上的 `node` 必须真能跑。
    * 完整 Node 由 ArkTS 侧认领到 `Download/<包名>/node-brew`（env DSHM_PUBLIC_DOWNLOAD
@@ -9542,9 +9928,6 @@ async function start() {
     if (result.ok && !linked) await replayInstalledMarketPatches(profileDir);
     return result;
   };
-  // dsh-pet 桌面宿主：必须在 runProfile（插件 apply）之前生效，否则插件会去 spawn Electron。
-  process.env.DSH_PET_IN_PROCESS = '1';
-  process.env.DSH_PET_OPEN_TARGET = process.env.DSH_PET_OPEN_TARGET || 'web';
   // Capture the inputs before the profile loader reads them. The previous
   // binding can only be reused when the cold reader sees the same inputs.
   let preparedStorageBinding;
@@ -9589,7 +9972,7 @@ async function start() {
   stage('BOOT_42_NATIVE_READY');
   const refreshSettingsRevisionsOnly = process.env.DSHM_PLATFORM === 'ohos'
     && PROFILE === 'ondevice' && process.env.DSHM_WORKBENCH_STARTUP === '1'
-    && process.env.DSHM_DEVICE_FORM === 'desktop';
+    && ['desktop', 'phone'].includes(process.env.DSHM_DEVICE_FORM);
   if (refreshSettingsRevisionsOnly) {
     globalThis.__dshmStartupSettingsRevisions = true;
   }
@@ -9677,20 +10060,89 @@ async function start() {
   if (!ctx || !ctx.webServer) {
     fail('runProfile 返回了但没有 webServer');
   }
+  /*
+   * 反馈 #18：host 能返回、首页能显示，但核心服务（如 sessionController）缺席时
+   * 会进入“能打开却建不了会话”的半砖态，且启动成功路径不会触发自愈。
+   * runProfile 返回后立刻检查关键服务；缺失就按启动失败处理：写 boot-fail 快照与
+   * .dshm-boot-failed 标记，下次启动自愈会依据“核心服务缺失”自动停用最近启用的
+   * 非内置用户行，同时把可疑/未就绪的 loader 条目写进错误信息便于定位。
+   */
+  const missingCoreServices = [];
+  if (ctx && typeof ctx.get === 'function') {
+    for (const serviceName of ['sessionController']) {
+      try {
+        if (ctx.get(serviceName) === undefined) missingCoreServices.push(serviceName);
+      } catch (e) {
+        missingCoreServices.push(serviceName);
+      }
+    }
+  }
+  if (missingCoreServices.length > 0) {
+    const suspects = [];
+    try {
+      const loader = ctx.loader;
+      const raw = loader && (loader.entries ?? loader.store ?? loader._entries ?? loader.items ?? []);
+      const list = raw instanceof Map ? [...raw.values()] : Array.isArray(raw) ? raw : Object.values(raw || {});
+      for (const entry of list.slice(0, 200)) {
+        const fiber = entry && (entry.fiber ?? entry);
+        const phase = fiber && fiber.phase;
+        const err = fiber && fiber.error;
+        const id = entry && (entry.id ?? (entry.options && entry.options.id) ?? entry.name);
+        if (!id || id === 'dshm-boot-rescue') continue;
+        if (err || (phase && phase !== 'active' && phase !== 'disposed')) {
+          suspects.push(String(id) + (err ? '(error)' : '(' + String(phase) + ')'));
+        }
+      }
+    } catch (e) { /* 诊断收集失败不影响判定 */ }
+    const detail = '核心服务缺失：' + missingCoreServices.join('、')
+      + (suspects.length > 0 ? '；未就绪条目：' + suspects.slice(0, 8).join('、') : '');
+    diag('[BOOT] ' + detail);
+    fail(detail);
+  }
   stage('BOOT_60_HTTP_BIND', `port=${ctx.webServer.port}`);
   // python 桥 HTTP 端点（/dshm-python/*）：垫片与诊断工具的进程内执行通道。
   // 注册失败只 diag（桥是增量能力，不许影响已验证的 web 服务链路）。
   registerPythonHttpBridge(ctx);
   try {
-    officeContent.register(ctx, pythonProcess);
+    registerPcEnvHttp(ctx);
+  } catch (e) {
+    diag('PC 环境端点：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    officeContent.register(ctx, pythonProcess, { tokenOk: pyBridgeTokenOk });
   } catch (e) {
     diag('Office 内容服务：注册失败 ' + String(e && e.message ? e.message : e));
   }
-  // 设备操控授权认证（/dshm-device-control/auth）：按需连接本机 hdcd，失败只 diag。
+  /* 用户技能/命令文件管理 API（/dshm-ext/*）：失败只 diag，不影响启动。 */
   try {
-    deviceControl.registerDeviceControl(ctx, { home: HOME_DIR, diag });
+    extensions.register(ctx, {
+      home: HOME_DIR,
+      resRoot: path.resolve(__dirname, '..', '..'),
+      tokenOk: pyBridgeTokenOk,
+    });
   } catch (e) {
-    diag('设备操控：注册异常 ' + String(e && e.message ? e.message : e));
+    diag('技能/命令服务：注册失败 ' + String(e && e.message ? e.message : e));
+  }
+  /*
+   * 设备操控授权认证（/dshm-device-control/auth）：按需连接本机 hdcd，失败只 diag。
+   * 2026-12-16：PC / 2in1 的本机控制改用原生 CUA（/dshm-computer-control/*），
+   * 这里不再为 desktop 注册 HDC 通道；模块与代码保留作为手机/折叠屏/平板通道，
+   * PC 无线调试操控的恢复入口也仍在 dshm-device-control.cjs（备份，未删除）。
+   */
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop') {
+    try {
+      deviceControl.registerDeviceControl(ctx, { home: HOME_DIR, diag });
+    } catch (e) {
+      diag('设备操控：注册异常 ' + String(e && e.message ? e.message : e));
+    }
+  } else {
+    diag('设备操控：PC 已改用原生 CUA，HDC 本机通道停用（代码保留备份）');
+  }
+  /* 电脑控制 CUA（2026-12-16，仅 2in1）：/dshm-computer-control/{status,settings,tool}。 */
+  try {
+    computerControl.registerComputerControl(ctx, { home: HOME_DIR, diag });
+  } catch (e) {
+    diag('电脑控制：注册异常 ' + String(e && e.message ? e.message : e));
   }
   /* 悬浮球（闪控球）状态服务（2026-12-07）：/dshm-floating/api/*。 */
   try {
@@ -9737,12 +10189,9 @@ async function start() {
   if (browserAutomationEnabled()) {
     registerOpenLinkEndpoint(ctx, browserBridge && browserBridge.armAutoClose);
   }
-  // dsh-pet 渲染页同源静态路由（插件未安装时静默跳过）；
-  // PetAbility 启动前会预检 /dsh-pet-native，故保留在关键路径。
-  petHost.registerPetHost(ctx, HOME_DIR, diag);
   /*
    * 【启动提速 2026-11-21】以下四项不属于首屏关键路径，统一延后到 DSHM_READY 之后的下一 tick：
-   *   · card-state 注册时会**同步读**最多 2 万条 card-usage.jsonl（还可能 compact 写回）；
+   *   · card-state 先注册实时事件，历史用量在后续 tick 分块读取；
    *   · registry / packages / shot 各自 require 子模块后注册路由，供插件市场 / 桌面卡片使用。
    * 端口绑定与 READY 先发，ArkTS 先加载 Web；页面真正用到这些端点之前（毫秒级）已注册。
    * 失败只 diag，不影响已验证的 web 服务链路。
@@ -9793,6 +10242,15 @@ async function start() {
   const readyElapsedMs = Date.now() - BOOT_T0;
   startupWork.request('boot-summary', () => writeBootSummaryAfterReady(readyElapsedMs), () => true);
   scheduleNativeRuntimeFacts(startupWork);
+  if (process.env.DSHM_DEVICE_FORM === 'desktop') {
+    startupWork.request('pc-toolchain', () => pcToolchain.probeAndRecordPcToolchain({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      diag,
+      record: (value) => recordRuntimeProbe('toolchain', value),
+    }));
+  }
   startupWork.markReady();
   if (storageAuthority !== undefined) {
     startupWork.request('retire-workspace-writes', async () => {
@@ -9928,8 +10386,11 @@ async function start() {
     guard = setTimeout(done, HOST_STOP_HOOK_TIMEOUT_MS);
     Promise.allSettled(jobs).then(done, done);
   };
+  /* 内存看门狗早于 start() 安装；协作式停止就绪后把自停钩子接上（反馈 #6）。 */
+  requestMemoryStop = requestStop;
 
-  const stopFile = HOME_DIR.length > 0 ? path.join(HOME_DIR, 'host-stop-request') : '';
+  const stopFileName = PROFILE === 'ondevice' ? 'host-stop-request' : `host-stop-request-${PROFILE}`;
+  const stopFile = HOME_DIR.length > 0 ? path.join(HOME_DIR, stopFileName) : '';
   if (stopFile.length > 0) {
     const poller = setInterval(() => {
       try {
@@ -9942,7 +10403,7 @@ if (fs.existsSync(stopFile)) {
 let dshmStopWhy = '';
 try { dshmStopWhy = String(fs.readFileSync(stopFile, 'utf8')).trim().slice(0, 240); } catch (e) { /* ignore */ }
 fs.rmSync(stopFile, { force: true });
-requestStop(`host-stop-request 文件${dshmStopWhy.length > 0 ? '：' + dshmStopWhy : ''}`);
+requestStop(`${stopFileName} 文件${dshmStopWhy.length > 0 ? '：' + dshmStopWhy : ''}`);
 }
       } catch (e) {
         // 读/删失败下轮再试：这一环不该因为一次 IO 抖动就永久失效

@@ -69,8 +69,8 @@ export function inspectCapability(manifestText, extensionSource, pluginSource) {
   if (!pluginSource.includes('export function browserScreenshotEnabled(env = process.env)')) {
     problems.push('Host 插件缺少 browserScreenshotEnabled 开关');
   }
-  if (!/String\(env\.DSHM_BROWSER_SCREENSHOT[^\n]*=== 'on'/.test(pluginSource)) {
-    problems.push('Host 截图开关必须只由 DSHM_BROWSER_SCREENSHOT=on 显式开启');
+  if (!/String\(env\.DSHM_BROWSER_SCREENSHOT[^\n]*\n\s*return mode !== 'off'/.test(pluginSource)) {
+    problems.push('Host 截图开关默认开启，且必须保留 DSHM_BROWSER_SCREENSHOT=off 关闭开关（2026-12-16 ArkWeb 截图）');
   }
   const condition = pluginSource.indexOf('if (browserScreenshotEnabled())');
   const register = pluginSource.indexOf("name: 'browser_screenshot'");
@@ -78,8 +78,8 @@ export function inspectCapability(manifestText, extensionSource, pluginSource) {
     problems.push('browser_screenshot 注册没有被 browserScreenshotEnabled() 条件包住');
   }
   if (!pluginSource.includes("screenshot = browserScreenshotEnabled()")
-    || !pluginSource.includes("'unsupported(haitai-kernel)'")) {
-    problems.push('browser_status 没有报告 screenshot=unsupported(haitai-kernel)');
+    || !pluginSource.includes("'enabled(arkweb)'")) {
+    problems.push('browser_status 没有区分 ArkWeb 截图能力（enabled(arkweb)）');
   }
   return problems;
 }
@@ -118,4 +118,4 @@ if (problems.length > 0) {
   for (const p of problems) console.error('FAIL: ' + p);
   process.exit(1);
 }
-console.log('PASS: 扩展不再声明 screenshot，Host 默认不注册工具，兼容分支仍 fail-fast');
+console.log('PASS: 扩展不再声明 screenshot；Host 在 ArkWeb 后端提供截图并保留关闭开关；兼容分支仍 fail-fast');

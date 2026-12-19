@@ -2,12 +2,12 @@
  * 碰一碰接收（2026-11-16，docs/418）：手机轻触本机屏幕 → Share Kit 沙箱接收
  * → 系统把文件落进本类给的目录 → 读出 + base64 → 通知壳页推进官方输入框。
  *
- * 【范围裁定（用户 2026-11-16）】仅 PC 档（desktopForced：PC / 2in1 /
- * MatePad Edge / Pro Max）注册接收；普通平板不注册；手机端是系统分享面板的
+ * 【范围裁定（用户 2026-11-16，2026-12-17 更新）】仅当前 form=desktop（代码
+ * 中的 desktopForced：PC / 2in1）注册接收；普通平板（含 Edge 平板形态）不注册；手机端是系统分享面板的
  * 发送方（harmonyShare 的 dataReceive 只在 PC/2in1 屏幕侧触发），无需任何代码。
  *
  * 【零新增权限】harmonyShare/systemShare 全程无 @permission 声明要求
- * （docs/418 §2 逐条核验），本特性不触碰权限面（18/9 铁律）。
+ * （docs/418 §2 逐条核验），本特性不触碰权限面（新增权限须核对官方设备支持与 Profile）。
  *
  * 【receiveUri = filesDir 根（对齐 WorkBuddy，三轮实测后用户裁定）】WorkBuddy
  * 生产实现即 `receive(fileUri.getUriFromPath(ctx.filesDir))`——已知可用的参考；

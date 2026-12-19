@@ -1,0 +1,13 @@
+# dsh-official-brand —— bundle 补丁。
+#
+# 【为什么必须有这个文件】DSHM 的安装器（hostcore/app/dshm-installer.js 的
+# topPackageDisposition）只把**声明了 dsh.bundle** 的包登记进
+# `dsh.profile.bundles`；没有 dsh.bundle 的包按上游 reconcile 语义只算
+# "plain dependency" —— 包会落进 node_modules，但启动时不会挂载。表现就是
+# 「装完了，重启后插件列表里没有 / 品牌一点没变」。
+#
+# 这里插入的 entry 就是本插件的宿主半边（lib/index.js）。浏览器半边由
+# package.json 的 dsh.client 负责，被客户端加载器按同一条目加载。
+- insert:
+    - id: dsh-official-brand
+      name: 'dsh-official-brand'

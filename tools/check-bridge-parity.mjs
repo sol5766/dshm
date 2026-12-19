@@ -35,7 +35,7 @@ const SHELLS = {
 
 /** 平台差异逐项列出实际承载的壳。缺失、多注册或同组调用不一致都判红。 */
 const DEVICE_ONLY = {
-  platformBackgroundTransfer: { sides: ['phone'], reason: '后台传输授权与手持保活由手机壳管理' },
+  platformBackgroundTransfer: { sides: ['phone', 'tablet'], reason: '后台传输授权与手持保活由手机/平板壳管理（main 1.2.0 tablet 亦注册）' },
   probeOfficePreview: { sides: ['phone', 'tablet'], reason: '手持端由 OfficeSheet 探测可用性，桌面端直接使用系统预览' },
   openWebAccountMenu: { sides: ['tablet'], reason: '平板壳保留账号菜单，桌面壳使用统一动作菜单' },
   startScan: { sides: ['phone'], reason: '扫码入口只在手机壳（相机扫码）；平板/PC 用系统文件或文本粘贴' },
@@ -44,6 +44,9 @@ const DEVICE_ONLY = {
   updateWebPicker: { sides: ['entry'], reason: '同上：只在原生目录选择面板打开时更新' },
   closeWebPicker: { sides: ['entry'], reason: '同上：只在原生目录选择面板打开时关闭' },
   openWebActionMenu: { sides: ['entry'], reason: '桌面壳的原生动作菜单面板；手机壳走 WebUI 自身菜单' },
+  allowTitleDrag: { sides: ['entry', 'tablet'], reason: 'main 1.2.0 Web 标题栏拖拽（usesWebTitle）只在桌面/平板壳注册；手机壳无自绘 Web 标题栏' },
+  titleButtonInset: { sides: ['entry', 'tablet'], reason: '同上：Web 标题栏右侧保留位仅桌面/平板壳使用' },
+  tabletSafeArea: { sides: ['tablet'], reason: '平板安全区查询只由平板壳注册；桌面/手机壳不暴露' },
   openCloudSync: { sides: ['entry', 'tablet'], reason: '桌面和平板保留兼容入口，当前统一禁用云同步' },
   writeGlassDiag: { sides: ['entry', 'tablet'], reason: '沉浸材质诊断写盘只在桌面与平板壳（docs/280 的排查钩子）' }
 };

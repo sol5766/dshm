@@ -2,9 +2,20 @@
 // 连接 DSHM 宿主进程内的浏览器桥（ws://127.0.0.1:19390/browser-bridge）。
 // 海泰实测约束（docs/174 §3）：禁扩展 tabs.create/update（导航一律走 CDP Page.navigate）；
 // debugger 独占（与 WorkBuddy 的 Ultron 等其它调试器扩展互斥，冲突时工具会明确报错）。
-const BRIDGE = 'ws://127.0.0.1:19390/browser-bridge?token=dshm-browser-beta';
+const BRIDGE_ORIGIN = 'ws://127.0.0.1:19390';
 let ws = null;
 let retryTimer = null;
+let bridgeToken = null;
+
+async function readBridgeToken() {
+  if (typeof bridgeToken === 'string' && bridgeToken.length > 0) return bridgeToken;
+  try {
+    const stored = await chrome.storage.local.get('bridgeToken');
+    bridgeToken = typeof stored.bridgeToken === 'string' ? stored.bridgeToken.trim() : '';
+  } catch { bridgeToken = ''; }
+  if (bridgeToken.length === 0) bridgeToken = 'dshm-browser-beta';
+  return bridgeToken;
+}
 
 /**
  * 【为什么需要 alarms 心跳（2026-10-16 真机复现：宿主重启后扩展**静默离线**）】
@@ -53,9 +64,11 @@ function withTimeout(p, ms, label) {
   ]);
 }
 
-function connect() {
+async function connect() {
   try {
-    ws = new WebSocket(BRIDGE);
+    const token = await readBridgeToken();
+    if (token.length === 0) { log('bridge token 未配置（chrome.storage.local.bridgeToken）'); return; }
+    ws = new WebSocket(`${BRIDGE_ORIGIN}/browser-bridge?token=${encodeURIComponent(token)}`);
   } catch (e) {
     log('WebSocket ctor threw; retry in 3s:', String(e));
     ws = null;

@@ -42,6 +42,7 @@
 import { AgentExtensionAbility, common, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import fs from '@ohos.file.fs';
 import {
   createA2AServer,
   Message,
@@ -62,6 +63,10 @@ const TAG: string = 'DSHM-A2A';
  * en_US 资源为英文。资源取不到时回落英文常量（不出现中文字面量）。
  */
 const OPENING_FALLBACK: string = 'Hi, I am the DSHM agent. I can start a new AI session for you.';
+
+interface AgentPairHandshake {
+  token?: string;
+}
 
 /** Execute 产物负载（application/json） */
 interface ExecuteResult {
@@ -134,8 +139,27 @@ export default class AgentExtAbility extends AgentExtensionAbility {
 
   onAuth(proxy: common.AgentHostProxy, handshakeData: string): void {
     hilog.info(DOMAIN, TAG, 'onAuth len=%{public}d', handshakeData.length);
+    let expected: string = '';
     try {
-      // 首版放行（本地联调）；平台联调阶段按 A2A 握手规范校验后回 authorize
+      const path: string = `${this.context.filesDir}/agentext-pair-token`;
+      if (fs.accessSync(path)) {
+        expected = fs.readTextSync(path).trim();
+      }
+    } catch (err) {
+      expected = '';
+    }
+    let provided: string = '';
+    try {
+      const parsed = JSON.parse(handshakeData) as AgentPairHandshake;
+      provided = typeof parsed.token === 'string' ? parsed.token : '';
+    } catch (err) {
+      provided = '';
+    }
+    if (expected.length < 16 || provided !== expected) {
+      hilog.warn(DOMAIN, TAG, 'onAuth 拒绝：缺少或错误的配对令牌');
+      return;
+    }
+    try {
       proxy.authorize('{"code":0,"msg":"accepted"}');
     } catch (err) {
       const e = err as BusinessError;

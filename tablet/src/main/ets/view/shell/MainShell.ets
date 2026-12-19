@@ -17,7 +17,7 @@
  * 而它**已经是组件 `HubBanner`**，故这里直接渲染组件。
  */
 
-import { ActionNotice, CommandCandidate, DiagEntry, DiagMode, DiagReport, Fs, HostRecord, HubPhase, MAIN_CONNECT, MAIN_CONVERSATION, ModelOption, ModelSelection, PanelRegistry, PendingAttachment, PendingItem, Radius, ReferenceCandidate, SessionHub, SessionJob, Sp, StackPage, TrajectoryItem, diagHintOf, diagTitleOf, filterDiagEntries, openSettings } from 'appstate';
+import { ActionNotice, CommandCandidate, DiagEntry, DiagMode, DiagReport, Fs, HostRecord, HubPhase, MAIN_CONNECT, MAIN_CONVERSATION, ModelOption, ModelSelection, PanelRegistry, PendingAttachment, PendingItem, Radius, ReferenceCandidate, SessionHub, SessionJob, Sp, StackPage, TrajectoryItem, diagHintOf, diagTitleOf, filterDiagEntries, openSettings, permissionLabelOf } from 'appstate';
 import hilog from '@ohos.hilog';
 import { CommandList } from '../CommandList';
 import { ConnectPane } from '../ConnectPane';
@@ -26,7 +26,7 @@ import { DiagnosticsPane } from '../DiagnosticsPane';
 import { GoalBar } from '../GoalBar';
 import { SessionModelPicker } from '../SessionModelPicker';
 import { copyText } from 'platform';
-import type { HubSnapshot, InputModality, NavigationState, SessionStatsInput } from 'appstate';
+import type { HubSnapshot, InputModality, NavigationState, PermissionOption, SessionStatsInput } from 'appstate';
 import { TabContentView } from '../TabContentView';
 import { extractToken } from 'connection';
 import type { TabContentFacade } from '../TabContentView';
@@ -87,6 +87,8 @@ export interface MainShellFacade {
   panelRegistry: PanelRegistry;
   pending: PendingItem[];
   permissionCurrent: string;
+  permissionOptions: PermissionOption[];
+  onSelectPermission: (preset: string) => void;
   pickAndAttach: () => Promise<void>;
   planActive: boolean;
   planPending: boolean;
@@ -349,7 +351,12 @@ export struct MainShell {
         notice: this.f.attachNotice,
         planActive: this.f.planActive,
         planPending: this.f.planPending,
-        permissionLabel: this.f.permissionCurrent,
+        permissionLabel: permissionLabelOf(this.f.permissionCurrent, this.f.permissionOptions),
+        permissionCurrent: this.f.permissionCurrent,
+        permissionOptions: this.f.permissionOptions,
+        onSelectPermission: (preset: string) => {
+          this.f.onSelectPermission(preset);
+        },
         onDraftChange: (text: string) => {
           this.f.setDraft(text);
         },

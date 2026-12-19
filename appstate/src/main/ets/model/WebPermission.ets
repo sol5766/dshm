@@ -30,11 +30,23 @@
  * @param origin `PermissionRequest.getOrigin()` 的返回值
  * @returns 是回环来源则为 true
  */
-export function isLoopbackOrigin(origin: string): boolean {
+function allowedOriginOf(url: string): string {
+  const m: RegExpExecArray | null = /^(https?:\/\/[^/]+)/i.exec(url.trim());
+  return m !== null ? m[1].toLowerCase() : '';
+}
+
+export function isLoopbackOrigin(origin: string, allowedUrl: string = ''): boolean {
   if (origin === undefined || origin === null || origin.length === 0) {
     return false;
   }
-  return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\/?$/.test(origin);
+  if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\/?$/i.test(origin)) {
+    return false;
+  }
+  if (allowedUrl.length === 0) {
+    return true;
+  }
+  const normalized: string = origin.endsWith('/') ? origin.slice(0, origin.length - 1) : origin;
+  return normalized.toLowerCase() === allowedOriginOf(allowedUrl);
 }
 
 /**
@@ -48,12 +60,12 @@ export function isLoopbackOrigin(origin: string): boolean {
  * @param requested `getAccessibleResource()`（如 ["TYPE_AUDIO_CAPTURE"]）
  * @returns 是否应当 grant
  */
-export function shouldGrantWebPermission(origin: string, requested: string[]): boolean {
+export function shouldGrantWebPermission(origin: string, requested: string[], allowedUrl: string = ''): boolean {
   const wantsAudio: boolean = requested !== undefined && requested !== null
     && requested.indexOf(AUDIO_CAPTURE_RESOURCE) >= 0;
   const onlyAudio: boolean = requested !== undefined && requested !== null
     && requested.length > 0 && requested.every((r: string) => r === AUDIO_CAPTURE_RESOURCE);
-  return wantsAudio && onlyAudio && isLoopbackOrigin(origin);
+  return wantsAudio && onlyAudio && isLoopbackOrigin(origin, allowedUrl);
 }
 
 /** ArkWeb `ProtectedResourceType.AUDIO_CAPTURE` 的字符串值（避免依赖 SDK 常量以便单测） */

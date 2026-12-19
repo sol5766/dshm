@@ -24,6 +24,10 @@
       "value": "#FFFFFF"
     },
     {
+      "name": "cua_transparent",
+      "value": "#00000000"
+    },
+    {
       "name": "workspace_canvas",
       "value": "#FFFFFF"
     },

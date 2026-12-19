@@ -361,12 +361,12 @@ export class StatusBarTray {
     StatusBarTray.publish(EVENT_BG_TERMINATING, '后台进程被系统结束');
   }
 
-  static subscribeExitRequest(handler: () => void): void {
-    StatusBarTray.subscribe(EVENT_EXIT_REQUEST, handler);
+  static subscribeExitRequest(handler: () => void, publisherBundleName: string = ''): void {
+    StatusBarTray.subscribe(EVENT_EXIT_REQUEST, handler, publisherBundleName);
   }
 
-  static subscribeBgTerminating(handler: () => void): void {
-    StatusBarTray.subscribe(EVENT_BG_TERMINATING, handler);
+  static subscribeBgTerminating(handler: () => void, publisherBundleName: string = ''): void {
+    StatusBarTray.subscribe(EVENT_BG_TERMINATING, handler, publisherBundleName);
   }
 
   private static publish(event: string, label: string): void {
@@ -377,12 +377,15 @@ export class StatusBarTray {
     });
   }
 
-  private static subscribe(event: string, handler: () => void): void {
+  private static subscribe(event: string, handler: () => void, publisherBundleName: string = ''): void {
     try {
       // 用 createSubscriberSync 而不是 createSubscriber：后者在 ArkTS 里会被重载解析成
       // `Promise<CommonEventSubscriber>`（SDK 有三个重载），拿不到订阅者本体。
+      const info: commonEventManager.CommonEventSubscribeInfo = publisherBundleName.length > 0
+        ? { events: [event], publisherBundleName: publisherBundleName }
+        : { events: [event] };
       const sub: commonEventManager.CommonEventSubscriber =
-        commonEventManager.createSubscriberSync({ events: [event] });
+        commonEventManager.createSubscriberSync(info);
       StatusBarTray.subscribers.push(sub);
       commonEventManager.subscribe(sub, (err: BusinessError) => {
         if (err) {

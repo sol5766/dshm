@@ -1,0 +1,23 @@
+{
+  "name": "@deepseek-ai/dshm-computer-control-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 2in1 Computer Use tools: observe/click/drag/scroll/type/paste/key/launch/record via the in-process host bridge (no shell, no device_* mix).",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": {
+      "default": "./package.json"
+    }
+  },
+  "files": [
+    "lib/index.js"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
+  }
+}

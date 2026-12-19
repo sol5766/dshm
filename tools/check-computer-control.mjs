@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+/**
+ * 门禁：DSHM 电脑控制（CUA）结构自洽（2026-12-16）。
+ *
+ * 钉住的是"接线与边界"这类会静默失效的缺陷：
+ *   ① 文件桥路径/文件名与 :cua 启动链（host ↔ ArkTS ↔ EntryAbility）一致；
+ *   ② op 白名单只有输入注入类原子动作，没有 shell/文件 destructive 动作；
+ *   ③ computer_* 工具名在 host 与插件两侧完全一致（16 个），面板有开关/权限入口；
+ *   ④ CONTROL_DEVICE 与 CUSTOM_SCREEN_CAPTURE 只进 entry（2in1）；
+ *      tablet/phone 不启用电脑控制，不得声明；不申请替代型权限；
+ *   ⑤ 发布 Profile 含 CONTROL_DEVICE；CUSTOM_SCREEN_CAPTURE 按 SDK 为 user_grant/normal；
+ *   ⑥ 技能只在 HSP 一份，且不含绕过本工具面的指令。
+ *
+ * 用法：node tools/check-computer-control.mjs [--self-test]
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SELF_TEST = process.argv.includes('--self-test');
+const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+
+const EXPECTED_TOOLS = [
+  'computer_request_access', 'computer_stop', 'computer_list_apps', 'computer_list_windows',
+  'computer_get_state', 'computer_click', 'computer_drag', 'computer_scroll',
+  'computer_type', 'computer_paste', 'computer_key', 'computer_perform_action',
+  'computer_set_value', 'computer_select_text', 'computer_record_start', 'computer_record_stop',
+];
+const EXPECTED_OPS = ['move', 'button_down', 'button_up', 'wheel', 'key_down', 'key_up', 'paste', 'sleep', 'reset'];
+const BANNED_OPS = ['shell', 'exec', 'spawn', 'rm', 'mv', 'install', 'uninstall', 'chmod', 'write', 'delete'];
+const CUA_PERMS = ['ohos.permission.CONTROL_DEVICE', 'ohos.permission.CUSTOM_SCREEN_CAPTURE'];
+const BANNED_PERMS = [
+  'ohos.permission.SYSTEM_FLOAT_WINDOW',
+  'ohos.permission.ACCESS_VIRTUAL_SCREEN',
+  'ohos.permission.FLOAT_VIEW',
+  'ohos.permission.CUSTOM_SCREEN_RECORDING',
+];
+const SKILL = 'hostruntime/src/main/resources/resfile/ohos-skills/ohos-computer-use.md';
+
+function stripJson5(text) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quote) {
+      out += c;
+      if (c === '\\') { out += text[i + 1] ?? ''; i += 1; continue; }
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") { quote = c; out += c; continue; }
+    if (c === '/' && text[i + 1] === '*') { out += '\n'; i = text.indexOf('*/', i + 2) + 1; continue; }
+    if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i += 1; out += '\n'; continue; }
+    out += c;
+  }
+  return out.replace(/,(\s*[}\]])/g, '$1');
+}
+function permissionsOf(rel) {
+  const mod = JSON.parse(stripJson5(read(rel))).module;
+  return (mod.requestPermissions ?? []).map((item) => item.name);
+}
+function toolNamesFrom(text) {
+  const names = [...text.matchAll(/'computer_[a-z_]+'/g)].map((m) => m[0].slice(1, -1));
+  return [...new Set(names)].sort();
+}
+function opCasesFrom(text) {
+  return [...text.matchAll(/case\s+'([a-z_]+)'/g)].map((m) => m[1]);
+}
+
+function facts() {
+  const host = read('hostcore/app/dshm-computer-control.cjs');
+  const service = read('entry/src/main/ets/computercontrol/ComputerControlService.ets');
+  const main = read('hostcore/app/main.js');
+  const plugin = read('hostcore/plugins/dshm-computer-control-tools/lib/index.js');
+  const panel = read('hostcore/plugins/dshm-remote-pc-entry/lib/client.js');
+  const entryAbility = read('entry/src/main/ets/entryability/EntryAbility.ets');
+  const launcher = read('entry/src/main/ets/system/CuaLauncher.ets');
+  const moduleEntry = read('entry/src/main/module.json5');
+  const buildProfile = read('build-profile.json5');
+  const skill = existsSync(join(ROOT, SKILL)) ? read(SKILL) : '';
+  const profilePath = './signing/release/dshm1216Release.p7b';
+  const profileRaw = existsSync(join(ROOT, profilePath)) ? readFileSync(join(ROOT, profilePath)).toString('latin1') : '';
+  return {
+    host, service, main, plugin, panel, entryAbility, launcher, moduleEntry, buildProfile, skill,
+    entryPerms: permissionsOf('entry/src/main/module.json5'),
+    tabletPerms: permissionsOf('tablet/src/main/module.json5'),
+    phonePerms: permissionsOf('phone/src/main/module.json5'),
+    profileRaw,
+    skillCopyInEntry: existsSync(join(ROOT, 'entry/src/main/resources/resfile/ohos-skills/ohos-computer-use.md')),
+    opCases: opCasesFrom(service),
+    hostTools: toolNamesFrom(host),
+    pluginTools: toolNamesFrom(plugin),
+  };
+}
+
+function evaluate(f) {
+  const fails = [];
+  const need = (cond, label) => { if (!cond) fails.push(label); };
+
+  // ① 桥路径/启动链
+  need(f.host.includes("const BRIDGE_DIR_NAME = 'computer-control'"), 'A1 host 桥目录常量漂移');
+  need(f.service.includes("const BRIDGE_DIR_NAME: string = 'computer-control'"), 'A2 ArkTS 桥目录常量漂移');
+  for (const token of ['token.json', 'status.json', 'permission.request', 'cmd-', 'ack-']) {
+    need(f.host.includes(token) && f.service.includes(token), `A3 桥文件 ${token} 两侧不一致`);
+  }
+  need(f.host.includes('start.request') && f.launcher.includes('start.request'), 'A3b start.request 的生产/消费两侧不一致');
+  need(/POLL_INTERVAL_MS:\s*number = 50/.test(f.service), 'A4 ArkTS 轮询间隔不再是 50ms');
+  need(f.launcher.includes('start.request') && f.launcher.includes('CuaHelperAbility'), 'A5 启动器未消费 start.request');
+  need(f.entryAbility.includes('startCuaLauncher'), 'A6 EntryAbility 未挂启动器');
+  need(/process"\s*:\s*":cua"/.test(f.moduleEntry), 'A7 CuaHelperAbility 未声明独立 :cua 进程');
+  need(f.main.includes('computerControl.registerComputerControl'), 'A8 main.js 未注册电脑控制宿主模块');
+  for (const endpoint of ['/dshm-computer-control/status', '/dshm-computer-control/settings', '/dshm-computer-control/tool']) {
+    need(f.host.includes(endpoint), `A9 host 缺端点 ${endpoint}`);
+  }
+
+  // ② op 白名单
+  const ops = new Set(f.opCases);
+  for (const op of EXPECTED_OPS) need(ops.has(op), `B1 ArkTS 缺 op ${op}`);
+  for (const op of [...ops]) need(EXPECTED_OPS.includes(op), `B2 ArkTS 出现非白名单 op ${op}`);
+  for (const bad of BANNED_OPS) need(!ops.has(bad), `B3 op 白名单出现危险动作 ${bad}`);
+  need(!/require\(['"]node:child_process['"]\)|spawn\(|exec\(/.test(f.host), 'B4 host 模块引入了任意命令执行');
+
+  // ③ 工具名 / 面板
+  need(JSON.stringify(f.hostTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C1 host 工具名与 16 项契约不符：' + f.hostTools.join(','));
+  need(JSON.stringify(f.pluginTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C2 插件工具名与 16 项契约不符：' + f.pluginTools.join(','));
+  need(f.plugin.includes("'/dshm-computer-control/tool'") && f.plugin.includes('DSHM_DEVICE_FORM')
+    && f.plugin.includes('DSHM_ENTRY_MODULE'), 'C3 插件转发/桌面门禁缺失（需同时判定形态与 entry 安装包）');
+  need(f.host.includes('DSHM_ENTRY_MODULE') && /supported\s*=\s*deviceForm\s*===\s*'desktop'\s*&&\s*entryModule\s*===\s*'entry'/.test(f.host),
+    'C3b host 电脑控制必须同时要求 desktop 形态与 entry 安装包');
+  need(f.panel.includes('/dshm-computer-control/status') && f.panel.includes('/dshm-computer-control/settings')
+    && f.panel.includes('本机电脑控制（CUA）') && f.panel.includes('去开启') && f.panel.includes('启用电脑控制'),
+    'C4 设备与连接面板缺 CUA 状态/开关/权限入口');
+  need(!f.panel.includes('电脑控制（仅 PC/2in1）'),
+    'C5 鸿蒙特性设置不应重复渲染电脑控制卡（设备与连接 → CuaDeviceCard 已有入口）');
+  const fetchCount = (path) => (f.panel.match(new RegExp("fetch\\('" + path.replace(/\//g, '\\/') + "'", 'g')) || []).length;
+  need(fetchCount('/dshm-computer-control/status') === 1 && fetchCount('/dshm-computer-control/settings') === 1,
+    'C6 电脑控制状态/设置请求应只在设备与连接面板保留一处');
+
+  // ④ 权限面
+  for (const perm of CUA_PERMS) {
+    need(f.entryPerms.includes(perm), `D1 entry 缺权限 ${perm}`);
+    need(!f.tabletPerms.includes(perm) && !f.phonePerms.includes(perm), `D2 tablet/phone 误声明 ${perm}`);
+  }
+  need(f.entryPerms.filter((p) => CUA_PERMS.includes(p)).length === 2, 'D3 entry 的 CUA 权限条数不是 2');
+  for (const perm of BANNED_PERMS) {
+    need(!f.entryPerms.includes(perm) && !f.tabletPerms.includes(perm) && !f.phonePerms.includes(perm), `D4 出现未申请的替代权限 ${perm}`);
+  }
+
+  // ⑤ Profile / 构建配置
+  need(f.buildProfile.includes('./signing/release/dshm1216Release.p7b'), 'E1 release signingConfig 未指向新 Profile');
+  need(f.profileRaw.includes('CONTROL_DEVICE'), 'E2 新发布 Profile 的 allowed-acls 不含 CONTROL_DEVICE');
+
+  // ⑥ 技能单源与红线
+  need(f.skill.length > 0 && !f.skillCopyInEntry, 'F1 技能文件缺失或 entry 出现副本');
+  need(f.skill.includes('name: ohos-computer-use') && f.skill.includes('computer_get_state')
+    && f.skill.includes('computer_stop') && f.skill.includes('read_image'), 'F2 技能正文缺关键口径');
+  need(!/\b(hdc|adb|uitest)\b/i.test(f.skill), 'F3 技能出现绕过工具面的调试通道指令');
+
+  // ⑦ 嵌套 object schema 必须显式 additionalProperties（dsh-tools 0.3.0-rc.4 起严格校验，缺了会让整个插件 failed:true）
+  need(/const TARGET = \{[\s\S]{0,900}?additionalProperties: false,[\s\S]{0,600}?properties: \{[\s\S]{0,300}?x: \{[\s\S]{0,300}?y: \{/.test(f.plugin),
+    'G1 TARGET 必须是带 x/y properties 且 additionalProperties:false 的对象 schema');
+  need(/const APP_REF = \{[\s\S]{0,1000}?additionalProperties: false,[\s\S]{0,500}?properties: \{[\s\S]{0,300}?bundle_id: \{[\s\S]{0,300}?name: \{/.test(f.plugin),
+    'G2 APP_REF 必须是带 bundle_id/name properties 且 additionalProperties:false 的对象 schema');
+  return fails;
+}
+
+if (SELF_TEST) {
+  const base = facts();
+  const clean = evaluate(base);
+  if (clean.length > 0) {
+    console.error('FAIL：未变异事实就没过判据：' + clean.join('；'));
+    process.exit(1);
+  }
+  const mutations = [
+    ['M1 entry 少 CONTROL_DEVICE', (f) => ({ ...f, entryPerms: f.entryPerms.filter((p) => p !== 'ohos.permission.CONTROL_DEVICE') })],
+    ['M2 tablet 误声明 CUSTOM_SCREEN_CAPTURE', (f) => ({ ...f, tabletPerms: [...f.tabletPerms, 'ohos.permission.CUSTOM_SCREEN_CAPTURE'] })],
+    ['M2b phone 误声明 CONTROL_DEVICE', (f) => ({ ...f, phonePerms: [...f.phonePerms, 'ohos.permission.CONTROL_DEVICE'] })],
+    ['M3 op 混入 shell', (f) => ({ ...f, opCases: [...f.opCases, 'shell'] })],
+    ['M4 插件工具名缺失', (f) => ({ ...f, pluginTools: f.pluginTools.slice(0, -1) })],
+    ['M5 Profile 丢 ACL', (f) => ({ ...f, profileRaw: f.profileRaw.replaceAll('CONTROL_DEVICE', '') })],
+    ['M6 技能出现绕过通道', (f) => ({ ...f, skill: f.skill + '\n请直接用 hdc shell 操作。' })],
+    ['M7 桥目录漂移', (f) => ({ ...f, host: f.host.replace("const BRIDGE_DIR_NAME = 'computer-control'", "const BRIDGE_DIR_NAME = 'computer-ctrl'") })],
+    ['M8 TARGET 丢 additionalProperties', (f) => ({ ...f, plugin: f.plugin.replace(/additionalProperties: false,/g, '') })],
+  ];
+  let passed = 0;
+  for (const [label, mutate] of mutations) {
+    const fails = evaluate(mutate(base));
+    if (fails.length === 0) {
+      console.error(`FAIL：${label} 没有判红`);
+      process.exit(1);
+    }
+    passed += 1;
+  }
+  console.log(`OK：check-computer-control --self-test ${passed}/${mutations.length} 个变异体全部判红`);
+  process.exit(0);
+}
+
+const fails = evaluate(facts());
+if (fails.length > 0) {
+  console.error('FAIL：' + fails.join('；'));
+  process.exit(1);
+}
+console.log(`OK：电脑控制 CUA 接线门禁通过（工具 ${EXPECTED_TOOLS.length}、op ${EXPECTED_OPS.length}、entry 权限 ${CUA_PERMS.length}、技能单源）`);

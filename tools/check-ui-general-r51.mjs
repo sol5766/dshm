@@ -138,10 +138,12 @@ export function evaluate(overrides = new Map()) {
   need(lang, /\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/, 'LANG_BTN_METRICS', '语言选择按钮 h36/pad14-38/r12 回归');
   need(lang, /\.accessibilityText\(this\.title\(\)\)\.accessibilityDescription\(this\.valueLabel\(\)\)/, 'LANG_A11Y', '语言按钮 a11y 文案回归');
   need(theme, /\.accessibilityText\(this\.appearanceLabel\(value\)\)\.accessibilitySelected\(this\.appearanceValue\(\) === value\)/, 'THEME_A11Y', '外观选项 a11y 选中态回归');
-  // SettingsGeneral 里 diagnosticsEntry 的既有 Normal 按钮（r41 残留台账锁定 968 行）
+  // SettingsGeneral 里 diagnosticsEntry 的既有 Normal 按钮（r41 残留台账：合并 main 后行号会随设置页改动位移，按 builder 锚点锁定）
   const lines = sg.split('\n');
-  if (!/Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\)/.test(lines[967] || '')) {
-    bad('R41_LINE968', 'SettingsGeneral.ets:968 的 r41 Normal 按钮残留行发生位移/变形');
+  const residualIdx = lines.findIndex((line, i) => /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\)/.test(line)
+    && lines.slice(Math.max(0, i - 4), i).join('\n').includes('diagnosticsEntry()'));
+  if (residualIdx < 0) {
+    bad('R41_RESIDUAL', 'SettingsGeneral diagnosticsEntry 的 r41 Normal 按钮残留丢失或变形');
   }
   return v;
 }
@@ -175,7 +177,7 @@ function selfTest() {
   expectRed('lang-divider', 'LANG_ROW_DIVIDER', LANG, (s) => s.replace(".borderWidth({ bottom: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))", ".borderWidth({ bottom: 0.5 }).borderColor($r('sys.color.comp_divider'))"));
   expectRed('perm-btn-metrics', 'PERM_BTN_METRICS', PERM, (s) => s.replaceAll('.height(36).borderRadius(Radius.M)', '.height(40).borderRadius(Radius.M)'));
   expectRed('focusbox', 'A11Y_FOCUSBOX', LANG, (s) => s.replace(/\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/g, ''));
-  expectRed('r41-line968', 'R41_LINE968', SG, (s) => s.replace('build() {', 'build() {\n'));
+  expectRed('r41-residual', 'R41_RESIDUAL', SG, (s) => s.replace('Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })', 'Button({ type: ButtonType.Capsule, buttonStyle: ButtonStyleMode.TEXTUAL })'));
   if (!ok) { console.error('FAIL R51-5 UI general gate self-test'); process.exit(1); }
   console.log('PASS R51-5 UI general gate self-test');
 }

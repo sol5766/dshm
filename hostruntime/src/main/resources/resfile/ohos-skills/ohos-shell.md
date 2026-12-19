@@ -1,6 +1,6 @@
 ---
 name: ohos-shell
-description: HarmonyOS 命令行工具环境（toybox/busybox 语义，zsh/brew 位于特权目录、应用沙箱不可直接调用）。在 HarmonyOS PC 设备上规划 shell 操作时阅读。
+description: HarmonyOS 命令行工具环境（toybox/busybox 语义；PC 宿主 zsh/brew 与移动端沙箱的执行边界）。规划 shell 操作时阅读。
 whenToUse: 需要运行 shell 命令、安装工具、解释 .zshrc/.bashrc 或 brew 安装命令时。
 ---
 

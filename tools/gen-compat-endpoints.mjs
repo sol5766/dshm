@@ -88,7 +88,7 @@ const CAPABILITIES = [
     //   （`SessionHub.eventsReady`）。把 `session/control` 列为必需曾是错的。
     id: 'approvals', label: '审批与提问',
     requires: [],
-    optional: ['session/control', 'session/prompt'],
+    optional: ['session/control', 'session/prompt', 'userQuestions/holdTimeout', 'userQuestions/watchTimeout'],
     missingHint: '审批与提问依赖网关转发事件流（$events / $events/result），需确认事件流已就绪'
   },
   {

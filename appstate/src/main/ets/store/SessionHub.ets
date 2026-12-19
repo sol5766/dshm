@@ -45,6 +45,7 @@ import {
   EventFamily,
   EVENT_CREDENTIALS_REFERENCE_UPDATED,
   EVENT_COMMANDS_CHANGE,
+  EVENT_PERMISSION_CATALOG_CHANGED,
   EVENT_SETTINGS_DOCUMENT_UPDATED,
   EVENT_TURN_END,
   GATEWAY_ARGUMENTS_INVALID,
@@ -101,7 +102,9 @@ import {
   AGENT_PRESETS_DELETE_ENDPOINT,
   AGENT_PRESETS_READ_ENDPOINT,
   LLM_LIST_PROVIDERS_ENDPOINT,
-  LLM_LIST_CONFIGURABLE_PROVIDERS_ENDPOINT
+  LLM_LIST_CONFIGURABLE_PROVIDERS_ENDPOINT,
+  PERMISSION_PRESETS_CATALOG_ENDPOINT,
+  PERMISSION_PRESETS_SET_ENDPOINT
 } from 'dshcompat';
 import type { SessionEventShape, SlotBinding } from 'dshcompat';
 import { projectSessionList } from '../model/SessionList';
@@ -149,6 +152,16 @@ import {
   projectPiAiProviders
 } from '../model/PiAiProviders';
 import type { PiAiProviderView } from '../model/PiAiProviders';
+import {
+  emptyPermissionCatalog,
+  projectPermissionCatalog,
+  projectPermissionSettings
+} from '../model/Permission';
+import type {
+  PermissionCatalog,
+  PermissionOption,
+  PermissionSettingsState
+} from '../model/Permission';
 import type {
   CredentialItem,
   CredentialWriteResult,
@@ -342,6 +355,24 @@ export interface HubSnapshot {
    */
   permissionsCurrent: string;
   permissionsOptions: string[];
+  /** 官方权限预设目录（`permissionPresets/catalog`） */
+  permissionOptions: PermissionOption[];
+  /** 可作为新会话默认值的预设（`defaultOptions`） */
+  permissionDefaultOptions: PermissionOption[];
+  /** settings 里 `permission.defaultPreset`（若 Host 没报告则为空串） */
+  permissionDefaultPreset: string;
+  /** settings 文档里是否存在 `permission` namespace */
+  permissionDefaultPresent: boolean;
+  /** 默认权限是否可写（settings 顶层 writable） */
+  permissionDefaultWritable: boolean;
+  /** `permission` namespace 的 revision（并发令牌） */
+  permissionDefaultRevision: number;
+  /** 目录是否已加载 */
+  permissionCatalogLoaded: boolean;
+  /** 最近一次权限写操作/加载的错误（空串=无） */
+  permissionError: string;
+  /** 是否正在保存权限设置 */
+  permissionSaving: boolean;
   /** 会话统计与 Token 用量（E125；字段缺失一律 0，表示"没有"而不是"未探测"） */
   statsTurns: number;
   statsSteps: number;
@@ -626,6 +657,15 @@ export class SessionHub {
    */
   private permissionsCurrent: string = '';
   private permissionsOptions: string[] = [];
+  private permissionCatalog: PermissionCatalog = emptyPermissionCatalog();
+  private permissionSettings: PermissionSettingsState = {
+    present: false,
+    revision: 0,
+    writable: false,
+    defaultPreset: ''
+  };
+  private permissionError: string = '';
+  private permissionSaving: boolean = false;
   /**
    * 会话统计与 Token 用量（E125）：官方 web 在会话里显示「N 轮 M 步」「缓存命中 X%」
    * 以及统计面板（模型用时 / 工具调用用时 / TTFT / TPS）。这些数字**早就在投影里**，
@@ -1149,6 +1189,17 @@ export class SessionHub {
       defaultSelection: this.defaultSelection,
       permissionsCurrent: this.permissionsCurrent,
       permissionsOptions: this.permissionsOptions,
+      permissionOptions: this.permissionCatalog.options,
+      permissionDefaultOptions: this.permissionCatalog.defaultOptions,
+      permissionDefaultPreset: this.permissionSettings.defaultPreset.length > 0
+        ? this.permissionSettings.defaultPreset
+        : this.permissionCatalog.defaultPreset,
+      permissionDefaultPresent: this.permissionSettings.present,
+      permissionDefaultWritable: this.permissionSettings.writable,
+      permissionDefaultRevision: this.permissionSettings.revision,
+      permissionCatalogLoaded: this.permissionCatalog.loaded,
+      permissionError: this.permissionError,
+      permissionSaving: this.permissionSaving,
       statsTurns: this.statsTurns,
       statsSteps: this.statsSteps,
       statsLlmMs: this.statsLlmMs,
@@ -1271,6 +1322,9 @@ export class SessionHub {
       // `commands/change`。不接它，用户会一直看到一批已经失效的命令。
       if (name === EVENT_COMMANDS_CHANGE) {
         this.refreshCommands();
+      }
+      if (name === EVENT_PERMISSION_CATALOG_CHANGED) {
+        this.refreshPermissionCatalog();
       }
       return;
     }
@@ -1574,6 +1628,7 @@ export class SessionHub {
       }
     }
 
+    await this.refreshPermissionCatalog();
     this.notify();
   }
 
@@ -2460,6 +2515,7 @@ export class SessionHub {
     // pi-ai 路由与协议候选也从合并后的命名空间投影，不能取原始回包里的旧视图。
     this.applyPiAiDescribe(merged.value);
     this.describeWritable = getBoolean(merged.value, 'writable') === true;
+    this.permissionSettings = projectPermissionSettings(merged.value);
     const refs: CredentialRefInfo[] = projectCredentialRefs(merged.value);
     this.credentialRefs = refs;
     return true;
@@ -3800,6 +3856,100 @@ export class SessionHub {
    * 宿主返回的那条 `gateway/arguments-invalid` 就是唯一能告诉我们正确形状的东西——
    * 客户端不猜着"修正"。
    */
+  /** 重新拉取官方权限预设目录（`permissionPresets/catalog`） */
+  async refreshPermissionCatalog(): Promise<void> {
+    if (!this.unaryReady) {
+      return;
+    }
+    const empty: Record<string, Object> = {};
+    const args: Object | undefined = argsFor(PERMISSION_PRESETS_CATALOG_ENDPOINT, empty as Object);
+    if (args === undefined) {
+      return;
+    }
+    const result: RpcResult = await this.conn.call(PERMISSION_PRESETS_CATALOG_ENDPOINT, args);
+    if (result.ok) {
+      this.permissionCatalog = projectPermissionCatalog(result.value);
+      this.permissionError = '';
+      this.record(`permissionPresets/catalog ok ${this.permissionCatalog.options.length} 个预设`);
+    } else {
+      const f: RemoteFailure | undefined = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      this.permissionCatalog = {
+        options: [],
+        defaultOptions: [],
+        defaultPreset: '',
+        loaded: true
+      };
+      this.permissionError = friendlyFailure(code, f === undefined ? '' : f.message);
+      this.record(`permissionPresets/catalog fail ${code}`);
+    }
+    this.notify();
+  }
+
+  /**
+   * 设置**新会话默认权限**（设置页）。
+   *
+   * 官方语义：写 settings 文档里 `permission.defaultPreset`，带 namespace revision
+   * 做乐观并发检查；写成功后重新读取 settings 与 catalog。
+   */
+  async setDefaultPermission(preset: string): Promise<ActionNotice> {
+    if (!this.unaryReady) {
+      return noticeWith('offline', 'action', 'permission.default');
+    }
+    if (!this.permissionSettings.present) {
+      return noticeWith('permission.default.unavailable', 'action', 'permission.default');
+    }
+    if (!this.permissionSettings.writable) {
+      return noticeWith('permission.default.readonly', 'action', 'permission.default');
+    }
+    if (preset.length === 0) {
+      return notice('permission.default.empty');
+    }
+    if (this.permissionSaving) {
+      return notice('permission.default.busy');
+    }
+    this.permissionSaving = true;
+    this.permissionError = '';
+    this.notify();
+    const payload: Object = settingsMutateArgs(
+      'permission', 'defaultPreset', preset, this.permissionSettings.revision);
+    const result: RpcResult = await this.conn.call(SETTINGS_MUTATE_ENDPOINT, payload);
+    if (!result.ok) {
+      const f: RemoteFailure | undefined = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      this.permissionSaving = false;
+      this.permissionError = friendlyFailure(code, f === undefined ? '' : f.message);
+      this.record(`permission default fail ${code}`);
+      this.notify();
+      return noticeWith('permission.default.failed', 'reason', this.permissionError);
+    }
+    await this.refreshSettings();
+    await this.refreshPermissionCatalog();
+    this.permissionSaving = false;
+    this.record(`permission default set ${preset}`);
+    this.notify();
+    return noticeWith('permission.default.set', 'preset', preset);
+  }
+
+  /**
+   * 切换**当前会话**的权限预设。
+   *
+   * 官方当前会话控件走 `/permission <preset>` 斜杠命令（与命令面板同一条路径），
+   * 而不是直接改投影。
+   */
+  async setSessionPermission(preset: string): Promise<ActionNotice> {
+    if (!this.unaryReady) {
+      return noticeWith('offline', 'action', 'permission.session');
+    }
+    if (this.selectedSessionId.length === 0) {
+      return notice('permission.session.none');
+    }
+    if (preset.length === 0) {
+      return notice('permission.session.empty');
+    }
+    return this.executeCommand('/permission ' + preset);
+  }
+
   async executeCommand(name: string): Promise<ActionNotice> {
     if (!this.unaryReady) {
       return noticeWith('offline', 'action', 'commands.execute');

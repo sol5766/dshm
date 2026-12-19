@@ -409,16 +409,16 @@
       "value": "用户授权后，可将公共 Desktop 目录中的临时项目和脚本作为工作区进行浏览和编辑"
     },
     {
+      "name": "perm_full_disk_reason",
+      "value": "用户将本地文件夹选定为会话工作区后，该会话内的文件浏览与编辑、全文搜索、Python 及构建工具需对已授权目录及其全部子目录持续读写（含符号链接、新建/删除/重命名），并在会话恢复或应用重启后继续可用；系统的单次/单文件授权无法覆盖整段会话的完全访问，故需全盘文件权限。仅访问用户主动选择的工作区，不上传、不读取其他目录。"
+    },
+    {
       "name": "perm_get_network_info_reason",
       "value": "读取当前网络类型与连通状态，便于本地宿主在离线时直接降级，而不是等待请求超时"
     },
     {
       "name": "perm_running_lock_reason",
       "value": "解包核心、启动宿主、安装插件等长任务执行期间保持 CPU 不休眠，避免中途被系统降频或挂起"
-    },
-    {
-      "name": "pet_topmost_reason",
-      "value": "用于让 dsh-pet 桌面宠物窗口保持在其他应用窗口之上"
     },
     {
       "name": "desktop_workspace_settings",
@@ -4470,7 +4470,7 @@
     },
     {
       "name": "desktop_ai_disclosure",
-      "value": "（内容由AI生成）"
+      "value": "内容由AI生成"
     },
     {
       "name": "desktop_chat_history_more",
@@ -9351,6 +9351,18 @@
     {
       "name": "perm_privacy_window_reason",
       "value": "开启会话防截屏，防止会话内容被截屏或录屏"
+    },
+    {
+      "name": "perm_computer_control_reason",
+      "value": "用于在您主动开启“电脑控制”后，由 AI 代您在本机执行点击、输入等操作"
+    },
+    {
+      "name": "perm_screen_capture_reason",
+      "value": "用于在您主动开启“电脑控制”后截取本机屏幕，供 AI 识别当前界面"
+    },
+    {
+      "name": "action_paste",
+      "value": "粘贴"
     },
     {
       "name": "desktop_process_thinking",

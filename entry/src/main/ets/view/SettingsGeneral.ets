@@ -23,7 +23,19 @@ import { DESKTOP_LANGUAGE_PREFERENCE_KEY, desktopLanguageResolved } from '../des
 import { applyDesktopAppLanguage, writeDesktopAppLanguage } from '../desktop/DesktopAppLanguage';
 import { common } from '@kit.AbilityKit';
 import { accessibility } from '@kit.AccessibilityKit';
-import { Fs, GENERAL_OTHER_OVERRIDES, Radius, SettingGroup, SettingItem, Sp } from 'appstate';
+import {
+  Fs,
+  GENERAL_OTHER_OVERRIDES,
+  PermissionOption,
+  Radius,
+  SettingGroup,
+  SettingItem,
+  Sp,
+  permissionConfirmCopy,
+  permissionLabel,
+  permissionLabelOf,
+  permissionNeedsConfirm
+} from 'appstate';
 import { SettingRow } from './SettingRow';
 import { SettingsUsage } from './SettingsUsage';
 import { DesktopShortcutSettingsRow } from '../desktop/DesktopShortcutDialog';
@@ -54,29 +66,30 @@ const RECOMMENDATIONS_KEY: string = DESKTOP_RECOMMENDATIONS_SETTINGS_NS + '.enab
  * 拉平成一个模型列表就看不出"这个模型要用哪把密钥"。
  */
 
-/** 访问模式的中文名（官方译名，取自 `dsh-client-ui-permission-presets` 的 README） */
-function permissionModeLabel(value: string): ResourceStr {
-  if (value === 'read-only') {
-    return $r('app.string.desktop_settings_general_permission_mode_read_only');
-  }
-  if (value === 'workspace-write') {
-    return $r('app.string.desktop_settings_general_permission_mode_workspace_write');
-  }
-  if (value === 'danger-full-access') {
-    return $r('app.string.desktop_settings_general_permission_mode_full_access');
-  }
-  return value;
-}
-
 @Component
 export struct SettingsGeneral {
 
   /** 通用段的设置分组（宿主已按官方口径策展：白名单整组 + 其他已修改项） */
   @Prop groups: SettingGroup[] = [];
-  /** 当前权限模式（只读展示：官方在 General 里给新会话默认，本仓端点还不支持切换） */
+  /** 当前会话的权限模式（只读信息） */
   @Prop permissionCurrent: string = '';
-  /** 宿主给出的可选集合（只读展示） */
-  @Prop permissionOptions: string[] = [];
+  /** 当前会话可选权限目录（展示用） */
+  @Prop permissionOptions: PermissionOption[] = [];
+  /** 新会话默认权限可选项（官方 `defaultOptions`） */
+  @Prop permissionDefaultOptions: PermissionOption[] = [];
+  /** 新会话默认权限（settings `permission.defaultPreset`） */
+  @Prop permissionDefaultPreset: string = '';
+  @Prop permissionDefaultPresent: boolean = false;
+  @Prop permissionDefaultWritable: boolean = false;
+  @Prop permissionCatalogLoaded: boolean = false;
+  @Prop permissionSaving: boolean = false;
+  @Prop permissionError: string = '';
+  /** 保存新会话默认权限 */
+  onSetDefaultPermission: (preset: string) => void = () => {
+  };
+  /** 重新拉取权限目录 */
+  onRefreshPermissionCatalog: () => void = () => {
+  };
   @Prop desktopShortcuts: boolean = false;
   @Prop localCoreVersion: string = '';
   /** R13 a11y #10：保存失败行（WebUI DeveloperToolsRow `role="alert"`）出现时单次播报。 */
@@ -117,10 +130,14 @@ export struct SettingsGeneral {
   onResetSetting: (key: string) => void = () => {
   };
 
+  /** 待确认的风险默认权限（空串=未在确认） */
+  @State pendingPreset: string = '';
+  @State pendingAck: boolean = false;
+
   @State private writable: boolean = false;
   @State private permissionServed: boolean = false;
   @State private permissionLoading: boolean = false;
-  @State private permissionSaving: boolean = false;
+  @State private desktopPermissionSaving: boolean = false;
   @State private permissionView?: DesktopPermissionDefaultView = undefined;
   @State private permissionProblem: ResourceStr = '';
   @State private uploadDocument?: DesktopPluginDocument = undefined;
@@ -285,8 +302,8 @@ export struct SettingsGeneral {
     const host = this.settingsHost;
     const view = this.permissionView;
     if (!this.active || host === undefined || view === undefined || !this.writable || this.permissionLoading ||
-        this.permissionSaving || !allowsDesktopPermissionDefault(view, id, acknowledged)) { return; }
-    this.permissionSaving = true;
+        this.desktopPermissionSaving || !allowsDesktopPermissionDefault(view, id, acknowledged)) { return; }
+    this.desktopPermissionSaving = true;
     this.permissionProblem = '';
     const epoch = this.loadEpoch;
     try {
@@ -324,7 +341,7 @@ export struct SettingsGeneral {
     } catch (_) {
       if (this.active) { this.permissionProblem = $r('app.string.desktop_general_preference_failed'); }
     } finally {
-      if (this.active) { this.permissionSaving = false; }
+      if (this.active) { this.desktopPermissionSaving = false; }
     }
   }
 
@@ -540,7 +557,7 @@ export struct SettingsGeneral {
           // 桌面通用设置从新会话的默认权限开始；R51 F01：权限行收进 `.card`（padding 0 16 / r20 / fill+0.5 stroke）。
           if (this.desktopShortcuts && this.permissionServed) {
             Column() { DesktopPermissionDefault({ view: this.permissionView, writable: this.writable, loading: this.permissionLoading,
-              saving: this.permissionSaving, problem: this.permissionProblem,
+              saving: this.desktopPermissionSaving, problem: this.permissionProblem,
               onSelect: (id: string, acknowledged: boolean): void => { this.savePermission(id, acknowledged); } }) }
             .width('100%').padding({ left: 16, right: 16 }).borderWidth(DESKTOP_HAIRLINE_BORDER)
             .borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL).backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
@@ -572,14 +589,13 @@ export struct SettingsGeneral {
           this.interactionBlock()
           /* 用量统计（docs/178）：桌面卡片同源数据，应用内也能看四档 token 用量；放在通用页末尾。 */
           SettingsUsage()
-          // 非桌面设置在原位置显示宿主报告的只读权限。
+          // 非桌面设置：权限模式（官方 permission-presets 语义，设置页控制新会话默认；桌面模式见上方 DesktopPermissionDefault）
           if (!this.desktopShortcuts) {
-          Column({ space: 2 }) {
+            Column({ space: Sp.XS }) {
             Row({ space: Sp.XS }) {
               Text($r('app.string.desktop_settings_general_permission_mode_title'))
                 .fontSize(Fs.BODY)
-              Text(this.permissionCurrent.length > 0 ? $r('app.string.desktop_settings_general_permission_reported') :
-                $r('app.string.desktop_settings_general_permission_unreported_badge'))
+              Text(this.permissionDefaultPresent ? '设置' : '未报告')
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
                 .padding({ left: 6, right: 6, top: 1, bottom: 1 })
@@ -587,36 +603,100 @@ export struct SettingsGeneral {
                 .backgroundColor($r('app.color.desktop_settings_badge_fill'))
             }
             .width('100%')
-            // E124：显示**宿主真正报告的**当前模式（此前这里是我写死的字符串）
-            Text() {
-              if (this.permissionCurrent.length > 0) {
-                Span(permissionModeLabel(this.permissionCurrent))
-                Span($r('app.string.desktop_settings_general_permission_current_suffix', this.permissionCurrent))
-              } else {
-                Span($r('app.string.desktop_settings_general_permission_unreported'))
-              }
+            if (this.permissionCurrent.length > 0) {
+              Text(`当前会话：${permissionLabelOf(this.permissionCurrent, this.permissionOptions)}`)
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_secondary'))
+                .width('100%')
             }
-              .fontSize(Fs.SECONDARY)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-            if (this.permissionOptions.length > 0) {
-              Text() {
-                Span($r('app.string.desktop_settings_general_permission_options_prefix'))
-                ForEach(this.permissionOptions, (v: string, index: number) => {
-                  if (index > 0) {
-                    Span(' / ')
-                  }
-                  Span(permissionModeLabel(v))
-                }, (_v: string, index: number): string => String(index))
-              }
+            if (!this.permissionDefaultPresent) {
+              Text(this.permissionCatalogLoaded
+                ? '宿主没有报告 permission 设置命名空间；当前无法设置新会话默认权限。'
+                : '尚未读取权限目录或宿主未提供 permission-presets 插件。')
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
+              if (!this.permissionCatalogLoaded) {
+                Text('重新读取权限目录')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.brand'))
+                  .onClick(() => {
+                    this.onRefreshPermissionCatalog();
+                  })
+              }
+            } else {
+              Text(`新会话默认：${permissionLabelOf(this.permissionDefaultPreset, this.permissionDefaultOptions)}`)
+                .fontSize(Fs.SECONDARY)
+                .fontColor($r('sys.color.font_secondary'))
+                .width('100%')
+              if (!this.permissionDefaultWritable) {
+                Text('该设置当前为只读（由部署基线或环境变量提供），不能在此修改。')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+              }
+              if (this.permissionSaving) {
+                Text('正在保存…')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+              }
+              if (this.permissionError.length > 0) {
+                Text(`保存失败：${this.permissionError}`)
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.alert'))
+                  .width('100%')
+              }
+              if (this.pendingPreset.length > 0) {
+                this.defaultPermissionConfirm()
+              } else {
+                ForEach(this.permissionDefaultOptions, (option: PermissionOption) => {
+                  Column({ space: 2 }) {
+                    Row({ space: Sp.S }) {
+                      Text(permissionLabel(option.value, option.name))
+                        .fontSize(Fs.SECONDARY)
+                        .fontColor($r('sys.color.font_primary'))
+                      if (option.value === this.permissionDefaultPreset) {
+                        Text('当前')
+                          .fontSize(Fs.CAPTION_XS)
+                          .fontColor($r('sys.color.brand'))
+                      }
+                    }
+                    .width('100%')
+                    if (option.description.length > 0) {
+                      Text(option.description)
+                        .fontSize(Fs.CAPTION)
+                        .fontColor($r('sys.color.font_tertiary'))
+                        .width('100%')
+                    }
+                  }
+                  .width('100%')
+                  .padding(Sp.S)
+                  .borderRadius(Radius.S)
+                  .backgroundColor(option.value === this.permissionDefaultPreset
+                    ? $r('sys.color.background_primary')
+                    : $r('sys.color.background_secondary'))
+                  .opacity(this.permissionDefaultWritable && !this.permissionSaving ? 1 : 0.5)
+                  .onClick(() => {
+                    if (!this.permissionDefaultWritable || this.permissionSaving) {
+                      return;
+                    }
+                    if (permissionNeedsConfirm(option.value)) {
+                      this.pendingPreset = option.value;
+                      this.pendingAck = false;
+                      return;
+                    }
+                    this.onSetDefaultPermission(option.value);
+                  })
+                }, (option: PermissionOption) => option.value)
+              }
+              if (this.permissionDefaultOptions.length === 0) {
+                Text('宿主没有给出可设置的默认权限选项。')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+              }
             }
-            Text($r('app.string.desktop_settings_general_permission_switch_unavailable'))
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_tertiary'))
-              .width('100%')
           }
           .width('100%')
           .padding({ top: 16, bottom: 16 })
@@ -961,6 +1041,58 @@ export struct SettingsGeneral {
     }.key('desktopCodingToolsRow').width('100%').padding({ top: 16, bottom: 16 })
       .border({ width: { bottom: this.displayRowAfterCodingTools() ? 0.5 : 0 },
         color: $r('app.color.desktop_hairline_l2') })
+  }
+
+  /** 风险默认权限的确认（与官方 PermissionRow 一致：勾选风险确认后才可启用） */
+  @Builder
+  defaultPermissionConfirm() {
+    Column({ space: Sp.S }) {
+      Text(permissionConfirmCopy(this.pendingPreset).title)
+        .fontSize(Fs.BODY)
+        .fontWeight(FontWeight.Medium)
+        .width('100%')
+      Text(permissionConfirmCopy(this.pendingPreset).description)
+        .fontSize(Fs.CAPTION)
+        .fontColor($r('sys.color.font_secondary'))
+        .width('100%')
+      Row({ space: Sp.XS }) {
+        Checkbox({ name: 'default-permission-risk-ack' })
+          .select(this.pendingAck)
+          .onChange((checked: boolean) => {
+            this.pendingAck = checked;
+          })
+        Text(permissionConfirmCopy(this.pendingPreset).ack)
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+          .layoutWeight(1)
+      }
+      .width('100%')
+      Row({ space: Sp.S }) {
+        Text(permissionConfirmCopy(this.pendingPreset).cancel)
+          .fontSize(Fs.SECONDARY)
+          .fontColor($r('sys.color.brand'))
+          .onClick(() => {
+            this.pendingPreset = '';
+            this.pendingAck = false;
+          })
+        Blank()
+        Text(permissionConfirmCopy(this.pendingPreset).enable)
+          .fontSize(Fs.SECONDARY)
+          .fontColor(this.pendingAck ? $r('sys.color.alert') : $r('sys.color.font_tertiary'))
+          .enabled(this.pendingAck)
+          .onClick(() => {
+            if (!this.pendingAck) {
+              return;
+            }
+            const preset: string = this.pendingPreset;
+            this.pendingPreset = '';
+            this.pendingAck = false;
+            this.onSetDefaultPermission(preset);
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
   }
 
   @Builder

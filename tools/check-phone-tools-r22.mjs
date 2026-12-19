@@ -36,7 +36,8 @@ import { check as checkGlass, judgeGlassBridgeExposure } from './check-phone-gla
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FROM = 'com.dshm.dshclient';
-const TO = 'com.dshm.dshmstartupqa';
+/** R63-1：apply.mjs 不再有硬编码默认 TO；QA 沙箱必须显式传唯一 bundle，这里用隔离夹具名。 */
+const QA_BUNDLE = 'com.example.qa';
 const SHELLS = ['entry', 'phone', 'tablet'];
 const BUILD_PROFILE_REL = 'build-profile.json5';
 /**
@@ -153,8 +154,17 @@ export function judgeQaIdentity(input) {
       problems.push(`apply.mjs FILES 越界：${rel}（只允许 2 个全局身份文件 + 三壳 profile JSON，不得改应用源码/模块清单）`);
     }
   }
-  if (!input.applyText.includes(`const FROM = '${FROM}';`) || !input.applyText.includes(`const TO = '${TO}';`)) {
-    problems.push(`apply.mjs 的 FROM/TO 不是 ${FROM} → ${TO}`);
+  if (!input.applyText.includes(`const FROM = '${FROM}';`)) {
+    problems.push(`apply.mjs 的 FROM 不是 ${FROM}`);
+  }
+  // R63-1：禁止硬编码任何默认 TO，必须显式从 DSHM_QA_BUNDLE / --bundle 解析。
+  if (/const\s+TO\s*=\s*['"]/.test(input.applyText)) {
+    problems.push('apply.mjs 仍硬编码默认 TO（R63-1 起必须显式 DSHM_QA_BUNDLE/--bundle）');
+  }
+  for (const needle of ['DSHM_QA_BUNDLE', '--bundle']) {
+    if (!input.applyText.includes(needle)) {
+      problems.push(`apply.mjs 缺显式 QA bundle 入口 ${needle}（R63-1）`);
+    }
   }
   for (const [rel, text] of Object.entries(input.profiles)) {
     if (text.includes(FROM) && !set.has(rel)) {
@@ -165,6 +175,12 @@ export function judgeQaIdentity(input) {
   if (!/eight/i.test(readme)) problems.push('qa-identity README 未说明 apply 改八文件（仍写 four?）');
   if (!readme.includes('phone') || !readme.includes('tablet')) {
     problems.push('qa-identity README 未说明 phone/tablet profile 已纳入替换');
+  }
+  if (!readme.includes('DSHM_QA_BUNDLE') || !readme.includes('--bundle')) {
+    problems.push('qa-identity README 未说明显式 DSHM_QA_BUNDLE / --bundle 用法（R63-1）');
+  }
+  if (!/restore\.mjs/i.test(readme)) {
+    problems.push('qa-identity README 未说明 restore.mjs 恢复流程');
   }
   return problems;
 }
@@ -198,7 +214,7 @@ export function runQaSandbox(input) {
     mkdirSync(dirname(join(dir, sentinelRel)), { recursive: true });
     writeFileSync(join(dir, sentinelRel), sentinel);
 
-    const env = { ...process.env, QA_SIGNING: join(qaDir, 'qa-signing.json') };
+    const env = { ...process.env, QA_SIGNING: join(qaDir, 'qa-signing.json'), DSHM_QA_BUNDLE: QA_BUNDLE };
     const run = (script) => spawnSync(process.execPath, [join(qaDir, script)], {
       cwd: dir, encoding: 'utf8', env, timeout: 30000
     });
@@ -212,16 +228,19 @@ export function runQaSandbox(input) {
     if (!out1?.ok || patched.length !== files.length) {
       problems.push(`sandbox：apply.mjs patched 数 ${patched.length} ≠ FILES ${files.length}`);
     }
+    if (out1?.bundle !== QA_BUNDLE) {
+      problems.push(`sandbox：apply.mjs 输出 bundle=${JSON.stringify(out1?.bundle)} ≠ 显式传入 ${QA_BUNDLE}`);
+    }
     for (const rel of EXPECTED_QA_FILES) {
       if (!patched.includes(rel)) problems.push(`sandbox：apply.mjs 未实际修补 ${rel}`);
     }
     for (const rel of EXPECTED_QA_FILES) {
       const before = input.fixtures[rel];
       const after = readFileSync(join(dir, rel), 'utf8');
-      const expected = before.includes(FROM) ? before.split(FROM).join(TO) : before;
-      if (after !== expected) problems.push(`sandbox：apply 后 ${rel} 内容不符（应为 FROM→TO 替换）`);
+      const expected = before.includes(FROM) ? before.split(FROM).join(QA_BUNDLE) : before;
+      if (after !== expected) problems.push(`sandbox：apply 后 ${rel} 内容不符（应为 FROM→显式 QA bundle 替换）`);
       if (after.includes(FROM)) problems.push(`sandbox：apply 后 ${rel} 仍含 ${FROM}`);
-      if (before.includes(FROM) && !after.includes(TO)) problems.push(`sandbox：apply 后 ${rel} 未出现 ${TO}`);
+      if (before.includes(FROM) && !after.includes(QA_BUNDLE)) problems.push(`sandbox：apply 后 ${rel} 未出现 ${QA_BUNDLE}`);
     }
     if (readFileSync(join(dir, sentinelRel), 'utf8') !== sentinel) {
       problems.push('sandbox：apply 误改应用源码 entry/.../WebApp.ets（越界）');
@@ -519,6 +538,15 @@ function selfTest(data) {
         `const FILES = ['entry/src/main/ets/pages/WebApp.ets', 'AppScope/app.json5', 'build-profile.json5', 'entry/src/main/resources/base/profile/agent_config.json', 'entry/src/main/resources/base/profile/shortcuts_config.json', 'phone/src/main/resources/base/profile/agent_config.json', 'phone/src/main/resources/base/profile/shortcuts_config.json', 'tablet/src/main/resources/base/profile/agent_config.json', 'tablet/src/main/resources/base/profile/shortcuts_config.json'];`) }));
   add('Q README 退回 four files',
     judgeQaIdentity({ ...data, readmeText: data.readmeText.replace(/eight/gi, 'four') }));
+  /* Q（R63-1）：apply 必须显式接收 QA bundle，禁止硬编码默认 TO；README 必须写明显式入口。 */
+  add('Q R63-1 硬编码默认 TO 静态判红',
+    judgeQaIdentity({ ...data,
+      applyText: data.applyText.replace(
+        'const { bundle: TO } = resolveBundle(process.argv.slice(2), process.env);',
+        "const TO = 'com.dshm.dshmstartupqa';") }));
+  add('Q R63-1 README 缺显式 bundle 用法判红',
+    judgeQaIdentity({ ...data,
+      readmeText: data.readmeText.replaceAll('DSHM_QA_BUNDLE', 'SKIP_ENV').replaceAll('--bundle', 'SKIP_ARG') }));
 
   /* Q（R23-12）：build-profile 夹具只来自已提交模板源，干净检出无本地文件也判绿 */
   const portableText = data.buildProfileSources['build-profile.portable.json5'];

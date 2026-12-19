@@ -60,38 +60,45 @@ DSHM 在没有官方授权的前提下，用 ArkTS 侧的品牌垫片（`dshcomp
 
 > 注意一处冲突：`tools/check-icon-assets.mjs` 的判据是"启动资源**不得**回退成历史鲸鱼"（对应 AGC 1.1.6 第 4 项：消除与 DeepSeek 应用的名称/图标混淆）。把原生图标换回鲸鱼会让这条门禁变红，且属于**要重新过审**的改动。插件这条路不碰这道门禁，因为它是用户自己装的。
 
-## 4. 安装（手动）
+## 4. 安装（推荐：直接从 GitHub 装）
 
-1. 把 `dsh-official-brand-1.0.0.tgz` 放到设备上任意可读目录，例如：
-   `/storage/Users/currentUser/Download/dsh-official-brand-1.0.0.tgz`
-2. 打开应用 → **设置 → 插件**，在安装框里输入（整行，绝对路径）：
+打开应用 → **设置 → 插件**，在安装框里粘贴仓库地址：
+
+```
+https://github.com/sol5766/origin_dshm
+```
+
+或等价的 dsh spec：
+
+```
+dsh plugin add github:sol5766/origin_dshm
+```
+
+装完后**重启应用**。插件会出现在插件列表里，默认启用。
+
+> 之所以能装完直接生效，是因为本包的 `package.json` 声明了
+> `dsh.bundle.patch`（`cordis.patch.yml`）。DSHM 安装器只把声明 `dsh.bundle`
+> 的包登记进 `dsh.profile.bundles`；没有这一项的包只会落进 `node_modules`，
+> 启动时不挂载 —— 表现就是"装成功但插件列表里没有 / 界面毫无变化"。
+
+### 手动装本地 tarball
+
+1. 把 `dsh-official-brand-1.0.1.tgz` 放到设备上任意可读目录，例如：
+   `/storage/Users/currentUser/Download/dsh-official-brand-1.0.1.tgz`
+2. 设置 → 插件，在安装框里输入（整行，绝对路径）：
 
    ```
-   dsh plugin add /storage/Users/currentUser/Download/dsh-official-brand-1.0.0.tgz
+   dsh plugin add /storage/Users/currentUser/Download/dsh-official-brand-1.0.1.tgz
    ```
 
-3. 装完在插件列表里把 `dsh-official-brand` 打开，然后**重启应用**（客户端 bundle 在启动时进加载图）。
+3. 装完**重启应用**。
 
-只输入裸路径 `/storage/.../dsh-official-brand-1.0.0.tgz` 也可以，面板接受裸 spec。
-
-### 从 GitHub 装（插件市场 / dshmarket 抓取用）
+只输入裸路径 `/storage/.../dsh-official-brand-1.0.1.tgz` 也可以，面板接受裸 spec。
 
 本仓库**只放这一个插件**，包就在仓库根目录（`package.json` 在根上），所以 spec 不需要
-子目录形态：
+子目录形态，也不需要 `&path:`。如果要钉版本，可以在地址后加 tag：
+`github:sol5766/origin_dshm#dsh-official-brand-v1.0.1`。
 
-```
-dsh plugin add github:sol5766/origin_dshm#dsh-official-brand-v1.0.0
-```
-
-也可以直接粘 GitHub 页面地址，安装器的归一化会折回上面的形态：
-
-```
-https://github.com/sol5766/origin_dshm/tree/dsh-official-brand-v1.0.0
-```
-
-> 历史提示：1.0.0 最早是从一个多包仓库的 `plugins-external/dsh-official-brand` 子目录装的
-> （`#ref&path:/plugins-external/dsh-official-brand`）。仓库已改为"一仓一插件"，`&path:`
-> 那种写法仍然能用，但不再是推荐路径。
 ## 5. 卸载 / 回退
 
 在插件页关掉或移除 `dsh-official-brand`，重启应用即回到 DSHM 品牌 —— 垫片每页都会重新注入，本插件不写任何持久状态，天然可逆。
@@ -124,6 +131,7 @@ node tools/check-official-brand-plugin.mjs   # 行为门禁（31 项，含对照
 
 | 文件 | 说明 |
 |---|---|
+| `cordis.patch.yml` | **安装入口**：向 profile 插入 `dsh-official-brand` 条目（缺它就不会被挂载） |
 | `lib/index.js` | 宿主半边，空 `apply()`（与上游 brand-official 同构） |
 | `lib/client.src.js` | 浏览器半边**模板**，含 `__BRAND_ICON_DATA_URI__` 占位符 |
 | `lib/client.js` | 构建产物，占位符已替换成图标 data URI，**不要手改** |

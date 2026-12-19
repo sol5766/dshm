@@ -3,8 +3,6 @@
     "pages/WebApp",
     "pages/DesktopWorkspace",
     "pages/Index",
-    "pages/Poc1",
-    "pages/PetHost",
-    "pages/PetWeb"
+    "pages/Poc1"
   ]
 }

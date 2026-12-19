@@ -90,6 +90,8 @@ const hostHashes = new Set([
   '2ba26a5b01c6b47296669d504e92c4eb287956d54e7697e017e2a2eb8fadfd62',
   // 0.3.0-rc.2 同 rc.1 的 no-combo 布局（仅注释与 commit 字段变化）。
   '4aaec1c078c539cfff3806d327b9a4dcef8337818227736227f4bf32391207ce',
+  // 0.3.0-rc.4 no-combo 布局。
+  '69d8114394c526ad62b32c775c8caedde31d782beadef872d22e4d913ec1188d',
 ]);
 
 export function workbenchSource(file, source, installed = true) {

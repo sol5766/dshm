@@ -28,6 +28,7 @@ SHIP = [
     'LICENSE',
     'lib/index.js',
     'lib/client.js',
+    'cordis.patch.yml',
     'assets/icon-128.png',
     'assets/icon-192.png',
     'assets/icon-512.png',
@@ -52,6 +53,15 @@ if name != 'dsh-official-brand':
     die('包名不是 dsh-official-brand：%r' % (name,))
 if not isinstance(version, str) or version == '':
     die('版本号缺失')
+
+# 安装门禁：DSHM 只把声明 dsh.bundle 的包登记进 profile，否则重启后不挂载。
+dsh = manifest.get('dsh')
+if not isinstance(dsh, dict) or not isinstance(dsh.get('bundle'), dict):
+    die('package.json 缺 dsh.bundle：DSHM 安装器会把它当 plain dependency，重启后不生效')
+if dsh['bundle'].get('patch') != './cordis.patch.yml':
+    die('dsh.bundle.patch 必须指向 ./cordis.patch.yml')
+if not isinstance(dsh.get('client'), dict):
+    die('package.json 缺 dsh.client：浏览器半边不会被加载')
 
 # 发布前必须已经构建过：占位符还在说明 client.js 是模板的直接拷贝。
 client_path = os.path.join(PLUGIN, 'lib', 'client.js')

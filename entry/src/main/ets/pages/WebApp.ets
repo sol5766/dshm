@@ -24,7 +24,7 @@
  * 左上角**不再自绘任何侧栏按钮** —— 官方客户端自己那颗「收起 / 打开侧边栏」恢复可见，
  * 点击即官方逻辑；收起态（56px 图标轨）由 SIDEBAR_SHIM_JS 把官方 opener 抬成常显
  * （官方默认只在鼠标移入时显形），全链路只有官方一颗按钮，不再有自绘浮动开关。
- * 顶栏只剩一颗三点菜单（「版本信息 / 开源组件声明」各项独立成页）；
+ * 「关于DSHM」统一收在左下角账号菜单。
  * 原「应用」（主页 / 刷新）与「编辑」菜单均已按用户要求整体删除。启动画面用品牌标 `logo_dark` 资产（由
  * `tools/make-icon.py` 生成，不自绘）；应用安装名
  * 与关于对话框同改为 DSHM，关于版本直接显示当前运行的 dsh 核心版本。
@@ -80,7 +80,16 @@ import { VOICE_WAV_HEADER_BYTES, voiceWavHeader } from '../speech/VoiceWave';
 import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
-import { copyText, dialogMaterial, immersiveMaterialOf, StartupPhase, startupMarks } from 'platform';
+import { copyText, dialogMaterial, immersiveMaterialOf, StartupPhase, startupMarks, WEB_TITLE_SURFACE_JS } from 'platform';
+import {
+  buildWebClipboardPasteScript,
+  readWebClipboardPayload,
+  requestClipboardReadPermission,
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_MOUSE_SELECTION_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
+} from 'platform';
+import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
 // platform/src/main/ets/system/FilePicker.ets 的注释，与
@@ -107,7 +116,7 @@ import { AboutPanel } from '../view/AboutPanel';
 // 碰一碰接收（2026-11-16，docs/418）：手机轻触本机屏幕 → Share Kit 沙箱接收 →
 // base64 推进官方输入框。仅 PC 档（desktopForced）注册，平板不启用，手机端是发送方。
 import { KnockShareReceiver, KnockFile } from '../system/KnockShareReceiver';
-import { CloudSyncSettings } from 'platform';
+import { BrowserSurfaceHost, CloudSyncSettings } from 'platform';
 /*
  * 云同步（2026-10-30，docs/320）：中枢已搬到 platform，与手机壳**共用一份**。
  * 本壳只保留"取上下文 → 挂目录"与"按判定去执行"这两件壳职责。
@@ -203,9 +212,12 @@ const WEB_CONTEXT_MENU_COMPAT: WebContextMenuCompat = new WebContextMenuCompat()
  */
 interface WebContextMenuItem {
   label: ResourceStr;
+  startIcon?: Resource;
   run: () => void;
   enabled?: boolean;
   selected?: boolean;
+  /** 原生菜单项回传给网页垫片的动作编号（缺省 = 在本菜单里的下标）。 */
+  action?: number;
 }
 
 /**
@@ -250,21 +262,56 @@ class WebActionMenuFrame extends FrameCallback {
  * 网页上下文菜单面板（全局 @Builder，wrapBuilder 包装后交给 openMenu 的
  * ComponentContent）。WithTheme 包 Menu：菜单文字跟随应用外观而非系统外观。
  */
-@Builder
-function WebContextMenuPanel(params: WebContextMenuPanelParams) {
-  WithTheme({ colorMode: params.themeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-    Menu() {
-      ForEach(params.items, (item: WebContextMenuItem): void => {
-        MenuItem({ content: item.label })
-          .enabled(item.enabled !== false)
-          .selectIcon(item.selected === true)
-          .selected(item.selected === true)
-          .onClick((): void => {
-            item.run();
-          })
-      }, (_item: WebContextMenuItem, index: number): string => `${index}`)
+/**
+ * 菜单项内容必须是组件实例成员上的 @Builder：MenuItem 回调 CustomBuilder 时不会给全局 @Builder
+ * 绑定组件上下文；直接调用全局 @Builder（或把 UI DSL 放进箭头函数）会丢 observeComponentCreation2
+ * 并触发 JS 崩溃（应用恢复重启）。图标固定 14×14，与 DSH 原生 AccountMenu 的 14px 图标一致。
+ */
+@Component
+struct WebContextMenuPanelView {
+  @Prop items: WebContextMenuItem[] = [];
+  @Prop themeDark: boolean = false;
+
+  @Builder
+  itemContent(item: WebContextMenuItem) {
+    // 对齐 DSH 原生菜单：min-height 40、8×10 内边距、8 间距、14px/22px 字体，菜单宽度 124–280。
+    Row({ space: 8 }) {
+      if (item.startIcon !== undefined) {
+        Image(item.startIcon)
+          .width(14)
+          .height(14)
+          .objectFit(ImageFit.Contain)
+      }
+      Text(item.label)
+        .fontSize(14)
+        .lineHeight(22)
+    }
+    .height(40)
+    .constraintSize({ minWidth: 124, maxWidth: 280 })
+    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  build() {
+    WithTheme({ colorMode: this.themeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Menu() {
+        ForEach(this.items, (item: WebContextMenuItem, index: number): void => {
+          MenuItem(() => { this.itemContent(item) })
+            .enabled(item.enabled !== false)
+            .selectIcon(item.selected === true)
+            .selected(item.selected === true)
+            .onClick((): void => {
+              item.run();
+            })
+        }, (_item: WebContextMenuItem, index: number): string => `${index}`)
     }
   }
+}
+}
+
+@Builder
+function WebContextMenuPanel(params: WebContextMenuPanelParams) {
+  WebContextMenuPanelView({ items: params.items, themeDark: params.themeDark })
 }
 
 
@@ -1322,6 +1369,15 @@ const SIDEBAR_SHIM_JS: string = `(function () {
   var ticks = 0;
   function log(msg) {
     try { console.info('[dshm-sidebar] ' + msg); } catch (e) { /* 无 console：忽略 */ }
+  }
+  /*
+   * 本垫片与 OPEN_LINK_SHIM_JS 各自包在独立 IIFE 里：那边的 bridges() 在本作用域不可见。
+   * 平板档 applyTabletCompact() 需要读 platformViewWidth()；这里从 javaScriptProxy
+   * 注册的全局桥安全取值，未就绪返回 null，由调用方走“按窄屏保守处理 + 600ms 重试”。
+   */
+  function bridges() {
+    var b = globalThis.__DSHM_BRIDGES__;
+    return b === undefined ? null : b;
   }
   function has(list, v) {
     for (var i = 0; i < list.length; i++) { if (list[i] === v) { return true; } }
@@ -2397,6 +2453,8 @@ const GLASS_SKIN_JS: string = `(function () {
          与浅色标题栏割裂 ⇒ 设置面板的官方排除从 PC 桌面标记（11-14）扩到全形态；
          官方不透明面板（--dsw-alias-bg-layer-2）与遮罩 token 复位，玻璃只留侧栏与非设置弹层。 */
       if (nodes[i].closest('[data-shortcut-modal="settings"]') !== null) { continue; }
+      // 窄窗抽屉根节点也有 dialog 语义，已由侧栏列着色，不能再套弹窗圆角。
+      if (nodes[i].closest('[data-shortcut-modal="sidebar"]') === nodes[i]) { continue; }
       dialogs.push(nodes[i]);
     }
     return dialogs;
@@ -3217,7 +3275,7 @@ const TAP_HIGHLIGHT_SHIM_JS: string = `(function () {
 const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_AI_DISCLOSURE__) { return; }
   var ID = 'dshm-ai-disclosure';
-  var TEXT = '（内容由AI生成）';
+  var TEXT = '内容由AI生成';
   var TICK_MS = 1000;
   var nodes = new Map();
   var sheet = null;
@@ -3267,13 +3325,18 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     if (content === null) { return false; }
     var session = content.getAttribute('data-conversation-session');
     if (session === null || session.trim() === '') { return false; }
-    var root = content.parentElement;
     var phase = content.getAttribute('data-content-phase');
+    var contentWrapper = content.parentElement;
+    var root = contentWrapper === null ? null : contentWrapper.parentElement;
     if (root === null || phase !== 'active') { return false; }
     if (root.getAttribute('data-phase') !== phase) { return false; }
     if (root.closest('[data-conversation-content]') !== null) { return false; }
     var header = root.firstElementChild;
-    if (header === null || header.tagName !== 'DIV' || header.getAttribute('data-slot') !== 'conversation.header' || header.nextElementSibling !== content) { return false; }
+    if (header === null || header.tagName !== 'DIV' || header.getAttribute('data-slot') !== 'conversation.header') { return false; }
+    /* 0.3.0-rc.2 起 conversation.content 是 factory slot：正文外多了一层
+       div[data-slot-factory="conversation.content"]（display:contents）。 */
+    if (contentWrapper.getAttribute('data-slot-factory') !== 'conversation.content') { return false; }
+    if (header.nextElementSibling !== contentWrapper || contentWrapper.nextElementSibling !== null) { return false; }
     header = header.firstElementChild;
     if (header === null || header.tagName !== 'HEADER' || header.nextElementSibling !== null) { return false; }
     if (header.querySelector('[data-conversation-header-leading]') === null) { return false; }
@@ -3404,7 +3467,7 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-phase', 'data-conversation-content',
           'data-conversation-scroll', 'data-composer-seat', 'data-conversation-header-leading', 'data-rightbar-col',
-          'data-slot', 'data-global-panel', 'data-shell-overlay', 'data-sidebar-mask', 'data-dshm-panel', 'role',
+          'data-slot', 'data-slot-factory', 'data-global-panel', 'data-shell-overlay', 'data-sidebar-mask', 'data-dshm-panel', 'role',
           'data-turn-tail', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-actions-reveal',
           'aria-modal', 'data-shortcut-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
     }
@@ -4814,21 +4877,13 @@ enum WebPhase {
   ERROR = 'ERROR'
 }
 
-/**
- * 顶栏高度（vp）：自绘标题栏。**只在 PC / 2in1 渲染**（手持档整条不渲染，见 build()）。
- * 【38 是桌面档的口径】当年对着 DSHM 桌面版像素复刻 —— 与改动前**逐字相同**。
- *
- * 【手持档为什么没有顶栏（2026-10-09 用户裁决）】原话："移动端 APP 是没有顶栏的，
- * 并且现在启动的时候左上角还有一个小鲸鱼，这个也不应该出现在移动端"。手机 / 平板
- * 整条顶栏（连同那颗按钮）都不渲染 ⇒ 页面铺满窗口；侧栏开关改由**页面内**那颗
- * 浮动按钮承担（垫片 SIDEBAR_SHIM_JS 里的 handheldFab），它只在收起态出现。
- */
+/** 与 setWindowDecorHeight 同高的拖动命中区，Web 本身从窗口顶边开始绘制。 */
 const TOP_BAR_HEIGHT: number = 38;
 
 /*
  * 【2026-11-16 用户裁决：保留系统三键、去掉系统图标与文字】
  * 与 EntryAbility.ets 的非手持分支成对：那边 setWindowDecorVisible(false)（图标+应用名消失、
- * 右上三键保留），这边恢复自绘 TopBar（三点菜单 + 拖动热区）。常量只留作回退开关。
+ * 右上三键保留），由 ArkWeb 把空白区域交给系统拖动。常量只留作回退开关。
  */
 const SYSTEM_TITLE_BAR_MODE: boolean = false;
 
@@ -4864,9 +4919,7 @@ const SYSTEM_TITLE_BAR_MODE: boolean = false;
    * `decorPresentOf` 在窗口状态读不到时要用它当兜底，逐项自证也仍落在 `files/diag-decor-caps`）。
    * 留一条只有诊断用途的 AppStorage 通道，等于"忠实转发一个没人要的字段"（本仓 E346b 那种坑）。
    *
-   * 【PC/2in1 为什么**恒**为 0】那条路径上自绘顶栏本来就 `TOP_BAR_HEIGHT` 高、且占据三键区
-   * ⇒ 让位必为 0 ⇒ 这里**直接返 0**，PC 行为逐字不变。
-   *
+   * PC/2in1 由网页工具栏局部避让三键，整个 Web 视口不下移。
    * 【为什么是一个纯函数】判据只有两个输入，与窗口 / 状态无关 —— 抽出来才能被门禁
    * `tools/check-decor-button-mode.mjs` 直接求值断言（含「PC 必须恒为 0」与常量的上下限）。
    */
@@ -4879,8 +4932,8 @@ function shouldShowAppTopBar(rawType: string, desktopForced: boolean, landscape:
   if (rawType === 'tablet') {
     /*
      * 2026-11-06（用户口径）：**普通平板不渲染自绘顶栏**（与手机一致的沉浸形态）。
-     * Edge / ProMax / MateBook 同样上报 tablet，但已被设备事实强制 desktop ——
-     * 它们走下一支的 `desktopForced ? landscape`，PC 顶栏与三键一个字节不动。
+     * Edge / ProMax / MateBook 在平板形态仍上报 tablet，form/desktopForced 随实际形态 ——
+     * 只有进入 PC 模式（desktopForced=true）才走下一支的 `desktopForced ? landscape`。
      */
     return desktopForced ? landscape : false;
   }
@@ -5030,7 +5083,7 @@ struct WebApp {
   private loadFailed: boolean = false;
   // ── 自由窗口三键避让（2026-09-21 品牌对齐）────────────────────────────
   // setWindowDecorVisible(false) 后系统保留右上角三键（全屏/最小化/关闭），
-  // TopBar 顶到窗口第一行时右侧必须让开三键区。TitleButtonRect 单位 vp
+  // 网页工具栏右侧必须让开三键区。TitleButtonRect 单位 vp
   //（SDK d.ts 明示），width<=0 = 无装饰（手机全屏）→ 用默认小 padding。
   @State decorPadRight: number = 8;
   /** 最近一次**有效**的三键避让读数（vp）。零读数时用它兜底，见 applyDecorRect。 */
@@ -5113,9 +5166,9 @@ struct WebApp {
   private bootStartedAt: number = Date.now();
   private bootSummaryWritten: boolean = false;
   private decorWin: window.Window | undefined = undefined;
-  /** 系统原始设备类型：顶栏策略按 phone / tablet / PC 三分，不使用被 Edge 强制改写的 form。 */
+  /** 系统原始设备类型：顶栏策略按 phone / tablet / PC 三分。 */
   private rawDeviceType: string = readDeviceFacts().rawType;
-  /** MatePad Edge / QXS-* 虽强制走 desktop，但顶栏仍随平板横竖屏显隐。 */
+  /** form=desktop（PC 模式）时顶栏仍随横竖屏显隐。 */
   private desktopForced: boolean = readDeviceFacts().desktopForced;
   /** 当前窗口横屏；首帧取默认显示屏，之后由 Web 实际面积更新。 */
   @State private landscape: boolean = initialAppTopBarLandscape();
@@ -5260,31 +5313,18 @@ struct WebApp {
     this.scheduleViewportReconcile('window-geometry');
   };
 
-  // ── 顶栏取色 ──
-  // 【2026-09-26 演进】先按用户要求改黑底白字，再改回白底黑字；报告 5 §2.2 又要求
-  // **跟随「设置→外观」**（官方对齐）。现在这个值是"当前生效的配色"，由
-  // applySystemBarTheme(mode) 按 light/dark 更新；初值取浅色（首屏与官方 boot
-  // 的 `:root{color-scheme:light}` + `#fff` 一致，避免启动瞬间反色闪烁）。
-  // 【2026-11-16 沉浸】顶栏不再画自己的底色（TopBar 用 Color.Transparent，窗口底色由
-  // setWindowBackgroundColor 统一提供）⇒ topBarBg 状态与 topBarBgNow() 随之退役（2026-11-17 清理）。
-  @State topBarFg: string = '#0F1115';
-  /*
-   * 当前生效的明暗模式（'light' | 'dark'，空串=尚未确定）。
-   * 必须是 @State：topBarFgNow() 与顶栏菜单文字据此取色，普通字段改它不触发重渲染
-   * ⇒ 会"状态栏变了、图标不变"（报告 7 §4 的真根因，从基线原文恢复）。
-   */
+  /** 网页当前生效的明暗模式，供原生弹窗和菜单跟随。 */
   @State themeMode: string = '';
+  @State private accountAnchorX: number = 0;
+  @State private accountAnchorY: number = 0;
+
   /**
    * 会议模式面板是否打开（Task 6）。
    * 【为什么是 @State】它直接决定 Stack 里是否渲染原生动浮层；菜单/快捷方式都只置它。
    */
-  /** 「关于」浮层：两个独立入口（版本信息 / 开源组件声明），各自只显示一页。 */
   @State aboutOpen: boolean = false;
   /** 关于面板本次打开要显示的那一页：`version`（版本信息）/ `oss`（开源组件声明）。 */
   @State aboutTab: string = 'version';
-  /** 顶栏三点菜单是否悬停（只用于补 hover 底色）。 */
-  @State dotsHover: boolean = false;
-  @State dotsPressed: boolean = false;
   @State webActionAnchor: Position = { x: 0, y: 0 };
   /** 云同步设置页（生产界面，2026-10-30） */
   @State @Watch('onCloudSyncOpenChanged') cloudSyncOpen: boolean = false;
@@ -5306,6 +5346,8 @@ struct WebApp {
   private cloudStatsAt: number = 0;
   /** 拖动进行中（`startMoving()` 异步，避免连点重复调用 ⇒ SDK 1300001）。 */
   private windowDragBusy: boolean = false;
+  private titleDown: TouchObject | undefined = undefined;
+  private titleDragAllowed: boolean = false;
   /** 会议面板是否最小化为悬浮胶囊（面板不卸载，会议继续）。 */
   /** 胶囊上的时长（由面板 onTick 回传，面板隐藏时也在跑）。 */
   /** 已应用到窗口的状态栏模式（幂等闸门；与 themeMode 分开是为了"设置失败可重试"） */
@@ -5574,6 +5616,10 @@ struct WebApp {
   private bridges: Record<string, Function> = {
     'startPick': (id: string): string => this.dirPickerBridge.startPick(id),
     'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
+    'allowTitleDrag': (): void => {
+      if (this.titleDown !== undefined) { this.titleDragAllowed = true; }
+    },
+    'titleButtonInset': (): number => this.usesWebTitle() ? this.titleButtonReserve() : 0,
     'onThemeMode': (mode: string): void => this.themeBridge.onThemeMode(mode)
     ,'startNativeCapture': (): string => this.startNativeCapture()
     ,'nativeCaptureState': (): string => this.nativeCaptureState()
@@ -5595,6 +5641,9 @@ struct WebApp {
       this.isWorkbenchMenuCaller() && this.desktopWebPicker.update(id, payload)
     ,'closeWebPicker': (id: number): void => {
       if (this.isWorkbenchMenuCaller()) this.desktopWebPicker.close(id);
+    }
+    ,'openProjectAbout': (): void => {
+      if (this.webReady && this.startupMainWindow) { this.aboutOpen = true; }
     }
     /*
      * 形态读数（2026-10-09）：侧栏垫片用它决定要不要开"移动端抽屉"（SIDEBAR_SHIM_JS §B）。
@@ -5820,6 +5869,7 @@ struct WebApp {
    * 但用户要求登录成功后显示自己认识的账号（手机号/邮箱而非 `****abcd`）。
    * 现在确实会再请求一次 account profile 授权 ⇒ **必须如实告知**，不能留旧承诺。
    */
+  // dead-exempt: 云同步后续整体重构，先保留入口语义，避免本次改动扩散。
   private confirmCloudLogin(): void {
     try {
       this.getUIContext().showAlertDialog({
@@ -5898,6 +5948,7 @@ struct WebApp {
   }
 
   /** 开关落地（异步，不阻塞桥）。 */
+  // dead-exempt: 云同步后续整体重构，先保留入口语义。
   private applyCloudEnabled(on: boolean): void {
     SyncEngine.setEnabled(on).then((reason: string): void => {
       if (reason.length > 0) {
@@ -5956,6 +6007,7 @@ struct WebApp {
    * 插件每秒读一次就知道结束了 —— 这里不需要另回执。
    * 失败原因既写进状态，也弹一条 toast（用户此刻可能没盯着面板）。
    */
+  // dead-exempt: 云同步后续整体重构，先保留入口语义。
   private runCloudTask(which: string): void {
     const generation: number = SyncEngine.currentGeneration();
     const ctx: common.Context = getContext(this) as common.Context;
@@ -6140,12 +6192,15 @@ struct WebApp {
       return false;
     }
     /*
-     * 【必须按**主机名精确**匹配，不能用前缀】审出来的真绕过（2026-10-29 复现）：
-     * `startsWith('127.0.0.1')` 会把 `127.0.0.1.evil.com`、`localhost.attacker.net`
-     * 当成"应用自身" ⇒ 外站被放行、在应用 WebView 里打开（正是本功能要消灭的现象）；
-     * 另外 `127.0.0.1@evil.com` 这一形里 `@` 前是 userinfo、真正的主机是 evil.com，
-     * 也必须按主机名判。故先剥掉 userinfo 与端口，再与白名单**全等**比较。
+     * 必须同时满足两层校验才算应用内：
+     * ① 剥掉 userinfo 与端口后，主机名与回环白名单全等（防 127.0.0.1.evil.com / 127.0.0.1@evil.com）；
+     * ② origin（含端口）与 launcher 完全相同（main 1.2.0：不能信任任意回环端口）。
      */
+    const own: string = this.launchUrl.trim().toLowerCase();
+    const ownCut: number = own.indexOf('/', own.indexOf('//') + 2);
+    const ownOrigin: string = ownCut > 0 ? own.substring(0, ownCut) : own;
+    const cut: number = u.indexOf('/', u.indexOf('//') + 2);
+    const targetOrigin: string = cut > 0 ? u.substring(0, cut) : u;
     const authority: string = rest.split('/')[0];
     const hostPort: string = authority.split('@').pop() ?? authority;
     let host: string = hostPort;
@@ -6160,12 +6215,29 @@ struct WebApp {
       }
     }
     if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') {
-      return false;
+      return targetOrigin !== ownOrigin;
     }
     return true;
   }
 
+  /** 仅允许应用自身主页面（与 launchUrl 同 origin）调用敏感桥方法。 */
+  private isTrustedBridgeCaller(): boolean {
+    try {
+      const local = /^http:\/\/127\.0\.0\.1:[0-9]+(?=\/|$)/.exec(this.launchUrl);
+      if (local === null) {
+        return false;
+      }
+      const caller: string = this.controller.getLastJavascriptProxyCallingFrameUrl();
+      return caller === local[0] || caller.startsWith(local[0] + '/');
+    } catch (err) {
+      return false;
+    }
+  }
+
   private openExternal(url: string, mode: string): void {
+    if (!this.isTrustedBridgeCaller()) {
+      return;
+    }
     const target: string = typeof url === 'string' ? url.trim() : '';
     if (target.length === 0) {
       return;
@@ -6250,6 +6322,9 @@ struct WebApp {
    * 造了也拦不住真越权，只会让合法路径被误拒。
    */
   private openFilePreview(path: string): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return 'denied';
+    }
     const target: string = typeof path === 'string' ? path.trim() : '';
     if (target.length === 0) {
       hilog.warn(DOMAIN, TAG, '系统预览被拒（空路径）');
@@ -6268,6 +6343,9 @@ struct WebApp {
 
   /** 在系统文件管理界面中定位到当前预览文件；实现契约见 platform/FilePreview.ets。 */
   private openFileLocation(path: string): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return 'denied';
+    }
     const target: string = typeof path === 'string' ? path.trim() : '';
     const ctx = this.getUIContext().getHostContext();
     if (ctx === undefined) {
@@ -6346,6 +6424,92 @@ struct WebApp {
       this.dirPickerBridge.writeDiagMarkerPublic('diag-mic-permission',
         `ensureMicPermission 抛错 code=${err.code} msg=${err.message}`);
       return false;
+    }
+  }
+
+  /** 本会话是否已拿到剪贴板读取权限（系统授权后的快速路径，不替代系统状态）。 */
+  private pasteGranted: boolean = false;
+
+  /**
+   * 系统文本编辑菜单兜底：Web 输入框右键 / 长按若走系统默认菜单，也把「粘贴」
+   * 接到同一套原生剪贴板读取与合成 paste 注入上，避免未授权时菜单空点。
+   * 与 phone 壳的既有兜底同源；复制、剪切、全选等其它项交回系统自己处理。
+   */
+  private webEditMenuOptions: EditMenuOptions = {
+    onCreateMenu: (menuItems: Array<TextMenuItem>): Array<TextMenuItem> => {
+      let hasPaste: boolean = false;
+      for (let i: number = 0; i < menuItems.length; i++) {
+        if (menuItems[i].id.equals(TextMenuItemId.PASTE)) {
+          hasPaste = true;
+        }
+      }
+      if (!hasPaste) {
+        menuItems.push({
+          content: $r('app.string.action_paste'),
+          id: TextMenuItemId.PASTE
+        });
+      }
+      return menuItems;
+    },
+    onMenuItemClick: (menuItem: TextMenuItem, _range: TextRange): boolean => {
+      if (!menuItem.id.equals(TextMenuItemId.PASTE)) {
+        return false;
+      }
+      this.pasteFromClipboard();
+      return true;
+    }
+  };
+
+  /** 在用户点「粘贴」时申请 READ_PASTEBOARD 运行时权限。 */
+  private async ensurePastePermission(): Promise<boolean> {
+    if (this.pasteGranted) {
+      return true;
+    }
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx === undefined) {
+      return false;
+    }
+    const granted: boolean = await requestClipboardReadPermission(ctx as common.Context);
+    this.pasteGranted = granted;
+    this.dirPickerBridge.writeDiagMarkerPublic('diag-paste-permission',
+      `ensurePastePermission granted=${granted}`);
+    return granted;
+  }
+
+  /**
+   * 网页输入框原生粘贴：不依赖 ArkWeb WebContextMenuResult.paste()。
+   * 未授予 READ_PASTEBOARD 时该方法会静默无反应；且自定义菜单一关闭，内核的
+   * paste 目标也可能已失效。这里改为原生读剪贴板（文字 / HTML / 图片），把
+   * 载荷交给 document-start 垫片 __DSHM_WEB_PASTE__.paste，走官方自己的
+   * Lexical PASTE_COMMAND 与 file intake，不直接改输入框 DOM。
+   */
+  private pasteFromClipboard(): void {
+    void this.pasteFromClipboardNow();
+  }
+
+  private async pasteFromClipboardNow(): Promise<void> {
+    if (this.phase === WebPhase.BOOTING) {
+      return;
+    }
+    const granted: boolean = await this.ensurePastePermission();
+    if (!granted) {
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', 'permission denied');
+      return;
+    }
+    try {
+      const payload: WebClipboardPayload = await readWebClipboardPayload();
+      if (payload.kind === 'empty') {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', 'empty or unsupported clipboard');
+        return;
+      }
+      const script: string = buildWebClipboardPasteScript(payload);
+      this.controller.runJavaScript(script, (err: BusinessError, result: string): void => {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste',
+          `kind=${payload.kind} err=${err ? err.message : 'none'} result=${result}`);
+      });
+    } catch (e) {
+      const err = e as BusinessError;
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', `exception ${err.message}`);
     }
   }
 
@@ -6639,6 +6803,7 @@ struct WebApp {
     { script: PICKER_SHIM_JS, scriptRules: ['*'] },
     { script: DESKTOP_CARRIER_JS, scriptRules: ['*'] },
     { script: BRAND_SHIM_JS, scriptRules: ['*'] },
+    { script: WEB_TITLE_SURFACE_JS, scriptRules: ['*'] },
     { script: THEME_SHIM_JS, scriptRules: ['*'] },
     { script: OPEN_LINK_SHIM_JS, scriptRules: ['*'] },
     { script: SIDEBAR_SHIM_JS, scriptRules: ['*'] },
@@ -6652,6 +6817,12 @@ struct WebApp {
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
     /* 触摸按压高亮去除（2026-12-09）：见 TAP_HIGHLIGHT_SHIM_JS 头注。 */
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
+    /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
+    { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
+    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
+    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
+    /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
+    { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     /* 市场 681px 分桶（平板窄屏必需，phone 同款）。 */
@@ -7173,7 +7344,7 @@ struct WebApp {
   }
 
   /**
-   * 启动碰一碰接收（仅 PC 档，desktopForced：PC / 2in1 / MatePad Edge / Pro Max）。
+   * 启动碰一碰接收（仅 PC 档：desktopForced 即当前 form 为 desktop，PC / 2in1）。
    *
    * 【范围裁定（用户 2026-11-16）】仅 PC 和手机端支持，平板暂不支持：普通平板的
    * desktopForced=false → 不注册；手机端是系统分享面板的发送方（dataReceive 只在
@@ -7400,6 +7571,7 @@ struct WebApp {
       this.landscape = landscape;
       this.decorTopLogged = -1;
       this.writeDecorTopDiag(width, height, 'area-change');
+      this.syncTitleInset();
     }
     if (this.keyboardVisible) {
       return;
@@ -7560,6 +7732,7 @@ struct WebApp {
      *   ③ 三键确认不在（全屏/隐藏成功）⇒ 8vp。
      * 只在"三键在 + 读数为零"时保留旧值，不会把隐藏三键后的空白一直留着。
      */
+    const previousInset = this.titleButtonReserve();
     if (rect.width > 0) {
       this.decorPadRight = rect.width + 8;
       this.decorPadRightLast = this.decorPadRight;
@@ -7568,7 +7741,7 @@ struct WebApp {
     } else {
       this.decorPadRight = 8;
     }
-    // 只存**页面侧读数**（第二轮起让位量是常量，结论不再由它决定）——它只进诊断行。
+    if (previousInset !== this.titleButtonReserve()) { this.syncTitleInset(); }
     this.decorRectHeightVp = rect.height > 0 ? rect.height : 0;
     const topInset: number = this.decorTopInsetNow();
     if (this.decorTopLogged !== topInset) {
@@ -7590,7 +7763,13 @@ struct WebApp {
    * 【为什么同步 `decorTopLogged`】刚落的这条就是当前值 ⇒ 哨兵跟着更新，避免与 `applyDecorRect`
    * 落出两条同值读数（哨兵本义就是"已经落过这个值"）。
    */
+  private syncTitleInset(): void {
+    if (!this.webReady) { return; }
+    this.controller.runJavaScript("window.dispatchEvent(new Event('dshm-decor-change'))").catch((): void => {});
+  }
+
   private onDecorKeysVisibleChanged(): void {
+    this.syncTitleInset();
     const inset: number = this.decorTopInsetNow();
     this.decorTopLogged = inset;
     this.dirPickerBridge.writeDiagMarkerPublic('diag-decor-top',
@@ -8420,9 +8599,9 @@ struct WebApp {
      * diag-web-permission 记 `loopback=false => DENY (not-mic-or-not-loopback)`）。
      * 抽成纯函数后由 check-layout-fixtures.mjs 覆盖，同类回归不会再溜过去。
      */
-    const loopback: boolean = isLoopbackOrigin(origin);
+    const loopback: boolean = isLoopbackOrigin(origin, this.launchUrl);
 
-    if (!shouldGrantWebPermission(origin, requested)) {
+    if (!shouldGrantWebPermission(origin, requested, this.launchUrl)) {
       req.deny();
       this.logWebPermission(origin, requested, wantsAudio, loopback, false,
         loopback ? 'not-audio-only' : 'not-loopback');
@@ -8767,11 +8946,6 @@ struct WebApp {
     const barBg: string = splashUp ? splashChrome.bg : chrome.bg;
     const lightIcon: boolean = splashUp ? splashChrome.lightIcon : chrome.lightIcon;
     const contentColor: string = splashUp ? splashChrome.content : chrome.content;
-    // 顶栏（自绘）也随之翻转：官方外观是浅色→白底黑字，深色→黑底白字。
-    // 【注意】这与"顶栏恒定白底黑字"的旧口径不同：报告 5 要求的是**跟随外观**，
-    // 故这里按 mode 同时更新自绘顶栏，保证状态栏与顶栏不会是两种观感。
-    // 【顶栏不取启动页色】它只在应用界面里出现 ⇒ 始终按外观取色，否则"启动页让位"那一刻顶栏会慢一拍。
-    this.topBarFg = chrome.content;
     // 【2026-10-05 回归修复】三键配色必须与顶栏底色**同一拍**设置。
     // 见 applyDecorButtonMode 的完整注释：漏了这一步 ⇒ 深色外观下"黑底黑键、三键看不见"。
     this.applyDecorButtonMode(mode);
@@ -9036,14 +9210,6 @@ struct WebApp {
     }
   }
 
-  // ── 顶栏菜单 ──────────────────────────────────────────────────────────
-  // 【菜单结构（2026-11-11 用户裁决，第二次收口）】顶栏只保留**一颗三点菜单**：
-  //   · 「⋯」—— 版本信息 / 开源组件声明
-  // 「应用」菜单（主页 / 刷新）及其实现在同一轮整体删除：这两件事在 Web 里都已有
-  // 官方入口（Back/Reload 走页面自身），壳侧再挂一份是重复入口；用户明确要求"删干净"。
-  // 「编辑」菜单更早已删（Web 输入框自带系统上下文菜单）。
-  // 「窗口」菜单仍不搬：平板端无窗口管理概念，最小化/关闭由系统手势承担。
-
   /*
    * 「关于版本」与「开源许可与版权」两个弹窗已由「关于」浮层承担（2026-10-28）：
    * 上架规范要求逐条列出**所有**第三方开源库与许可证，AlertDialog 的单段文本
@@ -9075,23 +9241,24 @@ struct WebApp {
     }
   }
 
-  /**
-   * 自绘顶栏空白区 → 拖动整个窗口（2026-10-28：用户报"自动窗口下不能拖动"）。
-   *
-   * 【为什么必须自己接】我们把系统标题栏隐藏了（沉浸链），系统那条"拖标题栏移动窗口"
-   * 的路就没了；而 SDK 明确写了：**关掉标题栏拖拽能力后，要用
-   * `window.startMoving()` 在应用自己的热区里拖**。此前本文件从没调过它 ⇒
-   * 自由窗口里抓顶栏拖不动。
-   *
-   * 【为什么绑在"空白区"而不是整条顶栏】整条绑定会让"按下按钮"也触发移动
-   * （Down 就先起拖）。菜单与按钮之间的空白区（尾部 Blank）没有别的语义，正合适。
-   *
-   * 【调用时机的硬约束（SDK 原文）】只能在 `onTouch` 的 `TouchType.Down` 回调里调；
-   * 也可以在 Down 之后的 Move 里调（避免"一按下就动"）。本实现走 Down。
-   *
-   * 【只对自由窗口生效】非自由窗口/能力受限时 SDK 抛 `1300004` / `801`，
-   * 属预期 ⇒ 只记一行 info，不打扰用户也不上报为缺陷。
-   */
+  // Web 命中测试决定空白范围。实际起拖留在 ArkUI Move 回调，单击不抢焦点。
+  private trackTitleDrag(event: TouchEvent): void {
+    if (event.type === TouchType.Up || event.type === TouchType.Cancel || event.touches.length !== 1) {
+      this.titleDown = undefined;
+      this.titleDragAllowed = false;
+      return;
+    }
+    const point = event.touches[0];
+    if (event.type === TouchType.Down) {
+      this.titleDown = this.usesWebTitle() && point.y < TOP_BAR_HEIGHT ? point : undefined;
+      this.titleDragAllowed = false;
+    } else if (event.type === TouchType.Move && this.titleDown !== undefined && this.titleDragAllowed &&
+      Math.abs(point.windowX - this.titleDown.windowX) + Math.abs(point.windowY - this.titleDown.windowY) > 3) {
+      this.titleDown = undefined;
+      this.beginWindowDrag();
+    }
+  }
+
   private beginWindowDrag(): void {
     if (this.windowDragBusy) {
       return;
@@ -9187,55 +9354,6 @@ struct WebApp {
     }
   }
 
-  /**
-   * 「关于」菜单（bindMenu 数据）：版本信息 / 开源组件声明。
-   *
-   * 【2026-11-11 最终形态】顶栏只剩这一颗三点菜单 —— 「应用」菜单（主页 / 刷新）
-   * 及其实现在同一轮整体删除。版本信息和开源声明打开关于面板的对应单页；
-   * 两个入口共用同一套面板容器（见 AboutPanel 头注）。
-   */
-  private aboutMenu(): Array<MenuElement> {
-    const items: Array<MenuElement> = [
-      { value: $r('app.string.desktop_about_version'), action: (): void => {
-        this.aboutTab = 'version';
-        this.aboutOpen = true;
-      } },
-      { value: $r('app.string.desktop_about_oss'), action: (): void => {
-        this.aboutTab = 'oss';
-        this.aboutOpen = true;
-      } }
-    ];
-    if (this.desktopForced && this.startupMainWindow) {
-      items.push({ value: $r('app.string.desktop_experiment_title'), action: (): void => { this.openDesktopWorkspace(); } });
-    }
-    return items;
-  }
-
-  /**
-   * 顶栏菜单的选项：沉浸光感材质（`uiMaterial`，API 26 起）**能拿到就挂、拿不到就退回系统默认**。
-   *
-   * ⚠️ 必须兜住：`uiMaterial.ImmersiveStyle` 在**没实现该能力的设备上是 `undefined`**
-   * （审核实测：2in1 上 `Cannot read property THICK of undefined` ⇒ WebApp 组件更新直接抛错、
-   * 应用闪退循环）。这里做「设备 API ≥ 26 + try/catch」双重保护 —— 顶栏菜单只是装饰性能力，
-   * 任何设备都不该因为它崩掉。取不到材质时返回 `undefined`，`bindMenu` 退回系统默认菜单样式，
-   * 菜单功能完全不受影响。
-   *
-   * 顶栏与工作台动作菜单使用同档材质，保持菜单文字对比度。
-   */
-  private menuMaterialOptions(): MenuOptions | undefined {
-    if (deviceInfo.sdkApiVersion < 26) {
-      return undefined;
-    }
-    try {
-      const opts: MenuOptions = {
-        systemMaterial: immersiveMaterialOf(uiMaterial.ImmersiveStyle.THICK, false)
-      };
-      return opts;
-    } catch (e) {
-      return undefined;
-    }
-  }
-
   /** 网页上下文菜单挂起态：openMenu 之后、菜单消散之前。非 @State——不驱动 UI。 */
   private webMenuContent: ComponentContent<WebContextMenuPanelParams> | undefined = undefined;
   private webMenuResult: WebContextMenuResult | undefined = undefined;
@@ -9306,9 +9424,29 @@ struct WebApp {
       const serial = ++this.webActionMenuSerial;
       const items: WebContextMenuItem[] = lines.map((line: string, index: number): WebContextMenuItem => {
         const flags: number = Number(line.charAt(0));
-        return { label: line.slice(1), enabled: (flags & 1) === 0, selected: (flags & 2) !== 0,
-          run: (): void => this.selectWebActionMenuItem(serial, index) };
+        const label: string = line.slice(1);
+        return {
+          label: label,
+          startIcon: category === 'account' ? this.accountMenuItemIcon(label, index) : undefined,
+          enabled: (flags & 1) === 0, selected: (flags & 2) !== 0,
+          run: (): void => this.selectWebActionMenuItem(serial, index)
+        };
       });
+      if (category === 'account') {
+        // main 1.2.0：账号菜单末尾原生追加「关于DSHM」（等价于旧 WebAccountMenu 垫片的 addAbout）。
+        // 选中只关闭源网页菜单（action -1），不触发登录/退出，再开关于面板。
+        const aboutIndex: number = items.length;
+        items.push({
+          label: '关于DSHM',
+          startIcon: this.accountMenuAboutIcon(),
+          action: -1,
+          run: (): void => {
+            this.aboutTab = 'version';
+            this.aboutOpen = true;
+            this.selectWebActionMenuItem(serial, aboutIndex);
+          }
+        });
+      }
       const menu: WebActionMenu = {
         serial: serial, requestId: id, document: this.desktopWebDocument,
         host: this.launchUrl, category: category, items: items,
@@ -9363,11 +9501,31 @@ struct WebApp {
   }
 
   @Builder
+  private webActionItemContent(item: WebContextMenuItem) {
+    // 对齐 DSH 原生菜单：min-height 40、8×10 内边距、8 间距、14px/22px 字体，菜单宽度 124–280。
+    Row({ space: 8 }) {
+      if (item.startIcon !== undefined) {
+        Image(item.startIcon)
+          .width(14)
+          .height(14)
+          .objectFit(ImageFit.Contain)
+      }
+      Text(item.label)
+        .fontSize(14)
+        .lineHeight(22)
+    }
+    .height(40)
+    .constraintSize({ minWidth: 124, maxWidth: 280 })
+    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
   private WebActionMenuBody(menu: WebActionMenu) {
     WithTheme({ colorMode: menu.themeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
       Menu() {
         ForEach(menu.items, (item: WebContextMenuItem, index: number): void => {
-          MenuItem({ content: item.label })
+          MenuItem(() => { this.webActionItemContent(item) })
             .enabled(item.enabled !== false)
             .selectIcon(item.selected === true)
             .selected(item.selected === true)
@@ -9476,13 +9634,37 @@ struct WebApp {
     }
   }
 
+  /**
+   * 左下角账号菜单图标：直接复用 DSH 原生 artwork（settings-outline / paper-plane-outline /
+   * user-outline / LogoutIcon），按当前明暗选择同风格 1px 描边资源。
+   */
+  private accountMenuItemIcon(label: string, index: number): Resource {
+    const dark: boolean = this.themeMode === 'dark';
+    if (index === 0) {
+      return dark ? $r('app.media.dsh_account_settings_dark') : $r('app.media.dsh_account_settings_light');
+    }
+    if (index === 1) {
+      return dark ? $r('app.media.dsh_account_paperplane_dark') : $r('app.media.dsh_account_paperplane_light');
+    }
+    if (label.indexOf('退出') >= 0) {
+      return dark ? $r('app.media.dsh_account_logout_dark') : $r('app.media.dsh_account_logout_light');
+    }
+    return dark ? $r('app.media.dsh_account_user_dark') : $r('app.media.dsh_account_user_light');
+  }
+
+  /** 关于DSHM 图标：复用 DSH 原生 info-outline 的 1px 描边风格。 */
+  private accountMenuAboutIcon(): Resource {
+    return this.themeMode === 'dark' ? $r('app.media.dsh_account_info_dark') : $r('app.media.dsh_account_info_light');
+  }
+
   private selectWebActionMenuItem(serial: number, action: number): void {
     const menu = this.webActionMenu;
     if (menu === undefined || menu.serial !== serial || !this.webActionMenuOwned(menu) || menu.action !== -1) { return; }
     const item = menu.items[action];
     if (item === undefined || item.enabled === false) { return; }
+    const result: number = item.action !== undefined ? item.action : action;
     this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'native action menu select ' + action);
-    this.queueWebActionMenuClose(menu, action);
+    this.queueWebActionMenuClose(menu, result);
   }
 
   private queueWebActionMenuClose(menu: WebActionMenu, action: number): void {
@@ -9606,7 +9788,7 @@ struct WebApp {
    * 空菜单项、构建异常）一律 return false ⇒ ArkWeb 弹系统默认菜单，现有功能
    * 零退化；自定义路径只覆盖我们能完整负责的部分。
    *
-   * 【材质】菜单挂 THIN 非交互材质（对齐顶栏 menuMaterialOptions 先例）；材质参数
+   * 【材质】菜单挂 THIN 非交互材质；材质参数
    * 只在 API≥26 求值——`uiMaterial.ImmersiveStyle` 在未实现设备上是 undefined，
    * 低版本设备提前求值会当场抛错（docs/196 闪退循环教训）。
    *
@@ -9704,16 +9886,20 @@ struct WebApp {
             }
           });
         }
-        if ((flags & ContextMenuEditStateFlags.CAN_PASTE) !== 0) {
-          items.push({
-            label: $r('app.string.desktop_webapp_menu_paste'),
-            run: (): void => {
-              this.runWebMenuItem('粘贴', (): void => {
-                result.paste();
-              });
-            }
-          });
-        }
+        /*
+         * 始终提供「粘贴」，不复用 ArkWeb WebContextMenuResult.paste()。
+         * 平板未授予 READ_PASTEBOARD 时内核方法静默无反应；自定义 ArkUI 菜单
+         * 关闭后内核的粘贴目标也会失效。原生读剪贴板 → 合成 paste 事件
+         * 由 __DSHM_WEB_PASTE__ 垫片交给官方输入框，文字 / HTML / 图片都可。
+         */
+        items.push({
+          label: $r('app.string.desktop_webapp_menu_paste'),
+          run: (): void => {
+            this.runWebMenuItem('粘贴', undefined, (): void => {
+              this.pasteFromClipboard();
+            });
+          }
+        });
         if ((flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
           items.push({
             label: $r('app.string.desktop_webapp_menu_select_all'),
@@ -9734,6 +9920,11 @@ struct WebApp {
               });
             }
           });
+        }
+        // ArkWeb 对普通空白也会给出 CAN_SELECT_ALL。主动收尾，避免系统再弹默认菜单。
+        if (items.length === 0 && (flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
+          result.closeContextMenu();
+          return true;
         }
         if ((flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
           items.push({
@@ -9807,46 +9998,6 @@ struct WebApp {
     }
   }
 
-  /**
-   * 顶栏唯一入口：三个实心圆点，点击弹出「版本信息 / 开源组件声明」。
-   *
-   * 【为什么用点而不是文字（2026-11-11 用户裁决）】「应用」菜单删掉后顶栏只剩一个
-   * 入口，再写「关于」两个字比图标更占地方；三点是桌面端"更多操作"的通用语汇。
-   * 颜色取顶栏前景色（跟随外观）；hover 垫与官方图标按钮同值（`rgba(128,128,128,.18)`），
-   * 这样它在浅底/深底顶栏上都与状态栏、右上三键是同一套观感。
-   * 尺寸（2026-11-11 用户「再小一点」）：点 3vp、间距 2.5vp、盒高 22vp —— 比上一版
-   * 各小 1vp，仍与官方图标按钮的 22~24 高度同一行对齐。
-   */
-  @Builder
-  DotsMenu() {
-    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      Row({ space: 2.5 }) {
-        Circle().width(3).height(3).fill(this.topBarFgNow())
-        Circle().width(3).height(3).fill(this.topBarFgNow())
-        Circle().width(3).height(3).fill(this.topBarFgNow())
-      }
-      .height(22)
-      .padding({ left: 7, right: 7 })
-      .borderRadius(5) // token-exempt: 与官方图标按钮 hover 圆角一致
-      .backgroundColor(this.dotsPressed ? $r('app.color.desktop_web_dots_pressed') :
-        this.dotsHover ? $r('app.color.desktop_web_dots_hover') : Color.Transparent)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .onHover((isHover: boolean) => {
-        this.dotsHover = isHover;
-      })
-      .focusOnTouch(false)
-      .onTouch((event: TouchEvent): void => {
-        if (event.type === TouchType.Down) this.dotsPressed = true;
-        if (event.type === TouchType.Up || event.type === TouchType.Cancel) this.dotsPressed = false;
-      })
-      .bindMenu(this.aboutMenu(), this.menuMaterialOptions())
-      .onClick(() => {
-        // bindMenu 点击弹出；空实现让整个圆点区可点
-      })
-    }
-  }
-
   /** 品牌标识动画属性：启动页大标识（logo_dark 品牌标）呼吸/淡入，顶栏按钮恒为静态。 */
   private markScale(animated: boolean): ScaleOptions {
     return animated ? { x: this.brandBreath, y: this.brandBreath } : { x: 1, y: 1 };
@@ -9856,71 +10007,14 @@ struct WebApp {
     return animated ? this.brandOpacity : 1;
   }
 
-  /**
-   * 顶栏前景色：**跟随「设置→外观」**（报告 5 §2.2）。
-   *
-   * 【为什么不直接返回常量】2026-09-26 先要求黑底白字、又要求回白底黑字，报告 5
-   * 进一步要求**跟随外观**。由 `topBarFg`（applySystemBarTheme 按 light/dark 更新）派生。
-   * 【底色为什么没有对应取值函数】2026-11-16 沉浸起顶栏不画底色（Color.Transparent，
-   * 窗口底色由 setWindowBackgroundColor 统一提供）⇒ topBarBgNow()/topBarBg 已退役。
-   */
-  private topBarFgNow(): string {
-    return this.topBarFg;
+  private usesWebTitle(): boolean {
+    return this.shouldShowTopBar() || (this.desktopForced && this.decorKeysVisible);
   }
 
-  /**
-   * 自绘顶栏：**只有一颗三点菜单**（版本信息 / 开源组件声明），配色跟随「设置→外观」。
-   *
-   * 【2026-11-11 用户裁决】「应用」菜单（主页 / 刷新）整条删除，顶栏不再有第二个入口；
-   * 原来左上角的自绘侧栏按钮也已删除（更早一轮），官方那颗恢复可见、点击走官方逻辑。
-   * 收起态（56px 图标轨）由 SIDEBAR_SHIM_JS 把官方 opener 抬成常显，不再有自绘第二颗。
-   *
-   * 【渲染范围】PC / 2in1 恒显；Edge / ProMax / MateBook 随桌面档横竖屏显隐；
-   * 手机与普通平板不渲染（与 2026-11-06 用户口径一致）。
-   *
-    * 【三键对比度】三键 colorMode 随明暗切换（浅底深键 / 深底浅键），见 applySystemBarTheme。
-   * 【为什么必须不透明实色】半透明底会让文字与图标对比度崩溃
-   * （DSHM 2026-09-12 实测教训），深浅同理都必须实色。
-   * 本顶栏顶到窗口第一行（setWindowDecorVisible 隐藏系统标题栏），
-   * right 动态避让三键区。
-   */
-  @Builder
-  TopBar() {
-    Row() {
-      this.DotsMenu()
-      /*
-       * 2026-10-30（docs/317）：「云同步」不再做成顶栏第三个菜单 ——
-       * 手持档整条顶栏不渲染，菜单在手机上根本不存在。入口统一收到**官方设置面板**里
-       * 「云同步」分区由 `hostcore/plugins/dshm-cloud-sync` 经官方 settings.section 注册，
-       * 不再额外注入第二颗 DOM 按钮（否则同屏出现两个「云同步」）。
-       */
-      /*
-       * 顶栏尾部空白 = **窗口拖动热区**（2026-10-28）。此前这里只是一个 `Blank()`：
-       * 系统标题栏被我们隐藏后，自由窗口里抓顶栏拖不动窗口（用户报的"不能拖动"）。
-       * 绑在空白区而不是整条顶栏，是为了不让"按下按钮"也起拖。
-       */
-      Row()
-        .layoutWeight(1)
-        .height('100%')
-        .onTouch((event: TouchEvent) => {
-          if (event.type === TouchType.Down) {
-            this.beginWindowDrag();
-          }
-        })
-    }
-    .width('100%')
-    .height(TOP_BAR_HEIGHT)
-    // right 动态避让自由窗口右上角三键（全屏模式退回 8vp 默认）
-    .padding({ left: 10, right: this.decorPadRight })
-    /*
-     * 【2026-11-16 沉浸】顶栏不再画自己的底色：窗口底色已由 applySystemBarTheme 按
-     * 同一份外观设为 chrome.bg，整条与页面上下同色 ⇒ 标题条与内容之间没有色带。
-     */
-    .backgroundColor(Color.Transparent)
-    .alignItems(VerticalAlign.Center)
-    /* 原生模态打开时顶栏按钮禁焦并移出读屏树（关闭后自动恢复）。 */
-    .enabled(!this.nativeModalOpen())
-    .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')
+  // 读数为零时按自由窗口三键宽度留位，空白处由 Web 命中后交给 ArkUI 起拖。
+  private titleButtonReserve(): number {
+    // 3 个 40vp 系统键，另含边缘间距和网页末项的负外边距。
+    return Math.max(152, this.decorPadRight + 16);
   }
 
   /** Web 容器扩展进哪些非安全区：只有真的接管底部时才扩展（空数组 = 不扩展，API 明文无效果） */
@@ -10278,14 +10372,6 @@ struct WebApp {
        * 下方；这里按顶部避让高度整体下移，于是状态栏区域露出的是本页背景（沉浸观感），
        * 状态栏图标由系统画在最上层。topInsetVp=0（PC/手机）时 padding 为 0，布局逐字不变。
        */
-      /*
-       * PC / 2in1 与普通平板显示自绘顶栏；手机不显示。普通平板沿用页面布局与安全区，
-       * 顶栏与侧栏入口采用 PC 形态（入口接管）；**侧栏状态与几何交回官方**（2026-10-28 收口）。
-       * Edge / ProMax 继续按原 desktopForced 策略。
-       */
-      if (this.shouldShowTopBar()) {
-        this.TopBar()
-      }
       Stack() {
       // Web 放最底层：ERROR 时也不卸载（保持 controller 可用，重试走 refresh）
       if (this.phase !== WebPhase.BOOTING || this.startupWebPrepared) {
@@ -10303,12 +10389,15 @@ struct WebApp {
             finishWebTouchFeedback(event, this.controller);
           })
           .attributeModifier(WEB_CONTEXT_MENU_COMPAT)
+          .onTouch((event: TouchEvent): void => { this.trackTitleDrag(event); })
           // 沉浸光感·混合承载（2026-11-17）：网页右键/长按菜单由应用侧接管，
           // openMenu 弹带 systemMaterial 的原生菜单（内容相关毛玻璃）。
           // 拿不准一律 return false 走系统默认，现有功能零退化。
           .onContextMenuShow((event?: OnContextMenuShowEvent): boolean => {
             return this.handleWebContextMenuShow(event);
           })
+          /* 系统文本编辑菜单路径（部分触控长按 / Web 默认菜单）同样走原生粘贴。 */
+          .editMenuOptions(this.webEditMenuOptions)
           .javaScriptAccess(true)
           .domStorageAccess(true)
           .fileAccess(false)
@@ -10357,9 +10446,10 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture',
+            methodList: ['startPick', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture',
+              'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture',
               'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag',
-              'openWebActionMenu', 'openWebPicker', 'updateWebPicker', 'closeWebPicker',
+              'openWebActionMenu', 'openWebPicker', 'updateWebPicker', 'closeWebPicker', 'openProjectAbout',
               'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack',
               'openCloudSync', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText',
               'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard',
@@ -10894,6 +10984,9 @@ struct WebApp {
         })
       }
 
+      /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
+      BrowserSurfaceHost()
+
       /*
        * 【沉浸光感（ohos.arkui.UIMaterial，API 26）最小试探结论 —— 2026-10-11，未采用】
        * 真机（PC/2in1，API 26）三轮实测把三件事钉死：
@@ -10903,13 +10996,6 @@ struct WebApp {
        *   ③ 材质**能**盖在 ArkWeb 画布之上，但那只是「一层半透明色罩 + 模糊」：整块 Web 内容
        *      被染蓝、文字糊掉 ⇒ 不是内容相关毛玻璃，**不适合**做「全局沉浸光感」。
        * ⇒ 不铺开：本应用界面主体是 Web 画布，材质层只适合挂在自绘的 ArkUI 面上（如顶栏）。
-       *
-       * 【后续（同日）：顶栏菜单已按此结论落地 —— 见 @Builder DotsMenu 与 `docs/147` §13.5】
-       * 用户复报「应用菜单并未跟随系统沉浸光感的强度」⇒ 在真机上补测四条形态：
-       *   · 只把元数据从 `disable` 翻成 `enable`、菜单不挂 `systemMaterial` ⇒ 与 `disable` 档**逐像素相同**；
-       *   · 菜单在**声明点**挂 `systemMaterial` 才会变玻璃；
-       *   · 浅色系统下要给浅色玻璃，必须由 `WithTheme` 定深浅（`ThemeColorMode.SYSTEM` 实测仍给深色）；
-       *   · `colorInvert: true` 会把菜单**自身条目文字**糊掉 ⇒ 不要跟着开。
        *
        * 【2026-11-17 落地：混合承载（方案①，`docs/419`）】按本结论纪律铺开到自绘面，不碰 Web 画布：
        *   · entry 4 处 `AlertDialog` 挂 `systemMaterial: dialogMaterial()`（THICK，platform Kit）；
@@ -10926,10 +11012,7 @@ struct WebApp {
        * 三键可见」的状态 ⇒ 官方 Web 壳自己那排顶部按钮（最右侧那颗「面板 / 预览」开关）
        * 正好落在系统三键底下。把整块 Web 内容按**固定让位量**（`HANDHELD_DECOR_INSET_VP`）压下去即解 —— 那些按钮是**页面
        * 自己的**，我们只能让位、不能挪它。
-       * 【为什么 PC/2in1 不受影响】让位由纯函数 decorTopInsetVp 给出，非手持**恒为 0**
-       * ⇒ 这条 padding 在 PC 上是 0；顶栏 2026-11-16 起不画底色（Color.Transparent），
-       * 窗口底色由 applySystemBarTheme 的 setWindowBackgroundColor 统一为 chrome.bg
-       * ⇒ PC 上即使露出也看不出差别。
+       * 桌面窗口由 WEB_TITLE_SURFACE_JS 给工具栏留位，侧栏和弹窗自然贯穿顶部。
        * 【为什么这里现算而不是读一个 @State 结论】三键可见性由能力层在 loadContent 回调里
        * 发布（页面首帧之后才有）—— 渲染期求值天然跟上，不必再往状态里存第二份结论。
        */

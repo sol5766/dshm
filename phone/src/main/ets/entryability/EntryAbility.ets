@@ -266,7 +266,7 @@ const KEY_DECOR_STYLE_WINDOW_ID: string = 'dshDecorStyleWindowId';
 const KEY_APPEARANCE_MODE: string = 'dshAppearanceMode';
 /**
  * 平板自由窗口的 PC 模式（与 WebApp 的 @StorageProp 同名）。
- * Edge 由 DeviceFacts 直接判为 desktop；普通平板在 FLOATING 窗口下进入此模式，
+ * Edge 等双形态平板仅在系统上报 desktop（如 PC 模式）时进入此模式；普通平板在 FLOATING 窗口下进入此模式，
  * 以桌面布局运行并保留系统装饰，退出自由窗口后自动恢复移动布局。
  */
 const KEY_PC_MODE: string = 'dshPcMode';
@@ -588,6 +588,8 @@ export default class EntryAbility extends UIAbility {
    * 释放时机：`onDestroy`。申请失败只降级（日志警告），不阻断任何功能。
    */
   private keepAlive: KeepAlive = new KeepAlive();
+  /** 系统已报告危急内存：禁止再申请后台保活，直到下次冷启动（反馈 #6）。 */
+  private memoryCritical: boolean = false;
   /** 屏幕亮灭监听是否已注册（只注册一次）。 */
   private screenWatcherReady: boolean = false;
   /** 屏幕亮灭订阅句柄（保持引用，注销时要用）。 */
@@ -1453,7 +1455,19 @@ export default class EntryAbility extends UIAbility {
       writeMemDiag(this.context.filesDir, `trim-fail ${err.message}`);
     }
     if (critical) {
+      this.memoryCritical = true;
       markMemCritical(this.context.filesDir, 'onMemoryLevel=critical');
+      try {
+        this.handheldKeepAliveHeld = false;
+        this.keepAliveGeneration++;
+        this.keepAlive.forceRelease().catch((err: BusinessError) => {
+          hilog.warn(DOMAIN, TAG, '危急内存释放保活失败：%{public}s', err.message);
+        });
+        writeMemDiag(this.context.filesDir, 'keepalive=force-release(memory-critical)');
+      } catch (e) {
+        const err = e as BusinessError;
+        writeMemDiag(this.context.filesDir, `keepalive-release-fail ${err.message}`);
+      }
     }
   }
 
@@ -2556,7 +2570,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   private reconcileHandheldKeepAlive(running: boolean | undefined): void {
-    if (!isHandheldForm() || !this.appBackgrounded) {
+    if (!isHandheldForm() || !this.appBackgrounded || this.memoryCritical) {
       return;
     }
     /*

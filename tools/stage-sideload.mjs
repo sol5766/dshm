@@ -2,7 +2,7 @@
 /**
  * 把多 HAP 构建拆成“每设备一个 entry HAP + 一个 shared HSP”的安全侧载目录。
  *
- * 统一包的 AGC `.app` 合法地同时包含 entry(tablet/2in1) 与 phone；
+ * 统一包的 AGC `.app` 合法地同时包含 entry(2in1)、tablet 与 phone；
  * 但本地安装器一次只接受一个 entry，把 `.app` 或扁平的 `all/` 直接交给
  * DevEco/Hokit 会报 `9568287 install invalid number of entry hap`。
  *
@@ -61,14 +61,14 @@ const BUILD_ROOT = join(ROOT, 'build', 'outputs', VARIANT);
 const HSP_SRC = join(ROOT, `hostruntime/build/${VARIANT}/outputs/default/hostruntime-default-signed.hsp`);
 const entries = [
   {
-    dir: 'tablet',
-    title: '平板 / PC / 2in1 / MatePad Edge',
+    dir: '2in1',
+    title: 'PC / 2in1（entry HAP）',
     hap: join(ROOT, `entry/build/${VARIANT}/outputs/default/entry-default-signed.hap`),
   },
   {
     dir: 'tablet',
-    title: '普通平板',
-    hap: join(ROOT, `entry/build/${VARIANT}/outputs/default/entry-default-signed.hap`),
+    title: '平板（tablet HAP）',
+    hap: join(ROOT, `tablet/build/${VARIANT}/outputs/default/tablet-default-signed.hap`),
   },
   {
     dir: 'phone',
@@ -158,10 +158,11 @@ for (const item of entries) {
 
 writeFileSync(join(OUT, 'README.txt'), `DSHM ${versionName} (${versionCode}) safe sideload
 
-AGC .app contains both entry HAPs for device-type routing. Local installers accept
+AGC .app contains all three entry HAPs for official device-type routing. Local installers accept
 only ONE entry HAP at a time. Use exactly one directory below:
 
-  tablet/  entry-default HAP (tablet + 2in1，PC / Edge 共用) + hostruntime HSP
+  2in1/    entry-default HAP (2in1) + hostruntime HSP
+  tablet/  tablet-default HAP (tablet) + hostruntime HSP
   phone/   phone-default HAP + hostruntime HSP
 
 Do NOT pass the .app or a combined directory to hdc / Hokit / DevEco.

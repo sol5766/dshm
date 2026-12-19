@@ -16,6 +16,10 @@ import {
   modelSelectionLabel,
   ModelOption,
   PendingAttachment,
+  PermissionOption,
+  permissionConfirmCopy,
+  permissionLabel,
+  permissionNeedsConfirm,
   QueuedItem,
   Radius,
   ReferenceCandidate,
@@ -75,14 +79,15 @@ export struct Composer {
    */
   @Prop planActive: boolean = false;
   @Prop planPending: boolean = false;
-  /**
-   * 当前会话的权限模式（只读展示）。
-   *
-   * 官方把它做成输入区的 `/permission` 弹层；本仓的**切换**端点尚未接线（见矩阵
-   * `permission-presets` 行），所以这里**如实只显示当前生效值**——不做一个点了没反应的假入口。
-   * 空串表示中枢还没读到，此时不显示该 chip（而不是显示一个"未知"）。
-   */
+  /** 当前会话的权限模式（展示名；空串=未投影，不显示 chip） */
   @Prop permissionLabel: string = '';
+  /** 当前权限的原始值（用于在目录里标记选中项） */
+  @Prop permissionCurrent: string = '';
+  /** 宿主给出的权限预设目录（官方 `permissionPresets/catalog`） */
+  @Prop permissionOptions: PermissionOption[] = [];
+  /** 切换当前会话权限（宿主执行 `/permission <preset>`） */
+  onSelectPermission: (preset: string) => void = () => {
+  };
 
   /** 文本变化 */
   onDraftChange: (text: string) => void = () => {
@@ -143,6 +148,10 @@ export struct Composer {
   @State panel: string = '';
   /** 弹层过滤词 */
   @State filter: string = '';
+  /** 待确认的风险权限预设（空串=未在确认中） */
+  @State permissionPending: string = '';
+  /** 风险确认勾选（官方弹窗在勾选后才启用按钮） */
+  @State permissionAck: boolean = false;
 
   build() {
     Column({ space: Sp.S }) {
@@ -379,15 +388,24 @@ export struct Composer {
         }
       })
 
-      // ── 权限模式：**只读状态**，不是按钮 ──
-      // 用 disabled 的原语表达，是因为它既不该看起来可点、也不该被当成"暂时不可用的动作"。
-      // 真正的切换端点尚未接线（矩阵 permission-presets 行为 PARTIAL），所以不做假入口。
+      // ── 权限模式：与官方一致的输入区 chip，点开可选预设 ──
       if (this.permissionLabel.length > 0) {
         NativeChip({
           label: this.resText1($r('app.string.composer_permission_chip'), this.permissionLabel),
-          disabled: true,
+          active: this.panel === 'perm',
+          disabled: this.permissionOptions.length === 0,
           maxWidth: 160,
-          a11y: $r('app.string.a11y_composer_permission', this.permissionLabel)
+          a11y: this.permissionOptions.length === 0
+            ? $r('app.string.a11y_composer_permission', this.permissionLabel)
+            : `当前权限模式：${this.permissionLabel}，点击切换`,
+          onTap: () => {
+            if (this.permissionOptions.length === 0) {
+              return;
+            }
+            this.panel = this.panel === 'perm' ? '' : 'perm';
+            this.permissionPending = '';
+            this.permissionAck = false;
+          }
         })
       }
 
@@ -407,85 +425,197 @@ export struct Composer {
 
   @Builder
   overlayPanel() {
-    Column() {
-      Text(this.panel === 'ref'
-        ? $r('app.string.composer_insert_ref') : $r('app.string.composer_run_command'))
-        .fontSize(Fs.CAPTION)
-        .fontColor($r('sys.color.font_tertiary'))
-        .width('100%')
-        .padding({ bottom: Sp.XS })
+    if (this.panel === 'perm') {
+      this.permissionPanel()
+    } else {
+      Column() {
+        Text(this.panel === 'ref'
+          ? $r('app.string.composer_insert_ref') : $r('app.string.composer_run_command'))
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.font_tertiary'))
+          .width('100%')
+          .padding({ bottom: Sp.XS })
 
-      List({ space: Sp.XS }) {
-        if (this.panel === 'ref') {
-          ForEach(this.filteredReferences(), (c: ReferenceCandidate) => {
-            ListItem() {
-              Column({ space: 2 }) {
+        List({ space: Sp.XS }) {
+          if (this.panel === 'ref') {
+            ForEach(this.filteredReferences(), (c: ReferenceCandidate) => {
+              ListItem() {
+                Column({ space: 2 }) {
+                  Row({ space: Sp.S }) {
+                    Text(`@${c.kind}`)
+                      .fontSize(Fs.CAPTION)
+                      .fontColor($r('sys.color.brand'))
+                    Text(c.label)
+                      .fontSize(Fs.SECONDARY)
+                      .layoutWeight(1)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .width('100%')
+                  if (c.detail.length > 0) {
+                    Text(c.detail)
+                      .fontSize(Fs.CAPTION)
+                      .fontColor($r('sys.color.font_tertiary'))
+                      .width('100%')
+                  }
+                }
+                .width('100%')
+                .padding(Sp.S)
+                .borderRadius(Radius.S)
+                .onClick(() => {
+                  this.onDraftChange(`${this.draft}${c.insert} `);
+                  this.panel = '';
+                })
+              }
+            }, (c: ReferenceCandidate) => `${c.kind}:${c.label}`)
+          } else {
+            ForEach(this.filteredCommands(), (c: CommandCandidate) => {
+              ListItem() {
                 Row({ space: Sp.S }) {
-                  Text(`@${c.kind}`)
-                    .fontSize(Fs.CAPTION)
-                    .fontColor($r('sys.color.brand'))
-                  Text(c.label)
+                  Text(c.name)
                     .fontSize(Fs.SECONDARY)
+                    .fontColor($r('sys.color.brand'))
+                  if (c.args.length > 0) {
+                    Text(c.args)
+                      .fontSize(Fs.CAPTION)
+                      .fontColor($r('sys.color.font_tertiary'))
+                  }
+                  Text(c.detail)
+                    .fontSize(Fs.CAPTION)
+                    .fontColor($r('sys.color.font_secondary'))
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
                 .width('100%')
-                if (c.detail.length > 0) {
-                  Text(c.detail)
-                    .fontSize(Fs.CAPTION)
-                    .fontColor($r('sys.color.font_tertiary'))
-                    .width('100%')
-                }
+                .padding(Sp.S)
+                .borderRadius(Radius.S)
+                .onClick(() => {
+                  this.onDraftChange(`${c.name} `);
+                  this.panel = '';
+                })
               }
-              .width('100%')
-              .padding(Sp.S)
-              .borderRadius(Radius.S)
-              .onClick(() => {
-                this.onDraftChange(`${this.draft}${c.insert} `);
-                this.panel = '';
-              })
-            }
-          }, (c: ReferenceCandidate) => `${c.kind}:${c.label}`)
-        } else {
-          ForEach(this.filteredCommands(), (c: CommandCandidate) => {
-            ListItem() {
-              Row({ space: Sp.S }) {
-                Text(c.name)
-                  .fontSize(Fs.SECONDARY)
-                  .fontColor($r('sys.color.brand'))
-                if (c.args.length > 0) {
-                  Text(c.args)
-                    .fontSize(Fs.CAPTION)
-                    .fontColor($r('sys.color.font_tertiary'))
-                }
-                Text(c.detail)
-                  .fontSize(Fs.CAPTION)
-                  .fontColor($r('sys.color.font_secondary'))
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .width('100%')
-              .padding(Sp.S)
-              .borderRadius(Radius.S)
-              .onClick(() => {
-                this.onDraftChange(`${c.name} `);
-                this.panel = '';
-              })
-            }
-          }, (c: CommandCandidate) => c.name)
+            }, (c: CommandCandidate) => c.name)
+          }
         }
+        .fadingEdge(true)
+        .height(180)
+        .width('100%')
+        .scrollBar(BarState.Auto)
       }
-      .fadingEdge(true)
-      .height(180)
       .width('100%')
-      .scrollBar(BarState.Auto)
+      .padding(Sp.S)
+      .borderRadius(Radius.M)
+      .backgroundColor($r('sys.color.background_secondary'))
+    }
+  }
+
+  /** 输入区的权限预设弹层（官方 PermissionSelect 语义） */
+  @Builder
+  permissionPanel() {
+    Column({ space: Sp.XS }) {
+      if (this.permissionPending.length > 0) {
+        this.permissionConfirm()
+      } else {
+        Text('权限模式')
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.font_tertiary'))
+          .width('100%')
+        ForEach(this.permissionOptions, (option: PermissionOption) => {
+          Column({ space: 2 }) {
+            Row({ space: Sp.S }) {
+              Text(permissionLabel(option.value, option.name))
+                .fontSize(Fs.SECONDARY)
+                .fontColor($r('sys.color.font_primary'))
+              if (option.value === this.permissionCurrent) {
+                Text('当前')
+                  .fontSize(Fs.CAPTION_XS)
+                  .fontColor($r('sys.color.brand'))
+              }
+            }
+            .width('100%')
+            if (option.description.length > 0) {
+              Text(option.description)
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_tertiary'))
+                .width('100%')
+            }
+          }
+          .width('100%')
+          .padding(Sp.S)
+          .borderRadius(Radius.S)
+          .backgroundColor(option.value === this.permissionCurrent
+            ? $r('sys.color.background_primary')
+            : $r('sys.color.background_secondary'))
+          .onClick(() => {
+            if (permissionNeedsConfirm(option.value)) {
+              this.permissionPending = option.value;
+              this.permissionAck = false;
+              return;
+            }
+            this.onSelectPermission(option.value);
+            this.panel = '';
+          })
+        }, (option: PermissionOption) => option.value)
+      }
     }
     .width('100%')
     .padding(Sp.S)
     .borderRadius(Radius.M)
     .backgroundColor($r('sys.color.background_secondary'))
+  }
+
+  /** 完全权限 / 自动审查的风险确认（勾选后才能点启用） */
+  @Builder
+  permissionConfirm() {
+    Column({ space: Sp.S }) {
+      Text(permissionConfirmCopy(this.permissionPending).title)
+        .fontSize(Fs.BODY)
+        .fontWeight(FontWeight.Medium)
+        .width('100%')
+      Text(permissionConfirmCopy(this.permissionPending).description)
+        .fontSize(Fs.CAPTION)
+        .fontColor($r('sys.color.font_secondary'))
+        .width('100%')
+      Row({ space: Sp.XS }) {
+        Checkbox({ name: 'permission-risk-ack' })
+          .select(this.permissionAck)
+          .onChange((checked: boolean) => {
+            this.permissionAck = checked;
+          })
+        Text(permissionConfirmCopy(this.permissionPending).ack)
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+          .layoutWeight(1)
+      }
+      .width('100%')
+      Row({ space: Sp.S }) {
+        Text(permissionConfirmCopy(this.permissionPending).cancel)
+          .fontSize(Fs.SECONDARY)
+          .fontColor($r('sys.color.brand'))
+          .onClick(() => {
+            this.permissionPending = '';
+            this.permissionAck = false;
+          })
+        Blank()
+        Text(permissionConfirmCopy(this.permissionPending).enable)
+          .fontSize(Fs.SECONDARY)
+          .fontColor(this.permissionAck ? $r('sys.color.alert') : $r('sys.color.font_tertiary'))
+          .enabled(this.permissionAck)
+          .onClick(() => {
+            if (!this.permissionAck) {
+              return;
+            }
+            const preset: string = this.permissionPending;
+            this.permissionPending = '';
+            this.permissionAck = false;
+            this.panel = '';
+            this.onSelectPermission(preset);
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
   }
 
   @Builder

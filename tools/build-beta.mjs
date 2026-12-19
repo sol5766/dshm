@@ -5,9 +5,9 @@
  * 纪律：
  *   1. 只在构建期间临时替换包名/Profile，结束后在 finally 中逐字恢复；
  *   2. 不接触正式 App ID、正式签名物料或设备数据；
- *   3. 口径与 AGC 完全一致：**只有两个交付面** —— `entry`(tablet+2in1)、`phone`(phone)，
- *      共享 `hostruntime`；默认一次 `assembleApp` 产出三端合一 .app，并另备 tablet / phone
- *      两个单入口安装目录供 hdc 侧载（本地安装器拒收 .app）；
+ *   3. 口径与 AGC 完全一致：**三个交付面** —— `entry`(2in1)、`tablet`(tablet)、`phone`(phone)，
+ *      共享 `hostruntime`；默认一次 `assembleApp` 产出三端合一 .app，并另备 2in1 / tablet / phone
+ *      三个单入口安装目录供 hdc 侧载（本地安装器拒收 .app）；
  *   4. debug 侧载保持正式权限面，不删任何权限。
  */
 import { spawnSync } from 'node:child_process';
@@ -54,7 +54,18 @@ const BETA_LABEL = 'DSHM beta';
  * DevEco 加密写进 build-profile），因此 beta 不再用旧 signing/debug 重签，直接沿用
  * hvigor（build-profile signingConfig）签名。
  */
-const BETA_PROFILE = join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b');
+function configuredBetaProfile() {
+  try {
+    const text = readFileSync(join(ROOT, 'build-profile.json5'), 'utf8');
+    const match = /"name"\s*:\s*"debug"[\s\S]{0,1200}?"profile"\s*:\s*"([^"]+)"/.exec(text);
+    if (match) {
+      const value = match[1];
+      return value.startsWith('/') ? value : join(ROOT, value.replace(/^\.\//, ''));
+    }
+  } catch { /* fall back below */ }
+  return join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b');
+}
+const BETA_PROFILE = configuredBetaProfile();
 /* 本机实际使用的 signingConfig Profile（beta 构建里按 signingConfig 覆盖）。 */
 let betaExpectedProfile = BETA_PROFILE;
 /*
@@ -133,11 +144,13 @@ function resignArtifact(file) {
  * 为后续能力预留）。JIT 是必需项。
  */
 const BETA_ACLS = [
+  'ohos.permission.ACCESS_USER_FULL_DISK',
   'ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE',
   'ohos.permission.CUSTOM_SANDBOX',
   'ohos.permission.READ_WRITE_DESKTOP_DIRECTORY',
   'ohos.permission.READ_PASTEBOARD',
   'ohos.permission.USE_FLOAT_BALL',
+  'ohos.permission.CONTROL_DEVICE',
 ];
 const BETA_ACL_JIT = 'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY';
 const argv = process.argv.slice(2);
@@ -150,14 +163,14 @@ const SIDELOAD_ONLY = flag('--sideload-only');
 const SKIP_CLEAN = flag('--skip-clean');
 const CORE_ARCHIVE_OVERRIDE = argOf('--core-archive');
 /* 【2026-11-08 两口径】Beta 与 AGC 看齐：不再有独立 pc 壳，也不再按端分 product。
-   固定单 product（entry tablet+2in1 / phone phone / hostruntime 共享），一次出三端合一包。
+   固定单 product（entry 2in1 / tablet tablet / phone phone / hostruntime 共享），一次出三端合一包。
    旧命令里的 `--combined-app` 仍接受（等价于默认行为）；`--pc-only` 明确拒绝。 */
 if (flag('--pc-only')) {
-  throw new Error('--pc-only 已废弃：2in1 由 entry 承载（entry=deviceTypes tablet+2in1），请直接构建默认三端包');
+  throw new Error('--pc-only 已废弃：2in1 由 entry 承载（entry=deviceTypes 2in1），请直接构建默认三端包');
 }
 const COMBINED_APP = true;
 checkBetaPermissionOptions(argv, process.env);
-const BUILD_IDENTITY = ['beta', BETA_BUNDLE, CORE_VERSION, 'fulldisk=0', 'jit=1'].join('|');
+const BUILD_IDENTITY = ['beta', BETA_BUNDLE, CORE_VERSION, 'fulldisk=1', 'jit=1'].join('|');
 const FORCE_CLEAN = flag('--clean');
 
 const TEXT_EDITS = [
@@ -531,11 +544,12 @@ try {
     const profile = json5.parse(read('build-profile.json5'));
     const base = profile.app.products[0];
     const moduleTarget = (name) => profile.modules.find((m) => m.name === name)?.targets?.[0];
-    const entryTarget = moduleTarget('entry');     // entry = tablet + 2in1（同一 HAP）
+    const entryTarget = moduleTarget('entry');     // entry = 2in1（PC）
+    const tabletTarget = moduleTarget('tablet');   // tablet = 平板
     const phoneTarget = moduleTarget('phone');     // phone = 手机
     const hostTarget = moduleTarget('hostruntime'); // 共享 HSP：三设备面
-    if (!entryTarget || !phoneTarget || !hostTarget) {
-      throw new Error('build-profile 缺少 entry / phone / hostruntime 模块 target');
+    if (!entryTarget || !tabletTarget || !phoneTarget || !hostTarget) {
+      throw new Error('build-profile 缺少 entry / tablet / phone / hostruntime 模块 target');
     }
     /* 单 product = AGC 的三端合一组合；不再有 pc product / pc 模块。
        历史 build-profile 若还残留 pc，这里直接剔除，保证 Beta 结构 == AGC。 */
@@ -546,6 +560,7 @@ try {
     profile.app.products = [combined];
     profile.modules = profile.modules.filter((module) => module.name !== 'pc');
     entryTarget.applyToProducts = ['default'];
+    tabletTarget.applyToProducts = ['default'];
     phoneTarget.applyToProducts = ['default'];
     hostTarget.applyToProducts = ['default'];
     const usedSigning = (profile.app.signingConfigs ?? []).find((item) => item.name === combined.signingConfig);
@@ -664,8 +679,8 @@ try {
   const staged = [appDst];
   /*
    * 侧载目录：每个目录恰好一个 entry HAP + 一个共享 HSP（本地安装器拒收 .app）。
-   * tablet 与 PC / 2in1 共用同一份 entry HAP —— 与 AGC 的
-   * entry=deviceTypes( tablet, 2in1 ) 完全一致；不再生成 pc 目录 / pc 模块。
+   * 2in1 / tablet / phone 三个目录各放各自独立 HAP —— 与 AGC 的
+   * entry=[2in1]、tablet=[tablet]、phone=[phone] 完全一致；不再生成 pc 目录 / pc 模块。
    */
   const targets = [
     /* 2026-11-27 三端拆分：2in1 与 tablet 各自独立 HAP，不再共用 entry 那一份。 */
@@ -691,7 +706,7 @@ try {
   writeFileSync(join(outDir, 'SHA256SUMS'), sums.join('\n') + '\n', 'utf8');
   /* 第17轮：把"本包与 AGC 的权限面差异"写在产物旁边（见 TEXT_EDITS 上方说明）。 */
   writeFileSync(join(outDir, 'PARITY.txt'), `# 本 beta 与 AGC 包的权限面对照（构建期实测，非估计）
-entry 20 / tablet 16 / phone 10 / hostruntime 0. JIT: entry and tablet only.
+entry 24 / tablet 17 / phone 11 / hostruntime 0. Full disk: entry/2in1 only. JIT: entry and tablet only.
 `, 'utf8');
   writeFileSync(join(outDir, 'README.txt'), `DSHM ${APP_VERSION} beta / ${APP_VERSION_CODE}
 
@@ -714,7 +729,7 @@ Side-load directories (local hdc / installer):
   phone:  手机（phone HAP）
 
 Label: ${BETA_LABEL}
-Permissions: entry 20, tablet 16, phone 10, hostruntime 0. Full disk is forbidden.
+Permissions: entry 24, tablet 17, phone 11, hostruntime 0. Full disk: entry/2in1 only.
 The ffmpeg/ffprobe toolchain is inside the entry HAP, not the shared HSP.
 
 Expected checks after cover-install:

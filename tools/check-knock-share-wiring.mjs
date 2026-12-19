@@ -10,7 +10,7 @@
  * 这些都不会让构建失败，所以必须由门禁守住。
  *
  * 判据（全部离线，读源码）：
- *   A 仅 PC 档注册：entry 的 `startKnockReceiver` 先判 `desktopForced`；phone 壳零引用。
+ *   A 仅 PC 档注册：entry 的 `startKnockReceiver` 先判 `desktopForced`（form=desktop）；phone 壳零引用。
  *   B 一窗一实例：按 `getWindowId()` 取本窗 id，经 `acquire(ctx, winId)` 取实例；
  *     注册表按 windowId 索引（`byWindow`）。
  *   C 能力面：宽集合必须含 `general.object` + `general.file`；窄回退保留四类。

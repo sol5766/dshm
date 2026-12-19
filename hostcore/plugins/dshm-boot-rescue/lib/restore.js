@@ -423,11 +423,29 @@ export async function inspectBackup(runtime, fileInput, options) {
   var skippedSessions = conflictResult.skippedSessions;
 
   // 磁盘空间预估（只读 statfs）
-  var freeBytes = await util.statfsFreeBytes(paths.home);
   // 不信任 manifest.stats：按 contents 声明逐项汇总，和 validateManifest 同口径。
   var neededBytes = fmt.summarizeManifestPayload(manifest).bytes;
-  if (freeBytes !== null && neededBytes > 0 && freeBytes < neededBytes * 2 + 32 * 1024 * 1024) {
-    warnings.push("磁盘剩余空间可能不足：需要约 " + fmt.formatBytes(neededBytes * 2) + "，可用 " + fmt.formatBytes(freeBytes));
+  /* 容量预检必须**阻断**，而不只是 warning：写到一半 ENOSPC 会触发回滚、
+   * 留下半成品。同时对 home 和每个工作区映射目标检查（工作区可能落在
+   * Download 等其他分区），无法读取 statfs 的目标按未知跳过。 */
+  var requiredWithMargin = neededBytes + 32 * 1024 * 1024;
+  var capacityTargets = [paths.home];
+  if (Array.isArray(mapping)) {
+    for (var mt = 0; mt < mapping.length; mt += 1) {
+      var mappedTo = mapping[mt] && typeof mapping[mt].to === 'string' ? mapping[mt].to : '';
+      if (mappedTo.length > 0 && capacityTargets.indexOf(mappedTo) < 0) capacityTargets.push(mappedTo);
+    }
+  }
+  for (var ct = 0; ct < capacityTargets.length; ct += 1) {
+    var freeBytes = await util.statfsFreeBytes(capacityTargets[ct]);
+    if (freeBytes !== null && neededBytes > 0 && freeBytes < requiredWithMargin) {
+      throw util.errorWithCode(
+        "INSUFFICIENT_SPACE",
+        "目标磁盘剩余空间不足：" + capacityTargets[ct] + " 需要约 " + fmt.formatBytes(requiredWithMargin)
+          + "（含 32MB 余量），可用 " + fmt.formatBytes(freeBytes),
+        507
+      );
+    }
   }
 
   var workspaceFiles = Array.isArray(manifest.contents.workspaceFiles) ? manifest.contents.workspaceFiles : [];

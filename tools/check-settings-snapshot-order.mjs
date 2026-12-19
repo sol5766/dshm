@@ -258,11 +258,14 @@ function buildApi(hubSource) {
   const names = SNAPSHOT_METHODS.map(([name]) => name).join(', ');
   return new Function(
     'SettingsWriteOutcome', 'SettingsDescribeOrder', 'projectSettingsEntries',
-    'projectCredentialRefs', 'projectCredentials', 'getBoolean', 'getNumber', 'friendlyFailure',
+    'projectCredentialRefs', 'projectCredentials', 'projectPermissionSettings',
+    'getBoolean', 'getNumber', 'friendlyFailure',
     'SETTINGS_CONFLICT', 'SETTINGS_REJECTED', 'SETTINGS_DESCRIBE_ENDPOINT',
     'SETTINGS_MUTATE_ENDPOINT', 'CREDENTIALS_DESCRIBE_ENDPOINT',
     `${body}\nreturn { ${names} };`)(
     OUTCOME, null, fakeSettingsEntries, fakeCredentialRefs, fakeCredentials,
+    /* main 1.2.0: applySettingsDescribe 同步投影 settings/permission；本门禁不测权限，给空态即可。 */
+    () => ({ present: false, revision: 0, writable: false, defaultPreset: '' }),
     fakeGetBoolean, fakeGetNumber, fakeFriendlyFailure, 'conflict', 'rejected',
     'settings/describe', 'settings/mutate', 'credentials/describe');
 }

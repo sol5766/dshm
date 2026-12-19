@@ -664,6 +664,60 @@ function wrapWorkerThreads(options) {
 /* ─────────────────────────── 组合入口 ─────────────────────────── */
 
 /**
+ * worker 线程里的 child_process.fork 兜底（反馈 #19）：worker 有独立的 module registry，
+ * 主线程的 execPath guard 不会传播进来。这里把嵌入式运行时的 fork 改到随包 Node；
+ * 非 appspawn 平台（桌面/Linux 开发）直接放行原 fork。
+ */
+function installExecPathForkGuard(log = NOOP) {
+  try {
+    if (process.env.DSHM_ALLOW_EXECPATH_SPAWN === '1') return false;
+    const selfExe = process.execPath;
+    if (path.basename(selfExe) !== 'appspawn') return false;
+    const cp = require('node:child_process');
+    const origFork = cp.fork;
+    if (typeof origFork !== 'function') return false;
+    const bundledNode = () => {
+      const configured = String(process.env.DSH_NODE || '').trim();
+      if (configured.length > 0 && fs.existsSync(configured)) return configured;
+      const sandbox = String(process.env.DSHM_SANDBOX_HOME || process.env.HOME || '').trim();
+      if (sandbox.length > 0) {
+        const candidate = path.join(sandbox, 'bin', 'node');
+        if (fs.existsSync(candidate)) return candidate;
+      }
+      return '';
+    };
+    cp.fork = function guardedFork(modulePath, args, options) {
+      let forkArgs = args;
+      let forkOptions = options;
+      if (!Array.isArray(forkArgs)) {
+        forkOptions = forkArgs;
+        forkArgs = [];
+      }
+      if (forkOptions === undefined || forkOptions === null || typeof forkOptions !== 'object') {
+        forkOptions = {};
+      }
+      const requested = forkOptions.execPath;
+      if (requested !== undefined && requested !== null && requested !== '' && requested !== selfExe) {
+        return origFork.apply(this, arguments);
+      }
+      const bundled = bundledNode();
+      if (bundled.length === 0) {
+        const err = new Error('嵌入式运行时禁止 fork(process.execPath)：未找到可用随包 Node');
+        err.code = 'EPERM';
+        throw err;
+      }
+      log(`worker execPath fork 兜底：fork 改用随包 Node ${bundled}`);
+      return origFork.call(this, modulePath, forkArgs, Object.assign({}, forkOptions, { execPath: bundled }));
+    };
+    try { require('node:module').syncBuiltinESMExports(); } catch (e) { /* 老版本无此 API */ }
+    return true;
+  } catch (e) {
+    log(`worker execPath fork 兜底安装失败（不阻塞）：${e && e.message}`);
+    return false;
+  }
+}
+
+/**
  * worker 线程启动时的完整补齐（由 worker-bootstrap.cjs 调用，早于 worker 入口模块）。
  * 顺序有讲究：先封 http 惰性 getter（否则任何一次 http 触碰都可能先把 undici 拉起来），
  * 再装 require-builtin（worker 的第一个 import 就要它），然后才是 fetch / undici
@@ -680,6 +734,7 @@ function installWorkerEnvironment(log = NOOP, options = {}) {
     internalUndici: installInternalUndiciShim(log),
     fetch: installJitlessFetch(log),
     undiciHook: installUndiciNameHook(log),
+    forkGuard: installExecPathForkGuard(log),
     nestedWorkers: wrapWorkerThreads({ preloadPath: __filename.replace(/jitless-env\.cjs$/, 'worker-bootstrap.cjs'), log }),
   };
   log(`worker 线程 jitless 补齐完成：${JSON.stringify(results)}`);

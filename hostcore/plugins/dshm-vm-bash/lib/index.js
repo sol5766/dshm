@@ -127,14 +127,12 @@ export function hostSpawnProbe() {
   return spawnProbeOk();
 }
 
-/** 设备事实已选择宿主原生执行路线（2in1 / PC / Edge desktop）。 */
+/** 设备事实已选择宿主原生执行路线（仅 2in1 / PC 形态的 entry 安装包）。 */
 export function nativeExecutionOnly(env = process.env) {
   const policy = String(env.DSHM_NATIVE_TERMINAL_ONLY ?? '').trim();
   if (policy === '0' || policy === '1') return policy === '1';
   // Older hosts did not always send a terminal policy.
-  if (String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop') return true;
-  const model = String(env.DSHM_DEVICE_MODEL || '').trim().toUpperCase();
-  return model.includes('QXS-');
+  return String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
 }
 
 /**

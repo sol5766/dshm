@@ -1,5 +1,5 @@
 /**
- * 「关于」面板（顶栏三点菜单 → 版本信息 / 开源组件声明）。
+ * 账号菜单 → 关于DSHM。默认展示版本信息，可切换至开源组件声明。
  *
  * ── 它显示什么（上架规范口径）──────────────────────────────────────────────
  *   入口一「版本信息」：应用版本 / 包名 / 构建模式 / dsh 核心版本、上游归属、技术支持；
@@ -13,31 +13,11 @@
  * 源码侧与**已出包件**两处原生库的并集），并对"没登记许可证的随包库"直接判失败。
  * 所以这份清单不会漂移成"及其依赖"这种模糊描述。
  *
- * ── 为什么是两个入口、清单为什么分组 ──────────────────────────────────────
- * 2026-11-11 用户要求：`关于` 从「应用」菜单拎出来独立成菜单（版本信息 / 开源组件声明
- * 两个子项），且"DSH 相关组件精简一点，太多了"。同日再次裁决：两个子项**各自单页**，
- * 面板内不再做页签并列 —— 点哪个入口就只显示那一页（`initialTab` 只读）。
  * npm 662 条里 340 条是 `@deepseek-ai/*` ⇒ 真正的第三方库被淹没。上游核心组件
  * 单独成组、默认收起（可展开、可逐条核对），其余第三方仍平铺。
  * 合规口径不变：**所有**第三方库仍完整列出，只是默认收起一组。
  *
- * ── 视觉口径（2026-12-08 晚第五次收口：实底卡，可读性优先）─────────────────
- * 【当天两轮】上午曾按"沉浸光感"给面板挂 THICK 材质（uiMaterial），真机反馈**太透、
- * 字看不清**（自绘 Column 没有 AlertDialog 那层系统底衬，材质透出 Web 内容压不住字）；
- * 按用户裁决回退为**实底卡**——即原「版本声明」页样式：96% 白（深色外观给 96% 深灰
- * `#F71C1C1E`）+ `backdropBlur(12)` + 1px 描边 + 阴影，底实字清。
- * 保留当天的两项改进：①深浅**跟随应用外观**（`themeDark` 由父组件按 `themeMode`
- * 传入，深色外观给深色卡与深色文字；不走系统 colorMode）；②鸿蒙化排版（圆角 24、
- * 圆形「×」关闭钮、版本信息五项归组圆角卡）。
- * 仍然**不用** `backgroundBlurStyle`/`sys.color.*`：两者按系统 colorMode 取色，
- * 与"跟随应用外观"口径不一致。
- * 【2026-12-09 机制化】双套色板已上移 HarmonyTheme 的 appearance 色层
- * （`HarmonyAppColor`，随 themeDark 取色）——例外成为机制，文件内自建色板与
- * 38 处 token-exempt 豁免清零；视觉与 2026-12-08 收口版完全一致
- * （见《DSHM-自定义功能界面鸿蒙化与UI统一规划-20261209》P0-3）。
- * 内容一律靠左上：`Scroll.align(Alignment.TopStart)`（默认是 Center，内容短时会居中）
- * + `Column.alignItems(Start)`；版本页内容少，下方留白，不单独缩小整卡。
- *
+ * 由系统居中 Sheet 承载，标题固定，版本信息和完整声明独立滚动。
  * @module AboutPanel
  */
 import { Fs, HarmonyAppColor, Sp } from 'appstate';
@@ -50,6 +30,11 @@ const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-ABOUT';
 
 /** 组件行（npm / ohpm / 原生库共用）。 */
+interface SupportLink {
+  label: string;
+  url: string;
+}
+
 interface OssRow {
   name: string;
   version: string;
@@ -60,8 +45,7 @@ interface OssRow {
 export struct AboutPanel {
   /** 当前运行的 dsh 核心版本（父组件从 cores 目录读到）。 */
   @Prop coreVersion: string = '';
-  /** 打开时定位的页签：`version`（版本信息）/ `oss`（开源组件声明）。 */
-  @Prop initialTab: string = 'version';
+  @State private showLicenses: boolean = false;
   /** 应用当前是否深色外观（父组件按 `themeMode` 传入）——决定材质深浅与回退底色。 */
   @Prop themeDark: boolean = false;
   /** 关闭回调（父组件把 `aboutOpen` 置假）。 */
@@ -71,7 +55,7 @@ export struct AboutPanel {
   /** 上游核心组件（`@deepseek-ai/*`）是否展开 —— 默认收起，避免 340 行把页面压满。 */
   @State private upstreamExpanded: boolean = false;
 
-  @State private ready: boolean = false;
+  private scroller: Scroller = new Scroller();
   /* 版本三项由本组件自读（`bundleManager.getBundleInfoForSelfSync`）——
      与 `platform/readAppVersionText()` 同一个来源，读不到就显示 `—`。 */
   @State private appVersion: string = '';
@@ -89,7 +73,8 @@ export struct AboutPanel {
   @State private upstreamRows: string[] = [];
   @State private copyleftRows: string[] = [];
   @State private selfLibsLine: string = '';
-  @State private supportRows: string[] = [];
+  @State private links: SupportLink[] = [];
+  onLink: (url: string) => void = (_url: string): void => {};
 
   /*
    * ── 深浅两套文字/底色（2026-12-08 引入；2026-12-09 上移机制化）────────────
@@ -136,7 +121,7 @@ export struct AboutPanel {
       /* 版本信息：与 `platform/readAppVersionText()` 同源（bundleManager），读不到就留空显示 `—`。 */
       try {
         const info: bundleManager.BundleInfo = bundleManager.getBundleInfoForSelfSync(
-          bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+          bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
         this.appVersion = `${info.versionName} (${info.versionCode})`;
         this.bundleName = info.name;
         this.buildMode = info.appInfo.debug ? 'debug（调试）' : 'release（发布）';
@@ -215,20 +200,19 @@ export struct AboutPanel {
         const fb = support['feedback'] as string;
         const docs = support['docs'] as string;
         const pv = support['privacy'] as string;
-        const rows: string[] = [];
+        const rows: SupportLink[] = [];
         if (fb !== null && fb !== undefined && fb.length > 0) {
-          rows.push(`问题反馈：${fb}`);
+          rows.push({ label: '问题反馈', url: fb });
         }
         if (docs !== null && docs !== undefined && docs.length > 0) {
-          rows.push(`官方文档：${docs}`);
+          rows.push({ label: '官方文档', url: docs });
         }
         if (pv !== null && pv !== undefined && pv.length > 0) {
-          rows.push(`隐私政策：${pv}`);
+          rows.push({ label: '隐私政策', url: pv });
         }
-        this.supportRows = rows;
+        this.links = rows;
       }
 
-      this.ready = true;
       hilog.info(DOMAIN, TAG, '开源声明已载入：npm %{public}d / 原生库 %{public}d / 运行时 %{public}d',
         this.npmRows.length, this.nativeRows.length, this.runtimeRows.length);
     } catch (err) {
@@ -313,14 +297,15 @@ export struct AboutPanel {
       Text(label)
         .fontSize(Fs.CAPTION) /* was 12 */
         .fontColor(this.txtSecondary())
-        .width(96)
+        .width(78)
       Text(value.length > 0 ? value : '—')
         .fontSize(Fs.CAPTION) /* was 12 */
         .fontColor(this.txtPrimary())
+        .textAlign(TextAlign.End)
         .layoutWeight(1)
     }
     .width('100%')
-    .padding({ top: 6, bottom: 6 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+    .padding({ top: Sp.S, bottom: Sp.S })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
   }
 
   @Builder
@@ -351,34 +336,39 @@ export struct AboutPanel {
     .width('100%')
   }
 
-  /** 面板内容（标题栏 + 滚动正文）——材质分支与纯色回退分支共用，保证两页"是同一个面板"。 */
   @Builder
-  private PanelBody() {
-    // 顶栏：标题 + 圆形关闭钮
-    Row() {
-      Text('关于')
-        .fontSize(17)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.txtPrimary())
+  private Header() {
+    Row({ space: Sp.S }) {
+      if (this.showLicenses) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(Fs.TITLE_M).fontColor([this.txtPrimary()])
+        }
+        .width(36).height(36).backgroundColor(this.groupBg())
+        .accessibilityText('返回关于DSHM')
+        .onClick((): void => { this.switchPage(false); })
+      }
+      Text(this.showLicenses ? '开源组件声明' : '关于DSHM')
+        .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Bold).fontColor(this.txtPrimary())
         .layoutWeight(1)
-      /* 鸿蒙化（2026-12-08）：文字「关闭」钮改系统弹窗惯例的圆形「×」，占位更小。 */
-      Button('×')
-        .fontSize(14)  // token-exempt: 关闭钮符号字号（系统弹窗关闭态符号，无对应 token）
-        .fontWeight(FontWeight.Medium)
-        .width(30)
-        .height(30)
-        .borderRadius(15)  // token-exempt: 圆形关闭钮几何（宽高 30 的正圆）
-        .backgroundColor(this.groupBg())
-        .fontColor(this.txtPrimary())
-        .onClick((): void => {
-          this.onClose();
-        })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark')).fontSize(Fs.TITLE_M).fontColor([this.txtPrimary()])
+      }
+      .width(36).height(36).backgroundColor(this.groupBg())
+      .accessibilityText('关闭')
+      .onClick((): void => { this.onClose(); })
     }
     .width('100%')
-    .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: 10 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+    .padding({ left: Sp.L, right: Sp.M, top: Sp.M, bottom: Sp.S })
+  }
 
-    Divider().color(this.dividerColor())
+  private switchPage(licenses: boolean): void {
+    this.scroller.scrollEdge(Edge.Top);
+    this.showLicenses = licenses;
+  }
 
+  @Builder
+  private PanelBody() {
+    this.Header()
     if (this.loadError.length > 0) {
       Text(this.loadError)
         .fontSize(Fs.CAPTION) /* was 12 */
@@ -387,25 +377,51 @@ export struct AboutPanel {
         .padding(12)
     }
 
-    Scroll() {
+    Scroll(this.scroller) {
       Column() {
-        if (this.initialTab === 'version') {
-          this.SectionTitle('版本信息', '')
-          /*
-           * 鸿蒙化（2026-12-08）：五项版本信息归组为圆角分组卡（类系统设置列表），
-           * 行距同步放宽（6vp），替代原先的裸平铺。
-           */
-          Column() {
-            this.KeyValueRow('应用', 'DSHM（HarmonyOS 客户端）')
-            this.KeyValueRow('应用版本', this.appVersion)
-            this.KeyValueRow('包名', this.bundleName)
-            this.KeyValueRow('构建模式', this.buildMode)
-            this.KeyValueRow('dsh 核心版本', this.coreVersion)
+        if (!this.showLicenses) {
+          Column({ space: Sp.XS }) {
+            Image($r('app.media.logo_dark')).width(64).height(64).objectFit(ImageFit.Contain)
+            Text('DSHM').fontSize(Fs.TITLE_L).fontWeight(FontWeight.Bold).fontColor(this.txtPrimary())
+            Text(this.appVersion).fontSize(Fs.CAPTION).fontColor(this.txtSecondary())
           }
           .width('100%')
-          .borderRadius(12)  // token-exempt: 分组卡圆角（类系统设置列表分组）
-          .backgroundColor(this.groupBg())
+          .padding({ bottom: Sp.L })
+          Column() {
+            this.KeyValueRow('核心版本', this.coreVersion)
+            Divider().color(this.dividerColor())
+            this.KeyValueRow('构建模式', this.buildMode)
+            Divider().color(this.dividerColor())
+            this.KeyValueRow('包名', this.bundleName)
+          }
+          .width('100%').borderRadius(16).backgroundColor(this.groupBg())
           .padding({ left: Sp.M, right: Sp.M, top: Sp.XS, bottom: Sp.XS })
+
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: Sp.S }) {
+              SymbolGlyph($r('sys.symbol.doc_text')).fontSize(Fs.TITLE_M).fontColor([this.txtPrimary()])
+              Text('开源组件声明').fontSize(Fs.BODY).fontColor(this.txtPrimary()).layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(Fs.CAPTION).fontColor([this.txtSecondary()])
+            }
+            .width('100%').padding({ left: Sp.M, right: Sp.M })
+          }
+          .width('100%').height(48).borderRadius(16).backgroundColor(this.groupBg())
+          .margin({ top: Sp.M })
+          .onClick((): void => { this.switchPage(true); })
+
+          Row() {
+            ForEach(this.links, (link: SupportLink) => {
+              Button(link.label, { type: ButtonType.Capsule })
+                .backgroundColor(Color.Transparent)
+                .fontColor(this.txtPrimary())
+                .fontSize(Fs.CAPTION)
+                .padding({ left: Sp.S, right: Sp.S })
+                .height(36)
+                .onClick((): void => { this.onLink(link.url); })
+            }, (link: SupportLink) => link.url)
+          }
+          .width('100%').justifyContent(FlexAlign.SpaceEvenly).margin({ top: Sp.S })
+        } else {
           if (this.upstreamLine.length > 0) {
             Text(this.upstreamLine)
               .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
@@ -413,16 +429,6 @@ export struct AboutPanel {
               .width('100%')
               .padding({ top: Sp.S })
           }
-
-          this.SectionTitle('技术支持', '')
-          Column() {
-            this.PlainList(this.supportRows)
-          }
-          .width('100%')
-          .borderRadius(12)  // token-exempt: 分组卡圆角（类系统设置列表分组）
-          .backgroundColor(this.groupBg())
-          .padding({ left: Sp.M, right: Sp.M, top: Sp.XS, bottom: Sp.XS })
-
           /*
            * 【措辞必须避让品牌红线】本仓 `check-brand-surface` 规定**用户可见文案**不得出现
            * 上游产品名（那属于上游，不是我们的品牌面）。商标归属声明
@@ -435,9 +441,6 @@ export struct AboutPanel {
             .fontColor(this.txtSecondary())
             .width('100%')
             .padding({ top: 10, bottom: 18 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
-        } else {
-          this.SectionTitle('开源组件声明',
-            '逐条列出随包第三方开源库与其许可证；本页清单由构建期脚本从实际随包内容生成')
           if (this.summaryRows.length > 0) {
             Text('许可证分布（核心树 npm 依赖）')
               .fontSize(Fs.CAPTION) /* was 12 */
@@ -553,46 +556,8 @@ export struct AboutPanel {
   }
 
   build() {
-    Stack() {
-      /*
-       * 遮罩：**完全透明**，只用来接"点外面关闭"。
-       * 【2026-11-11 用户反馈「子菜单呼出后 web 背景就有点黑，背景不要做其他的变化」】
-       * 原来是 30% 黑（#4D000000），整块 Web 被压暗一档；现在不压暗、不加模糊，
-       * 背景保持原样，面板靠自身实底 + 描边 + 阴影区分层级。
-       */
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(Color.Transparent)  // 遮罩完全透明——只接点击，不改变背景观感
-        .onClick((): void => {
-          this.onClose();
-        })
-      /*
-       * 【2026-12-08 晚第五次收口：材质实测过透 → 回退实底卡，可读性优先】
-       * 上午的沉浸光感版（THICK 材质）真机反馈"太透了，字都看不清"——
-       * 材质在自绘 Column 上没有 AlertDialog 那层系统底衬，透出 Web 内容压不住字。
-       * 按用户裁决回退为**实底卡**（即原「版本声明」页样式）：96% 白（深色外观给
-       * 96% 深灰 `#F71C1C1E`）+ `backdropBlur(12)` + 1px 描边 + 阴影——底实字清。
-       * 保留：深浅跟随应用外观（`themeDark`，来自 Web 外观桥）、鸿蒙化排版
-       * （圆角 24、圆形「×」关闭钮、版本信息归组卡）。
-       * **不用** `backgroundBlurStyle`/`sys.color.*`：两者按系统 colorMode 取色，
-       * 与本面板"跟随应用外观"的口径不一致。
-       */
-      Column() {
-        this.PanelBody()
-      }
-      .width('92%')
-      .height('72%')
-      .constraintSize({ maxWidth: 560 })
-      .borderRadius(24)  // token-exempt: 鸿蒙弹窗圆角（两页统一的容器圆角）
-      .backgroundColor(HarmonyAppColor.surface(this.themeDark))
-      .backdropBlur(12)
-      .border({
-        width: 1,
-        color: HarmonyAppColor.surfaceBorder(this.themeDark)
-      })  // 压住模糊在圆角处的暗边
-      .shadow({ radius: 28, color: HarmonyAppColor.shadow(), offsetY: 10 })  // 层级投影（实底卡无材质自带投影，须显式给）
-      .clip(true)
+    Column() {
+      this.PanelBody()
     }
     .width('100%')
     .height('100%')

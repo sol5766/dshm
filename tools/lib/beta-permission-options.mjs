@@ -3,6 +3,6 @@ export function checkBetaPermissionOptions(argv, env) {
     throw new Error('Legacy empty-ACL Beta upgrade mode is unsupported with the current signing profile');
   }
   if (argv.includes('--with-full-disk') || argv.includes('--no-jit-perm')) {
-    throw new Error('Fixed permissions: FULL_DISK is forbidden and JIT is required on PC/tablet');
+    throw new Error('Fixed permissions: full disk is declared in entry/2in1 source; JIT is required on PC/tablet');
   }
 }
