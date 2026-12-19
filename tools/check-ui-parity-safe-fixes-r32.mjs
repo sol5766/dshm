@@ -225,6 +225,8 @@ export function judge(data) {
   need('NAV', alignFn.length > 0 && alignFn.includes('const selected: number = this.desktopNavSelectedIndex();') &&
     !alignFn.includes('this.sections.findIndex'),
     'alignNavRail 仍只查官方 sections（第三方分区选中时不滚动）');
+  need('NAV', cellFn.includes("requestFocus('desktopSettingsSection-' + id)") &&
+    cellFn.includes(".key('desktopSettingsSection-' + id)"), '插件菜单关闭后应恢复到点击的导航行');
   need('NAV', cellFn.length > 0 &&
     cellFn.includes('.onFocus((): void => { this.desktopNavScroller.scrollToIndex(this.desktopNavRowIndex(id, index), false, ScrollAlign.AUTO); })') &&
     !cellFn.includes('scrollToIndex(index, false'),
@@ -289,9 +291,12 @@ export function judge(data) {
 }
 
 function verifyNavResize(source) {
+  const cell = slice(source, 'private desktopNavCell(', '\n  }');
+  const click = slice(cell, '.onClick((): void => {', '\n      })');
+  const handler = click.slice(click.indexOf('{') + 1, click.lastIndexOf('}'));
   const methods = ['desktopNavPluginRowIndex', 'desktopNavSelectedIndex', 'desktopNavRowIndex', 'alignNavRail', 'applySettingsPoolCommand']
     .map(name => slice(source, 'private ' + name + '(', '\n  }')).join('\n');
-  const Nav = runInNewContext(stripTypeScriptTypes('(class Nav { ' + methods + ' })'),
+  const Nav = runInNewContext(stripTypeScriptTypes('(class Nav { ' + methods + ' click(id: string) {' + handler + '} })'),
     { ScrollAlign: { AUTO: 'auto' }, parseSettingsSurfacePoolCommand: signal => signal });
   const nav = new Nav();
   const calls = [];
@@ -329,6 +334,15 @@ function verifyNavResize(source) {
   nav.applySettingsPoolCommand();
   nav.poolCommandSignal = { serial: 3, section: 'plugin:first' };
   nav.applySettingsPoolCommand();
+  const targets = [];
+  nav.getUIContext = () => ({ getFocusController: () => ({ requestFocus: key => targets.push(key) }) });
+  nav.click('general');
+  nav.click('plugin:last');
+  assert.deepEqual(targets, ['desktopSettingsSection-plugin:last']);
+  assert.equal(nav.section, 'plugin:last');
+  nav.getUIContext = () => { throw Error('window closing'); };
+  nav.click('plugin:first');
+  assert.equal(nav.section, 'plugin:first');
   assert.deepEqual(calls, [3, 3, 3, 2, 2, 1, 0, 3, 3].map(index => [index, false, 'auto']));
 }
 
@@ -382,6 +396,11 @@ function selfTest(data) {
       mutate: (d) => ({ ...d, index: replaceOnce(d.index,
         '.focusBox(desktopFocusBox()).focusOnTouch(false).key(\'desktopSettingsClose\')',
         '.focusOnTouch(false).key(\'desktopSettingsClose\')') }),
+    },
+    {
+      name: '插件导航焦点回退到第一行',
+      expect: /\[NAV\]/,
+      mutate: d => ({ ...d, pane: replaceOnce(d.pane, "requestFocus('desktopSettingsSection-' + id)", "requestFocus('desktopSettingsSection-general')") }),
     },
     {
       name: '旧错索引：desktopNavCell onFocus 回 scrollToIndex(index)',

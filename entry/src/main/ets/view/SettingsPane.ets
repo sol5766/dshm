@@ -2219,6 +2219,10 @@ export struct SettingsPane {
       .onFocus((): void => { this.desktopNavScroller.scrollToIndex(this.desktopNavRowIndex(id, index), false, ScrollAlign.AUTO); })
       .onClick((): void => {
         // R25-2：点击即置惰性闩（早于宿主回写 section），首次进入常驻原版面不闪空帧。
+        // 插件菜单关闭时系统恢复上一个焦点，保留点击行以免导航滚回通用。
+        if (this.pluginSectionIdOf(id).length > 0) {
+          try { this.getUIContext().getFocusController().requestFocus('desktopSettingsSection-' + id); } catch (_) {}
+        }
         this.notePluginSectionSelected(id);
         this.onSelectSection(id);
       })

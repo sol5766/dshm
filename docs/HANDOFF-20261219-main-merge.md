@@ -195,3 +195,9 @@
 - 独立平板 QA 覆盖安装保留用户数据。第一轮 Hooks 草稿从 completed 选到空值“全部原因”，取消后 0 条，未保存、未执行。首轮截图发现选择框直角且无箭头，改为约束宽度并在材质之后应用圆角。第二轮同一窗口验证箭头和圆角，点击箭头打开菜单，web 选项已勾选。裁剪图中间采样 RGB(53,54,56)，与 design-platform.css 深色 layer3 一致。关闭菜单后左侧导航曾回到顶部，右侧仍是 Hooks，原因待定位。
 - DevEco ArkTS 两文件 0 错误、132 警告。31 项相关门禁通过，动作门禁 29 个变异与焦点门禁 87 个变异、插件 follow-up 5 自检通过。default 和 tablet 调试构建、三端清单检查通过，phone 沿用既有产物。未做全量逐屏比对、物理旋转或 PC 发布授权检查。Web 搜索分区本轮只做源码和门禁比对。
 - 本机证据在 dist/acceptance/20261219-r88/，含 empty-detail.png、settled-detail.png、finalmenu-s.png、related.txt、update2.log 和 artifacts.log。
+
+## R89 修复第三方设置菜单关闭后导航回顶（2026-12-19）
+
+- R88 遗留已复现。只调整选择框触摸焦点没有效果，设备焦点树显示收起菜单后焦点回到 settings.general。撤回该尝试。在 SettingsPane 点击第三方分区时以导航行的 key 请求焦点，保留原有按键滚动、官方分区与点击处理。窗口关闭导致焦点请求异常时仍执行分区选择。
+- 平板独立 QA 实测从通用进入原包 dsh-hooks，打开 profile 菜单并点空白关闭，Hooks 导航项保留在可视区域，焦点树仍指向 dsh-hooks。Tab 激活键盘导航后，上下键焦点依次移至 DevEco Code 和 Hooks。没有保存或执行 Hook。见本地 dist/acceptance/20261219-r89/focus.txt 及 fix/ 下的 fromGeneral-s.png、menu-s.png、after-s.png、end.txt、tab-2012.txt 与 tab-2013.txt。
+- R32 增加点击方法回放及错误目标变异。R51 限定每个按钮检查范围，避免后续构建器的字号掩盖当前按钮错误。两项自检各检出 18、21 个变异。64 项相关检查通过，DevEco 静态检查 0 错误、637 警告，default 和 tablet 调试构建通过，三端清单检查通过，phone 沿用既有包。QA 身份已恢复。

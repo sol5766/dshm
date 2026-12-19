@@ -19,7 +19,7 @@
  *   A11Y         每个控件行/交互控件都有 accessibilityText/Description；根行 accessibilityGroup；
  *                secret 值不进读屏文本；装饰图标 accessibilityLevel('no')。
  *   BUTTON       所有 Button 均为 ButtonType.Normal + 显式 height/fontSize/borderRadius(Radius.M|S)
- *                + desktopFocusBox()+focusOnTouch(false)+accessibilityText；md=36/14、sm=28/13。
+ *                + desktopFocusBox()+focusOnTouch(false)+accessibilityText；md=36/14、sm=28/12。
  *   SCOPE        三文件无 hostcore / javaScriptProxy / WebView / fetch / 定时器 / eval；
  *                仅白名单 import；未接入 SettingsPane / DesktopWorkspace / DesktopNativePluginSurface。
  *   DEFAULT      `COMPAT_UI_MIRROR_DEFAULT_ENABLED = false`；mirrorEnabled 默认取该常量；
@@ -202,7 +202,9 @@ function buttonWindows(code) {
   while ((m = re.exec(code)) !== null) starts.push(m.index);
   for (let i = 0; i < starts.length; i++) {
     const end = i + 1 < starts.length ? starts[i + 1] : Math.min(code.length, starts[i] + 1800);
-    out.push(code.slice(starts[i], end));
+    // A later builder's input or label must not satisfy this button's checks.
+    const builderEnd = code.indexOf('\n  }\n', starts[i]);
+    out.push(code.slice(starts[i], builderEnd < 0 ? end : Math.min(end, builderEnd)));
   }
   return out;
 }
@@ -522,6 +524,7 @@ export function judge(data) {
   if (allButtons.length < 7) fails.push(`[BUTTON] 预期至少 7 个 Normal 按钮（当前 ${allButtons.length}）`);
   for (let i = 0; i < allButtons.length; i++) {
     const w = allButtons[i];
+    const menu = w.includes('.bindMenu(desktopSettingsChoiceMenu(');
     for (const [needle, label] of [
       ['ButtonType.Normal', 'ButtonType.Normal'],
       ['ButtonStyleMode.', 'ButtonStyleMode'],
@@ -538,8 +541,9 @@ export function judge(data) {
     if (!/\.height\((36|28|34)\)/.test(w)) {
       fails.push(`[BUTTON] 第 ${i + 1} 个 Button 高度必须为 36(md)|28(sm)|34(select)`);
     }
-    if (!/\.fontSize\(Fs\.(SECONDARY|COMPACT)\)/.test(w)) {
-      fails.push(`[BUTTON] 第 ${i + 1} 个 Button 字号必须为 Fs.SECONDARY(md)|Fs.COMPACT(sm/select)`);
+    const size = w.includes('.height(28)') ? 'CAPTION' : menu ? 'COMPACT' : 'SECONDARY';
+    if (!w.includes('.fontSize(Fs.' + size + ')')) {
+      fails.push('[BUTTON] 第 ' + (i + 1) + ' 个 Button 字号必须为 Fs.' + size);
     }
     if (w.includes('.height(34)') && (!w.includes('.borderRadius(Radius.M)') || !w.includes('.fontSize(Fs.COMPACT)'))) {
       fails.push(`[BUTTON] 第 ${i + 1} 个 Button（选择器 34）须配 Radius.M + Fs.COMPACT`);
@@ -708,6 +712,11 @@ function selfTest() {
           'return this.description;\n  }',
           'return this.description + this.textValue;\n  }');
       },
+    },
+    {
+      name: 'BUTTON 小号链接回退到 13',
+      expect: '[BUTTON]',
+      mutate: d => { d.view = d.view.replace('.height(28)\n      .fontSize(Fs.CAPTION)', '.height(28)\n      .fontSize(Fs.COMPACT)'); }
     },
     {
       name: 'BUTTON 改为 Capsule 按钮',
