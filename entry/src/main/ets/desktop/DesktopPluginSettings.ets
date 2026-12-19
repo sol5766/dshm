@@ -1263,7 +1263,7 @@ export struct DesktopPluginSettings {
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('pluginSettingProviderRetry-' + field).height(28).padding({ left: 10, right: 10 })
             .borderRadius(Radius.S).fontSize(Fs.CAPTION)
-            .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(!this.saving)
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).enabled(!this.saving)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.readProviders(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')

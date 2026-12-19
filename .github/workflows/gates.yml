@@ -3193,6 +3193,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-sync-engine.mjs
 
-      - name: 门禁 · check-tar-extract（tar 解压路径穿越 / 符号链接等安全用例）
-        if: ${{ !cancelled() }}
-        run: node tools/check-tar-extract.mjs
+- name: 门禁 · check-tar-extract（tar 解压路径穿越 / 符号链接等安全用例）
+  if: ${{ !cancelled() }}
+  run: node tools/check-tar-extract.mjs
+
+- name: 门禁 · check-ui-last-outline-r66（最后两处旧 workspace_border 描边清零）
+  if: ${{ !cancelled() }}
+  run: node tools/check-ui-last-outline-r66.mjs
+
+- name: 自检 · check-ui-last-outline-r66（17 条变异臂逐条判红）
+  if: ${{ !cancelled() }}
+  run: node tools/check-ui-last-outline-r66.mjs --self-test

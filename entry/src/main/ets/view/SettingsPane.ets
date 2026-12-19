@@ -2004,7 +2004,7 @@ export struct SettingsPane {
       Button($r('app.string.settings_compatibility_default'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key('desktopSettingsMakeWebDefault').height(36).fontSize(Fs.SECONDARY)
         .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-        .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .fontColor($r('sys.color.font_primary'))
         .enabled(this.onOpenWebCompatibility !== undefined)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
