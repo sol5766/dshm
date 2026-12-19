@@ -733,6 +733,37 @@ function checkRuntime(texts, problems) {
   expect(problems, 'ARRAY', limitReached.ok === false && limitReached.message.includes('最多'), 'array upper limit rejected');
 
   // 行投影：数组/嵌套/未知键通知
+  // Row actions receive the item path. Use the actual callback expressions, not hand-built parent paths.
+  for (const [item, path] of [[tags, ['0']], [entries, ['0']], [matrix, ['0']], [matrix, ['0', '0']]]) {
+    const row = editorApi.pluginStructEditorRows(item, item.rawJson)
+      .find(r => r.kind === 'array-item' && r.pathKey === JSON.stringify(path));
+    expect(problems, 'ARRAY', row?.index === 0 && row.canMoveDown && !row.canMoveUp, 'missing array controls: ' + path);
+    if (!row) continue;
+    const getList = json => path.slice(0, -1).reduce((a, key) => a[key], JSON.parse(json));
+    const before = getList(item.rawJson);
+    for (const [op, expected] of [['Move', [before[1], before[0]]], ['Remove', [before[1]]],
+      ['Duplicate', [before[0], before[0], before[1]]]]) {
+      const prefix = 'this.applyResult(pluginStructArray' + op + '(';
+      const line = texts.editor.split('\n').find(l => l.includes(prefix) && !l.includes('row.index, -1)'));
+      const expr = line?.trim().slice('this.applyResult('.length, -2);
+      const run = new Function('pluginStructArray' + op, 'row', 'return ' + expr);
+      const result = run.call({ item, draftJson: item.rawJson }, editorApi['pluginStructArray' + op], row);
+      expect(problems, 'ARRAY', result.ok && JSON.stringify(getList(result.json)) === JSON.stringify(expected),
+        'wrong UI action path: ' + op + ' ' + path);
+    }
+  }
+  const addHistory = editorApi.pluginStructArrayAdd(entries, entries.rawJson, ['0', 'history']);
+  expect(problems, 'ARRAY', addHistory.ok && JSON.parse(addHistory.json)[0].history.length === 1 &&
+    JSON.parse(addHistory.json)[0].legacy.x === 1, 'create declared optional array on first add');
+  expect(problems, 'ARRAY', !editorApi.pluginStructArrayAdd(entries, entries.rawJson, ['7', 'history']).ok,
+    'do not create missing array parents');
+  const wrongType = JSON.parse(entries.rawJson);
+  wrongType[0].history = 'keep';
+  expect(problems, 'ARRAY', !editorApi.pluginStructArrayAdd(entries, JSON.stringify(wrongType), ['0', 'history']).ok,
+    'never overwrite malformed arrays');
+  expect(problems, 'ROWS', texts.editor.includes('this.rowsRevision++') &&
+    texts.editor.includes('row.key + \':\' + this.rowsRevision') && !texts.editor.includes('=> row.key)'),
+    'ForEach must refresh unchanged paths after editing or discarding');
   const rows = editorApi.pluginStructEditorRows(entries, entriesInit.json);
   const kinds = rows.map((r) => r.kind);
   expect(problems, 'UNKNOWN_KEY', kinds.includes('array-item') && kinds.includes('object') && kinds.includes('scalar') && kinds.includes('notice'),
@@ -877,6 +908,18 @@ function selfTest() {
       mutate: (t) => {
         t.editor = t.editor.replace('if (step > 0 && num % step !== 0) {', 'if (false) {');
       },
+    },
+    {
+      name: 'stale editor rows at unchanged paths', code: 'ROWS',
+      mutate: (t) => { t.editor = t.editor.replace("row.key + ':' + this.rowsRevision", 'row.key'); },
+    },
+    {
+      name: 'UI passes item path instead of parent array', code: 'ARRAY',
+      mutate: (t) => { t.editor = t.editor.replaceAll('row.path.slice(0, -1), row.index', 'row.path, row.index'); },
+    },
+    {
+      name: 'missing optional array cannot be initialized', code: 'ARRAY',
+      mutate: (t) => { t.editor = t.editor.replace('pluginStructArrayTarget(item, draftJson, path, true)', 'pluginStructArrayTarget(item, draftJson, path)'); },
     },
     {
       name: 'array move bounds disabled',

@@ -130,7 +130,7 @@ function pluginStructFieldNode(objectNode: Object, key: string): Object | undefi
 function pluginStructNodeAt(schema: Object | undefined, path: string[]): Object | undefined {
   let node: Object | undefined = schema;
   for (let i = 0; i < path.length; i++) {
-    if (node === undefined) {
+    if (node === undefined || getBoolean(node, 'readOnly') === true) {
       return undefined;
     }
     const kind: string = getString(node, 'kind') ?? '';
@@ -699,7 +699,9 @@ function pluginStructConvertScalar(node: Object, text: string): PluginStructValu
 function pluginStructCanCreatePath(schema: Object, root: Object, path: string[]): boolean {
   for (let i = 1; i < path.length; i++) {
     const prefix: string[] = path.slice(0, i);
-    if (pluginStructValueAt(root, prefix) === undefined) {
+    const current: Object | undefined = pluginStructValueAt(root, prefix);
+    if (current === null) { return false; }
+    if (current === undefined) {
       const node: Object | undefined = pluginStructNodeAt(schema, prefix);
       if (node === undefined || getString(node, 'kind') !== 'object') {
         return false;
@@ -779,7 +781,8 @@ function pluginStructArrayAt(root: Object, path: string[]): Object[] | undefined
   return value as Object[];
 }
 
-function pluginStructArrayTarget(item: SettingItem, draftJson: string, path: string[]): PluginStructArrayTarget {
+function pluginStructArrayTarget(item: SettingItem, draftJson: string, path: string[],
+  createMissing: boolean = false): PluginStructArrayTarget {
   const prepared: PluginStructPrepared = pluginStructPrepare(item, draftJson);
   if (!prepared.ok || prepared.schema === undefined || prepared.root === undefined) {
     return { ok: false, message: prepared.message };
@@ -791,6 +794,17 @@ function pluginStructArrayTarget(item: SettingItem, draftJson: string, path: str
   if (getBoolean(node, 'readOnly') === true) {
     return { ok: false, message: '该数组只读，已拒绝修改。' };
   }
+  // 仅在首次添加时补齐 schema 已声明的对象字段。不得替换 null、错误类型或越界元素。
+  if (createMissing && path.length > 0 && pluginStructValueAt(prepared.root, path) === undefined &&
+    pluginStructCanCreatePath(prepared.schema, prepared.root, path)) {
+    const parent: Object | undefined = pluginStructNodeAt(prepared.schema, path.slice(0, -1));
+    if (parent !== undefined && getString(parent, 'kind') === 'object') {
+      const empty: Object[] = [];
+      if (!pluginStructSetAtPath(prepared.root, path, empty)) {
+        return { ok: false, message: '无法初始化该数组，原值已保留。' };
+      }
+    }
+  }
   const array: Object[] | undefined = pluginStructArrayAt(prepared.root, path);
   if (array === undefined) {
     return { ok: false, message: '目标路径当前不是数组，已拒绝修改。' };
@@ -800,7 +814,7 @@ function pluginStructArrayTarget(item: SettingItem, draftJson: string, path: str
 
 /** 数组末尾添加一项（默认值来自元素 schema；空对象元素随后由必填校验兜底） */
 function pluginStructArrayAdd(item: SettingItem, draftJson: string, path: string[]): PluginStructEditResult {
-  const target = pluginStructArrayTarget(item, draftJson, path);
+  const target = pluginStructArrayTarget(item, draftJson, path, true);
   if (!target.ok || target.root === undefined || target.array === undefined || target.node === undefined) {
     return pluginStructFail(target.message);
   }
@@ -956,14 +970,16 @@ function pluginStructAppendArray(rows: PluginStructRow[], node: Object, value: O
   for (let i = 0; i < arr.length; i++) {
     const itemPath: string[] = path.concat([`${i}`]);
     const ordinal: string = `${i + 1}`;
+    // 所有数组元素都需要独立的移动、复制、删除入口；元素本身仍沿用完整路径。
+    const actions: PluginStructRow = pluginStructNewRow('array-item', itemPath, depth, ordinal, '');
+    actions.index = i;
+    actions.count = arr.length;
+    actions.readOnly = getBoolean(node, 'readOnly') === true || getBoolean(element, 'readOnly') === true;
+    actions.canMoveUp = !actions.readOnly && i > 0;
+    actions.canMoveDown = !actions.readOnly && i < arr.length - 1;
+    actions.label = `${arrayLabel.length > 0 ? arrayLabel : '项'} ${ordinal}`;
+    rows.push(actions);
     if (elementKind === 'object') {
-      const itemRow: PluginStructRow = pluginStructNewRow('array-item', itemPath, depth, ordinal, '');
-      itemRow.index = i;
-      itemRow.count = arr.length;
-      itemRow.canMoveUp = i > 0;
-      itemRow.canMoveDown = i < arr.length - 1;
-      itemRow.label = `${arrayLabel.length > 0 ? arrayLabel : '项'} ${ordinal}`;
-      rows.push(itemRow);
       pluginStructAppendObject(rows, element, arr[i], itemPath, depth + 1);
     } else if (elementKind === 'array') {
       const itemRow: PluginStructRow = pluginStructNewRow('array', itemPath, depth, ordinal, elementHint);
@@ -1119,6 +1135,13 @@ export struct PluginStructEditor {
   private active: boolean = false;
   private openedKey: string = '';
   private opSeq: number = 0;
+  private rowsRevision: number = 0;
+
+  // ForEach 只按路径复用会保留上次编辑的值和按钮闭包。版本号仅在重建时变化，键不含草稿内容。
+  private rebuildRows(): void {
+    this.rowsRevision++;
+    this.rows = pluginStructEditorRows(this.item, this.draftJson);
+  }
 
   aboutToAppear(): void {
     this.active = true;
@@ -1183,7 +1206,7 @@ export struct PluginStructEditor {
     this.savedOnce = false;
     this.draftJson = init.json;
     this.baselineJson = init.json;
-    this.rows = pluginStructEditorRows(this.item, init.json);
+    this.rebuildRows();
   }
 
   private applyResult(res: PluginStructEditResult): void {
@@ -1192,7 +1215,7 @@ export struct PluginStructEditor {
       return;
     }
     this.draftJson = res.json;
-    this.rows = pluginStructEditorRows(this.item, res.json);
+    this.rebuildRows();
     this.errorText = '';
     this.noteText = '';
     this.editingPathKey = '';
@@ -1205,7 +1228,7 @@ export struct PluginStructEditor {
       return;
     }
     this.draftJson = this.baselineJson;
-    this.rows = pluginStructEditorRows(this.item, this.baselineJson);
+    this.rebuildRows();
     this.errorText = '';
     this.noteText = '';
     this.editingPathKey = '';
@@ -1368,7 +1391,7 @@ export struct PluginStructEditor {
             this.applyResult(pluginStructArrayAdd(this.item, this.draftJson, row.path));
           })
       }
-      if (row.kind === 'array-item') {
+      if (row.kind === 'array-item' && !row.readOnly) {
         Button('↑', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .height(32)
           .fontSize(Fs.CAPTION)
@@ -1384,7 +1407,7 @@ export struct PluginStructEditor {
             if (!this.canEdit() || !row.canMoveUp) {
               return;
             }
-            this.applyResult(pluginStructArrayMove(this.item, this.draftJson, row.path, row.index, -1));
+            this.applyResult(pluginStructArrayMove(this.item, this.draftJson, row.path.slice(0, -1), row.index, -1));
           })
         Button('↓', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .height(32)
@@ -1401,7 +1424,7 @@ export struct PluginStructEditor {
             if (!this.canEdit() || !row.canMoveDown) {
               return;
             }
-            this.applyResult(pluginStructArrayMove(this.item, this.draftJson, row.path, row.index, 1));
+            this.applyResult(pluginStructArrayMove(this.item, this.draftJson, row.path.slice(0, -1), row.index, 1));
           })
         Button($r('app.string.desktop_settings_presets_copy'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .height(32)
@@ -1418,7 +1441,7 @@ export struct PluginStructEditor {
             if (!this.canEdit()) {
               return;
             }
-            this.applyResult(pluginStructArrayDuplicate(this.item, this.draftJson, row.path, row.index));
+            this.applyResult(pluginStructArrayDuplicate(this.item, this.draftJson, row.path.slice(0, -1), row.index));
           })
         Button($r('app.string.action_delete'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .height(32)
@@ -1435,7 +1458,7 @@ export struct PluginStructEditor {
             if (!this.canEdit()) {
               return;
             }
-            this.applyResult(pluginStructArrayRemove(this.item, this.draftJson, row.path, row.index));
+            this.applyResult(pluginStructArrayRemove(this.item, this.draftJson, row.path.slice(0, -1), row.index));
           })
       }
     }
@@ -1697,7 +1720,7 @@ export struct PluginStructEditor {
               .alignItems(VerticalAlign.Center)
               .key(row.key)
             }
-          }, (row: PluginStructRow) => row.key)
+          }, (row: PluginStructRow) => row.key + ':' + this.rowsRevision)
         }
         if (this.errorText.length > 0) {
           Text(this.errorText)

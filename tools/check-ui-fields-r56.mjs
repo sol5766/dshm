@@ -237,9 +237,10 @@ export function judge(data) {
   need('REGRESS', editor.includes('// ── R51-STRUCT-PURE-BEGIN') &&
     editor.includes('// ── R51-STRUCT-PURE-END') &&
     editor.includes('pluginStructArrayAdd(this.item, this.draftJson, row.path)') &&
-    editor.includes('pluginStructArrayMove(this.item, this.draftJson, row.path, row.index, -1)') &&
-    editor.includes('pluginStructArrayDuplicate(this.item, this.draftJson, row.path, row.index)') &&
-    editor.includes('pluginStructArrayRemove(this.item, this.draftJson, row.path, row.index)'),
+    editor.includes('pluginStructArrayMove(this.item, this.draftJson, row.path.slice(0, -1), row.index, -1)') &&
+    editor.includes('pluginStructArrayMove(this.item, this.draftJson, row.path.slice(0, -1), row.index, 1)') &&
+    editor.includes('pluginStructArrayDuplicate(this.item, this.draftJson, row.path.slice(0, -1), row.index)') &&
+    editor.includes('pluginStructArrayRemove(this.item, this.draftJson, row.path.slice(0, -1), row.index)'),
     '结构化 schema / 数组增删移拷贝纯逻辑区块回退');
 
   return fails;
