@@ -704,6 +704,41 @@ async function runFixtures(src, problems) {
     push('[RUNTIME]', `旧 rev patch 应丢弃且不改镜像（code=${staleRev.code}）`);
   }
 
+  for (const status of ['ready', 'unsupported']) {
+    const old = co.acceptPush(envOf('tree', 1, { status, nodes: hostcoreTree(SURFACE_ID, gen1, 1).nodes }));
+    if (old.code !== 'stale-rev' || co.currentRev() !== 2 || !co.shouldMirror()) {
+      push('[RUNTIME]', '迟到的 ' + status + ' 全量树不应覆盖新补丁');
+    }
+  }
+  for (const move of [false, true]) {
+    const rev = move ? 5 : 3;
+    co.acceptPush(envOf('tree', rev, hostcoreTree(SURFACE_ID, gen1, rev)));
+    const upserts = [{ id: 'item-a', parentId: 'sec1', kind: 'list-item', label: 'Finished' }];
+    if (move) upserts.push({ id: 'sw1', parentId: 'sec1', kind: 'switch', label: 'Enable', checked: true });
+    const out = co.acceptPush(envOf('patch', rev + 1, { upserts, removedIds: move ? [] : ['sw1'] }));
+    const item = out.tree.nodes.find(n => n.id === 'item-a');
+    if (!out.ok || item?.kind !== 'text' || item.label !== 'Finished') {
+      push('[RUNTIME]', '最后一个子节点' + (move ? '移走' : '删除') + '后应显示文本');
+    }
+  }
+
+  const withChild = co.acceptPush(envOf('tree', 7, hostcoreTree(SURFACE_ID, gen1, 7)));
+  const withoutChild = co.acceptPush(envOf('patch', 8, { removedIds: ['sw1'], upserts: [] }));
+  const restored = co.acceptPush(envOf('patch', 9, {
+    removedIds: [], upserts: [{ id: 'sw1', parentId: 'item-a', kind: 'switch', label: 'Enable', checked: true }]
+  }));
+  for (const [out, expected] of [[withChild, 'row'], [withoutChild, 'text'], [restored, 'row']]) {
+    const item = out.tree.nodes.find(n => n.id === 'item-a');
+    if (!out.ok || item?.kind !== expected || item.label !== 'Startup') {
+      push('[RUNTIME]', '仅子节点改变时保留父项文本和快照，预期 ' + expected);
+    }
+  }
+
+  const cascade = co.acceptPush(envOf('patch', 10, { removedIds: ['sec1', 'sw1'], upserts: [] }));
+  if (!cascade.ok || cascade.tree.nodes.length !== 1 || cascade.tree.nodes[0].id !== 'root') {
+    push('[RUNTIME]', '不得为级联删除的列表项合成新节点');
+  }
+
   // unsupported / error / 协议异常 → 整面回退
   const reTree = (gen) => JSON.stringify({
     v: 1, type: 'tree', surfaceId: SURFACE_ID, generation: gen, rev: 1, seq: 1, status: 'ready',
@@ -983,8 +1018,8 @@ const SELF_TEST_ARMS = [
   }],
   ['pane-sync-anchor-drop', '[LIFECYCLE]', (s) => {
     s.pane = s.pane.replace(
-      '  private syncPluginSurfacePrewarmForSection(): void {\n    // R52-1：换分区 / 进出插件接口 WebUI 支 → 影子 surfaceId / 世代收敛（开关默认关时为空操作）。\n    this.syncCompatShadowRuntime();\n',
-      '  private syncPluginSurfacePrewarmForSection(): void {\n');
+      /(private syncPluginSurfacePrewarmForSection\(\): void \{\s*(?:\/\/[^\n]*\n\s*)?)this\.syncCompatShadowRuntime\(\);/,
+      '$1');
   }],
   ['pane-onsetionchange-extra', '[LIFECYCLE]', (s) => {
     s.pane = s.pane.replace('private onSectionChanged(): void {\n    this.requestDomainRefresh();\n  }',
@@ -1038,6 +1073,15 @@ const SELF_TEST_ARMS = [
   ['wire-action-open-original', '[RUNTIME]', (s) => {
     s.coordinator = s.coordinator.replace("} else if (action.type === 'link' || action.type === 'retry') {",
       "} else if (action.type === 'openOriginal') {\n    wireType = 'click';\n  } else if (action.type === 'link' || action.type === 'retry') {");
+  }],
+  ['late-tree-accepted', '[RUNTIME]', (s) => {
+    s.coordinator = s.coordinator.replace('if (env.rev < this.rev)', "if (env.type === 'patch' && env.rev < this.rev)");
+  }],
+  ['unchanged-list-parent-skipped', '[RUNTIME]', (s) => {
+    s.coordinator = s.coordinator.replace('upserts.push(parent);', '');
+  }],
+  ['old-parent-retained', '[RUNTIME]', (s) => {
+    s.coordinator = s.coordinator.replace(' && !replaced.has(this.tree.nodes[i].id)', '');
   }],
   ['stale-envelope-accepted', '[RUNTIME]', (s) => {
     s.coordinator = s.coordinator.replace(

@@ -1,11 +1,11 @@
 /**
- * R52-1 / T4 P1：settings/plugin-section 单 C 影子承载的运行时协调器（默认关）。
+ * R52-1 / T4 P1：settings/plugin-section 单 C 影子承载的运行时协调器（默认开启）。
  *
  * 边界：
  *  - 本文件只做**数据与生命周期判定**（纯逻辑 + 极薄的状态机），不认识 WebView / 渲染组件；
  *    页面脚本由 `DesktopNativePluginSurface` 经既有 `controller.runJavaScript` 发出；
  *    推送由既有**单一** `javaScriptProxy` 对象上的 `compatPush` 进入，经信封校验后交给这里。
- *  - 特征开关 `DESKTOP_COMPAT_SHADOW_ENABLED` 默认 `false`：为 false 时宿主不订阅、不发任何
+ *  - 特征开关 `DESKTOP_COMPAT_SHADOW_ENABLED` 默认 `true`：为 false 时宿主不订阅、不发任何
  *    compat 脚本、不改变 C 的可见性，行为与 R51 完全一致。
  *  - hostcore（R51-3 `compat-ui.js`）推送信封是 `{v,type,surfaceId,generation,rev,seq,status,nodes}`
  *    （节点是宿主 DOM 中性模型），与 ArkTS `CompatUI v1`（R51-2）的节点模型字段命名不同；
@@ -29,6 +29,7 @@ import {
   COMPAT_UI_MAX_ID,
   COMPAT_UI_PROTOCOL_VERSION,
   CompatAction,
+  CompatNode,
   CompatPatch,
   CompatPatchParseResult,
   CompatTree,
@@ -41,13 +42,13 @@ import {
 } from './CompatUiProtocol';
 
 /**
- * R53-2 特征开关：R52 默认 false；本轮按 lead 决定恢复 true 供真机验证影子镜像管线
+ * 设置页兼容镜像默认开启，仅在当前世代的树可渲染时覆盖原页面。
  * （flag=false 仍为逐字等价旧路径；开关关闭时不订阅 / 不发脚本 / C 可见性不变）。
  */
 export const DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;
 /** 单一 javaScriptProxy 上新增的兼容推送方法名（仅开关开启时进 methodList）。 */
 export const DESKTOP_COMPAT_PUSH_METHOD: string = 'compatPush';
-/** 开关开启时非 overlay 模式注入的方法清单（默认关 → 空表）。 */
+/** 开关开启时非 overlay 模式注入的方法清单（关闭时不注入）。 */
 export const DESKTOP_COMPAT_PUSH_METHODS: string[] = ['compatPush'];
 /** 页面兼容运行时取 sink 的全局名（与 hostcore DEFAULT_SINK / 单一代理对象名一致）。 */
 export const DESKTOP_COMPAT_PROXY_GLOBAL: string = '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__';
@@ -487,6 +488,8 @@ export class DesktopCompatRuntimeCoordinator {
   private surfaceId: string = '';
   private generation: number = 0;
   private rev: number = 0;
+  // 投影后 text 无法与普通文本区分。只保留当前树中 list-item 的 ID。
+  private listItemIds: Set<string> = new Set<string>();
   private tree: CompatTree = compatIdleTree();
   private lastCode: string = 'idle';
   private pushCount: number = 0;
@@ -526,6 +529,7 @@ export class DesktopCompatRuntimeCoordinator {
     this.armed = surfaceId.length > 0;
     this.surfaceId = surfaceId;
     this.rev = 0;
+    this.listItemIds.clear();
     this.lastCode = 'armed';
     this.lastAck = undefined;
     this.resetDiag();
@@ -544,6 +548,7 @@ export class DesktopCompatRuntimeCoordinator {
     this.armed = false;
     this.surfaceId = '';
     this.rev = 0;
+    this.listItemIds.clear();
     this.lastCode = 'disarmed';
     this.lastAck = undefined;
     this.resetDiag();
@@ -619,6 +624,10 @@ export class DesktopCompatRuntimeCoordinator {
       this.lastCode = 'ack';
       return this.outcome(true, 'ack', false);
     }
+    if (env.rev < this.rev) {
+      this.dropCount += 1;
+      return this.outcome(false, 'stale-rev', false);
+    }
     if (env.type === 'tree') { return this.acceptTree(parsed, env); }
     return this.acceptPatch(parsed, env);
   }
@@ -637,6 +646,7 @@ export class DesktopCompatRuntimeCoordinator {
     }
     const rawNodes: Object[] | undefined = getArray(parsed, 'nodes');
     if (rawNodes === undefined) { return this.fallback('bad-push:missing-nodes'); }
+    const listItems: Set<string> = new Set<string>();
     const childIds: Set<string> = compatCollectChildIds(rawNodes);
     const nodes: CompatWireNode[] = [];
     for (let i = 0; i < rawNodes.length; i++) {
@@ -654,6 +664,7 @@ export class DesktopCompatRuntimeCoordinator {
         this.diagFirstNodeId = compatDiagClip(id === undefined ? '' : id, 24);
         this.diagFirstParentId = compatDiagClip(pid === undefined ? '' : pid, 24);
       }
+      if (getString(item, 'kind') === 'list-item') { listItems.add(mapped.id); }
       nodes.push(mapped);
     }
     const wire: CompatWireTree = {
@@ -674,6 +685,7 @@ export class DesktopCompatRuntimeCoordinator {
       return this.outcome(false, this.lastCode, true);
     }
     this.diagProtocol = 'ok';
+    this.listItemIds = listItems;
     this.tree = result.tree;
     this.lastCode = 'ok';
     this.pushCount += 1;
@@ -682,35 +694,59 @@ export class DesktopCompatRuntimeCoordinator {
 
   private acceptPatch(parsed: Object, env: DesktopCompatEnvelope): DesktopCompatPushOutcome {
     if (this.tree.status !== 'ready') { return this.fallback('patch-without-base'); }
-    if (env.rev < this.tree.seq) {
-      this.dropCount += 1;
-      return this.outcome(false, 'stale-rev', false);
-    }
     const rawUpserts: Object[] | undefined = getArray(parsed, 'upserts');
     const rawRemoved: Object[] | undefined = getArray(parsed, 'removedIds');
     if (rawUpserts === undefined || rawRemoved === undefined) {
       return this.fallback('bad-push:missing-patch');
     }
-    const existingChildIds: Set<string> = new Set<string>();
-    for (let i = 0; i < this.tree.nodes.length; i++) {
-      const parentId: string = this.tree.nodes[i].parentId;
-      if (parentId.length > 0) { existingChildIds.add(parentId); }
-    }
-    const upsertChildIds: Set<string> = compatCollectChildIds(rawUpserts);
-    const upserts: CompatWireNode[] = [];
-    for (let i = 0; i < rawUpserts.length; i++) {
-      const item: Object = rawUpserts[i];
-      const id: string | undefined = isRecord(item) ? getString(item, 'id') : undefined;
-      const hasChildren: boolean = id !== undefined && (upsertChildIds.has(id) || existingChildIds.has(id));
-      const mapped: CompatWireNode | undefined = compatWireNode(item, hasChildren);
-      if (mapped === undefined) { return this.fallback('bad-push:bad-node'); }
-      upserts.push(mapped);
-    }
     const removedIds: string[] = [];
     for (let i = 0; i < rawRemoved.length; i++) {
       const id: Object = rawRemoved[i];
       if (typeof id !== 'string') { return this.fallback('bad-push:bad-removed'); }
-      removedIds.push(id as string);
+      removedIds.push(id);
+    }
+    // 先排除将被替换或删除的旧边，再按补丁应用后的父子关系映射列表项。
+    const replaced: Set<string> = new Set<string>(removedIds);
+    for (let i = 0; i < rawUpserts.length; i++) {
+      const item: Object = rawUpserts[i];
+      const id: string | undefined = isRecord(item) ? getString(item, 'id') : undefined;
+      if (id !== undefined) { replaced.add(id); }
+    }
+    const parents: Map<string, string> = new Map<string, string>();
+    const removed: Set<string> = new Set<string>(removedIds);
+    const childIds: Set<string> = compatCollectChildIds(rawUpserts);
+    for (let i = 0; i < this.tree.nodes.length; i++) {
+      const parentId: string = this.tree.nodes[i].parentId;
+      if (this.listItemIds.size > 0 && removed.size > 0) { parents.set(this.tree.nodes[i].id, parentId); }
+      if (parentId.length > 0 && !replaced.has(this.tree.nodes[i].id)) { childIds.add(parentId); }
+    }
+    const upserts: CompatWireNode[] = [];
+    const listItems: Set<string> = new Set<string>();
+    // 父项标签未变时宿主只发送子节点。将布局变化也交给协议层校验，保留旧快照。
+    for (let i = 0; i < this.tree.nodes.length; i++) {
+      const old: CompatNode = this.tree.nodes[i];
+      if (!this.listItemIds.has(old.id) || replaced.has(old.id)) { continue; }
+      let ancestor: string = old.parentId;
+      while (ancestor.length > 0 && !removed.has(ancestor)) {
+        ancestor = parents.get(ancestor) ?? '';
+      }
+      if (ancestor.length > 0) { continue; }
+      listItems.add(old.id);
+      const kind: string = childIds.has(old.id) ? 'row' : 'text';
+      if (old.kind === kind) { continue; }
+      const parent: CompatWireNode = { id: old.id, parentId: old.parentId, kind: kind, label: old.label };
+      if (old.description !== undefined) { parent.description = old.description; }
+      if (old.state !== undefined) { parent.state = old.state; }
+      upserts.push(parent);
+    }
+    for (let i = 0; i < rawUpserts.length; i++) {
+      const item: Object = rawUpserts[i];
+      const id: string | undefined = isRecord(item) ? getString(item, 'id') : undefined;
+      const hasChildren: boolean = id !== undefined && childIds.has(id);
+      const mapped: CompatWireNode | undefined = compatWireNode(item, hasChildren);
+      if (mapped === undefined) { return this.fallback('bad-push:bad-node'); }
+      if (getString(item, 'kind') === 'list-item') { listItems.add(mapped.id); }
+      upserts.push(mapped);
     }
     const wire: CompatWirePatch = {
       v: COMPAT_UI_PROTOCOL_VERSION,
@@ -732,6 +768,7 @@ export class DesktopCompatRuntimeCoordinator {
       this.dropCount += 1;
       return this.outcome(false, 'patch-stale', false);
     }
+    this.listItemIds = listItems;
     this.tree = next;
     this.rev = env.rev;
     this.lastCode = 'ok';

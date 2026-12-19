@@ -446,7 +446,7 @@ export struct SettingsPane {
   /** 最近一次经读屏播报的写入回执 token（分区 + 文本），避免同一条回执重复播报。 */
   private lastAnnouncedWrite: string = '';
   /**
-   * R52-1：通用兼容影子承载（M2 单 surface 原型；特征开关默认 false）。
+   * R52-1：通用兼容影子承载（M2 单 surface 原型；特征开关默认开启）。
    * 协调器只做推送解析 / 协议二次校验 / 世代与回退状态；`compatShadowSurfaceId` 恒空串且
    * 开关关闭时，向 C 下发空 surfaceId / 0 世代 / 空闲树 / mirror=false ⇒ R51 行为原样。
    */
@@ -1321,7 +1321,7 @@ export struct SettingsPane {
 
   /** R27-1：按宿主 / 在场状态去重向工作台登记 / 撤销共享设置面在场；在场期间排域预检收口计时。 */
   private syncSharedSettingsProbePresence(): void {
-    // R52-1：开关默认关 → 空操作；开启时在每次在场 / 停放 / 可见性 / 分区 / 插件启停切换处收敛影子订阅。
+    // R52-1：开关关闭 → 空操作；开启时在每次在场 / 停放 / 可见性 / 分区 / 插件启停切换处收敛影子订阅。
     this.syncCompatShadowRuntime();
     // R29-3 P1：复挂 / 恢复服务前先核对域注册表结论是否仍属当前 C 实例。
     this.reconcileSharedDomainRegistryInstance();
@@ -1455,7 +1455,7 @@ export struct SettingsPane {
 
   /** R36：分区变化时同步常驻 C —— 插件接口 WebUI 支与插件分区共用同一 C，进入即挂载不撤销；其余按空闲预热排队。 */
   private syncPluginSurfacePrewarmForSection(): void {
-    // R52-1：换分区 / 进出插件接口 WebUI 支 → 影子 surfaceId / 世代收敛（开关默认关时为空操作）。
+    // R52-1：换分区 / 进出插件接口 WebUI 支 → 影子 surfaceId / 世代收敛（开关关闭时为空操作）。
     this.syncCompatShadowRuntime();
     // R36：同一常驻 C 贯穿各分区，这里只同步在场种类与共享探针在场。
     this.syncSharedProbeHostInstance();
@@ -2525,7 +2525,7 @@ export struct SettingsPane {
     hilog.warn(0x0D5A, 'DshSettingsLite', 'settings lite entry fallback reason=%{public}s', clean);
   }
 
-  // ───────────────────────────── R52-1：兼容影子承载协调（默认关） ─────────────────────────────
+  // ───────────────────────────── R52-1：兼容影子承载协调（默认开启） ─────────────────────────────
 
   /** R53-1：有界诊断单行输出（tag DshCompatShadow；限长 240；预算耗尽即静默）。 */
   private compatShadowDiag(line: string): void {
@@ -2725,7 +2725,7 @@ export struct SettingsPane {
         onClose: (): void => { this.onSelectSection('settings.general'); },
         embeddedRecoveryHost: true,
         reloadToken: this.pluginReloadToken,
-        // R52-1：通用兼容影子承载（开关默认关 → 空串 / 0 / 空闲树 / false，与 R51 行为完全一致）；
+        // R52-1：通用兼容影子承载（开关关闭 → 空串 / 0 / 空闲树 / false，与 R51 行为完全一致）；
         // 开启后同一常驻 C 内订阅 compat，页面经单一代理 compatPush 推回，协调器校验后驱动镜像。
         compatShadowSurfaceId: this.compatShadowSurfaceId,
         compatShadowGeneration: this.compatShadowGeneration,

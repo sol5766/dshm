@@ -2206,7 +2206,7 @@ export struct DesktopNativePluginSurface {
   /** R51-4：lite 回退通知（原因已净化：timeout / http-401 / http-404 / network / failed / protocol-*）。 */
   onLiteSettingsFallback: (reason: string) => void = (_reason: string): void => {};
   /**
-   * R52-1：通用兼容影子承载（M2 单 surface 原型；特征开关默认 false）。
+   * R52-1：通用兼容影子承载（M2 单 surface 原型；特征开关默认开启）。
    * 缺省值（空串 / 0 / 空闲树 / false）时与 R51 完全一致：不订阅、不发兼容脚本、
    * 不改变 C 的可见性 / 焦点 / 命中 / 读屏。仅当 SettingsPane 在显式开关开启且
    * compatible/ready/可见/未停放时下发 surfaceId + 世代，本组件才在同一 C 文档内订阅。
@@ -2991,7 +2991,7 @@ export struct DesktopNativePluginSurface {
     this.busy = false;
   }
 
-  // ───────────────────────────── R52-1：兼容影子承载（默认关） ─────────────────────────────
+  // ───────────────────────────── R52-1：兼容影子承载（默认开启） ─────────────────────────────
 
   /**
    * 单一 `javaScriptProxy` 在非 overlay 模式下的方法清单：
@@ -10280,7 +10280,7 @@ export struct DesktopNativePluginSurface {
         if (this.surfaceState !== STATE_UNAVAILABLE) {
           this.pageWeb()
         }
-        // R52-1：通用兼容影子镜像（默认关）。仅开关开启 + 宿主下发当前世代 ready 树时覆盖在同尺寸 C 上；
+        // R52-1：通用兼容影子镜像（默认开启）。仅开关开启 + 宿主下发当前世代 ready 树时覆盖在同尺寸 C 上；
         // 此时 C 仍在原处同尺寸存活（只摘可见性/命中/焦点/读屏，不销毁、不新建第二份 WebView），
         // unsupported / error / 协议异常时 compatShadowCovering() 为假，C 立即按 R51 原样可见。
         if (this.compatShadowCovering()) {
