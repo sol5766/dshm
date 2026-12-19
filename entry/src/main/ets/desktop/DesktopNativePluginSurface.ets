@@ -17,7 +17,7 @@ import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKT
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 import { DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS, DESKTOP_SETTINGS_LITE_TIMEOUT_MS,
   DESKTOP_SETTINGS_LITE_TIMING_BUDGET, desktopSettingsLiteAuthCookieUrl,
-  desktopSettingsLiteAuthExchangeUrl, desktopSettingsLiteEnabled, desktopSettingsLiteReason,
+  desktopSettingsLiteAuthExchangeUrl, desktopSettingsLiteEnabled, desktopSettingsLocaleRouteUrl, desktopSettingsLiteReason,
   desktopSettingsLiteSessionCookie, desktopSettingsLiteTarget, desktopSettingsLiteTimingLine,
   desktopSettingsLiteTimingStage } from './DesktopSettingsLite';
 import { CompatMirrorSurface } from './CompatMirrorSurface';
@@ -4787,26 +4787,65 @@ export struct DesktopNativePluginSurface {
         maxRedirects: 0
       };
       options.maxLimit = LITE_AUTH_BODY_LIMIT;
-      const response: http.HttpResponse = await request.request(exchangeUrl, options);
-      if (!this.liteAuthCurrent(serial, revision)) { return; }
-      status = response.responseCode as number;
-      this.noteLiteAuth('return', status);
-      if (status !== 303) {
-        outcome = 'exchange';
+      // ArkWeb may already share an authenticated session. NetStack can reject a
+      // no-follow 303 with 2300047, so verify an existing session without exchanging it.
+      const probeUrl: string = desktopSettingsLocaleRouteUrl(cookieUrl);
+      const storedCookie: string = header['cookie'] ?? '';
+      if (probeUrl.length > 0 && storedCookie.indexOf('dsh-auth-') >= 0) {
+        this.noteLiteAuth('probe', 0);
+        options.method = http.RequestMethod.HEAD;
+        const probe: http.HttpResponse = await request.request(probeUrl, options);
+        if (!this.liteAuthCurrent(serial, revision)) { return; }
+        status = probe.responseCode;
+        outcome = status === 200 ? 'ready' : 'verify';
+        this.noteLiteAuth('return', status);
       } else {
-        const cookies: string = typeof response.cookies === 'string' ? response.cookies as string : '';
-        const cookie: string = desktopSettingsLiteSessionCookie(response.header, cookies, cookieUrl);
-        if (cookie.length === 0) {
-          outcome = 'cookie';
-        } else if (!webview.WebCookieManager.isCookieAllowed()) {
-          outcome = 'cookie-blocked';
+        // NetStack may reject the promise at the redirect limit even though the
+        // origin replied. Capture the first response and never follow Location.
+        let intercepted: http.HttpResponse | undefined = undefined;
+        const stopRedirect: http.HttpInterceptor = {
+          interceptorType: http.InterceptorType.REDIRECTION,
+          interceptorHandle: async (_context: http.HttpRequestContext, reply: http.HttpResponse): Promise<boolean> => {
+            if (this.liteAuthCurrent(serial, revision) && intercepted === undefined) {
+              intercepted = reply;
+              this.noteLiteAuth('intercept', 0);
+            }
+            return false;
+          }
+        };
+        const chain = new http.HttpInterceptorChain();
+        if (!chain.addChain([stopRedirect]) || !chain.apply(request)) {
+          throw new Error('lite-interceptor-unavailable');
+        }
+        this.noteLiteAuth('exchange-start', 0);
+        let direct: http.HttpResponse | undefined = undefined;
+        try {
+          direct = await request.request(exchangeUrl, options);
+        } catch (_) {
+          if (!intercepted) { throw new Error('lite-request-failed'); }
+        }
+        const response: http.HttpResponse | undefined = intercepted ?? direct;
+        if (!response) { throw new Error('lite-response-missing'); }
+        if (!this.liteAuthCurrent(serial, revision)) { return; }
+        status = response.responseCode as number;
+        this.noteLiteAuth('return', status);
+        if (status !== 303) {
+          outcome = 'exchange';
         } else {
-          try {
-            webview.WebCookieManager.configCookieSync(cookieUrl, cookie, false, true);
-            const stored: string = webview.WebCookieManager.fetchCookieSync(cookieUrl, false);
-            outcome = typeof stored === 'string' && stored.indexOf('dsh-auth-') >= 0 ? 'ready' : 'verify';
-          } catch (_) {
-            outcome = 'write';
+          const cookies: string = typeof response.cookies === 'string' ? response.cookies as string : '';
+          const cookie: string = desktopSettingsLiteSessionCookie(response.header, cookies, cookieUrl);
+          if (cookie.length === 0) {
+            outcome = 'cookie';
+          } else if (!webview.WebCookieManager.isCookieAllowed()) {
+            outcome = 'cookie-blocked';
+          } else {
+            try {
+              webview.WebCookieManager.configCookieSync(cookieUrl, cookie, false, true);
+              const stored: string = webview.WebCookieManager.fetchCookieSync(cookieUrl, false);
+              outcome = typeof stored === 'string' && stored.indexOf('dsh-auth-') >= 0 ? 'ready' : 'verify';
+            } catch (_) {
+              outcome = 'write';
+            }
           }
         }
       }

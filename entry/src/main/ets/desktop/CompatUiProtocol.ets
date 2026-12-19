@@ -468,7 +468,8 @@ function parseNodeOptions(raw: Object): CompatNodeOption[] | undefined {
     }
     const value: string | undefined = getString(item, 'value');
     const label: string | undefined = getString(item, 'label');
-    if (value === undefined || value.length === 0 || value.length > COMPAT_UI_MAX_STRING) {
+    // An explicit empty value can be a placeholder or reset option. Missing values remain invalid.
+    if (value === undefined || value.length > COMPAT_UI_MAX_STRING) {
       return undefined;
     }
     if (label === undefined || label.length > COMPAT_UI_MAX_STRING) {

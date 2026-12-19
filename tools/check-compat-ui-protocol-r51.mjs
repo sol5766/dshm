@@ -29,6 +29,9 @@
  *   node tools/check-compat-ui-protocol-r51.mjs
  *   node tools/check-compat-ui-protocol-r51.mjs --self-test
  */
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -766,7 +769,40 @@ function selfTest() {
   console.log(`PASS check-compat-ui-protocol-r51 --self-test（基线绿 + ${arms.length} 条变异臂全部判红 + 参考模型）`);
 }
 
+// Exercise the production parser and its JSON helpers with actual DOM option values.
+function checkSelectOptions() {
+  const helpers = readFileSync(join(ROOT, 'connection/src/main/ets/protocol/JsonValue.ets'), 'utf8');
+  const protocol = readFileSync(join(ROOT, FILES.protocol), 'utf8')
+    .replace(/import \{[^}]+\} from 'connection';/, '');
+  const source = (helpers + '\n' + protocol).replace(/^export /gm, '');
+  const { compatParseTree: parse, compatParsePatch, compatApplyPatch } = runInNewContext(
+    stripTypeScriptTypes(source, { mode: 'transform' }) + '\n;({compatParseTree, compatParsePatch, compatApplyPatch})');
+  const select = (values, value) => parse(JSON.stringify({
+    v: 1, surfaceId: 'settings', seq: 1, generation: 1, status: 'ready',
+    nodes: [{ id: 'mode', kind: 'select', value,
+      options: values.map(value => ({ value, label: value || 'Default' })) }],
+  }));
+  for (const selected of ['', 'manual']) {
+    const result = select(['', 'manual'], selected);
+    assert.equal(result.ok, true, result.code);
+    assert.equal(result.tree.nodes[0].value, selected);
+    assert.equal(result.tree.nodes[0].options[0].value, '');
+    const update = compatParsePatch(JSON.stringify({
+      v: 1, surfaceId: 'settings', seq: 2, generation: 1, removedIds: [],
+      upserts: [{ ...result.tree.nodes[0], value: selected ? '' : 'manual' }],
+    }));
+    assert.equal(update.ok, true, update.code);
+    const merged = compatApplyPatch(result.tree, update.patch);
+    assert.equal(merged.nodes[0].value, selected ? '' : 'manual');
+  }
+  for (const values of [['', ''], [undefined], [null], [42], ['x'.repeat(2049)]]) {
+    assert.equal(select(values, '').code, 'invalid-options');
+  }
+  assert.equal(select(['', 'manual'], 'missing').code, 'select-value-missing');
+}
+
 function main() {
+  checkSelectOptions();
   const args = process.argv.slice(2);
   if (args.includes('--self-test')) {
     selfTest();

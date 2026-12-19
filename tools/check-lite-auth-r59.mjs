@@ -33,6 +33,9 @@
  *
  * 用法：node tools/check-lite-auth-r59.mjs [--self-test]
  */
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +47,7 @@ const FILES = {
 };
 
 const AUTH_STAGE_ALLOW = new Set([
+  'probe', 'intercept', 'exchange-start',
   'start', 'await', 'return', 'error', 'timeout', 'fallback', 'token',
   'network', 'exchange', 'cookie', 'cookie-blocked', 'write', 'verify', 'ready',
 ]);
@@ -281,9 +285,9 @@ function staticChecks(src) {
     bad('READY-PATH', '无法提取 seedLiteSettingsAuth');
   } else {
     const awaitLogAt = seed.indexOf("this.noteLiteAuth('await', 0);");
-    const requestAt = seed.indexOf('const response: http.HttpResponse = await request.request(exchangeUrl, options);');
+    const requestAt = seed.indexOf('direct = await request.request(exchangeUrl, options);');
     const statusAt = seed.indexOf('status = response.responseCode as number;');
-    const returnLogAt = seed.indexOf("this.noteLiteAuth('return', status);");
+    const returnLogAt = seed.indexOf("this.noteLiteAuth('return', status);", statusAt);
     if (!seed.includes('this.liteAuthRequest = request;') ||
       !seed.includes('if (this.liteAuthRequest === request) { this.liteAuthRequest = undefined; }')) {
       bad('PENDING-CLEANUP', 'seed 未登记/清理在途 http 请求句柄');
@@ -296,6 +300,25 @@ function staticChecks(src) {
     }
     if (!seed.includes("this.noteLiteAuth('error', status);")) {
       bad('STAGE-LOG', 'seed 的 request 异常分支缺少 stage=error 日志');
+    }
+    const stopAt = seed.indexOf('interceptorType: http.InterceptorType.REDIRECTION,');
+    const chainAt = seed.indexOf('if (!chain.addChain([stopRedirect]) || !chain.apply(request))');
+    const interceptor = seed.slice(stopAt, chainAt);
+    if (stopAt < 0 || chainAt < stopAt || chainAt >= requestAt ||
+      !interceptor.includes('intercepted = reply;') || !interceptor.includes('return false;') ||
+      interceptor.includes('return true;') || !seed.includes('intercepted ?? direct;')) {
+      bad('REDIRECT', '首个重定向响应须在原生请求前注册拦截并停止跟随');
+    }
+    const probeAt = seed.indexOf('await request.request(probeUrl, options);');
+    const probeEnd = seed.indexOf("this.noteLiteAuth('return', status);", probeAt);
+    const probe = seed.slice(probeAt, probeEnd);
+    if (!seed.includes('const probeUrl: string = desktopSettingsLocaleRouteUrl(cookieUrl);') ||
+      !seed.includes("if (probeUrl.length > 0 && storedCookie.indexOf('dsh-auth-') >= 0)") ||
+      !seed.includes('options.method = http.RequestMethod.HEAD;') || probeAt < 0 || probeEnd < probeAt ||
+      !probe.includes('if (!this.liteAuthCurrent(serial, revision)) { return; }') ||
+      !probe.includes('status = probe.responseCode;') ||
+      !probe.includes("outcome = status === 200 ? 'ready' : 'verify';")) {
+      bad('SESSION-PROBE', '共享会话只能用同源受保护 HEAD 的当代 200 响应确认');
     }
     if (!seed.includes('method: http.RequestMethod.GET,') || !seed.includes('maxRedirects: 0') ||
       !seed.includes('usingCache: false') || !seed.includes('expectDataType: http.HttpDataType.STRING') ||
@@ -391,8 +414,66 @@ async function runAll(src = loadSources()) {
   return { violations: staticChecks(src) };
 }
 
-function selfTest() {
+// Execute the actual ArkTS branch with a synthetic NetStack and cookie jar.
+async function testSessionTransport({ helper, surface }) {
+  const source = helper.replace(/^\s*import[^;]*;\s*$/gm, '').replace(/^\s*export\s+/gm, '');
+  const seed = methodSource(stripComments(surface), 'private async seedLiteSettingsAuth(');
+  const js = stripTypeScriptTypes(source + '\n(class Surface { ' + seed + ' })');
+  const root = 'http://127.0.0.1:19080/';
+  const pair = 'dsh-auth-' + 'A'.repeat(43) + '=v1.fixture.signature';
+  const cookie = pair + '; Max-Age=3600; Path=/; HttpOnly; SameSite=Strict';
+  for (const [mode, code, expected] of [
+    ['shared', 200, 'ready'], ['shared', 401, 'verify'], ['direct', 303, 'ready'],
+    ['intercept', 303, 'ready'], ['intercept', 302, 'exchange'], ['missing', 303, 'network'],
+    ['stale', 303, undefined], ['invalid', 303, 'cookie'],
+  ]) {
+    let current = true, destroyed = false, written, outcome, interceptor, follow;
+    const requests = [];
+    const request = {
+      destroy() { destroyed = true; },
+      async request(url, options) {
+        requests.push([url, options.method, options.maxRedirects]);
+        const reply = { responseCode: code, header: { 'set-cookie': mode === 'invalid' ? 'bad' : cookie } };
+        if (mode === 'direct' || mode === 'shared') return reply;
+        if (mode !== 'missing') follow = await interceptor.interceptorHandle({}, reply);
+        if (mode === 'stale') current = false;
+        throw new Error('2300047');
+      },
+    };
+    const Surface = runInNewContext(js, {
+      url: { URL: { parseURL: value => new URL(value) } },
+      LITE_AUTH_TIMEOUT_MS: 2500, LITE_AUTH_BODY_LIMIT: 4096,
+      http: {
+        createHttp: () => request, RequestMethod: { GET: 'GET', HEAD: 'HEAD' },
+        HttpDataType: { STRING: 1 }, InterceptorType: { REDIRECTION: 1 },
+        HttpInterceptorChain: class {
+          addChain(items) { interceptor = items[0]; return true; }
+          apply(target) { return target === request; }
+        },
+      },
+      webview: { WebCookieManager: {
+        isCookieAllowed: () => true, fetchCookie: async () => mode === 'shared' ? pair : '',
+        configCookieSync(_url, value) { written = value; }, fetchCookieSync: () => pair,
+      } },
+    });
+    const instance = new Surface();
+    instance.liteAuthCurrent = () => current;
+    instance.noteLiteAuth = () => {};
+    instance.finishLiteSettingsAuth = (_s, _r, _t, _ok, result) => { outcome = result; };
+    await instance.seedLiteSettingsAuth(1, 1, root + '?token=fixture', root, root + '__dshm/settings-lite');
+    assert.deepEqual(requests, [mode === 'shared' ?
+      [root + '__dshm/settings-lite/locale', 'HEAD', 0] : [root + '?token=fixture', 'GET', 0]]);
+    assert.equal(outcome, expected, mode);
+    if (mode === 'intercept') assert.equal(follow, false);
+    assert.equal(written, expected === 'ready' && mode !== 'shared' ? cookie : undefined);
+    assert.equal(destroyed, true);
+    assert.equal(instance.liteAuthRequest, undefined);
+  }
+}
+
+async function selfTest() {
   const base = loadSources();
+  await testSessionTransport(base);
   const baseViolations = staticChecks(base);
   if (baseViolations.length > 0) {
     console.error('FAIL R59-1 lite auth timeout gate baseline:');
@@ -482,6 +563,13 @@ function selfTest() {
   expectStatic('ready 后不重入 loadSurface', repSurface(
     '      if (!this.liteSettingsDeferred) { this.loadSurface(); }',
     '      if (!this.liteSettingsDeferred) { }'), 'READY-PATH');
+  expectStatic('拦截器跟随重定向', repSurface(
+    '            return false;\n          }\n        };\n        const chain = new http.HttpInterceptorChain();',
+    '            return true;\n          }\n        };\n        const chain = new http.HttpInterceptorChain();'), 'REDIRECT');
+  expectStatic('共享会话接受 401', repSurface(
+    "outcome = status === 200 ? 'ready' : 'verify';", "outcome = 'ready';"), 'SESSION-PROBE');
+  expectStatic('共享会话探测偏离受保护路由', repSurface(
+    'desktopSettingsLocaleRouteUrl(cookieUrl)', 'cookieUrl'), 'SESSION-PROBE');
   expectStatic('303 校验丢失', repSurface('if (status !== 303) {', 'if (status === 0) {'), 'PROTOCOL');
   expectStatic('允许跟随重定向', repSurface(
     '        usingCache: false,\n        maxRedirects: 0', '        usingCache: false,\n        maxRedirects: 5'), 'PROTOCOL');
@@ -510,7 +598,7 @@ function selfTest() {
 const invokedDirectly = process.argv[1] !== undefined &&
   resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
 if (invokedDirectly && process.argv.includes('--self-test')) {
-  selfTest();
+  await selfTest();
 } else if (invokedDirectly) {
   const res = await runAll();
   if (res.violations.length) {
