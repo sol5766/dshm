@@ -271,3 +271,12 @@
 - ArkTS 两文件 0 错误、2084 警告，default 和 tablet 调试构建、三个产品的实际清单及核心哈希、801 条布局断言和 761 条回归命令通过。phone 沿用 R96 同核心产物。按要求跳过物理旋转和 PC 发布 Profile。
 - 本机 dist/acceptance/20261220-r97/ 保留 hero-metrics.json、ready97-crop.png、workspace-hover-crop.png、workspace-open-crop.png、workspace-row-hover-crop.png、workspace-dismiss-crop.png、hero-events-final.log、update.log 与 final.json。DSHM-R97.html 含 14 组实拍对照。
 - 初次启动 boot 与 mux 有新记录，已能使用工作区菜单，150 秒没有新增 exec。脚本重拉后命令、数据保留与 HTTP 通过。startup-replay 仅以离线双页面回放确认空轮询可阻塞启动诊断，尚未确定设备上超时的唯一原因。
+
+## R98 Office 空轮询与启动诊断（2026-12-20）
+
+- 复用真实 Office 预览脚本、鉴权后路由、HTTP 完成回调和 startup-work 调度器做离线计时。两份可见页面各按 1200ms 周期轮询，错峰 600ms，90 秒共 151 次请求。原实现可能在此期间始终没有 1 秒空闲执行诊断。当前实现仍处理全部请求，首次诊断在虚拟时钟 1600ms 执行。新增 5 项变异自检通过。
+- 只有通过原路由校验、规范 since 等于当前序号、无返回事件、无导航或用户操作标记的成功轮询，才通过对应响应对象标记为后台活动。初次读取、真实事件、相似路径、其他响应和用户操作仍按原规则调度。未改鉴权、READY 和 exec 验收条件。安装脚本超时时分别显示 boot、mux 计数及缺少的 exec 读数。
+- 最后一次独立平板 QA 覆盖后第 5 秒读到新 exec，未重拉，数据目录指纹、手持端命令和 Host HTTP 通过。单次读数无法证明 R95 和 R97 设备上的延迟全部来自此机制。
+- 三个本机调试产品的包名仍来自忽略的本地 QA 配置，AppScope 已恢复。HAP 的 default、tablet、phone 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项，HSP 共享三个设备类型。三个 HSP 的宿主入口、Office 路由、调度器、绑定策略共 12 项摘要和核心容器哈希全部匹配。本次只更新容器外宿主，核心沿用 R96。策略文件只有 launcherSha256 变化，48 件宿主快照同步通过。
+- 跳过物理旋转及 PC 发布 Profile，801 条布局断言通过。回归首轮 760/761，OSS 清点与 phone HSP 写入并发发生 EBUSY，出包结束后独立复查一致。证据在 dist/acceptance/20261220-r98/ 的 replay.log、office-idle.log、host-scripts.log、device-matrix.json、update.log、final.json、verified.json 和 oss-retry.log。
+- 当前契约 151 槽及 23 工厂中 172 项具备原生接线。directory.browser.web 要求拥有 browse 能力的 WebUI 上下文，导入页选择目标不能复用首页创建会话动作。app-cast.overlay 依赖真实投屏帧和目标环境。两项仍保留原版回退。

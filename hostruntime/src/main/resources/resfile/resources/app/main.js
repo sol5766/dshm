@@ -552,7 +552,7 @@ try {
 server.on('request', (req, res) => {
   if (req.headers && req.headers['user-agent']) {
     res.once('finish', () => {
-      if (res.statusCode >= 200 && res.statusCode < 400) startupWork.activity();
+      if (res.statusCode >= 200 && res.statusCode < 400 && !officeContent.isQuietViewPoll(res)) startupWork.activity();
     });
   }
 /* 入站逐请求日志只用于取证；正式运行默认关闭，避免每个 API/WebSocket 请求都分配并落盘。 */

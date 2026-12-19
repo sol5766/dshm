@@ -612,14 +612,17 @@ while (waited < OPT.bootWaitSec) {
 if (booted) {
   Ok(`端侧已起来（第 ${waited} 秒出现本轮 exec 探测）`)
 } else {
-  Info(`第 ${waited} 秒仍未见本轮 boot —— 再停一次再拉（实测 install 后首次 aa start 有概率不生效；旧进程没停掉的活 aa start 只会走 onNewWant）`)
+  // exec is an idle diagnostic. The Host can already be serving the UI when it is delayed.
+  const boots = LogCount('--- boot pid=')
+  const mux = LogCount('IN-UPGRADE GET /api/remote.mux')
+  Info(`第 ${waited} 秒仍未见本轮 exec 探测，boot ${beforeBootCount} → ${boots}，mux ${beforeMuxCount} → ${mux}，重新启动以复核`)
   await StopApp()
   shell(`aa start -a EntryAbility -b ${bundle}`)
   await sleep(25000)
   if (LogCount('exec 探测：') > beforeExecCount) {
     Ok('重拉之后端侧已起来')
   } else {
-    Bad('端侧没有起来：本轮没有任何新的 exec 探测行')
+    Bad('重新启动后仍未见本轮 exec 探测，无法核验命令通道')
     // 【超时诊断（2026-10-09 加）】把现场就地打出来。原先只有一句 Bad，排障还得再连一次
     // hdc 挨个查（pid 在不在 / 有没有新 boot / 日志停在哪）—— 而这几条正是决定下一步的关键读数。
     const aliveEnd = AppAlive()

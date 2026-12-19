@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { verifyOfficeViewIdle } from './lib/qa-office-view-idle.mjs';
 
 const require = createRequire(import.meta.url);
 const production = require('../hostcore/app/startup-work.cjs');
@@ -377,6 +378,7 @@ export async function verifyStartupWork(text = main, implementation = production
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   console.log(JSON.stringify(await verifyStartupWork()));
+  await verifyOfficeViewIdle(main, production, process.argv.includes('--self-test'));
   if (process.argv.includes('--self-test')) {
     const mutants = [
       source.replace('      idle = false;', ''),

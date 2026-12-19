@@ -28,6 +28,7 @@ const FILES = [
   'dshm-remote.cjs',
   'main.js',
   'startup-work.cjs',
+  'dshm-office-content.cjs',
   'dshm-plugin-state.js',
   'tar-gz.cjs',
   'jitless-env.cjs',
