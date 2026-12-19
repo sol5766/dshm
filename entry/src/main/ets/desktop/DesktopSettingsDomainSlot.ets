@@ -4,7 +4,7 @@ import { getArray, getBoolean, getNumber, getString, parseJson } from 'connectio
 import { DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS_DOMAIN } from './DesktopNativePluginSurface';
 import { desktopPluginSectionId } from './DesktopPluginSections';
 import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsDomainLiteTarget,
-  desktopSettingsDomainLiteUrl } from './DesktopSettingsLite';
+  desktopSettingsDomainLiteUrl, desktopSettingsLiteTarget } from './DesktopSettingsLite';
 
 /**
  * 设置域单个槽位的原生挂载点（settings-domain）。
@@ -1184,13 +1184,18 @@ export struct DesktopSettingsDomainSlot {
         }
         this.loadSurface();
       })
-      .onPageBegin((_event: OnPageBeginEvent): void => {
+      .onPageBegin((event: OnPageBeginEvent): void => {
+        // 回退复用同一控制器。延迟到达的旧 Lite 事件不能重置、激活或终止完整页面。
+        if (this.slotState === STATE_FAILED || event.url === 'about:blank' || event.url === 'about:srcdoc') { return; }
+        if (this.liteExhausted && desktopSettingsLiteTarget(event.url, this.origin).length > 0) { return; }
         if (surface !== this.surfaceKey()) { return; }
         this.stopPolling();
         this.documentReady = false;
         this.documentEpoch++;
       })
       .onPageEnd((event: OnPageEndEvent): void => {
+        if (this.slotState === STATE_FAILED || event.url === 'about:blank' || event.url === 'about:srcdoc') { return; }
+        if (this.liteExhausted && desktopSettingsLiteTarget(event.url, this.origin).length > 0) { return; }
         if (surface !== this.surfaceKey() || !this.alive || !this.acceptDocument(event.url)) { return; }
         this.documentReady = true;
         // 文档就绪时若加载期间选中已变化，补同步一次真实当前选中（只对图标槽，不残留旧值）。
@@ -1201,6 +1206,7 @@ export struct DesktopSettingsDomainSlot {
       })
       .onErrorReceive((event: OnErrorReceiveEvent): void => {
         if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()) {
+          if (this.liteExhausted && desktopSettingsLiteTarget(event.request.getRequestUrl(), this.origin).length > 0) { return; }
           if (this.liteAttempt === true && this.tryLiteFallback()) { return; }
           this.fail();
         }
@@ -1208,6 +1214,7 @@ export struct DesktopSettingsDomainSlot {
       .onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {
         if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()
           && event.response.getResponseCode() >= 400) {
+          if (this.liteExhausted && desktopSettingsLiteTarget(event.request.getRequestUrl(), this.origin).length > 0) { return; }
           if (this.liteAttempt === true && this.tryLiteFallback()) { return; }
           this.fail();
         }

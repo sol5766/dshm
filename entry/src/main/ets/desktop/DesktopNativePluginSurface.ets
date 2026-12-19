@@ -9836,6 +9836,8 @@ export struct DesktopNativePluginSurface {
         this.loadSurface();
       })
       .onPageBegin((event: OnPageBeginEvent): void => {
+        // 回退复用同一控制器。延迟到达的旧 Lite 事件不能重置、激活或终止完整页面。
+        if (this.liteSettingsExhausted && desktopSettingsLiteTarget(event.url, this.launchUrl).length > 0) { return; }
         this.userBeforePending = false;
         this.withdrawShell();
         this.cancelSurfaceHandshake();
@@ -9879,6 +9881,7 @@ export struct DesktopNativePluginSurface {
         this.beginSurfaceHandshake(event.url);
       })
       .onPageEnd((event: OnPageEndEvent): void => {
+        if (this.liteSettingsExhausted && desktopSettingsLiteTarget(event.url, this.launchUrl).length > 0) { return; }
         if (!this.alive || !this.acceptDocument(event.url)) {
           return;
         }
@@ -9900,6 +9903,7 @@ export struct DesktopNativePluginSurface {
       })
       .onErrorReceive((event: OnErrorReceiveEvent): void => {
         if (this.alive && event.request.isMainFrame()) {
+          if (this.liteSettingsExhausted && desktopSettingsLiteTarget(event.request.getRequestUrl(), this.launchUrl).length > 0) { return; }
           this.compatShadowLoadDiag?.(`page.err code=${event.error.getErrorCode()}` +
             ` lite=${this.liteSettingsAttempt ? 1 : 0} rev=${this.revision}` +
             ` originOk=${this.origin.length > 0 ? 1 : 0}`);
@@ -9913,6 +9917,7 @@ export struct DesktopNativePluginSurface {
       })
       .onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {
         if (this.alive && event.request.isMainFrame() && event.response.getResponseCode() >= 400) {
+          if (this.liteSettingsExhausted && desktopSettingsLiteTarget(event.request.getRequestUrl(), this.launchUrl).length > 0) { return; }
           this.compatShadowLoadDiag?.(`page.http code=${event.response.getResponseCode()}` +
             ` lite=${this.liteSettingsAttempt ? 1 : 0} rev=${this.revision}`);
           if (this.liteSettingsAttempt && this.liteTimingSession) {

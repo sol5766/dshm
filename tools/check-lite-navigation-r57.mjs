@@ -29,6 +29,7 @@ import vm from 'node:vm';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   helper: 'entry/src/main/ets/desktop/DesktopSettingsLite.ets',
+  slot: 'entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets',
   surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
   pane: 'entry/src/main/ets/view/SettingsPane.ets',
   plugin: 'hostcore/plugins/dshm-settings-lite/lib/index.js',
@@ -554,9 +555,64 @@ async function pluginFromSource(source) {
   return import(url);
 }
 
+// R84: the old same-origin Lite end arrived 201 ms after fallback, before the new page began.
+function navigationReplay(src) {
+  const errors = [];
+  const helpers = ['desktopSettingsLiteOrigin', 'desktopSettingsLiteTarget']
+    .map(name => methodSource(src.helper, 'function ' + name + '(')).join('\n');
+  const origin = 'http://127.0.0.1:8080';
+  const route = '/__dshm/settings-lite';
+  for (const lane of ['surface', 'slot']) {
+    const lite = origin + route + (lane === 'slot' ? '?profile=domain-models' : '');
+    for (const hook of ['onPageBegin', 'onPageEnd', 'onErrorReceive', 'onHttpErrorReceive']) {
+      const code = methodSource(src[lane], '.' + hook + '((');
+      if (!code) throw Error('missing ' + lane + '.' + hook);
+      const callback = code.slice(code.indexOf('((') + 1);
+      const invoke = vm.runInNewContext(stripTypeScriptTypes(helpers +
+        '\n(function(event) { return (' + callback + ')(event); })'), {
+        url: { URL: { parseURL: value => new URL(value) } }, DESKTOP_SETTINGS_LITE_ROUTE: route,
+        DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS: 'settings', STATE_LOADING: 'loading', STATE_FAILED: 'failed', surface: 'current'
+      });
+      function replay(href, exhausted, failed = false) {
+        const events = [];
+        const mark = name => () => events.push(name);
+        const context = {
+          alive: true, readyDoc: true, documentReady: true, documentEpoch: 5, origin: failed ? '' : origin, launchUrl: origin + '/',
+          surfaceState: failed ? 'failed' : 'loading', slotState: failed ? 'failed' : 'loading',
+          surfaceKey: () => 'current', acceptDocument: () => true,
+          liteSettingsExhausted: exhausted, liteExhausted: exhausted,
+          liteSettingsAttempt: !exhausted, liteAttempt: !exhausted,
+          tryLiteSettingsFallback: mark('fallback'), tryLiteFallback: mark('fallback'),
+          stopPolling: mark('stop'), startPolling: mark('start'), withdrawShell: mark('withdraw'),
+          cancelSurfaceHandshake: mark('cancel'), releaseCompatShadow: mark('release'),
+          resetCompatCoverState() {}, stop() {}, nodeLaneMode: () => false, userSlotMode: () => false,
+          revokeComposerProjection() {}, resetRowProjectionHeight() {}, withdrawMeasuredSlots() {},
+          beginSurfaceHandshake: mark('begin'), activateSurfaceDocument: mark('activate'), fail: mark('fail')
+        };
+        invoke.call(context, { url: href, request: { isMainFrame: () => true, getRequestUrl: () => href },
+          response: { getResponseCode: () => 404 }, error: { getErrorCode: () => -3 } });
+        return events;
+      }
+      const stale = replay(lite, true);
+      if (hook === 'onPageBegin' || hook === 'onPageEnd') {
+        stale.push(...replay(lite, true, true));
+        if (lane === 'slot') stale.push(...replay('about:blank', true));
+      }
+      const active = replay(lite, false);
+      const full = replay(origin + '/', true);
+      const required = hook === 'onPageBegin' ? (lane === 'slot' ? 'stop' : 'begin') :
+        hook === 'onPageEnd' ? (lane === 'slot' ? 'start' : 'activate') : 'fail';
+      if (stale.length || !full.includes(required) || !active.includes(required === 'fail' ? 'fallback' : required)) {
+        errors.push({ code: 'LATE-NAV', msg: lane + '.' + hook + ' stale=' + stale + ' active=' + active + ' full=' + full });
+      }
+    }
+  }
+  return errors;
+}
+
 async function runAll(src = loadSources()) {
   const violations = staticChecks(src);
-  violations.push(...runtimeSurfaceChecks(src.surface));
+  violations.push(...runtimeSurfaceChecks(src.surface), ...navigationReplay(src));
   const plugin = await import(pathToFileURL(resolve(ROOT, FILES.plugin)).href);
   violations.push(...await hostRuntimeChecks(plugin));
   return { violations };
@@ -571,6 +627,13 @@ async function selfTest() {
     process.exit(1);
   }
   const fails = [];
+  for (const lane of ['surface', 'slot']) {
+    const removed = base[lane].replace(/^ +if \(this\.lite(?:Settings)?Exhausted && desktopSettingsLiteTarget\(.*\) \{ return; \}$/gm, '');
+    const rejected = navigationReplay({ ...base, [lane]: removed });
+    if (rejected.length !== 4 || !rejected.every(r => r.msg.startsWith(lane + '.'))) {
+      fails.push(lane + ': late begin, end, network and HTTP events must all be detected');
+    }
+  }
   const expectFail = (name, mutated, code) => {
     const codes = new Set(staticChecks(mutated).map((x) => x.code));
     if (!codes.has(code)) fails.push(`${name}: 期望 ${code}，实际 ${[...codes].join(',') || '无'}`);
@@ -619,7 +682,7 @@ async function selfTest() {
     for (const f of fails) console.error(` - ${f}`);
     process.exit(1);
   }
-  console.log(`PASS R57-1 lite navigation gate self-test：${10 + 2} 项变异全部被拦下`);
+  console.log(`PASS R57-1 lite navigation gate self-test：${10 + 2 + 2} 项变异全部被拦下`);
 }
 
 const invokedDirectly = process.argv[1] !== undefined &&

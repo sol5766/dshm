@@ -1723,8 +1723,8 @@ async function main() {
     expectSourceFail('R60 域槽去掉 HTTP 失败的 lite 回退', (input) => ({
       ...input,
       settingsDomainEts: input.settingsDomainEts.replace(
-        ".onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {\n        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()\n          && event.response.getResponseCode() >= 400) {\n          if (this.liteAttempt === true && this.tryLiteFallback()) { return; }\n          this.fail();",
-        ".onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {\n        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()\n          && event.response.getResponseCode() >= 400) {\n          this.fail();")
+        /\.onHttpErrorReceive\([\s\S]*?(?=\.onRenderExited\()/,
+        (hook) => hook.replace('if (this.liteAttempt === true && this.tryLiteFallback()) { return; }', ''))
     }));
     expectSourceFail('R60 域槽去掉零第三方门控（registered 未注册也挂 Web）', (input) => ({
       ...input,

@@ -201,7 +201,7 @@ export function evaluateStatic(overrides = new Map()) {
   if (/new webview\.WebviewController|Web\(\{/.test(helper)) bad('ARK_HELPER_NO_WEB', 'helper 不得创建 WebView');
 
   // [ARK] 域槽：单 Web 回退 / 焦点 / a11y
-  need(slot, /import \{ DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsDomainLiteTarget,\s*\n\s*desktopSettingsDomainLiteUrl \} from '\.\/DesktopSettingsLite';/, 'ARK_SLOT_IMPORT', '域槽未导入受控 lite helper');
+  need(slot, /import \{ DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsDomainLiteTarget,\s*\n\s*desktopSettingsDomainLiteUrl, desktopSettingsLiteTarget \} from '\.\/DesktopSettingsLite';/, 'ARK_SLOT_IMPORT', '域槽未导入受控 lite helper');
   const slotSection = between(slot, 'export struct DesktopSettingsDomainSlot ', 'export struct DesktopSettingsDomainRegistry');
   // 既有 3 处 controller（字段初始化 / resetSurface / 目标变更重建）；lite 回退不得新增。
   if (count(slotSection, 'new webview.WebviewController()') !== 3) bad('ARK_SLOT_SINGLE_WEB', '域槽不得新增 controller（保留既有 3 处：字段初始化 / resetSurface / 目标变更）');
@@ -1041,7 +1041,11 @@ async function selfTest(base) {
   // 1) 静态变异
   expectRed('helper-route-drift', 'ARK_ROUTE', evaluateStatic(mutateFile(HELPER, (s) => s.replace("const DESKTOP_SETTINGS_DOMAIN_LITE_QUERY: string = '?profile=domain-models';", "const DESKTOP_SETTINGS_DOMAIN_LITE_QUERY: string = '?profile=wrong';"))));
   expectRed('whitelist-add-header', 'ARK_SLOT_WHITELIST', evaluateStatic(mutateFile(HELPER, (s) => s.replace("['settings.models.provider-card', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE],", "['settings.header', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE],\n  ['settings.models.provider-card', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE],"))));
-  expectRed('surface-no-http-fallback', ['ARK_SLOT_FALLBACK_HOOK', 'ARK_SLOT_FALLBACK_HOOKS'], evaluateStatic(mutateFile(SLOT, (s) => s.replace(".onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {\n        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()\n          && event.response.getResponseCode() >= 400) {\n          if (this.liteAttempt === true && this.tryLiteFallback()) { return; }\n          this.fail();", ".onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {\n        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()\n          && event.response.getResponseCode() >= 400) {\n          this.fail();"))));
+  expectRed('surface-no-http-fallback', ['ARK_SLOT_FALLBACK_HOOK', 'ARK_SLOT_FALLBACK_HOOKS'],
+    evaluateStatic(mutateFile(SLOT, (s) => {
+      const hook = between(s, '.onHttpErrorReceive(', '.onRenderExited(');
+      return s.replace(hook, hook.replace('if (this.liteAttempt === true && this.tryLiteFallback()) { return; }', ''));
+    })));
   expectRed('fallback-new-webview', 'ARK_SLOT_FALLBACK_NEW_WEB', evaluateStatic(mutateFile(SLOT, (s) => s.replace('const fullUrl: string = this.hostUrl();\n    if (fullUrl.length === 0)', 'const fullUrl: string = this.hostUrl();\n    const extraController = new webview.WebviewController();\n    if (fullUrl.length === 0)'))));
   expectRed('host-missing-contributor-guard', ['HOST_CLOSURE_GUARD', 'HOST_PROFILE_PASS'], evaluateStatic(mutateFile(PLUGIN_INDEX, (s) => s.replace("if (entry === undefined) return { ok: false, reason: 'profile-contributor-missing' }", "if (entry === undefined) continue"))));
   expectRed('pane-lite-anchor', 'OLD_PANE_LITE', evaluateStatic(mutateFile(PANE, (s) => s.replace('liteSettingsUrl: this.settingsLiteUrl(),', ''))));
