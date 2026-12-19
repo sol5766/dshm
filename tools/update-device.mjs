@@ -53,6 +53,7 @@ import {
   resolveDevecoRoot,
 } from './lib/deveco-home.mjs'
 import { listTargets, probeHdc, resolveHdc, runHdc } from './lib/hdc-client.mjs'
+import { preflightHap } from './lib/device-install-profile.mjs'
 import { installationVerdict, verifyInstalledApp } from './lib/device-install-result.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)) // tools/.. = 仓库根
@@ -60,7 +61,7 @@ const SELF = fileURLToPath(import.meta.url)
 
 // ── CLI ───────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const opt = { target: '', skipBuild: false, hap: '', hsp: '', buildMode: 'debug', bootWaitSec: 90 }
+  const opt = { checkOnly: false, target: '', skipBuild: false, hap: '', hsp: '', buildMode: 'debug', bootWaitSec: 90 }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--help' || a === '-h') {
@@ -68,6 +69,8 @@ function parseArgs(argv) {
       process.exit(0)
     } else if (a === '--target') {
       opt.target = argv[++i] ?? ''
+    } else if (a === '--check-only') {
+      opt.checkOnly = true
     } else if (a === '--skip-build') {
       opt.skipBuild = true
     } else if (a === '--hap') {
@@ -96,6 +99,7 @@ function parseArgs(argv) {
 }
 
 function printUsage() {
+  console.log('离线验签与权限预检：node tools/update-device.mjs --check-only --hap <签名 HAP>')
   console.log('用法：node tools/update-device.mjs [--target <connectKey>] [--skip-build]')
   console.log('                       [--hap <路径>] [--hsp <路径>] [--build-mode debug|release] [--boot-wait-sec <秒>]')
 }
@@ -138,6 +142,28 @@ if (hvigorw === null) {
 // clt = 含 hvigor/ 的那一层目录：Windows IDE 布局 = <安装根>/tools；鸿蒙 PC CLT 布局 = 安装根本身。
 const cltDir = resolve(hvigorw, '..', '..', '..')
 const devEcoRoot = resolveDevecoRoot()
+
+function checkProfile(manifest) {
+  try {
+    if (preflightHap(devEcoRoot, OPT.hap, manifest)) {
+      Ok('HAP 签名、调试 Profile 与 SDK 受控权限核对通过')
+    } else if (OPT.checkOnly) {
+      fail('缺少 SDK 验签工具或权限表，未执行预检')
+    } else {
+      Note('当前工具链缺少验签工具或权限表，未执行本地 ACL 预检')
+    }
+  } catch (error) {
+    fail('安装前检查未通过：' + error.message)
+  }
+}
+
+if (OPT.checkOnly) {
+  if (!OPT.hap.toLowerCase().endsWith('.hap') || !existsSync(OPT.hap)) fail('请指定 --hap <签名 HAP>')
+  const text = readZipEntryText(OPT.hap, 'module.json')
+  if (!text) fail('无法读取 HAP module.json')
+  checkProfile(JSON.parse(text))
+  process.exit(0)
+}
 
 const hdcPath = resolveHdc()
 if (hdcPath === null) {
@@ -506,12 +532,12 @@ function readZipEntryText(zipPath, entryName) {
   }
 }
 
-let expectedApp
+let manifest
 let hapDebug = null
 try {
   const mjText = readZipEntryText(OPT.hap, 'module.json')
   if (mjText !== null) {
-    expectedApp = JSON.parse(mjText).app
+    manifest = JSON.parse(mjText)
     const mDebug = mjText.match(/"debug"\s*:\s*(true|false)/)
     if (mDebug) hapDebug = mDebug[1] === 'true'
   }
@@ -526,8 +552,10 @@ if (hapDebug === null) {
 
 // ── 5) 覆盖安装（唯一的装机动作）─────────────────────────────────────────
 Step(5, '覆盖安装（hdc install -r —— 保留用户数据）')
+const expectedApp = manifest?.app
 if (!expectedApp || expectedApp.bundleName !== bundle || !expectedApp.versionName ||
     !Number.isInteger(expectedApp.versionCode)) fail('HAP 身份或版本不完整，停止安装')
+checkProfile(manifest)
 // HSP 单独成功也会改变 updateTime。不能用时间戳或单条成功消息掩盖 HAP 失败。
 const installArgs = ['install', '-r', '-p', OPT.hap, OPT.hsp]
 let installOut = runHdc(hdcPath, OPT.target, installArgs)
