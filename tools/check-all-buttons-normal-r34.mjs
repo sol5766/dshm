@@ -1075,7 +1075,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/desktop/DesktopCuaPermissionSettings.ets",
     "label": "CUA 权限重试钮 options 变体保留",
-    "snippet": "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) { Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT) }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })"
+    "snippet": "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) { Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT) }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })"
   },
   {
     "file": "entry/src/main/ets/desktop/DesktopTimelinePriorityControl.ets",

@@ -14,8 +14,9 @@ import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
-import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsLiteReason, desktopSettingsLiteTarget }
-  from './DesktopSettingsLite';
+import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, DESKTOP_SETTINGS_LITE_TIMING_BUDGET,
+  desktopSettingsLiteEnabled, desktopSettingsLiteReason, desktopSettingsLiteTarget,
+  desktopSettingsLiteTimingLine, desktopSettingsLiteTimingStage } from './DesktopSettingsLite';
 import { CompatMirrorSurface } from './CompatMirrorSurface';
 import { compatIdleTree } from './CompatUiProtocol';
 import type { CompatAction, CompatTree } from './CompatUiProtocol';
@@ -2853,6 +2854,27 @@ export struct DesktopNativePluginSurface {
   /** R51-4：最近一次回退原因（已净化，只用于避免重复上报与排障日志）。 */
   private liteSettingsFallbackLogged: string = '';
   /**
+   * R56-4：lite 首开时序诊断（独立有界预算 48 行 / 单组件；只含阶段、相对起点毫秒、与上一阶段差值、
+   * 枚举与计数；不含 URL / 路径 / 页面文案 / token）。不新增任何定时器、轮询或第二 WebView。
+   */
+  private liteTimingBudget: number = DESKTOP_SETTINGS_LITE_TIMING_BUDGET;
+  private liteTimingSession: boolean = false;
+  private liteTimingStartedAt: number = 0;
+  private liteTimingLastAt: number = 0;
+  private liteTimingCount: number = 0;
+  private liteTimingPageBegin: boolean = false;
+  private liteTimingPageEnd: boolean = false;
+  private liteTimingSnapLogged: boolean = false;
+  private liteTimingSnapReady: boolean = false;
+  private liteTimingSnapError: boolean = false;
+  private liteTimingViaAccept: boolean = false;
+  private liteTimingProbeCount: number = 0;
+  private liteTimingPollCount: number = 0;
+  private liteTimingProbeLogKey: string = '';
+  private liteTimingPollBlockLogged: boolean = false;
+  private liteTimingPollErrorLogged: boolean = false;
+  private liteTimingHandshakeDeadlineLogged: boolean = false;
+  /**
    * R52-1：兼容影子订阅状态（默认全空/假；开关 false 时永不置真，也不发任何 compat 脚本）。
    *
    * R53-3（P0 空白页根因）：`compatSubscribed` 参与 `compatShadowCovering()` 的渲染判定
@@ -4230,6 +4252,7 @@ export struct DesktopNativePluginSurface {
     // （回退后的重启直接走原地址，不循环；换 launchUrl / lite 地址变化才复位）。
     this.clearLiteSettingsDeadline();
     this.liteSettingsAttempt = false;
+    this.liteTimingSession = false;
     if (this.beforeReceiptTimer >= 0) { this.publishNodeBeforeSizes([]); }
     this.userBeforePending = false;
     this.withdrawShell();
@@ -4454,17 +4477,111 @@ export struct DesktopNativePluginSurface {
     return desktopSettingsLiteTarget(this.liteSettingsUrl, this.launchUrl);
   }
 
+  /** R56-4：lite 时序诊断门（特征开关开 + 设置模式 + 共享存储 + 本次尝试会话内；只用于有界日志）。 */
+  private liteTimingGateOpen(): boolean {
+    if (!desktopSettingsLiteEnabled()) { return false; }
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || !this.shareOriginalWebStorage) { return false; }
+    return this.alive && this.liteTimingSession;
+  }
+
+  /** R56-4：有界脱敏时序单行（tag DshLiteTiming；`surface.lite.<stage> t=<ms> d=<ms> ...`）。 */
+  private liteTimingDiag(stage: string, fields: string): void {
+    if (!this.liteTimingGateOpen() || this.liteTimingBudget <= 0) { return; }
+    this.liteTimingBudget -= 1;
+    const now: number = Date.now();
+    const started: number = this.liteTimingStartedAt > 0 ? this.liteTimingStartedAt : now;
+    const offset: number = now >= started ? now - started : 0;
+    const delta: number = this.liteTimingLastAt > 0 && now >= this.liteTimingLastAt ?
+      now - this.liteTimingLastAt : 0;
+    this.liteTimingLastAt = now;
+    this.liteTimingCount += 1;
+    const line: string = desktopSettingsLiteTimingLine(stage, offset, delta,
+      `rev=${this.revision} n=${this.liteTimingCount} ` + (typeof fields === 'string' ? fields : ''));
+    hilog.info(0x0D5A, 'DshLiteTiming', 'surface.lite.%{public}s', line);
+  }
+
+  /** R56-4：本次 lite 尝试开始（t=0 基准点复位计数器；预算按组件实例共享，不重置）。 */
+  private liteTimingBegin(revision: number, timeoutMs: number): void {
+    this.liteTimingSession = true;
+    this.liteTimingStartedAt = Date.now();
+    this.liteTimingLastAt = this.liteTimingStartedAt;
+    this.liteTimingCount = 0;
+    this.liteTimingPageBegin = false;
+    this.liteTimingPageEnd = false;
+    this.liteTimingSnapLogged = false;
+    this.liteTimingSnapReady = false;
+    this.liteTimingSnapError = false;
+    this.liteTimingViaAccept = false;
+    this.liteTimingProbeCount = 0;
+    this.liteTimingPollCount = 0;
+    this.liteTimingProbeLogKey = '';
+    this.liteTimingPollBlockLogged = false;
+    this.liteTimingPollErrorLogged = false;
+    this.liteTimingHandshakeDeadlineLogged = false;
+    this.liteTimingDiag('arm', `att=${this.controllerAttached ? 1 : 0}` +
+      ` vis=${this.hostVisible ? 1 : 0} hpoll=${this.hiddenPollActive ? 1 : 0}` +
+      ` pool=${this.poolParked ? 1 : 0} can=${this.canMeasureDocument() ? 1 : 0} to=${timeoutMs}`);
+  }
+
+  /** R56-4：轮询/测量被闸门挡住的枚举原因（只输出枚举，不含任何页面或地址数据）。 */
+  private liteTimingBlockTag(): string {
+    if (this.poolParked) { return 'pool'; }
+    if (this.shellBarPaused && (this.shellBarMode() || this.mode === 'shell-slots')) { return 'shell'; }
+    if (this.compatShadowCovering?.() === true) { return 'cover'; }
+    if (!this.hostVisible && !this.inlineMode()) { return 'hidden'; }
+    return 'other';
+  }
+
+  /** R56-4：提前握手探针计数 + 首次/状态变化时的一行结果（ready/err/sec 只记布尔，不记内容）。 */
+  private liteTimingProbeNote(seen: boolean, ready: boolean, hasError: boolean, sections: boolean,
+    accepted: boolean): void {
+    if (!this.liteSettingsAttempt || !this.liteTimingGateOpen()) { return; }
+    const key: string = `${seen ? 1 : 0}${ready ? 1 : 0}${hasError ? 1 : 0}${sections ? 1 : 0}` +
+      `${accepted ? 1 : 0}`;
+    const first: boolean = this.liteTimingProbeLogKey.length === 0;
+    if (!first && key === this.liteTimingProbeLogKey) { return; }
+    this.liteTimingProbeLogKey = key;
+    this.liteTimingDiag('probe', `n=${this.liteTimingProbeCount} seen=${seen ? 1 : 0}` +
+      ` ready=${ready ? 1 : 0} err=${hasError ? 1 : 0} sec=${sections ? 1 : 0} ok=${accepted ? 1 : 0}` +
+      ` vis=${this.hostVisible ? 1 : 0} hpoll=${this.hiddenPollActive ? 1 : 0}`);
+  }
+
+  /** R56-4：首拍快照结果（来自提前握手 accept 或常规 poll；只记布尔与计数）。 */
+  private liteTimingSnapNote(ready: boolean, hasError: boolean, sections: boolean): void {
+    if (!this.liteSettingsAttempt || !this.liteTimingGateOpen() || this.liteTimingSnapLogged) { return; }
+    this.liteTimingSnapLogged = true;
+    this.liteTimingSnapReady = ready;
+    this.liteTimingSnapError = hasError;
+    this.liteTimingDiag('snap', `via=${this.liteTimingViaAccept ? 'accept' : 'poll'}` +
+      ` ready=${ready ? 1 : 0} err=${hasError ? 1 : 0} sec=${sections ? 1 : 0}` +
+      ` vis=${this.hostVisible ? 1 : 0} hpoll=${this.hiddenPollActive ? 1 : 0}` +
+      ` probes=${this.liteTimingProbeCount} polls=${this.liteTimingPollCount}`);
+  }
+
+  /** R56-4：超时 / 回退 / 就绪总结字段（枚举与计数；长度由时序行净化收敛）。 */
+  private liteTimingSummaryFields(): string {
+    return `att=${this.controllerAttached ? 1 : 0} vis=${this.hostVisible ? 1 : 0}` +
+      ` hpoll=${this.hiddenPollActive ? 1 : 0} pool=${this.poolParked ? 1 : 0}` +
+      ` pb=${this.liteTimingPageBegin ? 1 : 0} pe=${this.liteTimingPageEnd ? 1 : 0}` +
+      ` ap=${this.readyDoc ? 1 : 0} snap=${this.liteTimingSnapLogged ? 1 : 0}` +
+      ` sready=${this.liteTimingSnapReady ? 1 : 0} serr=${this.liteTimingSnapError ? 1 : 0}` +
+      ` can=${this.canMeasureDocument() ? 1 : 0} sb=${this.liteTimingBlockTag()}` +
+      ` probes=${this.liteTimingProbeCount} polls=${this.liteTimingPollCount}`;
+  }
+
   /** R51-4：武装 lite 首屏期限；期限内未由快照确认就绪即回退原地址。 */
   private armLiteSettingsDeadline(revision: number, liteTarget: string): void {
     this.clearLiteSettingsDeadline();
     const timeoutMs: number = this.liteSettingsTimeoutMs > 0 ?
       this.liteSettingsTimeoutMs : DESKTOP_SETTINGS_LITE_TIMEOUT_MS;
+    this.liteTimingBegin(revision, timeoutMs);
     this.liteSettingsTimer = setTimeout((): void => {
       this.liteSettingsTimer = -1;
       if (!this.alive || revision !== this.revision || !this.liteSettingsAttempt) { return; }
       if (this.shellUrl !== liteTarget) { return; }
       hilog.warn(0x0D5A, 'DshNativePlugin', 'settings lite entry timeout revision=%{public}d', revision);
       this.compatShadowLoadDiag?.(`lite-timeout rev=${revision}`);
+      this.liteTimingDiag('timeout', `to=${timeoutMs} ` + this.liteTimingSummaryFields());
       this.tryLiteSettingsFallback('timeout');
     }, timeoutMs);
   }
@@ -4484,6 +4601,7 @@ export struct DesktopNativePluginSurface {
     this.clearLiteSettingsDeadline();
     hilog.info(0x0D5A, 'DshNativePlugin', 'settings lite entry ready revision=%{public}d', this.revision);
     this.compatShadowLoadDiag?.(`lite-ready rev=${this.revision}`);
+    this.liteTimingDiag('ready', this.liteTimingSummaryFields());
   }
 
   /**
@@ -4503,6 +4621,8 @@ export struct DesktopNativePluginSurface {
       hilog.warn(0x0D5A, 'DshNativePlugin', 'settings lite fallback reason=%{public}s revision=%{public}d',
         clean, this.revision);
       this.compatShadowLoadDiag?.(`lite-fallback reason=${(this.compatDiagTag?.(clean) || '-')} rev=${this.revision}`);
+      this.liteTimingDiag('fallback', `why=${desktopSettingsLiteTimingStage(clean)} ` +
+        this.liteTimingSummaryFields());
       try { this.onLiteSettingsFallback(clean); } catch (_) {}
     }
     this.restart();
@@ -5183,6 +5303,11 @@ export struct DesktopNativePluginSurface {
     const revision = this.revision;
     this.compatShadowLoadDiag?.(`start lite=${this.liteSettingsAttempt ? 1 : 0} rev=${revision}` +
       ` state=${this.surfaceState} shellLen=${this.shellUrl.length}`);
+    if (this.liteSettingsAttempt && this.liteTimingSession) {
+      this.liteTimingDiag('start', `vis=${this.hostVisible ? 1 : 0}` +
+        ` hpoll=${this.hiddenPollActive ? 1 : 0} pool=${this.poolParked ? 1 : 0}` +
+        ` att=${this.controllerAttached ? 1 : 0}`);
+    }
     // Wait for the Web node to apply its document-start attributes before navigation.
     setTimeout((): void => {
       if (!this.alive || !this.controllerAttached || revision !== this.revision) { return; }
@@ -5194,9 +5319,16 @@ export struct DesktopNativePluginSurface {
         if (this.inspectorProfile === 'inspector' && !this.shareInspectorStorage()) { this.fail(); return; }
         this.compatShadowLoadDiag?.(`url lite=${this.liteSettingsAttempt ? 1 : 0} rev=${revision}` +
           ` shellLen=${this.shellUrl.length} originOk=${this.origin.length > 0 ? 1 : 0}`);
+        if (this.liteSettingsAttempt && this.liteTimingSession) {
+          this.liteTimingDiag('url', `vis=${this.hostVisible ? 1 : 0}` +
+            ` hpoll=${this.hiddenPollActive ? 1 : 0}`);
+        }
         this.controller.loadUrl(this.shellUrl);
       } catch (_) {
         this.compatShadowLoadDiag?.('url-throw');
+        if (this.liteSettingsAttempt && this.liteTimingSession) {
+          this.liteTimingDiag('url.throw', `vis=${this.hostVisible ? 1 : 0}`);
+        }
         this.fail();
       }
     }, 50);
@@ -5206,6 +5338,9 @@ export struct DesktopNativePluginSurface {
         if (this.recoverInputOverlayTimeout()) { return; }
         this.compatShadowLoadDiag?.(`timeout rev=${revision} lite=${this.liteSettingsAttempt ? 1 : 0}` +
           ` state=${this.surfaceState} readyDoc=${this.readyDoc ? 1 : 0} attach=${this.controllerAttached ? 1 : 0}`);
+        if (this.liteSettingsAttempt && this.liteTimingSession) {
+          this.liteTimingDiag('nav.timeout', this.liteTimingSummaryFields());
+        }
         hilog.warn(0x0D5A, 'DshNativePlugin', 'Embedded plugin settings did not become ready');
         this.fail();
       }
@@ -6325,7 +6460,14 @@ export struct DesktopNativePluginSurface {
     if (!this.current(run, epoch) || serial !== this.surfaceHandshakeSerial || this.readyDoc ||
       !this.controllerAttached || !this.earlySurfaceMode() || this.surfaceState !== STATE_LOADING) { return; }
     this.surfaceHandshakeTimer = -1;
-    if (Date.now() >= this.surfaceHandshakeDeadline) { return; }
+    if (Date.now() >= this.surfaceHandshakeDeadline) {
+      if (this.liteSettingsAttempt && this.liteTimingSession && !this.liteTimingHandshakeDeadlineLogged) {
+        this.liteTimingHandshakeDeadlineLogged = true;
+        this.liteTimingDiag('probe.deadline', this.liteTimingSummaryFields());
+      }
+      return;
+    }
+    if (this.liteSettingsAttempt && this.liteTimingSession) { this.liteTimingProbeCount += 1; }
     const mode: string = this.mode;
     const settings: boolean = mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
     const cards: boolean = this.managerCardsMode();
@@ -6337,6 +6479,10 @@ export struct DesktopNativePluginSurface {
     const menu: string = this.menuTarget;
     const plugins: number = this.pluginEpoch;
     let accepted: string = '';
+    let probeSeen: boolean = false;
+    let probeReady: boolean = false;
+    let probeError: boolean = false;
+    let probeSections: boolean = false;
     try {
       const href: string = this.controller.getUrl();
       if (this.acceptDocument(href) && (settings || node || this.canMeasureDocument())) {
@@ -6345,6 +6491,10 @@ export struct DesktopNativePluginSurface {
         const text: string = await this.controller.runJavaScript(script);
         if (!this.current(run, epoch) || serial !== this.surfaceHandshakeSerial || this.readyDoc) { return; }
         const snapshot: DesktopNativePluginSnapshot = parseDesktopNativePluginSnapshot(text);
+        probeSeen = true;
+        probeReady = snapshot.ready === true;
+        probeError = snapshot.error.length > 0;
+        probeSections = snapshot.sections.length > 0;
         const sameDocument: boolean = this.controller.getUrl() === href && this.acceptDocument(href);
         // R51-4：lite 页在握手阶段报 ready+error ⇒ 协议不兼容，不等超时直接回退原地址。
         if (settings && sameDocument && this.liteSettingsAttempt && snapshot.ready && snapshot.error.length > 0) {
@@ -6385,6 +6535,12 @@ export struct DesktopNativePluginSurface {
     } catch (_) {
       // 桥尚未安装或正在导航。只在当前文档下重试，不延长 loadSurface 的导航期限。
     }
+    if (this.liteSettingsAttempt && this.liteTimingSession && this.current(run, epoch) &&
+      serial === this.surfaceHandshakeSerial && !this.readyDoc &&
+      this.controllerAttached && mode === this.mode && this.earlySurfaceMode() &&
+      this.surfaceState === STATE_LOADING) {
+      this.liteTimingProbeNote(probeSeen, probeReady, probeError, probeSections, accepted.length > 0);
+    }
     if (!this.current(run, epoch) || serial !== this.surfaceHandshakeSerial || this.readyDoc ||
       !this.controllerAttached || mode !== this.mode || !this.earlySurfaceMode() ||
       this.surfaceState !== STATE_LOADING || Date.now() >= this.surfaceHandshakeDeadline) { return; }
@@ -6421,10 +6577,19 @@ export struct DesktopNativePluginSurface {
     this.compatShadowLoadDiag?.(`doc.accept rev=${this.revision} state=${this.surfaceState}` +
       ` ctl=${this.controllerAttached ? 1 : 0} initial=${initial.length > 0 ? 1 : 0}` +
       ` sidOk=${this.compatShadowSurfaceId.length > 0 ? 1 : 0} gen=${this.compatShadowGeneration}`);
+    if (this.liteSettingsAttempt && this.liteTimingSession) {
+      this.liteTimingDiag('doc.accept', `init=${initial.length > 0 ? 1 : 0}` +
+        ` vis=${this.hostVisible ? 1 : 0} hpoll=${this.hiddenPollActive ? 1 : 0}` +
+        ` can=${this.canMeasureDocument() ? 1 : 0} sb=${this.liteTimingBlockTag()}` +
+        ` att=${this.controllerAttached ? 1 : 0}`);
+    }
     this.syncCompatShadowSubscription?.();
     this.startPolling();
-    if (initial.length > 0) { this.consume(initial); }
-    else { this.poll().catch((): void => {}); }
+    if (initial.length > 0) {
+      this.liteTimingViaAccept = this.liteSettingsAttempt && this.liteTimingSession;
+      this.consume(initial);
+      this.liteTimingViaAccept = false;
+    } else { this.poll().catch((): void => {}); }
   }
 
   private stop(): void {
@@ -6540,6 +6705,14 @@ export struct DesktopNativePluginSurface {
     if (coverProbe) { this.compatCoverProbeActive = false; }
     const coverProbeAllowed: boolean = coverProbe && this.compatShadowCovering?.() === true;
     if (!this.alive || (!this.canMeasureDocument() && !coverProbeAllowed) || !this.readyDoc) {
+      if (this.liteSettingsAttempt && this.liteTimingSession && this.alive && this.readyDoc &&
+        !this.canMeasureDocument() && !coverProbeAllowed && !this.liteTimingPollBlockLogged) {
+        this.liteTimingPollBlockLogged = true;
+        this.liteTimingDiag('poll.blocked', `why=${this.liteTimingBlockTag()}` +
+          ` vis=${this.hostVisible ? 1 : 0} hpoll=${this.hiddenPollActive ? 1 : 0}` +
+          ` pool=${this.poolParked ? 1 : 0} att=${this.controllerAttached ? 1 : 0}` +
+          ` cover=${this.compatShadowCovering?.() === true ? 1 : 0}`);
+      }
       return;
     }
     if (this.busy) {
@@ -6550,6 +6723,14 @@ export struct DesktopNativePluginSurface {
     const epoch: number = this.documentEpoch;
     // 即时回执已携带真实锚点。不要让较早发出的常规快照覆盖较新的滚动结果。
     if (this.nodeGeometryInFlight) { return; }
+    if (this.liteSettingsAttempt && this.liteTimingSession) {
+      this.liteTimingPollCount += 1;
+      if (this.liteTimingPollCount === 1) {
+        this.liteTimingDiag('poll.first', `vis=${this.hostVisible ? 1 : 0}` +
+          ` hpoll=${this.hiddenPollActive ? 1 : 0} att=${this.controllerAttached ? 1 : 0}` +
+          ` state=${this.surfaceState}`);
+      }
+    }
     const geometrySerial: number = this.nodeGeometrySerial;
     const shellGeneration: number = this.shellGeneration;
     this.busy = true;
@@ -6598,6 +6779,11 @@ export struct DesktopNativePluginSurface {
         this.fail();
       }
     } catch (_) {
+      if (this.liteSettingsAttempt && this.liteTimingSession && !this.liteTimingPollErrorLogged) {
+        this.liteTimingPollErrorLogged = true;
+        this.liteTimingDiag('poll.err', `state=${this.surfaceState}` +
+          ` vis=${this.hostVisible ? 1 : 0} hpoll=${this.hiddenPollActive ? 1 : 0}`);
+      }
       if (geometrySerial !== this.nodeGeometrySerial) { return; }
       if (this.current(run, epoch) && (this.shellSlotProbeMode() || this.shellSlotMode())) { this.withdrawShell(); }
       if (this.current(run, epoch) && this.nodeLaneMode()) {
@@ -6636,6 +6822,10 @@ export struct DesktopNativePluginSurface {
 
   private consume(text: string): void {
     const snapshot: DesktopNativePluginSnapshot = parseDesktopNativePluginSnapshot(text);
+    if (this.liteSettingsAttempt && this.liteTimingSession) {
+      this.liteTimingSnapNote(snapshot.ready === true, snapshot.error.length > 0,
+        snapshot.sections.length > 0);
+    }
     // 首拍补齐：文档开始注入时矩形表可能还没测出来（页面首帧早于原生布局），
     // 这里按"值有变化才注入"补一次；失败不影响快照，下一次测量变化还会重试。
     this.composerSeatRectsChanged();
@@ -9335,6 +9525,10 @@ export struct DesktopNativePluginSurface {
         this.controllerAttached = true;
         this.compatShadowLoadDiag?.(`ctl rev=${this.revision} state=${this.surfaceState}` +
           ` originOk=${this.origin.length > 0 ? 1 : 0} shellLen=${this.shellUrl.length}`);
+        if (this.liteSettingsAttempt && this.liteTimingSession) {
+          this.liteTimingDiag('ctl', `vis=${this.hostVisible ? 1 : 0}` +
+            ` hpoll=${this.hiddenPollActive ? 1 : 0} state=${this.surfaceState}`);
+        }
         this.loadSurface();
       })
       .onPageBegin((event: OnPageBeginEvent): void => {
@@ -9354,6 +9548,12 @@ export struct DesktopNativePluginSurface {
         }
         this.compatShadowLoadDiag?.(`page.begin rev=${this.revision} state=${this.surfaceState}` +
           ` originOk=${this.acceptDocument(event.url) ? 1 : 0} len=${event.url.length}`);
+        if (this.liteSettingsAttempt && this.liteTimingSession) {
+          this.liteTimingPageBegin = true;
+          this.liteTimingDiag('page.begin', `ok=${this.acceptDocument(event.url) ? 1 : 0}` +
+            ` state=${this.surfaceState} vis=${this.hostVisible ? 1 : 0}` +
+            ` hpoll=${this.hiddenPollActive ? 1 : 0}`);
+        }
         this.releaseCompatShadow?.();
         this.resetCompatCoverState?.();
         this.stop();
@@ -9380,6 +9580,12 @@ export struct DesktopNativePluginSurface {
         }
         this.compatShadowLoadDiag?.(`page.end rev=${this.revision} state=${this.surfaceState}` +
           ` readyDoc=${this.readyDoc ? 1 : 0} len=${event.url.length}`);
+        if (this.liteSettingsAttempt && this.liteTimingSession) {
+          this.liteTimingPageEnd = true;
+          this.liteTimingDiag('page.end', `state=${this.surfaceState}` +
+            ` vis=${this.hostVisible ? 1 : 0} hpoll=${this.hiddenPollActive ? 1 : 0}` +
+            ` can=${this.canMeasureDocument() ? 1 : 0} sb=${this.liteTimingBlockTag()}`);
+        }
         if (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS &&
           this.settingsStorageEpoch !== this.documentEpoch) {
           this.settingsStorageEpoch = this.documentEpoch;
@@ -9393,6 +9599,9 @@ export struct DesktopNativePluginSurface {
           this.compatShadowLoadDiag?.(`page.err code=${event.error.getErrorCode()}` +
             ` lite=${this.liteSettingsAttempt ? 1 : 0} rev=${this.revision}` +
             ` originOk=${this.origin.length > 0 ? 1 : 0}`);
+          if (this.liteSettingsAttempt && this.liteTimingSession) {
+            this.liteTimingDiag('page.err', `code=${event.error.getErrorCode()}`);
+          }
           // R51-4：lite 入口网络失败先回退原地址；原地址 / 其它形态照旧 fail()。
           if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('network')) { return; }
           this.fail();
@@ -9402,6 +9611,9 @@ export struct DesktopNativePluginSurface {
         if (this.alive && event.request.isMainFrame() && event.response.getResponseCode() >= 400) {
           this.compatShadowLoadDiag?.(`page.http code=${event.response.getResponseCode()}` +
             ` lite=${this.liteSettingsAttempt ? 1 : 0} rev=${this.revision}`);
+          if (this.liteSettingsAttempt && this.liteTimingSession) {
+            this.liteTimingDiag('page.http', `code=${event.response.getResponseCode()}`);
+          }
           // R51-4：401/404（及其它主帧 4xx/5xx）在 lite 尝试期触发回退；原地址照旧 fail()。
           if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('http-' + event.response.getResponseCode())) { return; }
           this.fail();
@@ -9411,6 +9623,9 @@ export struct DesktopNativePluginSurface {
         if (this.alive) {
           this.compatShadowLoadDiag?.(`page.exit lite=${this.liteSettingsAttempt ? 1 : 0}` +
             ` rev=${this.revision} state=${this.surfaceState}`);
+          if (this.liteSettingsAttempt && this.liteTimingSession) {
+            this.liteTimingDiag('page.exit', `state=${this.surfaceState}`);
+          }
           if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('render-exit')) { return; }
           this.fail();
         }
@@ -9868,6 +10083,11 @@ export struct DesktopNativePluginSurface {
     })
     .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, ratio: number): void => {
       this.hostVisible = isVisible || ratio > 0;
+      if (this.liteSettingsAttempt && this.liteTimingSession) {
+        this.liteTimingDiag('vis', `v=${this.hostVisible ? 1 : 0} ratio=${ratio > 0 ? 1 : 0}` +
+          ` hpoll=${this.hiddenPollActive ? 1 : 0} can=${this.canMeasureDocument() ? 1 : 0}` +
+          ` sb=${this.liteTimingBlockTag()}`);
+      }
       if (this.canMeasureDocument()) {
         // R23-2：可见性恢复立即退出低频心跳并复位稳定计数，首拍按 900ms 重新确认槽位。
         this.pollIdleMode = false;

@@ -217,12 +217,14 @@ export struct DesktopCuaPermissionSettings {
 
   @Builder
   private Problem(label: ResourceStr, divider: boolean) {
-    Row({ space: 12 }) {
+    // R56 R2-10：PermissionPanel.module.css:61 `.notice` gap 8。
+    Row({ space: 8 }) {
       // PermissionPanel.module.css:67 `.panels .error` / :30-35 `.dangerIcon` 取 state-error-primary。
       Text(label).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
+      // R56 R2-12：outline sm（Button.module.css:28-34 h28/r8 + :56-59 0.5 border-l3）。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT)
-      }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
+      }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S).fontSize(Fs.COMPACT)
     }.width('100%').padding(16)
@@ -253,7 +255,8 @@ export struct DesktopCuaPermissionSettings {
         }.key(defaultPreset ? 'desktopCuaDefaultPtc' : 'desktopCuaPersistentPtc')
           .height(32).constraintSize({ minWidth: 168 })
           .backgroundColor(this.configured(defaultPreset) ? Color.Transparent : $r('app.color.desktop_action_fill'))
-          .border({ width: this.configured(defaultPreset) ? 0.5 : 0, color: $r('app.color.workspace_border') })
+          // R56 R2-12：已设置态 outline md（h32/r12 + Button.module.css:56-59 0.5 border-l3）。
+          .border({ width: this.configured(defaultPreset) ? 0.5 : 0, color: $r('app.color.desktop_hairline_l3') })
           .accessibilityDescription(this.statusDescription(defaultPreset))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy() && !this.configured(defaultPreset) &&
@@ -319,7 +322,8 @@ export struct DesktopCuaPermissionSettings {
           }
         }.key('desktopCuaPermission-' + permission).height(32).constraintSize({ minWidth: 168 })
           .backgroundColor(this.grant(permission) === false ? $r('app.color.desktop_action_fill') : Color.Transparent)
-          .border({ width: this.grant(permission) === false ? 0 : 0.5, color: $r('app.color.workspace_border') })
+          // R56 R2-12：已授权/未知态 outline md（h32/r12 + 0.5 border-l3）。
+          .border({ width: this.grant(permission) === false ? 0 : 0.5, color: $r('app.color.desktop_hairline_l3') })
         .accessibilityDescription(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
           $r('app.string.desktop_cua_perm_settings'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -344,7 +348,8 @@ export struct DesktopCuaPermissionSettings {
   @Builder
   private Authorizations() {
     Column({ space: 12 }) {
-      Text($r('app.string.desktop_cua_perm_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
+      // R56 R2-09：PermissionPanel.module.css:54 `.panel h3` 14/20/500。
+      Text($r('app.string.desktop_cua_perm_title')).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium) // token-exempt: WebUI PermissionPanel.module.css:54 h3 line-height 20px
       // R51 F08：`.card` min-width0 / r16 / settings-card-fill / 0.5 settings-card-stroke；内距下放到各直接子项。
       Column() {
         this.Configuration(true)
@@ -398,7 +403,7 @@ export struct DesktopCuaPermissionSettings {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Text(allowed ? $r('app.string.desktop_cua_perm_revoke') : $r('app.string.desktop_cua_perm_retry_approval'))
           .fontSize(Fs.COMPACT)
-      }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
+      }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .key((allowed ? 'desktopCuaRevoke-' : 'desktopCuaRetryApproval-') + row.id)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy() && (!allowed || this.view.applications?.persistentAvailable === true))
@@ -413,8 +418,9 @@ export struct DesktopCuaPermissionSettings {
   @Builder
   private ApplicationGroup(allowed: boolean, divider: boolean) {
     Column({ space: 4 }) {
+      // R56 R2-09：PermissionPanel.module.css:55 `.panel h4` 13/500 label-secondary。
       Text(allowed ? $r('app.string.desktop_cua_perm_allowed_apps') : $r('app.string.desktop_cua_perm_blocked_apps'))
-        .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+        .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_secondary'))
       ForEach(this.applicationList(allowed),
         (row: DesktopCuaGrant, index: number): void => {
           this.Application(row, allowed, index === this.applicationList(allowed).length - 1);
@@ -436,7 +442,8 @@ export struct DesktopCuaPermissionSettings {
   @Builder
   private Applications() {
     Column({ space: 12 }) {
-      Text($r('app.string.desktop_cua_perm_applications_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
+      // R56 R2-09：PermissionPanel.module.css:54 `.panel h3` 14/20/500。
+      Text($r('app.string.desktop_cua_perm_applications_title')).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium) // token-exempt: WebUI PermissionPanel.module.css:54 h3 line-height 20px
       // R51 F08：同 Authorizations 卡壳；应用分组的 allowed/blocked 之间由子块 top 分隔线取代旧 Divider。
       Column() {
         if (this.view.applicationsError) {

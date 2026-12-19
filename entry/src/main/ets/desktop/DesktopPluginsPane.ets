@@ -79,7 +79,7 @@ import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { desktopPluginDocumentText } from './DesktopPluginDocumentText';
 import type { DesktopPluginLocation } from './DesktopWorkspaceHandoff';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';
 
 const MARKET_BUNDLE: string = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
 const MARKET_TEXT_DELAY_MS: number = 250;
@@ -4190,7 +4190,8 @@ export struct DesktopPluginsPane {
     Text(this.versionFallbackHint()).key('desktopPluginVersionFallbackHint')
       .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary')) // token-exempt: WebUI parity lineHeight
       .constraintSize({ maxWidth: 260 }).padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.workspace_panel'))
+      // R56-3（R2-14）：底由旧 workspace_panel 改走 popupColor=layer2 回退 + 菜单/提示材质 + 0.5 hairline_l4 描边。
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
   }
 
   private versionSummaryChecking(): boolean {
@@ -4388,7 +4389,9 @@ export struct DesktopPluginsPane {
             }.onHover((hovered: boolean): void => { this.versionFallbackHintOpen = hovered; })
               .bindPopup(this.versionFallbackHintOpen, {
                 builder: (): void => { this.VersionFallbackHint(); }, placement: Placement.Bottom,
-                enableArrow: true, autoCancel: false, focusable: false, mask: false
+                enableArrow: true, autoCancel: false, focusable: false, mask: false,
+                radius: Radius.M, popupColor: $r('app.color.desktop_surface_layer2'),
+                systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial
               })
           }
           if (this.versionCheckedAt > 0) {
@@ -6388,7 +6391,6 @@ export struct DesktopPluginsPane {
                 .backgroundColor($r('app.color.desktop_skeleton_fill'))
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           }.width('100%').padding({ top: 10, bottom: 10, left: 10, right: 10 }).borderRadius(Radius.M)
-            .backgroundColor($r('app.color.workspace_panel'))
         }, (index: number): string => 'installedSkeleton-' + index)
       }.key('desktopPluginCatalogLoading').width('100%').alignItems(HorizontalAlign.Start)
         .accessibilityLevel('yes').accessibilityText($r('app.string.desktop_plugin_authority_loading'))
@@ -6631,12 +6633,16 @@ export struct DesktopPluginsPane {
               .onClick((): void => { this.pageInfoOpen = !this.pageInfoOpen; })
               .bindPopup(this.pageInfoOpen, {
                 builder: (): void => {
+                  // R56-3（R2-14）：气泡底走 popupColor=layer2 回退 + 菜单材质，0.5 hairline_l4 描边（去旧 workspace_panel）。
                   Text($r('app.string.desktop_plugin_info_description')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
                     .fontColor($r('sys.color.font_primary')).padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                    .constraintSize({ maxWidth: 300 }).backgroundColor($r('app.color.workspace_panel'))
+                    .constraintSize({ maxWidth: 300 })
+                    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
                     .borderRadius(Radius.M)
                 }, placement: Placement.Bottom, enableArrow: true, focusable: false, mask: false,
-                autoCancel: true, onStateChange: (event: PopupStateChangeParam): void => {
+                autoCancel: true, radius: Radius.M, popupColor: $r('app.color.desktop_surface_layer2'),
+                systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
+                onStateChange: (event: PopupStateChangeParam): void => {
                   if (!event.isVisible) { this.pageInfoOpen = false; }
                 }
               }).hoverEffect(HoverEffect.Auto)

@@ -722,9 +722,9 @@ export struct SettingRow {
           .constraintSize({ minWidth: 96, maxWidth: 240, minHeight: 34 })
           .padding({ left: 12, right: 12 })
           .borderRadius(Radius.M)
-          // 材质自带底与描边：取不到材质（API<26/不支持）时才画描边盒，避免两套底叠在一起。
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
-          .systemMaterial(controlMaterial())
+          // R56 R2-04：fields `.input` border-l4 / bg-layer-3；材质可用走 systemMaterial，缺失时显式 layer3 回退。
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+          .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(controlMaterial())
           // WebUI 的 CHOICE 是贴着值框展开的 select；原生此前走居中 Sheet，离控件很远且层级突兀。
           .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
           // 只读/不可写/无可选项时与 Toggle 一致地禁用：不进 Tab 序列、不弹无效菜单（fields.tsx:86,104 disabled）。
@@ -750,8 +750,8 @@ export struct SettingRow {
         .constraintSize({ maxWidth: 216, minHeight: 34 })
         .padding({ left: 12, right: 12 })
         .borderRadius(Radius.M)
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
-        .systemMaterial(controlMaterial())
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+        .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(controlMaterial())
         // R13 R-03：Button 禁用态默认 0.4 会叠加手动 font_tertiary；WebUI `.input:disabled` 只换字色（fields.module.css:132-135）。
         .opacity(1)
         // 只读项禁用（不退化为可聚焦死按钮）；字段名/当前值语义与 CHOICE 同口径（fields.tsx:68,95-104）。
@@ -779,8 +779,8 @@ export struct SettingRow {
         .constraintSize({ maxWidth: 216, minHeight: 34 })
         .padding({ left: 12, right: 12 })
         .borderRadius(Radius.M)
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
-        .systemMaterial(controlMaterial())
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+        .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(controlMaterial())
         // R13 R-03：同 STRUCT，显式不透明以对齐 WebUI 禁用只换字色。
         .opacity(1)
         // 只读项禁用；补字段名与当前值语义（fields.tsx:68,95-104）。

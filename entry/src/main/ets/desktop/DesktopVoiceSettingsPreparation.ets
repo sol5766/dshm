@@ -264,7 +264,8 @@ export struct DesktopVoiceSettingsPreparation {
   }
 
   build() {
-    Column({ space: 7 }) {
+    // R56 R2-06：WebUI VoiceInput.module.css:12 `.preparation` gap10 / padding14 / margin12 0 / r10 / 0.5 border-l1。
+    Column({ space: 10 }) {
       Text(this.provider?.name ?? '').fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       if (this.phase() === 'unprepared' && this.provider !== undefined && this.provider.estimate !== undefined) {
         this.Estimates(this.provider)
@@ -306,7 +307,7 @@ export struct DesktopVoiceSettingsPreparation {
       if (this.problem !== '') {
         Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(Radius.M)
-      .border({ width: 1, color: $r('app.color.workspace_border') })
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(10) // token-exempt: WebUI .preparation r10，Radius 无 10 档
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
   }
 }

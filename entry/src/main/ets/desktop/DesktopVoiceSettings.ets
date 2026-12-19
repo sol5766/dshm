@@ -33,6 +33,7 @@ export struct DesktopVoiceSettings {
   @State private catalog?: DesktopVoiceCatalog = undefined;
   @State private connected: boolean = false;
   @State private saving: boolean = false;
+  @State private viewWidth: number = 0;
   @State @Watch('connectionProblemChanged') private connectionProblem: ResourceStr = '';
   @State @Watch('configurationProblemChanged') private configurationProblem: ResourceStr = '';
   private mounted: boolean = false;
@@ -189,28 +190,62 @@ export struct DesktopVoiceSettings {
     return this.catalog?.providers.find((provider: DesktopVoiceProvider): boolean => provider.id === id);
   }
 
+  /** R56 R2-11：WebUI `VoiceInput.module.css:56-57` ≤480px 断点 `.preferences label` 降级单列 `minmax(0,1fr)` gap6。 */
+  private singleColumn(): boolean {
+    return this.viewWidth > 0 && this.viewWidth <= 480;
+  }
+
   @Builder
-  private Selector(label: Resource, value: ResourceStr, choices: DesktopSettingsChoiceItem[], key: string) {
-    Row({ space: 12 }) {
-      Text(label).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
-        Row({ space: 8 }) {
-          Text(value).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
-            .supportSvg2(true).accessibilityLevel('no')
-        }
+  private SelectorValue(value: ResourceStr, narrow: boolean) {
+    if (narrow) {
+      Row({ space: 8 }) {
+        Text(value).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
+          .supportSvg2(true).accessibilityLevel('no')
+      }.width('100%')
+    } else {
+      Row({ space: 8 }) {
+        Text(value).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
+          .supportSvg2(true).accessibilityLevel('no')
+      }
+    }
+  }
+
+  @Builder
+  private SelectorButton(label: Resource, value: ResourceStr, choices: DesktopSettingsChoiceItem[], key: string,
+    narrow: boolean) {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+      this.SelectorValue(value, narrow)
       // R51 F17：WebUI `.preferences select` r6 / 0.5 border-l1 / transparent / padding 0 10，去 systemMaterial 覆盖。
+      // R56 R2-11：`VoiceInput.module.css:34` 列 `minmax(120px, 280px)`；:56-57 ≤480 单列 `minmax(0,1fr)`。
       }.key(key).height(34).padding({ left: 10, right: 10 }).borderRadius(6) // token-exempt: WebUI select r6，Radius 无 6 档
         .backgroundColor(Color.Transparent)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
-        .constraintSize({ maxWidth: 250 })
+        .width(narrow ? '100%' : 'auto')
+        .constraintSize(narrow ? { minWidth: 0, maxWidth: '100%' } : { minWidth: 120, maxWidth: 280 })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityDescription(label)
         .enabled(this.connected && !this.saving && choices.length > 0)
         .opacity(this.connected && !this.saving && choices.length > 0 ? 1 : 0.5)
         .bindMenu(desktopSettingsChoiceMenu(choices), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
-    }.width('100%')
+  }
+
+  @Builder
+  private Selector(label: Resource, value: ResourceStr, choices: DesktopSettingsChoiceItem[], key: string) {
+    if (this.singleColumn()) {
+      Column({ space: 6 }) {
+        Text(label).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+        this.SelectorButton(label, value, choices, key, true)
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    } else {
+      Row({ space: 12 }) {
+        Text(label).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).width(100)
+        this.SelectorButton(label, value, choices, key, false)
+      }.width('100%')
+    }
   }
 
   build() {
@@ -257,5 +292,9 @@ export struct DesktopVoiceSettings {
       .alignItems(HorizontalAlign.Start).key('desktopVoiceSettings')
       .backgroundColor(Color.Transparent)
       .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
+      .onAreaChange((_: Area, next: Area): void => {
+        const width = Number(next.width);
+        if (Number.isFinite(width) && width > 0 && width !== this.viewWidth) { this.viewWidth = width; }
+      })
   }
 }

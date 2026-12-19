@@ -1412,3 +1412,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：核心重打 sha `ba822007…`；6 新 gate 登记；全量 **704 步/720 调用，694 通过/10 环境基线（R55 零新增）**；inventory 707/403/467；22 `.ets` 0 error；构建 default 39.239s、phone 23.832s，Host 7766→7777；身份 git 恢复默认。
 - **仍开放**：语言切换/权限/HTTP 路由真机、UI 各包逐屏真机、Compat 回退/暖池恢复、输入/IME/旋转/分屏、其它真实插件页、域槽整页/市场 slot lite 化等。
 - **证据**：`dist/acceptance/20261219-r55-*`、`20261219-r55-device/`、`agent-tasks-r55/`。
+
+### 2026-12-19 第 56 轮（新目标第 6 轮，续一百三十五）：R54 首轮残余 UI、lite 时序诊断、其它真实页审计
+
+- **UI**：R56-1 SettingRow 三字段框 l4/layer3 回退、PluginStructEditor enum/文本/头钮 r12/l4/layer3；R56-2 Voice Preparation gap10/pad14/r10/l1、CUA h3 14/20/h4 13 secondary、notice gap8、Voice selector minmax120/280 + ≤480 单列、CUA outline l3；R56-3 PluginsPane 版本 pill/骨架/popup 材质与 SettingsModels 四卡 r20/layer2/l4。
+- **lite 时序关键发现**：R56-4 新增 `DshLiteTiming`（不改 8s）。真机抓取：`surface.lite.arm` → `start t=15 att=1` → `url t=65` → 8s 内 **无 `page.begin/page.end/probe/snap/ready`** (`pb=0 pe=0 ap=0 snap=0 probes=0`) → `timeout t=8001`→`lite-fallback`→`lite=0 rev=2` 完整页 1.2s 内 page.begin→doc.ready→tree→mirror rows=23。**结论：真实设备上 lite=1 实际未加载成功，每次走 full 页 fallback；R55/R56 真机镜像来自 full 页，不是 lite。** 需要下一轮定位 lite 导航/route 响应。
+- **R56-5 只读**：当前 profile 只有 DevEco 注册 settings.section；7 个其它 settings 插件已安装未启用；`dsh-hooks` 默认页唯一阻塞是原生 checkbox（hostcore 通用 checkbox→switch 可整页 ready），可验证 TextInput/Select/Scroll；`dsh-better-sidebar` 含 textarea、checkbox、装饰 svg/portal。另发现 label 包裹 select 拼 option 文案、flatten 重复标题、role=switch/无 label for 命名问题。
+- **收口**：4 新 gate 登记；全量 **712 步/728 调用，702 通过/10 环境基线（R56 零新增）**；inventory 715 步/471 check；9 `.ets` 0 error；构建 default 35.019s、phone 20.252s，Host 7788→7799；身份 git 恢复默认。
+- **仍开放**：lite 真机导航阻塞（最高优先级）、R56-5 候选页面/checkbox 通用规则、UI 逐屏真机、输入/IME/旋转等。
+- **证据**：`dist/acceptance/20261219-r56-*`、`20261219-r56-device/`、`agent-tasks-r56/`。

@@ -133,10 +133,16 @@ export function judge(d) {
     'Voice Selector 必须 r6（token-exempt 注明）+ 左右 padding10');
   need('VOICE-CARD', voice.includes('.backgroundColor(Color.Transparent)\n        .border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l1\') })'),
     'Voice Selector 必须透明底 + 0.5 desktop_hairline_l1');
-  need('VOICE-CARD', voice.includes('.constraintSize({ maxWidth: 250 })') && !voice.includes('controlMaterial'),
-    'Voice Selector 保留 maxWidth250 且去 systemMaterial/controlMaterial');
-  need('VOICE-CARD', voice.includes('.constraintSize({ maxWidth: 250 })') && voice.includes('borderRadius(Radius.S)') === false,
-    'Voice Selector 不得残留 Radius.S（r8）');
+  // R56 R2-11：Voice Selector 列宽对齐 VoiceInput.module.css:34 `minmax(120px, 280px)`，:56-57 ≤480 单列 `minmax(0,1fr)`。
+  need('VOICE-CARD', voice.includes(".width(narrow ? '100%' : 'auto')") &&
+    voice.includes(".constraintSize(narrow ? { minWidth: 0, maxWidth: '100%' } : { minWidth: 120, maxWidth: 280 })") &&
+    !voice.includes('.constraintSize({ maxWidth: 250 })') && !voice.includes('controlMaterial'),
+    'Voice Selector 列宽 minmax(120,280) + ≤480 单列，去 maxWidth250/systemMaterial/controlMaterial');
+  need('VOICE-CARD', voice.includes('@State private viewWidth: number = 0;') &&
+    voice.includes('return this.viewWidth > 0 && this.viewWidth <= 480;') &&
+    voice.includes(".onAreaChange((_: Area, next: Area): void => {") &&
+    voice.includes('borderRadius(Radius.S)') === false,
+    'Voice Selector ≤480 单列断点 + onAreaChange 观测 + 不得残留 Radius.S（r8）');
   need('VOICE-CARD', voice.includes('.padding(16).borderRadius(10) // token-exempt:'),
     'Voice 外层卡必须 padding16 + r10（token-exempt 注明）');
   need('VOICE-CARD', voice.includes(".backgroundColor(Color.Transparent)\n      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })"),
@@ -258,6 +264,10 @@ function selfTest(data) {
       mutate: (d) => ({ ...d, voice: replaceOnce(d.voice, "      .backgroundColor(Color.Transparent)\n      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })", "      .backgroundColor($r('app.color.workspace_panel'))\n      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })") }) },
     { name: 'Voice Column gap 回退 10', expect: /\[VOICE-CARD\]/,
       mutate: (d) => ({ ...d, voice: replaceOnce(d.voice, 'Column({ space: 12 }) {', 'Column({ space: 10 }) {') }) },
+    { name: 'Voice Selector 列宽回退 maxWidth250', expect: /\[VOICE-CARD\]/,
+      mutate: (d) => ({ ...d, voice: replaceOnce(d.voice, ".constraintSize(narrow ? { minWidth: 0, maxWidth: '100%' } : { minWidth: 120, maxWidth: 280 })", '.constraintSize({ maxWidth: 250 })') }) },
+    { name: 'Voice ≤480 单列断点被删', expect: /\[VOICE-CARD\]/,
+      mutate: (d) => ({ ...d, voice: replaceOnce(d.voice, 'return this.viewWidth > 0 && this.viewWidth <= 480;', 'return false;') }) },
     { name: 'Timeline 选择钮圆角回退 Radius.S', expect: /\[TIMELINE-FIELDS\]/,
       mutate: (d) => ({ ...d, timeline: replaceOnce(d.timeline, '.height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)', '.height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.S)') }) },
     { name: 'Timeline 选择钮 systemMaterial 回归', expect: /\[TIMELINE-FIELDS\]/,

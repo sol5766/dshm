@@ -175,3 +175,61 @@ export function desktopSettingsLiteReason(raw: string): string {
   }
   return out.length > 0 ? out : 'unknown';
 }
+
+// ───────────────────────── R56-4：lite 首开时序诊断（有界 / 脱敏） ─────────────────────────
+
+/** R56-4：lite 首开时序诊断预算（单组件最多 48 行；只含阶段 / 相对毫秒 / 差值 / 枚举 / 计数）。 */
+export const DESKTOP_SETTINGS_LITE_TIMING_BUDGET: number = 48;
+/** R56-4：lite 时序单行字符上限（阶段 + t/d + 枚举/计数）。 */
+export const DESKTOP_SETTINGS_LITE_TIMING_MAX_CHARS: number = 200;
+
+/** R56-4：毫秒归一（非有限值 / 负数归 0，上限 999999，四舍五入为整数）。 */
+export function desktopSettingsLiteTimingMs(value: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  const rounded: number = Math.round(value);
+  return rounded > 999999 ? 999999 : rounded;
+}
+
+/** R56-4：阶段名净化（只留小写 ASCII 字母/数字/`.`/`-`/`_`/`:`，≤24；空值收敛 `unknown`）。 */
+export function desktopSettingsLiteTimingStage(raw: string): string {
+  const value: string = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  let out: string = '';
+  for (let i = 0; i < value.length && out.length < 24; i++) {
+    const code: number = value.charCodeAt(i);
+    const ok: boolean = (code >= 0x61 && code <= 0x7a) || (code >= 0x30 && code <= 0x39) ||
+      code === 0x2e || code === 0x2d || code === 0x5f || code === 0x3a;
+    if (ok) {
+      out += value.charAt(i);
+    }
+  }
+  return out.length > 0 ? out : 'unknown';
+}
+
+/**
+ * R56-4：lite 首开时序诊断行（不含 `surface.lite.` 前缀）：
+ * `<stage> t=<offsetMs> d=<deltaMs> <fields>`。
+ * 脱敏：阶段名只保留小写 ASCII 字母/数字/`=` `.` `-` `_` `:`（其它字符丢弃）；
+ * 字段只保留小写 ASCII 字母、数字、空格与 `=` `.` `_` `-` `:`，其它字符一律替换 `_`；
+ * 字段最多 110 字符、整行最多 `DESKTOP_SETTINGS_LITE_TIMING_MAX_CHARS` 字符；
+ * 调用方只传内部阶段名、数字/布尔枚举与计数，绝不传 URL / 路径 / 页面文案 / token。
+ */
+export function desktopSettingsLiteTimingLine(stage: string, offsetMs: number, deltaMs: number,
+  fields: string): string {
+  const stageTag: string = desktopSettingsLiteTimingStage(stage);
+  const input: string = typeof fields === 'string' ? fields : '';
+  let clean: string = '';
+  for (let i = 0; i < input.length && clean.length < 110; i++) {
+    const ch: string = input.charAt(i);
+    const code: number = input.charCodeAt(i);
+    const ok: boolean = (code >= 0x30 && code <= 0x39) || (code >= 0x61 && code <= 0x7a) ||
+      ch === ' ' || ch === '=' || ch === '.' || ch === '_' || ch === '-' || ch === ':';
+    clean += ok ? ch : '_';
+  }
+  const head: string = stageTag + ' t=' + desktopSettingsLiteTimingMs(offsetMs) +
+    ' d=' + desktopSettingsLiteTimingMs(deltaMs);
+  const line: string = clean.length > 0 ? head + ' ' + clean : head;
+  return line.length > DESKTOP_SETTINGS_LITE_TIMING_MAX_CHARS ?
+    line.slice(0, DESKTOP_SETTINGS_LITE_TIMING_MAX_CHARS) : line;
+}

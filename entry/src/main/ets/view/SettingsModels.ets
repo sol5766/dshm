@@ -699,8 +699,10 @@ export struct SettingsModels {
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
                 .padding(Sp.M)
-                .borderRadius(Radius.M)
-                .backgroundColor($r('app.color.desktop_settings_panel'))
+                // R56-3（R2-08）：桌面补充卡与官方 provider 卡同族 → r20 / layer2 / 0.5 hairline_l4。
+                .borderRadius(Radius.XL)
+                .backgroundColor($r('app.color.desktop_surface_layer2'))
+                .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
             } else {
               /*
                * E157（用户反馈④）：**只列出提供方卡片没有覆盖的凭据引用**。
@@ -752,8 +754,10 @@ export struct SettingsModels {
                 }
                 .width('100%')
                 .padding(Sp.M)
-                .borderRadius(Radius.M)
-                .backgroundColor($r('app.color.desktop_settings_panel'))
+                // R56-3（R2-08）：凭据行与官方 provider 卡同族 → r20 / layer2 / 0.5 hairline_l4。
+                .borderRadius(Radius.XL)
+                .backgroundColor($r('app.color.desktop_surface_layer2'))
+                .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
               }, (c: CredentialItem) => credentialRowKey(c))
             }
             /*
@@ -802,8 +806,10 @@ export struct SettingsModels {
               }
               .width('100%')
               .padding(Sp.M)
-              .borderRadius(Radius.M)
-              .backgroundColor($r('app.color.desktop_settings_panel'))
+              // R56-3（R2-08）：适配器引用行与官方 provider 卡同族 → r20 / layer2 / 0.5 hairline_l4。
+              .borderRadius(Radius.XL)
+              .backgroundColor($r('app.color.desktop_surface_layer2'))
+              .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
             }, (ref: string) => ref)
           }
           .width('100%')
@@ -1303,8 +1309,10 @@ export struct SettingsModels {
       }
       .width('100%')
       .padding(Sp.M)
-      .borderRadius(Radius.M)
-      .backgroundColor($r('app.color.desktop_settings_panel'))
+      // R56-3（R2-08）：补充分组卡与官方 provider 卡同族 → r20 / layer2 / 0.5 hairline_l4。
+      .borderRadius(Radius.XL)
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
     }, (g: ModelProviderGroup) => g.provider)
   }
 

@@ -536,8 +536,10 @@ function selfTest(sourceRoot) {
     {
       name: '㉖ 提供方卡片描边回 0.5 裸值 + workspace_border（WebUI 是 settings-card-stroke=border-l4）',
       fileKey: 'settingsModels',
-      mutate: (text) => text.replace(
-        /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+      // R56 R2-08：SettingsModels 补充卡（空凭据/凭据行/适配器引用/补充分组）同步 layer2+l4 后共 5 处同形卡片描边，
+      // 变异必须覆盖全部卡片描边（原先仅替换首处会被其余卡片掩盖而漏判）。
+      mutate: (text) => text.replaceAll(
+        /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/g,
         ".border({ width: 0.5, color: $r('app.color.workspace_border') })"),
     },
     {

@@ -312,7 +312,8 @@ function judge(root) {
         '动态播报所需的 AccessibilityKit 导入', problems);
       expectMatch(t, rel,
         // R51 F17：Voice Selector 改 WebUI `.preferences select` 几何（h34 / pad 0 10 / r6 / 0.5 hairline 描边 / 去 systemMaterial），字段名链不断。
-        /}\.key\(key\)\.height\(34\)\.padding\(\{ left: 10, right: 10 \}\)\.borderRadius\(6\)(?:\s*\/\/ token-exempt:[^\n]*)?[\s\S]{0,220}?\.constraintSize\(\{ maxWidth: 250 \}\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\.accessibilityDescription\(label\)/,
+        // R56 R2-11：`.preferences` 列宽 minmax(120px,280px) + ≤480 单列（narrow 时 width 100% / maxWidth 100%），字段名仍紧随焦点环。
+        /}\.key\(key\)\.height\(34\)\.padding\(\{ left: 10, right: 10 \}\)\.borderRadius\(6\)(?:\s*\/\/ token-exempt:[^\n]*)?[\s\S]{0,420}?\.constraintSize\(narrow \? \{ minWidth: 0, maxWidth: '100%' \} : \{ minWidth: 120, maxWidth: 280 \}\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\.accessibilityDescription\(label\)/,
         'Selector 字段名（accessibilityDescription）', problems);
       if (!watched(t, 'connectionProblemChanged', /connectionProblem/)) {
         problems.push(`✗ ${rel}：connectionProblem 未挂 @Watch('connectionProblemChanged')`);
