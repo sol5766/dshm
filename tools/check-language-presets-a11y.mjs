@@ -136,7 +136,7 @@ function judge(root) {
     if (t.length > 0) {
       expectMatch(t, rel, /Row\(\{ space: 8 \}\)[\s\S]{0,120}?desktopLanguagePreferenceTitle/,
         '语言行 gap 8（LanguageRow.module.css:4-10 `.row{gap:8px}`）', problems);
-      expectMatch(t, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: 0\.5 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
+      expectMatch(t, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: this\.divider \? 0\.5 : 0 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
         '行上下 16 + 0.5 底边 l2（`.row{padding:16px 0;border-bottom:0.5px border-l2}`）', problems);
       expectMatch(t, rel,
         /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL \}\) \{\s*\n\s*Text\(this\.valueLabel\(\)\)/,

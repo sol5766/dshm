@@ -96,7 +96,7 @@ export function judge(data) {
   const canPrewarmFn = methodSlice(pane, 'private canPrewarmPluginSurface(): boolean {');
   const canPrewarmSharedFn = methodSlice(pane, 'private canPrewarmSharedSettingsSurface(): boolean {');
   const webToolbar = slice(pane, 'private pluginInterfaceWebToolbar() {', '\n  /**\n   * 第三方原版设置分区');
-  const embeddedToolbar = slice(pane, 'private embeddedOriginalToolbar() {', 'private pluginInterfaceWebToolbar() {');
+  const headerReload = methodSlice(pane, 'private onPluginReloadRequest(): void {');
   const resolvedFn = methodSlice(surface, 'private resolvedPresetSection(): string {');
   const probeFn = slice(surface, 'private async probeSurfaceBridge(', '\n  /** 提前握手和正常 pageEnd');
 
@@ -144,10 +144,9 @@ export function judge(data) {
     !/\.alignItems\(VerticalAlign\.Center\)\s*\n\s*\.width\('100%'\)/.test(pane),
     'pluginInterfaceSection 被 C 列内联调用时必须 layoutWeight 0 按内容高度排布（避免挤占 C），且不得新增外层布局');
   need('LAYOUT',
-    original.includes('if (this.embeddedOriginalChromeVisible()) {\n          this.embeddedOriginalToolbar()\n        }') &&
-    methodSlice(pane, 'private embeddedOriginalChromeVisible(): boolean {')
-      .includes('return this.pluginSectionActive();'),
-    '嵌入式 reload 工具条只应在普通 plugin-section 分区显示（接口 WebUI 支由自己的 chips/reload 工具条承接，不重复）');
+    !original.includes('this.embeddedOriginalToolbar()') && headerReload.includes('!this.pluginSectionActive()') &&
+    headerReload.includes('this.pluginReloadRequest.substring(split + 1) === this.section'),
+    '标题栏刷新仅送达原分区，接口 WebUI 支保留独立的 chips 和刷新按钮');
 
   // ── PRESET：首分区哨兵 + 目录到达后选择 ─────────────────────────────────────
   need('PRESET',
@@ -255,10 +254,9 @@ export function judge(data) {
     webToolbar.includes('this.pluginInterfaceSectionId = row.id') &&
     webToolbar.includes("Button($r('app.string.desktop_native_plugin_surface_reload')") &&
     webToolbar.includes('this.pluginReloadToken++') &&
-    embeddedToolbar.includes('this.pluginReloadToken++') &&
+    headerReload.includes('this.pluginReloadToken++') &&
     original.includes('reloadToken: this.pluginReloadToken') &&
     original.includes('embeddedRecoveryHost: true,') &&
-    original.includes('reloadToken: this.pluginReloadToken') &&
     surface.includes('if (this.embeddedRecoveryHost && this.notice.length > 0) {') &&
     surface.includes('if (this.surfaceState === STATE_FAILED || this.surfaceState === STATE_UNAVAILABLE) {'),
     'R35-1 chips / reload / notice / UNAVAILABLE 重试入口必须保留并统一驱动唯一常驻 C');
@@ -360,6 +358,11 @@ function selfTest(data) {
       mutate: (d) => ({ pane: replaceOnce(d.pane,
         '        sharedProbeRefresh: this.sharedProbeRefreshToken,\n        poolParked: this.poolParkedNow(),\n        onDomainRegistry:',
         '        sharedProbeRefresh: this.sharedProbeRefreshToken,\n        onDomainRegistry:') }),
+    },
+    {
+      name: '标题栏刷新越过原分区',
+      expect: /\[LAYOUT\]/,
+      mutate: d => ({ ...d, pane: replaceOnce(d.pane, 'this.pluginReloadRequest.substring(split + 1) === this.section', 'true') }),
     },
     {
       name: '旧 reload / chips 入口缺失：接口工具条不更新 reloadToken',

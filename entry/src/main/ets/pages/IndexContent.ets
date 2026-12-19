@@ -25,6 +25,7 @@ import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProvider
 import { desktopPiAiAdoptedKeys, desktopPiAiModelInsertionIndex } from '../desktop/DesktopPiAiModelOrder';
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import { DESKTOP_REMOTE_CONNECTION } from '../desktop/DesktopRemoteConnectionModel';
+import { desktopPluginSectionId } from '../desktop/DesktopPluginSections';
 import { desktopCompatibilitySettingsSection } from '../desktop/DesktopWorkspaceHandoff';
 import type { DesktopRemoteFeedbackAccess } from '../desktop/DesktopRemoteFeedback';
 import { emptyDesktopAccountSettingsIdentity } from '../desktop/DesktopAccountSettingsModel';
@@ -424,6 +425,9 @@ export struct IndexContent {
   @State private settingsCloseHovered: boolean = false;
   /** R32-5 #5：设置 header「在 WebUI 打开」自绘 hover wash（对齐 WebUI `interactive-bg-hover`）。 */
   @State private settingsOpenWebHovered: boolean = false;
+  @State private settingsReloadHovered: boolean = false;
+  @Provide('desktopSettingsPluginReload') pluginReloadRequest: string = '';
+  private pluginReloadSerial: number = 0;
   private diagnosticsFocusEpoch: number = 0;
   @State private desktopShortcutOpen: boolean = false;
   @State private desktopShortcutReferenceKey: DesktopShortcutKey = EMPTY_DESKTOP_SHORTCUT;
@@ -2890,6 +2894,10 @@ export struct IndexContent {
             Text($r('app.string.desktop_workspace_settings')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary')).margin({ top: 22 }).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).constraintSize({ minWidth: 0 })
+            if (this.desktopSettingsVisible && this.stackPage === StackPage.MAIN &&
+              desktopPluginSectionId(this.nav.settingsSection).length > 0) {
+              this.settingsPluginReloadButton(this.nav.settingsSection)
+            }
             if (this.stackPage === StackPage.MAIN && this.onOpenWebSettingsSection !== undefined &&
                 desktopCompatibilitySettingsSection(this.nav.settingsSection)) {
               Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -5002,7 +5010,30 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
     return d !== undefined ? d.label : this.localized($r('app.string.index_detail_fallback'));
   }
 
-  /** 切右栏面板（经注册表校验：内容没做的候选切不过去） */
+  // 仅向当前设置窗口发送请求，保留分区名以丢弃切页后的点击。
+  private requestPluginReload(section: string): void {
+    if (!this.desktopSettingsVisible || this.stackPage !== StackPage.MAIN ||
+      section !== this.nav.settingsSection || desktopPluginSectionId(section).length === 0) { return; }
+    this.pluginReloadSerial++;
+    this.pluginReloadRequest = `${this.pluginReloadSerial}:${section}`;
+  }
+
+  @Builder
+  private settingsPluginReloadButton(section: string) {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)
+        .colorFilter($r('app.color.desktop_surface_label_tertiary')).draggable(false).accessibilityLevel('no')
+    }.key('desktopSettingsEmbeddedPluginReload').width(28).height(28).margin({ top: 20, right: 8 })
+      .padding(0).borderRadius(Radius.S).fontSize(Fs.CAPTION)
+      .backgroundColor(this.settingsReloadHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .stateEffect(false).hoverEffect(HoverEffect.None)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .onHover((hovered: boolean): void => { this.settingsReloadHovered = hovered; })
+      .onDisAppear((): void => { this.settingsReloadHovered = false; })
+      .accessibilityText($r('app.string.desktop_native_plugin_surface_reload'))
+      .onClick((): void => { this.requestPluginReload(section); })
+  }
+
   /** 切设置分区（经注册表校验；写进 `NavigationState.settingsSection`——唯一真值） */
   private selectSettingsSection(sectionId: string): void {
     this.pendingDesktopAccountSection = false;

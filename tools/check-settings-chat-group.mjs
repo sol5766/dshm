@@ -558,7 +558,7 @@ function selfTest(sourceRoot) {
     {
       name: '⑧ 工作步骤卡不再渲染 DesktopTranscriptPreferences（三行不同卡）',
       fileKey: 'settingsGeneral',
-      mutate: (text) => text.replace(/DesktopTranscriptPreferences\(\{ items: group\.items, onPickChoice: this\.onPickChoice \}\)/,
+      mutate: (text) => text.replace(/DesktopTranscriptPreferences\(\{ items: group\.items, rowGutter: this\.rowGutter, onPickChoice: this\.onPickChoice \}\)/,
         'Column()'),
     },
     {
@@ -673,9 +673,9 @@ function selfTest(sourceRoot) {
     {
       name: '㉖ 交互卡重复套壳（多一层 padding/描边）',
       fileKey: 'settingsGeneral',
-      mutate: (text) => text.replace(
+      mutate: text => mutateWithin(text, 'private interactionBlock()', 'private chatPreferenceRow(', block => block.replace(
         "        .borderRadius(Radius.XL)\n        .backgroundColor($r('app.color.desktop_surface_layer2'))\n",
-        "        .borderRadius(Radius.XL)\n        .backgroundColor($r('app.color.desktop_surface_layer2'))\n        .padding({ left: 16, right: 16 })\n        .borderWidth(DESKTOP_HAIRLINE_BORDER)\n"),
+        "        .borderRadius(Radius.XL)\n        .backgroundColor($r('app.color.desktop_surface_layer2'))\n        .padding({ left: 16, right: 16 })\n        .borderWidth(DESKTOP_HAIRLINE_BORDER)\n")),
     },
     {
       name: '㉗ 交互块链接行少画分隔线（divider 恒 false）',
@@ -860,7 +860,7 @@ function selfTest(sourceRoot) {
       name: '（54） 显示分组工作步骤三行不再以 group.items 传入',
       fileKey: 'settingsGeneral',
       mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
-        (b) => b.replace('DesktopTranscriptPreferences({ items: group.items, onPickChoice: this.onPickChoice })',
+        (b) => b.replace('DesktopTranscriptPreferences({ items: group.items, rowGutter: this.rowGutter, onPickChoice: this.onPickChoice })',
           'DesktopTranscriptPreferences({ items: [], onPickChoice: this.onPickChoice })')),
     },
   ];

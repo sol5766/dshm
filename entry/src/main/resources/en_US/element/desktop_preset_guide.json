@@ -29,6 +29,18 @@
       "value": "### Fix a bug\n\n> Find out why submitting the search form twice makes the results disappear. Fix it and run the relevant tests. Explain the cause and what changed.\n\nExpected output: a code change, the relevant test results, and an explanation of the cause.\n\n### Organize project notes\n\n> Read the Markdown notes in this project. Summarize the agreed decisions and open questions, with links to the source files.\n\nExpected output: a summary with references that you can check against the original notes."
     },
     {
+      "name": "desktop_preset_guide_chat_intro",
+      "value": "Choose Chat mode when starting a new task that is a conversation: ask a question, talk through an idea, or have it look something up on the web."
+    },
+    {
+      "name": "desktop_preset_guide_chat_explanation",
+      "value": "### What is included\n\nA one-sentence system prompt, web search, and link reading. With each message the model is told the date, weekday, and language. Older history is compacted automatically under context pressure; use /compact while the agent is idle to compact it manually. The built-in preset does not load Skills, planning, file tools, or a terminal.\n\n### When to choose it\n\nUse it for conversation and for answers that need current information from the web. It cannot read or change files in the workspace or run commands; choose Standard mode for that work."
+    },
+    {
+      "name": "desktop_preset_guide_chat_usage",
+      "value": "### Ask about something current\n\n> What changed in the latest stable Node.js release? List the main changes and link to the sources.\n\nExpected output: a short answer with links to the pages it used.\n\n### Talk through an idea\n\n> I am preparing a ten-minute talk on prompt caching for an engineering team. Suggest an outline and one example worth showing.\n\nExpected output: an outline in the conversation. No files are created."
+    },
+    {
       "name": "desktop_preset_guide_ptc_intro",
       "value": "Choose PTC mode when starting a new task. Specify the input files, processing rules, and output format. The agent writes the code."
     },

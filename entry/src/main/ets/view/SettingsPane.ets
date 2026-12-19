@@ -306,6 +306,7 @@ export struct SettingsPane {
   @State private hoveredWebSectionId: string = '';
   /** R35-1：嵌入 C / 插件接口 WebUI 支的手动重新载入令牌（递增触发 C.reload()）。 */
   @State private pluginReloadToken: number = 0;
+  @Consume('desktopSettingsPluginReload') @Watch('onPluginReloadRequest') pluginReloadRequest: string;
   /** R51-4：lite 入口最近一次回退原因（已净化；仅防重复日志 / 诊断，不触发重绘）。 */
   private settingsLiteFallbackReason: string = '';
   /**
@@ -837,9 +838,13 @@ export struct SettingsPane {
     return !this.useNativePluginFields();
   }
 
-  /** R35-1：嵌入 C 顶部紧凑工具条仅在普通第三方分区可见（隐藏预热态不渲染、不进焦点）。 */
-  private embeddedOriginalChromeVisible(): boolean {
-    return this.pluginSectionActive();
+  private onPluginReloadRequest(): void {
+    if (!this.pluginSectionActive() || !this.pluginCompatible || this.overlayDormant ||
+      !this.bodyReady || !this.pluginSurfaceMounted || this.pluginPrewarmSuspended) { return; }
+    const split: number = this.pluginReloadRequest.indexOf(':');
+    if (split > 0 && this.pluginReloadRequest.substring(split + 1) === this.section) {
+      this.pluginReloadToken++;
+    }
   }
 
   /**
@@ -1891,6 +1896,7 @@ export struct SettingsPane {
   private sectionLabel(id: string): ResourceStr {
     const plugin: string = this.pluginSectionLabel(id);
     if (plugin.length > 0) { return plugin; }
+    if (id === 'settings.general') { return $r('app.string.desktop_settings_general_title'); }
     if (id === 'account') { return $r('app.string.desktop_account_settings_title'); }
     if (id === DESKTOP_REMOTE_CONNECTION) { return $r('app.string.desktop_remote_connection_title'); }
     if (id === DESKTOP_NATIVE_PLUGIN_SECTION) { return $r('app.string.desktop_native_plugin_surface_section'); }
@@ -2455,26 +2461,6 @@ export struct SettingsPane {
   // ───────────── 通用 · 插件设置扩展（原位内嵌） ─────────────
 
   /**
-   * R35-1：嵌入 C 顶部紧凑工具条——只保留手动「重新载入」，不重复原生设置 header /
-   * 自带标题 / 分区 chips（R33-4 无双级头收益保持）。按钮显式 Normal + r12 + focusBox/a11y。
-   */
-  @Builder
-  private embeddedOriginalToolbar() {
-    Row() {
-      Button($r('app.string.desktop_native_plugin_surface_reload'),
-        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopSettingsEmbeddedPluginReload')
-        .height(28).fontSize(Fs.CAPTION)
-        .padding({ left: 10, right: 10 }).borderRadius(Radius.M)
-        .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .accessibilityText($r('app.string.desktop_native_plugin_surface_reload'))
-        .onClick((): void => { this.pluginReloadToken++; })
-    }
-    .width('100%').justifyContent(FlexAlign.End).alignItems(VerticalAlign.Center)
-    .padding({ left: this.settingsCompact ? 16 : 24, right: this.settingsCompact ? 16 : 24, top: 4, bottom: 2 })
-  }
-
-  /**
    * R35-1：插件接口 WebUI 支的紧凑分区 chips + 重新载入。
    * 仅在 ≥2 个第三方分区时显示 chips 切换；不画重复的「原始插件设置」标题，
    * 与上方原生分段头同一时刻只保留一层动作条。
@@ -2728,9 +2714,6 @@ export struct SettingsPane {
       // R27-1：零第三方硬门禁：已知没有任何可贡献的原版客户端插件时不挂载常驻原版面（含预热面）。
       if (this.pluginCompatible) {
       Column() {
-        if (this.embeddedOriginalChromeVisible()) {
-          this.embeddedOriginalToolbar()
-        }
         // R36：插件接口 WebUI 支复用同一常驻 C：标题分段 + R35 chips/reload 工具条与 C 同列，
         // 不再另挂第二份整页宿主（接口 WebUI ↔ 插件分区往返 0 冷启 / 0 reload）。
         if (this.pluginInterfaceWebSurfaceActive()) {

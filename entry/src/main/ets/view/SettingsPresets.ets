@@ -44,7 +44,7 @@ import {
   presetIsBundled
 } from 'appstate';
 import { SettingRow } from './SettingRow';
-import { desktopAgentPresetName } from '../desktop/DesktopAgentPresetPicker';
+import { desktopAgentPresetBuiltIn, desktopAgentPresetDescription, desktopAgentPresetName } from '../desktop/DesktopAgentPresetPicker';
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import { readDesktopPresetComposition } from '../desktop/DesktopPresetComposition';
 import { DesktopPresetViewer } from '../desktop/DesktopPresetViewer';
@@ -297,7 +297,7 @@ export struct SettingsPresets {
   }
 
   private desktopBuiltIn(row: AgentPresetRow): boolean {
-    return !row.name && (row.id === 'standard' || row.id === 'ptc' || row.id === 'minimal' || row.id === 'cordis');
+    return !row.name && desktopAgentPresetBuiltIn(row.id);
   }
 
   private desktopPresetRows(builtIn: boolean): AgentPresetRow[] {
@@ -365,7 +365,7 @@ export struct SettingsPresets {
       Column({ space: 10 }) {
         Text(builtIn ? $r('app.string.desktop_preset_group_built_in') : $r('app.string.desktop_preset_group_custom'))
           .fontSize(Fs.CAPTION).lineHeight(16) // token-exempt: WebUI 分组标签 12/16（W:AgentPresetSection.module.css:36-41），行高随字号成对写出
-          .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_tertiary'))
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_tertiary'))
           .width('100%')
         GridRow({
           columns: { xs: 1, sm: 2 },
@@ -379,7 +379,7 @@ export struct SettingsPresets {
             GridCol({ span: 1 }) {
               this.presetCard(row)
             }.id('desktopPresetCell-' + row.id)
-          }, (row: AgentPresetRow): string => row.id + '|' + row.isDefault + '|' + (row.broken ?? ''))
+          }, (row: AgentPresetRow): string => JSON.stringify([row.id, row.name, row.description, row.isDefault ? '1' : '0', row.broken ?? '']))
         }
         .width('100%')
         .id('desktopPresetGrid-' + (builtIn ? 'builtIn' : 'custom'))
@@ -439,9 +439,9 @@ export struct SettingsPresets {
           // AgentPresetSection.module.css:9 的 .title）；此前 20 号，比内容里的卡片名还大，
           // 和「引言 14/22」并列时层级过重。
           Text($r('app.string.desktop_preset_section_title')).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: WebUI 分区标题 16/24（W:AgentPresetSection.module.css:9 的 .title）
-            .fontWeight(FontWeight.Medium)
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary'))
           Text($r('app.string.desktop_preset_section_intro')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 分区引言 14/22，行高与字号成对
-            .fontColor($r('sys.color.font_tertiary'))
+            .fontColor($r('app.color.desktop_surface_label_tertiary'))
         }.width('100%').alignItems(HorizontalAlign.Start)
         this.DesktopPresetGroup(true)
         this.DesktopPresetGroup(false)
@@ -641,7 +641,7 @@ export struct SettingsPresets {
           // 换算行高 15×1.4 = 21；此前 16/Medium（500），与分区标题、正文都拉不开差距。
           Text(this.desktopViewer ? desktopAgentPresetName(p.id, p.name || undefined) : p.name || p.id)
             .fontSize(Fs.SUBHEAD).lineHeight(21) // token-exempt: WebUI 卡片名 15×1.4=21（W:AgentPresetSection.module.css:222 的 .cardName）
-            .fontWeight(600).layoutWeight(1)
+            .fontWeight(600).fontColor($r('app.color.desktop_surface_label_primary')).flexShrink(1)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           if (this.desktopViewer && p.broken !== undefined) {
             // A2-R6（D:/Temp/dshm-alignment/a2-settings.md:179-183）：WebUI 的 `.brokenBadge`
@@ -691,16 +691,17 @@ export struct SettingsPresets {
         }.layoutWeight(1).alignItems(VerticalAlign.Center)
         Text(p.id).fontSize(Fs.MICRO).lineHeight(21) // token-exempt: WebUI 预设 id 11/21 等宽（W:AgentPresetSection.module.css:256 的 .cardId）
           .fontFamily('monospace')
-          .fontColor($r('sys.color.font_tertiary')).constraintSize({ maxWidth: '35%' })
+          .fontColor($r('app.color.desktop_surface_label_tertiary')).constraintSize({ maxWidth: '35%' })
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').alignItems(VerticalAlign.Top)
-      if (p.description.length > 0) {
+      if (this.desktopViewer || p.description.length > 0) {
         /*
          * WebUI 的卡片描述是 13 / 1.55（AgentPresetSection.module.css:237 的 .cardDesc，
          * line-clamp 4）；换算行高 13×1.55 ≈ 20。此前 12 号且不限行，长描述会把卡片撑得很高。
          */
-        Text(p.description).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI 卡片描述 13×1.55≈20（W:AgentPresetSection.module.css:237 的 .cardDesc）
-          .fontColor($r('sys.color.font_secondary')).width('100%')
+        Text(this.desktopViewer ? desktopAgentPresetDescription(p.id, p.name || undefined, p.description) : p.description)
+          .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI 卡片描述 13×1.55≈20（W:AgentPresetSection.module.css:237 的 .cardDesc）
+          .fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
           .maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       if (this.desktopViewer && p.broken) {

@@ -169,7 +169,7 @@ function judge(texts) {
       problems.push(`✗ ${FILES.theme}：找不到 SizeRow builder`);
     } else {
       expect(problems, FILES.theme + ' SizeRow', sizeRow, /Column\(\{\s*space:\s*4\s*\}\)/, '字号行文字列 gap 应为 4');
-      expect(problems, FILES.theme + ' SizeRow', sizeRow, /padding\(\{\s*right:\s*48\s*\}\)/, '字号行文字列右侧留白应为 48');
+      expect(problems, FILES.theme + ' SizeRow', sizeRow, /padding\(\{\s*right:\s*this\.rowGutter\s*\}\)/, '字号行文字列右侧留白应随窗口调整');
       expect(problems, FILES.theme + ' SizeRow', sizeRow, /Row\(\{\s*space:\s*8\s*\}\)\s*\{\s*\/\/ `\.stepper`/, '步进器 / 单位 / 展开钮间距应为 8');
       expect(problems, FILES.theme + ' SizeRow', sizeRow, /Stack\(\{ alignContent: Alignment\.End \}\)/, '箭头列应以 Stack 叠在步进器右侧（不占行内布局）');
       expect(problems, FILES.theme + ' SizeRow', sizeRow, /\.margin\(\{\s*right:\s*8\s*\}\)\.opacity\(this\.arrowsOpacity\(spec\)\)/, '箭头列应 right 8 + 受 hover/focus 不透明度控制');
@@ -180,7 +180,7 @@ function judge(texts) {
         /Text\(this\.copy\(\)\.sizeUnit\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/, '单位应为 14/22（原 12）');
       expect(problems, FILES.theme + ' SizeRow', sizeRow, /padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)/, '字号行应上下 16 内距');
       expect(problems, FILES.theme + ' SizeRow', sizeRow,
-        /\.border\(\{\s*width:\s*\{\s*bottom:\s*0\.5\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/, '字号行缺 0.5 border-l2 底线');
+        /\.border\(\{\s*width:\s*\{\s*bottom:\s*this\.hasRowAfter\(spec\.field\) \? 0\.5 : 0\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/, '字号行缺 0.5 border-l2 底线');
       if (/space:\s*3/.test(sizeRow)) { problems.push(`✗ ${FILES.theme} SizeRow：文字列 gap 回退 3`); }
       if (/\.width\(26\)/.test(sizeRow)) { problems.push(`✗ ${FILES.theme} SizeRow：数值仍占 26 宽内联布局`); }
       if (/fontSize\(Fs\.CAPTION\)\.fontColor\(\$r\('sys\.color\.font_secondary'\)\)/.test(sizeRow)) {
@@ -199,13 +199,13 @@ function judge(texts) {
     expect(problems, FILES.theme, theme, /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/, '主题设置应导入共享 desktopFocusBox（DesktopFocus）');
 
     // 外观组底线：AppearanceOption 与 SizeRow 各一处，加外观组一处，共 ≥3 处 border-l2 底线。
-    const hairlines = (theme.match(/\.border\(\{\s*width:\s*\{\s*bottom:\s*0\.5\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/g) ?? []).length;
+    const hairlines = (theme.match(/\.border\(\{\s*width:\s*\{\s*bottom:\s*(?:this\.divider|this\.hasRowAfter\([^)]+\)) \? 0\.5 : 0\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/g) ?? []).length;
     if (hairlines < 3) {
       problems.push(`✗ ${FILES.theme}：行底线 desktop_hairline_l2 仅 ${hairlines} 处（需外观组 / 字号行 / 字体族行 ≥3）`);
     }
     const appearanceGroup = slice(theme, 'this.AppearanceOption(\'light\'', 'if (this.item(DESKTOP_TEXT_SIZE.field)');
     expect(problems, FILES.theme + ' 外观组', appearanceGroup,
-      /\.padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)\s*\.border\(\{\s*width:\s*\{\s*bottom:\s*0\.5\s*\}/, '外观组缺 0.5 border-l2 组底线');
+      /\.padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)\s*\.border\(\{\s*width:\s*\{\s*bottom:\s*this\.hasRowAfter\('preference'\) \? 0\.5 : 0\s*\}/, '外观组缺 0.5 border-l2 组底线');
 
     // 字体族行：宽屏 240px 输入框、窄屏 100%、行底 l2、14/22 标题。
     const family = slice(theme, 'struct DesktopFontFamilyRow', 'export struct DesktopThemeSettings');
@@ -220,7 +220,7 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontFamilyRow', family, /this\.rowWidth >= 768/, '字体族宽屏断点应为 768（对应 WebUI max-width:767px）');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)/, '字体族行应上下 16 内距');
       expect(problems, FILES.theme + ' FontFamilyRow', family,
-        /\.border\(\{\s*width:\s*\{\s*bottom:\s*0\.5\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/, '字体族行缺 0.5 border-l2 底线');
+        /\.border\(\{\s*width:\s*\{\s*bottom:\s*this\.divider \? 0\.5 : 0\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/, '字体族行缺 0.5 border-l2 底线');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /Text\(this\.label\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/, '字体族标题应为 14/22');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /TextInput\(\{ text: \$\$this\.draft, placeholder: this\.placeholder \}\)/, 'TextInput 双向绑定契约不得变');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /\.key\('desktopThemeField-' \+ this\.field\)/, '字体族输入框 key 不得丢失');
@@ -236,7 +236,7 @@ function judge(texts) {
   if (!permission) {
     problems.push(`✗ 缺少文件：${FILES.permission}`);
   } else {
-    expect(problems, FILES.permission, permission, /import \{ DESKTOP_RADIUS_PANEL \} from '\.\/DesktopSurfaceTokens';/, '应复用共享 DESKTOP_RADIUS_PANEL（28）');
+    expect(problems, FILES.permission, permission, /import \{ DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_TABLE_LINE \} from '\.\/DesktopSurfaceTokens';/, '应复用共享 DESKTOP_RADIUS_PANEL（28）');
     expect(problems, FILES.permission, permission, /cornerRadius: DESKTOP_RADIUS_PANEL/, '确认弹窗圆角应为 panel 28（原 16）');
     if (/cornerRadius:\s*16\b/.test(permission)) { problems.push(`✗ ${FILES.permission}：圆角回退 16`); }
     expect(problems, FILES.permission, permission, /const material = dialogMaterial\(\);/, '必须保留 dialogMaterial() 沉浸光感');
@@ -249,19 +249,22 @@ function judge(texts) {
       problems.push(`✗ ${FILES.permission}：默认权限选择器/确认弹窗可聚焦控件焦点环不足（focusBox ${permBoxes} / focusOnTouch ${permTouch}，需 ≥5）`);
     }
 
-    const row = permission.slice(permission.lastIndexOf('build() {'));
+    const row = permission.slice(permission.lastIndexOf('build() {'), permission.indexOf('private WorkspaceLimit()'));
     expect(problems, FILES.permission + ' 默认权限行', row, /\.padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)/, '默认权限行应上下 16 内距');
     expect(problems, FILES.permission + ' 默认权限行', row,
-      /\.border\(\{\s*width:\s*\{\s*bottom:\s*0\.5\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/, '默认权限行缺 0.5 border-l2 底线');
+      /\.border\(\{\s*width:\s*\{\s*bottom:\s*this\.divider \? 0\.5 : 0\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/, '默认权限行缺 0.5 border-l2 底线');
     expect(problems, FILES.permission + ' 默认权限行', row, /Column\(\{\s*space:\s*4\s*\}\)/, '默认权限行文字列 gap 应为 4');
-    expect(problems, FILES.permission + ' 默认权限行', row, /\.layoutWeight\(1\)\.padding\(\{\s*right:\s*48\s*\}\)/, '默认权限行文字列右侧留白应为 48');
+    expect(problems, FILES.permission + ' 默认权限行', row, /\.layoutWeight\(1\)\.alignItems\(HorizontalAlign\.Start\)\.padding\(\{\s*right:\s*this\.rowGutter\s*\}\)/, '默认权限行文字列右侧留白应随窗口调整');
     expect(problems, FILES.permission + ' 默认权限行', row,
       /Text\(\$r\('app\.string\.desktop_default_permission_title'\)\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/, '默认权限标题应为 14/22');
     expect(problems, FILES.permission + ' 默认权限行', row, /Row\(\{\s*space:\s*12\s*\}\)/, '选择器内间距应为 12（原 8）');
     expect(problems, FILES.permission + ' 默认权限行', row, /\.height\(36\)\.padding\(\{ left: 14, right: 14 \}\)\.borderRadius\(Radius\.M\)/, '选择器 36 高 / 14 内距 / r12 不得变');
-    expect(problems, FILES.permission + ' 默认权限行', row, /\.systemMaterial\(controlMaterial\(\)\)/, '选择器材质不得丢失');
+    expect(problems, FILES.permission + ' 默认权限行', row, /\.systemMaterial\(this\.selectorMaterial\)/, '选择器材质不得丢失');
     expect(problems, FILES.permission + ' 默认权限行', row, /\.bindMenu\(this\.menuOpen, desktopSettingsChoiceMenu\(this\.choices\(\)\), this\.menuOptions\(\)\)/, '选择器菜单行为不得丢失');
       expect(problems, FILES.permission + ' 默认权限行', row, /\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '默认权限选择器键控焦点环缺失');
+    expect(problems, FILES.permission + ' 默认权限行', row,
+      /this\.selectorHovered && this\.canChooseDefault\(\) \? \$r\('app\.color\.desktop_surface_hover'\) :\s*\$r\('app\.color\.composer_selector_fill'\)/,
+      '默认权限选择器应显式设置常态和悬停底色');
     if (/constraintSize\(\{\s*minHeight:\s*44\s*\}\)/.test(row)) { problems.push(`✗ ${FILES.permission}：默认权限行残留 minHeight 44`); }
 
     const dialog = slice(permission, '  private Confirmation() {', '  build() {');
@@ -359,7 +362,7 @@ if (process.argv.includes('--self-test')) {
     ['theme', (t) => t.replace('Text(this.appearanceLabel(value)).fontSize(Fs.SECONDARY).lineHeight(22)', 'Text(this.appearanceLabel(value)).fontSize(Fs.SECONDARY)'), /外观卡文字应为 14\/22/],
     ['theme', (t) => t.replaceAll('$r(\'app.color.desktop_hairline_l2\')', '$r(\'app.color.desktop_hairline_l4\')'), /desktop_hairline_l2 仅|缺 0\.5 border-l2/],
     ['theme', (t) => t.replace(/Text\(this\.copy\(\)\.sizeUnit\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/, 'Text(this.copy().sizeUnit).fontSize(Fs.CAPTION)'), /单位应为 14\/22/],
-    ['theme', (t) => t.replace('layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ right: 48 })', 'layoutWeight(1).alignItems(HorizontalAlign.Start)'), /右侧留白应为 48/],
+    ['theme', (t) => t.replace('layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ right: this.rowGutter })', 'layoutWeight(1).alignItems(HorizontalAlign.Start)'), /右侧留白应随窗口调整/],
     ['theme', (t) => t.replace('Row({ space: 8 }) {\n        // `.stepper`', 'Row({ space: 4 }) {\n        // `.stepper`'), /步进器 \/ 单位 \/ 展开钮间距应为 8/],
     ['theme', (t) => t.replace('$r(\'app.color.appearance_stepper_chip\'))', '$r(\'app.color.composer_selector_fill\'))'), /箭头 chip 底应为 bg-layer-1 75%/],
     ['theme', (t) => t.replace('if (!this.hoverPointer) { return 1; }\n    return this.stepperHovered === spec.field || this.stepperFocused === spec.field ? 1 : 0;', 'return 1;'), /箭头应仅在|无 hover 指针/],
@@ -375,9 +378,10 @@ if (process.argv.includes('--self-test')) {
     ['permission', (t) => t.replace('.constraintSize({ minWidth: 136 })', ''), /确认按钮最小宽应为 136/],
     ['permission', (t) => t.replace('Row({ space: 6 })', 'Row({ space: 8 })'), /勾选行 gap 应为 6/],
     ['permission', (t) => t.replace('.width(14).height(14).padding(0).margin({ top: 3 })', '.width(20).height(20).padding(0)'), /checkbox 应为 14×14/],
-    ['permission', (t) => t.replace('.padding({ top: 16, bottom: 16 })\n      .border({ width: { bottom: 0.5 }, color: $r(\'app.color.desktop_hairline_l2\') })', '.padding({ top: 0, bottom: 0 })'), /上下 16 内距|缺 0\.5 border-l2/],
-    ['permission', (t) => t.replace('.layoutWeight(1).padding({ right: 48 })', '.layoutWeight(1)'), /右侧留白应为 48/],
+    ['permission', (t) => t.replace('.padding({ top: 16, bottom: 16 })\n      .border({ width: { bottom: this.divider ? 0.5 : 0 }, color: $r(\'app.color.desktop_hairline_l2\') })', '.padding({ top: 0, bottom: 0 })'), /上下 16 内距|缺 0\.5 border-l2/],
+    ['permission', (t) => t.replace('.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ right: this.rowGutter })', '.layoutWeight(1)'), /右侧留白应随窗口调整/],
     ['permission', (t) => t.replace('Row({ space: 12 })', 'Row({ space: 8 })'), /选择器内间距应为 12/],
+    ['permission', t => t.replace("this.selectorHovered && this.canChooseDefault()", "this.selectorHovered"), /默认权限选择器应显式/],
     ['permission', (t) => t.replace('Text($r(\'app.string.desktop_default_permission_title\')).fontSize(Fs.SECONDARY).lineHeight(22)', 'Text($r(\'app.string.desktop_default_permission_title\')).fontSize(Fs.SECONDARY)'), /默认权限标题应为 14\/22/],
     ['permission', (t) => t.replace('padding({ bottom: 24 })', 'padding(24)'), /padding-bottom 应为 24/],
     ['permission', (t) => t.replace('.enabled(this.acknowledged && this.writable && !this.saving)', ''), /确认钮禁用臂/],
@@ -387,7 +391,7 @@ if (process.argv.includes('--self-test')) {
     ['theme', (t) => t.replace(/FontStep[\s\S]*?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /字号步进箭头键控焦点环/],
     ['theme', (t) => t.replace("import { desktopFocusBox } from './DesktopFocus';", ''), /主题设置应导入共享 desktopFocusBox/],
     ['theme', (t) => t.replace('.fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)', '.fontSize(Fs.SECONDARY).focusBox(desktopFocusBox()).enabled(!this.locked).accessibilityText(this.label)'), /TextInput 不得强加 focusBox/],
-    ['permission', (t) => t.replace(".enabled(this.canChooseDefault())\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", '.enabled(this.canChooseDefault())'), /默认权限选择器键控焦点环/],
+    ['permission', (t) => t.replace(".focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onClick((): void => { if (this.canChooseDefault())", ".onClick((): void => { if (this.canChooseDefault())"), /默认权限选择器键控焦点环/],
     ['permission', (t) => t.replace('KeyCode.KEYCODE_ESCAPE', 'KeyCode.KEYCODE_ENTER'), /Esc 关闭/],
   ];
   let failed = 0;

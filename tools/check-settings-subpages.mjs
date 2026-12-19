@@ -138,7 +138,7 @@ function judge(root) {
     if (t.length > 0) {
       expectMatch(t, rel, /Column\(\{ space: Sp\.XL \}\)/, '分区根节距 24（`.section{gap:24}`）', problems);
       expectMatch(t, rel,
-        /Text\(\$r\('app\.string\.desktop_preset_section_intro'\)\)[\s\S]{0,180}?\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)/,
+        /Text\(\$r\('app\.string\.desktop_preset_section_intro'\)\)[\s\S]{0,180}?\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
         '分区引言 tertiary 墨色（`.intro`）', problems);
       expectMatch(t, rel,
         /p\.broken !== undefined \? \$r\('app\.color\.desktop_state_error_primary'\)/,
@@ -545,7 +545,7 @@ function selfTest(sourceRoot) {
     { name: '预设根节距回 12', fileKey: 'settingsPresets',
       mutate: (s) => s.replace('Column({ space: Sp.XL })', 'Column({ space: Sp.M })') },
     { name: '预设引言墨色回 secondary', fileKey: 'settingsPresets',
-      mutate: (s) => s.replace(/(desktop_preset_section_intro[\s\S]{0,160}?\.fontColor\(\$r\('sys\.color\.)font_tertiary/, '$1font_secondary') },
+      mutate: (s) => s.replace(/(desktop_preset_section_intro[\s\S]{0,160}?\.fontColor\(\$r\('app\.color\.desktop_surface_label_)tertiary/, '$1secondary') },
     { name: '预设 broken 描边回旧错误色', fileKey: 'settingsPresets',
       mutate: (s) => s.replace("p.broken !== undefined ? $r('app.color.desktop_state_error_primary')", "p.broken !== undefined ? $r('app.color.workspace_status_error')") },
     { name: 'broken 徽标字色回 ON_BRAND_TEXT', fileKey: 'settingsPresets',

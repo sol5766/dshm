@@ -992,7 +992,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/view/SettingRow.ets",
     "label": "R34-1 形状类型小改保留 #48",
-    "snippet": "Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID) .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M) .backgroundColor(this.selectorFill(false)).stateEffect(false) .onHover((hovered: boolean): void => { this.selectorHover(hovered); })"
+    "snippet": "Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID) .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M) .backgroundColor(this.selectorFill()).stateEffect(false) .onHover((hovered: boolean): void => { this.selectorHover(hovered); })"
   },
   {
     "file": "phone/src/main/ets/pages/WebApp.ets",
@@ -1756,8 +1756,8 @@ export function selfTest(base) {
       expect: /\[STATE\]/,
       mutate: (d) => ({
         sources: withFile(d.sources, 'entry/src/main/ets/view/SettingRow.ets', (s) => replaceOnce(s,
-          '.backgroundColor(this.selectorFill(false)).stateEffect(false)',
-          '.backgroundColor(this.selectorFill(false)).stateEffect(true)')),
+          '.backgroundColor(this.selectorFill()).stateEffect(false)',
+          '.backgroundColor(this.selectorFill()).stateEffect(true)')),
         checkedFiles: d.checkedFiles,
       }),
     },

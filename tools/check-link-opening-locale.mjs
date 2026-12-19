@@ -835,7 +835,7 @@ export function collectProblems(sources = readAll(), web = undefined) {
     if (!localeBody.includes('desktopLanguageResolved(') || !localeBody.includes('items[0].textValue')) {
       problems.push('settingsLocale 没有复用 locale.preference 的实时值');
     }
-    if (!general.includes('DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale() })')) {
+    if (!general.includes('DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale(), rowGutter: this.rowGutter })')) {
       problems.push('外观 / 字体段的实时语言被改掉了');
     }
     if (!general.includes('DesktopShortcutSettingsRow({ locale: this.settingsLocale()')) {

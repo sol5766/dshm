@@ -7,10 +7,7 @@ import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 
 /**
- * 引导正文排版（W:PresetGuideDialog.module.css:57-69 `.guidePanel{font-size:16px}`、
- * :87-92 `p{font-size:16px;line-height:1.625}` ⇒ 16×1.625 = 26）。
- * MarkdownRenderer 只有收到 `typography` 时才走 `size + 10` 的正文行高（16 → 26），
- * 未传时是 `size × 1.5`（16 → 24）；这里固定 16 正文档，不改共享组件。
+ * PresetGuideDialog.module.css 正文 16/26，MarkdownRenderer 收到 typography 后采用相同行高。
  */
 const PRESET_GUIDE_TYPOGRAPHY: DesktopTypography = {
   textSize: Fs.BODY, codeSize: 11, terminalSize: 13,
@@ -33,6 +30,9 @@ const GUIDES: DesktopPresetGuideCopy[] = [
   { id: 'standard', intro: $r('app.string.desktop_preset_guide_standard_intro'),
     explanation: $r('app.string.desktop_preset_guide_standard_explanation'),
     usage: $r('app.string.desktop_preset_guide_standard_usage') },
+  { id: 'chat', intro: $r('app.string.desktop_preset_guide_chat_intro'),
+    explanation: $r('app.string.desktop_preset_guide_chat_explanation'),
+    usage: $r('app.string.desktop_preset_guide_chat_usage') },
   { id: 'ptc', intro: $r('app.string.desktop_preset_guide_ptc_intro'),
     explanation: $r('app.string.desktop_preset_guide_ptc_explanation'),
     usage: $r('app.string.desktop_preset_guide_ptc_usage') },

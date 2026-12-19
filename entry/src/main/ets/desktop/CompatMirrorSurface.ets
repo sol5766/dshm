@@ -270,7 +270,7 @@ export struct CompatMirrorSurface {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .padding({ left: Sp.L, right: Sp.L, top: Sp.S, bottom: Sp.L })
+        // 宿主 Stack 已按设置页 .options 统一留白，镜像与原版共用同一内容宽度。
       }
       .width('100%')
       .height('100%')

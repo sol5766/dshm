@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * R39-3 门禁：嵌入式 C 正文补 24vp（紧凑 16vp）左右 / 底部内边距（R34-2 P2 #2 视觉对齐）。
+ * R39-3 门禁：嵌入式 C 正文左右 24vp（紧凑 16vp）、底部 24vp 内边距（R34-2 P2 #2 视觉对齐）。
  *
  * 受检契约：
  *   PAD       DesktopNativePluginSurface 新增 embeddedBodyPadding(): Padding：
  *             非嵌入宿主（!embeddedRecoveryHost）→ 全 0；嵌入设置壳（SettingsPane 唯一常驻 C）
- *             → 左右 + 底部 compact ? 16 : 24、顶部 0，对齐随包 WebUI
+ *             → 左右 compact ? 16 : 24、底部 24、顶部 0，对齐随包 WebUI
  *             `SettingsRoot.module.css` `.options { padding: 0 24px 24px }`；只保留两条返回路径。
  *   WIRE      build() 正文 Stack 在 `.width('100%').layoutWeight(1)` 后绑定且只绑定一次
  *             `.padding(this.embeddedBodyPadding())`；该容器链上不得再叠加其它 padding；
@@ -20,7 +20,7 @@
  *   SELECTOR  R33-4 保留：build chrome 条件仍排除 overlay/inline/managerSlot/embeddedSettingsHost；
  *             selectorRow 本体与唯一调用点保留，embedding prop 默认 false 且无 @Watch。
  *   R35       R35-1 保留：notice 渲染条件、reloadTokenChanged 守卫 reload、statusOverlay 对
- *             STATE_UNAVAILABLE/STATE_FAILED 重试、嵌入 reload 工具条、接口 WebUI chips/reload。
+ *             STATE_UNAVAILABLE/STATE_FAILED 重试、标题栏 reload、接口 WebUI chips/reload。
  *   R36       R36 保留：SettingsPane 唯一 DesktopNativePluginSurface 挂载点、同列共享接口 WebUI
  *             chrome（pluginInterfaceSection 不挂第二宿主）、presetSection/共享探针/暖池锚点。
  *   R34       Surface 仍 9 个按钮、focusBox 不减少（Normal + 半径 + 焦点契约由 R33/R34 门禁细查）。
@@ -68,6 +68,7 @@ function load() {
   return {
     surface: read(SURFACE),
     pane: read(SETTINGS),
+    mirror: read('entry/src/main/ets/desktop/CompatMirrorSurface.ets'),
     client: read(CLIENT),
     otherEts
   };
@@ -95,6 +96,9 @@ export function judge(data) {
   const fails = [];
   const need = (area, ok, msg) => { if (!ok) fails.push(`[${area}] ${msg}`); };
 
+  const ready = slice(data.mirror ?? '', 'Scroll() {', '.scrollBar(BarState.Auto)');
+  need('DOUBLE', ready.includes('ForEach(this.slots,') && !ready.includes('.padding('),
+    '镜像与原版必须共用宿主外边距，镜像列表不得重复 padding');
   const buildAt = surface.indexOf('build() {');
   const buildText = buildAt >= 0 ? surface.slice(buildAt) : '';
 
@@ -103,13 +107,13 @@ export function judge(data) {
   need('PAD', helper.length > 0, '缺少 embeddedBodyPadding(): Padding（嵌入式 C 正文 24vp 内边距 helper）');
   const zeroGuard = 'if (!this.embeddedRecoveryHost) {\n      return { left: 0, right: 0, top: 0, bottom: 0 };\n    }';
   const insetDecl = 'const inset: number = this.compact ? 16 : 24;';
-  const padReturn = 'return { left: inset, right: inset, top: 0, bottom: inset };';
+  const padReturn = 'return { left: inset, right: inset, top: 0, bottom: 24 };';
   need('PAD', helper.includes(zeroGuard),
     '非嵌入宿主（!embeddedRecoveryHost）必须返回全 0 内边距（其它宿主保持原全幅布局）');
   need('PAD', helper.includes(insetDecl),
     '嵌入式 C 内边距必须按 24vp / 紧凑态 16vp 计算（对照 .options padding: 0 24px 24px）');
   need('PAD', helper.includes(padReturn),
-    '嵌入式 C 内边距必须为左右 + 底部 inset、顶部 0（不得漏底部或误加顶部）');
+    '嵌入式 C 内边距必须为左右 inset、底部 24、顶部 0（不得漏底部或误加顶部）');
   need('PAD',
     helper.indexOf(zeroGuard) >= 0 && helper.indexOf(insetDecl) > helper.indexOf(zeroGuard) &&
     helper.indexOf(padReturn) > helper.indexOf(insetDecl),
@@ -208,21 +212,20 @@ export function judge(data) {
     reloadWatch.includes('if (!this.embeddedRecoveryHost) { return; }') &&
     reloadWatch.includes('this.reload();'),
     'R35-1 回退：reloadTokenChanged 必须守卫 embeddedRecoveryHost 并调用 reload()');
-  const embeddedToolbar = slice(pane, 'private embeddedOriginalToolbar() {', 'private pluginInterfaceWebToolbar() {');
+  const headerReload = slice(pane, 'private onPluginReloadRequest(): void {', '\n  }');
   const webToolbar = slice(pane, 'private pluginInterfaceWebToolbar() {', '\n  /**\n   * 第三方原版设置分区');
   need('R35',
-    embeddedToolbar.includes("Button($r('app.string.desktop_native_plugin_surface_reload')") &&
-    embeddedToolbar.includes('this.pluginReloadToken++'),
-    'R35-1 回退：嵌入 C 紧凑 reload 工具条丢失');
+    headerReload.includes('this.pluginReloadToken++') && headerReload.includes('this.pluginReloadRequest'),
+    'R35-1 回退：标题栏 reload 未送达嵌入 C');
   need('R35',
     webToolbar.includes('ForEach(this.pluginSectionRows()') &&
     webToolbar.includes("Button($r('app.string.desktop_native_plugin_surface_reload')") &&
     webToolbar.includes('this.pluginReloadToken++'),
     'R35-1 回退：接口 WebUI 分区 chips / reload 工具条丢失');
   need('R35',
-    original.includes('this.embeddedOriginalToolbar()') &&
+    !original.includes('this.embeddedOriginalToolbar()') &&
     original.includes('reloadToken: this.pluginReloadToken'),
-    'R35-1 回退：唯一 C 未接嵌入工具条 / reloadToken');
+    'R35-1 回退：唯一 C 应接收 reloadToken，且正文内不重复工具条');
 
   // ── R36：同一常驻 C 共享（插件分区 ∪ 接口 WebUI 支）保留 ─────────────────────
   need('R36',
@@ -266,6 +269,16 @@ export function judge(data) {
 function selfTest(data) {
   const arms = [
     {
+      name: '镜像额外 16vp 内边距',
+      expect: /\[DOUBLE\]/,
+      mutate: d => ({ ...d, mirror: replaceOnce(d.mirror, '.scrollBar(BarState.Auto)', '.padding(16).scrollBar(BarState.Auto)') }),
+    },
+    {
+      name: '紧凑模式底部错误缩为 16',
+      expect: /\[PAD\]/,
+      mutate: d => ({ ...d, surface: replaceOnce(d.surface, 'top: 0, bottom: 24 };', 'top: 0, bottom: inset };') }),
+    },
+    {
       name: '旧无 padding：build 正文 Stack 不绑定 embeddedBodyPadding',
       expect: /\[(WIRE|PAD)\]/,
       mutate: (d) => ({ ...d,
@@ -278,7 +291,7 @@ function selfTest(data) {
       expect: /\[PAD\]/,
       mutate: (d) => ({ ...d,
         surface: replaceOnce(d.surface,
-          '  private embeddedBodyPadding(): Padding {\n    if (!this.embeddedRecoveryHost) {\n      return { left: 0, right: 0, top: 0, bottom: 0 };\n    }\n    const inset: number = this.compact ? 16 : 24;\n    return { left: inset, right: inset, top: 0, bottom: inset };\n  }\n\n',
+          '  private embeddedBodyPadding(): Padding {\n    if (!this.embeddedRecoveryHost) {\n      return { left: 0, right: 0, top: 0, bottom: 0 };\n    }\n    const inset: number = this.compact ? 16 : 24;\n    return { left: inset, right: inset, top: 0, bottom: 24 };\n  }\n\n',
           '') }),
     },
     {
@@ -302,7 +315,7 @@ function selfTest(data) {
       expect: /\[PAD\]/,
       mutate: (d) => ({ ...d,
         surface: replaceOnce(d.surface,
-          'return { left: inset, right: inset, top: 0, bottom: inset };',
+          'return { left: inset, right: inset, top: 0, bottom: 24 };',
           'return { left: inset, right: inset, top: inset, bottom: inset };') }),
     },
     {
@@ -310,7 +323,7 @@ function selfTest(data) {
       expect: /\[PAD\]/,
       mutate: (d) => ({ ...d,
         surface: replaceOnce(d.surface,
-          'return { left: inset, right: inset, top: 0, bottom: inset };',
+          'return { left: inset, right: inset, top: 0, bottom: 24 };',
           'return { left: inset, right: inset, top: 0, bottom: 0 };') }),
     },
     {
@@ -416,7 +429,7 @@ function selfTest(data) {
   for (const arm of arms) {
     let mutated;
     try {
-      mutated = arm.mutate({ surface: data.surface, pane: data.pane, client: data.client, otherEts: data.otherEts });
+      mutated = arm.mutate({ ...data });
     } catch (e) {
       console.log(`  FAIL 自检：${arm.name}（${e.message}）`);
       bad += 1;
@@ -424,6 +437,7 @@ function selfTest(data) {
     }
     const changed = mutated.surface !== data.surface ||
       mutated.pane !== data.pane ||
+      mutated.mirror !== data.mirror ||
       mutated.client !== data.client ||
       mutated.otherEts !== data.otherEts;
     const fails = judge(mutated);
@@ -459,7 +473,7 @@ if (isMain) {
       console.error(`FAIL embedded-c-padding-r39：${fails.length} 条`);
       process.exitCode = 1;
     } else {
-      console.log('PASS R39-3 嵌入式 C 正文内边距（左右/底部 24vp·紧凑 16vp + 非嵌入 0 + notice 不重复 + R35/R36/selector 保留 + hostcore 零改动）');
+      console.log('PASS R39-3 嵌入式 C 正文内边距（左右 24vp·紧凑 16vp + 底部 24vp + 非嵌入 0 + notice 与镜像不重复 + R35/R36/selector 保留 + hostcore 零改动）');
     }
   }
 }

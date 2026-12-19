@@ -1,6 +1,10 @@
 {
   "string": [
-    { "name": "desktop_default_permission_title", "value": "权限" },
+    { "name": "desktop_settings_general_title", "value": "通用设置" },
+    { "name": "desktop_settings_general_group_title", "value": "常规" },
+    { "name": "desktop_default_permission_limit_show", "value": "本机命令不可用 · 详情" },
+    { "name": "desktop_default_permission_limit_hide", "value": "本机命令不可用 · 收起" },
+    { "name": "desktop_default_permission_title", "value": "会话默认权限" },
     { "name": "desktop_default_permission_description", "value": "选择新会话的默认权限模式" },
     { "name": "desktop_default_permission_loading", "value": "加载中" },
     { "name": "desktop_default_permission_unavailable", "value": "不可用" },

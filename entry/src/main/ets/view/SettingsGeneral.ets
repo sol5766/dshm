@@ -22,6 +22,7 @@ import { DesktopLanguagePreference, hasDesktopLanguagePreference, isDesktopLangu
 import { DESKTOP_LANGUAGE_PREFERENCE_KEY, desktopLanguageResolved } from '../desktop/DesktopLanguagePreferenceModel';
 import { applyDesktopAppLanguage, writeDesktopAppLanguage } from '../desktop/DesktopAppLanguage';
 import { common } from '@kit.AbilityKit';
+import { mediaquery } from '@kit.ArkUI';
 import { accessibility } from '@kit.AccessibilityKit';
 import {
   Fs,
@@ -55,7 +56,7 @@ import { readDesktopPluginDocument } from '../desktop/DesktopPluginSettingsModel
 import type { DesktopPluginDocument } from '../desktop/DesktopPluginSettingsModel';
 import { DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS, DesktopNativePluginSurface, desktopNativePluginTarget }
   from '../desktop/DesktopNativePluginSurface';
-import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';
 
 const RECOMMENDATIONS_KEY: string = DESKTOP_RECOMMENDATIONS_SETTINGS_NS + '.enabled';
 
@@ -169,9 +170,19 @@ export struct SettingsGeneral {
   private curatedThemeItems: SettingItem[] = [];
   private curatedLanguageItems: SettingItem[] = [];
 
+  @State private rowGutter: number = 48;
+  private widthQuery?: mediaquery.MediaQueryListener;
+  private readonly onWidthChange = (result: mediaquery.MediaQueryResult): void => {
+    if (this.active) { this.rowGutter = result.matches ? 16 : 48; }
+  };
+
   aboutToAppear(): void {
     this.active = true;
     if (this.desktopShortcuts) {
+      const media = this.getUIContext().getMediaQuery().matchMediaSync('(max-width: 767vp)');
+      this.widthQuery = media;
+      this.onWidthChange(media);
+      media.on('change', this.onWidthChange);
       this.appVersion = readAppVersionText();
       this.stopGeneralHostPreferences = this.settingsHost?.watchGeneralHostPreferences?.((togglesOnly: boolean): void => {
         if (togglesOnly) { this.queueToggleReload(); }
@@ -187,6 +198,8 @@ export struct SettingsGeneral {
     this.announcedCodingToolsError = '';
     this.loadEpoch++;
     this.toggleReadEpoch++;
+    this.widthQuery?.off('change', this.onWidthChange);
+    this.widthQuery = undefined;
     this.stopGeneralHostPreferences?.();
     this.stopGeneralHostPreferences = undefined;
     clearTimeout(this.permissionReloadTimer);
@@ -574,37 +587,8 @@ export struct SettingsGeneral {
   build() {
     // R51 F01 GeneralSection.module.css:1-31（页根 padding 8 0 / 标题 18-28-500 / 组距 28），E2 D-H1 原纪律保留。
     Column({ space: 0 }) {
-          Text($r('app.string.settings_general')).fontSize(Fs.TITLE_M).lineHeight(28).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')).width('100%').margin({ bottom: 10 }) // token-exempt: WebUI GeneralSection.module.css `.title` 18/28，行高与字号成对
-          // 桌面通用设置从新会话的默认权限开始；R51 F01：权限行收进 `.card`（padding 0 16 / r20 / fill+0.5 stroke）。
-          if (this.desktopShortcuts && this.permissionServed) {
-            Column() { DesktopPermissionDefault({ view: this.permissionView, writable: this.writable, loading: this.permissionLoading,
-              saving: this.desktopPermissionSaving, problem: this.permissionProblem,
-              onSelect: (id: string, acknowledged: boolean): void => { this.savePermission(id, acknowledged); } }) }
-            .width('100%').padding({ left: 16, right: 16 }).borderWidth(DESKTOP_HAIRLINE_BORDER)
-            .borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL).backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
-          }
-          // 语言（官方 General 段 order 0）：沉浸菜单；R51 F01：语言行同样收进 `.card` 卡片壳。
-          if (this.languageAvailable()) {
-            Column() { DesktopLanguagePreference({ item: this.languageItems()[0], localeSourceUrl: this.localeSourceUrl, localeRouteUrl: this.localeRouteUrl,
-              onPickChoice: (key: string, current: string, selection: string): void => {
-                this.onPickChoice(key, current, selection);
-                if (isDesktopLanguagePreference(key) && selection.length > 0) {
-                  this.applyAppLanguage(selection);
-                }
-              }, onResetSetting: this.onResetSetting }) }
-            .width('100%').padding({ left: 16, right: 16 }).borderWidth(DESKTOP_HAIRLINE_BORDER)
-            .borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL).backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
-          }
-          // 外观 / 字体段：R51 F01：块自身根即 `.card` 壳（见 DesktopThemeSettings），外层只给组距。
-          if (this.themeItems().length > 0) {
-            Column() { DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale() }) }
-            .width('100%').margin({ top: 14, bottom: 14 })
-          }
-          /*
-           * 显示分组（WebUI `settings.general.group.display`，group order 20）：一张卡、一个
-           * 「会话偏好」标题，按注册顺序内含工作步骤三行（order 12）、Show coding view（order 15）
-           * 与性能与用量（order 30）。
-           */
+          Text($r('app.string.desktop_settings_general_title')).fontSize(Fs.TITLE_M).lineHeight(28).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')).width('100%').margin({ bottom: 10 }) // token-exempt: WebUI GeneralSection.module.css `.title` 18/28，行高与字号成对
+          this.generalBlock()
           this.displayBlock()
           // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。
           this.interactionBlock()
@@ -845,11 +829,48 @@ export struct SettingsGeneral {
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 16, bottom: 16 })
   }
 
+  /** settings.general.item 注册顺序为语言 0、外观 10、字号 11。 */
+  @Builder
+  private generalBlock() {
+    if (this.languageAvailable() || this.themeItems().length > 0) {
+      Column({ space: 10 }) {
+        Text($r('app.string.desktop_settings_general_group_title'))
+          .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary')).width('100%')
+        Column() {
+          if (this.languageAvailable()) {
+            DesktopLanguagePreference({ item: this.languageItems()[0], localeSourceUrl: this.localeSourceUrl, localeRouteUrl: this.localeRouteUrl,
+              divider: this.themeItems().length > 0, rowGutter: this.rowGutter,
+              onPickChoice: (key: string, current: string, selection: string): void => {
+                this.onPickChoice(key, current, selection);
+                if (isDesktopLanguagePreference(key) && selection.length > 0) {
+                  this.applyAppLanguage(selection);
+                }
+              }, onResetSetting: this.onResetSetting })
+          }
+          if (this.themeItems().length > 0) {
+            DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale(), rowGutter: this.rowGutter })
+          }
+        }
+        .width('100%').padding({ left: 16, right: 16 })
+        .borderWidth(DESKTOP_HAIRLINE_BORDER)
+        .borderColor($r('app.color.desktop_hairline_l4'))
+        .borderRadius(Radius.XL)
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
+      }
+      .width('100%').margin({ top: 14, bottom: 14 })
+    }
+  }
+
+  private displayGroupVisible(): boolean {
+    return (this.desktopShortcuts && this.permissionServed) || this.displayRowAfterPermission();
+  }
+
   /**
-   * 显示分组是否至少有一项可见（工作步骤三行 / Show coding view / 性能与用量）。
+   * 显示分组默认权限之后的可见项（工作步骤三行 / Show coding view / 性能与用量）。
    * WebUI 的空分组（`GeneralSection.module.css:42-47`）不渲染标题与卡片。
    */
-  private displayGroupVisible(): boolean {
+  private displayRowAfterPermission(): boolean {
     if (this.otherGroups().some((group: SettingGroup): boolean => this.usesTranscriptRows(group))) { return true; }
     if (this.codingTools.available) { return true; }
     return this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
@@ -865,21 +886,8 @@ export struct SettingsGeneral {
     return this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
   }
 
-  /**
-   * 通用页的「显示」分组（WebUI `settings.general.group.display`，`settings-general/src/client/index.ts:155-158`）。
-   *
-   * WebUI `GeneralSection.tsx:28-38` 给每个分组渲染**唯一**的 `<h3 class=groupTitle>` 与一个
-   * `.card`（`GeneralSection.module.css:26-31`：`padding:0 16px` / `0.5px settings-card-stroke`
-   * / `radius-xl` / `settings-card-fill`），该分组注册的条目按 order 顺序同卡：
-   *   · `transcript-view`（order 12，`dsh-client-ui-chat/src/client/apply.ts:213-228`）三行；
-   *   · `developer-tools`（order 15，`dsh-client-ui-settings-general/src/client/index.ts:89-103`）Show coding view；
-   *   · `performance-usage`（order 30，`dsh-client-ui-chat/src/client/apply.ts:202-211`）。
-   * 因此原生此前「工作步骤卡 + 裸 Show coding view 面板行 + 无标题性能卡」三块合为同一张卡：
-   * 标题只出现一次（`general.group.display` =「会话偏好 / Chat experience」，`locales.ts:60/143`），
-   * 行间分隔 0.5 `border-l2`（`GeneralSection.module.css:47-49`），卡片末行无底边（`:54-57`）。
-   *
-   * 【性能】直接遍历 `otherGroups()` 的过滤结果——与主循环同一份策展视图，每行 `group.items`
-   * 即最终行集；不再按组回调 `currentGroupItems()`。
+  /** 会话偏好按 rc.4 注册顺序共用一张卡，末行不画底线。
+   * 依次为权限 0、工作步骤 12、开发工具 15、性能与用量 30。
    */
   @Builder
   private displayBlock() {
@@ -893,6 +901,11 @@ export struct SettingsGeneral {
             .fontColor($r('sys.color.font_primary'))
             .width('100%')
           Column() {
+            if (this.desktopShortcuts && this.permissionServed) {
+              DesktopPermissionDefault({ view: this.permissionView, writable: this.writable, loading: this.permissionLoading,
+                saving: this.desktopPermissionSaving, problem: this.permissionProblem, divider: this.displayRowAfterPermission(), rowGutter: this.rowGutter,
+                onSelect: (id: string, acknowledged: boolean): void => { this.savePermission(id, acknowledged); } })
+            }
             ForEach(this.otherGroups().filter((group: SettingGroup): boolean => this.usesTranscriptRows(group)),
               (group: SettingGroup) => {
                 /*
@@ -901,7 +914,7 @@ export struct SettingsGeneral {
                  * 还有后续注册项时，由外层补回这一条 0.5 `border-l2`（`GeneralSection.module.css:47-49`）。
                  */
                 Column() {
-                  DesktopTranscriptPreferences({ items: group.items, onPickChoice: this.onPickChoice })
+                  DesktopTranscriptPreferences({ items: group.items, rowGutter: this.rowGutter, onPickChoice: this.onPickChoice })
                 }
                 .width('100%')
                 .border({ width: { bottom: this.displayRowAfterTranscript() ? 0.5 : 0 },
@@ -925,20 +938,7 @@ export struct SettingsGeneral {
     }
   }
 
-  /**
-   * 交互与快捷键（WebUI `settings.general.group.interaction`，组 order 30）。
-   *
-   * WebUI 把「链接打开方式」（`dsh-client-ui-chat/src/client/apply.ts:175-189`，order 10）
-   * 与「快捷键」行（`dsh-client-ui-shortcuts/src/client/index.ts:42-45`，order 20）注册进
-   * 同一个交互分组；`GeneralSection.tsx:28-38` 给每组渲染「标题 + `.card`」，标题取
-   * `general.group.interaction`（`locales.ts:61` 中文「交互与快捷键」、`:144` 英文
-   * 「Interaction and shortcuts」）。原生此前只有两行散放、没有组标题，也没有卡片壳。
-   *
-   * 【卡片壳】`.card{padding:0 16px;border:0.5px settings-card-stroke;border-radius:radius-xl;
-   * background:settings-card-fill}`（`GeneralSection.module.css:26-31`）；组内 gap 10（`:19-24`）；
-   * 组距 28（`:1-9`）。链接打开方式后面还有快捷键行，所以它的行底分隔打开（`:49-52` 非末行
-   * border-l2）；两行在同一个卡里，不重复套壳。
-   */
+  /** 链接打开方式（10）与快捷键（20）共用一个交互分组。 */
   @Builder
   private interactionBlock() {
     if (this.chatPreferenceItems('ui-chat.linkOpening').length > 0 || this.desktopShortcuts) {

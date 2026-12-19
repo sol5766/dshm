@@ -2,9 +2,13 @@
  * R35-1：嵌入式插件设置恢复 reload / notice / STATE_UNAVAILABLE 重试，
  * 插件接口 WebUI 支恢复分区 chips + reload，同时保持 R33-4「无重复标题」与 R31-2 互斥。
  *
- * 只读源码断言；`--self-test` 逐条把旧实现 / 回退变体喂给同一判定，必须判红。
+ * 标题栏重载用实际 ArkTS 方法回放，包含分区切换、停放和重复点击。
+ * `--self-test` 逐条把旧实现 / 回退变体喂给同一判定，必须判红。
  */
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { stripTypeScriptTypes } from 'node:module';
+import assert from 'node:assert/strict';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,6 +16,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
   pane: 'entry/src/main/ets/view/SettingsPane.ets',
+  index: 'entry/src/main/ets/pages/IndexContent.ets',
 };
 
 const load = () => {
@@ -30,12 +35,12 @@ const slice = (text, start, end) => {
   return text.slice(a, b);
 };
 
-const buttonShape = (text, fails, name) => {
+const buttonShape = (text, fails, name, radius = 'Radius.M') => {
   if (!text.includes('type: ButtonType.Normal')) {
     fails.push(`[BUTTON] ${name}: Button must declare ButtonType.Normal`);
   }
-  if (!text.includes('.borderRadius(Radius.M)')) {
-    fails.push(`[BUTTON] ${name}: Button must keep explicit radius r12 (Radius.M)`);
+  if (!text.includes('.borderRadius(' + radius + ')')) {
+    fails.push(`[BUTTON] ${name}: Button must keep explicit radius ${radius}`);
   }
   if (!text.includes('.focusBox(desktopFocusBox())')) {
     fails.push(`[BUTTON] ${name}: Button must keep focusBox(desktopFocusBox())`);
@@ -45,7 +50,7 @@ const buttonShape = (text, fails, name) => {
   }
 };
 
-function judge({ surface, pane }) {
+function judge({ surface, pane, index }) {
   const fails = [];
 
   // ── Surface：恢复能力 ────────────────────────────────────────────────
@@ -105,7 +110,7 @@ function judge({ surface, pane }) {
     fails.push('[NOTICE] applyPresetSection must write select-failure notice on reject and catch');
   }
 
-  // ── SettingsPane：嵌入 C 紧凑工具条（仅 reload，无重复标题/chips） ────
+  // ── SettingsPane：标题栏 reload（不重复占用正文） ────
   if (!pane.includes("@State private pluginInterfaceSectionId: string = '';")) {
     fails.push('[WEBUI-SECTION] missing explicit WebUI section state');
   }
@@ -116,8 +121,8 @@ function judge({ surface, pane }) {
   if (!original) {
     fails.push('[RELOAD] pluginOriginalSection builder missing');
   } else {
-    if (!original.includes('this.embeddedOriginalToolbar()')) {
-      fails.push('[RELOAD] embedded C must render compact reload toolbar');
+    if (original.includes('this.embeddedOriginalToolbar()')) {
+      fails.push('[RELOAD] embedded C must not repeat the header reload');
     }
     if (!original.includes('embeddedRecoveryHost: true,')) {
       fails.push('[NOTICE] embedded C mount must opt into recovery notice host');
@@ -152,24 +157,21 @@ function judge({ surface, pane }) {
     }
   }
 
-  const embeddedToolbar = slice(pane, 'private embeddedOriginalToolbar() {', 'private pluginInterfaceWebToolbar() {');
-  if (!embeddedToolbar) {
-    fails.push('[RELOAD] embeddedOriginalToolbar builder missing');
-  } else {
-    if (!embeddedToolbar.includes("Button($r('app.string.desktop_native_plugin_surface_reload')")) {
-      fails.push('[RELOAD] embedded toolbar must expose visible reload Button');
-    }
-    if (!embeddedToolbar.includes('this.pluginReloadToken++')) {
-      fails.push('[RELOAD] embedded reload click must bump reloadToken');
-    }
-    if (embeddedToolbar.includes('ForEach(') || embeddedToolbar.includes('pluginSectionRows()')) {
-      fails.push('[NO-TITLE] embedded toolbar must not add section chips');
-    }
-    if (embeddedToolbar.includes('desktop_native_plugin_surface_title')) {
-      fails.push('[NO-TITLE] embedded toolbar must not restate the original plugin settings title');
-    }
-    buttonShape(embeddedToolbar, fails, 'embedded reload');
+  const headerButton = slice(index, 'private settingsPluginReloadButton(', '\n  }') ?? '';
+  const receive = slice(pane, 'private onPluginReloadRequest(): void {', '\n  }') ?? '';
+  if (!index.includes("@Provide('desktopSettingsPluginReload') pluginReloadRequest: string = '';") ||
+    !pane.includes("@Consume('desktopSettingsPluginReload') @Watch('onPluginReloadRequest') pluginReloadRequest: string;") ||
+    !index.includes('desktopPluginSectionId(this.nav.settingsSection).length > 0) {\n              this.settingsPluginReloadButton(this.nav.settingsSection)') ||
+    !headerButton.includes(".key('desktopSettingsEmbeddedPluginReload')") ||
+    !headerButton.includes(".accessibilityText($r('app.string.desktop_native_plugin_surface_reload'))") ||
+    !headerButton.includes('this.requestPluginReload(section);') ||
+    !receive.includes('this.pluginReloadToken++')) {
+    fails.push('[RELOAD] missing section-scoped header reload');
   }
+  if (headerButton.includes('desktop_native_plugin_surface_title') || headerButton.includes('ForEach(')) {
+    fails.push('[NO-TITLE] embedded header must not add duplicate title or chips');
+  }
+  buttonShape(headerButton, fails, 'header reload', 'Radius.S');
 
   // ── SettingsPane：插件接口 WebUI 支 chips + reload + 明确分区 ─────────
   const webBranchHolder = slice(pane, 'private pluginInterfaceSection() {', '\n  /**\n   * 插件分区');
@@ -238,15 +240,56 @@ function judge({ surface, pane }) {
   return fails;
 }
 
+// Replay the real request and delivery methods, including a section switch between them.
+function replayReload({ index, pane }) {
+  const method = (source, name) => slice(source, 'private ' + name + '(', '\n  }') + '\n  }';
+  const Reload = runInNewContext(stripTypeScriptTypes('(class Reload { ' +
+    method(index, 'requestPluginReload') + '\n' + method(pane, 'onPluginReloadRequest') + ' })'),
+    { StackPage: { MAIN: 'main' }, desktopPluginSectionId: id => id.startsWith('plugin-section:') ? id.slice(15) : '' });
+  const host = new Reload();
+  const first = 'plugin-section:provider:settings';
+  Object.assign(host, {
+    desktopSettingsVisible: true, stackPage: 'main', pluginReloadSerial: 0, pluginReloadToken: 0,
+    nav: { settingsSection: first }, section: first, pluginCompatible: true,
+    bodyReady: true, pluginSurfaceMounted: true, pluginSectionActive: () => host.section.startsWith('plugin-section:')
+  });
+  host.requestPluginReload(first);
+  const sent = host.pluginReloadRequest;
+  host.section = 'plugin-section:other';
+  host.onPluginReloadRequest();
+  assert.equal(host.pluginReloadToken, 0, 'late request after section switch');
+  host.section = first;
+  for (const guard of ['overlayDormant', 'pluginPrewarmSuspended', 'pluginCompatible', 'pluginSurfaceMounted', 'bodyReady']) {
+    const previous = host[guard];
+    host[guard] = !previous;
+    host.onPluginReloadRequest();
+    host[guard] = previous;
+  }
+  assert.equal(host.pluginReloadToken, 0, 'dormant or suspended host');
+  host.onPluginReloadRequest();
+  host.requestPluginReload(first);
+  assert.notEqual(host.pluginReloadRequest, sent, 'repeated clicks must remain distinguishable');
+  host.onPluginReloadRequest();
+  assert.equal(host.pluginReloadToken, 2);
+  host.desktopSettingsVisible = false;
+  host.requestPluginReload(first);
+  host.desktopSettingsVisible = true;
+  host.nav.settingsSection = 'settings.general';
+  host.requestPluginReload(first);
+  host.requestPluginReload('settings.general');
+  assert.equal(host.pluginReloadSerial, 2, 'stale callback or non-plugin section');
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const texts = load();
   const fails = judge(texts);
+  replayReload(texts);
   if (process.argv.includes('--self-test')) {
     const arms = [
       {
         name: '旧嵌入 C 无 reload',
         expect: /\[RELOAD\]/,
-        mutate: (t) => ({ ...t, pane: t.pane.replace('          this.embeddedOriginalToolbar()\n', '') }),
+        mutate: (t) => ({ ...t, index: t.index.replace('this.settingsPluginReloadButton(this.nav.settingsSection)', '') }),
       },
       {
         name: '旧 UNAVAILABLE 无重试',
@@ -295,8 +338,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         expect: /\[NO-TITLE\]/,
         mutate: (t) => ({
           ...t,
-          pane: t.pane.replace('  private embeddedOriginalToolbar() {\n    Row() {',
-            "  private embeddedOriginalToolbar() {\n    Row() {\n      Text($r('app.string.desktop_native_plugin_surface_title'))"),
+          index: t.index.replace('private settingsPluginReloadButton(section: string) {',
+            "private settingsPluginReloadButton(section: string) {\n      Text($r('app.string.desktop_native_plugin_surface_title'))"),
         }),
       },
       {
@@ -313,15 +356,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         expect: /\[BUTTON\]/,
         mutate: (t) => ({
           ...t,
-          pane: t.pane.replace('        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })',
-            '        { buttonStyle: ButtonStyleMode.TEXTUAL })'),
+          index: t.index.replace(
+            'private settingsPluginReloadButton(section: string) {\n    Button({ type: ButtonType.Normal,',
+            'private settingsPluginReloadButton(section: string) {\n    Button({'),
         }),
       },
     ];
     let broken = 0;
     for (const arm of arms) {
-      const next = arm.mutate({ surface: texts.surface, pane: texts.pane });
-      const changed = next.surface !== texts.surface || next.pane !== texts.pane;
+      const next = arm.mutate({ ...texts });
+      const changed = next.surface !== texts.surface || next.pane !== texts.pane || next.index !== texts.index;
       if (!changed) {
         broken++;
         console.error(`✗ self-test 变异锚点未命中：${arm.name}`);

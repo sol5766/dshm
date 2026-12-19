@@ -258,7 +258,7 @@ export function staticProblems(sources, problems = []) {
   }
 
   /* C. B-05 */
-  if (!row.includes("}.width('100%').padding({ top: 16, bottom: 16 })\n        .borderWidth({ bottom: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))")) {
+  if (!row.includes("}.width('100%').padding({ top: 16, bottom: 16 })\n        .borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('app.color.desktop_hairline_l2'))")) {
     bad('B-05：语言行底边应为 0.5 desktop_hairline_l2（保留上下 16 内距）');
   }
   if (row.includes('comp_divider')) bad('B-05：语言行不得再引用 sys.color.comp_divider');

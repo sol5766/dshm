@@ -185,21 +185,18 @@ function replayPreferenceSelectors(source) {
   const options = row.inlineChoices();
   assert.equal(options[0].selected, true);
   options[1].action();
-  assert.equal(row.selectorFill(false), 'app.color.composer_selector_fill');
-  assert.equal(row.selectorFill(true), undefined);
+  assert.equal(row.selectorFill(), 'app.color.composer_selector_fill');
   row.selectorHover(true);
-  assert.equal(row.selectorFill(false), 'app.color.desktop_surface_hover');
-  assert.equal(row.selectorFill(true), 'app.color.desktop_surface_hover');
+  assert.equal(row.selectorFill(), 'app.color.desktop_surface_hover');
   row.item.readOnly = true;
   options[1].action();
-  assert.equal(row.selectorFill(false), 'app.color.composer_selector_fill');
+  assert.equal(row.selectorFill(), 'app.color.composer_selector_fill');
   row.item.readOnly = false;
   row.item.hostWritable = false;
   options[1].action();
-  assert.equal(row.selectorFill(true), undefined);
   row.item.hostWritable = true;
   row.selectorHover(false);
-  assert.equal(row.selectorFill(false), 'app.color.composer_selector_fill');
+  assert.equal(row.selectorFill(), 'app.color.composer_selector_fill');
   row.item.choices.pop();
   options[1].action();
   row.item.key = 'ui-conversation.busyEnter';
@@ -286,10 +283,10 @@ function checkGeneralSettingMetrics(texts, problems) {
   const selectors = sliceBetween(text, 'private LinkOpeningSelector()', 'build() {');
   expectMatch(selectors, rel, /\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/,
     '链接/性能选择器 36 / 左右 14·38 / radius-md', problems);
-  expectExact(selectors, rel, /\.backgroundColor\(this\.selectorFill\(false\)\)\.stateEffect\(false\)/g, 2,
+  expectExact(selectors, rel, /\.backgroundColor\(this\.selectorFill\(\)\)\.stateEffect\(false\)/g, 2,
     '两个 PreferenceRow 选择器均使用专用底色且禁用系统叠色', problems);
   const busy = sliceBetween(text, 'private BusySendSetting()', 'private LinkOpeningButton()');
-  expectMatch(busy, rel, /\.systemMaterial\(this\.rowMaterial\)\s*\.backgroundColor\(this\.selectorFill\(this\.rowMaterial !== undefined\)\)/,
+  expectMatch(busy, rel, /\.systemMaterial\(this\.rowMaterial\)\s*\.backgroundColor\(this\.selectorFill\(\)\)/,
     'busyEnter 保留材质与无材质底色', problems);
   expectExact(busy + selectors, rel, /\.hoverEffect\(HoverEffect\.None\)/g, 3, '三项选择器禁用自动 hover', problems);
   expectExact(busy + selectors, rel, /this\.selectorHover\(hovered\)/g, 3, '三项选择器须驱动 hover', problems);
@@ -354,7 +351,7 @@ function checkSettingsGeneral(texts, problems) {
   // PreferenceRow 路由保留（链接 / 性能偏好行）。
   expectMatch(text, rel, /preferenceRow: item\.key === 'ui-chat\.linkOpening' \|\| item\.key === 'ui-chat\.performanceUsage',/,
     '通用循环 preferenceRow 判定保留（仅 linkOpening / performanceUsage）', problems);
-  expectMatch(text, rel, /DesktopTranscriptPreferences\(\{ items: group\.items, onPickChoice: this\.onPickChoice \}\)/,
+  expectMatch(text, rel, /DesktopTranscriptPreferences\(\{ items: group\.items, rowGutter: this\.rowGutter, onPickChoice: this\.onPickChoice \}\)/,
     '工作步骤三行 PreferenceRow 保留', problems);
 }
 
@@ -402,13 +399,13 @@ function checkLanguageRow(texts, problems) {
   expectMatch(row, rel,
     /Text\(this\.title\(\)\)\.key\('desktopLanguagePreferenceTitle'\)\.fontSize\(Fs\.SECONDARY\)\s*\n?\s*\.lineHeight\(22\)/,
     '语言行标题 14/22（W:LanguageRow.module.css:29-34 `.title`）', problems);
-  expectMatch(row, rel, /\.layoutWeight\(1\)\.padding\(\{ right: 48 \}\)/,
-    '语言行文本列右 48 沟槽（W:LanguageRow.module.css:12-19 `.rowText`）', problems);
+  expectMatch(row, rel, /\.layoutWeight\(1\)\.padding\(\{ right: this\.rowGutter \}\)/,
+    '语言行文本列响应式 沟槽（W:LanguageRow.module.css:12-19 `.rowText`）', problems);
   expectMatch(row, rel, /\.key\(LANGUAGE_BUTTON_ID\)\.id\(LANGUAGE_BUTTON_ID\)\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/,
     '语言选择器 36 / 左右 14·38 / radius-md（W:LanguageRow.module.css:37-57）', problems);
   expectMatch(row, rel, /Text\(this\.valueLabel\(\)\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/,
     '语言选择器文字 14/22（同 `.selector`）', problems);
-  expectMatch(row, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: 0\.5 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
+  expectMatch(row, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: this\.divider \? 0\.5 : 0 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
     '语言行内距 16/16 + 0.5 底线 l2 保留（W:LanguageRow.module.css:4-10，R55-1 B-05）', problems);
   // fork 扩展（门禁 check-language-presets-a11y / check-language-reset-display 锁定）：不得删设置交互。
   expectMatch(row, rel, /Text\(\$r\('app\.string\.desktop_transcript_readonly'\)\)/,
@@ -421,11 +418,43 @@ function checkLanguageRow(texts, problems) {
     '语言选择器点击打开保留', problems);
 }
 
+function replayTranscriptSelectors(source) {
+  const methods = sliceBetween(source, 'private writable()', 'private pickerMatchesItem(');
+  const handler = source.match(/\.onHover\((.+)\)/)[1];
+  const Row = runInNewContext(stripTypeScriptTypes('(class Row { ' + methods +
+    ' hover(inside: boolean) { (' + handler + ')(inside); } })'), { $r: name => name });
+  const row = new Row();
+  row.control = { choices: [{ value: 'standard' }] };
+  row.item = { hostWritable: true, readOnly: false, choices: [{ value: 'standard' }] };
+  const idle = 'app.color.composer_selector_fill';
+  assert.equal(row.selectorFill(), idle);
+  row.hover(true);
+  assert.equal(row.selectorFill(), 'app.color.desktop_surface_hover');
+  row.item.hostWritable = false;
+  assert.equal(row.selectorFill(), idle);
+  row.item.hostWritable = true;
+  row.item.readOnly = true;
+  assert.equal(row.selectorFill(), idle);
+  row.item.readOnly = false;
+  row.item.choices[0].value = 'unsupported';
+  assert.equal(row.selectorFill(), idle);
+  row.hover(false);
+  row.item.choices[0].value = 'standard';
+  assert.equal(row.selectorFill(), idle);
+
+  assert.ok(source.includes('rowGutter: this.rowGutter'));
+}
+
 /** H. 已对齐的 `DesktopTranscriptPreferences` 行不回退。 */
 function checkTranscriptRowsUnchanged(texts, problems) {
   const rel = FILES.transcript;
   const text = texts.transcript;
   if (text.length === 0) return;
+  try { replayTranscriptSelectors(text); } catch (error) { problems.push('工作步骤选择器回放失败 ' + error.message); }
+  expectMatch(text, rel, /\.padding\(\{ right: this\.rowGutter \}\)/, '工作步骤窄屏沟槽', problems);
+  expectMatch(text, rel, /\.backgroundColor\(this\.selectorFill\(\)\)\.stateEffect\(false\)/, '工作步骤交互色', problems);
+  expectMatch(text, rel, /\.bindPopup\(this\.pickerOpen, this\.popupOptions\(\)\)\.hoverEffect\(HoverEffect\.None\)/,
+    '工作步骤禁用系统灰色悬停', problems);
   expectMatch(text, rel, /Row\(\{ space: 8 \}\) \{/,
     '工作步骤行 gap 8（W:PreferenceRow.module.css:3-9）', problems);
   expectMatch(text, rel, /\.padding\(\{ top: 16, bottom: 16 \}\)/,
@@ -474,9 +503,11 @@ function replaceOnce(text, from, to) {
 }
 
 function selfTest(sourceRoot) {
+  const baseline = judge(sourceRoot);
+  if (baseline.length) throw Error(baseline.join('\n'));
   const mutants = [
     { name: '悬停重复创建材质', fileKey: 'row',
-      mutate: text => replaceOnce(text, 'this.selectorFill(this.rowMaterial !== undefined)', 'this.selectorFill(controlMaterial() !== undefined)') },
+      mutate: text => replaceOnce(text, '.systemMaterial(this.rowMaterial)', '.systemMaterial(controlMaterial())') },
     { name: '浅色选择框悬停底色被覆盖', fileKey: 'row',
       mutate: text => replaceOnce(text, "return $r('app.color.desktop_surface_hover');", "return $r('app.color.composer_selector_fill');") },
     { name: '窄屏文本列保留大沟槽', fileKey: 'row',
@@ -608,16 +639,28 @@ function selfTest(sourceRoot) {
         '$1'),
     },
     {
-      name: '⑲ 语言行文本列丢 48 沟槽',
+      name: '⑲ 语言行文本列丢响应式 沟槽',
       fileKey: 'language',
       mutate: (text) => replaceOnce(text,
-        '}.layoutWeight(1).padding({ right: 48 })',
+        '}.layoutWeight(1).padding({ right: this.rowGutter })',
         '}.layoutWeight(1)'),
     },
     {
       name: '⑳ 语言行删掉重置动作（删设置交互）',
       fileKey: 'language',
       mutate: (text) => text.replace(/Text\(\$r\('app\.string\.action_reset'\)\)/g, "Text('')"),
+    },
+    {
+      name: '工作步骤默认灰色高亮', fileKey: 'transcript',
+      mutate: text => text.replace('HoverEffect.None', 'HoverEffect.Auto')
+    },
+    {
+      name: '工作步骤只读时仍高亮', fileKey: 'transcript',
+      mutate: text => text.replace('this.hovered && this.writable()', 'this.hovered')
+    },
+    {
+      name: '工作步骤窄屏沟槽过宽', fileKey: 'transcript',
+      mutate: text => text.replace('right: this.rowGutter', 'right: 48')
     },
     {
       name: '㉑ 工作步骤行标题丢 22 行高',

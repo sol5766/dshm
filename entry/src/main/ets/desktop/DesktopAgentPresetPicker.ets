@@ -54,31 +54,31 @@ export async function desktopCreatorAvailability(host: DesktopHostActions): Prom
   return roster?.some((preset: DesktopAgentPresetChoice): boolean => preset.id === 'cordis');
 }
 
+// rc.4 display.ts 按发布名称区分内置与自定义。名称、描述和分组共用同一份表。
+interface DesktopPresetCopy { id: string; name: Resource; description: Resource; }
+const PRESET_COPY: DesktopPresetCopy[] = [
+  { id: 'standard', name: $r('app.string.desktop_agent_preset_standard'), description: $r('app.string.desktop_agent_preset_standard_description') },
+  { id: 'chat', name: $r('app.string.desktop_agent_preset_chat'), description: $r('app.string.desktop_agent_preset_chat_description') },
+  { id: 'ptc', name: $r('app.string.desktop_agent_preset_ptc'), description: $r('app.string.desktop_agent_preset_ptc_description') },
+  { id: 'minimal', name: $r('app.string.desktop_agent_preset_minimal'), description: $r('app.string.desktop_agent_preset_minimal_description') },
+  { id: 'cordis', name: $r('app.string.desktop_agent_preset_cordis'), description: $r('app.string.desktop_agent_preset_cordis_description') }
+];
+
+export function desktopAgentPresetBuiltIn(id: string): boolean {
+  return PRESET_COPY.some((row: DesktopPresetCopy): boolean => row.id === id);
+}
+
 export function desktopAgentPresetName(id: string, name?: string): ResourceStr {
-  // 宿主会把这些内置预设的 name 原样回成 id（如 "standard"），屏上就成了未本地化的裸 id；
-  // 随包 WebUI 对内置预设一律走自己的文案表（display.ts 的 presetStandardName 等），
-  // 所以 name 与 id 相同时也按内置表取名，只有真正的自定义名字才直接显示。
-  if (name !== undefined && name !== id) { return name; }
-  switch (id) {
-    case 'standard': return $r('app.string.desktop_agent_preset_standard');
-    case 'ptc': return $r('app.string.desktop_agent_preset_ptc');
-    case 'minimal': return $r('app.string.desktop_agent_preset_minimal');
-    case 'cordis': return $r('app.string.desktop_agent_preset_cordis');
-    default: return id;
-  }
+  return name ?? PRESET_COPY.find((row: DesktopPresetCopy): boolean => row.id === id)?.name ?? id;
+}
+
+export function desktopAgentPresetDescription(id: string, name?: string, description?: string): ResourceStr {
+  const copy = name === undefined ? PRESET_COPY.find((row: DesktopPresetCopy): boolean => row.id === id) : undefined;
+  return copy?.description ?? (description || $r('app.string.desktop_agent_preset_no_description'));
 }
 
 function displayDescription(choice: DesktopAgentPresetChoice): ResourceStr {
-  if (choice.name === undefined || choice.name === choice.id) {
-    switch (choice.id) {
-      case 'standard': return $r('app.string.desktop_agent_preset_standard_description');
-      case 'ptc': return $r('app.string.desktop_agent_preset_ptc_description');
-      case 'minimal': return $r('app.string.desktop_agent_preset_minimal_description');
-      case 'cordis': return $r('app.string.desktop_agent_preset_cordis_description');
-      default: break;
-    }
-  }
-  return choice.description ?? $r('app.string.desktop_agent_preset_no_description');
+  return desktopAgentPresetDescription(choice.id, choice.name, choice.description);
 }
 
 @Component

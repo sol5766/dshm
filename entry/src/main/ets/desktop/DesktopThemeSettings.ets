@@ -15,7 +15,7 @@ import { desktopFocusBox } from './DesktopFocus';
 struct DesktopFontFamilyRow {
   @Prop @Watch('syncDraft') current: string = '';
   @Prop locked: boolean = false;
-  /** 父组件是否已经没有这个字段的未确认意图（pending 已撤掉）。 */
+  @Prop divider: boolean = true;
   @Prop @Watch('syncConfirmed') confirmed: boolean = true;
   @Prop field: string = '';
   /*
@@ -355,7 +355,7 @@ struct DesktopFontFamilyRow {
         .onSubmit((_enter: EnterKeyType, event: SubmitEvent): void => { this.submit(event); })
     // E2 D-M1：字体行自带 16/0 上下内距 + 组内行底线 0.5 border-l2（FontSizeRow.module.css:5-11 .row；FontSettingsGroup.module.css:1-4）。
     }.width('100%').padding({ top: 16, bottom: 16 })
-      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
+      .border({ width: { bottom: this.divider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
       .onAreaChange((_previous: Area, area: Area): void => {
         const width: number = Number(area.width);
         if (width > 0 && width !== this.rowWidth) { this.rowWidth = width; }
@@ -366,11 +366,11 @@ struct DesktopFontFamilyRow {
 @Component
 export struct DesktopThemeSettings {
   @Prop @Watch('reconcilePending') items: SettingItem[] = [];
-  /**
-   * 界面语言（已解析的八语 id）：由 `SettingsGeneral` 用与语言行同一份实时
+  /** 界面语言由 `SettingsGeneral` 用与语言行同一份实时
    * `locale.preference` 解析结果传入。值一变这里重新取字典，不关设置也能刷新文案。
    */
   @Prop locale: string = 'en';
+  @Prop rowGutter: number = 48;
   @State private expanded: boolean = false;
   /**
    * 还没被 Host 快照确认的"用户意图值"（绝对値，不是增量）。
@@ -957,7 +957,7 @@ export struct DesktopThemeSettings {
         Text(this.sizeTitle(spec)).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI FontSizeRow 标题 14/22
         // E2 D-M8：说明 12/18 tertiary（FontSizeRow.module.css:46-51 .desc）。
         Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ right: 48 })
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ right: this.rowGutter })
       // `.control{gap:8px}`：步进器、单位、展开按钮间距 8（FontSizeRow.module.css:54-58）。
       Row({ space: 8 }) {
         // `.stepper`（FontSizeRow.module.css:60-69）：min-width 72、height 36、r12、bg-module-platform。
@@ -1003,7 +1003,18 @@ export struct DesktopThemeSettings {
       }
     // E2 D-M1：字号行 16/0 内距 + 行底 0.5 border-l2（FontSizeRow.module.css:5-11 .row）。
     }.width('100%').padding({ top: 16, bottom: 16 })
-      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
+      .border({ width: { bottom: this.hasRowAfter(spec.field) ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
+  }
+
+  private hasRowAfter(field: string): boolean {
+    if (this.problem.length > 0) { return true; }
+    if (field === 'preference' && this.item(DESKTOP_TEXT_SIZE.field) !== undefined) { return true; }
+    if (!this.expanded) { return false; }
+    const fields: string[] = THEME_DETAIL_FIELDS;
+    for (let i = fields.indexOf(field) + 1; i < fields.length; i++) {
+      if (this.item(fields[i]) !== undefined) { return true; }
+    }
+    return false;
   }
 
   build() {
@@ -1019,7 +1030,7 @@ export struct DesktopThemeSettings {
           }.width('100%').key('desktopThemeAppearance')
         // E2 D-M1：外观组 16/0 上下内距 + 组底 0.5 border-l2（AppearanceRow.module.css:3-11 .group）。
         }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 16, bottom: 16 })
-          .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
+          .border({ width: { bottom: this.hasRowAfter('preference') ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
       }
       if (this.item(DESKTOP_TEXT_SIZE.field) !== undefined) {
         this.SizeRow(DESKTOP_TEXT_SIZE)
@@ -1032,7 +1043,7 @@ export struct DesktopThemeSettings {
          */
         if (this.item('textFontFamily') !== undefined) {
           DesktopFontFamilyRow({ current: this.pendingText('textFontFamily'),
-            locked: !this.canWrite('textFontFamily'), field: 'textFontFamily',
+            locked: !this.canWrite('textFontFamily'), field: 'textFontFamily', divider: this.hasRowAfter('textFontFamily'),
             label: this.copy().textFamilyTitle, hint: this.copy().textFamilyDescription,
             placeholder: this.copy().familyPlaceholder,
             generation: SessionHub.shared().settingWriteGeneration(),
@@ -1056,7 +1067,7 @@ export struct DesktopThemeSettings {
         }
         if (this.item('codeFontFamily') !== undefined) {
           DesktopFontFamilyRow({ current: this.pendingText('codeFontFamily'),
-            locked: !this.canWrite('codeFontFamily'), field: 'codeFontFamily',
+            locked: !this.canWrite('codeFontFamily'), field: 'codeFontFamily', divider: this.hasRowAfter('codeFontFamily'),
             label: this.copy().codeFamilyTitle, hint: this.copy().codeFamilyDescription,
             placeholder: this.copy().familyPlaceholder,
             generation: SessionHub.shared().settingWriteGeneration(),
@@ -1083,7 +1094,7 @@ export struct DesktopThemeSettings {
         }
         if (this.item('terminalFontFamily') !== undefined) {
           DesktopFontFamilyRow({ current: this.pendingText('terminalFontFamily'),
-            locked: !this.canWrite('terminalFontFamily'), field: 'terminalFontFamily',
+            locked: !this.canWrite('terminalFontFamily'), field: 'terminalFontFamily', divider: this.hasRowAfter('terminalFontFamily'),
             label: this.copy().terminalFamilyTitle, hint: this.copy().terminalFamilyDescription,
             placeholder: this.copy().familyPlaceholder,
             generation: SessionHub.shared().settingWriteGeneration(),
@@ -1113,13 +1124,9 @@ export struct DesktopThemeSettings {
         // E2 D-M1：错误行补上下内距，避免贴住卡片边（AppearanceRow.module.css:4-8 .group 的 16/0 同档）。
         Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).padding({ top: 8, bottom: 16 })
       }
-    // R51 F01（WebUI GeneralSection.module.css:26-31 `.card`：padding 0 16px / 0.5px
-    // settings-card-stroke / radius-xl(20) / settings-card-fill）：旧 r12 + workspace_panel + 左右 12 内缩
-    // 在亮色下明显发灰且无描边；对齐到既有 settings-card 令牌（layer2 / hairline_l4 / Radius.XL）。
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 16, right: 16, top: 0, bottom: 0 })
-    .borderWidth(DESKTOP_HAIRLINE_BORDER)
-    .borderColor($r('app.color.desktop_hairline_l4'))
-    .borderRadius(Radius.XL)
-    .backgroundColor($r('app.color.desktop_surface_layer2'))
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 }
+
+const THEME_DETAIL_FIELDS: string[] = ['textFontFamily', 'codeFontFamily', DESKTOP_CODE_SIZE.field,
+  'terminalFontFamily', DESKTOP_TERMINAL_SIZE.field];

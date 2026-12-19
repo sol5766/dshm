@@ -504,8 +504,7 @@ function selfTest(sourceRoot) {
     {
       name: '⑳ 工作步骤选择器底色回透明（WebUI `.selector` 是 bg-module-platform）',
       fileKey: 'settingsTranscript',
-      mutate: (text) => text.replace(/\.backgroundColor\(\$r\('app\.color\.composer_selector_fill'\)\)/,
-        '.backgroundColor(Color.Transparent)'),
+      mutate: (text) => text.replace("$r('app.color.composer_selector_fill')", 'Color.Transparent'),
     },
     {
       name: '㉑ 工作步骤标题回默认行高（WebUI `.title` 是 14/22）',

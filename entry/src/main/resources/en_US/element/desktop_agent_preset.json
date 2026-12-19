@@ -2,6 +2,8 @@
   "string": [
     {"name":"desktop_agent_preset_standard","value":"Standard mode"},
     {"name":"desktop_agent_preset_standard_description","value":"Work with code, files, and information. Suitable for most tasks, with search, editing, terminal commands, and other tools available as needed."},
+    {"name":"desktop_agent_preset_chat","value":"Chat mode"},
+    {"name":"desktop_agent_preset_chat_description","value":"A conversation close to DeepSeek Chat on the web. It searches the web and reads links as needed, and does not read or change files or run commands."},
     {"name":"desktop_agent_preset_ptc","value":"PTC mode"},
     {"name":"desktop_agent_preset_ptc_description","value":"Includes all Standard mode capabilities. Better suited to tasks that call tools in batches and then filter, organize, deduplicate, count, or summarize the results."},
     {"name":"desktop_agent_preset_minimal","value":"Minimal mode"},

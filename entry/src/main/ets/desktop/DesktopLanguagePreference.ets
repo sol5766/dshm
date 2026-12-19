@@ -51,10 +51,10 @@ interface DesktopLanguagePicker {
 @Component
 export struct DesktopLanguagePreference {
   @Prop @Watch('onItemChanged') item: SettingItem;
-  /**
-   * 设置窗口当前 Host 的启动链接（已成功 configure/connect 且与最新地址一致）。
-   * 空串 = 不拉 Web，沿用随包八语。
-   */
+  @Prop divider: boolean = true;
+  @Prop rowGutter: number = 48;
+  /** 来源地址为空时沿用随包语言目录。 */
+
   @Prop @Watch('onLocaleSourceUrlChanged') localeSourceUrl: string = '';
   /**
    * R55-1：lite 同源只读语言目录路由地址（空串 = lite 关闭 / 无共享 C / 非通用分区）。
@@ -416,7 +416,7 @@ export struct DesktopLanguagePreference {
             Text($r('app.string.desktop_transcript_readonly')).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary')).width('100%')
           }
-        }.layoutWeight(1).padding({ right: 48 }) // W:LanguageRow.module.css:12-19 `.rowText{padding-right:48px}`
+        }.layoutWeight(1).padding({ right: this.rowGutter })
         if (this.item.userSet && this.writable()) {
           // 保留为清空 `locale.preference`、回到自动跟随系统语言的唯一入口：
           // Host 字段可缺省（dsh-client-locale/src/locale-settings.ts:8-9,24-27），WebUI `setLocale`
@@ -464,7 +464,7 @@ export struct DesktopLanguagePreference {
             .accessibilityLevel('no')
         }.constraintSize({ maxWidth: '48%' })
       }.width('100%').padding({ top: 16, bottom: 16 })
-        .borderWidth({ bottom: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))
+        .borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('app.color.desktop_hairline_l2'))
       /*
        * 实时目录的拉取器：1×1 叠在行上，不占版面。
        * URL 为空（手机 / 其他分区 / 隐藏）时不渲染 ⇒ 本窗口设置模块卸载或隐藏时**不拉目录**。

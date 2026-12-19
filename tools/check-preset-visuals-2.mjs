@@ -2,7 +2,7 @@
 /**
  * 门禁：预设卡 Tag / 预设引导 SegmentedTabs 与排版 / 关闭钮与 hover（2026-12-16 第 5 轮任务 18）。
  *
- * 真源（随包核心树 `dist/core/work/dsh-core-0.3.0-rc.2+dshm.40/node_modules/@deepseek-ai/`）：
+ * 真源（随包核心树 `dist/core/work/dsh-core-0.3.0-rc.4+dshm.41/node_modules/@deepseek-ai/`）：
  *   - `dsh-client-ui-primitives/src/client/Tag.module.css:4-29`
  *     `.tag` = 999px 圆角、padding 1px 8px、11/17/500；solid = label-primary 底 + bg-layer-3 字；
  *     outline = 0.5 border-l4 + label-tertiary 字；neutral = bg-module-platform 底 + label-secondary 字。
@@ -22,7 +22,7 @@
  *   - `dsh-client-ui-primitives/src/client/Modal.module.css:102-121`
  *     `.close` 28×28 / radius-sm(8) / color label-secondary / hover 底 interactive-bg-hover。
  *
- * 范围边界：只到静态源码口径；不改 MarkdownRenderer / 共享资源。
+ * 覆盖 ArkTS 文案、分组与双语资源回放，以及卡片和引导的静态视觉检查。
  * 退出码：0 通过；1 判红；3 自检有变异体没判红。
  * 用法：
  *   node tools/check-preset-visuals-2.mjs
@@ -41,6 +41,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+import { checkPresetCopyStates } from './lib/preset-copy-states.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = resolve(SCRIPT_DIR, '..');
@@ -360,6 +361,7 @@ function selfTest(sourceRoot) {
 
 const { root: cliRoot, selfTest: runSelfTest } = parseArgv(process.argv.slice(2));
 const root = resolve(cliRoot ?? DEFAULT_ROOT);
+checkPresetCopyStates(root, runSelfTest);
 
 if (runSelfTest) {
   selfTest(root);

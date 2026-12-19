@@ -534,7 +534,7 @@ export function collectProblems(sources = readAll(), web = undefined) {
 
   // 8. SettingsGeneral 传实时解析结果。
   const general = sources.general;
-  if (!general.includes('DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale() })')) {
+  if (!general.includes('DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale(), rowGutter: this.rowGutter })')) {
     problems.push('SettingsGeneral 没把实时语言传给 DesktopThemeSettings');
   }
   if (!methodBody(general, 'private settingsLocale(): string').includes('desktopLanguageResolved(')) {
@@ -587,7 +587,7 @@ if (process.argv.includes('--self-test')) {
     {
       name: '语言值没有从 SettingsGeneral 传下去',
       mutate: (value) => ({ ...value,
-        general: value.general.replace('DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale() })',
+        general: value.general.replace('DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale(), rowGutter: this.rowGutter })',
           'DesktopThemeSettings({ items: this.themeItems() })') }),
     },
     {

@@ -79,6 +79,8 @@ struct DesktopTranscriptPreferenceRow {
   @Prop divider: boolean = true;
   onPickChoice: (key: string, current: string, selection: string) => void = () => {
   };
+  @Prop rowGutter: number = 48;
+  @State private hovered: boolean = false;
   @State private pickerOpen: boolean = false;
   @State private itemsFocusable: boolean = false;
   private active: boolean = false;
@@ -89,6 +91,7 @@ struct DesktopTranscriptPreferenceRow {
 
   aboutToDisappear(): void {
     this.active = false;
+    this.hovered = false;
     this.cancelPicker();
   }
 
@@ -108,7 +111,12 @@ struct DesktopTranscriptPreferenceRow {
   }
 
   private writable(): boolean {
-    return this.item.hostWritable && !this.item.readOnly && this.choices().length > 0;
+    return this.item.hostWritable && !this.item.readOnly && this.control.choices.some((choice: DesktopTranscriptChoice): boolean =>
+      this.item.choices.some((available: SettingChoice): boolean => available.value === choice.value));
+  }
+
+  private selectorFill(): ResourceColor {
+    return this.hovered && this.writable() ? $r('app.color.desktop_surface_hover') : $r('app.color.composer_selector_fill');
   }
 
   private pickerMatchesItem(picker: DesktopTranscriptPicker): boolean {
@@ -120,6 +128,7 @@ struct DesktopTranscriptPreferenceRow {
   }
 
   private itemChanged(): void {
+    if (this.hovered && !this.writable()) { this.hovered = false; }
     const picker = this.picker;
     if (picker !== undefined && !this.pickerMatchesItem(picker)) { this.cancelPicker(); }
   }
@@ -315,19 +324,20 @@ struct DesktopTranscriptPreferenceRow {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
         Text(this.control.title).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 行标题 14/22（W:PreferenceRow.module.css:28-33 .title）
-          .fontColor($r('sys.color.font_primary')).width('100%')
+          .fontColor($r('app.color.desktop_surface_label_primary')).width('100%')
         Text(this.control.hint).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 行说明 12/18（W:PreferenceRow.module.css:35-40 .desc）
-          .fontColor($r('sys.color.font_tertiary')).width('100%')
+          .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
         if (!this.item.hostWritable) {
           Text($r('app.string.desktop_transcript_readonly')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: 同上说明行 12/18
-            .fontColor($r('sys.color.font_tertiary')).width('100%')
+            .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
         }
-      }.layoutWeight(1)
+      }.layoutWeight(1).padding({ right: this.rowGutter })
       Stack({ alignContent: Alignment.End }) {
         Button(this.valueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key(this.control.controlKey).id(this.control.controlKey).height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
-          .backgroundColor($r('app.color.composer_selector_fill'))
-          .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
+          .backgroundColor(this.selectorFill()).stateEffect(false)
+          .onHover((inside: boolean): void => { this.hovered = inside && this.writable(); })
+          .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('app.color.desktop_surface_label_primary'))
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
           .accessibilityText(this.control.title).accessibilityDescription(this.valueLabel())
           .accessibilitySelected(this.pickerOpen)
@@ -335,9 +345,9 @@ struct DesktopTranscriptPreferenceRow {
           .enabled(this.writable()).focusable(true).tabIndex(0)
           .onClick((): void => { this.togglePicker(false); })
           .onKeyPreIme((event: KeyEvent): boolean => this.buttonKey(event))
-          .bindPopup(this.pickerOpen, this.popupOptions()).hoverEffect(HoverEffect.Auto)
+          .bindPopup(this.pickerOpen, this.popupOptions()).hoverEffect(HoverEffect.None)
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
-          .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
+          .margin({ right: 14 }).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary')).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no')
       }.constraintSize({ maxWidth: '48%' })
     }.width('100%').padding({ top: 16, bottom: 16 })
@@ -351,14 +361,16 @@ export struct DesktopTranscriptPreferences {
   onPickChoice: (key: string, current: string, selection: string) => void = () => {
   };
 
-  private itemsFor(control: DesktopTranscriptControl): SettingItem[] {
-    return this.items.filter((item: SettingItem): boolean => item.key === control.settingKey);
+  @Prop rowGutter: number = 48;
+
+  private itemFor(control: DesktopTranscriptControl): SettingItem | undefined {
+    return this.items.find((item: SettingItem): boolean => item.key === control.settingKey);
   }
 
   /** 这一行当前是否可见。折叠后回复只在非 verbose 下出现（与 WebUI `TranscriptViewRow.tsx:88` 一致）。 */
   private visible(control: DesktopTranscriptControl): boolean {
     if (control === REPLIES_CONTROL && !showDesktopFoldedReplies(this.items)) { return false; }
-    return this.itemsFor(control).length > 0;
+    return this.itemFor(control) !== undefined;
   }
 
   /** 该行后面是否还有可见行：末行不画行底分隔（`GeneralSection.module.css:54-57`）。 */
@@ -369,9 +381,9 @@ export struct DesktopTranscriptPreferences {
   }
 
   @Builder
-  private Preference(control: DesktopTranscriptControl) {
-    if (this.visible(control)) {
-      DesktopTranscriptPreferenceRow({ item: this.itemsFor(control)[0], control: control,
+  private Preference(control: DesktopTranscriptControl, item: SettingItem | undefined = this.itemFor(control)) {
+    if (item !== undefined && (control !== REPLIES_CONTROL || showDesktopFoldedReplies(this.items))) {
+      DesktopTranscriptPreferenceRow({ item: item, control: control, rowGutter: this.rowGutter,
         divider: this.hasLaterControl(control), onPickChoice: this.onPickChoice })
     }
   }

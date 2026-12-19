@@ -217,3 +217,12 @@
 - 偏好选择器按窄屏调整沟槽，复用系统材质，退出、权限变化和选项移除后不接受旧菜单回调。市场详情按钮和版本行对齐随包样式；不兼容安装保持禁止操作，悬停时 300ms 后说明，离开取消。
 - 独立 QA 平板覆盖安装后首轮 exec 探测超时，脚本重拉后探测、数据留存和 Host HTTP 通过。模型编辑按钮中心从约 #2C2C2E 到 #353638。后补的缺失密钥文案、编辑和添加入口圆角与间距已编译，待随下一批复验。深色同窗 2090×1394 对照见 dist/acceptance/20261220-r91/ 下 web- 和 native- 开头图片。通用页分组和标题、预设说明和 chat 分类、第三方镜像间距与横排仍不一致。工作步骤展示由 DesktopTranscriptPreferences 单独实现，悬停实测 #5D5E60，仍用系统 Auto。
 - 三产品调试构建、实际清单、ArkTS 6 文件（0 错误，379 警告）通过。跳过 PC 发布 Profile 后回放 761 条，最后一轮仅 check-a11y-misc 自检依赖 CRLF，修为兼容两种换行后该门禁及 33 项变异复跑通过。证据包括 verified.json、a11y-last.log、negative.log、final-layout.log、artifacts.log 和 colors.txt。
+
+## R92 设置分组、预设文本和第三方分区尺寸（2026-12-20）
+
+- 以 rc.4 的 GeneralSection、PreferenceRow、AgentPresetSection 以及同一 QA 浮窗截图为对照。语言、外观、字号合为常规组，默认权限放到会话偏好首行。保留“本机命令不可用”摘要和可展开说明，菜单提示及风险确认保留。单独使用原生工作台标题资源，三壳共享字符串保持一致。
+- 工作步骤行关闭默认灰色高亮，跟随通用页共用的 767vp 媒体断点，常态、悬停与权限撤销状态用真实方法回放。权限选择器保留系统光感并显式设置底色，平板实拍出现过的默认蓝色已消失。预设选择、分组和说明共用五种内置数据，聊天模式回到内置组。自定义名称、说明和顺序保持 Host 值。
+- 去掉第三方设置重复内边距，刷新按钮移入原生设置标题栏。发送和接收两侧检查当前分区，停放时忽略请求，保留单一常驻页面。平板核验刷新按钮悬停和点击，dsh-hooks 重新加载并恢复，原包 DevEco Code 正常打开。未登录、执行 Hook 或写入真实配置。
+- 本机 dist/acceptance/20261220-r92/ 保留 general-stable、transcript-hover、start、models、hooks、deveco2、reload-hover 和 reloaded 等裁剪图。R91 的 web- 图为相同 2090×1394 窗口下的 WebUI 对照，R90 或 R91 的旧原生截图作为修复前基线。本地独立对照页 DSHM-R92.html 支持五屏、两种参照与拖动分界线，离线浏览器回放验证图片尺寸、切换和窄屏。截图和对照页不入库。
+- 遗留：原生工作台在平板额外渲染 38vp TopBar，侧栏底部有相同菜单。需对照 AppFrame 的 drawer / shell.leading 条件去重，保留窄屏真实插件入口及 PC 行为。设置面板顶部仍有间距差异。Hooks、DevEco Code 原生镜像尚未保留横排按钮、卡片和徽章布局。普通平板旋转、PC 发布 Profile 按要求跳过。
+- default、tablet 调试构建与三产品清单核验通过，phone 使用 R91 构建。13 个 ArkTS 文件 0 错误、638 警告。布局断言 801 条通过。除 PC 发布检查外，最后 761 条并发回放 760 条通过，唯一失败为 check-office-transfer 在 Windows 临时目录 rename 报 EPERM，单独复跑通过。详见 complete.json、office-isolated.log、arkts-last.log、artifacts.log 和 update-final.log。

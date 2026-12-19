@@ -1,6 +1,10 @@
 {
   "string": [
-    { "name": "desktop_default_permission_title", "value": "Permission" },
+    { "name": "desktop_settings_general_title", "value": "General" },
+    { "name": "desktop_settings_general_group_title", "value": "Preferences" },
+    { "name": "desktop_default_permission_limit_show", "value": "Local commands unavailable · Details" },
+    { "name": "desktop_default_permission_limit_hide", "value": "Local commands unavailable · Hide details" },
+    { "name": "desktop_default_permission_title", "value": "Default session permission" },
     { "name": "desktop_default_permission_description", "value": "Choose the default permission mode for new sessions" },
     { "name": "desktop_default_permission_loading", "value": "Loading" },
     { "name": "desktop_default_permission_unavailable", "value": "Unavailable" },

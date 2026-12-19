@@ -489,7 +489,7 @@ export struct SettingRow {
         }
       }.key('desktopBusySendBehavior').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .systemMaterial(this.rowMaterial)
-        .backgroundColor(this.selectorFill(this.rowMaterial !== undefined))
+        .backgroundColor(this.selectorFill())
         .hoverEffect(HoverEffect.None).stateEffect(false)
         .onHover((hovered: boolean): void => { this.selectorHover(hovered); })
         .constraintSize({ maxWidth: '48%' })
@@ -527,7 +527,7 @@ export struct SettingRow {
       Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID)
         .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
-        .backgroundColor(this.selectorFill(false)).stateEffect(false)
+        .backgroundColor(this.selectorFill()).stateEffect(false)
         .onHover((hovered: boolean): void => { this.selectorHover(hovered); })
         .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
         .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
@@ -552,7 +552,7 @@ export struct SettingRow {
       Button(this.valueLabelOf(this.item), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key('desktopPerformanceUsage').id('desktopPerformanceUsage')
         .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
-        .backgroundColor(this.selectorFill(false)).stateEffect(false)
+        .backgroundColor(this.selectorFill()).stateEffect(false)
         .onHover((hovered: boolean): void => { this.selectorHover(hovered); })
         .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
         .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
@@ -839,9 +839,9 @@ export struct SettingRow {
     this.selectorHovered = hovered && this.selectorWritable();
   }
 
-  private selectorFill(material: boolean): ResourceColor | undefined {
+  private selectorFill(): ResourceColor {
     if (this.selectorHovered && this.selectorWritable()) { return $r('app.color.desktop_surface_hover'); }
-    return material ? undefined : $r('app.color.composer_selector_fill');
+    return $r('app.color.composer_selector_fill');
   }
 
   private resText(res: Resource): string {

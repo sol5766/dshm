@@ -6,7 +6,7 @@ import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMen
 import { allowsDesktopPermissionDefault, DESKTOP_FULL_ACCESS_PRESET } from './DesktopGeneralHostPreferences';
 import { desktopWorkspaceWriteUnavailable } from './DesktopSandboxCapacity';
 import type { DesktopPermissionDefaultOption, DesktopPermissionDefaultView } from './DesktopGeneralHostPreferences';
-import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Radius } from 'appstate';
@@ -38,14 +38,18 @@ export struct DesktopPermissionDefault {
   @State private confirming: boolean = false;
   @State private acknowledged: boolean = false;
   @State private menuOpen: boolean = false;
-  /** 弹窗关闭钮 hover 底（Modal.module.css:117-121 interactive-bg-hover）。 */
+  @Prop divider: boolean = true;
+  @Prop rowGutter: number = 48;
+  @State private limitExpanded: boolean = false;
+  @State private selectorHovered: boolean = false;
+  private readonly selectorMaterial = controlMaterial();
+  @State private limitHovered: boolean = false;
   @State private closeHovered: boolean = false;
   @State private cancelHovered: boolean = false;
   @State private confirmHovered: boolean = false;
   private active: boolean = false;
   private dialogId: number = -1;
   private dialogVersion: number = 0;
-
   aboutToAppear(): void { this.active = true; }
 
   aboutToDisappear(): void {
@@ -60,13 +64,10 @@ export struct DesktopPermissionDefault {
   }
 
   private canChooseDefault(): boolean {
-    return this.writable && !this.loading && !this.saving && !this.confirming && this.view !== undefined;
+    return this.writable && !this.loading && !this.saving && !this.confirming && this.view !== undefined && this.view.options.length > 0;
   }
 
-  /**
-   * 本地化后缀：workspace-write 在 HarmonyOS 上没有沙箱后端（Landlock / bubblewrap 都缺席），
-   * 选中后命令与终端一律不可用。菜单里挂上原因并禁用，避免「看着能选、选了就废」。
-   */
+  /** 选择前在菜单标注命令限制，选中后在该行提供完整说明。 */
   private unavailableSuffix(): string {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(
       $r('app.string.desktop_sandbox_menu_workspace_unavailable').id) ?? '';
@@ -81,8 +82,7 @@ export struct DesktopPermissionDefault {
   private selectedLabel(): ResourceStr {
     const match = this.view?.options.find((option: DesktopPermissionDefaultOption): boolean => option.id === this.view?.current);
     if (match !== undefined) {
-      return this.optionText(match) +
-        (desktopWorkspaceWriteUnavailable(match.id) ? this.unavailableSuffix() : '');
+      return this.optionText(match);
     }
     return this.loading ? $r('app.string.desktop_default_permission_loading') : $r('app.string.desktop_default_permission_unavailable');
   }
@@ -109,7 +109,7 @@ export struct DesktopPermissionDefault {
   }
 
   private menuOptions(): MenuOptions {
-    const options = desktopMenuOptions(Placement.BottomLeft);
+    const options = desktopMenuOptions(Placement.BottomRight);
     options.onDisappear = (): void => { this.menuOpen = false; };
     return options;
   }
@@ -274,27 +274,54 @@ export struct DesktopPermissionDefault {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
         Text($r('app.string.desktop_default_permission_title')).fontSize(Fs.SECONDARY).lineHeight(22).width('100%') // token-exempt: WebUI PermissionRow 标题 14/22
-        // `.desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}`——说明行取 12/18 label-tertiary；
-        // PermissionRow.tsx:85-92 的错误文案也复用 `.desc`（role=alert），不改成错误红。
-        Text(this.problem || (this.currentModeUnavailable() ?
-          $r('app.string.desktop_sandbox_workspace_unavailable_desc') :
-          $r('app.string.desktop_default_permission_description'))).fontSize(Fs.CAPTION).lineHeight(18)
+        if (this.problem || !this.currentModeUnavailable()) {
+          Text(this.problem || $r('app.string.desktop_default_permission_description')).fontSize(Fs.CAPTION).lineHeight(18)
           .key('desktopDefaultPermissionDescription').width('100%')
           .fontColor($r('sys.color.font_tertiary'))
-      }.layoutWeight(1).padding({ right: 48 })
-      // `.selector{height:36px;padding:0 14px;border-radius:var(--dsw-radius-md);gap:12px}`：高 36、左右 14、内间距 12。
+        }
+        if (this.currentModeUnavailable()) {
+          this.WorkspaceLimit()
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ right: this.rowGutter })
       Button({ type: ButtonType.Normal,
-        buttonStyle: controlMaterial() === undefined ? ButtonStyleMode.TEXTUAL : ButtonStyleMode.NORMAL }) {
+        buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 12 }) {
-          Text(this.selectedLabel()).fontSize(Fs.SECONDARY)
+          Text(this.selectedLabel()).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)
+            .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true).accessibilityLevel('no')
         }
       }.key('desktopDefaultPermission').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-        .systemMaterial(controlMaterial()).enabled(this.canChooseDefault())
+        .systemMaterial(this.selectorMaterial).enabled(this.canChooseDefault())
+        .constraintSize({ maxWidth: '48%' }).stateEffect(false).hoverEffect(HoverEffect.None)
+        .backgroundColor(this.selectorHovered && this.canChooseDefault() ? $r('app.color.desktop_surface_hover') :
+          $r('app.color.composer_selector_fill'))
+        .onHover((hovered: boolean): void => { this.selectorHovered = hovered; })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { if (this.canChooseDefault()) { this.menuOpen = !this.menuOpen; } })
         .bindMenu(this.menuOpen, desktopSettingsChoiceMenu(this.choices()), this.menuOptions()).fontSize(Fs.SECONDARY)
     }.width('100%').padding({ top: 16, bottom: 16 })
-      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
+      .border({ width: { bottom: this.divider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
+  }
+
+  @Builder
+  private WorkspaceLimit() {
+    Button(this.limitExpanded ? $r('app.string.desktop_default_permission_limit_hide') :
+      $r('app.string.desktop_default_permission_limit_show'),
+      { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+      .key('desktopPermissionLimit').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_business_primary'))
+      .height(24).padding(0).borderRadius(Radius.S)
+      .hoverEffect(HoverEffect.None).stateEffect(false)
+      .backgroundColor(this.limitHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .onHover((hovered: boolean): void => { this.limitHovered = hovered; })
+      .onDisAppear((): void => { this.limitHovered = false; this.limitExpanded = false; })
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .accessibilityStateDescription(this.limitExpanded ?
+        $r('app.string.desktop_a11y_workspace_row_expanded') : $r('app.string.desktop_a11y_workspace_row_collapsed'))
+      .onClick((): void => { this.limitExpanded = !this.limitExpanded; })
+    if (this.limitExpanded) {
+      Text($r('app.string.desktop_sandbox_workspace_unavailable_desc')).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)
+        .fontColor($r('sys.color.font_tertiary')).width('100%')
+    }
   }
 }
