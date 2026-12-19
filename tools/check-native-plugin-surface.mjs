@@ -277,7 +277,7 @@ function surfaceHandshakeFixture(source) {
       alive: true, controllerAttached: true, hostVisible: true, readyDoc: false, generalInline: false,
       revision: 1, documentEpoch: 0, surfaceHandshakeTimer: -1, surfaceHandshakeSerial: 0,
       surfaceHandshakeDeadline: 0, shareOriginalWebStorage: true, settingsStorageEpoch: -1,
-      mode: 'settings', presetSection: addonId, presetSectionSent: '', timer: -1, sections: [], selected: '',
+      mode: 'settings', presetSection: addonId, presetSectionSent: '', presetSectionSerial: 0, timer: -1, sections: [], selected: '',
       origin, shellUrl: href, surfaceState: 'loading', blankReason: '', catalogReady: false,
       controller: {
         getUrl: () => options.url ?? href,
@@ -955,7 +955,7 @@ function checkSettingsActivation(source, rows) {
     { DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS: 'settings' });
   const origin = 'https://client.example';
   app.sandbox.location = { origin };
-  const native = { origin, mode: 'settings', presetSection: addonId, presetSectionSent: '', alive: true,
+  const native = { origin, mode: 'settings', presetSection: addonId, presetSectionSent: '', presetSectionSerial: 0, alive: true,
     readyDoc: true, controllerAttached: true, sections: app.api.snapshot().sections, current: () => true,
     resolvedPresetSection() {
       const raw = this.presetSection.trim();

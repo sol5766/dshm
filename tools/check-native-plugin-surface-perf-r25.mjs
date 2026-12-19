@@ -12,6 +12,9 @@
  *
  * 用法：node tools/check-native-plugin-surface-perf-r25.mjs [--self-test]
  */
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -201,7 +204,83 @@ function mustReplace(source, from, to) {
   return source.replace(from, to);
 }
 
-function selfTest(surface) {
+// Replay real selection callbacks with responses deliberately held across section and document changes.
+async function replayPreset(surface) {
+  const methods = ['current', 'resolvedPresetSection', 'presetSectionChanged', 'applyPresetSection']
+    .map(name => methodBody(surface, 'private ' + name + '(')).join('\n');
+  const Pane = runInNewContext(stripTypeScriptTypes('(class Pane { ' + methods + ' })'), {
+    DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS: 'settings', DESKTOP_PLUGIN_SETTINGS_FIRST_SECTION: '@first', $r: key => key
+  });
+  const commands = [];
+  let refreshes = 0;
+  const pane = Object.assign(new Pane(), {
+    mode: 'settings', revision: 1, documentEpoch: 1, alive: true, readyDoc: true, controllerAttached: true,
+    sections: [{ id: 'a' }, { id: 'b' }], presetSectionSent: '', presetSectionSerial: 0, notice: '',
+    origin: 'https://example.invalid', text: value => value, refreshSurfaceNow: () => { refreshes++; },
+    controller: { runJavaScript: script => new Promise((resolve, reject) => commands.push({ script, resolve, reject })) }
+  });
+  const select = id => {
+    pane.presetSection = id;
+    pane.presetSectionChanged();
+    const command = commands.at(-1);
+    assert.ok(command.script.includes('api.select(' + JSON.stringify(id) + ')'));
+    return command;
+  };
+  const drain = () => new Promise(resolve => setImmediate(resolve));
+  const first = select('a');
+  const second = select('b');
+  const latest = select('a');
+  assert.equal(commands.length, 3);
+  latest.resolve('true');
+  await drain();
+  assert.equal(refreshes, 1);
+  first.reject(Error('late A'));
+  second.resolve('false');
+  await drain();
+  assert.equal(pane.presetSectionSent, 'a', 'late failure must not reset a newer A');
+  assert.equal(pane.notice, '', 'late selection must not replace a newer notice');
+  pane.applyPresetSection();
+  assert.equal(commands.length, 3, 'no duplicate selection after stale rejection');
+  const previous = select('b');
+  select('a');
+  previous.resolve('true');
+  await drain();
+  assert.equal(refreshes, 1, 'late success must not refresh a different section');
+  const oldDocument = commands.at(-1);
+  pane.documentEpoch++;
+  oldDocument.reject(Error('navigation'));
+  await drain();
+  assert.equal(pane.notice, '', 'retired document must not publish an error');
+  const waiting = select('b');
+  pane.presetSection = 'pending-entry';
+  pane.presetSectionChanged();
+  waiting.resolve('false');
+  await drain();
+  assert.equal(pane.notice, '', 'waiting for a new catalog must invalidate previous selection');
+  for (const rejected of [true, false]) {
+    const request = select('b');
+    if (rejected) request.reject(Error('transport'));
+    else request.resolve('false');
+    await drain();
+    assert.equal(pane.presetSectionSent, '', 'current failure must unlock retry');
+    assert.equal(pane.notice, 'app.string.desktop_native_plugin_surface_select_failed');
+    const count = commands.length;
+    pane.applyPresetSection();
+    pane.applyPresetSection();
+    assert.equal(commands.length, count + 1, 'retry exactly once');
+    commands.at(-1).resolve('true');
+    await drain();
+    assert.equal(pane.notice, '', 'successful retry must clear prior selection error');
+  }
+  assert.equal(refreshes, 3);
+  const different = select('a');
+  pane.notice = 'unrelated warning';
+  different.resolve('true');
+  await drain();
+  assert.equal(pane.notice, 'unrelated warning', 'selection must only clear its own error');
+}
+
+async function selfTest(surface) {
   const baseline = inspectSurface(surface);
   if (baseline.length > 0) {
     console.error('基线未通过，无法自检：');
@@ -261,6 +340,11 @@ function selfTest(surface) {
   ];
 
   console.log('native-plugin-surface-perf-r25 --self-test');
+  await assert.rejects(replayPreset(mustReplace(surface, 'this.presetSectionSerial === serial &&', '')),
+    /late failure must not reset/);
+  await assert.rejects(replayPreset(mustReplace(surface, 'this.current(run, epoch) && this.presetSectionSerial',
+    'this.presetSectionSerial')), /retired document/);
+  console.log('  ok    stale selection and retired document mutations rejected');
   for (const [name, mutate] of mutations) {
     const mutated = mutate(surface);
     const errors = inspectSurface(mutated);
@@ -273,9 +357,10 @@ function selfTest(surface) {
   console.log(`自检通过：${mutations.length} 个旧行为变异体全部判红（旧等 900ms / 旧所有模式 900ms / 旧隐藏继续轮询 / 旧每拍重写）`);
 }
 
-const source = readFileSync(surfacePath, 'utf8');
+const source = readFileSync(surfacePath, 'utf8').replaceAll('\r\n', '\n');
+await replayPreset(source);
 if (process.argv.includes('--self-test')) {
-  selfTest(source);
+  await selfTest(source);
   process.exit(0);
 }
 const errors = inspectSurface(source);

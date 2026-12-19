@@ -7549,7 +7549,7 @@ struct DesktopWorkspace {
   /** Selection/hover fill; no-hover rows stay unhighlighted although their actions are permanent. */
   private sessionRowHighlighted(id: string): boolean {
     const pressed: boolean = this.pressedSessionRow.length > 0 && this.pressedSessionRow === id;
-    return this.hoveredSessionRow === id || pressed || this.menuSessionRow === id ||
+    return this.hoveredSessionRow === id || pressed || this.menuSessionRow === id || this.sidebarRowContextMatches(false, id) ||
       (this.keyboardModality && this.focusedSessionRow === id);
   }
 
@@ -13224,7 +13224,7 @@ struct DesktopWorkspace {
         .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
         .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 36 })
         .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-        .backgroundColor(this.panel === 'schedule' ? $r('app.color.workspace_selection') : this.chromeHoverFill('navSchedule'))
+        .backgroundColor(this.panel === 'schedule' ? $r('app.color.desktop_surface_hover') : this.chromeHoverFill('navSchedule'))
         .hoverEffect(HoverEffect.None)
         .accessibilityText($r('app.string.desktop_experiment_schedule')).accessibilitySelected(this.panel === 'schedule')
         .focusOnTouch(false).focusBox(desktopFocusBox()).onFocus((): void => { this.scheduleLauncherFocus = true; })
@@ -13314,7 +13314,7 @@ struct DesktopWorkspace {
       .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
       .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
       .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start).focusOnTouch(false).focusBox(desktopFocusBox())
-      .backgroundColor(this.sidebarPanelMenuOpen ? $r('app.color.workspace_selection') : this.chromeHoverFill('navMore'))
+      .backgroundColor(this.sidebarPanelMenuOpen ? $r('app.color.desktop_surface_hover') : this.chromeHoverFill('navMore'))
       .hoverEffect(HoverEffect.None)
       .accessibilityText($r('app.string.desktop_experiment_more')).accessibilitySelected(this.sidebarPanelMenuOpen)
       .onHover((hovered: boolean): void => { this.chromeHover('navMore', hovered); })
@@ -13563,7 +13563,7 @@ struct DesktopWorkspace {
       .focusable(false).focusOnTouch(false).accessibilityLevel('no')
       .onClick((): void => { this.toggleWorkspaceEntry(group.id); })
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Text(this.sidebarLiveWorkspace(group).title).fontSize(14).fontFamily(this.typography.textFamily).fontColor($r('sys.color.font_primary'))
+        Text(this.sidebarLiveWorkspace(group).title).fontSize(14).lineHeight(20).fontFamily(this.typography.textFamily).fontColor($r('app.color.desktop_surface_label_primary'))
           .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       // WebUI Rows.module.css:2-11 的 3vp paint inset 由父行承担；这里只负责标题按钮本体，
@@ -13908,7 +13908,7 @@ struct DesktopWorkspace {
           DesktopSidebarMarquee({
             text: this.sessionLabel(this.sidebarLiveSession(session)),
             active: this.sessionTitleMarquee(session.id),
-            tone: archived ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'),
+            tone: archived ? $r('app.color.desktop_surface_label_caption') : $r('app.color.desktop_surface_label_primary'),
             textFamily: this.typography.textFamily,
             onTitleDoubleTap: (event: GestureEvent): void => {
               if (!session.blank && !this.seedRow(session.id) && !this.sidebarRowClickBlocked(false, session.id, event)) {
@@ -13925,7 +13925,7 @@ struct DesktopWorkspace {
           }
           if (this.sessionRowReveal(session, archived).showRestingPin) {
             Image($r('app.media.dsh_session_pin_fill')).width(14).height(14).supportSvg2(true)
-              .draggable(false).accessibilityText($r('app.string.desktop_dock_pinned'))
+              .draggable(false).colorFilter($r('app.color.desktop_surface_label_caption')).accessibilityText($r('app.string.desktop_dock_pinned'))
           }
         }
         .width('100%')
@@ -14041,10 +14041,10 @@ struct DesktopWorkspace {
     .border({ width: { top: this.sessionInsertion?.id === session.id && !this.sessionInsertion?.after ? 2 : 0,
       bottom: this.sessionInsertion?.id === session.id && this.sessionInsertion?.after ? 2 : 0 },
       color: $r('app.color.desktop_state_business_primary') })
-    // 选中态仍用 workspace_selection（会话行要"整行实底"才看得出选中，原版 selected 与 hover
-    // 共用 interactive-bg-hover；这里只把 hover 臂换成半透明 wash，选中臂保持实底，记作有意取舍）。
-    .backgroundColor(this.sessionId === session.id || this.seedRowSelected(session.id) ?
-      $r('app.color.workspace_selection') : this.sessionRowHighlighted(session.id) ?
+    // Rows.module.css 的 .sessionRow.selected、:hover 与 .menuOpen 共用同一层底色。
+    // 选中和悬停同时存在时只绘制一次，保留下层沉浸材质。
+    .backgroundColor(this.sessionId === session.id || this.seedRowSelected(session.id) ||
+      this.sessionRowHighlighted(session.id) ?
       $r('app.color.desktop_surface_hover') : Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => { if (!session.blank) { this.sessionRowHover(session.id, hovered); } })
@@ -14518,7 +14518,7 @@ struct DesktopWorkspace {
       .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
       .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
       .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-      .backgroundColor(this.panel === 'plugins' ? $r('app.color.workspace_selection') : this.chromeHoverFill('navPlugins'))
+      .backgroundColor(this.panel === 'plugins' ? $r('app.color.desktop_surface_hover') : this.chromeHoverFill('navPlugins'))
       .hoverEffect(HoverEffect.None)
       .accessibilityText($r('app.string.desktop_experiment_plugins')).accessibilitySelected(this.panel === 'plugins')
       .enabled(!this.switching).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => { this.openPlugins(); })
@@ -14679,7 +14679,7 @@ struct DesktopWorkspace {
           .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
           .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
           .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-          .backgroundColor(this.panel === 'plugin-panels' ? $r('app.color.workspace_selection') :
+          .backgroundColor(this.panel === 'plugin-panels' ? $r('app.color.desktop_surface_hover') :
             this.chromeHoverFill('navPluginPanels'))
           .hoverEffect(HoverEffect.None)
           .accessibilityText($r('app.string.desktop_experiment_plugin_panels'))

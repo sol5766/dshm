@@ -3,7 +3,7 @@
  *
  * 只做「按节点 kind 画原生控件」，不认识 hostcore / DOM / WebView：
  *  - 每个渲染行是一个 `CompatNodeSlot`（`@Observed`），`CompatNodeView` 用 `@ObjectLink`
- *    订阅它；树/patch 更新时上层**原地**改槽位字段，组件与输入焦点不重建（键 = id|kind）。
+ *    订阅它；树/patch 更新时上层**原地**改槽位字段，组件与输入焦点不重建（键包含表面、世代、id 和 kind）。
  *  - 行视觉复用 SettingRow 的 row shell 度量：label 13/19.5 Medium、说明 12/18 tertiary、
  *    行内 gap 12、上下 12、底部 0.5 hairline；卡片分段用 Radius.XL(20) + layer2 背景，
  *    与 `DesktopSurfaceTokens` / `Radius` / `Fs` / `Sp` 一致。
@@ -31,8 +31,7 @@ import {
   CompatRenderRow,
   compatControlIsField,
   compatDefaultAction,
-  compatNodeHasState,
-  compatRowKey
+  compatNodeHasState
 } from './CompatUiProtocol';
 
 /**
@@ -93,8 +92,6 @@ export class CompatNodeSlot {
   /** 用新的渲染行原地更新槽位（只赋值发生变化的字段，减少无谓重绘）。 */
   applyRow(row: CompatRenderRow): void {
     const node: CompatNode = row.node;
-    const nextKey: string = compatRowKey(node);
-    if (this.key !== nextKey) { this.key = nextKey; }
     if (this.id !== node.id) { this.id = node.id; }
     if (this.kind !== node.kind) { this.kind = node.kind; }
     if (this.control !== row.control) { this.control = row.control; }
@@ -205,6 +202,8 @@ export struct CompatNodeView {
   private pendingRevision: number = -1;
   private sliderDraft: number = 0;
   private focused: boolean = false;
+  @State private hoveredControl: string = '';
+  @State private linkPressed: boolean = false;
 
   private emit(type: string, value?: boolean | string | number, phase?: string): void {
     this.onNodeAction(this.slot.id, type, value, phase);
@@ -306,6 +305,12 @@ export struct CompatNodeView {
     return items;
   }
 
+  private onLinkTouch(type: TouchType): void {
+    if (type !== TouchType.Move) {
+      this.linkPressed = type === TouchType.Down && this.slot.isEditable();
+    }
+  }
+
   private buttonFontColor(): ResourceColor {
     if (this.slot.semantic === 'primary') {
       return $r('app.color.desktop_surface_label_primary_foreground');
@@ -316,11 +321,28 @@ export struct CompatNodeView {
     return $r('sys.color.font_primary');
   }
 
-  private buttonBackground(): ResourceColor {
-    if (this.slot.semantic === 'primary') {
-      return $r('app.color.desktop_action_fill');
+  private hoverControl(control: string, inside: boolean): void {
+    if (inside && this.slot.isEditable()) {
+      this.hoveredControl = control;
+    } else if (this.hoveredControl === control) {
+      this.hoveredControl = '';
     }
-    return Color.Transparent;
+  }
+
+  // Button.module.css 和 WebSearchCard.module.css 使用各自的悬停底色。仅 ghost 有独立按下态。
+  private controlFill(control: string): ResourceColor {
+    const enabled: boolean = this.slot.isEditable();
+    const hover: boolean = enabled && this.hoveredControl === control;
+    if (control === 'button' && this.slot.semantic === 'primary') {
+      return hover ? $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill');
+    }
+    if (control === 'link' && enabled && this.linkPressed) {
+      return $r('app.color.desktop_surface_active');
+    }
+    if (hover) {
+      return $r('app.color.desktop_surface_hover');
+    }
+    return control === 'select' ? $r('app.color.desktop_surface_layer3') : Color.Transparent;
   }
 
   private buttonBorderColor(): ResourceColor {
@@ -426,6 +448,10 @@ export struct CompatNodeView {
       color: $r('app.color.desktop_hairline_l2') })
     .accessibilityGroup(true)
     .accessibilityText(this.slot.a11yLabel())
+    .onDisAppear((): void => {
+      this.hoveredControl = '';
+      this.linkPressed = false;
+    })
   }
 
   @Builder
@@ -555,13 +581,14 @@ export struct CompatNodeView {
     .constraintSize({ minWidth: 96, maxWidth: 240 })
     .padding({ left: Sp.M, right: Sp.M })
     .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
-    .backgroundColor($r('app.color.desktop_surface_layer3'))
+    .backgroundColor(this.controlFill('select'))
     .borderRadius(Radius.M)
     .opacity(1)
     .enabled(this.slot.isEditable() && this.slot.options.length > 0)
     .accessibilityText(this.slot.label)
     .accessibilityDescription(this.selectedLabel())
-    .hoverEffect(HoverEffect.Auto)
+    .stateEffect(false).hoverEffect(HoverEffect.None)
+    .onHover((inside: boolean): void => { this.hoverControl('select', inside); })
     .focusBox(desktopFocusBox()).focusOnTouch(false)
     .bindMenu(desktopSettingsChoiceMenu(this.choiceItems()), desktopMenuOptions(Placement.BottomLeft))
   }
@@ -686,13 +713,14 @@ export struct CompatNodeView {
       .fontSize(Fs.SECONDARY)
       .fontWeight(FontWeight.Normal)
       .fontColor(this.buttonFontColor())
-      .backgroundColor(this.buttonBackground())
+      .backgroundColor(this.controlFill('button'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.buttonBorderColor() })
       .padding({ left: 14, right: 14 })
       .borderRadius(Radius.M)
       .enabled(this.slot.isEditable())
       .opacity(this.slot.isEditable() ? 1 : 0.4)
-      .hoverEffect(HoverEffect.Auto)
+      .stateEffect(false).hoverEffect(HoverEffect.None)
+      .onHover((inside: boolean): void => { this.hoverControl('button', inside); })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.slot.label.length > 0 ? this.slot.label : this.slot.description)
       .accessibilityDescription(this.slot.description)
@@ -712,10 +740,13 @@ export struct CompatNodeView {
       .fontSize(Fs.CAPTION)
       .fontColor($r('app.color.desktop_state_business_primary'))
       .padding({ left: 10, right: 10 })
+      .backgroundColor(this.controlFill('link'))
       .borderRadius(Radius.S)
       .enabled(this.slot.isEditable())
       .opacity(this.slot.isEditable() ? 1 : 0.4)
-      .hoverEffect(HoverEffect.Auto)
+      .stateEffect(false).hoverEffect(HoverEffect.None)
+      .onHover((inside: boolean): void => { this.hoverControl('link', inside); })
+      .onTouch((event: TouchEvent): void => { this.onLinkTouch(event.type); })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.slot.a11yLabel())
       .onClick((): void => {
@@ -794,12 +825,14 @@ export struct CompatNodeView {
           .height(36)
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_primary'))
-          .backgroundColor(Color.Transparent)
+          .backgroundColor(this.controlFill('retry'))
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
-          .padding({ left: Sp.M, right: Sp.M })
+          .padding({ left: 14, right: 14 })
           .borderRadius(Radius.M)
           .enabled(this.slot.isEditable())
-          .hoverEffect(HoverEffect.Auto)
+          .opacity(this.slot.isEditable() ? 1 : 0.4)
+          .stateEffect(false).hoverEffect(HoverEffect.None)
+          .onHover((inside: boolean): void => { this.hoverControl('retry', inside); })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_common_retry'))
           .onClick((): void => {
@@ -812,12 +845,14 @@ export struct CompatNodeView {
           .height(36)
           .fontSize(Fs.SECONDARY)
           .fontColor($r('app.color.desktop_state_business_primary'))
-          .backgroundColor(Color.Transparent)
+          .backgroundColor(this.controlFill('openOriginal'))
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
-          .padding({ left: Sp.M, right: Sp.M })
+          .padding({ left: 14, right: 14 })
           .borderRadius(Radius.M)
           .enabled(this.slot.isEditable())
-          .hoverEffect(HoverEffect.Auto)
+          .opacity(this.slot.isEditable() ? 1 : 0.4)
+          .stateEffect(false).hoverEffect(HoverEffect.None)
+          .onHover((inside: boolean): void => { this.hoverControl('openOriginal', inside); })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_settings_open_web_label'))
           .onClick((): void => {

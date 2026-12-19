@@ -125,7 +125,7 @@ export function judge(sources) {
       `${name}.svg 不是 fill="none" + stroke= 的描线图标（资源被改动？）`);
   }
   need(REPLY,
-    "Image(resource).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')\n      .colorFilter(this.iconColor(actionId, active))",
+    "Image(resource).width(this.bodySize + 2).height(this.bodySize + 2).supportSvg2(true).draggable(false).accessibilityLevel('no')\n      .colorFilter(this.iconColor(actionId, active))",
     'DesktopReplyActions：消息操作 Icon 应以 colorFilter(this.iconColor(...)) 着色（保留描边与透明孔）');
   absent(REPLY, '.fillColor(', 'DesktopReplyActions：不得再对 Image 使用 .fillColor');
   need(REPLY, 'private iconColor(actionId: string, active: boolean): ResourceColor {',

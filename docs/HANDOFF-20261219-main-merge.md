@@ -201,3 +201,11 @@
 - R88 遗留已复现。只调整选择框触摸焦点没有效果，设备焦点树显示收起菜单后焦点回到 settings.general。撤回该尝试。在 SettingsPane 点击第三方分区时以导航行的 key 请求焦点，保留原有按键滚动、官方分区与点击处理。窗口关闭导致焦点请求异常时仍执行分区选择。
 - 平板独立 QA 实测从通用进入原包 dsh-hooks，打开 profile 菜单并点空白关闭，Hooks 导航项保留在可视区域，焦点树仍指向 dsh-hooks。Tab 激活键盘导航后，上下键焦点依次移至 DevEco Code 和 Hooks。没有保存或执行 Hook。见本地 dist/acceptance/20261219-r89/focus.txt 及 fix/ 下的 fromGeneral-s.png、menu-s.png、after-s.png、end.txt、tab-2012.txt 与 tab-2013.txt。
 - R32 增加点击方法回放及错误目标变异。R51 限定每个按钮检查范围，避免后续构建器的字号掩盖当前按钮错误。两项自检各检出 18、21 个变异。64 项相关检查通过，DevEco 静态检查 0 错误、637 警告，default 和 tablet 调试构建通过，三端清单检查通过，phone 沿用既有包。QA 身份已恢复。
+
+## R90 工作台悬停、消息操作与镜像隔离（2026-12-20）
+
+- 依据随包 rc.4 的 Rows、SidebarRoot、Marquee、InputBar、MessageIconActions、Button 和 WebSearchCard 样式校正选中、菜单展开、悬停、按下与禁用状态。系统材质路径保留光感并切换发送按钮悬停色。标题溢出超过 8 才滚动，速度每秒 30，边缘渐隐宽 12。助手尾栏按正文字号联动，朗读期间保持可见，较早消息按 80ms 渐显并响应系统减动效。
+- 合并兼容镜像错误和不支持页面的重复布局。保留控件键中的表面和世代，纯值补丁复用槽位数组。镜像动作和预选分区按订阅或请求序号丢弃迟到回执。修改前 12 项跨目标回放失败，修改后通过。VM 对照 d33c755d 的 256 节点卡片，行数组读写 197626 → 1020 次，24 个纯值补丁重建数组 24 → 0 次。属于操作计数，未测设备运行时长。
+- 平板 QA 覆盖安装后用鼠标轨迹复验。2090×1394 的深色窗口中，侧栏从 #1B1B1B 悬停到 #2D2D2D，选中底色也为 #2D2D2D。原包 dsh-hooks 编辑按钮悬停 #232323 → #343434，移出后复原，选择框 #353638 → #343434。切换 DevEco Code 和 Hooks 后能返回 Hooks。未登录或执行插件命令。QA 安装后将标题的 20 改用同值令牌，并收窄预选成功清理提示的范围，这两处仅复跑静态检查、构建和本地测试。
+- 跳过 PC 发布 Profile。工作流其余 761 条首轮仅设计令牌失败，修复后单独重跑通过。R41 按钮行号核验在隔离下一批改动后通过。default 和 tablet 调试构建与三端产物检查通过。151 槽和 23 工厂对账，172 项由原生区域承载，app-cast.overlay 与 directory.browser.web 仍回退。未逐槽逐屏验收。额外的 check-layout-fixtures 发现早期模型目录路径错误，转 R91 处理。
+- 本机证据位于 dist/acceptance/20261220-r90/，含 results.json、before-stale.log、colors.txt、hooks-hover-crop.png、plugins-back-crop.png、r41-clean.log 和 artifacts.log。

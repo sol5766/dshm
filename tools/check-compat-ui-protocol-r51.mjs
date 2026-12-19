@@ -220,7 +220,7 @@ function sameArray(a, b) {
 /**
  * 参考模型（把协议里「键→控件」表与渲染行键语义独立复算一遍，避免只靠字符串锚点）：
  *  - 键映射从受检源码 `COMPAT_KIND_MAPPING` 解析后验证；
- *  - 槽位刷新模型：同键复用同一对象、值变化原地更新、新增才计数 rebuilt。
+ *  - 槽位更新与实际 ForEach 键由下方 checkMirror 回放生产方法。
  */
 function modelTests(protocolCode, fails) {
   const mapping = parseKindMapping(protocolCode);
@@ -237,57 +237,6 @@ function modelTests(protocolCode, fails) {
   if (unknownControl !== 'Unsupported') {
     fails.push('[MODEL] 未知 kind 应映射为 Unsupported');
   }
-  // 槽位刷新模型：模拟 applyRows（同键复用、原地更新、新增才 rebuilt）
-  const map = new Map();
-  const refresh = (rows) => {
-    const next = [];
-    const keys = new Set();
-    let rebuilt = 0;
-    for (const row of rows) {
-      const key = `${row.id}|${row.kind}`;
-      let slot = map.get(key);
-      if (!slot) {
-        slot = { key, fields: {} };
-        map.set(key, slot);
-        rebuilt += 1;
-      }
-      for (const [k, v] of Object.entries(row.fields)) {
-        if (slot.fields[k] !== v) slot.fields[k] = v;
-      }
-      next.push(slot);
-      keys.add(key);
-    }
-    for (const k of [...map.keys()]) if (!keys.has(k)) map.delete(k);
-    return { next, rebuilt };
-  };
-  const r1 = refresh([
-    { id: 'notif', kind: 'switch', fields: { boolValue: false } },
-    { id: 'theme', kind: 'select', fields: { textValue: 'auto' } },
-  ]);
-  if (r1.rebuilt !== 2 || r1.next.length !== 2) fails.push('[MODEL] 首帧槽位创建数应为 2');
-  const notif = r1.next[0];
-  const theme = r1.next[1];
-  notif.fields.focusMarker = 'keep-me';
-  const r2 = refresh([
-    { id: 'notif', kind: 'switch', fields: { boolValue: true } },
-    { id: 'theme', kind: 'select', fields: { textValue: 'dark' } },
-  ]);
-  if (r2.rebuilt !== 0) fails.push('[MODEL] 纯值 patch 不应重建槽位（rebuilt=0）');
-  if (r2.next[0] !== notif || r2.next[1] !== theme) fails.push('[MODEL] 纯值 patch 应复用同一槽位对象（焦点保持）');
-  if (notif.fields.boolValue !== true || notif.fields.focusMarker !== 'keep-me') {
-    fails.push('[MODEL] 槽位应原地更新且保留焦点状态标记');
-  }
-  const r3 = refresh([
-    { id: 'notif', kind: 'switch', fields: { boolValue: true } },
-    { id: 'theme', kind: 'select', fields: { textValue: 'dark' } },
-    { id: 'extra', kind: 'button', fields: { label: 'ok' } },
-  ]);
-  if (r3.rebuilt !== 1) fails.push('[MODEL] 仅新增键才重建槽位（rebuilt=1）');
-  if (r3.next[0] !== notif || r3.next[1] !== theme) fails.push('[MODEL] 新增兄弟行不得重建已有槽位');
-  if (map.has('extra|button') !== true) fails.push('[MODEL] 新增键应进入槽位索引');
-  const r4 = refresh([{ id: 'notif', kind: 'slider', fields: { numberValue: 3 } }]);
-  if (r4.rebuilt !== 1) fails.push('[MODEL] 同 id 改 kind 应换组件（rebuilt=1）');
-  if (map.has('notif|switch') || map.has('theme|select')) fails.push('[MODEL] 删除/换 kind 后旧键应清理');
 }
 
 export function judge(data) {
@@ -462,7 +411,7 @@ export function judge(data) {
       fails.push('[DIFF] applyRows 不得清空全部槽位');
     }
   }
-  if (!applyRowsSlice.includes('this.slots = next;')) fails.push('[DIFF] applyRows 必须交回同对象新数组');
+  if (!applyRowsSlice.includes('this.slots = next;')) fails.push('[DIFF] applyRows 结构变化时必须更新槽位顺序');
   if (!surface.includes('ForEach(this.slots, (slot: CompatNodeSlot): void => {') ||
     !surface.includes('(slot: CompatNodeSlot): string => slot.key)')) {
     fails.push('[DIFF] ForEach 必须以 slot.key 为稳定键');
@@ -514,14 +463,18 @@ export function judge(data) {
   if (!view.includes(".accessibilityLevel('no')")) {
     fails.push('[A11Y] 装饰图标/进度条缺 accessibilityLevel(no)');
   }
-  if (countOf(surface, '.accessibilityText(') < 5) {
+  const fallback = sliceBetween(surface, 'private FallbackState(isError: boolean) {', '\n  }');
+  if (!surface.includes("this.FallbackState(this.tree.status === 'error')") ||
+    !surface.includes(".accessibilityText(this.tree.title ?? 'loading')") ||
+    !fallback.includes(".accessibilityText($r('app.string.desktop_settings_open_web_label'))") ||
+    !fallback.includes('.accessibilityText(isError ? (this.tree.title ?? this.fallbackReasonText()) : this.fallbackReasonText())')) {
     fails.push('[A11Y] surface 状态视图/按钮 accessibilityText 不足');
   }
   if (view.includes('accessibilityDescription(this.slot.textValue')) fails.push('[A11Y] 不得把输入值塞进读屏描述');
 
   // ── BUTTON ──
   const allButtons = [...buttonWindows(view), ...buttonWindows(surface)];
-  if (allButtons.length < 7) fails.push(`[BUTTON] 预期至少 7 个 Normal 按钮（当前 ${allButtons.length}）`);
+  if (allButtons.length < 6 || !fallback.includes('this.requestOriginal();')) fails.push(`[BUTTON] 预期至少 6 个 Normal 按钮及共享回退操作（当前 ${allButtons.length}）`);
   for (let i = 0; i < allButtons.length; i++) {
     const w = allButtons[i];
     const menu = w.includes('.bindMenu(desktopSettingsChoiceMenu(');
@@ -632,6 +585,18 @@ function selfTest() {
     console.error('基线不绿，无法进入 self-test：');
     for (const f of baseFails) console.error('  ' + f);
     process.exit(1);
+  }
+  const replayCases = [
+    ['protocol', 'previous.cardLast = false;', 'previous.cardLast = true;', /card boundaries/],
+    ['protocol', 'pending.push(kids[j].id);', '', /cascade removal/],
+    ['protocol', 'rows.push(row);', 'rows.push(row); rows.forEach(() => {});', /row operations/],
+    ['view', 'this.id = node.id;', 'this.id = node.id; this.key = compatRowKey(node);', /generation must change/],
+    ['surface', 'if (changed === undefined && current.length === rows.length) { return; }', '', /value-only patch/],
+    ['surface', 'if (this.slotByKey.size > rows.length)', 'if (false)', /stale slot/]
+  ];
+  for (const [file, before, after, expected] of replayCases) {
+    const runtime = loadRuntime({ ...base, [file]: replaceOnce(base[file], before, after) });
+    assert.throws(() => checkMirror(runtime), expected);
   }
   const clone = () => ({ ...base });
   const arms = [
@@ -775,17 +740,116 @@ function selfTest() {
     console.error(`self-test 失败：${failed}/${arms.length} 条变异臂未判红`);
     process.exit(1);
   }
-  console.log(`PASS check-compat-ui-protocol-r51 --self-test（基线绿 + ${arms.length} 条变异臂全部判红 + 参考模型）`);
+  console.log(`PASS check-compat-ui-protocol-r51 --self-test（基线绿 + ${arms.length} 条静态变异 + ${replayCases.length} 条运行时变异全部判红）`);
+}
+
+// Run the production parser, row projection, observed slot model and mirror lifecycle.
+// Only ArkUI decorators and the declarative build() are omitted in Node.
+function loadRuntime(data) {
+  const helpers = readFileSync(join(ROOT, 'connection/src/main/ets/protocol/JsonValue.ets'), 'utf8');
+  const protocol = replaceOnce(data.protocol.replace(/import \{[^}]+\} from 'connection';/, ''),
+    'const rows: CompatRenderRow[] = [];', 'const rows: CompatRenderRow[] = trackedRows([]);');
+  const slots = data.view.slice(data.view.indexOf('export class CompatNodeSlot'), data.view.indexOf('@Component'));
+  const mirror = data.surface.slice(data.surface.indexOf('export const COMPAT_UI_MIRROR_DEFAULT_ENABLED'),
+    data.surface.indexOf('  build() {')).replace('struct CompatMirrorSurface', 'class CompatMirrorSurface')
+    .replace(/@Component|@State|@Prop @Watch\('[^']+'\)/g, '') + '\n}';
+  const source = [helpers, protocol, slots, mirror].join('\n').replace(/^export /gm, '');
+  // Count array operations instead of timing a threshold sensitive to host load.
+  const stats = { reads: 0, writes: 0 };
+  const trackedRows = rows => new Proxy(rows, {
+    get(target, key) { stats.reads++; return target[key]; },
+    set(target, key, value) { stats.writes++; target[key] = value; return true; }
+  });
+  return runInNewContext(stripTypeScriptTypes(source, { mode: 'transform' }) +
+    '\n;({compatParseTree, compatParsePatch, compatApplyPatch, compatRenderRows, CompatMirrorSurface, stats})',
+    { trackedRows, stats });
+}
+
+function checkMirror(runtime) {
+  const { compatParseTree, compatParsePatch, compatApplyPatch, compatRenderRows, CompatMirrorSurface, stats } = runtime;
+  const base = { v: 1, surfaceId: 'fixture', seq: 1, generation: 1, status: 'ready' };
+  const parse = nodes => {
+    const result = compatParseTree(JSON.stringify({ ...base, nodes }));
+    assert.ok(result.ok, result.code);
+    return result.tree;
+  };
+  const patch = (tree, upserts, removedIds = []) => {
+    const update = compatParsePatch(JSON.stringify({ ...base, seq: tree.seq + 1, upserts, removedIds }));
+    assert.ok(update.ok, update.code);
+    return compatApplyPatch(tree, update.patch);
+  };
+  const text = (id, parentId = '') => ({ id, kind: 'text', label: id, parentId });
+  const nodes = [{ kind: 'card', id: 'a', label: 'Outer' }, text('x', 'a'),
+    { kind: 'card', id: 'b', parentId: 'a' }, text('y', 'b'),
+    { kind: 'row', id: 'field', parentId: 'a', label: 'Inherited' },
+    { kind: 'text-input', id: 'input', parentId: 'field', value: 'old' }, text('tail')];
+  const tree = parse(nodes);
+  assert.deepEqual(Array.from(compatRenderRows(tree), row => [row.node.id, row.cardFirst, row.cardLast]), [
+    ['a', false, false], ['x', true, false], ['y', true, true], ['input', false, true], ['tail', false, false]
+  ], 'card boundaries');
+  const mirror = new CompatMirrorSurface();
+  function show(source) {
+    mirror.tree = source;
+    mirror.syncTree();
+    assert.equal(mirror.slotByKey.size, mirror.slots.length, 'stale slot');
+    assert.equal(mirror.liveIds.size, mirror.slots.length);
+    for (const slot of mirror.slots) {
+      assert.ok(mirror.liveIds.has(slot.id));
+      assert.equal(mirror.slotByKey.get(slot.id + '|' + slot.kind), slot);
+    }
+    return mirror.slots;
+  }
+  mirror.mirrorEnabled = true;
+  const original = show(tree);
+  const input = original[3];
+  const revision = input.editRevision;
+  assert.equal(input.label, 'Inherited');
+  const updated = patch(tree, [{ ...nodes[5], value: 'new' }]);
+  assert.equal(show(updated), original, 'value-only patch replaced the slots array');
+  assert.equal(original[3], input);
+  assert.equal(input.textValue, 'new');
+  assert.equal(input.editRevision, revision + 1);
+  const trimmed = show(patch(updated, [], ['tail']));
+  assert.equal(trimmed.length, 4);
+  assert.equal(trimmed[3], input);
+  const reordered = show(parse([nodes[0], nodes[4], nodes[5], nodes[1], nodes[2], nodes[3]]));
+  assert.equal(reordered[1], input);
+  assert.equal(input.cardFirst, true);
+  assert.equal(input.cardLast, false);
+  const next = show({ ...tree, generation: 2 })[3];
+  assert.notEqual(next, input);
+  assert.notEqual(next.key, input.key, 'generation must change the ForEach key');
+  assert.notEqual(show({ ...tree, generation: 2, surfaceId: 'other' })[3].key, next.key, 'surface must change the ForEach key');
+  show(tree);
+  const replaced = mirror.slots[3];
+  const changedKind = show(parse([text('input')]))[0];
+  assert.equal(changedKind.kind, 'text');
+  assert.notEqual(changedKind, replaced);
+  assert.notEqual(changedKind.key, replaced.key);
+  assert.equal(show(parse([])).length, 0);
+  const reversed = patch(parse([]), nodes.slice().reverse());
+  const removed = patch(reversed, [], ['a', 'b', 'a']);
+  assert.ok(removed, 'cascade removal');
+  assert.deepEqual(Array.from(removed.nodes, n => n.id), ['tail'], 'cascade removal');
+  assert.equal(patch(tree, [text('orphan', 'missing')]), undefined);
+  assert.equal(patch(tree, [text('x', 'y'), text('y', 'x')]), undefined);
+  assert.equal(patch(tree, [{ kind: 'card', id: 'nested', parentId: 'b' }]), undefined);
+  const sizes = [];
+  for (const total of [64, 128, 256]) {
+    const large = parse([{ kind: 'card', id: 'card' },
+      ...Array.from({ length: total - 1 }, (_, i) => text('item' + i, 'card'))]);
+    stats.reads = stats.writes = 0;
+    const rows = compatRenderRows(large);
+    const touches = stats.reads + stats.writes;
+    assert.equal(rows.length, total - 1);
+    assert.ok(touches <= 10 * total, 'row operations must scale linearly');
+    sizes.push(total + ' nodes=' + touches);
+  }
+  return sizes;
 }
 
 // Exercise the production parser and its JSON helpers with actual DOM option values.
-function checkSelectOptions() {
-  const helpers = readFileSync(join(ROOT, 'connection/src/main/ets/protocol/JsonValue.ets'), 'utf8');
-  const protocol = readFileSync(join(ROOT, FILES.protocol), 'utf8')
-    .replace(/import \{[^}]+\} from 'connection';/, '');
-  const source = (helpers + '\n' + protocol).replace(/^export /gm, '');
-  const { compatParseTree: parse, compatParsePatch, compatApplyPatch } = runInNewContext(
-    stripTypeScriptTypes(source, { mode: 'transform' }) + '\n;({compatParseTree, compatParsePatch, compatApplyPatch})');
+function checkSelectOptions({ compatParseTree: parse, compatParsePatch, compatApplyPatch }) {
   const select = (values, value) => parse(JSON.stringify({
     v: 1, surfaceId: 'settings', seq: 1, generation: 1, status: 'ready',
     nodes: [{ id: 'mode', kind: 'select', value,
@@ -811,7 +875,10 @@ function checkSelectOptions() {
 }
 
 function main() {
-  checkSelectOptions();
+  const runtime = loadRuntime(load());
+  checkSelectOptions(runtime);
+  const sizes = checkMirror(runtime);
+  console.log('Mirror row operations: ' + sizes.join(', '));
   const args = process.argv.slice(2);
   if (args.includes('--self-test')) {
     selfTest();

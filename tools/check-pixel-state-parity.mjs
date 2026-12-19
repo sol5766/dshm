@@ -790,6 +790,10 @@ function selfTest(truth, state) {
       const file = 'entry/src/main/ets/desktop/DesktopPluginSettings.ets';
       next.files.set(file, (next.files.get(file) ?? '').replace('.fontSize(DESKTOP_TYPE_TABLE)', '.fontSize(Fs.TITLE_S)'));
     } },
+    { name: 'submit immersive hover tint lost', apply: (next) => {
+      next.files.set(panelFile, (next.files.get(panelFile) ?? '').replace(
+        'this.composerSendMaterialHover : this.composerSendMaterial', 'this.composerSendMaterial : this.composerSendMaterial'));
+    } },
     { name: 'submit back to Highlight', apply: (next) => {
       next.files.set(panelFile, (next.files.get(panelFile) ?? '').replace(
         ".key('desktopComposerSubmit').width(32).height(32)",

@@ -460,7 +460,7 @@ function parseNodeOptions(raw: Object): CompatNodeOption[] | undefined {
     return undefined;
   }
   const out: CompatNodeOption[] = [];
-  const seen: string[] = [];
+  const seen: Set<string> = new Set<string>();
   for (let i = 0; i < list.length; i++) {
     const item: Object = list[i];
     if (!isRecord(item)) {
@@ -475,7 +475,7 @@ function parseNodeOptions(raw: Object): CompatNodeOption[] | undefined {
     if (label === undefined || label.length > COMPAT_UI_MAX_STRING) {
       return undefined;
     }
-    if (seen.indexOf(value) >= 0) {
+    if (seen.has(value)) {
       return undefined;
     }
     const disabledField: Object | undefined = getField(item, 'disabled');
@@ -486,7 +486,7 @@ function parseNodeOptions(raw: Object): CompatNodeOption[] | undefined {
     if (disabledField === true) {
       option.disabled = true;
     }
-    seen.push(value);
+    seen.add(value);
     out.push(option);
   }
   return out;
@@ -735,17 +735,21 @@ function validateHierarchy(nodes: CompatNode[]): CompatHierarchyResult {
   for (let i = 0; i < nodes.length; i++) {
     byId.set(nodes[i].id, nodes[i]);
   }
+  const visitedBy: Map<string, number> = new Map<string, number>();
   let maxDepth: number = 0;
   for (let i = 0; i < nodes.length; i++) {
     const node: CompatNode = nodes[i];
     let cursor: CompatNode | undefined = node;
     let depth: number = 0;
-    const walked: string[] = [];
+    let containerDepth: number = 0;
     while (cursor !== undefined) {
-      if (walked.indexOf(cursor.id) >= 0) {
+      if (visitedBy.get(cursor.id) === i) {
         return { ok: false, code: 'cycle', reason: cursor.id, maxDepth: 0 };
       }
-      walked.push(cursor.id);
+      visitedBy.set(cursor.id, i);
+      if (COMPAT_LAYOUT_CONTAINER_KINDS.indexOf(cursor.kind) >= 0) {
+        containerDepth += 1;
+      }
       if (cursor.parentId.length === 0) {
         break;
       }
@@ -761,19 +765,6 @@ function validateHierarchy(nodes: CompatNode[]): CompatHierarchyResult {
     }
     if (depth > maxDepth) {
       maxDepth = depth;
-    }
-    let containerDepth: number = 0;
-    let cursor2: CompatNode | undefined = node;
-    let guard: number = 0;
-    while (cursor2 !== undefined && guard <= COMPAT_UI_MAX_DEPTH + 1) {
-      if (COMPAT_LAYOUT_CONTAINER_KINDS.indexOf(cursor2.kind) >= 0) {
-        containerDepth += 1;
-      }
-      if (cursor2.parentId.length === 0) {
-        break;
-      }
-      cursor2 = byId.get(cursor2.parentId);
-      guard += 1;
     }
     if (containerDepth > COMPAT_UI_MAX_CONTAINER_DEPTH) {
       return { ok: false, code: 'container-too-deep', reason: node.id, maxDepth: maxDepth };
@@ -908,6 +899,7 @@ export function compatParsePatch(raw: string): CompatPatchParseResult {
     return fail('too-many-removed', `${rawRemoved.length}`);
   }
   const removedIds: string[] = [];
+  const removed: Set<string> = new Set<string>();
   for (let i = 0; i < rawRemoved.length; i++) {
     if (typeof rawRemoved[i] !== 'string') {
       return fail('invalid-removed', '');
@@ -916,7 +908,8 @@ export function compatParsePatch(raw: string): CompatPatchParseResult {
     if (id.length === 0 || id.length > COMPAT_UI_MAX_ID) {
       return fail('invalid-removed', id);
     }
-    if (removedIds.indexOf(id) < 0) {
+    if (!removed.has(id)) {
+      removed.add(id);
       removedIds.push(id);
     }
   }
@@ -940,6 +933,21 @@ export function compatParsePatch(raw: string): CompatPatchParseResult {
   return { ok: true, patch: patch, code: 'ok', reason: '' };
 }
 
+/** 按原始顺序分组，空父 id 对应根节点。删除子树与渲染共用。 */
+function compatChildrenByParent(nodes: CompatNode[]): Map<string, CompatNode[]> {
+  const children: Map<string, CompatNode[]> = new Map<string, CompatNode[]>();
+  for (let i = 0; i < nodes.length; i++) {
+    const node: CompatNode = nodes[i];
+    const bucket: CompatNode[] | undefined = children.get(node.parentId);
+    if (bucket === undefined) {
+      children.set(node.parentId, [node]);
+    } else {
+      bucket.push(node);
+    }
+  }
+  return children;
+}
+
 /**
  * 把已校验的 patch 合并进当前树（纯函数，不改入参）。
  * - surfaceId / generation 失配 → `undefined`（丢弃整包）；
@@ -959,21 +967,20 @@ export function compatApplyPatch(tree: CompatTree, patch: CompatPatch): CompatTr
     return tree;
   }
   const removed: Set<string> = new Set<string>();
-  for (let i = 0; i < patch.removedIds.length; i++) {
-    removed.add(patch.removedIds[i]);
-  }
-  let grown: boolean = true;
-  let guard: number = 0;
-  while (grown && guard <= COMPAT_UI_MAX_NODES) {
-    grown = false;
-    for (let i = 0; i < tree.nodes.length; i++) {
-      const node: CompatNode = tree.nodes[i];
-      if (!removed.has(node.id) && node.parentId.length > 0 && removed.has(node.parentId)) {
-        removed.add(node.id);
-        grown = true;
+  if (patch.removedIds.length > 0) {
+    const children: Map<string, CompatNode[]> = compatChildrenByParent(tree.nodes);
+    const pending: string[] = patch.removedIds.slice();
+    for (let i = 0; i < pending.length; i++) {
+      const id: string = pending[i];
+      if (removed.has(id)) { continue; }
+      removed.add(id);
+      const kids: CompatNode[] | undefined = children.get(id);
+      if (kids !== undefined) {
+        for (let j = 0; j < kids.length; j++) {
+          pending.push(kids[j].id);
+        }
       }
     }
-    guard += 1;
   }
   const merged: CompatNode[] = [];
   const indexById: Map<string, number> = new Map<string, number>();
@@ -987,10 +994,7 @@ export function compatApplyPatch(tree: CompatTree, patch: CompatPatch): CompatTr
   }
   for (let i = 0; i < patch.upserts.length; i++) {
     const node: CompatNode = patch.upserts[i];
-    if (node.parentId.length > 0 && !removed.has(node.parentId) && !indexById.has(node.parentId) &&
-      !patch.upserts.some((other: CompatNode): boolean => other.id === node.parentId)) {
-      return undefined;
-    }
+    // 允许父节点排在子节点后，统一由合并后的 validateHierarchy 检查。
     const existing: number | undefined = indexById.get(node.id);
     if (existing !== undefined) {
       merged[existing] = node;
@@ -1206,28 +1210,17 @@ export function compatRenderRows(tree: CompatTree): CompatRenderRow[] {
   if (tree.status !== 'ready' || tree.nodes.length === 0) {
     return [];
   }
-  const children: Map<string, CompatNode[]> = new Map<string, CompatNode[]>();
-  const roots: CompatNode[] = [];
-  for (let i = 0; i < tree.nodes.length; i++) {
-    const node: CompatNode = tree.nodes[i];
-    if (node.parentId.length === 0) {
-      roots.push(node);
-    } else {
-      const bucket: CompatNode[] | undefined = children.get(node.parentId);
-      if (bucket === undefined) {
-        children.set(node.parentId, [node]);
-      } else {
-        bucket.push(node);
-      }
-    }
-  }
+  const children: Map<string, CompatNode[]> = compatChildrenByParent(tree.nodes);
+  const roots: CompatNode[] = children.get('') ?? [];
+  const lastByCard: Map<string, CompatRenderRow> = new Map<string, CompatRenderRow>();
   const rows: CompatRenderRow[] = [];
   const stack: CompatWalkItem[] = [];
   for (let i = roots.length - 1; i >= 0; i--) {
     stack.push({ node: roots[i], depth: 0, rowLabel: '', rowDescription: '', cardId: '' });
   }
   while (stack.length > 0) {
-    const item: CompatWalkItem = stack.pop() as CompatWalkItem;
+    const item: CompatWalkItem | undefined = stack.pop();
+    if (item === undefined) { break; }
     const node: CompatNode = item.node;
     const kind: string = node.kind;
     const control: CompatControl = compatControlOf(kind);
@@ -1258,7 +1251,7 @@ export function compatRenderRows(tree: CompatTree): CompatRenderRow[] {
     if (visual) {
       const effectiveLabel: string = node.label.length > 0 ? node.label : item.rowLabel;
       const effectiveDescription: string = ownDescription.length > 0 ? ownDescription : item.rowDescription;
-      rows.push({
+      const row: CompatRenderRow = {
         node: node,
         control: control,
         depth: item.depth,
@@ -1268,7 +1261,16 @@ export function compatRenderRows(tree: CompatTree): CompatRenderRow[] {
         cardFirst: false,
         cardLast: false,
         cardId: childCardId
-      });
+      };
+      // 只追踪各卡片的最后一行，嵌套卡片或不可见行不打断外层圆角。
+      if (row.inCard) {
+        const previous: CompatRenderRow | undefined = lastByCard.get(childCardId);
+        if (previous !== undefined) { previous.cardLast = false; }
+        row.cardFirst = previous === undefined;
+        row.cardLast = true;
+        lastByCard.set(childCardId, row);
+      }
+      rows.push(row);
     }
     let childDepth: number = item.depth;
     if (COMPAT_LAYOUT_CONTAINER_KINDS.indexOf(kind) >= 0) {
@@ -1286,26 +1288,6 @@ export function compatRenderRows(tree: CompatTree): CompatRenderRow[] {
         });
       }
     }
-  }
-  // 卡片分段：同一 cardId 的可视行里标首/末（渲染层据此裁圆角）。
-  for (let i = 0; i < rows.length; i++) {
-    const cardId: string = rows[i].cardId;
-    if (!rows[i].inCard || cardId.length === 0) {
-      continue;
-    }
-    let first: boolean = true;
-    let last: boolean = true;
-    for (let j = 0; j < rows.length; j++) {
-      if (rows[j].inCard && rows[j].cardId === cardId) {
-        if (j < i) {
-          first = false;
-        } else if (j > i) {
-          last = false;
-        }
-      }
-    }
-    rows[i].cardFirst = first;
-    rows[i].cardLast = last;
   }
   return rows;
 }

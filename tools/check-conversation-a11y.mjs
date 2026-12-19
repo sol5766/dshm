@@ -421,7 +421,7 @@ function main() {
     },
     {
       name: '发送按钮缺 focusBox',
-      mutate: s => s.replace("this.composerSendMaterial : undefined)\n                .focusOnTouch(false).focusBox(desktopFocusBox())", 'this.composerSendMaterial : undefined)\n                .focusOnTouch(false)'),
+      mutate: s => s.replace("this.composerSendMaterial) : undefined)\n                .focusOnTouch(false).focusBox(desktopFocusBox())", 'this.composerSendMaterial) : undefined)\n                .focusOnTouch(false)'),
       expect: /发送\/继续主按钮 未接 \.focusBox/
     },
     {

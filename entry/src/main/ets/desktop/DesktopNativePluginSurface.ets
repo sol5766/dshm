@@ -2504,6 +2504,7 @@ export struct DesktopNativePluginSurface {
   @State private sections: DesktopNativePluginSection[] = [];
   /** 已经下发过的 `presetSection`：同一拍只发一次，文档重载时清空。 */
   private presetSectionSent: string = '';
+  private presetSectionSerial: number = 0;
   @State private selected: string = '';
   /** R21-2：设置分区导航格（`SettingsRoot .navCell:hover`）自绘 hover 的归属 id；离开即清空。 */
   @State private sectionHover: string = '';
@@ -3461,7 +3462,7 @@ export struct DesktopNativePluginSurface {
       return;
     }
     if (action.surfaceId !== this.compatSubscribeSurfaceId ||
-      action.surfaceId !== this.compatShadowSurfaceId) {
+      action.surfaceId !== this.compatShadowSurfaceId || this.compatSubscribeGeneration !== this.compatShadowGeneration) {
       reject?.();
       this.compatActionDiag(`surface.action.drop type=${typeTag} node=${nodeTag} seq=${seqTag}` +
         ` reason=surface-mismatch sid=${this.compatDiagTag(action.surfaceId)}` +
@@ -3483,6 +3484,14 @@ export struct DesktopNativePluginSurface {
     this.compatMirrorActionCount += 1;
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
+    // 同一个 WebView 内切换分区不一定更换文档。即使切回同名目标，旧订阅的回执也不能影响新表单。
+    const actionToken: number = this.compatSubscribeToken;
+    const generation: number = this.compatSubscribeGeneration;
+    const surfaceId: string = action.surfaceId;
+    const actionCurrent = (): boolean => this.current(run, epoch) && this.compatSubscribed &&
+      this.compatSubscribeToken === actionToken && this.compatSubscribeSurfaceId === surfaceId &&
+      this.compatShadowSurfaceId === surfaceId && this.compatSubscribeGeneration === generation &&
+      this.compatShadowGeneration === generation;
     const phaseTag: string = action.type === 'edit' ?
       (action.focus === true ? 'focus' : (action.blur === true ? 'blur' :
         (action.commit === false ? 'input' : 'commit'))) : '-';
@@ -3491,7 +3500,7 @@ export struct DesktopNativePluginSurface {
     try {
       const script: string = desktopCompatActionScript(this.origin, wire);
       this.controller.runJavaScript(script).then((result: string): void => {
-        if (!this.current(run, epoch)) {
+        if (!actionCurrent()) {
           this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
             ` accepted=0 reason=stale-doc`);
           return;
@@ -3538,12 +3547,13 @@ export struct DesktopNativePluginSurface {
           }
         }
       }).catch((): void => {
-        if (!this.current(run, epoch)) { return; }
+        if (!actionCurrent()) { return; }
         this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
           ` accepted=0 reason=transport`);
         this.compatSurfaceFallback('action-rejected');
       });
     } catch (_) {
+      if (!actionCurrent()) { return; }
       this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
         ` accepted=0 reason=throw`);
       this.compatSurfaceFallback('action-throw');
@@ -7804,13 +7814,20 @@ export struct DesktopNativePluginSurface {
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
     this.presetSectionSent = target;
+    // 同一文档内可连续切换 A → B → A，仅核对目标名无法区分两次 A 的回执。
+    const serial: number = ++this.presetSectionSerial;
+    const selectionCurrent = (): boolean => this.current(run, epoch) && this.presetSectionSerial === serial &&
+      this.presetSectionSent === target && this.resolvedPresetSection() === target;
     const script = `(function(){try{if(window.location.origin!==${JSON.stringify(this.origin)})return false;` +
       `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;if(!api||api.mode!=="settings"||` +
       `typeof api.select!=="function")return false;return api.select(${JSON.stringify(target)})===true}` +
       `catch(err){return false}})()`;
     this.controller.runJavaScript(script).then((result: string): void => {
-      if (!this.current(run, epoch)) { return; }
+      if (!selectionCurrent()) { return; }
       if (result === 'true') {
+        if (this.notice && this.notice === this.text($r('app.string.desktop_native_plugin_surface_select_failed'))) {
+          this.notice = '';
+        }
         // R25-3：预选成功下一帧立即补拍一次快照（同页 select、零重载），新分区内容与高度当拍上屏；
         // 随后只做一小拍确认即回 POLL_IDLE_MS 稳态心跳，不再等下一拍定时器 / 不回到无条件长轮。
         this.pollIdleMode = false;
@@ -7824,12 +7841,13 @@ export struct DesktopNativePluginSurface {
         return;
       }
       // 页面明确拒绝（分区刚好被卸载）：放开标记，下次目录变化再对一次；回执不能无声。
-      if (this.presetSectionSent === target) { this.presetSectionSent = ''; }
+      this.presetSectionSent = '';
       if (typeof this.text === 'function') {
         this.notice = this.text($r('app.string.desktop_native_plugin_surface_select_failed'));
       }
     }).catch((): void => {
-      if (this.presetSectionSent === target) { this.presetSectionSent = ''; }
+      if (!selectionCurrent()) { return; }
+      this.presetSectionSent = '';
       if (typeof this.text === 'function') {
         this.notice = this.text($r('app.string.desktop_native_plugin_surface_select_failed'));
       }

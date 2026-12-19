@@ -63,7 +63,7 @@ export struct CompatMirrorSurface {
     () => {
     };
 
-  /** 渲染行顺序（新数组、旧槽位对象复用；ForEach 按 slot.key 复用组件）。 */
+  /** 只有行顺序或成员改变才替换数组，纯值 patch 由 @ObjectLink 刷新。 */
   @State private slots: CompatNodeSlot[] = [];
   /** 常驻槽位索引：`id|kind` → 槽位对象。 */
   private slotByKey: Map<string, CompatNodeSlot> = new Map<string, CompatNodeSlot>();
@@ -76,6 +76,7 @@ export struct CompatMirrorSurface {
   private outSeq: number = 0;
   /** 同一回退原因只通知一次，避免重复回调风暴。 */
   private lastFallbackKey: string = '';
+  @State private fallbackHovered: boolean = false;
 
   aboutToAppear(): void {
     this.syncTree();
@@ -87,8 +88,8 @@ export struct CompatMirrorSurface {
 
   private clearSlots(): void {
     this.slotByKey.clear();
-    this.slots = [];
-    this.liveIds = new Set<string>();
+    if (this.slots.length > 0) { this.slots = []; }
+    this.liveIds.clear();
   }
 
   private fallbackReasonText(): string {
@@ -166,9 +167,8 @@ export struct CompatMirrorSurface {
    * 仅新增键创建槽位、消失键从索引删除；不重建未变化的组件/焦点。
    */
   private applyRows(rows: CompatRenderRow[]): void {
-    const next: CompatNodeSlot[] = [];
-    const nextKeys: Set<string> = new Set<string>();
-    const live: Set<string> = new Set<string>();
+    const current: CompatNodeSlot[] = this.slots;
+    let changed: CompatNodeSlot[] | undefined = undefined;
     for (let i = 0; i < rows.length; i++) {
       const row: CompatRenderRow = rows[i];
       const key: string = compatRowKey(row.node);
@@ -177,22 +177,27 @@ export struct CompatMirrorSurface {
         slot = new CompatNodeSlot();
         slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;
         this.slotByKey.set(key, slot);
+        this.liveIds.add(row.node.id);
       }
       slot.applyRow(row);
-      next.push(slot);
-      nextKeys.add(key);
-      live.add(row.node.id);
-    }
-    const stale: string[] = [];
-    this.slotByKey.forEach((slot: CompatNodeSlot, key: string): void => {
-      if (!nextKeys.has(key)) {
-        stale.push(key);
+      // 出现首个差异后才复制不变的前缀，避免纯值更新触发 ForEach 重算。
+      if (changed === undefined && current[i] !== slot) {
+        changed = current.slice(0, i);
       }
-    });
-    for (let i = 0; i < stale.length; i++) {
-      this.slotByKey.delete(stale[i]);
+      if (changed !== undefined) { changed.push(slot); }
     }
-    this.liveIds = live;
+    if (changed === undefined && current.length === rows.length) { return; }
+    // 只删尾行时，已复用的前缀即为完整结果。
+    const next: CompatNodeSlot[] = changed ?? current.slice(0, rows.length);
+    // 协议保证节点 id 唯一。新键已插入，索引比结果大才有旧键需要清除。
+    if (this.slotByKey.size > rows.length) {
+      this.slotByKey.clear();
+      this.liveIds.clear();
+      for (let i = 0; i < rows.length; i++) {
+        this.slotByKey.set(compatRowKey(rows[i].node), next[i]);
+        this.liveIds.add(rows[i].node.id);
+      }
+    }
     this.slots = next;
   }
 
@@ -248,10 +253,8 @@ export struct CompatMirrorSurface {
       Column() {}
     } else if (this.tree.status === 'loading') {
       this.LoadingState()
-    } else if (this.tree.status === 'unsupported') {
-      this.UnsupportedState()
-    } else if (this.tree.status === 'error') {
-      this.ErrorState()
+    } else if (this.tree.status === 'unsupported' || this.tree.status === 'error') {
+      this.FallbackState(this.tree.status === 'error')
     } else {
       Scroll() {
         Column() {
@@ -300,41 +303,9 @@ export struct CompatMirrorSurface {
   }
 
   @Builder
-  private UnsupportedState() {
+  private FallbackState(isError: boolean) {
     Column({ space: Sp.M }) {
-      Text(this.fallbackReasonText())
-        .fontSize(Fs.CAPTION)
-        .lineHeight(Fs.CAPTION * Lh.BODY)
-        .fontColor($r('sys.color.font_tertiary'))
-        .width('100%')
-      Button($r('app.string.desktop_settings_open_web_label'),
-        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-        .height(36)
-        .fontSize(Fs.SECONDARY)
-        .fontColor($r('sys.color.font_primary'))
-        .backgroundColor(Color.Transparent)
-        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.workspace_border') })
-        .padding({ left: Sp.M, right: Sp.M })
-        .borderRadius(Radius.M)
-        .hoverEffect(HoverEffect.Auto)
-        .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .accessibilityText($r('app.string.desktop_settings_open_web_label'))
-        .onClick((): void => {
-          this.requestOriginal();
-        })
-    }
-    .width('100%')
-    .height('100%')
-    .padding(Sp.L)
-    .alignItems(HorizontalAlign.Start)
-    .accessibilityGroup(true)
-    .accessibilityText(this.fallbackReasonText())
-  }
-
-  @Builder
-  private ErrorState() {
-    Column({ space: Sp.M }) {
-      if (this.tree.title !== undefined && this.tree.title.length > 0) {
+      if (isError && this.tree.title !== undefined && this.tree.title.length > 0) {
         Text(this.tree.title)
           .fontSize(Fs.SECONDARY)
           .lineHeight(Fs.SECONDARY * Lh.BODY)
@@ -345,18 +316,20 @@ export struct CompatMirrorSurface {
       Text(this.fallbackReasonText())
         .fontSize(Fs.CAPTION)
         .lineHeight(Fs.CAPTION * Lh.BODY)
-        .fontColor($r('sys.color.font_secondary'))
+        .fontColor(isError ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
         .width('100%')
       Button($r('app.string.desktop_settings_open_web_label'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .height(36)
         .fontSize(Fs.SECONDARY)
         .fontColor($r('sys.color.font_primary'))
-        .backgroundColor(Color.Transparent)
-        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.workspace_border') })
-        .padding({ left: Sp.M, right: Sp.M })
+        .backgroundColor(this.fallbackHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+        .padding({ left: 14, right: 14 })
         .borderRadius(Radius.M)
-        .hoverEffect(HoverEffect.Auto)
+        .stateEffect(false).hoverEffect(HoverEffect.None)
+        .onHover((inside: boolean): void => { this.fallbackHovered = inside; })
+        .onDisAppear((): void => { this.fallbackHovered = false; })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_settings_open_web_label'))
         .onClick((): void => {
@@ -368,6 +341,6 @@ export struct CompatMirrorSurface {
     .padding(Sp.L)
     .alignItems(HorizontalAlign.Start)
     .accessibilityGroup(true)
-    .accessibilityText(this.tree.title ?? this.fallbackReasonText())
+    .accessibilityText(isError ? (this.tree.title ?? this.fallbackReasonText()) : this.fallbackReasonText())
   }
 }

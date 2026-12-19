@@ -23,6 +23,8 @@
  * 退出码：0 通过；1 判定失败；3 自检变异锚点未命中/未判红。
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,6 +38,7 @@ const FILES = {
   pane: 'entry/src/main/ets/desktop/DesktopInteractionPane.ets',
   approval: 'entry/src/main/ets/desktop/DesktopApprovalCard.ets',
   goal: 'entry/src/main/ets/desktop/DesktopGoalBar.ets',
+  conversation: 'entry/src/main/ets/desktop/DesktopConversationPane.ets',
   reply: 'entry/src/main/ets/desktop/DesktopReplyActions.ets',
   chip: 'entry/src/main/ets/desktop/DesktopPlanModeChip.ets',
 };
@@ -85,6 +88,36 @@ function expectValue(map, rel, name, expect, field, problems, code) {
   if (map[name].trim().toLowerCase() !== expect.toLowerCase()) {
     problems.push(`\u2717 [${code}] ${rel}：${name} = ${map[name]}，期望 ${expect}（${field}）`);
   }
+}
+
+function replayReplyStates(source) {
+  const names = ['revealed', 'actionHovered', 'actionBackground', 'iconColor', 'readEnabled', 'shareEnabled', 'rateEnabled'];
+  const body = names.map(name => {
+    const start = source.indexOf('private ' + name + '(');
+    const end = source.indexOf('\n  }', start);
+    if (start < 0 || end < 0) throw Error(name);
+    return source.slice(start, end + 4);
+  }).join('\n');
+  const View = runInNewContext(stripTypeScriptTypes('(class Reply { ' + body + ' })'),
+    { Color: { Transparent: 'transparent' }, $r: key => key });
+  const view = Object.assign(new View(), { revealOnHover: true, reading: false, replyMedia: {},
+    mediaTextAvailable: true, canFork: true });
+  if (view.revealed()) return false;
+  view.reading = true;
+  if (!view.revealed()) return false;
+  view.reading = false;
+  for (const [id, flag] of [['fork', 'forking'], ['share', 'sharing'], ['desktopReplyLike', 'ratingPending'],
+    ['desktopReplyDislike', 'choosing'], ['read', 'mediaTextAvailable']]) {
+    view.hoveredAction = id;
+    if (view.actionBackground(id) !== 'app.color.desktop_surface_hover' ||
+      view.iconColor(id, false) !== 'app.color.desktop_surface_label_secondary' ||
+      view.iconColor(id, true) !== 'app.color.desktop_surface_label_tertiary') return false;
+    view[flag] = flag !== 'mediaTextAvailable';
+    if (view.actionBackground(id) !== 'transparent' ||
+      view.iconColor(id, false) !== 'app.color.desktop_surface_label_tertiary') return false;
+    view[flag] = flag === 'mediaTextAvailable';
+  }
+  return true;
 }
 
 export function judge(texts) {
@@ -198,13 +231,23 @@ export function judge(texts) {
     'DesktopReplyActions：失败/加载提示应为 13/20 + 左内距 4');
   need('E1', !reply.includes('.fontSize(Fs.CAPTION).lineHeight(17).fontColor($r(\'sys.color.font_tertiary\')).maxLines(2)'),
     'DesktopReplyActions：失败提示仍是旧 12/17 档');
-  need('E2', reply.includes("if (!active && this.hoveredAction === actionId) { return $r('app.color.desktop_surface_label_secondary'); }\n    return $r('app.color.desktop_surface_label_tertiary');")
+  need('E2', reply.includes("if (!active && this.actionHovered(actionId)) { return $r('app.color.desktop_surface_label_secondary'); }\n    return $r('app.color.desktop_surface_label_tertiary');")
     && reply.includes('.colorFilter(this.iconColor(actionId, active))'),
   'DesktopReplyActions：图标未接 label-tertiary → hover label-secondary');
   need('E3', reply.includes('.opacity(this.rateEnabled() ? 1 : 0.4)')
     && reply.includes('.opacity(this.readEnabled() ? 1 : 0.4)')
     && reply.includes('.opacity(this.shareEnabled() ? 1 : 0.4)'),
   'DesktopReplyActions：禁用态应显式 opacity 0.4（rate / read / share）');
+
+  let pointer = false;
+  try { pointer = replayReplyStates(reply); } catch { /* Missing or invalid methods fail E4. */ }
+  need('E4', pointer && reply.includes('motionDuration(80,') && reply.includes('curve: Curve.Ease'),
+    'DesktopReplyActions：悬停、禁用、朗读保持可见或 80ms 渐显回退');
+  need('E5', texts.conversation.includes('replyMedia: this.replyMedia, bodySize: this.typography.textSize') &&
+    count(reply, '.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false)') === 6 &&
+    reply.includes('Image(resource).width(this.bodySize + 2).height(this.bodySize + 2)') &&
+    reply.includes('desktopSecondaryFontSize(this.bodySize) - 1') && reply.includes('24 + desktopContentFontDelta(this.bodySize)'),
+    'DesktopReplyActions：助手尾栏按钮、图标与时钟应跟随正文字号');
 
   // ---------- F. DesktopPlanModeChip ----------
   const chip = texts.chip;
@@ -265,8 +308,12 @@ if (isMain) {
       ['goal', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_dimmed')).layoutWeight(1)", ".fontColor($r('sys.color.font_secondary')).layoutWeight(1)"), /\[D2\]/],
       ['goal', (t) => t.replace('Row({ space: 8 }) {\n            this.IconButton($r(\'app.media.dsh_dock_edit\')', 'Row({ space: 10 }) {\n            this.IconButton($r(\'app.media.dsh_dock_edit\')'), /\[D3\]/],
       ['goal', (t) => t.replace('}).hoverEffect(HoverEffect.None)', '}).hoverEffect(HoverEffect.Auto)'), /\[D4\]/],
+      ['reply', t => t.replace(' || this.copied || this.reading;', ' || this.copied;'), /\[E4\]/],
+      ['reply', t => t.replace('desktop_surface_hover', 'workspace_selection'), /\[E4\]/],
+      ['reply', t => t.replace("if (id === 'share') { return this.shareEnabled(); }", ''), /\[E4\]/],
+      ['reply', t => t.replace('.width(this.bodySize + 14)', '.width(28)'), /\[E5\]/],
       ['reply', (t) => t.replace('.padding({ left: 4 })', '.padding({ left: 0 })'), /\[E1\]/],
-      ['reply', (t) => t.replace("if (!active && this.hoveredAction === actionId) { return $r('app.color.desktop_surface_label_secondary'); }", ''), /\[E2\]/],
+      ['reply', (t) => t.replace("if (!active && this.actionHovered(actionId)) { return $r('app.color.desktop_surface_label_secondary'); }", ''), /\[E2\]/],
       ['reply', (t) => t.replace('.opacity(this.rateEnabled() ? 1 : 0.4)', ''), /\[E3\]/],
       ['chip', (t) => t.replace(".fontColor($r('app.color.desktop_state_business_primary')).accessibilityLevel('no')", ".fontColor($r('sys.color.brand')).accessibilityLevel('no')"), /\[F1\]/],
       ['chip', (t) => t.replace(".colorFilter($r('app.color.desktop_state_business_primary'))", ''), /\[F2\]/],

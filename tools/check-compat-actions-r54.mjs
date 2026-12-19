@@ -597,9 +597,19 @@ function validateStatic(src, problems) {
   const textareaCtl = sliceBetween(view, 'private TextareaControl() {', '\n  @Builder\n  private SliderControl()');
   const selectCtl = sliceBetween(view, 'private SelectControl() {', 'private TextInputControl() {');
   for (const field of [textInputCtl, textareaCtl, selectCtl]) {
-    check(field.includes('app.color.desktop_surface_layer3') &&
+    check((field === selectCtl ? field.includes(".backgroundColor(this.controlFill('select'))") :
+      field.includes('app.color.desktop_surface_layer3')) &&
       field.includes(".fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))"),
     '[FIELDS]', '插件字段底色或禁用文字色偏离 WebUI');
+  }
+  for (const [control, method] of [['select', 'SelectControl'], ['button', 'ButtonContent'],
+    ['link', 'LinkContent'], ['retry', 'ErrorContent'], ['openOriginal', 'ErrorContent']]) {
+    const body = sliceBetween(view, 'private ' + method + '() {', '\n  }');
+    check(body.includes(".backgroundColor(this.controlFill('" + control + "'))") &&
+      body.includes("this.hoverControl('" + control + "', inside)") &&
+      body.includes('.stateEffect(false).hoverEffect(HoverEffect.None)') &&
+      (control !== 'link' || body.includes('this.onLinkTouch(event.type)')),
+    '[POINTER]', control + ' 缺交互状态绑定');
   }
   check(selectCtl.includes(".width('50%')") && selectCtl.lastIndexOf('.borderRadius(Radius.M)') > selectCtl.indexOf('.systemMaterial('),
     '[FIELDS]', '选择框须约束内容宽度并保留圆角');
@@ -797,6 +807,9 @@ class SurfaceHarness {
     this.controllerAttached = true;
     this.origin = 'https://example.test';
     this.mode = 'settings';
+    this.compatSubscribeToken = 4;
+    this.compatSubscribeGeneration = 2;
+    this.compatShadowGeneration = 2;
     this.compatSubscribeSurfaceId = 'compat:dev';
     this.compatShadowSurfaceId = 'compat:dev';
     this.revision = 3;
@@ -992,11 +1005,60 @@ async function testEditRejection(src, core) {
   assert.equal(surface.jsCalls.length, calls);
 }
 
+function testControlStates(source) {
+  const methods = ['controlFill', 'hoverControl', 'onLinkTouch']
+    .map(name => extractMethod(source, 'private ' + name + '(')).join('\n');
+  const TouchType = { Down: 0, Move: 1, Up: 2, Cancel: 3 };
+  const View = vm.runInNewContext(sanitizeTs('(class View { ' + methods + ' })'),
+    { $r: name => name.slice('app.color.'.length), Color: { Transparent: 'clear' }, TouchType });
+  const view = new View();
+  const slot = view.slot = { semantic: 'secondary', isEditable() { return !this.disabled && !this.readOnly && !this.loading; } };
+  for (const name of ['button', 'link', 'select', 'retry', 'openOriginal']) {
+    const idle = name === 'select' ? 'desktop_surface_layer3' : 'clear';
+    assert.equal(view.controlFill(name), idle);
+    view.hoverControl(name, true);
+    assert.equal(view.controlFill(name), 'desktop_surface_hover');
+    for (const flag of ['disabled', 'readOnly', 'loading']) {
+      slot[flag] = true;
+      assert.equal(view.controlFill(name), idle);
+      slot[flag] = false;
+    }
+    view.hoverControl(name, false);
+    assert.equal(view.controlFill(name), idle);
+  }
+  slot.semantic = 'primary';
+  view.hoverControl('button', true);
+  assert.equal(view.controlFill('button'), 'desktop_approval_primary_hover');
+  slot.disabled = true;
+  assert.equal(view.controlFill('button'), 'desktop_action_fill');
+  view.hoverControl('link', true);
+  slot.disabled = false;
+  assert.equal(view.controlFill('link'), 'clear');
+  view.hoverControl('retry', true);
+  view.hoverControl('openOriginal', true);
+  view.hoverControl('retry', false);
+  assert.equal(view.controlFill('openOriginal'), 'desktop_surface_hover');
+  assert.equal(view.controlFill('retry'), 'clear');
+  view.hoverControl('link', true);
+  for (const end of [TouchType.Up, TouchType.Cancel]) {
+    view.onLinkTouch(TouchType.Down);
+    view.onLinkTouch(TouchType.Move);
+    assert.equal(view.controlFill('link'), 'desktop_surface_active');
+    view.onLinkTouch(end);
+    assert.equal(view.controlFill('link'), 'desktop_surface_hover');
+  }
+}
+
 async function validateDynamic(src, problems) {
   const push = (tag, msg) => { problems.push(`${tag} ${msg}`); };
   const core = loadCore(src.coordinator, src.protocol);
   const { coord, protocol } = core;
 
+  try {
+    testControlStates(src.view);
+  } catch (error) {
+    push('[POINTER]', error.message);
+  }
   try {
     await testEditRejection(src, core);
   } catch (error) {
@@ -1248,6 +1310,28 @@ async function validateDynamic(src, problems) {
     await tick();
     if (shReject.fallbacks[0] !== 'action-rejected') { push('[FALLBACK]', 'runJavaScript reject 未触发 action-rejected 回退'); }
 
+    // A reused WebView keeps its document epoch across plugin changes, including A → B → A.
+    for (const cause of ['token', 'surface', 'shadow', 'generation', 'resubscribe', 'unsubscribed', 'document']) {
+      for (const mode of ['reject', 'receipt']) {
+        const stale = new SurfaceHarness();
+        stale.failMode = mode;
+        stale.jsResults.push(JSON.stringify({ seq: 8, ok: false, accepted: false, reason: 'invalid-node' }));
+        let rejected = false;
+        stale.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 8, nodeId: 'btn1', type: 'click' },
+          () => { rejected = true; });
+        if (cause === 'token') stale.compatSubscribeToken += 2;
+        if (cause === 'surface') stale.compatSubscribeSurfaceId = 'compat:other';
+        if (cause === 'shadow') stale.compatShadowSurfaceId = 'compat:other';
+        if (cause === 'generation') stale.compatShadowGeneration++;
+        if (cause === 'resubscribe') stale.compatSubscribeGeneration++;
+        if (cause === 'unsubscribed') stale.compatSubscribed = false;
+        if (cause === 'document') stale.documentEpoch++;
+        await tick();
+        if (stale.jsCalls.length !== 1 || stale.fallbacks.length || rejected) {
+          push('[STALE]', 'retired action reached current mirror: ' + cause + '/' + mode);
+        }
+      }
+    }
     const shThrow = new SurfaceHarness();
     shThrow.failMode = 'throw';
     shThrow.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 7, nodeId: 'btn1', type: 'click' });
@@ -1443,6 +1527,21 @@ async function validate(src) {
 // ───────────────────────────── 自检变异 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
+  ['same-document-resubscribe', '[STALE]', s => {
+    s.surface = s.surface.replace('this.compatSubscribeToken === actionToken', 'true');
+  }],
+  ['stale-transport', '[STALE]', s => {
+    s.surface = s.surface.replace('if (!actionCurrent()) { return; }', 'if (!this.current(run, epoch)) { return; }');
+  }],
+  ['disabled-hover', '[POINTER]', s => {
+    s.view = s.view.replace('enabled && this.hoveredControl === control', 'this.hoveredControl === control');
+  }],
+  ['link-pressed', '[POINTER]', s => {
+    s.view = s.view.replace('desktop_surface_active', 'desktop_surface_hover');
+  }],
+  ['system-hover', '[POINTER]', s => {
+    s.view = s.view.replace('.stateEffect(false).hoverEffect(HoverEffect.None)', '.hoverEffect(HoverEffect.Auto)');
+  }],
   ['choice-stale-menu', '[INPUT]', s => {
     s.view = s.view.replace('this.slot.options !== options || ', '');
   }],

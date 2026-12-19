@@ -2,7 +2,7 @@
 /**
  * 门禁：工作区侧栏 hover / 文件夹激活图标 / 对话框窄屏宽度（2026-12-16 任务 V 第二轮）。
  *
- * 真源（dsh-core-0.3.0-rc.2+dshm.40）：
+ * 真源（dsh-core-0.3.0-rc.4+dshm.41）：
  *   · dsh-client-ui-workspace/src/client/rows/Rows.module.css
  *       :18-22 `.projectRow:hover` → `--dsw-alias-interactive-bg-hover`
  *       :354-359 `.projectRow.menuOpen` 同一 hover wash
@@ -28,6 +28,8 @@
  * 用法：node tools/check-workspace-tokens.mjs [--self-test]
  */
 import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +37,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const FILES = {
+  marquee: 'entry/src/main/ets/desktop/DesktopSidebarMarquee.ets',
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   baseColor: 'entry/src/main/resources/base/element/color.json',
   darkColor: 'entry/src/main/resources/dark/element/color.json',
@@ -113,12 +116,64 @@ function colorMap(text, problems, label) {
   return map;
 }
 
+// Replay the actual ArkTS handlers with a fake Scroll. No timers or render surface required.
+function verifyMarquee(source) {
+  const constants = source.slice(source.indexOf('const MIN_REVEAL'), source.indexOf('@Component'));
+  const methods = source.slice(source.indexOf('private activeChanged('), source.indexOf('@Builder'));
+  const Probe = runInNewContext(stripTypeScriptTypes(constants + '(class { ' + methods + ' })'),
+    { Curve: { Linear: 1 }, motionDuration: (ms, reduced) => reduced ? 0 : ms });
+  const probe = new Probe();
+  let reduced = false;
+  const calls = [];
+  probe.getUIContext = () => ({ getHostContext: () => reduced });
+  probe.scroller = { scrollTo: options => calls.push(options), currentOffset: () => ({ xOffset: 12 }) };
+  probe.active = true;
+  probe.contentWidth = 108;
+  probe.viewportWidth = 0;
+  probe.start();
+  probe.viewportWidth = 100;
+  probe.start();
+  assert.equal(calls.length, 0);
+  probe.contentWidth = 109;
+  probe.start();
+  assert.equal(calls[0].animation.duration, 300);
+  probe.contentWidth = 130;
+  probe.start();
+  probe.start();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].animation.duration, 600);
+  probe.viewportWidth = 126;
+  probe.start();
+  assert.equal(calls[2].xOffset, 0);
+  assert.equal(probe.travelling, false);
+  reduced = true;
+  probe.viewportWidth = 100;
+  probe.start();
+  assert.equal(calls[3].xOffset, 30);
+  assert.equal(calls[3].animation.duration, 0);
+  probe.active = false;
+  probe.activeChanged();
+  assert.equal(probe.travelling, false);
+  assert.equal(probe.applied, 0);
+  assert.ok(source.includes('fadingEdgeLength: LengthMetrics.vp(12)'));
+}
+
 export function judge(sources) {
   const problems = [];
   const { workspace } = sources;
   if (!workspace) {
     problems.push('✗ 缺少 DesktopWorkspace.ets');
     return problems;
+  }
+
+  try { verifyMarquee(sources.marquee); } catch (e) { problems.push('✗ 侧栏标题滚动偏离 Marquee.tsx 或 CSS ' + e.message); }
+  for (const state of ["this.panel === 'plugins'", "this.panel === 'plugin-panels'", "this.panel === 'schedule'", 'this.sidebarPanelMenuOpen']) {
+    if (!workspace.includes(".backgroundColor(" + state + " ? $r('app.color.desktop_surface_hover') :")) {
+      problems.push('✗ 侧栏面板激活或菜单展开底色偏离 SidebarRoot.module.css ' + state);
+    }
+  }
+  if (!workspace.includes("tone: archived ? $r('app.color.desktop_surface_label_caption') : $r('app.color.desktop_surface_label_primary')")) {
+    problems.push('✗ 会话标题归档色偏离 Rows.module.css');
   }
 
   // ---- 令牌值与 base/dark 对称 ----
@@ -187,12 +242,12 @@ export function judge(sources) {
     }
   }
 
-  // ---- 会话行有意取舍不回退：选中实底 workspace_selection，hover 半透明 wash ----
-  const sessionFill = '.backgroundColor(this.sessionId === session.id || this.seedRowSelected(session.id) ?\n' +
-    '      $r(\'app.color.workspace_selection\') : this.sessionRowHighlighted(session.id) ?\n' +
-    '      $r(\'app.color.desktop_surface_hover\') : Color.Transparent)';
+  // Rows.module.css .sessionRow.selected / .menuOpen 与 hover 共享半透明底色。
+  const sessionFill = '.backgroundColor(this.sessionId === session.id || this.seedRowSelected(session.id) ||\n' +
+    '      this.sessionRowHighlighted(session.id) ?\n' +
+    "      $r('app.color.desktop_surface_hover') : Color.Transparent)";
   if (!workspace.includes(sessionFill)) {
-    problems.push('✗ 会话行选中实底 / hover wash 两态被改动（SessionRow 有意取舍不得回退）');
+    problems.push('✗ 会话行选中、展开菜单和悬停未共享 WebUI 半透明底色');
   }
 
   // ---- 会话未读/失败点：WebUI StateDot.module.css:25-27 error 态取 state-error-primary ----
@@ -314,6 +369,9 @@ function setToken(text, name, value) {
 
 export function selfTest(sources) {
   const arms = [
+    ['短溢出误滚动', () => mutate(sources, 'marquee', 'distance <= MIN_REVEAL', 'distance < MIN_REVEAL')],
+    ['滚动速率偏移', () => mutate(sources, 'marquee', 'number = 0.03;', 'number = 0.036;')],
+    ['面板选中误用实底', () => mutate(sources, 'workspace', "this.panel === 'plugins' ? $r('app.color.desktop_surface_hover')", "this.panel === 'plugins' ? $r('app.color.workspace_selection')")],
     ['工作区行 hover 回不透明选中底', () => mutate(sources, 'workspace',
       ".backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
       ".backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.workspace_selection') : Color.Transparent)")],
@@ -338,9 +396,9 @@ export function selfTest(sources) {
     ['Shortcut 面板宽度回退 -32', () => mutate(sources, 'workspace',
       'panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 48))',
       'panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 32))')],
-    ['会话行选中实底被改回 hover wash', () => mutate(sources, 'workspace',
-      "$r('app.color.workspace_selection') : this.sessionRowHighlighted(session.id) ?",
-      "$r('app.color.desktop_surface_hover') : this.sessionRowHighlighted(session.id) ?")],
+    ['会话行选中回退到实底', () => mutate(sources, 'workspace',
+      "this.sessionRowHighlighted(session.id) ?\n      $r('app.color.desktop_surface_hover')",
+      "this.sessionRowHighlighted(session.id) ?\n      $r('app.color.workspace_selection')")],
     ['工作区行丢失键盘焦点臂', () => mutate(sources, 'workspace',
       'return this.hoveredWorkspaceRow === id || pressed || this.focusedWorkspaceRow === id ||',
       'return this.hoveredWorkspaceRow === id || pressed ||')],

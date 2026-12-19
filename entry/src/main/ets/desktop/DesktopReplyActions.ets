@@ -1,7 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { FeedbackRow, Fs, Radius } from 'appstate';
-import { copyText, shareText } from 'platform';
+import { copyText, shareText, motionDuration } from 'platform';
+import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import { DesktopRating, DesktopRatingFailure } from './DesktopFeedback';
 import { DesktopReplyMedia, desktopReplyMediaText } from './DesktopReplyMedia';
 import { DesktopChatUsageTurn } from './DesktopChatUsage';
@@ -14,6 +15,7 @@ import { desktopMessageChromeCopy, desktopMessageClockText, observeDesktopMessag
 
 @Component
 export struct DesktopReplyActions {
+  @Prop bodySize: number = 14;
   @Prop contentMaxWidth: number = 712;
   @Prop @Watch('observeMedia') messageId: string = '';
   @Prop @Watch('observeMedia') scopeId: string = '';
@@ -205,7 +207,7 @@ export struct DesktopReplyActions {
 
   private revealed(): boolean {
     return !this.revealOnHover || this.messageHovered || this.barHovered || this.focusDepth > 0 ||
-      this.usageFocused || this.copied;
+      this.usageFocused || this.copied || this.reading;
   }
 
   private noteFocus(focused: boolean): void {
@@ -216,13 +218,17 @@ export struct DesktopReplyActions {
     }
   }
 
-  /**
-   * WebUI 的 .action:hover 底色是 --dsw-alias-interactive-bg-hover（MessageIconActions.module.css:90-93）；
-   * 原生暂无该 token，按审计 H-2 复用同族最接近的 workspace_selection。
-   */
+  private actionHovered(id: string): boolean {
+    if (this.hoveredAction !== id) { return false; }
+    if (id === 'fork') { return this.canFork && !this.forking; }
+    if (id === 'read') { return this.readEnabled(); }
+    if (id === 'share') { return this.shareEnabled(); }
+    if (id === 'desktopReplyLike' || id === 'desktopReplyDislike') { return this.rateEnabled(); }
+    return true;
+  }
+
   private actionBackground(id: string): ResourceColor {
-    if (this.hoveredAction !== id) { return Color.Transparent; }
-    return $r('app.color.workspace_selection');
+    return this.actionHovered(id) ? $r('app.color.desktop_surface_hover') : Color.Transparent;
   }
 
   private rateEnabled(): boolean {
@@ -239,7 +245,7 @@ export struct DesktopReplyActions {
 
   /** WebUI `.action` 前景 label-tertiary，悬停升到 label-secondary；已选评分 `[data-active]` 保持 tertiary。 */
   private iconColor(actionId: string, active: boolean): ResourceColor {
-    if (!active && this.hoveredAction === actionId) { return $r('app.color.desktop_surface_label_secondary'); }
+    if (!active && this.actionHovered(actionId)) { return $r('app.color.desktop_surface_label_secondary'); }
     return $r('app.color.desktop_surface_label_tertiary');
   }
 
@@ -316,7 +322,7 @@ export struct DesktopReplyActions {
   @Builder
   private Icon(resource: Resource, actionId: string, active: boolean) {
     // WebUI 的 .action 前景是 label-tertiary，悬停升到 label-secondary（MessageIconActions.module.css:63-68 / 90-93）。
-    Image(resource).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
+    Image(resource).width(this.bodySize + 2).height(this.bodySize + 2).supportSvg2(true).draggable(false).accessibilityLevel('no')
       .colorFilter(this.iconColor(actionId, active))
   }
 
@@ -324,7 +330,7 @@ export struct DesktopReplyActions {
   private Rate(rating: DesktopRating, icon: Resource, activeIcon: Resource, label: Resource, keyPrefix: string) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       this.Icon(this.selected(rating) ? activeIcon : icon, keyPrefix, this.selected(rating))
-    }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(this.rateEnabled()).focusOnTouch(false).focusBox(desktopFocusBox())
+    }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).enabled(this.rateEnabled()).focusOnTouch(false).focusBox(desktopFocusBox())
       // MessageFeedbackActions.module.css:32-35 `.action:disabled { opacity: 0.4 }`，不依赖系统默认禁用透明度。
       .opacity(this.rateEnabled() ? 1 : 0.4)
       .key(keyPrefix + (this.selected(rating) ? 'Active-' : '-') + this.messageId)
@@ -345,7 +351,7 @@ export struct DesktopReplyActions {
     Row({ space: 8 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'), 'copy', false)
-      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
+      }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
         .key('desktopReplyCopy-' + this.messageId).accessibilityText(this.copyLabel())
         .backgroundColor(this.actionBackground('copy'))
         .onFocus((): void => { this.noteFocus(true); })
@@ -365,11 +371,11 @@ export struct DesktopReplyActions {
       if (this.forkAllowed) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Icon($r('app.media.dsh_session_branch_outline'), 'fork', false)
-        }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
+        }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
           .enabled(!this.forking).key('desktopReplyFork-' + this.messageId)
           .opacity(this.canFork && !this.forking ? 1 : 0.4)
           // WebUI 的 [data-unavailable]（透明度 0.4）悬停时不换底色（MessageIconActions.module.css:97）。
-          .backgroundColor(this.canFork && !this.forking ? this.actionBackground('fork') : Color.Transparent)
+          .backgroundColor(this.actionBackground('fork'))
           .accessibilityText(this.forkHintText())
           .onHover((hovered: boolean): void => {
             this.noteActionHover('fork', hovered && this.canFork && !this.forking);
@@ -386,7 +392,7 @@ export struct DesktopReplyActions {
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon(this.reading ? $r('app.media.dsh_cordis_stop_fill') : $r('app.media.dsh_reply_read_aloud'), 'read', false)
-      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
+      }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
         .enabled(this.readEnabled())
         .opacity(this.readEnabled() ? 1 : 0.4)
         .key('desktopReplyReadAloud-' + this.messageId)
@@ -398,7 +404,7 @@ export struct DesktopReplyActions {
         .onClick((): void => { this.toggleReading(); }).hoverEffect(HoverEffect.None)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon($r('app.media.dsh_reply_share'), 'share', false)
-      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
+      }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
         .enabled(this.shareEnabled())
         .opacity(this.shareEnabled() ? 1 : 0.4)
         .key('desktopReplyShare-' + this.messageId)
@@ -412,7 +418,7 @@ export struct DesktopReplyActions {
         this.turn >= 0 && this.endSeq >= 0) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Icon($r('app.media.dsh_plugin_pinwheel_outline'), 'originalActions', false)
-        }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
+        }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
           .key('desktopReplyOriginalActions-' + this.messageId)
           .backgroundColor(this.actionBackground('originalActions'))
           .accessibilityText($r('app.string.desktop_native_plugin_assistant_actions_title'))
@@ -431,13 +437,16 @@ export struct DesktopReplyActions {
       }
       if (this.clock() !== '') {
         Text(this.clock()).key('desktopReplyTime-' + this.messageId)
-          .fontSize(Fs.CAPTION).lineHeight(24).fontColor($r('sys.color.font_tertiary')).margin({ left: 8 })
+          .fontSize(desktopSecondaryFontSize(this.bodySize) - 1).lineHeight(24 + desktopContentFontDelta(this.bodySize))
+          .fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ left: 8 }).maxLines(1)
       }
-    }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth })
+    }.opacity(this.revealed() ? 1 : 0)
+      .animation({ duration: this.revealOnHover ? motionDuration(80, this.getUIContext().getHostContext()) : 0,
+        curve: Curve.Ease })
+      .width('100%').constraintSize({ maxWidth: this.contentMaxWidth })
       .margin({ left: -6 })
       .onHover((hovered: boolean): void => {
         this.barHovered = hovered;
       })
-      .opacity(this.revealed() ? 1 : 0)
   }
 }

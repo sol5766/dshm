@@ -1044,11 +1044,11 @@ export struct DesktopConversationPane {
   private readonly composerBarModifier: CommonModifier = new CommonModifier();
   private readonly composerAddMaterial = composerButtonMaterial($r('app.color.composer_selector_fill'));
   /**
-   * tabBar 形态下的加号 hover 材质：WebUI 的 `.add:hover` 走**实色**档
+   * `.add:hover` 走**实色**档
    * `interactive-bg-hover-solid`（InputBar.module.css:347-351），而 tabBar 形态把加号的底色
-   * 换成了沉浸材质（`systemMaterial`），单靠 `backgroundColor` 盖不上去——只能换材质 tint。
-   */
+   * 换成了沉浸材质（`systemMaterial`），单靠 `backgroundColor` 盖不上去——只能换材质 tint。 */
   private readonly composerAddMaterialHover = composerButtonMaterial($r('app.color.desktop_surface_hover_solid'));
+  private readonly composerSendMaterialHover = composerButtonMaterial($r('app.color.desktop_composer_submit_hover'));
   private readonly composerSendMaterial = composerButtonMaterial($r('app.color.desktop_state_business_primary'));
   @State private outlineItems: DesktopTurnOutlineItem[] = [];
   @State private outlineActiveTurn: number = -1;
@@ -6036,7 +6036,7 @@ export struct DesktopConversationPane {
       // WebUI 的 turn 尾部栈 gap 是 16px（TurnTailNodeView.module.css:1-5 的 .root）。
       Column({ space: 16 }) {
         DesktopReplyActions({ messageId: item.replyTail.messageId, scopeId: this.snapshot?.sessionId ?? '',
-          contentMaxWidth: this.transcriptContentWidth(), replyMedia: this.replyMedia,
+          contentMaxWidth: this.transcriptContentWidth(), replyMedia: this.replyMedia, bodySize: this.typography.textSize,
           text: desktopHideActionCardFences(item.replyTail.text),
           timestamp: item.replyTail.responseTime, feedbackRows: this.snapshot?.feedbackRows ?? [],
           feedbackLoadFailed: this.snapshot?.feedbackLoadFailed === true,
@@ -6877,6 +6877,10 @@ export struct DesktopConversationPane {
     return !(this.canContinue() || (this.hasDraft() && this.snapshot?.loading === false));
   }
 
+  private primaryHovered(): boolean {
+    return this.hoverPointer && this.hoveredControl === 'composerSubmit' && !this.primaryDisabled();
+  }
+
   private primaryShowsDisabledStyle(): boolean {
     return !this.promptSending() && this.primaryDisabled();
   }
@@ -6911,11 +6915,12 @@ export struct DesktopConversationPane {
       // 系统 Highlight 是灰档，两套主题都不等于这个值，改成受控实色铺底（2026-12-14）。
       .hoverEffect(HoverEffect.None)
       .backgroundColor(inTabBar && this.composerAddMaterial !== undefined ?
-        Color.Transparent : (this.hoverPointer && this.hoveredControl === 'composerAdd' ?
+        Color.Transparent : (this.hoverPointer && this.hoveredControl === 'composerAdd' && this.composerCommandsAvailable() ?
           $r('app.color.desktop_surface_hover_solid') : $r('app.color.composer_selector_fill')))
       .onHover((hovered: boolean): void => { this.controlHover('composerAdd', hovered); })
-      .systemMaterial(inTabBar ? (this.hoverPointer && this.hoveredControl === 'composerAdd' &&
+      .systemMaterial(inTabBar ? (this.hoverPointer && this.hoveredControl === 'composerAdd' && this.composerCommandsAvailable() &&
         this.composerAddMaterialHover !== undefined ? this.composerAddMaterialHover : this.composerAddMaterial) : undefined)
+      .opacity(this.composerCommandsAvailable() ? 1 : 0.5)
       .enabled(this.composerCommandsAvailable()).key('desktopComposerCommands')
       .accessibilityText($r('app.string.desktop_composer_commands'))
       .accessibilitySelected(this.launcherPopupOpen())
@@ -6949,7 +6954,7 @@ export struct DesktopConversationPane {
           // 权限药丸的 hover 在 WebUI 是半透明 `interactive-bg-hover`
           // （PermissionSelect.module.css:23-27 `.trigger:hover`），触发器本体底色透明。
           .hoverEffect(HoverEffect.None)
-          .backgroundColor(this.hoverPointer && this.hoveredControl === 'composerPermission' ?
+          .backgroundColor(this.hoverPointer && this.hoveredControl === 'composerPermission' && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => { this.controlHover('composerPermission', hovered); })
           .padding(this.composerPermissionPadding()).constraintSize({ maxWidth: this.composerPermissionMaxWidth() })
@@ -7248,19 +7253,17 @@ export struct DesktopConversationPane {
                   }
                 }
                 .key('desktopComposerSubmit').width(32).height(32)
-                // WebUI 的发送钮 hover 是 `--dsw-alias-button-info-hover`（InputBar.module.css:415-419）：
-                // 亮档 deepseek-400 #7AAAFF / 暗档 deepseek-500 #4176E6。系统 Highlight 是灰档，
-                // 会把品牌蓝压灰，所以与加号/权限/hero 一样在**非沉浸分支**改成受控铺底；
-                // tabBar 形态的沉浸材质（品牌 tint）保持原样，不随 hover 换材质。
-                // WebUI InputBar.module.css:392-424：`.primary` 恒为 `button-info-fill`（品牌蓝）+ `label-on-color` 图标，
-// 禁用只加整钮 `opacity: .4`（不换灰底）；`:428-430` sending 分支不计 disabled 淡化，保持不透明。
+                // InputBar.module.css .primary 的两个品牌色同时用于实底与沉浸材质。
+                // sending 保持正常亮度，但禁用期间不响应悬停。
                 .hoverEffect(HoverEffect.None)
                 .backgroundColor(inTabBar && this.composerSendMaterial !== undefined && !this.primaryShowsDisabledStyle() ? Color.Transparent :
-                  (this.hoverPointer && this.hoveredControl === 'composerSubmit' && !this.primaryShowsDisabledStyle() ?
+                  (this.primaryHovered() ?
                     $r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')))
-                .opacity(this.primaryShowsDisabledStyle() && !this.promptSending() ? 0.4 : 1)
+                .opacity(this.primaryShowsDisabledStyle() ? 0.4 : 1)
                 .onHover((hovered: boolean): void => { this.controlHover('composerSubmit', hovered); })
-                .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ? this.composerSendMaterial : undefined)
+                .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ?
+                  (this.primaryHovered() && this.composerSendMaterialHover !== undefined ?
+                    this.composerSendMaterialHover : this.composerSendMaterial) : undefined)
                 .focusOnTouch(false).focusBox(desktopFocusBox())
                 .accessibilityText(this.primaryStops() ? $r('app.string.desktop_chat_stop') :
                   this.promptSending() ? $r('app.string.desktop_composer_sending') :
