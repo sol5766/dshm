@@ -627,10 +627,13 @@ export struct CompatNodeView {
       })
   }
 
+  private displayedSliderValue(): number {
+    return this.pending && this.pendingRevision === this.slot.editRevision ? this.sliderDraft : this.slot.numberValue;
+  }
+
   @Builder
   private SliderControl() {
-    Slider({ value: this.pending && this.pendingRevision === this.slot.editRevision ?
-      this.sliderDraft : this.slot.numberValue, min: this.slot.min, max: this.slot.max, step: this.slot.step })
+    Slider({ value: this.displayedSliderValue(), min: this.slot.min, max: this.slot.max, step: this.slot.step })
       .width(160)
       .enabled(this.slot.isEditable())
       .accessibilityText(this.slot.label)
@@ -640,6 +643,8 @@ export struct CompatNodeView {
           return;
         }
         if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+          // 单次点按可能依次报告 Click 和 End。只提交一次，拒绝后仍可重试。
+          if (value === this.displayedSliderValue()) { return; }
           this.sliderDraft = value;
           this.pendingRevision = ++this.slot.editRevision;
           this.pending = true;

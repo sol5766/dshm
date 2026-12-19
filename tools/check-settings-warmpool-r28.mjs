@@ -12,10 +12,14 @@
  * `--self-test` 会逐项注入旧行为 / 回归变异，要求门禁全部判红。
  */
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const INDEX = 'entry/src/main/ets/pages/IndexContent.ets';
 const WORKSPACE = 'entry/src/main/ets/pages/DesktopWorkspace.ets';
 const PANE = 'entry/src/main/ets/view/SettingsPane.ets';
 const SURFACE = 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets';
@@ -138,6 +142,44 @@ function modelLifecycle() {
   return { ok: true, reason: 'ok' };
 }
 
+/** 回放真实窗口归属判断和设置页的关闭、复用、再关闭。 */
+function replayWarmClose(source, pool) {
+  assert.match(source, /@StorageProp\('dshSettingsSurfacePoolCommand'\)\s+@Watch\('resumePooledSettings'\)\s+private settingsPoolCommand:/);
+  const pick = (src, name, indent) => {
+    const start = src.indexOf(name);
+    assert(start >= 0, name);
+    const end = src.indexOf('\n' + indent + '}', start);
+    assert(end > start, name);
+    return src.slice(start, end + indent.length + 2);
+  };
+  const methods = ['pageShown', 'closeDesktopSettings', 'resumePooledSettings']
+    .map(name => pick(source, 'private ' + name + '(', '  ')).join('\n');
+  const helpers = ['settingsSurfacePoolOwnerToken', 'parseSettingsSurfacePoolCommand']
+    .map(name => pick(pool, 'function ' + name + '(', '')).join('\n');
+  const Page = runInNewContext(stripTypeScriptTypes(helpers + '\n(class Page { ' + methods + ' })'));
+  let closes = 0;
+  const page = Object.assign(new Page(), {
+    desktopSettingsEntry: true, desktopSettingsVisible: true,
+    getUIContext: () => ({ getWindowName: () => 'host-a' }),
+    onCloseSettings: () => { closes++; }, resetShortcutChord() {}, reloadDesktopShortcutKeys() {}
+  });
+  const issue = signal => { page.settingsPoolCommand = signal; page.resumePooledSettings(); };
+  for (let i = 1; i <= 3; i++) {
+    page.closeDesktopSettings();
+    page.closeDesktopSettings();
+    assert.equal(closes, i, 'each warm opening must accept exactly one close');
+    issue('host-b|1|settings.general');
+    issue('host-a|0|settings.general');
+    assert.equal(page.desktopSettingsVisible, false, 'foreign or invalid signal resumed settings');
+    issue('host-a|' + i + '|settings.general');
+    assert.equal(page.desktopSettingsVisible, true, 'same-section reuse must restore the settings page');
+  }
+  page.desktopSettingsEntry = false;
+  page.desktopSettingsVisible = false;
+  issue('host-a|4|settings.general');
+  assert.equal(page.desktopSettingsVisible, false);
+}
+
 /** 对给定源码集合做 R28-1 门禁校验，返回错误列表。 */
 function verify(sources) {
   const errors = [];
@@ -146,6 +188,8 @@ function verify(sources) {
   const pane = sources[PANE];
   const surf = sources[SURFACE];
   const pool = sources[POOL];
+  try { replayWarmClose(sources[INDEX], pool); }
+  catch (e) { errors.push('warm close: ' + e.message.slice(0, 125)); }
 
   // ---- 1. 保活池 helper ----
   need(pool.length > 0, 'missing DesktopSettingsSurfacePool.ets');
@@ -333,6 +377,7 @@ function verify(sources) {
 function loadSources() {
   return {
     [WORKSPACE]: read(WORKSPACE),
+    [INDEX]: read(INDEX),
     [PANE]: read(PANE),
     [SURFACE]: read(SURFACE),
     [POOL]: read(POOL),
@@ -366,6 +411,10 @@ function selfTest() {
     process.exit(1);
   }
   const mutations = [
+    { name: '暖重开未恢复可见性', run: () => mutate(real, INDEX, s =>
+      replaceOnce(s, '    this.pageShown();\n  }', '    return;\n  }')) },
+    { name: '错误窗口认领重开命令', run: () => mutate(real, INDEX, s =>
+      replaceOnce(s, 'parseSettingsSurfacePoolCommand(this.settingsPoolCommand, owner)', "parseSettingsSurfacePoolCommand(this.settingsPoolCommand, 'host-b')")) },
     {
       name: '旧关闭即销毁（settingsDismissed 无条件 dispose）',
       run: () => mutate(real, WORKSPACE, (s) => {

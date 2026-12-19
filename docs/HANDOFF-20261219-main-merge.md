@@ -152,3 +152,11 @@
 - 平板实际使用随包 subagent-model-selection-settings 的空 allowedModels 草稿，新增后复制，给第一项 provider 设置临时标记并下移，核对第二项出现标记；删除第一项后标记回到首位。放弃后恢复空数组，保存禁用，已退出设置回到原生工作台。未向 Host 提交、启用或执行任何模型配置。Providers 的 JSON 编辑器此前也已取消。
 - QA 覆盖安装成功，home 指纹未变，设备运行目录内 R82 两个插件脚本与打包内容哈希一致。未在第三方真机页面找到标准滑块，R82 滑块仍是离线回放。用户暂时无法转动设备，未继续旋转操作。
 - ArkTS 1 文件 0 错误、105 条警告。default、tablet 调试构建及三产品 HAP 核对通过。全量 760/762，PC 工具链和发布签名两项摘要与 R82 一致。证据位于本机 dist/acceptance/20261219-r83/，包含 draft-later.log、fixed-input-9.log、discard-after.log、array-*.log、replay.json。
+
+## R84 滑块、整页回退与暖重开（2026-12-19）
+
+- 仅在隔离 QA 应用中使用自建本地样本 @local/compat-fixture-r84，使用 React 控件及内存状态，不访问网络或用户数据。通过插件页正常导入，核对了四个文件的哈希。验证结束用插件页停用并移除了这个样本，重启后核对测试分区已消失，Hooks 显示 0 条且可编辑，DevEco Code 显示登录入口，原生镜像 ready。没有卸载应用、清数据或改动原有插件。测试源目录仍留在 QA 私有 files/plugin-imports/compat-fixture-r84，不随仓库提交。
+- 修复前单击 0.75 产生两个 edit。修复后，以当前显示值去重，0.25 → 0.75 只产生一个 edit、一次成功回执和一条双节点 patch。页面临时加入 canvas 后返回 unsupported 整页 Web，移除后新树恢复原生 Slider，两次切换及暖重开后数值均为 0.75。可复核本机 dist/acceptance/20261219-r84/ 的 value-events.log、fixed-events.log、fixed-web.log、fixed-native.log 和 warm.log。
+- 复用时设置页原先仍被标记为不可见，第二次关闭失效。现在只响应所属窗口的有效复用命令，恢复页面可见性和快捷键。列表尺寸未变也会按新命令重新定位，不复放旧命令。真机连续三次关闭，复用两次都能看到选中的通用分区。见 verified/close-cycles.log。
+- 首次安装样本后出现一次 ArkWeb 导航中止。认证 200，但页面没有开始加载，完整 Web 回退也超时。重启 QA 应用后恢复。宿主启动日志未显示此前发生过进程重启，无法确认根因。另一次冷启 page.begin 6786 ms、8000 ms 超时，完整页面随后接管成功。移除测试插件后重启实测 page.begin 1741 ms、ready 2355 ms。不能保证所有冷启动均在 8 秒内完成。详见 DshLiteTiming-initial.log 和 verified/ 下的 DshLiteTiming.log、after-cleanup-timing.log。
+- ArkTS 3 个文件 0 错误、637 条警告。R54 27 个变异、R28 17 个变异及导航重开回放通过。default 和 tablet 调试构建及三产品 HAP 检查通过。中间回放的 office-transfer 重命名失败单独重跑三次均通过；最终全量回放 760/762，两项 PC 环境问题与 R83 相同。详见 verified/replay.json。物理旋转按用户回复暂缓。

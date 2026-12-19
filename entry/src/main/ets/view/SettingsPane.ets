@@ -1261,6 +1261,12 @@ export struct SettingsPane {
       parseSettingsSurfacePoolCommand(this.poolCommandSignal, this.settingsPoolOwner());
     if (command === undefined || command.serial <= this.poolCommandAppliedSerial) { return; }
     this.poolCommandAppliedSerial = command.serial;
+    // 复用可能保留上次滚动位置且尺寸不变，不能等 onAreaChange 再定位。
+    const index: number = this.sections.findIndex((item: PanelDescriptor): boolean => item.id === command.section);
+    const target: number = this.desktopNavRowIndex(command.section, index);
+    if (target >= 0) {
+      this.desktopNavScroller.scrollToIndex(target, false, ScrollAlign.AUTO);
+    }
     if (command.section === this.section) { return; }
     this.notePluginSectionSelected(command.section);
     this.onSelectSection(command.section);

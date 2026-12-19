@@ -33,6 +33,7 @@ import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults'
 import { desktopPiAiReasoningLabel } from '../desktop/DesktopPiAiReasoning';
 import { isDesktopPiAiCatalogRoute } from '../desktop/DesktopPiAiInheritance';
 import { DESKTOP_NATIVE_PLUGIN_SECTION } from '../desktop/DesktopNativePluginSurface';
+import { parseSettingsSurfacePoolCommand, settingsSurfacePoolOwnerToken } from '../desktop/DesktopSettingsSurfacePool';
 import { desktopSettingsLocaleRouteUrl } from '../desktop/DesktopSettingsLite';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 import type { SettingsNamespaceState, SettingsPathWrite } from 'appstate';
@@ -419,6 +420,7 @@ export struct IndexContent {
   @StorageProp('dshHostLaunchUrl') @Watch('connectDesktopSettings') private desktopHostUrl: string = '';
   @State private desktopSettingsEntry: boolean = false;
   @State private desktopSettingsVisible: boolean = false;
+  @StorageProp('dshSettingsSurfacePoolCommand') @Watch('resumePooledSettings') private settingsPoolCommand: string = '';
   @State private settingsCloseHovered: boolean = false;
   /** R32-5 #5：设置 header「在 WebUI 打开」自绘 hover wash（对齐 WebUI `interactive-bg-hover`）。 */
   @State private settingsOpenWebHovered: boolean = false;
@@ -1356,6 +1358,14 @@ export struct IndexContent {
         hub.refreshAgentPresets();
       }
     }
+  }
+
+  // 暖复用不会重新触发 aboutToAppear，重开同一分区也不会触发切换回调。
+  private resumePooledSettings(): void {
+    if (!this.desktopSettingsEntry || this.desktopSettingsVisible || this.pageLifecycle !== undefined) { return; }
+    const owner: string = settingsSurfacePoolOwnerToken(this.getUIContext().getWindowName());
+    if (parseSettingsSurfacePoolCommand(this.settingsPoolCommand, owner) === undefined) { return; }
+    this.pageShown();
   }
 
   private pageShown(): void {

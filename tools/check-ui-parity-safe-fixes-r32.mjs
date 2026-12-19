@@ -289,10 +289,10 @@ export function judge(data) {
 }
 
 function verifyNavResize(source) {
-  const methods = ['desktopNavPluginRowIndex', 'desktopNavSelectedIndex', 'alignNavRail']
+  const methods = ['desktopNavPluginRowIndex', 'desktopNavSelectedIndex', 'desktopNavRowIndex', 'alignNavRail', 'applySettingsPoolCommand']
     .map(name => slice(source, 'private ' + name + '(', '\n  }')).join('\n');
   const Nav = runInNewContext(stripTypeScriptTypes('(class Nav { ' + methods + ' })'),
-    { ScrollAlign: { AUTO: 'auto' } });
+    { ScrollAlign: { AUTO: 'auto' }, parseSettingsSurfacePoolCommand: signal => signal });
   const nav = new Nav();
   const calls = [];
   const rows = [{ id: 'first' }, { id: 'last' }];
@@ -318,7 +318,18 @@ function verifyNavResize(source) {
   nav.alignNavRail(false, 500);
   nav.section = 'plugin:missing';
   nav.alignNavRail(false, 500);
-  assert.deepEqual(calls, [3, 3, 3, 2, 2, 1].map(index => [index, false, 'auto']));
+  nav.settingsPoolOwner = () => 'owner';
+  nav.poolCommandAppliedSerial = 0;
+  nav.notePluginSectionSelected = () => {};
+  nav.onSelectSection = section => { nav.section = section; };
+  nav.poolCommandSignal = { serial: 1, section: 'general' };
+  nav.applySettingsPoolCommand();
+  nav.applySettingsPoolCommand();
+  nav.poolCommandSignal = { serial: 2, section: 'plugin:first' };
+  nav.applySettingsPoolCommand();
+  nav.poolCommandSignal = { serial: 3, section: 'plugin:first' };
+  nav.applySettingsPoolCommand();
+  assert.deepEqual(calls, [3, 3, 3, 2, 2, 1, 0, 3, 3].map(index => [index, false, 'auto']));
 }
 
 function selfTest(data) {

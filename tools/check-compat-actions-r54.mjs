@@ -891,6 +891,7 @@ async function testEditRejection(src, core) {
     accessibilityDescription() { return this; }, onChange(fn) { change = fn; }
   };
   const SliderView = vm.runInNewContext(sanitizeTs('(class SliderView { ' +
+    extractMethod(src.view, 'private displayedSliderValue(') + '\n' +
     extractMethod(src.view, 'private SliderControl(') + ' })'), {
     SliderChangeMode: { End: 1, Click: 2 },
     Slider: props => { displayed = props.value; return builder; }
@@ -904,7 +905,9 @@ async function testEditRejection(src, core) {
   change(0.5, 0);
   assert.equal(surface.jsCalls.length, beforeMoves, 'must not send intermediate slider positions');
   surface.jsResults.push(JSON.stringify({ ok: false, accepted: false, seq: mirror.outSeq + 1, reason: 'value-replaced' }));
+  change(0.75, 2);
   change(0.75, 1);
+  assert.equal(surface.jsCalls.length, beforeMoves + 1, 'one tap must not commit both click and end');
   slider.SliderControl();
   assert.equal(displayed, 0.75);
   await tick();
@@ -912,6 +915,7 @@ async function testEditRejection(src, core) {
   assert.equal(displayed, 0.25, 'rejected slider value must revert to the last snapshot');
   surface.jsResults.push(JSON.stringify({ ok: true, accepted: true, seq: mirror.outSeq + 1 }));
   change(0.5, 2);
+  change(0.5, 1);
   await tick();
   slider.SliderControl();
   assert.equal(displayed, 0.5);
@@ -920,6 +924,8 @@ async function testEditRejection(src, core) {
   slot.editRevision++;
   slider.SliderControl();
   assert.equal(displayed, 0.625, 'normalized value must retire local slider state');
+  change(0.625, 1);
+  assert.equal(surface.jsCalls.length, beforeMoves + 2, 'unchanged slider must not send events');
   const submit = (value, accepted) => {
     view.editing = true;
     view.onDraftChange(value);
@@ -1428,6 +1434,9 @@ const SELF_TEST_ARMS = [
   }],
   ['mirror-stale-diag-dropped', '[DIAG]', (s) => {
     s.mirror = s.mirror.replace("this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');", '');
+  }],
+  ['slider-duplicate-submit', '[INPUT]', (s) => {
+    s.view = s.view.replace('if (value === this.displayedSliderValue()) { return; }', '');
   }],
   ['slider-rejected-no-reset', '[INPUT]', (s) => {
     s.mirror = s.mirror.replace(" || typeof value === 'number') ? source", ") ? source");
