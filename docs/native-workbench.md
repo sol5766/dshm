@@ -1461,3 +1461,9 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **控制实验（R60 已记）**：回退 R58/R59 auth 两文件仍只显示原生精简设置，排除 auth 代码导致 C 未挂载。 
 - **新发现**：设备 `ps -ef` 看到两个陈旧 `sh -c hilog | grep ...` 进程已累计消耗 10–13 小时 CPU（来自早前诊断命令未退出），已 `kill`（61142/61145/62769/62772）；仍存在旧的 `com.dshm.dshmcompatqa` 进程。杀掉后 force-stop/start、重新走账号菜单→设置等待 15s，还是只显示原生精简分区（通用设置/模型/Agent预设/云同步/技能与命令），无 DevEco、无 DshLiteAuth/Timing/CompatShadow；插件页当前也未列出“已安装”第三方分区（可能同源于插件确认未完成）。 
 - **结论**：设备设置 C/第三方插件列表未恢复，根因不在 R58/R59 auth 代码；可能与设备上残留 host/plugin 状态、profile、插件兼容确认或更新的 QA build 状态有关。本轮未改业务代码/未提交新业务变更；下一轮需先恢复目标 QA app 的插件/设置状态或重新定位 host 插件列表失败日志，再做真机验证。 
+
+### 2026-12-19 第 62 轮（新目标第 12 轮，续一百四十一）：设备主机日志/插件恢复继续排查（无业务代码变更）
+
+- 从设备读取 `files/dshm-host.log`（20MB，最后写入 2026-12-19 10:45，末尾仍在 `LOOP-ALIVE`/`ACCEPT`，无新插件列表错误）；其时间停在 R58 安装前后，之后多次 force-stop/start 未更新该文件，疑似 host 未重新 boot 或日志句柄停更。 
+- 插件页刷新无“已安装”列表；杀陈旧 `hilog|grep` 后仍只显示内置/实验插件；设置仍只显示原生精简 6 分区、无 DevEco/C 日志。旧 `com.dshm.dshmcompatqa` 进程（CPU 48min）存在但 shell 无权 kill；`dshmstartupqa` 主进程正常在跑。 
+- 结论：目标 QA app 的 host/plugin 状态异常尚未恢复，业务 lite/auth/C 代码未改。下一轮应先恢复或干净重建目标 QA app 的 host/profile（保留数据规则），或在 host 日志中定位插件列表 RPC 失败；之后继续 R59/R60 真机验收。 
