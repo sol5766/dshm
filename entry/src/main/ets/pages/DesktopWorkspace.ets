@@ -240,7 +240,8 @@ import { desktopWorkspaceAppearance, desktopWorkspaceEnabled, saveDesktopWorkspa
   desktopWorkspaceLocalPublicationKey, desktopWorkspaceSelectionHost, DESKTOP_WORKSPACE_LOCAL_PUBLICATION,
   readDesktopSavedChildSelection, readDesktopWorkspaceSelection, saveDesktopWorkspaceSelection,
   forgetDesktopLocalWorkspaceResume, readDesktopLocalWorkspaceResume, saveDesktopLocalWorkspaceResume,
-  WEB_WORKSPACE_PAGE } from '../desktop/DesktopWorkspacePreference';
+  readDesktopConversationWidth, WEB_WORKSPACE_PAGE } from '../desktop/DesktopWorkspacePreference';
+import { desktopConversationIdealWidth, desktopConversationWidthPreference } from '../desktop/DesktopConversationWidth';
 import type { DesktopSavedChildSelection } from '../desktop/DesktopWorkspacePreference';
 import { DesktopDirectWorkspaceLease, DesktopDirectWorkspaceEpoch,
   DesktopDirectWorkspaceData, DesktopDirectWorkspaceGroup, DesktopDirectWorkspaceMessage, DesktopDirectWorkspacePublication, DesktopDirectWorkspaceSession,
@@ -1734,6 +1735,7 @@ struct DesktopWorkspace {
   private readonly onHoverPointer: (hover: boolean) => void = (hover: boolean): void => {
     this.hoverPointer = hover;
     if (!hover) {
+      if (this.hoveredChromeButton) { this.hoveredChromeButton = ''; }
       if (this.hoveredSessionRow) { this.hoveredSessionRow = ''; }
       if (this.hoveredWorkspaceRow) { this.hoveredWorkspaceRow = ''; }
       this.releaseRowProjectionSoon();
@@ -1868,6 +1870,7 @@ struct DesktopWorkspace {
   private imageDialogOpening: boolean = false;
   @State private creating: boolean = false;
   @State private landingPreset: string = '';
+  @State private landingWidthPreference?: number = undefined;
   @State private landingPickerRequest: DesktopWorkspacePickerRequest = { version: 0, focusSearch: false };
   @State private busySessions: string[] = [];
   @State private stoppingSessions: string[] = [];
@@ -7375,6 +7378,17 @@ struct DesktopWorkspace {
     return this.externalDirectoryVisit > 0 && this.externalDirectoryCurrent(this.externalDirectoryVisit);
   }
 
+  // The sidebar and workspace.add share one entry. The landing picker keeps its own adoption callback.
+  private requestWorkspaceAdd(): void {
+    if (this.externalDirectoryVisit > 0 || this.workspaceBusy || this.pendingWorkspaceOpen !== undefined ||
+      this.workspaceFolderErrorScope !== undefined || !this.readingFocused || this.settingsOpen) { return; }
+    if (this.externalDirectoryAvailable()) {
+      if (this.searchOpen || this.accountOnboarding.visible || this.accountDialog >= 0 ||
+        this.inspectorRequested || this.shortcutsOpen || this.renameOpen || this.pluginShellTarget) { return; }
+      this.openExternalDirectory();
+    } else if (this.directoryAccessAllowed()) { this.addWorkspace(); }
+  }
+
   private openExternalDirectory(): void {
     if (!this.externalDirectoryAvailable() || !this.readingFocused) { return; }
     this.externalDirectoryReturnFocus = EXTERNAL_DIRECTORY_TRIGGER_ID;
@@ -8730,7 +8744,7 @@ struct DesktopWorkspace {
   }
 
   private workspaceShortcutsAvailable(): boolean {
-    return this.pageActive && this.pageVisible && !this.settingsOpen && !this.shortcutsOpen && !this.renameOpen &&
+    return this.pageActive && this.pageVisible && this.externalDirectoryVisit === 0 && !this.settingsOpen && !this.shortcutsOpen && !this.renameOpen &&
       !this.accountOpening && this.accountDialog < 0 && !this.openingFeedback && this.feedbackDialog < 0 &&
       this.logDialog < 0 && this.archiveRequest === undefined && this.workspaceRemoval === undefined &&
       this.workspaceFolderErrorScope === undefined &&
@@ -8998,7 +9012,7 @@ struct DesktopWorkspace {
     if (key === DesktopShortcut.NEW_SESSION) { this.newSession(); return true; }
     if (key === DesktopShortcut.LEFT_SIDEBAR) { this.toggleSidebar(); return true; }
     if (key === DesktopShortcut.SEARCH) { this.focusSearch(); return true; }
-    if (key === DesktopShortcut.ADD_WORKSPACE) { this.addWorkspace(); return true; }
+    if (key === DesktopShortcut.ADD_WORKSPACE) { this.requestWorkspaceAdd(); return true; }
     if (key === DesktopShortcut.SETTINGS) { this.openSettings(); return true; }
     if (key === DesktopShortcut.OPEN_LOCAL && this.workspaceOpenLocalAvailable() && this.workspaceOpenLocalPath()) {
       this.openCurrentSessionInApp();
@@ -14267,11 +14281,7 @@ struct DesktopWorkspace {
         this.WorkspaceSearchButton()
         Row() {
           this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),
-            (): void => {
-              if (this.externalDirectoryAvailable() && this.readingFocused) {
-                this.openExternalDirectory();
-              } else { this.addWorkspace(); }
-            })
+            (): void => { this.requestWorkspaceAdd(); })
         }.width(28).height(28).enabled(this.directoryAccessGranted || this.externalDirectoryAvailable())
           .visibility(this.directoryAccessGranted || this.externalDirectoryAvailable() ? Visibility.Visible : Visibility.Hidden)
       }
@@ -16549,18 +16559,42 @@ struct DesktopWorkspace {
       .onMouse((event: MouseEvent): void => { if (event.action === MouseAction.Press) { this.focusFloat(panel.tab.id); } })
   }
 
+  // ConversationRoot.module.css:550-556,741-762. The landing card and lace share the live composer width.
+  private landingCardWidth(): number {
+    const column: number = Math.max(0, this.workbenchWidth - this.sidebarTrackWidth);
+    const clearance: Padding = this.landingInsets();
+    const available = column - this.sidebarHandleWidth - Number(clearance.left) - Number(clearance.right);
+    return Math.min(desktopConversationIdealWidth(column, this.landingWidthPreference) + 32, Math.max(0, available));
+  }
+
+  private landingInsets(): Padding {
+    // The 7vp resize grip already occupies part of the leading 16vp inset.
+    // WebUI's trailing inset includes the 2px scrollport margin and 5px stable gutter.
+    return { top: 40, left: Math.max(0, 16 - this.sidebarHandleWidth), right: 16 + 2 + 5, bottom: 32 };
+  }
+
+  private landingComposerBorder(): ResourceColor {
+    return this.hoverPointer && this.hoveredChromeButton === 'landingComposer' && !this.creating && !this.workspaceBusy &&
+      (this.ready || this.workspacePickerLoading()) ? $r('app.color.desktop_state_business_primary') :
+      $r('app.color.desktop_workspace_landing_border');
+  }
+
   @Builder
   private SessionPane($$: DesktopLandingPresentation) {
-    Column({ space: 12 }) {
-      Row({ space: 10 }) {
-        Image($r('app.media.logo_dark')).width(34).height(25).objectFit(ImageFit.Contain).accessibilityLevel('no')
+    // Title to workspace chip: empty HeroShell body gap 12 + stack gap 8 + chip margin 4.
+    Column({ space: 24 }) {
+      // WebBrand.ets replaces the stock fish and preview badge with a square brand mark.
+      Row({ space: this.workbenchWidth <= 640 ? 15 : 17 }) {
+        Image($r('app.media.logo_dark')).width(this.workbenchWidth <= 640 ? 26 : 32)
+          .height(this.workbenchWidth <= 640 ? 26 : 32).objectFit(ImageFit.Contain).accessibilityLevel('no')
         Text(this.selectedTitle || $$.title || $r('app.string.desktop_experiment_welcome'))
-          .fontSize(26).lineHeight(32).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '83%' })
+          .fontSize(this.workbenchWidth <= 640 ? 21 : 26).lineHeight(this.workbenchWidth <= 640 ? 26 : 32)
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary'))
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
       }
       .justifyContent(FlexAlign.Center)
-      Column({ space: 12 }) {
-        Row() {
+      Column({ space: 8 }) {
+        Row({ space: 2 }) {
           DesktopWorkspacePicker({ snapshot: this.workspacePickerSnapshot(),
             selectedTitle: this.selectedWorkspaceTitle, locale: this.sessionMenuLanguage,
             openRequest: this.landingPickerRequest,
@@ -16575,45 +16609,63 @@ struct DesktopWorkspace {
           }
         }
         .width('100%').padding({ left: 4 })
-        // 装饰独立于按钮的禁用态，冷启动时沿用原生输入卡的裁剪和透明度。
+        // The two disabled icons are decorative. The whole card remains a single picker trigger.
         Stack({ alignContent: Alignment.Top }) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Column({ space: 12 }) {
-              Text($r('app.string.desktop_workspace_landing_prompt')).key('desktopWorkspaceLandingPrompt')
-                .fontSize(14).lineHeight(24).fontColor($r('sys.color.font_tertiary')).width('100%')
+              Column() {
+                Text($r('app.string.desktop_workspace_landing_prompt')).key('desktopWorkspaceLandingPrompt')
+                  .fontSize(this.typography.textSize).lineHeight(this.typography.textSize + 10)
+                  .fontColor($r('app.color.desktop_surface_label_caption')).maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+              }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 6, top: 4, right: 4 })
               Row() {
-                Image($r('app.media.dsh_composer_add')).width(14).height(14).supportSvg2(true)
-                  .opacity(0.44).accessibilityLevel('no')
+                Stack() {
+                  Image($r('app.media.dsh_composer_add')).width(14).height(14).supportSvg2(true)
+                    .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
+                }.width(32).height(32).borderRadius(16).backgroundColor($r('app.color.composer_selector_fill'))
+                  .opacity(0.5).hitTestBehavior(HitTestMode.None)
                 Blank().layoutWeight(1)
-                Image($r('app.media.dsh_composer_send')).width(16).height(16).supportSvg2(true)
-                  .opacity(0.44).accessibilityLevel('no')
-              }.width('100%').height(30)
+                Stack() {
+                  Image($r('app.media.dsh_composer_send')).width(16).height(16).supportSvg2(true)
+                    .colorFilter(Color.White).accessibilityLevel('no')
+                }.width(32).height(32).borderRadius(16).backgroundColor($r('app.color.desktop_state_business_primary'))
+                  .opacity(0.4).hitTestBehavior(HitTestMode.None)
+              }.width('100%').padding({ top: 4 })
             }.width('100%').alignItems(HorizontalAlign.Start)
           }
           .key('desktopWorkspaceLandingComposer').width('100%')
-          .constraintSize({ minHeight: $$.title.length > 0 ? 116 : 84 })
-          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-          .border({ width: 1, radius: 28, style: BorderStyle.Dashed, color: $r('app.color.desktop_workspace_landing_border') })
+          // 8 + 52 + 12 + 4 + 32 + 8. The inset dashed border consumes 1vp of each outer pad.
+          .constraintSize({ minHeight: 116 }).padding(7)
+          .border({ width: 1, radius: 28, style: BorderStyle.Dashed, color: this.landingComposerBorder() })
           .backgroundColor($r('app.color.desktop_workspace_landing_fill')).focusOnTouch(false).focusBox(desktopFocusBox())
+          .shadow({ radius: 14, offsetY: 4, color: $r('app.color.desktop_composer_shadow'), fill: false })
           .accessibilityText($r('app.string.desktop_workspace_landing_prompt'))
           .enabled((this.ready || this.workspacePickerLoading()) && !this.creating && !this.workspaceBusy)
+          .hoverEffect(HoverEffect.None).stateEffect(false)
+          .onHover((hovered: boolean): void => { this.chromeHover('landingComposer', hovered); })
           .onClick((event: ClickEvent): void => {
             this.landingPickerRequest = { version: this.landingPickerRequest.version + 1,
               focusSearch: event.source !== SourceType.TouchScreen };
-          }).hoverEffect(HoverEffect.Auto)
-          DesktopComposerSkinLace({ lace: this.skinArtwork().composerLace,
-            cardWidth: Math.max(0, this.workbenchWidth - this.sidebarTrackWidth - this.sidebarHandleWidth -
-              ($$.title.length > 0 ? 64 : 52)) })
+          })
+          DesktopComposerSkinLace({ lace: this.skinArtwork().composerLace, cardWidth: this.landingCardWidth() })
         }.width('100%')
       }
-      .width('100%').constraintSize({ maxWidth: $$.title ? 748 : 712 })
+      .width('100%').constraintSize({ maxWidth: this.landingCardWidth() })
       if (this.chatError.length > 0) {
         Text(this.chatError).fontSize(13).fontColor($r('app.color.desktop_state_error_primary'))
       }
     }
     .width('100%').height('100%')
-    .padding({ left: $$.title ? 32 : 26, right: $$.title ? 32 : 26 })
+    // ConversationHeader.tsx retains an empty 40vp title row before any session exists.
+    .padding(this.landingInsets())
     .justifyContent(FlexAlign.Center)
+    .onAppear((): void => {
+      const context = this.getUIContext().getHostContext();
+      this.landingWidthPreference = context === undefined ? undefined :
+        desktopConversationWidthPreference(readDesktopConversationWidth(context) ?? 0);
+    })
+    .onDisAppear((): void => { this.chromeHover('landingComposer', false); })
   }
 
   /**

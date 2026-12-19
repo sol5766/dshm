@@ -4,6 +4,7 @@
     { "name": "desktop_surface_layer2", "value": "#2C2C2E" },
     { "name": "desktop_surface_layer3", "value": "#353638" },
     { "name": "desktop_surface_menu_fill", "value": "#A3303136" },
+    { "name": "desktop_menu_icon", "value": "#EBEEF2" },
     { "name": "desktop_surface_hover", "value": "#14FFFFFF" },
     { "name": "desktop_surface_hover_danger", "value": "#26F25A5A" },
     { "name": "desktop_surface_warn_tertiary", "value": "#27241F" },

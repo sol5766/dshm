@@ -791,11 +791,62 @@ async function verifyLandingPublication(start, origin, scope, binding) {
 function verifyLandingLace(workspace, pane) {
   const landing = workspace.slice(workspace.indexOf('  private SessionPane('), workspace.indexOf('  private scheduleTargetSessions('));
   assert.ok(workspace.includes('this.SessionPane({ title: this.previewLandingWorkspaceTitle() })'));
-  for (const hook of ['Text(this.selectedTitle || $$.title ||', 'minHeight: $$.title.length > 0 ? 116 : 84',
-    'maxWidth: $$.title ? 748 : 712', 'DesktopComposerSkinLace({ lace: this.skinArtwork().composerLace,',
+  const start = workspace.indexOf('  private landingCardWidth(');
+  const end = workspace.indexOf('  @Builder\n  private SessionPane(', start);
+  assert.ok(start >= 0 && end > start);
+  const geometry = read('entry/src/main/ets/desktop/DesktopConversationWidth.ets').replace(/^export /gm, '');
+  const code = geometry + '\nclass Landing {\n' + workspace.slice(start, end) + '\n}\nnew Landing()';
+  const page = runInNewContext(stripTypeScriptTypes(code), { $r: key => key });
+  Object.assign(page, { sidebarTrackWidth: 280, sidebarHandleWidth: 7, ready: true,
+    hoverPointer: false, hoveredChromeButton: 'landingComposer', workspacePickerLoading: () => false });
+  for (const [column, preference, expected] of [
+    [0, undefined, 0], [320, undefined, 281], [824, undefined, 712], [1200, undefined, 800],
+    [1600, undefined, 912], [1200, 840, 872], [1200, 9999, 1056]
+  ]) {
+    page.workbenchWidth = column + 280;
+    page.landingWidthPreference = preference;
+    assert.equal(page.landingCardWidth(), expected);
+  }
+  // Matched to the shipped CSS in an isolated browser (including the stable scrollbar gutter).
+  for (const [width, rail, handle, x, card] of [[640, 0, 0, 16, 601], [768, 56, 0, 72, 673],
+    [1024, 280, 7, 296, 705], [1100, 280, 7, 330.5, 712], [1366, 280, 7, 456, 727.04]]) {
+    Object.assign(page, { workbenchWidth: width, sidebarTrackWidth: rail, sidebarHandleWidth: handle,
+      landingWidthPreference: undefined });
+    const inset = page.landingInsets();
+    assert.equal(inset.top, 40);
+    assert.equal(inset.bottom, 32);
+    const available = width - rail - handle - inset.left - inset.right;
+    assert.ok(Math.abs(page.landingCardWidth() - card) < 0.02, 'landing card width');
+    assert.ok(Math.abs(rail + handle + inset.left + (available - card) / 2 - x) < 0.02, 'landing card x');
+  }
+  const border = 'app.color.desktop_workspace_landing_border';
+  assert.equal(page.landingComposerBorder(), border, 'touch');
+  page.hoverPointer = true;
+  assert.equal(page.landingComposerBorder(), 'app.color.desktop_state_business_primary');
+  page.workspaceBusy = true;
+  assert.equal(page.landingComposerBorder(), border, 'busy');
+  page.workspaceBusy = false;
+  page.ready = false;
+  assert.equal(page.landingComposerBorder(), border, 'disabled');
+  page.workspacePickerLoading = () => true;
+  assert.equal(page.landingComposerBorder(), 'app.color.desktop_state_business_primary');
+  page.hoveredChromeButton = '';
+  assert.equal(page.landingComposerBorder(), border, 'pointer left');
+
+  for (const hook of ['Text(this.selectedTitle || $$.title ||', 'minHeight: 116', 'minHeight: 52',
+    'maxWidth: this.landingCardWidth()', 'DesktopComposerSkinLace({ lace: this.skinArtwork().composerLace, cardWidth: this.landingCardWidth() })',
+    'desktopConversationWidthPreference(readDesktopConversationWidth(context) ?? 0)',
+    '.padding(this.landingInsets())', 'Column({ space: 24 })', 'Column({ space: 8 })',
+    "Row({ space: this.workbenchWidth <= 640 ? 15 : 17 })", '.fontSize(this.workbenchWidth <= 640 ? 21 : 26)',
+    "style: BorderStyle.Dashed, color: this.landingComposerBorder()", 'radius: 28',
+    '.hoverEffect(HoverEffect.None).stateEffect(false)', "this.chromeHover('landingComposer', hovered)",
+    '.opacity(0.5).hitTestBehavior(HitTestMode.None)', '.opacity(0.4).hitTestBehavior(HitTestMode.None)',
+    'focusSearch: event.source !== SourceType.TouchScreen',
     '.enabled((this.ready || this.workspacePickerLoading()) && !this.creating && !this.workspaceBusy)']) {
     assert.ok(landing.includes(hook), hook);
   }
+  assert.equal(landing.split('.width(32).height(32).borderRadius(16)').length, 3);
+  assert.ok(!landing.includes('HoverEffect.Auto'));
   assert.ok(pane.includes('DesktopComposerSkinLace({ lace: this.composerSkinLace, cardWidth: this.composerContentWidth() })'));
   const lace = pane.slice(pane.indexOf('export function DesktopComposerSkinLace('),
     pane.indexOf('@Component\nexport struct DesktopConversationPane'));
@@ -1069,7 +1120,19 @@ if (process.argv.includes('--self-test')) {
     const mutant = workspace.slice(0, start) + workspace.slice(start).replace(guard, '');
     assert.throws(() => verifyShellStorage(surfaceSource, mutant), assert.AssertionError, guard);
   }
-  assert.throws(() => verifyLandingLace(workspace.replace('minHeight: $$.title.length > 0 ? 116 : 84', 'minHeight: 84'), pane));
+  for (const [needle, regression] of [
+    ['.constraintSize({ minHeight: 116 }).padding(7)', '.constraintSize({ minHeight: 84 }).padding(7)'],
+    ['this.landingWidthPreference) + 32', 'this.landingWidthPreference) + 16'],
+    ['cardWidth: this.landingCardWidth()', 'cardWidth: this.workbenchWidth'],
+    ['this.hoverPointer && this.hoveredChromeButton === \'landingComposer\'', "this.hoveredChromeButton === 'landingComposer'"],
+    ['.opacity(0.4).hitTestBehavior(HitTestMode.None)', '.opacity(0.44).hitTestBehavior(HitTestMode.None)'],
+    ['.padding(this.landingInsets())', '.padding({ left: 16, right: 16 })'],
+  ]) {
+    const at = workspace.indexOf('  private landingCardWidth(');
+    const mutant = workspace.slice(0, at) + workspace.slice(at).replace(needle, regression);
+    assert.notEqual(mutant, workspace, needle);
+    assert.throws(() => verifyLandingLace(mutant, pane), assert.AssertionError, needle);
+  }
   assert.throws(() => verifyLandingLace(workspace, pane.replace('if ($$.lace.length > 0)', 'if (true)')));
   assert.throws(() => verifyLandingLace(workspace, pane.replace('.backgroundImage($$.lace, ImageRepeat.X)', '')));
   for (const [guard, replacement] of [['!this.startupMainWindow || !origin ||', '!origin ||'],

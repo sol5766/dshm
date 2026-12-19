@@ -112,6 +112,8 @@ const TOKENS = [
     webui: 'WebUI `--dsw-alias-bg-layer-3`（上浮层底色）' },
   { name: 'desktop_surface_menu_fill', base: '#B3FCFDFE', dark: '#A3303136',
     webui: 'WebUI `--dsw-menu-surface-fill`：base rgba(252,253,254,0.7) / dark rgba(48,49,54,0.64)' },
+  { name: 'desktop_menu_icon', base: '#353638', dark: '#EBEEF2',
+    webui: 'Menu.module.css --dsw-alias-menu-icon, neutral-bluish-800 / neutral-bluish-100' },
   { name: 'desktop_surface_hover', base: '#0F263148', dark: '#14FFFFFF',
     webui: 'WebUI `--dsw-alias-interactive-bg-hover`：base rgba(38,49,72,0.06) / dark rgba(255,255,255,0.08)' },
   { name: 'desktop_surface_hover_danger', base: '#0DEC1313', dark: '#26F25A5A',

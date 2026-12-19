@@ -71,7 +71,7 @@ const DRILL_START = 'private DrillRow(id: string, label: ResourceStr, value: Res
 const TEAM_START = 'private TeamPane() {';
 const REJECT_START = "Button($r('app.string.desktop_approval_reject'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })";
 const ALLOW_START = 'Button(this.applicationAllowLabel || $r(\'app.string.desktop_approval_allow\'), {';
-const ROW_START = 'private WorkspaceRow(entry: DesktopWorkspacePickerEntry, index: number) {';
+const ROW_START = 'private WorkspaceRow(entry: DesktopWorkspacePickerEntry, menu: number) {';
 
 export function judge(data) {
   const model = String(data?.model ?? '');
@@ -133,20 +133,20 @@ export function judge(data) {
   const innerEnd = row.indexOf('}.layoutWeight(1).alignItems(VerticalAlign.Center)', innerAt);
   const inner = innerAt >= 0 && innerEnd > innerAt ? row.slice(innerAt, innerEnd) : '';
   need('B-13', inner.length > 0 &&
-    inner.includes('Text(entry.row.title).fontSize(Fs.SECONDARY).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })') &&
+    inner.includes('Text(entry.row.title).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT)') &&
     inner.includes("if (entry.suffix) {") &&
-    inner.includes('Text(entry.suffix).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })') &&
-    inner.includes(".fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: 130 })"),
-    'WorkspaceRow 标题 + 后缀未收进内层 Row(space 4) 或 maxWidth 130 丢失');
+    inner.includes('Text(entry.suffix).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })') &&
+    inner.includes(".fontColor($r('app.color.desktop_surface_label_secondary')).constraintSize({ maxWidth: '75%' })"),
+    'WorkspaceRow 标题 + 后缀未收进内层 Row(space 4) 或 maxWidth 75% 丢失');
   need('B-13', innerAt >= 0 && row.indexOf('Text(entry.row.title)') > innerAt &&
     row.indexOf('Image($r(\'app.media.dsh_dock_check\'))') > innerEnd,
     'WorkspaceRow 勾选图标/标题顺序异常（勾应在外层 Row 内、内层标题组之后）');
   need('REGRESS', row.includes(".key('desktopWorkspacePickerRow-' + entry.row.id).id('desktopWorkspacePickerRow-' + entry.row.id)") &&
-    row.includes(".width('100%').height(ROW_HEIGHT).borderRadius(Radius.S)") &&
+    row.includes(".width('100%').height(ROW_HEIGHT).borderRadius(Radius.M)") &&
     row.includes(".padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.snapshot.disabled)") &&
     row.includes(".accessibilityDescription(entry.row.path).accessibilitySelected(entry.row.id === this.snapshot.selectedId)") &&
-    row.includes(".onClick((): void => { this.choose(entry.row.id); })") &&
-    row.includes(".onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered); })") &&
+    row.includes(".onClick((): void => { this.choose(entry.row.id, entry, menu); })") &&
+    row.includes(".onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered, menu); })") &&
     row.includes('.hoverEffect(HoverEffect.None)'),
     'WorkspaceRow 点击 / 勾选 / hover / 焦点 / a11y 回退');
 
@@ -179,7 +179,8 @@ export function judge(data) {
     'ModelPicker 团队失败播报 / 弹层材质 / 焦点环回退');
 
   // ── 全局回归：三文件 hover 策略 / 键盘可达性 ───────────────────────────────────────────────
-  need('REGRESS', picker.includes("if (this.snapshot.ready) { Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2')) }"),
+  need('REGRESS', picker.includes("if (this.snapshot.ready) {\n          Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))") &&
+    picker.includes(".margin({ top: 3, bottom: 3, left: 8, right: 8 })"),
     'WorkspacePicker 添加行分隔线不是 0.5 desktop_hairline_l2（Menu .separator）');
   need('REGRESS', !model.includes('workspace_border') && !picker.includes('workspace_border') &&
     !picker.includes('HoverEffect.Auto'),
@@ -244,7 +245,7 @@ export function selfTest(data) {
     {
       name: 'B-13 后缀 maxWidth 丢失',
       expect: /\[B-13\]/,
-      mutate: (d) => ({ picker: replaceOnce(d.picker, '.constraintSize({ maxWidth: 130 })', '', 'row suffix maxWidth') }),
+      mutate: (d) => ({ picker: replaceOnce(d.picker, ".constraintSize({ maxWidth: '75%' })", '', 'row suffix maxWidth') }),
     },
     {
       name: 'REGRESS WorkspaceRow a11y 描述被删',

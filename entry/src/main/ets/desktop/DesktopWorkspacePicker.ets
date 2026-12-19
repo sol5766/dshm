@@ -14,7 +14,7 @@ import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 
 const VISIBLE_WORKSPACE_ROWS = 6;
-const ROW_HEIGHT = 36;
+const ROW_HEIGHT = 34;
 /** HeroShell.module.css:152-177 `.workspace`：gap 4px、max-width min(100%, 360px)。 */
 const WORKSPACE_PICKER_GAP = 4;
 const WORKSPACE_PICKER_MAX_WIDTH = 360;
@@ -54,7 +54,9 @@ export struct DesktopWorkspacePicker {
   private indexEntries?: DesktopWorkspacePickerEntry[] = undefined;
   private searchRevision: number = 0;
   private waiting: boolean = false;
-  private keyboard: boolean = false;
+  @State private keyboard: boolean = false;
+  @State private menuSerial: number = 0;
+  private entriesRevision: number = 0;
   private active: boolean = true;
   private openOwner: string = '';
   private focusTimer: number = -1;
@@ -64,7 +66,7 @@ export struct DesktopWorkspacePicker {
 
   aboutToDisappear(): void {
     this.active = false;
-    clearTimeout(this.focusTimer);
+    this.close(false);
   }
 
   private labels(): DesktopWorkspacePickerLabels {
@@ -122,6 +124,7 @@ export struct DesktopWorkspacePicker {
     }
     if (this.snapshot.ready && this.snapshot.rows.length > 0) {
       if (!this.sameRows()) { this.refreshEntries(this.query); }
+      else if (this.highlighted >= this.visibleRows.length && !this.addVisible()) { this.highlighted = -1; }
       return;
     }
     if (this.snapshot.ready) { this.startAdd(); return; }
@@ -133,11 +136,13 @@ export struct DesktopWorkspacePicker {
   }
 
   private requestOpen(keyboard: boolean): void {
-    if (this.snapshot.disabled) { return; }
+    if (!this.active || this.snapshot.disabled) { return; }
     if (this.opened) { this.close(keyboard); return; }
     const hasRows = this.snapshot.ready && this.snapshot.rows.length > 0;
     // Without directory access the menu can only show an already-settled list.
     if (!this.snapshot.directoryAvailable && !hasRows) { return; }
+    clearTimeout(this.focusTimer);
+    this.menuSerial++;
     this.openOwner = this.snapshot.owner;
     if (this.snapshot.ready) {
       if (this.snapshot.rows.length === 0) { this.startAdd(); return; }
@@ -150,14 +155,6 @@ export struct DesktopWorkspacePicker {
     if (!this.snapshot.loading) { return; }
     this.keyboard = keyboard;
     this.waiting = true;
-    this.entries = [];
-    this.visibleRows = [];
-    this.highlighted = -1;
-    this.query = '';
-    this.searchPending = false;
-    this.searchIndex = undefined;
-    this.indexEntries = undefined;
-    this.searchRevision++;
     this.opened = true;
   }
 
@@ -172,6 +169,8 @@ export struct DesktopWorkspacePicker {
   private close(restoreFocus: boolean = false): void {
     clearTimeout(this.focusTimer);
     this.opened = false;
+    this.openOwner = '';
+    this.entries = [];
     this.waiting = false;
     this.query = '';
     this.visibleRows = [];
@@ -184,9 +183,22 @@ export struct DesktopWorkspacePicker {
     if (restoreFocus) { this.focus('desktopWorkspaceLandingPicker'); }
   }
 
+  private ownsMenu(menu: number): boolean {
+    return this.active && this.opened && this.menuSerial === menu && this.openOwner === this.snapshot.owner &&
+      !this.snapshot.disabled;
+  }
+
+  private menuStateHandler(menu: number): (event: PopupStateChangeParam) => void {
+    return (event: PopupStateChangeParam): void => {
+      if (!event.isVisible && this.opened && this.menuSerial === menu) { this.close(false); }
+    };
+  }
+
   /** 弹层行与添加行的鼠标悬停 wash（Menu.module.css:226-230）。 */
-  private hoverRow(key: string, hovered: boolean): void {
+  private hoverRow(key: string, hovered: boolean, menu: number): void {
+    if (!this.ownsMenu(menu)) { return; }
     if (hovered) {
+      this.keyboard = false;
       this.hoveredRow = key;
     } else if (this.hoveredRow === key) {
       this.hoveredRow = '';
@@ -195,10 +207,15 @@ export struct DesktopWorkspacePicker {
 
   private focus(key: string): void {
     clearTimeout(this.focusTimer);
-    this.focusTimer = setTimeout((): void => { this.getUIContext().getFocusController().requestFocus(key); }, 30);
+    const menu = this.menuSerial;
+    this.focusTimer = setTimeout((): void => {
+      if (!this.active || this.menuSerial !== menu || this.opened === (key === 'desktopWorkspaceLandingPicker')) { return; }
+      try { this.getUIContext().getFocusController().requestFocus(key); } catch (_) {}
+    }, 30);
   }
 
   private refreshEntries(query: string): void {
+    this.entriesRevision++;
     this.entries = desktopWorkspacePickerEntries(this.snapshot.rows);
     this.searchIndex = undefined;
     this.indexEntries = undefined;
@@ -207,30 +224,21 @@ export struct DesktopWorkspacePicker {
     if (!this.query) {
       this.searchPending = false;
       this.visibleRows = this.entries;
-      this.highlighted = this.initialHighlight();
+      this.highlighted = this.showSearch() ? -1 : 0;
       return;
     }
     this.resolveQuery();
   }
 
-  private initialHighlight(): number {
-    if (this.visibleRows.length === 0) { return -1; }
-    if (!this.query) {
-      const selected = this.visibleRows.findIndex((item: DesktopWorkspacePickerEntry): boolean =>
-        item.row.id === this.snapshot.selectedId);
-      if (selected >= 0) { return selected; }
-    }
-    return 0;
-  }
-
-  private changeQuery(query: string): void {
+  private changeQuery(query: string, menu: number): void {
+    if (!this.ownsMenu(menu)) { return; }
     if (this.snapshot.rows.length <= 1 || query === this.query) { return; }
     this.query = query;
     if (!query) {
       this.searchRevision++;
       this.searchPending = false;
       this.visibleRows = this.entries;
-      this.highlighted = this.initialHighlight();
+      this.highlighted = this.showSearch() ? -1 : 0;
       return;
     }
     this.resolveQuery();
@@ -272,16 +280,19 @@ export struct DesktopWorkspacePicker {
     this.searchPending = false;
     if (!query.trim()) {
       this.visibleRows = entries;
-      this.highlighted = this.initialHighlight();
+      this.highlighted = this.showSearch() ? -1 : 0;
       return;
     }
     this.visibleRows = index(query).map((position: number): DesktopWorkspacePickerEntry => entries[position]);
-    this.highlighted = this.visibleRows.length > 0 ? 0 : -1;
+    this.highlighted = -1;
   }
 
-  private choose(id: string): void {
-    if (this.snapshot.disabled || !this.snapshot.ready ||
-      !this.snapshot.rows.some((row: DesktopWorkspacePickerRow): boolean => row.id === id)) { return; }
+  private choose(id: string, source: DesktopWorkspacePickerEntry, menu: number): void {
+    if (!this.ownsMenu(menu) || !this.snapshot.ready || this.searchPending) { return; }
+    const current = this.visibleRows.find((entry: DesktopWorkspacePickerEntry): boolean => entry.row.id === id);
+    if (current === undefined || source.row.id !== id || source.row.path !== current.row.path ||
+      !this.snapshot.rows.some((row: DesktopWorkspacePickerRow): boolean =>
+        row.id === id && row.path === current.row.path)) { return; }
     this.close();
     this.onPick(id);
   }
@@ -291,138 +302,160 @@ export struct DesktopWorkspacePicker {
    * The menu closes before the parent opens the system folder picker, so a late
    * baseline cannot reopen the same request through the implicit empty-list path.
    */
-  private add(): void {
-    if (!this.opened || this.snapshot.disabled || !this.snapshot.directoryAvailable ||
+  private add(menu: number): void {
+    if (!this.ownsMenu(menu) || !this.snapshot.directoryAvailable ||
       (!this.snapshot.ready && !this.snapshot.loading)) { return; }
     this.close();
     this.onAdd();
   }
 
-  private activateAddFromKey(event: KeyEvent): boolean {
+  private activateAddFromKey(event: KeyEvent, menu: number): boolean {
+    if (!this.ownsMenu(menu)) { return false; }
     if (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_NUMPAD_ENTER &&
       event.keyCode !== KeyCode.KEYCODE_SPACE) { return false; }
-    if (event.type === KeyType.Down) { this.add(); }
+    if (event.type === KeyType.Down) { this.add(menu); }
     return true;
   }
 
-  private popupKey(event: KeyEvent): boolean {
-    if (event.type !== KeyType.Down || !this.opened) { return false; }
-    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) { this.close(this.keyboard); return true; }
-    if (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN || event.keyCode === KeyCode.KEYCODE_DPAD_UP) {
+  private popupKey(event: KeyEvent, menu: number, fromSearch: boolean = false): boolean {
+    if (event.type !== KeyType.Down || !this.ownsMenu(menu)) { return false; }
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) { this.close(true); return true; }
+    const home = !fromSearch && event.keyCode === KeyCode.KEYCODE_MOVE_HOME;
+    const end = !fromSearch && event.keyCode === KeyCode.KEYCODE_MOVE_END;
+    if (home || end || event.keyCode === KeyCode.KEYCODE_DPAD_DOWN || event.keyCode === KeyCode.KEYCODE_DPAD_UP) {
       this.keyboard = true;
-      const next = this.highlighted + (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN ? 1 : -1);
-      const count = this.visibleRows.length + 1;
-      this.highlighted = (next + count) % count;
+      this.hoveredRow = '';
+      const count = this.visibleRows.length + (this.addVisible() ? 1 : 0);
+      if (count === 0 || this.searchPending) { return true; }
+      const down = event.keyCode === KeyCode.KEYCODE_DPAD_DOWN;
+      const entering = fromSearch || this.highlighted < 0 || this.highlighted >= count;
+      this.highlighted = home ? 0 : end ? count - 1 : entering ? (down ? 0 : count - 1) :
+        (this.highlighted + (down ? 1 : -1) + count) % count;
       if (this.highlighted < this.visibleRows.length) {
         this.scroller.scrollToIndex(this.highlighted, false, ScrollAlign.AUTO);
       }
-      if (!this.showSearch()) { this.focusHighlighted(); }
+      this.focusHighlighted();
       return true;
     }
     return false;
   }
 
-  private submit(): void {
-    if (this.highlighted < 0) { return; }
-    const row = this.visibleRows[this.highlighted];
-    if (row === undefined) { this.add(); }
-    else { this.choose(row.row.id); }
+  // Menu.tsx forwards Enter in the search box to the first result, never the footer.
+  private submit(menu: number): void {
+    if (!this.ownsMenu(menu) || this.searchPending || !this.showSearch()) { return; }
+    const first = this.visibleRows[0];
+    if (first !== undefined) { this.choose(first.row.id, first, menu); }
   }
 
   private focusHighlighted(): void {
     const row = this.visibleRows[this.highlighted];
-    this.focus(row === undefined ? 'desktopWorkspacePickerAdd' : 'desktopWorkspacePickerRow-' + row.row.id);
+    if (row !== undefined) { this.focus('desktopWorkspacePickerRow-' + row.row.id); }
+    else if (this.addVisible()) { this.focus('desktopWorkspacePickerAdd'); }
   }
 
   @Builder
-  private WorkspaceRow(entry: DesktopWorkspacePickerEntry, index: number) {
+  private WorkspaceRow(entry: DesktopWorkspacePickerEntry, menu: number) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 6 }) {
-        Image($r('app.media.dsh_reference_folder')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-        Row({ space: 4 }) { Text(entry.row.title).fontSize(Fs.SECONDARY).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Image($r('app.media.dsh_reference_folder')).width(14).height(14).supportSvg2(true)
+          .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
+        Row({ space: 4 }) {
+          Text(entry.row.title).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT).fontColor($r('app.color.desktop_surface_label_primary'))
+            .flexShrink(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           if (entry.suffix) {
-            Text(entry.suffix).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: 130 })
-          } }.layoutWeight(1).alignItems(VerticalAlign.Center)
+            Text(entry.suffix).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontColor($r('app.color.desktop_surface_label_secondary')).constraintSize({ maxWidth: '75%' })
+          }
+        }.layoutWeight(1).alignItems(VerticalAlign.Center)
         if (entry.row.id === this.snapshot.selectedId) {
-          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
+            .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
         }
       }.width('100%')
     }.key('desktopWorkspacePickerRow-' + entry.row.id).id('desktopWorkspacePickerRow-' + entry.row.id)
-      .width('100%').height(ROW_HEIGHT).borderRadius(Radius.S)
+      .width('100%').height(ROW_HEIGHT).borderRadius(Radius.M)
       .padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.snapshot.disabled)
-      .backgroundColor(this.keyboard && this.highlighted === index ? $r('app.color.workspace_selection') :
-        (this.hoveredRow === 'row-' + entry.row.id && !this.snapshot.disabled ?
-          $r('app.color.desktop_surface_hover') : Color.Transparent))
+      .opacity(this.snapshot.disabled ? 0.4 : 1)
+      .backgroundColor(!this.snapshot.disabled && (this.hoveredRow === 'row-' + entry.row.id ||
+        (this.keyboard && this.visibleRows[this.highlighted]?.row.id === entry.row.id)) ?
+        $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilityDescription(entry.row.path).accessibilitySelected(entry.row.id === this.snapshot.selectedId)
-      .onClick((): void => { this.choose(entry.row.id); })
-      .onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered); })
+      .onClick((): void => { this.choose(entry.row.id, entry, menu); })
+      .onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered, menu); })
       .hoverEffect(HoverEffect.None)
   }
 
   @Builder
-  private Popup() {
-    Column({ space: 4 }) {
+  private Popup(menu: number) {
+    Column() {
       if (this.showSearch()) {
         TextInput({ text: this.query, placeholder: this.labels().search })
-          .key('desktopWorkspacePickerSearch').id('desktopWorkspacePickerSearch').height(32).width('100%').fontSize(Fs.COMPACT)
+          .key('desktopWorkspacePickerSearch').id('desktopWorkspacePickerSearch').height(ROW_HEIGHT).width('100%').fontSize(Fs.COMPACT)
           .accessibilityText(this.labels().search)
-          .onChange((query: string): void => { this.changeQuery(query); })
-          .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))
-          .onSubmit((): void => { this.submit(); })
+          .onChange((query: string): void => { this.changeQuery(query, menu); })
+          .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event, menu, true))
+          .onSubmit((): void => { this.submit(menu); })
       }
       if (!this.snapshot.ready) {
         Text(this.labels().loading).key('desktopWorkspacePickerLoading').id('desktopWorkspacePickerLoading')
-          .focusable(true).fontSize(Fs.COMPACT).padding(8).fontColor($r('sys.color.font_secondary'))
+          .focusable(true).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT).height(ROW_HEIGHT).padding({ left: 8, right: 8 })
+            .fontColor($r('app.color.desktop_surface_label_secondary'))
       } else if (!this.searchPending) {
         if (this.visibleRows.length > 0) {
           List({ scroller: this.scroller }) {
-            ForEach(this.visibleRows, (entry: DesktopWorkspacePickerEntry, index: number): void => {
-              ListItem() { this.WorkspaceRow(entry, index) }
-            }, (entry: DesktopWorkspacePickerEntry): string => entry.row.id + '|' + entry.row.title + '|' + entry.suffix)
+            ForEach(this.visibleRows, (entry: DesktopWorkspacePickerEntry): void => {
+              ListItem() { this.WorkspaceRow(entry, menu) }
+            }, (entry: DesktopWorkspacePickerEntry): string => this.entriesRevision + ':' + entry.row.id)
           }.width('100%').height(Math.min(VISIBLE_WORKSPACE_ROWS, this.visibleRows.length) * ROW_HEIGHT)
           .fadingEdge(true)
             .scrollBar(BarState.Auto)
         } else if (this.snapshot.rows.length > 0) {
           Text(this.labels().noResults).key('desktopWorkspacePickerEmpty')
-            .fontSize(Fs.COMPACT).padding(8).fontColor($r('sys.color.font_secondary'))
+            .fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT).height(ROW_HEIGHT).padding({ left: 8, right: 8 })
+            .fontColor($r('app.color.desktop_surface_label_secondary'))
         }
       }
       if (this.addVisible()) {
-        if (this.snapshot.ready) { Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2')) } // Menu.module.css:381-385 .separator 0.5 border-l2
+        if (this.snapshot.ready) {
+          Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
+            .margin({ top: 3, bottom: 3, left: 8, right: 8 })
+        }
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
-            Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-            Text(this.labels().addWorkspace).fontSize(Fs.SECONDARY).layoutWeight(1)
+            Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
+            Text(this.labels().addWorkspace).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT).layoutWeight(1)
+              .fontColor($r('app.color.desktop_surface_label_primary'))
           }.width('100%')
         }.key('desktopWorkspacePickerAdd').id('desktopWorkspacePickerAdd')
           .height(ROW_HEIGHT).width('100%').padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox())
-          .backgroundColor(this.keyboard && this.highlighted === this.visibleRows.length ?
-            $r('app.color.workspace_selection') : (this.hoveredRow === 'add' && !this.snapshot.disabled ?
-              $r('app.color.desktop_surface_hover') : Color.Transparent))
-          .enabled(!this.snapshot.disabled).onClick((): void => { this.add(); })
-          .onKeyPreIme((event: KeyEvent): boolean => this.activateAddFromKey(event))
-          .onHover((hovered: boolean): void => { this.hoverRow('add', hovered); })
-          .hoverEffect(HoverEffect.None).borderRadius(Radius.S)
+          .opacity(this.snapshot.disabled ? 0.4 : 1)
+          .backgroundColor(!this.snapshot.disabled && (this.hoveredRow === 'add' ||
+            (this.keyboard && this.highlighted === this.visibleRows.length)) ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .enabled(!this.snapshot.disabled).onClick((): void => { this.add(menu); })
+          .onKeyPreIme((event: KeyEvent): boolean => this.activateAddFromKey(event, menu))
+          .onHover((hovered: boolean): void => { this.hoverRow('add', hovered, menu); })
+          .hoverEffect(HoverEffect.None).borderRadius(Radius.M)
       }
-    }.key('desktopWorkspacePickerPopup').width(312).padding(6).alignItems(HorizontalAlign.Start)
+    }.key('desktopWorkspacePickerPopup').width(312).padding(4).alignItems(HorizontalAlign.Start)
       .onAppear((): void => {
-        if (!this.keyboard) { return; }
+        if (!this.ownsMenu(menu) || !this.keyboard) { return; }
         if (!this.snapshot.ready) {
           this.focus(this.snapshot.loading ? 'desktopWorkspacePickerAdd' : 'desktopWorkspacePickerLoading');
         } else if (this.showSearch()) { this.focus('desktopWorkspacePickerSearch'); }
         else { this.focusHighlighted(); }
       })
-      .onKeyEvent((event: KeyEvent): boolean => this.popupKey(event))
+      .onKeyEvent((event: KeyEvent): boolean => this.popupKey(event, menu))
   }
 
   build() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: WORKSPACE_PICKER_GAP }) {
         Image(this.snapshot.selectedId ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_reference_folder'))
-          .width(16).height(16).supportSvg2(true).accessibilityLevel('no')
+          .width(16).height(16).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
         Text(this.caption()).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT)
-          .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary')).flexShrink(1)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
           .colorFilter($r('app.color.desktop_surface_label_caption'))
@@ -438,10 +471,7 @@ export struct DesktopWorkspacePicker {
       .onHover((hovered: boolean): void => { this.hovered = hovered && this.canOpen(); })
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down) { return false; }
-        if (this.opened && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
-          this.close(this.keyboard);
-          return true;
-        }
+        if (this.opened) { return this.popupKey(event, this.menuSerial); }
         if (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE ||
           event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {
           this.requestOpen(true);
@@ -449,8 +479,8 @@ export struct DesktopWorkspacePicker {
         }
         return false;
       })
-      .bindPopup(this.opened, { builder: this.Popup(), placement: Placement.BottomLeft,
+      .bindPopup(this.opened, { builder: this.Popup(this.menuSerial), placement: Placement.BottomLeft,
         focusable: true, mask: false, enableArrow: false, systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible) { this.close(false); } } }).hoverEffect(HoverEffect.None)
+        onStateChange: this.menuStateHandler(this.menuSerial) }).hoverEffect(HoverEffect.None)
   }
 }

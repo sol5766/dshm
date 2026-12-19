@@ -49,10 +49,6 @@
       "value": "显示隐藏文件夹"
     },
     {
-      "name": "remote_workspace_hide",
-      "value": "不显示隐藏文件夹"
-    },
-    {
       "name": "remote_workspace_truncated",
       "value": "文件夹过多，仅显示开头部分。"
     },
@@ -67,6 +63,18 @@
     {
       "name": "remote_workspace_open_failed",
       "value": "无法打开远程工作区，请检查访问权限。"
+    },
+    {
+      "name": "remote_workspace_edit",
+      "value": "编辑路径"
+    },
+    {
+      "name": "remote_workspace_create_in",
+      "value": "在“%s”中新建文件夹"
+    },
+    {
+      "name": "remote_workspace_untitled",
+      "value": "未命名文件夹"
     }
   ]
 }

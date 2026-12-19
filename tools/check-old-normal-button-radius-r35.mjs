@@ -34,7 +34,7 @@ const FIX_ITEMS = [
   { id: 'DesktopWorkspace:15509', file: 'entry/src/main/ets/pages/DesktopWorkspace.ets', line: 15509, anchor: ".key('desktopDockTab-' + index + '-' + tab.id)", expect: 'chain:Radius.S', why: '停靠页签 chip h28（外层 Row Radius 8）' },
   { id: 'DesktopTerminalPane:444', file: 'entry/src/main/ets/desktop/DesktopTerminalPane.ets', line: 444, anchor: ".key('desktopTerminalReplace')", expect: 'chain:Radius.S', why: '新建终端钮 height(compact ? 28 : 36)，紧凑态 ≤28' },
   { id: 'DesktopTodoDock:44', file: 'entry/src/main/ets/desktop/DesktopTodoDock.ets', line: 44, anchor: ".key('desktopTodoToggle')", expect: 'chain:Radius.S', why: '待办面板头部展开钮 h24' },
-  { id: 'DesktopWorkspacePicker:393', file: 'entry/src/main/ets/desktop/DesktopWorkspacePicker.ets', line: 393, anchor: ".key('desktopWorkspacePickerAdd')", expect: 'chain:Radius.S', why: '工作区选择“添加”行 h36（同列表行既有 Radius.S）' },
+  { id: 'DesktopWorkspacePicker:393', file: 'entry/src/main/ets/desktop/DesktopWorkspacePicker.ets', line: 393, anchor: ".key('desktopWorkspacePickerAdd')", expect: 'chain:Radius.M', why: '工作区选择添加行 h34（rc.4 Menu.module.css .item）' },
 ];
 
 const PRESERVE_ITEMS = [
@@ -431,12 +431,12 @@ export function selfTest(base) {
       },
     },
     {
-      name: '新补半径被改值（WorkspacePickerAdd S→M）',
+      name: '新补半径被改值（WorkspacePickerAdd M→S）',
       code: '[FIX]',
       mutate: (s) => {
         s[WPICK] = replaceOnce(s[WPICK],
-          ".hoverEffect(HoverEffect.None).borderRadius(Radius.S)\n      }\n    }.key('desktopWorkspacePickerPopup')",
-          ".hoverEffect(HoverEffect.None).borderRadius(Radius.M)\n      }\n    }.key('desktopWorkspacePickerPopup')", '新补半径改值');
+          ".hoverEffect(HoverEffect.None).borderRadius(Radius.M)\n      }\n    }.key('desktopWorkspacePickerPopup')",
+          ".hoverEffect(HoverEffect.None).borderRadius(Radius.S)\n      }\n    }.key('desktopWorkspacePickerPopup')", '新补半径改值');
       },
     },
     {

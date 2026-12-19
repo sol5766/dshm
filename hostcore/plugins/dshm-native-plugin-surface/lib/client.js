@@ -313,13 +313,22 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return el.open === true || attrOf(el, 'open') !== null;
 	}
 
-	// A user can collapse an ancestor while an action from the previous frame is in flight.
-	function hiddenByDetails(el) {
-		for (let child = el, parent = el.parentElement; parent; child = parent, parent = parent.parentElement) {
-			if (tagOf(parent) !== 'details' || detailsOpen(parent)) continue;
-			if (tagOf(child) !== 'summary' || childElements(parent)[0] !== child) return true;
+	// A mutation can hide a control before the next frame replaces its native mirror.
+	// Flattened wrappers do not consume projection depth. Bound the walk by the node budget.
+	function hiddenForAction(el, root, computedStyle) {
+		let current = el;
+		let inside = true;
+		for (let i = 0; current && i < LIMITS.maxNodes; i += 1) {
+			if (inside) {
+				if (isHiddenElement(current, computedStyle)) return true;
+				if (current === root) inside = false;
+			}
+			const parent = current.parentElement;
+			if (parent && tagOf(parent) === 'details' && !detailsOpen(parent) &&
+				(tagOf(current) !== 'summary' || childElements(parent)[0] !== current)) return true;
+			current = parent;
 		}
-		return false;
+		return inside || !!current;
 	}
 
 	function isReadOnly(el) {
@@ -2195,7 +2204,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (typeof loc.origin !== 'string' || loc.origin !== state.origin) return rejectAction(seq, 'origin-changed');
 			const el = state.nodeElements.get(nodeId);
 			if (el === null || el === undefined) return rejectAction(seq, 'stale-node');
-			if (!elementSameOrigin(el) || hiddenByDetails(el)) return rejectAction(seq, 'stale-node');
+			if (!elementSameOrigin(el) || hiddenForAction(el, state.root, state.computedVisibility ? computedStyleFn : null)) return rejectAction(seq, 'stale-node');
 			const kind = state.nodeKinds.get(nodeId) || '';
 			if (kind === 'unsupported' || kind === '') return rejectAction(seq, 'unsupported-node');
 			// DOM 属性可能在上次快照与本次动作之间改变。

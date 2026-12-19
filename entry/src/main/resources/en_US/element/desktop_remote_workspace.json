@@ -49,10 +49,6 @@
       "value": "Show hidden folders"
     },
     {
-      "name": "remote_workspace_hide",
-      "value": "Hide hidden folders"
-    },
-    {
       "name": "remote_workspace_truncated",
       "value": "Only the first folders are shown."
     },
@@ -67,6 +63,18 @@
     {
       "name": "remote_workspace_open_failed",
       "value": "Could not open the remote workspace. Check access permissions."
+    },
+    {
+      "name": "remote_workspace_edit",
+      "value": "Edit path"
+    },
+    {
+      "name": "remote_workspace_create_in",
+      "value": "Create a new folder in “%s”"
+    },
+    {
+      "name": "remote_workspace_untitled",
+      "value": "Untitled folder"
     }
   ]
 }

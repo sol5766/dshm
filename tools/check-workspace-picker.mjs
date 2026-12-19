@@ -2,7 +2,7 @@
 /**
  * 门禁：Hero 工作区选择器 1:1 度量 / 状态（任务 5，2026-12-16 第 4 轮；a11y 审计 #6）。
  *
- * 真源（dsh-core-0.3.0-rc.2+dshm.40）：
+ * 真源（dsh-core-0.3.0-rc.4+dshm.41）：
  *   · dsh-client-ui-conversation/src/client/skeleton/HeroShell.module.css:152-177
  *       `.workspace`：gap 4px；max-width: min(100%, 360px)；min-height: 28px；padding: 0 8px；
  *       border-radius: --dsw-radius-sm(8px)；color label-primary；font-size 13px / line-height 20px /
@@ -24,6 +24,8 @@
  * 退出码：0 通过；1 判红；3 前置缺失。
  */
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
+import { checkWorkspacePickerEvents } from './lib/qa-workspace-picker-events.mjs';
 import { checkRemotePicker } from './lib/qa-remote-workspace-picker.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -79,7 +81,7 @@ export function judge(sources) {
     need(/\.focusOnTouch\(false\)\.focusBox\(desktopFocusBox\(\)\)/.test(trigger), '触发器共享键盘焦点环 focusBox(desktopFocusBox()) 丢失');
     need(/\.onClick\(\(event: ClickEvent\): void => \{ this\.requestOpen\(event\.source !== SourceType\.TouchScreen\); \}\)/.test(trigger),
       '触发器 onClick → requestOpen 键盘判定丢失');
-    need(/\.bindPopup\(this\.opened, \{ builder: this\.Popup\(\), placement: Placement\.BottomLeft,/.test(trigger),
+    need(/\.bindPopup\(this\.opened, \{ builder: this\.Popup\(this\.menuSerial\), placement: Placement\.BottomLeft,/.test(trigger),
       '触发器 bindPopup 菜单打开逻辑丢失');
     need(/\.key\('desktopWorkspaceLandingPicker'\)\.id\('desktopWorkspaceLandingPicker'\)/.test(trigger),
       '触发器 key/id desktopWorkspaceLandingPicker 丢失（焦点恢复依赖）');
@@ -88,26 +90,25 @@ export function judge(sources) {
   // 2. 状态声明与关闭清理。
   need(/@State private hovered: boolean = false;/.test(picker), '缺少 @State hovered（触发器 hover wash）');
   need(/@State private hoveredRow: string = '';/.test(picker), '缺少 @State hoveredRow（弹层行 hover wash）');
-  need(/private hoverRow\(key: string, hovered: boolean\): void \{/.test(picker), '缺少 hoverRow 状态切换 helper');
+  need(/private hoverRow\(key: string, hovered: boolean, menu: number\): void \{/.test(picker), '缺少 hoverRow 状态切换 helper');
   const close = slice(picker, 'private close(restoreFocus: boolean = false): void {', ['\n  }']);
   need(/this\.hoveredRow = '';/.test(close), 'close() 未清理 hoveredRow（弹层关闭后残留 hover 底）');
   need(/this\.opened = false;/.test(close) && /if \(restoreFocus\) \{ this\.focus\('desktopWorkspaceLandingPicker'\); \}/.test(close),
     'close() 展开状态/焦点恢复逻辑被改动');
 
   // 3. 弹层条目行：保留键盘高亮 + 新增 hover wash + 关闭系统 hover。
-  const row = slice(picker, 'private WorkspaceRow(entry: DesktopWorkspacePickerEntry, index: number) {', ['\n  @Builder']);
+  const row = slice(picker, 'private WorkspaceRow(entry: DesktopWorkspacePickerEntry, menu: number) {', ['\n  @Builder']);
   need(row.length > 0, '找不到 WorkspaceRow 弹层行');
   if (row.length > 0) {
-    need(/this\.keyboard && this\.highlighted === index \?\s*\$r\('app\.color\.workspace_selection'\)/.test(row),
-      '弹层行键盘高亮（workspace_selection）丢失');
-    need(/this\.hoveredRow === 'row-' \+ entry\.row\.id && !this\.snapshot\.disabled \?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(row),
-      '弹层行缺少 hover 底（desktop_surface_hover，Menu.module.css:226-230）');
-    need(/\.onHover\(\(hovered: boolean\): void => \{ this\.hoverRow\('row-' \+ entry\.row\.id, hovered\); \}\)/.test(row),
+    need(row.includes("this.hoveredRow === 'row-' + entry.row.id ||") &&
+      row.includes('this.keyboard && this.visibleRows[this.highlighted]?.row.id === entry.row.id') &&
+      row.includes("app.color.desktop_surface_hover"), '行悬停或键盘高亮丢失');
+    need(/\.onHover\(\(hovered: boolean\): void => \{ this\.hoverRow\('row-' \+ entry\.row\.id, hovered, menu\); \}\)/.test(row),
       '弹层行缺少 onHover 绑定');
     need(/\.hoverEffect\(HoverEffect\.None\)/.test(row), '弹层行未关闭系统 hover（HoverEffect.None）');
     need(/\.accessibilityDescription\(entry\.row\.path\)\.accessibilitySelected\(entry\.row\.id === this\.snapshot\.selectedId\)/.test(row),
       '弹层行无障碍描述/选中语义丢失');
-    need(/\.onClick\(\(\): void => \{ this\.choose\(entry\.row\.id\); \}\)/.test(row), '弹层行 onClick → choose 丢失');
+    need(/\.onClick\(\(\): void => \{ this\.choose\(entry\.row\.id, entry, menu\); \}\)/.test(row), '弹层行 onClick → choose 丢失');
     need(/\.enabled\(!this\.snapshot\.disabled\)/.test(row), '弹层行禁用语义丢失');
     need(/\.focusOnTouch\(false\)\.focusBox\(desktopFocusBox\(\)\)\.enabled\(!this\.snapshot\.disabled\)/.test(row),
       '弹层行键盘焦点环 focusBox(desktopFocusBox()) 丢失');
@@ -117,16 +118,43 @@ export function judge(sources) {
   const add = slice(picker, '.key(\'desktopWorkspacePickerAdd\')', ['\n      }', '\n    }.key(\'desktopWorkspacePickerPopup\')']);
   need(add.length > 0, '找不到添加工作区行');
   if (add.length > 0) {
-    need(/this\.keyboard && this\.highlighted === this\.visibleRows\.length \?\s*\$r\('app\.color\.workspace_selection'\)/.test(add),
-      '添加行键盘高亮（workspace_selection）丢失');
-    need(/this\.hoveredRow === 'add' && !this\.snapshot\.disabled \?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(add),
-      '添加行缺少 hover 底（desktop_surface_hover）');
-    need(/\.onHover\(\(hovered: boolean\): void => \{ this\.hoverRow\('add', hovered\); \}\)/.test(add), '添加行缺少 onHover 绑定');
+    need(add.includes("this.hoveredRow === 'add' ||") &&
+      add.includes('this.keyboard && this.highlighted === this.visibleRows.length') &&
+      add.includes("app.color.desktop_surface_hover"), '添加行悬停或键盘高亮丢失');
+    need(/\.onHover\(\(hovered: boolean\): void => \{ this\.hoverRow\('add', hovered, menu\); \}\)/.test(add), '添加行缺少 onHover 绑定');
     need(/\.hoverEffect\(HoverEffect\.None\)/.test(add), '添加行未关闭系统 hover（HoverEffect.None）');
-    need(/\.onClick\(\(\): void => \{ this\.add\(\); \}\)/.test(add), '添加行 onClick → add 丢失');
-    need(/\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.activateAddFromKey\(event\)\)/.test(add), '添加行键盘激活丢失');
+    need(/\.onClick\(\(\): void => \{ this\.add\(menu\); \}\)/.test(add), '添加行 onClick → add 丢失');
+    need(/\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.activateAddFromKey\(event, menu\)\)/.test(add), '添加行键盘激活丢失');
     need(/\.enabled\(!this\.snapshot\.disabled\)/.test(add), '添加行禁用语义丢失');
     need(/\.focusOnTouch\(false\)\.focusBox\(desktopFocusBox\(\)\)/.test(add), '添加行键盘焦点环 focusBox(desktopFocusBox()) 丢失');
+  }
+
+  // Keep mouse and keyboard on the same WebUI wash, even after the filter reorders a retained row.
+  need(picker.includes('const ROW_HEIGHT = 34;') && picker.includes(".width(312).padding(4)"), '菜单行高或卡片内边距偏差');
+  need(picker.includes("this.entriesRevision + ':' + entry.row.id") &&
+    picker.includes('onStateChange: this.menuStateHandler(this.menuSerial)') &&
+    picker.includes('this.changeQuery(query, menu)') && picker.includes('this.submit(menu)'), '弹层代次或行复用键丢失');
+  need(trigger.includes("fontColor($r('app.color.desktop_surface_label_primary'))") &&
+    trigger.includes("colorFilter($r('app.color.desktop_surface_label_primary'))"), '触发器标签及文件夹颜色偏差');
+  for (const [key, chain] of [['row-b', row], ['add', add]]) {
+    need(chain.includes('.borderRadius(Radius.M)') && chain.includes('.opacity(this.snapshot.disabled ? 0.4 : 1)'),
+      key + ' 菜单圆角或禁用淡化丢失');
+    try {
+      const expression = chain.match(/\.backgroundColor\(([\s\S]+?Color\.Transparent)\)/)[1];
+      const context = { $r: name => name, Color: { Transparent: '' }, entry: { row: { id: 'b' } } };
+      const paint = runInNewContext('(function () {return ' + expression + '})', context);
+      const state = { snapshot: { disabled: false }, highlighted: 0, keyboard: true,
+        visibleRows: [{row:{id:'a'}}, {row:{id:'b'}}] };
+      assert.equal(paint.call(state), '');
+      state.visibleRows.reverse();
+      if (key === 'add') state.highlighted = state.visibleRows.length;
+      assert.equal(paint.call(state), 'app.color.desktop_surface_hover');
+      state.keyboard = false;
+      state.hoveredRow = key;
+      assert.equal(paint.call(state), 'app.color.desktop_surface_hover');
+      state.snapshot.disabled = true;
+      assert.equal(paint.call(state), '');
+    } catch (error) { problems.push(key + ' focus/hover: ' + error.message); }
   }
 
   // 5. 全文件不得残留系统 hover 动效（三处自绘 wash 承载面均须 None）。
@@ -137,7 +165,7 @@ export function judge(sources) {
   need(/onPick: \(id: string\) => void =/.test(picker) && /onAdd: \(\) => void =/.test(picker),
     'onPick/onAdd 回调定义丢失');
   need(/this\.onPick\(id\);/.test(picker) && /this\.onAdd\(\);/.test(picker), 'onPick/onAdd 调用丢失');
-  need(/private requestOpen\(keyboard: boolean\): void \{/.test(picker) && /private popupKey\(event: KeyEvent\): boolean \{/.test(picker),
+  need(/private requestOpen\(keyboard: boolean\): void \{/.test(picker) && /private popupKey\(event: KeyEvent, menu: number, fromSearch: boolean = false\): boolean \{/.test(picker),
     '菜单打开/键盘导航逻辑丢失');
 
   return problems;
@@ -169,8 +197,8 @@ export function selfTest(sources) {
       'Text(this.caption()).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT)',
       'Text(this.caption()).fontSize(Fs.SECONDARY).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT)')],
     ['触发器丢 500 字重', () => mutate(sources,
-      '.fontWeight(FontWeight.Medium).fontColor($r(\'sys.color.font_primary\'))\n          .maxLines(1)',
-      '.fontColor($r(\'sys.color.font_primary\'))\n          .maxLines(1)')],
+      '.fontWeight(FontWeight.Medium).fontColor($r(\'app.color.desktop_surface_label_primary\')).flexShrink(1)\n          .maxLines(1)',
+      '.fontColor($r(\'app.color.desktop_surface_label_primary\')).flexShrink(1)\n          .maxLines(1)')],
     ['chevron 丢 caption 色', () => mutate(sources,
       ".colorFilter($r('app.color.desktop_surface_label_caption'))\n", '')],
     ['触发器背景回 workspace_selection 且无 hover', () => mutate(sources,
@@ -183,40 +211,35 @@ export function selfTest(sources) {
       '.focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.snapshot.disabled)',
       '.focusOnTouch(false).enabled(!this.snapshot.disabled)')],
     ['添加行丢 focusBox', () => mutate(sources,
-      ".padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox())\n          .backgroundColor(this.keyboard && this.highlighted === this.visibleRows.length",
-      ".padding({ left: 8, right: 8 }).focusOnTouch(false)\n          .backgroundColor(this.keyboard && this.highlighted === this.visibleRows.length")],
+      ".padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox())\n          .opacity(this.snapshot.disabled ? 0.4 : 1)",
+      ".padding({ left: 8, right: 8 }).focusOnTouch(false)\n          .opacity(this.snapshot.disabled ? 0.4 : 1)")],
     ['丢 desktopFocusBox 导入', () => mutate(sources, "import { desktopFocusBox } from './DesktopFocus';\n", '')],
     ['触发器丢 onHover', () => mutate(sources,
       '.onHover((hovered: boolean): void => { this.hovered = hovered && this.canOpen(); })\n', '')],
     ['触发器回系统 hover', () => mutate(sources,
-      'onStateChange: (event): void => { if (!event.isVisible) { this.close(false); } } }).hoverEffect(HoverEffect.None)',
-      'onStateChange: (event): void => { if (!event.isVisible) { this.close(false); } } }).hoverEffect(HoverEffect.Auto)')],
+      'onStateChange: this.menuStateHandler(this.menuSerial) }).hoverEffect(HoverEffect.None)',
+      'onStateChange: this.menuStateHandler(this.menuSerial) }).hoverEffect(HoverEffect.Auto)')],
     ['触发器丢禁用语义', () => mutate(sources,
       '.enabled(this.canOpen()).accessibilitySelected(this.opened)',
       '.accessibilitySelected(this.opened)')],
-    ['弹层行丢 hover 底', () => mutate(sources,
-      "this.hoveredRow === 'row-' + entry.row.id && !this.snapshot.disabled ?\n          $r('app.color.desktop_surface_hover') : Color.Transparent))",
-      'Color.Transparent))')],
-    ['弹层行丢键盘高亮', () => mutate(sources,
-      'this.keyboard && this.highlighted === index ? $r(\'app.color.workspace_selection\') :',
-      'false ? $r(\'app.color.workspace_selection\') :')],
+    ['窗口切换后错误保留旧行', () => mutate(sources, "this.entriesRevision + ':' + entry.row.id", 'entry.row.id')],
+    ['菜单行高回退', () => mutate(sources, 'const ROW_HEIGHT = 34;', 'const ROW_HEIGHT = 36;')],
+    ['禁用期间仍亮起', () => mutate(sources, "!this.snapshot.disabled && (this.hoveredRow === 'add'", "(this.hoveredRow === 'add'")],
+    ['弹层行丢 hover 底', () => mutate(sources, "this.hoveredRow === 'row-' + entry.row.id ||", '')],
+    ['弹层行键盘高亮回旧索引', () => mutate(sources, 'this.visibleRows[this.highlighted]?.row.id === entry.row.id', 'this.highlighted === index')],
     ['弹层行回系统 hover', () => mutate(sources,
-      ".onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered); })\n      .hoverEffect(HoverEffect.None)",
-      ".onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered); })\n      .hoverEffect(HoverEffect.Auto)")],
-    ['添加行丢 hover 底', () => mutate(sources,
-      "$r('app.color.workspace_selection') : (this.hoveredRow === 'add' && !this.snapshot.disabled ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent))",
-      "$r('app.color.workspace_selection') : Color.Transparent)")],
-    ['添加行丢键盘高亮', () => mutate(sources,
-      'this.keyboard && this.highlighted === this.visibleRows.length ?\n            $r(\'app.color.workspace_selection\')',
-      'false ? $r(\'app.color.workspace_selection\')')],
+      ".onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered, menu); })\n      .hoverEffect(HoverEffect.None)",
+      ".onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered, menu); })\n      .hoverEffect(HoverEffect.Auto)")],
+    ['添加行丢 hover 底', () => mutate(sources, "this.hoveredRow === 'add' ||", '')],
+    ['添加行丢键盘高亮', () => mutate(sources, 'this.keyboard && this.highlighted === this.visibleRows.length', 'false')],
     ['添加行回系统 hover', () => mutate(sources,
-      ".onHover((hovered: boolean): void => { this.hoverRow('add', hovered); })\n          .hoverEffect(HoverEffect.None)",
-      ".onHover((hovered: boolean): void => { this.hoverRow('add', hovered); })\n          .hoverEffect(HoverEffect.Auto)")],
+      ".onHover((hovered: boolean): void => { this.hoverRow('add', hovered, menu); })\n          .hoverEffect(HoverEffect.None)",
+      ".onHover((hovered: boolean): void => { this.hoverRow('add', hovered, menu); })\n          .hoverEffect(HoverEffect.Auto)")],
     ['close 丢 hoveredRow 清理', () => mutate(sources, "    this.hoveredRow = '';\n", '')],
     ['close 丢焦点恢复', () => mutate(sources,
       "if (restoreFocus) { this.focus('desktopWorkspaceLandingPicker'); }", '')],
     ['丢 onPick 回调调用', () => mutate(sources, 'this.onPick(id);', '')],
-    ['bindPopup 菜单丢失', () => mutate(sources, ".bindPopup(this.opened, { builder: this.Popup(), placement: Placement.BottomLeft,", ".bindPopup(false, { builder: this.Popup(), placement: Placement.BottomLeft,")],
+    ['bindPopup 菜单丢失', () => mutate(sources, ".bindPopup(this.opened, { builder: this.Popup(this.menuSerial), placement: Placement.BottomLeft,", ".bindPopup(false, { builder: this.Popup(this.menuSerial), placement: Placement.BottomLeft,")],
   ];
 
   let bad = 0;
@@ -248,6 +271,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error(`前置缺失：${PICKER} 不在`);
     process.exit(3);
   }
+  checkWorkspacePickerEvents(ROOT, process.argv.includes('--self-test'));
   await checkRemotePicker(ROOT, process.argv.includes('--self-test'));
   const sources = loadSources();
   const problems = judge(sources);

@@ -138,6 +138,52 @@ function replayDirectory(source) {
   }
 }
 
+// Exercise the same owner decision for the sidebar plus and its keyboard shortcut.
+function replayWorkspaceAdd(source) {
+  const methods = ['workspaceShortcut', 'workspaceShortcutsAvailable', 'requestWorkspaceAdd', 'openExternalDirectory',
+    'externalDirectoryCurrent', 'externalDirectoryAvailable', 'directoryAccessAllowed'].map(name => {
+    const start = source.indexOf('private ' + name + '(');
+    const end = source.indexOf('\n  }', start);
+    return start < 0 ? '' : source.slice(start, end + 4);
+  }).join('\n');
+  const host = 'https://fixture.invalid';
+  const url = host + '/?token=fixture';
+  const Model = runInNewContext(stripTypeScriptTypes('(class Page { ' + methods + ' })'), {
+    DesktopShortcut: { ADD_WORKSPACE: 'workspace.add' }, EXTERNAL_DIRECTORY_TRIGGER_ID: 'add',
+    AppStorage: { get: () => url }, desktopLocalDirectoryHost: value => value === 'local'
+  });
+  function fixture(patch = {}) {
+    const page = Object.assign(new Model(), {
+      pageActive: true, pageVisible: true, startupMainWindow: true, ready: true, readingFocused: true,
+      accountOnboarding: {}, accountDialog: -1, feedbackDialog: -1, logDialog: -1, imageDialog: -1,
+      externalDirectoryVisit: 0, externalDirectorySerial: 0, externalDirectoryHost: host,
+      externalDirectoryOwner: true, hostUrl: url, directoryHostOrigin: '', archivedAccessRevision: 1,
+      data: { matchesDirectoryConnection: value => value === url }, localCalls: 0,
+      addWorkspace() { this.localCalls++; }, sessionRowAccess: { allowsDirectoryPicker: () => true }, ...patch
+    });
+    return page;
+  }
+  const active = fixture();
+  assert.equal(active.workspaceShortcut('workspace.add'), true);
+  assert.equal(active.externalDirectoryVisit, 1, 'owner shortcut must open the remote flow');
+  assert.equal(active.externalDirectoryReturnFocus, 'add');
+  assert.equal(active.localCalls, 0);
+  assert.equal(active.workspaceShortcut('workspace.add'), false, 'a modal owns keyboard input');
+  assert.equal(active.externalDirectoryVisit, 1);
+  for (const patch of [{ externalDirectoryOwner: false }, { hostUrl: 'https://other.invalid/' },
+      { startupMainWindow: false }, { settingsOpen: true }, { readingFocused: false },
+      { workspaceBusy: true }, { pluginShellTarget: {} }, { searchOpen: true }, { externalDirectoryVisit: 7 }]) {
+    const blocked = fixture(patch);
+    blocked.workspaceShortcut('workspace.add');
+    assert.equal(blocked.localCalls, 0, 'denied remote intent reached local picker');
+    assert.equal(blocked.externalDirectoryVisit, patch.externalDirectoryVisit ?? 0);
+  }
+  const local = fixture({ hostUrl: 'local', directoryHostOrigin: 'local', externalDirectoryOwner: false });
+  local.workspaceShortcut('workspace.add');
+  assert.equal(local.localCalls, 1);
+  assert.equal(local.externalDirectoryVisit, 0);
+}
+
 export function judge(data) {
   const ws = String(data?.workspace ?? '').replace(/\r\n/g, '\n');
   const ext = String(data?.external ?? '').replace(/\r\n/g, '\n');
@@ -245,6 +291,7 @@ export function judge(data) {
     ext.includes('.hitTestBehavior(HitTestMode.Default)'),
     '模态 DIALOG 角色/命中阻断回退');
 
+  try { replayWorkspaceAdd(ws); } catch (error) { fails.push('[SHORTCUT] ' + error.message); }
   try { replayDirectory(data.script); } catch (error) { fails.push('[DIRECTORY] ' + error.message); }
   return fails;
 }
@@ -256,6 +303,13 @@ function replaceOnce(text, search, replacement) {
 
 function selfTest(data) {
   const arms = [
+    ...[
+      ['shortcut forced local', 'DesktopShortcut.ADD_WORKSPACE) { this.requestWorkspaceAdd()', 'DesktopShortcut.ADD_WORKSPACE) { this.addWorkspace()'],
+      ['modal shortcuts', 'this.externalDirectoryVisit === 0 && !this.settingsOpen', '!this.settingsOpen'],
+      ['remote blocked falls through', 'else if (this.directoryAccessAllowed()) { this.addWorkspace(); }', 'else { this.addWorkspace(); }']
+    ].map(([name, before, after]) => ({
+      name, expect: /\[SHORTCUT\]/, mutate: d => ({ ...d, workspace: replaceOnce(d.workspace, before, after) })
+    })),
     ...[
       ['旧版本硬拦截 rc.4', "version !== '0.3.0-rc.4'", 'true'],
       ['任意版本均被接受', "version !== '0.3.0-rc.4'", 'false'],

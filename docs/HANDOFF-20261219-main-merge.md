@@ -245,3 +245,11 @@
 - 证据在 dist/acceptance/20261220-r94/，重点为 field-measures.json、settings-crop.png、hooks-crop.png、draft-crop.png、options-crop.png、choice-crop.png、cancel-crop.png、deveco-final-crop.png、native.log。DSHM-R94.html 是本地八组实拍对照，草稿和菜单两项只比较修复前后，其他项目含 WebUI 参照，已检查切换及窄屏显示。
 - 最终静态检查 10 个 ArkTS 文件 0 错误、2084 个警告，三产品调试构建与实际 HAP 清单通过，三个签名 HSP 中的单容器哈希均与新核心相符。801 条布局断言和除 PC 发布授权外的 761 条命令全部通过。最终证据为 final.json、layout.log、hsp-verified.log、arkts-last.log。目录专属前后对照见 dist/acceptance/20261220-r94-remote/。
 - 后续对齐线索：未选工作区且侧栏已有工作区时，DesktopWorkspace.SessionPane 的首页卡片与 rc.4 InputBar 仍有宽高、按钮和悬停描边差异。应对照同一状态，不用已选工作区截图作为逐像素判据。原版导入流程选中工作区后应返回导入目标，不应直接创建会话。app-cast.overlay 和 directory.browser.web 仍未完成独立原生槽验收。
+
+## R95 首页输入卡、工作区选择器与插件旧事件（2026-12-20）
+
+- 对照 rc.4 的 HeroShell、InputBar、WorkspacePickFlow 和 Menu 实现，首页卡片复用会话宽度偏好，补齐侧栏拖动区和右侧滚动槽，保留沉浸光感。QA 窗口 2090×1394 的冷启动预览中，卡片由 (641,733) 1353×160 变为 (628,718) 1351×219。Edge 使用上游 CSS 做 12 档宽度离线测量，1100×696 按 1.9 倍加标题栏推算 (628,718) 1353×220。标题内容不同，卡片轮廓阈值、字体和缩放存在误差，未验证整屏等同或首页实机悬停。
+- 工作区菜单按行 ID 与本次弹窗校验事件，禁用权限时不再选到隐藏的添加行，搜索框 Enter 选第一条工作区，方向键先聚焦首尾再移动，Esc 还焦。Ctrl+O 与侧栏共用路由。远程目录加入惰性双列、面包屑、路径前缀和隐藏项、可取消预览、带焦点循环的新建弹窗及返回路径校验。38 个远程反例和 10 个本地事件变异通过，未写入真实远端。
+- 原样第三方控件在 DOM 隐藏后至下一帧前仍可接收旧点击和输入。派发时复核目标到当前根的可见性和折叠状态，40 组合成时序的异常数由 12 降为 0，R57 的 53 项变异通过。平板原包 Hooks 标签已恢复单行，核实编辑按钮鼠标悬停，无写入和执行。槽位口径仍为 172/174，app-cast.overlay 和 directory.browser.web 保留回退。
+- 重打核心 SHA-256 b028b8bce6c09babfc31f3ea0c44955894167a7999df2551875bb158e9f3f351，12 个 .node 与上轮相同，7 个未检出 .codesign 告警仍在，单容器、47 件资源与 OSS 检查通过。ArkTS 3 文件 0 错误、2084 警告，三产品调试构建、实际设备清单、三个 HSP 内核心哈希、801 条布局和跳过 PC 发布 Profile 后的 761 条命令均通过。独立 QA 覆盖后首次 boot 有增加但 90 秒无新 exec，脚本重启后数据留存、exec 和 Host HTTP 通过。未做物理旋转。
+- 本机 dist/acceptance/20261220-r95/ 下有 home-report.md、r95-final.json、fixed1-crop.png、hooks-final-crop.png、hooks-hover-crop.png、compat-audit、events.log、compare.log、hsp-verified.log、update-fixed.log 和 final.json。后续核对菜单搜索框和嵌套徽章换行。

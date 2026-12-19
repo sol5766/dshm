@@ -353,14 +353,14 @@ export function judge(src) {
 
   // I. WorkspacePicker。
   const picker = src.picker || '';
-  const pickerRow = slice(picker, 'private WorkspaceRow(entry: DesktopWorkspacePickerEntry, index: number) {', ['\n  @Builder\n  private Popup']);
+  const pickerRow = slice(picker, 'private WorkspaceRow(entry: DesktopWorkspacePickerEntry, menu: number) {', ['\n  @Builder\n  private Popup']);
   requireBoth(problems, 'I: 工作区弹层行', pickerRow);
   if (!/\.focusOnTouch\(false\)\.focusBox\(desktopFocusBox\(\)\)\.enabled\(!this\.snapshot\.disabled\)/.test(pickerRow)) {
     problems.push('I: 工作区弹层行 disabled 守卫回退');
   }
   const pickerAdd = slice(picker, ".key('desktopWorkspacePickerAdd')", ['.onHover(']);
   requireBoth(problems, 'I: 工作区添加行', pickerAdd);
-  if (!/\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.activateAddFromKey\(event\)\)/.test(pickerAdd)) {
+  if (!/\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.activateAddFromKey\(event, menu\)\)/.test(pickerAdd)) {
     problems.push('I: 工作区添加行键盘激活回退');
   }
   const pickerTrigger = slice(picker, "}.key('desktopWorkspaceLandingPicker')", ['.bindPopup(']);

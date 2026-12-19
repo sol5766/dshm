@@ -520,7 +520,7 @@ function createFakeEnv() {
     return {
       ...el.style,
       display: el && el.style && el.style.display ? el.style.display : 'block',
-      visibility: el && el.style && el.style.visibility ? el.style.visibility : 'visible'
+      visibility: el.computedVisibility ?? el.style.visibility ?? 'visible'
     };
   }
 
@@ -1604,6 +1604,59 @@ function testNativeLayout(compatSrc, core) {
   ui.dispose();
 }
 
+// Deliver actions for a visible frame after the DOM changed but before the queued rAF scan.
+function testActionVisibility(compatSrc, core) {
+  const api = loadCompatModule(compatSrc);
+  for (const [transition, computedVisibility, expected] of [
+    ['reorder', true, true], ['self', true, false], ['ancestor', false, false],
+    ['root', true, false], ['aria', true, false], ['inline', true, false], ['computed', true, false],
+    ['computed', false, true], ['details', true, false]
+  ]) {
+    const env = createFakeEnv();
+    const { el } = env;
+    const button = el('button', {}, ['Apply']);
+    const field = el('input', { type: 'text', 'aria-label': 'Name', value: 'initial' });
+    const group = el('div', {}, [button, field]);
+    const details = el('details', { open: true }, [el('summary', {}, ['Expand']), group]);
+    const root = env.setRoot(el('div', {}, [details, el('button', {}, ['Next'])]));
+    const ui = env.makeUi(api, true);
+    ui.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true, computedVisibility });
+    const { out } = acceptProjectedTree(core, env.pushed.find(m => m.type === 'tree'));
+    assert.ok(out.mirrored);
+    const id = label => out.tree.nodes.find(n => n.label === label).id;
+    root.removeChild(details);
+    root.appendChild(details);
+    if (transition === 'self') { button.hidden = true; field.hidden = true; }
+    if (transition === 'ancestor') group.hidden = true;
+    if (transition === 'root') root.hidden = true;
+    if (transition === 'aria') group.setAttribute('aria-hidden', 'true');
+    if (transition === 'inline') group.style.display = 'none';
+    if (transition === 'computed') group.computedVisibility = 'hidden';
+    if (transition === 'details') details.removeAttribute('open');
+    env.fireMutation();
+    const click = ui.dispatch({ nodeId: id('Apply'), type: 'click', seq: 1 });
+    const edit = ui.dispatch({ nodeId: id('Name'), type: 'input', value: 'changed', commit: true, seq: 2 });
+    const context = transition + ' computed=' + computedVisibility;
+    assert.equal(click.accepted, expected, 'late click ' + context);
+    assert.equal(edit.accepted, expected, 'late edit ' + context);
+    if (!expected) assert.deepEqual([click.reason, edit.reason], ['stale-node', 'stale-node']);
+    assert.equal(field.value, expected ? 'changed' : 'initial');
+    for (const [target, type] of [[button, 'click'], [field, 'input'], [field, 'change']]) {
+      assert.equal(env.events.filter(e => e.target === target && e.type === type).length, expected ? 1 : 0, context);
+    }
+    env.flush();
+    const fresh = ui.getTree().nodes;
+    assert.equal(fresh.some(n => n.id === id('Apply')), expected, 'next frame ' + context);
+    if (transition === 'details') {
+      const summary = fresh.find(n => n.kind === 'button' && n.label.endsWith('Expand'));
+      assert.ok(summary && ui.dispatch({ nodeId: summary.id, type: 'click', seq: 3 }).accepted,
+        'the first summary must still reopen a closed details element');
+    }
+    assert.equal(env.counters.geometryReads, 0);
+    ui.dispose();
+  }
+}
+
 function validate(src) {
   const problems = [];
   try {
@@ -1611,6 +1664,7 @@ function validate(src) {
     const core = loadCore(src.coordinator, src.protocol);
     testHooksFixture(src.compatUi, core, problems);
     try { testNativeLayout(src.compatUi, core); } catch (error) { problems.push('[LAYOUT] ' + error.stack); }
+    try { testActionVisibility(src.compatUi, core); } catch (error) { problems.push('[VISIBILITY] ' + error.stack); }
     testRange(src.compatUi, core, problems);
     testSidebarFixture(src.compatUi, core, problems);
     testPocketFixture(src.compatUi, core, problems);
@@ -1625,6 +1679,18 @@ function validate(src) {
 // ───────────────────────────── 自检变异 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
+  ...[
+    ['visibility-old-details-only', 'if (isHiddenElement(current, computedStyle)) return true;', ''],
+    ['visibility-ignore-inherited', 'isHiddenElement(current, computedStyle)', 'isHiddenElement(el, computedStyle)'],
+    ['visibility-computed-off', 'hiddenForAction(el, state.root, state.computedVisibility ? computedStyleFn : null)',
+      'hiddenForAction(el, state.root, null)'],
+    ['visibility-computed-forced', 'hiddenForAction(el, state.root, state.computedVisibility ? computedStyleFn : null)',
+      'hiddenForAction(el, state.root, computedStyleFn)'],
+    ['visibility-closed-details', "parent && tagOf(parent) === 'details' && !detailsOpen(parent) &&", 'false &&'],
+    ['visibility-drop-summary', "tagOf(current) !== 'summary'", 'true']
+  ].map(([name, original, regression]) => [name, '[VISIBILITY]', s => {
+    s.compatUi = s.compatUi.replace(original, regression);
+  }]),
   ...[
     ['layout-light-ink-always', 'compatUi', 'if (rgb) visual.lightInk =', 'if (rgb) visual.lightInk = true ||'],
     ['layout-light-ink-never', 'compatUi', 'if (rgb) visual.lightInk =', 'if (rgb) visual.lightInk = false &&'],
