@@ -1466,4 +1466,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 
 - 从设备读取 `files/dshm-host.log`（20MB，最后写入 2026-12-19 10:45，末尾仍在 `LOOP-ALIVE`/`ACCEPT`，无新插件列表错误）；其时间停在 R58 安装前后，之后多次 force-stop/start 未更新该文件，疑似 host 未重新 boot 或日志句柄停更。 
 - 插件页刷新无“已安装”列表；杀陈旧 `hilog|grep` 后仍只显示内置/实验插件；设置仍只显示原生精简 6 分区、无 DevEco/C 日志。旧 `com.dshm.dshmcompatqa` 进程（CPU 48min）存在但 shell 无权 kill；`dshmstartupqa` 主进程正常在跑。 
-- 结论：目标 QA app 的 host/plugin 状态异常尚未恢复，业务 lite/auth/C 代码未改。下一轮应先恢复或干净重建目标 QA app 的 host/profile（保留数据规则），或在 host 日志中定位插件列表 RPC 失败；之后继续 R59/R60 真机验收。 
+- 结论：目标 QA app 的 host/plugin 状态异常尚未恢复，业务 lite/auth/C 代码未改。下一轮应先恢复或干净重建目标 QA app 的 host/profile（保留数据规则），或在 host 日志中定位插件列表 RPC 失败；之后继续 R59/R60 真机验收。
+
+### 2026-12-19 第 63–64 轮（新目标第 15–16 轮）：QA 身份工具安全修复（暂停所有设备操作）
+
+- **用户反馈**：疑似开错/覆盖了用户另一个验证包，怀疑包名重复（此前 `tools/qa-identity/apply.mjs` 硬编码 `com.dshm.dshmstartupqa`）。lead 停止所有设备操作，不再以该 bundle 安装/启动/force-stop。 
+- **R63-1 commit `5c23322f`**：`apply.mjs` 不再默认 bundle，必须显式 `DSHM_QA_BUNDLE`/`--bundle`（缺失、非法、等于 shipping、env 与 CLI 不一致都写入前失败）；已有 backup/manifest 时拒绝再次 apply、不删旧备份；restore 先完整校验 sha 再写回；README 安全须知；新 gate `check-qa-identity-guard-r63`。 
+- **R64 收口**：登记 `check-qa-identity-guard-r63` main+self，inventory 731 步/415 脚本/479 check，main/self rc=0；无业务/设备操作。 
+- **未解决/需用户**：原验证包 bundle 与原始 artifact/恢复方式；本地 `build-profile.json5` 仍残留 QA bundle 名、`tools/qa-identity/backup/` 残留备份，未自行 restore。 
