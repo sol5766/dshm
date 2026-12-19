@@ -21,7 +21,8 @@
  *                  内部 Column space12。
  *   [TIMELINE-FIELDS] 语言/小数选择钮 h34/r12/l1/bg-base/padding8 去 systemMaterial（Toggle 材质保留）；
  *                  提醒输入 w88/h34/r12/l1/bg-base/padding 7 8；两 TextArea h112/r12/l1/bg-base/padding16；
- *                  周期数字输入 r12/l1/bg-base；根卡保守保留（P2 真机+产品确认，不在本门禁强改）。
+ *                  周期数字输入 r12/l1/bg-base；R59-2 起根外卡对齐 WebUI：无 borderRadius/backgroundColor/
+ *                  workspace_panel，根 padding 0 0 24（详细 h2/h3/section 断言见 check-ui-timeline-root-r59）。
  *   [REGRESS]      旧功能/焦点/可访问性/错误播报/关键 key 不被本轮样式修改删掉。
  *
  * 只读源码断言 + `--self-test` 逐条变异臂必须判红。
@@ -169,8 +170,15 @@ export function judge(d) {
     '两个 TextArea 保留原生 h112 宽度 100%');
   need('TIMELINE-FIELDS', timeline.includes(".fontSize(Fs.COMPACT).padding({ left: 4, right: 4 }).borderRadius(Radius.M)\n        .backgroundColor($r('app.color.workspace_canvas'))\n        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })"),
     '周期数字输入必须 r12/l1/bg-base（padding 左右4）');
-  need('TIMELINE-FIELDS', timeline.includes(".padding(16).borderRadius(Radius.M)\n      .backgroundColor($r('app.color.workspace_panel'))"),
-    'Timeline 根卡按审计保守保留（P2 真机+产品确认，不随本轮移除）');
+  const timelineBuildAt = timeline.indexOf('build() {');
+  const timelineRootAt = timeline.indexOf(".key('desktopTimelineSettings')");
+  const timelineRootTail = timelineRootAt > timelineBuildAt ? timeline.slice(timelineRootAt) : '';
+  need('TIMELINE-FIELDS', timeline.includes(".key('desktopTimelineSettings').width('100%').padding({ top: 0, right: 0, bottom: 24, left: 0 })\n      .alignItems(HorizontalAlign.Start)"),
+    'Timeline 根外卡按 R59-2 对齐 WebUI：无外卡、根 padding 0 0 24');
+  need('TIMELINE-FIELDS', timelineRootTail.length > 0 && !timelineRootTail.includes('.borderRadius(') &&
+    !timelineRootTail.includes('.backgroundColor(') && !timelineRootTail.includes('workspace_panel') &&
+    !timelineRootTail.includes('.padding(16)'),
+    'Timeline 根容器不得残留 borderRadius / backgroundColor / workspace_panel / padding16 旧外卡');
   need('TIMELINE-FIELDS', count(timeline, ".backgroundColor($r('app.color.workspace_canvas'))") >= 6,
     'Timeline 选择钮×2 + 提醒输入 + 周期输入 + TextArea×2 必须统一 bg-base');
 
@@ -278,8 +286,10 @@ function selfTest(data) {
       mutate: (d) => ({ ...d, timeline: replaceOnce(d.timeline, '.fontSize(Fs.COMPACT).padding(16).borderRadius(Radius.M)', '.fontSize(Fs.COMPACT).borderRadius(Radius.M)') }) },
     { name: 'Timeline TextArea 缺 l1 描边', expect: /\[TIMELINE-FIELDS\]/,
       mutate: (d) => ({ ...d, timeline: replaceOnce(d.timeline, "      .backgroundColor($r('app.color.workspace_canvas'))\n      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })\n      .onChange((text: string): void => { if (text !== this.selectedPrompt())", "      .backgroundColor($r('app.color.workspace_canvas'))\n      .onChange((text: string): void => { if (text !== this.selectedPrompt())") }) },
-    { name: 'Timeline 根卡被擅自去掉', expect: /\[TIMELINE-FIELDS\]/,
-      mutate: (d) => ({ ...d, timeline: replaceOnce(d.timeline, ".padding(16).borderRadius(Radius.M)\n      .backgroundColor($r('app.color.workspace_panel'))", ".padding({ bottom: 24 })") }) },
+    { name: 'Timeline 根外卡回归旧实色卡', expect: /\[TIMELINE-FIELDS\]/,
+      mutate: (d) => ({ ...d, timeline: replaceOnce(d.timeline, ".key('desktopTimelineSettings').width('100%').padding({ top: 0, right: 0, bottom: 24, left: 0 })\n      .alignItems(HorizontalAlign.Start)", ".key('desktopTimelineSettings').width('100%').padding(16).borderRadius(Radius.M)\n      .backgroundColor($r('app.color.workspace_panel')).alignItems(HorizontalAlign.Start)") }) },
+    { name: 'Timeline 根 padding 回退 16', expect: /\[TIMELINE-FIELDS\]/,
+      mutate: (d) => ({ ...d, timeline: replaceOnce(d.timeline, ".key('desktopTimelineSettings').width('100%').padding({ top: 0, right: 0, bottom: 24, left: 0 })", ".key('desktopTimelineSettings').width('100%').padding(16)") }) },
     { name: '回归：CUA 焦点环被删', expect: /\[REGRESS\]/,
       mutate: (d) => ({ ...d, cua: d.cua.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '').replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '').replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '').replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '') }) },
     { name: '回归：CoT 保存钮焦点环/保存 key 被删', expect: /\[REGRESS\]/,
@@ -332,6 +342,6 @@ if (isMain) {
     console.error(`FAIL ui-plugin-settings-r51：${fails.length} 条`);
     process.exitCode = 1;
   } else {
-    console.log('PASS R51-9 官方插件设置页 UI 对齐（CUA 卡 r16/layer2/l4 + 行 80/分隔线/组4/apps padding；CoT 字段 r12/l4/bg-base；Voice r6/r10 透明卡/space12；Timeline 选择器·输入·TextArea r12/l1/bg-base；根卡保守保留）');
+    console.log('PASS R51-9 官方插件设置页 UI 对齐（CUA 卡 r16/layer2/l4 + 行 80/分隔线/组4/apps padding；CoT 字段 r12/l4/bg-base；Voice r6/r10 透明卡/space12；Timeline 选择器·输入·TextArea r12/l1/bg-base；R59-2 根外卡移除/padding 0 0 24）');
   }
 }

@@ -15,11 +15,11 @@ import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
-import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, DESKTOP_SETTINGS_LITE_TIMING_BUDGET,
-  desktopSettingsLiteAuthCookieUrl, desktopSettingsLiteAuthExchangeUrl,
-  desktopSettingsLiteEnabled, desktopSettingsLiteReason, desktopSettingsLiteSessionCookie,
-  desktopSettingsLiteTarget, desktopSettingsLiteTimingLine, desktopSettingsLiteTimingStage
-} from './DesktopSettingsLite';
+import { DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS, DESKTOP_SETTINGS_LITE_TIMEOUT_MS,
+  DESKTOP_SETTINGS_LITE_TIMING_BUDGET, desktopSettingsLiteAuthCookieUrl,
+  desktopSettingsLiteAuthExchangeUrl, desktopSettingsLiteEnabled, desktopSettingsLiteReason,
+  desktopSettingsLiteSessionCookie, desktopSettingsLiteTarget, desktopSettingsLiteTimingLine,
+  desktopSettingsLiteTimingStage } from './DesktopSettingsLite';
 import { CompatMirrorSurface } from './CompatMirrorSurface';
 import { compatIdleTree } from './CompatUiProtocol';
 import type { CompatAction, CompatTree } from './CompatUiProtocol';
@@ -37,8 +37,8 @@ import {
   desktopCompatWireAction
 } from './DesktopCompatRuntimeCoordinator';
 
-/** R58-1：lite 会话 cookie 原生换取（同源根路径 `GET /?token=`）的连接 / 读取上限，短于 8s 期限。 */
-const LITE_AUTH_TIMEOUT_MS: number = 2500;
+/** R59-1：lite 会话 cookie 原生换取（同源根路径 `GET /?token=`）的连接 / 读取上限，与硬超时同源。 */
+const LITE_AUTH_TIMEOUT_MS: number = DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS;
 /** R58-1：token 换取响应正文上限（正常仅 303 空体；防止异常响应拉大内存）。 */
 const LITE_AUTH_BODY_LIMIT: number = 4096;
 
@@ -2873,6 +2873,13 @@ export struct DesktopNativePluginSurface {
   private liteAuthPending: boolean = false;
   private liteAuthFailure: string = '';
   private liteAuthSerial: number = 0;
+  /**
+   * R59-1：cookie 预置硬超时定时器（-1 = 未武装）。到时无论 `http.request` 是否返回都作废本轮
+   * 并回退原完整页；restart / 确认 ready / 失败收尾 / 销毁时统一清理。
+   */
+  private liteAuthTimer: number = -1;
+  /** R59-1：在途原生 http 请求句柄（硬超时 / restart / 销毁时主动 destroy，避免悬挂连接）。 */
+  private liteAuthRequest: http.HttpRequest | undefined = undefined;
   /** R51-4：最近一次回退原因（已净化，只用于避免重复上报与排障日志）。 */
   private liteSettingsFallbackLogged: string = '';
   /**
@@ -2951,6 +2958,11 @@ export struct DesktopNativePluginSurface {
   aboutToDisappear(): void {
     this.cancelSurfaceHandshake();
     this.clearLiteSettingsDeadline();
+    // R59-1：销毁时撤销 cookie 预置硬超时并取消在途请求，避免迟到回调触碰已销毁组件。
+    this.clearLiteAuthDeadline();
+    this.abortLiteAuthRequest();
+    this.liteAuthSerial++;
+    this.liteAuthPending = false;
     if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
     if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
     // 销毁前把已上报的原目标高度归零，宿主不留悬空的投影定位。
@@ -4280,6 +4292,9 @@ export struct DesktopNativePluginSurface {
     this.liteAuthSerial++;
     this.liteAuthPending = false;
     this.liteAuthFailure = '';
+    // R59-1：同时清掉硬超时定时器并取消在途 http 请求，杜绝 pending 永久挂起/资源泄漏。
+    this.clearLiteAuthDeadline();
+    this.abortLiteAuthRequest();
     if (this.beforeReceiptTimer >= 0) { this.publishNodeBeforeSizes([]); }
     this.userBeforePending = false;
     this.withdrawShell();
@@ -4485,7 +4500,6 @@ export struct DesktopNativePluginSurface {
     // R51-4：设置常驻 C（同源共享存储）在特征开关开启且未回退过时优先走 lite 入口；
     // 其余模式 / 地址为空 / 非同源 / 已回退 → 原地址，行为与 R50 一致。
     const liteTarget: string = this.liteSettingsTarget();
-    this.startLiteSettingsAuth(this.revision, liteTarget);
     if (liteTarget.length > 0) {
       this.liteSettingsAttempt = true;
       this.shellUrl = liteTarget;
@@ -4493,6 +4507,9 @@ export struct DesktopNativePluginSurface {
     } else {
       this.shellUrl = target;
     }
+    // R59-1：先置 attempt/shellUrl 并武装 8s 期限，再启动 cookie 预置；预置内部只登记状态并投递
+    // 异步任务（不在 restart 同步栈里做任何原生 cookie/http 调用），即使预置永不返回也不会卡死重启。
+    this.startLiteSettingsAuth(this.revision, liteTarget);
     this.compatShadowLoadDiag?.(`restart lite=${liteTarget.length > 0 ? 1 : 0} exhausted=${this.liteSettingsExhausted ? 1 : 0}` +
       ` rev=${this.revision} state=${this.surfaceState} originOk=1`);
     this.loadSurface();
@@ -4643,33 +4660,83 @@ export struct DesktopNativePluginSurface {
 
   /**
    * R58-1：lite 入口首次导航前预置同源会话 cookie。
-   * 根因：宿主 `/__dshm/settings-lite` 为 `auth: 'required'`，webserver/authorize 只认会话 cookie；
-   * token 只在根路径 `GET /?token=` 被换成 cookie（拼到 lite 路由既不认证也会被 token 钩子拒绝）。
-   * 这里原生在同源根路径用 launch token 换取 Set-Cookie，再写入 ArkWeb 共享存储；token 不进 URL/日志。
-   * 失败（无 token / 非同源 / 换取失败 / cookie 非法）一律保留既有回退原完整页（原地址本就带 token）。
+   * R59-1：只做纯计算 + 登记状态 + 装载硬超时，再把真正的 cookie/http 调用投递到下一个宏任务；
+   * restart 同步栈内绝不做原生 cookie/http 调用，避免任何同步阻塞拖住 restart/8s 期限/loadSurface。
    */
   private startLiteSettingsAuth(revision: number, liteTarget: string): void {
     if (liteTarget.length === 0) { return; }
     const exchangeUrl: string = desktopSettingsLiteAuthExchangeUrl(this.launchUrl, liteTarget);
     const cookieUrl: string = desktopSettingsLiteAuthCookieUrl(this.launchUrl, liteTarget);
     if (exchangeUrl.length === 0 || cookieUrl.length === 0) {
+      this.clearLiteAuthDeadline();
+      this.abortLiteAuthRequest();
       this.liteAuthPending = false;
       this.liteAuthFailure = 'token';
       this.noteLiteAuth('token', 0);
       return;
     }
+    this.clearLiteAuthDeadline();
+    this.abortLiteAuthRequest();
     this.liteAuthPending = true;
     this.liteAuthFailure = '';
     const serial: number = this.liteAuthSerial;
-    this.seedLiteSettingsAuth(serial, revision, exchangeUrl, cookieUrl, liteTarget).catch((): void => {
-      this.finishLiteSettingsAuth(serial, revision, liteTarget, false, 'network');
-    });
+    this.noteLiteAuth('start', 0);
+    // R59-1 硬超时：与 http.request 是否返回无关，到点作废本批并回退原完整页。
+    this.liteAuthTimer = setTimeout((): void => {
+      this.liteAuthTimer = -1;
+      this.onLiteSettingsAuthDeadline(serial, revision, liteTarget);
+    }, DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS);
+    // R59-1：不在 restart 同步栈里执行 cookie 读取 / http.createHttp / request.request。
+    setTimeout((): void => {
+      if (!this.liteAuthCurrent(serial, revision)) { return; }
+      try {
+        this.seedLiteSettingsAuth(serial, revision, exchangeUrl, cookieUrl, liteTarget).catch((): void => {
+          this.onLiteSettingsAuthError(serial, revision, liteTarget);
+        });
+      } catch (_) {
+        this.onLiteSettingsAuthError(serial, revision, liteTarget);
+      }
+    }, 0);
+  }
+
+  /** R59-1：撤销 cookie 预置硬超时定时器（重启 / 收尾 / 销毁时统一调用）。 */
+  private clearLiteAuthDeadline(): void {
+    if (this.liteAuthTimer >= 0) {
+      clearTimeout(this.liteAuthTimer);
+      this.liteAuthTimer = -1;
+    }
+  }
+
+  /** R59-1：取消在途原生 http 请求（硬超时 / restart / 销毁时调用；幂等）。 */
+  private abortLiteAuthRequest(): void {
+    const request: http.HttpRequest | undefined = this.liteAuthRequest;
+    this.liteAuthRequest = undefined;
+    if (request !== undefined) {
+      try { request.destroy(); } catch (_) {}
+    }
+  }
+
+  /** R59-1：预置硬超时到点：无论请求是否返回都立刻作废本批并按 auth-timeout 回退原完整页。 */
+  private onLiteSettingsAuthDeadline(serial: number, revision: number, liteTarget: string): void {
+    if (!this.liteAuthCurrent(serial, revision)) { return; }
+    if (this.liteAuthPending !== true) { return; }
+    this.noteLiteAuth('timeout', 0);
+    this.abortLiteAuthRequest();
+    this.finishLiteSettingsAuth(serial, revision, liteTarget, false, 'timeout');
+  }
+
+  /** R59-1：预置任务意外抛错/被拒时的收尾（与 network 失败同一路径，世代不符即丢弃）。 */
+  private onLiteSettingsAuthError(serial: number, revision: number, liteTarget: string): void {
+    if (!this.liteAuthCurrent(serial, revision)) { return; }
+    if (this.liteAuthPending !== true) { return; }
+    this.noteLiteAuth('error', 0);
+    this.finishLiteSettingsAuth(serial, revision, liteTarget, false, 'network');
   }
 
   /** R58-1：cookie 预置批次是否仍属于当前这一轮（restart / 回退 / 超时 / 销毁后立即作废）。 */
   private liteAuthCurrent(serial: number, revision: number): boolean {
-    return this.alive && this.liteSettingsAttempt && serial === this.liteAuthSerial &&
-      revision === this.revision && this.shellUrl.length > 0;
+    return this.alive && this.liteSettingsAttempt && this.liteAuthPending === true &&
+      serial === this.liteAuthSerial && revision === this.revision && this.shellUrl.length > 0;
   }
 
   /** R58-1：固定枚举 + 数值状态码诊断（绝不输出 token / cookie / URL / 请求头）。 */
@@ -4683,18 +4750,25 @@ export struct DesktopNativePluginSurface {
 
   /**
    * R58-1：原生同源换取会话 cookie 并写入 ArkWeb（`maxRedirects: 0` 不跟随 303，避免拉完整页）。
-   * 若 ArkWeb 已有同源 cookie 则随换取请求带上，让宿主按「续期」复用既有登录而非新建浏览器会话。
+   * R59-1：由 startLiteSettingsAuth 经 setTimeout 投递，执行在独立宏任务；阶段日志 start → await →
+   * return/error → ready/exchange/cookie/... → fallback 全部只走 noteLiteAuth 净化枚举。
    */
   private async seedLiteSettingsAuth(serial: number, revision: number, exchangeUrl: string,
     cookieUrl: string, liteTarget: string): Promise<void> {
+    if (!this.liteAuthCurrent(serial, revision)) { return; }
     const request: http.HttpRequest = http.createHttp();
+    this.liteAuthRequest = request;
     let outcome: string = 'network';
     let status: number = 0;
     try {
+      this.noteLiteAuth('await', 0);
       const header: Record<string, string> = { 'accept': 'text/html' };
       try {
         if (webview.WebCookieManager.isCookieAllowed()) {
-          const stored: string = webview.WebCookieManager.fetchCookieSync(cookieUrl, false);
+          // R59-1：既有同源 cookie 用异步 fetchCookie 读取，避免在 UI 线程做同步原生 cookie 调用；
+          // 读取期间同样受 2500ms 硬超时约束，超时后此 await 的迟到结果由 liteAuthCurrent 作废。
+          const stored: string = await webview.WebCookieManager.fetchCookie(cookieUrl);
+          if (!this.liteAuthCurrent(serial, revision)) { return; }
           if (typeof stored === 'string' && stored.length > 0 && stored.length <= 8192) {
             header['cookie'] = stored;
           }
@@ -4702,6 +4776,7 @@ export struct DesktopNativePluginSurface {
       } catch (_) {
         // ArkWeb 尚无同源 cookie：以空 Cookie 换取（宿主会新建一份浏览器登录会话）。
       }
+      if (!this.liteAuthCurrent(serial, revision)) { return; }
       const options: http.HttpRequestOptions = {
         method: http.RequestMethod.GET,
         header: header,
@@ -4715,6 +4790,7 @@ export struct DesktopNativePluginSurface {
       const response: http.HttpResponse = await request.request(exchangeUrl, options);
       if (!this.liteAuthCurrent(serial, revision)) { return; }
       status = response.responseCode as number;
+      this.noteLiteAuth('return', status);
       if (status !== 303) {
         outcome = 'exchange';
       } else {
@@ -4736,8 +4812,10 @@ export struct DesktopNativePluginSurface {
       }
     } catch (_) {
       outcome = 'network';
+      if (this.liteAuthCurrent(serial, revision)) { this.noteLiteAuth('error', status); }
     } finally {
       try { request.destroy(); } catch (_) {}
+      if (this.liteAuthRequest === request) { this.liteAuthRequest = undefined; }
     }
     if (!this.liteAuthCurrent(serial, revision)) { return; }
     this.noteLiteAuth(outcome, status);
@@ -4748,6 +4826,8 @@ export struct DesktopNativePluginSurface {
   private finishLiteSettingsAuth(serial: number, revision: number, liteTarget: string,
     ok: boolean, reason: string): void {
     if (!this.liteAuthCurrent(serial, revision)) { return; }
+    this.clearLiteAuthDeadline();
+    this.abortLiteAuthRequest();
     this.liteAuthPending = false;
     if (ok) {
       this.liteAuthFailure = '';
@@ -4757,6 +4837,7 @@ export struct DesktopNativePluginSurface {
     const clean: string = desktopSettingsLiteReason(reason);
     this.liteAuthFailure = clean.length > 0 ? clean : 'failed';
     if (!this.liteSettingsDeferred) {
+      this.noteLiteAuth('fallback', 0);
       this.tryLiteSettingsFallback('auth-' + this.liteAuthFailure);
     }
   }

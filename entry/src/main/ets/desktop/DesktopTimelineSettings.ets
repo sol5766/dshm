@@ -329,7 +329,7 @@ export struct DesktopTimelineSettings {
         .accessibilityDescription(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') :
           $r('app.string.desktop_timeline_level_prompt'))
         .onClick((): void => { this.setSelectedPrompt(this.level < 0 ? TIMELINE_DEFAULT_SUMMARY : ''); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
-    }.width('100%')
+    }.width('100%').margin({ bottom: 2 })
     TextArea({ text: this.selectedPrompt(), placeholder: $r('app.string.desktop_timeline_level_prompt_placeholder') })
       .height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT).enabled(this.canEdit()).key('desktopTimelineSummaryPrompt')
       .accessibilityText(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') :
@@ -342,14 +342,14 @@ export struct DesktopTimelineSettings {
     Text($r('app.string.desktop_timeline_count', this.selectedPrompt().length, TIMELINE_PROMPT_LIMIT))
       .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
     Row({ space: 8 }) {
-      Text($r('app.string.desktop_timeline_task_prompt')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
+      Text($r('app.string.desktop_timeline_task_prompt')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
       Button($r('app.string.desktop_timeline_reset_prompt'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.canEdit())
         .key('desktopTimelineResetTaskPrompt')
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_timeline_reset_prompt'))
         .accessibilityDescription($r('app.string.desktop_timeline_task_prompt'))
         .onClick((): void => { this.stage('taskPrompt', TIMELINE_DEFAULT_TASK); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
-    }.width('100%')
+    }.width('100%').padding({ top: 20 }).margin({ top: 10, bottom: 6 }).border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
     TextArea({ text: String(this.value('taskPrompt')) }).height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT)
       .enabled(this.canEdit()).key('desktopTimelineTaskPrompt')
       .accessibilityText($r('app.string.desktop_timeline_task_prompt'))
@@ -364,9 +364,9 @@ export struct DesktopTimelineSettings {
 
   build() {
     Column({ space: 10 }) {
-      // R15 V15-03：timeline.css:288 `.timeline-save-actions{gap:10px}`。
+      // R15 V15-03：timeline.css:288 `.timeline-save-actions{gap:10px}`；R59-2：timeline.css:284 `.timeline-settings h2{font-size:16px;font-weight:500}`。
       Row({ space: 10 }) {
-        Text($r('app.string.desktop_timeline_settings')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text($r('app.string.desktop_timeline_settings')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
         if (this.document !== undefined && this.dirty()) {
           // R14 V-04：ghost md（Button.module.css .button.md h36 / pad 0 14 / r12 / 14px / label-primary）。
           // R15 V15-03：.ghost:hover:not(:disabled) → interactive-bg-hover（desktop_surface_hover）受控 hover 覆层。
@@ -414,7 +414,7 @@ export struct DesktopTimelineSettings {
           .onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
       }
       if (this.document !== undefined) {
-        Text($r('app.string.desktop_timeline_general')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_timeline_general')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).width('100%').padding({ top: 20 }).margin({ top: 6, bottom: 6 }).border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
         Row({ space: 8 }) {
           Text($r('app.string.desktop_timeline_language')).fontSize(Fs.SECONDARY).layoutWeight(1)
           Button(this.languageLabel(String(this.value('language'))), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
@@ -440,7 +440,7 @@ export struct DesktopTimelineSettings {
             .bindMenu(desktopSettingsChoiceMenu(this.decimalOptions()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
         }.width('100%')
         this.SwitchField('segmentedProgress', $r('app.string.desktop_timeline_segmented'))
-        Text($r('app.string.desktop_timeline_task_tracking')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_timeline_task_tracking')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).width('100%').padding({ top: 20 }).margin({ top: 10, bottom: 6 }).border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
         this.SwitchField('allowTodo', $r('app.string.desktop_timeline_replace_todo'), true)
         this.SwitchField('autoOpenSidebar', $r('app.string.desktop_timeline_open_sidebar'))
         Row({ space: 8 }) {
@@ -456,7 +456,7 @@ export struct DesktopTimelineSettings {
               if (text !== String(this.value('reminderIterations'))) { this.stage('reminderIterations', text); }
             })
         }.width('100%')
-        Text($r('app.string.desktop_timeline_reports')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_timeline_reports')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).width('100%').padding({ top: 20 }).margin({ top: 10, bottom: 6 }).border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
         this.SwitchField('reportsEnabled', $r('app.string.desktop_timeline_enable_reports'))
         Button($r('app.string.desktop_timeline_global_prompt'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTimelineSelectGlobal').accessibilitySelected(this.level < 0)
@@ -492,7 +492,8 @@ export struct DesktopTimelineSettings {
         if (!this.writable) { Text($r('app.string.desktop_timeline_readonly')).fontSize(Fs.COMPACT) }
         this.Prompts()
       }
-    }.key('desktopTimelineSettings').width('100%').padding(16).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.workspace_panel')).alignItems(HorizontalAlign.Start)
+    // R59-2：WebUI `timeline.css:281` `.timeline-settings{padding:0 0 24px}` 无外卡、无底色、无圆角。
+    }.key('desktopTimelineSettings').width('100%').padding({ top: 0, right: 0, bottom: 24, left: 0 })
+      .alignItems(HorizontalAlign.Start)
   }
 }

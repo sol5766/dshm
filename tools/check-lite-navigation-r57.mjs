@@ -10,6 +10,7 @@
  *   NAV-VISIBLE   onVisibleAreaChange 真正可见后调用 resumeDeferredLiteSettings；
  *   NAV-RESUME    可见时以可见时刻重新武装默认期限并走同一 loadSurface（单 Web / 单 proxy / 默认 8s 不变）；
  *   NAV-FALLBACK  超时仍走 tryLiteSettingsFallback('timeout') → exhausted → 原 launchUrl，安全回退不循环；
+ *                 R59-1 起 restart 先登记 lite 尝试/shellUrl/8s 期限，再启动 cookie 预置，最后 loadSurface；
  *   HOST-ROUTE    host 路由 exact /__dshm/settings-lite、auth=required、HTML 可解析、Content-Length 精确、
  *                 REQUEST/RESPOND/BOOT 诊断有界且不含 URL / query / token / cookie / principal；
  *   HTTP          真实 loopback HTTP 请求在合理时间内收到完整 200 HTML（验证响应会提交给 WebView）。
@@ -181,8 +182,15 @@ function staticChecks(src) {
   if (!restart.includes('this.liteSettingsDeferred = false;')) {
     bad('NAV-FALLBACK', 'restart 未清理 liteSettingsDeferred');
   }
-  if (!/if \(liteTarget\.length > 0\) \{\s*\n\s*this\.liteSettingsAttempt = true;\s*\n\s*this\.shellUrl = liteTarget;\s*\n\s*this\.armLiteSettingsDeadline\(this\.revision, liteTarget\);\s*\n\s*\} else \{\s*\n\s*this\.shellUrl = target;\s*\n\s*\}/.test(restart)) {
+  const restartBranch = /if \(liteTarget\.length > 0\) \{\s*\n\s*this\.liteSettingsAttempt = true;\s*\n\s*this\.shellUrl = liteTarget;\s*\n\s*this\.armLiteSettingsDeadline\(this\.revision, liteTarget\);\s*\n\s*\} else \{\s*\n\s*this\.shellUrl = target;\s*\n\s*\}/.exec(restart);
+  if (!restartBranch) {
     bad('NAV-FALLBACK', 'restart 的 lite/原地址分支被改（回退链失效）');
+  }
+  const authCallAt = restart.indexOf('this.startLiteSettingsAuth(this.revision, liteTarget);');
+  const branchEndAt = restartBranch ? restartBranch.index + restartBranch[0].length : -1;
+  const restartLoadAt = restart.indexOf('this.loadSurface();');
+  if (!(authCallAt > branchEndAt && restartLoadAt > authCallAt)) {
+    bad('NAV-FALLBACK', 'restart 必须先登记 lite 尝试/shellUrl/8s 期限，再启动 cookie 预置，最后 loadSurface（R59-1）');
   }
   const fallback = methodSource(s, 'private tryLiteSettingsFallback(reason: string): boolean {');
   if (!fallback.includes('this.liteSettingsExhausted = true;') ||
@@ -582,6 +590,9 @@ async function selfTest() {
   expectFail('restart 回退分支被改', { ...rep, surface: base.surface.replace(
     '      this.armLiteSettingsDeadline(this.revision, liteTarget);\n    } else {\n      this.shellUrl = target;\n    }',
     '      this.armLiteSettingsDeadline(this.revision, liteTarget);\n    }') }, 'NAV-FALLBACK');
+  expectFail('restart 预置早于 8s 期限登记', { ...rep, surface: base.surface.replace(
+    '    const liteTarget: string = this.liteSettingsTarget();\n    if (liteTarget.length > 0) {',
+    '    const liteTarget: string = this.liteSettingsTarget();\n    this.startLiteSettingsAuth(this.revision, liteTarget);\n    if (liteTarget.length > 0) {') }, 'NAV-FALLBACK');
   expectFail('host 诊断带 URL', { ...rep, plugin: base.plugin.replace(
     'logLite(ctx, \'info\', `DSHM-SETTINGS-LITE-REQUEST method=${methodTag}`)',
     'logLite(ctx, \'info\', `DSHM-SETTINGS-LITE-REQUEST method=${methodTag} url=${req.url}`)') }, 'HOST-PRIVACY');
@@ -608,7 +619,7 @@ async function selfTest() {
     for (const f of fails) console.error(` - ${f}`);
     process.exit(1);
   }
-  console.log(`PASS R57-1 lite navigation gate self-test：${9 + 2} 项变异全部被拦下`);
+  console.log(`PASS R57-1 lite navigation gate self-test：${10 + 2} 项变异全部被拦下`);
 }
 
 const invokedDirectly = process.argv[1] !== undefined &&

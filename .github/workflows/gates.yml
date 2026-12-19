@@ -2906,7 +2906,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-ui-plugin-settings-r51.mjs
 
-      - name: 自检 · check-ui-plugin-settings-r51（29 条变异臂逐条必须判红）
+      - name: 自检 · check-ui-plugin-settings-r51（32 条变异臂逐条必须判红）
         if: ${{ !cancelled() }}
         run: node tools/check-ui-plugin-settings-r51.mjs --self-test
 
@@ -3064,7 +3064,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-lite-timing-r56.mjs
 
-      - name: 自检 · check-lite-timing-r56（13 条变异臂逐条必须判红）
+      - name: 自检 · check-lite-timing-r56（14 条变异臂逐条必须判红）
         if: ${{ !cancelled() }}
         run: node tools/check-lite-timing-r56.mjs --self-test
 
@@ -3073,7 +3073,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-lite-navigation-r57.mjs
 
-      - name: 自检 · check-lite-navigation-r57（11 条变异臂逐条必须判红）
+      - name: 自检 · check-lite-navigation-r57（12 条变异臂逐条必须判红）
         if: ${{ !cancelled() }}
         run: node tools/check-lite-navigation-r57.mjs --self-test
 
@@ -3101,6 +3101,23 @@ jobs:
       - name: 自检 · check-lite-auth-r58（token/同源/cookie 形状/脱敏/回退/auth 不绕过变异逐条必须判红）
         if: ${{ !cancelled() }}
         run: node tools/check-lite-auth-r58.mjs --self-test
+
+      # 2026-12-19（第 59 轮 · R59）：lite auth 硬超时/异步投递 + Timeline 根外卡移除，2 个新门禁。
+      - name: 门禁 · check-lite-auth-r59（lite auth 2500ms 硬超时 + 异步投递 + pending/请求清理 + 阶段日志脱敏 + auth-* 回退）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-auth-r59.mjs
+
+      - name: 自检 · check-lite-auth-r59（硬超时/超时不直接导航/pending 与世代清理/阶段日志/脱敏/回退/ready 路径/协议/单请求变异逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-auth-r59.mjs --self-test
+
+      - name: 门禁 · check-ui-timeline-root-r59（Timeline 根无外卡/r12/workspace_panel、padding 0 0 24、h2 16/500、h3 14/500、4 段 l1 分隔 + 控件/功能回归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-timeline-root-r59.mjs
+
+      - name: 自检 · check-ui-timeline-root-r59（21 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-timeline-root-r59.mjs --self-test
 
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）

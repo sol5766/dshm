@@ -18,7 +18,9 @@
  *   NOTOKEN        无 token / 畸形 / 重复 token → 拒绝 lite 启动（Surface 回退原完整页）
  *   ORIGIN         liteTarget / cookieUrl 必须同源、无凭据、根路径、无 query/hash
  *   COOKIE         Set-Cookie 必须是唯一宿主 dsh-auth-*（HttpOnly/SameSite=Strict/Path=/ /Max-Age>0/无 Domain/无控制字符）
- *   SURF-*         先预置后导航、maxRedirects:0、configCookieSync、失败回退、无 token/URL 进 loadUrl/日志
+ *   SURF-*         先预置后导航、maxRedirects:0、configCookieSync、失败回退、无 token/URL 进 loadUrl/日志；
+ *                   R59-1 同步：restart 先登记 lite 尝试/shellUrl/8s 期限再启动预置（finally loadSurface），
+ *                   seed 既有 cookie 预读走异步 fetchCookie(cookieUrl)（verify 仍用 fetchCookieSync）
  *   HOST-AUTH      lite 路由仍 exact + auth:required；未认证 401、跨站 404；响应不泄漏 token
  *   CORE-AUTH      上游 token 钩子仅根路径、token 仅在根路径换来 cookie、cookie 认证不读 query token
  *   FALLBACK       8s 默认期限 / lite 默认 true / 失败回退原地址 / R57-1 可见后启动语义不变
@@ -295,11 +297,17 @@ function staticChecks(src) {
     !restart.includes('this.liteAuthFailure = \'\';')) {
     bad('SURF-STATE', 'restart 必须作废上一轮 cookie 预置状态（serial/pending/failure）');
   }
-  if (!restart.includes('this.startLiteSettingsAuth(this.revision, liteTarget);')) {
-    bad('SURF-STATE', 'restart 未在 lite 分支前启动同源 cookie 预置');
-  }
-  if (!/if \(liteTarget\.length > 0\) \{\s*\n\s*this\.liteSettingsAttempt = true;\s*\n\s*this\.shellUrl = liteTarget;\s*\n\s*this\.armLiteSettingsDeadline\(this\.revision, liteTarget\);\s*\n\s*\} else \{\s*\n\s*this\.shellUrl = target;\s*\n\s*\}/.test(restart)) {
+  const restartBranch = /if \(liteTarget\.length > 0\) \{\s*\n\s*this\.liteSettingsAttempt = true;\s*\n\s*this\.shellUrl = liteTarget;\s*\n\s*this\.armLiteSettingsDeadline\(this\.revision, liteTarget\);\s*\n\s*\} else \{\s*\n\s*this\.shellUrl = target;\s*\n\s*\}/.exec(restart);
+  if (!restartBranch) {
     bad('SURF-FALLBACK', 'restart lite/回退分支结构被改动');
+  }
+  const startAuthAt = restart.indexOf('this.startLiteSettingsAuth(this.revision, liteTarget);');
+  const branchEndAt = restartBranch ? restartBranch.index + restartBranch[0].length : -1;
+  const loadCallAt = restart.indexOf('this.loadSurface();');
+  if (startAuthAt < 0) {
+    bad('SURF-STATE', 'restart 未启动同源 cookie 预置');
+  } else if (!(branchEndAt >= 0 && startAuthAt > branchEndAt && loadCallAt > startAuthAt)) {
+    bad('SURF-STATE', 'restart 必须先登记 lite 尝试/shellUrl/8s 期限，再启动同源 cookie 预置，最后 loadSurface（R59-1）');
   }
 
   const load = methodBody(s, 'private loadSurface(): void {');
@@ -336,6 +344,9 @@ function staticChecks(src) {
     }
     if (!seed.includes('desktopSettingsLiteSessionCookie(response.header, cookies, cookieUrl)')) {
       bad('SURF-COOKIE', '换取响应必须经 desktopSettingsLiteSessionCookie 校验唯一 Set-Cookie');
+    }
+    if (!seed.includes('await webview.WebCookieManager.fetchCookie(cookieUrl)')) {
+      bad('SURF-COOKIE', '既有同源 cookie 预读必须走异步 fetchCookie(cookieUrl)（R59-1，避免 UI 线程同步原生读取）');
     }
     if (!seed.includes('status !== 303') || !seed.includes('WebCookieManager.configCookieSync(cookieUrl, cookie, false, true)') ||
       !seed.includes('WebCookieManager.isCookieAllowed()') || !seed.includes('fetchCookieSync(cookieUrl, false)')) {
@@ -505,6 +516,13 @@ async function selfTest() {
   // 8) 预置失败不回退
   expectStatic('预置失败不回退', { ...rep, surface: base.surface.replace(
     "      this.tryLiteSettingsFallback('auth-' + this.liteAuthFailure);\n      return;\n", '      return;\n') }, 'SURF-FALLBACK');
+  // R59-1：既有 cookie 预读改回同步 fetchCookieSync / restart 预置早于 attempt 与 8s 期限登记。
+  expectStatic('cookie 预读改回同步 fetchCookieSync', { ...rep, surface: base.surface.replace(
+    'const stored: string = await webview.WebCookieManager.fetchCookie(cookieUrl);',
+    'const stored: string = webview.WebCookieManager.fetchCookieSync(cookieUrl, false);') }, 'SURF-COOKIE');
+  expectStatic('restart 预置早于 attempt 与 8s 登记', { ...rep, surface: base.surface.replace(
+    '    const liteTarget: string = this.liteSettingsTarget();\n    if (liteTarget.length > 0) {',
+    '    const liteTarget: string = this.liteSettingsTarget();\n    this.startLiteSettingsAuth(this.revision, liteTarget);\n    if (liteTarget.length > 0) {') }, 'SURF-STATE');
   // 9) 日志带 launchUrl/token
   expectStatic('认证日志泄漏 launchUrl', { ...rep, surface: base.surface.replace(
     "      stage.length > 0 ? stage : 'unknown', code, this.revision);",

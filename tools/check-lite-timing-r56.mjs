@@ -13,7 +13,8 @@
  *   NO-NEW-TIMER      新增 liteTiming* 方法不建任何定时器 / 轮询 / WebView / 代理 / 脚本执行；
  *   SINGLE-WEB        仍单 WebViewController / 单 javaScriptProxy / 单 setInterval / 原 onVisibleAreaChange；
  *   FALLBACK          超时仍走 tryLiteSettingsFallback('timeout') → exhausted → 同一 C restart 原地址，
- *                     fallback 无 await / 无 setTimeout / 只 restart 一次 / 不循环；
+ *                     fallback 无 await / 无 setTimeout / 只 restart 一次 / 不循环；R59-1 起 restart 先登记
+ *                     lite 尝试/shellUrl/8s 期限，再启动 cookie 预置，最后 loadSurface；
  *   SESSION           restart 清 liteTimingSession（非 lite 重启不残留），arm 时 begin 复位 t=0 与计数；
  *   SUMMARY           timeout / fallback / ready 三行都带 summary 字段（含 vis/hpoll/pb/pe/snap/probes/polls）；
  *   DYNAMIC           真方法体离线 harness：gate 关卡、预算封顶、首拍去重、ready 判定字段、脱敏输出。
@@ -628,9 +629,15 @@ function analyze(src) {
   if (!restartBody.includes('this.liteTimingSession = false;')) {
     bad('[SESSION]', 'restart 必须清 liteTimingSession');
   }
-  if (!/if \(liteTarget\.length > 0\) \{\s*\n\s*this\.liteSettingsAttempt = true;\s*\n\s*this\.shellUrl = liteTarget;\s*\n\s*this\.armLiteSettingsDeadline\(this\.revision, liteTarget\);\s*\n\s*\} else \{\s*\n\s*this\.shellUrl = target;\s*\n\s*\}/
-    .test(restartBody)) {
+  const restartBranch = /if \(liteTarget\.length > 0\) \{\s*\n\s*this\.liteSettingsAttempt = true;\s*\n\s*this\.shellUrl = liteTarget;\s*\n\s*this\.armLiteSettingsDeadline\(this\.revision, liteTarget\);\s*\n\s*\} else \{\s*\n\s*this\.shellUrl = target;\s*\n\s*\}/.exec(restartBody);
+  if (!restartBranch) {
     bad('[FALLBACK]', 'restart lite/原地址分支被改动');
+  }
+  const authCallAt = restartBody.indexOf('this.startLiteSettingsAuth(this.revision, liteTarget);');
+  const branchEndAt = restartBranch ? restartBranch.index + restartBranch[0].length : -1;
+  const restartLoadAt = restartBody.indexOf('this.loadSurface();');
+  if (!(authCallAt > branchEndAt && restartLoadAt > authCallAt)) {
+    bad('[FALLBACK]', 'restart 必须先登记 lite 尝试/shellUrl/8s 期限，再启动 cookie 预置，最后 loadSurface（R59-1）');
   }
   const fallbackBody = methodBody(surface, 'private tryLiteSettingsFallback(reason: string): boolean {');
   if (!fallbackBody) {
@@ -855,6 +862,11 @@ const MUTATIONS = [
   ['fallback-async-added', '[FALLBACK]', (s) => {
     s.surface = s.surface.replace('private tryLiteSettingsFallback(reason: string): boolean {',
       'private async tryLiteSettingsFallback(reason: string): Promise<boolean> {');
+  }],
+  ['restart-auth-order-regressed', '[FALLBACK]', (s) => {
+    s.surface = s.surface.replace(
+      '    const liteTarget: string = this.liteSettingsTarget();\n    if (liteTarget.length > 0) {',
+      '    const liteTarget: string = this.liteSettingsTarget();\n    this.startLiteSettingsAuth(this.revision, liteTarget);\n    if (liteTarget.length > 0) {');
   }]
 ];
 

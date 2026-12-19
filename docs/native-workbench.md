@@ -1438,3 +1438,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **验证**：新 gate `check-lite-auth-r58` 登记；全量 **720 步/736 调用，710 通过/10 环境基线（R58 零新增）**；inventory 723/411/475；2 `.ets` 0 error；构建 default 31.736s、phone 14.800s，Host 7838→7844。**真机 auth 成功未验证**：安装后设置入口/窗口状态变化，未能进入 DevEco 分区，未抓到 `DshLiteAuth`/`surface.lite.page.begin`；下一轮重新在正常设置入口验证。
 - **仍开放**：lite auth 真机结果、R57-2 dsh-hooks 真机、R57-3/UI 逐屏、其它性能/UI 项。
 - **证据**：`dist/acceptance/20261219-r58-*`、`20261219-r58-device/`、`agent-tasks-r58/`。
+
+### 2026-12-19 第 59 轮（新目标第 9 轮，续一百三十八）：lite auth 挂起硬超时修复、Timeline 根卡对齐（真机 auth 仍未验）
+
+- **R59-1 源码级根因**：R58 `restart()` 先同步 `startLiteSettingsAuth` 后才设 `liteSettingsAttempt/shellUrl/8s`；同步 http/cookie 段若阻塞会永久 pending；`request.request` 无独立硬超时。修复：restart 先登记状态再 setTimeout(0) 异步投递 auth；新增 `DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS=2500` 硬超时/取消请求/阶段日志（start/await/return/ready 或 timeout→fallback），清除 timer/handle；失败回退 full。新 gate `check-lite-auth-r59`。
+- **R59-2**：Timeline 设置根移除外卡 `workspace_panel/r12/pad16`，改 `padding 0 0 24`；h2 16/500、h3 14/500、section 0.5 l1 分隔线，保留控件/状态/a11y；新 gate `check-ui-timeline-root-r59`。
+- **真机**：R59 initial 构建 default 35.895s/phone 18.236s；设备已装 QA versionCode 1010041，当前源 1010040 报 downgrade，lead 临时将 AppScope versionCode 改 1010041 重建 17.886s 并成功覆盖安装（exec 探测 701→701 FAIL 为旧进程，force-stop/start 后恢复）；构建后已把 AppScope/身份 git restore 到 HEAD 1010040。真机重新启动打开设置等待 24s：**只显示原生精简分区（通用设置/模型/Agent预设/云同步/技能与命令），没有 DevEco 等 C 设置分区；hilog 无 DshLiteAuth/DshLiteTiming/DshCompatShadow**。R59-1 的 auth 超时/日志未被触发，lite auth 真机仍未验证；需下一轮先确认当前设置为何不再挂载 C（此前完整设置有 20 个 C 分区）。
+- **收口**：2 新 gate 登记；全量 **724 步/740 调用，714 通过/10 环境基线（R59 零新增）**；inventory 727/413/477；3 `.ets` 0 error；core 仍 `c1342d3d…`。
+- **仍开放**：设置 C 未挂载/lite auth 真机、dsh-hooks 真机、Timeline/其它 UI 暗浅、性能域槽等。
+- **证据**：`dist/acceptance/20261219-r59-*`、`20261219-r59-device/`、`agent-tasks-r59/`。

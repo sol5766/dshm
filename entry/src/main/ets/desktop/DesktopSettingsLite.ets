@@ -244,7 +244,16 @@ export function desktopSettingsLiteTimingLine(stage: string, offsetMs: number, d
 // 因此 lite 地址保持「同源 + 固定路径、不带 token / query」，由原生在同源根路径用 launch token
 // 换取会话 cookie，再经 WebCookieManager 写入 ArkWeb 共享存储（值绝不进日志 / URL）。
 
-/** R58-1：launch token 形状（宿主为 32 字节 base64url；只接受 URL 安全字符，16–256 字符）。 */
+/**
+ * R58-1：launch token 形状（宿主为 32 字节 base64url；只接受 URL 安全字符，16–256 字符）。
+ */
+/**
+ * R59-1：lite 会话 cookie 预置硬超时（毫秒）。
+ * 无论原生 `http.request` 是否返回（302/303 异常、连接挂起、协程不回调），到时必须作废本轮预置
+ * 并回退原完整 `launchUrl`；取 2500 与连接/读取上限一致，明显短于 lite 8s 首屏期限。
+ */
+export const DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS: number = 2500;
+
 function desktopSettingsLiteTokenShape(value: string): boolean {
   if (value.length < 16 || value.length > 256) {
     return false;
