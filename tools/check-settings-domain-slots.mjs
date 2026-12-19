@@ -398,6 +398,94 @@ function checkSectionIconPlacement(sources, errors) {
     errors.push('DesktopSettingsDomainSlot.ets 缺 pushActiveSection() 运行时同步注入');
   }
 }
+
+/**
+ * R60-1：设置域槽复用受控 lite profile 的单 Web / 单次回退 / 安全锚点（只加锁，不放宽既有断言）。
+ * 域槽对模型分区白名单槽先载受控 lite 地址，401/404/网络/渲染退出/首屏期限/槽未渲染时在
+ * 同一 controller 上回退原完整页一次；这里锁定该过程不得新增 WebView / controller，并保留
+ * R22/R23/R24 的焦点、读屏、权限拒绝、存储隔离与零第三方门控。
+ */
+function checkDomainSlotLiteBoot(sources, errors) {
+  const source = sources.settingsDomainEts ?? '';
+  const countOf = (text, needle) => text.split(needle).length - 1;
+  if (countOf(source, 'Web({') !== 2) {
+    errors.push('R60 域槽应保持 2 处 Web（单槽 + 注册表预检），实际 ' + countOf(source, 'Web({'));
+  }
+  const slotStart = source.indexOf('export struct DesktopSettingsDomainSlot ');
+  const registryStart = source.indexOf('export struct DesktopSettingsDomainRegistry');
+  const slot = slotStart >= 0 && registryStart > slotStart ? source.slice(slotStart, registryStart) : '';
+  if (countOf(slot, 'new webview.WebviewController()') !== 3) {
+    errors.push('R60 域槽 controller 应保持既有 3 处（字段 / resetSurface / 目标变更），lite 回退不得新增');
+  }
+  const liteTarget = extractCallable(source, 'liteTarget');
+  if (!liteTarget.includes("if (this.liteExhausted) { return ''; }") ||
+    !liteTarget.includes('desktopSettingsDomainLiteUrl(') ||
+    !liteTarget.includes('desktopSettingsDomainLiteTarget(')) {
+    errors.push('R60 域槽 liteTarget 必须由白名单 helper 派生并受 exhausted 门控');
+  }
+  const loadSurface = extractCallable(source, 'loadSurface');
+  for (const needle of [
+    'const lite: string = this.liteTarget();',
+    'this.liteAttempt = lite.length > 0;',
+    'const target: string = this.liteAttempt ? lite : this.hostUrl();',
+    'if (this.liteAttempt) { this.armLiteTimer(revision, surface); }',
+    'this.controller.loadUrl(target);',
+    'if (this.liteAttempt === true && this.tryLiteFallback()) { return; }',
+  ]) {
+    if (!loadSurface.includes(needle)) {
+      errors.push('R60 域槽 loadSurface 缺少受控 lite 加载/回退锚点：' + needle);
+    }
+  }
+  const fallback = extractCallable(source, 'tryLiteFallback');
+  for (const needle of [
+    'if (!this.alive || !this.controllerAttached || this.liteAttempt !== true) { return false; }',
+    'this.liteExhausted = true;',
+    'this.liteAttempt = false;',
+    'this.controller.loadUrl(fullUrl);',
+  ]) {
+    if (!fallback.includes(needle)) {
+      errors.push('R60 域槽 tryLiteFallback 缺少回退锚点：' + needle);
+    }
+  }
+  if (/new webview\.WebviewController|Web\(\{/.test(fallback)) {
+    errors.push('R60 域槽 lite 回退不得新建 WebView/controller');
+  }
+  if (countOf(source, 'this.tryLiteFallback()') < 7) {
+    errors.push('R60 域槽 lite 回退需覆盖 load 抛错 / 首屏期限 / 轮询期限 / 槽未渲染 / onError / onHttpError / onRenderExited');
+  }
+  const httpAt = source.indexOf('.onHttpErrorReceive(');
+  const httpBlock = httpAt >= 0 ? source.slice(httpAt, httpAt + 700) : '';
+  if (!httpBlock.includes('this.liteAttempt === true && this.tryLiteFallback()')) {
+    errors.push('R60 域槽 onHttpErrorReceive 主帧失败必须先 lite 回退再 fail');
+  }
+  const poll = extractCallable(source, 'poll');
+  if (!poll.includes("snapshot.error === 'slot-unregistered' || snapshot.error === 'slot-not-rendered'")) {
+    errors.push('R60 域槽轮询缺「lite 槽未渲染 → 回退」判据');
+  }
+  if (!poll.includes('this.liteDeadline > 0') || !poll.includes('this.clearLiteTimer();')) {
+    errors.push('R60 域槽轮询缺 lite 首屏期限兜底 / 就绪撤表');
+  }
+  const arm = extractCallable(source, 'armLiteTimer');
+  if (!arm.includes('DESKTOP_SETTINGS_LITE_TIMEOUT_MS') || !arm.includes('this.tryLiteFallback();')) {
+    errors.push('R60 域槽 armLiteTimer 必须按 lite 首屏期限触发 tryLiteFallback');
+  }
+  for (const needle of [
+    '.focusable(this.webFocusable())',
+    '.enabled(this.webEnabled())',
+    '.tabIndex(this.webTabIndex())',
+    ".accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')",
+    '.hitTestBehavior(this.webHitTest())',
+    '.onVisibleAreaChange([0.0, 1.0],',
+    'event.request.deny()',
+    '.runJavaScriptOnDocumentStart(this.startScripts())',
+    'incognitoMode: !this.shareStorage',
+    'return this.registered && this.hostUrl().length > 0',
+  ]) {
+    if (!source.includes(needle)) {
+      errors.push('R60 域槽既有安全/焦点/a11y 锚点丢失：' + needle);
+    }
+  }
+}
 /** 解析 ArkUI document-start / 运行时注入：section 原目标与 activeSection 必须分离。 */
 function readSettingsDomainInjection(slotSurface) {
   const startScripts = extractCallable(slotSurface, 'startScripts');
@@ -1324,6 +1412,7 @@ export function validateImplementation(sources) {
   const errors = [];
   checkSectionIconPlacement(sources, errors);
   checkSectionIconDomainRule(sources, errors);
+  checkDomainSlotLiteBoot(sources, errors);
   checkSectionMapping(sources, errors);
   checkHostDomainSelection(sources, errors);
   checkSettingsEntryScope(sources, errors);
@@ -1624,6 +1713,28 @@ async function main() {
       ...input,
       pluginSectionsEts: replaceCallable(input.pluginSectionsEts, 'desktopPluginSectionId',
         (fn) => fn.replace(/return\s+section\.substring\([^;]+;/, "return '';"))
+    }));
+    expectSourceFail('R60 域槽 lite 回退新建第二个 controller', (input) => ({
+      ...input,
+      settingsDomainEts: replaceCallable(input.settingsDomainEts, 'tryLiteFallback',
+        (fn) => fn.replace('this.liteExhausted = true;',
+          'const extra = new webview.WebviewController();\n    this.liteExhausted = true;'))
+    }));
+    expectSourceFail('R60 域槽去掉 HTTP 失败的 lite 回退', (input) => ({
+      ...input,
+      settingsDomainEts: input.settingsDomainEts.replace(
+        ".onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {\n        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()\n          && event.response.getResponseCode() >= 400) {\n          if (this.liteAttempt === true && this.tryLiteFallback()) { return; }\n          this.fail();",
+        ".onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {\n        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()\n          && event.response.getResponseCode() >= 400) {\n          this.fail();")
+    }));
+    expectSourceFail('R60 域槽去掉零第三方门控（registered 未注册也挂 Web）', (input) => ({
+      ...input,
+      settingsDomainEts: input.settingsDomainEts.replace(
+        'return this.registered && this.hostUrl().length > 0 && this.slotState !== STATE_FAILED;',
+        'return true;')
+    }));
+    expectSourceFail('R60 域槽丢掉焦点锚点', (input) => ({
+      ...input,
+      settingsDomainEts: input.settingsDomainEts.replace('.focusable(this.webFocusable())', '')
     }));
     expectSourceFail('provider-card 精确匹配守卫被删', (input) => ({
       ...input,

@@ -3,6 +3,8 @@ import { url } from '@kit.ArkTS';
 import { getArray, getBoolean, getNumber, getString, parseJson } from 'connection';
 import { DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS_DOMAIN } from './DesktopNativePluginSurface';
 import { desktopPluginSectionId } from './DesktopPluginSections';
+import { DESKTOP_SETTINGS_LITE_TIMEOUT_MS, desktopSettingsDomainLiteTarget,
+  desktopSettingsDomainLiteUrl } from './DesktopSettingsLite';
 
 /**
  * 设置域单个槽位的原生挂载点（settings-domain）。
@@ -486,6 +488,19 @@ export struct DesktopSettingsDomainSlot {
   @State private probePromoted: boolean = false;
   /** 内容超过可视高时是否已尝试解锁页面内滚动（每个面只做一次）。 */
   private scrollUnlocked: boolean = false;
+  /**
+   * R60-1：本槽面是否正在走受控 lite profile（安全槽：models 分区）。失败（401/404/网络/渲染
+   * 退出 / 首屏期限 / 槽未渲染）时在同一 controller 上回退原完整页；不新增第二个 WebView。
+   */
+  private liteAttempt: boolean = false;
+  /** R60-1：lite 首屏期限（Date.now() 基准；0 = 未武装）。 */
+  private liteDeadline: number = 0;
+  /** R60-1：本次加载的受控 lite 地址（空 = 未启用 / 已回退）。 */
+  private liteTargetUrl: string = '';
+  /** R60-1：本组件生命周期内是否已回退过完整页（避免 lite/full 循环重载）。 */
+  private liteExhausted: boolean = false;
+  /** R60-1：lite 首屏期限定时器句柄（-1 = 无）。 */
+  private liteTimer: number = -1;
   /** 上一次已处理的 activeSection：用于判断本次选中变化是否影响本行。 */
   private lastActiveSection: string = '';
   /** 当前文档最近一次实际写入页面的 activeSection（换文档后清空，用于就绪时补同步）。 */
@@ -511,6 +526,11 @@ export struct DesktopSettingsDomainSlot {
     this.contentHeight = 0;
     this.scrollUnlocked = false;
     this.probePromoted = false;
+    this.liteAttempt = false;
+    this.liteDeadline = 0;
+    this.liteTargetUrl = '';
+    this.liteExhausted = false;
+    this.liteTimer = -1;
     this.pollStarted = 0;
     this.acceptedSignature = '';
     this.pollCadenceMs = POLL_INTERVAL_MS;
@@ -569,6 +589,10 @@ export struct DesktopSettingsDomainSlot {
     // 目标变了就换控制器：旧 Web 不做二用，避免同一 controller 绑定两份文档。
     this.controller = new webview.WebviewController();
     this.stopPolling();
+    this.clearLiteTimer();
+    this.liteAttempt = false;
+    this.liteDeadline = 0;
+    this.liteTargetUrl = '';
     this.documentReady = false;
     this.documentEpoch++;
     this.controllerAttached = false;
@@ -585,6 +609,10 @@ export struct DesktopSettingsDomainSlot {
   aboutToDisappear(): void {
     this.alive = false;
     this.revision++;
+    this.clearLiteTimer();
+    this.liteAttempt = false;
+    this.liteDeadline = 0;
+    this.liteTargetUrl = '';
     this.documentReady = false;
     this.documentEpoch++;
     this.stopPolling();
@@ -598,6 +626,75 @@ export struct DesktopSettingsDomainSlot {
 
   private hostUrl(): string {
     return this.launchUrl.trim();
+  }
+
+  /** R60-1：当前槽可用的受控 lite 目标（仅白名单安全槽；已回退 / 未启用返回空串走完整页）。 */
+  private liteTarget(): string {
+    if (this.liteExhausted) { return ''; }
+    const candidate: string = desktopSettingsDomainLiteUrl(this.hostUrl(), this.domainSlot);
+    if (candidate.length === 0) { return ''; }
+    return desktopSettingsDomainLiteTarget(candidate, this.hostUrl(), this.domainSlot);
+  }
+
+  private clearLiteTimer(): void {
+    if (this.liteTimer >= 0) {
+      clearTimeout(this.liteTimer);
+      this.liteTimer = -1;
+    }
+  }
+
+  /** R60-1：武装 lite 首屏期限；到期仍未 READY 则在同一 controller 回退原完整页。 */
+  private armLiteTimer(revision: number, surface: string): void {
+    this.clearLiteTimer();
+    if (this.liteAttempt !== true) { return; }
+    const delay: number = DESKTOP_SETTINGS_LITE_TIMEOUT_MS;
+    this.liteTimer = setTimeout((): void => {
+      this.liteTimer = -1;
+      if (!this.alive || revision !== this.revision || surface !== this.surfaceKey()) { return; }
+      if (this.liteAttempt === true && this.slotState !== STATE_READY) {
+        this.tryLiteFallback();
+      }
+    }, delay);
+  }
+
+  /**
+   * R60-1：lite 失败回退原完整页（同一 controller / WebView，不新增第二个 C）。
+   * 本次挂载只回退一次（liteExhausted）；回退后不再尝试 lite，403/404/401、网络错误、
+   * 渲染退出与首屏超时都走这里。
+   */
+  private tryLiteFallback(): boolean {
+    if (!this.alive || !this.controllerAttached || this.liteAttempt !== true) { return false; }
+    this.liteExhausted = true;
+    this.liteAttempt = false;
+    this.liteDeadline = 0;
+    this.liteTargetUrl = '';
+    this.clearLiteTimer();
+    this.stopPolling();
+    this.documentReady = false;
+    this.documentEpoch++;
+    this.slotState = STATE_LOADING;
+    this.contentHeight = 0;
+    this.scrollUnlocked = false;
+    this.probePromoted = false;
+    this.notifyHeight();
+    this.notifyVisible();
+    const fullUrl: string = this.hostUrl();
+    if (fullUrl.length === 0) {
+      this.fail();
+      return false;
+    }
+    const revision: number = this.revision;
+    const surface: string = this.surfaceKey();
+    setTimeout((): void => {
+      if (!this.alive || !this.controllerAttached || revision !== this.revision
+        || surface !== this.surfaceKey()) { return; }
+      try {
+        this.controller.loadUrl(fullUrl);
+      } catch (_) {
+        this.fail();
+      }
+    }, 0);
+    return true;
   }
 
   /** 当前槽面身份：目标变化后旧页面的回调不得再改新状态。 */
@@ -784,12 +881,19 @@ export struct DesktopSettingsDomainSlot {
     if (!this.alive || !this.controllerAttached || this.hostUrl().length === 0) { return; }
     const revision: number = this.revision;
     const surface: string = this.surfaceKey();
+    const lite: string = this.liteTarget();
+    this.liteAttempt = lite.length > 0;
+    this.liteTargetUrl = lite;
+    this.liteDeadline = this.liteAttempt ? Date.now() + DESKTOP_SETTINGS_LITE_TIMEOUT_MS : 0;
+    const target: string = this.liteAttempt ? lite : this.hostUrl();
+    if (this.liteAttempt) { this.armLiteTimer(revision, surface); }
     setTimeout((): void => {
       if (!this.alive || !this.controllerAttached || revision !== this.revision
         || surface !== this.surfaceKey()) { return; }
       try {
-        this.controller.loadUrl(this.hostUrl());
+        this.controller.loadUrl(target);
       } catch (_) {
+        if (this.liteAttempt === true && this.tryLiteFallback()) { return; }
         this.fail();
       }
     }, 0);
@@ -813,6 +917,10 @@ export struct DesktopSettingsDomainSlot {
 
   private fail(): void {
     if (!this.alive) { return; }
+    this.clearLiteTimer();
+    this.liteAttempt = false;
+    this.liteDeadline = 0;
+    this.liteTargetUrl = '';
     this.stopPolling();
     this.slotState = STATE_FAILED;
     this.contentHeight = 0;
@@ -933,6 +1041,11 @@ export struct DesktopSettingsDomainSlot {
       return;
     }
     const surface: string = this.surfaceKey();
+    // R60-1：lite 首屏期限兜底（系统冻结定时器时仍由轮询判超时）→ 回退原完整页。
+    if (this.liteAttempt === true && this.slotState !== STATE_READY && this.liteDeadline > 0
+      && Date.now() > this.liteDeadline) {
+      if (this.tryLiteFallback()) { return; }
+    }
     // 自动高槽：页面在 PROBE_PROMOTE_MS 内一声不响，就把 1vp 探针提升为真实占位，
     // 强制 ArkWeb 布局后再继续测（探针默认不参与排版的自愈兜底）。
     if (!this.isFixedSlot() && !this.probePromoted && this.contentHeight <= 0
@@ -972,6 +1085,18 @@ export struct DesktopSettingsDomainSlot {
     if (snapshot === undefined || !snapshot.ready) { return; }
     // slot / target / key 与当前不一致 = 串目标的旧页：丢弃，不写任何状态。
     if (!this.snapshotMatches(snapshot)) { return; }
+    // R60-1：lite 页明确报槽未注册 / 未渲染 → 视为 lite profile 缺模块，先回退完整页再判。
+    if (this.liteAttempt === true
+      && (snapshot.error === 'slot-unregistered' || snapshot.error === 'slot-not-rendered')) {
+      if (this.tryLiteFallback()) { return; }
+    }
+    // lite 快照已就绪：确认 lite 成功并撤掉首屏期限。
+    if (this.liteAttempt === true) {
+      this.liteAttempt = false;
+      this.liteDeadline = 0;
+      this.liteTargetUrl = '';
+      this.clearLiteTimer();
+    }
     const empty: boolean = snapshot.error.length > 0 || snapshot.empty || snapshot.height <= 0;
     if (raw !== this.acceptedRaw) {
       this.acceptedRaw = raw.length <= 4096 ? raw : '';
@@ -1075,16 +1200,23 @@ export struct DesktopSettingsDomainSlot {
         this.startPolling();
       })
       .onErrorReceive((event: OnErrorReceiveEvent): void => {
-        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()) { this.fail(); }
+        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()) {
+          if (this.liteAttempt === true && this.tryLiteFallback()) { return; }
+          this.fail();
+        }
       })
       .onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {
         if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()
           && event.response.getResponseCode() >= 400) {
+          if (this.liteAttempt === true && this.tryLiteFallback()) { return; }
           this.fail();
         }
       })
       .onRenderExited((_event: OnRenderExitedEvent): void => {
-        if (surface === this.surfaceKey() && this.alive) { this.fail(); }
+        if (surface === this.surfaceKey() && this.alive) {
+          if (this.liteAttempt === true && this.tryLiteFallback()) { return; }
+          this.fail();
+        }
       })
       .onLoadIntercept((event: OnLoadInterceptEvent): boolean => this.intercept(event))
       .onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })

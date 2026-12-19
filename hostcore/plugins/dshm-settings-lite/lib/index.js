@@ -63,6 +63,71 @@ export const LITE_ROUTE = '/__dshm/settings-lite'
  * 失败一律 404，让原生侧回退既有 `DesktopLocaleProvider`。
  */
 export const LOCALE_ROUTE = '/__dshm/settings-lite/locale'
+/**
+ * R60-1：受控 lite profile（域槽安全子集）。
+ *
+ * 设置域槽里的模型分区（`settings.models.provider-card` / `settings.models.footer`）由
+ * stock `dsh-client-ui-settings-models` 的 `settings.section(id=models)` 承载，不需要与 lite
+ * 工厂冲突的 `dsh-client-ui-settings-general` 设置壳。给它单独一条同源路由与 profile 白名单：
+ *   · base 子图与既有 settings profile 完全一致（种子闭包 + 全部第三方 client + DSHM 设置 client
+ *     + surface 服务提供链）；
+ *   · 只按用途白名单追加贡献者闭包（stock 贡献者 + 其 inject/external 依赖全在图中），
+ *     不按第三方插件名分支；缺贡献者 / 缺依赖 / profile 未知一律 404，让原生回退完整页。
+ */
+export const DOMAIN_MODELS_PROFILE = 'domain-models'
+/**
+ * R60-1：受控 profile 走既有 lite 路由的同源受控 query（不新注册路由，保持 R55 的
+ * 「locale → lite」两条路由顺序不变）；未知 / 畸形 query 一律视为未知 profile → 404
+ * → 原生回退完整页。
+ */
+export const DOMAIN_MODELS_ROUTE = '/__dshm/settings-lite?profile=domain-models'
+/** 域槽 models profile 的 stock 贡献者白名单（按用途；闭包必须完整，缺任一即拒绝）。 */
+export const DOMAIN_MODELS_CONTRIBUTOR_IDS = Object.freeze([
+  '@deepseek-ai/dsh-client-ui-settings-models',
+])
+/** 受控 profile 表：仅白名单内的 profile 可用；未知 / 缺失均回退 full（404）。 */
+export const LITE_PROFILES = Object.freeze({
+  settings: Object.freeze({
+    id: 'settings',
+    route: LITE_ROUTE,
+    contributors: Object.freeze([]),
+  }),
+  [DOMAIN_MODELS_PROFILE]: Object.freeze({
+    id: DOMAIN_MODELS_PROFILE,
+    route: DOMAIN_MODELS_ROUTE,
+    contributors: DOMAIN_MODELS_CONTRIBUTOR_IDS,
+  }),
+})
+/**
+ * 规范化 profile 选择：缺省（undefined/null/空串）沿用既有 settings；未知值返回 undefined。
+ * @param {unknown} profile
+ * @returns {{id: string, route: string, contributors: readonly string[]} | undefined}
+ */
+export function liteProfileFor(profile) {
+  if (profile === undefined || profile === null || profile === '') return LITE_PROFILES.settings
+  if (typeof profile !== 'string') return undefined
+  if (!Object.prototype.hasOwnProperty.call(LITE_PROFILES, profile)) return undefined
+  return LITE_PROFILES[profile]
+}
+/**
+ * 从 lite 路由的请求地址解析受控 profile（只读 pathname 与单一 `profile=<id>` query）。
+ * 缺省无 query → undefined（沿用 settings）；白名单外的 profile / 附加参数 / 越界路径 → 原样返回，
+ * 交由 liteProfileFor 判为未知并 404 回退 full；绝不把原始 URL 写进日志或响应。
+ * @param {unknown} rawUrl
+ * @returns {string | undefined}
+ */
+export function liteProfileFromRequestUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return undefined
+  if (rawUrl.length > 8192) return '__invalid__'
+  const q = rawUrl.indexOf('?')
+  const path = q < 0 ? rawUrl : rawUrl.slice(0, q)
+  if (path !== LITE_ROUTE) return '__invalid__'
+  if (q < 0) return undefined
+  const query = rawUrl.slice(q + 1)
+  const match = /^profile=([a-z0-9-]{1,64})$/.exec(query)
+  if (match === null) return '__invalid__'
+  return match[1]
+}
 /** 上游模块系统引导包（必须进 bootstrap 相位 batch）。 */
 export const CLIENT_MODULES_ID = '@deepseek-ai/dsh-client-modules'
 /** 本插件的最小宿主工厂 client entry（只在 lite 页设置 `__DSHM_SETTINGS_LITE__` 时注册工厂）。 */
@@ -178,11 +243,14 @@ function shortHash(text) {
 }
 
 /**
- * 从真实模块图裁剪设置专用子图。
+ * 从真实模块图裁剪设置专用子图（可按受控 profile 追加贡献者闭包）。
  * @param {unknown} graph `clientModules.graphFor(principal)` 返回的完整图。
+ * @param {string} [profile] 受控 profile id；缺省为既有 settings；未知值拒绝（回退 full）。
  * @returns {{ok: true, graph: object, stats: object} | {ok: false, reason: string}}
  */
-export function buildLiteGraph(graph) {
+export function buildLiteGraph(graph, profile) {
+  const descriptor = liteProfileFor(profile)
+  if (descriptor === undefined) return { ok: false, reason: 'profile-unknown' }
   if (graph === null || typeof graph !== 'object') return { ok: false, reason: 'graph-missing' }
   if (typeof graph.rev !== 'string' || graph.rev.length === 0) return { ok: false, reason: 'graph-invalid' }
   if (!Array.isArray(graph.entries) || !Array.isArray(graph.batches)) return { ok: false, reason: 'graph-invalid' }
@@ -251,6 +319,20 @@ export function buildLiteGraph(graph) {
     if (selected.has(id)) return { ok: false, reason: 'settings-provider-conflict' }
   }
 
+  // 3c) R60-1：受控 profile 的贡献者闭包（按用途白名单，不按第三方插件名分支）。
+  //     贡献者及其直接依赖（inject + external）必须全部在图中，否则拒绝 → 404 → 原生回退 full。
+  for (const id of descriptor.contributors) {
+    const entry = rows.get(id)
+    if (entry === undefined) return { ok: false, reason: 'profile-contributor-missing' }
+    for (const dep of dependenciesOf(entry)) {
+      if (!rows.has(dep)) return { ok: false, reason: 'profile-contributor-missing' }
+    }
+    visitClosure(id)
+    for (const conflictId of CONFLICT_CLIENT_IDS) {
+      if (selected.has(conflictId)) return { ok: false, reason: 'settings-provider-conflict' }
+    }
+  }
+
   // 保持完整图的原始顺序：orderByModuleGraph 的前置约束已被上游排好。
   const entries = []
   const batches = []
@@ -283,10 +365,14 @@ export function buildLiteGraph(graph) {
   }
   const thirdPartyIds = entries.filter((entry) => isThirdPartyClient(entry.id)).map((entry) => entry.id)
   const supportIds = SURFACE_SUPPORT_CLIENT_IDS.filter((id) => selected.has(id))
+  const contributorIds = descriptor.contributors.filter((id) => selected.has(id))
   return {
     ok: true,
     graph: liteGraph,
     stats: {
+      profile: descriptor.id,
+      contributorCount: contributorIds.length,
+      contributorIds,
       entryCount: entries.length,
       batchCount: batches.length,
       bootstrapCount: batches.filter((batch) => batch.phase === 'bootstrap').length,
@@ -757,6 +843,8 @@ const SAFE_REASONS = new Set([
   'lite-client-missing',
   'bootstrap-missing',
   'surface-support-missing',
+  'profile-unknown',
+  'profile-contributor-missing',
   'settings-provider-conflict',
   'build-failed',
   'template-missing',
@@ -848,7 +936,7 @@ export function handleLiteRequest(req, res, peer, ctx, options = {}) {
   const build = typeof options.build === 'function' ? options.build : buildLiteGraph
   let result
   try {
-    result = build(graph)
+    result = build(graph, options.profile)
   } catch (_) {
     result = { ok: false, reason: 'build-failed' }
   }
@@ -888,6 +976,10 @@ export function handleLiteRequest(req, res, peer, ctx, options = {}) {
       + ` batches=${Number(stats.batchCount) || 0} support=${Number(stats.supportCount) || 0}`
       + ` thirdParty=${Number(stats.thirdPartyCount) || 0} extraRows=${extraRows.length}`
       + ` rev=${typeof result.graph.rev === 'string' ? result.graph.rev : '-'}`)
+    if (typeof stats.profile === 'string' && stats.profile !== 'settings') {
+      logLite(ctx, 'info', `DSHM-SETTINGS-LITE-PROFILE route=ok profile=${stats.profile}`
+        + ` contributors=${Number(stats.contributorCount) || 0}`)
+    }
   } catch (_) { /* 日志失败不影响响应 */ }
   return 200
 }
@@ -921,7 +1013,10 @@ export function apply(ctx) {
         auth: 'required',
         handler: (req, res, peer) => {
           try {
-            handleLiteRequest(req, res, peer, ctx, { webServer })
+            handleLiteRequest(req, res, peer, ctx, {
+              webServer,
+              profile: liteProfileFromRequestUrl(req?.url),
+            })
           } catch (_) {
             logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=exception')
             try { sendText(res, 404, 'not found') } catch (__) { /* ignore */ }

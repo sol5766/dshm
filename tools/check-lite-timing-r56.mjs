@@ -32,7 +32,8 @@ import vm from 'node:vm';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   helper: 'entry/src/main/ets/desktop/DesktopSettingsLite.ets',
-  surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets'
+  surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
+  slot: 'entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets'
 };
 
 function loadSources() {
@@ -411,6 +412,15 @@ function analyze(src) {
   }
   if (/liteSettingsTimeoutMs\s*=\s*(?!DESKTOP_SETTINGS_LITE_TIMEOUT_MS)\d+/.test(surfaceClean)) {
     bad('[NO-BLIND-TIMEOUT]', 'surface 不得硬编码新的 lite 超时常量');
+  }
+  // R60-1：域槽 lite 首屏期限必须复用同一 8s 常量并清理定时器（不得另起硬编码期限 / 常驻计时）。
+  const slotClean = stripComments(src.slot ?? '');
+  if (!slotClean.includes('const delay: number = DESKTOP_SETTINGS_LITE_TIMEOUT_MS;') ||
+    !/private clearLiteTimer\(\): void \{[\s\S]*?clearTimeout\(this\.liteTimer\);/.test(slotClean)) {
+    bad('[NO-BLIND-TIMEOUT]', 'R60 域槽 lite 首屏期限必须复用 DESKTOP_SETTINGS_LITE_TIMEOUT_MS 并清理定时器');
+  }
+  if (/liteDeadline\s*=\s*[^;\n]*Date\.now\(\)\s*\+\s*\d+/.test(slotClean)) {
+    bad('[NO-BLIND-TIMEOUT]', 'R60 域槽 lite 期限不得硬编码数值（必须复用 8s 期限常量）');
   }
 
   // ── BUDGET：常量与上限 ──
@@ -867,6 +877,9 @@ const MUTATIONS = [
     s.surface = s.surface.replace(
       '    const liteTarget: string = this.liteSettingsTarget();\n    if (liteTarget.length > 0) {',
       '    const liteTarget: string = this.liteSettingsTarget();\n    this.startLiteSettingsAuth(this.revision, liteTarget);\n    if (liteTarget.length > 0) {');
+  }],
+  ['r60-domain-timeout-hardcoded', '[NO-BLIND-TIMEOUT]', (s) => {
+    s.slot = s.slot.replace('const delay: number = DESKTOP_SETTINGS_LITE_TIMEOUT_MS;', 'const delay: number = 8000;');
   }]
 ];
 
@@ -885,9 +898,9 @@ async function main() {
   }
   const failed = [];
   for (const [name, tag, mutate] of MUTATIONS) {
-    const clone = { helper: src.helper, surface: src.surface };
+    const clone = { helper: src.helper, surface: src.surface, slot: src.slot };
     mutate(clone);
-    if (clone.helper === src.helper && clone.surface === src.surface) {
+    if (clone.helper === src.helper && clone.surface === src.surface && clone.slot === src.slot) {
       failed.push(name + ': 变异未命中');
       continue;
     }

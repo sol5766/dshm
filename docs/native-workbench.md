@@ -1447,3 +1447,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：2 新 gate 登记；全量 **724 步/740 调用，714 通过/10 环境基线（R59 零新增）**；inventory 727/413/477；3 `.ets` 0 error；core 仍 `c1342d3d…`。
 - **仍开放**：设置 C 未挂载/lite auth 真机、dsh-hooks 真机、Timeline/其它 UI 暗浅、性能域槽等。
 - **证据**：`dist/acceptance/20261219-r59-*`、`20261219-r59-device/`、`agent-tasks-r59/`。
+
+### 2026-12-19 第 60 轮（新目标第 10 轮，续一百三十九）：设置域槽 lite profile（domain-models）
+
+- **R60-1 性能**：hostcore `dshm-settings-lite` 增受控域槽 profile（当前安全子集 `domain-models`，仅 provider-card/footer 白名单），ArkTS `DesktopSettingsLite` 新增 `desktopSettingsDomainLiteRoute/Url/Target`，`DesktopSettingsDomainSlot` 优先 lite、8s 期限，401/404/网络/渲染退出/loadUrl 异常/未注册回退同 controller 原完整页（每挂载仅回退一次）；保留焦点/a11y/命中/可见性/零第三方/暖池。静态 116 包/15.56MB → domain-models 27 包/5.05MB（-67.5% raw / -70.6% gzip）。市场和插件管理 slot 未纳入，设计已报告。
+- **验证**：核心重打 sha `c07617b2…`；新 gate `check-slot-lite-boot-r60`；全量 **726 步/742 调用，716 通过/10 环境基线（R60 零新增）**；inventory 729/414/478；2 `.ets` 0 error；构建 default 35.578s、phone 17.367s；身份 git 恢复默认。**未真机**：R59 后设备设置只显示原生精简分区（无 C/DevEco），域槽 lite 需恢复设置/插件兼容后验证。
+- **额外控制实验（未提交）**：把 R58/R59 auth 两文件临时回到 R57 状态重建/安装，重启后设置仍然只显示原生精简分区（无 DevEco、无 DshLiteAuth/Timing/CompatShadow），说明 C 未挂载不是 R58/R59 auth 代码导致（更像当前设备 profile/插件兼容确认状态）；控制实验后已恢复 R59 HEAD。
+- **仍开放**：设备设置 C 未挂载状态恢复、lite auth 真机、dsh-hooks 真机、域槽 lite 真机、市场/插件管理 slot lite profile、UI 暗浅。
+- **证据**：`dist/acceptance/20261219-r60-*`、`agent-tasks-r60/`。

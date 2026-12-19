@@ -261,6 +261,36 @@ export function evaluateStatic(overrides = new Map()) {
   need(idx, /Allow: 'GET, HEAD'/, 'DEF_SEC_METHOD', '非 GET/HEAD 应 405 + Allow: GET, HEAD');
   need(idx, /sendText\(res, 401, 'unauthorized'\)/, 'DEF_SEC_401', '未认证 peer 必须回 401 通用文本');
   if (/sendText\([^)]*(?:String\(error|error\.message|stack)/.test(idx)) bad('DEF_SEC_LEAK', '错误响应不得包含异常信息/堆栈');
+  // ── C. R60-1 受控域槽 profile 不改变默认 settings lite 契约（只加锁，不放宽） ──
+  need(idx, /settings: Object\.freeze\(\{\s*\n\s*id: 'settings',\s*\n\s*route: LITE_ROUTE,\s*\n\s*contributors: Object\.freeze\(\[\]\),\s*\n\s*\}\)/,
+    'DEF_R60_DEFAULT_PROFILE', '默认 settings profile 必须保持空贡献者（不把 settings-models 混进默认 lite 图）');
+  const r60Reg = between(idx, 'const registerRoutes = () => {', 'return () => {');
+  if (!(r60Reg.includes('registerLocaleRoute()') &&
+    r60Reg.indexOf('disposers.push(registerRoute())') > r60Reg.indexOf('registerLocaleRoute()'))) {
+    bad('DEF_R60_ROUTE_TWO', 'R60 受控 profile 应复用既有 lite 路由，注册顺序仍为 locale → lite（不新增第三条路由）');
+  }
+  if ((idx.match(/webServer\.register\(/g) ?? []).length !== 2) {
+    bad('DEF_R60_ROUTE_TWO', 'host 应恰有 2 条 webServer.register（locale + lite），R60 不得新增路由');
+  }
+  need(idx, /if \(!Object\.prototype\.hasOwnProperty\.call\(LITE_PROFILES, profile\)\) return undefined/,
+    'DEF_R60_PROFILE_REJECT', '未知 / 畸形 profile 必须拒绝（宿主 404 → 原生回退完整页）');
+  need(idx, /export function liteProfileFromRequestUrl\(rawUrl\) \{[\s\S]*?if \(path !== LITE_ROUTE\) return '__invalid__'[\s\S]*?\/\^profile=\(\[a-z0-9-\]\{1,64\}\)\$\/\.exec\(query\)/,
+    'DEF_R60_QUERY', '受控 profile 只接受既有 lite 路径 + 单一白名单 query（附加参数/token/hash 一律拒绝）');
+  need(helper, /export function desktopSettingsDomainLiteRoute\(domainSlot: string\): string \{\s*\n\s*if \(!desktopSettingsLiteEnabled\(\)\) \{\s*\n\s*return '';\s*\n\s*\}/,
+    'DEF_R60_DOMAIN_GATE', '域槽受控 lite 选择必须受同一特征开关门控');
+  const domainList = between(helper, 'const DESKTOP_SETTINGS_DOMAIN_LITE_ROUTES: string[][] = [', '];');
+  if (!domainList.includes("['settings.models.provider-card', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE]") ||
+    !domainList.includes("['settings.models.footer', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE]") ||
+    (domainList.match(/\['/g) ?? []).length !== 2) {
+    bad('DEF_R60_DOMAIN_WHITELIST', '域槽 lite 白名单应恰为 models 两个安全槽（其余走完整页）');
+  }
+  const domainUrlFn = between(helper, 'export function desktopSettingsDomainLiteUrl(', 'export function desktopSettingsDomainLiteTarget(');
+  if (!domainUrlFn.includes('if (!desktopSettingsLiteEnabled())') ||
+    !domainUrlFn.includes('const candidate: string = origin + route;') ||
+    !domainUrlFn.includes('if (desktopSettingsLiteOrigin(candidate) !== origin)')) {
+    bad('DEF_R60_DOMAIN_URL', '域槽 lite 地址必须同源派生并受开关门控');
+  }
+  if (/new webview\.WebviewController|Web\(\{/.test(helper)) bad('DEF_R60_HELPER_NO_WEB', 'DesktopSettingsLite helper 不得创建 WebView');
   return v;
 }
 
@@ -837,6 +867,21 @@ async function selfTest() {
   await expectRed('log-leak-principal', 'DEF_LOG_LEAK', () => withOverride(PLUGIN_INDEX, (s) => s.replace("logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=no-service')", "logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=no-service principal=' + String(peer.principal?.id))")));
   await expectRed('auth-weakened', 'DEF_SEC_AUTH', () => withOverride(PLUGIN_INDEX, (s) => s.replace("path: LITE_ROUTE,\n        auth: 'required'", "path: LITE_ROUTE,\n        auth: 'anonymous'")));
   await expectRed('no-store-dropped', 'DEF_SEC_HEADERS', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll("'Cache-Control': 'no-store'", "'Cache-Control': 'max-age=60'")));
+  // R60-1 受控 profile 不改默认 settings lite 契约的变异
+  await expectRed('r60-default-profile-gets-contributor', 'DEF_R60_DEFAULT_PROFILE', () => withOverride(PLUGIN_INDEX, (s) => s.replace(
+    /contributors: Object\.freeze\(\[\]\),/,
+    'contributors: DOMAIN_MODELS_CONTRIBUTOR_IDS,')));
+  await expectRed('r60-extra-profile-route', 'DEF_R60_ROUTE_TWO', () => withOverride(PLUGIN_INDEX, (s) => s.replace(
+    '      const registerRoutes = () => {',
+    "      const registerProfileRoute = () => webServer.register({ kind: 'exact', path: DOMAIN_MODELS_ROUTE, auth: 'required', handler: () => {} })\n      const registerRoutes = () => {").replace(
+    '        disposers.push(registerRoute())',
+    '        disposers.push(registerProfileRoute())\n        disposers.push(registerRoute())')));
+  await expectRed('r60-helper-domain-no-gate', 'DEF_R60_DOMAIN_GATE', () => withOverride(HELPER, (s) => s.replace(
+    "export function desktopSettingsDomainLiteRoute(domainSlot: string): string {\n  if (!desktopSettingsLiteEnabled()) {\n    return '';\n  }",
+    'export function desktopSettingsDomainLiteRoute(domainSlot: string): string {')));
+  await expectRed('r60-helper-domain-whitelist-widened', 'DEF_R60_DOMAIN_WHITELIST', () => withOverride(HELPER, (s) => s.replace(
+    "  ['settings.models.footer', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE],",
+    "  ['settings.models.footer', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE],\n  ['settings.header', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE],")));
   // 运行时变异
   await expectRed('rt-drop-support-from-graph', 'RT_MISS_SUPPORT', () => withMutation((m) => {
     m.buildLiteGraph = (g) => {

@@ -493,3 +493,96 @@ export function desktopSettingsLiteSessionCookie(header: Object | undefined, coo
   }
   return candidate;
 }
+
+// ───────────────────────── R60-1：槽位复用的受控 lite profile（域槽安全子集） ─────────────────────────
+//
+// 设置域槽里的模型分区（`settings.models.provider-card` / `settings.models.footer`）由 stock
+// `dsh-client-ui-settings-models` 的 `settings.section(id=models)` 承载，不需要与 lite 工厂冲突的
+// stock 设置壳（settings-general）。宿主插件按受控 profile 白名单为该路由裁剪子图
+// （base 子图 + 贡献者闭包）；未知 / 缺贡献者时宿主回 404，ArkTS 回退原完整页。
+// 平台选择只按「槽用途」白名单（不按插件名分支）；新增槽只需在宿主 profile 表与下方白名单同步。
+
+/** 域槽 lite profile 的固定路径与受控 query（与宿主 `DOMAIN_MODELS_ROUTE` 逐字一致）。 */
+const DESKTOP_SETTINGS_DOMAIN_LITE_PATH: string = '/__dshm/settings-lite';
+const DESKTOP_SETTINGS_DOMAIN_LITE_QUERY: string = '?profile=domain-models';
+/** 宿主 `dshm-settings-lite` 的受控 profile 地址：既有 lite 路由 + 单一白名单 query。 */
+export const DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE: string =
+  DESKTOP_SETTINGS_DOMAIN_LITE_PATH + DESKTOP_SETTINGS_DOMAIN_LITE_QUERY;
+
+/** 槽 id → 受控 lite profile 路由（仅安全槽；未列出的槽一律返回空串走完整页）。 */
+const DESKTOP_SETTINGS_DOMAIN_LITE_ROUTES: string[][] = [
+  ['settings.models.provider-card', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE],
+  ['settings.models.footer', DESKTOP_SETTINGS_DOMAIN_LITE_ROUTE],
+];
+
+/** 该域槽可复用的受控 lite profile 路由；特征开关关闭 / 非白名单槽返回空串（完整页）。 */
+export function desktopSettingsDomainLiteRoute(domainSlot: string): string {
+  if (!desktopSettingsLiteEnabled()) {
+    return '';
+  }
+  for (let i = 0; i < DESKTOP_SETTINGS_DOMAIN_LITE_ROUTES.length; i++) {
+    if (DESKTOP_SETTINGS_DOMAIN_LITE_ROUTES[i][0] === domainSlot) {
+      return DESKTOP_SETTINGS_DOMAIN_LITE_ROUTES[i][1];
+    }
+  }
+  return '';
+}
+
+/**
+ * 由域槽宿主启动地址推导受控 lite 地址（同源 + 固定 profile 路径，不带 token / query）。
+ * 特征开关关闭 / 非白名单槽 / 地址非法 / 带凭据时返回空串（调用方走完整页）。
+ */
+export function desktopSettingsDomainLiteUrl(launchUrl: string, domainSlot: string): string {
+  if (!desktopSettingsLiteEnabled()) {
+    return '';
+  }
+  const route: string = desktopSettingsDomainLiteRoute(domainSlot);
+  if (route.length === 0) {
+    return '';
+  }
+  const origin: string = desktopSettingsLiteOrigin(launchUrl);
+  if (origin.length === 0) {
+    return '';
+  }
+  const candidate: string = origin + route;
+  if (desktopSettingsLiteOrigin(candidate) !== origin) {
+    return '';
+  }
+  return candidate;
+}
+
+/** 校验域槽 lite 地址（同源 http(s)、无凭据、无 query/hash、路径严格等于该槽受控 profile）；不符返回空串。 */
+export function desktopSettingsDomainLiteTarget(liteUrl: string, launchUrl: string,
+  domainSlot: string): string {
+  const route: string = desktopSettingsDomainLiteRoute(domainSlot);
+  if (route.length === 0) {
+    return '';
+  }
+  const hostOrigin: string = desktopSettingsLiteOrigin(launchUrl);
+  if (hostOrigin.length === 0) {
+    return '';
+  }
+  const candidate: string = liteUrl.trim();
+  if (candidate.length === 0 || candidate.length > 16384) {
+    return '';
+  }
+  try {
+    const parsed = url.URL.parseURL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return '';
+    }
+    if (parsed.origin !== hostOrigin) {
+      return '';
+    }
+    if (parsed.pathname !== DESKTOP_SETTINGS_DOMAIN_LITE_PATH
+      || parsed.search !== DESKTOP_SETTINGS_DOMAIN_LITE_QUERY || parsed.hash.length > 0) {
+      return '';
+    }
+    return hostOrigin + route;
+  } catch (_) {
+    return '';
+  }
+}

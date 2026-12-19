@@ -126,6 +126,24 @@ function judgeStatic(src) {
   need(slot.includes('private snapshotSignature(snapshot: DesktopSettingsDomainSnapshot, empty: boolean, nextHeight: number): string'),
     '✗ 自适应：缺少归一化快照签名函数');
 
+  // R60-1：域槽 lite 首屏期限必须复用 8s 常量、单定时器并撤表（就绪/卸载/换面），不得常驻唤醒。
+  const liteArm = slice(slot, 'private armLiteTimer(', ['\n  }']);
+  need(liteArm !== undefined && liteArm.includes('DESKTOP_SETTINGS_LITE_TIMEOUT_MS') &&
+    liteArm.includes('this.clearLiteTimer();'),
+    '✗ 自适应：R60 lite 首屏期限未复用 8s 常量 / 未先清理旧定时器');
+  need(slot.includes('private clearLiteTimer(): void {') && slot.includes('clearTimeout(this.liteTimer);'),
+    '✗ 自适应：R60 lite 首屏期限定时器缺少清理');
+  need(poll !== undefined && poll.includes('this.clearLiteTimer();'),
+    '✗ 自适应：R60 lite 快照就绪后未撤掉首屏期限定时器');
+  need(poll !== undefined && poll.includes('this.liteDeadline > 0'),
+    '✗ 自适应：R60 lite 首屏期限缺少轮询兜底（系统冻结定时器）');
+  const disappear = slice(slot, 'aboutToDisappear(): void {', ['\n  }']);
+  need(disappear !== undefined && disappear.includes('this.clearLiteTimer();'),
+    '✗ 自适应：R60 卸载时未清 lite 首屏期限定时器');
+  const resetSurface = slice(slot, 'private resetSurface(): void {', ['\n  }']);
+  need(resetSurface !== undefined && resetSurface.includes('this.clearLiteTimer();'),
+    '✗ 自适应：R60 换面 resetSurface 未清 lite 首屏期限定时器');
+
   // 安全边界：不改 JS bridge / 不新增页面事件桥。
   need(!source.includes('javaScriptProxy') && !source.includes('registerJavaScriptProxy') &&
     !source.includes('javaScriptProxyOnDocumentStart'),
@@ -268,12 +286,21 @@ async function judgeRuntime(src) {
     return [...clock.intervals.values()][0].ms;
   };
 
+  // R60-1：模拟 lite 首屏期限已在加载时武装；首次快照就绪必须撤表，8s 后不得再有额外唤醒/回退。
+  let liteTimerFired = 0;
+  h.liteAttempt = true;
+  h.liteTargetUrl = 'https://unit.invalid/__dshm/settings-lite?profile=domain-models';
+  h.liteDeadline = clock.now() + 8000;
+  h.liteTimer = clock.api.setTimeout(() => { liteTimerFired++; }, 8000);
+
   // ── 场景 1：加载完成立即快拍 → 3 拍稳定 → 4s 心跳 → 同值零状态写入 ──
   h.startPolling();
   await clock.flush();
   need(state.calls === 1, `✗ 运行时：加载完成未立即快拍一次（实际 ${state.calls} 次）`);
   need(h.slotState === 'ready' && h.contentHeight === 12 && h.pollTimer >= 0,
     '✗ 运行时：首次快拍未进入 READY / 应用高度');
+  need(h.liteAttempt === false && h.liteTimer === -1 && clock.timeouts.size === 0,
+    `✗ 运行时：R60 lite 快照就绪后未撤掉 8s 首屏期限定时器（常驻唤醒；attempt=${String(h.liteAttempt)} timer=${String(h.liteTimer)} timeouts=${clock.timeouts.size}）`);
   need(clock.intervals.size === 1 && intervalMs() === 800,
     `✗ 运行时：初始轮询应为 ≤800ms 快拍档（实际 ${intervalMs()}ms）`);
   const writesAfterFirst = state.writes;
@@ -292,6 +319,7 @@ async function judgeRuntime(src) {
   await clock.advance(40000);
   const steadyCalls = state.calls - steadyCallsStart;
   need(intervalMs() === 4000, '✗ 运行时：稳态期间心跳档未保持 4s');
+  need(liteTimerFired === 0, '✗ 运行时：R60 lite 已确认后 8s 期限仍触发（额外唤醒/回退）');
   need(steadyCalls >= 9 && steadyCalls <= 11,
     `✗ 运行时：40s 稳态心跳次数应约 10 次（实际 ${steadyCalls}；旧每 800ms 永久约 50 次）`);
   need(state.writes === steadyWritesStart,
@@ -434,6 +462,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         'if (signature !== this.acceptedSignature) {',
         'if (true) {'
       ], /签名|去重|重复写/],
+      ['R60 lite 就绪不撤表：确认 lite 后仍保留 8s 期限定时器', [
+        `    if (this.liteAttempt === true) {
+      this.liteAttempt = false;
+      this.liteDeadline = 0;
+      this.liteTargetUrl = '';
+      this.clearLiteTimer();
+    }`,
+        `    if (this.liteAttempt === true) {
+      this.liteAttempt = false;
+      this.liteDeadline = 0;
+      this.liteTargetUrl = '';
+    }`
+      ], /R60|期限|撤/],
+      ['R60 lite 期限换回固定 800ms（首屏空窗）', [
+        'const delay: number = DESKTOP_SETTINGS_LITE_TIMEOUT_MS;',
+        'const delay: number = 800;'
+      ], /R60|期限/],
     ];
     let bad = 0;
     for (const [name, [from, to], expect] of mutations) {

@@ -20,6 +20,7 @@ const WORKSPACE = 'entry/src/main/ets/pages/DesktopWorkspace.ets';
 const PANE = 'entry/src/main/ets/view/SettingsPane.ets';
 const SURFACE = 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets';
 const POOL = 'entry/src/main/ets/desktop/DesktopSettingsSurfacePool.ets';
+const DOMAIN = 'entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets';
 
 function read(rel) {
   return fs.readFileSync(path.join(root, rel), 'utf8');
@@ -303,7 +304,26 @@ function verify(sources) {
     'pool park must not reload/recreate or freeze the warm instance via enabled(false)');
   need(!surf.includes('.enabled(false)'), 'Surface must not use enabled(false) to freeze ArkWeb');
 
-  // ---- 5. 生命周期模型 ----
+  // ---- 5. R60 域槽 lite 回退与暖池隔离（不接暖池、不新建 Web/controller、不冻结）----
+  const domain = sources[DOMAIN] ?? '';
+  need(domain.length > 0, 'missing DesktopSettingsDomainSlot.ets');
+  need(count(domain, 'Web({') === 2, 'R60 domain slot must keep 2 Web sites (single slot + registry probe)');
+  const domainSlotStart = domain.indexOf('export struct DesktopSettingsDomainSlot ');
+  const domainRegistryStart = domain.indexOf('export struct DesktopSettingsDomainRegistry');
+  const domainSlot = domainSlotStart >= 0 && domainRegistryStart > domainSlotStart
+    ? domain.slice(domainSlotStart, domainRegistryStart) : '';
+  need(count(domainSlot, 'new webview.WebviewController()') === 3,
+    'R60 domain slot must keep the existing 3 controllers (lite fallback reuses the same controller)');
+  need(!domain.includes('SettingsSurfacePool') && !domain.includes('settingsSurfacePool') &&
+    !domain.includes('dshSettingsSurfacePool'),
+    'R60 domain slot lite path must stay outside the settings warm pool (no pool handshake / keepalive)');
+  need(!domain.includes('.enabled(false)'), 'R60 domain slot must not freeze ArkWeb via enabled(false)');
+  const liteFallback = between(domain, 'private tryLiteFallback(): boolean {', '  /** 当前槽面身份');
+  need(liteFallback.includes('this.controller.loadUrl(fullUrl);') &&
+    !liteFallback.includes('new webview.WebviewController'),
+    'R60 lite fallback must reuse the same controller inside the slot (no second WebView / no pool handoff)');
+
+  // ---- 6. 生命周期模型 ----
   const model = modelLifecycle();
   need(model.ok, 'lifecycle model: ' + model.reason);
 
@@ -315,7 +335,8 @@ function loadSources() {
     [WORKSPACE]: read(WORKSPACE),
     [PANE]: read(PANE),
     [SURFACE]: read(SURFACE),
-    [POOL]: read(POOL)
+    [POOL]: read(POOL),
+    [DOMAIN]: read(DOMAIN)
   };
 }
 
@@ -421,6 +442,18 @@ function selfTest() {
       name: '旧停放保活写死（池内 dispose 定时器丢失 generation 守卫）',
       run: () => mutate(real, POOL, (s) => replaceOnce(s,
         'if (generation !== this.timerGeneration || this.state !== \'parked\') { return; }', ''))
+    },
+    {
+      name: 'R60 域槽 lite 回退另起 controller（破坏单 C / 绕过暖池边界）',
+      run: () => mutate(real, DOMAIN, (s) => replaceOnce(s,
+        '        this.controller.loadUrl(fullUrl);',
+        '        this.controller = new webview.WebviewController();\n        this.controller.loadUrl(fullUrl);'))
+    },
+    {
+      name: 'R60 域槽 lite 接入暖池握手（域槽应保持自包含）',
+      run: () => mutate(real, DOMAIN, (s) => replaceOnce(s,
+        'private liteAttempt: boolean = false;',
+        'private liteAttempt: boolean = false;\n  private poolProbe: string = settingsSurfacePool;'))
     }
   ];
   let allRed = true;
