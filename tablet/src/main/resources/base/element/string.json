@@ -277,6 +277,10 @@
       "value": "解包核心、启动宿主、安装插件等长任务执行期间保持 CPU 不休眠，避免中途被系统降频或挂起"
     },
     {
+      "name": "pet_topmost_reason",
+      "value": "用于让 dsh-pet 桌面宠物窗口保持在其他应用窗口之上"
+    },
+    {
       "name": "perm_privacy_window_reason",
       "value": "开启会话防截屏，防止会话内容被截屏或录屏"
     }

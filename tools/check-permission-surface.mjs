@@ -221,6 +221,8 @@ function selfTest() {
     'perm_microphone_reason',
     'perm_get_network_info_reason',
     'perm_running_lock_reason',
+    /* 2026-11-20：WINDOW_TOPMOST 的 reason（自检样本必须同步，否则「真条数」用例自红）。 */
+    'perm_pet_topmost_reason',
     /* 2026-12-07：USE_FLOAT_BALL（三端新增，追加在期望列表末尾）。 */
     'perm_float_ball_reason',
     /* 2026-12-11：PRIVACY_WINDOW（normal/system_grant，声明即授）。 */

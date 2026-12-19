@@ -11,9 +11,9 @@ const device = ['MICROPHONE', 'GET_NETWORK_INFO', 'RUNNING_LOCK'];
    tablet/phone 不启用电脑控制，不声明该 user_grant 权限，避免无功能权限与审核风险。 */
 const screenCapture = ['CUSTOM_SCREEN_CAPTURE'];
 const largeScreen = ['kernel.ALLOW_WRITABLE_CODE_MEMORY', ...network, 'PREPARE_APP_TERMINATE'];
-const largeScreenTools = [...tools, ...directories, ...device];
+const largeScreenTools = [...tools, ...directories, ...device, 'WINDOW_TOPMOST'];
 /* 2026-12-15：全盘权限评审通过，仅 entry（2in1）声明；tablet/phone 不声明。 */
-const entryTools = [...tools, ...directories, 'ACCESS_USER_FULL_DISK', ...device];
+const entryTools = [...tools, ...directories, 'ACCESS_USER_FULL_DISK', ...device, 'WINDOW_TOPMOST'];
 const phone = [...network, 'FILE_ACCESS_PERSIST', ...tools, ...device, ...floatingBall];
 const tablet = [...largeScreen, 'FILE_ACCESS_PERSIST', ...largeScreenTools, ...floatingBall];
 /* 2026-12-16：电脑控制 CUA 的辅助操作（CONTROL_DEVICE）仅 entry/2in1：manual_settings 受限权限

@@ -187,6 +187,16 @@
           "when": "always"
         }
       },
+      {
+        "name": "ohos.permission.WINDOW_TOPMOST",
+        "reason": "$string:pet_topmost_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
 
       {
         "name": "ohos.permission.USE_FLOAT_BALL",
@@ -351,6 +361,25 @@
         "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
         "backgroundModes": ["taskKeeping"]
+      },
+      {
+        "name": "PetAbility",
+        "srcEntry": "./ets/entryability/PetAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:start_window_background",
+        "launchType": "specified",
+        "exported": false,
+        /*
+         * 2026-11-23 Alt+Tab 修复：桌宠宿主是纯浮层，不应出现在最近任务/切换器里。
+         * 配合窗口侧 setWindowFocusable(false)，避免切换器出现一张没有画面的 PetAbility 卡片。
+         */
+        "excludeFromMissions": true,
+        "supportWindowMode": [
+          "floating"
+        ]
       },
     ],
     "extensionAbilities": [

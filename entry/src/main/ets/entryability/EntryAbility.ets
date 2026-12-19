@@ -38,7 +38,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { commonEventManager } from '@kit.BasicServicesKit';
 import { appRecovery } from '@kit.AbilityKit';
 import { process, util } from '@kit.ArkTS';
-import { connection } from '@kit.NetworkKit';
+import { http, connection } from '@kit.NetworkKit';
 import fs from '@ohos.file.fs';
 
 import { DshHost, NodeRuntime, probeNativeBindings, resolveHostDataDir, resolveHostModulePaths } from 'hostruntime';
@@ -624,6 +624,11 @@ export default class EntryAbility extends UIAbility {
   private knockWindowId: number = -1;
   /** 本实例的主窗口对象；几何读写与监听释放都要用它 */
   private mainWindow: window.Window | undefined = undefined;
+  /** dsh-pet 桌面宿主只启动一次；插件未装时 PetAbility 会因页面 404 自行退出。 */
+  private petStarted: boolean = false;
+  private petWatchTimer: number = -1;
+  private petQueryBusy: boolean = false;
+  private petHttp: http.HttpRequest = http.createHttp();
   private pendingAuthReturnWant: Want | undefined = undefined;
   /** 窗口记忆（preferences 句柄），onWindowStageCreate 时 attach */
   private memory: WindowMemory = new WindowMemory();
@@ -3190,6 +3195,133 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    *
    * 两者都失败时只记日志：此时窗口仍是用户自己的状态，不会比"唤不回来"更糟。
    */
+  /** 轮询 dsh-pet 配置：只有存在 desktop/both 宠物才启动桌面宿主，避免无宠时多出黑框。 */
+  private startPetWatcher(): void {
+    if (isHandheldForm() || this.petWatchTimer >= 0) {
+      return;
+    }
+    this.pollPetConfig();
+    this.petWatchTimer = setInterval((): void => {
+      this.pollPetConfig();
+    }, 2000);
+  }
+
+  /**
+   * 本地 dsh-pet 配置文本（`$DSH_HOME/dsh-pet/main-config.jsonc`）。
+   *
+   * 【2026-11-27】0.2.3-alpha.2 的鉴权只在 `GET /` 上用 `?token=` 换 Cookie，
+   * 其它路径只认 Cookie。本方法所在的原生 HTTP 客户端没有 Cookie ⇒
+   * `GET /dsh-pet-7340/config?token=…` 恒 404 ⇒ 桌面宠物永远起不来。
+   * 改为先读同沙箱配置文件，读不到再走原 HTTP。
+   */
+  private localPetConfigText(): string {
+    try {
+      const home: string = this.context.filesDir + '/dsh/home';
+      const paths: string[] = [
+        home + '/dsh-pet/main-config.jsonc',
+        home + '/dsh-pet/main-config.json',
+      ];
+      for (const path of paths) {
+        try {
+          const text: string = fs.readTextSync(path);
+          if (text.length > 0) {
+            return text;
+          }
+        } catch (e) {
+          // 该候选不存在：继续下一个
+        }
+      }
+    } catch (e) {
+      // 拿不到 filesDir：交给 HTTP 回退
+    }
+    return '';
+  }
+
+  private pollPetConfig(): void {
+    if (this.petQueryBusy) {
+      return;
+    }
+    /*
+     * 【2026-11-27 启动门改读本地配置】见 localPetConfigText 头注：
+     * 0.2.3 的鉴权语义变了，原生侧带 `?token=` 请求恒 404。
+     */
+    const localConfig: string = this.localPetConfigText();
+    if (localConfig.length > 0) {
+      const localHasDesktop: boolean =
+        /"display"\s*:\s*"(desktop|both)"/.test(localConfig);
+      if (localHasDesktop && !this.petStarted) {
+        this.startPetAbility();
+      } else if (!localHasDesktop && this.petStarted) {
+        this.petStarted = false;
+      }
+      return;
+    }
+    const base: string = AppStorage.get<string>('dshLastHostUrl') ?? '';
+    const token: string = AppStorage.get<string>('dshLastHostToken') ?? '';
+    if (base.length === 0) {
+      return;
+    }
+    this.petQueryBusy = true;
+    const origin: string = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    const url: string = origin + '/dsh-pet-7340/config'
+      + (token.length > 0 ? '?token=' + encodeURIComponent(token) : '');
+    this.petHttp.request(url, {
+      method: http.RequestMethod.GET,
+      connectTimeout: 3000,
+      readTimeout: 3000,
+      expectDataType: http.HttpDataType.STRING
+    }).then((resp: http.HttpResponse): void => {
+      this.petQueryBusy = false;
+      const body: string = String(resp.result ?? '');
+      const hasDesktop: boolean = resp.responseCode === 200
+        && /"display"\s*:\s*"(desktop|both)"/.test(body);
+      if (hasDesktop && !this.petStarted) {
+        // 注意：不要在这里先置 petStarted——startPetAbility 自带同一守卫，
+        // 先置 true 会让它直接 return，PetAbility 永远起不来。
+        this.startPetAbility();
+      } else if (!hasDesktop && this.petStarted) {
+        // PetAbility 自己也会轮询并在无桌面宠物时退出；这里复位，便于用户再次开启。
+        this.petStarted = false;
+      }
+    }).catch((_e: BusinessError): void => {
+      this.petQueryBusy = false;
+    });
+  }
+
+  /** 启动 dsh-pet 桌面宿主 Ability（仅 PC/2in1）。 */
+  private startPetAbility(): void {
+    if (this.petStarted || isHandheldForm()) {
+      return;
+    }
+    this.petStarted = true;
+    try {
+      const want: Want = {
+        bundleName: this.context.abilityInfo.bundleName,
+        abilityName: 'PetAbility',
+        moduleName: 'entry'
+      };
+      /*
+       * 【2026-12-18 自动拉起修复】这里曾用 StartOptions.startupVisibility = STARTUP_HIDE
+       * 来避免启动闪双窗，但没有同时给 processMode。平台 NAPI 解析 StartOptions 时，
+       * 只要出现 startupVisibility 就要求同时有 processMode（UnwrapProcessOptions），
+       * 缺了会同步抛 invalid startOptions，被外层 catch 吞成「dsh-pet 桌面宿主启动异常」，
+       * PetAbility 永远拉不起来。ProcessMode 的公开取值都会新建进程或绑定托盘，而
+       * PetAbility 必须与 EntryAbility 同进程共享 AppStorage（dshLastHostUrl/dshLastHostToken），
+       * 所以这里退回裸 Want 启动。防闪双窗需另做跨进程 URL/Token 传递后再启用 STARTUP_HIDE。
+       */
+      this.context.startAbility(want).then((): void => {
+        hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
+      }).catch((e: BusinessError): void => {
+        this.petStarted = false;
+        hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动失败：%{public}d %{public}s', e.code, e.message);
+      });
+    } catch (e) {
+      this.petStarted = false;
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常：%{public}d %{public}s', err.code, err.message);
+    }
+  }
+
   private ensureWindowShown(): void {
     const win: window.Window | undefined = this.mainWindow;
     if (win === undefined) {
@@ -3456,6 +3588,8 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     if (this.launchParams.kind !== WindowKind.MAIN) {
       return;
     }
+    /* dsh-pet 桌面宿主：仅 PC/2in1；按 /dsh-pet-7340/config 的 display 决定是否启动。 */
+    this.startPetWatcher();
     /* 【2026-11-07】主窗已就绪：平板沉浸式状态栏在这之后才真正能设（见 onWindowStageCreate 的时序注）。 */
     this.enterTabletImmersive();
     // ── 自由窗口标题栏沉浸（2026-09-21 品牌对齐）──────────────────────────
