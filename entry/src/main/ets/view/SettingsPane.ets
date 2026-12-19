@@ -309,13 +309,13 @@ export struct SettingsPane {
   /** R51-4：lite 入口最近一次回退原因（已净化；仅防重复日志 / 诊断，不触发重绘）。 */
   private settingsLiteFallbackReason: string = '';
   /**
-   * 「已为哪个分区对齐过导航轨道」。
+   * 记录已对齐的导航方向、可视长度和选中分区。
    *
    * 【为什么要这个字段】轨道原来在 `onAreaChange` 里无条件 `scrollToIndex(选中项, AUTO)`。
    * 列表溢出后用户一滑，滚动条从 Auto 显现 → 内容区宽度变化 → `onAreaChange` 再触发 →
    * 又滚回选中项，表现就是「导航滑不动、最后一项永远被面板裁掉」（真机 2026-12-07 复现，
    * 深色、sheet 高 618vp、14 项时最后一项「兼容模式」不可达）。
-   * 改成只在分区真正变化时对齐一次，滚动就不再被拉回。
+   * 只看滚动轴长度，忽略滚动条引起的横轴变化。横竖布局切换时新列表需重新定位。
    */
   private navAlignedFor: string = '';
   private settingsBodyScroller: Scroller = new Scroller();
@@ -2080,7 +2080,8 @@ export struct SettingsPane {
    */
   @Builder
   private desktopNavRail() {
-    List({ space: 4, scroller: this.desktopNavScroller }) {
+    List({ space: 4, scroller: this.desktopNavScroller,
+      initialIndex: Math.max(0, this.desktopNavSelectedIndex()) }) {
       ForEach(this.sections, (descriptor: PanelDescriptor, index: number): void => {
         ListItem() { this.desktopNavCell(descriptor.id, index) }
       }, (descriptor: PanelDescriptor): string => this.desktopNavRowKey(descriptor.id))
@@ -2099,21 +2100,23 @@ export struct SettingsPane {
       .layoutWeight(1)
       .padding({ left: 12, right: 12, top: 10 })
       .edgeEffect(EdgeEffect.None).scrollBar(BarState.Auto)
-      .onAreaChange((): void => { this.alignNavRail(); })
+      .onAreaChange((_old: Area, area: Area): void => { this.alignNavRail(false, Number(area.height)); })
   }
 
-  /** 只在「当前分区」和上次对齐的分区不同时滚一次；见 `navAlignedFor` 的注释。 */
-  private alignNavRail(): void {
-    if (this.navAlignedFor === this.section) { return; }
+  private alignNavRail(compact: boolean, extent: number): void {
+    if (compact !== this.settingsCompact || !Number.isFinite(extent) || extent <= 0) { return; }
     const selected: number = this.desktopNavSelectedIndex();
     if (selected < 0) { return; }
-    this.navAlignedFor = this.section;
+    const alignment: string = `${compact}:${Math.round(extent)}:${selected}:${this.section}`;
+    if (this.navAlignedFor === alignment) { return; }
+    this.navAlignedFor = alignment;
     this.desktopNavScroller.scrollToIndex(selected, false, ScrollAlign.AUTO);
   }
 
   @Builder
   private desktopNavStrip() {
-    List({ space: 4, scroller: this.desktopNavScroller }) {
+    List({ space: 4, scroller: this.desktopNavScroller,
+      initialIndex: Math.max(0, this.desktopNavSelectedIndex()) }) {
       ForEach(this.sections, (descriptor: PanelDescriptor, index: number): void => {
         ListItem() { this.desktopNavCell(descriptor.id, index) }
       }, (descriptor: PanelDescriptor): string => this.desktopNavRowKey(descriptor.id))
@@ -2128,7 +2131,7 @@ export struct SettingsPane {
       .padding({ top: 12, bottom: 14 })
       .contentStartOffset(16).contentEndOffset(16)
       .edgeEffect(EdgeEffect.None).scrollBar(BarState.On)
-      .onAreaChange((): void => { this.alignNavRail(); })
+      .onAreaChange((_old: Area, area: Area): void => { this.alignNavRail(true, Number(area.width)); })
   }
 
   @Builder

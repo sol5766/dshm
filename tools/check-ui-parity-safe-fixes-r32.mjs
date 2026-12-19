@@ -19,6 +19,9 @@
  * 只读源码断言 + 确定性模型 + `--self-test` 逐条注入旧实现/回退变异必须判红。不登记 gates.yml。
  * 用法：node tools/check-ui-parity-safe-fixes-r32.mjs [--self-test]
  */
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -131,8 +134,8 @@ export function judge(data) {
   const seg = slice(pane, 'Row({ space: 2 }) {',
     "}.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))");
   const headerBeforeDivider = slice(pane, 'private pluginInterfaceSection() {', 'Divider().color($r(\'app.color.desktop_hairline_l2\'))');
-  const railFn = slice(pane, 'private desktopNavRail() {', '\n  /** 只在「当前分区」和上次对齐的分区不同时滚一次');
-  const alignFn = slice(pane, 'private alignNavRail(): void {', '\n  }');
+  const railFn = slice(pane, 'private desktopNavRail() {', '\n  private alignNavRail(');
+  const alignFn = slice(pane, 'private alignNavRail(compact: boolean, extent: number): void {', '\n  }');
   const cellFn = slice(pane, 'private desktopNavCell(id: string, index: number) {', '\n  @Builder\n  tabBar()');
   const rowIndexFn = slice(pane, 'private desktopNavRowIndex(id: string, index: number): number {', '\n  }');
   const selectedIndexFn = slice(pane, 'private desktopNavSelectedIndex(): number {', '\n  }');
@@ -213,6 +216,12 @@ export function judge(data) {
     selectedIndexFn.includes('this.sections.length + pluginIndex') &&
     selectedIndexFn.includes('this.sections.findIndex('),
     'desktopNavSelectedIndex 未覆盖第三方选中分区（仍只在官方 sections 里找）');
+  need('NAV', (pane.match(/initialIndex: Math.max\(0, this\.desktopNavSelectedIndex\(\)\)/g) ?? []).length === 2 &&
+    pane.includes('this.alignNavRail(false, Number(area.height))') &&
+    pane.includes('this.alignNavRail(true, Number(area.width))') &&
+    alignFn.includes('compact !== this.settingsCompact') && alignFn.includes('this.navAlignedFor === alignment') &&
+    alignFn.includes('${compact}:${Math.round(extent)}:${selected}:${this.section}'),
+    '列表重建必须定位当前分区，只按滚动轴尺寸变化重新对齐');
   need('NAV', alignFn.length > 0 && alignFn.includes('const selected: number = this.desktopNavSelectedIndex();') &&
     !alignFn.includes('this.sections.findIndex'),
     'alignNavRail 仍只查官方 sections（第三方分区选中时不滚动）');
@@ -279,7 +288,41 @@ export function judge(data) {
   return fails;
 }
 
+function verifyNavResize(source) {
+  const methods = ['desktopNavPluginRowIndex', 'desktopNavSelectedIndex', 'alignNavRail']
+    .map(name => slice(source, 'private ' + name + '(', '\n  }')).join('\n');
+  const Nav = runInNewContext(stripTypeScriptTypes('(class Nav { ' + methods + ' })'),
+    { ScrollAlign: { AUTO: 'auto' } });
+  const nav = new Nav();
+  const calls = [];
+  const rows = [{ id: 'first' }, { id: 'last' }];
+  nav.desktopNavScroller = { scrollToIndex(...args) { calls.push(args); } };
+  nav.pluginSectionRows = () => rows;
+  nav.pluginSectionIdOf = id => id.startsWith('plugin:') ? id.slice(7) : '';
+  nav.sections = [{ id: 'general' }, { id: 'models' }];
+  nav.section = 'plugin:last';
+  nav.settingsCompact = false;
+  nav.alignNavRail(false, 500);
+  nav.alignNavRail(false, 500.1);
+  nav.settingsCompact = true;
+  nav.alignNavRail(false, 400); // previous list's late callback
+  nav.alignNavRail(true, 0);
+  nav.alignNavRail(true, 500);
+  nav.alignNavRail(true, 500);
+  nav.alignNavRail(true, 350);
+  rows.reverse();
+  nav.alignNavRail(true, 350);
+  nav.settingsCompact = false;
+  nav.alignNavRail(false, 500);
+  nav.section = 'models';
+  nav.alignNavRail(false, 500);
+  nav.section = 'plugin:missing';
+  nav.alignNavRail(false, 500);
+  assert.deepEqual(calls, [3, 3, 3, 2, 2, 1].map(index => [index, false, 'auto']));
+}
+
 function selfTest(data) {
+  verifyNavResize(data.pane);
   const arms = [
     {
       name: '旧默认 Capsule：兼容模式打开钮去掉 ButtonType.Normal',
@@ -335,6 +378,18 @@ function selfTest(data) {
       mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
         '.onFocus((): void => { this.desktopNavScroller.scrollToIndex(this.desktopNavRowIndex(id, index), false, ScrollAlign.AUTO); })',
         '.onFocus((): void => { this.desktopNavScroller.scrollToIndex(index, false, ScrollAlign.AUTO); })') }),
+    },
+    {
+      name: '紧凑布局误用横向导航的高度',
+      expect: /\[NAV\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane, 'this.alignNavRail(true, Number(area.width))',
+        'this.alignNavRail(true, Number(area.height))') }),
+    },
+    {
+      name: '相同分区切换布局时遗漏重新定位',
+      expect: /\[NAV\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane, 'this.navAlignedFor === alignment',
+        'this.navAlignedFor === this.section') }),
     },
     {
       name: '旧错索引：alignNavRail 回只查官方 sections.findIndex',
