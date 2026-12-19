@@ -9,6 +9,7 @@ export const settingsHandoffFile = 'node_modules/@deepseek-ai/dsh-client-ui-sett
 const upstreamHashes = new Set([
   '31205a19e649d54e1ad72b9d36f3c43eee3b4383876bd293f106963fc5cc78ab', // alpha.3
   '823a8616fdc04fb54e25078749967e2e73c0597911ca71eb8ce7b3fe895f3f65', // rc.2
+  'afb63b125e136bdba40356e7c833b3158fb0b6f4f034d3a0835527f390e6ecc6', // rc.4
 ]);
 const marker = 'DSHM_SETTINGS_HANDOFF';
 const hook = '__DSHM_OPEN_WORKSPACE_SETTINGS__';

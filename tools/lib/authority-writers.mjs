@@ -34,6 +34,20 @@ const contracts = [
       sessions: 'd5a36b2b38e5f08c28a52887a2390c64afc002bec0548e0a536271b536b57eb2',
     },
   },
+  {
+    // rc.4's two writer modules are byte-identical to rc.2 (only package.json
+    // version advanced), so the reviewed rc.2 transform and outputs carry over.
+    version: '0.3.0-rc.4',
+    workspace: 'dbf03390337fd5d2072cbc27f5029073d1c379f65d75dc60a22811f045952de9',
+    workspaceV11: workspaceRc2V11Sha256,
+    workspaceProof: workspaceRc2BeforeMkdirReuseSha256,
+    sessions: 'dfc53b88323cf9c15b6de16c29a02a816f3f3881d1b9edc216832f38dfb5f51c',
+    sessionsV3: 'a8901dd08258ef3084663ebaff79ad72f07457885842708c129e46ff8d2061d1',
+    final: {
+      workspace: '5dca7647491a0ee98d3eb8453d2ddd05bc79b646569aeb36c69dd8ded4134a6c',
+      sessions: 'd5a36b2b38e5f08c28a52887a2390c64afc002bec0548e0a536271b536b57eb2',
+    },
+  },
 ];
 const modules = { workspace: 'dsh-storage-json', sessions: 'dsh-session-persistence-jsonl' };
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -243,22 +257,25 @@ function planAuthorityMembers(stage) {
     const { data, stat } = readMember(file, member);
     return { kind, member, file, data, stat, before: sha256(data) };
   });
-  const matches = contracts.filter(c => members.every(({ kind, before }) =>
-    before === c[kind] || before === c.final[kind] ||
-    (kind === 'workspace' && (before === c.workspaceV11 || before === c.workspaceProof))));
+  const identities = members.map(({ kind }) => {
+    const name = '@deepseek-ai/' + modules[kind];
+    const member = `node_modules/${name}/package.json`;
+    const identity = JSON.parse(readMember(join(stage, member), member).data.toString('utf8'));
+    if (identity?.name !== name) {
+      throw new Error(`Authority writer V11 package mismatch at ${member}: expected name ${name}`);
+    }
+    return { kind, name, member, version: identity.version };
+  });
+  const matches = contracts.filter(c =>
+    identities.every(({ kind, version }) => version === c.version) &&
+    members.every(({ kind, before }) =>
+      before === c[kind] || before === c.final[kind] ||
+      (kind === 'workspace' && (before === c.workspaceV11 || before === c.workspaceProof))));
   if (matches.length !== 1) {
     const actual = members.map(m => `${m.member} SHA-256 ${m.before}`).join(', ');
     throw new Error(`Authority writer V11 input mismatch: ${actual}. Expected a matched pair for ${contracts.map(c => c.version).join(' or ')}.`);
   }
   const [contract] = matches;
-  for (const { kind } of members) {
-    const name = '@deepseek-ai/' + modules[kind];
-    const member = `node_modules/${name}/package.json`;
-    const identity = JSON.parse(readMember(join(stage, member), member).data.toString('utf8'));
-    if (identity?.name !== name || identity.version !== contract.version) {
-      throw new Error(`Authority writer V11 package mismatch at ${member}: expected ${name}@${contract.version}`);
-    }
-  }
   return members.map(({ kind, member, file, data, stat, before }) => {
     const expected = contract.final[kind];
     if (before === expected) return { kind, member, file, before, expected, bytes: data.length };

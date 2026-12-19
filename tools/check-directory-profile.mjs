@@ -11,7 +11,8 @@ import { directoryProfile, needsDirectoryFlow } from './lib/directory-profile.mj
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = (...parts) => readFileSync(join(...parts), 'utf8');
 const seed = read(root, 'hostcore/profile/ondevice/cordis.patch.yml');
-const current = '0.3.0-rc.2+dshm.40';
+const recipe = JSON.parse(read(root, 'hostcore/core-recipe.json'));
+const current = recipe.coreVersion;
 const legacy = '0.2.3-alpha.3+dshm.28';
 const flow = '@deepseek-ai/dshm-directory-flow';
 const native = '@deepseek-ai/dsh-client-ui-directory-picker-native';

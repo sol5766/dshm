@@ -229,6 +229,12 @@ function which(cmd) {
   return null;
 }
 
+/** Windows 上 PATH 里的 tar 可能是 bsdtar（不认 --force-local）也可能是 GNU tar（必须带）。 */
+function isGnuTar(tar) {
+  const r = spawnSync(tar, ['--version'], { encoding: 'utf8' });
+  return r.status === 0 && /GNU tar/i.test(`${r.stdout ?? ''}${r.stderr ?? ''}`);
+}
+
 /** 找 OHOS NDK 的 llvm-readelf（用于读 ELF 段表判签名）。找不到只影响签名校验。 */
 function findReadelf() {
   // 【2026-10-10 改】不再写死安装根：DevEco 从 `C:\Program Files\Huawei\DevEco Studio` 搬到
@@ -1910,8 +1916,11 @@ function ensureRipgrepPlatformPackage() {
   mkdirSync(tmp, { recursive: true });
   const tar = which('tar');
   if (!tar) die('ripgrep 平台包注入：找不到 tar');
-  // Windows 上 GNU tar 会把 `D:\...` 当远端主机名（`Cannot connect to D:`），必须显式 --force-local。
-  const tarArgs = process.platform === 'win32' ? ['--force-local', '-xzf', tgz, '-C', tmp] : ['-xzf', tgz, '-C', tmp];
+  // Windows 上 GNU tar 会把 `D:\...` 当远端主机名（`Cannot connect to D:`），必须显式 --force-local；
+  // 系统自带 bsdtar 不认这个参数，需按实现区分。
+  const tarArgs = process.platform === 'win32' && isGnuTar(tar)
+    ? ['--force-local', '-xzf', tgz, '-C', tmp]
+    : ['-xzf', tgz, '-C', tmp];
   const r2 = spawnSync(tar, tarArgs, { stdio: 'inherit' });
   if (r2.status !== 0) die('ripgrep tgz 解包失败');
   const srcPkg = join(tmp, 'package');
@@ -6216,8 +6225,9 @@ function packTar(tar, name, { replacements, additions }) {
       mkdirSync(directory, { recursive: true });
       writeFileSync(target, source, { flag: 'wx' });
     }
-    return spawnSync(tar, ['-czf', name, '--force-local', '--format=ustar', '-C', temp, STAGE_NAME],
-      { stdio: 'inherit', cwd: OUT_DIR }).status === 0;
+    const args = ['-czf', name, ...(process.platform === 'win32' && isGnuTar(tar) ? ['--force-local'] : []),
+      '--format=ustar', '-C', temp, STAGE_NAME];
+    return spawnSync(tar, args, { stdio: 'inherit', cwd: OUT_DIR }).status === 0;
   } finally {
     const target = realpathSync(temp);
     if (dirname(target) !== parent || !basename(target).startsWith('.pack-tar-')) {

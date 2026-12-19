@@ -1840,7 +1840,8 @@ function auditSettingsHandoff(text) {
     const jsx = (type, props) => ({ type, props });
     const renderPanel = runInNewContext('(' + text.slice(start, end) + ')', {
       react_jsx_runtime: { jsx, jsxs: jsx },
-      react: { useId: () => 'title', useRef: () => ({ current: null }) },
+      react: { useId: () => 'title', useRef: () => ({ current: null }),
+        useState: (init) => [typeof init === 'function' ? init() : init, () => {}] },
       react_dom: { createPortal: (value) => value },
       _deepseek_ai_dsh_client_ui_primitives: { useModalLayer: () => {} },
       _deepseek_ai_dsh_client_ui_primitives_client: { useModalLayer: () => {} },
