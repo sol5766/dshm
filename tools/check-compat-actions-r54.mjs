@@ -653,7 +653,7 @@ function validateStatic(src, problems) {
   check(view.includes('this.textValue = nextText; this.editRevision++;') &&
     mirror.includes('slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;'),
   '[INPUT]', '权威值变化或 surface 世代替换必须使旧草稿失效');
-  check(view.includes('.width(this.inlineItem() ? LayoutPolicy.wrapContent') &&
+  check(view.includes('.width(this.slot.inlineItem() ? LayoutPolicy.wrapContent') &&
     view.includes('this.StackedField()') && !stacked.includes('maxWidth: this.fieldLimit(') &&
     textInputCtl.includes('maxWidth: this.fieldLimit(200)') && selectCtl.includes('maxWidth: this.fieldLimit(240)') &&
     view.includes("this.slot.visual?.tone === 'badge'") && view.includes('.padding(this.rowPadding())'),
@@ -1059,7 +1059,7 @@ function testVisualHints(source, protocol) {
   const saved = slot.visual;
   update('button', { ...primary });
   assert.equal(slot.visual, saved, 'equivalent hints must preserve the same object');
-  assert.equal(view.inlineItem(), true);
+  assert.equal(slot.inlineItem(), true);
   assert.deepEqual(Object.values(view.rowPadding()), [0, 0, 0, 0]);
   assert.equal(view.cardCorner(true), 0);
   view.ButtonContent();
@@ -1081,12 +1081,12 @@ function testVisualHints(source, protocol) {
   attrs.onHover(false);
   assert.equal(view.controlFill('button'), 'clear');
   update('text', { tone: 'badge', row: 1, size: 11 });
-  assert.equal(view.inlineItem(), true);
+  assert.equal(slot.inlineItem(), true);
   assert.equal(view.textSize(), 11);
   assert.equal(view.visualInk(), 'app.color.desktop_surface_label_tertiary');
   update('text-input', { stack: true, row: 1, maxWidth: 280 });
   const revision = slot.editRevision;
-  assert.equal(view.inlineItem(), false, 'stacked controls use the width allocated by the parent');
+  assert.equal(slot.inlineItem(), false, 'stacked controls use the width allocated by the parent');
   assert.equal(view.fieldLimit(200), 280);
   update('text-input', { stack: true, maxWidth: 150 });
   assert.equal(view.fieldLimit(200), 150);

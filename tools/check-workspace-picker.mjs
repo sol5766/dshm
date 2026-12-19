@@ -24,6 +24,7 @@
  * 退出码：0 通过；1 判红；3 前置缺失。
  */
 import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { checkWorkspacePickerEvents } from './lib/qa-workspace-picker-events.mjs';
 import { checkRemotePicker } from './lib/qa-remote-workspace-picker.mjs';
@@ -45,10 +46,74 @@ function slice(text, anchor, stopAnchors) {
   return text.slice(at, end);
 }
 
+// Replay the ArkTS width method with deterministic platform measurements. Two equal-length
+// labels deliberately have different glyph metrics so a character count cannot pass.
+function verifyMenuWidth(source) {
+  const start = source.indexOf('  private workspaceMenuWidth()');
+  const end = source.indexOf('\n  }', start);
+  assert.ok(start >= 0 && end > start);
+  let viewport = 900;
+  let calls = 0;
+  const sizes = new Map([['iii', 42], ['WWW', 410], ['path', 80], ['long', 1000], ['Add', 220]]);
+  const context = {
+    Fs: { COMPACT: 13 },
+    window: { findWindow: () => ({ getWindowProperties: () => ({ windowRect: { width: viewport * 2 } }) }) }
+  };
+  const sourceMethod = source.slice(start, end + 4);
+  const pane = runInNewContext(stripTypeScriptTypes('new (class {\n' + sourceMethod + '\n})()'), context);
+  const ui = { getWindowName: () => 'fixture', px2vp: px => px / 2, getMeasureUtils: () => ({
+    measureText({ textContent, fontSize }) { assert.equal(fontSize, 13); calls++; return sizes.get(textContent); }
+  }) };
+  const entry = { row: { id: 'a', title: 'iii' }, suffix: '' };
+  Object.assign(pane, { getUIContext: () => ui, entriesRevision: 1, snapshot: { ready: true, selectedId: '' },
+    visibleRows: [entry], showSearch: () => false, addVisible: () => false, labels: () => ({ addWorkspace: 'Add' }) });
+  assert.equal(pane.workspaceMenuWidth(), 144);
+  assert.equal(pane.workspaceMenuWidth(), 144);
+  assert.equal(calls, 1, 'stable menu should not measure a row twice');
+  entry.row.title = 'WWW';
+  pane.entriesRevision++;
+  assert.equal(pane.workspaceMenuWidth(), 249, 'measured label');
+  entry.suffix = 'path';
+  pane.entriesRevision++;
+  pane.snapshot.selectedId = 'a';
+  assert.equal(pane.workspaceMenuWidth(), 313, 'path suffix and check');
+  viewport = 280;
+  assert.equal(pane.workspaceMenuWidth(), 256, 'window gutter');
+  viewport = 900;
+  entry.row.title = 'long';
+  pane.entriesRevision++;
+  assert.equal(pane.workspaceMenuWidth(), 360, 'maximum');
+  pane.visibleRows = [];
+  pane.searchPending = true;
+  pane.showSearch = () => true;
+  assert.equal(pane.workspaceMenuWidth(), 216, 'search floor');
+  viewport = 205;
+  assert.equal(pane.workspaceMenuWidth(), 181, 'search floor yields to available space');
+  viewport = 900;
+  pane.showSearch = () => false;
+  pane.addVisible = () => true;
+  assert.equal(pane.workspaceMenuWidth(), 154, 'add label');
+}
+
 export function judge(sources) {
   const problems = [];
   const { picker } = sources;
   const need = (ok, msg) => { if (!ok) { problems.push(msg); } };
+
+  try { verifyMenuWidth(picker); } catch (error) { problems.push('菜单宽度错误 ' + error.message); }
+  const field = slice(picker, 'private Popup(menu: number) {', ['if (!this.snapshot.ready) {']);
+  for (const token of ['Row({ space: 6 })', 'dsh_workspace_search_outline', '.width(14).height(14)',
+    'app.color.desktop_menu_icon', '.height(ROW_HEIGHT + 3.5)', 'bottom: 3 }).margin({ bottom: 3 })',
+    'width: { bottom: 0.5 }', 'app.color.desktop_hairline_l2',
+    '.padding(0).borderRadius(0).backgroundColor(Color.Transparent)', 'app.color.desktop_surface_label_primary',
+    'app.color.desktop_surface_label_tertiary', '.lineHeight(WORKSPACE_PICKER_LINE_HEIGHT)',
+    'this.popupKey(event, menu, true)', 'this.submit(menu)', '.accessibilityText(this.labels().search)']) {
+    need(field.includes(token), '搜索控件缺少 ' + token);
+  }
+  need(picker.includes('targetSpace: 4, radius: Radius.L') && picker.includes('systemMaterial: this.popupMaterial') &&
+    picker.includes('desktopMenuOptions(Placement.BottomLeft).systemMaterial') &&
+    picker.includes("this.popupMaterial === undefined ? $r('app.color.desktop_surface_menu_fill') : Color.Transparent"),
+    '弹层材质、回退底色、圆角或间距偏离 MenuSurface');
 
   // 1. 度量常量（逐条钉死取值，防魔数漂移）。
   need(/const WORKSPACE_PICKER_GAP = 4;/.test(picker), 'gap 常量不是 4（HeroShell `.workspace { gap: 4px }`）');
@@ -130,7 +195,7 @@ export function judge(sources) {
   }
 
   // Keep mouse and keyboard on the same WebUI wash, even after the filter reorders a retained row.
-  need(picker.includes('const ROW_HEIGHT = 34;') && picker.includes(".width(312).padding(4)"), '菜单行高或卡片内边距偏差');
+  need(picker.includes('const ROW_HEIGHT = 34;') && picker.includes(".width(this.workspaceMenuWidth()).padding(4)"), '菜单行高或卡片内边距偏差');
   need(picker.includes("this.entriesRevision + ':' + entry.row.id") &&
     picker.includes('onStateChange: this.menuStateHandler(this.menuSerial)') &&
     picker.includes('this.changeQuery(query, menu)') && picker.includes('this.submit(menu)'), '弹层代次或行复用键丢失');
@@ -182,6 +247,13 @@ function mutate(sources, from, to) {
 
 export function selfTest(sources) {
   const arms = [
+    ['搜索底色非透明', () => mutate(sources, '.padding(0).borderRadius(0).backgroundColor(Color.Transparent)', '.padding(0)')],
+    ['搜索线过粗', () => mutate(sources, 'width: { bottom: 0.5 }', 'width: { bottom: 1 }')],
+    ['放大镜消失', () => mutate(sources, 'dsh_workspace_search_outline', 'other')],
+    ['菜单未用系统材质', () => mutate(sources, 'systemMaterial: this.popupMaterial', 'systemMaterial: undefined')],
+    ['目录刷新未重测', () => mutate(sources, 'this.measuredRevision !== this.entriesRevision', 'false')],
+    ['窗口边距丢失', () => mutate(sources, 'viewport - 24', 'viewport')],
+    ['菜单宽度退回固定值', () => mutate(sources, '.width(this.workspaceMenuWidth())', '.width(312)')],
     ['gap 回 7', () => mutate(sources, 'const WORKSPACE_PICKER_GAP = 4;', 'const WORKSPACE_PICKER_GAP = 7;')],
     ['maxWidth 回 80%', () => mutate(sources, 'const WORKSPACE_PICKER_MAX_WIDTH = 360;', "const WORKSPACE_PICKER_MAX_WIDTH = '80%';")],
     ['minHeight 回 30', () => mutate(sources, 'const WORKSPACE_PICKER_MIN_HEIGHT = 28;', 'const WORKSPACE_PICKER_MIN_HEIGHT = 30;')],

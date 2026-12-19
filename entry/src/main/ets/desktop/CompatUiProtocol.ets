@@ -163,6 +163,11 @@ export interface CompatNodeOption {
 export interface CompatVisual {
   row?: number;
   panel?: number;
+  /** 一行内嵌的一级水平组，未提供时保持原来的平铺布局。 */
+  pack?: number;
+  packGap?: number;
+  packSpread?: boolean;
+  packGrow?: boolean;
   gap?: number;
   space?: number;
   inset?: number;
@@ -202,6 +207,14 @@ export function compatSanitizeVisual(source: Object): CompatVisual | undefined {
   if (row !== undefined) { visual.row = row; accepted = true; }
   const panel: number | undefined = visualInteger(source, 'panel', 1, 256);
   if (panel !== undefined) { visual.panel = panel; accepted = true; }
+  const pack: number | undefined = visualInteger(source, 'pack', 1, 256);
+  if (pack !== undefined) { visual.pack = pack; accepted = true; }
+  const packGap: number | undefined = visualInteger(source, 'packGap', 0, 32);
+  if (packGap !== undefined) { visual.packGap = packGap; accepted = true; }
+  const packSpread: boolean | undefined = getBoolean(source, 'packSpread');
+  if (packSpread !== undefined) { visual.packSpread = packSpread; accepted = true; }
+  const packGrow: boolean | undefined = getBoolean(source, 'packGrow');
+  if (packGrow !== undefined) { visual.packGrow = packGrow; accepted = true; }
   const gap: number | undefined = visualInteger(source, 'gap', 0, 32);
   if (gap !== undefined) { visual.gap = gap; accepted = true; }
   const space: number | undefined = visualInteger(source, 'space', 0, 32);
@@ -241,6 +254,8 @@ export function compatSameVisual(left: CompatVisual | undefined, right: CompatVi
   if (left === right) { return true; }
   if (left === undefined || right === undefined) { return false; }
   return left.row === right.row && left.panel === right.panel && left.gap === right.gap &&
+    left.pack === right.pack && left.packGap === right.packGap &&
+    left.packSpread === right.packSpread && left.packGrow === right.packGrow &&
     left.space === right.space && left.inset === right.inset && left.rule === right.rule && left.pad === right.pad &&
     left.radius === right.radius && left.size === right.size && left.weight === right.weight &&
     left.height === right.height && left.maxWidth === right.maxWidth && left.spread === right.spread &&

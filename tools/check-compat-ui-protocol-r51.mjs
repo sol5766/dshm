@@ -420,7 +420,13 @@ export function judge(data) {
   if (!surface.includes('.align(Alignment.TopStart)') || !surface.includes('ForEach(this.lines, (line: CompatLine)') ||
     !surface.includes('(line: CompatLine): string => line.key)') ||
     !surface.includes('wrap: FlexWrap.Wrap') || !surface.includes('this.Control(line.items[0])') ||
-    countOf(surface, '(item: CompatNodeSlot): string => item.key)') !== 2) {
+    !surface.includes('ForEach(line.groups, (group: CompatInlineGroup)') ||
+    !surface.includes('(group: CompatInlineGroup): string => group.items[0].key)') ||
+    !surface.includes('ForEach(group.items, (item: CompatNodeSlot)') ||
+    !surface.includes('justifyContent: group.spread ? FlexAlign.SpaceBetween : FlexAlign.Start') ||
+    !surface.includes('space: { main: LengthMetrics.vp(group.gap), cross: LengthMetrics.vp(group.gap) }') ||
+    !surface.includes(".width(LayoutPolicy.wrapContent).constraintSize({ maxWidth: '100%' }).flexGrow(group.grow ? 1 : 0)") ||
+    countOf(surface, '(item: CompatNodeSlot): string => item.key)') !== 3) {
     fails.push('[DIFF] structured lines must wrap and use stable item keys');
   }
   if (/ForEach\(this\.slots[^)]*index/.test(surface)) {
@@ -599,6 +605,12 @@ function selfTest() {
     process.exit(1);
   }
   const visualCases = [
+    ['protocol', "visualInteger(source, 'pack', 1, 256)", "visualInteger(source, 'pack', 0, 256)", /wire visual/],
+    ['protocol', "visualInteger(source, 'packGap', 0, 32)", "visualInteger(source, 'packGap', 0, 33)", /wire visual/],
+    ['protocol', 'if (packSpread !== undefined)', 'if (packSpread)', /wire visual/],
+    ['protocol', 'if (packGrow !== undefined)', 'if (packGrow)', /wire visual/],
+    ...['pack', 'packGap', 'packSpread', 'packGrow'].map(key =>
+      ['protocol', 'left.' + key + ' === right.' + key, 'true', /changed visual/]),
     ['coordinator', 'nativeLayout:true', 'nativeLayout:false', /layout opt-in/],
     ['coordinator', 'node.visual = visual;', '', /wire visual/],
     ['protocol', 'node.visual = visual;', '', /tree visual/],
@@ -615,6 +627,12 @@ function selfTest() {
     assert.throws(() => checkVisual(runtime), expected);
   }
   const replayCases = [
+    ['surface', 'line.groupInlineItems();', '', /nested inline/],
+    ['surface', 'last.items.push(item);', '', /nested inline/],
+    ['surface', 'this.grow = slot.visual?.packGrow === true;', 'this.grow = false;', /nested inline/],
+    ['surface', 'if (!item.inlineItem()) { return; }', '', /field inside a group/],
+    ['surface', 'slot.parentId !== this.items[0].parentId || ', '', /parent boundary/],
+    ['surface', 'last.gap !== (style.packGap ?? 0) || ', '', /inconsistent child gap/],
     ['surface', 'this.gap = Math.min(this.gap, slot.visual?.gap ?? this.gap);', '', /nested gap/],
     ['protocol', 'previous.cardLast = false;', 'previous.cardLast = true;', /card boundaries/],
     ['protocol', 'pending.push(kids[j].id);', '', /cascade removal/],
@@ -825,7 +843,11 @@ function checkVisual(runtime) {
   for (const invalid of [null, undefined, {}, 'color:red', [], { css: 'invalid', tone: 'icon', radius: -1 }]) {
     check(invalid, undefined);
   }
-  const limits = { row: [1,256], panel: [1,256], gap: [0,32], space: [0,32], inset: [0,24], rule: [0,24], pad: [0,24],
+  const nested = { row: 1, pack: 256, packGap: 0, packSpread: false, packGrow: true };
+  check(nested, nested);
+  assert.equal(runtime.compatSameVisual(nested, { ...nested }), true, 'equal visual');
+  check({ ...nested, pack: 257, packGap: 0.5, packGrow: 'true' }, { row: 1, packSpread: false });
+  const limits = { pack: [1,256], packGap: [0,32], row: [1,256], panel: [1,256], gap: [0,32], space: [0,32], inset: [0,24], rule: [0,24], pad: [0,24],
     radius: [0,24], size: [10,22], weight: [400,700], height: [20,64], maxWidth: [96,720] };
   for (const [key, [min,max]] of Object.entries(limits)) {
     for (const n of [min, max]) check({ [key]: n, stack: false, url: 'invalid' }, { [key]: n, stack: false });
@@ -836,7 +858,7 @@ function checkVisual(runtime) {
     check({ tone, weight: 500, stack: true, spread: false }, { tone, weight: 500, stack: true, spread: false });
   }
   check({ tone: 'custom', weight: 600, spread: 1, stack: 'true' }, { weight: 600 });
-  for (const key of ['lightInk', 'placeholderOnly', 'titleOnly']) {
+  for (const key of ['lightInk', 'placeholderOnly', 'titleOnly', 'packSpread', 'packGrow']) {
     for (const flag of [false, true]) check({ [key]: flag }, { [key]: flag });
     for (const flag of [null, 0, 1, 'false', 'true', {}, []]) check({ [key]: flag, gap: 6 }, { gap: 6 });
     assert.equal(runtime.compatSameVisual({ [key]: false }, {}), false, 'changed visual');
@@ -961,6 +983,40 @@ function checkMirror(runtime) {
   assert.equal(mirror.slots[2].editRevision, editRevision);
   assert.equal(mirror.slots[2].visual.placeholderOnly, false);
   assert.equal(mirror.slots[3].visual.lightInk, true);
+  // A title and a nested wrapping flex use distinct gaps without inserting fake action nodes.
+  const outer = { row: 1, gap: 10 };
+  const inner = { ...outer, pack: 2, packGap: 6, packSpread: true, packGrow: true };
+  const title = { ...text('heading'), visual: outer };
+  const badge = { ...text('tag'), visual: { ...inner, tone: 'badge' } };
+  const action = { ...button, visual: inner };
+  const nested = parse([title, badge, action]);
+  const [,savedBadge,savedAction] = show(nested);
+  const savedLine = mirror.lines[0];
+  const groups = savedLine.groups;
+  assert.equal(groups?.length, 2, 'nested inline count');
+  assert.deepEqual([savedLine.gap, savedLine.spread, groups[1].gap, groups[1].spread, groups[1].grow],
+    [10, false, 6, true, true], 'nested inline properties');
+  assert.equal(groups[1].items[0], savedBadge, 'nested inline slot');
+  assert.equal(groups[1].items[1], savedAction, 'nested inline button');
+  show(patch(nested, [{ ...action, label: 'Retry' }]));
+  assert.equal(mirror.lines[0], savedLine, 'preserve group on label update');
+  assert.equal(groups[1].items[1].label, 'Retry');
+  show(parse([title, action, badge]));
+  assert.equal(mirror.lines[0].groups[1].items[0], savedAction, 'reordered button identity');
+  const newStyle = { ...inner, packGap: 9, packGrow: false };
+  show(parse([title, { ...badge, visual: newStyle }, { ...action, visual: newStyle }]));
+  assert.notEqual(mirror.lines[0].key, savedLine.key, 'nested style needs new line key');
+  assert.equal(mirror.lines[0].groups[1].items[0], savedBadge);
+  show(parse([title, badge, { ...action, visual: { ...inner, packGap: 7 } }]));
+  assert.equal(mirror.lines[0].groups, undefined, 'inconsistent child gap');
+  show(parse([title, badge, { ...field, visual: inner }]));
+  assert.equal(mirror.lines[0].groups, undefined, 'field inside a group');
+  show(parse([title, badge, { ...text('split'), visual: outer }, action]));
+  assert.equal(mirror.lines[0].groups, undefined, 'non-contiguous singletons');
+  show(parse([{id:'card',kind:'card'}, { ...title, parentId: 'card' }, badge, action]));
+  assert.equal(mirror.lines.length, 2, 'parent boundary');
+  show(nested);
+  assert.equal(mirror.lines.length, 1, 'reparenting without changing ids');
   show(tree);
   assert.equal(mirror.lines.length, 0, 'legacy tree keeps flat projection');
   const sizes = [];

@@ -564,7 +564,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	}
 
 	// 用首次出现的序号标记相邻布局组，不产生新节点或改变动作 id。
-	function arrangeVisualGroup(nodes, start, css, tag, parentCss, el, styles) {
+	function arrangeVisualGroup(nodes, start, css, tag, parentCss, el, styles, growingRows) {
 		const end = nodes.length;
 		if (end === start || !css) return;
 		const flex = visualFlex(css);
@@ -596,20 +596,33 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		const row = horizontal && end - start >= 2 && end - start <= 8;
 		const pair = row && end - start === 2 && first.visual && first.visual.stack;
 		if (!panel && !row) return;
-		// 子分组已有完整边界时不将其错误并入外层。允许标题旁嵌套一组徽章。
+		// 单层横排允许把上一层的同父叶子作为整体折行。先校验全行，避免半组被改写。
+		const priorRow = first.visual && first.visual.row;
+		let sameRow = !!priorRow;
 		for (let i = start; i < end; i++) {
 			const item = nodes[i];
-			if (item.visual && item.visual.panel) return;
-			if (row && (item.parentId !== first.parentId ||
-				(pair ? !item.visual || !item.visual.stack || !['select', 'text-input'].includes(item.kind)
-					: !['heading', 'text', 'button', 'link'].includes(item.kind)) ||
-				(item.visual && item.visual.row && item.visual.tone !== 'badge'))) return;
+			const hint = item.visual;
+			if (hint && hint.panel) return;
+			if (!row) continue;
+			if (item.parentId !== first.parentId) return;
+			if (pair ? !hint || !hint.stack || !['select', 'text-input'].includes(item.kind)
+				: !['heading', 'text', 'button', 'link'].includes(item.kind)) return;
+			if (hint && hint.row && (pair || panel || hint.stack || hint.pack)) return;
+			if (!hint || hint.row !== priorRow) sameRow = false;
 		}
+		// 仅有一个已有子行的包裹层不能凭空产生嵌套。
+		if (row && sameRow) return;
 		for (let i = start; i < end; i++) {
 			const hint = nodes[i].visual || (nodes[i].visual = {});
 			if (row) {
-				// Preserve the inner badge gap. The first badge still follows the outer title gap.
-				if (!hint.row || hint.row === i + 1) hint.gap = visualPx(css.columnGap);
+				if (hint.row) {
+					hint.pack = hint.row;
+					hint.packGap = hint.gap;
+					if (hint.spread) hint.packSpread = true;
+					if (growingRows.has(hint.row)) hint.packGrow = true;
+					delete hint.spread;
+				}
+				hint.gap = visualPx(css.columnGap);
 				hint.row = start + 1;
 				if (css.justifyContent === 'space-between') hint.spread = true;
 			}
@@ -618,6 +631,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				hint.inset = visualPx(css.paddingLeft, 24);
 			}
 		}
+		// 只在本次扫描里保留伸展意图。普通行不发送任何子组字段。
+		if (row && Number(css.flexGrow) > 0) growingRows.add(start + 1);
 	}
 
 	function classifyElement(el, projectRange) {
@@ -1152,6 +1167,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const useComputed = options.computedVisibility !== false && computedStyleFn !== null;
 			// 有界单次扫描缓存。复用可见性检查的样式，不请求布局坐标或监听样式变化。
 			const styles = options.nativeLayout === true && options.wireProjection && useComputed ? new WeakMap() : null;
+			const growingRows = styles ? new Set() : null;
 			const computedStyle = !styles ? (useComputed ? computedStyleFn : null) : el => {
 				if (!styles.has(el)) styles.set(el, computedStyleFn(el));
 				return styles.get(el);
@@ -1454,7 +1470,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (!aborted && styles && nodes.length > start && (nodes.length > start + 1 || nodes[start].kind !== 'text')) {
 					const tag = tagOf(el);
 					if (NEUTRAL_TAGS.has(tag) || tag === 'section' || tag === 'label' || tag === 'span') {
-						arrangeVisualGroup(nodes, start, styles.get(el), tag, styles.get(el.parentElement), el, styles);
+						arrangeVisualGroup(nodes, start, styles.get(el), tag, styles.get(el.parentElement), el, styles, growingRows);
 					}
 				}
 			}

@@ -1,3 +1,4 @@
+import { window } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopWorkspacePickerEntries, desktopWorkspacePickerSearchKeys } from './DesktopWorkspacePickerModel';
@@ -57,6 +58,9 @@ export struct DesktopWorkspacePicker {
   @State private keyboard: boolean = false;
   @State private menuSerial: number = 0;
   private entriesRevision: number = 0;
+  private measuredRevision: number = -1;
+  private rowWidths?: Map<string, number> = undefined;
+  private readonly popupMaterial = desktopMenuOptions(Placement.BottomLeft).systemMaterial;
   private active: boolean = true;
   private openOwner: string = '';
   private focusTimer: number = -1;
@@ -171,6 +175,7 @@ export struct DesktopWorkspacePicker {
     this.opened = false;
     this.openOwner = '';
     this.entries = [];
+    this.rowWidths = undefined;
     this.waiting = false;
     this.query = '';
     this.visibleRows = [];
@@ -385,16 +390,76 @@ export struct DesktopWorkspacePicker {
       .hoverEffect(HoverEffect.None)
   }
 
+  // Menu.module.css:34-35,185-190. Measure actual labels, including the trailing check and path suffix.
+  private workspaceMenuWidth(): number {
+    const ui = this.getUIContext();
+    let cap: number = 360;
+    try {
+      const name = ui.getWindowName();
+      if (name) {
+        const viewport = ui.px2vp(window.findWindow(name).getWindowProperties().windowRect.width);
+        if (Number.isFinite(viewport) && viewport > 24) { cap = Math.min(cap, viewport - 24); }
+      }
+    } catch (_) {
+      // A detaching popup may have no owner window. ArkUI still applies its viewport constraints.
+    }
+    const floor = this.showSearch() ? 216 : 144;
+    if (cap <= floor) { return cap; }
+    if (this.rowWidths === undefined || this.measuredRevision !== this.entriesRevision) {
+      this.measuredRevision = this.entriesRevision;
+      this.rowWidths = new Map<string, number>();
+    }
+    let width: number = floor;
+    try {
+      const measure = ui.getMeasureUtils();
+      const textWidth = (text: string): number => {
+        const value = ui.px2vp(measure.measureText({ textContent: text, fontSize: Fs.COMPACT }));
+        return Number.isFinite(value) ? Math.ceil(value) : 0;
+      };
+      // Outer padding 4×2, row padding 8×2, icon 14 + gap 6.
+      if (this.addVisible()) { width = Math.max(width, 44 + textWidth(this.labels().addWorkspace)); }
+      if (!this.snapshot.ready) { width = Math.max(width, 24 + textWidth(this.labels().loading)); }
+      else if (this.visibleRows.length === 0 && !this.searchPending) {
+        width = Math.max(width, 24 + textWidth(this.labels().noResults));
+      }
+      for (const entry of this.visibleRows) {
+        if (width >= cap) { break; }
+        let label = this.rowWidths.get(entry.row.id);
+        if (label === undefined) {
+          label = textWidth(entry.row.title) + (entry.suffix ? 4 + textWidth(entry.suffix) : 0);
+          this.rowWidths.set(entry.row.id, label);
+        }
+        width = Math.max(width, 44 + label + (this.snapshot.selectedId === entry.row.id ? 20 : 0));
+      }
+    } catch (_) {
+      return Math.min(cap, floor);
+    }
+    return Math.min(cap, width);
+  }
+
   @Builder
   private Popup(menu: number) {
     Column() {
       if (this.showSearch()) {
-        TextInput({ text: this.query, placeholder: this.labels().search })
-          .key('desktopWorkspacePickerSearch').id('desktopWorkspacePickerSearch').height(ROW_HEIGHT).width('100%').fontSize(Fs.COMPACT)
-          .accessibilityText(this.labels().search)
-          .onChange((query: string): void => { this.changeQuery(query, menu); })
-          .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event, menu, true))
-          .onSubmit((): void => { this.submit(menu); })
+        // WorkspacePicker does not supply SearchField.clearLabel, so no clear action is shown.
+        Row({ space: 6 }) {
+          Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true)
+            .colorFilter($r('app.color.desktop_menu_icon')).draggable(false).accessibilityLevel('no')
+          TextInput({ text: this.query, placeholder: this.labels().search })
+            .key('desktopWorkspacePickerSearch').id('desktopWorkspacePickerSearch')
+            .accessibilityText(this.labels().search)
+            .height(ROW_HEIGHT).layoutWeight(1).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT)
+            .padding(0).borderRadius(0).backgroundColor(Color.Transparent) // token-exempt: SearchField 仅有下划线，清除系统输入框圆角
+            .fontColor($r('app.color.desktop_surface_label_primary'))
+            .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
+            .hoverEffect(HoverEffect.None)
+            .onChange((query: string): void => { this.changeQuery(query, menu); })
+            .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event, menu, true))
+            .onSubmit((): void => { this.submit(menu); })
+        }.width('100%').height(ROW_HEIGHT + 3.5).alignItems(VerticalAlign.Center)
+          .padding({ left: 8, right: 8, bottom: 3 }).margin({ bottom: 3 })
+          .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
+          .backgroundColor(Color.Transparent)
       }
       if (!this.snapshot.ready) {
         Text(this.labels().loading).key('desktopWorkspacePickerLoading').id('desktopWorkspacePickerLoading')
@@ -438,7 +503,7 @@ export struct DesktopWorkspacePicker {
           .onHover((hovered: boolean): void => { this.hoverRow('add', hovered, menu); })
           .hoverEffect(HoverEffect.None).borderRadius(Radius.M)
       }
-    }.key('desktopWorkspacePickerPopup').width(312).padding(4).alignItems(HorizontalAlign.Start)
+    }.key('desktopWorkspacePickerPopup').width(this.workspaceMenuWidth()).padding(4).alignItems(HorizontalAlign.Start)
       .onAppear((): void => {
         if (!this.ownsMenu(menu) || !this.keyboard) { return; }
         if (!this.snapshot.ready) {
@@ -480,7 +545,9 @@ export struct DesktopWorkspacePicker {
         return false;
       })
       .bindPopup(this.opened, { builder: this.Popup(this.menuSerial), placement: Placement.BottomLeft,
-        focusable: true, mask: false, enableArrow: false, systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
+        focusable: true, mask: false, enableArrow: false, targetSpace: 4, radius: Radius.L,
+        systemMaterial: this.popupMaterial,
+        popupColor: this.popupMaterial === undefined ? $r('app.color.desktop_surface_menu_fill') : Color.Transparent,
         onStateChange: this.menuStateHandler(this.menuSerial) }).hoverEffect(HoverEffect.None)
   }
 }

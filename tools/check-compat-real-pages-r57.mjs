@@ -1510,7 +1510,8 @@ function testMeasuredLayout(api, core) {
   assert.equal(get('Description').description, 'Visible help');
   const group = ['Group', 'Alpha', 'Beta', 'Gamma'].map(name => get(name).visual);
   assert.ok(group[0].row > 0 && group.every(item => item.row === group[0].row));
-  assert.deepEqual(group.map(item => item.gap), [10, 10, 6, 6], 'title gap must not replace the inner badge gap');
+  assert.deepEqual(group.map(item => item.gap), [10, 10, 10, 10]);
+  assert.deepEqual(group.map(item => item.packGap), [undefined, 6, 6, 6], 'title gap must not replace the inner badge gap');
   for (const label of ['Start', 'Flex', 'Flow']) assert.equal(get(label).visual.maxWidth, 144, label);
   for (const label of ['Stretch', 'Plain', 'Pair', 'Other number']) {
     assert.equal(get(label).visual.maxWidth, undefined, label + ' should retain the available width');
@@ -1518,9 +1519,102 @@ function testMeasuredLayout(api, core) {
   ui.dispose();
 }
 
+// A title beside a wrapping counter group, with a conditional "failures" button.
+// Computed styles mirror the unmodified page. No plugin-specific class names or scripts.
+function testInlinePacks(api, core) {
+  const env = createFakeEnv();
+  const { el } = env;
+  const styled = (node, style) => { node.style = style; return node; };
+  const row = (items, style = {}, tag = 'div') => styled(el(tag, {}, items),
+    { display: 'flex', flexDirection: 'row', flexWrap: 'wrap', columnGap: '10px', ...style });
+  const label = text => styled(el('span', {}, [text]), { fontSize: '14px' });
+  const badge = (text, tag = 'span') => styled(el(tag, {}, [text]), {
+    fontSize: '11px', paddingLeft: '7px', borderTopLeftRadius: '9px',
+    color: tag === 'button' ? 'rgb(220, 40, 40)' : 'rgb(160, 160, 160)'
+  });
+  const action = badge('Failures', 'button');
+  const badges = row([badge('Version'), badge('Count'), action], { columnGap: '6px' }, 'span');
+  const head = row([label('Group'), badges], {}, 'header');
+  const inner = (text, style = {}) => row([badge(text + '1'), badge(text + '2')], { columnGap: '4px', ...style });
+  const narrow = styled(el('label', {}, [label('Limit'), el('input', { type: 'number' })]),
+    { display: 'flex', flexDirection: 'column' });
+  env.setRoot(el('div', {}, [
+    head,
+    row([label('Container'), inner('Inside', { flexGrow: '1', justifyContent: 'space-between' })]),
+    row([inner('Before'), label('Suffix')], { justifyContent: 'space-between' }),
+    row([inner('Only', { flexGrow: '1' })]),
+    row([label('Grandparent'), row([label('Child'), inner('Nested')])]),
+    row([label('Panel'), inner('Box', { borderLeftWidth: '1px', borderRightWidth: '1px',
+      borderTopLeftRadius: '8px', paddingLeft: '10px' })]),
+    row([narrow, inner('Fields')]),
+    row([inner('Large'), ...Array.from({ length: 7 }, (_, i) => label('Item' + i))])
+  ]));
+  const ui = env.makeUi(api, true);
+  ui.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true });
+  const first = env.pushed.find(m => m.type === 'tree');
+  const { co, gen, out } = acceptProjectedTree(core, first);
+  assert.ok(out.mirrored);
+  let nodes = out.tree.nodes;
+  const get = text => nodes.find(n => n.label === text);
+  const style = text => get(text).visual ?? {};
+  const none = text => assert.ok(!Object.keys(style(text)).some(k => k.startsWith('pack')), text);
+  const id = get('Failures').id;
+  for (const name of ['Version', 'Count', 'Failures']) {
+    const item = style(name);
+    assert.equal(item.row, style('Group').row);
+    assert.equal(item.gap, 10);
+    assert.ok(item.pack > 0 && item.pack === style('Version').pack);
+    assert.equal(item.packGap, 6);
+    assert.equal(item.packGrow, undefined);
+    assert.equal(item.packSpread, undefined);
+  }
+  assert.equal(get('Failures').kind, 'button');
+  assert.equal(style('Failures').tone, 'danger');
+  assert.equal(style('Inside2').packSpread, true);
+  assert.equal(style('Inside2').packGrow, true);
+  assert.equal(style('Inside2').spread, undefined);
+  assert.equal(style('Before1').spread, true);
+  assert.equal(style('Before1').packSpread, undefined);
+  assert.equal(style('Before1').packGap, 4);
+  assert.equal(style('Before2').row, style('Suffix').row);
+  for (const name of ['Group','Only1','Only2','Grandparent','Child','Box1','Fields1','Large1']) none(name);
+  assert.ok(style('Nested1').pack > 0);
+  assert.notEqual(style('Grandparent').row, style('Child').row);
+  assert.equal(env.counters.geometryReads, 0);
+  assert.equal(env.styleTargets.size, env.counters.styleReads);
+  const click = seq => ui.dispatch({ nodeId: id, type: 'click', seq }).accepted;
+  assert.ok(click(1));
+  const refresh = () => {
+    const before = env.pushed.length;
+    env.fireMutation();
+    env.flush();
+    const update = env.pushed.slice(before).find(m => m.type === 'tree' || m.type === 'patch');
+    assert.ok(update);
+    const received = acceptProjectedPatch(core, co, gen, update);
+    assert.ok(received.mirrored);
+    nodes = received.tree.nodes;
+  };
+  const firstBadge = badges.children[0];
+  badges.removeChild(firstBadge);
+  badges.appendChild(firstBadge);
+  refresh();
+  assert.equal(get('Failures').id, id);
+  assert.ok(nodes.indexOf(get('Failures')) < nodes.indexOf(get('Version')));
+  assert.ok(click(2));
+  badges.removeChild(action);
+  assert.equal(click(3), false);
+  refresh();
+  assert.equal(get('Failures'), undefined);
+  assert.equal(style('Count').pack, style('Version').pack);
+  assert.equal(click(4), false);
+  assert.equal(env.events.filter(e => e.type === 'click' && e.target === action).length, 2);
+  ui.dispose();
+}
+
 function testNativeLayout(compatSrc, core) {
   const api = loadCompatModule(compatSrc);
   testMeasuredLayout(api, core);
+  testInlinePacks(api, core);
   const legacy = layoutFixture(api, core, false);
   assert.ok(legacy.message.nodes.every(n => !n.visual), 'layout must be opt-in');
   legacy.ui.dispose();
@@ -1698,8 +1792,16 @@ const SELF_TEST_ARMS = [
     ['layout-duplicate-label', 'compatUi', 'state.nativeLayout && kindInfo.placeholderOnly', 'state.nativeLayout && node.placeholder'],
     ['layout-missing-title', 'compatUi', 'node.visual = { titleOnly: true };', 'node.visual = {};'],
     ['layout-hides-description', 'compatUi', "kind === 'select' && !attrOf(el, 'aria-describedby')", "kind === 'select'"],
-    ['layout-flatten-badge-gaps', 'compatUi', 'if (!hint.row || hint.row === i + 1)', 'if (true)'],
-    ['layout-omit-first-badge-gap', 'compatUi', 'if (!hint.row || hint.row === i + 1)', 'if (!hint.row)'],
+    ['layout-flatten-badge-gaps', 'compatUi', 'hint.packGap = hint.gap;', 'hint.packGap = visualPx(css.columnGap);'],
+    ['layout-omit-pack', 'compatUi', 'hint.pack = hint.row;', ''],
+    ['layout-drop-pack-spread', 'compatUi', 'if (hint.spread) hint.packSpread = true;', ''],
+    ['layout-leak-pack-spread', 'compatUi', 'delete hint.spread;', ''],
+    ['layout-drop-grow', 'compatUi', 'if (growingRows.has(hint.row)) hint.packGrow = true;', ''],
+    ['layout-leak-grow', 'compatUi', 'growingRows.has(hint.row)', 'true'],
+    ['layout-only-child', 'compatUi', 'if (row && sameRow) return;', ''],
+    ['layout-over-nested', 'compatUi', 'hint.stack || hint.pack', 'hint.stack'],
+    ['layout-oversized-pack', 'compatUi', 'end - start <= 8', 'end - start <= 9'],
+    ['layout-nested-panel', 'compatUi', 'if (hint && hint.panel) return;', ''],
     ['layout-omit-flow-start', 'compatUi', "['start', 'flex-start', 'flow-start']", "['start', 'flex-start']"],
     ['layout-stretch-as-start', 'compatUi', "['start', 'flex-start', 'flow-start']", "['start', 'flex-start', 'flow-start', 'stretch']"],
     ['layout-narrow-text', 'compatUi', "control && inputTypeOf(control) === 'number' && hint.size", 'control && hint.size'],

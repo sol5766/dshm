@@ -253,3 +253,12 @@
 - 原样第三方控件在 DOM 隐藏后至下一帧前仍可接收旧点击和输入。派发时复核目标到当前根的可见性和折叠状态，40 组合成时序的异常数由 12 降为 0，R57 的 53 项变异通过。平板原包 Hooks 标签已恢复单行，核实编辑按钮鼠标悬停，无写入和执行。槽位口径仍为 172/174，app-cast.overlay 和 directory.browser.web 保留回退。
 - 重打核心 SHA-256 b028b8bce6c09babfc31f3ea0c44955894167a7999df2551875bb158e9f3f351，12 个 .node 与上轮相同，7 个未检出 .codesign 告警仍在，单容器、47 件资源与 OSS 检查通过。ArkTS 3 文件 0 错误、2084 警告，三产品调试构建、实际设备清单、三个 HSP 内核心哈希、801 条布局和跳过 PC 发布 Profile 后的 761 条命令均通过。独立 QA 覆盖后首次 boot 有增加但 90 秒无新 exec，脚本重启后数据留存、exec 和 Host HTTP 通过。未做物理旋转。
 - 本机 dist/acceptance/20261220-r95/ 下有 home-report.md、r95-final.json、fixed1-crop.png、hooks-final-crop.png、hooks-hover-crop.png、compat-audit、events.log、compare.log、hsp-verified.log、update-fixed.log 和 final.json。后续核对菜单搜索框和嵌套徽章换行。
+
+## R96 插件标题嵌套排版和工作区搜索菜单（2026-12-20）
+
+- 从原包 dsh-hooks 0.14.9 提取样式，重建普通计数和带失败按钮的标题。保留至多一级子组，横排最多 8 项，组内和组外分别处理间距、伸展、两端对齐和换行。排除表单、跨父项及已有面板边界。沿用原控件、事件 ID 和可见性校验。未分组的树继续使用原平铺方式，同结构只变值时复用行与控件。
+- 4 种形状 × 5 档宽度（144、190、240、270、548），其中两种是两端对齐的合成变体。实际适配器、协调器、协议和 ArkTS 分组搭配等叶子尺寸的 Edge 布局模型，按 0.1 CSS 像素误差核对位置和总高度，符合原样式的组合从 1/20 到 20/20。没有几何读取和外部请求。未实测窄屏原生换行、真实失败计数或全量第三方包。
+- 工作区菜单改为实测文字宽度，分次缓存，216vp 搜索下限、144vp 默认下限和 360vp 上限均受可用窗口宽度约束。补 14vp 搜索图标、透明输入、底线和 16vp 菜单圆角，沿用系统 THICK 材质。该菜单仅构建与离线回放，未实拍。R51 21+34 项、R54 44 项、R57 61 项变异自检通过。
+- 本轮平板 QA 覆盖后第 10 秒出现新 exec，数据指纹与 HTTP 通过，无重拉。Hooks 宽屏标题与三枚徽章保持同行，点击空执行历史后展开并收起成功，未执行命令、发送会话或保存。上轮两次缺少新 exec 的首次启动均有新 mux 记录，尚不能确认延迟原因。
+- 核心 SHA-256 20a6211e109fbd0cf8728786c3bb43d3fa23db5c559e3f57e88aeaf322636e8f，三产品调试构建、实际 HAP 和 HSP、单容器、47 件同步和 OSS 检查通过。12 个 .node 哈希保持不变，仍有 7 个未检出 .codesign 的告警。ArkTS 4 文件 0 错误、93 警告，801 条布局断言和 761 条回归命令通过，跳过物理旋转和 PC 发布 Profile。槽位仍为 172/174。
+- 证据在 dist/acceptance/20261220-r96/ 下 inline/inline-results.json、inline/native-projection.json、check-viz.mjs、hooks96-crop.png、history96-crop.png、history-closed96-crop.png、final.json、hsp-verified.log、arkts-verified.log 和 update.log。已选工作区的空会话入口另由 DesktopConversationPane 渲染。与 R91 的 web-home-crop.png 对照，ready96-crop.png 中的输入卡较宽，标题、工作区入口和预设仍有差异。

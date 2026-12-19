@@ -37,10 +37,28 @@ import {
  */
 export const COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = false;
 
+// A child flex participates in wrapping as one item. It never owns an action or a new node id.
+class CompatInlineGroup {
+  items: CompatNodeSlot[];
+  pack: number;
+  gap: number;
+  spread: boolean;
+  grow: boolean;
+
+  constructor(slot: CompatNodeSlot) {
+    this.items = [slot];
+    this.pack = slot.visual?.pack ?? 0;
+    this.gap = slot.visual?.packGap ?? 0;
+    this.spread = slot.visual?.packSpread === true;
+    this.grow = slot.visual?.packGrow === true;
+  }
+}
+
 // 同一行只持有原有槽位的引用。键包含结构而不包含值，更新输入不会重建组件。
 class CompatLine {
   key: string = '';
   items: CompatNodeSlot[] = [];
+  groups?: CompatInlineGroup[];
   panel: number = 0;
   first: boolean = false;
   last: boolean = false;
@@ -69,6 +87,31 @@ class CompatLine {
     this.key += `${slot.key.length}:${slot.key}:${slot.visual?.gap ?? '-'}|`;
   }
 
+  // Allocate only for nested lines. Invalid or partial hints leave the flat projection intact.
+  groupInlineItems(): void {
+    if (this.fields || this.items.length < 3 || !this.items.some((item: CompatNodeSlot): boolean =>
+      item.visual?.pack !== undefined)) { return; }
+    const groups: CompatInlineGroup[] = [];
+    for (const item of this.items) {
+      if (!item.inlineItem()) { return; }
+      const last = groups[groups.length - 1];
+      const style = item.visual;
+      if (last !== undefined && last.pack > 0 && style !== undefined && last.pack === style.pack) {
+        if (last.gap !== (style.packGap ?? 0) || last.grow !== (style.packGrow === true) ||
+          last.spread !== (style.packSpread === true)) { return; }
+        last.items.push(item);
+      } else {
+        groups.push(new CompatInlineGroup(item));
+      }
+    }
+    if (groups.length < 2 || groups.some((group: CompatInlineGroup): boolean =>
+      group.pack > 0 && group.items.length < 2)) { return; }
+    this.groups = groups;
+    for (const group of groups) {
+      this.key += group.pack === 0 ? '|.' : `|g:${group.items.length}:${group.gap}:${group.spread}:${group.grow}`;
+    }
+  }
+
   inlineOffset(slot: CompatNodeSlot): number {
     return this.items[0] === slot ? 0 : Math.max(0, (slot.visual?.gap ?? this.gap) - this.gap);
   }
@@ -76,7 +119,7 @@ class CompatLine {
   accepts(slot: CompatNodeSlot): boolean {
     const first = this.items[0].visual;
     const style = slot.visual;
-    if (first?.row === undefined || style?.row !== first.row || style.panel !== first.panel) { return false; }
+    if (slot.parentId !== this.items[0].parentId || first?.row === undefined || style?.row !== first.row || style.panel !== first.panel) { return false; }
     if (this.fields) { return this.items.length < 2 && style.stack === true; }
     return this.items.length < 8 && style.stack !== true;
   }
@@ -95,6 +138,7 @@ function compatLines(slots: CompatNodeSlot[]): CompatLine[] {
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    line.groupInlineItems();
     if (line.panel > 0) {
       line.first = i === 0 || line.panel !== lines[i - 1].panel;
       line.last = i + 1 === lines.length || line.panel !== lines[i + 1].panel;
@@ -251,8 +295,9 @@ export struct CompatMirrorSurface {
         this.liveIds.add(row.node.id);
       }
       const prior = slot.visual;
+      const parent = slot.parentId;
       slot.applyRow(row);
-      if (prior !== slot.visual) { layoutChanged = true; }
+      if (prior !== slot.visual || parent !== slot.parentId) { layoutChanged = true; }
       // 出现首个差异后才复制不变的前缀，避免纯值更新触发 ForEach 重算。
       if (changed === undefined && current[i] !== slot) {
         changed = current.slice(0, i);
@@ -370,6 +415,21 @@ export struct CompatMirrorSurface {
   }
 
   @Builder
+  private InlineGroup(group: CompatInlineGroup) {
+    if (group.pack === 0) {
+      this.Control(group.items[0])
+    } else {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+        justifyContent: group.spread ? FlexAlign.SpaceBetween : FlexAlign.Start,
+        space: { main: LengthMetrics.vp(group.gap), cross: LengthMetrics.vp(group.gap) } }) {
+        ForEach(group.items, (item: CompatNodeSlot): void => {
+          this.Control(item)
+        }, (item: CompatNodeSlot): string => item.key)
+      }.width(LayoutPolicy.wrapContent).constraintSize({ maxWidth: '100%' }).flexGrow(group.grow ? 1 : 0)
+    }
+  }
+
+  @Builder
   private Line(line: CompatLine) {
     Column() {
       if (line.items.length === 1) {
@@ -384,9 +444,15 @@ export struct CompatMirrorSurface {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
           justifyContent: line.spread ? FlexAlign.SpaceBetween : FlexAlign.Start,
           space: { main: LengthMetrics.vp(line.gap), cross: LengthMetrics.vp(line.gap) } }) {
-          ForEach(line.items, (item: CompatNodeSlot): void => {
-            this.Control(item, line.inlineOffset(item))
-          }, (item: CompatNodeSlot): string => item.key)
+          if (line.groups !== undefined) {
+            ForEach(line.groups, (group: CompatInlineGroup): void => {
+              this.InlineGroup(group)
+            }, (group: CompatInlineGroup): string => group.items[0].key)
+          } else {
+            ForEach(line.items, (item: CompatNodeSlot): void => {
+              this.Control(item, line.inlineOffset(item))
+            }, (item: CompatNodeSlot): string => item.key)
+          }
         }.width('100%')
       }
     }

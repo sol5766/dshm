@@ -48,6 +48,7 @@ export class CompatNodeSlot {
   key: string = '';
   id: string = '';
   kind: string = '';
+  parentId: string = '';
   control: CompatControl = CompatControl.Unsupported;
   label: string = '';
   description: string = '';
@@ -76,6 +77,13 @@ export class CompatNodeSlot {
   cardLast: boolean = false;
   cardId: string = '';
 
+  inlineItem(): boolean {
+    if (this.visual?.row === undefined) { return false; }
+    const kind: CompatControl = this.control;
+    return kind === CompatControl.Text || kind === CompatControl.Heading ||
+      kind === CompatControl.Button || kind === CompatControl.Link;
+  }
+
   /** 是否可交互（disabled / readOnly / loading 任一为真即冻结控件，但不冻结布局）。 */
   isEditable(): boolean {
     return !this.disabled && !this.readOnly && !this.loading;
@@ -96,6 +104,7 @@ export class CompatNodeSlot {
   applyRow(row: CompatRenderRow): void {
     const node: CompatNode = row.node;
     if (this.id !== node.id) { this.id = node.id; }
+    if (this.parentId !== node.parentId) { this.parentId = node.parentId; }
     if (this.kind !== node.kind) { this.kind = node.kind; }
     if (this.control !== row.control) { this.control = row.control; }
     if (this.label !== row.label) { this.label = row.label; }
@@ -316,13 +325,6 @@ export struct CompatNodeView {
     }
   }
 
-  private inlineItem(): boolean {
-    if (this.slot.visual?.row === undefined) { return false; }
-    const kind: CompatControl = this.slot.control;
-    return kind === CompatControl.Text || kind === CompatControl.Heading ||
-      kind === CompatControl.Button || kind === CompatControl.Link;
-  }
-
   private visualSize(fallback: number): number {
     return this.slot.visual?.size ?? fallback;
   }
@@ -487,7 +489,7 @@ export struct CompatNodeView {
         this.UnsupportedContent()
       }
     }
-    .width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%')
+    .width(this.slot.inlineItem() ? LayoutPolicy.wrapContent : '100%')
     .margin({ left: this.inlineOffset })
     .constraintSize({ maxWidth: '100%' })
     .alignItems(HorizontalAlign.Start)
@@ -765,7 +767,7 @@ export struct CompatNodeView {
             (this.slot.control === CompatControl.Heading ? FontWeight.Medium : FontWeight.Normal))
           .fontColor(this.slot.visual !== undefined ? this.visualInk() :
             (this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary')))
-          .width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%')
+          .width(this.slot.inlineItem() ? LayoutPolicy.wrapContent : '100%')
           .constraintSize({ maxWidth: '100%', minHeight: this.visualHeight(0) })
           .padding(this.visualPadding(0))
           .borderRadius(this.visualRadius(0))
@@ -776,9 +778,9 @@ export struct CompatNodeView {
           .fontSize(Fs.CAPTION)
           .lineHeight(Fs.CAPTION * Lh.BODY)
           .fontColor($r('sys.color.font_tertiary'))
-          .width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%')
+          .width(this.slot.inlineItem() ? LayoutPolicy.wrapContent : '100%')
       }
-    }.width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%').alignItems(HorizontalAlign.Start)
+    }.width(this.slot.inlineItem() ? LayoutPolicy.wrapContent : '100%').alignItems(HorizontalAlign.Start)
   }
 
   @Builder
