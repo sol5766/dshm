@@ -169,7 +169,7 @@ export function judge(sources) {
     'DesktopInteractionPane：IconButton(icon) 动态图标应用 colorFilter(font_secondary)');
   absent(INTERACTION, '.fillColor(', 'DesktopInteractionPane：不得再对 Image 使用 .fillColor');
   need(WORKSPACE,
-    "            Image($r('app.media.sidebar_toggle')).width(16).height(16)\n              .colorFilter(this.sidebarCollapsed ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))",
+    "              Image($r('app.media.sidebar_toggle')).width(16).height(16)\n                .colorFilter(this.sidebarCollapsed ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
     'DesktopWorkspace：sidebar_toggle 按 sidebarCollapsed 用 colorFilter 切色');
   // DirectoryOpenButton：SVG 分支才 colorFilter；宿主注入的彩色位图图标保持原色。
   need(DIR_OPEN, 'private primaryIconIsRaster(): boolean {', 'DesktopDirectoryOpenButton：缺少位图应用图标分支判定 primaryIconIsRaster');

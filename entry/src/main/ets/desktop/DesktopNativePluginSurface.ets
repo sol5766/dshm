@@ -2428,6 +2428,8 @@ export struct DesktopNativePluginSurface {
    * 等槽位订阅把它自己救回来。绝不退成"目录第一条"——那是别的插件的面板。
    */
   @Prop @Watch('cordisChanged') cordisPlugin: string = '';
+  @Prop @Watch('panelTargetChanged') requestedPanelId: string = '';
+  onMainPanelSelected: (id: string) => void = (_id: string): void => {};
   /**
    * 插件配置面（`plugin-config`）的目标包名。空串 = 没有目标：页面直接报
    * `plugin-config-bundle-missing`，绝不退到"某个包"的配置。变化即重载一次。
@@ -3626,6 +3628,21 @@ export struct DesktopNativePluginSurface {
       return;
     }
     this.poll().catch((): void => {});
+  }
+
+  // An explicit sidebar request must be present before the panel catalog settles.
+  // A selection already confirmed by the current document does not need a second navigation.
+  private panelTargetChanged(): void {
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL) { return; }
+    if (this.readyDoc && this.requestedPanelId && this.selected === this.requestedPanelId) { return; }
+    this.restart();
+  }
+
+  private mainPanelAssignment(hostMode: string): string {
+    if (hostMode !== DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL || this.cordisPlugin.trim().length > 0) { return ''; }
+    const id = desktopSidebarPanelId(this.requestedPanelId);
+    if (!id || id !== this.requestedPanelId) { return ''; }
+    return `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_PANEL_ID__ = ${JSON.stringify(id)};`;
   }
 
   /** 换 cordis 目标插件 = 换一页：整轮作废重载，别拿上一个插件的面板继续显示。 */
@@ -6098,6 +6115,7 @@ export struct DesktopNativePluginSurface {
       ${actionCardId}
       ${commandLeading}
       ${cordisAssignment}
+      ${this.requestedPanelId ? this.mainPanelAssignment(hostMode) : ''}
       ${pluginConfigAssignment}
       ${managerSlotAssignment}
       ${sidebarSlotPanelAssignment}
@@ -6678,7 +6696,8 @@ export struct DesktopNativePluginSurface {
           sidebarPanelSlots: sidebar && Array.isArray(value.sidebarPanelSlots) ? value.sidebarPanelSlots.slice(0, 32)
             .filter(r => r && typeof r.panelId === "string" && r.panelId.length <= 96 &&
               typeof r.label === "string" && r.label.length > 0 && r.label.length <= ${MAX_SECTION_LABEL_CHARS} &&
-              (r.icon === true || r.trailing === true))
+              r.panelId === r.panelId.trim() && (r.icon === true || r.trailing === true ||
+                r.panelId === 'dshm-device-control' || r.panelId === 'dshm-floating-ball'))
             .map(r => ({panelId: r.panelId, icon: r.icon === true, trailing: r.trailing === true, label: r.label})) : [],
           requestKey: typeof value.requestKey === "string" ? value.requestKey : "",
           callId: typeof value.callId === "string" ? value.callId : "",
@@ -8481,6 +8500,9 @@ export struct DesktopNativePluginSurface {
       } else {
         this.notice = '';
         this.selected = id;
+        if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL && !this.cordisPlugin) {
+          this.onMainPanelSelected(id);
+        }
         // R25-3：选择成功下一帧立即补拍（同页 select、零重载），新分区 / 高度当拍上屏。
         this.pollIdleMode = false;
         this.pollStableRounds = 0;

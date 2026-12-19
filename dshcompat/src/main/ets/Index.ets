@@ -65,6 +65,7 @@ export type { InputOverlayProxy } from './InputOverlayProxy';
 // 字段别名表与常用 endpoint（投影层不再硬编码字段名与端点字面量）
 export {
   argsFor,
+  sessionSearchIndexDisabled,
   COMMANDS_EXECUTE_ENDPOINT,
   COMMANDS_LIST_ENDPOINT,
   PERMISSION_PRESETS_CATALOG_ENDPOINT,

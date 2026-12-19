@@ -280,3 +280,13 @@
 - 三个本机调试产品的包名仍来自忽略的本地 QA 配置，AppScope 已恢复。HAP 的 default、tablet、phone 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项，HSP 共享三个设备类型。三个 HSP 的宿主入口、Office 路由、调度器、绑定策略共 12 项摘要和核心容器哈希全部匹配。本次只更新容器外宿主，核心沿用 R96。策略文件只有 launcherSha256 变化，48 件宿主快照同步通过。
 - 跳过物理旋转及 PC 发布 Profile，801 条布局断言通过。回归首轮 760/761，OSS 清点与 phone HSP 写入并发发生 EBUSY，出包结束后独立复查一致。证据在 dist/acceptance/20261220-r98/ 的 replay.log、office-idle.log、host-scripts.log、device-matrix.json、update.log、final.json、verified.json 和 oss-retry.log。
 - 当前契约 151 槽及 23 工厂中 172 项具备原生接线。directory.browser.web 要求拥有 browse 能力的 WebUI 上下文，导入页选择目标不能复用首页创建会话动作。app-cast.overlay 依赖真实投屏帧和目标环境。两项仍保留原版回退。
+
+## R99 侧栏、定向面板、权限入口与搜索（2026-12-20）
+
+- 同为深色平板 2090×1394 窗口。按 rc.4 SidebarRoot 及 WebBrand 修正标题和首项间距，新会话按钮左上角从 (23,170) 改为 (23,197)，与 R91 WebUI 一致。尺寸 487×72，WebUI 486×73。静止 #44454A、悬停 #353638，面板行悬停 #2D2D2D。工具顺序调整为搜索、筛选、添加。主输入卡仍为 (634,717) 1353×224，WebUI (633,717) 1354×223。权限选择器使用随包中等线宽的四档图标，保留本机能力提示。平板文字下限 16fp，以设备类型近似原版粗指针样式，未测外接键盘鼠标切换字号。
+- 侧栏根据实时注册清单恢复设备与连接、鸿蒙特性设置，要求两个登记位置具有同一官方归属，按原版顺序处理真实标题和第三方图标、尾部槽。主区在文档启动前接收准确面板 ID。根接管、迟到、移除、冲突、队列旧回调及 Cordis 优先级通过回放。真机点击第二项选中鸿蒙特性设置，返回会话，无开关变化和授权操作。功能页仍由原包承载，不增加控制权限。无第三方时的零页面策略不变，完全无插件探针的入口覆盖仍需核对。
+- 搜索结果统一选中与悬停底色，保留键盘恢复入口，重排时清除旧悬停。元数据按实际存储标题匹配，排除空白、side 和 subagent。空白会话在侧栏显示新会话。用真实 rc.4 网关、处理器和原生信封离线复现默认全文索引关闭。仅精确匹配该已知失败时沿用本地匹配，真正的传输或授权失败仍提示。替换和关闭查询会取消在途请求。QA 搜索 desktop 从历史不可用变为无匹配会话。没有开启索引、写入真实会话或改变工作区。
+- 通过工作区 ID 到首个位置的索引和状态去重减少重复工作。512 组各 16 会话的本机合成未命中测试中，组 ID 读取 131328 → 512，当前会话求值 8192 → 512；100 组相同快照对两个字段的赋值次数 200 → 2。以操作次数回归，不外推为设备帧率。
+- 核心 0.3.0-rc.4+dshm.41，SHA-256 566f20dc8f23fdff29f7710b46eec00a0cdc245e088b6c7a386cd32949fe1dd9。12 个 .node 未变，仍有 7 项未检出 .codesign 的告警。单容器、48 件宿主资源及三端 OSS 检查通过。最终 QA 覆盖后第 15 秒读到 exec，数据指纹和 HTTP 通过。证据在 dist/acceptance/20261220-r99/ 的 sidebar/final.txt、hover.json、feature-panel-crop.png、search-host/replay.json、search-final-crop.png、home-final-crop.png、perf/result.txt、update-search.log 和 report.mjs。实拍对照含 20 项，检查通过。
+- 剩余差异包括安全中心的动态入口、原生工具栏与扩展入口占位、侧栏右沿、字体栅格、零第三方时的官方面板发现，以及 directory.browser.web、app-cast.overlay 两个原版回退项。未做物理旋转和 PC 发布 Profile。
+- 最终 7 个 ArkTS 文件静态检查为 0 错误、2084 警告。三产品 debug 构建、HAP 设备与权限、三个签名 HSP 核心及 12 项宿主脚本与策略摘要、801 条布局断言和 761 条回归均通过。以 verified.json、arkts-search.log、device-matrix.json、hsp-verified.log、host-scripts.log 和 layout.log 为准。槽位覆盖仍为 172/174。

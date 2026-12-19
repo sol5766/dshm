@@ -1,4 +1,5 @@
-import { getArray, getBoolean, getString } from 'connection';
+import { getArray, getBoolean, getString, isRecord, RpcCancellation } from 'connection';
+import { sessionListStoredTitle } from 'appstate';
 import type { SessionListItem } from 'appstate';
 import { DesktopArchiveFilter } from './DesktopSessionArchive';
 import type { DesktopWorkspaceGroup } from './DesktopSessionOrder';
@@ -194,6 +195,23 @@ function scoreName(term: string, name: SearchName): number {
   return best;
 }
 
+// SessionList.title falls back to the cwd basename. WebUI search and sidebar
+// rows use the stored title only. Resume/seed rows have no Host projection.
+function sidebarStoredTitle(session: SessionListItem): string {
+  if (!isRecord(session.raw) || Object.keys(session.raw).length === 0) { return session.title.trim(); }
+  return sessionListStoredTitle(session);
+}
+
+export function desktopSidebarSessionLabel(session: SessionListItem): ResourceStr {
+  if (session.blank) { return $r('app.string.desktop_sidebar_new_session_label'); }
+  return sidebarStoredTitle(session) || $r('app.string.desktop_sidebar_session_untitled');
+}
+
+export function desktopSidebarTopLevel(session: SessionListItem): boolean {
+  const origin = getString(session.raw, 'origin');
+  return origin !== 'subagent' && origin !== 'side';
+}
+
 function pathLabel(path: string): string {
   const normalized = path.replaceAll('\\', '/');
   const trimmed = normalized.replace(new RegExp('/+$', 'u'), '');
@@ -220,12 +238,12 @@ export class DesktopWorkspaceSearchIndex {
       b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : Number(a.id !== b.id)));
     for (const session of ordered) {
       const isArchived = archived.has(session.id);
-      if (!session.id || this.ids.has(session.id) || session.blank || getString(session.raw, 'origin') === 'subagent' ||
+      if (!session.id || this.ids.has(session.id) || session.blank || !desktopSidebarTopLevel(session) ||
         (archiveFilter !== DesktopArchiveFilter.ALL && isArchived !== (archiveFilter === DesktopArchiveFilter.ONLY))) {
         continue;
       }
       const workspace = labels.get(session.id) ?? maskSecrets(pathLabel(session.cwd));
-      const title = maskSecrets(session.title);
+      const title = maskSecrets(sidebarStoredTitle(session));
       const item: SearchMetadata = {
         row: { id: session.id, title: title, workspace: workspace, snippet: '',
           archived: isArchived, running: session.running },
@@ -283,32 +301,40 @@ export class DesktopWorkspaceSearchIndex {
 /** A replaced query or unmounted sidebar can never publish its late response. */
 export class DesktopWorkspaceSearchRequest {
   private generation: number = 0;
+  private cancellation?: RpcCancellation;
   private timer: number = -1;
 
   cancel(): void {
     this.generation++;
+    this.cancellation?.cancel();
+    this.cancellation = undefined;
     clearTimeout(this.timer);
     this.timer = -1;
   }
 
-  start(query: string, load: (query: string) => Promise<Object | undefined>,
+  start(query: string, load: (query: string, cancellation: RpcCancellation) => Promise<Object | undefined>,
     complete: (page?: DesktopWorkspaceSearchPage) => void): void {
     this.cancel();
     if (!query) { return; }
     const generation = this.generation;
     this.timer = setTimeout((): void => {
+      if (generation !== this.generation) { return; }
       this.timer = -1;
       this.resolve(generation, query, load, complete);
     }, SEARCH_DEBOUNCE_MS);
   }
 
-  private async resolve(generation: number, query: string, load: (query: string) => Promise<Object | undefined>,
+  private async resolve(generation: number, query: string, load: (query: string, cancellation: RpcCancellation) => Promise<Object | undefined>,
     complete: (page?: DesktopWorkspaceSearchPage) => void): Promise<void> {
     let page: DesktopWorkspaceSearchPage | undefined;
     try {
-      const response = await load(query);
+      const cancellation = new RpcCancellation();
+      this.cancellation = cancellation;
+      const response = await load(query, cancellation);
       if (generation === this.generation) { page = desktopWorkspaceSearchPage(response); }
     } catch (_) {}
-    if (generation === this.generation) { complete(page); }
+    if (generation !== this.generation) { return; }
+    this.cancellation = undefined;
+    complete(page);
   }
 }

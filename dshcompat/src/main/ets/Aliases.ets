@@ -441,6 +441,15 @@ export const GATEWAY_ARGUMENTS_INVALID: string = 'gateway/arguments-invalid';
 /** 参数值未通过边界校验（调用方错误，绝不重试） */
 export const GATEWAY_INPUT_INVALID: string = 'gateway/input-invalid';
 
+/** rc.4 wraps SESSION_QUERY_SEARCH_DISABLED in a generic gateway error with no structured cause.
+ * Only the exact provider failure denotes an intentionally disabled, optional full-text index.
+ */
+export function sessionSearchIndexDisabled(code: string, message: string): boolean {
+  return code === 'gateway/internal' &&
+    message === 'session search failed: SessionQueryError: session search is disabled: ' +
+      'this deployment configures the session-query index with openAt "never"';
+}
+
 /**
  * 诊断页「协议旁路日志」的演示行。
  *

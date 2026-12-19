@@ -1,3 +1,5 @@
+import { checkNativePanelTarget } from './lib/qa-native-panel-target.mjs';
+import { checkSidebarPanelCatalog } from './lib/qa-sidebar-panel-catalog.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
@@ -11026,6 +11028,8 @@ await checkManagerCardsHandshake();
 checkGeneralExtensions(original);
 checkDock(original);
 checkMainPanel(original);
+checkNativePanelTarget(original, boot, workspacePage, nativeSurface);
+checkSidebarPanelCatalog(original, boot);
 checkSessionHeader(original);
 checkSessionHeaderMissing(original);
 checkShellOverlay(original);

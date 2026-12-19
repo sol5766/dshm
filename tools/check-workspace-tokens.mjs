@@ -27,6 +27,9 @@
  *
  * 用法：node tools/check-workspace-tokens.mjs [--self-test]
  */
+import { checkSidebarLocalSearch, checkSidebarSearchRequest } from './lib/qa-sidebar-local-search.mjs';
+import { checkWorkspaceRowCost } from './lib/qa-workspace-row-cost.mjs';
+import { checkWorkspaceSearchVisuals } from './lib/qa-workspace-search-visuals.mjs';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
@@ -220,6 +223,26 @@ function verifyTitleAndLeading(source) {
   }
 }
 
+function verifySidebarMetrics(source) {
+  const top = sliceFrom(source, 'private SidebarContent()', 'private mainPaneSessionTitleActions(');
+  for (const token of [
+    'Column({ space: this.sidebarCollapsed ? 12 : 0 })', 'Row({ space: 8 })',
+    'fontSize(Fs.SUBHEAD).fontWeight(650).lineHeight(Fs.SUBHEAD).letterSpacing(0.4)',
+    'height(this.sidebarCollapsed ? 36 : 60)', 'margin({ bottom: this.sidebarCollapsed ? 0 : 16 })',
+    'Column({ space: this.sidebarCollapsed ? 12 : 2 })', "this.SidebarSlotProjection('sidebar.panellist.actions'",
+    "this.SidebarSlotProjection('sidebar.session.action'", 'this.SidebarNewSession()'
+  ]) assert.ok(top.includes(token), token);
+  const nav = sliceFrom(source, 'private SidebarIconLabel(', 'private SidebarNewSession(');
+  assert.ok(nav.includes('Row({ space: 6 })') && nav.includes('lineHeight(DESKTOP_TYPE_TABLE_LINE)') &&
+    nav.includes('app.color.desktop_surface_label_primary'));
+  const tree = sliceFrom(source, 'private WorkspaceTree()', 'private SidebarSectionRows()');
+  const toolbar = tree.indexOf('this.WorkspaceSearchButton()');
+  const filter = tree.indexOf("key('desktopWorkspaceArchiveFilter')");
+  assert.ok(toolbar > 0 && filter > toolbar && tree.indexOf('this.requestWorkspaceAdd()') > filter);
+  assert.ok(tree.includes('.height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })'));
+  assert.ok(tree.includes('hoverPointer: this.hoverPointer, keyboardModality: this.keyboardModality'));
+}
+
 export function judge(sources) {
   const problems = [];
   const { workspace } = sources;
@@ -228,9 +251,10 @@ export function judge(sources) {
     return problems;
   }
 
+  try { verifySidebarMetrics(workspace); } catch (e) { problems.push('侧栏尺寸或顺序偏差 ' + e.message); }
   try { verifyTitleAndLeading(workspace); } catch (e) { problems.push('✗ 工作台顶栏、插件位或全屏菜单 ' + e.message); }
   try { verifyMarquee(sources.marquee); } catch (e) { problems.push('✗ 侧栏标题滚动偏离 Marquee.tsx 或 CSS ' + e.message); }
-  for (const state of ["this.panel === 'plugins'", "this.panel === 'plugin-panels'", "this.panel === 'schedule'", 'this.sidebarPanelMenuOpen']) {
+  for (const state of ["this.panel === 'plugins'", "this.sidebarPanelActive('')", "this.panel === 'schedule'", 'this.sidebarPanelMenuOpen']) {
     if (!workspace.includes(".backgroundColor(" + state + " ? $r('app.color.desktop_surface_hover') :")) {
       problems.push('✗ 侧栏面板激活或菜单展开底色偏离 SidebarRoot.module.css ' + state);
     }
@@ -432,6 +456,12 @@ function setToken(text, name, value) {
 
 export function selfTest(sources) {
   const arms = [
+    ['侧栏沿用了 Windows 标题栏', () => mutate(sources, 'workspace',
+      'height(this.sidebarCollapsed ? 36 : 60)', 'height(this.sidebarCollapsed ? 36 : 40)')],
+    ['侧栏品牌标题回退', () => mutate(sources, 'workspace', '.fontWeight(650).lineHeight(Fs.SUBHEAD)', '.fontWeight(400).lineHeight(Fs.SUBHEAD)')],
+    ['首项与新会话间距回退', () => mutate(sources, 'workspace',
+      'margin({ bottom: this.sidebarCollapsed ? 0 : 16 })', 'margin({ bottom: 4 })')],
+    ['搜索按钮从工具栏移除', () => mutate(sources, 'workspace', '        this.WorkspaceSearchButton()', '')],
     ['平板重复顶栏', () => mutate(sources, 'workspace', 'if (!this.tabletWorkbench) {', 'if (true) {')],
     ['窄窗未注册插件仍占位', () => mutate(sources, 'workspace',
       'this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING);', 'true;')],
@@ -531,6 +561,10 @@ export function selfTest(sources) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  await checkSidebarSearchRequest(ROOT, process.argv.includes('--self-test'));
+  checkSidebarLocalSearch(ROOT, process.argv.includes('--self-test'));
+  checkWorkspaceRowCost(ROOT, process.argv.includes('--self-test'));
+  checkWorkspaceSearchVisuals(ROOT, process.argv.includes('--self-test'));
   const sources = loadSources();
   const problems = judge(sources);
   console.log('== 工作区侧栏 hover / 文件夹图标 / 对话框窄屏宽度 ==');

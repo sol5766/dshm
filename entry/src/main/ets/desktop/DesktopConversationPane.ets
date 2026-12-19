@@ -9,7 +9,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { i18n, resourceManager } from '@kit.LocalizationKit';
 import { getRecord, getString } from 'connection';
 import { FILE_UPLOAD_ENDPOINT, SESSION_CANCEL_ENDPOINT, SESSION_PROMPT_ENDPOINT } from 'dshcompat';
-import { composerButtonMaterial, composerMaterial, copyText, dialogMaterial, openFileLocation, motionDuration }
+import { composerButtonMaterial, composerMaterial, copyText, dialogMaterial, openFileLocation, motionDuration, FormFactor, readDeviceFacts }
   from 'platform';
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
@@ -4200,7 +4200,7 @@ export struct DesktopConversationPane {
       this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode === resourceManager.ColorMode.DARK);
     if (this.composerSession !== this.sessionId) { this.composerHydratingSession = this.sessionId; }
     const sampleCaret = this.composerSession === this.sessionId && sameDesktopDraft(this.composerDraft, this.draft);
-    if (!force && sampleCaret && this.composerDark === dark && this.composerTextSize === this.typography.textSize &&
+    if (!force && sampleCaret && this.composerDark === dark && this.composerTextSize === this.composerEditorFontSize() &&
       this.composerTextFamily === this.typography.textFamily) {
       this.composerDraft = this.draft;
       if (sameDesktopDraft(this.composer.read(), this.draft)) {
@@ -4231,9 +4231,9 @@ export struct DesktopConversationPane {
     }
     this.composerSession = this.sessionId;
     this.composerDark = dark;
-    this.composerTextSize = this.typography.textSize;
+    this.composerTextSize = this.composerEditorFontSize();
     this.composerTextFamily = this.typography.textFamily;
-    this.composer.controller.setTypingStyle({ fontSize: this.composerTextSize, fontFamily: this.composerTextFamily });
+    this.composer.controller.setTypingStyle({ fontSize: this.composerTextSize, fontFamily: this.composerTextFamily, fontColor: $r('app.color.desktop_surface_label_primary') });
     this.renderComposer(this.draft);
     this.composerSelectionEnd = caret;
     const editorCaret: number = desktopDraftEditorOffset(this.draft, caret);
@@ -4257,7 +4257,7 @@ export struct DesktopConversationPane {
     const version = ++this.composerQuoteLayoutVersion;
     const session = this.composerSession;
     this.composer.controller.setStyledString(this.composer.format(draft, this.getUIContext(), this.composerDark,
-      this.typography.textSize, this.typography.textFamily, (): void => {
+      this.composerEditorFontSize(), this.typography.textFamily, (): void => {
         if (version === this.composerQuoteLayoutVersion) { this.scheduleComposerQuoteMarkers(); }
       }, (event: ClickEvent, wire: string): void => {
         if (version === this.composerQuoteLayoutVersion) { this.openComposerFileReference(event, session, wire); }
@@ -6765,10 +6765,36 @@ export struct DesktopConversationPane {
     return this.embedded && width > 0 && width < COMPOSER_PERMISSION_COMPACT_WIDTH;
   }
 
+  // InputBar.module.css 采用主指针粗档的 16px 下限。平板插拔鼠标时不重排已有草稿。
+  private readonly tabletEditor: boolean = readDeviceFacts().form === FormFactor.TABLET;
+
+  private composerEditorFontSize(): number {
+    return this.tabletEditor ? Math.max(16, this.typography.textSize) : this.typography.textSize;
+  }
+
+  private permissionPillGlyph(): ResourceStr {
+    switch (this.snapshot?.permission) {
+      case 'read-only': return $r('app.media.dsh_permission_read_only');
+      case 'workspace-write': return $r('app.media.dsh_permission_workspace_write');
+      case 'danger-full-access': return $r('app.media.dsh_permission_full_access');
+      case 'auto': return $r('app.media.dsh_permission_auto_review');
+      default: return '';
+    }
+  }
+
+  private permissionPillShowsText(): boolean {
+    const width = this.composerToolbarInnerWidth();
+    return width === 0 || width > 460 || this.permissionPillGlyph() === '' ||
+      desktopWorkspaceWriteUnavailable(this.snapshot?.permission ?? '');
+  }
+
   private composerPermissionMaxWidth(): number | undefined {
     const width = this.composerToolbarInnerWidth();
     const besideAdd = width - COMPOSER_TOOLBAR_BUTTON - this.composerToolbarGap();
-    return this.composerPermissionCompact(width) && besideAdd >= COMPOSER_TOOLBAR_BUTTON ? besideAdd : width || undefined;
+    const available = this.composerPermissionCompact(width) && besideAdd >= COMPOSER_TOOLBAR_BUTTON ? besideAdd : width;
+    // 本机限制说明属于安全提示，宽栏保留完整文字。
+    if (desktopWorkspaceWriteUnavailable(this.snapshot?.permission ?? '')) { return available || undefined; }
+    return available > 0 ? Math.min(220, available) : 220;
   }
 
   private composerPermissionPadding(): Padding {
@@ -6893,7 +6919,7 @@ export struct DesktopConversationPane {
       space: { main: LengthMetrics.vp(this.composerToolbarGap()), cross: LengthMetrics.vp(this.composerToolbarGap()) } }) {
       Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_composer_add')).width(14).height(14).supportSvg2(true)
-          .draggable(false).accessibilityLevel('no')
+          .colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')
       }
       // WebUI 的加号用 `.add { background: var(--dsw-specific-selector) }`（InputBar.module.css:333-345）：
       // 亮色 bluish-60 #F5F6F7、暗色 bluish-800 #353638。卡片底色是 workspace_panel，用它会让按钮消失。
@@ -6921,14 +6947,20 @@ export struct DesktopConversationPane {
         // WebUI 的权限药丸是 28 高、padding 0 4px 0 12px，标签 13/20、字重 500（PermissionSelect.module.css:7-17）；
         // Button 的字符串 label 不能设行高，这里换成 Text 标签。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          // WebUI 的触发器是「标签 + 12px 下箭头、gap 4」（PermissionSelect.module.css:1-19/78-85），
-          // 文字用 label-secondary；此前原生只有标签且用强调色，看起来像链接而不是下拉。
+          // PermissionSelect.module.css:1-47,78-100。窄栏收起已知档位文案，保留自定义名和本机限制。
           Row({ space: 4 }) {
-            Text(this.permissionPillLabel())
-              .fontSize(DESKTOP_TYPE_TABLE).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_secondary'))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.permissionPillGlyph() !== '') {
+              Image(this.permissionPillGlyph()).width(16).height(16).supportSvg2(true)
+                .colorFilter($r('app.color.desktop_surface_label_secondary')).draggable(false).accessibilityLevel('no')
+            }
+            if (this.permissionPillShowsText()) {
+              Text(this.permissionPillLabel())
+                .fontSize(DESKTOP_TYPE_TABLE).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.desktop_surface_label_secondary')).flexShrink(1)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_surface_label_caption')).rotate({ angle: this.permissionMenuOpen ? 180 : 0 })
               .draggable(false).accessibilityLevel('no')
           }
           .constraintSize({ minWidth: 0 })
@@ -7003,8 +7035,8 @@ export struct DesktopConversationPane {
     if (this.composerArgumentHint() !== undefined) {
       Row() {
         Blank().width(this.composerArgumentHintInset())
-        Text(this.composerArgumentHint()).key('desktopComposerArgumentHint').layoutWeight(1).fontSize(this.typography.textSize)
-          .fontFamily(this.typography.textFamily).fontColor($r('sys.color.font_tertiary'))
+        Text(this.composerArgumentHint()).key('desktopComposerArgumentHint').layoutWeight(1).fontSize(this.composerEditorFontSize())
+          .fontFamily(this.typography.textFamily).fontColor($r('app.color.desktop_surface_label_caption'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').position({ x: 0, y: 10 }).padding({ right: 12 }).hitTestBehavior(HitTestMode.None)
     }
@@ -7028,7 +7060,7 @@ export struct DesktopConversationPane {
 
   private composerArgumentHintInset(): number {
     const ui = this.getUIContext();
-    const prefix = ui.getMeasureUtils().measureText({ textContent: this.draft.text, fontSize: this.typography.textSize,
+    const prefix = ui.getMeasureUtils().measureText({ textContent: this.draft.text, fontSize: this.composerEditorFontSize(),
       fontFamily: this.typography.textFamily });
     return (this.draft.references[0]?.kind === 'command' ? 24 : 16) + ui.px2vp(prefix);
   }
@@ -7080,8 +7112,9 @@ export struct DesktopConversationPane {
         RichEditor({ controller: this.composer.controller })
         // 占位文字走 label-caption 色（InputBar.module.css:235-238），否则默认占位色比参考更淡。
         .placeholder(this.composerPlaceholder(),
-          { font: { size: this.typography.textSize, family: this.typography.textFamily },
-            fontColor: $r('sys.color.font_tertiary') })
+          { font: { size: this.composerEditorFontSize(), family: this.typography.textFamily },
+            fontColor: $r('app.color.desktop_surface_label_caption') })
+        .caretColor($r('app.color.desktop_state_business_primary'))
         .key('desktopSlashComposer').id(this.composerFocusTarget()).enterKeyType(EnterKeyType.Send)
         .width('100%').constraintSize({ minHeight: this.showsNewSessionHero() ? COMPOSER_HERO_MIN_HEIGHT : COMPOSER_MIN_HEIGHT,
           maxHeight: COMPOSER_MAX_HEIGHT })

@@ -78,7 +78,7 @@ import { desktopSidebarPanelFactorySlot, desktopSidebarPanelId,
 import { DesktopSidebarSlotMount } from '../desktop/DesktopSidebarSlotMount';
 
 import { DesktopWorkspaceSearchResults } from '../desktop/DesktopWorkspaceSearch';
-import { desktopWorkspaceSearchQuery } from '../desktop/DesktopWorkspaceSearchModel';
+import { desktopSidebarSessionLabel, desktopSidebarTopLevel, desktopWorkspaceSearchQuery } from '../desktop/DesktopWorkspaceSearchModel';
 import { desktopSessionMenuExplicit, desktopSessionMenuLocale } from '../desktop/DesktopSessionMenu';
 import { desktopWorkspaceActionName, desktopWorkspaceMenuLabels } from '../desktop/DesktopWorkspaceMenuLabels';
 import type { DesktopWorkspaceMenuLabels } from '../desktop/DesktopWorkspaceMenuLabels';
@@ -112,14 +112,14 @@ import { controlMaterial, copyText, dialogMaterial, mimeTypeForName, openExterna
 import { desktopMenuOptions, desktopPluginEntryItems } from '../desktop/DesktopMenuOptions';
 import { DesktopMenuRow } from '../desktop/DesktopMenuList';
 import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
-import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL }
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_TABLE_LINE }
   from '../desktop/DesktopSurfaceTokens';
 import lazy { DesktopPluginsPane } from '../desktop/DesktopPluginsPane';
 import lazy { DesktopSchedulePane } from '../desktop/DesktopSchedulePane';
 import type { DesktopScheduleTargetSessionChoice, DesktopScheduleTargetWorkspaceChoice }
   from '../desktop/DesktopSchedulePane';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { followSessionAddress, followSubagentAddress, projectSessionPage, Radius, sessionListStoredTitle, SessionHub, Speaker } from 'appstate';
+import { followSessionAddress, followSubagentAddress, Fs, projectSessionPage, Radius, sessionListStoredTitle, SessionHub, Speaker } from 'appstate';
 import type { ModelSelection, QueueActionBody, SessionListItem } from 'appstate';
 import { DesktopComposerSkinLace, DesktopConversationPane } from '../desktop/DesktopConversationPane';
 import type { DesktopUserSlotProjection } from '../desktop/DesktopConversationPane';
@@ -1655,6 +1655,8 @@ struct DesktopWorkspace {
    * 面板切换 / 关闭 / 换会话都由既有 `onPanelChanged` 与关闭回调清空。
    */
   @State private cordisPanelPlugin: string = '';
+  @State private sidebarPanelTarget: string = '';
+  @State private focusedPanelRow: string = '';
   /**
    * 原版插件**全局菜单**浮层的归属会话：非空即在工作台顶层挂载一份同源 ArkWeb 宿主，
    * 空串 = 未打开（组件整棵销毁，WebView 不常驻）。切会话 / 换宿主 / 面板切换都会清零。
@@ -1967,6 +1969,8 @@ struct DesktopWorkspace {
   private draftSendRestoreNoted: boolean = false;
 
   @State @Watch('onPluginShellRowsChanged') private groups: DesktopWorkspaceGroup[] = [];
+  // Position in the authoritative groups array. Never retain a second copy of the session objects.
+  private readonly workspacePositions: Map<string, number> = new Map<string, number>();
   private sessionWindowSeed: string = '';
   private sessionWindowOpened: boolean = false;
   @State private workspaceApplicationIds: string[] = [];
@@ -2475,7 +2479,10 @@ struct DesktopWorkspace {
     }
     // cordis 定向只属于"从插件卡打开的那一次"：离开主区面板即作废，
     // 下次进插件面板仍回到原来的目录第一条。
-    if (this.panel !== 'plugin-panels') { this.cordisPanelPlugin = ''; }
+    if (this.panel !== 'plugin-panels') {
+      this.cordisPanelPlugin = '';
+      this.sidebarPanelTarget = '';
+    }
     if (this.panel !== 'plugins') { this.rememberedPlugin = undefined; }
     if (this.panel !== 'schedule') { this.rememberedSchedule = undefined; }
     this.rememberLocalPage();
@@ -2819,10 +2826,14 @@ struct DesktopWorkspace {
    */
   private acceptSidebarPanelSlots(panels: DesktopNativeSidebarPanelSlot[]): void {
     const next: DesktopNativeSidebarPanelSlot[] = [];
-    for (let i = 0; i < panels.length; i++) {
+    const seen = new Set<string>();
+    for (let i = 0; i < panels.length && next.length < 32; i++) {
       const panelId: string = desktopSidebarPanelId(panels[i].panelId);
-      if (panelId.length === 0) { continue; }
-      if (next.some((row: DesktopNativeSidebarPanelSlot): boolean => row.panelId === panelId)) { continue; }
+      if (!panelId || panelId !== panels[i].panelId || seen.has(panelId) || !panels[i].label.trim()) { continue; }
+      if (!panels[i].icon && !panels[i].trailing && panelId !== 'dshm-device-control' && panelId !== 'dshm-floating-ball') {
+        continue;
+      }
+      seen.add(panelId);
       next.push({ panelId: panelId, icon: panels[i].icon, trailing: panels[i].trailing, label: panels[i].label });
     }
     if (next.length === this.sidebarPanelSlots.length &&
@@ -2834,8 +2845,41 @@ struct DesktopWorkspace {
       this.armPluginBootstrapSettle();
       return;
     }
+    if (this.focusedPanelRow && !seen.has(this.focusedPanelRow)) { this.focusedPanelRow = ''; }
+    if (this.hoveredChromeButton.startsWith('panel:') && !seen.has(this.hoveredChromeButton.substring(6))) {
+      this.hoveredChromeButton = '';
+    }
     this.sidebarPanelSlots = next;
     this.armPluginBootstrapSettle();
+  }
+
+  private openPanelDirectory(): void {
+    this.cordisPanelPlugin = '';
+    this.sidebarPanelTarget = '';
+    this.panel = 'plugin-panels';
+  }
+
+  // Capture the data owner, so a queued click from a previous connection cannot navigate the new one.
+  private sidebarPanelAction(id: string, owner?: DesktopWorkspaceData): () => void {
+    return (): void => {
+      if (!this.pageActive || !this.pageVisible || this.switching || this.sidebarRootSlotReady ||
+        owner === undefined || owner !== this.data || !this.hostUrl || !id || desktopSidebarPanelId(id) !== id ||
+        !this.sidebarPanelSlots.some((row: DesktopNativeSidebarPanelSlot): boolean => row.panelId === id)) { return; }
+      if (id === 'plugins') { this.openPlugins(); return; }
+      if (id === 'schedules') { this.panel = 'schedule'; return; }
+      this.cordisPanelPlugin = '';
+      this.sidebarPanelTarget = id;
+      this.panel = 'plugin-panels';
+    };
+  }
+
+  private panelSelected(id: string): void {
+    if (this.panel !== 'plugin-panels' || this.cordisPanelPlugin || !id || desktopSidebarPanelId(id) !== id) { return; }
+    if (this.sidebarPanelTarget !== id) { this.sidebarPanelTarget = id; }
+  }
+
+  private sidebarPanelActive(id: string): boolean {
+    return this.panel === 'plugin-panels' && !this.cordisPanelPlugin && this.sidebarPanelTarget === id;
   }
 
   /** 该槽位当前是否确有第三方注册（只有命中才允许挂投影层）。 */
@@ -3583,6 +3627,7 @@ struct DesktopWorkspace {
     this.subagentAddresses.clear();
     this.attachmentsBySession.clear();
     this.attachments = [];
+    this.workspacePositions.clear();
     this.groups = [];
     this.codingTools = emptyDesktopCodingToolsSnapshot();
     this.visibleGroups = [];
@@ -3656,10 +3701,15 @@ struct DesktopWorkspace {
       }
       const priorPins = new Set<string>(this.pinned);
       const newPins = this.ready ? snapshot.pinned.filter((id: string): boolean => !priorPins.has(id)) : [];
-      this.archivedIds = new Set<string>(snapshot.archivedIds);
+      if (!this.sameArchivedIds(snapshot.archivedIds)) {
+        this.archivedIds = new Set<string>(snapshot.archivedIds);
+      }
       this.pinned = snapshot.pinned;
       this.reconcileStoredLocalResume(snapshot);
-      this.runningSidebarChildren = desktopRunningSidebarChildren(snapshot.sessions, snapshot.unlistedRunning);
+      const running = desktopRunningSidebarChildren(snapshot.sessions, snapshot.unlistedRunning);
+      if (!desktopScheduleTaskCountsEqual(running, this.runningSidebarChildren)) {
+        this.runningSidebarChildren = running;
+      }
       this.collectSidebarAttention();
       const explicitDestination = this.nativeHandoff.length > 0 || this.pendingWorkspaceOpen !== undefined ||
         this.pendingDesktopLaunch !== undefined;
@@ -6369,7 +6419,9 @@ struct DesktopWorkspace {
     const schedule = destination?.schedule;
     const plugin = schedule === undefined ? destination?.plugin : undefined;
     const byMember = new Map<string, DesktopWorkspaceGroup>();
-    this.groups = workspaces.map((row: DesktopWorkspaceRow): DesktopWorkspaceGroup => {
+    this.workspacePositions.clear();
+    this.groups = workspaces.map((row: DesktopWorkspaceRow, index: number): DesktopWorkspaceGroup => {
+      if (row.id && !this.workspacePositions.has(row.id)) { this.workspacePositions.set(row.id, index); }
       const group: DesktopWorkspaceGroup = {
         id: row.id, path: row.path, title: row.title || row.path, storedTitle: row.title, sessions: []
       };
@@ -7602,10 +7654,30 @@ struct DesktopWorkspace {
    */
   private workspaceContainsCurrent(id: string): boolean {
     if (!id) { return false; }
-    const group = this.groups.find((row: DesktopWorkspaceGroup): boolean => row.id === id);
-    if (group === undefined) { return false; }
-    return group.sessions.some((session: SessionListItem): boolean =>
-      session.id === this.sessionId || this.seedRowSelected(session.id));
+    const groups = this.groups;
+    const index = this.workspacePositions.get(id);
+    if (index === undefined || groups[index]?.id !== id || groups[index].sessions.length === 0) { return false; }
+    const selected = this.sessionId;
+    // workbenchSessionId() can publish a retained seed. Preserve the original short circuit.
+    let displayed: string | undefined = undefined;
+    for (const session of groups[index].sessions) {
+      if (session.id === selected) { return true; }
+      if (!session.id) { continue; }
+      if (displayed === undefined) { displayed = this.workbenchSessionId(); }
+      if (session.id === displayed) { return true; }
+    }
+    return false;
+  }
+
+  private sameArchivedIds(ids: string[]): boolean {
+    const current = this.archivedIds;
+    if (ids.length !== current.size) { return false; }
+    let index: number = 0;
+    let equal: boolean = true;
+    current.forEach((id: string): void => {
+      if (ids[index++] !== id) { equal = false; }
+    });
+    return equal;
   }
 
   /** WebUI 标题跑马灯只在行悬停或该行菜单展开时跑（`useHoverMarquee(..., { hold: menuOpen })`）。 */
@@ -9248,7 +9320,7 @@ struct DesktopWorkspace {
   }
 
   private eligibleSidebarSessions(sessions: SessionListItem[]): SessionListItem[] {
-    return sessions.filter((row: SessionListItem): boolean => getString(row.raw, 'origin') !== 'subagent' &&
+    return sessions.filter((row: SessionListItem): boolean => desktopSidebarTopLevel(row) &&
       (!row.blank || row.id === this.sessionId));
   }
 
@@ -13128,6 +13200,7 @@ struct DesktopWorkspace {
    */
   private openCordisPage(session: string, location: DesktopCordisWebLocation): void {
     if (location.requestId.length === 0 && location.pluginId.length > 0) {
+      this.sidebarPanelTarget = '';
       this.cordisPanelPlugin = location.pluginId;
       this.panel = 'plugin-panels';
       return;
@@ -13237,7 +13310,7 @@ struct DesktopWorkspace {
   @Builder
   private IconButton(icon: Resource, label: ResourceStr, action: () => void) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Image(icon).width(16).height(16).supportSvg2(true)
+      Image(icon).width(16).height(16).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary'))
     }
     // WebUI HeaderLeadingControls.module.css:27-31 `.iconButton:hover{background:var(--dsw-alias-interactive-bg-hover)}`。
     .width(28).height(28).borderRadius(8).backgroundColor(this.chromeHoverFill('iconButton'))
@@ -13249,33 +13322,34 @@ struct DesktopWorkspace {
   }
 
   @Builder
-  private SidebarShortcut(icon: Resource, label: ResourceStr, action: () => void, accent: boolean) {
+  private SidebarShortcut(icon: Resource, label: ResourceStr, action: () => void, hoverKey: string) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       // 收起态轨道与插件 / 更多 / 日程共用 18vp 图标；展开态沿用 SidebarIconLabel 的 WebUI 文本节奏。
       this.SidebarIconLabel(icon, label)
     }
     // 设置入口在 WebUI 是 42 高的行（SettingsRoot.module.css:30-52），其余快捷行仍 32。
-    .width('100%').height(accent ? 38 : (this.sidebarCollapsed ? 36 : (label === $r('app.string.desktop_workspace_settings') ? 42 : 32)))
+    .height(this.sidebarCollapsed ? 36 : 32)
     .borderRadius(12)
     // WebUI SidebarRoot.module.css:749-767 `.panelRow`：border-inline 3px 透明 + background-clip:padding-box。
     // ArkUI 没有 background-clip，用 margin 3 让底色真正内缩 3vp，并用 padding 9 把文字左缘保持在 8+3+9=20。
     .width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
     .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
     .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
-    .align(accent || this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-    .backgroundColor(accent ? $r('app.color.workspace_action') : this.chromeHoverFill('sidebarShortcut'))
+    .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
+    .backgroundColor(this.chromeHoverFill(hoverKey))
     .hoverEffect(HoverEffect.None)
     .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.accessibilityLabel(label)).enabled(!this.switching).onClick(action)
-    .onHover((hovered: boolean): void => { this.chromeHover('sidebarShortcut', hovered); })
+    .onHover((hovered: boolean): void => { this.chromeHover(hoverKey, hovered); })
   }
 
   @Builder
   private SidebarIconLabel(icon: Resource, label: ResourceStr) {
-    Row({ space: 8 }) {
+    Row({ space: 6 }) {
       Image(icon).width(this.sidebarCollapsed ? 18 : 16).height(this.sidebarCollapsed ? 18 : 16)
-        .supportSvg2(true).draggable(false).accessibilityLevel('no')
+        .supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')
       if (!this.sidebarCollapsed) {
-        Text(label).fontSize(14).fontFamily(this.typography.textFamily).fontColor($r('sys.color.font_primary'))
+        Text(label).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE).fontFamily(this.typography.textFamily)
+          .fontColor($r('app.color.desktop_surface_label_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
     }
@@ -13289,12 +13363,12 @@ struct DesktopWorkspace {
         Image(this.sidebarCollapsed ? $r('app.media.dsh_sidebar_launcher_chat_regular') :
           $r('app.media.dsh_sidebar_launcher_chat_medium'))
           .key('desktopSidebarNewSessionGlyph').width(this.sidebarCollapsed ? 18 : 14)
-          .height(this.sidebarCollapsed ? 18 : 14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+          .height(this.sidebarCollapsed ? 18 : 14).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')
         if (!this.sidebarCollapsed) {
           // WebUI `.newSessionLabel{white-space:nowrap;max-width:200px;overflow:hidden}`：
           // 单行 + 200 上限，窄侧栏 / 拖动中最坏也只是省略，不会折行。
           Text($r('app.string.desktop_sidebar_new_session_label')).fontSize(14).lineHeight(22)
-            .fontWeight(FontWeight.Medium).fontFamily(this.typography.textFamily).fontColor($r('sys.color.font_primary'))
+            .fontWeight(FontWeight.Medium).fontFamily(this.typography.textFamily).fontColor($r('app.color.desktop_surface_label_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 200 })
         }
       }
@@ -14042,7 +14116,7 @@ struct DesktopWorkspace {
         Row({ space: 6 }) {
           this.SidebarSessionDot(session, archived)
           DesktopSidebarMarquee({
-            text: this.sessionLabel(this.sidebarLiveSession(session)),
+            text: desktopSidebarSessionLabel(this.sidebarLiveSession(session)),
             active: this.sessionTitleMarquee(session.id),
             tone: archived ? $r('app.color.desktop_surface_label_caption') : $r('app.color.desktop_surface_label_primary'),
             textFamily: this.typography.textFamily,
@@ -14071,7 +14145,7 @@ struct DesktopWorkspace {
       .key(this.sidebarRowBodyId(false, session.id)).id(this.sidebarRowBodyId(false, session.id))
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false).focusOnTouch(false)
       .focusBox(desktopFocusBox())
-      .accessibilityText(this.accessibilityLabel(this.sessionLabel(this.sidebarLiveSession(session))))
+      .accessibilityText(this.accessibilityLabel(desktopSidebarSessionLabel(this.sidebarLiveSession(session))))
       .accessibilityDescription(this.sidebarSessionDescription(session, archived))
       .accessibilitySelected(this.sessionId === session.id || this.seedRowSelected(session.id))
       .onFocus((): void => { if (!session.blank) { this.sessionRowFocus(session.id, true); } })
@@ -14152,7 +14226,7 @@ struct DesktopWorkspace {
         .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.workspaceBusy)
         .visibility(this.sessionRowReveal(session, archived).showMenu ? Visibility.Visible : Visibility.None)
         .accessibilityText(desktopWorkspaceActionName(this.menuLabels().sessionActions,
-          this.accessibilityLabel(this.sessionLabel(this.sidebarLiveSession(session)))))
+          this.accessibilityLabel(desktopSidebarSessionLabel(this.sidebarLiveSession(session)))))
         .onFocus((): void => { this.sessionRowFocus(session.id, true); })
         .onBlur((): void => { this.sessionRowFocus(session.id, false); })
         .onHover((hovered: boolean): void => {
@@ -14302,7 +14376,7 @@ struct DesktopWorkspace {
       Image($r('app.media.dsh_workspace_search_outline')).width(this.sidebarCollapsed ? 18 : 14)
         .height(this.sidebarCollapsed ? 18 : 14).supportSvg2(true).accessibilityLevel('no')
         // WebUI WorkspaceBrowser.module.css:78/208：`.sectionHeader`/`.searchExpanded` 图标随 label-tertiary。
-        .colorFilter($r('sys.color.font_tertiary'))
+        .colorFilter($r('app.color.desktop_surface_label_tertiary'))
     }.key('desktopWorkspaceSearchToggle').id('desktopWorkspaceSearchToggle')
       .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
       .padding(0).borderRadius(this.sidebarCollapsed ? 12 : 8).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(this.ready)
@@ -14321,12 +14395,12 @@ struct DesktopWorkspace {
       Image($r('app.media.dsh_workspace_search_outline')).width(11).height(11)
         .supportSvg2(true).accessibilityLevel('no')
         // WebUI WorkspaceBrowser.module.css:208/252/262-264：字段图标与占位 label-tertiary，输入字 label-primary。
-        .colorFilter($r('sys.color.font_tertiary'))
+        .colorFilter($r('app.color.desktop_surface_label_tertiary'))
       TextInput({ text: this.query, placeholder: $r('app.string.desktop_workspace_search_placeholder') })
         // WebUI WorkspaceBrowser.module.css:241-260 `.searchInput{font-size:13;line-height:18}`。
         .key('desktopWorkspaceSearch').id('desktopWorkspaceSearch').height(28).layoutWeight(1).fontSize(13).maxLength(500)
         .padding(0).backgroundColor(Color.Transparent)
-        .fontColor($r('sys.color.font_primary')).placeholderColor($r('sys.color.font_tertiary'))
+        .fontColor($r('app.color.desktop_surface_label_primary')).placeholderColor($r('app.color.desktop_surface_label_tertiary'))
         .accessibilityText($r('app.string.desktop_workspace_search_placeholder'))
         .onChange((value: string): void => { this.query = desktopWorkspaceSearchQuery(value); })
         .onBlur((): void => { if (this.searchOpen && !this.query.trim()) { this.closeSearch(); } })
@@ -14340,11 +14414,14 @@ struct DesktopWorkspace {
         })
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_workspace_search_clear')).width(14).height(14)
-          .supportSvg2(true).accessibilityLevel('no')
+          .supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_secondary')).accessibilityLevel('no')
       // WebUI WorkspaceBrowser.module.css:266-279 `.clearButton{24×24}`。
       }.key('desktopWorkspaceSearchClear').width(24).height(24).padding(0).borderRadius(8).focusOnTouch(false)
         .focusBox(desktopFocusBox())
-        .accessibilityText($r('app.string.desktop_workspace_search_clear')).onClick((): void => { this.closeSearch(); }).hoverEffect(HoverEffect.Auto)
+        .accessibilityText($r('app.string.desktop_workspace_search_clear')).onClick((): void => { this.closeSearch(); })
+        .backgroundColor(this.chromeHoverFill('clearSearch')).hoverEffect(HoverEffect.None)
+        .onHover((over: boolean): void => { this.chromeHover('clearSearch', over); })
+        .onDisAppear((): void => { this.chromeHover('clearSearch', false); })
     }
     // WebUI WorkspaceBrowser.module.css:200-209 `.searchExpanded{height:32; padding:0 4px 0 0;
     // border:0.5px solid border-l4; border-radius:var(--dsw-radius-md)}` + `:has(.searchExpanded){gap:0}`。
@@ -14359,37 +14436,38 @@ struct DesktopWorkspace {
     if (this.searchOpen) {
       // WebUI WorkspaceBrowser.module.css:66-79 `.sectionHeader` 恒 36 高（`--workspace-toolbar-height`）、
       // `align-items:center`，收起的搜索钮与展开的 32 高 `.searchExpanded` 都在同一 36 高 header 内居中
-      // （关闭态 :12072 同为 h36 + margin-top 14）；不再直接渲染 32 高字段，避免列表上移 4vp。
+      // （关闭态 :12072 同为 h36 + margin-top 8）；不再直接渲染 32 高字段，避免列表上移 4vp。
       Row() {
         this.WorkspaceSearchField()
       }
-      .width('100%').height(36).margin({ top: 14 }).alignItems(VerticalAlign.Center)
+      .width('100%').height(36).margin({ top: 8 }).alignItems(VerticalAlign.Center)
     } else {
       // WebUI WorkspaceBrowser.module.css:66-79 `.sectionHeader{gap:4px}`、:93-110 标题不另设色，
       // 由 :78 的 label-tertiary 承担；:140-145 `.headerActions{gap:4px}`。
       Row({ space: 4 }) {
         Text(this.sidebarGrouping === DesktopSessionGrouping.FLAT ? $r('app.string.desktop_sidebar_sessions') :
           $r('app.string.desktop_experiment_workspaces'))
-          .fontSize(14).fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
+          .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_tertiary')).layoutWeight(1)
+        this.WorkspaceSearchButton()
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_sliders_two_outline')).width(16).height(16)
-            .supportSvg2(true).accessibilityLevel('no')
+            .supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
         }.key('desktopWorkspaceArchiveFilter').width(28).height(28).padding(0).borderRadius(8)
           .backgroundColor(this.chromeHoverFill('workspaceFilter')).hoverEffect(HoverEffect.None)
           .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText($r('app.string.desktop_dock_view_options')).enabled(this.ready)
           .onHover((hovered: boolean): void => { this.chromeHover('workspaceFilter', hovered); })
           .bindMenu(this.SidebarViewMenu, desktopMenuOptions(Placement.BottomRight))
-        this.WorkspaceSearchButton()
         Row() {
           this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),
             (): void => { this.requestWorkspaceAdd(); })
         }.width(28).height(28).enabled(this.directoryAccessGranted || this.externalDirectoryAvailable())
           .visibility(this.directoryAccessGranted || this.externalDirectoryAvailable() ? Visibility.Visible : Visibility.Hidden)
       }
-      .width('100%').height(36).padding({ left: 12 }).margin({ top: 14 })
+      .width('100%').height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })
     }
     if (this.ready && this.query.trim().length > 0) {
       DesktopWorkspaceSearchResults({ host: this.data?.actions, query: this.query, sessions: this.sessionSummaries,
+        hoverPointer: this.hoverPointer, keyboardModality: this.keyboardModality,
         groups: this.groups, archiveFilter: this.archiveFilter, archivedIds: Array.from(this.archivedIds),
         selectedId: this.panel === 'session' ? this.sessionId : '',
         pendingStates: this.sidebarPending, runningChildren: this.runningSidebarChildren, unreadStates: this.unreadSessions,
@@ -14439,7 +14517,7 @@ struct DesktopWorkspace {
           .fontSize(13).fontColor($r('sys.color.font_secondary'))
         if (this.error && this.hostUrl) {
           this.SidebarShortcut($r('app.media.dsh_browser_refresh_outline'), $r('app.string.desktop_experiment_retry'),
-            (): void => this.onHostChanged(), false)
+            (): void => this.onHostChanged(), 'navRetry')
         }
       }
     }
@@ -14624,7 +14702,7 @@ struct DesktopWorkspace {
           this.SidebarNewSession()
         } else if (slotId === 'sidebar.settings') {
           this.SidebarShortcut($r('app.media.dsh_settings_trigger'), $r('app.string.desktop_workspace_settings'),
-            (): void => { this.openSettings(); }, false)
+            (): void => { this.openSettings(); }, 'navSettings')
         } else if (slotId === 'sidebar.workspaces') {
           Column({ space: 2 }) {
             this.WorkspaceTree()
@@ -14686,33 +14764,45 @@ struct DesktopWorkspace {
    */
   @Builder
   private SidebarPanelSlotRows() {
-    Column({ space: 0 }) {
+    Column({ space: this.sidebarCollapsed ? 12 : 2 }) {
       ForEach(this.sidebarPanelSlots, (panel: DesktopNativeSidebarPanelSlot): void => {
-        Row({ space: 6 }) {
-          if (panel.icon && this.sidebarPanelSlotHit('sidebar.panel.icon', panel.panelId)) {
-            DesktopSidebarSlotMount({ launchUrl: this.hostUrl, slotId: 'sidebar.panel.icon',
-              slotPanelId: panel.panelId, compact: true, widthVp: 20 })
-          }
-          if (!this.sidebarCollapsed) {
-            Text(panel.label).layoutWeight(1).maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontSize(14).fontColor($r('sys.color.font_primary'))
-          }
-          if (panel.trailing && this.sidebarPanelSlotHit('sidebar.panel.trailing', panel.panelId)) {
-            DesktopSidebarSlotMount({ launchUrl: this.hostUrl, slotId: 'sidebar.panel.trailing',
-              slotPanelId: panel.panelId, compact: true, widthVp: 20 })
-          }
-        }
-        .width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
-        .height(this.sidebarCollapsed ? 36 : 32)
-        .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
-        .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
-        .alignItems(VerticalAlign.Center)
-        .justifyContent(this.sidebarCollapsed ? FlexAlign.Center : FlexAlign.Start)
-        .borderRadius(12).clip(true)
-        .accessibilityText(panel.label)
-        .onClick((): void => { this.panel = 'plugin-panels'; })
-      }, (panel: DesktopNativeSidebarPanelSlot): string => panel.panelId)
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Row({ space: 6 }) {
+            if (panel.icon && this.sidebarPanelSlotHit('sidebar.panel.icon', panel.panelId)) {
+              DesktopSidebarSlotMount({ launchUrl: this.hostUrl, slotId: 'sidebar.panel.icon',
+                slotPanelId: panel.panelId, compact: true, widthVp: this.sidebarCollapsed ? 18 : 16 })
+            } else if (panel.panelId === 'dshm-device-control' || panel.panelId === 'dshm-floating-ball') {
+              // Glyphs from the two built-in DSHM panel registrations. No icon WebView is needed.
+              Text(panel.panelId === 'dshm-device-control' ? '◎' : '◉').fontSize(this.sidebarCollapsed ? 18 : 16)
+                .width(this.sidebarCollapsed ? 18 : 16).textAlign(TextAlign.Center).accessibilityLevel('no')
+                .fontColor($r('app.color.desktop_surface_label_primary'))
+            }
+            if (!this.sidebarCollapsed) {
+              Text(panel.label).layoutWeight(1).maxLines(1).fontFamily(this.typography.textFamily)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).fontSize(Fs.SECONDARY)
+                .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontColor($r('app.color.desktop_surface_label_primary'))
+            }
+            if (panel.trailing && this.sidebarPanelSlotHit('sidebar.panel.trailing', panel.panelId)) {
+              DesktopSidebarSlotMount({ launchUrl: this.hostUrl, slotId: 'sidebar.panel.trailing',
+                slotPanelId: panel.panelId, compact: true, widthVp: 20 })
+            }
+          }.width('100%').alignItems(VerticalAlign.Center)
+            .justifyContent(this.sidebarCollapsed ? FlexAlign.Center : FlexAlign.Start)
+        }.width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
+          .height(this.sidebarCollapsed ? 36 : 32)
+          .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
+          .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
+          .borderRadius(Radius.M).clip(true).hoverEffect(HoverEffect.None)
+          .backgroundColor(this.sidebarPanelActive(panel.panelId) || (this.keyboardModality && this.focusedPanelRow === panel.panelId) ?
+            $r('app.color.desktop_surface_hover') : this.chromeHoverFill('panel:' + panel.panelId))
+          .onHover((over: boolean): void => { this.chromeHover('panel:' + panel.panelId, over); })
+          .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.switching)
+          .onFocus((): void => { this.focusedPanelRow = panel.panelId; })
+          .onBlur((): void => { if (this.focusedPanelRow === panel.panelId) { this.focusedPanelRow = ''; } })
+          .accessibilityText(panel.label).accessibilitySelected(this.sidebarPanelActive(panel.panelId))
+          .onClick(this.sidebarPanelAction(panel.panelId, this.data))
+      }, (panel: DesktopNativeSidebarPanelSlot): string =>
+        JSON.stringify([panel.panelId, panel.label, panel.icon ? '1' : '0', panel.trailing ? '1' : '0']))
     }.width('100%')
   }
 
@@ -14722,86 +14812,73 @@ struct DesktopWorkspace {
     // 淡出 / 淡入与轨道入场位移，所以 opacity 不会把侧栏底色一起淡掉，translate 也不会撑宽布局。
     Column() {
       Column({ space: this.sidebarCollapsed ? 12 : 2 }) {
-        // WebUI Windows 档 SidebarRoot.module.css:46-50 `.logoRow{height:40px}`、:76-78 品牌名 400、
-        // :293-299 `.brandIdentity{gap:5px}`（字号 18/24 见 :308-318）。
-        Row({ space: 5 }) {
-          if (!this.sidebarCollapsed) {
-            // 原版 `sidebar.brand.mark` 有第三方注册时，优先露出原版锚点内容；否则保持原生图标。
-            if (this.sidebarSlotHit('sidebar.brand.mark')) {
-              Column() { this.SidebarSlotProjection('sidebar.brand.mark', true, false) }.width(24)
-            } else {
-              Image($r('app.media.logo_dark')).width(24).height(24).objectFit(ImageFit.Contain)
+        // SidebarRoot on HarmonyOS has no Windows title bar. WebBrand controls the wordmark.
+        Column({ space: this.sidebarCollapsed ? 12 : 0 }) {
+          Row({ space: 8 }) {
+            if (!this.sidebarCollapsed) {
+              // 原版 `sidebar.brand.mark` 有第三方注册时，优先露出原版锚点内容；否则保持原生图标。
+              if (this.sidebarSlotHit('sidebar.brand.mark')) {
+                Column() { this.SidebarSlotProjection('sidebar.brand.mark', true, false) }.width(24)
+              } else {
+                Image($r('app.media.logo_dark')).width(24).height(24).objectFit(ImageFit.Contain)
+              }
+              // 原版 `sidebar.brand.name` 有第三方注册时同理：内容与原版 DOM 原位一致。
+              if (this.sidebarSlotHit('sidebar.brand.name')) {
+                Column() { this.SidebarSlotProjection('sidebar.brand.name', true, false) }.layoutWeight(1)
+              } else {
+                Text($r('app.string.EntryAbility_label')).fontSize(Fs.SUBHEAD).fontWeight(650).lineHeight(Fs.SUBHEAD).letterSpacing(0.4)
+                  .fontColor($r('app.color.desktop_surface_label_primary')).layoutWeight(1)
+              }
             }
-            // 原版 `sidebar.brand.name` 有第三方注册时同理：内容与原版 DOM 原位一致。
-            if (this.sidebarSlotHit('sidebar.brand.name')) {
-              Column() { this.SidebarSlotProjection('sidebar.brand.name', true, false) }.layoutWeight(1)
-            } else {
-              // WebUI 侧栏品牌名 18/24/400、字距 0.04em（SidebarRoot.module.css:308-318、:76-78）。
-              Text($r('app.string.EntryAbility_label')).fontSize(18).fontWeight(400).lineHeight(24).letterSpacing(0.72)
-                .fontColor($r('sys.color.font_primary')).layoutWeight(1)
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              // WebUI SidebarRoot.module.css:380-386 收起态 36×36 / radius-md(12)；:412-414 收起态图标 label-primary；
+              // 展开态对照 :351-365 28×28 / radius-sm(8) / label-secondary。
+              Image($r('app.media.sidebar_toggle')).width(16).height(16)
+                .colorFilter(this.sidebarCollapsed ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
+                .accessibilityLevel('no')
             }
+            .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
+            .borderRadius(this.sidebarCollapsed ? 12 : 8)
+            // WebUI 侧栏折叠钮的 hover 是 `interactive-bg-hover` 的薄纱（SidebarRoot.module.css:367-371），
+            // 不是系统灰高亮；收起/展开两档同一套 wash。
+            .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false).focusBox(desktopFocusBox())
+            .onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })
+            .accessibilityText(this.sidebarCollapsed ? $r('app.string.desktop_experiment_expand_sidebar') :
+              $r('app.string.desktop_experiment_collapse_sidebar'))
+            .onClick((): void => { this.toggleSidebar(); }).hoverEffect(HoverEffect.None)
           }
-          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            // WebUI SidebarRoot.module.css:380-386 收起态 36×36 / radius-md(12)；:412-414 收起态图标 label-primary；
-            // 展开态对照 :351-365 28×28 / radius-sm(8) / label-secondary。
-            Image($r('app.media.sidebar_toggle')).width(16).height(16)
-              .colorFilter(this.sidebarCollapsed ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-              .accessibilityLevel('no')
+          .width('100%').height(this.sidebarCollapsed ? 36 : 60).padding({ left: this.sidebarCollapsed ? 0 : 8 })
+          .justifyContent(this.sidebarCollapsed ? FlexAlign.Center : FlexAlign.Start)
+          .alignItems(this.sidebarCollapsed ? VerticalAlign.Top : VerticalAlign.Center)
+          // 原版 `sidebar.toggle.badge`：只有第三方注册时才露出，未注册不占位、不遮挡折叠钮。
+          if (this.sidebarSlotHit('sidebar.toggle.badge')) {
+            this.SidebarSlotProjection('sidebar.toggle.badge', true, false)
           }
-          .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
-          .borderRadius(this.sidebarCollapsed ? 12 : 8)
-          // WebUI 侧栏折叠钮的 hover 是 `interactive-bg-hover` 的薄纱（SidebarRoot.module.css:367-371），
-          // 不是系统灰高亮；收起/展开两档同一套 wash。
-          .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false).focusBox(desktopFocusBox())
-          .onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })
-          .accessibilityText(this.sidebarCollapsed ? $r('app.string.desktop_experiment_expand_sidebar') :
-            $r('app.string.desktop_experiment_collapse_sidebar'))
-          .onClick((): void => { this.toggleSidebar(); }).hoverEffect(HoverEffect.None)
-        }
-        .width('100%').height(this.sidebarCollapsed ? 36 : 40).padding({ left: this.sidebarCollapsed ? 0 : 8 })
-        .justifyContent(this.sidebarCollapsed ? FlexAlign.Center : FlexAlign.Start)
-        .alignItems(this.sidebarCollapsed ? VerticalAlign.Top : VerticalAlign.Center)
-        // 原版 `sidebar.toggle.badge`：只有第三方注册时才露出，未注册不占位、不遮挡折叠钮。
-        if (this.sidebarSlotHit('sidebar.toggle.badge')) {
-          this.SidebarSlotProjection('sidebar.toggle.badge', true, false)
-        }
-        // WebUI `.newSessionRow{margin:0 4px 6px}` + 顶部 6px；Column 自带 2vp 间距，补 2/4vp 的 Blank。
-        if (!this.sidebarCollapsed) { Blank().height(2) }
-        // 真实投影量出高度才接管新建会话行。
-        if (this.sidebarSlotHit('sidebar.session.action')) {
-          this.SidebarSlotProjection('sidebar.session.action', false, false)
-        } else {
-          this.SidebarNewSession()
-        }
-        if (!this.sidebarCollapsed) { Blank().height(4) }
-        // 原版全局面板清单（`sidebar.panellist` / `sidebar.panellist.trailing`）命中时，
-        // 在原生插件入口旁边露出原版注册内容；未命中时这两块完全不实例化。
-        // 面板行清单优先：快照给了真实面板行时逐行挂图标 / 尾部，**不再**叠加 panellist 总投影
-        // （两份同时存在会互相盖住）。清单为空时保持既有总投影行为，逐字不变。
-        if (this.sidebarPanelSlots.length > 0) {
-          this.SidebarPanelSlotRows()
-          this.SidebarPluginLauncher()
-        } else {
-          // 待探测的可选项与相邻稳定节点（插件入口）同处一个**无行距**容器：
-          // 空槽位根高度 0、不补间距，容器高度恒等于插件入口高度，侧栏与没有这块投影时逐像素一致；
-          // 只有实测到真实内容后，投影才撑开并补出这 2vp 行距。这是根治探测条参与
-          // Column(space:2) 布局（空态额外 +2 间距 +1 探测条 = +6px）的唯一正确落点，不硬减像素。
-          Column({ space: 0 }) {
+          // newSessionRow 6vp + scrollRegion 4vp + scrollArea 8vp includes the parent’s 2vp gap.
+          // 真实投影量出高度才接管新建会话行。
+          if (this.sidebarSlotHit('sidebar.session.action')) {
+            this.SidebarSlotProjection('sidebar.session.action', false, false)
+          } else {
+            this.SidebarNewSession()
+          }
+        }.width('100%').margin({ bottom: this.sidebarCollapsed ? 0 : 16 })
+        // Panel actions are independent of the per-row icon and trailing projections.
+        // Keep optional probes next to the launcher without contributing layout space until measured.
+        Column({ space: 0 }) {
+          if (!this.sidebarPanelSlots.some((panel: DesktopNativeSidebarPanelSlot): boolean => panel.icon || panel.trailing)) {
             if (this.sidebarSlotHit('sidebar.panellist')) {
               this.SidebarSlotProjection('sidebar.panellist', this.sidebarCollapsed, true)
             }
             if (this.sidebarSlotHit('sidebar.panellist.trailing')) {
               this.SidebarSlotProjection('sidebar.panellist.trailing', this.sidebarCollapsed, true)
             }
-            // 原版 `sidebar.panellist.actions`：面板清单「更多操作」菜单的正文槽（ui-entry-customization
-            // 的 `EntryMenuContent` 注册在这里）。它只在原版菜单打开时才有实测高度，关着时投影层为 0，
-            // 不遮挡原生清单；未注册时连组件都不实例化。
-            if (this.sidebarSlotHit('sidebar.panellist.actions')) {
-              this.SidebarSlotProjection('sidebar.panellist.actions', this.sidebarCollapsed, true)
-            }
-            this.SidebarPluginLauncher()
-          }.width('100%')
-        }
+          }
+          if (this.sidebarSlotHit('sidebar.panellist.actions')) {
+            this.SidebarSlotProjection('sidebar.panellist.actions', this.sidebarCollapsed, true)
+          }
+          this.SidebarPluginLauncher()
+        }.width('100%')
+        if (this.sidebarPanelSlots.length > 0) { this.SidebarPanelSlotRows() }
         // 插件自己注册的 WebUI 主面板入口：原生主区承载，仍是 ArkTS 外壳 + 同源沙箱页。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.SidebarIconLabel($r('app.media.dsh_sidebar_panel_outline'), $r('app.string.desktop_experiment_plugin_panels'))
@@ -14811,12 +14888,12 @@ struct DesktopWorkspace {
           .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
           .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
           .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-          .backgroundColor(this.panel === 'plugin-panels' ? $r('app.color.desktop_surface_hover') :
+          .backgroundColor(this.sidebarPanelActive('') ? $r('app.color.desktop_surface_hover') :
             this.chromeHoverFill('navPluginPanels'))
           .hoverEffect(HoverEffect.None)
           .accessibilityText($r('app.string.desktop_experiment_plugin_panels'))
-          .accessibilitySelected(this.panel === 'plugin-panels')
-          .enabled(!this.switching).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => { this.panel = 'plugin-panels'; })
+          .accessibilitySelected(this.sidebarPanelActive(''))
+          .enabled(!this.switching).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => { this.openPanelDirectory(); })
           .onHover((hovered: boolean): void => { this.chromeHover('navPluginPanels', hovered); })
         if (this.scheduleLauncherPinned) { this.SidebarScheduleLauncher() }
         if (this.sidebarSlotHit('sidebar.settings')) {
@@ -14824,7 +14901,7 @@ struct DesktopWorkspace {
           this.SidebarSlotProjection('sidebar.settings', this.sidebarCollapsed, false)
         } else {
           this.SidebarShortcut($r('app.media.dsh_settings_trigger'), $r('app.string.desktop_workspace_settings'),
-            (): void => { this.openSettings(); }, false)
+            (): void => { this.openSettings(); }, 'navSettings')
         }
         this.SidebarPanelMenu()
         if (!this.sidebarCollapsed) {
@@ -17066,7 +17143,8 @@ struct DesktopWorkspace {
                 // 注册成 main 面板，`cordisPlugin` 精确定向到该面板，不并入 tool-node seat 子树。
                 DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL,
                   onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory(),
-                  cordisPlugin: this.cordisPanelPlugin,
+                  cordisPlugin: this.cordisPanelPlugin, requestedPanelId: this.sidebarPanelTarget,
+                  onMainPanelSelected: (id: string): void => { this.panelSelected(id); },
                   pluginEpoch: this.skinPluginManagerEpoch,
                   compact: this.workbenchWidth < 768,
                   onClose: (): void => { this.panel = 'session'; } })

@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "desktop_sidebar_session_untitled", "value": "Untitled" },
     { "name": "desktop_sidebar_new_session_label", "value": "New Session" },
     { "name": "desktop_sidebar_schedule_pin", "value": "Pin %s to sidebar" },
     { "name": "desktop_sidebar_schedule_unpin", "value": "Unpin %s from sidebar" }

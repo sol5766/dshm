@@ -17152,50 +17152,71 @@ function sidebarPanelThirdPartyIds(ctx, slotId) {
 	return ids;
 }
 
+const SIDEBAR_DSHM_MODULE = '@deepseek-ai/dshm-remote-pc-entry';
+const SIDEBAR_DSHM_PANELS = new Set(['dshm-device-control', 'dshm-floating-ball']);
+
 /**
- * 原生面板**逐行投影**清单：`sidebarPanelSlots: [{panelId, icon, trailing, label}]`。
- *
- * 原版 `SidebarRoot`（`SidebarRoot.tsx:87/94`）在**每个**面板行里各调一次
- * `renderFactorySlot('sidebar.panel.icon', { id })` / `('sidebar.panel.trailing', { id })`，
- * 页面上因此有 N 份同名工厂锚点（官方面板行也各有一份）。所以投影只能**按真实面板 id
- * 逐行**带回，不能整列当一个锚点：
- *   · `icon`     —— 该面板 id 在 `sidebar.panellist` 里有第三方子内容；
- *   · `trailing` —— 该面板 id 在 `sidebar.panellist.trailing` 里有第三方子内容；
- *   · `label`    —— 该面板在原版台账里的真实行标签（`sidebarPanelLabelOf` 现读，locale
- *     thunk 现解一次），原生用它按 `button[aria-label]` 精确锁行。
- *
- * 【限有效项】面板 id 必须真实可用；label 取不到的面板永远锚不上行，宁可不报也不造空标签。
- * 【按 id 去重】同一面板在两个来源都有内容时只出一行，`icon`/`trailing` 同时为 true。
- * 【无第三方不替换】两个来源都没有第三方子内容 ⇒ 空数组，原生不挂任何面板行投影，原版
- * `SidebarRoot` 的官方面板行原样保留，绝不做"官方替换"。
- * 【根 sidebar 接管】第三方整体接管根 `sidebar` 槽时整列是第三方组件、原版面板行不存在，
- * 此时只回传 `sidebarSlots`（含 `sidebar`），不回传面板行清单，免得按行锚定到别人的 DOM。
- *
- * @param ctx - 客户端根上下文。
- * @returns 面板行投影清单（按台账顺序，按 panelId 去重，永不为 null）。
+ * Keep only active winners for the two native DSHM launchers. An inspection
+ * ledger can contain disabled or shadowed registrations and cannot grant them.
+ */
+function sidebarDshmMainKeys(ctx) {
+	const keys = new Set();
+	try {
+		const conflicts = new Set();
+		for (const entry of ctx.slots.entriesOfSlot(MAIN_SLOT)) {
+			const key = entry?.options?.key;
+			if (!SIDEBAR_DSHM_PANELS.has(key)) continue;
+			if (entry.module !== SIDEBAR_DSHM_MODULE || keys.has(key)) conflicts.add(key);
+			else keys.add(key);
+		}
+		for (const key of conflicts) keys.delete(key);
+	} catch (_) { keys.clear(); }
+	return keys;
+}
+
+/**
+ * Re-read the live panel list once per settings snapshot, including labels
+ * and late registrations. No new subscription, WebView, or extra polling.
+ * Only third-party contributions can cause icon or trailing projections.
  */
 function readSidebarPanelSlots(ctx) {
-	const panels = [];
-	if (ctx === null || ctx === undefined || !ctx.slots) return panels;
-	if (readSidebarSlotRegistrations(ctx, SIDEBAR_ROOT_SLOT).length > 0) return panels;
-	const iconIds = sidebarPanelThirdPartyIds(ctx, sidebarPanelFactorySource('sidebar.panel.icon'));
+	if (!ctx?.slots || readSidebarSlotRegistrations(ctx, SIDEBAR_ROOT_SLOT).length > 0) return [];
+	let rows;
+	let winners = false;
+	try {
+		rows = ctx.slots.entriesOfSlot(PANEL_LIST_SLOT);
+		winners = Array.isArray(rows);
+	} catch (_) { /* Older ledgers still expose third-party contributions. */ }
+	if (!winners) rows = liveEntries(ctx, PANEL_LIST_SLOT);
 	const trailingIds = sidebarPanelThirdPartyIds(ctx, sidebarPanelFactorySource('sidebar.panel.trailing'));
-	const seen = new Set();
-	for (const panelId of iconIds) {
-		if (seen.has(panelId)) continue;
-		seen.add(panelId);
-		const label = sidebarPanelLabelOf(ctx, panelId);
-		if (label.length === 0) continue;
-		panels.push({ panelId: panelId, icon: true, trailing: trailingIds.has(panelId), label: label });
+	const candidates = new Map();
+	let mainKeys;
+	for (const entry of rows) {
+		const options = entry?.options;
+		const id = typeof options?.id === 'string' ? options.id : options?.key;
+		if (!sidebarPanelIdUsable(id) || id !== id.trim()) continue;
+		if (candidates.has(id)) {
+			if (SIDEBAR_DSHM_PANELS.has(id)) candidates.set(id, null);
+			continue;
+		}
+		if (SIDEBAR_DSHM_PANELS.has(id)) {
+			if (!winners || options.id !== id || entry.module !== SIDEBAR_DSHM_MODULE) {
+				candidates.set(id, null);
+				continue;
+			}
+			mainKeys ??= sidebarDshmMainKeys(ctx);
+			if (!mainKeys.has(id)) continue;
+		}
+		const icon = !sidebarListEntryStock(entry, SIDEBAR_SLOT_OWNERS[PANEL_LIST_SLOT]);
+		const trailing = trailingIds.has(id);
+		if (!icon && !trailing && !SIDEBAR_DSHM_PANELS.has(id)) continue;
+		const label = SIDEBAR_DSHM_PANELS.has(id) ? resolveLabel(entry).trim() : sidebarPanelRowLabel(entry);
+		if (!label) continue;
+		candidates.set(id, { order: Number.isFinite(options.order) ? options.order : 0,
+			row: { panelId: id, icon, trailing, label } });
 	}
-	for (const panelId of trailingIds) {
-		if (seen.has(panelId)) continue;
-		seen.add(panelId);
-		const label = sidebarPanelLabelOf(ctx, panelId);
-		if (label.length === 0) continue;
-		panels.push({ panelId: panelId, icon: false, trailing: true, label: label });
-	}
-	return panels;
+	return Array.from(candidates.values()).filter(Boolean)
+		.sort((a, b) => a.order - b.order).map(item => item.row);
 }
 
 /**

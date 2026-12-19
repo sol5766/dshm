@@ -76,23 +76,23 @@ export function judge(t) {
     const toggle = slice(src, 'private WorkspaceSearchButton() {', ['private WorkspaceSearchField() {']);
     need(toggle !== undefined, '✗ workspace：找不到 WorkspaceSearchButton');
     if (toggle !== undefined) {
-      need(toggle.includes('.colorFilter($r(\'sys.color.font_tertiary\'))'),
+      need(toggle.includes('.colorFilter($r(\'app.color.desktop_surface_label_tertiary\'))'),
         '✗ workspace：折叠态搜索图标未着色 label-tertiary（WorkspaceBrowser .sectionHeader）');
     }
     const field = slice(src, 'private WorkspaceSearchField() {', ['private WorkspaceTree() {']);
     need(field !== undefined, '✗ workspace：找不到 WorkspaceSearchField');
     if (field !== undefined) {
-      need(field.includes('.colorFilter($r(\'sys.color.font_tertiary\'))'),
+      need(field.includes('.colorFilter($r(\'app.color.desktop_surface_label_tertiary\'))'),
         '✗ workspace：展开搜索放大镜未着色 label-tertiary（WorkspaceBrowser .searchExpanded）');
-      need(field.includes('.fontColor($r(\'sys.color.font_primary\'))'),
+      need(field.includes('.fontColor($r(\'app.color.desktop_surface_label_primary\'))'),
         '✗ workspace：搜索输入字未绑定 label-primary（WorkspaceBrowser .searchInput）');
-      need(field.includes('.placeholderColor($r(\'sys.color.font_tertiary\'))'),
+      need(field.includes('.placeholderColor($r(\'app.color.desktop_surface_label_tertiary\'))'),
         '✗ workspace：搜索占位未绑定 label-tertiary（WorkspaceBrowser ::placeholder）');
       need(field.includes(".width('100%').height(32).padding({ left: 9, right: 4 }).borderRadius(12)"),
         '✗ workspace：R19 32 高展开字段几何回退');
     }
     const tree = slice(src, 'private WorkspaceTree() {', ['if (this.ready && this.query.trim().length > 0) {']);
-    need(tree !== undefined && tree.includes(".width('100%').height(36).margin({ top: 14 }).alignItems(VerticalAlign.Center)"),
+    need(tree !== undefined && tree.includes(".width('100%').height(36).margin({ top: 8 }).alignItems(VerticalAlign.Center)"),
       '✗ workspace：R19 36 高搜索 header 包裹回退');
   }
 
@@ -186,12 +186,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         ".onHover((hovered: boolean): void => {\n              if (hovered) { this.hoveredPluginViewTab = 'native'; }",
         /HoverEffect\.None/],
       ['Workspace 折叠搜索图标丢 colorFilter', workspace,
-        ".height(this.sidebarCollapsed ? 18 : 14).supportSvg2(true).accessibilityLevel('no')\n        // WebUI WorkspaceBrowser.module.css:78/208：`.sectionHeader`/`.searchExpanded` 图标随 label-tertiary。\n        .colorFilter($r('sys.color.font_tertiary'))",
+        ".height(this.sidebarCollapsed ? 18 : 14).supportSvg2(true).accessibilityLevel('no')\n        // WebUI WorkspaceBrowser.module.css:78/208：`.sectionHeader`/`.searchExpanded` 图标随 label-tertiary。\n        .colorFilter($r('app.color.desktop_surface_label_tertiary'))",
         ".height(this.sidebarCollapsed ? 18 : 14).supportSvg2(true).accessibilityLevel('no')",
         /折叠态搜索图标/],
       ['Workspace 搜索占位丢 token', workspace,
-        ".fontColor($r('sys.color.font_primary')).placeholderColor($r('sys.color.font_tertiary'))",
-        ".fontColor($r('sys.color.font_primary'))",
+        ".fontColor($r('app.color.desktop_surface_label_primary')).placeholderColor($r('app.color.desktop_surface_label_tertiary'))",
+        ".fontColor($r('app.color.desktop_surface_label_primary'))",
         /搜索占位未绑定/],
       ['CloudSync 登录钮丢 primary 反色', cloud,
         ".backgroundColor(this.signInHovered && !this.loginBusy ?\n          $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))\n        .fontColor($r('app.color.desktop_surface_label_primary_foreground'))",

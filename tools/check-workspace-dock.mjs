@@ -344,9 +344,13 @@ function selfTest(sources) {
     ['标题渐隐层活动态底色回退', () => mutate(sources, 'workspace',
       "if (this.rightDock.panes[index]?.active === tabId) { return $r('app.color.desktop_dock_tab_active'); }",
       "if (this.rightDock.panes[index]?.active === tabId) { return $r('app.color.start_window_background'); }")],
-    ['激活 chip 字色回退 secondary', () => mutate(sources, 'workspace',
-      "$r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
-      "$r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_secondary'))")],
+    ['激活 chip 字色回退 secondary', () => {
+      const title = sliceUntil(sources.workspace, 'Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN',
+        ['}.overlay(this.DockTabTitleFade(']);
+      const changed = title.replace('app.color.desktop_surface_label_primary', 'app.color.desktop_surface_label_secondary');
+      assert.notEqual(changed, title, '找不到 DockTab 标题激活色');
+      return mutate(sources, 'workspace', title, changed);
+    }],
     ['偏好恢复放行超过两栏', () => mutate(sources, 'preference',
       'if (rows.length > 2) { return layout; }', 'if (rows.length > 4) { return layout; }')],
     ['分栏模型放行超过两栏', () => mutate(sources, 'dock',

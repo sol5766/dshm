@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "desktop_sidebar_session_untitled", "value": "未命名" },
     { "name": "desktop_sidebar_new_session_label", "value": "新会话" },
     { "name": "desktop_sidebar_schedule_pin", "value": "将%s固定到侧边栏" },
     { "name": "desktop_sidebar_schedule_unpin", "value": "从侧边栏取消固定%s" }

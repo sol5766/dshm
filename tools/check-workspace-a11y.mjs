@@ -186,7 +186,7 @@ export function judge(src) {
       `${FILES.workspace}：工作区行键盘上下文入口回退`);
 
     const sessionBody = slice(ws, '.key(this.sidebarRowBodyId(false, session.id)).id(this.sidebarRowBodyId(false, session.id))', ['if (this.sessionRowActionSlotReady']);
-    need('B', sessionBody.includes('.accessibilityText(this.accessibilityLabel(this.sessionLabel(this.sidebarLiveSession(session))))') &&
+    need('B', sessionBody.includes('.accessibilityText(this.accessibilityLabel(desktopSidebarSessionLabel(this.sidebarLiveSession(session))))') &&
       sessionBody.includes('.accessibilityDescription(this.sidebarSessionDescription(session, archived))') &&
       sessionBody.includes('.accessibilitySelected(this.sessionId === session.id || this.seedRowSelected(session.id))'),
       `${FILES.workspace}：会话行可访问名/描述/选中态回退`);

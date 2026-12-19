@@ -151,12 +151,12 @@ export function judge(t) {
     if (tree !== undefined) {
       need(tree.includes('if (this.searchOpen) {\n      // WebUI WorkspaceBrowser.module.css:66-79 `.sectionHeader`'),
         '✗ workspace：搜索态分支缺少 .sectionHeader 包裹说明');
-      need(tree.includes('Row() {\n        this.WorkspaceSearchField()\n      }\n      .width(\'100%\').height(36).margin({ top: 14 }).alignItems(VerticalAlign.Center)'),
+      need(tree.includes('Row() {\n        this.WorkspaceSearchField()\n      }\n      .width(\'100%\').height(36).margin({ top: 8 }).alignItems(VerticalAlign.Center)'),
         '✗ workspace：展开搜索态缺 36 高 header 包裹（.sectionHeader 恒 36 / 32 高字段垂直居中）');
       need(!/if \(this\.searchOpen\) \{\s*(?:\/\/[^\n]*\n\s*)*this\.WorkspaceSearchField\(\)/.test(tree),
         '✗ workspace：搜索态仍直接渲染 32 高字段（旧 header，列表上移 4vp）');
-      need(tree.includes(".width('100%').height(36).padding({ left: 12 }).margin({ top: 14 })"),
-        '✗ workspace：关闭态折叠 header 36 高/左边距 12/margin-top 14 回退');
+      need(tree.includes(".width('100%').height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })"),
+        '✗ workspace：关闭态折叠 header 36 高/左边距 11/右边距 3/margin-top 8 回退');
     }
   }
 
@@ -190,8 +190,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (process.argv.includes('--self-test')) {
     const navOld = '.fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Normal)';
     const nativeText = "Text($r('app.string.desktop_plugin_fields_native'))\n              .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(FontWeight.Medium).maxLines(1)";
-    const wrap = "Row() {\n        this.WorkspaceSearchField()\n      }\n      .width('100%').height(36).margin({ top: 14 }).alignItems(VerticalAlign.Center)";
-    const header = ".width('100%').height(36).margin({ top: 14 }).alignItems(VerticalAlign.Center)";
+    const wrap = "Row() {\n        this.WorkspaceSearchField()\n      }\n      .width('100%').height(36).margin({ top: 8 }).alignItems(VerticalAlign.Center)";
+    const header = ".width('100%').height(36).margin({ top: 8 }).alignItems(VerticalAlign.Center)";
     const mutations = [
       ['NavCell 回 12/400', FILES.surface, navOld, '.fontSize(Fs.CAPTION).fontWeight(FontWeight.Normal)', /导航钮文案/],
       ['NavCell 选中加粗', FILES.surface, navOld, '.fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)', /导航钮文案/],
@@ -210,7 +210,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       ['展开搜索旧结构（直接渲染 32 高字段）', FILES.workspace, wrap, 'this.WorkspaceSearchField()', /36 高 header|旧 header/],
       ['展开搜索字段自带 margin-top 14', FILES.workspace, ".width('100%').height(32).padding({ left: 9, right: 4 }).borderRadius(12)", ".width('100%').height(32).margin({ top: 14 }).padding({ left: 9, right: 4 }).borderRadius(12)", /margin-top 14/],
       ['搜索 header 回 32 高', FILES.workspace, header, ".width('100%').height(32).margin({ top: 14 }).alignItems(VerticalAlign.Center)", /36 高 header/],
-      ['搜索 header 丢垂直居中', FILES.workspace, header, ".width('100%').height(36).margin({ top: 14 })", /垂直居中/],
+      ['搜索 header 丢垂直居中', FILES.workspace, header, ".width('100%').height(36).margin({ top: 8 })", /垂直居中/],
     ];
     let bad = 0;
     for (const [name, file, from, to, expect] of mutations) {

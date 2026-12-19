@@ -3,6 +3,8 @@
  * 回放输入栏悬停、禁用、发送中状态和两档品牌材质。
  * node tools/check-composer-hover.mjs [--self-test]
  */
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -73,6 +75,7 @@ export function verify(source) {
     source.split("this.hoveredControl === 'composerAdd' && this.composerCommandsAvailable()").length !== 3) {
     problems.push('加号的禁用态须淡化并停止实底和材质悬停');
   }
+  try { checkEditorAndPermission(source); } catch (error) { problems.push(error.message); }
   try { checkSubmitStates(source); } catch (error) { problems.push(error.message); }
   // 离开窗口/触屏接管必须清状态。
   const hookStart = source.indexOf('private readonly onHoverPointer');
@@ -120,9 +123,75 @@ function checkSubmitStates(source) {
   }
 }
 
+// InputBar.module.css:73-92 and PermissionSelect.module.css:1-100.
+function checkEditorAndPermission(source) {
+  const methods = ['composerEditorFontSize', 'permissionPillGlyph', 'permissionPillShowsText',
+    'composerPermissionMaxWidth', 'composerPermissionCompact', 'composerPermissionPadding'].map(name => {
+    const start = source.indexOf('  private ' + name + '(');
+    assert.notEqual(start, -1, name);
+    return source.slice(start, source.indexOf('\n  }', start) + 4);
+  });
+  const state = runInNewContext(stripTypeScriptTypes('new (class Editor { ' + methods.join('\n') + ' })()'), {
+    $r: key => key, COMPOSER_TOOLBAR_BUTTON: 32, COMPOSER_PERMISSION_COMPACT_WIDTH: 220,
+    desktopWorkspaceWriteUnavailable: id => id === 'workspace-write'
+  });
+  state.typography = { textSize: 14 };
+  for (const [tablet, size, result] of [[false, 14, 14], [true, 14, 16], [true, 20, 20], [false, 16, 16]]) {
+    state.tabletEditor = tablet;
+    state.typography.textSize = size;
+    assert.equal(state.composerEditorFontSize(), result, 'draft font size');
+  }
+  state.composerToolbarGap = () => 12;
+  for (const [permission, icon] of [['read-only', 'read_only'], ['workspace-write', 'workspace_write'],
+    ['danger-full-access', 'full_access'], ['auto', 'auto_review'], ['custom', '']]) {
+    state.snapshot = { permission };
+    assert.equal(state.permissionPillGlyph(), icon ? 'app.media.dsh_permission_' + icon : '', permission);
+    for (const width of [0, 180, 460, 461, 720]) {
+      state.composerToolbarInnerWidth = () => width;
+      assert.equal(state.permissionPillShowsText(), !icon || permission === 'workspace-write' || width === 0 || width > 460,
+        'narrow mode must preserve custom names and sandbox notices');
+      if (width > 0) {
+        assert.equal(state.composerPermissionMaxWidth(), permission === 'workspace-write' ? width : Math.min(width, 220));
+      }
+    }
+  }
+  state.embedded = true;
+  state.composerToolbarInnerWidth = () => 180;
+  assert.equal(state.composerPermissionMaxWidth(), 136);
+  assert.equal(state.composerPermissionPadding().left, 8);
+  assert.equal(state.composerPermissionPadding().right, 4);
+  const start = source.indexOf('private ComposerControls(');
+  const controls = source.slice(start, source.indexOf(".key('desktopComposerPermission')", start));
+  for (const fragment of ["Image($r('app.media.dsh_composer_add')).width(14).height(14)",
+    ".colorFilter($r('app.color.desktop_surface_label_primary'))", 'Image(this.permissionPillGlyph()).width(16).height(16)',
+    '.height(28).flexShrink(0).borderRadius(DESKTOP_RADIUS_SM)', 'if (this.permissionPillShowsText())',
+    ".fontColor($r('app.color.desktop_surface_label_secondary'))",
+    ".colorFilter($r('app.color.desktop_surface_label_caption')).rotate({ angle: this.permissionMenuOpen ? 180 : 0 })"]) {
+    assert.ok(controls.includes(fragment), 'permission/attachment control: ' + fragment);
+  }
+  const editor = source.slice(source.indexOf('.placeholder(this.composerPlaceholder()'), source.indexOf(".onReady((): void => this.prepareComposer())"));
+  for (const fragment of ['size: this.composerEditorFontSize()', "fontColor: $r('app.color.desktop_surface_label_caption')",
+    ".caretColor($r('app.color.desktop_state_business_primary'))", '.padding({ left: 14, right: 8, top: 4 })']) {
+    assert.ok(editor.includes(fragment), 'editor style: ' + fragment);
+  }
+  assert.ok(source.includes('this.composerTextSize = this.composerEditorFontSize()'));
+  assert.ok(source.includes('this.composerEditorFontSize(), this.typography.textFamily, (): void => {'));
+  assert.ok(source.includes('textContent: this.draft.text, fontSize: this.composerEditorFontSize()'));
+}
+
 function selfTest(source) {
   const baseline = verify(source);
   const cases = [
+    { name: '工作区限制提示在窄栏消失', expect: 'atLeastOne',
+      mutated: source.replace("desktopWorkspaceWriteUnavailable(this.snapshot?.permission ?? '');", 'false;') },
+    { name: '权限图标映射错误', expect: 'atLeastOne',
+      mutated: source.replace('app.media.dsh_permission_auto_review', 'app.media.dsh_permission_read_only') },
+    { name: '平板字号下限丢失', expect: 'atLeastOne',
+      mutated: source.replace('this.tabletEditor ? Math.max(16,', 'this.tabletEditor ? Math.max(14,') },
+    { name: '占位色退回系统三级色', expect: 'atLeastOne',
+      mutated: source.replace("fontColor: $r('app.color.desktop_surface_label_caption')", "fontColor: $r('sys.color.font_tertiary')") },
+    { name: '权限菜单箭头不翻转', expect: 'atLeastOne',
+      mutated: source.replace('angle: this.permissionMenuOpen ? 180 : 0', 'angle: 0') },
     {
       name: '对照臂：当前树零问题',
       mutated: source,
@@ -181,7 +250,7 @@ function selfTest(source) {
   } else {
     console.log('  ok    对照臂：当前树零问题');
   }
-  for (const testCase of cases.slice(1)) {
+  for (const testCase of cases.filter(test => test.expect !== 0)) {
     if (testCase.mutated === source) {
       failed += 1;
       console.log(`  FAIL  ${testCase.name}（变异没落地：替换串没命中）`);

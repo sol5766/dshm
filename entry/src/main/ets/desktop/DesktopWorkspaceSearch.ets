@@ -1,5 +1,7 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import type { SessionListItem } from 'appstate';
+import type { RpcCancellation } from 'connection';
+import { sessionSearchIndexDisabled } from 'dshcompat';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopFocusBox } from './DesktopFocus';
 import { DesktopArchiveFilter } from './DesktopSessionArchive';
@@ -12,7 +14,9 @@ import {
 } from './DesktopWorkspaceSearchModel';
 import type { DesktopWorkspaceSearchMarker, DesktopWorkspaceSearchPage, DesktopWorkspaceSearchRow } from './DesktopWorkspaceSearchModel';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+
+const SEARCH_METADATA_LINE: number = 17;
 
 @Component
 struct DesktopWorkspaceSearchResult {
@@ -68,10 +72,47 @@ struct DesktopWorkspaceSearchResult {
     return $r('sys.color.font_tertiary');
   }
 
+  @Prop @Watch('resetPointer') hoverPointer: boolean = false;
+  @Prop keyboardModality: boolean = false;
+  @Prop @Watch('resetPointer') queryRevision: number = 0;
+  @State private hovered: boolean = false;
+  @State private restoreHovered: boolean = false;
+  @State private restoreFocused: boolean = false;
+
+  private resetPointer(): void {
+    this.hovered = false;
+    this.restoreHovered = false;
+  }
+
+  private rowHover(inside: boolean): void {
+    this.hovered = this.hoverPointer && inside;
+    if (!this.hovered) { this.restoreHovered = false; }
+  }
+
+  private rowFill(): ResourceColor {
+    return this.selected || (this.hoverPointer && this.hovered) ?
+      $r('app.color.desktop_surface_hover') : Color.Transparent;
+  }
+
+  private showRestore(): boolean {
+    return this.row.archived && this.mayRestore &&
+      (!this.hoverPointer || this.hovered || this.keyboardModality || this.restoreFocused);
+  }
+
+  private restoreInk(): ResourceColor {
+    return this.restoreEnabled && this.hoverPointer && this.restoreHovered ?
+      $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary');
+  }
+
+  private rowInk(normal: Resource): Resource {
+    return this.row.archived ? $r('app.color.desktop_surface_label_caption') : normal;
+  }
+
   build() {
-    Row({ space: 2 }) {
+    // Rows.module.css 的整行背景覆盖标题、片段和归档入口；两个按钮各自管理焦点。
+    Stack({ alignContent: Alignment.TopEnd }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Column({ space: 2 }) {
+        Column() {
           Row({ space: 6 }) {
             Row() {
               if (this.marker() === 'running') {
@@ -81,22 +122,23 @@ struct DesktopWorkspaceSearchResult {
                 Circle().width(7).height(7).fill(this.markerColor())
                   .key('desktopWorkspaceSearchState-' + this.marker() + '-' + this.row.id).accessibilityLevel('no')
               }
-            }.width(16).height(18).justifyContent(FlexAlign.Center)
-            Text(this.row.title || $r('app.string.desktop_experiment_unnamed'))
-              .fontSize(Fs.SECONDARY)
-              .fontColor(this.row.archived ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
+            }.width(16).height(20).justifyContent(FlexAlign.Center)
+            Text(this.row.title || $r('app.string.desktop_sidebar_session_untitled'))
+              .fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Normal)
+              .fontColor(this.rowInk($r('app.color.desktop_surface_label_primary')))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
-          }.width('100%')
+          }.width('100%').padding({ right: this.showRestore() ? 22 : 6 })
           Row({ space: 6 }) {
             Text(this.row.workspace || $r('app.string.desktop_workspace_search_ungrouped'))
-              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+              .fontSize(Fs.CAPTION).lineHeight(SEARCH_METADATA_LINE).fontWeight(FontWeight.Normal)
+              .fontColor(this.rowInk($r('app.color.desktop_surface_label_tertiary')))
               .constraintSize({ maxWidth: this.row.snippet ? '40%' : '100%' })
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             if (this.row.snippet) {
               Text(this.row.snippet).key('desktopWorkspaceSearchSnippet-' + this.row.id)
-                .fontSize(Fs.CAPTION)
-                .fontColor(this.row.archived ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
+                .fontSize(Fs.CAPTION).lineHeight(SEARCH_METADATA_LINE).fontWeight(FontWeight.Normal)
+                .fontColor(this.rowInk($r('app.color.desktop_surface_label_secondary')))
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
             }
@@ -104,25 +146,32 @@ struct DesktopWorkspaceSearchResult {
         }.width('100%').alignItems(HorizontalAlign.Start)
       }
       .key('desktopWorkspaceSearchResult-' + this.row.id)
-      // 结果行：Rows.module.css:32-48（min-h48、radius-lg=16、padding 4 calc(12-3)=9）。
-      .layoutWeight(1).height(48).padding({ left: 9, right: 4 }).borderRadius(Radius.L)
-      .backgroundColor(this.selected ? $r('app.color.workspace_selection') : Color.Transparent)
+      .width('100%').height(48).padding({ left: 9, right: 9, top: 4, bottom: 4 }).borderRadius(Radius.L)
+      .align(Alignment.TopStart).backgroundColor(Color.Transparent).stateEffect(false)
       .focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilitySelected(this.selected).accessibilityDescription(this.stateDescription())
-      .onClick((): void => { this.onOpen(this.row.id); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
-      if (this.row.archived && this.mayRestore) {
+      .onClick((): void => { this.onOpen(this.row.id); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
+      if (this.showRestore()) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_unarchive_outline')).width(14).height(14).supportSvg2(true)
-            .draggable(false).accessibilityLevel('no')
+            .colorFilter(this.restoreInk()).draggable(false).accessibilityLevel('no')
         }
         .key('desktopWorkspaceSearchRestore-' + this.row.id)
-        // 取消归档靶：Rows.module.css:438-448（24×24、r-xs=4、icon14）。
-        .width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
+        // 24 的命中区与 20 的标题同行，右侧 9 内距扣除 4 的补偿边距。
+        .width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).margin({ top: 2, right: 5 })
+        .backgroundColor(Color.Transparent).stateEffect(false).hoverEffect(HoverEffect.None)
         .focusOnTouch(false).enabled(this.restoreEnabled).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_workspace_search_restore'))
-        .onClick((): void => { this.onRestore(this.row.id); }).hoverEffect(HoverEffect.Auto)
+        .onHover((inside: boolean): void => { this.restoreHovered = this.hoverPointer && inside; })
+        .onFocus((): void => { this.restoreFocused = true; })
+        .onBlur((): void => { this.restoreFocused = false; })
+        .onDisAppear((): void => { this.restoreHovered = false; this.restoreFocused = false; })
+        .onClick((): void => { this.onRestore(this.row.id); })
       }
-    }.width('100%').alignItems(VerticalAlign.Top)
+    }.width('calc(100% - 6vp)').margin({ left: 3, right: 3 }).borderRadius(Radius.L)
+      .backgroundColor(this.rowFill()).hoverEffect(HoverEffect.None)
+      .onHover((inside: boolean): void => { this.rowHover(inside); })
+      .onDisAppear((): void => { this.resetPointer(); })
   }
 }
 
@@ -136,6 +185,9 @@ export struct DesktopWorkspaceSearchResults {
   @Prop @Watch('metadataChanged') archivedIds: string[] = [];
   @Prop @Watch('metadataChanged') archiveFilter: DesktopArchiveFilter = DesktopArchiveFilter.HIDE;
   @Prop selectedId: string = '';
+  @Prop hoverPointer: boolean = false;
+  @Prop keyboardModality: boolean = false;
+  @State private queryRevision: number = 0;
   @Prop restoreEnabled: boolean = true;
   @Prop restoreAllowedIds: string[] = [];
   @Prop pendingStates: Map<string, DesktopSidebarPending> = new Map<string, DesktopSidebarPending>();
@@ -190,7 +242,13 @@ export struct DesktopWorkspaceSearchResults {
   private refreshResults(): void {
     if (this.index === undefined) { this.prepareIndex(); }
     const result = this.index?.results(this.currentQuery, this.remotePage);
-    this.matches = result?.items ?? [];
+    const next: DesktopWorkspaceSearchRow[] = result?.items ?? [];
+    // 同一查询的远端结果也可能重排已有项。保留键盘焦点，只撤销原位置上的悬停。
+    if (next.length !== this.matches.length || next.some((item: DesktopWorkspaceSearchRow, index: number): boolean =>
+      item.id !== this.matches[index].id)) {
+      this.queryRevision++;
+    }
+    this.matches = next;
     this.hasMore = result?.hasMore ?? false;
     this.syncAnnouncement();
   }
@@ -240,15 +298,21 @@ export struct DesktopWorkspaceSearchResults {
     if (normalized === this.currentQuery) { return; }
     const host = this.host;
     this.currentQuery = normalized;
+    this.queryRevision++;
     this.remotePage = undefined;
     this.pending = normalized.length > 0 && host !== undefined;
     this.failed = normalized.length > 0 && host === undefined;
     this.refreshResults();
-    this.request.cancel();
-    if (!normalized || host === undefined) { return; }
-    this.request.start(normalized, async (query: string): Promise<Object | undefined> => {
-      const result = await host.call('session/search', { 'query': query }, 10000, 163840, true);
-      return result.ok ? result.value : undefined;
+    if (!normalized || host === undefined) { this.request.cancel(); return; }
+    this.request.start(normalized, async (query: string, cancel: RpcCancellation): Promise<Object | undefined> => {
+      const result = await host.call('session/search', { 'query': query }, 10000, 163840, true, cancel);
+      if (result.ok) { return result.value; }
+      if (result.error && sessionSearchIndexDisabled(result.error.code, result.error.message)) {
+        // Metadata results remain authoritative when the optional message-content index is off.
+        const metadataOnly: DesktopWorkspaceSearchPage = { items: [], hasMore: false };
+        return metadataOnly;
+      }
+      return undefined;
     }, (page?: DesktopWorkspaceSearchPage): void => {
       if (!this.active || this.host !== host) { return; }
       this.remotePage = page;
@@ -264,13 +328,14 @@ export struct DesktopWorkspaceSearchResults {
 
   @Builder
   private SearchSkeleton() {
-    Row({ space: 8 }) {
-      Circle().width(7).height(7).fill($r('app.color.workspace_selection'))
+    Row({ space: 6 }) {
+      Circle().width(16).height(16).fill($r('app.color.desktop_skeleton_fill'))
       Column({ space: 6 }) {
-        Row().width('64%').height(7).borderRadius(3).backgroundColor($r('app.color.workspace_selection'))
-        Row().width('82%').height(6).borderRadius(3).backgroundColor($r('app.color.workspace_selection'))
+        Row().width('65%').height(16).borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r('app.color.desktop_skeleton_fill'))
+        Row().width('90%').height(13).borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r('app.color.desktop_skeleton_fill'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-    }.width('100%').height(36).padding({ left: 14, right: 8 }).accessibilityLevel('no')
+    }.width('100%').height(48).padding({ left: 12, right: 12, top: 6, bottom: 7 })
+      .alignItems(VerticalAlign.Top).accessibilityLevel('no')
   }
 
   build() {
@@ -280,6 +345,7 @@ export struct DesktopWorkspaceSearchResults {
           DesktopWorkspaceSearchResult({
             row: this.rowById(entry.id) ?? entry,
             selected: this.selectedId === entry.id,
+            queryRevision: this.queryRevision, hoverPointer: this.hoverPointer, keyboardModality: this.keyboardModality,
             mayRestore: this.restoreAllowedIds.includes(entry.id),
             restoreEnabled: this.restoreEnabled,
             pendingKind: this.pendingStates.get(entry.id),
@@ -307,15 +373,15 @@ export struct DesktopWorkspaceSearchResults {
       } else if (this.matches.length === 0) {
         ListItem() {
           Text($r('app.string.desktop_workspace_search_empty'))
-            .key('desktopWorkspaceSearchEmpty').width('100%').padding({ left: 12, top: 12, right: 12, bottom: 8 })
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+            .key('desktopWorkspaceSearchEmpty').width('100%').padding({ left: 12, top: 16, right: 12, bottom: 16 })
+            .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_label_tertiary'))
         }
       }
       if (this.hasMore) {
         ListItem() {
           Text($r('app.string.desktop_workspace_search_has_more', DESKTOP_WORKSPACE_SEARCH_LIMIT))
             .key('desktopWorkspaceSearchHasMore').width('100%').padding({ left: 12, top: 10, right: 12, bottom: 10 })
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+            .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_surface_label_tertiary'))
         }
       }
     }.key('desktopWorkspaceSearchResults').width('100%').layoutWeight(1).scrollBar(BarState.Auto)
