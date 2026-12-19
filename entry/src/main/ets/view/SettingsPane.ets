@@ -84,6 +84,7 @@ import type { DesktopCompatCoordinatorStats, DesktopCompatPushOutcome, DesktopCo
 interface PluginSectionRow {
   id: string;
   label: string;
+  before?: string;
 }
 
 /** 合并同一帧内多项注册表信号的窗口（毫秒）：只触发一次一次性再探测。 */
@@ -254,6 +255,12 @@ export struct SettingsPane {
   @Prop codingTools: DesktopCodingToolsSnapshot = emptyDesktopCodingToolsSnapshot();
   onCodingToolsChange: (enabled: boolean) => void = (_enabled: boolean): void => {};
   private desktopNavScroller: Scroller = new Scroller();
+  private parsedPluginSource: string = '';
+  private parsedPluginRows: PluginSectionRow[] = [];
+  private parsedPluginLabels: Map<string, string> = new Map<string, string>();
+  private navSourceSections?: PanelDescriptor[];
+  private navSourcePlugins?: PluginSectionRow[];
+  private navIds: string[] = [];
   /**
    * 右栏正文是否已经进入「第二帧」。
    *
@@ -329,7 +336,7 @@ export struct SettingsPane {
   /** 可用分区清单（注册表给；切换器按它画，顺序也由它定） */
   @Prop @Watch('onSectionListChanged') sections: PanelDescriptor[] = [];
   /**
-   * 第三方原版设置分区目录（`[{id,label}]` 的 JSON）。
+   * 第三方原版设置分区目录（v2 编码串，含可选位置锚点）。
    *
    * 来源是插件面（`mode=settings`）读到的原版 `settings.section` 注册：原生侧没有其它
    * 查询口（宿主 `settings/describe` 只有配置命名空间）。宿主把它持久化后写进 AppStorage，
@@ -752,6 +759,7 @@ export struct SettingsPane {
 
   /** 可用分区清单变化（插件注册 / 注销了分区）：注册表可能已变，标脏并请求合并判定。 */
   private onSectionListChanged(): void {
+    this.navSourceSections = undefined;
     const next: string = this.domainSectionListSignatureOf();
     if (next === this.domainSectionListSignature) { return; }
     this.domainSectionListSignature = next;
@@ -1031,36 +1039,55 @@ export struct SettingsPane {
     return this.desktopNavHostScope() + '\u0000' + this.desktopNavRowKind(id) + '\u0000' + id;
   }
 
-  /** R32-5：第三方目录里某条分区行自己的下标（不在目录中返回 -1）。 */
-  private desktopNavPluginRowIndex(rowId: string): number {
-    const rows: PluginSectionRow[] = this.pluginSectionRows();
-    for (let i = 0; i < rows.length; i++) {
-      if (rows[i].id === rowId) { return i; }
+  // rc.4 settings.section 根据 order 排序。插件的 before 由真实目录提供，不按包名猜测。
+  // 本地扩展仍保留原相对次序，包括 WebUI 不注册远程连接时的原生入口。
+  private desktopNavRows(): string[] {
+    const sections = this.sections;
+    const plugins = this.pluginSectionRows();
+    if (this.navSourceSections === sections && this.navSourcePlugins === plugins) { return this.navIds; }
+    const anchors: string[] = ['account', 'general', 'models', 'agent-presets', 'remote-connection',
+      'dshm-cloud-sync', 'dshm-user-extensions'];
+    const remoteRegistered = plugins.some((row: PluginSectionRow): boolean => row.before === DESKTOP_REMOTE_CONNECTION);
+    const official = new Map<string, string>();
+    const extra: string[] = [];
+    for (const section of sections) {
+      const id = section.id;
+      const webId = id === 'settings.skills' ? 'dshm-user-extensions' : desktopDomainSectionId(id);
+      if (anchors.includes(webId) && (id !== DESKTOP_REMOTE_CONNECTION || remoteRegistered)) {
+        official.set(webId, id);
+      } else {
+        extra.push(id);
+      }
     }
-    return -1;
+    const next: string[] = [];
+    let cursor: number = 0;
+    for (const row of plugins) {
+      const before: number = anchors.indexOf(row.before ?? '');
+      const limit: number = before < 0 ? anchors.length : before;
+      while (cursor < limit) {
+        const id = official.get(anchors[cursor++]);
+        if (id !== undefined) { next.push(id); }
+      }
+      next.push(PLUGIN_SECTION_ID_PREFIX + row.id);
+    }
+    while (cursor < anchors.length) {
+      const id = official.get(anchors[cursor++]);
+      if (id !== undefined) { next.push(id); }
+    }
+    this.navSourceSections = sections;
+    this.navSourcePlugins = plugins;
+    this.navIds = next.concat(extra);
+    return this.navIds;
   }
 
-  /**
-   * R32-5：导航轨 / 横条完整行模型里的真实下标。
-   * List 行序 = 官方分区（`index`）在前 + 第三方目录行（`this.sections.length + i`）在后；
-   * 第三方行的 ForEach 调用点仍按 R25-2 既有契约传 `this.sections.length`，这里按 id 映射回
-   * 真实行号，避免焦点进入第 2+ 个第三方分区行时滚动永远落回第一个第三方行。
-   */
+  // ListItem 按宿主和 id 复用，目录重排后闭包持有的旧下标只作快速命中。
   private desktopNavRowIndex(id: string, index: number): number {
-    const pluginId: string = this.pluginSectionIdOf(id);
-    if (pluginId.length === 0) { return index; }
-    const pluginIndex: number = this.desktopNavPluginRowIndex(pluginId);
-    return pluginIndex < 0 ? index : this.sections.length + pluginIndex;
+    const rows = this.desktopNavRows();
+    return rows[index] === id ? index : rows.indexOf(id);
   }
 
-  /** R32-5：当前选中分区在完整行模型里的下标（含第三方目录行）；找不到返回 -1。 */
   private desktopNavSelectedIndex(): number {
-    const pluginId: string = this.pluginSectionIdOf(this.section);
-    if (pluginId.length > 0) {
-      const pluginIndex: number = this.desktopNavPluginRowIndex(pluginId);
-      return pluginIndex < 0 ? -1 : this.sections.length + pluginIndex;
-    }
-    return this.sections.findIndex((descriptor: PanelDescriptor): boolean => descriptor.id === this.section);
+    return this.desktopNavRowIndex(this.section, -1);
   }
 
   /**
@@ -1305,8 +1332,7 @@ export struct SettingsPane {
     if (command === undefined || command.serial <= this.poolCommandAppliedSerial) { return; }
     this.poolCommandAppliedSerial = command.serial;
     // 复用可能保留上次滚动位置且尺寸不变，不能等 onAreaChange 再定位。
-    const index: number = this.sections.findIndex((item: PanelDescriptor): boolean => item.id === command.section);
-    const target: number = this.desktopNavRowIndex(command.section, index);
+    const target: number = this.desktopNavRowIndex(command.section, -1);
     if (target >= 0) {
       this.desktopNavScroller.scrollToIndex(target, false, ScrollAlign.AUTO);
     }
@@ -1932,6 +1958,8 @@ export struct SettingsPane {
     const plugin: string = this.pluginSectionLabel(id);
     if (plugin.length > 0) { return plugin; }
     if (id === 'settings.general') { return $r('app.string.desktop_settings_general_title'); }
+    if (id === 'settings.presets') { return $r('app.string.desktop_preset_section_title'); }
+    if (id === 'settings.skills') { return $r('app.string.desktop_settings_skills_title'); }
     if (id === 'account') { return $r('app.string.desktop_account_settings_title'); }
     if (id === DESKTOP_REMOTE_CONNECTION) { return $r('app.string.desktop_remote_connection_title'); }
     if (id === DESKTOP_NATIVE_PLUGIN_SECTION) { return $r('app.string.desktop_native_plugin_surface_section'); }
@@ -1956,22 +1984,23 @@ export struct SettingsPane {
   private pluginSectionLabel(sectionId: string): string {
     const id: string = this.pluginSectionIdOf(sectionId);
     if (id.length === 0) { return ''; }
-    const rows: PluginSectionRow[] = this.pluginSectionRows();
-    for (let index = 0; index < rows.length; index++) {
-      if (rows[index].id === id) { return rows[index].label.length > 0 ? rows[index].label : id; }
-    }
-    return id;
+    this.pluginSectionRows();
+    return this.parsedPluginLabels.get(id) || id;
   }
 
   /**
    * 解析宿主镜像的目录。
    *
-   * 存成 `encodeURIComponent(id)=encodeURIComponent(label)` 以 `&` 相连的单行串：
+   * 存成 `id=label[=before]` 逐字段 encodeURIComponent、以 `&` 相连的单行串：
    * ArkTS 严格子集里 `JSON.parse` 出来是 `Object`，逐字段取要绕一层；而换行 / 控制字符
    * 会让 Preferences 落盘写坏（真机出现过 `.broken`），所以只写 ASCII、读时再解码。
    */
   private pluginSectionRows(): PluginSectionRow[] {
+    if (this.parsedPluginSource === this.pluginSectionsJson) { return this.parsedPluginRows; }
     const rows: PluginSectionRow[] = [];
+    this.parsedPluginSource = this.pluginSectionsJson;
+    this.parsedPluginRows = rows;
+    this.parsedPluginLabels.clear();
     if (this.pluginSectionsJson.length === 0) { return rows; }
     // 值带版本前缀；旧格式（没有前缀）按空目录处理，等自举或插件面重新上报。
     if (this.pluginSectionsJson.indexOf(PLUGIN_SECTIONS_VERSION_PREFIX) !== 0) { return rows; }
@@ -1982,8 +2011,12 @@ export struct SettingsPane {
       const cut: number = pair.indexOf('=');
       if (cut <= 0) { continue; }
       const id: string = this.decodePluginSectionPart(pair.substring(0, cut));
-      if (id.length === 0) { continue; }
-      rows.push({ id: id, label: this.decodePluginSectionPart(pair.substring(cut + 1)) });
+      if (id.length === 0 || this.parsedPluginLabels.has(id)) { continue; }
+      const anchor = pair.indexOf('=', cut + 1);
+      const label = this.decodePluginSectionPart(pair.substring(cut + 1, anchor < 0 ? pair.length : anchor));
+      const before = anchor < 0 ? undefined : this.decodePluginSectionPart(pair.substring(anchor + 1));
+      this.parsedPluginLabels.set(id, label);
+      rows.push({ id: id, label: label, before: before });
     }
     return rows;
   }
@@ -2155,14 +2188,9 @@ export struct SettingsPane {
   private desktopNavRail() {
     List({ space: 4, scroller: this.desktopNavScroller,
       initialIndex: Math.max(0, this.desktopNavSelectedIndex()) }) {
-      ForEach(this.sections, (descriptor: PanelDescriptor, index: number): void => {
-        ListItem() { this.desktopNavCell(descriptor.id, index) }
-      }, (descriptor: PanelDescriptor): string => this.desktopNavRowKey(descriptor.id))
-      // 第三方原版分区排在官方导航之后：它们由插件注册，顺序取页面给出的顺序。
-      ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
-        ListItem() { this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length) }
-      }, (row: PluginSectionRow): string =>
-        this.desktopNavRowKey(PLUGIN_SECTION_ID_PREFIX + row.id))
+      ForEach(this.desktopNavRows(), (id: string, index: number): void => {
+        ListItem() { this.desktopNavCell(id, index) }
+      }, (id: string): string => this.desktopNavRowKey(id))
     }.key('desktopSettingsNavRail')
     .fadingEdge(true)
       .listDirection(Axis.Vertical)
@@ -2190,13 +2218,9 @@ export struct SettingsPane {
   private desktopNavStrip() {
     List({ space: 4, scroller: this.desktopNavScroller,
       initialIndex: Math.max(0, this.desktopNavSelectedIndex()) }) {
-      ForEach(this.sections, (descriptor: PanelDescriptor, index: number): void => {
-        ListItem() { this.desktopNavCell(descriptor.id, index) }
-      }, (descriptor: PanelDescriptor): string => this.desktopNavRowKey(descriptor.id))
-      ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
-        ListItem() { this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length) }
-      }, (row: PluginSectionRow): string =>
-        this.desktopNavRowKey(PLUGIN_SECTION_ID_PREFIX + row.id))
+      ForEach(this.desktopNavRows(), (id: string, index: number): void => {
+        ListItem() { this.desktopNavCell(id, index) }
+      }, (id: string): string => this.desktopNavRowKey(id))
     }.key('desktopSettingsNavStrip')
     .fadingEdge(true)
       .listDirection(Axis.Horizontal)

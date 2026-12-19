@@ -604,13 +604,18 @@ function selfTest() {
     ['protocol', 'node.visual = visual;', '', /tree visual/],
     ['protocol', "visualInteger(source, 'radius', 0, 24)", "visualInteger(source, 'radius', 0, 25)", /wire visual/],
     ['protocol', 'COMPAT_VISUAL_TONES.indexOf(tone) >= 0', 'true', /wire visual/],
-    ['protocol', 'left.tone === right.tone', 'true', /changed visual/]
+    ['protocol', 'left.tone === right.tone', 'true', /changed visual/],
+    ['protocol', 'if (lightInk !== undefined)', 'if (lightInk)', /wire visual/],
+    ['protocol', 'if (placeholderOnly !== undefined)', 'if (placeholderOnly)', /wire visual/],
+    ['protocol', 'left.lightInk === right.lightInk', 'true', /changed visual/],
+    ['protocol', 'left.placeholderOnly === right.placeholderOnly', 'true', /changed visual/]
   ];
   for (const [file, before, after, expected] of visualCases) {
     const runtime = loadRuntime({ ...base, [file]: replaceOnce(base[file], before, after) });
     assert.throws(() => checkVisual(runtime), expected);
   }
   const replayCases = [
+    ['surface', 'this.gap = Math.min(this.gap, slot.visual?.gap ?? this.gap);', '', /nested gap/],
     ['protocol', 'previous.cardLast = false;', 'previous.cardLast = true;', /card boundaries/],
     ['protocol', 'pending.push(kids[j].id);', '', /cascade removal/],
     ['protocol', 'rows.push(row);', 'rows.push(row); rows.forEach(() => {});', /row operations/],
@@ -831,6 +836,12 @@ function checkVisual(runtime) {
     check({ tone, weight: 500, stack: true, spread: false }, { tone, weight: 500, stack: true, spread: false });
   }
   check({ tone: 'custom', weight: 600, spread: 1, stack: 'true' }, { weight: 600 });
+  for (const key of ['lightInk', 'placeholderOnly', 'titleOnly']) {
+    for (const flag of [false, true]) check({ [key]: flag }, { [key]: flag });
+    for (const flag of [null, 0, 1, 'false', 'true', {}, []]) check({ [key]: flag, gap: 6 }, { gap: 6 });
+    assert.equal(runtime.compatSameVisual({ [key]: false }, {}), false, 'changed visual');
+    assert.equal(runtime.compatSameVisual({ [key]: true }, { [key]: false }), false, 'changed visual');
+  }
   for (const key of ['tone','stack','spread']) {
     assert.equal(runtime.compatSameVisual({ [key]: key === 'tone' ? 'primary' : true }, {}), false, 'changed visual');
   }
@@ -929,6 +940,27 @@ function checkMirror(runtime) {
   show(parse([{ ...field, visual: pair }, { ...field, id: 'second', visual: pair }]));
   assert.equal(mirror.lines[0].fields, true);
   assert.equal(mirror.lines[0].items.length, 2);
+  // The outer title gap and the inner badge gap share a row but remain distinct.
+  const entry = { ...field, placeholder: 'Name', visual: { placeholderOnly: true } };
+  const button = { id: 'action', kind: 'button', label: 'Save', visual: { tone: 'primary', lightInk: false } };
+  const sample = parse([{ ...text('t'), visual: { row: 1, gap: 10 } },
+    { ...text('b'), visual: { row: 1, gap: 6, tone: 'badge' } }, entry, button]);
+  const projected = show(sample);
+  assert.equal(projected[0].visual.gap, 10);
+  assert.equal(mirror.lines[0].gap, 6, 'nested gap');
+  assert.equal(mirror.lines[0].inlineOffset(projected[0]), 0);
+  assert.equal(mirror.lines[0].inlineOffset(projected[1]), 0);
+  assert.equal(projected[1].visual.gap, 6);
+  assert.equal(projected[2].visual.placeholderOnly, true);
+  assert.equal(projected[2].a11yLabel(), 'Name');
+  assert.equal(projected[3].visual.lightInk, false);
+  const editRevision = projected[2].editRevision;
+  show(patch(sample, [{ ...entry, visual: { placeholderOnly: false } },
+    { ...button, visual: { ...button.visual, lightInk: true } }]));
+  assert.equal(mirror.slots[2], projected[2]);
+  assert.equal(mirror.slots[2].editRevision, editRevision);
+  assert.equal(mirror.slots[2].visual.placeholderOnly, false);
+  assert.equal(mirror.slots[3].visual.lightInk, true);
   show(tree);
   assert.equal(mirror.lines.length, 0, 'legacy tree keeps flat projection');
   const sizes = [];

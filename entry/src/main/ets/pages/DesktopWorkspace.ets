@@ -208,6 +208,8 @@ import { DesktopWorkspaceRemovalDialog } from '../desktop/DesktopWorkspaceRemova
 import { DesktopRenameDialog } from '../desktop/DesktopRenameDialog';
 import { DesktopWorkspaceFolderDialog } from '../desktop/DesktopWorkspaceFolderDialog';
 import { DesktopExternalDirectory } from '../desktop/DesktopExternalDirectory';
+import { DesktopRemoteWorkspacePicker } from '../desktop/DesktopRemoteWorkspacePicker';
+import { externalDirectoryOrigin } from '../desktop/DesktopExternalDirectoryScript';
 import { DesktopSessionRowAccess } from '../desktop/DesktopSessionRowAccess';
 import { DesktopSidebarMarquee } from '../desktop/DesktopSidebarMarquee';
 import { SidebarRowHold } from '../desktop/DesktopSidebarHold';
@@ -1166,6 +1168,7 @@ struct DesktopWorkspace {
   private externalDirectorySerial: number = 0;
   private externalDirectoryReturnFocus: string = '';
   private externalDirectoryFocusTimer: number = -1;
+  private landingDirectoryScope?: DesktopWorkspaceFolderScope;
   /**
    * 第三方原版设置分区目录（`id\u0001label` 的行格式）。
    *
@@ -2433,9 +2436,9 @@ struct DesktopWorkspace {
       this.readingFocused;
     this.data?.reading.show(this.sessionId, chat?.historyLoaded === true, chat?.receivedTurn ?? 0, visible);
   }
-
   private onPanelChanged(): void {
     if (this.panel !== 'session') {
+      this.cancelLandingDirectory();
       this.dropSkinPublication();
       this.previewSkin = undefined;
       this.closePluginShellOverlay();
@@ -3493,7 +3496,7 @@ struct DesktopWorkspace {
           this.composerWriterLeaseEpoch++;
           this.clearColdDraftPromotion();
         }
-        this.nativeSelectionVersion++;
+        this.advanceNativeSelection();
         this.sessionId = '';
         this.composerWriterSessionCleared = true;
         this.workspaceId = '';
@@ -5906,9 +5909,9 @@ struct DesktopWorkspace {
 
   /** 会话切换 = 浮层宿主整棵销毁（页面里的"全局菜单"属于旧会话，不能接着画在新会话上）。 */
   private onPluginShellSessionChanged(): void {
+    this.cancelLandingDirectory();
     if (this.sidebarRowContext?.serial === this.sidebarInlineMenuSerial) { this.closeSidebarRowContext(); }
     this.closePluginShellOverlay();
-    // 会话视图绑定的是旧会话：切会话即退回原生会话面板，不让新会话顶着旧会话的原版页面。
     if (this.panel === 'conversation-views') { this.panel = 'session'; }
     // 正文槽注册清单随会话走：切换即收回计数，避免上一会话的注册项把新会话入口点亮。
     this.chatBodySlotCount = 0;
@@ -7390,6 +7393,7 @@ struct DesktopWorkspace {
 
   /** 外部目录模态关闭后把焦点还给打开它的按钮（模态打开期间底层已 enabled(false)/no-hide-descendants）。 */
   private restoreExternalDirectoryFocus(): void {
+    this.landingDirectoryScope = undefined;
     const target: string = this.externalDirectoryReturnFocus;
     this.externalDirectoryReturnFocus = '';
     if (!target) { return; }
@@ -7428,11 +7432,7 @@ struct DesktopWorkspace {
       this.archivedAccessRevision > 0 && this.sessionRowAccess.allowsDirectoryPicker();
   }
 
-  /**
-   * Re-derive the picker gate after every access mutation. Only a revoke moves
-   * the generation, so a re-grant after it can never make an operation started
-   * under the old grant current again; unrelated grant updates leave it alone.
-   */
+  /** Revocation invalidates pending local picks, including across a subsequent re-grant. */
   private refreshDirectoryAccess(): void {
     const granted = this.directoryAccessAllowed();
     const revoked = this.directoryAccessGranted && !granted;
@@ -9433,7 +9433,7 @@ struct DesktopWorkspace {
       if (this.seedRetained?.sessionId !== session.id) { this.seedRetained = undefined; }
       this.pressedDockShortcuts.clear();
       this.closeSidebarRowContext();
-      this.nativeSelectionVersion++;
+      this.advanceNativeSelection();
       this.terminalRename = undefined;
       this.terminalCreateRequest = undefined;
       this.referenceOffer = undefined;
@@ -9603,7 +9603,7 @@ struct DesktopWorkspace {
     this.draftSend.cancel();
     this.refreshDraftSendView();
     if (this.sessionId || forgetSaved) {
-      this.nativeSelectionVersion++;
+      this.advanceNativeSelection();
       this.clearDirectWorkspaceBodyHandoff();
     }
     if (forgetSaved) { this.rememberSession(''); }
@@ -9671,7 +9671,7 @@ struct DesktopWorkspace {
     const previousWorkspace = this.workspaceId;
     const previousSession = this.sessionId;
     const previousPanel = this.panel;
-    const version = ++this.nativeSelectionVersion;
+    const version = this.advanceNativeSelection();
     const wantedPreset = preset || (previousSession || prompt ? '' : this.landingPreset);
     const created = await data.createSession(workspace.id, wantedPreset)
       .catch((): DesktopSessionCreation => ({ id: '', problem: '' }));
@@ -11238,7 +11238,7 @@ struct DesktopWorkspace {
       disabled: this.creating || this.workspaceBusy,
       // Availability alone decides the Add affordance: a granted host may add
       // while the first workspace baseline is still loading.
-      directoryAvailable: this.directoryAccessGranted
+      directoryAvailable: this.directoryAccessGranted || this.externalDirectoryAvailable()
     };
   }
 
@@ -16565,7 +16565,7 @@ struct DesktopWorkspace {
             selectedTitle: this.selectedWorkspaceTitle, locale: this.sessionMenuLanguage,
             openRequest: this.landingPickerRequest,
             onPick: (id: string): void => { this.newSession(id); },
-            onAdd: (): void => { this.addWorkspace(true); } })
+            onAdd: (): void => { this.addLandingWorkspace(); } })
           if (this.landingPreset === 'cordis') {
             Row({ space: 6 }) {
               Image($r('app.media.dsh_agent_preset_outline')).width(14).height(14).supportSvg2(true)
@@ -17623,7 +17623,9 @@ struct DesktopWorkspace {
         })
       }
       // 外部目录模态层：同上留在隔离容器之外、设置 overlay 之上（R23-17 焦点循环 / 加载期不可聚焦 / 关闭还焦原样保留）。
-      if (this.externalDirectoryOpen()) {
+      if (this.externalDirectoryOpen() && this.landingDirectoryScope !== undefined) {
+        this.LandingDirectoryPicker(this.externalDirectoryVisit, this.landingDirectoryScope)
+      } else if (this.externalDirectoryOpen()) {
         DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,
           current: (visit: number): boolean => this.externalDirectoryCurrent(visit),
           close: (visit: number): void => {
@@ -17724,6 +17726,62 @@ struct DesktopWorkspace {
       }
       // 初始宽 0.45 ×（窗口 − 侧栏），对齐 columns.ts 的 RIGHTBAR_DEFAULT_RATIO；上限交给 clampDockWidth 的可用宽度。
       this.defaultDockWidth = Math.max(DOCK_MIN_WIDTH, (Number(area.width) - this.sidebarWidth) * 0.45);
+    })
+  }
+
+  private cancelLandingDirectory(): void {
+    if (this.landingDirectoryScope !== undefined) { this.closeExternalDirectory(); }
+  }
+
+  private advanceNativeSelection(): number {
+    this.cancelLandingDirectory();
+    return ++this.nativeSelectionVersion;
+  }
+
+  // The remote landing picker owns its result. It never opens the sidebar flow
+  // or hands a remote Host path to the system picker or a plugin bridge.
+  private addLandingWorkspace(): void {
+    if (this.directoryAccessGranted) { this.addWorkspace(true); return; }
+    const owner = this.data;
+    if (owner === undefined || !this.readingFocused || this.externalDirectoryVisit > 0 ||
+      this.panel !== 'session' || this.workbenchSessionId().length > 0 || this.creating || this.workspaceBusy ||
+      this.settingsOpen || this.workspaceFolderErrorScope !== undefined || this.pendingWorkspaceOpen !== undefined ||
+      !this.externalDirectoryAvailable() || externalDirectoryOrigin(this.externalDirectoryHost) !== this.externalDirectoryHost) { return; }
+    this.landingDirectoryScope = {
+      owner: owner, selection: this.nativeSelectionVersion, panel: this.panel, picker: true,
+      permission: this.archivedAccessGeneration
+    };
+    this.externalDirectoryReturnFocus = 'desktopWorkspaceLandingPicker';
+    this.externalDirectoryVisit = ++this.externalDirectorySerial;
+    if (!this.externalDirectoryCurrent(this.externalDirectoryVisit)) { this.closeExternalDirectory(); }
+  }
+
+  private landingDirectoryCurrent(visit: number, scope: DesktopWorkspaceFolderScope): boolean {
+    return this.landingDirectoryScope === scope && this.externalDirectoryCurrent(visit) &&
+      scope.permission === this.archivedAccessGeneration && this.workspaceFolderScopeCurrent(scope) &&
+      !this.creating && !this.workspaceBusy && this.workbenchSessionId().length === 0;
+  }
+
+  private async adoptLandingDirectory(visit: number, scope: DesktopWorkspaceFolderScope, path: string): Promise<boolean> {
+    if (!this.landingDirectoryCurrent(visit, scope)) { return false; }
+    const created = await scope.owner.createWorkspace(path);
+    if (!this.landingDirectoryCurrent(visit, scope) || !created.id ||
+      !this.groups.some((row: DesktopWorkspaceGroup): boolean => row.id === created.id)) { return false; }
+    this.closeExternalDirectory();
+    this.revealWorkspace(created.id);
+    await this.newSession(created.id);
+    return true;
+  }
+
+  @Builder
+  private LandingDirectoryPicker(visit: number, scope: DesktopWorkspaceFolderScope) {
+    DesktopRemoteWorkspacePicker({
+      host: scope.owner.actions,
+      current: (): boolean => this.landingDirectoryCurrent(visit, scope),
+      close: (): void => {
+        if (this.externalDirectoryVisit === visit && this.landingDirectoryScope === scope) { this.closeExternalDirectory(); }
+      },
+      adopt: (path: string): Promise<boolean> => this.adoptLandingDirectory(visit, scope, path)
     })
   }
 }

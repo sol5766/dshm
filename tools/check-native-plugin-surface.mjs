@@ -190,6 +190,19 @@ function check(source) {
     row('third-party-qa', 'account', 'External account', 11),
     row('third-party-qa', addonId, () => 'QA controls', 9),
   ];
+  const ordered = boot(packed, 'settings', { rows: [
+    row(officialModule, 'models', 'Models', 10),
+    row('test', 'early', 'Early', 10),
+    row(officialModule, 'agent-presets', 'Presets', 20),
+    row('test', 'between', 'Middle', 30),
+    row(officialModule, 'dshm-cloud-sync', 'Cloud', 50),
+    row('test', 'late', 'Last', 60),
+    row(officialModule, 'local-only', 'Hidden anchor', 40),
+    row('test', 'models', 'Shadow', 1)
+  ] });
+  assert.deepEqual(owned(ordered.api.snapshot().sections).map(r => [r.id, r.before]),
+    [['early', 'agent-presets'], ['between', 'dshm-cloud-sync'], ['late', undefined]],
+    'plugin rows must keep official anchors, registration ties and winner isolation');
   const rawRows = [...rows, row('third-party-shadow', 'models', 'Shadowed Models', 0)];
   const { api, panel, active } = boot(packed, 'settings', { rows, rawRows });
   assert.equal(active, panel.key);
@@ -8203,6 +8216,25 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
     return result;
   };
   surface.assistantTargetJson = JSON.stringify({ messageId: 'u1', turn: 4, seq: 7 });
+  const ordered = read('settings', { mode: 'settings', ready: true, sections: [
+    { id: 'first', label: 'A &= B', before: 'models' },
+    { id: 'first', label: 'shadow', before: 'account' },
+    { id: 'last', label: 'C', before: 'bad&anchor' }
+  ] });
+  assert.deepEqual(ordered.sections, [
+    { id: 'first', label: 'A &= B', before: 'models' },
+    { id: 'last', label: 'C' }
+  ]);
+  const helpers = pluginSectionsModule.slice(pluginSectionsModule.indexOf('const PLUGIN_SECTIONS_VERSION:'),
+    pluginSectionsModule.indexOf('export function readDesktopPluginSections')).replaceAll('export ', '');
+  const startSame = source.indexOf('export function sameDesktopNativePluginSections(');
+  const same = source.slice(startSame + 7, source.indexOf('\n}', startSame) + 2);
+  const catalog = runInNewContext(stripTypeScriptTypes(helpers + '\n' + same +
+    '\n;({encodeDesktopPluginSections, sameDesktopNativePluginSections})'));
+  assert.equal(catalog.encodeDesktopPluginSections(ordered.sections), 'v2|first=A%20%26%3D%20B=models&last=C');
+  assert.equal(catalog.sameDesktopNativePluginSections(ordered.sections, ordered.sections), true);
+  assert.equal(catalog.sameDesktopNativePluginSections(ordered.sections,
+    [{ ...ordered.sections[0], before: 'general' }, ordered.sections[1]]), false, 'reordering alone changes catalog');
   checkUserSlotDimensions(read, source);
   const actionMode = 'user-actions';
   const actionValue = { mode: actionMode, selected: 'u1', messageId: 'u1', turn: 4, seq: 7, sessionId: 's',
@@ -12424,7 +12456,7 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface: mirrorSelectAnyMode, settingsPane, pluginSectionsModule, workspacePage }));
   const mirrorNoNavRow = settingsPane.split(
-    'ListItem() { this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length) }').join('');
+    'ListItem() { this.desktopNavCell(id, index) }').join('');
   assert.ok(mirrorNoNavRow !== settingsPane, 'expected settings mirror navigation mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane: mirrorNoNavRow, pluginSectionsModule, workspacePage }));
@@ -12993,7 +13025,7 @@ function checkSettingsSectionMirror(input) {
   const pane = input.settingsPane;
   assert.ok(pane.includes("@StorageProp('dshPluginSettingsSections') @Watch('onCatalogChanged') private pluginSectionsJson: string = '[]';"),
     'settings pane must read the mirrored catalog from AppStorage and react to changes');
-  assert.ok(pane.includes('this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length)'),
+  assert.ok(pane.includes('next.push(PLUGIN_SECTION_ID_PREFIX + row.id)') && pane.includes('this.desktopNavCell(id, index)'),
     'settings navigation must render the third-party sections through the shared prefix');
   assert.equal((pane.match(/pluginSectionRows\(\)/g) ?? []).length >= 2, true,
     'both navigation shapes (rail and strip) must mirror the catalog');
@@ -13034,7 +13066,8 @@ function checkSettingsSectionMirror(input) {
     'the AppStorage key must be shared');
   assert.ok(module.includes('export function encodeDesktopPluginSections(rows: DesktopNativePluginSection[]): string {'),
     'the shared encoder is missing');
-  assert.ok(module.includes("pairs.push(encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label));"),
+  assert.ok(module.includes("const pair: string = encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label);") &&
+    module.includes("pairs.push(row.before ? pair + '=' + encodeURIComponent(row.before) : pair);"),
     'the mirror must stay ASCII (Preferences corrupts on control characters)');
   assert.ok(module.includes("const PLUGIN_SECTIONS_VERSION: string = 'v2|';"),
     'the mirror needs a version prefix so old values are dropped once');

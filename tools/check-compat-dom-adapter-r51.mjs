@@ -148,7 +148,7 @@ function judgeStatic(compat, client) {
 		if (!clientCode.includes(token)) fail('client.js 缺少接入点: ' + token);
 	}
 	if (!clientCode.includes('module: moduleId')) fail('readCatalog 必须保留 module 字段');
-	if (!clientCode.includes('sections: state.catalog.map((row) => ({ id: row.id, label: row.label, module: row.module }))')) {
+	if (!clientCode.includes('sections: state.catalog.map((row) => ({ id: row.id, label: row.label, module: row.module, before: row.before }))')) {
 		fail('snapshot sections 映射必须保留 module 字段');
 	}
 	if (!clientCode.includes('left[index].module !== right[index].module')) fail('sameCatalog 必须比较 module');
@@ -1613,7 +1613,7 @@ function testSelfTestMutations(baseProblems) {
 		['snapshot 无条件带 compat', (compat, client) => [compat, client.replace('if (compat !== null) result.compat = compat;', 'result.compat = compat;')]],
 		['观察 class 动画属性', (compat, client) => [compat.replace("'hidden', 'open', 'role'", "'hidden', 'class', 'style', 'open', 'role'"), client]],
 		['去掉原生 setter', (compat, client) => [compat.replace("Object.getOwnPropertyDescriptor(proto, 'value')", 'null'), client]],
-		['sections 丢 module', (compat, client) => [compat, client.replace('sections: state.catalog.map((row) => ({ id: row.id, label: row.label, module: row.module }))', 'sections: state.catalog.map((row) => ({ id: row.id, label: row.label }))')]],
+		['sections 丢 module', (compat, client) => [compat, client.replace('sections: state.catalog.map((row) => ({ id: row.id, label: row.label, module: row.module, before: row.before }))', 'sections: state.catalog.map((row) => ({ id: row.id, label: row.label }))')]],
 		['compatTree 自动创建', (compat, client) => [compat, client.replace('compatTree(sinceRev) {\n\t\t\tif (compatUi === null) return', 'compatTree(sinceRev) {\n\t\t\tif (compatUi === null) compatController();\n\t\t\tif (compatUi === null) return')]]
 	];
 	let red = 0;

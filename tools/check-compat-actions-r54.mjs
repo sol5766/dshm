@@ -26,6 +26,7 @@ import assert from 'node:assert/strict';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
+  options: 'entry/src/main/ets/desktop/DesktopMenuOptions.ets',
   coordinator: 'entry/src/main/ets/desktop/DesktopCompatRuntimeCoordinator.ets',
   surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
   mirror: 'entry/src/main/ets/desktop/CompatMirrorSurface.ets',
@@ -596,6 +597,7 @@ function validateStatic(src, problems) {
   // ── INPUT：本地草稿 + 提交/失焦发送 + 不逐键风暴 + 焦点/清空不丢 ──
   const textInputCtl = sliceBetween(view, 'private TextInputControl() {', '\n  @Builder\n  private TextareaControl()');
   const textareaCtl = sliceBetween(view, 'private TextareaControl() {', '\n  @Builder\n  private SliderControl()');
+  const stacked = sliceBetween(view, 'private StackedField()', 'private FieldContent()');
   const selectCtl = sliceBetween(view, 'private SelectControl() {', 'private TextInputControl() {');
   for (const field of [textInputCtl, textareaCtl, selectCtl]) {
     check((field === selectCtl ? field.includes(".backgroundColor(this.controlFill('select'))") :
@@ -652,9 +654,15 @@ function validateStatic(src, problems) {
     mirror.includes('slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;'),
   '[INPUT]', '权威值变化或 surface 世代替换必须使旧草稿失效');
   check(view.includes('.width(this.inlineItem() ? LayoutPolicy.wrapContent') &&
-    view.includes('this.StackedField()') && view.includes('.constraintSize({ maxWidth: this.fieldLimit(720) })') &&
+    view.includes('this.StackedField()') && !stacked.includes('maxWidth: this.fieldLimit(') &&
+    textInputCtl.includes('maxWidth: this.fieldLimit(200)') && selectCtl.includes('maxWidth: this.fieldLimit(240)') &&
     view.includes("this.slot.visual?.tone === 'badge'") && view.includes('.padding(this.rowPadding())'),
     '[VISUAL]', '自适应行、纵排表单、徽章或外边距绑定丢失');
+  check(stacked.includes('this.slot.visual?.placeholderOnly !== true') &&
+    stacked.includes('this.slot.visual?.titleOnly !== true') &&
+    [textInputCtl, textareaCtl].every(field => field.includes('.placeholderFont({ size: this.visualSize(Fs.COMPACT) })')) &&
+    textInputCtl.includes('top: 0, bottom: 0') && selectCtl.includes('desktopFieldMenuOptions(this.slot.visual?.stack === true'),
+  '[FIELDS]', '堆叠表单的标签、占位文字或菜单锚点回退');
   const switchCtl = sliceBetween(view, 'private SwitchControl() {', '\n  @Builder\n  private SelectControl()');
   check(switchCtl.includes("this.emit('toggle', on);"), '[INPUT]', 'Switch 必须回发 toggle');
   check(view.includes("this.emit('select', option.value);"), '[INPUT]', 'Select 必须回发 select 选项值');
@@ -683,11 +691,11 @@ function validateStatic(src, problems) {
   '[MIRROR]', '镜像 emitNodeAction 必须把 edit phase 映射为 focus/blur/commit/composing 标志');
   check(mirror.includes('onCompatActionDiag: (stage: string, type: string, nodeId: string, seq: number, reason: string) => void'),
     '[MIRROR]', 'CompatMirrorSurface 缺少有界动作诊断回调');
-  const control = sliceBetween(mirror, 'private Control(slot: CompatNodeSlot) {', '\n  }');
+  const control = sliceBetween(mirror, 'private Control(slot: CompatNodeSlot, offset: number = 0) {', '\n  }');
   check(control.replace(/\s+/g, ' ').includes('onNodeAction: (nodeId: string, type: string, value?: boolean | string | number, phase?: string): void => {') &&
     control.includes('this.emitNodeAction(nodeId, type, value, phase, slot);') &&
     mirrorBuild.includes('this.Control(slot)') && mirror.includes('this.Control(line.items[0])') &&
-    (mirror.match(/this\.Control\(item\)/g) ?? []).length === 2,
+    mirror.includes('this.Control(item)') && mirror.includes('this.Control(item, line.inlineOffset(item))'),
   '[MIRROR]', 'CompatMirrorSurface 未把 phase 传给 emitNodeAction');
 
   // ── SURFACE：发送/丢弃/结果日志与回退 ──
@@ -1041,6 +1049,11 @@ function testVisualHints(source, protocol) {
   view.ButtonContent();
   assert.deepEqual([attrs.height, attrs.fontSize, attrs.padding.left, attrs.borderRadius], [36, 14, 14, 12]);
   assert.equal(view.rowPadding().left, 16);
+  for (const lightInk of [true, false]) {
+    update('button', { tone: 'primary', lightInk });
+    view.ButtonContent();
+    assert.equal(attrs.fontColor, 'app.color.desktop_plugin_ink_' + (lightInk ? 'light' : 'dark'));
+  }
   const primary = { tone: 'primary', row: 1, size: 12, weight: 560, pad: 13, radius: 8, height: 33 };
   update('button', primary);
   const saved = slot.visual;
@@ -1139,6 +1152,21 @@ async function validateDynamic(src, problems) {
     push('[VISUAL]', error.message);
   }
   try {
+    const menuSource = extractMethod(src.options, 'export function desktopFieldMenuOptions(');
+    const deviceInfo = { sdkApiVersion: 26 };
+    const menu = vm.runInNewContext(sanitizeTs(menuSource + '\n;desktopFieldMenuOptions'), {
+      deviceInfo, LengthMetrics: { vp: n => n }, Placement: { BottomLeft: 'start' },
+      desktopMenuOptions: placement => ({ placement, systemMaterial: 'fixture' })
+    });
+    const wide = menu(true, 27);
+    assert.equal(wide.anchorPosition.x, 0);
+    assert.equal(wide.anchorPosition.y, 31);
+    assert.equal(wide.maxHeight, 232);
+    assert.equal(wide.systemMaterial, 'fixture');
+    assert.equal(menu(false, 27).anchorPosition, undefined);
+    deviceInfo.sdkApiVersion = 23;
+    assert.equal(menu(true, 27).maxHeight, undefined);
+    assert.equal(menu(true, 34).anchorPosition.y, 38);
     testControlStates(src.view);
   } catch (error) {
     push('[POINTER]', error.message);
@@ -1611,6 +1639,10 @@ async function validate(src) {
 // ───────────────────────────── 自检变异 ─────────────────────────────
 
 const SELF_TEST_ARMS = [
+  ['menu-top-anchor', '[POINTER]', s => { s.options = s.options.replace('y: height + 4', 'y: 0'); }],
+  ['field-caption-width', '[VISUAL]', s => { s.view = s.view.replace(/(private StackedField\(\)[\s\S]*?\}\.alignItems\(HorizontalAlign.Start\)\.width\('100%'\))/, '$1.constraintSize({ maxWidth: this.fieldLimit(720) })'); }],
+  ['placeholder-double-label', '[FIELDS]', s => { s.view = s.view.replace('this.slot.visual?.placeholderOnly !== true', 'true'); }],
+  ['primary-ink', '[VISUAL]', s => { s.view = s.view.replace('desktop_plugin_ink_light', 'desktop_plugin_ink_dark'); }],
   ['same-document-resubscribe', '[STALE]', s => {
     s.surface = s.surface.replace('this.compatSubscribeToken === actionToken', 'true');
   }],

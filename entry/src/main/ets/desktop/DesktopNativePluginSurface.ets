@@ -650,6 +650,7 @@ const MAX_SIDEBAR_SLOT_HEIGHT: number = 640;
 export interface DesktopNativePluginSection {
   id: string;
   label: string;
+  before?: string;
 }
 
 /**
@@ -1658,7 +1659,7 @@ export function sameDesktopNativePluginSections(left: DesktopNativePluginSection
     return false;
   }
   for (let i = 0; i < left.length; i++) {
-    if (left[i].id !== right[i].id || left[i].label !== right[i].label) {
+    if (left[i].id !== right[i].id || left[i].label !== right[i].label || left[i].before !== right[i].before) {
       return false;
     }
   }
@@ -1989,15 +1990,17 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   const nodeGeometryVersion: string = rawGeometryVersion.length <= 64 ? rawGeometryVersion : '';
   const rows: Object[] = getArray(root, 'sections') ?? [];
   const sections: DesktopNativePluginSection[] = [];
+  const sectionIds = new Set<string>();
   for (let i = 0; i < rows.length && sections.length < MAX_SECTIONS; i++) {
     const id: string = getString(rows[i], 'id') ?? '';
     if (id.length === 0) {
       continue;
     }
-    if (sections.some((row: DesktopNativePluginSection): boolean => row.id === id)) {
-      continue;
-    }
+    if (sectionIds.has(id)) { continue; }
+    sectionIds.add(id);
     const section: DesktopNativePluginSection = { id: id, label: getString(rows[i], 'label') ?? '' };
+    const before = getString(rows[i], 'before');
+    if (before !== undefined && /^[a-z][a-z-]{0,47}$/.test(before)) { section.before = before; }
     sections.push(section);
   }
   const menuRows: Object[] = getArray(root, 'menuItems') ?? [];
@@ -6306,7 +6309,9 @@ export struct DesktopNativePluginSurface {
           if (!row || typeof row !== "object") { continue; }
           var id = typeof row.id === "string" ? row.id : "";
           if (!id) { continue; }
-          sections.push({ id: id, label: typeof row.label === "string" ? row.label : "" });
+          sections.push({ id: id, label: typeof row.label === "string" ? row.label : "",
+            before: value.mode === 'settings' && typeof row.before === 'string' && row.before.length <= 48 ?
+              row.before : undefined });
         }
         var domainRegistry = null;
         var domainRegistryMode = ${this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ? 'true' : 'false'};

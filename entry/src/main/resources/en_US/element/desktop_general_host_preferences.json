@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "desktop_settings_skills_title", "value": "Skills and commands" },
     { "name": "desktop_settings_general_title", "value": "General" },
     { "name": "desktop_settings_general_group_title", "value": "Preferences" },
     { "name": "desktop_default_permission_limit_show", "value": "Local commands unavailable · Details" },

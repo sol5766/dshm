@@ -21,7 +21,7 @@ import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
 import {
   DesktopSettingsChoiceItem,
-  desktopMenuOptions,
+  desktopFieldMenuOptions,
   desktopSettingsChoiceMenu
 } from './DesktopMenuOptions';
 import {
@@ -186,6 +186,7 @@ const UNSUPPORTED_TEXT: string = 'Unsupported';
 export struct CompatNodeView {
   /** 常驻槽位（由 surface 按 id|kind 复用；原地更新，不重建本组件）。 */
   @ObjectLink slot: CompatNodeSlot;
+  @Prop inlineOffset: number = 0;
   /** 向上层返回 typed action 意图；由 surface 组装 `CompatAction` 后注入回调。 */
   onNodeAction: (nodeId: string, type: string, value?: boolean | string | number, phase?: string) => void =
     () => {
@@ -365,6 +366,9 @@ export struct CompatNodeView {
       return $r('app.color.desktop_surface_label_primary');
     }
     if (this.slot.visual?.tone === 'primary') {
+      if (this.slot.visual.lightInk !== undefined) {
+        return this.slot.visual.lightInk ? $r('app.color.desktop_plugin_ink_light') : $r('app.color.desktop_plugin_ink_dark');
+      }
       return $r('app.color.desktop_surface_label_primary_foreground');
     }
     if (this.slot.visual !== undefined) { return this.visualInk(); }
@@ -484,6 +488,7 @@ export struct CompatNodeView {
       }
     }
     .width(this.inlineItem() ? LayoutPolicy.wrapContent : '100%')
+    .margin({ left: this.inlineOffset })
     .constraintSize({ maxWidth: '100%' })
     .alignItems(HorizontalAlign.Start)
     .padding(this.rowPadding())
@@ -547,17 +552,17 @@ export struct CompatNodeView {
   @Builder
   private StackedField() {
     Column({ space: this.slot.visual?.row === undefined ? (this.slot.visual?.gap ?? 3) : 3 }) {
-      if (this.slot.label.length > 0) {
+      if (this.slot.label.length > 0 && this.slot.visual?.placeholderOnly !== true) {
         Text(this.slot.label).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
           .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
       }
       this.FieldControl()
-      if (this.slot.description.length > 0) {
+      if (this.slot.description.length > 0 && this.slot.visual?.titleOnly !== true) {
         Text(this.slot.description).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
           .fontColor(this.slot.invalid ? $r('app.color.desktop_state_error_primary') :
             $r('app.color.desktop_surface_label_tertiary')).width('100%')
       }
-    }.alignItems(HorizontalAlign.Start).width('100%').constraintSize({ maxWidth: this.fieldLimit(720) })
+    }.alignItems(HorizontalAlign.Start).width('100%')
   }
 
   /** SettingRow 的 row shell：左 label/说明，右控件。 */
@@ -654,7 +659,7 @@ export struct CompatNodeView {
     .stateEffect(false).hoverEffect(HoverEffect.None)
     .onHover((inside: boolean): void => { this.hoverControl('select', inside); })
     .focusBox(desktopFocusBox()).focusOnTouch(false)
-    .bindMenu(desktopSettingsChoiceMenu(this.choiceItems()), desktopMenuOptions(this.slot.visual?.stack === true ? Placement.BottomRight : Placement.BottomLeft))
+    .bindMenu(desktopSettingsChoiceMenu(this.choiceItems()), desktopFieldMenuOptions(this.slot.visual?.stack === true, this.visualHeight(34)))
   }
 
   @Builder
@@ -666,13 +671,14 @@ export struct CompatNodeView {
       .width('100%').height(this.visualHeight(34))
       .fontSize(this.visualSize(Fs.COMPACT))
       .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
-      .placeholderColor($r('sys.color.font_tertiary'))
-      .borderRadius(this.visualRadius(Radius.M))
+      .placeholderFont({ size: this.visualSize(Fs.COMPACT) })
+      .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
       .backgroundColor($r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
         $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
+      .borderRadius(this.visualRadius(Radius.M))
       .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : 120, maxWidth: this.fieldLimit(200) })
-      .padding(this.visualPadding(Sp.M))
+      .padding({ left: this.slot.visual?.pad ?? Sp.M, right: this.slot.visual?.pad ?? Sp.M, top: 0, bottom: 0 })
       .enabled(this.slot.isEditable())
       .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)
       .focusBox(desktopFocusBox()).focusOnTouch(true)
@@ -698,11 +704,12 @@ export struct CompatNodeView {
       .width('100%').height(this.visualHeight(64))
       .fontSize(this.visualSize(Fs.COMPACT))
       .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
-      .placeholderColor($r('sys.color.font_tertiary'))
-      .borderRadius(this.visualRadius(Radius.M))
+      .placeholderFont({ size: this.visualSize(Fs.COMPACT) })
+      .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
       .backgroundColor($r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
         $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
+      .borderRadius(this.visualRadius(Radius.M))
       .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : 160, maxWidth: this.fieldLimit(240) })
       .padding({ left: this.slot.visual?.pad ?? Sp.M, right: this.slot.visual?.pad ?? Sp.M, top: Sp.S, bottom: Sp.S })
       .enabled(this.slot.isEditable())

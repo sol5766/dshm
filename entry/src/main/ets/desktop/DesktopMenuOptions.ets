@@ -1,5 +1,5 @@
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { uiMaterial } from '@kit.ArkUI';
+import { LengthMetrics, uiMaterial } from '@kit.ArkUI';
 import { immersiveMaterialOf } from 'platform';
 
 /** WebUI 菜单外框圆角：`--dsw-radius-md` = 12（MenuView.module.css 的 .menu）。 */
@@ -38,6 +38,16 @@ export function desktopMenuOptions(placement: Placement): MenuOptions {
     }
   }
   return { placement: placement, borderRadius: DESKTOP_MENU_RADIUS };
+}
+
+/** 宽字段的下拉以触发框起点为锚。限制可见高度避免长菜单挤到左侧导航上。 */
+export function desktopFieldMenuOptions(stacked: boolean, height: number): MenuOptions {
+  const options = desktopMenuOptions(Placement.BottomLeft);
+  if (stacked) {
+    if (deviceInfo.sdkApiVersion >= 20) { options.anchorPosition = { x: 0, y: height + 4 }; }
+    if (deviceInfo.sdkApiVersion >= 26) { options.maxHeight = LengthMetrics.vp(232); }
+  }
+  return options;
 }
 
 /** 设置页下拉的统一菜单体：触发框左对齐、勾选落在右侧，不带 `✓` 文本前缀。 */

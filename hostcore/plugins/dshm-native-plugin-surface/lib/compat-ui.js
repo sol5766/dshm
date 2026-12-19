@@ -516,7 +516,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	function visualLeaf(node, css) {
 		const size = visualPx(css.fontSize, 22);
 		if (size < 10) return;
-		const visual = { size };
+		const visual = node.visual || {};
+		visual.size = size;
 		const weight = Number(css.fontWeight);
 		if (weight > 400) visual.weight = Math.min(700, Math.round(weight));
 		const ink = visualColor(css.color);
@@ -530,7 +531,12 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			visual.radius = visualPx(css.borderTopLeftRadius, 24);
 			visual.pad = visualPx(css.paddingLeft, 24);
 			if (kind === 'link' || kind === 'button') {
-				if (fill === 'brand') visual.tone = 'primary';
+				if (fill === 'brand') {
+					visual.tone = 'primary';
+					// Preserve contrasting light/dark ink without forwarding raw CSS or an arbitrary color.
+					const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css.color);
+					if (rgb) visual.lightInk = Number(rgb[1]) * 299 + Number(rgb[2]) * 587 + Number(rgb[3]) * 114 >= 128000;
+				}
 				else if (ink === 'danger') visual.tone = 'danger';
 				else if (ink === 'brand') visual.tone = 'brand';
 				else if (fill) visual.tone = 'filled';
@@ -549,7 +555,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	}
 
 	// 用首次出现的序号标记相邻布局组，不产生新节点或改变动作 id。
-	function arrangeVisualGroup(nodes, start, css, tag, parentCss) {
+	function arrangeVisualGroup(nodes, start, css, tag, parentCss, el, styles) {
 		const end = nodes.length;
 		if (end === start || !css) return;
 		const flex = visualFlex(css);
@@ -563,6 +569,18 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const inRow = visualFlex(parentCss) && parentCss.flexDirection === 'row';
 			const width = visualPx(css.maxWidth, 720) || (inRow ? visualPx(css.flexBasis, 720) : 0);
 			if (width >= 96) hint.maxWidth = width;
+			else if (inRow && first.kind === 'text-input' && css.maxWidth === 'none' && css.flexBasis === '0%' &&
+				childElements(el.parentElement).length === 1) {
+				// A single number editor in a non-stretch column has an intrinsic width. Only estimate this
+				// narrow pattern, leaving explicit widths, ordinary rows and paired fields unchanged.
+				const owner = styles.get(el.parentElement.parentElement);
+				const control = childElements(el).find(child => tagOf(child) === 'input');
+				if (visualFlex(owner) && owner.flexDirection === 'column' &&
+					['start', 'flex-start', 'flow-start'].includes(owner.alignItems) &&
+					control && inputTypeOf(control) === 'number' && hint.size) {
+					hint.maxWidth = Math.max(96, hint.size * 12);
+				}
+			}
 		}
 		const panel = visualPx(css.borderTopLeftRadius) >= 4 && visualPx(css.borderLeftWidth) > 0 &&
 			visualPx(css.borderRightWidth) > 0 && visualPx(css.paddingLeft) >= 4;
@@ -581,8 +599,9 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		for (let i = start; i < end; i++) {
 			const hint = nodes[i].visual || (nodes[i].visual = {});
 			if (row) {
+				// Preserve the inner badge gap. The first badge still follows the outer title gap.
+				if (!hint.row || hint.row === i + 1) hint.gap = visualPx(css.columnGap);
 				hint.row = start + 1;
-				hint.gap = visualPx(css.columnGap);
 				if (css.justifyContent === 'space-between') hint.spread = true;
 			}
 			if (panel) {
@@ -716,7 +735,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return clipText(texts.join(' '));
 	}
 
-	function resolveLabel(doc, el, kind) {
+	function resolveLabel(doc, el, kind, source) {
 		const ariaLabel = clipText(attrOf(el, 'aria-label'));
 		if (ariaLabel.length > 0) return ariaLabel;
 		const labelledBy = resolveLabelledBy(doc, attrOf(el, 'aria-labelledby'));
@@ -757,7 +776,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (near.length > 0) return near;
 			if (kind === 'text-input' || kind === 'textarea') {
 				const placeholder = clipText(attrOf(el, 'placeholder'));
-				if (placeholder.length > 0) return placeholder;
+				if (placeholder.length > 0) {
+					if (source) source.placeholderOnly = true;
+					return placeholder;
+				}
 			}
 		}
 		const title = clipText(attrOf(el, 'title'));
@@ -1032,7 +1054,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				label = clipText(attrOf(el, 'aria-label'));
 				if (label.length === 0 && childElements(el).length === 0) text = clipText(el.textContent);
 			} else if (kind === 'button' || kind === 'link') {
-				label = resolveLabel(docRef, el, kind);
+				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
 				if (label.length === 0) label = clipText(attrOf(el, 'title'));
 				if (tag === 'summary') label = clipText((detailsOpen(el.parentElement) ? '▾ ' : '▸ ') + label);
 				if (kind === 'link') {
@@ -1040,7 +1062,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					node.hrefKind = href.startsWith('http://') || href.startsWith('https://') ? 'external' : 'internal';
 				}
 			} else if (kind === 'select') {
-				label = resolveLabel(docRef, el, kind);
+				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
 				const parsed = kindInfo.selectOptions;
 				if (parsed) {
 					node.options = parsed.options;
@@ -1057,13 +1079,13 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					if (selectedIndex >= 0) node.selectedIndex = selectedIndex;
 				}
 			} else if (kind === 'slider') {
-				label = resolveLabel(docRef, el, kind);
+				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
 				node.min = kindInfo.min;
 				node.max = kindInfo.max;
 				node.step = kindInfo.step;
 				node.value = kindInfo.value;
 			} else if (kind === 'text-input' || kind === 'textarea') {
-				label = resolveLabel(docRef, el, kind);
+				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
 				const type = tag === 'input' ? inputTypeOf(el) : '';
 				const secret = tag === 'input' && isSecretInput(el, type);
 				if (secret) node.secret = true;
@@ -1075,7 +1097,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (isRequired(el)) node.required = true;
 				if (isInvalid(el)) node.invalid = true;
 			} else if (kind === 'switch' || kind === 'checkbox') {
-				label = resolveLabel(docRef, el, kind);
+				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
 				node.checked = checkedOf(el) === true;
 				if (kindInfo.flags !== undefined && kindInfo.flags.includes('radio')) node.radio = true;
 			} else if (kind === 'unsupported') {
@@ -1086,10 +1108,15 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (label.length > 0) node.label = label;
 			if (text.length > 0 && node.text === undefined) node.text = text;
 			if (INTERACTIVE.has(kind)) node.disabled = isDisabled(el) === true;
-			if ((kind === 'button' || kind === 'link') && isDisabled(el)) node.disabled = true;
+			if (state.nativeLayout && kindInfo.placeholderOnly) node.visual = { placeholderOnly: true, stack: true };
 
 			const description = resolveDescription(docRef, el);
-			if (description.length > 0) node.description = description;
+			if (description.length > 0) {
+				node.description = description;
+				if (state.nativeLayout && kind === 'select' && !attrOf(el, 'aria-describedby')) {
+					node.visual = { titleOnly: true };
+				}
+			}
 
 			if (state.includeLayout === true) {
 				node.layout = { dir: kind === 'list-item' ? 'row' : 'col' };
@@ -1418,7 +1445,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (!aborted && styles && nodes.length > start && (nodes.length > start + 1 || nodes[start].kind !== 'text')) {
 					const tag = tagOf(el);
 					if (NEUTRAL_TAGS.has(tag) || tag === 'section' || tag === 'label' || tag === 'span') {
-						arrangeVisualGroup(nodes, start, styles.get(el), tag, styles.get(el.parentElement));
+						arrangeVisualGroup(nodes, start, styles.get(el), tag, styles.get(el.parentElement), el, styles);
 					}
 				}
 			}
@@ -1514,7 +1541,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				}
 				if (projectionOn && (effective.kind === 'slider' || effective.kind === 'select' || effective.kind === 'text-input' ||
 					effective.kind === 'textarea' || effective.kind === 'switch' || effective.kind === 'checkbox')) {
-					if (resolveLabel(doc, el, effective.kind).length === 0) {
+					effective.resolvedLabel = resolveLabel(doc, el, effective.kind, effective);
+					if (effective.resolvedLabel.length === 0) {
 						emit('unsupported', el, { kind: 'unsupported', reason: 'missing-label' }, parentId, parentPath, counters, depth, '');
 						return;
 					}

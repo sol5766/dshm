@@ -175,6 +175,11 @@ export interface CompatVisual {
   maxWidth?: number;
   spread?: boolean;
   stack?: boolean;
+  /** 显式浅色或深色前景，未指定时沿用主题默认色。 */
+  lightInk?: boolean;
+  /** 节点标签仅用于读屏，视觉提示由占位文字承担。 */
+  placeholderOnly?: boolean;
+  titleOnly?: boolean;
   tone?: string;
 }
 
@@ -221,6 +226,12 @@ export function compatSanitizeVisual(source: Object): CompatVisual | undefined {
   if (spread !== undefined) { visual.spread = spread; accepted = true; }
   const stack: boolean | undefined = getBoolean(source, 'stack');
   if (stack !== undefined) { visual.stack = stack; accepted = true; }
+  const lightInk: boolean | undefined = getBoolean(source, 'lightInk');
+  if (lightInk !== undefined) { visual.lightInk = lightInk; accepted = true; }
+  const titleOnly = getBoolean(source, 'titleOnly');
+  if (titleOnly !== undefined) { visual.titleOnly = titleOnly; accepted = true; }
+  const placeholderOnly: boolean | undefined = getBoolean(source, 'placeholderOnly');
+  if (placeholderOnly !== undefined) { visual.placeholderOnly = placeholderOnly; accepted = true; }
   const tone: string | undefined = getString(source, 'tone');
   if (tone !== undefined && COMPAT_VISUAL_TONES.indexOf(tone) >= 0) { visual.tone = tone; accepted = true; }
   return accepted ? visual : undefined;
@@ -233,6 +244,7 @@ export function compatSameVisual(left: CompatVisual | undefined, right: CompatVi
     left.space === right.space && left.inset === right.inset && left.rule === right.rule && left.pad === right.pad &&
     left.radius === right.radius && left.size === right.size && left.weight === right.weight &&
     left.height === right.height && left.maxWidth === right.maxWidth && left.spread === right.spread &&
+    left.titleOnly === right.titleOnly && left.lightInk === right.lightInk && left.placeholderOnly === right.placeholderOnly &&
     left.stack === right.stack && left.tone === right.tone;
 }
 

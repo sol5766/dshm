@@ -247,9 +247,9 @@ export function judge(t) {
     '✗ 旧导航行抖动：desktopNavRowKey 未保持 host 作用域稳定 key（或混入图标槽 / 注册表签名）');
   need(!/private\s+domainIconSignature\s*\(/.test(pane),
     '✗ 旧导航行抖动：domainIconSignature 仍存在（行 key 会随预检到达变化）');
-  const keyUses = (pane.match(/this\.desktopNavRowKey\(descriptor\.id\)/g) ?? []).length;
-  const pluginKeyUses = (pane.match(/this\.desktopNavRowKey\(PLUGIN_SECTION_ID_PREFIX \+ row\.id\)/g) ?? []).length;
-  need(keyUses >= 2 && pluginKeyUses >= 2,
+  const keyUses = (pane.match(/this\.desktopNavRowKey\(id\)\)/g) ?? []).length;
+  const lists = (pane.match(/ForEach\(this\.desktopNavRows\(\),/g) ?? []).length;
+  need(keyUses === 2 && lists === 2,
     '✗ 旧导航行抖动：rail / strip（含第三方目录行）未全部改用稳定 desktopNavRowKey');
   need(pane.includes('if (this.domainIconRegistered(id)) {') &&
     pane.includes("domainSlot: 'settings.section.icon'"),

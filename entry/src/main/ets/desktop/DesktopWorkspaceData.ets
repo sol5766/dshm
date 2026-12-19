@@ -713,7 +713,7 @@ export class DesktopWorkspaceData {
   }
 
   async createWorkspace(path: string): Promise<DesktopWorkspaceCreation> {
-    const result = await this.actions.call('workspace/create', { 'path': path });
+    const result = await this.actions.call('workspace/create', { 'path': path }, 15000, undefined, true);
     if (!this.active || !result.ok) {
       return { id: '', problem: desktopHostProblem(result) };
     }

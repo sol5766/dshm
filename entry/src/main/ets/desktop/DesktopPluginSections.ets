@@ -50,7 +50,8 @@ export function encodeDesktopPluginSections(rows: DesktopNativePluginSection[]):
   for (let index = 0; index < rows.length; index++) {
     const row: DesktopNativePluginSection = rows[index];
     if (row.id.length === 0) { continue; }
-    pairs.push(encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label));
+    const pair: string = encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label);
+    pairs.push(row.before ? pair + '=' + encodeURIComponent(row.before) : pair);
   }
   if (pairs.length === 0) { return ''; }
   return PLUGIN_SECTIONS_VERSION + pairs.join('&');

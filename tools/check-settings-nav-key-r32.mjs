@@ -128,8 +128,8 @@ export function judge(data) {
   need('KEY', !/private\s+domainIconSignature\s*\(/.test(pane),
     'domainIconSignature 仍存在（行 key 会随预检注册表到达变化）');
   need('KEY',
-    (pane.match(/this\.desktopNavRowKey\(descriptor\.id\)/g) ?? []).length >= 2 &&
-    (pane.match(/this\.desktopNavRowKey\(PLUGIN_SECTION_ID_PREFIX \+ row\.id\)/g) ?? []).length >= 2,
+    (pane.match(/ForEach\(this\.desktopNavRows\(\),/g) ?? []).length === 2 &&
+    (pane.match(/this\.desktopNavRowKey\(id\)\)/g) ?? []).length === 2,
     'rail / strip（含第三方目录行）未全部改用 desktopNavRowKey 生成 ForEach key');
   need('KEY', pane.includes("@Prop @Watch('onPluginSurfaceUrlChanged') desktopPluginSurfaceUrl: string = '';"),
     'desktopPluginSurfaceUrl 的 @Watch 声明丢失（换宿主不会触发 key 作用域更新与清理）');

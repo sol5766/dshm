@@ -235,3 +235,13 @@
 - 重打 0.3.0-rc.4+dshm.41，最终 SHA-256 为 1c4fbda74d2c897954c0f40b595458d7b077f7ba5bdc6109a0598e78f56158ca。47 件资源同步、274 项核心补丁、单容器及 OSS 检查通过。打包器报告 7 件未检出 .codesign，逐件核对新旧核心的 12 个 .node 文件内容均未改变。三端调试构建、三端 HAP 清单和签名 HSP 内单容器哈希一致。7 个 ArkTS 文件检查无错误。跳过 PC 发布 Profile，最后一轮 761 条命令均返回 0，Windows 临时文件重命名曾报 EPERM 的 check-office-transfer 单独调度。
 - 独立平板 QA 覆盖安装验证顶部去重、通用页空槽收拢、DevEco Code 账号/额度卡片及登录按钮悬停、Hooks 横排徽章和编辑、空值选择“全部原因”、取消后 0 条。未登录、提交配置或执行 Hook。证据在 dist/acceptance/20261220-r93/ 的 verified.json、native-zip-second.log、offline-layout-results.json、update-second.log、workspace-final-crop.png、deveco-final-crop.png、hooks-final-crop.png、empty-final-crop.png、cancel-final-crop.png。远程入口离线证据在 dist/acceptance/20261220-external-directory/。本地 DSHM-R93.html 提供六屏实拍对照，浏览器验证两种来源及窄屏。
 - 遗留：插件颜色和字体按角色近似，Hooks 截断长度输入偏宽，命令输入占位文字和全宽下拉弹出位置仍需处理。面板高度和导航次序未完全一致。app-cast.overlay 及 directory.browser.web 仍走回退，后者仅现有远程侧栏入口经版本修复，另两处原生入口仍需核实。未作全主题全槽逐像素验收，跳过物理旋转。
+
+## R94 设置导航、表单细节与远程首页目录（2026-12-20）
+
+- 依据 rc.4 的 settings.section 有效注册项和稳定 order 排序。随包模块只用作顺序锚点，不把官方分区重复导入插件目录。保持旧 v2 编码兼容，分隔符转义。设置页缓存解析后的标签、顺序和索引，轨道与紧凑导航共用稳定键及焦点定位。真机确认可见顺序为通用设置、模型、Agent 预设、DevEco Code、云同步、技能与命令、Hooks，随后保留原生附加功能。
+- 按输入语义处理仅占位提示、标题提示和独立标签，保留读屏、aria-describedby 及表单提交行为。双层徽章间距分别保留 10 与 6。受限浅深前景角色区分不同插件的主按钮。两种宽度的 Edge 离线样式实测数字框 144.70，改为仅对符合收缩条件的单个数字框给出 144 的宽度上限。伸展对照组保持整行。未新增几何读取。实机里命令提示只出现一次且无裁剪，长菜单位于字段下方、可滚动，空值切至“全部原因”后已取消草稿，0 条 Hook。没有执行、保存或登录。
+- 首页工作区选择器在满足已认证 HTTPS 连接、owner 基线和代次检查时才启用远程分支。用户主动打开后请求目录，显式选择后交给首页的创建工作区与新会话流程。列表、创建和工作区创建请求标为敏感，未新增路径回传给插件。切换会话、连接更新、关闭时旧回执失效。远程只用合成回放验证，未连接真实 Host 或创建真实目录。该页面尚未实现 WebUI 的多列浏览、完整路径筛选与嵌套新建对话框；不可直接复用首页动作处理第三方导入的选择回调。
+- 核心 0.3.0-rc.4+dshm.41，SHA-256 为 385432b6b08a1cf96a71f1923394c6e29775eb933c97252591c715dfbff1b3e2。47 件资源同步、274 项补丁与单容器、OSS 检查通过。打包器 7 个未检出 .codesign 的告警仍在，12 个 .node 文件内容与旧核心一致。平板 QA 后另将数字框宽度限制从整列收窄到控件自身以免标题换行，并完善远程目录生命周期、按钮状态与样式，最后这些调整仅做构建和回放。物理旋转和 PC 发布 Profile 跳过。
+- 证据在 dist/acceptance/20261220-r94/，重点为 field-measures.json、settings-crop.png、hooks-crop.png、draft-crop.png、options-crop.png、choice-crop.png、cancel-crop.png、deveco-final-crop.png、native.log。DSHM-R94.html 是本地八组实拍对照，草稿和菜单两项只比较修复前后，其他项目含 WebUI 参照，已检查切换及窄屏显示。
+- 最终静态检查 10 个 ArkTS 文件 0 错误、2084 个警告，三产品调试构建与实际 HAP 清单通过，三个签名 HSP 中的单容器哈希均与新核心相符。801 条布局断言和除 PC 发布授权外的 761 条命令全部通过。最终证据为 final.json、layout.log、hsp-verified.log、arkts-last.log。目录专属前后对照见 dist/acceptance/20261220-r94-remote/。
+- 后续对齐线索：未选工作区且侧栏已有工作区时，DesktopWorkspace.SessionPane 的首页卡片与 rc.4 InputBar 仍有宽高、按钮和悬停描边差异。应对照同一状态，不用已选工作区截图作为逐像素判据。原版导入流程选中工作区后应返回导入目标，不应直接创建会话。app-cast.overlay 和 directory.browser.web 仍未完成独立原生槽验收。

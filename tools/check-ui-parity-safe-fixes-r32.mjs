@@ -8,7 +8,7 @@
  *           禁用段 opacity 0.4；保留 R25/R26 既有 h28 / r8 / 13-20-500 / padding 0 16 / focusBox / HOVER 自绘。
  *   HEADER  #5 设置 header 两按钮补 focusBox(desktopFocusBox())；「在 WebUI 打开」补自绘 hover wash
  *           （settingsOpenWebHovered + desktop_surface_hover + HoverEffect.None），与关闭钮一致。
- *   NAV     #6 导航轨/横条第三方分区的真实行下标映射（sections.length + pluginIndex）；
+ *   NAV     #6 导航轨/横条第三方分区的真实行下标映射（官方 + 插件锚点 + 本地扩展）；
  *           焦点滚动与 alignNavRail 选中滚动不再落回第一个第三方行 / 直接返回；保留 R32-2 host 作用域 key。
  *   PADDING #7 导航轨顶部 padding 12 → 10；#8 插件接口头部左右 20 → 24（紧凑 16）。
  *   EMPTY   #9 零第三方且无可原生字段：正文居中空态（Fs.COMPACT / font_secondary / hit None），
@@ -77,52 +77,6 @@ export function buttonOptionArgs(text) {
   return out;
 }
 
-/** 确定性模型：导航完整行模型 sections + pluginRows 下的焦点 / 选中下标。 */
-export function navIndexModel(mode, sections, pluginRows, id, passedIndex) {
-  const pluginPrefix = 'plugin-section:';
-  const sectionCount = sections.length;
-  if (mode === 'old-focus') return passedIndex;
-  if (mode === 'old-selected') return sections.indexOf(id);
-  if (mode === 'new-focus') {
-    if (!id.startsWith(pluginPrefix)) return passedIndex;
-    const rowId = id.slice(pluginPrefix.length);
-    const pi = pluginRows.indexOf(rowId);
-    return pi < 0 ? passedIndex : sectionCount + pi;
-  }
-  if (mode === 'new-selected') {
-    if (id.startsWith(pluginPrefix)) {
-      const pi = pluginRows.indexOf(id.slice(pluginPrefix.length));
-      return pi < 0 ? -1 : sectionCount + pi;
-    }
-    return sections.indexOf(id);
-  }
-  throw new Error(`unknown nav index model mode: ${mode}`);
-}
-
-export function checkNavIndexModel() {
-  const fails = [];
-  const want = (ok, msg) => { if (!ok) fails.push(`[NAV] ${msg}`); };
-  const sections = ['settings.general', 'settings.models', 'settings.plugins', 'settings.about'];
-  const pluginRows = ['deveco', 'skin', 'third'];
-  // 第三方行 ForEach 调用点按既有契约传 sections.length（4）。
-  const oldFocusThird = navIndexModel('old-focus', sections, pluginRows, 'plugin-section:third', sections.length);
-  want(oldFocusThird === 4, '模型异常：旧焦点下标本应恒为首个第三方行 4');
-  want(oldFocusThird !== 4 + 2, '模型异常：旧焦点下标应错位到首个第三方行（4 + 2 才是真实下标）');
-  const newFocusThird = navIndexModel('new-focus', sections, pluginRows, 'plugin-section:third', sections.length);
-  want(newFocusThird === 4 + 2, '新焦点下标未映射到真实行号（sections.length + pluginIndex）');
-  want(navIndexModel('new-focus', sections, pluginRows, 'settings.models', 1) === 1,
-    '新焦点下标破坏了官方分区的既有 index');
-  want(navIndexModel('old-selected', sections, pluginRows, 'plugin-section:third', 0) === -1,
-    '模型异常：旧选中下标对第三方分区本应 findIndex 返回 -1（不滚动）');
-  want(navIndexModel('new-selected', sections, pluginRows, 'plugin-section:third', 0) === 4 + 2,
-    '新选中下标未把第三方选中行映射到完整行模型');
-  want(navIndexModel('new-selected', sections, pluginRows, 'settings.general', 0) === 0,
-    '新选中下标破坏了官方分区选中行');
-  want(navIndexModel('new-selected', sections, pluginRows, 'plugin-section:missing', 0) === -1,
-    '新选中下标对目录里不存在的分区应返回 -1');
-  return fails;
-}
-
 export function judge(data) {
   const pane = String(data?.pane ?? '').replace(/\r\n/g, '\n');
   const index = String(data?.index ?? '').replace(/\r\n/g, '\n');
@@ -139,7 +93,7 @@ export function judge(data) {
   const cellFn = slice(pane, 'private desktopNavCell(id: string, index: number) {', '\n  @Builder\n  tabBar()');
   const rowIndexFn = slice(pane, 'private desktopNavRowIndex(id: string, index: number): number {', '\n  }');
   const selectedIndexFn = slice(pane, 'private desktopNavSelectedIndex(): number {', '\n  }');
-  const pluginRowFn = slice(pane, 'private desktopNavPluginRowIndex(rowId: string): number {', '\n  }');
+  const visibleRows = slice(pane, 'private desktopNavRows(): string[] {', '\n  }');
   const keyFn = slice(pane, 'private desktopNavRowKey(id: string): string {', '\n  }');
   const walkFn = slice(pane, 'private pluginViewTabKey(nativeTab: boolean, event: KeyEvent): boolean {', '\n  }');
   const compatFn = slice(pane, 'private onPluginCompatChanged(): void {', '\n  }');
@@ -203,19 +157,10 @@ export function judge(data) {
     '设置关闭钮缺 focusBox 或既有 hover 语义回退');
   
   // ── NAV：#6 第三方分区真实行下标映射 + R32-2 key 不回退 ────────────────
-  need('NAV', pluginRowFn.length > 0 && pluginRowFn.includes('this.pluginSectionRows()') &&
-    pluginRowFn.includes('rows[i].id === rowId') && pluginRowFn.includes('return -1;'),
-    'desktopNavPluginRowIndex 未按目录查真实行下标');
-  need('NAV', rowIndexFn.length > 0 && rowIndexFn.includes('this.pluginSectionIdOf(id)') &&
-    rowIndexFn.includes('this.desktopNavPluginRowIndex(pluginId)') &&
-    rowIndexFn.includes('this.sections.length + pluginIndex') &&
-    rowIndexFn.includes('if (pluginId.length === 0) { return index; }'),
-    'desktopNavRowIndex 未把第三方行映射为 sections.length + pluginIndex');
-  need('NAV', selectedIndexFn.length > 0 && selectedIndexFn.includes('this.pluginSectionIdOf(this.section)') &&
-    selectedIndexFn.includes('this.desktopNavPluginRowIndex(pluginId)') &&
-    selectedIndexFn.includes('this.sections.length + pluginIndex') &&
-    selectedIndexFn.includes('this.sections.findIndex('),
-    'desktopNavSelectedIndex 未覆盖第三方选中分区（仍只在官方 sections 里找）');
+  need('NAV', visibleRows.includes('this.pluginSectionRows()') && visibleRows.includes('PLUGIN_SECTION_ID_PREFIX + row.id'),
+    '导航未合并第三方目录');
+  need('NAV', rowIndexFn.includes('this.desktopNavRows()') && rowIndexFn.includes('rows.indexOf(id)') &&
+    selectedIndexFn.includes('this.desktopNavRowIndex(this.section, -1)'), '实际选中或聚焦下标未使用统一行序');
   need('NAV', (pane.match(/initialIndex: Math.max\(0, this\.desktopNavSelectedIndex\(\)\)/g) ?? []).length === 2 &&
     pane.includes('this.alignNavRail(false, Number(area.height))') &&
     pane.includes('this.alignNavRail(true, Number(area.width))') &&
@@ -231,14 +176,14 @@ export function judge(data) {
     cellFn.includes('.onFocus((): void => { this.desktopNavScroller.scrollToIndex(this.desktopNavRowIndex(id, index), false, ScrollAlign.AUTO); })') &&
     !cellFn.includes('scrollToIndex(index, false'),
     'desktopNavCell 焦点滚动仍用未映射 index（第三方行永远滚到第一个第三方行）');
-  need('NAV', (pane.match(/this\.desktopNavRowKey\(descriptor\.id\)/g) ?? []).length >= 2 &&
-    (pane.match(/this\.desktopNavRowKey\(PLUGIN_SECTION_ID_PREFIX \+ row\.id\)/g) ?? []).length >= 2 &&
-    pane.includes('this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length)'),
-    'rail / strip 行 key 或既有第三方行调用契约回退');
+  need('NAV', (pane.match(/ForEach\(this\.desktopNavRows\(\),/g) ?? []).length === 2 &&
+    (pane.match(/this\.desktopNavRowKey\(id\)\)/g) ?? []).length === 2 &&
+    (pane.match(/this\.desktopNavCell\(id, index\)/g) ?? []).length === 2,
+    'rail 与 strip 必须共享同一份可见行目录、焦点和行 key');
   need('NAV', keyFn.length > 0 &&
     keyFn.includes("return this.desktopNavHostScope() + '\\u0000' + this.desktopNavRowKind(id) + '\\u0000' + id;"),
     'R32-2 设置导航 key host 作用域 / 行类别回退');
-  fails.push(...checkNavIndexModel());
+  try { verifyNavResize(pane); } catch (error) { fails.push('[NAV] ' + error.message); }
 
   // ── PADDING：#7 导航轨 top 10 / #8 插件接口头部左右 24 ────────────────
   need('PADDING', railFn.length > 0 && railFn.includes('.padding({ left: 12, right: 12, top: 10 })') &&
@@ -294,18 +239,22 @@ function verifyNavResize(source) {
   const cell = slice(source, 'private desktopNavCell(', '\n  }');
   const click = slice(cell, '.onClick((): void => {', '\n      })');
   const handler = click.slice(click.indexOf('{') + 1, click.lastIndexOf('}'));
-  const methods = ['desktopNavPluginRowIndex', 'desktopNavSelectedIndex', 'desktopNavRowIndex', 'alignNavRail', 'applySettingsPoolCommand']
+  const methods = ['pluginSectionRows', 'decodePluginSectionPart', 'pluginSectionLabel', 'desktopNavRows', 'desktopNavSelectedIndex', 'desktopNavRowIndex', 'alignNavRail', 'applySettingsPoolCommand']
     .map(name => slice(source, 'private ' + name + '(', '\n  }')).join('\n');
+  const domainSource = read('entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets');
+  const desktopDomainSectionId = runInNewContext(stripTypeScriptTypes('(' +
+    slice(domainSource, 'function desktopDomainSectionId(', '\n}') + ')'), { desktopPluginSectionId: () => '' });
   const Nav = runInNewContext(stripTypeScriptTypes('(class Nav { ' + methods + ' click(id: string) {' + handler + '} })'),
-    { ScrollAlign: { AUTO: 'auto' }, parseSettingsSurfacePoolCommand: signal => signal });
+    { ScrollAlign: { AUTO: 'auto' }, parseSettingsSurfacePoolCommand: signal => signal, desktopDomainSectionId,
+      PLUGIN_SECTION_ID_PREFIX: 'plugin-section:', PLUGIN_SECTIONS_VERSION_PREFIX: 'v2|', DESKTOP_REMOTE_CONNECTION: 'remote-connection' });
   const nav = new Nav();
   const calls = [];
-  const rows = [{ id: 'first' }, { id: 'last' }];
+  nav.parsedPluginLabels = new Map();
+  nav.pluginSectionsJson = 'v2|first=First&last=Last';
   nav.desktopNavScroller = { scrollToIndex(...args) { calls.push(args); } };
-  nav.pluginSectionRows = () => rows;
-  nav.pluginSectionIdOf = id => id.startsWith('plugin:') ? id.slice(7) : '';
+  nav.pluginSectionIdOf = id => id.startsWith('plugin-section:') ? id.slice('plugin-section:'.length) : '';
   nav.sections = [{ id: 'general' }, { id: 'models' }];
-  nav.section = 'plugin:last';
+  nav.section = 'plugin-section:last';
   nav.settingsCompact = false;
   nav.alignNavRail(false, 500);
   nav.alignNavRail(false, 500.1);
@@ -315,13 +264,13 @@ function verifyNavResize(source) {
   nav.alignNavRail(true, 500);
   nav.alignNavRail(true, 500);
   nav.alignNavRail(true, 350);
-  rows.reverse();
+  nav.pluginSectionsJson = 'v2|last=Last&first=First';
   nav.alignNavRail(true, 350);
   nav.settingsCompact = false;
   nav.alignNavRail(false, 500);
   nav.section = 'models';
   nav.alignNavRail(false, 500);
-  nav.section = 'plugin:missing';
+  nav.section = 'plugin-section:missing';
   nav.alignNavRail(false, 500);
   nav.settingsPoolOwner = () => 'owner';
   nav.poolCommandAppliedSerial = 0;
@@ -330,24 +279,56 @@ function verifyNavResize(source) {
   nav.poolCommandSignal = { serial: 1, section: 'general' };
   nav.applySettingsPoolCommand();
   nav.applySettingsPoolCommand();
-  nav.poolCommandSignal = { serial: 2, section: 'plugin:first' };
+  nav.poolCommandSignal = { serial: 2, section: 'plugin-section:first' };
   nav.applySettingsPoolCommand();
-  nav.poolCommandSignal = { serial: 3, section: 'plugin:first' };
+  nav.poolCommandSignal = { serial: 3, section: 'plugin-section:first' };
   nav.applySettingsPoolCommand();
   const targets = [];
   nav.getUIContext = () => ({ getFocusController: () => ({ requestFocus: key => targets.push(key) }) });
   nav.click('general');
-  nav.click('plugin:last');
-  assert.deepEqual(targets, ['desktopSettingsSection-plugin:last']);
-  assert.equal(nav.section, 'plugin:last');
+  nav.click('plugin-section:last');
+  assert.deepEqual(targets, ['desktopSettingsSection-plugin-section:last']);
+  assert.equal(nav.section, 'plugin-section:last');
   nav.getUIContext = () => { throw Error('window closing'); };
-  nav.click('plugin:first');
-  assert.equal(nav.section, 'plugin:first');
+  nav.click('plugin-section:first');
+  assert.equal(nav.section, 'plugin-section:first');
   assert.deepEqual(calls, [3, 3, 3, 2, 2, 1, 0, 3, 3].map(index => [index, false, 'auto']));
+
+  // The old desktop order places local tools before presets. Real slot anchors interleave
+  // plugin contributions while preserving their relative order and every local destination.
+  nav.sections = ['settings.general', 'settings.models', 'remote-connection', 'settings.plugins',
+    'settings.plugin-inventory', 'settings.native-plugin-interfaces', 'dshm-cloud-sync',
+    'settings.core', 'settings.presets', 'settings.skills', 'settings.device', 'settings.about'].map(id => ({ id }));
+  nav.pluginSectionsJson = 'v2|test%3Da%26b=Name%3DA%26B=dshm-cloud-sync&last=Last&last=Duplicate';
+  const expected = ['settings.general', 'settings.models', 'settings.presets', 'plugin-section:test=a&b',
+    'dshm-cloud-sync', 'settings.skills', 'plugin-section:last', 'remote-connection', 'settings.plugins',
+    'settings.plugin-inventory', 'settings.native-plugin-interfaces', 'settings.core', 'settings.device', 'settings.about'];
+  const visible = nav.desktopNavRows();
+  assert.deepEqual(Array.from(visible), expected);
+  assert.equal(nav.desktopNavRows(), visible, 'stable inputs should reuse the visible index');
+  assert.equal(nav.pluginSectionLabel('plugin-section:test=a&b'), 'Name=A&B');
+  for (const [i, id] of expected.entries()) {
+    nav.section = id;
+    assert.equal(nav.desktopNavSelectedIndex(), i, id + ' selected');
+    assert.equal(nav.desktopNavRowIndex(id, 1), i, id + ' stale position');
+  }
+  nav.poolCommandSignal = { serial: 4, section: 'plugin-section:last' };
+  nav.applySettingsPoolCommand();
+  assert.deepEqual(calls.at(-1), [6, false, 'auto']);
+  nav.pluginSectionsJson = 'v2|a=One=remote-connection&b=Two=dshm-cloud-sync&c=Three=dshm-cloud-sync';
+  assert.deepEqual(Array.from(nav.desktopNavRows()).slice(2, 8),
+    ['settings.presets', 'plugin-section:a', 'remote-connection', 'plugin-section:b', 'plugin-section:c', 'dshm-cloud-sync']);
+  nav.sections = nav.sections.filter(row => row.id !== 'dshm-cloud-sync');
+  assert.equal(nav.desktopNavRowIndex('settings.skills', -1), 7);
+  nav.pluginSectionsJson = 'v2|a=Legacy&b=Unknown=other';
+  assert.deepEqual(Array.from(nav.desktopNavRows()).slice(3, 7),
+    ['settings.skills', 'plugin-section:a', 'plugin-section:b', 'remote-connection']);
+  nav.pluginSectionsJson = 'old=Ignore';
+  assert.equal(nav.desktopNavRows().length, nav.sections.length);
+  assert.equal(nav.desktopNavRowIndex('plugin-section:a', -1), -1);
 }
 
 function selfTest(data) {
-  verifyNavResize(data.pane);
   const arms = [
     {
       name: '旧默认 Capsule：兼容模式打开钮去掉 ButtonType.Normal',
@@ -398,6 +379,21 @@ function selfTest(data) {
         '.focusOnTouch(false).key(\'desktopSettingsClose\')') }),
     },
     {
+      name: '目录丢失官方分区位置',
+      expect: /\[NAV\]/,
+      mutate: d => ({ ...d, pane: replaceOnce(d.pane, "anchors.indexOf(row.before ?? '')", '-1') }),
+    },
+    {
+      name: '可见行丢失本地扩展',
+      expect: /\[NAV\]/,
+      mutate: d => ({ ...d, pane: replaceOnce(d.pane, 'next.concat(extra)', 'next') }),
+    },
+    {
+      name: '目录变化仍复用过期行',
+      expect: /\[NAV\]/,
+      mutate: d => ({ ...d, pane: replaceOnce(d.pane, 'this.navSourcePlugins === plugins', 'true') }),
+    },
+    {
       name: '插件导航焦点回退到第一行',
       expect: /\[NAV\]/,
       mutate: d => ({ ...d, pane: replaceOnce(d.pane, "requestFocus('desktopSettingsSection-' + id)", "requestFocus('desktopSettingsSection-general')") }),
@@ -432,7 +428,7 @@ function selfTest(data) {
       name: '旧错索引：desktopNavRowIndex 回退为直接用 index',
       expect: /\[NAV\]/,
       mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
-        '    const pluginIndex: number = this.desktopNavPluginRowIndex(pluginId);\n    return pluginIndex < 0 ? index : this.sections.length + pluginIndex;',
+        '    return rows[index] === id ? index : rows.indexOf(id);',
         '    return index;') }),
     },
     {

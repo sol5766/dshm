@@ -24,6 +24,7 @@
  * 退出码：0 通过；1 判红；3 前置缺失。
  */
 import assert from 'node:assert/strict';
+import { checkRemotePicker } from './lib/qa-remote-workspace-picker.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -247,6 +248,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error(`前置缺失：${PICKER} 不在`);
     process.exit(3);
   }
+  await checkRemotePicker(ROOT, process.argv.includes('--self-test'));
   const sources = loadSources();
   const problems = judge(sources);
   console.log('== Hero 工作区选择器 度量/状态/不回退 ==');

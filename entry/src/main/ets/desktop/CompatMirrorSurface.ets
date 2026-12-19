@@ -65,7 +65,12 @@ class CompatLine {
 
   append(slot: CompatNodeSlot): void {
     this.items.push(slot);
-    this.key += `${slot.key.length}:${slot.key}`;
+    this.gap = Math.min(this.gap, slot.visual?.gap ?? this.gap);
+    this.key += `${slot.key.length}:${slot.key}:${slot.visual?.gap ?? '-'}|`;
+  }
+
+  inlineOffset(slot: CompatNodeSlot): number {
+    return this.items[0] === slot ? 0 : Math.max(0, (slot.visual?.gap ?? this.gap) - this.gap);
   }
 
   accepts(slot: CompatNodeSlot): boolean {
@@ -354,9 +359,9 @@ export struct CompatMirrorSurface {
   }
 
   @Builder
-  private Control(slot: CompatNodeSlot) {
+  private Control(slot: CompatNodeSlot, offset: number = 0) {
     CompatNodeView({
-      slot: slot,
+      slot: slot, inlineOffset: offset,
       onNodeAction: (nodeId: string, type: string, value?: boolean | string | number,
         phase?: string): void => {
         this.emitNodeAction(nodeId, type, value, phase, slot);
@@ -380,7 +385,7 @@ export struct CompatMirrorSurface {
           justifyContent: line.spread ? FlexAlign.SpaceBetween : FlexAlign.Start,
           space: { main: LengthMetrics.vp(line.gap), cross: LengthMetrics.vp(line.gap) } }) {
           ForEach(line.items, (item: CompatNodeSlot): void => {
-            this.Control(item)
+            this.Control(item, line.inlineOffset(item))
           }, (item: CompatNodeSlot): string => item.key)
         }.width('100%')
       }

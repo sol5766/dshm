@@ -1,0 +1,72 @@
+{
+  "string": [
+    {
+      "name": "remote_workspace_title",
+      "value": "Select Remote Workspace Directory"
+    },
+    {
+      "name": "remote_workspace_home",
+      "value": "Home"
+    },
+    {
+      "name": "remote_workspace_parent",
+      "value": "Up"
+    },
+    {
+      "name": "remote_workspace_address",
+      "value": "Remote directory path"
+    },
+    {
+      "name": "remote_workspace_go",
+      "value": "Go"
+    },
+    {
+      "name": "remote_workspace_bad_path",
+      "value": "Enter an absolute path on the remote host."
+    },
+    {
+      "name": "remote_workspace_new",
+      "value": "New folder"
+    },
+    {
+      "name": "remote_workspace_name",
+      "value": "Folder name"
+    },
+    {
+      "name": "remote_workspace_create",
+      "value": "Create"
+    },
+    {
+      "name": "remote_workspace_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "remote_workspace_open",
+      "value": "Open"
+    },
+    {
+      "name": "remote_workspace_show",
+      "value": "Show hidden folders"
+    },
+    {
+      "name": "remote_workspace_hide",
+      "value": "Hide hidden folders"
+    },
+    {
+      "name": "remote_workspace_truncated",
+      "value": "Only the first folders are shown."
+    },
+    {
+      "name": "remote_workspace_unavailable",
+      "value": "Remote browsing is unavailable, access was denied, or the directory could not be read."
+    },
+    {
+      "name": "remote_workspace_create_failed",
+      "value": "Could not create the remote folder. Check the name and permissions."
+    },
+    {
+      "name": "remote_workspace_open_failed",
+      "value": "Could not open the remote workspace. Check access permissions."
+    }
+  ]
+}

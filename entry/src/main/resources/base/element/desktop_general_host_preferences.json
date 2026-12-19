@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "desktop_settings_skills_title", "value": "技能与命令" },
     { "name": "desktop_settings_general_title", "value": "通用设置" },
     { "name": "desktop_settings_general_group_title", "value": "常规" },
     { "name": "desktop_default_permission_limit_show", "value": "本机命令不可用 · 详情" },

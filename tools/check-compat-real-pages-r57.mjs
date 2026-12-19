@@ -1413,7 +1413,7 @@ function testRange(compatSrc, core, problems) {
 }
 
 // R93. Reproduce computed styles measured in Edge, without loading plugin code or a browser.
-function layoutFixture(api, core, native) {
+function layoutFixture(api, core, native, measured = false) {
   const env = createFakeEnv();
   const { el } = env;
   const styled = (node, style) => { node.style = style; return node; };
@@ -1442,7 +1442,33 @@ function layoutFixture(api, core, native) {
     { ...column, maxWidth: 'none', flexBasis: '150px' });
   const section = styled(el('section', {}, [styled(el('div', {}, [narrow]), row)]),
     { paddingTop: '12px', borderTopWidth: '1px' });
-  const root = env.setRoot(styled(el('div', {}, [panel, fields, section]), { ...column, rowGap: '14px' }));
+  // The computed flex basis can be 0% even when an earlier rule declared a pixel width.
+  const fieldRow = (alignItems, name, type = 'number', paired = false) => {
+    const item = text => styled(el('label', {}, [
+      el('span', {}, [text]), styled(el('input', { type }), { fontSize: '12px' })
+    ]), { ...column, maxWidth: 'none', flexBasis: '0%' });
+    const siblings = paired ? [item(name), item('Other number')] : [item(name)];
+    return styled(el('div', {}, [styled(el('div', {}, siblings), row)]), { ...column, alignItems });
+  };
+  const chip = text => styled(el('span', {}, [text]), { fontSize: '11px', paddingLeft: '7px', borderTopLeftRadius: '9px' });
+  const chips = styled(el('span', {}, [chip('Alpha'), chip('Beta'), chip('Gamma')]), { ...row, columnGap: '6px' });
+  const heading = styled(el('header', {}, [el('strong', {}, ['Group']), chips]), { ...row, columnGap: '10px' });
+  const colored = (label, color) => styled(el('button', {}, [label]), {
+    fontSize: '12px', backgroundColor: 'rgb(122, 170, 255)', color
+  });
+  const choice = (label, attrs) => styled(el('label', {}, [el('span', {}, [label]),
+    el('select', attrs, [el('option', { selected: true, value: 'yes' }, ['Yes'])])]), column);
+  const extras = [
+    styled(el('input', { placeholder: 'Command' }), { fontSize: '12px' }),
+    styled(el('label', {}, [el('span', {}, ['Alias']), el('input', { placeholder: 'Alias' })]), column),
+    choice('Title', { title: 'Pointer hint' }),
+    choice('Description', { title: 'Pointer hint', 'aria-describedby': 'help' }),
+    el('p', { id: 'help' }, ['Visible help']),
+    heading, colored('Light', 'rgb(255, 255, 255)'), colored('Dark', 'rgb(16, 19, 26)'),
+    fieldRow('start', 'Start'), fieldRow('flex-start', 'Flex'), fieldRow('flow-start', 'Flow'),
+    fieldRow('stretch', 'Stretch'), fieldRow('start', 'Plain', 'text'), fieldRow('start', 'Pair', 'number', true)
+  ];
+  const root = env.setRoot(styled(el('div', {}, measured ? extras : [panel, fields, section]), { ...column, rowGap: '14px' }));
   api.configureWireProjection({ checkboxAsSwitch: true });
   const ui = env.makeUi(api, false);
   if (native) {
@@ -1456,8 +1482,45 @@ function layoutFixture(api, core, native) {
   return { env, ui, root, panel, actions, button, select, message };
 }
 
+function testMeasuredLayout(api, core) {
+  const legacy = layoutFixture(api, core, false, true);
+  assert.ok(legacy.message.nodes.every(n => !n.visual));
+  legacy.ui.dispose();
+  const { env, ui, message } = layoutFixture(api, core, true, true);
+  // The nested flex span expands into three separate badges only in visual mode.
+  const additionalReads = [...env.styleTargets].filter(el => ['Alpha', 'Beta', 'Gamma'].includes(el.textContent));
+  assert.equal(additionalReads.length, 3);
+  assert.equal(env.counters.styleReads, legacy.env.counters.styleReads + additionalReads.length);
+  assert.equal(env.counters.styleReads, env.styleTargets.size);
+  assert.equal(env.counters.geometryReads, 0);
+  const { out } = acceptProjectedTree(core, message);
+  assert.ok(out.mirrored);
+  const get = label => out.tree.nodes.find(n => n.label === label);
+  assert.equal(get('Light').visual.lightInk, true);
+  assert.equal(get('Dark').visual.lightInk, false);
+  const bare = get('Command'), named = get('Alias');
+  assert.equal(bare.label, bare.placeholder);
+  assert.equal(bare.visual.placeholderOnly, true);
+  assert.equal(bare.visual.stack, true);
+  assert.equal(named.label, named.placeholder);
+  assert.equal(named.visual.placeholderOnly, undefined, 'explicit label must remain visible even when it equals the placeholder');
+  assert.equal(get('Title').visual.titleOnly, true);
+  assert.equal(get('Title').description, 'Pointer hint');
+  assert.equal(get('Description').visual.titleOnly, undefined);
+  assert.equal(get('Description').description, 'Visible help');
+  const group = ['Group', 'Alpha', 'Beta', 'Gamma'].map(name => get(name).visual);
+  assert.ok(group[0].row > 0 && group.every(item => item.row === group[0].row));
+  assert.deepEqual(group.map(item => item.gap), [10, 10, 6, 6], 'title gap must not replace the inner badge gap');
+  for (const label of ['Start', 'Flex', 'Flow']) assert.equal(get(label).visual.maxWidth, 144, label);
+  for (const label of ['Stretch', 'Plain', 'Pair', 'Other number']) {
+    assert.equal(get(label).visual.maxWidth, undefined, label + ' should retain the available width');
+  }
+  ui.dispose();
+}
+
 function testNativeLayout(compatSrc, core) {
   const api = loadCompatModule(compatSrc);
+  testMeasuredLayout(api, core);
   const legacy = layoutFixture(api, core, false);
   assert.ok(legacy.message.nodes.every(n => !n.visual), 'layout must be opt-in');
   legacy.ui.dispose();
@@ -1480,6 +1543,7 @@ function testNativeLayout(compatSrc, core) {
   assert.equal(badge.panel, primary.visual.panel);
   assert.equal(primary.visual.inset, 16);
   assert.equal(get('Service').visual.space ?? 0, 0, 'panel padding counted twice');
+  assert.equal(primary.visual.lightInk, undefined, 'no foreground hint preserves the theme default');
   const narrow = get('Length').visual;
   assert.equal(narrow.maxWidth, 150, 'column field in horizontal container');
   assert.equal(narrow.rule, 12, 'top divider inset');
@@ -1493,7 +1557,7 @@ function testNativeLayout(compatSrc, core) {
   assert.equal(field.visual.row, get('Event').visual.row);
   assert.equal(field.visual.gap, 8);
   assert.equal(field.visual.maxWidth, 280);
-  const allowed = new Set(['row', 'panel', 'gap', 'inset', 'spread', 'space', 'rule', 'size', 'weight', 'radius', 'pad', 'stack', 'maxWidth', 'tone', 'height']);
+  const allowed = new Set(['row', 'panel', 'gap', 'inset', 'spread', 'space', 'rule', 'size', 'weight', 'radius', 'pad', 'stack', 'maxWidth', 'tone', 'height', 'lightInk', 'placeholderOnly', 'titleOnly']);
   for (const n of message.nodes) {
     for (const [key, value] of Object.entries(n.visual ?? {})) {
       assert.ok(allowed.has(key) && (key === 'tone' ? ['badge', 'primary'].includes(value) :
@@ -1562,6 +1626,18 @@ function validate(src) {
 
 const SELF_TEST_ARMS = [
   ...[
+    ['layout-light-ink-always', 'compatUi', 'if (rgb) visual.lightInk =', 'if (rgb) visual.lightInk = true ||'],
+    ['layout-light-ink-never', 'compatUi', 'if (rgb) visual.lightInk =', 'if (rgb) visual.lightInk = false &&'],
+    ['layout-missing-placeholder', 'compatUi', 'source.placeholderOnly = true;', 'source.placeholderOnly = false;'],
+    ['layout-duplicate-label', 'compatUi', 'state.nativeLayout && kindInfo.placeholderOnly', 'state.nativeLayout && node.placeholder'],
+    ['layout-missing-title', 'compatUi', 'node.visual = { titleOnly: true };', 'node.visual = {};'],
+    ['layout-hides-description', 'compatUi', "kind === 'select' && !attrOf(el, 'aria-describedby')", "kind === 'select'"],
+    ['layout-flatten-badge-gaps', 'compatUi', 'if (!hint.row || hint.row === i + 1)', 'if (true)'],
+    ['layout-omit-first-badge-gap', 'compatUi', 'if (!hint.row || hint.row === i + 1)', 'if (!hint.row)'],
+    ['layout-omit-flow-start', 'compatUi', "['start', 'flex-start', 'flow-start']", "['start', 'flex-start']"],
+    ['layout-stretch-as-start', 'compatUi', "['start', 'flex-start', 'flow-start']", "['start', 'flex-start', 'flow-start', 'stretch']"],
+    ['layout-narrow-text', 'compatUi', "control && inputTypeOf(control) === 'number' && hint.size", 'control && hint.size'],
+    ['layout-narrow-pair', 'compatUi', 'childElements(el.parentElement).length === 1', 'true'],
     ['layout-double-padding', 'compatUi', 'const box = !inPanel &&', 'const box ='],
     ['layout-field-basis', 'compatUi', 'visualPx(css.flexBasis, 720)', '0'],
     ['layout-missing-divider', 'compatUi', '.rule = padding;', '.rule = 0;'],
@@ -1633,7 +1709,7 @@ const SELF_TEST_ARMS = [
   }],
   ['missing-label-ignored', '[MISSING]', (s) => {
     s.compatUi = s.compatUi.replace(
-      'if (resolveLabel(doc, el, effective.kind).length === 0) {',
+      'if (effective.resolvedLabel.length === 0) {',
       'if (false) {');
   }],
   ['decorative-svg-not-skipped', '[SVG]', (s) => {
