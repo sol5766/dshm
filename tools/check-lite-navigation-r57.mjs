@@ -555,6 +555,66 @@ async function pluginFromSource(source) {
   return import(url);
 }
 
+// Replay the production deadline and auxiliary slot transitions with a deterministic clock.
+function waitReplay(src) {
+  const timers = new Map(), changes = [];
+  let next = 0;
+  const methods = (text, names) => names.map(name => methodSource(text, 'private ' + name + '(')).join('\n');
+  const Page = vm.runInNewContext(stripTypeScriptTypes('(class Page {' +
+    methods(src.surface, ['watchSettingsNavigation', 'clearLiteSettingsDeadline']) + '})'), {
+    setTimeout(fn, delay) { if (delay !== 2000) throw Error('wait delay changed'); timers.set(++next, fn); return next; },
+    clearTimeout(id) { timers.delete(id); }
+  });
+  const Slot = vm.runInNewContext(stripTypeScriptTypes('(class Slot {' +
+    methods(src.slot, ['onNavigationWaitChanged', 'webMounted']) + '})'), {
+    STATE_READY: 'ready', STATE_FAILED: 'failed'
+  });
+  const require = (ok, message) => { if (!ok) throw Error(message); };
+  require(src.surface.includes('this.watchSettingsNavigation(revision, this.documentEpoch);') &&
+    src.pane.includes('this.pluginNavigationWaiting = waiting;') &&
+    (src.pane.match(/navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive\(\)/g) ?? []).length === 9,
+    'navigation wait must be limited to the visible plugin page');
+  const page = Object.assign(new Page(), { alive: true, liteSettingsAttempt: true, revision: 1, documentEpoch: 2,
+    hostVisible: true, settingsWaitTimer: -1, liteSettingsTimer: -1, onSettingsNavigationWait: value => changes.push(value) });
+  const fire = () => {
+    require(timers.size === 1, 'expected one wait callback');
+    const [id, fn] = timers.entries().next().value;
+    timers.delete(id); fn();
+  };
+  for (const [key, value] of Object.entries({ revision: 2, documentEpoch: 3, readyDoc: true, poolParked: true,
+      hiddenProbeSurface: true, hostVisible: false, alive: false, liteSettingsAttempt: false })) {
+    const old = page[key];
+    page.watchSettingsNavigation(1, 2);
+    page[key] = value;
+    fire();
+    require(changes.length === 0, 'late wait after ' + key);
+    page[key] = old;
+  }
+  page.watchSettingsNavigation(1, 2);
+  page.clearLiteSettingsDeadline();
+  require(timers.size === 0, 'quick load left a pending wait');
+  page.watchSettingsNavigation(1, 2);
+  page.watchSettingsNavigation(1, 2);
+  fire();
+  page.clearLiteSettingsDeadline();
+  page.clearLiteSettingsDeadline();
+  require(changes.join(',') === 'true,false', 'unbalanced pause and resume');
+  for (const [interactive, state, height, deferred] of [
+    [true, 'ready', 50, false], [false, 'ready', 16, true], [true, 'loading', 0, true], [true, 'ready', 0, true]
+  ]) {
+    let resets = 0;
+    const slot = Object.assign(new Slot(), { alive: true, registered: true, interactive, slotState: state,
+      contentHeight: height, hostUrl: () => 'local', navigationDeferred: false, navigationWait: true,
+      resetSurface() { resets++; } });
+    slot.onNavigationWaitChanged();
+    slot.onNavigationWaitChanged();
+    require(slot.webMounted() === !deferred && resets === Number(deferred), 'wrong slot suspension: ' + state + '/' + height);
+    slot.navigationWait = false;
+    slot.onNavigationWaitChanged();
+    require(slot.webMounted(), 'slot did not resume');
+  }
+}
+
 // R84: the old same-origin Lite end arrived 201 ms after fallback, before the new page began.
 function navigationReplay(src) {
   const errors = [];
@@ -613,6 +673,7 @@ function navigationReplay(src) {
 async function runAll(src = loadSources()) {
   const violations = staticChecks(src);
   violations.push(...runtimeSurfaceChecks(src.surface), ...navigationReplay(src));
+  try { waitReplay(src); } catch (err) { violations.push({ code: 'NAV-WAIT', msg: err.message }); }
   const plugin = await import(pathToFileURL(resolve(ROOT, FILES.plugin)).href);
   violations.push(...await hostRuntimeChecks(plugin));
   return { violations };
@@ -627,6 +688,16 @@ async function selfTest() {
     process.exit(1);
   }
   const fails = [];
+  for (const [file, before, after] of [
+    ['surface', 'this.documentEpoch !== epoch ||\n        this.readyDoc || this.hiddenProbeSurface', 'this.readyDoc || this.hiddenProbeSurface'],
+    ['slot', '(this.interactive && this.slotState === STATE_READY && this.contentHeight > 0)', 'false'],
+    ['slot', 'if (this.navigationDeferred) { return false; }', '']
+  ]) {
+    let rejected = false;
+    try { waitReplay({ ...base, [file]: base[file].replace(before, after) }); }
+    catch { rejected = true; }
+    if (!rejected) fails.push('missed navigation wait regression: ' + before);
+  }
   for (const lane of ['surface', 'slot']) {
     const removed = base[lane].replace(/^ +if \(this\.lite(?:Settings)?Exhausted && desktopSettingsLiteTarget\(.*\) \{ return; \}$/gm, '');
     const rejected = navigationReplay({ ...base, [lane]: removed });
@@ -682,7 +753,7 @@ async function selfTest() {
     for (const f of fails) console.error(` - ${f}`);
     process.exit(1);
   }
-  console.log(`PASS R57-1 lite navigation gate self-test：${10 + 2 + 2} 项变异全部被拦下`);
+  console.log(`PASS R57-1 lite navigation gate self-test：${10 + 2 + 2 + 3} 项变异全部被拦下`);
 }
 
 const invokedDirectly = process.argv[1] !== undefined &&

@@ -418,6 +418,8 @@ export struct DesktopSettingsDomainSlot {
    * false 时连 ArkWeb 都不创建；一个槽都没注册时不会并行拉起大量 WebView。
    */
   @Prop @Watch('onRegisteredChanged') registered: boolean = false;
+  @Prop @Watch('onNavigationWaitChanged') navigationWait: boolean = false;
+  @State private navigationDeferred: boolean = false;
   /** 目标槽 id；必须落在宿主白名单里。 */
   @Prop @Watch('onTargetChanged') domainSlot: string = '';
   /** keyed 槽的键（provider-card 的 adapter 命名空间）。 */
@@ -523,6 +525,7 @@ export struct DesktopSettingsDomainSlot {
     this.documentEpoch = 0;
     this.origin = '';
     this.slotState = STATE_LOADING;
+    this.navigationDeferred = this.navigationWait;
     this.contentHeight = 0;
     this.scrollUnlocked = false;
     this.probePromoted = false;
@@ -572,6 +575,18 @@ export struct DesktopSettingsDomainSlot {
    * document-start 写入的 slot / key / section 只在加载时生效，不能沿用旧值。
    */
   private onTargetChanged(): void {
+    this.resetSurface();
+  }
+
+  private onNavigationWaitChanged(): void {
+    if (!this.navigationWait) {
+      this.navigationDeferred = false;
+      return;
+    }
+    // 不撤掉已有交互内容的页面，避免丢失表单、浮层或输入焦点。
+    if (this.navigationDeferred || !this.alive || this.slotState === STATE_FAILED ||
+      (this.interactive && this.slotState === STATE_READY && this.contentHeight > 0)) { return; }
+    this.navigationDeferred = true;
     this.resetSurface();
   }
 
@@ -704,6 +719,7 @@ export struct DesktopSettingsDomainSlot {
   }
 
   private webMounted(): boolean {
+    if (this.navigationDeferred) { return false; }
     return this.registered && this.hostUrl().length > 0 && this.slotState !== STATE_FAILED;
   }
 

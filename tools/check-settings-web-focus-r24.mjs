@@ -440,9 +440,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         'slotWidth: 16, slotHeight: 16, interactive: false',
         'slotWidth: 16, slotHeight: 16', /interactive|settings\.section\.icon|图标/],
       ['设置页槽挂载点缺 active 传参', FILES.settings,
-        `              active: this.domainPanelVisible,
-              domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.launcher'),`,
-        `              domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.launcher'),`,
+        'active: this.domainPanelVisible, navigationWait:', 'navigationWait:',
         /active|SettingsPane|设置页/],
       // R23-4 / R22-1 / R23-14 不回退
       ['R23-4 回归：轮询闸门忽略可见 / active / 前台', FILES.domain,

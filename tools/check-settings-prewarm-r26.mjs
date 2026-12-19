@@ -36,6 +36,8 @@
  *
  * 用法：node tools/check-settings-prewarm-r26.mjs [--self-test]
  */
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +45,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   settings: 'entry/src/main/ets/view/SettingsPane.ets',
+  general: 'entry/src/main/ets/view/SettingsGeneral.ets',
 };
 
 function slice(text, start, ends) {
@@ -178,6 +181,55 @@ export function judge(t) {
   const need = (cond, msg) => { if (!cond) problems.push(msg); };
   const pane = (t[FILES.settings] ?? '').replace(/\r\n/g, '\n');
   need(pane.length > 0, '✗ settings：读不到 SettingsPane.ets');
+
+  // Replay the real General URL binding and the guard around its inline WebView.
+  const general = t[FILES.general] ?? '';
+  const binding = /SettingsGeneral\(\{[\s\S]*?desktopPluginSurfaceUrl:\s*([^,\n]+)/.exec(pane);
+  const guard = /if \((this\.desktopShortcuts && desktopNativePluginTarget\(this\.desktopPluginSurfaceUrl\).*?)\) \{\s*if \(this\.generalExtensionsRequested\) \{\s*DesktopNativePluginSurface\(\{[^{}]*mode: DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS/.exec(general);
+  const start = general.indexOf('private extensionVisibility(');
+  const end = general.indexOf('\n  }', start);
+  need(general.includes('@State private generalExtensionsRequested: boolean = false;') &&
+    general.includes("Column().width('100%').height(1).focusable(false)") &&
+    general.includes('this.extensionVisibility(visible);') && general.includes('this.extensionVisibility(false);') &&
+    start >= 0 && end > start, '通用页必须延后屏幕外的扩展面，卸载时取消');
+  if (start >= 0 && end > start) {
+    const timers = new Map();
+    let serial = 0;
+    const Panel = runInNewContext(stripTypeScriptTypes('(class Panel {' + general.slice(start, end + 4) + '})'), {
+      setTimeout(fn) { timers.set(++serial, fn); return serial; }, clearTimeout(id) { timers.delete(id); }
+    });
+    const panel = Object.assign(new Panel(), { active: false, generalExtensionsRequested: false,
+      generalExtensionsTimer: -1, desktopPluginSurfaceUrl: 'local', languageAvailable: () => false });
+    panel.extensionVisibility(true);
+    need(timers.size === 0 && !panel.generalExtensionsRequested, '卸载后不得启动扩展页');
+    panel.active = true;
+    panel.extensionVisibility(true);
+    need(timers.size === 1 && !panel.generalExtensionsRequested, '冷启动短暂可见不得直接加载');
+    panel.extensionVisibility(false);
+    need(timers.size === 0 && !panel.generalExtensionsRequested, '屏幕外不应启动扩展页');
+    panel.extensionVisibility(true);
+    for (const fn of timers.values()) fn();
+    need(panel.generalExtensionsRequested, '无语言行时也要允许持续可见的扩展页加载');
+    panel.extensionVisibility(false);
+    need(panel.generalExtensionsRequested, '滚回顶部不能销毁已加载的扩展页');
+    panel.generalExtensionsRequested = false;
+    panel.languageAvailable = () => true;
+    panel.extensionVisibility(true);
+    need(panel.generalExtensionsRequested, '布局就绪后进入视口应直接挂载');
+  }
+  if (!binding || !guard) {
+    need(false, '通用扩展页缺少来源或挂载条件');
+  } else {
+    const mount = runInNewContext('(function () { this.desktopPluginSurfaceUrl = (' + binding[1] +
+      '); return (' + guard[1] + '); })', { desktopNativePluginTarget: url => url });
+    for (const [pluginCompatible, pluginCompatibleConfirmed, desktopShortcuts, url, expected] of [
+      [false, false, true, 'local', false], [true, false, true, 'local', true],
+      [true, true, true, 'local', true], [true, true, true, '', false], [true, true, false, 'local', false]
+    ]) {
+      need(mount.call({ pluginCompatible, pluginCompatibleConfirmed, desktopShortcuts, desktopPluginSurfaceUrl: url })
+        === expected, '通用扩展页仅在兼容入口可用且有宿主时挂载，保留清单异常时的功能入口');
+    }
+  }
 
   // ── 1. 空闲预热常量 / 状态 / 真实目录条件 ──
   const delayMatch = pane.match(/const PLUGIN_SURFACE_PREWARM_DELAY_MS: number = (\d+);/);
@@ -386,12 +438,12 @@ function load() {
   return out;
 }
 
-function mutatePane(texts, mutator) {
+function mutateSource(texts, mutator, file = FILES.settings) {
   const next = { ...texts };
-  const before = next[FILES.settings];
+  const before = next[file];
   const after = mutator(before);
   if (after === undefined || after === before) return undefined;
-  next[FILES.settings] = after;
+  next[file] = after;
   return next;
 }
 
@@ -439,6 +491,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 
   if (process.argv.includes('--self-test')) {
     const mutations = [
+      ['屏幕外仍保留冷启动计时器', s => s.replace('clearTimeout(this.generalExtensionsTimer);', ''), /屏幕外/, FILES.general],
+      ['迟到回调重建扩展页', s => s.replace('!visible || !this.active || this.generalExtensionsRequested', '!visible || this.generalExtensionsRequested'), /卸载后/, FILES.general],
+      ['冷启短暂可见直接加载', s => s.replace('if (this.languageAvailable()) {\n      this.generalExtensionsRequested', 'if (true) {\n      this.generalExtensionsRequested'), /冷启动/, FILES.general],
+      ['无插件仍起通用扩展页', pane => pane.replace("this.pluginCompatible ? this.desktopPluginSurfaceUrl : ''", 'this.desktopPluginSurfaceUrl'), /通用扩展页/],
+      ['清单暂不可用时误关功能入口', pane => pane.replace("this.pluginCompatible ? this.desktopPluginSurfaceUrl : ''", "this.pluginCompatibleConfirmed ? this.desktopPluginSurfaceUrl : ''"), /通用扩展页/],
       ['旧点击才加载：onAppear 去掉空闲预热调度', (pane) => {
         const anchor = '        // R26-1：首帧之后空闲预热第三方原版设置面（仅当真实目录存在插件分区；延迟 900ms）。\n        this.schedulePluginSurfacePrewarm();\n';
         if (!pane.includes(anchor)) return undefined;
@@ -515,8 +572,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }, /隐藏冻结 ArkWeb|enabled/],
     ];
     let failed = 0;
-    for (const [name, mutator, pattern] of mutations) {
-      const mutated = mutatePane(texts, mutator);
+    for (const [name, mutator, pattern, file] of mutations) {
+      const mutated = mutateSource(texts, mutator, file);
       if (mutated === undefined) {
         failed++;
         console.error(`✗ self-test 变异锚点未命中：${name}`);

@@ -398,6 +398,7 @@ export struct SettingsPane {
    * 错开设置首帧 / 正文 / 自举面同帧冷启整页；武装后在本面板生命周期内一直为真。
    */
   @State private domainRegistryArmed: boolean = false;
+  @State private pluginNavigationWaiting: boolean = false;
   /** 预检面延后武装定时器（-1 = 空闲）；面板销毁（onDisAppear）时清掉。 */
   private domainRegistryArmTimer: number = -1;
   /**
@@ -440,6 +441,7 @@ export struct SettingsPane {
   @State private sharedProbeRefreshToken: number = 0;
   /** R27-1：共享设置面缺域注册表的收口定时器（-1 = 空闲）。 */
   private sharedDomainFallbackTimer: number = -1;
+  private prewarmRegistryExpired: boolean = false;
   /** R27-1：最近一次上报给工作台的共享设置面在场宿主与状态（去重 / 撤销用）。 */
   private sharedProbePresenceHost: string = '';
   private sharedProbePresenceActive: boolean = false;
@@ -482,26 +484,26 @@ export struct SettingsPane {
           Row({ space: 8 }) {
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.header')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-                active: this.domainPanelVisible,
+                active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.header'),
                 domainSlot: 'settings.header', slotHeight: 32, interactive: false })
             }
             Blank()
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.trigger')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-                active: this.domainPanelVisible,
+                active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.trigger'),
                 domainSlot: 'settings.trigger', slotHeight: 32 })
             }
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.action')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-                active: this.domainPanelVisible,
+                active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.action'),
                 domainSlot: 'settings.action', slotHeight: 32 })
             }
             if (desktopDomainSlotHas(this.domainRegistrations, 'settings.close')) {
               DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-                active: this.domainPanelVisible,
+                active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
                 domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.close'),
                 domainSlot: 'settings.close', slotHeight: 32 })
             }
@@ -509,13 +511,13 @@ export struct SettingsPane {
         }
         if (desktopDomainSlotHas(this.domainRegistrations, 'settings.notice')) {
           DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-            active: this.domainPanelVisible,
+            active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
             domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.notice'),
             domainSlot: 'settings.notice' })
         }
         if (desktopDomainSlotHas(this.domainRegistrations, 'settings.onboarding')) {
           DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-            active: this.domainPanelVisible,
+            active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
             domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.onboarding'),
             domainSlot: 'settings.onboarding' })
         }
@@ -921,6 +923,7 @@ export struct SettingsPane {
     if (this.pluginSectionIdOf(sectionId).length === 0) { return; }
     // R26-1：用户 / 导航真值真正进入插件分区——停掉空闲预热定时器，清掉预热撤销；已预热
     // 过的面直接转可见并下发 presetSection（不新建第二个 surface、不重复导航）。
+    this.prioritizeVisibleSettings();
     this.pluginSurfaceVisited = true;
     // R29-3 P1：撤销中 / 尚未挂载时进入插件分区会新建 C 实例，递增实例代次使旧域注册表结论失效。
     if (this.pluginPrewarmSuspended || !this.pluginSurfaceMounted) { this.sharedProbeInstanceSerial++; }
@@ -937,6 +940,7 @@ export struct SettingsPane {
    */
   private notePluginInterfaceWebSelected(): void {
     if (!this.pluginInterfaceWebSurfaceActive()) { return; }
+    this.prioritizeVisibleSettings();
     this.pluginSurfaceVisited = true;
     if (this.pluginPrewarmSuspended || !this.pluginSurfaceMounted) { this.sharedProbeInstanceSerial++; }
     this.cancelPluginSurfacePrewarm();
@@ -1280,7 +1284,12 @@ export struct SettingsPane {
 
   /** R29-1：镜像 @Watch（covered / 内容变化时重新应用；covered=false 只撤覆盖标记，保留已画注册表）。 */
   private onSurfaceDomainMirror(): void {
+    // 内容或覆盖标记变化后重新验收，不能让同一设置分区的旧签名跳过新快照。
+    this.surfaceDomainMirrorApplied = false;
     this.applySurfaceDomainMirror();
+    if (!this.surfaceDomainMirrorApplied && this.sharedSettingsProbeServing()) {
+      this.scheduleSharedDomainFallback();
+    }
   }
 
   /**
@@ -1362,9 +1371,21 @@ export struct SettingsPane {
     this.cancelSharedDomainFallback();
   }
 
+  private prioritizeVisibleSettings(): void {
+    if (this.pluginSurfaceVisited || this.sharedDomainRegistryLive) { return; }
+    // 隐藏预挂时不导航。第一次可见时让独立预检退出，按可见时刻重新计时。
+    // 明确缺少注册表的旧页面仍需独立预检，不能把它当成预热超时。
+    this.cancelSharedDomainFallback();
+    if (this.prewarmRegistryExpired) {
+      this.prewarmRegistryExpired = false;
+      this.sharedDomainRegistryMissing = false;
+    }
+  }
+
   /** R27-1：共享设置面在场后开始域预检收口计时（已有可用注册表 / 已判定缺失时不重复排）。 */
   private scheduleSharedDomainFallback(): void {
     if (this.sharedDomainFallbackTimer >= 0) { return; }
+    if (this.surfaceDomainMirrorCoversDomainRegistry()) { return; }
     if (this.sharedDomainRegistryLive || this.sharedDomainRegistryMissing) { return; }
     if (!this.pluginCompatible) { return; }
     this.sharedDomainFallbackTimer = setTimeout((): void => {
@@ -1372,8 +1393,11 @@ export struct SettingsPane {
       if (!this.pluginCompatible) { return; }
       if (!this.pluginSurfaceMounted || this.pluginPrewarmSuspended) { return; }
       if (this.sharedDomainRegistryLive || this.sharedDomainRegistryMissing) { return; }
+      // 排队后镜像也可能变为可用。已校验的注册表不因共享页面仍在隐藏而过期。
+      if (this.surfaceDomainMirrorCoversDomainRegistry()) { return; }
       // 共享设置面已挂载但超时没有交出可用的 domainRegistry（旧页面 / 加载失败 / 卡死 / 预热被撤销）：
       // 放行独立 1vp 预检面兜底，不让原生槽位迟到或永远缺失。
+      this.prewarmRegistryExpired = !this.pluginSurfaceVisited;
       this.sharedDomainRegistryMissing = true;
     }, SHARED_DOMAIN_FALLBACK_MS);
   }
@@ -1415,6 +1439,7 @@ export struct SettingsPane {
    */
   private acceptSharedDomainRegistry(rows: DesktopNativeDomainRegistrySlot[], available: boolean): void {
     if (!this.pluginCompatible) { return; }
+    this.prewarmRegistryExpired = false;
     if (!available) {
       this.sharedDomainRegistryLive = false;
       this.sharedDomainRegistryMissing = true;
@@ -1689,7 +1714,7 @@ export struct SettingsPane {
               desktopShortcuts: this.desktopShortcuts,
               localeSourceUrl: this.localeSourceUrl,
               localeRouteUrl: this.pluginCompatible && this.desktopShortcuts ? this.localeRouteUrl : '',
-              desktopPluginSurfaceUrl: this.desktopPluginSurfaceUrl,
+              desktopPluginSurfaceUrl: this.pluginCompatible ? this.desktopPluginSurfaceUrl : '',
               desktopPluginSurfaceCompact: this.settingsCompact,
               sourceOwner: this.settingsSourceOwner(),
               localCoreVersion: this.localCoreVersion(),
@@ -2058,13 +2083,13 @@ export struct SettingsPane {
         if (this.desktopPluginSurfaceUrl.length > 0) {
           if (desktopDomainSlotHas(this.domainRegistrations, 'settings.launcher')) {
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-              active: this.domainPanelVisible,
+              active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
               domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.launcher'),
               domainSlot: 'settings.launcher' })
           }
           if (desktopDomainSlotHas(this.domainRegistrations, 'settings.launcher.notifications')) {
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-              active: this.domainPanelVisible,
+              active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
               domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations,
                 'settings.launcher.notifications'),
               domainSlot: 'settings.launcher.notifications' })
@@ -2156,7 +2181,7 @@ export struct SettingsPane {
               .accessibilityLevel('no')
               .visibility(this.domainIconReady(id) ? Visibility.None : Visibility.Visible)
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-              active: this.domainPanelVisible,
+              active: this.domainPanelVisible, navigationWait: this.pluginNavigationWaiting && this.pluginOriginalSurfaceActive(),
               domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations,
                 'settings.section.icon', desktopDomainSectionId(id)),
               domainSlot: 'settings.section.icon', domainSection: desktopDomainSectionId(id),
@@ -2715,6 +2740,7 @@ export struct SettingsPane {
         // 显式关闭 → 空串（行为不变）；超时 / 401 / 404 / FAILED / 协议不兼容由 C 自行在同一实例回退原 launchUrl。
         liteSettingsUrl: this.settingsLiteUrl(),
         liteSettingsTimeoutMs: DESKTOP_SETTINGS_LITE_TIMEOUT_MS,
+        onSettingsNavigationWait: (waiting: boolean): void => { this.pluginNavigationWaiting = waiting; },
         onLiteSettingsFallback: (reason: string): void => { this.recordSettingsLiteFallback(reason); },
         presetSection: this.pluginOriginalPresetSection(),
         hiddenProbeSurface: !this.pluginOriginalSurfaceActive(),

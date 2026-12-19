@@ -148,6 +148,8 @@ export struct SettingsGeneral {
   @State private recommendationFailed: boolean = false;
   @State private recommendationToggleEpoch: number = 0;
   @State private appVersion: string = '';
+  @State private generalExtensionsRequested: boolean = false;
+  private generalExtensionsTimer: number = -1;
   private active: boolean = false;
   private loadEpoch: number = 0;
   private toggleReadEpoch: number = 0;
@@ -181,6 +183,7 @@ export struct SettingsGeneral {
 
   aboutToDisappear(): void {
     this.active = false;
+    this.extensionVisibility(false);
     this.announcedCodingToolsError = '';
     this.loadEpoch++;
     this.toggleReadEpoch++;
@@ -212,6 +215,24 @@ export struct SettingsGeneral {
       else { event.textResourceAnnouncedForAccessibility = message; }
       accessibility.sendAccessibilityEvent(event).catch((): void => {});
     } catch (_) {}
+  }
+
+  private extensionVisibility(visible: boolean): void {
+    if (this.generalExtensionsTimer >= 0) {
+      clearTimeout(this.generalExtensionsTimer);
+      this.generalExtensionsTimer = -1;
+    }
+    if (!visible || !this.active || this.generalExtensionsRequested) { return; }
+    // 冷启时宿主数据尚未返回，页尾会短暂进入视口。等原生行排版后再决定是否加载。
+    // 目录不可用时也要让持续在屏幕内的插件可达，不能永久依赖语言行。
+    if (this.languageAvailable()) {
+      this.generalExtensionsRequested = true;
+      return;
+    }
+    this.generalExtensionsTimer = setTimeout((): void => {
+      this.generalExtensionsTimer = -1;
+      if (this.active && this.desktopPluginSurfaceUrl.length > 0) { this.generalExtensionsRequested = true; }
+    }, 3000);
   }
 
   private queuePermissionReload(): void {
@@ -787,14 +808,21 @@ export struct SettingsGeneral {
               .backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
           }
           if (this.desktopShortcuts && desktopNativePluginTarget(this.desktopPluginSurfaceUrl).length > 0) {
-            // 插件扩展页的原位内嵌：紧跟在通用行之后、页脚（诊断 / 版本）之前，
-            // 由扩展页自己按内容定高（空 / 加载中高度为 0），父容器只给宽度。
-            DesktopNativePluginSurface({
-              launchUrl: this.desktopPluginSurfaceUrl,
-              mode: DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS,
-              compact: this.desktopPluginSurfaceCompact,
-              generalInline: true
-            }).width('100%')
+            if (this.generalExtensionsRequested) {
+              DesktopNativePluginSurface({
+                launchUrl: this.desktopPluginSurfaceUrl,
+                mode: DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS,
+                compact: this.desktopPluginSurfaceCompact,
+                generalInline: true
+              }).width('100%')
+            } else {
+              // 与扩展面未测量时的 1vp 高度一致。首次进入视口才创建 Web，滚回顶部不重复加载。
+              Column().width('100%').height(1).focusable(false)
+                .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+                .onVisibleAreaChange([0.01], (visible: boolean): void => {
+                  this.extensionVisibility(visible);
+                })
+            }
           }
           this.diagnosticsEntry()
           if (this.desktopShortcuts && (this.appVersion || this.localCoreVersion)) { this.VersionReadouts() }

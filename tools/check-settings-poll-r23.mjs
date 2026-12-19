@@ -536,9 +536,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         "@Prop @Watch('onHostActiveChanged') active: boolean = true;",
         'active: boolean = true;', /active|宿主/],
       ['旧实现：设置页槽挂载点未传 active', FILES.settings,
-        `              active: this.domainPanelVisible,
-              domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.launcher'),`,
-        `              domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.launcher'),`,
+        'active: this.domainPanelVisible, navigationWait:', 'navigationWait:',
         /active|设置页|SettingsPane/],
       ['旧实现：隐藏 / 后台加载完成仍挂常驻定时器', FILES.domain,
         `    // 加载完成时若已隐藏 / 后台 / 宿主非活动：不挂定时器，等恢复信号由 syncPolling 立即补读。

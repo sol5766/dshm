@@ -2204,6 +2204,7 @@ export struct DesktopNativePluginSurface {
   /** R51-4：lite 首屏就绪期限（毫秒）；≤0 时用默认 8000。 */
   @Prop liteSettingsTimeoutMs: number = DESKTOP_SETTINGS_LITE_TIMEOUT_MS;
   /** R51-4：lite 回退通知（原因已净化：timeout / http-401 / http-404 / network / failed / protocol-*）。 */
+  onSettingsNavigationWait?: (waiting: boolean) => void;
   onLiteSettingsFallback: (reason: string) => void = (_reason: string): void => {};
   /**
    * R52-1：通用兼容影子承载（M2 单 surface 原型；特征开关默认开启）。
@@ -2859,6 +2860,8 @@ export struct DesktopNativePluginSurface {
   private liteSettingsExhausted: boolean = false;
   /** R51-4：lite 首屏就绪期限定时器（-1 = 未武装）。 */
   private liteSettingsTimer: number = -1;
+  private settingsWaitTimer: number = -1;
+  private settingsWaiting: boolean = false;
   /**
    * R57-1：设置常驻 C 在通用/外观页预挂时，宿主父容器是 `Visibility.None`（Web 不渲染，
    * `loadUrl` 后的 page.begin/http/error 回调都不会触发）。这一轮先保留 lite 目标但不武装
@@ -4657,6 +4660,14 @@ export struct DesktopNativePluginSurface {
 
   /** R51-4：撤销 lite 期限定时器（重启 / 确认就绪 / 回退 / 销毁时统一调用）。 */
   private clearLiteSettingsDeadline(): void {
+    if (this.settingsWaitTimer >= 0) {
+      clearTimeout(this.settingsWaitTimer);
+      this.settingsWaitTimer = -1;
+    }
+    if (this.settingsWaiting) {
+      this.settingsWaiting = false;
+      this.onSettingsNavigationWait?.(false);
+    }
     if (this.liteSettingsTimer >= 0) {
       clearTimeout(this.liteSettingsTimer);
       this.liteSettingsTimer = -1;
@@ -5628,6 +5639,9 @@ export struct DesktopNativePluginSurface {
             ` hpoll=${this.hiddenPollActive ? 1 : 0}`);
         }
         this.controller.loadUrl(this.shellUrl);
+        if (this.liteSettingsAttempt && this.onSettingsNavigationWait !== undefined) {
+          this.watchSettingsNavigation(revision, this.documentEpoch);
+        }
       } catch (_) {
         this.compatShadowLoadDiag?.('url-throw');
         if (this.liteSettingsAttempt && this.liteTimingSession) {
@@ -5649,6 +5663,19 @@ export struct DesktopNativePluginSurface {
         this.fail();
       }
     }, this.navigationTimeout());
+  }
+
+  // 在主文档尚未开始时给用户打开的页面让出加载资源。正常加载不重建其他槽位。
+  private watchSettingsNavigation(revision: number, epoch: number): void {
+    if (this.settingsWaitTimer >= 0 || this.settingsWaiting) { return; }
+    this.settingsWaitTimer = setTimeout((): void => {
+      this.settingsWaitTimer = -1;
+      if (!this.alive || !this.liteSettingsAttempt || this.revision !== revision || this.documentEpoch !== epoch ||
+        this.readyDoc || this.hiddenProbeSurface || this.poolParked || !this.hostVisible) { return; }
+      this.settingsWaiting = true;
+      this.compatShadowLoadDiag?.('navigation-wait');
+      this.onSettingsNavigationWait?.(true);
+    }, 2000);
   }
 
   /** 主文档只认「与启动地址同源、且不是空页 / srcdoc」。 */

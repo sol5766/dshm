@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
 
 const root = new URL('../', import.meta.url);
@@ -22,10 +24,92 @@ function slice(source, start, ends) {
   return source.slice(at, to);
 }
 
+// A hidden C can spend its whole 12s budget before ArkWeb even allows navigation.
+// First visible use must give it a fresh window and retire B, without suppressing real failures.
+function replayFirstVisit(settings) {
+  const methods = ['notePluginSectionSelected', 'notePluginInterfaceWebSelected',
+    'cancelSharedDomainFallback', 'scheduleSharedDomainFallback', 'sharedSettingsProbeCoversDomainRegistry',
+    'acceptSharedDomainRegistry', 'prioritizeVisibleSettings', 'onSurfaceDomainMirror']
+    .map(name => slice(settings, 'private ' + name + '(', ['\n  }']))
+    .filter(Boolean).map(body => body + '\n  }').join('\n');
+  const timers = new Map();
+  let serial = 0;
+  const Page = runInNewContext(stripTypeScriptTypes('(class Page { ' + methods + ' })'), {
+    SHARED_DOMAIN_FALLBACK_MS: 12000, clearTimeout: key => timers.delete(key),
+    setTimeout(fn, ms) { assert.equal(ms, 12000); timers.set(++serial, fn); return serial; }
+  });
+  const fire = () => {
+    assert.equal(timers.size, 1);
+    const [id, fn] = timers.entries().next().value;
+    timers.delete(id);
+    fn();
+  };
+  for (const alreadyCovered of [false, true]) {
+    const page = Object.assign(new Page(), {
+      desktopShortcuts: true, pluginCompatible: true, desktopPluginSurfaceUrl: 'local',
+      pluginSurfaceMounted: true, pluginPrewarmSuspended: false, sharedDomainFallbackTimer: -1,
+      sharedDomainRegistryLive: false, sharedDomainRegistryMissing: false,
+      surfaceDomainMirrorCovered: alreadyCovered, applySurfaceDomainMirror() {},
+      surfaceDomainMirrorCoversDomainRegistry() { return this.surfaceDomainMirrorCovered; },
+      sharedSettingsProbeServing: () => true
+    });
+    page.scheduleSharedDomainFallback();
+    if (!alreadyCovered) {
+      page.surfaceDomainMirrorCovered = true;
+      fire();
+    }
+    assert.equal(page.sharedSettingsProbeCoversDomainRegistry(), true, 'timer overrode validated mirror');
+    assert.equal(timers.size, 0, 'verified mirror should not arm a fallback timer');
+    page.surfaceDomainMirrorCovered = false;
+    page.onSurfaceDomainMirror();
+    fire();
+    assert.equal(page.sharedSettingsProbeCoversDomainRegistry(), false, 'lost mirror must restore bounded fallback');
+  }
+  for (const viaInterface of [false, true]) {
+    for (const phase of ['pending', 'expired', 'unavailable']) {
+      const expire = phase === 'expired';
+      const page = Object.assign(new Page(), {
+        desktopShortcuts: true, pluginCompatible: true, desktopPluginSurfaceUrl: 'local',
+        pluginSurfaceMounted: true, pluginSurfaceVisited: false, pluginPrewarmSuspended: false,
+        sharedDomainRegistryLive: false, sharedDomainRegistryMissing: false, sharedDomainFallbackTimer: -1,
+        pluginSectionIdOf: () => 'controls', pluginInterfaceWebSurfaceActive: () => true,
+        surfaceDomainMirrorCoversDomainRegistry: () => false, cancelPluginSurfacePrewarm() {},
+        clearPluginPrewarmSuspension() {}, syncSharedSettingsProbePresence() { this.scheduleSharedDomainFallback(); }
+      });
+      const visit = () => viaInterface ? page.notePluginInterfaceWebSelected() : page.notePluginSectionSelected('controls');
+      page.scheduleSharedDomainFallback();
+      const initial = page.sharedDomainFallbackTimer;
+      if (phase === 'unavailable') {
+        fire();
+        page.acceptSharedDomainRegistry([], false);
+        visit();
+        assert.equal(page.sharedSettingsProbeCoversDomainRegistry(), false, 'explicit no-registry response must keep fallback');
+        assert.equal(timers.size, 0);
+        continue;
+      }
+      if (expire) {
+        fire();
+        assert.equal(page.sharedSettingsProbeCoversDomainRegistry(), false, 'hidden timeout still allows registry fallback');
+      }
+      visit();
+      assert(!timers.has(initial), 'hidden timer must not race visible navigation');
+      assert.equal(page.sharedSettingsProbeCoversDomainRegistry(), true, 'registry probe must yield on first visit');
+      const armed = page.sharedDomainFallbackTimer;
+      visit();
+      assert.equal(page.sharedDomainFallbackTimer, armed, 'section changes cannot extend the deadline');
+      if (expire) fire();
+      else page.acceptSharedDomainRegistry([], false);
+      assert.equal(page.sharedSettingsProbeCoversDomainRegistry(), false, 'visible failure still permits fallback');
+      assert.equal(timers.size, 0);
+    }
+  }
+}
+
 function judge(src) {
   const problems = [];
   const need = (ok, message) => { if (!ok) problems.push(message); };
   const { client, surface, settings, workspace } = src;
+  try { replayFirstVisit(settings); } catch (e) { problems.push('首次可见预检：' + e.message); }
 
   // 1) client.js：设置快照新增 domainRegistry（复用只读注册表摘要，不新开数据通道）。
   const snapshotFn = slice(client, 'function snapshot(ctx) {', ['\n/**', '\nfunction ']);
@@ -253,7 +337,9 @@ function judge(src) {
 
 const baseProblems = judge(original);
 if (process.argv.includes('--self-test')) {
+  let checked = 0;
   const expectRed = (name, mutate, pattern) => {
+    checked++;
     const next = { ...original };
     let hit = false;
     for (const [file, from, to] of mutate) {
@@ -266,6 +352,9 @@ if (process.argv.includes('--self-test')) {
     const problems = judge(next);
     assert.ok(problems.some((line) => pattern.test(line)), `self-test 未判红：${name}（实际：${problems.join(' | ') || '无'}）`);
   };
+  expectRed('已确认的镜像仍排独立预检', [['settings', 'if (this.surfaceDomainMirrorCoversDomainRegistry()) { return; }', '']], /首次可见预检/);
+  expectRed('首显未释放隐藏计时', [['settings', '    this.prioritizeVisibleSettings();', '']], /首次可见预检/);
+  expectRed('首显未撤销超时预检', [['settings', 'if (this.prewarmRegistryExpired) {', 'if (false) {']], /首次可见预检/);
   expectRed('旧设置首开三份整页并发：恢复 A 常挂', [['workspace',
     'if (!this.settingsSharedCatalogCovered()) {', 'if (true) {']], /目录自举面 A|共享设置面覆盖/);
   expectRed('旧设置首开三份整页并发：恢复 B 常挂', [['settings',
@@ -290,7 +379,7 @@ if (process.argv.includes('--self-test')) {
     "AppStorage.setOrCreate<boolean>('dshPluginCompatible', next);", '']], /AppStorage|零第三方/);
   expectRed('宿主失配误转发：bridge 不校验链接', [['surface',
     'if (sink === undefined || hostUrl.length === 0 || sink.hostUrl() !== hostUrl) { return undefined; }', 'if (sink === undefined) { return undefined; }']], /宿主链接/);
-  console.log('PASS self-test（12 个旧三并发 / 缺回调 / 缺回退 / 零第三方误挂变异全部判红）');
+  console.log('PASS self-test（' + checked + ' 个预检并发 / 缺回调 / 缺回退 / 零第三方误挂变异全部判红）');
 }
 
 if (baseProblems.length > 0) {

@@ -248,7 +248,8 @@ function verify(sources) {
   need(take.includes('publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));') &&
     take.includes('this.issueSettingsPoolSelection();'), 'reuse must clear parked signal and dispatch target section');
   need(take.includes('this.acceptSettingsSharedProbePresence(this.hostUrl, true);') &&
-    take.includes('this.noteSettingsSharedProbeReported();'), 'M1 fallback: reuse must restore shared-probe presence/reported (no A/B cold start)');
+    between(ws, 'private confirmPooledSettingsSurfacePresented(): void {', '\n  }').includes('this.noteSettingsSharedProbeReported();') &&
+    ws.includes('this.confirmPooledSettingsSurfacePresented();'), 'M1 fallback: reuse must restore shared-probe presence/reported (no A/B cold start)');
 
   const dismissed = after(ws, 'private settingsDismissed(): void {', 5200);
   need(dismissed.includes('shouldKeepDesktopSettingsSurfacePool({') &&
@@ -469,7 +470,7 @@ function selfTest() {
     {
       name: '旧 M1 回退坏（复用不恢复共享面在场 / 已回报）',
       run: () => mutate(real, WORKSPACE, (s) => replaceOnce(s,
-        'this.acceptSettingsSharedProbePresence(this.hostUrl, true);\n    this.noteSettingsSharedProbeReported();',
+        'this.confirmPooledSettingsSurfacePresented();',
         ''))
     },
     {
@@ -511,7 +512,7 @@ function selfTest() {
     try {
       errs = verify(m.run());
     } catch (e) {
-      errs = ['mutation error: ' + e.message];
+      throw new Error(m.name + ': ' + e.message);
     }
     if (errs.length === 0) {
       allRed = false;
