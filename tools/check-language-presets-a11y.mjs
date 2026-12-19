@@ -14,7 +14,7 @@
  *      - 行 gap 8、上下 16、底边 0.5 l2；
  *      - 选择器 36 高、左右 14、radius-md(12)、bg-module-platform=`composer_selector_fill`、
  *        hover=`desktop_surface_hover`（`HoverEffect.None` + onHover）、14/22 label-primary；
- *      - chevron 用 caption 色（`desktop_surface_label_caption`）；
+ *      - chevron 用主色（`desktop_surface_label_primary`，R55-1 B-05 对齐 WebUI `.chevron` label-primary）；
  *      - reset 为 Button(TEXTUAL)、高 28 命中区，不再是裸 Text.onClick；
  *   P. `SettingsPresets.ets`（非 viewer 分支卡脚）
  *      - 复制 / 查看·收起 / 删除·确认删除 / 取消全部为 Button(TEXTUAL)，12/18、
@@ -136,8 +136,8 @@ function judge(root) {
     if (t.length > 0) {
       expectMatch(t, rel, /Row\(\{ space: 8 \}\)[\s\S]{0,120}?desktopLanguagePreferenceTitle/,
         '语言行 gap 8（LanguageRow.module.css:4-10 `.row{gap:8px}`）', problems);
-      expectMatch(t, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: 0\.5 \}\)\.borderColor\(\$r\('sys\.color\.comp_divider'\)\)/,
-        '行上下 16 + 0.5 底边（`.row{padding:16px 0;border-bottom:0.5px}`）', problems);
+      expectMatch(t, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: 0\.5 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
+        '行上下 16 + 0.5 底边 l2（`.row{padding:16px 0;border-bottom:0.5px border-l2}`）', problems);
       expectMatch(t, rel,
         /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL \}\) \{\s*\n\s*Text\(this\.valueLabel\(\)\)/,
         '选择器按钮保留 valueLabel 子文本（`.selector`）', problems);
@@ -154,8 +154,8 @@ function judge(root) {
       expectMatch(t, rel, /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{ this\.hovered = hovered; \}\)/,
         '选择器自定义 hover（`HoverEffect.None` + onHover，对齐 `.selector:hover`）', problems);
       expectMatch(t, rel,
-        /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/,
-        'chevron caption 色（`.chevron` / label-caption）', problems);
+        /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/,
+        'chevron 主色（`.chevron` / label-primary，R55-1 B-05）', problems);
       expectMatch(t, rel,
         /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\s*\n\s*Text\(\$r\('app\.string\.action_reset'\)\)[\s\S]{0,420}?\.height\(28\)/,
         '语言重置动作 Button(TEXTUAL) 且 28 高命中区', problems);
@@ -254,6 +254,11 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace(".padding({ top: 16, bottom: 16 })", '.padding({ top: 12, bottom: 12 })'),
     },
     {
+      name: '语言行底边回 system comp_divider（WebUI border-l2）',
+      fileKey: 'language',
+      mutate: (s) => s.replace("app.color.desktop_hairline_l2", 'sys.color.comp_divider'),
+    },
+    {
       name: '语言选择器圆角回 Radius.S(8)（WebUI radius-md=12）',
       fileKey: 'language',
       mutate: (s) => s.replace('.padding({ left: 14, right: 38 }).borderRadius(Radius.M)', '.padding({ left: 14, right: 38 }).borderRadius(Radius.S)'),
@@ -286,9 +291,9 @@ function selfTest(sourceRoot) {
         '.hoverEffect(HoverEffect.Auto)'),
     },
     {
-      name: 'chevron 颜色丢失（WebUI caption）',
+      name: 'chevron 颜色丢失（WebUI label-primary，R55-1 B-05）',
       fileKey: 'language',
-      mutate: (s) => s.replace(/\.colorFilter\(\$r\('app\.color\.desktop_surface_label_caption'\)\)\r?\n/, ''),
+      mutate: (s) => s.replace(/\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary'\)\)\r?\n/, ''),
     },
     {
       name: '语言重置动作退回裸 Text.onClick',

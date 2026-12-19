@@ -41,10 +41,10 @@ export struct DesktopWorkspaceFolderDialog {
   }
 
   build() {
-    Column({ space: 13 }) {
+    Column({ space: 20 }) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_workspace_picker_folder_error')).key('desktopWorkspaceFolderErrorTitle')
-          .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1) // token-exempt: WebUI Modal.module.css `.title` 16/24/500，行高与字号成对
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
             .colorFilter(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))

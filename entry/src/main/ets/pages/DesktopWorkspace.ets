@@ -10257,7 +10257,7 @@ struct DesktopWorkspace {
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.FeedbackContent(target, scope, version, feedback); },
         alignment: DialogAlignment.Center, width: Math.max(230, Math.min(488, this.workbenchWidth - 48)),
-        autoCancel: true, systemMaterial: material,
+        autoCancel: true, cornerRadius: DESKTOP_RADIUS_PANEL, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
           if (version === this.feedbackDialogVersion) {
@@ -10460,7 +10460,7 @@ struct DesktopWorkspace {
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.LogDialogContent(); },
         alignment: DialogAlignment.Center, width: Math.max(220, Math.min(448, this.workbenchWidth - 48)),
-        autoCancel: true, systemMaterial: material,
+        autoCancel: true, cornerRadius: DESKTOP_RADIUS_PANEL, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
           if (version !== this.logDialogVersion) { return; }
@@ -11372,9 +11372,9 @@ struct DesktopWorkspace {
       const dialog = await prompt.openCustomDialog({
         builder: (): void => { this.WorkspaceFolderErrorContent(scope, message); },
         alignment: DialogAlignment.Center,
-        width: Math.max(220, Math.min(440, this.workbenchWidth - 48)),
+        width: Math.max(220, Math.min(380, this.workbenchWidth - 48)),
         // WebUI WorkspacePicker.tsx:244-255 错误态走 primitives Modal → Modal.module.css `.dialog`
-        // border-radius: var(--dsw-radius-panel) = 28（与其它模态统一）。
+        // width: min(380px, 100%)、border-radius: var(--dsw-radius-panel) = 28（与其它模态统一）。
         isModal: true, autoCancel: true, cornerRadius: DESKTOP_RADIUS_PANEL, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
@@ -12465,6 +12465,7 @@ struct DesktopWorkspace {
         alignment: DialogAlignment.Center,
         width: Math.max(220, Math.min(440, this.workbenchWidth - 48)),
         autoCancel: true,
+        cornerRadius: DESKTOP_RADIUS_PANEL,
         systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onWillDismiss: (action: DismissDialogAction): void => {

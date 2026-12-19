@@ -122,8 +122,8 @@ export function judge(src) {
     need('B', !t.includes("$r('sys.color.brand')"), 'DesktopConversationPane 仍使用 sys.color.brand');
     need('B', src.chatRunning.includes(".color($r('app.color.desktop_hairline_l2'))") && !src.chatRunning.includes('comp_divider'),
       'DesktopChatRunningStatus 发丝线未取 desktop_hairline_l2（R15 D15-07）');
-    need('B', src.compaction.includes(".borderColor($r('app.color.desktop_hairline_l2'))") && !src.compaction.includes('comp_divider'),
-      'DesktopCompactionRow 发丝线未取 desktop_hairline_l2（R15 D15-07）');
+    need('B', src.compaction.includes(".borderColor($r('app.color.desktop_hairline_l1'))") && !src.compaction.includes('comp_divider'),
+      'DesktopCompactionRow 发丝线未取 desktop_hairline_l1（R55-2 B-02，WebUI CommandStatusRow.module.css:38-45 border-l1）');
     need('B', src.contextRow.includes("Divider().color($r('app.color.desktop_hairline_l2'))") && !src.contextRow.includes('comp_divider'),
       'DesktopContextMessageRow 发丝线未取 desktop_hairline_l2（R15 D15-07）');
     need('B', src.skillRow.includes("border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })") &&
@@ -288,7 +288,7 @@ const MUTANTS = [
     "color: this.attachmentOver ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l2')",
     "color: this.attachmentOver ? $r('sys.color.brand') : $r('app.color.desktop_hairline_l2')") })],
   ['B', 'CompactionRow 退回 comp_divider', (s) => ({ ...s, compaction: s.compaction.replace(
-    '.borderColor($r(\'app.color.desktop_hairline_l2\'))', '.borderColor($r(\'sys.color.comp_divider\'))') })],
+    '.borderColor($r(\'app.color.desktop_hairline_l1\'))', '.borderColor($r(\'sys.color.comp_divider\'))') })],
   ['B', 'SkillToolRow 退回 comp_divider', (s) => ({ ...s, skillRow: s.skillRow.replace(
     "color: $r('app.color.desktop_hairline_l2')", "color: $r('sys.color.comp_divider')") })],
   ['C', 'Pane 退回 getPreferencesSync', (s) => ({ ...s, pane: s.pane.replace(

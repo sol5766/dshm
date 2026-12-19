@@ -121,7 +121,7 @@ export struct DesktopTimelineTransferDialog {
 
   build() {
     Column({ space: 12 }) {
-      Text($r('app.string.desktop_timeline_import_tree')).fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600).width('100%')
+      Text($r('app.string.desktop_timeline_import_tree')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
       Text($r('app.string.desktop_timeline_transfer_hint')).fontSize(Fs.COMPACT)
         .fontColor($r('sys.color.font_secondary')).width('100%')
       DesktopDialogButton({

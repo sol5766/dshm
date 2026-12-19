@@ -131,7 +131,7 @@ export struct DesktopRenameDialog {
   }
 
   build() {
-    Column({ space: 13 }) {
+    Column({ space: 20 }) {
       Row({ space: 8 }) {
         Text(this.dialogTitle()).key(this.titleKey)
           .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
@@ -145,37 +145,39 @@ export struct DesktopRenameDialog {
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
       }.width('100%')
       // WebUI WorkspaceBrowser.module.css `.renameInput`：高 44、padding 7px 14px、
-      // 0.5 描边、radius 16、14/22、透明底。
-      TextInput({ text: this.draft, controller: this.controller })
-        .key('desktopWorkspaceRenameInput').defaultFocus(true).enabled(!this.pending)
-        .height(44).fontSize(Fs.SECONDARY)
-        .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-        .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border'), radius: 16 })
-        .accessibilityText(this.nameField()).accessibilityDescription(this.inputDescription()).enterKeyType(EnterKeyType.Done)
-        .onFocus((): void => {
-          this.controller.setTextSelection(0, this.draft.length, { menuPolicy: MenuPolicy.HIDE });
-        })
-        .onChange((value: string, preview?: PreviewText): void => {
-          this.composing = (preview?.value.length ?? 0) > 0;
-          if (!this.composing && this.draft !== value) {
-            this.draft = value;
-            this.onChangeTitle();
-          }
-        })
-        .onKeyPreIme((event: KeyEvent): boolean => this.beforeInputMethod(event))
-        .onSubmit((_enter: EnterKeyType, event: SubmitEvent): void => {
-          if (this.compositionEnter === 0 && this.ready()) { this.submit(); }
-          else { event.keepEditableState(); }
-        })
-      if (this.duplicate()) {
-        Text(desktopWorkspaceActionName(this.labels().duplicate, this.draft.trim()))
-          .key('desktopWorkspaceRenameDuplicate').fontSize(Fs.CAPTION).lineHeight(18).width('100%')
-          .fontColor($r('app.color.desktop_state_error_primary')).margin({ top: 8 })
-      }
-      if (this.problem) {
-        Text(this.problem).key('desktopWorkspaceRenameProblem').fontSize(Fs.CAPTION).lineHeight(18).width('100%')
-          .fontColor($r('app.color.desktop_state_error_primary')).margin({ top: 8 })
-      }
+      // 0.5 描边（border-l4）、radius 16、14/22、透明底；`.renameError` 距输入 8。
+      Column({ space: 8 }) {
+        TextInput({ text: this.draft, controller: this.controller })
+          .key('desktopWorkspaceRenameInput').defaultFocus(true).enabled(!this.pending)
+          .height(44).fontSize(Fs.SECONDARY)
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4'), radius: 16 })
+          .accessibilityText(this.nameField()).accessibilityDescription(this.inputDescription()).enterKeyType(EnterKeyType.Done)
+          .onFocus((): void => {
+            this.controller.setTextSelection(0, this.draft.length, { menuPolicy: MenuPolicy.HIDE });
+          })
+          .onChange((value: string, preview?: PreviewText): void => {
+            this.composing = (preview?.value.length ?? 0) > 0;
+            if (!this.composing && this.draft !== value) {
+              this.draft = value;
+              this.onChangeTitle();
+            }
+          })
+          .onKeyPreIme((event: KeyEvent): boolean => this.beforeInputMethod(event))
+          .onSubmit((_enter: EnterKeyType, event: SubmitEvent): void => {
+            if (this.compositionEnter === 0 && this.ready()) { this.submit(); }
+            else { event.keepEditableState(); }
+          })
+        if (this.duplicate()) {
+          Text(desktopWorkspaceActionName(this.labels().duplicate, this.draft.trim()))
+            .key('desktopWorkspaceRenameDuplicate').fontSize(Fs.CAPTION).lineHeight(18).width('100%')
+            .fontColor($r('app.color.desktop_state_error_primary'))
+        }
+        if (this.problem) {
+          Text(this.problem).key('desktopWorkspaceRenameProblem').fontSize(Fs.CAPTION).lineHeight(18).width('100%')
+            .fontColor($r('app.color.desktop_state_error_primary'))
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start)
       Row({ space: 8 }) {
         DesktopDialogButton({
           label: this.labels().cancel, variant: DesktopDialogButtonVariant.OUTLINE,

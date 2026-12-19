@@ -50,7 +50,7 @@ const DIALOG_WIDTHS = [
   ['this.ImagePreviewContent(sessionId, row, height);', 'Math.max(220, Math.min(760, this.workbenchWidth - 48))', '图片预览对话框'],
   ['this.FeedbackContent(target, scope, version, feedback);', 'Math.max(230, Math.min(488, this.workbenchWidth - 48))', '反馈对话框'],
   ['this.LogDialogContent();', 'Math.max(220, Math.min(448, this.workbenchWidth - 48))', '日志对话框'],
-  ['this.WorkspaceFolderErrorContent(scope, message);', 'Math.max(220, Math.min(440, this.workbenchWidth - 48))', '工作区文件夹错误对话框'],
+  ['this.WorkspaceFolderErrorContent(scope, message);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '工作区文件夹错误对话框（R55-3 B-11 WebUI Modal min(380px,100%)）'],
   ['this.AccountDialog(owner, callbackOrigin, signOutMode, signOutImpact);', 'Math.max(220, Math.min(440, this.workbenchWidth - 48))', '账号对话框'],
   ['this.AccountKeyDialog(owner, target);', 'Math.max(220, Math.min(600, this.workbenchWidth - 48))', 'DeepSeek Key 对话框（既有 -48）'],
   ['this.QuotaDialog(owner, token);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '配额对话框（既有 -48）'],

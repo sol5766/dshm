@@ -55,6 +55,8 @@ export interface TabContentFacade {
   desktopShortcuts: boolean;
   /** 语言行实时目录来源；空串 = 手机 / 设置其他分区 / 隐藏（沿用随包八语） */
   localeSourceUrl: string;
+  /** R55-1：语言行优先使用的同源只读目录路由（lite 可用时非空；空 = 回退 Provider） */
+  localeRouteUrl: string;
   desktopPluginSurfaceUrl: string;
   desktopSettingsCompact: boolean;
   desktopAccountHost?: DesktopHostActions;
@@ -251,6 +253,7 @@ export struct TabContentView {
         section: this.f.settingsSection,
         desktopShortcuts: this.f.desktopShortcuts,
         localeSourceUrl: this.f.localeSourceUrl,
+        localeRouteUrl: this.f.localeRouteUrl,
         desktopPluginSurfaceUrl: this.f.desktopPluginSurfaceUrl,
         settingsCompact: this.f.desktopSettingsCompact,
         desktopAccountHost: this.f.desktopAccountHost, desktopAccountIdentity: this.f.desktopAccountIdentity,

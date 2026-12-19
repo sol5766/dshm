@@ -5021,21 +5021,21 @@ export struct DesktopConversationPane {
 
   @Builder
   private CommandCard(row: DesktopCommandRecord, ownerId: string) {
-    Column({ space: 6 }) {
-      Row({ space: 8 }) {
-        Text(`/${row.name}${row.args.trim() ? ' ' + row.args.trimStart() : ''}`).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.font_primary')).layoutWeight(1).copyOption(CopyOptions.LocalDevice)
-        Text(this.liveTranscriptCommand(ownerId, row).completed < 0 ? this.conversationCopy.running :
-          (this.liveTranscriptCommand(ownerId, row).outcome === 'success' ?
-            this.conversationCopy.done : this.conversationCopy.failedShort))
-          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-      }.width('100%')
-      if (this.liveTranscriptCommand(ownerId, row).text) {
-        MarkdownRenderer({ text: this.liveTranscriptCommand(ownerId, row).text, onLink: this.onLink,
-          typography: this.typography })
+    // R55-2 B-01：GenericCommandCard / CommandStatusRow——24px 单行 disclosure，仅多行输出可展开且默认收起。
+    Column({ space: 4 }) {
+      DesktopCommandStatusHeader({ name: this.liveTranscriptCommand(ownerId, row).name,
+        summary: this.liveTranscriptCommand(ownerId, row).completed < 0 ? this.conversationCopy.running : this.commandSummary(ownerId, row),
+        failed: this.liveTranscriptCommand(ownerId, row).outcome === 'error', expandable: this.commandExpandable(ownerId, row),
+        expanded: this.expandedTranscriptDetails.includes(ownerId), commandId: row.id, bodySize: this.typography.textSize,
+        fontFamily: this.typography.textFamily, onToggle: (): void => { if (this.commandExpandable(ownerId, row)) { this.toggleTranscriptDetails(ownerId); } } })
+      if (this.expandedTranscriptDetails.includes(ownerId) && this.commandExpandable(ownerId, row)) {
+        if (this.liveTranscriptCommand(ownerId, row).text) {
+          DesktopCommandOutput({ outputKey: 'desktopCommandOutput-' + ownerId,
+            text: this.liveTranscriptCommand(ownerId, row).text, failed: this.liveTranscriptCommand(ownerId, row).outcome === 'error',
+            codeSize: this.typography.codeSize, codeFamily: this.typography.codeFamily })
+        }
       }
-    }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() }).alignItems(HorizontalAlign.Start).padding(12)
-      .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
+    }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() }).alignItems(HorizontalAlign.Start).padding({ top: 2, bottom: 2 })
   }
 
   private interactionCacheValid: boolean = false;
@@ -5834,6 +5834,18 @@ export struct DesktopConversationPane {
   private liveTranscriptCommand(id: string, fallback: DesktopCommandRecord): DesktopCommandRecord {
     if (this.transcriptRowRevision < 0) { return fallback; }
     return this.transcriptLiveRows?.get(id)?.item?.command ?? fallback;
+  }
+
+  /** R55-2 B-01：GenericCommandCard summary = 运行中标签 → 输出正文（单行省略）→ 失败/完成。 */
+  private commandSummary(ownerId: string, row: DesktopCommandRecord): ResourceStr {
+    const current = this.liveTranscriptCommand(ownerId, row);
+    if (current.text) { return current.text; }
+    return current.outcome === 'success' ? this.conversationCopy.done : this.conversationCopy.failedShort;
+  }
+
+  /** R55-2 B-01：GenericCommandCard 仅 body = text 含换行时可展开；单行文本只留在 summary。 */
+  private commandExpandable(ownerId: string, row: DesktopCommandRecord): boolean {
+    return this.liveTranscriptCommand(ownerId, row).text.includes('\n');
   }
 
   private liveTranscriptCordis(id: string, fallback: DesktopCordisCard): DesktopCordisCard {
@@ -8951,5 +8963,111 @@ export struct DesktopConversationPane {
       }
       return false;
     })
+  }
+}
+
+/**
+ * R55-2 B-01：GenericCommandCard / CommandStatusRow 的 24px 单行 disclosure 头。
+ * 标题取命令名，右侧 dot 后是状态/输出摘要；只有多行输出时整行才是按钮。
+ */
+@Component
+struct DesktopCommandStatusHeader {
+  @Prop name: string = '';
+  @Prop summary: ResourceStr = '';
+  @Prop failed: boolean = false;
+  @Prop expandable: boolean = false;
+  @Prop expanded: boolean = false;
+  @Prop commandId: string = '';
+  @Prop bodySize: number = 14;
+  @Prop fontFamily: string = '';
+  onToggle: () => void = (): void => {};
+  @State private hovered: boolean = false;
+  @State private focused: boolean = false;
+  @State private pressing: boolean = false;
+
+  private active(): boolean {
+    return this.hovered || this.focused || this.pressing;
+  }
+
+  private leadingIcon(): Resource {
+    if (this.expanded && this.expandable) { return $r('app.media.dsh_queue_chevron_down_outline'); }
+    if (this.active() && this.expandable) { return $r('app.media.dsh_browser_chevron_right_outline'); }
+    return $r('app.media.dsh_compaction_api_outline');
+  }
+
+  private actionDescription(): Resource {
+    return this.expanded ? $r('app.string.desktop_question_collapse') : $r('app.string.desktop_question_expand');
+  }
+
+  @Builder
+  private Header() {
+    Row() {
+      Row() {
+        Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)
+          .supportSvg2(true).draggable(false).accessibilityLevel('no')
+      }.width(this.bodySize + 2).justifyContent(FlexAlign.Center).margin({ right: 6 })
+      // DisclosureRow.module.css:63-68：标题 secondary 13/24、400，退到 label-tertiary，hover/focus 才升 secondary。
+      Text(this.name).fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)
+        .fontWeight(FontWeight.Normal)
+        .fontColor(this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).maxLines(1)
+        .copyOption(CopyOptions.LocalDevice)
+      Circle({ width: 2, height: 2 }).fill($r('app.color.desktop_surface_label_caption')).margin({ left: 8, right: 8 })
+        .accessibilityLevel('no')
+      // CommandStatusRow.module.css:33-36：summary 失败取 state-error-primary。
+      Text(this.summary).key('desktopCommandSummary-' + this.commandId)
+        .fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        .fontColor(this.failed ? $r('app.color.desktop_state_error_primary')
+          : this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
+        .copyOption(CopyOptions.LocalDevice)
+    }.width('100%').height(this.bodySize + 10).alignItems(VerticalAlign.Center)
+  }
+
+  build() {
+    if (this.expandable) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        this.Header()
+      }.key('desktopCommand-' + this.commandId).width('100%').height(this.bodySize + 10)
+        .fontSize(desktopSecondaryFontSize(this.bodySize)).padding(0).borderRadius(Radius.S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityGroup(true)
+        .accessibilityDescription(this.actionDescription()).accessibilitySelected(this.expanded)
+        .backgroundColor(this.active() ? $r('app.color.workspace_selection') : Color.Transparent)
+        .onHover((hovered: boolean): void => { this.hovered = hovered; })
+        .onFocus((): void => { this.focused = true; })
+        .onBlur((): void => { this.focused = false; })
+        .onTouch((event: TouchEvent): void => {
+          this.pressing = event.type === TouchType.Down || event.type === TouchType.Move;
+        })
+        .onClick((): void => { this.onToggle(); }).hoverEffect(HoverEffect.None)
+    } else {
+      Row() {
+        this.Header()
+      }.width('100%').accessibilityGroup(true)
+    }
+  }
+}
+
+/** R55-2 B-01：CommandStatusRow body——代码块面（12·16 代码字、r16、0.5 border-l1、最高 260 滚动）。 */
+@Component
+struct DesktopCommandOutput {
+  @Prop outputKey: string = '';
+  @Prop text: string = '';
+  @Prop failed: boolean = false;
+  @Prop codeSize: number = 12;
+  @Prop codeFamily: string = 'monospace';
+
+  build() {
+    Scroll() {
+      Text(this.text).key(this.outputKey)
+        .fontSize(this.codeSize).lineHeight(this.codeSize + 5).fontFamily(this.codeFamily)
+        .wordBreak(WordBreak.BREAK_WORD).width('100%').copyOption(CopyOptions.LocalDevice)
+        .fontColor(this.failed ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
+    }.width('100%').constraintSize({ maxHeight: 260 }).align(Alignment.TopStart)
+      .fadingEdge(true)
+      .scrollable(ScrollDirection.Vertical).scrollBar(BarState.Auto)
+      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      .margin({ left: 4, top: 4, bottom: 4 })
+      .borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
+      .backgroundColor($r('app.color.markdown_code_block_fill'))
   }
 }

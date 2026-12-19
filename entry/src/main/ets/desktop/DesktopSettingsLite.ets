@@ -23,6 +23,11 @@ export const DESKTOP_SETTINGS_LITE_ENABLED: boolean = true;
 /** 宿主插件注册的同源路由（`dshm-settings-lite/lib/index.js` 的 LITE_ROUTE）。 */
 export const DESKTOP_SETTINGS_LITE_ROUTE: string = '/__dshm/settings-lite';
 /**
+ * R55-1：宿主插件注册的同源只读语言目录路由（`dshm-settings-lite/lib/index.js` 的 LOCALE_ROUTE）。
+ * 通用页语言行用原生 HTTP 读它，不再另起第二份全量 WebUI；失败时回退 `DesktopLocaleProvider`。
+ */
+export const DESKTOP_SETTINGS_LOCALE_ROUTE: string = '/__dshm/settings-lite/locale';
+/**
  * lite 首屏就绪期限（毫秒）：超时即按回退原因 `timeout` 重新加载原设置地址。
  * 取 8000 保守值：远低于设置面原导航期限 15000，又给冷启（ArkWeb 壳 + ~5MB 脚本）
  * 留出余量，避免 lite 本可成功却被过短期限误判回退。
@@ -72,6 +77,55 @@ export function desktopSettingsLiteUrl(launchUrl: string): string {
     return '';
   }
   return candidate;
+}
+
+/**
+ * R55-1：由设置宿主启动地址推导只读语言目录路由地址（同源 + 固定路径，不带 token / query）。
+ * lite 特征开关关闭 / 地址非法 / 非 http(s) / 带凭据 / 校验不同源时返回空串（回退既有 Provider）。
+ */
+export function desktopSettingsLocaleRouteUrl(launchUrl: string): string {
+  if (!desktopSettingsLiteEnabled()) {
+    return '';
+  }
+  const origin: string = desktopSettingsLiteOrigin(launchUrl);
+  if (origin.length === 0) {
+    return '';
+  }
+  const candidate: string = origin + DESKTOP_SETTINGS_LOCALE_ROUTE;
+  if (desktopSettingsLiteOrigin(candidate) !== origin) {
+    return '';
+  }
+  return candidate;
+}
+
+/** 校验只读语言目录路由地址（同源 http(s)、无凭据、无 query/hash、固定路径）；返回规范化地址或空串。 */
+export function desktopSettingsLocaleRouteTarget(routeUrl: string): string {
+  const candidate: string = routeUrl.trim();
+  if (candidate.length === 0 || candidate.length > 16384) {
+    return '';
+  }
+  try {
+    const parsed = url.URL.parseURL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return '';
+    }
+    if (parsed.pathname !== DESKTOP_SETTINGS_LOCALE_ROUTE || parsed.search.length > 0 || parsed.hash.length > 0) {
+      return '';
+    }
+    const origin: string = parsed.origin;
+    if (origin.length === 0 || origin === 'null') {
+      return '';
+    }
+    if (desktopSettingsLiteOrigin(origin + DESKTOP_SETTINGS_LOCALE_ROUTE) !== origin) {
+      return '';
+    }
+    return origin + DESKTOP_SETTINGS_LOCALE_ROUTE;
+  } catch (_) {
+    return '';
+  }
 }
 
 /**

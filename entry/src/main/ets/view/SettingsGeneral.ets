@@ -85,7 +85,7 @@ export struct SettingsGeneral {
    * 语言行的实时目录来源：设置窗口在「通用」分区且已连上当前 Host 时的启动链接。
    * 空串 = 手机 / 设置其他分区 / 隐藏 ⇒ 语言行沿用随包八语（不拉 Web）。
    */
-  @Prop localeSourceUrl: string = '';
+  @Prop localeSourceUrl: string = ''; @Prop localeRouteUrl: string = ''; // R55-1：lite 同源只读语言目录路由（原生 HTTP 优先，不挂第二份 WebUI）
   /**
    * 插件扩展页的启动链接：通用页末尾原位内嵌第三方按钮区。
    * 空串 / 解析不出目标 ⇒ 不渲染这一段（与其他调用方同一套校验）。
@@ -547,7 +547,7 @@ export struct SettingsGeneral {
           }
           // 语言（官方 General 段 order 0）：沉浸菜单；R51 F01：语言行同样收进 `.card` 卡片壳。
           if (this.languageAvailable()) {
-            Column() { DesktopLanguagePreference({ item: this.languageItems()[0], localeSourceUrl: this.localeSourceUrl,
+            Column() { DesktopLanguagePreference({ item: this.languageItems()[0], localeSourceUrl: this.localeSourceUrl, localeRouteUrl: this.localeRouteUrl,
               onPickChoice: (key: string, current: string, selection: string): void => {
                 this.onPickChoice(key, current, selection);
                 if (isDesktopLanguagePreference(key) && selection.length > 0) {

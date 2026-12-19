@@ -53,10 +53,11 @@ struct DesktopRemoteFeedbackNoticeRow {
           .supportSvg2(true).draggable(false).accessibilityLevel('no')
       }
       Text(remoteToastMessage(this.outcome)).fontSize(Fs.SECONDARY).lineHeight(22)
-        .fontColor($r('sys.color.font_primary')).flexShrink(1)
+        // R55-2 B-06：Toast.module.css:25-33 深底白字；与配额 / 会话反馈 toast 同域（toast-bg + toast-label）。
+        .fontColor($r('app.color.desktop_toast_label')).flexShrink(1)
     }.key('desktopRemoteFeedbackMessage-' + String(this.outcome))
       .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-      .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
+      .borderRadius(Radius.L).backgroundColor($r('app.color.desktop_toast_fill')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
       .constraintSize({ maxWidth: 640 }).hitTestBehavior(HitTestMode.None).accessibilityGroup(true)
       .accessibilityText(remoteToastMessage(this.outcome))
       .opacity(this.noticeOpacity).onAppear((): void => { this.updateFade(); })

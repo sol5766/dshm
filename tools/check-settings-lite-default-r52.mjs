@@ -106,7 +106,7 @@ export function evaluateStatic(overrides = new Map()) {
     'helper 路由常量应与插件一致');
   need(helper, /export function desktopSettingsLiteUrl\(launchUrl: string\): string \{\s*\n\s*if \(!desktopSettingsLiteEnabled\(\)\) \{\s*\n\s*return '';/,
     'DEF_URL_GATE', 'desktopSettingsLiteUrl 必须受特征开关门控（显式关闭即空串回退原地址）');
-  const urlFn = between(helper, 'export function desktopSettingsLiteUrl(', 'export function desktopSettingsLiteTarget(');
+  const urlFn = between(helper, 'export function desktopSettingsLiteUrl(', 'export function desktopSettingsLocaleRouteUrl(');
   need(urlFn, /const candidate: string = origin \+ DESKTOP_SETTINGS_LITE_ROUTE;/, 'DEF_URL_BUILD',
     '默认路径应由同源 origin + 固定 lite 路由派生地址');
   need(urlFn, /if \(desktopSettingsLiteOrigin\(candidate\) !== origin\) \{\s*\n\s*return '';\s*\n\s*\}\s*\n\s*return candidate;/,
@@ -250,7 +250,7 @@ export function evaluateStatic(overrides = new Map()) {
     if (/principal|headers|error\b|cookie|token/i.test(call)) bad('DEF_LOG_LEAK', `logLite 调用疑似带敏感字段：${call.slice(0, 80)}`);
   }
   // 安全边界不回归
-  need(idx, /auth: 'required'/, 'DEF_SEC_AUTH', '路由必须 auth: required');
+  need(idx, /path: LITE_ROUTE,\s*\n\s*auth: 'required'/, 'DEF_SEC_AUTH', 'lite 路由必须 auth: required（锚定 LITE_ROUTE，R55-1 新增 locale 路由后不放宽）');
   need(idx, /kind: 'exact'/, 'DEF_SEC_KIND', '路由应为 kind: exact');
   need(idx, /clientModules\.graphFor\(peer\.principal\)/, 'DEF_SEC_GRAPH', '必须现读 clientModules.graphFor(peer.principal)');
   need(idx, /headers\['sec-fetch-site'\]/, 'DEF_SEC_CROSS', '必须保留 sec-fetch-site 跨站校验');
@@ -835,7 +835,7 @@ async function selfTest() {
   await expectRed('filter-boot-dropped', 'DEF_FILTER_BOOT', () => withOverride(PLUGIN_INDEX, (s) => s.replace("if (row.kind === 'global' && row.name === '__DSH_BOOT__') continue", '')));
   await expectRed('log-no-marker', 'DEF_LOG_BOOT', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll('DSHM-SETTINGS-LITE-BOOT', 'BOOT')));
   await expectRed('log-leak-principal', 'DEF_LOG_LEAK', () => withOverride(PLUGIN_INDEX, (s) => s.replace("logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=no-service')", "logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=no-service principal=' + String(peer.principal?.id))")));
-  await expectRed('auth-weakened', 'DEF_SEC_AUTH', () => withOverride(PLUGIN_INDEX, (s) => s.replace("auth: 'required'", "auth: 'anonymous'")));
+  await expectRed('auth-weakened', 'DEF_SEC_AUTH', () => withOverride(PLUGIN_INDEX, (s) => s.replace("path: LITE_ROUTE,\n        auth: 'required'", "path: LITE_ROUTE,\n        auth: 'anonymous'")));
   await expectRed('no-store-dropped', 'DEF_SEC_HEADERS', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll("'Cache-Control': 'no-store'", "'Cache-Control': 'max-age=60'")));
   // 运行时变异
   await expectRed('rt-drop-support-from-graph', 'RT_MISS_SUPPORT', () => withMutation((m) => {

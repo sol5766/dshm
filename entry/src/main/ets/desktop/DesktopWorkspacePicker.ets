@@ -339,11 +339,11 @@ export struct DesktopWorkspacePicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 6 }) {
         Image($r('app.media.dsh_reference_folder')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-        Text(entry.row.title).fontSize(Fs.SECONDARY).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (entry.suffix) {
-          Text(entry.suffix).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: 130 })
-        }
+        Row({ space: 4 }) { Text(entry.row.title).fontSize(Fs.SECONDARY).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (entry.suffix) {
+            Text(entry.suffix).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: 130 })
+          } }.layoutWeight(1).alignItems(VerticalAlign.Center)
         if (entry.row.id === this.snapshot.selectedId) {
           Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }
@@ -389,7 +389,7 @@ export struct DesktopWorkspacePicker {
         }
       }
       if (this.addVisible()) {
-        if (this.snapshot.ready) { Divider().color($r('app.color.workspace_border')) }
+        if (this.snapshot.ready) { Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2')) } // Menu.module.css:381-385 .separator 0.5 border-l2
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
             Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')

@@ -1402,3 +1402,13 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口**：2 新 gate 登记；全量 **692 步/708 调用，682 通过/10 环境基线（R54 零新增）**；inventory 695 步/397 脚本/461 check；8 `.ets` 编译 0 error；构建 default 33.658s、phone 21.299s，Host 7742→7753；身份 git 恢复默认。
 - **仍开放**：输入/IME、滚动、旋转/分屏、回退真机；其它真实页面；新 UI Top15；性能语言 lite/locale/覆盖期轮询；lite 首次 timeout。
 - **证据**：`dist/acceptance/20261219-r54-*`、`20261219-r54-device/`、`agent-tasks-r54/`。
+
+### 2026-12-19 第 55 轮（新目标第 5 轮，续一百三十四）：语言第二份 WebUI 收口、UI 新 Top15 四包、镜像覆盖降载
+
+- **R55-1 性能**：hostcore 新只读 `/__dshm/settings-lite/locale`（同源/auth/白名单/401/404 回退），ArkTS `DesktopLocaleRouteSource.ets` 原生 HTTP+共享 Cookie、5s 单飞、可见性停表、失败单次回退既有 Provider；语言行优先 lite 数据源，B-05 divider/chevron 对齐。
+- **UI 四包**：T=通用命令 24px disclosure/压缩输出 r16+fill+l1+margin/远程 toast/用量 turn gap4 line24；D1=Rename/D1 宽度/标题/三 openCustomDialog r28/Time transfer/remove 标题；P=ModelPicker 值色/箭头12、Approval 拒绝描边、WorkspacePicker gap4、teamProblem 错误条；S=FileSearch l3/Onboarding tertiary。
+- **R55-6**：Compat 覆盖期 `canMeasureDocument()` 暂停 C 快照轮询（mirror tree/patch 驱动），15s 单次 watchdog + `cover.pause/probe/watchdog` 诊断；非覆盖/暖池/隐藏/reload/回退恢复；未改 hostcore。
+- **真机**：R55-1 语言页截图 `20261219-r55-device/01-general-locale.png` 通用设置正常（语言行中文/重置/外观/字号）；R55-6 后 DevEco 镜像仍显示，日志 `cover.pause ... polling=0 idle=0`、`cover.watchdog ok`、无每 4s doc.ready 连续日志，覆盖期轮询停表生效；未做 WebView/HTTP 独立计数与语言切换真机。
+- **收口**：核心重打 sha `ba822007…`；6 新 gate 登记；全量 **704 步/720 调用，694 通过/10 环境基线（R55 零新增）**；inventory 707/403/467；22 `.ets` 0 error；构建 default 39.239s、phone 23.832s，Host 7766→7777；身份 git 恢复默认。
+- **仍开放**：语言切换/权限/HTTP 路由真机、UI 各包逐屏真机、Compat 回退/暖池恢复、输入/IME/旋转/分屏、其它真实插件页、域槽整页/市场 slot lite 化等。
+- **证据**：`dist/acceptance/20261219-r55-*`、`20261219-r55-device/`、`agent-tasks-r55/`。

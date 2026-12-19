@@ -33,6 +33,7 @@ import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults'
 import { desktopPiAiReasoningLabel } from '../desktop/DesktopPiAiReasoning';
 import { isDesktopPiAiCatalogRoute } from '../desktop/DesktopPiAiInheritance';
 import { DESKTOP_NATIVE_PLUGIN_SECTION } from '../desktop/DesktopNativePluginSurface';
+import { desktopSettingsLocaleRouteUrl } from '../desktop/DesktopSettingsLite';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 import type { SettingsNamespaceState, SettingsPathWrite } from 'appstate';
 import { emptyDesktopCodingToolsSnapshot } from '../desktop/DesktopCodingTools';
@@ -1393,6 +1394,15 @@ export struct IndexContent {
     const url = this.desktopSettingsUrl;
     if (url.length === 0 || url !== this.desktopHostUrl) { return ''; }
     return url;
+  }
+
+  /**
+   * R55-1：语言行 lite 只读目录路由地址（同源固定路径、不带 token/query）。
+   * 仅当通用分区来源 URL 在场且 lite 开关开启时非空；否则语言行回退既有 Provider / 随包八语。
+   */
+  private desktopSettingsLocaleRouteSourceUrl(): string {
+    const launchUrl: string = this.desktopSettingsLocaleSourceUrl();
+    return launchUrl.length === 0 ? '' : desktopSettingsLocaleRouteUrl(launchUrl);
   }
 
   private reloadDesktopShortcutKeys(): void {
@@ -5115,6 +5125,7 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
     settingsSection: this.nav.settingsSection,
     desktopShortcuts: this.desktopSettingsEntry,
     localeSourceUrl: this.desktopSettingsLocaleSourceUrl(),
+    localeRouteUrl: this.desktopSettingsLocaleRouteSourceUrl(),
     desktopPluginSurfaceUrl: this.desktopSettingsEntry && this.stackPage === StackPage.MAIN ? this.desktopLaunchUrl : '',
     desktopSettingsCompact: this.desktopSettingsCompact,
     desktopAccountHost: this.desktopAccountHost, desktopAccountIdentity: this.desktopAccountIdentity,

@@ -150,7 +150,7 @@ export struct DesktopAccountOnboarding {
         .fontColor($r('sys.color.font_primary'))
       Text(description).width('100%').fontSize(Fs.TITLE_S).lineHeight(centered ? 22 : 28)
         .fontWeight(300).textAlign(centered ? TextAlign.Center : TextAlign.Start)
-        .fontColor($r('sys.color.font_secondary'))
+        .fontColor($r('app.color.desktop_surface_label_tertiary'))
     }.width('100%')
   }
 

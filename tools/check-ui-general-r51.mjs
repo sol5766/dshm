@@ -122,7 +122,7 @@ export function evaluate(overrides = new Map()) {
   const permRow = lastBuilder(perm);
   need(permRow, /\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.border\(\{ width: \{ bottom: 0\.5 \}, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/, 'PERM_ROW_DIVIDER', '权限行 padding16 + 0.5 hairline_l2 分隔回归');
   const langRow = lastBuilder(lang);
-  need(langRow, /\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: 0\.5 \}\)\.borderColor\(\$r\('sys\.color\.comp_divider'\)\)/, 'LANG_ROW_DIVIDER', '语言行 padding16 + 0.5 comp_divider 分隔回归');
+  need(langRow, /\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: 0\.5 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/, 'LANG_ROW_DIVIDER', '语言行 padding16 + 0.5 desktop_hairline_l2 分隔回归（R55-1 B-05）');
   const hairlines = (theme.match(/\.border\(\{ width: \{ bottom: 0\.5 \}, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/g) || []).length;
   if (hairlines < 3) bad('THEME_ROW_DIVIDER', `主题块行分隔仅 ${hairlines} 处（需 ≥3）`);
   const permPads = (permRow.match(/padding\(\{ top: 16, bottom: 16 \}\)/g) || []).length;
@@ -172,6 +172,7 @@ function selfTest() {
   expectRed('theme-old-pad12', 'THEME_OLD_PAD12', THEME, (s) => s.replace('left: 16, right: 16, top: 0, bottom: 0', 'left: 12, right: 12, top: 0, bottom: 0'));
   expectRed('dark-raw-hex', 'DARK_RAW_HEX', THEME, (s) => s.replace(".backgroundColor($r('app.color.desktop_surface_layer2'))", ".backgroundColor('#ffffff')"));
   expectRed('perm-divider', 'PERM_ROW_DIVIDER', PERM, (s) => s.replace("color: $r('app.color.desktop_hairline_l2')", "color: $r('sys.color.comp_divider')"));
+  expectRed('lang-divider', 'LANG_ROW_DIVIDER', LANG, (s) => s.replace(".borderWidth({ bottom: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))", ".borderWidth({ bottom: 0.5 }).borderColor($r('sys.color.comp_divider'))"));
   expectRed('perm-btn-metrics', 'PERM_BTN_METRICS', PERM, (s) => s.replaceAll('.height(36).borderRadius(Radius.M)', '.height(40).borderRadius(Radius.M)'));
   expectRed('focusbox', 'A11Y_FOCUSBOX', LANG, (s) => s.replace(/\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/g, ''));
   expectRed('r41-line968', 'R41_LINE968', SG, (s) => s.replace('build() {', 'build() {\n'));

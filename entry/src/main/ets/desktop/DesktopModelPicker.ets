@@ -327,8 +327,8 @@ export struct DesktopModelPicker {
       Row({ space: 6 }) {
         Text(label).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary'))
         Text(value).fontSize(Fs.COMPACT).layoutWeight(1).maxLines(1).textAlign(TextAlign.End)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_secondary'))
-        Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_tertiary'))
+        Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
       }.width('100%')
     }.key(this.pickerKey(id + '-entry')).width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
       .focusable(true).defaultFocus(id === 'models').enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())
@@ -481,7 +481,7 @@ export struct DesktopModelPicker {
     }.width('100%').padding(6)
     Text($r('app.string.desktop_model_team_hint'))
       .fontSize(Fs.COMPACT).padding(6).fontColor($r('sys.color.font_secondary'))
-    if (this.teamProblem) { Text(this.teamProblem).fontSize(Fs.CAPTION).padding(6).fontColor($r('app.color.desktop_state_error_primary')) }
+    if (this.teamProblem) { this.TeamProblemRow() }
   }
 
   @Builder
@@ -559,5 +559,14 @@ export struct DesktopModelPicker {
         enableArrow: false, radius: DESKTOP_MENU_RADIUS,
         systemMaterial: desktopMenuOptions(this.placement).systemMaterial,
         onStateChange: (event): void => { if (!event.isVisible) { this.opened = false; } } }).hoverEffect(HoverEffect.Auto)
+  }
+
+  /** ModelSelect.module.css:144-154 `.error`：gap6 / margin-bottom 3 / pad 6 7 / r12 / interactive-bg-hover-danger 底 / 11-16。 */
+  @Builder
+  private TeamProblemRow() {
+    Row({ space: 6 }) {
+      Text(this.teamProblem).fontSize(Fs.MICRO).lineHeight(16).layoutWeight(1).fontColor($r('app.color.desktop_state_error_primary')) // token-exempt: ModelSelect.module.css:153 .error line-height 16px
+    }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 7, right: 7, top: 6, bottom: 6 })
+      .borderRadius(Radius.M).margin({ bottom: 3 }).backgroundColor($r('app.color.desktop_surface_hover_danger'))
   }
 }

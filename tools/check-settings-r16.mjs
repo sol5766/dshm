@@ -6,7 +6,8 @@
  *  A. dark D15-06：11 个 live 设置页 + SettingsPane 不再用系统 background_secondary /
  *     background_primary / comp_background_list_card / comp_divider，改用 bg-layer-1/2 与
  *     border-l2 令牌。
- *  B. dark D15-07：DesktopDeepSeekKeyDialog / DesktopFileSearchSettings 发丝线取 border-l2。
+ *  B. dark D15-07：DesktopDeepSeekKeyDialog / DesktopFileSearchSettings 发丝线取 border-l2；
+ *     R55-5 B-07（WebUI FilesBody.module.css .rule/addRule）：FileSearch 规则行与输入行未聚焦走 border-l3。
  *  C. 回归 R15-REG-03：DiagnosticsPane 两句长说明显式 lineHeight(12/18)。
  *  D. 本地化 LOC15-07 / a11y F8：DesktopThemeSettings 恢复/关闭/写入失败提示跟随 locale，
  *     不再硬编码中文；desktop_settings_r16.json base/en_US 键一致、英文无中文。
@@ -83,9 +84,10 @@ function judge(s) {
   need(!stripComments(s.deepseekKey).includes('sys.color.comp_divider'), '[B] DeepSeekKeyDialog 仍残留系统 comp_divider');
   need(s.deepseekKey.includes("color: $r('app.color.desktop_hairline_l2')"), '[B] DeepSeekKeyDialog 帮助钮描边应为 desktop_hairline_l2');
   need(!stripComments(s.fileSearch).includes('sys.color.comp_divider'), '[B] FileSearchSettings 仍残留系统 comp_divider');
-  need(s.fileSearch.includes(".borderColor(this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l2'))"),
-    '[B] FileSearchSettings 输入框未聚焦描边应为 desktop_hairline_l2');
-  need(s.fileSearch.includes(".borderColor($r('app.color.desktop_hairline_l2'))"), '[B] FileSearchSettings 规则行分隔应为 desktop_hairline_l2');
+  need(s.fileSearch.includes(".borderColor(this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l3'))"),
+    '[B] FileSearchSettings 输入框未聚焦描边应为 desktop_hairline_l3（R55-5 B-07）');
+  need(s.fileSearch.includes(".borderWidth({ top: 0.5 }).borderColor($r('app.color.desktop_hairline_l3'))"), '[B] FileSearchSettings 规则行分隔应为 desktop_hairline_l3（R55-5 B-07）');
+  need(!stripComments(s.fileSearch).includes('desktop_hairline_l2'), '[B] FileSearchSettings 不得残留旧 desktop_hairline_l2');
 
   // C. 回归 R15-REG-03：两句说明显式行高（只看各自 Text 到下一个 Text 之间）。
   const diag = s.diagnostics;
@@ -157,7 +159,8 @@ function runSelfTest() {
     ['D15-06 SettingsDevice 回 background_secondary', { device: base.device.replace("$r('app.color.desktop_surface_layer2')", "$r('sys.color.background_secondary')") }, /\[A\] device/],
     ['D15-06 PiAiProviderSheet 协议行回 background_primary', { provider: base.provider.replace("$r('app.color.desktop_surface_layer1')", "$r('sys.color.background_primary')") }, /\[A\] provider/],
     ['D15-06 SettingsPane 分隔回 comp_divider', { pane: base.pane.replace("$r('app.color.desktop_hairline_l2')", "$r('sys.color.comp_divider')") }, /\[A\] pane/],
-    ['D15-07 FileSearch 输入框回 comp_divider', { fileSearch: base.fileSearch.replace(": $r('app.color.desktop_hairline_l2'))", ": $r('sys.color.comp_divider'))") }, /\[B\] FileSearchSettings/],
+    ['D15-07 FileSearch 输入框回 comp_divider', { fileSearch: base.fileSearch.replace(": $r('app.color.desktop_hairline_l3'))", ": $r('sys.color.comp_divider'))") }, /\[B\] FileSearchSettings/],
+    ['D15-07 FileSearch 规则行回 l2', { fileSearch: base.fileSearch.replace(".borderWidth({ top: 0.5 }).borderColor($r('app.color.desktop_hairline_l3'))", ".borderWidth({ top: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))") }, /\[B\] FileSearchSettings 规则行/],
     ['D15-07 DeepSeekKeyDialog 帮助钮回 comp_divider', { deepseekKey: base.deepseekKey.replace("color: $r('app.color.desktop_hairline_l2')", "color: $r('sys.color.comp_divider')") }, /\[B\] DeepSeekKeyDialog/],
     ['REG-03 删掉导出说明行高', { diagnostics: base.diagnostics.replace(/Text\(\$r\('app\.string\.diagnostics_export_note'\)\)\n        \.fontSize\(Fs\.CAPTION\)\n        \.lineHeight\(Fs\.CAPTION \* Lh\.BODY\)/, "Text($r('app.string.diagnostics_export_note'))\n        .fontSize(Fs.CAPTION)") }, /\[C\] diagnostics_export_note/],
     ['REG-03 删掉 r14 说明行高', { diagnostics: base.diagnostics.replace(/Text\(\$r\('app\.string\.desktop_settings_r14_diagnostics_note'\)\)\n        \.fontSize\(Fs\.CAPTION\)\n        \.lineHeight\(Fs\.CAPTION \* Lh\.BODY\)/, "Text($r('app.string.desktop_settings_r14_diagnostics_note'))\n        .fontSize(Fs.CAPTION)") }, /\[C\] desktop_settings_r14_diagnostics_note/],

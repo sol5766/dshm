@@ -140,7 +140,7 @@ export function evaluateStatic(overrides = new Map()) {
   need(idx, /export const LITE_ROUTE = '\/__dshm\/settings-lite'/, 'IDX_ROUTE', '缺同源路由常量 /__dshm/settings-lite');
   need(idx, /const CLIENT_MODULES_ID = '@deepseek-ai\/dsh-client-modules'/, 'IDX_BOOT_ID', '缺引导包 id');
   need(idx, /clientModules\.graphFor\(peer\.principal\)/, 'IDX_GRAPH_FOR', '必须现读 clientModules.graphFor(peer.principal)');
-  need(idx, /auth: 'required'/, 'IDX_AUTH', '路由必须 auth: required');
+  need(idx, /path: LITE_ROUTE,\s*\n\s*auth: 'required'/, 'IDX_AUTH', 'lite 路由必须 auth: required（锚定 LITE_ROUTE，R55-1 新增 locale 路由后不放宽）');
   need(idx, /kind: 'exact'/, 'IDX_KIND_EXACT', '路由应为 kind: exact（避免前缀吞路径）');
   need(idx, /let head = '<base href="\/">'/, 'IDX_BASE', 'lite HTML 必须有 <base href="/">（document-relative plugins/?? 依赖）');
   need(idx, /__DSHM_SETTINGS_LITE__/, 'IDX_LITE_FLAG', '必须写入 __DSHM_SETTINGS_LITE__ 标记');
@@ -206,7 +206,7 @@ export function evaluateStatic(overrides = new Map()) {
   need(helper, /export const DESKTOP_SETTINGS_LITE_ROUTE: string = '\/__dshm\/settings-lite';/, 'HELPER_ROUTE', 'helper 路由常量应与插件一致');
   need(helper, /export function desktopSettingsLiteUrl\(launchUrl: string\): string \{\s*\n\s*if \(!desktopSettingsLiteEnabled\(\)\) \{\s*\n\s*return '';/,
     'HELPER_FLAG_GATE', 'desktopSettingsLiteUrl 必须受特征开关门控（关闭即空串回退原地址）');
-  const urlFn = between(helper, 'export function desktopSettingsLiteUrl(', 'export function desktopSettingsLiteTarget(');
+  const urlFn = between(helper, 'export function desktopSettingsLiteUrl(', 'export function desktopSettingsLocaleRouteUrl(');
   need(urlFn, /const candidate: string = origin \+ DESKTOP_SETTINGS_LITE_ROUTE;/, 'HELPER_URL_BUILD', '默认路径应由同源 origin + 固定 lite 路由派生地址');
   need(urlFn, /if \(desktopSettingsLiteOrigin\(candidate\) !== origin\) \{\s*\n\s*return '';\s*\n\s*\}\s*\n\s*return candidate;/, 'HELPER_URL_RETURN', '默认路径应返回校验后的同源 lite 地址（不带 token/query）');
   need(helper, /parsed\.protocol !== 'http:' && parsed\.protocol !== 'https:'/, 'HELPER_PROTO', '只接受 http(s)');
@@ -737,7 +737,7 @@ async function selfTest() {
 
   // 插件源码变异
   await expectRed('idx-no-graphFor', 'IDX_GRAPH_FOR', () => withOverride(PLUGIN_INDEX, (s) => s.replace('clientModules.graphFor(peer.principal)', 'clientModules.graph()')));
-  await expectRed('idx-anon-auth', 'IDX_AUTH', () => withOverride(PLUGIN_INDEX, (s) => s.replace("auth: 'required'", "auth: 'anonymous'")));
+  await expectRed('idx-anon-auth', 'IDX_AUTH', () => withOverride(PLUGIN_INDEX, (s) => s.replace("path: LITE_ROUTE,\n        auth: 'required'", "path: LITE_ROUTE,\n        auth: 'anonymous'")));
   await expectRed('idx-no-base', 'IDX_BASE', () => withOverride(PLUGIN_INDEX, (s) => s.replace("let head = '<base href=\"/\">'", "let head = ''")));
   await expectRed('idx-no-lite-flag', 'IDX_LITE_FLAG', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll('__DSHM_SETTINGS_LITE__', '__X__')));
   await expectRed('idx-no-store', 'IDX_NO_STORE', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll("'Cache-Control': 'no-store'", "'Cache-Control': 'max-age=60'")));

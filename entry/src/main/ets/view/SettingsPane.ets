@@ -224,6 +224,12 @@ export struct SettingsPane {
    * 空串 = 手机 / 设置其他分区 / 隐藏 ⇒ 语言行沿用随包八语。
    */
   @Prop localeSourceUrl: string = '';
+  /**
+   * R55-1：lite 同源只读语言目录路由（由 `desktopSettingsLocaleRouteUrl` 派生，无 token/query）。
+   * 仅在有共享 C 的桌面设置形态（pluginCompatible && desktopShortcuts）透传给通用页；
+   * 零第三方 / 插件禁用 / 无共享 C 时传空串，语言行回退既有 Provider。
+   */
+  @Prop localeRouteUrl: string = '';
   @Prop @Watch('onPluginSurfaceUrlChanged') desktopPluginSurfaceUrl: string = '';
   /** 插件扩展页的紧凑形态，与 `settingsCompact` 同源，原样透传给通用段。 */
   @Prop settingsCompact: boolean = false;
@@ -1664,6 +1670,7 @@ export struct SettingsPane {
               groups: this.groups,
               desktopShortcuts: this.desktopShortcuts,
               localeSourceUrl: this.localeSourceUrl,
+              localeRouteUrl: this.pluginCompatible && this.desktopShortcuts ? this.localeRouteUrl : '',
               desktopPluginSurfaceUrl: this.desktopPluginSurfaceUrl,
               desktopPluginSurfaceCompact: this.settingsCompact,
               sourceOwner: this.settingsSourceOwner(),

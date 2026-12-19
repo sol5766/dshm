@@ -53,6 +53,16 @@ export const name = '@deepseek-ai/dshm-settings-lite'
 
 /** 同源轻量入口路由（GET/HEAD；auth=required）。 */
 export const LITE_ROUTE = '/__dshm/settings-lite'
+/**
+ * R55-1：同源只读语言目录路由（GET/HEAD；auth=required）。
+ *
+ * 通用设置语言行不再为读语言目录另起一份全量 DSH WebUI：ArkTS 侧用原生 HTTP
+ * 取这里的 `LocaleSnapshot` 形数据（`{revision, active, locales}`，附固定标题与
+ * 规范化偏好）。宿主只投影内置八语 + `locale` 命名空间的 preference/revision，
+ * 不返回 token/cookie/principal 或其它设置字段；遇到扩展语言 / 服务缺失 / 读取
+ * 失败一律 404，让原生侧回退既有 `DesktopLocaleProvider`。
+ */
+export const LOCALE_ROUTE = '/__dshm/settings-lite/locale'
 /** 上游模块系统引导包（必须进 bootstrap 相位 batch）。 */
 export const CLIENT_MODULES_ID = '@deepseek-ai/dsh-client-modules'
 /** 本插件的最小宿主工厂 client entry（只在 lite 页设置 `__DSHM_SETTINGS_LITE__` 时注册工厂）。 */
@@ -517,6 +527,209 @@ function sendHtml(req, res, html) {
   else res.end(payload)
 }
 
+function sendJson(req, res, status, value, extraHeaders = {}) {
+  const payload = Buffer.from(JSON.stringify(value), 'utf8')
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(payload.length),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    ...extraHeaders,
+  })
+  if (req !== null && req !== undefined && req.method === 'HEAD') res.end()
+  else res.end(payload)
+}
+
+/**
+ * 随包 WebUI 内置八语（与 dsh-client-locale `addLanguage` 顺序、母语名逐字一致）。
+ * 只读目录以 `LocaleSnapshot.locales` 形状输出（en 为根、无 fallback；其余 fallback='en'）。
+ */
+const DESKTOP_LOCALE_DEFINITIONS = Object.freeze([
+  Object.freeze({ id: 'zh', label: '中文', fallback: 'en' }),
+  Object.freeze({ id: 'en', label: 'English' }),
+  Object.freeze({ id: 'ja', label: '日本語', fallback: 'en' }),
+  Object.freeze({ id: 'es', label: 'Español', fallback: 'en' }),
+  Object.freeze({ id: 'fr', label: 'Français', fallback: 'en' }),
+  Object.freeze({ id: 'de', label: 'Deutsch', fallback: 'en' }),
+  Object.freeze({ id: 'ru', label: 'Русский', fallback: 'en' }),
+  Object.freeze({ id: 'pt', label: 'Português', fallback: 'en' }),
+])
+
+/** 随包 `settings.locale` 字典的 `language.title` 八语标题（母语原文，不追加端侧措辞）。 */
+const DESKTOP_LOCALE_TITLES = Object.freeze({
+  zh: '语言',
+  en: 'Language',
+  ja: '言語',
+  es: 'Idioma',
+  fr: 'Langue',
+  de: 'Sprache',
+  ru: 'Язык',
+  pt: 'Idioma',
+})
+
+function builtinLocaleById(value) {
+  if (typeof value !== 'string') return undefined
+  const key = value.trim().toLowerCase()
+  if (key.length === 0 || key.length > 35) return undefined
+  return DESKTOP_LOCALE_DEFINITIONS.find((row) => row.id === key)
+}
+
+/** 解析 Accept-Language（只用于偏好缺省时推导 active，同浏览器 detectBrowserLocale 口径）。 */
+function requestLanguageTags(req) {
+  const headers = req?.headers ?? {}
+  const raw = headers['accept-language']
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 1024) return []
+  const weighted = []
+  for (const part of raw.split(',').slice(0, 32)) {
+    const pieces = part.trim().split(';')
+    const tag = pieces.length > 0 ? pieces[0].trim().toLowerCase() : ''
+    if (tag.length === 0 || tag.length > 35) continue
+    let quality = 1
+    for (let index = 1; index < pieces.length; index++) {
+      const item = pieces[index].trim()
+      if (!item.startsWith('q=')) continue
+      const parsed = Number(item.slice(2))
+      if (Number.isFinite(parsed)) quality = parsed
+    }
+    if (quality <= 0) continue
+    weighted.push({ tag, quality, order: weighted.length })
+  }
+  // 不调用数组排序（既有门禁把排序调用视作改动上游 graph 数组的哨兵）；q 降序、原序稳定取前 16。
+  const tags = []
+  let remaining = weighted
+  while (tags.length < 16 && remaining.length > 0) {
+    let best = 0
+    for (let index = 1; index < remaining.length; index++) {
+      const candidate = remaining[index]
+      const current = remaining[best]
+      if (candidate.quality > current.quality ||
+        (candidate.quality === current.quality && candidate.order < current.order)) best = index
+    }
+    tags.push(remaining[best].tag)
+    remaining = remaining.slice(0, best).concat(remaining.slice(best + 1))
+  }
+  return tags
+}
+
+function detectRequestLocale(tags) {
+  for (const tag of tags) {
+    const exact = DESKTOP_LOCALE_DEFINITIONS.find((row) => row.id === tag)
+    if (exact !== undefined) return exact.id
+    const primary = tag.split('-')[0]
+    const match = DESKTOP_LOCALE_DEFINITIONS.find((row) => row.id === primary)
+    if (match !== undefined) return match.id
+  }
+  return 'en'
+}
+
+function readLocaleDescriptor(ctx) {
+  let service
+  try {
+    if (ctx === null || ctx === undefined || typeof ctx.get !== 'function') {
+      return { ok: false, reason: 'locale-service-missing' }
+    }
+    service = ctx.get('settings')
+  } catch (_) {
+    return { ok: false, reason: 'locale-service-missing' }
+  }
+  if (service === null || service === undefined || typeof service.describe !== 'function') {
+    return { ok: false, reason: 'locale-service-missing' }
+  }
+  let descriptors
+  try {
+    // 与设置控制器同口径：只读 describe 且强制脱敏，绝不读取 secret 字段原文。
+    descriptors = service.describe({ redactSecrets: true })
+  } catch (_) {
+    return { ok: false, reason: 'locale-read-failed' }
+  }
+  if (!Array.isArray(descriptors)) return { ok: false, reason: 'locale-read-failed' }
+  const descriptor = descriptors.find((row) => row !== null && typeof row === 'object' && row.ns === 'locale')
+  if (descriptor === undefined) return { ok: false, reason: 'locale-namespace-missing' }
+  return { ok: true, descriptor }
+}
+
+/**
+ * 只读投影当前语言目录（导出以便门禁自测）。
+ * 返回 `{ok:true, snapshot}` 或 `{ok:false, reason}`；snapshot 不含凭据 / 其它设置字段。
+ */
+export function readLocaleSnapshot(ctx, req) {
+  const read = readLocaleDescriptor(ctx)
+  if (read.ok !== true) return read
+  const descriptor = read.descriptor
+  const value = descriptor.value !== null && typeof descriptor.value === 'object' && !Array.isArray(descriptor.value)
+    ? descriptor.value : {}
+  const rawPreference = typeof value.preference === 'string' ? value.preference.trim() : ''
+  let active
+  let preference = null
+  if (rawPreference.length > 0) {
+    // 精确匹配内置语言（与 LocaleRuntime.catalog.get(localeKey(pref)) 口径一致）；
+    // 其它偏好（运行时 addLanguage 扩展 / 非法值）交给完整 WebUI 判定，避免误报 active。
+    const exact = builtinLocaleById(rawPreference)
+    if (exact === undefined) {
+      return { ok: false, reason: rawPreference.length <= 35 ? 'locale-extension' : 'locale-preference-invalid' }
+    }
+    active = exact.id
+    preference = exact.id
+  } else {
+    active = detectRequestLocale(requestLanguageTags(req))
+  }
+  const revision = typeof descriptor.revision === 'number' && Number.isInteger(descriptor.revision) && descriptor.revision >= 0
+    ? descriptor.revision : 0
+  const activeDefinition = DESKTOP_LOCALE_DEFINITIONS.find((row) => row.id === active)
+  const title = Object.prototype.hasOwnProperty.call(DESKTOP_LOCALE_TITLES, active)
+    ? DESKTOP_LOCALE_TITLES[active] : activeDefinition.label
+  const locales = DESKTOP_LOCALE_DEFINITIONS.map((row) => row.fallback === undefined
+    ? { id: row.id, label: row.label }
+    : { id: row.id, label: row.label, fallback: row.fallback })
+  return {
+    ok: true,
+    snapshot: { state: 'live', revision, active, preference, title, locales },
+  }
+}
+
+/**
+ * 处理 `/__dshm/settings-lite/locale` 请求（导出以便门禁自测）。
+ * 只读、同源（webserver auth=required + cross-site 拦截）、仅 GET/HEAD；任何缺失/失败
+ * 一律通用 404 文本，不泄露设置值、服务内部异常、principal 或请求头。
+ */
+export function handleLocaleRequest(req, res, peer, ctx) {
+  const method = typeof req?.method === 'string' ? req.method.toUpperCase() : 'GET'
+  if (method !== 'GET' && method !== 'HEAD') {
+    sendText(res, 405, 'method not allowed', { Allow: 'GET, HEAD' })
+    return 405
+  }
+  const headers = req?.headers ?? {}
+  const fetchSite = typeof headers['sec-fetch-site'] === 'string' ? headers['sec-fetch-site'].toLowerCase() : ''
+  if (fetchSite === 'cross-site') {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-LOCALE-FALLBACK reason=cross-site')
+    sendText(res, 404, 'not found')
+    return 404
+  }
+  if (peer === null || peer === undefined || typeof peer !== 'object') {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-LOCALE-FALLBACK reason=unauthorized')
+    sendText(res, 401, 'unauthorized')
+    return 401
+  }
+  const read = readLocaleSnapshot(ctx, req)
+  if (read.ok !== true) {
+    logLite(ctx, 'warn', `DSHM-SETTINGS-LITE-LOCALE-FALLBACK reason=${safeReason(read.reason)}`)
+    sendText(res, 404, 'not found')
+    return 404
+  }
+  try {
+    sendJson(req, res, 200, read.snapshot)
+  } catch (_) {
+    logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-LOCALE-FALLBACK reason=exception')
+    try { sendText(res, 404, 'not found') } catch (__) { /* ignore */ }
+    return 404
+  }
+  try {
+    logLite(ctx, 'info', `DSHM-SETTINGS-LITE-LOCALE route=ok active=${read.snapshot.active} revision=${read.snapshot.revision}`)
+  } catch (_) { /* 日志失败不影响响应 */ }
+  return 200
+}
+
 function readClientModules(ctx) {
   try {
     if (ctx === null || ctx === undefined || typeof ctx.get !== 'function') return undefined
@@ -552,6 +765,11 @@ const SAFE_REASONS = new Set([
   'unauthorized',
   'cross-site',
   'exception',
+  'locale-service-missing',
+  'locale-read-failed',
+  'locale-namespace-missing',
+  'locale-preference-invalid',
+  'locale-extension',
 ])
 
 function safeReason(reason) {
@@ -678,6 +896,20 @@ export function apply(ctx) {
     try {
       const webServer = webCtx?.webServer ?? (typeof webCtx?.get === 'function' ? webCtx.get('webServer') : undefined)
       if (webServer === undefined || webServer === null || typeof webServer.register !== 'function') return
+      // R55-1：先注册只读 locale 目录路由，再注册 lite 页路由（既有门禁按「最后注册」校验 lite 路由）。
+      const registerLocaleRoute = () => webServer.register({
+        kind: 'exact',
+        path: LOCALE_ROUTE,
+        auth: 'required',
+        handler: (req, res, peer) => {
+          try {
+            handleLocaleRequest(req, res, peer, ctx)
+          } catch (_) {
+            logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-LOCALE-FALLBACK reason=exception')
+            try { sendText(res, 404, 'not found') } catch (__) { /* ignore */ }
+          }
+        },
+      })
       const registerRoute = () => webServer.register({
         kind: 'exact',
         path: LITE_ROUTE,
@@ -691,9 +923,22 @@ export function apply(ctx) {
           }
         },
       })
-      if (typeof webCtx.effect === 'function') webCtx.effect(registerRoute, 'dshm-settings-lite: route')
-      else registerRoute()
-      logLite(ctx, 'info', `DSHM-SETTINGS-LITE-ROUTE registered path=${LITE_ROUTE}`)
+      const registerRoutes = () => {
+        const disposers = []
+        try {
+          disposers.push(registerLocaleRoute())
+          logLite(ctx, 'info', `DSHM-SETTINGS-LITE-LOCALE-ROUTE registered path=${LOCALE_ROUTE}`)
+        } catch (_) { /* locale 路由失败不阻断 lite 页 */ }
+        disposers.push(registerRoute())
+        logLite(ctx, 'info', `DSHM-SETTINGS-LITE-ROUTE registered path=${LITE_ROUTE}`)
+        return () => {
+          for (const dispose of disposers) {
+            try { if (typeof dispose === 'function') dispose() } catch (_) { /* ignore */ }
+          }
+        }
+      }
+      if (typeof webCtx.effect === 'function') webCtx.effect(registerRoutes, 'dshm-settings-lite: routes')
+      else registerRoutes()
     } catch (error) {
       try { console.warn('[dshm-settings-lite] route registration skipped:', error?.message ?? String(error)) } catch (_) { /* ignore */ }
     }

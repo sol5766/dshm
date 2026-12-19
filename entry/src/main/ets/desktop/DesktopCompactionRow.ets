@@ -245,8 +245,11 @@ export struct DesktopCompactionRow {
             .copyOption(CopyOptions.LocalDevice)
         }.constraintSize({ maxHeight: 260 }).width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .fadingEdge(true)
-          .borderRadius(Radius.S).backgroundColor($r('app.color.workspace_panel'))
-          .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l2'))
+          // R55-2 B-02：CommandStatusRow.module.css:38-45 body = margin 4px 0 4px 4px / 0.5 border-l1 /
+          // radius-lg(16) / markdown-code-block 底。
+          .margin({ left: 4, top: 4, bottom: 4 })
+          .borderRadius(Radius.L).backgroundColor($r('app.color.markdown_code_block_fill'))
+          .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l1'))
       }
       if (this.failure !== undefined) {
         // CompactionItem.tsx:103 `<p role="alert">` 无错误配色（继承正文 label-primary），不借 state-error-primary。

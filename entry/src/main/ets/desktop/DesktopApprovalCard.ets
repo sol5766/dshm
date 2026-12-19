@@ -438,7 +438,7 @@ export struct DesktopApprovalCard {
         .fontColor(this.rejectHoverActive() ? $r('app.color.desktop_approval_reject_hover_ink') : $r('sys.color.font_primary'))
         .backgroundColor(this.rejectHoverActive() ? $r('app.color.desktop_approval_reject_hover_background') : Color.Transparent)
         // WebUI 的 Button 统一 --dsw-radius-md = 12（Button.module.css .button），描边分支同圆角。
-        .border({ width: 0.5, radius: 12, color: this.rejectHoverActive() ? Color.Transparent : $r('app.color.workspace_border') })
+        .border({ width: 0.5, radius: 12, color: this.rejectHoverActive() ? Color.Transparent : $r('app.color.desktop_hairline_l3') })
         .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
         .hoverEffect(HoverEffect.None)
         .onHover((hovered: boolean): void => {

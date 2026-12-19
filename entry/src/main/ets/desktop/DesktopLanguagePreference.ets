@@ -11,6 +11,7 @@ import {
 import type { DesktopLanguageOption, DesktopLanguageView } from './DesktopLanguagePreferenceModel';
 import type { DesktopLocaleCatalog } from './DesktopLocaleCatalog';
 import { DesktopLocaleProvider } from './DesktopLocaleProvider';
+import { DesktopLocaleRouteSource } from './DesktopLocaleRouteSource';
 
 export { hasDesktopLanguagePreference, isDesktopLanguagePreference } from './DesktopLanguagePreferenceModel';
 
@@ -31,9 +32,11 @@ interface DesktopLanguagePicker {
  *
  * 两种目录来源，按优先级：
  *   1. 设置窗口在「通用」分区且已连上当前 Host 时，宿主传入 `localeSourceUrl`。
- *      这里以 1×1 叠放的方式挂一个 `DesktopLocaleProvider` 去拉**实时目录**；
- *      收到后标题 / 当前值 / 选项全部改用权威目录（支持 Web 运行时 `addLanguage`
- *      扩展出来的语言），删除当前语言时依实时 `active` 回退。
+ *      R55-1 起优先把 `localeRouteUrl`（lite 同源只读目录路由）交给原生 HTTP
+ *      `DesktopLocaleRouteSource`（无 WebView、5s 原生轮询）；该路由 401/404/失败时
+ *      在同一世代内单次回退到 `DesktopLocaleProvider` 的 1×1 探针（old full WebUI），
+ *      避免双载/轮询失控。两者都收到目录后标题 / 当前值 / 选项全部改用权威目录
+ *      （支持 Web 运行时 `addLanguage` 扩展出来的语言），删除当前语言时依实时 `active` 回退。
  *   2. 未收到实时目录（手机 / 设置其他分区 / URL 为空 / 仍在加载）时，回落到随包
  *      八语的母语名列表——这是既有行为，保持手机与其他分区的观感不变。
  *
@@ -53,6 +56,11 @@ export struct DesktopLanguagePreference {
    * 空串 = 不拉 Web，沿用随包八语。
    */
   @Prop @Watch('onLocaleSourceUrlChanged') localeSourceUrl: string = '';
+  /**
+   * R55-1：lite 同源只读语言目录路由地址（空串 = lite 关闭 / 无共享 C / 非通用分区）。
+   * 非空时优先用原生 HTTP 取目录，不走第二份 WebUI。
+   */
+  @Prop @Watch('onLocaleRouteUrlChanged') localeRouteUrl: string = '';
   onPickChoice: (key: string, current: string, selection: string) => void = () => {
   };
   onResetSetting: (key: string) => void = () => {
@@ -60,6 +68,11 @@ export struct DesktopLanguagePreference {
 
   /** 实时目录（`undefined` = 还没收到，用随包八语兜底） */
   @State private catalog?: DesktopLocaleCatalog = undefined;
+  /**
+   * 只读 route 失败后本次来源固定回退 `DesktopLocaleProvider`（同一来源不反复切回，
+   * 避免 401/404 时原生请求与全量页来回抖动；换来源 / 换 Host 时复位重试 lite）。
+   */
+  @State private routeFallback: boolean = false;
   /**
    * 采纳上面这份目录时的**设置项原值**。
    * 它与当前 `item.textValue` 不一致 ⇒ 这份目录是偏好变更之前的快照，不能再用它的
@@ -108,6 +121,12 @@ export struct DesktopLanguagePreference {
     this.generation++;
     this.catalog = undefined;
     this.catalogPreference = '';
+    this.routeFallback = false;
+  }
+
+  /** R55-1：lite 只读路由变化（开关 / 共享 C 可用性 / Host）时重新允许原生优先。 */
+  private onLocaleRouteUrlChanged(): void {
+    this.routeFallback = false;
   }
 
   /**
@@ -147,6 +166,16 @@ export struct DesktopLanguagePreference {
     if (!desktopLocaleReportAccepted(reported, this.generation, this.localeSourceUrl.length > 0)) { return; }
     this.catalog = catalog;
     this.catalogPreference = catalog === undefined ? '' : this.item.textValue;
+  }
+
+  /**
+   * 原生只读 route 不可用（401/404/网络/解析）：本世代单次切到 DesktopLocaleProvider 回退。
+   * 路由组件在回调前已停表且随条件分支卸载；旧目录保留作字典，等 Provider 交回新目录。
+   */
+  private rejectRoute(reported: number): void {
+    if (reported !== this.generation || this.localeRouteUrl.length === 0) { return; }
+    if (this.routeFallback) { return; }
+    this.routeFallback = true;
   }
 
   /** 菜单选项：收到实时目录就用它，否则回落到随包八语 */
@@ -430,31 +459,51 @@ export struct DesktopLanguagePreference {
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.hovered = hovered; }).fontSize(Fs.SECONDARY)
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
-            .colorFilter($r('app.color.desktop_surface_label_caption'))
+            .colorFilter($r('app.color.desktop_surface_label_primary'))
             .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
             .accessibilityLevel('no')
         }.constraintSize({ maxWidth: '48%' })
       }.width('100%').padding({ top: 16, bottom: 16 })
-        .borderWidth({ bottom: 0.5 }).borderColor($r('sys.color.comp_divider'))
+        .borderWidth({ bottom: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))
       /*
        * 实时目录的拉取器：1×1 叠在行上，不占版面。
-       * URL 为空（手机 / 其他分区 / 隐藏）时不渲染 ⇒ 本窗口设置模块卸载或隐藏时**不拉 Web**。
-       * ForEach 以世代为 key ⇒ URL 变化、或偏好值真的变了（重置 / 写入落地）时重建 Provider：
-       * 前者避免旧 Host 的目录滞留，后者让**重置之后**的目录由重新装载的页面读出，而不是
+       * URL 为空（手机 / 其他分区 / 隐藏）时不渲染 ⇒ 本窗口设置模块卸载或隐藏时**不拉目录**。
+       * R55-1：lite 可用（localeRouteUrl 非空）时先用原生 HTTP `DesktopLocaleRouteSource`
+       * （无第二份 WebUI、5s 原生轮询）；route 失败（401/404/网络/解析）在该世代单次回退
+       * `DesktopLocaleProvider`（唯一回退路径，路由组件卸载后不残留计时器）。
+       * ForEach 以世代为 key ⇒ URL 变化、或偏好值真的变了（重置 / 写入落地）时重建数据源：
+       * 前者避免旧 Host 的目录滞留，后者让**重置之后**的目录由重新读取/装载拿到，而不是
        * 一直沿用重置前的快照（真机那条 English 就是快照没换）。
        */
       if (this.localeSourceUrl.length > 0) {
-        ForEach([this.generation], (generation: number): void => {
-          Column() {
-            DesktopLocaleProvider({
-              launchUrl: this.localeSourceUrl,
-              launchGeneration: generation,
-              onCatalog: (catalog: DesktopLocaleCatalog | undefined, reported: number): void => {
-                this.acceptCatalog(catalog, reported);
-              }
-            })
-          }.width(1).height(1).accessibilityLevel('no')
-        }, (generation: number): string => generation.toString())
+        if (this.localeRouteUrl.length > 0 && !this.routeFallback) {
+          ForEach([this.generation], (generation: number): void => {
+            Column() {
+              DesktopLocaleRouteSource({
+                routeUrl: this.localeRouteUrl,
+                launchGeneration: generation,
+                onCatalog: (catalog: DesktopLocaleCatalog | undefined, reported: number): void => {
+                  this.acceptCatalog(catalog, reported);
+                },
+                onUnavailable: (reported: number): void => {
+                  this.rejectRoute(reported);
+                }
+              })
+            }.width(1).height(1).accessibilityLevel('no')
+          }, (generation: number): string => 'route-' + generation.toString())
+        } else {
+          ForEach([this.generation], (generation: number): void => {
+            Column() {
+              DesktopLocaleProvider({
+                launchUrl: this.localeSourceUrl,
+                launchGeneration: generation,
+                onCatalog: (catalog: DesktopLocaleCatalog | undefined, reported: number): void => {
+                  this.acceptCatalog(catalog, reported);
+                }
+              })
+            }.width(1).height(1).accessibilityLevel('no')
+          }, (generation: number): string => generation.toString())
+        }
       }
     }.width('100%')
   }

@@ -311,9 +311,9 @@ function judge(t) {
     need('fileSearch', ".mark({ strokeColor: $r('app.color.desktop_surface_label_primary_foreground') })", '文件搜索复选框勾选随主题前景');
     need('fileSearch', ".shape(CheckBoxShape.ROUNDED_SQUARE).selectedColor($r('app.color.desktop_approval_primary_fill'))",
       '文件搜索复选框选中底 black/white 主按钮色');
-    // R16 D15-07：输入框未聚焦描边由系统 comp_divider 改为 border-l2 发丝线（desktop_hairline_l2）。
-    need('fileSearch', ".borderColor(this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l2'))",
-      '文件搜索聚焦边 business-primary，未聚焦 hairline-l2');
+    // R55-5 B-07（WebUI FilesBody.module.css:435-444 `.rule` / .addRule）：输入框未聚焦描边为 border-l3（desktop_hairline_l3）。
+    need('fileSearch', ".borderColor(this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l3'))",
+      '文件搜索聚焦边 business-primary，未聚焦 hairline-l3');
     absent('fileSearch', 'sys.color.comp_divider', 'FileSearchSettings 不得残留系统 comp_divider');
     absent('fileSearch', 'sys.color.brand', 'FileSearchSettings 不得残留 sys.color.brand');
 
@@ -417,7 +417,7 @@ if (process.argv.includes('--self-test')) {
     ['jobs', (t) => t.replace("if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }", "if (state === JobDot.WARNING) { return $r('sys.color.warning'); }"), /任务警告点/],
     ['subagents', (t) => t.replace("Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')", "Circle().width(7).height(7).fill($r('sys.color.warning')).accessibilityLevel('no')"), /团队失败点/],
     ['fileSearch', (t) => t.replace(".mark({ strokeColor: $r('app.color.desktop_surface_label_primary_foreground') })", ''), /文件搜索复选框勾选/],
-    ['fileSearch', (t) => t.replace("$r('app.color.desktop_hairline_l2'))\n      if (this.invalid.length", "$r('sys.color.comp_divider'))\n      if (this.invalid.length"), /文件搜索聚焦边|不得残留系统 comp_divider/],
+    ['fileSearch', (t) => t.replace("$r('app.color.desktop_hairline_l3'))\n      if (this.invalid.length", "$r('sys.color.comp_divider'))\n      if (this.invalid.length"), /文件搜索聚焦边|不得残留系统 comp_divider/],
     ['terminal', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_foreground'))\n          .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')\n            : $r('app.color.desktop_action_fill'))", "fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))"), /D8-03 终端关闭确认|不得回退白字压红底|不得残留 workspace_status_error/],
     ['mic', (t) => t.replace("Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))", "Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))"), /设备不可用提示|不得残留 workspace_status_error/],
     ['files', (t) => t.replace(".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", ".width('100%').padding(16)"), /分隔\/工作簿问题块 warning 底/],

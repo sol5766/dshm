@@ -125,7 +125,7 @@ export function evaluateStatic(overrides = new Map()) {
     if (/principal|headers|error\b|cookie|token/i.test(call)) bad('IDX_LOG_LEAK_STATIC', `logLite 调用疑似带敏感字段：${call.slice(0, 80)}`);
   }
   // 既有安全边界不回归
-  need(idx, /auth: 'required'/, 'IDX_AUTH', '路由必须 auth: required');
+  need(idx, /path: LITE_ROUTE,\s*\n\s*auth: 'required'/, 'IDX_AUTH', 'lite 路由必须 auth: required（锚定 LITE_ROUTE，R55-1 新增 locale 路由后不放宽）');
   need(idx, /kind: 'exact'/, 'IDX_KIND', '路由应为 kind: exact');
   need(idx, /clientModules\.graphFor\(peer\.principal\)/, 'IDX_GRAPH_FOR', '必须现读 clientModules.graphFor(peer.principal)');
   need(idx, /headers\['sec-fetch-site'\]/, 'IDX_FETCH_SITE', '必须保留 sec-fetch-site 跨站校验');
@@ -711,7 +711,7 @@ async function selfTest() {
   await expectRed('render-no-extra', 'IDX_RENDER_EXTRA', () => withOverride(PLUGIN_INDEX, (s) => s.replace('renderLitePage(template, result.graph, extraRows)', 'renderLitePage(template, result.graph)')));
   await expectRed('log-no-marker', 'IDX_LOG_MARKER', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll('DSHM-SETTINGS-LITE-BOOT', 'BOOT')));
   await expectRed('log-leak-principal', 'IDX_LOG_LEAK_STATIC', () => withOverride(PLUGIN_INDEX, (s) => s.replace("logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=no-service')", "logLite(ctx, 'warn', 'DSHM-SETTINGS-LITE-FALLBACK reason=no-service principal=' + String(peer.principal?.id))")));
-  await expectRed('auth-weakened', 'IDX_AUTH', () => withOverride(PLUGIN_INDEX, (s) => s.replace("auth: 'required'", "auth: 'anonymous'")));
+  await expectRed('auth-weakened', 'IDX_AUTH', () => withOverride(PLUGIN_INDEX, (s) => s.replace("path: LITE_ROUTE,\n        auth: 'required'", "path: LITE_ROUTE,\n        auth: 'anonymous'")));
   await expectRed('no-store-dropped', 'IDX_NO_STORE', () => withOverride(PLUGIN_INDEX, (s) => s.replaceAll("'Cache-Control': 'no-store'", "'Cache-Control': 'max-age=60'")));
   // 运行时
   await expectRed('rt-drop-support-from-graph', 'RT_MISS_REQUIRED', () => withMutation((m) => {

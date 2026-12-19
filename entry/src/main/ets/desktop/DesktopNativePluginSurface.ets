@@ -27,6 +27,7 @@ import {
   DesktopCompatEnvelope,
   desktopCompatActionScript,
   desktopCompatEnvelopeCheck,
+  desktopCompatStateScript,
   desktopCompatSubscribeScript,
   desktopCompatUnsubscribeScript,
   desktopCompatWireAction
@@ -596,6 +597,12 @@ const POLL_STABLE_ROUNDS: number = 3;
  */
 const POLL_SWITCH_FRAME_MS: number = 16;
 const POLL_CONFIRM_MS: number = 140;
+/**
+ * R55-6：compat 镜像覆盖期停表 watchdog 的单次校验下限（ms，≥10s）。
+ * 进入覆盖期只排一次 setTimeout 校验（不轮询、无每帧 timer）；健康即结束，
+ * 覆盖退出 / 退订 / 销毁 / 重载时清理；异常（掉线 / 状态失配 / 漏推）整面回退可见 C。
+ */
+const COMPAT_COVER_WATCHDOG_MS: number = 15000;
 /** 文档已加载但桥一直不就绪的容忍上限：超时落到失败卡，给出重试。 */
 const BRIDGE_TIMEOUT_MS: number = 12000;
 /** 插件清单变化后的重载防抖：装机 / 启停会连发多条事件，抖动期内只重载一次。 */
@@ -2197,7 +2204,7 @@ export struct DesktopNativePluginSurface {
    */
   @Prop @Watch('compatShadowChanged') compatShadowSurfaceId: string = '';
   @Prop @Watch('compatShadowChanged') compatShadowGeneration: number = 0;
-  @Prop compatShadowTree: CompatTree = compatIdleTree();
+  @Prop @Watch('compatShadowTreeChanged') compatShadowTree: CompatTree = compatIdleTree();
   @Prop @Watch('compatShadowMirrorChanged') compatShadowMirror: boolean = false;
   /** 页面经单一代理 `compatPush` 进入的推送（已限长 + 信封浅校验）；宿主协调器做深度校验。 */
   onCompatPush: (raw: string) => void = (_raw: string): void => {};
@@ -2861,6 +2868,13 @@ export struct DesktopNativePluginSurface {
   private compatSubscribeToken: number = 0;
   private compatMirrorActionCount: number = 0;
   private compatInboundRejects: number = 0;
+  /** R55-6：覆盖期停表状态（compatShadowCovering()=true 期间停 C 快照轮询，镜像刷新由 compat tree/patch 驱动）。 */
+  private compatCoverPaused: boolean = false;
+  /** R55-6：覆盖期 watchdog 单次校验定时器（-1 = 未武装）。 */
+  private compatCoverWatchdogTimer: number = -1;
+  /** R55-6：覆盖期单次有界补拍探针（宿主显式刷新 / 选择成功时单飞一拍；不是持续轮询）。 */
+  private compatCoverProbeActive: boolean = false;
+  private compatCoverProbePending: boolean = false;
   /** R53-1：有界诊断预算（单组件 ≤160 行；只输出枚举 / 计数 / 稳定 id，绝不含文案 / 用户数据 / 整树）。 */
   private compatDiagBudget: number = 160;
   private compatWaitKey: string = '';
@@ -2900,6 +2914,7 @@ export struct DesktopNativePluginSurface {
     this.withdrawMeasuredSlots();
     // R52-1：可选调用兼容离线 harness 桩对象（真实组件内恒存在；开关关闭时空操作）。
     this.releaseCompatShadow?.();
+    this.resetCompatCoverState?.();
     this.alive = false;
     this.controllerAttached = false;
     this.downloadDelegate = undefined;
@@ -2939,6 +2954,7 @@ export struct DesktopNativePluginSurface {
     // 未挂载前 compat 路径必须与开关关闭时逐字等价：不写订阅状态、不打日志、不触碰控制器。
     if (!this.alive) { return; }
     this.syncCompatShadowSubscription();
+    this.syncCompatCoverPolling?.('generation');
   }
 
   /** R53-1：有界诊断单行输出（tag DshCompatShadow；限长 220；预算耗尽即静默）。 */
@@ -3024,6 +3040,13 @@ export struct DesktopNativePluginSurface {
       ` rows=${rowCount} first=${kindTag} covering=${this.compatShadowCovering() ? 1 : 0}`);
   }
 
+  /** R55-6：兼容树 @Prop 每次 tree/patch 更新都收敛一次覆盖态（覆盖期停表 / 退出恢复）。 */
+  private compatShadowTreeChanged(): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    if (!this.alive) { return; }
+    this.syncCompatCoverPolling?.('tree');
+  }
+
   /** R53-1：C 可见性切换（镜像接管 / 回退）单行诊断。 */
   private compatShadowMirrorChanged(): void {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
@@ -3033,6 +3056,150 @@ export struct DesktopNativePluginSurface {
       ` covering=${this.compatShadowCovering() ? 1 : 0}` +
       ` sid=${this.compatDiagTag(this.compatShadowSurfaceId.length > 0 ? this.compatShadowSurfaceId : '-')}` +
       ` gen=${this.compatShadowGeneration} treeStatus=${this.compatShadowTree.status}`);
+    this.syncCompatCoverPolling?.('mirror');
+  }
+
+  // ───────────────────────────── R55-6：覆盖期 C 快照轮询降载（停表 / 恢复 / watchdog） ─────────────────────────────
+
+  /** R55-6：覆盖 / 暂停 / 恢复 / 探针 / watchdog 有界诊断（只含枚举与布尔，绝不含页面数据）。 */
+  private compatCoverDiag(event: string, reason: string): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    const eventTag: string = this.compatDiagTag?.(event) || 'unknown';
+    const reasonTag: string = reason.length > 0 ? (this.compatDiagTag?.(reason) || '-') : '-';
+    this.compatShadowDiag?.(`cover.${eventTag} reason=${reasonTag}` +
+      ` covering=${this.compatShadowCovering() ? 1 : 0}` +
+      ` paused=${this.compatCoverPaused ? 1 : 0}` +
+      ` polling=${this.timer >= 0 ? 1 : 0} idle=${this.pollIdleMode ? 1 : 0}`);
+  }
+
+  /**
+   * R55-6：compat 镜像覆盖期停表 / 退出恢复的唯一收敛点（只由 compat / 宿主显式状态变化调用，绝不自行轮询）。
+   *  - 覆盖（`compatShadowCovering()=true`）：停 C 快照轮询（清 interval 与即时补拍），武装一次性有界 watchdog；
+   *    镜像刷新此后只由 hostcore compat tree/patch 推送驱动，C 保持温热文档供回退首拍。
+   *  - 未覆盖（fallback / 关闭 / 退订 / 换分区 / reload / 暖池停放等）：清 watchdog 与探针；
+   *    仅在仍可测量（非暖池停放 / 非隐藏停表）时立即恢复 R23-2 轮询并补拍一拍。
+   */
+  private syncCompatCoverPolling(reason: string): void {
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    if (!this.alive) { return; }
+    const covering: boolean = this.compatShadowCovering();
+    if (covering) {
+      if (this.compatCoverPaused) { return; }
+      this.compatCoverPaused = true;
+      this.compatCoverProbeActive = false;
+      this.compatCoverProbePending = false;
+      this.stop();
+      this.compatCoverDiag?.('pause', reason);
+      this.armCompatCoverWatchdog();
+      return;
+    }
+    if (!this.compatCoverPaused) { return; }
+    this.compatCoverPaused = false;
+    this.clearCompatCoverWatchdog();
+    this.compatCoverProbeActive = false;
+    this.compatCoverProbePending = false;
+    this.compatCoverDiag?.('resume', reason);
+    if (!this.readyDoc || !this.controllerAttached) { return; }
+    if (!this.canMeasureDocument()) { return; }
+    this.pollIdleMode = false;
+    this.pollStableRounds = 0;
+    this.lastPollText = '';
+    this.startPolling();
+    this.poll().catch((): void => {});
+  }
+
+  /** R55-6：清空覆盖停表状态与 watchdog（组件销毁 / 退订 / 重载 / 失败 / 暖池停放入口调用）。 */
+  private resetCompatCoverState(): void {
+    this.clearCompatCoverWatchdog();
+    this.compatCoverPaused = false;
+    this.compatCoverProbeActive = false;
+    this.compatCoverProbePending = false;
+  }
+
+  /** R55-6：覆盖期一次性有界 watchdog（单次 setTimeout，≥10s；不是持续轮询）。 */
+  private armCompatCoverWatchdog(): void {
+    this.clearCompatCoverWatchdog();
+    if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    this.compatCoverWatchdogTimer = setTimeout((): void => {
+      this.compatCoverWatchdogTimer = -1;
+      this.compatCoverWatchdogCheck(run, epoch).catch((): void => {});
+    }, COMPAT_COVER_WATCHDOG_MS);
+  }
+
+  private clearCompatCoverWatchdog(): void {
+    if (this.compatCoverWatchdogTimer !== undefined && this.compatCoverWatchdogTimer >= 0) {
+      clearTimeout(this.compatCoverWatchdogTimer);
+      this.compatCoverWatchdogTimer = -1;
+    }
+  }
+
+  /**
+   * R55-6：watchdog 到点只做一次轻量状态校验（`api.compatState()`，不读 DOM、不序列化树）：
+   * 状态掉线 / 世代失配 / hostcore 已停或未 ready，或页面 rev 领先当前镜像树（漏推漂移）→ 整面回退 C；
+   * 健康则结束本次校验（不重排、不新增持续轮询）。
+   */
+  private async compatCoverWatchdogCheck(run: number, epoch: number): Promise<void> {
+    if (!this.alive || !this.current(run, epoch)) { return; }
+    if (!this.compatShadowCovering()) { return; }
+    if (!this.compatShadowReadyToSubscribe() || !this.controllerAttached || this.origin.length === 0) { return; }
+    let raw: string = '';
+    try {
+      raw = await this.controller.runJavaScript(desktopCompatStateScript(this.origin));
+    } catch (_) {
+      if (this.alive && this.current(run, epoch) && this.compatShadowCovering()) {
+        this.compatCoverDiag?.('watchdog', 'state-reject');
+        this.compatSurfaceFallback('cover-watchdog-reject');
+      }
+      return;
+    }
+    if (!this.alive || !this.current(run, epoch) || !this.compatShadowCovering()) { return; }
+    if (typeof raw !== 'string' || raw.length === 0 || raw.length > DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS) {
+      this.compatCoverDiag?.('watchdog', 'state-empty');
+      this.compatSurfaceFallback('cover-watchdog-empty');
+      return;
+    }
+    const firstObj: Object | undefined = parseJson(raw);
+    const parsed: Object | undefined = typeof firstObj === 'string' ? parseJson(firstObj as string) : firstObj;
+    if (parsed === undefined || !isRecord(parsed)) {
+      this.compatCoverDiag?.('watchdog', 'state-bad');
+      this.compatSurfaceFallback('cover-watchdog-bad');
+      return;
+    }
+    const enabled: boolean = getBoolean(parsed, 'enabled') === true;
+    const statusRaw: string = getString(parsed, 'status') ?? '';
+    const stateSurface: string = getString(parsed, 'surfaceId') ?? '';
+    const stateGeneration: number = getNumber(parsed, 'generation') ?? 0;
+    const stateRev: number = getNumber(parsed, 'rev') ?? -1;
+    if (!enabled || statusRaw !== 'ready' || stateSurface !== this.compatShadowSurfaceId ||
+      stateGeneration !== this.compatShadowGeneration) {
+      this.compatCoverDiag?.('watchdog', 'state-lost');
+      this.compatSurfaceFallback('cover-watchdog-state');
+      return;
+    }
+    if (stateRev > this.compatShadowTree.seq) {
+      this.compatCoverDiag?.('watchdog', 'stale-push');
+      this.compatSurfaceFallback('cover-watchdog-stale');
+      return;
+    }
+    this.compatCoverDiag?.('watchdog', 'ok');
+  }
+
+  /**
+   * R55-6：覆盖期单次有界补拍（宿主显式刷新目录 / 域注册表 / 预检或选择成功时）：
+   * 只读一拍 snapshotScript 同步主窗口可见状态，不重排 interval、不改变停表状态；忙时合并一次。
+   */
+  private pollCoveredOnce(reason: string): void {
+    if (!this.alive || !this.readyDoc || !this.controllerAttached) { return; }
+    if (this.compatShadowCovering?.() !== true) { return; }
+    if (this.busy) {
+      this.compatCoverProbePending = true;
+      return;
+    }
+    this.compatCoverProbeActive = true;
+    this.compatCoverDiag?.('probe', reason);
+    this.poll().catch((): void => {});
   }
 
   /** 仅开关开启 + 设置模式 + 文档真正就绪 + 宿主下发了 surfaceId/世代时才订阅。 */
@@ -3063,6 +3230,7 @@ export struct DesktopNativePluginSurface {
           ` state=${this.surfaceState} originOk=${this.origin.length > 0 ? 1 : 0} flag=1`);
       }
       this.releaseCompatShadow();
+      this.syncCompatCoverPolling?.('release');
       return;
     }
     const surfaceId: string = this.compatShadowSurfaceId;
@@ -3070,6 +3238,7 @@ export struct DesktopNativePluginSurface {
     if (this.compatSubscribed && this.compatSubscribeSurfaceId === surfaceId &&
       this.compatSubscribeGeneration === generation) { return; }
     this.releaseCompatShadow();
+    this.syncCompatCoverPolling?.('resubscribe');
     this.compatSubscribed = true;
     this.compatSubscribeSurfaceId = surfaceId;
     this.compatSubscribeGeneration = generation;
@@ -3135,6 +3304,7 @@ export struct DesktopNativePluginSurface {
     this.compatSubscribed = false;
     this.compatSubscribeSurfaceId = '';
     this.compatSubscribeGeneration = 0;
+    this.clearCompatCoverWatchdog?.();
     if (!this.alive || !this.readyDoc || !this.controllerAttached || this.origin.length === 0) { return; }
     try {
       const script: string = desktopCompatUnsubscribeScript(this.origin);
@@ -4067,6 +4237,7 @@ export struct DesktopNativePluginSurface {
     this.refreshInputOverlayRecoveryScope();
     this.cancelInputOverlayRecovery(false);
     this.releaseCompatShadow?.();
+    this.resetCompatCoverState?.();
     this.stop();
     this.pollIdleMode = false;
     this.pollStableRounds = 0;
@@ -4575,13 +4746,19 @@ export struct DesktopNativePluginSurface {
   /** R27-1：共享设置面收到即时补拍信号（插件清单 / 目录 / 预检失败 / 插件启停后的追拍）。 */
   private sharedProbeRefreshChanged(): void {
     if (!this.alive || !this.readyDoc || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }
-    if (!this.controllerAttached || !this.canMeasureDocument()) { return; }
+    if (!this.controllerAttached) { return; }
+    if (!this.canMeasureDocument()) {
+      // R55-6：覆盖期停表但宿主显式刷新（目录 / 域注册表 / 预检）不丢：允许单次有界补拍。
+      if (this.compatShadowCovering?.() === true) { this.pollCoveredOnce?.('probe-refresh'); }
+      return;
+    }
     this.refreshSurfaceNow();
   }
 
   /** R28-1：工作台保活池停放 / 恢复。停放只停表（stop），不销毁暖实例、不卸载文档。 */
   private poolParkChanged(): void {
     this.releaseCompatShadow?.();
+    this.resetCompatCoverState?.();
     if (this.poolParked) {
       this.stop();
       return;
@@ -6269,6 +6446,11 @@ export struct DesktopNativePluginSurface {
     if (this.poolParked) { return false; }
     // R25-3：被插件壳浮层遮挡（暂停）的壳槽面停止 snapshotScript；解除遮挡立即补拍恢复。
     if (this.shellBarPaused && (this.shellBarMode() || this.mode === 'shell-slots')) { return false; }
+    // R55-6：compat 原生镜像覆盖期停 C 快照轮询（镜像刷新由 compat tree/patch 推送驱动，C 保持温热回退层）；
+    // 非覆盖 / 暖池停放 / 隐藏停表判据保持原样。
+    if (this.compatShadowCovering?.() === true) {
+      return false;
+    }
     if (this.hostVisible || this.inlineMode()) { return true; }
     // R27-1：共享设置原版面被隐藏预热 / 离屏但仍承担目录与域预检（面板可见、未被撤销）时允许轮询；
     // 面板隐藏 / 零第三方 / 预热撤销时宿主置 hiddenPollActive=false，轮询随即回到停止状态。
@@ -6307,7 +6489,13 @@ export struct DesktopNativePluginSurface {
    * 不再回到 3×POLL_MS 的无条件长轮；内容仍在变则交回既有 900ms 节拍继续跟到稳定。
    */
   private refreshSurfaceNow(): void {
-    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.canMeasureDocument()) { return; }
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.canMeasureDocument()) {
+      // R55-6：覆盖期停表时选择成功 / 切分区的即时补拍降级为单次有界探针（不恢复 interval）。
+      if (this.alive && this.readyDoc && this.controllerAttached && this.compatShadowCovering?.() === true) {
+        this.pollCoveredOnce?.('refresh');
+      }
+      return;
+    }
     if (this.refreshTimer >= 0) { clearTimeout(this.refreshTimer); }
     this.refreshTimer = -1;
     this.pollIdleMode = false;
@@ -6347,7 +6535,15 @@ export struct DesktopNativePluginSurface {
    * 双世代在 await 前后各比一次；任何一条不成立都丢弃这次结果。
    */
   private async poll(): Promise<void> {
-    if (!this.alive || !this.canMeasureDocument() || !this.readyDoc || this.busy) {
+    // R55-6：覆盖期停表只放行显式单次探针（pollCoveredOnce）；常规轮询仍受 canMeasureDocument 约束。
+    const coverProbe: boolean = this.compatCoverProbeActive === true;
+    if (coverProbe) { this.compatCoverProbeActive = false; }
+    const coverProbeAllowed: boolean = coverProbe && this.compatShadowCovering?.() === true;
+    if (!this.alive || (!this.canMeasureDocument() && !coverProbeAllowed) || !this.readyDoc) {
+      return;
+    }
+    if (this.busy) {
+      if (coverProbeAllowed) { this.compatCoverProbePending = true; }
       return;
     }
     const run: number = this.revision;
@@ -6425,6 +6621,15 @@ export struct DesktopNativePluginSurface {
       if (this.refreshPending === true) {
         this.refreshPending = false;
         if (this.alive && this.readyDoc && this.canMeasureDocument()) { this.poll().catch((): void => {}); }
+      }
+      // R55-6：覆盖期忙时合并的单次有界探针（只补一拍；覆盖已退出则交给恢复后的常规轮询）。
+      if (this.compatCoverProbePending === true) {
+        this.compatCoverProbePending = false;
+        if (this.alive && this.readyDoc && this.controllerAttached &&
+          this.compatShadowCovering?.() === true) {
+          this.compatCoverProbeActive = true;
+          this.poll().catch((): void => {});
+        }
       }
     }
   }
@@ -6830,6 +7035,7 @@ export struct DesktopNativePluginSurface {
     }
     if (!snapshot.ready) {
       if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { this.releaseCompatShadow?.(); }
+      if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { this.syncCompatCoverPolling?.('snapshot-not-ready'); }
       // 第三方菜单独占：空表是第三方菜单的正常结论，**不**退回 `shell-overlay`；
       // 保持原生菜单旧模式，按既有"已就绪但无行"的本地表现承接。
       if (this.nativeMenuMode() && snapshot.error === 'menu-empty' && this.thirdPartyMenuOnly) {
@@ -7798,6 +8004,7 @@ export struct DesktopNativePluginSurface {
     if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
     this.inputOverlayTimeoutWhileHidden = false;
     this.releaseCompatShadow?.();
+    this.resetCompatCoverState?.();
     this.stop();
     this.documentEpoch++;
     this.revision++;
@@ -9148,6 +9355,7 @@ export struct DesktopNativePluginSurface {
         this.compatShadowLoadDiag?.(`page.begin rev=${this.revision} state=${this.surfaceState}` +
           ` originOk=${this.acceptDocument(event.url) ? 1 : 0} len=${event.url.length}`);
         this.releaseCompatShadow?.();
+        this.resetCompatCoverState?.();
         this.stop();
         this.documentEpoch++;
         if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }

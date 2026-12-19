@@ -92,6 +92,7 @@ struct DesktopChatUsagePill {
   @Prop iconSize: number = 14;
   @Prop triggerHeight: number = 22;
   @Prop labelHidden: boolean = false;
+  @Prop turn: boolean = false;
   onTriggerFocus?: (focused: boolean) => void;
   @Prop @Watch('readingGeometryChanged') availableWidth: number = 348;
   @State private popupVisible: boolean = false;
@@ -279,21 +280,20 @@ struct DesktopChatUsagePill {
 
   @Builder
   private Reading() {
-    Row({ space: 6 }) {
-      Text(this.label).fontSize(READING_FONT_SIZE).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
+    Row({ space: this.turn ? 4 : 6 }) {
+      Text(this.label).fontSize(READING_FONT_SIZE).lineHeight(this.turn ? 24 : 20).fontColor($r('sys.color.font_tertiary'))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
         .constraintSize({ maxWidth: this.labelMaxWidth(false) })
         .onSizeChange((_old: SizeOptions, size: SizeOptions): void => { this.readingSized(Number(size.width), false); })
       if (this.secondLabel !== '') {
-        Text('·').fontSize(Fs.CAPTION).lineHeight(20).fontColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
-        Text(this.secondLabel).fontSize(READING_FONT_SIZE).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
+        Text('·').fontSize(Fs.CAPTION).lineHeight(this.turn ? 24 : 20).fontColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
+        Text(this.secondLabel).fontSize(READING_FONT_SIZE).lineHeight(this.turn ? 24 : 20).fontColor($r('sys.color.font_tertiary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
           .constraintSize({ maxWidth: this.labelMaxWidth(true) })
           .onSizeChange((_old: SizeOptions, size: SizeOptions): void => { this.readingSized(Number(size.width), true); })
       }
     }.flexShrink(1)
   }
-
   @Builder
   private Panel() {
     Scroll() {
@@ -332,7 +332,7 @@ struct DesktopChatUsagePill {
 
   @Builder
   private Content() {
-    Row({ space: 6 }) {
+    Row({ space: this.turn ? 4 : 6 }) {
       this.Glyph()
       if (!this.labelHidden) { this.Reading() }
     }.padding({ left: this.labelHidden ? 6 : 8, right: this.labelHidden ? 6 : 8 }).flexShrink(1)
@@ -509,7 +509,7 @@ export struct DesktopChatUsageTurn {
           popupKey: 'desktopChatTurnUsagePopup', title: $r('app.string.desktop_chat_usage_turn_title'),
           titleValue: exactTokens(this.usage.totalTokens),
           label: $r('app.string.desktop_chat_usage_turn_label', desktopChatCompactTokens(this.usage.totalTokens)),
-          detailRows: this.detail(), iconSize: 15, triggerHeight: 28,
+          detailRows: this.detail(), iconSize: 15, triggerHeight: 28, turn: true,
           labelHidden: this.narrow, availableWidth: this.availableWidth,
           onTriggerFocus: this.onTriggerFocus })
       }

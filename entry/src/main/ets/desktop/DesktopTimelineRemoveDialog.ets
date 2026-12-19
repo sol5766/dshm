@@ -48,7 +48,7 @@ export struct DesktopTimelineRemoveDialog {
 
   build() {
     Column({ space: 12 }) {
-      Text($r('app.string.desktop_timeline_remove_tree')).fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600).width('100%')
+      Text($r('app.string.desktop_timeline_remove_tree')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
       Text($r('app.string.desktop_timeline_remove_tree_hint', this.title)).fontSize(Fs.SECONDARY).width('100%')
         .fontColor($r('sys.color.font_secondary'))
       if (this.disabled) {

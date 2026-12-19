@@ -336,8 +336,8 @@ function checkLanguageRow(texts, problems) {
     '语言选择器 36 / 左右 14·38 / radius-md（W:LanguageRow.module.css:37-57）', problems);
   expectMatch(row, rel, /Text\(this\.valueLabel\(\)\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/,
     '语言选择器文字 14/22（同 `.selector`）', problems);
-  expectMatch(row, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: 0\.5 \}\)\.borderColor\(\$r\('sys\.color\.comp_divider'\)\)/,
-    '语言行内距 16/16 + 0.5 底线保留（W:LanguageRow.module.css:4-10）', problems);
+  expectMatch(row, rel, /\.width\('100%'\)\.padding\(\{ top: 16, bottom: 16 \}\)\s*\n\s*\.borderWidth\(\{ bottom: 0\.5 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
+    '语言行内距 16/16 + 0.5 底线 l2 保留（W:LanguageRow.module.css:4-10，R55-1 B-05）', problems);
   // fork 扩展（门禁 check-language-presets-a11y / check-language-reset-display 锁定）：不得删设置交互。
   expectMatch(row, rel, /Text\(\$r\('app\.string\.desktop_transcript_readonly'\)\)/,
     '语言行只读说明（fork 扩展，不回退删除）', problems);
@@ -543,6 +543,13 @@ function selfTest(sourceRoot) {
       mutate: (text) => replaceOnce(text,
         'Text(this.control.title).fontSize(Fs.SECONDARY).lineHeight(22)',
         'Text(this.control.title).fontSize(Fs.SECONDARY)'),
+    },
+    {
+      name: '㉒ 语言行底线回 system comp_divider（W:LanguageRow.module.css border-l2）',
+      fileKey: 'language',
+      mutate: (text) => replaceOnce(text,
+        "app.color.desktop_hairline_l2",
+        'sys.color.comp_divider'),
     },
   ];
 

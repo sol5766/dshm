@@ -1,12 +1,12 @@
 /**
  * 原生实时语言目录的纯模型。
  *
- * 入参来自 ArkWeb `runJavaScript`：既可能是直接序列化的 JSON 文本，也可能是
- * 被再次序列化成「双引号转义」的 JSON 字符串，因此解析时按层剥壳。
- *
- * 本文件只做「校验 + 投影」，不持有任何运行时状态：
+ * 入参来自两类只读来源（R55-1）：
+ * - lite 原生 HTTP route：宿主直接返回 `LocaleSnapshot` 形状 `{state, revision, active, title, locales}`；
+ * - 回退的 WebUI 探针：`runJavaScript` 返回值（可能被再次序列化成「双引号转义」的 JSON 字符串，按层剥壳）。
+ * 两路都检查同一组不变量：只做「校验 + 投影」，不持有任何运行时状态：
  * - 任一字段非法都整体返回 undefined，绝不返回半成品目录；
- * - options 顺序与正式 id 原样保留；
+ * - options / locales 顺序与正式 id 原样保留；
  * - 判等忽略 revision，只比 active/title/options，避免等价发布反复触发 UI。
  */
 
@@ -173,7 +173,8 @@ export function parseDesktopLocaleCatalog(result: string): DesktopLocaleCatalog 
   if (title === undefined) {
     return undefined;
   }
-  const rows: Object[] | undefined = getArray(root, 'options');
+  // 页面探针输出 `options`，宿主只读 route 输出真实 LocaleSnapshot 的 `locales`（R55-1）。
+  const rows: Object[] | undefined = getArray(root, 'locales') ?? getArray(root, 'options');
   if (rows === undefined || rows.length === 0 || rows.length > DESKTOP_LOCALE_MAX_OPTIONS) {
     return undefined;
   }

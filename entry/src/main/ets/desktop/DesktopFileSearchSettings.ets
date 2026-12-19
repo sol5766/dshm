@@ -219,7 +219,7 @@ export struct DesktopFileSearchSettings {
           this.onChange(removeDesktopFileSearchRule(this.rules, rule.path));
         })
     }.key('desktopFileSearchRule-' + rule.path).constraintSize({ minHeight: 32 }).width('100%').padding({ left: 2 })
-      .borderWidth({ top: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))
+      .borderWidth({ top: 0.5 }).borderColor($r('app.color.desktop_hairline_l3'))
   }
 
   build() {
@@ -272,7 +272,7 @@ export struct DesktopFileSearchSettings {
             this.submit();
           })
       }.width('100%').padding({ left: 2, right: 6 }).borderWidth({ top: 0.5 })
-        .borderColor(this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l2'))
+        .borderColor(this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l3'))
       if (this.invalid.length > 0) {
         Text(this.errorLabel()).key('desktopFileSearchInvalid').width('100%').fontSize(Fs.CAPTION).lineHeight(18)
           .fontColor($r('app.color.desktop_state_error_primary')).margin({ bottom: 4 })
