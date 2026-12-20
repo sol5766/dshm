@@ -141,9 +141,24 @@ export function judge(files, options = {}) {
   need(basic !== undefined && basic.includes('if (this.itemHasContribution(scope)) {'),
     '✗ pane：item 真实贡献槽必须只在 itemHasContribution(scope) 确认后挂载');
   for (const call of ['this.ItemContributionActions(scope)', 'this.ItemOfficialHead(scope)',
-    'this.ItemOfficialBody(scope)', 'this.ItemContributionBadges(scope)', 'this.ItemContributionSections(scope)']) {
+    'this.ItemOfficialBody(scope)', 'this.ItemContributionSections(scope)']) {
     need(basic !== undefined && basic.includes(call), `✗ pane：详情列缺 ${call}`);
   }
+  // 徽标唯一调用在 ItemOfficialHead 内且受 DETAIL_MASK_BADGE 门控；标题具体布局由其他门禁覆盖。
+  need(countOf(pane, 'this.ItemContributionBadges(scope)') === 1,
+    '✗ pane：ItemContributionBadges 必须全文件唯一调用（不得在详情列与标题行重复挂载）');
+  need(basic === undefined || !basic.includes('this.ItemContributionBadges(scope)'),
+    '✗ pane：BasicSettingsDetail 不得再直接调用 ItemContributionBadges（已移入 ItemOfficialHead）');
+  const head = slice(pane, 'private ItemOfficialHead(scope: string) {', ['\n  }']);
+  const headGuard = head === undefined ? undefined : blockFrom(head, 'if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {');
+  need(head !== undefined && headGuard !== undefined && headGuard.includes('this.ItemContributionBadges(scope)'),
+    '✗ pane：ItemContributionBadges 唯一调用必须在 ItemOfficialHead 内并受 DETAIL_MASK_BADGE 保护');
+  const badgeBody = builderSlice(pane, 'ItemContributionBadges', ['@Builder']);
+  need(badgeBody !== undefined &&
+    badgeBody.includes('if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {') &&
+    badgeBody.includes('optional: true') &&
+    badgeBody.includes('DesktopPluginManagerSlot({'),
+    '✗ pane：ItemContributionBadges 自身必须保留 DETAIL_MASK_BADGE 掩码门控与 optional: true');
 
   // bundle 三个真实槽：外层 bundleHasContribution + 内层掩码位，且在门内仍带 slotEnabled。
   for (const [name, bit] of BUNDLE_REAL) {
@@ -384,6 +399,23 @@ function main() {
     expectFail('旧 item 4 面同时挂载：section 槽无掩码位', (m) => {
       m.pane = rep(m.pane, 'slotEnabled: this.itemSlotAllows(scope, DETAIL_MASK_SECTION),', 'slotEnabled: this.itemHasContribution(scope),');
     });
+
+    // 徽标唯一调用回退：重复 / 退回详情列 / 失去标题行门控 / 自身丢门控或 optional。
+    const badgeEdit = (fn) => (m) => {
+      const at = m.pane.indexOf('private ItemContributionBadges(scope: string) {');
+      const end = m.pane.indexOf('@Builder', at);
+      if (at >= 0 && end > at) m.pane = m.pane.slice(0, at) + fn(m.pane.slice(at, end)) + m.pane.slice(end);
+    };
+    expectFail('旧位置回退：徽标重复 / 退回详情列', (m) => {
+      m.pane = rep(m.pane, 'this.ItemOfficialBody(scope)', 'this.ItemOfficialBody(scope)\n            this.ItemContributionBadges(scope)');
+    });
+    expectFail('旧位置回退：标题行徽标丢失 DETAIL_MASK_BADGE 门控', (m) => {
+      m.pane = rep(m.pane, 'if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {\n        Row() {\n          this.ItemContributionBadges(scope)',
+        'if (this.itemHasContribution(scope)) {\n        Row() {\n          this.ItemContributionBadges(scope)');
+    });
+    expectFail('旧位置回退：ItemContributionBadges 自身丢 DETAIL_MASK_BADGE 门控', badgeEdit((b) =>
+      rep(b, 'if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {', 'if (this.itemHasContribution(scope)) {')));
+    expectFail('旧位置回退：ItemContributionBadges 自身丢 optional', badgeEdit((b) => rep(b, 'optional: true', 'optional: false')));
 
     // 旧 bundle 3 面同时挂载 / 旧空槽仍挂
     expectFail('旧 bundle 3 面同时挂载：actions 槽无掩码位', (m) => {

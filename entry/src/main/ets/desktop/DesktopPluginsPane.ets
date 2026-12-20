@@ -4484,6 +4484,7 @@ export struct DesktopPluginsPane {
     const host = this.host;
     const generation = ++this.settingsDetailFocusGeneration;
     this.settingsDetail = scope;
+    this.hoveredSettingsCard = '';
     // 切换 scope：上一页的贡献结论整轮作废（代次自增让迟到回报失效），恢复 stock 原生层级。
     this.itemContributionScope = '';
     this.itemContributionEpoch += 1;
@@ -4502,6 +4503,7 @@ export struct DesktopPluginsPane {
     const host = this.host;
     const generation = ++this.settingsDetailFocusGeneration;
     this.settingsDetail = '';
+    this.hoveredSettingsCard = '';
     this.itemContributionScope = '';
     this.itemContributionEpoch += 1;
     this.itemContributionMask = DETAIL_MASK_ALL;
@@ -4693,7 +4695,7 @@ export struct DesktopPluginsPane {
     }
   }
 
-  /** 官方插件详情的第三方贡献标签：没有第三方时完全不出现。 */
+  /** 官方插件详情的第三方贡献标签：没有第三方时完全不出现；空时 0 高，不占位、不出间距。 */
   @Builder
   private ItemContributionBadges(scope: string) {
     if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {
@@ -4703,8 +4705,7 @@ export struct DesktopPluginsPane {
         launchUrl: this.surfaceUrl,
         pluginEpoch: this.slotPluginEpoch,
         compact: this.paneWidth < 640,
-        optional: true,
-        spacingAbove: 12
+        optional: true
       })
     }
   }
@@ -4758,18 +4759,27 @@ export struct DesktopPluginsPane {
   }
 
   /**
-   * 官方设置页头：标题行 + 摘要。
+   * 官方设置页头：标题行（标题 + 贡献徽标）+ 摘要。
    *
+   * 徽标跟随标题同行（原版 `plugins.detail.badge` 紧跟标题，位于摘要与正文之前）；
+   * 仅 badge 掩码允许时挂载，徽标空时槽位自身 0 高，不产生额外间距。
    * 两行都是详情列的直接子项；摘要的 12vp 由它自己给出（stock 的 `Column({ space: 12 })`
    * 在「摘要紧随标题」这一对上等价于显式 12vp）。这样详情列不需要 `space`，空的贡献位
    * 就不会被父级间距计费，也不会为了挂贡献位多包一层容器。
    */
   @Builder
   private ItemOfficialHead(scope: string) {
-    Row({ space: 12 }) {
+    Row({ space: 8 }) {
       Image(this.basicArtwork(scope)).width(36).height(36).supportSvg2(true).draggable(false)
+        .margin({ right: 4 }).flexShrink(0)
         .accessibilityLevel('no')
       Text(this.basicTitle(scope)).fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
+        .flexShrink(0)
+      if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {
+        Row() {
+          this.ItemContributionBadges(scope)
+        }.layoutWeight(1)
+      }
     }.width('100%')
     Text(this.basicSummary(scope)).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary'))
       .width('100%').margin({ top: PLUGIN_DETAIL_NODE_GAP })
@@ -4785,10 +4795,10 @@ export struct DesktopPluginsPane {
    * 因此现在的层级与"有没有第三方"彻底解耦，ForEach 的唯一子节点就是一个无间距
    * `Column()`，它的直接子项依次是：
    *   · 贡献动作（`plugins.detail.actions`，空时 0 高、1vp 探测面绝对定位、不占位）；
-   *   · 原生标题行 + 原生摘要（`ItemOfficialHead`，摘要自带 stock 的 12vp）；
+   *   · 原生标题行（标题右侧带贡献徽标）+ 原生摘要（`ItemOfficialHead`，摘要自带 stock 的 12vp）；
    *   · 原生正文（`ItemOfficialBody`，占原位；无第三方时就是原生 `DesktopPluginSettings`，
    *     有第三方时同一位置换成 `plugins.item` 槽位，探测期先渲染原生配置）；
-   *   · 贡献徽标 / 分区（空时同样 0 高、绝对定位探测，不占位、不出间距）。
+   *   · 贡献分区（空时同样 0 高、绝对定位探测，不占位、不出间距）。
    * 间距改由各原生节点显式给出（stock 在同一对相邻节点上就是 12vp）：列本身没有 `space`，
    * 所以空的贡献位不会像以前那样各插一道 24vp 假间距，也不存在为挂槽位而多包的容器层。
    * 探测与展示仍然是同一条 `DesktopNativePluginSurface`，没有新增 WebView、没有强制 Web 层。
@@ -4796,13 +4806,26 @@ export struct DesktopPluginsPane {
   @Builder
   private BasicSettingsDetail() {
     Column({ space: 12 }) {
-      Button($r('app.string.desktop_plugin_basic_back'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row({ space: 6 }) {
+          Image($r('app.media.dsh_queue_chevron_down_outline')).width(13).height(13).rotate({ angle: 90 })
+            .colorFilter(this.hoverPointer && this.hoveredSettingsCard === SETTINGS_BACK_ID ?
+              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
+            .supportSvg2(true).draggable(false).accessibilityLevel('no')
+          Text($r('app.string.desktop_plugin_detail_crumb')).fontSize(12.5)
+            .fontColor(this.hoverPointer && this.hoveredSettingsCard === SETTINGS_BACK_ID ?
+              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
+        }
+      }.height(40).padding({ left: 0, right: 0 }).backgroundColor(Color.Transparent)
         .key(SETTINGS_BACK_ID).id(SETTINGS_BACK_ID).focusBox(desktopFocusBox()).focusOnTouch(false)
         .nextFocus(this.settingsDetailFieldFocus())
         .onFocus((): void => { this.settingsDetailBackFocused = true; })
         .onBlur((): void => { this.settingsDetailBackFocused = false; })
         .onKeyPreIme((event: KeyEvent): boolean => this.settingsDetailBackTabKey(event))
-        .onClick((): void => { this.backFromSettingsDetail(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        .onHover((hovered: boolean): void => { this.settingsCardHover(SETTINGS_BACK_ID, hovered); })
+        .hoverEffect(HoverEffect.None).borderRadius(Radius.M)
+        .accessibilityText($r('app.string.desktop_plugin_basic_back'))
+        .onClick((): void => { this.backFromSettingsDetail(); })
       ForEach([this.settingsDetail], (scope: string): void => {
         if (this.itemHasContribution(scope)) {
           // 仅当 1vp 探针确认**当前 item** 确有贡献时，才切到带第三方的布局。
@@ -4810,7 +4833,6 @@ export struct DesktopPluginsPane {
             this.ItemContributionActions(scope)
             this.ItemOfficialHead(scope)
             this.ItemOfficialBody(scope)
-            this.ItemContributionBadges(scope)
             this.ItemContributionSections(scope)
           }.width('100%').alignItems(HorizontalAlign.Start)
         } else {

@@ -14,11 +14,11 @@
  *   3. 宿主 `client.js` 有按 slot 的精确出口（`[data-slot]` / `[data-slot-item]`、
  *      `data-plugin-*`、`role=tab/menuitem`）、明确的不可隔离错误串，且高度来自实测
  *      `contentHeight`；
- *   4. 市场 / 官方插件详情 / 包详情（含混排的 actions / badge / section）/ 行内配置 /
- *      添加菜单 / 启用引导六处原生页面真的引用了对应槽位常量；
+ *   4. 市场 / 官方插件详情 / 包详情（含混排的 actions / badge / section，且官方 item 的
+ *      badge 必须落在标题行内）/ 行内配置 / 添加菜单 / 启用引导六处原生页面真的引用了对应槽位常量；
  *   5. bundle 级详情贡献必须落到 `bundle:<包名>` 目标，而不是只挂 item / row。
  *
- * 【怎么查】`node tools/check-plugin-manager-slot.mjs` 只读检查；`--self-test` 用 30 个
+ * 【怎么查】`node tools/check-plugin-manager-slot.mjs` 只读检查；`--self-test` 用 48 个
  * 变异体证明上述任一条被削弱都会判红。锚点一律走**词边界**匹配：旧实现的 `includes`
  * 会被 `onManagerSlotHeightRemoved` / `data-plugin-row-detail-removed` 这类子串骗过，
  * 页签、行详情、高度回传、高度上限四条变异因此静默通过。
@@ -30,8 +30,11 @@
  * `.margin` 给；两处同时出现就是 24vp，绑死任一处缺失或叠加都判红。
  * 第九条：设置详情的层级不得取决于"装没装第三方包"（`hasThirdPartyBundles()` 只说明装了包，
  * 不说明本页有可见贡献）。ForEach 的唯一子节点必须是一个**无 `space`** 的 `Column()`，
- * 直接子项固定为「贡献动作 / 原生标题+摘要 / 原生正文 / 贡献徽标 / 贡献分区」，间距由原生
+ * 直接子项固定为「贡献动作 / 原生标题+摘要 / 原生正文 / 贡献分区」，间距由原生
  * 节点自带 12vp；否则为挂槽位多出的一层 0 高容器会让标题整块上移 1px（Row258 → Row257）。
+ * 贡献徽标（`plugins.detail.badge`）按原版落在标题 Row 内：`Text(basicTitle)` 之后、
+ * `Text(basicSummary)` 之前，由 `itemSlotAllows(scope, DETAIL_MASK_BADGE)` 保护，
+ * `Row() { ... }.layoutWeight(1)` 占剩余宽度，全文件恰好调用一次，禁止正上间距。
  * 退出码：0 通过；1 失败；3 前置文件缺失。
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -111,7 +114,8 @@ const LAYOUT_ANCHORS = {
   // 详情贡献位自带 12vp 间距的处数。官方配置正文（ItemOfficialBody）不再算在这里：
   // 它的第三方分支由槽位 `spacingAbove: PLUGIN_DETAIL_NODE_GAP` 给同一 12vp（尾闭包后不能链
   // `.margin`），无第三方分支由原生组件自身 `.margin` 给，由下面 itemBody 的两条分支单独钉死。
-  paneSpacing: 4,
+  // item badge 已移入标题 Row 并去掉 spacingAbove（标题行内不允许正上间距），故为 3 处。
+  paneSpacing: 3,
   // R20-A：除 bundle 详情三处贡献位外，item / bundle 两条 probeOnly 合并探针也必须在
   // 没有第三方包时收起（共 5 处），避免任何隐藏探测 WebView 常驻。
   paneGated: 5,
@@ -448,21 +452,21 @@ export function validate(files) {
       errors.push('BasicSettingsDetail 没有沿用原版 Column({ space: 12 }) 间距：原生无内容时标题 / 提供方会漂移');
     }
     // 【唯一详情列】ForEach 的子节点必须是一个**无 `space`** 的 `Column()`：间距由原生节点
-    // 自己给出，所以空的贡献位（动作 / 徽标 / 分区）不会被父级间距计费，也不会为了挂槽位
+    // 自己给出，所以空的贡献位（动作 / 分区）不会被父级间距计费，也不会为了挂槽位
     // 多包一层容器（真机：装了第三方包但本页无贡献时标题及之后整块上移 1px）。
+    // 徽标不在详情列里：按原版移入 ItemOfficialHead 的标题 Row。
     const detailBlocks = collectBraceBlocks(basicDetail, 'Column() {');
     const allowed = ['this.ItemContributionActions(scope)', 'this.ItemOfficialHead(scope)',
-      'this.ItemOfficialBody(scope)', 'this.ItemContributionBadges(scope)',
-      'this.ItemContributionSections(scope)'];
+      'this.ItemOfficialBody(scope)', 'this.ItemContributionSections(scope)'];
     const detailBlock = detailBlocks.find((block) => {
       const direct = directChildText(basicDetail, block);
       return allowed.every((call) => hasToken(direct, call));
     });
     if (detailBlock === undefined) {
-      errors.push('BasicSettingsDetail 的详情列不是单一 Column()：标题 / 摘要 / 正文与三处贡献位必须同为它的直接子项');
+      errors.push('BasicSettingsDetail 的详情列不是单一 Column()：标题 / 摘要 / 正文与动作 / 分区贡献位必须同为它的直接子项（徽标在标题行内）');
     } else {
       const directText = directChildText(basicDetail, detailBlock);
-      // 直接子项只允许这五个 builder 调用；夹进任何容器都会多一层（0 高也占一层取整）。
+      // 直接子项只允许这四个 builder 调用；夹进任何容器都会多一层（0 高也占一层取整）。
       const strays = directText.split('\n').map((line) => line.trim())
         .filter((line) => line.length > 0 && line !== '{' && line !== '}' &&
           !allowed.some((call) => line === call));
@@ -488,7 +492,9 @@ export function validate(files) {
   }
   // 官方配置必须即时可用：item 槽位在探测期先渲染原生 settings，不能退成"纯可选贡献位"。
   // 原生标题 / 摘要：摘要的 12vp 必须由节点自己给出（详情列不再有 space），且页头不许自带容器。
-  const officialHead = sectionOf(pane, 'private ItemOfficialHead(', 'private BasicSettingsDetail(');
+  const officialHeadBlocks = collectBraceBlocks(pane, 'private ItemOfficialHead(scope: string)');
+  const officialHead = officialHeadBlocks.length === 0 ? '' :
+    pane.slice(officialHeadBlocks[0].start, officialHeadBlocks[0].end);
   if (officialHead.length === 0) {
     errors.push('DesktopPluginsPane 找不到 ItemOfficialHead（原生标题 / 摘要）');
   } else {
@@ -497,6 +503,52 @@ export function validate(files) {
     }
     if (hasToken(officialHead, 'Column() {')) {
       errors.push('ItemOfficialHead 又套了一层容器：标题 / 摘要必须直接挂在详情列上');
+    }
+    // 【原版徽标在标题行】plugins.detail.badge 全文件恰好调用一次，且必须落在 ItemOfficialHead
+    // 的标题 Row 内（标题 Text 之后、摘要 Text 之前），由掩码保护并占剩余宽度；旧位置
+    // （BasicSettingsDetail 详情列正文尾部）由上面的 allowed / strays 断言直接判红。
+    const badgeCall = 'this.ItemContributionBadges(scope)';
+    const badgeCount = countToken(pane, badgeCall);
+    if (badgeCount !== 1) {
+      errors.push(`DesktopPluginsPane 全文件应恰好调用一次 ${badgeCall}（实际 ${badgeCount} 次）`);
+    }
+    if (countToken(officialHead, badgeCall) !== 1) {
+      errors.push('ItemOfficialHead 必须且只能挂一处贡献徽标（plugins.detail.badge 已移入标题行）');
+    } else {
+      const titleAt = officialHead.indexOf('Text(this.basicTitle(scope))');
+      const summaryAt = officialHead.indexOf('Text(this.basicSummary(scope))');
+      const badgeAt = officialHead.indexOf(badgeCall);
+      if (titleAt < 0 || summaryAt < 0) {
+        errors.push('ItemOfficialHead 缺原生标题或摘要');
+      } else {
+        if (!(titleAt < badgeAt && badgeAt < summaryAt)) {
+          errors.push('贡献徽标必须位于标题之后、摘要之前');
+        }
+        const titleRow = collectBraceBlocks(officialHead, 'Row({ space: 8 }) {')
+          .find((block) => block.start <= titleAt && titleAt < block.end);
+        if (titleRow === undefined || badgeAt < titleRow.start || badgeAt >= titleRow.end) {
+          errors.push('贡献徽标必须落在标题 Row({ space: 8 }) 内（原版 badge 在标题行而非正文尾部）');
+        }
+      }
+      const compactHead = officialHead.replace(/\s+/g, ' ');
+      const guarded = 'if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) { Row() { ' + badgeCall +
+        ' }.layoutWeight(1) }';
+      if (!compactHead.includes(guarded)) {
+        errors.push('标题行贡献徽标必须由 itemSlotAllows(scope, DETAIL_MASK_BADGE) 保护，包在 Row() 内并 .layoutWeight(1) 占剩余宽度');
+      }
+    }
+    const itemBadgeBlocks = collectBraceBlocks(pane, 'private ItemContributionBadges(scope: string)');
+    const itemBadges = itemBadgeBlocks.length === 0 ? '' :
+      pane.slice(itemBadgeBlocks[0].start, itemBadgeBlocks[0].end);
+    if (itemBadges.length === 0) {
+      errors.push('DesktopPluginsPane 找不到 ItemContributionBadges（plugins.detail.badge）');
+    } else {
+      if (!hasToken(itemBadges, 'if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE))')) {
+        errors.push('ItemContributionBadges 丢失原有 DETAIL_MASK_BADGE 掩码检查');
+      }
+      if (hasToken(itemBadges, 'spacingAbove') || /\.margin\(\{\s*top\s*:/.test(itemBadges)) {
+        errors.push('标题行内的 ItemContributionBadges 禁止正上间距（去掉 spacingAbove，不得加 top margin）');
+      }
     }
   }
   const itemBody = sectionOf(pane, 'private ItemOfficialBody(', 'private ItemContributionSections(');
@@ -866,6 +918,23 @@ function main() {
     headGapRemoved.pane = strip(headGapRemoved.pane, '.margin({ top: PLUGIN_DETAIL_NODE_GAP })',
       '.margin({ top: 0 })');
     expectFail('摘要丢掉 stock 12vp（详情列已无 space）', headGapRemoved);
+
+    // 【徽标旧位置回退】把 ItemContributionBadges 从标题行拆掉、塞回详情列正文尾部
+    // （旧布局）：全文件计数 / 标题 Row / 详情列直接子项三处都必须判红。
+    const badgeOldPlace = clone();
+    badgeOldPlace.pane = badgeOldPlace.pane
+      .replace(/\s*if \(this\.itemSlotAllows\(scope, DETAIL_MASK_BADGE\)\) \{\s*Row\(\) \{\s*this\.ItemContributionBadges\(scope\)\s*\}\.layoutWeight\(1\)\s*\}/, '')
+      .replace('this.ItemOfficialBody(scope)',
+        'this.ItemOfficialBody(scope)\n            this.ItemContributionBadges(scope)');
+    expectFail('贡献徽标退回正文尾部（原版在标题行内）', badgeOldPlace);
+
+    // 【标题行内徽标不得带正上间距】方法体自身若出现 spacingAbove，必须判红；下一个 builder
+    // 注释里的 spacingAbove 不算（只取方法体，避免误报）。
+    const badgeSpacing = clone();
+    badgeSpacing.pane = badgeSpacing.pane.replace(
+      '        compact: this.paneWidth < 640,\n        optional: true\n      })\n    }\n  }\n\n  /**\n   * `plugins.item`',
+      '        compact: this.paneWidth < 640,\n        optional: true,\n        spacingAbove: 8\n      })\n    }\n  }\n\n  /**\n   * `plugins.item`');
+    expectFail('标题行内徽标加回正上间距', badgeSpacing);
 
     // 【每条分支只给一处 gap】第三方分支丢掉槽位 spacingAbove：正文重新贴住摘要（少一道 12vp）。
     const officialGapMissing = clone();

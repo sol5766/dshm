@@ -87,6 +87,27 @@ function slotIndexes(text) {
   return out;
 }
 
+/**
+ * R25 嵌套认可：ItemContributionBadges 移入 ItemOfficialHead 标题行后，仅当
+ *   · this.ItemOfficialHead(scope) 全文件唯一，且该调用位于 itemHasContribution(scope) 确认分支；
+ *   · this.ItemContributionBadges(scope) 全文件唯一调用，且位于 ItemOfficialHead 方法体内
+ *     的 `if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE))` 块；
+ *   · ItemContributionBadges 自身槽位也由同一 DETAIL_MASK_BADGE 门控包裹
+ * 才视为与其余三个真实槽同样落在确认分支内；否则仍判未门控。
+ */
+function itemBadgesNested(pane, detail, itemBranch) {
+  if (detail === undefined || itemBranch === undefined) return false;
+  if (countOf(pane, 'this.ItemOfficialHead(scope)') !== 1) return false;
+  if (!itemBranch.includes('this.ItemOfficialHead(scope)')) return false;
+  if (countOf(pane, 'this.ItemContributionBadges(scope)') !== 1) return false;
+  const head = slice(pane, 'private ItemOfficialHead(scope: string) {', ['private BasicSettingsDetail() {']);
+  const masked = head === undefined ? undefined : blockFrom(head, 'if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {');
+  if (masked === undefined || !masked.includes('this.ItemContributionBadges(scope)')) return false;
+  const badge = blockFrom(pane, 'private ItemContributionBadges(scope: string) {');
+  const own = badge === undefined ? undefined : blockFrom(badge, 'if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {');
+  return own !== undefined && own.includes('DesktopPluginManagerSlot({');
+}
+
 const ITEM_REAL_BUILDERS = [
   'ItemContributionActions',
   'ItemOfficialBody',
@@ -138,7 +159,8 @@ export function ungatedSlots(paneText) {
       gated = inner !== undefined && inner.includes('DesktopPluginManagerSlot({') &&
         inner.includes('slotEnabled: this.hasThirdPartyBundles(),');
     } else if (ITEM_REAL_BUILDERS.includes(builder)) {
-      gated = itemBranch !== undefined && itemBranch.includes('this.' + builder + '(scope)');
+      gated = itemBranch !== undefined && (itemBranch.includes('this.' + builder + '(scope)') ||
+        (builder === 'ItemContributionBadges' && itemBadgesNested(pane, detail, itemBranch)));
     } else if (builder === 'BasicSettingsDetail') {
       const probeInner = detail === undefined ? undefined : blockFrom(detail, 'if (!this.itemHasContribution(request.scope)) {');
       gated = probeInner !== undefined && probeInner.includes('DesktopPluginManagerSlot({') &&
@@ -296,8 +318,10 @@ export function judge(t) {
 
     // item 有贡献布局：四个真实槽只在确认分支内；探针分支写在 ForEach 里按条件卸载。
     const itemBranch = detail === undefined ? undefined : blockFrom(detail, 'if (this.itemHasContribution(scope)) {');
+    const itemBadgesNestedOk = itemBadgesNested(pane, detail, itemBranch);
     const itemRealMounted = ITEM_REAL_BUILDERS.filter((name) =>
-      itemBranch !== undefined && itemBranch.includes('this.' + name + '(scope)'));
+      itemBranch !== undefined && (itemBranch.includes('this.' + name + '(scope)') ||
+        (name === 'ItemContributionBadges' && itemBadgesNestedOk)));
     need(itemBranch !== undefined && itemRealMounted.length === ITEM_REAL_BUILDERS.length,
       `✗ pane：item 四个真实贡献槽必须在 itemHasContribution(scope) 分支内（实际 ${itemRealMounted.length}/4；旧实现无条件 4 面扇出）`);
     for (const name of ITEM_REAL_BUILDERS) {
@@ -366,7 +390,8 @@ export function summarize(pane) {
     slotCalls: slotIndexes(text).length,
     zeroBypassCallSites: ungatedSlots(text),
     zeroThirdPartyMaxPages: ungatedSlots(text).length,
-    itemConfirmedSimultaneous: ITEM_REAL_BUILDERS.filter((name) => itemBranch.includes('this.' + name + '(scope)')).length,
+    itemConfirmedSimultaneous: ITEM_REAL_BUILDERS.filter((name) => itemBranch.includes('this.' + name + '(scope)') ||
+      (name === 'ItemContributionBadges' && itemBadgesNested(text, detail, itemBranch))).length,
     bundleConfirmedSimultaneous: BUNDLE_REAL_BUILDERS.filter((name) => {
       const fn = blockFrom(text, 'private ' + name + '(bundle: string) {');
       const inner = fn === undefined ? undefined : blockFrom(fn, 'if (this.bundleHasContribution(bundle)) {');
@@ -461,6 +486,25 @@ function main() {
     const emptyItem = clone();
     emptyItem.pane = rep(emptyItem.pane, 'if (this.itemHasContribution(scope)) {', 'if (true) {');
     expectFail('旧实现：item 空贡献仍挂 4 面整页扇出（旧多面同时挂载）', emptyItem);
+
+    // 嵌套认可不得放宽：徽标移入 ItemOfficialHead 后，缺掩码 / 重复调用 / 页头不在确认分支都要判红。
+    const badgeUngated = clone();
+    badgeUngated.pane = rep(badgeUngated.pane,
+      "      if (this.itemSlotAllows(scope, DETAIL_MASK_BADGE)) {\n        Row() {\n          this.ItemContributionBadges(scope)\n        }.layoutWeight(1)\n      }",
+      "      Row() {\n        this.ItemContributionBadges(scope)\n      }.layoutWeight(1)");
+    expectFail('嵌套徽标：ItemOfficialHead 内徽标调用缺 DETAIL_MASK_BADGE 门控', badgeUngated);
+
+    const badgeDuplicated = clone();
+    badgeDuplicated.pane = rep(badgeDuplicated.pane,
+      "            this.ItemOfficialHead(scope)\n            this.ItemOfficialBody(scope)",
+      "            this.ItemOfficialHead(scope)\n            this.ItemContributionBadges(scope)\n            this.ItemOfficialBody(scope)");
+    expectFail('嵌套徽标：ItemContributionBadges 在 ItemOfficialHead 外重复调用', badgeDuplicated);
+
+    const badgeHeadOutside = clone();
+    badgeHeadOutside.pane = rep(badgeHeadOutside.pane,
+      "            this.ItemOfficialHead(scope)\n            this.ItemOfficialBody(scope)",
+      "            this.ItemOfficialBody(scope)");
+    expectFail('嵌套徽标：ItemOfficialHead 调用不在 itemHasContribution(scope) 分支内', badgeHeadOutside);
 
     // 旧实现 7：切换 item 详情不复位旧贡献结论（旧 target 槽位不卸载）
     const staleItem = clone();
