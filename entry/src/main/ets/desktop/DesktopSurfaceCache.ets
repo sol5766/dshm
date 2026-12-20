@@ -7,7 +7,7 @@ import {
   DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING, DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE,
   DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER, DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW,
   DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST, DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT,
-  desktopSidebarPanelId, desktopSidebarSlotIds
+  desktopSidebarPanelId, desktopSidebarSlotIds, safeDesktopNativePluginLabel
 } from './DesktopNativePluginSurface';
 import type {
   DesktopNativeDomainRegistrySlot, DesktopNativePluginSection, DesktopNativeSidebarPanelSlot
@@ -315,17 +315,22 @@ export function decodeDesktopSurfaceCache(text: string, host: string): DesktopSu
     if (typeof rawSlots[i] !== 'string') { continue; }
     slots.push(rawSlots[i] as string);
   }
+  // A partial hit would suppress the live probe and permanently hide the skipped panel.
+  if (rawPanels.length > SURFACE_CACHE_PANELS_MAX) { return undefined; }
   const panels: DesktopNativeSidebarPanelSlot[] = [];
-  for (let i = 0; i < rawPanels.length && panels.length < SURFACE_CACHE_PANELS_MAX; i++) {
-    const item: Object = rawPanels[i];
-    if (!Array.isArray(item)) { continue; }
-    const quad: Object[] = item as Object[];
-    if (quad.length < 4 || typeof quad[0] !== 'string' || typeof quad[3] !== 'string') { continue; }
-    const panelId: string = desktopSidebarPanelId(quad[0] as string);
-    if (panelId.length === 0) { continue; }
-    if (panels.some((row: DesktopNativeSidebarPanelSlot): boolean => row.panelId === panelId)) { continue; }
-    const label: string = (quad[3] as string).length <= SURFACE_CACHE_TEXT_MAX ? quad[3] as string : '';
-    panels.push({ panelId: panelId, icon: quad[1] === true, trailing: quad[2] === true, label: label });
+  const seen = new Set<string>();
+  for (const item of rawPanels) {
+    if (!Array.isArray(item) || item.length !== 4) { return undefined; }
+    const rawId: Object = item[0];
+    const icon: Object = item[1];
+    const trailing: Object = item[2];
+    const label: Object = item[3];
+    if (typeof rawId !== 'string' || typeof icon !== 'boolean' || typeof trailing !== 'boolean' ||
+      typeof label !== 'string' || !label || safeDesktopNativePluginLabel(label, '') !== label) { return undefined; }
+    const panelId = desktopSidebarPanelId(rawId);
+    if (!panelId || panelId !== rawId || seen.has(panelId)) { return undefined; }
+    seen.add(panelId);
+    panels.push({ panelId: panelId, icon: icon, trailing: trailing, label: label });
   }
   const modes: string[] = [];
   for (let i = 0; i < rawModes.length; i++) {

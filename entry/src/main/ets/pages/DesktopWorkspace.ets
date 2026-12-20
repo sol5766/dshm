@@ -17130,7 +17130,7 @@ struct DesktopWorkspace {
       Row({ space: this.workbenchWidth <= 640 ? 15 : 17 }) {
         Image($r('app.media.logo_dark')).width(this.workbenchWidth <= 640 ? 26 : 32)
           .height(this.workbenchWidth <= 640 ? 26 : 32).objectFit(ImageFit.Contain).accessibilityLevel('no')
-        Text(this.selectedTitle || $$.title || $r('app.string.desktop_experiment_welcome'))
+        Text($r('app.string.desktop_experiment_welcome')).fontFamily(this.typography.textFamily)
           .fontSize(this.workbenchWidth <= 640 ? 21 : 26).lineHeight(this.workbenchWidth <= 640 ? 26 : 32)
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary'))
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
@@ -17139,7 +17139,7 @@ struct DesktopWorkspace {
       Column({ space: 8 }) {
         Row({ space: 2 }) {
           DesktopWorkspacePicker({ snapshot: this.workspacePickerSnapshot(),
-            selectedTitle: this.selectedWorkspaceTitle, locale: this.sessionMenuLanguage,
+            selectedTitle: this.selectedWorkspaceTitle, pendingTitle: $$.title, locale: this.sessionMenuLanguage,
             openRequest: this.landingPickerRequest,
             onPick: (id: string): void => { this.newSession(id); },
             onAdd: (): void => { this.addLandingWorkspace(); } })

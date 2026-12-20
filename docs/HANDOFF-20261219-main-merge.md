@@ -335,3 +335,11 @@
 - R103 设备日志中曾发生约 4.97 秒的刷新轮，R104 两次独立 QA 覆盖冷启均为 cache-hit，没有把这段时间等同于首屏提速。相同深色 2081×1388 窗口，初版只预留两个面板时，安全中心出现令工作区标题上缘 y=663→738。最终版 10 次采样为 739→738，自动化任务和更多不变。未操作真实权限、账号或会话。旧首屏快照与稳定版的标题、输入内容及入口可用时机仍有差异。
 - 证据在 dist/acceptance/20261220-r104/ 的 cache-events.txt、entry-samples.json、final-samples.json、measure.ps1、update-final.log、last-self.log、verified.json、arkts.log 和 device-matrix.json。DSHM-R104.html 46 组对照、尺寸、三档滑杆与窄屏检查通过。
 - ArkTS 1 文件 0 错误、2099 警告。复建 default、tablet，phone 沿用 R101。HAP 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项。三份 HSP 核心及 12 份宿主脚本摘要符合预期，OSS 与 48 件快照检查通过。回归 761/761，布局断言 801/801，插件接线仍为 172/174，外部 Web 目录和投屏仍保留回退。跳过物理旋转与 PC 发布 Profile。
+
+## R105 首页品牌与工作区名称、缓存面板完整性（2026-12-20）
+
+- 参照 rc.4 ConversationContent、HeroShell 和原生空会话页，启动阶段统一使用应用品牌标题与字体。通过既有来源及选择版本检查的待恢复名称显示在工作区选择器。名称只参与显示，选中项、打开能力、目录和导入行为仍取当前快照。没有待恢复项时仍使用选择工作区提示。
+- 面板缓存解码复用原生标签校验。旧格式缺失标签、非布尔标记、非法 ID、重复项、控制字符和超限均使整条缓存未命中，避免只恢复部分入口后抑制实时探测。离线回放合法双面板、空列表和坏记录，覆盖 3 个新增变异。仍需核查注册清单修订不变时插件晚于刷新轮注册或撤销的路径，避免重启后重复使用陈旧记录。
+- 深色平板 QA 覆盖、Host HTTP 和手持档检查通过。冷启动 9 次采样，命中缓存，首屏和恢复后品牌文字一致，选择器显示工作区名称。两阶段标志左缘相差约 7 个设备像素，预览卡和正式输入卡仍有明暗及位置差异。点击侧栏第二个面板成功打开原版鸿蒙特性设置并返回，未修改配置。未做物理旋转和 PC 发布 Profile 验收。
+- ArkTS 3 文件 0 错误、2099 警告。default、tablet 调试构建通过，phone 沿用 R101。HAP 分别是 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项。三份 HSP 核心与 12 份宿主文件一致，48 件资源和 OSS 核验通过。布局 801/801，全量回归 761/761，插件契约 172/174，外部 Web 目录及投屏回退未变。
+- 证据在 dist/acceptance/20261220-r105/ 的 cache.log、fit.json、hero-0-crop.png、hero-8-crop.png、panel-hit-crop.png、returned-crop.png、update.log、verified.json、device-matrix.json 和 arkts.log。DSHM-R105.html 共 50 组对照，图片尺寸、滑杆与窄屏检查通过。

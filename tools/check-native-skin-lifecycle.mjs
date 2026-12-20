@@ -841,6 +841,25 @@ function verifyBlankSessionHero(source) {
 }
 
 function verifyLandingLace(workspace, pane) {
+  const picker = read('entry/src/main/ets/desktop/DesktopWorkspacePicker.ets').replaceAll('\r\n','\n');
+  const methods = ['caption','canOpen','importCaption'].map(name => {
+    const start = picker.indexOf('  private ' + name + '(');
+    assert.ok(start >= 0, name);
+    return picker.slice(start, picker.indexOf('\n  }', start) + 4);
+  });
+  const chip = runInNewContext(stripTypeScriptTypes('new (class {\n'+methods.join('\n')+'\n})()'), { $r:key=>key });
+  Object.assign(chip, {labels:()=>({chooseWorkspace:'choose'}),selectedTitle:'live', pendingTitle:'saved',
+    snapshot:{selectedId:'',ready:false,loading:false,disabled:false,directoryAvailable:false,rows:[]}});
+  assert.equal(chip.caption(),'saved');
+  assert.equal(chip.canOpen(),false);
+  assert.equal(chip.importCaption(),'app.string.desktop_chat_import_choose_workspace');
+  chip.snapshot.selectedId='real';
+  assert.equal(chip.caption(),'live');
+  chip.selectedTitle='';
+  assert.equal(chip.caption(),'choose');
+  chip.snapshot.selectedId='';
+  chip.pendingTitle='';
+  assert.equal(chip.caption(),'choose');
   const landing = workspace.slice(workspace.indexOf('  private SessionPane('), workspace.indexOf('  private scheduleTargetSessions('));
   assert.ok(workspace.includes('this.SessionPane({ title: this.previewLandingWorkspaceTitle() })'));
   const start = workspace.indexOf('  private landingCardWidth(');
@@ -885,7 +904,8 @@ function verifyLandingLace(workspace, pane) {
   page.hoveredChromeButton = '';
   assert.equal(page.landingComposerBorder(), border, 'pointer left');
 
-  for (const hook of ['Text(this.selectedTitle || $$.title ||', 'minHeight: 116', 'minHeight: 52',
+  for (const hook of ["Text($r('app.string.desktop_experiment_welcome')).fontFamily(this.typography.textFamily)",
+    'selectedTitle: this.selectedWorkspaceTitle, pendingTitle: $$.title,', 'minHeight: 116', 'minHeight: 52',
     'maxWidth: this.landingCardWidth()', 'DesktopComposerSkinLace({ lace: this.skinArtwork().composerLace, cardWidth: this.landingCardWidth() })',
     'desktopConversationWidthPreference(readDesktopConversationWidth(context) ?? 0)',
     '.padding(this.landingInsets())', 'Column({ space: 24 })', 'Column({ space: 8 })',

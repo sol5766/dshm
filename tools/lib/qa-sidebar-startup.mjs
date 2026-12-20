@@ -92,10 +92,53 @@ function replay(workspace, cache) {
   assert.doesNotMatch(body(workspace,'  private initialSurfaceBinding('), /applySurfaceCacheRecord|acceptSidebarPanelSlots|this\.sidebarPanelSlots\s*=/);
 }
 
-export function checkSidebarStartup({workspace,cache}, selfTest) {
+function verifyPanelCache(cache, surface) {
+  const parts = [
+    ...['desktopSidebarPanelId','safeDesktopNativePluginLabel'].map(name=>body(surface,'export function '+name+'(', '\n}')),
+    ...['decodeDesktopSurfaceCache','readDesktopSurfaceCache'].map(name=>body(cache,'export function '+name+'(', '\n}')),
+    body(cache,'function decodeDomainRowsWire(', '\n}'),
+    ...cache.match(/^((export )?const SURFACE_CACHE_\w+: .*?;)/gm),
+    ...surface.match(/^const MAX_SECTION_LABEL_CHARS: .*?;/gm)
+  ].join('\n').replace(/^export /gm,'');
+  let wire, clears;
+  const field = (o,k)=>o[k];
+  const read = runInNewContext(stripTypeScriptTypes(parts+'\nreadDesktopSurfaceCache'), {
+    preferences:{ getPreferencesSync:()=>({getSync:()=>wire}) },clearDesktopSurfaceCache:()=>clears++,
+    validSurfaceManifestRev:v=>v==='rev', validSurfaceReleaseKey:v=>v==='version#build',
+    getField:field, getString:field, getNumber:field, getBoolean:field, getArray:field, filterSurfaceSidebarSlots:v=>v
+  });
+  const panel = ['plugin-tab',true,false,'Workspace tools'];
+  function recover(p) {
+    clears=0;
+    wire='v1|'+encodeURIComponent(JSON.stringify({h:'host',r:'rev',l:'version#build',t:1,s:[],b:[],p,f:false,m:[],d:[]}));
+    return read({},'host');
+  }
+  const hit=recover([panel,['plugin-2',false,true,'扩展']]);
+  assert.equal(clears,0);
+  assert.deepEqual(JSON.parse(JSON.stringify(hit.sidebarPanelSlots)),[
+    {panelId:panel[0],icon:true,trailing:false,label:panel[3]},
+    {panelId:'plugin-2',icon:false,trailing:true,label:'扩展'}
+  ]);
+  assert.equal(recover([]).sidebarPanelSlots.length,0);
+  for (const broken of [null,{},panel.slice(0,3),panel,[...panel,'unknown'],[' next ',true,true,'Panel'],
+      ['sidebar.name',true,true,'Panel'],['next',1,true,'Panel'],['next',true,null,'Panel'],
+      ...['',' ','trailing ','bad\nlabel','x'.repeat(65)].map(label=>['next',true,true,label])]) {
+    assert.equal(recover([panel,broken]),undefined,'incomplete panel set must trigger a fresh probe');
+    assert.equal(clears,1);
+  }
+  assert.equal(recover(Array.from({length:33},(_,i)=>['p'+i,true,false,'Test'])),undefined);
+}
+
+export function checkSidebarStartup({workspace,cache,surface}, selfTest) {
   const w = workspace.replaceAll('\r\n','\n'), c = cache.replaceAll('\r\n','\n');
   replay(w,c);
+  verifyPanelCache(c, surface.replaceAll('\r\n','\n'));
   if (!selfTest) return;
+  for (const check of ["typeof icon !== 'boolean' ||", "safeDesktopNativePluginLabel(label, '') !== label", "seen.has(panelId)"]) {
+    const mutated = c.replace(check,check.endsWith('||') ? '' : 'false');
+    assert.notEqual(mutated,c);
+    assert.throws(()=>verifyPanelCache(mutated,surface.replaceAll('\r\n','\n')),assert.AssertionError);
+  }
   for (const [before,after] of [
     ['if (!this.initialSurfaceBinding())','if (true)'],['const first = !this.surfaceHostBound;', 'const first = true;'],
     ['!desktopLocalDirectoryHost(url)) ||','false) ||'],['this.startupPanelCount * 34 - 2','this.startupPanelCount * 32'],

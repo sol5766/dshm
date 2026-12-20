@@ -33,6 +33,8 @@ export struct DesktopWorkspacePicker {
   @Prop @Watch('snapshotChanged') snapshot: DesktopWorkspacePickerSnapshot =
     { owner: '', rows: [], selectedId: '', ready: false, loading: false, disabled: false, directoryAvailable: false };
   @Prop selectedTitle: ResourceStr = '';
+  // Display only. The pending workspace cannot select a row, open a directory or enable this button.
+  @Prop pendingTitle: string = '';
   @Prop importField: boolean = false;
   @Prop locale: string = 'en';
   @Prop @Watch('openRequested') openRequest: DesktopWorkspacePickerRequest = { version: 0, focusSearch: false };
@@ -91,7 +93,7 @@ export struct DesktopWorkspacePicker {
   }
 
   private caption(): ResourceStr {
-    if (this.snapshot.selectedId.length === 0) { return this.labels().chooseWorkspace; }
+    if (this.snapshot.selectedId.length === 0) { return this.pendingTitle || this.labels().chooseWorkspace; }
     const title = this.selectedTitle;
     if (typeof title === 'string' && title.length === 0) { return this.labels().chooseWorkspace; }
     return title;
