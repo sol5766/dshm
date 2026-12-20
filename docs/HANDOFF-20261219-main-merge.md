@@ -550,3 +550,9 @@
 
 - 打包只对管理槽内官方 ClientSyncNotice 的实际 sync.syncing 行加标记。空探针回到加载中撤销 1.8 秒空态倒计时，15 秒总上限不变。保留骨架屏、inert、错误和普通页面行为。市场原生工具栏四按钮和卡片标题 hover 调整。
 - dist/acceptance/20261220-r138/late.log 11 项、surface.log、edge.json 离线 9 例、compiled.log 真实编译函数和三产品 debug 通过，单容器及 48 件快照一致。未装机，未实测真实第三方、市场 hover 或超时后才注册。172/174 未变，跳过旋转及 PC 发布 Profile。
+
+## R139 远端目录浏览（2026-12-20）
+
+- 双栏最小宽 536.5，分隔两侧 12，底部按钮独立换行，空态显示隐藏开关。外部原版弹窗首次空帧清旧层，连续两次轮询无弹窗才关闭，撤权立即失效。default 和 tablet debug 通过。
+- `dist/acceptance/20261220-r139/proof.log` 中未修改工厂的回调转接、`owner.log` 专用入口原型和 `isolate.log` 启动补丁均仅在离线桩中通过，没有打入核心。`entry.md` 与 `sideeffects.md` 说明本机系统选择器与外域原版页面边界，未发现获授权且能运行该补丁的原生入口。
+- 未连真实远端或装机，未验证真实布局与忙时关闭。172/174 不变，跳过旋转和 PC 发布 Profile。

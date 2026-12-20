@@ -63,6 +63,23 @@ function wrapCreateFolder(source, wrapper) {
     source.slice(at).replace(header, '  private async __qaCreateFolder(): Promise<void> {');
 }
 
+function checkPaneGeometry(sources) {
+  const picker = sources.picker;
+  for (const token of [
+    'const REMOTE_PANE_MIN_WIDTH: number = 256;',
+    'const REMOTE_PANE_GAP: number = 12;',
+    'const REMOTE_DUAL_PANE_MIN_WIDTH: number =\n  REMOTE_PANE_MIN_WIDTH * 2 + REMOTE_PANE_GAP * 2 + DESKTOP_HAIRLINE_BORDER;',
+    '.constraintSize({ minWidth: REMOTE_PANE_MIN_WIDTH }).layoutWeight(1).padding({ right: Sp.S })',
+    'Row({ space: REMOTE_PANE_GAP }) {', 'Divider().vertical(true).strokeWidth(DESKTOP_HAIRLINE_BORDER)',
+    'Math.max(this.paneWidth,\n        this.parentLevel === undefined ? REMOTE_PANE_MIN_WIDTH : REMOTE_DUAL_PANE_MIN_WIDTH'
+  ]) { assert.ok(picker.includes(token), token); }
+  assert.equal(2 * 256 + 2 * 12 + 0.5, 536.5, '双栏最小宽度应为 2×256 + 2×12 + 0.5 = 536.5');
+  const left = picker.indexOf('this.Level(this.leftRows, false)');
+  const divider = picker.indexOf('Divider().vertical(true).strokeWidth(DESKTOP_HAIRLINE_BORDER)');
+  const right = picker.indexOf('this.Level(this.rightRows, true)');
+  assert.ok(left >= 0 && left < divider && divider < right, 'PaneStrip 顺序应为左栏、分隔线、右栏');
+}
+
 function load(root) {
   const read = name => readFileSync(join(root, name), 'utf8').replaceAll('\r\n', '\n');
   const base = 'entry/src/main/ets/';
@@ -523,7 +540,10 @@ async function replay(sources) {
     ".accessibilityLevel(this.creating ? 'no-hide-descendants' : 'auto')",
     '.systemMaterial(this.createMaterial)', '.systemMaterial(this.pickerMaterial)',
     '.constraintSize({ maxWidth: 380 })', '.accessibilitySelected(this.showHidden)',
-    'Flex({ wrap: FlexWrap.Wrap', '.justifyContent(FlexAlign.End).flexGrow(1).flexShrink(0)'
+    'Flex({ wrap: FlexWrap.Wrap',
+    "      }\n      this.HiddenToggle()\n      Row().flexBasis(0).flexGrow(1).flexShrink(1)\n" +
+      "      this.Action('remoteCancel', (): void => { this.dismiss(); })\n" +
+      "      this.Action('remoteOpen', (): void => { this.open(); })"
   ]) assert.ok(picker.includes(token), token);
   p.beginCreate();
   assert.equal(p.creating, true);
@@ -941,6 +961,7 @@ async function checkRemoteCreateEdges(sources) {
 
 export async function checkRemotePicker(root, selfTest) {
   const sources = load(root);
+  checkPaneGeometry(sources);
   await checkSelectedHero(sources);
   await replay(sources);
   if (selfTest) {
@@ -972,6 +993,8 @@ export async function checkRemotePicker(root, selfTest) {
       ['picker', "this.creating ? 'no-hide-descendants'", "false ? 'no-hide-descendants'"],
       ['picker', '.systemMaterial(this.createMaterial)', ''],
       ['picker', 'Flex({ wrap: FlexWrap.Wrap', 'Flex({ wrap: FlexWrap.NoWrap'],
+      ['picker', "      }\n      this.HiddenToggle()\n      Row().flexBasis(0).flexGrow(1).flexShrink(1)\n",
+        "        this.HiddenToggle()\n      }\n      Row().flexGrow(1).flexShrink(0)\n"],
       ['picker', "    this.focusAfterLayout('remoteNew');", ''],
       ['picker', 'this.creating || this.busy) { return; }\n    this.folder', 'this.creating) { return; }\n    this.folder'],
       ['picker', "if (this.actionEnabled('remoteCreate')) { ids.push('remoteCreate'); }", "ids.push('remoteCreate');"],
@@ -1052,6 +1075,18 @@ export async function checkRemotePicker(root, selfTest) {
       const mutated = mutate(sources);
       assert.notEqual(mutated.picker, sources.picker, 'mutation applied: ' + name);
       await assert.rejects(replay(mutated), 'undetected: ' + name);
+    }
+    for (const [name, before, after] of [
+      ['双栏最小宽度回退 512.5', 'REMOTE_PANE_MIN_WIDTH * 2 + REMOTE_PANE_GAP * 2 + DESKTOP_HAIRLINE_BORDER', '512.5'],
+      ['单栏最小宽度回退 252', 'const REMOTE_PANE_MIN_WIDTH: number = 256;', 'const REMOTE_PANE_MIN_WIDTH: number = 252;'],
+      ['双栏分隔线两侧间距缺失', 'Row({ space: REMOTE_PANE_GAP }) {', 'Row({ space: 0 }) {'],
+      ['双栏分隔线仅单侧间距 12', 'Row({ space: REMOTE_PANE_GAP }) {\n        this.Level(this.leftRows, false)\n        if (this.parentLevel !== undefined) {\n          Divider().vertical(true).strokeWidth(DESKTOP_HAIRLINE_BORDER)',
+        'Row() {\n        this.Level(this.leftRows, false)\n        if (this.parentLevel !== undefined) {\n          Divider().vertical(true).margin({ left: REMOTE_PANE_GAP }).strokeWidth(DESKTOP_HAIRLINE_BORDER)'],
+      ['分隔线粗细偏离 hairline', 'strokeWidth(DESKTOP_HAIRLINE_BORDER)', 'strokeWidth(1)']
+    ]) {
+      const mutated = { ...sources, picker: sources.picker.replace(before, after) };
+      assert.notEqual(mutated.picker, sources.picker, 'mutation applied: ' + name);
+      assert.throws(() => checkPaneGeometry(mutated), 'undetected: ' + name);
     }
   }
   console.log('PASS remote landing picker: owner, capability, list/create, cancellation and stale adoption');

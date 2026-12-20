@@ -31,6 +31,7 @@ export function externalDirectoryScript(origin: string): string {
     const dialogSelector = '[role="dialog"],[role="alertdialog"],dialog[open]';
     let terminal = '', active = false, clicked = false, opened = false, button, channel, style;
     let mainDialog = null, childDialog = null, layerParents = [];
+    let closedPolls = 0;
     function mark(node) {
       if (!node || typeof node.setAttribute !== 'function') return;
       if (typeof node.hasAttribute === 'function' && node.hasAttribute('data-dshm-external-visible')) return;
@@ -172,7 +173,7 @@ export function externalDirectoryScript(origin: string): string {
       return index.some(node => node.textContent === 'globalThis["__DSH_REMOTE_ACCESS__"] = {"type":"baseline","owner":true}') &&
         index.some(node => node.textContent === 'globalThis["__DSH_DIRECTORY_PICKER_BACKEND__"] = {"kind":"browse"}');
     }
-    function read() {
+    function read(advanceClose) {
       if (terminal) return terminal;
       if (!document.body || document.readyState === 'loading') return 'pending';
       if (!eligible()) return finish();
@@ -194,11 +195,19 @@ export function externalDirectoryScript(origin: string): string {
             (el.matches(main) || el.matches(nested) || el.matches(error)))) return finish();
         if (dialogs.filter(el => el.matches(main) || el.matches(error)).length !== 1) return finish();
         opened = true;
+        closedPolls = 0;
         setLayers(dialogs);
         unmark(button);
         if (button && typeof button.matches === 'function' && button.matches(':popover-open')) button.hidePopover();
-      } else if (opened) return finish('closed');
-      else if (!button) {
+      } else if (opened) {
+        clearLayers();
+        unmark(button);
+        if (advanceClose === false) return 'pending';
+        closedPolls += 1;
+        if (closedPolls >= 2) return finish('closed');
+        active = true;
+        return 'ready';
+      } else if (!button) {
         button = buttons[0];
         if (!button.ariaLabel || button.disabled || typeof button.showPopover !== 'function') return finish();
         button.popover = 'manual';
@@ -215,7 +224,7 @@ export function externalDirectoryScript(origin: string): string {
         const el = event.target instanceof Element ? event.target : null;
         let readyHere;
         if (active && event.isTrusted && (name === 'click' || name === 'pointerdown' || name === 'submit')) {
-          try { readyHere = read() === 'ready'; } catch (_) { finish(); readyHere = false; }
+          try { readyHere = read(false) === 'ready'; } catch (_) { finish(); readyHere = false; }
         }
         const target = el && typeof el.closest === 'function' ? el.closest(allowed) : null;
         const edit = el?.matches('input,textarea');

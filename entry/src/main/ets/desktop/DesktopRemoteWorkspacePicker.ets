@@ -7,6 +7,11 @@ import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_BODY_LINE, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
 
+const REMOTE_PANE_MIN_WIDTH: number = 256;
+const REMOTE_PANE_GAP: number = 12;
+const REMOTE_DUAL_PANE_MIN_WIDTH: number =
+  REMOTE_PANE_MIN_WIDTH * 2 + REMOTE_PANE_GAP * 2 + DESKTOP_HAIRLINE_BORDER;
+
 interface RemoteFolder {
   ordinal: number;
   folded: string;
@@ -563,7 +568,7 @@ export struct DesktopRemoteWorkspacePicker {
       if (key === 'remoteGo') {
         return !this.creating && this.editing && !this.composing && this.address.trim().length > 0;
       }
-      return false;
+      return key === 'remoteHidden' && !this.creating;
     }
     if (this.creating) {
       return key === 'remoteAbortCreate' ||
@@ -733,7 +738,8 @@ export struct DesktopRemoteWorkspacePicker {
       LazyForEach(source, (row: RemoteFolder): void => {
         ListItem() { this.FolderRow(row, right) }.height(28)
       }, (row: RemoteFolder): string => this.folderKey(row, right))
-    }.height('100%').layoutWeight(1).padding({ right: Sp.S }).scrollBar(BarState.Auto)
+    }.height('100%').constraintSize({ minWidth: REMOTE_PANE_MIN_WIDTH }).layoutWeight(1).padding({ right: Sp.S })
+      .scrollBar(BarState.Auto)
       .onAppear((): void => { if (right) { this.childAttached = true; } })
       .onDisAppear((): void => { if (right) { this.childAttached = false; } })
   }
@@ -741,13 +747,14 @@ export struct DesktopRemoteWorkspacePicker {
   @Builder
   private PaneStrip() {
     Scroll(this.columnScroll) {
-      Row() {
+      Row({ space: REMOTE_PANE_GAP }) {
         this.Level(this.leftRows, false)
         if (this.parentLevel !== undefined) {
           Divider().vertical(true).strokeWidth(DESKTOP_HAIRLINE_BORDER).color($r('app.color.desktop_hairline_l3'))
           this.Level(this.rightRows, true)
         }
-      }.height('100%').width(Math.max(this.paneWidth, this.parentLevel === undefined ? 256 : 512 + DESKTOP_HAIRLINE_BORDER))
+      }.height('100%').width(Math.max(this.paneWidth,
+        this.parentLevel === undefined ? REMOTE_PANE_MIN_WIDTH : REMOTE_DUAL_PANE_MIN_WIDTH))
         .onAreaChange((_before: Area, area: Area): void => {
           if (this.parentLevel !== undefined && Number(area.width) > this.paneWidth) {
             this.columnScroll.scrollTo({ xOffset: Number(area.width) - this.paneWidth, yOffset: 0, animation: false });
@@ -802,7 +809,8 @@ export struct DesktopRemoteWorkspacePicker {
               }
                 .height(24).constraintSize({ maxWidth: 160 }).fontSize(Fs.COMPACT)
                 .padding(0).borderRadius(Radius.S)
-                .hoverEffect(HoverEffect.None).stateEffect(false).enabled(!this.creating && !this.busy)
+                .hoverEffect(HoverEffect.None).stateEffect(false)
+                .enabled(!this.creating && (!this.busy || this.scanning))
                 .accessibilityText(crumb.path === (this.listing ?? this.parentLevel)?.home ?
                   (this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.remote_workspace_home').id) ?? crumb.name) :
                   crumb.name)
@@ -878,12 +886,11 @@ export struct DesktopRemoteWorkspacePicker {
       space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
       if (this.listing !== undefined || this.parentLevel !== undefined) {
         this.Action('remoteNew', (): void => { this.beginCreate(); })
-        this.HiddenToggle()
       }
-      Row({ space: Sp.S }) {
-        this.Action('remoteCancel', (): void => { this.dismiss(); })
-        this.Action('remoteOpen', (): void => { this.open(); })
-      }.justifyContent(FlexAlign.End).flexGrow(1).flexShrink(0)
+      this.HiddenToggle()
+      Row().flexBasis(0).flexGrow(1).flexShrink(1)
+      this.Action('remoteCancel', (): void => { this.dismiss(); })
+      this.Action('remoteOpen', (): void => { this.open(); })
     }.width('100%').padding({ left: 24, right: 24, top: 16, bottom: 16 })
       .border({ width: { top: DESKTOP_HAIRLINE_BORDER }, color: $r('app.color.desktop_hairline_l3') })
   }

@@ -232,8 +232,9 @@ function replayDirectory(source) {
     p.dialogs.splice(0, 2, p.dialog(':has(._G5b-a_modalError[role="alert"])'));
     assert.equal(p.read(), 'ready');
     p.dialogs.pop();
-    assert.equal(p.read(), 'closed');
-    assert.equal(p.read(), 'closed');
+    assert.equal(p.read(), 'ready', '首次空轮询处于弹窗替换间隙仍 ready');
+    assert.equal(p.read(), 'closed', '连续两次空轮询才 closed');
+    assert.equal(p.read(), 'closed', 'closed 保持终态');
   }
   for (const version of ['0.3.0-rc.3', '0.3.0-rc.40', '0.3.0-rc.4+custom', '0.3.0']) {
     assert.equal(page(version).read(), 'failed', version);
@@ -352,14 +353,68 @@ function replayDirectory(source) {
     assert.equal(p.read(), 'ready');
     assert.ok(p.click(true));
     const main = p.dialog('.ZuhsRW_dialog');
+    const mainChild = p.node('button', { parentElement: main });
     p.dialogs.push(main);
     assert.equal(p.read(), 'ready');
     assert.ok(main.parentElement.visible);
     p.dialogs.length = 0;
-    assert.equal(p.read(), 'closed');
+    assert.equal(p.read(), 'ready', '主弹窗后首次空轮询是替换间隙仍 ready');
+    assert.equal(p.read(), 'closed', '连续两次空轮询才 closed');
     assert.ok(!main.parentElement.visible, 'closed layer marker removed');
     assert.ok(!p.click(true, main), 'closed old layer rejects click');
+    assert.ok(!p.click(true, mainChild), 'closed old layer descendant rejects click');
+    assert.ok(!p.click(true, main.parentElement), 'closed old portal rejects click');
     assert.equal(p.read(), 'closed');
+  }
+  {
+    const p = page('0.3.0-rc.4');
+    assert.equal(p.read(), 'ready');
+    assert.ok(p.click(true));
+    const main = p.dialog('.ZuhsRW_dialog');
+    p.dialogs.push(main);
+    assert.equal(p.read(), 'ready');
+    p.dialogs.length = 0;
+    assert.equal(p.read(), 'ready', 'gap keeps ready');
+    const error = p.dialog(':has(._G5b-a_modalError[role="alert"])');
+    p.dialogs.push(error);
+    assert.equal(p.read(), 'ready', '替换间隙下一拍错误弹窗可恢复');
+    assert.ok(error.parentElement.visible, 'error layer marked after gap recovery');
+    assert.ok(!main.parentElement.visible, 'stale main layer marker cleared on gap recovery');
+    assert.ok(!p.click(true, main), 'old main layer rejected after gap recovery');
+    assert.ok(p.click(true, error), 'recovered error layer accepts trusted click');
+    p.dialogs.length = 0;
+    assert.equal(p.read(), 'ready', '恢复后首次空轮询仍 ready');
+    assert.equal(p.read(), 'closed', '恢复后连续两次空轮询才 closed');
+    assert.ok(!error.parentElement.visible, 'error layer marker removed on close');
+  }
+  {
+    const p = page('0.3.0-rc.4');
+    assert.equal(p.read(), 'ready');
+    assert.ok(p.click(true));
+    const main = p.dialog('.ZuhsRW_dialog');
+    const mainChild = p.node('button', { parentElement: main });
+    p.dialogs.push(main);
+    assert.equal(p.read(), 'ready');
+    p.dialogs.length = 0;
+    assert.equal(p.read(), 'ready', 'gap ready before old-layer probes');
+    assert.ok(!p.click(true, main), 'replacement gap rejects old layer trusted click');
+    assert.ok(!p.click(true, mainChild), 'replacement gap rejects old layer descendant click');
+    assert.ok(!p.click(true, main.parentElement), 'replacement gap rejects old portal click');
+  }
+  {
+    const p = page('0.3.0-rc.4');
+    assert.equal(p.read(), 'ready');
+    assert.ok(p.click(true));
+    const main = p.dialog('.ZuhsRW_dialog');
+    p.dialogs.push(main);
+    assert.equal(p.read(), 'ready');
+    p.dialogs.length = 0;
+    assert.equal(p.read(), 'ready', 'gap ready before revocation');
+    p.scope.__DSH_REMOTE_ACCESS__.owner = false;
+    assert.equal(p.read(), 'failed', '替换间隙失去授权立即 failed');
+    assert.ok(!main.parentElement.visible, 'revocation clears layer marker during gap');
+    assert.ok(!p.click(true, main), 'revoked gap old layer rejects click');
+    assert.equal(p.read(), 'failed', 'failed remains terminal');
   }
 }
 
