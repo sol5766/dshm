@@ -600,6 +600,11 @@ const POLL_IDLE_MS: number = 4000;
 /** R23-2：连续多少次快照完全一致后才进入低频心跳（900ms × 3 ≈ 2.7s）。 */
 const POLL_STABLE_ROUNDS: number = 3;
 /**
+ * R142：node-lane 页面撤销几何时的固定 console 唤醒标记。
+ * 仅是不可信提示：不携带动作 / 数据 / 授权，只允许触发一次既有受保护轮询再核实。
+ */
+const NODE_LANE_INVALIDATED_MARKER: string = 'DSHM_NODE_LANE_INVALIDATED_V1';
+/**
  * R25-3：设置分区切换 / 原生选择成功后的即时补拍节拍（ms）。
  * 下一帧先拍一次（同页 select 已完成，新分区与实测高度当拍上屏），
  * 隔一小拍再确认一次异步提交后的高度；稳定后直接回 POLL_IDLE_MS 稳态心跳。
@@ -2837,6 +2842,12 @@ export struct DesktopNativePluginSurface {
   private refreshTimer: number = -1;
   private refreshGeneration: number = 0;
   private refreshPending: boolean = false;
+  /** R142：node-lane 页面撤销几何的 console 唤醒：忙时合并、按几何去重并限频到 POLL_MS。 */
+  private nodeInvalidatedPending: boolean = false;
+  private nodeInvalidatedPendingRevision: number = -1;
+  private nodeInvalidatedPendingEpoch: number = -1;
+  private nodeInvalidatedLastAt: number = 0;
+  private nodeInvalidatedDedupKey: string = '';
   private closedOnce: boolean = false;
   private userBeforePending: boolean = false;
   /** 原版 `/file` 交接在本组件挂载周期内只允许一次（含重启文档）。 */
@@ -4468,6 +4479,7 @@ export struct DesktopNativePluginSurface {
           this.nodeAnchorVersion = '';
           this.setNodeHitRects([], true);
         }
+        if (this.nodeInvalidatedPending === true) { this.flushNodeInvalidatedPoll(); }
       }
     }
   }
@@ -4632,6 +4644,8 @@ export struct DesktopNativePluginSurface {
     this.pollIdleMode = false;
     this.pollStableRounds = 0;
     this.lastPollText = '';
+    this.nodeInvalidatedLastAt = 0;
+    this.nodeInvalidatedDedupKey = '';
     this.documentEpoch++;
     this.revision++;
     this.revokeComposerProjection();
@@ -6120,6 +6134,76 @@ export struct DesktopNativePluginSurface {
     })();`;
   }
 
+  /** R142：node-lane 撤销标记只做非可信唤醒；几何键用于合并重复伪造消息。 */
+  private nodeLaneInvalidatedGeometryKey(): string {
+    let key: string = String(this.nodeGeometrySerial) + '|' + this.nodeGeometryPushedVersion + '|' +
+      String(this.nodeGeometryPushed.length) + '|' + String(this.nodeHitRects.length);
+    for (let i = 0; i < this.nodeHitRects.length && i < 32; i++) {
+      const rect: DesktopNativeNodeSeatRect = this.nodeHitRects[i];
+      key += '|' + rect.key + ',' + String(rect.x) + ',' + String(rect.y) + ',' +
+        String(rect.width) + ',' + String(rect.height);
+    }
+    return key;
+  }
+
+  private clearNodeInvalidatedPending(): void {
+    this.nodeInvalidatedPending = false;
+    this.nodeInvalidatedPendingRevision = -1;
+    this.nodeInvalidatedPendingEpoch = -1;
+  }
+
+  /** 忙时合并的唤醒在既有 poll 收尾后补一次，仍走原 poll 的 epoch / 会话 / 版本闸门。 */
+  private flushNodeInvalidatedPoll(): void {
+    if (!this.nodeInvalidatedPending) { return; }
+    if (!this.current(this.nodeInvalidatedPendingRevision, this.nodeInvalidatedPendingEpoch)) {
+      this.clearNodeInvalidatedPending();
+      return;
+    }
+    if (this.busy || this.nodeGeometryInFlight.length > 0) { return; }
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.hostVisible ||
+      !this.nodeLaneMode() || this.nodeHitRects.length === 0 || !this.nodeHitSessionExact() ||
+      !this.canMeasureDocument()) {
+      this.clearNodeInvalidatedPending();
+      return;
+    }
+    let documentUrl: string = '';
+    try { documentUrl = this.controller.getUrl(); } catch (_) {
+      this.clearNodeInvalidatedPending();
+      return;
+    }
+    if (!this.acceptDocument(documentUrl)) {
+      this.clearNodeInvalidatedPending();
+      return;
+    }
+    this.clearNodeInvalidatedPending();
+    this.poll().catch((): void => {});
+  }
+
+  private nodeLaneInvalidatedSignal(event?: OnConsoleEvent): boolean {
+    if (!event || event.message.getMessage() !== NODE_LANE_INVALIDATED_MARKER) { return false; }
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.hostVisible ||
+      !this.nodeLaneMode() || this.nodeHitRects.length === 0 || !this.canMeasureDocument()) {
+      return true;
+    }
+    let documentUrl: string = '';
+    try { documentUrl = this.controller.getUrl(); } catch (_) { return true; }
+    if (!this.acceptDocument(documentUrl) || !this.nodeHitSessionExact()) { return true; }
+    const now: number = Date.now();
+    if (now - this.nodeInvalidatedLastAt < POLL_MS) { return true; }
+    const key: string = this.nodeLaneInvalidatedGeometryKey();
+    if (key === this.nodeInvalidatedDedupKey) { return true; }
+    this.nodeInvalidatedLastAt = now;
+    this.nodeInvalidatedDedupKey = key;
+    if (this.busy || this.nodeGeometryInFlight.length > 0) {
+      this.nodeInvalidatedPending = true;
+      this.nodeInvalidatedPendingRevision = this.revision;
+      this.nodeInvalidatedPendingEpoch = this.documentEpoch;
+      return true;
+    }
+    this.poll().catch((): void => {});
+    return true;
+  }
+
   private directorySignal(event?: OnConsoleEvent): boolean {
     if (!event || event.message.getMessage() !== 'DSHM_WORKSPACE_DIRECTORY_REQUEST' ||
       !this.directoryOwner() || !this.canOpenFileSelector()) { return false; }
@@ -7379,6 +7463,7 @@ export struct DesktopNativePluginSurface {
     }
     if (this.refreshPending !== undefined) { this.refreshPending = false; }
     if (this.refreshGeneration !== undefined) { this.refreshGeneration++; }
+    this.clearNodeInvalidatedPending();
   }
 
   private canMeasureDocument(): boolean {
@@ -7592,6 +7677,8 @@ export struct DesktopNativePluginSurface {
           this.poll().catch((): void => {});
         }
       }
+      // R142：忙时合并的 node-lane console 唤醒：复用既有 poll 单飞与全部闸门。
+      if (this.nodeInvalidatedPending === true) { this.flushNodeInvalidatedPoll(); }
     }
   }
 
@@ -10358,6 +10445,8 @@ export struct DesktopNativePluginSurface {
         this.resetCompatCoverState?.();
         this.stop();
         this.documentEpoch++;
+        this.nodeInvalidatedLastAt = 0;
+        this.nodeInvalidatedDedupKey = '';
         if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
         if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
         this.revokeComposerProjection();
@@ -10434,7 +10523,8 @@ export struct DesktopNativePluginSurface {
         }
       })
       .onLoadIntercept((event: OnLoadInterceptEvent): boolean => this.intercept(event))
-      .onConsole((event?: OnConsoleEvent): boolean => this.directorySignal(event) || this.storageSignalConsole(event))
+      .onConsole((event?: OnConsoleEvent): boolean => this.directorySignal(event) ||
+        this.storageSignalConsole(event) || this.nodeLaneInvalidatedSignal(event))
       .onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })
       .onShowFileSelector((event: OnShowFileSelectorEvent): boolean => {
         const mode: FileSelectorMode = event.fileSelector.getMode();

@@ -139,10 +139,21 @@ function judge(t) {
       'CompactionRow 图标尺寸=bodySize + SVG + 非交互 + 无障碍屏蔽保留');
     need('compaction', "private running(): boolean {\n    return this.row.status === 'running';\n  }",
       'CompactionRow 运行态判定 running() 保留');
-    need('compaction', "this.running() ? $r('app.color.desktop_chat_running_label')",
-      'CompactionRow 运行提示前景取 desktop_chat_running_label');
-    if (count(c, "this.running() ? $r('app.color.desktop_chat_running_label')") !== 2) {
+    need('compaction', "private titleShader(): ShaderStyle {",
+      'CompactionRow 标题扫光 titleShader() 保留');
+    need('compaction', "private summaryShader(): ShaderStyle {",
+      'CompactionRow 摘要扫光 summaryShader() 保留');
+    need('compaction',
+      "Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)\n          .fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)\n          .shaderStyle(this.titleShader())",
+      'CompactionRow 运行态标题取 desktop_chat_running_label + titleShader 扫光');
+    need('compaction',
+      ".fontColor($r('app.color.desktop_chat_running_label')).shaderStyle(this.summaryShader())",
+      'CompactionRow 运行态摘要取 desktop_chat_running_label + summaryShader 扫光');
+    if (count(c, ".fontColor($r('app.color.desktop_chat_running_label'))") !== 2) {
       problems.push('✗ compaction: 标题与摘要运行态前景应各 1 处 desktop_chat_running_label（共 2 处）');
+    }
+    if (count(c, 'if (this.running()) {') !== 2) {
+      problems.push('✗ compaction: 运行态标题/摘要分支应各 1 处 if (this.running())（共 2 处）');
     }
     need('compaction', "$r('app.string.desktop_compaction_running')",
       'CompactionRow 运行态摘要文案 desktop_compaction_running 保留');
@@ -205,10 +216,14 @@ if (process.argv.includes('--self-test')) {
       "LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')",
       "LoadingProgress().width(16).height(16).accessibilityLevel('no')") }), /未设 label-tertiary|font_tertiary/],
     ['CompactionRow 运行态前景回退 font_tertiary', (s) => ({ ...s, compaction: rep(s.compaction,
-      "this.running() ? $r('app.color.desktop_chat_running_label')",
-      "this.running() ? $r('sys.color.font_tertiary')").replaceAll(
-      "this.running() ? $r('app.color.desktop_chat_running_label')",
-      "this.running() ? $r('sys.color.font_tertiary')") }), /desktop_chat_running_label/],
+      ".fontColor($r('app.color.desktop_chat_running_label'))",
+      ".fontColor($r('sys.color.font_tertiary'))").replaceAll(
+      ".fontColor($r('app.color.desktop_chat_running_label'))",
+      ".fontColor($r('sys.color.font_tertiary'))") }), /desktop_chat_running_label/],
+    ['CompactionRow 标题扫光丢失', (s) => ({ ...s, compaction: rep(s.compaction,
+      ".shaderStyle(this.titleShader())", '') }), /titleShader/],
+    ['CompactionRow 摘要扫光丢失', (s) => ({ ...s, compaction: rep(s.compaction,
+      ".shaderStyle(this.summaryShader())", '') }), /summaryShader/],
     ['CompactionRow 图标丢失 a11y 屏蔽', (s) => ({ ...s, compaction: rep(s.compaction,
       "Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)\n          .supportSvg2(true).draggable(false).accessibilityLevel('no')",
       "Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)\n          .supportSvg2(true).draggable(false)") }),

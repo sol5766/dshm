@@ -3,6 +3,7 @@ import { checkPluginShellOwnership } from './lib/qa-plugin-shell-ownership.mjs';
 import { checkComposerInjection } from './lib/qa-composer-injection.mjs';
 import { checkNativePanelTarget } from './lib/qa-native-panel-target.mjs';
 import { checkSidebarPanelCatalog } from './lib/qa-sidebar-panel-catalog.mjs';
+import { checkNodeLaneInvalidation } from './lib/qa-node-lane-invalidation.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
@@ -250,7 +251,7 @@ function surfaceHandshakeFixture(source) {
   });
   const hostCode = 'class Host extends SnapshotSurface {\n' + callbacks.join('\n') + '\n' +
     projectionMethods(source, ['acceptDocument', 'beginSurfaceHandshake', 'cancelSurfaceHandshake',
-      'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'startPolling', 'poll', 'consume',
+      'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'startPolling', 'poll', 'consume',
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
       'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
@@ -10952,7 +10953,7 @@ function checkPluginConfig(source, nativeSource = nativeSurface) {
  */
 function checkUserActionProbe(source) {
   const callback = methodBodyOf(source, '.onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, ratio: number): void => {');
-  const methods = ['startPolling', 'poll', 'stop', 'current', 'canMeasureDocument', 'managerCardsMode'];
+  const methods = ['startPolling', 'poll', 'stop', 'clearNodeInvalidatedPending', 'current', 'canMeasureDocument', 'managerCardsMode'];
   const code = 'class Probe {\n' + projectionMethods(source, methods) +
     '\n visibility(isVisible, ratio) {' + callback + '}\n} Probe';
   let reads = 0;
@@ -11237,6 +11238,7 @@ checkUserSlotSurfaces(original);
 checkUserActionProbe(nativeSurface);
 checkForgeReviewEntry(original, nativeSurface, workspacePage);
 checkNodeLaneSurface(original, nativeSurface, conversationPane, processPane);
+checkNodeLaneInvalidation(original);
 checkBeforeLane(original);
 checkLaneIndex(original);
 assert.doesNotMatch(conversationPane + workspacePage +
@@ -12964,6 +12966,27 @@ if (process.argv.includes('--self-test')) {
   assert.ok(seatGeometryDropped !== original, 'expected wave6 seat-geometry anchor was not found');
   assert.throws(() => checkNodeLaneSurface(seatGeometryDropped), /wave6/);
 
+  // node-lane 撤销通知：移除发送文字 / 移除真实 emit 调用，invalidation 门禁都必须判红；
+  // 移除 applySeatGeometry 的真实通知调用，结构门禁也必须判红。
+  const nodeLaneSendTextDropped = original.replace(
+    "emit('DSHM_NODE_LANE_INVALIDATED_V1');", "emit('');");
+  assert.ok(nodeLaneSendTextDropped !== original,
+    'expected node-lane invalidation marker text anchor was not found');
+  assert.throws(() => checkNodeLaneInvalidation(nodeLaneSendTextDropped),
+    'dropping the node-lane invalidation marker text must fail the invalidation gate');
+  const nodeLaneEmitDropped = original.replace(
+    "emit('DSHM_NODE_LANE_INVALIDATED_V1');", '');
+  assert.ok(nodeLaneEmitDropped !== original,
+    'expected node-lane invalidation emit call anchor was not found');
+  assert.throws(() => checkNodeLaneInvalidation(nodeLaneEmitDropped),
+    'removing the real node-lane invalidation emit call must fail the invalidation gate');
+  const nodeLaneRevocationCallDropped = original.replaceAll(
+    'notifyNodeLaneSeatRevoked(previousLedger, seatAnchorLedger);', '');
+  assert.ok(nodeLaneRevocationCallDropped !== original,
+    'expected applySeatGeometry revocation notification anchor was not found');
+  assert.throws(() => checkNodeLaneSurface(nodeLaneRevocationCallDropped),
+    'removing applySeatGeometry revocation notifications must fail the node lane gate');
+
   const topCardRestored = original.replace('inset:auto!important;left:0!important;top:0!important;',
     'inset:auto!important;left:50%!important;top:8px!important;');
   assert.ok(topCardRestored !== original, 'expected wave6 in-place css anchor was not found');
@@ -14478,6 +14501,36 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
     'function syncNodeLaneSeats(', 'function scanNodeLaneSeats(']) {
     assert.ok(source.includes(token), `wave6 node lane must keep ${token.trim()}`);
   }
+  // applySeatGeometry 的真实撤销路径：根缺失回落与账本换新两处都必须发通知，不能只在 helper 里存在。
+  const applySeatStart = source.indexOf('function applySeatGeometry(');
+  const applySeatEnd = source.indexOf('\n}', applySeatStart);
+  assert.ok(applySeatStart >= 0 && applySeatEnd > applySeatStart, 'applySeatGeometry must stay extractable');
+  const applySeatBody = source.slice(applySeatStart, applySeatEnd + 2);
+  assert.ok(applySeatBody.includes('if (mode === MODE_NODE_LANE) notifyNodeLaneSeatRevoked(previousLedger, seatAnchorLedger);'),
+    'applySeatGeometry must notify node-lane revocation when the root is missing');
+  assert.ok(applySeatBody.includes('\n\tnotifyNodeLaneSeatRevoked(previousLedger, seatAnchorLedger);'),
+    'applySeatGeometry must notify node-lane revocation after replacing the ledger');
+  // ArkUI onConsole 接入固定 marker 的撤销信号，且只复用原有 poll（不新增第二套刷新路径）。
+  assert.ok(nativeSource.includes("const NODE_LANE_INVALIDATED_MARKER: string = 'DSHM_NODE_LANE_INVALIDATED_V1';"),
+    'ArkUI must declare the fixed node-lane invalidation marker');
+  assert.match(nativeSource,
+    /\.onConsole\(\(event\?: OnConsoleEvent\): boolean => this\.directorySignal\(event\) \|\|\s*this\.storageSignalConsole\(event\) \|\| this\.nodeLaneInvalidatedSignal\(event\)\)/,
+    'onConsole must route the fixed node-lane invalidation marker to its handler');
+  const invalidatedSignal = methodBodyOf(nativeSource, 'private nodeLaneInvalidatedSignal(event?: OnConsoleEvent): boolean {');
+  assert.ok(invalidatedSignal.length > 0, 'nodeLaneInvalidatedSignal must stay extractable');
+  assert.ok(invalidatedSignal.includes('event.message.getMessage() !== NODE_LANE_INVALIDATED_MARKER'),
+    'nodeLaneInvalidatedSignal must only accept the fixed marker');
+  assert.ok(invalidatedSignal.includes('this.poll().catch((): void => {});'),
+    'nodeLaneInvalidatedSignal must reuse the original poll');
+  for (const forbidden of ['this.consume(', 'this.sendNodeGeometry(', 'this.reload(', 'this.controller.loadUrl(']) {
+    assert.equal(invalidatedSignal.includes(forbidden), false,
+      'nodeLaneInvalidatedSignal must not add a second refresh path: ' + forbidden);
+  }
+  const flushInvalidated = methodBodyOf(nativeSource, 'private flushNodeInvalidatedPoll(): void {');
+  assert.ok(flushInvalidated.length > 0, 'flushNodeInvalidatedPoll must stay extractable');
+  assert.ok(flushInvalidated.includes('this.clearNodeInvalidatedPending();') &&
+    flushInvalidated.includes('this.poll().catch((): void => {});'),
+  'busy-time coalesced invalidation must still reuse the original poll');
   // 核心 key 是 `${kind.length}:${kind}${id}`；末段 / 前缀变体会让同尾节点在不同会话 / 不同 kind 间串目标。
   assert.ok(!source.includes('canonicalSeatKey'),
     'wave7 must remove last-segment / prefix key canonicalisation');

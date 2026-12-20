@@ -11288,6 +11288,84 @@ const MAX_SEAT_RECT_COORD = 32768;
 let seatAnchorLedger = { mode: '', sessionId: '', version: '', anchors: [] };
 /** 空账本：占位常量，读侧只比较字段，不做原地修改。 */
 const EMPTY_ANCHOR_LEDGER = { mode: '', sessionId: '', version: '', anchors: [] };
+// 仅用于同一 node-lane 几何版本内对同一条已发布交互 seat 的撤销去重。
+let nodeLaneInvalidatedSession = '';
+let nodeLaneInvalidatedVersion = '';
+let nodeLaneInvalidatedKeys = new Set();
+// 安装时捕获原始 debug；提取函数做单测时该变量不存在，函数内用 typeof 回退并全程防护。
+let nodeLaneInvalidatedDebug = null;
+try {
+	if (typeof console !== 'undefined' && console !== null && typeof console.debug === 'function') {
+		nodeLaneInvalidatedDebug = console.debug.bind(console);
+	}
+} catch (error) { nodeLaneInvalidatedDebug = null; }
+
+/** node-lane 已发布交互锚点在同一几何版本内减少时，提示宿主按既有轮询重新对账；不承载任何数据或授权。 */
+function notifyNodeLaneSeatRevoked(previous, next) {
+	if (!previous || !next || previous.mode !== MODE_NODE_LANE) return;
+	// payload 失效时账本回落为空占位：仍视为上一 node-lane 账本在同一版本内整体撤销。
+	const cleared = next.mode === '' && next.version === '' && next.sessionId === ''
+		&& Array.isArray(next.anchors) && next.anchors.length === 0;
+	if (!cleared) {
+		if (next.mode !== MODE_NODE_LANE) return;
+		if (!next.version || next.version !== previous.version || !next.sessionId || next.sessionId !== previous.sessionId) return;
+	}
+	if (previous.anchors.length === 0) return;
+	// 同序 key 未变是稳态快照/推送的高频路径：不分配 Map 直接返回。
+	if (!cleared && next.anchors.length === previous.anchors.length) {
+		let sameKeys = true;
+		for (let i = 0; i < previous.anchors.length; i++) {
+			const before = previous.anchors[i];
+			const after = next.anchors[i];
+			if (!before || !after || typeof before.key !== 'string' || before.key !== after.key) {
+				sameKeys = false;
+				break;
+			}
+		}
+		if (sameKeys) return;
+	}
+	const remaining = new Map();
+	for (const row of previous.anchors) {
+		if (!row || typeof row.key !== 'string') continue;
+		remaining.set(row.key, (remaining.get(row.key) ?? 0) + 1);
+	}
+	if (!cleared) {
+		for (const row of next.anchors) {
+			if (!row || typeof row.key !== 'string') continue;
+			const count = remaining.get(row.key);
+			if (count === undefined) continue;
+			if (count <= 1) remaining.delete(row.key);
+			else remaining.set(row.key, count - 1);
+		}
+	}
+	if (remaining.size === 0) return;
+	const sessionId = cleared ? previous.sessionId : next.sessionId;
+	const version = cleared ? previous.version : next.version;
+	if (!sessionId || !version) return;
+	if (nodeLaneInvalidatedSession !== sessionId || nodeLaneInvalidatedVersion !== version) {
+		nodeLaneInvalidatedSession = sessionId;
+		nodeLaneInvalidatedVersion = version;
+		nodeLaneInvalidatedKeys = new Set();
+	}
+	let fresh = false;
+	for (const key of remaining.keys()) {
+		if (nodeLaneInvalidatedKeys.has(key)) continue;
+		nodeLaneInvalidatedKeys.add(key);
+		fresh = true;
+	}
+	if (!fresh) return;
+	let emit = null;
+	try {
+		if (typeof nodeLaneInvalidatedDebug === 'function') emit = nodeLaneInvalidatedDebug;
+		else if (typeof console !== 'undefined' && console !== null && typeof console.debug === 'function') {
+			emit = console.debug.bind(console);
+		}
+	} catch (error) { emit = null; }
+	if (emit === null) return;
+	try {
+		emit('DSHM_NODE_LANE_INVALIDATED_V1');
+	} catch (error) { /* 提示失败不影响已完成的撤销与生命周期 */ }
+}
 const ASSISTANT_RENDER_ROOT_ATTR = 'data-dshm-native-assistant-render';
 const ASSISTANT_RENDER_VISIBLE_ATTR = 'data-dshm-native-assistant-render-visible';
 const ASSISTANT_RENDER_ROOT_SELECTOR = '[' + ASSISTANT_RENDER_ROOT_ATTR + ']';
@@ -12700,6 +12778,7 @@ function writeLaneGeometry(node, rect) {
 }
 
 function applySeatGeometry(mode, laneRoot, laneSeats, index) {
+	const previousLedger = seatAnchorLedger;
 	const selectors = nodeSeatSelectorsForMode(mode);
 	const sessionId = typeof readSessionId === 'function' ? readSessionId() : '';
 	const root = selectors.length === 0 || typeof document === 'undefined' || document === null
@@ -12708,6 +12787,7 @@ function applySeatGeometry(mode, laneRoot, laneSeats, index) {
 	if (selectors.length === 0 || typeof document === 'undefined' || document === null || root === null) {
 		// 目标根缺失 / 失效：收回旧内联几何、可见标记依赖的几何属性与锚定账本缓存。
 		clearTrackedSeatGeometry();
+		if (mode === MODE_NODE_LANE) notifyNodeLaneSeatRevoked(previousLedger, seatAnchorLedger);
 		return 0;
 	}
 	// 读取失败（会话 / 形态不符、坏 JSON、空载荷）⇒ 本拍没有任何锚定，账本必须一起清空：
@@ -12761,6 +12841,7 @@ function applySeatGeometry(mode, laneRoot, laneSeats, index) {
 	}
 	seatAnchorLedger = payload === null ? EMPTY_ANCHOR_LEDGER
 		: { mode, sessionId: payload.sessionId, version: payload.version, anchors: anchored };
+	notifyNodeLaneSeatRevoked(previousLedger, seatAnchorLedger);
 	return nextNodes.size;
 }
 

@@ -159,8 +159,13 @@ export function judge(src) {
     need('B02', header.includes('Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)')
       && header.includes('.supportSvg2(true).draggable(false).accessibilityLevel(\'no\')'),
       '压缩行图标尺寸=bodySize / SVG / 无障碍屏蔽退化');
-    need('B02', count(compaction, "this.running() ? $r('app.color.desktop_chat_running_label')") === 2,
-      '压缩行运行态标题/摘要未取 desktop_chat_running_label');
+    need('B02', count(compaction, ".fontColor($r('app.color.desktop_chat_running_label'))") === 2
+      && header.includes(".fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)\n          .shaderStyle(this.titleShader())")
+      && header.includes(".fontColor($r('app.color.desktop_chat_running_label')).shaderStyle(this.summaryShader())")
+      && compaction.includes('private titleShader(): ShaderStyle {')
+      && compaction.includes('private summaryShader(): ShaderStyle {')
+      && count(header, 'if (this.running()) {') === 2,
+      '压缩行运行态标题/摘要未取 desktop_chat_running_label + titleShader/summaryShader 扫光');
     need('B02', compaction.includes("if (this.opening || this.running()) { return $r('app.string.status_running'); }")
       && compaction.includes('.accessibilityStateDescription(this.statusLabel())'),
       '压缩行运行态无障碍状态提示（status_running / accessibilityStateDescription）丢失');
@@ -250,8 +255,12 @@ const MUTANTS = [
   ['B02', '压缩行丢失 24px 高', (s) => ({ ...s, compaction: s.compaction.replaceAll(
     'height(this.bodySize + 10)', 'height(this.bodySize + 16)') })],
   ['B02', '压缩行运行态前景回退 font_tertiary', (s) => ({ ...s, compaction: s.compaction.replaceAll(
-    "this.running() ? $r('app.color.desktop_chat_running_label')",
-    "this.running() ? $r('sys.color.font_tertiary')") })],
+    ".fontColor($r('app.color.desktop_chat_running_label'))",
+    ".fontColor($r('sys.color.font_tertiary'))") })],
+  ['B02', '压缩行标题扫光丢失', (s) => ({ ...s, compaction: s.compaction.replace(
+    '.shaderStyle(this.titleShader())', '') })],
+  ['B02', '压缩行摘要扫光丢失', (s) => ({ ...s, compaction: s.compaction.replace(
+    '.shaderStyle(this.summaryShader())', '') })],
   ['B02', '压缩行回退 LoadingProgress', (s) => ({ ...s, compaction: s.compaction.replace(
     'Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)',
     'LoadingProgress().width(this.bodySize).height(this.bodySize)') })],
