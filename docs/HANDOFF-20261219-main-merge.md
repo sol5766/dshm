@@ -426,3 +426,10 @@
 - nativeLayout 通过 Typed OM 读取显式 px 高度，content-box 计入内距与描边，有效范围 20 到 64。缺失、不支持或 auto 时沿用旧算法。
 - dist/acceptance/20261220-r118/height-browser.mjs 以离线 Edge 加载原版 Button CSS，实测 md 与 sm 为 36、28，a25e10a1 投影为 22、20，新版恢复 36、28。兼容专项通过。
 - 核心单容器与 48 项宿主资源同步通过，47 项签名校验通过，7 项未检出 .codesign。三产品 debug 构建内核心哈希一致，为 72d61bef22751220。ArkTS 静态检查无错误有警告。未额外装机，未证实 ArkWeb 实机 Typed OM 及其他插件。插件接线仍为 172/174。
+
+## R119 插件表单尺寸与下拉菜单（2026-12-20）
+
+- 兼容镜像输入框、下拉框复用显式高度读取，保留 textarea 原算法。禁用输入移除额外半透明叠加。
+- 选值 A→B→A、禁用/只读/加载恢复，旧菜单失效，等价刷新保留，选项清空时移除悬停。
+- dist/acceptance/20261220-r119/fields-browser.mjs 以离线 Edge 对原版 fields.module.css 的 input 样式和使用同一类的测试 select 测得 34px/r12，旧投影 22/20，新版均 34，非真实设备。R54/R57 专项、核心单容器及 48 项同步、三产品 debug 通过，核心摘要 b44e81b6fba9a1cc，47 项签名通过，7 项未检出 .codesign，ArkTS 无错误有警告。
+- 未额外装机，172/174 未扩大，物理旋转及 PC 发布 Profile 仍跳过。

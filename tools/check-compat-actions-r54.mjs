@@ -633,7 +633,9 @@ function validateStatic(src, problems) {
     ['link', 'LinkContent'], ['retry', 'ErrorContent'], ['openOriginal', 'ErrorContent']]) {
     const body = sliceBetween(view, 'private ' + method + '() {', '\n  }');
     check(body.includes(".backgroundColor(this.controlFill('" + control + "'))") &&
-      body.includes("this.hoverControl('" + control + "', inside)") &&
+      body.includes(control === 'select' ?
+        "this.hoverControl('select', inside && this.slot.options.length > 0)" :
+        "this.hoverControl('" + control + "', inside)") &&
       body.includes('.stateEffect(false).hoverEffect(HoverEffect.None)') &&
       (control !== 'link' || body.includes('this.onLinkTouch(event.type)')),
     '[POINTER]', control + ' 缺交互状态绑定');
@@ -1236,6 +1238,7 @@ function testVisualHints(source, protocol) {
   const slots = source.slice(source.indexOf('export class CompatNodeSlot'), source.indexOf('@Component'));
   const methods = ['inlineItem', 'visualSize', 'visualHeight', 'visualRadius', 'visualPadding', 'visualInk',
     'buttonFontColor', 'buttonBorderColor', 'controlFill', 'rowPadding', 'fieldLimit', 'hoverControl',
+    'emit', 'selectedLabel', 'choiceItems',
     'ButtonContent', 'LinkContent', 'onLinkTouch', 'textSize', 'cardCorner']
     .map(name => extractMethod(source, 'private ' + name + '(')).join('\n');
   const attrs = {};
@@ -1362,6 +1365,82 @@ function testVisualHints(source, protocol) {
   render('button');
   assert.equal(attrs.backgroundColor, 'clear', 'tone change must not revive ghost hover or press');
   assert.equal(attrs.fontColor, idleInk);
+
+  // Replay real select slot updates: stale menus opened before A→B→A or editability toggles must die,
+  // equivalent refreshes keep fresh menus usable, and non-select editRevision stays untouched.
+  const selectView = new View();
+  const selectSlot = selectView.slot = new Slot();
+  const selectedEvents = [];
+  selectView.onNodeAction = (nodeId, type, value) => selectedEvents.push([nodeId, type, value]);
+  const choiceOptions = [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }];
+  const applySelect = (value, options, state = []) => {
+    const node = { id: 'sel', kind: 'select', parentId: '', value, options, state };
+    selectSlot.applyRow({ node, control: protocol.compatControlOf('select'), depth: 1, inCard: true,
+      cardFirst: true, label: 'Mode', description: '', cardId: 'card', cardLast: false });
+  };
+  applySelect('a', choiceOptions);
+  assert.equal(selectView.selectedLabel(), 'A');
+  const oldChoiceMenu = selectView.choiceItems();
+  applySelect('b', choiceOptions);
+  applySelect('a', choiceOptions);
+  oldChoiceMenu[1].action();
+  assert.equal(selectedEvents.length, 0, 'select A→B→A must reject stale menu callbacks');
+  assert.deepEqual(Array.from(selectView.choiceItems(), item => [item.label, item.selected]),
+    [['A', true], ['B', false]]);
+  selectView.choiceItems()[1].action();
+  assert.deepEqual(selectedEvents, [['sel', 'select', 'b']],
+    'fresh menu after A→B→A must still emit');
+  selectedEvents.length = 0;
+  const equivalentMenu = selectView.choiceItems();
+  applySelect('a', choiceOptions.map(item => ({ value: item.value, label: item.label })));
+  selectView.choiceItems()[1].action();
+  assert.deepEqual(selectedEvents, [['sel', 'select', 'b']],
+    'equivalent refresh must allow fresh menu selection');
+  selectedEvents.length = 0;
+  equivalentMenu[1].action();
+  assert.deepEqual(selectedEvents, [['sel', 'select', 'b']],
+    'menu opened before equivalent refresh must still emit');
+  for (const flag of ['disabled', 'readOnly', 'loading']) {
+    applySelect('a', choiceOptions);
+    selectedEvents.length = 0;
+    const staleMenu = selectView.choiceItems();
+    applySelect('a', choiceOptions, [flag]);
+    staleMenu[1].action();
+    assert.equal(selectedEvents.length, 0, flag + ' must reject stale menu callbacks');
+    applySelect('a', choiceOptions);
+    staleMenu[1].action();
+    assert.equal(selectedEvents.length, 0, flag + ' restore must keep old menu stale');
+    selectView.choiceItems()[1].action();
+    assert.deepEqual(selectedEvents, [['sel', 'select', 'b']],
+      flag + ' restore must allow fresh menu selection');
+  }
+  selectedEvents.length = 0;
+  applySelect('a', choiceOptions, ['disabled']);
+  const disabledMenu = selectView.choiceItems();
+  applySelect('a', choiceOptions);
+  disabledMenu[1].action();
+  assert.equal(selectedEvents.length, 0, 'restore must not revive a menu opened while disabled');
+  selectView.hoverControl('select', true);
+  assert.equal(selectSlot.hoveredControl, 'select');
+  assert.equal(selectView.controlFill('select'), 'app.color.desktop_surface_hover');
+  applySelect('a', undefined);
+  assert.equal(selectSlot.hoveredControl, '', 'clearing select options must clear stale hover');
+  assert.equal(selectView.controlFill('select'), 'app.color.desktop_surface_layer3');
+  const editSlot = new Slot();
+  const applyText = (value, state = []) => {
+    const node = { id: 'txt', kind: 'text-input', parentId: '', value, state };
+    editSlot.applyRow({ node, control: protocol.compatControlOf('text-input'), depth: 1, inCard: true,
+      cardFirst: true, label: 'Field', description: '', cardId: 'card', cardLast: false });
+  };
+  applyText('draft');
+  const textRevision = editSlot.editRevision;
+  applyText('draft');
+  for (const flag of ['disabled', 'readOnly', 'loading']) {
+    applyText('draft', [flag]);
+    applyText('draft');
+  }
+  assert.equal(editSlot.editRevision, textRevision,
+    'select invalidation must not bump non-select editRevision');
 }
 
 function testControlStates(source) {

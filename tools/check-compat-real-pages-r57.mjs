@@ -1780,10 +1780,20 @@ function testControlHeights(compatSrc, core, problems) {
     ['ThrowMap', 'button', 'button', {}, { boxSizing: 'border-box' }, () => { throw new Error('no typed om'); }, 33],
     ['ThrowGet', 'button', 'button', {}, { boxSizing: 'border-box' }, () => ({ get() { throw new Error('no height'); } }), 33],
     ['NonPx', 'a', 'link', { href: '#em' }, { boxSizing: 'border-box' }, mapOf({ unit: 'em', value: 36 }), 33],
-    ['Missing', 'button', 'button', {}, { boxSizing: 'border-box' }, null, 33]
+    ['Missing', 'button', 'button', {}, { boxSizing: 'border-box' }, null, 33],
+    ['InputBorder', 'input', 'text-input', { type: 'text', 'aria-label': 'InputBorder' }, { boxSizing: 'border-box' }, mapOf({ unit: 'px', value: 34 }), 34],
+    ['SelectBorder', 'select', 'select', { 'aria-label': 'SelectBorder' }, { boxSizing: 'border-box' }, mapOf({ unit: 'px', value: 34 }), 34],
+    ['InputContent', 'input', 'text-input', { type: 'text', 'aria-label': 'InputContent' }, { boxSizing: 'content-box' }, mapOf({ unit: 'px', value: 34 }), 48],
+    ['SelectContent', 'select', 'select', { 'aria-label': 'SelectContent' }, { boxSizing: 'content-box' }, mapOf({ unit: 'px', value: 34 }), 48],
+    ['InputAuto', 'input', 'text-input', { type: 'text', 'aria-label': 'InputAuto' }, { boxSizing: 'border-box' }, mapOf({ value: 'auto' }), 33],
+    ['SelectAuto', 'select', 'select', { 'aria-label': 'SelectAuto' }, { boxSizing: 'border-box' }, mapOf({ value: 'auto' }), 33],
+    ['Notes', 'textarea', 'textarea', { 'aria-label': 'Notes' }, { boxSizing: 'border-box' }, mapOf({ unit: 'px', value: 34 }), undefined]
   ];
   const children = cases.map(([label, tag, , attrs, style, map]) => {
-    const node = el(tag, tag === 'button' ? { type: 'button', ...attrs } : attrs, [label]);
+    const isField = tag === 'input' || tag === 'select' || tag === 'textarea';
+    const node = tag === 'select'
+      ? el(tag, attrs, [el('option', { value: 'one', selected: true }, ['One']), el('option', { value: 'two' }, ['Two'])])
+      : el(tag, tag === 'button' ? { type: 'button', ...attrs } : attrs, isField ? [] : [label]);
     node.style = { ...base, ...style };
     if (map !== null) node.computedStyleMap = map;
     return node;

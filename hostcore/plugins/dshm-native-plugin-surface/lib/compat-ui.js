@@ -554,7 +554,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const line = visualPx(css.lineHeight, 64) || Math.round(size * 1.25);
 			// A multiline editor uses the native three-line height when no safe intrinsic height is available.
 			if (kind !== 'textarea') {
-				const explicit = kind === 'button' || kind === 'link' ? explicitControlHeight(el, css) : 0;
+				const explicit = explicitControlHeight(el, css);
 				visual.height = explicit > 0 ? explicit : Math.max(20, Math.min(64, line + visualPx(css.paddingTop) + visualPx(css.paddingBottom)
 					+ visualPx(css.borderTopWidth) + visualPx(css.borderBottomWidth)));
 			}

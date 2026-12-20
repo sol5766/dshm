@@ -111,11 +111,15 @@ export class CompatNodeSlot {
     const nextDisabled: boolean = compatNodeHasState(node, 'disabled');
     const nextReadOnly: boolean = compatNodeHasState(node, 'readOnly');
     const nextLoading: boolean = compatNodeHasState(node, 'loading');
+    if (row.control === CompatControl.Select && (nextDisabled || nextReadOnly || nextLoading) && this.isEditable()) {
+      this.editRevision++;
+    }
     if (this.hoveredControl !== '' || this.linkPressed) {
       const changed: boolean = this.id !== node.id || this.kind !== node.kind ||
         this.control !== row.control || this.action !== nextAction ||
         this.visual?.tone !== node.visual?.tone ||
-        nextDisabled || nextReadOnly || nextLoading;
+        nextDisabled || nextReadOnly || nextLoading ||
+        (row.control === CompatControl.Select && (node.options?.length ?? 0) === 0);
       if (changed) {
         if (this.hoveredControl !== '') { this.hoveredControl = ''; }
         if (this.linkPressed) { this.linkPressed = false; }
@@ -318,6 +322,7 @@ export struct CompatNodeView {
     const options: CompatNodeOption[] = slot.options;
     const selectedValue: string = slot.textValue;
     const editable: boolean = slot.isEditable();
+    const revision: number = slot.editRevision;
     for (let i = 0; i < options.length; i++) {
       const option: CompatNodeOption = options[i];
       items.push({
@@ -328,6 +333,7 @@ export struct CompatNodeView {
         action: (): void => {
           // R109：槽位实例、可编辑性与 options 数组任一更新即视为菜单过期；数组变更会整组替换。
           if (this.slot !== slot || this.slot.options !== options || this.slot.textValue !== selectedValue ||
+            this.slot.editRevision !== revision ||
             !editable || !this.slot.isEditable() || option.disabled === true) {
             return;
           }
@@ -701,7 +707,7 @@ export struct CompatNodeView {
     .accessibilityText(this.slot.label)
     .accessibilityDescription(this.selectedLabel())
     .stateEffect(false).hoverEffect(HoverEffect.None)
-    .onHover((inside: boolean): void => { this.hoverControl('select', inside); })
+    .onHover((inside: boolean): void => { this.hoverControl('select', inside && this.slot.options.length > 0); })
     .focusBox(desktopFocusBox()).focusOnTouch(false)
     .onAreaChange((_previous: Area, area: Area): void => {
       const width: number = Number(area.width);
@@ -730,7 +736,6 @@ export struct CompatNodeView {
       .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : Math.min(120, this.slot.visual?.maxWidth ?? 120), maxWidth: this.fieldLimit(200) })
       .padding({ left: this.slot.visual?.pad ?? Sp.M, right: this.slot.visual?.pad ?? Sp.M, top: 0, bottom: 0 })
       .enabled(this.slot.isEditable())
-      .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)
       .focusBox(desktopFocusBox()).focusOnTouch(true)
       .accessibilityText(this.slot.label)
       .accessibilityDescription(this.slot.description)
