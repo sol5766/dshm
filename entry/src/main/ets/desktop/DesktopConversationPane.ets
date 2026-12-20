@@ -6964,6 +6964,7 @@ export struct DesktopConversationPane {
             }
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
               .colorFilter($r('app.color.desktop_surface_label_caption')).rotate({ angle: this.permissionMenuOpen ? 180 : 0 })
+              .animation({ duration: motionDuration(120, this.getUIContext().getHostContext()), curve: Curve.Ease })
               .draggable(false).accessibilityLevel('no')
           }
           .constraintSize({ minWidth: 0 })

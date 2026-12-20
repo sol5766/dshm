@@ -38,18 +38,30 @@ export struct DesktopModelPicker {
   @State private query: string = '';
   @State private groups: DesktopModelGroup[] = [];
   @State private highlighted: number = -1;
+  @State private hoverKey: string = '';
+  @State private focusKey: string = '';
+  @State private triggerHovered: boolean = false;
   @State private saving: boolean = false;
   private rows: ModelOption[] = [];
   private chooseVersion: number = 0;
   private keyboard: boolean = false;
   private focusTimer: number = -1;
+  private focusToken: number = 0;
   private readonly scroller: ListScroller = new ListScroller();
   /** 最近一次已播报的列表状态（空态 / 目录问题 / 团队失败），避免同一文案重复播报。 */
   private announcedState: string = '';
 
   aboutToDisappear(): void {
     this.chooseVersion++;
-    clearTimeout(this.focusTimer);
+    this.cancelFocusPending();
+  }
+
+  private cancelFocusPending(): void {
+    this.focusToken++;
+    if (this.focusTimer !== -1) {
+      clearTimeout(this.focusTimer);
+      this.focusTimer = -1;
+    }
   }
 
   private captionText(res: ResourceStr): string {
@@ -103,6 +115,7 @@ export struct DesktopModelPicker {
   private sessionChanged(): void {
     this.chooseVersion++;
     this.saving = false;
+    this.cancelFocusPending();
     this.close();
   }
 
@@ -176,6 +189,7 @@ export struct DesktopModelPicker {
   }
 
   private updateResults(query: string): void {
+    this.clearRowFeedback();
     this.query = this.canSearch() ? query : '';
     this.groups = desktopFilterModelGroups(this.catalog?.groups ?? [], this.query);
     this.rows = this.groups.flatMap((group: DesktopModelGroup): ModelOption[] => group.models);
@@ -186,6 +200,8 @@ export struct DesktopModelPicker {
 
   private show(keyboard: boolean): void {
     if (this.opened) { this.close(keyboard); return; }
+    this.cancelFocusPending();
+    this.clearRowFeedback();
     this.keyboard = keyboard;
     this.pane = this.selectedModel() === undefined ? 'models' : 'root';
     if (this.pane === 'models') { this.updateResults(''); }
@@ -195,19 +211,36 @@ export struct DesktopModelPicker {
   }
 
   private close(restoreFocus: boolean = false): void {
-    clearTimeout(this.focusTimer);
+    const wasOpened = this.opened;
+    this.clearRowFeedback();
     this.opened = false;
     this.syncAnnouncement();
-    if (restoreFocus) { this.focusAfterRender('trigger'); }
+    if (!wasOpened) { return; }
+    this.cancelFocusPending();
+    if (restoreFocus) { this.focusAfterRender('trigger', true); }
   }
 
-  private focusAfterRender(part: string): void {
-    clearTimeout(this.focusTimer);
+  private focusAfterRender(part: string, restoreTrigger: boolean = false): void {
+    this.cancelFocusPending();
+    const token = this.focusToken;
+    const session = this.sessionId;
+    const pane = this.pane;
+    const opened = this.opened;
     const id = this.pickerKey(part);
-    this.focusTimer = setTimeout((): void => { this.getUIContext().getFocusController().requestFocus(id); }, 30);
+    this.focusTimer = setTimeout((): void => {
+      this.focusTimer = -1;
+      if (token !== this.focusToken) { return; }
+      if (this.sessionId !== session) { return; }
+      if (this.opened !== opened) { return; }
+      if (restoreTrigger ? opened : this.pane !== pane) { return; }
+      try {
+        this.getUIContext().getFocusController().requestFocus(id);
+      } catch (_) {}
+    }, 30);
   }
 
   private drill(pane: string): void {
+    this.clearRowFeedback();
     this.pane = pane;
     if (pane === 'models') { this.updateResults(''); }
     this.syncAnnouncement();
@@ -221,7 +254,10 @@ export struct DesktopModelPicker {
     this.focusAfterRender(part);
   }
 
-  private rowPart(row?: ModelOption): string { return row === undefined ? 'back' : `row-${row.provider}-${row.modelId}`; }
+  private rowPart(row?: ModelOption): string {
+    return row === undefined ? 'back' :
+      `row-${row.provider.length}-${row.provider}-${row.modelId.length}-${row.modelId}`;
+  }
 
   private indexOfRow(row: ModelOption): number {
     return this.rows.findIndex((candidate: ModelOption): boolean =>
@@ -230,8 +266,34 @@ export struct DesktopModelPicker {
 
   private isHighlighted(row: ModelOption): boolean {
     const active = this.rows[this.highlighted];
-    return active?.provider === row.provider && active?.modelId === row.modelId;
+    return active !== undefined && active.provider === row.provider && active.modelId === row.modelId;
   }
+
+  private clearRowFeedback(): void {
+    this.hoverKey = '';
+    this.focusKey = '';
+  }
+
+  private rowActive(key: string): boolean {
+    if (this.saving || this.busy) { return false; }
+    return this.hoverKey === key || this.focusKey === key;
+  }
+
+  private updateHover(key: string, hovered: boolean): void {
+    if (this.saving || this.busy) { return; }
+    if (hovered) {
+      this.hoverTransition((): void => { this.hoverKey = key; });
+    } else if (this.hoverKey === key) {
+      this.hoverTransition((): void => { this.hoverKey = ''; });
+    }
+  }
+
+  private updateFocus(key: string, focused: boolean): void {
+    if (focused) { this.focusKey = key; }
+    else if (this.focusKey === key) { this.focusKey = ''; }
+  }
+
+  private effortKey(id: string): string { return 'effort-' + (id || 'default'); }
 
   /** Hover paint eases over 100ms so the row highlight does not jump on pointer entry. */
   private hoverTransition(update: () => void): void {
@@ -331,8 +393,12 @@ export struct DesktopModelPicker {
         Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
       }.width('100%')
     }.key(this.pickerKey(id + '-entry')).width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
+      .backgroundColor(this.rowActive('drill-' + id) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .focusable(true).defaultFocus(id === 'models').enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())
-      .onClick((): void => { this.drill(id); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
+      .onClick((): void => { this.drill(id); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
+      .onHover((hovered: boolean): void => { this.updateHover('drill-' + id, hovered); })
+      .onFocus((): void => { this.updateFocus('drill-' + id, true); })
+      .onBlur((): void => { this.updateFocus('drill-' + id, false); })
   }
 
   @Builder
@@ -366,17 +432,22 @@ export struct DesktopModelPicker {
         this.Badge(row)
         Blank()
         if (desktopModelMatches(row, this.selection)) {
-          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
+            .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
         }
       }.width('100%')
     }.key(this.pickerKey(this.rowPart(row))).width('100%').height(34).borderRadius(Radius.M).padding({ left: 7, right: 7 })
-      .backgroundColor(this.isHighlighted(row) ? $r('app.color.workspace_selection') : Color.Transparent)
+      .backgroundColor(!this.saving && !this.busy && this.isHighlighted(row) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilitySelected(desktopModelMatches(row, this.selection)).enabled(!this.saving && !this.busy)
       .focusOnTouch(false).focusBox(desktopFocusBox())
       .onHover((hovered: boolean): void => {
-        if (hovered) { this.hoverTransition((): void => { this.highlighted = this.indexOfRow(row); }); }
+        if (!hovered || this.saving || this.busy) { return; }
+        this.highlighted = this.indexOfRow(row);
       })
-      .onFocus((): void => { if (!this.canSearch()) { this.highlighted = this.indexOfRow(row); } })
+      .onFocus((): void => {
+        if (this.saving || this.busy) { return; }
+        this.highlighted = this.indexOfRow(row);
+      })
       .onClick((): void => { this.chooseModel(row); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
   }
 
@@ -406,11 +477,17 @@ export struct DesktopModelPicker {
           .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))
         if (this.query) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Image($r('app.media.dsh_dock_close')).width(12).height(12).accessibilityLevel('no')
-          }.key(this.pickerKey('clear')).width(24).height(24).padding(0)
+            Image($r('app.media.dsh_dock_close')).width(12).height(12)
+              .colorFilter($r('app.color.desktop_surface_label_secondary')).accessibilityLevel('no')
+          }.key(this.pickerKey('clear')).width(24).height(24).padding(0).borderRadius(Radius.PILL)
+            .backgroundColor(this.rowActive('search-clear') ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .enabled(!this.saving && !this.busy)
             .accessibilityText($r('app.string.desktop_chat_model_search_clear'))
             .focusOnTouch(false).focusBox(desktopFocusBox())
-            .onClick((): void => { this.updateResults(''); this.focusAfterRender('search'); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.updateResults(''); this.focusAfterRender('search'); }).hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.updateHover('search-clear', hovered); })
+            .onFocus((): void => { this.updateFocus('search-clear', true); })
+            .onBlur((): void => { this.updateFocus('search-clear', false); })
         }
       }.width('100%')
     }
@@ -455,14 +532,19 @@ export struct DesktopModelPicker {
       Row({ space: 6 }) {
         Text(label).fontSize(Fs.COMPACT).lineHeight(18).layoutWeight(1).fontColor($r('sys.color.font_primary'))
         if ((this.selection?.effort || this.selectedModel()?.defaultEffort || '') === id) {
-          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
+            .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
         }
       }.width('100%')
     }.key(this.pickerKey('effort-' + (id || 'default'))).width('100%').height(34).borderRadius(Radius.M)
       .padding({ left: 7, right: 7, top: 5, bottom: 5 })
+      .backgroundColor(this.rowActive(this.effortKey(id)) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilitySelected((this.selection?.effort || this.selectedModel()?.defaultEffort || '') === id)
       .enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())
-      .onClick((): void => { this.chooseEffort(id); }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
+      .onClick((): void => { this.chooseEffort(id); }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
+      .onHover((hovered: boolean): void => { this.updateHover(this.effortKey(id), hovered); })
+      .onFocus((): void => { this.updateFocus(this.effortKey(id), true); })
+      .onBlur((): void => { this.updateFocus(this.effortKey(id), false); })
   }
 
   @Builder
@@ -529,23 +611,26 @@ export struct DesktopModelPicker {
           // `.trigger` 行高 20px（ModelSelect.module.css:29），13/20/400。
           Text(this.modelCaption()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: 360 })
+            .fontColor($r('app.color.desktop_surface_label_secondary')).constraintSize({ maxWidth: 360 })
           if (this.triggerEffortCaption()) {
             Text(this.triggerEffortCaption()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
-              .maxLines(1).fontColor($r('sys.color.font_tertiary'))
+              .maxLines(1).fontColor($r('app.color.desktop_surface_label_caption'))
           }
           if (this.saving) { LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')) }
           else {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_surface_label_caption'))
               .rotate({ angle: this.opened ? 180 : 0 }).accessibilityLevel('no')
+              .animation({ duration: motionDuration(120, this.getUIContext().getHostContext()), curve: Curve.Ease })
           }
         }
       }
     }.key(this.pickerKey('trigger')).size(this.triggerSize())
       .padding({ left: 8, right: 4 }).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilityText(this.triggerAccessibilityText())
-      .backgroundColor(this.opened ? $r('app.color.workspace_selection') : Color.Transparent)
+      .backgroundColor(this.triggerHovered && (!this.busy || this.opened) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .enabled(!this.busy || this.opened).accessibilitySelected(this.opened)
+      .onHover((hovered: boolean): void => { this.triggerHovered = hovered && (!this.busy || this.opened); })
       .onClick((): void => { this.show(false); })
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type === KeyType.Down && (event.keyCode === KeyCode.KEYCODE_ENTER ||
@@ -558,7 +643,7 @@ export struct DesktopModelPicker {
       .bindPopup(this.opened, { builder: this.Popup(), placement: this.placement, focusable: true, mask: false,
         enableArrow: false, radius: DESKTOP_MENU_RADIUS,
         systemMaterial: desktopMenuOptions(this.placement).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible) { this.opened = false; } } }).hoverEffect(HoverEffect.Auto)
+        onStateChange: (event): void => { if (!event.isVisible && this.opened) { this.close(); } } }).hoverEffect(HoverEffect.None)
   }
 
   /** ModelSelect.module.css:144-154 `.error`：gap6 / margin-bottom 3 / pad 6 7 / r12 / interactive-bg-hover-danger 底 / 11-16。 */

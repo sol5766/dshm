@@ -1066,7 +1066,9 @@ const DATA = {
       "anchor": ".key(this.pickerKey('clear'))",
       "count": 1,
       "kind": "icon",
-      "radius": []
+      "radius": [
+        "chain:Radius.PILL"
+      ]
     },
     {
       "id": "entry-DesktopPluginSettings-icon-27",
