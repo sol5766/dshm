@@ -4104,6 +4104,8 @@ export struct DesktopNativePluginSurface {
    * · input-overlay：收回已上报的 dock 高度，并把第三方槽探测复位为 false。
    */
   private revokeComposerProjection(): void {
+    this.inputOverlayAnchorLatestOps?.clear();
+    this.inputOverlayAnchorPendingRetries?.clear();
     const seatsMode: boolean = desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS;
     if (seatsMode) {
       this.composerSeatRectsInjectionToken++;
@@ -4124,15 +4126,7 @@ export struct DesktopNativePluginSurface {
   }
 
   private inputOverlayAnchorChanged(): void {
-    if (!this.alive || !this.readyDoc || !this.inputOverlayMode() || this.inputOverlayAnchor.length === 0) { return; }
-    const run: number = this.revision;
-    const epoch: number = this.documentEpoch;
-    const script: string = `(function(){try{if(window!==window.top||window.location.origin!==${JSON.stringify(this.origin)})return false;` +
-      `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;return !!api&&api.mode==="input-overlay"&&` +
-      `typeof api.setAnchor==="function"&&api.setAnchor(${this.inputOverlayAnchor})}catch(err){return false}})()`;
-    this.controller.runJavaScript(script).then((_result: string): void => {
-      if (!this.current(run, epoch)) { return; }
-    }).catch((): void => {});
+    this.pushInputOverlaySideAnchor(this.inputOverlayAnchor, 'setAnchor');
   }
 
   /**
@@ -4144,28 +4138,103 @@ export struct DesktopNativePluginSurface {
    */
   private pushInputOverlaySideAnchor(anchorJson: string, method: string): void {
     if (!this.alive || !this.readyDoc || !this.inputOverlayMode()) { return; }
+    this.sendInputOverlayAnchor(anchorJson, method, 0);
+  }
+
+  private sendInputOverlayAnchor(anchorJson: string, method: string, retriesUsed: number): void {
+    if (method !== 'setAnchor' && method !== 'setInputRightAnchor' && method !== 'setInputLeftAnchor') { return; }
+    this.inputOverlayAnchorPendingRetries.delete(method);
+    const serial: number = ++this.inputOverlayAnchorOpSequence;
+    this.inputOverlayAnchorLatestOps.set(method, serial);
+    if (!this.alive || !this.readyDoc || !this.inputOverlayMode()) { return; }
+    const session: string = this.sessionId;
+    if (session.trim().length === 0) { return; }
     let documentUrl: string = '';
     try { documentUrl = this.controller.getUrl(); } catch (_) { return; }
     if (!this.acceptDocument(documentUrl)) { return; }
-    const rect: Object | undefined = parseJson(anchorJson);
-    const x: number = getNumber(rect, 'x') ?? Number.NaN;
-    const y: number = getNumber(rect, 'y') ?? Number.NaN;
-    const width: number = getNumber(rect, 'width') ?? 0;
-    const height: number = getNumber(rect, 'height') ?? 0;
-    const valid: boolean = anchorJson.length <= 8192 && Number.isFinite(x) && Number.isFinite(y) &&
-      Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 &&
-      Math.abs(x) <= 16384 && Math.abs(y) <= 16384;
-    const payload: string = valid ? anchorJson : 'null';
+    const payload: string = this.inputOverlayAnchorPayload(anchorJson);
+    if (payload === 'null' && method === 'setAnchor') { return; }
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
-    const script: string = `(function(){try{if(window!==window.top||window.location.origin!==${JSON.stringify(this.origin)}||` +
+    const script: string = this.inputOverlayAnchorScript(documentUrl, method, payload);
+    try {
+      this.controller.runJavaScript(script).then((result: string): void => {
+        if (result !== 'true') {
+          this.noteInputOverlayAnchorFailure(method, serial, run, epoch, session, retriesUsed);
+        }
+      }).catch((): void => {
+        this.noteInputOverlayAnchorFailure(method, serial, run, epoch, session, retriesUsed);
+      });
+    } catch (_) {
+      this.noteInputOverlayAnchorFailure(method, serial, run, epoch, session, retriesUsed);
+    }
+  }
+
+  private inputOverlayAnchorPayload(anchorJson: string): string {
+    if (anchorJson.length > 0 && anchorJson.length <= 8192) {
+      const rect: Object | undefined = parseJson(anchorJson);
+      const x: number = getNumber(rect, 'x') ?? Number.NaN;
+      const y: number = getNumber(rect, 'y') ?? Number.NaN;
+      const width: number = getNumber(rect, 'width') ?? Number.NaN;
+      const height: number = getNumber(rect, 'height') ?? Number.NaN;
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(width) && Number.isFinite(height) &&
+        Math.abs(x) <= 16384 && Math.abs(y) <= 16384 &&
+        width > 0 && width <= 16384 && height > 0 && height <= 16384) {
+        const normalized: DesktopNativeOverlayRect = { x: x, y: y, width: width, height: height };
+        return JSON.stringify(normalized);
+      }
+    }
+    return 'null';
+  }
+
+  private inputOverlayAnchorOpSequence: number = 0;
+  private inputOverlayAnchorLatestOps: Map<string, number> = new Map<string, number>();
+  private inputOverlayAnchorPendingRetries: Map<string, number> = new Map<string, number>();
+
+  private inputOverlayAnchorScript(documentUrl: string, method: string, payload: string): string {
+    let call: string = '';
+    if (method === 'setAnchor' || method === 'setInputRightAnchor' || method === 'setInputLeftAnchor') {
+      const invoke: string = `api.${method}`;
+      call = payload === 'null'
+        ? `if(typeof ${invoke}!=="function")return false;${invoke}(null);return true;`
+        : `return typeof ${invoke}==="function"&&${invoke}(${payload})===true;`;
+    }
+    return `(function(){try{if(window!==window.top||window.location.origin!==${JSON.stringify(this.origin)}||` +
       `window.location.href!==${JSON.stringify(documentUrl)})return false;` +
-      `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;return !!api&&api.mode==="input-overlay"&&` +
-      `api.sessionId===${JSON.stringify(this.sessionId)}&&` +
-      `typeof api.${method}==="function"&&api.${method}(${payload})}catch(err){return false}})()`;
-    this.controller.runJavaScript(script).then((_result: string): void => {
-      if (!this.current(run, epoch)) { return; }
-    }).catch((): void => {});
+      `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;` +
+      `if(!api||api.mode!=="input-overlay"||!(api.sessionId===${JSON.stringify(this.sessionId)}))return false;` +
+      call + `}catch(err){return false}})()`;
+  }
+
+  private noteInputOverlayAnchorFailure(method: string, serial: number, run: number, epoch: number,
+    session: string, retriesUsed: number): void {
+    if (!this.current(run, epoch) || this.sessionId !== session ||
+      this.inputOverlayAnchorLatestOps.get(method) !== serial) { return; }
+    if (retriesUsed < 2) {
+      this.inputOverlayAnchorPendingRetries.set(method, retriesUsed);
+    }
+  }
+
+  private retryInputOverlayAnchors(): void {
+    if (!this.alive || !this.readyDoc || !this.inputOverlayMode()) { return; }
+    if (this.inputOverlayAnchorPendingRetries.size === 0) { return; }
+    const methods: string[] = ['setAnchor', 'setInputRightAnchor', 'setInputLeftAnchor'];
+    for (let i = 0; i < methods.length; i++) {
+      const method: string = methods[i];
+      const pending: number | undefined = this.inputOverlayAnchorPendingRetries.get(method);
+      if (pending === undefined) { continue; }
+      if (pending >= 2) {
+        this.inputOverlayAnchorPendingRetries.delete(method);
+        continue;
+      }
+      let currentAnchor: string = this.inputOverlayLeftAnchor;
+      if (method === 'setAnchor') {
+        currentAnchor = this.inputOverlayAnchor;
+      } else if (method === 'setInputRightAnchor') {
+        currentAnchor = this.inputOverlayRightAnchor;
+      }
+      this.sendInputOverlayAnchor(currentAnchor, method, pending + 1);
+    }
   }
 
   /** 新文档落地后强制推一次几何：去重标记属于上一份文档，必须重置。 */
@@ -5822,6 +5891,8 @@ export struct DesktopNativePluginSurface {
     this.stop();
     this.documentEpoch++;
     this.revision++;
+    this.inputOverlayAnchorLatestOps?.clear();
+    this.inputOverlayAnchorPendingRetries?.clear();
     this.composerSeatRectsInjected = '';
     this.composerSeatIds = '';
     this.busy = false;
@@ -6252,8 +6323,10 @@ export struct DesktopNativePluginSurface {
     const nodeGeometry: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE &&
       this.nodeRects.length > 0 && this.nodeGeometry.length > 0 ?
       `if(window.location.origin===${overlayHostOrigin})globalThis.__DSHM_NATIVE_PLUGIN_NODE_GEOMETRY__ = ${this.nodeGeometry};` : '';
-    const inputOverlayAnchor: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY && this.inputOverlayAnchor.length > 0 ?
-      `if(window.location.origin===${overlayHostOrigin})globalThis.__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_ANCHOR__ = ${this.inputOverlayAnchor};` : '';
+    const inputOverlayAnchorValue: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY &&
+      this.sessionId.trim().length > 0 ? this.inputOverlayAnchorPayload(this.inputOverlayAnchor) : 'null';
+    const inputOverlayAnchor: string = inputOverlayAnchorValue !== 'null' ?
+      `if(window.location.origin===${overlayHostOrigin})globalThis.__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_ANCHOR__ = ${inputOverlayAnchorValue};` : '';
     const inputOverlayState: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY && this.inputOverlayState.length > 0 ?
       `if(window.location.origin===${overlayHostOrigin})globalThis.__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_STATE__ = ${this.inputOverlayState};` : '';
     const fileTarget: string = this.fileViewerMode() && this.fileTargetJson.length > 0 ?
@@ -7484,6 +7557,7 @@ export struct DesktopNativePluginSurface {
     if (this.inputOverlayMode()) {
       this.sendInputOverlayStateIfNeeded();
       const snapshotSessionMatch: boolean = this.sessionId.length > 0 && snapshot.sessionId === this.sessionId;
+      if (snapshotSessionMatch) { this.retryInputOverlayAnchors(); }
       // 探测不依赖输入浮层是否 ready（没有 overlay 控件也完全可能有模型 / 权限槽贡献）。
       this.publishComposerSeatProbe(snapshotSessionMatch && snapshot.composerSeatContribution);
       this.publishHeroFrameProbe(snapshotSessionMatch && snapshot.heroFrameContribution);

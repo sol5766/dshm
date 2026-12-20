@@ -16,7 +16,7 @@ function extract(source, name) {
   return source.slice(start, end + 4).replace(/^  private /, '  ');
 }
 function defaults(source) {
-  const out = {}, re = /^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*private[ \t]+(\w+)[ \t]*:[^=;]+=[ \t]*([^;]+);/gm;
+  const out = {}, re = /^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*private[ \t]+(?:readonly[ \t]+)?(\w+)[ \t]*(?::[^=;]+)?=[ \t]*([^;]+);/gm;
   for (const match of source.matchAll(re)) {
     const value = match[2].trim();
     if (/^-?\d+(?:\.\d+)?$/.test(value)) out[match[1]] = Number(value);
@@ -36,8 +36,43 @@ function controller(behaviors = []) {
     state.jobs.push(job); job.promise = promise; return promise;
   } }; return state;
 }
+function pageController(options = {}) {
+  const page = Object.assign({ origin: 'https://host', href: 'https://host/app', sessionId: 's1',
+    mode: 'input-overlay', controllerUrl: undefined, behaviors: [], methods: {} }, options);
+  if (!Array.isArray(page.behaviors)) page.behaviors = [];
+  const state = { requests: [], jobs: [], apiCalls: [], results: [] };
+  const api = { mode: page.mode, sessionId: page.sessionId };
+  for (const name of ['setAnchor', 'setInputLeftAnchor', 'setInputRightAnchor']) {
+    api[name] = value => {
+      state.apiCalls.push({ name: name, value: value });
+      const custom = page.methods[name];
+      if (typeof custom === 'function') return custom(value);
+      if (name === 'setInputLeftAnchor' || name === 'setInputRightAnchor') return value !== null;
+      return true;
+    };
+  }
+  const win = { location: { origin: page.origin, href: page.href } };
+  win.top = win; win.self = win; win.window = win;
+  const sandbox = { window: win, location: win.location, __DSHM_NATIVE_PLUGIN_SURFACE__: api };
+  state.obj = { getUrl: () => page.controllerUrl === undefined ? page.href : page.controllerUrl, runJavaScript(script) {
+    state.requests.push(script);
+    const mode = page.behaviors.length > 0 ? page.behaviors.shift() : 'evaluate';
+    if (mode === 'throw') throw new Error('sync-boom'); if (mode === 'reject') return Promise.reject(new Error('async-boom'));
+    if (mode === 'true' || mode === 'false') return Promise.resolve(mode);
+    if (mode === 'pending') {
+      const job = {}, promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
+      state.jobs.push(job); job.promise = promise; return promise;
+    }
+    const value = runInNewContext(script, sandbox, { timeout: 1000 });
+    state.results.push(value);
+    return Promise.resolve(value === true ? 'true' : 'false');
+  } };
+  return state;
+}
 function compile(source) {
-  const names = ['composerSeatsAssignment', 'composerSeatRectsChanged', 'refreshComposerSeatHitRects', 'revokeComposerProjection', 'sendInputOverlayStateIfNeeded', 'current'];
+  const names = ['composerSeatsAssignment', 'composerSeatRectsChanged', 'refreshComposerSeatHitRects', 'revokeComposerProjection',
+    'sendInputOverlayStateIfNeeded', 'inputOverlayAnchorChanged', 'pushInputOverlaySideAnchor', 'inputOverlayLeftAnchorChanged',
+    'inputOverlayRightAnchorChanged', 'retryInputOverlayAnchors', 'current'];
   const bodies = new Map();
   for (let i = 0; i < names.length; i++) {
     if (bodies.has(names[i])) continue;
@@ -84,7 +119,15 @@ export async function checkComposerInjection(source) {
   assert.ok(source.length > 0, 'DesktopNativePluginSurface 源码为空');
   const { Surface, stats } = compile(source);
   const fields = defaults(source);
-  const init = overrides => make(Surface, fields, overrides);
+  const freshFields = () => {
+    const out = {};
+    for (const key of Object.keys(fields)) {
+      const value = fields[key];
+      out[key] = value instanceof Map ? new Map(value) : Array.isArray(value) ? value.slice() : value;
+    }
+    return out;
+  };
+  const init = overrides => make(Surface, freshFields(), overrides);
   const seat = 'conversation.composer';
   const state = draft => JSON.stringify({ sessionId: 's1', draft, draftRev: 1, busy: false });
   {
@@ -169,5 +212,177 @@ export async function checkComposerInjection(source) {
     host.sendInputOverlayStateIfNeeded(); assert.equal(c.requests.length, 1, '输入状态同步异常首轮');
     assert.equal(host.inputOverlayStateSending, false, '同步异常须释放发送状态');
     host.sendInputOverlayStateIfNeeded(); assert.equal(c.requests.length, 2, '输入状态同步异常后须可重发');
+  }
+  const anchorObj = value => {
+    assert.ok(value !== null && typeof value === 'object' && !Array.isArray(value), '锚点载荷须为对象');
+    assert.deepEqual(Object.keys(value).sort(), ['height', 'width', 'x', 'y'], '锚点载荷仅四个数值字段');
+    for (const key of ['x', 'y', 'width', 'height']) assert.equal(typeof value[key], 'number', '锚点字段须为数值: ' + key);
+    return { ...value };
+  };
+  const cardAnchor = JSON.stringify({ x: 10, y: 20, width: 100, height: 40 });
+  const leftAnchor = JSON.stringify({ x: 1, y: 2, width: 30, height: 40 });
+  const rightAnchor = JSON.stringify({ x: 5, y: 6, width: 7, height: 8 });
+  const overlayInit = (c, extra = {}) => init(Object.assign({ controller: c.obj, mode: 'input-overlay',
+    sessionId: 's1', origin: 'https://host' }, extra));
+  {
+    const c = pageController();
+    const { host } = overlayInit(c, { inputOverlayAnchor: cardAnchor, inputOverlayLeftAnchor: leftAnchor,
+      inputOverlayRightAnchor: rightAnchor });
+    host.inputOverlayAnchorChanged(); await flush();
+    assert.equal(c.requests.length, 1, '整卡合法锚点须推一次');
+    assert.equal(c.apiCalls.length, 1); assert.equal(c.apiCalls[0].name, 'setAnchor');
+    assert.deepEqual(anchorObj(c.apiCalls[0].value), { x: 10, y: 20, width: 100, height: 40 });
+    host.inputOverlayLeftAnchorChanged(); await flush();
+    assert.equal(c.apiCalls.length, 2); assert.equal(c.apiCalls[1].name, 'setInputLeftAnchor');
+    assert.deepEqual(anchorObj(c.apiCalls[1].value), { x: 1, y: 2, width: 30, height: 40 });
+    host.inputOverlayRightAnchorChanged(); await flush();
+    assert.equal(c.apiCalls.length, 3); assert.equal(c.apiCalls[2].name, 'setInputRightAnchor');
+    assert.deepEqual(anchorObj(c.apiCalls[2].value), { x: 5, y: 6, width: 7, height: 8 });
+    assert.equal(c.requests.length, 3);
+  }
+  for (const row of [
+    ['inputOverlayAnchorChanged', { inputOverlayAnchor: cardAnchor }],
+    ['inputOverlayLeftAnchorChanged', { inputOverlayLeftAnchor: leftAnchor }],
+    ['inputOverlayRightAnchorChanged', { inputOverlayRightAnchor: rightAnchor }]
+  ]) {
+    for (const options of [{ href: 'https://host/other', controllerUrl: 'https://host/app' }, { sessionId: 's2' }]) {
+      const c = pageController(options);
+      const { host } = overlayInit(c, row[1]);
+      host[row[0]](); await flush();
+      assert.equal(c.apiCalls.length, 0, `同源异 URL / 异会话必须拒绝执行 ${row[0]}`);
+    }
+  }
+  const invalidAnchors = ['', '{', 'null', '[]', '{}', '{"x":10,"y":20,"width":100}',
+    '{"x":"10","y":20,"width":100,"height":40}', '{"x":10,"y":20,"width":0,"height":40}',
+    '{"x":10,"y":20,"width":100,"height":-1}', cardAnchor.padEnd(8193, ' '),
+    '{"x":10,"y":20,"width":16385,"height":40}', '{"x":10,"y":20,"width":100,"height":16385}'];
+  for (const bad of invalidAnchors) {
+    const cCard = pageController();
+    const { host: cardHost } = overlayInit(cCard, { inputOverlayAnchor: bad });
+    cardHost.inputOverlayAnchorChanged(); await flush();
+    assert.equal(cCard.requests.length, 0, '非法整卡锚点不得发送');
+    for (const side of [['inputOverlayLeftAnchorChanged', 'setInputLeftAnchor', 'inputOverlayLeftAnchor'],
+      ['inputOverlayRightAnchorChanged', 'setInputRightAnchor', 'inputOverlayRightAnchor']]) {
+      const c = pageController();
+      const { host } = overlayInit(c, { [side[2]]: bad });
+      host[side[0]](); await flush();
+      assert.equal(c.requests.length, 1, '非法侧槽仍须发送 null 收回');
+      assert.equal(c.apiCalls.length, 1); assert.equal(c.apiCalls[0].name, side[1]);
+      assert.equal(c.apiCalls[0].value, null, '非法侧槽必须下发 null');
+      assert.equal(c.results[0], true, '页面侧 null 收回底层返回 false，注入脚本按成功返回 true');
+      host.retryInputOverlayAnchors(); await flush();
+      assert.equal(c.requests.length, 1, 'null 收回返回 false 仍算成功，不得重试');
+    }
+  }
+  for (const row of [
+    ['inputOverlayAnchorChanged', { inputOverlayAnchor: JSON.stringify({ x: 10, y: 20, width: 100, height: 40, extra: 9 }) }, 'setAnchor'],
+    ['inputOverlayLeftAnchorChanged', { inputOverlayLeftAnchor: JSON.stringify({ x: 1, y: 2, width: 30, height: 40, extra: 9 }) }, 'setInputLeftAnchor'],
+    ['inputOverlayRightAnchorChanged', { inputOverlayRightAnchor: JSON.stringify({ x: 5, y: 6, width: 7, height: 8, extra: 9 }) }, 'setInputRightAnchor']
+  ]) {
+    const c = pageController();
+    const { host } = overlayInit(c, row[1]);
+    host[row[0]](); await flush();
+    const call = c.apiCalls[0];
+    if (call !== undefined && call.value !== null) {
+      anchorObj(call.value); assert.equal(call.name, row[2]);
+    } else if (row[2] === 'setAnchor') {
+      assert.equal(c.requests.length, 0, '非法整卡含多余字段不得发送');
+    } else {
+      assert.equal(c.requests.length, 1, '非法侧槽含多余字段须发送 null');
+      assert.equal(c.apiCalls.length, 1); assert.equal(call.value, null);
+    }
+  }
+  for (const target of [
+    ['inputOverlayAnchorChanged', { inputOverlayAnchor: cardAnchor }],
+    ['inputOverlayLeftAnchorChanged', { inputOverlayLeftAnchor: leftAnchor }],
+    ['inputOverlayRightAnchorChanged', { inputOverlayRightAnchor: rightAnchor }]
+  ]) {
+    for (const mode of ['false', 'reject', 'throw']) {
+      const c = pageController({ behaviors: [mode, mode, mode] });
+      const { host } = overlayInit(c, target[1]);
+      host[target[0]](); await flush();
+      assert.equal(c.requests.length, 1, `${target[0]} ${mode} 首轮`);
+      host.retryInputOverlayAnchors(); await flush();
+      assert.equal(c.requests.length, 2, `${target[0]} ${mode} 失败后下一次正常调用重试`);
+      host.retryInputOverlayAnchors(); await flush();
+      assert.equal(c.requests.length, 3, `${target[0]} ${mode} 最多额外重试两次`);
+      host.retryInputOverlayAnchors(); await flush();
+      assert.equal(c.requests.length, 3, `${target[0]} ${mode} 超过两次不得再重试`);
+    }
+  }
+  {
+    const c = pageController({ behaviors: ['false', 'false', 'true'] });
+    const { host } = overlayInit(c, { inputOverlayLeftAnchor: leftAnchor });
+    host.inputOverlayLeftAnchorChanged(); await flush();
+    host.retryInputOverlayAnchors(); await flush(); assert.equal(c.requests.length, 2);
+    host.retryInputOverlayAnchors(); await flush(); assert.equal(c.requests.length, 3, '重试成功后停止');
+    host.retryInputOverlayAnchors(); await flush(); assert.equal(c.requests.length, 3, '成功后不得继续重试');
+  }
+  {
+    let pageCalls = 0;
+    const c = pageController({ methods: { setInputRightAnchor: value => { pageCalls++; return pageCalls > 1 && value !== null; } } });
+    const { host } = overlayInit(c, { inputOverlayRightAnchor: rightAnchor });
+    host.inputOverlayRightAnchorChanged(); await flush();
+    assert.equal(c.requests.length, 1); assert.equal(c.results[0], false);
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 2); assert.equal(c.results[1], true);
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 2, '页面方法成功后停止重试');
+  }
+  {
+    const c = pageController({ behaviors: ['false', 'true', 'true'] });
+    const { host } = overlayInit(c, { inputOverlayLeftAnchor: leftAnchor, inputOverlayRightAnchor: rightAnchor });
+    host.inputOverlayLeftAnchorChanged(); await flush();
+    assert.equal(c.requests.length, 1);
+    host.inputOverlayRightAnchorChanged(); await flush();
+    assert.equal(c.requests.length, 2, '右槽正常发送不得补发失败的左槽');
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 3, '显式 retry 补发失败锚点并成功后停止');
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 3, '重试成功后不得继续重试');
+  }
+  for (const stale of ['false', 'reject']) {
+    const c = pageController({ behaviors: ['pending', 'true'] });
+    const { host } = overlayInit(c, { inputOverlayLeftAnchor: leftAnchor });
+    host.inputOverlayLeftAnchorChanged(); assert.equal(c.requests.length, 1);
+    host.revision = 2; host.inputOverlayLeftAnchor = rightAnchor;
+    host.inputOverlayLeftAnchorChanged(); await flush();
+    assert.equal(c.requests.length, 2, '旧回执场景第二轮正常发送');
+    if (stale === 'false') c.jobs[0].resolve('false'); else c.jobs[0].reject(new Error('old'));
+    await flush();
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 2, `旧 ${stale} 失败回执不得登记重试`);
+  }
+  {
+    const c = pageController({ behaviors: ['false', 'true'] });
+    const { host } = overlayInit(c, { inputOverlayLeftAnchor: leftAnchor });
+    host.inputOverlayLeftAnchorChanged(); await flush(); assert.equal(c.requests.length, 1);
+    host.revokeComposerProjection();
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 1, '撤销后不得重试已失败锚点');
+  }
+  {
+    const c = pageController({ behaviors: ['pending'] });
+    const { host } = overlayInit(c, { inputOverlayLeftAnchor: leftAnchor });
+    host.inputOverlayLeftAnchorChanged();
+    host.revokeComposerProjection();
+    c.jobs[0].resolve('false'); await flush();
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 1, '撤销后迟到失败回执不得触发重试');
+  }
+  for (const stale of ['false', 'reject']) {
+    const c = pageController({ behaviors: ['pending', 'pending', 'pending'] });
+    const { host } = overlayInit(c, { inputOverlayLeftAnchor: leftAnchor });
+    host.inputOverlayLeftAnchorChanged();
+    host.inputOverlayLeftAnchor = rightAnchor; host.inputOverlayLeftAnchorChanged();
+    host.inputOverlayLeftAnchor = leftAnchor; host.inputOverlayLeftAnchorChanged();
+    assert.equal(c.requests.length, 3, 'A→B→A 须各发一次');
+    if (stale === 'false') c.jobs[0].resolve('false'); else c.jobs[0].reject(new Error('old-a'));
+    await flush();
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 3, `A→B→A 旧 ${stale} 失败不得影响新请求或触发重试`);
+    c.jobs[2].resolve('true'); await flush();
+    host.retryInputOverlayAnchors(); await flush();
+    assert.equal(c.requests.length, 3, '最新 A 成功后不得补发重试');
   }
 }
