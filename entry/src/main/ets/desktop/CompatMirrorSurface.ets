@@ -24,8 +24,10 @@ import {
   CompatActionFlags,
   CompatRenderRow,
   CompatTree,
+  compatControlIsField,
   compatIdleTree,
   compatMakeAction,
+  compatNodeHasState,
   compatRenderRows,
   compatRowKey
 } from './CompatUiProtocol';
@@ -180,6 +182,8 @@ export struct CompatMirrorSurface {
   @State private slots: CompatNodeSlot[] = [];
   /** 常驻槽位索引：`id|kind` → 槽位对象。 */
   private slotByKey: Map<string, CompatNodeSlot> = new Map<string, CompatNodeSlot>();
+  /** 单调递增的组件实例序号：每次新建槽位都生成新的 ForEach/CompatLine 键。 */
+  private slotSerial: number = 0;
   /** 当前树里仍存在的节点 id（丢弃已消失节点的迟到动作）。 */
   private liveIds: Set<string> = new Set<string>();
   /** 当前绑定的 surface / generation（失配即整组槽位作废重建）。 */
@@ -277,6 +281,35 @@ export struct CompatMirrorSurface {
   }
 
   /**
+   * 新建槽位并分配唯一组件实例键：同代同 `id|kind` 删除后重加也不会复用旧 ArkUI 组件。
+   * 递增序号不复位，确保 `CompatLine` 键随成员槽位键同步失效。
+   */
+  private createSlot(key: string, nodeId: string): CompatNodeSlot {
+    const slot: CompatNodeSlot = new CompatNodeSlot();
+    slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;
+    this.slotSerial += 1;
+    slot.key = `${slot.key}#${this.slotSerial}`;
+    this.slotByKey.set(key, slot);
+    this.liveIds.add(nodeId);
+    return slot;
+  }
+
+  /**
+   * 有本地编辑状态/本地值的控件在身份或可编辑性变化时不能原地复用：
+   * parentId 改变、secret 切换、可编辑转 disabled/readOnly/loading 都换新槽。
+   * 普通值、仅 invalid、纯排序与未变化行仍复用原槽位与焦点。
+   */
+  private needsFreshSlot(slot: CompatNodeSlot, row: CompatRenderRow): boolean {
+    if (!compatControlIsField(row.control)) { return false; }
+    if (slot.parentId !== row.node.parentId) { return true; }
+    const nextSecret: boolean = row.node.secret === true;
+    if (slot.secret !== nextSecret) { return true; }
+    if (!slot.isEditable()) { return false; }
+    return compatNodeHasState(row.node, 'disabled') || compatNodeHasState(row.node, 'readOnly') ||
+      compatNodeHasState(row.node, 'loading');
+  }
+
+  /**
    * 按稳定键增量应用渲染行：已存在的键复用同一 `CompatNodeSlot` 对象并原地 `applyRow`，
    * 仅新增键创建槽位、消失键从索引删除；不重建未变化的组件/焦点。
    */
@@ -289,10 +322,9 @@ export struct CompatMirrorSurface {
       const key: string = compatRowKey(row.node);
       let slot: CompatNodeSlot | undefined = this.slotByKey.get(key);
       if (slot === undefined) {
-        slot = new CompatNodeSlot();
-        slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;
-        this.slotByKey.set(key, slot);
-        this.liveIds.add(row.node.id);
+        slot = this.createSlot(key, row.node.id);
+      } else if (this.needsFreshSlot(slot, row)) {
+        slot = this.createSlot(key, row.node.id);
       }
       const prior = slot.visual;
       const parent = slot.parentId;
@@ -326,16 +358,20 @@ export struct CompatMirrorSurface {
   /** 渲染器动作 → 上层注入的 typed action（不直接访问 hostcore/DOM）。 */
   private emitNodeAction(nodeId: string, type: string, value?: boolean | string | number,
     phase?: string, source?: CompatNodeSlot): void {
+    const isCurrentSlot = (slot: CompatNodeSlot, id: string): boolean => {
+      if (slot.id !== id) { return false; }
+      return this.slotByKey.get(`${slot.id}|${slot.kind}`) === slot;
+    };
     // 回执只影响原槽位上的该次提交，不写入跨桥 action。
     const edit: CompatNodeSlot | undefined = type === 'edit' &&
       (typeof value === 'string' || typeof value === 'number') ? source : undefined;
     const revision: number = edit?.editRevision ?? -1;
     const reject = (): void => {
-      if (edit !== undefined && edit.editRevision === revision && this.slots.indexOf(edit) >= 0) {
+      if (edit !== undefined && edit.editRevision === revision && isCurrentSlot(edit, nodeId)) {
         edit.editRevision++;
       }
     };
-    if (source !== undefined && this.slots.indexOf(source) < 0) { return; }
+    if (source !== undefined && !isCurrentSlot(source, nodeId)) { return; }
     if (!this.mirrorEnabled) {
       reject();
       this.onCompatActionDiag('drop', type, nodeId, 0, 'disabled');

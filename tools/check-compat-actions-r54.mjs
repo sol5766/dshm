@@ -172,7 +172,7 @@ const CONN_NAMES = ['getArray', 'getBoolean', 'getNumber', 'getString', 'isRecor
 const PROTO_NAMES = ['COMPAT_ACTION_TYPES', 'COMPAT_UI_MAX_ID', 'COMPAT_UI_PROTOCOL_VERSION',
   'compatApplyPatch', 'compatFallbackTree', 'compatIdleTree', 'compatMakeAction', 'compatParseAction',
   'compatParsePatch', 'compatParseTree', 'compatControlOf', 'compatControlIsField', 'CompatControl',
-  'compatSanitizeVisual', 'compatSameVisual', 'compatDefaultAction', 'compatNodeHasState'];
+  'compatRowKey', 'compatSanitizeVisual', 'compatSameVisual', 'compatDefaultAction', 'compatNodeHasState'];
 const COORD_NAMES = ['DESKTOP_COMPAT_SHADOW_ENABLED', 'DESKTOP_COMPAT_PUSH_METHODS',
   'DESKTOP_COMPAT_PROXY_GLOBAL', 'DESKTOP_COMPAT_MAX_PUSH_CHARS', 'DESKTOP_COMPAT_MAX_SURFACE_ID_CHARS',
   'DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS', 'desktopCompatShadowArmed', 'desktopCompatSurfaceIdFor',
@@ -662,8 +662,9 @@ function validateStatic(src, problems) {
   check(extractMethod(view, 'private displayText(').includes('this.pending && this.slot.textValue === this.pendingBase'),
     '[INPUT]', 'displayText 缺少 pending 树回执等待（提交后回跳/丢字）');
   check(view.includes('this.textValue = nextText; this.editRevision++;') &&
-    mirror.includes('slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;'),
-  '[INPUT]', '权威值变化或 surface 世代替换必须使旧草稿失效');
+    mirror.includes('slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;') &&
+    mirror.includes('slot.key = `${slot.key}#${this.slotSerial}`;'),
+  '[INPUT]', '权威值变化或 surface 世代/槽位实例替换必须使旧草稿失效');
   check(view.includes('.width(this.slot.inlineItem() ? LayoutPolicy.wrapContent') &&
     view.includes('this.StackedField()') && !stacked.includes('maxWidth: this.fieldLimit(') &&
     textInputCtl.includes('maxWidth: this.fieldLimit(200)') && selectCtl.includes('maxWidth: this.fieldLimit(240)') &&
@@ -700,6 +701,27 @@ function validateStatic(src, problems) {
     emitNodeAction.includes('flags = { commit: true };') &&
     emitNodeAction.includes('compatMakeAction(this.tree.surfaceId, this.outSeq, nodeId, type, value,\n      undefined, flags)'),
   '[MIRROR]', '镜像 emitNodeAction 必须把 edit phase 映射为 focus/blur/commit/composing 标志');
+  const applyRows = extractMethod(mirror, 'private applyRows(');
+  const createSlot = extractMethod(mirror, 'private createSlot(');
+  const needsFreshSlot = extractMethod(mirror, 'private needsFreshSlot(');
+  check(emitNodeAction.includes('const isCurrentSlot = (slot: CompatNodeSlot, id: string): boolean => {') &&
+    emitNodeAction.includes('if (slot.id !== id) { return false; }') &&
+    emitNodeAction.includes('return this.slotByKey.get(`${slot.id}|${slot.kind}`) === slot;') &&
+    emitNodeAction.includes('if (source !== undefined && !isCurrentSlot(source, nodeId)) { return; }') &&
+    emitNodeAction.includes('edit.editRevision === revision && isCurrentSlot(edit, nodeId)') &&
+    !mirror.includes('slots.indexOf'),
+  '[MIRROR]', 'emitNodeAction 必须用 slotByKey 恒定查表鉴别当前回调槽位（取代 slots.indexOf 且校验 nodeId）');
+  check(mirror.includes('private slotSerial: number = 0;') &&
+    createSlot.includes('slot.key = `${slot.key}#${this.slotSerial}`;') &&
+    applyRows.includes('slot = this.createSlot(key, row.node.id);') &&
+    applyRows.includes('} else if (this.needsFreshSlot(slot, row)) {') &&
+    needsFreshSlot.includes('compatControlIsField(row.control)') &&
+    needsFreshSlot.includes('if (slot.parentId !== row.node.parentId) { return true; }') &&
+    needsFreshSlot.includes('if (slot.secret !== nextSecret) { return true; }') &&
+    needsFreshSlot.includes("compatNodeHasState(row.node, 'disabled')") &&
+    needsFreshSlot.includes("compatNodeHasState(row.node, 'readOnly')") &&
+    needsFreshSlot.includes("compatNodeHasState(row.node, 'loading')"),
+  '[MIRROR]', 'applyRows 必须为字段槽撤权/父级/secret 变化重建槽位并分配唯一 key 后缀');
   check(mirror.includes('onCompatActionDiag: (stage: string, type: string, nodeId: string, seq: number, reason: string) => void'),
     '[MIRROR]', 'CompatMirrorSurface 缺少有界动作诊断回调');
   const control = sliceBetween(mirror, 'private Control(slot: CompatNodeSlot, offset: number = 0) {', '\n  }');
@@ -804,8 +826,56 @@ function countOf(src, needle) {
 
 // ───────────────────────────── 动态夹具 ─────────────────────────────
 
+function makeMirrorRow(protocol, node) {
+  const full = Object.assign({ parentId: '', label: '', description: '' }, node);
+  return {
+    node: full,
+    control: protocol.compatControlOf(full.kind),
+    depth: 0,
+    label: full.label,
+    description: full.description,
+    inCard: false,
+    cardFirst: false,
+    cardLast: false,
+    cardId: ''
+  };
+}
+
+function loadSlotClass(viewSrc, protocol) {
+  const slots = viewSrc.slice(viewSrc.indexOf('export class CompatNodeSlot'), viewSrc.indexOf('@Component'));
+  const factory = new Function(
+    'compatDefaultAction', 'compatSameVisual', 'compatNodeHasState', 'CompatControl',
+    `${sanitizeTs(slots)}\nreturn CompatNodeSlot;`);
+  return factory(protocol.compatDefaultAction, protocol.compatSameVisual,
+    protocol.compatNodeHasState, protocol.CompatControl);
+}
+
 const MIRROR_HARNESS_JS = (mirrorSrc) => {
-  const raw = extractMethod(mirrorSrc, 'private emitNodeAction(').replace(/^private\s+/, '');
+  const names = ['createSlot', 'needsFreshSlot', 'applyRows', 'emitNodeAction'];
+  const parts = [];
+  for (const name of names) {
+    const raw = extractMethod(mirrorSrc, 'private ' + name + '(').replace(/^private\s+/, '');
+    if (raw.length > 0) { parts.push(raw); }
+    for (const m of raw.matchAll(/this\.([A-Za-z_$][\w$]*)\s*\(/g)) {
+      if (names.indexOf(m[1]) >= 0) { continue; }
+      names.push(m[1]);
+    }
+  }
+  const preset = new Set(['mirrorEnabled', 'tree', 'liveIds', 'outSeq', 'actions', 'diags', 'slots', 'lines',
+    'slotByKey', 'slotSerial', 'boundSurfaceId', 'boundGeneration', 'onCompatAction', 'onCompatActionDiag', 'rejects']);
+  const defaults = [];
+  for (const m of mirrorSrc.matchAll(/^\s*(?:@State\s+)?private\s+([A-Za-z_$][\w$]*)\s*:\s*([^=;\n]+?)\s*=\s*([^;\n]*);/gm)) {
+    const name = m[1];
+    const type = m[2].trim();
+    if (preset.has(name)) { continue; }
+    let init = null;
+    if (type === 'number') { init = '0'; } else if (type === 'string') { init = "''"; } else if (type === 'boolean') {
+      init = 'false';
+    } else if (/^Map\s*</.test(type)) { init = 'new Map()'; } else if (/^Set\s*</.test(type)) {
+      init = 'new Set()';
+    } else if (/\[\]$/.test(type)) { init = '[]'; }
+    if (init !== null) { preset.add(name); defaults.push(`    this.${name} = ${init};`); }
+  }
   return sanitizeTs(`
 class MirrorHarness {
   constructor() {
@@ -814,13 +884,24 @@ class MirrorHarness {
     this.liveIds = new Set(['btn1', 'inp1']);
     this.outSeq = 0;
     this.actions = [];
+    this.rejects = [];
     this.diags = [];
+    this.slots = [];
+    this.lines = [];
+    this.slotByKey = new Map();
+    this.slotSerial = 0;
+    this.boundSurfaceId = 'compat:dev';
+    this.boundGeneration = 1;
+${defaults.join('\n')}
     this.onCompatActionDiag = (stage, type, nodeId, seq, reason) => {
       this.diags.push([stage, type, nodeId, seq, reason]);
     };
-    this.onCompatAction = (action) => { this.actions.push(action); };
+    this.onCompatAction = (action, reject) => {
+      this.actions.push(action);
+      if (typeof reject === 'function') { this.rejects.push(reject); }
+    };
   }
-  ${raw}
+  ${parts.join('\n  ')}
 }`);
 };
 
@@ -875,9 +956,16 @@ class SurfaceHarness {
 }`);
 };
 
-function loadMirrorHarness(mirrorSrc, protocol) {
+function loadMirrorHarness(mirrorSrc, viewSrc, protocol) {
   const js = MIRROR_HARNESS_JS(mirrorSrc);
-  const factory = new Function('compatMakeAction', `${js}\nreturn MirrorHarness;`)(protocol.compatMakeAction);
+  const CompatNodeSlot = loadSlotClass(viewSrc, protocol);
+  const compatLines = () => [];
+  const factory = new Function(
+    'compatMakeAction', 'compatRowKey', 'compatControlOf', 'compatControlIsField', 'compatDefaultAction',
+    'compatSameVisual', 'compatNodeHasState', 'CompatNodeSlot', 'compatLines',
+    `${js}\nreturn MirrorHarness;`)(
+    protocol.compatMakeAction, protocol.compatRowKey, protocol.compatControlOf, protocol.compatControlIsField,
+    protocol.compatDefaultAction, protocol.compatSameVisual, protocol.compatNodeHasState, CompatNodeSlot, compatLines);
   return factory;
 }
 
@@ -951,12 +1039,12 @@ async function testEditRejection(src, core) {
   input.onDraftChange('');
   input.commitEdit(true);
   assert.deepEqual(events, [['focus', undefined], ['blur', '']], 'clear after composition');
-  const Mirror = loadMirrorHarness(src.mirror, core.protocol);
+  const Mirror = loadMirrorHarness(src.mirror, src.view, core.protocol);
   const Surface = loadSurfaceHarness(src.surface, core);
   const view = new View(), mirror = new Mirror(), surface = new Surface();
-  const slot = { id: 'inp1', textValue: 'base', editRevision: 0, isEditable: () => true };
+  mirror.applyRows([makeMirrorRow(core.protocol, { id: 'inp1', kind: 'text-input', parentId: '', label: 'Field', value: 'base' })]);
+  const slot = mirror.slotByKey.get('inp1|text-input');
   view.slot = slot;
-  mirror.slots = [slot];
   view.onNodeAction = (...args) => mirror.emitNodeAction(...args, slot);
   mirror.onCompatAction = (action, reject) => surface.compatMirrorAction(action, reject);
   // Replay the actual Slider builder. Only release/click may cross the bridge.
@@ -1023,14 +1111,19 @@ async function testEditRejection(src, core) {
   slot.editRevision++;
   assert.equal(view.displayText(), 'base');
   submit('retired', false);
-  mirror.slots = [{ ...slot }];
-  const revision = slot.editRevision;
+  const oldRevision = slot.editRevision;
+  mirror.applyRows([makeMirrorRow(core.protocol, { id: 'inp1', kind: 'text-input', parentId: 'p2', label: 'Field', value: 'base' })]);
+  const nextSlot = mirror.slotByKey.get('inp1|text-input');
+  assert.notEqual(nextSlot, slot, 'parent change must replace field slot');
+  assert.notEqual(nextSlot.key, slot.key, 'replacement slot must use unique key suffix');
+  const revision = nextSlot.editRevision;
   await tick();
-  assert.equal(slot.editRevision, revision, 'detached slot must not receive a result');
-  assert.equal(mirror.slots[0].editRevision, revision);
+  assert.equal(slot.editRevision, oldRevision, 'detached slot must not receive a result');
+  assert.equal(nextSlot.editRevision, revision, 'old receipt must not invalidate new value');
+  assert.equal(nextSlot.textValue, 'base');
   const calls = surface.jsCalls.length;
   mirror.emitNodeAction(slot.id, 'edit', 'stale', 'commit', slot);
-  assert.equal(surface.jsCalls.length, calls);
+  assert.equal(surface.jsCalls.length, calls, 'retired slot callback must not dispatch');
 }
 
 // Replay the observed slot and native button builders without mounting ArkUI.
@@ -1246,7 +1339,7 @@ async function validateDynamic(src, problems) {
 
   // ── 3) 镜像 emitNodeAction → typed action 标志 / seq / 丢弃诊断 ──
   try {
-    const MirrorHarness = loadMirrorHarness(src.mirror, protocol);
+    const MirrorHarness = loadMirrorHarness(src.mirror, src.view, protocol);
     const mh = new MirrorHarness();
     mh.emitNodeAction('btn1', 'click');
     mh.emitNodeAction('inp1', 'edit', undefined, 'focus');
@@ -1320,6 +1413,107 @@ async function validateDynamic(src, problems) {
     }
   } catch (err) {
     push('[MIRROR]', `镜像动作夹具异常: ${err && err.message ? err.message : String(err)}`);
+  }
+
+  // ── 3b) applyRows 交互槽替换 + slotByKey 恒定鉴别（旧回执/跨槽动作不得命中新槽） ──
+  try {
+    const MirrorHarness = loadMirrorHarness(src.mirror, src.view, protocol);
+    const mh2 = new MirrorHarness();
+    mh2.tree = { status: 'ready', surfaceId: SURFACE_ID };
+    mh2.boundSurfaceId = SURFACE_ID;
+    mh2.boundGeneration = 1;
+    const apply = (extra) => mh2.applyRows([makeMirrorRow(protocol, Object.assign(
+      { id: 'inp1', kind: 'text-input', parentId: 'p1', label: 'Name', value: 'v0' }, extra))]);
+    apply({});
+    const s0 = mh2.slotByKey.get('inp1|text-input');
+    if (!s0 || mh2.slots.length !== 1 || mh2.slots[0] !== s0) {
+      push('[MIRROR]', 'applyRows 未建立 id|kind 槽位索引');
+    }
+    apply({});
+    if (mh2.slotByKey.get('inp1|text-input') !== s0) {
+      push('[MIRROR]', '无交互语义变化的行必须复用原槽位与焦点');
+    }
+    for (const state of ['disabled', 'readOnly', 'loading']) {
+      apply({ state: [] });
+      const editable = mh2.slotByKey.get('inp1|text-input');
+      apply({ state: [state] });
+      const replaced = mh2.slotByKey.get('inp1|text-input');
+      if (replaced === editable || mh2.slots[0] !== replaced) {
+        push('[MIRROR]', `撤权(${state}) 必须替换字段交互槽`);
+      }
+      if (replaced.key === editable.key) {
+        push('[MIRROR]', `撤权(${state}) 替换槽位必须使用唯一 key 后缀`);
+      }
+    }
+    apply({ state: [] });
+    const baseSlot = mh2.slotByKey.get('inp1|text-input');
+    apply({ state: [], parentId: 'p2' });
+    const parentSlot = mh2.slotByKey.get('inp1|text-input');
+    if (parentSlot === baseSlot || mh2.slots[0] !== parentSlot) {
+      push('[MIRROR]', '父级变化必须替换字段交互槽');
+    }
+    if (parentSlot.key === baseSlot.key) {
+      push('[MIRROR]', '父级变化替换槽位必须使用唯一 key 后缀');
+    }
+    apply({ state: [], parentId: 'p2', secret: true });
+    const secretSlot = mh2.slotByKey.get('inp1|text-input');
+    if (secretSlot === parentSlot || mh2.slots[0] !== secretSlot) {
+      push('[MIRROR]', 'secret 变化必须替换字段交互槽');
+    }
+    if (secretSlot.key === parentSlot.key) {
+      push('[MIRROR]', 'secret 变化替换槽位必须使用唯一 key 后缀');
+    }
+    const beforeDispatch = mh2.actions.length;
+    mh2.emitNodeAction('inp1', 'click', undefined, undefined, s0);
+    mh2.emitNodeAction('inp1', 'click', undefined, undefined, baseSlot);
+    if (mh2.actions.length !== beforeDispatch) {
+      push('[MIRROR]', '退役槽位回调不得派发动作');
+    }
+    mh2.emitNodeAction('inp1', 'click', undefined, undefined, secretSlot);
+    if (mh2.actions.length !== beforeDispatch + 1) {
+      push('[MIRROR]', '当前槽位回调应可派发动作');
+    }
+    mh2.emitNodeAction('btn1', 'click', undefined, undefined, secretSlot);
+    if (mh2.actions.length !== beforeDispatch + 1) {
+      push('[MIRROR]', '跨槽（nodeId 与槽位不符）动作不得派发');
+    }
+    // 旧回执不得作废新槽新值 / 同槽权威更新后的新值
+    const mh3 = new MirrorHarness();
+    mh3.tree = { status: 'ready', surfaceId: SURFACE_ID };
+    mh3.boundSurfaceId = SURFACE_ID;
+    mh3.boundGeneration = 1;
+    const mkInp = (extra) => makeMirrorRow(protocol, Object.assign(
+      { id: 'inp1', kind: 'text-input', parentId: 'p1', label: 'Name', value: 'v0' }, extra));
+    mh3.applyRows([mkInp({})]);
+    const oldSlot = mh3.slotByKey.get('inp1|text-input');
+    const oldRev = oldSlot.editRevision;
+    mh3.emitNodeAction('inp1', 'edit', 'oldDraft', 'commit', oldSlot);
+    const oldReject = mh3.rejects[mh3.rejects.length - 1];
+    if (typeof oldReject !== 'function' || mh3.actions.length !== 1) {
+      push('[MIRROR]', 'edit 动作未附加可拒绝回执');
+    }
+    mh3.applyRows([mkInp({ parentId: 'p2', value: 'newValue' })]);
+    const newSlot = mh3.slotByKey.get('inp1|text-input');
+    if (newSlot === oldSlot) { push('[MIRROR]', '父级+值变化未替换槽位'); }
+    const newRev = newSlot.editRevision;
+    if (typeof oldReject === 'function') { oldReject(); }
+    if (newSlot.editRevision !== newRev || newSlot.textValue !== 'newValue') {
+      push('[INPUT]', '旧回执不得作废替换后的新 value');
+    }
+    if (oldSlot.editRevision !== oldRev) {
+      push('[INPUT]', '退役槽位不得被旧回执修改');
+    }
+    mh3.emitNodeAction('inp1', 'edit', 'later', 'commit', newSlot);
+    const laterReject = mh3.rejects[mh3.rejects.length - 1];
+    mh3.applyRows([mkInp({ parentId: 'p2', value: 'v3' })]);
+    const revAfterValue = newSlot.editRevision;
+    if (revAfterValue === newRev) { push('[INPUT]', '权威值变化必须推进 editRevision'); }
+    if (typeof laterReject === 'function') { laterReject(); }
+    if (newSlot.editRevision !== revAfterValue || newSlot.textValue !== 'v3') {
+      push('[INPUT]', '旧回执不得作废同槽权威新 value');
+    }
+  } catch (err) {
+    push('[MIRROR]', `槽位替换/鉴别夹具异常: ${err && err.message ? err.message : String(err)}`);
   }
 
   // ── 4) action 脚本 + 双层引号回执 + 标记串 ──
@@ -1756,6 +1950,31 @@ const SELF_TEST_ARMS = [
   ['mirror-phase-dropped', '[MIRROR]', (s) => {
     s.mirror = s.mirror.replace('this.emitNodeAction(nodeId, type, value, phase, slot);',
       'this.emitNodeAction(nodeId, type, value);');
+  }],
+  ['mirror-slot-indexof-restored', '[MIRROR]', (s) => {
+    s.mirror = s.mirror.replace('return this.slotByKey.get(`${slot.id}|${slot.kind}`) === slot;',
+      'return this.slots.indexOf(slot) >= 0;');
+  }],
+  ['mirror-slot-key-suffix-dropped', '[MIRROR]', (s) => {
+    s.mirror = s.mirror.replace('slot.key = `${slot.key}#${this.slotSerial}`;', '');
+  }],
+  ['mirror-slot-parent-reuse', '[MIRROR]', (s) => {
+    s.mirror = s.mirror.replace('if (slot.parentId !== row.node.parentId) { return true; }',
+      'if (false) { return true; }');
+  }],
+  ['mirror-slot-secret-reuse', '[MIRROR]', (s) => {
+    s.mirror = s.mirror.replace('if (slot.secret !== nextSecret) { return true; }',
+      'if (false) { return true; }');
+  }],
+  ['mirror-slot-revoke-reuse', '[MIRROR]', (s) => {
+    s.mirror = s.mirror.replace("return compatNodeHasState(row.node, 'disabled') ||", 'return false ||');
+  }],
+  ['mirror-slot-guard-dropped', '[MIRROR]', (s) => {
+    s.mirror = s.mirror.replace('if (source !== undefined && !isCurrentSlot(source, nodeId)) { return; }', '');
+  }],
+  ['mirror-reject-identity-dropped', '[INPUT]', (s) => {
+    s.mirror = s.mirror.replace('edit.editRevision === revision && isCurrentSlot(edit, nodeId)',
+      'edit.editRevision === revision');
   }],
   ['mirror-stale-diag-dropped', '[DIAG]', (s) => {
     s.mirror = s.mirror.replace("this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');", '');

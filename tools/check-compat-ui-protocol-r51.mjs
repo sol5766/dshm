@@ -35,6 +35,7 @@ import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkCompatSlotIdentity, checkCompatSlotIdentityStatic } from './lib/qa-compat-slot-identity.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -432,6 +433,7 @@ export function judge(data) {
   if (/ForEach\(this\.slots[^)]*index/.test(surface)) {
     fails.push('[DIFF] ForEach 不得用 index 作为键');
   }
+  for (const fail of checkCompatSlotIdentityStatic(surface)) fails.push(fail);
   const keySlice = sliceBetween(protocol, 'export function compatRowKey(', '\n}');
   if (!keySlice.includes('`${node.id}|${node.kind}`')) {
     fails.push('[DIFF] compatRowKey 必须是 id|kind');
@@ -648,6 +650,30 @@ function selfTest() {
     const runtime = loadRuntime({ ...base, [file]: replaceOnce(base[file], before, after) });
     assert.throws(() => checkMirror(runtime), expected);
   }
+  const identityRuntimeMutants = [
+    () => {
+      const runtime = loadRuntime(base);
+      const proto = runtime.CompatMirrorSurface.prototype;
+      const emit = proto.emitNodeAction;
+      proto.emitNodeAction = function (nodeId, type, value, phase, source) {
+        if (source !== undefined && !this.slots.includes(source)) {
+          return emit.call(this, nodeId, type, value, phase, undefined);
+        }
+        return emit.call(this, nodeId, type, value, phase, source);
+      };
+      assert.throws(() => checkMirror(runtime), /old slot callback/);
+    },
+    () => {
+      const replayed = base.surface.replace(/^[ \t]*slot\.key = `\$\{slot\.key\}#\$\{this\.slotSerial\}`;[ \t]*\r?\n/m, '');
+      assert.notEqual(replayed, base.surface, 'self-test 锚点未命中：slot.key 实例后缀赋值');
+      const runtime = loadRuntime({ ...base, surface: replayed });
+      assert.throws(() => checkMirror(runtime), {
+        name: 'AssertionError',
+        message: 'text-input disabled must allocate a unique instance key'
+      });
+    }
+  ];
+  for (const run of identityRuntimeMutants) run();
   const clone = () => ({ ...base });
   const arms = [
     {
@@ -774,6 +800,18 @@ function selfTest() {
           'COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = true;');
       },
     },
+    {
+      name: 'SLOT 动作热路径退回 slots.indexOf',
+      expect: '[SLOT]',
+      mutate: (d) => {
+        d.surface += '\nclass SlotIdentityIndexProbe { probe(x: CompatNodeSlot): number { return this.slots.indexOf(x); } }\n';
+      },
+    },
+    {
+      name: 'SLOT 槽位身份查找不再走 Map',
+      expect: '[SLOT]',
+      mutate: (d) => { d.surface = d.surface.replace(/:\s*Map\s*</g, ': Array<'); },
+    },
   ];
   let failed = 0;
   for (const arm of arms) {
@@ -790,7 +828,7 @@ function selfTest() {
     console.error(`self-test 失败：${failed}/${arms.length} 条变异臂未判红`);
     process.exit(1);
   }
-  console.log(`PASS check-compat-ui-protocol-r51 --self-test（基线绿 + ${arms.length} 条静态变异 + ${replayCases.length + visualCases.length} 条运行时变异全部判红）`);
+  console.log(`PASS check-compat-ui-protocol-r51 --self-test（基线绿 + ${arms.length} 条静态变异 + ${replayCases.length + visualCases.length + identityRuntimeMutants.length} 条运行时变异全部判红）`);
 }
 
 // Run the production parser, row projection, observed slot model and mirror lifecycle.
@@ -1019,6 +1057,7 @@ function checkMirror(runtime) {
   assert.equal(mirror.lines.length, 1, 'reparenting without changing ids');
   show(tree);
   assert.equal(mirror.lines.length, 0, 'legacy tree keeps flat projection');
+  checkCompatSlotIdentity(runtime);
   const sizes = [];
   for (const total of [64, 128, 256]) {
     const large = parse([{ kind: 'card', id: 'card' },
