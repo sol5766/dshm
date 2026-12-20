@@ -1841,6 +1841,11 @@ struct DesktopWorkspace {
    * 面板行清单（同一份设置快照带回）：行本身由这份列表提供，逐行按 `panelId` 挂真实图标 /
    * 尾部投影；非空时不再叠加 `sidebar.panellist` 总投影，避免两块互相盖住。
    */
+  private surfaceHostBound: boolean = false;
+  @State private startupPanelCount: number = 0;
+  @State private startupOwnerPending: boolean = false;
+  private startupPanelTimer: number = -1;
+  private startupPanelOrigin: string = '';
   @State private bundledPanelSlots: DesktopNativeSidebarPanelSlot[] = [];
   @State private sidebarPanelSlots: DesktopNativeSidebarPanelSlot[] = [];
   /** Forge 评审入口预检：真实注册 + `main` key 双闸门；false 时菜单入口不出现。 */
@@ -2321,6 +2326,7 @@ struct DesktopWorkspace {
   }
 
   aboutToDisappear(): void {
+    this.clearStartupPanelSpace();
     // R27-1：页面销毁前注销共享设置面桥接收器并取消首开兜底定时器。
     this.releaseSettingsSharedProbeSink();
     this.releaseShellInspector(false);
@@ -2848,6 +2854,7 @@ struct DesktopWorkspace {
    * 内容不变不动 @State；行由这份列表提供，宿主不再自行拼装面板行。
    */
   private acceptSidebarPanelSlots(panels: DesktopNativeSidebarPanelSlot[]): void {
+    if (this.startupPanelCount > 0) { this.startupPanelCount = 0; }
     const next: DesktopNativeSidebarPanelSlot[] = [];
     const seen = new Set<string>();
     for (let i = 0; i < panels.length && next.length < 32; i++) {
@@ -3036,6 +3043,7 @@ struct DesktopWorkspace {
    * legacy RPC 失败 / 异常 fail-open 调用前置 false）：仅 next && confirmed 才允许预热 / 保留隐藏 C。
    */
   private acceptCompatibleClientPlugins(next: boolean): void {
+    if (!next && this.startupPanelCount > 0) { this.clearStartupPanelSpace(); }
     // R27-1：零第三方硬门禁镜像到 AppStorage，供设置面板同步停止 / 恢复共享设置面预热与预检。
     AppStorage.setOrCreate<boolean>('dshPluginCompatible', next);
     const confirmedPrevious: boolean = this.compatibleClientPluginsConfirmed;
@@ -3265,7 +3273,43 @@ struct DesktopWorkspace {
     }
   }
 
-  /** 换宿主 / 复位：清单结论、缓存、域镜像、刷新轮与重试全部作废。 */
+  private clearStartupPanelSpace(): void {
+    clearTimeout(this.startupPanelTimer);
+    this.startupPanelTimer = -1;
+    this.startupPanelOrigin = '';
+    this.startupOwnerPending = false;
+    if (this.startupPanelCount > 0) { this.startupPanelCount = 0; }
+  }
+
+  /** 首挂可能先收到空地址，再收到本机启动链接。只借用上次的行数，所有动作仍须经过实时清单。 */
+  private initialSurfaceBinding(): boolean {
+    const first = !this.surfaceHostBound;
+    const url = this.hostUrl;
+    if (url) { this.surfaceHostBound = true; }
+    if (!first || !this.startupMainWindow || !this.pageActive) {
+      this.clearStartupPanelSpace();
+      // 子窗首次打开不应清空主窗的共享缓存。
+      return first && !this.startupMainWindow;
+    }
+    const host = url ? desktopWorkspaceSelectionHost(url) : this.validatedLocalResumeOrigin();
+    if (!host && !url) { return true; }
+    if (!host || (url.length > 0 && !desktopLocalDirectoryHost(url)) ||
+      (this.startupPanelOrigin.length > 0 && this.startupPanelOrigin !== host)) {
+      this.clearStartupPanelSpace();
+      return false;
+    }
+    if (this.startupPanelOrigin === host) { return true; }
+    this.startupPanelOrigin = host;
+    const cached = readDesktopSurfaceCache(this.surfaceCacheContext(), host);
+    if (cached === undefined || cached.sidebarSlots.includes('sidebar') || cached.sidebarPanelSlots.length === 0 ||
+      cached.sidebarPanelSlots.length > 4) { return true; }
+    this.startupPanelCount = cached.sidebarPanelSlots.length;
+    this.startupOwnerPending = !this.securityHealthy;
+    this.startupPanelTimer = setTimeout((): void => { this.clearStartupPanelSpace(); }, 4000);
+    return true;
+  }
+
+  /** 清空运行时状态。只有首次绑定能保留待校验的落盘记录，换宿主或重连仍强制作废。 */
   private resetSurfaceCacheState(): void {
     this.cancelSurfaceRound();
     this.cancelSurfaceManifestRetry();
@@ -3278,12 +3322,13 @@ struct DesktopWorkspace {
     this.surfaceCacheRecord = undefined;
     this.surfaceRoundRetryCount = 0;
     this.surfaceCacheValidated = false;
-    clearDesktopSurfaceCache(this.surfaceCacheContext());
+    if (!this.initialSurfaceBinding()) { clearDesktopSurfaceCache(this.surfaceCacheContext()); }
     this.clearSurfaceDomainMirror();
   }
 
   /** 插件启停 / 升级 / 安装（非首连 onReady）：rev 未必变，主动作废缓存并允许下一拍重探一轮。 */
   private invalidateSurfaceCacheForPluginChange(): void {
+    this.clearStartupPanelSpace();
     this.invalidatePanelManifest();
     this.resetSecurityCenter();
     this.checkSecurityCenter();
@@ -3309,6 +3354,7 @@ struct DesktopWorkspace {
    * 完全落回 R25-7 旧启发式 + R27-1 探针；清缓存与域镜像、不写缓存；1500ms 后最多重试一次。
    */
   private acceptLegacySurfaceFallback(): void {
+    this.clearStartupPanelSpace();
     this.registerChatImport();
     this.clearBundledPanelRows();
     this.surfaceManifestKnown = false;
@@ -7567,6 +7613,7 @@ struct DesktopWorkspace {
     data.securityCenterAvailable(launch, probe).then((ok: boolean): void => {
       if (this.securityProbe !== probe || probe.cancelled || data !== this.data || launch !== this.hostUrl) { return; }
       this.securityHealthy = ok && this.authenticatedLocalOwner();
+      if (this.startupOwnerPending && (ok || !allowRetry)) { this.startupOwnerPending = false; }
       if (!ok && allowRetry && this.authenticatedLocalOwner()) {
         // The owner's baseline can precede the route. Retry once, never while hidden.
         this.securityRetry = setTimeout((): void => {
@@ -15197,6 +15244,11 @@ struct DesktopWorkspace {
           this.SidebarPluginLauncher()
         }.width('100%')
         if (this.sidebarRows().length > 0) { this.SidebarPanelSlotRows() }
+        else if (this.startupPanelCount > 0 && !this.sidebarCollapsed) {
+          // 32vp 行 + 2vp 行距。外层 Column 已贡献了其中一处间距。
+          Column().height(this.startupPanelCount * 34 - 2).width('100%')
+            .focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+        }
         if (this.scheduleLauncherPinned) { this.SidebarScheduleLauncher() }
         if (this.sidebarSlotHit('sidebar.settings')) {
           // 原版 `sidebar.settings` 有第三方注册时，由原版锚点内容承接设置入口。
@@ -15205,6 +15257,9 @@ struct DesktopWorkspace {
         this.SidebarPanelMenu()
         if (this.securityHealthy && this.authenticatedLocalOwner() && !this.sidebarRootSlotReady) {
           this.SidebarSecurityCenter()
+        } else if (this.startupOwnerPending && !this.sidebarCollapsed && !this.sidebarRootSlotReady) {
+          // 本机所有者校验独立于面板清单。只占 36vp 加 2vp 上边距，不能提前创建按钮。
+          Column().height(38).width('100%').focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         }
         if (!this.sidebarCollapsed) {
           if (this.sidebarSlotHit('sidebar.workspaces')) {

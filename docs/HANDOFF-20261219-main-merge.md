@@ -327,3 +327,11 @@
 - 末轮 QA 冷启动首张图中设备与连接、鸿蒙特性设置两行尚未出现，下一次采样已恢复，工作区随后下移。需继续检查注册清单到达前的布局稳定性。未用陈旧的插件身份提前开放入口。未做浅色真机、实际命令、物理旋转和 PC 发布 Profile 验收。
 - ArkTS 3 文件 0 错误、2099 警告。复建 default、tablet，phone 沿用 R101。HAP 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项。三份 HSP 核心与 12 份宿主脚本核对通过，OSS 与 48 件快照同步。修复旧尺寸断言和点击层自适应高度后全量回归 761/761、布局 801/801。
 - 证据在 dist/acceptance/20261220-r103/ 的 composer/fit.json、composer/regions.json、replay.json、home-fit-crop.png、home-steady-crop.png、dock-fit-crop.png、fit-hover-crop.png、update-fit.log、verified.json、device-matrix.json 和 arkts.log。DSHM-R103.html 共 43 组对照，实际尺寸、滑杆和窄屏验证通过。
+
+## R104 首次绑定保留待校验缓存，侧栏分阶段占位（2026-12-20）
+
+- 冷启动会先经过 onHostChanged 和 resetSurfaceCacheState，原实现连上主机前就会删掉上一轮完整记录。首次绑定本机时保留待验证记录，只有实时清单的主机、修订号、发行标识和域行检查均通过才应用。实际切换、重连、撤销插件、零第三方或旧协议仍走原清理路径。子窗首次打开不再直接清空主窗的共享记录。
+- 本机主窗只使用有效历史记录中 1–4 行的数量计算匿名高度，侧栏根接管时不预留。插件清单和本机安全中心分别占位，不创建可聚焦节点、动作、文字或图标。4 秒后释放剩余空间。无记录、变更注册数、探测超时和超出占位上限时仍可能移动。首次安装、切换真实账号和超慢设备未验。离线回放覆盖首连空地址、本机启动链接、子窗、换主机、修订和发行变化、域行缺失、撤销、失效回调与超时，含九个变异。
+- R103 设备日志中曾发生约 4.97 秒的刷新轮，R104 两次独立 QA 覆盖冷启均为 cache-hit，没有把这段时间等同于首屏提速。相同深色 2081×1388 窗口，初版只预留两个面板时，安全中心出现令工作区标题上缘 y=663→738。最终版 10 次采样为 739→738，自动化任务和更多不变。未操作真实权限、账号或会话。旧首屏快照与稳定版的标题、输入内容及入口可用时机仍有差异。
+- 证据在 dist/acceptance/20261220-r104/ 的 cache-events.txt、entry-samples.json、final-samples.json、measure.ps1、update-final.log、last-self.log、verified.json、arkts.log 和 device-matrix.json。DSHM-R104.html 46 组对照、尺寸、三档滑杆与窄屏检查通过。
+- ArkTS 1 文件 0 错误、2099 警告。复建 default、tablet，phone 沿用 R101。HAP 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项。三份 HSP 核心及 12 份宿主脚本摘要符合预期，OSS 与 48 件快照检查通过。回归 761/761，布局断言 801/801，插件接线仍为 172/174，外部 Web 目录和投屏仍保留回退。跳过物理旋转与 PC 发布 Profile。

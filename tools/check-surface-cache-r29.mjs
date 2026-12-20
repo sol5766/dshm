@@ -30,6 +30,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkSidebarStartup } from './lib/qa-sidebar-startup.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -367,6 +368,7 @@ function validate(input) {
   return errors;
 }
 
+checkSidebarStartup(source, process.argv.includes('--self-test'));
 const current = validate(source);
 if (current.length > 0) {
   console.error('check-surface-cache-r29 失败：');
