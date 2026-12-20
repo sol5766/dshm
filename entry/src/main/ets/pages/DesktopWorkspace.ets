@@ -360,6 +360,10 @@ const DOCK_TAB_TITLE_HEIGHT: number = 28;
  * 这里约束的是整颗 chip 的外宽，所以取 170 + 20 = 190。
  */
 const DOCK_TAB_TITLE_MAX_WIDTH: number = 190;
+/** WebUI `.tab` 的 `min-width: 80px` 同样是内容盒，加左右 padding 各 10 后整颗 chip 外宽下限 100。 */
+const DOCK_TAB_MIN_WIDTH: number = 100;
+/** dockkit `.tabTitle` 的 `gap: 5px`：图标与标题文字的间距。 */
+const DOCK_TAB_TITLE_GAP: number = 5;
 /** dockkit `.stripTabs` 的 `--dsh-dockkit-strip-fade: 24px`：两侧渐隐带宽。 */
 const DOCK_TAB_STRIP_FADE: number = 24;
 /**
@@ -1778,6 +1782,7 @@ struct DesktopWorkspace {
   @State private hoverPointer: boolean = false;
   /** 顶栏/侧栏/坞条图标钮当前 hover 的控件 id（同一时刻只会有一个）。 */
   @State private hoveredChromeButton: string = '';
+  @State private focusedDockTabButton: string = '';
   /** The last input was a real key, so focus counts as keyboard focus. */
   @State private keyboardModality: boolean = false;
   /** 侧栏行菜单的系统焦点框只在键盘导航时出现；指针打开的菜单一律不画。 */
@@ -16809,20 +16814,53 @@ struct DesktopWorkspace {
     return tab.title;
   }
 
+  private dockTabActionWidth(index: number, tab: DesktopDockTab): number {
+    let extras: number = DOCK_TAB_START_BORDER;
+    if (this.dockTabMayClose(index, tab)) { extras += DOCK_TAB_CLOSE_WIDTH + DOCK_TAB_ACTION_GAP; }
+    if (this.rightDock.panes[index]?.active === tab.id) { extras += DOCK_TAB_MORE_WIDTH + DOCK_TAB_ACTION_GAP; }
+    return extras;
+  }
+
   private dockTabTitleMaxWidth(index: number, tab: DesktopDockTab): number {
+    const extras: number = this.dockTabActionWidth(index, tab);
+    const cap: number = DOCK_TAB_TITLE_MAX_WIDTH - extras;
     if (index !== 0 || this.rightDock.panes.length !== 1 || this.dockFullscreen() ||
       tab.kind !== DesktopDockKind.CHAT || this.rightDock.panes[index]?.active !== tab.id) {
-      return DOCK_TAB_TITLE_MAX_WIDTH;
+      return cap;
     }
     // Fit the active pill in the measured strip while preserving the existing action targets.
-    const close = this.dockTabMayClose(index, tab) ? DOCK_TAB_CLOSE_WIDTH + DOCK_TAB_ACTION_GAP : 0;
     // WebUI 的 chip 水平内边距是 10px（ConversationRoot.module.css:254-261），比原来的 7/2 多 11vp；
     // 上限按 chip 外宽计，这里把多出的 11vp 一起扣掉，保证整条 tab 条不溢出、动作靶不变。
-    const chipPaddingGrowth = DOCK_TAB_CHIP_PADDING - DOCK_TAB_CHIP_PADDING_LEGACY;
-    const available = this.firstDockTabViewportWidth - DOCK_TAB_START_BORDER - DOCK_TAB_MORE_WIDTH -
-      DOCK_TAB_ACTION_GAP - close - chipPaddingGrowth;
-    // Keep at least the existing title height in width before fitting the pill.
-    return available >= DOCK_TAB_TITLE_HEIGHT ? Math.min(DOCK_TAB_TITLE_MAX_WIDTH, available) : DOCK_TAB_TITLE_MAX_WIDTH;
+    const chipPaddingGrowth: number = DOCK_TAB_CHIP_PADDING - DOCK_TAB_CHIP_PADDING_LEGACY;
+    const available: number = this.firstDockTabViewportWidth - extras - chipPaddingGrowth;
+    // Keep at least the existing title height in width before fitting the pill; narrow/unknown falls back to cap.
+    return available >= DOCK_TAB_TITLE_HEIGHT ?
+      Math.max(DOCK_TAB_MIN_WIDTH - extras, Math.min(cap, available)) : cap;
+  }
+
+  /** `.tab:hover` 覆盖页签本体或其关闭/更多子钮时都算 chip 悬停（CSS 伪类随祖先链）。 */
+  private dockTabHovered(index: number, tabId: string): boolean {
+    const hovered = this.hoveredChromeButton;
+    return hovered === 'dockTab-' + index + '-' + tabId || hovered === 'dockClose-' + index + '-' + tabId ||
+      hovered === 'dockMore-' + index + '-' + tabId;
+  }
+
+  /** 记录单个页签内部控件（标题 / 关闭 / 更多）的精确焦点，blur 只清同一元素，避免 Title→Close 晚到 blur 误清。 */
+  private dockTabFocus(id: string, focused: boolean): void {
+    if (focused) { this.focusedDockTabButton = id; return; }
+    if (this.focusedDockTabButton === id) { this.focusedDockTabButton = ''; }
+  }
+
+  private dockTabFocused(index: number, tabId: string): boolean {
+    const focused = this.focusedDockTabButton;
+    return focused === 'dockTab-' + index + '-' + tabId || focused === 'dockClose-' + index + '-' + tabId ||
+      focused === 'dockMore-' + index + '-' + tabId;
+  }
+
+  /** dockkit `.tabClose` 在 active、chip 悬停或页签内部聚焦（:focus-within）时可见可点。 */
+  private dockTabCloseShown(index: number, tabId: string): boolean {
+    return this.dockTabHovered(index, tabId) || this.dockTabFocused(index, tabId) ||
+      this.rightDock.panes[index]?.active === tabId;
   }
 
   /**
@@ -16836,7 +16874,11 @@ struct DesktopWorkspace {
       return this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') :
         $r('app.color.start_window_background');
     }
-    if (this.rightDock.panes[index]?.active === tabId) { return $r('app.color.desktop_dock_tab_active'); }
+    // CSS `@media (hover:hover) .tab:hover`（0,2,0）优先于 `.tabActive`（0,1,0）：
+    // 激活 chip 悬停时同样换成半透明 wash，实底回退坞底，由渐隐层叠的第二层 wash 补齐。
+    if (this.rightDock.panes[index]?.active === tabId && !this.dockTabHovered(index, tabId)) {
+      return $r('app.color.desktop_dock_tab_active');
+    }
     if (this.dockDropCue === 'pane-' + index) { return $r('app.color.workspace_selection'); }
     return $r('app.color.start_window_background');
   }
@@ -16855,9 +16897,7 @@ struct DesktopWorkspace {
         .linearGradient({ direction: GradientDirection.Right, colors: [
           [Color.Transparent, 0], [this.dockTabFadeFill(index, tabId), 1]
         ] })
-      if (!this.dockTabQuiet(index, tabId) &&
-        this.rightDock.panes[index]?.active !== tabId &&
-        this.hoveredChromeButton === 'dockTab-' + index + '-' + tabId) {
+      if (!this.dockTabQuiet(index, tabId) && this.dockTabHovered(index, tabId)) {
         Row().width('100%').height('100%')
           .linearGradient({ direction: GradientDirection.Right, colors: [
             [Color.Transparent, 0], [$r('app.color.desktop_surface_hover'), 1]
@@ -16878,7 +16918,7 @@ struct DesktopWorkspace {
           if (tab.kind === DesktopDockKind.TERMINAL) {
             this.DockTerminalHeading(index, tab, true)
           } else {
-            Row({ space: 4 }) {
+            Row({ space: DOCK_TAB_TITLE_GAP }) {
               this.DockTitleIcon(tab.kind, 'desktopDockTabIcon-' + index + '-' + tab.id, tab.title)
               Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN ?
                 this.dockStoredTab(index, tab.id) ?? tab : tab))
@@ -16892,17 +16932,16 @@ struct DesktopWorkspace {
           }
         // WebUI ConversationRoot.module.css:254-261：参考注释明示 chip 的水平内边距是 10px。
         }.key('desktopDockTab-' + index + '-' + tab.id).height(DOCK_TAB_TITLE_HEIGHT).padding({ left: 10, right: 10 })
-          .constraintSize({ maxWidth: this.dockTabTitleMaxWidth(index, tab) })
+          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onFocus((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, true); })
+          .onBlur((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, false); })
           .accessibilitySelected(this.rightDock.panes[index]?.active === tab.id)
           .onClick((): void => { this.selectDockTab(index, tab.id); })
           .onMouse((event: MouseEvent): void => { this.dockTabMouse(event, index, tab.id); })
-          .backgroundColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?
-            Color.Transparent : this.chromeHoverFill('dockTab-' + index + '-' + tab.id))
           .onHover((hovered: boolean): void => {
-            // 非活动 chip 的 hover 铺 WebUI `interactive-bg-hover` 的半透明 wash；活动 chip 由外层
-            // Row 画 `desktop_dock_tab_active`（dockkit `.tabActive` 覆盖 hover，激活态不叠 wash）；
-            // quiet 页签无激活底也无悬停底（`dockkit.module.css:541-547` `.tab.tabQuiet:hover`）。
+            // 非活动 chip 的 hover 铺 WebUI `interactive-bg-hover` 的半透明 wash；活动 chip 悬停时
+            // `.tab:hover` 也覆盖 `.tabActive`，底色统一由外层 Row 按状态绘制；quiet 页签无悬停底。
             this.chromeHover('dockTab-' + index + '-' + tab.id, hovered);
             if (!hovered && this.dockMiddlePress?.pane === index && this.dockMiddlePress?.tab === tab.id) {
               this.dockMiddlePress = undefined;
@@ -16931,14 +16970,18 @@ struct DesktopWorkspace {
       if (this.dockTabMayClose(index, tab)) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close_fill')).width(14).height(14).supportSvg2(true)
-            .opacity(this.hoveredChromeButton === 'dockClose-' + index + '-' + tab.id ||
-              this.rightDock.panes[index]?.active === tab.id ? 1 : 0)
+            .colorFilter(this.hoveredChromeButton === 'dockClose-' + index + '-' + tab.id ?
+              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
+            .opacity(this.dockTabCloseShown(index, tab.id) ? 1 : 0)
             .accessibilityLevel('no')
         }.key('desktopDockClose-' + index + '-' + tab.id).width(DOCK_TAB_CLOSE_WIDTH).height(DOCK_TAB_CLOSE_WIDTH).padding(0)
           // WebUI dockkit `.tabClose`：20×20 命中靶、14px close-fill、radius-sm(8)、label-tertiary，
-          // 常态透明，hover/active 才显。
+          // 常态透明且不可点，hover/active 才显（hover 换 label-primary）；隐藏时不吃触屏点击。
           .borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))
+          .hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onFocus((): void => { this.dockTabFocus('dockClose-' + index + '-' + tab.id, true); })
+          .onBlur((): void => { this.dockTabFocus('dockClose-' + index + '-' + tab.id, false); })
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.chromeHover('dockClose-' + index + '-' + tab.id, hovered); })
           .accessibilityText($r('app.string.desktop_dock_close_tab_label',
@@ -16951,6 +16994,8 @@ struct DesktopWorkspace {
           .key('desktopDockTabMenu-' + index + '-' + tab.id).accessibilityText($r('app.string.desktop_dock_tab_actions',
             this.accessibilityLabel(this.dockTabTitle(tab))))
           .borderRadius(6).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onFocus((): void => { this.dockTabFocus('dockMore-' + index + '-' + tab.id, true); })
+          .onBlur((): void => { this.dockTabFocus('dockMore-' + index + '-' + tab.id, false); })
           .backgroundColor(this.chromeHoverFill('dockMore-' + index + '-' + tab.id))
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.chromeHover('dockMore-' + index + '-' + tab.id, hovered); })
@@ -16958,9 +17003,11 @@ struct DesktopWorkspace {
       }
     }.height(28).borderRadius(8)
       .border({ width: { left: DOCK_TAB_START_BORDER }, color: this.dockDropCue === tab.id ? $r('app.color.desktop_state_business_primary') : Color.Transparent })
-      // `.tab.tabQuiet`（dockkit.module.css:535-547，0,2,0 优先级高于 `.tabActive`）不铺激活底。
-      .backgroundColor(this.rightDock.panes[index]?.active === tab.id && !this.dockTabQuiet(index, tab.id) ?
-        $r('app.color.desktop_dock_tab_active') : Color.Transparent)
+      // `.tab.tabQuiet`（dockkit.module.css:535-547，0,2,0 优先级高于 `.tabActive`）不铺激活底、不铺悬停底。
+      // @media (hover:hover) `.tab:hover`（0,2,0）优先于 `.tabActive`（0,1,0）：激活态悬停也换成 wash。
+      .backgroundColor(this.dockTabQuiet(index, tab.id) ? Color.Transparent :
+        this.dockTabHovered(index, tab.id) ? $r('app.color.desktop_surface_hover') :
+        this.rightDock.panes[index]?.active === tab.id ? $r('app.color.desktop_dock_tab_active') : Color.Transparent)
       .onAreaChange((_, area: Area): void => { this.observeDockTabArea(index, tab.id, area); })
   }
 

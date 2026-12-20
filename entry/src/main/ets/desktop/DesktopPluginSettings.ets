@@ -1075,8 +1075,11 @@ export struct DesktopPluginSettings {
     // 后者只由调用侧给「非首个字段」打开（topDivider），免得首个字段头上多一条线。
     Column({ space: 6 }) {
       Row({ space: 8 }) {
-        Text(label).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
-        if (namespace === SUBAGENT_SETTINGS) { this.LimitHelp(field, label) }
+        // WebUI `fields.module.css:29-39` `.labelGroup`：标签与帮助钮间距 4，徽章/重置仍与标签组差 8。
+        Row({ space: 4 }) {
+          Text(label).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+          if (namespace === SUBAGENT_SETTINGS) { this.LimitHelp(field, label) }
+        }
         if (hint !== undefined && this.overridden(namespace, field)) {
           // WebUI 字段覆写标签用 Tag tone="neutral"（Tag.module.css:7 药丸 999px；settings-form/fields.tsx:82）。
           Text($r('app.string.desktop_shell_settings_overridden')).key('pluginSettingOverridden-' + field)

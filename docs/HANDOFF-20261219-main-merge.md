@@ -738,3 +738,9 @@
 - ArkTS 2 文件无错、default/tablet debug 通过，HAP 为 2in1/tablet，核心 HSP 一致；R19/R21、工作区行、插件 follow-up 与市场槽 keepalive 主跑/自测共 10 条退出 0。
 - QA 先 HSP 后 HAP 覆盖安装，before/after 搜索/筛选/添加右移 12/12/11px，宽 53px 和垂直位置不变；展开外框 69、内 61 且输入焦点正常，Esc 退出，未改变权限或输入。
 - R166 未真机验证插件卡按压清理，未做逐屏/主题全部验收，172/174 不变。证据在 `dist/acceptance/20261221-r166/` 的 toolbar-before.json、toolbar-after.json、toolbar-expanded.json、toolbar-deltas.json、workspaceresults.txt、pressedresults.txt。
+
+## R167 右坞页签宽度与关闭钮、设置分组（2026-12-21）
+
+- 右坞：WebUI `div.tab` 为 80–170 内容盒加 20 左右边距；原生整颗 100–190 宽度预算先扣关闭/更多独立动作靶的现有占宽，标题图标与字间 5、r8，活动页签 hover 优先。关闭钮仅在 active、hover 或页签内精确 focus-within 时显示且可命中，隐藏时不吃触屏，保留键盘与原命令行为。常规设置非策展空组隐藏，全部有字段时复用原数组。插件设置标签/帮助内距 4、与徽章/重置间距 8，行为不变。
+- ArkTS 3 文件无错，default/tablet debug 通过，签名设备 2in1/tablet、HSP 核对一致；settings-chat-group、settings-pixel-scale、workspace-dock 主/自测与设计令牌/像素门禁通过，check-remaining-button-metrics-r41 主跑及 --self-test 均退出 0。
+- QA 无现成适合验证可关闭多页签的布局，本轮不重装、不声称真机或逐屏通过，172/174 不变。证据在 `dist/acceptance/20261221-r167/`。备注：右坞 composer 宽度是另一个已静态发现的问题，未改。

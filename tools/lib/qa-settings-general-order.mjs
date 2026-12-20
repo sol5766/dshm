@@ -45,7 +45,12 @@ function replay(source) {
   assert.ok(!page.otherGroups().some(group => group.title === 'ui-conversation'));
   assert.equal(page.busyItems(), first, 'reuse the cached projection');
   page.desktopShortcuts = false;
-  assert.equal(page.otherGroups(), groups, 'non-desktop must use the original groups');
+  assert.equal(page.otherGroups(), groups, 'non-desktop reuses groups identity when no group is empty');
+  const empty = { title: 'empty-outlet', items: [] };
+  page.groups = [conversation(choice), empty, existing];
+  assert.deepEqual(page.otherGroups().map(group => group.title), ['ui-conversation', overrides],
+    'empty groups stay hidden outside desktop (GeneralSection empty outlet rule)');
+  page.groups = groups;
   assert.deepEqual(keys(page.busyItems()), []);
   page.codingTools.available = true;
   assert.deepEqual(keys(page.otherGroups()[0].items), [busy, uploads], 'retain both rows outside desktop');
@@ -210,7 +215,8 @@ export async function checkGeneralOrder(root, selfTest = false) {
   for (const [before, after] of [[busy, busy + 'Else'], ['item.userSet', 'true'], ['item.userSet', 'false'],
     ['this.curatedPreview === (this.previewDocument !== undefined)', 'true'],
     ['this.recommendationDocument !== undefined', 'false'], ['SettingKind.CHOICE', 'SettingKind.TEXT'],
-    ["shortcuts && group.title === 'ui-conversation'", "group.title === 'ui-conversation'"]]) {
+    ["shortcuts && group.title === 'ui-conversation'", "group.title === 'ui-conversation'"],
+    ['this.groups.filter((group: SettingGroup): boolean => group.items.length > 0)', 'this.groups']]) {
     const mutant = source.replaceAll(before, after);
     assert.ok(mutant !== source, before);
     assert.throws(() => replay(mutant), assert.AssertionError, before);

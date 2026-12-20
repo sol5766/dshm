@@ -191,6 +191,9 @@ function checkPluginFieldCards(texts, problems) {
   // B8. 帮助钮：24×24 / sm 圆角。
   expectMatch(text, rel, /\.width\(24\)\.height\(24\)\.padding\(0\)\.borderRadius\(Radius\.S\)/,
     '帮助钮 24×24 / sm=8（`.helpButton`）', problems);
+  // B8b. 带解释字段：标签组内标签与帮助钮 gap 4（`.labelGroup{gap:4px}`）。
+  expectMatch(text, rel, /Row\(\{ space: 4 \}\) \{\n\s+Text\(label\)/,
+    '标签与帮助钮 gap 4（`.labelGroup`）', problems);
 }
 
 /**

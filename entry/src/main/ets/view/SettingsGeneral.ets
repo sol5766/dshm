@@ -575,7 +575,10 @@ export struct SettingsGeneral {
     const hasLanguage: boolean = hasDesktopLanguagePreference(this.curatedLanguageItems);
     this.curatedBusyItems = [];
     if (!shortcuts && !hasTheme && !codingTools) {
-      this.curatedOtherGroups = this.groups;
+      // W:GeneralSection.module.css:42-47 empty group outlets are hidden.
+      this.curatedOtherGroups = this.groups.every((group: SettingGroup): boolean => group.items.length > 0)
+        ? this.groups
+        : this.groups.filter((group: SettingGroup): boolean => group.items.length > 0);
       return;
     }
     // rc.4 的 ui-conversation 仅向交互分组注册 busyEnter。保留用户手动覆盖的内部项及重置入口。
