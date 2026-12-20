@@ -7,6 +7,10 @@
     {
       "name": "floating_transparent",
       "value": "#00000000"
+    },
+    {
+      "name": "cua_transparent",
+      "value": "#00000000"
     }
   ]
 }

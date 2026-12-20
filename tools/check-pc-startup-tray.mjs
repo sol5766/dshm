@@ -259,6 +259,10 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
     const host = {
       setWindowLimits: record('host.setWindowLimits'),
       resize: record('host.resize'),
+      getWindowProperties: () => ({ windowRect: { left: 0, top: 0, width: 24, height: 24 } }),
+      setWindowBackgroundColor: record('host.setWindowBackgroundColor'),
+      setWindowShadowEnabled: record('host.setWindowShadowEnabled'),
+      setWindowContainerColor: record('host.setWindowContainerColor'),
       setWindowDecorVisible: record('host.setWindowDecorVisible'),
       setWindowTitleButtonVisible: record('host.setWindowTitleButtonVisible'),
       setWindowTopmost: record('host.setWindowTopmost'),
@@ -271,6 +275,9 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
       moveWindowTo: record('sub.moveWindowTo'),
       setUIContent: record('sub.setUIContent'),
       setWindowBackgroundColor: record('sub.setWindowBackgroundColor'),
+      setWindowShadowRadius: record('sub.setWindowShadowRadius'),
+      setWindowCornerRadius: record('sub.setWindowCornerRadius'),
+      setRelativePositionToParentWindowEnabled: record('sub.setRelativePositionToParentWindowEnabled'),
       setWindowFocusable: record('sub.setWindowFocusable'),
       showWindow: record('sub.showWindow')
     };
@@ -287,6 +294,7 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
       },
       PetWindowHolder: holder,
       setInterval: () => 7,
+      window: { WindowAnchor: { TOP_START: 0 } },
       hilog, DOMAIN: 0, TAG: ''
     });
     const inst = Object.create(Harness.prototype);
@@ -310,6 +318,18 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
       label + ': host sits centered on the pet body before it becomes visible');
     assert.equal(inst.petSub, sub, label + ': setup keeps the sub window');
     assert.equal(holder.sub, sub, label + ': setup publishes the sub window to the holder');
+    assert.equal(holder.host, host, label + ': setup publishes the host window to the holder');
+    assert.equal(holder.hostW, 24, label + ': host width comes from the real window rect');
+    assert.equal(holder.hostH, 24, label + ': host height comes from the real window rect');
+    assert.match(petSource, /win\.setWindowBackgroundColor\('#00000000'\)/,
+      label + ': pet host window background is cleared to transparent before setup');
+    assert.match(petSource, /PetWindowHolder\.followCenter|PetWindowHolder\.resyncHost/,
+      label + ': pet host follows the pet bounding box without waiting for the 100ms timer');
+    assert.ok(at('host.setWindowShadowEnabled') >= 0, label + ': host window shadow is disabled');
+    assert.ok(at('host.setWindowContainerColor') >= 0, label + ': host container color is set');
+    assert.equal(holder.relMode, true, label + ': subwindow follows host via relative positioning');
+    assert.ok(at('sub.setRelativePositionToParentWindowEnabled') >= 0,
+      label + ': relative positioning is enabled on the sub window');
   }
 }
 

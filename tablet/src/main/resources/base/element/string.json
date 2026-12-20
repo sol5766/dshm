@@ -287,6 +287,10 @@
     {
       "name": "perm_detect_gesture_reason",
       "value": "用于悬浮球感知左右手握持姿态并自动贴边"
+    },
+    {
+      "name": "perm_window_transparent_reason",
+      "value": "用于将桌宠的透明宿主窗口背景与阴影设为透明，避免拖动桌宠时露出白色底块"
     }
   ]
 }

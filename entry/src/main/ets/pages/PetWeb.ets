@@ -36,10 +36,33 @@ class PetBridge {
    */
   private boundsBusy: boolean = false;
   private pendingBounds: number[] | undefined = undefined;
+  /** 当前批次序号：窗口系统迟迟不回调时由看门狗强制收尾，并让迟到的 Promise 回调失效。 */
+  private boundsSeq: number = 0;
+  private boundsWatchdog: number = -1;
   private lastWinX: number = Number.NaN;
   private lastWinY: number = Number.NaN;
   private lastWinW: number = Number.NaN;
   private lastWinH: number = Number.NaN;
+  /** setTouchableAreas 被系统拒绝（缺 SET_WINDOW_TOUCH_AREAS 权限/能力）：不再逐帧重试。 */
+  private touchAreaUnsupported: boolean = false;
+
+  /** ArkUI 侧 onTouch 回调的原生屏幕坐标（vp，displayX/displayY，屏幕坐标系），供 shim 计算稳定的 screenX/Y。 */
+  private nativePx: number = Number.NaN;
+  private nativePy: number = Number.NaN;
+  private nativeCount: number = 0;
+
+  noteNativePointer(x: number, y: number): void {
+    this.nativePx = x;
+    this.nativePy = y;
+    this.nativeCount++;
+  }
+
+  getNativePointer(): string {
+    if (!Number.isFinite(this.nativePx)) {
+      return '';
+    }
+    return `${this.nativePx},${this.nativePy},${this.nativeCount}`;
+  }
 
   setBounds(x: number, y: number, w: number, h: number, boxX: number, boxY: number,
     size: number, bottomPad: number, vx: number, vy: number, marginL: number, marginT: number): void {
@@ -51,6 +74,55 @@ class PetBridge {
     PetWindowHolder.boxX = boxX;
     PetWindowHolder.boxY = boxY;
     PetWindowHolder.boxSize = size;
+    PetWindowHolder.boxPad = bottomPad;
+    /*
+     * 宿主主窗与子窗同帧跟随同一份宠物包围盒：宿主 24×24、置顶、压在宠物身下；
+     * 放在 boundsBusy 判定之前：即使子窗移动被合并，宿主也始终贴着最新目标。
+     */
+    /* 宠物可见舞台（视频区）是 [boxX, boxX+size] × [boxY+bottomPad, boxY+bottomPad+size*9/16]，
+     * 宿主中心取舞台高度的 0.62 倍处（宠物下半身）。 */
+    /*
+     * 宿主主窗跟着「已渲染」的宠物，而不是目标坐标：子窗 moveWindowTo 是异步的，
+     * 宠物的已渲染屏幕坐标 = 子窗当前实际位置 + (宠物目标坐标 − 子窗目标原点)。
+     */
+    PetWindowHolder.subWinX = x;
+    PetWindowHolder.subWinY = y;
+    let rcx: number = boxX + size / 2;
+    let rcy: number = boxY + bottomPad + size * 9 / 16 * 0.62;
+    if (PetWindowHolder.relMode) {
+      // 相对定位：子窗原点 = 宿主原点 + offset；宿主中心 = 宠物下半身中心（boxX+size/2, boxY+pad+h*0.62）
+      // ⇒ offset = 目标窗口原点 − 宿主原点 = (x−boxX) − size/2 + hostW/2，竖直同理。
+      const hw: number = PetWindowHolder.hostW > 0 ? PetWindowHolder.hostW : 76;
+      const hh: number = PetWindowHolder.hostH > 0 ? PetWindowHolder.hostH : 76;
+      const offX: number = Math.round(x - boxX - size / 2 + hw / 2);
+      const offY: number = Math.round(y - boxY - bottomPad - size * 9 / 16 * 0.62 + hh / 2);
+      if (offX !== PetWindowHolder.relOffX || offY !== PetWindowHolder.relOffY) {
+        PetWindowHolder.relOffX = offX;
+        PetWindowHolder.relOffY = offY;
+        try {
+          sub.setRelativePositionToParentWindowEnabled(true, window.WindowAnchor.TOP_START, offX, offY)
+            .catch((e: BusinessError): void => {
+              hilog.info(DOMAIN, TAG, 'rel offset rejected: %{public}d', e.code);
+            });
+        } catch (e) {
+          hilog.info(DOMAIN, TAG, 'rel offset threw: %{public}d', (e as BusinessError).code);
+        }
+      }
+    }
+    if (!PetWindowHolder.relMode) {
+      // 非相对定位模式：按已渲染子窗坐标换算（子窗异步滞后时宿主仍藏在宠物身下）
+      try {
+        const sr: window.Rect = sub.getWindowProperties().windowRect;
+        if (sr.width > 0 && sr.height > 0) {
+          rcx = sr.left + (rcx - x);
+          rcy = sr.top + (rcy - y);
+        }
+      } catch (e) {
+      }
+    }
+    // 相对定位模式下子窗由宿主带着走：宿主中心钉在宠物躯干中心（子窗坐标系内固定），
+    // 宿主与子窗永远同帧移动，不会露出宿主主窗的底色方块。
+    PetWindowHolder.followCenter(rcx, rcy);
     if (this.boundsBusy) {
       this.pendingBounds = [x, y, w, h];
       return;
@@ -74,27 +146,147 @@ class PetBridge {
       this.applyTouchableAreas();
       return;
     }
+    /*
+     * 拖动跟手：纯位移帧（尺寸不变）不进入 boundsBusy 串行队列，也不等待上一帧 Promise settle，
+     * 直接逐帧下发。此前每帧都要等 moveWindowToAsync 落地才发下一帧，快速拖动时窗口总落后
+     * 一帧以上，表现为「追不上手指」并露出滞后窗口。
+     */
+    if (needMove && !needResize) {
+      this.lastWinX = nx;
+      this.lastWinY = ny;
+      if (!PetWindowHolder.relMode) {
+        this.moveSubFast(sub, nx, ny);
+      }
+      this.applyTouchableAreas();
+      return;
+    }
     this.lastWinX = nx;
     this.lastWinY = ny;
     this.lastWinW = nw;
     this.lastWinH = nh;
     this.boundsBusy = true;
-    const moved: Promise<void> = needMove
-      ? sub.moveWindowTo(nx, ny).catch((e: BusinessError): void => {
-        hilog.info(DOMAIN, TAG, 'setBounds move rejected: %{public}d', e.code);
-      })
+    const seq: number = ++this.boundsSeq;
+    if (this.boundsWatchdog >= 0) {
+      clearTimeout(this.boundsWatchdog);
+    }
+    /*
+     * 看门狗：moveWindowToAsync/resizeAsync 的 Promise 在窗口系统真正生效时才 resolve，
+     * 一旦窗口系统迟迟不回，boundsBusy 与 subResizing 会永久卡住 —— 后续拖动全部被合并丢弃，
+     * 掩码也不再重挂。600ms 后强制收尾，迟到的回调由 seq 判定忽略。
+     */
+    this.boundsWatchdog = setTimeout((): void => {
+      this.boundsWatchdog = -1;
+      if (seq !== this.boundsSeq) {
+        return;
+      }
+      hilog.warn(DOMAIN, TAG, 'setBounds settle timeout, force finish');
+      this.boundsSeq++;
+      PetWindowHolder.subResizing = false;
+      this.finishBounds();
+    }, 600);
+    if (needResize) {
+      // 尺寸在变：通知 PetAbility 暂停挂掩码（旧掩码与新窗口取交集会裁掉内容）
+      PetWindowHolder.subResizing = true;
+    }
+    const moved: Promise<void> = (needMove && !PetWindowHolder.relMode)
+      ? this.moveSub(sub, nx, ny)
       : Promise.resolve();
     const resized: Promise<void> = needResize
-      ? sub.resize(nw, nh).catch((e: BusinessError): void => {
-        hilog.info(DOMAIN, TAG, 'setBounds resize rejected: %{public}d', e.code);
-      })
+      ? this.resizeSub(sub, nw, nh)
       : Promise.resolve();
     Promise.all([moved, resized]).then((): void => {
+      if (seq !== this.boundsSeq) {
+        return;
+      }
+      this.clearBoundsWatchdog();
+      PetWindowHolder.subResizing = false;
+      if (needResize && PetWindowHolder.onSubRectChanged !== undefined) {
+        // 窗口尺寸变了：立即让 PetAbility 重挂边框掩码（旧掩码与新窗口取交集会裁掉新长出来的部分）
+        PetWindowHolder.onSubRectChanged();
+      }
       this.applyTouchableAreas();
       this.finishBounds();
     }).catch((_e: Error): void => {
+      if (seq !== this.boundsSeq) {
+        return;
+      }
+      this.clearBoundsWatchdog();
+      PetWindowHolder.subResizing = false;
       this.finishBounds();
     });
+  }
+
+  private clearBoundsWatchdog(): void {
+    if (this.boundsWatchdog >= 0) {
+      clearTimeout(this.boundsWatchdog);
+      this.boundsWatchdog = -1;
+    }
+  }
+
+  /**
+   * 移动子窗：优先 moveWindowToAsync（Promise 在窗口系统真正生效后 resolve），
+   * 失败（如非 FLOATING 返回 1300010 / 设备不支持 801）再回退 moveWindowTo。
+   * 旧接口在「调用成功」就 resolve，并不代表窗口已经移动，配合 boundsBusy 合并时
+   * 会让窗口系统排队补旧帧，快速拖动表现为跳帧/滞后。
+   */
+  /** 纯位移帧的快速路径：不 await、不排队，窗口系统按调用顺序合并应用。 */
+  private moveSubFast(sub: window.Window, x: number, y: number): void {
+    try {
+      const r: Promise<void> = sub.moveWindowTo(x, y);
+      if (r !== undefined && r !== null && typeof r.catch === 'function') {
+        r.catch((e: BusinessError): void => {
+          hilog.info(DOMAIN, TAG, 'moveWindowTo rejected: %{public}d', e.code);
+        });
+      }
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.info(DOMAIN, TAG, 'moveWindowTo threw: %{public}d', err.code);
+    }
+  }
+
+  private async moveSub(sub: window.Window, x: number, y: number): Promise<void> {
+    try {
+      await sub.moveWindowToAsync(x, y);
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.info(DOMAIN, TAG, 'moveWindowToAsync rejected: %{public}d', err.code);
+      try {
+        await sub.moveWindowTo(x, y);
+      } catch (e2) {
+        const err2 = e2 as BusinessError;
+        hilog.info(DOMAIN, TAG, 'setBounds move rejected: %{public}d', err2.code);
+      }
+    }
+  }
+
+  /** 改变子窗尺寸：优先 resizeAsync（生效后 resolve），失败回退 resize。 */
+  private async resizeSub(sub: window.Window, w: number, h: number): Promise<void> {
+    /*
+     * 窗口尺寸变化后，旧掩码会与新窗口取交集：新长出来的那部分（气泡/菜单展开）在
+     * 新掩码挂上前是透明的，看起来就是「内容被裁掉一截」。resize 前先清掩码，
+     * resize 落地后由 onSubRectChanged 立即按新尺寸重挂（clearWindowMask 仅 API 24+，旧版跳过）。
+     */
+    try {
+      // 必须等清除落地再 resize：否则清除回调晚于重挂的新掩码会把新掩码也抹掉
+      if (typeof sub.clearWindowMask === 'function') {
+        await sub.clearWindowMask();
+        PetWindowHolder.maskCleared = true;
+      }
+    } catch (e) {
+      // 未设置过掩码（1300002 第 3 条）/旧版无此接口：继续 resize，重挂时按新尺寸判断
+    }
+    try {
+      await sub.resizeAsync(w, h);
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.info(DOMAIN, TAG, 'resizeAsync rejected: %{public}d', err.code);
+      try {
+        await sub.resize(w, h);
+      } catch (e2) {
+        const err2 = e2 as BusinessError;
+        hilog.info(DOMAIN, TAG, 'setBounds resize rejected: %{public}d', err2.code);
+      }
+    }
   }
 
   private finishBounds(): void {
@@ -104,6 +296,23 @@ class PetBridge {
       this.pendingBounds = undefined;
       this.applyBounds(pending[0], pending[1], pending[2], pending[3]);
     }
+  }
+
+
+  /** 当前子窗在屏幕上的原点（物理 px，逗号分隔）。shim 用它 + clientX*dpr 还原稳定的指针屏幕坐标。 */
+  getWinOrigin(): string {
+    const sub: window.Window | undefined = PetWindowHolder.sub;
+    if (sub === undefined) {
+      return '';
+    }
+    try {
+      const r: window.Rect = sub.getWindowProperties().windowRect;
+      if (r.width > 0 && r.height > 0) {
+        return `${r.left},${r.top}`;
+      }
+    } catch (e) {
+    }
+    return '';
   }
 
   setInteractive(v: boolean): void {
@@ -191,6 +400,11 @@ class PetBridge {
     if (sub === undefined) {
       return;
     }
+    if (this.touchAreaUnsupported) {
+      // 系统已明确拒绝按区域可触：保持整窗可触，不再逐帧发注定失败的调用
+      this.applyTouchable(true);
+      return;
+    }
     const size: number = PetWindowHolder.boxSize;
     const bx: number = PetWindowHolder.boxX;
     const by: number = PetWindowHolder.boxY;
@@ -229,10 +443,14 @@ class PetBridge {
       sub.setTouchableAreas([rect]).catch((e: BusinessError): void => {
         // 201 = 缺 SET_WINDOW_TOUCH_AREAS（system_basic，需 ACL）；801 = 设备不支持
         hilog.info(DOMAIN, TAG, 'setTouchableAreas rejected: %{public}d，降级整窗可触', e.code);
+        if (e.code === 201 || e.code === 801) {
+          this.touchAreaUnsupported = true;
+        }
         this.lastArea = [];
         this.applyTouchable(true, true);
       });
     } catch (e) {
+      this.touchAreaUnsupported = true;
       this.applyTouchable(true, true);
     }
   }
@@ -275,9 +493,17 @@ struct PetWeb {
         .javaScriptProxy({
           object: this.bridge,
           name: '__DSHM_PET_BRIDGE__',
-          methodList: ['setBounds', 'setInteractive', 'setInputBusy', 'setInputRegions',
+          methodList: ['setBounds', 'getWinOrigin', 'getNativePointer', 'setInteractive', 'setInputBusy', 'setInputRegions',
             'requestKeyboardFocus', 'openDshSite', 'focusDshHost'],
           controller: this.controller
+        })
+        .onTouch((e: TouchEvent): void => {
+          const ts: TouchObject[] = e.touches;
+          if (ts.length > 0) {
+            this.bridge.noteNativePointer(ts[0].displayX, ts[0].displayY);
+          } else if (e.changedTouches.length > 0) {
+            this.bridge.noteNativePointer(e.changedTouches[0].displayX, e.changedTouches[0].displayY);
+          }
         })
         .onPageEnd((): void => {
           this.bridge.deliverDisplays();

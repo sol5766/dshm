@@ -24,12 +24,18 @@ export default class PetAbility extends UIAbility {
   private syncTimer: number = -1;
   private maskedW: number = -1;
   private maskedH: number = -1;
+  private maskBusy: boolean = false;
+  private maskPending: boolean = false;
   private checkTimer: number = -1;
   private checkBusy: boolean = false;
   private petHttp: http.HttpRequest = http.createHttp();
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, 'PetAbility onCreate');
+    try {
+      AppStorage.setOrCreate<boolean>('dshPetAlive', true);
+    } catch (e) {
+    }
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -39,6 +45,18 @@ export default class PetAbility extends UIAbility {
         return;
       }
       windowStage.getMainWindow().then((win: window.Window): void => {
+        /*
+         * 宿主主窗只作「置顶父窗 + 子窗跟随」用，绝不能露出底色。
+         * PetHost 页面本身是透明的，但窗口背景仍是系统默认的 #FFF0F0F0（深色 #FF1A1A1A），
+         * 加上 startWindowBackground 默认白色：快速拖动时 100ms 跟随滞后，白色主窗就会从
+         * 宠物透明边缘/身后露出来。这里在 loadContent 生效后立刻把内容窗底色抹成透明；
+         * module.json5 的启动窗资源同步换成透明图/透明色（防启动瞬间闪白）。
+         */
+        try {
+          win.setWindowBackgroundColor('#00000000');
+        } catch (e) {
+          hilog.info(DOMAIN, TAG, 'host setWindowBackgroundColor skipped');
+        }
         this.waitAndSetup(windowStage, win);
       }).catch((e: BusinessError): void => {
         hilog.error(DOMAIN, TAG, 'getMainWindow failed: %{public}d', e.code);
@@ -169,9 +187,13 @@ export default class PetAbility extends UIAbility {
           return;
         }
         if (!await this.hasNativePage()) {
-          hilog.warn(DOMAIN, TAG, '/dsh-pet-native 不可用（插件路径未找到/路由未注册）');
-          this.context.terminateSelf().catch((_e: BusinessError): void => {});
-          return;
+          // 重启竞态：EntryAbility 拉起 PetAbility 时宿主尚未就绪（/dsh-pet-native 404/拒绝连接）。
+          // 不再立刻退出，继续等下一轮（最多 60 轮 ≈ 30s），避免桌宠被永久关掉。
+          hilog.warn(DOMAIN, TAG, '/dsh-pet-native 尚未就绪，继续等待');
+          await new Promise<void>((resolve: () => void): void => {
+            setTimeout(resolve, 500);
+          });
+          continue;
         }
         await this.setup(stage, host);
         this.startPetCheck();
@@ -195,6 +217,7 @@ export default class PetAbility extends UIAbility {
         if (!ok) {
           hilog.info(DOMAIN, TAG, 'desktop 宠物已关闭，PetAbility 退出');
           this.context.terminateSelf().catch((_e: BusinessError): void => {});
+          return;
         }
       }).catch((_e: Error): void => {});
     }, 2000);
@@ -209,6 +232,7 @@ export default class PetAbility extends UIAbility {
     }
     try {
       this.hostWin = host;
+      PetWindowHolder.host = host;
       const d: display.Display = display.getDefaultDisplaySync();
       const petSize: number = 620;
       const petX: number = Math.max(0, d.width - petSize - Math.round(d.width * 0.03));
@@ -224,6 +248,22 @@ export default class PetAbility extends UIAbility {
         hilog.warn(DOMAIN, TAG, 'setWindowLimits failed: %{public}d', err.code);
       }
       await host.resize(24, 24);
+      // 宿主主窗尽量不可见：关阴影/容器底色（需 SET_WINDOW_TRANSPARENT，失败忽略）。
+      try {
+        await host.setWindowShadowEnabled(false);
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.info(DOMAIN, TAG, 'host setWindowShadowEnabled skipped: %{public}d', err.code);
+      }
+      try {
+        const hr: window.Rect = host.getWindowProperties().windowRect;
+        if (hr.width > 0 && hr.height > 0) {
+          PetWindowHolder.hostW = hr.width;
+          PetWindowHolder.hostH = hr.height;
+        }
+      } catch (e) {
+        // 读不到就按设计值 24×24 兜底
+      }
       host.setWindowDecorVisible(false);
       host.setWindowTitleButtonVisible(false, false, false);
       await host.setWindowTopmost(true);
@@ -238,19 +278,56 @@ export default class PetAbility extends UIAbility {
         const err = e as BusinessError;
         hilog.warn(DOMAIN, TAG, 'host setWindowFocusable(false) failed: %{public}d', err.code);
       }
-
+      // 宿主主窗容器底色：active 透明，inactive 不透明（系统要求 FF）→ 白色。
+      try {
+        host.setWindowContainerColor('#00000000', '#FFFFFFFF');
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.info(DOMAIN, TAG, 'host setWindowContainerColor skipped: %{public}d', err.code);
+      }
       const options: window.SubWindowOptions = { title: 'DshPet', decorEnabled: false, outlineEnabled: false };
       const sub: window.Window = await stage.createSubWindowWithOptions('DshPet', options);
       this.petSub = sub;
       PetWindowHolder.sub = sub;
+      PetWindowHolder.onSubRectChanged = (): void => {
+        this.applyBorderMask();
+      };
       await sub.resize(petSize, petSize);
       await sub.moveWindowTo(petX, petY);
+      /*
+       * 让子窗相对宿主主窗固定位置：宿主移动时子窗由窗口系统同帧带着走，
+       * 两者不会因为异步 moveWindowTo 互相滞后，宿主主窗永远藏在宠物躯干下面。
+       * 宿主中心对齐宠物下半身（窗口坐标：x=size/2, y=bottomPad+h*0.62）。
+       */
+      try {
+        // 先占位启用（offset 0,0），真实 offset 由 PetWeb 第一帧 setBounds 按宠物包围盒算出并下发
+        await sub.setRelativePositionToParentWindowEnabled(true, window.WindowAnchor.TOP_START, 0, 0);
+        PetWindowHolder.relMode = true;
+        PetWindowHolder.relOffX = 0;
+        PetWindowHolder.relOffY = 0;
+        hilog.info(DOMAIN, TAG, 'rel mode enabled');
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.info(DOMAIN, TAG, 'rel mode rejected: %{public}d', err.code);
+      }
       AppStorage.setOrCreate<string>('dshPetUrl', url);
       await sub.setUIContent('pages/PetWeb');
       try {
         sub.setWindowBackgroundColor('#00000000');
       } catch (e) {
         hilog.info(DOMAIN, TAG, 'setWindowBackgroundColor skipped');
+      }
+      // 子窗去掉系统圆角与阴影，避免拖动时在宠物边缘露出半透明/白色遮罩。
+      try {
+        sub.setWindowShadowRadius(0);
+      } catch (e) {
+        hilog.info(DOMAIN, TAG, 'sub setWindowShadowRadius skipped');
+      }
+      try {
+        await sub.setWindowCornerRadius(0);
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.info(DOMAIN, TAG, 'sub setWindowCornerRadius skipped: %{public}d', err.code);
       }
       /*
        * 桌宠只负责显示与指针交互，不接受键盘焦点（Alt+Tab 报告 §3：焦点落进来后
@@ -295,7 +372,22 @@ export default class PetAbility extends UIAbility {
     if (sub === undefined) {
       return;
     }
+    if (PetWindowHolder.subResizing) {
+      // 窗口尺寸正在变：此刻挂任何尺寸的掩码都会裁掉新窗口，等 resize 落地后再挂
+      return;
+    }
+    if (this.maskBusy) {
+      // 上一张掩码还在下发：窗口可能又变了，落地后按最新尺寸重来
+      this.maskPending = true;
+      return;
+    }
     try {
+      if (PetWindowHolder.maskCleared) {
+        // PetWeb 在 resize 前主动清了掩码：旧尺寸记录作废，按当前窗口尺寸重挂
+        PetWindowHolder.maskCleared = false;
+        this.maskedW = -1;
+        this.maskedH = -1;
+      }
       const rect = sub.getWindowProperties().windowRect;
       const w: number = rect.width;
       const h: number = rect.height;
@@ -313,12 +405,19 @@ export default class PetAbility extends UIAbility {
           }
         }
       }
+      this.maskBusy = true;
       sub.setWindowMaskWithAlpha(mask, w, h).then((): void => {
         this.maskedW = w;
         this.maskedH = h;
         hilog.info(DOMAIN, TAG, 'border mask applied %{public}d x %{public}d', w, h);
       }).catch((e: BusinessError): void => {
         hilog.warn(DOMAIN, TAG, 'border mask failed: %{public}d', e.code);
+      }).finally((): void => {
+        this.maskBusy = false;
+        if (this.maskPending) {
+          this.maskPending = false;
+          this.applyBorderMask();
+        }
       });
     } catch (e) {
       // 未就绪
@@ -334,19 +433,32 @@ export default class PetAbility extends UIAbility {
     try {
       const sr = sub.getWindowProperties().windowRect;
       const hr = host.getWindowProperties().windowRect;
+      if (hr.width > 0 && hr.height > 0) {
+        // 宿主实际尺寸（系统最小尺寸可能大于 24）：供 PetWeb 逐帧跟随按同一尺寸算中心
+        PetWindowHolder.hostW = hr.width;
+        PetWindowHolder.hostH = hr.height;
+      }
       let cx: number = sr.left + sr.width / 2;
       let cy: number = sr.top + sr.height / 2;
       if (PetWindowHolder.boxSize > 0 && PetWindowHolder.boxX >= 0) {
-        // 宠物本体包围盒中心（物理像素）：宿主整窗藏到宠物身体下面
+        // 宠物舞台中心（物理像素），按子窗实际位置换算成已渲染坐标：宿主整窗藏到宠物身体下面
         cx = PetWindowHolder.boxX + PetWindowHolder.boxSize / 2;
-        cy = PetWindowHolder.boxY + PetWindowHolder.boxSize * 0.5;
+        cy = PetWindowHolder.boxY + PetWindowHolder.boxPad + PetWindowHolder.boxSize * 9 / 16 * 0.62;
+        if (Number.isFinite(PetWindowHolder.subWinX)) {
+          cx = sr.left + (cx - PetWindowHolder.subWinX);
+        }
+        if (Number.isFinite(PetWindowHolder.subWinY)) {
+          cy = sr.top + (cy - PetWindowHolder.subWinY);
+        }
       }
       const x: number = Math.round(cx - hr.width / 2);
       const y: number = Math.round(cy - hr.height / 2);
+      if (PetWindowHolder.relMode) {
+        // 相对定位模式：宿主由 PetWeb 逐帧驱动，子窗跟随宿主，无需兜底追赶
+        return;
+      }
       if (Math.abs(x - hr.left) > 2 || Math.abs(y - hr.top) > 2) {
-        host.moveWindowTo(x, y).catch((e: BusinessError): void => {
-          hilog.info(DOMAIN, TAG, 'host move rejected: %{public}d', e.code);
-        });
+        PetWindowHolder.resyncHost(cx, cy);
       }
     } catch (e) {
       // 窗口未就绪：忽略
@@ -365,6 +477,12 @@ export default class PetAbility extends UIAbility {
     this.hostWin = undefined;
     this.petSub = undefined;
     PetWindowHolder.sub = undefined;
+    PetWindowHolder.host = undefined;
+    PetWindowHolder.onSubRectChanged = undefined;
+    PetWindowHolder.maskCleared = false;
+    PetWindowHolder.resetHostTracking();
+    this.maskBusy = false;
+    this.maskPending = false;
   }
 
   onForeground(): void {
@@ -374,5 +492,9 @@ export default class PetAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    try {
+      AppStorage.setOrCreate<boolean>('dshPetAlive', false);
+    } catch (e) {
+    }
   }
 }
