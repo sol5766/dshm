@@ -36,12 +36,18 @@ const CATALOG_LABEL = Object.freeze({ zh: 'DSHM 专属插件', en: 'DSHM Exclusi
 const AUTO_OFF_ENV = 'DSHM_MARKET_DEFAULT_CATALOG';
 const REFRESH_OFF_ENV = 'DSHM_MARKET_CATALOG_REFRESH';
 
-/** 目录内容的镜像：按可用性排序，刷新时逐个试，第一个成功即停。 */
+/**
+ * 目录内容的镜像：按可用性排序，刷新时逐个试，第一个成功即停。
+ *
+ * raw.githubusercontent.com 排第一：jsDelivr 的 @main 入口有独立 CDN 缓存
+ * （实测 gcore.jsdelivr.net 在推送后仍回旧版本，purge 也清不掉），刷新时若
+ * 命中旧副本，目录会被写回旧版本。raw 直接取 GitHub 默认分支，推送后立即可见。
+ */
 const CATALOG_MIRRORS = Object.freeze([
-  'https://gcore.jsdelivr.net/gh/sol5766/dshm-market@main/plugins.json',
   'https://raw.githubusercontent.com/sol5766/dshm-market/main/plugins.json',
   'https://cdn.jsdelivr.net/gh/sol5766/dshm-market@main/plugins.json',
   'https://testingcf.jsdelivr.net/gh/sol5766/dshm-market@main/plugins.json',
+  'https://gcore.jsdelivr.net/gh/sol5766/dshm-market@main/plugins.json',
 ]);
 
 /** 历史版本写进 policy 的远端地址（用于旧条目迁移）。 */
@@ -63,7 +69,7 @@ const BUNDLED_CATALOG = Object.freeze({
     "en": "DSHM Exclusive"
   },
   "url": "https://github.com/sol5766/dshm-market",
-  "updated": "2026-12-18",
+  "updated": "2026-12-20",
   "count": 3,
   "categories": {
     "theme": {
@@ -114,7 +120,7 @@ const BUNDLED_CATALOG = Object.freeze({
         "en": "A DSHM-exclusive desktop pet based on dsh-pet: out-of-the-box support for DSHM's native pet window and the DSH page, with no restart needed when switching display targets. Uninstall the old dsh-pet plugin first; DSHM only."
       },
       "npm": null,
-      "version": "0.4.14-dshm.1",
+      "version": "0.4.14-dshm.2",
       "install": "dsh plugin --profile web add github:sol5766/dshm-pet",
       "added": "2026-12-18"
     }
