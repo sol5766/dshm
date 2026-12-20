@@ -651,3 +651,9 @@
 - 真机测试是 R153 产物的 QA 平板覆盖安装，只涉及原版模型搜索框的输入与重开清空。dist/acceptance/20261220-r154/ 下的 qa-model-crop.png、qa-typed-crop.png、qa-model-reset-crop.png 不证明 R154 的非组字物理 Escape 关闭。
 - 非组字物理 Escape 已接通关闭，合成回归通过，未在真机实测。
 - 中文输入法组字与多模型搜索仍缺真机证据，当前目录无可用模型。草稿保留，无执行或设置变化。
+
+## R155 插件命令搜索框方向键（2026-12-21）
+
+- 插件命令搜索框新增键盘方向键移动焦点，基于 `commandSearchKey` 到首条或末条已同步的可用结果。
+- 空结果、旧查询待同步和组字期间维持原有输入行为，不执行指令。
+- 已验证 ArkTS 检查无错误、`check-native-plugin-surface.mjs` 与 `--self-test` 退出码 0，证据在 `dist/acceptance/20261220-r155/`。未进行真机键盘验收，default 和 tablet 调试构建通过，签名产物设备类型分别是 2in1 与 tablet。

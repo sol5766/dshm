@@ -20498,7 +20498,7 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   assert.equal(searchHost.commandSearchText, 'models');
   assert.equal(searchHost.commandMenuSearchSynced(), true);
 
-  const keyMethods = projectionMethods(source, ['commandSearchKey']);
+  const keyMethods = projectionMethods(source, ['commandSearchKey', 'menuRowId', 'requestMenuFocus']);
   const KeyHost = runInNewContext(stripTypeScriptTypes(
     'class CommandSearchKeyHost {\n' + keyMethods + '\n}\nCommandSearchKeyHost'), {
     KeyCode: { KEYCODE_ESCAPE: 1, KEYCODE_BACK: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_DPAD_UP: 4,
@@ -20508,13 +20508,40 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   const keyHost = Object.assign(new KeyHost(), { commandSearchComposing: false });
   const closes = [];
   keyHost.onClose = () => { closes.push(1); };
-  const key = (type, keyCode, composing = false) => {
+  const focusedIds = [];
+  const executions = [];
+  let menuRows = [];
+  let searchSynced = true;
+  const row = (id, disabled = false) => ({ id, disabled });
+  keyHost.alive = true;
+  keyHost.commandSearchFocused = true;
+  keyHost.commandSearch = { query: '', placeholder: 'Search commands' };
+  keyHost.commandSearchText = '';
+  keyHost.menuItems = menuRows;
+  keyHost.currentMenuItems = () => menuRows;
+  keyHost.commandMenuMode = () => true;
+  keyHost.fileActionsMode = () => false;
+  keyHost.commandMenuSearchVisible = () => true;
+  keyHost.commandMenuSearchSynced = () => searchSynced;
+  keyHost.activateMenuRow = (item) => { executions.push(item.id); };
+  keyHost.choose = (id) => { executions.push(id); };
+  keyHost.getUIContext = () => ({
+    getFocusController: () => ({
+      requestFocus: (id) => { focusedIds.push(id); },
+      activate: () => {},
+    }),
+  });
+  const press = (type, keyCode, composing = false) => {
     keyHost.commandSearchComposing = composing;
-    return keyHost.commandSearchKey({
+    keyHost.menuItems = menuRows;
+    const before = focusedIds.length;
+    const result = keyHost.commandSearchKey({
       type, keyCode, isComposing: composing, metaKey: 0,
       stopPropagation: () => {},
     });
+    return { result, focused: focusedIds.slice(before) };
   };
+  const key = (type, keyCode, composing = false) => press(type, keyCode, composing).result;
 
   assert.equal(key(1, 1), true, 'a non-composing Down Escape must be consumed by commandSearchKey');
   assert.deepEqual(closes, [1], 'a non-composing Down Escape must close the command menu exactly once');
@@ -20522,11 +20549,55 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   assert.equal(key(1, 1, true), false, 'a composing Escape must pass through commandSearchKey');
   assert.deepEqual(closes, [1], 'a composing Escape must not close the command menu');
 
-  assert.equal(key(1, 3), false, 'Down other keys must pass through commandSearchKey');
+  menuRows = [row('cmd:disabled', true), row('cmd:first'), row('cmd:second')];
+  const down = press(1, 3);
+  assert.equal(down.result, true, 'a non-composing Down must be consumed by commandSearchKey');
+  assert.deepEqual(down.focused, [keyHost.menuRowId('cmd:first')],
+    'Down on the focused search input must focus the first enabled row via requestMenuFocus/menuRowId');
+  const up = press(1, 4);
+  assert.equal(up.result, true, 'a non-composing Up must be consumed by commandSearchKey');
+  assert.deepEqual(up.focused, [keyHost.menuRowId('cmd:second')],
+    'Up on the focused search input must focus the last enabled row via requestMenuFocus/menuRowId');
+  assert.deepEqual(executions, [], 'Down/Up must only move focus and never execute a menu row');
+  assert.deepEqual(closes, [1], 'Down/Up must never close the command menu');
+
+  assert.equal(key(1, 2), false, 'Down ordinary keys must pass through commandSearchKey');
   assert.equal(key(1, 5), false, 'Down Enter must pass through commandSearchKey');
   assert.equal(key(1, 6), false, 'Down Space must pass through commandSearchKey');
   assert.equal(key(2, 1), false, 'KeyUp Escape must not trigger commandSearchKey');
-  assert.deepEqual(closes, [1], 'other keys and KeyUp must never close the command menu');
+  assert.equal(key(2, 3), false, 'KeyUp Down must not trigger commandSearchKey');
+  assert.equal(key(2, 4), false, 'KeyUp Up must not trigger commandSearchKey');
+  assert.deepEqual(focusedIds, [keyHost.menuRowId('cmd:first'), keyHost.menuRowId('cmd:second')],
+    'ordinary keys and KeyUp must never move menu focus');
+
+  const edgeStart = focusedIds.length;
+  const checkEdge = (result, label) => {
+    assert.equal(focusedIds.length, edgeStart, label + ' must not focus a stale menu row');
+    assert.deepEqual(executions, [], label + ' must not execute a menu row');
+    assert.deepEqual(closes, [1], label + ' must not close the command menu');
+    return result;
+  };
+
+  menuRows = [];
+  checkEdge(key(1, 3), 'Down with an empty result');
+  checkEdge(key(1, 4), 'Up with an empty result');
+  menuRows = [row('cmd:stale', true)];
+  const emptyResult = checkEdge(key(1, 3), 'Down with only disabled rows');
+  checkEdge(key(1, 4), 'Up with only disabled rows');
+  assert.equal(emptyResult, false, 'Down with no enabled row must pass through commandSearchKey');
+
+  menuRows = [row('cmd:stale'), row('cmd:other')];
+  searchSynced = false;
+  const pendingResult = checkEdge(key(1, 3), 'Down while the search is pending sync');
+  checkEdge(key(1, 4), 'Up while the search is pending sync');
+  assert.equal(pendingResult, false, 'Down while the search is pending sync must pass through commandSearchKey');
+  searchSynced = true;
+
+  const composingStart = focusedIds.length;
+  checkEdge(key(1, 3, true), 'composing Down');
+  checkEdge(key(1, 4, true), 'composing Up');
+  assert.equal(focusedIds.length, composingStart, 'composing Down/Up must not move menu focus');
+  assert.deepEqual(closes, [1], 'composing Down/Up must never close the command menu');
 }
 
 let sidebarProjectionDrawerGateInfo = null;

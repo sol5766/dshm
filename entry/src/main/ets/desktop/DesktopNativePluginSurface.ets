@@ -9593,13 +9593,43 @@ export struct DesktopNativePluginSurface {
     return false;
   }
 
-  /** 搜索框物理 Esc：非组字且按下时复用既有关闭并拦截传播；组字 Esc 与其他键留给输入法。 */
+  /** 搜索框物理键：非组字 Esc 关闭；Down/Up 在查询已同步且结果可用时把焦点交给首个/末个可用行，不直接执行。 */
   private commandSearchKey(event: KeyEvent): boolean {
-    if (this.commandSearchComposing || event.type !== KeyType.Down ||
-      event.keyCode !== KeyCode.KEYCODE_ESCAPE) {
+    if (this.commandSearchComposing || event.type !== KeyType.Down) {
       return false;
     }
-    this.onClose();
+    const key: number = event.keyCode;
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      this.onClose();
+      event.stopPropagation();
+      return true;
+    }
+    if (key !== KeyCode.KEYCODE_DPAD_DOWN && key !== KeyCode.KEYCODE_DPAD_UP) {
+      return false;
+    }
+    if (!this.commandMenuSearchSynced()) {
+      return false;
+    }
+    const rows: DesktopNativePluginMenuItem[] = this.currentMenuItems();
+    let targetId: string = '';
+    if (key === KeyCode.KEYCODE_DPAD_DOWN) {
+      for (let i = 0; i < rows.length; i++) {
+        if (!rows[i].disabled && rows[i].id.length > 0) {
+          targetId = this.menuRowId(rows[i].id);
+          break;
+        }
+      }
+    } else {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (!rows[i].disabled && rows[i].id.length > 0) {
+          targetId = this.menuRowId(rows[i].id);
+          break;
+        }
+      }
+    }
+    if (targetId.length === 0 || !this.requestMenuFocus(targetId)) {
+      return false;
+    }
     event.stopPropagation();
     return true;
   }
