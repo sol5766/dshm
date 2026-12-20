@@ -483,6 +483,44 @@ function optionalNumber(source: Object, key: string): CompatOptionalNumber {
   return { present: true, valid: true, value: num };
 }
 
+/**
+ * 校验并规范化 slider 数值（对齐 compat-ui.js 的 rangeFields/rangeValue）：
+ * 有限、float32 可表示、等分步数 1..100000、相邻步长在 float32 下可区分；
+ * value 必须落在步长网格上，合法 float32 噪声吸附到规范值。
+ * 任一条件不满足返回 undefined。
+ */
+export function compatSliderValue(min: number, max: number, step: number, value: number): number | undefined {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(step) || !Number.isFinite(value)) {
+    return undefined;
+  }
+  if (!(min < max) || !(step > 0)) {
+    return undefined;
+  }
+  const floatMin: number = Math.fround(min);
+  const floatMax: number = Math.fround(max);
+  const floatStep: number = Math.fround(step);
+  if (!Number.isFinite(floatMin) || !Number.isFinite(floatMax) || !Number.isFinite(floatStep)) {
+    return undefined;
+  }
+  const steps: number = (max - min) / step;
+  if (!Number.isFinite(steps) || steps < 1 || steps > 100000 ||
+    Math.abs(steps - Math.round(steps)) > 1e-7) {
+    return undefined;
+  }
+  if (Math.fround(min + step) === floatMin || Math.fround(max - step) === floatMax) {
+    return undefined;
+  }
+  const index: number = Math.round((value - min) / step);
+  const end: number = Math.round(steps);
+  if (index < 0 || index > end) {
+    return undefined;
+  }
+  const snapped: number = index === 0 ? min : index === end ? max :
+    Number((min + index * step).toPrecision(15));
+  const tolerance: number = Math.min(step / 100, Math.max(1, Math.abs(value)) * 2e-7);
+  return Math.abs(value - snapped) <= tolerance ? snapped : undefined;
+}
+
 interface CompatEnvelopeCheck {
   ok: boolean;
   code: string;
@@ -695,6 +733,9 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   const valuePresent: boolean = valueField !== undefined && valueField !== null;
   let hasValue: boolean = false;
   let value: boolean | string | number = false;
+  let sliderMin: number = 0;
+  let sliderMax: number = 100;
+  let sliderStep: number = 1;
 
   if (control === CompatControl.Switch) {
     if (!valuePresent) {
@@ -713,14 +754,28 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
     if (!minField.valid || !maxField.valid || !stepField.valid) {
       return nodeFail('invalid-range', id);
     }
+    sliderMin = minField.present ? minField.value : 0;
+    sliderMax = maxField.present ? maxField.value : 100;
+    sliderStep = stepField.present ? stepField.value : 1;
+    let rawValue: number = sliderMin;
     if (valuePresent) {
       if (typeof valueField !== 'number') {
         return nodeFail('invalid-value', id);
       }
-      if (!isFinite(valueField as number)) {
+      rawValue = valueField as number;
+      if (!Number.isFinite(rawValue)) {
         return nodeFail('invalid-value', id);
       }
-      value = valueField as number;
+    }
+    const snapped: number | undefined = compatSliderValue(sliderMin, sliderMax, sliderStep, rawValue);
+    if (snapped === undefined) {
+      if (compatSliderValue(sliderMin, sliderMax, sliderStep, sliderMin) === undefined) {
+        return nodeFail('invalid-range', id);
+      }
+      return nodeFail('invalid-value', id);
+    }
+    if (valuePresent) {
+      value = snapped;
       hasValue = true;
     }
   } else if (control === CompatControl.Select) {
@@ -816,24 +871,11 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
     node.value = value;
   }
   if (control === CompatControl.Slider) {
-    const minField: CompatOptionalNumber = optionalNumber(raw, 'min');
-    const maxField: CompatOptionalNumber = optionalNumber(raw, 'max');
-    const stepField: CompatOptionalNumber = optionalNumber(raw, 'step');
-    const minValue: number = minField.present ? minField.value : 0;
-    const maxValue: number = maxField.present ? maxField.value : 100;
-    const stepValue: number = stepField.present ? stepField.value : 1;
-    if (maxValue <= minValue || stepValue <= 0) {
-      return nodeFail('invalid-range', id);
-    }
-    if (hasValue && (typeof node.value !== 'number' || (node.value as number) < minValue ||
-      (node.value as number) > maxValue)) {
-      return nodeFail('invalid-value', id);
-    }
-    node.min = minValue;
-    node.max = maxValue;
-    node.step = stepValue;
+    node.min = sliderMin;
+    node.max = sliderMax;
+    node.step = sliderStep;
     if (!hasValue) {
-      node.value = minValue;
+      node.value = sliderMin;
     }
   }
   seen.add(id);

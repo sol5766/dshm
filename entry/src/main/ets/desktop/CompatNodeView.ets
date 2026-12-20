@@ -34,7 +34,8 @@ import {
   compatSameVisual,
   compatControlIsField,
   compatDefaultAction,
-  compatNodeHasState
+  compatNodeHasState,
+  compatSliderValue
 } from './CompatUiProtocol';
 
 /**
@@ -111,7 +112,15 @@ export class CompatNodeSlot {
     const nextDisabled: boolean = compatNodeHasState(node, 'disabled');
     const nextReadOnly: boolean = compatNodeHasState(node, 'readOnly');
     const nextLoading: boolean = compatNodeHasState(node, 'loading');
+    const nextMin: number = node.min ?? 0;
+    const nextMax: number = node.max ?? 100;
+    const nextStep: number = node.step ?? 1;
     if (row.control === CompatControl.Select && (nextDisabled || nextReadOnly || nextLoading) && this.isEditable()) {
+      this.editRevision++;
+    }
+    if (row.control === CompatControl.Slider &&
+      (this.min !== nextMin || this.max !== nextMax || this.step !== nextStep ||
+        ((nextDisabled || nextReadOnly || nextLoading) && this.isEditable()))) {
       this.editRevision++;
     }
     if (this.hoveredControl !== '' || this.linkPressed) {
@@ -163,9 +172,6 @@ export class CompatNodeSlot {
     if (this.action !== nextAction) { this.action = nextAction; }
     const nextSecret: boolean = node.secret === true;
     if (this.secret !== nextSecret) { this.secret = nextSecret; }
-    const nextMin: number = node.min ?? 0;
-    const nextMax: number = node.max ?? 100;
-    const nextStep: number = node.step ?? 1;
     if (this.min !== nextMin) { this.min = nextMin; }
     if (this.max !== nextMax) { this.max = nextMax; }
     if (this.step !== nextStep) { this.step = nextStep; }
@@ -228,6 +234,8 @@ export struct CompatNodeView {
   private draft: string = '';
   private composing: boolean = false;
   private draftChanged: boolean = false;
+  /** 聚焦编辑会话的初始显示草稿（非 State）；失焦/提交后清空，非聚焦路径不设置。 */
+  private editBaseline?: string;
   /** R54-1：已提交但尚未被树回执确认的草稿（等待树值时保持显示，避免提交后回跳/丢字）。 */
   @State private pending: boolean = false;
   private pendingBase: string = '';
@@ -263,15 +271,21 @@ export struct CompatNodeView {
     if (!this.editing) {
       this.draft = this.pending ? this.draft : this.slot.textValue;
       this.editing = true;
+      this.editBaseline = this.draft;
     }
     this.emit('edit', undefined, 'focus');
   }
 
   private onDraftChange(value: string, preview?: PreviewText): void {
+    if (!this.slot.isEditable()) { return; }
     // 候选词由输入法管理。保留最后一次已确认的粘贴或编辑，取消预编辑时也不会丢失。
     this.composing = (preview?.value.length ?? 0) > 0;
     if (this.composing) { return; }
-    if (this.draft !== value) { this.draftChanged = true; }
+    if (this.editing && this.editBaseline !== undefined) {
+      this.draftChanged = value !== this.editBaseline;
+    } else if (this.draft !== value) {
+      this.draftChanged = true;
+    }
     this.draft = value;
     if (!this.editing) {
       this.editing = true;
@@ -285,6 +299,7 @@ export struct CompatNodeView {
   private commitEdit(blur: boolean): void {
     if (this.composing && !blur) { return; }
     this.composing = false;
+    this.editBaseline = undefined;
     // 仅获焦未修改时，不能把聚焦前的值写回已经刷新的受控字段。
     const changed: boolean = this.editing && this.draftChanged && this.slot.isEditable() &&
       this.draft !== this.slot.textValue;
@@ -796,6 +811,10 @@ export struct CompatNodeView {
     return this.pending && this.pendingRevision === this.slot.editRevision ? this.sliderDraft : this.slot.numberValue;
   }
 
+  private sliderValue(value: number): number | undefined {
+    return compatSliderValue(this.slot.min, this.slot.max, this.slot.step, value);
+  }
+
   @Builder
   private SliderControl() {
     Slider({ value: this.displayedSliderValue(), min: this.slot.min, max: this.slot.max, step: this.slot.step })
@@ -809,11 +828,13 @@ export struct CompatNodeView {
         }
         if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
           // 单次点按可能依次报告 Click 和 End。只提交一次，拒绝后仍可重试。
-          if (value === this.displayedSliderValue()) { return; }
-          this.sliderDraft = value;
+          const next: number | undefined = this.sliderValue(value);
+          if (next === undefined) { return; }
+          if (next === this.displayedSliderValue()) { return; }
+          this.sliderDraft = next;
           this.pendingRevision = ++this.slot.editRevision;
           this.pending = true;
-          this.emit('edit', value);
+          this.emit('edit', next);
         }
       })
   }

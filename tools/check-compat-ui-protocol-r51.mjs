@@ -1111,10 +1111,53 @@ function checkSelectOptions({ compatParseTree: parse, compatParsePatch, compatAp
   assert.equal(select(['', 'manual'], 'missing').code, 'select-value-missing');
 }
 
+// Replay slider range/value acceptance against the host rangeFields/rangeValue rules.
+function checkSliderRange({ compatParseTree, compatParsePatch, compatApplyPatch }) {
+  const node = fields => ({ id: 'volume', kind: 'slider', ...fields });
+  const treeOf = fields => compatParseTree(JSON.stringify({
+    v: 1, surfaceId: 'settings', seq: 1, generation: 1, status: 'ready', nodes: [node(fields)]
+  }));
+  const patchOf = fields => compatParsePatch(JSON.stringify({
+    v: 1, surfaceId: 'settings', seq: 2, generation: 1, removedIds: [], upserts: [node(fields)]
+  }));
+  const fieldsOf = node => [node.min, node.max, node.step, node.value];
+  const assertRejected = (fields, code, label) => {
+    const tree = treeOf(fields);
+    assert.equal(tree.ok, false, `tree must reject ${label}`);
+    assert.equal(tree.code, code, `tree code for ${label}`);
+    const patch = patchOf(fields);
+    assert.equal(patch.ok, false, `patch must reject ${label}`);
+    assert.equal(patch.code, code, `patch code for ${label}`);
+  };
+  const assertAccepted = (fields, expected, label) => {
+    const tree = treeOf(fields);
+    assert.equal(tree.ok, true, `tree must accept ${label}: ${tree.code}`);
+    assert.deepEqual(fieldsOf(tree.tree.nodes[0]), expected, `tree fields for ${label}`);
+    const update = patchOf(fields);
+    assert.equal(update.ok, true, `patch must accept ${label}: ${update.code}`);
+    assert.deepEqual(fieldsOf(update.patch.upserts[0]), expected, `patch fields for ${label}`);
+    const merged = compatApplyPatch(tree.tree, update.patch);
+    assert.ok(merged, `patch must apply ${label}`);
+    assert.deepEqual(fieldsOf(merged.nodes[0]), expected, `merged fields for ${label}`);
+  };
+  assertRejected({ min: 0, max: 1, step: 0.3 }, 'invalid-range', 'non-divisible step');
+  assertRejected({ min: 0, max: 100001, step: 1 }, 'invalid-range', 'more than 100000 steps');
+  assertRejected({ min: 1e8, max: 1e8 + 2, step: 1 }, 'invalid-range', 'float32 min grid collapse');
+  assertRejected({ min: 1e8 - 2, max: 1e8, step: 1 }, 'invalid-range', 'float32 max grid collapse');
+  assertRejected({ min: 0, max: 10, step: 0 }, 'invalid-range', 'zero step');
+  assertRejected({ min: 0, max: 10, step: 1, value: 11 }, 'invalid-value', 'value above max');
+  assertRejected({ min: 0, max: 10, step: 1, value: -1 }, 'invalid-value', 'value below min');
+  assertRejected({ min: 0, max: 1, step: 0.25, value: 0.3 }, 'invalid-value', 'off-grid value');
+  assertAccepted({}, [0, 100, 1, 0], 'default range');
+  assertAccepted({ min: -5, max: 5 }, [-5, 5, 1, -5], 'default step and value=min');
+  assertAccepted({ min: 0, max: 1, step: 0.1, value: Math.fround(0.3) }, [0, 1, 0.1, 0.3], 'float32 noise snap');
+}
+
 function main() {
   const runtime = loadRuntime(load());
   checkVisual(runtime);
   checkSelectOptions(runtime);
+  checkSliderRange(runtime);
   const sizes = checkMirror(runtime);
   console.log('Mirror row operations: ' + sizes.join(', '));
   const args = process.argv.slice(2);

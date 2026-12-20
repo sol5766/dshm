@@ -1149,31 +1149,89 @@ async function testEditRejection(src, core) {
   input.onDraftChange('');
   input.commitEdit(true);
   assert.deepEqual(events, [['focus', undefined], ['blur', '']], 'clear after composition');
+  // A→B→A 还原后 Host 刷新权威值：只发 focus 与无值 blur，不把旧草稿写回。
+  const reverted = new View();
+  const revertedEvents = [];
+  reverted.slot = { id: 'field', textValue: 'A', editRevision: 0, isEditable: () => true };
+  reverted.onNodeAction = (_id, _type, value, phase) => revertedEvents.push([phase, value]);
+  reverted.beginEdit();
+  reverted.onDraftChange('B');
+  reverted.onDraftChange('A');
+  reverted.slot.textValue = 'C';
+  reverted.slot.editRevision += 1;
+  reverted.commitEdit(true);
+  assert.deepEqual(revertedEvents, [['focus', undefined], ['blur', undefined]],
+    'reverted draft must only emit focus and value-less blur');
+  assert.equal(reverted.displayText(), 'C', 'reverted draft must not overwrite authoritative value');
+  // 不可编辑时迟到的草稿忽略，恢复可编辑后失焦也不回写。
+  const lateInput = new View();
+  const lateEvents = [];
+  lateInput.slot = { id: 'field', textValue: 'A', editRevision: 0, isEditable: () => true };
+  lateInput.onNodeAction = (_id, _type, value, phase) => lateEvents.push([phase, value]);
+  lateInput.beginEdit();
+  lateInput.slot.isEditable = () => false;
+  lateInput.onDraftChange('B');
+  lateInput.slot.isEditable = () => true;
+  lateInput.commitEdit(true);
+  assert.deepEqual(lateEvents, [['focus', undefined], ['blur', undefined]],
+    'late draft while non-editable must be ignored');
+  assert.equal(lateInput.displayText(), 'A', 'restored blur must not write back ignored draft');
+  // 真实未撤销草稿仍按原行为在失焦时提交。
+  const kept = new View();
+  const keptEvents = [];
+  kept.slot = { id: 'field', textValue: 'A', editRevision: 0, isEditable: () => true };
+  kept.onNodeAction = (_id, _type, value, phase) => keptEvents.push([phase, value]);
+  kept.beginEdit();
+  kept.onDraftChange('B');
+  kept.commitEdit(true);
+  assert.deepEqual(keptEvents, [['focus', undefined], ['blur', 'B']],
+    'un-reverted draft must still submit on blur');
+  assert.equal(kept.displayText(), 'B');
   const Mirror = loadMirrorHarness(src.mirror, src.view, core.protocol);
   const Surface = loadSurfaceHarness(src.surface, core);
   const view = new View(), mirror = new Mirror(), surface = new Surface();
-  mirror.applyRows([makeMirrorRow(core.protocol, { id: 'inp1', kind: 'text-input', parentId: '', label: 'Field', value: 'base' })]);
+  const sliderNode = (extra = {}) => Object.assign({
+    id: 'sld1', kind: 'slider', parentId: '', label: 'Level', value: 0.25, min: 0, max: 1, step: 0.125
+  }, extra);
+  mirror.applyRows([
+    makeMirrorRow(core.protocol, { id: 'inp1', kind: 'text-input', parentId: '', label: 'Field', value: 'base' }),
+    makeMirrorRow(core.protocol, sliderNode())
+  ]);
   const slot = mirror.slotByKey.get('inp1|text-input');
+  const sliderSlot = mirror.slotByKey.get('sld1|slider');
   view.slot = slot;
   view.onNodeAction = (...args) => mirror.emitNodeAction(...args, slot);
-  mirror.onCompatAction = (action, reject) => surface.compatMirrorAction(action, reject);
-  // Replay the actual Slider builder. Only release/click may cross the bridge.
+  const sliderEmitted = [];
+  mirror.onCompatAction = (action, reject) => {
+    if (action.nodeId === 'sld1' && action.type === 'edit') { sliderEmitted.push(action.value); }
+    surface.compatMirrorAction(action, reject);
+  };
+  const applySlider = (extra = {}) => {
+    sliderSlot.applyRow(makeMirrorRow(core.protocol, sliderNode(extra)));
+  };
+  // Replay the actual Slider builder with a real CompatNodeSlot and its own bound emit.
   let change, displayed;
   const builder = {
     width() { return this; }, enabled() { return this; }, accessibilityText() { return this; },
     accessibilityDescription() { return this; }, onChange(fn) { change = fn; }
   };
-  const SliderView = vm.runInNewContext(sanitizeTs('(class SliderView { ' +
-    extractMethod(src.view, 'private displayedSliderValue(') + '\n' +
-    extractMethod(src.view, 'private SliderControl(') + ' })'), {
+  const sliderValueHelper = extractMethod(src.view, 'private sliderValue(');
+  const sliderMethods = [
+    extractMethod(src.view, 'private displayedSliderValue('),
+    ...(sliderValueHelper.length > 0 ? [sliderValueHelper] : []),
+    extractMethod(src.view, 'private SliderControl(')
+  ].join('\n');
+  const SliderView = vm.runInNewContext(sanitizeTs('(class SliderView { ' + sliderMethods + ' })'), {
     SliderChangeMode: { End: 1, Click: 2 },
-    Slider: props => { displayed = props.value; return builder; }
+    Slider: props => { displayed = props.value; return builder; },
+    compatSliderValue: core.protocol.compatSliderValue
   });
   const slider = new SliderView();
-  slot.numberValue = 0.25;
-  slider.slot = slot;
-  slider.emit = view.emit.bind(view);
+  slider.slot = sliderSlot;
+  slider.onNodeAction = (nodeId, type, value, phase) => mirror.emitNodeAction(nodeId, type, value, phase, sliderSlot);
+  slider.emit = view.emit.bind(slider);
   slider.SliderControl();
+  assert.equal(sliderSlot.control, core.protocol.CompatControl.Slider, 'slider replay must use a real slider slot');
   const beforeMoves = surface.jsCalls.length;
   change(0.5, 0);
   assert.equal(surface.jsCalls.length, beforeMoves, 'must not send intermediate slider positions');
@@ -1193,12 +1251,89 @@ async function testEditRejection(src, core) {
   slider.SliderControl();
   assert.equal(displayed, 0.5);
   assert.equal(surface.jsCalls.length, beforeMoves + 2);
-  slot.numberValue = 0.625;
-  slot.editRevision++;
+  applySlider({ value: 0.625 });
   slider.SliderControl();
   assert.equal(displayed, 0.625, 'normalized value must retire local slider state');
   change(0.625, 1);
   assert.equal(surface.jsCalls.length, beforeMoves + 2, 'unchanged slider must not send events');
+  const resetSlider = () => {
+    applySlider({ value: 0.125 });
+    applySlider({});
+    slider.SliderControl();
+    assert.equal(displayed, 0.25, 'reset slider must expose the applyRow authoritative value');
+  };
+  const beginSliderPending = (value) => {
+    surface.jsResults.push(JSON.stringify({ ok: true, accepted: true, seq: mirror.outSeq + 1 }));
+    change(value, 2);
+    slider.SliderControl();
+    assert.equal(displayed, value, 'pending slider draft must be shown before receipt');
+  };
+  // Equivalent applyRow refresh keeps a pending value; range/step edits and editability loss retire it.
+  resetSlider();
+  beginSliderPending(0.75);
+  await tick();
+  applySlider({});
+  slider.SliderControl();
+  assert.equal(displayed, 0.75, 'equivalent refresh must keep pending slider draft');
+  for (const [label, update] of [
+    ['min', { min: 0.125 }], ['max', { max: 2 }], ['step', { step: 0.25 }]
+  ]) {
+    resetSlider();
+    beginSliderPending(0.75);
+    await tick();
+    applySlider(update);
+    slider.SliderControl();
+    assert.equal(displayed, 0.25, label + ' change must retire pending slider draft');
+    applySlider({});
+    slider.SliderControl();
+    assert.equal(displayed, 0.25, label + ' restore must not revive retired slider draft');
+  }
+  for (const flag of ['disabled', 'readOnly', 'loading']) {
+    resetSlider();
+    beginSliderPending(0.75);
+    await tick();
+    applySlider({ state: [flag] });
+    slider.SliderControl();
+    assert.equal(displayed, 0.25, flag + ' must retire pending slider draft');
+    applySlider({});
+    slider.SliderControl();
+    assert.equal(displayed, 0.25, flag + ' restore must not revive retired slider draft');
+  }
+  // Click/End must ignore non-finite, out-of-range and off-grid slider values.
+  resetSlider();
+  const invalidCalls = surface.jsCalls.length;
+  const invalidValues = [NaN, Infinity, -Infinity, -0.125, 1.125, 0.3];
+  for (const mode of [2, 1]) {
+    for (const bad of invalidValues) { change(bad, mode); }
+  }
+  slider.SliderControl();
+  assert.equal(surface.jsCalls.length, invalidCalls, 'invalid slider values must not dispatch');
+  assert.equal(displayed, 0.25, 'invalid slider values must not change displayed value');
+  // Float32 near-grid values must dedupe against canonical 0.3 and snap to it on change.
+  applySlider({ value: 0.3, min: 0, max: 1, step: 0.1 });
+  slider.SliderControl();
+  assert.equal(displayed, 0.3, 'canonical slider value must stay 0.3');
+  const nearGrid = Math.fround(0.3);
+  const dedupeCalls = surface.jsCalls.length;
+  change(nearGrid, 2);
+  change(nearGrid, 1);
+  slider.SliderControl();
+  assert.equal(surface.jsCalls.length, dedupeCalls, 'float32 near-grid value equal to canonical must dedupe');
+  assert.equal(displayed, 0.3, 'near-grid dedupe must keep canonical displayed value');
+  applySlider({ value: 0.2, min: 0, max: 1, step: 0.1 });
+  slider.SliderControl();
+  assert.equal(displayed, 0.2, 'slider authoritative value must update to 0.2');
+  surface.jsResults.push(JSON.stringify({ ok: true, accepted: true, seq: mirror.outSeq + 1 }));
+  const snapCalls = surface.jsCalls.length;
+  const snapEmitted = sliderEmitted.length;
+  change(nearGrid, 2);
+  change(nearGrid, 1);
+  assert.equal(surface.jsCalls.length, snapCalls + 1, 'near-grid value must snap and dispatch once');
+  assert.equal(sliderEmitted.length, snapEmitted + 1, 'snapped slider must emit one edit');
+  assert.equal(sliderEmitted[snapEmitted], 0.3, 'snapped slider must emit canonical 0.3');
+  slider.SliderControl();
+  assert.equal(displayed, 0.3, 'snapped slider draft must display canonical 0.3');
+  await tick();
   const submit = (value, accepted) => {
     view.editing = true;
     view.onDraftChange(value);
@@ -2420,7 +2555,7 @@ const SELF_TEST_ARMS = [
     s.mirror = s.mirror.replace("this.onCompatActionDiag('drop', type, nodeId, 0, 'stale-node');", '');
   }],
   ['slider-duplicate-submit', '[INPUT]', (s) => {
-    s.view = s.view.replace('if (value === this.displayedSliderValue()) { return; }', '');
+    s.view = s.view.replace('if (next === this.displayedSliderValue()) { return; }', '');
   }],
   ['slider-rejected-no-reset', '[INPUT]', (s) => {
     s.mirror = s.mirror.replace(" || typeof value === 'number') ? source", ") ? source");
