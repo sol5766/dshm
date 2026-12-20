@@ -2677,9 +2677,12 @@ struct DesktopWorkspace {
    *
    * 后到的报到更全：拿它覆盖前一份，而不是只认第一次。
    */
-  private acceptBootstrapPluginSections(rows: DesktopNativePluginSection[]): void {
+  private acceptBootstrapPluginSections(rows: DesktopNativePluginSection[], authoritative: boolean = false): void {
     const value: string = encodeDesktopPluginSections(rows);
-    if (value.length > 0) { AppStorage.setOrCreate<string>('dshPluginSettingsSections', value); }
+    if ((value.length > 0 || (authoritative && rows.length === 0)) &&
+      AppStorage.get<string>('dshPluginSettingsSections') !== value) {
+      AppStorage.setOrCreate<string>('dshPluginSettingsSections', value);
+    }
     this.armPluginBootstrapSettle();
   }
 
@@ -3453,6 +3456,17 @@ struct DesktopWorkspace {
       row.trailing === previous[index].trailing && row.label === previous[index].label);
   }
 
+  /** 有序比较设置分区目录：id/label/before 逐行一致；before 缺省与空串等价。 */
+  private sameSurfaceSections(left: DesktopNativePluginSection[], right: DesktopNativePluginSection[]): boolean {
+    if (left.length !== right.length) { return false; }
+    for (let i = 0; i < left.length; i++) {
+      const a: DesktopNativePluginSection = left[i];
+      const b: DesktopNativePluginSection = right[i];
+      if (a.id !== b.id || a.label !== b.label || (a.before ?? '') !== (b.before ?? '')) { return false; }
+    }
+    return true;
+  }
+
   /** Only a complete, current settings document can contradict a previously validated record.
    * Leave the hidden probes parked. The next manifest check will rebuild both halves together.
    */
@@ -3463,12 +3477,14 @@ struct DesktopWorkspace {
       !surfaceCacheRecordMatches(cached, this.surfaceCacheHostKey(), this.surfaceManifestRev, this.surfaceReleaseKey)) { return; }
     const slots = report.sidebarSlots;
     if (this.samePanelRows(report.sidebarPanelSlots, cached.sidebarPanelSlots) &&
-      slots.length === cached.sidebarSlots.length && slots.every((id: string): boolean => cached.sidebarSlots.includes(id))) {
+      slots.length === cached.sidebarSlots.length && slots.every((id: string): boolean => cached.sidebarSlots.includes(id)) &&
+      this.sameSurfaceSections(cached.sections, report.sections)) {
       return;
     }
     this.surfaceCacheRecord = undefined;
     clearDesktopSurfaceCache(this.surfaceCacheContext());
     // A newly mounted surface may omit its first empty, deduplicated registration callback.
+    this.acceptBootstrapPluginSections(report.sections, true);
     this.acceptSidebarSlots(slots);
     this.acceptSidebarPanelSlots(report.sidebarPanelSlots);
   }
@@ -3478,9 +3494,7 @@ struct DesktopWorkspace {
     if (this.surfaceRoundSettleTimer === -1 || previous === undefined) { return; }
     if (previous.forgeReview === report.forgeReview &&
       (previous.domainRegistry === null) === (report.domainRegistry === null) &&
-      previous.sections.length === report.sections.length &&
-      previous.sections.every((row: DesktopNativePluginSection, index: number): boolean =>
-        row.id === report.sections[index].id && row.label === report.sections[index].label) &&
+      this.sameSurfaceSections(previous.sections, report.sections) &&
       previous.sidebarSlots.length === report.sidebarSlots.length &&
       previous.sidebarSlots.every((slot: string, index: number): boolean => slot === report.sidebarSlots[index]) &&
       this.samePanelRows(report.sidebarPanelSlots, previous.sidebarPanelSlots)) { return; }
@@ -3623,7 +3637,7 @@ struct DesktopWorkspace {
 
   /** 缓存命中：把 rev+release 校验过的记录直接写回原生状态与域镜像（不挂任何隐藏整页）。 */
   private applySurfaceCacheRecord(record: DesktopSurfaceCacheRecord): void {
-    this.acceptBootstrapPluginSections(record.sections);
+    this.acceptBootstrapPluginSections(record.sections, true);
     this.acceptSidebarSlots(record.sidebarSlots);
     this.acceptSidebarPanelSlots(record.sidebarPanelSlots);
     this.forgeReviewRegistered = record.forgeReview;

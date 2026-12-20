@@ -394,3 +394,9 @@
 - 旧版回放能复现输入框和滑块在微任务同步回写旧值且无差异推送后仍一直等待。新增可选数字 `editTicket`，不修改原 action DTO；仅普通文本或滑块的实际提交做一次微任务复核，复用 compatPush 的 ack，得到确认或 `value-replaced`，不追加字段值、不重复派发。未传票据的原调用保持同步，密码字段不延迟。
 - 合成回放文本、滑块、密码三类的正常提交、同步或微任务还原、退订共 12 种情况，全部通过，见 dist/acceptance/20261220-r113/spot.log、late/log.txt（late 为旧版复现）。
 - 没有覆盖更晚的网络回写、真实异步插件设备验收和密码内容确认。仅离线回放。
+
+## R114 插件设置分区顺序（2026-12-20）
+
+- 分区缓存按 `[id,label,before]` 保存七个原生锚点；旧非空二元组需重探一次，空列表仍可复用。迟到的完整设置报告即使只有排序信息变化也会撤销旧记录，静默期观察同样字段，只有权威空目录才清除旧插件分区。
+- 浅色平板 QA 2081×1388：首次 round-complete，关闭再启动 cache-hit。两次均为通用、模型、Agent 预设、DevEco Code、云同步、技能与命令、Hooks，与随包顺序一致，额外原生入口保留。
+- 未改账号配置，跳过物理旋转和 PC 发布 Profile。仅专项验收。证据：dist/acceptance/20261220-r114/ 的 cache.log、settings-crop.png、cached-crop.png、current-gate.log、arkts.log、device-matrix.json。

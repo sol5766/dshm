@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
+import { createSurfaceCacheRuntime } from './qa-section-anchor-cache.mjs';
 
 function body(src, start, end = '\n  }') {
   const i = src.indexOf(start);
@@ -13,7 +14,7 @@ function body(src, start, end = '\n  }') {
 
 function replay(workspace, cache) {
   const base = 'http://127.0.0.1:8090', launch = base + '/?window=fixture';
-  const original = { host: base, rev: 'fresh', release: 'r1', domainRows: [], sidebarSlots: [],
+  const original = { host: base, rev: 'fresh', release: 'r1', sections: [], domainRows: [], sidebarSlots: [],
     shellSlotModes: [], sidebarPanelSlots: ['a','b'].map(panelId => ({ panelId, icon: true, label: panelId })) };
   let disk, reads, clears, timers, applied, probes;
   const methods = ['clearStartupPanelSpace','initialSurfaceBinding','resetSurfaceCacheState','acceptSurfaceManifest',
@@ -93,40 +94,28 @@ function replay(workspace, cache) {
 }
 
 function verifyPanelCache(cache, surface) {
-  const parts = [
-    ...['desktopSidebarPanelId','safeDesktopNativePluginLabel'].map(name=>body(surface,'export function '+name+'(', '\n}')),
-    ...['decodeDesktopSurfaceCache','readDesktopSurfaceCache'].map(name=>body(cache,'export function '+name+'(', '\n}')),
-    body(cache,'function decodeDomainRowsWire(', '\n}'),
-    ...cache.match(/^((export )?const SURFACE_CACHE_\w+: .*?;)/gm),
-    ...surface.match(/^const MAX_SECTION_LABEL_CHARS: .*?;/gm)
-  ].join('\n').replace(/^export /gm,'');
-  let wire, clears;
-  const field = (o,k)=>o[k];
-  const read = runInNewContext(stripTypeScriptTypes(parts+'\nreadDesktopSurfaceCache'), {
-    preferences:{ getPreferencesSync:()=>({getSync:()=>wire}) },clearDesktopSurfaceCache:()=>clears++,
-    validSurfaceManifestRev:v=>v==='rev', validSurfaceReleaseKey:v=>v==='version#build',
-    getField:field, getString:field, getNumber:field, getBoolean:field, getArray:field, filterSurfaceSidebarSlots:v=>v
-  });
-  const panel = ['plugin-tab',true,false,'Workspace tools'];
+  const runtime=createSurfaceCacheRuntime(cache,surface);
+  let wire;
   function recover(p) {
-    clears=0;
     wire='v1|'+encodeURIComponent(JSON.stringify({h:'host',r:'rev',l:'version#build',t:1,s:[],b:[],p,f:false,m:[],d:[]}));
-    return read({},'host');
+    return runtime.read(wire,'host');
   }
+  const panel = ['plugin-tab',true,false,'Workspace tools'];
   const hit=recover([panel,['plugin-2',false,true,'扩展']]);
-  assert.equal(clears,0);
-  assert.deepEqual(JSON.parse(JSON.stringify(hit.sidebarPanelSlots)),[
+  assert.equal(hit.cleared,false);
+  assert.deepEqual(JSON.parse(JSON.stringify(hit.record.sidebarPanelSlots)),[
     {panelId:panel[0],icon:true,trailing:false,label:panel[3]},
     {panelId:'plugin-2',icon:false,trailing:true,label:'扩展'}
   ]);
-  assert.equal(recover([]).sidebarPanelSlots.length,0);
+  assert.equal(recover([]).record.sidebarPanelSlots.length,0);
   for (const broken of [null,{},panel.slice(0,3),panel,[...panel,'unknown'],[' next ',true,true,'Panel'],
       ['sidebar.name',true,true,'Panel'],['next',1,true,'Panel'],['next',true,null,'Panel'],
       ...['',' ','trailing ','bad\nlabel','x'.repeat(65)].map(label=>['next',true,true,label])]) {
-    assert.equal(recover([panel,broken]),undefined,'incomplete panel set must trigger a fresh probe');
-    assert.equal(clears,1);
+    const miss=recover([panel,broken]);
+    assert.equal(miss.record,undefined,'incomplete panel set must trigger a fresh probe');
+    assert.equal(miss.cleared,true);
   }
-  assert.equal(recover(Array.from({length:33},(_,i)=>['p'+i,true,false,'Test'])),undefined);
+  assert.equal(recover(Array.from({length:33},(_,i)=>['p'+i,true,false,'Test'])).record,undefined);
 }
 
 export function checkSidebarStartup({workspace,cache,surface}, selfTest) {

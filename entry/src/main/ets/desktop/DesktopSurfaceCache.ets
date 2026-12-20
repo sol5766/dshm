@@ -48,6 +48,11 @@ const SURFACE_CACHE_DOMAIN_KEY_CHARS: number = 256;
 const SURFACE_CACHE_DOMAIN_COUNT_MAX: number = 1024;
 const SURFACE_CACHE_TEXT_MAX: number = 128;
 
+/** settings.section 的 before 只允许这七个官方锚点；其余按无锚点（''）处理。 */
+const SURFACE_SECTION_BEFORE_ANCHORS: string[] = [
+  'account', 'general', 'models', 'agent-presets', 'remote-connection', 'dshm-cloud-sync', 'dshm-user-extensions'
+];
+
 /** 已验证的表面缓存记录（内存 / 落盘共用结构）。 */
 export interface DesktopSurfaceCacheRecord {
   /** 宿主 baseUrl（与 pluginSectionsHostKey / desktopWorkspaceSelectionHost 同口径）。 */
@@ -121,7 +126,7 @@ export function validSurfaceReleaseKey(value: string): boolean {
   return surfaceCacheText(commit, 128);
 }
 
-/** 过滤分区行：id 走白名单、label ≤128；按 id 去重、最多 64 行。 */
+/** 过滤分区行：id 走白名单、label ≤128、before 仅保留七个官方锚点；按 id 去重、最多 64 行。 */
 export function filterSurfaceSections(rows: DesktopNativePluginSection[]): DesktopNativePluginSection[] {
   const out: DesktopNativePluginSection[] = [];
   for (let i = 0; i < rows.length && out.length < SURFACE_CACHE_SECTIONS_MAX; i++) {
@@ -129,7 +134,12 @@ export function filterSurfaceSections(rows: DesktopNativePluginSection[]): Deskt
     if (!surfaceCacheSectionId(id)) { continue; }
     if (out.some((row: DesktopNativePluginSection): boolean => row.id === id)) { continue; }
     const label: string = surfaceCacheText(rows[i].label, SURFACE_CACHE_TEXT_MAX) ? rows[i].label : id;
-    out.push({ id: id, label: label });
+    const before: string = rows[i].before ?? '';
+    if (before.length > 0 && SURFACE_SECTION_BEFORE_ANCHORS.indexOf(before) >= 0) {
+      out.push({ id: id, label: label, before: before });
+    } else {
+      out.push({ id: id, label: label });
+    }
   }
   return out;
 }
@@ -191,7 +201,7 @@ function encodeSurfaceCacheWire(record: DesktopSurfaceCacheRecord, withDomain: b
   const sections: Object[] = [];
   const cleanSections: DesktopNativePluginSection[] = filterSurfaceSections(record.sections);
   for (let i = 0; i < cleanSections.length; i++) {
-    sections.push([cleanSections[i].id, cleanSections[i].label]);
+    sections.push([cleanSections[i].id, cleanSections[i].label, cleanSections[i].before ?? '']);
   }
   const panels: Object[] = [];
   const cleanPanels: DesktopNativeSidebarPanelSlot[] = filterSurfaceSidebarPanels(record.sidebarPanelSlots);
@@ -222,20 +232,26 @@ function encodeSurfaceCacheWire(record: DesktopSurfaceCacheRecord, withDomain: b
   return SURFACE_CACHE_VERSION_PREFIX + encodeURIComponent(JSON.stringify(wire));
 }
 
-interface SurfaceStringPair {
-  a: string;
-  b: string;
+interface SurfaceSectionTriple {
+  id: string;
+  label: string;
+  before: string;
 }
 
-function decodeStringPair(item: Object, max: number): SurfaceStringPair | undefined {
-  if (!Array.isArray(item)) { return undefined; }
-  const pair: Object[] = item as Object[];
-  if (pair.length < 2) { return undefined; }
-  if (typeof pair[0] !== 'string' || typeof pair[1] !== 'string') { return undefined; }
-  const first: string = pair[0] as string;
-  const second: string = pair[1] as string;
-  if (!surfaceCacheText(first, max) || !surfaceCacheText(second, max)) { return undefined; }
-  return { a: first, b: second };
+function decodeSectionTriple(item: Object): SurfaceSectionTriple | undefined {
+  if (!Array.isArray(item) || item.length !== 3) { return undefined; }
+  const rawId: Object = item[0];
+  const rawLabel: Object = item[1];
+  const rawBefore: Object = item[2];
+  if (typeof rawId !== 'string' || typeof rawLabel !== 'string' || typeof rawBefore !== 'string') {
+    return undefined;
+  }
+  const id: string = rawId;
+  const label: string = rawLabel;
+  const before: string = rawBefore;
+  if (!surfaceCacheSectionId(id) || !surfaceCacheText(label, SURFACE_CACHE_TEXT_MAX)) { return undefined; }
+  if (before.length > 0 && SURFACE_SECTION_BEFORE_ANCHORS.indexOf(before) < 0) { return undefined; }
+  return { id: id, label: label, before: before };
 }
 
 function decodeDomainRowsWire(raw: Object[] | undefined): DesktopNativeDomainRegistrySlot[] | undefined {
@@ -303,12 +319,19 @@ export function decodeDesktopSurfaceCache(text: string, host: string): DesktopSu
     if (decodedDomain === undefined) { return undefined; }
     domainRows = decodedDomain;
   }
+  // 旧双元行 / 无效锚点 / 重复 id 一律整体 miss（不得过滤后部分命中掩盖缺分区），空 sections 可复用。
+  if (rawSections.length > SURFACE_CACHE_SECTIONS_MAX) { return undefined; }
   const sections: DesktopNativePluginSection[] = [];
-  for (let i = 0; i < rawSections.length && sections.length < SURFACE_CACHE_SECTIONS_MAX; i++) {
-    const pair: SurfaceStringPair | undefined = decodeStringPair(rawSections[i], SURFACE_CACHE_TEXT_MAX);
-    if (pair === undefined || !surfaceCacheSectionId(pair.a)) { continue; }
-    if (sections.some((row: DesktopNativePluginSection): boolean => row.id === pair.a)) { continue; }
-    sections.push({ id: pair.a, label: pair.b });
+  const sectionIds = new Set<string>();
+  for (let i = 0; i < rawSections.length; i++) {
+    const triple: SurfaceSectionTriple | undefined = decodeSectionTriple(rawSections[i]);
+    if (triple === undefined || sectionIds.has(triple.id)) { return undefined; }
+    sectionIds.add(triple.id);
+    if (triple.before.length > 0) {
+      sections.push({ id: triple.id, label: triple.label, before: triple.before });
+    } else {
+      sections.push({ id: triple.id, label: triple.label });
+    }
   }
   const slots: string[] = [];
   for (let i = 0; i < rawSlots.length; i++) {

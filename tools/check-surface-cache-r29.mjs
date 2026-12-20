@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { checkSurfaceTiming } from './lib/qa-surface-timing.mjs';
 import { checkSidebarStartup } from './lib/qa-sidebar-startup.mjs';
+import { checkSectionAnchorCache } from './lib/qa-section-anchor-cache.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -369,8 +370,10 @@ function validate(input) {
   return errors;
 }
 
-checkSurfaceTiming(source, process.argv.includes('--self-test'));
-checkSidebarStartup(source, process.argv.includes('--self-test'));
+const selfTest = process.argv.includes('--self-test');
+checkSectionAnchorCache(source, selfTest);
+checkSurfaceTiming(source, selfTest);
+checkSidebarStartup(source, selfTest);
 const current = validate(source);
 if (current.length > 0) {
   console.error('check-surface-cache-r29 失败：');
