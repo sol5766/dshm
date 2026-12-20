@@ -213,7 +213,7 @@ console.log(`  token 来源 = ${tokenSrc}（长度 ${token.length}）`);
 const portCands = [];
 if (PORT_ARG > 0) portCands.push(PORT_ARG);
 try {
-  const src = readFileSync(join(ROOT, 'entry/src/main/ets/runtime/RuntimePort.ets'), 'utf8');
+  const src = readFileSync(join(ROOT, 'hostruntime/src/main/ets/runtime/RuntimePort.ets'), 'utf8');
   const pm = /HOST_DEFAULT_PORT\s*:\s*number\s*=\s*(\d+)/.exec(src);
   if (pm !== null) portCands.push(Number(pm[1]));
 } catch { /* 常量读不到时用兜底 */ }

@@ -184,6 +184,7 @@ extern "C" void DshmCrashHandler(int signo) {
 static void InstallCrashHandlers(const std::string& homeDir) {
   if (homeDir.empty()) return;
   const std::string marker = homeDir + "/host-crash.log";
+  if (g_crashFd >= 0) { ::close(g_crashFd); g_crashFd = -1; }
   g_crashFd = ::open(marker.c_str(), O_CREAT | O_WRONLY | O_APPEND, 0664);
   if (g_crashFd < 0) {
     OH_LOG_Print(LOG_APP, LOG_WARN, 0x0000, "DSHM-SHIM",
@@ -306,6 +307,29 @@ static off_t NodeOutputEnd(const std::string& outputPath) {
  *      —— 只出窗口**尾部**，不依赖任何导出路径，aa 冷启动 + hilog -x 即可取证。
  * 只读、防御式：任何一步失败都静默跳过，绝不影响退出路径。
  */
+/* 脱敏：把 token=<值> 的取值替换成 ***（退出窗口可能含 dsh 启动行的鉴权 token）。 */
+static std::string RedactSecrets(const std::string& s) {
+  static const std::string kKey = "token=";
+  std::string out;
+  out.reserve(s.size());
+  size_t i = 0;
+  while (i < s.size()) {
+    const size_t p = s.find(kKey, i);
+    if (p == std::string::npos) { out.append(s, i, std::string::npos); break; }
+    const size_t v = p + kKey.size();
+    out.append(s, i, v - i);
+    size_t e = v;
+    while (e < s.size()) {
+      const char c = s[e];
+      if (c == '&' || c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '"' || c == '\'' || c == ')' || c == ',' || c == '}') break;
+      ++e;
+    }
+    out.append("***");
+    i = e;
+  }
+  return out;
+}
+
 static void DumpNodeExitTail(const std::string& outputPath, off_t start, off_t end) {
   if (outputPath.empty() || end <= start) return;
   struct stat st;
@@ -329,6 +353,7 @@ static void DumpNodeExitTail(const std::string& outputPath, off_t start, off_t e
       buf = buf.substr(nl + 1);
     }
   }
+  buf = RedactSecrets(buf);
   const char* pub = ::getenv("DSHM_PUBLIC_DOWNLOAD");
   if (pub != nullptr && pub[0] != '\0') {
     const std::string dst = std::string(pub) + "/node-exit-tail.txt";

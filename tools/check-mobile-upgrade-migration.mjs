@@ -99,19 +99,24 @@ mustContain(migration, "const LEGACY_SUFFIX: string = '/haps/entry/files';",
   '迁移源固定为 1.1.4 的 haps/entry/files');
 mustContain(migration, "const CURRENT_SUFFIX: string = '/haps/phone/files';",
   '迁移目标固定为 1.1.6 的 haps/phone/files');
-mustContain(migration, "const entries: string[] = ['dsh/home', 'workspace'];",
-  '只迁移 dsh/home（会话/插件/注册）与 workspace（沙箱工作区文件）');
+mustContain(migration, "const entries: string[] = ['dsh/home', 'dsh/scans', 'workspace'];",
+  '只迁移 dsh/home（会话/插件/注册）、dsh/scans（文档扫描）与 workspace（沙箱工作区文件）');
 mustContain(migration, "if (fs.accessSync(to))", '目标已有文件时不覆盖');
 mustContain(migration, 'stats.skippedExisting += 1;', '跳过已存在文件并记账');
-mustContain(migration, 'await fs.copyFile(from, to);', '迁移动作是复制');
+mustContain(migration, 'await fs.copyFile(from, staged);', '迁移动作是复制到私有暂存文件');
+mustContain(migration, 'if (!publish(staged, to))', '暂存文件排他发布，避免半成品');
+mustContain(migration, 'fs.moveFileSync(staged, target, 1);', '发布使用不覆盖目标的 move');
 mustContain(migration, 'if (stats.failures.length === 0)', '仅在完整成功后写 marker');
 mustContain(migration, "'host-ready.json'", '不迁移旧 host-ready（旧 PID/token）');
 mustContain(migration, "'host-exit-mode'", '不迁移旧 host-exit-mode（避免误重启）');
 mustContain(migration, "'host-stop-request'", '不迁移旧 host-stop-request（避免新进程退出）');
 
-for (const forbidden of ['unlinkSync(', 'rmdirSync(']) {
-  mustNotContain(migration, forbidden, `迁移模块不得调用 ${forbidden}（旧数据只读保留）`);
-}
+/* 新实现为原子写入会清理私有暂存目录；旧数据（源目录）仍必须只读保留。 */
+mustContain(migration, "if (name.startsWith('.entry-migration-'))",
+  '清理只允许命中私有暂存目录 .entry-migration-*');
+check(!/fs\.(?:unlinkSync|rmdirSync)\(\s*(?:from|source|sourceFilesDir)\b/.test(migration)
+  && !/removeDirRecursive\(\s*(?:from|source|sourceFilesDir)\b/.test(migration),
+  '迁移模块不得删除旧数据源文件/目录（旧数据只读保留）');
 mustContain(migration, 'fs.renameSync(tmpPath, markerPath);',
   '迁移完成标记先写临时文件再 rename，避免半截 marker 导致永久跳过');
 

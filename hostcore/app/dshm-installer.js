@@ -1683,7 +1683,15 @@ async function installSpecInner(spec, opts) {
     const finalName = typeof resolved.aliasName === 'string' && resolved.aliasName.length > 0
       ? resolved.aliasName
       : pkgMeta.name;
+    if (!isSafePackageName(finalName)) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw new Error('包名不合法（拒绝落位）：' + String(finalName).slice(0, 80));
+    }
     const finalDest = path.join(profileDir, 'node_modules', finalName);
+    if (!path.resolve(finalDest).startsWith(path.resolve(profileDir, 'node_modules') + path.sep)) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw new Error('落位路径越界（拒绝落位）：' + String(finalName).slice(0, 80));
+    }
     if (seen.has(finalName)) {
       fs.rmSync(tmp, { recursive: true, force: true });
       continue;
@@ -2001,6 +2009,13 @@ function removeRowBlockByIdSuffix(rowsText, suffix) {
 }
 
 /** 从 spec 文本剥离范围/版本，还原成纯包名（@scope/name 或 name）。 */
+/** npm 包名合法性（与 dshm-update-transaction 的 packageName 同口径）。 */
+function isSafePackageName(name) {
+  return typeof name === 'string'
+    && /^(?:@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+$/.test(name)
+    && name !== '.' && name !== '..';
+}
+
 function barePackageName(spec) {
   let s = String(spec || '').trim();
   const slash = s.indexOf('/');
@@ -2058,7 +2073,7 @@ async function removeSpecInner(spec, opts) {
   // ① spec 解析出的名字：**只在它看起来像包名时才收**。GitHub 形态的 spec 整串是
   //    `github:owner/repo#ref&path:/x`，那个串不是包名，收进候选只会让日志噪声
   //    （实测：候选里出现整条 spec）。npm 形态（`name` / `@scope/name`）才收。
-  if (parseGitHub(name) === null) {
+  if (parseGitHub(name) === null && isSafePackageName(name)) {
     candidates.add(name);
   }
   // ② 从 profile dependencies 反查真实 name
@@ -2130,8 +2145,18 @@ async function removeSpecInner(spec, opts) {
   const removed = [];
 
   for (const name of names) {
+    /* 【安全】候选名可能来自 spec 原文、已装 manifest 或子目录名；不是合法 npm 包名
+     * 或解析后越出 node_modules 的一律跳过（否则 `..` 会让下面 rmSync 删到 profile/home）。 */
+    if (!isSafePackageName(name)) {
+      log('卸载候选项不是合法包名，跳过：' + String(name).slice(0, 80));
+      continue;
+    }
     // 1) node_modules/<name>
     const nmDest = path.join(profileDir, 'node_modules', name);
+    if (!path.resolve(nmDest).startsWith(path.resolve(profileDir, 'node_modules') + path.sep)) {
+      log('卸载路径越界，跳过：' + String(name).slice(0, 80));
+      continue;
+    }
     if (fs.existsSync(nmDest)) {
       fs.rmSync(nmDest, { recursive: true, force: true });
       removed.push('node_modules/' + name);
@@ -2270,6 +2295,7 @@ module.exports = {
   optionalDependencyApplies,
   parseNpm,
   enqueuePackageDependencies,
+  isSafePackageName,
   externalCodexBinary,
   externalCodexCaFile,
   installExternalCodexShim,

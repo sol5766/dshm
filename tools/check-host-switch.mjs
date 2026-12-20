@@ -23,8 +23,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const CORE_VERSION = JSON.parse(read('hostcore/core-recipe.json')).coreVersion;
 const coreDirCandidates = [
-  'dist/core/work/dsh-core-0.3.0-rc.4+dshm.41',
+  `dist/core/work/dsh-core-${CORE_VERSION}`,
   'dist/core/work/dsh-core-0.3.0-rc.1+dshm.39',
 ];
 const coreDir = coreDirCandidates.map((rel) => path.join(ROOT, rel)).find((p) => fs.existsSync(path.join(p, 'node_modules', 'ws', 'index.js'))) || '';

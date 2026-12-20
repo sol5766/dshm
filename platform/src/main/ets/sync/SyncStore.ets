@@ -708,6 +708,9 @@ export async function loadLedger(store: relationalStore.RdbStore): Promise<Store
 export async function markSynced(store: relationalStore.RdbStore,
   unitId: string, sha: string): Promise<void> {
   try {
+    /* upsert：导入单元可能没有账本行（只有上传时才会创建），UPDATE 0 行命中会永远判冲突。 */
+    await store.executeSql(
+      `INSERT OR IGNORE INTO ${LOCAL_ASSET_TABLE} (unit_id, synced_sha) VALUES (?, ?)`, [unitId, sha]);
     await store.executeSql(`UPDATE ${LOCAL_ASSET_TABLE} SET synced_sha = ? WHERE unit_id = ?`, [sha, unitId]);
   } catch (e) {
     /* 尽力而为：失败只会让下次对账更保守（按冲突处理） */

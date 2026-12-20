@@ -12,7 +12,7 @@
 
 本应用在鸿蒙端侧沙箱内运行，Host 只监听 `127.0.0.1`。以下属于本仓库的处理范围：
 
-- 应用自身代码：`entry/`、`hostcore/`、`hostruntime/`、`appstate/`、`platform/`、`dshcompat/`
+- 应用自身代码：`entry/`、`tablet/`、`phone/`、`hostruntime/`、`hostcore/`、`appstate/`、`platform/`、`dshcompat/`、`connection/`、`hostkit/`
 - 随包分发的运行时与原生库的**集成方式**：构建期签名、放置流程、`execve` 策略、`LD_PRELOAD` 垫片
 - `tools/` 下的构建与检查脚本，以及它们的判据
 

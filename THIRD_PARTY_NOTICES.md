@@ -50,7 +50,7 @@ The packaged DSH core retains the upstream package-specific LICENSE,
 COPYING, NOTICE, and THIRD_PARTY_NOTICES files for its dependency closure.
 Those files control their respective components. Relevant components
 include DeepSeek Harness and its client/server packages, Node.js and
-native modules, QEMU and the guest VM components, Alpine Linux packages,
+native modules, Alpine Linux packages,
 Git, Python, ripgrep, ffmpeg, and other libraries listed by the upstream
 package manifests and retained notice files.
 

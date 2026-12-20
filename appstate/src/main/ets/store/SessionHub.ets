@@ -103,8 +103,7 @@ import {
   AGENT_PRESETS_READ_ENDPOINT,
   LLM_LIST_PROVIDERS_ENDPOINT,
   LLM_LIST_CONFIGURABLE_PROVIDERS_ENDPOINT,
-  PERMISSION_PRESETS_CATALOG_ENDPOINT,
-  PERMISSION_PRESETS_SET_ENDPOINT
+  PERMISSION_PRESETS_CATALOG_ENDPOINT
 } from 'dshcompat';
 import type { SessionEventShape, SlotBinding } from 'dshcompat';
 import { projectSessionList } from '../model/SessionList';
@@ -764,6 +763,8 @@ export class SessionHub {
   private followLastSeq: number = -1;
   private followAwaitingSnapshot: boolean = true;
   private followResyncs: number = 0;
+  /** 最近一次 sendPrompt 是否因离线进了待发队列（供 UI 决定是否清空草稿）。 */
+  private promptQueuedOffline: boolean = false;
   private controlCancel: (() => void) | undefined;
   /**
    * 控制流的有界重连（2026-11-10）。
@@ -2524,7 +2525,9 @@ export class SessionHub {
         break;
       }
     }
-    await this.refreshTrajectoryByPage();
+    if (this.followCancel === undefined) {
+      await this.refreshTrajectoryByPage();
+    }
     if (this.selectedSessionId !== sessionId) {
       this.stopRunWatch();
       return;
@@ -2634,6 +2637,7 @@ export class SessionHub {
     // 新世代：上一世代迟到的 event 一律丢弃（见 followEpoch 注释）。
     this.followEpoch += 1;
     this.followLastSeq = -1;
+    this.followResyncs = 0;
     this.followAwaitingSnapshot = true;
     this.selectedSessionId = sessionId;
     this.trajectoryList = [];
@@ -3203,6 +3207,7 @@ export class SessionHub {
       this.trajectoryList = items;
       this.applySessionProjections(value);
       this.followLastSeq = maxSeqOfRecords(records);
+      this.followResyncs = 0;
       this.record(`follow snapshot records=${records === undefined ? 0 : records.length} lastSeq=${this.followLastSeq}`);
       this.notify();
       return;
@@ -4536,6 +4541,7 @@ export class SessionHub {
    * 的 `requestId` 就是为这个用途存在的）。
    */
   async sendPrompt(text: string): Promise<boolean> {
+    this.promptQueuedOffline = false;
     const sessionId: string = this.selectedSessionId;
     if (sessionId.length === 0) {
       this.lastError = '尚未选择会话';
@@ -4558,10 +4564,16 @@ export class SessionHub {
         this.lastError = '当前离线：已加入待发队列，连接恢复后自动发送';
       }
       this.outboxList.push({ requestId: requestId, sessionId: sessionId, text: trimmed, at: Date.now() });
+      this.promptQueuedOffline = true;
       this.notify();
       return false;
     }
     return await this.sendPromptNow(requestId, sessionId, trimmed);
+  }
+
+  /** 最近一次 sendPrompt 是否进了离线待发队列。 */
+  promptWasQueuedOffline(): boolean {
+    return this.promptQueuedOffline;
   }
 
   private async sendPromptNow(requestId: string, sessionId: string, text: string): Promise<boolean> {

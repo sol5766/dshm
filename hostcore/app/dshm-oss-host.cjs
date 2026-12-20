@@ -1073,8 +1073,14 @@ function registerOssHost(ctx, options) {
       if (response.status !== 200 || !json || typeof json.accessToken !== 'string') {
         throw new Error('刷新设备凭据失败，请重新扫码配对');
       }
-      fileHost.tokens = json;
-      writeJson(credentialFile, fileCredentials);
+      /* 写回前重读并只合并 tokens：刷新期间若被 reset/unbind 删除，绝不能把旧快照写回。 */
+      const freshAll = readJson(credentialFile);
+      const freshHost = freshAll && freshAll.host;
+      if (!freshHost || !freshHost.tokens) {
+        throw new Error('刷新期间设备凭据已被解除绑定，放弃写回');
+      }
+      freshHost.tokens = json;
+      writeJson(credentialFile, freshAll);
       Object.assign(tokensRef, json); // OssHostControl 持有同一 tokens 对象
       return json.accessToken;
     };
@@ -1214,6 +1220,7 @@ function registerOssHost(ctx, options) {
     handler: async (request, response) => {
       if (!loopback(request)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
       try {
+        if (control !== null) { try { void control.stop(); } catch (e) { /* 忽略 */ } control = null; }
         const revoked = [];
         const root = path.join(home, 'ds-harness-remote');
         try {
@@ -1254,6 +1261,7 @@ function registerOssHost(ctx, options) {
     handler: async (request, response) => {
       if (!loopback(request)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
       try {
+        if (control !== null) { try { void control.stop(); } catch (e) { /* 忽略 */ } control = null; }
         let bodyText = '';
         for await (const chunk of request) { bodyText += chunk; if (bodyText.length > 4096) throw new Error('body too large'); }
         const body = bodyText.length > 0 ? JSON.parse(bodyText) : {};

@@ -78,7 +78,8 @@ ok(nodecli.includes('getenv("DSHM_NATIVE_LIBS")') && nodecli.includes('libnode.s
 const provision = read('hostcore/app/node-runtime-provision.cjs');
 ok(provision.includes("node-brew', 'bin'") && provision.includes('for VER in 147 137 127'),
   '#19 node-brew/bin/node 或动态 libnode 版本兜底缺失');
-const coreTree = join(ROOT, 'dist/core/work/dsh-core-0.3.0-rc.4+dshm.41');
+const CORE_VERSION = JSON.parse(readFileSync(join(ROOT, 'hostcore/core-recipe.json'), 'utf8')).coreVersion;
+const coreTree = join(ROOT, 'dist/core/work', `dsh-core-${CORE_VERSION}`);
 ok(String(read('tools/pack-core.mjs')).includes('addSystemAddonPackage'),
   '#9 node-addon-system 平台包补齐逻辑缺失');
 if (readFileSync(join(ROOT, 'hostcore/app/main.js'), 'utf8').length > 0) {

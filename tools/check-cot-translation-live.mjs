@@ -69,7 +69,7 @@ const SELF_TEST = process.argv.includes('--self-test');
 /** 舞台里要链过去的核心树包（translator 的 peer + 直接依赖闭包；0.2.3 起 dsh-brand/schemastery 是 dependencies）。 */
 const PEER_ALIAS = [
   'cordis', 'schemastery', 'dsh-timeout', 'dsh-util-values', 'dsh-session',
-  'dsh-session-persistence', 'dsh-llm', 'dsh-credentials', 'dsh-launch-environment',
+  'dsh-session-persistence', 'dsh-session-store', 'dsh-llm', 'dsh-credentials', 'dsh-launch-environment',
   'cordis-plugin-loader', 'dsh-brand',
 ];
 

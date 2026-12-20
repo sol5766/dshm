@@ -104,8 +104,6 @@ export interface RuntimePort {
 
 /** 端侧 Host 的回环端口。与 main.js 的 DSHM_PORT 默认值一致，但**显式传**，不依赖默认值。 */
 export const HOST_DEFAULT_PORT: number = 3120;
-/** 浏览器自动化桥的正式包默认端口；其他包按 Host 端口偏移同步隔离。 */
-export const BROWSER_BRIDGE_DEFAULT_PORT: number = 19390;
 
 /**
  * `startHost()` 的 argv（**不含 argv[0]**；引导层会补一个 "node"）。
@@ -150,7 +148,7 @@ export function buildHostArgv(entryScript: string, jitless: boolean = false): st
    */
   argv.push(`--max-old-space-size=${HOST_MAX_OLD_SPACE_MB}`);
   argv.push(
-    // 【为什么没有 --no-experimental-fetch】端侧 libnode 已升级到 v24.2.0（libnode.so.147），
+    // 【为什么没有 --no-experimental-fetch】端侧 libnode 已升级到 v26（libnode.so.147），
     // fetch 在 Node 24 已转正：`--experimental-fetch` 不再是 boolean 选项，`--no-` 否定形态
     // 会让进程死在 CLI 解析（真机实测：`invalid negation because it is not a boolean option`，
     // Host 因此从未启动，见 files/node-output.log）。原 flag 的目的——不装原生 fetch、
@@ -214,7 +212,6 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
     `DSHM_HOME=${homeDir}`,
     `DSHM_SANDBOX_HOME=${sandboxHome}`,
     `DSHM_PORT=${port}`,
-    `DSHM_BROWSER_PORT=${BROWSER_BRIDGE_DEFAULT_PORT + (port - HOST_DEFAULT_PORT)}`,
     `DSHM_PROFILE=${profile}`,
     `DSHM_DEVICE_FORM=${deviceForm.length > 0 ? deviceForm : 'unknown'}`,
     `DSHM_DEVICE_MODEL=${deviceModel.length > 0 ? deviceModel : 'unknown'}`,

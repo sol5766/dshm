@@ -5108,30 +5108,6 @@ struct WebApp {
     this.refreshPhysicalKeyboard();
   };
 
-  /**
-   * 物理键盘/触控板已连接时不让输入框弹出整块系统软键盘（飞书 #134）。
-   * ArkWeb 在可编辑元素聚焦前回调 onInterceptKeyboardAttach；返回空自定义键盘
-   * 即不启动软键盘，同时保留 Web 输入焦点，物理键盘继续正常输入。
-   */
-  @Builder
-  EmptyWebKeyboard() {
-    Column()
-      .width('100%')
-      .height(0)
-  }
-
-  private handleWebKeyboardAttach(_info: WebKeyboardCallbackInfo): WebKeyboardOptions {
-    if (this.physicalKeyboard) {
-      return {
-        useSystemKeyboard: false,
-        customKeyboard: (): void => {
-          this.EmptyWebKeyboard();
-        }
-      };
-    }
-    return { useSystemKeyboard: true };
-  }
-
   private refreshPhysicalKeyboard(): void {
     const revision: number = ++this.keyboardRevision;
     inputDevice.getDeviceList().then(async (ids: number[]): Promise<void> => {
@@ -9179,7 +9155,9 @@ struct WebApp {
 
   private tabletSafeArea(): string {
     if (this.tabletFloating || this.usesWebTitle()) { return '0,0'; }
-    return this.topInsetVp + ',' + (this.keyboardVisible ? 0 : this.bottomInsetVp);
+    /* 顶部状态栏让位由根容器原生 padding(topInsetVp) 负责（可靠覆盖 Web 内所有顶栏/绝对定位）；
+       CSS 安全区只保留底部手势区，避免与原生让位重复叠加。 */
+    return '0,' + (this.keyboardVisible ? 0 : this.bottomInsetVp);
   }
 
   private usesWebTitle(): boolean {
@@ -9425,10 +9403,10 @@ struct WebApp {
   build() {
     Column() {
       /*
-       * ── 平板沉浸式状态栏（2026-11-04）──
-       * 窗口已进入 layout-fullscreen（见 EntryAbility.enterTabletImmersive），内容延伸到状态栏
-       * 下方；这里按顶部避让高度整体下移，于是状态栏区域露出的是本页背景（沉浸观感），
-       * 状态栏图标由系统画在最上层。topInsetVp=0（PC/手机）时 padding 为 0，布局逐字不变。
+       * ── 平板沉浸式状态栏（2026-11-04，2026-12-20 顶层避让修正）──
+       * 窗口已进入 layout-fullscreen（见 EntryAbility.enterTabletImmersive）；根 Column 按
+       * topInsetVp 原生下移整个 Web 容器，状态栏区域露出窗口底色，图标由系统画在最上层，
+       * 顶栏不与状态栏图标重叠。topInsetVp=0（PC/浮窗）时 padding 为 0，布局逐字不变。
        */
       Stack() {
       // Web 放最底层：ERROR 时也不卸载（保持 controller 可用，重试走 refresh）
@@ -9445,9 +9423,6 @@ struct WebApp {
           .onContextMenuShow((event?: OnContextMenuShowEvent): boolean => {
             return this.handleWebContextMenuShow(event);
           })
-          // 平板接物理键盘+触控板时，点输入框只保留焦点/输入法工具栏，不弹出整块软键盘。
-          .onInterceptKeyboardAttach((info: WebKeyboardCallbackInfo): WebKeyboardOptions =>
-            this.handleWebKeyboardAttach(info))
           .javaScriptAccess(true)
           .domStorageAccess(true)
           .fileAccess(false)
@@ -9637,6 +9612,10 @@ struct WebApp {
              * 「新建会话」按钮属于侧栏常驻 DOM，页面加载完成即可点；SPA 内部路由不影响它。
              */
             this.webReady = true;
+            /* 平板顶部状态栏避让：页面就绪后再读一次，覆盖窗口首个 avoidArea 尚未就绪的 0 值。 */
+            if (this.topInsetArmed && this.decorWin !== undefined) {
+              this.applyTopInset(this.readTopAvoidPx(this.decorWin));
+            }
             this.scheduleViewportReconcile('page-end');
             this.schedulePostLoadSettle();
             if (this.pendingLaunchAction.length > 0) {
@@ -9984,6 +9963,9 @@ struct WebApp {
       // expandSafeArea 不向子组件传播，父容器的框不伸，子组件就还是被它框在安全区上沿。
       .expandSafeArea(this.bottomSafeAreaTypes(), this.bottomSafeAreaEdges())
     }
+    /* 平板沉浸式状态栏：整个 Web 容器按状态栏高度原生下移，顶栏不再钻进状态栏与图标重叠。
+       CSS 侧只负责底部安全区；窗口底色由 applySystemBarTheme 设置，与状态栏区域保持一致。 */
+    .padding({ top: this.topInsetVp })
     .width('100%')
     .height('100%')
     .expandSafeArea(this.bottomSafeAreaTypes(), this.bottomSafeAreaEdges())

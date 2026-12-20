@@ -16,7 +16,7 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 
 **它不是 PC 上 dsh 的遥控器**，也不需要在电脑上常驻任何服务：装上即用，数据只在本机应用沙箱内。
 
-**当前版本**：`1.1.8 / 1010020`，端侧核心 `0.2.2-rc.5+dshm.1`（真源分别为 `AppScope/app.json5` 与 `hostcore/core-recipe.json`）。
+**当前版本**：`1.2.1 / 1010042`，端侧核心 `0.3.0-rc.4+dshm.47`（真源分别为 `AppScope/app.json5` 与 `hostcore/core-recipe.json`）。
 
 支持 HarmonyOS 手机 / 折叠屏 / 平板 / 2in1。三端各自独立 HAP（2026-12-01 起，经 AGC 包解析实测）：**`entry` = 2in1**、**`tablet` = 平板**、**`phone` = 手机**，共享 `hostruntime` HSP。三端各自改各自的：平板与手机（移动端）ArkTS 壳保持一致，entry（PC/2in1）不向移动端同步；共性功能三端同步落地。
 
@@ -47,10 +47,10 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 
 具体落成四件事：
 
-- **运行时不依赖系统，随包分发。** HAP 内自带 Node 运行时与全部原生库，构建期完成自签名以进入应用签名域。当前 AGC 合并 .app 约 566 MB（2026-11-06 瘦身后；旧读数 417 MiB 已作废），换来"装上就能跑，不必先配环境"。
+- **运行时不依赖系统，随包分发。** HAP 内自带 Node 运行时与全部原生库，构建期完成自签名以进入应用签名域。当前 AGC 合并 .app 约 636 MB（2026-12-20 的 1.2.1 / 1010042 构建，666,975,649 字节；2026-11-06 瘦身后的旧读数 566 MB 已作废），换来"装上就能跑，不必先配环境"。
 - **核心树可切换、可回滚。** dsh 核心树以归档形式随包分发，首次启动解包进应用数据目录下的版本仓库（`dsh/cores/<version>`），通过激活事务切换版本，失败可回滚 ⇒ **升级上游 = 换一个核心归档**，App 代码不动。
 - **宿主重写，界面不重写。** 界面内容仍是官方 Web 前端；ArkUI 侧只承担平台宿主职责，设计令牌从官方 `--dsw-*` 映射到鸿蒙语义色与系统符号，不做 Web CSS 的像素级翻译——官方主题更新时不需要重做整套界面。
-- **上架友好、数据保全优先。** 权限面为 **entry 24 条 / tablet 17 条 / phone 11 条**（含已审批 ACL：`ALLOW_EXTERNAL_NATIVE_CODE`、`FILE_ACCESS_PERSIST`、`CUSTOM_SANDBOX`、`READ_PASTEBOARD`、三个目录读写、`kernel.ALLOW_WRITABLE_CODE_MEMORY` 与 `USE_FLOAT_BALL`；2026-12-15 全盘权限评审通过，`ACCESS_USER_FULL_DISK` 仅 entry/2in1 声明），逐项见 `entry/src/main/module.json5`、`tablet/src/main/module.json5` 与 `phone/src/main/module.json5`；**不接受**任何未获批的受限条目。装机一律 `hdc install -r` 覆盖安装，应用数据原地保留（详见下文「真机数据保全」）。
+- **上架友好、数据保全优先。** 权限面为 **entry 25 条 / tablet 18 条 / phone 11 条**（entry 与 tablet 自 2026-12-20 起含 `DETECT_GESTURE`，无需 ACL；其余含已审批 ACL：`ALLOW_EXTERNAL_NATIVE_CODE`、`FILE_ACCESS_PERSIST`、`CUSTOM_SANDBOX`、`READ_PASTEBOARD`、三个目录读写、`kernel.ALLOW_WRITABLE_CODE_MEMORY` 与 `USE_FLOAT_BALL`；2026-12-15 全盘权限评审通过，`ACCESS_USER_FULL_DISK` 仅 entry/2in1 声明），逐项见 `entry/src/main/module.json5`、`tablet/src/main/module.json5` 与 `phone/src/main/module.json5`；**不接受**任何未获批的受限条目。装机一律 `hdc install -r` 覆盖安装，应用数据原地保留（详见下文「真机数据保全」）。
 
 端侧与官方的逐项对照（哪些对齐、哪些存在边界）由 `tools/check-parity.mjs` 强制维护。
 
@@ -58,28 +58,27 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 
 - **WASM 缺席是可回退的形态，不是全局前提（2026-11-30 起）。** PC / 平板在 ACL `kernel.ALLOW_WRITABLE_CODE_MEMORY` 已授予时走原生 JIT（WASM 可用、原生 fetch/undici）；手机与无 ACL 的 debug/beta 仍以 `--jitless` 启动，此时凡是上游直接 `import('undici')` 的功能都必须走垫片。垫片覆盖由门禁守住，不靠自觉。
 - **API 23 手持档不能选择任意系统目录。** HarmonyOS 6.1.0 没有 `FolderSelection`，应用会退到 `Download/<包名>` 专属工作区；2in1 和 API 26 手持档不受影响。
-- **浏览器自动化只在 PC / 2in1 提供。** 移动端没有海泰扩展能力，不注册 `browser_*` 工具。
+- **浏览器自动化三端可用但后端不同。** PC / 2in1 通过海泰浏览器内置调试接口（CDP 127.0.0.1:9222）驱动，需保持海泰浏览器可用；手机 / 平板使用应用内 ArkWeb 浏览器面。
 - **平板与 API 23 仍需真机复验。** 手机和 PC 已覆盖安装验证，不能把两端读数替代缺失设备。
 - **A2A 等待平台审核。** 端侧骨架和 AgentCard 已落位，真实协议联调必须等开放平台和应用上线条件满足。
-- **QEMU 原生崩溃仍需观察。** 后台冷启动闸门和资源预留已收紧，但 APMS 趋势仍要在新版发布后持续跟踪。
 
 ## 能力
 
 | 领域 | 说明 |
 |---|---|
-| **本地核心** | 内置 Node 运行时（自建、`jitless`）与 dsh 核心树；Host 仅监听 `127.0.0.1`，随应用生命周期起停 |
+| **本地核心** | 内置 Node 运行时（自建；PC / 平板在 JIT 权限已授予时开启 JIT，其余按 `jitless`）与 dsh 核心树；Host 仅监听 `127.0.0.1`，随应用生命周期起停 |
 | **对话与轨迹** | 对话视图（问答，思考过程折叠在回答上方）与轨迹视图（工具调用、子代理、目标/任务、交付物、错误）分开呈现 |
 | **工作区** | 工作区为组、会话挂在组下；可在设备上选择文件夹作为工作区（系统文件夹选择器），并在其中浏览文件 |
 | **模型与密钥** | 按提供方管理：API 密钥（只写）、`baseURL` 与模型目录；默认模型与推理强度可选 |
 | **插件** | 查看随包插件清单与运行阶段；按行启用/禁用，并可恢复部署默认 |
 | **核心版本** | 同时安装多个核心版本，一键**切换 / 回滚**（停旧起新，逐版本校验后激活） |
 | **多语言** | 界面文案跟随系统语言，默认中文 |
-| **上架友好** | 全部按 `jitless` 运行；权限面 **entry 24 / tablet 17 / phone 11**（全盘、电脑控制仅 entry/2in1 声明），由 `node tools/check-permission-surface.mjs` **三端逐条**强制（含顺序与 reason 字符串） |
+| **上架友好** | 权限面 **entry 25 / tablet 18 / phone 11**（全盘、电脑控制仅 entry/2in1 声明），由 `node tools/check-permission-surface.mjs` **三端逐条**强制（含顺序与 reason 字符串）；PC / 平板按授权开启 JIT，手机按 `jitless` 运行 |
 
 ## 架构
 
 ```text
-┌─ DSHM（一个 HAP）──────────────────────────────────────────────┐
+┌─ DSHM（三个 HAP）──────────────────────────────────────────────┐
 │  ArkUI 原生页面（客户端）                                       │
 │        │  HTTP /api/*        WebSocket /api/remote.mux          │
 │        ▼                                                        │
@@ -90,13 +89,15 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+三个独立 HAP（`entry` = 2in1、`tablet` = 平板、`phone` = 手机）共享 `hostruntime` HSP；上图画出的是其中一个 HAP 内的结构。
+
 同进程带来的是**安全语义的简化**：客户端与 Host 走回环，不需要把服务暴露到局域网，也不需要跨设备转发。
 
 ### 端侧运行时的硬约束：`jitless` ⇒ 没有 WASM
 
-不申请 JIT 权限意味着 Host 全程以 `--jitless` 运行，而 V8 的 `--jitless` 与 `--expose_wasm` **互斥**
+在手机以及未获 JIT 授权的 PC / 平板上，Host 以 `--jitless` 运行，而 V8 的 `--jitless` 与 `--expose_wasm` **互斥**
 （启动即打印 `disabling flag --expose_wasm`），因此端侧 `typeof WebAssembly === 'undefined'`——这是恒定的，
-不是配置问题。由此推出一条对上游代码的判据：
+不是配置问题（在 `--jitless` 形态下恒定）。由此推出一条对上游代码的判据：
 
 > **凡是上游直接 `import('undici')` 的功能，在端侧都会失败**，因为 undici 的 HTTP 解析器是 WASM
 > （`lib/llhttp/llhttp-wasm.js`）。
@@ -130,22 +131,22 @@ WASM 因果证据），注册后必须全过，且**跨源跳转仍须被拒**�
 > `targetSdkVersion` 为 **`26.0.0`**（API 26 档不带括号）⇒ 产物 minAPIVersion 60100023 / targetAPIVersion 260000026。
 > 代价是启用 API 26 的 3 条 ArkUI 行为变更（弹层沉浸材质默认开 / 按钮热区 28→32vp / 内置文本换行优化）；沉浸光感材质**已接入**（`module.json5` 的 `ohos.arkui.UIMaterial.state = enable`，`HarmonyMaterial.IMMERSIVE_ENABLED = true`，2026-10-11 拍板；设备 API < 26 时被平台忽略），另已接入带执行结果的窗口朝向设置。
 
-**不入库的产物（新克隆必须先备齐，否则编不过）**：
+**构建产物与机器绑定材料**（标注「已入库」的随仓库分发；其余新克隆必须先备齐，否则编不过）：
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| Node 头文件 | `entry/src/main/cpp/node-headers/` | 编 `libdshhost` 只需要它（`libnode` **不参与链接**） |
-| 原生库 | `entry/libs/<abi>/` | 运行期需要（含 `libnode.so.147`）；也是"编不编 koffi/flock"的门 |
+| Node 头文件 | `hostruntime/src/main/cpp/node-headers/`（已入库；`phone/src/main/cpp/node-headers/` 另有一份相同副本） | 编 `libdshhost` 只需要它（`libnode` **不参与链接**） |
+| 原生库 | `hostruntime/libs/<abi>/` | 运行期需要（含 `libnode.so.147`）；也是"编不编 koffi/flock"的门 |
 | git 兼容垫片 | `entry/libs/arm64-v8a/libdshm-gitcompat.so` | 由 CMake 从 `entry/src/main/cpp/gitcompat.c`（**源码在库里**）编出；git 子进程类命令的 `LD_PRELOAD` 垫片 |
-| 核心包 | `entry/src/main/resources/resfile/*.zip` | 首启解包出端侧核心树 |
-| 工具链归档 | `entry/src/main/resources/resfile/toolchain/{python,git}/` | 由 `node tools/place-toolchain.mjs` 从 `third_party/` 放置并**自签名**（端侧 execve 只放行带 `.codesign` 的 ELF） |
-| 入口脚本 | `entry/src/main/resources/resfile/resources/app/` | 由 `node tools/place-host-app.mjs` 从 `hostcore/app/` 生成 |
-| 顶栏按钮 SVG | `entry/src/main/resources/base/media/sidebar_toggle.svg` | 顶栏左上角侧栏开关图标（`Image.fillColor` 按主题着色）。同目录的 `fish_logo.svg`（官方鲸鱼，由 `node tools/gen-fish-logo.mjs` 逐字节复制核心树 primitives 的 path 生成）自 2026-10-10 顶栏改侧栏按钮后不再被运行时引用，保留归档 |
+| 核心包 | `hostruntime/src/main/resources/resfile/*.zip` | 首启解包出端侧核心树 |
+| 工具链归档 | `hostruntime/src/main/resources/resfile/toolchain/`（python、git、bash、tmux、gh、node、npm、pnpm） | 由 `node tools/place-toolchain.mjs` 从 `third_party/` 放置并**自签名**（端侧 execve 只放行带 `.codesign` 的 ELF） |
+| 入口脚本 | `hostruntime/src/main/resources/resfile/resources/app/`（生成物，**不入库**） | 由 `node tools/place-host-app.mjs` 从 `hostcore/app/` 生成，构建与 CI 前必须先运行；`node tools/assert-resfile-sync.mjs` 保证生成副本与 `hostcore/app/` 一致 |
+| 顶栏按钮 SVG | `entry/src/main/resources/base/media/sidebar_toggle.svg` | 顶栏左上角侧栏开关图标（`Image.fillColor` 按主题着色）。同目录原有的 `fish_logo.svg`（官方鲸鱼）已不在仓库中，`node tools/gen-fish-logo.mjs` 仅保留脚本 |
 
 ```powershell
 # 1) 打完整体（HAP + 原生库 + 内置核心资源）
 # 先由 tools/lib/deveco-home.ps1 解析 DevEco 安装根，再调用当前 hvigorw。
-# 日常开发推荐直接跑 .\tools\update-device.ps1（仅 Windows 开发端）。本机无 hdc 服务端，装机/UI 验证做不了，交付证据上限 = 离线门禁 + 包结构。
+# Windows 开发端可跑 .\tools\update-device.ps1；hdc 随 DevEco Command Line Tools 提供。离线门禁与包结构核验不等于真机验证。
 .\tools\update-device.ps1
 
 # 2) 需要重新打包核心树时（素材来自 dist/core/，产物落到应用资源目录）
@@ -155,15 +156,11 @@ node tools/place-host-app.mjs
 # 2b) 需要重建工具链归档时（放置 + 自签名；会就地改写 resfile/toolchain/ 下的归档）
 node tools/place-toolchain.mjs
 
-# 2c) 重建鲸鱼 SVG 功能资源（从核心树的官方 primitives 包逐字节复制路径；内含
-#     "真实包围盒 == 官方 viewBox" 与"落盘后仍与官方一致"两条自检，失败即退出）
-node tools/gen-fish-logo.mjs
-
-# 2d) 刷新 README 展示图（由 AppScope 的 background + foreground 合成 512²）
+# 2c) 刷新 README 展示图（由 AppScope 的 background + foreground 合成 512²）
 python3 -c "from PIL import Image as I;bg=I.open('AppScope/resources/base/media/background.png').convert('RGBA');fg=I.open('AppScope/resources/base/media/foreground.png').convert('RGBA');I.alpha_composite(bg,fg).convert('RGB').resize((512,512),I.LANCZOS).save('docs/brand/app-icon-512.png',optimize=True)"
 
 # 3) 使用已签名 HAP 覆盖安装（不要 uninstall）
-hdc install -r <hap>（仅 Windows 开发端；本机不可执行）
+hdc install -r <hap>（hdc 随 DevEco Command Line Tools 提供）
 ```
 
 ## 设计体系：Web 语义 + HarmonyOS 原生表达
@@ -172,8 +169,8 @@ hdc install -r <hap>（仅 Windows 开发端；本机不可执行）
 
 | 层 | 落点 | 作用 |
 |---|---|---|
-| 尺度原语 | `appstate/ui/Tokens.ets` | `Sp` / `Radius` / `Border` / `Fs` / `Sz` / `Dur`（"有哪些档位"） |
-| 语义令牌 | `appstate/ui/HarmonyTheme.ets` | 角色 → 系统语义资源（`sys.color.*`）+ 排版成套角色 + 层级/动效/触控；**`WEB_TOKEN_MAP`** 逐条映射官方 `--dsw-*` |
+| 尺度原语 | `appstate/src/main/ets/ui/Tokens.ets` | `Sp` / `Radius` / `Border` / `Fs` / `Sz` / `Dur`（"有哪些档位"） |
+| 语义令牌 | `appstate/src/main/ets/ui/HarmonyTheme.ets` | 角色 → 系统语义资源（`sys.color.*`）+ 排版成套角色 + 层级/动效/触控；**`WEB_TOKEN_MAP`** 逐条映射官方 `--dsw-*` |
 | 原生原语 | `entry/src/main/ets/view/NativePrimitives.ets` | `NativeChip` / `NativeCard` / `NativeButton` / `NativeActionBar` / `NativeSectionTitle` + Sheet 参数助手 |
 
 **四条已经定下来的规则**（都是踩过或查证后写的，不是偏好）：
@@ -194,19 +191,24 @@ hdc install -r <hap>（仅 Windows 开发端；本机不可执行）
 
 | 目录 | 作用 |
 |---|---|
-| `entry/` | 鸿蒙应用入口：ArkUI 页面与视图（含**原生原语** `view/NativePrimitives.ets`）、原生桥（`libdshhost`）、随包资源（核心包与原生库） |
+| `entry/` | PC / 2in1 壳：ArkUI 页面与视图（含**原生原语** `view/NativePrimitives.ets`）与 PC 专属能力（原生 PTY 终端、电脑控制、托盘） |
+| `tablet/` | 平板壳。与 `phone/` 同属移动端，两端的纯共享文件逐字节一致，由 `tools/check-mobile-shell-parity.mjs` 约束 |
+| `phone/` | 手机壳（移动端，bash 与终端走 UML） |
 | `hostcore/` | 端侧 Host 的入口脚本与 profile（`cordis.patch.yml`）、`fetch` 垫片，以及为绕开"端侧无 WASM"而做的 `undici` 模块名解析钩子 |
-| `hostruntime/` | 核心版本仓库、激活事务、运行时载体（`RuntimePort` → `NodeRuntime`） |
-| `appstate/` | 客户端状态中枢与投影（会话、轨迹、工作区、设置、凭据、插件、核心视图）。**纯逻辑层**（不 import ArkUI，可在本机直接测）：设计令牌与布局/导航决策（`ui/Tokens`、`ui/HarmonyTheme`、`ui/Breakpoints`、`ui/LayoutController`、`ui/NavigationController`）、回合与时间线、贴底跟随、输入模态（策略与事实）、工具呈现与改动对照。由 `tools/check-layout-fixtures.mjs` 逐条断言 |
+| `hostruntime/` | 三端共享的 HSP：核心版本仓库、激活事务、运行时载体（`RuntimePort` → `NodeRuntime`）、原生桥 `libdshhost` 的源码，以及随包资产（`libnode`、工具链归档、核心包） |
+| `appstate/` | 客户端状态中枢与投影（会话、轨迹、工作区、设置、凭据、插件、核心视图）。**纯逻辑层**（不 import ArkUI，可在本机直接测）：设计令牌与布局/导航决策（`src/main/ets/ui/` 下的 `Tokens`、`HarmonyTheme`、`Breakpoints`、`LayoutController`、`NavigationController`）、回合与时间线、贴底跟随、输入模态（策略与事实）、工具呈现与改动对照。由 `tools/check-layout-fixtures.mjs` 逐条断言 |
 | `platform/` | 系统能力封装（文件选择、剪贴板、通知、窗口记忆等） |
 | `dshcompat/` | 与上游协议有关的**全部**事实：端点、参数形状、事件类型与投影键 |
+| `hostkit/` | PC 侧可选的桥接服务：托管本地 dsh 进程、局域网发现、配对白名单、隧道接入 |
+| `connection/` | 客户端连接层：到本地 Host 的回环 HTTP / WebSocket 连接、鉴权会话与重连退避 |
+| `plugins-external/` | 不随包分发的外部插件源码（`dsh-official-brand`） |
 | `tools/` | 构建与检查脚本（核心打包、依赖闭包、上架红线、协议往返、死按钮扫描等） |
 | `docs/` | 品牌资源（`docs/brand/`），README 顶部图标即 `docs/brand/app-icon-512.png` |
 
 ## 设计原则
 
 1. **不 fork、不魔改 dsh**：端侧差异只通过 dsh 自己的组合面（profile / `cordis.patch.yml` / bundle）表达。
-2. **不申请 JIT**：需要它作前提的方案一律不进入选型（这是 `--jitless` 的由来）。当前权限面 entry 24 / tablet 17 / phone 11；全盘权限仅 entry/2in1 声明；**不新增未获批的受限条目**（声明了也拿不到，反而让整包按 `PERMISSION_ACL_RULE` 拒装）。
+2. **JIT 只按平台授权启用**：`kernel.ALLOW_WRITABLE_CODE_MEMORY` 已在 entry 与 tablet 声明并获 Profile 授权，PC / 平板在权限实际授予时开启 JIT，手机与其余情况回退 `--jitless`（这是 `--jitless` 仍然保留的原因）。当前权限面 entry 25 / tablet 18 / phone 11；全盘权限仅 entry/2in1 声明；**不新增未获批的受限条目**（声明了也拿不到，反而让整包按 `PERMISSION_ACL_RULE` 拒装）。
 3. **界面不撒谎**：失败必须给出下一步；空态说明"可以做什么"；不可用的动作把原因写在旁边，而不是给一个点了没反应的入口。
 4. **上游知识只出现在 `dshcompat`**：字段名、端点形状、事件类型集中一处，升级上游时改一个地方。
 5. **产品语义跟 Web，视觉与交互用鸿蒙原生**：信息架构与行为对齐官方 Web（对等矩阵逐行登记），
@@ -217,7 +219,7 @@ hdc install -r <hap>（仅 Windows 开发端；本机不可执行）
 
 ### 只想装上用
 
-当前 Beta 交付件在 `dist/beta/<时间戳>/`（`node tools/build-beta.mjs --combined-app` 产出，含 `SHA256SUMS`）：
+当前 Beta 交付件在 `dist/beta/DSHM-beta-<版本>-<版本码>-<时间戳>/`（`node tools/build-beta.mjs --combined-app` 产出，含 `SHA256SUMS`）：
 
 ```text
 DSHM-beta-<version>-<versionCode>-combined-debug.app
@@ -226,7 +228,7 @@ DSHM-beta-<version>-<versionCode>-combined-debug.app
 然后覆盖安装：
 
 ```powershell
-hdc install -r <当前交付件>（仅 Windows 开发端；本机不可执行）
+hdc install -r <当前交付件>（hdc 随 DevEco Command Line Tools 提供）
 ```
 
 首次启动会解包核心树，期间会显示启动/初始化状态。
@@ -236,8 +238,8 @@ hdc install -r <当前交付件>（仅 Windows 开发端；本机不可执行）
 
 ### 想从源码构建
 
-见上面的「构建」一节。注意**本仓库不含**原生库、核心包、工具链归档、入口脚本、Node 头文件与签名材料
-（判据见「不入库的产物」表）—— 它们是构建产物或机器绑定材料，不入库。
+见上面的「构建」一节。注意**本仓库不含**原生库、核心包、工具链归档与签名材料
+（判据见「构建产物与机器绑定材料」表）—— 它们是构建产物或机器绑定材料，不入库；Node 头文件已入库，生成的入口脚本不入库（构建 / CI 前由 `node tools/place-host-app.mjs` 生成）。
 
 ## 真机数据保全（动手前务必读）
 

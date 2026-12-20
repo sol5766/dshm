@@ -42,7 +42,14 @@ export async function verifyStartupWork(text = main, implementation = production
     resRoot: '/res',
     binDir: '/bin',
   });
-  const requests = text.split('\n').filter((line) => /^\s*startupWork\.request\(/.test(line));
+  /*
+   * 只把**单行** request 交给 vm 执行（多行闭包如 pc-deveco-wrappers / pc-toolchain 的
+   * 首行不含闭合括号，拼进 vm 会语法错误）；PC 两条单独做文本断言，仍在生产代码里被检查。
+   */
+  const requestLines = text.split('\n').filter((line) => /^\s*startupWork\.request\(/.test(line));
+  assert.equal(requestLines.filter((line) => /^\s*startupWork\.request\('pc-deveco-wrappers'/.test(line)).length, 1);
+  assert.equal(requestLines.filter((line) => /^\s*startupWork\.request\('pc-toolchain'/.test(line)).length, 1);
+  const requests = requestLines.filter((line) => /;\s*$/.test(line));
   /* 2026-12-02 D3：新增 `boot-summary` 一条（READY 后落阶段耗时摘要）。
      它属于"延后诊断"，不参与重活排程断言；这里把它排除，剩余 7 条仍按原顺序校验。 */
   const scheduleRequests = requests.filter((line) => !line.includes("'boot-summary'"));
@@ -83,7 +90,10 @@ export async function verifyStartupWork(text = main, implementation = production
   assert.match(text, /res\.once\('finish',/);
   assert.match(text, /includes\('remote.mux'\)\) startupWork\.activity\(\)/);
   assert.match(text, /runtimeFacts\(\);\s*stage\('BOOT_42_NATIVE_READY'\);/);
-  assert.match(code, /scheduleNativeRuntimeFacts\(startupWork\);\s*startupWork\.markReady\(\);/);
+  /* 2026-12-17：READY 后、markReady 前插入了 PC 专用 pc-toolchain 延后请求（仅 desktop）；
+     scheduleNativeRuntimeFacts 与 markReady 之间允许该块，但仍要求二者顺序不变。 */
+  assert.match(code, /scheduleNativeRuntimeFacts\(startupWork\);[\s\S]{0,900}?startupWork\.markReady\(\);/);
+  assert.match(code, /startupWork\.request\('pc-toolchain', \(\) => pcToolchain\.probeAndRecordPcToolchain\(/);
   const transaction = text.indexOf('  globalThis.__dshmUpdateTransaction =');
   assert(transaction >= 0 && transaction < text.indexOf('const result = await profileBoot.runProfile('));
   vm.runInContext(requests.join('\n'), context);

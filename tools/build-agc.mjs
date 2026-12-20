@@ -43,6 +43,7 @@ const coreName = `dsh-core-${CORE_VERSION}-openharmony-arm64.zip`;
 const coreTarget = join(ROOT, 'hostruntime/src/main/resources/resfile', coreName);
 const coreOverride = coreArg < 0 ? null : resolve(process.argv[coreArg + 1] ?? '');
 const coreBackup = join(ROOT, 'dist/backups/agc-core-archive-live');
+const PROFILE_BACKUP = join(ROOT, 'dist/backups/agc-build-profile-live.json5');
 let coreStaged = false;
 /* 构建身份：bundle + 核心版本决定 build 缓存能否复用。源码/配置改动由 hvigor 增量自行识别。 */
 const BUILD_IDENTITY = `agc|${BUNDLE}|release|release|${CORE_VERSION}`;
@@ -218,6 +219,11 @@ if (APP_VERSION.length === 0 || APP_VERSION_CODE.length === 0) {
 }
 
 const buildProfilePath = join(ROOT, 'build-profile.json5');
+if (existsSync(PROFILE_BACKUP)) {
+  writeFileSync(buildProfilePath, readFileSync(PROFILE_BACKUP));
+  hardRemove(PROFILE_BACKUP);
+  console.warn('⚠ 检测到上次 AGC 构建被中断，已恢复 build-profile.json5');
+}
 const originalBuildProfile = readFileSync(buildProfilePath);
 const originalText = originalBuildProfile.toString('utf8');
 const materialInfo = checkReleaseMaterials(originalText);
@@ -241,6 +247,7 @@ let restored = false;
 function restoreBuildProfile() {
   if (restored) return;
   writeFileSync(buildProfilePath, originalBuildProfile);
+  try { if (existsSync(PROFILE_BACKUP)) hardRemove(PROFILE_BACKUP); } catch (e) { /* 忽略 */ }
   const placed = spawnSync(process.execPath, [join(ROOT, 'tools/place-host-app.mjs')], {
     cwd: ROOT,
     stdio: 'inherit',
@@ -249,6 +256,23 @@ function restoreBuildProfile() {
     console.error('WARN: build-profile 已恢复，但正式 Host 资源重放失败');
   }
   restored = true;
+}
+
+let signalRestoring = false;
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => {
+    if (signalRestoring) return;
+    signalRestoring = true;
+    try {
+      if (coreStaged && existsSync(coreBackup)) {
+        try { copyFileSync(coreBackup, coreTarget); hardRemove(coreBackup); coreStaged = false; } catch (e) { console.error('恢复核心归档失败：' + String(e)); }
+      }
+      restoreBuildProfile();
+    } catch (e) {
+      console.error('信号恢复失败：' + String(e));
+    }
+    process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143);
+  });
 }
 
 function configureCombinedRelease(profile) {
@@ -281,6 +305,8 @@ function configureCombinedRelease(profile) {
      这里只过滤 pc（PC 侧载专用壳）；tablet 保留进构建图。 */
   profile.modules = profile.modules.filter(
     (item) => item.name !== 'pc');
+  mkdirSync(join(ROOT, 'dist', 'backups'), { recursive: true });
+  writeFileSync(PROFILE_BACKUP, originalBuildProfile);
   writeFileSync(buildProfilePath, JSON.stringify(profile, null, 2) + '\n');
 }
 

@@ -109,6 +109,7 @@ FILES.push('dshm-office-transfer.cjs');
 FILES.push('dshm-extensions.cjs');
 // 应用内 ArkWeb 浏览器桥（2026-12-16）：main.js 顶层 require。
 FILES.push('dshm-browser-arkweb.cjs');
+FILES.push('dshm-browser-cdp.cjs');
 // PC 开发环境对齐（P0）：登录 shell 环境快照 + 工具链探针；漏掉会被吞成 diag，PC 静默无读数。
 FILES.push('dshm-pc-shell-env.cjs');
 FILES.push('dshm-pc-toolchain.cjs');
@@ -205,6 +206,7 @@ for (const name of listFiles('remote-host')) {
   contents.set(dst, content);
   plans.push(planWrite(dst, content));
 }
+
 const result = applyPlans(plans, { content: contents, dryRun, backupDir });
 for (const dst of result.written) {
   console.log(`${dryRun ? 'would write' : 'placed   :'} ${dst.slice(DEST.length + 1)}`);

@@ -412,6 +412,11 @@ export struct MobileShell {
       clearInterval(this.taskPollTimer);
       this.taskPollTimer = -1;
     }
+    this.stopOssPairPoll();
+    if (this.floatingPollTimer >= 0) {
+      clearInterval(this.floatingPollTimer);
+      this.floatingPollTimer = -1;
+    }
     this.stopReadAloud();
     try {
       this.readAloud.release();
@@ -1844,6 +1849,11 @@ export struct MobileShell {
     this.sending = false;
     if (ok) {
       this.draft = '';
+    } else if (this.hub.promptWasQueuedOffline()) {
+      // 已进入离线待发队列：清空草稿，避免再点发送重复入队
+      this.draft = '';
+      const fresh: HubSnapshot = this.hub.snapshot();
+      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '当前离线：已加入待发队列，连接恢复后自动发送';
     } else {
       const fresh: HubSnapshot = this.hub.snapshot();
       this.notice = fresh.lastError.length > 0 ? fresh.lastError : '发送失败';

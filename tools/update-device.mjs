@@ -558,6 +558,19 @@ if (verdict !== 'ok') {
   Bad(`安装失败（判读=${verdict}），原始输出：`)
   console.log(out)
   console.log('')
+  if (out.includes('9568287')) {
+    Bad('9568287 = install invalid number of entry hap：一次安装里出现了不恰好一个 entry 型 HAP')
+    Note('常见原因①：把 combined .app 或整个 beta 目录交给了本地安装器（里面同时有 entry/tablet/phone 三个 entry HAP）')
+    Note('常见原因②：设备上残留另一套 entry 模块（如之前装过 tablet/ 或旧 pc 模块），当前装的 entry HAP 会与其并存')
+    const dump = shell(`bm dump -n ${bundle}`)
+    const installed = dump.match(/"moduleNames"\s*:\s*\[([^\]]*)\]/)
+    if (installed) {
+      Note(`设备当前已装模块：${installed[1].replace(/"/g, '').trim()}`)
+      Note('只应保留一个 entry 型模块；双形态平板 PC 模式请用 2in1/ 的单个 entry HAP + hostruntime HSP。')
+    } else if (dump.includes('failed to get information')) {
+      Note('设备当前未安装该 bundle，请确认只传了单个设备目录里的 1 个 HAP + 1 个 HSP。')
+    }
+  }
   Note('若报签名冲突（signature verification failed）：')
   Note('    · 先问用户，不要自行卸载')
   Note('    · 确需卸载时用 hdc uni' + 'nstall -k，且卸载后立即验证数据仍在')

@@ -27,7 +27,16 @@ import { maskUnionId, silentSignIn, SilentSignInKind, SilentSignInResult } from 
 import { preferences } from '@kit.ArkData';
 import { initialProgress, TaskProgress, makeUnitId, UnitKind, UnitOutcome } from './SyncModel';
 import {
-  mergePlans, planAttachments, planSessions, planSkills, planWorkspaces, PlanResult, UnitPlan, workspaceIdOf, projectKeyOf
+  mergePlans,
+  planAttachments,
+  planSessions,
+  planSkills,
+  planWorkspaces,
+  PlanResult,
+  UnitPlan,
+  workspaceIdOf,
+  projectKeyOf,
+  workspaceIdOfProjectKey,
 } from './SyncPlanner';
 import { runUpload, UploadReport } from './UploadRunner';
 import {
@@ -895,7 +904,7 @@ export class SyncEngine {
               if (pk.length === 0) {
                 continue;
               }
-              const wsId: string = workspaceIdOf(pk);
+              const wsId: string = workspaceIdOfProjectKey(pk);
               const title: string = rec['title'] === undefined ? '' : String(rec['title']);
               byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: pathText, title: title });
             }

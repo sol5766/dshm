@@ -489,8 +489,19 @@ function packageDirLoadable(profileDir, id, pkgDir, label) {
     return `${label}/package.json 不存在`;
   }
   let pkg = null;
+  let rawText = '';
   try {
-    pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    rawText = fs.readFileSync(pkgPath, 'utf8');
+  } catch (e) {
+    /* 瞬时 IO 错误（fd 耗尽 / 忙 / EIO）不当作坏包：返回空原因 = 保留登记，避免误删用户插件。 */
+    const code = e && e.code ? String(e.code) : '';
+    if (code === 'EMFILE' || code === 'ENFILE' || code === 'EBUSY' || code === 'EAGAIN' || code === 'EIO') {
+      return '';
+    }
+    return `${label}/package.json 解析失败：${e.message}`;
+  }
+  try {
+    pkg = JSON.parse(rawText);
   } catch (e) {
     return `${label}/package.json 解析失败：${e.message}`;
   }
@@ -1584,7 +1595,7 @@ function sanitizeDependencies(profileDir, io) {
     }
   }
   if (changed) {
-    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+    writeFileAtomic(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
     const list = removed.map((r) => `  - ${r.id}（${r.field}）：${r.reason}`).join('\n');
     iDiag(`【依赖预检】profile package.json 里 ${removed.length} 行的包不完整，已移除（防 BOOT_ERR 死锁）：\n${list}\n（对应包文件仍在 node_modules，未删除；重装可恢复）`);
     iLog(`依赖预检：移除 ${removed.length} 行坏依赖`);
@@ -1705,7 +1716,7 @@ function sanitizeDependencies(profileDir, io) {
     }
     if (removedBundles.length > 0) {
       pkg.dsh.profile.bundles = keptBundles;
-      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+      writeFileAtomic(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
       const list = removedBundles.map((r) => `  - ${r.id}：${r.reason}`).join('\n');
       iDiag(`【bundle 预检】dsh.profile.bundles 里 ${removedBundles.length} 行不可解析，已移除（防启动抛错）：\n${list}\n（种子 bundle 不受影响；重装可恢复）`);
       iLog(`bundle 预检：移除 ${removedBundles.length} 行坏 bundle`);

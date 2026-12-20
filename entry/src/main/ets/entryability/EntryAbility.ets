@@ -649,6 +649,8 @@ export default class EntryAbility extends UIAbility {
    * 释放时机：`onDestroy`。申请失败只降级（日志警告），不阻断任何功能。
    */
   private keepAlive: KeepAlive = new KeepAlive();
+  /** 电脑控制主进程启动器/权限探针的清理函数（onDestroy 调用，避免复用失效 context）。 */
+  private stopCuaLauncher: (() => void) | undefined = undefined;
   /** 系统已报告危急内存：禁止再申请后台保活，直到下次冷启动（反馈 #6）。 */
   private memoryCritical: boolean = false;
   /** 屏幕亮灭监听是否已注册（只注册一次）。 */
@@ -1060,7 +1062,7 @@ export default class EntryAbility extends UIAbility {
      * 时按需拉起 CuaHelperAbility（process=":cua"）。冷启动不写请求，因此不会自动拉起、
      * 不弹授权框；仅 entry（2in1）有此能力，tablet/phone 壳不含这段。
      */
-    startCuaLauncher(this.context.filesDir, this.context);
+    this.stopCuaLauncher = startCuaLauncher(this.context.filesDir, this.context);
     // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
     try {
       const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
@@ -1548,6 +1550,14 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   onDestroy(): void {
     this.context.eventHub.off(DESKTOP_WORKBENCH_PAINTED_EVENT, this.onDesktopWorkbenchPainted);
     this.stopTaskWatch();
+    if (this.stopCuaLauncher !== undefined) {
+      try {
+        this.stopCuaLauncher();
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, '停止电脑控制启动器失败：%{public}s', (err as Error).message);
+      }
+      this.stopCuaLauncher = undefined;
+    }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
     /*
      * 释放长时任务。

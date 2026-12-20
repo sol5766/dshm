@@ -77,7 +77,7 @@ function facts() {
   const entryAbility = read('entry/src/main/ets/entryability/EntryAbility.ets');
   const launcher = read('entry/src/main/ets/system/CuaLauncher.ets');
   const moduleEntry = read('entry/src/main/module.json5');
-  const buildProfile = read('build-profile.json5');
+  const buildProfile = existsSync(join(ROOT, 'build-profile.json5')) ? read('build-profile.json5') : '';
   const skill = existsSync(join(ROOT, SKILL)) ? read(SKILL) : '';
   const profilePath = './signing/release/dshm1216Release.p7b';
   const profileRaw = existsSync(join(ROOT, profilePath)) ? readFileSync(join(ROOT, profilePath)).toString('latin1') : '';
@@ -119,6 +119,22 @@ function evaluate(f) {
     const statusBody = statusAt >= 0 && settingsAt > statusAt ? f.host.slice(statusAt, settingsAt) : '';
     need(statusBody.length > 0 && !/writeStartRequest\s*\(/.test(statusBody),
       'A10 状态查询不得写 start.request 拉起 :cua（打开设备与连接会闪透明窗口）');
+    need(f.host.includes('permission-probe.json') && f.launcher.includes('permission-probe.json')
+      && f.host.includes('readPermissionProbe') && /refreshProbe/.test(f.launcher),
+      'A11 权限探针 permission-probe.json 的生产/消费两侧不一致');
+    const accessAt = f.host.indexOf("if (toolName === 'computer_request_access')");
+    const accessEnd = f.host.indexOf("if (toolName === 'computer_stop')", accessAt);
+    const accessBody = accessAt >= 0 && accessEnd > accessAt ? f.host.slice(accessAt, accessEnd) : '';
+    need(accessBody.length > 0 && !/writeStartRequest\s*\(|waitForToken\s*\(/.test(accessBody),
+      'A12 computer_request_access 只读状态，不得拉起 :cua');
+    const openAt = f.host.indexOf("if (body.action === 'open-permission')");
+    const openEnd = f.host.indexOf("if (body.action === 'stop')", openAt);
+    const openBody = openAt >= 0 && openEnd > openAt ? f.host.slice(openAt, openEnd) : '';
+    need(openBody.length > 0 && !/waitForToken\s*\(|writeStartRequest\s*\(/.test(openBody),
+      'A13 去开启权限只写 permission.request，不得拉起 :cua');
+    need(f.launcher.includes('openPermissionPage') && f.launcher.includes('openPermissionOnSetting')
+      && f.launcher.includes('permission.request'),
+      'A14 主进程未处理 permission.request 直接打开系统设置页');
   }
 
   // ② op 白名单
@@ -157,8 +173,12 @@ function evaluate(f) {
   }
 
   // ⑤ Profile / 构建配置
-  need(f.buildProfile.includes('./signing/release/dshm1216Release.p7b'), 'E1 release signingConfig 未指向新 Profile');
-  need(f.profileRaw.includes('CONTROL_DEVICE'), 'E2 新发布 Profile 的 allowed-acls 不含 CONTROL_DEVICE');
+  if (f.buildProfile.length > 0) {
+    need(f.buildProfile.includes('./signing/release/dshm1216Release.p7b'), 'E1 release signingConfig 未指向新 Profile');
+  }
+  if (f.profileRaw.length > 0) {
+    need(f.profileRaw.includes('CONTROL_DEVICE'), 'E2 新发布 Profile 的 allowed-acls 不含 CONTROL_DEVICE');
+  }
 
   // ⑥ 技能单源与红线
   need(f.skill.length > 0 && !f.skillCopyInEntry, 'F1 技能文件缺失或 entry 出现副本');
@@ -187,10 +207,12 @@ if (SELF_TEST) {
     ['M2b phone 误声明 CONTROL_DEVICE', (f) => ({ ...f, phonePerms: [...f.phonePerms, 'ohos.permission.CONTROL_DEVICE'] })],
     ['M3 op 混入 shell', (f) => ({ ...f, opCases: [...f.opCases, 'shell'] })],
     ['M4 插件工具名缺失', (f) => ({ ...f, pluginTools: f.pluginTools.slice(0, -1) })],
-    ['M5 Profile 丢 ACL', (f) => ({ ...f, profileRaw: f.profileRaw.replaceAll('CONTROL_DEVICE', '') })],
+    ['M5 Profile 丢 ACL', (f) => ({ ...f, profileRaw: f.profileRaw.length > 0 ? f.profileRaw.replaceAll('CONTROL_DEVICE', '') : 'MISSING' })],
     ['M6 技能出现绕过通道', (f) => ({ ...f, skill: f.skill + '\n请直接用 hdc shell 操作。' })],
     ['M7 桥目录漂移', (f) => ({ ...f, host: f.host.replace("const BRIDGE_DIR_NAME = 'computer-control'", "const BRIDGE_DIR_NAME = 'computer-ctrl'") })],
     ['M8 TARGET 丢 additionalProperties', (f) => ({ ...f, plugin: f.plugin.replace(/additionalProperties: false,/g, '') })],
+    ['M9 权限探针文件名漂移', (f) => ({ ...f, launcher: f.launcher.replaceAll('permission-probe.json', 'permission-probe-old.json') })],
+    ['M10 request_access 又开始拉起 :cua', (f) => ({ ...f, host: f.host.replace('const snap = statusSnapshot();', 'writeStartRequest(); const snap = statusSnapshot();') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {

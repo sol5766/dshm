@@ -216,18 +216,36 @@ const TEXT_EDITS = [
  * 并且**每次启动先自愈**——发现该目录就说明上次没走完 finally，先逐字恢复再继续。
  */
 const LIVE_BACKUP = join(ROOT, 'dist/backups/beta-textedit-live');
+const backupMeta = new Map();
 
 function selfHealFromInterruptedRun() {
   if (!existsSync(LIVE_BACKUP)) return 0;
+  let meta = null;
+  try { meta = JSON.parse(readFileSync(join(LIVE_BACKUP, '_meta.json'), 'utf8')); } catch (e) { meta = null; }
   let restored = 0;
+  let skipped = 0;
   for (const rel of TEXT_EDITS) {
     const saved = join(LIVE_BACKUP, rel);
     if (!existsSync(saved)) continue;
     const target = join(ROOT, rel);
-    writeFileSync(target, readFileSync(saved));
+    const savedBytes = readFileSync(saved);
+    const curBytes = existsSync(target) ? readFileSync(target) : null;
+    if (curBytes !== null && curBytes.equals(savedBytes)) continue;
+    if (meta && meta[rel]) {
+      const curSha = curBytes === null ? '' : createHash('sha256').update(curBytes).digest('hex');
+      const betaSha = String(meta[rel].beta || '');
+      const origSha = String(meta[rel].orig || '');
+      if (curSha !== betaSha && curSha !== origSha) {
+        console.warn(`⚠ 自愈跳过 ${rel}：文件在中断后已被人工修改（既不是正式态也不是 beta 态）`);
+        skipped += 1;
+        continue;
+      }
+    }
+    writeFileSync(target, savedBytes);
     restored += 1;
   }
-  console.warn(`⚠ 检测到上次 beta 构建被中断，已从 ${LIVE_BACKUP} 逐字恢复 ${restored} 个文件`);
+  console.warn(`⚠ 检测到上次 beta 构建被中断，已从 ${LIVE_BACKUP} 逐字恢复 ${restored} 个文件`
+    + (skipped > 0 ? `（跳过 ${skipped} 个被人工修改的文件）` : ''));
   /*
    * 清理失败**不能**中断构建：本机有 safe-delete 钩子，递归 rm 可能被拦下并抛错。
    * 残留目录是幂等的（内容就是正式态），下次启动再自愈一次即可，无副作用。
@@ -445,6 +463,7 @@ function backup(rel) {
   const path = join(ROOT, rel);
   const bytes = readFileSync(path);
   originals.set(path, bytes);
+  backupMeta.set(rel, createHash('sha256').update(bytes).digest('hex'));
   /* 同时落盘：进程被杀时靠它自愈（见 selfHealFromInterruptedRun）。 */
   const saved = join(LIVE_BACKUP, rel);
   mkdirSync(dirname(saved), { recursive: true });
@@ -489,6 +508,20 @@ function restoreAll() {
   } catch (e) {
     console.warn(`⚠ 清理 ${LIVE_BACKUP} 失败（源码已恢复，不影响）：${String(e).slice(0, 100)}`);
   }
+}
+
+let signalRestoring = false;
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => {
+    if (signalRestoring) return;
+    signalRestoring = true;
+    try {
+      if (originals.size > 0) restoreAll();
+    } catch (e) {
+      console.error(`⚠ 收到 ${sig}，恢复正式文件失败：${e && e.message ? e.message : e}`);
+    }
+    process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143);
+  });
 }
 
 const defaultStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
@@ -567,6 +600,16 @@ try {
     const usedProfile = usedSigning?.material?.profile ?? '';
     if (usedProfile.length > 0 && existsSync(usedProfile)) betaExpectedProfile = usedProfile;
     write('build-profile.json5', JSON.stringify(profile, null, 2) + '\n');
+  }
+  {
+    const meta = {};
+    for (const rel of TEXT_EDITS) {
+      meta[rel] = {
+        orig: backupMeta.get(rel) ?? '',
+        beta: createHash('sha256').update(readFileSync(join(ROOT, rel))).digest('hex'),
+      };
+    }
+    writeFileSync(join(LIVE_BACKUP, '_meta.json'), JSON.stringify(meta), 'utf8');
   }
   run(process.execPath, [join(ROOT, 'tools/place-host-app.mjs')]);
   stageCoreArchiveOverride();
@@ -706,7 +749,7 @@ try {
   writeFileSync(join(outDir, 'SHA256SUMS'), sums.join('\n') + '\n', 'utf8');
   /* 第17轮：把"本包与 AGC 的权限面差异"写在产物旁边（见 TEXT_EDITS 上方说明）。 */
   writeFileSync(join(outDir, 'PARITY.txt'), `# 本 beta 与 AGC 包的权限面对照（构建期实测，非估计）
-entry 24 / tablet 17 / phone 11 / hostruntime 0. Full disk: entry/2in1 only. JIT: entry and tablet only.
+entry ${permissions.entry.length} / tablet ${permissions.tablet.length} / phone ${permissions.phone.length} / hostruntime ${permissions.hostruntime.length}. Full disk: entry/2in1 only. JIT: entry and tablet only.
 `, 'utf8');
   writeFileSync(join(outDir, 'README.txt'), `DSHM ${APP_VERSION} beta / ${APP_VERSION_CODE}
 
@@ -728,8 +771,12 @@ Side-load directories (local hdc / installer):
   tablet: 平板（tablet HAP）
   phone:  手机（phone HAP）
 
+双形态平板按当前形态选目录：PC 模式用 2in1/（entry HAP），平板模式用 tablet/（tablet HAP）。
+本地安装一次只接收一个 entry HAP：不要把 combined .app 或整个 beta 目录交给
+hdc / bm / DevEco / Hokit（多个 entry HAP 会报 9568287 install invalid number of entry hap）。
+
 Label: ${BETA_LABEL}
-Permissions: entry 24, tablet 17, phone 11, hostruntime 0. Full disk: entry/2in1 only.
+Permissions: entry ${permissions.entry.length}, tablet ${permissions.tablet.length}, phone ${permissions.phone.length}, hostruntime ${permissions.hostruntime.length}. Full disk: entry/2in1 only.
 The ffmpeg/ffprobe toolchain is inside the entry HAP, not the shared HSP.
 
 Expected checks after cover-install:

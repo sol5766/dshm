@@ -32,7 +32,7 @@ const FILES = [
     file: 'hostcore/app/main.js',
     requiredPaths: [
       '/dshm-python/status', '/dshm-python/run-get', '/dshm-python/exec',
-      '/dshm-browser/start', '/dshm-browser/status', '/dshm-browser/invoke',
+      '/dshm-browser/status', '/dshm-browser/invoke', '/dshm-browser/haitai',
       '/dshm-open-link', '/dshm-registry/view', '/dshm-packages/list', '/dshm-shot',
     ],
   },

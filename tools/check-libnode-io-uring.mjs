@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 门禁：随包 `libnode.so.137` 的 libuv io_uring 必须"打不出来"（离线，不需要设备）。
+ * 门禁：随包 `libnode`（当前为 `libnode.so.147`，回滚基线为 `libnode.so.137`）的 libuv io_uring 必须"打不出来"（离线，不需要设备）。
  *
  * ## 治的是什么
  *
@@ -15,7 +15,7 @@
  *
  * ## 判据
  *
- *   A 身份：`hostruntime/libs/arm64-v8a/libnode.so.137` 的 sha256 / 字节数 == 记录值；
+ *   A 身份：随包 `libnode`（`hostruntime/libs/arm64-v8a/libnode.so.147`，缺失时回退 `libnode.so.137`）的 sha256 / 字节数 == 记录值；
  *   B 中性态：16/16 系统调用槽 == `mov w0,#-1`（`00 00 80 12`），定位锚点全部对上
  *     （含 `v24.9.0` 版本串与 `syscall@plt` 桩首字节；桩地址由 `.rela.plt` 符号解析
  *      钉死，广扫只认它 —— 否则 OpenSSL NID 常量 427 会被误判，见 docs/365 §1），
@@ -51,8 +51,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /* 随包件按"谁在 libs 里"选：147（Node 26）优先，137 仅作回滚基线。 */
 const SO_147 = join(ROOT, 'hostruntime/libs/arm64-v8a/libnode.so.147');
 const SO_137 = join(ROOT, 'hostruntime/libs/arm64-v8a/libnode.so.137');
-if (!existsSync(SO_137)) {
-  console.log('SKIP：干净克隆无随包 libnode.so.137（二进制资产不入库）');
+if (!existsSync(SO_147) && !existsSync(SO_137)) {
+  console.log('SKIP：干净克隆无随包 libnode.so.147 / libnode.so.137（二进制资产不入库）');
   process.exit(0);
 }
 const VER = existsSync(SO_147) ? '147' : '137';

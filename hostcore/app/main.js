@@ -64,6 +64,7 @@ const pythonBridgeAsync = require('./python-bridge-async.cjs');
 const officeContent = require('./dshm-office-content.cjs');
 const extensions = require('./dshm-extensions.cjs');
 const browserArkWeb = require('./dshm-browser-arkweb.cjs');
+const browserCdp = require('./dshm-browser-cdp.cjs');
 // PC（2in1）开发环境对齐（P0）：登录 shell 环境快照 + 工具链分级探针；非 desktop 不执行。
 const pcShellEnv = require('./dshm-pc-shell-env.cjs');
 const pcToolchain = require('./dshm-pc-toolchain.cjs');
@@ -5886,26 +5887,18 @@ function registerPythonHttpBridge(ctx) {
 }
 
 /**
- * 浏览器桥（2026-10-16；docs/173 调研 + docs/174 PoC 的正式化落地）。
+ * 浏览器桥（2026-12-20 起全面切换）：PC 端由宿主直接连接海泰浏览器内置的 Chrome DevTools
+ * Protocol（127.0.0.1:9222）；移动端继续走应用内 ArkWeb 浏览器面（BrowserSurfaceHost + 文件桥）。
+ * 旧的浏览器扩展桥接方案（WS 桥 / 扩展解压 / 调试页）已整体移除。
  *
- * 【是什么】把设备本机浏览器里的「DSHM Browser Bridge」扩展接进宿主进程：扩展主动连本进程的
- * WebSocket（`ws://127.0.0.1:<port>/browser-bridge?token=<固定>`），宿主把 Agent 侧
- * `browser_*` 工具调用转发过去；浏览器自动化的一切（CDP 导航 / 脚本注入 / 点击 / 读树）
- * 由扩展侧完成（PoC 实测：`chrome.debugger` + `chrome.scripting`；海泰两条硬限制——禁建/控
- * 标签页、debugger 独占——见 docs/174 §3）。
- *
- * 【为什么手写最小 WS 服务端】宿主入口在核心树之外、jitless 环境，只处理一种帧（掩码文本帧）；
- * 手写握手 + 帧编解码零依赖、行为可读（与 tar-gz.cjs 的"纯 JS 替代 spawn"同一取舍）。
- *
- * 【鉴权】WS 侧：固定 token（beta 口径，扩展与宿主同值，可经 env 覆盖）；
- *        HTTP 侧：与 /dshm-python/* 同一份 host token（插件从 host-ready.json 现读）。
- * 【保活】15s JSON ping：MV3 service worker 靠消息续命（docs/174 §4.1 实测）。
- * 【分档】全档生效；无扩展连接时工具如实报「未连接」。
+ * 【PC】直接说标准 CDP（见 dshm-browser-cdp.cjs）：导航 / 读元素树 / 点击 / 输入 / 正文 /
+ * 网络 / 截图 / 标签页管理；能力与官方 HT Web Agent 一致，无需安装任何扩展。
+ * 【移动端】沿用 `dshm-browser-arkweb.cjs` 文件队列驱动应用内浏览器。
+ * 【鉴权】HTTP 侧与 /dshm-python/* 同一份 host token（插件从 host-ready.json 现读）。
  */
 function browserAutomationEnabled(env = process.env) {
   const mode = String(env.DSHM_BROWSER_TOOLS || '').trim().toLowerCase();
   if (mode === 'off') return false;
-  /* 2026-12-16：三端都有应用内 ArkWeb 浏览器面（BrowserSurfaceHost）+ 文件桥；PC 仍兼容海泰扩展。 */
   return true;
 }
 
@@ -5915,221 +5908,17 @@ function registerBrowserBridge(ctx) {
       stage('BOOT_62B_BROWSER_BRIDGE_SKIP', `deviceForm=${String(process.env.DSHM_DEVICE_FORM || 'unknown')}（DSHM_BROWSER_TOOLS=off）`);
       return null;
     }
-    const BRIDGE_PORT = Number(process.env.DSHM_BROWSER_PORT || 19390);
-    const BRIDGE_TOKEN = String(process.env.DSHM_BROWSER_TOKEN || 'dshm-browser-beta');
-    const clients = new Map();
-    const pending = new Map();
-    let nextRpcId = 1;
-    let connSeq = 0;
     const logB = (m) => diag('browser-bridge: ' + m);
     const arkWeb = browserArkWeb.create({ home: HOME_DIR, diag });
+    const browserCdpBackend = browserCdp.create({ port: Number(process.env.DSHM_CDP_PORT || 9222), diag });
+    const desktopForm = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
 
-    // ── 最小 WebSocket 帧编解码（服务端；客户端→服务端必带掩码）──
-    const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-    function wsEncode(opcode, payload) {
-      const len = payload.length;
-      let header;
-      if (len < 126) {
-        header = Buffer.alloc(2);
-        header[1] = len;
-      } else if (len < 65536) {
-        header = Buffer.alloc(4);
-        header[1] = 126;
-        header.writeUInt16BE(len, 2);
-      } else {
-        header = Buffer.alloc(10);
-        header[1] = 127;
-        header.writeBigUInt64BE(BigInt(len), 2);
-      }
-      header[0] = 0x80 | opcode;
-      return Buffer.concat([header, payload]);
-    }
-    const wsText = (s) => wsEncode(0x1, Buffer.from(String(s), 'utf8'));
-    const wsClose = () => wsEncode(0x8, Buffer.alloc(0));
-
-    const server = require('node:http').createServer((req, res) => {
-      res.writeHead(404);
-      res.end();
-    });
-    server.on('upgrade', (req, socket) => {
-      try {
-        const origin = String(req.headers.origin || '');
-        const remote = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : '';
-        if (origin && !/^chrome-extension:\/\//.test(origin)) {
-          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-        if (remote && !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(remote)) {
-          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-        const u = new URL(req.url, 'http://localhost');
-        if (u.pathname !== '/browser-bridge' || u.searchParams.get('token') !== BRIDGE_TOKEN) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-        const key = String(req.headers['sec-websocket-key'] || '');
-        const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
-        socket.write('HTTP/1.1 101 Switching Protocols\r\n'
-          + 'Upgrade: websocket\r\nConnection: Upgrade\r\n'
-          + 'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n');
-        const id = 'ws_' + (++connSeq);
-        const client = { id, socket, info: null, lastSeen: Date.now(), closed: false, buf: Buffer.alloc(0) };
-        clients.set(id, client);
-        logB('extension connected id=' + id);
-        socket.on('data', (chunk) => {
-          if (client.closed) return;
-          if (client.buf.length + chunk.length > MAX_WS_BUFFER_BYTES) {
-            drop('frame-too-large');
-            try { socket.destroy(); } catch { /* 忽略 */ }
-            return;
-          }
-          client.buf = Buffer.concat([client.buf, chunk]);
-          let off = 0;
-          while (client.buf.length - off >= 2) {
-            const b0 = client.buf[off];
-            const b1 = client.buf[off + 1];
-            const opcode = b0 & 0x0f;
-            const masked = (b1 & 0x80) !== 0;
-            let len = b1 & 0x7f;
-            let head = 2;
-            if (len === 126) {
-              if (client.buf.length - off < 4) break;
-              len = client.buf.readUInt16BE(off + 2);
-              head = 4;
-            } else if (len === 127) {
-              if (client.buf.length - off < 10) break;
-              len = Number(client.buf.readBigUInt64BE(off + 2));
-              head = 10;
-            }
-            if (len > MAX_WS_FRAME_BYTES) {
-              drop('frame-too-large');
-              try { socket.destroy(); } catch { /* 忽略 */ }
-              return;
-            }
-            const maskLen = masked ? 4 : 0;
-            if (client.buf.length - off < head + maskLen + len) break;
-            let payload = client.buf.subarray(off + head + maskLen, off + head + maskLen + len);
-            if (masked) {
-              const mask = client.buf.subarray(off + head, off + head + 4);
-              const copy = Buffer.alloc(len);
-              for (let i = 0; i < len; i += 1) copy[i] = payload[i] ^ mask[i % 4];
-              payload = copy;
-            }
-            off += head + maskLen + len;
-            client.lastSeen = Date.now();
-            if (opcode === 0x8) { try { socket.end(wsClose()); } catch { /* 忽略 */ } break; }
-            if (opcode === 0x9) { try { socket.write(wsEncode(0xa, payload)); } catch { /* 忽略 */ } continue; }
-            if (opcode !== 0x1) continue;
-            let msg = null;
-            try { msg = JSON.parse(payload.toString('utf8')); } catch { continue; }
-            handleClientMessage(client, msg);
-          }
-          client.buf = client.buf.subarray(off);
-        });
-        const drop = (why) => {
-          if (client.closed) return;
-          client.closed = true;
-          clients.delete(id);
-          for (const [rid, p] of pending) {
-            if (p.clientId === id) {
-              pending.delete(rid);
-              clearTimeout(p.timer);
-              p.reject(new Error('extension disconnected'));
-            }
-          }
-          logB('extension disconnected id=' + id + ' (' + why + ')');
-        };
-        socket.on('close', () => drop('close'));
-        socket.on('error', () => drop('error'));
-      } catch (e) {
-        logB('upgrade 处理异常：' + String(e && e.message ? e.message : e));
-        try { socket.destroy(); } catch { /* 忽略 */ }
-      }
-    });
-
-    function handleClientMessage(client, msg) {
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.method === 'extensionInfo') {
-        client.info = msg.params || null;
-        logB('extensionInfo id=' + client.id + ' ' + JSON.stringify(client.info).slice(0, 220));
-        return;
-      }
-      if (msg.method === 'log') {
-        logB('[ext] ' + String((msg.params || {}).m || '').slice(0, 300));
-        return;
-      }
-      if (msg.method === 'pong') return;
-      if (msg.id !== undefined && pending.has(msg.id)) {
-        const p = pending.get(msg.id);
-        pending.delete(msg.id);
-        clearTimeout(p.timer);
-        if (msg.error) p.reject(new Error('[' + (msg.error.code || 'ERR') + '] ' + (msg.error.message || '')));
-        else p.resolve(msg.result);
-      }
-    }
-
-    const MAX_WS_FRAME_BYTES = 1024 * 1024;
-    const MAX_WS_BUFFER_BYTES = MAX_WS_FRAME_BYTES + 64 * 1024;
-
-    function pickClient(clientId) {
-      if (clientId) {
-        const c = clients.get(clientId);
-        return c && !c.closed && c.info ? c : null;
-      }
-      for (const c of clients.values()) if (!c.closed && c.info) return c;
-      return null;
-    }
-
-    function invokeOnClient(clientId, tool, args, timeoutMs) {
-      return new Promise((resolve, reject) => {
-        const client = pickClient(clientId);
-        if (!client) {
-          reject(new Error('没有已连接的浏览器扩展（请在目标浏览器中加载并启用 DSHM Browser Bridge 扩展）'));
-          return;
-        }
-        const id = nextRpcId++;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error('browser tool timeout: ' + tool));
-        }, timeoutMs);
-        pending.set(id, { clientId: client.id, resolve, reject, timer });
-        try {
-          client.socket.write(wsText(JSON.stringify({ id, method: 'tools/invoke', params: { tool, arguments: args } })));
-        } catch (e) {
-          pending.delete(id);
-          clearTimeout(timer);
-          reject(new Error('发送失败：' + String(e && e.message ? e.message : e)));
-        }
-      });
-    }
-
-    const keepalive = setInterval(() => {
-      for (const c of clients.values()) {
-        if (c.closed) continue;
-        try { c.socket.write(wsText(JSON.stringify({ method: 'ping' }))); } catch { /* drop 会兜 */ }
-      }
-    }, 5000);
-    // 【为什么 5s 而不是 15s（2026-10-17）】浏览器进程被杀后，连接可能先进入"半开"状态
-    // （对端已死、本地 socket 还没收到 FIN/RST）—— 此窗口里 `/dshm-browser/status` 仍把它列为
-    // 客户端，而 invoke 已经选不中它。真机实测该窗口约 10s（杀进程 → drop 出现在 00:14:08）。
-    // 保活写得更勤，drop 来得更早，status 与真实可用性之间的偏差随之收窄。
-    if (keepalive.unref) keepalive.unref();
-
-    // ── 任务结束自动关闭「本次随需拉起」的浏览器（2026-10-17）─────────────────────
-    //
-    // 【用户口径】"主动拉起浏览器执行完任务后浏览器就一直在前台，可以在任务结束后自动关闭，
-    // 包括预约的定时任务也是一样"。
-    // 【什么时候武装】只在 `/dshm-open-link` **成功拉起**之后（即"这个浏览器是 DSHM 为了
-    // 本次任务开的"）；用户自己已经开着的浏览器永远不会走到这一步 ⇒ 不会被关。
-    // 【什么时候关】全局监听 `session/event` 的 **`turn/end`** —— 一轮任务结束（定时任务触发的
-    // 回合同样会落这个事件）。只调用扩展的 `close`（只关 sessionTabId 那一个标签页；窗口里
-    // 还有别的标签页时绝不整窗关闭）。
-    // 【退路】两小时还没等到 turn/end（异常/长任务）就只**解除武装**，不强行关浏览器。
-    // 【开关】宿主环境变量 `DSHM_BROWSER_AUTOCLOSE=off` 可整体关闭。
+    // ── 任务结束自动关闭「本次随需拉起」的浏览器 ─────────────────────────────
+    // 【用户口径】主动拉起浏览器执行完任务后浏览器一直在前台，任务结束后自动关闭（定时任务同样）。
+    // 【武装时机】只在 `/dshm-open-link` **成功拉起**之后；用户自己开着的浏览器永远不会走到这一步。
+    // 【关闭方式】PC：海泰浏览器 CDP 的 close（只关本次标签页；最后一个标签页保留，避免海泰卡死）；
+    //            移动端：应用内 ArkWeb 浏览器面 close。
+    // 【退路】两小时未等到 turn/end 只解除武装，不强行关闭；`DSHM_BROWSER_AUTOCLOSE=off` 可关闭。
     const AUTOCLOSE_DEADLINE_MS = 2 * 60 * 60 * 1000;
     const autoClose = { armed: false, armedAt: 0, url: '', timer: null };
     const disarmAutoClose = (why) => {
@@ -6144,13 +5933,10 @@ function registerBrowserBridge(ctx) {
     const closeLaunchedBrowser = async (reason) => {
       if (!autoClose.armed) return;
       disarmAutoClose(reason);
-      const client = pickClient(null);
-      if (!client) {
-        diag('browser-autoclose: no client, skip');
-        return;
-      }
       try {
-        const closed = await invokeOnClient(null, 'close', { reason }, 8000);
+        const closed = desktopForm
+          ? await browserCdpBackend.invoke('close', { reason }, 8000)
+          : await arkWeb.invoke('close', { reason }, 8000);
         diag('browser-autoclose: close result ' + JSON.stringify(closed).slice(0, 200));
       } catch (e) {
         diag('browser-autoclose: close failed ' + String(e && e.message ? e.message : e));
@@ -6189,34 +5975,48 @@ function registerBrowserBridge(ctx) {
 
     ctx.webServer.register({
       kind: 'exact',
-      path: '/dshm-browser/start',
-      auth: 'anonymous',
-      handler: async (request, response) => {
-        const html = '<!doctype html><html><head><meta charset="utf-8">'
-          + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-          + '<title>DSHM Browser Bridge</title></head>'
-          + '<body><main><h1>DSHM Browser Bridge</h1>'
-          + '<p>The browser is connected. Return to DSHM and continue the task.</p>'
-          + '<button id="ready">Browser ready</button>'
-          + '<input id="probe" aria-label="DSHM browser probe" placeholder="DSHM browser probe">'
-          + '</main></body></html>';
-        response.writeHead(200, {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-store',
-        });
-        response.end(html);
-      },
-    });
-    ctx.webServer.register({
-      kind: 'exact',
       path: '/dshm-browser/status',
       auth: 'anonymous',
       handler: async (request, response) => {
         const url = new URL(request.url, 'http://localhost');
         if (!pyBridgeTokenOk(url)) { pyBridgeSendJson(response, 401, { ok: false, error: 'token required' }); return; }
-        const list = [];
-        for (const c of clients.values()) list.push({ id: c.id, info: c.info, lastSeen: c.lastSeen });
-        pyBridgeSendJson(response, 200, { ok: true, port: BRIDGE_PORT, clients: list, arkweb: arkWeb.status() });
+        const cdpStatus = await browserCdpBackend.status();
+        pyBridgeSendJson(response, 200, { ok: true, arkweb: arkWeb.status(), cdp: cdpStatus });
+      },
+    });
+    ctx.webServer.register({
+      kind: 'exact',
+      path: '/dshm-browser/haitai',
+      auth: 'anonymous',
+      handler: async (request, response) => {
+        try {
+          const remote = String((request.socket && request.socket.remoteAddress) || '');
+          if (!/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(remote)) {
+            pyBridgeSendJson(response, 403, { ok: false, error: 'loopback only' });
+            return;
+          }
+          /* 只回面板需要的非敏感字段：标签页标题/URL、当前页 URL 等浏览内容不离开宿主。 */
+          const cdpStatus = await browserCdpBackend.status();
+          const ark = arkWeb.status();
+          const cdpSafe = {
+            available: cdpStatus.available === true,
+            port: cdpStatus.port,
+            browser: typeof cdpStatus.browser === 'string' ? cdpStatus.browser : '',
+            protocolVersion: typeof cdpStatus.protocolVersion === 'string' ? cdpStatus.protocolVersion : '',
+            pageCount: Number(cdpStatus.pageCount) || 0,
+            ...(typeof cdpStatus.error === 'string' && cdpStatus.error.length > 0
+              ? { error: cdpStatus.error.slice(0, 200) } : {}),
+          };
+          pyBridgeSendJson(response, 200, {
+            ok: true,
+            supported: desktopForm,
+            desktop: desktopForm,
+            cdp: cdpSafe,
+            arkweb: { available: ark.available === true, active: ark.active === true },
+          });
+        } catch (e) {
+          pyBridgeSendJson(response, 200, { ok: false, error: String(e && e.message ? e.message : e) });
+        }
       },
     });
     ctx.webServer.register({
@@ -6235,7 +6035,6 @@ function registerBrowserBridge(ctx) {
             pyBridgeSendJson(response, 400, { ok: false, error: 'tool required' });
             return;
           }
-          const clientId = url.searchParams.get('clientId') || '';
           const timeoutSecRaw = Number(url.searchParams.get('timeout') || 30);
           const timeoutSec = Number.isFinite(timeoutSecRaw) ? Math.min(120, Math.max(5, Math.trunc(timeoutSecRaw))) : 30;
           let args = {};
@@ -6246,25 +6045,25 @@ function registerBrowserBridge(ctx) {
               return;
             }
           }
-          const arkStatus = arkWeb.status();
-          const explicitClient = clientId.length > 0 && clients.has(clientId);
-          const useExtension = explicitClient || (!arkStatus.available && clients.size > 0);
-          const result = useExtension
-            ? await invokeOnClient(clientId, tool, args, timeoutSec * 1000)
-            : await arkWeb.invoke(tool, args, timeoutSec * 1000);
+          if (desktopForm) {
+            const cdpStatus = await browserCdpBackend.status();
+            if (!cdpStatus.available) {
+              pyBridgeSendJson(response, 200, { ok: false, error: '海泰浏览器未连接：请先打开海泰浏览器（需要其内置调试端口 127.0.0.1:9222 可用）' });
+              return;
+            }
+            const cdpResult = await browserCdpBackend.invoke(tool, args, timeoutSec * 1000);
+            pyBridgeSendJson(response, 200, { ok: true, result: cdpResult });
+            return;
+          }
+          const result = await arkWeb.invoke(tool, args, timeoutSec * 1000);
           pyBridgeSendJson(response, 200, { ok: true, result });
         } catch (e) {
           pyBridgeSendJson(response, 200, { ok: false, error: String(e && e.message ? e.message : e) });
         }
       },
     });
-
-    server.listen(BRIDGE_PORT, '127.0.0.1', () => {
-      logB('listening ws://127.0.0.1:' + BRIDGE_PORT + '/browser-bridge');
-    });
-    server.on('error', (e) => logB('server error: ' + String(e && e.message ? e.message : e)));
-    stage('BOOT_62B_BROWSER_BRIDGE', 'ws://127.0.0.1:' + BRIDGE_PORT + '/browser-bridge + /dshm-browser/*');
-    // 给外开桥端点用：只有"本次真的拉起过浏览器"才在 turn/end 时自动关闭（理由见上面的块注释）。
+    stage('BOOT_62B_BROWSER_BRIDGE', 'PC: 海泰浏览器 CDP（127.0.0.1:9222）；移动端: 应用内 ArkWeb；/dshm-browser/status|invoke|haitai');
+    logB('registered: PC=Haitai CDP / mobile=ArkWeb');
     return { armAutoClose };
   } catch (e) {
     diag('browser bridge 注册异常（退化为不可用）：' + String(e && e.message ? e.message : e));

@@ -24,6 +24,9 @@ const TOKEN_FILE = 'token.json';
 const STATUS_FILE = 'status.json';
 const START_REQUEST_FILE = 'start.request';
 const PERMISSION_REQUEST_FILE = 'permission.request';
+const PERMISSION_PROBE_FILE = 'permission-probe.json';
+/* 主进程每 500ms 刷新探针；超过该窗口视为陈旧，回退到 :cua status.json / 未知，避免旧授权态长期生效。 */
+const PERMISSION_PROBE_STALE_MS = 30 * 1000;
 const CMD_PREFIX = 'cmd-';
 const ACK_PREFIX = 'ack-';
 const POLL_MS = 25;
@@ -519,6 +522,19 @@ function registerComputerControl(ctx, options) {
     const parsed = readJsonFile(path.join(bridgeDir, STATUS_FILE));
     return isPlainObject(parsed) ? parsed : null;
   }
+  function readPermissionProbe() {
+    const parsed = readJsonFile(path.join(bridgeDir, PERMISSION_PROBE_FILE));
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.permissions)) return null;
+    const updatedAt = Number(parsed.updatedAt) || 0;
+    if (!Number.isFinite(updatedAt) || updatedAt <= 0 || Date.now() - updatedAt > PERMISSION_PROBE_STALE_MS) {
+      return null;
+    }
+    return {
+      controlDevice: parsed.permissions.controlDevice === true,
+      screenCapture: parsed.permissions.screenCapture === true,
+      updatedAt,
+    };
+  }
   function writeStartRequest() {
     ensureBridgeDir();
     const target = path.join(bridgeDir, START_REQUEST_FILE);
@@ -594,18 +610,22 @@ function registerComputerControl(ctx, options) {
 
   function statusSnapshot(extra) {
     const status = readStatus();
+    const probe = readPermissionProbe();
     const tokenAlive = readToken().length > 0;
     const current = loadSettings();
-    const permissions = isPlainObject(status?.permissions)
-      ? {
-        controlDevice: status.permissions.controlDevice === true,
-        screenCapture: status.permissions.screenCapture === true,
-      }
-      : { controlDevice: false, screenCapture: false };
+    // 权限优先取主进程探针 permission-probe.json：:cua 空闲退出后 status.json 会清掉，
+    // 不能因为执行端没在运行就把已授予的系统权限显示成「去开启」。
+    const source = probe !== null
+      ? probe
+      : (status && isPlainObject(status.permissions) ? status.permissions : null);
+    const permissions = {
+      controlDevice: source !== null && source.controlDevice === true,
+      screenCapture: source !== null && source.screenCapture === true,
+    };
     const granted = permissions.controlDevice && permissions.screenCapture;
-    const permission = status && typeof status.permission === 'string'
-      ? status.permission
-      : (granted ? 'granted' : 'unknown');
+    const permission = source !== null
+      ? (granted ? 'granted' : 'needs-grant')
+      : (status && typeof status.permission === 'string' ? status.permission : 'unknown');
     return {
       ok: true,
       supported,
@@ -810,16 +830,8 @@ function registerComputerControl(ctx, options) {
     const started = Date.now();
     let auditBundle = '';
     try {
-      // —— 无副作用/状态类工具：不要求 enabled，但按需拉起 helper 以读权限快照 ——
+      // —— 无副作用/状态类工具：不要求 enabled；只读主进程权限探针，不拉起 :cua ——
       if (toolName === 'computer_request_access') {
-        if (supported && readToken().length === 0) {
-          try { writeStartRequest(); } catch { /* ignore */ }
-          try {
-            await waitForToken(Math.min(timeouts.bridgeMs, 4000));
-          } catch { /* 返回 bridge_alive:false */ }
-        }
-        // 等一拍让 :cua 写首份 status.json
-        for (let i = 0; i < 10 && readStatus() === null; i += 1) await sleep(100);
         const snap = statusSnapshot();
         scheduleIdleShutdown();
         return {
@@ -1200,11 +1212,19 @@ function registerComputerControl(ctx, options) {
       try {
         const settings = loadSettings();
         // 状态查询只读：不在这里拉起 :cua，避免打开「设备与连接」时闪出透明执行端窗口。
+        // 权限状态读主进程探针 permission-probe.json（ArkTS 主进程每秒刷新），
+        // 执行端 :cua 没在运行时也能立刻识别已授予的「辅助操作」「截屏」。
         // 仅在用户明确开启/点「去开启权限」或执行电脑控制工具时才由 waitForToken 写 start.request。
         // 已开启但任一权限被撤销 ⇒ 自动关闭（不自动重开）并给出一次性提示。
         let notice = '';
         const status = readStatus();
-        if (settings.enabled && status !== null && status.permission !== 'granted') {
+        const probe = readPermissionProbe();
+        const permSource = probe !== null
+          ? probe
+          : (status && isPlainObject(status.permissions) ? status.permissions : null);
+        const permissionsRevoked = permSource !== null
+          && (permSource.controlDevice !== true || permSource.screenCapture !== true);
+        if (settings.enabled && permissionsRevoked) {
           settings.enabled = false;
           try { saveSettings(settings); } catch { /* ignore */ }
           notice = 'permissions_revoked';
@@ -1238,18 +1258,13 @@ function registerComputerControl(ctx, options) {
         const settings = loadSettings();
         if (body.action === 'open-permission') {
           if (!supported) { sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1 的 entry 安装包' }); return; }
-          if (readToken().length === 0) {
-            try {
-              await waitForToken(loadSettings().timeouts.bridgeMs);
-            } catch (error) {
-              sendJson(response, 503, { ok: false, error: error?.code ?? 'helper_unavailable', message: error?.message ?? String(error) });
-              return;
-            }
-          }
+          // 只写 permission.request：由 ArkTS 主进程 CuaLauncher 直接打开系统设置页，
+          // 不再等待/拉起 :cua（拉起会闪一下透明执行端窗口）。
           const permission = body.permission === 'control' || body.permission === 'screen' ? body.permission : '';
           writePermissionRequest(permission);
           scheduleIdleShutdown();
           sendJson(response, 200, {
+            ...statusSnapshot(),
             ok: true,
             requested: true,
             permission,
@@ -1272,22 +1287,11 @@ function registerComputerControl(ctx, options) {
               sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1 的 entry 安装包' });
               return;
             }
-            if (readToken().length === 0) {
-              try { await waitForToken(settings.timeouts.bridgeMs); } catch { /* 交给下面权限判定 */ }
-            }
-            let status = readStatus();
-            if (status === null) {
-              for (let i = 0; i < 15 && status === null; i += 1) {
-                await sleep(100);
-                status = readStatus();
-              }
-            }
-            const permissions = isPlainObject(status?.permissions)
-              ? status.permissions
-              : { controlDevice: false, screenCapture: false };
-            if (status?.permission !== 'granted' || permissions.controlDevice !== true || permissions.screenCapture !== true) {
+            // 权限判定只读主进程探针，不为了检查权限拉起 :cua（会闪透明窗口）。
+            const snapshot = statusSnapshot();
+            if (snapshot.permissions.controlDevice !== true || snapshot.permissions.screenCapture !== true) {
               sendJson(response, 200, {
-                ...statusSnapshot(),
+                ...snapshot,
                 ok: false,
                 error: 'permission_needed',
                 message: '请先点「去开启权限」，在系统设置中开启「辅助操作」与「截屏」两项权限；开启后回到这里重新打开开关。',

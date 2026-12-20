@@ -94,6 +94,24 @@ export function workspaceIdOf(projectKey: string): string {
 }
 
 /**
+ * 项目键 → workspaceId。
+ * `$DSH_HOME/imported-workspaces/<云端 wsId>` 里的导入工作区必须沿用目录名里的云端 wsId，
+ * 否则本机扫描按路径哈希出另一个 wsId，上传对账判成新增，两端往返重复。
+ */
+export function workspaceIdOfProjectKey(pk: string): string {
+  const m: string = String(pk === undefined || pk === null ? '' : pk);
+  const tail: RegExpExecArray | null = /-imported-workspaces-(ws-[0-9a-f]{8})--$/.exec(m);
+  return tail === null ? workspaceIdOf(m) : tail[1];
+}
+
+/** 云端 metadata 只放工作区目录名（不放本机绝对路径）。 */
+function sourceBaseName(pathText: string): string {
+  const p: string = String(pathText === undefined || pathText === null ? '' : pathText).replace(/\/+$/, '');
+  const i: number = p.lastIndexOf('/');
+  return (i >= 0 ? p.slice(i + 1) : p).slice(0, 120);
+}
+
+/**
  * 从 projectKey 里取一个**给人看**的名字。
  *
  * 编码形如 `--storage-Users-currentUser-data-DSHM-deveco-workspace--`，
@@ -249,7 +267,7 @@ export function planSessions(sessionsRoot: string): PlanResult {
       out.skipped.push(`跳过 ${entry.id}（无规范代际）`);
       continue;
     }
-    const wsId: string = workspaceIdOf(pk);
+    const wsId: string = workspaceIdOfProjectKey(pk);
     out.workspaces.push({
       workspaceId: wsId,
       projectKey: pk,
@@ -480,7 +498,7 @@ export function planWorkspaces(sessionsRoot: string, registryPath: string): Plan
       out.skipped.push(`跳过工作区 ${titleText}（路径非法）`);
       continue;
     }
-    const wsId: string = workspaceIdOf(pk);
+    const wsId: string = workspaceIdOfProjectKey(pk);
     const sessionIds: string[] = readStringArray(rec['sessionIds']);
     const archived: string[] = [];
     const pinned: string[] = [];
@@ -496,7 +514,7 @@ export function planWorkspaces(sessionsRoot: string, registryPath: string): Plan
     }
     const payload: string = '{"schema":1'
       + ',"title":' + JSON.stringify(titleText.slice(0, 120))
-      + ',"sourceCwd":' + JSON.stringify(pathText.slice(0, 512))
+      + ',"sourceCwd":' + JSON.stringify(sourceBaseName(pathText))
       + ',"sessionIds":' + JSON.stringify(sessionIds)
       + ',"archived":' + JSON.stringify(archived)
       + ',"pinned":' + JSON.stringify(pinned)
@@ -513,7 +531,7 @@ export function planWorkspaces(sessionsRoot: string, registryPath: string): Plan
       bytes: payload.length,
       updatedAt: mtime,
       deviceForm: '',
-      sourceCwd: pathText.slice(0, 512),
+      sourceCwd: sourceBaseName(pathText),
       role: '',
       inlineContent: payload
     });

@@ -68,6 +68,7 @@ const FILES = [
   'python-site-preset.cjs',
   'dshm-extensions.cjs',
   'dshm-browser-arkweb.cjs',
+  'dshm-browser-cdp.cjs',
   'dshm-pc-shell-env.cjs',
   'dshm-pc-toolchain.cjs',
   'dshm-pc-deveco-env.cjs',
@@ -131,6 +132,7 @@ for (const name of REMOTE_FILES) {
     console.log(`ok  ：remote/${name} 一致`);
   }
 }
+
 
 // package.json 由 place-host-app 内联生成（非拷贝），走语义锁：
 // CommonJS 关键约束 = 无 "type" 字段 + main 指向 main.js（有 "type":"module"

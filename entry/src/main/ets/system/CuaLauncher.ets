@@ -1,24 +1,164 @@
 /**
- * :cua 启动器（ArkTS 主进程侧）—— Host 写 `computer-control/start.request`，本模块轮询并拉起
- * CuaHelperAbility（process=":cua"）。
+ * :cua 启动器 + 主进程权限探针（ArkTS 主进程侧）。
  *
- * 为什么用文件轮询：Host 运行在 Node 线程，调不到 UIAbility 的 startAbility；沿用本仓
- * OpenLinkBridge / HmsSpeechBridge 的文件队列范式。300ms 轮询只做一次 accessSync，文件不存在即返回，
- * 冷启动与空闲成本可忽略；冷启动不写 start.request，因此不会自动拉起 :cua / 不弹任何授权框。
+ * ① 启动器：Host 写 `computer-control/start.request`，本模块轮询并拉起 CuaHelperAbility（process=":cua"）。
+ * ② 权限探针：主进程直接 checkAccessTokenSync 两项系统权限并写入 `permission-probe.json`；
+ *    Host 读这份文件即可展示授权状态，不需要为了读权限拉起 :cua（避免闪出透明执行端窗口）。
+ * ③ 权限请求：Host 写 `permission.request` 时由主进程直接打开对应系统设置页（同样不拉起 :cua）；
+ *    与 :cua 自身轮询之间用原子 rename 抢占，谁先拿到谁处理，不会重复弹两个设置页。
+ *
+ * 为什么用文件轮询：Host 运行在 Node 线程，调不到 UIAbility 的 startAbility / abilityAccessCtrl；
+ * 沿用本仓 OpenLinkBridge / HmsSpeechBridge 的文件队列范式。300ms 轮询只做一次 accessSync，
+ * 文件不存在即返回，冷启动与空闲成本可忽略；冷启动不写 start.request，因此不会自动拉起 :cua。
  */
-import { common, Want } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common, Permissions, Want } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { BusinessError } from '@ohos.base';
 
 const DOMAIN: number = 0xD5A2;
 const TAG: string = 'platform/cua-launcher';
 const POLL_MS: number = 300;
+const PERMISSION_POLL_MS: number = 500;
 const HELPER_ABILITY: string = 'CuaHelperAbility';
+const PERMISSION_REQUEST_FILENAME: string = 'permission.request';
+const PERMISSION_PROBE_FILENAME: string = 'permission-probe.json';
+const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
+const SCREEN_CAPTURE_PERMISSION: Permissions = 'ohos.permission.CUSTOM_SCREEN_CAPTURE';
+
+interface PermissionProbe {
+  controlDevice: boolean;
+  screenCapture: boolean;
+}
+
+interface PermissionProbeFile {
+  updatedAt: number;
+  permissions: PermissionProbe;
+  permission: string;
+}
+
+interface PermissionRequestFile {
+  requestedAt?: number;
+  permission?: string;
+}
 
 let launcherStarted: boolean = false;
 
+function probePermissions(): PermissionProbe {
+  const denied: PermissionProbe = { controlDevice: false, screenCapture: false };
+  try {
+    const info = bundleManager.getBundleInfoForSelfSync(
+      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+    const atManager = abilityAccessCtrl.createAtManager();
+    const tokenId = info.appInfo.accessTokenId;
+    return {
+      controlDevice: atManager.checkAccessTokenSync(tokenId, CONTROL_DEVICE_PERMISSION) === 0,
+      screenCapture: atManager.checkAccessTokenSync(tokenId, SCREEN_CAPTURE_PERMISSION) === 0,
+    };
+  } catch (err) {
+    hilog.warn(DOMAIN, TAG, 'probe permissions failed: %{public}s', JSON.stringify(err));
+    return denied;
+  }
+}
+
+function writeProbeFile(probePath: string, probe: PermissionProbe): void {
+  const payload: PermissionProbeFile = {
+    updatedAt: Date.now(),
+    permissions: probe,
+    permission: probe.controlDevice && probe.screenCapture ? 'granted' : 'needs-grant',
+  };
+  const text: string = `${JSON.stringify(payload)}\n`;
+  const tmp: string = `${probePath}.tmp`;
+  const file = fs.openSync(tmp, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+  try {
+    fs.writeSync(file.fd, text);
+  } finally {
+    fs.closeSync(file);
+  }
+  fs.renameSync(tmp, probePath);
+}
+
+function openAppSettingsPage(ctx: common.UIAbilityContext, reason: string): void {
+  hilog.info(DOMAIN, TAG, 'opening app settings (%{public}s)', reason);
+  ctx.startAbility({
+    bundleName: 'com.huawei.hmos.settings',
+    abilityName: 'com.huawei.hmos.settings.MainAbility',
+    uri: 'application_info_entry',
+    parameters: { pushParams: ctx.applicationInfo.name },
+  }).catch((err: BusinessError): void => {
+    hilog.warn(DOMAIN, TAG, 'open app settings failed: %{public}s', err.message ?? String(err));
+  });
+}
+
+function openControlPermissionPage(ctx: common.UIAbilityContext): void {
+  const atManager = abilityAccessCtrl.createAtManager();
+  try {
+    atManager.openPermissionOnSetting(ctx, CONTROL_DEVICE_PERMISSION)
+      .then((): void => {
+        hilog.info(DOMAIN, TAG, 'openPermissionOnSetting resolved');
+      })
+      .catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, 'openPermissionOnSetting failed: %{public}s', err.message ?? String(err));
+        openAppSettingsPage(ctx, 'control permission fallback');
+      });
+  } catch (err) {
+    hilog.warn(DOMAIN, TAG, 'openPermissionOnSetting threw: %{public}s', JSON.stringify(err));
+    openAppSettingsPage(ctx, 'control permission fallback');
+  }
+}
+
+function openPermissionPage(ctx: common.UIAbilityContext, requested: string): void {
+  const granted = probePermissions();
+  hilog.info(DOMAIN, TAG,
+    'permission request: control=%{public}s capture=%{public}s requested=%{public}s',
+    `${granted.controlDevice}`, `${granted.screenCapture}`, requested);
+  if (requested === 'screen') {
+    openAppSettingsPage(ctx, 'screen capture permission');
+    return;
+  }
+  if (requested === 'control') {
+    openControlPermissionPage(ctx);
+    return;
+  }
+  if (!granted.screenCapture) {
+    openAppSettingsPage(ctx, 'screen capture permission');
+    return;
+  }
+  openControlPermissionPage(ctx);
+}
+
+function consumePermissionRequest(bridgeDir: string, ctx: common.UIAbilityContext): void {
+  const reqPath: string = `${bridgeDir}/${PERMISSION_REQUEST_FILENAME}`;
+  let requested: string = '';
+  const claimPath: string = `${reqPath}.${Date.now()}.${Math.floor(Math.random() * 1000000)}.claim`;
+  try {
+    if (!fs.accessSync(reqPath)) {
+      return;
+    }
+    // 原子抢占：主进程与 :cua 都可能轮询，只有 rename 成功的一方处理请求。
+    fs.renameSync(reqPath, claimPath);
+    try {
+      const raw: string = fs.readTextSync(claimPath);
+      const parsed = JSON.parse(raw) as PermissionRequestFile;
+      if (typeof parsed.permission === 'string') {
+        requested = parsed.permission;
+      }
+    } catch (parseErr) {
+      // 旧请求文件没有 permission 字段：按缺失项自动分流。
+    }
+  } catch (e) {
+    return;
+  }
+  try {
+    fs.unlinkSync(claimPath);
+  } catch (e) {
+    // 抢占文件清理失败不影响下一步。
+  }
+  openPermissionPage(ctx, requested);
+}
+
 /**
- * 启动 start.request 轮询（幂等：模块级只挂一个）。
+ * 启动 start.request 轮询与权限探针（幂等：模块级只挂一个）。
  * @param filesDir 应用 context.filesDir（真机 = .../haps/entry/files）
  * @param abilityCtx UIAbilityContext（startAbility 必须用它）
  */
@@ -29,7 +169,45 @@ export function startCuaLauncher(filesDir: string, abilityCtx: common.UIAbilityC
   launcherStarted = true;
   const bridgeDir: string = `${filesDir}/computer-control`;
   const requestPath: string = `${bridgeDir}/start.request`;
+  const probePath: string = `${bridgeDir}/${PERMISSION_PROBE_FILENAME}`;
   hilog.info(DOMAIN, TAG, '电脑控制启动器就绪，桥目录=%{public}s', bridgeDir);
+  try {
+    if (!fs.accessSync(bridgeDir)) {
+      fs.mkdirSync(bridgeDir);
+    }
+  } catch (err) {
+    hilog.warn(DOMAIN, TAG, 'prepare bridge dir failed: %{public}s', JSON.stringify(err));
+  }
+  // 启动时清掉上次进程遗留的权限请求，避免一打开应用就弹系统设置页。
+  try {
+    const staleReq: string = `${bridgeDir}/${PERMISSION_REQUEST_FILENAME}`;
+    if (fs.accessSync(staleReq)) {
+      fs.unlinkSync(staleReq);
+    }
+  } catch (err) {
+    // 文件不存在属预期。
+  }
+
+  // 主进程权限探针：值变化才落盘；Host 只读本文件即可展示授权态，不拉起 :cua。
+  let lastProbe: string = '';
+  const refreshProbe = (): void => {
+    const probe = probePermissions();
+    const key = `${probe.controlDevice}|${probe.screenCapture}`;
+    if (key === lastProbe) {
+      return;
+    }
+    try {
+      writeProbeFile(probePath, probe);
+      lastProbe = key;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'write permission probe failed: %{public}s', JSON.stringify(err));
+    }
+  };
+  refreshProbe();
+  const probeTimer: number = setInterval((): void => {
+    refreshProbe();
+    consumePermissionRequest(bridgeDir, abilityCtx);
+  }, PERMISSION_POLL_MS);
 
   let launching: boolean = false;
   const timer: number = setInterval((): void => {
@@ -63,6 +241,7 @@ export function startCuaLauncher(filesDir: string, abilityCtx: common.UIAbilityC
   }
   return (): void => {
     clearInterval(timer);
+    clearInterval(probeTimer);
     launcherStarted = false;
   };
 }

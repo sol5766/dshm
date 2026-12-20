@@ -326,6 +326,27 @@ function loadWorkspaceRegistry(home) {
  *
  * @param {{ home: string, deviceForm?: string, body: object }} options
  */
+const nodeOs = require('node:os');
+
+/** 目标 cwd 允许面：DSH_HOME、用户根、应用沙箱、临时目录（测试与暂存）。 */
+function isAllowedTargetCwd(home, cwd) {
+  const q = path.resolve(cwd);
+  const roots = [home, '/storage/Users/currentUser', '/data/storage/el1/base', '/data/storage/el2/base', nodeOs.tmpdir()];
+  for (const k of ['TMPDIR', 'HOME']) { if (process.env[k]) roots.push(process.env[k]); }
+  for (const r of roots) {
+    if (typeof r !== 'string' || r.length === 0) continue;
+    const root = path.resolve(r);
+    if (q === root || q.startsWith(root + path.sep)) return true;
+  }
+  return false;
+}
+
+/** 资产路径：绝对路径规范化后必须仍含 `dshm-sync-assets` 段（防 `..` 绕过子串检查）。 */
+function isSyncAssetPath(p) {
+  if (typeof p !== 'string' || p.length === 0 || !path.isAbsolute(p)) return false;
+  return path.resolve(p).split(path.sep).includes('dshm-sync-assets');
+}
+
 function executeCloudImport(options) {
   const home = String(options && options.home ? options.home : '');
   if (!home) throw new Error('缺少 home');
@@ -345,6 +366,10 @@ function executeCloudImport(options) {
     const cwd = String(raw.cwd || '');
     if (!wsId || !isAbsolutePosix(cwd)) {
       if (wsId) workspaces.set(wsId, { workspaceId: wsId, ok: false, reason: '目标目录非法', cwd: '', title: '' });
+      continue;
+    }
+    if (!isAllowedTargetCwd(home, cwd)) {
+      workspaces.set(wsId, { workspaceId: wsId, ok: false, reason: '目标目录越界', cwd: '', title: '' });
       continue;
     }
     let meta = null;
@@ -390,7 +415,7 @@ function executeCloudImport(options) {
       if (!unitId) { push('failed', '缺少 unitId'); continue; }
       if (!/^[0-9a-f]{64}$/.test(sha)) { push('failed', '记录缺少有效校验值'); continue; }
       if (!Number.isSafeInteger(bytes) || bytes < 0) { push('failed', '记录字节数非法'); continue; }
-      if (!assetPath || !assetPath.includes('/dshm-sync-assets/')) { push('failed', '资产路径不在同步资产目录内'); continue; }
+      if (!isSyncAssetPath(assetPath)) { push('failed', '资产路径不在同步资产目录内'); continue; }
       let assetStat;
       try { assetStat = fs.statSync(assetPath); } catch (e) { push('failed', '资产不可读'); continue; }
       if (!assetStat.isFile() || assetStat.size !== bytes) { push('failed', '资产字节数不符'); continue; }
@@ -639,6 +664,27 @@ function registerCloudImport(ctx, options) {
           const addr = String((request.socket && request.socket.remoteAddress) || '');
           if (!/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(addr)) {
             sendJson(response, 403, { ok: false, error: 'loopback only' });
+            return;
+          }
+          /* 只校验回环不够：本机任何进程都能连回环。要求带 host-ready.json 里的 Host token。 */
+          let expectedToken = '';
+          try {
+            const ready = JSON.parse(fs.readFileSync(path.join(home, 'host-ready.json'), 'utf8'));
+            expectedToken = ready && typeof ready.token === 'string' ? ready.token : '';
+          } catch (e) { expectedToken = ''; }
+          let providedToken = '';
+          try {
+            const u0 = new URL(String(request.url || '/'), 'http://127.0.0.1');
+            providedToken = String(u0.searchParams.get('token') || '');
+          } catch (e) { providedToken = ''; }
+          if (providedToken.length === 0 || providedToken.length !== expectedToken.length) {
+            sendJson(response, 401, { ok: false, error: 'token required' });
+            return;
+          }
+          let tokenDiff = 0;
+          for (let ti = 0; ti < expectedToken.length; ++ti) tokenDiff |= (expectedToken.charCodeAt(ti) ^ providedToken.charCodeAt(ti));
+          if (tokenDiff !== 0) {
+            sendJson(response, 401, { ok: false, error: 'token required' });
             return;
           }
           const ctype = String((request.headers && request.headers['content-type']) || '').toLowerCase();

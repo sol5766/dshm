@@ -157,6 +157,23 @@ window.__ModuleLoader__.load({
 .dshm-cloudStatValue{margin-top:2px;font-size:14px;line-height:22px;font-weight:500;color:var(--dsw-alias-label-primary,#1f2329);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dshm-cloudStatHint{margin-top:2px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#6f7682);overflow-wrap:anywhere}
 @media (max-width:520px){.dshm-cloudStats{grid-template-columns:minmax(0,1fr)}}
+/* 远程登录弹窗（ds-harness-remote）：页签是切换 DSHM 配对 / 各扫码登录 / 密码登录的唯一入口。
+   平板上视口高度偏矮时，弹窗正文需要滚动，页签容易被滚出视口；这里强制页签保持可见并允许换行，
+   同时在矮屏压缩二维码与内边距，让整个登录区一屏放下（PC 高窗口不受影响）。 */
+.dshRemoteLoginHeading{display:flex !important;visibility:visible !important;opacity:1 !important}
+.dshRemoteLoginTabs{display:flex !important;visibility:visible !important;opacity:1 !important;flex-wrap:wrap !important;height:auto !important;overflow:visible !important}
+@media (max-height:760px){
+.dshRemotePage{max-height:calc(100vh - 16px) !important}
+.dshRemotePageBody{padding:12px 20px !important;gap:10px !important}
+.dshRemoteEnable{min-height:0 !important;gap:8px !important}
+.dshRemoteLoginContent{height:auto !important;min-height:0 !important;max-height:256px !important;padding-top:4px !important;overflow:auto !important}
+.dshRemoteLoginTabs>button{min-height:32px !important;padding:4px 10px !important}
+.dshRemoteQrLogin{padding-top:0 !important;gap:4px !important}
+.dshRemoteQrLogin img,.dshRemoteQrPlaceholder{width:160px !important;height:160px !important}
+.dshRemoteLoginContent .dshRemoteQrOpen{min-height:0 !important}
+.dshRemoteLoginContent .dshRemoteQrPlaceholder,.dshRemoteLoginContent .dshRemoteInlineSignInQrState{height:160px !important;min-height:160px !important}
+.dshRemoteServiceAddress{height:auto !important;min-height:30px !important;margin:0 !important}
+}
 `;
 		function installPanelStyles() {
 			try {
@@ -170,6 +187,32 @@ window.__ModuleLoader__.load({
 			} catch (_) { /* 样式注入失败不影响面板渲染 */ }
 		}
 		installPanelStyles();
+		/* 远程登录界面诊断：登录区挂载后记一行（排查平板上页签是否被滚出/缺失）。 */
+		function watchRemoteLoginUi() {
+			try {
+				if (typeof document === 'undefined' || typeof MutationObserver !== 'function' || !document.body) return;
+				const probe = () => {
+					try {
+						const page = document.querySelector('.dshRemotePage');
+						if (!page || page.dataset.dshmLoginProbe === '1') return;
+						if (!page.querySelector('.dshRemoteEnable, .dshRemoteQrLogin, .dshRemoteLoginTabs')) return;
+						page.dataset.dshmLoginProbe = '1';
+						const heading = page.querySelector('.dshRemoteLoginHeading');
+						const tabs = page.querySelector('.dshRemoteLoginTabs');
+						const body = page.querySelector('.dshRemotePageBody');
+						const rect = tabs ? tabs.getBoundingClientRect() : null;
+						console.info('[dshm-remote-login] heading=' + (heading ? '1' : '0')
+							+ ' tabs=' + (tabs ? '1' : '0')
+							+ ' buttons=' + (tabs ? tabs.querySelectorAll('button').length : 0)
+							+ ' tabsBox=' + (rect ? Math.round(rect.width) + 'x' + Math.round(rect.height) : 'na')
+							+ ' bodyTop=' + (body ? Math.round(body.scrollTop) : 'na'));
+					} catch (_) { /* 诊断失败忽略 */ }
+				};
+				new MutationObserver(probe).observe(document.body, { childList: true, subtree: true });
+				probe();
+			} catch (_) { /* 诊断失败不影响面板 */ }
+		}
+		watchRemoteLoginUi();
 
 		/** DSH 原生风格开关：36×20 轨道 + 16px 滑块（对齐 ui-primitives/Switch）。 */
 		function HSwitch(props) {
@@ -333,8 +376,17 @@ window.__ModuleLoader__.load({
 						} catch (_) { /* 宿主未就绪：保持上次展示 */ }
 					};
 					void tick();
-					const timer = setInterval(() => { void tick(); }, 3000);
-					return () => { active = false; clearInterval(timer); };
+					/* 宿主权限状态来自主进程探针，返回页面（窗口重新聚焦/可见）时立刻补一拍。 */
+					const wake = () => { if (typeof document === 'undefined' || !document.hidden) void tick(); };
+					const timer = setInterval(() => { void tick(); }, 2000);
+					if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake);
+					if (typeof window !== 'undefined') window.addEventListener('focus', wake);
+					return () => {
+						active = false;
+						clearInterval(timer);
+						if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake);
+						if (typeof window !== 'undefined') window.removeEventListener('focus', wake);
+					};
 				}, []);
 				const post = async (body, fallbackNote) => {
 					if (busy) return;
@@ -405,6 +457,93 @@ window.__ModuleLoader__.load({
 						note.length > 0 ? jsx('p', {
 							className: 'dshm-cardNote', style: { paddingBottom: 14 }, role: 'status',
 						}, note) : null,
+					],
+				});
+			}
+
+			/** 「设备与连接 → 浏览器（海泰直连）」：PC 直接经海泰浏览器内置 CDP（9222）驱动，无需扩展。 */
+			function BrowserExtensionCard() {
+				const [info, setInfo] = React.useState(null);
+				const [busy, setBusy] = React.useState(false);
+				const [note, setNote] = React.useState('');
+				const readInfo = async () => {
+					const response = await fetch('/dshm-browser/haitai', { cache: 'no-store' });
+					let result = null;
+					try { result = await response.json(); } catch (_) { result = null; }
+					return { response, result };
+				};
+				React.useEffect(() => {
+					let active = true;
+					const tick = async () => {
+						try {
+							const r = await readInfo();
+							if (active && r.response.ok && r.result && r.result.ok === true) setInfo(r.result);
+						} catch (_) { /* 宿主未就绪：保持上次展示 */ }
+					};
+					void tick();
+					const timer = setInterval(() => { void tick(); }, 4000);
+					return () => { active = false; clearInterval(timer); };
+				}, []);
+				const test = async () => {
+					if (busy) return;
+					setBusy(true);
+					setNote('');
+					try {
+						const r = await readInfo();
+						if (!r.response.ok || !r.result || r.result.ok !== true) {
+							throw new Error(String((r.result && r.result.error) || ('HTTP ' + r.response.status)));
+						}
+						setInfo(r.result);
+						const cdp = r.result.cdp && typeof r.result.cdp === 'object' ? r.result.cdp : null;
+						if (cdp && cdp.available === true) {
+							setNote('连接正常：已连接海泰浏览器（' + String(cdp.browser || 'Chromium') + '，' + String(cdp.pageCount || 0) + ' 个标签页）');
+						} else {
+							const why = cdp && cdp.error ? ('（' + String(cdp.error) + '）') : '';
+							setNote('未检测到海泰浏览器 CDP' + why + '：请先打开海泰浏览器，再点「连接测试」。');
+						}
+					} catch (error) {
+						setNote('连接测试失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setBusy(false);
+					}
+				};
+				const supported = !!(info && info.supported === true);
+				const cdp = info && info.cdp && typeof info.cdp === 'object' ? info.cdp : null;
+				const cdpReady = !!(cdp && cdp.available === true);
+				const browser = cdp && typeof cdp.browser === 'string' ? cdp.browser : '';
+				return HCard({
+					title: '浏览器（海泰直连）',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							'PC 端浏览器自动化由海泰浏览器内置调试接口（CDP 127.0.0.1:9222）直接驱动，与官方 HT Web Agent 使用同一条能力通路，不需要再安装或加载扩展；移动端仍使用应用内浏览器。'),
+						...(supported ? [
+							HRow({
+								title: '海泰浏览器',
+								desc: cdpReady
+									? ('已连接：' + browser + '，当前 ' + String(cdp.pageCount || 0) + ' 个标签页。首次使用请保持海泰浏览器处于打开状态。')
+									: ('未检测到：' + String((cdp && cdp.error) || '请先打开海泰浏览器，确认其调试端口 127.0.0.1:9222 可用') + '。'),
+								trailing: jsx('span', {
+									className: cdpReady ? 'dshm-ok' : 'dshm-link',
+									style: { fontSize: 13, lineHeight: '20px', whiteSpace: 'nowrap' },
+								}, cdpReady ? '已连接' : '未连接'),
+							}),
+							HRow({
+								title: '连接测试',
+								desc: '检查海泰浏览器 CDP 是否可用；Agent 的 browser_* 工具会直接在这里操作浏览器。',
+								trailing: HButton({
+									variant: 'secondary', small: true, disabled: busy, ariaLabel: '连接测试',
+									onClick: () => { void test(); },
+								}, busy ? '测试中…' : '连接测试'),
+								onClick: () => { void test(); },
+								disabled: busy,
+							}),
+							note.length > 0 ? jsx('p', {
+								className: 'dshm-cardNote', style: { paddingBottom: 14 }, role: 'status',
+							}, note) : null,
+						] : [
+							jsx('p', { className: 'dshm-cardNote', style: { paddingBottom: 14 } },
+								'当前形态不提供 PC 浏览器直连：仅 PC / 2in1 形态连接海泰浏览器；移动端使用应用内浏览器。'),
+						]),
 					],
 				});
 			}
@@ -1594,8 +1733,10 @@ window.__ModuleLoader__.load({
 						onClick: () => setDeviceSection(pair[0]),
 					}, pair[1]))
 				);
+				const browserExtSection = desktopForm ? jsx(BrowserExtensionCard, null) : null;
 				const controlPane = jsx('div', { className: 'dshm-stack', role: 'tabpanel', 'aria-label': '控制设备' },
 					cuaSection,
+					browserExtSection,
 					hostInner,
 					ossControlledCard
 				);

@@ -1082,14 +1082,17 @@ export class ComputerControlService {
   }
 
   private consumePermissionRequest(): void {
+    const reqPath = `${this.bridgeDir}/${PERMISSION_REQUEST_FILENAME}`;
+    const claimPath = `${reqPath}.${Date.now()}.${Math.floor(Math.random() * 1000000)}.claim`;
+    let requested: string = '';
     try {
-      const reqPath = `${this.bridgeDir}/${PERMISSION_REQUEST_FILENAME}`;
       if (!fs.accessSync(reqPath)) {
         return;
       }
-      let requested: string = '';
+      // 原子抢占：主进程 CuaLauncher 也在轮询 permission.request，只有 rename 成功的一方处理。
+      fs.renameSync(reqPath, claimPath);
       try {
-        const raw = fs.readTextSync(reqPath);
+        const raw = fs.readTextSync(claimPath);
         const parsed = JSON.parse(raw) as PermissionRequestFile;
         const kind = parsed.permission;
         if (typeof kind === 'string') {
@@ -1098,14 +1101,18 @@ export class ComputerControlService {
       } catch (parseErr) {
         // 旧请求文件没有 permission 字段：按自动分流处理。
       }
-      fs.unlinkSync(reqPath);
-      const context = this.contextForPermission;
-      if (context !== undefined) {
-        this.openPermissionPanel(context, requested);
-      }
     } catch (err) {
-      hilog.warn(0x0000, TAG, 'consume permission request failed: %{public}s',
-        JSON.stringify(err));
+      // 文件不存在或已被主进程抢先处理：本拍跳过。
+      return;
+    }
+    try {
+      fs.unlinkSync(claimPath);
+    } catch (err) {
+      // 抢占文件清理失败不影响下一步。
+    }
+    const context = this.contextForPermission;
+    if (context !== undefined) {
+      this.openPermissionPanel(context, requested);
     }
   }
 
@@ -1338,9 +1345,9 @@ export class ComputerControlService {
   private cleanStaleBridgeFiles(): void {
     try {
       for (const name of fs.listFileSync(this.bridgeDir)) {
-        // permission.request 一并清：上一次进程遗留的请求不该在本次启动弹面板。
-        if (name.startsWith(CMD_PREFIX) || name.startsWith(ACK_PREFIX) ||
-          name === PERMISSION_REQUEST_FILENAME) {
+        // permission.request 不在这里清：主进程 CuaLauncher 启动时已清理遗留请求，
+        // 而运行中 host 刚写下的请求不能被 :cua 启动清理误删。
+        if (name.startsWith(CMD_PREFIX) || name.startsWith(ACK_PREFIX)) {
           fs.unlinkSync(`${this.bridgeDir}/${name}`);
         }
       }

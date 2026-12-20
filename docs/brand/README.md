@@ -11,7 +11,7 @@
 python3 -c "from PIL import Image as I;bg=I.open('AppScope/resources/base/media/background.png').convert('RGBA');fg=I.open('AppScope/resources/base/media/foreground.png').convert('RGBA');I.alpha_composite(bg,fg).convert('RGB').resize((512,512),I.LANCZOS).save('docs/brand/app-icon-512.png',optimize=True)"
 ```
 
-换图标时先改 `AppScope/`（并同步 `entry/`、`phone/`），再跑这一行刷新 README 展示图。
+换图标时先改 `AppScope/`（并同步 `entry/`、`tablet/`、`phone/`），再跑这一行刷新 README 展示图。
 
 ## 应用图标本体
 
@@ -21,11 +21,11 @@ python3 -c "from PIL import Image as I;bg=I.open('AppScope/resources/base/media/
 |---|---|
 | `AppScope/resources/base/media/{background,foreground}.png` | 分层图标的两层（系统自己加遮罩） |
 | `entry/src/main/resources/base/media/{background,foreground}.png` | 必须与 `AppScope` **逐字节一致**，否则不同入口显示不同图标 |
-| `phone/src/main/resources/...` 同上一整组 | 手机 HAP 是**另一套资源目录**，同样要求逐字节一致 |
-| `entry/src/main/resources/base/media/startIcon.png` | 启动窗口图标（512，透明底） |
-| `entry/src/main/resources/base/media/logo_dark.png` | 启动页大标识（512，透明底，与 `startIcon` 同图） |
-| `entry|phone/src/main/resources/rawfile/common/dshm_agent_icon.png` | A2A 智能体图标（512 透明底） |
-| `entry/src/main/resources/rawfile/{tray_white,tray_black}.png` | 系统托盘（状态栏）图标，72px **单色剪影**（白 / 黑） |
+| `tablet/`、`phone/` 的 `src/main/resources/...` 同上一整组 | 平板与手机 HAP 是**另外两套资源目录**，同样要求逐字节一致 |
+| `entry|tablet|phone/src/main/resources/base/media/startIcon.png` | 启动窗口图标（512，透明底） |
+| `entry|tablet|phone/src/main/resources/base/media/logo_dark.png` | 启动页大标识（512，透明底，与 `startIcon` 同图） |
+| `entry|tablet|phone/src/main/resources/rawfile/common/dshm_agent_icon.png` | A2A 智能体图标（512 透明底） |
+| `entry|tablet|phone/src/main/resources/rawfile/{tray_white,tray_black}.png` | 系统托盘（状态栏）图标，72px **单色剪影**（白 / 黑） |
 
 **托盘必须是单色剪影**：`statusBarManager.StatusBarIcon` 要求同一图案给两份（white / black），
 由系统按状态栏明暗二选一，因此不能是彩色图。

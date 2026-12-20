@@ -102,7 +102,7 @@ const OUT_DIR = resolve(ROOT, arg('--out', 'dist/core'));
 const WORK_ROOT = resolve(ROOT, arg('--work', 'dist/core/work'));
 const SKIP_INSTALL = process.argv.includes('--skip-install');
 /*
- * `--place-in-app`：把本次产出的核心容器**拷进 entry 的 resfile**。
+ * `--place-in-app`：把本次产出的核心容器**拷进 hostruntime 的 resfile**。
  *
  * 【为什么必须有它】AGENTS.md「出包与核心树的三个坑」第 1 条：只跑裸 pack-core 时
  * 新包留在 `dist/core/`，HAP 里带的还是**旧容器** ⇒ 所有核心侧改动全部不生效，
@@ -1170,8 +1170,8 @@ const DSHM_PLUGIN_PACKAGES = [
   // 复用现有电脑控制桥（PNG 截屏 + 坐标输入），只在 entry / PC 形态启用。
   { name: '@deepseek-ai/dshm-cua-ohos', dir: 'dshm-cua-ohos' },
   // 模型可见的浏览器自动化工具（2026-10-16，docs/173/174）：browser_* 工具 → 宿主进程内
-  // 浏览器桥（/dshm-browser/*）；设备本机浏览器里的 DSHM Browser Bridge 扩展经
-  // ws://127.0.0.1:19390 连入。扩展源码在 hostcore/browser-extension/。
+  // 浏览器桥（/dshm-browser/*）；PC 由宿主直连海泰浏览器内置 CDP（127.0.0.1:9222），
+  // 移动端走应用内 ArkWeb 浏览器面；旧扩展方案已移除。
   { name: '@deepseek-ai/dshm-tool-browser', dir: 'dshm-tool-browser' },
   // 默认工作区登记（见 cordis.patch.yml ⑧ 与插件头注）：把 ArkTS
   // 认领到的 `Download/<包名>/` 在启动期登记进工作区注册表，使官方 Web UI 的
@@ -6345,7 +6345,7 @@ if (PLACE_IN_APP) {
 }
 
 /**
- * 把本次产出的核心容器放进 entry 的 resfile（`--place-in-app`）。
+ * 把本次产出的核心容器放进 hostruntime 的 resfile（`--place-in-app`）。
  *
  * 三条纪律（都来自实测事故，见 AGENTS.md）：
  *   1. 目标文件名**必须**与配方 `coreVersion` 一致 —— 端侧按目录名/文件名认版本；

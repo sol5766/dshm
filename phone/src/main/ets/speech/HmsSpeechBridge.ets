@@ -532,8 +532,8 @@ async function handleRequest(queueDir: string, req: BridgeRequest, heartbeatPath
     const text: string = await recognizeWithSystem(usePcm, asrLogPath);
     lastResult = text;
     writeResult(queueDir, req.id, false, text);
-    hilog.info(DOMAIN, TAG, '识别完成 id=%{public}s 用时=%{public}dms 文本=%{public}s',
-      req.id, Date.now() - t0, text);
+    hilog.info(DOMAIN, TAG, '识别完成 id=%{public}s 用时=%{public}dms 文本长度=%{public}d',
+      req.id, Date.now() - t0, text.length);
   } catch (e) {
     const err = e as BusinessError;
     lastResult = '';

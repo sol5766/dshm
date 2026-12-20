@@ -268,10 +268,22 @@ function parseHostResponse(text: string): HostResponse {
   return res;
 }
 
-async function callHostImport(origin: string, payload: string): Promise<HostResponse> {
+function readHostReadyToken(home: string): string {
+  try {
+    const text: string = fs.readTextSync(`${home}/host-ready.json`);
+    const obj: Record<string, Object> = JSON.parse(text) as Record<string, Object>;
+    return obj['token'] === undefined ? '' : String(obj['token']);
+  } catch (e) {
+    return '';
+  }
+}
+
+async function callHostImport(origin: string, home: string, payload: string): Promise<HostResponse> {
   const request = http.createHttp();
   try {
-    const response = await request.request(origin + '/dshm-cloud/import', {
+    const token: string = readHostReadyToken(home);
+    const url: string = origin + '/dshm-cloud/import' + (token.length > 0 ? `?token=${encodeURIComponent(token)}` : '');
+    const response = await request.request(url, {
       method: http.RequestMethod.POST,
       header: { 'content-type': 'application/json' },
       extraData: payload,
@@ -550,7 +562,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
         payload += wsRequest[i];
       }
       payload += ']}';
-      const hostRes: HostResponse = await callHostImport(hostOrigin, payload);
+      const hostRes: HostResponse = await callHostImport(hostOrigin, home, payload);
       task.check();
       if (!hostRes.ok && hostRes.outcomes.length === 0) {
         for (let i: number = 0; i < hostItems.length; i++) {

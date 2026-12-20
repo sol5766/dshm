@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-18T03:37:32.926Z",
-  "coreVersion": "0.3.0-rc.4+dshm.41",
+  "generatedAt": "2026-12-20T15:09:10.336Z",
+  "coreVersion": "0.3.0-rc.4+dshm.47",
   "app": {
     "name": "DSHM",
     "license": "MIT License",
@@ -16,7 +16,7 @@
   "summary": [
     {
       "license": "MIT",
-      "count": 603
+      "count": 605
     },
     {
       "license": "Apache-2.0",
@@ -2125,6 +2125,11 @@
       "license": "MIT"
     },
     {
+      "name": "@deepseek-ai/dshm-cua-ohos",
+      "version": "0.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "@deepseek-ai/dshm-device-control-tools",
       "version": "0.0.0",
       "license": "MIT"
@@ -2146,6 +2151,11 @@
     },
     {
       "name": "@deepseek-ai/dshm-fs-write-nonchmod",
+      "version": "0.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "@deepseek-ai/dshm-host-switch",
       "version": "0.0.0",
       "license": "MIT"
     },
@@ -3590,19 +3600,11 @@
     },
     {
       "name": "BusyBox",
-      "version": "",
+      "version": "1.37.0",
       "license": "GPL-2.0",
       "copyright": "Copyright (c) Erik Andersen, Rob Landley, Denys Vlasenko and others",
       "source": "https://busybox.net/",
       "note": "GPL 系列：随包仅提供可执行件，源码获取见上游地址"
-    },
-    {
-      "name": "QEMU",
-      "version": "",
-      "license": "GPL-2.0",
-      "copyright": "Copyright (c) QEMU contributors",
-      "source": "https://www.qemu.org/",
-      "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
     },
     {
       "name": "HiSH 运行件（guest VM 资产与构建配方）",
@@ -3947,7 +3949,7 @@
   ],
   "nativeLibsSource": {
     "dirCount": 53,
-    "builtApp": "DSHM-beta-1.2.0-1010041-20261218T030552/DSHM-beta-1.2.0-1010041-combined-debug.app",
+    "builtApp": "DSHM-beta-1.2.1-1010042-20261220T140859/DSHM-beta-1.2.1-1010042-combined-debug.app",
     "builtCount": 60
   },
   "selfLibs": [
@@ -3975,12 +3977,6 @@
       "license": "GPL-2.0",
       "source": "https://busybox.net/",
       "note": "GPL 系列：随包仅提供可执行件，源码获取见上游地址"
-    },
-    {
-      "name": "QEMU",
-      "license": "GPL-2.0",
-      "source": "https://www.qemu.org/",
-      "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
     },
     {
       "name": "bash (Alpine guest)",
@@ -4169,6 +4165,7 @@
     "privacy": "https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2058241561019327424"
   },
   "droppedRuntimes": [
+    "QEMU",
     "Linux kernel（guest 内核）",
     "Alpine Linux root filesystem",
     "QEMU virtio option ROM (efi-virtio.rom)"

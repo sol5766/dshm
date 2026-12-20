@@ -373,7 +373,7 @@ export class NodeRuntime implements RuntimePort {
    * 探测：向原生模块要"链接进来的 Node 是哪个版本"。
    *
    * 这一问就是运行时门的判据（D6 E31）：只要它返回非空，就同时证明
-   * ① `libdshhost.so` 加载并绑定成功；② 它 `NEEDED` 的 `libnode.so.127` 也在设备上
+   * ① `libdshhost.so` 加载并绑定成功；② 它 `NEEDED` 的 `libnode.so.147` 也在设备上
    * 加载成功。**不填猜测值**：拿不到就 available=false 并说清原因。
    */
   async probe(): Promise<RuntimeProbe> {

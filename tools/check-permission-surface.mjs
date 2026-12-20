@@ -227,6 +227,8 @@ function selfTest() {
     'perm_float_ball_reason',
     /* 2026-12-11：PRIVACY_WINDOW（normal/system_grant，声明即授）。 */
     'perm_privacy_window_reason',
+    /* 2026-12-20：悬浮球握持感知（DETECT_GESTURE，entry 与 tablet 各一条，normal 无需 ACL）。 */
+    'perm_detect_gesture_reason',
     /* 2026-12-16：电脑控制 CUA（CONTROL_DEVICE、CUSTOM_SCREEN_CAPTURE 均仅 entry/2in1）。 */
     'perm_computer_control_reason',
     'perm_screen_capture_reason',

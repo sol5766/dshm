@@ -1044,7 +1044,9 @@ function registerDeviceControl(ctx, options) {
      * 受控命令执行（观察/点击/输入的基础）：只允许结构化调试命令前缀，
      * 且禁止 shell 组合符，避免页面注入任意 shell。
      */
-    const ALLOWED_PREFIXES = ['uitest ', 'snapshot_display ', 'aa ', 'bm ', 'toybox ', 'echo ', 'id'];
+    /* 【安全收紧】只放行设备操控真正用到的结构化子命令；toybox/aa/bm/echo/id 等
+       整个子命令空间会以 shell 权限落到 hdcd（rm/chmod/bm uninstall 都能过），一律移除。 */
+    const ALLOWED_PREFIXES = ['uitest uiInput ', 'uitest dumpLayout ', 'snapshot_display '];
     ctx.webServer.register({
       kind: 'exact',
       path: '/dshm-device-control/exec',

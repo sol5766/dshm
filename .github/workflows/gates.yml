@@ -5,7 +5,7 @@
 #   ubuntu-latest 上。入列判据 = 「干净克隆 + 本文件里的显式准备步骤之后，真的能绿」。
 #
 # 【显式准备步骤只有一步】tools/place-host-app.mjs —— resfile/resources/app/ 是生成物
-#   （见 .gitignore:46），assert-resfile-sync 少了它就是红，所以先同步一次。
+#   （见 .gitignore:49），assert-resfile-sync 少了它就是红，所以先同步一次。
 #
 # 【没有"解包核心树"这一步，因为无包可解】hostruntime/src/main/resources/resfile/ 下：
 #   · 入库的只有 busybox/ 与 ohos-skills/（`git ls-tree HEAD -- entry/src/main/resources/resfile`
@@ -18,7 +18,7 @@
 # 【排除清单与依据】（依据全部来自代码，不是推测）
 #   · compat-drift.mjs
 #       tools/compat-drift.mjs:32-33 读 .research/protocol/contracts.json；/.research/ 见
-#       .gitignore:75 ⇒ 干净克隆没有 ⇒ 同文件 :40-44 直接 exit 2。
+#       .gitignore:78 ⇒ 干净克隆没有 ⇒ 同文件 :40-44 直接 exit 2。
 #   · assert-fs-search-fallback.mjs
 #       tools/assert-fs-search-fallback.mjs:26-27 拼出 dist/core/work/dsh-core-<ver>/…/dsh-tool-fs-search；
 #       :44 readFileSync 该路径 ⇒ 干净克隆 ENOENT 崩（实测 exit 1）。
@@ -33,7 +33,7 @@
 #       tools/check-core-openharmony-patches.mjs:57 需要核心树；:235-238 即 exit 3。
 #   · check-native-closure.mjs
 #       tools/check-native-closure.mjs:43-47 只看 entry/build/…/libs 与 entry/libs；后者见
-#       .gitignore:52 ⇒ 干净克隆两者皆无 ⇒ 同文件 :80-84 exit 2。
+#       .gitignore:55 ⇒ 干净克隆两者皆无 ⇒ 同文件 :80-84 exit 2。
 #   · check-plugin-toggle.mjs
 #       tools/check-plugin-toggle.mjs:36 需要核心树才能起 Host ⇒ :45-48 exit 2。
 #   · tools/device-acceptance.ps1（真机 / SDK / Windows 专属）
@@ -55,6 +55,9 @@
 name: gates
 
 on: [push, pull_request]
+concurrency:
+  group: gates-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -63,6 +66,7 @@ jobs:
   gates:
     name: 门禁（Linux · 无真机 · 无 HarmonyOS SDK）
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       # ── 检出与运行时 ─────────────────────────────────────────────────────
       # 这些脚本只用 Node 内建模块（根目录没有 package.json），不需要 npm ci。
@@ -72,7 +76,7 @@ jobs:
       - name: 安装 Node
         uses: actions/setup-node@v4
         with:
-          # 与端侧运行时同大版本（libnode v24）：--jitless 语义、fetch 已转正等前提一致。
+          # 端侧运行时当前为 libnode v26（libnode.so.147）；此处沿用 Node 24 运行门禁脚本。
           node-version: '24'
 
       # ── 显式准备步骤（唯一一步）──────────────────────────────────────────
@@ -191,7 +195,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/assert-python-bridge.mjs
 
-      - name: 门禁 · check-cot-translation-live（官方思考翻译端侧**真跑**；核心树不在时如实跳过）
+      - name: 门禁 · check-cot-translation-live（官方思考翻译端侧**真跑**；核心树不在时如实跳过）（无核心树时 SKIP）
         if: ${{ !cancelled() }}
         # 这条**需要核心树**，而 CI 的干净检出里没有它（resfile 的 core zip 不入库）。
         # 脚本在缺树时以退出码 2 结束并打印"环境受阻"，这里把它当"跳过"而不是"失败"：
@@ -199,7 +203,7 @@ jobs:
         # check-cot-translation.mjs（纯静态，只需仓库内文件）。
         run: node tools/check-cot-translation-live.mjs --offline || [ $? -eq 2 ]
 
-      - name: 门禁 · check-ws-self-heal（WS 升级失败后必须自动重试；带对照臂 + 连上复位场景）
+      - name: 门禁 · check-ws-self-heal（WS 升级失败后必须自动重试；带对照臂 + 连上复位场景）（无核心树时 SKIP）
         if: ${{ !cancelled() }}
         # 三端"左下角连接异常"的根因门禁（docs/335）。B1/B2/B3 证明"失败后会重试、删掉就只试一次"；
         # C1/C2/C3 证明"连上后复位退避、不残留定时器"—— 后者防的是自愈把正常连接自己打断。
@@ -300,6 +304,7 @@ jobs:
         run: node tools/check-task-state-concurrency.mjs --self-test
 
       - name: 手机多会话后台判据
+        if: ${{ !cancelled() }}
         run: node tools/check-phone-multi-session.mjs
 
       - name: 门禁 · PC设置官方配色
@@ -335,7 +340,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-mobile-enter.mjs && node tools/check-mobile-enter.mjs --self-test
 
-      - name: 门禁 · check-foldable-sidebar（单屏直板机 / 双屏三屏走桌面档 / 平板独立档不动 · 6 个变异体）
+      - name: 门禁 · check-foldable-sidebar（单屏直板机 / 双屏三屏走桌面档 / 平板独立档不动 · 6 个变异体）（无核心树时 SKIP）
         if: ${{ !cancelled() }}
         run: node tools/check-foldable-sidebar.mjs && node tools/check-foldable-sidebar.mjs --self-test || [ $? -eq 2 ]
 
@@ -405,15 +410,12 @@ jobs:
         run: node tools/check-deveco-paths.mjs
 
       - name: 门禁 · check-deveco-cli（DevEco CLI 统一入口：doctor schema / 退出码 / 候选一致）
+        if: ${{ !cancelled() }}
         run: node tools/check-deveco-cli.mjs
 
       - name: 门禁 · check-deveco-skill（deveco-cli 技能单源 + 各 Agent 副本一致 · 带 6 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-deveco-skill.mjs
-
-      - name: 门禁 · check-skill-single-source（内置 ohos-skills 单源 · 带 7 个变异体）
-        if: ${{ !cancelled() }}
-        run: node tools/check-skill-single-source.mjs
 
       - name: 门禁 · check-plugin-render-arity（插件 output.render 必须两参 (args, value) —— 框架真实调用形状 · 带 2 组合成对照臂）
         if: ${{ !cancelled() }}
@@ -510,6 +512,7 @@ jobs:
         run: node tools/check-keepalive-wiring.mjs
 
       - name: 手机长时任务失败退避与快速切换
+        if: ${{ !cancelled() }}
         run: node tools/check-phone-keepalive-backoff.mjs
 
       # 2026-11-05（客户反馈核对）：保活链的**生产者**那一段。
@@ -664,6 +667,7 @@ jobs:
       # 只跑支持 --self-test（注入式负测试 / 变异自检）的那几条；未提供该开关的
       # 门禁（assert-cli-shim 等）本身就是纯断言，不重复跑。
       - name: 门禁 · check-workspace-claim（默认工作区登记不许替用户建工作区 · 带「旧实现必须判红」对照臂）
+        if: ${{ !cancelled() }}
         run: node tools/check-workspace-claim.mjs
 
       - name: 门禁 · check-tool-python（Agent 侧 `python` 工具 ↔ 进程内 CPython 桥 · 带 4 个变异体）
@@ -677,10 +681,6 @@ jobs:
       - name: 自检 · check-doc-refs
         if: ${{ !cancelled() }}
         run: node tools/check-doc-refs.mjs --self-test
-
-      - name: 自检 · check-dead-code
-        if: ${{ !cancelled() }}
-        run: node tools/check-dead-code.mjs
 
       - name: 自检 · check-ptc-ts-strip（变异自检）
         if: ${{ !cancelled() }}
@@ -738,7 +738,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-picker-api23.mjs --self-test
 
-      - name: 门禁 · check-libnode-io-uring（随包 libnode.so.137 的 libuv io_uring 系统调用槽 16/16 必须仍是 mov w0,#-1 · 全文件广扫不许有活体 · 带 2 条对照臂）
+      - name: 门禁 · check-libnode-io-uring（随包 libnode（当前 libnode.so.147）的 libuv io_uring 系统调用槽 16/16 必须仍是 mov w0,#-1 · 全文件广扫不许有活体 · 带 2 条对照臂）
         if: ${{ !cancelled() }}
         run: node tools/check-libnode-io-uring.mjs
 

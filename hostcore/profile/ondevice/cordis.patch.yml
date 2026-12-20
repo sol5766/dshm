@@ -588,16 +588,12 @@
         screenshotTimeoutMs: 20000
         connectTimeoutMs: 3000
 
-# ⑦c 浏览器自动化工具（DSHM 自带插件，2026-10-16）
+# ⑦c 浏览器自动化工具（DSHM 自带插件，2026-10-16；2026-12-20 切海泰 CDP / ArkWeb）
 #
-#    【缺口】模型侧没有任何"操作 PC 浏览器"的入口；而调研（docs/173）与 PoC（docs/174）证明：
-#    设备本机浏览器（海泰等 Chromium 系）可加载自研扩展，扩展凭 chrome.debugger/scripting
-#    在浏览器内部完成 CDP 导航 / 注入 / 点击 / 读树 —— 不需要浏览器开放任何外部调试端口。
-#
-#    【本行做什么】注册 browser_* 工具（status / navigate / tree / click / text），接到宿主
-#    进程内的浏览器桥（HTTP /dshm-browser/*；扩展经 ws://127.0.0.1:19390/browser-bridge 连入）。
-#    实现与边界见 `hostcore/plugins/dshm-tool-browser/lib/index.js` 头注（需用户先加载扩展；
-#    debugger 独占与 WorkBuddy 的 Ultron 冲突时如实报错；无可用 http(s) 页面时 navigate 报错）。
+#    【本行做什么】注册 browser_* 工具（status / navigate / tree / click / text 等），接到宿主
+#    进程内的浏览器桥（HTTP /dshm-browser/*）：PC/2in1 由宿主直连海泰浏览器内置 CDP
+#    （127.0.0.1:9222），移动端走应用内 ArkWeb 浏览器面。实现与边界见
+#    `hostcore/plugins/dshm-tool-browser/lib/index.js` 头注。
 #
 #    【恢复条件】若上游出现官方浏览器工具面，删掉本行 + pack-core 清单里那一项即可。
 - insert:
