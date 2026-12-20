@@ -792,8 +792,12 @@ function selfTest(truth, state) {
       next.files.set(file, (next.files.get(file) ?? '').replace('.fontSize(DESKTOP_TYPE_TABLE)', '.fontSize(Fs.TITLE_S)'));
     } },
     { name: 'submit immersive hover tint lost', apply: (next) => {
-      next.files.set(panelFile, (next.files.get(panelFile) ?? '').replace(
-        'this.composerSendMaterialHover : this.composerSendMaterial', 'this.composerSendMaterial : this.composerSendMaterial'));
+      const text = next.files.get(panelFile) ?? '';
+      const mutated = text.replace(
+        /(\(this\.primaryHovered\(\) && this\.composerSendMaterialHover !== undefined \?[\s\S]*?this\.)composerSendMaterialHover( : this\.composerSendMaterial\))/,
+        '$1composerSendMaterial$2');
+      if (mutated === text) { throw new Error('submit immersive hover tint lost：变异未命中发送钮 immersive 悬停三元式'); }
+      next.files.set(panelFile, mutated);
     } },
     { name: 'submit back to Highlight', apply: (next) => {
       next.files.set(panelFile, (next.files.get(panelFile) ?? '').replace(

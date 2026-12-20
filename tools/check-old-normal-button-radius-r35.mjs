@@ -28,7 +28,7 @@ const FIX_ITEMS = [
   { id: 'PiAiProviderSheet:331', file: 'entry/src/main/ets/view/PiAiProviderSheet.ets', line: 331, anchor: ".key('desktopPiAiProviderAdvanced')", expect: 'chain:Radius.S', why: '高级设置展开钮 h28' },
   { id: 'DesktopConversationPane:4972', file: 'entry/src/main/ets/desktop/DesktopConversationPane.ets', line: 4972, anchor: ".key('desktopTeamCommand-' + row.id)", expect: 'chain:Radius.M', why: '团队命令展开行 h32' },
   { id: 'DesktopModelPicker:341', file: 'entry/src/main/ets/desktop/DesktopModelPicker.ets', line: 341, anchor: ".key(this.pickerKey('back'))", expect: 'chain:Radius.M', why: '模型面板返回钮 h30' },
-  { id: 'DesktopPluginsPane:3884', file: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets', line: 3884, anchor: ".key('desktopPluginCatalogUpdate-' + row.id)", expect: 'chain:Radius.M', why: '插件更新主操作钮（无显式高度）' },
+  { id: 'DesktopPluginsPane:3884', file: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets', line: 3884, anchor: ".key('desktopPluginCatalogUpdate-' + row.id)", expect: 'chain:Radius.S', why: '插件目录更新钮（WebUI outline sm 28 高；r34 已锁 Radius.S）' },
   { id: 'DesktopPluginsPane:4028', file: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets', line: 4028, anchor: ".key('desktopPluginVersionFailureDetails')", expect: 'chain:Radius.M', why: '版本失败详情展开钮（无显式高度）' },
   { id: 'DesktopWorkspace:12625', file: 'entry/src/main/ets/pages/DesktopWorkspace.ets', line: 12625, anchor: ".key('desktopSidebarMoreSchedule')", expect: 'chain:Radius.M', why: '侧栏更多菜单日程行 h32' },
   { id: 'DesktopWorkspace:15509', file: 'entry/src/main/ets/pages/DesktopWorkspace.ets', line: 15509, anchor: ".key('desktopDockTab-' + index + '-' + tab.id)", expect: 'chain:Radius.S', why: '停靠页签 chip h28（外层 Row Radius 8）' },
@@ -440,12 +440,21 @@ export function selfTest(base) {
       },
     },
     {
+      name: '新补半径被改值（插件目录更新钮 S→M）',
+      code: '[FIX]',
+      mutate: (s) => {
+        s[PLUGINS] = replaceOnce(s[PLUGINS],
+          ".key('desktopPluginCatalogUpdate-' + row.id).height(28).borderRadius(Radius.S)",
+          ".key('desktopPluginCatalogUpdate-' + row.id).height(28).borderRadius(Radius.M)", '目录更新钮半径改值');
+      },
+    },
+    {
       name: '新补半径被二次追加覆盖',
       code: '[OVERRIDE]',
       mutate: (s) => {
         s[PLUGINS] = replaceOnce(s[PLUGINS],
-          '.onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None).borderRadius(Radius.M)',
-          '.onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None).borderRadius(Radius.M).borderRadius(Radius.S)', '新补半径二次覆盖');
+          ".key('desktopPluginCatalogUpdate-' + row.id).height(28).borderRadius(Radius.S)",
+          ".key('desktopPluginCatalogUpdate-' + row.id).height(28).borderRadius(Radius.S).borderRadius(Radius.M)", '新补半径二次覆盖');
       },
     },
     {

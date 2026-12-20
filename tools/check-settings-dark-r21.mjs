@@ -6,7 +6,7 @@
  *    补 hover 前景切换 + HoverEffect.None（无系统灰底胶囊），保留 13/20/500、h28/r8 与键盘 roving。
  * 2. pages/DesktopWorkspace.ets 搜索：
  *    WebUI WorkspaceBrowser.module.css:78/208/252/262-264：搜索图标 label-tertiary、
- *    输入字 label-primary、占位 label-tertiary；保留 R19 36 高 header 包裹 32 高字段。
+ *    输入字 label-primary、占位 label-tertiary；保留 R19 36 高 header 包裹 32 高字段（R143 左右 4 内缩）。
  * 3. desktop/DesktopCloudSyncSettings.ets「登录」主钮：
  *    WebUI Button.module.css:36-44 primary：desktop_action_fill 底 + 反色前景 +
  *    desktop_approval_primary_hover hover + HoverEffect.None（替换默认系统蓝胶囊）。
@@ -92,8 +92,8 @@ export function judge(t) {
         '✗ workspace：R19 32 高展开字段几何回退');
     }
     const tree = slice(src, 'private WorkspaceTree() {', ['if (this.ready && this.query.trim().length > 0) {']);
-    need(tree !== undefined && tree.includes(".width('100%').height(36).margin({ top: 8 }).alignItems(VerticalAlign.Center)"),
-      '✗ workspace：R19 36 高搜索 header 包裹回退');
+    need(tree !== undefined && tree.includes("Row() {\n        this.WorkspaceSearchField()\n      }\n      .width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })\n      .alignItems(VerticalAlign.Center)"),
+      '✗ workspace：R19 36 高搜索 header 包裹回退（含 R143 左右 4 内缩）');
   }
 
   // 3. CloudSync 登录主钮：desktop primary 反色 + hover
@@ -193,6 +193,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         ".fontColor($r('app.color.desktop_surface_label_primary')).placeholderColor($r('app.color.desktop_surface_label_tertiary'))",
         ".fontColor($r('app.color.desktop_surface_label_primary'))",
         /搜索占位未绑定/],
+      ['Workspace 展开搜索 header 丢包裹', workspace,
+        "Row() {\n        this.WorkspaceSearchField()\n      }\n      .width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })\n      .alignItems(VerticalAlign.Center)",
+        "this.WorkspaceSearchField()",
+        /36 高搜索 header/],
       ['CloudSync 登录钮丢 primary 反色', cloud,
         ".backgroundColor(this.signInHovered && !this.loginBusy ?\n          $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))\n        .fontColor($r('app.color.desktop_surface_label_primary_foreground'))",
         "",

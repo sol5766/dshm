@@ -208,9 +208,10 @@ export function judge(t) {
 
   // ── 0. 槽位语义：slotEnabled / optional / probeOnly 为假时不渲染 surfaceBody ──────
   {
-    const mounted = slice(slot, 'private mounted(): boolean {', ['private acceptHeight(']);
-    need(mounted !== undefined && mounted.includes('this.slotEnabled &&'),
-      '✗ slot：mounted() 未按 slotEnabled 收起（零第三方仍会创建整页 WebView）');
+    const mountConditions = slice(slot, 'private mountConditionsMet(): boolean {', ['private acceptHeight(']);
+    need(mountConditions !== undefined && mountConditions.includes('this.slotEnabled &&') &&
+      mountConditions.includes('this.mountConditionsMet()'),
+      '✗ slot：挂载条件未按 slotEnabled 收起或 mounted() 未委托 mountConditionsMet（零第三方仍会创建整页 WebView）');
     const unavailable = slice(slot, 'private unavailable() {', ['@Builder\n  private surfaceBody() {']);
     need(unavailable !== undefined && unavailable.includes('if (this.fallbackProvided) {') &&
       unavailable.includes('this.fallbackContent()'),

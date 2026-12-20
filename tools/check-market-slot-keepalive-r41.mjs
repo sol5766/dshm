@@ -133,7 +133,7 @@ export function judge(t) {
   const showMarket = sliceFrom(pane, 'private showMarket(', ['private selectMarketSource(']);
   const pageScroll = sliceFrom(pane, 'Scroll(this.pageScroller) {', ['.visibility(this.detailName ? Visibility.None : Visibility.Visible)']);
   const pageScrollFull = pageScroll === undefined ? undefined : pageScroll + '.visibility(this.detailName ? Visibility.None : Visibility.Visible)';
-  const mounted = sliceFrom(slot, 'private mounted(): boolean {', ['private acceptHeight(']);
+  const mounted = sliceFrom(slot, 'private mountConditionsMet(): boolean {', ['private acceptHeight(']);
   const surfaceBody = sliceFrom(slot, 'private surfaceBody() {', ['/** 量到内容后']);
   const slotTimeout = sliceFrom(slot, 'private armTimeout(): void {', ['/** 探针是否已确认']);
   const slotVisibleChanged = methodByRegex(slot, 'private slotVisibleChanged(): void {');
@@ -204,7 +204,7 @@ export function judge(t) {
     !slot.includes('.enabled(this.slotVisible'),
     '✗ slot：槽位用 enabled(...) 实现隐藏（旧 enabled(false) 冻结 ArkWeb）');
   need(mounted !== undefined && !mounted.includes('slotVisible'),
-    '✗ slot：mounted() 掺入 slotVisible（旧隐藏即卸载 WebView，不能保活）');
+    '✗ slot：挂载条件（mountConditionsMet / mounted）掺入 slotVisible（旧隐藏即卸载 WebView，不能保活）');
   need(slotTimeout !== undefined && slotTimeout.includes('!this.slotVisible') &&
     (slotTimeout.match(/!this\.slotVisible/g) || []).length >= 2,
     '✗ slot：armTimeout 守卫 / 超时回调未检查 slotVisible（旧隐藏仍走超时表 → 停放期误超时落兜底）');
@@ -221,8 +221,8 @@ export function judge(t) {
   // ── 3. Surface 既有隐藏探针 / 停放闸口径（只依赖，不改 Surface） ────────────────
   const webHit = sliceFrom(surface, 'private webHitTest(): HitTestMode {', ['private webAccessible(): boolean {']);
   const webAcc = sliceFrom(surface, 'private webAccessible(): boolean {', ['private webFocusable(): boolean {']);
-  const webFocus = sliceFrom(surface, 'private webFocusable(): boolean {', ['private shellBarMode(): boolean {']);
-  const poolWatch = sliceFrom(surface, 'private poolParkChanged(): void {', ['private pollIdleMode']);
+  const webFocus = sliceFrom(surface, 'private webFocusable(): boolean {', ['private toastOverlayOnly(): boolean {']);
+  const poolWatch = sliceFrom(surface, 'private poolParkChanged(): void {', ['private withdrawShell(): void {']);
   need(webHit !== undefined && webHit.includes('if (this.hiddenProbeSurface) { return HitTestMode.None; }'),
     '✗ surface：hiddenProbeSurface 未摘命中（旧焦点 / 命中回退）');
   need(webAcc !== undefined && webAcc.includes('if (this.hiddenProbeSurface) { return false; }'),
@@ -353,9 +353,9 @@ function main() {
 
     const oldUnmountOnHide = clone();
     oldUnmountOnHide.slot = rep(oldUnmountOnHide.slot,
-      'this.launchUrl.length > 0 && this.error.length === 0 && !this.probeSettled();',
-      'this.launchUrl.length > 0 && this.error.length === 0 && !this.probeSettled() && this.slotVisible;');
-    expectFail('旧隐藏即卸载 WebView：mounted() 掺 slotVisible', oldUnmountOnHide);
+      'this.launchUrl.length > 0 && this.error.length === 0;',
+      'this.launchUrl.length > 0 && this.error.length === 0 && this.slotVisible;');
+    expectFail('旧隐藏即卸载 WebView：挂载条件掺 slotVisible', oldUnmountOnHide);
 
     // 3) 旧零第三方误挂
     const oldZeroMount = clone();
@@ -389,8 +389,8 @@ function main() {
 
     const oldVisibleNoClear = clone();
     oldVisibleNoClear.slot = rep(oldVisibleNoClear.slot,
-      '  private slotVisibleChanged(): void {\n    if (!this.slotVisible) {\n      this.clearTimeout();\n      return;\n    }',
-      '  private slotVisibleChanged(): void {\n    if (!this.slotVisible) {\n      return;\n    }');
+      '  private slotVisibleChanged(): void {\n    if (!this.slotVisible) {\n      this.slotWasHidden = true;\n      this.clearTimeout();\n      return;\n    }',
+      '  private slotVisibleChanged(): void {\n    if (!this.slotVisible) {\n      this.slotWasHidden = true;\n      return;\n    }');
     expectFail('旧隐藏不停表：slotVisibleChanged 未清超时表', oldVisibleNoClear);
 
     const oldEnabledFreeze = clone();

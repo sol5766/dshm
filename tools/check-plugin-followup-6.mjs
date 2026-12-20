@@ -270,14 +270,20 @@ export function verifyAll(s) {
     ]));
 
   // ---------- VIS #9 主面板主按钮 ----------
+  // 目录更新钮按 WebUI PluginManagerPage.tsx:849-854 是 outline sm（28 高 / Radius.S / hairline-l3），
+  // 保持受控 desktop_surface_hover + HoverEffect.None，不属于 primaryFill。
   expect('VIS-pane-primary', !s.pane.includes('EMPHASIZED') && hasAll(s.pane, [
     'private primaryFill(key: string, active: boolean = true): Resource {',
     "backgroundColor(this.primaryFill('installTask'",
-    "backgroundColor(this.primaryFill('catalogUpdate-' + row.id))",
     "this.primaryFill('recommended-' + row.id)",
     "this.primaryFill('sourceAdd'",
     "this.primaryFill('emptyAddSource'",
     'desktop_approval_primary_hover'
+  ]) && !s.pane.includes("primaryFill('catalogUpdate-") && hasAll(s.pane, [
+    ".key('desktopPluginCatalogUpdate-' + row.id).height(28).borderRadius(Radius.S)",
+    "this.primaryHover === 'catalogUpdate-' + row.id &&",
+    "this.setPrimaryHover('catalogUpdate-' + row.id, isHover && !this.busy && !this.installer.busy() &&",
+    "this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None)"
   ]));
 
   // ---------- VIS #11 高亮环 ----------
@@ -383,6 +389,8 @@ function selfTest() {
     ['G-15-market-refresh-busy', (s) => { s.pane = s.pane.replace('if (this.marketLoading && this.market.length > 0) {', 'if (this.marketLoading) {'); }],
     ['VIS-install-dialog-primary', (s) => { s.installDialog = s.installDialog.replace('desktop_approval_primary_hover', 'sys.color.brand'); }],
     ['VIS-pane-primary', (s) => { s.pane = s.pane.replace("this.primaryFill('emptyAddSource'", "'x'"); }],
+    ['VIS-pane-primary', (s) => { s.pane = s.pane.replace("this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None)", "this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.Auto)"); }],
+    ['VIS-pane-primary', (s) => { s.pane = s.pane.replace("this.primaryHover === 'catalogUpdate-' + row.id &&", "this.primaryFill('catalogUpdate-' + row.id) &&"); }],
     ['VIS-highlight-ring', (s) => { s.pane = s.pane.replace('.overlay(this.HighlightRing(row.id), { align: Alignment.Center })', ''); }],
     ['VIS-component-title-entry', (s) => { s.bundleComponents = s.bundleComponents.replace('dsh_browser_chevron_right_outline', 'dsh_browser_refresh_outline'); }],
     ['VIS-maintenance-footer', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".enabled(false).opacity(0.4).hoverEffect(HoverEffect.None)", '.enabled(false)'); }],

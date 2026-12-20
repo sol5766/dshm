@@ -77,7 +77,7 @@ async function replay({ pane, general, surface, pool }) {
   assert.ok(idleTicks >= 1 && idleTicks <= 100);
   const Web = runInNewContext(stripTypeScriptTypes('(class {\n' + methods(surface,
     ['generalExtensionsMode', 'inlineMode', 'canMeasureDocument', 'startPolling', 'poll', 'stop',
-      'current', 'poolParkChanged', 'applyGeneralInlineSnapshot']) + '\n})'), {
+      'current', 'poolParkChanged', 'applyGeneralInlineSnapshot', 'clearNodeInvalidatedPending']) + '\n})'), {
     ...constants, setInterval: schedule, clearInterval: cancel, clearTimeout: cancel,
     desktopNativePluginSurfaceMode: mode => mode, DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS: 'general-extensions',
     STATE_LOADING: 'loading', STATE_READY: 'ready', STATE_FAILED: 'failed'

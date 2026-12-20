@@ -718,3 +718,8 @@
 
 - 修复 8 个验证器（各主跑与自检共 16 条全部退出 0）：工作区行图标语义色与受控 hover 锚点、composer 沉浸发送钮 hover 变异、控制面 compaction 错误色变异、进程分组 `Scroll(this.bodyScroller)` 400 高与 fadingEdge、命令搜索真实 IME/键盘路由；三个流式/稳定 key VM 补实际已初始化节点座位状态与不相关几何回调。r27 自测先跑正基线，26/14/13 项变异各通过。
 - 未改 ArkTS、Host、core 或产品产物，未重建也未重复真机；仅证明静态/行为回归，接线 172/174 不变。证据在 `dist/acceptance/20261221-r163/` 的 shaperesults.txt、composerresults.txt、workspaceresults.txt、streamresults.txt。
+
+## R164 验证器修复与控件实拍（2026-12-21）
+
+- 8 个门禁主跑与自检共 16 项退出 0：settings-typography-r19、settings-dark-r21 的 36/32 居中及左右 4 内缩；plugins-pane-fanout-r25、market-slot-keepalive-r41 的零第三方/隐藏停表与可恢复守卫；settings-prewarm-r26 的真实停止 helper VM；plugin-followup-6、old-normal-button-radius-r35 的目录更新按钮 outline、sm h28/r8（受控 hover）；pixel-state-parity 的发送钮（非同名停止钮）原版沉浸色变异。仅改验证器/夹具，生产与包未变，无重建。
+- 原已装平板 QA 包仅用 Ctrl+K 打开侧栏搜索、Esc 关闭，不输入或改设置；布局转储外框 69px、字段包裹 61px、上下各 4px，文本输入获得焦点。只验证该控件，不写逐屏/全主题通过；172/174 不变。证据在 `dist/acceptance/20261221-r164/` 的 visualresults.txt、slotsresults.txt、slotsfinalresults.txt、prewarmresults.txt、workspace-search-layout.json、workspace-search-closed.json。

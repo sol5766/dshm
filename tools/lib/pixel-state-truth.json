@@ -156,7 +156,7 @@
       "why": "发送钮悬停时实底和沉浸材质都取 button-info-hover，保留系统光感并关闭灰色高亮。",
       "must": [
         { "pattern": "desktop_composer_submit_hover", "min": 2 },
-        { "pattern": "this\\.composerSendMaterialHover : this\\.composerSendMaterial", "min": 1 },
+        { "pattern": "\\(this\\.primaryHovered\\(\\) && this\\.composerSendMaterialHover !== undefined \\?\\s+this\\.composerSendMaterialHover : this\\.composerSendMaterial\\)", "min": 1 },
         { "pattern": "controlHover\\('composerSubmit', hovered\\)", "min": 1 }
       ],
       "forbid": [
