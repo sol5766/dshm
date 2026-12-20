@@ -20497,6 +20497,36 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     'later snapshots with the same placeholder must still update commandSearch.query');
   assert.equal(searchHost.commandSearchText, 'models');
   assert.equal(searchHost.commandMenuSearchSynced(), true);
+
+  const keyMethods = projectionMethods(source, ['commandSearchKey']);
+  const KeyHost = runInNewContext(stripTypeScriptTypes(
+    'class CommandSearchKeyHost {\n' + keyMethods + '\n}\nCommandSearchKeyHost'), {
+    KeyCode: { KEYCODE_ESCAPE: 1, KEYCODE_BACK: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_DPAD_UP: 4,
+      KEYCODE_ENTER: 5, KEYCODE_SPACE: 6 },
+    KeyType: { Down: 1, Up: 2 },
+  });
+  const keyHost = Object.assign(new KeyHost(), { commandSearchComposing: false });
+  const closes = [];
+  keyHost.onClose = () => { closes.push(1); };
+  const key = (type, keyCode, composing = false) => {
+    keyHost.commandSearchComposing = composing;
+    return keyHost.commandSearchKey({
+      type, keyCode, isComposing: composing, metaKey: 0,
+      stopPropagation: () => {},
+    });
+  };
+
+  assert.equal(key(1, 1), true, 'a non-composing Down Escape must be consumed by commandSearchKey');
+  assert.deepEqual(closes, [1], 'a non-composing Down Escape must close the command menu exactly once');
+
+  assert.equal(key(1, 1, true), false, 'a composing Escape must pass through commandSearchKey');
+  assert.deepEqual(closes, [1], 'a composing Escape must not close the command menu');
+
+  assert.equal(key(1, 3), false, 'Down other keys must pass through commandSearchKey');
+  assert.equal(key(1, 5), false, 'Down Enter must pass through commandSearchKey');
+  assert.equal(key(1, 6), false, 'Down Space must pass through commandSearchKey');
+  assert.equal(key(2, 1), false, 'KeyUp Escape must not trigger commandSearchKey');
+  assert.deepEqual(closes, [1], 'other keys and KeyUp must never close the command menu');
 }
 
 let sidebarProjectionDrawerGateInfo = null;

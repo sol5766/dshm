@@ -9593,6 +9593,17 @@ export struct DesktopNativePluginSurface {
     return false;
   }
 
+  /** 搜索框物理 Esc：非组字且按下时复用既有关闭并拦截传播；组字 Esc 与其他键留给输入法。 */
+  private commandSearchKey(event: KeyEvent): boolean {
+    if (this.commandSearchComposing || event.type !== KeyType.Down ||
+      event.keyCode !== KeyCode.KEYCODE_ESCAPE) {
+      return false;
+    }
+    this.onClose();
+    event.stopPropagation();
+    return true;
+  }
+
   private menuKey(event: KeyEvent, item: DesktopNativePluginMenuItem, index: number): boolean {
     if (event.type !== KeyType.Down || event.metaKey === 1 ||
       event.getModifierKeyState?.(['Ctrl']) === true || event.getModifierKeyState?.(['Alt']) === true) {
@@ -11066,6 +11077,7 @@ export struct DesktopNativePluginSurface {
         .onChange((value: string, preview?: PreviewText): void => {
           this.onCommandMenuSearchChange(value, preview);
         })
+        .onKeyPreIme((event: KeyEvent): boolean => this.commandSearchKey(event))
         .onFocus((): void => { this.commandSearchFocused = true; })
         .onBlur((): void => { this.commandSearchComposing = false; this.commandSearchFocused = false; })
     }.width('100%').height(27).padding({ left: 7, right: 7, top: 5, bottom: 5 })
