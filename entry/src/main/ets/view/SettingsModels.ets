@@ -440,7 +440,7 @@ export struct SettingsModels {
   @Builder
   private ProviderModels(provider: string) {
     if (this.expandedProvider === provider) {
-      Column({ space: Sp.XS }) {
+      Column({ space: Sp.M }) {
         ForEach(this.providerModels(provider), (m: ModelOption) => {
           Row() {
             Column({ space: 2 }) {
@@ -469,7 +469,7 @@ export struct SettingsModels {
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
             }
-            .width('100%')
+            .layoutWeight(1).padding({ left: 10 }).constraintSize({ minHeight: 32 }).justifyContent(FlexAlign.Center)
           }
           .key('desktopModelProviderCatalog-' + provider + '-' + m.modelId)
           .width('100%')

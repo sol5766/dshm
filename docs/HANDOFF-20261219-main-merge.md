@@ -406,3 +406,10 @@
 - 宽窄桌面设置栏改为 5vp 二层滚动条并移除底部渐隐；分区移除时清掉旧悬停。标题栏关闭和 WebUI 按钮清理旧高亮，保留原生 CENTER 弹层及系统材质。
 - 独立 QA 浅色平板 2081×1388：设备行恢复清晰，悬停两个按钮并验证关闭返回，未切换配置。原生节点实读 SheetWrapper 高 1316px，SheetPage 与 desktopSettingsSurfaceRoot 同为 1184px（约 90%），内容已填满系统分配高度，与 WebUI 按上下 24vp 留白计算的约 1225px 仍差约 41px；不能从这一个窗口推断所有设备都限高 90%。
 - 未测窄屏实机、旋转和 PC 发布 Profile。仅专项验收。证据：dist/acceptance/20261220-r115/ 的 geometry.json、rail-crop.png、close-hover-crop.png、web-hover-crop.png、check32.log、sheet/actual.log、update.log。
+
+## R116 模型、Agent 预设和插件推送解析（2026-12-20）
+
+- Web Button 默认使用 md 36。Agent 预设底栏帮助按钮改为 36/r12，卡片网格从 548 vp 起排两列，悬停 160ms，正文只上圆角，保留光感。模型目录行距 12，摘要最小高 32、左距 10，编辑删除字重 Normal。
+- 协调器 acceptPush 对 tree、patch、ack 复用解析。R52 计数旧版各 2 次、新版各 1 次，未测整页提速。
+- 4 份 ArkTS 检查无错误有警告。预设、模型和插件专项通过，default、tablet debug 通过。tablet 为 entry tablet 16 权限，手机复用。平板 QA 单次覆盖安装，浅色模型添加按钮与非默认预设悬停实拍通过。未配置密钥，未验收已配置目录行。
+- 证据在 dist/acceptance/20261220-r116/，63 组离线对照通过。明暗截图主题不同，未证明逐像素一致。172/174 范围未扩大，跳过物理旋转和 PC 发布 Profile。

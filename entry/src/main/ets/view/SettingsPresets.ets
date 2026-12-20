@@ -35,6 +35,7 @@ import { window } from '@kit.ArkUI';
 import { dialogMaterial } from 'platform';
 import {
   AgentPresetRow,
+  Dur,
   Fs,
   Radius,
   SessionHub,
@@ -60,8 +61,11 @@ interface DesktopPresetViewport {
   height: number;
 }
 
-// Leave room for the two guide actions and the browse button in each column.
-const DESKTOP_PRESET_GRID_TWO_COL_VP: number = 500;
+// WebUI `.cards`：`repeat(auto-fill, minmax(268px, 1fr))` + `gap: 12px`
+//（AgentPresetSection.module.css:43-51）；容器至少 268×2+12=548 才排两列。
+const DESKTOP_PRESET_CARD_MIN_VP: number = 268;
+const DESKTOP_PRESET_GRID_GAP_VP: number = 12;
+const DESKTOP_PRESET_GRID_TWO_COL_VP: number = DESKTOP_PRESET_CARD_MIN_VP * 2 + DESKTOP_PRESET_GRID_GAP_VP;
 
 /** 设置页「预设」分区 */
 @Component
@@ -329,14 +333,14 @@ export struct SettingsPresets {
 
   @Builder
   private GuideAction(row: AgentPresetRow, usage: boolean) {
-    // WebUI `.helpButton`（AgentPresetSection.module.css:285-301）：12/18 tertiary、
-    // padding 5px 6px、min-height 28；`:hover` / `:focus-visible` 墨色转 label-primary，
-    // 且它是 ghost 按钮（Button.module.css `.ghost:hover`）叠加 interactive-bg-hover 底。
+    // WebUI PresetHelpButtons 调 Button ghost 未传 size ⇒ 默认 md 36px、Radius.M（`.helpButton`
+    // 的 28 只是 min-height，AgentPresetSection.module.css:285-301；12/18 tertiary、padding 5px 6px）。
+    // `:hover` / `:focus-visible` 墨色转 label-primary，ghost 叠加 interactive-bg-hover 底。
     // 自绘 wash 必须显式关掉系统 HoverEffect（见 docs/PITFALLS.md 20261214 hover 条）。
     Button(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'),
       { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key(this.guideActionId(row.id, usage)).id(this.guideActionId(row.id, usage)).fontSize(Fs.CAPTION)
-      .padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(28).borderRadius(Radius.S)
+      .padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(36).borderRadius(Radius.M)
       .fontColor(this.helpHoverKey === this.guideActionId(row.id, usage) ||
         this.helpFocusKey === this.guideActionId(row.id, usage) ?
         $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
@@ -373,7 +377,7 @@ export struct SettingsPresets {
             value: [DESKTOP_PRESET_GRID_TWO_COL_VP.toString() + 'vp'],
             reference: BreakpointsReference.ComponentSize
           },
-          gutter: { x: 12, y: 12 }
+          gutter: { x: DESKTOP_PRESET_GRID_GAP_VP, y: DESKTOP_PRESET_GRID_GAP_VP }
         }) {
           ForEach(this.desktopPresetRows(builtIn), (row: AgentPresetRow): void => {
             GridCol({ span: 1 }) {
@@ -487,8 +491,8 @@ export struct SettingsPresets {
           this.PresetCardDetails(p)
         }.key('desktopPresetMakeDefault-' + p.id).width('100%').height(LayoutPolicy.wrapContent)
           // WebUI `.cardMain`（AgentPresetSection.module.css:178-192）自带 14/16/12 内距，
-          // 卡片本身不再加第二层 padding。
-          .padding(0).borderRadius(Radius.XL)
+          // 卡片本身不再加第二层 padding；圆角只在上半 xl xl 0 0。
+          .padding(0).borderRadius({ topLeft: Radius.XL, topRight: Radius.XL })
           .backgroundColor(Color.Transparent)
           // WebUI `.cardMain` 是 appearance:none 的裸按钮，hover 只由卡片背景表达；
           // 不关掉 ArkUI Button 内建高亮，会和下面 8% 白的 hover 底叠成两层。
@@ -506,7 +510,9 @@ export struct SettingsPresets {
         this.PresetCardDetails(p)
       }
       // D-10：卡脚做成独立操作条（0.5 上边线 + padding 6/10 + 动作文字三级色；
-      // WebUI `AgentPresetSection.module.css:268-301` 的 .cardFoot：gap 2、border-top border-l2）。
+      // WebUI `.cardFoot`（AgentPresetSection.module.css:268-276）：padding 6/10、gap 2、
+      // 动作靠右并垂直居中；帮助钮实际 36 高（ghost 默认 md），故 Row 不写死高度、随子项自适应，
+      // 图标钮仍 28，底栏 padding 6/10 不变。
       Column() {
       Row({ space: 2 }) {
         if (!this.desktopViewer) {
@@ -598,7 +604,7 @@ export struct SettingsPresets {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
         }
       }
-      .width('100%')
+      .width('100%').alignItems(VerticalAlign.Center).justifyContent(FlexAlign.End)
       }
       .width('100%')
       .borderWidth({ top: DESKTOP_HAIRLINE_BORDER }).borderColor($r('app.color.desktop_hairline_l2'))
@@ -625,6 +631,8 @@ export struct SettingsPresets {
     .border({ width: DESKTOP_HAIRLINE_BORDER, color: p.broken !== undefined ? $r('app.color.desktop_state_error_primary') :
       p.isDefault ? '#ADB2B8' : $r('app.color.desktop_hairline_l4') }) // token-exempt: border-selected 无同名资源令牌（#ADB2B8，与 AppearanceOption 同档）
     .backgroundColor(this.presetCardFill(p))
+    // WebUI `.card`（AgentPresetSection.module.css:59）过渡 border-color / background .16s。
+    .animation({ duration: Dur.NORMAL, curve: Curve.Ease })
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => { this.presetHover(p.id, hovered); })
   }

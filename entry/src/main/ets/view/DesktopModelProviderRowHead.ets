@@ -91,9 +91,10 @@ export struct DesktopModelProviderRowHead {
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopModelProviderEdit-' + this.rowKey).height(28)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_primary'))
+              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontWeight(FontWeight.Normal).fontColor($r('app.color.desktop_surface_label_primary'))
               .enabled(this.editReady).opacity(this.editReady ? 1 : 0.4)
               .hoverEffect(HoverEffect.None).stateEffect(false)
+              // WebUI `.secondaryButton:hover` = interactive-bg-hover-solid。
               .backgroundColor(this.editReady && this.editHovered ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
               .onHover((hovered: boolean): void => { this.editHovered = hovered; })
               // WebUI `.secondaryButton`（ModelsSection.module.css:185-190）：0.5px border-l3。
@@ -107,12 +108,13 @@ export struct DesktopModelProviderRowHead {
               .key('desktopModelProviderRemove-' + this.rowKey).height(28).borderRadius(Radius.S)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .hoverEffect(HoverEffect.None).stateEffect(false).opacity(this.writable ? 1 : 0.4)
+              // WebUI `.dangerButton:hover` = interactive-bg-hover-danger。
               .backgroundColor(this.writable && this.removeHovered ? $r('app.color.desktop_surface_hover_danger') : Color.Transparent)
               .onHover((hovered: boolean): void => { this.removeHovered = hovered; })
               .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)
               // WebUI `.rowActions .dangerButton`（ModelsSection.module.css:204-219, 228-235）：
               // 12 号字、state-error-primary 墨色。
-              .fontColor($r('app.color.desktop_state_error_primary'))
+              .fontColor($r('app.color.desktop_state_error_primary')).fontWeight(FontWeight.Normal)
               .accessibilityText($r('app.string.desktop_model_provider_row_remove_named', this.providerName()))
               .enabled(this.writable).onClick((): void => { if (this.writable) { this.onRemove(); } })
           }

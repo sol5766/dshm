@@ -145,8 +145,13 @@ function sanitizeTs(source) {
 
 function makeConnection() {
   const conn = {};
+  const parseCounts = new Map();
+  conn.parseCounts = parseCounts;
   conn.isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   conn.parseJson = (s) => {
+    if (typeof s === 'string' && s.length > 0) {
+      parseCounts.set(s, (parseCounts.get(s) || 0) + 1);
+    }
     if (typeof s !== 'string' || s.length === 0) { return undefined; }
     try {
       const v = JSON.parse(s);
@@ -183,7 +188,7 @@ function loadCore(coordSrc, protocolSrc) {
   const coord = new Function(...CONN_NAMES, ...PROTO_NAMES,
     `${coordJs}\nreturn { ${COORD_NAMES.join(', ')} };`)(...CONN_NAMES.map((n) => conn[n]),
     ...PROTO_NAMES.map((n) => protocol[n]));
-  return { protocol, coord };
+  return { protocol, coord, parseCounts: conn.parseCounts };
 }
 
 const SURFACE_METHODS = ['settingsCompatProxyMethods', 'compatShadowChanged',
@@ -499,7 +504,7 @@ async function validate(src) {
 
 async function runFixtures(src, problems) {
   const push = (tag, msg) => problems.push(`${tag} ${msg}`);
-  const { coord, protocol } = loadCore(src.coordinator, src.protocol);
+  const { coord, protocol, parseCounts } = loadCore(src.coordinator, src.protocol);
 
   // 1) 默认常量
   if (coord.DESKTOP_COMPAT_SHADOW_ENABLED !== true) {
@@ -777,7 +782,8 @@ async function runFixtures(src, problems) {
   const envOf = (type, rev, extra) => JSON.stringify(Object.assign(
     { v: 1, type, surfaceId: SURFACE_ID, generation: gen1, rev, seq: rev }, extra || {}));
 
-  const treeOut = co.acceptPush(envOf('tree', 1, hostcoreTree(SURFACE_ID, gen1, 1)));
+  const treeRaw = envOf('tree', 1, hostcoreTree(SURFACE_ID, gen1, 1));
+  const treeOut = co.acceptPush(treeRaw);
   if (!treeOut.ok || !treeOut.mirrored || treeOut.tree.status !== 'ready' ||
     treeOut.tree.nodes.length !== 7 || co.shouldMirror() !== true) {
     push('[RUNTIME]', `hostcore ready tree 未成功接管（ok=${treeOut.ok} code=${treeOut.code} nodes=${treeOut.tree.nodes.length}）`);
@@ -795,10 +801,11 @@ async function runFixtures(src, problems) {
   }
 
   // patch：upsert sw1 + 移除 btn1，rev 2
-  const patchOut = co.acceptPush(envOf('patch', 2, {
+  const patchRaw = envOf('patch', 2, {
     upserts: [{ id: 'sw1', parentId: 'item-a', kind: 'switch', label: 'Enable', checked: false }],
     removedIds: ['btn1']
-  }));
+  });
+  const patchOut = co.acceptPush(patchRaw);
   if (!patchOut.ok || !patchOut.mirrored || patchOut.tree.nodes.length !== 6 || co.currentRev() !== 2) {
     push('[RUNTIME]', `patch 未正确应用（ok=${patchOut.ok} code=${patchOut.code} nodes=${patchOut.tree.nodes.length}）`);
   } else {
@@ -809,9 +816,16 @@ async function runFixtures(src, problems) {
   }
 
   // ack
-  const ackOut = co.acceptPush(envOf('ack', 2, { accepted: true }));
+  const ackRaw = envOf('ack', 2, { accepted: true });
+  const ackOut = co.acceptPush(ackRaw);
   if (!ackOut.ok || ackOut.code !== 'ack' || !co.stats().lastAck || co.stats().lastAck.accepted !== true) {
     push('[RUNTIME]', 'ack 推送未记录到统计');
+  }
+  for (const [name, raw] of [['tree', treeRaw], ['patch', patchRaw], ['ack', ackRaw]]) {
+    const parsedTimes = parseCounts.get(raw) || 0;
+    if (parsedTimes !== 1) {
+      push('[RUNTIME]', `有效 ${name} 回放外层 raw 应仅解析一次（实际 ${parsedTimes}）`);
+    }
   }
 
   // 旧世代 / 旧 rev 迟到推送：丢弃且不破坏当前镜像

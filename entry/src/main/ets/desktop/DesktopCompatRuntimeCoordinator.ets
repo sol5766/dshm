@@ -123,11 +123,20 @@ export interface DesktopCompatEnvelope {
   seq: number;
 }
 
+interface DesktopCompatEnvelopeParsedHolder {
+  parsed: Object | undefined;
+}
+
 /**
  * 校验 hostcore 推送信封（限长 + JSON 解析 + 白名单类型 + 数值边界）。
  * 这里只做浅层信封检查；`tree/patch` 的深度校验交给 compatParseTree / compatParsePatch。
  */
 export function desktopCompatEnvelopeCheck(raw: string): DesktopCompatEnvelope {
+  const holder: DesktopCompatEnvelopeParsedHolder = { parsed: undefined };
+  return desktopCompatEnvelopeCheckInternal(raw, holder);
+}
+
+function desktopCompatEnvelopeCheckInternal(raw: string, holder: DesktopCompatEnvelopeParsedHolder): DesktopCompatEnvelope {
   const bad = (code: string): DesktopCompatEnvelope => {
     return { ok: false, code: code, type: '', surfaceId: '', generation: 0, rev: 0, seq: 0 };
   };
@@ -135,6 +144,7 @@ export function desktopCompatEnvelopeCheck(raw: string): DesktopCompatEnvelope {
   if (raw.length > DESKTOP_COMPAT_MAX_PUSH_CHARS) { return bad('push-too-large'); }
   const parsed: Object | undefined = parseJson(raw);
   if (parsed === undefined || !isRecord(parsed)) { return bad('invalid-json'); }
+  holder.parsed = parsed;
   const v: number | undefined = getNumber(parsed, 'v');
   if (v !== COMPAT_UI_PROTOCOL_VERSION) { return bad('unsupported-version'); }
   const type: string | undefined = getString(parsed, 'type');
@@ -640,13 +650,14 @@ export class DesktopCompatRuntimeCoordinator {
       this.dropCount += 1;
       return this.outcome(false, 'inactive', false);
     }
-    const env: DesktopCompatEnvelope = desktopCompatEnvelopeCheck(raw);
+    const holder: DesktopCompatEnvelopeParsedHolder = { parsed: undefined };
+    const env: DesktopCompatEnvelope = desktopCompatEnvelopeCheckInternal(raw, holder);
     if (!env.ok) { return this.fallback(`bad-push:${env.code}`); }
     if (env.surfaceId !== this.surfaceId || env.generation !== this.generation) {
       this.dropCount += 1;
       return this.outcome(false, 'stale-envelope', false);
     }
-    const parsed: Object | undefined = parseJson(raw);
+    const parsed: Object | undefined = holder.parsed;
     if (parsed === undefined || !isRecord(parsed)) { return this.fallback('bad-push:parse'); }
     if (env.type === 'ack') {
       const accepted: boolean = getBoolean(parsed, 'accepted') === true;

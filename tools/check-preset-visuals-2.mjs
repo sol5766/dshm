@@ -113,9 +113,10 @@ function judge(root) {
       expectMatch(t, rel, /if \(p\.isDefault\) \{/, 'isDefault 语义保留', problems);
       expectMatch(t, rel, /if \(!this\.desktopViewer \|\| !p\.isDefault\) \{/, '旧列表双标签分支条件保留', problems);
       // 帮助钮 hover / focus（`.helpButton` + ghost hover）。
+      // 两个帮助动作共用 GuideAction：WebUI Button 未传 size 默认 md 36px、Radius.M，`.helpButton` 的 28 是 min-height。
       expectMatch(t, rel,
-        /\.fontSize\(Fs\.CAPTION\)[\s\S]{0,80}?\.padding\(\{ left: 6, right: 6, top: 5, bottom: 5 \}\)\.height\(28\)\.borderRadius\(Radius\.S\)/,
-        '帮助钮 12 号 / 6-5 内距 / 28 高 / radius-sm（`.helpButton`）', problems);
+        /\.fontSize\(Fs\.CAPTION\)[\s\S]{0,80}?\.padding\(\{ left: 6, right: 6, top: 5, bottom: 5 \}\)\.height\(36\)\.borderRadius\(Radius\.M\)/,
+        '帮助钮 12 号 / 6-5 内距 / 36 高（Button 默认 md）/ radius-md（Radius.M，`.helpButton` 的 28 是 min-height）', problems);
       expectMatch(t, rel,
         /\.fontColor\(this\.helpHoverKey === this\.guideActionId\(row\.id, usage\) \|\|[\s\S]{0,160}?\$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
         '帮助钮 hover/focus 墨色 tertiary→primary（`.helpButton:hover` / `:focus-visible`）', problems);
@@ -259,6 +260,8 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace(/\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/, ".border({ width: 1, color: $r('app.color.desktop_hairline_l4') })") },
     { name: 'outline Tag 字号回 12', fileKey: 'presets',
       mutate: (s) => s.replace(/(desktop_settings_presets_custom_badge'\)\)\)\s*\n\s+\.fontSize\(Fs\.)MICRO(\))/, '$1CAPTION$2') },
+    { name: '帮助钮高度/圆角回 28/Radius.S', fileKey: 'presets',
+      mutate: (s) => s.replace('.padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(36).borderRadius(Radius.M)', '.padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(28).borderRadius(Radius.S)') },
     { name: '帮助钮 hover 底丢失', fileKey: 'presets',
       mutate: (s) => s.replace(/this\.helpHoverKey === this\.guideActionId\(row\.id, usage\) \?\s*\n\s+\$r\('app\.color\.desktop_surface_hover'\)/, "false ?\n        $r('app.color.desktop_surface_hover')") },
     { name: '帮助钮残留 HoverEffect.Auto', fileKey: 'presets',
