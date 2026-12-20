@@ -1031,6 +1031,7 @@ export struct DesktopConversationPane {
   private inputRightNativeY: number = 0;
   private inputRightNativeWidth: number = 0;
   private inputRightNativeHeight: number = 0;
+  private inputRightNativeSession: string = '';
   /** 右槽一次性动作令牌的签发状态：与输入覆盖层捕获同构，提交时必须逐项相等。 */
   private inputRightCaptureJson: string = '';
   private inputRightCaptureSession: string = '';
@@ -1050,6 +1051,7 @@ export struct DesktopConversationPane {
   private inputLeftNativeY: number = 0;
   private inputLeftNativeWidth: number = 0;
   private inputLeftNativeHeight: number = 0;
+  private inputLeftNativeSession: string = '';
   private readonly composerSystemMaterial = composerMaterial();
   private readonly composerBarModifier: CommonModifier = new CommonModifier();
   private readonly composerAddMaterial = composerButtonMaterial($r('app.color.composer_selector_fill'));
@@ -1169,6 +1171,9 @@ export struct DesktopConversationPane {
   @State private liveBlocks: DesktopLiveAssistantBlock[] = [];
   @State private expandedLiveReasoning: number[] = [];
   private liveBlockSource?: DesktopLiveAssistantBlock[];
+  private liveBlockCacheSource?: DesktopLiveAssistantBlock[];
+  private liveBlockCache: Map<number, DesktopLiveAssistantBlock> =
+    new Map<number, DesktopLiveAssistantBlock>();
   private liveAttemptId: string = '';
   private pendingLiveRetention?: DesktopPendingLiveRetention = undefined;
   private transcriptCellCache: WeakMap<DesktopTranscriptRow, DesktopTranscriptCellCache> =
@@ -1524,6 +1529,7 @@ export struct DesktopConversationPane {
     if (!sameSession || !this.userNodeProbeAvailable()) { this.resetNodeLaneSlots(); }
     if (!sameSession) {
       this.announcedComposerNotice = '';
+      this.resetInputRightPlaceholder();
       this.inputOverlayNativeRevision++;
       this.inputOverlayCaptureJson = '';
       this.inputOverlaySelectionStart = -1;
@@ -1629,6 +1635,8 @@ export struct DesktopConversationPane {
     if (liveChanged || !sameSession) {
       this.liveBlockSource = live?.blocks;
       this.liveBlocks = live?.blocks ?? [];
+      this.liveBlockCacheSource = undefined;
+      this.liveBlockCache.clear();
     }
     const echoes = this.snapshot?.submissionEchoes;
     const newSubmission = sameSession && this.submissionEchoes !== echoes &&
@@ -1748,6 +1756,8 @@ export struct DesktopConversationPane {
     if (liveChanged) {
       this.liveBlockSource = live?.blocks;
       this.liveBlocks = live?.blocks ?? [];
+      this.liveBlockCacheSource = undefined;
+      this.liveBlockCache.clear();
     }
     this.refreshMessageReveal();
     if (!liveChanged && partial === this.partial && preparing === this.preparing) { return; }
@@ -3878,6 +3888,20 @@ export struct DesktopConversationPane {
   /** 覆盖层不在时撤销侧槽预留位：没有页面内容就不该在原生输入区留一块点不到的空白。 */
   private resetInputRightPlaceholder(): void {
     this.inputRightCaptureJson = '';
+    this.inputRightCaptureSession = '';
+    this.inputRightCaptureHost = undefined;
+    this.inputRightCaptureDraft = EMPTY_DESKTOP_DRAFT;
+    this.inputRightCaptureRevision = -1;
+    this.inputRightNativeX = 0;
+    this.inputRightNativeY = 0;
+    this.inputRightNativeWidth = 0;
+    this.inputRightNativeHeight = 0;
+    this.inputRightNativeSession = '';
+    this.inputLeftNativeX = 0;
+    this.inputLeftNativeY = 0;
+    this.inputLeftNativeWidth = 0;
+    this.inputLeftNativeHeight = 0;
+    this.inputLeftNativeSession = '';
     if (this.inputRightWidth !== 0 || this.inputRightAnchor.length !== 0) {
       this.inputRightWidth = 0;
       this.inputRightAnchor = '';
@@ -4140,6 +4164,11 @@ export struct DesktopConversationPane {
 
   /** 预留位矩形：与输入卡锚点同一算法（减视口原点），无效时推空串让页面收回右槽内容。 */
   private updateInputRightAnchor(): void {
+    if (this.inputRightNativeSession.length === 0 || this.inputRightNativeSession !== this.sessionId ||
+      this.snapshot?.sessionId !== this.inputRightNativeSession) {
+      this.inputRightAnchor = '';
+      return;
+    }
     const x: number = this.inputRightNativeX - this.inputOverlayViewportX;
     const y: number = this.inputRightNativeY - this.inputOverlayViewportY;
     if (this.inputRightWidth <= 0 || this.inputRightNativeWidth <= 0 || this.inputRightNativeHeight <= 0 ||
@@ -4153,6 +4182,11 @@ export struct DesktopConversationPane {
 
   /** 左槽预留位在页面坐标里的矩形（与右槽同一换算：原生全局位置减覆盖层视口原点）。 */
   private updateInputLeftAnchor(): void {
+    if (this.inputLeftNativeSession.length === 0 || this.inputLeftNativeSession !== this.sessionId ||
+      this.snapshot?.sessionId !== this.inputLeftNativeSession) {
+      this.inputLeftAnchor = '';
+      return;
+    }
     const x: number = this.inputLeftNativeX - this.inputOverlayViewportX;
     const y: number = this.inputLeftNativeY - this.inputOverlayViewportY;
     if (this.inputLeftWidth <= 0 || this.inputLeftNativeWidth <= 0 || this.inputLeftNativeHeight <= 0 ||
@@ -6245,12 +6279,27 @@ export struct DesktopConversationPane {
     }
   }
 
+  private liveBlockByIndex(index: number): DesktopLiveAssistantBlock | undefined {
+    const blocks: DesktopLiveAssistantBlock[] = this.liveBlocks;
+    if (this.liveBlockCacheSource !== blocks) {
+      this.liveBlockCacheSource = blocks;
+      this.liveBlockCache.clear();
+      for (let i = 0; i < blocks.length; i++) {
+        const block: DesktopLiveAssistantBlock = blocks[i];
+        if (!this.liveBlockCache.has(block.index)) {
+          this.liveBlockCache.set(block.index, block);
+        }
+      }
+    }
+    return this.liveBlockCache.get(index);
+  }
+
   private liveBlockText(index: number): string {
-    return this.liveBlocks.find((block: DesktopLiveAssistantBlock): boolean => block.index === index)?.text ?? '';
+    return this.liveBlockByIndex(index)?.text ?? '';
   }
 
   private liveBlockRunning(index: number): boolean {
-    return this.liveBlocks.find((block: DesktopLiveAssistantBlock): boolean => block.index === index)?.running ?? false;
+    return this.liveBlockByIndex(index)?.running ?? false;
   }
 
   /**
@@ -6902,6 +6951,10 @@ export struct DesktopConversationPane {
     return !this.promptSending() && this.primaryDisabled();
   }
 
+  private stopHovered(): boolean {
+    return this.hoverPointer && this.hoveredControl === 'composerStop' && !this.stopping;
+  }
+
   /**
    * 受控 hover 铺底的唯一状态写入点：同一时刻只有一个控件带底。
    *
@@ -6931,6 +6984,7 @@ export struct DesktopConversationPane {
       // 亮色 #F1F3F5、暗色 #353638 —— 暗色与 selector 底同值，所以 WebUI 在暗色下也没有可见变化。
       // 系统 Highlight 是灰档，两套主题都不等于这个值，改成受控实色铺底（2026-12-14）。
       .hoverEffect(HoverEffect.None)
+      .stateEffect(false)
       .backgroundColor(inTabBar && this.composerAddMaterial !== undefined ?
         Color.Transparent : (this.hoverPointer && this.hoveredControl === 'composerAdd' && this.composerCommandsAvailable() ?
           $r('app.color.desktop_surface_hover_solid') : $r('app.color.composer_selector_fill')))
@@ -6978,6 +7032,7 @@ export struct DesktopConversationPane {
           // 权限药丸的 hover 在 WebUI 是半透明 `interactive-bg-hover`
           // （PermissionSelect.module.css:23-27 `.trigger:hover`），触发器本体底色透明。
           .hoverEffect(HoverEffect.None)
+          .stateEffect(false)
           .backgroundColor(this.hoverPointer && this.hoveredControl === 'composerPermission' && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => { this.controlHover('composerPermission', hovered); })
@@ -7021,16 +7076,20 @@ export struct DesktopConversationPane {
       }, (owner: string): string => owner)
       // 左侧插件控件（`conversation.input.left`）的原生预留位：原版把它排在权限 / 计划药丸之后，
       // 也就是 leading 组的末尾。宽度为 0 时整块不出现，输入区外观与没有该插槽时逐像素一致。
-      if (this.inputLeftWidth > 0) {
-        Row().key('desktopComposerInputLeft').width(this.inputLeftWidth).height(28)
-          .onAreaChange((_previous: Area, area: Area): void => {
-            this.inputLeftNativeX = Number(area.globalPosition.x);
-            this.inputLeftNativeY = Number(area.globalPosition.y);
-            this.inputLeftNativeWidth = Number(area.width);
-            this.inputLeftNativeHeight = Number(area.height);
-            this.updateInputLeftAnchor();
-          })
-      }
+      ForEach([this.sessionId], (owner: string): void => {
+        if (this.inputLeftWidth > 0) {
+          Row().key('desktopComposerInputLeft').width(this.inputLeftWidth).height(28)
+            .onAreaChange((_previous: Area, area: Area): void => {
+              if (owner !== this.sessionId || this.snapshot?.sessionId !== owner) { return; }
+              this.inputLeftNativeX = Number(area.globalPosition.x);
+              this.inputLeftNativeY = Number(area.globalPosition.y);
+              this.inputLeftNativeWidth = Number(area.width);
+              this.inputLeftNativeHeight = Number(area.height);
+              this.inputLeftNativeSession = owner;
+              this.updateInputLeftAnchor();
+            })
+        }
+      }, (owner: string): string => owner)
     }.width(this.composerLeadingWidth()).flexShrink(0)
   }
 
@@ -7211,16 +7270,20 @@ export struct DesktopConversationPane {
           // 右侧插件控件（`conversation.input.right`）的原生预留位，排在模型药丸之前，
           // 也就是页面右槽内容的默认落点（原版在原生发送键左侧）。宽度为 0 时整块不出现，
           // 输入区外观与没有该插槽时逐像素一致。
-          if (this.inputRightWidth > 0) {
-            Row().key('desktopComposerInputRight').width(this.inputRightWidth).height(28)
-              .onAreaChange((_previous: Area, area: Area): void => {
-                this.inputRightNativeX = Number(area.globalPosition.x);
-                this.inputRightNativeY = Number(area.globalPosition.y);
-                this.inputRightNativeWidth = Number(area.width);
-                this.inputRightNativeHeight = Number(area.height);
-                this.updateInputRightAnchor();
-              })
-          }
+          ForEach([this.sessionId], (owner: string): void => {
+            if (this.inputRightWidth > 0) {
+              Row().key('desktopComposerInputRight').width(this.inputRightWidth).height(28)
+                .onAreaChange((_previous: Area, area: Area): void => {
+                  if (owner !== this.sessionId || this.snapshot?.sessionId !== owner) { return; }
+                  this.inputRightNativeX = Number(area.globalPosition.x);
+                  this.inputRightNativeY = Number(area.globalPosition.y);
+                  this.inputRightNativeWidth = Number(area.width);
+                  this.inputRightNativeHeight = Number(area.height);
+                  this.inputRightNativeSession = owner;
+                  this.updateInputRightAnchor();
+                })
+            }
+          }, (owner: string): string => owner)
           Row() {
             DesktopModelPicker({ sessionId: this.snapshot?.sessionId ?? '', catalog: this.snapshot?.modelCatalog,
               selection: this.snapshot?.selection, loading: this.snapshot?.modelsLoading === true,
@@ -7260,8 +7323,19 @@ export struct DesktopConversationPane {
               if (this.composerShowsStop()) {
                 Button({ type: ButtonType.Circle }) {
                   Image($r('app.media.dsh_composer_stop')).width(16).height(16).draggable(false).accessibilityLevel('no')
+                    .colorFilter($r('sys.color.font_on_primary'))
                 }.key('desktopComposerStop').width(32).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
-                  .backgroundColor($r('app.color.desktop_state_business_primary'))
+                  // InputBar.module.css .primary：停止钮与发送钮共用品牌底色、button-info-hover 与 100ms 过渡。
+                  .hoverEffect(HoverEffect.None)
+                  .stateEffect(false)
+                  .backgroundColor(inTabBar && this.composerSendMaterial !== undefined && !this.stopping ? Color.Transparent :
+                    (this.stopHovered() ? $r('app.color.desktop_composer_submit_hover') :
+                      $r('app.color.desktop_state_business_primary')))
+                  .animation({ duration: motionDuration(100, this.getUIContext().getHostContext()), curve: Curve.Ease })
+                  .onHover((hovered: boolean): void => { this.controlHover('composerStop', hovered); })
+                  .systemMaterial(inTabBar && !this.stopping ?
+                    (this.stopHovered() && this.composerSendMaterialHover !== undefined ?
+                      this.composerSendMaterialHover : this.composerSendMaterial) : undefined)
                   .enabled(!this.stopping).accessibilityText($r('app.string.desktop_chat_stop'))
                   .onClick((): void => { this.stopFromComposer(); })
               }
@@ -7271,6 +7345,7 @@ export struct DesktopConversationPane {
                     LoadingProgress().width(16).height(16).color(Color.White).accessibilityLevel('no')
                   } else if (this.canContinue()) {
                     Image($r('app.media.dsh_composer_continue')).width(24).height(24).draggable(false).accessibilityLevel('no')
+                      .colorFilter($r('sys.color.font_on_primary'))
                   } else {
                     Image(this.primaryStops() ? $r('app.media.dsh_composer_stop') : $r('app.media.dsh_composer_send'))
                       .width(16).height(16).draggable(false).accessibilityLevel('no')
@@ -7285,6 +7360,7 @@ export struct DesktopConversationPane {
                 .backgroundColor(inTabBar && this.composerSendMaterial !== undefined && !this.primaryShowsDisabledStyle() ? Color.Transparent :
                   (this.primaryHovered() ?
                     $r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')))
+                .animation({ duration: motionDuration(100, this.getUIContext().getHostContext()), curve: Curve.Ease })
                 .stateEffect(false) // ArkUI 已对禁用 Button 整体降透明度，避免二次淡化。
                 .onHover((hovered: boolean): void => { this.controlHover('composerSubmit', hovered); })
                 .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ?

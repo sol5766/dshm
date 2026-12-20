@@ -230,6 +230,26 @@ function dshmSideMeta(side) {
   return null;
 }
 
+/**
+ * 按真实会话 id 找**唯一**的标记节点：静态选择器取全部候选，再逐个精确比对属性值。
+ * sessionId 永不拼进选择器（防 CSS 注入）；0 个、重复同名或非字符串 / 空串一律按缺失处理
+ * （fail closed），旧会话残留节点因此不会串用到当前会话。
+ */
+function dshmUniqueSessionNode(root, attr, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+  if (root === null || root === undefined || typeof root.querySelectorAll !== 'function') return null;
+  let matched = null;
+  const nodes = root.querySelectorAll('[' + attr + ']');
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node === null || node === undefined || typeof node.getAttribute !== 'function') continue;
+    if (node.getAttribute(attr) !== sessionId) continue;
+    if (matched !== null) return null;
+    matched = node;
+  }
+  return matched;
+}
+
 /** 原生写入的侧槽预留矩形；0 / 缺失 / 越界一律视为“不预留空间”（fail closed）。 */
 function dshmSideAnchor(side) {
   const meta = dshmSideMeta(side);
@@ -271,14 +291,14 @@ function dshmRightVisibility(element, value) {
  * @param side - `right` / `left`。
  * @returns `{width, height, visible}`（内容实测值）；容器缺失时 `null`。
  */
-function dshmApplySideLayout(side) {
+function dshmApplySideLayout(side, sessionId) {
   const meta = dshmSideMeta(side);
   if (meta === null) return null;
   try {
-    const container = document.querySelector('[' + meta.attr + ']');
+    const container = dshmUniqueSessionNode(document, meta.attr, sessionId);
     if (container === null) return null;
     const card = container.parentElement;
-    const content = container.querySelector('[' + meta.content + ']');
+    const content = dshmUniqueSessionNode(container, meta.content, sessionId);
     if (card === null || content === null) return null;
     const measured = content.getBoundingClientRect();
     const width = Number.isFinite(measured.width) ? Math.max(0, measured.width) : 0;
@@ -309,7 +329,7 @@ function dshmApplySideLayout(side) {
 }
 
 /** 右槽落位（保留旧名）。 */
-function dshmApplyRightLayout() { return dshmApplySideLayout('right'); }
+function dshmApplyRightLayout(sessionId) { return dshmApplySideLayout('right', sessionId); }
 
 /** 右槽最近一次渲染/运行错误（诊断用；空串 = 没有捕获到）。 */
 const dshmRightErrors = { text: '' };
@@ -345,12 +365,12 @@ function dshmMakeRightBoundary(reactModule) {
 }
 
 /** 快照里的单个侧槽：内容实测尺寸（现测）+ 该槽内交互控件矩形（id 带 `<side>-` 前缀）。 */
-function dshmSideSnapshot(side) {
+function dshmSideSnapshot(side, sessionId) {
   const meta = dshmSideMeta(side);
   if (meta === null) return { width: 0, height: 0, controls: [] };
   try {
-    const layout = dshmApplySideLayout(side);
-    const container = document.querySelector('[' + meta.attr + ']');
+    const layout = dshmApplySideLayout(side, sessionId);
+    const container = dshmUniqueSessionNode(document, meta.attr, sessionId);
     if (container === null) return { width: 0, height: 0, controls: [] };
     const controls = [];
     const items = container.querySelectorAll('button,a,input,select,textarea,[role="button"],[tabindex]:not([tabindex="-1"])');
@@ -376,10 +396,10 @@ function dshmSideSnapshot(side) {
 }
 
 /** 快照里的 `right`（保留旧名：注入的页面代码与自检都按这个入口读）。 */
-function dshmRightSnapshot() { return dshmSideSnapshot('right'); }
+function dshmRightSnapshot(sessionId) { return dshmSideSnapshot('right', sessionId); }
 
 /** 快照里的 `left`。 */
-function dshmLeftSnapshot() { return dshmSideSnapshot('left'); }
+function dshmLeftSnapshot(sessionId) { return dshmSideSnapshot('left', sessionId); }
 
 /** 右槽指针按下时刻（仅记录 `isTrusted` 的真实指针）。 */
 const dshmRightPress = { at: 0 };
@@ -406,7 +426,7 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
     mode: 'input-overlay',
     sessionId,
     snapshot() {
-      const root = document.querySelector('[data-dshm-native-input-overlay]');
+      const root = dshmUniqueSessionNode(document, 'data-dshm-native-input-overlay', sessionId);
       if (root === null) {
         return {
           sessionId, ready: false, error: 'input-overlay-missing', rootRect: null, controls: [], portals: [],
@@ -415,8 +435,14 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
       }
       dshmHideUnownedCardChildren(root);
       const rootRect = root.getBoundingClientRect();
-      const rightRoot = document.querySelector('[data-dshm-native-input-right]');
-      const leftRoot = document.querySelector('[data-dshm-native-input-left]');
+      const sideRoots = [];
+      for (let sideIndex = 0; sideIndex < INPUT_SIDES.length; sideIndex++) {
+        const sideNodes = document.querySelectorAll('[' + INPUT_SIDES[sideIndex].attr + ']');
+        for (let sideNodeIndex = 0; sideNodeIndex < sideNodes.length; sideNodeIndex++) {
+          const sideNode = sideNodes[sideNodeIndex];
+          if (sideNode !== null && sideNode !== undefined) sideRoots.push(sideNode);
+        }
+      }
       const portals = [];
       const bodyChildren = document.body === null ? [] : document.body.children;
       const appRoot = document.getElementById('root');
@@ -449,8 +475,14 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
         for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
           const item = items[itemIndex];
           // 侧槽控件走 `<side>.controls`：混进 controls 会让原生误判“浮层插件在场”。
-          if (rightRoot !== null && rightRoot.contains(item)) continue;
-          if (leftRoot !== null && leftRoot.contains(item)) continue;
+          let inSideRoot = false;
+          for (let sideIndex = 0; sideIndex < sideRoots.length; sideIndex++) {
+            if (typeof sideRoots[sideIndex].contains === 'function' && sideRoots[sideIndex].contains(item)) {
+              inSideRoot = true;
+              break;
+            }
+          }
+          if (inSideRoot) continue;
           const rect = item.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0) continue;
           controls.push({
@@ -485,12 +517,12 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
             rect: { x: left, y: top, width: right - left, height: bottom - top }
           };
         }),
-        right: dshmRightSnapshot(),
-        left: dshmLeftSnapshot()
+        right: dshmRightSnapshot(sessionId),
+        left: dshmLeftSnapshot(sessionId)
       };
     },
     setAnchor(anchor) {
-      const root = document.querySelector('[data-dshm-native-input-overlay]');
+      const root = dshmUniqueSessionNode(document, 'data-dshm-native-input-overlay', sessionId);
       if (root === null || anchor === null || typeof anchor !== 'object'
         || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)
         || !Number.isFinite(anchor.width) || !Number.isFinite(anchor.height)
@@ -502,14 +534,14 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
       // 原生写全局后再转发到这里；非法值直接拒绝（隐藏态由全局缺失/0 宽天然达成）。
       if (anchor !== null && (typeof anchor !== 'object'
         || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y))) return false;
-      dshmApplySideLayout('right');
+      dshmApplySideLayout('right', sessionId);
       return true;
     },
     setLeftAnchor(anchor) {
       // 与右槽同口径：只重排左槽，不碰右槽，也不改浮层根矩形。
       if (anchor !== null && (typeof anchor !== 'object'
         || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y))) return false;
-      dshmApplySideLayout('left');
+      dshmApplySideLayout('left', sessionId);
       return true;
     }
   }), [sessionId]);
@@ -540,9 +572,13 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
       if (globalThis.__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_CLIENT__ === binding) {
         delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_CLIENT__;
       }
-      const tag = `[data-dshm-native-input-overlay-portal="${sessionId}"]`;
-      for (const portal of document.querySelectorAll(tag)) {
-        portal.removeAttribute('data-dshm-native-input-overlay-portal');
+      const portalNodes = document.querySelectorAll('[data-dshm-native-input-overlay-portal]');
+      for (let portalIndex = 0; portalIndex < portalNodes.length; portalIndex++) {
+        const portal = portalNodes[portalIndex];
+        if (portal !== null && portal !== undefined && typeof portal.getAttribute === 'function'
+          && portal.getAttribute('data-dshm-native-input-overlay-portal') === sessionId) {
+          portal.removeAttribute('data-dshm-native-input-overlay-portal');
+        }
       }
     };
   }, [enabled, binding]);
@@ -716,6 +752,7 @@ export function nativePluginInputOverlaySource(source) {
     dshmSetViewportRect.toString(),
     dshmSetViewportPosition.toString(),
     dshmSideMeta.toString(),
+    dshmUniqueSessionNode.toString(),
     dshmSideAnchor.toString(),
     dshmRightAnchor.toString(),
     dshmLeftAnchor.toString(),
@@ -818,8 +855,14 @@ function selfTest() {
   assert.match(patched, /'data-dshm-native-input-right': sessionId/);
   assert.match(patched, /'data-dshm-native-input-right-content': sessionId/);
   assert.match(patched, /onPointerDownCapture: dshmNoteRightPointerDown/);
-  assert.match(patched, /right: dshmRightSnapshot\(\)/);
-  assert.match(patched, /left: dshmLeftSnapshot\(\)/);
+  assert.match(patched, /right: dshmRightSnapshot\(sessionId\)/);
+  assert.match(patched, /left: dshmLeftSnapshot\(sessionId\)/);
+  // 会话查找：静态 querySelectorAll + 逐节点精确比对属性，旧节点/动态选择器都不允许回归。
+  assert.match(patched, /function dshmUniqueSessionNode\(root, attr, sessionId\)/);
+  assert.ok(patched.includes("dshmUniqueSessionNode(document, 'data-dshm-native-input-overlay', sessionId)"));
+  assert.ok(patched.includes("querySelectorAll('[data-dshm-native-input-overlay-portal]')"));
+  assert.doesNotMatch(patched, /document\.querySelector\('\[data-dshm-native-input-(overlay|right|left)\]'\)/);
+  assert.equal(patched.includes('querySelectorAll(`[data-dshm-native-input-overlay-portal="${sessionId}"]`)'), false);
   // 左槽：同一个浮层里再挂一个容器，stock 左槽在 input-overlay 模式下同样让位。
   assert.ok(patched.includes(LEFT_SLOT_PATCH));
   assert.ok(LEFT_SLOT_PATCH.includes('__DSHM_NATIVE_PLUGIN_SURFACE_MODE__===`input-overlay`'));
@@ -915,29 +958,56 @@ function selfTest() {
   assert.equal(dshmRightAnchor(), null);
   // 隐藏态 / 上屏态的落位：同一个元素只换样式，宽度必须保持可测量。
   const originalDocument = globalThis.document;
-  const rightStyle = {
+  const SESSION = 'session-a';
+  const CONTROL_SELECTOR = 'button,a,input,select,textarea,[role="button"],[tabindex]:not([tabindex="-1"])';
+  const makeSideStyle = () => ({
     getPropertyValue(name) { return this[name] === undefined ? '' : this[name]; },
     getPropertyPriority(name) { return this[name + 'Priority'] === undefined ? '' : this[name + 'Priority']; },
     setProperty(name, value, priority) { this[name] = value; this[name + 'Priority'] = priority; }
+  });
+  const makeSideNode = (attr, contentAttr, session) => {
+    const content = {
+      getAttribute: name => name === contentAttr ? session : null,
+      getBoundingClientRect: () => ({ width: 84, height: 28 })
+    };
+    return {
+      style: makeSideStyle(),
+      getAttribute: name => name === attr ? session : null,
+      parentElement: { getBoundingClientRect: () => ({ left: 100, top: 400, width: 200, height: 60 }) },
+      querySelectorAll: selector => selector === '[' + contentAttr + ']' ? [content]
+        : selector === CONTROL_SELECTOR ? [] : []
+    };
   };
-  const rightContainer = {
-    style: rightStyle,
-    parentElement: { getBoundingClientRect: () => ({ left: 100, top: 400, width: 200, height: 60 }) },
-    querySelector: () => ({ getBoundingClientRect: () => ({ width: 84, height: 28 }) }),
-    querySelectorAll: () => []
+  const rightContainer = makeSideNode('data-dshm-native-input-right', 'data-dshm-native-input-right-content', SESSION);
+  const leftContainer = makeSideNode('data-dshm-native-input-left', 'data-dshm-native-input-left-content', SESSION);
+  const staleRight = makeSideNode('data-dshm-native-input-right', 'data-dshm-native-input-right-content', 'session-old');
+  const staleLeft = makeSideNode('data-dshm-native-input-left', 'data-dshm-native-input-left-content', 'session-old');
+  const duplicateRight = makeSideNode('data-dshm-native-input-right', 'data-dshm-native-input-right-content', SESSION);
+  const rightStyle = rightContainer.style;
+  const leftStyle = leftContainer.style;
+  let rightNodes = [staleRight, rightContainer];
+  let leftNodes = [staleLeft, leftContainer];
+  const sideSelectors = [];
+  globalThis.document = {
+    querySelectorAll(selector) {
+      sideSelectors.push(selector);
+      if (selector === '[data-dshm-native-input-right]') return rightNodes;
+      if (selector === '[data-dshm-native-input-left]') return leftNodes;
+      return [];
+    }
   };
-  globalThis.document = { querySelector: () => rightContainer };
   delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__;
-  const hiddenLayout = dshmApplyRightLayout();
+  const hiddenLayout = dshmApplyRightLayout(SESSION);
   assert.equal(hiddenLayout.visible, false);
   assert.equal(hiddenLayout.width, 84);
   assert.equal(rightStyle.width, 'auto');
   assert.equal(rightStyle.visibility, 'hidden');
   assert.equal(rightStyle.visibilityPriority, 'important');
+  assert.equal(staleRight.style.visibility, undefined, 'stale session side node must never be laid out');
   globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__ = { x: 120, y: 420, width: 80, height: 40 };
-  assert.equal(dshmApplyRightLayout().visible, false, 'reserved width below content+padding must stay hidden');
+  assert.equal(dshmApplyRightLayout(SESSION).visible, false, 'reserved width below content+padding must stay hidden');
   globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__ = { x: 120, y: 420, width: 200, height: 40 };
-  const shownLayout = dshmApplyRightLayout();
+  const shownLayout = dshmApplyRightLayout(SESSION);
   assert.equal(shownLayout.visible, true);
   assert.equal(rightStyle.left, '20px');
   assert.equal(rightStyle.top, '20px');
@@ -945,6 +1015,17 @@ function selfTest() {
   assert.equal(rightStyle.height, '40px');
   assert.equal(rightStyle.visibility, 'visible');
   delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__;
+  // 旧会话残留不串用：只剩旧节点 / 同一会话重复节点 / 缺会话 id 时一律 fail closed。
+  rightNodes = [staleRight];
+  assert.equal(dshmApplySideLayout('right', SESSION), null, 'stale side node must not be reused');
+  assert.equal(dshmSideSnapshot('right', SESSION).width, 0, 'stale side snapshot must measure zero');
+  rightNodes = [rightContainer, duplicateRight];
+  assert.equal(dshmApplySideLayout('right', SESSION), null, 'duplicate same-session nodes must fail closed');
+  assert.equal(dshmRightSnapshot(SESSION).width, 0, 'ambiguous side snapshot must measure zero');
+  rightNodes = [rightContainer];
+  assert.equal(dshmApplySideLayout('right', ''), null, 'empty session id must not match');
+  assert.equal(dshmApplySideLayout('right', 'x"]'), null, 'session id is never interpolated into selectors');
+  rightNodes = [staleRight, rightContainer];
   // 左槽：同一套校验与落位（贴左、padding 取左内边距），只换预留矩形的全局名。
   const originalLeftAnchor = globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__;
   globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 40, y: 420, width: 120, height: 40 };
@@ -954,17 +1035,21 @@ function selfTest() {
   globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: Number.NaN, y: 420, width: 120, height: 40 };
   assert.equal(dshmLeftAnchor(), null);
   delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__;
-  assert.equal(dshmApplySideLayout('left').visible, false, 'no left reservation must keep the left slot hidden');
+  assert.equal(dshmApplySideLayout('left', SESSION).visible, false, 'no left reservation must keep the left slot hidden');
   globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 140, y: 420, width: 80, height: 40 };
-  assert.equal(dshmApplySideLayout('left').visible, false,
+  assert.equal(dshmApplySideLayout('left', SESSION).visible, false,
     'left reserved width below content+padding must stay hidden');
   globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 140, y: 420, width: 200, height: 40 };
-  assert.equal(dshmApplySideLayout('left').visible, true);
-  assert.equal(rightStyle.left, '40px');
-  assert.equal(rightStyle.top, '20px');
-  assert.equal(dshmSideSnapshot('left').width, 84, 'left snapshot measures its own content');
-  assert.equal(dshmSideSnapshot('left').controls.length, 0, 'the mock container exposes no controls');
-  assert.equal(dshmSideSnapshot('nope').width, 0, 'unknown sides never report a size');
+  assert.equal(dshmApplySideLayout('left', SESSION).visible, true);
+  assert.equal(leftStyle.left, '40px');
+  assert.equal(leftStyle.top, '20px');
+  assert.equal(staleLeft.style.visibility, undefined, 'stale left session node must never be laid out');
+  assert.equal(dshmSideSnapshot('left', SESSION).width, 84, 'left snapshot measures its own content');
+  assert.equal(dshmLeftSnapshot(SESSION).controls.length, 0, 'the mock container exposes no controls');
+  assert.equal(dshmSideSnapshot('nope', SESSION).width, 0, 'unknown sides never report a size');
+  assert.ok(sideSelectors.length > 0 && sideSelectors.every(selector =>
+    selector === '[data-dshm-native-input-right]' || selector === '[data-dshm-native-input-left]'),
+    'side lookups must only use static attribute selectors');
   delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__;
   if (originalLeftAnchor === undefined) delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__;
   else globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = originalLeftAnchor;

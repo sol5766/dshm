@@ -14548,9 +14548,10 @@ struct DesktopWorkspace {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       if (this.rowIconHovered(key + session.id)) {
         Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-          .colorFilter($r('sys.color.font_primary'))
+          .colorFilter($r('app.color.desktop_surface_label_primary'))
       } else {
         Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+          .colorFilter($r('app.color.desktop_surface_label_tertiary'))
       }
     // 行尾紧凑图标靶：Rows.module.css:438-458 `.iconButton`（24×24、r-xs=4、icon14、hover 只改色）。
     }.key(key + session.id).width(24).height(24).padding(0).borderRadius(4)
@@ -14650,10 +14651,10 @@ struct DesktopWorkspace {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           if (this.rowIconHovered('desktopRestoreSession-' + session.id)) {
             Image($r('app.media.dsh_session_unarchive_outline')).width(14).height(14).supportSvg2(true)
-              .draggable(false).accessibilityLevel('no').colorFilter($r('sys.color.font_primary'))
+              .draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_primary'))
           } else {
             Image($r('app.media.dsh_session_unarchive_outline')).width(14).height(14).supportSvg2(true)
-              .draggable(false).accessibilityLevel('no')
+              .draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_tertiary'))
           }
         // 恢复靶：Rows.module.css:438-458（24×24、r4、margin -4 补偿，保持 16 的布局占位）。
         }.key('desktopRestoreSession-' + session.id).width(24).height(24).padding(0).borderRadius(4)
@@ -14674,7 +14675,7 @@ struct DesktopWorkspace {
         // Keep the menu binding mounted when the row switches between resting and revealed.
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.MenuDots(this.rowIconHovered('desktopSessionMenu-' + session.id) ?
-            $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+            $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
         }
         .key('desktopSessionMenu-' + session.id).id(this.sidebarRowMenuId(false, session.id))
         // 菜单靶：Rows.module.css:438-458（24×24、r4、icon14、hover 只改色不铺底）。
@@ -14748,7 +14749,7 @@ struct DesktopWorkspace {
   private RowMenu(group: DesktopWorkspaceGroup, label: string) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       this.MenuDots(this.rowIconHovered(this.sidebarRowMenuId(true, group.id)) ?
-        $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+        $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
     }
     .key(this.sidebarRowMenuId(true, group.id)).id(this.sidebarRowMenuId(true, group.id))
     // `.iconButton`（Rows.module.css:446-460）：24×24 / padding0 / r-xs=4 / margin -4 / icon14。

@@ -247,8 +247,12 @@ function judge(src, strings) {
     'D10-01 sidebar_toggle 缺 colorFilter');
   need('O', /composerButtonMaterial\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(src.conversation),
     'D10-03 沉浸发送材质未改 business_primary');
-  need('O', /\.key\('desktopComposerStop'\)[\s\S]{0,160}?\.backgroundColor\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(src.conversation),
-    'D10-03 停止钮未改 business_primary');
+  const stopKey = ".key('desktopComposerStop')";
+  const stopAt = src.conversation.indexOf(stopKey);
+  const stopTail = stopAt < 0 ? -1 : src.conversation.indexOf('if (this.composerShowsPrimary())', stopAt + stopKey.length);
+  const stopRegion = stopAt < 0 || stopTail < 0 ? '' : src.conversation.slice(stopAt, stopTail);
+  need('O', /\.backgroundColor\(inTabBar && this\.composerSendMaterial !== undefined && !this\.stopping \? Color\.Transparent :\s*\(this\.stopHovered\(\) \? \$r\('app\.color\.desktop_composer_submit_hover'\) :\s*\$r\('app\.color\.desktop_state_business_primary'\)\)\)/.test(stopRegion),
+    'D10-03 停止钮静止背景缺 business_primary 或 hover 背景退化');
   need('O', /desktop_composer_submit_hover'\) : \$r\('app\.color\.desktop_state_business_primary'\)/.test(src.conversation),
     'D10-03 发送钮未改 business_primary');
   need('O', /LoadingProgress\(\)\.width\(16\)\.height\(16\)\.color\(\$r\('sys\.color\.font_tertiary'\)\)/.test(src.conversation),
@@ -331,7 +335,8 @@ function runSelfTest() {
     ['PDF 密码缺读屏名', (s) => ({ ...s, pdf: s.pdf.replace("          .accessibilityText($r('app.string.desktop_pdf_password_placeholder'))\n", '') }), /\[N\]/],
     ['工作区搜索缺读屏名', (s) => ({ ...s, picker: s.picker.replace("          .accessibilityText(this.labels().search)\n", '') }), /\[N\]/],
     ['D10-01 侧栏图标丢 fillColor', (s) => ({ ...s, conversation: s.conversation.replace("              .colorFilter($r('app.color.desktop_surface_label_secondary'))\n", '') }), /\[O\]/],
-    ['D10-03 停止钮退回 brand', (s) => ({ ...s, conversation: s.conversation.replace(".key('desktopComposerStop').width(32).height(32).focusOnTouch(false).focusBox(desktopFocusBox())\n                  .backgroundColor($r('app.color.desktop_state_business_primary'))", ".key('desktopComposerStop').width(32).height(32).focusOnTouch(false).focusBox(desktopFocusBox())\n                  .backgroundColor($r('sys.color.brand'))") }), /\[O\]/],
+    ['D10-03 停止钮缺 business_primary', (s) => ({ ...s, conversation: s.conversation.replace("                  .backgroundColor(inTabBar && this.composerSendMaterial !== undefined && !this.stopping ? Color.Transparent :\n                    (this.stopHovered() ? $r('app.color.desktop_composer_submit_hover') :\n                      $r('app.color.desktop_state_business_primary')))", "                  .backgroundColor(inTabBar && this.composerSendMaterial !== undefined && !this.stopping ? Color.Transparent :\n                    (this.stopHovered() ? $r('app.color.desktop_composer_submit_hover') :\n                      $r('sys.color.brand')))") }), /\[O\]/],
+    ['D10-03 停止钮 hover 退回 brand', (s) => ({ ...s, conversation: s.conversation.replace("                    (this.stopHovered() ? $r('app.color.desktop_composer_submit_hover') :\n                      $r('app.color.desktop_state_business_primary')))", "                    (this.stopHovered() ? $r('sys.color.brand') :\n                      $r('app.color.desktop_state_business_primary')))") }), /\[O\]/],
     ['D10-09 spinner 退回 brand', (s) => ({ ...s, conversation: s.conversation.replace("LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary'))", "LoadingProgress().width(16).height(16).color($r('sys.color.brand'))") }), /\[O\]/],
     ['AR-07 PlanCard 缺读屏名', (s) => ({ ...s, conversation: s.conversation.replace("    .accessibilityText($r('app.string.desktop_plan_open_named', plan.title))\n", '') }), /\[O\]/],
     ['英文文案含中文', (s, t) => ({ sources: s, strings: { ...t, enText: t.enText.replace('"value": "Open plan %1$s"', '"value": "打开计划 %1$s"') } }), /\[P\]/],

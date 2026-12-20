@@ -13,6 +13,7 @@ export struct DesktopTranscriptNoticeRow {
   @Prop secondaryFontSize: number = 13;
   @Prop codeFamily: string = 'monospace';
   @State private detailsOpen: boolean = false;
+  @State private hovered: boolean = false;
   @State private seconds: number = 1;
   private timer: number = -1;
   private deadline: number = 0;
@@ -113,27 +114,55 @@ export struct DesktopTranscriptNoticeRow {
    * `.retryDetails` 左缩进 `calc(22px + --dsh-content-font-delta)`（MessageItem.module.css:247），
    * 增量取正文（body）档，不是次档；body 默认 14 时缩进 22。
    */
+  /**
+   * 上游 MessageItem.tsx retryIcon：当前尝试 failure 为 EMPTY_RESPONSE 时优先 warning；
+   * 其余仅 `node.data.failed` 为真（已开始的最后重试所在步是 error 结束回合的最后一步）才 wifi-off，
+   * 等待 / 重试进行中 / 其他停止一律 wifi。
+   */
+  private retryIcon(): Resource {
+    if ((this.notice?.retry?.failure.code ?? '') === 'EMPTY_RESPONSE') { return $r('app.media.dsh_retry_warning'); }
+    return this.notice?.retryFailed === true ? $r('app.media.dsh_retry_wifi_off') : $r('app.media.dsh_retry_wifi');
+  }
+
   private retryDetailIndent(): number {
     return 22 + (this.fontSize - 14);
   }
 
   @Builder
   private Retry() {
-    Column({ space: 3 }) {
+    // .retryDetails 自带 margin-top 2px；根 Column 不再设 space，避免 3 + 2 叠加成 5px。
+    Column() {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Row({ space: 7 }) {
-          Text(this.retrySummary()).fontSize(this.secondaryFontSize)
-            .fontColor(this.notice?.retryState === 'scheduled' ? $r('sys.color.font_secondary') :
-              $r('sys.color.font_tertiary'))
-          Image(this.detailsOpen ? $r('app.media.dsh_queue_chevron_down_outline') :
-            $r('app.media.dsh_browser_chevron_right_outline')).width(9).height(9).supportSvg2(true)
-            .accessibilityLevel('no')
-        }
-      }.key(`desktopTranscriptRetry-${this.notice?.id ?? ''}`)
+        Row() {
+          // DisclosureRow.module.css:52-65：.leading 是 16px + body delta 方槽、右距 6px，
+          // 标题起点因此为 22px + body delta，与 .retryDetails 左缩进一致。
+          // 槽内居中 14px + body delta 的原版图标；悬停随行色升档（同文案/箭头）。
+          Row() {
+            Image(this.retryIcon()).width(this.fontSize).height(this.fontSize)
+              .supportSvg2(true)
+              .colorFilter(this.hovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
+              .accessibilityLevel('no')
+          }.width(this.fontSize + 2).height(this.fontSize + 2).margin({ right: 6 })
+            .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+            .flexShrink(0).accessibilityLevel('no')
+          // DisclosureRow.module.css：静止取 label-tertiary，悬停升为 label-secondary，不铺悬停底色。
+          Text(this.retrySummary()).fontSize(this.secondaryFontSize).lineHeight(this.fontSize + 10)
+            .fontColor(this.hovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
+            .flexShrink(1).margin({ right: 7 })
+          // 折叠态 chevron-down、展开态 chevron-up；字形 14px + body delta（DisclosureRow.module.css）。
+          // 箭头继承行色，悬停时随文案一起升为 secondary（.row:hover / .leading color: inherit）。
+          Image(this.detailsOpen ? $r('app.media.dsh_queue_chevron_up_outline') :
+            $r('app.media.dsh_queue_chevron_down_outline')).width(this.fontSize).height(this.fontSize)
+            .supportSvg2(true)
+            .colorFilter(this.hovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
+            .flexShrink(0).accessibilityLevel('no')
+        }.width('100%').justifyContent(FlexAlign.Start).alignItems(VerticalAlign.Center)
+      }.key(`desktopTranscriptRetry-${this.notice?.id ?? ''}`).width('100%')
         .constraintSize({ maxWidth: '100%', minHeight: this.fontSize + 10 })
-        .padding({ left: 0, right: 3 }).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .padding(0).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.retrySummary()).accessibilitySelected(this.detailsOpen)
-        .onClick((): void => { this.detailsOpen = !this.detailsOpen; }).hoverEffect(HoverEffect.Auto)
+        .onHover((value: boolean): void => { this.hovered = value; })
+        .onClick((): void => { this.detailsOpen = !this.detailsOpen; }).hoverEffect(HoverEffect.None)
       if (this.detailsOpen) {
         Column({ space: 2 }) {
           Text($r('app.string.desktop_transcript_retry_delay', Math.round(this.notice?.retry?.delayMs ?? 0)))
@@ -145,6 +174,8 @@ export struct DesktopTranscriptNoticeRow {
           }.fontSize(this.secondaryFontSize).lineHeight(this.detailsLineHeight()).copyOption(CopyOptions.LocalDevice)
         }.key(`desktopTranscriptRetryDetail-${this.notice?.id ?? ''}`)
           .width('100%').alignItems(HorizontalAlign.Start).padding({ left: this.retryDetailIndent() })
+          // .retryDetails { margin-top: 2px }（MessageItem.module.css:243-252）。
+          .margin({ top: 2 })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

@@ -44,6 +44,7 @@ const modeConstants = Object.fromEntries([...nativeSurface.matchAll(
   /export const (DESKTOP_NATIVE_PLUGIN_MODE_[A-Z_]+): string = '([^']+)';/g,
 )].map((match) => [match[1], match[2]]));
 const addonId = 'original-qa-addon';
+const EMPTY_DESKTOP_DRAFT = { text: '', references: [] };
 
 function boot(source, mode, fixture = {}) {
   const attributes = new Map();
@@ -8524,9 +8525,22 @@ function checkInputOverlaySideAnchors(source) {
   assert.match(scripts[0], /api\.setInputLeftAnchor\(null\)/,
     'a malformed left anchor must degrade to null instead of a broken rectangle');
   scripts.length = 0;
+  surface.sessionId = '   ';
+  surface.inputOverlayRightAnchor = JSON.stringify({ x: 1, y: 2, width: 3, height: 4 });
+  surface.inputOverlayRightAnchorChanged();
+  assert.equal(scripts.length, 0, 'side anchors must not be pushed without an exact session id');
+  surface.sessionId = 'session-A';
+  scripts.length = 0;
+  let sendCalls = 0;
+  const forwardSend = surface.sendInputOverlayAnchor.bind(surface);
+  surface.sendInputOverlayAnchor = (anchorJson, method, retriesUsed) => {
+    sendCalls++;
+    return forwardSend(anchorJson, method, retriesUsed);
+  };
   surface.readyDoc = false;
   surface.inputOverlayRightAnchor = JSON.stringify({ x: 1, y: 2, width: 3, height: 4 });
   surface.inputOverlayRightAnchorChanged();
+  assert.equal(sendCalls, 0, 'side anchors must not reach the sender before the document is ready');
   assert.equal(scripts.length, 0, 'side anchors must not be pushed before the document is ready');
 }
 
@@ -8581,7 +8595,7 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
     'conversation input-overlay fixture requires the standalone dock seat constant');
   const Pane = runInNewContext(stripTypeScriptTypes(`${draftCode}\nclass InputOverlayPane {\n${paneCode}\n}\nInputOverlayPane`, {
     mode: 'strip',
-  }), { Math, JSON, COMPOSER_DOCK_SEAT_ID: dockSeatId[1] });
+  }), { Math, JSON, COMPOSER_DOCK_SEAT_ID: dockSeatId[1], EMPTY_DESKTOP_DRAFT });
   const pane = new Pane();
   const host = {};
   const draft = { text: 'hello world', references: [] };
@@ -8620,6 +8634,16 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
     pane.inputRightAnchor = '';
     pane.inputLeftWidth = 0;
     pane.inputLeftAnchor = '';
+    pane.inputRightNativeX = 0;
+    pane.inputRightNativeY = 0;
+    pane.inputRightNativeWidth = 0;
+    pane.inputRightNativeHeight = 0;
+    pane.inputRightNativeSession = '';
+    pane.inputLeftNativeX = 0;
+    pane.inputLeftNativeY = 0;
+    pane.inputLeftNativeWidth = 0;
+    pane.inputLeftNativeHeight = 0;
+    pane.inputLeftNativeSession = '';
     pane.composerControlsVisible = () => true;
     pane.inputOverlayCaptureSerial = 0;
     pane.inputOverlayCaptureJson = '';
@@ -8893,7 +8917,7 @@ function checkInputOverlaySurfaceMount(source) {
     'input-overlay mount fixture requires the standalone dock seat constant');
   const Surface = runInNewContext(stripTypeScriptTypes(
     `class InputOverlayMountSurface {\n${method}\n${dockMethods}\n}\nInputOverlayMountSurface`, { mode: 'strip' }),
-  { COMPOSER_DOCK_SEAT_ID: dockSeatIdMatch[1] },
+  { COMPOSER_DOCK_SEAT_ID: dockSeatIdMatch[1], EMPTY_DESKTOP_DRAFT },
   { timeout: 1000 });
   const surface = new Surface();
   let controlsVisible = true;
@@ -8920,6 +8944,21 @@ function checkInputOverlaySurfaceMount(source) {
   surface.inputOverlayViewportX = 0;
   surface.inputOverlayViewportY = 0;
   surface.inputRightCaptureJson = '';
+  surface.inputRightCaptureSession = '';
+  surface.inputRightCaptureHost = undefined;
+  surface.inputRightCaptureDraft = EMPTY_DESKTOP_DRAFT;
+  surface.inputRightCaptureRevision = -1;
+  surface.inputRightCaptureSerial = 0;
+  surface.inputRightNativeX = 0;
+  surface.inputRightNativeY = 0;
+  surface.inputRightNativeWidth = 0;
+  surface.inputRightNativeHeight = 0;
+  surface.inputRightNativeSession = '';
+  surface.inputLeftNativeX = 0;
+  surface.inputLeftNativeY = 0;
+  surface.inputLeftNativeWidth = 0;
+  surface.inputLeftNativeHeight = 0;
+  surface.inputLeftNativeSession = '';
   surface.inputRightWidth = 0;
   surface.inputRightAnchor = '';
   surface.inputLeftWidth = 0;
@@ -8986,6 +9025,23 @@ function checkInputOverlaySurfaceMount(source) {
   assert.equal(surface.inputRightAnchor, 'conversation.input.right');
   assert.equal(surface.inputRightCaptureJson, '{"serial":1}');
 
+  surface.inputLeftWidth = 48;
+  surface.inputLeftAnchor = 'conversation.input.left';
+  surface.inputRightCaptureSession = 'session-A';
+  surface.inputRightCaptureHost = { kind: 'host' };
+  surface.inputRightCaptureDraft = { text: 'captured', references: [] };
+  surface.inputRightCaptureRevision = 7;
+  surface.inputRightNativeX = 10;
+  surface.inputRightNativeY = 20;
+  surface.inputRightNativeWidth = 30;
+  surface.inputRightNativeHeight = 28;
+  surface.inputRightNativeSession = 'session-A';
+  surface.inputLeftNativeX = 2;
+  surface.inputLeftNativeY = 4;
+  surface.inputLeftNativeWidth = 6;
+  surface.inputLeftNativeHeight = 8;
+  surface.inputLeftNativeSession = 'session-A';
+
   // A stale A document cannot leak into B. The surface waits for B's snapshot
   // and owner hydration, then accepts B even when it is a valid blank session.
   surface.sessionId = 'session-B';
@@ -9005,7 +9061,21 @@ function checkInputOverlaySurfaceMount(source) {
   assert.equal(surface.composerSeatRects, '', 'the new snapshot session must drop previous seat rects');
   assert.equal(surface.inputRightWidth, 0, 'the new snapshot session must revoke the side-slot reservation');
   assert.equal(surface.inputRightAnchor, '');
+  assert.equal(surface.inputLeftWidth, 0, 'the new snapshot session must revoke the left-slot reservation');
+  assert.equal(surface.inputLeftAnchor, '');
   assert.equal(surface.inputRightCaptureJson, '');
+  assert.equal(surface.inputRightCaptureSession, '');
+  assert.equal(surface.inputRightCaptureHost, undefined);
+  assert.equal(surface.inputRightCaptureRevision, -1);
+  assert.deepEqual(surface.inputRightCaptureDraft, { text: '', references: [] },
+    'side-slot reset must restore the empty capture draft');
+  assert.deepEqual([
+    surface.inputRightNativeX, surface.inputRightNativeY, surface.inputRightNativeWidth,
+    surface.inputRightNativeHeight, surface.inputRightNativeSession,
+    surface.inputLeftNativeX, surface.inputLeftNativeY, surface.inputLeftNativeWidth,
+    surface.inputLeftNativeHeight, surface.inputLeftNativeSession,
+  ], [0, 0, 0, 0, '', 0, 0, 0, 0, ''],
+  'the new snapshot session must clear native left/right rect caches');
   assert.equal(surface.inputOverlaySurfaceMounted, false);
   surface.inputOverlayStateSessionReady = true;
   surface.composerHydratingSession = '';
@@ -9765,7 +9835,9 @@ function checkInputOverlayRightFocusRestore(source) {
    *     都要取消旧重试；宿主焦点交接造成的短暂 window blur + focusout 仍要恢复焦点；
    *   · 既有输入浮层命中区（含同名铅笔矩形）用例不在本函数内改动。
    */
-  const makeRig = () => {
+  const makeRig = (options = {}) => {
+    const session = options.session ?? 's';
+    const staleSession = options.staleSession ?? null;
     let now = 1000;
     const timers = [];
     let nextTimer = 1;
@@ -9815,6 +9887,13 @@ function checkInputOverlayRightFocusRestore(source) {
     };
     let doc = null;
     let docHasFocus = true;
+    // 真实属性选择器语义：[attr] 只查存在，[attr="v"] 必须值完全相等（含转义）。
+    const matchesSelector = (node, selector) => String(selector).split(',').some((part) => {
+      const match = /^\[([A-Za-z0-9_:-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]$/.exec(part.trim());
+      if (match === null || !node.attrs.has(match[1])) return false;
+      const expected = match[2] ?? match[3] ?? match[4];
+      return expected === undefined || String(node.attrs.get(match[1])) === expected.replace(/\\(.)/g, '$1');
+    });
     const element = (tag, attrs = {}, parent = null) => {
       const node = {
         nodeType: 1, tagName: ['svg', 'path'].includes(tag) ? tag : tag.toUpperCase(),
@@ -9844,12 +9923,11 @@ function checkInputOverlayRightFocusRestore(source) {
           }
           return false;
         },
+        matches(selector) { return matchesSelector(this, selector); },
         closest(selector) {
           let cursor = this;
           while (cursor !== null && cursor !== undefined) {
-            if (selector === '[data-dshm-native-input-right]'
-              && cursor.attrs.has('data-dshm-native-input-right')) return cursor;
-            if (selector === '[data-slot-item]' && cursor.attrs.has('data-slot-item')) return cursor;
+            if (matchesSelector(cursor, selector)) return cursor;
             cursor = cursor.parentElement;
           }
           return null;
@@ -9875,8 +9953,20 @@ function checkInputOverlayRightFocusRestore(source) {
       bodyPresses.push(event);
       return !dispatch(event.type, body, { isTrusted: false }).defaultPrevented;
     };
-    const rightRoot = element('div', { 'data-dshm-native-input-right': 's' }, body);
-    const content = element('span', { 'data-dshm-native-input-right-content': 's' }, rightRoot);
+    const staleRightRoot = staleSession === null ? null
+      : element('div', { 'data-dshm-native-input-right': staleSession }, body);
+    const staleLeftRoot = staleSession === null ? null
+      : element('div', { 'data-dshm-native-input-left': staleSession }, body);
+    const staleContent = staleSession === null ? null
+      : element('span', { 'data-dshm-native-input-right-content': staleSession }, staleRightRoot);
+    const staleItem = staleSession === null ? null
+      : element('div', { 'data-slot-item': '', 'data-plugin': 'dsh-editable-send' }, staleContent);
+    const stalePencil = staleSession === null ? null
+      : element('button', { 'aria-label': '改要发送的文本' }, staleItem);
+    const staleSvg = staleSession === null ? null : element('svg', {}, stalePencil);
+    const rightRoot = element('div', { 'data-dshm-native-input-right': session }, body);
+    const content = element('span', { 'data-dshm-native-input-right-content': session }, rightRoot);
+    const leftRoot = element('div', { 'data-dshm-native-input-left': session }, body);
     const itemA = element('div', { 'data-slot-item': '', 'data-plugin': 'dsh-editable-send' }, content);
     const itemB = element('div', { 'data-slot-item': '', 'data-plugin': 'dsh-continue-button' }, content);
     const pencilA = element('button', { 'aria-label': '改要发送的文本' }, itemA);
@@ -9884,6 +9974,18 @@ function checkInputOverlayRightFocusRestore(source) {
     const pencilB = element('button', { 'aria-label': '改要发送的文本' }, itemB);
     const svgB = element('svg', {}, pencilB);
     const outsideControl = element('button', { 'aria-label': '其它控件' }, body);
+    const documentNodes = () => {
+      const nodes = [];
+      const visit = (parent) => {
+        for (const child of parent.children) {
+          if (child.__detached === true) continue;
+          nodes.push(child);
+          visit(child);
+        }
+      };
+      visit(html);
+      return nodes;
+    };
     doc = {
       documentElement: html,
       body,
@@ -9893,8 +9995,8 @@ function checkInputOverlayRightFocusRestore(source) {
       createElement: () => ({ dataset: {}, style: {}, textContent: '' }),
       addEventListener: docEvents.add,
       removeEventListener: docEvents.remove,
-      querySelector: () => null,
-      querySelectorAll: () => [],
+      querySelector: (selector) => documentNodes().find((node) => matchesSelector(node, selector)) ?? null,
+      querySelectorAll: (selector) => documentNodes().filter((node) => matchesSelector(node, selector)),
     };
     const FakeDate = class extends Date {
       static now() { return now; }
@@ -9902,16 +10004,16 @@ function checkInputOverlayRightFocusRestore(source) {
     const state = boot(source, 'input-overlay', {
       globals: {
         document: doc, Event,
-        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: session,
         __DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_CLIENT__: {
-          sessionId: 's',
+          sessionId: session,
           snapshot() {
             // The pencil disappears before ArkUI's delayed outside check. The new editor
             // occupies a different rectangle, leaving the original touch over empty space.
             const rect = pencilA.isConnected
               ? { x: 400, y: 50, width: 32, height: 32 }
               : { x: 230, y: 50, width: 150, height: 32 };
-            return { ready: true, sessionId: 's', controls: [], portals: [], right: { controls: [{ rect }] } };
+            return { ready: true, sessionId: session, controls: [], portals: [], right: { controls: [{ rect }] } };
           },
         },
         setTimeout(run, delay) {
@@ -9934,6 +10036,7 @@ function checkInputOverlayRightFocusRestore(source) {
     const pending = () => timers.filter((timer) => !timer.done).sort((a, b) => a.due - b.due);
     return {
       state, doc, body, rightRoot, content, itemA, itemB, pencilA, svgA, pencilB, svgB, outsideControl,
+      leftRoot, staleRightRoot, staleLeftRoot, staleItem, stalePencil, staleSvg,
       element, timers, pending, docEvents, winEvents,
       advance(ms) { now += ms; },
       runNext() {
@@ -9945,7 +10048,9 @@ function checkInputOverlayRightFocusRestore(source) {
         return true;
       },
       dispatch, bodyPresses,
-      pointer(target) { dispatch('pointerdown', target, { pointerType: 'touch', clientX: 416, clientY: 66 }); },
+      pointer(target, clientX = 416, clientY = 66) {
+        dispatch('pointerdown', target, { pointerType: 'touch', clientX, clientY });
+      },
       windowFocus() {
         docHasFocus = true;
         dispatch('focus', win);
@@ -10541,6 +10646,79 @@ function checkInputOverlayRightFocusRestore(source) {
     assert.equal(rig.doc.activeElement, rig.body);
     assert.equal(rig.docEvents.size(), 0, 'focus listeners must stay removed after dispose');
     assert.equal(rig.winEvents.size(), 0, 'window listeners must stay removed after dispose');
+  }
+
+  // ⑧ 同文档残留旧会话右/左槽（A）+ 当前会话（B）：严格值选择器只认当前会话。
+  {
+    const rig = makeRig({ session: 'B', staleSession: 'A' });
+    assert.equal(rig.doc.querySelector('[data-dshm-native-input-right]'), rig.staleRightRoot,
+      'fixture: residual old-session right slot must precede current in document order');
+    assert.equal(rig.doc.querySelector('[data-dshm-native-input-right="B"]'), rig.rightRoot,
+      'fake DOM right-slot selector must match attribute value equality');
+    assert.equal(rig.doc.querySelector('[data-dshm-native-input-right="A"]'), rig.staleRightRoot);
+    assert.equal(rig.doc.querySelector('[data-dshm-native-input-left]'), rig.staleLeftRoot,
+      'fixture: residual old-session left slot must precede current in document order');
+    assert.equal(rig.doc.querySelector('[data-dshm-native-input-left="B"]'), rig.leftRoot,
+      'fake DOM left-slot selector must skip the residual old-session node');
+    assert.equal(rig.doc.querySelector('[data-dshm-native-input-left="A"]'), rig.staleLeftRoot);
+
+    // 旧槽按压：rightSlotOf 不得命中，也不得留下 dismissIfOutside 的同点豁免/吞掉外部点击。
+    rig.pointer(rig.staleSvg, 10, 10);
+    assert.equal(rig.state.api.dismissIfOutside(10, 10), true,
+      'old-session right-slot press must not be exempt from dismissIfOutside');
+    assert.equal(rig.bodyPresses.length, 1,
+      'old-session right-slot press must not swallow the outside click dispatch');
+
+    // 旧槽编辑框焦点：不布防、不吞失焦、不排/抢回焦点。
+    rig.pointer(rig.staleSvg);
+    const staleInput = rig.openEditor(rig.staleItem, rig.stalePencil);
+    assert.equal(rig.doc.activeElement, staleInput, 'fixture: old-session editor owns DOM focus');
+    const staleOwn = staleInput.focusCalls.length;
+    rig.doc.activeElement = rig.body;
+    const staleOut = rig.focusOut(staleInput, null);
+    assert.equal(staleOut.blur.stopped || staleOut.stopped, false,
+      'old-session right-slot focus loss must not be intercepted');
+    assert.equal(rig.pending().length, 0, 'old-session right-slot focus must not arm a restore guard');
+    settleRightFocus(rig);
+    assert.equal(staleInput.focusCalls.length, staleOwn,
+      'old-session right-slot must not steal focus back');
+    assert.equal(rig.doc.activeElement, rig.body);
+
+    // 当前会话右槽照常可用：坐标豁免 + 短暂宿主失焦恢复。
+    rig.pointer(rig.svgA, 10, 10);
+    assert.equal(rig.state.api.dismissIfOutside(10, 10), false,
+      'current-session right-slot press must still keep its dismissal exemption');
+    const input = rig.openEditor(rig.itemA, rig.pencilA);
+    const own = input.focusCalls.length;
+    assert.equal(rig.hostBlur(input).stopped, true,
+      'current-session right-slot transient host blur must still be intercepted');
+    assert.equal(rig.pending().length, 1, 'current-session right-slot must arm its restore');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own + 1, 'current-session right-slot editor must regain focus');
+    assert.equal(rig.doc.activeElement, input);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑨ 旧槽事件不得重置当前会话在途的回焦守卫：当前编辑器的重试必须照常完成。
+  {
+    const rig = makeRig({ session: 'B', staleSession: 'A' });
+    rig.pointer(rig.svgA, 10, 10);
+    const input = rig.openEditor(rig.itemA, rig.pencilA);
+    const own = input.focusCalls.length;
+    assert.equal(rig.hostBlur(input).stopped, true);
+    const retry = rig.pending()[0];
+    assert.ok(retry !== undefined, 'fixture: current-session restore retry must be pending');
+    rig.pointer(rig.staleSvg);
+    assert.equal(retry.done, false,
+      'old-session right-slot pointerdown must not reset the current restore guard');
+    rig.dispatch('focusin', rig.staleSvg);
+    assert.equal(retry.done, false,
+      'old-session right-slot focusin must not reset the current restore guard');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own + 1,
+      'current-session editor must still regain focus after old-session events');
+    assert.equal(rig.doc.activeElement, input);
+    for (const stop of rig.state.cleanups) stop();
   }
 }
 
@@ -11904,6 +12082,12 @@ if (process.argv.includes('--self-test')) {
   assert.ok(inputOverlayLeftAnchorUnguarded !== nativeSurface,
     'expected input-overlay side-anchor guard mutation anchor was not found');
   assert.throws(() => checkInputOverlaySideAnchors(inputOverlayLeftAnchorUnguarded));
+  const inputOverlaySideAnchorBlankSession = nativeSurface.replace(
+    '    const session: string = this.sessionId;\n    if (session.trim().length === 0) { return; }',
+    '    const session: string = this.sessionId;');
+  assert.ok(inputOverlaySideAnchorBlankSession !== nativeSurface,
+    'expected input-overlay side-anchor blank-session mutation anchor was not found');
+  assert.throws(() => checkInputOverlaySideAnchors(inputOverlaySideAnchorBlankSession));
   // 输入浮层命中表反例：
   //   · 首组占满 32 条（几何去重正确但预算贪婪按序消耗）⇒ 左右槽/portals 被挤掉，必须判红；
   //   · 按 id 去重（同 id 不同位置的铅笔被误删、同矩形不同 id 没去掉）⇒ 必须判红；
@@ -12078,8 +12262,8 @@ if (process.argv.includes('--self-test')) {
     'retrying focus on a detached editor must fail the right-focus gate');
   // 去掉同点检查，或让首次 pointerdown / focus 仅靠 document，必须分别命中对应行为断言。
   for (const [anchor, replacement, failure] of [
-    ['if (rightPressPoint !== null && Date.now() <= rightPressPoint.deadline',
-      'if (false', /delayed outside check after replacement/],
+    ['if (sameSession && rightPressPoint !== null && Date.now() <= rightPressPoint.deadline',
+      'if (sameSession && false && rightPressPoint !== null && Date.now() <= rightPressPoint.deadline', /delayed outside check after replacement/],
     ["window.addEventListener('pointerdown', noteRightPointer, true);", '', /window capture must protect/],
     ["window.addEventListener('focus', noteRightWindowFocus, true);", '', /window capture must protect/],
   ]) {

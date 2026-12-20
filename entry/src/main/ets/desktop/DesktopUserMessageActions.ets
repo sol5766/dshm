@@ -278,7 +278,7 @@ export struct DesktopUserMessageActions {
       }.key('desktopUserCopy-' + this.messageId)
         .width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)
         .backgroundColor(this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-        .enabled(this.text.length > 0).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.actionLabel())
+        .stateEffect(false).enabled(this.text.length > 0).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.actionLabel())
         .onHover((hovered: boolean): void => {
           this.actionHovered = hovered;
           this.syncTooltip();

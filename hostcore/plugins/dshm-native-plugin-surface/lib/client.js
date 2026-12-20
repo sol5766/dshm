@@ -14795,55 +14795,99 @@ const INPUT_OVERLAY_ANCHOR_GLOBAL_RIGHT = '__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCH
 /** 左槽预留矩形，坐标系与右槽相同。 */
 const INPUT_OVERLAY_ANCHOR_GLOBAL_LEFT = '__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__';
 const INPUT_OVERLAY_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_INPUT_OVERLAY + '"]';
-const INPUT_OVERLAY_CSS = [
-	INPUT_OVERLAY_SCOPE + '{background:transparent!important}',
-	INPUT_OVERLAY_SCOPE + ' body{visibility:hidden!important;background:transparent!important}',
-	INPUT_OVERLAY_SCOPE + ' body > #root{visibility:hidden!important;opacity:0!important;pointer-events:none!important}',
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_OVERLAY_ATTR + ']{visibility:visible!important;overflow:visible!important;z-index:90!important}',
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_OVERLAY_ATTR + '][data-composer-card]{background:none!important;border:0!important;box-shadow:none!important;outline:0!important;filter:none!important;backdrop-filter:none!important;mask:none!important;-webkit-mask:none!important;box-sizing:border-box!important;pointer-events:none!important}',
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_OVERLAY_ATTR + '][data-composer-card]::before,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_OVERLAY_ATTR + '][data-composer-card]::after{content:none!important;display:none!important;visibility:hidden!important;background:none!important;box-shadow:none!important;border:0!important}',
-	INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal]{visibility:visible!important;position:fixed!important;z-index:100!important;box-sizing:border-box!important;max-width:calc(100vw - 16px)!important;max-height:calc(100vh - 64px)!important;pointer-events:none!important}',
-	INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay][data-composer-card]{pointer-events:none!important}',
-	INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] button,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] a,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] input,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] select,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] textarea,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] [role="button"],'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] [tabindex]:not([tabindex="-1"]),'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] button,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] a,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] input,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] select,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] textarea,'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] [role="button"],'
-		+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}',
-	// 右槽容器：与浮层卡片同一套露出纪律（容器不吃事件、真实控件吃事件）。
-	// 隐藏态由 web 侧内联 !important 覆盖（行内优先），这里只保证“上屏即可见”。
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + ']{visibility:visible!important;box-sizing:border-box!important;pointer-events:none!important}',
-	// 万一容器被塞进被隐藏的正文内容里，至少别把宿主装饰/透明度传染给真实控件。
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '],'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_CONTENT_ATTR + ']{opacity:1!important;filter:none!important;background:none!important;border:0!important;box-shadow:none!important}',
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] button,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] a,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] input,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] select,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] textarea,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] [role="button"],'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}',
-	// 左槽容器：与右槽同一套露出纪律（容器不吃事件、真实控件吃事件）。
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + ']{visibility:visible!important;box-sizing:border-box!important;pointer-events:none!important}',
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '],'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_CONTENT_ATTR + ']{opacity:1!important;filter:none!important;background:none!important;border:0!important;box-shadow:none!important}',
-	INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] button,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] a,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] input,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] select,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] textarea,'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] [role="button"],'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}'
-].join('');
+
+/** 属性选择器值逐字符十六进制转义；不依赖 CSS.escape 可用性，也不把原始会话 id 拼进选择器。 */
+function inputOverlayCssValue(sessionId) {
+	let out = '';
+	for (let i = 0; i < sessionId.length; i += 1) {
+		const codePoint = sessionId.codePointAt(i);
+		out += '\\' + codePoint.toString(16) + ' ';
+		if (codePoint > 0xffff) i += 1;
+	}
+	return out;
+}
+
+function inputOverlaySessionAttrSelector(attr, sessionId) {
+	return '[' + attr + '="' + inputOverlayCssValue(sessionId) + '"]';
+}
+
+/** 只露出当前会话的左右槽；同页残留的其它会话槽显式隐藏且不可命中。 */
+function inputOverlayCss(sessionId) {
+	const hasSession = typeof sessionId === 'string' && sessionId.length > 0;
+	const rightAttr = inputOverlaySessionAttrSelector(INPUT_RIGHT_ATTR, sessionId);
+	const rightContentAttr = inputOverlaySessionAttrSelector(INPUT_RIGHT_CONTENT_ATTR, sessionId);
+	const leftAttr = inputOverlaySessionAttrSelector(INPUT_LEFT_ATTR, sessionId);
+	const leftContentAttr = inputOverlaySessionAttrSelector(INPUT_LEFT_CONTENT_ATTR, sessionId);
+	const rightSlot = INPUT_OVERLAY_SCOPE + ' ' + rightAttr;
+	const rightContent = INPUT_OVERLAY_SCOPE + ' ' + rightContentAttr;
+	const leftSlot = INPUT_OVERLAY_SCOPE + ' ' + leftAttr;
+	const leftContent = INPUT_OVERLAY_SCOPE + ' ' + leftContentAttr;
+	const rightAny = INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + ']';
+	const rightContentAny = INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_CONTENT_ATTR + ']';
+	const leftAny = INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + ']';
+	const leftContentAny = INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_CONTENT_ATTR + ']';
+	const hiddenSlots = hasSession
+		? rightAny + ':not(' + rightAttr + '),' + rightAny + ':not(' + rightAttr + ') *,'
+			+ rightContentAny + ':not(' + rightContentAttr + '),' + rightContentAny + ':not(' + rightContentAttr + ') *,'
+			+ leftAny + ':not(' + leftAttr + '),' + leftAny + ':not(' + leftAttr + ') *,'
+			+ leftContentAny + ':not(' + leftContentAttr + '),' + leftContentAny + ':not(' + leftContentAttr + ') *'
+		: rightAny + ',' + rightAny + ' *,' + rightContentAny + ',' + rightContentAny + ' *,'
+			+ leftAny + ',' + leftAny + ' *,' + leftContentAny + ',' + leftContentAny + ' *';
+	const rules = [
+		INPUT_OVERLAY_SCOPE + '{background:transparent!important}',
+		INPUT_OVERLAY_SCOPE + ' body{visibility:hidden!important;background:transparent!important}',
+		INPUT_OVERLAY_SCOPE + ' body > #root{visibility:hidden!important;opacity:0!important;pointer-events:none!important}',
+		INPUT_OVERLAY_SCOPE + ' [' + INPUT_OVERLAY_ATTR + ']{visibility:visible!important;overflow:visible!important;z-index:90!important}',
+		INPUT_OVERLAY_SCOPE + ' [' + INPUT_OVERLAY_ATTR + '][data-composer-card]{background:none!important;border:0!important;box-shadow:none!important;outline:0!important;filter:none!important;backdrop-filter:none!important;mask:none!important;-webkit-mask:none!important;box-sizing:border-box!important;pointer-events:none!important}',
+		INPUT_OVERLAY_SCOPE + ' [' + INPUT_OVERLAY_ATTR + '][data-composer-card]::before,'
+			+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_OVERLAY_ATTR + '][data-composer-card]::after{content:none!important;display:none!important;visibility:hidden!important;background:none!important;box-shadow:none!important;border:0!important}',
+		INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal]{visibility:visible!important;position:fixed!important;z-index:100!important;box-sizing:border-box!important;max-width:calc(100vw - 16px)!important;max-height:calc(100vh - 64px)!important;pointer-events:none!important}',
+		INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay][data-composer-card]{pointer-events:none!important}',
+		INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] button,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] a,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] input,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] select,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] textarea,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] [role="button"],'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay-portal] [tabindex]:not([tabindex="-1"]),'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] button,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] a,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] input,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] select,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] textarea,'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] [role="button"],'
+			+ INPUT_OVERLAY_SCOPE + ' [data-dshm-native-input-overlay] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}',
+		// 非当前会话的旧左右槽：无论迟到投影还是残留节点都隐藏且不可命中。
+		hiddenSlots + '{visibility:hidden!important;opacity:0!important;pointer-events:none!important}'
+	];
+	if (hasSession) {
+		rules.push(
+			// 右槽容器：与浮层卡片同一套露出纪律（容器不吃事件、真实控件吃事件）。
+			// 隐藏态由 web 侧内联 !important 覆盖（行内优先），这里只保证“上屏即可见”。
+			rightSlot + '{visibility:visible!important;box-sizing:border-box!important;pointer-events:none!important}',
+			// 万一容器被塞进被隐藏的正文内容里，至少别把宿主装饰/透明度传染给真实控件。
+			rightSlot + ',' + rightContent + '{opacity:1!important;filter:none!important;background:none!important;border:0!important;box-shadow:none!important}',
+			rightSlot + ' button,'
+				+ rightSlot + ' a,'
+				+ rightSlot + ' input,'
+				+ rightSlot + ' select,'
+				+ rightSlot + ' textarea,'
+				+ rightSlot + ' [role="button"],'
+				+ rightSlot + ' [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}',
+			// 左槽容器：与右槽同一套露出纪律（容器不吃事件、真实控件吃事件）。
+			leftSlot + '{visibility:visible!important;box-sizing:border-box!important;pointer-events:none!important}',
+			leftSlot + ',' + leftContent + '{opacity:1!important;filter:none!important;background:none!important;border:0!important;box-shadow:none!important}',
+			leftSlot + ' button,'
+				+ leftSlot + ' a,'
+				+ leftSlot + ' input,'
+				+ leftSlot + ' select,'
+				+ leftSlot + ' textarea,'
+				+ leftSlot + ' [role="button"],'
+				+ leftSlot + ' [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}'
+		);
+	}
+	return rules.join('');
+}
 
 function inputOverlaySnapshot(state) {
 	// 同一份输入浮层快照顺带探测 composer / input / hero 槽是否真有第三方贡献；
@@ -14906,6 +14950,7 @@ function applyInputOverlayMode(ctx) {
 	activeMode = MODE_INPUT_OVERLAY;
 	const sessionId = readSessionId();
 	let rightPressPoint = null;
+	let clearRightRuntimeState = null;
 	const state = {
 		sessionId,
 		opened: false,
@@ -14920,9 +14965,14 @@ function applyInputOverlayMode(ctx) {
 		snapshot() { return inputOverlaySnapshot(state); },
 		dismissIfOutside(x, y) {
 			if (!Number.isFinite(x) || !Number.isFinite(y) || state.sessionId.length === 0) return false;
+			const sameSession = readSessionId() === state.sessionId;
+			if (!sameSession) {
+				rightPressPoint = null;
+				if (clearRightRuntimeState !== null) clearRightRuntimeState();
+			}
 			// 原生 Down 的异步检查到达时，按钮可能已被编辑器替换，旧命中区随之消失。
 			// 同一次真实按下仍属槽内，沿用原生 requestInputOverlayDismiss 的坐标容差。
-			if (rightPressPoint !== null && Date.now() <= rightPressPoint.deadline
+			if (sameSession && rightPressPoint !== null && Date.now() <= rightPressPoint.deadline
 				&& Math.abs(rightPressPoint.x - x) <= 3 && Math.abs(rightPressPoint.y - y) <= 3) return false;
 			const snapshot = inputOverlaySnapshot(state);
 			if (snapshot.sessionId !== state.sessionId || !Array.isArray(snapshot.portals)
@@ -15016,7 +15066,7 @@ function applyInputOverlayMode(ctx) {
 			cssTag = document.createElement('style');
 			cssTag.dataset.plugin = PKG;
 			cssTag.dataset.pluginCss = CSS_TAG + '/input-overlay';
-			cssTag.textContent = INPUT_OVERLAY_CSS;
+			cssTag.textContent = inputOverlayCss(sessionId);
 			document.head.appendChild(cssTag);
 		}
 
@@ -15072,9 +15122,36 @@ function applyInputOverlayMode(ctx) {
 			rightPointerTarget = null;
 			rightPointerItem = null;
 		};
+		const rightSessionCurrent = () => state.sessionId.length > 0 && readSessionId() === state.sessionId;
+		const resetRightRuntimeSession = () => {
+			clearRightPressGuard();
+			clearRightFocusRestore();
+			clearRightPointer();
+			rightWindowBlurred = false;
+		};
+		clearRightRuntimeState = resetRightRuntimeSession;
 		const rightSlotOf = (node) => {
+			if (!rightSessionCurrent()) return null;
 			if (node === null || typeof node !== 'object' || typeof node.closest !== 'function') return null;
-			try { return node.closest('[' + INPUT_RIGHT_ATTR + ']'); } catch (error) { return null; }
+			let root = null;
+			try { root = node.closest('[' + INPUT_RIGHT_ATTR + ']'); } catch (error) { return null; }
+			if (root === null || root === undefined || typeof root.getAttribute !== 'function') return null;
+			try {
+				return root.getAttribute(INPUT_RIGHT_ATTR) === state.sessionId ? root : null;
+			} catch (error) { return null; }
+		};
+		// 明确属于另一会话的残留左右槽节点：其事件既不是当前槽操作，也不是真实外部点击。
+		const staleInputSlot = (node) => {
+			if (node === null || node === undefined || typeof node !== 'object' || typeof node.closest !== 'function') return false;
+			let root = null;
+			try { root = node.closest('[' + INPUT_RIGHT_ATTR + '],[' + INPUT_LEFT_ATTR + ']'); } catch (error) { return false; }
+			if (root === null || root === undefined || typeof root.getAttribute !== 'function') return false;
+			try {
+				const right = root.getAttribute(INPUT_RIGHT_ATTR);
+				if (typeof right === 'string' && right !== state.sessionId) return true;
+				const left = root.getAttribute(INPUT_LEFT_ATTR);
+				return typeof left === 'string' && left !== state.sessionId;
+			} catch (error) { return false; }
 		};
 		// 真实 DOM 身份：点中的铅笔被内联编辑框替换后，仍按同一个 [data-slot-item] 认回所属项；
 		// 同名铅笔（aria-label 相同）因此不会串项。
@@ -15146,6 +15223,7 @@ function applyInputOverlayMode(ctx) {
 			return rightFocusItem !== null && rightItemMatches(active, rightFocusItem);
 		};
 		const armRightFocusRestore = (target, item, delay) => {
+			if (!rightSessionCurrent() || rightSlotOf(target) === null) { resetRightRuntimeSession(); return; }
 			rightFocusSequence += 1;
 			stopRightFocusTimer();
 			rightFocusTarget = target;
@@ -15161,10 +15239,12 @@ function applyInputOverlayMode(ctx) {
 		// 重试只属于发起它的那个真实目标/所属项：切到别的控件、目标 detach 或销毁都必须立刻停手。
 		const restoreRightFocus = (sequence) => {
 			if (sequence !== rightFocusSequence) return;
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return; }
 			rightFocusTimer = -1;
 			const target = rightFocusTarget;
 			if (target === null) return;
 			if (target.isConnected !== true) { clearRightFocusRestore(); return; }
+			if (rightSlotOf(target) === null) { clearRightFocusRestore(); return; }
 			const forceRefocus = rightGuardForceRefocus;
 			rightGuardForceRefocus = false;
 			// 点击聚焦保护拦下的伪失焦：即使 DOM 仍把原编辑器当 activeElement，也要把焦点真正还给它一次。
@@ -15174,6 +15254,7 @@ function applyInputOverlayMode(ctx) {
 			// 唯一例外：点击聚焦保护强制还焦时，DOM 仍把原编辑器当 activeElement 也要真正 focus 一次。
 			if (!rightIsRestingFocus(active) && !(forceRefocus && (active === target || rightNodeContains(target, active)))) { clearRightFocusRestore(); return; }
 			if (Date.now() > rightFocusDeadline) { clearRightFocusRestore(); return; }
+			if (!rightSessionCurrent() || rightSlotOf(target) === null) { resetRightRuntimeSession(); return; }
 			try {
 				target.focus({ preventScroll: true });
 			} catch (error) { /* 焦点回不去也不致命：内容仍停在上一次提交前的样子 */ }
@@ -15181,6 +15262,7 @@ function applyInputOverlayMode(ctx) {
 			if (target.isConnected !== true || rightFocusSettled()) { clearRightFocusRestore(); return; }
 			const after = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
 			if (!rightIsRestingFocus(after)) { clearRightFocusRestore(); return; }
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return; }
 			if (Date.now() > rightFocusDeadline) { clearRightFocusRestore(); return; }
 			rightFocusTimer = setTimeout(() => restoreRightFocus(sequence), INPUT_RIGHT_FOCUS_RETRY_MS);
 		};
@@ -15191,8 +15273,10 @@ function applyInputOverlayMode(ctx) {
 			return item !== null && rightPointerItem !== null && item === rightPointerItem;
 		};
 		const noteRightPointer = (event) => {
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return; }
 			const node = event !== null && typeof event === 'object' ? event.target : null;
 			const target = node && node.nodeType === 3 ? node.parentElement : node;
+			if (staleInputSlot(target)) return;
 			// 任何新的 pointerdown 都取消旧目标的重试；点左键之外/键外控件也不许旧编辑框再夺焦。
 			clearRightPressGuard();
 			clearRightFocusRestore();
@@ -15209,6 +15293,7 @@ function applyInputOverlayMode(ctx) {
 			}
 		};
 		const suppressRightPressFocusLoss = (event) => {
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return false; }
 			if (rightGuardTarget === null) return false;
 			const now = Date.now();
 			const release = () => {
@@ -15218,6 +15303,7 @@ function applyInputOverlayMode(ctx) {
 				return false;
 			};
 			if (now > rightGuardDeadline || rightGuardTarget.isConnected !== true) return release();
+			if (rightSlotOf(rightGuardTarget) === null) { resetRightRuntimeSession(); return false; }
 			const target = event !== null && typeof event === 'object' ? event.target : null;
 			if (target === null || target === undefined || rightSlotOf(target) === null) return false;
 			if (target !== rightGuardTarget && !rightNodeContains(rightGuardTarget, target)) return false;
@@ -15252,12 +15338,17 @@ function applyInputOverlayMode(ctx) {
 		};
 		// window capture 比 React 根容器更早：伪 blur/focusout 在交给插件前就拦下。
 		const keepRightEarlyFocusLoss = (event) => {
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return; }
 			const target = event !== null && typeof event === 'object' ? event.target : null;
 			if (target === null || target === undefined || target === window) return;
 			suppressRightPressFocusLoss(event);
 		};
 		const noteRightFocusIn = (event) => {
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return; }
+			if (rightGuardTarget !== null && rightSlotOf(rightGuardTarget) === null) clearRightPressGuard();
+			if (rightFocusTarget !== null && rightSlotOf(rightFocusTarget) === null) clearRightFocusRestore();
 			const target = event !== null && typeof event === 'object' ? event.target : null;
+			if (staleInputSlot(target)) return;
 			if (target !== null && target !== undefined) {
 				const now = Date.now();
 				// focusin 时即定位：pointerdown 可能是 SVG path，点击后 wrapper 被换，但真实 [data-slot-item] 同一个。
@@ -15282,14 +15373,17 @@ function applyInputOverlayMode(ctx) {
 			clearRightFocusRestore();
 		};
 		const noteRightKey = (event) => {
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return; }
 			if (event === null || typeof event !== 'object') return;
 			const key = event.key;
 			if (key !== 'Tab' && key !== 'Escape' && key !== 'Esc' && key !== 'Enter') return;
+			if (staleInputSlot(event.target)) return;
 			clearRightPressGuard();
 			clearRightPointer();
 			clearRightFocusRestore();
 		};
 		const noteRightWindowBlur = (event) => {
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return; }
 			// capture=true 也会收到子节点冒上来的 blur：只有 target 是 window（旧夹具无 target）才算真窗口失焦。
 			if (event !== null && typeof event === 'object' && event.target !== undefined && event.target !== null
 				&& event.target !== window) return;
@@ -15299,6 +15393,7 @@ function applyInputOverlayMode(ctx) {
 			if (armed) clearRightFocusRestore();
 		};
 		const noteRightWindowFocus = (event) => {
+			if (!rightSessionCurrent()) { resetRightRuntimeSession(); return; }
 			if (event !== null && typeof event === 'object' && event.target !== undefined && event.target !== null
 				&& event.target !== window) {
 				// 捕获原始 focus，即使插件在 document 之前截断 focusin 也能锁定编辑节点。
@@ -15307,7 +15402,7 @@ function applyInputOverlayMode(ctx) {
 			}
 			rightWindowBlurred = false;
 			if (rightFocusTarget === null) return;
-			if (rightFocusTarget.isConnected !== true) { clearRightFocusRestore(); return; }
+			if (rightFocusTarget.isConnected !== true || rightSlotOf(rightFocusTarget) === null) { clearRightFocusRestore(); return; }
 			const active = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
 			if (rightFocusSettled() || !rightIsRestingFocus(active)) { clearRightFocusRestore(); return; }
 			rightFocusDeadline = Date.now() + INPUT_RIGHT_FOCUS_RETRY_WINDOW_MS;
@@ -15374,6 +15469,7 @@ function applyInputOverlayMode(ctx) {
 			clearRightFocusRestore();
 			clearRightPointer();
 			rightWindowBlurred = false;
+			if (clearRightRuntimeState === resetRightRuntimeSession) clearRightRuntimeState = null;
 			if (observer !== null) { try { observer.disconnect(); } catch (error) { /* already disconnected */ } }
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL] === state.anchor) delete globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL];

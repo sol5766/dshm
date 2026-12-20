@@ -142,6 +142,14 @@ const TOKENS = [
     webui: 'Plugin foreground when the button requests light ink' },
   { name: 'desktop_plugin_ink_dark', base: '#10131A', dark: '#10131A',
     webui: 'Plugin foreground when the button requests dark ink' },
+  { name: 'desktop_plugin_neutral_fill', base: '#1F808490', dark: '#1F808490',
+    webui: '兼容插件中性控件（neutralTint filled button / select）静止底：rgba(128,132,144,0.12)' },
+  { name: 'desktop_plugin_neutral_hover', base: '#38808490', dark: '#38808490',
+    webui: '兼容插件中性控件（neutralTint filled button）hover 底：rgba(128,132,144,0.22)' },
+  { name: 'desktop_plugin_remove_border', base: '#4DEC1313', dark: '#4DF25A5A',
+    webui: '插件管理页移除钮描边：base rgba(236,19,19,0.30) / dark rgba(242,90,90,0.30)（危险色系）' },
+  { name: 'desktop_plugin_remove_hover', base: '#14EC1313', dark: '#14F25A5A',
+    webui: '插件管理页移除钮 hover 底：base rgba(236,19,19,0.08) / dark rgba(242,90,90,0.08)（危险色系）' },
   { name: 'desktop_surface_label_primary', base: '#0F1115', dark: '#F9FAFB',
     webui: 'WebUI `--dsw-alias-label-primary`' },
   { name: 'desktop_surface_label_primary_dimmed', base: '#151517', dark: '#EBEEF2',
@@ -637,7 +645,8 @@ function checkComposerSubmitHover(texts, problems) {
     problems.push(`✗ ${rel}：找不到提交钮锚点 \`${SUBMIT_ANCHOR}\`（无法核对受控 hover 契约）`);
     return;
   }
-  const block = text.slice(Math.max(0, at - 200), at + 1700);
+  // 断言限定在 desktopComposerSubmit 锚点之后的提交钮属性链，避免同材质的停止钮替它满足断言。
+  const block = text.slice(at, at + 1700);
 
   if (!block.includes('.hoverEffect(HoverEffect.None)')) {
     problems.push(`✗ ${rel}：提交钮未显式关系统高亮（缺 \`.hoverEffect(HoverEffect.None)\`）`);
@@ -1534,8 +1543,13 @@ function selfTest(sourceRoot) {
     {
       name: '㉒f 提交钮沉浸分支丢失 hover tint',
       fileKey: 'pane',
-      mutate: text => text.replace('this.composerSendMaterialHover : this.composerSendMaterial)',
-        'this.composerSendMaterial : this.composerSendMaterial)'),
+      mutate: (text) => {
+        const at = text.indexOf(SUBMIT_ANCHOR);
+        if (at < 0) return text;
+        return text.slice(0, at) + text.slice(at).replace(
+          'this.composerSendMaterialHover : this.composerSendMaterial)',
+          'this.composerSendMaterial : this.composerSendMaterial)');
+      },
     },
     {
       name: '㉒g 提交钮常驻材质 tint 被换掉（不再是 desktop_state_business_primary）',
