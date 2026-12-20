@@ -3192,7 +3192,7 @@ function commandSearchTarget() {
 	if (isRecord(state.confirming)) return null;
 	if (state.status !== 'ready' || state.submitting === true) return null;
 	if (typeof popup.setSearch !== 'function') return null;
-	if (commandFilterOptions() === null) return null;
+	if (typeof popup.dshmFilterOptions !== 'function') return null;
 	const labels = isRecord(state.searchLabels) ? state.searchLabels : null;
 	if (labels === null || typeof labels.placeholder !== 'string') return null;
 	return { popup, state, placeholder: labels.placeholder };
@@ -6516,15 +6516,7 @@ function orderCommandOptions(options) {
 	return rows;
 }
 
-/**
- * 懒取原版 `filterOptions`（`@deepseek-ai/dsh-client-ui-commands` 的公开命名导出）。
- * 只在首次投影/选择时通过现有 module loader 的 `require` 读取并缓存；取不到或抛错
- * 返回 null，由调用方 fail-closed，不自行复制模糊搜索逻辑、不新增常驻扫描。
- * @returns 原版 `filterOptions(options, search)` 或 null。
- */
-let commandFilterOptionsValue = null;
-let commandFilterMiss = null;
-
+/** 逐项比较两组选项引用是否完全相同（保留原对象 identity）。 */
 function sameOptionRefs(left, right) {
 	if (left === right) return true;
 	if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
@@ -6532,19 +6524,6 @@ function sameOptionRefs(left, right) {
 		if (left[index] !== right[index]) return false;
 	}
 	return true;
-}
-
-function commandFilterOptions() {
-	if (commandFilterOptionsValue !== null) return commandFilterOptionsValue;
-	try {
-		const commands = require('@deepseek-ai/dsh-client-ui-commands');
-		if (isRecord(commands) && typeof commands.filterOptions === 'function') {
-			commandFilterOptionsValue = commands.filterOptions;
-		}
-	} catch (error) {
-		commandFilterOptionsValue = null;
-	}
-	return commandFilterOptionsValue;
 }
 
 /** popup.state.search 的字符串快照（缺省按空搜索处理）。 */
@@ -6558,45 +6537,20 @@ let commandOptionBatchBinding = null;
 let commandOptionVersion = 0;
 
 /**
- * 原版弹窗当前可见行：原版 `filterOptions` 可用时返回其原对象与顺序；不可用或抛错时
- * 只回退到既有分组排序（`filtered:false`，调用方对非空搜索保持禁用/拒绝）。
+ * 原版弹窗当前可见行：从当前 `activeCommandPopup` 的 `dshmFilterOptions(options, search)`
+ * 取同一原版选项数组；缺失、返回非数组或抛错时只回退到既有分组排序
+ * （`filtered:false`，调用方对非空搜索保持禁用/拒绝）。
  * @returns `{filtered, options, search, token}`。
  */
 function commandOptionView(popupState) {
 	const options = isRecord(popupState) && Array.isArray(popupState.options)
 		? popupState.options : [];
 	const search = commandPopupSearch(popupState);
-	const status = isRecord(popupState) && typeof popupState.status === 'string' ? popupState.status : '';
-	const error = isRecord(popupState) && typeof popupState.error === 'string' ? popupState.error : '';
-	const submitting = isRecord(popupState) && popupState.submitting === true;
-	let filter = commandFilterOptionsValue;
-	if (filter === null) {
-		const miss = commandFilterMiss;
-		const sameMiss = miss !== null
-			&& miss.state === popupState
-			&& miss.search === search
-			&& miss.status === status
-			&& miss.error === error
-			&& miss.submitting === submitting
-			&& sameOptionRefs(miss.options, options);
-		if (!sameMiss) {
-			commandFilterMiss = {
-				state: popupState,
-				search,
-				status,
-				error,
-				submitting,
-				options
-			};
-			filter = commandFilterOptions();
-		}
-	} else if (commandFilterMiss !== null) {
-		commandFilterMiss = null;
-	}
 	let filteredOptions = null;
-	if (filter !== null) {
+	const popup = activeCommandPopup;
+	if (popup !== null && typeof popup.dshmFilterOptions === 'function') {
 		try {
-			const filtered = filter(options, search);
+			const filtered = popup.dshmFilterOptions(options, search);
 			if (Array.isArray(filtered)) filteredOptions = filtered;
 		} catch (error) {
 			// 原版筛选抛错：继续走 fail-closed 回退。

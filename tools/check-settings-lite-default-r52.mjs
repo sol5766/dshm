@@ -203,7 +203,7 @@ export function evaluateStatic(overrides = new Map()) {
     'launchChanged 应复位 exhausted');
   need(surface, /private liteSettingsChanged\(\): void \{\s*\n\s*this\.liteSettingsExhausted = false;/, 'DEF_SURF_RESET',
     'liteSettingsChanged 应复位 exhausted');
-  need(surface, /aboutToDisappear\(\): void \{\s*\n\s*this\.cancelSurfaceHandshake\(\);\s*\n\s*this\.clearLiteSettingsDeadline\(\);/,
+  need(surface, /aboutToDisappear\(\): void \{\s*\n(?:\s*this\.resetCommandMenuSearchLocal\(\);\s*\n)?\s*this\.cancelSurfaceHandshake\(\);\s*\n\s*this\.clearLiteSettingsDeadline\(\);/,
     'DEF_SURF_RESET', 'aboutToDisappear 应清理 lite 期限');
 
   // ── B. R52-2 真机通过的主机端修复契约 ──
@@ -852,6 +852,7 @@ async function selfTest() {
   await expectRed('surface-no-fail-intercept', 'DEF_SURF_FAIL', () => withOverride(SURFACE, (s) => s.replace("if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('failed')) { return; }", '')));
   await expectRed('surface-no-http-fallback', 'DEF_SURF_HTTP', () => withOverride(SURFACE, (s) => s.replace("if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('http-' + event.response.getResponseCode())) { return; }", '')));
   await expectRed('surface-no-exhausted', 'DEF_SURF_FB_EXHAUST', () => withOverride(SURFACE, (s) => s.replace('this.liteSettingsExhausted = true;', '')));
+  await expectRed('surface-dispose-no-clear', 'DEF_SURF_RESET', () => withOverride(SURFACE, (s) => s.replace('this.resetCommandMenuSearchLocal();\n    this.cancelSurfaceHandshake();\n    this.clearLiteSettingsDeadline();', 'this.resetCommandMenuSearchLocal();\n    this.cancelSurfaceHandshake();')));
   // R52-2 主机端修复（真机通过路径）变异
   await expectRed('support-id-missing', 'DEF_SUPPORT_IDS', () => withOverride(PLUGIN_INDEX, (s) => s.replace("  '@deepseek-ai/dsh-client-ui-responsive',\n])", "  '@deepseek-ai/dsh-client-ui-responsive-removed',\n])")));
   await expectRed('support-guard-dropped', 'DEF_SUPPORT_GUARD', () => withOverride(PLUGIN_INDEX, (s) => s.replace("if (entry === undefined) return { ok: false, reason: 'surface-support-missing' }", 'if (entry === undefined) continue')));

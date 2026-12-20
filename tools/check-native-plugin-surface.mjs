@@ -2012,6 +2012,16 @@ function checkCommandPopupOptionReplay(source) {
     const filterOptions = typeof fixture.filterOptions === 'function'
       ? fixture.filterOptions
       : (options) => stockGroupedOrder(options);
+    const commandPackageRequires = [];
+    const filterCalls = [];
+    const moduleRequire = fixture.moduleRequire ?? ((id) => {
+      if (id === '@deepseek-ai/dsh-client-ui-commands'
+        || id === '@deepseek-ai/dsh-client-ui-commands/client') {
+        commandPackageRequires.push(id);
+        return { filterOptions };
+      }
+      return undefined;
+    });
     let currentPopup = {
       open: false, command: null, status: 'pending', options: [], search: '',
       searchLabels: null, active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
@@ -2095,6 +2105,12 @@ function checkCommandPopupOptionReplay(source) {
         setPopup({ ...state, submitting: true });
       },
     };
+    if (fixture.withFilter !== false) {
+      popup.dshmFilterOptions = function dshmFilterOptions(options, search) {
+        filterCalls.push([options, search]);
+        return filterOptions(options, search);
+      };
+    }
     if (fixture.withMove === true) {
       popup.move = (direction) => {
         moveCalls.push(direction);
@@ -2117,7 +2133,7 @@ function checkCommandPopupOptionReplay(source) {
       popupFor: (candidate) => { assert.equal(candidate, actx); return popup; },
     };
     const state = boot(source, 'command-menu', {
-      moduleRequire: fixture.moduleRequire,
+      moduleRequire,
       globals: {
         __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'fixture-session',
         __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
@@ -2142,8 +2158,8 @@ function checkCommandPopupOptionReplay(source) {
         searchLabels, active: 0, submitting: false, confirming: null, acknowledged: false, error });
       return state.api.snapshot();
     };
-    return { state, getPopup: () => currentPopup, setPopup, openOptions, selectCalls, resolved, retryCalls,
-      searchWrites, moveCalls, confirmCalls, pickCalls,
+    return { state, popup, getPopup: () => currentPopup, setPopup, openOptions, selectCalls, resolved,
+      retryCalls, searchWrites, moveCalls, confirmCalls, pickCalls, filterCalls, commandPackageRequires,
       rotateBinding: () => { binding = {}; } };
   };
 
@@ -2176,6 +2192,8 @@ function checkCommandPopupOptionReplay(source) {
   assert.deepEqual(projected.selectCalls, [3]);
   assert.equal(projected.resolved.length, 1);
   assert.equal(projected.resolved[0].id, 'pB/chat', 'click index must map to the interleaved provider B option');
+  assert.equal(projected.resolved[0] === replayOptions[1], true,
+    'grouped projection selection must preserve the original option object');
 
   const moved = makeHarness();
   moved.openOptions(replayOptions);
@@ -2204,13 +2222,8 @@ function checkCommandPopupOptionReplay(source) {
   assert.deepEqual(keyed.selectCalls, [3]);
   assert.equal(keyed.resolved[0].id, 'e2', 'empty-name group row must stay addressable after regrouping');
 
-  // 非空搜索回放（R151）：接入 pinned 原版同源的 filterOptions，投影行按 filtered 顺序重排，
-  // 选择必须传 filtered 索引；空结果 / 提交中 / 模块缺失都不得误选。
-  const commandModules = (filterOptions) => (id) => {
-    if (id === '@deepseek-ai/dsh-client-ui-commands'
-      || id === '@deepseek-ai/dsh-client-ui-commands/client') return { filterOptions };
-    return undefined;
-  };
+  // 非空搜索回放（R151/R157）：fake Popup 控制器的 `dshmFilterOptions(options, search)` 能力
+  // 就是同 bundle 原版 filterOptions 的代理；投影行按 filtered 顺序重排，选择传 filtered 索引。
   const searchFilter = (options, search) => {
     const text = typeof search === 'string' ? search : '';
     if (text === 'chat') return [options[1], options[0]];
@@ -2218,7 +2231,6 @@ function checkCommandPopupOptionReplay(source) {
     return stockGroupedOrder(options);
   };
   const filtered = makeHarness({
-    moduleRequire: commandModules(searchFilter),
     filterOptions: searchFilter,
   });
   snapshot = filtered.openOptions(replayOptions, 'chat');
@@ -2242,9 +2254,14 @@ function checkCommandPopupOptionReplay(source) {
   assert.equal(filtered.resolved[0].id, 'pB/chat', 'filtered index 0 must select the reordered first match');
   assert.equal(filtered.resolved[0].detail, 'Provider B chat',
     'the selected filtered row must stay bound to its provider option');
+  assert.equal(filtered.resolved[0] === replayOptions[1], true,
+    'the popup filter result must keep original option object identity');
+  assert.deepEqual(filtered.commandPackageRequires, [],
+    'surface must read dshmFilterOptions from the popup controller instead of requiring the command package');
+  assert.equal(filtered.filterCalls.some(([options, search]) => options === replayOptions && search === 'chat'), true,
+    'the popup capability must receive the exact original options and search');
 
   const filteredSecond = makeHarness({
-    moduleRequire: commandModules(searchFilter),
     filterOptions: searchFilter,
   });
   filteredSecond.openOptions(replayOptions, 'chat');
@@ -2256,7 +2273,6 @@ function checkCommandPopupOptionReplay(source) {
 
   // 搜索变化后旧批令牌 id 必须被拒绝，且不触发原版 select；重取新快照行 id 仍可选。
   const searchChanged = makeHarness({
-    moduleRequire: commandModules(searchFilter),
     filterOptions: searchFilter,
   });
   const firstSearchSnapshot = searchChanged.openOptions(replayOptions, 'chat');
@@ -2281,7 +2297,6 @@ function checkCommandPopupOptionReplay(source) {
 
   // 清空搜索后旧筛选令牌 id 失效，新投影恢复空搜索的 opt:<index> 契约。
   const clearedSearch = makeHarness({
-    moduleRequire: commandModules(searchFilter),
     filterOptions: searchFilter,
   });
   const beforeClear = clearedSearch.openOptions(replayOptions, 'chat');
@@ -2297,7 +2312,6 @@ function checkCommandPopupOptionReplay(source) {
   assert.equal(clearedSearch.resolved[0].id, expected[0].id);
 
   const noMatches = makeHarness({
-    moduleRequire: commandModules(searchFilter),
     filterOptions: searchFilter,
   });
   snapshot = noMatches.openOptions(replayOptions, 'none', 'ready', null,
@@ -2311,7 +2325,6 @@ function checkCommandPopupOptionReplay(source) {
   assert.deepEqual(noMatches.selectCalls, [], 'an empty filtered list must never reach popup.select');
 
   const submitting = makeHarness({
-    moduleRequire: commandModules(searchFilter),
     filterOptions: searchFilter,
   });
   submitting.openOptions(replayOptions, 'chat');
@@ -2323,30 +2336,74 @@ function checkCommandPopupOptionReplay(source) {
     'an in-flight filtered popup must reject another pick');
   assert.deepEqual(submitting.selectCalls, [], 'no popup.select may run while submitting');
 
-  // 模块缺失保持旧 fail-closed：非空 search 全部禁用且拒绝选择，空搜索恢复原版分组索引。
-  const missingModule = makeHarness({
-    moduleRequire: (id) => {
-      if (id === '@deepseek-ai/dsh-client-ui-commands'
-        || id === '@deepseek-ai/dsh-client-ui-commands/client') throw new Error('module unavailable');
-      return undefined;
-    },
-  });
-  snapshot = missingModule.openOptions(replayOptions, 'reason');
+  // 能力缺失保持旧 fail-closed：非空 search 全部禁用且拒绝选择，空搜索恢复原版分组索引。
+  const missingFilter = makeHarness({ withFilter: false });
+  snapshot = missingFilter.openOptions(replayOptions, 'reason');
   assert.equal(snapshot.stage, 'options');
   assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), expected.map((_, index) => 'opt:' + index));
   assert.equal(snapshot.menuItems.every((row) => row.disabled === true), true,
-    'missing filterOptions must keep a non-empty original search fail-closed');
+    'missing dshmFilterOptions must keep a non-empty original search fail-closed');
   for (let index = 0; index < expected.length; index += 1) {
-    assert.equal(missingModule.state.api.select('opt:' + index), false,
-      'without filterOptions a filtered popup must never hand an unfiltered index to original select');
+    assert.equal(missingFilter.state.api.select('opt:' + index), false,
+      'without dshmFilterOptions a filtered popup must never hand an unfiltered index to original select');
   }
-  assert.deepEqual(missingModule.selectCalls, [], 'no popup.select may run while search is non-empty');
-  missingModule.setPopup({ ...missingModule.getPopup(), search: '' });
-  snapshot = missingModule.state.api.snapshot();
+  assert.deepEqual(missingFilter.selectCalls, [], 'no popup.select may run while search is non-empty');
+  assert.deepEqual(missingFilter.commandPackageRequires, [],
+    'a missing popup capability must not fall back to requiring the command package');
+  missingFilter.setPopup({ ...missingFilter.getPopup(), search: '' });
+  snapshot = missingFilter.state.api.snapshot();
   assert.equal(snapshot.menuItems.every((row) => row.disabled === false), true);
-  assert.equal(missingModule.state.api.select('opt:3'), true);
-  assert.deepEqual(missingModule.selectCalls, [3]);
-  assert.equal(missingModule.resolved[0].id, 'pB/chat', 'clearing search must restore the stock index mapping');
+  assert.equal(missingFilter.state.api.select('opt:3'), true);
+  assert.deepEqual(missingFilter.selectCalls, [3]);
+  assert.equal(missingFilter.resolved[0].id, 'pB/chat', 'clearing search must restore the stock index mapping');
+
+  // 原版筛选能力抛错同样 fail-closed：非空 search 禁用且拒绝选择，空搜索可恢复。
+  const throwingFilter = makeHarness({
+    filterOptions: (options, search) => {
+      if (typeof search === 'string' && search.length > 0) throw new Error('original filter failed');
+      return stockGroupedOrder(options);
+    },
+  });
+  snapshot = throwingFilter.openOptions(replayOptions, 'reason');
+  assert.equal(snapshot.stage, 'options');
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), expected.map((_, index) => 'opt:' + index));
+  assert.equal(snapshot.menuItems.every((row) => row.disabled === true), true,
+    'a throwing popup filter capability must keep a non-empty original search fail-closed');
+  for (let index = 0; index < expected.length; index += 1) {
+    assert.equal(throwingFilter.state.api.select('opt:' + index), false,
+      'a throwing popup filter capability must never hand an unfiltered index to original select');
+  }
+  assert.deepEqual(throwingFilter.selectCalls, []);
+  throwingFilter.setPopup({ ...throwingFilter.getPopup(), search: '' });
+  snapshot = throwingFilter.state.api.snapshot();
+  assert.equal(snapshot.menuItems.every((row) => row.disabled === false), true);
+  assert.equal(throwingFilter.state.api.select('opt:3'), true);
+  assert.deepEqual(throwingFilter.selectCalls, [3]);
+  assert.equal(throwingFilter.resolved[0].id, 'pB/chat', 'clearing search must restore the stock index mapping');
+
+  // 能力运行时迟到：缺失期间 fail-closed，控制器后来提供能力并刷新后恢复筛选，不永久缓存失败。
+  const lateFilter = makeHarness({ withFilter: false, filterOptions: searchFilter });
+  snapshot = lateFilter.openOptions(replayOptions, 'reason');
+  assert.equal(snapshot.menuItems.every((row) => row.disabled === true), true,
+    'a late popup filter capability must fail closed before it appears');
+  assert.equal(lateFilter.state.api.select('opt:0'), false);
+  assert.deepEqual(lateFilter.selectCalls, []);
+  lateFilter.popup.dshmFilterOptions = function dshmFilterOptions(options, search) {
+    lateFilter.filterCalls.push([options, search]);
+    return searchFilter(options, search);
+  };
+  lateFilter.setPopup({ ...lateFilter.getPopup(), search: 'reason' });
+  snapshot = lateFilter.state.api.snapshot();
+  assert.equal(snapshot.menuItems.every((row) => row.disabled === false), true,
+    'a popup controller that gains dshmFilterOptions at runtime must resume filtering');
+  assert.equal(lateFilter.filterCalls.some(([options, search]) => options === replayOptions && search === 'reason'), true,
+    'the late capability must receive the current popup options and search');
+  assert.equal(lateFilter.state.api.select('opt:0'), false,
+    'a bare index must stay rejected while the late restored query is active');
+  assert.equal(lateFilter.state.api.select(snapshot.menuItems[0].id), true);
+  assert.deepEqual(lateFilter.selectCalls, [0]);
+  assert.equal(lateFilter.resolved[0] === replayOptions[0], true,
+    'late filtering must still resolve the original option object');
 
   // 失败行不可选：options 加载失败只投影重试行；陈旧 options 即使仍在状态里也不能被点击选中。
   const failed = makeHarness();
@@ -2384,7 +2441,6 @@ function checkCommandPopupOptionReplay(source) {
     return harness.state.api.snapshot();
   };
   const commandSearchHarness = () => makeHarness({
-    moduleRequire: commandModules(searchFilter),
     filterOptions: searchFilter,
   });
 
@@ -2488,7 +2544,6 @@ function checkCommandPopupOptionReplay(source) {
   // R156 方向键互操作：moveSearch 只经原版 controller.move 移动 active，不执行任何命令；
   // 旧 query / 旧 anchor / 旧筛选批 / owner / binding / 会话 / 确认 / 提交都必须拒绝且不落写。
   const moveHarness = (fixture = {}) => makeHarness({
-    moduleRequire: commandModules(searchFilter),
     filterOptions: searchFilter,
     withMove: true,
     ...fixture,
@@ -13230,13 +13285,18 @@ if (process.argv.includes('--self-test')) {
   const dangerDropped = original.replace('danger: view.danger === true,', 'danger: false,');
   assert.ok(dangerDropped !== original, 'expected menu danger mutation anchor was not found');
   assert.throws(() => checkNativeMenu(dangerDropped));
-  // 命令菜单：不按 pinned group 顺序、提前关闭、绕过确认门、候选 parameter 错、禁行可选 ⇒ 红。
+  // 命令菜单：不按 pinned group 顺序、拒用 popup filter 顺序、提前关闭、绕过确认门、候选 parameter 错、禁行可选 ⇒ 红。
   const commandOrder = original.replace(
     'const ordered = filtered ? filteredOptions : orderCommandOptions(options);',
     'const ordered = filtered ? filteredOptions : options;');
   assert.ok(commandOrder !== original, 'expected command option order mutation anchor was not found');
   assert.throws(() => checkCommandMenu(commandOrder));
-  assert.throws(() => checkCommandPopupOptionReplay(commandOrder));
+  // R157：默认 fixture 带真实 popup filter 能力，单独把 filtered 分支退成原始 options 必须被选项回放门检出。
+  const commandFilteredOrder = original.replace(
+    'const ordered = filtered ? filteredOptions : orderCommandOptions(options);',
+    'const ordered = filtered ? options : orderCommandOptions(options);');
+  assert.ok(commandFilteredOrder !== original, 'expected command filtered option order mutation anchor was not found');
+  assert.throws(() => checkCommandPopupOptionReplay(commandFilteredOrder));
   const commandClosesEarly = original.replace(
     'if (closeRequested !== true && !popupOpen && !menuOpen && commandMenu.opened === true) {',
     'if (closeRequested !== true && !menuOpen && commandMenu.opened === true) {');

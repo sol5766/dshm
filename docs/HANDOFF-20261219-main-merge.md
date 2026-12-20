@@ -667,3 +667,11 @@
 - 本机全量回放 762 项，初跑 72 项红：其中 5 项为本轮 VM/源签名锚点问题，已修复并重跑通过（4 个受快照签名影响的门禁主跑与自测均通过，详见 anchorsresults.txt）；其余包含 60 项在 1de685d0 隔离工作树重现相同退出码，以及需要物化核心才能比对的 disclosure bundle 校验和旧 lite require 未解析，另外 7 项也已在 1de685d0 基线复现，原命令 require 与 disclosure 摘要一致（原有 `@deepseek-ai/dsh-client-ui-commands` 依赖清单不变）。证据为 full-gates.json、baseline-results.txt、require-baseline.log、baseline-core-results.txt 和 baseline-core-*.log。不记为全绿。
 - QA 平板未配置两条可用模型，唯一带搜索的内置选择器 `/model` 为无模型，未重复覆盖，也未验收实时高亮与滚动。
 - Tab、Esc 回焦待处理。
+
+## R157 Lite 原版命令筛选桥接（2026-12-21）
+
+- 真实核心核对发现 settings 与 domain-models 的 lite 原桥静态 require 命令包。向原版 PopupSelectController 增加窄的只读 `dshmFilterOptions`，委托原算法。实测真实核心 settings lite 26/26 active、domain-models 27/27 active，require 未解析为 0；确认采用原版方法而非替代算法。
+- `check-settings-lite-fix-r52`、`check-slot-lite-boot-r60`、`check-native-plugin-surface` 主跑与 `--self-test` 通过；补丁门禁 276/0、变异自检 254/0。修复 `check-settings-lite-r51`、`check-settings-lite-default-r52` 对 `aboutToDisappear` 锚点的误报并增加漏清理判红，两者主跑与自测均为 0。
+- surface 使用已绑定的 controller，移除跨 popup 缓存；保留缺失能力或异常时的 fail-closed。既有 lite entry 集合与完整文档加载次序保持不变。
+- 已重打唯一核心 SHA-256 `364492efe42320d773b2001e5b0eec6dd4c7e7a9fd0dd287a9fc6295e3ba56b8`，资源同步、三端签名 HSP 核心一致；phone/default/tablet 调试构建通过，HAP 设备类型分别为 phone/2in1/tablet。
+- 已完成完整本机回放 762 项：703 通过、59 失败，与 R156 初跑 72 红逐项比较，剩余 59 项均复现且退出码不变、无新增失败；R156 有 5 个后来已修复的夹具/锚点，本轮新增解除 8 个失败（两套真实 lite 图与两个销毁期门禁的主跑/自测）。保留未做真机与调试包结果，不记为全绿。证据在 `dist/acceptance/20261221-r157/` 的 comparison-r156.json、full-gates.json 和 core-command-filter-proof.log。

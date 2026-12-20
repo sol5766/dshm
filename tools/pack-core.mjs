@@ -6343,6 +6343,52 @@ function writeManifest(extra) {
 }
 
 /**
+ * 命令弹层过滤只读能力（R157）：在最终物化的 stock `@deepseek-ai/dsh-client-ui-commands`
+ * 上给本来已绑定的 `PopupSelectController` 增加 `dshmFilterOptions(options,search)`，
+ * 直接调用同 bundle 的原版 `filterOptions(options,search)`（对象 identity、组序、rank、
+ * active、确认与输入行为均由原版保留）。不新增模块依赖、不改 full 文档的 manifest
+ * inject 载入次序。锚点必须唯一且成对命中；缺一即 die，重复 pack 按标记跳过。
+ */
+function patchPopupSelectFilterProjection() {
+  if (String(recipe.coreVersion || '').split('+')[0] !== '0.3.0-rc.4') {
+    log('[pack-core]   命令弹层过滤补丁：非 0.3.0-rc.4 核心（跳过）');
+    return;
+  }
+  const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-client-ui-commands', 'lib', 'client.js');
+  if (!existsSync(target)) die(`命令弹层过滤补丁：找不到 ${target}`);
+  let text = readFileSync(target, 'utf8');
+  const MARK = 'DSHM_COMMANDS_POPUP_FILTER';
+  const classAnchor = 'var PopupSelectController=class{';
+  const classSignature = 'var PopupSelectController=class{deps;state=';
+  const filterAnchor = 'function filterOptions(options,search)';
+  const injection = `/* ${MARK} */dshmFilterOptions(options,search){return filterOptions(options,search)}`;
+  const markerHits = text.split(MARK).length - 1;
+  if (markerHits > 0) {
+    const injectedHits = text.split(classAnchor + injection).length - 1;
+    if (markerHits === 1 && injectedHits === 1) {
+      log('[pack-core]   命令弹层过滤补丁已存在（跳过）');
+      return;
+    }
+    die('命令弹层过滤补丁：检测到标记但注入方法缺失/重复/位置错误'
+      + `（marker=${markerHits} / injected=${injectedHits}），拒绝跳过`);
+  }
+  if (text.includes('dshmFilterOptions')) {
+    die('命令弹层过滤补丁：dshmFilterOptions 在场但缺少标记（疑似半成品/冲突），拒绝重复注入');
+  }
+  const classHits = text.split(classAnchor).length - 1;
+  const signatureHits = text.split(classSignature).length - 1;
+  const filterHits = text.split(filterAnchor).length - 1;
+  if (classHits !== 1 || signatureHits !== 1 || filterHits !== 1) {
+    die('命令弹层过滤补丁：锚点缺失或不唯一'
+      + `（class=${classHits} / signature=${signatureHits} / filterOptions=${filterHits}）`
+      + ' —— 上游命令模块结构变化，拒绝静默跳过');
+  }
+  text = text.replace(classAnchor, () => classAnchor + injection);
+  writeFileSync(target, text, 'utf8');
+  log('[pack-core]   命令弹层过滤补丁：PopupSelectController.dshmFilterOptions 已绑定原版 filterOptions');
+}
+
+/**
  * 允许 DSHM 面板内嵌远程工作区（手机/平板/2in1 的「设备与连接 → 远程连接」）。
  * 上游 app 页 CSP 是 default-src 'none'，没有 frame-src ⇒ iframe 被父页 CSP 拦截，
  * 表现就是扫码配对成功后 iframe 全白。这里只放行回环地址的帧：
@@ -6742,6 +6788,9 @@ patchSettingsNoDocumentAction(STAGE);
    必须排在 settings-handoff 的整文件哈希复核与 no-doc 之后，否则会打乱上游哈希。 */
 patchNativePluginGeneralExtensions(STAGE, log);
 patchWebCancellation(STAGE);
+/* 命令弹层过滤只读能力（R157）：必须在 zip/自签名之前落到最终物化的 commands client.js；
+   不碰 manifest inject 顺序与依赖图。 */
+patchPopupSelectFilterProjection();
 /*
  * 【报告 3 ③】构建期自签名**必须放在最后、pack() 之前**。
  * 踩过的坑：最初放在 replaceKoffiJs() 之后，结果签名被后续的

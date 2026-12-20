@@ -301,7 +301,7 @@ export function evaluateStatic(overrides = new Map()) {
   // 换地址复位 exhausted；lite 地址变化复位；销毁清理
   need(surface, /private launchChanged\(\): void \{\s*\n\s*\/\/ R51-4[^\n]*\n\s*this\.liteSettingsExhausted = false;/, 'SURF_LAUNCH_RESET', 'launchChanged 应复位 exhausted');
   need(surface, /private liteSettingsChanged\(\): void \{\s*\n\s*this\.liteSettingsExhausted = false;/, 'SURF_LITE_CHANGED_RESET', 'liteSettingsChanged 应复位 exhausted');
-  need(surface, /aboutToDisappear\(\): void \{\s*\n\s*this\.cancelSurfaceHandshake\(\);\s*\n\s*this\.clearLiteSettingsDeadline\(\);/, 'SURF_DISPOSE_CLEAR', 'aboutToDisappear 应清理 lite 期限');
+  need(surface, /aboutToDisappear\(\): void \{\s*\n(?:\s*this\.resetCommandMenuSearchLocal\(\);\s*\n)?\s*this\.cancelSurfaceHandshake\(\);\s*\n\s*this\.clearLiteSettingsDeadline\(\);/, 'SURF_DISPOSE_CLEAR', 'aboutToDisappear 应清理 lite 期限');
 
   return v;
 }
@@ -771,6 +771,7 @@ async function selfTest() {
   await expectRed('surface-no-http-fallback', 'SURF_HTTP', () => withOverride(SURFACE, (s) => s.replace("if (this.liteSettingsAttempt && this.tryLiteSettingsFallback('http-' + event.response.getResponseCode())) { return; }", '')));
   await expectRed('surface-no-timeout', 'SURF_TIMEOUT', () => withOverride(SURFACE, (s) => s.replace("this.tryLiteSettingsFallback('timeout');", '')));
   await expectRed('surface-no-exhausted', 'SURF_FB_EXHAUST', () => withOverride(SURFACE, (s) => s.replace('this.liteSettingsExhausted = true;', '')));
+  await expectRed('surface-dispose-no-clear', 'SURF_DISPOSE_CLEAR', () => withOverride(SURFACE, (s) => s.replace('this.resetCommandMenuSearchLocal();\n    this.cancelSurfaceHandshake();\n    this.clearLiteSettingsDeadline();', 'this.resetCommandMenuSearchLocal();\n    this.cancelSurfaceHandshake();')));
   await expectRed('surface-no-protocol', 'SURF_PROTOCOL', () => withOverride(SURFACE, (s) => s.replaceAll("this.tryLiteSettingsFallback('protocol-' + snapshot.error)", '')));
   await expectRed('surface-mode-ungated', 'SURF_TARGET_MODE', () => withOverride(SURFACE, (s) => s.replace("if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || !this.shareOriginalWebStorage) { return ''; }", '')));
   // 运行时变异

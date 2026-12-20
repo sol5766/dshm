@@ -159,6 +159,8 @@ const ROOT = join(HERE, '..');
 const RECIPE = JSON.parse(readFileSync(join(ROOT, 'hostcore', 'core-recipe.json'), 'utf8'));
 /** 0.3.0 线：fs-local 的 link/errno 补丁已由上游重构吸收（见 pack-core 同名分支）。 */
 const CORE_030 = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(RECIPE.coreVersion.split('+')[0]);
+/** 0.3.0-rc.4 专属：原版命令选择器向原生侧投影只读筛选入口。 */
+const CORE_030_RC4 = RECIPE.coreVersion.split('+')[0] === '0.3.0-rc.4';
 const CORE = join(ROOT, 'dist', 'core', 'work', `dsh-core-${RECIPE.coreVersion}`,
   'node_modules', '@deepseek-ai');
 
@@ -373,6 +375,10 @@ const AGENT_INSTR_CATCH_FWD = '\t\tif (isMissingProviderPathError(error) || isSc
 // 反向（注入前的上游原文，逐字含 tab 缩进）
 const AGENT_INSTR_HELPER_UPSTREAM = 'function isMissingProviderPathError(error) {\n\treturn error instanceof Error && "code" in error && error.code === "FS_NOT_FOUND";\n}\nasync function nodeStatFile(path, signal) {';
 const AGENT_INSTR_CATCH_UPSTREAM = '\t\tif (isMissingProviderPathError(error)) return false;';
+
+/* ── 命令筛选投影（0.3.0-rc.4）：PopupSelectController 原型的只读筛选入口 ── */
+const COMMANDS_CLIENT_LIB = 'node_modules/@deepseek-ai/dsh-client-ui-commands/lib/client.js';
+const COMMANDS_FILTER_METHOD = 'dshmFilterOptions(options,search){return filterOptions(options,search)}';
 
 /* ── 撤除守卫（coreVersion +dshm.6，2026-10-05）：已**撤除**的无效补丁不得复活 ──
  *
@@ -1811,6 +1817,22 @@ const INJECTED_PATCHES = [
     ],
   },
   {
+    key: '原版命令筛选投影',
+    fn: 'patchPopupSelectFilterProjection()',
+    note: '0.3.0-rc.4：pack-core 单独向 `dsh-client-ui-commands/lib/client.js` 的 PopupSelectController 原型植入只读 '
+      + '`dshmFilterOptions(options,search){return filterOptions(options,search)}`。'
+      + '正向要求该委托方法恰好 1 处，反向由精确片段是否缺失拦截"未 patch"或"改用其它筛选算法"；'
+      + '未植入时原生命令菜单拿不到与原版同序同结果的筛选投影。',
+    sites: CORE_030_RC4 ? [{
+      rel: COMMANDS_CLIENT_LIB,
+      markers: [[COMMANDS_FILTER_METHOD, 1]],
+      forward: [
+        [COMMANDS_FILTER_METHOD, '只读筛选投影直接委托原版 filterOptions（不得自行实现其它算法）'],
+      ],
+      reverse: [],
+    }] : [],
+  },
+  {
     key: '设置页',
     fn: 'patchSettingsNoDocumentAction()',
     note: '鸿蒙没有可用的外部打开通道 ⇒ 设置顶部「打开配置文件」按钮不再渲染（用户 2026-12-07 要求）。'
@@ -2868,6 +2890,23 @@ function selfTest() {
         expect: /入口归一化调用 0 处/,
         only: /安装地址归一化/,
       },
+      ...(CORE_030_RC4 ? [
+        {
+          name: 'M14a 命令筛选投影未 patch（dshmFilterOptions 方法缺失）→ 红',
+          run: () => mutateTree(COMMANDS_CLIENT_LIB,
+            (t) => t.replace(COMMANDS_FILTER_METHOD, '')),
+          expect: /找不到注入后的判据片段/,
+          only: /原版命令筛选投影/,
+        },
+        {
+          name: 'M14b 命令筛选投影误用其它筛选算法（方法名在但未委托 filterOptions）→ 红',
+          run: () => mutateTree(COMMANDS_CLIENT_LIB,
+            (t) => t.replace(COMMANDS_FILTER_METHOD,
+              'dshmFilterOptions(options,search){return options.filter((option)=>option.label.includes(search))}')),
+          expect: /dshmFilterOptions|找不到注入后的判据片段/,
+          only: /原版命令筛选投影/,
+        },
+      ] : []),
     ];
 
     for (const c of handCases) {
