@@ -1648,12 +1648,42 @@ export class DesktopConversation {
     return true;
   }
 
+  /** 上一轮投影的 artifacts 快照不可变，files/applied 元素按引用比较（含 callId 变化），用于确认原位变更后是否需要新对象触发面板重载。 */
+  private sameDesktopArtifacts(previous: DesktopTurnArtifacts, current: DesktopTurnArtifacts): boolean {
+    if (previous.turn !== current.turn || previous.closeSequence !== current.closeSequence ||
+      previous.changeSequence !== current.changeSequence || previous.files.length !== current.files.length ||
+      previous.applied.length !== current.applied.length || previous.writes.size !== current.writes.size) {
+      return false;
+    }
+    for (let index = 0; index < current.files.length; index++) {
+      if (previous.files[index] !== current.files[index]) { return false; }
+    }
+    for (let index = 0; index < current.applied.length; index++) {
+      if (previous.applied[index] !== current.applied[index]) { return false; }
+    }
+    let sameWrites = true;
+    previous.writes.forEach((value: string, key: string): void => {
+      if (current.writes.get(key) !== value) { sameWrites = false; }
+    });
+    return sameWrites;
+  }
+
+  private snapshotDesktopArtifacts(row: DesktopTurnArtifacts): DesktopTurnArtifacts {
+    const writes: Map<string, string> = new Map<string, string>();
+    row.writes.forEach((value: string, key: string): void => { writes.set(key, value); });
+    return { turn: row.turn, closeSequence: row.closeSequence, changeSequence: row.changeSequence,
+      files: row.files.slice(), applied: row.applied.slice(), writes: writes };
+  }
+
   private addRecords(records: Object[], merge: boolean, hasEarlier: boolean): boolean {
     const result: Map<string, DesktopTranscriptItem> = new Map<string, DesktopTranscriptItem>();
+    const previousArtifactItems: Map<number, DesktopTranscriptItem> = new Map<number, DesktopTranscriptItem>();
+    const artifactTurns: Set<number> = new Set<number>();
     let cordisResult = false;
     if (merge) {
       this.transcript.forEach((item: DesktopTranscriptItem): void => {
-        if (item.artifacts === undefined && item.process === undefined && item.command === undefined && item.notice === undefined &&
+        if (item.artifacts !== undefined) { previousArtifactItems.set(item.artifacts.turn, item); return; }
+        if (item.process === undefined && item.command === undefined && item.notice === undefined &&
           item.compaction === undefined && item.contextMessage === undefined && item.questionReply === undefined &&
           item.replyTail === undefined && item.workflow === undefined && item.cordis === undefined && !item.inheritedHistory) {
           result.set(item.id, item);
@@ -1704,7 +1734,8 @@ export class DesktopConversation {
         const turn = getNumber(getRecord(event, 'data'), 'turn') ?? 0;
         this.receivedTurn = Math.max(this.receivedTurn, eventType === EVENT_TURN_END ? turn : turn - 1);
       }
-      observeDesktopArtifacts(this.turnArtifacts, event);
+      const artifactsTurn = observeDesktopArtifacts(this.turnArtifacts, event);
+      if (artifactsTurn > 0) { artifactTurns.add(artifactsTurn); }
       cordisResult = this.toolLog.observe(record) || cordisResult;
       observeDesktopCommand(this.commandRecords, event);
       this.replyTimeline.observe(event);
@@ -1759,8 +1790,20 @@ export class DesktopConversation {
     }
     this.turnArtifacts.forEach((row: DesktopTurnArtifacts): void => {
       if (row.closeSequence >= 0 && (row.files.length > 0 || row.changeSequence >= 0 || row.applied.length > 0)) {
-        const id = `artifacts:${this.sessionId}:${row.turn}:${row.changeSequence}:${row.files.length}:${row.applied.length}`;
-        result.set(id, { id: id, sequence: row.closeSequence, artifacts: row });
+        const id = `artifacts:${this.sessionId}:${row.turn}`;
+        const previousItem = merge ? previousArtifactItems.get(row.turn) : undefined;
+        if (previousItem !== undefined && !artifactTurns.has(row.turn)) {
+          result.set(previousItem.id, previousItem);
+          return;
+        }
+        const previousArtifacts = previousItem?.artifacts;
+        const artifacts = previousArtifacts !== undefined && this.sameDesktopArtifacts(previousArtifacts, row) ?
+          previousArtifacts : this.snapshotDesktopArtifacts(row);
+        if (previousItem !== undefined && previousArtifacts === artifacts) {
+          result.set(previousItem.id, previousItem);
+        } else {
+          result.set(id, { id: id, sequence: row.closeSequence, artifacts: artifacts });
+        }
       }
     });
     const processes = this.toolLog.groups();

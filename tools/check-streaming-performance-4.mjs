@@ -259,7 +259,10 @@ function checkPaneLiveCallback(pane) {
 
   const Probe = compileClass([
     sliceMethod(pane, 'private liveSnapshotCurrent(): DesktopConversationLiveSnapshot | undefined {'),
-    sliceMethod(pane, 'private onLiveSnapshotChanged(): void {')
+    sliceMethod(pane, 'private onLiveSnapshotChanged(): void {'),
+    sliceMethod(pane, 'private liveBlockByIndex(index: number): DesktopLiveAssistantBlock | undefined {'),
+    sliceMethod(pane, 'private liveBlockText(index: number): string {'),
+    sliceMethod(pane, 'private liveBlockRunning(index: number): boolean {')
   ]);
   let reveals = 0;
   let follows = 0;
@@ -267,6 +270,7 @@ function checkPaneLiveCallback(pane) {
     const p = new Probe();
     Object.assign(p, {
       snapshot: { sessionId: 's' }, sessionId: 's', liveBlockSource: undefined, liveBlocks: [],
+      liveBlockCache: new Map(), liveBlockCacheSource: undefined,
       partial: '', preparing: '', liveAttemptId: '', expandedLiveReasoning: [], pendingLiveRetention: undefined,
       refreshMessageReveal() { reveals++; }, scheduleTailFollow() { follows++; }
     });
@@ -283,15 +287,25 @@ function checkPaneLiveCallback(pane) {
   assert.equal(p.liveAttemptId, 'a', '窄通道 attemptId 未同步');
   assert.equal(follows, 1, '窄通道更新必须触发尾部跟随');
   assert.equal(reveals, 1);
+  assert.equal(p.liveBlockText(0), 'he', '窄通道 live 块必须经真实缓存读取');
+  assert.equal(p.liveBlockRunning(0), false);
+  assert.equal(p.liveBlockCacheSource, p.liveBlocks, '首次读取必须绑定当前 liveBlocks 源');
+  const cachedBlock = p.liveBlockByIndex(0);
+  assert.equal(p.liveBlockByIndex(0), cachedBlock, '同源重复读取必须复用缓存块对象');
   follows = 0;
   p.onLiveSnapshotChanged();
   assert.equal(follows, 0, '同值窄通道 tick 不得重复调度尾部跟随');
   assert.equal(reveals, 2, '同值窄通道 tick 仍刷新揭示（内部按签名去重）');
+  assert.equal(p.liveBlockByIndex(0), cachedBlock, '同源 tick 不得失效 live 块缓存');
   p.live = { sessionId: 's', partial: 'hi', liveAttempt: { attemptId: 'a', blocks: [{ kind: 'text', index: 0, text: 'hi' }] },
     preparingTool: '', liveAssistantCommit: undefined };
   p.onLiveSnapshotChanged();
   assert.equal(p.partial, 'hi');
   assert.equal(follows, 1);
+  assert.equal(p.liveBlockCache.size, 0, 'live 块源变化必须清空缓存');
+  assert.equal(p.liveBlockCacheSource, undefined, 'live 块源变化必须重置缓存源');
+  assert.equal(p.liveBlockText(0), 'hi', 'live 块源变化后必须重建缓存（不得返回陈旧文本）');
+  assert.notEqual(p.liveBlockByIndex(0), cachedBlock, 'live 块源变化后不得复用旧 block 对象');
 
   // attempt 切换：重置展开态；结算 commit 命中上一 attempt 时把保留请求暂存给结构快照刷新。
   p = make();
@@ -752,6 +766,9 @@ function selfTest(texts) {
     ['面板窄通道回调不刷新揭示', (t) => mutate(t, 'pane',
       '    this.refreshMessageReveal();\n    if (!liveChanged && partial === this.partial && preparing === this.preparing) { return; }',
       '    if (!liveChanged && partial === this.partial && preparing === this.preparing) { return; }')],
+    ['面板窄通道回调不失效 live 块缓存', (t) => mutate(t, 'pane',
+      '    if (liveChanged) {\n      this.liveBlockSource = live?.blocks;\n      this.liveBlocks = live?.blocks ?? [];\n      this.liveBlockCacheSource = undefined;\n      this.liveBlockCache.clear();\n    }',
+      '    if (liveChanged) {\n      this.liveBlockSource = live?.blocks;\n      this.liveBlocks = live?.blocks ?? [];\n    }')],
     ['面板结构回调丢弃暂存保留', (t) => mutate(t, 'pane',
       '      this.pendingLiveRetention = undefined;\n      this.retainLiveReasoning(retained.sequence, retained.indices);',
       '      this.retainLiveReasoning(retained.sequence, retained.indices);')],

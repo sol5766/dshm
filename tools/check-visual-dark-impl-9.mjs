@@ -5,15 +5,17 @@
 // 覆盖：
 //   - DesktopFilesPane 3 处 / DesktopPdfPreview 1 处（D12D-05）；
 //     DesktopTimelineSettings 1 处（D12D-06）；
-//     DesktopVoiceSettings 1 处 / DesktopAccountOnboardingLayer 2 处 / DesktopCompactionRow 1 处（D12D-08）
+//     DesktopVoiceSettings 1 处 / DesktopAccountOnboardingLayer 2 处（D12D-08）
 //     全部 LoadingProgress 取 `sys.color.font_tertiary`（WebUI StateDot.module.css:53-57 spinner =
 //     label-tertiary；design-platform.css:265,420 亮 #81858C / 暗 #ADB2B8）。
+//     DesktopCompactionRow 运行态已改为保留 API 图标 + `desktop_chat_running_label` 静态提示，
+//     锁定 0 处 LoadingProgress，并校验图标尺寸/前景、运行提示、无障碍与打开禁用守卫。
 //   - DesktopWorkspace 侧栏运行中会话 spinner 保持 font_tertiary（R11-3 D10-09 不回退）。
 //   - 防回退：spinner 链不得出现硬编码 hex / sys.color.brand / sys.color.warning / 手动亮暗分支；
 //     每个文件 LoadingProgress 总数锁定，新增未着色 spinner 判红。
 //   - 亮暗：DesktopReasoningHeader 的亮/暗墨色常量与 WebUI label-tertiary/label-secondary 精确一致，
 //     且 appearance 分支保留（R12-4 §二.5 已验证值正确，本门禁防漂移）。
-//   - 保留 R12-9 a11y 锚点（ALERT_DIALOG、FILL 覆盖隐藏预览、PDF passwordFeedback、CompactionRow key）。
+//   - 保留 R12-9 a11y 锚点（ALERT_DIALOG、FILL 覆盖隐藏预览、PDF passwordFeedback、CompactionRow 图标/状态）。
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +36,7 @@ const FILES = {
 // 每个文件的 LoadingProgress 总数（锁定，防止新增漏色 spinner 不触发）。
 const SPINNER_TOTAL = [
   ['onboardingLayer', 2],
-  ['compaction', 1],
+  ['compaction', 0],
   ['files', 3],
   ['pdf', 1],
   ['timeline', 1],
@@ -61,8 +63,8 @@ const SPINNER_ANCHORS = [
     '时间线设置读取中 spinner label-tertiary'],
   ['voice', "LoadingProgress().width(18).height(18).color($r('sys.color.font_tertiary'))",
     '语音目录准备 spinner label-tertiary'],
-  ['compaction', "LoadingProgress().key('desktopCompactionOpening-' + this.row.id)",
-    'CompactionRow key desktopCompactionOpening 保留'],
+  ['compaction', "$r('app.media.dsh_compaction_api_outline')",
+    'CompactionRow 运行态保留 API 图标（替代原 LoadingProgress）'],
   ['workspace',
     "LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')).key('desktopSessionRunning-' + session.id)",
     '侧栏运行中会话转圈 label-tertiary'],
@@ -128,9 +130,29 @@ function judge(t) {
 
   // ── C. 精确锚点（含 R11/R12-9 保留项）─────────────────────────────────────
   for (const [key, needle, label] of SPINNER_ANCHORS) need(key, needle, label);
-  need('compaction',
-    ".width(this.bodySize).height(this.bodySize).color($r('sys.color.font_tertiary')).accessibilityLevel('no')",
-    'CompactionRow spinner 尺寸/font_tertiary/a11y no 保留');
+  // CompactionRow 运行态：保留 API 图标 + desktop_chat_running_label 提示，不再使用 LoadingProgress。
+  {
+    const c = t.compaction ?? '';
+    if (c.includes('LoadingProgress(')) problems.push('✗ compaction: 运行态残留 LoadingProgress');
+    need('compaction',
+      "Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)\n          .supportSvg2(true).draggable(false).accessibilityLevel('no')",
+      'CompactionRow 图标尺寸=bodySize + SVG + 非交互 + 无障碍屏蔽保留');
+    need('compaction', "private running(): boolean {\n    return this.row.status === 'running';\n  }",
+      'CompactionRow 运行态判定 running() 保留');
+    need('compaction', "this.running() ? $r('app.color.desktop_chat_running_label')",
+      'CompactionRow 运行提示前景取 desktop_chat_running_label');
+    if (count(c, "this.running() ? $r('app.color.desktop_chat_running_label')") !== 2) {
+      problems.push('✗ compaction: 标题与摘要运行态前景应各 1 处 desktop_chat_running_label（共 2 处）');
+    }
+    need('compaction', "$r('app.string.desktop_compaction_running')",
+      'CompactionRow 运行态摘要文案 desktop_compaction_running 保留');
+    need('compaction', "if (this.opening || this.running()) { return $r('app.string.status_running'); }",
+      'CompactionRow 打开/运行态无障碍状态提示 status_running 保留');
+    need('compaction', '.accessibilityStateDescription(this.statusLabel())',
+      'CompactionRow 无障碍状态描述挂载保留');
+    need('compaction', '.enabled(!this.opening)',
+      'CompactionRow 打开中禁用守卫保留');
+  }
   need('voice', "$r('app.string.desktop_voice_preparing')", '语音准备中文案锚点保留');
   need('files', "LoadingProgress().width(22).height(22).color($r('sys.color.font_tertiary')).margin(6)",
     '导航搜索 spinner 与 margin 保留');
@@ -168,7 +190,7 @@ if (problems.length) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log('PASS R12-9 文件深色项：7 文件 10 处 LoadingProgress 全取 font_tertiary，亮暗常量与 a11y 锚点不回退');
+console.log('PASS R12-9 文件深色项：7 文件 9 处 LoadingProgress 全取 font_tertiary，CompactionRow 运行态保留 API 图标/desktop_chat_running_label，亮暗常量与 a11y 锚点不回退');
 
 if (process.argv.includes('--self-test')) {
   const rep = (value, from, to) => {
@@ -182,9 +204,27 @@ if (process.argv.includes('--self-test')) {
     ['AccountOnboardingLayer 16px spinner 漏色', (s) => ({ ...s, onboardingLayer: rep(s.onboardingLayer,
       "LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')",
       "LoadingProgress().width(16).height(16).accessibilityLevel('no')") }), /未设 label-tertiary|font_tertiary/],
-    ['CompactionRow spinner 漏色', (s) => ({ ...s, compaction: rep(s.compaction,
-      ".width(this.bodySize).height(this.bodySize).color($r('sys.color.font_tertiary')).accessibilityLevel('no')",
-      ".width(this.bodySize).height(this.bodySize).accessibilityLevel('no')") }), /未设 label-tertiary|font_tertiary/],
+    ['CompactionRow 运行态前景回退 font_tertiary', (s) => ({ ...s, compaction: rep(s.compaction,
+      "this.running() ? $r('app.color.desktop_chat_running_label')",
+      "this.running() ? $r('sys.color.font_tertiary')").replaceAll(
+      "this.running() ? $r('app.color.desktop_chat_running_label')",
+      "this.running() ? $r('sys.color.font_tertiary')") }), /desktop_chat_running_label/],
+    ['CompactionRow 图标丢失 a11y 屏蔽', (s) => ({ ...s, compaction: rep(s.compaction,
+      "Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)\n          .supportSvg2(true).draggable(false).accessibilityLevel('no')",
+      "Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)\n          .supportSvg2(true).draggable(false)") }),
+      /图标尺寸.*无障碍屏蔽/],
+    ['CompactionRow 默认图标退回非 API 图标', (s) => ({ ...s, compaction: rep(s.compaction,
+      "return $r('app.media.dsh_compaction_api_outline');",
+      "return $r('app.media.dsh_queue_chevron_down_outline');") }), /CompactionRow 运行态保留 API 图标/],
+    ['CompactionRow 重新引入 LoadingProgress', (s) => ({ ...s, compaction: rep(s.compaction,
+      'Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)',
+      "LoadingProgress().width(this.bodySize).height(this.bodySize).color($r('sys.color.font_tertiary'))\n        Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)") }),
+      /LoadingProgress/],
+    ['CompactionRow 运行态 a11y 状态丢失', (s) => ({ ...s, compaction: rep(s.compaction,
+      "if (this.opening || this.running()) { return $r('app.string.status_running'); }",
+      "if (this.opening) { return $r('app.string.status_running'); }") }), /status_running/],
+    ['CompactionRow 打开禁用守卫丢失', (s) => ({ ...s, compaction: rep(s.compaction,
+      '.enabled(!this.opening)', '.enabled(true)') }), /禁用守卫/],
     ['FilesPane 14px spinner 漏色', (s) => ({ ...s, files: rep(s.files,
       "LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary'))",
       'LoadingProgress().width(14).height(14)') }), /未设 label-tertiary|font_tertiary/],
@@ -226,8 +266,6 @@ if (process.argv.includes('--self-test')) {
       '.enabled(!this.previewCoveredByNavigator())', '.enabled(true)') }), /previewCoveredByNavigator/],
     ['PdfPreview passwordFeedback 丢失', (s) => ({ ...s, pdf: rep(s.pdf,
       "@State @Watch('passwordChanged') private passwordFeedback: number = 0;", '') }), /passwordFeedback/],
-    ['CompactionRow key 丢失', (s) => ({ ...s, compaction: rep(s.compaction,
-      "LoadingProgress().key('desktopCompactionOpening-' + this.row.id)", 'LoadingProgress()') }), /desktopCompactionOpening/],
   ];
   let failed = 0;
   for (const [name, mutate, pattern] of mutations) {

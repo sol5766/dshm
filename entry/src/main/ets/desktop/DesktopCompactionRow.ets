@@ -111,8 +111,12 @@ export struct DesktopCompactionRow {
     return this.expanded ? $r('app.string.desktop_question_collapse') : $r('app.string.desktop_question_expand');
   }
 
+  private running(): boolean {
+    return this.row.status === 'running';
+  }
+
   private statusLabel(): Resource | undefined {
-    if (this.opening || this.row.status === 'running') { return $r('app.string.status_running'); }
+    if (this.opening || this.running()) { return $r('app.string.status_running'); }
     return this.failed() ? $r('app.string.desktop_trace_failed') : undefined;
   }
 
@@ -171,16 +175,14 @@ export struct DesktopCompactionRow {
   private Header() {
     Row() {
       Row() {
-        if (this.opening || this.row.status === 'running') {
-          LoadingProgress().key('desktopCompactionOpening-' + this.row.id)
-            .width(this.bodySize).height(this.bodySize).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
-        } else {
-          Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)
-            .supportSvg2(true).draggable(false).accessibilityLevel('no')
-        }
+        // CompactionItem/CommandStatusRow：运行与打开态均保留 API 图标；仓库无可复用 TextShimmer，
+        // 运行态文字改用其基色 desktop_chat_running_label 作为静态提示，不新建动画/定时器。
+        Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)
+          .supportSvg2(true).draggable(false).accessibilityLevel('no')
       }.width(this.bodySize + 2).justifyContent(FlexAlign.Center).margin({ right: 6 })
       Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)
-        .fontColor(this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).maxLines(1)
+        .fontColor(this.running() ? $r('app.color.desktop_chat_running_label')
+          : this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).maxLines(1)
       // MessageItem.module.css:170-177 `.compactionSep` 取 --dsw-alias-label-caption。
       Circle({ width: 2, height: 2 }).fill($r('app.color.desktop_surface_label_caption')).margin({ left: 8, right: 8 })
         .accessibilityLevel('no')
@@ -188,7 +190,8 @@ export struct DesktopCompactionRow {
         .fontSize(desktopSecondaryFontSize(this.bodySize))
         .fontFamily(this.fontFamily).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         // 失败摘要取 state-error-primary（CommandStatusRow.module.css:33-36；MessageItem.module.css:277-281）。
-        .fontColor(this.failed() ? $r('app.color.desktop_state_error_primary')
+        .fontColor(this.running() ? $r('app.color.desktop_chat_running_label')
+          : this.failed() ? $r('app.color.desktop_state_error_primary')
           : this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
     }.width('100%').height(this.bodySize + 10).alignItems(VerticalAlign.Center)
   }

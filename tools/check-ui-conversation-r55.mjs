@@ -6,7 +6,8 @@
  *  B01 通用命令 fallback：DesktopCommandStatusHeader 24px 单行 disclosure，标题=命令名、右=状态 summary，
  *      仅多行 text 可展开且默认收起；保留实时查表、复制、执行状态、点击/键盘/焦点/a11y 与输出代码块面。
  *  B02 压缩输出 body：r16 / markdown_code_block_fill / desktop_hairline_l1 / margin 4px 0 4px 4px；保留 padding 12/16、
- *      maxHeight 260、失败色、24px 行与焦点/a11y 旧行为。
+ *      maxHeight 260、失败色、24px 行与焦点/a11y 旧行为；运行态保留 API 图标 + desktop_chat_running_label，
+ *      不再使用 LoadingProgress，并锁定 running 分支提示/无障碍/禁用守卫。
  *  B06 远程反馈 toast：desktop_toast_label / r16 / desktop_toast_fill / OUTER_DEFAULT_MD 同域统一；
  *      保留 16/12 padding、640 宽与 18×18 图标。
  *  B10 用量胶囊：只改消息尾部 turn 变体（gap 4 / lineHeight 24），dock 保持 gap 6 / line 20；trigger 尺寸不变。
@@ -148,8 +149,25 @@ export function judge(src) {
       && compaction.includes('desktop_question_collapse') && compaction.includes('focusBox(desktopFocusBox()).focusOnTouch(false)')
       && compaction.includes('height(this.bodySize + 10)')
       && compaction.includes('Circle({ width: 2, height: 2 })')
-      && compaction.includes("LoadingProgress()") && compaction.includes("$r('sys.color.font_tertiary')"),
-      '压缩行旧回归（24px 行 / LoadingProgress / 焦点 / a11y / 无 comp_divider）丢失');
+      && compaction.includes("$r('sys.color.font_tertiary')"),
+      '压缩行旧回归（24px 行 / 焦点 / a11y / 无 comp_divider）丢失');
+    const leading = slice(compaction, 'private leadingIcon(): Resource {', '@Builder');
+    const header = slice(compaction, 'private Header()', 'private PreviewTooltip()');
+    need('B02', !compaction.includes('LoadingProgress(')
+      && leading.includes("return $r('app.media.dsh_compaction_api_outline');"),
+      '压缩行运行态未保留 API 图标（不得回退 LoadingProgress）');
+    need('B02', header.includes('Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)')
+      && header.includes('.supportSvg2(true).draggable(false).accessibilityLevel(\'no\')'),
+      '压缩行图标尺寸=bodySize / SVG / 无障碍屏蔽退化');
+    need('B02', count(compaction, "this.running() ? $r('app.color.desktop_chat_running_label')") === 2,
+      '压缩行运行态标题/摘要未取 desktop_chat_running_label');
+    need('B02', compaction.includes("if (this.opening || this.running()) { return $r('app.string.status_running'); }")
+      && compaction.includes('.accessibilityStateDescription(this.statusLabel())'),
+      '压缩行运行态无障碍状态提示（status_running / accessibilityStateDescription）丢失');
+    need('B02', compaction.includes('private running(): boolean {')
+      && compaction.includes("return this.row.status === 'running';")
+      && compaction.includes('.enabled(!this.opening)'),
+      '压缩行 running() 判定或打开中禁用守卫丢失');
   }
 
   // ---- B06 远程反馈 toast ----
@@ -231,6 +249,20 @@ const MUTANTS = [
     "          .margin({ left: 4, top: 4, bottom: 4 })\n", '') })],
   ['B02', '压缩行丢失 24px 高', (s) => ({ ...s, compaction: s.compaction.replaceAll(
     'height(this.bodySize + 10)', 'height(this.bodySize + 16)') })],
+  ['B02', '压缩行运行态前景回退 font_tertiary', (s) => ({ ...s, compaction: s.compaction.replaceAll(
+    "this.running() ? $r('app.color.desktop_chat_running_label')",
+    "this.running() ? $r('sys.color.font_tertiary')") })],
+  ['B02', '压缩行回退 LoadingProgress', (s) => ({ ...s, compaction: s.compaction.replace(
+    'Image(this.leadingIcon()).width(this.bodySize).height(this.bodySize)',
+    'LoadingProgress().width(this.bodySize).height(this.bodySize)') })],
+  ['B02', '压缩行图标丢失无障碍屏蔽', (s) => ({ ...s, compaction: s.compaction.replace(
+    ".supportSvg2(true).draggable(false).accessibilityLevel('no')",
+    '.supportSvg2(true).draggable(false)') })],
+  ['B02', '压缩行运行态无障碍提示丢失', (s) => ({ ...s, compaction: s.compaction.replace(
+    "if (this.opening || this.running()) { return $r('app.string.status_running'); }",
+    "if (this.opening) { return $r('app.string.status_running'); }") })],
+  ['B02', '压缩行打开禁用守卫丢失', (s) => ({ ...s, compaction: s.compaction.replace(
+    '.enabled(!this.opening)', '.enabled(true)') })],
   ['B06', 'toast 文色退回 font_primary', (s) => ({ ...s, toast: s.toast.replace(
     "fontColor($r('app.color.desktop_toast_label'))", "fontColor($r('sys.color.font_primary'))") })],
   ['B06', 'toast 圆角退回 r12', (s) => ({ ...s, toast: s.toast.replace(

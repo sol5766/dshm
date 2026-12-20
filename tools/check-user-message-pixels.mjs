@@ -20,10 +20,11 @@ const sources = {
   plain: between(read('DesktopConversationPane'), 'private PlainUserMessage(', 'private assistantQuoteOwner('),
   rich: between(read('DesktopReferenceMessage'), '}.key(this.nodeKey).fontSize(this.bodySize)', 'if (this.referenceLabels.length > 0)'),
   theme: read('DesktopTheme'),
-  maxWidth: between(read('DesktopConversationPane'), 'private userBubbleMaxWidth():', 'private hasMultipleUserImages('),
+  maxWidth: between(read('DesktopConversationPane'), 'private userBubbleMaxWidth():', 'private PlainUserMessage('),
+  attachments: between(read('DesktopConversationPane'), 'private UserAttachments(', 'private messageNeedsReferenceBody('),
 }
 
-function check({ actions, message, plain, rich, theme, maxWidth }) {
+function check({ actions, message, plain, rich, theme, maxWidth, attachments }) {
   const themeFn = name => between(theme, 'export function ' + name, '\n}').replace('export ', '') + '\n}'
   const renderer = runInNewContext(stripTypeScriptTypes([
     themeFn('desktopContentFontDelta'), themeFn('desktopSecondaryFontSize'),
@@ -57,6 +58,14 @@ function check({ actions, message, plain, rich, theme, maxWidth }) {
   assert.ok(clamp.includes('const percent = Math.round(width * 0.82);'), 'bubble max width must clamp to 82%')
   assert.ok(clamp.includes('return scaled > percent ? percent : scaled;'), 'bubble max width must take the smaller of the two clamps')
   assert.ok(body.indexOf('this.UserAttachments(') > body.indexOf('this.beforeExtent('))
+  // 用户附件按附件总数判定多附件（1 图 + 文件也走 tile），不按图片张数。
+  assert.ok(body.includes('this.UserAttachments(item, attachments, attachments.length > 1,'),
+    'user attachments must switch to tile mode by total attachment count')
+  const media = code(attachments)
+  assert.ok(media.includes('Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } })'),
+    'user attachment grid must use 8vp gap')
+  assert.doesNotMatch(media, /\.margin\(/, 'user attachment items must not add per-item margin')
+  assert.ok(media.includes('maxEdge: multipleImages ? 64 : 240') && media.includes("messageGallery: multipleImages ? 'tile' : 'single'"))
   assert.ok(body.includes('HorizontalAlign.End : HorizontalAlign.Start'))
   assert.doesNotMatch(body + row, /onOriginalUserBefore|showOriginalUserBefore/)
   for (const kind of ['Images', 'Text', 'TextNode', 'Content']) assert.ok(body.includes('showUserSlot' + kind + ':'))
@@ -103,6 +112,9 @@ if (process.argv.includes('--self-test')) {
     ['theme', 'bodySize - 2', 'bodySize - 1'],
     ['maxWidth', 'width * 0.702', 'width * 0.72'],
     ['maxWidth', 'scaled > percent ? percent : scaled', 'scaled'],
+    ['message', 'attachments.length > 1', 'attachments.length > 0'],
+    ['attachments', 'LengthMetrics.vp(8), cross: LengthMetrics.vp(8)', 'LengthMetrics.vp(6), cross: LengthMetrics.vp(8)'],
+    ['attachments', ".width('100%').constraintSize", ".margin({ bottom: 6 }).width('100%').constraintSize"],
   ]
   for (const [name, from, to] of mutations) {
     const changed = sources[name].replace(from, to)

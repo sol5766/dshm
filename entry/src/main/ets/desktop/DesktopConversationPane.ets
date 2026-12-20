@@ -6173,7 +6173,8 @@ export struct DesktopConversationPane {
       DesktopArtifactsPane({ host: this.host, sessionId: this.snapshot?.sessionId ?? '',
         directory: this.snapshot?.workingDirectory ?? this.sessionDirectory,
         canAddReference: this.subagentCanSend() && this.acceptsAttachments() && this.composerControlsVisible(),
-        contentMaxWidth: this.transcriptContentWidth(), artifacts: item.artifacts,
+        contentMaxWidth: this.transcriptContentWidth(),
+        artifacts: this.liveTranscriptRow(item.id, row).item?.artifacts ?? item.artifacts,
         locale: this.sessionLocale, codeFamily: this.typography.codeFamily,
         onFile: this.onArtifactFile, onFileAction: this.onArtifactAction,
         onReferenceAction: (owner: string, action: DesktopReferenceAction, path: string, name: string): void => {
@@ -6517,7 +6518,9 @@ export struct DesktopConversationPane {
   @Builder
   private UserAttachments(item: TrajectoryItem, attachments: DesktopMediaAttachment[], multipleImages: boolean,
     anchorId: string) {
-    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
+    // 附件统一 8 间距（UserContent.tsx:23-45 全部直接子项走 .attachmentRow gap 8），不再逐项加 margin。
+    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End,
+      space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
       ForEach(attachments, (row: DesktopMediaAttachment, index: number): void => {
         Row() {
           if (row.image) {
@@ -6532,9 +6535,10 @@ export struct DesktopConversationPane {
             DesktopMessageFileCard({ filename: row.name, bytes: row.bytes,
               nodeKey: 'desktopMessageFile-' + item.id + '-' + index })
           }
-        // 网格间距：图片 10（MessageImage.module.css:4 .grid gap 10）、文件卡 8（attachmentRow gap 8）。
-        }.margin({ left: row.image ? 10 : 8, top: row.image ? 10 : 8 })
-      }, (row: DesktopMediaAttachment, index: number): string => row.id + ':' + index)
+        }
+      }, (row: DesktopMediaAttachment, index: number): string =>
+        // key 带上瓦片/单图形态：纯单图转混合附件时强制重建缩略图，避免沿用旧 maxEdge。
+        (multipleImages ? 'tile' : 'single') + ':' + row.id + ':' + index)
     }.width('100%').constraintSize({ maxWidth: this.userBubbleMaxWidth(),
       minHeight: this.userSlotMinHeight(anchorId, 'images') })
       .visibility(this.userSlotProjected(anchorId, 'images') ? Visibility.Hidden : Visibility.Visible)
@@ -6588,7 +6592,8 @@ export struct DesktopConversationPane {
         // .userStack gap：附件 / 气泡 / 引用摘要之间保持 8px（MessageItem.module.css:14）。
         Column({ space: 8 }) {
           if (attachments.length > 0) {
-            this.UserAttachments(item, attachments, this.hasMultipleUserImages(attachments),
+            // compactImages 按附件总数判定：1 图 + 文件也算多附件，走 64 瓦片（UserContent.tsx:18）。
+            this.UserAttachments(item, attachments, attachments.length > 1,
               this.userSlotLayoutId(originalUser, pendingInbox))
           }
           if (this.messageNeedsReferenceBody(item, referenceLabels)) {
@@ -6734,17 +6739,6 @@ export struct DesktopConversationPane {
     const scaled = Math.round(width * 0.702);
     const percent = Math.round(width * 0.82);
     return scaled > percent ? percent : scaled;
-  }
-
-  /** 用户消息里的图片张数决定相册形态：1 张走 single（240 上限），多张走 tile（64 瓦片）。 */
-  private hasMultipleUserImages(attachments: DesktopMediaAttachment[]): boolean {
-    let found: boolean = false;
-    for (let i = 0; i < attachments.length; i++) {
-      if (!attachments[i].image) { continue; }
-      if (found) { return true; }
-      found = true;
-    }
-    return false;
   }
 
   @Builder
@@ -8627,17 +8621,43 @@ export struct DesktopConversationPane {
     });
   }
 
+  // projectedNodeRegions 只保留一份已发布的非响应式矩形缓存，按生成顺序比较，变了才重建。
+  private projectedRegionsCache?: Rectangle[] = undefined;
+
   private projectedNodeRegions(): Rectangle[] {
-    const regions: Rectangle[] = [];
-    for (const key of this.projectedNodeKeys) {
-      const rect = this.nodeSeatRects.get(key);
-      if (rect !== undefined) {
-        regions.push({ x: Math.round(rect.x), y: Math.round(rect.y),
-          width: Math.round(rect.width), height: Math.round(rect.height) });
+    const keys: string[] = this.projectedNodeKeys;
+    const cached: Rectangle[] | undefined = this.projectedRegionsCache;
+    let next: Rectangle[] | undefined = cached === undefined ? [] : undefined;
+    let count: number = 0;
+    for (const key of keys) {
+      const rect: DesktopNodeLaneRect | undefined = this.nodeSeatRects.get(key);
+      if (rect === undefined) { continue; }
+      const x: number = Math.round(rect.x);
+      const y: number = Math.round(rect.y);
+      const width: number = Math.round(rect.width);
+      const height: number = Math.round(rect.height);
+      if (next === undefined && (cached === undefined || count >= cached.length ||
+        cached[count].x !== x || cached[count].y !== y ||
+        cached[count].width !== width || cached[count].height !== height)) {
+        next = cached === undefined ? [] : cached.slice(0, count);
+      }
+      if (next !== undefined) { next.push({ x: x, y: y, width: width, height: height }); }
+      count++;
+    }
+    if (next === undefined) {
+      if (count === 0) {
+        if (cached !== undefined && cached.length === 1 && cached[0].x === 0 && cached[0].y === 0 &&
+          cached[0].width === 0 && cached[0].height === 0) { return cached; }
+        next = [{ x: 0, y: 0, width: 0, height: 0 }];
+      } else if (cached !== undefined && cached.length === count) {
+        return cached;
+      } else {
+        next = cached !== undefined ? cached.slice(0, count) : [];
       }
     }
-    if (regions.length === 0) { regions.push({ x: 0, y: 0, width: 0, height: 0 }); }
-    return regions;
+    if (next.length === 0) { next.push({ x: 0, y: 0, width: 0, height: 0 }); }
+    this.projectedRegionsCache = next;
+    return next;
   }
 
   private commandProjected(id: string): boolean {

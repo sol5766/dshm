@@ -10,6 +10,14 @@ export struct DesktopTranscriptDisclosureRow {
   onToggle: () => void = (): void => {};
   @State private hovered: boolean = false;
 
+  private active(): boolean {
+    return this.disclosure?.canToggle === true && this.hovered;
+  }
+
+  private ink(): Resource {
+    return this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary');
+  }
+
   private label(): Resource {
     if (this.disclosure?.status === 'failed') { return $r('app.string.desktop_transcript_process_failed'); }
     if (this.disclosure?.status === 'stopped') { return $r('app.string.desktop_transcript_process_stopped'); }
@@ -28,13 +36,14 @@ export struct DesktopTranscriptDisclosureRow {
     Row({ space: 4 }) {
       // WebUI 的 .label 行高 24，且悬停时 tertiary → secondary（TurnProcessNodeView.module.css:24-28/43-50）。
       Text(this.label()).fontSize(this.fontSize).lineHeight(this.fontSize + 10).maxLines(1)
-        .fontColor(this.hovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
+        .fontColor(this.ink())
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .key(`desktopTranscriptDisclosureLabel-${this.disclosure?.turn ?? 0}`)
       if (this.disclosure?.canToggle) {
         Image(this.disclosure.open ? $r('app.media.dsh_queue_chevron_up_outline') :
           $r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)
-          // 描边图标不能 fillColor（会填成实心），颜色已烘焙进资源；悬停只让文案升一档。
+          // 图标在 WebUI 是 color: inherit，和文案同档取色；资源自带固定描边色，用 colorFilter 覆盖。
+          .supportSvg2(true).draggable(false).colorFilter(this.ink())
           .accessibilityLevel('no')
       }
     }.width('100%').justifyContent(FlexAlign.Start)
@@ -48,17 +57,17 @@ export struct DesktopTranscriptDisclosureRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Status()
         }.key(`desktopTranscriptDisclosure-${this.disclosure.turn}`).width('100%')
-          .height(this.fontSize + 19).padding({ bottom: 8 }).borderRadius(Radius.XS)
+          .height(this.fontSize + 19).padding({ left: 0, right: 0, top: 0, bottom: 8 }).borderRadius(Radius.XS)
           .accessibilityText(this.label()).accessibilitySelected(this.disclosure.open).focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((value: boolean): void => { this.hovered = value; })
           .onClick(this.onToggle).hoverEffect(HoverEffect.None)
       } else {
         Row() { this.Status() }.key(`desktopTranscriptDisclosure-${this.disclosure?.turn ?? 0}`).width('100%')
-          .height(this.fontSize + 19).padding({ bottom: 8 })
+          .height(this.fontSize + 19).padding({ left: 0, right: 0, top: 0, bottom: 8 })
       }
-      // 发丝线 .5px + border-l2（10% 黑）：TurnProcessNodeView.module.css:47 的 border-l2 对应
-      // app.color.workspace_border（#1A191C20）；系统 comp_divider 是 20% 黑，会偏深一档。
-      Divider().width('100%').strokeWidth(0.5).color($r('app.color.workspace_border'))
+      // 发丝线 .5px + border-l2（TurnProcessNodeView.module.css:10）；取 WebUI 同名档位 desktop_hairline_l2
+      //（亮 10% 黑 / 暗 12% 白），避免 workspace_border 在暗色偏重一档。
+      Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)
   }
 }

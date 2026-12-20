@@ -115,17 +115,17 @@ export function desktopChangedPath(cwd: string, path: string): string {
   return cwd.endsWith('/') || cwd.endsWith('\\') ? cwd + path : cwd + '/' + path;
 }
 
-export function observeDesktopArtifacts(events: Map<number, DesktopTurnArtifacts>, event?: Object): void {
+export function observeDesktopArtifacts(events: Map<number, DesktopTurnArtifacts>, event?: Object): number {
   const type = getString(event, 'type');
   if (type !== 'deliverables/presented' && type !== 'workspace/changes' && type !== 'turn/end' &&
     type !== 'tool/result' && type !== 'tool/call') {
-    return;
+    return -1;
   }
   const body = getRecord(event, 'data');
   const turn = count(body, 'turn', 1);
   const sequence = count(event, 'seq');
   if (turn < 1 || sequence < 0) {
-    return;
+    return -1;
   }
   const row: DesktopTurnArtifacts = events.get(turn) ?? {
     turn: turn, closeSequence: -1, changeSequence: -1, files: [], applied: [], writes: new Map<string, string>()
@@ -176,6 +176,7 @@ export function observeDesktopArtifacts(events: Map<number, DesktopTurnArtifacts
       a.sequence - b.sequence || a.index - b.index);
   }
   events.set(turn, row);
+  return turn;
 }
 
 export function desktopAppliedSummary(artifacts: DesktopTurnArtifacts): DesktopChangeSummary {
