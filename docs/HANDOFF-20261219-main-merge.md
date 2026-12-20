@@ -763,3 +763,11 @@
 - 随核心原版 input-overlay 适配器将 MutationObserver/resize 的被动重测合并到同一 rAF；首次与主动 snapshot 照常，卸载取消且晚到不执行，缺 rAF 回同步，保持原 Portal 相关性与左右槽。附件存在时 native `recallComposerPrompt` 提前放行上下键，无正文/引用/附件/会话变更，未改 Input History 插件。
 - 真实原包 `dsh-continue-button` / `dsh-editable-send` 与生成 shim/ArkTS 代理离线重放 38/38，未真实发送。overlay 自测、composer-attachments、native-plugin-surface、按钮台账及核心/lite 相关门禁通过；单容器资源同步及实际归档一致；三端调试构建、HAP 类型 phone/2in1/tablet、HSP 同核心已确认，ArkTS 无错。
 - 全量初跑 762 项、32 失败；对照 R165 的 22 基线失败，4 项已在初跑转绿，14 项为前几轮遗留的新门禁问题。R170 补 DockTab 外 Row 显式 `HoverEffect.None`，并同步 native-surface、workspace tokens、plugin-surface、focus-ring、plugins-pane 与 remaining performance 锚点；14 项主跑与自检重跑均退出 0，折合覆盖全部 762 项，余 18 项为与 R165 同退出码的既有失败，不称全绿。按生产补行后 default/tablet debug 再次通过，phone 已基于同一核心通过；未装机、未真实发送、未测帧率/IME/真实 WebView 或右坞第三方提交，172/174 不变。证据在 `dist/acceptance/20261221-r170/` 相关的 comparison-r165.json、surfacesfinalresults.txt、relatedresults.txt、focusfinalresults.txt、original-plugins.log、overlay-archive.log、restoredresults.txt。
+
+## R171 右坞独立输入绑定与插件槽位门（2026-12-21）
+
+- 右坞仅在会话合法可见且确切绑定时接入现有 INPUT_OVERLAY（左右槽）与有贡献时才出现的 COMPOSER_SEATS；隐藏时收回页面、框与令牌，并继续校验宿主与会话，仍禁用嵌入 hero、头/正文工具及既有 InputTrigger。
+- 右槽独立文本走自己的绑定 `conversation.send(同 id, 原文, [], ... false)`，复用现有 endpoint/审批与原子 busy admission；迟到回执重验 generation/action/binding/目标/可见/许可/stop/附件与引用，不调用主区、不清草稿、不附带附件。
+- 现有真实方法 VM 覆盖可见同目标、撤许可/隐藏/旧页签/自有 busy 与互斥；native-plugin-surface 主跑与自测 0，workspace-dock 主跑与自测 0，native-skin、R41、hover-policy、design-tokens 相关通过。未修改的两个原版输入插件回放仍 38/38（既有路径，不能当成右坞真机）。
+- ArkTS 3 文件无错误，default/tablet 调试构建通过，签名 manifest 2in1/tablet，复用同一 HSP 核心；phone 未重建。QA 没有第二条可用于右坞的会话，未装机、未实际发送或测右坞插件真机；172/174 仅沿既有静态计数，不宣称逐屏。
+- 证据在 `dist/acceptance/20261221-r171/` 的 surfaceresults.txt、dockresults.txt、targetresults.txt、original-plugin-regression.log。

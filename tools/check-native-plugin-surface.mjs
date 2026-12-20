@@ -19,6 +19,7 @@ const client = new URL('../hostcore/plugins/dshm-native-plugin-surface/lib/clien
 const original = readFileSync(client, 'utf8');
 const nativeSurface = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopNativePluginSurface.ets', import.meta.url), 'utf8');
 const conversationPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopConversationPane.ets', import.meta.url), 'utf8');
+const dockChatPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopDockChatPane.ets', import.meta.url), 'utf8');
 const conversationRegionSurface = readFileSync(
   new URL('../entry/src/main/ets/desktop/DesktopConversationRegionSurface.ets', import.meta.url), 'utf8');
 const processPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopProcessPane.ets', import.meta.url), 'utf8');
@@ -7502,6 +7503,8 @@ function checkHeroFrame(source, nativeSource = nativeSurface, paneSource = conve
   const gateStart = paneSource.indexOf('private showsHeroFrameSurface(): boolean {');
   const gateEnd = paneSource.indexOf('\n  }', gateStart);
   const gate = gateStart >= 0 && gateEnd > gateStart ? paneSource.slice(gateStart, gateEnd) : '';
+  assert.ok(gate.includes('if (this.embedded) { return false; }'),
+    'the embedded dock conversation must keep rejecting the hero-frame surface');
   assert.ok(gate.includes('return this.showsNewSessionHero();'),
     'a blank new session may mount only through the unique hero condition');
   assert.ok(paneSource.includes('.hitTestBehavior(HitTestMode.None)'),
@@ -10465,9 +10468,290 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
     'a refused right-slot submit must leave the native draft untouched');
 }
 
+/*
+ * R171 embedded dock composer boundary:
+ *   · INPUT_OVERLAY (including left/right slots) and a contributing COMPOSER_SEATS
+ *     may mount for the visible current embedded pane with a valid host URL;
+ *   · hidden / stale-owner panes must not mount, and legacy surfaces (hero frame,
+ *     header, body, tools/session panel, input trigger, node/user probes) stay rejected.
+ */
+function checkEmbeddedComposerSurfaceBoundary(paneSource = conversationPane) {
+  const method = (signature) => {
+    const body = methodBodyOf(paneSource, signature);
+    assert.ok(body.length > 0, 'embedded composer boundary must extract: ' + signature);
+    return body;
+  };
+  const inputMount = method('private updateInputOverlaySurfaceMount(): void {');
+  const seatMount = method('private updateComposerSeatSurfaceMount(): void {');
+  assert.ok(inputMount.includes('(!this.embedded || this.pageVisible) && this.composerControlsVisible() && this.composerReady'),
+    'embedded INPUT_OVERLAY may mount only while the pane page is visible and its composer is ready');
+  assert.ok(inputMount.includes('this.updateComposerSeatSurfaceMount();'),
+    'the input-overlay mount path must run the contribution-gated composer-seats mount');
+  assert.ok(seatMount.includes('this.composerSeatProbe && this.inputOverlaySurfaceMounted &&'),
+    'embedded COMPOSER_SEATS must require the input-overlay contribution probe and mounted overlay');
+  assert.ok(seatMount.includes('(!this.embedded || this.pageVisible) && !this.showTrajectory && !this.pluginToolsOpen'),
+    'embedded COMPOSER_SEATS must stay hidden in trajectory and tools overlays');
+  assert.ok(paneSource.includes('if (this.inputOverlaySurfaceMounted && (!this.embedded || this.pageVisible) && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&'),
+    'embedded INPUT_OVERLAY render must require pageVisible, an exact session and a valid host URL');
+  assert.ok(paneSource.includes('if (this.composerSeatSurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&'),
+    'embedded COMPOSER_SEATS render must require an exact session and a valid host URL');
+  assert.ok(paneSource.includes('this.composerControlsVisible() && !this.showTrajectory && (!this.embedded || this.pageVisible) && !this.pluginToolsOpen &&'),
+    'embedded COMPOSER_SEATS render must require visible composer controls without tools or trajectory');
+  for (const [name, guard] of [
+    ['hero-frame', method('private showsHeroFrameSurface(): boolean {').includes('if (this.embedded) { return false; }')],
+    ['plugin-tools/session-panel', method('private pluginToolsAvailable(): boolean {').includes('if (this.embedded) { return false; }')],
+    ['conversation-header', method('private regionHeaderReplacesNative(): boolean {').includes('!this.embedded')],
+    ['conversation-body', method('private regionBodyReplacesNative(): boolean {').includes('!this.embedded') &&
+      paneSource.includes('if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&')],
+    ['session-panel', paneSource.includes('if (!this.embedded) {\n        this.SessionPanel()\n      }')],
+    ['input-trigger', paneSource.includes("this.palette === 'reference' && this.referenceToken !== undefined && this.sessionId.length > 0 &&\n        !this.embedded && this.pluginLaunchUrl.length > 0 && this.pluginCompatible")],
+    ['node/user probes', method('private userNodeProbeAvailable(): boolean {').includes('!this.embedded') &&
+      method('private userNodeSlotsExact(): boolean {').includes('!this.embedded')],
+  ]) {
+    assert.ok(guard, 'embedded dock must keep rejecting legacy surface: ' + name);
+  }
+}
+
+/*
+ * R171 dock right-slot text path (real DesktopDockChatPane methods in an offline VM):
+ *   · only the visible current target with the existing composer approval may submit;
+ *   · the plugin text goes to binding.conversation.send with no attachments and alternate=false;
+ *   · the ordinary draft is never read, rewritten, cleared or merged, and the main
+ *     conversation composer sendComposerPayload hook is never involved;
+ *   · hidden panes, old owner/session state, stale callbacks, pending attachments,
+ *     quoted references, IME/blank/oversize text and busy/stopping states keep refusing.
+ */
+async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace = workspacePage) {
+  const extractMethod = (signature) => {
+    const body = methodBodyOf(dockSource, signature);
+    assert.ok(body.length > 0, 'dock right-slot gate must extract: ' + signature);
+    return signature + body + '}';
+  };
+  assert.ok(workspace.includes('private dockChatPluginPageVisible(index: number, tab: DesktopDockTab): boolean {'),
+    'workspace must keep one plugin visibility predicate for dock chat panes');
+  const pageVisible = methodBodyOf(workspace, 'private dockChatPluginPageVisible(index: number, tab: DesktopDockTab): boolean {');
+  for (const token of ['this.pageActive && this.pageVisible', "this.panel === 'session'", 'this.ready', 'this.dockTabShown(index, tab.id)']) {
+    assert.ok(pageVisible.includes(token), 'dock plugin visibility must require: ' + token);
+  }
+  const mountStart = workspace.indexOf('DesktopDockChatPane({');
+  const mountEnd = workspace.indexOf('.overlay(this.SessionFeedbackOverlay(tab.id),', mountStart);
+  assert.ok(mountStart >= 0 && mountEnd > mountStart, 'dock chat mount props must stay extractable');
+  const mount = workspace.slice(mountStart, mountEnd);
+  for (const line of [
+    "pluginLaunchUrl: this.dockChatPluginPageVisible(index, tab) ? this.hostUrl : '',",
+    'pluginCompatible: this.compatibleClientPlugins,',
+    'pluginEpoch: this.skinPluginManagerEpoch,',
+    'pluginPageVisible: this.dockChatPluginPageVisible(index, tab),',
+  ]) {
+    assert.ok(mount.includes(line), 'dock chat pane must pass host-gated plugin props: ' + line);
+  }
+  assert.equal(mount.includes('onInputRightSubmit'), false, 'dock chat pane must not reuse the main session onInputRightSubmit');
+  assert.equal(mount.includes('sendComposerPayload'), false, 'dock chat pane must never route its right slot to sendComposerPayload');
+  const actionsStart = workspace.indexOf('private dockChatActions(');
+  const actionsEnd = workspace.indexOf('private dockChatDirectory(', actionsStart);
+  assert.ok(actionsStart >= 0 && actionsEnd > actionsStart, 'dockChatActions must stay extractable');
+  const actionsSource = workspace.slice(actionsStart, actionsEnd);
+  for (const line of [
+    'const composerActionAllowed = (id: string, endpoint: string): boolean => id === targetSession &&',
+    'this.sessionId === dockOwner && this.dockTabShown(index, tabId) &&',
+    'this.sessionActionCurrent(data, id, endpoint);',
+  ]) {
+    assert.ok(actionsSource.includes(line), 'dock approval must keep exact target, tab visibility and existing endpoint authorization: ' + line);
+  }
+  assert.ok(dockSource.includes('inputRightSubmit: (text: string): boolean => this.submitInputRight(text),'),
+    'the dock pane bridge must route Pane right-slot submits back into the dock session');
+  assert.ok(dockSource.includes('private readonly onInputRightSubmit = (text: string): boolean =>\n    this.bridge?.inputRightSubmit(text) === true;'),
+    'the dock host must hand its own right-slot submit callback to the embedded pane');
+  assert.ok(dockSource.includes('pageVisible: this.panePageVisible(),'),
+    'the dock host must expose its exact page visibility to the embedded pane');
+  assert.ok(dockSource.includes('embedded: true,'),
+    'the dock host must keep rendering the conversation as embedded');
+  const submit = methodBodyOf(dockSource, 'private submitInputRight(text: string): boolean {');
+  assert.ok(submit.length > 0, 'the dock right-slot submit method must stay extractable');
+  for (const token of [
+    '!this.shown', '!this.pluginPageVisible', '!this.composerPromptAllowed', 'this.busy', 'this.stopping',
+    'this.attachments.length > 0', 'this.draft.references.length > 0', 'snapshot.sessionId !== target.id',
+    'snapshot.loading !== false', 'text.length > 4096', 'text.trim().length === 0',
+    'actions.composerActionAllowed(target.id, SESSION_PROMPT_ENDPOINT)',
+    'binding.conversation.send(id, text, [], actions.exportLog,', 'false);',
+  ]) {
+    assert.ok(submit.includes(token), 'dock right-slot submit must keep guard/binding: ' + token);
+  }
+  for (const forbidden of ['sendComposerPayload', 'readDraft', 'writeDraft', 'readAttachments', 'writeAttachments',
+    'pickAttachments', 'dropAttachments', 'pasteAttachments']) {
+    assert.equal(submit.includes(forbidden), false, 'dock right-slot submit must never touch main draft/attachment API: ' + forbidden);
+  }
+
+  const code = 'class DockPane {\n' + extractMethod('private submitInputRight(text: string): boolean {') + '\n' +
+    extractMethod('private panePageVisible(): boolean {') + '\n}\nDockPane';
+  const DockPane = runInNewContext(stripTypeScriptTypes(code, { mode: 'strip' }), {
+    SESSION_PROMPT_ENDPOINT: 'session/prompt',
+  }, { timeout: 1000 });
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  const make = (overrides = {}) => {
+    const calls = { allowed: [], run: [], send: [], draft: [], attachments: [], feedback: [], exportLog: [], main: [] };
+    const control = { approval: overrides.approval !== false, defer: false, deferred: null };
+    const binding = { conversation: { send(...args) { calls.send.push(args); return Promise.resolve(''); } } };
+    const draft = { text: '普通未发草稿保留不碰', references: [] };
+    const attachments = [];
+    const actions = {
+      run(id, operation) {
+        calls.run.push(id);
+        // 真实 Workspace chatAction 在调用已受理 operation 前同步登记自己的 busySessions。
+        pane.busy = true;
+        if (control.defer) {
+          return new Promise((resolve) => { control.deferred = { id, operation, resolve }; });
+        }
+        return Promise.resolve().then(() => operation(id));
+      },
+      composerActionAllowed(id, endpoint) {
+        calls.allowed.push([id, endpoint]);
+        return control.approval && id === 'dock-1' && endpoint === 'session/prompt';
+      },
+      exportLog(id) { calls.exportLog.push(id); return Promise.resolve(''); },
+      feedback(id, conversation) { calls.feedback.push([id, conversation]); return Promise.resolve(''); },
+      readDraft(id) { calls.draft.push(['read', id]); return draft; },
+      writeDraft(id, value) { calls.draft.push(['write', id, value]); },
+      readAttachments(id) { calls.attachments.push(['read', id]); return attachments; },
+      writeAttachments(id, files) { calls.attachments.push(['write', id, files]); },
+    };
+    const pane = new DockPane();
+    Object.assign(pane, {
+      actions, binding, target: { id: 'dock-1' }, snapshot: { sessionId: 'dock-1', loading: false },
+      shown: true, pluginPageVisible: true, pluginCompatible: true,
+      pluginLaunchUrl: 'http://127.0.0.1:19090/', composerPromptAllowed: true, busy: false, stopping: false,
+      draft, attachments, generation: 1, problem: '',
+      bridge: {
+        shown: () => pane.shown, binding: () => pane.binding, target: () => pane.target,
+        snapshot: () => pane.snapshot, actions: () => pane.actions,
+      },
+      sendComposerPayload(text) { calls.main.push(text); return true; },
+    }, overrides);
+    return { pane, calls, control, binding, actions, draft, attachments };
+  };
+
+  // Visibility predicate must bind the exact still-mounted shown target.
+  const visible = make();
+  assert.equal(visible.pane.panePageVisible(), true, 'the visible exact dock target may report visible');
+  const hidden = make(); hidden.pane.pluginPageVisible = false;
+  assert.equal(hidden.pane.panePageVisible(), false, 'a hidden host page must refuse pane visibility');
+  const hiddenBridge = make(); hiddenBridge.pane.bridge.shown = () => false;
+  assert.equal(hiddenBridge.pane.panePageVisible(), false, 'a hidden dock tab must refuse pane visibility');
+  const oldTarget = make(); oldTarget.pane.bridge.target = () => ({ id: 'old-owner' });
+  assert.equal(oldTarget.pane.panePageVisible(), false, 'an old owner target must refuse pane visibility');
+  const oldSnapshot = make(); oldSnapshot.pane.bridge.snapshot = () => ({ sessionId: 'old-session' });
+  assert.equal(oldSnapshot.pane.panePageVisible(), false, 'an old session snapshot must refuse pane visibility');
+  const noBinding = make(); noBinding.pane.binding = undefined;
+  assert.equal(noBinding.pane.panePageVisible(), false, 'a dock pane without its live binding must refuse pane visibility');
+
+  // Allowed path: same visible target, existing approval, clean terminal text isolation.
+  const ok = make();
+  assert.equal(ok.pane.submitInputRight('来自右槽'), true, 'clean visible dock right-slot text must be accepted');
+  await flush();
+  assert.deepEqual(ok.calls.allowed, [['dock-1', 'session/prompt'], ['dock-1', 'session/prompt']],
+    'approval must be checked only for the exact dock session and prompt endpoint');
+  assert.deepEqual(ok.calls.run, ['dock-1']);
+  assert.equal(ok.calls.send.length, 1, 'the dock native conversation send binding must be called once');
+  const args = ok.calls.send[0];
+  assert.equal(args[0], 'dock-1');
+  assert.equal(args[1], '来自右槽');
+  assert.ok(Array.isArray(args[2]) && args[2].length === 0,
+    'the right-slot submit must never carry attachments');
+  assert.equal(args[3], ok.actions.exportLog);
+  assert.equal(typeof args[4], 'function');
+  assert.equal(args[5], false, 'the dock right-slot submit must use the fixed non-alternate send path');
+  assert.equal(await args[4]('dock-1'), '');
+  assert.deepEqual(ok.calls.feedback, [['dock-1', ok.binding.conversation]], 'feedback must stay bound to the dock conversation');
+  assert.equal(ok.pane.draft, ok.draft);
+  assert.equal(ok.pane.draft.text, '普通未发草稿保留不碰', 'ordinary draft text must stay untouched');
+  assert.equal(ok.pane.draft.references.length, 0);
+  assert.deepEqual(ok.calls.draft, [], 'right-slot submit must not read/write the ordinary draft store');
+  assert.deepEqual(ok.calls.attachments, [], 'right-slot submit must not read/write/clear attachments');
+  assert.deepEqual(ok.calls.main, [], 'right-slot submit must never call the main composer send hook');
+  assert.equal(ok.pane.problem, '');
+
+  const denied = [
+    ['hidden dock', { shown: false }],
+    ['hidden plugin page', { pluginPageVisible: false }],
+    ['plugin incompatible', { pluginCompatible: false }],
+    ['empty plugin launch url', { pluginLaunchUrl: '' }],
+    ['old snapshot session', { snapshot: { sessionId: 'old-session', loading: false } }],
+    ['snapshot still loading', { snapshot: { sessionId: 'dock-1', loading: true } }],
+    ['old target', { target: { id: 'old-owner' } }],
+    ['missing target', { target: undefined }],
+    ['missing binding', { binding: undefined }],
+    ['missing actions', { actions: undefined }],
+    ['prompt permission forbidden', { composerPromptAllowed: false }],
+    ['busy session', { busy: true }],
+    ['stopping session', { stopping: true }],
+    ['pending attachment', { attachments: [{ receiptId: 'r1', name: 'a.txt', bytes: 1 }] }],
+    ['quoted draft reference', { draft: { text: '普通草稿', references: [{ start: 0, end: 1, kind: 'quote', label: 'q' }] } }],
+  ];
+  for (const [label, overrides] of denied) {
+    const t = make(overrides);
+    assert.equal(t.pane.submitInputRight('继续'), false, label + ' must reject the dock right-slot submit');
+    await flush();
+    assert.equal(t.calls.run.length, 0, label + ' must not start actions.run');
+    assert.equal(t.calls.send.length, 0, label + ' must not trigger the dock send binding');
+    assert.deepEqual(t.calls.draft, [], label + ' must not touch the draft');
+    assert.deepEqual(t.calls.attachments, [], label + ' must not touch attachments');
+    assert.deepEqual(t.calls.main, [], label + ' must not trigger the main send');
+  }
+  const approvalRefused = make(); approvalRefused.control.approval = false;
+  assert.equal(approvalRefused.pane.submitInputRight('继续'), false, 'refused endpoint approval must reject');
+  await flush();
+  assert.equal(approvalRefused.calls.send.length, 0);
+  assert.deepEqual(approvalRefused.calls.main, []);
+  for (const text of ['   ', 'x'.repeat(4097)]) {
+    const t = make();
+    assert.equal(t.pane.submitInputRight(text), false, 'blank or oversize plugin text must reject');
+    await flush();
+    assert.equal(t.calls.run.length, 0);
+    assert.equal(t.calls.send.length, 0);
+  }
+
+  // Accepted before the owner/page/target changed: the late native callback must stay inert.
+  const stale = [
+    ['generation changed', (t) => { t.pane.generation++; }],
+    ['actions replaced', (t) => { t.pane.actions = {}; }],
+    ['binding replaced', (t) => { t.pane.binding = { conversation: { send() { t.calls.main.push('replacement'); return Promise.resolve(''); } } }; }],
+    ['target changed', (t) => { t.pane.target = { id: 'old-owner' }; }],
+    ['hidden after acceptance', (t) => { t.pane.shown = false; }],
+    ['page hidden after acceptance', (t) => { t.pane.pluginPageVisible = false; }],
+    ['snapshot session changed', (t) => { t.pane.snapshot = { sessionId: 'old-session', loading: false }; }],
+    ['loading after acceptance', (t) => { t.pane.snapshot = { sessionId: 'dock-1', loading: true }; }],
+    ['stopping after acceptance', (t) => { t.pane.stopping = true; }],
+    ['attachment after acceptance', (t) => { t.pane.attachments.push({ receiptId: 'late' }); }],
+    ['reference after acceptance', (t) => { t.pane.draft.references.push({ start: 0, end: 1, kind: 'quote', label: 'q' }); }],
+    ['prompt permission revoked', (t) => { t.pane.composerPromptAllowed = false; }],
+    ['plugin compatibility revoked', (t) => { t.pane.pluginCompatible = false; }],
+    ['endpoint approval revoked', (t) => { t.control.approval = false; }],
+  ];
+  for (const [label, mutate] of stale) {
+    const t = make();
+    t.control.defer = true;
+    assert.equal(t.pane.submitInputRight('继续'), true, label + ' must be accepted before the state goes stale');
+    assert.ok(t.control.deferred !== null, label + ' must reach actions.run before going stale');
+    mutate(t);
+    assert.equal(await t.control.deferred.operation('dock-1'), '', label + ' stale native operation must resolve empty');
+    t.control.deferred.resolve('');
+    await flush();
+    assert.equal(t.calls.send.length, 0, label + ' must not trigger the dock send binding');
+    assert.deepEqual(t.calls.main, [], label + ' must not trigger the main send');
+  }
+  const wrongSession = make();
+  wrongSession.control.defer = true;
+  assert.equal(wrongSession.pane.submitInputRight('继续'), true);
+  assert.equal(await wrongSession.control.deferred.operation('old-session'), '',
+    'a stale session callback must resolve empty');
+  wrongSession.control.deferred.resolve('');
+  await flush();
+  assert.equal(wrongSession.calls.send.length, 0, 'a stale session callback must not send');
+}
+
 function checkInputOverlaySurfaceMount(source) {
-  assert.match(source, /if \(this\.inputOverlaySurfaceMounted && this\.pluginLaunchUrl\.length > 0 &&\s*this\.sessionId\.length > 0 &&/,
-    'the native Web surface must render only after the mount latch and exact target are ready');
+  assert.match(source, /if \(this\.inputOverlaySurfaceMounted && \(!this\.embedded \|\| this\.pageVisible\) && this\.pluginLaunchUrl\.length > 0 &&\s*this\.sessionId\.length > 0 &&/,
+    'the native Web surface must render only after the mount latch, visibility and exact target are ready');
   const start = source.indexOf('  private updateInputOverlaySurfaceMount(): void {');
   const helperStart = source.indexOf('  private resetInputRightPlaceholder(): void {', start);
   const end = source.indexOf('\n  private completeComposerHydrationIfApplied(): boolean {', start);
@@ -10687,6 +10971,45 @@ function checkInputOverlaySurfaceMount(source) {
   surface.composerHydratingSession = '';
   update();
   assert.equal(surface.inputOverlaySurfaceMounted, false);
+
+  // Embedded dock: only the visible current pane may reuse INPUT_OVERLAY and
+  // (with a real contribution probe) COMPOSER_SEATS.
+  surface.embedded = true;
+  surface.pageVisible = false;
+  surface.sessionId = 'session-E';
+  surface.draftSessionId = 'session-E';
+  surface.composerSession = 'session-E';
+  surface.snapshot = { sessionId: 'session-E', loading: false, blank: false };
+  surface.pluginLaunchUrl = 'http://127.0.0.1:41231/plugins';
+  surface.inputOverlayStateSessionReady = true;
+  surface.composerHydratingSession = '';
+  surface.composerSeatProbe = false;
+  update();
+  assert.equal(surface.inputOverlaySurfaceMounted, false,
+    'a hidden embedded dock must not mount the input-overlay surface');
+  assert.equal(surface.composerSeatSurfaceMounted, false,
+    'a hidden embedded dock must not mount composer-seats');
+  surface.pageVisible = true;
+  update();
+  assert.equal(surface.inputOverlaySurfaceMounted, true,
+    'the visible embedded dock may mount the input-overlay surface');
+  assert.equal(surface.composerSeatSurfaceMounted, false,
+    'embedded composer-seats must wait for a real third-party contribution probe');
+  surface.composerSeatProbe = true;
+  update();
+  assert.equal(surface.composerSeatSurfaceMounted, true,
+    'a contributing visible embedded dock may mount composer-seats');
+  surface.pageVisible = false;
+  surface.sessionId = 'session-F';
+  surface.draftSessionId = 'session-F';
+  surface.composerSession = 'session-F';
+  surface.snapshot = { sessionId: 'session-F', loading: false, blank: false };
+  surface.composerSeatProbe = false;
+  update();
+  assert.equal(surface.inputOverlaySurfaceMounted, false,
+    'changing the target to a hidden embedded pane must clear the mount latch');
+  assert.equal(surface.composerSeatSurfaceMounted, false,
+    'a hidden embedded dock must unmount the derived seat surface');
 }
 
 /*
@@ -12862,6 +13185,8 @@ checkInputOverlayTouchFocus(nativeSurface);
 checkComposerProjectionCleanup(nativeSurface, conversationPane);
 checkInputOverlayTimeoutRecovery(nativeSurface);
 checkConversationInputOverlay(conversationPane);
+checkEmbeddedComposerSurfaceBoundary(conversationPane);
+await checkEmbeddedDockRightSlot(dockChatPane, workspacePage);
 checkPluginConfig(original);
 checkSettingsSectionMirror({ nativeSurface, settingsPane, pluginSectionsModule, workspacePage });
 if (process.argv.includes('--self-test')) {
@@ -13809,8 +14134,8 @@ if (process.argv.includes('--self-test')) {
     'expected right-slot proxy revision guard mutation anchor was not found');
   assert.throws(() => checkInputOverlayProxyMethods(surfaceInputRightStaleRevision));
   const inputOverlayMountShowsStaleSession = conversationPane.replace(
-    'if (snapshotSession.length === 0 || snapshotSession !== this.sessionId || this.pluginLaunchUrl.length === 0) {',
-    'if (snapshotSession.length === 0 || this.pluginLaunchUrl.length === 0) {');
+    'if (snapshotSession.length === 0 || snapshotSession !== this.sessionId || this.pluginLaunchUrl.length === 0 ||',
+    'if (snapshotSession.length === 0 || this.pluginLaunchUrl.length === 0 ||');
   assert.ok(inputOverlayMountShowsStaleSession !== conversationPane,
     'expected input-overlay session ownership gate mutation anchor was not found');
   assert.throws(() => checkInputOverlaySurfaceMount(inputOverlayMountShowsStaleSession));
@@ -14517,6 +14842,71 @@ if (process.argv.includes('--self-test')) {
   assert.ok(heroFrameBlankUngated !== conversationPane,
     'expected hero-frame blank mount mutation anchor was not found');
   assert.throws(() => checkHeroFrame(original, nativeSurface, heroFrameBlankUngated));
+  // R171 embedded dock: allowed INPUT_OVERLAY / contributing COMPOSER_SEATS, legacy surfaces still closed.
+  const heroFrameEmbeddedUngated = replaceInMethod(conversationPane, 'private showsHeroFrameSurface(): boolean {',
+    '    if (this.embedded) { return false; }\n', '');
+  assert.ok(heroFrameEmbeddedUngated !== conversationPane,
+    'expected hero-frame embedded rejection mutation anchor was not found');
+  assert.throws(() => checkEmbeddedComposerSurfaceBoundary(heroFrameEmbeddedUngated));
+  const embeddedSurfaceMutants = [
+    ['input-overlay visibility', replaceInMethod(conversationPane, 'private updateInputOverlaySurfaceMount(): void {',
+      '(!this.embedded || this.pageVisible) && this.composerControlsVisible()', 'true && this.composerControlsVisible()')],
+    ['composer-seats visibility', replaceInMethod(conversationPane, 'private updateComposerSeatSurfaceMount(): void {',
+      '(!this.embedded || this.pageVisible) && !this.showTrajectory && !this.pluginToolsOpen',
+      'true && !this.showTrajectory && !this.pluginToolsOpen')],
+    ['composer-seats contribution probe', replaceInMethod(conversationPane, 'private updateComposerSeatSurfaceMount(): void {',
+      'this.composerSeatProbe && this.inputOverlaySurfaceMounted &&', 'this.inputOverlaySurfaceMounted &&')],
+    ['plugin-tools guard', replaceInMethod(conversationPane, 'private pluginToolsAvailable(): boolean {',
+      'if (this.embedded) { return false; }\n', '')],
+    ['conversation-header guard', replaceInMethod(conversationPane, 'private regionHeaderReplacesNative(): boolean {',
+      '!this.embedded && ', '')],
+    ['conversation-body guard', replaceInMethod(conversationPane, 'private regionBodyReplacesNative(): boolean {',
+      '!this.embedded && ', '')],
+    ['session-panel guard', conversationPane.replace(
+      '      if (!this.embedded) {\n        this.SessionPanel()\n      }', '      this.SessionPanel()')],
+    ['input-trigger guard', conversationPane.replace(
+      '!this.embedded && this.pluginLaunchUrl.length > 0 && this.pluginCompatible',
+      'this.pluginLaunchUrl.length > 0 && this.pluginCompatible')],
+    ['user/node-probe guard', replaceInMethod(conversationPane, 'private userNodeProbeAvailable(): boolean {',
+      '!this.embedded && ', '')],
+  ];
+  for (const [label, mutant] of embeddedSurfaceMutants) {
+    assert.ok(mutant !== conversationPane, 'embedded surface mutation anchor was not found: ' + label);
+    assert.throws(() => checkEmbeddedComposerSurfaceBoundary(mutant),
+      'releasing embedded legacy surface guard must fail the boundary gate: ' + label);
+  }
+  const dockHiddenAllowed = dockChatPane.replace(
+    'target.id.length === 0 || !this.shown || !this.pluginPageVisible || ',
+    'target.id.length === 0 || ');
+  assert.ok(dockHiddenAllowed !== dockChatPane, 'expected dock hidden guard mutation anchor was not found');
+  await assert.rejects(checkEmbeddedDockRightSlot(dockHiddenAllowed, workspacePage));
+  const dockAttachmentsAllowed = dockChatPane.replace(
+    'this.attachments.length > 0 || this.draft.references.length > 0 ||',
+    'this.draft.references.length > 0 ||');
+  assert.ok(dockAttachmentsAllowed !== dockChatPane, 'expected dock attachment guard mutation anchor was not found');
+  await assert.rejects(checkEmbeddedDockRightSlot(dockAttachmentsAllowed, workspacePage));
+  const dockStaleSessionAllowed = dockChatPane.replace(
+    'if (session !== id || !alive()) { return Promise.resolve(\'\'); }', 'if (!alive()) { return Promise.resolve(\'\'); }');
+  assert.ok(dockStaleSessionAllowed !== dockChatPane, 'expected dock stale-session mutation anchor was not found');
+  await assert.rejects(checkEmbeddedDockRightSlot(dockStaleSessionAllowed, workspacePage));
+  const dockMainRoute = workspacePage.replace(
+    "pluginLaunchUrl: this.dockChatPluginPageVisible(index, tab) ? this.hostUrl : '',",
+    "pluginLaunchUrl: this.dockChatPluginPageVisible(index, tab) ? this.hostUrl : '',\n" +
+    '        onInputRightSubmit: (text: string): boolean => this.sendComposerPayload(text),');
+  assert.ok(dockMainRoute !== workspacePage, 'expected dock main-send route mutation anchor was not found');
+  await assert.rejects(checkEmbeddedDockRightSlot(dockChatPane, dockMainRoute));
+  const dockPageVisibleUngated = workspacePage.replace(
+    "return this.pageActive && this.pageVisible && this.panel === 'session' && this.ready &&",
+    "return this.pageActive && this.panel === 'session' && this.ready &&");
+  assert.ok(dockPageVisibleUngated !== workspacePage,
+    'expected dock plugin page-visibility mutation anchor was not found');
+  await assert.rejects(checkEmbeddedDockRightSlot(dockChatPane, dockPageVisibleUngated));
+  const dockApprovalTabUngated = workspacePage.replace(
+    'this.sessionId === dockOwner && this.dockTabShown(index, tabId) &&',
+    'this.sessionId === dockOwner &&');
+  assert.ok(dockApprovalTabUngated !== workspacePage,
+    'expected dock approval tab-visibility mutation anchor was not found');
+  await assert.rejects(checkEmbeddedDockRightSlot(dockChatPane, dockApprovalTabUngated));
   // wave5：删掉可见标记声明 / 轨迹行标记调用 / 卸载时的标记回收，逐一判红。
   const seatVisibleDropped = original.replace(
     "const SEAT_VISIBLE_ATTR = 'data-dshm-native-seat-visible';", '');

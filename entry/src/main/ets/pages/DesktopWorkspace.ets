@@ -16513,6 +16513,12 @@ struct DesktopWorkspace {
     return this.sessionSummaries.find((row: SessionListItem): boolean => row.id === tab.chat?.id)?.cwd ?? this.selectedSessionDirectory;
   }
 
+  private dockChatPluginPageVisible(index: number, tab: DesktopDockTab): boolean {
+    return this.pageActive && this.pageVisible && this.panel === 'session' && this.ready &&
+      !this.settingsOpen && !this.accountOnboarding.visible && this.quotaDialogToken < 0 &&
+      this.dockTabShown(index, tab.id);
+  }
+
   private fileSearchPreferences(): DesktopFileSearchPreferenceBook | undefined {
     if (this.fileSearchBook === undefined) {
       const context = this.getUIContext().getHostContext();
@@ -16732,6 +16738,10 @@ struct DesktopWorkspace {
         sessionTitleActions: this.sessionTitleActions(tab.chat?.id ?? ''),
         sessionOpenInApp: this.sessionOpenInAppMenu(tab.chat?.id ?? ''),
         title: tab.title, directory: this.dockChatDirectory(tab), shown: this.dockTabShown(index, tab.id),
+        pluginLaunchUrl: this.dockChatPluginPageVisible(index, tab) ? this.hostUrl : '',
+        pluginCompatible: this.compatibleClientPlugins,
+        pluginEpoch: this.skinPluginManagerEpoch,
+        pluginPageVisible: this.dockChatPluginPageVisible(index, tab),
         busy: this.busySessions.includes(tab.chat?.id ?? ''), forking: this.forking,
         replyForkAllowed: this.sessionRowActionAllowed(tab.chat?.id ?? '', SESSION_FORK_ENDPOINT),
         composerPromptAllowed: this.sessionRowActionAllowed(tab.chat?.id ?? '', SESSION_PROMPT_ENDPOINT),

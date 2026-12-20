@@ -440,7 +440,7 @@ export struct DesktopConversationPane {
    */
   @Prop @Watch('pluginCompatibleChanged') pluginCompatible: boolean = false;
   /** R25-7：页面真实可见性（工作台 pageActive && pageVisible）；整域探针不可见时停轮询。 */
-  @Prop pageVisible: boolean = true;
+  @Prop @Watch('composerPluginVisibilityChanged') pageVisible: boolean = true;
   onTimelineReceipt: (session: string, tree: string, task: string) => void = (): void => {};
   onSubagent: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void = (): void => {};
   onSubagentAside: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void = (): void => {};
@@ -859,6 +859,14 @@ export struct DesktopConversationPane {
   private composerDockModeChanged(): void {
     this.updateInputOverlaySurfaceMount();
     if (!this.composerDockAllowed()) { this.clearComposerDockState(); }
+  }
+
+  /** 嵌入输入浮层随页面可见性撤销：隐藏时清旧插入令牌，挂载/清理交给既有探测复位。 */
+  private composerPluginVisibilityChanged(): void {
+    if (this.embedded && !this.pageVisible && this.inputOverlayCaptureJson.length > 0) {
+      this.inputOverlayCaptureJson = '';
+    }
+    this.updateInputOverlaySurfaceMount();
   }
 
   /**
@@ -4010,7 +4018,8 @@ export struct DesktopConversationPane {
       this.clearComposerDockState();
       this.resetInputRightPlaceholder();
     }
-    if (snapshotSession.length === 0 || snapshotSession !== this.sessionId || this.pluginLaunchUrl.length === 0) {
+    if (snapshotSession.length === 0 || snapshotSession !== this.sessionId || this.pluginLaunchUrl.length === 0 ||
+      (this.embedded && !this.pageVisible)) {
       // 空会话/无宿主时输入浮层一律不挂：状态已全部复位就直接返回，不再每个快照 tick 重写 @State [] / ''。
       if (this.inputOverlaySurfaceMounted || this.composerSeatSurfaceMounted || this.composerSeatProbe ||
         this.heroFrameProbe || this.composerSeatReadyIds.length > 0 || this.composerSeatBox.size > 0 ||
@@ -4032,7 +4041,7 @@ export struct DesktopConversationPane {
       }
       return;
     }
-    if (!this.inputOverlaySurfaceMounted && this.composerControlsVisible() && this.composerReady &&
+    if (!this.inputOverlaySurfaceMounted && (!this.embedded || this.pageVisible) && this.composerControlsVisible() && this.composerReady &&
       this.composerSession === snapshotSession && this.draftSessionId === snapshotSession &&
       this.inputOverlayStateSessionReady && this.composerHydratingSession !== snapshotSession &&
       this.snapshot?.loading === false) {
@@ -4052,7 +4061,7 @@ export struct DesktopConversationPane {
       this.composerControlsVisible() && this.composerReady && this.composerSession === snapshotSession &&
       this.draftSessionId === snapshotSession && this.inputOverlayStateSessionReady &&
       this.composerHydratingSession !== snapshotSession && this.snapshot?.loading === false &&
-      !this.embedded && !this.showTrajectory && !this.pluginToolsOpen;
+      (!this.embedded || this.pageVisible) && !this.showTrajectory && !this.pluginToolsOpen;
     if (mounted !== this.composerSeatSurfaceMounted) { this.composerSeatSurfaceMounted = mounted; }
     if (!mounted) {
       if (this.composerSeatReadyIds.length > 0) { this.composerSeatReadyIds = []; }
@@ -4074,6 +4083,7 @@ export struct DesktopConversationPane {
    *     是否有第三方贡献由页面快照（唯一 hero 锚点 + 台账）再判，未命中整层透明不接命中。
    */
   private showsHeroFrameSurface(): boolean {
+    if (this.embedded) { return false; }
     if (this.pluginLaunchUrl.length === 0 || this.pluginToolsOpen || this.showTrajectory) { return false; }
     if (this.sessionId.length > 0) { return this.heroFrameProbe && this.composerControlsVisible(); }
     return this.showsNewSessionHero();
@@ -4176,6 +4186,7 @@ export struct DesktopConversationPane {
   /** One-shot native CAS token for the original conversation.input.overlay slot. */
   inputOverlayCapture(): string {
     this.inputOverlayCaptureJson = '';
+    if (this.embedded && !this.pageVisible) { return ''; }
     const snapshot = this.snapshot;
     if (!this.composerReady || this.composerSession !== this.sessionId || this.draftSessionId !== this.sessionId ||
       !this.inputOverlayStateSessionReady || this.composerHydratingSession === this.sessionId ||
@@ -4225,6 +4236,7 @@ export struct DesktopConversationPane {
   inputOverlayInsert(snapshot: string, text: string): boolean {
     const captured: string = this.inputOverlayCaptureJson;
     this.inputOverlayCaptureJson = '';
+    if (this.embedded && !this.pageVisible) { return false; }
     if (captured.length === 0 || snapshot !== captured || text.length > 4096 ||
       !this.composerReady || this.composerSession !== this.sessionId || this.draftSessionId !== this.sessionId ||
       !this.inputOverlayStateSessionReady || this.composerHydratingSession === this.sessionId ||
@@ -4274,6 +4286,7 @@ export struct DesktopConversationPane {
    * 的历史判据一致，便于在真机日志里区分「忙 / 输入法预览 / 附件 / 引用」等拒绝原因。
    */
   private inputRightRefusal(): string {
+    if (this.embedded && !this.pageVisible) { return 'hidden'; }
     if (!this.inputOverlaySurfaceMounted) { return 'surface'; }
     if (this.sessionId.length === 0) { return 'session'; }
     if (!this.composerControlsVisible()) { return 'controls'; }
@@ -8494,7 +8507,7 @@ export struct DesktopConversationPane {
   private ConversationFooter() {
     Column() {
       if (this.palette === 'reference' && this.referenceToken !== undefined && this.sessionId.length > 0 &&
-        this.pluginLaunchUrl.length > 0 && this.pluginCompatible) {
+        !this.embedded && this.pluginLaunchUrl.length > 0 && this.pluginCompatible) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER, hiddenProbeSurface: true, sessionId: this.sessionId,
           inputTriggerDraft: this.paletteDraft, inputTriggerCaret: this.inputTriggerCaptureCaret,
@@ -9423,7 +9436,7 @@ export struct DesktopConversationPane {
     Stack({ alignContent: Alignment.TopStart }) {
       this.ConversationContents()
       this.ConversationRegionLayers()
-      if (this.inputOverlaySurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
+      if (this.inputOverlaySurfaceMounted && (!this.embedded || this.pageVisible) && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
         this.composerControlsVisible() && !this.pluginToolsOpen && this.pluginCompatible) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY, sessionId: this.sessionId,
@@ -9470,7 +9483,7 @@ export struct DesktopConversationPane {
       }
       // composer / input / hero 族原版原位面：与输入浮层同源同窗，逐槽把真实原版控件钉到原生控件几何。
       if (this.composerSeatSurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
-        this.composerControlsVisible() && !this.showTrajectory && !this.embedded && !this.pluginToolsOpen &&
+        this.composerControlsVisible() && !this.showTrajectory && (!this.embedded || this.pageVisible) && !this.pluginToolsOpen &&
         this.pluginCompatible) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS, sessionId: this.sessionId,

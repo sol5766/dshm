@@ -1,4 +1,5 @@
 import type { ModelSelection, QueueActionBody, SessionListItem } from 'appstate';
+import { SESSION_PROMPT_ENDPOINT } from 'dshcompat';
 import { DesktopConversationPane } from './DesktopConversationPane';
 import type { DesktopReplyMedia } from './DesktopReplyMedia';
 import { getString } from 'connection';
@@ -114,6 +115,7 @@ interface DesktopDockPaneBridge {
   sessionId: () => string;
   run: (operation: (binding: DesktopDockConversation, sessionId: string) => Promise<string>) => Promise<string>;
   send: (alternate: boolean) => void;
+  inputRightSubmit: (text: string) => boolean;
   stopMessage: () => void;
   changeDraft: (id: string, draft: DesktopComposerDraft) => void;
   reference: (action: DesktopReferenceAction, path: string, name: string) => Promise<void>;
@@ -143,6 +145,10 @@ struct DesktopDockConversationHost {
   @Prop timelineDecimals: number = 2;
   @Prop timelineSegmented: boolean = true;
   @Prop developerTools: boolean = false;
+  @Prop pluginLaunchUrl: string = '';
+  @Prop pluginCompatible: boolean = false;
+  @Prop pluginEpoch: number = 0;
+  @Prop pluginPageVisible: boolean = false;
   @Prop settledLinkFocusOccurrence: string = '';
   @Prop busy: boolean = false;
   @Prop exportingLog: boolean = false;
@@ -228,6 +234,17 @@ struct DesktopDockConversationHost {
     return this.bridge?.summaries() ?? local;
   }
 
+  /** 只有当前显示的 Dock 且其已挂载目标与会话快照一致时，才向面板报告页面可见。 */
+  private panePageVisible(): boolean {
+    const bridge = this.bridge;
+    const target = this.target;
+    if (bridge === undefined || !this.pluginPageVisible || target === undefined || target.id.length === 0) {
+      return false;
+    }
+    return bridge.shown() && bridge.binding() !== undefined && bridge.target()?.id === target.id &&
+      bridge.snapshot()?.sessionId === target.id && this.snapshot?.sessionId === target.id;
+  }
+
   private readonly timelineDockToggle = (owner: string, tree: string): void => {
     const bridge = this.bridge;
     const target = bridge?.target();
@@ -273,6 +290,9 @@ struct DesktopDockConversationHost {
     this.bridge?.composerActionGuard()(id, endpoint) === true;
 
   private readonly onSend = (alternate: boolean): void => { this.bridge?.send(alternate); };
+
+  private readonly onInputRightSubmit = (text: string): boolean =>
+    this.bridge?.inputRightSubmit(text) === true;
 
   private readonly onStop = (): void => { this.bridge?.stopMessage(); };
 
@@ -501,6 +521,8 @@ struct DesktopDockConversationHost {
     DesktopConversationPane({
       host: this.bridge?.data()?.actions, cordis: this.bridge?.data()?.cordis, replyMedia: this.bridge?.replyMedia(),
       developerTools: this.developerTools,
+      pluginLaunchUrl: this.pluginLaunchUrl, pluginCompatible: this.pluginCompatible,
+      pluginEpoch: this.pluginEpoch, pageVisible: this.panePageVisible(),
       snapshot: this.paneSnapshot(), live: this.live, embedded: true,
       sessionTitleActions: this.paneSessionTitleActions(),
       settledLinkFocusOwner: this.bridge?.settledLinkFocusOwner() ?? '',
@@ -528,6 +550,7 @@ struct DesktopDockConversationHost {
       composerUploadAllowed: this.composerUploadAllowed,
       composerActionAllowed: this.composerActionAllowed,
       onSend: this.onSend,
+      onInputRightSubmit: this.onInputRightSubmit,
       onStop: this.onStop,
       onContinue: this.onContinue,
       onEarlier: this.onEarlier,
@@ -594,6 +617,10 @@ export struct DesktopDockChatPane {
   @Prop timelineDecimals: number = 2;
   @Prop timelineSegmented: boolean = true;
   @Prop developerTools: boolean = false;
+  @Prop pluginLaunchUrl: string = '';
+  @Prop pluginCompatible: boolean = false;
+  @Prop pluginEpoch: number = 0;
+  @Prop pluginPageVisible: boolean = false;
   @Prop @Watch('syncVisibility') shown: boolean = false;
   @Prop settledLinkFocusOccurrence: string = '';
   @Prop busy: boolean = false;
@@ -712,6 +739,43 @@ export struct DesktopDockChatPane {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(key.id) ?? '';
   }
 
+  /** 右槽独立文本提交：同步校验通过才交给 actions.run，绝不触碰普通草稿或附件。 */
+  private submitInputRight(text: string): boolean {
+    const actions = this.actions;
+    const binding = this.binding;
+    const target = this.target;
+    const snapshot = this.snapshot;
+    if (actions === undefined || binding === undefined || target === undefined || snapshot === undefined ||
+      target.id.length === 0 || !this.shown || !this.pluginPageVisible || !this.pluginCompatible ||
+      this.pluginLaunchUrl.length === 0 || !this.composerPromptAllowed ||
+      this.busy || this.stopping || this.attachments.length > 0 || this.draft.references.length > 0 ||
+      snapshot.sessionId !== target.id || snapshot.loading !== false ||
+      text.length > 4096 || text.trim().length === 0 ||
+      !actions.composerActionAllowed(target.id, SESSION_PROMPT_ENDPOINT)) {
+      return false;
+    }
+    const generation = this.generation;
+    const id = target.id;
+    const alive = (): boolean => generation === this.generation && this.actions === actions &&
+      this.binding === binding && this.target?.id === id && this.shown && this.pluginPageVisible &&
+      this.pluginCompatible && this.pluginLaunchUrl.length > 0 &&
+      this.snapshot?.sessionId === id && this.snapshot?.loading === false && !this.stopping &&
+      this.attachments.length === 0 && this.draft.references.length === 0 && this.composerPromptAllowed &&
+      actions.composerActionAllowed(id, SESSION_PROMPT_ENDPOINT);
+    this.problem = '';
+    actions.run(id, (session: string): Promise<string> => {
+      if (session !== id || !alive()) { return Promise.resolve(''); }
+      return binding.conversation.send(id, text, [], actions.exportLog,
+        (feedbackSession: string): Promise<string> => actions.feedback(feedbackSession, binding.conversation), false);
+    }).then((problem: string): void => {
+      if (generation === this.generation && this.actions === actions && this.binding === binding &&
+        this.target?.id === id) {
+        this.problem = problem;
+      }
+    });
+    return true;
+  }
+
   private send(alternate: boolean): void {
     const sent = this.draft;
     const files = this.attachments;
@@ -812,6 +876,7 @@ export struct DesktopDockChatPane {
       run: (operation: (binding: DesktopDockConversation, sessionId: string) => Promise<string>): Promise<string> =>
         this.run(operation),
       send: (alternate: boolean): void => { this.send(alternate); },
+      inputRightSubmit: (text: string): boolean => this.submitInputRight(text),
       stopMessage: (): void => { this.stopMessage(); },
       changeDraft: (id: string, draft: DesktopComposerDraft): void => { this.changeDraft(id, draft); },
       reference: (action: DesktopReferenceAction, path: string, name: string): Promise<void> =>
@@ -841,6 +906,8 @@ export struct DesktopDockChatPane {
           target: this.target, title: this.title, directory: this.directory, appearance: this.appearance,
           locale: this.locale, typography: this.typography, timelineDecimals: this.timelineDecimals,
           timelineSegmented: this.timelineSegmented, developerTools: this.developerTools,
+          pluginLaunchUrl: this.pluginLaunchUrl, pluginCompatible: this.pluginCompatible,
+          pluginEpoch: this.pluginEpoch, pluginPageVisible: this.pluginPageVisible,
           settledLinkFocusOccurrence: this.settledLinkFocusOccurrence, busy: this.busy,
           exportingLog: this.exportingLog, stopping: this.stopping, forking: this.forking,
           replyForkAllowed: this.replyForkAllowed, composerPromptAllowed: this.composerPromptAllowed,
