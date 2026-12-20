@@ -93,9 +93,25 @@ export function judge(src) {
         !/this\.dockTabKey\(event, index, tab\.id\)/.test(chip)) {
         problems.push('B: Dock 页签 chip 丢失激活态/切页/键盘语义');
       }
-      if (!/this\.chromeHoverFill\('dockTab-/.test(chip) || !/desktop_surface_label_primary/.test(chip)) {
-        problems.push('B: Dock 页签 chip hover 或激活字色回退');
+      if (!/\.fontColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\)\s*:\s*\$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(chip)) {
+        problems.push('B: Dock 页签 chip 激活/安静标签字色回退');
       }
+      if (!/\.onFocus\(\(\): void => \{ this\.dockTabFocus\('dockTab-' \+ index \+ '-' \+ tab\.id, true\); \}\)/.test(chip) ||
+        !/\.onBlur\(\(\): void => \{ this\.dockTabFocus\('dockTab-' \+ index \+ '-' \+ tab\.id, false\); \}\)/.test(chip)) {
+        problems.push('B: Dock 页签 chip 焦点路由回退');
+      }
+    }
+    const outerRow = slice(dockTab, '}.height(28).borderRadius(8).hoverEffect(HoverEffect.None)', ['\n  }']);
+    if (!outerRow) {
+      problems.push('B: 找不到 DockTab 外层 Row');
+    } else {
+      if (!/\.backgroundColor\(this\.dockTabQuiet\(index, tab\.id\) \? Color\.Transparent :\s*this\.dockTabHovered\(index, tab\.id\) \? \$r\('app\.color\.desktop_surface_hover'\) :\s*this\.rightDock\.panes\[index\]\?\.active === tab\.id \? \$r\('app\.color\.desktop_dock_tab_active'\) : Color\.Transparent\)/.test(outerRow) ||
+        !/\.onHover\(\(hovered: boolean\): void => \{ this\.dockTabRowHover\(index, tab\.id, hovered\); \}\)/.test(outerRow)) {
+        problems.push('B: Dock 页签外层 Row 受控 wash 回退');
+      }
+    }
+    if (!/dockTabFocused\(index: number, tabId: string\): boolean \{[\s\S]*?focused === 'dockTab-' \+ index \+ '-' \+ tabId/.test(ws)) {
+      problems.push('B: DockTab 焦点路由 helper 回退');
     }
     const close = slice(dockTab, "}.key('desktopDockClose-' + index + '-' + tab.id)", ['\n      }\n      if (this.rightDock']);
     if (!close) {
@@ -334,14 +350,29 @@ if (process.argv.includes('--self-test')) {
     ['Workspace 去掉 import', () => mutate(texts, 'workspace',
       "import { desktopFocusBox } from '../desktop/DesktopFocus';", ''), /DesktopWorkspace 未导入/],
     ['Dock chip 去掉 focusBox', () => mutate(texts, 'workspace',
-      ".constraintSize({ maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
-      ".constraintSize({ maxWidth: this.dockTabTitleMaxWidth(index, tab) })"), /Dock 页签 chip.*focusBox/],
+      "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })"), /Dock 页签 chip.*focusBox/],
     ['Dock chip 去掉 focusOnTouch(false)', () => mutate(texts, 'workspace',
-      ".constraintSize({ maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
-      ".constraintSize({ maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox())"), /Dock 页签 chip.*focusOnTouch/],
+      "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox())"), /Dock 页签 chip.*focusOnTouch/],
     ['Dock 关闭按钮去掉 focusBox', () => mutate(texts, 'workspace',
-      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
-      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))"), /Dock 关闭按钮.*focusBox/],
+      ".hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n            .focusOnTouch(false)"), /Dock 关闭按钮.*focusBox/],
+    ['Dock chip 激活/安静标签字色回退', () => mutate(texts, 'workspace',
+      "                .fontColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?\n                  $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
+      "                .fontColor($r('app.color.desktop_surface_label_secondary'))"), /激活\/安静标签字色/],
+    ['Dock 外层 Row 受控 wash 回退', () => mutate(texts, 'workspace',
+      "      .backgroundColor(this.dockTabQuiet(index, tab.id) ? Color.Transparent :\n        this.dockTabHovered(index, tab.id) ? $r('app.color.desktop_surface_hover') :\n        this.rightDock.panes[index]?.active === tab.id ? $r('app.color.desktop_dock_tab_active') : Color.Transparent)",
+      "      .backgroundColor(Color.Transparent)"), /外层 Row 受控 wash/],
+    ['Dock 外层 Row 悬停路由回退', () => mutate(texts, 'workspace',
+      ".onHover((hovered: boolean): void => { this.dockTabRowHover(index, tab.id, hovered); })",
+      ".onHover((): void => {})"), /外层 Row 受控 wash/],
+    ['Dock chip 焦点路由回退', () => mutate(texts, 'workspace',
+      "          .onFocus((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, true); })\n          .onBlur((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, false); })",
+      "          .onFocus((): void => {}).onBlur((): void => {})"), /chip 焦点路由/],
+    ['DockTab 焦点路由 helper 回退', () => mutate(texts, 'workspace',
+      "return focused === 'dockTab-' + index + '-' + tabId || focused === 'dockClose-' + index + '-' + tabId ||",
+      "return focused === '' ||"), /helper 回退/],
     ['Dock 分栏按钮去掉 focusBox', () => mutate(texts, 'workspace',
       ".height(28).width(28).padding(0).borderRadius(8)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)\n            // WebUI SidebarRight.module.css:174-178：图标钮 hover 用 interactive-bg-hover 填充。\n            .backgroundColor(this.chromeHoverFill('dockSplit-' + index))",
       ".height(28).width(28).padding(0).borderRadius(8)\n            // WebUI SidebarRight.module.css:174-178：图标钮 hover 用 interactive-bg-hover 填充。\n            .backgroundColor(this.chromeHoverFill('dockSplit-' + index))"), /Dock 分栏按钮.*focusBox/],

@@ -172,9 +172,19 @@ function checkPane(pane) {
   // E. 既有行为 / 门禁锚点不回退。
   expect(pane.includes("return this.hoverPointer && current === id ?\n      $r('app.color.desktop_surface_hover') : Color.Transparent;"),
     'rowHoverFill 锚点被改（check-native-plugin-surface 依赖）');
-  expect(pane.includes('.backgroundColor(this.rowHoverFill(this.hoveredBundleCard, row.id))'),
+  // R165：插件卡 hover 底色由 pluginCardFill 包装承接（hover / 按压 / 回退），内部仍复用 rowHoverFill 的薄纱色。
+  const cardFill = block(pane, 'private pluginCardFill(');
+  expect(cardFill.length > 0, '找不到 pluginCardFill 包装');
+  expect((cardFill.match(/return this\.rowHoverFill\(hovered, id\);/g) ?? []).length === 2,
+    'pluginCardFill 必须复用 rowHoverFill 计算 hover 薄纱（hover 分支与回退分支）');
+  expect(cardFill.includes('if (this.hoverPointer && hovered === id) {') &&
+    cardFill.includes('if (pressId === this.pressedPluginCard && !this.busy) {'),
+    'pluginCardFill 必须保留指针门 hover 分支与按压态判定');
+  expect(!/ForEach|WebView|\.find\(|for \(/.test(cardFill),
+    'pluginCardFill 不得引入额外 WebView 或循环');
+  expect(pane.includes(".backgroundColor(this.pluginCardFill(this.hoveredBundleCard, row.id, 'bundle:' + row.id))"),
     '插件卡片 hover 锚点被改（check-plugin-surface-visuals 依赖）');
-  expect(pane.includes('this.rowHoverFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope))'),
+  expect(pane.includes("this.pluginCardFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope), 'basic:' + scope)"),
     '设置卡 hover 锚点被改（check-native-plugin-surface 依赖）');
   const rowStart = pane.indexOf('struct DesktopRuntimePluginRow {');
   const rowEnd = rowStart < 0 ? -1 : pane.indexOf('\n  }\n}\n', rowStart);
@@ -280,6 +290,17 @@ if (process.argv.includes('--self-test')) {
   add('rowHoverFill 锚点回退', () => mutate(
     'return this.hoverPointer && current === id ?',
     'return false && current === id ?'), /rowHoverFill/);
+  add('插件卡片 pluginCardFill 锚点回退', () => mutate(
+    ".backgroundColor(this.pluginCardFill(this.hoveredBundleCard, row.id, 'bundle:' + row.id))",
+    '.backgroundColor(this.rowHoverFill(this.hoveredBundleCard, row.id))'),
+    /插件卡片 hover 锚点/);
+  add('设置卡 pluginCardFill 锚点回退', () => mutate(
+    "this.pluginCardFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope), 'basic:' + scope)",
+    'this.rowHoverFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope))'),
+    /设置卡 hover 锚点/);
+  add('pluginCardFill 不再复用 rowHoverFill', () => mutate(
+    '    return this.rowHoverFill(hovered, id);\n  }\n',
+    '    return Color.Transparent;\n  }\n'), /rowHoverFill/);
 
   let bad = 0;
   for (const arm of arms) {

@@ -404,6 +404,35 @@ function dshmLeftSnapshot(sessionId) { return dshmSideSnapshot('left', sessionId
 /** 右槽指针按下时刻（仅记录 `isTrusted` 的真实指针）。 */
 const dshmRightPress = { at: 0 };
 
+/**
+ * 把同一帧内的多次刷新合并为一次调用：有 rAF 时走 requestAnimationFrame，
+ * 缺失时回退到旧的同步 run。唯一 active 标志 + frame handle（undefined = 无待办）：
+ * cancel 先停用再取消并清空 handle，晚到回调仍会检查 active 而不会执行。
+ */
+function dshmCreateFrameScheduler(run) {
+  let active = true;
+  let handle;
+  const schedule = () => {
+    if (!active || handle !== undefined) return;
+    if (typeof requestAnimationFrame === 'function') {
+      handle = requestAnimationFrame(() => {
+        handle = undefined;
+        if (active) run();
+      });
+      return;
+    }
+    run();
+  };
+  const cancel = () => {
+    active = false;
+    if (handle === undefined) return;
+    const pending = handle;
+    handle = undefined;
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pending);
+  };
+  return { schedule, cancel };
+}
+
 function dshmNoteRightPointerDown(event) {
   if (event === null || typeof event !== 'object') return;
   // 合成事件可以伪造点击：只认浏览器真实指针，避免插件脚本自我授权提交。
@@ -552,6 +581,7 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
     const initialAnchor = globalThis.__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_ANCHOR__;
     if (initialAnchor !== undefined && initialAnchor !== null) binding.setAnchor(initialAnchor);
     binding.snapshot();
+    const scheduler = dshmCreateFrameScheduler(() => binding.snapshot());
     const observer = typeof MutationObserver === 'function'
       ? new MutationObserver(records => {
         const relevant = records.some(record => {
@@ -559,14 +589,15 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
           const target = record.target;
           return target instanceof Element && target.closest('[data-dshm-native-input-overlay-portal]') !== null;
         });
-        if (relevant) binding.snapshot();
+        if (relevant) scheduler.schedule();
       }) : null;
     if (observer !== null && document.body !== null) {
       observer.observe(document.body, { attributes: true, attributeFilter: ['style'], childList: true, subtree: true });
     }
-    const onResize = () => binding.snapshot();
+    const onResize = () => scheduler.schedule();
     window.addEventListener('resize', onResize);
     return () => {
+      scheduler.cancel();
       if (observer !== null) observer.disconnect();
       window.removeEventListener('resize', onResize);
       if (globalThis.__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_CLIENT__ === binding) {
@@ -763,6 +794,7 @@ export function nativePluginInputOverlaySource(source) {
     dshmSideSnapshot.toString(),
     dshmRightSnapshot.toString(),
     dshmLeftSnapshot.toString(),
+    dshmCreateFrameScheduler.toString(),
     dshmNoteRightPointerDown.toString(),
     dshmMakeRightBoundary.toString(),
     'const DshmRightSlotBoundary=dshmMakeRightBoundary(react);',
@@ -891,6 +923,50 @@ function selfTest() {
   assert.ok(surfaceSource.includes('__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__'));
   assert.ok(surfaceSource.includes('data-dshm-native-input-left'));
   assert.ok(surfaceSource.includes('__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__'));
+  assert.match(patched, /function dshmCreateFrameScheduler\(run\)/);
+  assert.match(patched, /const scheduler = dshmCreateFrameScheduler\(\(\) => binding\.snapshot\(\)\);/);
+  assert.match(patched, /if \(relevant\) scheduler\.schedule\(\);/);
+  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+  const originalCancelAnimationFrame = globalThis.cancelAnimationFrame;
+  const frames = [];
+  const cancelledFrames = [];
+  let nextFrameId = 0;
+  globalThis.requestAnimationFrame = callback => {
+    nextFrameId += 1;
+    frames.push(callback);
+    return nextFrameId;
+  };
+  globalThis.cancelAnimationFrame = id => {
+    cancelledFrames.push(id);
+  };
+  try {
+    let flushes = 0;
+    const scheduler = dshmCreateFrameScheduler(() => { flushes += 1; });
+    scheduler.schedule();
+    scheduler.schedule();
+    scheduler.schedule();
+    assert.equal(frames.length, 1, 'a burst of N notifications must coalesce into one frame');
+    assert.equal(flushes, 0, 'scheduled work must wait for the frame callback');
+    frames.shift()();
+    assert.equal(flushes, 1, 'one coalesced frame must run exactly one snapshot');
+    scheduler.schedule();
+    assert.equal(frames.length, 1, 'a later notification schedules the next frame');
+    frames.shift()();
+    assert.equal(flushes, 2, 'the next frame must still run');
+    scheduler.schedule();
+    const late = frames.shift();
+    scheduler.cancel();
+    assert.deepEqual(cancelledFrames, [3], 'cancel must cancel the pending frame');
+    late();
+    scheduler.schedule();
+    assert.equal(frames.length, 0, 'scheduling after cancel must be ignored');
+    assert.equal(flushes, 2, 'a late callback after cancel must not run');
+  } finally {
+    if (originalRequestAnimationFrame === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+    if (originalCancelAnimationFrame === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = originalCancelAnimationFrame;
+  }
   assert.doesNotMatch(patched, /nativeActions\s*=\s*\{\.\.\.inputActions/);
   assert.doesNotMatch(patched, /getRootElement|document\.getSelection/);
   assert.doesNotMatch(patched, /dsh-cl-panel|dsh-ctx-orb-portal/);

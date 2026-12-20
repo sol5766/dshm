@@ -218,11 +218,31 @@ function checkVisuals(sources) {
     /Math\.min\(48, Math\.max\(24, this\.paneWidth \* 0\.04\)\)/.test(sources.pane),
     'DesktopPluginsPane：页内距必须是 clamp(24, 4vw, 48)，<768 为 20');
 
-  // 卡片 hover：透明默认 + 指针门控 + interactive-bg-hover 令牌。
-  expect(/\.backgroundColor\(this\.rowHoverFill\(this\.hoveredBundleCard, row\.id\)\)/.test(sources.pane),
-    'DesktopPluginsPane：插件卡片 hover 必须走 rowHoverFill（默认透明、hover 才上色）');
+  // 卡片 hover / 按下：pluginCardFill 保留透明默认 + 指针门控 hover wash + active。
+  expect(/\.backgroundColor\(this\.pluginCardFill\(this\.hoveredBundleCard, row\.id, 'bundle:' \+ row\.id\)\)/.test(sources.pane),
+    'DesktopPluginsPane：插件卡片必须走 pluginCardFill（默认透明、hover 才上色、按下 active）');
+  expect(/\.backgroundColor\(this\.busy \? Color\.Transparent :\s*this\.pluginCardFill\(this\.hoveredSettingsCard,\s*this\.settingsBasicCardId\(scope\), 'basic:' \+ scope\)\)/.test(sources.pane),
+    'DesktopPluginsPane：内置设置卡片必须走 pluginCardFill（默认透明、hover 才上色、按下 active）');
   expect(!/hoveredBundleCard === row\.id \? \$r\('app\.color\.workspace_selection'\)/.test(sources.pane),
     'DesktopPluginsPane：插件卡片不能用常驻 workspace_selection 实底当 hover');
+  const cardFill = block(sources.pane, 'private pluginCardFill(');
+  expect(cardFill.length > 0 &&
+    /if \(this\.hoverPointer && hovered === id\) \{\s*return this\.rowHoverFill\(hovered, id\);\s*\}/.test(cardFill) &&
+    /if \(pressId === this\.pressedPluginCard && !this\.busy\) \{\s*return \$r\('app\.color\.desktop_surface_active'\);\s*\}/.test(cardFill) &&
+    /return this\.rowHoverFill\(hovered, id\);/.test(cardFill),
+    'DesktopPluginsPane：pluginCardFill 必须保留指针门控 hover wash、按下 desktop_surface_active、默认透明回退');
+  const rowHover = block(sources.pane, 'private rowHoverFill(');
+  expect(rowHover.length > 0 &&
+    /this\.hoverPointer && current === id \?/.test(rowHover) &&
+    /\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent;/.test(rowHover),
+    'DesktopPluginsPane：rowHoverFill 必须默认透明、仅指针 hover 时铺 desktop_surface_hover');
+  const cardTouch = block(sources.pane, 'private trackPluginCardTouch(');
+  expect(cardTouch.length > 0 &&
+    /event\.type === TouchType\.Down && !this\.busy/.test(cardTouch) &&
+    /this\.pressedPluginCard = id;/.test(cardTouch) &&
+    /this\.pressedPluginCard === id && \(event\.type === TouchType\.Up \|\| event\.type === TouchType\.Cancel\)/.test(cardTouch) &&
+    /this\.pressedPluginCard = '';/.test(cardTouch),
+    'DesktopPluginsPane：pluginCardFill 的按下态必须由按下建立、抬起 / 取消清除');
   const hover = block(sources.pane, 'private bundleCardHover(');
   expect(/if \(!this\.hoverPointer\) \{ return; \}/.test(hover),
     'DesktopPluginsPane：bundleCardHover 必须按指针模态门控（WebUI hover 只在 :hover 生效）');
@@ -380,9 +400,21 @@ if (process.argv.includes('--self-test')) {
     mutate('pane', 'cornerRadius: 28', 'cornerRadius: 22') : read(file));
   run('页内距固定 48', (file) => file === FILES.pane ?
     mutate('pane', 'if (this.paneWidth < 768) { return 20; }', 'return 48;') : read(file));
-  run('卡片 hover 用实底', (file) => file === FILES.pane ?
-    mutate('pane', '.backgroundColor(this.rowHoverFill(this.hoveredBundleCard, row.id))',
+  run('卡片 hover / 按下用实底', (file) => file === FILES.pane ?
+    mutate('pane', ".backgroundColor(this.pluginCardFill(this.hoveredBundleCard, row.id, 'bundle:' + row.id))",
       ".backgroundColor(this.hoveredBundleCard === row.id ? $r('app.color.workspace_selection') : Color.Transparent)")
+    : read(file));
+  run('插件卡片按下 active 丢失', (file) => file === FILES.pane ?
+    mutate('pane', "return $r('app.color.desktop_surface_active');", 'return Color.Transparent;') : read(file));
+  run('卡片 hover 指针门控去除', (file) => file === FILES.pane ?
+    mutate('pane', 'if (this.hoverPointer && hovered === id) {', 'if (hovered === id) {') : read(file));
+  run('卡片 hover 默认不再透明', (file) => file === FILES.pane ?
+    mutate('pane', "return this.hoverPointer && current === id ?\n      $r('app.color.desktop_surface_hover') : Color.Transparent;",
+      "return this.hoverPointer && current === id ?\n      $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_hover');")
+    : read(file));
+  run('卡片按下抬起不清除', (file) => file === FILES.pane ?
+    mutate('pane', 'this.pressedPluginCard === id && (event.type === TouchType.Up || event.type === TouchType.Cancel)',
+      'this.pressedPluginCard === id && event.type === TouchType.Move')
     : read(file));
   run('指纹缓存去掉', (file) => file === FILES.pane ?
     mutate('pane', 'const cached = this.marketFingerprints.get(cacheKey);', 'const cached: string | undefined = undefined;')

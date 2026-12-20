@@ -17037,7 +17037,7 @@ struct DesktopWorkspace {
           .onHover((hovered: boolean): void => { this.chromeHover('dockMore-' + index + '-' + tab.id, hovered); })
           .bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft))
       }
-    }.height(28).borderRadius(8)
+    }.height(28).borderRadius(8).hoverEffect(HoverEffect.None)
       .border({ width: { left: DOCK_TAB_START_BORDER }, color: this.dockDropCue === tab.id ? $r('app.color.desktop_state_business_primary') : Color.Transparent })
       // `.tab.tabQuiet`（dockkit.module.css:535-547，0,2,0 优先级高于 `.tabActive`）不铺激活底、不铺悬停底。
       // @media (hover:hover) `.tab:hover`（0,2,0）优先于 `.tabActive`（0,1,0）：激活态悬停也换成 wash。

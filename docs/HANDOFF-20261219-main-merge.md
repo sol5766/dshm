@@ -757,3 +757,9 @@
 - 右坞隐藏关闭钮时，等宽透明区域仅选中当前页签，不触发关闭；外层 Row 持有 hover（避免隐藏层显隐抖动），会话切换清旧 dock 焦点/hover，原关闭权限与普通键盘路径保持。Embedded 仅 Chat 视图去掉重复视图页签与无回调收展钮；空白头部 40，保留主区域动作；主会话与 R168 宽度不变。插件设置 reset 用受控启用悬停字色，无系统灰底，禁用保留 secondary，无写入逻辑变化。
 - ArkTS 3 文件无错，default/tablet debug 通过，签名 HAP 为 2in1/tablet，phone 未重建；composer-hover、plugin-focus-batch-r24、native-skin-lifecycle、按钮台账等通过，workspace-dock 主跑与 --self-test 均退出 0，证据 dockfinalresults.txt。
 - QA 仅探查并尝试正常空白新会话，仍无第二条可用会话；未调试导入、未发消息、未改设置、未重复安装，本轮无新右坞真机证据。日志 `dist/acceptance/20261221-r169/`，172/174 不变。
+
+## R170 原版 input-overlay 重测合并与附件上下键放行（2026-12-21）
+
+- 随核心原版 input-overlay 适配器将 MutationObserver/resize 的被动重测合并到同一 rAF；首次与主动 snapshot 照常，卸载取消且晚到不执行，缺 rAF 回同步，保持原 Portal 相关性与左右槽。附件存在时 native `recallComposerPrompt` 提前放行上下键，无正文/引用/附件/会话变更，未改 Input History 插件。
+- 真实原包 `dsh-continue-button` / `dsh-editable-send` 与生成 shim/ArkTS 代理离线重放 38/38，未真实发送。overlay 自测、composer-attachments、native-plugin-surface、按钮台账及核心/lite 相关门禁通过；单容器资源同步及实际归档一致；三端调试构建、HAP 类型 phone/2in1/tablet、HSP 同核心已确认，ArkTS 无错。
+- 全量初跑 762 项、32 失败；对照 R165 的 22 基线失败，4 项已在初跑转绿，14 项为前几轮遗留的新门禁问题。R170 补 DockTab 外 Row 显式 `HoverEffect.None`，并同步 native-surface、workspace tokens、plugin-surface、focus-ring、plugins-pane 与 remaining performance 锚点；14 项主跑与自检重跑均退出 0，折合覆盖全部 762 项，余 18 项为与 R165 同退出码的既有失败，不称全绿。按生产补行后 default/tablet debug 再次通过，phone 已基于同一核心通过；未装机、未真实发送、未测帧率/IME/真实 WebView 或右坞第三方提交，172/174 不变。证据在 `dist/acceptance/20261221-r170/` 相关的 comparison-r165.json、surfacesfinalresults.txt、relatedresults.txt、focusfinalresults.txt、original-plugins.log、overlay-archive.log、restoredresults.txt。

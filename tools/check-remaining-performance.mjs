@@ -116,7 +116,9 @@ function checkSettings(text) {
   assert.ok(sync.includes('this.curatedShortcuts === this.desktopShortcuts'), '策展缓存未按 desktopShortcuts 失效');
   assert.ok(sync.includes('this.curatedCodingTools === this.codingTools.available'),
     '策展缓存未按 codingTools.available 失效');
-  assert.ok(/this\.curatedOtherGroups = this\.groups;/.test(sync), '无过滤快路径仍需直接复用 groups');
+  assert.ok(
+    /this\.curatedOtherGroups = this\.groups\.every\(\(group: SettingGroup\): boolean => group\.items\.length > 0\)\s*\n?\s*\? this\.groups\s*\n?\s*: this\.groups\.filter\(\(group: SettingGroup\): boolean => group\.items\.length > 0\);/.test(sync),
+    '无过滤快路径须在无空组时直接复用 groups 原数组，不得退化为总是 filter');
   const other = methodBlock(text, 'private otherGroups(');
   assert.ok(other.includes('this.syncCuratedGroups();'), 'otherGroups 未走策展缓存');
   assert.ok(other.includes('return this.curatedOtherGroups;'), 'otherGroups 未返回缓存结果');
@@ -205,6 +207,13 @@ function checkSettings(text) {
   groupReads = 0;
   assert.equal(host.otherGroups(), fresh, '新快照再次命中缓存');
   assert.equal(groupReads, 0, '新快照重复调用不得再扫描 groups');
+
+  host.desktopShortcuts = false;
+  host.codingTools = { available: false };
+  host.groups = proxied(makeGroups());
+  const unfiltered = host.otherGroups();
+  assert.equal(unfiltered, host.groups, '无过滤且无空组时 curatedOtherGroups 必须复用 groups 原数组');
+  assert.equal(host.otherGroups(), unfiltered, '无过滤快路径仍应命中缓存');
 }
 
 /* ── DesktopWorkspace ────────────────────────────────────────────── */
@@ -868,6 +877,9 @@ async function selfTest(texts) {
   const mutants = [
     ['SettingsGeneral groups 失效条件失效', (t) => mutate(t, 'settings',
       'this.curatedValid && this.curatedSource === this.groups &&', 'this.curatedValid && true &&')],
+    ['SettingsGeneral 无过滤快路径退化为总是 filter', (t) => mutate(t, 'settings',
+      'this.curatedOtherGroups = this.groups.every((group: SettingGroup): boolean => group.items.length > 0)\n        ? this.groups\n        : this.groups.filter((group: SettingGroup): boolean => group.items.length > 0);',
+      'this.curatedOtherGroups = this.groups.filter((group: SettingGroup): boolean => group.items.length > 0);')],
     ['SettingsGeneral codingTools 失效条件失效', (t) => mutate(t, 'settings',
       'this.curatedCodingTools === this.codingTools.available) {', 'true) {')],
     ['SettingsGeneral themeItems 绕过缓存', (t) => mutate(t, 'settings',

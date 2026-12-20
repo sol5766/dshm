@@ -126,6 +126,108 @@ function geometry() {
   assert.deepEqual([page(150), page(400)], [200, 336]);
 }
 
+function recallComposerPromptBehavior() {
+  const historySource = read(base + 'DesktopPromptHistory.ets');
+  const historyStart = historySource.indexOf('export function desktopPromptHistoryStep(');
+  assert.ok(historyStart >= 0, 'missing desktopPromptHistoryStep');
+  const realHistoryStep = runInNewContext(
+    stripTypeScriptTypes(historySource.slice(historyStart).replace(/^export /, '')) + '\ndesktopPromptHistoryStep',
+    {}, { timeout: 1000 });
+  const start = pane.indexOf('  private recallComposerPrompt(event: KeyEvent): boolean {');
+  const end = pane.indexOf('\n  }', start);
+  assert.ok(start >= 0 && end > start, 'missing recallComposerPrompt');
+  const method = pane.slice(start, end + 4).replace('private recallComposerPrompt(', 'recallComposerPrompt(');
+  function harness(attachments) {
+    const calls = { history: [], quotes: [], render: [], caret: [], onDraft: [], slash: 0 };
+    const transcript = [
+      { id: 'r1', sequence: 1, userCopyText: 'older synthetic prompt', humanPrompt: true },
+      { id: 'r2', sequence: 2, userCopyText: 'latest synthetic prompt', humanPrompt: true }
+    ];
+    const Host = runInNewContext(stripTypeScriptTypes('class RecallHost {\n' + method + '\n}\nRecallHost'), {
+      KeyCode: { KEYCODE_DPAD_UP: 4, KEYCODE_DPAD_DOWN: 3 },
+      KeyType: { Down: 1, Up: 2 },
+      desktopDraftEditorOffset: (_draft, wireOffset) => wireOffset,
+      desktopPromptHistoryStep: (rows, sequence, older) => {
+        calls.history.push([rows, sequence, older]);
+        return realHistoryStep(rows, sequence, older);
+      },
+      desktopRecalledQuoteReferences: (wire) => {
+        calls.quotes.push(wire);
+        return [];
+      }
+    }, { timeout: 1000 });
+    const host = new Host();
+    const draft = { text: '', references: [] };
+    let caret = 0;
+    const controller = {
+      getSelection: () => ({ start: 0, end: 0 }),
+      getPreviewText: () => ({ value: '' }),
+      getCaretOffset: () => caret,
+      setCaretOffset: (value) => { caret = value; calls.caret.push(value); }
+    };
+    Object.assign(host, {
+      attachments,
+      palette: false,
+      busy: false,
+      composerReady: true,
+      composerSession: 'synthetic-session',
+      sessionId: 'synthetic-session',
+      draftSessionId: 'synthetic-session',
+      snapshot: { sessionId: 'synthetic-session', loading: false, transcript },
+      composer: { controller },
+      composerDraft: draft,
+      composerSelectionEnd: 0,
+      dismissedDraft: 'synthetic-dismissed',
+      paletteNotice: 'synthetic-notice',
+      paletteNoticeKey: 'synthetic-notice-key',
+      renderComposer: (value) => { calls.render.push(value); host.composerDraft = value; },
+      onDraft: (session, value) => { calls.onDraft.push([session, value]); },
+      refreshSlash: () => { calls.slash++; }
+    });
+    return { host, draft, calls };
+  }
+  const event = { type: 1, keyCode: 4, metaKey: 0, getModifierKeyState: () => false };
+
+  const withAttachments = harness([{ receiptId: 'synthetic-attachment' }]);
+  const beforeDraft = JSON.stringify(withAttachments.draft);
+  assert.equal(withAttachments.host.recallComposerPrompt(event), false,
+    'temporary attachments must let the history key pass through');
+  assert.equal(withAttachments.host.composerDraft, withAttachments.draft, 'draft object must stay untouched');
+  assert.equal(JSON.stringify(withAttachments.draft), beforeDraft, 'draft text and references must stay untouched');
+  assert.deepEqual(withAttachments.calls.history, [], 'history query must not run with temporary attachments');
+  assert.deepEqual(withAttachments.calls.quotes, [], 'quote references must not be recomputed with temporary attachments');
+  assert.deepEqual(withAttachments.calls.render, [], 'composer must not re-render with temporary attachments');
+  assert.deepEqual(withAttachments.calls.caret, [], 'caret must not move with temporary attachments');
+  assert.deepEqual(withAttachments.calls.onDraft, [], 'draft callback must not fire with temporary attachments');
+  assert.equal(withAttachments.calls.slash, 0, 'slash state must not refresh with temporary attachments');
+  assert.equal(withAttachments.host.composerSelectionEnd, 0);
+  assert.equal(withAttachments.host.dismissedDraft, 'synthetic-dismissed');
+  assert.equal(withAttachments.host.paletteNotice, 'synthetic-notice');
+  assert.equal(withAttachments.host.paletteNoticeKey, 'synthetic-notice-key');
+
+  const withoutAttachments = harness([]);
+  assert.equal(withoutAttachments.host.recallComposerPrompt(event), true,
+    'history recall must still work without attachments');
+  assert.equal(withoutAttachments.calls.history.length, 1);
+  assert.equal(withoutAttachments.calls.history[0][1], undefined);
+  assert.deepEqual(withoutAttachments.calls.history[0][2], true);
+  assert.equal(withoutAttachments.host.composerDraft.text, 'latest synthetic prompt');
+  assert.equal(withoutAttachments.host.composerDraft.recalledSequence, 2);
+  assert.deepEqual(withoutAttachments.host.composerDraft.references, []);
+  assert.deepEqual(withoutAttachments.calls.quotes, ['latest synthetic prompt']);
+  assert.deepEqual(withoutAttachments.calls.render, [withoutAttachments.host.composerDraft]);
+  assert.equal(withoutAttachments.host.composerSelectionEnd, 'latest synthetic prompt'.length);
+  assert.deepEqual(withoutAttachments.calls.caret, ['latest synthetic prompt'.length]);
+  assert.equal(withoutAttachments.calls.onDraft.length, 1);
+  assert.equal(withoutAttachments.calls.onDraft[0][0], 'synthetic-session');
+  assert.equal(withoutAttachments.calls.onDraft[0][1], withoutAttachments.host.composerDraft);
+  assert.equal(withoutAttachments.calls.slash, 1);
+  assert.equal(withoutAttachments.host.dismissedDraft, undefined);
+  assert.equal(withoutAttachments.host.paletteNotice, '');
+  assert.equal(withoutAttachments.host.paletteNoticeKey, '');
+  console.log('PASS recallComposerPrompt lets the recall key pass with temporary attachments and keeps history recall without them');
+}
+
 function compareUpstream() {
   if (!existsSync(new URL(core + 'attachment/src/FileCard.module.css', root))) {
     console.log('SKIP upstream CSS comparison: no materialized source');
@@ -158,6 +260,7 @@ contract(composer, card);
 contractThumbnail(thumbnail);
 contractPending(thumbnail, cards);
 geometry();
+recallComposerPromptBehavior();
 const meta = executable(extract(cards, 'function draftFileMeta(') + '\ndraftFileMeta');
 assert.equal(meta('a.b/README', '0B'), '0B');
 assert.equal(meta('a.b\\budget.xlsx', '4.2KB'), 'XLSX 4.2KB');

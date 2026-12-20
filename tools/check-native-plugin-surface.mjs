@@ -8731,8 +8731,8 @@ function checkSlotSurfaceTier(source, pane) {
     'the plugins pane must release the hover capability on disappear');
   assert.ok(pane.includes("return this.hoverPointer && current === id ?\n      $r('app.color.desktop_surface_hover') : Color.Transparent;"),
     'row hover must paint the shared hover wash and nothing when not hovered');
-  assert.ok(pane.includes('this.rowHoverFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope))'),
-    'the built-in plugin settings rows must use the transparent row + hover wash');
+  assert.ok(pane.includes("this.pluginCardFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope), 'basic:' + scope)"),
+    'the built-in plugin settings rows must use the transparent row + hover wash + press card fill');
   assert.ok(pane.includes('this.rowHoverFill(this.hoveredMarketCard, this.marketCardKey(entry))'),
     'the discover rows must use the transparent row + hover wash');
   const runtimeRowStart = pane.indexOf('struct DesktopRuntimePluginRow {');
@@ -13359,6 +13359,11 @@ if (process.argv.includes('--self-test')) {
     "      $r('app.color.workspace_selection') : Color.Transparent;");
   assert.ok(rowHoverOpaque !== pluginsPane, 'expected row hover wash mutation anchor was not found');
   assert.throws(() => checkSlotSurfaceTier(nativeSurface, rowHoverOpaque));
+  const settingsCardOldFill = pluginsPane.replace(
+    "this.pluginCardFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope), 'basic:' + scope)",
+    'this.rowHoverFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope))');
+  assert.ok(settingsCardOldFill !== pluginsPane, 'expected settings card fill mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(nativeSurface, settingsCardOldFill));
   const runtimeRowOpaque = pluginsPane.replace(
     ".borderRadius(Radius.XL)\n    .backgroundColor(this.hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
     ".borderRadius(Radius.M)\n    .backgroundColor($r('app.color.workspace_panel'))");

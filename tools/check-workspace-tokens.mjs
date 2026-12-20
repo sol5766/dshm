@@ -247,7 +247,8 @@ function verifySidebarMetrics(source) {
   const toolbar = tree.indexOf('this.WorkspaceSearchButton()');
   const filter = tree.indexOf("key('desktopWorkspaceArchiveFilter')");
   assert.ok(toolbar > 0 && filter > toolbar && tree.indexOf('this.requestWorkspaceAdd()') > filter);
-  assert.ok(tree.includes('.height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })'));
+  assert.ok(tree.includes(".width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)"),
+    '折叠工作区 toolbar 应收起态右扩几何：width +4vp / height 36 / padding 11,1 / margin top8,right -4 / alignSelf Start');
   assert.ok(tree.includes('hoverPointer: this.hoverPointer, keyboardModality: this.keyboardModality'));
 }
 
@@ -521,6 +522,15 @@ export function selfTest(sources) {
     ['首项与新会话间距回退', () => mutate(sources, 'workspace',
       'margin({ bottom: this.sidebarCollapsed ? 0 : 16 })', 'margin({ bottom: 4 })')],
     ['搜索按钮从工具栏移除', () => mutate(sources, 'workspace', '        this.WorkspaceSearchButton()', '')],
+    ['折叠工作区 toolbar 右扩回退', () => mutate(sources, 'workspace',
+      ".width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })",
+      ".width('100%').height(36).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })")],
+    ['折叠工作区 toolbar 右边距回退', () => mutate(sources, 'workspace',
+      ".width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })",
+      ".width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })")],
+    ['折叠工作区 toolbar 对齐回退', () => mutate(sources, 'workspace',
+      ".margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)",
+      ".margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Center)")],
     ['平板重复顶栏', () => mutate(sources, 'workspace', 'if (!this.tabletWorkbench) {', 'if (true) {')],
     ['窄窗未注册插件仍占位', () => mutate(sources, 'workspace',
       'this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING);', 'true;')],

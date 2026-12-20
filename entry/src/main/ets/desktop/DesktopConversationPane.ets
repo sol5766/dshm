@@ -5166,6 +5166,7 @@ export struct DesktopConversationPane {
     const older = event.keyCode === KeyCode.KEYCODE_DPAD_UP;
     if (event.type !== KeyType.Down || (!older && event.keyCode !== KeyCode.KEYCODE_DPAD_DOWN) ||
       this.palette || this.busy || !this.composerReady || this.composerSession !== this.sessionId ||
+      this.attachments.length > 0 ||
       this.draftSessionId !== this.sessionId ||
       this.snapshot?.sessionId !== this.sessionId || this.snapshot?.loading !== false ||
       event.metaKey === 1 || event.getModifierKeyState?.(['Ctrl']) === true ||

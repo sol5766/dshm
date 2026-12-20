@@ -710,9 +710,11 @@ function checkDockTab(texts, problems) {
     problems.push(`✗ ${rel}：坞页签激活底未取 \`desktop_dock_tab_active\`（WebUI dockkit `
       + '`.tabActive` 的 `--dsw-alias-markdown-tag`）');
   }
-  const washKey = text.match(/chromeHoverFill\('dockTab-'/g)?.length ?? 0;
-  if (washKey < 1) {
-    problems.push(`✗ ${rel}：坞页签未接 \`chromeHoverFill('dockTab-…')\`（非激活 chip 的 hover 铺底）`);
+  const dockTabBody = bodyOfFunction(text, 'private DockTab(index: number, tab: DesktopDockTab) {');
+  const rowWash = /\.backgroundColor\(this\.dockTabQuiet\(index, tab\.id\)\s*\?\s*Color\.Transparent\s*:\s*this\.dockTabHovered\(index, tab\.id\)\s*\?\s*\$r\('app\.color\.desktop_surface_hover'\)\s*:\s*this\.rightDock\.panes\[index\]\?\.active\s*===\s*tab\.id\s*\?\s*\$r\('app\.color\.desktop_dock_tab_active'\)\s*:\s*Color\.Transparent\)/;
+  if (!rowWash.test(dockTabBody)) {
+    problems.push(`✗ ${rel}：坞页签外层 Row 底色未按「quiet→透明；dockTabHovered→`
+      + '`desktop_surface_hover`；active→`desktop_dock_tab_active`；其余→透明」精确顺序落地');
   }
   if (!/chromeHover\('dockTab-'/g.test(text)) {
     problems.push(`✗ ${rel}：坞页签 hover 未写回 \`chromeHover('dockTab-…')\`（铺底不会生效）`);
@@ -1470,14 +1472,19 @@ function selfTest(sourceRoot) {
       name: '⑲ 坞页签 hover 回系统高亮（wash 撤掉）',
       fileKey: 'workspace',
       mutate: (text) => {
-        // 现行页签 chip 的 hover wash 绑定：非激活且非 quiet 时铺 `chromeHoverFill('dockTab-…')`。
-        // 撤掉该绑定（回透明底 + 系统高亮）必须被判红。
-        const wash = /\.backgroundColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*\n?\s*Color\.Transparent :\s*\n?\s*this\.chromeHoverFill\('dockTab-' \+ index \+ '-' \+ tab\.id\)\)/g;
-        if (!wash.test(text)) return text;
-        wash.lastIndex = 0;
-        return text.replace(wash, '.backgroundColor(Color.Transparent)')
-          .replace(/\.hoverEffect\(HoverEffect\.None\)(\s*\n\s*\}\)\s*\n\s*if \(this\.dockTabMayClose\(index, tab\)\))/,
-            '.hoverEffect(HoverEffect.Highlight)$1');
+        // R167 起 chip hover 底色落在 DockTab 外层 Row 的受控 wash，标题 Button 链末尾
+        // 仍是 `.hoverEffect(HoverEffect.None).borderRadius(Radius.S)`。变异必须同时撤掉
+        // 该受控 wash 并把标题链切回系统 Highlight，确保真实源码改动且被门禁判红。
+        const body = bodyOfFunction(text, 'private DockTab(index: number, tab: DesktopDockTab) {');
+        if (body.length === 0) return text;
+        let next = body.replace(
+          /this\.dockTabHovered\(index, tab\.id\) \? \$r\('app\.color\.desktop_surface_hover'\) :\s*\n\s*/,
+          '');
+        next = next.replace(
+          /\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/,
+          '.hoverEffect(HoverEffect.Highlight).borderRadius(Radius.S)');
+        if (next === body) return text;
+        return text.replace(body, next);
       },
     },
     {
