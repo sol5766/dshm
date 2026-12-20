@@ -333,17 +333,20 @@ export struct SettingsPresets {
 
   @Builder
   private GuideAction(row: AgentPresetRow, usage: boolean) {
-    // WebUI PresetHelpButtons 调 Button ghost 未传 size ⇒ 默认 md 36px、Radius.M（`.helpButton`
-    // 的 28 只是 min-height，AgentPresetSection.module.css:285-301；12/18 tertiary、padding 5px 6px）。
+    // WebUI PresetHelpButtons 调 Button ghost 未传 size ⇒ 默认 md 36px、Radius.M(12) 覆盖 `.helpButton`
+    // 的 min-height 28 / radius-sm（R116，docs/HANDOFF-20261219-main-merge.md）；12/18 tertiary、padding 5px 6px。
     // `:hover` / `:focus-visible` 墨色转 label-primary，ghost 叠加 interactive-bg-hover 底。
     // 自绘 wash 必须显式关掉系统 HoverEffect（见 docs/PITFALLS.md 20261214 hover 条）。
-    Button(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'),
-      { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key(this.guideActionId(row.id, usage)).id(this.guideActionId(row.id, usage)).fontSize(Fs.CAPTION)
+    // ArkTS ButtonAttribute 不支持 .lineHeight：12/18 文本放内嵌 Text，Button 承载 36/r12/6-5 几何与交互。
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Text(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'))
+        .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 帮助钮 12/18（W:AgentPresetSection.module.css:285-301 的 .helpButton）
+        .fontColor(this.helpHoverKey === this.guideActionId(row.id, usage) ||
+          this.helpFocusKey === this.guideActionId(row.id, usage) ?
+          $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+    }.key(this.guideActionId(row.id, usage)).id(this.guideActionId(row.id, usage))
       .padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(36).borderRadius(Radius.M)
-      .fontColor(this.helpHoverKey === this.guideActionId(row.id, usage) ||
-        this.helpFocusKey === this.guideActionId(row.id, usage) ?
-        $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+      .accessibilityText(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'))
       .backgroundColor(this.helpHoverKey === this.guideActionId(row.id, usage) ?
         $r('app.color.desktop_surface_hover') : Color.Transparent)
       .hoverEffect(HoverEffect.None)

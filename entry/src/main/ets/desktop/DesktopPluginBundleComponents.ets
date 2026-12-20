@@ -6,6 +6,7 @@ import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchKeys } from './DesktopPluginComponentSearch';
 import { DesktopPluginEntrySwitch, desktopPluginEntryStatus } from './DesktopPluginEntrySwitch';
 import { desktopFocusBox } from './DesktopFocus';
+import { DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import { Fs, Radius } from 'appstate';
 import resourceManager from '@ohos.resourceManager';
 
@@ -393,15 +394,15 @@ export struct DesktopPluginBundleComponents {
     // `.status` 13/20 tertiary；`.partsFilter` 200 宽、32 高（Input 原子）；`.rows` 行间无 gap，行内 hairline 分隔。
     Column() {
       Row({ space: 10 }) {
-        Text($r('app.string.desktop_plugin_component_search_title')).fontSize(Fs.SECONDARY).lineHeight(20)
+        Text($r('app.string.desktop_plugin_component_search_title')).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE)
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary'))
         if (this.rows.length > 0) {
-          Text(this.partsSummary()).key('desktopPluginComponentCounts').fontSize(Fs.CAPTION).lineHeight(18)
+          Text(this.partsSummary()).key('desktopPluginComponentCounts').fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)
             .fontColor($r('app.color.desktop_surface_label_secondary'))
         }
       }.width('100%').alignItems(VerticalAlign.Center)
       if (this.rows.length === 0) {
-        Text($r('app.string.desktop_plugin_component_search_empty')).fontSize(Fs.COMPACT).lineHeight(20)
+        Text($r('app.string.desktop_plugin_component_search_empty')).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
           .fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ top: 12 })
       }
       if (this.rows.length > 10) {
@@ -419,11 +420,11 @@ export struct DesktopPluginBundleComponents {
           .onChange((value: string): void => { this.queryChanged(value); })
       }
       if (this.rows.length > 0 && this.searchFailed) {
-        Text($r('app.string.desktop_plugin_component_search_error')).fontSize(Fs.COMPACT).lineHeight(20)
+        Text($r('app.string.desktop_plugin_component_search_error')).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
           .fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ top: 12 })
       } else if (this.rows.length > 0 && !this.searchPending && this.shownRows.length === 0) {
         Text($r('app.string.desktop_plugin_component_search_no_matches')).key('desktopPluginComponentsNoMatches')
-          .fontSize(Fs.COMPACT).lineHeight(20)
+          .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
           .fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ top: 12 })
       }
       if (this.shownRows.length > 0) {

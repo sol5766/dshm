@@ -78,8 +78,8 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { desktopPluginDocumentText } from './DesktopPluginDocumentText';
 import type { DesktopPluginLocation } from './DesktopWorkspaceHandoff';
-import { Fs, Radius } from 'appstate';
-import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';
+import { Fs, Lh, Radius } from 'appstate';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 
 const MARKET_BUNDLE: string = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
 const MARKET_TEXT_DELAY_MS: number = 250;
@@ -345,7 +345,7 @@ struct DesktopRuntimePluginRow {
   build() {
     Row({ space: 10 }) {
       Column({ space: 4 }) {
-        Text(this.row.title).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium)
+        Text(this.row.title).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
           .key('desktopPluginRuntimeState-' + this.row.id).fontSize(Fs.CAPTION)
@@ -3637,17 +3637,17 @@ export struct DesktopPluginsPane {
   private BundleDiagnostics(row: DesktopPluginRow) {
     if (row.metadataError !== undefined) {
       Text($r('app.string.desktop_plugin_bundle_error_metadata', row.metadataError))
-        .key('desktopPluginBundleMetadataError').width('100%').fontSize(Fs.CAPTION).lineHeight(18)
+        .key('desktopPluginBundleMetadataError').width('100%').fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
         .fontColor($r('app.color.desktop_state_error_primary')).copyOption(CopyOptions.LocalDevice)
     }
     if (row.hasError) {
       if (row.errorCompatibility !== undefined) {
         Text($r('app.string.desktop_plugin_bundle_reason_label')).key('desktopPluginBundleHostError')
-          .width('100%').fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_state_error_primary'))
+          .width('100%').fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))
         DesktopPluginCompatibilityNotice({ problem: row.errorCompatibility })
       } else {
         Text($r('app.string.desktop_plugin_bundle_error_reason', this.bundleErrorReason(row)))
-          .key('desktopPluginBundleHostError').width('100%').fontSize(Fs.CAPTION).lineHeight(18)
+          .key('desktopPluginBundleHostError').width('100%').fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
           .fontColor($r('app.color.desktop_state_error_primary')).copyOption(CopyOptions.LocalDevice)
       }
     }
@@ -3776,7 +3776,7 @@ export struct DesktopPluginsPane {
               // WebUI PluginManagerPage.module.css:495-501 `.titleRow{gap:8px;flex-wrap:wrap}`；原版窄宽时标签换行。
               Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
                 space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-                Text(row.title).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium)
+                Text(row.title).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
                 if (row.beta) {
@@ -3912,7 +3912,7 @@ export struct DesktopPluginsPane {
       if (this.canManageCatalog() && !this.catalogBusy && !this.catalogUnavailable && desktopPluginTextEmpty(this.catalogError) &&
         this.basicScopes.length === 0 && this.bundleCards.more.length === 0 &&
         this.bundleCards.mine.length === 0) {
-        Text($r('app.string.desktop_plugin_list_empty')).fontSize(Fs.COMPACT).lineHeight(20)
+        Text($r('app.string.desktop_plugin_list_empty')).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
           .fontColor($r('sys.color.font_tertiary'))
       }
       }.width('100%').alignItems(HorizontalAlign.Start)
@@ -4059,11 +4059,11 @@ export struct DesktopPluginsPane {
       }, (row: DesktopPluginRow): string => row.id)
       if (this.canManageCatalog() && desktopPluginTextEmpty(this.catalogError) && !this.busy && !this.catalogBusy) {
         if (this.plugins.length === 0) {
-          Text($r('app.string.desktop_plugin_list_no_plugins')).fontSize(Fs.COMPACT).lineHeight(20)
+          Text($r('app.string.desktop_plugin_list_no_plugins')).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
             .fontColor($r('sys.color.font_tertiary'))
         } else if (this.runtimeMatches().length === 0) {
           Text($r('app.string.desktop_plugin_runtime_no_matches')).key('desktopPluginRuntimeNoMatches')
-            .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
+            .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('sys.color.font_tertiary'))
         }
       }
     }.key('desktopPluginRuntimeRows').width('100%').alignItems(HorizontalAlign.Start)
@@ -4252,7 +4252,7 @@ export struct DesktopPluginsPane {
         Column({ space: 2 }) {
           Text(this.versionFailureProblem === 'network' ? $r('app.string.desktop_plugin_versions_failed_network') :
             $r('app.string.desktop_plugin_versions_failed_other')).key('desktopPluginVersionFailureTitle')
-            .fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium)
+            .fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
           if (!desktopPluginTextEmpty(this.versionFailureSubtitle())) {
             Text(this.versionFailureSubtitle()).key('desktopPluginVersionFailureSubtitle')
               .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_secondary')) // token-exempt: WebUI parity lineHeight
@@ -4747,7 +4747,7 @@ export struct DesktopPluginsPane {
               }.width(48).height(48).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
                 .borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
               Column({ space: 4 }) {
-                Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium)
+                Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
                   .fontColor($r('app.color.desktop_surface_label_primary'))
                   .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 Text(this.basicSummary(scope)).fontSize(Fs.COMPACT).lineHeight(18)
@@ -5427,7 +5427,7 @@ export struct DesktopPluginsPane {
   private BundleDocument() {
     if (this.bundleDocument.status !== 'none') {
       Column({ space: 12 }) {
-        Text($r('app.string.desktop_plugin_document_title')).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_plugin_document_title')).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
         if (this.bundleDocument.status === 'loading') {
           // WebUI `DetailDocument.tsx:92-108`（与市场详情共用）：3 条骨架 90/90/50、高 12、gap 10、radius-xs、bg-skeleton。
           Column({ space: 10 }) {

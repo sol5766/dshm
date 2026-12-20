@@ -130,7 +130,7 @@ function judge(root) {
    * WebUI AgentPresetSection.module.css：
    *   :1-7 `.section{gap:24}`；:9-27 `.title`/`.intro`；:178-192 `.cardMain{padding:14px 16px 12px;gap:12}`；
    *   :203-266 `.cardHead`/`.cardIdentity`/`.cardId`；:268-301 `.cardFoot{padding:6px 10px;gap:2;border-top:0.5 l2}`；
-   *   :285-291 `.helpButton`；:25-51 `.group{gap:10}`；:390-417 `.creatorButton`；:53-100 `.card`/`.cardBroken`/`.brokenBadge`。
+   *   :285-291 `.helpButton`（CSS 12/18、6/5、min-height 28、r-sm；Button 默认 md 36/r-md 覆盖）:25-51 `.group{gap:10}`；:390-417 `.creatorButton`；:53-100 `.card`/`.cardBroken`/`.brokenBadge`。
    */
   {
     const t = texts.settingsPresets;
@@ -158,8 +158,8 @@ function judge(root) {
       expectMatch(t, rel, /style: BorderStyle\.Dashed, color: \$r\('app\.color\.desktop_hairline_l3'\)/,
         '新建卡 1px dashed border-l3（`.creatorButton`）', problems);
       expectMatch(t, rel,
-        /\.fontSize\(Fs\.CAPTION\)[\s\S]{0,80}?\.padding\(\{ left: 6, right: 6, top: 5, bottom: 5 \}\)\.height\(28\)\.borderRadius\(Radius\.S\)/,
-        '卡脚帮助钮 12/18 tertiary、6/5 内距、高 28、radius-sm（`.helpButton`）', problems);
+        /private GuideAction\(row: AgentPresetRow, usage: boolean\)[\s\S]{0,1200}?Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{[\s\S]{0,200}?Text\(usage \? \$r\('app\.string\.desktop_preset_guide_usage'\) : \$r\('app\.string\.desktop_preset_guide_explanation'\)\)[\s\S]{0,120}?\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)[\s\S]{0,700}?\.padding\(\{ left: 6, right: 6, top: 5, bottom: 5 \}\)\.height\(36\)\.borderRadius\(Radius\.M\)/,
+        '卡脚帮助钮 GuideAction 内嵌 Text 12/18、按钮 6/5 内距、高 36、radius-md（ButtonAttribute 不支持 lineHeight；Button 默认 md 36/r12 覆盖 `.helpButton` 的 min-height 28/r-sm）', problems);
       expectMatch(t, rel,
         /\.fontColor\(this\.helpHoverKey === this\.guideActionId\(row\.id, usage\) \|\|[\s\S]{0,160}?\$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
         '卡脚帮助钮 hover/focus 墨色 tertiary→primary（`.helpButton:hover` / `:focus-visible`）', problems);
@@ -563,7 +563,9 @@ function selfTest(sourceRoot) {
     { name: '新建卡虚线回 workspace_border', fileKey: 'settingsPresets',
       mutate: (s) => s.replace("style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3')", "style: BorderStyle.Dashed, color: $r('app.color.workspace_border')") },
     { name: '预设帮助钮内距回 8', fileKey: 'settingsPresets',
-      mutate: (s) => s.replace('.padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(28)', '.padding({ left: 8, right: 8 }).height(28)') },
+      mutate: (s) => s.replace('.padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(36)', '.padding({ left: 8, right: 8 }).height(36)') },
+    { name: '预设帮助钮行高丢失', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace('.fontSize(Fs.CAPTION).lineHeight(18)', '.fontSize(Fs.CAPTION)') },
     { name: '预设默认 Tag 药丸圆角回 8', fileKey: 'settingsPresets',
       mutate: (s) => s.replace(/(\.padding\(\{ left: 8, right: 8, top: 1, bottom: 1 \}\)\s*\n\s*\.borderRadius\(Radius\.)PILL(\)\s*\n\s*\.backgroundColor\(\$r\('sys\.color\.font_primary'\)\))/, '$1S$2') },
     { name: '预设默认 Tag 字色回 label-primary', fileKey: 'settingsPresets',

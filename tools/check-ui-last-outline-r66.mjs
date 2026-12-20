@@ -169,9 +169,22 @@ export function judge(data) {
   const mirror = executableCode(data.mirror ?? '');
   const inputs = sliceBetween(mirror, 'private SelectControl()', ['private SliderControl()']);
   const buttons = mirror.replace(inputs, '');
+  const helper = sliceBetween(mirror, 'private fieldBorderColor(): ResourceColor {', ['\n  }\n']);
+  const select = sliceBetween(mirror, 'private SelectControl()', ['private TextInputControl()']);
   need('MIRROR', !mirror.includes('workspace_border'), '镜像仍使用旧 workspace_border');
-  need('MIRROR', count(inputs, 'app.color.desktop_hairline_l4') === 3 &&
-    count(inputs, 'app.color.desktop_state_error_primary') === 2, '选择与文本输入框应使用 l4，保留无效态错误色');
+  need('MIRROR', helper.includes('if (this.slot.invalid)') &&
+    helper.includes("return $r('app.color.desktop_state_error_primary');") &&
+    helper.indexOf('if (this.slot.invalid)') < helper.indexOf("return $r('app.color.desktop_state_error_primary');"),
+  '字段描边校验错误色优先必须保留');
+  need('MIRROR', helper.includes('if (this.slot.isEditable() && this.focused)') &&
+    helper.includes("return $r('app.color.desktop_state_business_primary');"),
+  '字段描边可编辑获焦业务色必须保留');
+  need('MIRROR', helper.includes("return $r('app.color.desktop_hairline_l4');"),
+  '字段描边普通态须回落到 l4');
+  need('MIRROR', select.includes(".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })"),
+  '选择框描边须为 0.5 desktop_hairline_l4');
+  need('MIRROR', count(inputs, '.border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor() })') === 2,
+  '文本输入框与多行框描边须分别走 fieldBorderColor（l4 / 无效错误色 / 聚焦业务色）');
   need('MIRROR', count(buttons, 'app.color.desktop_hairline_l3') === 3, '镜像普通按钮和两个回退按钮应使用 l3');
   return fails;
 }
@@ -186,7 +199,34 @@ function selfTest(data) {
     {
       name: '镜像输入框回退旧描边',
       expect: /\[MIRROR\]/,
-      mutate: (d) => ({ mirror: d.mirror.replace('desktop_hairline_l4', 'workspace_border') }),
+      mutate: (d) => ({ mirror: replaceInside(d.mirror, 'private fieldBorderColor()', 'private buttonFontColor()',
+        "$r('app.color.desktop_hairline_l4')", "$r('app.color.workspace_border')", 'field border default') }),
+    },
+    {
+      name: '镜像字段无效态错误色丢失',
+      expect: /\[MIRROR\]/,
+      mutate: (d) => ({ mirror: replaceInside(d.mirror, 'private fieldBorderColor()', 'private buttonFontColor()',
+        "$r('app.color.desktop_state_error_primary')", "$r('app.color.desktop_hairline_l4')", 'field invalid color') }),
+    },
+    {
+      name: '镜像字段聚焦业务色丢失',
+      expect: /\[MIRROR\]/,
+      mutate: (d) => ({ mirror: replaceInside(d.mirror, 'private fieldBorderColor()', 'private buttonFontColor()',
+        "$r('app.color.desktop_state_business_primary')", "$r('app.color.desktop_hairline_l4')", 'field focus color') }),
+    },
+    {
+      name: '镜像选择框描边误换 l3',
+      expect: /\[MIRROR\]/,
+      mutate: (d) => ({ mirror: replaceInside(d.mirror, 'private SelectControl()', 'private TextInputControl()',
+        ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })",
+        ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })", 'select border') }),
+    },
+    {
+      name: '镜像文本输入框绕过 fieldBorderColor',
+      expect: /\[MIRROR\]/,
+      mutate: (d) => ({ mirror: replaceInside(d.mirror, 'private TextInputControl()', 'private TextareaControl()',
+        '.border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor() })',
+        ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })", 'text input border') }),
     },
     {
       name: '旧描边：重试钮回退 workspace_border',

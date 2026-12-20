@@ -170,7 +170,7 @@ export function judge(paneText) {
     need(source.includes('.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).height(MARKET_SM_BUTTON_HEIGHT)') &&
       source.includes('.padding({ left: 10, right: 10 })'),
       'Source 按钮必须 h28 / pad 0 10（原 minHeight 36 / pad 8,4）');
-    need(source.includes('.hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)'), 'Source 圆角必须是 r8（Radius.S，原 r12）');
+    need(source.includes('.hoverEffect(HoverEffect.None).borderRadius(Radius.S)'), 'Source 圆角必须是 r8（Radius.S，原 r12）+ hoverEffect(None) 避免叠加系统洗色');
     need(/Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)/.test(source), 'Source chevron 必须 12');
     need(source.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)') &&
       source.includes('.nextFocus(this.marketToolbarFocus(MARKET_SOURCE_BUTTON_ID))') &&
@@ -178,6 +178,9 @@ export function judge(paneText) {
       source.includes('.bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions())') &&
       source.includes('.onClick((): void => { this.toggleMarketSourcePicker(false); })'),
       'Source 焦点 / 键盘 / 弹层 / 点击交互回归');
+    need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_SOURCE_BUTTON_ID && !this\.busy && this\.sources\.length > 0 \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(source) &&
+      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_SOURCE_BUTTON_ID, hovered && !this\.busy && this\.sources\.length > 0\);/.test(source),
+      'Source 悬停必须是受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
     no(source, 'minHeight: 36', 'Source 仍有旧 minHeight 36');
     no(source, 'Radius.M', 'Source 仍有旧 r12（Radius.M）');
     no(source, 'left: 8', 'Source 仍有旧 pad 8');
@@ -196,8 +199,11 @@ export function judge(paneText) {
       'Labels 必须单行省略 12/500（原 compact 两行 / 13）');
     need(controls.includes('.height(MARKET_SM_BUTTON_HEIGHT)'), 'Labels/Sort 高度必须统一 sm 28（原宽态 18 / 窄态 36）');
     need(controls.includes('.padding({ left: 27, right: 10 }).enabled(!this.busy)'), 'Labels padding 必须 0 10 + 图标 13 + gap 4（左 27 右 10）');
-    need(/\.padding\(\{ left: 27, right: 10 \}\)\.enabled\(!this\.busy\)[\s\S]{0,420}\.hoverEffect\(HoverEffect\.Auto\)\.borderRadius\(Radius\.S\)/.test(controls),
-      'Labels 圆角必须 r8（Radius.S）+ 保留 hoverEffect');
+    need(/\.padding\(\{ left: 27, right: 10 \}\)\.enabled\(!this\.busy\)[\s\S]{0,500}\.bindMenu\(this\.marketDeclarations\.labels\.map\([\s\S]{0,420}?\}\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(controls),
+      'Labels 圆角必须 r8（Radius.S）+ hoverEffect(None) 避免系统洗色');
+    need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_LABELS_ID && !this\.busy \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
+      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_LABELS_ID, hovered && !this\.busy\);/.test(controls),
+      'Labels 悬停必须是受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
     need(/Image\(\$r\('app\.media\.dsh_session_sliders_two_outline'\)\)\.width\(13\)\.height\(13\)\s*\n\s*\.margin\(\{ left: 10 \}\)/.test(controls),
       'Labels 图标 13 必须左距 10（对齐 Button sm pad 10）');
     need(controls.includes('.bindMenu(this.marketDeclarations.labels.map('), 'Labels 下拉菜单回归');
@@ -206,16 +212,22 @@ export function judge(paneText) {
     need(controls.includes('.labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_SORT_FONT })'),
       'Sort 必须单行省略 12/500（原 compact 两行 / 13）');
     need(controls.includes('.padding({ left: 10, right: 26 }).enabled(!this.busy)'), 'Sort padding 必须左 10 右 26（chevron 12 + gap 4 + pad 10）');
-    need(/\.padding\(\{ left: 10, right: 26 \}\)\.enabled\(!this\.busy\)[\s\S]{0,420}\.bindMenu\(this\.marketSortItems\(\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.Auto\)\.borderRadius\(Radius\.S\)/.test(controls),
-      'Sort bindMenu / hoverEffect / r8 回归');
+    need(/\.padding\(\{ left: 10, right: 26 \}\)\.enabled\(!this\.busy\)[\s\S]{0,420}\.bindMenu\(this\.marketSortItems\(\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(controls),
+      'Sort bindMenu / hoverEffect(None) / r8 回归');
+    need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_SORT_ID && !this\.busy \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
+      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_SORT_ID, hovered && !this\.busy\);/.test(controls),
+      'Sort 悬停必须是受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
     need(/Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)\s*\n\s*\.margin\(\{ right: 10 \}\)/.test(controls),
       'Sort chevron 12 必须右距 10');
     // Refresh
     need(controls.includes('.key(MARKET_REFRESH_ID).id(MARKET_REFRESH_ID).nextFocus(this.marketToolbarFocus(MARKET_REFRESH_ID))'), 'Refresh 焦点链回归');
     need(/\.width\(MARKET_SM_BUTTON_HEIGHT\)\.height\(MARKET_SM_BUTTON_HEIGHT\)/.test(controls), 'Refresh 必须 28×28（原宽 34×14 / 窄 36）');
     need(controls.includes('.padding(0).enabled(!this.busy && !this.marketLoading)'), 'Refresh padding(0) / 禁用态回归');
-    need(controls.includes('.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)'),
-      'Refresh 点击 / hoverEffect / r8 回归');
+    need(controls.includes('.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.None).borderRadius(Radius.S)'),
+      'Refresh 点击 / hoverEffect(None) / r8 回归');
+    need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_REFRESH_ID && !this\.busy && !this\.marketLoading \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
+      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_REFRESH_ID, hovered && !this\.busy && !this\.marketLoading\);/.test(controls),
+      'Refresh 悬停必须是受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
     need(/Image\(\$r\('app\.media\.dsh_browser_refresh_outline'\)\)\.width\(16\)\.height\(16\)/.test(controls), 'Refresh 图标必须 16（原 14）');
     need(controls.includes('LoadingProgress().width(13).height(13)') && controls.includes(".color($r('sys.color.font_tertiary'))"),
       'Refresh 进行中 StateDot（13×13 label-tertiary）回归');
@@ -289,8 +301,20 @@ function selfTest(pane) {
   expectFail('搜索 focus 状态回不可观察 private', '@State private marketSearchFocused: boolean = false;', 'private marketSearchFocused: boolean = false;');
   expectFail('Source 高回 36', '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).height(MARKET_SM_BUTTON_HEIGHT)',
     '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth(), minHeight: 36 })');
-  expectFail('Source 圆角回 r12', '.hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)\n    }.constraintSize',
-    '.hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)\n    }.constraintSize');
+  expectFail('Source 圆角回 r12', '.hoverEffect(HoverEffect.None).borderRadius(Radius.S)\n    }.constraintSize',
+    '.hoverEffect(HoverEffect.None).borderRadius(Radius.M)\n    }.constraintSize');
+  expectFail('Source 重开系统 hover',
+    '.bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+    '.bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
+  expectFail('Labels 重开系统 hover',
+    '}), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+    '}), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
+  expectFail('Sort 重开系统 hover',
+    '.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+    '.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
+  expectFail('Refresh 重开系统 hover',
+    '.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+    '.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
   expectFail('Source 字重回 400', '.fontSize(MARKET_SOURCE_FONT_SIZE).lineHeight(18).fontWeight(FontWeight.Medium)',
     '.fontSize(MARKET_SOURCE_FONT_SIZE).lineHeight(18).fontWeight(FontWeight.Normal)');
   expectFail('Labels 高回 18/36 混排', '.height(MARKET_SM_BUTTON_HEIGHT)\n          .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_LABELS_FONT })',

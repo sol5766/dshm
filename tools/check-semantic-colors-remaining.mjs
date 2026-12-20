@@ -153,8 +153,10 @@ function judge(texts) {
   const failureEnd = palette.indexOf('\n  @Builder', failureStart);
   const failureRow = failureStart >= 0 && failureEnd > failureStart ? palette.slice(failureStart, failureEnd) : '';
   require(failureRow !== '', '\u2717 DesktopCommandPalette 缺少 ModelFailureRow');
-  require(failureRow.includes("Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(16)"),
+  require(failureRow.includes("Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)"),
     '\u2717 ModelFailureRow 错误提示未展示真实 failure.message（应使用 desktop_palette_load_error 资源）');
+  require(palette.includes('const PALETTE_LINE_MICRO: number = 16;'),
+    '\u2717 DesktopCommandPalette 的 PALETTE_LINE_MICRO 定义须严格等于 16（ModelFailureRow 行高等值令牌锁定）');
   require(failureRow.includes("fontColor($r('app.color.desktop_state_error_primary')).maxLines(2)"),
     '\u2717 ModelFailureRow 错误提示未取 desktop_state_error_primary');
   require(!failureRow.includes('Button') && !failureRow.includes('onClick') && !failureRow.includes('accessibilitySelected'),
@@ -332,7 +334,7 @@ if (process.argv.includes('--self-test')) {
     ['sessionArchive', (t) => t.replace(`$r('app.color.${NEW}')`, "$r('app.color.desktop_state_warn_label')"), /回退旧警告色/],
     ['sessionArchive', (t) => t.replace('dangerText: true, isDisabled: this.busy, buttonKey:', 'isDisabled: this.busy, buttonKey:'), /确认按钮须为共享 DesktopDialogButton OUTLINE \+ dangerText/],
     ['sessionArchive', (t) => t.replace(`label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.OUTLINE`, `label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.PRIMARY`), /确认按钮须为共享 DesktopDialogButton OUTLINE \+ dangerText/],
-    ['commandPalette', (t) => t.replace("Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(16)", "Text($r('app.string.desktop_palette_no_option')).fontSize(Fs.MICRO).lineHeight(16)"), /ModelFailureRow 错误提示未展示真实 failure\.message/],
+    ['commandPalette', (t) => t.replace("Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)", "Text($r('app.string.desktop_palette_no_option')).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)"), /ModelFailureRow 错误提示未展示真实 failure\.message/],
     ['commandPalette', (t) => t.replace("fontColor($r('app.color.desktop_state_error_primary')).maxLines(2)", "fontColor($r('app.color.desktop_state_warn_label')).maxLines(2)"), /ModelFailureRow 错误提示未取 desktop_state_error_primary/],
     ['commandPalette', (t) => t.replace("}.key('desktopPaletteModelFailure-' + index)", "}.onClick((): void => {}).key('desktopPaletteModelFailure-' + index)"), /ModelFailureRow 错误提示不可选/],
   );

@@ -7,6 +7,14 @@ import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
 
+/** 本文件局部排版常量：platform/appstate 无等值绝对行高与 8 号徽标 token，锁定原像素值。 */
+const PALETTE_FONT_BADGE: number = 8;
+const PALETTE_LINE_BADGE: number = 10;
+const PALETTE_LINE_SKILL_GROUP: number = 15;
+const PALETTE_LINE_MICRO: number = 16;
+const PALETTE_LINE_COMPACT: number = 20;
+const PALETTE_LINE_CAPTION: number = 18;
+
 export interface DesktopPaletteRow {
   id: string;
   title: ResourceStr;
@@ -182,13 +190,13 @@ export struct DesktopCommandPalette {
   private SectionHeading(section: string, index: number) {
     if (section === 'skill') {
       // MenuView.module.css `.groupTitle`：padding 6px 8px、11/15、label-tertiary。
-      Text(this.sectionText(section)).fontSize(Fs.MICRO).lineHeight(15).width('100%')
+      Text(this.sectionText(section)).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_SKILL_GROUP).width('100%')
         .fontColor($r('app.color.desktop_surface_label_tertiary'))
         .padding({ left: 8, right: 8, top: 6, bottom: 6 })
     } else {
       // MenuView.module.css `.sectionTitle`：min-height 23、padding 5px 8px 2px、
       // 11/16/500 label-tertiary；非首组 margin-top 3。
-      Text(this.sectionText(section)).constraintSize({ minHeight: 23 }).fontSize(Fs.MICRO).lineHeight(16)
+      Text(this.sectionText(section)).constraintSize({ minHeight: 23 }).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
         .fontWeight(500).width('100%').fontColor($r('app.color.desktop_surface_label_tertiary'))
         .padding({ left: 8, right: 8, top: 5, bottom: 2 }).margin({ top: index === 0 ? 0 : 3 })
     }
@@ -208,12 +216,12 @@ export struct DesktopCommandPalette {
               Image(row.icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
                 .colorFilter($r('app.color.desktop_menu_icon'))
             }
-            Text(row.title).fontSize(Fs.COMPACT).lineHeight(20)
+            Text(row.title).fontSize(Fs.COMPACT).lineHeight(PALETTE_LINE_COMPACT)
               .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
             if (this.detailVisible(row)) {
               // WebUI `.itemDescription`：12/18 label-tertiary、右对齐、占余下宽度。
-              Text(row.detail).fontSize(Fs.CAPTION).lineHeight(18)
+              Text(row.detail).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
                 .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
             }
@@ -221,9 +229,9 @@ export struct DesktopCommandPalette {
               // MenuView.module.css `.trailing/.drillHintText/.drillHint`：激活行才显示 Tab 提示。
               if (!this.detailVisible(row)) { Blank() }
               Row({ space: 3 }) {
-                Text($r('app.string.desktop_palette_drill_hint')).fontSize(10).lineHeight(16)
+                Text($r('app.string.desktop_palette_drill_hint')).fontSize(Fs.CAPTION_XS).lineHeight(PALETTE_LINE_MICRO)
                   .fontColor($r('app.color.desktop_surface_label_caption')).maxLines(1)
-                Text($r('app.string.desktop_palette_drill_key')).fontSize(10).lineHeight(16)
+                Text($r('app.string.desktop_palette_drill_key')).fontSize(Fs.CAPTION_XS).lineHeight(PALETTE_LINE_MICRO)
                   .fontColor($r('app.color.desktop_surface_label_caption'))
                   .padding({ left: 4, right: 4 }).borderRadius(DESKTOP_RADIUS_XS)
                   .backgroundColor($r('app.color.desktop_surface_hover'))
@@ -267,10 +275,10 @@ export struct DesktopCommandPalette {
   @Builder
   private ModelFailureRow(failure: DesktopModelFailure, index: number) {
     Column() {
-      Text(this.modelFailureName(failure)).fontSize(Fs.CAPTION).lineHeight(18)
+      Text(this.modelFailureName(failure)).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
         .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(16)
+      Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
         .fontColor($r('app.color.desktop_state_error_primary')).maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }.key('desktopPaletteModelFailure-' + index).width('100%').alignItems(HorizontalAlign.Start)
@@ -301,7 +309,7 @@ export struct DesktopCommandPalette {
       if (this.viewMode !== 'commands' && row.groupLabel !== undefined && row.groupLabel.length > 0 &&
         (index === 0 || this.rows[index - 1].groupLabel !== row.groupLabel ||
           this.rows[index - 1].groupId !== row.groupId)) {
-        Text(row.groupLabel).fontSize(Fs.MICRO).lineHeight(16).fontWeight(500).width('100%')
+        Text(row.groupLabel).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO).fontWeight(500).width('100%')
           .fontColor($r('app.color.desktop_surface_label_tertiary'))
           .padding({ left: 7, right: 7, top: 4, bottom: 2 })
           .margin({ top: index > 0 && this.rows[index - 1].groupLabel !== undefined ? 3 : 0 })
@@ -315,11 +323,11 @@ export struct DesktopCommandPalette {
               Image(row.icon).width(14).height(14).supportSvg2(true).draggable(false)
                 .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
             }
-            Text(row.title).fontSize(Fs.COMPACT).lineHeight(20)
+            Text(row.title).fontSize(Fs.COMPACT).lineHeight(PALETTE_LINE_COMPACT)
               .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
             if (this.optionAlias(row) !== '') {
-              Text(this.optionAlias(row)).fontSize(Fs.CAPTION).lineHeight(18)
+              Text(this.optionAlias(row)).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
                 .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '20%' })
             }
@@ -330,23 +338,23 @@ export struct DesktopCommandPalette {
                 }
                 if (row.userOnly === true && this.detailVisible(row)) { Span(' · ') }
                 if (this.detailVisible(row)) { Span(row.detail) }
-              }.fontSize(Fs.CAPTION).lineHeight(18)
+              }.fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
                 .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
             }
           } else {
             // PopupSelectView.module.css `.row`：12 标签 + 11 说明（紧随标签、左对齐）+ 尾随 check。
-            Text(row.title).fontSize(Fs.CAPTION).lineHeight(18)
+            Text(row.title).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
               .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
             if (row.badge !== undefined) {
               // PopupSelectView.module.css `.badge`：8/10/600、label-tertiary、上标贴近标题。
-              Text(row.badge).fontSize(8).lineHeight(10).fontWeight(600).letterSpacing(0.2)
+              Text(row.badge).fontSize(PALETTE_FONT_BADGE).lineHeight(PALETTE_LINE_BADGE).fontWeight(600).letterSpacing(0.2)
                 .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
                 .alignSelf(ItemAlign.Start).margin({ top: -1 }).flexShrink(0)
             }
             if (this.detailVisible(row)) {
-              Text(row.detail).fontSize(Fs.MICRO).lineHeight(16)
+              Text(row.detail).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
                 .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.Start)
             }
@@ -464,7 +472,7 @@ export struct DesktopCommandPalette {
           Row({ space: 6 }) {
             Text(this.error || $r('app.string.desktop_skills_failed'))
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogError' : 'desktopSlashLoadError')
-              .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
+              .fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
             Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')
               .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.desktop_state_error_primary'))
@@ -484,7 +492,7 @@ export struct DesktopCommandPalette {
             // PopupSelectView.module.css `.status`：7/8 内距、12/18 tertiary；模型搜索无结果用上游 search.empty 文案。
             Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') :
               this.viewMode === 'model' && this.filter.trim().length > 0 ? $r('app.string.desktop_chat_model_search_empty') :
-                $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(18)
+                $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
               .fontColor($r('sys.color.font_tertiary')).padding({ left: 8, right: 8, top: 7, bottom: 7 })
           }
         }

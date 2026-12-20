@@ -117,6 +117,17 @@ const ADAPTER_END = '}, (ref: string) => ref)';
 const GROUP_START = 'ForEach(this.providerGroups().filter(';
 const GROUP_END = '}, (g: ModelProviderGroup) => g.provider)';
 
+function hasNamedSurfaceTokensImport(code, names) {
+  const pattern = /\bimport\s*\{([^}]*)\}\s*from\s*['"]\.\/DesktopSurfaceTokens['"]/g;
+  let match = pattern.exec(code);
+  while (match !== null) {
+    const members = match[1].split(',').map((part) => part.trim());
+    if (names.every((name) => members.includes(name))) return true;
+    match = pattern.exec(code);
+  }
+  return false;
+}
+
 function tokenValue(jsonText, name) {
   try {
     const parsed = JSON.parse(jsonText);
@@ -157,8 +168,8 @@ export function judge(data) {
     fallbackBind.includes('systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial') &&
     fallbackBind.includes('autoCancel: false, focusable: false, mask: false'),
     '版本回退提示 popup 必须走 layer2 回退底 + 既有菜单材质 + 原悬浮触发选项');
-  need('R2-14-FALLBACK', pane.includes("import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';"),
-    'DesktopSurfaceTokens 导入缺少 DESKTOP_HAIRLINE_BORDER');
+  need('R2-14-FALLBACK', hasNamedSurfaceTokensImport(paneCode, ['DESKTOP_HAIRLINE_BORDER', 'DESKTOP_TYPE_BADGE_LINE']),
+    'DesktopSurfaceTokens 同一 named import 缺少 DESKTOP_HAIRLINE_BORDER / DESKTOP_TYPE_BADGE_LINE');
 
   // ── R2-14：已安装骨架卡 ─────────────────────────────────────────────────
   const skeleton = sliceBetween(pane, SKEL_START, [SKEL_END]);
@@ -213,7 +224,7 @@ export function judge(data) {
     pane.includes('private MarketSourceHint() {') &&
     pane.includes('private marketSourcePickerOptions(): CustomPopupOptions {') &&
     pane.includes('bindPopup(this.marketSourceHintVisible && !this.marketSourcePickerOpen, {') &&
-    pane.includes('.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)'),
+    pane.includes('.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)'),
     'R51 Pill / 搜索框 layer1 / 来源选择工具条回退');
   need('R2-14-KEEP', pane.includes('private StockDiscover() {') &&
     pane.includes('if (this.hasThirdPartyBundles()) {') &&
@@ -224,6 +235,26 @@ export function judge(data) {
     pane.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)') &&
     pane.includes('.hoverEffect(HoverEffect.Auto)'),
     'hover / focus / a11y 锚点回退');
+  const sourceToolbar = sliceBetween(pane, 'private MarketSourceButton() {', ['private marketToolbarFocusOrder()']);
+  const controlsToolbar = sliceBetween(pane, 'private MarketControls() {', ['private MarketCategory(']);
+  need('R2-14-KEEP', sourceToolbar.length > 0 &&
+    !sourceToolbar.includes('hoverEffect(HoverEffect.Auto)') &&
+    sourceToolbar.includes('.hoverEffect(HoverEffect.None).borderRadius(Radius.S)') &&
+    sourceToolbar.includes("this.primaryHover === 'ghost:' + MARKET_SOURCE_BUTTON_ID && !this.busy && this.sources.length > 0 ?") &&
+    sourceToolbar.includes("$r('app.color.desktop_surface_hover') : Color.Transparent") &&
+    sourceToolbar.includes("this.setPrimaryHover('ghost:' + MARKET_SOURCE_BUTTON_ID, hovered && !this.busy && this.sources.length > 0);"),
+    'Source 工具条必须 None+r8 + 受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
+  need('R2-14-KEEP', controlsToolbar.length > 0 &&
+    !controlsToolbar.includes('hoverEffect(HoverEffect.Auto)') &&
+    (controlsToolbar.match(/\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/g) ?? []).length >= 3 &&
+    controlsToolbar.includes("this.primaryHover === 'ghost:' + MARKET_LABELS_ID && !this.busy ?") &&
+    controlsToolbar.includes("this.setPrimaryHover('ghost:' + MARKET_LABELS_ID, hovered && !this.busy);") &&
+    controlsToolbar.includes("this.primaryHover === 'ghost:' + MARKET_SORT_ID && !this.busy ?") &&
+    controlsToolbar.includes("this.setPrimaryHover('ghost:' + MARKET_SORT_ID, hovered && !this.busy);") &&
+    controlsToolbar.includes("this.primaryHover === 'ghost:' + MARKET_REFRESH_ID && !this.busy && !this.marketLoading ?") &&
+    controlsToolbar.includes("this.setPrimaryHover('ghost:' + MARKET_REFRESH_ID, hovered && !this.busy && !this.marketLoading);") &&
+    controlsToolbar.includes("$r('app.color.desktop_surface_hover') : Color.Transparent"),
+    'Labels / Sort / Refresh 工具条必须 None+r8 + 受控 ghost wash');
 
   // ── R2-08：SettingsModels 四组补充卡 ─────────────────────────────────────
   const emptyCard = sliceBetween(models, EMPTY_START, [EMPTY_END]);
@@ -318,6 +349,27 @@ export function selfTest(data) {
         ".backgroundColor($r('app.color.workspace_panel'))", 'fallback bg') }),
     },
     {
+      name: 'R2-14 回退提示同导入丢失 DESKTOP_HAIRLINE_BORDER',
+      expect: /\[R2-14-FALLBACK\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
+        "import { DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", 'fallback import hairline') }),
+    },
+    {
+      name: 'R2-14 回退提示 token 导入来自其它模块',
+      expect: /\[R2-14-FALLBACK\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
+        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokensOther';", 'fallback import module') }),
+    },
+    {
+      name: 'R2-14 回退提示 token 导入被注释',
+      expect: /\[R2-14-FALLBACK\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
+        "// import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", 'fallback import comment') }),
+    },
+    {
       name: 'R2-14 回退提示 popup 丢失 popupColor layer2',
       expect: /\[R2-14-FALLBACK\]/,
       mutate: (d) => ({ pane: replaceInRegion(d.pane, FALLBACK_BIND_START, FALLBACK_BIND_END,
@@ -389,6 +441,34 @@ export function selfTest(data) {
       mutate: (d) => ({ pane: replaceOnce(d.pane,
         ".backgroundColor($r('app.color.desktop_surface_layer1')).borderRadius(Radius.M)",
         ".backgroundColor($r('app.color.workspace_panel')).borderRadius(Radius.M)", 'search fill') }),
+    },
+    {
+      name: 'R2-14 Source 工具条重开系统 hover（Auto）',
+      expect: /\[R2-14-KEEP\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        '.bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+        '.bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)', 'source auto hover') }),
+    },
+    {
+      name: 'R2-14 Labels 工具条重开系统 hover（Auto）',
+      expect: /\[R2-14-KEEP\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        '}), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+        '}), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)', 'labels auto hover') }),
+    },
+    {
+      name: 'R2-14 Sort 工具条重开系统 hover（Auto）',
+      expect: /\[R2-14-KEEP\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        '.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+        '.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)', 'sort auto hover') }),
+    },
+    {
+      name: 'R2-14 Refresh 工具条重开系统 hover（Auto）',
+      expect: /\[R2-14-KEEP\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        '.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+        '.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)', 'refresh auto hover') }),
     },
     {
       name: 'R2-08 空凭据提示卡圆角回 Radius.M',

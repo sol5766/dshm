@@ -106,7 +106,7 @@ import { DesktopSkillToolRow } from './DesktopSkillToolRow';
 import type { DesktopCommand, DesktopCommandRecord, DesktopSlashToken } from './DesktopCommands';
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearchFactory } from './DesktopPluginComponentSearch';
-import { DESKTOP_MENU_RADIUS, desktopMenuOptions, desktopPluginEntryItems } from './DesktopMenuOptions';
+import { desktopMenuOptions, desktopPluginEntryItems } from './DesktopMenuOptions';
 import { DesktopModelPicker } from './DesktopModelPicker';
 import { activeDesktopReference, desktopDraftFileReferencePath, desktopReferenceChoices, desktopReferenceCrumbs, desktopReferenceText,
   desktopFileReferenceInsertion, desktopSettledReference } from './DesktopReferences';

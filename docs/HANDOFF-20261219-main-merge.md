@@ -707,3 +707,9 @@
 - 三端 debug 构建通过，签名 HAP 类型 default=2in1、tablet=tablet、phone=phone；HSP 单核心一致，ArkTS 无错误，插件专项主跑与 `--self-test` 均为 0，桥表通过。
 - 完整工作流首次实际跑 761 条，63 条红：59 条为与 R157 同退出码基线，额外 4 条为中途 fixture 语法带来的 tools-syntax/插件专项与 R159 台账行号主跑/自检。已修复并单独越过这 4 条，另外补跑被首条语法失败跳过的 `tools-syntax --self-test` 为 0，折合覆盖全部 762 条；59 项既有失败、无新增失败，不宣称全绿。
 - 保留未做多结果悬停真机（测试平板无可用模型）。证据：`comparison-r157.json`、`syntaxresults.txt`、`surfaceresults.txt`、`buttonresults.txt`、`client-archive.log`。172/174 不变。
+
+## R162 Agent 预设帮助按钮内嵌文字与令牌收尾（2026-12-21）
+
+- Agent 预设帮助按钮把 12/18 排版放入内嵌 Text，按钮保留实测 R116 的 36/r12、6/5 间距与可访问名称、hover/focus。QA 平板 HDC -r 先 HSP 后 HAP 覆盖，打开「Agent 预设」「如何使用」帮助并用 Esc 关闭；8 个可见帮助按钮 layout 高 68px、文字高 34px 且居中，见 guide-metrics.json、guide-open.json、guide-closed.json。只检查该控件，未改预设。
+- 市场 4 钮保持 r8 与显式受控 desktop_surface_hover、系统 HoverEffect.None，修正 R51/R56 过期锚点。第三方镜像表单 l4、无效错误色、可编辑焦点色契约已有，仅更新精确门禁；插件组件、市场、命令面板、归档等值令牌去掉裸值并移除死导入，design-tokens 检查 0。插件配置标题维持透明下划线源码，修正半径审计清单旧记录。
+- ArkTS 6 文件无错误，default/tablet debug 构建通过，产物确认 2in1/tablet，phone 未重建。相关门禁证据在 `dist/acceptance/20261221-r162/`；不写全量或逐屏全主题通过，172/174 不变。

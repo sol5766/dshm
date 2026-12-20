@@ -2,7 +2,7 @@ import { accessibility } from '@kit.AccessibilityKit';
 import { common } from '@kit.AbilityKit';
 import { getArray, getString, parseJson } from 'connection';
 import { OPEN_LINK_CTX_KEY } from 'platform';
-import { Fs, Radius } from 'appstate';
+import { Fs, Lh, Radius } from 'appstate';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { desktopFocusBox } from './DesktopFocus';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
@@ -167,7 +167,7 @@ export struct DesktopArchiveDialog {
       if (this.busy || this.problem) {
         // WebUI `.deleteStatus` 12/18 label-secondary；`.renameError` 12/18 state-error-primary。
         Text(this.busy ? $r('app.string.desktop_archive_busy') : this.problem)
-          .fontSize(Fs.CAPTION).lineHeight(18).width('100%')
+          .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).width('100%')
           .fontColor(this.busy ? $r('sys.color.font_secondary') : $r('app.color.desktop_state_error_primary'))
           .margin({ top: this.activity.length > 0 ? 0 : 8 })
       }

@@ -115,8 +115,8 @@ function judge(root) {
       // 帮助钮 hover / focus（`.helpButton` + ghost hover）。
       // 两个帮助动作共用 GuideAction：WebUI Button 未传 size 默认 md 36px、Radius.M，`.helpButton` 的 28 是 min-height。
       expectMatch(t, rel,
-        /\.fontSize\(Fs\.CAPTION\)[\s\S]{0,80}?\.padding\(\{ left: 6, right: 6, top: 5, bottom: 5 \}\)\.height\(36\)\.borderRadius\(Radius\.M\)/,
-        '帮助钮 12 号 / 6-5 内距 / 36 高（Button 默认 md）/ radius-md（Radius.M，`.helpButton` 的 28 是 min-height）', problems);
+        /private GuideAction\(row: AgentPresetRow, usage: boolean\)[\s\S]{0,1200}?Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{[\s\S]{0,200}?Text\(usage \? \$r\('app\.string\.desktop_preset_guide_usage'\) : \$r\('app\.string\.desktop_preset_guide_explanation'\)\)[\s\S]{0,120}?\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)[ \t]*(?:\/\/[^\r\n]*)?\r?\n[ \t]*\.fontColor\(this\.helpHoverKey === this\.guideActionId\(row\.id, usage\) \|\|[\s\S]{0,700}?\.padding\(\{ left: 6, right: 6, top: 5, bottom: 5 \}\)\.height\(36\)\.borderRadius\(Radius\.M\)/,
+        '帮助钮 GuideAction 内嵌 Text 12/18、按钮 6-5 内距 / 36 高 / radius-md（ButtonAttribute 不支持 lineHeight；`.helpButton` 的 28 是 min-height）', problems);
       expectMatch(t, rel,
         /\.fontColor\(this\.helpHoverKey === this\.guideActionId\(row\.id, usage\) \|\|[\s\S]{0,160}?\$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
         '帮助钮 hover/focus 墨色 tertiary→primary（`.helpButton:hover` / `:focus-visible`）', problems);
