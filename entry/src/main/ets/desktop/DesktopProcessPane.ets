@@ -5,6 +5,7 @@ import { resourceManager } from '@kit.LocalizationKit';
 import { DiffLineKind, patchTargetPath, toolKindOf, ToolKind, ToolState, toolSummaryOf, Fs, Radius } from 'appstate';
 import type { DiffLine } from 'appstate';
 import { getField, getString, parseJson } from 'connection';
+import { motionDuration } from 'platform';
 import { DesktopProcessGroup, DesktopToolStep } from './DesktopToolLog';
 import { desktopGraphemes } from './DesktopActionCardFold';
 import { desktopFileName } from './DesktopArtifacts';
@@ -46,6 +47,7 @@ interface DesktopProcessStepClip {
   height: number;
   contentTop: number;
   contentReady: boolean;
+  stableTop: number;
 }
 
 const DESKTOP_PROCESS_BODY_MAX_HEIGHT: number = 400;
@@ -745,16 +747,21 @@ export struct DesktopProcessPane {
     return Color.Transparent;
   }
 
+  /** DiffBlock.module.css:5-18 `.body`：markdown-code-block 19px + codeSize 增量（默认 code 11 → 19）。 */
+  private diffLineHeight(): number {
+    return 19 + this.codeSize - 11;
+  }
+
   @Builder
   private PreviewLine(line: DiffLine, key: string) {
     Row({ space: 4 }) {
       if (line.kind === DiffLineKind.SKIPPED) {
-        Text($r('app.string.desktop_process_diff_context', line.skipped)).fontSize(Fs.MICRO).lineHeight(16)
+        Text($r('app.string.desktop_process_diff_context', line.skipped)).fontSize(Fs.MICRO).lineHeight(this.diffLineHeight())
           .fontColor($r('sys.color.font_secondary'))
       } else {
         Text(line.kind === DiffLineKind.ADDED ? '+' : line.kind === DiffLineKind.REMOVED ? '-' : ' ')
-          .fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(16).width(13).fontColor(this.diffInk(line.kind))
-        Text(line.text).fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(16).layoutWeight(1)
+          .fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(this.diffLineHeight()).width(13).fontColor(this.diffInk(line.kind))
+        Text(line.text).fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(this.diffLineHeight()).layoutWeight(1)
           .fontColor(this.diffInk(line.kind)).wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
       }
     }.key(key).width('100%').padding({ left: 22, right: 22 })
@@ -815,7 +822,7 @@ export struct DesktopProcessPane {
         }
       }.key((preview.stage === 'planned-files' ? 'desktopProcessPatchFiles-' : 'desktopProcessDiff-') + row.id)
       .alignItems(HorizontalAlign.Start).width('100%').padding({ top: 6, bottom: 20 }).borderRadius(Radius.L)
-      .backgroundColor($r('app.color.markdown_code_block_fill'))
+      .backgroundColor($r('app.color.markdown_code_block_fill')).margin({ top: 4, bottom: 4, left: 4 })
     }, (preview: DesktopProcessDiffPreview): string => row.id + ':' + preview.stage + ':' + (row.diffRevision ?? 0))
   }
 
@@ -1003,6 +1010,7 @@ export struct DesktopProcessPane {
     this.clipOffset = 0;
     this.clipRows.forEach((clip: DesktopProcessStepClip, callId: string): void => {
       clip.contentReady = false;
+      clip.stableTop = 0;
       this.onStepAreaChange(callId, 0, 0, 0, 0);
     });
   }
@@ -1032,7 +1040,8 @@ export struct DesktopProcessPane {
     }
     let clip: DesktopProcessStepClip | undefined = this.clipRows.get(callId);
     if (clip === undefined) {
-      const created: DesktopProcessStepClip = { x: x, y: y, width: width, height: height, contentTop: 0, contentReady: false };
+      const created: DesktopProcessStepClip = { x: x, y: y, width: width, height: height, contentTop: 0,
+        contentReady: false, stableTop: 0 };
       this.clipRows.set(callId, created);
       clip = created;
     } else {
@@ -1057,7 +1066,10 @@ export struct DesktopProcessPane {
     }
     this.clipOffset = currentOffset;
     clip.contentTop = y - this.clipViewportTop + currentOffset;
-    clip.contentReady = true;
+    if (!clip.contentReady) {
+      clip.stableTop = clip.contentTop;
+      clip.contentReady = true;
+    }
     this.publishStepClip(callId, clip);
   }
 
@@ -1071,6 +1083,9 @@ export struct DesktopProcessPane {
       this.invalidateClipViewport();
       return;
     }
+    const previousTop: number = this.clipViewportTop;
+    const previousValid: boolean = this.clipViewportValid;
+    const viewportDelta: number = previousValid ? top - previousTop : 0;
     this.clipViewportTop = top;
     this.clipViewportHeight = height;
     this.clipViewportValid = true;
@@ -1079,7 +1094,12 @@ export struct DesktopProcessPane {
       if (!clip.contentReady) {
         clip.contentTop = clip.y - this.clipViewportTop + this.clipOffset;
         clip.contentReady = true;
+      } else if (viewportDelta !== 0 &&
+        Math.abs((clip.contentTop - clip.stableTop) - viewportDelta) <= 0.5) {
+        // 行先于视口上报且已含同一位移：抵消一次，避免叠加外层位移。
+        clip.contentTop = clip.stableTop;
       }
+      clip.stableTop = clip.contentTop;
       this.publishStepClip(callId, clip);
     });
   }
@@ -1094,7 +1114,9 @@ export struct DesktopProcessPane {
     this.clipOffset = offset;
     if (!this.clipViewportValid) { return; }
     this.clipRows.forEach((clip: DesktopProcessStepClip, callId: string): void => {
-      if (clip.contentReady) { this.publishStepClip(callId, clip); }
+      if (clip.contentReady) {
+        this.publishStepClip(callId, clip);
+      }
     });
   }
 
@@ -1242,6 +1264,13 @@ export struct DesktopProcessPane {
     }
   }
 
+  /** ToolRow.tsx:222 / QuestionToolRow.tsx:24：没有可展开内容时没有展开功能。 */
+  private stepExpandable(row: DesktopToolStep): boolean {
+    if (row.questionExit !== undefined || this.questionPanels?.has(row.id) === true) { return true; }
+    if (row.item.toolArgs.length > 0 || row.item.toolOutput.length > 0 || row.error.length > 0) { return true; }
+    return this.filePreviews(row).length > 0;
+  }
+
   @Builder
   private GenericStep(row: DesktopToolStep) {
     Column({ space: 3 }) {
@@ -1258,7 +1287,8 @@ export struct DesktopProcessPane {
             summaryError: row.item.toolState === ToolState.FAILED || row.item.toolState === ToolState.REJECTED,
             icon: this.structuredQuestion(row) ? $r('app.media.dsh_question_outline') : this.icon(this.kind(row)),
             bodySize: this.bodySize,
-            inspected: this.inspected === row.id
+            inspected: this.inspected === row.id,
+            expandable: this.stepExpandable(row)
           })
         }.key('desktopProcessStep-' + row.id).padding(0).layoutWeight(1).height(24 + desktopContentFontDelta(this.bodySize))
         .borderRadius(Radius.S)
@@ -1384,11 +1414,30 @@ struct DesktopProcessStepRow {
   @Prop icon: Resource = $r('app.media.dsh_file_type_markdown');
   @Prop bodySize: number = 14;
   @Prop inspected: boolean = false;
+  @Prop expandable: boolean = false;
   @State private hovered: boolean = false;
 
   /** WebUI DisclosureRow：行默认 label-tertiary，hover 才升到 secondary（只管本行）。 */
   private rowInk(): ResourceColor {
     return this.hovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary');
+  }
+
+  /** DisclosureRow.tsx:75-85：折叠 hover 图标与 chevron-down 叠放透明度切换，展开只留 chevron-up。 */
+  private leadingIconOpacity(): number {
+    return !this.expandable || (!this.inspected && !this.hovered) ? 1 : 0;
+  }
+
+  private chevronDownOpacity(): number {
+    return this.expandable && !this.inspected && this.hovered ? 1 : 0;
+  }
+
+  private chevronUpOpacity(): number {
+    return this.expandable && this.inspected ? 1 : 0;
+  }
+
+  /** DisclosureRow.module.css:82,90：opacity transition 100ms ease，减弱动效归零。 */
+  private leadingTransition(): number {
+    return motionDuration(100, this.getUIContext().getHostContext());
   }
 
   /** 失败/中止的行由色泽表达状态，摘要不再追加可见状态词（ToolRow.module.css:166-173）。 */
@@ -1403,7 +1452,19 @@ struct DesktopProcessStepRow {
       Stack({ alignContent: Alignment.Center }) {
         Image(this.icon).width(14 + desktopContentFontDelta(this.bodySize))
           .height(14 + desktopContentFontDelta(this.bodySize)).supportSvg2(true)
-          .draggable(false).accessibilityLevel('no')
+          .colorFilter(this.rowInk()).draggable(false).accessibilityLevel('no')
+          .opacity(this.leadingIconOpacity())
+          .animation({ duration: this.leadingTransition(), curve: Curve.Ease })
+        Image($r('app.media.dsh_queue_chevron_down_outline')).width(14 + desktopContentFontDelta(this.bodySize))
+          .height(14 + desktopContentFontDelta(this.bodySize)).supportSvg2(true)
+          .colorFilter(this.rowInk()).draggable(false).accessibilityLevel('no')
+          .opacity(this.chevronDownOpacity())
+          .animation({ duration: this.leadingTransition(), curve: Curve.Ease })
+        Image($r('app.media.dsh_queue_chevron_up_outline')).width(14 + desktopContentFontDelta(this.bodySize))
+          .height(14 + desktopContentFontDelta(this.bodySize)).supportSvg2(true)
+          .colorFilter(this.rowInk()).draggable(false).accessibilityLevel('no')
+          .opacity(this.chevronUpOpacity())
+          .animation({ duration: this.leadingTransition(), curve: Curve.Ease })
       }.width(16 + desktopContentFontDelta(this.bodySize))
       .height(16 + desktopContentFontDelta(this.bodySize)).accessibilityLevel('no')
       Text(this.questionTitle ? $r('app.string.desktop_question_tool_title') : this.title)
@@ -1415,9 +1476,6 @@ struct DesktopProcessStepRow {
       Text(this.summary).fontSize(desktopSecondaryFontSize(this.bodySize))
         .lineHeight(24 + desktopContentFontDelta(this.bodySize)).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).fontColor(this.summaryInk())
-      Image($r('app.media.dsh_browser_chevron_right_outline')).width(9).height(9).supportSvg2(true)
-        .rotate({ angle: this.inspected ? 90 : 0 })
-        .accessibilityLevel('no')
     }.width('100%')
     .onHover((active: boolean): void => { if (this.hovered !== active) { this.hovered = active; } })
     .hoverEffect(HoverEffect.None)

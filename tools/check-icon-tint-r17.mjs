@@ -169,7 +169,7 @@ export function judge(sources) {
     'DesktopInteractionPane：IconButton(icon) 动态图标应用 colorFilter(font_secondary)');
   absent(INTERACTION, '.fillColor(', 'DesktopInteractionPane：不得再对 Image 使用 .fillColor');
   need(WORKSPACE,
-    "              Image($r('app.media.sidebar_toggle')).width(16).height(16)\n                .colorFilter(this.sidebarCollapsed ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
+    "              Image($r('app.media.sidebar_toggle')).width(this.sidebarCollapsed ? 18 : 16).height(this.sidebarCollapsed ? 18 : 16)\n                .colorFilter(this.sidebarCollapsed ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
     'DesktopWorkspace：sidebar_toggle 按 sidebarCollapsed 用 colorFilter 切色');
   // DirectoryOpenButton：SVG 分支才 colorFilter；宿主注入的彩色位图图标保持原色。
   need(DIR_OPEN, 'private primaryIconIsRaster(): boolean {', 'DesktopDirectoryOpenButton：缺少位图应用图标分支判定 primaryIconIsRaster');
@@ -274,7 +274,7 @@ if (process.argv.includes('--self-test')) {
     ['VoiceInput 动态图标丢 colorFilter', VOICE, (t) => t.replace(".colorFilter($r('app.color.desktop_surface_label_primary'))", ".accessibilityText($r('app.color.desktop_surface_label_primary'))"), /VoiceInput/],
     ['GoalBar 动态图标丢 colorFilter', GOAL, (t) => t.replace(".colorFilter($r('app.color.desktop_surface_label_tertiary'))", ".accessibilityText($r('app.color.desktop_surface_label_tertiary'))"), /GoalBar/],
     ['ProcessPane 动态图标丢 colorFilter', PROCESS, (t) => t.replace('.supportSvg2(true).colorFilter(this.groupInk())', '.supportSvg2(true)'), /ProcessPane/],
-    ['Workspace sidebar_toggle 丢动态 colorFilter', WORKSPACE, (t) => t.replace('              .colorFilter(this.sidebarCollapsed ?', '              .accessibilityText(this.sidebarCollapsed ?'), /DesktopWorkspace/],
+    ['Workspace sidebar_toggle 丢动态 colorFilter', WORKSPACE, (t) => t.replace(".colorFilter(this.sidebarCollapsed ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))", ".accessibilityText(this.sidebarCollapsed ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))"), /DesktopWorkspace/],
     ['DirectoryOpenButton 丢位图分支判定', DIR_OPEN, (t) => t.replace('private primaryIconIsRaster(): boolean {', 'private primaryIconIsRasterX(): boolean {'), /DirectoryOpenButton/],
     ['描线 SVG 被改成填充型', 'svg:dsh_feedback_like_outline', (t) => t.replace('fill="none"', 'fill="#FFFFFF"'), /描线图标/],
     ['Schedule 主按钮回旧单颗胶囊几何', SCHEDULE, (t) => t.replace(".key('desktopScheduleNew').height(32).padding({ left: 12, right: 12 })\n        .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })", ".key('desktopScheduleNew').height(32).padding({ left: 12, right: 10 }).borderRadius(Radius.M)"), /主按钮几何/],

@@ -2896,8 +2896,22 @@ export struct DesktopConversationPane {
     const nextLiveRows: Map<string, DesktopTranscriptRow> = new Map<string, DesktopTranscriptRow>();
     let stableRowUpdated = false;
     const disclosures = new Map<number, DesktopTranscriptDisclosure>();
+    // 仅登记当前已在 nodeSeatRects 的命令 id（剥离 `7:command` 前缀），随后复用下方既有 rows 遍历删除存活项；不额外扫 cells。
+    const pendingCommandSeats: Set<string> = new Set<string>();
+    if (this.nodeSeatRects.size > 0 && this.nodeSeatSession.length > 0 &&
+      this.nodeSeatSession === this.sessionId) {
+      this.nodeSeatRects.forEach((_rect: DesktopNodeLaneRect, key: string): void => {
+        if (key.startsWith('7:command')) { pendingCommandSeats.add(key.substring(9)); }
+      });
+    }
     rows.forEach((row: DesktopTranscriptRow, index: number): void => {
       nextLiveRows.set(row.key, row);
+      if (pendingCommandSeats.size > 0) {
+        const seatedCommand: DesktopCommandRecord | undefined = row.item?.command;
+        if (seatedCommand !== undefined && seatedCommand.id.length > 0) {
+          pendingCommandSeats.delete(seatedCommand.id);
+        }
+      }
       // 逐行键/cell 缓存：结构不变的稳定前缀行由投影复用同一 row 对象，同会话同前缀直接复用 cell，
       // 不重复拼接键字符串，也让 LazyForEach 的 key/row 引用在全量重投影后保持稳定。
       const cachedCell = this.transcriptCellCache?.get(row);
@@ -2961,7 +2975,7 @@ export struct DesktopConversationPane {
     this.transcriptLiveCells = nextLiveCells;
     this.transcriptLiveRows = nextLiveRows;
     this.transcriptList.replace(cells, resetList);
-    this.reconcileCommandNodeRects(cells);
+    this.reconcileCommandNodeRects(pendingCommandSeats);
     if (stableRowUpdated) { this.transcriptRowRevision = (this.transcriptRowRevision || 0) + 1; }
     this.transcriptEmpty = cells.length === 0;
     this.historyRowVisible = this.historyRowOffset() > 0;
@@ -8788,28 +8802,16 @@ export struct DesktopConversationPane {
 
   /**
    * LazyForEach 命令行的卸载 / 重排回收：行被替换或移除时不会再保证派发零尺寸
-   * onAreaChange。此处以当前 cells 的命令 key 集合做差量清理：仍在表里的同 key
-   * 绝不误删，非当前会话或旧会话数据一律跳过。
+   * onAreaChange。refreshTranscript 在既有 rows 遍历中已按 chatNodeKey('command', id)
+   * 核对当前命令座位是否仍有存活行，这里只删除未命中的座位键，不重扫全部历史；
+   * 非当前会话或旧会话数据一律跳过。
    */
-  private reconcileCommandNodeRects(cells: DesktopTranscriptListItem[]): void {
-    if (this.nodeSeatRects.size === 0 || this.nodeSeatSession.length === 0 ||
+  private reconcileCommandNodeRects(staleCommandKeys: Set<string>): void {
+    if (staleCommandKeys.size === 0 || this.nodeSeatRects.size === 0 || this.nodeSeatSession.length === 0 ||
       this.nodeSeatSession !== this.sessionId) { return; }
-    let hasCommand: boolean = false;
-    this.nodeSeatRects.forEach((_rect: DesktopNodeLaneRect, key: string): void => {
-      if (key.startsWith('7:command')) { hasCommand = true; }
-    });
-    if (!hasCommand) { return; }
-    const active: Set<string> = new Set<string>();
-    for (let i = 0; i < cells.length; i++) {
-      const command: DesktopCommandRecord | undefined = cells[i].row.item?.command;
-      if (command !== undefined && command.id.length > 0) {
-        active.add(this.chatNodeKey('command', command.id));
-      }
-    }
     let removed: boolean = false;
-    this.nodeSeatRects.forEach((_rect: DesktopNodeLaneRect, key: string): void => {
-      if (key.startsWith('7:command') && !active.has(key)) {
-        this.nodeSeatRects.delete(key);
+    staleCommandKeys.forEach((commandId: string): void => {
+      if (commandId.length > 0 && this.nodeSeatRects.delete(this.chatNodeKey('command', commandId))) {
         removed = true;
       }
     });

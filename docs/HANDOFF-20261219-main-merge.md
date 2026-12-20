@@ -590,3 +590,9 @@
 - 归档确认中英文恢复指引、活动列表单复数、按钮和错误色，重命名输入框与关闭hover。
 - dist/acceptance/20261220-r144/ 下 archive.log 73项、process.log、regions.log、seat.log离线回放通过，三产品debug和容器同步通过。
 - 真机只读核对：当前正式、Beta和startupqa主包均只声明tablet，hostruntime为共享模块。本轮未装机，未在真机滚动或归档真实会话，未验证ArkWeb点位。172/174不变，跳过旋转和PC发布Profile。
+
+## R145 分组滚动与命令清理（2026-12-20）
+
+- 修正外层移动行先于视口回调时同一位移会叠加。复用已有遍历清命令座位，Diff行高和边距、工具步骤悬停与展开箭头调整。
+- `dist/acceptance/20261220-r145/drift.log` 37项、`edge.json` 离线Edge合成DOM实际命中与clip-path恢复4例通过，`commands.log` 8组。万行样本命令清理额外cell.row读取10000降至0，原遍历仍需读命令，不代表帧率。
+- default和tablet debug通过。未装机，未实测混合重排或真机滚动、第三方ArkWeb点击，172/174不变，跳过旋转和PC发布Profile。

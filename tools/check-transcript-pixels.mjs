@@ -43,6 +43,13 @@ function judge(texts) {
   if (!/\.padding\(\{ top: 6, bottom: 20 \}\)/.test(review)) {
     problems.push('✗ Diff 卡内距未取 DiffBlock.module.css:8 body 6/0/20');
   }
+  const lh = process.slice(process.indexOf('private diffLineHeight('), process.indexOf('private PreviewLine('));
+  if (!/return 19 \+ this\.codeSize - 11;/.test(lh)) problems.push('✗ diffLineHeight 未取 19 + codeSize - 11');
+  const preview = process.slice(process.indexOf('private PreviewLine('), process.indexOf('private DiffFile('));
+  if (preview.split('lineHeight(this.diffLineHeight())').length !== 4 || /\.lineHeight\(\d/.test(preview)) {
+    problems.push('✗ PreviewLine 三处行高未取 diffLineHeight()');
+  }
+  if (!review.includes('.margin({ top: 4, bottom: 4, left: 4 })')) problems.push('✗ FileReview 未加上4下4左4外边距');
 
   // ---- 动作卡 / 插件推荐卡内文（action-cards Card.module.css:1-7；plugin-recommendations Card.module.css:1-16）----
   if (!/Text\(this\.card\.title\)\.fontSize\(Fs\.TITLE_S\)\.lineHeight\(ACTION_TITLE_LINE\)\.fontWeight\(FontWeight\.Medium\)/.test(action)) {
@@ -104,6 +111,9 @@ if (process.argv.includes('--self-test')) {
     ['process', /\.borderRadius\(Radius\.S\)\.accessibilitySelected\(this\.expanded\)/, ".border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') }).borderRadius(Radius.S).accessibilitySelected(this.expanded)", /组头仍画底线/],
     ['process', /dsh_queue_chevron_up_outline/, 'dsh_queue_chevron_down_outline', /leading 槽内/],
     ['process', /\.padding\(\{ top: 6, bottom: 20 \}\)/, '.padding(8)', /Diff 卡内距/],
+    ['process', /return 19 \+ this\.codeSize - 11;/, 'return 16;', /diffLineHeight/],
+    ['process', /Text\(line\.text\)\.fontFamily\(this\.codeFamily\)\.fontSize\(this\.codeSize\)\.lineHeight\(this\.diffLineHeight\(\)\)/, 'Text(line.text).fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(16)', /PreviewLine/],
+    ['process', /(private FileReview\(row: DesktopToolStep\) \{[\s\S]*?)\.margin\(\{ top: 4, bottom: 4, left: 4 \}\)/, '$1.margin({ top: 4, bottom: 4 })', /FileReview/],
     ['action', /Fs\.TITLE_S\)\.lineHeight\(ACTION_TITLE_LINE\)/, 'Fs.SECONDARY).lineHeight(22)', /动作卡标题/],
     ['action', /Fs\.COMPACT\)\.lineHeight\(ACTION_TEXT_LINE\)/, 'Fs.SECONDARY)', /动作卡正文/],
     ['action', /\.clip\(true\)\.border/, '.border', /overflow:hidden/],

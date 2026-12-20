@@ -602,7 +602,7 @@ function checkCellCache(pane) {
     { key: 'r1', item: { id: 'b' }, showReasoning: false, previewReasoning: false, groupProcess: false, liveProcessDetail: false }
   ];
   let currentRows = rowObjs;
-  const Probe = compileClass([method, sliceMethod(pane, 'private reconcileCommandNodeRects(cells: DesktopTranscriptListItem[]): void {')], {
+  const Probe = compileClass([method, sliceMethod(pane, 'private reconcileCommandNodeRects(staleCommandKeys: Set<string>): void {')], {
     desktopTranscriptRowsIncremental: () => { rowCalls++; return { rows: currentRows }; },
     desktopTranscriptItemHasReasoningBlocks: () => false
   });
@@ -663,6 +663,50 @@ function checkCellCache(pane) {
   p.refreshTranscript(true);
   assert.equal(keyCalls, 8, '新 row 对象必须重算键');
   assert.equal(transcriptList.items[0].key, 'seed:s:r0');
+
+  {
+    // R145：命令节点矩形对账只按失效键集合清理，不重扫 cells。
+    const reconcileMethod = sliceMethod(pane, 'private reconcileCommandNodeRects(staleCommandKeys: Set<string>): void {');
+    assert.ok(!reconcileMethod.includes('transcriptList.items'), '命令节点对账不得重新全量扫描 cells');
+    const commandRows = [
+      { key: 'cmd-live-row', item: { id: 'cmd-live-row', command: { id: 'cmd-live' } }, showReasoning: false, previewReasoning: false, groupProcess: false, liveProcessDetail: false },
+      { key: 'tool-row', item: { id: 'tool-row' }, showReasoning: false, previewReasoning: false, groupProcess: false, liveProcessDetail: false }
+    ];
+    const ReconcileProbe = compileClass([
+      method,
+      reconcileMethod,
+      sliceMethod(pane, 'private chatNodeKey(kind: string, id: string): string {')
+    ], {
+      desktopTranscriptRowsIncremental: () => ({ rows: commandRows }),
+      desktopTranscriptItemHasReasoningBlocks: () => false
+    });
+    const liveSeatKey = '7:commandcmd-live';
+    const staleSeatKey = '7:commandcmd-stale';
+    const toolSeatKey = '9:tool-calltool-1';
+    const seatRect = {};
+    const reconcileList = {
+      items: [],
+      replace(items, reset) { this.items = items; this.lastReset = reset; }
+    };
+    let publishCalls = 0;
+    const rp = new ReconcileProbe();
+    Object.assign(rp, {
+      sessionId: 's', transcriptList: reconcileList, transcriptOverrides: new Map(), expandedReasoning: new Map(),
+      nodeSeatRects: new Map([[liveSeatKey, seatRect], [staleSeatKey, seatRect], [toolSeatKey, seatRect]]),
+      nodeSeatSession: 's', assistantReasoningFlags: new Map(), developerTools: false,
+      transcriptListSession: 's', transcriptCellCache: new WeakMap(),
+      refreshMessageReveal() {}, historyRowOffset() { return 0; },
+      transcriptRowKey(row) { return this.sessionId + ':' + row.key; },
+      queueNodeLanePublish() { publishCalls++; }
+    });
+    rp.snapshot = { sessionId: 's', transcript: [{}, {}], transcriptTurns: [], transcriptPolicy: policy,
+      submissionEchoes: [], coldPaint: false, wasPartialHistory: false };
+    rp.refreshTranscript(true);
+    assert.equal(rp.nodeSeatRects.has(liveSeatKey), true, '当前已测命令键不得误删');
+    assert.equal(rp.nodeSeatRects.has(staleSeatKey), false, '失效命令键必须移除');
+    assert.equal(rp.nodeSeatRects.has(toolSeatKey), true, '无关工具节点不得受影响');
+    assert.equal(publishCalls, 1, '对账删除生效后必须恰好触发一次节点泳道发布');
+  }
 }
 
 function checkListReuse(listText) {

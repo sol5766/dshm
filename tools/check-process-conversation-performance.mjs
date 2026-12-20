@@ -15,7 +15,8 @@
  *   A. ProcessPane 行 hover 状态下沉到 `DesktopProcessStepRow`（每行局部 `@State hovered`，
  *      写前判等）；父层不再有 `@State hoveredRow` / `setRowHover`，`GenericStep` 不直接挂
  *      `.onHover`，也不向子组件下发父层 hover 状态；Button key / onClick / 无障碍文本 /
- *      展开面板 / 行样式（24+delta 行高、6 间距、2×2 分隔点、9×9 chevron）保持；
+ *      展开面板 / 行样式（24+delta 行高、6 间距、2×2 分隔点、无行尾箭头，改为 16+delta
+ *      leading 槽内 14+delta 图标/chevron-down/chevron-up 叠放透明度切换 + 100ms ease）保持；
  *   B. `stepProjected` 按 `projectedNodeKeys` 数组身份缓存 `Set<string>`（逐行查询 O(1)）；
  *      行为探针：同数组第二次调用不再读数组元素，换数组引用必须重建并反映新键；
  *   C. 行派生文案（question/kind/title/summary/status）按行对象 + `questionPanels` 引用
@@ -167,12 +168,35 @@ function checkProcessHover(process, problems) {
     'Row({ space: 6 })',
     '.fontSize(desktopSecondaryFontSize(this.bodySize)).lineHeight(24 + desktopContentFontDelta(this.bodySize))',
     'Circle().width(2).height(2).fill($r(\'app.color.desktop_surface_label_caption\'))',
-    '.rotate({ angle: this.inspected ? 90 : 0 })',
+    'Image(this.icon).width(14 + desktopContentFontDelta(this.bodySize))',
+    'Image($r(\'app.media.dsh_queue_chevron_down_outline\')).width(14 + desktopContentFontDelta(this.bodySize))',
+    'Image($r(\'app.media.dsh_queue_chevron_up_outline\')).width(14 + desktopContentFontDelta(this.bodySize))',
+    '.opacity(this.leadingIconOpacity())',
+    '.opacity(this.chevronDownOpacity())',
+    '.opacity(this.chevronUpOpacity())',
+    '.animation({ duration: this.leadingTransition(), curve: Curve.Ease })',
     'Text(this.questionTitle ? $r(\'app.string.desktop_question_tool_title\') : this.title)',
     'this.summaryInk()',
     'this.rowInk()'
   ]) {
     if (!child.includes(needle)) { problems.push('✗ DesktopProcessStepRow 行样式契约回退：' + needle); }
+  }
+  if (child.includes('.rotate(') || child.includes('chevron_right') || child.includes('inspected ? 90')) {
+    problems.push('✗ DesktopProcessStepRow 仍保留行尾箭头（上游已改为 leading 展开箭头）');
+  }
+  if (!/@Prop expandable: boolean = false;/.test(child)) {
+    problems.push('✗ DesktopProcessStepRow 缺少 expandable（禁用态/无可展开行不得显示箭头）');
+  }
+  for (const [signature, expected] of [
+    ['private leadingIconOpacity(): number {', 'return !this.expandable || (!this.inspected && !this.hovered) ? 1 : 0;'],
+    ['private chevronDownOpacity(): number {', 'return this.expandable && !this.inspected && this.hovered ? 1 : 0;'],
+    ['private chevronUpOpacity(): number {', 'return this.expandable && this.inspected ? 1 : 0;'],
+    ['private leadingTransition(): number {', 'return motionDuration(100, this.getUIContext().getHostContext());']
+  ]) {
+    const opacity = methodBlock(child, signature);
+    if (!opacity || !opacity.includes(expected)) {
+      problems.push('✗ DesktopProcessStepRow leading 展开/禁用态透明度契约回退：' + signature);
+    }
   }
   if (!child.includes('if (this.summaryInterrupted) { return $r(\'app.color.desktop_state_warn_label\'); }') ||
     !child.includes('.fontColor(this.summaryInk())')) {
@@ -185,6 +209,9 @@ function checkProcessHover(process, problems) {
   }
   if (!step.includes('DesktopProcessStepRow({')) {
     problems.push('✗ GenericStep 未挂载行局部组件 DesktopProcessStepRow');
+  }
+  if (!step.includes('expandable: this.stepExpandable(row)')) {
+    problems.push('✗ GenericStep 未向行组件传入 stepExpandable（展开/禁用态箭头判定回退）');
   }
   if (/DesktopProcessStepRow\(\{[\s\S]{0,400}?hovered\s*:/.test(step)) {
     problems.push('✗ GenericStep 向子行下发 hovered（父层仍驱动全行 hover 依赖）');
@@ -418,6 +445,7 @@ function checkContracts(process, problems) {
   }
   for (const needle of [
     '.visibility(this.stepProjected(row) ? Visibility.Hidden : Visibility.Visible)',
+    '.enabled(!this.stepProjected(row))',
     '.hitTestBehavior(this.stepProjected(row) ? HitTestMode.None : HitTestMode.Default)',
     ".accessibilityLevel(this.stepProjected(row) ? 'no-hide-descendants' : 'auto')",
     '.constraintSize({ minHeight: this.stepMinHeight(row) })'
@@ -466,6 +494,30 @@ if (process.argv.includes('--self-test')) {
       '    }.width(\'100%\')\n    .onHover((active: boolean): void => { if (this.hovered !== active) { this.hovered = active; } })\n    .hoverEffect(HoverEffect.None)',
       '    }.width(\'100%\')\n    .onHover((active: boolean): void => { if (this.hovered !== active) { this.hovered = active; } })'), c],
       /HoverEffect\.None/],
+    ['行组件重新引入行尾旋转箭头', (p, c) => [replace(p,
+      '.opacity(this.chevronUpOpacity())\n          .animation({ duration: this.leadingTransition(), curve: Curve.Ease })',
+      '.opacity(this.chevronUpOpacity())\n          .rotate({ angle: this.inspected ? 90 : 0 })\n          .animation({ duration: this.leadingTransition(), curve: Curve.Ease })'), c],
+      /行尾箭头/],
+    ['leading 图标忽略 expandable 禁用态', (p, c) => [replace(p,
+      'return !this.expandable || (!this.inspected && !this.hovered) ? 1 : 0;',
+      'return !this.inspected && !this.hovered ? 1 : 0;'), c],
+      /透明度契约回退/],
+    ['chevron-down 忽略 expandable 禁用态', (p, c) => [replace(p,
+      'return this.expandable && !this.inspected && this.hovered ? 1 : 0;',
+      'return !this.inspected && this.hovered ? 1 : 0;'), c],
+      /透明度契约回退/],
+    ['chevron-up 忽略 expandable 禁用态', (p, c) => [replace(p,
+      'return this.expandable && this.inspected ? 1 : 0;',
+      'return this.inspected ? 1 : 0;'), c],
+      /透明度契约回退/],
+    ['GenericStep 漏传 stepExpandable', (p, c) => [replace(p,
+      '            inspected: this.inspected === row.id,\n            expandable: this.stepExpandable(row)',
+      '            inspected: this.inspected === row.id'), c],
+      /stepExpandable/],
+    ['ProcessPane 投影行禁用契约丢失', (p, c) => [replace(p,
+      '    .enabled(!this.stepProjected(row))\n    .hitTestBehavior(',
+      '    .hitTestBehavior('), c],
+      /投影\/布局契约回退/],
     ['GenericStep 重新直接挂 onHover', (p, c) => [replace(p,
       "        .borderRadius(Radius.S)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)\n        .accessibilityText(this.titleText(row)",
       "        .borderRadius(Radius.S)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onHover((active: boolean): void => { this.groupHovered = active; })\n        .accessibilityText(this.titleText(row)"), c],
