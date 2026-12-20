@@ -42,11 +42,11 @@ function compile(source) {
 }
 
 function harness(source) {
-  const h = { timers: new Map(), seq: 0, calls: [], stops: 0, focus: [], closed: [], launch: '' };
+  const h = { timers: new Map(), seq: 0, calls: [], stops: 0, focus: [], closed: [], loads: [], launch: '' };
   class Page {
     runJavaScript() { return new Promise((resolve, reject) => h.calls.push({ resolve, reject })); }
     stop() { h.stops++; }
-    loadUrl() {}
+    loadUrl(...args) { h.loads.push(args); }
   }
   const ctx = {
     webview: { WebviewController: Page }, AppStorage: { get: () => h.launch },
@@ -154,6 +154,64 @@ async function verify(source) {
     await tick();
     assert.deepEqual(h.closed, [1], 'closed still closes active round');
     assert.equal(h.stops, stops + 1);
+  }
+  {
+    const h = harness(source);
+    h.start(originA, 1);
+    h.p.poll();
+    h.calls[0].resolve('ready');
+    await tick();
+    assert.equal(h.p.ready, true, 'ready before invalidation');
+    assert.ok(h.timer(120), 'ready schedules 120 poll timer');
+    h.p.current = () => false;
+    const stops = h.stops, calls = h.calls.length;
+    h.fire(120);
+    assert.equal(h.p.failed, true, 'current false must fail when ready timer fires');
+    assert.equal(h.stops, stops + 1, 'current false must stop when ready timer fires');
+    assert.equal(h.calls.length, calls, 'current false must not poll again');
+    assert.equal(h.timers.size, 0, 'current false must clear all timers');
+    assert.equal(h.closed.length, 0, 'current false must not close round');
+  }
+  {
+    const h = harness(source);
+    h.start(originA, 1);
+    h.p.poll();
+    h.p.current = () => false;
+    const stops = h.stops;
+    h.calls[0].resolve('pending');
+    await tick();
+    assert.equal(h.p.failed, true, 'current false must fail pending promise return');
+    assert.equal(h.stops, stops + 1, 'current false must stop pending promise return');
+    assert.equal(h.calls.length, 1, 'current false pending must not restart polling');
+    assert.equal(h.timers.size, 0, 'current false pending must leave no timers');
+    assert.equal(h.closed.length, 0, 'current false pending must not close round');
+  }
+  for (const [label, launch] of [
+    ['empty launch', ''],
+    ['missing launch', undefined],
+    ['cross-origin launch', originB + '/?token=t'],
+    ['empty token launch', originA + '/?token=']
+  ]) {
+    const h = harness(source);
+    h.start(originA, 1);
+    h.launch = launch;
+    const stops = h.stops;
+    h.p.load();
+    assert.equal(h.loads.length, 0, label + ': must not loadUrl');
+    assert.equal(h.p.failed, true, label + ': must fail');
+    assert.equal(h.stops, stops + 1, label + ': must stop page');
+    assert.equal(h.timers.size, 0, label + ': must clear timers');
+  }
+  {
+    const h = harness(source);
+    h.start(originA, 1);
+    const launch = originA + '/?token=t';
+    h.launch = launch;
+    const stops = h.stops;
+    h.p.load();
+    assert.deepEqual(h.loads, [[launch]], 'same-origin launch loads once');
+    assert.equal(h.p.failed, false, 'same-origin launch must not fail');
+    assert.equal(h.stops, stops, 'same-origin launch must not stop');
   }
 }
 

@@ -45,7 +45,9 @@ function replayDirectory(source) {
     assert.equal(api.externalDirectoryOrigin(invalid), '', 'origin');
   }
   const script = api.externalDirectoryScript(origin);
-  function page(version = '0.3.0-rc.4') {
+  const requiredBootIds = ['@deepseek-ai/dsh-host-directory-picker-auto',
+    '@deepseek-ai/dsh-client-ui-directory-picker-browse', '@deepseek-ai/dsh-client-ui-workspace'];
+  function page(version = '0.3.0-rc.4', bootIds = requiredBootIds) {
     const listeners = {};
     const socketEvents = {};
     class Socket {
@@ -177,8 +179,7 @@ function replayDirectory(source) {
     const scope = {
       location: new URL(document.baseURI), document, Element: Node, WebSocket: Socket,
       addEventListener(name, fn) { listeners[name] = fn; },
-      __DSH_BOOT__: { release: { version }, entries: ['dsh-host-directory-picker-auto',
-        'dsh-client-ui-directory-picker-browse','dsh-client-ui-workspace'].map(name => ({ id: '@deepseek-ai/' + name })) },
+      __DSH_BOOT__: { release: { version }, entries: bootIds.map(id => ({ id: id })) },
       __DSH_REMOTE_ACCESS__: { type: 'baseline', owner: true },
       __DSH_DIRECTORY_PICKER_BACKEND__: { kind: 'browse' },
     };
@@ -205,6 +206,21 @@ function replayDirectory(source) {
       node: (tag, options) => new Node(tag, options),
       read: scope.__DSHM_EXTERNAL_DIRECTORY_STATE__ };
   }
+  for (const id of requiredBootIds) {
+    const missing = page('0.3.0-rc.4', requiredBootIds.filter(name => name !== id));
+    assert.equal(missing.read(), 'failed', 'missing boot entry ' + id);
+    assert.ok(!missing.click(true), 'missing boot entry blocks click ' + id);
+
+    const duplicate = page('0.3.0-rc.4', requiredBootIds.concat([id]));
+    assert.equal(duplicate.read(), 'failed', 'duplicate boot entry ' + id);
+    assert.ok(!duplicate.click(true), 'duplicate boot entry blocks click ' + id);
+
+    const revoked = page();
+    assert.equal(revoked.read(), 'ready', 'ready before revoking ' + id);
+    revoked.scope.__DSH_BOOT__.entries = revoked.scope.__DSH_BOOT__.entries.filter(entry => entry.id !== id);
+    assert.ok(!revoked.click(true), 'revoked boot entry blocks trusted click ' + id);
+    assert.equal(revoked.read(), 'failed', 'revoked boot entry ' + id);
+  }
   for (const version of ['0.3.0-rc.2', '0.3.0-rc.4']) {
     const p = page(version);
     assert.equal(p.read(), 'ready', version);
@@ -221,6 +237,30 @@ function replayDirectory(source) {
   }
   for (const version of ['0.3.0-rc.3', '0.3.0-rc.40', '0.3.0-rc.4+custom', '0.3.0']) {
     assert.equal(page(version).read(), 'failed', version);
+  }
+  {
+    const p = page('0.3.0-rc.4');
+    assert.equal(p.read(), 'ready', 'ready before document loading');
+    p.scope.document.readyState = 'loading';
+    assert.ok(!p.click(true), 'document loading blocks trusted click');
+  }
+  {
+    const p = page('0.3.0-rc.4');
+    p.scope.__DSH_BOOT__.entries.push(null);
+    assert.equal(p.read(), 'failed', 'null boot entry rejected');
+  }
+  {
+    const reads = new Map(requiredBootIds.map(id => [id, 0]));
+    const p = page('0.3.0-rc.4');
+    p.scope.__DSH_BOOT__.entries = requiredBootIds.map(id => ({
+      get id() { reads.set(id, reads.get(id) + 1); return id; }
+    }));
+    assert.equal(p.read(), 'ready', 'getter boot entries ready');
+    for (const id of requiredBootIds) reads.set(id, 0);
+    assert.ok(p.click(true), 'getter boot entries trusted click accepted');
+    for (const id of requiredBootIds) {
+      assert.equal(reads.get(id), 1, 'boot entry id read once per entry: ' + id);
+    }
   }
   for (const invalidate of [
     p => { p.scope.__DSH_REMOTE_ACCESS__.owner = false; },
@@ -475,8 +515,13 @@ export function judge(data) {
     '关闭钮未停止会话并回报绑定 visit');
 
   // ---------- D. 既有外部目录加载/失败/选择行为保留 ----------
-  need('BEHAVIOR', ext.includes("this.page.loadUrl(AppStorage.get<string>('dshHostLaunchUrl') ?? '');") &&
-    ext.includes('externalDirectoryOrigin(this.origin) !== this.origin'),
+  const loadBody = between(ext, 'private load(): void {', '\n  private begin(): void {');
+  need('BEHAVIOR', loadBody.includes('if (!this.valid() || !this.boundOrigin || externalDirectoryOrigin(this.boundOrigin) !== this.boundOrigin) {') &&
+    loadBody.includes("const launch: string = AppStorage.get<string>('dshHostLaunchUrl') ?? '';") &&
+    loadBody.includes("const prefix: string = this.boundOrigin + '/?token=';") &&
+    loadBody.includes('if (launch.length <= prefix.length || !launch.startsWith(prefix)) {') &&
+    loadBody.includes('this.page.loadUrl(launch);') &&
+    !loadBody.includes('loadUrl(AppStorage'),
     '外部目录加载/来源校验回退');
   need('BEHAVIOR', ext.includes('response.setResponseCode(403)') &&
     ext.includes('this.timer = setTimeout((): void => {\n        if (this.owns(epoch, visit, origin)) { this.poll(); }\n      }, 120);') &&

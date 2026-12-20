@@ -33,6 +33,7 @@ export struct DesktopExternalDirectory {
   private loadPending: boolean = false;
   private boundVisit: number = 0;
   private boundOrigin: string = '';
+  private pollScript: string = '';
   private epoch: number = 0;
   private focusKey: string = EXTERNAL_DIRECTORY_CLOSE_ID;
   // 会话绑定：visit/origin 必须与已加载页一致。
@@ -128,12 +129,7 @@ export struct DesktopExternalDirectory {
   private poll(): void {
     if (!this.valid()) { this.fail(); return; }
     const epoch: number = this.epoch; const visit: number = this.boundVisit; const origin: string = this.boundOrigin;
-    const check = `(() => {
-      if (location.href !== ${JSON.stringify(origin)} + '/') return 'failed';
-      const result = globalThis.__DSHM_EXTERNAL_DIRECTORY_STATE__?.();
-      return result === 'ready' || result === 'closed' || result === 'pending' ? result : 'failed';
-    })()`;
-    this.page.runJavaScript(check).then((state: string): void => {
+    this.page.runJavaScript(this.pollScript).then((state: string): void => {
       if (!this.owns(epoch, visit, origin)) { return; }
       if (state === 'closed') { this.stop(); this.close(this.visit); return; }
       if (state === 'ready') {
@@ -237,20 +233,34 @@ export struct DesktopExternalDirectory {
   }
 
   private owns(epoch: number, visit: number, origin: string): boolean {
-    return this.alive && !this.failed && this.epoch === epoch && this.visit === visit &&
-      this.origin === origin && visit === this.boundVisit && origin === this.boundOrigin &&
-      this.current(visit);
+    if (this.epoch !== epoch || this.visit !== visit || this.origin !== origin ||
+      visit !== this.boundVisit || origin !== this.boundOrigin) {
+      return false;
+    }
+    if (!this.alive || this.failed) { return false; }
+    if (!this.current(visit)) {
+      // 同轮权限失效：停止仍在加载或已就绪的页并清理定时器，旧轮回调仍静默返回。
+      this.fail();
+      return false;
+    }
+    return true;
   }
 
   private load(): void {
-    if (!this.valid() || !this.origin || externalDirectoryOrigin(this.origin) !== this.origin) {
+    if (!this.valid() || !this.boundOrigin || externalDirectoryOrigin(this.boundOrigin) !== this.boundOrigin) {
       this.fail();
       return;
     }
     // The same launch URL already bound to the active Connection. Do not extract or copy its credential.
+    const launch: string = AppStorage.get<string>('dshHostLaunchUrl') ?? '';
+    const prefix: string = this.boundOrigin + '/?token=';
+    if (launch.length <= prefix.length || !launch.startsWith(prefix)) {
+      this.fail();
+      return;
+    }
     try {
       this.loadPending = true; this.began = false;
-      this.page.loadUrl(AppStorage.get<string>('dshHostLaunchUrl') ?? '');
+      this.page.loadUrl(launch);
     } catch (_) {
       this.fail();
     }
@@ -265,6 +275,11 @@ export struct DesktopExternalDirectory {
     this.focusKey = EXTERNAL_DIRECTORY_CLOSE_ID;
     this.boundVisit = this.visit;
     this.boundOrigin = this.origin;
+    this.pollScript = `(() => {
+      if (location.href !== ${JSON.stringify(this.boundOrigin)} + '/') return 'failed';
+      const result = globalThis.__DSHM_EXTERNAL_DIRECTORY_STATE__?.();
+      return result === 'ready' || result === 'closed' || result === 'pending' ? result : 'failed';
+    })()`;
     this.epoch++;
     const epoch: number = this.epoch;
     this.timeout = setTimeout((): void => {

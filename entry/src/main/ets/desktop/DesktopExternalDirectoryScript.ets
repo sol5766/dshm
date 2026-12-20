@@ -143,7 +143,11 @@ export function externalDirectoryScript(origin: string): string {
     });
     addEventListener('pagehide', () => finish(), true);
     addEventListener('offline', () => finish(), true);
-    const installed = ['dsh-host-directory-picker-auto', 'dsh-client-ui-directory-picker-browse', 'dsh-client-ui-workspace'];
+    const installed = [
+      'dsh-host-directory-picker-auto',
+      'dsh-client-ui-directory-picker-browse',
+      'dsh-client-ui-workspace'
+    ].map(name => '@deepseek-ai/' + name);
     function eligible() {
       const boot = window.__DSH_BOOT__;
       const access = window.__DSH_REMOTE_ACCESS__;
@@ -153,8 +157,17 @@ export function externalDirectoryScript(origin: string): string {
           window.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ ||
           access?.type !== 'baseline' || access.owner !== true ||
           window.__DSH_DIRECTORY_PICKER_BACKEND__?.kind !== 'browse' ||
-          (version !== '0.3.0-rc.2' && version !== '0.3.0-rc.4') || !Array.isArray(boot.entries) ||
-          !installed.every(name => boot.entries.filter(row => row.id === '@deepseek-ai/' + name).length === 1)) return false;
+          (version !== '0.3.0-rc.2' && version !== '0.3.0-rc.4') || !Array.isArray(boot.entries)) return false;
+      let seen = 0;
+      for (const row of boot.entries) {
+        if (row === null || row === undefined) return false;
+        const slot = installed.indexOf(row.id);
+        if (slot < 0) continue;
+        const bit = 1 << slot;
+        if (seen & bit) return false;
+        seen |= bit;
+      }
+      if (seen !== (1 << installed.length) - 1) return false;
       const index = Array.from(document.head.querySelectorAll('script:not([src])'));
       return index.some(node => node.textContent === 'globalThis["__DSH_REMOTE_ACCESS__"] = {"type":"baseline","owner":true}') &&
         index.some(node => node.textContent === 'globalThis["__DSH_DIRECTORY_PICKER_BACKEND__"] = {"kind":"browse"}');
@@ -200,15 +213,16 @@ export function externalDirectoryScript(origin: string): string {
     for (const name of ['click','pointerdown','keydown','keyup','submit','contextmenu']) {
       addEventListener(name, event => {
         const el = event.target instanceof Element ? event.target : null;
+        let readyHere;
         if (active && event.isTrusted && (name === 'click' || name === 'pointerdown' || name === 'submit')) {
-          try { read(); } catch (_) { finish(); }
+          try { readyHere = read() === 'ready'; } catch (_) { finish(); readyHere = false; }
         }
         const target = el && typeof el.closest === 'function' ? el.closest(allowed) : null;
         const edit = el?.matches('input,textarea');
         const modifier = (event.ctrlKey || event.metaKey || event.altKey) &&
           !(edit && !event.altKey && ['a','c','x','v','z','y'].includes(event.key?.toLowerCase()));
         if (!active || !event.isTrusted || !target || modifier || name === 'contextmenu' ||
-            channel?.readyState !== 1 || !eligible() || !authorized(el, target) ||
+            channel?.readyState !== 1 || (readyHere === undefined ? !eligible() : !readyHere) || !authorized(el, target) ||
             (target === button && clicked)) {
           event.preventDefault(); event.stopImmediatePropagation(); return;
         }
