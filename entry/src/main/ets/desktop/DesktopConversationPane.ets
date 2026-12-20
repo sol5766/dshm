@@ -1318,6 +1318,10 @@ export struct DesktopConversationPane {
   @State private leading: boolean = true;
   @State private paletteFilter: string = '';
   @State private highlight: number = 0;
+  private paletteAnchorPending: boolean = false;
+  private paletteAnchorLoading: boolean = false;
+  private paletteAnchorCatalog?: Object = undefined;
+  private paletteAnchorSession: string = '';
   @State private riskPreset: string = '';
   @State private permissionMenuOpen: boolean = false;
   @State private sessionTitleContextOwner: string = '';
@@ -1325,6 +1329,8 @@ export struct DesktopConversationPane {
   private sessionTitleContextOffset: Position = { x: 0, y: 0 };
   private sessionTitleHeight: number = 0;
   private permissionCatalogVersion: number = -1;
+  private palettePermissionOwner: string = '';
+  private palettePermissionVersion: number = -1;
   private footerPermissionOwner: string = '';
   private footerPermissionVersion: number = -1;
   @State private agreed: boolean = false;
@@ -1558,6 +1564,7 @@ export struct DesktopConversationPane {
       !this.snapshot?.permissions.some((row: DesktopPermissionOption): boolean => row.value === this.riskPreset))) {
       this.closePermissionChoices();
     }
+    this.syncPaletteAnchor();
     if (sameSession) { this.stopSequence.retain(id, this.stopShortcutTurn()); }
     else { this.stopSequence.reset(); }
     this.refreshSessionPanelSubagents();
@@ -3206,8 +3213,16 @@ export struct DesktopConversationPane {
     this.closeReferences();
     this.riskPreset = '';
     this.agreed = false;
+    this.palettePermissionOwner = '';
+    this.palettePermissionVersion = -1;
     this.footerPermissionOwner = '';
     this.footerPermissionVersion = -1;
+    this.paletteAnchorPending = false;
+    this.paletteAnchorLoading = false;
+    this.paletteAnchorCatalog = undefined;
+    this.paletteAnchorSession = '';
+    this.paletteNotice = '';
+    this.paletteNoticeKey = '';
   }
 
   private closePermissionChoices(): void {
@@ -3249,8 +3264,30 @@ export struct DesktopConversationPane {
     const title: string = hostTitle ?? '';
     const known: string = desktopPermissionLabel(this.conversationCopy, raw);
     if (known !== '') { return known; }
+    if (raw === 'auto') {
+      let autoLabel: string = '';
+      try {
+        autoLabel = this.getUIContext().getHostContext()?.resourceManager.getStringSync(
+          $r('app.string.desktop_permission_auto_label').id) ?? '';
+      } catch (e) {
+        autoLabel = '';
+      }
+      if (autoLabel.length > 0) { return autoLabel; }
+    }
     if (title.length > 0 && title !== raw) { return desktopPermissionPresetName(title); }
     return desktopPermissionPresetName(raw);
+  }
+
+  private permissionDescription(value: string, hostDescription: string): string {
+    if (value !== 'auto') { return hostDescription; }
+    let localized: string = '';
+    try {
+      localized = this.getUIContext().getHostContext()?.resourceManager.getStringSync(
+        $r('app.string.desktop_permission_auto_description').id) ?? '';
+    } catch (e) {
+      localized = '';
+    }
+    return localized.length > 0 ? localized : hostDescription;
   }
 
   /** 本地化后缀：这一档在本机等于「命令与终端都跑不起来」（见 DesktopSandboxCapacity）。 */
@@ -3295,7 +3332,8 @@ export struct DesktopConversationPane {
     const snapshot = this.snapshot;
     const current = snapshot?.permission;
     if (snapshot === undefined || current === undefined) { return ''; }
-    return snapshot.permissions.find((row: DesktopPermissionOption): boolean => row.value === current)?.detail ?? '';
+    const detail = snapshot.permissions.find((row: DesktopPermissionOption): boolean => row.value === current)?.detail ?? '';
+    return this.permissionDescription(current, detail);
   }
 
   private permissionMenuOptions(): MenuOptions {
@@ -3316,6 +3354,7 @@ export struct DesktopConversationPane {
   }
 
   private dismissPermissionConsent(): void {
+    this.composerEnterPresses.clear();
     if (this.footerPermissionOwner.length > 0) { this.closePalette(); this.focusComposer(); return; }
     this.riskPreset = '';
     this.agreed = false;
@@ -3658,6 +3697,19 @@ export struct DesktopConversationPane {
     return titleText.toLowerCase() === name.toLowerCase() ? '' : name;
   }
 
+  private modelProviderLabel(provider: string, providerName: string): string {
+    if (provider === 'deepseek-account') {
+      try {
+        const localized = this.getUIContext().getHostContext()?.resourceManager.getStringSync(
+          $r('app.string.desktop_chat_model_account_provider').id) ?? '';
+        if (localized.length > 0) { return localized; }
+      } catch (_) {
+        return providerName.length > 0 ? providerName : provider;
+      }
+    }
+    return providerName.length > 0 ? providerName : provider;
+  }
+
   private paletteRows(): DesktopPaletteRow[] {
     if (this.palette === 'reference') {
       const nativeRows: DesktopPaletteRow[] = this.referenceRows.map((row: DesktopReferenceChoice): DesktopPaletteRow => ({
@@ -3696,18 +3748,52 @@ export struct DesktopConversationPane {
     }
     const needle = this.paletteFilter.trim().toLowerCase();
     if (this.palette === 'model') {
-      return (this.snapshot?.models ?? []).filter((row: ModelOption): boolean =>
-        `${row.modelName} ${row.providerName} ${row.modelId}`.toLowerCase().includes(needle))
-        .map((row: ModelOption): DesktopPaletteRow => {
-          const current = this.snapshot?.selection;
-          return { id: this.modelKey(row), title: row.modelName, detail: row.providerName, section: '',
-            checked: current?.provider === row.provider && current?.modelId === row.modelId };
-        });
+      // 按 provider 稳定聚合：保留首次出现顺序与组内模型顺序；搜索兼容 modelName/modelId/providerName。
+      const current = this.snapshot?.selection;
+      const providerOrder: string[] = [];
+      const grouped: Map<string, ModelOption[]> = new Map<string, ModelOption[]>();
+      const models: ModelOption[] = this.snapshot?.models ?? [];
+      for (const row of models) {
+        const label = this.modelProviderLabel(row.provider, row.providerName);
+        const haystack = `${row.modelName} ${row.modelId} ${row.providerName} ${label}`.toLowerCase();
+        if (needle.length > 0 && !haystack.includes(needle)) { continue; }
+        let list = grouped.get(row.provider);
+        if (list === undefined) {
+          list = [];
+          grouped.set(row.provider, list);
+          providerOrder.push(row.provider);
+        }
+        list.push(row);
+      }
+      const rows: DesktopPaletteRow[] = [];
+      for (const provider of providerOrder) {
+        const list = grouped.get(provider);
+        if (list === undefined || list.length === 0) { continue; }
+        const label = this.modelProviderLabel(provider, list[0].providerName);
+        for (const row of list) {
+          rows.push({
+            id: this.modelKey(row), title: row.modelName, detail: '', section: '',
+            groupId: row.provider, groupLabel: label,
+            checked: current?.provider === row.provider && current?.modelId === row.modelId
+          });
+        }
+      }
+      return rows;
     }
-    return (this.snapshot?.permissions ?? []).filter((row: DesktopPermissionOption): boolean =>
-      `${row.title} ${row.detail} ${row.value}`.toLowerCase().includes(needle))
-      .map((row: DesktopPermissionOption): DesktopPaletteRow => ({ id: row.value, title: row.title, detail: row.detail,
-        section: '', checked: this.snapshot?.permission === row.value }));
+    const permissionRows: DesktopPaletteRow[] = [];
+    for (const row of this.snapshot?.permissions ?? []) {
+      const title: string = this.permissionLabel(row.value, row.title) || row.title;
+      const detail: string = this.permissionDescription(row.value, row.detail);
+      if (!`${title} ${detail} ${row.value}`.toLowerCase().includes(needle)) { continue; }
+      const checked: boolean = this.snapshot?.permission === row.value;
+      if (row.value === 'auto') {
+        permissionRows.push({ id: row.value, title: title, detail: detail, section: '',
+          badge: $r('app.string.desktop_permission_auto_badge'), checked: checked });
+      } else {
+        permissionRows.push({ id: row.value, title: title, detail: detail, section: '', checked: checked });
+      }
+    }
+    return permissionRows;
   }
 
   private insertFileReference(): void {
@@ -4490,6 +4576,50 @@ export struct DesktopConversationPane {
     if (cut) { this.replaceComposerRange(this.composerDraft.text, start, end, '', false); }
   }
 
+  private paletteChoiceLoading(): boolean {
+    if (this.palette === 'model') { return this.snapshot?.modelsLoading === true; }
+    if (this.palette === 'permission') { return this.snapshot?.permissionCatalogLoading === true; }
+    return false;
+  }
+
+  private validPaletteRow(rows: DesktopPaletteRow[], index: number): DesktopPaletteRow | undefined {
+    return index >= 0 && index < rows.length ? rows[index] : undefined;
+  }
+
+  private syncPaletteAnchor(): void {
+    if (!this.paletteAnchorPending) { return; }
+    const snapshot = this.snapshot;
+    if ((this.palette !== 'model' && this.palette !== 'permission') ||
+      this.paletteAnchorSession.length === 0 || this.paletteAnchorSession !== this.sessionId ||
+      snapshot === undefined || snapshot.sessionId !== this.sessionId) {
+      this.paletteAnchorPending = false;
+      this.paletteAnchorLoading = false;
+      this.paletteAnchorCatalog = undefined;
+      this.paletteAnchorSession = '';
+      return;
+    }
+    const rows = this.paletteRows();
+    if (rows.length > 0) {
+      let index = 0;
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].checked === true) { index = i; break; }
+      }
+      if (this.highlight !== index) { this.highlight = index; }
+    }
+    if (this.paletteChoiceLoading()) {
+      this.paletteAnchorLoading = true;
+      return;
+    }
+    const catalog: Object | undefined = this.palette === 'model' ? snapshot.models : snapshot.permissions;
+    const changed: boolean = this.paletteAnchorCatalog !== undefined && catalog !== undefined &&
+      this.paletteAnchorCatalog !== catalog;
+    if (!changed && !this.paletteAnchorLoading) { return; }
+    this.paletteAnchorPending = false;
+    this.paletteAnchorLoading = false;
+    this.paletteAnchorCatalog = undefined;
+    this.paletteAnchorSession = '';
+  }
+
   private openChoice(kind: string): void {
     const fromLauncher: boolean = this.launcherPopupOpen();
     this.paletteFilter = '';
@@ -4498,8 +4628,20 @@ export struct DesktopConversationPane {
     this.agreed = false;
     this.palette = kind;
     this.launcherChoiceSource = fromLauncher && (kind === 'model' || kind === 'permission');
+    const anchorKind: boolean = kind === 'model' || kind === 'permission';
+    this.paletteAnchorPending = anchorKind;
+    this.paletteAnchorLoading = false;
+    const anchorCatalog: Object | undefined = kind === 'model' ? this.snapshot?.models :
+      kind === 'permission' ? this.snapshot?.permissions : undefined;
+    this.paletteAnchorCatalog = anchorCatalog;
+    this.paletteAnchorSession = anchorKind ? this.sessionId : '';
+    if (kind === 'permission') {
+      this.palettePermissionOwner = this.snapshot?.sessionId ?? '';
+      this.palettePermissionVersion = this.snapshot?.permissionCatalogVersion ?? -1;
+    }
     if (kind === 'model') { this.onLoadModels(false); }
     if (kind === 'permission') { this.snapshot?.loadPermissionCatalog?.(); }
+    if (this.paletteAnchorPending) { this.syncPaletteAnchor(); }
   }
 
   private canOpenPermissionPicker(): boolean {
@@ -4521,9 +4663,11 @@ export struct DesktopConversationPane {
       this.pickReference(id);
       return;
     }
+    const session = this.sessionId;
     if (this.footerPermissionOwner.length > 0) {
       const preset = this.riskPreset;
-      if (id === 'confirm' && this.agreed &&
+      if (session.length > 0 && session === this.sessionId && this.snapshot?.sessionId === session &&
+        this.footerPermissionOwner === session && id === 'confirm' && this.agreed &&
         this.canChoosePermission(this.footerPermissionOwner, this.footerPermissionVersion, preset)) {
         this.closePalette();
         this.onPermission(preset);
@@ -4537,7 +4681,6 @@ export struct DesktopConversationPane {
       this.closePalette();
       return;
     }
-    const session = this.sessionId;
     const view = this.palette;
     let problem = '';
     if (view === 'commands') {
@@ -4617,29 +4760,50 @@ export struct DesktopConversationPane {
         problem = await this.onCommand(row.name);
       }
     } else if (view === 'model') {
-      const option = this.snapshot?.models.find((row: ModelOption): boolean => this.modelKey(row) === id);
+      const snapshot = this.snapshot;
+      if (snapshot === undefined || session.length === 0 || session !== this.sessionId ||
+        snapshot.sessionId !== session) { return; }
+      const option = snapshot.models.find((row: ModelOption): boolean => this.modelKey(row) === id);
       if (option === undefined) { return; }
       this.closePalette();
       problem = await this.onSelectModel({ provider: option.provider, modelId: option.modelId,
         effort: option.defaultEffort });
+      if (session === this.sessionId && this.snapshot?.sessionId === session) {
+        this.paletteNotice = problem;
+      }
     } else if (view === 'permission') {
+      const snapshot = this.snapshot;
       const preset = this.riskPreset || id;
+      if (snapshot === undefined || session.length === 0 || session !== this.sessionId ||
+        snapshot.sessionId !== session || this.palettePermissionOwner !== session) { return; }
       if (id === 'confirm' && (!this.riskPreset || !this.agreed)) { return; }
-      if (!this.snapshot?.permissions.some((row: DesktopPermissionOption): boolean => row.value === preset)) { return; }
-      if (preset === this.snapshot?.permission) {
+      if (!snapshot.permissions.some((row: DesktopPermissionOption): boolean => row.value === preset)) { return; }
+      if (this.riskPreset && this.palettePermissionVersion !== snapshot.permissionCatalogVersion) { return; }
+      if (preset === snapshot.permission) {
         this.closePalette();
-        if (session === this.sessionId) { this.replaceSlash(original, token, ''); }
+        if (session === this.sessionId && this.snapshot?.sessionId === session) {
+          this.replaceSlash(original, token, '');
+        }
         return;
       }
-      if (id !== 'confirm' && this.snapshot?.permission !== preset && this.requiresPermissionConsent(preset)) {
+      if (id !== 'confirm' && this.requiresPermissionConsent(preset)) {
         this.riskPreset = preset;
         this.agreed = false;
+        this.palettePermissionOwner = snapshot.sessionId;
+        this.palettePermissionVersion = snapshot.permissionCatalogVersion;
         return;
       }
+      if (!this.canChoosePermission(session, this.palettePermissionVersion, preset)) { return; }
       this.closePalette();
+      if (session !== this.sessionId || this.snapshot?.sessionId !== session) { return; }
       problem = await this.onSlashPermission(preset);
+      if (session === this.sessionId && this.snapshot?.sessionId === session) {
+        this.paletteNotice = problem;
+      }
     }
-    if (session === this.sessionId && !problem) { this.replaceSlash(original, token, ''); }
+    if (session === this.sessionId && this.snapshot?.sessionId === session && !problem) {
+      this.replaceSlash(original, token, '');
+    }
   }
 
   private hasDraft(): boolean {
@@ -4776,6 +4940,7 @@ export struct DesktopConversationPane {
 
   private composerSubmitted(event: SubmitEvent): void {
     event.keepEditableState();
+    if (this.riskPreset || this.palette === 'model' || this.palette === 'permission') { return; }
     if (!this.composerComposing() && this.composerPreeditEnterKey === 0 && this.composerEnterPresses.size === 0 &&
       this.hasDraft()) { this.handleSend(); }
   }
@@ -4999,7 +5164,15 @@ export struct DesktopConversationPane {
   }
 
   private paletteKey(event: KeyEvent): boolean {
+    if (event.type === KeyType.Up) {
+      this.releaseComposerEnter(event);
+      return false;
+    }
     if (event.type !== KeyType.Down) { return false; }
+    if (!this.riskPreset && (this.palette === 'model' || this.palette === 'permission') &&
+      this.composerComposing()) {
+      return false;
+    }
     if (this.palette && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
       if (this.riskPreset) { this.dismissPermissionConsent(); }
       else {
@@ -5010,6 +5183,17 @@ export struct DesktopConversationPane {
       return true;
     }
     if (this.riskPreset) { return false; }
+    if ((this.palette === 'model' || this.palette === 'permission') && this.isComposerEnter(event.keyCode)) {
+      if (this.composerComposing()) { return false; }
+      const identity = `${event.deviceId}:${event.keyCode}`;
+      if (this.composerEnterPresses.has(identity)) { return true; }
+      this.composerEnterPresses.add(identity);
+      if (this.paletteChoiceLoading()) { return true; }
+      const enterRows = this.paletteRows();
+      const enterItem = this.validPaletteRow(enterRows, this.highlight);
+      if (enterItem !== undefined) { this.pickPalette(enterItem.id); }
+      return true;
+    }
     const triggerTab = event.keyCode === KeyCode.KEYCODE_TAB &&
       (this.palette === 'commands' || this.palette === 'reference' ||
         this.palette === 'model' || this.palette === 'permission');
@@ -5020,15 +5204,21 @@ export struct DesktopConversationPane {
       this.focusComposer();
       return true;
     }
+    if (triggerTab && this.paletteChoiceLoading()) { return true; }
     const rows = this.palette ? this.paletteRows() : [];
     const up = event.keyCode === KeyCode.KEYCODE_DPAD_UP;
     if (rows.length > 0 && (up || event.keyCode === KeyCode.KEYCODE_DPAD_DOWN)) {
+      this.paletteAnchorPending = false;
+      this.paletteAnchorLoading = false;
+      this.paletteAnchorCatalog = undefined;
+      this.paletteAnchorSession = '';
       this.highlight = (this.highlight + (up ? -1 : 1) + rows.length) % rows.length;
       if (this.palette === 'reference') { this.scrollToReference(rows); }
       else { this.paletteScroller.scrollToIndex(this.highlight, false, ScrollAlign.AUTO); }
       return true;
     }
-    const item = rows[this.highlight] ?? rows[0];
+    const item = this.palette === 'model' || this.palette === 'permission' ?
+      this.validPaletteRow(rows, this.highlight) : (rows[this.highlight] ?? rows[0]);
     if (!triggerTab || item === undefined) { return false; }
     if (this.palette === 'reference') {
       if (item.id.startsWith('provider:')) { this.pickPalette(item.id); }
@@ -5047,6 +5237,14 @@ export struct DesktopConversationPane {
   }
 
   private submitComposerEnter(accelerated: boolean, repeat: boolean): void {
+    if (this.palette === 'model' || this.palette === 'permission') {
+      if (repeat || this.riskPreset || this.paletteChoiceLoading()) { return; }
+      const choiceRows = this.paletteRows();
+      if (choiceRows.length === 0) { return; }
+      const choice = this.validPaletteRow(choiceRows, this.highlight);
+      if (choice !== undefined) { this.pickPalette(choice.id); }
+      return;
+    }
     if ((this.palette === 'reference' && this.referenceLoading) ||
       (this.palette === 'commands' && this.query.length > 0 && this.commandSearchLoading)) { return; }
     const rows = this.palette ? this.paletteRows() : [];
@@ -5065,6 +5263,7 @@ export struct DesktopConversationPane {
   @Builder
   private CommandPopup() {
     DesktopCommandPalette({ rows: this.paletteRows(), viewMode: this.palette, filter: this.paletteFilter,
+      modelFailures: this.palette === 'model' ? this.snapshot?.modelCatalog?.failures ?? [] : [],
       highlight: this.highlight, scroller: this.paletteScroller, agreed: this.agreed,
       launcher: this.launcherAnchored(),
       hostWidth: this.commandPaletteWidth(),
@@ -5082,8 +5281,16 @@ export struct DesktopConversationPane {
       onDrill: (id: string): void => { this.pickReference(id, true); },
       onCrumb: (text: string): void => { this.drillReference(text); },
       onAgree: (value: boolean): void => { this.agreed = value; },
-      onFilter: (value: string): void => { this.paletteFilter = value; this.highlight = 0; },
-      onHighlight: (index: number): void => { if (index >= 0 && this.highlight !== index) { this.highlight = index; } },
+      onFilter: (value: string): void => {
+        this.paletteFilter = value; this.highlight = 0;
+        this.paletteAnchorPending = false; this.paletteAnchorLoading = false;
+        this.paletteAnchorCatalog = undefined; this.paletteAnchorSession = '';
+      },
+      onHighlight: (index: number): void => {
+        this.paletteAnchorPending = false; this.paletteAnchorLoading = false;
+        this.paletteAnchorCatalog = undefined; this.paletteAnchorSession = '';
+        if (index >= 0 && this.highlight !== index) { this.highlight = index; }
+      },
       onRetry: (): void => {
         if (this.palette === 'permission') { this.snapshot?.loadPermissionCatalog?.(); }
         else if (this.palette === 'reference' && this.referenceToken !== undefined) { this.queryReferences(this.referenceToken); }

@@ -69,7 +69,7 @@ const CAPTION = 'desktop_code_caption_ink';
 
 // 已确认 WebUI state-error-primary 且全量迁移（文件 → 期望处数）
 const MIGRATED = {
-  commandPalette: 2,
+  commandPalette: 3, // 原 2 + R147 ModelFailureRow 真实错误提示
   connectorAccount: 2,
   fileSearchSettings: 1,
   piDiscovery: 1,
@@ -146,6 +146,19 @@ function judge(texts) {
   require(count(job, `$r('app.color.${SECONDARY}')`) === 1,
     `\u2717 DesktopJobOutputText 的 ${SECONDARY} 应恰有一处（次色映射）`);
   require(!job.includes(OLD), `\u2717 DesktopJobOutputText 残留 ${OLD}`);
+
+  // ---- R147：DesktopCommandPalette ModelFailureRow 展示真实错误 ----
+  const palette = texts.commandPalette;
+  const failureStart = palette.indexOf('private ModelFailureRow(');
+  const failureEnd = palette.indexOf('\n  @Builder', failureStart);
+  const failureRow = failureStart >= 0 && failureEnd > failureStart ? palette.slice(failureStart, failureEnd) : '';
+  require(failureRow !== '', '\u2717 DesktopCommandPalette 缺少 ModelFailureRow');
+  require(failureRow.includes("Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(16)"),
+    '\u2717 ModelFailureRow 错误提示未展示真实 failure.message（应使用 desktop_palette_load_error 资源）');
+  require(failureRow.includes("fontColor($r('app.color.desktop_state_error_primary')).maxLines(2)"),
+    '\u2717 ModelFailureRow 错误提示未取 desktop_state_error_primary');
+  require(!failureRow.includes('Button') && !failureRow.includes('onClick') && !failureRow.includes('accessibilitySelected'),
+    '\u2717 ModelFailureRow 错误提示不可选（不得使用 Button/onClick/accessibilitySelected）');
 
   // ---- R144：DesktopSessionArchive 错误提示取 error_primary，确认钮仍为共享 OUTLINE + dangerText ----
   const archive = texts.sessionArchive;
@@ -319,6 +332,9 @@ if (process.argv.includes('--self-test')) {
     ['sessionArchive', (t) => t.replace(`$r('app.color.${NEW}')`, "$r('app.color.desktop_state_warn_label')"), /回退旧警告色/],
     ['sessionArchive', (t) => t.replace('dangerText: true, isDisabled: this.busy, buttonKey:', 'isDisabled: this.busy, buttonKey:'), /确认按钮须为共享 DesktopDialogButton OUTLINE \+ dangerText/],
     ['sessionArchive', (t) => t.replace(`label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.OUTLINE`, `label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.PRIMARY`), /确认按钮须为共享 DesktopDialogButton OUTLINE \+ dangerText/],
+    ['commandPalette', (t) => t.replace("Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(16)", "Text($r('app.string.desktop_palette_no_option')).fontSize(Fs.MICRO).lineHeight(16)"), /ModelFailureRow 错误提示未展示真实 failure\.message/],
+    ['commandPalette', (t) => t.replace("fontColor($r('app.color.desktop_state_error_primary')).maxLines(2)", "fontColor($r('app.color.desktop_state_warn_label')).maxLines(2)"), /ModelFailureRow 错误提示未取 desktop_state_error_primary/],
+    ['commandPalette', (t) => t.replace("}.key('desktopPaletteModelFailure-' + index)", "}.onClick((): void => {}).key('desktopPaletteModelFailure-' + index)"), /ModelFailureRow 错误提示不可选/],
   );
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

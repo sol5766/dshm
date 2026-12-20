@@ -602,3 +602,9 @@
 - 主菜单8个内置命令使用真实图标。标题旁显示裸命令名，英文同名去重，执行token保留。指针与键盘共享单一高亮。模型页和权限页沿用加号锚点，不跳到窗口最左侧。
 - 插件几何只在文档验证后按版本推送，命中区域复核裁剪值。真机QA见 dist/acceptance/20261220-r146/ 的 plus-before-crop.png、main-final-crop.png、hover-final-crop.png、permissions-final-crop.png、models-final-crop.png。clip.log 与 start.log 离线通过，default 与 tablet debug 构建通过。
 - 未更改实际权限或模型，未发送消息。未验证真实插件首帧、深色及有模型时的长列表。172/174 未变，跳过物理旋转与 PC 发布 Profile。
+
+## R147 加号选择页与回车保护（2026-12-20）
+
+- 加号菜单的模型选择页按供应商分组并只读展示失败原因，模型不可用时保留空态。权限页使用本地化文案并保留 auto EXP 标记。空输入、加载中和确认中的 Enter 不误发消息，同时保护长按连续回车、输入法候选、原始会话归属和权限目录校验。
+- dist/acceptance/20261220-r147/ 的 choices.log 10 组、owner.log 6 组、enter.log 127 项、hold.log 154 项、fail.log 173 项均为离线合成测试通过，非真实发送。default 和 tablet debug 构建通过。
+- QA 平板保留已有草稿，plus-crop.png、model-crop.png、dismiss-crop.png 记录非空输入状态下的加号菜单与模型空态位置。未实测真实权限切换、多供应商、IME 和暗色主题，未修改模型或权限，未发送消息。172/174 未变，跳过物理旋转和 PC 发布 Profile。

@@ -4537,6 +4537,22 @@
       "value": "Enable Auto review (experimental)?"
     },
     {
+      "name": "desktop_permission_auto_label",
+      "value": "Auto review"
+    },
+    {
+      "name": "desktop_permission_auto_badge",
+      "value": "EXP"
+    },
+    {
+      "name": "desktop_permission_auto_description",
+      "value": "Run without a sandbox after an experimental same-model review of every native tool call and PTC inner call."
+    },
+    {
+      "name": "desktop_palette_load_error",
+      "value": "Catalog failed to load: %s"
+    },
+    {
       "name": "desktop_permission_auto_risk",
       "value": "Auto review runs without a sandbox. Before every native tool call and PTC inner call, the same model as the current agent reviews whether to allow it; you approve or reject each call it denies. This feature is experimental, can falsely allow or deny actions, and uses additional tokens."
     },

@@ -394,6 +394,28 @@ export function judge(src) {
     text.includes('this.transcriptRowsState = undefined;'),
     'R8-3 窄状态快照 / tail-follow 或 R9-4 transcript 增量检查点被回退');
 
+  // ---------- K. 本轮 model/permission 防误发守卫（空选择 / 加载 / 风险态 / 长按重复） ----------
+  const enter = methodBody(text, 'private submitComposerEnter(');
+  const mpAt = enter.indexOf("    if (this.palette === 'model' || this.palette === 'permission') {");
+  const mpEnd = enter.indexOf("    if ((this.palette === 'reference'", mpAt);
+  const mp = mpAt < 0 || mpEnd < 0 ? '' : enter.slice(mpAt, mpEnd);
+  need('MISFIRE', mp.includes('if (repeat || this.riskPreset || this.paletteChoiceLoading()) { return; }') &&
+    mp.includes('const choiceRows = this.paletteRows();') && mp.includes('if (choiceRows.length === 0) { return; }') &&
+    mp.includes('const choice = this.validPaletteRow(choiceRows, this.highlight);') &&
+    mp.includes('if (choice !== undefined) { this.pickPalette(choice.id); }') && mp.includes('      return;\n    }') &&
+    !/handleSend|onSteerQueue/.test(mp),
+    'model/permission 分支缺 repeat/风险/加载/空选择守卫或未隔离发送');
+  need('MISFIRE', enter.includes("    if ((this.palette === 'reference' && this.referenceLoading) ||") &&
+    enter.includes("(this.palette === 'commands' && this.query.length > 0 && this.commandSearchLoading)) { return; }") &&
+    enter.includes('else if (!repeat && accelerated && this.canSteerQueue())') &&
+    enter.includes('else if (!repeat && this.hasDraft()) { this.handleSend(accelerated); }'),
+    'submitComposerEnter 非面板分支缺加载守卫或长按 repeat 未拦截发送/入队');
+  const submitted = methodBody(text, 'private composerSubmitted(');
+  need('MISFIRE', submitted.includes("if (this.riskPreset || this.palette === 'model' || this.palette === 'permission') { return; }") &&
+    submitted.includes('!this.composerComposing() && this.composerPreeditEnterKey === 0 && this.composerEnterPresses.size === 0 &&') &&
+    submitted.includes('this.hasDraft()) { this.handleSend(); }'),
+    'composerSubmitted 缺风险态/model/permission/组合与长按输入守卫');
+
   return problems;
 }
 
@@ -643,7 +665,19 @@ function main() {
       name: '材质调用回退',
       mutate: s => s.replace('const material = dialogMaterial();', 'const material = undefined;'),
       expect: /dialogMaterial\(\) 材质调用被删\/改/
-    }
+    },
+    { name: '防误发：model/permission 缺风险/加载/重复守卫',
+      mutate: s => s.replace('if (repeat || this.riskPreset || this.paletteChoiceLoading()) { return; }', 'if (repeat) { return; }'),
+      expect: /model\/permission 分支缺 repeat\/风险\/加载\/空选择守卫/ },
+    { name: '防误发：空选择未阻断',
+      mutate: s => s.replace('if (choiceRows.length === 0) { return; }', 'if (choiceRows.length === 0) { this.handleSend(); return; }'),
+      expect: /model\/permission 分支缺 repeat\/风险\/加载\/空选择守卫/ },
+    { name: '防误发：长按 repeat 仍发送',
+      mutate: s => s.replace('else if (!repeat && this.hasDraft()) { this.handleSend(accelerated); }', 'else if (this.hasDraft()) { this.handleSend(accelerated); }'),
+      expect: /非面板分支缺加载守卫或长按 repeat 未拦截发送\/入队/ },
+    { name: '防误发：composerSubmitted 缺风险/palette 拦截',
+      mutate: s => s.replace("if (this.riskPreset || this.palette === 'model' || this.palette === 'permission') { return; }", ''),
+      expect: /composerSubmitted 缺风险态\/model\/permission\/组合与长按输入守卫/ }
   ];
 
   let missed = 0;

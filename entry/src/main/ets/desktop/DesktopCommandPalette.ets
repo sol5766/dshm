@@ -1,6 +1,8 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
+import { KeyCode } from '@kit.InputKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import type { DesktopReferenceCrumb } from './DesktopReferences';
+import type { DesktopModelFailure } from './DesktopModelCatalog';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
@@ -15,11 +17,15 @@ export interface DesktopPaletteRow {
   icon?: Resource;
   drill?: boolean;
   userOnly?: boolean;
+  groupLabel?: string;
+  groupId?: string;
+  badge?: ResourceStr;
 }
 
 @Component
 export struct DesktopCommandPalette {
   @Prop rows: DesktopPaletteRow[] = [];
+  @Prop modelFailures: DesktopModelFailure[] = [];
   @Prop highlight: number = 0;
   /** 加号 launcher 模式标记；加号与斜杠输入已共用同一命令行，保留属性兼容外部调用。 */
   @Prop launcher: boolean = false;
@@ -51,6 +57,57 @@ export struct DesktopCommandPalette {
   onAgree: (value: boolean) => void = (_value: boolean): void => {};
   onKey: (event: KeyEvent) => boolean = (_event: KeyEvent): boolean => false;
   private announcedError: string = '';
+  private searchPreview: string = '';
+
+  /** TextInput 的 previewText 表示 IME 正在组字；非空时保护候选键不被弹层消费。 */
+  private onSearchChange(value: string, preview?: PreviewText): void {
+    const pending: string = preview !== undefined ? preview.value : '';
+    this.searchPreview = pending;
+    // 组字期间 value 含未定稿候选，此时回写外部 filter 会让受控 TextInput 重置文本。
+    if (pending.length > 0) { return; }
+    if (value !== this.filter) { this.onFilter(value); }
+  }
+
+  private searchGuard(keyCode: number): boolean {
+    return keyCode === KeyCode.KEYCODE_ENTER || keyCode === KeyCode.KEYCODE_NUMPAD_ENTER ||
+      keyCode === KeyCode.KEYCODE_TAB || keyCode === KeyCode.KEYCODE_ESCAPE ||
+      keyCode === KeyCode.KEYCODE_DPAD_UP || keyCode === KeyCode.KEYCODE_DPAD_DOWN ||
+      keyCode === KeyCode.KEYCODE_DPAD_LEFT || keyCode === KeyCode.KEYCODE_DPAD_RIGHT;
+  }
+
+  private onSearchKey(event: KeyEvent): boolean {
+    if (this.searchPreview.length > 0 && this.searchGuard(event.keyCode)) { return false; }
+    return this.onKey(event);
+  }
+
+  private modelFailureName(failure: DesktopModelFailure): ResourceStr {
+    return failure.id === 'deepseek-account' ? $r('app.string.desktop_chat_model_account_provider') : failure.name;
+  }
+
+  private failureCache: DesktopModelFailure[] = [];
+  private failureCacheInput: DesktopModelFailure[] | undefined = undefined;
+  private failureCacheKey: string = '';
+
+  private visibleModelFailures(): DesktopModelFailure[] {
+    const key = this.viewMode + '|' + String(this.loading) + '|' + this.error + '|' + String(this.skillError) + '|' + this.filter;
+    if (this.failureCacheInput === this.modelFailures && this.failureCacheKey === key) { return this.failureCache; }
+    this.failureCacheInput = this.modelFailures;
+    this.failureCacheKey = key;
+    if (this.viewMode !== 'model' || this.loading || this.error || this.skillError) {
+      this.failureCache = [];
+      return this.failureCache;
+    }
+    const query = this.filter.trim().toLowerCase();
+    if (query.length === 0) {
+      this.failureCache = this.modelFailures;
+      return this.failureCache;
+    }
+    this.failureCache = this.modelFailures.filter((failure: DesktopModelFailure): boolean => {
+      return failure.id.toLowerCase().includes(query) || failure.name.toLowerCase().includes(query) ||
+        failure.message.toLowerCase().includes(query);
+    });
+    return this.failureCache;
+  }
 
   /** PopupSelectView.tsx:179 错误 `role="alert"`：面板内加载失败出现时播报一次。 */
   private syncErrorAnnouncement(): void {
@@ -110,6 +167,15 @@ export struct DesktopCommandPalette {
     const raw = row.alias;
     if (raw === undefined || raw.length === 0) { return ''; }
     return raw.startsWith('/') ? raw.substring(1) : raw;
+  }
+
+  private resourceKey(value: ResourceStr): string {
+    return typeof value === 'string' ? 'text:' + value : 'res:' + value.id;
+  }
+
+  private badgeKey(badge: ResourceStr | undefined): string {
+    if (badge === undefined) { return ''; }
+    return this.resourceKey(badge);
   }
 
   @Builder
@@ -199,10 +265,46 @@ export struct DesktopCommandPalette {
   }
 
   @Builder
+  private ModelFailureRow(failure: DesktopModelFailure, index: number) {
+    Column() {
+      Text(this.modelFailureName(failure)).fontSize(Fs.CAPTION).lineHeight(18)
+        .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(16)
+        .fontColor($r('app.color.desktop_state_error_primary')).maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }.key('desktopPaletteModelFailure-' + index).width('100%').alignItems(HorizontalAlign.Start)
+      .padding({ left: 7, right: 7, top: 5, bottom: 5 })
+  }
+
+  @Builder
+  private ModelFailureList() {
+    Scroll() {
+      Column() {
+        ForEach(this.visibleModelFailures(), (failure: DesktopModelFailure, index: number): void => {
+          this.ModelFailureRow(failure, index)
+        }, (failure: DesktopModelFailure, index: number): string => index + ':' + failure.id + ':' +
+          this.resourceKey(this.modelFailureName(failure)) + ':' + failure.message)
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').constraintSize({ maxHeight: 320 }).scrollBar(BarState.Auto)
+    .fadingEdge(true)
+    .align(Alignment.TopStart)
+  }
+
+  @Builder
   private OptionRow(row: DesktopPaletteRow, index: number) {
     Column() {
       if (row.section && (index === 0 || this.rows[index - 1].section !== row.section)) {
         this.SectionHeading(row.section, index)
+      }
+      // PopupSelectView 的 MenuGroup：分组标题与现有行同列，不额外增加可点击行。
+      if (this.viewMode !== 'commands' && row.groupLabel !== undefined && row.groupLabel.length > 0 &&
+        (index === 0 || this.rows[index - 1].groupLabel !== row.groupLabel ||
+          this.rows[index - 1].groupId !== row.groupId)) {
+        Text(row.groupLabel).fontSize(Fs.MICRO).lineHeight(16).fontWeight(500).width('100%')
+          .fontColor($r('app.color.desktop_surface_label_tertiary'))
+          .padding({ left: 7, right: 7, top: 4, bottom: 2 })
+          .margin({ top: index > 0 && this.rows[index - 1].groupLabel !== undefined ? 3 : 0 })
       }
       // 加号与斜杠输入共用同一命令行（MenuView.module.css `.item`）：左侧只用宿主已有的
       // row.icon（无图标的自定义行不补图标），标题后紧邻无斜杠别名，说明占余宽右对齐。
@@ -237,6 +339,12 @@ export struct DesktopCommandPalette {
             Text(row.title).fontSize(Fs.CAPTION).lineHeight(18)
               .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+            if (row.badge !== undefined) {
+              // PopupSelectView.module.css `.badge`：8/10/600、label-tertiary、上标贴近标题。
+              Text(row.badge).fontSize(8).lineHeight(10).fontWeight(600).letterSpacing(0.2)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .alignSelf(ItemAlign.Start).margin({ top: -1 }).flexShrink(0)
+            }
             if (this.detailVisible(row)) {
               Text(row.detail).fontSize(Fs.MICRO).lineHeight(16)
                 .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
@@ -340,7 +448,9 @@ export struct DesktopCommandPalette {
               .backgroundColor(Color.Transparent).borderWidth(0).padding(0)
               .accessibilityText(this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') :
                 $r('app.string.desktop_palette_search_permission'))
-              .onChange(this.onFilter).onKeyPreIme(this.onKey)
+              .onChange((value: string, preview?: PreviewText): void => {
+                this.onSearchChange(value, preview);
+              }).onKeyPreIme((event: KeyEvent): boolean => this.onSearchKey(event))
           }.width('100%').height(27).padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
             .alignItems(VerticalAlign.Center)
         }
@@ -363,11 +473,14 @@ export struct DesktopCommandPalette {
           }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
           .backgroundColor($r('app.color.desktop_surface_hover_danger'))
         } else if (!this.loading && this.rows.length === 0) {
+          if (this.viewMode === 'model' && this.visibleModelFailures().length > 0) {
+            this.ModelFailureList()
+          }
           if (this.viewMode === 'model' && !this.filter.trim()) {
             Button($r('app.string.desktop_chat_model_settings'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
-          } else {
+          } else if (!(this.viewMode === 'model' && this.visibleModelFailures().length > 0)) {
             // PopupSelectView.module.css `.status`：7/8 内距、12/18 tertiary；模型搜索无结果用上游 search.empty 文案。
             Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') :
               this.viewMode === 'model' && this.filter.trim().length > 0 ? $r('app.string.desktop_chat_model_search_empty') :
@@ -380,7 +493,8 @@ export struct DesktopCommandPalette {
             Column() {
               ForEach(this.rows, (row: DesktopPaletteRow, index: number): void => {
                 this.ReferenceRow(row, index)
-              }, (row: DesktopPaletteRow): string => row.id + ':' + this.textValue(row.detail))
+              }, (row: DesktopPaletteRow, index: number): string => index + ':' + row.id + ':' + this.resourceKey(row.title) +
+                ':' + row.section + ':' + this.textValue(row.detail) + ':' + (row.groupId ?? ''))
             }.width('100%')
           }.width('100%').constraintSize({ maxHeight: 400 }).scrollBar(BarState.Auto)
           .fadingEdge(true)
@@ -391,9 +505,21 @@ export struct DesktopCommandPalette {
               ListItem() {
                 this.OptionRow(row, index)
               }
-            }, (row: DesktopPaletteRow): string => row.id + ':' + row.section + ':' + this.textValue(row.detail) + ':' +
-              row.userOnly + ':' + (row.alias ?? '') + ':' + (row.checked === true ? '1' : '0') + ':' +
+            }, (row: DesktopPaletteRow, index: number): string => index + ':' + row.id + ':' + this.resourceKey(row.title) + ':' +
+              row.section + ':' + this.textValue(row.detail) + ':' + row.userOnly + ':' + (row.alias ?? '') + ':' +
+              (row.checked === true ? '1' : '0') + ':' + (row.groupLabel ?? '') + ':' + (row.groupId ?? '') + ':' +
+              this.badgeKey(row.badge) + ':' +
+              (index > 0 ? (this.rows[index - 1].section + '|' + (this.rows[index - 1].groupLabel ?? '') + '|' +
+                (this.rows[index - 1].groupId ?? '')) : '') + ':' +
               (this.launcher ? 'launcher' : 'slash'))
+            if (this.viewMode === 'model') {
+              ForEach(this.visibleModelFailures(), (failure: DesktopModelFailure, index: number): void => {
+                ListItem() {
+                  this.ModelFailureRow(failure, index)
+                }
+              }, (failure: DesktopModelFailure, index: number): string => 'failure:' + index + ':' + failure.id + ':' +
+                this.resourceKey(this.modelFailureName(failure)) + ':' + failure.message)
+            }
           }.width('100%').constraintSize({ maxHeight: this.viewMode === 'commands' ? 400 : 320 }).scrollBar(BarState.Auto)
           .fadingEdge(true)
         }
