@@ -250,6 +250,8 @@ export struct DesktopTerminalGuide {
   host?: DesktopHostActions;
   @Prop sessionId: string = '';
   @Prop origin: string = '';
+  @State private guideHeight: number = 56;
+  @State private guideHovered: boolean = false;
   @Prop createKey: string = 'desktopTerminalGuideCreate';
   @Prop shellKey: string = 'desktopTerminalGuideShell';
   @Prop canCreate: boolean = true;
@@ -266,12 +268,13 @@ export struct DesktopTerminalGuide {
     Column({ space: 8 }) {
       Stack({ alignContent: Alignment.Center }) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key(this.createKey).width('100%').height('100%').padding(0).borderRadius(Radius.XL)
+          // 背景按钮不能按整个滚动视口取高。正文 20 + 3 + 15，加上下内距各 14。
+          .key(this.createKey).width('100%').height(this.guideHeight).padding(0).borderRadius(Radius.XL)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.canCreate && !this.loading && !this.busy && this.problem.length === 0)
           .accessibilityText($r('app.string.desktop_terminal_chrome_new'))
           .accessibilityDescription($r('app.string.desktop_terminal_chrome_description'))
-          .onClick(this.onCreate).hoverEffect(HoverEffect.Auto)
+          .onClick(this.onCreate).hoverEffect(HoverEffect.None)
         Row({ space: 14 }) {
           Stack() {
             Image($r('app.media.dsh_terminal_guide_artwork')).width(this.compact ? 22 : 26)
@@ -298,9 +301,15 @@ export struct DesktopTerminalGuide {
               .fontColor($r('sys.color.font_tertiary')).maxLines(1).hitTestBehavior(HitTestMode.None)
           }
         }.width('100%').padding({ left: 20, right: 20, top: 14, bottom: 14 }).hitTestBehavior(HitTestMode.Transparent)
+          .onAreaChange((_old: Area, area: Area): void => {
+            const height = Math.max(56, Number(area.height));
+            if (Number.isFinite(height) && height !== this.guideHeight) { this.guideHeight = height; }
+          })
       }.width('100%').constraintSize({ minHeight: 56 })
         .border({ width: 0.5, radius: 20, color: $r('app.color.desktop_dock_guide_border') })
-        .backgroundColor($r('app.color.desktop_dock_guide_fill'))
+        .hoverEffect(HoverEffect.None).onHover((hovered: boolean): void => { this.guideHovered = hovered; })
+        .backgroundColor(this.guideHovered && this.canCreate && !this.loading && !this.busy && !this.problem ?
+          $r('app.color.desktop_surface_hover') : $r('app.color.desktop_dock_guide_fill'))
       if (this.loading || this.busy) {
         Row({ space: 8 }) {
           LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary')).accessibilityLevel('no')

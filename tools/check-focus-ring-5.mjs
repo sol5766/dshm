@@ -137,8 +137,8 @@ export function judge(src) {
     const tc = src.terminalChrome || '';
     ringIn('terminalChrome', slice(tc, 'Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {\n      Image($r(\'app.media.dsh_queue_chevron_down_outline\'))', ['.bindMenu(this.open, this.ShellMenu, this.menuOptions())']), '终端壳选择器按钮');
     has('terminalChrome', 'private ShellMenu()', 'C', '终端壳菜单 Builder 回退');
-    has('terminalChrome', '.key(this.createKey).width(\'100%\').height(\'100%\').padding(0).borderRadius(Radius.XL)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)', 'C', '引导新建卡 56 高链回退');
-    ringIn('terminalChrome', slice(tc, '.key(this.createKey).width(\'100%\').height(\'100%\')', ['.onClick(this.onCreate)']), '引导新建卡按钮');
+    has('terminalChrome', '.key(this.createKey).width(\'100%\').height(this.guideHeight).padding(0).borderRadius(Radius.XL)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)', 'C', '引导新建卡 56 高链回退');
+    ringIn('terminalChrome', slice(tc, '.key(this.createKey).width(\'100%\').height(this.guideHeight)', ['.onClick(this.onCreate)']), '引导新建卡按钮');
     ringIn('terminalChrome', slice(tc, ".key('desktopTerminalGuideRetry')", ['.onClick(this.onRetry)']), '引导重试按钮');
     ringIn('terminalChrome', slice(tc, ".key('desktopTerminalCloseDismiss')", ['.onClick(this.onCancel)']), '关闭确认关闭钮');
     ringIn('terminalChrome', slice(tc, ".key('desktopTerminalCloseCancel')", ['.onClick(this.onCancel)']), '关闭确认取消钮');
@@ -312,8 +312,8 @@ if (isMain) {
         '.accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)',
         '.accessibilityRole(AccessibilityRoleType.DIALOG)', /ALERT_DIALOG|DIALOG/],
       ['终端引导新建卡丢 focusBox', 'terminalChrome',
-        ".key(this.createKey).width('100%').height('100%').padding(0).borderRadius(Radius.XL)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
-        ".key(this.createKey).width('100%').height('100%').padding(0).borderRadius(Radius.XL)\n          .focusOnTouch(false)", /引导新建卡|\[B\]/],
+        ".key(this.createKey).width('100%').height(this.guideHeight).padding(0).borderRadius(Radius.XL)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
+        ".key(this.createKey).width('100%').height(this.guideHeight).padding(0).borderRadius(Radius.XL)\n          .focusOnTouch(false)", /引导新建卡|\[B\]/],
       ['终端壳选择器丢 focusOnTouch', 'terminalChrome',
         ".borderRadius(DESKTOP_RADIUS_XS)\n      .focusBox(desktopFocusBox()).focusOnTouch(false).enabled(this.pickerEnabled",
         ".borderRadius(DESKTOP_RADIUS_XS)\n      .focusBox(desktopFocusBox()).enabled(this.pickerEnabled", /\[B\]|终端壳选择器/],

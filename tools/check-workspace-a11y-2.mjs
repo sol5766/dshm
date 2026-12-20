@@ -22,6 +22,7 @@
 import { readFileSync } from 'node:fs';
 
 const FILES = {
+  terminal: 'entry/src/main/ets/desktop/DesktopTerminalChrome.ets',
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   search: 'entry/src/main/ets/desktop/DesktopWorkspaceSearch.ets',
   stringsBase: 'entry/src/main/resources/base/element/string.json',
@@ -173,6 +174,10 @@ export function judge(src) {
   need('A', filter.includes('this.setArchiveFilter(DesktopArchiveFilter.ALL, notice.id)'),
     `${FILES.workspace}：归档提示「筛选」按钮原有行为回退`);
 
+  const terminal = src.terminal.split('export struct DesktopTerminalGuide')[1] || '';
+  need('A', terminal.includes(".key(this.createKey).width('100%').height(this.guideHeight)") &&
+    terminal.includes('.onHover(') && terminal.includes('desktop_surface_hover') &&
+    terminal.includes('DesktopTerminalShellPicker({'), '终端入口高度或独立 Shell 菜单回退');
   const guideEntry = slice(ws, 'private DockGuideEntry(key: string, title: Resource, artwork: Resource, description: Resource,',
     ["private DockGuide(index: number, guideId: string = '') {"]);
   need('A', guideEntry.includes('.focusBox(desktopFocusBox())') && guideEntry.includes('.focusOnTouch(false)'),
@@ -181,6 +186,8 @@ export function judge(src) {
     guideEntry.includes('.onClick(action)'),
     `${FILES.workspace}：DockGuide 入口读屏名/描述或点击行为回退`);
   const guideMore = slice(ws, ".key('desktopDockGuideMore-' + index)", ['.bindMenu(this.dockGuideMoreItems']);
+  need('A', [guideEntry, guideMore].every(b => b.includes('desktop_surface_hover') && b.includes('.onHover(')),
+    '右栏卡片悬停底色缺失');
   need('A', guideMore.includes('.focusBox(desktopFocusBox())') && guideMore.includes('.focusOnTouch(false)'),
     `${FILES.workspace}：DockGuide「更多工具」按钮缺少共享键盘焦点环`);
   need('A', guideMore.includes(".accessibilityText($r('app.string.desktop_plugin_entry_more_tools'))"),
@@ -325,8 +332,9 @@ function selfTest(base) {
     ['归档提示丢播报', (s) => { s.workspace = s.workspace.replace('this.announceWorkspaceStatus(message, false);', ''); }],
     ['归档撤销钮丢 focusBox', (s) => { s.workspace = s.workspace.replace(".enabled(!this.workspaceBusy)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n          .onFocus((): void => this.pauseArchiveNotice(true))", ".enabled(!this.workspaceBusy)\n          .onFocus((): void => this.pauseArchiveNotice(true))"); }],
     ['归档筛选钮丢 focusBox', (s) => { s.workspace = s.workspace.replace(".height(30).padding({ left: 5, right: 5 })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", ".height(30).padding({ left: 5, right: 5 })"); }],
-    ['DockGuide 入口丢 focusBox', (s) => { s.workspace = s.workspace.replace(".backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false).focusBox(desktopFocusBox())\n      .accessibilityText(title)", ".backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false)\n      .accessibilityText(title)"); }],
-    ['DockGuide 更多工具丢 focusBox', (s) => { s.workspace = s.workspace.replace(".backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false).focusBox(desktopFocusBox())\n          .accessibilityText($r('app.string.desktop_plugin_entry_more_tools'))", ".backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false)\n          .accessibilityText($r('app.string.desktop_plugin_entry_more_tools'))"); }],
+    ['右栏卡片丢 focusBox', s => { s.workspace = s.workspace.replace(/(private DockGuideEntry\(key:[\s\S]*?)\.focusBox\(desktopFocusBox\(\)\)/, '$1'); }],
+    ['更多工具丢 focusBox', s => { s.workspace = s.workspace.replace(/(\.key\('desktopDockGuideMore-'[\s\S]*?)\.focusBox\(desktopFocusBox\(\)\)/, '$1'); }],
+    ['终端入口误占整个视口', s => { s.terminal = s.terminal.replace('.height(this.guideHeight)', ".height('100%')"); }],
     ['落地输入卡丢 focusBox', (s) => { s.workspace = s.workspace.replace(".backgroundColor($r('app.color.desktop_workspace_landing_fill')).focusOnTouch(false).focusBox(desktopFocusBox())", ".backgroundColor($r('app.color.desktop_workspace_landing_fill')).focusOnTouch(false)"); }],
     ['R8-3 chatLive 丢同值守卫', (s) => { s.workspace = s.workspace.replaceAll('if (!sameDesktopConversationLiveSnapshot(this.chatLive, live)) { this.chatLive = live; }', 'this.chatLive = live;'); }],
     ['视图菜单改回共享 workspace 图标', (s) => { s.workspace = s.workspace.replace("startIcon: $r('app.media.dsh_sidebar_workspace_menu')", "startIcon: $r('app.media.dsh_sidebar_workspace')"); }],

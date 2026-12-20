@@ -318,7 +318,7 @@ export function judge(texts) {
   // ── 6. 终端引导新建卡高度（DesktopTerminalChrome.ets）──────────────────────
   {
     const t = texts.terminalChrome ?? '';
-    if (!/\.key\(this\.createKey\)\.width\('100%'\)\.height\('100%'\)\.padding\(0\)\.borderRadius\(Radius\.XL\)/.test(t)) {
+    if (!/\.key\(this\.createKey\)\.width\('100%'\)\.height\(this\.guideHeight\)\.padding\(0\)\.borderRadius\(Radius\.XL\)/.test(t)) {
       problems.push('✗ 终端引导新建卡按钮未铺满自适应高度（WebUI TerminalGuide min-height 56）');
     }
     if (!/\.constraintSize\(\{ minHeight: 56 \}\)/.test(t)) {
@@ -326,6 +326,9 @@ export function judge(texts) {
     }
     if (!/\.padding\(\{ left: 20, right: 20, top: 14, bottom: 14 \}\)/.test(t)) {
       problems.push('✗ 终端引导内容缺少 14px 20px 内距（WebUI TerminalGuide padding:14px 20px）');
+    }
+    if (!t.includes('Math.max(56, Number(area.height))') || !t.includes('height !== this.guideHeight')) {
+      problems.push('✗ 终端引导点击层必须跟随内容高度');
     }
     if (/this\.compact \? 56 : 66/.test(t)) {
       problems.push('✗ 终端引导新建卡仍残留非 compact 高 66');
@@ -399,7 +402,9 @@ if (process.argv.includes('--self-test')) {
     ['模型发现关闭 hover 回退', 'piDiscovery', 'this.closeHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent', 'Color.Transparent', /模型发现弹层关闭钮缺少受控 hover/],
     ['设置关闭图标回 settings', 'indexContent', "Image($r('app.media.dsh_dock_close'))", "Image($r('app.media.dsh_settings_close'))", /设置关闭钮未改用 dsh_dock_close|仍残留 dsh_settings_close/],
     ['设置关闭 hover 回退', 'indexContent', 'this.settingsCloseHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent', 'Color.Transparent', /设置关闭钮缺少受控 hover/],
-    ['终端引导高度回 56 固定', 'terminalChrome', ".key(this.createKey).width('100%').height('100%')", ".key(this.createKey).width('100%').height(56)", /终端引导新建卡按钮未铺满自适应高度/],
+    ['终端引导点击层随视口撑开', 'terminalChrome', '.height(this.guideHeight)', ".height('100%')", /未铺满自适应高度/],
+    ['终端引导缺少内容测量', 'terminalChrome', 'Math.max(56, Number(area.height))', '56', /必须跟随内容高度/],
+    ['终端引导高度回 56 固定', 'terminalChrome', ".key(this.createKey).width('100%').height(this.guideHeight)", ".key(this.createKey).width('100%').height(56)", /终端引导新建卡按钮未铺满自适应高度/],
     ['终端引导丢 min-height 56', 'terminalChrome', '.constraintSize({ minHeight: 56 })', '', /缺少 min-height 56/],
     ['终端引导丢 14/20 内距', 'terminalChrome', '.padding({ left: 20, right: 20, top: 14, bottom: 14 })', '.padding({ left: 20, right: 20 })', /缺少 14px 20px 内距/],
     ['单文件变更卡描边回 l2', 'artifacts', "summary.total === 1 ? $r('app.color.desktop_hairline_l1')", "summary.total === 1 ? $r('app.color.desktop_hairline_l2')", /单文件外框未取 border-l1/],

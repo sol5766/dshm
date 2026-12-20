@@ -5627,11 +5627,14 @@ export struct DesktopConversationPane {
    * WebUI 的空白会话头部只留全局导航（ConversationHeader.tsx 的 blank 判定传 hideChrome，
    * 标题行渲染成空行、会话级动作全部收起）。原生对齐：空白会话里标题与 Agent 预设不显示，
    * 头部条带按 .headerBlank 收成 40 高、不画分隔线、不渲染页签行（ConversationRoot.module.css:38-45），
-   * 但文件/终端/右坞等**全局可达**的工具按钮保留（WebUI 空会话本来就没有这些会话级工具，
-   * 原生收起它们反而会让首屏失去进终端/文件的唯一入口）。
+   * 文件和终端等原生工具随右坞展开，空白首页仅保留右坞入口。
    */
   private blankHeaderChrome(): boolean {
     return this.showsNewSessionHero();
+  }
+
+  private headerToolsVisible(): boolean {
+    return !this.blankHeaderChrome() || this.rightDockOpen || this.pluginToolsOpen;
   }
 
   private showsNewSessionHero(): boolean {
@@ -5694,7 +5697,7 @@ export struct DesktopConversationPane {
           })
           .onDisAppear((): void => { this.dropComposerSeatRect('conversation.hero.agentPreset'); })
       }
-      if (this.heroOptionsAvailable && this.snapshot?.sessionId === this.sessionId && this.sessionId.length > 0) {
+      if (this.heroOptionsAvailable && (this.pluginCompatible || this.rightDockOpen) && this.snapshot?.sessionId === this.sessionId && this.sessionId.length > 0) {
         Blank().layoutWeight(1)
         // 徽章口径：WebUI `.workspace`（HeroShell.module.css:152-167）min-height 28 / padding 0 8 /
         // radius-sm 8 / 13·20 字重 500，字色 label-primary（:164），hover 铺 `interactive-bg-hover`（:170-176）。
@@ -7120,7 +7123,8 @@ export struct DesktopConversationPane {
           maxHeight: COMPOSER_MAX_HEIGHT })
         // WebUI `.input` 内边距 `4px 8px 0 14px`（InputBar.module.css:196）：右内边距 8，
         // 滚动条沟槽由外层 `.scroll` 的 margin-right 4 承担（:145-151），编辑器自身不再多留 4。
-        .borderRadius(Radius.L).padding({ left: 14, right: 8, top: 4 }).barState(BarState.Auto)
+        // RichEditor 占位字按自身字高绘制，补齐原版 24 行盒的上半间距。
+        .borderRadius(Radius.L).padding({ left: 14, right: 8, top: 7 }).barState(BarState.Auto)
         .backgroundColor(Color.Transparent)
         .allowDrop(DESKTOP_ATTACHMENT_DROP_TYPES)
         .onDragEnter((): void => { this.attachmentOver = this.composerAttachmentIntakeAvailable(); })
@@ -7280,7 +7284,7 @@ export struct DesktopConversationPane {
                 .backgroundColor(inTabBar && this.composerSendMaterial !== undefined && !this.primaryShowsDisabledStyle() ? Color.Transparent :
                   (this.primaryHovered() ?
                     $r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')))
-                .opacity(this.primaryShowsDisabledStyle() ? 0.4 : 1)
+                .stateEffect(false) // ArkUI 已对禁用 Button 整体降透明度，避免二次淡化。
                 .onHover((hovered: boolean): void => { this.controlHover('composerSubmit', hovered); })
                 .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ?
                   (this.primaryHovered() && this.composerSendMaterialHover !== undefined ?
@@ -7501,84 +7505,90 @@ export struct DesktopConversationPane {
         Row({ space: 8 }) {
           // WebUI 头部右侧的工具按钮在 50 高的头部条带、30 高的标题行里是 28（ConversationSession 的
           // headerUtilities 插槽与 contextMenu.button 实测 54 设备像素 ≈ 28vp）；原生原先一律 34，比 WebUI 大一号。
-          if (this.embedded) {
-            Button(this.conversationCopy.mainArea, { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .fontSize(Fs.CAPTION).height(28).focusOnTouch(false).focusBox(desktopFocusBox())
-              .key('desktopDockChatPromote').accessibilityText(this.conversationCopy.openInMainArea).onClick(this.onOpenMain)
-          } else {
-            if (this.snapshot?.sessionId) {
+          if (this.headerToolsVisible()) {
+            if (this.embedded) {
+              Button(this.conversationCopy.mainArea, { buttonStyle: ButtonStyleMode.TEXTUAL })
+                .fontSize(Fs.CAPTION).height(28).focusOnTouch(false).focusBox(desktopFocusBox())
+                .key('desktopDockChatPromote').accessibilityText(this.conversationCopy.openInMainArea).onClick(this.onOpenMain)
+            } else {
+              if (this.snapshot?.sessionId) {
+                Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                  this.SessionPanelGlyph()
+                }.key(SESSION_PANEL_TOGGLE_ID).id(SESSION_PANEL_TOGGLE_ID).width(28).height(28).padding(0).focusOnTouch(false)
+                  .focusBox(desktopFocusBox())
+                  .backgroundColor(this.sessionPanelShown() ? $r('app.color.workspace_selection') : Color.Transparent)
+                  .enabled(this.canShowSessionPanel()).accessibilitySelected(this.sessionPanelShown())
+                  .accessibilityDescription(this.sessionPanelRunningDescription())
+                  .accessibilityText(!this.canShowSessionPanel() ? $r('app.string.desktop_session_environment_unavailable') :
+                    this.sessionPanelShown() ? $r('app.string.desktop_session_environment_hide') :
+                      $r('app.string.desktop_session_environment_show'))
+                  .onAreaChange((_previous: Area, area: Area): void => { this.sessionPanelToggleArea = area; })
+                  .onClick((): void => { this.toggleSessionPanel(); })
+              }
               Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                this.SessionPanelGlyph()
-              }.key(SESSION_PANEL_TOGGLE_ID).id(SESSION_PANEL_TOGGLE_ID).width(28).height(28).padding(0).focusOnTouch(false)
+                Image($r('app.media.dsh_file_folder')).width(18).height(18).supportSvg2(true)
+              }
+                .key('desktopWorkspaceFiles').width(28).height(28).padding(0).focusOnTouch(false)
                 .focusBox(desktopFocusBox())
-                .backgroundColor(this.sessionPanelShown() ? $r('app.color.workspace_selection') : Color.Transparent)
-                .enabled(this.canShowSessionPanel()).accessibilitySelected(this.sessionPanelShown())
-                .accessibilityDescription(this.sessionPanelRunningDescription())
-                .accessibilityText(!this.canShowSessionPanel() ? $r('app.string.desktop_session_environment_unavailable') :
-                  this.sessionPanelShown() ? $r('app.string.desktop_session_environment_hide') :
-                    $r('app.string.desktop_session_environment_show'))
-                .onAreaChange((_previous: Area, area: Area): void => { this.sessionPanelToggleArea = area; })
-                .onClick((): void => { this.toggleSessionPanel(); })
+                .accessibilityText(this.conversationCopy.workspaceFiles).accessibilitySelected(this.filesOpen).onClick(this.onFiles)
+              if (this.snapshot?.timeline !== undefined) {
+                Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                  Image($r('app.media.dsh_timeline_icon')).width(16).height(16)
+                    .supportSvg2(true).accessibilityLevel('no')
+                }.key('desktopConversationTimeline').width(28).height(28).padding(0).focusOnTouch(false)
+                  .focusBox(desktopFocusBox())
+                  .accessibilityText($r('app.string.desktop_timeline_title')).accessibilitySelected(this.timelineOpen)
+                  .onClick(this.onTimeline)
+              }
+              Button(this.conversationCopy.terminal, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+                .constraintSize({ minWidth: 40, maxWidth: 96 }).height(28).padding({ left: 4, right: 4 }).focusOnTouch(false)
+                .focusBox(desktopFocusBox())
+                .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
+                .accessibilitySelected(this.terminalOpen)
+                .onClick(this.onTerminal)
+              // 会话头部「插件工具」：宿主在线且有真实会话时才有，按需打开原版会话工具浮层。
+              if (this.pluginToolsAvailable()) {
+                Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                  Image($r('app.media.dsh_cordis_plugin_outline')).width(16).height(16).supportSvg2(true)
+                    .accessibilityLevel('no')
+                }.key('desktopSessionPluginTools').width(28).height(28).padding(0).focusOnTouch(false)
+                  .focusBox(desktopFocusBox())
+                  .backgroundColor(this.pluginToolsOpen ? $r('app.color.workspace_selection') : Color.Transparent)
+                  .accessibilitySelected(this.pluginToolsOpen)
+                  .accessibilityText($r('app.string.desktop_native_plugin_session_title'))
+                  .onClick((): void => { this.togglePluginTools(); })
+              }
+              // WebUI 头部右侧的工具按钮一律是 28~34 的纯图标按钮（ConversationSession 的
+              // headerUtilities 插槽 + contextMenu.button），只有 Agent 预设带文字。原生长会话里
+              // 这颗「用旧 WebUI 打开当前会话」的文本按钮要占 400 多 px，把会话标题挤成省略号；
+              // 改成图标按钮后标题拿回整段宽度，语义仍由 accessibilityText 提供。
+              Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                Image($r('app.media.dsh_browser_link_outline')).width(16).height(16).supportSvg2(true)
+              }.key('desktopOpenCompatSession').width(28).height(28).padding(0).focusOnTouch(false)
+                .focusBox(desktopFocusBox())
+                .accessibilityText($r('app.string.desktop_experiment_open_web')).onClick(this.onWeb)
             }
+            if (!this.embedded && !this.blankHeaderChrome() && this.scheduleTaskIds.length > 0) {
+              this.SessionScheduleChip()
+            }
+            // WebUI 的 .headerMenuButton svg 是 15×15（ConversationRoot.module.css:203-206），钮 28。
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Image($r('app.media.dsh_file_folder')).width(18).height(18).supportSvg2(true)
-            }
-              .key('desktopWorkspaceFiles').width(28).height(28).padding(0).focusOnTouch(false)
+              Image($r('app.media.dsh_session_ellipsis')).width(15).height(15).supportSvg2(true).draggable(false)
+                .accessibilityLevel('no')
+            }.key('desktopSessionMore').width(28).height(28).padding(0).focusOnTouch(false)
               .focusBox(desktopFocusBox())
-              .accessibilityText(this.conversationCopy.workspaceFiles).accessibilitySelected(this.filesOpen).onClick(this.onFiles)
-            if (this.snapshot?.timeline !== undefined) {
-              Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                Image($r('app.media.dsh_timeline_icon')).width(16).height(16)
-                  .supportSvg2(true).accessibilityLevel('no')
-              }.key('desktopConversationTimeline').width(28).height(28).padding(0).focusOnTouch(false)
-                .focusBox(desktopFocusBox())
-                .accessibilityText($r('app.string.desktop_timeline_title')).accessibilitySelected(this.timelineOpen)
-                .onClick(this.onTimeline)
-            }
-            Button(this.conversationCopy.terminal, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .constraintSize({ minWidth: 40, maxWidth: 96 }).height(28).padding({ left: 4, right: 4 }).focusOnTouch(false)
-              .focusBox(desktopFocusBox())
-              .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
-              .accessibilitySelected(this.terminalOpen)
-              .onClick(this.onTerminal)
-            // 会话头部「插件工具」：宿主在线且有真实会话时才有，按需打开原版会话工具浮层。
-            if (this.pluginToolsAvailable()) {
-              Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                Image($r('app.media.dsh_cordis_plugin_outline')).width(16).height(16).supportSvg2(true)
-                  .accessibilityLevel('no')
-              }.key('desktopSessionPluginTools').width(28).height(28).padding(0).focusOnTouch(false)
-                .focusBox(desktopFocusBox())
-                .backgroundColor(this.pluginToolsOpen ? $r('app.color.workspace_selection') : Color.Transparent)
-                .accessibilitySelected(this.pluginToolsOpen)
-                .accessibilityText($r('app.string.desktop_native_plugin_session_title'))
-                .onClick((): void => { this.togglePluginTools(); })
-            }
-            // WebUI 头部右侧的工具按钮一律是 28~34 的纯图标按钮（ConversationSession 的
-            // headerUtilities 插槽 + contextMenu.button），只有 Agent 预设带文字。原生长会话里
-            // 这颗「用旧 WebUI 打开当前会话」的文本按钮要占 400 多 px，把会话标题挤成省略号；
-            // 改成图标按钮后标题拿回整段宽度，语义仍由 accessibilityText 提供。
-            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Image($r('app.media.dsh_browser_link_outline')).width(16).height(16).supportSvg2(true)
-            }.key('desktopOpenCompatSession').width(28).height(28).padding(0).focusOnTouch(false)
-              .focusBox(desktopFocusBox())
-              .accessibilityText($r('app.string.desktop_experiment_open_web')).onClick(this.onWeb)
+              .accessibilityText($r('app.string.a11y_more_session_actions')).enabled(this.snapshot?.loading === false)
+              .bindMenu(this.sessionMenu(), desktopMenuOptions(Placement.BottomRight))
           }
-          if (!this.embedded && !this.blankHeaderChrome() && this.scheduleTaskIds.length > 0) {
-            this.SessionScheduleChip()
-          }
-          // WebUI 的 .headerMenuButton svg 是 15×15（ConversationRoot.module.css:203-206），钮 28。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Image($r('app.media.dsh_session_ellipsis')).width(15).height(15).supportSvg2(true).draggable(false)
-              .accessibilityLevel('no')
-          }.key('desktopSessionMore').width(28).height(28).padding(0).focusOnTouch(false)
-            .focusBox(desktopFocusBox())
-            .accessibilityText($r('app.string.a11y_more_session_actions')).enabled(this.snapshot?.loading === false)
-            .bindMenu(this.sessionMenu(), desktopMenuOptions(Placement.BottomRight))
-          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Image($r('app.media.sidebar_toggle')).width(16).height(16).rotate({ angle: 180 })
+            Image($r('app.media.sidebar_toggle')).width(15).height(15).rotate({ angle: 180 })
               .colorFilter($r('app.color.desktop_surface_label_secondary'))
           }.key('desktopToggleRightDock').width(28).height(28).padding(0).focusOnTouch(false)
             .focusBox(desktopFocusBox())
+            .margin({ right: -16 }).borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+            .backgroundColor(this.hoverPointer && this.hoveredControl === 'headerDock' ?
+              $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .onHover((hovered: boolean): void => { this.controlHover('headerDock', hovered); })
             .accessibilityText(this.rightDockOpen ? this.conversationCopy.collapseRightDock :
               this.conversationCopy.expandRightDock)
             .accessibilitySelected(this.rightDockOpen).onClick(this.onRightDock)
@@ -7958,6 +7968,7 @@ export struct DesktopConversationPane {
               mode: DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE,
               sessionId: this.snapshot?.sessionId ?? '',
               onNodeBody: (ready: boolean, _seats: number): void => {
+                if (ready && !this.trajectoryPluginAvailable()) { return; }
                 if (this.trajectoryPluginReady !== ready) { this.trajectoryPluginReady = ready; }
               } })
               .width('100%').height('100%')
@@ -8317,11 +8328,11 @@ export struct DesktopConversationPane {
   }
 
   /**
-   * 轨迹族插件面的挂载前提（wave5）：轨迹视图已开、会话精确、宿主启动地址可加载。
-   * 三条同时成立才挂透明宿主；缺一条就完全不加载，避免为隐藏页付一次 ArkWeb 成本。
+   * 轨迹族插件面的挂载前提（wave5）：已有插件、轨迹视图已开、会话精确、宿主启动地址可加载。
+   * 条件同时成立才挂透明宿主；缺一条就完全不加载，避免为隐藏页付一次 ArkWeb 成本。
    */
   private trajectoryPluginAvailable(): boolean {
-    return this.showTrajectory && this.sessionId.length > 0 &&
+    return this.pluginCompatible && this.showTrajectory && this.sessionId.length > 0 &&
       (this.snapshot?.sessionId ?? '') === this.sessionId &&
       desktopNativePluginTarget(this.pluginLaunchUrl).length > 0;
   }

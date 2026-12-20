@@ -317,3 +317,13 @@
 - 保留原生控件与系统材质，调整外观行高、语言箭头、字号图标、开关、滚动边缘和说明悬停。外观卡改为容器宽度 359vp 及以下纵排。原版明暗和 4 种宽度用离线 Edge 核对。深色平板 QA 同窗实拍，语言按钮宽从 152px 变为 155px，外观第一张卡顶部从 y=621 调至 633，原版同高投影 y=636。开关约 68×38px，发送选择器悬停由 #353638 变为 #3D3D3D。验证推荐说明浮层、预览开关与交互顺序、关闭再开、权限菜单展开及取消，未切换真实设置。末轮修正了性能与用量说明。默认权限选择器文字在部分截图偏暗，实测仍可打开菜单。未验原生超窄窗口、浅色真机、预览持久化或 CodeMirror 实际渲染。
 - ArkTS 检查 9 文件 0 错误、768 警告。复建 default 与 tablet 调试产品，phone 沿用 R101。解包仍为 2in1、tablet、phone 各 23、16、11 项，三份 HSP 核心摘要及 12 份宿主脚本一致，48 件同步及 OSS 核验通过。首轮 758/761，替换两处裸行高并同步语言箭头尺寸断言后 761/761，布局 801/801。R41 仅同步 8 个按钮行号。插件契约仍为 172/174，外部 Web 目录和投屏保留回退。跳过物理旋转及 PC 发布 Profile。
 - 证据见 dist/acceptance/20261220-r102/ 的 visual/general-edge.json、visual/latest.json、perf/report.json、interaction-final-crop.png、permission-check-crop.png、reopen-crop.png、update-final.log、postresults.txt、verified.json、device-matrix.json、hsp-verified.log 及 arkts.log。DSHM-R102.html 共 38 组对照，图片尺寸、三档滑杆和窄屏检查通过。
+
+## R103 空会话首页、右栏卡片与轨迹挂载条件（2026-12-20）
+
+- 按 rc.4 ConversationSession 的 hideChrome 和 headerCorner，空白首页收起会话工具，展开右栏后可用文件、终端、原版会话工具等入口。右栏开关补齐负外距、15vp 图标和指针悬停底色。首页按插件能力或右栏展开状态保留原版新会话选项，同时保留语音按钮、本机权限说明及沉浸材质。工作区列表补齐 5vp 滚动槽宽度。原生编辑器占位字补 3vp，发送钮沿用原生禁用效果，移除额外 0.4 透明度。
+- 深色平板 QA 本轮窗口为 2081×1388，R91 原版和 R102 旧原生为 2090×1394。选中会话背景行宽 491px 调到 500px，原版 501px。右栏图标中心距右边缘约 49px，原版 48px。占位文字顶部相对输入卡由 25px 调至 31px，原版 31px。实拍仍有字体与色差，未宣称整屏一致。
+- 右栏终端入口原先按整个滚动区取高，挤走后续工具。背景点击层改用实测正文高度和 56vp 下限，文件、终端和更多工具使用主题悬停色，Shell 选择按钮保持独立。真机打开、悬停、收回，未创建终端或执行命令。离线回放 8 组高度，覆盖增大、缩小、无效值。
+- 轨迹视图仅在有兼容插件且当前会话和启动地址有效时创建透明宿主。禁止迟到的 ready 在撤销后再隐藏原生轨迹。实际方法离线回放 32 种组合，只有完整条件允许挂载。显式打开的原版命令与诊断入口仍保留。插件接线口径为 172/174，directory.browser.web 与 app-cast.overlay 仍回退。
+- 末轮 QA 冷启动首张图中设备与连接、鸿蒙特性设置两行尚未出现，下一次采样已恢复，工作区随后下移。需继续检查注册清单到达前的布局稳定性。未用陈旧的插件身份提前开放入口。未做浅色真机、实际命令、物理旋转和 PC 发布 Profile 验收。
+- ArkTS 3 文件 0 错误、2099 警告。复建 default、tablet，phone 沿用 R101。HAP 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项。三份 HSP 核心与 12 份宿主脚本核对通过，OSS 与 48 件快照同步。修复旧尺寸断言和点击层自适应高度后全量回归 761/761、布局 801/801。
+- 证据在 dist/acceptance/20261220-r103/ 的 composer/fit.json、composer/regions.json、replay.json、home-fit-crop.png、home-steady-crop.png、dock-fit-crop.png、fit-hover-crop.png、update-fit.log、verified.json、device-matrix.json 和 arkts.log。DSHM-R103.html 共 43 组对照，实际尺寸、滑杆和窄屏验证通过。

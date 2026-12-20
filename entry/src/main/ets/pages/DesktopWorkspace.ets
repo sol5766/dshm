@@ -14822,7 +14822,8 @@ struct DesktopWorkspace {
         }
       }
       .fadingEdge(true)
-      .width('100%').layoutWeight(1).scrollBar(BarState.Auto).maintainVisibleContentPosition(true)
+      // WorkspaceBrowser.module.css 的右侧负边距与滚动条槽合计让行尾多出 5vp。
+      .width('calc(100% + 5vp)').margin({ right: -5 }).layoutWeight(1).scrollBar(BarState.Auto).maintainVisibleContentPosition(true)
       .enableScrollInteraction(this.sessionDrag === undefined && !this.workspaceDragId)
       .onAreaChange((_, area: Area): void => {
         this.sidebarListBounds = area;
@@ -16791,8 +16792,10 @@ struct DesktopWorkspace {
     }.key(key).width('100%').constraintSize({ minHeight: 56, maxWidth: 380 })
       .padding({ left: 20, right: 20, top: 14, bottom: 14 })
       .border({ width: 0.5, radius: 20, color: $r('app.color.desktop_dock_guide_border') })
-      .backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false).focusBox(desktopFocusBox())
-      .accessibilityText(title).accessibilityDescription(description).onClick(action).hoverEffect(HoverEffect.Auto)
+      .backgroundColor(this.hoveredChromeButton === key ? $r('app.color.desktop_surface_hover') :
+        $r('app.color.desktop_dock_guide_fill')).focusOnTouch(false).focusBox(desktopFocusBox())
+      .onHover((hovered: boolean): void => { this.chromeHover(key, hovered); })
+      .accessibilityText(title).accessibilityDescription(description).onClick(action).hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -16836,10 +16839,12 @@ struct DesktopWorkspace {
         }.key('desktopDockGuideMore-' + index).width('100%').constraintSize({ minHeight: 56, maxWidth: 380 })
           .padding({ left: 20, right: 20, top: 14, bottom: 14 })
           .border({ width: 0.5, radius: 20, color: $r('app.color.desktop_dock_guide_border') })
-          .backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false).focusBox(desktopFocusBox())
+          .backgroundColor(this.hoveredChromeButton === 'dockGuideMore-' + index ? $r('app.color.desktop_surface_hover') :
+            $r('app.color.desktop_dock_guide_fill')).focusOnTouch(false).focusBox(desktopFocusBox())
+          .onHover((hovered: boolean): void => { this.chromeHover('dockGuideMore-' + index, hovered); })
           .accessibilityText($r('app.string.desktop_plugin_entry_more_tools'))
           .bindMenu(this.dockGuideMoreItems(index, guideId),
-            desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
+            desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None)
       }.width('100%').padding({ top: 14, right: 24, bottom: 14, left: 24 }).alignItems(HorizontalAlign.Center)
     }.key('desktopDockGuideScroll-' + index).width('100%').height('100%').align(Alignment.Center)
     .fadingEdge(true)

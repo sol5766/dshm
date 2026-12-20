@@ -92,12 +92,32 @@ export function verify(source) {
 
 // 直接回放 ArkTS 的条件和属性值，避免把相邻按钮的同名样式当作发送钮行为。
 function checkSubmitStates(source) {
+  const header = source.split("  private headerToolsVisible(): boolean {")[1].split('\n  }')[0];
+  const visible = runInNewContext('(function() {' + header + '})');
+  for (let mask = 0; mask < 8; mask++) {
+    const blank = Boolean(mask & 1);
+    const dock = Boolean(mask & 2);
+    const tools = Boolean(mask & 4);
+    assert.equal(visible.call({ blankHeaderChrome: () => blank, rightDockOpen: dock, pluginToolsOpen: tools }),
+      !blank || dock || tools);
+  }
+  const contents = source.split('  private ConversationContents() {')[1];
+  const group = contents.split('if (this.headerToolsVisible()) {')[1].split('\n          }\n          Button(')[0];
+  for (const key of ['desktopWorkspaceFiles', 'this.onTerminal', 'desktopSessionMore']) assert.ok(group.includes(key));
+  assert.ok(!group.includes('desktopToggleRightDock'));
+  const dock = contents.split(".key('desktopToggleRightDock')")[1].split('.onClick(this.onRightDock)')[0];
+  assert.ok(dock.includes(".margin({ right: -16 }).borderRadius(DESKTOP_RADIUS_SM)") &&
+    dock.includes("this.controlHover('headerDock', hovered)") && dock.includes('desktop_surface_hover'));
+  assert.ok(source.includes('this.heroOptionsAvailable && (this.pluginCompatible || this.rightDockOpen)'));
+
   const chain = source.split(".key('desktopComposerSubmit')")[1].split('.focusOnTouch(')[0] + '.';
+  assert.ok(!source.split(".key('desktopComposerSubmit')")[1].split('.onClick(')[0].includes('.opacity('), '禁用按钮不能再次淡化');
+  assert.ok(source.split(".key('desktopComposerSubmit')")[1].split('.onClick(')[0].includes('.enabled(!this.primaryDisabled())'));
   const attr = name => chain.match(new RegExp('\\.' + name + '\\(([\\s\\S]*?)\\)\\s*\\.'))[1];
   const methods = ['primaryHovered', 'primaryShowsDisabledStyle'].map(name =>
     name + '() {' + source.split('private ' + name + '(): boolean {')[1].split('\n  }')[0] + '}');
   const paint = runInNewContext('(function(inTabBar) { return [' +
-    ['backgroundColor', 'opacity', 'systemMaterial'].map(attr).join(',') + ']; })', {
+    ['backgroundColor', 'systemMaterial'].map(attr).join(',') + ']; })', {
     Color: { Transparent: 'clear' }, $r: key => key.split('.').pop()
   });
   const state = runInNewContext('({' + methods.join(',') + '})');
@@ -110,11 +130,11 @@ function checkSubmitStates(source) {
       state.promptSending = () => mode === 'sending';
       for (const tint of ['hover', undefined]) {
         state.composerSendMaterialHover = tint;
-        const [color, opacity, material] = paint.call(state, tab);
+        const [color, material] = paint.call(state, tab);
         const glass = tab && mode !== 'disabled';
         const hover = pointer && mode === 'enabled';
         const fill = hover ? 'desktop_composer_submit_hover' : 'desktop_state_business_primary';
-        if (color !== (glass ? 'clear' : fill) || opacity !== (mode === 'disabled' ? 0.4 : 1) ||
+        if (color !== (glass ? 'clear' : fill) ||
           material !== (glass ? (hover && tint ? tint : 'base') : undefined)) {
           throw Error('发送钮状态错误 ' + [tab, pointer, mode, tint].join('/'));
         }
@@ -171,7 +191,7 @@ function checkEditorAndPermission(source) {
   }
   const editor = source.slice(source.indexOf('.placeholder(this.composerPlaceholder()'), source.indexOf(".onReady((): void => this.prepareComposer())"));
   for (const fragment of ['size: this.composerEditorFontSize()', "fontColor: $r('app.color.desktop_surface_label_caption')",
-    ".caretColor($r('app.color.desktop_state_business_primary'))", '.padding({ left: 14, right: 8, top: 4 })']) {
+    ".caretColor($r('app.color.desktop_state_business_primary'))", '.padding({ left: 14, right: 8, top: 7 })']) {
     assert.ok(editor.includes(fragment), 'editor style: ' + fragment);
   }
   assert.ok(source.includes('this.composerTextSize = this.composerEditorFontSize()'));
@@ -182,6 +202,12 @@ function checkEditorAndPermission(source) {
 function selfTest(source) {
   const baseline = verify(source);
   const cases = [
+    { name: '空白会话丢失文件与终端入口', expect: 'atLeastOne',
+      mutated: source.replace('!this.blankHeaderChrome() || this.rightDockOpen ||', '!this.blankHeaderChrome() ||') },
+    { name: '右侧栏展开按钮缺悬停状态', expect: 'atLeastOne',
+      mutated: source.replace("this.controlHover('headerDock', hovered)", '') },
+    { name: '禁用发送按钮再次淡化', expect: 'atLeastOne',
+      mutated: source.replace(".enabled(!this.primaryDisabled())", ".opacity(0.4).enabled(!this.primaryDisabled())") },
     { name: '工作区限制提示在窄栏消失', expect: 'atLeastOne',
       mutated: source.replace("desktopWorkspaceWriteUnavailable(this.snapshot?.permission ?? '');", 'false;') },
     { name: '权限图标映射错误', expect: 'atLeastOne',

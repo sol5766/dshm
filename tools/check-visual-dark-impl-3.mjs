@@ -223,7 +223,7 @@ function judge(t) {
     absent('terminal', '.flexShrink(1).height(23)', '重命名输入框不得回退 height 23');
     need('terminal', "Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)\n        .colorFilter($r('sys.color.font_tertiary'))",
       'chevron label-tertiary');
-    need('terminal', ".key(this.createKey).width('100%').height('100%').padding(0).borderRadius(Radius.XL)", 'Guide 按钮铺满自适应高度');
+    need('terminal', ".key(this.createKey).width('100%').height(this.guideHeight).padding(0).borderRadius(Radius.XL)", 'Guide 按钮铺满自适应高度');
     need('terminal', ".padding({ left: 20, right: 20, top: 14, bottom: 14 })", 'Guide 内容 14/20 内距');
     need('terminal', ".constraintSize({ minHeight: 56 })", 'Guide min-height 56');
     need('terminal', "LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary'))", '加载圈 label-tertiary');

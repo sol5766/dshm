@@ -377,8 +377,8 @@ function judge(t) {
       if (submit.includes('composer_selector_fill')) problems.push('✗ conversation: 发送钮禁用态不得换灰底 composer_selector_fill（#19）');
       if (submit.includes('icon_tertiary')) problems.push('✗ conversation: 发送钮禁用态图标不得换 icon_tertiary（#19）');
       if (!submit.includes('.colorFilter($r(\'sys.color.font_on_primary\'))')) problems.push('✗ conversation: 发送钮图标应恒为 font_on_primary（#19）');
-      if (!submit.includes(".opacity(this.primaryShowsDisabledStyle() ? 0.4 : 1)")) {
-        problems.push('✗ conversation: 发送钮禁用应为整钮 opacity 0.4（sending 分支保持 1）（#19）');
+      if (submit.includes(".opacity(")) {
+        problems.push('✗ conversation: 发送钮禁用后不能再次降低透明度（#19）');
       }
       if (!submit.includes('this.primaryHovered() ?') ||
           !t.conversation.includes("return this.hoverPointer && this.hoveredControl === 'composerSubmit' && !this.primaryDisabled();")) {
@@ -458,7 +458,7 @@ function selfTest() {
     ['onboarding', (t) => t.replace("this.hoveredFooter === 'skip' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')", "$r('sys.color.font_secondary')"), /跳过钮 hover 字色/],
     ['piai', (t) => t.replace(".enabled(this.fetchEnabled()).opacity(this.fetchEnabled() ? 1 : 0.4)", ".enabled(this.fetchEnabled())"), /fetch 禁用 0\.4/],
     ['piai', (t) => t.replace(".key('desktopModelDiscoveryFetch').fontSize(Fs.CAPTION)", ".key('desktopModelDiscoveryFetch').fontSize(Fs.COMPACT).height(32)"), /fetch sm 12\/18/],
-    ['conversation', (t) => t.replace(".opacity(this.primaryShowsDisabledStyle() ? 0.4 : 1)", ".opacity(1)"), /发送钮禁用应为整钮 opacity 0\.4/],
+    ['conversation', (t) => t.replace(".enabled(!this.primaryDisabled())", ".opacity(0.4).enabled(!this.primaryDisabled())"), /发送钮禁用后不能再次降低透明度/],
     ['conversation', (t) => t.replace("Image(this.primaryStops() ? $r('app.media.dsh_composer_stop') : $r('app.media.dsh_composer_send'))\n                      .width(16).height(16).draggable(false).accessibilityLevel('no')\n                      // WebUI InputBar.module.css:392-408 `.primary` 图标恒为 label-on-color（白），禁用态由整钮 opacity .4 淡化。\n                      .colorFilter($r('sys.color.font_on_primary'))", "Image(this.primaryStops() ? $r('app.media.dsh_composer_stop') : $r('app.media.dsh_composer_send'))\n                      .width(16).height(16).draggable(false).accessibilityLevel('no')\n                      .colorFilter(this.primaryShowsDisabledStyle() ? $r('sys.color.icon_tertiary') : $r('sys.color.font_on_primary'))"), /发送钮禁用态图标不得换 icon_tertiary|发送图标仍按禁用态分流/],
     ['conversation', (t) => t.replace("$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')))", "$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_surface_hover')))"), /非材质回退应保持 desktop_state_business_primary/]
   ];

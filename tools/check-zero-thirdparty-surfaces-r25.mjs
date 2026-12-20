@@ -124,6 +124,10 @@ function validate(input) {
     'pane：缺少 pluginCompatible 门禁 prop（含 watch，翻假撤回 / 翻真恢复）');
   need(pane.includes('@Prop pageVisible: boolean = true;'),
     'pane：缺少 pageVisible prop（整域探针可见性门控）');
+  const trajectory = slice(pane, 'private trajectoryPluginAvailable(): boolean {', '\n  }', 'trajectory');
+  need(trajectory.includes('return this.pluginCompatible && this.showTrajectory && this.sessionId.length > 0 &&') &&
+    trajectory.includes("(this.snapshot?.sessionId ?? '') === this.sessionId") &&
+    trajectory.includes("desktopNativePluginTarget(this.pluginLaunchUrl).length > 0"), 'pane：轨迹视图需要第三方插件和有效会话');
   const compatChanged = slice(pane, 'private pluginCompatibleChanged(): void {', '\n  }', 'pluginCompatibleChanged');
   need(compatChanged.includes('this.pluginEpochChanged();') && compatChanged.includes('this.regionHeaderReady = false;') &&
     compatChanged.includes('this.regionBodyMounted = false;') && compatChanged.includes('this.trajectoryPluginReady = false;'),
@@ -263,6 +267,9 @@ if (process.argv.includes('--self-test')) {
       'if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&',
       'if (!this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&');
   }, /conversation-header/);
+  expectRed('无插件轨迹页不挂载透明面', (m) => {
+    m.pane = replaceOnce(m.pane, 'return this.pluginCompatible && this.showTrajectory &&', 'return this.showTrajectory &&');
+  }, /轨迹视图需要第三方插件/);
   expectRed('旧零第三方仍挂（审批宿主）', (m) => {
     m.interaction = replaceOnce(m.interaction,
       'if (this.pluginCompatible && this.pluginLaunchUrl.length > 0 && this.request.sessionId.length > 0) {',

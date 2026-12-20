@@ -654,9 +654,9 @@ function checkComposerSubmitHover(texts, problems) {
     problems.push(`✗ ${rel}：提交钮底色契约不全（应为「tabBar 材质态且未禁用→Color.Transparent（禁用回落实底）；`
       + '指针 hover（未禁用）→desktop_composer_submit_hover；否则 desktop_state_business_primary」）');
   }
-  const disabledFade = /\.opacity\(this\.primaryShowsDisabledStyle\(\)\s*\?\s*0\.4\s*:\s*1\)/;
-  if (!disabledFade.test(block) || !text.includes("return !this.promptSending() && this.primaryDisabled();")) {
-    problems.push(`✗ ${rel}：提交钮禁用态应为整钮 opacity 0.4（sending 分支保持 1），`
+  const doubleFade = block.includes('.opacity(');
+  if (doubleFade || !block.includes('.enabled(!this.primaryDisabled())') || !text.includes("return !this.promptSending() && this.primaryDisabled();")) {
+    problems.push(`✗ ${rel}：提交钮由 ArkUI disabled 单次淡化，`
       + '不得换 composer_selector_fill 灰底或 icon_tertiary 图标');
   }
   if (block.includes("app.color.composer_selector_fill") || block.includes('sys.color.icon_tertiary')) {
@@ -862,9 +862,9 @@ function checkComposerEditorPadding(texts, problems) {
   const text = texts.pane;
   const rel = FILES.pane;
   if (text.length === 0) return;
-  if (!/\.padding\(\{\s*left:\s*14,\s*right:\s*8,\s*top:\s*4\s*\}\)/.test(text)) {
-    problems.push(`✗ ${rel}：输入框内边距未对齐 WebUI \`.input\`（InputBar.module.css:196）：`
-      + '应为 `{ left: 14, right: 8, top: 4 }`');
+  if (!/\.padding\(\{\s*left:\s*14,\s*right:\s*8,\s*top:\s*7\s*\}\)/.test(text)) {
+    problems.push(`✗ ${rel}：输入框内边距未补偿原生行高差 WebUI \`.input\`（InputBar.module.css:196）：`
+      + '应为 `{ left: 14, right: 8, top: 7 }`');
   }
   if (/\.padding\(\{\s*left:\s*14,\s*right:\s*12,\s*top:\s*4\s*\}\)/.test(text)) {
     problems.push(`✗ ${rel}：输入框右内边距仍为 12（WebUI \`.input\` 右内边距是 8）`);
@@ -1497,11 +1497,11 @@ function selfTest(sourceRoot) {
       },
     },
     {
-      name: '㉒b 提交钮禁用态不再 0.4 淡化（变回不透明）',
+      name: '㉒b 提交钮重复淡化',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        '.opacity(this.primaryShowsDisabledStyle() ? 0.4 : 1)',
-        '.opacity(1)'),
+        '.enabled(!this.primaryDisabled())',
+        '.opacity(0.4).enabled(!this.primaryDisabled())'),
     },
     {
       name: '㉒b2 提交钮禁用态仍透明（V-02：tabBar 禁用丢实底）',
@@ -1645,7 +1645,7 @@ function selfTest(sourceRoot) {
       name: '㉟ 输入框右内边距回 12（WebUI .input 右内边距是 8）',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        /\.padding\(\{\s*left:\s*14,\s*right:\s*8,\s*top:\s*4\s*\}\)/,
+        /\.padding\(\{\s*left:\s*14,\s*right:\s*8,\s*top:\s*7\s*\}\)/,
         '.padding({ left: 14, right: 12, top: 4 })'),
     },
     {

@@ -243,7 +243,7 @@ function judge(src, strings) {
     'WorkspacePicker 搜索框缺读屏名');
 
   // ---- O. ConversationPane（D10-01/03/09 + AR-07）----
-  need('O', /Image\(\$r\('app\.media\.sidebar_toggle'\)\)\.width\(16\)\.height\(16\)\.rotate\(\{ angle: 180 \}\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(src.conversation),
+  need('O', /Image\(\$r\('app\.media\.sidebar_toggle'\)\)\.width\(15\)\.height\(15\)\.rotate\(\{ angle: 180 \}\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(src.conversation),
     'D10-01 sidebar_toggle 缺 colorFilter');
   need('O', /composerButtonMaterial\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(src.conversation),
     'D10-03 沉浸发送材质未改 business_primary');
