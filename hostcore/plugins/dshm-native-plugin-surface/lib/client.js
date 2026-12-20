@@ -649,7 +649,25 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			visualPx(css.borderTopLeftRadius) >= 4 && visualPx(css.paddingLeft) >= 3;
 	}
 
-	function visualLeaf(node, css) {
+	function explicitControlHeight(el, css) {
+		if (el === null || el === undefined || typeof el.computedStyleMap !== 'function') return 0;
+		let raw = null;
+		try { raw = el.computedStyleMap().get('height'); } catch (error) { return 0; }
+		if (raw === null || raw === undefined || typeof raw.value !== 'number') return 0;
+		if (raw.unit !== 'px') return 0;
+		const value = raw.value;
+		if (!Number.isFinite(value) || value <= 0) return 0;
+		let height = value;
+		if (css.boxSizing === 'content-box') {
+			height += visualPx(css.paddingTop) + visualPx(css.paddingBottom)
+				+ visualPx(css.borderTopWidth) + visualPx(css.borderBottomWidth);
+		} else if (css.boxSizing !== 'border-box') {
+			return 0;
+		}
+		return Math.max(20, Math.min(64, Math.round(height)));
+	}
+
+	function visualLeaf(node, css, el) {
 		const size = visualPx(css.fontSize, 22);
 		if (size < 10) return;
 		const visual = node.visual || {};
@@ -662,8 +680,11 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		if (kind === 'button' || kind === 'link' || kind === 'select' || kind === 'text-input' || kind === 'textarea') {
 			const line = visualPx(css.lineHeight, 64) || Math.round(size * 1.25);
 			// A multiline editor uses the native three-line height when no safe intrinsic height is available.
-			if (kind !== 'textarea') visual.height = Math.max(20, Math.min(64, line + visualPx(css.paddingTop) + visualPx(css.paddingBottom)
-				+ visualPx(css.borderTopWidth) + visualPx(css.borderBottomWidth)));
+			if (kind !== 'textarea') {
+				const explicit = kind === 'button' || kind === 'link' ? explicitControlHeight(el, css) : 0;
+				visual.height = explicit > 0 ? explicit : Math.max(20, Math.min(64, line + visualPx(css.paddingTop) + visualPx(css.paddingBottom)
+					+ visualPx(css.borderTopWidth) + visualPx(css.borderBottomWidth)));
+			}
 			visual.radius = visualPx(css.borderTopLeftRadius, 24);
 			visual.pad = visualPx(css.paddingLeft, 24);
 			if (kind === 'link' || kind === 'button') {
@@ -1506,7 +1527,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (typeof textOverride === 'string' && textOverride.length > 0 && node.text === undefined && node.label === undefined) {
 					node.text = textOverride;
 				}
-				if (styles && styles.get(el)) visualLeaf(node, styles.get(el));
+				if (styles && styles.get(el)) visualLeaf(node, styles.get(el), el);
 				nodes.push(node);
 				if (kind === 'unsupported' || node.kind === 'unsupported') unsupportedCount += 1;
 				if (el !== null && el !== undefined && typeof el === 'object') {

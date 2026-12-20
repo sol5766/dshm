@@ -169,7 +169,7 @@ function createFakeEnv() {
   const timerQueue = new Map();
   const observers = [];
   const styleTargets = new Set();
-  const counters = { styleReads: 0, geometryReads: 0, consoleLogs: 0, storageReads: 0, networkCalls: 0, passwordValueReads: 0 };
+  const counters = { styleReads: 0, geometryReads: 0, cssHeightReads: 0, consoleLogs: 0, storageReads: 0, networkCalls: 0, passwordValueReads: 0 };
   let nextId = 1;
   let rootRef = null;
 
@@ -517,11 +517,19 @@ function createFakeEnv() {
   function getComputedStyle(el) {
     counters.styleReads++;
     styleTargets.add(el);
-    return {
-      ...el.style,
-      display: el && el.style && el.style.display ? el.style.display : 'block',
-      visibility: el.computedVisibility ?? el.style.visibility ?? 'visible'
+    const own = el && el.style && typeof el.style === 'object' ? el.style : {};
+    const style = {
+      ...own,
+      display: own.display ? own.display : 'block',
+      visibility: el.computedVisibility ?? own.visibility ?? 'visible'
     };
+    if (Object.prototype.hasOwnProperty.call(own, 'height')) {
+      Object.defineProperty(style, 'height', {
+        configurable: true, enumerable: true,
+        get() { counters.cssHeightReads += 1; return own.height; }
+      });
+    }
+    return style;
   }
 
   const win = {
@@ -1751,6 +1759,56 @@ function testActionVisibility(compatSrc, core) {
   }
 }
 
+function testControlHeights(compatSrc, core, problems) {
+  const fail = (msg) => problems.push('[HEIGHT] ' + msg);
+  const api = loadCompatModule(compatSrc);
+  const env = createFakeEnv();
+  const { el } = env;
+  const base = {
+    fontSize: '12px', fontWeight: '600', lineHeight: '19px', paddingTop: '6px', paddingBottom: '6px',
+    borderTopWidth: '1px', borderBottomWidth: '1px', paddingLeft: '13px', borderTopLeftRadius: '8px',
+    height: '999px'
+  };
+  const mapOf = (height) => () => ({ get(name) { return name === 'height' ? height : undefined; } });
+  const cases = [
+    ['Md', 'button', 'button', {}, { boxSizing: 'border-box' }, mapOf({ unit: 'px', value: 36 }), 36],
+    ['Sm', 'a', 'link', { href: '#sm' }, { boxSizing: 'border-box' }, mapOf({ unit: 'px', value: 28 }), 28],
+    ['ContentBox', 'button', 'button', {}, { boxSizing: 'content-box' }, mapOf({ unit: 'px', value: 36 }), 50],
+    ['MinClamp', 'button', 'button', {}, { boxSizing: 'border-box' }, mapOf({ unit: 'px', value: 4 }), 20],
+    ['MaxClamp', 'a', 'link', { href: '#max' }, { boxSizing: 'border-box' }, mapOf({ unit: 'px', value: 120 }), 64],
+    ['Auto', 'button', 'button', {}, { boxSizing: 'border-box' }, mapOf({ value: 'auto' }), 33],
+    ['ThrowMap', 'button', 'button', {}, { boxSizing: 'border-box' }, () => { throw new Error('no typed om'); }, 33],
+    ['ThrowGet', 'button', 'button', {}, { boxSizing: 'border-box' }, () => ({ get() { throw new Error('no height'); } }), 33],
+    ['NonPx', 'a', 'link', { href: '#em' }, { boxSizing: 'border-box' }, mapOf({ unit: 'em', value: 36 }), 33],
+    ['Missing', 'button', 'button', {}, { boxSizing: 'border-box' }, null, 33]
+  ];
+  const children = cases.map(([label, tag, , attrs, style, map]) => {
+    const node = el(tag, tag === 'button' ? { type: 'button', ...attrs } : attrs, [label]);
+    node.style = { ...base, ...style };
+    if (map !== null) node.computedStyleMap = map;
+    return node;
+  });
+  env.setRoot(el('div', {}, children));
+  const ui = env.makeUi(api, true);
+  const meta = ui.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true });
+  const message = env.pushed.find((msg) => msg && msg.type === 'tree') || null;
+  if (meta.status !== 'ready' || message === null) {
+    fail(`页面应 ready 并推送树，实际 ${meta.status}/${meta.reason}`);
+    return;
+  }
+  for (const [label, , kind, , , , expected] of cases) {
+    const node = byLabel(message.nodes, label, kind);
+    const got = node && node.visual && node.visual.height;
+    if (got !== expected) fail(`${label} height=${got} 期望 ${expected}`);
+  }
+  if (env.counters.cssHeightReads !== 0) fail(`读取 css.height ${env.counters.cssHeightReads} 次`);
+  if (env.counters.geometryReads !== 0) fail(`新增 geometryReads=${env.counters.geometryReads}`);
+  if (env.counters.styleReads !== env.styleTargets.size) {
+    fail(`styleReads=${env.counters.styleReads} 与 targets=${env.styleTargets.size} 不等`);
+  }
+  ui.dispose();
+}
+
 function validate(src) {
   const problems = [];
   try {
@@ -1758,6 +1816,7 @@ function validate(src) {
     const core = loadCore(src.coordinator, src.protocol);
     testHooksFixture(src.compatUi, core, problems);
     try { testNativeLayout(src.compatUi, core); } catch (error) { problems.push('[LAYOUT] ' + error.stack); }
+    testControlHeights(src.compatUi, core, problems);
     try { testActionVisibility(src.compatUi, core); } catch (error) { problems.push('[VISIBILITY] ' + error.stack); }
     testRange(src.compatUi, core, problems);
     testSidebarFixture(src.compatUi, core, problems);
@@ -1817,10 +1876,10 @@ const SELF_TEST_ARMS = [
     ['layout-unpaired-select', 'compatUi', "['select', 'text-input'].includes(item.kind)", "['text-input'].includes(item.kind)"],
     ['layout-leaks-css', 'compatUi', 'node.visual = visual;', 'visual.css = css.cssText; node.visual = visual;'],
     ['layout-ink-injection', 'protocol', 'COMPAT_VISUAL_TONES.indexOf(tone) >= 0', 'true'],
-    ['layout-extra-geometry', 'compatUi', 'visualLeaf(node, styles.get(el));',
-      '{ el.getBoundingClientRect(); visualLeaf(node, styles.get(el)); }'],
-    ['layout-extra-style-read', 'compatUi', 'visualLeaf(node, styles.get(el));',
-      'visualLeaf(node, computedStyleFn(el));'],
+    ['layout-extra-geometry', 'compatUi', 'visualLeaf(node, styles.get(el), el);',
+      '{ el.getBoundingClientRect(); visualLeaf(node, styles.get(el), el); }'],
+    ['layout-extra-style-read', 'compatUi', 'visualLeaf(node, styles.get(el), el);',
+      'visualLeaf(node, computedStyleFn(el), el);'],
     ['layout-missing-control-identity', 'compatUi', "+ kind + ':' + instanceOf(el)", "+ kind + ':' + key"],
     ['layout-missing-root-identity', 'compatUi', "instanceOf(root) + ':' + kind", "0 + ':' + kind"],
     ['layout-unstable-value-update', 'compatUi', 'if (!instances.has(el)) instances.set(el, ++nextInstance);',

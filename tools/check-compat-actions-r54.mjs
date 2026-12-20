@@ -1281,9 +1281,10 @@ function testVisualHints(source, protocol) {
   update('button', primary, ['disabled']);
   view.ButtonContent();
   assert.equal(attrs.backgroundColor, 'app.color.desktop_state_business_primary');
-  assert.equal(attrs.opacity, 0.5);
+  assert.equal(attrs.opacity, 0.4);
   assert.equal(attrs.enabled, false);
   update('button', { tone: 'ghost' });
+  attrs.onHover(true);
   attrs.onTouch({ type: 1 });
   view.ButtonContent();
   assert.equal(attrs.backgroundColor, 'app.color.desktop_surface_active');
@@ -1304,6 +1305,63 @@ function testVisualHints(source, protocol) {
   view.LinkContent();
   assert.equal(slot.visual, undefined);
   assert.deepEqual([attrs.height, attrs.fontSize, attrs.padding.left, attrs.borderRadius], [28, 12, 10, 8]);
+  // Replay real slot updates: ghost hover and press must survive equivalent refreshes but clear on state loss.
+  const hoverInk = 'app.color.desktop_surface_label_primary';
+  const idleInk = 'app.color.desktop_surface_label_secondary';
+  const activeFill = 'app.color.desktop_surface_active';
+  const render = kind => { if (kind === 'link') { view.LinkContent(); } else { view.ButtonContent(); } };
+  const press = kind => { render(kind); attrs.onHover(true); attrs.onTouch({ type: 1 }); render(kind); };
+  for (const kind of ['button', 'link']) {
+    update(kind, { tone: 'ghost' });
+    render(kind);
+    attrs.onHover(true);
+    render(kind);
+    assert.equal(attrs.fontColor, hoverInk, 'ghost ' + kind + ' hover ink');
+    attrs.onTouch({ type: 1 });
+    render(kind);
+    assert.equal(attrs.backgroundColor, activeFill, 'ghost ' + kind + ' press fill');
+    update(kind, { tone: 'ghost' });
+    render(kind);
+    assert.equal(attrs.backgroundColor, activeFill, 'ghost ' + kind + ' keeps press on equivalent update');
+    assert.equal(attrs.fontColor, hoverInk);
+    assert.equal(slot.hoveredControl, kind);
+    assert.equal(slot.linkPressed, true);
+    for (const flag of ['disabled', 'readOnly', 'loading']) {
+      press(kind);
+      assert.equal(attrs.backgroundColor, activeFill);
+      update(kind, { tone: 'ghost' }, [flag]);
+      assert.equal(slot.hoveredControl, '');
+      assert.equal(slot.linkPressed, false);
+      if (flag === 'disabled') {
+        render(kind);
+        assert.equal(attrs.enabled, false, 'ghost ' + kind + ' disabled must disable');
+        assert.equal(attrs.opacity, 0.4, 'ghost ' + kind + ' disabled opacity');
+      }
+      update(kind, { tone: 'ghost' });
+      render(kind);
+      assert.equal(attrs.backgroundColor, 'clear', flag + ' restore must not revive hover or press');
+      assert.equal(attrs.fontColor, idleInk, flag + ' restore must restore ghost ink');
+    }
+    const other = kind === 'button' ? 'link' : 'button';
+    press(kind);
+    update(other, { tone: 'ghost' });
+    assert.equal(slot.hoveredControl, '', kind + ' to ' + other + ' must clear hover');
+    assert.equal(slot.linkPressed, false, kind + ' to ' + other + ' must clear press');
+    render(other);
+    assert.equal(attrs.backgroundColor, 'clear');
+    assert.equal(attrs.fontColor, idleInk);
+  }
+  update('button', { tone: 'ghost' });
+  press('button');
+  update('button', { tone: 'filled' });
+  assert.equal(slot.hoveredControl, '', 'tone change must clear hover');
+  assert.equal(slot.linkPressed, false, 'tone change must clear press');
+  render('button');
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_surface_layer3');
+  update('button', { tone: 'ghost' });
+  render('button');
+  assert.equal(attrs.backgroundColor, 'clear', 'tone change must not revive ghost hover or press');
+  assert.equal(attrs.fontColor, idleInk);
 }
 
 function testControlStates(source) {
@@ -2129,7 +2187,7 @@ const SELF_TEST_ARMS = [
     s.view = s.view.replace('this.StackedField()', 'this.FieldContent()');
   }],
   ['disabled-hover', '[POINTER]', s => {
-    s.view = s.view.replace('enabled && this.hoveredControl === control', 'this.hoveredControl === control');
+    s.view = s.view.replace('enabled && this.slot.hoveredControl === control', 'this.slot.hoveredControl === control');
   }],
   ['link-pressed', '[POINTER]', s => {
     s.view = s.view.replaceAll('desktop_surface_active', 'desktop_surface_hover');

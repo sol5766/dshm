@@ -77,6 +77,9 @@ export class CompatNodeSlot {
   cardFirst: boolean = false;
   cardLast: boolean = false;
   cardId: string = '';
+  /** 本地交互态（仅渲染本地 hover/按压，不属于协议）。 */
+  hoveredControl: string = '';
+  linkPressed: boolean = false;
 
   inlineItem(): boolean {
     if (this.visual?.row === undefined) { return false; }
@@ -104,6 +107,20 @@ export class CompatNodeSlot {
   /** 用新的渲染行原地更新槽位（只赋值发生变化的字段，减少无谓重绘）。 */
   applyRow(row: CompatRenderRow): void {
     const node: CompatNode = row.node;
+    const nextAction: string = compatDefaultAction(node);
+    const nextDisabled: boolean = compatNodeHasState(node, 'disabled');
+    const nextReadOnly: boolean = compatNodeHasState(node, 'readOnly');
+    const nextLoading: boolean = compatNodeHasState(node, 'loading');
+    if (this.hoveredControl !== '' || this.linkPressed) {
+      const changed: boolean = this.id !== node.id || this.kind !== node.kind ||
+        this.control !== row.control || this.action !== nextAction ||
+        this.visual?.tone !== node.visual?.tone ||
+        nextDisabled || nextReadOnly || nextLoading;
+      if (changed) {
+        if (this.hoveredControl !== '') { this.hoveredControl = ''; }
+        if (this.linkPressed) { this.linkPressed = false; }
+      }
+    }
     if (this.id !== node.id) { this.id = node.id; }
     if (this.parentId !== node.parentId) { this.parentId = node.parentId; }
     if (this.kind !== node.kind) { this.kind = node.kind; }
@@ -129,10 +146,7 @@ export class CompatNodeSlot {
     }
     const nextPlaceholder: string = node.placeholder ?? '';
     if (this.placeholder !== nextPlaceholder) { this.placeholder = nextPlaceholder; }
-    const nextDisabled: boolean = compatNodeHasState(node, 'disabled');
-    const nextReadOnly: boolean = compatNodeHasState(node, 'readOnly');
     const nextInvalid: boolean = compatNodeHasState(node, 'invalid');
-    const nextLoading: boolean = compatNodeHasState(node, 'loading');
     const nextRequired: boolean = compatNodeHasState(node, 'required');
     if (this.disabled !== nextDisabled) { this.disabled = nextDisabled; }
     if (this.readOnly !== nextReadOnly) { this.readOnly = nextReadOnly; }
@@ -142,7 +156,6 @@ export class CompatNodeSlot {
     if (!compatSameVisual(this.visual, node.visual)) { this.visual = node.visual; }
     const nextSemantic: string = node.semantic ?? 'secondary';
     if (this.semantic !== nextSemantic) { this.semantic = nextSemantic; }
-    const nextAction: string = compatDefaultAction(node);
     if (this.action !== nextAction) { this.action = nextAction; }
     const nextSecret: boolean = node.secret === true;
     if (this.secret !== nextSecret) { this.secret = nextSecret; }
@@ -217,8 +230,6 @@ export struct CompatNodeView {
   private pendingRevision: number = -1;
   private sliderDraft: number = 0;
   @State private focused: boolean = false;
-  @State private hoveredControl: string = '';
-  @State private linkPressed: boolean = false;
   /** 下拉触发器实测宽度（vp），仅变化时更新，供菜单选项按实际宽度展开。 */
   @State private selectWidth: number = 0;
 
@@ -333,7 +344,7 @@ export struct CompatNodeView {
 
   private onLinkTouch(type: TouchType): void {
     if (type !== TouchType.Move) {
-      this.linkPressed = type === TouchType.Down && this.slot.isEditable();
+      this.slot.linkPressed = type === TouchType.Down && this.slot.isEditable();
     }
   }
 
@@ -389,7 +400,8 @@ export struct CompatNodeView {
   }
 
   private buttonFontColor(): ResourceColor {
-    if (this.slot.visual?.tone === 'ghost' && this.slot.isEditable() && this.hoveredControl === 'button') {
+    if (this.slot.visual?.tone === 'ghost' && this.slot.isEditable() &&
+      (this.slot.hoveredControl === 'button' || this.slot.hoveredControl === 'link')) {
       return $r('app.color.desktop_surface_label_primary');
     }
     if (this.slot.visual?.tone === 'primary') {
@@ -410,17 +422,17 @@ export struct CompatNodeView {
 
   private hoverControl(control: string, inside: boolean): void {
     if (inside && this.slot.isEditable()) {
-      this.hoveredControl = control;
-    } else if (this.hoveredControl === control) {
-      this.hoveredControl = '';
-      this.linkPressed = false;
+      this.slot.hoveredControl = control;
+    } else if (this.slot.hoveredControl === control) {
+      this.slot.hoveredControl = '';
+      this.slot.linkPressed = false;
     }
   }
 
   // Button.module.css 和 WebSearchCard.module.css 使用各自的悬停底色。仅 ghost 有独立按下态。
   private controlFill(control: string): ResourceColor {
     const enabled: boolean = this.slot.isEditable();
-    const hover: boolean = enabled && this.hoveredControl === control;
+    const hover: boolean = enabled && this.slot.hoveredControl === control;
     const tone: string | undefined = this.slot.visual?.tone;
     if ((control === 'button' || control === 'link') && tone !== undefined) {
       if (tone === 'primary') {
@@ -433,12 +445,12 @@ export struct CompatNodeView {
       if (tone === 'badge') {
         return hover ? $r('app.color.desktop_surface_hover_solid') : $r('app.color.desktop_surface_active');
       }
-      if (tone === 'ghost' && enabled && this.linkPressed) { return $r('app.color.desktop_surface_active'); }
+      if (tone === 'ghost' && enabled && this.slot.linkPressed) { return $r('app.color.desktop_surface_active'); }
     }
     if (control === 'button' && this.slot.semantic === 'primary') {
       return hover ? $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill');
     }
-    if (control === 'link' && enabled && this.linkPressed) {
+    if (control === 'link' && enabled && this.slot.linkPressed) {
       return $r('app.color.desktop_surface_active');
     }
     if (hover) {
@@ -452,7 +464,7 @@ export struct CompatNodeView {
     if (tone === 'primary' || tone === 'brand' || tone === 'ghost' || tone === 'badge') {
       return Color.Transparent;
     }
-    if (tone === 'filled' && this.hoveredControl === 'button' && this.slot.isEditable()) {
+    if (tone === 'filled' && this.slot.hoveredControl === 'button' && this.slot.isEditable()) {
       return $r('app.color.desktop_state_business_primary');
     }
     if (tone === 'danger') { return $r('app.color.desktop_state_error_primary'); }
@@ -529,8 +541,8 @@ export struct CompatNodeView {
     .accessibilityGroup(true)
     .accessibilityText(this.slot.a11yLabel())
     .onDisAppear((): void => {
-      this.hoveredControl = '';
-      this.linkPressed = false;
+      this.slot.hoveredControl = '';
+      this.slot.linkPressed = false;
     })
   }
 
@@ -831,7 +843,7 @@ export struct CompatNodeView {
       .padding(this.visualPadding(14))
       .borderRadius(this.visualRadius(Radius.M))
       .enabled(this.slot.isEditable())
-      .opacity(this.slot.isEditable() ? 1 : (this.slot.visual === undefined ? 0.4 : 0.5))
+      .opacity(this.slot.isEditable() ? 1 : 0.4)
       .stateEffect(false).hoverEffect(HoverEffect.None)
       .onHover((inside: boolean): void => { this.hoverControl('button', inside); })
       .onTouch((event: TouchEvent): void => {
@@ -860,7 +872,7 @@ export struct CompatNodeView {
       .backgroundColor(this.controlFill('link'))
       .borderRadius(this.visualRadius(Radius.S))
       .enabled(this.slot.isEditable())
-      .opacity(this.slot.isEditable() ? 1 : (this.slot.visual === undefined ? 0.4 : 0.5))
+      .opacity(this.slot.isEditable() ? 1 : 0.4)
       .stateEffect(false).hoverEffect(HoverEffect.None)
       .onHover((inside: boolean): void => { this.hoverControl('link', inside); })
       .onTouch((event: TouchEvent): void => { this.onLinkTouch(event.type); })
