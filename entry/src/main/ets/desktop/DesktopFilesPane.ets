@@ -345,7 +345,13 @@ export struct DesktopFilesPane {
   private delimitedTask?: taskpool.Task;
   private delimitedTimer: number = -1;
   private previewNeedsRefresh: boolean = false;
+  private previewRenderedVersion: string = '';
+  private previewWatchReady: boolean = false;
+  private previewVerifyPending: boolean = false;
   private cancelPreviewWatch?: () => void;
+  private previewWatchHost?: DesktopHostActions;
+  private previewWatchPath: string = '';
+  private previewWatchToken: number = 0;
   private releasePreviewRefresh?: () => void;
 
   aboutToAppear(): void {
@@ -433,6 +439,7 @@ export struct DesktopFilesPane {
   }
 
   private watchNavigator(): void {
+    this.syncPreviewWatch();
     const link = this.navigatorLink;
     const book = this.navigatorBook;
     if (!this.active || !this.shown || link === undefined || !link.owner || !link.sessionId || book === undefined) {
@@ -635,9 +642,8 @@ export struct DesktopFilesPane {
     if (!this.shown) { this.closePreviewPathHint(); }
     this.watchNavigator();
     this.fileOpenOriginChanged();
-    if (this.shown && this.active && this.previewNeedsRefresh && this.selected !== undefined) {
-      this.loadPreview(this.selected, this.previewOffset);
-    }
+    if (!this.active || !this.shown) { return; }
+    this.verifyPreviewAfterShow();
   }
 
   private queueSearch(value: string, force: boolean = false): void {
@@ -791,6 +797,136 @@ export struct DesktopFilesPane {
     return true;
   }
 
+  private stopPreviewWatch(): void {
+    this.previewWatchToken++;
+    this.previewWatchReady = false;
+    this.previewVerifyPending = false;
+    const cancel = this.cancelPreviewWatch;
+    this.cancelPreviewWatch = undefined;
+    this.previewWatchHost = undefined;
+    this.previewWatchPath = '';
+    cancel?.();
+  }
+
+  private previewWatchEnded(token: number, host: DesktopHostActions, path: string): void {
+    if (token !== this.previewWatchToken || this.previewWatchHost !== host || this.previewWatchPath !== path) { return; }
+    const pending = this.previewVerifyPending;
+    const row = this.selected;
+    const session = this.sessionId;
+    const revision = this.previewRevision;
+    const offset = this.previewOffset;
+    this.stopPreviewWatch();
+    if (!this.active || row === undefined || row.path !== path) { return; }
+    if (pending && this.shown && this.previewRenderedVersion !== '' && this.host === host) {
+      this.verifyPreviewVersion(host, session, row, path, this.previewWatchToken, revision, offset)
+        .catch((): void => {});
+      return;
+    }
+    this.previewNeedsRefresh = true;
+  }
+
+  private verifyPreviewAfterShow(): void {
+    const row = this.selected;
+    const host = this.host;
+    if (!this.active || !this.shown || row === undefined || host === undefined) { return; }
+    if (this.previewRenderedVersion === '') {
+      if (!this.previewLoading && (this.previewNeedsRefresh || this.cancelPreviewWatch === undefined)) {
+        this.previewNeedsRefresh = false;
+        this.loadPreview(row, this.previewOffset).catch((): void => {});
+      }
+      return;
+    }
+    if (!this.hasLoadedPreview()) { return; }
+    this.previewNeedsRefresh = false;
+    const token = this.previewWatchToken;
+    const path = row.path;
+    this.previewVerifyPending = true;
+    if (this.cancelPreviewWatch === undefined || this.previewWatchReady) {
+      this.runPendingPreviewCheck(token, host, path, row);
+    }
+  }
+
+  private runPendingPreviewCheck(token: number, host: DesktopHostActions, path: string,
+    row: DesktopFileNavigatorRow): void {
+    if (!this.previewVerifyPending) { return; }
+    this.previewVerifyPending = false;
+    if (!this.active || !this.shown || token !== this.previewWatchToken || this.host !== host ||
+      this.selected?.path !== path || this.sessionId.length === 0 ||
+      this.previewRenderedVersion === '') { return; }
+    const session = this.sessionId;
+    const revision = this.previewRevision;
+    this.verifyPreviewVersion(host, session, row, path, token, revision, this.previewOffset)
+      .catch((): void => {});
+  }
+
+  private async verifyPreviewVersion(host: DesktopHostActions, session: string,
+    row: DesktopFileNavigatorRow, path: string, token: number, revision: number,
+    offset: number): Promise<void> {
+    const result = await host.call('workspaceFiles/stat', {
+      'workspaceFileScopeId': session, 'path': path
+    }).catch((): undefined => undefined);
+    if (!this.active || !this.shown || token !== this.previewWatchToken || this.host !== host ||
+      this.sessionId !== session || this.selected?.path !== path || row.path !== path ||
+      revision !== this.previewRevision) { return; }
+    let version: string = '';
+    if (result !== undefined && result.ok) { version = getString(result.value, 'version') ?? ''; }
+    if (result !== undefined && result.ok && version !== '' && version === this.previewRenderedVersion) { return; }
+    const current = this.selected;
+    if (current === undefined || current.path !== path) { return; }
+    this.previewNeedsRefresh = false;
+    this.loadPreview(current, offset).catch((): void => {});
+  }
+
+  private syncPreviewWatch(): void {
+    const row = this.selected;
+    const host = this.host;
+    if (!this.active || row === undefined || host === undefined) {
+      this.stopPreviewWatch();
+      return;
+    }
+    if (!this.shown && this.previewRenderedVersion !== '') {
+      this.stopPreviewWatch();
+      return;
+    }
+    if (this.cancelPreviewWatch !== undefined && this.previewWatchHost === host && this.previewWatchPath === row.path) {
+      return;
+    }
+    this.stopPreviewWatch();
+    const token = this.previewWatchToken;
+    const path = row.path;
+    this.previewWatchHost = host;
+    this.previewWatchPath = path;
+    this.previewWatchReady = false;
+    const stop = host.watch('workspaceFiles/changes', this.args(path), {
+      onItem: (value: Object): void => {
+        if (token !== this.previewWatchToken || this.host !== host || !this.active) { return; }
+        if (this.selected?.path !== path) { return; }
+        const kind = getString(value, 'kind') ?? '';
+        if (kind === 'ready' || getString(value, 'type') === 'ready') {
+          if (this.previewWatchHost !== host || this.previewWatchPath !== path) { return; }
+          this.previewWatchReady = true;
+          this.runPendingPreviewCheck(token, host, path, row);
+          return;
+        }
+        if (kind !== 'change') { return; }
+        if (!this.shown) { this.previewNeedsRefresh = true; return; }
+        this.previewNeedsRefresh = false;
+        this.loadPreview(row, this.previewOffset).catch((): void => {});
+      },
+      onError: (): void => { this.previewWatchEnded(token, host, path); },
+      onEnd: (): void => { this.previewWatchEnded(token, host, path); }
+    });
+    if (token !== this.previewWatchToken) {
+      stop?.();
+      return;
+    }
+    if (stop === undefined) {
+      this.stopPreviewWatch();
+      return;
+    }
+    this.cancelPreviewWatch = stop;
+  }
+
   private closePreview(): void {
     this.closePreviewPathHint();
     this.previewPathHovered = false;
@@ -799,8 +935,7 @@ export struct DesktopFilesPane {
     this.previewUnpreviewable = false;
     this.stopDelimitedTask();
     if (this.fileMenu?.target.key === 'preview') { this.cancelFileMenu(); }
-    this.cancelPreviewWatch?.();
-    this.cancelPreviewWatch = undefined;
+    this.stopPreviewWatch();
     this.previewRevision++;
     this.selected = undefined;
     this.previewTargetLine = 0;
@@ -813,6 +948,7 @@ export struct DesktopFilesPane {
     this.previewUri = '';
     this.previewPath = '';
     this.previewNeedsRefresh = false;
+    this.previewRenderedVersion = '';
     this.documentViewState = undefined;
     this.previewError = '';
     this.previewUnreachable = false;
@@ -876,16 +1012,7 @@ export struct DesktopFilesPane {
       const revision = this.previewRevision;
       loaded.then((): void => { this.finishFilledPreviewNavigation(navigation, revision); }).catch((): void => {});
     }
-    this.cancelPreviewWatch = this.host?.watch('workspaceFiles/changes', this.args(row.path), {
-      onItem: (value: Object): void => {
-        if (this.selected?.path === row.path && getString(value, 'kind') === 'change') {
-          if (this.shown) { this.loadPreview(row, this.previewOffset); }
-          else { this.previewNeedsRefresh = true; }
-        }
-      },
-      onError: (): void => {},
-      onEnd: (): void => {}
-    });
+    this.syncPreviewWatch();
   }
 
   private reloadPreview(): boolean {
@@ -896,7 +1023,7 @@ export struct DesktopFilesPane {
     return true;
   }
 
-  private async loadPreview(row: DesktopFileNavigatorRow, offset: number = 1): Promise<void> {
+  private async loadPreview(row: DesktopFileNavigatorRow, offset: number = 1, append: boolean = false): Promise<void> {
     const host = this.host;
     if (host === undefined) {
       return;
@@ -905,6 +1032,8 @@ export struct DesktopFilesPane {
     if (offset === 1) { this.previewEnded = false; }
     const revision = ++this.previewRevision;
     this.previewNeedsRefresh = false;
+    this.previewVerifyPending = false;
+    if (!append) { this.previewRenderedVersion = ''; }
     const visualAsset = pdfName(row.name) || imageName(row.name);
     this.previewLoading = !visualAsset || !this.previewPath;
     this.previewError = '';
@@ -944,9 +1073,11 @@ export struct DesktopFilesPane {
           // 资源打不开时只置标记，文案在 PreviewBody 里取资源（$r 跟随应用内语言偏好）。
           this.previewUnreachable = (pdfName(row.name) ? this.previewPath : this.previewUri) === '';
           this.previewError = '';
+          this.previewRenderedVersion = this.previewUnreachable ? '' : (getString(result.value, 'version') ?? '');
         } else {
           this.previewUnreachable = false;
           this.previewError = desktopHostProblem(result);
+          this.previewRenderedVersion = '';
         }
       }
       return;
@@ -969,6 +1100,7 @@ export struct DesktopFilesPane {
           return;
         }
         const projected = projectWorkspaceText(result.value, row.path, row.name, 0);
+        const version = getString(result.value, 'version') ?? '';
         /*
          * 续读：WebUI 的文本预览是**累计追加**（滚到底 append 下一页），原生原先整页替换、
          * 滚动位置回顶。这里在"同一文件 + 紧接着上一页 + 已有内容"三条同时成立时改成拼接；
@@ -977,6 +1109,11 @@ export struct DesktopFilesPane {
         const continues: boolean = offset > 1 && this.previewText.length > 0 &&
           this.preview !== undefined && this.preview.path === row.path &&
           offset === this.previewOffset + this.previewLines;
+        if (continues && version !== this.previewRenderedVersion) {
+          // 追加页版本已变化或缺失：绝不把混合内容标成新版本，整页重读一次。
+          this.loadPreview(row, 1).catch((): void => {});
+          return;
+        }
         if (continues) {
           const separator: string = this.previewText.endsWith('\n') ? '' : '\n';
           this.previewText = this.previewText + separator + projected.text;
@@ -987,6 +1124,7 @@ export struct DesktopFilesPane {
           this.previewFirst = offset;
           this.previewOffset = offset;
           this.previewLines = lines;
+          this.previewRenderedVersion = version;
         }
         this.previewEnded = eof;
         this.preview = projected;
@@ -1003,6 +1141,7 @@ export struct DesktopFilesPane {
             limit: getNumber(parseJson(result.error?.details ?? ''), 'limit') };
         }
         this.preview = undefined;
+        this.previewRenderedVersion = '';
         this.previewUnpreviewable = desktopFilePreviewFailureRecourse(code) === 'open';
       }
     }
@@ -1019,7 +1158,7 @@ export struct DesktopFilesPane {
     const row = this.selected;
     if (!this.active || !this.shown || row === undefined || this.host === undefined || this.previewLoading) { return; }
     if (this.preview === undefined || this.previewEnded || this.previewLines < PREVIEW_LINES) { return; }
-    this.loadPreview(row, this.previewOffset + this.previewLines).catch((): void => {});
+    this.loadPreview(row, this.previewOffset + this.previewLines, true).catch((): void => {});
   }
 
   private markdownPreviewLinkScope(): string {
@@ -1079,10 +1218,12 @@ export struct DesktopFilesPane {
       const table = this.deserializeTable(getRecord(result, 'table'));
       this.delimitedTable = table;
       this.delimitedProblem = table === undefined ? getString(result, 'problem') || 'invalid' : '';
+      this.previewRenderedVersion = table === undefined ? '' : (getString(metadata, 'version') ?? '');
       this.previewAssetVersion++;
     } catch (_) {
       if (this.delimitedTask !== task || !this.active || revision !== this.previewRevision) { return; }
       this.delimitedProblem = 'invalid';
+      this.previewRenderedVersion = '';
     } finally {
       if (this.delimitedTask === task) {
         this.delimitedTask = undefined;
@@ -1127,6 +1268,10 @@ export struct DesktopFilesPane {
       .catch((): undefined => undefined);
     if (!this.active || revision !== this.previewRevision) { return; }
     this.workbook = response?.ok ? readDesktopWorkbook(response.value) : undefined;
+    this.previewRenderedVersion = '';
+    if (response !== undefined && response.ok && this.workbook !== undefined) {
+      this.previewRenderedVersion = getString(response.value, 'version') ?? '';
+    }
     switch (response?.error?.code) {
       case 'spreadsheet/too-large':
       case 'workspace-file/too-large': this.delimitedProblem = 'tooLarge'; break;
@@ -1143,6 +1288,7 @@ export struct DesktopFilesPane {
     try { file = await readDesktopHtmlFile(host, this.sessionId, path, DESKTOP_HTML_PACKAGE_BYTES); } catch (_) {}
     if (!this.active || revision !== this.previewRevision) { return; }
     this.htmlFile = file;
+    this.previewRenderedVersion = file?.version ?? '';
     this.previewAssetVersion++;
     this.previewLoading = false;
   }
@@ -1153,7 +1299,9 @@ export struct DesktopFilesPane {
     this.sourceHtml = !this.sourceHtml;
     this.htmlFile = undefined;
     this.preview = undefined;
-    this.loadPreview(selected);
+    this.previewRenderedVersion = '';
+    this.previewNeedsRefresh = false;
+    this.loadPreview(selected).catch((): void => {});
   }
 
   private invalidateFileOpen(): void {
@@ -2117,7 +2265,7 @@ export struct DesktopFilesPane {
         .enabled(this.preview?.truncated === true && this.previewLines > 0).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
           const row = this.selected;
           if (row !== undefined) {
-            this.loadPreview(row, this.previewOffset + this.previewLines);
+            this.loadPreview(row, this.previewOffset + this.previewLines, true);
           }
         }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
     }

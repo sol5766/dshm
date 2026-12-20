@@ -38,6 +38,7 @@ export const FILES = {
   filesPane: 'entry/src/main/ets/desktop/DesktopFilesPane.ets',
   documentMarkdown: 'entry/src/main/ets/desktop/DesktopDocumentMarkdown.ets',
   delimitedPreview: 'entry/src/main/ets/desktop/DesktopDelimitedPreview.ets',
+  fileCodePreview: 'entry/src/main/ets/desktop/DesktopFileCodePreview.ets',
   baseColor: 'entry/src/main/resources/base/element/color.json',
   darkColor: 'entry/src/main/resources/dark/element/color.json',
 };
@@ -87,11 +88,13 @@ export function judge(sources) {
   const pane = sources.filesPane ?? '';
   const markdown = sources.documentMarkdown ?? '';
   const delimited = sources.delimitedPreview ?? '';
+  const fileCode = sources.fileCodePreview ?? '';
 
   if (!workspace) problems.push('✗ 缺少 ' + FILES.workspace);
   if (!pane) problems.push('✗ 缺少 ' + FILES.filesPane);
   if (!markdown) problems.push('✗ 缺少 ' + FILES.documentMarkdown);
   if (!delimited) problems.push('✗ 缺少 ' + FILES.delimitedPreview);
+  if (!fileCode) problems.push('✗ 缺少 ' + FILES.fileCodePreview);
 
   // ---- 一、字号三档：Workspace → DesktopFilesPane → DesktopDocumentMarkdown → MarkdownRenderer ----
   const paneCall = sliceRegion(workspace, 'DesktopFilesPane({ host: this.data?.actions,',
@@ -237,6 +240,37 @@ export function judge(sources) {
     }
   }
 
+  // ---- 四、DesktopFileCodePreview Toolbar：语言标签 / 工具栏几何 / 复制钮 hover（SourceBody.module.css .toolbar/.language/.action） ----
+  const codeToolbar = sliceRegion(fileCode, 'private Toolbar()', 'private SourceLines(');
+  if (!codeToolbar) {
+    problems.push('✗ 找不到 DesktopFileCodePreview.Toolbar');
+  } else {
+    expect(problems, 'DesktopFileCodePreview Toolbar language', codeToolbar,
+      /Text\(this\.language\)\.key\('desktopFileCodeLanguage'\)\.fontSize\(Fs\.MICRO\)\.lineHeight\(18\)\s*\n?\s*\.fontFamily\(this\.codeFamily\)\.wordBreak\(WordBreak\.BREAK_WORD\)/,
+      '语言标签应取 Fs.MICRO / lineHeight(18) / codeFamily / BREAK_WORD（SourceBody.module.css .language）');
+    expect(problems, 'DesktopFileCodePreview Toolbar', codeToolbar,
+      /Row\(\{ space: 12 \}\) \{\s*\n?\s*Text\(this\.language\)/,
+      '工具栏 Row 应为 space: 12（SourceBody.module.css .toolbar）');
+    expect(problems, 'DesktopFileCodePreview Toolbar', codeToolbar,
+      /\.width\('100%'\)\.padding\(\{ left: 22, right: 18, top: 10, bottom: 8 \}\)/,
+      '工具栏 padding 应为 left 22 / right 18 / top 10 / bottom 8（SourceBody.module.css .toolbar）');
+    expect(problems, 'DesktopFileCodePreview Toolbar copy', codeToolbar,
+      /\.width\(24\)\.height\(24\)\.padding\(0\)\.borderRadius\(Radius\.S\)/,
+      '复制钮应为 24×24、padding 0、Radius.S（SourceBody.module.css .action）');
+    expect(problems, 'DesktopFileCodePreview Toolbar copy', codeToolbar,
+      /\.colorFilter\(\$r\('sys\.color\.font_secondary'\)\)/,
+      '复制钮图标色应稳定取 font_secondary');
+    expect(problems, 'DesktopFileCodePreview Toolbar copy', codeToolbar,
+      /\.backgroundColor\(this\.copyHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
+      '复制钮 hover 底应取 desktop_surface_hover（否则 Transparent）');
+    expect(problems, 'DesktopFileCodePreview Toolbar copy', codeToolbar,
+      /\.onHover\(\(hovered: boolean\): void => \{ this\.copyHovered = hovered; \}\)\s*\n?\s*\.hoverEffect\(HoverEffect\.None\)/,
+      '复制钮应 set copyHovered 并显式 hoverEffect(HoverEffect.None)');
+  }
+  expect(problems, 'DesktopFileCodePreview hover reset', fileCode,
+    /if \(!this\.shown\) \{ this\.copyHovered = false; return; \}/,
+    '隐藏预览时应复位 copyHovered（避免再显示时残留 hover 底）');
+
   const base = colorMap(sources.baseColor, problems, FILES.baseColor);
   const dark = colorMap(sources.darkColor, problems, FILES.darkColor);
   for (const [tier, map] of [['base', base], ['dark', dark]]) {
@@ -342,6 +376,15 @@ export function selfTest(sources) {
       baseColor: setColor(sources.baseColor, 'desktop_state_success_primary', '#4ED17E') })],
     ['success 暗档令牌值错误', () => ({ ...sources,
       darkColor: setColor(sources.darkColor, 'desktop_state_success_primary', '#4ED17E') })],
+    ['代码预览语言标签回退 Fs.COMPACT', () => mutate(sources, 'fileCodePreview',
+      'fontSize(Fs.MICRO).lineHeight(18)',
+      'fontSize(Fs.COMPACT).lineHeight(18)')],
+    ['代码预览工具栏 padding 漂移', () => mutate(sources, 'fileCodePreview',
+      "}.width('100%').padding({ left: 22, right: 18, top: 10, bottom: 8 })",
+      "}.width('100%').padding({ left: 16, right: 18, top: 10, bottom: 8 })")],
+    ['代码预览隐藏时丢失 copyHovered 复位', () => mutate(sources, 'fileCodePreview',
+      'if (!this.shown) { this.copyHovered = false; return; }',
+      'if (!this.shown) { return; }')],
   ];
 
   const failures = [];

@@ -67,7 +67,7 @@ export struct DesktopFileCodePreview {
   @Prop @Watch('refresh') ownerKey: string = '';
   @Prop @Watch('refresh') shown: boolean = true;
   @Prop wrap: boolean = true;
-  @Prop codeFamily: string = 'monospace';
+  @Prop @Watch('refresh') codeFamily: string = 'monospace';
   /** 滚到列表末尾时通知宿主继续取下一页（WebUI TextPreview 的"滚到底自动续读"，本轮先做续读触发本身）。 */
   onReachEnd: () => void = (): void => {};
   /** 1-based source line to reveal; `targetToken` re-triggers the jump for a repeated request. */
@@ -79,6 +79,7 @@ export struct DesktopFileCodePreview {
 
   @State private copied: boolean = false;
   @State private copyFailed: boolean = false;
+  @State private copyHovered: boolean = false;
   @State private viewWidth: number = 0;
   @State private codeWidth: number = 0;
   @State private numberWidth: number = 22;
@@ -94,6 +95,10 @@ export struct DesktopFileCodePreview {
   private lastSource: string = '';
   private lastFirstLine: number = 0;
   private lastLanguage: string = '';
+  private lastOwnerKey: string = '';
+  private lastCodeFamily: string = '';
+  /** 当前这次渲染的着色已完成，或确认无可着色内容；取消/失败/隐藏时保持 false 以便重试。 */
+  private highlightSettled: boolean = false;
   private jumpTimer: number = -1;
   private markTimer: number = -1;
 
@@ -161,8 +166,15 @@ export struct DesktopFileCodePreview {
     clearTimeout(this.copyTimer);
     this.copied = false;
     this.copyFailed = false;
-    if (!this.shown) { return; }
+    if (!this.shown) { this.copyHovered = false; return; }
     const code = desktopFileCodeSource(this.source);
+    const dark = this.isDark();
+    if (this.highlightSettled && this.lastOwnerKey === this.ownerKey && this.lastSource === code &&
+      this.lastFirstLine === this.firstLine && this.lastLanguage === this.language &&
+      this.lastCodeFamily === this.codeFamily && this.darkCode === dark) {
+      return;
+    }
+    this.highlightSettled = false;
     const lines = code.split('\n');
     let longest = '';
     const rows = lines.map((line: string, index: number): DesktopFileCodeRow => {
@@ -175,7 +187,8 @@ export struct DesktopFileCodePreview {
     this.numberWidth = Math.max(2, String(this.firstLine + rows.length - 1).length) * 9;
     this.codeWidth = Math.ceil(ui.px2vp(measure.measureText({ textContent: longest,
       fontFamily: this.codeFamily, fontSize: CODE_SIZE }))) + this.numberWidth + 48;
-    const continuing: boolean = this.lastSource.length > 0 && this.lastFirstLine === this.firstLine &&
+    const continuing: boolean = this.lastOwnerKey === this.ownerKey && this.lastSource.length > 0 &&
+      this.lastFirstLine === this.firstLine &&
       this.lastLanguage === this.language && code.startsWith(this.lastSource);
     if (continuing) {
       this.data.append(rows.slice(this.lastSource.split('\n').length));
@@ -185,15 +198,22 @@ export struct DesktopFileCodePreview {
     this.lastSource = code;
     this.lastFirstLine = this.firstLine;
     this.lastLanguage = this.language;
-    this.darkCode = this.isDark();
+    this.lastOwnerKey = this.ownerKey;
+    this.lastCodeFamily = this.codeFamily;
+    this.darkCode = dark;
     const manager = ui.getHostContext()?.resourceManager;
-    if (manager === undefined || !code || !this.language) { return; }
+    if (!code || !this.language) {
+      this.highlightSettled = true;
+      return;
+    }
+    if (manager === undefined) { return; }
     const highlighter = this.highlighter ?? createDesktopMarkdownCodeHighlighter(
       (path: string): Promise<Uint8Array> => manager.getRawFileContent(path));
     this.highlighter = highlighter;
     highlighter.update(code, this.language).then((tokens: DesktopMarkdownCodeToken[][] | undefined): void => {
       if (this.mounted && this.shown && generation === this.generation && tokens !== undefined) {
         this.data.colors(tokens);
+        this.highlightSettled = true;
       }
     }).catch((): void => {});
   }
@@ -238,18 +258,24 @@ export struct DesktopFileCodePreview {
 
   @Builder
   private Toolbar() {
-    Row() {
-      // WebUI CodeCard `.action` 为 24×24、radius-sm = 8（CodeCard.module.css:56-64），不是 radius-xs。
-      Text(this.language).key('desktopFileCodeLanguage').fontSize(Fs.CAPTION)
+    // 基线：WebUI source/SourceBody.module.css `.toolbar`（padding 10 18 8 22、11/18 等宽语言标签）
+    // 与 `.action`（24×24、radius-sm、hover interactive-bg-hover）；颜色保留原生系统主题。
+    Row({ space: 12 }) {
+      Text(this.language).key('desktopFileCodeLanguage').fontSize(Fs.MICRO).lineHeight(18)
+        .fontFamily(this.codeFamily).wordBreak(WordBreak.BREAK_WORD)
         .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
           .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+          .colorFilter($r('sys.color.font_secondary'))
       }.key('desktopFileCodeCopy').width(24).height(24).padding(0).borderRadius(Radius.S)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.copyLabel())
-        .onClick((): void => { this.copyCode(); }).hoverEffect(HoverEffect.Auto)
-    }.width('100%').padding({ left: 16, right: 12, top: 2, bottom: 2 })
+        .backgroundColor(this.copyHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .onClick((): void => { this.copyCode(); })
+        .onHover((hovered: boolean): void => { this.copyHovered = hovered; })
+        .hoverEffect(HoverEffect.None)
+    }.width('100%').padding({ left: 22, right: 18, top: 10, bottom: 8 })
   }
 
   @Builder

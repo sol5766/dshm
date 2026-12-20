@@ -210,6 +210,21 @@ export function judge(files) {
     problems.push(`✗ 纯文本预览换行/不换行仍应各用单个 Text(this.preview.text)（当前 ${plainTexts} 处）`);
   }
 
+  // A hidden preview releases a versioned stream and compares before restarting the renderer.
+  const watch = sliceRegion(pane, 'private syncPreviewWatch()', 'private closePreview()');
+  const verify = sliceRegion(pane, 'private verifyPreviewAfterShow()', 'private syncPreviewWatch()');
+  expect(problems, 'preview watch', watch,
+    /!this\.shown && this\.previewRenderedVersion !== ''\) \{\s*this\.stopPreviewWatch\(\);\s*return;/,
+    '隐藏时仅解除已有版本的预览订阅');
+  expect(problems, 'preview watch', watch, /token !== this\.previewWatchToken/,
+    '丢弃旧订阅的回调');
+  expect(problems, 'preview version', verify,
+    /this\.cancelPreviewWatch === undefined \|\| this\.previewWatchReady/,
+    '等文件变化订阅就绪或不可用后对照版本');
+  expect(problems, 'preview version', verify,
+    /version === this\.previewRenderedVersion\) \{ return; \}/,
+    '文件版本未变时保持当前预览，不重读文件');
+
   return problems;
 }
 
@@ -227,6 +242,12 @@ function runMain() {
 
 /* 变异体：每个都必须让 judge 判红（缺项 / 旧实现 / 行为回退）。 */
 const MUTANTS = [
+  ['隐藏时不释放已知版本的预览订阅',
+    (text) => text.replace("if (!this.shown && this.previewRenderedVersion !== '') {", 'if (false) {')],
+  ['重显时在订阅 ready 前过早检查版本',
+    (text) => text.replace('this.cancelPreviewWatch === undefined || this.previewWatchReady', 'true')],
+  ['重显时同一文件版本仍重读',
+    (text) => text.replace('version === this.previewRenderedVersion) { return; }', 'false) { return; }')],
   ['fileTarget 回退为每次新建对象',
     (t) => t.replace(`  private fileTarget(row: DesktopFileNavigatorRow): WorkspaceFileMenuTarget {
     const cached = this.fileTargetCache.get(row);

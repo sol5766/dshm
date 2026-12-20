@@ -799,3 +799,10 @@
 - 真实 Edge Chromium 两同名表单隔离通过，input/change/click 各 1；隐藏、禁用、过期与 ARIA 回退通过。R51/R54/R57 相关定向门禁、ArkTS 5 文件零错误、单核心重打与校验通过。
 - phone、tablet、2in1 调试构建通过，三份 HSP 所带核心校验和一致。tablet QA 覆盖安装并冷启，原生工作台与现有会话正常。未测试真机单选、物理旋转及 PC 发布 Profile。证据在 dist/acceptance/20261221-r175 的 browser-radio.log、r57-final-self.log 和 tablet-smoke.json。
 - 全量回放 762 项，初始 20 项失败。修正此前未跟随右坞改动的 R25 两处门禁，主跑与自检复验通过。余 18 项与 R170 基线退出码一致。证据见 compare-r170-final.json。
+
+## R176 文件预览隐显退订与代码预览着色去重（2026-12-21）
+
+- 版本已知的文件预览隐藏退订，重显等 watcher ready 后与 Host 版本对照，相同不读文件、不重建组件；旧 Host 无版本时保留 watcher，过期 host/session/path/revision 不生效，重显与临近 change 仅读一次。
+- 代码预览对已完成着色的相同文件隐显跳过重复测量与着色；语言、间距、复制 hover 对照 `source/SourceBody.module.css`，源内查找未实现。
+- 6 个 watcher VM、代码刷新 VM、ArkTS 2 文件无错误，两个预览专项门禁/自测、default 与 tablet 调试构建、产物校验通过。
+- 无真机截图、未安装，按要求跳过旋转和 PC 发布 Profile；证据为 `dist/acceptance/20261221-r176/` 下 watch-runtime.log、code-refresh.log。
