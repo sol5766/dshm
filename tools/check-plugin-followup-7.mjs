@@ -126,6 +126,9 @@ export function verifyAll(s) {
     !has(s.bundleComponents, "Text('').width(6).height(6).borderRadius(Radius.PILL).accessibilityLevel('no')"));
 
   // ---------- P2-5 组件行开关 busy/锁定/读屏名 ----------
+  const switchAt = s.bundleComponents.indexOf('DesktopPluginEntrySwitch({');
+  const switchCall = switchAt < 0 ? '' :
+    s.bundleComponents.slice(switchAt, s.bundleComponents.indexOf('})', switchAt) + 2);
   expect('P2-5-entry-switch',
     has(s.entrySwitch, '@Prop lockedReason: string = \'\';') &&
     has(s.entrySwitch, ".accessibilityText($r('app.string.desktop_plugin_component_toggle', this.title))") &&
@@ -133,12 +136,18 @@ export function verifyAll(s) {
     has(s.entrySwitch, '.enabled(this.togglable && this.lockedReason === \'\')') &&
     has(s.entrySwitch, 'this.lockedReason !== \'\'') &&
     !has(s.entrySwitch, '.enabled(this.togglable && !this.busy)') &&
+    has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.6 : 1)') &&
     !has(s.entrySwitch, 'desktop_plugin_list_toggle') &&
     has(s.bundleComponents, 'showToggle: boolean;') &&
     has(s.bundleComponents, 'if (this.row.showToggle) {') &&
-    has(s.bundleComponents, 'lockedReason: this.row.lockedReason,') &&
-    has(s.pane, "showToggle: bundle.enabled && component.entryId !== '' && live !== undefined") &&
-    has(s.pane, "lockedReason: live !== undefined && live.readOnlyReason !== '' ?") &&
+    has(switchCall, 'entryId: this.row.component.entryId,') &&
+    has(switchCall, 'title: this.row.component.title,') &&
+    has(switchCall, 'hostEnabled: this.row.enabled,') &&
+    has(switchCall, 'busy: this.busy,') &&
+    has(switchCall, 'lockedReason: this.row.lockedReason,') &&
+    has(s.pane, "const readOnly = live !== undefined && (live.readOnly || live.readOnlyReason !== '');") &&
+    has(s.pane, 'showToggle: bundle.enabled,') &&
+    has(s.pane, 'lockedReason: readOnly && live !== undefined ?') &&
     has(s.pane, "this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : ''"));
 
   // ---------- P2-6 「文件缺失」→「包不可用」 ----------
@@ -233,9 +242,23 @@ function selfTest() {
       "case 'active': return 'done';", "case 'active': return 'idle';"); }],
     ['P2-4-state-dot', (s) => { s.bundleComponents = s.bundleComponents.replace('this.StateDot()', "Text('x')"); }],
     ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace('.enabled(this.togglable && this.lockedReason === \'\')', '.enabled(this.togglable)'); }],
+    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace('.opacity(this.busy || this.inFlight ? 0.6 : 1)', '.opacity(1)'); }],
     ['P2-5-entry-switch', (s) => { s.bundleComponents = s.bundleComponents.replace('showToggle: boolean;', ''); }],
+    ['P2-5-entry-switch', (s) => { s.bundleComponents = s.bundleComponents.replace(
+      'entryId: this.row.component.entryId,', ''); }],
+    ['P2-5-entry-switch', (s) => { s.bundleComponents = s.bundleComponents.replace(
+      'hostEnabled: this.row.enabled,', 'hostEnabled: false,'); }],
+    ['P2-5-entry-switch', (s) => { s.bundleComponents = s.bundleComponents.replaceAll(
+      'busy: this.busy,', 'busy: false,'); }],
     ['P2-5-entry-switch', (s) => { s.pane = s.pane.replace(
-      "lockedReason: live !== undefined && live.readOnlyReason !== '' ?", "lockedReason: bundle.readOnlyReason !== '' ?"); }],
+      'showToggle: bundle.enabled,', "showToggle: bundle.enabled && component.entryId !== '' && live !== undefined,"); }],
+    ['P2-5-entry-switch', (s) => { s.pane = s.pane.replace(
+      "const readOnly = live !== undefined && (live.readOnly || live.readOnlyReason !== '');",
+      "const readOnly = live !== undefined && live.readOnlyReason !== '';"); }],
+    ['P2-5-entry-switch', (s) => { s.pane = s.pane.replace(
+      'lockedReason: readOnly && live !== undefined ?', "lockedReason: live !== undefined && live.readOnlyReason !== '' ?"); }],
+    ['P2-5-entry-switch', (s) => { s.pane = s.pane.replace(
+      "this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : ''", "''"); }],
     ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace(
       "desktop_plugin_component_toggle", "desktop_plugin_list_toggle"); }],
     ['P2-6-missing-files-copy', (s) => { s.base.desktop_plugin_list_missing_files = '文件缺失'; }],

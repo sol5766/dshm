@@ -28,6 +28,8 @@
     { "name": "desktop_surface_focus_ring", "value": "#FF4176E6" },
     { "name": "desktop_scrollbar_thumb", "value": "#FFE5E5E5" },
     { "name": "desktop_composer_submit_hover", "value": "#FF7AAAFF" },
-    { "name": "desktop_markdown_inline_code", "value": "#FFFAFAFA" }
+    { "name": "desktop_markdown_inline_code", "value": "#FFFAFAFA" },
+    { "name": "desktop_plugin_remove_border", "value": "#4DEC1313" },
+    { "name": "desktop_plugin_remove_hover", "value": "#14EC1313" }
   ]
 }

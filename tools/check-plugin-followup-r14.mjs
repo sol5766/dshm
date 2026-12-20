@@ -62,14 +62,31 @@ export function verifyAll(s) {
   const has = (text, needle) => text.includes(needle);
   const count = (text, needle) => text.split(needle).length - 1;
 
-  // ---------- R13-PL-01 组件行 readOnly 开关消失 / lockedReason ----------
+  // ---------- R13-PL-01 组件行开关始终显示 / 禁用 / 锁定原因 ----------
   expect('PL01-entry-switch',
     has(s.bundleComponents, 'showToggle: boolean;') &&
     has(s.bundleComponents, 'if (this.row.showToggle) {') &&
+    has(s.bundleComponents, 'private toggleAllowed(): boolean {') &&
+    has(s.bundleComponents, "return this.row.toggle && this.row.component.entryId !== '' && this.row.lockedReason === '';") &&
+    has(s.bundleComponents, 'private toggleControlId(): string {') &&
+    has(s.bundleComponents, "if (this.toggleAllowed()) { return 'desktopPluginEntryToggle-' + this.row.component.entryId; }") &&
+    has(s.bundleComponents, "return 'desktopPluginEntryToggleDisabled-' + this.row.component.rowId;") &&
+    has(s.bundleComponents, 'entryId: this.row.component.entryId,') &&
+    has(s.bundleComponents, 'title: this.row.component.title,') &&
+    has(s.bundleComponents, 'controlId: this.toggleControlId(),') &&
+    has(s.bundleComponents, 'hostEnabled: this.row.enabled,') &&
+    has(s.bundleComponents, 'togglable: this.toggleAllowed(),') &&
+    has(s.bundleComponents, 'busy: this.busy,\n            lockedReason: this.row.lockedReason,') &&
     has(s.bundleComponents, 'lockedReason: this.row.lockedReason,') &&
-    has(s.pane, "showToggle: bundle.enabled && component.entryId !== '' && live !== undefined") &&
-    has(s.pane, "lockedReason: live !== undefined && live.readOnlyReason !== '' ?") &&
-    has(s.pane, "this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : ''") &&
+    has(s.bundleComponents, 'this.toggleAllowed() ? this.onToggle(id, enabled) : Promise.resolve(undefined)') &&
+    has(s.pane, 'const ambiguous = entryId.length > 0 &&') &&
+    has(s.pane, '((entryCounts.get(entryId) ?? 0) > 1 || (liveCounts.get(entryId) ?? 0) > 1);') &&
+    has(s.pane, "const readOnly = live !== undefined && (live.readOnly || live.readOnlyReason !== '');") &&
+    has(s.pane, 'showToggle: bundle.enabled,') &&
+    has(s.pane, 'toggle: bundle.enabled && !ambiguous && !readOnly && entryId.length > 0 &&') &&
+    has(s.pane, 'live !== undefined && live.toggle === true,') &&
+    has(s.pane, 'lockedReason: readOnly && live !== undefined ?') &&
+    has(s.pane, "this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };") &&
     has(s.entrySwitch, "if (this.inFlight || this.busy || this.lockedReason !== '' || !this.togglable || enabled === this.hostEnabled) {") &&
     has(s.entrySwitch, ".enabled(this.togglable && this.lockedReason === '')") &&
     has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.6 : 1)') &&
@@ -266,7 +283,19 @@ function selfTest() {
   const rep = (s, key, from, to) => { s[key] = s[key].replace(from, to); };
   const mutations = [
     ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.enabled(this.togglable && this.lockedReason === \'\')', '.enabled(this.togglable)')],
-    ['PL01-entry-switch', (s) => rep(s, 'pane', 'showToggle: bundle.enabled && component.entryId !== \'\' && live !== undefined', 'showToggle: false')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.opacity(this.busy || this.inFlight ? 0.6 : 1)', '.opacity(1)')],
+    ['PL01-entry-switch', (s) => rep(s, 'pane', 'showToggle: bundle.enabled,', "showToggle: bundle.enabled && entryId.length > 0 && live !== undefined,")],
+    ['PL01-entry-switch', (s) => rep(s, 'pane', '!ambiguous && ', '')],
+    ['PL01-entry-switch', (s) => rep(s, 'pane', '!ambiguous && !readOnly && ', '!ambiguous && ')],
+    ['PL01-entry-switch', (s) => rep(s, 'pane', 'lockedReason: readOnly && live !== undefined ?', "lockedReason: live !== undefined && live.readOnlyReason !== '' ?")],
+    ['PL01-entry-switch', (s) => rep(s, 'pane', "this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };", "'' : '' };")],
+    ['PL01-entry-switch', (s) => rep(s, 'bundleComponents', "return this.row.toggle && this.row.component.entryId !== '' && this.row.lockedReason === '';", 'return this.row.toggle;')],
+    ['PL01-entry-switch', (s) => rep(s, 'bundleComponents', 'controlId: this.toggleControlId(),', "controlId: 'desktopPluginEntryToggle-' + this.row.component.entryId,")],
+    ['PL01-entry-switch', (s) => rep(s, 'bundleComponents', "return 'desktopPluginEntryToggleDisabled-' + this.row.component.rowId;", "return 'desktopPluginEntryToggle-' + this.row.component.entryId;")],
+    ['PL01-entry-switch', (s) => rep(s, 'bundleComponents', 'togglable: this.toggleAllowed(),', 'togglable: this.row.toggle,')],
+    ['PL01-entry-switch', (s) => rep(s, 'bundleComponents', 'this.toggleAllowed() ? this.onToggle(id, enabled) : Promise.resolve(undefined)', 'this.onToggle(id, enabled)')],
+    ['PL01-entry-switch', (s) => rep(s, 'bundleComponents', 'busy: this.busy,', 'busy: false,')],
+    ['PL01-entry-switch', (s) => rep(s, 'bundleComponents', 'hostEnabled: this.row.enabled,', 'hostEnabled: false,')],
     ['PL02-operation-error', (s) => rep(s, 'maintenance', 'this.problemDiagnostic = diagnostic;', '')],
     ['PL02-operation-error', (s) => rep(s, 'maintenanceDialog', "return this.model.problemDiagnostic || $r('app.string.desktop_plugin_reason_operation_error');", "return $r('app.string.desktop_plugin_reason_operation_error');")],
     ['PL03-restart-reason', (s) => rep(s, 'pane', "const restartReason = getString(value, 'restartReason') ?? '';", "const restartReason = '';")],

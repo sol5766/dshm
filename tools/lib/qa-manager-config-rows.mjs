@@ -8,7 +8,8 @@ const JSON_VALUE_FILE = new URL('../../connection/src/main/ets/protocol/JsonValu
 
 const METHODS = ['acceptBundleConfigRows', 'parseBundleConfigRows', 'replaceBundleConfigRows',
   'bundleConfigRowConfigurable', 'clearBundleConfigRows', 'clearActiveBundleConfigRow',
-  'bundleComponentState', 'openComponentSettings'];
+  'bundleComponentState', 'bundleComponentToggleRow', 'openComponentSettings',
+  'bundleConfigRowAllowed', 'bundleConfigRowIds'];
 const PROVIDED_METHODS = new Set(['hasThirdPartyBundles', 'restoreRequestedComponent', 'canManageCatalog',
   'marketText', 'bundleReadOnlyLabel', 'scrollToTop', 'requestWorktreeBackFocus', 'bundleDetailOffset']);
 
@@ -108,9 +109,15 @@ export function checkManagerConfigRows(surface, slot, pane) {
       { rowId: 'dup', entryId: '', module: '' }
     ] }],
     plugins: [], optionalNamespaces: [],
+    tab: 'bundles', settingsDetail: '', marketDetail: undefined, host: undefined,
+    busy: false, catalogBusy: false,
     bundleConfigRows: [], activeConfigRowId: '', componentDetail: false, componentCardOrigin: undefined,
     pendingComponent: '',
     worktreeBackFocused: false, worktreeVisited: false, componentFocusGeneration: 0,
+    componentViewCacheBundle: undefined, componentViewCacheDetail: '', componentViewCacheActive: false,
+    componentViewCacheBundles: undefined, componentViewCachePlugins: undefined,
+    componentViewCacheOptional: undefined, componentViewCacheConfigRows: undefined,
+    componentViewCacheConfigAllowed: false, componentViewCache: [],
     thirdParty: true, restored: 0,
     hasThirdPartyBundles() { return this.thirdParty; },
     canManageCatalog() { return this.manage; },
@@ -142,6 +149,7 @@ export function checkManagerConfigRows(surface, slot, pane) {
     assert.ok(view, `无有效报告的停用包应保留组件行：${rowId}`);
     assert.equal(view.settings, false, `无配置时不可打开：${rowId}`);
     assert.equal(view.showToggle, false, `停用包不显示行开关：${rowId}`);
+    assert.equal(view.toggle, false, `停用包行开关不可切换：${rowId}`);
   }
   quietDisabled.acceptBundleConfigRows('@demo/pkg', 6, json([]));
   assert.deepEqual(Array.from(quietDisabled.bundleConfigRows), [], '空回报不提供任何可打开行');
@@ -167,8 +175,12 @@ export function checkManagerConfigRows(surface, slot, pane) {
     assert.ok(view, `已安装停用包应保留报告行：${rowId}`);
     assert.equal(view.settings, true, `停用包当前探针报告的唯一直配行可查看：${rowId}`);
     assert.equal(view.showToggle, false, `停用包行开关应保持隐藏：${rowId}`);
+    assert.equal(view.toggle, false, `停用包行开关应保持禁用：${rowId}`);
     assert.equal(view.enabled, false, `停用包行状态不得显示为启用：${rowId}`);
   }
+  disabledHost.openComponentSettings('alpha');
+  assert.equal(disabledHost.componentDetail, true, '停用包独立设置入口不受隐藏开关影响');
+  assert.equal(disabledHost.activeConfigRowId, 'alpha', '停用包独立设置入口应记录活动行');
   const manageBundle = Object.assign({}, disabledBundle);
   const manageHost = makeHost({ bundles: [manageBundle], plugins: [liveParty, liveBeta] });
   manageHost.acceptBundleConfigRows('@demo/pkg', 6, json(['alpha', 'beta', worktree, 'bad id']));
@@ -182,6 +194,7 @@ export function checkManagerConfigRows(surface, slot, pane) {
       assert.ok(view, `可管理性 fixture 应保留通用行：${rowId}`);
       assert.equal(view.settings, manage, `canManageCatalog()=${manage} 时通用行 settings 应随之改变：${rowId}`);
       assert.equal(view.showToggle, false, `停用包通用行不显示行开关：${rowId}`);
+      assert.equal(view.toggle, false, `停用包通用行开关不可切换：${rowId}`);
       assert.equal(view.enabled, false, `停用包通用行不得显示为启用：${rowId}`);
     }
   }
@@ -197,9 +210,86 @@ export function checkManagerConfigRows(surface, slot, pane) {
     for (const view of rejectedHost.bundleComponentState(rejectedBundle)) {
       if (view.component.rowId === 'alpha' || view.component.rowId === 'beta') {
         assert.equal(view.settings, false, `${label}包通用行 settings 应拒绝：${view.component.rowId}`);
+        assert.equal(view.toggle, false, `${label}包通用行开关不可切换：${view.component.rowId}`);
       }
     }
   }
+  const enabledComponents = [
+    { rowId: 'alpha', entryId: 'alpha', module: '' },
+    { rowId: 'beta', entryId: 'beta', module: '' },
+    { rowId: 'no-entry', entryId: '', module: '' },
+    { rowId: 'no-live', entryId: 'ghost', module: '' },
+    { rowId: 'readonly', entryId: 'locked', module: '' },
+    { rowId: 'dup', entryId: '', module: '' },
+    { rowId: 'dup', entryId: '', module: '' }
+  ];
+  const enabledBundle = Object.assign({}, bundle, { enabled: true, components: enabledComponents });
+  const liveAlpha = { id: 'alpha', toggle: true, enabled: true, phase: 'active', diagnostic: '', readOnlyReason: '' };
+  const toggleLiveBeta = { id: 'beta', toggle: true, enabled: false, phase: '', diagnostic: '', readOnlyReason: '' };
+  const liveLocked = { id: 'locked', toggle: false, enabled: true, phase: '', diagnostic: '', readOnlyReason: 'host-locked' };
+  const toggleHost = makeHost({ bundles: [enabledBundle], plugins: [liveAlpha, toggleLiveBeta, liveLocked] });
+  toggleHost.acceptBundleConfigRows('@demo/pkg', 6, json(['alpha', 'no-entry', 'no-live', 'readonly', 'dup']));
+  assert.deepEqual(Array.from(toggleHost.bundleConfigRows), ['alpha', 'no-entry', 'no-live', 'readonly'],
+    '启用包唯一合法配置行可见，重复组件行仍因歧义剔除');
+  const toggleViews = toggleHost.bundleComponentState(enabledBundle);
+  const viewOf = (rowId) => toggleViews.find((entry) => entry.component.rowId === rowId);
+  const alphaView = viewOf('alpha');
+  assert.ok(alphaView, '启用包应保留正常组件行');
+  assert.equal(alphaView.showToggle, true, '启用包正常行应显示组件开关');
+  assert.equal(alphaView.toggle, true, '启用包正常行开关应可切换');
+  assert.equal(alphaView.settings, true, '启用包正常唯一配置行可独立进入设置');
+  const toggleRow = toggleHost.bundleComponentToggleRow(enabledBundle, 'alpha');
+  assert.ok(toggleRow, '应按 entryId 找到唯一启用包组件行');
+  assert.equal(toggleRow.component.rowId, 'alpha', 'toggle 行目标应与唯一 entryId 对应');
+  assert.equal(toggleHost.bundleComponentToggleRow(enabledBundle, ''), undefined, '空 entryId 不得命中组件行');
+  const betaToggleRow = toggleHost.bundleComponentToggleRow(enabledBundle, 'beta');
+  assert.ok(betaToggleRow, '未注册配置行仍可按唯一 entryId 命中组件行');
+  assert.equal(betaToggleRow.component.rowId, 'beta');
+  const betaView = viewOf('beta');
+  assert.ok(betaView, '启用包应保留未注册配置行的组件');
+  assert.equal(betaView.showToggle, true, '未注册配置行不影响组件开关显示');
+  assert.equal(betaView.toggle, true, '未注册配置行不影响组件开关可切换');
+  assert.equal(betaView.settings, false, '未注册配置行不提供设置入口');
+  const noEntryView = viewOf('no-entry');
+  assert.ok(noEntryView, '启用包应保留空 entryId 组件行');
+  assert.equal(noEntryView.showToggle, true, '空 entryId 行在启用包仍显示组件开关');
+  assert.equal(noEntryView.toggle, false, '空 entryId 行开关应禁用');
+  assert.equal(noEntryView.settings, true, '空 entryId 不影响独立设置入口');
+  const noLiveView = viewOf('no-live');
+  assert.ok(noLiveView, '启用包应保留无 live 组件行');
+  assert.equal(noLiveView.showToggle, true, '无 live 行在启用包仍显示组件开关');
+  assert.equal(noLiveView.toggle, false, '无 live 行开关应禁用');
+  assert.equal(noLiveView.settings, true, '无 live 不影响独立设置入口');
+  const readOnlyView = viewOf('readonly');
+  assert.ok(readOnlyView, '启用包应保留只读组件行');
+  assert.equal(readOnlyView.showToggle, true, '只读行在启用包仍显示组件开关');
+  assert.equal(readOnlyView.toggle, false, '只读行开关应禁用');
+  assert.equal(readOnlyView.settings, true, '只读不影响独立设置入口');
+  const dupViews = toggleViews.filter((entry) => entry.component.rowId === 'dup');
+  assert.equal(dupViews.length, 2, '启用包应保留重复组件行供歧义判定');
+  for (const dupView of dupViews) {
+    assert.equal(dupView.showToggle, true, '启用包重复行仍显示组件开关');
+    assert.equal(dupView.toggle, false, '启用包空 entryId 重复行开关应禁用');
+    assert.equal(dupView.settings, false, '重复组件行设置入口应因歧义关闭');
+  }
+  toggleHost.openComponentSettings('no-entry');
+  assert.equal(toggleHost.componentDetail, true, '开关禁用的空 entryId 行仍可独立打开设置');
+  assert.equal(toggleHost.activeConfigRowId, 'no-entry', '独立设置入口应记录活动行');
+  toggleHost.componentDetail = false;
+  toggleHost.activeConfigRowId = '';
+  toggleHost.openComponentSettings('beta');
+  assert.equal(toggleHost.componentDetail, false, '无设置入口的行不得打开详情');
+  assert.equal(toggleHost.activeConfigRowId, '', '无设置入口的行不得设置活动行');
+  const ambiguousBundle = Object.assign({}, bundle, { enabled: true, components: [
+    { rowId: 'alpha', entryId: 'alpha', module: '' }
+  ] });
+  const ambiguousHost = makeHost({ bundles: [ambiguousBundle], plugins: [liveAlpha, Object.assign({}, liveAlpha)] });
+  ambiguousHost.acceptBundleConfigRows('@demo/pkg', 6, json(['alpha']));
+  const ambiguousView = ambiguousHost.bundleComponentState(ambiguousBundle).find((entry) => entry.component.rowId === 'alpha');
+  assert.ok(ambiguousView, '启用包应保留 live 歧义组件行');
+  assert.equal(ambiguousView.showToggle, true, 'live 歧义时启用包仍显示组件开关');
+  assert.equal(ambiguousView.toggle, false, 'live 歧义时组件开关应禁用');
+  assert.equal(ambiguousView.settings, true, 'live 歧义不影响独立设置入口');
   const forgeComponents = [{ rowId: worktree, entryId: '', module: '@deepseek-ai/dsh-experimental-worktree' }];
   const forgeDisabled = makeHost({ detailName: forgeBundle, optionalNamespaces: [worktree],
     bundles: [{ id: forgeBundle, installed: true, enabled: false, availability: '', components: forgeComponents }] });

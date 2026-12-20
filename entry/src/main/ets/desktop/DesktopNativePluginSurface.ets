@@ -2571,6 +2571,8 @@ export struct DesktopNativePluginSurface {
   /** R26-2：最近一次回传的探针贡献掩码（只在变化时回调宿主；0 = 当前无有效掩码）。 */
   private managerSlotMaskLast: number = 0;
   private managerConfigRowsLast: string = '';
+  /** 最近确认配置行清单的 bundle 目标；`''` 未确认与 `'[]'` 已确认空列表分开，只清同目标旧入口。 */
+  private managerConfigRowsTarget: string = '';
   /** 槽位面加载途中插件清单又变了：文档就绪后按新清单整轮重载一次（防旧注册留屏）。 */
   private managerSlotReloadPending: boolean = false;
   /**
@@ -4654,6 +4656,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotReloadPending = false;
     this.managerSlotMaskLast = 0;
     this.managerConfigRowsLast = '';
+    this.managerConfigRowsTarget = '';
     this.onManagerSlotHeight(0);
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
     // 避免用旧表把点击导到新内容上；同时把原目标高度归零交回宿主重置 y。
@@ -5711,6 +5714,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotLastError = '';
     this.managerSlotMaskLast = 0;
     this.managerConfigRowsLast = '';
+    this.managerConfigRowsTarget = '';
     this.onManagerSlotHeight(0);
     this.revision++;
     this.restart();
@@ -5731,11 +5735,22 @@ export struct DesktopNativePluginSurface {
    */
   private applyManagerSlotSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     const incomingManagerConfigRows: string | undefined = snapshot.managerConfigRows;
-    if (this.managerSlotProbe && this.managerSlotTarget.startsWith('bundle:') &&
-      incomingManagerConfigRows !== undefined && incomingManagerConfigRows.length > 0 &&
-      incomingManagerConfigRows.length <= 8192 && incomingManagerConfigRows !== this.managerConfigRowsLast) {
-      this.managerConfigRowsLast = incomingManagerConfigRows;
-      this.onManagerConfigRows(incomingManagerConfigRows);
+    if (this.managerSlotProbe && this.managerSlotTarget.startsWith('bundle:')) {
+      const configRowsTarget: string = this.managerSlotTarget;
+      if (incomingManagerConfigRows !== undefined && incomingManagerConfigRows.length > 0 &&
+        incomingManagerConfigRows.length <= 8192) {
+        // `'[]'` 是已确认的空行清单；只有未确认（`''`）才进入下面的旧入口清空分支。
+        this.managerConfigRowsTarget = configRowsTarget;
+        if (incomingManagerConfigRows !== this.managerConfigRowsLast) {
+          this.managerConfigRowsLast = incomingManagerConfigRows;
+          this.onManagerConfigRows(incomingManagerConfigRows);
+        }
+      } else if (incomingManagerConfigRows !== undefined && incomingManagerConfigRows.length === 0 &&
+        this.managerConfigRowsTarget === configRowsTarget && this.managerConfigRowsLast !== '[]') {
+        // 同目标此前已确认详情与行，随后详情消失（脚本回未确认 `''`）：清空旧入口。
+        this.managerConfigRowsLast = '[]';
+        this.onManagerConfigRows('[]');
+      }
     }
     if (!snapshot.ready) {
       this.managerSlotMaskLast = 0;
@@ -6722,20 +6737,30 @@ export struct DesktopNativePluginSurface {
         // bit2 badge / bit3 section，让宿主只挂真正有贡献的真实槽位（空槽不再各起一份整页 WebView）。
         // 只读 DOM，不改页面；任何不确定（详情根缺失 / 异常 / 算出 0 但有高度）都回 15 保守放行旧行为。
         var managerConfigRows = '';
+        // 同一轮快照只扫描一次 bundle 详情根：配置行清单与贡献掩码共用这一份 DOM 查询。
+        var probeDetailKey = manager && requestProbe && requestTarget.indexOf('bundle:') === 0 ?
+          requestTarget.slice(7) : '';
+        var probeBundleDetail = null;
+        var probeBundleDetailMatches = 0;
+        if (probeDetailKey.length > 0) {
+          try {
+            var probeBundleDetails = document.querySelectorAll('[data-plugin-detail]');
+            for (var pb = 0; pb < probeBundleDetails.length; pb++) {
+              if (probeBundleDetails[pb].getAttribute('data-plugin-detail') === probeDetailKey) {
+                if (probeBundleDetail === null) probeBundleDetail = probeBundleDetails[pb];
+                probeBundleDetailMatches++;
+              }
+            }
+          } catch (bundleDetailError) {
+            probeBundleDetail = null;
+            probeBundleDetailMatches = 0;
+          }
+        }
         (function () {
           try {
             if (!manager || !requestProbe || requestTarget.indexOf('bundle:') !== 0) return;
-            var detailKey = requestTarget.slice(7);
-            var details = document.querySelectorAll('[data-plugin-detail]');
-            var detail = null;
-            var matches = 0;
-            for (var i = 0; i < details.length; i++) {
-              if (details[i].getAttribute('data-plugin-detail') === detailKey) {
-                detail = details[i];
-                matches++;
-              }
-            }
-            if (matches !== 1) return;
+            var detail = probeBundleDetail;
+            if (!detail || probeBundleDetailMatches !== 1) return;
             var containers = detail.querySelectorAll('[data-plugin-rows]');
             if (containers.length !== 1) return;
             var rows = containers[0].querySelectorAll('li[data-dshm-plugin-row-id]');
@@ -6786,9 +6811,19 @@ export struct DesktopNativePluginSurface {
             if (requestTarget.indexOf('item:') === 0) {
               probeDetail = document.querySelector('[data-plugin-item-detail="' + requestTarget.slice(5) + '"]');
             } else if (requestTarget.indexOf('row:') === 0 && requestTarget.indexOf('#') > 4) {
-              probeDetail = document.querySelector('[data-plugin-row-detail="' + requestTarget.slice(4) + '"]');
+              var probeRowTarget = requestTarget.slice(4);
+              var probeRowDetails = document.querySelectorAll('[data-plugin-row-detail]');
+              var probeRowMatch = null;
+              var probeRowMatches = 0;
+              for (var pr = 0; pr < probeRowDetails.length; pr++) {
+                if (probeRowDetails[pr].getAttribute('data-plugin-row-detail') === probeRowTarget) {
+                  probeRowMatch = probeRowDetails[pr];
+                  probeRowMatches++;
+                }
+              }
+              if (probeRowMatches === 1) probeDetail = probeRowMatch;
             } else if (requestTarget.indexOf('bundle:') === 0) {
-              probeDetail = document.querySelector('[data-plugin-detail="' + requestTarget.slice(7) + '"]');
+              if (probeBundleDetailMatches === 1) probeDetail = probeBundleDetail;
             }
             if (!probeDetail) {
               contributionMask = 15;
@@ -6846,25 +6881,28 @@ export struct DesktopNativePluginSurface {
               };
               var probeConfig = probeDetail.querySelector('[data-plugin-config]');
               var probeIsBundle = requestTarget.indexOf('bundle:') === 0;
-              var probeSlots = ['plugins.item', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section'];
+              var probeIsRow = requestTarget.indexOf('row:') === 0;
+              var probeSlots = [probeIsRow ? 'plugins.row.config' : 'plugins.item',
+                'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section'];
               var probeRoots = [probeConfig, probeDetail, probeDetail, probeDetail];
               var probeBits = [1, 2, 4, 8];
               for (var ps = 0; ps < probeSlots.length; ps++) {
                 var outlet = probeOutlet(probeRoots[ps], probeSlots[ps]);
-                if (probeBits[ps] === 1) {
-                  // item / row 的官方正文槽在 [data-plugin-config] 存在时会整段呈现该配置容器（locate 的
-                  // 既有退化），只要详情已确认就保留这一份；bundle 详情没有 body 槽，按出口真实内容判定。
-                  if (!probeIsBundle) { contributionMask |= 1; continue; }
+                if (probeIsRow || probeIsBundle) {
+                  // row 与 bundle 同口径：四个出口只认真实内容，缺出口 / 空出口不置位。
+                  if (outlet !== null && probeOutletItems(outlet).length > 0) contributionMask |= probeBits[ps];
+                  continue;
                 }
+                // item 的官方正文槽在 [data-plugin-config] 存在时会整段呈现该配置容器（locate 的
+                // 既有退化），只要详情已确认就保留这一份；actions / badge / section 出口缺失时
+                // 仍可能量到内容，按「未知」保守置位。
+                if (probeBits[ps] === 1) { contributionMask |= 1; continue; }
                 if (outlet !== null) {
                   if (probeOutletItems(outlet).length > 0) contributionMask |= probeBits[ps];
-                } else if (!probeIsBundle) {
-                  // item / row 的 actions / badge / section 允许出口缺失时走几何退化（仍可能量到内容），
-                  // 出口缺失按「未知」保守置位；bundle 出口缺失时真实槽只会报不可隔离（空），不置位。
+                } else {
                   contributionMask |= probeBits[ps];
                 }
               }
-              if (!probeIsBundle) contributionMask |= 1;
             }
           } catch (probeMaskError) {
             contributionMask = 15;

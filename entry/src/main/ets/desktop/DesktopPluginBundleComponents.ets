@@ -92,6 +92,24 @@ struct DesktopPluginBundleComponentRow {
     this.rowStatus = desktopPluginEntryStatus(this.row.enabled, this.row.phase);
   }
 
+  /** WebUI `.rowId` / `.row[data-state='off'] .rowId`：primary，关闭态 secondary；data-state=failed 优先于 off。 */
+  private titleColor(): Resource {
+    if (this.row.phase === 'failed') { return $r('app.color.desktop_surface_label_primary'); }
+    return this.row.enabled ? $r('app.color.desktop_surface_label_primary') :
+      $r('app.color.desktop_surface_label_secondary');
+  }
+
+  /** WebUI `RowSwitch.locked`：空 entryId、只读/锁定或无 live（toggle=false）时开关禁用；不影响配置入口。 */
+  private toggleAllowed(): boolean {
+    return this.row.toggle && this.row.component.entryId !== '' && this.row.lockedReason === '';
+  }
+
+  /** 可写开关沿用 entryId 兼容旧 id；空/重复 entryId 等禁用态用独立前缀拼唯一 rowId，避免 controlId 冲突。 */
+  private toggleControlId(): string {
+    if (this.toggleAllowed()) { return 'desktopPluginEntryToggle-' + this.row.component.entryId; }
+    return 'desktopPluginEntryToggleDisabled-' + this.row.component.rowId;
+  }
+
   /** Fills one `%s` / `%1$s` placeholder from a raw string resource (see `countLabel`). */
   private fillTemplate(res: Resource, value: string): string {
     const resources = this.getUIContext().getHostContext()?.resourceManager;
@@ -155,29 +173,32 @@ struct DesktopPluginBundleComponentRow {
               Row({ space: 2 }) {
                 Text(this.row.component.title).fontSize(13.5).lineHeight(20) // token-exempt: WebUI .rowId 13.5/20
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(this.row.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-                  .decoration({ type: this.titleHovered ? TextDecorationType.Underline : TextDecorationType.None })
+                  .fontColor(this.titleColor())
+                  .decoration({ type: this.titleHovered ? TextDecorationType.Underline : TextDecorationType.None,
+                    color: this.titleColor() })
                 Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
-                  .colorFilter(this.titleHovered ? $r('sys.color.font_primary') :
+                  .colorFilter(this.titleHovered ? $r('app.color.desktop_surface_label_primary') :
                     $r('app.color.desktop_surface_label_tertiary'))
                   .draggable(false).accessibilityLevel('no')
               }.alignItems(VerticalAlign.Center)
             }.key(desktopWorktreeComponentSettingsId(this.row.component.rowId))
               .id(desktopWorktreeComponentSettingsId(this.row.component.rowId))
-              .height(20).padding(0).borderRadius(Radius.XS).enabled(!this.busy)
-              // WebUI `PluginManagerPage.tsx:353`：`aria-label` = `configureRow`「配置 {name}」。
+              .height(20).padding(0)
+              // WebUI `PluginManagerPage.tsx:353`：`aria-label` = `configureRow`「配置 {name}」；配置入口独立于开关禁用。
               .accessibilityText($r('app.string.desktop_plugin_component_configure_row', this.row.component.title))
-              .onHover((hovered: boolean): void => { this.titleHovered = hovered && !this.busy; })
+              .onHover((hovered: boolean): void => { this.titleHovered = hovered; })
               .onClick((): void => { this.onSettings(this.row.component.rowId); }).hoverEffect(HoverEffect.None)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
           } else {
             Text(this.row.component.title).fontSize(13.5).lineHeight(20) // token-exempt: WebUI .rowId 13.5/20
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.row.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+              .fontColor(this.titleColor())
           }
           if (this.row.component.description !== '') {
+            // WebUI `RowSection` 的 description 复用 `.rowModule`：11.5/16 等宽 tertiary。
             Text(this.row.component.description).key('desktopPluginComponentDescription-' + this.row.component.rowId)
-              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+              .fontSize(11.5).lineHeight(16).fontColor($r('app.color.desktop_surface_label_tertiary')) // token-exempt: WebUI .rowModule 11.5/16
+              .fontFamily('monospace')
           }
           if (this.row.component.title !== this.row.component.rowId && this.row.component.rowId !== '') {
             Text(this.row.component.rowId).key('desktopPluginComponentRowId-' + this.row.component.rowId)
@@ -196,18 +217,19 @@ struct DesktopPluginBundleComponentRow {
           Text(this.rowStatus)
             .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(12.5).lineHeight(18) // token-exempt: WebUI .rowState 12.5/18
             .fontColor(this.row.phase === 'failed' ?
-              $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
+              $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_surface_label_secondary'))
         }.alignItems(VerticalAlign.Center).flexShrink(0)
         if (this.row.showToggle) {
           DesktopPluginEntrySwitch({
             entryId: this.row.component.entryId,
             title: this.row.component.title,
-            controlId: 'desktopPluginEntryToggle-' + this.row.component.entryId,
+            controlId: this.toggleControlId(),
             hostEnabled: this.row.enabled,
-            togglable: this.row.toggle,
+            togglable: this.toggleAllowed(),
             busy: this.busy,
             lockedReason: this.row.lockedReason,
-            onToggle: (id: string, enabled: boolean): Promise<boolean | undefined> => this.onToggle(id, enabled)
+            onToggle: (id: string, enabled: boolean): Promise<boolean | undefined> =>
+              this.toggleAllowed() ? this.onToggle(id, enabled) : Promise.resolve(undefined)
           })
         }
       }.width('100%').alignItems(VerticalAlign.Center)

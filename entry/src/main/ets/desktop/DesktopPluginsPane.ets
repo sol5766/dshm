@@ -3683,12 +3683,15 @@ export struct DesktopPluginsPane {
   private BundleEnableToggle(row: DesktopPluginRow, detail: boolean) {
     // WebUI dsh-client-ui-primitives/src/Switch.module.css:5-17 `.switch{width:36;height:20;padding:2}`、
     // :33-41 `.thumb{16×16}`；原生 36×22 的轨道高改 20（缩略块由系统实现，需真机复核视觉）。
-    Row({ space: 6 }) {
-      // WebUI `EnableSwitch`：busy 时开关旁显示 6px 进行中圆点并禁点。
-      if (this.applyingBundle === row.id) {
-        Text('').key('desktopPluginApplyingDot-' + row.id).width(6).height(6).borderRadius(3)
-          .backgroundColor($r('app.color.desktop_state_business_primary')).accessibilityLevel('no')
-      }
+    // WebUI `.bundleToggle{gap:8}` + `.toggleProgress{14×14}` 常驻占位，busy 才显示进行中圆点。
+    Row({ space: 8 }) {
+      Row() {
+        if (this.applyingBundle === row.id) {
+          Text('').key('desktopPluginApplyingDot-' + row.id).width(6).height(6).borderRadius(3)
+            .backgroundColor($r('app.color.desktop_state_business_primary')).accessibilityLevel('no')
+        }
+      }.width(14).height(14).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+        .accessibilityLevel('no')
       Toggle({ type: ToggleType.Switch, isOn: row.enabled }).systemMaterial(controlMaterial()).width(36).height(20)
         .key(this.bundleToggleId(row.id, detail))
         .id(this.bundleToggleId(row.id, detail))
@@ -3898,7 +3901,8 @@ export struct DesktopPluginsPane {
       if (this.canManageCatalog() && !this.catalogBusy && !this.catalogUnavailable && desktopPluginTextEmpty(this.catalogError) &&
         this.basicScopes.length === 0 && this.bundleCards.more.length === 0 &&
         this.bundleCards.mine.length === 0) {
-        Text($r('app.string.desktop_plugin_list_empty')).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_plugin_list_empty')).fontSize(Fs.COMPACT).lineHeight(20)
+          .fontColor($r('sys.color.font_tertiary'))
       }
       }.width('100%').alignItems(HorizontalAlign.Start)
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -4044,10 +4048,11 @@ export struct DesktopPluginsPane {
       }, (row: DesktopPluginRow): string => row.id)
       if (this.canManageCatalog() && desktopPluginTextEmpty(this.catalogError) && !this.busy && !this.catalogBusy) {
         if (this.plugins.length === 0) {
-          Text($r('app.string.desktop_plugin_list_no_plugins')).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_plugin_list_no_plugins')).fontSize(Fs.COMPACT).lineHeight(20)
+            .fontColor($r('sys.color.font_tertiary'))
         } else if (this.runtimeMatches().length === 0) {
           Text($r('app.string.desktop_plugin_runtime_no_matches')).key('desktopPluginRuntimeNoMatches')
-            .fontColor($r('sys.color.font_secondary'))
+            .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
         }
       }
     }.key('desktopPluginRuntimeRows').width('100%').alignItems(HorizontalAlign.Start)
@@ -4062,9 +4067,9 @@ export struct DesktopPluginsPane {
       // 能渲染它（槽位授权按注册者判定）。这里只负责把"哪个包"交出去。
       if (row.installed) {
         // 原版配置是 WebUI outline 按钮（Button.module.css:56-66）：透明常态 + 0.5 细描边 +
-        // 文字主色；hover 用原生按钮反馈（desktop_surface_hover），保留 32 高 / key / 无障碍。
+        // 文字主色；hover 用原生按钮反馈（desktop_surface_hover），保留 28 高 / key / 无障碍。
         Button($r('app.string.desktop_plugin_detail_stock_config'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopPluginStockConfig-' + row.id).height(32).fontSize(Fs.COMPACT).borderRadius(Radius.S)
+          .key('desktopPluginStockConfig-' + row.id).height(28).fontSize(Fs.COMPACT).borderRadius(Radius.S)
           .fontColor($r('sys.color.font_primary'))
           .backgroundColor(this.primaryHover === 'stockConfig-' + row.id && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -4077,15 +4082,29 @@ export struct DesktopPluginsPane {
       }
       this.PluginManageMenu(row)
       if (this.hasCatalogUpdate(row)) {
-        Button($r('app.string.desktop_plugin_maintenance_update_action'),
-          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopPluginCatalogUpdate-' + row.id).focusBox(desktopFocusBox()).focusOnTouch(false)
-          .backgroundColor(this.primaryFill('catalogUpdate-' + row.id))
-          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        // WebUI `PluginManagerPage.tsx:849-854`：outline sm（透明底 + 0.5 hairline-l3 描边 + 13px 刷新图标，
+        // hover 走 desktop_surface_hover），28 高、Radius.S。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Row({ space: 5 }) {
+            Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)
+              .colorFilter($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')
+            Text($r('app.string.desktop_plugin_maintenance_update_action')).fontSize(Fs.COMPACT)
+              .fontColor($r('sys.color.font_primary'))
+          }
+        }.key('desktopPluginCatalogUpdate-' + row.id).height(28).borderRadius(Radius.S)
+          .backgroundColor(this.primaryHover === 'catalogUpdate-' + row.id &&
+            !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .accessibilityText($r('app.string.desktop_plugin_maintenance_update_action'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
           .opacity(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
-          .onHover((isHover: boolean): void => { this.setPrimaryHover('catalogUpdate-' + row.id, isHover); })
-          .onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None).borderRadius(Radius.M)
+          .onHover((isHover: boolean): void => {
+            this.setPrimaryHover('catalogUpdate-' + row.id, isHover && !this.busy && !this.installer.busy() &&
+              this.maintenance.phase !== 'running');
+          })
+          .onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None)
       }
       if (this.versionOwner === row.id && this.versionInstalled === row.version && this.recommendedVersion) {
         this.RecommendedVersionAction(row, this.recommendedVersion)
@@ -4104,11 +4123,19 @@ export struct DesktopPluginsPane {
             Text($r('app.string.desktop_plugin_maintenance_remove_action')).fontSize(Fs.COMPACT)
               .fontColor($r('app.color.desktop_state_error_primary'))
           }
-        }.key('desktopPluginRemove-' + row.id).height(32).borderRadius(Radius.S)
+        }.key('desktopPluginRemove-' + row.id).height(28).borderRadius(Radius.S)
+          .backgroundColor(this.primaryHover === 'remove-' + row.id &&
+            row.removable && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ?
+            $r('app.color.desktop_plugin_remove_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_plugin_remove_border') })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_plugin_remove_label', row.title))
           .enabled(row.removable && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
-          .onClick((): void => { this.offerRemove(row); }).hoverEffect(HoverEffect.Auto)
+          .onHover((isHover: boolean): void => {
+            this.setPrimaryHover('remove-' + row.id, isHover && row.removable && !this.busy &&
+              !this.installer.busy() && this.maintenance.phase !== 'running');
+          })
+          .onClick((): void => { this.offerRemove(row); }).hoverEffect(HoverEffect.None)
       }
       this.BundleEnableSwitch(row, true)
     }.key('desktopPluginDetailActions').layoutWeight(1)
@@ -4277,7 +4304,7 @@ export struct DesktopPluginsPane {
         Text($r('app.string.desktop_plugin_maintenance_update_to', version)).fontSize(Fs.COMPACT)
           .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
       }
-    }.key('desktopPluginRecommendedUpdate-' + row.id).height(32).borderRadius(Radius.S)
+    }.key('desktopPluginRecommendedUpdate-' + row.id).height(28).borderRadius(Radius.S)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_plugin_maintenance_update_to', version))
       .backgroundColor(this.primaryFill('recommended-' + row.id))
@@ -5067,22 +5094,37 @@ export struct DesktopPluginsPane {
         configurableIds.add(rowId);
       }
     }
+    const liveById = new Map<string, DesktopPluginRow>();
+    const liveCounts = new Map<string, number>();
+    for (const plugin of this.plugins) {
+      if (plugin.id.length === 0) { continue; }
+      liveCounts.set(plugin.id, (liveCounts.get(plugin.id) ?? 0) + 1);
+      if (!liveById.has(plugin.id)) { liveById.set(plugin.id, plugin); }
+    }
+    const entryCounts = new Map<string, number>();
+    for (const component of bundle.components) {
+      if (component.entryId.length === 0) { continue; }
+      entryCounts.set(component.entryId, (entryCounts.get(component.entryId) ?? 0) + 1);
+    }
+    const worktreeBundle = bundle.enabled && bundle.id === DESKTOP_FORGE_BUNDLE &&
+      this.optionalNamespaces.includes(WORKTREE_SETTINGS);
     const rows: DesktopPluginComponentView[] = bundle.components.map(
       (component: DesktopPluginComponent): DesktopPluginComponentView => {
-        const live = component.entryId ? this.plugins.find((row: DesktopPluginRow): boolean => row.id === component.entryId) :
-          undefined;
-        // WebUI `PluginManagerPage.tsx:254-283,598-601`：外层 `pkg.enabled` 时每行都渲染 `RowSwitch`；
-        // `locked = row.readOnlyReason !== undefined || row.entryId === undefined`，原因取条目自身 live 行。
-        const worktreeSettings = bundle.enabled && bundle.id === DESKTOP_FORGE_BUNDLE &&
-          component.rowId === WORKTREE_SETTINGS &&
-          component.module === '@deepseek-ai/dsh-experimental-worktree' &&
-          this.optionalNamespaces.includes(WORKTREE_SETTINGS);
-        return { component: component, showToggle: bundle.enabled && component.entryId !== '' && live !== undefined,
-          toggle: live?.toggle === true,
+        const entryId = component.entryId;
+        const live = entryId.length > 0 ? liveById.get(entryId) : undefined;
+        const ambiguous = entryId.length > 0 &&
+          ((entryCounts.get(entryId) ?? 0) > 1 || (liveCounts.get(entryId) ?? 0) > 1);
+        const readOnly = live !== undefined && (live.readOnly || live.readOnlyReason !== '');
+        // 启用包每行始终渲染开关；空 entryId / 无 live / 只读 / 歧义只禁用开关，不影响独立设置入口。
+        const worktreeSettings = worktreeBundle && component.rowId === WORKTREE_SETTINGS &&
+          component.module === '@deepseek-ai/dsh-experimental-worktree';
+        return { component: component, showToggle: bundle.enabled,
+          toggle: bundle.enabled && !ambiguous && !readOnly && entryId.length > 0 &&
+            live !== undefined && live.toggle === true,
           settings: worktreeSettings || configurableIds.has(component.rowId),
           enabled: bundle.enabled && live?.enabled === true,
           phase: bundle.enabled ? live?.phase ?? '' : '', diagnostic: bundle.enabled ? live?.diagnostic ?? '' : '',
-          lockedReason: live !== undefined && live.readOnlyReason !== '' ?
+          lockedReason: readOnly && live !== undefined ?
             this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };
       });
     this.componentViewCacheBundle = bundle;
@@ -5221,19 +5263,41 @@ export struct DesktopPluginsPane {
     }));
   }
 
+  private bundleComponentToggleRow(bundle: DesktopPluginRow, entryId: string): DesktopPluginComponentView | undefined {
+    if (entryId.length === 0) { return undefined; }
+    let match: DesktopPluginComponentView | undefined = undefined;
+    let matches = 0;
+    for (const item of this.bundleComponentState(bundle)) {
+      if (item.component.entryId === entryId) {
+        match = item;
+        matches++;
+      }
+    }
+    return matches === 1 ? match : undefined;
+  }
+
   private async toggleBundleComponent(bundleId: string, entryId: string, enabled: boolean): Promise<boolean | undefined> {
     const host = this.host;
-    if (!this.active || host === undefined || this.detailName !== bundleId || !this.canManageCatalog()) { return undefined; }
-    const current = this.bundles.find((row: DesktopPluginRow): boolean => row.id === bundleId);
-    if (current === undefined || !current.enabled) { return undefined; }
-    const row = this.bundleComponentState(current).find((item: DesktopPluginComponentView): boolean =>
-      item.component.entryId === entryId);
-    if (!row?.toggle || row.enabled === enabled || this.busy || this.catalogBusy || this.installer.busy() ||
-      this.maintenance.phase === 'running') { return row?.enabled; }
+    if (!this.active || host === undefined || this.tab !== 'bundles' || this.componentDetail ||
+      this.detailName !== bundleId || !this.canManageCatalog() || entryId.length === 0) { return undefined; }
+    const currentBundles = this.bundles.filter((row: DesktopPluginRow): boolean => row.id === bundleId);
+    if (currentBundles.length !== 1 || !currentBundles[0].enabled) { return undefined; }
+    const row = this.bundleComponentToggleRow(currentBundles[0], entryId);
+    if (row === undefined) { return undefined; }
+    if (!row.toggle || row.enabled === enabled || this.busy || this.catalogBusy || this.installer.busy() ||
+      this.maintenance.phase === 'running') { return row.enabled; }
+    const rowId = row.component.rowId;
+    const module = row.component.module;
     await this.mutate('pluginManager/setPluginEnabled', { 'id': entryId, 'enabled': enabled }, '',
       enabled ? 'rowEnable' : 'rowDisable');
-    if (!this.active || this.host !== host || this.detailName !== bundleId || !this.canManageCatalog()) { return undefined; }
-    return this.plugins.find((item: DesktopPluginRow): boolean => item.id === entryId)?.enabled;
+    if (!this.active || this.host !== host || this.tab !== 'bundles' || this.componentDetail ||
+      this.detailName !== bundleId || !this.canManageCatalog()) { return undefined; }
+    const nextBundles = this.bundles.filter((item: DesktopPluginRow): boolean => item.id === bundleId);
+    if (nextBundles.length !== 1 || !nextBundles[0].enabled) { return undefined; }
+    const nextRow = this.bundleComponentToggleRow(nextBundles[0], entryId);
+    if (nextRow === undefined || !nextRow.toggle || nextRow.component.rowId !== rowId ||
+      nextRow.component.module !== module) { return undefined; }
+    return nextRow.enabled;
   }
 
   @Builder
@@ -6826,11 +6890,15 @@ export struct DesktopPluginsPane {
     Row({ space: 10 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 4 }) {
+          // WebUI `.crumb`：常态 label-tertiary，hover 切 label-primary（图标与文字同色）。
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(13).height(13).rotate({ angle: 90 })
-            .colorFilter($r('sys.color.font_primary'))
+            .colorFilter(this.primaryHover === 'detailBack' ?
+              $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
           Text(this.moreOpen ? $r('app.string.desktop_plugin_list_experimental') : $r('app.string.desktop_plugin_detail_crumb'))
-            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
+            .fontSize(Fs.COMPACT)
+            .fontColor(this.primaryHover === 'detailBack' ?
+              $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
         }
       }.key(BUNDLE_DETAIL_BACK_ID).id(BUNDLE_DETAIL_BACK_ID)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -6839,6 +6907,7 @@ export struct DesktopPluginsPane {
         .backgroundColor(Color.Transparent)
         .systemMaterial(this.navMaterial)
         .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean): void => { this.setPrimaryHover('detailBack', isHover); })
         .accessibilityText(this.moreOpen ? $r('app.string.desktop_plugin_list_back_more') : $r('app.string.desktop_plugin_detail_back'))
         .onClick((): void => { this.backFromBundleDetail(); })
         .onKeyEvent((event: KeyEvent): boolean =>

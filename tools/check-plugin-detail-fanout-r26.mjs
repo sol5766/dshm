@@ -345,7 +345,9 @@ export function judge(files, options = {}) {
     'if (manager && requestProbe && contentHeight > 0) {',
     "requestTarget.indexOf('item:') === 0",
     "requestTarget.indexOf('bundle:') === 0",
-    "['plugins.item', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section']",
+    "var probeIsRow = requestTarget.indexOf('row:') === 0;",
+    "var probeSlots = [probeIsRow ? 'plugins.row.config' : 'plugins.item',",
+    "'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section'];",
     'var probeBits = [1, 2, 4, 8];',
     "probeOutletItems(outlet).length > 0) contributionMask |= probeBits[ps];",
     'contributionMask = 15;',
@@ -454,6 +456,14 @@ function main() {
     expectFail('旧未传掩码：探针脚本不区分出口（掩码恒 15）', (m) => {
       m.surface = rep(m.surface, 'probeOutletItems(outlet).length > 0) contributionMask |= probeBits[ps];',
         'probeOutletItems(outlet).length >= 0) contributionMask |= probeBits[ps];');
+    });
+    expectFail('旧探针槽位：row 探针不再读 plugins.row.config', (m) => {
+      m.surface = rep(m.surface, "probeIsRow ? 'plugins.row.config' : 'plugins.item'",
+        "probeIsRow ? 'plugins.item' : 'plugins.item'");
+    });
+    expectFail('旧探针槽位：非 row 探针不再读 plugins.item', (m) => {
+      m.surface = rep(m.surface, "probeIsRow ? 'plugins.row.config' : 'plugins.item'",
+        "probeIsRow ? 'plugins.row.config' : 'plugins.row.config'");
     });
     expectFail('旧空槽仍挂：snapshot 未解析 contributionMask', (m) => {
       m.surface = rep(m.surface, 'rawContributionMask > 0 && rawContributionMask <= 15 ? rawContributionMask : 0', '0');
