@@ -1,0 +1,308 @@
+import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
+
+function sliceFn(source, start) {
+  const open = source.indexOf('{', start);
+  assert.ok(open > start, 'function has no body');
+  let depth = 0, quote = '', line = false, block = false;
+  for (let i = open; i < source.length; i++) {
+    const c = source[i], n = source[i + 1];
+    if (line) { if (c === '\n') line = false; continue; }
+    if (block) { if (c === '*' && n === '/') { block = false; i++; } continue; }
+    if (quote) { if (c === '\\') i++; else if (c === quote) quote = ''; continue; }
+    if (c === '/' && n === '/') { line = true; i++; continue; }
+    if (c === '/' && n === '*') { block = true; i++; continue; }
+    if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
+    if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return source.slice(start, i + 1);
+  }
+  throw new Error('unbalanced function body');
+}
+
+function buildRuntime(source) {
+  const starts = new Map();
+  const re = /^(?:function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{)/gm;
+  for (const m of source.matchAll(re)) {
+    const name = m[1] || m[2];
+    if (!starts.has(name)) starts.set(name, m.index);
+  }
+  const body = (name) => sliceFn(source, starts.get(name));
+  const opener = 'openManagerSlotDetail';
+  assert.ok(starts.has(opener), 'client.js 缺 openManagerSlotDetail helper');
+  const names = new Set();
+  const queue = ['locatePluginManagerSlot', opener];
+  while (queue.length > 0) {
+    const name = queue.shift();
+    if (names.has(name)) continue;
+    assert.ok(starts.has(name), `client.js 缺函数 ${name}`);
+    names.add(name);
+    for (const m of body(name).matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)) {
+      if (starts.has(m[1]) && !names.has(m[1])) queue.push(m[1]);
+    }
+  }
+  let defs = [...names].map(body).join('\n');
+  for (const m of source.matchAll(/^const ([A-Z][A-Z0-9_]+) = ([^\n]+);$/gm)) {
+    if (new RegExp('\\b' + m[1] + '\\b').test(defs) && !new RegExp('\\b(?:const|let|var) ' + m[1] + '\\b').test(defs)) {
+      defs = m[0] + '\n' + defs;
+    }
+  }
+  const sandbox = { document: null };
+  const runtime = runInNewContext(
+    defs + `\n;({ locate: locatePluginManagerSlot, open: ${opener} })`, sandbox);
+  return { runtime, sandbox };
+}
+
+function compileCompound(part) {
+  part = part.trim();
+  const enabled = /:not\(\[disabled\]\)|:not\(:disabled\)/.test(part);
+  part = part.replace(/:not\(\[disabled\]\)|:not\(:disabled\)/g, '');
+  const tag = (/^[a-zA-Z][\w-]*/.exec(part) || [''])[0].toUpperCase();
+  const attrs = [];
+  for (const m of part.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) attrs.push([m[1], m[2]]);
+  const needDisabled = part.includes(':disabled');
+  return (el) => {
+    if (tag && el.tagName !== tag) return false;
+    if (needDisabled && !el.disabled) return false;
+    if (enabled && el.disabled) return false;
+    for (const [name, value] of attrs) {
+      const actual = el.getAttribute(name);
+      if (actual === null) return false;
+      if (value !== undefined && actual !== value) return false;
+    }
+    return true;
+  };
+}
+
+function allFrom(root, selector, includeRoot) {
+  const out = [];
+  for (const raw of selector.split(',')) {
+    const sel = raw.trim();
+    if (sel.startsWith(':scope')) {
+      let cur = [root];
+      for (const part of sel.split('>').map((s) => s.trim()).slice(1)) {
+        const match = compileCompound(part);
+        const next = [];
+        for (const node of cur) for (const child of node.children) if (match(child)) next.push(child);
+        cur = next;
+      }
+      for (const node of cur) if (!out.includes(node)) out.push(node);
+      continue;
+    }
+    const match = compileCompound(sel);
+    const walk = (node) => {
+      if (includeRoot && match(node) && !out.includes(node)) out.push(node);
+      for (const child of node.children) { if (match(child) && !out.includes(child)) out.push(child); walk(child); }
+    };
+    walk(root);
+  }
+  return out;
+}
+
+function mk(tag, attrs = {}, children = []) {
+  const el = {
+    tagName: tag.toUpperCase(), attrs: {}, children: [], parentElement: null,
+    textContent: '', isConnected: true, hidden: false, disabled: false, clicks: 0,
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; },
+    hasAttribute(name) { return this.getAttribute(name) !== null; },
+    setAttribute(name, value) { this.attrs[name] = String(value); },
+    removeAttribute(name) { delete this.attrs[name]; },
+    matches(selector) { return selector.split(',').some((s) => compileCompound(s)(this)); },
+    closest(selector) {
+      let node = this;
+      while (node) {
+        if (node.matches(selector)) return node;
+        node = node.parentElement;
+      }
+      return null;
+    },
+    click() { this.clicks += 1; },
+    get firstElementChild() { return this.children[0] || null; },
+    get nextElementSibling() {
+      if (!this.parentElement) return null;
+      const i = this.parentElement.children.indexOf(this);
+      return this.parentElement.children[i + 1] || null;
+    },
+    querySelectorAll(selector) { return allFrom(this, selector, false); },
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  };
+  for (const [name, value] of Object.entries(attrs)) el.attrs[name] = value;
+  if (el.attrs.disabled !== undefined) el.disabled = true;
+  if (el.attrs.type !== undefined) el.type = el.attrs.type;
+  if (el.attrs.role !== undefined) el.role = el.attrs.role;
+  if (el.attrs.id !== undefined) el.id = el.attrs.id;
+  if (el.attrs.hidden !== undefined) el.hidden = true;
+  for (const child of children) { child.parentElement = el; el.children.push(child); }
+  return el;
+}
+
+function makePage() {
+  const body = mk('body');
+  const html = mk('html', {}, [body]);
+  const doc = {
+    body, documentElement: html,
+    querySelector(s) { return allFrom(body, s, true)[0] || null; },
+    querySelectorAll(s) { return allFrom(body, s, true); }
+  };
+  return { body, doc };
+}
+
+function makeCard(attr, id, options = {}) {
+  const titleClass = options.unmarkedTitle ? 'demo_cardTitle' : 'demo_cardTitle demo_cardOpen';
+  const title = mk('button', { type: 'button', 'aria-label': '打开 ' + id, class: titleClass });
+  if (options.disabled) { title.disabled = true; title.attrs.disabled = ''; title.attrs['aria-disabled'] = 'true'; }
+  const extra = [];
+  if (options.duplicateTitle) {
+    extra.push(mk('button', { type: 'button', 'aria-label': '打开 ' + id, class: titleClass }));
+  }
+  const switcher = mk('button', { role: 'switch', 'aria-label': '启用开关' });
+  const third = mk('button', { type: 'button', 'aria-label': '第三方按钮' });
+  const summary = mk('span', { 'data-real': 'summary' });
+  summary.textContent = '一行摘要';
+  const head = mk('div', {}, options.noTitle ? [] : [title, ...extra]);
+  const main = mk('div', {}, [third, mk('div', {}, [summary, head])]);
+  const card = mk('li', { [attr]: id }, [switcher, main]);
+  const clicks = () => switcher.clicks + third.clicks + extra.reduce((sum, node) => sum + node.clicks, 0);
+  return { card, title, decoys: clicks };
+}
+
+function addDetail(doc, target, kind) {
+  const id = target.slice(target.indexOf(':') + 1);
+  const root = mk('div', { [target.startsWith('item:') ? 'data-plugin-item-detail' : 'data-plugin-detail']: id });
+  const outlet = (slot) => mk('div', { 'data-slot': slot }, [
+    mk('div', { 'data-slot-item': '' }, [mk('span', { 'data-real': slot })])
+  ]);
+  if (kind === 'probe') {
+    root.children.push(outlet('plugins.detail.actions'), outlet('plugins.detail.badge'),
+      outlet('plugins.detail.section'), mk('div', { 'data-plugin-config': '' }, [outlet('plugins.item')]));
+  } else if (kind === 'plugins.item') {
+    root.children.push(mk('div', { 'data-plugin-config': '' }, [outlet('plugins.item')]));
+  } else {
+    root.children.push(outlet(kind));
+  }
+  for (const child of root.children) child.parentElement = root;
+  root.parentElement = doc.body;
+  doc.body.children.push(root);
+}
+
+function resultElements(result) {
+  return result && Array.isArray(result.elements) ? result.elements : [];
+}
+
+function hasMark(nodes, mark) {
+  return nodes.some((node) => allFrom(node, `[data-real="${mark}"]`, true).length > 0);
+}
+
+function checkCase(runtime, sandbox, slot, target, probe, kind, marks) {
+  const label = `${slot} ${target} probe=${probe}`;
+  const page = makePage();
+  sandbox.document = page.doc;
+  const attr = target.startsWith('item:') ? 'data-plugin-item' : 'data-plugin-package';
+  const id = target.slice(target.indexOf(':') + 1);
+  const card = makeCard(attr, id);
+  const state = { slot, target, probe, clicked: new Set() };
+  let result = runtime.locate(state);
+  assert.equal(card.title.clicks + card.decoys(), 0, `${label}: 卡片缺失时不得点击`);
+  assert.equal(state.clicked.size, 0, `${label}: 卡片缺失不得消耗点击机会`);
+  assert.equal(resultElements(result).length, 0, `${label}: 卡片缺失不得返回摘要/正文`);
+  page.body.children.push(card.card);
+  card.card.parentElement = page.body;
+  result = runtime.locate(state);
+  assert.equal(card.title.clicks, 1, `${label}: 出现后只点目标标题一次`);
+  assert.equal(card.decoys(), 0, `${label}: 开关/第三方按钮不得被点`);
+  assert.equal(result.pending, true, `${label}: 点后未进详情应保持 pending`);
+  assert.equal(hasMark(resultElements(result), 'summary'), false, `${label}: 摘要绝不能当正文`);
+  result = runtime.locate(state);
+  assert.equal(card.title.clicks, 1, `${label}: 未进详情不得重复点击标题`);
+  assert.equal(result.pending, true, `${label}: 未进详情应继续 pending`);
+  assert.equal(resultElements(result).length, 0, `${label}: pending 不得返回摘要`);
+  addDetail(page.doc, target, kind);
+  result = runtime.locate(state);
+  assert.notEqual(result.pending, true, `${label}: 进入详情后应定位成功`);
+  assert.equal(card.title.clicks, 1, `${label}: 详情出现后不得再点`);
+  const elements = resultElements(result);
+  assert.ok(elements.length > 0, `${label}: 应返回实际目标内容`);
+  assert.equal(hasMark(elements, 'summary'), false, `${label}: 不得返回摘要`);
+  for (const mark of marks) assert.ok(hasMark(elements, mark), `${label}: 缺实际目标内容 ${mark}`);
+}
+
+function checkBlocked(runtime, sandbox, label, slot, target, probe, setup) {
+  const page = makePage();
+  sandbox.document = page.doc;
+  const cards = setup(page);
+  const state = { slot, target, probe, clicked: new Set() };
+  runtime.locate(state);
+  for (const card of cards) {
+    assert.equal(card.title.clicks, 0, `${label}: 标题不得被点击`);
+    assert.equal(card.decoys(), 0, `${label}: 开关/第三方按钮不得被点击`);
+  }
+  assert.equal(state.clicked.size, 0, `${label}: 被阻止的卡片不得消耗点击机会`);
+}
+
+export function checkManagerDetailNavigation(client) {
+  assert.equal(typeof client, 'string');
+  const { runtime, sandbox } = buildRuntime(client);
+  const cases = [
+    ['plugins.detail.actions', 'item:demo', false, 'plugins.detail.actions', ['plugins.detail.actions']],
+    ['plugins.detail.actions', 'bundle:demo', false, 'plugins.detail.actions', ['plugins.detail.actions']],
+    ['plugins.detail.badge', 'item:demo', false, 'plugins.detail.badge', ['plugins.detail.badge']],
+    ['plugins.detail.badge', 'bundle:demo', false, 'plugins.detail.badge', ['plugins.detail.badge']],
+    ['plugins.detail.section', 'item:demo', false, 'plugins.detail.section', ['plugins.detail.section']],
+    ['plugins.detail.section', 'bundle:demo', false, 'plugins.detail.section', ['plugins.detail.section']],
+    ['plugins.item', 'item:demo', false, 'plugins.item', ['plugins.item']],
+    ['plugins.bundle.config', 'bundle:demo', false, 'plugins.bundle.config', ['plugins.bundle.config']],
+    ['plugins.detail.actions', 'item:demo', true, 'probe',
+      ['plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section', 'plugins.item']],
+    ['plugins.detail.actions', 'bundle:demo', true, 'probe',
+      ['plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section', 'plugins.item']]
+  ];
+  for (const row of cases) checkCase(runtime, sandbox, ...row);
+  const modes = [
+    ['plugins.detail.actions', 'item:demo', false],
+    ['plugins.detail.actions', 'bundle:demo', false],
+    ['plugins.detail.actions', 'item:demo', true],
+    ['plugins.detail.actions', 'bundle:demo', true],
+    ['plugins.bundle.config', 'bundle:demo', false]
+  ];
+  for (const [slot, target, probe] of modes) {
+    const attr = target.startsWith('item:') ? 'data-plugin-item' : 'data-plugin-package';
+    const id = target.slice(target.indexOf(':') + 1);
+    checkBlocked(runtime, sandbox, `歧义卡片 ${target} probe=${probe}`, slot, target, probe, (page) => {
+      const a = makeCard(attr, id), b = makeCard(attr, id);
+      for (const card of [a.card, b.card]) { card.parentElement = page.body; page.body.children.push(card); }
+      return [a, b];
+    });
+    checkBlocked(runtime, sandbox, `禁用标题 ${target} probe=${probe}`, slot, target, probe, (page) => {
+      const a = makeCard(attr, id, { disabled: true });
+      a.card.parentElement = page.body; page.body.children.push(a.card);
+      return [a];
+    });
+    checkBlocked(runtime, sandbox, `缺失标题 ${target} probe=${probe}`, slot, target, probe, (page) => {
+      const a = makeCard(attr, id, { noTitle: true });
+      a.card.parentElement = page.body; page.body.children.push(a.card);
+      return [a];
+    });
+    checkBlocked(runtime, sandbox, `未标记标题 ${target} probe=${probe}`, slot, target, probe, (page) => {
+      const a = makeCard(attr, id, { unmarkedTitle: true });
+      a.card.parentElement = page.body; page.body.children.push(a.card);
+      return [a];
+    });
+    checkBlocked(runtime, sandbox, `标题重复 ${target} probe=${probe}`, slot, target, probe, (page) => {
+      const a = makeCard(attr, id, { duplicateTitle: true });
+      a.card.parentElement = page.body; page.body.children.push(a.card);
+      return [a];
+    });
+    checkBlocked(runtime, sandbox, `祖先 inert ${target} probe=${probe}`, slot, target, probe, (page) => {
+      const a = makeCard(attr, id);
+      const wrap = mk('div', { inert: '' }, [a.card]);
+      wrap.parentElement = page.body; page.body.children.push(wrap);
+      return [a];
+    });
+    checkBlocked(runtime, sandbox, `祖先 hidden ${target} probe=${probe}`, slot, target, probe, (page) => {
+      const a = makeCard(attr, id);
+      const wrap = mk('div', { hidden: '' }, [a.card]);
+      wrap.parentElement = page.body; page.body.children.push(wrap);
+      return [a];
+    });
+  }
+  return { cases: cases.length, blocked: modes.length * 7, opener: true };
+}

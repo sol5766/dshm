@@ -13992,6 +13992,71 @@ function pluginManagerSlotDetail(target) {
 }
 
 /**
+ * 打开 item / bundle 详情：只点原版卡片里唯一的标题按钮。
+ * 详情未出现时返回 pending；每个页面目标最多点一次，找不到卡片 / 标题 / 按钮或控件不可用时
+ * 也返回 pending 保留后续加载机会，绝不触发开关、安装、第三方动作或泛化按钮。
+ */
+function openManagerSlotDetail(state) {
+	if (state === null || state === undefined || typeof document === 'undefined' || document === null) {
+		return { error: 'plugin-manager-slot-detail-missing' };
+	}
+	const target = state.target;
+	if (typeof target !== 'string') return { error: 'plugin-manager-slot-detail-missing' };
+	let kind = '';
+	let attr = '';
+	let expected = '';
+	if (target.startsWith('item:')) {
+		kind = 'item';
+		attr = 'data-plugin-item';
+		expected = target.slice(5);
+	} else if (target.startsWith('bundle:')) {
+		kind = 'bundle';
+		attr = 'data-plugin-package';
+		expected = target.slice(7);
+	} else {
+		return { error: 'plugin-manager-slot-detail-missing' };
+	}
+	if (expected.length === 0) return { error: 'plugin-manager-slot-target-invalid' };
+	if (state.clicked.has(kind)) return { pending: true };
+	let open = null;
+	try {
+		const cards = document.querySelectorAll('li[' + attr + '="' + pluginManagerSlotEsc(expected) + '"]');
+		if (cards.length !== 1) return { pending: true };
+		const card = cards[0];
+		if (card === null || card === undefined || card.getAttribute(attr) !== expected) return { pending: true };
+		const buttons = card.querySelectorAll(':scope > div > div > div > button[type="button"][aria-label]');
+		if (buttons.length !== 1) return { pending: true };
+		open = buttons[0];
+		if (open === null || open === undefined || typeof open.click !== 'function') return { pending: true };
+		const label = open.getAttribute('aria-label');
+		if (typeof label !== 'string' || label.trim().length === 0) return { pending: true };
+		if (open.disabled === true || open.getAttribute('aria-disabled') === 'true' ||
+			open.getAttribute('disabled') !== null ||
+			open.hidden === true || open.getAttribute('hidden') !== null ||
+			open.getAttribute('aria-hidden') === 'true' ||
+			card.getAttribute('hidden') !== null || card.getAttribute('aria-hidden') === 'true' ||
+			open.closest('[hidden],[inert],[aria-hidden="true"]') !== null) {
+			return { pending: true };
+		}
+		let cardOpen = false;
+		const tokens = (open.getAttribute('class') || '').split(/\s+/);
+		for (let i = 0; i < tokens.length; i++) {
+			if (tokens[i].endsWith('_cardOpen')) { cardOpen = true; break; }
+		}
+		if (!cardOpen) return { pending: true };
+	} catch (error) {
+		return { pending: true };
+	}
+	state.clicked.add(kind);
+	try {
+		open.click();
+	} catch (error) {
+		return { error: 'plugin-manager-slot-item-click-failed' };
+	}
+	return { pending: true };
+}
+
+/**
  * 详情头里的贡献动作：优先原版出口锚点。
  * `allowFallback` 只对 item / row 详情打开 —— 那里的 `.detailActions` 只装该槽，退化安全；
  * bundle 详情的动作行混有 stock 更新 / 卸载 / 开关，出口缺失时绝不退化（报不可隔离）。
@@ -14085,23 +14150,7 @@ function locatePluginManagerSlot(state) {
 		// 探针：四个详情槽合并判定（见 pluginManagerSlotProbeElements）。导航与展示面同口径，
 		// 目标详情不在屏上时先点一次入口，下一拍再量；不新增页面、不改任何库存控件。
 		const detail = pluginManagerSlotDetail(target);
-		if (detail === null) {
-			if (target.startsWith('item:') && !state.clicked.has('item')) {
-				let card = null;
-				try { card = document.querySelector('li[data-plugin-item="' + pluginManagerSlotEsc(target.slice(5)) + '"]'); } catch (error) { card = null; }
-				const open = card === null ? null : card.querySelector('button');
-				if (open !== null) {
-					state.clicked.add('item');
-					try { open.click(); } catch (error) { return { error: 'plugin-manager-slot-item-click-failed' }; }
-					return { pending: true };
-				}
-			}
-			if (target.startsWith('bundle:') && !state.clicked.has('bundle') && typeof openPluginConfigPackage === 'function') {
-				state.clicked.add('bundle');
-				if (openPluginConfigPackage(target.slice(7))) return { pending: true };
-			}
-			return { error: 'plugin-manager-slot-detail-missing' };
-		}
+		if (detail === null) return openManagerSlotDetail(state);
 		return { elements: pluginManagerSlotProbeElements(target) };
 	}
 	if (slot === 'plugins.tab') {
@@ -14140,38 +14189,11 @@ function locatePluginManagerSlot(state) {
 			const desc = main === null ? null : main.querySelector('p');
 			return desc === null ? { error: 'plugin-manager-slot-item-empty' } : { elements: [desc] };
 		}
-		let card = null;
-		try { card = document.querySelector('li[data-plugin-item="' + pluginManagerSlotEsc(id) + '"]'); } catch (error) { return { error: 'plugin-manager-slot-item-missing' }; }
-		if (card === null) return { error: 'plugin-manager-slot-item-missing' };
-		const cardMain = card.querySelector('div > div');
-		const desc = cardMain === null ? null : Array.from(cardMain.children).find((node) => node.tagName === 'SPAN');
-		if (desc !== null && desc !== undefined) return { elements: [desc] };
-		if (!state.clicked.has('item')) {
-			state.clicked.add('item');
-			const open = card.querySelector('button');
-			if (open !== null) { try { open.click(); } catch (error) { return { error: 'plugin-manager-slot-item-click-failed' }; } }
-		}
-		return { pending: true };
+		return openManagerSlotDetail(state);
 	}
 	if (slot === 'plugins.detail.actions' || slot === 'plugins.detail.badge' || slot === 'plugins.detail.section') {
 		const detail = pluginManagerSlotDetail(target);
-		if (detail === null) {
-			if (slot === 'plugins.detail.actions' && target.startsWith('item:') && !state.clicked.has('item')) {
-				state.clicked.add('item');
-				let card = null;
-				try { card = document.querySelector('li[data-plugin-item="' + pluginManagerSlotEsc(target.slice(5)) + '"]'); } catch (error) { card = null; }
-				const open = card === null ? null : card.querySelector('button');
-				if (open !== null) { try { open.click(); } catch (error) { return { error: 'plugin-manager-slot-item-click-failed' }; } }
-				return { pending: true };
-			}
-			// bundle 详情不在屏上：与 bundle.config 同一入口点一次包卡片，下一拍再量。
-			if (slot === 'plugins.detail.actions' && target.startsWith('bundle:') && !state.clicked.has('bundle')) {
-				state.clicked.add('bundle');
-				const bundle = target.slice(7);
-				if (typeof openPluginConfigPackage === 'function' && openPluginConfigPackage(bundle)) return { pending: true };
-			}
-			return { error: 'plugin-manager-slot-detail-missing' };
-		}
+		if (detail === null) return openManagerSlotDetail(state);
 		const exactOnly = !target.startsWith('bundle:');
 		if (slot === 'plugins.detail.actions') {
 			const actions = pluginManagerSlotActions(detail, exactOnly);
@@ -14200,14 +14222,7 @@ function locatePluginManagerSlot(state) {
 		if (bundle.length === 0) return { error: 'plugin-manager-slot-target-invalid' };
 		let detail = null;
 		try { detail = document.querySelector('[data-plugin-detail="' + pluginManagerSlotEsc(bundle) + '"]'); } catch (error) { detail = null; }
-		if (detail === null) {
-			// 目标包详情不在屏上：点一次包卡片（与 plugin-config 同一入口），下一拍再量。
-			if (!state.clicked.has('bundle') && typeof openPluginConfigPackage === 'function') {
-				state.clicked.add('bundle');
-				if (openPluginConfigPackage(bundle)) return { pending: true };
-			}
-			return { error: 'plugin-manager-slot-bundle-missing' };
-		}
+		if (detail === null) return openManagerSlotDetail(state);
 		const items = pluginManagerSlotOutletItems(pluginManagerSlotOutlet(detail, 'plugins.bundle.config'));
 		if (items.length > 0) return { elements: items };
 		const section = detail.querySelector('[data-plugin-config]');

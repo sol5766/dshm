@@ -40,6 +40,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkManagerDetailNavigation } from './lib/qa-manager-detail-navigation.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -792,6 +793,7 @@ function main() {
   let files;
   try { files = readAll(); } catch (error) { console.error(`❌ ${error.message}`); process.exit(3); }
   const errors = validate(files);
+  try { checkManagerDetailNavigation(files.client); } catch (error) { errors.push('插件详情导航回放失败 ' + error.message); }
   const args = process.argv.slice(2);
 
   if (args.includes('--self-test')) {

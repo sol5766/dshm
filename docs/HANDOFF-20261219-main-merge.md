@@ -511,3 +511,9 @@
 - 第三方包徽标按掩码放到可换行标题末尾，横纵距 8，标题去掉两行截断，版本胶囊 19vp，包名三级色，操作区间距 16。
 - 平板独立 QA 浅色语音输入包标题坐标未变，版本旧 35 物理像素，首版 34，明确高度后 37，状态标签 35，未改插件开关。dist/acceptance/20261220-r131/ 下 before.geo、first-after.geo、after.geo 为坐标证据。final-ref.json、long-ref.json 是离线 Edge 原版 CSS 在 240/360/600/960 四宽的短长标题与合成徽标对照，无越界，不代表原生窄屏和真实徽标验收。
 - 插件管理 51 项自检通过，default/tablet debug 通过，ArkTS 有警告无错误，接线 172/174 未变，跳过旋转及 PC 发布 Profile。
+
+## R132 插件详情冷启动导航（2026-12-20）
+
+- 实际修复探针、plugins.item、plugins.detail.actions/badge/section 的 item 和 bundle 以及 plugins.bundle.config 各独立页从列表进入详情的路径。目标卡片和原版标题按钮必须唯一、可用并带 `_cardOpen` 后缀，卡片未到时不消耗点击，点击最多一次。不再用列表摘要充当正文。
+- dist/acceptance/20261220-r132/navigation.json 以离线 Edge 合成 DOM 对照旧版 30b348a3 与当前实现，延迟详情能定位，未触碰开关。
+- Node 10 个正例与 35 个拒绝、插件管理自检 53 项、三产品 debug、单容器与 48 项资源同步通过，核心摘要 af57640e2db937d9，47 项签名通过、7 项未检出。未装机，未执行第三方插件，未覆盖真实远端或行级 row.config 导航。接线 172/174，跳过物理旋转和 PC 发布 Profile。
