@@ -279,6 +279,8 @@ export struct DesktopPluginManagerSlot {
    * 只在 `probeOnly` 且掩码变化时上报；与 `onContributionProbe(true)` 同轮先于高度到达。
    */
   onContributionMask: (mask: number) => void = (_mask: number): void => {};
+  /** 详情分区探针快照同拍带回的配置行（仅 bundle 详情分区、非探针面不回调）。 */
+  onConfigRows: (rows: string) => void = (_rows: string): void => {};
   /** 原生兜底：页面不可隔离 / 超时 / 宿主缺地址时渲染。 */
   @BuilderParam fallbackContent: () => void = this.noFallback;
   @State private slotHeight: number = 0;
@@ -570,6 +572,13 @@ export struct DesktopPluginManagerSlot {
         onManagerSlotFailure: (reason: string): void => {
           if (!this.slotCallbackCurrent(epoch)) { return; }
           this.acceptFailure(reason);
+        },
+        onManagerConfigRows: (rows: string): void => {
+          if (!this.slotCallbackCurrent(epoch)) { return; }
+          if (!this.probeOnly || this.slot !== DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION) { return; }
+          if (!this.target.startsWith('bundle:')) { return; }
+          if (rows.length === 0 || rows.length > 8192) { return; }
+          if (this.onConfigRows) { this.onConfigRows(rows); }
         },
         onClose: (): void => {
           if (!this.slotCallbackCurrent(epoch)) { return; }

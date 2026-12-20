@@ -1,4 +1,4 @@
-import { getArray, getBoolean, getNumber, getRecord, getString, parseJson } from 'connection';
+import { getArray, getBoolean, getNumber, getRecord, getString, isStringArray, parseJson, toStringArray } from 'connection';
 import type { PluginDetailFile, RpcCancellation, RpcResult } from 'connection';
 import { i18n } from '@kit.LocalizationKit';
 import { KeyCode } from '@kit.InputKit';
@@ -42,7 +42,7 @@ import { DesktopPluginItemProbeRequest, DesktopPluginManagerSlot, DESKTOP_PLUGIN
   DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL, DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
   DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE, DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
   DESKTOP_PLUGIN_MANAGER_SLOT_ITEM, DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
-  DESKTOP_PLUGIN_MANAGER_SLOT_TAB } from './DesktopPluginManagerSlot';
+  DESKTOP_PLUGIN_MANAGER_SLOT_TAB, desktopPluginManagerSlotTarget } from './DesktopPluginManagerSlot';
 import { DesktopPluginVersionScan, emptyDesktopPluginVersionScanSnapshot } from './DesktopPluginVersionScan';
 import type { DesktopPluginRegistryAttempt, DesktopPluginVersionEntry, DesktopPluginVersionIncompatible,
   DesktopPluginVersionRequirement, DesktopPluginVersionResult, DesktopPluginVersionScanSnapshot,
@@ -128,6 +128,9 @@ const MARKET_SEARCH_STACK_WIDTH: number = 420;
 // Reserve 120vp for the editor plus the leading icon, gap and inset.
 const MARKET_SEARCH_ROW_MIN_WIDTH: number = 144;
 const SETTINGS_BACK_ID: string = DESKTOP_SETTINGS_BACK_ID;
+const BUNDLE_CONFIG_ROWS_MAX_CHARS: number = 8192;
+const BUNDLE_CONFIG_ROWS_MAX_ROWS: number = 128;
+const BUNDLE_CONFIG_ROW_ID_PATTERN: RegExp = new RegExp('^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
 const BUNDLE_DETAIL_BACK_ID: string = 'desktopPluginDetailBack';
 const BUNDLE_CARD_ID_PREFIX: string = 'desktopPluginBundleCard-';
 /** WebUI `PluginManagerPage.tsx:123` HIGHLIGHT_MS：安装/启用后卡片高亮持续 2400ms。 */
@@ -422,6 +425,8 @@ export struct DesktopPluginsPane {
   @State private basicScopes: string[] = [];
   @State private optionalNamespaces: string[] = [];
   @State @Watch('reportRoute') private componentDetail: boolean = false;
+  @State private activeConfigRowId: string = '';
+  @State private bundleConfigRows: string[] = [];
   @State private worktreeVisited: boolean = false;
   private pendingComponent: string = '';
   @State @Watch('reportRoute') private settingsDetail: string = '';
@@ -710,6 +715,12 @@ export struct DesktopPluginsPane {
     this.closeMaintenance();
     this.closeMarketSources();
     this.stopVoiceSetup();
+    this.pendingComponent = '';
+    this.clearBundleConfigRows();
+    this.activeConfigRowId = '';
+    this.bundleConfigRows = [];
+    this.componentDetail = false;
+    this.worktreeVisited = false;
   }
 
   private requestedLocationChanged(): void {
@@ -743,9 +754,12 @@ export struct DesktopPluginsPane {
     if (this.settingsDetail) { return { kind: 'item', name: this.settingsDetail, rowId: '' }; }
     if (this.detailName) {
       if (this.componentDetail) {
+        const rowId = this.worktreeVisited && this.detailName === DESKTOP_FORGE_BUNDLE ?
+          WORKTREE_SETTINGS : this.activeConfigRowId;
+        if (rowId.length === 0) { return { kind: 'package', name: this.detailName, rowId: '' }; }
         const bundle = this.bundles.find((item: DesktopPluginRow): boolean => item.id === this.detailName);
-        const component = bundle?.components.find((item: DesktopPluginComponent): boolean => item.rowId === WORKTREE_SETTINGS);
-        return { kind: 'row', name: this.detailName, rowId: WORKTREE_SETTINGS, entryId: component?.entryId };
+        const component = bundle?.components.find((item: DesktopPluginComponent): boolean => item.rowId === rowId);
+        return { kind: 'row', name: this.detailName, rowId: rowId, entryId: component?.entryId };
       }
       return { kind: 'package', name: this.detailName, rowId: '' };
     }
@@ -833,6 +847,7 @@ export struct DesktopPluginsPane {
     this.itemMaskScope = '';
     this.itemMaskEpoch = -1;
     this.pendingComponent = '';
+    this.clearBundleConfigRows();
     this.componentDetail = false;
     this.worktreeVisited = false;
     this.resetVersions();
@@ -868,6 +883,7 @@ export struct DesktopPluginsPane {
     this.resetVersions();
     this.detailName = name;
     this.pendingComponent = '';
+    this.clearBundleConfigRows();
     this.scrollToTop();
     this.componentDetail = false;
     this.worktreeVisited = false;
@@ -885,6 +901,10 @@ export struct DesktopPluginsPane {
 
   private bundlePageOffset(): number {
     try { return this.pageScroller.currentOffset().yOffset; } catch (_) { return 0; }
+  }
+
+  private bundleDetailOffset(): number {
+    try { return this.detailScroller.currentOffset().yOffset; } catch (_) { return 0; }
   }
 
   private openBundleFromCard(row: DesktopPluginRow, group: 'mine' | 'extensions' | 'more'): void {
@@ -1292,6 +1312,103 @@ export struct DesktopPluginsPane {
     }
   }
 
+  /** 第三方行配置清单：只接受当前详情、当前探针 epoch 与会话仍启用的第三方包回报。 */
+  private acceptBundleConfigRows(scope: string, epoch: number, rows: string): void {
+    if (!this.active || scope.length === 0 || scope !== this.detailName ||
+      epoch !== this.bundleContributionEpoch) { return; }
+    const bundle = this.bundles.find((row: DesktopPluginRow): boolean => row.id === scope);
+    if (bundle === undefined || !bundle.enabled || !this.hasThirdPartyBundles()) {
+      this.clearBundleConfigRows();
+      return;
+    }
+    const ids = this.parseBundleConfigRows(rows);
+    if (ids === undefined) { return; }
+    const componentCounts = new Map<string, number>();
+    for (const component of bundle.components) {
+      const componentRowId = component.rowId;
+      componentCounts.set(componentRowId, (componentCounts.get(componentRowId) ?? 0) + 1);
+    }
+    const next: string[] = [];
+    const seen = new Set<string>();
+    for (const rowId of ids) {
+      if (rowId === WORKTREE_SETTINGS || !BUNDLE_CONFIG_ROW_ID_PATTERN.test(rowId) || seen.has(rowId)) { continue; }
+      seen.add(rowId);
+      if ((componentCounts.get(rowId) ?? 0) !== 1) { continue; }
+      const target: string = scope + '#' + rowId;
+      if (desktopPluginManagerSlotTarget(DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG, target) !== target) { continue; }
+      next.push(rowId);
+    }
+    if (next.length > 0 && this.pendingComponent.length > 0 && this.pendingComponent !== WORKTREE_SETTINGS &&
+      !next.includes(this.pendingComponent)) {
+      this.pendingComponent = '';
+    }
+    this.replaceBundleConfigRows(next);
+    this.restoreRequestedComponent();
+  }
+
+  private parseBundleConfigRows(rows: string): string[] | undefined {
+    if (rows.length === 0 || rows.length > BUNDLE_CONFIG_ROWS_MAX_CHARS) { return undefined; }
+    const parsed: Object | undefined = parseJson(rows);
+    if (parsed === undefined || !Array.isArray(parsed) || !isStringArray(parsed)) { return undefined; }
+    const values: string[] = toStringArray(parsed);
+    return values.length <= BUNDLE_CONFIG_ROWS_MAX_ROWS ? values : undefined;
+  }
+
+  private replaceBundleConfigRows(next: string[]): void {
+    const current = this.bundleConfigRows;
+    if (current.length === next.length) {
+      let same = true;
+      for (let i = 0; i < next.length; i++) {
+        if (current[i] !== next[i]) { same = false; break; }
+      }
+      if (same) { return; }
+    }
+    this.bundleConfigRows = next;
+    if (this.activeConfigRowId.length > 0 && !next.includes(this.activeConfigRowId)) {
+      this.clearActiveBundleConfigRow();
+    }
+  }
+
+  private bundleConfigRowConfigurable(bundle: DesktopPluginRow, rowId: string): boolean {
+    if (!this.active || rowId.length === 0 || rowId === WORKTREE_SETTINGS || bundle.id !== this.detailName ||
+      !bundle.enabled || !this.hasThirdPartyBundles() || !BUNDLE_CONFIG_ROW_ID_PATTERN.test(rowId) ||
+      !this.bundleConfigRows.includes(rowId)) { return false; }
+    const matches = bundle.components.filter((component: DesktopPluginComponent): boolean =>
+      component.rowId === rowId);
+    if (matches.length !== 1) { return false; }
+    const target: string = bundle.id + '#' + rowId;
+    return desktopPluginManagerSlotTarget(DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG, target) === target;
+  }
+
+  private clearBundleConfigRows(): void {
+    if (this.bundleConfigRows.length > 0) { this.bundleConfigRows = []; }
+    this.clearActiveBundleConfigRow();
+  }
+
+  /** 只清理活动行状态并卸载其原生承载，不触发任何配置保存。 */
+  private clearActiveBundleConfigRow(): void {
+    if (this.activeConfigRowId.length === 0) { return; }
+    this.activeConfigRowId = '';
+    if (this.componentDetail && !this.worktreeVisited) {
+      this.componentDetail = false;
+      this.componentCardOrigin = undefined;
+      this.worktreeBackFocused = false;
+      this.componentFocusGeneration++;
+    }
+  }
+
+  private activeConfigRowTarget(): string {
+    return desktopPluginManagerSlotTarget(DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
+      this.detailName + '#' + this.activeConfigRowId);
+  }
+
+  private activeConfigRowTitle(): string {
+    const bundle = this.bundles.find((row: DesktopPluginRow): boolean => row.id === this.detailName);
+    const component = bundle?.components.find((item: DesktopPluginComponent): boolean =>
+      item.rowId === this.activeConfigRowId);
+    return component === undefined || component.title.length === 0 ? this.activeConfigRowId : component.title;
+  }
+
   /** 当前探针请求：scope 与 epoch 成对固定，作为探针 ForEach 的键。 */
   private itemProbeRequest(): DesktopPluginItemProbeRequest {
     return { scope: this.settingsDetail, epoch: this.itemContributionEpoch };
@@ -1346,6 +1463,7 @@ export struct DesktopPluginsPane {
     this.bundleContributionMask = DETAIL_MASK_ALL;
     this.bundleMaskScope = '';
     this.bundleMaskEpoch = -1;
+    this.clearBundleConfigRows();
   }
 
   /** 目录被新清单替换且签名变化时推进槽位代号（首次装载只记录基线）。 */
@@ -1535,6 +1653,7 @@ export struct DesktopPluginsPane {
     this.slotCatalogSignature = '';
     this.bundleById = new Map<string, DesktopPluginRow>();
     this.failedEntryIds = new Set<string>();
+    this.clearBundleConfigRows();
     this.runtimeRowSource = undefined;
     this.runtimeRowIndex = new Map<string, DesktopPluginRow>();
     this.runtimeMatchesSource = undefined;
@@ -1556,6 +1675,12 @@ export struct DesktopPluginsPane {
     this.bundles = pluginRows(bundles, true, locale);
     this.plugins = pluginRows(plugins, false, locale);
     this.syncSlotPluginEpoch();
+    if (this.activeConfigRowId.length > 0) {
+      const activeBundle = this.bundles.find((row: DesktopPluginRow): boolean => row.id === this.detailName);
+      if (activeBundle === undefined || !this.bundleConfigRowConfigurable(activeBundle, this.activeConfigRowId)) {
+        this.clearActiveBundleConfigRow();
+      }
+    }
     this.bundleById = new Map<string, DesktopPluginRow>();
     for (const row of this.bundles) { this.bundleById.set(row.id, row); }
     this.failedEntryIds = new Set<string>();
@@ -3203,6 +3328,7 @@ export struct DesktopPluginsPane {
     // （此前只在 mutate 的整轮刷新之后才变，肉眼就是「点了要等一会」。）
     row.enabled = enabled;
     this.bundles = this.bundles.slice();
+    this.clearBundleConfigRows();
     this.applyingBundle = row.id;
     await this.mutate('pluginManager/setBundleEnabled', { 'name': row.id, 'enabled': enabled }, enabled ? row.id : '',
       enabled ? 'enable' : 'disable');
@@ -4897,16 +5023,37 @@ export struct DesktopPluginsPane {
   // P-20：refresh 总是替换 bundles/plugins/optionalNamespaces 引用，行视图按三者引用缓存，
   // 避免每次 build/点击都重建整个数组并重复 getStringSync（lockedReason）。
   private componentViewCacheBundle?: DesktopPluginRow;
+  private componentViewCacheDetail: string = '';
+  private componentViewCacheActive: boolean = false;
   private componentViewCacheBundles?: DesktopPluginRow[];
   private componentViewCachePlugins?: DesktopPluginRow[];
   private componentViewCacheOptional?: string[];
+  private componentViewCacheConfigRows?: string[];
   private componentViewCache: DesktopPluginComponentView[] = [];
 
   private bundleComponentState(bundle: DesktopPluginRow): DesktopPluginComponentView[] {
-    if (this.componentViewCacheBundle === bundle && this.componentViewCacheBundles === this.bundles &&
+    if (this.componentViewCacheBundle === bundle && this.componentViewCacheDetail === this.detailName &&
+      this.componentViewCacheActive === this.active && this.componentViewCacheBundles === this.bundles &&
       this.componentViewCachePlugins === this.plugins &&
-      this.componentViewCacheOptional === this.optionalNamespaces) {
+      this.componentViewCacheOptional === this.optionalNamespaces &&
+      this.componentViewCacheConfigRows === this.bundleConfigRows) {
       return this.componentViewCache;
+    }
+    const configurableIds = new Set<string>();
+    if (this.active && bundle.enabled && bundle.id === this.detailName && this.hasThirdPartyBundles()) {
+      const componentCounts = new Map<string, number>();
+      for (const component of bundle.components) {
+        const componentRowId = component.rowId;
+        componentCounts.set(componentRowId, (componentCounts.get(componentRowId) ?? 0) + 1);
+      }
+      for (const rowId of this.bundleConfigRows) {
+        if (rowId.length === 0 || rowId === WORKTREE_SETTINGS || configurableIds.has(rowId) ||
+          !BUNDLE_CONFIG_ROW_ID_PATTERN.test(rowId) || (componentCounts.get(rowId) ?? 0) !== 1) { continue; }
+        const target: string = bundle.id + '#' + rowId;
+        if (desktopPluginManagerSlotTarget(DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG, target) === target) {
+          configurableIds.add(rowId);
+        }
+      }
     }
     const rows: DesktopPluginComponentView[] = bundle.components.map(
       (component: DesktopPluginComponent): DesktopPluginComponentView => {
@@ -4914,20 +5061,25 @@ export struct DesktopPluginsPane {
           undefined;
         // WebUI `PluginManagerPage.tsx:254-283,598-601`：外层 `pkg.enabled` 时每行都渲染 `RowSwitch`；
         // `locked = row.readOnlyReason !== undefined || row.entryId === undefined`，原因取条目自身 live 行。
+        const worktreeSettings = bundle.enabled && bundle.id === DESKTOP_FORGE_BUNDLE &&
+          component.rowId === WORKTREE_SETTINGS &&
+          component.module === '@deepseek-ai/dsh-experimental-worktree' &&
+          this.optionalNamespaces.includes(WORKTREE_SETTINGS);
         return { component: component, showToggle: bundle.enabled && component.entryId !== '' && live !== undefined,
           toggle: live?.toggle === true,
-          settings: bundle.enabled && bundle.id === DESKTOP_FORGE_BUNDLE && component.rowId === WORKTREE_SETTINGS &&
-            component.module === '@deepseek-ai/dsh-experimental-worktree' &&
-            this.optionalNamespaces.includes(WORKTREE_SETTINGS),
+          settings: worktreeSettings || configurableIds.has(component.rowId),
           enabled: bundle.enabled && live?.enabled === true,
           phase: bundle.enabled ? live?.phase ?? '' : '', diagnostic: bundle.enabled ? live?.diagnostic ?? '' : '',
           lockedReason: live !== undefined && live.readOnlyReason !== '' ?
             this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };
       });
     this.componentViewCacheBundle = bundle;
+    this.componentViewCacheDetail = this.detailName;
+    this.componentViewCacheActive = this.active;
     this.componentViewCacheBundles = this.bundles;
     this.componentViewCachePlugins = this.plugins;
     this.componentViewCacheOptional = this.optionalNamespaces;
+    this.componentViewCacheConfigRows = this.bundleConfigRows;
     this.componentViewCache = rows;
     return rows;
   }
@@ -4935,21 +5087,25 @@ export struct DesktopPluginsPane {
   private openComponentSettings(rowId: string, explicit: boolean = false): void {
     const host = this.host;
     const bundle = this.bundles.find((item: DesktopPluginRow): boolean => item.id === this.detailName);
-    if (bundle === undefined || !bundle.enabled || bundle.id !== DESKTOP_FORGE_BUNDLE ||
-      !this.optionalNamespaces.includes(WORKTREE_SETTINGS) ||
-      !bundle.components.some((component: DesktopPluginComponent): boolean =>
-        component.rowId === rowId && component.module === '@deepseek-ai/dsh-experimental-worktree')) { return; }
+    if (bundle === undefined) { return; }
+    const worktree = rowId === WORKTREE_SETTINGS && bundle.enabled && bundle.id === DESKTOP_FORGE_BUNDLE &&
+      this.optionalNamespaces.includes(WORKTREE_SETTINGS) &&
+      bundle.components.some((component: DesktopPluginComponent): boolean =>
+        component.rowId === WORKTREE_SETTINGS && component.module === '@deepseek-ai/dsh-experimental-worktree');
+    const configRow = !worktree && this.bundleConfigRowConfigurable(bundle, rowId);
+    if (!worktree && !configRow) { return; }
     this.pendingComponent = '';
     const generation = ++this.componentFocusGeneration;
     // An explicit Configure activation (click or keyboard) owns the focus handoff. An incoming
     // Web handoff restores the same card but must not steal focus from wherever the user was.
     if (explicit && this.active && host !== undefined) {
       this.componentCardOrigin = { host: host, bundle: bundle.id, rowId: rowId,
-        yOffset: this.bundlePageOffset(), generation: generation };
+        yOffset: this.bundleDetailOffset(), generation: generation };
     } else {
       this.componentCardOrigin = undefined;
     }
-    this.worktreeVisited = true;
+    this.worktreeVisited = worktree;
+    this.activeConfigRowId = configRow ? rowId : '';
     this.componentDetail = true;
     this.scrollToTop();
     if (explicit && host !== undefined) {
@@ -4958,7 +5114,15 @@ export struct DesktopPluginsPane {
   }
 
   private restoreRequestedComponent(): void {
-    if (this.pendingComponent) { this.openComponentSettings(this.pendingComponent); }
+    if (!this.active || this.tab !== 'bundles' || this.detailName.length === 0 ||
+      this.componentDetail || this.settingsDetail !== '' || this.marketDetail !== undefined ||
+      this.pendingComponent.length === 0) { return; }
+    if (this.pendingComponent !== WORKTREE_SETTINGS && this.bundleConfigRows.length > 0 &&
+      !this.bundleConfigRows.includes(this.pendingComponent)) {
+      this.pendingComponent = '';
+      return;
+    }
+    this.openComponentSettings(this.pendingComponent);
   }
 
   private requestWorktreeBackFocus(host: DesktopHostActions, bundle: string, rowId: string,
@@ -4966,7 +5130,8 @@ export struct DesktopPluginsPane {
     this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
       if (!this.active || this.host !== host || this.componentFocusGeneration !== generation ||
         this.detailName !== bundle || this.tab !== 'bundles' || !this.componentDetail ||
-        !this.worktreeVisited || this.settingsDetail !== '' || this.marketDetail !== undefined ||
+        !(this.worktreeVisited || this.activeConfigRowId.length > 0) || this.settingsDetail !== '' ||
+        this.marketDetail !== undefined ||
         this.componentCardOrigin?.generation !== generation || this.componentCardOrigin?.rowId !== rowId) { return; }
       try {
         this.getUIContext().getFocusController().requestFocus(DESKTOP_WORKTREE_BACK_ID);
@@ -5019,6 +5184,8 @@ export struct DesktopPluginsPane {
     const bundle = this.detailName;
     const generation = ++this.componentFocusGeneration;
     this.componentDetail = false;
+    this.activeConfigRowId = '';
+    this.worktreeVisited = false;
     this.worktreeBackFocused = false;
     this.componentCardOrigin = undefined;
     if (origin === undefined || !this.active || host === undefined || origin.host !== host ||
@@ -5032,7 +5199,7 @@ export struct DesktopPluginsPane {
         this.detailName !== origin.bundle || this.componentDetail || this.settingsDetail !== '' ||
         this.tab !== 'bundles' || !this.bundleComponentRowAvailable(origin)) { return; }
       try {
-        this.pageScroller.scrollTo({ xOffset: 0, yOffset: origin.yOffset, animation: false });
+        this.detailScroller.scrollTo({ xOffset: 0, yOffset: origin.yOffset, animation: false });
         this.getUIContext().getFocusController().requestFocus(desktopWorktreeComponentSettingsId(origin.rowId));
       } catch (_) {
         if (attempt < 2) { this.restoreWorktreeConfigureTrigger(origin, generation, attempt + 1); }
@@ -5097,6 +5264,31 @@ export struct DesktopPluginsPane {
   }
 
   @Builder
+  private ConfigRowDetail() {
+    Column({ space: 12 }) {
+      Button($r('app.string.desktop_plugin_component_back'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+        .key(DESKTOP_WORKTREE_BACK_ID).id(DESKTOP_WORKTREE_BACK_ID).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onFocus((): void => { this.worktreeBackFocused = true; })
+        .onBlur((): void => { this.worktreeBackFocused = false; })
+        .onKeyEvent((event: KeyEvent): boolean =>
+          this.activateOnEnter(event, (): void => { this.backFromWorktreeDetail(); }))
+        .onClick((): void => { this.backFromWorktreeDetail(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+      Text($r('app.string.desktop_plugin_component_configure_row', this.activeConfigRowTitle()))
+        .fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
+      Text(this.detailName).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+      DesktopPluginManagerSlot({
+        slot: DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
+        target: this.activeConfigRowTarget(),
+        launchUrl: this.surfaceUrl,
+        pluginEpoch: this.slotPluginEpoch,
+        compact: this.paneWidth < 640,
+        slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,
+        fallbackOnEmpty: true
+      })
+    }.key('desktopPluginConfigRowDetail').width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
   private BundleDetail() {
     Column({ space: 12 }) {
       if (!this.componentDetail) { this.BundleOverview() }
@@ -5105,6 +5297,9 @@ export struct DesktopPluginsPane {
       // 只在真正处于组件配置时挂载：返回概览即卸载旧 target，重新进入再按需重建。
       if (this.componentDetail && this.worktreeVisited && this.detailName === DESKTOP_FORGE_BUNDLE) {
         this.WorktreeDetail()
+      } else if (this.componentDetail && !this.worktreeVisited && this.detailName.length > 0 &&
+        this.activeConfigRowId.length > 0) {
+        this.ConfigRowDetail()
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -5311,6 +5506,9 @@ export struct DesktopPluginsPane {
             },
             onContributionMask: (mask: number): void => {
               this.acceptBundleContributionMask(request.scope, request.epoch, mask);
+            },
+            onConfigRows: (rows: string): void => {
+              this.acceptBundleConfigRows(request.scope, request.epoch, rows);
             }
           })
         }.width(1).height(1).position({ x: 0, y: 0 }).hitTestBehavior(HitTestMode.None)

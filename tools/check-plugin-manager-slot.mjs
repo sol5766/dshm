@@ -41,6 +41,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkManagerDetailNavigation } from './lib/qa-manager-detail-navigation.mjs';
+import { checkManagerConfigRows } from './lib/qa-manager-config-rows.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -119,7 +120,10 @@ const LAYOUT_ANCHORS = {
   paneSpacing: 3,
   // R20-A：除 bundle 详情三处贡献位外，item / bundle 两条 probeOnly 合并探针也必须在
   // 没有第三方包时收起（共 5 处），避免任何隐藏探测 WebView 常驻。
+  // 新增的 ConfigRowDetail 门控另按 hasThirdPartyBundles() && activeConfigRowTarget().length > 0
+  // 精确校验一处，不计入这 5 处，也不得借此放开其它挂载。
   paneGated: 5,
+  paneConfigRowGated: 1,
   paneProbeFallback: 2
 };
 
@@ -466,8 +470,18 @@ export function validate(files) {
   if (countToken(pane, 'spacingAbove: 12') < LAYOUT_ANCHORS.paneSpacing) {
     errors.push(`DesktopPluginsPane 的详情贡献位间距应由槽位自带（spacingAbove: 12 至少 ${LAYOUT_ANCHORS.paneSpacing} 处）`);
   }
-  if (countToken(pane, 'slotEnabled: this.hasThirdPartyBundles()') !== LAYOUT_ANCHORS.paneGated) {
-    errors.push(`DesktopPluginsPane 的 bundle 级第三方贡献位必须按 hasThirdPartyBundles 收起（应为 ${LAYOUT_ANCHORS.paneGated} 处）`);
+  const directGated = countToken(pane, 'slotEnabled: this.hasThirdPartyBundles(),');
+  if (directGated !== LAYOUT_ANCHORS.paneGated) {
+    errors.push(`DesktopPluginsPane 的 bundle 级第三方贡献位必须按 hasThirdPartyBundles 收起（应为 ${LAYOUT_ANCHORS.paneGated} 处，实际 ${directGated}）`);
+  }
+  const configRowGatedToken = 'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,';
+  const configRowGated = countToken(pane, configRowGatedToken);
+  if (configRowGated !== LAYOUT_ANCHORS.paneConfigRowGated) {
+    errors.push(`DesktopPluginsPane 的 ConfigRowDetail 槽位必须按 hasThirdPartyBundles() 且 activeConfigRowTarget() 非空收起（应为 ${LAYOUT_ANCHORS.paneConfigRowGated} 处，实际 ${configRowGated}）`);
+  }
+  const totalGated = countToken(pane, 'slotEnabled: this.hasThirdPartyBundles()');
+  if (totalGated !== LAYOUT_ANCHORS.paneGated + LAYOUT_ANCHORS.paneConfigRowGated) {
+    errors.push(`DesktopPluginsPane 出现未登记的 hasThirdPartyBundles 槽位门控（只允许 ${LAYOUT_ANCHORS.paneGated} 处直接门控 + ${LAYOUT_ANCHORS.paneConfigRowGated} 处 ConfigRowDetail 门控，实际 ${totalGated} 处）`);
   }
   if (countToken(pane, 'fallbackWhileProbing: true') < LAYOUT_ANCHORS.paneProbeFallback) {
     errors.push('市场 / 官方行内配置必须在探测期先渲染原生兜底（fallbackWhileProbing 至少 2 处）');
@@ -794,6 +808,7 @@ function main() {
   try { files = readAll(); } catch (error) { console.error(`❌ ${error.message}`); process.exit(3); }
   const errors = validate(files);
   try { checkManagerDetailNavigation(files.client); } catch (error) { errors.push('插件详情导航回放失败 ' + error.message); }
+  try { checkManagerConfigRows(files.surface, files.slot, files.pane); } catch (error) { errors.push('插件管理配置行回放失败 ' + error.message); }
   const args = process.argv.slice(2);
 
   if (args.includes('--self-test')) {
@@ -893,6 +908,18 @@ function main() {
     const noGate = clone();
     noGate.pane = strip(noGate.pane, 'slotEnabled: this.hasThirdPartyBundles()', 'slotEnabled: true');
     expectFail('没有第三方时仍挂探测 WebView', noGate);
+
+    const configRowGateLoosened = clone();
+    configRowGateLoosened.pane = strip(configRowGateLoosened.pane,
+      'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,',
+      'slotEnabled: this.hasThirdPartyBundles(),');
+    expectFail('ConfigRowDetail 门控被放宽成仅 hasThirdPartyBundles', configRowGateLoosened);
+
+    const configRowGateDropped = clone();
+    configRowGateDropped.pane = strip(configRowGateDropped.pane,
+      'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,',
+      'slotEnabled: true,');
+    expectFail('ConfigRowDetail 槽位不再按第三方与目标门控', configRowGateDropped);
 
     const noProbeFallback = clone();
     noProbeFallback.pane = strip(noProbeFallback.pane, 'fallbackWhileProbing: true', 'fallbackWhileProbing: false');

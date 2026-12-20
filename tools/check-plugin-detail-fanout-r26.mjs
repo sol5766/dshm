@@ -178,8 +178,14 @@ export function judge(files, options = {}) {
     need(allowsAt >= 0 && slotAt > allowsAt,
       `✗ pane：${name} 的槽位调用没有落在掩码位门控内（空槽仍会挂）`);
   }
-  need(countOf(pane, 'slotEnabled: this.hasThirdPartyBundles()') === 5,
+  need(countOf(pane, 'slotEnabled: this.hasThirdPartyBundles(),') === 5,
     '✗ pane：R23-1 的五处 hasThirdPartyBundles 槽位门控丢失或漂移（bundle 三贡献位 + item/bundle 探针）');
+  const configRowSlot = 'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,';
+  const configRowDetail = slice(pane, 'private ConfigRowDetail() {', ['@Builder']);
+  need(configRowDetail !== undefined &&
+    countOf(pane, configRowSlot) === 1 &&
+    countOf(configRowDetail, configRowSlot) === 1,
+    '✗ pane：ConfigRowDetail 行配置槽必须唯一且精确带 hasThirdPartyBundles() && activeConfigRowTarget().length > 0');
   need(countOf(pane, 'probeOnly: true') === 2,
     '✗ pane：probeOnly 合并探针应仅剩 item / bundle 两条');
 
@@ -235,6 +241,10 @@ export function judge(files, options = {}) {
     '✗ pane：WorktreeDetail 只能在 componentDetail 为真时挂载（旧隐藏仍保活整页）');
   need(!/if\s*\(this\.worktreeVisited[^)]*\)\s*\{[^}]*this\.WorktreeDetail\(\)/.test(bundleDetail ?? ''),
     '✗ pane：存在不带 componentDetail 条件的 WorktreeDetail 挂载（隐藏保活整页回退）');
+  const configRowMount = bundleDetail === undefined ? null :
+    /else if \(this\.componentDetail && !this\.worktreeVisited && this\.detailName\.length > 0 &&\s+this\.activeConfigRowId\.length > 0\) \{\s*this\.ConfigRowDetail\(\)\s*\}/.exec(bundleDetail);
+  need(configRowMount !== null && countOf(pane, 'this.ConfigRowDetail()') === 1,
+    '✗ pane：ConfigRowDetail 槽只能在 componentDetail && !worktreeVisited 且 activeConfigRowId 有值时唯一挂载');
 
   // ── 3. 启停 / 升级恢复：掩码与 epoch / scope 同轮作废 ─────────────────────
   const invalidate = slice(pane, 'private invalidateContributionProbes(): void {', ['private syncSlotPluginEpoch']);
@@ -488,6 +498,31 @@ function main() {
     });
     expectFail('旧回退 15 丢失：确认贡献但缺掩码时不回退全挂', (m) => {
       m.pane = rep(m.pane, '      if (this.itemMaskScope !== scope || this.itemMaskEpoch !== epoch) {\n        this.itemContributionMask = DETAIL_MASK_ALL;\n      }\n', '');
+    });
+
+    // 绕过行配置目标：ConfigRowDetail 槽条件 / 挂载门控被削弱或重复挂载
+    expectFail('绕过行配置目标：ConfigRowDetail 槽丢 activeConfigRowTarget 门控', (m) => {
+      m.pane = rep(m.pane, 'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,',
+        'slotEnabled: this.hasThirdPartyBundles(),');
+    });
+    expectFail('绕过行配置目标：ConfigRowDetail 槽丢 hasThirdPartyBundles 门控', (m) => {
+      m.pane = rep(m.pane, 'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,',
+        'slotEnabled: this.activeConfigRowTarget().length > 0,');
+    });
+    expectFail('绕过行配置目标：ConfigRowDetail 挂载丢 !worktreeVisited', (m) => {
+      m.pane = rep(m.pane, '} else if (this.componentDetail && !this.worktreeVisited && this.detailName.length > 0 &&',
+        '} else if (this.componentDetail && this.detailName.length > 0 &&');
+    });
+    expectFail('绕过行配置目标：ConfigRowDetail 挂载丢 componentDetail', (m) => {
+      m.pane = rep(m.pane, '} else if (this.componentDetail && !this.worktreeVisited && this.detailName.length > 0 &&',
+        '} else if (!this.worktreeVisited && this.detailName.length > 0 &&');
+    });
+    expectFail('绕过行配置目标：ConfigRowDetail 挂载丢 activeConfigRowId 门控', (m) => {
+      m.pane = rep(m.pane, '} else if (this.componentDetail && !this.worktreeVisited && this.detailName.length > 0 &&\n        this.activeConfigRowId.length > 0) {',
+        '} else if (this.componentDetail && !this.worktreeVisited && this.detailName.length > 0) {');
+    });
+    expectFail('绕过行配置目标：ConfigRowDetail 额外挂载', (m) => {
+      m.pane = rep(m.pane, 'private BundleDetail() {', 'private BundleDetail() {\n    this.ConfigRowDetail()');
     });
 
     if (failures.length > 0) {

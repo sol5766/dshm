@@ -7,6 +7,9 @@
  *      · 列表页控制卡 `plugins.item.control`（旧实现无条件挂，空槽驻留 45s）；
  *      · 市场页 `plugins.tab discover`（旧实现无条件整页接管，原生 Discover 只在探测期出现）；
  *      · Worktree 行配置 `plugins.row.config`（旧实现无条件整页）；
+ *      · 按需第三方 ConfigRowDetail `plugins.row.config`（BundleDetail 的非 Worktree 行配置分支，
+ *        仅在 componentDetail / 非 worktreeVisited / detailName 与 activeConfigRowId 非空时调用，
+ *        且槽位自身以 hasThirdPartyBundles() && activeConfigRowTarget().length > 0 收紧）；
  *      · 其余 item / bundle 探针与真实贡献槽继续沿用 R23-1 的 hasThirdPartyBundles 收紧。
  * 2. 隐藏区不保活：Worktree 组件配置只在 `componentDetail === true` 时挂载；旧实现返回概览后
  *    仍把整棵子树留在树上（`visibility(None)`），行配置 WebView 与概览探针 / 贡献槽叠加。
@@ -129,6 +132,7 @@ export function ungatedSlots(paneText) {
   const out = [];
   const stock = slice(pane, 'private StockDiscover() {', ['private Discover() {']);
   const worktree = slice(pane, 'private WorktreeDetail() {', ['private BundleDetail() {']);
+  const bundleDetail = slice(pane, 'private BundleDetail() {', ['private bundleDescription(']);
   const detail = slice(pane, 'private BasicSettingsDetail() {', ['private bundleComponentState(']);
   const bundleProbe = slice(pane, 'private BundleContributionProbe() {', ['@Builder\n  private BundleOverview() {']);
   const controlGate = /if \(this\.hasThirdPartyBundles\(\)\) \{\s*if \(this\.active && this\.tab === 'bundles' && this\.canManageCatalog\(\) && this\.catalogLoaded &&\s*desktopPluginTextEmpty\(this\.catalogError\)\) \{\s*DesktopPluginManagerSlot\(\{\s*slot: DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL,/.test(pane);
@@ -171,6 +175,18 @@ export function ungatedSlots(paneText) {
       gated = probeInner !== undefined && probeInner.includes('DesktopPluginManagerSlot({') &&
         probeInner.includes('slotEnabled: this.hasThirdPartyBundles(),') &&
         probeInner.includes('probeOnly: true');
+    } else if (builder === 'ConfigRowDetail') {
+      const fn = blockFrom(pane, 'private ConfigRowDetail() {');
+      const callGuard = bundleDetail !== undefined &&
+        /else if \(this\.componentDetail && !this\.worktreeVisited && this\.detailName\.length > 0 &&\s*this\.activeConfigRowId\.length > 0\) \{\s*this\.ConfigRowDetail\(\)\s*\}/.test(bundleDetail) &&
+        countOf(pane, 'this.ConfigRowDetail()') === 1;
+      const slotCall = fn === undefined ? undefined : blockFrom(fn, 'DesktopPluginManagerSlot({');
+      gated = callGuard && fn !== undefined &&
+        countOf(fn, 'DesktopPluginManagerSlot({') === 1 &&
+        slotCall !== undefined &&
+        slotCall.includes('slot: DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,') &&
+        slotCall.includes('target: this.activeConfigRowTarget(),') &&
+        slotCall.includes('slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,');
     }
     if (!gated) {
       const line = pane.slice(0, index).split('\n').length;
@@ -284,6 +300,16 @@ export function judge(t) {
       bundleDetail.includes('this.WorktreeDetail()');
     need(callGuardOk,
       '✗ pane：WorktreeDetail 只能在 componentDetail 为真时挂载（旧实现隐藏态仍保活行配置整页）');
+    need(bundleDetail.includes('else if (this.componentDetail && !this.worktreeVisited && this.detailName.length > 0 &&') &&
+      /else if \(this\.componentDetail && !this\.worktreeVisited && this\.detailName\.length > 0 &&\s*this\.activeConfigRowId\.length > 0\) \{\s*this\.ConfigRowDetail\(\)\s*\}/.test(bundleDetail) &&
+      countOf(pane, 'this.ConfigRowDetail()') === 1,
+      '✗ pane：ConfigRowDetail 只能在 BundleDetail 非 Worktree 的可用行配置分支中调用');
+    const configRowBlock = blockFrom(pane, 'private ConfigRowDetail() {');
+    need(configRowBlock !== undefined && countOf(configRowBlock, 'DesktopPluginManagerSlot({') === 1 &&
+      configRowBlock.includes('slot: DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,') &&
+      configRowBlock.includes('target: this.activeConfigRowTarget(),') &&
+      configRowBlock.includes('slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,'),
+      '✗ pane：ConfigRowDetail 必须只含一个带可用性复合门控的 plugins.row.config 槽位');
     need(!/if \(this\.worktreeVisited && this\.detailName === DESKTOP_FORGE_BUNDLE\)/.test(pane),
       '✗ pane：存在不带 componentDetail 条件的 WorktreeDetail 挂载（隐藏保活整页回退）');
     need(worktree !== undefined && worktree.includes('.visibility(this.componentDetail ? Visibility.Visible : Visibility.None)') &&
@@ -299,8 +325,10 @@ export function judge(t) {
       '✗ pane：item 合并探针确认有贡献后仍常驻（真实槽 + 探针重复整页）');
     need(pane.includes('if (!this.bundleHasContribution(request.scope)) {'),
       '✗ pane：bundle 合并探针确认有贡献后仍常驻（真实槽 + 探针重复整页）');
-    need(countOf(pane, 'slotEnabled: this.hasThirdPartyBundles()') === 5,
-      '✗ pane：R23-1 的五处 hasThirdPartyBundles 槽位门控丢失或漂移（bundle 三贡献位 + item/bundle 探针）');
+    need(countOf(pane, 'slotEnabled: this.hasThirdPartyBundles(),') === 5,
+      `✗ pane：R23-1 的五处 hasThirdPartyBundles 槽位门控丢失或漂移（bundle 三贡献位 + item/bundle 探针；实际 ${countOf(pane, 'slotEnabled: this.hasThirdPartyBundles(),')}）`);
+    need(countOf(pane, 'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,') === 1,
+      `✗ pane：ConfigRowDetail 的 hasThirdPartyBundles + activeConfigRowTarget 复合可用性门控丢失或漂移（实际 ${countOf(pane, 'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,')}）`);
     const itemProbeBlock = detail === undefined ? undefined : blockFrom(detail, 'if (!this.itemHasContribution(request.scope)) {');
     need(itemProbeBlock !== undefined && itemProbeBlock.includes('DesktopPluginManagerSlot({') &&
       itemProbeBlock.includes('probeOnly: true') &&
@@ -468,6 +496,19 @@ function main() {
       'if (this.componentDetail && this.worktreeVisited && this.detailName === DESKTOP_FORGE_BUNDLE) {',
       'if (this.worktreeVisited && this.detailName === DESKTOP_FORGE_BUNDLE) {');
     expectFail('旧实现：WorktreeDetail 隐藏态仍保活整页（旧隐藏仍挂）', oldHidden);
+
+    // 新分支：ConfigRowDetail 去掉可用性条件（调用分支 / 槽位复合门控）都要判红。
+    const configRowBranchUngated = clone();
+    configRowBranchUngated.pane = rep(configRowBranchUngated.pane,
+      'else if (this.componentDetail && !this.worktreeVisited && this.detailName.length > 0 &&\n        this.activeConfigRowId.length > 0) {',
+      'else if (this.componentDetail && !this.worktreeVisited && this.detailName.length > 0) {');
+    expectFail('新分支：ConfigRowDetail 调用分支去掉 activeConfigRowId 可用性条件', configRowBranchUngated);
+
+    const configRowSlotUngated = clone();
+    configRowSlotUngated.pane = rep(configRowSlotUngated.pane,
+      'slotEnabled: this.hasThirdPartyBundles() && this.activeConfigRowTarget().length > 0,',
+      'slotEnabled: this.hasThirdPartyBundles(),');
+    expectFail('新分支：ConfigRowDetail 槽位去掉 activeConfigRowTarget 可用性条件', configRowSlotUngated);
 
     // 旧实现 5：探针在确认贡献后仍不卸载（真实槽 + 探针重复整页）
     const itemProbeKept = clone();

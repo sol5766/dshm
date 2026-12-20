@@ -994,6 +994,7 @@ export interface DesktopNativePluginSnapshot {
    * 探针已确认有贡献（contentHeight > 0）时消费，0 按「未知」保守放行全部旧槽位。
    */
   contributionMask: number;
+  managerConfigRows: string;
   inputTriggerRevision: number;
   inputTriggerInsertText: string;
   inputTriggerInsertStart: number;
@@ -1138,6 +1139,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     attachmentRequested: false, commandDraftKind: '', commandDraftText: '', commandDraftContinue: false,
     sessionId: '', sidebarAction: '', sidebarPrompt: '',
     dockTabMenuId: '', contentHeight: 0, contributionMask: 0, inputTriggerRevision: -1,
+    managerConfigRows: '',
     inputTriggerInsertText: '', inputTriggerInsertStart: -1, inputTriggerInsertEnd: -1, inputOverlayRegions: [],
     inputOverlayRightWidth: 0, inputOverlayRightHeight: 0,
     inputOverlayLeftWidth: 0, inputOverlayLeftHeight: 0, composerDockHeight: 0,
@@ -1856,6 +1858,8 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   const rawContributionMask: number | undefined = getNumber(root, 'contributionMask');
   const contributionMask: number = rawContributionMask !== undefined && Number.isSafeInteger(rawContributionMask) &&
     rawContributionMask > 0 && rawContributionMask <= 15 ? rawContributionMask : 0;
+  const rawManagerConfigRows: string = getString(root, 'managerConfigRows') ?? '';
+  const managerConfigRows: string = rawManagerConfigRows.length <= 8192 ? rawManagerConfigRows : '';
   const rawInputTriggerRevision: number = getNumber(root, 'revision') ?? -1;
   const inputTriggerRevision: number = Number.isSafeInteger(rawInputTriggerRevision) && rawInputTriggerRevision >= 0 ?
     rawInputTriggerRevision : -1;
@@ -2100,6 +2104,7 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     commandDraftText: commandDraftText, commandDraftContinue: commandDraftContinue,
     sessionId: sessionId, sidebarAction: sidebarAction, sidebarPrompt: sidebarPrompt,
     dockTabMenuId: dockTabMenuId, contentHeight: contentHeight, contributionMask: contributionMask,
+    managerConfigRows: managerConfigRows,
     inputTriggerRevision: inputTriggerRevision, inputTriggerInsertText: inputTriggerInsertText,
     inputTriggerInsertStart: inputTriggerInsertStart, inputTriggerInsertEnd: inputTriggerInsertEnd,
     inputOverlayRegions: parseInputOverlayRegions(root),
@@ -2466,6 +2471,7 @@ export struct DesktopNativePluginSurface {
    * 在 `onManagerSlotHeight(>0)` **之前**回调，宿主可一次渲染就只挂实际有贡献的槽位。
    */
   onManagerSlotMask: (mask: number) => void = (_mask: number): void => {};
+  onManagerConfigRows: (rows: string) => void = (_rows: string): void => {};
   /** 页面明确报出的不可隔离原因（只在该形态下回调）。 */
   onManagerSlotFailure: (reason: string) => void = (_reason: string): void => {};
   /**
@@ -2564,6 +2570,7 @@ export struct DesktopNativePluginSurface {
   private managerSlotLastError: string = '';
   /** R26-2：最近一次回传的探针贡献掩码（只在变化时回调宿主；0 = 当前无有效掩码）。 */
   private managerSlotMaskLast: number = 0;
+  private managerConfigRowsLast: string = '';
   /** 槽位面加载途中插件清单又变了：文档就绪后按新清单整轮重载一次（防旧注册留屏）。 */
   private managerSlotReloadPending: boolean = false;
   /**
@@ -4646,6 +4653,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotLastError = '';
     this.managerSlotReloadPending = false;
     this.managerSlotMaskLast = 0;
+    this.managerConfigRowsLast = '';
     this.onManagerSlotHeight(0);
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
     // 避免用旧表把点击导到新内容上；同时把原目标高度归零交回宿主重置 y。
@@ -5702,6 +5710,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotHeight = 0;
     this.managerSlotLastError = '';
     this.managerSlotMaskLast = 0;
+    this.managerConfigRowsLast = '';
     this.onManagerSlotHeight(0);
     this.revision++;
     this.restart();
@@ -5721,6 +5730,13 @@ export struct DesktopNativePluginSurface {
    * 不是失败态）；pending / detail-missing 仍是加载中软态，不回调失败，继续等页面结论。
    */
   private applyManagerSlotSnapshot(snapshot: DesktopNativePluginSnapshot): void {
+    const incomingManagerConfigRows: string | undefined = snapshot.managerConfigRows;
+    if (this.managerSlotProbe && this.managerSlotTarget.startsWith('bundle:') &&
+      incomingManagerConfigRows !== undefined && incomingManagerConfigRows.length > 0 &&
+      incomingManagerConfigRows.length <= 8192 && incomingManagerConfigRows !== this.managerConfigRowsLast) {
+      this.managerConfigRowsLast = incomingManagerConfigRows;
+      this.onManagerConfigRows(incomingManagerConfigRows);
+    }
     if (!snapshot.ready) {
       this.managerSlotMaskLast = 0;
       if (this.managerSlotHeight !== 0) {
@@ -6705,6 +6721,64 @@ export struct DesktopNativePluginSurface {
         // （[data-slot] 出口 + [data-slot-item] 内容判定），但分别记录四个出口 → bit0 item / bit1 actions /
         // bit2 badge / bit3 section，让宿主只挂真正有贡献的真实槽位（空槽不再各起一份整页 WebView）。
         // 只读 DOM，不改页面；任何不确定（详情根缺失 / 异常 / 算出 0 但有高度）都回 15 保守放行旧行为。
+        var managerConfigRows = '';
+        (function () {
+          try {
+            if (!manager || !requestProbe || requestTarget.indexOf('bundle:') !== 0) return;
+            var detailKey = requestTarget.slice(7);
+            var details = document.querySelectorAll('[data-plugin-detail]');
+            var detail = null;
+            var matches = 0;
+            for (var i = 0; i < details.length; i++) {
+              if (details[i].getAttribute('data-plugin-detail') === detailKey) {
+                detail = details[i];
+                matches++;
+              }
+            }
+            if (matches !== 1) return;
+            var containers = detail.querySelectorAll('[data-plugin-rows]');
+            if (containers.length !== 1) return;
+            var rows = containers[0].querySelectorAll('li[data-dshm-plugin-row-id]');
+            if (rows.length > 128) return;
+            var idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+            var ids = [];
+            var idCounts = Object.create(null);
+            for (var j = 0; j < rows.length; j++) {
+              var firstId = rows[j].getAttribute('data-dshm-plugin-row-id');
+              if (!firstId || !idPattern.test(firstId)) continue;
+              if (idCounts[firstId] === undefined) {
+                idCounts[firstId] = 1;
+              } else {
+                idCounts[firstId] = idCounts[firstId] + 1;
+              }
+            }
+            for (var m = 0; m < rows.length; m++) {
+              var row = rows[m];
+              var rowId = row.getAttribute('data-dshm-plugin-row-id');
+              if (!rowId || !idPattern.test(rowId)) continue;
+              if (idCounts[rowId] !== 1) continue;
+              var buttons = row.querySelectorAll(':scope > div > div > button[type="button"][aria-label]');
+              if (buttons.length !== 1) continue;
+              var button = buttons[0];
+              if (button.tagName !== 'BUTTON' || button.disabled || button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true') continue;
+              var ariaLabel = button.getAttribute('aria-label') || '';
+              if (ariaLabel.trim().length === 0) continue;
+              var openToken = false;
+              for (var k = 0; k < button.classList.length; k++) {
+                var token = button.classList[k];
+                if (typeof token === 'string' && token.endsWith('_rowOpen')) openToken = true;
+              }
+              if (!openToken) continue;
+              if (button.closest('[hidden],[inert],[aria-hidden="true"]')) continue;
+              ids.push(rowId);
+            }
+            var text = JSON.stringify(ids);
+            if (text.length > 8192) return;
+            managerConfigRows = text;
+          } catch (e) {
+            managerConfigRows = '';
+          }
+        })();
         var contributionMask = 0;
         if (manager && requestProbe && contentHeight > 0) {
           try {
@@ -6951,6 +7025,7 @@ export struct DesktopNativePluginSurface {
           dockTabMenuId: typeof value.dockTabMenuId === "string" ? value.dockTabMenuId : "",
           contentHeight: contentHeight,
           contributionMask: contributionMask,
+          managerConfigRows: managerConfigRows,
           revision: Number.isSafeInteger(value.revision) ? value.revision : -1,
           insertText: typeof value.insertText === "string" ? value.insertText : "",
           insertStart: Number.isSafeInteger(value.insertStart) ? value.insertStart : -1,

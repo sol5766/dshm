@@ -113,7 +113,17 @@ function verifyAll(s) {
 
   // F-09 / P-20 组件行与视图缓存
   need('R16-F09-pane-cache', has(s.pane, 'private componentViewCacheBundle?: DesktopPluginRow;') &&
-    has(s.pane, 'if (this.componentViewCacheBundle === bundle && this.componentViewCacheBundles === this.bundles &&') &&
+    has(s.pane, 'if (this.componentViewCacheBundle === bundle && this.componentViewCacheDetail === this.detailName &&') &&
+    has(s.pane, 'this.componentViewCacheActive === this.active && this.componentViewCacheBundles === this.bundles &&') &&
+    has(s.pane, 'this.componentViewCachePlugins === this.plugins &&') &&
+    has(s.pane, 'this.componentViewCacheOptional === this.optionalNamespaces &&') &&
+    has(s.pane, 'this.componentViewCacheConfigRows === this.bundleConfigRows) {') &&
+    has(s.pane, 'this.componentViewCacheDetail = this.detailName;') &&
+    has(s.pane, 'this.componentViewCacheActive = this.active;') &&
+    has(s.pane, 'this.componentViewCacheBundles = this.bundles;') &&
+    has(s.pane, 'this.componentViewCachePlugins = this.plugins;') &&
+    has(s.pane, 'this.componentViewCacheOptional = this.optionalNamespaces;') &&
+    has(s.pane, 'this.componentViewCacheConfigRows = this.bundleConfigRows;') &&
     has(s.pane, 'this.componentViewCache = rows;') && has(s.pane, 'return this.componentViewCache;'));
   need('R16-F09-row-cache', has(s.components, "@Prop @Watch('rowChanged') row: DesktopPluginComponentView = emptyComponentView();") &&
     has(s.components, 'private rowChanged(): void {') &&
@@ -192,6 +202,9 @@ function selfTest() {
     ['R16-F05-res', (s) => { s.r16En.desktop_cordis_operation_failed = '操作未完成'; }],
     ['R16-F06-worktree', (s) => rep(s, 'pane', 'scope: WORKTREE_SETTINGS, localePreference: this.localePreference,\n            tabActive: this.componentDetail })', 'scope: WORKTREE_SETTINGS, localePreference: this.localePreference })')],
     ['R16-F09-pane-cache', (s) => rep(s, 'pane', 'return this.componentViewCache;', '')],
+    ['R16-F09-pane-cache', (s) => rep(s, 'pane', 'this.componentViewCacheConfigRows === this.bundleConfigRows) {', 'true) {')],
+    ['R16-F09-pane-cache', (s) => rep(s, 'pane', 'this.componentViewCacheActive = this.active;', '')],
+    ['R16-F09-pane-cache', (s) => rep(s, 'pane', 'this.componentViewCacheDetail === this.detailName &&', '')],
     ['R16-F09-row-cache', (s) => rep(s, 'components', 'Text(this.rowStatus)', 'Text(this.rowStatus + \'\')')],
     ['R16-F10-newline', (s) => { s.rowsEnRaw = s.rowsEnRaw.trimEnd(); }],
     ['R16-F10-wss', (s) => rep(s, 'wss', "{ name: 'keyDraftActive', params: '' },", '')],

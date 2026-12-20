@@ -24,7 +24,7 @@
  *   D. 四个 hover 处理函数保留指针门与「离开非当前行不清槽」语义，并增加进入同值的
  *      无变化守卫；`onHoverPointer`、`paneWidth`、`runtimeFilter` 写前判等；
  *   E. 既有行为不回退：task 3 的 focusBox/focusOnTouch 接入计数保持（第 6 轮
- *      R6-11/R6-19 新增 3 处后为 39/39），
+ *      R6-11/R6-19 新增 3 处后为 39/39，ConfigRowDetail 返回按钮补齐两属性后为 42/42），
  *      行 hover 薄纱锚点、DesktopRuntimePluginRow 契约、`Scroll(this.pageScroller)` 结构、
  *      `runtimeMatches` ForEach 与 RuntimeRowItem 活行查找不回退。
  *
@@ -40,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PANE = join(ROOT, 'entry/src/main/ets/desktop/DesktopPluginsPane.ets');
-const FOCUS_COUNT = 41;
+const FOCUS_COUNT = 42;
 
 /** 取一个方法 / builder 体：从锚点之后第一个 `{` 开始按大括号配平。 */
 function block(text, anchor) {
@@ -190,6 +190,10 @@ function checkPane(pane) {
   const focusOnTouchCount = (pane.match(/\.focusOnTouch\(false\)/g) ?? []).length;
   expect(focusBoxCount === FOCUS_COUNT && focusOnTouchCount === FOCUS_COUNT,
     `task 3 焦点环接入数量回退：focusBox=${focusBoxCount} / focusOnTouch=${focusOnTouchCount}（期望 ${FOCUS_COUNT}/${FOCUS_COUNT}）`);
+  const configRowDetail = block(pane, 'private ConfigRowDetail()');
+  expect(configRowDetail.length > 0, '找不到 ConfigRowDetail builder');
+  expect(configRowDetail.includes('.key(DESKTOP_WORKTREE_BACK_ID).id(DESKTOP_WORKTREE_BACK_ID).focusBox(desktopFocusBox()).focusOnTouch(false)'),
+    'ConfigRowDetail 返回按钮必须同时带 focusBox(desktopFocusBox()) 与 focusOnTouch(false)');
 
   // 键编码算法自检：长度前缀拼接对含分隔符 / 引号 / 换行的字段无碰撞。
   const keyPartSource = /return text\.length \+ ':' \+ text;/.test(keyPart);
@@ -270,6 +274,9 @@ if (process.argv.includes('--self-test')) {
   add('RuntimeRowItem 不再查活行', () => mutate(
     'row: this.runtimeRow(rowId),', 'row: emptyRuntimePluginRow(),'), /RuntimeRowItem/);
   add('focusBox 接入回退', () => mutate('.focusBox(desktopFocusBox())', '', true), /焦点环接入数量回退/);
+  add('ConfigRowDetail 返回按钮缺属性', () => mutate(
+    '.focusOnTouch(false)\n        .onFocus((): void => { this.worktreeBackFocused = true; })',
+    '\n        .onFocus((): void => { this.worktreeBackFocused = true; })'), /ConfigRowDetail 返回按钮/);
   add('rowHoverFill 锚点回退', () => mutate(
     'return this.hoverPointer && current === id ?',
     'return false && current === id ?'), /rowHoverFill/);
