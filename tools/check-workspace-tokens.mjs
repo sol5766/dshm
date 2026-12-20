@@ -262,9 +262,54 @@ export function judge(sources) {
   try { verifySidebarMetrics(workspace); } catch (e) { problems.push('侧栏尺寸或顺序偏差 ' + e.message); }
   try { verifyTitleAndLeading(workspace); } catch (e) { problems.push('✗ 工作台顶栏、插件位或全屏菜单 ' + e.message); }
   try { verifyMarquee(sources.marquee); } catch (e) { problems.push('✗ 侧栏标题滚动偏离 Marquee.tsx 或 CSS ' + e.message); }
-  for (const state of ["this.panel === 'plugins'", "this.panel === 'schedule'", "this.sidebarPanelMenuOpen || this.sidebarPanelActive('')"]) {
+  for (const state of ["this.panel === 'plugins'", "this.sidebarPanelMenuOpen || this.sidebarPanelActive('')"]) {
     if (!workspace.includes(".backgroundColor(" + state + " ? $r('app.color.desktop_surface_hover') :")) {
       problems.push('✗ 侧栏面板激活或菜单展开底色偏离 SidebarRoot.module.css ' + state);
+    }
+  }
+  // ---- 新 SidebarScheduleLauncher：本地激活与各 hover/focus 态整行共用 hover wash，图钉透明底无系统 Auto ----
+  const scheduleLauncher = sliceFrom(workspace, 'private SidebarScheduleLauncher() {', 'private sidebarMoreOptions()');
+  if (!scheduleLauncher) {
+    problems.push('✗ 找不到 SidebarScheduleLauncher 构建器');
+  } else {
+    const fillStart = scheduleLauncher.indexOf('.backgroundColor(');
+    const fillEnd = scheduleLauncher.indexOf('Color.Transparent)', fillStart);
+    const scheduleRowFill = fillStart >= 0 && fillEnd > fillStart
+      ? scheduleLauncher.slice(fillStart, fillEnd + 'Color.Transparent)'.length) : '';
+    if (!scheduleRowFill) {
+      problems.push('✗ 找不到 SidebarScheduleLauncher 整行底色');
+    } else {
+      const fillExpr = scheduleRowFill.slice('.backgroundColor('.length, scheduleRowFill.indexOf('?')).trim();
+      const fillArms = fillExpr.split('||').map((arm) => arm.trim());
+      if (fillArms.length !== 6) {
+        problems.push(`✗ SidebarScheduleLauncher 整行底色条件应为 6 项且无额外条件，实际 ${fillArms.length} 项`);
+      }
+      for (const [arm, label] of [
+        ["this.panel === 'schedule'", '日程本地入口激活'],
+        ['this.scheduleLauncherHover', '入口悬停'],
+        ['this.scheduleLauncherFocus', '入口焦点'],
+        ['this.schedulePinFocus', '图钉焦点'],
+        ["this.hoveredChromeButton === 'navSchedule'", '入口按钮悬停'],
+        ["this.hoveredChromeButton === 'navSchedulePin'", '图钉悬停'],
+      ]) {
+        if (!fillArms.includes(arm)) {
+          problems.push(`✗ SidebarScheduleLauncher 整行底色丢失${label}条件（应保证 desktop_surface_hover）`);
+        }
+      }
+      if (!scheduleRowFill.includes("? $r('app.color.desktop_surface_hover') : Color.Transparent)")) {
+        problems.push('✗ SidebarScheduleLauncher 整行底色应为 desktop_surface_hover / Color.Transparent');
+      }
+    }
+    const pinButton = "}.key('desktopSidebarScheduleUnpin').width(28).height(28).padding(0).borderRadius(8)\n" +
+      "          .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)";
+    if (!scheduleLauncher.includes(pinButton)) {
+      problems.push('✗ 图钉按钮应使用透明底与 HoverEffect.None');
+    }
+    if (!/\.colorFilter\(this\.hoveredChromeButton === 'navSchedulePin' \? \$r\('app\.color\.desktop_surface_label_primary'\) :\s*\$r\('app\.color\.desktop_surface_label_caption'\)\)/.test(scheduleLauncher)) {
+      problems.push('✗ 图钉应随 navSchedulePin 悬停在 primary / caption 间变色');
+    }
+    if (scheduleLauncher.includes('HoverEffect.Auto')) {
+      problems.push('✗ SidebarScheduleLauncher 仍残留系统 HoverEffect.Auto');
     }
   }
   if (!workspace.includes("tone: archived ? $r('app.color.desktop_surface_label_caption') : $r('app.color.desktop_surface_label_primary')")) {
@@ -463,6 +508,11 @@ function setToken(text, name, value) {
 }
 
 export function selfTest(sources) {
+  const scheduleRowFill = ".backgroundColor(this.panel === 'schedule' || this.scheduleLauncherHover || this.scheduleLauncherFocus ||\n" +
+    "          this.schedulePinFocus || this.hoveredChromeButton === 'navSchedule' ||\n" +
+    "          this.hoveredChromeButton === 'navSchedulePin' ? $r('app.color.desktop_surface_hover') : Color.Transparent)";
+  const pinBase = "}.key('desktopSidebarScheduleUnpin').width(28).height(28).padding(0).borderRadius(8)\n" +
+    "          .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)";
   const arms = [
     ['导入窗口误用默认宽度', () => mutate(sources, 'workspace', 'Math.max(1, Math.min(420, this.workbenchWidth - 48))', 'Math.max(1, Math.min(380, this.workbenchWidth - 48))')],
     ['侧栏沿用了 Windows 标题栏', () => mutate(sources, 'workspace',
@@ -482,6 +532,38 @@ export function selfTest(sources) {
     ['短溢出误滚动', () => mutate(sources, 'marquee', 'distance <= MIN_REVEAL', 'distance < MIN_REVEAL')],
     ['滚动速率偏移', () => mutate(sources, 'marquee', 'number = 0.03;', 'number = 0.036;')],
     ['面板选中误用实底', () => mutate(sources, 'workspace', "this.panel === 'plugins' ? $r('app.color.desktop_surface_hover')", "this.panel === 'plugins' ? $r('app.color.workspace_selection')")],
+    ['日程入口本地激活丢失整行 hover', () => mutate(sources, 'workspace', scheduleRowFill,
+      ".backgroundColor(this.scheduleLauncherHover || this.scheduleLauncherFocus ||\n" +
+      "          this.schedulePinFocus || this.hoveredChromeButton === 'navSchedule' ||\n" +
+      "          this.hoveredChromeButton === 'navSchedulePin' ? $r('app.color.desktop_surface_hover') : Color.Transparent)")],
+    ['日程入口 hover 丢失整行底色', () => mutate(sources, 'workspace', scheduleRowFill,
+      scheduleRowFill.replace('this.scheduleLauncherHover', 'this.scheduleLauncherHoverX'))],
+    ['日程入口焦点丢失整行底色', () => mutate(sources, 'workspace', scheduleRowFill,
+      scheduleRowFill.replace('this.scheduleLauncherFocus', 'this.scheduleLauncherFocusX'))],
+    ['日程图钉焦点丢失整行底色', () => mutate(sources, 'workspace', scheduleRowFill,
+      scheduleRowFill.replace('this.schedulePinFocus', 'this.schedulePinFocusX'))],
+    ['日程入口按钮悬停丢失整行底色', () => mutate(sources, 'workspace', scheduleRowFill,
+      scheduleRowFill.replace("this.hoveredChromeButton === 'navSchedule'", "this.hoveredChromeButton === 'navScheduleX'"))],
+    ['日程图钉悬停丢失整行底色', () => mutate(sources, 'workspace', scheduleRowFill,
+      scheduleRowFill.replace("this.hoveredChromeButton === 'navSchedulePin'", "this.hoveredChromeButton === 'navSchedulePinX'"))],
+    ['日程整行 hover 回退选中实底', () => mutate(sources, 'workspace', scheduleRowFill,
+      scheduleRowFill.replace('desktop_surface_hover', 'workspace_selection'))],
+    ['日程图钉回退非透明底', () => mutate(sources, 'workspace', pinBase,
+      pinBase.replace('backgroundColor(Color.Transparent)', "backgroundColor($r('app.color.desktop_surface_hover'))"))],
+    ['日程图钉回退系统 HoverEffect.Auto', () => mutate(sources, 'workspace', pinBase,
+      pinBase.replace('HoverEffect.None', 'HoverEffect.Auto'))],
+    ['日程图钉主色回退系统令牌', () => mutate(sources, 'workspace',
+      "this.hoveredChromeButton === 'navSchedulePin' ? $r('app.color.desktop_surface_label_primary') :",
+      "this.hoveredChromeButton === 'navSchedulePin' ? $r('sys.color.font_primary') :")],
+    ['日程图钉副色回退系统令牌', () => ({
+      ...sources,
+      workspace: sources.workspace.replace(
+        /(\.colorFilter\(this\.hoveredChromeButton === 'navSchedulePin' \? \$r\('app\.color\.desktop_surface_label_primary'\) :\s*)\$r\('app\.color\.desktop_surface_label_caption'\)\)/,
+        "$1$r('sys.color.font_secondary'))"),
+    })],
+    ['日程入口残留系统 HoverEffect.Auto', () => mutate(sources, 'workspace',
+      '      }).hoverEffect(HoverEffect.None)\n  }\n\n  private sidebarMoreOptions',
+      '      }).hoverEffect(HoverEffect.Auto)\n  }\n\n  private sidebarMoreOptions')],
     ['工作区行 hover 回不透明选中底', () => mutate(sources, 'workspace',
       ".backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
       ".backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.workspace_selection') : Color.Transparent)")],

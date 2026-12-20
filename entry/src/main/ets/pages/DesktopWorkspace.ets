@@ -9706,15 +9706,26 @@ struct DesktopWorkspace {
     return Math.max(this.sidebarRequired(group), this.sidebarWatermarks.get(group.id) ?? SIDEBAR_SESSION_PAGE);
   }
 
+  private sidebarVisibleEnd(group: DesktopWorkspaceGroup): number {
+    const sessions = group.sessions;
+    if (!this.sidebarHasOverflow()) { return sessions.length; }
+    return desktopSidebarPrefixLength(sessions, this.sidebarLimit(group));
+  }
+
   private visibleSidebarSessions(group: DesktopWorkspaceGroup): SessionListItem[] {
     const sessions = group.sessions;
-    if (!this.sidebarHasOverflow()) { return sessions; }
-    const end = desktopSidebarPrefixLength(sessions, this.sidebarLimit(group));
+    const end = this.sidebarVisibleEnd(group);
     return end < sessions.length ? sessions.slice(0, end) : sessions;
   }
 
   private sidebarHiddenCount(group: DesktopWorkspaceGroup): number {
-    return group.sessions.length - this.visibleSidebarSessions(group).length;
+    return group.sessions.length - this.sidebarVisibleEnd(group);
+  }
+
+  private sidebarOverflowLabel(group: DesktopWorkspaceGroup): Resource {
+    const hidden = this.sidebarHiddenCount(group);
+    return hidden > 0 ? $r('app.string.desktop_sidebar_show_more', hidden) :
+      $r('app.string.desktop_sidebar_show_less');
   }
 
   private showSidebarOverflow(group: DesktopWorkspaceGroup): boolean {
@@ -13813,6 +13824,7 @@ struct DesktopWorkspace {
     this.scheduleLauncherHover = false;
     this.scheduleLauncherFocus = false;
     this.schedulePinFocus = false;
+    if (this.hoveredChromeButton === 'navSchedulePin') { this.hoveredChromeButton = ''; }
   }
 
   @Builder
@@ -13822,12 +13834,14 @@ struct DesktopWorkspace {
         this.SidebarIconLabel($r('app.media.dsh_clock_outline'), $r('app.string.desktop_experiment_schedule'))
       }.key('desktopSidebarScheduleLauncher').height(this.sidebarCollapsed ? 36 : 32)
         .borderRadius(12)
-        // WebUI SidebarRoot.module.css:749-767 `.panelRow`：3vp paint inset + padding 9，右侧留 36 给钉住钮。
+        // WebUI SidebarRoot.module.css `.panelEntryWide .panelRow`：3vp paint inset + padding 9，右侧留 38 给钉住钮。
         .width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
         .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
-        .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 36 })
+        .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 38 })
         .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-        .backgroundColor(this.panel === 'schedule' ? $r('app.color.desktop_surface_hover') : this.chromeHoverFill('navSchedule'))
+        .backgroundColor(this.panel === 'schedule' || this.scheduleLauncherHover || this.scheduleLauncherFocus ||
+          this.schedulePinFocus || this.hoveredChromeButton === 'navSchedule' ||
+          this.hoveredChromeButton === 'navSchedulePin' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
         .hoverEffect(HoverEffect.None)
         .accessibilityText($r('app.string.desktop_experiment_schedule')).accessibilitySelected(this.panel === 'schedule')
         .focusOnTouch(false).focusBox(desktopFocusBox()).onFocus((): void => { this.scheduleLauncherFocus = true; })
@@ -13837,14 +13851,19 @@ struct DesktopWorkspace {
       if (!this.sidebarCollapsed) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_pin_fill')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+            .colorFilter(this.hoveredChromeButton === 'navSchedulePin' ? $r('app.color.desktop_surface_label_primary') :
+              $r('app.color.desktop_surface_label_caption'))
         }.key('desktopSidebarScheduleUnpin').width(28).height(28).padding(0).borderRadius(8)
+          .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
           .opacity(!this.scheduleMouseInput || this.scheduleLauncherHover || this.scheduleLauncherFocus ||
-            this.schedulePinFocus ? 1 : 0)
+            this.schedulePinFocus || this.hoveredChromeButton === 'navSchedule' ||
+            this.hoveredChromeButton === 'navSchedulePin' ? 1 : 0)
           .accessibilityText($r('app.string.desktop_sidebar_schedule_unpin',
             this.accessibilityLabel($r('app.string.desktop_experiment_schedule'))))
           .focusOnTouch(false).focusBox(desktopFocusBox()).onFocus((): void => { this.schedulePinFocus = true; })
           .onBlur((): void => { this.schedulePinFocus = false; })
-          .onClick((): void => { this.unpinScheduleLauncher(); }).hoverEffect(HoverEffect.Auto)
+          .onHover((hovered: boolean): void => { this.chromeHover('navSchedulePin', hovered); })
+          .onClick((): void => { this.unpinScheduleLauncher(); })
       }
     }.width('100%')
       .onHover((hovered: boolean): void => {
@@ -14965,9 +14984,8 @@ struct DesktopWorkspace {
         }, (session: SessionListItem): string => session.id)
         if (this.ready && this.showSidebarOverflow(this.sidebarSectionGroup(section))) {
           ListItem() {
-            Button(this.sidebarHiddenCount(this.sidebarSectionGroup(section)) > 0 ?
-              $r('app.string.desktop_sidebar_show_more', this.sidebarHiddenCount(this.sidebarSectionGroup(section))) :
-              $r('app.string.desktop_sidebar_show_less'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+            Button(this.sidebarOverflowLabel(this.sidebarSectionGroup(section)),
+              { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopSidebarOverflow-' + section.group.id).width('100%').height(30)
               .padding({ left: 24 + Math.min(7, section.depth) * 12, right: 8 }).align(Alignment.Start)
               .fontSize(12).fontColor($r('sys.color.font_secondary')).focusOnTouch(false).focusBox(desktopFocusBox())
@@ -15253,13 +15271,12 @@ struct DesktopWorkspace {
               }
             }
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              // WebUI SidebarRoot.module.css:380-386 收起态 36×36 / radius-md(12)；:412-414 收起态图标 label-primary；
-              // 展开态对照 :351-365 28×28 / radius-sm(8) / label-secondary。
-              Image($r('app.media.sidebar_toggle')).width(16).height(16)
+              Image($r('app.media.sidebar_toggle')).width(this.sidebarCollapsed ? 18 : 16).height(this.sidebarCollapsed ? 18 : 16)
                 .colorFilter(this.sidebarCollapsed ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
                 .accessibilityLevel('no')
             }
             .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
+            .padding(0)
             .borderRadius(this.sidebarCollapsed ? 12 : 8)
             // WebUI 侧栏折叠钮的 hover 是 `interactive-bg-hover` 的薄纱（SidebarRoot.module.css:367-371），
             // 不是系统灰高亮；收起/展开两档同一套 wash。
