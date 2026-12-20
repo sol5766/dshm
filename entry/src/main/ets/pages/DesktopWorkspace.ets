@@ -14973,7 +14973,10 @@ struct DesktopWorkspace {
           }.width(28).height(28)
         }
       }
-      .width('100%').height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })
+      // WebUI WorkspaceBrowser.module.css:88-91 非 rail 且未展开搜索：`.sectionHeader{margin-right:-4px; padding-right:1px}`。
+      // 右侧外扩 4vp 并左对齐（`margin.right:-4` 抵消占位），保留左侧起点、36 高与 top 8，不缩窄整条标题文字区。
+      .width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })
+      .alignSelf(ItemAlign.Start)
     }
     if (this.ready && this.query.trim().length > 0) {
       DesktopWorkspaceSearchResults({ host: this.data?.actions, query: this.query, sessions: this.sessionSummaries,

@@ -10,7 +10,9 @@
  * 3. pages/DesktopWorkspace.ets 展开搜索：
  *    WebUI WorkspaceBrowser.module.css:66-79 `.sectionHeader` 恒 36 高、align-items:center，
  *    :200-209 `.searchExpanded` h32/r12/0.5 border-l4/padding 0 4 0 0 在 36 高 header 内居中；
- *    展开态 header 沿用 R143 的侧栏搜索横向内缩 4vp（左右 padding 4，关闭态 11/3），
+ *    展开态 header 沿用 R143 的侧栏搜索横向内缩 4vp（左右 padding 4）；
+ *    收起态 header 保持 h36/top8/左 11，右侧扩大到 right 1，并以 width calc(100% + 4vp)
+ *    与 margin-right -4 做 4vp 右外扩（左对齐，对齐 WebUI margin-right:-4）。
  *    原直接渲染 32 高字段导致列表上移 4vp。搜索逻辑/无障碍/折叠行为不变。
  *
  * 用法：node tools/check-settings-typography-r19.mjs [--self-test]
@@ -156,8 +158,10 @@ export function judge(t) {
         '✗ workspace：展开搜索态缺 36 高 header 包裹（.sectionHeader 恒 36 / 32 高字段垂直居中；R143 左右 4 内缩）');
       need(!/if \(this\.searchOpen\) \{\s*(?:\/\/[^\n]*\n\s*)*this\.WorkspaceSearchField\(\)/.test(tree),
         '✗ workspace：搜索态仍直接渲染 32 高字段（旧 header，列表上移 4vp）');
-      need(tree.includes(".width('100%').height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })"),
-        '✗ workspace：关闭态折叠 header 36 高/左边距 11/右边距 3/margin-top 8 回退');
+      need(tree.includes(".width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)"),
+        '✗ workspace：关闭态折叠 header 应为 calc(100% + 4vp) / h36 / top8 / 左 11 / right 1 / margin-right -4 / alignSelf Start（4vp 右外扩）');
+      need(!tree.includes(".padding({ left: 11, right: 3 })"),
+        '✗ workspace：关闭态折叠 header 残留旧右边距 3（应仅右侧扩大到 right 1）');
       const addRow = [
         '        if (this.directoryAccessGranted || this.externalDirectoryAvailable()) {',
         '          Row() {',
@@ -206,6 +210,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const wrap = "Row() {\n        this.WorkspaceSearchField()\n      }\n      .width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })\n      .alignItems(VerticalAlign.Center)";
     const header = ".width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })\n      .alignItems(VerticalAlign.Center)";
     const addRow = "        if (this.directoryAccessGranted || this.externalDirectoryAvailable()) {\n          Row() {\n            this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),\n              (): void => { this.requestWorkspaceAdd(); })\n          }.width(28).height(28)\n        }";
+    const closedHeader = ".width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)";
     const mutations = [
       ['NavCell 回 12/400', FILES.surface, navOld, '.fontSize(Fs.CAPTION).fontWeight(FontWeight.Normal)', /导航钮文案/],
       ['NavCell 选中加粗', FILES.surface, navOld, '.fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)', /导航钮文案/],
@@ -227,6 +232,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       ['搜索 header 丢垂直居中', FILES.workspace, header, ".width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })", /垂直居中/],
       ['搜索 header 丢 R143 左右 4 内缩', FILES.workspace, header,
         ".width('100%').height(36).margin({ top: 8 })\n      .alignItems(VerticalAlign.Center)", /R143|36 高 header/],
+      ['折叠 header 回 right 3（旧右边距）', FILES.workspace, closedHeader,
+        ".width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 3 }).margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)", /折叠 header/],
+      ['折叠 header 左侧也被扩大', FILES.workspace, closedHeader,
+        ".width('calc(100% + 4vp)').height(36).padding({ left: 7, right: 1 }).margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)", /折叠 header/],
+      ['折叠 header 回 h32', FILES.workspace, closedHeader,
+        ".width('calc(100% + 4vp)').height(32).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)", /折叠 header/],
+      ['折叠 header 丢 top 8', FILES.workspace, closedHeader,
+        ".width('calc(100% + 4vp)').height(36).padding({ left: 11, right: 1 }).margin({ right: -4 })\n      .alignSelf(ItemAlign.Start)", /折叠 header/],
+      ['折叠 header 丢 4vp 右外扩（width 回 100%）', FILES.workspace, closedHeader,
+        ".width('100%').height(36).padding({ left: 11, right: 1 }).margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)", /折叠 header/],
       ['添加 Row 取消能力守卫（无条件挂载）', FILES.workspace, addRow,
         "          Row() {\n            this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),\n              (): void => { this.requestWorkspaceAdd(); })\n          }.width(28).height(28)", /条件挂载/],
     ];

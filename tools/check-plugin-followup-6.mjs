@@ -352,7 +352,12 @@ export function verifyAll(s) {
         "      return $r('app.color.desktop_surface_active');\n" +
         "    }\n" +
         "    return this.rowHoverFill(hovered, id);\n" +
-        "  }"
+        "  }",
+      "  private releasePluginCardPress(id: string): void {\n" +
+        "    if (this.pressedPluginCard === id) { this.pressedPluginCard = ''; }\n" +
+        "  }",
+      "  private reportRoute(): void {\n" +
+        "    if (this.pressedPluginCard !== '') { this.pressedPluginCard = ''; }"
     ]));
   expect('VIS-bundle-card-touch',
     count(s.pane, "this.trackPluginCardTouch('bundle:' + row.id, event)") === 1 &&
@@ -364,7 +369,8 @@ export function verifyAll(s) {
         "          .onClick((): void => { this.openBundleFromCard(row, group); })",
       "      .backgroundColor(this.pluginCardFill(this.hoveredBundleCard, row.id, 'bundle:' + row.id))\n" +
         "      .onHover((hovered: boolean): void => { this.bundleCardHover(row.id, hovered); })\n" +
-        "      .hoverEffect(HoverEffect.None)"
+        "      .hoverEffect(HoverEffect.None)",
+      ".onDisAppear((): void => { this.releasePluginCardPress('bundle:' + row.id); })"
     ]));
   expect('VIS-basic-settings-touch',
     count(s.pane, "this.trackPluginCardTouch('basic:' + scope, event)") === 1 &&
@@ -380,7 +386,8 @@ export function verifyAll(s) {
         "            })",
       "            .accessibilityText(this.basicTitle(scope)).accessibilityDescription(this.basicSummary(scope)).enabled(!this.busy)\n" +
         "            .onClick((): void => { this.openSettingsDetail(scope); })\n" +
-        "            .onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('basic:' + scope, event); })"
+        "            .onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('basic:' + scope, event); })",
+      ".onDisAppear((): void => { this.releasePluginCardPress('basic:' + scope); })"
     ]));
 
   // ---------- D10-05 / D10-07 NativePluginSurface ----------
@@ -454,6 +461,10 @@ function selfTest() {
     ['VIS-plugin-touch-core', (s) => { s.pane = s.pane.replace('event.type === TouchType.Up || event.type === TouchType.Cancel', 'event.type === TouchType.Up'); }],
     ['VIS-plugin-touch-core', (s) => { s.pane = s.pane.replace('if (pressId === this.pressedPluginCard && !this.busy) {', 'if (pressId === this.pressedPluginCard) {'); }],
     ['VIS-plugin-touch-core', (s) => { s.pane = s.pane.replace("return $r('app.color.desktop_surface_active');", "return $r('app.color.desktop_surface_hover');"); }],
+    ['VIS-plugin-touch-core', (s) => { s.pane = s.pane.replace("if (this.pressedPluginCard === id) { this.pressedPluginCard = ''; }", "if (id !== '') { this.pressedPluginCard = ''; }"); }],
+    ['VIS-plugin-touch-core', (s) => { s.pane = s.pane.replace("if (this.pressedPluginCard !== '') { this.pressedPluginCard = ''; }", ''); }],
+    ['VIS-bundle-card-touch', (s) => { s.pane = s.pane.replace(".onDisAppear((): void => { this.releasePluginCardPress('bundle:' + row.id); })", ''); }],
+    ['VIS-basic-settings-touch', (s) => { s.pane = s.pane.replace(".onDisAppear((): void => { this.releasePluginCardPress('basic:' + scope); })", ''); }],
     ['VIS-bundle-card-touch', (s) => { s.pane = s.pane.replace("this.trackPluginCardTouch('bundle:' + row.id, event);", "this.trackPluginCardTouch('bundle:' + row.title, event);"); }],
     ['VIS-bundle-card-touch', (s) => { s.pane = s.pane.replace('.onClick((): void => { this.openBundleFromCard(row, group); })', '.onClick((): void => {})'); }],
     ['VIS-basic-settings-touch', (s) => { s.pane = s.pane.replace(".onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('basic:' + scope, event); })", '.onTouch((event: TouchEvent): void => {})'); }],

@@ -731,3 +731,10 @@
 - ArkTS 两文件检查 0 错误，default/tablet 调试构建通过，签名 HAP 设备类型为 2in1/tablet，HSP 单核心一致，phone 未重建。R19/R21、plugin-followup-6、design、button metrics 相关通过。
 - 全量基线 `bf515171` 回放 762 项、22 失败；对照 R157 的 59 失败，39 项转绿，2 项为 R162 等值令牌旧锚点新报错，余 18 项为此前基线剩余。本轮单独验证 `plugin-dark-r21` 与既有 `lite-navigation-r57` 主跑/自检均为 0，未对修改后工作树重跑全量。
 - 仅做必要 QA：QA 平板 HDC `-r` 先 HSP 后 HAP 覆盖，前/后截图转储 filter `[802,887][855,940]`，新包显示 `AddWorkspace enabled at [863,887][916,940]`；设备有可用目录入口，证明已授权布局不变。取证只覆盖该屏；无授权分支只用条件挂载变异验证，未切换权限，未真机测卡片按下态。证据在 `dist/acceptance/20261221-r165/` 的 comparison-r157.json、full-gates.json、header-before.json、header-after.json、header-controls.json、darkresults.txt、finalresults.txt。
+
+## R166 工作区搜索头对齐与插件卡片按压清理（2026-12-21）
+
+- 工作区未展开搜索头按 WebUI `WorkspaceBrowser.module.css:88-91` 非 rail 的右 padding 1、右 margin -4 语义，以 `calc` +4vp 和左对齐实现，保持展开 36/32、授权挂载、左起点和栏宽。插件卡 `onDisAppear` 只清同 id 的 `pressed`，`reportRoute` 清空非空 `pressed` 以覆盖列表仍保活切页，保留原点击与 hover。
+- ArkTS 2 文件无错、default/tablet debug 通过，HAP 为 2in1/tablet，核心 HSP 一致；R19/R21、工作区行、插件 follow-up 与市场槽 keepalive 主跑/自测共 10 条退出 0。
+- QA 先 HSP 后 HAP 覆盖安装，before/after 搜索/筛选/添加右移 12/12/11px，宽 53px 和垂直位置不变；展开外框 69、内 61 且输入焦点正常，Esc 退出，未改变权限或输入。
+- R166 未真机验证插件卡按压清理，未做逐屏/主题全部验收，172/174 不变。证据在 `dist/acceptance/20261221-r166/` 的 toolbar-before.json、toolbar-after.json、toolbar-expanded.json、toolbar-deltas.json、workspaceresults.txt、pressedresults.txt。

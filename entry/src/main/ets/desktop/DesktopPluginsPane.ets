@@ -788,6 +788,7 @@ export struct DesktopPluginsPane {
   }
 
   private reportRoute(): void {
+    if (this.pressedPluginCard !== '') { this.pressedPluginCard = ''; }
     if (!this.active || this.routeTimer !== -1) { return; }
     this.routeTimer = setTimeout((): void => {
       this.routeTimer = -1;
@@ -3814,6 +3815,7 @@ export struct DesktopPluginsPane {
           // 悬停 / 按压底色由外层卡片统一承担（连右侧开关一起），这里关掉按钮自带的那一层。
           .hoverEffect(HoverEffect.None)
           .onClick((): void => { this.openBundleFromCard(row, group); })
+          .onDisAppear((): void => { this.releasePluginCardPress('bundle:' + row.id); })
           .onKeyEvent((event: KeyEvent): boolean =>
             this.activateOnEnter(event, (): void => { this.openBundleFromCard(row, group); }))
         this.BundleEnableSwitch(row, false)
@@ -4027,6 +4029,10 @@ export struct DesktopPluginsPane {
     if (this.pressedPluginCard === id && (event.type === TouchType.Up || event.type === TouchType.Cancel)) {
       this.pressedPluginCard = '';
     }
+  }
+
+  private releasePluginCardPress(id: string): void {
+    if (this.pressedPluginCard === id) { this.pressedPluginCard = ''; }
   }
 
   private pluginCardFill(hovered: string, id: string, pressId: string): ResourceColor {
@@ -4797,6 +4803,7 @@ export struct DesktopPluginsPane {
             .accessibilityText(this.basicTitle(scope)).accessibilityDescription(this.basicSummary(scope)).enabled(!this.busy)
             .onClick((): void => { this.openSettingsDetail(scope); })
             .onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('basic:' + scope, event); })
+            .onDisAppear((): void => { this.releasePluginCardPress('basic:' + scope); })
         }, (scope: string): string => scope)
       }.width('100%').alignItems(HorizontalAlign.Start)
     }.key('desktopPluginBasicSettings').width('100%').alignItems(HorizontalAlign.Start)
