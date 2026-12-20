@@ -369,3 +369,9 @@
 
 - 修复旧方法离线传入 A 源、B 目标时可误发，且拒收回执还会改动 A 的 revision。CompatMirrorSurface 在交互字段父级、secret 或可写变冻结时替换槽实例，按唯一键隔离旧回调；普通值、invalid 与纯排序仍复用实例。事件派发和迟到拒收查 Map，对 ID 与对象做双重验证。没有通过同值快照推断写入已确认。
 - default/tablet 构建通过，ArkTS 1 文件 0 错误 90 警告。按用户要求仅做相关专项验收，无真机操作，跳过物理旋转与 PC 发布 Profile。证据见 dist/acceptance/20261220-r109/ 的 before.log、arkts.log、device-matrix.json。
+
+## R110 第三方插件下拉菜单（2026-12-20）
+
+- 原生兼容表单对堆叠选择器使用实测宽度，96 到 720vp 生效，宽度变化时才更新，保留系统材质。选项、选中值、可写状态或身份失效时不重复写入，保留空值复位。
+- 独立 QA 深色平板 2081×1388，Hooks profile 字段触发框宽 532px，菜单轮廓估算由 287px 到 526px。中间扫描行边缘差 1 到 2px，含圆角的整体估算两侧各内缩 3px。Esc 收起保留 Web，未切换配置或执行 Hook。只验了当前单选项，长列表和其他系统未上机。
+- 按要求只做专项验收，跳过旋转和 PC 发布 Profile。证据见 dist/acceptance/20261220-r110/ 的 measure.log、before-dropdown-crop.png、dropdown-crop.png、escape-crop.png、update-aligned.log。

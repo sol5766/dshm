@@ -44,15 +44,18 @@ export function desktopMenuOptions(placement: Placement): MenuOptions {
 export function desktopFieldMenuOptions(stacked: boolean, height: number): MenuOptions {
   const options = desktopMenuOptions(Placement.BottomLeft);
   if (stacked) {
-    if (deviceInfo.sdkApiVersion >= 20) { options.anchorPosition = { x: 0, y: height + 4 }; }
+    if (deviceInfo.sdkApiVersion >= 20) {
+      // 真机系统菜单起点在声明锚点右侧约 4vp，仅对 stacked 触发器做横向内缩补偿。
+      options.anchorPosition = { x: -4, y: height + 4 };
+    }
     if (deviceInfo.sdkApiVersion >= 26) { options.maxHeight = LengthMetrics.vp(232); }
   }
   return options;
 }
 
-/** 设置页下拉的统一菜单体：触发框左对齐、勾选落在右侧，不带 `✓` 文本前缀。 */
+/** 设置页下拉的统一菜单体：触发框左对齐、勾选落在右侧，不带 `✓` 文本前缀。width 为触发框宽度(vp)，仅 96..720 生效。 */
 @Builder
-export function desktopSettingsChoiceMenu(items: DesktopSettingsChoiceItem[]): void {
+export function desktopSettingsChoiceMenu(items: DesktopSettingsChoiceItem[], width?: number): void {
   Menu() {
     ForEach(items, (item: DesktopSettingsChoiceItem): void => {
       // W:MenuRow.tsx:43-52：role=menuitem，选中以尾随 check 标记（Menu.module.css:340-344 选中行保持透明底），
@@ -65,4 +68,5 @@ export function desktopSettingsChoiceMenu(items: DesktopSettingsChoiceItem[]): v
         .onChange((): void => { item.action(); })
     }, (item: DesktopSettingsChoiceItem): string => item.key)
   }
+  .width(width !== undefined && width >= 96 && width <= 720 ? width : 'auto')
 }

@@ -24,6 +24,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { checkCompatFieldStates } from './lib/qa-compat-field-states.mjs';
+import { checkChoiceMenuWidth } from './lib/qa-choice-menu-width.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -1007,6 +1008,30 @@ async function testEditRejection(src, core) {
   select.slot.textValue = 'remote';
   select.choiceItems()[0].action();
   assert.deepEqual(selections, [['mode', 'select', '']]);
+  // 展开后 Host 改变当前选中值：旧菜单回调拒绝；点击已选项不重复触发；非空仍可选向空值。
+  selections.length = 0;
+  select.slot.options = [{ label: '自动', value: '' }, { label: '本地', value: 'local' },
+    { label: '远程', value: 'remote' }];
+  select.slot.textValue = 'local';
+  const stale = select.choiceItems();
+  select.slot.textValue = 'remote';
+  stale[0].action();
+  stale[1].action();
+  assert.equal(selections.length, 0, 'host selection change must reject stale menu callbacks');
+  const fresh = select.choiceItems();
+  fresh[2].action();
+  assert.equal(selections.length, 0, 'clicking the selected option must not emit twice');
+  fresh[0].action();
+  assert.deepEqual(selections, [['mode', 'select', '']], 'non-empty to empty selection must still emit');
+  selections.length = 0;
+  select.slot.textValue = '';
+  select.choiceItems()[0].action();
+  assert.equal(selections.length, 0, 'empty option already selected must not emit');
+  select.slot.isEditable = () => false;
+  select.slot.textValue = 'local';
+  select.choiceItems()[1].action();
+  assert.equal(selections.length, 0, 'non-editable field must reject old menu callbacks');
+  select.slot.isEditable = () => true;
   // Exercise actual edit methods before forwarding the action through the mirror.
   const input = new View();
   const events = [];
@@ -1263,14 +1288,17 @@ async function validateDynamic(src, problems) {
       desktopMenuOptions: placement => ({ placement, systemMaterial: 'fixture' })
     });
     const wide = menu(true, 27);
-    assert.equal(wide.anchorPosition.x, 0);
+    assert.equal(wide.anchorPosition.x, -4);
     assert.equal(wide.anchorPosition.y, 31);
     assert.equal(wide.maxHeight, 232);
     assert.equal(wide.systemMaterial, 'fixture');
     assert.equal(menu(false, 27).anchorPosition, undefined);
+    deviceInfo.sdkApiVersion = 19;
+    assert.equal(menu(true, 27).anchorPosition, undefined);
     deviceInfo.sdkApiVersion = 23;
     assert.equal(menu(true, 27).maxHeight, undefined);
     assert.equal(menu(true, 34).anchorPosition.y, 38);
+    checkChoiceMenuWidth(src.view, src.options);
     testControlStates(src.view);
   } catch (error) {
     push('[POINTER]', error.message);
@@ -1846,8 +1874,20 @@ async function validate(src) {
 
 // ───────────────────────────── 自检变异 ─────────────────────────────
 
+function mutateFieldMenu(source, mutate) {
+  const at = source.indexOf('export function desktopFieldMenuOptions(');
+  if (at < 0) { return source; }
+  const end = matchBrace(source, source.indexOf('{', at));
+  if (end < 0) { return source; }
+  return source.slice(0, at) + mutate(source.slice(at, end)) + source.slice(end);
+}
+
 const SELF_TEST_ARMS = [
   ['menu-top-anchor', '[POINTER]', s => { s.options = s.options.replace('y: height + 4', 'y: 0'); }],
+  ['menu-width-range', '[POINTER]', s => { s.options = s.options.replace('width >= 96 && width <= 720', 'width >= 0'); }],
+  ['menu-width-stacked-gate', '[POINTER]', s => { s.view = s.view.replace('this.slot.visual?.stack === true ? this.selectWidth : undefined', 'this.selectWidth'); }],
+  ['menu-width-dropped', '[POINTER]', s => { s.options = s.options.replace(".width(width !== undefined && width >= 96 && width <= 720 ? width : 'auto')", ''); }],
+  ['menu-width-sdk-gate', '[POINTER]', s => { s.options = mutateFieldMenu(s.options, b => b.replace(/deviceInfo\.sdkApiVersion/g, '999')); }],
   ['field-caption-width', '[VISUAL]', s => { s.view = s.view.replace(/(private StackedField\(\)[\s\S]*?\}\.alignItems\(HorizontalAlign.Start\)\.width\('100%'\))/, '$1.constraintSize({ maxWidth: this.fieldLimit(720) })'); }],
   ['placeholder-double-label', '[FIELDS]', s => { s.view = s.view.replace('this.slot.visual?.placeholderOnly !== true', 'true'); }],
   ['primary-ink', '[VISUAL]', s => { s.view = s.view.replace('desktop_plugin_ink_light', 'desktop_plugin_ink_dark'); }],
@@ -1887,6 +1927,16 @@ const SELF_TEST_ARMS = [
   }],
   ['choice-stale-menu', '[INPUT]', s => {
     s.view = s.view.replace('this.slot.options !== options || ', '');
+  }],
+  ['choice-host-change-stale', '[INPUT]', s => {
+    s.view = s.view.replace('this.slot.textValue !== selectedValue ||', '');
+  }],
+  ['choice-repeat-selected', '[INPUT]', s => {
+    s.view = s.view.replace('if (option.value === selectedValue) {', 'if (false) {');
+  }],
+  ['choice-empty-reset-blocked', '[INPUT]', s => {
+    s.view = s.view.replace('if (option.value === selectedValue) {',
+      "if (option.value === '' || option.value === selectedValue) {");
   }],
   ['field-background', '[FIELDS]', s => {
     s.view = s.view.replaceAll('desktop_surface_layer3', 'desktop_surface_layer1');

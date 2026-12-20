@@ -219,6 +219,8 @@ export struct CompatNodeView {
   @State private focused: boolean = false;
   @State private hoveredControl: string = '';
   @State private linkPressed: boolean = false;
+  /** 下拉触发器实测宽度（vp），仅变化时更新，供菜单选项按实际宽度展开。 */
+  @State private selectWidth: number = 0;
 
   private emit(type: string, value?: boolean | string | number, phase?: string): void {
     this.onNodeAction(this.slot.id, type, value, phase);
@@ -300,17 +302,26 @@ export struct CompatNodeView {
 
   private choiceItems(): DesktopSettingsChoiceItem[] {
     const items: DesktopSettingsChoiceItem[] = [];
-    const options: CompatNodeOption[] = this.slot.options;
+    // 打开时快照槽位、当前值、可编辑性与选项数组，迟到点击不能覆盖新选中或重复写回。
+    const slot: CompatNodeSlot = this.slot;
+    const options: CompatNodeOption[] = slot.options;
+    const selectedValue: string = slot.textValue;
+    const editable: boolean = slot.isEditable();
     for (let i = 0; i < options.length; i++) {
       const option: CompatNodeOption = options[i];
       items.push({
-        key: `${this.slot.id}:${option.value}`,
+        key: `${slot.id}:${option.value}`,
         label: option.label,
-        selected: option.value === this.slot.textValue,
-        enabled: option.disabled !== true && this.slot.isEditable(),
+        selected: option.value === selectedValue,
+        enabled: option.disabled !== true && editable,
         action: (): void => {
-          // Patch replaces the entire options array when a label, value or disabled state changes.
-          if (this.slot.options !== options || option.disabled === true || !this.slot.isEditable()) {
+          // R109：槽位实例、可编辑性与 options 数组任一更新即视为菜单过期；数组变更会整组替换。
+          if (this.slot !== slot || this.slot.options !== options || this.slot.textValue !== selectedValue ||
+            !editable || !this.slot.isEditable() || option.disabled === true) {
+            return;
+          }
+          // 同值不再派发；按字符串精确比较，保留非空选中回到空字符串选项的复位能力。
+          if (option.value === selectedValue) {
             return;
           }
           this.emit('select', option.value);
@@ -680,7 +691,14 @@ export struct CompatNodeView {
     .stateEffect(false).hoverEffect(HoverEffect.None)
     .onHover((inside: boolean): void => { this.hoverControl('select', inside); })
     .focusBox(desktopFocusBox()).focusOnTouch(false)
-    .bindMenu(desktopSettingsChoiceMenu(this.choiceItems()), desktopFieldMenuOptions(this.slot.visual?.stack === true, this.visualHeight(34)))
+    .onAreaChange((_previous: Area, area: Area): void => {
+      const width: number = Number(area.width);
+      if (Number.isFinite(width) && width >= 0 && width !== this.selectWidth) {
+        this.selectWidth = width;
+      }
+    })
+    .bindMenu(desktopSettingsChoiceMenu(this.choiceItems(), this.slot.visual?.stack === true ? this.selectWidth : undefined),
+      desktopFieldMenuOptions(this.slot.visual?.stack === true, this.visualHeight(34)))
   }
 
   @Builder
