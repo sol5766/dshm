@@ -25,6 +25,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { checkCompatFieldStates } from './lib/qa-compat-field-states.mjs';
 import { checkChoiceMenuWidth } from './lib/qa-choice-menu-width.mjs';
+import { checkCompatDeferred } from './lib/qa-compat-deferred.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -181,15 +182,25 @@ const COORD_NAMES = ['DESKTOP_COMPAT_SHADOW_ENABLED', 'DESKTOP_COMPAT_PUSH_METHO
   'desktopCompatSubscribeScript', 'desktopCompatTreeScript', 'desktopCompatStateScript',
   'desktopCompatActionScript', 'DesktopCompatRuntimeCoordinator'];
 
+function exportedRuntimeNames(src, base) {
+  const names = base.slice();
+  for (const m of src.matchAll(/^export\s+(?:function|const|class)\s+([A-Za-z_$][\w$]*)/gm)) {
+    if (names.indexOf(m[1]) < 0) { names.push(m[1]); }
+  }
+  return names;
+}
+
 function loadCore(coordSrc, protocolSrc) {
   const conn = makeConnection();
   const protocolJs = sanitizeTs(protocolSrc);
+  const protoNames = exportedRuntimeNames(protocolSrc, PROTO_NAMES);
   const protocol = new Function(...CONN_NAMES,
-    `${protocolJs}\nreturn { ${PROTO_NAMES.join(', ')} };`)(...CONN_NAMES.map((n) => conn[n]));
+    `${protocolJs}\nreturn { ${protoNames.join(', ')} };`)(...CONN_NAMES.map((n) => conn[n]));
   const coordJs = sanitizeTs(coordSrc);
-  const coord = new Function(...CONN_NAMES, ...PROTO_NAMES,
-    `${coordJs}\nreturn { ${COORD_NAMES.join(', ')} };`)(...CONN_NAMES.map((n) => conn[n]),
-    ...PROTO_NAMES.map((n) => protocol[n]));
+  const coordNames = exportedRuntimeNames(coordSrc, COORD_NAMES);
+  const coord = new Function(...CONN_NAMES, ...protoNames,
+    `${coordJs}\nreturn { ${coordNames.join(', ')} };`)(...CONN_NAMES.map((n) => conn[n]),
+    ...protoNames.map((n) => protocol[n]));
   return { protocol, coord };
 }
 
@@ -526,8 +537,8 @@ function createFakeEnv() {
         if (observer.active) { observer.callback([{ type: 'characterData' }], observer); }
       }
     },
-    makeUi(moduleApi) {
-      return moduleApi.createCompatUi({
+    makeUi(moduleApi, extra) {
+      const deps = {
         window: win,
         document,
         location: win.location,
@@ -537,7 +548,8 @@ function createFakeEnv() {
         setTimeout: setTimeoutFn,
         clearTimeout: clearTimeoutFn,
         getComputedStyle
-      });
+      };
+      return moduleApi.createCompatUi(Object.assign(deps, extra || {}));
     }
   };
 }
@@ -796,8 +808,9 @@ function validateStatic(src, problems) {
   const embedded = extractEmbedded(client);
   check(embedded !== null && embedded === compatUi.trim(),
     '[SYNC]', 'client.js 内嵌 compat-ui.js 与独立文件不是逐字节一致（需重打 core 前同步）');
-  const compatActionApi = sliceBetween(client, 'compatAction(action) {', '\n\t\t\t},');
-  check(compatActionApi.length > 0 && !/compatAction\(action\)\s*\{\s*if \(compatUi === null\) compatController\(\);/.test(compatActionApi),
+  const compatActionMatch = /compatAction\([^)]*\) \{[\s\S]*?\n\t\t\t\},/.exec(client);
+  const compatActionApi = compatActionMatch ? compatActionMatch[0] : '';
+  check(compatActionApi.length > 0 && !/compatAction\([^)]*\)\s*\{\s*if \(compatUi === null\) compatController\(\);/.test(compatActionApi),
     '[SCOPE]', 'compatAction 未启用时不得创建适配器');
 
   // ── PRIVACY：动作诊断不含值/文案/秘密/整树 ──
@@ -907,7 +920,7 @@ ${defaults.join('\n')}
 };
 
 const SURFACE_HARNESS_JS = (surfaceSrc) => {
-  const names = ['compatMirrorAction'];
+  const names = ['compatMirrorAction', 'compatEditReject', 'compatPushFromProxy'];
   const presetMethods = new Set(['current', 'compatDiagTag', 'compatActionDiag', 'compatSurfaceFallback']);
   const parts = [];
   for (let i = 0; i < names.length; i += 1) {
@@ -919,6 +932,40 @@ const SURFACE_HARNESS_JS = (surfaceSrc) => {
     for (const m of raw.matchAll(/this\.([A-Za-z_$][\w$]*)\s*\(/g)) {
       if (!presetMethods.has(m[1]) && names.indexOf(m[1]) < 0) { names.push(m[1]); }
     }
+  }
+  const presetFields = new Set([
+    'compatSubscribed', 'alive', 'readyDoc', 'controllerAttached', 'origin', 'mode',
+    'compatSubscribeToken', 'compatSubscribeGeneration', 'compatShadowGeneration',
+    'compatSubscribeSurfaceId', 'compatShadowSurfaceId', 'revision', 'documentEpoch',
+    'compatMirrorActionCount', 'jsCalls', 'diags', 'shadowDiags', 'fallbacks', 'jsResults',
+    'failMode', 'manualJs', 'pendingRuns', 'controller', 'compatShadowDiag', 'onCompatPush',
+    'forwardedPushes'
+  ]);
+  const decls = new Map();
+  for (const m of surfaceSrc.matchAll(/^[ \t]*(?:@State\s+)?private\s+([A-Za-z_$][\w$]*)\s*:\s*([^=\n;]+?)\s*(?:=\s*([^;\n]+?))?\s*;/gm)) {
+    decls.set(m[1], { type: m[2].trim(), init: (m[3] || '').trim() });
+  }
+  const referenced = new Set();
+  for (const part of parts) {
+    for (const m of part.matchAll(/this\.([A-Za-z_$][\w$]*)\b/g)) { referenced.add(m[1]); }
+  }
+  const defaults = [];
+  for (const name of referenced) {
+    if (presetFields.has(name) || presetMethods.has(name) || names.indexOf(name) >= 0) { continue; }
+    const decl = decls.get(name);
+    if (!decl) { continue; }
+    let init = null;
+    if (/^new\s+Map\b/.test(decl.init) || /\bMap\s*</.test(decl.type)) { init = 'new Map()'; }
+    else if (/^new\s+Set\b/.test(decl.init) || /\bSet\s*</.test(decl.type)) { init = 'new Set()'; }
+    else if (/^\[\s*\]$/.test(decl.init) || /\[\]$/.test(decl.type)) { init = '[]'; }
+    else if (/^-?\d+(?:\.\d+)?$/.test(decl.init) || decl.type === 'number') {
+      init = /^-?\d+(?:\.\d+)?$/.test(decl.init) ? decl.init : '0';
+    } else if (/^(?:true|false)$/.test(decl.init) || decl.type === 'boolean') {
+      init = /^(?:true|false)$/.test(decl.init) ? decl.init : 'false';
+    } else if (/^'(?:[^'\\]|\\.)*'$/.test(decl.init) || /^"(?:[^"\\]|\\.)*"$/.test(decl.init) || decl.type === 'string') {
+      init = (/^'(?:[^'\\]|\\.)*'$/.test(decl.init) || /^"(?:[^"\\]|\\.)*"$/.test(decl.init)) ? decl.init : "''";
+    } else if (/^\{\s*\}$/.test(decl.init)) { init = '{}'; }
+    if (init !== null) { presetFields.add(name); defaults.push(`    this.${name} = ${init};`); }
   }
   return sanitizeTs(`
 class SurfaceHarness {
@@ -939,15 +986,27 @@ class SurfaceHarness {
     this.compatMirrorActionCount = 0;
     this.jsCalls = [];
     this.diags = [];
+    this.shadowDiags = [];
+    this.forwardedPushes = [];
     this.fallbacks = [];
     this.jsResults = [];
     this.failMode = '';
+    this.manualJs = false;
+    this.pendingRuns = [];
+    this.onCompatPush = (raw) => { this.forwardedPushes.push(String(raw)); };
+    this.compatShadowDiag = (line) => { this.shadowDiags.push(String(line)); };
+${defaults.join('\n')}
     const self = this;
     this.controller = {
       runJavaScript: (script) => {
         self.jsCalls.push(script);
         if (self.failMode === 'reject') { return Promise.reject(new Error('x')); }
         if (self.failMode === 'throw') { throw new Error('sync'); }
+        if (self.manualJs) {
+          return new Promise((resolve, reject) => {
+            self.pendingRuns.push({ script, resolve, reject });
+          });
+        }
         const next = self.jsResults.length > 0 ? self.jsResults.shift() : '';
         return Promise.resolve(next);
       }
@@ -984,14 +1043,23 @@ function loadMirrorHarness(mirrorSrc, viewSrc, protocol) {
 
 function loadSurfaceHarness(surfaceSrc, core) {
   const js = SURFACE_HARNESS_JS(surfaceSrc);
-  const factory = new Function(
-    'DESKTOP_COMPAT_SHADOW_ENABLED', 'DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS', 'DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS',
-    'desktopCompatWireAction', 'desktopCompatActionScript', 'parseJson', 'isRecord', 'getBoolean', 'getString', 'getNumber',
-    `${js}\nreturn SurfaceHarness;`)(
-    core.coord.DESKTOP_COMPAT_SHADOW_ENABLED, 'settings', core.coord.DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS,
-    core.coord.desktopCompatWireAction, core.coord.desktopCompatActionScript,
-    makeConnection().parseJson, makeConnection().isRecord, makeConnection().getBoolean,
-    makeConnection().getString, makeConnection().getNumber);
+  const conn = makeConnection();
+  const names = [];
+  const values = [];
+  const add = (name, value) => {
+    if (typeof name !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(name)) { return; }
+    if (names.indexOf(name) >= 0) { return; }
+    names.push(name);
+    values.push(value);
+  };
+  add('DESKTOP_COMPAT_SHADOW_ENABLED', core.coord.DESKTOP_COMPAT_SHADOW_ENABLED);
+  add('DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS', 'settings');
+  add('DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS', core.coord.DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS);
+  add('DESKTOP_COMPAT_MAX_PUSH_CHARS', core.coord.DESKTOP_COMPAT_MAX_PUSH_CHARS);
+  for (const key of Object.keys(core.coord)) { add(key, core.coord[key]); }
+  for (const key of Object.keys(core.protocol)) { add(key, core.protocol[key]); }
+  for (const key of Object.keys(conn)) { add(key, conn[key]); }
+  const factory = new Function(...names, `${js}\nreturn SurfaceHarness;`)(...values);
   return factory;
 }
 
@@ -1999,6 +2067,11 @@ async function validateDynamic(src, problems) {
   } catch (err) {
     push('[DISPATCH]', `hostcore 动作夹具异常: ${err && err.stack ? err.stack : String(err)}`);
   }
+
+  await checkCompatDeferred({
+    src, core, ORIGIN, SURFACE_ID, push, createFakeEnv, loadCompatModule, loadSurfaceHarness,
+    flushEnv, tick, latestTreeNodes
+  });
 }
 
 async function validate(src) {
@@ -2131,7 +2204,9 @@ const SELF_TEST_ARMS = [
       'if (id.length < 4 || id.length > 48) { return false; }');
   }],
   ['edit-rejection-ignored', '[INPUT]', (s) => {
-    s.surface = s.surface.replace('if (!accepted || !ok || seq !== seqTag) { reject?.(); }', '');
+    s.surface = s.surface.replace(
+      /(if \(!accepted \|\| !ok \|\| seq !== seqTag\) \{\s*)(?:this\.compatEditReject\(editTicket, reject\)|reject\?\.\(\));/,
+      '$1');
   }],
   ['edit-revision-ignored', '[INPUT]', (s) => {
     s.mirror = s.mirror.replace('edit.editRevision === revision && ', '');
@@ -2227,7 +2302,19 @@ const SELF_TEST_ARMS = [
       'this.compatActionDiag(`surface.action.recv type=${typeTag} node=${nodeTag} seq=${seqTag}` + ` value=${action.value}`);');
   }],
   ['surface-failure-reject-dropped', '[RECEIPT]', (s) => {
-    s.surface = s.surface.replaceAll('reject?.();', '');
+    s.surface = s.surface.replace(
+      /if \(!accepted \|\| !ok \|\| seq !== seqTag\) \{\s*(?:this\.compatEditReject\(editTicket, reject\)|reject\?\.\(\));\s*\}|(?:this\.compatEditReject\(editTicket, reject\)|reject\?\.\(\));/g,
+      (m) => (m.includes('!accepted') ? m : ''));
+  }],
+  ['surface-defer-settle-seq-off', '[DEFER-SURFACE]', (s) => {
+    s.surface = s.surface.replace(
+      'this.compatEditSettlePush(editTicket, env.seq, env.surfaceId, env.generation,',
+      'this.compatEditSettlePush(editTicket, env.seq + 1, env.surfaceId, env.generation,');
+  }],
+  ['hostcore-defer-flag-dropped', '[DEFER-HOST]', (s) => {
+    s.compatUi = s.compatUi.replace(
+      'return { ok: true, accepted: true, seq, deferred: true };',
+      'return { ok: true, accepted: true, seq, deferred: false };');
   }],
   ['surface-bad-meta-fallback-dropped', '[RECEIPT]', (s) => {
     s.surface = s.surface.replace("this.compatSurfaceFallback('action-bad-meta');", '');

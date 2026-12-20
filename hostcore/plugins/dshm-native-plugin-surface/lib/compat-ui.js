@@ -903,7 +903,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		// A replacement at the same DOM path must not accept callbacks owned by the retired element.
 		// Weak keys keep identity stable during value/label updates without retaining detached controls.
 		const instances = new WeakMap();
+		const pendingEdits = new WeakMap();
+		const editTokens = new WeakMap();
 		let nextInstance = 0;
+		let nextEditToken = 0;
 		function instanceOf(el) {
 			if (!instances.has(el)) instances.set(el, ++nextInstance);
 			return instances.get(el);
@@ -1040,7 +1043,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			return message;
 		}
 
-		function emitAck(seq, accepted, error) {
+		function emitAck(seq, accepted, error, editTicket) {
 			const message = {
 				v: PROTOCOL_VERSION,
 				type: MESSAGE_TYPES.ack,
@@ -1052,6 +1055,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				accepted: accepted === true
 			};
 			if (accepted !== true && typeof error === 'string' && error.length > 0) message.error = error;
+			if (typeof editTicket === 'number' && Number.isSafeInteger(editTicket) && editTicket > 0) message.editTicket = editTicket;
 			pushMessage(message);
 		}
 
@@ -2076,8 +2080,84 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			return false;
 		}
 
-		function dispatchAction(action) {
+		function clearPendingEdit(job) {
+			job.cancelled = true;
+			job.el = null;
+			job.root = null;
+			job.expected = null;
+			job.nodeId = '';
+			job.kind = '';
+			job.seq = 0;
+			job.ticket = 0;
+			job.generation = 0;
+			job.surfaceId = '';
+			job.token = 0;
+		}
+
+		function invalidatePendingEdit(el, token) {
+			const previous = pendingEdits.get(el);
+			if (previous === undefined || previous.token > token) return;
+			pendingEdits.delete(el);
+			clearPendingEdit(previous);
+		}
+
+		function scheduleDeferredAck(el, nodeId, seq, ticket, kind, expected, token) {
+			const job = {
+				cancelled: false,
+				el,
+				root: state.root,
+				expected,
+				nodeId,
+				kind,
+				seq,
+				ticket,
+				generation: state.generation,
+				surfaceId: state.surfaceId,
+				token
+			};
+			pendingEdits.set(el, job);
+			Promise.resolve().then(() => {
+				const current = !job.cancelled && pendingEdits.get(el) === job;
+				if (current) pendingEdits.delete(el);
+				const currentEl = job.el;
+				let valid = current && state.enabled === true &&
+					job.root !== null && state.root === job.root &&
+					state.generation === job.generation &&
+					state.surfaceId === job.surfaceId &&
+					currentEl !== null &&
+					state.nodeElements.get(job.nodeId) === currentEl &&
+					state.nodeKinds.get(job.nodeId) === job.kind;
+				if (valid && (!elementSameOrigin(currentEl) ||
+					hiddenForAction(currentEl, state.root, state.computedVisibility ? computedStyleFn : null))) {
+					valid = false;
+				}
+				let replaced = false;
+				if (valid) {
+					if (job.kind === 'slider') {
+						if (isSecretInput(currentEl, inputTypeOf(currentEl))) valid = false;
+						else {
+							const fields = rangeFields(currentEl);
+							replaced = fields === null || fields.value !== job.expected;
+						}
+					} else if (isSecretInput(currentEl, inputTypeOf(currentEl))) {
+						valid = false;
+					} else if (currentEl.value !== job.expected) {
+						replaced = true;
+					}
+				}
+				const ackSeq = job.seq;
+				const ackTicket = job.ticket;
+				clearPendingEdit(job);
+				if (!valid) return;
+				if (replaced) emitAck(ackSeq, false, 'value-replaced', ackTicket);
+				else emitAck(ackSeq, true, '', ackTicket);
+			});
+		}
+
+		function dispatchAction(action, editTicket) {
 			const seq = parseActionSeq(action !== null && typeof action === 'object' ? action.seq : 0);
+			const editTicketValue = typeof editTicket === 'number' && Number.isSafeInteger(editTicket) && editTicket > 0 ? editTicket : 0;
+			const editToken = ++nextEditToken;
 			if (state.seen !== true || !state.enabled) return { ok: false, accepted: false, seq, reason: 'disabled' };
 			if (action === null || typeof action !== 'object' || Array.isArray(action)) return rejectAction(seq, 'invalid-action');
 			const keys = Object.keys(action);
@@ -2110,6 +2190,9 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			if ((type === 'focus' || type === 'blur') && !FOCUSABLE_KINDS.has(kind)) return rejectAction(seq, 'action-kind-mismatch');
 
+			// 写入前捕获本次 type input 的原始 secret 状态：事件可能把 password 改成 text，
+			// 事后检查会失效，原始 secret 不得进入 job.expected 或被回读。
+			const originalSecret = type === 'input' && isSecretInput(el, inputTypeOf(el));
 			let accepted = false;
 			let sliderTarget = null;
 			let reason = '';
@@ -2238,14 +2321,30 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (accepted) {
 				state.dirty = true;
 				scheduleFlush();
+				const valueWrite = type === 'input' || (type === 'change' && (kind === 'text-input' || kind === 'textarea'));
+				const latestToken = editTokens.get(el) || 0;
+				if (valueWrite && editToken > latestToken) {
+					editTokens.set(el, editToken);
+					invalidatePendingEdit(el, editToken);
+				}
+				const textSubmit = type === 'input' && (kind === 'text-input' || kind === 'textarea') &&
+					typeof action.value === 'string' && action.composing !== true && action.focus !== true &&
+					(action.commit === true || action.blur === true) && !originalSecret && !isSecretInput(el, inputTypeOf(el));
+				const sliderSubmit = sliderTarget !== null;
 				// A controlled field may synchronously restore its previous value. In that
 				// case the next diff is empty, so the acknowledgement must end the draft.
 				const replaced = sliderTarget !== null ? rangeFields(el)?.value !== sliderTarget :
 					type === 'input' && action.composing !== true && (action.commit === true || action.blur === true) &&
-					!isSecretInput(el, inputTypeOf(el)) && el.value !== action.value;
+					!originalSecret && !isSecretInput(el, inputTypeOf(el)) && el.value !== action.value;
 				if (replaced) {
 					accepted = false;
 					reason = 'value-replaced';
+				} else if (editTicketValue > 0 && (textSubmit || sliderSubmit)) {
+					if (editTokens.get(el) === editToken) {
+						scheduleDeferredAck(el, nodeId, seq, editTicketValue, sliderSubmit ? 'slider' : kind,
+							sliderSubmit ? sliderTarget : action.value, editToken);
+					}
+					return { ok: true, accepted: true, seq, deferred: true };
 				}
 			}
 			emitAck(seq, accepted, reason);

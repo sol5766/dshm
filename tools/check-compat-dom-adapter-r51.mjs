@@ -141,7 +141,7 @@ function judgeStatic(compat, client) {
 
 	// 9) client.js 最小接入面。
 	for (const token of [
-		'compatSubscribe(options) {', 'compatUnsubscribe() {', 'compatTree(sinceRev) {', 'compatAction(action) {', 'compatState() {',
+		'compatSubscribe(options) {', 'compatUnsubscribe() {', 'compatTree(sinceRev) {', 'compatAction(action, editTicket) {', 'compatState() {',
 		'const compat = compatSnapshotMeta();', 'if (compat !== null) result.compat = compat;',
 		'__DSHM_COMPAT_UI_MODULE__.createCompatUi()', 'disposeCompatUi();'
 	]) {
@@ -166,7 +166,15 @@ function judgeStatic(compat, client) {
 	const createCalls = (clientCode.match(/createCompatUi\s*\(/g) || []).length;
 	if (createCalls !== 1) fail('client.js 只允许 compatController 内一次惰性 createCompatUi 调用，实际 ' + createCalls);
 	if (!/compatTree\(sinceRev\) \{\s*\n\s*if \(compatUi === null\) return/.test(clientCode)) fail('compatTree 不得在未启用时创建适配器');
-	if (!/compatAction\(action\) \{\s*\n\s*if \(compatUi === null\) return/.test(clientCode)) fail('compatAction 不得在未启用时创建适配器');
+	if (!/compatAction\(action, editTicket\) \{\s*\n\s*if \(compatUi === null\) return/.test(clientCode)) fail('compatAction 不得在未启用时创建适配器');
+	// compatAction 第二参（editTicket）：仅安全正整数票据才双参转发；无票据/非法票据保持单参 dispatch(action) 不变。
+	const compatActionMatch = /compatAction\(action, editTicket\) \{\s*\n\s*if \(compatUi === null\) return[^\n]*\n\s*if \(Number\.isSafeInteger\(editTicket\) && editTicket > 0\) return compatUi\.dispatch\(action, editTicket\);\s*\n\s*return compatUi\.dispatch\(action\);\s*\n\s*\},/.exec(clientCode);
+	if (compatActionMatch === null) {
+		fail('compatAction 必须仅在 Number.isSafeInteger(editTicket) && editTicket > 0 时双参转发 compatUi.dispatch(action, editTicket)，否则保持单参 compatUi.dispatch(action)');
+	}
+	if (!/return compatUi\.dispatch\(action, editTicket\);/.test(clientCode)) fail('compatAction 缺少第二参（editTicket）转发');
+	if (!/return compatUi\.dispatch\(action\);/.test(clientCode)) fail('compatAction 缺少无票据时的单参 compatUi.dispatch(action)');
+	if (!/if \(Number\.isSafeInteger\(editTicket\) && editTicket > 0\)/.test(clientCode)) fail('compatAction 票据校验必须精确为 Number.isSafeInteger(editTicket) && editTicket > 0');
 	if (!/compatState\(\) \{\s*\n\s*if \(compatUi === null\) return/.test(clientCode)) fail('compatState 不得在未启用时创建适配器');
 
 	return problems;
@@ -1614,7 +1622,10 @@ function testSelfTestMutations(baseProblems) {
 		['观察 class 动画属性', (compat, client) => [compat.replace("'hidden', 'open', 'role'", "'hidden', 'class', 'style', 'open', 'role'"), client]],
 		['去掉原生 setter', (compat, client) => [compat.replace("Object.getOwnPropertyDescriptor(proto, 'value')", 'null'), client]],
 		['sections 丢 module', (compat, client) => [compat, client.replace('sections: state.catalog.map((row) => ({ id: row.id, label: row.label, module: row.module, before: row.before }))', 'sections: state.catalog.map((row) => ({ id: row.id, label: row.label }))')]],
-		['compatTree 自动创建', (compat, client) => [compat, client.replace('compatTree(sinceRev) {\n\t\t\tif (compatUi === null) return', 'compatTree(sinceRev) {\n\t\t\tif (compatUi === null) compatController();\n\t\t\tif (compatUi === null) return')]]
+		['compatTree 自动创建', (compat, client) => [compat, client.replace('compatTree(sinceRev) {\n\t\t\tif (compatUi === null) return', 'compatTree(sinceRev) {\n\t\t\tif (compatUi === null) compatController();\n\t\t\tif (compatUi === null) return')]],
+		['compatAction 退回旧签名', (compat, client) => [compat, client.replace('compatAction(action, editTicket) {', 'compatAction(action) {')]],
+		['compatAction 放宽票据校验', (compat, client) => [compat, client.replace('Number.isSafeInteger(editTicket) && editTicket > 0', 'editTicket !== undefined && editTicket !== null')]],
+		['compatAction 丢失票据转发', (compat, client) => [compat, client.replace('return compatUi.dispatch(action, editTicket);', 'return compatUi.dispatch(action);')]]
 	];
 	let red = 0;
 	for (const [name, mutate] of mutations) {

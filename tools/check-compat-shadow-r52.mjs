@@ -643,6 +643,80 @@ async function runFixtures(src, problems) {
         push('[RUNTIME]', `compatAction 非法回执（${name}）应返回 bad-return，实得 ${replay}`);
       }
     }
+    // 第三参正整数票据：页面脚本向 api.compatAction 传两个实参（wire + 票据）；
+    // 仅 r.deferred===true 时在原回执字段上追加 deferred:true，旧宿主未加时保持原样。
+    const makeActionArgsApi = (argsSink, result) => ({
+      mode: 'settings',
+      compatAction: (...args) => {
+        argsSink.push(args);
+        return result;
+      }
+    });
+    const parseActionReply = (raw) => {
+      try { return JSON.parse(raw); } catch (_) { return undefined; }
+    };
+    {
+      const calls = [];
+      const deferredReply = runPage(coord.desktopCompatActionScript(ORIGIN, actionWire, 42),
+        makeActionArgsApi(calls, { ok: true, accepted: true, seq: 7, reason: 'queued', deferred: true }));
+      const deferredParsed = parseActionReply(deferredReply);
+      if (calls.length !== 1 || calls[0].length !== 2 || calls[0][0].nodeId !== 'btn1' ||
+        calls[0][0].type !== 'click' || calls[0][1] !== 42) {
+        push('[RUNTIME]', 'compatAction 带正整数票据时须向 compatAction 传两个实参（wire + 票据）');
+      }
+      if (!deferredParsed || deferredParsed.ok !== true || deferredParsed.accepted !== true ||
+        deferredParsed.seq !== 7 || deferredParsed.reason !== 'queued' ||
+        deferredParsed.deferred !== true || Object.keys(deferredParsed).length !== 5) {
+        push('[RUNTIME]', `compatAction 票据 + r.deferred===true 应仅追加 deferred:true: ${deferredReply}`);
+      }
+    }
+    {
+      const nonDeferredCases = [
+        ['旧宿主无字段', { ok: true, accepted: true, seq: 5, reason: 'done' }],
+        ['deferred 为 false', { ok: true, accepted: true, seq: 5, reason: 'done', deferred: false }],
+        ['deferred 为数字', { ok: true, accepted: true, seq: 5, reason: 'done', deferred: 1 }],
+        ['deferred 为字符串', { ok: true, accepted: true, seq: 5, reason: 'done', deferred: 'true' }]
+      ];
+      for (const [name, ret] of nonDeferredCases) {
+        const calls = [];
+        const reply = runPage(coord.desktopCompatActionScript(ORIGIN, actionWire, 13),
+          makeActionArgsApi(calls, ret));
+        const parsed = parseActionReply(reply);
+        if (calls.length !== 1 || calls[0].length !== 2 || calls[0][1] !== 13) {
+          push('[RUNTIME]', `compatAction 带正整数票据时须传两参（${name}）`);
+        }
+        if (!parsed || parsed.ok !== true || parsed.accepted !== true || parsed.seq !== 5 ||
+          parsed.reason !== 'done' || Object.keys(parsed).length !== 4) {
+          push('[RUNTIME]', `compatAction 票据 + 非 deferred:true 回执应保持原样（${name}）: ${reply}`);
+        }
+      }
+    }
+    {
+      const noTicketCases = [
+        ['缺省', (fn) => fn(ORIGIN, actionWire)],
+        ['undefined', (fn) => fn(ORIGIN, actionWire, undefined)],
+        ['零', (fn) => fn(ORIGIN, actionWire, 0)],
+        ['负数', (fn) => fn(ORIGIN, actionWire, -1)],
+        ['小数', (fn) => fn(ORIGIN, actionWire, 1.5)],
+        ['NaN', (fn) => fn(ORIGIN, actionWire, Number.NaN)],
+        ['Infinity', (fn) => fn(ORIGIN, actionWire, Number.POSITIVE_INFINITY)],
+        ['数字字符串', (fn) => fn(ORIGIN, actionWire, '5')],
+        ['普通字符串', (fn) => fn(ORIGIN, actionWire, 'ticket')]
+      ];
+      for (const [name, buildScript] of noTicketCases) {
+        const calls = [];
+        const reply = runPage(buildScript(coord.desktopCompatActionScript),
+          makeActionArgsApi(calls, { ok: true, accepted: true, seq: 5, reason: 'queued', deferred: true }));
+        const parsed = parseActionReply(reply);
+        if (calls.length !== 1 || calls[0].length !== 1) {
+          push('[RUNTIME]', `compatAction ${name}票据时只允许向 compatAction 传单参`);
+        }
+        if (!parsed || parsed.ok !== true || parsed.accepted !== true || parsed.seq !== 5 ||
+          parsed.reason !== 'queued' || Object.prototype.hasOwnProperty.call(parsed, 'deferred')) {
+          push('[RUNTIME]', `compatAction ${name}票据不得透传 deferred 标记: ${reply}`);
+        }
+      }
+    }
   }
 
   // 5) 动作映射（ArkTS typed action → hostcore wire）

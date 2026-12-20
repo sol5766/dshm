@@ -2192,6 +2192,17 @@ export function reportDesktopSettingsSharedProbeSnapshot(hostUrl: string,
   if (sink !== undefined) { sink.onProbeSnapshot(report); }
 }
 
+interface CompatEditPending {
+  seq: number;
+  run: number;
+  epoch: number;
+  token: number;
+  generation: number;
+  surfaceId: string;
+  nodeId: string;
+  reject: () => void;
+}
+
 @Component
 export struct DesktopNativePluginSurface {
   /** 宿主启动链接（**已认证**，由 DesktopWorkspace 经设置面板传入）。 */
@@ -2927,6 +2938,9 @@ export struct DesktopNativePluginSurface {
   private compatSubscribeSurfaceId: string = '';
   private compatSubscribeGeneration: number = 0;
   private compatSubscribeToken: number = 0;
+  private compatEditTicket: number | undefined = 0;
+  private compatEditReceipts: Map<number, CompatEditPending> | undefined =
+    new Map<number, CompatEditPending>();
   private compatMirrorActionCount: number = 0;
   private compatInboundRejects: number = 0;
   /** R55-6：覆盖期停表状态（compatShadowCovering()=true 期间停 C 快照轮询，镜像刷新由 compat tree/patch 驱动）。 */
@@ -2981,6 +2995,7 @@ export struct DesktopNativePluginSurface {
     // R52-1：可选调用兼容离线 harness 桩对象（真实组件内恒存在；开关关闭时空操作）。
     this.releaseCompatShadow?.();
     this.resetCompatCoverState?.();
+    this.compatEditReceipts?.clear();
     this.alive = false;
     this.controllerAttached = false;
     this.downloadDelegate = undefined;
@@ -3364,6 +3379,7 @@ export struct DesktopNativePluginSurface {
   private releaseCompatShadow(): void {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
     this.compatSubscribeToken += 1;
+    this.compatEditReceipts?.clear();
     if (!this.compatSubscribed) { return; }
     this.compatShadowDiag?.(`surface.unsubscribe sid=${(this.compatDiagTag?.(this.compatSubscribeSurfaceId) || '-')}` +
       ` gen=${this.compatSubscribeGeneration}`);
@@ -3426,10 +3442,26 @@ export struct DesktopNativePluginSurface {
     this.compatShadowDiag?.(`surface.push type=${env.type} status=${status} rev=${env.rev} seq=${env.seq}` +
       ` nodes=${nodeCount} reason=${why} len=${raw.length}`);
     if (env.type === 'ack') {
-      const ackAccepted: boolean = body !== undefined && isRecord(body) && getBoolean(body, 'accepted') === true;
+      const ackAcceptedRaw: boolean | undefined = body !== undefined && isRecord(body) ?
+        getBoolean(body, 'accepted') : undefined;
+      const ackAccepted: boolean = ackAcceptedRaw === true;
       const ackErrorRaw: string = body !== undefined && isRecord(body) ? (getString(body, 'error') ?? '') : '';
       this.compatShadowDiag?.(`surface.push.ack accepted=${ackAccepted ? 1 : 0} seq=${env.seq} rev=${env.rev}` +
         ` err=${ackErrorRaw.length > 0 ? (this.compatDiagTag?.(ackErrorRaw) || '-') : '-'}`);
+      if (body !== undefined && isRecord(body)) {
+        const editTicket: number = getNumber(body, 'editTicket') ?? 0;
+        if (Number.isSafeInteger(editTicket) && editTicket > 0) {
+          // 仅真实布尔 accepted 可结算票据：明确 true，或明确 false 且 error 为 value-replaced；缺失/畸形 accepted 不结算也不拒绝。
+          const settleAllowed: boolean = ackAcceptedRaw === true ||
+            (ackAcceptedRaw === false && ackErrorRaw === 'value-replaced');
+          if (settleAllowed) {
+            this.compatEditSettlePush(editTicket, env.seq, env.surfaceId, env.generation,
+              this.revision, this.documentEpoch, this.compatSubscribeToken,
+              this.alive && this.compatSubscribed && this.current(this.revision, this.documentEpoch),
+              ackAccepted);
+          }
+        }
+      }
     }
     this.onCompatPush(raw);
   }
@@ -3444,6 +3476,86 @@ export struct DesktopNativePluginSurface {
     }
     this.compatShadowDiag?.(`surface.fallback reason=${clipped.length > 0 ? clipped : '-'}`);
     this.onCompatShadowFallback(reason);
+  }
+
+  /** 为带 reject 的实际 edit 值分配单调 ticket 并提前登记；超限或字段不符返回 0。 */
+  private compatEditRegister(action: CompatAction, reject: (() => void) | undefined,
+    run: number, epoch: number, token: number, generation: number, surfaceId: string): number {
+    if (reject === undefined || action.type !== 'edit' || action.value === undefined) { return 0; }
+    if (!Number.isSafeInteger(action.seq) || action.seq < 0 ||
+      !Number.isSafeInteger(run) || !Number.isSafeInteger(epoch) ||
+      !Number.isSafeInteger(token) || token <= 0 ||
+      !Number.isSafeInteger(generation) || generation <= 0 || surfaceId.length === 0) {
+      return 0;
+    }
+    let pendingMap: Map<number, CompatEditPending> | undefined = this.compatEditReceipts;
+    if (pendingMap === undefined) {
+      pendingMap = new Map<number, CompatEditPending>();
+      this.compatEditReceipts = pendingMap;
+    }
+    const receipts: Map<number, CompatEditPending> = pendingMap;
+    const nodeId: string = action.nodeId;
+    receipts.forEach((pending: CompatEditPending, key: number): void => {
+      if (pending.run === run && pending.epoch === epoch && pending.token === token &&
+        pending.generation === generation && pending.surfaceId === surfaceId && pending.nodeId === nodeId) {
+        receipts.delete(key);
+      }
+    });
+    if (receipts.size >= 32) { return 0; }
+    let ticket: number = this.compatEditTicket === undefined ? 1 : this.compatEditTicket + 1;
+    if (ticket <= 0 || ticket > 9007199254740991) { ticket = 1; }
+    while (receipts.has(ticket)) {
+      ticket += 1;
+      if (ticket > 9007199254740991) { ticket = 1; }
+    }
+    this.compatEditTicket = ticket;
+    const pending: CompatEditPending = {
+      seq: action.seq,
+      run: run,
+      epoch: epoch,
+      token: token,
+      generation: generation,
+      surfaceId: surfaceId,
+      nodeId: nodeId,
+      reject: reject
+    };
+    receipts.set(ticket, pending);
+    return ticket;
+  }
+
+  /** 移除已结算 / 已失效的登记（不触发 reject）。 */
+  private compatEditRemove(ticket: number): void {
+    const pendingMap: Map<number, CompatEditPending> | undefined = this.compatEditReceipts;
+    if (pendingMap === undefined || !Number.isSafeInteger(ticket) || ticket <= 0) { return; }
+    pendingMap.delete(ticket);
+  }
+
+  /** 登记过的 reject 最多触发一次并移除登记（已由 push 结算时不再重复）。 */
+  private compatEditReject(ticket: number): void {
+    const pendingMap: Map<number, CompatEditPending> | undefined = this.compatEditReceipts;
+    if (pendingMap === undefined || !Number.isSafeInteger(ticket) || ticket <= 0) { return; }
+    const pending: CompatEditPending | undefined = pendingMap.get(ticket);
+    if (pending === undefined) { return; }
+    pendingMap.delete(ticket);
+    pending.reject();
+  }
+
+  /** 仅按 ticket + seq + 文档 + 订阅 token + generation 匹配一次异步 ack；成功不动输入。 */
+  private compatEditSettlePush(ticket: number, seq: number, surfaceId: string, generation: number,
+    run: number, epoch: number, token: number, documentCurrent: boolean, accepted: boolean): void {
+    const pendingMap: Map<number, CompatEditPending> | undefined = this.compatEditReceipts;
+    if (pendingMap === undefined || !documentCurrent || !Number.isSafeInteger(ticket) || ticket <= 0) {
+      return;
+    }
+    const pending: CompatEditPending | undefined = pendingMap.get(ticket);
+    if (pending === undefined) { return; }
+    if (pending.seq !== seq || pending.surfaceId !== surfaceId ||
+      pending.generation !== generation || pending.run !== run || pending.epoch !== epoch ||
+      pending.token !== token) {
+      return;
+    }
+    pendingMap.delete(ticket);
+    if (!accepted) { pending.reject(); }
   }
 
   /** 镜像动作 → 既有兼容桥（hostcore dispatchAction wire JSON）→ 同一 C 文档内执行。 */
@@ -3494,17 +3606,26 @@ export struct DesktopNativePluginSurface {
     const actionToken: number = this.compatSubscribeToken;
     const generation: number = this.compatSubscribeGeneration;
     const surfaceId: string = action.surfaceId;
-    const actionCurrent = (): boolean => this.current(run, epoch) && this.compatSubscribed &&
-      this.compatSubscribeToken === actionToken && this.compatSubscribeSurfaceId === surfaceId &&
-      this.compatShadowSurfaceId === surfaceId && this.compatSubscribeGeneration === generation &&
-      this.compatShadowGeneration === generation;
+    const editTicket: number = this.compatEditRegister(action, reject, run, epoch, actionToken,
+      generation, surfaceId);
+    if (editTicket > 0 && reject !== undefined) {
+      reject = (): void => { this.compatEditReject(editTicket); };
+    }
+    const actionCurrent = (): boolean => {
+      const current: boolean = this.current(run, epoch) && this.compatSubscribed &&
+        this.compatSubscribeToken === actionToken && this.compatSubscribeSurfaceId === surfaceId &&
+        this.compatShadowSurfaceId === surfaceId && this.compatSubscribeGeneration === generation &&
+        this.compatShadowGeneration === generation;
+      if (!current) { this.compatEditRemove(editTicket); }
+      return current;
+    };
     const phaseTag: string = action.type === 'edit' ?
       (action.focus === true ? 'focus' : (action.blur === true ? 'blur' :
         (action.commit === false ? 'input' : 'commit'))) : '-';
     this.compatActionDiag(`surface.action.send type=${typeTag} node=${nodeTag} seq=${seqTag}` +
       ` phase=${phaseTag} wireLen=${wire.length}`);
     try {
-      const script: string = desktopCompatActionScript(this.origin, wire);
+      const script: string = desktopCompatActionScript(this.origin, wire, editTicket);
       this.controller.runJavaScript(script).then((result: string): void => {
         if (!actionCurrent()) {
           this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
@@ -3552,11 +3673,13 @@ export struct DesktopNativePluginSurface {
         }
         const ok: boolean = okRaw === true;
         const accepted: boolean = acceptedRaw === true;
+        const deferred: boolean = getBoolean(parsed, 'deferred') === true;
         const reason: string = getString(parsed, 'reason') ?? '';
         const reasonTag: string = reason.length > 0 ? (this.compatDiagTag(reason) || '-') : '-';
         this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seq}` +
           ` ok=${ok ? 1 : 0} accepted=${accepted ? 1 : 0} reason=${reasonTag} len=${result.length}`);
         if (!accepted || !ok || seq !== seqTag) { reject?.(); }
+        if (!deferred) { this.compatEditRemove(editTicket); }
         if (!accepted) {
           // R54-1：hostcore 协议/环境类拒绝（节点失配、动作不支持、origin 变化等）→ 整面回退 C 可见；
           // 普通业务拒绝（disabled / stale-node 等）撤销对应提交的等待态。

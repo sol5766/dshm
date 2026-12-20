@@ -465,16 +465,20 @@ export function desktopCompatStateScript(origin: string): string {
     'return JSON.stringify(api.compatState());}catch(err){return "";}})()';
 }
 
-export function desktopCompatActionScript(origin: string, wireJson: string): string {
+export function desktopCompatActionScript(origin: string, wireJson: string, editTicket: number = 0): string {
+  const valid = Number.isSafeInteger(editTicket) && editTicket > 0;
+  const suffix: string = valid ? ',' + editTicket.toString() : '';
+  const deferred: string = valid ? 'deferred:r.deferred===true?true:undefined,' : '';
   return '(function(){try{if(window.location.origin!==' + JSON.stringify(origin) + ')return "origin";' +
     'var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;' +
     'if(!api||api.mode!=="settings"||typeof api.compatAction!=="function")return "no-api";' +
-    'var r=api.compatAction(' + wireJson + ');' +
+    'var r=api.compatAction(' + wireJson + suffix + ');' +
     'if(!r||typeof r!=="object")return "bad-return";' +
     'if(typeof r.ok!=="boolean"||typeof r.accepted!=="boolean"||r.ok!==r.accepted)return "bad-return";' +
     'if(!Number.isSafeInteger(r.seq)||r.seq<0)return "bad-return";' +
     'return JSON.stringify({ok:r.ok===true,accepted:r.accepted===true,' +
     'seq:typeof r.seq==="number"?r.seq:0,' +
+    deferred +
     'reason:typeof r.reason==="string"?r.reason.slice(0,64):""});}catch(err){return "error";}})()';
 }
 
