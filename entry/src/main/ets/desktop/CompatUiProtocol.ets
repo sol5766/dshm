@@ -182,6 +182,8 @@ export interface CompatVisual {
   stack?: boolean;
   /** 显式浅色或深色前景，未指定时沿用主题默认色。 */
   lightInk?: boolean;
+  neutralTint?: boolean;
+  disabledOpacity?: number;
   /** 节点标签仅用于读屏，视觉提示由占位文字承担。 */
   placeholderOnly?: boolean;
   titleOnly?: boolean;
@@ -241,6 +243,10 @@ export function compatSanitizeVisual(source: Object): CompatVisual | undefined {
   if (stack !== undefined) { visual.stack = stack; accepted = true; }
   const lightInk: boolean | undefined = getBoolean(source, 'lightInk');
   if (lightInk !== undefined) { visual.lightInk = lightInk; accepted = true; }
+  const neutralTint: boolean | undefined = getBoolean(source, 'neutralTint');
+  if (neutralTint !== undefined) { visual.neutralTint = neutralTint; accepted = true; }
+  const disabledOpacity: number | undefined = visualInteger(source, 'disabledOpacity', 20, 90);
+  if (disabledOpacity !== undefined) { visual.disabledOpacity = disabledOpacity; accepted = true; }
   const titleOnly = getBoolean(source, 'titleOnly');
   if (titleOnly !== undefined) { visual.titleOnly = titleOnly; accepted = true; }
   const placeholderOnly: boolean | undefined = getBoolean(source, 'placeholderOnly');
@@ -260,7 +266,8 @@ export function compatSameVisual(left: CompatVisual | undefined, right: CompatVi
     left.radius === right.radius && left.size === right.size && left.weight === right.weight &&
     left.height === right.height && left.maxWidth === right.maxWidth && left.spread === right.spread &&
     left.titleOnly === right.titleOnly && left.lightInk === right.lightInk && left.placeholderOnly === right.placeholderOnly &&
-    left.stack === right.stack && left.tone === right.tone;
+    left.stack === right.stack && left.tone === right.tone &&
+    left.neutralTint === right.neutralTint && left.disabledOpacity === right.disabledOpacity;
 }
 
 export interface CompatNode {

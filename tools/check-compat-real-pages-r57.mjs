@@ -1659,7 +1659,7 @@ function testNativeLayout(compatSrc, core) {
   assert.equal(field.visual.row, get('Event').visual.row);
   assert.equal(field.visual.gap, 8);
   assert.equal(field.visual.maxWidth, 280);
-  const allowed = new Set(['row', 'panel', 'gap', 'inset', 'spread', 'space', 'rule', 'size', 'weight', 'radius', 'pad', 'stack', 'maxWidth', 'tone', 'height', 'lightInk', 'placeholderOnly', 'titleOnly']);
+  const allowed = new Set(['row', 'panel', 'gap', 'inset', 'spread', 'space', 'rule', 'size', 'weight', 'radius', 'pad', 'stack', 'maxWidth', 'tone', 'height', 'lightInk', 'neutralTint', 'disabledOpacity', 'placeholderOnly', 'titleOnly']);
   for (const n of message.nodes) {
     for (const [key, value] of Object.entries(n.visual ?? {})) {
       assert.ok(allowed.has(key) && (key === 'tone' ? ['badge', 'primary'].includes(value) :
@@ -1817,6 +1817,65 @@ function testControlHeights(compatSrc, core, problems) {
     fail(`styleReads=${env.counters.styleReads} 与 targets=${env.styleTargets.size} 不等`);
   }
   ui.dispose();
+
+  // 中性底色与按钮禁用透明度：只投影受限标记，不泄漏原始颜色/透明度原文。
+  {
+    const visualEnv = createFakeEnv();
+    const vEl = visualEnv.el;
+    const base = { fontSize: '12px', lineHeight: '19px', paddingTop: '6px', paddingBottom: '6px', paddingLeft: '13px' };
+    const button = (label, attrs, style) => {
+      const node = vEl('button', { type: 'button', ...attrs }, [label]);
+      node.style = { ...base, ...style };
+      return node;
+    };
+    const input = (label, style) => {
+      const node = vEl('input', { type: 'text', 'aria-label': label }, []);
+      node.style = { ...base, ...style };
+      return node;
+    };
+    const neutral = button('NeutralButton', {}, { backgroundColor: 'rgba(128, 132, 144, 0.12)' });
+    const neutralInput = input('NeutralInput', { backgroundColor: 'rgba(128, 132, 144, 0.12)' });
+    const red = button('RedButton', {}, { backgroundColor: 'rgba(220, 40, 40, 0.12)' });
+    const redInput = input('RedInput', { backgroundColor: 'rgba(220, 40, 40, 0.12)' });
+    const clear = button('ClearButton', {}, { backgroundColor: 'rgba(128, 132, 144, 0)' });
+    const clearInput = input('ClearInput', { backgroundColor: 'rgba(128, 132, 144, 0)' });
+    const disabledHalf = button('DisabledHalf', { disabled: true }, { opacity: '0.5' });
+    const enabledHalf = button('EnabledHalf', {}, { opacity: '0.5' });
+    const disabledDefault = button('DisabledDefault', { disabled: true }, { opacity: '0.4' });
+    visualEnv.setRoot(vEl('div', {}, [
+      neutral, neutralInput, red, redInput, clear, clearInput, disabledHalf, enabledHalf, disabledDefault
+    ]));
+    const vUi = visualEnv.makeUi(api, true);
+    const vMeta = vUi.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true });
+    const vMsg = visualEnv.pushed.find((msg) => msg && msg.type === 'tree') || null;
+    if (vMeta.status !== 'ready' || vMsg === null) {
+      fail(`中性底色/禁用透明度夹具应 ready，实际 ${vMeta.status}/${vMeta.reason}`);
+    } else {
+      const get = (message, label, kind) => message.nodes.find((node) => node.label === label && node.kind === kind);
+      const checkVisual = (message, tag) => {
+        const neutralBtn = get(message, 'NeutralButton', 'button');
+        const neutralField = get(message, 'NeutralInput', 'text-input');
+        if (!neutralBtn || neutralBtn.visual?.neutralTint !== true) fail(`${tag} 中性按钮未投影 neutralTint=true`);
+        if (!neutralField || neutralField.visual?.neutralTint !== true) fail(`${tag} 中性 text-input 未投影 neutralTint=true`);
+        for (const [label, kind] of [['RedButton', 'button'], ['RedInput', 'text-input'], ['ClearButton', 'button'], ['ClearInput', 'text-input']]) {
+          const node = get(message, label, kind);
+          if (!node) fail(`${tag} 缺少 ${label}`);
+          else if (node.visual?.neutralTint !== undefined) fail(`${tag} ${label} 不应投影 neutralTint`);
+        }
+        const half = get(message, 'DisabledHalf', 'button');
+        if (!half || half.visual?.disabledOpacity !== 50) fail(`${tag} 禁用 0.5 按钮未投影 disabledOpacity=50`);
+        const enabled = get(message, 'EnabledHalf', 'button');
+        if (!enabled || enabled.visual?.disabledOpacity !== undefined) fail(`${tag} 可用按钮不应投影 disabledOpacity`);
+        const fallback = get(message, 'DisabledDefault', 'button');
+        if (!fallback || fallback.visual?.disabledOpacity !== undefined) fail(`${tag} 默认 0.4 禁用按钮不应投影 disabledOpacity`);
+      };
+      checkVisual(vMsg, '[TINT]');
+      const accepted = acceptProjectedTree(core, vMsg);
+      if (!accepted.out.mirrored) fail('[TINT] coordinator 未接管中性底色/禁用透明度树');
+      else checkVisual(accepted.out.tree, '[TINT-WIRE]');
+    }
+    vUi.dispose();
+  }
 }
 
 function validate(src) {

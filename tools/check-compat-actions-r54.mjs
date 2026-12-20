@@ -624,8 +624,11 @@ function validateStatic(src, problems) {
   const stacked = sliceBetween(view, 'private StackedField()', 'private FieldContent()');
   const selectCtl = sliceBetween(view, 'private SelectControl() {', 'private TextInputControl() {');
   for (const field of [textInputCtl, textareaCtl, selectCtl]) {
-    check((field === selectCtl ? field.includes(".backgroundColor(this.controlFill('select'))") :
-      field.includes('app.color.desktop_surface_layer3')) &&
+    const fill = field === selectCtl ?
+      field.includes(".backgroundColor(this.controlFill('select'))") :
+      field.replace(/\s+/g, ' ').includes(
+        ".backgroundColor(this.slot.visual?.neutralTint === true ? $r('app.color.desktop_plugin_neutral_fill') : $r('app.color.desktop_surface_layer3'))");
+    check(fill &&
       field.includes(".fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))"),
     '[FIELDS]', '插件字段底色或禁用文字色偏离 WebUI');
   }
@@ -1365,6 +1368,42 @@ function testVisualHints(source, protocol) {
   render('button');
   assert.equal(attrs.backgroundColor, 'clear', 'tone change must not revive ghost hover or press');
   assert.equal(attrs.fontColor, idleInk);
+
+  // neutralTint filled button: neutral fill/hover, border stays hairline l3 on hover.
+  update('button', { tone: 'filled', neutralTint: true });
+  view.hoverControl('button', false);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_plugin_neutral_fill',
+    'neutralTint filled button idle fill');
+  attrs.onHover(true);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_plugin_neutral_hover',
+    'neutralTint filled button hover fill');
+  assert.equal(attrs.border.color, 'app.color.desktop_hairline_l3',
+    'neutralTint filled button hover border must stay hairline l3');
+
+  // Disabled opacity: visual.disabledOpacity=50 → 0.5, missing → 0.4, editable unaffected.
+  for (const kind of ['button', 'link']) {
+    update(kind, { tone: 'filled', disabledOpacity: 50 }, ['disabled']);
+    render(kind);
+    assert.equal(attrs.opacity, 0.5, kind + ' disabledOpacity=50 must render 0.5');
+    update(kind, { tone: 'filled' }, ['disabled']);
+    render(kind);
+    assert.equal(attrs.opacity, 0.4, kind + ' disabled without disabledOpacity falls back 0.4');
+    update(kind, { tone: 'filled', disabledOpacity: 50 });
+    render(kind);
+    assert.equal(attrs.opacity, 1, kind + ' editable must ignore disabledOpacity');
+  }
+
+  // select neutralTint: neutral idle fill, existing hover fill unchanged.
+  update('select', { neutralTint: true });
+  view.hoverControl('select', false);
+  assert.equal(view.controlFill('select'), 'app.color.desktop_plugin_neutral_fill',
+    'neutralTint select idle fill');
+  view.hoverControl('select', true);
+  assert.equal(view.controlFill('select'), 'app.color.desktop_surface_hover',
+    'neutralTint select hover keeps existing fill');
+  view.hoverControl('select', false);
 
   // Replay real select slot updates: stale menus opened before A→B→A or editability toggles must die,
   // equivalent refreshes keep fresh menus usable, and non-select editRevision stays untouched.

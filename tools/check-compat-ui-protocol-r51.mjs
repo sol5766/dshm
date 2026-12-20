@@ -896,12 +896,25 @@ function checkVisual(runtime) {
     check({ tone, weight: 500, stack: true, spread: false }, { tone, weight: 500, stack: true, spread: false });
   }
   check({ tone: 'custom', weight: 600, spread: 1, stack: 'true' }, { weight: 600 });
-  for (const key of ['lightInk', 'placeholderOnly', 'titleOnly', 'packSpread', 'packGrow']) {
+  for (const key of ['lightInk', 'placeholderOnly', 'titleOnly', 'packSpread', 'packGrow', 'neutralTint']) {
     for (const flag of [false, true]) check({ [key]: flag }, { [key]: flag });
     for (const flag of [null, 0, 1, 'false', 'true', {}, []]) check({ [key]: flag, gap: 6 }, { gap: 6 });
     assert.equal(runtime.compatSameVisual({ [key]: false }, {}), false, 'changed visual');
+    assert.equal(runtime.compatSameVisual({ [key]: true }, {}), false, 'changed visual');
     assert.equal(runtime.compatSameVisual({ [key]: true }, { [key]: false }), false, 'changed visual');
+    assert.equal(runtime.compatSameVisual({ [key]: false }, { [key]: true }), false, 'changed visual');
   }
+  for (const value of [20, 21, 50, 89, 90]) {
+    check({ disabledOpacity: value, gap: 6 }, { disabledOpacity: value, gap: 6 });
+  }
+  for (const value of [19, 91, 20.5, 50.5, 89.5, '20', '90', true, false, null, undefined]) {
+    check({ disabledOpacity: value, gap: 6 }, { gap: 6 });
+  }
+  assert.equal(runtime.compatSameVisual({ disabledOpacity: 20 }, { disabledOpacity: 20 }), true, 'equal visual');
+  assert.equal(runtime.compatSameVisual({ disabledOpacity: 20 }, {}), false, 'changed visual');
+  assert.equal(runtime.compatSameVisual({ disabledOpacity: 20 }, { disabledOpacity: 21 }), false, 'changed visual');
+  assert.equal(runtime.compatSameVisual({ disabledOpacity: 20 }, { disabledOpacity: 90 }), false, 'changed visual');
+  assert.equal(runtime.compatSameVisual({ disabledOpacity: 90 }, { disabledOpacity: 89 }), false, 'changed visual');
   for (const key of ['tone','stack','spread']) {
     assert.equal(runtime.compatSameVisual({ [key]: key === 'tone' ? 'primary' : true }, {}), false, 'changed visual');
   }

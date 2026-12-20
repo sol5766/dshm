@@ -446,6 +446,9 @@ export struct CompatNodeView {
       }
       if (tone === 'danger') { return hover ? $r('app.color.desktop_surface_hover_danger') : Color.Transparent; }
       if (tone === 'filled') {
+        if (this.slot.visual?.neutralTint === true) {
+          return hover ? $r('app.color.desktop_plugin_neutral_hover') : $r('app.color.desktop_plugin_neutral_fill');
+        }
         return hover ? $r('app.color.desktop_surface_active') : $r('app.color.desktop_surface_layer3');
       }
       if (tone === 'badge') {
@@ -462,7 +465,11 @@ export struct CompatNodeView {
     if (hover) {
       return $r('app.color.desktop_surface_hover');
     }
-    return control === 'select' ? $r('app.color.desktop_surface_layer3') : Color.Transparent;
+    if (control === 'select') {
+      return this.slot.visual?.neutralTint === true ?
+        $r('app.color.desktop_plugin_neutral_fill') : $r('app.color.desktop_surface_layer3');
+    }
+    return Color.Transparent;
   }
 
   private buttonBorderColor(): ResourceColor {
@@ -470,7 +477,8 @@ export struct CompatNodeView {
     if (tone === 'primary' || tone === 'brand' || tone === 'ghost' || tone === 'badge') {
       return Color.Transparent;
     }
-    if (tone === 'filled' && this.slot.hoveredControl === 'button' && this.slot.isEditable()) {
+    if (tone === 'filled' && this.slot.hoveredControl === 'button' && this.slot.isEditable() &&
+      this.slot.visual?.neutralTint !== true) {
       return $r('app.color.desktop_state_business_primary');
     }
     if (tone === 'danger') { return $r('app.color.desktop_state_error_primary'); }
@@ -730,7 +738,8 @@ export struct CompatNodeView {
       .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
       .placeholderFont({ size: this.visualSize(Fs.COMPACT) })
       .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
-      .backgroundColor($r('app.color.desktop_surface_layer3'))
+      .backgroundColor(this.slot.visual?.neutralTint === true ?
+        $r('app.color.desktop_plugin_neutral_fill') : $r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor() })
       .borderRadius(this.visualRadius(Radius.M))
       .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : Math.min(120, this.slot.visual?.maxWidth ?? 120), maxWidth: this.fieldLimit(200) })
@@ -761,7 +770,8 @@ export struct CompatNodeView {
       .fontColor(this.slot.disabled ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
       .placeholderFont({ size: this.visualSize(Fs.COMPACT) })
       .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
-      .backgroundColor($r('app.color.desktop_surface_layer3'))
+      .backgroundColor(this.slot.visual?.neutralTint === true ?
+        $r('app.color.desktop_plugin_neutral_fill') : $r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor() })
       .borderRadius(this.visualRadius(Radius.M))
       .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : Math.min(160, this.slot.visual?.maxWidth ?? 160), maxWidth: this.fieldLimit(240) })
@@ -848,7 +858,8 @@ export struct CompatNodeView {
       .padding(this.visualPadding(14))
       .borderRadius(this.visualRadius(Radius.M))
       .enabled(this.slot.isEditable())
-      .opacity(this.slot.isEditable() ? 1 : 0.4)
+      .opacity(this.slot.disabled === true && this.slot.visual?.disabledOpacity !== undefined ?
+        this.slot.visual.disabledOpacity / 100 : (this.slot.isEditable() ? 1 : 0.4))
       .stateEffect(false).hoverEffect(HoverEffect.None)
       .onHover((inside: boolean): void => { this.hoverControl('button', inside); })
       .onTouch((event: TouchEvent): void => {
@@ -877,7 +888,8 @@ export struct CompatNodeView {
       .backgroundColor(this.controlFill('link'))
       .borderRadius(this.visualRadius(Radius.S))
       .enabled(this.slot.isEditable())
-      .opacity(this.slot.isEditable() ? 1 : 0.4)
+      .opacity(this.slot.disabled === true && this.slot.visual?.disabledOpacity !== undefined ?
+        this.slot.visual.disabledOpacity / 100 : (this.slot.isEditable() ? 1 : 0.4))
       .stateEffect(false).hoverEffect(HoverEffect.None)
       .onHover((inside: boolean): void => { this.hoverControl('link', inside); })
       .onTouch((event: TouchEvent): void => { this.onLinkTouch(event.type); })

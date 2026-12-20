@@ -628,16 +628,27 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return Math.min(max, Math.round(parseFloat(raw)));
 	}
 
-	function visualColor(raw) {
+	const VISUAL_RGBA_PATTERN = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/;
+
+	function visualColor(raw, visual) {
 		if (typeof raw !== 'string') return '';
-		const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(raw);
+		const rgb = VISUAL_RGBA_PATTERN.exec(raw);
 		if (!rgb || Number(rgb[4]) === 0) return '';
 		const r = Number(rgb[1]), g = Number(rgb[2]), b = Number(rgb[3]);
-		if (Number(rgb[4]) < 0.5) return 'tint';
+		if (Number(rgb[4]) < 0.5) {
+			if (visual && visualNeutralTint(r, g, b, Number(rgb[4]))) visual.neutralTint = true;
+			return 'tint';
+		}
 		if (b - r >= 48 && b > g) return 'brand';
 		if (r - Math.max(g, b) >= 70) return 'danger';
 		if (r >= 127 && r < 193) return 'muted';
 		return r >= 74 && r < 230 ? 'secondary' : 'neutral';
+	}
+
+	function visualNeutralTint(r, g, b, alpha) {
+		if (!Number.isFinite(alpha) || alpha < 0.09 || alpha > 0.15) return false;
+		const min = Math.min(r, g, b), max = Math.max(r, g, b);
+		return min >= 95 && max <= 165 && max - min <= 24;
 	}
 
 	function visualFlex(css) {
@@ -674,10 +685,11 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		visual.size = size;
 		const weight = Number(css.fontWeight);
 		if (weight > 400) visual.weight = Math.min(700, Math.round(weight));
-		const ink = visualColor(css.color);
-		const fill = visualColor(css.backgroundColor);
 		const kind = node.kind;
-		if (kind === 'button' || kind === 'link' || kind === 'select' || kind === 'text-input' || kind === 'textarea') {
+		const ink = visualColor(css.color);
+		const control = kind === 'button' || kind === 'link' || kind === 'textarea' || kind === 'text-input' || kind === 'select';
+		if (control) {
+			const fill = visualColor(css.backgroundColor, visual);
 			const line = visualPx(css.lineHeight, 64) || Math.round(size * 1.25);
 			// A multiline editor uses the native three-line height when no safe intrinsic height is available.
 			if (kind !== 'textarea') {
@@ -687,6 +699,13 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			visual.radius = visualPx(css.borderTopLeftRadius, 24);
 			visual.pad = visualPx(css.paddingLeft, 24);
+			if ((kind === 'button' || kind === 'link') && node.disabled === true) {
+				const opacity = Number(css.opacity);
+				if (Number.isFinite(opacity) && opacity >= 0.2 && opacity <= 0.9) {
+					const disabledOpacity = Math.round(opacity * 100);
+					if (disabledOpacity !== 40) visual.disabledOpacity = disabledOpacity;
+				}
+			}
 			if (kind === 'link' || kind === 'button') {
 				if (fill === 'brand') {
 					visual.tone = 'primary';

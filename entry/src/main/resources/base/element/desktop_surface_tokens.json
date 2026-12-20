@@ -17,6 +17,8 @@
     { "name": "desktop_surface_shadow_prominent", "value": "#0D000000" },
     { "name": "desktop_surface_shadow_panel", "value": "#08000000" },
     { "name": "desktop_plugin_ink_light", "value": "#FFFFFF" },
+    { "name": "desktop_plugin_neutral_fill", "value": "#1F808490" },
+    { "name": "desktop_plugin_neutral_hover", "value": "#38808490" },
     { "name": "desktop_plugin_ink_dark", "value": "#10131A" },
     { "name": "desktop_surface_label_primary", "value": "#0F1115" },
     { "name": "desktop_surface_label_secondary", "value": "#61666B" },
