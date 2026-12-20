@@ -114,7 +114,7 @@ const VIEW_CONTROLS = [
 
 const IMPORT_ALLOWLIST = {
   protocol: ['connection'],
-  view: ['appstate', 'platform', './DesktopFocus', './DesktopSurfaceTokens', './DesktopMenuOptions', './CompatUiProtocol'],
+  view: ['appstate', 'platform', './DesktopFocus', './DesktopSurfaceTokens', './DesktopMenuOptions', './DesktopGeneralSwitch', './CompatUiProtocol'],
   surface: ['@kit.ArkUI', 'appstate', './DesktopFocus', './DesktopSurfaceTokens', './CompatNodeView', './CompatUiProtocol'],
 };
 

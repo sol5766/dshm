@@ -358,3 +358,9 @@
 - 对齐随包 rc.4 DirectoryBrowser：初始失败或读取中可手动输入路径；缺省 home 使用第一条面包屑推断分隔符；原名空格保留。新建回执先核同名直接子项，再重读父级后读子级，提交期间防误关闭。
 - 外部侧栏拒绝嵌入插件面。原版 directory.browser.web 工厂只在外部侧栏模拟回放中可达，不能计作原生接线；首页及导入走原生，仍为 172/174。
 - 证据见 dist/acceptance/20261220-r107/factory/result.log。仅离线验证，未在真实远程 Host 创建目录或真机验证；跳过物理旋转和 PC 发布 Profile。
+
+## R108 第三方表单控件状态（2026-12-20）
+
+- 原生通用镜像输入框和多行框错误描边优先，正常可编辑获焦使用业务色，失焦恢复 l4；普通及非堆叠有效宽度提示优先；开关 36×20，复用主题和系统材质。
+- 独立平板 QA 深色 Hooks v0.14.9：卡片截断长度值 300，点击输入后蓝色描边，失焦恢复，未输入、保存或运行 Hook。没有对第三方开关做真机切换。
+- default/tablet 构建通过，ArkTS 1 文件 0 错误 90 警告。按用户要求仅专项验收，不称全量或全插件通过，跳过物理旋转及 PC 发布 Profile。证据 dist/acceptance/20261220-r108/ 的 hooks-crop.png、focused-crop.png、blurred-crop.png、update.log、arkts.log 和 device-matrix.json。

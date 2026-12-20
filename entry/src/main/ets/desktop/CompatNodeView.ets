@@ -18,6 +18,7 @@
 import { Fs, Lh, Radius, Sp } from 'appstate';
 import { controlMaterial } from 'platform';
 import { desktopFocusBox } from './DesktopFocus';
+import { desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
 import {
   DesktopSettingsChoiceItem,
@@ -215,7 +216,7 @@ export struct CompatNodeView {
   private pendingBase: string = '';
   private pendingRevision: number = -1;
   private sliderDraft: number = 0;
-  private focused: boolean = false;
+  @State private focused: boolean = false;
   @State private hoveredControl: string = '';
   @State private linkPressed: boolean = false;
 
@@ -360,7 +361,20 @@ export struct CompatNodeView {
   }
 
   private fieldLimit(fallback: number): number {
-    return this.slot.visual?.stack === true ? this.slot.visual?.maxWidth ?? 720 : fallback;
+    const hinted: number | undefined = this.slot.visual?.maxWidth;
+    if (hinted !== undefined) { return hinted; }
+    return this.slot.visual?.stack === true ? 720 : fallback;
+  }
+
+  /** SettingsForm 输入边框：校验错误优先，其次可编辑获焦（提交未失焦仍保持），普通态 hairline l4。 */
+  private fieldBorderColor(): ResourceColor {
+    if (this.slot.invalid) {
+      return $r('app.color.desktop_state_error_primary');
+    }
+    if (this.slot.isEditable() && this.focused) {
+      return $r('app.color.desktop_state_business_primary');
+    }
+    return $r('app.color.desktop_hairline_l4');
   }
 
   private buttonFontColor(): ResourceColor {
@@ -616,6 +630,11 @@ export struct CompatNodeView {
   private SwitchControl() {
     Toggle({ type: ToggleType.Switch, isOn: this.slot.boolValue })
       .systemMaterial(controlMaterial())
+      .width(36)
+      .height(20)
+      .selectedColor($r('app.color.desktop_action_fill'))
+      .switchStyle(desktopGeneralSwitchStyle(this.slot.boolValue))
+      .hoverEffect(HoverEffect.None)
       .enabled(this.slot.isEditable())
       .accessibilityText(this.slot.a11yLabel())
       .onChange((on: boolean): void => {
@@ -676,10 +695,9 @@ export struct CompatNodeView {
       .placeholderFont({ size: this.visualSize(Fs.COMPACT) })
       .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
       .backgroundColor($r('app.color.desktop_surface_layer3'))
-      .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
-        $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor() })
       .borderRadius(this.visualRadius(Radius.M))
-      .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : 120, maxWidth: this.fieldLimit(200) })
+      .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : Math.min(120, this.slot.visual?.maxWidth ?? 120), maxWidth: this.fieldLimit(200) })
       .padding({ left: this.slot.visual?.pad ?? Sp.M, right: this.slot.visual?.pad ?? Sp.M, top: 0, bottom: 0 })
       .enabled(this.slot.isEditable())
       .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)
@@ -709,10 +727,9 @@ export struct CompatNodeView {
       .placeholderFont({ size: this.visualSize(Fs.COMPACT) })
       .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
       .backgroundColor($r('app.color.desktop_surface_layer3'))
-      .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.slot.invalid ?
-        $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor() })
       .borderRadius(this.visualRadius(Radius.M))
-      .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : 160, maxWidth: this.fieldLimit(240) })
+      .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : Math.min(160, this.slot.visual?.maxWidth ?? 160), maxWidth: this.fieldLimit(240) })
       .padding({ left: this.slot.visual?.pad ?? Sp.M, right: this.slot.visual?.pad ?? Sp.M, top: Sp.S, bottom: Sp.S })
       .enabled(this.slot.isEditable())
       .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)

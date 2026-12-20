@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
+import { checkCompatFieldStates } from './lib/qa-compat-field-states.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -100,6 +101,16 @@ function sliceBetween(src, startMarker, endMarker) {
   const b = src.indexOf(endMarker, a + startMarker.length);
   if (b < 0) { return ''; }
   return src.slice(a, b + endMarker.length);
+}
+
+function mutateMethodBody(src, name, mutate) {
+  const header = new RegExp('^[ \\t]*(?:private[ \\t]+)?' + name + '\\([^)]*\\)[^\\n{]*\\{', 'm');
+  const match = header.exec(src);
+  if (!match) { return src; }
+  const open = src.indexOf('{', match.index + match[0].length - 1);
+  const close = matchBrace(src, open);
+  if (open < 0 || close < 0) { return src; }
+  return src.slice(0, open + 1) + mutate(src.slice(open + 1, close)) + src.slice(close);
 }
 
 function removeModuleSyntax(code) {
@@ -1632,6 +1643,9 @@ async function validateDynamic(src, problems) {
 async function validate(src) {
   const problems = [];
   validateStatic(src, problems);
+  for (const problem of checkCompatFieldStates(src.view, { matchBrace, sanitizeTs, vm })) {
+    problems.push(problem);
+  }
   await validateDynamic(src, problems);
   return problems;
 }
@@ -1656,7 +1670,8 @@ const SELF_TEST_ARMS = [
     s.view = s.view.replace('this.visual = node.visual;', 'this.visual = node.visual; this.editRevision++;');
   }],
   ['visual-width-limit-lost', '[VISUAL]', s => {
-    s.view = s.view.replace('this.slot.visual?.maxWidth ?? 720', '720');
+    s.view = s.view.replace('if (hinted !== undefined) { return hinted; }', 'if (false) { return hinted; }')
+      .replace('this.slot.visual?.maxWidth ?? 720', '720');
   }],
   ['visual-inline-label-lost', '[VISUAL]', s => {
     s.view = s.view.replace('kind === CompatControl.Text || kind === CompatControl.Heading', 'kind === CompatControl.Heading');
@@ -1681,6 +1696,43 @@ const SELF_TEST_ARMS = [
   }],
   ['field-background', '[FIELDS]', s => {
     s.view = s.view.replaceAll('desktop_surface_layer3', 'desktop_surface_layer1');
+  }],
+  ['field-border-invalid-priority', '[FIELD-STATES]', s => {
+    s.view = mutateMethodBody(s.view, 'fieldBorderColor', () => `
+    if (this.slot.isEditable() && this.focused) { return $r('app.color.desktop_state_business_primary'); }
+    if (this.slot.invalid) { return $r('app.color.desktop_state_error_primary'); }
+    return $r('app.color.desktop_hairline_l4');`);
+  }],
+  ['field-border-focused-readonly', '[FIELD-STATES]', s => {
+    s.view = mutateMethodBody(s.view, 'fieldBorderColor', () => `
+    if (this.slot.invalid) { return $r('app.color.desktop_state_error_primary'); }
+    if (this.focused) { return $r('app.color.desktop_state_business_primary'); }
+    return $r('app.color.desktop_hairline_l4');`);
+  }],
+  ['field-border-not-shared', '[FIELD-STATES]', s => {
+    s.view = mutateMethodBody(s.view, 'TextInputControl', body =>
+      body.replace('this.fieldBorderColor()',
+        "this.slot.invalid ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4')"));
+  }],
+  ['switch-size-regression', '[SWITCH]', s => {
+    s.view = mutateMethodBody(s.view, 'SwitchControl', body => body.replace(/\.width\(\s*36\s*\)/, '.width(40)'));
+  }],
+  ['switch-style-argument', '[SWITCH]', s => {
+    s.view = mutateMethodBody(s.view, 'SwitchControl', body =>
+      body.replace(/desktopGeneralSwitchStyle\(\s*this\.slot\.boolValue\s*\)/,
+        'desktopGeneralSwitchStyle(!this.slot.boolValue)'));
+  }],
+  ['switch-action-fill-regression', '[SWITCH]', s => {
+    s.view = mutateMethodBody(s.view, 'SwitchControl', body =>
+      body.replace(/desktop_action_fill/g, 'desktop_surface_hover'));
+  }],
+  ['switch-material-dropped', '[SWITCH]', s => {
+    s.view = mutateMethodBody(s.view, 'SwitchControl', body =>
+      body.replace(/\.systemMaterial\(controlMaterial\(\)\)/, ''));
+  }],
+  ['switch-readonly-guard', '[SWITCH]', s => {
+    s.view = mutateMethodBody(s.view, 'SwitchControl', body =>
+      body.replace(/!\s*this\.slot\.isEditable\(\)/g, 'false'));
   }],
   ['wire-focus-branch-broken', '[MAPPING]', (s) => {
     s.coordinator = s.coordinator.replace("if (action.focus === true) {\n        wireType = 'focus';", 'if (false) {\n        wireType = \'focus\';');
@@ -1789,7 +1841,7 @@ async function main() {
       process.exit(1);
     }
     console.log('PASS check-compat-actions-r54（动作映射/派发/双层回执/受控输入/滚动/回退/诊断隐私；' +
-      '含真实按钮 click→loading→额度更新夹具与 IME/清空/失焦夹具）');
+      '含真实按钮 click→loading→额度更新夹具与 IME/清空/失焦夹具；字段边框与开关专项）');
     return;
   }
 
