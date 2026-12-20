@@ -1783,7 +1783,8 @@ function checkCommandMenu(source) {
   const orderedOptions = (options) => {
     const groups = new Map();
     for (const option of options) {
-      const key = option.group === undefined ? '' : option.group.name;
+      // pinned `option-groups.ts` 的分组键是 `option.group?.name`：未分组与显式空名是两个桶。
+      const key = option.group === undefined ? undefined : option.group.name;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(option);
     }
@@ -1977,6 +1978,229 @@ function checkCommandMenu(source) {
   });
   assert.equal(missing.api.snapshot().error, 'missing-session');
   assert.equal(missing.api.select('cmd:command:0'), false);
+}
+
+/*
+ * 真实 command popup 选项投影对照回放（mode `command-menu`）：
+ *   · 以 pinned `option-groups.ts` 的分组键与首次出现顺序为对照基准，回放生产投影；
+ *   · 同名选项来自不同 provider 不得去重，`opt:<index>` 点击必须落到对应 provider 的 option；
+ *   · 交错组按首次出现成组；未分组（undefined）与显式空名（''）是两个独立分组；
+ *   · 原版 search 非空时投影行一律不可选，点击不得把未筛选索引交给原版 select；
+ *   · options 加载失败时只投影重试行，陈旧 opt 行不可选，重试只在 failed 状态有效。
+ */
+function checkCommandPopupOptionReplay(source) {
+  const stockGroupKey = (option) => option.group === undefined ? undefined : option.group.name;
+  const stockGroupedOrder = (options) => {
+    const groups = new Map();
+    for (const option of options) {
+      const key = stockGroupKey(option);
+      const bucket = groups.get(key);
+      if (bucket === undefined) groups.set(key, [option]);
+      else bucket.push(option);
+    }
+    return [...groups.values()].flat();
+  };
+
+  const makeHarness = () => {
+    let currentPopup = {
+      open: false, command: null, status: 'pending', options: [], search: '',
+      searchLabels: null, active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
+    };
+    let menuState = { open: false, hit: null, generation: 0, groups: [], highlight: null };
+    const menuListeners = new Set();
+    const popupListeners = new Set();
+    const pickCalls = [];
+    const selectCalls = [];
+    const resolved = [];
+    const retryCalls = [];
+    const contributions = [
+      { name: 'model', label: 'Switch model' },
+      { name: 'other', label: 'Other' },
+    ];
+    const fireMenu = () => { for (const run of Array.from(menuListeners)) run(); };
+    const firePopup = () => { for (const run of Array.from(popupListeners)) run(); };
+    const setMenu = (next) => { menuState = next; fireMenu(); };
+    const setPopup = (next) => { currentPopup = next; firePopup(); };
+    const actx = {
+      bail: () => { throw new Error('command-menu must not dispatch synthetic input'); },
+      get: () => undefined,
+    };
+    const controller = {
+      menu: {
+        getSnapshot: () => menuState,
+        subscribe: (run) => { menuListeners.add(run); return () => { menuListeners.delete(run); }; },
+      },
+      toggleSource: (name, hit) => {
+        assert.equal(name, 'command');
+        setMenu({ open: true, hit, generation: 1,
+          groups: [{ source: 'command', status: 'ready', items: contributions }], highlight: null });
+      },
+      pick: (group, index) => {
+        pickCalls.push([group, index]);
+        setMenu({ open: false, hit: null, generation: 1, groups: [], highlight: null });
+        if (index === 0) {
+          setPopup({ ...currentPopup, open: true, command: 'model', status: 'pending', options: [],
+            search: '', searchLabels: null, active: 0, submitting: false, confirming: null,
+            acknowledged: false, error: null });
+        }
+      },
+    };
+    const popup = {
+      state: {
+        getSnapshot: () => currentPopup,
+        subscribe: (run) => { popupListeners.add(run); return () => { popupListeners.delete(run); }; },
+      },
+      retry: () => { retryCalls.push(true); setPopup({ ...currentPopup, status: 'pending', error: null }); },
+      acknowledge: (value) => { setPopup({ ...currentPopup, acknowledged: value === true }); },
+      cancelConfirmation: () => { setPopup({ ...currentPopup, confirming: null, acknowledged: false }); },
+      confirm: () => Promise.resolve(),
+      select: (index) => {
+        selectCalls.push(index);
+        const state = currentPopup;
+        if (!state.open || state.status !== 'ready' || state.submitting || state.confirming !== null) return;
+        const option = stockGroupedOrder(state.options)[index];
+        if (option === undefined) return;
+        if (option.confirmation !== undefined) {
+          setPopup({ ...state, confirming: option, acknowledged: false, error: null });
+          return;
+        }
+        resolved.push(option);
+        setPopup({ ...state, submitting: true });
+      },
+    };
+    const sessions = {
+      scope: (id) => { assert.equal(id, 'fixture-session'); return actx; },
+    };
+    const inputTriggers = {
+      sessionOf: (candidate) => { assert.equal(candidate, actx); return controller; },
+    };
+    const commandUi = {
+      popupFor: (candidate) => { assert.equal(candidate, actx); return popup; },
+    };
+    const state = boot(source, 'command-menu', {
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'fixture-session',
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: () => -1,
+        clearTimeout() {},
+      },
+      ctx: {
+        get: (name) => name === 'sessions' ? sessions
+          : name === 'inputTriggers' ? inputTriggers
+            : name === 'commandUi' ? commandUi : undefined,
+      },
+      querySelector: (selector) => {
+        if (selector.startsWith('style[data-plugin-css=')) return null;
+        throw new Error('command-menu must not scrape the DOM');
+      },
+    });
+    const openOptions = (options, search = '', status = 'ready', error = null) => {
+      assert.equal(state.api.select('cmd:command:0'), true);
+      assert.deepEqual(pickCalls, [['command', 0]]);
+      setPopup({ ...currentPopup, open: true, command: 'model', status, options, search,
+        searchLabels: null, active: 0, submitting: false, confirming: null, acknowledged: false, error });
+      return state.api.snapshot();
+    };
+    return { state, getPopup: () => currentPopup, setPopup, openOptions, selectCalls, resolved, retryCalls };
+  };
+
+  // 交错组 + 同名不同 provider：pA/pB 各自的第一项与回插项交错出现。
+  const replayOptions = [
+    { id: 'pA/chat', label: 'Shared', detail: 'Provider A chat', group: { name: 'provider-a', label: 'Provider A' } },
+    { id: 'pB/chat', label: 'Shared', detail: 'Provider B chat', group: { name: 'provider-b', label: 'Provider B' } },
+    { id: 'pA/reason', label: 'Reason', detail: 'Provider A reasoning', group: { name: 'provider-a', label: 'Provider A' } },
+    { id: 'pB/fast', label: 'Fast', detail: 'Provider B fast', group: { name: 'provider-b', label: 'Provider B' } },
+    { id: 'pA/vision', label: 'Vision', detail: 'Provider A vision', group: { name: 'provider-a', label: 'Provider A' }, active: true },
+  ];
+  const expected = stockGroupedOrder(replayOptions);
+  assert.deepEqual(expected.map((option) => option.id),
+    ['pA/chat', 'pA/reason', 'pA/vision', 'pB/chat', 'pB/fast']);
+
+  const projected = makeHarness();
+  let snapshot = projected.openOptions(replayOptions);
+  assert.equal(snapshot.stage, 'options');
+  assert.equal(snapshot.ready, true);
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), expected.map((_, index) => 'opt:' + index));
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.label), expected.map((option) => option.label));
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.detail), expected.map((option) => option.detail || ''));
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.checked), expected.map((option) => option.active === true));
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.disabled), expected.map(() => false));
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.separatorBefore),
+    expected.map((option, index) => index > 0 && stockGroupKey(option) !== stockGroupKey(expected[index - 1])));
+  assert.equal(snapshot.menuItems[3].label, 'Shared', 'duplicate label across providers must keep both rows');
+  assert.equal(snapshot.menuItems[3].detail, 'Provider B chat', 'the second shared label must come from provider B');
+  assert.equal(projected.state.api.select('opt:3'), true);
+  assert.deepEqual(projected.selectCalls, [3]);
+  assert.equal(projected.resolved.length, 1);
+  assert.equal(projected.resolved[0].id, 'pB/chat', 'click index must map to the interleaved provider B option');
+
+  const moved = makeHarness();
+  moved.openOptions(replayOptions);
+  assert.equal(moved.state.api.select('opt:1'), true);
+  assert.deepEqual(moved.selectCalls, [1]);
+  assert.equal(moved.resolved[0].id, 'pA/reason', 'interleaved option must be reachable at its grouped index');
+
+  // 分组键边界：未分组（undefined）与显式空名（''）是两个桶，同名组（不同 label）仍归同一桶。
+  const keyOptions = [
+    { id: 'u1', label: 'Ungrouped first' },
+    { id: 'e1', label: 'Empty group first', group: { name: '', label: '' } },
+    { id: 'u2', label: 'Ungrouped second' },
+    { id: 'e2', label: 'Empty group second', group: { name: '', label: '' } },
+    { id: 'g1', label: 'Same group', group: { name: 'provider-a', label: 'Provider A' } },
+    { id: 'g2', label: 'Same group', group: { name: 'provider-a', label: 'Provider A (alt)' } },
+  ];
+  const keyExpected = stockGroupedOrder(keyOptions);
+  assert.deepEqual(keyExpected.map((option) => option.id), ['u1', 'u2', 'e1', 'e2', 'g1', 'g2']);
+  const keyed = makeHarness();
+  snapshot = keyed.openOptions(keyOptions);
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), keyExpected.map((_, index) => 'opt:' + index));
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.label), keyExpected.map((option) => option.label));
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.separatorBefore),
+    [false, false, true, false, true, false]);
+  assert.equal(keyed.state.api.select('opt:3'), true);
+  assert.deepEqual(keyed.selectCalls, [3]);
+  assert.equal(keyed.resolved[0].id, 'e2', 'empty-name group row must stay addressable after regrouping');
+
+  // 筛选后点击映射：search 非空时原版 filtered index 会重排，投影行必须禁用且不得交出未筛选索引。
+  const filtered = makeHarness();
+  snapshot = filtered.openOptions(replayOptions, 'reason');
+  assert.equal(snapshot.stage, 'options');
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), expected.map((_, index) => 'opt:' + index));
+  assert.equal(snapshot.menuItems.every((row) => row.disabled === true), true,
+    'a non-empty original search must disable every projected option row');
+  for (let index = 0; index < expected.length; index += 1) {
+    assert.equal(filtered.state.api.select('opt:' + index), false,
+      'a filtered popup must never hand an unfiltered index to original select');
+  }
+  assert.deepEqual(filtered.selectCalls, [], 'no popup.select may run while search is non-empty');
+  filtered.setPopup({ ...filtered.getPopup(), search: '' });
+  snapshot = filtered.state.api.snapshot();
+  assert.equal(snapshot.menuItems.every((row) => row.disabled === false), true);
+  assert.equal(filtered.state.api.select('opt:3'), true);
+  assert.deepEqual(filtered.selectCalls, [3]);
+  assert.equal(filtered.resolved[0].id, 'pB/chat', 'clearing search must restore the stock index mapping');
+
+  // 失败行不可选：options 加载失败只投影重试行；陈旧 options 即使仍在状态里也不能被点击选中。
+  const failed = makeHarness();
+  snapshot = failed.openOptions(replayOptions, '', 'failed', 'options failed');
+  assert.equal(snapshot.stage, 'options');
+  assert.equal(snapshot.ready, true);
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), ['popup:retry']);
+  assert.equal(snapshot.menuItems[0].disabled, false);
+  assert.equal(snapshot.menuItems[0].detail, 'options failed');
+  assert.equal(failed.state.api.select('opt:0'), false);
+  assert.equal(failed.state.api.select('opt:3'), false);
+  assert.deepEqual(failed.selectCalls, [], 'stale option rows in a failed popup must not reach popup.select');
+  assert.equal(failed.state.api.select('popup:retry'), true);
+  assert.equal(failed.retryCalls.length, 1);
+  snapshot = failed.state.api.snapshot();
+  assert.equal(snapshot.stage, 'options');
+  assert.equal(snapshot.menuItems.every((row) => row.disabled === true), true,
+    'options left in state after retry settled to pending must stay disabled');
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), expected.map((_, index) => 'opt:' + index));
+  assert.equal(failed.state.api.select('opt:0'), false);
+  assert.equal(failed.state.api.select('popup:retry'), false, 'retry is only executable in the failed state');
+  assert.deepEqual(failed.selectCalls, []);
 }
 
 /*
@@ -11472,6 +11696,7 @@ checkNativeMenu(original);
 checkNativeMenuOwners(original);
 checkNativeMenuErrors(original);
 checkCommandMenu(original);
+checkCommandPopupOptionReplay(original);
 checkCommandMenuLateAdoption(original);
 checkCommandMenuDirectEffect(original);
 checkCommandMenuFilePick(original);
@@ -12171,6 +12396,7 @@ if (process.argv.includes('--self-test')) {
     'const ordered = Array.isArray(popupState.options) ? popupState.options : [];');
   assert.ok(commandOrder !== original, 'expected command option order mutation anchor was not found');
   assert.throws(() => checkCommandMenu(commandOrder));
+  assert.throws(() => checkCommandPopupOptionReplay(commandOrder));
   const commandClosesEarly = original.replace(
     'if (closeRequested !== true && !popupOpen && !menuOpen && commandMenu.opened === true) {',
     'if (closeRequested !== true && !menuOpen && commandMenu.opened === true) {');

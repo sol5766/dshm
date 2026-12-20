@@ -6382,6 +6382,19 @@ function commandCandidateRows(menuState) {
 }
 
 /**
+ * 与 pinned `option-groups.ts` 的分组键完全一致：未分组/缺名为 `undefined`，
+ * 显式空串名仍是独立分组，不能归一成同一个桶。
+ * @param option - `popup.state.options` 的一项。
+ * @returns 原版 `option.group?.name` 分组键。
+ */
+function commandOptionGroupKey(option) {
+	if (!isRecord(option)) return undefined;
+	const group = option.group;
+	if (group === null || group === undefined) return undefined;
+	return group.name;
+}
+
+/**
  * popupSelect 的显示顺序：与 pinned `option-groups.ts` 相同——按 group 名
  * 首次出现分组、组内保持原序。空白 search 下 `filterOptions` 原样返回这个
  * 顺序，所以该索引就是 `popup.select(index)` 的 filtered index。
@@ -6393,8 +6406,7 @@ function orderCommandOptions(options) {
 	if (!Array.isArray(options)) return [];
 	for (const option of options) {
 		if (!isRecord(option)) continue;
-		const group = option.group;
-		const name = isRecord(group) && typeof group.name === 'string' ? group.name : '';
+		const name = commandOptionGroupKey(option);
 		const bucket = groups.get(name);
 		if (bucket === undefined) groups.set(name, [option]);
 		else bucket.push(option);
@@ -6435,8 +6447,7 @@ function commandOptionRows(popupState) {
 	let prior = null;
 	for (let index = 0; index < ordered.length; index += 1) {
 		const option = ordered[index];
-		const group = option.group;
-		const name = isRecord(group) && typeof group.name === 'string' ? group.name : '';
+		const groupKey = commandOptionGroupKey(option);
 		rows.push({
 			id: 'opt:' + String(index),
 			index,
@@ -6445,11 +6456,11 @@ function commandOptionRows(popupState) {
 			disabled: ready !== true,
 			checked: option.active === true,
 			danger: false,
-			separatorBefore: index > 0 && name !== prior,
+			separatorBefore: index > 0 && groupKey !== prior,
 			hasChildren: false,
 			iconKey: ''
 		});
-		prior = name;
+		prior = groupKey;
 	}
 	if (ordered.length === 0 && popupState.status === 'ready') {
 		const label = commandEmptyLabel(popupState);

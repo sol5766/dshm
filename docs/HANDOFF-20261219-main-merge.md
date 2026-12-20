@@ -615,3 +615,9 @@
 - 同步授权的非文件菜单命令在自然关闭后才投影 consume，校验会话和草稿，一般选区及从加号打开的斜杠选区均不清除。
 - dist/acceptance/20261220-r148/launcher.log 594 项、draft.log 254 项、native.log 离线通过，三产品 debug 和 48 件资源同步通过。
 - 未实测真实插件发送、异步弹窗或真机，未将客户端贡献合并进主菜单。172/174 不变，跳过物理旋转和 PC 发布 Profile。
+
+## R149 第三方命令分组键收尾（2026-12-21）
+
+- `commandOptionRows` 删除未使用的 `const group` 与 `const name`，保留 `groupKey`。实际修正仅影响交错的无分组和显式空名分组，原版空搜索选择索引已对齐。
+- `native-plugin-surface` 及其 `--self-test` 已通过，实例为合成回放，未进行真机操作。
+- 后续风险：确认期间退出再打开可能残留确认状态，尚未修复。
