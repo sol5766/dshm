@@ -2901,6 +2901,10 @@ export struct DesktopNativePluginSurface {
   private commandSearchMoveRequestSerial: number = 0;
   private commandSearchComposing: boolean = false;
   private commandSearchFocused: boolean = false;
+  /** R160：本次搜索挂载的初始聚焦世代；失效 / 重排时递增，旧回调不得再落焦。 */
+  private commandSearchInitialFocusGeneration: number = 0;
+  /** R160：初始搜索聚焦仍待落实；期间既有行 / Close 兜底不得抢焦。 */
+  private commandSearchInitialFocusPending: boolean = false;
   private commandSearchPendingQuery: string | undefined = undefined;
   private commandSearchPendingAcked: boolean = false;
   private commandSearchRequestSerial: number = 0;
@@ -8911,6 +8915,7 @@ export struct DesktopNativePluginSurface {
       this.menuFocus = '';
     }
     this.applyCommandSearchSnapshot(snapshot);
+    if (snapshot.closeRequested) { this.cancelCommandSearchInitialFocus(); }
     // 已打开的命令菜单整体换成"只剩禁用行"时 menuOpen 可能仍为 true，上面的可见性没有变化；
     // 这里单独识别"可用行 → 无可用行"的切换（且菜单仍在显示），把焦点交给命令卡片上的 Close。
     if (nowVisible && !wasCloseNeeded && this.commandCloseFocusNeeded()) {
@@ -9305,6 +9310,7 @@ export struct DesktopNativePluginSurface {
 
   /** 清除原生搜索框的本地状态（文档重启 / 失败 / 快照 null 共用）。 */
   private resetCommandMenuSearchLocal(): void {
+    this.cancelCommandSearchInitialFocus();
     this.commandSearch = null;
     this.commandSearchText = '';
     this.commandSearchPlaceholder = '';
@@ -9405,14 +9411,49 @@ export struct DesktopNativePluginSurface {
     }, 0);
   }
 
+  private cancelCommandSearchInitialFocus(): void {
+    if (!this.commandSearchInitialFocusPending) { return; }
+    this.commandSearchInitialFocusGeneration++;
+    this.commandSearchInitialFocusPending = false;
+  }
+
+  /** R160：每次搜索挂载只排一次初始聚焦；锁定本次 revision / documentEpoch / 会话与模式。 */
+  private scheduleCommandSearchInitialFocus(): void {
+    const generation: number = ++this.commandSearchInitialFocusGeneration;
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    const session: string = this.sessionId;
+    const mode: string = this.mode;
+    const openingMenuFocus: string = this.menuFocus;
+    this.commandSearchInitialFocusPending = true;
+    setTimeout((): void => {
+      if (generation !== this.commandSearchInitialFocusGeneration) { return; }
+      this.commandSearchInitialFocusPending = false;
+      if (!this.alive || !this.hostVisible || !this.readyDoc || run !== this.revision ||
+        epoch !== this.documentEpoch || session !== this.sessionId || mode !== this.mode ||
+        !this.commandMenuMode() || this.fileActionsMode() || this.commandSearch === null ||
+        !this.commandMenuSearchVisible() || (!this.menuOpen && this.menuItems.length === 0) ||
+        (this.overlayVisible && this.overlayInteractive) ||
+        this.commandSearchFocused ||
+        (this.menuFocus.length > 0 && this.menuFocus !== openingMenuFocus)) {
+        return;
+      }
+      if (!this.requestMenuFocus('desktopNativePluginCommandSearch')) {
+        this.scheduleMenuFocus();
+      }
+    }, 80);
+  }
+
   /**
    * 同步快照里的 commandSearch：null 隐藏并清理；组字期间不被旧快照覆盖；
    * 本地刚发出的查询等待页面回显，只有确认值或页面主动变更时才回写输入框。
    */
   private applyCommandSearchSnapshot(snapshot: DesktopNativePluginSnapshot): void {
+    const wasSearchAbsent: boolean = this.commandSearch === null;
     const next: DesktopNativePluginCommandSearch | null =
       this.commandMenuMode() && !this.fileActionsMode() ? snapshot.commandSearch : null;
     if (next === null) {
+      this.cancelCommandSearchInitialFocus();
       if (this.commandSearch !== null || this.commandSearchText.length > 0 ||
         this.commandSearchPlaceholder.length > 0 || this.commandSearchActiveRowId.length > 0 ||
         this.commandSearchMoveSupported || this.commandSearchMovePending || this.commandSearchComposing ||
@@ -9444,6 +9485,14 @@ export struct DesktopNativePluginSurface {
     }
     if (this.commandSearchText !== next.query) { this.commandSearchText = next.query; }
     this.applyCommandSearchActiveState(supportsMove, nextActiveRowId);
+    if (wasSearchAbsent && this.commandMenuSearchVisible() && !this.overlayVisible &&
+      (this.menuOpen || this.menuItems.length > 0) &&
+      (this.surfaceState === STATE_READY || snapshot.ready)) {
+      this.scheduleCommandSearchInitialFocus();
+    }
+    if (!this.menuOpen && this.menuItems.length === 0) {
+      this.cancelCommandSearchInitialFocus();
+    }
   }
 
   private choose(id: string, onFailure?: (message: string) => void): void {
@@ -9748,6 +9797,9 @@ export struct DesktopNativePluginSurface {
     setTimeout((): void => {
       if (!this.alive || (this.overlayVisible && this.overlayInteractive) ||
         (!this.menuRowsVisible() && !this.commandMenuMode())) {
+        return;
+      }
+      if (this.commandSearchInitialFocusPending) {
         return;
       }
       if (this.commandSearchFocused && this.commandMenuSearchVisible()) {
@@ -11384,6 +11436,7 @@ export struct DesktopNativePluginSurface {
         .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
       TextInput({ text: this.commandSearchText, placeholder: this.commandSearchPlaceholder })
         .layoutWeight(1).height(17).fontSize(Fs.CAPTION).key('desktopNativePluginCommandSearch')
+        .id('desktopNativePluginCommandSearch')
         .backgroundColor(Color.Transparent).borderWidth(0).padding(0).maxLength(MAX_COMMAND_SEARCH_CHARS)
         .accessibilityText(this.commandSearchPlaceholder)
         .onChange((value: string, preview?: PreviewText): void => {

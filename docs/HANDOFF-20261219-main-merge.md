@@ -690,3 +690,11 @@
 - QA 平板用 HDC `-r` 先 HSP 后 HAP 覆盖，包管理清单证实 entry/tablet。物理键注入 Esc 2070 及 Shift+Tab 2047/2049；两个前态均为 `desktopNativePluginCommandSearch` focused=true、`desktopSlashComposer`=false，后态菜单消失、`desktopSlashComposer`=true。
 - 未选择模型、发送消息或输入文字；处于模型空态，只证明回焦，不声称多结果、IME 实机或 172/174 扩大。
 - 证据在 `dist/acceptance/20261221-r159/`：focus-search-focused.txt、focus-after-escape.txt、focus-before-shift-tab.txt、focus-after-shift-tab.txt、qa-installed-tablet.txt。本地 `.workbuddy/memory/2026-12-21.md` 同步记录，未提交。
+
+## R160 可搜索命令选择器首次聚焦与重复快照（2026-12-21）
+
+- 现有可搜索的原版命令选择器首次出现时自动聚焦搜索框，查询或高亮更新不会重新请求焦点，数据仍正常更新；保留同文档/会话校验，已退出挂载或用户改焦时不抢焦，无搜索或失败沿用原回退。
+- 风险：搜寻时鼠标高亮目前不更新控制器 active；证据为 work-hoveraudit.log。
+- ArkTS 检查无错误，default / tablet 调试构建通过，签名 HAP 的 deviceTypes 为 2in1 / tablet。
+- QA 平板 HDC `-r` 先 HSP 后 HAP 覆盖安装。打开加号菜单 → 原版插件命令 → 模型空态后未点击搜索框，layout 证实 desktopNativePluginCommandSearch focused=true、composer=false；注入 Shift+Tab 后搜索消失且 composer focused=true，未发送消息或选择模型。证据：`dist/acceptance/20261221-r160/` 下 focus-auto.txt、focus-after-shift-tab.txt、qa-install.log。
+- native-plugin-surface 主跑与自测均退出 0，覆盖首次聚焦、重复快照、用户移焦、旧回调失效及原有回退；模型多结果、IME 未真机验证，接线仍为 172/174。

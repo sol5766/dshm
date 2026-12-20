@@ -259,7 +259,7 @@ function surfaceHandshakeFixture(source) {
       'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'resetNodeInvalidatedState', 'releaseNodeInvalidatedHits', 'nodeLaneInvalidatedCanPoll', 'startPolling', 'poll', 'consume',
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
       'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection',
-      'resetCommandMenuSearchLocal']) + '\n} Host';
+      'resetCommandMenuSearchLocal', 'cancelCommandSearchInitialFocus']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
     match => [match[1], Number(match[2])]));
   const origin = 'https://settings.example';
@@ -20830,12 +20830,12 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
 
   const searchMethods = projectionMethods(source, ['applyCommandSearchSnapshot', 'commandMenuSearchSynced',
     'commandMenuSearchVisible', 'commandMenuMode', 'fileActionsMode', 'resetCommandMenuSearchLocal',
-    'applyCommandSearchActiveState']);
+    'cancelCommandSearchInitialFocus', 'applyCommandSearchActiveState']);
   const SearchHost = runInNewContext(stripTypeScriptTypes(
     'class CommandSearchHost {\n' + searchMethods + '\n}\nCommandSearchHost'),
     { ...modeConstants, desktopNativePluginSurfaceMode: nativeModeFunction(source) });
   const searchHost = Object.assign(new SearchHost(), {
-    mode: 'command-menu', commandSearch: null, commandSearchText: '', commandSearchPlaceholder: '',
+    mode: 'command-menu', commandSearch: null, commandSearchText: '', commandSearchPlaceholder: '', menuOpen: false, menuItems: [],
     commandSearchComposing: false, commandSearchPendingQuery: undefined, commandSearchPendingAcked: false,
     commandSearchActiveRowId: '', commandSearchMoveSupported: false, commandSearchMovePending: false,
     commandSearchMoveRequestSerial: 0,
@@ -20942,18 +20942,41 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   const keyMethods = projectionMethods(source, ['commandSearchKey', 'commandSearchArrowKey',
     'sendCommandSearchMoveToBridge', 'commandSearchMoveScript', 'commandSearchActiveRowItem',
     'commandSearchDocumentUrl', 'menuRowId', 'requestMenuFocus', 'resetCommandMenuSearchLocal',
-    'dismissCommandByKeyboard']);
+    'dismissCommandByKeyboard', 'applyCommandSearchSnapshot', 'applyCommandSearchActiveState',
+    'commandMenuSearchVisible', 'commandMenuSearchSynced', 'scheduleMenuFocus',
+    'scheduleCommandSearchInitialFocus', 'cancelCommandSearchInitialFocus',
+    'commandMenuVisible', 'currentMenuHasEnabledRow', 'commandCloseFocusNeeded']);
   const KEYCODE_TAB = 2049;
+  const focusTimers = [];
+  let focusTimerSerial = 0;
+  const drainFocusTimers = () => {
+    let spins = 0;
+    for (;;) {
+      const timer = focusTimers.find((item) => !item.done);
+      if (timer === undefined) return;
+      timer.done = true;
+      timer.run();
+      spins += 1;
+      assert.ok(spins <= 16, 'R160 focus timers must settle without infinite rescheduling');
+    }
+  };
   const KeyHost = runInNewContext(stripTypeScriptTypes(
     'class CommandSearchKeyHost {\n' + keyMethods + '\n}\nCommandSearchKeyHost'), {
     ...modeConstants,
     STATE_UNAVAILABLE: 'unavailable',
     STATE_FAILED: 'failed',
+    STATE_READY: 'ready',
     MAX_COMMAND_SEARCH_CHARS: 256,
     MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS: 512,
     KeyCode: { KEYCODE_ESCAPE: 1, KEYCODE_BACK: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_DPAD_UP: 4,
       KEYCODE_ENTER: 5, KEYCODE_SPACE: 6, KEYCODE_TAB: KEYCODE_TAB },
     KeyType: { Down: 1, Up: 2 },
+    setTimeout: (run, delay) => {
+      const id = ++focusTimerSerial;
+      focusTimers.push({ id, run, delay, done: false });
+      return id;
+    },
+    clearTimeout: (id) => { for (const timer of focusTimers) if (timer.id === id) timer.done = true; },
   });
   const keyHost = Object.assign(new KeyHost(), {
     commandSearchComposing: false, commandSearchMoveSupported: false,
@@ -20962,6 +20985,8 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     commandSearch: { query: 'chat', placeholder: 'Search commands' }, commandSearchText: 'chat',
     commandSearchPlaceholder: 'Search commands', commandSearchPendingQuery: undefined,
     commandSearchPendingAcked: false,
+    overlayVisible: false, overlayInteractive: false, menuOpen: true, menuItems: [],
+    actionMenuInline: false, thirdPartyMenuOnly: false,
   });
   const closes = [];
   keyHost.onClose = () => { closes.push(1); };
@@ -20980,6 +21005,9 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   keyHost.fileActionsMode = () => false;
   keyHost.commandMenuSearchVisible = () => true;
   keyHost.commandMenuSearchSynced = () => searchSynced;
+  keyHost.menuRowsVisible = () => true;
+  keyHost.inlineActionMenuMode = () => false;
+  keyHost.scheduleCommandActiveRowScroll = () => {};
   keyHost.activateMenuRow = (item) => { executions.push(item.id); };
   keyHost.choose = (id) => { executions.push(id); };
   keyHost.readyDoc = true;
@@ -21385,6 +21413,126 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     assert.ok(body.includes('this.commandSearchMovePending = false;') && body.includes('this.commandSearchMoveAcked = false;') &&
       body.includes('this.commandSearchMoveRequestSerial++;'), 'R156 ' + label + ' must clear move pending and ack and bump the serial');
   }
+
+  // R160：命令选择器初始搜索焦点（复用上面的真实 applyCommandSearchSnapshot / scheduleMenuFocus VM）。
+  // 打开后首次只把焦点交给搜索框一次；重复快照与 query 变化不重复；隐藏 / 旧挂载 / 交互覆盖 /
+  // 用户主动移焦都不抢；没有搜索框时仍保留首行 / Close fallback。
+  const searchFocusId = 'desktopNativePluginCommandSearch';
+  const closeFocusId = 'desktopNativePluginCommandClose';
+  const focusHost = (options = {}) => {
+    const focusIds = [];
+    const rows = options.rows ?? [];
+    const host = Object.assign(new KeyHost(), {
+      mode: 'command-menu', alive: true, readyDoc: true, menuOpen: true, menuItems: rows,
+      hostVisible: true, revision: 1, documentEpoch: 0, sessionId: 's1',
+      surfaceState: 'ready', overlayVisible: false, overlayInteractive: false,
+      actionMenuInline: false, thirdPartyMenuOnly: false, nativeMenuMode: () => false,
+      commandSearch: null,
+      commandSearchText: '', commandSearchPlaceholder: '',
+      commandSearchComposing: false, commandSearchPendingQuery: undefined,
+      commandSearchPendingAcked: false, commandSearchActiveRowId: '',
+      commandSearchMoveSupported: false, commandSearchMovePending: false,
+      commandSearchMoveAcked: false, commandSearchMoveRequestSerial: 0,
+      commandSearchFocused: false, menuFocus: '',
+      commandSearchInitialFocusGeneration: 0, commandSearchInitialFocusPending: false,
+      commandMenuMode: () => true, fileActionsMode: () => false,
+      menuRowsVisible: () => true, inlineActionMenuMode: () => false,
+      currentMenuItems: () => rows, scheduleCommandActiveRowScroll: () => {},
+      getUIContext: () => ({
+        getFocusController: () => ({
+          requestFocus: (id) => {
+            focusIds.push(id);
+            if (id === searchFocusId) { host.commandSearchFocused = true; }
+          },
+          activate: () => {},
+        }),
+      }),
+    });
+    return { host, focusIds };
+  };
+
+  const initial = focusHost({ rows: [row('cmd:first')] });
+  initial.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  drainFocusTimers();
+  assert.deepEqual(initial.focusIds, [searchFocusId],
+    'R160 opening a command menu with search visible must focus the search box first');
+  initial.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  drainFocusTimers();
+  initial.host.applyCommandSearchSnapshot(searchSnapshot('chat'));
+  assert.equal(initial.host.commandSearch.query, 'chat');
+  assert.equal(initial.host.commandSearchText, 'chat');
+  drainFocusTimers();
+  assert.deepEqual(initial.focusIds, [searchFocusId],
+    'R160 repeat snapshots and query changes must keep the initial focus one-shot');
+
+  const moved = focusHost({ rows: [row('cmd:first'), row('cmd:second')] });
+  moved.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  moved.host.menuFocus = 'cmd:second';
+  drainFocusTimers();
+  assert.deepEqual(moved.focusIds, [],
+    'R160 a new row focus queued before the initial frame must prevent search focus');
+
+  const oldMenuFocus = focusHost({ rows: [row('cmd:first')] });
+  oldMenuFocus.host.menuFocus = 'cmd:first';
+  oldMenuFocus.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  drainFocusTimers();
+  assert.deepEqual(oldMenuFocus.focusIds, [searchFocusId],
+    'R160 an unchanged opening menu focus must still hand off to the search box');
+
+  const once = focusHost({ rows: [row('cmd:first')] });
+  once.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  once.host.scheduleCommandSearchInitialFocus();
+  once.host.scheduleMenuFocus();
+  once.host.scheduleMenuFocus();
+  once.host.scheduleCommandSearchInitialFocus();
+  drainFocusTimers();
+  assert.deepEqual(once.focusIds, [searchFocusId],
+    'R160 coalesced initial focus frames must land exactly one search focus');
+
+  const hidden = focusHost({ rows: [row('cmd:disabled', true), row('cmd:first')] });
+  hidden.host.applyCommandSearchSnapshot({ commandSearch: null });
+  hidden.host.scheduleMenuFocus();
+  drainFocusTimers();
+  assert.deepEqual(hidden.focusIds, [hidden.host.menuRowId('cmd:first')],
+    'R160 hidden search must not take focus and keeps the first enabled row fallback');
+
+  const covered = focusHost({ rows: [row('cmd:first')] });
+  covered.host.overlayVisible = true;
+  covered.host.overlayInteractive = true;
+  covered.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  covered.host.scheduleMenuFocus();
+  drainFocusTimers();
+  assert.deepEqual(covered.focusIds, [],
+    'R160 interactive original overlay must prevent initial search focus');
+
+  const stale = focusHost({ rows: [row('cmd:first')] });
+  stale.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  stale.host.scheduleMenuFocus();
+  stale.host.alive = false;
+  drainFocusTimers();
+  assert.deepEqual(stale.focusIds, [],
+    'R160 a stale mount timer must never steal search focus');
+
+  const cancelled = focusHost({ rows: [row('cmd:first')] });
+  cancelled.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  cancelled.host.cancelCommandSearchInitialFocus();
+  drainFocusTimers();
+  assert.deepEqual(cancelled.focusIds, [],
+    'R160 cancelling the pending initial search focus must invalidate its frame');
+
+  const hiddenPending = focusHost({ rows: [row('cmd:first')] });
+  hiddenPending.host.applyCommandSearchSnapshot(searchSnapshot(''));
+  hiddenPending.host.applyCommandSearchSnapshot({ commandSearch: null });
+  drainFocusTimers();
+  assert.deepEqual(hiddenPending.focusIds, [],
+    'R160 hiding the search before the initial frame must cancel search focus');
+
+  const closeOnly = focusHost({ rows: [row('cmd:disabled', true)] });
+  closeOnly.host.applyCommandSearchSnapshot({ commandSearch: null });
+  closeOnly.host.scheduleMenuFocus();
+  drainFocusTimers();
+  assert.deepEqual(closeOnly.focusIds, [closeFocusId],
+    'R160 Close fallback must remain when no enabled row can take focus');
 }
 
 /*
