@@ -186,7 +186,9 @@ export function judge(src) {
   ],
     settings: [
     [".width(24).height(24).padding(0).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)", '帮助钮焦点环保留（R23-2）'],
-    ["Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n            .fontSize(Fs.CAPTION).enabled(this.canEdit())\n            .focusBox(desktopFocusBox()).focusOnTouch(false)", '重置钮焦点环 + key/enabled 保留'],
+    ["Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n            .fontSize(Fs.CAPTION).enabled(this.canEdit())\n            .focusBox(desktopFocusBox()).focusOnTouch(false)\n            .fontColor(this.canEdit() && this.resetHoverField === this.resetFieldKey(namespace, field) ?\n              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))\n            .opacity(1)", '重置钮焦点环 + label-secondary/hover label-primary + 禁用不透明（fields.module.css .reset）'],
+    ["            .onHover((hovered: boolean): void => {\n              const key = this.resetFieldKey(namespace, field);\n              if (hovered && this.canEdit()) { this.resetHoverField = key; }\n              else if (this.resetHoverField === key) { this.resetHoverField = ''; }\n            })\n        }", '重置钮启用态 hover 接线保留'],
+    ["            .opacity(1)\n            .backgroundColor(Color.Transparent).stateEffect(false)\n            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(28)", '重置钮透明底/stateEffect(false)/HoverEffect.None + 原 stage/几何保留（fields.module.css .reset 无系统灰底）'],
     ["Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {\n        Row({ space: Sp.M }) {\n          Text(this.providerName(capability, field))", 'provider 选择钮模板'],
     [".key(this.providerButtonId(field)).id(this.providerButtonId(field)).enabled(this.canChooseWebProvider())\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", 'provider 选择钮焦点环 + 保留 key/id/enabled'],
     [".onKeyPreIme((event: KeyEvent): boolean => this.providerButtonKey(event, capability, field))\n        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None)", 'provider 选择钮键盘/popup 保留'],
@@ -216,6 +218,15 @@ export function judge(src) {
     }
   }
 
+  // 重置钮：WebUI `fields.module.css:94-113` `.reset` 透明底、hover 仅变字色；系统 hover/按压灰底重开必须判红。
+  {
+    const resetChains = buttonChains(src.settings || '').filter((c) => c.text.includes("'pluginSettingReset-' + field"));
+    need('C', resetChains.length === 1 &&
+      resetChains.every((c) => c.text.includes('.backgroundColor(Color.Transparent)') &&
+        c.text.includes('.stateEffect(false)') && c.text.includes('.hoverEffect(HoverEffect.None)') &&
+        !c.text.includes('HoverEffect.Auto') && !c.text.includes('HoverEffect.Default')),
+      `${FILES.settings}：重置钮必须透明底 + stateEffect(false) + HoverEffect.None（系统 hover/按压灰底重开）`);
+  }
   // 保存钮 3 个焦点环（R23-2 前既有）保留计数：12 Button = 12 focusBox（帮助 1 + 保存 3 + 本批 8）。
   {
     const settings = src.settings || '';
@@ -319,6 +330,12 @@ if (isMain) {
       ['outline', '.onFocus((): void => { this.focusing(row.turn, true); })', ''],
       ['inlineImage', ".draggable(true).onDragStart((event: DragEvent): DragItemInfo => this.beginDrag(event))", ''],
       ['settings', ".enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", '.enabled(true)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)'],
+      ['settings', "\n            .opacity(1)\n            .backgroundColor(Color.Transparent).stateEffect(false)\n            .key('pluginSettingReset-' + field)", "\n            .backgroundColor(Color.Transparent).stateEffect(false)\n            .key('pluginSettingReset-' + field)"],
+      ['settings', ".key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.None)", ".key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.Auto)"],
+      ['settings', "\n            .backgroundColor(Color.Transparent).stateEffect(false)\n            .key('pluginSettingReset-' + field)", "\n            .key('pluginSettingReset-' + field)"],
+      ['settings', "\n            .backgroundColor(Color.Transparent).stateEffect(false)\n            .key('pluginSettingReset-' + field)", "\n            .backgroundColor(Color.Transparent)\n            .key('pluginSettingReset-' + field)"],
+      ['settings', ".fontColor(this.canEdit() && this.resetHoverField === this.resetFieldKey(namespace, field) ?\n              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))", ".fontColor($r('sys.color.font_secondary'))"],
+      ['settings', "            .onHover((hovered: boolean): void => {\n              const key = this.resetFieldKey(namespace, field);\n              if (hovered && this.canEdit()) { this.resetHoverField = key; }\n              else if (this.resetHoverField === key) { this.resetHoverField = ''; }\n            })\n", ''],
       ['settings', ".accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })", ''],
       ['marketDetail', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })\n      .key(key).height(28)', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })']
     ];

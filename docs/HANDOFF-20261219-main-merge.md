@@ -751,3 +751,9 @@
 - 夹具 600→转录 520/卡 568/dock 552，1400→880/912/896；覆盖未测/极窄与主链路。
 - ArkTS 无错误；default/tablet 调试通过，HAP 设备类型为 2in1/tablet，HSP 核心一致。native-skin-lifecycle 主跑自测、design-tokens、workspace-dock、按钮度量主跑自测与流式/稳定 key 相关通过。
 - 证据在 `dist/acceptance/20261221-r168/` 的 widthfinalresults.txt、ledgerresults.txt、prereqresults.txt。QA 只有一个已选的已有会话，未新建会话、未重装、未实测右坞宽度，172/174 不变。
+
+## R169 右坞隐藏关闭钮、嵌入头部与设置悬停（2026-12-21）
+
+- 右坞隐藏关闭钮时，等宽透明区域仅选中当前页签，不触发关闭；外层 Row 持有 hover（避免隐藏层显隐抖动），会话切换清旧 dock 焦点/hover，原关闭权限与普通键盘路径保持。Embedded 仅 Chat 视图去掉重复视图页签与无回调收展钮；空白头部 40，保留主区域动作；主会话与 R168 宽度不变。插件设置 reset 用受控启用悬停字色，无系统灰底，禁用保留 secondary，无写入逻辑变化。
+- ArkTS 3 文件无错，default/tablet debug 通过，签名 HAP 为 2in1/tablet，phone 未重建；composer-hover、plugin-focus-batch-r24、native-skin-lifecycle、按钮台账等通过，workspace-dock 主跑与 --self-test 均退出 0，证据 dockfinalresults.txt。
+- QA 仅探查并尝试正常空白新会话，仍无第二条可用会话；未调试导入、未发消息、未改设置、未重复安装，本轮无新右坞真机证据。日志 `dist/acceptance/20261221-r169/`，172/174 不变。

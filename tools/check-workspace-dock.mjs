@@ -132,6 +132,20 @@ export function judge(sources) {
     if (/requestFocus\(/.test(tab)) {
       problems.push('DockTab 焦点追踪不应新增 focus 请求');
     }
+    const closeSlot = sliceUntil(tab, 'if (this.dockTabMayClose(index, tab)) {',
+      ["\n      }\n      if (this.rightDock.panes[index]?.active === tab.id)"]);
+    const closeHit = sliceUntil(tab, 'if (!this.dockTabCloseShown(index, tab.id)) {', ['\n          }']);
+    if (closeSlot.length === 0 ||
+      !/Stack\(\{ alignContent: Alignment\.Center \}\) \{[\s\S]*?\}\.width\(DOCK_TAB_CLOSE_WIDTH\)\.height\(DOCK_TAB_CLOSE_WIDTH\)/.test(closeSlot)) {
+      problems.push('关闭槽 Stack 未与关闭钮等宽（隐藏兜底/真实关闭钮必须同尺寸）');
+    }
+    if (closeHit.length === 0 ||
+      !/Row\(\)\s*\.key\('desktopDockCloseHit-' \+ index \+ '-' \+ tab\.id\)\s*\.width\(DOCK_TAB_CLOSE_WIDTH\)\.height\(DOCK_TAB_CLOSE_WIDTH\)\s*\.backgroundColor\(Color\.Transparent\)\s*\.accessibilityLevel\('no'\)\.focusable\(false\)\s*\.onClick\(\(\): void => \{ this\.selectDockTab\(index, tab\.id\); \}\)/.test(closeHit)) {
+      problems.push('隐藏关闭钮的透明兜底命中未只 selectDockTab（不得关闭页签）');
+    }
+    if (!/\.onHover\(\(hovered: boolean\): void => \{ this\.dockTabRowHover\(index, tab\.id, hovered\); \}\)/.test(tab)) {
+      problems.push('DockTab 外 Row 未挂 dockTabRowHover 维持悬停态');
+    }
   }
 
   const actionWidth = sliceUntil(workspace, 'private dockTabActionWidth(index: number, tab: DesktopDockTab): number {', ['\n  }']);
@@ -171,6 +185,23 @@ export function judge(sources) {
   if (!closeShown ||
     !/return this\.dockTabHovered\(index, tabId\) \|\| this\.dockTabFocused\(index, tabId\) \|\|\s*this\.rightDock\.panes\[index\]\?\.active === tabId;/.test(closeShown)) {
     problems.push('dockTabCloseShown 未合并页签内部焦点（hover / focus-within / active）');
+  }
+  const rowHover = sliceUntil(workspace, 'private dockTabRowHover(index: number, tabId: string, hovered: boolean): void {', ['\n  }']);
+  if (!rowHover ||
+    !/if \(!this\.hoverPointer\) \{ return; \}/.test(rowHover) ||
+    !/const id: string = 'dockTab-' \+ index \+ '-' \+ tabId;/.test(rowHover) ||
+    !/if \(hovered\) \{\s*if \(this\.hoveredDockTabRow !== id\) \{ this\.hoveredDockTabRow = id; \}\s*return;\s*\}/.test(rowHover) ||
+    !/if \(this\.hoveredDockTabRow === id\) \{ this\.hoveredDockTabRow = ''; \}/.test(rowHover)) {
+    problems.push('dockTabRowHover 未按同一 id 记录/清理行悬停（防止关闭钮显隐自动抖动）');
+  }
+  const sessionChanged = sliceUntil(workspace, 'private onPluginShellSessionChanged(): void {', ['\n  }']);
+  if (!sessionChanged ||
+    !/this\.focusedDockTabButton = '';/.test(sessionChanged) ||
+    !/this\.hoveredDockTabRow = '';/.test(sessionChanged) ||
+    !/const hoveredDockButton: string = this\.hoveredChromeButton;/.test(sessionChanged) ||
+    !/hoveredDockButton\.startsWith\('dockTab-'\) \|\| hoveredDockButton\.startsWith\('dockClose-'\) \|\|\s*hoveredDockButton\.startsWith\('dockMore-'\)/.test(sessionChanged) ||
+    !/this\.hoveredChromeButton = '';/.test(sessionChanged)) {
+    problems.push('会话切换未清空 focusedDockTabButton / hoveredDockTabRow / 所属 dockChrome 悬停');
   }
 
   // 3. 页签条：左 10 / 右 6 / 上 10，且不画底部发丝线。
@@ -357,8 +388,8 @@ function selfTest(sources) {
     ['渐隐带宽回 32', () => mutate(sources, 'workspace',
       'const DOCK_TAB_STRIP_FADE: number = 24;', 'const DOCK_TAB_STRIP_FADE: number = 32;')],
     ['关闭靶回 20 × 24', () => mutate(sources, 'workspace',
-      'width(DOCK_TAB_CLOSE_WIDTH).height(DOCK_TAB_CLOSE_WIDTH)',
-      'width(DOCK_TAB_CLOSE_WIDTH).height(24)')],
+      ".key('desktopDockClose-' + index + '-' + tab.id).width(DOCK_TAB_CLOSE_WIDTH).height(DOCK_TAB_CLOSE_WIDTH)",
+      ".key('desktopDockClose-' + index + '-' + tab.id).width(DOCK_TAB_CLOSE_WIDTH).height(24)")],
     ['关闭钮圆角回 6', () => mutate(sources, 'workspace',
       ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-",
       ".borderRadius(6).backgroundColor(this.chromeHoverFill('dockClose-")],
@@ -460,8 +491,8 @@ function selfTest(sources) {
       'minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab)',
       'minWidth: DOCK_TAB_MIN_WIDTH')],
     ['Dock 关闭按钮丢 focusBox', () => mutate(sources, 'workspace',
-      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))\n          .hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
-      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))\n          .hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)")],
+      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))\n            .hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))\n            .hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)")],
     ['chip 最小宽回 80', () => mutate(sources, 'workspace',
       'const DOCK_TAB_MIN_WIDTH: number = 100;', 'const DOCK_TAB_MIN_WIDTH: number = 80;')],
     ['标题图标间距回 4', () => mutate(sources, 'workspace',
@@ -484,6 +515,9 @@ function selfTest(sources) {
     ['更多钮丢焦点追踪', () => mutate(sources, 'workspace',
       ".onFocus((): void => { this.dockTabFocus('dockMore-' + index + '-' + tab.id, true); })\n          .onBlur((): void => { this.dockTabFocus('dockMore-' + index + '-' + tab.id, false); })",
       ".onBlur((): void => { this.dockTabFocus('dockMore-' + index + '-' + tab.id, false); })")],
+    ['隐藏兜底命中改关页签', () => mutate(sources, 'workspace',
+      ".accessibilityLevel('no').focusable(false)\n              .onClick((): void => { this.selectDockTab(index, tab.id); })",
+      ".accessibilityLevel('no').focusable(false)\n              .onClick((): void => { this.closeDockTab(index, tab.id); })")],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

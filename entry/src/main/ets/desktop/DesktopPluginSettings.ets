@@ -80,6 +80,7 @@ export struct DesktopPluginSettings {
   @State private resolvedLocale: string = 'en';
   @State @Watch('providerFailureChanged') private providerFailure: boolean = false;
   @State private providerPickerOpen: boolean = false;
+  @State private resetHoverField: string = '';
   @State private providerHoverField: string = '';
   @State private billingHoverField: string = '';
   @State private defaultModelHover: boolean = false;
@@ -1059,6 +1060,10 @@ export struct DesktopPluginSettings {
         } }).hoverEffect(HoverEffect.Auto)
   }
 
+  private resetFieldKey(namespace: string, field: string): string {
+    return namespace + '|' + field;
+  }
+
   /** WebUI `fields.tsx`：字段非法时只显示内联错误文案，替换提示与生效值；aria-describedby 也指向该错误。 */
   private fieldInvalidText(namespace: string, field: string): string {
     if (!this.invalidWebLimit(namespace, field) && !this.invalidIntegerField(namespace, field)) { return ''; }
@@ -1090,10 +1095,22 @@ export struct DesktopPluginSettings {
         }
         Blank()
         if (this.overridden(namespace, field)) {
+          // WebUI `fields.module.css:94-113` `.reset`：12/18、label-secondary、透明底，仅启用态 hover 变 label-primary，
+          // `:disabled` 只改 cursor（不降透明度、不变字色）；ArkUI Button 禁用默认 0.4 需显式还原。
+          // 透明底 + HoverEffect.None + stateEffect(false)：hover 只由 onHover 改字色，不叠系统灰底/按压材质。
           Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .fontSize(Fs.CAPTION).enabled(this.canEdit())
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M).height(28)
+            .fontColor(this.canEdit() && this.resetHoverField === this.resetFieldKey(namespace, field) ?
+              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .opacity(1)
+            .backgroundColor(Color.Transparent).stateEffect(false)
+            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(28)
+            .onHover((hovered: boolean): void => {
+              const key = this.resetFieldKey(namespace, field);
+              if (hovered && this.canEdit()) { this.resetHoverField = key; }
+              else if (this.resetHoverField === key) { this.resetHoverField = ''; }
+            })
         }
       }.width('100%')
       TextInput({ text: this.field(namespace, field),

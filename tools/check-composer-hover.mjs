@@ -101,13 +101,27 @@ function checkSubmitStates(source) {
     assert.equal(visible.call({ blankHeaderChrome: () => blank, rightDockOpen: dock, pluginToolsOpen: tools }),
       !blank || dock || tools);
   }
+  assert.equal(visible.call({ embedded: true, blankHeaderChrome: () => true,
+    rightDockOpen: false, pluginToolsOpen: false }), true,
+  'embedded blank header must keep the main-area entry');
   const contents = source.split('  private ConversationContents() {')[1];
-  const group = contents.split('if (this.headerToolsVisible()) {')[1].split('\n          }\n          Button(')[0];
+  const group = contents.split('if (this.headerToolsVisible()) {')[1].split(/\n          }\n(?:          \/\/[^\n]*\n)*          if \(!this\.embedded\) \{/)[0];
   for (const key of ['desktopWorkspaceFiles', 'this.onTerminal', 'desktopSessionMore']) assert.ok(group.includes(key));
+  assert.ok(group.includes(".key('desktopDockChatPromote')"), 'embedded header must keep desktopDockChatPromote');
+  assert.ok(group.includes('.onClick(this.onOpenMain)'), 'embedded header must keep onOpenMain');
   assert.ok(!group.includes('desktopToggleRightDock'));
+  assert.ok(contents.includes("if (!this.embedded) {\n            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {\n              Image($r('app.media.sidebar_toggle'))"));
   const dock = contents.split(".key('desktopToggleRightDock')")[1].split('.onClick(this.onRightDock)')[0];
   assert.ok(dock.includes(".margin({ right: -16 }).borderRadius(DESKTOP_RADIUS_SM)") &&
     dock.includes("this.controlHover('headerDock', hovered)") && dock.includes('desktop_surface_hover'));
+  const tabs = source.split('  private showsViewTabs(): boolean {')[1].split('\n  }')[0];
+  const showsTabs = runInNewContext('(function() {' + tabs + '})');
+  for (const embedded of [false, true]) {
+    assert.equal(showsTabs.call({ embedded, snapshot: { sessionId: 'session' }, developerTools: true,
+      blankHeaderChrome: () => false }), !embedded, 'embedded header must not render view tabs');
+    assert.equal(showsTabs.call({ embedded, snapshot: { sessionId: 'session' }, developerTools: true,
+      blankHeaderChrome: () => true }), false, 'blank header must not render view tabs');
+  }
   assert.ok(source.includes('this.heroOptionsAvailable && (this.pluginCompatible || this.rightDockOpen)'));
 
   const chain = source.split(".key('desktopComposerSubmit')")[1].split('.focusOnTouch(')[0] + '.';
@@ -204,6 +218,9 @@ function selfTest(source) {
   const cases = [
     { name: '空白会话丢失文件与终端入口', expect: 'atLeastOne',
       mutated: source.replace('!this.blankHeaderChrome() || this.rightDockOpen ||', '!this.blankHeaderChrome() ||') },
+    { name: '嵌入空白头部丢失主区域入口', expect: 'atLeastOne',
+      mutated: source.replace('return this.embedded || !this.blankHeaderChrome()',
+        'return !this.blankHeaderChrome()') },
     { name: '右侧栏展开按钮缺悬停状态', expect: 'atLeastOne',
       mutated: source.replace("this.controlHover('headerDock', hovered)", '') },
     { name: '禁用发送按钮再次淡化', expect: 'atLeastOne',

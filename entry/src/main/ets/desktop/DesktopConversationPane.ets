@@ -6028,15 +6028,16 @@ export struct DesktopConversationPane {
    * 文件和终端等原生工具随右坞展开，空白首页仅保留右坞入口。
    */
   private blankHeaderChrome(): boolean {
-    return this.showsNewSessionHero();
+    // 右坞嵌入同样按 WebUI .headerBlank 收起标题/页签与工具、收成 40 高且不画线；
+    // 只作用于头部，不影响嵌入正文不显示 hero 的既有布局。
+    return this.blankSessionTranscript();
   }
 
   private headerToolsVisible(): boolean {
-    return !this.blankHeaderChrome() || this.rightDockOpen || this.pluginToolsOpen;
+    return this.embedded || !this.blankHeaderChrome() || this.rightDockOpen || this.pluginToolsOpen;
   }
 
-  private showsNewSessionHero(): boolean {
-    if (this.embedded) { return false; }
+  private blankSessionTranscript(): boolean {
     if (this.snapshot === undefined) { return false; }
     if (this.snapshot.loading) { return false; }
     if (this.snapshot.running || this.snapshot.runningHolding) { return false; }
@@ -6044,6 +6045,11 @@ export struct DesktopConversationPane {
     if (this.liveBlocks.length > 0 || this.partial.length > 0 || this.hostStartupSendNotice !== '') { return false; }
     if (this.historyRowOffset() > 0) { return false; }
     return this.transcriptEmpty;
+  }
+
+  private showsNewSessionHero(): boolean {
+    if (this.embedded) { return false; }
+    return this.blankSessionTranscript();
   }
 
   // ConversationMainPanel uses the application headline. WebBrand supplies the mark and hides the badge.
@@ -6139,7 +6145,9 @@ export struct DesktopConversationPane {
   // 空白会话走 hideChrome 分支：showTabs = !hideChrome && tabs.length > 1（ConversationSession.tsx:119），
   // 所以空白态不渲染页签行，也就不再需要那条 25 高的占位和只有「对话」的单页签。
   private showsViewTabs(): boolean {
-    return (this.snapshot?.sessionId ?? '') !== '' && this.developerTools && !this.blankHeaderChrome();
+    // 右坞聊天（WebUI `sidebar-chat` 固定 Chat 视图，variant='embedded'）没有视图页签行；
+    // 嵌入头部只保留 40/50 高的标题条，不再额外叠 25 高页签行与分隔线。
+    return !this.embedded && (this.snapshot?.sessionId ?? '') !== '' && this.developerTools && !this.blankHeaderChrome();
   }
 
   @Builder
@@ -8016,18 +8024,22 @@ export struct DesktopConversationPane {
               .accessibilityText($r('app.string.a11y_more_session_actions')).enabled(this.snapshot?.loading === false)
               .bindMenu(this.sessionMenu(), desktopMenuOptions(Placement.BottomRight))
           }
-          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Image($r('app.media.sidebar_toggle')).width(15).height(15).rotate({ angle: 180 })
-              .colorFilter($r('app.color.desktop_surface_label_secondary'))
-          }.key('desktopToggleRightDock').width(28).height(28).padding(0).focusOnTouch(false)
-            .focusBox(desktopFocusBox())
-            .margin({ right: -16 }).borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
-            .backgroundColor(this.hoverPointer && this.hoveredControl === 'headerDock' ?
-              $r('app.color.desktop_surface_hover') : Color.Transparent)
-            .onHover((hovered: boolean): void => { this.controlHover('headerDock', hovered); })
-            .accessibilityText(this.rightDockOpen ? this.conversationCopy.collapseRightDock :
-              this.conversationCopy.expandRightDock)
-            .accessibilitySelected(this.rightDockOpen).onClick(this.onRightDock)
+          // 头部右缘的会话收展钮属于主会话壳；右坞嵌入聊天没有这条 headerCorner（WebUI
+          // 由 dockkit 页签条承载面板控制），且嵌入宿主不注入 onRightDock，不能留一个无效钮。
+          if (!this.embedded) {
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Image($r('app.media.sidebar_toggle')).width(15).height(15).rotate({ angle: 180 })
+                .colorFilter($r('app.color.desktop_surface_label_secondary'))
+            }.key('desktopToggleRightDock').width(28).height(28).padding(0).focusOnTouch(false)
+              .focusBox(desktopFocusBox())
+              .margin({ right: -16 }).borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+              .backgroundColor(this.hoverPointer && this.hoveredControl === 'headerDock' ?
+                $r('app.color.desktop_surface_hover') : Color.Transparent)
+              .onHover((hovered: boolean): void => { this.controlHover('headerDock', hovered); })
+              .accessibilityText(this.rightDockOpen ? this.conversationCopy.collapseRightDock :
+                this.conversationCopy.expandRightDock)
+              .accessibilitySelected(this.rightDockOpen).onClick(this.onRightDock)
+          }
         }
         // 外层 Row 的 gap 固定 10（≤460 时 8，对应 .headerActions gap），这里补齐到 WebUI
         // .headerUtilities 的 margin-left 20（ConversationRoot.module.css:184-190），组内统一 8。
