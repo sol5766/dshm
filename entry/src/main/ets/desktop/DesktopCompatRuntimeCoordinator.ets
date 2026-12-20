@@ -471,6 +471,8 @@ export function desktopCompatActionScript(origin: string, wireJson: string): str
     'if(!api||api.mode!=="settings"||typeof api.compatAction!=="function")return "no-api";' +
     'var r=api.compatAction(' + wireJson + ');' +
     'if(!r||typeof r!=="object")return "bad-return";' +
+    'if(typeof r.ok!=="boolean"||typeof r.accepted!=="boolean"||r.ok!==r.accepted)return "bad-return";' +
+    'if(!Number.isSafeInteger(r.seq)||r.seq<0)return "bad-return";' +
     'return JSON.stringify({ok:r.ok===true,accepted:r.accepted===true,' +
     'seq:typeof r.seq==="number"?r.seq:0,' +
     'reason:typeof r.reason==="string"?r.reason.slice(0,64):""});}catch(err){return "error";}})()';

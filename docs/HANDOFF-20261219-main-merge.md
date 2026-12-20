@@ -382,3 +382,9 @@
 - 真实 ArkTS 与 document-start 脚本以模拟 DOM、定时器和 Web 控制器离线验收，R23 门禁 33 变异通过。
 - 外部侧栏原版 browse 仍属 WebUI 回退，未接真实远端、未新建目录，未计入原生槽位。投屏仍依赖真实转发帧，跳过物理旋转及 PC 发布 Profile。
 - 证据：dist/acceptance/20261220-r111/ 的 regression.log、replay-current.log、self.log、stock.log、arkts.log。
+
+## R112 编辑回执校验（2026-12-20）
+
+- 比较 dee9ca18 与现方法的 8 种离线回放：空串、origin、坏 JSON、Promise 拒绝、同步抛错的拒收计数由 0 到 1。错序号走通用坏回执，合法 value-replaced 只撤销该次提交，双层 JSON 成功行为保持。
+- 桥接脚本先检查标志和序号类型。不同步推断普通同值刷新一定拒绝；宿主微任务异步恢复原值且无差异推送的情况未解决。
+- 只做专项回放，未用真实账号或操作设备，仍跳过物理旋转和 PC 发布 Profile。证据：dist/acceptance/20261220-r112/receipts.log。

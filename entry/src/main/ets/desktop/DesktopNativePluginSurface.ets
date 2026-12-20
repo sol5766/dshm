@@ -3515,6 +3515,7 @@ export struct DesktopNativePluginSurface {
           result.length > DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS) {
           this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
             ` accepted=0 reason=empty len=${typeof result === 'string' ? result.length : -1}`);
+          reject?.();
           this.compatSurfaceFallback('action-empty');
           return;
         }
@@ -3526,19 +3527,33 @@ export struct DesktopNativePluginSurface {
           if (marker === 'origin' || marker === 'no-api' || marker === 'bad-return' || marker === 'error') {
             this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
               ` accepted=0 reason=marker-${this.compatDiagTag(marker)}`);
+            reject?.();
             this.compatSurfaceFallback(`action-${this.compatDiagTag(marker)}`);
             return;
           }
           this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
             ` accepted=0 reason=bad-meta shape=${typeof first === 'string' ? 'json-string' : 'not-record'} len=${result.length}`);
+          reject?.();
           this.compatSurfaceFallback('action-bad-meta');
           return;
         }
-        const ok: boolean = getBoolean(parsed, 'ok') === true;
-        const accepted: boolean = getBoolean(parsed, 'accepted') === true;
+        const okRaw: boolean | undefined = getBoolean(parsed, 'ok');
+        const acceptedRaw: boolean | undefined = getBoolean(parsed, 'accepted');
+        const seqRaw: number | undefined = getNumber(parsed, 'seq');
+        const seq: number = seqRaw ?? -1;
+        if (okRaw === undefined || acceptedRaw === undefined || seqRaw === undefined ||
+          okRaw !== acceptedRaw || seq < 0 ||
+          !Number.isSafeInteger(seq) || !Number.isSafeInteger(seqTag) || seq !== seqTag) {
+          this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
+            ` accepted=0 reason=bad-ack`);
+          reject?.();
+          this.compatSurfaceFallback('action-bad-ack');
+          return;
+        }
+        const ok: boolean = okRaw === true;
+        const accepted: boolean = acceptedRaw === true;
         const reason: string = getString(parsed, 'reason') ?? '';
         const reasonTag: string = reason.length > 0 ? (this.compatDiagTag(reason) || '-') : '-';
-        const seq: number = getNumber(parsed, 'seq') ?? 0;
         this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seq}` +
           ` ok=${ok ? 1 : 0} accepted=${accepted ? 1 : 0} reason=${reasonTag} len=${result.length}`);
         if (!accepted || !ok || seq !== seqTag) { reject?.(); }
@@ -3556,12 +3571,14 @@ export struct DesktopNativePluginSurface {
         if (!actionCurrent()) { return; }
         this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
           ` accepted=0 reason=transport`);
+        reject?.();
         this.compatSurfaceFallback('action-rejected');
       });
     } catch (_) {
       if (!actionCurrent()) { return; }
       this.compatActionDiag(`surface.action.result type=${typeTag} node=${nodeTag} seq=${seqTag}` +
         ` accepted=0 reason=throw`);
+      reject?.();
       this.compatSurfaceFallback('action-throw');
     }
   }

@@ -595,6 +595,54 @@ async function runFixtures(src, problems) {
       actionParsed.accepted !== true || actionParsed.seq !== 5) {
       push('[RUNTIME]', 'compatAction 脚本未把 wire JSON 交给页面兼容桥');
     }
+    // 同一真实动作脚本回放：合法回执 ok/accepted 同真或同假且 seq 为 >=0 的安全整数；
+    // 缺字段 / 非布尔 / 二者不一致 / seq 非安全整数或负数一律 'bad-return'。
+    const actionOkCases = [
+      ['同真正数 seq', { ok: true, accepted: true, seq: 5 }, { ok: true, accepted: true, seq: 5 }],
+      ['同假零 seq', { ok: false, accepted: false, seq: 0 }, { ok: false, accepted: false, seq: 0 }],
+      ['同真零 seq', { ok: true, accepted: true, seq: 0 }, { ok: true, accepted: true, seq: 0 }],
+      ['同假正数 seq', { ok: false, accepted: false, seq: 9 }, { ok: false, accepted: false, seq: 9 }],
+      ['同真最大安全整数 seq', { ok: true, accepted: true, seq: Number.MAX_SAFE_INTEGER },
+        { ok: true, accepted: true, seq: Number.MAX_SAFE_INTEGER }]
+    ];
+    for (const [name, ret, expected] of actionOkCases) {
+      const okApi = makePageApi([]);
+      okApi.compatAction = () => ret;
+      const replay = runPage(coord.desktopCompatActionScript(ORIGIN, actionWire), okApi);
+      let got;
+      try { got = JSON.parse(replay); } catch (_) { got = undefined; }
+      if (!got || got.ok !== expected.ok || got.accepted !== expected.accepted || got.seq !== expected.seq) {
+        push('[RUNTIME]', `compatAction 合法回执（${name}）回放异常: ${replay}`);
+      }
+    }
+    const actionBadCases = [
+      ['缺少 ok', { accepted: true, seq: 1 }],
+      ['缺少 accepted', { ok: true, seq: 1 }],
+      ['同时缺少 ok/accepted', { seq: 1 }],
+      ['缺少 seq', { ok: true, accepted: true }],
+      ['ok 为数字', { ok: 1, accepted: true, seq: 1 }],
+      ['accepted 为数字', { ok: true, accepted: 1, seq: 1 }],
+      ['ok/accepted 为字符串', { ok: 'true', accepted: 'true', seq: 1 }],
+      ['ok/accepted 为 null', { ok: null, accepted: null, seq: 1 }],
+      ['ok 真 accepted 假', { ok: true, accepted: false, seq: 1 }],
+      ['ok 假 accepted 真', { ok: false, accepted: true, seq: 1 }],
+      ['seq 为小数', { ok: true, accepted: true, seq: 1.5 }],
+      ['seq 为负数', { ok: true, accepted: true, seq: -1 }],
+      ['seq 为 NaN', { ok: true, accepted: true, seq: Number.NaN }],
+      ['seq 为 Infinity', { ok: true, accepted: true, seq: Number.POSITIVE_INFINITY }],
+      ['seq 超出安全整数', { ok: true, accepted: true, seq: Number.MAX_SAFE_INTEGER + 1 }],
+      ['seq 为字符串', { ok: true, accepted: true, seq: '5' }],
+      ['返回 null', null],
+      ['返回非对象', 'ok']
+    ];
+    for (const [name, ret] of actionBadCases) {
+      const badApi = makePageApi([]);
+      badApi.compatAction = () => ret;
+      const replay = runPage(coord.desktopCompatActionScript(ORIGIN, actionWire), badApi);
+      if (replay !== 'bad-return') {
+        push('[RUNTIME]', `compatAction 非法回执（${name}）应返回 bad-return，实得 ${replay}`);
+      }
+    }
   }
 
   // 5) 动作映射（ArkTS typed action → hostcore wire）

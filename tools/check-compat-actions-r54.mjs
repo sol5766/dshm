@@ -907,7 +907,19 @@ ${defaults.join('\n')}
 };
 
 const SURFACE_HARNESS_JS = (surfaceSrc) => {
-  const raw = extractMethod(surfaceSrc, 'private compatMirrorAction(').replace(/^private\s+/, '');
+  const names = ['compatMirrorAction'];
+  const presetMethods = new Set(['current', 'compatDiagTag', 'compatActionDiag', 'compatSurfaceFallback']);
+  const parts = [];
+  for (let i = 0; i < names.length; i += 1) {
+    const name = names[i];
+    if (presetMethods.has(name)) { continue; }
+    const raw = extractMethod(surfaceSrc, 'private ' + name + '(').replace(/^private\s+/, '');
+    if (raw.length === 0) { continue; }
+    parts.push(raw);
+    for (const m of raw.matchAll(/this\.([A-Za-z_$][\w$]*)\s*\(/g)) {
+      if (!presetMethods.has(m[1]) && names.indexOf(m[1]) < 0) { names.push(m[1]); }
+    }
+  }
   return sanitizeTs(`
 class SurfaceHarness {
   constructor() {
@@ -953,7 +965,7 @@ class SurfaceHarness {
   }
   compatActionDiag(line) { this.diags.push(String(line)); }
   compatSurfaceFallback(reason) { this.fallbacks.push(String(reason)); }
-  ${raw}
+  ${parts.join('\n  ')}
 }`);
 };
 
@@ -1585,7 +1597,9 @@ async function validateDynamic(src, problems) {
     const sh = new SurfaceHarness();
     const acceptedPayload = JSON.stringify({ ok: true, accepted: true, seq: 9, reason: '' });
     sh.jsResults.push(JSON.stringify(acceptedPayload)); // ArkWeb 再包一层引号
-    sh.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 9, nodeId: 'inp1', type: 'edit', value: 'TOP_SECRET_中文', commit: true });
+    let acceptedRejects = 0;
+    sh.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 9, nodeId: 'inp1', type: 'edit', value: 'TOP_SECRET_中文', commit: true },
+      () => { acceptedRejects += 1; });
     await tick();
     const all = sh.diags.join('\n');
     if (!all.includes('surface.action.send type=edit node=inp1 seq=9 phase=commit')) {
@@ -1595,6 +1609,7 @@ async function validateDynamic(src, problems) {
       push('[DIAG]', `result 诊断缺字段或双层引号回执未解析: ${all}`);
     }
     if (sh.fallbacks.length !== 0) { push('[RECEIPT]', `成功动作不应回退（got ${sh.fallbacks.join(',')}）`); }
+    if (acceptedRejects !== 0) { push('[RECEIPT]', `成功动作不应 reject（got ${acceptedRejects}）`); }
     if (all.includes('TOP_SECRET') || all.includes('中文') || all.includes('value=')) {
       push('[PRIVACY]', `动作诊断泄漏值: ${all}`);
     }
@@ -1628,7 +1643,7 @@ async function validateDynamic(src, problems) {
       ['error', 'action-error', '[RECEIPT]'],
       ['"not json"', 'action-bad-meta', '[RECEIPT]'],
       [JSON.stringify(JSON.stringify({ ok: false, accepted: false, seq: 3, reason: 'origin-changed' })), 'action-origin-changed', '[FALLBACK]'],
-      [JSON.stringify(JSON.stringify({ ok: false, accepted: false, seq: 4, reason: 'stale-node' })), null, '[SCOPE]']
+      [JSON.stringify(JSON.stringify({ ok: false, accepted: false, seq: 3, reason: 'stale-node' })), null, '[SCOPE]']
     ];
     for (const [result, expectedFallback, tag] of markerCases) {
       const shm = new SurfaceHarness();
@@ -1682,6 +1697,91 @@ async function validateDynamic(src, problems) {
     shThrow.compatMirrorAction({ v: 1, surfaceId: SURFACE_ID, seq: 7, nodeId: 'btn1', type: 'click' });
     await tick();
     if (shThrow.fallbacks[0] !== 'action-throw') { push('[FALLBACK]', 'runJavaScript throw 未触发 action-throw 回退'); }
+
+    // 发送 edit 后的协议/传输异常：原有 fallback 与 reject 原始 edit 必须同时发生且各一次。
+    const editAction = (seq) => ({ v: 1, surfaceId: SURFACE_ID, seq, nodeId: 'inp1', type: 'edit', value: '新值', commit: true });
+    const expectEditFailure = async (action, setup, expectedFallback, tag) => {
+      const shCase = new SurfaceHarness();
+      setup(shCase);
+      let rejects = 0;
+      shCase.compatMirrorAction(action, () => { rejects += 1; });
+      await tick();
+      if (shCase.fallbacks.length !== 1 || shCase.fallbacks[0] !== expectedFallback) {
+        push(tag, `期望 fallback ${expectedFallback}，实得 ${shCase.fallbacks.join(',') || '(none)'}`);
+      }
+      if (rejects !== 1) { push('[RECEIPT]', `edit 失败路径应 reject 原始 edit 一次，实得 ${rejects}`); }
+    };
+    await expectEditFailure(editAction(41), (h) => { h.jsResults.push(''); }, 'action-empty', '[FALLBACK]');
+    await expectEditFailure(editAction(42), (h) => {
+      h.jsResults.push('x'.repeat(core.coord.DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS + 1));
+    }, 'action-empty', '[FALLBACK]');
+    await expectEditFailure(editAction(43), (h) => { h.jsResults.push(JSON.stringify('no-api')); }, 'action-no-api', '[FALLBACK]');
+    for (const bad of ['{"ok":true', '[]', '42', 'null']) {
+      await expectEditFailure(editAction(44), (h) => { h.jsResults.push(bad); }, 'action-bad-meta', '[RECEIPT]');
+    }
+    await expectEditFailure(editAction(45), (h) => { h.failMode = 'reject'; }, 'action-rejected', '[FALLBACK]');
+    await expectEditFailure(editAction(46), (h) => { h.failMode = 'throw'; }, 'action-throw', '[FALLBACK]');
+
+    // 双层 JSON 有效回执与 value-replaced 业务拒绝不触发环境回退。
+    const expectEditReceipt = async (action, receipt, expectedRejects, expectedFallbacks, tag) => {
+      const shCase = new SurfaceHarness();
+      shCase.jsResults.push(JSON.stringify(JSON.stringify(receipt)));
+      let rejects = 0;
+      shCase.compatMirrorAction(action, () => { rejects += 1; });
+      await tick();
+      if (rejects !== expectedRejects) {
+        push('[RECEIPT]', `回执 ${JSON.stringify(receipt)} reject 期望 ${expectedRejects} 实得 ${rejects}`);
+      }
+      if (JSON.stringify(shCase.fallbacks) !== JSON.stringify(expectedFallbacks)) {
+        push(tag, `回执 ${JSON.stringify(receipt)} fallback 期望 ${JSON.stringify(expectedFallbacks)} 实得 ${JSON.stringify(shCase.fallbacks)}`);
+      }
+      return shCase;
+    };
+    await expectEditReceipt(editAction(51), { ok: true, accepted: true, seq: 51, reason: '' }, 0, [], '[RECEIPT]');
+    await expectEditReceipt(editAction(52), { ok: false, accepted: false, seq: 52, reason: 'value-replaced' }, 1, [], '[FALLBACK]');
+
+    // 错误 seq / 字段类型必须走普通坏回执，且不得采用错 seq 的 reason。
+    const malformedCases = [
+      ['wrong-seq-success', { ok: true, accepted: true, seq: 61, reason: '' }],
+      ['wrong-seq-reason', { ok: false, accepted: false, seq: 99, reason: 'origin-changed' }],
+      ['seq-string', { ok: true, accepted: true, seq: '60', reason: '' }],
+      ['ok-string', { ok: 'true', accepted: true, seq: 60, reason: '' }],
+      ['accepted-number', { ok: true, accepted: 1, seq: 60, reason: '' }]
+    ];
+    for (const entry of malformedCases) {
+      const malformed = await expectEditReceipt(editAction(60), entry[1], 1, ['action-bad-ack'], '[RECEIPT]');
+      if (malformed.diags.join('\n').includes('origin-changed')) {
+        push('[RECEIPT]', `${entry[0]} 不得采用错 seq 的 reason`);
+      }
+    }
+
+    // 过期文档 / 错误订阅的旧回执不得影响新表单的新 edit。
+    {
+      const shStale = new SurfaceHarness();
+      shStale.jsResults.push(JSON.stringify('error'));
+      let staleRejects = 0;
+      shStale.compatMirrorAction(editAction(70), () => { staleRejects += 1; });
+      shStale.documentEpoch += 1;
+      shStale.jsResults.push(JSON.stringify(JSON.stringify({ ok: true, accepted: true, seq: 71, reason: '' })));
+      shStale.compatMirrorAction(editAction(71), () => { staleRejects += 1; });
+      await tick();
+      if (staleRejects !== 0 || shStale.fallbacks.length !== 0) {
+        push('[STALE]', `过期文档旧回执影响了新表单（rejects=${staleRejects} fallbacks=${shStale.fallbacks.join(',')}）`);
+      }
+    }
+    {
+      const shResub = new SurfaceHarness();
+      shResub.jsResults.push(JSON.stringify(JSON.stringify({ ok: false, accepted: false, seq: 72, reason: 'read-only' })));
+      let resubRejects = 0;
+      shResub.compatMirrorAction(editAction(72), () => { resubRejects += 1; });
+      shResub.compatSubscribeToken += 1;
+      shResub.jsResults.push(JSON.stringify(JSON.stringify({ ok: true, accepted: true, seq: 73, reason: '' })));
+      shResub.compatMirrorAction(editAction(73), () => { resubRejects += 1; });
+      await tick();
+      if (resubRejects !== 0 || shResub.fallbacks.length !== 0) {
+        push('[STALE]', `错误订阅旧回执影响了新表单（rejects=${resubRejects} fallbacks=${shResub.fallbacks.join(',')}）`);
+      }
+    }
   } catch (err) {
     push('[DIAG]', `surface 动作夹具异常: ${err && err.message ? err.stack || err.message : String(err)}`);
   }
@@ -1855,6 +1955,45 @@ async function validateDynamic(src, problems) {
       types = env.events.map((e) => e.type);
       if (!r || !r.accepted || checkbox.checked === checkedBefore || !types.includes('change')) {
         push('[DISPATCH]', `toggle 动作异常 events=${JSON.stringify(types)}`);
+      }
+
+      // 真实兼容表单回执：hostcore dispatch → action 脚本 VM → 双层 JSON → surface 校验。
+      const receiptApi = {
+        mode: 'settings',
+        compatAction(action) { return ui.dispatch(action); }
+      };
+      const runReceipt = (wire) => {
+        const sandbox = { window: { location: { origin: ORIGIN } } };
+        sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__ = receiptApi;
+        return vm.runInNewContext(coord.desktopCompatActionScript(ORIGIN, wire), sandbox);
+      };
+      const SurfaceHarness = loadSurfaceHarness(src.surface, core);
+      const makeEdit = (seq, value) => ({ v: 1, surfaceId: SURFACE_ID, seq, nodeId: inputNode.id, type: 'edit', value, commit: true });
+      const shReal = new SurfaceHarness();
+      const realAction = makeEdit(31, 'vm-real');
+      shReal.jsResults.push(JSON.stringify(runReceipt(coord.desktopCompatWireAction(realAction, SURFACE_ID))));
+      let realRejects = 0;
+      shReal.compatMirrorAction(realAction, () => { realRejects += 1; });
+      await tick();
+      if (realRejects !== 0 || shReal.fallbacks.length !== 0 || input.value !== 'vm-real') {
+        push('[RECEIPT]', `真实表单有效回执异常 rejects=${realRejects} fallbacks=${shReal.fallbacks.join(',')} value=${input.value}`);
+      }
+      const pageRestore = () => { input.value = 'fixed-by-page'; };
+      input.addEventListener('change', pageRestore);
+      const realBizAction = makeEdit(32, 'blocked');
+      const realBizReceipt = runReceipt(coord.desktopCompatWireAction(realBizAction, SURFACE_ID));
+      input.removeEventListener('change', pageRestore);
+      const shRealBiz = new SurfaceHarness();
+      shRealBiz.jsResults.push(JSON.stringify(realBizReceipt));
+      let realBizRejects = 0;
+      shRealBiz.compatMirrorAction(realBizAction, () => { realBizRejects += 1; });
+      await tick();
+      const realBizParsed = JSON.parse(realBizReceipt);
+      if (realBizParsed.reason !== 'value-replaced') {
+        push('[RECEIPT]', `真实表单业务拒绝 reason 异常: ${realBizReceipt}`);
+      }
+      if (realBizRejects !== 1 || shRealBiz.fallbacks.length !== 0) {
+        push('[RECEIPT]', `真实表单业务拒绝应 reject 一次且不回退（rejects=${realBizRejects} fallbacks=${shRealBiz.fallbacks.join(',')}）`);
       }
     }
   } catch (err) {
@@ -2086,6 +2225,24 @@ const SELF_TEST_ARMS = [
   ['surface-privacy-value-leak', '[PRIVACY]', (s) => {
     s.surface = s.surface.replace('this.compatActionDiag(`surface.action.recv type=${typeTag} node=${nodeTag} seq=${seqTag}`);',
       'this.compatActionDiag(`surface.action.recv type=${typeTag} node=${nodeTag} seq=${seqTag}` + ` value=${action.value}`);');
+  }],
+  ['surface-failure-reject-dropped', '[RECEIPT]', (s) => {
+    s.surface = s.surface.replaceAll('reject?.();', '');
+  }],
+  ['surface-bad-meta-fallback-dropped', '[RECEIPT]', (s) => {
+    s.surface = s.surface.replace("this.compatSurfaceFallback('action-bad-meta');", '');
+  }],
+  ['surface-bad-ack-fallback-dropped', '[RECEIPT]', (s) => {
+    s.surface = s.surface.replace("this.compatSurfaceFallback('action-bad-ack');", '');
+  }],
+  ['surface-wrong-seq-accepted', '[RECEIPT]', (s) => {
+    s.surface = s.surface.replace(
+      '!Number.isSafeInteger(seq) || !Number.isSafeInteger(seqTag) || seq !== seqTag)',
+      'false)');
+  }],
+  ['surface-business-rejection-fallback', '[FALLBACK]', (s) => {
+    s.surface = s.surface.replace("reason === 'origin-changed' ||",
+      "reason === 'origin-changed' || reason === 'value-replaced' ||");
   }],
   ['scroll-hit-none-regression', '[SCROLL]', (s) => {
     s.mirror = s.mirror.replace('.hitTestBehavior(HitTestMode.Default)', '.hitTestBehavior(HitTestMode.None)');
