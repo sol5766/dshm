@@ -16174,10 +16174,41 @@ struct DesktopWorkspace {
     }
   }
 
+  /**
+   * dockkit TabPanel.tsx:108-123 `chipToFocus`：水平页签条左右键环绕、Home/End 跳两端。
+   * 只在同一窗格的页签内移动焦点（手动激活，不切换活动页签）；空窗格或找不到当前页签返回空串。
+   */
+  private dockTabNavTarget(pane: number, tab: string, code: number): string {
+    const tabs = this.rightDock.panes[pane]?.tabs ?? [];
+    const count = tabs.length;
+    if (count === 0) { return ''; }
+    const index = tabs.findIndex((item: DesktopDockTab): boolean => item.id === tab);
+    if (index < 0) { return ''; }
+    let target: number = index;
+    if (code === KeyCode.KEYCODE_DPAD_LEFT) { target = (index + count - 1) % count; }
+    else if (code === KeyCode.KEYCODE_DPAD_RIGHT) { target = (index + 1) % count; }
+    else if (code === KeyCode.KEYCODE_MOVE_HOME) { target = 0; }
+    else if (code === KeyCode.KEYCODE_MOVE_END) { target = count - 1; }
+    else { return ''; }
+    return tabs[target].id;
+  }
+
   private dockTabKey(event: KeyEvent, pane: number, tab: string): boolean {
     if (this.dockOccurrenceShortcut(event, pane, tab)) { return true; }
     if (event.type !== KeyType.Down || event.metaKey === 1) { return false; }
     const key = desktopShortcutFromEvent(event);
+    if (!key.ctrl && !key.alt && !key.shift) {
+      const target = this.dockTabNavTarget(pane, tab, key.code);
+      if (target.length > 0) {
+        if (target !== tab) {
+          try {
+            this.getUIContext().getFocusController().requestFocus('desktopDockTab-' + pane + '-' + target);
+          } catch (_) { return false; }
+        }
+        event.stopPropagation();
+        return true;
+      }
+    }
     if (key.ctrl || key.alt || !(key.code === KeyCode.KEYCODE_MENU || (key.code === KeyCode.KEYCODE_F10 && key.shift))) {
       return false;
     }
@@ -17250,7 +17281,7 @@ struct DesktopWorkspace {
   @Builder
   private RightDock() {
     Row() {
-      Column() {
+      Row() {
         this.DockPane(0)
         if (this.rightDock.panes.length === 2) {
           this.DockResizeHandle(true)

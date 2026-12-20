@@ -16,7 +16,9 @@
  *       :841-849 `.floatTitle`（浮板标题：无 tabActive/tabQuiet，走 `.tabTitle` 基础 16px 渐隐；但浮板走
  *                玻璃材质 `TabStrip`/`FloatHeader`，原生用不透明底层渐隐会破坏系统材质 ⇒ 保留现状）
  *   · dsh-client-ui-dockkit/src/client/components/TabPanel.tsx
+ *       :108-123 `chipToFocus`：水平页签条 Left/Right 环绕、Home/End 跳两端（手动激活，只用焦点移动）；
  *       :285-288 `quiet = !closable && pane.tabs.length === 1`
+ *       :289-294 `onKeyDown`：Ctrl/Alt/Meta/Shift 组合不拦截，单页签仍消费导航键，空窗格无 chip 不消费。
  *   · dsh-client-ui-sidebar-right/src/client/stores.ts
  *       :68-72 `canCloseTab`：唯一 GUIDE 且为单窗格唯一停靠页签时不可关闭
  *   · dsh-client-ui-theme/src/styles/design-platform.css
@@ -358,8 +360,55 @@ export function judge(sources) {
     !/if \(layout\.panes\.length !== 2 \|\| target < 0 \|\| target > 1\) \{ return layout; \}/.test(dock)) {
     problems.push('分栏模型护栏被改动（desktopDockSplit / desktopDockMerge 仅支持两栏）');
   }
-  if (!/if \(this\.rightDock\.panes\.length === 2\) \{\s*this\.DockResizeHandle\(true\)\s*this\.DockPane\(1\)/.test(workspace)) {
-    problems.push('右坞宿主不再只渲染两条水平分栏');
+  const rightDock = sliceUntil(workspace, 'private RightDock() {', ['\n  @Builder']);
+  if (rightDock.length === 0 ||
+    !/Row\(\) \{\s*Row\(\) \{\s*this\.DockPane\(0\)\s*if \(this\.rightDock\.panes\.length === 2\) \{\s*this\.DockResizeHandle\(true\)\s*this\.DockPane\(1\)\s*\}\s*\}\.width\('100%'\)\.height\('100%'\)/.test(rightDock)) {
+    problems.push('右坞两栏宿主必须在行轴 Row 内同级渲染 DockPane(0)/DockResizeHandle(true)/DockPane(1)（不能竖排 Column）');
+  }
+  const dockPane = sliceUntil(workspace, 'private DockPane(index: number) {', ['\n  @Builder']);
+  if (dockPane.length === 0 ||
+    !/\.key\('desktopDockPane-' \+ index\)\.layoutWeight\(this\.dockPaneWeight\(index\)\)\.height\('100%'\)/.test(dockPane)) {
+    problems.push('右坞两窗格未按 dockPaneWeight 分配同级 layoutWeight 并竖向满高');
+  }
+  const resizeHandle = sliceUntil(workspace, 'private DockResizeHandle(split: boolean) {', ['\n  private ']);
+  if (resizeHandle.length === 0 ||
+    !/Divider\(\)\.vertical\(true\)\.height\('100%'\)/.test(resizeHandle) ||
+    !/\.width\(DOCK_HANDLE_WIDTH\)\.height\('100%'\)/.test(resizeHandle) ||
+    !/PanGesture\(\{ direction: PanDirection\.Horizontal, distance: 1 \}\)/.test(resizeHandle)) {
+    problems.push('右坞分隔把手不是竖向满高细分隔或已丢水平拖曳方向');
+  }
+
+  // 13. 页签键盘（TabPanel.tsx:108-123,289-294）：水平条左右环绕 + Home/End 仅移焦点（手动激活）；
+  //     组合键不拦截、单页签仍消费、空窗格不消费，且只在本窗格 tabs 内取目标。
+  const navTarget = sliceUntil(workspace, 'private dockTabNavTarget(pane: number, tab: string, code: number): string {', ['\n  }']);
+  if (navTarget.length === 0 ||
+    !/const tabs = this\.rightDock\.panes\[pane\]\?\.tabs \?\? \[\];/.test(navTarget) ||
+    !/const count = tabs\.length;/.test(navTarget) ||
+    !/if \(count === 0\) \{ return ''; \}/.test(navTarget) ||
+    !/const index = tabs\.findIndex\(\(item: DesktopDockTab\): boolean => item\.id === tab\);/.test(navTarget) ||
+    !/if \(index < 0\) \{ return ''; \}/.test(navTarget) ||
+    !/if \(code === KeyCode\.KEYCODE_DPAD_LEFT\) \{ target = \(index \+ count - 1\) % count; \}/.test(navTarget) ||
+    !/else if \(code === KeyCode\.KEYCODE_DPAD_RIGHT\) \{ target = \(index \+ 1\) % count; \}/.test(navTarget) ||
+    !/else if \(code === KeyCode\.KEYCODE_MOVE_HOME\) \{ target = 0; \}/.test(navTarget) ||
+    !/else if \(code === KeyCode\.KEYCODE_MOVE_END\) \{ target = count - 1; \}/.test(navTarget) ||
+    !/else \{ return ''; \}/.test(navTarget) ||
+    !/return tabs\[target\]\.id;/.test(navTarget)) {
+    problems.push('页签键盘导航未按 TabPanel.tsx:108-123 在同一窗格内实现左右环绕/Home/End（空窗格不消费）');
+  }
+  const dockTabKey = sliceUntil(workspace, 'private dockTabKey(event: KeyEvent, pane: number, tab: string): boolean {', ['\n  }']);
+  const navKeys = sliceUntil(dockTabKey, 'if (!key.ctrl && !key.alt && !key.shift) {', ['\n    if (key.ctrl || key.alt ||']);
+  if (dockTabKey.length === 0 ||
+    !/if \(this\.dockOccurrenceShortcut\(event, pane, tab\)\) \{ return true; \}/.test(dockTabKey) ||
+    !/if \(event\.type !== KeyType\.Down \|\| event\.metaKey === 1\) \{ return false; \}/.test(dockTabKey) ||
+    !/const key = desktopShortcutFromEvent\(event\);\s*if \(!key\.ctrl && !key\.alt && !key\.shift\) \{/.test(dockTabKey) ||
+    navKeys.length === 0 ||
+    !/const target = this\.dockTabNavTarget\(pane, tab, key\.code\);/.test(navKeys) ||
+    !/if \(target\.length > 0\) \{/.test(navKeys) ||
+    !/if \(target !== tab\) \{[\s\S]*?requestFocus\('desktopDockTab-' \+ pane \+ '-' \+ target\);/.test(navKeys) ||
+    !/event\.stopPropagation\(\);\s*return true;/.test(navKeys) ||
+    /selectDockTab\(|closeDockTab\(/.test(navKeys) ||
+    !/if \(key\.ctrl \|\| key\.alt \|\| !\(key\.code === KeyCode\.KEYCODE_MENU \|\| \(key\.code === KeyCode\.KEYCODE_F10 && key\.shift\)\)\) \{\s*return false;\s*\}[\s\S]*?showDockTabContext\(pane, tab, \{ x: 0, y: 0 \}\)/.test(dockTabKey)) {
+    problems.push('页签键盘未按 TabPanel.tsx:108-123,289-294 保持手动激活/组合键放过/单页签消费与菜单键行为');
   }
 
   return problems;
@@ -457,6 +506,9 @@ function selfTest(sources) {
     ['右坞宿主渲染第三栏但无模型支持', () => mutate(sources, 'workspace',
       'if (this.rightDock.panes.length === 2) {\n          this.DockResizeHandle(true)\n          this.DockPane(1)',
       'if (this.rightDock.panes.length === 3) {\n          this.DockResizeHandle(true)\n          this.DockPane(1)')],
+    ['右坞两栏宿主改回竖排 Column', () => mutate(sources, 'workspace',
+      'private RightDock() {\n    Row() {\n      Row() {',
+      'private RightDock() {\n    Row() {\n      Column() {')],
     ['quiet 判定放开多页签窗格', () => mutate(sources, 'workspace',
       'if (pane === undefined || pane.tabs.length !== 1) { return false; }',
       'if (pane === undefined || pane.tabs.length < 1) { return false; }')],
@@ -518,6 +570,37 @@ function selfTest(sources) {
     ['隐藏兜底命中改关页签', () => mutate(sources, 'workspace',
       ".accessibilityLevel('no').focusable(false)\n              .onClick((): void => { this.selectDockTab(index, tab.id); })",
       ".accessibilityLevel('no').focusable(false)\n              .onClick((): void => { this.closeDockTab(index, tab.id); })")],
+    ['页签键盘丢左环绕', () => mutate(sources, 'workspace',
+      'if (code === KeyCode.KEYCODE_DPAD_LEFT) { target = (index + count - 1) % count; }',
+      'if (code === KeyCode.KEYCODE_DPAD_LEFT) { target = Math.max(0, index - 1); }')],
+    ['页签键盘丢右环绕', () => mutate(sources, 'workspace',
+      'else if (code === KeyCode.KEYCODE_DPAD_RIGHT) { target = (index + 1) % count; }',
+      'else if (code === KeyCode.KEYCODE_DPAD_RIGHT) { target = Math.min(count - 1, index + 1); }')],
+    ['页签键盘丢 Home', () => mutate(sources, 'workspace',
+      'else if (code === KeyCode.KEYCODE_MOVE_HOME) { target = 0; }',
+      'else if (code === KeyCode.KEYCODE_MOVE_HOME) { target = index; }')],
+    ['页签键盘丢 End', () => mutate(sources, 'workspace',
+      'else if (code === KeyCode.KEYCODE_MOVE_END) { target = count - 1; }',
+      'else if (code === KeyCode.KEYCODE_MOVE_END) { target = index; }')],
+    ['页签键盘空窗格仍消费', () => mutate(sources, 'workspace',
+      "if (count === 0) { return ''; }", 'if (count === 0) { return tab; }')],
+    ['页签键盘跨窗格取页签', () => mutate(sources, 'workspace',
+      'const tabs = this.rightDock.panes[pane]?.tabs ?? [];',
+      'const tabs = this.rightDock.panes.flatMap((item: DesktopDockPane): DesktopDockTab[] => item.tabs);')],
+    ['页签键盘不放过组合键', () => mutate(sources, 'workspace',
+      'if (!key.ctrl && !key.alt && !key.shift) {', 'if (key.ctrl || key.alt || key.shift) {')],
+    ['页签键盘单页签不消费', () => mutate(sources, 'workspace',
+      'const target = this.dockTabNavTarget(pane, tab, key.code);\n      if (target.length > 0) {',
+      'const target = this.dockTabNavTarget(pane, tab, key.code);\n      if (target.length > 0 && target !== tab) {')],
+    ['页签键盘焦点键丢窗格', () => mutate(sources, 'workspace',
+      "requestFocus('desktopDockTab-' + pane + '-' + target)",
+      "requestFocus('desktopDockTab-0-' + target)")],
+    ['页签键盘导航误激活页签', () => mutate(sources, 'workspace',
+      'if (target !== tab) {\n          try {',
+      'if (target !== tab) {\n          this.selectDockTab(pane, target);\n          try {')],
+    ['页签键盘丢 F10+Shift 菜单键', () => mutate(sources, 'workspace',
+      'key.code === KeyCode.KEYCODE_MENU || (key.code === KeyCode.KEYCODE_F10 && key.shift)',
+      'key.code === KeyCode.KEYCODE_MENU')],
   ];
   let bad = 0;
   for (const [name, run] of arms) {
