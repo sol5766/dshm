@@ -12595,6 +12595,7 @@ checkCommandMenuLateAdoption(original);
 checkCommandMenuDirectEffect(original);
 checkCommandMenuFilePick(original);
 checkCommandMenuSearchInteraction(nativeSurface);
+checkCommandKeyboardFocusRestore(workspacePage);
 checkSidebarMore(original);
 checkConversationViews(original);
 checkAssistantActions(original);
@@ -20940,7 +20941,8 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
 
   const keyMethods = projectionMethods(source, ['commandSearchKey', 'commandSearchArrowKey',
     'sendCommandSearchMoveToBridge', 'commandSearchMoveScript', 'commandSearchActiveRowItem',
-    'commandSearchDocumentUrl', 'menuRowId', 'requestMenuFocus', 'resetCommandMenuSearchLocal']);
+    'commandSearchDocumentUrl', 'menuRowId', 'requestMenuFocus', 'resetCommandMenuSearchLocal',
+    'dismissCommandByKeyboard']);
   const KEYCODE_TAB = 2049;
   const KeyHost = runInNewContext(stripTypeScriptTypes(
     'class CommandSearchKeyHost {\n' + keyMethods + '\n}\nCommandSearchKeyHost'), {
@@ -21315,6 +21317,28 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     'a legacy bridge without activeRowId must keep the R155 row focus fallback');
   assert.equal(pendingMoveScripts.length, 4, 'the legacy fallback must not call moveSearch');
 
+  // R159：命令键盘关闭（Esc / Shift+Tab）委托可选 onCommandKeyboardDismiss；未绑定 hook 时已由上面的
+  // 老 fixture 断言回退 onClose。组字与组合键不得触发 hook，也不得执行菜单行。
+  assert.ok(source.includes('onCommandKeyboardDismiss?: () => void;'),
+    'the surface must declare the optional command keyboard dismiss hook');
+  const hookCalls = [];
+  keyHost.onCommandKeyboardDismiss = () => { hookCalls.push(1); };
+  const hookCloseBase = closes.length;
+  const hookExecBase = executions.length;
+  const hookEsc = press(1, 1);
+  assert.equal(hookEsc.result, true, 'Esc with onCommandKeyboardDismiss must be consumed');
+  assert.equal(hookCalls.length, 1, 'Esc must delegate to onCommandKeyboardDismiss');
+  assert.equal(closes.length, hookCloseBase, 'Esc with a hook must not also call onClose');
+  const hookShiftTab = press(1, KEYCODE_TAB, false, { shift: true });
+  assert.equal(hookShiftTab.result, true, 'Shift+Tab with onCommandKeyboardDismiss must be consumed');
+  assert.equal(hookCalls.length, 2, 'Shift+Tab must delegate to onCommandKeyboardDismiss');
+  assert.equal(closes.length, hookCloseBase, 'Shift+Tab with a hook must not also call onClose');
+  assert.equal(key(1, 1, true), false, 'composing Esc must not call onCommandKeyboardDismiss');
+  assert.equal(key(1, KEYCODE_TAB, false, { ctrl: true }), false,
+    'Ctrl+Tab must not call onCommandKeyboardDismiss');
+  assert.equal(hookCalls.length, 2, 'composing / modified keys must not invoke the keyboard dismiss hook');
+  assert.equal(executions.length, hookExecBase, 'keyboard dismiss hook must not execute a menu row');
+
   // R156 ack：成功保留 pending 并置 ack；失败/重置清两者；poll 先捕请求序号再快照；
   // 仅真实 command-menu + exact session 快照应用且查询同步后释放 pending。
   const moveBody = methodBodyOf(source, '  private sendCommandSearchMoveToBridge(direction: number, anchorRowId: string): boolean {');
@@ -21360,6 +21384,128 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     const body = methodBodyOf(source, signature);
     assert.ok(body.includes('this.commandSearchMovePending = false;') && body.includes('this.commandSearchMoveAcked = false;') &&
       body.includes('this.commandSearchMoveRequestSerial++;'), 'R156 ' + label + ' must clear move pending and ack and bump the serial');
+  }
+}
+
+/*
+ * R159 命令选择器键盘关闭回焦（Workspace VM）：
+ *   · 实际 dismissOriginalCommandMenuByKeyboard 只接受当前 (serial/target/kind/owner/host) 命令浮层；
+ *   · 先关闭临时宿主，postFrame 下一帧仅在 owner / host / session / serial / 页面仍未变化时调用
+ *     打开时捕获的 restoreFocus；
+ *   · onClose / pointer 普通关闭、迟到回调与后来新浮层都不得抢回焦。
+ */
+function checkCommandKeyboardFocusRestore(page = workspacePage) {
+  const methods = projectionMethods(page, [
+    'dismissOriginalCommandMenuByKeyboard', 'pluginShellCallbackCurrent', 'pluginShellVisible',
+    'pluginShellAvailable', 'pluginShellLaunchable', 'closePluginShellOverlayOwned',
+    'closePluginShellOverlay', 'userSlotOverlayKind',
+  ]);
+  const Host = runInNewContext(stripTypeScriptTypes(
+    'class CommandKeyboardFocusHost {\n' + methods + '\n}\nCommandKeyboardFocusHost'), {
+    ...modeConstants,
+    StartupFrameCallback: class {
+      constructor(run) { this.run = run; }
+      onIdle() { this.run(); }
+    },
+    desktopNativePluginTarget: (value) => (typeof value === 'string' ? value : ''),
+  });
+  const target = '{"kind":"sessionHeader","value":{"sessionId":"s1"}}';
+  const host = 'https://host.example/shell';
+  const fixture = () => {
+    const owner = { id: 'owner' };
+    const restores = [];
+    const frames = [];
+    const vm = Object.assign(new Host(), {
+      pluginShellMode: modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU,
+      pluginShellTarget: target,
+      pluginShellTargetKind: 'commands',
+      pluginShellSession: 's1',
+      pluginShellSerial: 9,
+      pluginShellSourceOwner: owner,
+      pluginShellSourceHost: host,
+      pluginShellTargetId: '',
+      pluginShellTargetWorkspace: false,
+      pluginShellUserAnchorId: '',
+      pluginShellUserRect: undefined,
+      pluginShellUserProjection: undefined,
+      pluginCommandLeading: false,
+      pluginCommandDraftApply: () => false,
+      pluginCommandRestoreFocus: () => { restores.push(1); },
+      data: owner,
+      hostUrl: host,
+      sessionId: 's1',
+      panel: 'session',
+      settingsOpen: false,
+      pageActive: true,
+      pageVisible: true,
+      ready: true,
+      archivedIds: new Set(),
+      subagentAddresses: new Set(),
+      nativeSelectionVersion: 3,
+      sidebarInlineSelectedSerial: 0,
+      sidebarInlineMenuSerial: -1,
+      workbenchSessionId() { return this.sessionId; },
+      clearOriginalFileMenu() {},
+      prewarmTimingLog() {},
+      scheduleSettingsOverlayPrewarm() {},
+      getUIContext: () => ({ postFrameCallback: (callback) => { frames.push(callback); } }),
+    });
+    return { owner, restores, frames, vm };
+  };
+  const keyboardClose = (mutate) => {
+    const state = fixture();
+    const serial = state.vm.pluginShellSerial;
+    state.vm.dismissOriginalCommandMenuByKeyboard(serial, target, 'commands', state.owner, host);
+    assert.equal(state.restores.length, 0, 'keyboard dismiss must defer focus restore to the next frame');
+    assert.equal(state.vm.pluginShellTarget, '', 'keyboard dismiss must close the command overlay synchronously');
+    assert.equal(state.vm.pluginShellMode, modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU,
+      'keyboard dismiss must restore the closed native-menu mode');
+    assert.equal(state.frames.length, 1, 'keyboard dismiss must schedule exactly one next-frame callback');
+    if (mutate !== undefined) mutate(state);
+    state.frames[0].onIdle(0);
+    return state;
+  };
+
+  assert.ok(page.includes('onCommandKeyboardDismiss: (): void => {') &&
+    page.includes('this.dismissOriginalCommandMenuByKeyboard(shellSerial, shellTarget, shellKind, shellOwner, shellHost);'),
+    'the command surface hook must be wired to the Workspace keyboard dismiss handler');
+  assert.ok(page.includes('this.pluginCommandRestoreFocus = restoreFocus;'),
+    'openPluginCommandMenu must capture the pane restoreFocus callback');
+  assert.equal(keyboardClose().restores.length, 1,
+    'a current keyboard close must restore focus to the opening composer next frame');
+  assert.equal(keyboardClose((state) => { state.vm.data = { id: 'other-owner' }; }).restores.length, 0,
+    'a keyboard close must not restore after the workspace owner changed');
+  assert.equal(keyboardClose((state) => { state.vm.hostUrl = 'https://other.example/shell'; }).restores.length, 0,
+    'a keyboard close must not restore after the host changed');
+  assert.equal(keyboardClose((state) => { state.vm.sessionId = 's2'; }).restores.length, 0,
+    'a keyboard close must not restore after switching session');
+  assert.equal(keyboardClose((state) => { state.vm.pluginShellSerial += 1; }).restores.length, 0,
+    'a keyboard close must not restore after a newer shell serial');
+  assert.equal(keyboardClose((state) => { state.vm.panel = 'plugins'; }).restores.length, 0,
+    'a keyboard close must not restore after switching away from the session page');
+  {
+    const later = keyboardClose((state) => {
+      state.vm.pluginShellSerial += 1;
+      state.vm.pluginShellTarget = target;
+      state.vm.pluginShellTargetKind = 'commands';
+      state.vm.pluginShellMode = modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU;
+    });
+    assert.equal(later.restores.length, 0, 'the old keyboard close must not steal focus from a newer overlay');
+    assert.equal(later.vm.pluginShellTarget, target, 'the newer overlay must stay open after the old frame callback');
+  }
+  {
+    const state = fixture();
+    state.vm.closePluginShellOverlayOwned(state.vm.pluginShellSerial, target, 'commands', state.owner, host);
+    assert.equal(state.restores.length, 0, 'onClose must never restore composer focus');
+    assert.equal(state.frames.length, 0, 'onClose must not schedule a focus restore frame');
+    assert.equal(state.vm.pluginShellTarget, '');
+  }
+  {
+    const state = fixture();
+    state.vm.closePluginShellOverlay();
+    assert.equal(state.restores.length, 0, 'pointer / plain close must never restore composer focus');
+    assert.equal(state.frames.length, 0, 'pointer / plain close must not schedule a focus restore frame');
+    assert.equal(state.vm.pluginShellTarget, '');
   }
 }
 

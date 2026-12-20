@@ -2494,6 +2494,8 @@ export struct DesktopNativePluginSurface {
   @Prop @Watch('thirdPartyMenuOnlyChanged') thirdPartyMenuOnly: boolean = false;
   /** 页面请求关闭（closeRequested）时调用；由宿主决定退回哪个分区。 */
   onClose: () => void = (): void => {};
+  /** 命令选择器仅由键盘（Esc / Shift+Tab）关闭时调用；宿主借此只回焦仍匹配的开启者，未绑定回退 onClose。 */
+  onCommandKeyboardDismiss?: () => void;
   /** 原生菜单里的兜底控件：请求宿主退回 `shell-overlay`（原版 React 菜单）。 */
   onShowOriginalMenu: () => void = (): void => {};
   /** 只向当前工作区调用方交付用户选择结果，由调用方创建工作区。 */
@@ -9766,14 +9768,39 @@ export struct DesktopNativePluginSurface {
     }, 80);
   }
 
-  /** 命令卡片 Close 行的按键：Enter / 空格 / Esc 都请求宿主关闭。 */
+  /** 命令选择器的键盘关闭请求：宿主有绑定交给宿主处理回焦，无绑定保持旧 onClose 行为。 */
+  private dismissCommandByKeyboard(): void {
+    if (this.commandMenuMode() && !this.fileActionsMode() && this.onCommandKeyboardDismiss !== undefined) {
+      this.onCommandKeyboardDismiss();
+      return;
+    }
+    this.onClose();
+  }
+
+  /** 命令卡片 Close 行的按键：Esc / Shift+Tab 走键盘回焦 hook，Enter / 空格保持宿主关闭。 */
   private commandCloseKey(event: KeyEvent): boolean {
     if (event.type !== KeyType.Down || event.metaKey === 1) {
       return false;
     }
     const key: number = event.keyCode;
-    if (key === KeyCode.KEYCODE_ESCAPE || key === KeyCode.KEYCODE_ENTER ||
-      key === KeyCode.KEYCODE_NUMPAD_ENTER || key === KeyCode.KEYCODE_SPACE) {
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      this.dismissCommandByKeyboard();
+      event.stopPropagation();
+      return true;
+    }
+    if (key === KeyCode.KEYCODE_TAB) {
+      if (event.getModifierKeyState?.(['Ctrl']) === true || event.getModifierKeyState?.(['Alt']) === true) {
+        return false;
+      }
+      if (event.getModifierKeyState?.(['Shift']) === true) {
+        this.dismissCommandByKeyboard();
+        event.stopPropagation();
+        return true;
+      }
+      return false;
+    }
+    if (key === KeyCode.KEYCODE_ENTER || key === KeyCode.KEYCODE_NUMPAD_ENTER ||
+      key === KeyCode.KEYCODE_SPACE) {
       this.onClose();
       event.stopPropagation();
       return true;
@@ -9817,7 +9844,7 @@ export struct DesktopNativePluginSurface {
     }
     const key: number = event.keyCode;
     if (key === KeyCode.KEYCODE_ESCAPE) {
-      this.onClose();
+      this.dismissCommandByKeyboard();
       event.stopPropagation();
       return true;
     }
@@ -9858,7 +9885,7 @@ export struct DesktopNativePluginSurface {
         return false;
       }
       if (event.getModifierKeyState?.(['Shift']) === true) {
-        this.onClose();
+        this.dismissCommandByKeyboard();
         event.stopPropagation();
         return true;
       }
@@ -9903,6 +9930,11 @@ export struct DesktopNativePluginSurface {
     if (key === KeyCode.KEYCODE_ESCAPE || key === KeyCode.KEYCODE_DPAD_LEFT) {
       if (this.menuPath.length > 0) {
         this.backMenu();
+        event.stopPropagation();
+        return true;
+      }
+      if (key === KeyCode.KEYCODE_ESCAPE && this.commandMenuMode() && !this.fileActionsMode()) {
+        this.dismissCommandByKeyboard();
         event.stopPropagation();
         return true;
       }
@@ -11340,7 +11372,7 @@ export struct DesktopNativePluginSurface {
     .keyboardShortcut(FunctionKey.ESC, [], () => {
       // IME 组字中的 Esc 用于取消候选，不能提前关闭命令卡片。
       if (this.commandSearchComposing) { return; }
-      this.onClose();
+      this.dismissCommandByKeyboard();
     })
   }
 

@@ -755,7 +755,8 @@ interface DesktopMainPaneHandlers {
   onArtifactAction: (path: string, name: string, reveal: boolean) => void;
   onChanges: (target: DesktopChangeTarget) => void;
   onOpenPluginCommandMenu: (session: string, leading: boolean,
-    apply: (kind: string, text: string, keepOpen: boolean) => boolean) => void;
+    apply: (kind: string, text: string, keepOpen: boolean) => boolean,
+    restoreFocus?: () => void) => void;
   onAddAttachment: () => void;
   onDropAttachments: (files: DesktopDroppedFiles) => void;
   onPasteAttachments: () => void;
@@ -839,7 +840,8 @@ const DESKTOP_MAIN_PANE_NOOP_HANDLERS: DesktopMainPaneHandlers = {
   onArtifactAction: (_path: string, _name: string, _reveal: boolean): void => {},
   onChanges: (_target: DesktopChangeTarget): void => {},
   onOpenPluginCommandMenu: (_session: string, _leading: boolean,
-    _apply: (kind: string, text: string, keepOpen: boolean) => boolean): void => {},
+    _apply: (kind: string, text: string, keepOpen: boolean) => boolean,
+    _restoreFocus?: () => void): void => {},
   onAddAttachment: (): void => {},
   onDropAttachments: (_files: DesktopDroppedFiles): void => {},
   onPasteAttachments: (): void => {},
@@ -1728,9 +1730,10 @@ struct DesktopWorkspace {
   private pluginShellTargetWorkspace: boolean = false;
   private pluginShellSourceOwner?: DesktopWorkspaceData;
   private pluginShellSourceHost: string = '';
-  /** command-menu 浮层打开时锁定：输入区引导位，以及 pane 提供的原生草稿写回回调。 */
+  /** command-menu 浮层打开时锁定：输入区引导位，以及 pane 提供的原生草稿写回 / 键盘关闭回焦回调。 */
   @State private pluginCommandLeading: boolean = true;
   private pluginCommandDraftApply?: (kind: string, text: string, keepOpen: boolean) => boolean;
+  private pluginCommandRestoreFocus?: () => void;
   @State private pluginName: string = '';
   /** 非空时在主区插件面板之上叠一层"原版配置"（stock `plugins.bundle.config` 区块）。 */
   @State private pluginStockConfigBundle: string = '';
@@ -5898,12 +5901,14 @@ struct DesktopWorkspace {
    * 浮层只负责把原版草稿交回 `pluginCommandDraftApply`，同一份草稿的时效判定由 pane 侧回调负责。
    */
   private openPluginCommandMenu(session: string, leading: boolean,
-    apply: (kind: string, text: string, keepOpen: boolean) => boolean): void {
+    apply: (kind: string, text: string, keepOpen: boolean) => boolean,
+    restoreFocus?: () => void): void {
     if (!this.pluginShellAvailable(session) || this.pluginShellTarget.length !== 0) { return; }
     const target: string = this.pluginShellHeaderTarget(session);
     if (target.length === 0) { return; }
     this.pluginCommandLeading = leading;
     this.pluginCommandDraftApply = apply;
+    this.pluginCommandRestoreFocus = restoreFocus;
     this.openPluginShellTarget(target, 'commands', session, false, '',
       DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU);
   }
@@ -6166,6 +6171,40 @@ struct DesktopWorkspace {
     }, 0);
   }
 
+  /**
+   * command-menu 浮层里的键盘关闭（Esc / Shift+Tab）：仅当仍是同一次命令浮层且页面 / 会话 / 宿主未切换时，
+   * 先按既有路径关闭宿主，下一帧再回焦到打开它的 pane composer；旧关闭请求或新浮层一律忽略。
+   */
+  private dismissOriginalCommandMenuByKeyboard(shellSerial: number, shellTarget: string, shellKind: string,
+    shellOwner: DesktopWorkspaceData | undefined, shellHost: string): boolean {
+    if (shellKind !== 'commands' || this.pluginShellMode !== DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU ||
+      this.pluginShellTargetKind !== 'commands' ||
+      !this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) {
+      return false;
+    }
+    const restore = this.pluginCommandRestoreFocus;
+    const owner = this.pluginShellSourceOwner;
+    const host: string = this.pluginShellSourceHost;
+    const session: string = this.pluginShellSession;
+    const serial: number = this.pluginShellSerial;
+    const selection: number = this.nativeSelectionVersion;
+    this.closePluginShellOverlayOwned(shellSerial, shellTarget, shellKind, shellOwner, shellHost);
+    // 宿主销毁与回焦不能同帧抢焦点；归属与时钟在关闭前锁定，下一帧执行前再校验。
+    if (restore !== undefined && this.pageActive) {
+      const restoreFocus: () => void = restore;
+      this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+        if (this.pluginShellSerial !== serial || this.nativeSelectionVersion !== selection ||
+          this.pluginShellTarget.length !== 0 || !this.pageActive || !this.pageVisible ||
+          this.data !== owner || this.hostUrl !== host || this.sessionId !== session ||
+          !this.pluginShellAvailable(session) || this.archivedIds.has(session) || this.subagentAddresses.has(session)) {
+          return;
+        }
+        restoreFocus();
+      }));
+    }
+    return true;
+  }
+
   private closePluginShellOverlay(): void {
     this.clearOriginalFileMenu();
     this.pluginShellUserAnchorId = '';
@@ -6189,6 +6228,7 @@ struct DesktopWorkspace {
     this.pluginShellMode = DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU;
     this.pluginCommandLeading = true;
     this.pluginCommandDraftApply = undefined;
+    this.pluginCommandRestoreFocus = undefined;
     // R40-1：插件壳浮层关闭后补排空闲预热（资格含 !pluginShellVisible；不满足自动拒绝）。
     this.prewarmTimingLog('prewarm.opportunity', 'reason=plugin-shell-closed');
     this.scheduleSettingsOverlayPrewarm();
@@ -15531,8 +15571,9 @@ struct DesktopWorkspace {
       onArtifactAction: (path: string, name: string, reveal: boolean): void => { this.openArtifactAction(path, name, reveal); },
       onChanges: (target: DesktopChangeTarget): void => { this.showChanges(target); },
       onOpenPluginCommandMenu: (session: string, leading: boolean,
-        apply: (kind: string, text: string, keepOpen: boolean) => boolean): void => {
-        this.openPluginCommandMenu(session, leading, apply);
+        apply: (kind: string, text: string, keepOpen: boolean) => boolean,
+        restoreFocus?: () => void): void => {
+        this.openPluginCommandMenu(session, leading, apply, restoreFocus);
       },
       onAddAttachment: (): void => this.attachDocument(),
       onDropAttachments: (files: DesktopDroppedFiles): void => { this.attachDroppedFiles(files); },
@@ -17795,6 +17836,9 @@ struct DesktopWorkspace {
         }
       },
       onClose: (): void => { this.closePluginShellOverlayOwned(shellSerial, shellTarget, shellKind, shellOwner, shellHost); },
+      onCommandKeyboardDismiss: (): void => {
+        this.dismissOriginalCommandMenuByKeyboard(shellSerial, shellTarget, shellKind, shellOwner, shellHost);
+      },
       onPickOriginalAttachment: (session: string): void => {
         if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
         this.pickOriginalAttachmentFromCommandMenu(session);
@@ -18389,6 +18433,11 @@ struct DesktopWorkspace {
           if (event.metaKey === 1 || event.getModifierKeyState?.(['Ctrl']) ||
             event.getModifierKeyState?.(['Alt']) || event.getModifierKeyState?.(['Shift'])) { return false; }
           return this.requestUserBeforeDismiss();
+        }
+        if (this.dismissOriginalCommandMenuByKeyboard(this.pluginShellSerial, this.pluginShellTarget,
+          this.pluginShellTargetKind, this.pluginShellSourceOwner, this.pluginShellSourceHost)) {
+          event.stopPropagation();
+          return true;
         }
         this.closePluginShellOverlay();
         event.stopPropagation();

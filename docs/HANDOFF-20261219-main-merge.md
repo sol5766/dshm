@@ -682,3 +682,11 @@
 - ArkTS 无错误，`native-plugin-surface` 主跑与自测均退出 0；没有新增真机键盘证据，关闭后的 composer 回焦仍待处理。
 - 远程目录只读审计确认本机无现成 browse 授权入口，现有远端外部原版页与原生 RPC 路径仍不同，离线夹具缺真实鉴权栈；不更改授权或统计，172/174 不变。
 - 构建结果已确认：default 和 tablet 调试构建通过，签名 HAP manifest 设备类型分别为 2in1、tablet，平板使用 entry 原生工作台。证据在 `dist/acceptance/20261221-r158/`。
+
+## R159 命令菜单 Esc/Shift+Tab 关闭后回焦（2026-12-21）
+
+- 命令菜单的 Esc 与 Shift+Tab 由键盘关闭请求进入 Workspace，按宿主、会话、当前浮层归属验证，并在下一帧复核；回调只定位打开它的 composer，不走草稿信号；过期与普通指针关闭不回焦。
+- 新增真实方法 VM，`native-plugin-surface` 主跑与自检均退出 0；三份 ArkTS 检查无错误；default/tablet 调试构建通过，tablet 签名 HAP 为 entry/tablet。
+- QA 平板用 HDC `-r` 先 HSP 后 HAP 覆盖，包管理清单证实 entry/tablet。物理键注入 Esc 2070 及 Shift+Tab 2047/2049；两个前态均为 `desktopNativePluginCommandSearch` focused=true、`desktopSlashComposer`=false，后态菜单消失、`desktopSlashComposer`=true。
+- 未选择模型、发送消息或输入文字；处于模型空态，只证明回焦，不声称多结果、IME 实机或 172/174 扩大。
+- 证据在 `dist/acceptance/20261221-r159/`：focus-search-focused.txt、focus-after-escape.txt、focus-before-shift-tab.txt、focus-after-shift-tab.txt、qa-installed-tablet.txt。本地 `.workbuddy/memory/2026-12-21.md` 同步记录，未提交。

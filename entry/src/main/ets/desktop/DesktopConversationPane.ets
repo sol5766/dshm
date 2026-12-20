@@ -445,9 +445,11 @@ export struct DesktopConversationPane {
   @Prop @Watch('pluginToolsChanged') pluginLaunchUrl: string = '';
   /** 打开原版客户端命令投影浮层；会话 id 在点击时锁定，原生草稿与会话都不切换。 */
   onOpenPluginCommandMenu: (session: string, leading: boolean,
-    applyInput: (kind: string, text: string, keepOpen: boolean) => boolean) => void =
+    applyInput: (kind: string, text: string, keepOpen: boolean) => boolean,
+    restoreFocus?: () => void) => void =
     (_session: string, _leading: boolean,
-      _applyInput: (kind: string, text: string, keepOpen: boolean) => boolean): void => {};
+      _applyInput: (kind: string, text: string, keepOpen: boolean) => boolean,
+      _restoreFocus?: () => void): void => {};
   @Prop @Watch('scheduleComposerSync') draft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
   @Prop @Watch('scheduleComposerSync') draftSessionId: string = '';
   @Prop @Watch('scheduleComposerSync') appearance: string = 'system';
@@ -4692,6 +4694,8 @@ export struct DesktopConversationPane {
         const owner: string = this.snapshot?.sessionId ?? '';
         const captured: DesktopComposerDraft = this.composerDraft;
         const fromLauncher: boolean = this.commandLauncherDraft !== undefined;
+        const draftHost = this.host;
+        const epochAtOpen: number = this.pluginEpoch;
         this.closePalette();
         this.onOpenPluginCommandMenu(owner, token.leading, (kind: string, text: string, keepOpen: boolean): boolean => {
           if (owner !== this.sessionId || this.composerSession !== owner || !this.composerReady || this.busy ||
@@ -4726,6 +4730,13 @@ export struct DesktopConversationPane {
             return false;
           }
           return false;
+        }, (): void => {
+          if (draftHost === undefined || this.host !== draftHost || this.pluginEpoch !== epochAtOpen ||
+            !this.pageVisible || !this.pluginCompatible || !this.composerReady || owner.length === 0 ||
+            this.sessionId !== owner || this.snapshot?.sessionId !== owner ||
+            this.composerSession !== owner || this.draftSessionId !== owner ||
+            !this.composerCardInteractive()) { return; }
+          this.focusComposer();
         });
         return;
       }
