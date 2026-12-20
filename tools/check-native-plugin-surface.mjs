@@ -2025,6 +2025,8 @@ function checkCommandPopupOptionReplay(source) {
     const resolved = [];
     const retryCalls = [];
     const searchWrites = [];
+    const moveCalls = [];
+    const confirmCalls = [];
     const contributions = [
       { name: 'model', label: 'Switch model' },
       { name: 'other', label: 'Other' },
@@ -2036,7 +2038,7 @@ function checkCommandPopupOptionReplay(source) {
     const writeSearch = (value) => {
       const query = typeof value === 'string' ? value : String(value ?? '');
       searchWrites.push(query);
-      setPopup({ ...currentPopup, search: query });
+      setPopup({ ...currentPopup, search: query, active: 0 });
       return true;
     };
     const actx = {
@@ -2078,7 +2080,7 @@ function checkCommandPopupOptionReplay(source) {
       retry: () => { retryCalls.push(true); setPopup({ ...currentPopup, status: 'pending', error: null }); },
       acknowledge: (value) => { setPopup({ ...currentPopup, acknowledged: value === true }); },
       cancelConfirmation: () => { setPopup({ ...currentPopup, confirming: null, acknowledged: false }); },
-      confirm: () => Promise.resolve(),
+      confirm: () => { confirmCalls.push(true); return Promise.resolve(); },
       select: (index) => {
         selectCalls.push(index);
         const state = currentPopup;
@@ -2093,6 +2095,18 @@ function checkCommandPopupOptionReplay(source) {
         setPopup({ ...state, submitting: true });
       },
     };
+    if (fixture.withMove === true) {
+      popup.move = (direction) => {
+        moveCalls.push(direction);
+        if (fixture.moveThrows === true) throw new Error('original move failed');
+        const state = currentPopup;
+        if (!state.open || state.status !== 'ready' || state.submitting || state.confirming !== null) return;
+        const rows = filterOptions(state.options, state.search ?? '');
+        if (rows.length === 0) return;
+        const active = (state.active + direction + rows.length) % rows.length;
+        setPopup({ ...state, active });
+      };
+    }
     const sessions = {
       scope: (id) => { assert.equal(id, 'fixture-session'); return actx; },
     };
@@ -2129,7 +2143,8 @@ function checkCommandPopupOptionReplay(source) {
       return state.api.snapshot();
     };
     return { state, getPopup: () => currentPopup, setPopup, openOptions, selectCalls, resolved, retryCalls,
-      searchWrites };
+      searchWrites, moveCalls, confirmCalls, pickCalls,
+      rotateBinding: () => { binding = {}; } };
   };
 
   // 交错组 + 同名不同 provider：pA/pB 各自的第一项与回插项交错出现。
@@ -2392,6 +2407,12 @@ function checkCommandPopupOptionReplay(source) {
   snapshot = openSearchable(usableSearch);
   assert.deepEqual({ ...snapshot.commandSearch }, { query: '', placeholder: 'Search commands' },
     'a usable popup must expose the original query and placeholder');
+  assert.equal('activeRowId' in snapshot.commandSearch, false,
+    'a legacy popup mock without move must not gain the activeRowId field');
+  assert.equal(typeof usableSearch.state.api.moveSearch, 'function',
+    'the R156 bridge must expose moveSearch even when the popup mock is legacy');
+  assert.equal(usableSearch.state.api.moveSearch(1, '', ''), false,
+    'a legacy popup without move must reject moveSearch');
   assert.equal(usableSearch.state.api.setSearch('chat'), true,
     'a usable popup must accept a popup search write');
   assert.equal(usableSearch.getPopup().search, 'chat',
@@ -2463,6 +2484,221 @@ function checkCommandPopupOptionReplay(source) {
   assert.equal(longSearch.state.api.setSearch('chat'), true,
     'the popup search bridge must stay usable after an overlong rejection');
   assert.deepEqual(longSearch.searchWrites, ['chat']);
+
+  // R156 方向键互操作：moveSearch 只经原版 controller.move 移动 active，不执行任何命令；
+  // 旧 query / 旧 anchor / 旧筛选批 / owner / binding / 会话 / 确认 / 提交都必须拒绝且不落写。
+  const moveHarness = (fixture = {}) => makeHarness({
+    moduleRequire: commandModules(searchFilter),
+    filterOptions: searchFilter,
+    withMove: true,
+    ...fixture,
+  });
+
+  const moveBasics = moveHarness();
+  snapshot = openSearchable(moveBasics);
+  assert.equal(snapshot.commandSearch.query, '');
+  assert.equal(snapshot.commandSearch.activeRowId, 'opt:0',
+    'a move-capable popup must expose the active filtered row id');
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.checked),
+    expected.map((option) => option.active === true),
+    'activeRowId must not replace the persistent checked flag');
+  assert.equal(snapshot.menuItems[0].checked, false);
+  assert.equal(snapshot.menuItems[2].checked, true);
+  assert.equal(moveBasics.state.api.moveSearch(1, '', 'opt:0'), true,
+    'moveSearch must accept a current usable opt row anchor and direction 1');
+  assert.deepEqual(moveBasics.moveCalls, [1], 'the bridge must delegate to the original controller.move');
+  snapshot = moveBasics.state.api.snapshot();
+  assert.equal(moveBasics.getPopup().active, 1);
+  assert.equal(snapshot.commandSearch.activeRowId, 'opt:1',
+    'activeRowId must follow the original controller active index');
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.checked),
+    expected.map((option) => option.active === true),
+    'moving the highlight must not rewrite checked flags');
+  assert.equal(moveBasics.state.api.moveSearch(-1, '', 'opt:1'), true);
+  snapshot = moveBasics.state.api.snapshot();
+  assert.equal(snapshot.commandSearch.activeRowId, 'opt:0');
+  assert.equal(moveBasics.state.api.moveSearch(-1, '', 'opt:0'), true,
+    'moving up from the first row must wrap through the original controller');
+  snapshot = moveBasics.state.api.snapshot();
+  assert.equal(snapshot.commandSearch.activeRowId, 'opt:4');
+  assert.equal(moveBasics.state.api.moveSearch(1, '', 'opt:0'), true,
+    'any currently usable opt row id must be accepted as the anchor');
+  snapshot = moveBasics.state.api.snapshot();
+  assert.equal(snapshot.commandSearch.activeRowId, 'opt:0');
+  assert.deepEqual(moveBasics.moveCalls, [1, -1, -1, 1]);
+  assert.deepEqual(moveBasics.selectCalls, [], 'moveSearch must never call original select');
+  assert.deepEqual(moveBasics.resolved, [], 'moveSearch must never execute a command');
+  assert.deepEqual(moveBasics.confirmCalls, [], 'moveSearch must never confirm');
+  assert.deepEqual(moveBasics.pickCalls, [['command', 0]], 'moveSearch must not pick another command');
+  assert.equal(moveBasics.getPopup().submitting, false);
+  assert.equal(moveBasics.getPopup().confirming, null);
+  assert.equal(moveBasics.getPopup().open, true);
+  assert.equal(moveBasics.state.api.snapshot().closeRequested, false);
+
+  const badDirection = moveHarness();
+  openSearchable(badDirection);
+  for (const direction of [0, 2, -2, 1.5, NaN, '1', '-1', null, undefined, true]) {
+    assert.equal(badDirection.state.api.moveSearch(direction, '', 'opt:0'), false,
+      'moveSearch must reject direction ' + String(direction));
+  }
+  assert.deepEqual(badDirection.moveCalls, [], 'an invalid direction must not reach controller.move');
+  assert.equal(badDirection.state.api.snapshot().commandSearch.activeRowId, 'opt:0');
+  for (const query of ['chat', ' ', 1, null, undefined, {}, []]) {
+    assert.equal(badDirection.state.api.moveSearch(1, query, 'opt:0'), false,
+      'moveSearch must reject stale or non-string query ' + JSON.stringify(query));
+  }
+  for (const anchor of ['', 'opt:9', 'opt:-1', 'opt:0 ', 'opt:v0:0', 'popup:retry',
+    'popup:noResults', 'cmd:command:0', 0, null, undefined, {}]) {
+    assert.equal(badDirection.state.api.moveSearch(1, '', anchor), false,
+      'moveSearch must reject invalid anchor ' + JSON.stringify(anchor));
+  }
+  assert.deepEqual(badDirection.moveCalls, [], 'invalid query or anchor must not reach controller.move');
+
+  const filterMove = moveHarness();
+  openSearchable(filterMove);
+  assert.equal(filterMove.state.api.setSearch('chat'), true);
+  snapshot = filterMove.state.api.snapshot();
+  const chatIds = owned(snapshot.menuItems, (row) => row.id);
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.detail), ['Provider B chat', 'Provider A chat']);
+  assert.equal(chatIds.length, 2);
+  assert.equal(snapshot.commandSearch.activeRowId, chatIds[0],
+    'a search reset must project active 0 into the filtered row ids');
+  assert.equal(filterMove.getPopup().active, 0);
+  assert.equal(filterMove.state.api.moveSearch(1, '', chatIds[0]), false,
+    'an old query must be rejected after the search changes');
+  assert.equal(filterMove.state.api.moveSearch(1, 'chat', 'opt:0'), false,
+    'a bare index anchor must be rejected while the filtered query is tokenized');
+  assert.deepEqual(filterMove.moveCalls, []);
+  assert.equal(filterMove.state.api.moveSearch(1, 'chat', chatIds[0]), true);
+  assert.deepEqual(filterMove.moveCalls, [1]);
+  snapshot = filterMove.state.api.snapshot();
+  assert.equal(filterMove.getPopup().active, 1);
+  assert.equal(snapshot.commandSearch.activeRowId, chatIds[1],
+    'moveSearch must follow the filtered row list order');
+  assert.equal(filterMove.state.api.moveSearch(1, 'chat', chatIds[1]), true);
+  snapshot = filterMove.state.api.snapshot();
+  assert.equal(snapshot.commandSearch.activeRowId, chatIds[0],
+    'moveSearch must wrap inside the filtered row list');
+  assert.equal(filterMove.state.api.setSearch('reason'), true);
+  snapshot = filterMove.state.api.snapshot();
+  const reasonIds = owned(snapshot.menuItems, (row) => row.id);
+  assert.equal(reasonIds.length, expected.length);
+  assert.equal(snapshot.commandSearch.activeRowId, reasonIds[0],
+    'changing the query must reset the projected active row');
+  assert.equal(filterMove.state.api.moveSearch(1, 'chat', reasonIds[0]), false,
+    'an old query with a fresh anchor must be rejected');
+  assert.equal(filterMove.state.api.moveSearch(1, 'reason', chatIds[0]), false,
+    'an old filtered anchor must be rejected after the filter changes');
+  assert.deepEqual(filterMove.moveCalls, [1, 1]);
+  assert.equal(filterMove.state.api.moveSearch(1, 'reason', reasonIds[0]), true);
+  assert.deepEqual(filterMove.moveCalls, [1, 1, 1]);
+
+  const refilter = moveHarness();
+  openSearchable(refilter);
+  assert.equal(refilter.state.api.setSearch('chat'), true);
+  const oldFilterAnchor = refilter.state.api.snapshot().commandSearch.activeRowId;
+  refilter.setPopup({ ...refilter.getPopup(), options: [
+    { id: 'new/one', label: 'New one' },
+    { id: 'new/two', label: 'New two' },
+  ] });
+  snapshot = refilter.state.api.snapshot();
+  const newFilterIds = owned(snapshot.menuItems, (row) => row.id);
+  assert.equal(newFilterIds.length, 2);
+  assert.equal(snapshot.commandSearch.activeRowId, newFilterIds[0]);
+  assert.equal(refilter.state.api.moveSearch(1, 'chat', oldFilterAnchor), false,
+    'an anchor from the previous filtered option batch must be rejected');
+  assert.deepEqual(refilter.moveCalls, []);
+  assert.equal(refilter.state.api.moveSearch(1, 'chat', newFilterIds[0]), true);
+  assert.deepEqual(refilter.moveCalls, [1]);
+
+  const emptyMove = moveHarness();
+  openSearchable(emptyMove);
+  assert.equal(emptyMove.state.api.setSearch('none'), true);
+  snapshot = emptyMove.state.api.snapshot();
+  assert.equal(snapshot.commandSearch.query, 'none');
+  assert.equal(snapshot.commandSearch.activeRowId, '',
+    'an empty filtered list must expose an empty activeRowId (no highlight)');
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), ['popup:noResults']);
+  assert.equal(emptyMove.state.api.moveSearch(1, 'none', 'opt:0'), false);
+  assert.equal(emptyMove.state.api.moveSearch(1, 'none', ''), false);
+  assert.deepEqual(emptyMove.moveCalls, [], 'an empty filtered list must never move or select');
+
+  for (const active of [99, -1]) {
+    const outOfRange = moveHarness();
+    openSearchable(outOfRange);
+    outOfRange.setPopup({ ...outOfRange.getPopup(), active });
+    assert.equal(outOfRange.state.api.snapshot().commandSearch.activeRowId, '',
+      'an out-of-range active index must not expose a bogus row id');
+  }
+
+  const supersededMove = moveHarness();
+  openSearchable(supersededMove);
+  const oldMoveApi = supersededMove.state.api;
+  supersededMove.state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__ = {
+    snapshot: () => ({ mode: 'command-menu' }), select: () => false,
+  };
+  assert.equal(oldMoveApi.moveSearch(1, '', 'opt:0'), false,
+    'a superseded bridge/owner must reject moveSearch');
+  assert.deepEqual(supersededMove.moveCalls, []);
+
+  const tornDown = moveHarness();
+  openSearchable(tornDown);
+  for (const stop of tornDown.state.cleanups) stop();
+  tornDown.state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__ = tornDown.state.api;
+  assert.equal(tornDown.state.api.moveSearch(1, '', 'opt:0'), false,
+    'a released command-menu owner must reject moveSearch even with the bridge restored');
+  assert.deepEqual(tornDown.moveCalls, []);
+
+  const rebound = moveHarness();
+  openSearchable(rebound);
+  rebound.rotateBinding();
+  assert.equal(rebound.state.api.moveSearch(1, '', 'opt:0'), false,
+    'a changed popup binding must reject moveSearch');
+  assert.equal(rebound.state.api.snapshot().commandSearch, null,
+    'a changed binding must hide the command search bridge');
+  assert.deepEqual(rebound.moveCalls, []);
+
+  const otherSession = moveHarness();
+  openSearchable(otherSession);
+  otherSession.state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ = 'other-session';
+  assert.equal(otherSession.state.api.moveSearch(1, '', 'opt:0'), false,
+    'a session change must reject moveSearch');
+  assert.deepEqual(otherSession.moveCalls, []);
+
+  const confirmingMove = moveHarness();
+  openSearchable(confirmingMove, confirmOptions);
+  assert.equal(confirmingMove.state.api.select('opt:1'), true);
+  assert.notEqual(confirmingMove.getPopup().confirming, null);
+  assert.equal(confirmingMove.state.api.moveSearch(1, '', 'opt:0'), false,
+    'a popup waiting on confirmation must reject moveSearch');
+  assert.deepEqual(confirmingMove.moveCalls, []);
+
+  const submittingMove = moveHarness();
+  openSearchable(submittingMove);
+  assert.equal(submittingMove.state.api.select('opt:0'), true);
+  assert.equal(submittingMove.getPopup().submitting, true);
+  assert.equal(submittingMove.state.api.moveSearch(1, '', 'opt:0'), false,
+    'a submitting popup must reject moveSearch');
+  assert.deepEqual(submittingMove.moveCalls, []);
+
+  const unavailableMove = moveHarness();
+  assert.equal(unavailableMove.state.api.moveSearch(1, '', 'opt:0'), false,
+    'the candidate stage must reject moveSearch');
+  openSearchable(unavailableMove, replayOptions, 'failed', 'options failed');
+  assert.equal(unavailableMove.state.api.snapshot().commandSearch, null);
+  assert.equal(unavailableMove.state.api.moveSearch(1, '', 'opt:0'), false,
+    'a failed popup must reject moveSearch');
+  unavailableMove.setPopup({ ...unavailableMove.getPopup(), open: false, status: 'pending', error: null });
+  assert.equal(unavailableMove.state.api.moveSearch(1, '', 'opt:0'), false,
+    'a closed popup must reject moveSearch');
+  assert.deepEqual(unavailableMove.moveCalls, []);
+
+  const throwingMove = moveHarness({ moveThrows: true });
+  openSearchable(throwingMove);
+  assert.equal(throwingMove.state.api.moveSearch(1, '', 'opt:0'), false,
+    'a throwing original move must return false to the bridge caller');
+  assert.equal(throwingMove.getPopup().active, 0,
+    'a throwing move must not fabricate movement');
 }
 
 /*
@@ -9445,7 +9681,7 @@ function snapshotSurfaceModel(source) {
     return source.slice(start, end);
   });
   const numericConstants = Object.fromEntries([...source.matchAll(
-    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_MANAGER_SLOT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS|MAX_COMMAND_SEARCH_CHARS): number = (\d+);/g,
+    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_MANAGER_SLOT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS|MAX_COMMAND_SEARCH_CHARS|MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS): number = (\d+);/g,
   )].map((match) => [match[1], Number(match[2])]));
   for (const name of ['MAX_SECTIONS', 'MAX_MENU_ITEMS', 'MAX_TOAST_ACTION_REGIONS', 'MAX_INLINE_CONTENT_HEIGHT',
     'MAX_MANAGER_SLOT_HEIGHT', 'MAX_CHAT_BODY_SLOTS', 'MAX_COMPOSER_DOCK_HEIGHT', 'MAX_COMPOSER_SEATS']) {
@@ -13472,7 +13708,7 @@ if (process.argv.includes('--self-test')) {
     'expected row foreground format-check mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowForegroundUnchecked),
     'handing an unchecked row foreground to document start must fail the row projection gate');
-  const rowReadyWithoutHeight = replaceInMethod(nativeSurface, 'private consume(text: string): void {',
+  const rowReadyWithoutHeight = replaceInMethod(nativeSurface, 'private consume(text: string, moveAck: number = 0): void {',
     'this.bodyReady = next > 0;', 'this.bodyReady = exact && snapshot.ready;');
   assert.ok(rowReadyWithoutHeight !== nativeSurface, 'expected row projection height gate mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowReadyWithoutHeight));
@@ -20337,10 +20573,14 @@ function checkSidebarDrawerBehavior(source) {
 }
 
 /*
- * R152–R153 命令菜单原生搜索交互回归（mode `command-menu`）：
+ * R152–R156 命令菜单原生搜索交互回归（mode `command-menu`）：
  *   · 从 ArkTS 源提取 commandSearchScript，执行实际生成的脚本：合法调用写回查询并返回 true；
  *   · 含引号 / 反斜杠 / 换行 / 注入片段的查询按 JSON 转义后原样送达，不执行注入代码；
  *   · origin / href / session / mode 不匹配一律拒绝，且不触达 api.setSearch；
+ *   · R156 commandSearchMoveScript 同样校验主 frame / origin / href / session / mode，
+ *     只调 api.moveSearch(direction, query, anchorRowId)，从不调用 api.select；
+ *   · commandSearchKey：新桥 ↑↓ 只发 moveSearch 并保留搜索框焦点，旧桥回退 R155 行焦点；
+ *     IME 组字 / 查询 pending / move pending / 空结果不误发或误执行，Enter 仅在非 pending 时激活 active 行；
  *   · 从 nativeMenuRow 的实际 onClick 回调经 activateMenuRow：模型已转 pending（同 id 行禁用）时，
  *     旧行闭包不得调用 choose；行恢复启用后仍可正常选择。
  */
@@ -20348,7 +20588,7 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   const origin = 'https://settings.example';
   const documentUrl = origin + '/shell';
   const session = 'fixture-session';
-  const methods = projectionMethods(source, ['commandSearchScript']);
+  const methods = projectionMethods(source, ['commandSearchScript', 'commandSearchMoveScript']);
   const Generator = runInNewContext(
     stripTypeScriptTypes('class CommandSearchScript {\n' + methods + '\n}\nCommandSearchScript'),
     { ...modeConstants });
@@ -20406,6 +20646,75 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     assert.deepEqual(rejected.calls, [], `a wrong ${label} must not reach api.setSearch`);
   }
 
+  const runMove = (direction, query, anchorRowId, overrides = {}) => {
+    const calls = [];
+    const executed = [];
+    const page = {
+      location: {
+        origin: overrides.origin ?? origin,
+        href: overrides.href ?? documentUrl,
+      },
+      __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: overrides.globalMode ?? 'command-menu',
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: overrides.globalSession ?? session,
+    };
+    page.__DSHM_NATIVE_PLUGIN_SURFACE__ = {
+      mode: overrides.apiMode ?? 'command-menu',
+      sessionId: overrides.apiSession ?? session,
+      snapshot: () => ({
+        mode: overrides.snapshotMode ?? 'command-menu',
+        sessionId: overrides.snapshotSession ?? session,
+      }),
+      moveSearch: overrides.noMove === true ? undefined : (dir, value, anchor) => {
+        calls.push([dir, value, anchor]);
+        return overrides.moveResult !== false;
+      },
+      select: () => { executed.push(1); return false; },
+    };
+    page.window = page;
+    page.top = page;
+    const result = runInNewContext(
+      generator.commandSearchMoveScript(direction, query, anchorRowId, documentUrl, session), page, { timeout: 1000 });
+    return { result, calls, executed, page };
+  };
+
+  const legalMove = runMove(1, 'chat', 'opt:v2:0');
+  assert.equal(legalMove.result, true, 'the generated move script must accept the matching document');
+  assert.deepEqual(legalMove.calls, [[1, 'chat', 'opt:v2:0']],
+    'the generated move script must forward direction, query and anchor to api.moveSearch');
+  const upMove = runMove(-1, '', 'opt:0');
+  assert.equal(upMove.result, true);
+  assert.deepEqual(upMove.calls, [[-1, '', 'opt:0']]);
+  const quotedMove = runMove(1, 'a "b" \\ c\n', 'opt:v2:"x"');
+  assert.equal(quotedMove.result, true);
+  assert.deepEqual(quotedMove.calls, [[1, 'a "b" \\ c\n', 'opt:v2:"x"']],
+    'quoted query and anchor text must stay data in the generated move script');
+  const injectedAnchor = 'x"}; globalThis.__dshmMoveInjected = true; //';
+  const injectedMove = runMove(-1, 'chat', injectedAnchor);
+  assert.equal(injectedMove.result, true);
+  assert.equal(injectedMove.page.__dshmMoveInjected, undefined, 'anchor text must never execute as script');
+  assert.deepEqual(injectedMove.calls, [[-1, 'chat', injectedAnchor]]);
+  assert.deepEqual(legalMove.executed, [], 'the move script must never call api.select');
+  assert.deepEqual(injectedMove.executed, [], 'the move script must never execute a command');
+
+  const moveRejections = [
+    ['origin', { origin: 'https://evil.example' }],
+    ['href', { href: origin + '/other' }],
+    ['mode global', { globalMode: 'native-menu' }],
+    ['mode snapshot', { snapshotMode: 'native-menu' }],
+    ['session', { globalSession: 'other', apiSession: 'other', snapshotSession: 'other' }],
+    ['missing moveSearch', { noMove: true }],
+  ];
+  for (const [label, overrides] of moveRejections) {
+    const rejected = runMove(1, 'chat', 'opt:0', overrides);
+    assert.equal(rejected.result, false, `the generated move script must reject a wrong ${label}`);
+    assert.deepEqual(rejected.calls, [], `a wrong ${label} must not reach api.moveSearch`);
+    assert.deepEqual(rejected.executed, [], `a rejected move (${label}) must not call api.select`);
+  }
+  const refusedMove = runMove(1, 'chat', 'opt:0', { moveResult: false });
+  assert.equal(refusedMove.result, false, 'a bridge refusal must surface as a false script result');
+  assert.deepEqual(refusedMove.calls, [[1, 'chat', 'opt:0']]);
+  assert.deepEqual(refusedMove.executed, [], 'a refused move must never call api.select');
+
   const menuBody = methodBodyOf(source,
     'private nativeMenuRow(item: DesktopNativePluginMenuItem, index: number) {');
   const clickAt = menuBody.indexOf('.onClick(');
@@ -20459,14 +20768,19 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   assert.deepEqual(chooseCalls, ['cmd:command:0'], 'an enabled fresh row must still call choose');
 
   const searchMethods = projectionMethods(source, ['applyCommandSearchSnapshot', 'commandMenuSearchSynced',
-    'commandMenuSearchVisible', 'commandMenuMode', 'fileActionsMode', 'resetCommandMenuSearchLocal']);
+    'commandMenuSearchVisible', 'commandMenuMode', 'fileActionsMode', 'resetCommandMenuSearchLocal',
+    'applyCommandSearchActiveState']);
   const SearchHost = runInNewContext(stripTypeScriptTypes(
     'class CommandSearchHost {\n' + searchMethods + '\n}\nCommandSearchHost'),
     { ...modeConstants, desktopNativePluginSurfaceMode: nativeModeFunction(source) });
   const searchHost = Object.assign(new SearchHost(), {
     mode: 'command-menu', commandSearch: null, commandSearchText: '', commandSearchPlaceholder: '',
     commandSearchComposing: false, commandSearchPendingQuery: undefined, commandSearchPendingAcked: false,
+    commandSearchActiveRowId: '', commandSearchMoveSupported: false, commandSearchMovePending: false,
+    commandSearchMoveRequestSerial: 0,
   });
+  let activeRowScrollSchedules = 0;
+  searchHost.scheduleCommandActiveRowScroll = () => { activeRowScrollSchedules += 1; };
   const searchSnapshot = (query, placeholder = 'Search commands') => ({
     commandSearch: { query, placeholder },
   });
@@ -20497,15 +20811,95 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     'later snapshots with the same placeholder must still update commandSearch.query');
   assert.equal(searchHost.commandSearchText, 'models');
   assert.equal(searchHost.commandMenuSearchSynced(), true);
+  assert.equal(searchHost.commandSearchMoveSupported, false,
+    'a legacy snapshot without activeRowId must keep moveSearch unsupported');
+  assert.equal(searchHost.commandSearchActiveRowId, '');
 
-  const keyMethods = projectionMethods(source, ['commandSearchKey', 'menuRowId', 'requestMenuFocus']);
+  searchHost.applyCommandSearchSnapshot({ commandSearch: {
+    query: 'models', placeholder: 'Search commands', activeRowId: 'opt:v1:0',
+  } });
+  assert.equal(searchHost.commandSearchMoveSupported, true,
+    'a snapshot with activeRowId must enable the new moveSearch path');
+  assert.equal(searchHost.commandSearchActiveRowId, 'opt:v1:0',
+    'activeRowId must be projected from the snapshot without touching query text');
+  assert.equal(searchHost.commandSearch.query, 'models');
+  assert.equal(searchHost.commandSearchText, 'models');
+  assert.equal(activeRowScrollSchedules, 1, 'a changed activeRowId must schedule the active row scroll');
+
+  searchHost.applyCommandSearchSnapshot({ commandSearch: {
+    query: 'models', placeholder: 'Search commands', activeRowId: '',
+  } });
+  assert.equal(searchHost.commandSearchMoveSupported, true);
+  assert.equal(searchHost.commandSearchActiveRowId, '',
+    'an empty activeRowId must clear the highlight but keep moveSearch support');
+
+  searchHost.applyCommandSearchSnapshot({ commandSearch: {
+    query: 'models', placeholder: 'Search commands',
+  } });
+  assert.equal(searchHost.commandSearchMoveSupported, false,
+    'a snapshot without activeRowId must fall back to the legacy bridge path');
+  assert.equal(searchHost.commandSearchActiveRowId, '', 'legacy fallback must clear activeRowId');
+
+  searchHost.commandSearchComposing = true;
+  searchHost.applyCommandSearchSnapshot({ commandSearch: {
+    query: 'other', placeholder: 'Search commands', activeRowId: 'opt:v9:0',
+  } });
+  assert.equal(searchHost.commandSearch.query, 'models',
+    'composing must not accept an old snapshot query');
+  assert.equal(searchHost.commandSearchActiveRowId, '',
+    'composing must not accept an old snapshot activeRowId');
+  assert.equal(searchHost.commandSearchMoveSupported, false);
+  searchHost.commandSearchComposing = false;
+
+  searchHost.commandSearchText = 'next';
+  searchHost.commandSearchPendingQuery = 'next';
+  searchHost.commandSearchPendingAcked = false;
+  searchHost.applyCommandSearchSnapshot({ commandSearch: {
+    query: 'models', placeholder: 'Search commands', activeRowId: 'opt:v9:0',
+  } });
+  assert.equal(searchHost.commandSearch.query, 'models');
+  assert.equal(searchHost.commandSearchActiveRowId, '',
+    'a stale pending snapshot must not project activeRowId before ack');
+  assert.equal(searchHost.commandSearchMoveSupported, false);
+  searchHost.commandSearchPendingAcked = true;
+  searchHost.applyCommandSearchSnapshot({ commandSearch: {
+    query: 'next', placeholder: 'Search commands', activeRowId: 'opt:v9:1',
+  } });
+  assert.equal(searchHost.commandSearch.query, 'next');
+  assert.equal(searchHost.commandSearchText, 'next');
+  assert.equal(searchHost.commandSearchMoveSupported, true,
+    'the acknowledged snapshot must project moveSearch support');
+  assert.equal(searchHost.commandSearchActiveRowId, 'opt:v9:1',
+    'the acknowledged snapshot must project activeRowId');
+
+  searchHost.applyCommandSearchSnapshot({ commandSearch: null });
+  assert.equal(searchHost.commandSearch, null);
+  assert.equal(searchHost.commandSearchMoveSupported, false,
+    'a null commandSearch snapshot must reset moveSearch support');
+  assert.equal(searchHost.commandSearchActiveRowId, '');
+
+  const keyMethods = projectionMethods(source, ['commandSearchKey', 'commandSearchArrowKey',
+    'sendCommandSearchMoveToBridge', 'commandSearchMoveScript', 'commandSearchActiveRowItem',
+    'commandSearchDocumentUrl', 'menuRowId', 'requestMenuFocus', 'resetCommandMenuSearchLocal']);
   const KeyHost = runInNewContext(stripTypeScriptTypes(
     'class CommandSearchKeyHost {\n' + keyMethods + '\n}\nCommandSearchKeyHost'), {
+    ...modeConstants,
+    STATE_UNAVAILABLE: 'unavailable',
+    STATE_FAILED: 'failed',
+    MAX_COMMAND_SEARCH_CHARS: 256,
+    MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS: 512,
     KeyCode: { KEYCODE_ESCAPE: 1, KEYCODE_BACK: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_DPAD_UP: 4,
       KEYCODE_ENTER: 5, KEYCODE_SPACE: 6 },
     KeyType: { Down: 1, Up: 2 },
   });
-  const keyHost = Object.assign(new KeyHost(), { commandSearchComposing: false });
+  const keyHost = Object.assign(new KeyHost(), {
+    commandSearchComposing: false, commandSearchMoveSupported: false,
+    commandSearchActiveRowId: '', commandSearchMovePending: false, commandSearchMoveAcked: false,
+    commandSearchMoveRequestSerial: 0,
+    commandSearch: { query: 'chat', placeholder: 'Search commands' }, commandSearchText: 'chat',
+    commandSearchPlaceholder: 'Search commands', commandSearchPendingQuery: undefined,
+    commandSearchPendingAcked: false,
+  });
   const closes = [];
   keyHost.onClose = () => { closes.push(1); };
   const focusedIds = [];
@@ -20525,6 +20919,16 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   keyHost.commandMenuSearchSynced = () => searchSynced;
   keyHost.activateMenuRow = (item) => { executions.push(item.id); };
   keyHost.choose = (id) => { executions.push(id); };
+  keyHost.readyDoc = true;
+  keyHost.controllerAttached = true;
+  keyHost.surfaceState = 'ready';
+  keyHost.origin = origin;
+  keyHost.sessionId = session;
+  keyHost.revision = 1;
+  keyHost.documentEpoch = 1;
+  keyHost.current = () => true;
+  keyHost.acceptDocument = () => true;
+  keyHost.canMeasureDocument = () => true;
   keyHost.getUIContext = () => ({
     getFocusController: () => ({
       requestFocus: (id) => { focusedIds.push(id); },
@@ -20598,6 +21002,227 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   checkEdge(key(1, 4, true), 'composing Up');
   assert.equal(focusedIds.length, composingStart, 'composing Down/Up must not move menu focus');
   assert.deepEqual(closes, [1], 'composing Down/Up must never close the command menu');
+
+  // R156 新桥：方向键走 moveSearch、焦点留在搜索框、不执行；pending / IME / 空态防串；
+  // Enter 仅在没有 move pending 时按 activeRowId 激活当前行；旧桥仍回退 R155 行焦点。
+  const pendingMoveScripts = [];
+  const pendingMoveCallbacks = [];
+  keyHost.controller = {
+    getUrl: () => documentUrl,
+    runJavaScript: (script) => {
+      pendingMoveScripts.push(script);
+      const pending = { resolve: null, reject: null };
+      pendingMoveCallbacks.push(pending);
+      return {
+        then: (onFulfilled) => {
+          pending.resolve = onFulfilled;
+          return { catch: (onRejected) => { pending.reject = onRejected; } };
+        },
+      };
+    },
+  };
+  let refreshCalls = 0;
+  keyHost.refreshSurfaceNow = () => { refreshCalls += 1; };
+  const runMoveScript = (script) => {
+    const calls = [];
+    const executed = [];
+    const page = {
+      location: { origin, href: documentUrl },
+      __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: 'command-menu',
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: session,
+      __DSHM_NATIVE_PLUGIN_SURFACE__: {
+        mode: 'command-menu',
+        sessionId: session,
+        snapshot: () => ({ mode: 'command-menu', sessionId: session }),
+        moveSearch: (direction, query, anchor) => { calls.push([direction, query, anchor]); return true; },
+        select: () => { executed.push(1); return false; },
+      },
+    };
+    page.window = page;
+    page.top = page;
+    const result = runInNewContext(script, page, { timeout: 1000 });
+    return { result, calls, executed };
+  };
+
+  menuRows = [row('opt:v3:0'), row('opt:v3:1'), row('cmd:other')];
+  keyHost.commandSearch = { query: 'chat', placeholder: 'Search commands' };
+  keyHost.commandSearchText = 'chat';
+  keyHost.commandSearchActiveRowId = 'opt:v3:1';
+  keyHost.commandSearchMoveSupported = true;
+  keyHost.commandSearchMovePending = false;
+  const focusBeforeNew = focusedIds.length;
+  const execBeforeNew = executions.length;
+  const newDown = press(1, 3);
+  assert.equal(newDown.result, true, 'new bridge Down must be consumed by commandSearchKey');
+  assert.deepEqual(newDown.focused, [], 'new bridge Down must keep focus on the search input');
+  assert.equal(focusedIds.length, focusBeforeNew, 'new bridge arrows must not request native row focus');
+  assert.equal(executions.length, execBeforeNew, 'new bridge arrows must never execute a row');
+  assert.equal(pendingMoveScripts.length, 1, 'Down with a new bridge must send one moveSearch call');
+  const downMove = runMoveScript(pendingMoveScripts[0]);
+  assert.equal(downMove.result, true);
+  assert.deepEqual(downMove.calls, [[1, 'chat', 'opt:v3:1']],
+    'the move script must carry direction, query and the active row anchor');
+  assert.deepEqual(downMove.executed, [], 'the move script must never execute a command');
+  assert.equal(keyHost.commandSearchMovePending, true,
+    'a sent moveSearch must stay pending until the bridge result returns');
+  const pendingUp = press(1, 4);
+  assert.equal(pendingUp.result, true, 'Up while move is pending must stay consumed');
+  assert.deepEqual(pendingUp.focused, [], 'Up while move is pending must not move focus');
+  assert.equal(pendingMoveScripts.length, 1, 'a pending move must not send another moveSearch call');
+  assert.equal(key(1, 5), true, 'Enter while a move is pending must stay consumed without executing');
+  assert.equal(executions.length, execBeforeNew, 'Enter while a move is pending must never activate a row');
+  pendingMoveCallbacks[0].resolve('true');
+  assert.equal(keyHost.commandSearchMovePending, true,
+    'a successful moveSearch must keep move pending until an authoritative snapshot ack');
+  assert.equal(keyHost.commandSearchMoveAcked, true, 'a successful moveSearch must arm the ack flag');
+  assert.equal(refreshCalls, 1, 'a successful moveSearch result must trigger the refresh chain');
+  const enterAfterMove = press(1, 5);
+  assert.equal(enterAfterMove.result, true, 'Enter after an unacked move must stay consumed');
+  assert.deepEqual(executions.slice(execBeforeNew), [],
+    'Enter after an unacked successful move must not activate a row');
+  assert.equal(focusedIds.length, focusBeforeNew, 'Enter on the search input must not move row focus');
+
+  // 重置 / 后续请求后，旧回调不得清 pending、置 ack 或触发刷新；失败仍清 pending。
+  const settleReset = () => {
+    keyHost.resetCommandMenuSearchLocal();
+    keyHost.commandSearchFocused = true;
+    keyHost.commandSearchComposing = false;
+    keyHost.commandSearch = { query: 'chat', placeholder: 'Search commands' };
+    keyHost.commandSearchText = 'chat';
+    keyHost.commandSearchActiveRowId = 'opt:v3:1';
+    keyHost.commandSearchMoveSupported = true;
+    keyHost.commandSearchPendingQuery = undefined;
+    keyHost.commandSearchPendingAcked = false;
+  };
+  settleReset();
+  assert.equal(keyHost.commandSearchMovePending, false, 'reset must clear move pending');
+  assert.equal(keyHost.commandSearchMoveAcked, false, 'reset must clear the move ack flag');
+  const serialAfterReset = keyHost.commandSearchMoveRequestSerial;
+  const resetDown = press(1, 3);
+  assert.equal(resetDown.result, true, 'a move after reset must still be consumed');
+  assert.equal(pendingMoveScripts.length, 2, 'a move after reset must send one moveSearch');
+  assert.ok(keyHost.commandSearchMoveRequestSerial > serialAfterReset,
+    'a move after reset must allocate a newer request serial');
+  settleReset();
+  const secondResetDown = press(1, 3);
+  assert.equal(secondResetDown.result, true);
+  assert.equal(pendingMoveScripts.length, 3, 'a second move after reset must send a new request');
+  pendingMoveCallbacks[1].resolve('true');
+  assert.equal(keyHost.commandSearchMovePending, true,
+    'a stale moveSearch callback must not clear a newer pending move');
+  assert.equal(keyHost.commandSearchMoveAcked, false,
+    'a stale moveSearch callback must not arm the newer request');
+  assert.equal(refreshCalls, 1, 'a stale moveSearch callback must not trigger a refresh');
+  pendingMoveCallbacks[2].resolve('false');
+  assert.equal(keyHost.commandSearchMovePending, false,
+    'a failed moveSearch must clear move pending');
+  assert.equal(keyHost.commandSearchMoveAcked, false,
+    'a failed moveSearch must not arm the ack flag');
+  assert.equal(refreshCalls, 1, 'a failed moveSearch must not trigger a refresh');
+
+  keyHost.commandSearchActiveRowId = 'opt:gone';
+  menuRows = [row('opt:v3:0'), row('opt:v3:1')];
+  const fallbackAnchorDown = press(1, 4);
+  assert.equal(fallbackAnchorDown.result, true);
+  assert.equal(pendingMoveScripts.length, 4,
+    'a missing active row id must still send one moveSearch with the first opt anchor');
+  const fallbackAnchorMove = runMoveScript(pendingMoveScripts[3]);
+  assert.deepEqual(fallbackAnchorMove.calls, [[-1, 'chat', 'opt:v3:0']],
+    'an unknown active row id must anchor on the first usable opt row');
+  pendingMoveCallbacks[3].resolve('true');
+  assert.equal(keyHost.commandSearchMovePending, true,
+    'a successful fallback moveSearch must stay pending until snapshot ack');
+  settleReset();
+  const releasedEnter = press(1, 5);
+  assert.equal(releasedEnter.result, true, 'Enter once move pending clears must activate the active row');
+  assert.deepEqual(executions.slice(execBeforeNew), ['opt:v3:1'],
+    'Enter after move pending clears must activate the current activeRowId row, not another row');
+  assert.equal(focusedIds.length, focusBeforeNew, 'Enter on the search input must not move row focus');
+  const composingEnterBefore = executions.length;
+  assert.equal(key(1, 5, true), false, 'composing Enter must pass through commandSearchKey');
+  assert.equal(executions.length, composingEnterBefore, 'composing Enter must not execute a row');
+  searchSynced = false;
+  assert.equal(key(1, 5), false, 'Enter while query sync is pending must pass through commandSearchKey');
+  assert.equal(executions.length, composingEnterBefore, 'unsynced Enter must not execute a row');
+  searchSynced = true;
+
+  menuRows = [row('popup:noResults', true)];
+  const emptyBridgeDown = press(1, 3);
+  assert.equal(emptyBridgeDown.result, true,
+    'an empty result on a new bridge must be consumed without moving');
+  assert.deepEqual(emptyBridgeDown.focused, []);
+  assert.equal(pendingMoveScripts.length, 4, 'an empty result must not call moveSearch');
+  menuRows = [row('opt:v3:0', true)];
+  const disabledBridgeDown = press(1, 4);
+  assert.equal(disabledBridgeDown.result, true);
+  assert.equal(pendingMoveScripts.length, 4, 'disabled opt rows must not be used as anchors');
+
+  menuRows = [row('opt:v3:0')];
+  searchSynced = false;
+  const unsyncedNew = press(1, 3);
+  assert.equal(unsyncedNew.result, false,
+    'a pending query sync must pass through before the new bridge move path');
+  assert.equal(pendingMoveScripts.length, 4, 'a pending query sync must not call moveSearch');
+  searchSynced = true;
+  assert.equal(key(1, 3, true), false, 'composing arrows must pass through the new bridge path');
+  assert.equal(pendingMoveScripts.length, 4, 'composing arrows must not call moveSearch');
+
+  keyHost.commandSearchMoveSupported = false;
+  keyHost.commandSearchMovePending = false;
+  keyHost.commandSearchActiveRowId = '';
+  menuRows = [row('cmd:legacy')];
+  const legacyDown = press(1, 3);
+  assert.equal(legacyDown.result, true, 'a legacy bridge Down must still be consumed');
+  assert.deepEqual(legacyDown.focused, [keyHost.menuRowId('cmd:legacy')],
+    'a legacy bridge without activeRowId must keep the R155 row focus fallback');
+  assert.equal(pendingMoveScripts.length, 4, 'the legacy fallback must not call moveSearch');
+
+  // R156 ack：成功保留 pending 并置 ack；失败/重置清两者；poll 先捕请求序号再快照；
+  // 仅真实 command-menu + exact session 快照应用且查询同步后释放 pending。
+  const moveBody = methodBodyOf(source, '  private sendCommandSearchMoveToBridge(direction: number, anchorRowId: string): boolean {');
+  const moveFailureAt = moveBody.indexOf("if (result !== 'true') {");
+  const moveAckAt = moveBody.indexOf('this.commandSearchMoveAcked = true;');
+  assert.ok(moveBody.includes('this.commandSearchMoveAcked = false;') && moveFailureAt >= 0 && moveAckAt > moveFailureAt,
+    'R156 move request must arm ack only on success after the failure branch');
+  assert.ok(moveBody.slice(moveFailureAt, moveAckAt).includes('this.commandSearchMovePending = false;'),
+    'R156 failed moveSearch must clear move pending');
+  assert.ok(moveBody.slice(moveBody.indexOf('}).catch(')).includes('this.commandSearchMovePending = false;'),
+    'R156 rejected moveSearch must clear move pending');
+  assert.ok(moveAckAt > 0 && !moveBody.slice(moveAckAt, moveBody.indexOf('}).catch(')).includes('this.commandSearchMovePending = false;'),
+    'R156 successful moveSearch must keep move pending until the authoritative snapshot ack');
+
+  const pollBody = methodBodyOf(source, '  private async poll(): Promise<void> {');
+  const moveAckReadAt = pollBody.indexOf('const moveAck: number = this.commandSearchMoveAcked ? this.commandSearchMoveRequestSerial : 0;');
+  const pollSnapshotAt = pollBody.indexOf('const text: string = await this.controller.runJavaScript(this.snapshotScript());');
+  const pollConsumeAt = pollBody.indexOf('this.consume(text, moveAck);');
+  assert.ok(moveAckReadAt >= 0 && pollSnapshotAt > moveAckReadAt && pollConsumeAt > pollSnapshotAt,
+    'R156 poll must capture the move request serial before the snapshot and pass it to consume');
+
+  const consumeBody = methodBodyOf(source, '  private consume(text: string, moveAck: number = 0): void {');
+  const consumeOverlayAt = consumeBody.indexOf('this.applyOverlaySnapshot(snapshot);');
+  const consumeReleaseAt = consumeBody.indexOf('if (moveAck > 0 && moveAck === this.commandSearchMoveRequestSerial &&');
+  assert.ok(consumeOverlayAt >= 0 && consumeReleaseAt > consumeOverlayAt,
+    'R156 move ack release must follow application of the authoritative snapshot');
+  const releaseEndAt = consumeBody.indexOf('this.commandSearchMoveAcked = false;', consumeReleaseAt);
+  assert.ok(releaseEndAt > consumeReleaseAt, 'R156 move ack release must clear ack');
+  const releaseGuard = consumeBody.slice(consumeReleaseAt, releaseEndAt);
+  for (const guard of ['this.commandSearchMoveAcked && this.commandMenuMode() &&',
+    'this.sessionId.length > 0 && snapshot.sessionId === this.sessionId &&',
+    'snapshot.commandSearch !== null && this.commandMenuSearchSynced()) {']) {
+    assert.ok(releaseGuard.includes(guard), 'R156 move ack release must require ' + guard);
+  }
+  assert.ok(releaseGuard.includes('this.commandSearchMovePending = false;'),
+    'R156 exact command-menu session snapshot must release move pending');
+
+  for (const [signature, label] of [
+    ['  private resetCommandMenuSearchLocal(): void {', 'reset'],
+    ['  private sendCommandSearchToBridge(query: string): boolean {', 'query send'],
+    ['  private applyCommandSearchActiveState(supportsMove: boolean, activeRowId: string): void {', 'support loss'],
+  ]) {
+    const body = methodBodyOf(source, signature);
+    assert.ok(body.includes('this.commandSearchMovePending = false;') && body.includes('this.commandSearchMoveAcked = false;') &&
+      body.includes('this.commandSearchMoveRequestSerial++;'), 'R156 ' + label + ' must clear move pending and ack and bump the serial');
+  }
 }
 
 let sidebarProjectionDrawerGateInfo = null;
@@ -21092,7 +21717,7 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkSidebarRowProjectionPlacement(ignoreMaxProp, workspacePage));
 
   // ③ 错误 / 清空时保留旧高度（next=0 不写回 rowProjectionHeight）⇒ 旧高度残留。
-  const staleHeight = replaceInMethod(nativeSurface, 'private consume(text: string): void {',
+  const staleHeight = replaceInMethod(nativeSurface, 'private consume(text: string, moveAck: number = 0): void {',
     'if (this.rowProjectionHeight !== next) { this.rowProjectionHeight = next; }',
     'if (next > 0 && this.rowProjectionHeight !== next) { this.rowProjectionHeight = next; }');
   assert.ok(staleHeight !== nativeSurface, 'self-test: expected row projection height assignment anchor was not found');

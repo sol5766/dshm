@@ -657,3 +657,13 @@
 - 插件命令搜索框新增键盘方向键移动焦点，基于 `commandSearchKey` 到首条或末条已同步的可用结果。
 - 空结果、旧查询待同步和组字期间维持原有输入行为，不执行指令。
 - 已验证 ArkTS 检查无错误、`check-native-plugin-surface.mjs` 与 `--self-test` 退出码 0，证据在 `dist/acceptance/20261220-r155/`。未进行真机键盘验收，default 和 tablet 调试构建通过，签名产物设备类型分别是 2in1 与 tablet。
+
+## R156 原版命令选择器搜索焦点与方向键（2026-12-21）
+
+- 现有 ArkUI 原版插件命令选择器保留搜索焦点，方向键同步原版控制器 active；沿用已有高亮颜色，回车复用现有执行链。
+- IME、查询与移动结果待同步期间拒绝执行旧结果，保留旧桥回退。
+- 证据在 `dist/acceptance/20261221-r156/`。ArkTS 无错误（既有 119 警告），`check-native-plugin-surface` 主跑与自检、`core-place-atomic --self-test`、`core-openharmony-patches`、桥方法清单、单容器与资源同步均退出 0。
+- default/tablet/phone 调试构建通过，签名 HAP 的 deviceTypes 分别为 2in1、tablet、phone；三个签名 HSP 内单核心一致，归档内变更桥与源码一致。
+- 本机全量回放 762 项，初跑 72 项红：其中 5 项为本轮 VM/源签名锚点问题，已修复并重跑通过（4 个受快照签名影响的门禁主跑与自测均通过，详见 anchorsresults.txt）；其余包含 60 项在 1de685d0 隔离工作树重现相同退出码，以及需要物化核心才能比对的 disclosure bundle 校验和旧 lite require 未解析，另外 7 项也已在 1de685d0 基线复现，原命令 require 与 disclosure 摘要一致（原有 `@deepseek-ai/dsh-client-ui-commands` 依赖清单不变）。证据为 full-gates.json、baseline-results.txt、require-baseline.log、baseline-core-results.txt 和 baseline-core-*.log。不记为全绿。
+- QA 平板未配置两条可用模型，唯一带搜索的内置选择器 `/model` 为无模型，未重复覆盖，也未验收实时高亮与滚动。
+- Tab、Esc 回焦待处理。

@@ -153,7 +153,7 @@ export function inspectSurface(surface) {
     'stop() 必须清掉忙时待补拍标记');
 
   // 3. 每拍成本：同值不重写 @State；高频模式不重复赋新数组。
-  const consume = body('private consume(text: string): void {');
+  const consume = body('private consume(text: string, moveAck: number = 0): void {');
   need(errors, consume.length > 0, '缺少 consume() 方法');
   need(errors, !/(^|\n)\s*this\.surfaceState = STATE_READY;/.test(consume),
     '旧每拍写状态：consume 仍无条件写 @State surfaceState（无变化也触发重排）');

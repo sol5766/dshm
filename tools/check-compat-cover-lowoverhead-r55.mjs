@@ -324,7 +324,7 @@ function staticChecks(src) {
   const disappear = extractMethod(surface, 'aboutToDisappear(): void {');
   const pageBeginAt = surface.indexOf('.onPageBegin(');
   const pageBegin = pageBeginAt >= 0 ? surface.slice(pageBeginAt, pageBeginAt + 2600) : '';
-  const consume = extractMethod(surface, 'private consume(text: string): void {');
+  const consume = extractMethod(surface, 'private consume(text: string, moveAck: number = 0): void {');
   const fallback = extractMethod(surface, 'private compatSurfaceFallback(');
   const action = extractMethod(surface, 'private compatMirrorAction(');
 

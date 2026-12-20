@@ -198,10 +198,10 @@ export function judge(t) {
         '✗ surface：稳态切换后未按当前周期重排定时器（降频不生效 / 唤醒不回 900ms）');
     }
 
-    const poll = slice(surface, 'private async poll(): Promise<void> {', ['private consume(text: string): void {']);
+    const poll = slice(surface, 'private async poll(): Promise<void> {', ['private consume(text: string, moveAck: number = 0): void {']);
     need(poll !== undefined, '✗ surface：找不到 poll()');
     if (poll !== undefined) {
-      need(poll.includes('this.consume(text);'), '✗ surface：poll 未消费快照');
+      need(poll.includes('this.consume(text, moveAck);'), '✗ surface：poll 未消费快照');
       need(poll.includes('const steadySurface: boolean =') &&
         poll.includes("this.mode === 'plugin-manager-slot'") &&
         poll.includes("this.mode === 'settings'") &&

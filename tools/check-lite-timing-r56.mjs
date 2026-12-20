@@ -586,7 +586,7 @@ function analyze(src) {
     !probeBody.includes('this.liteTimingProbeNote(probeSeen, probeReady, probeError, probeSections, accepted.length > 0);')) {
     bad('[STAGES]', 'probeSurfaceBridge 缺探针计数/首拍记录');
   }
-  const consumeBody = methodBody(surface, 'private consume(text: string): void {');
+  const consumeBody = methodBody(surface, 'private consume(text: string, moveAck: number = 0): void {');
   if (!consumeBody.includes('this.liteTimingSnapNote(snapshot.ready === true, snapshot.error.length > 0,') ||
     !consumeBody.includes('snapshot.sections.length > 0);')) {
     bad('[STAGES]', 'consume 首拍必须记录 snap（ready/err/sections 布尔）');

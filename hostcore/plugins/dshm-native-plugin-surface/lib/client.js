@@ -3203,7 +3203,14 @@ function commandSearchSnapshot() {
 	const target = commandSearchTarget();
 	if (target === null) return null;
 	const query = typeof target.state.search === 'string' ? target.state.search : '';
-	return { query, placeholder: target.placeholder };
+	const snapshot = { query, placeholder: target.placeholder };
+	if (typeof target.popup.move === 'function') {
+		const active = target.state.active;
+		const row = commandMenu.items.find((item) => item.index === active
+			&& !item.disabled && typeof item.id === 'string' && item.id.startsWith('opt:'));
+		snapshot.activeRowId = row === undefined ? '' : row.id;
+	}
+	return snapshot;
 }
 
 /** 桥写入口：只改归属本次浮层 popup 的搜索词，不触碰执行或确认。 */
@@ -3214,6 +3221,27 @@ function setCommandSearch(bridge, query) {
 	if (target === null) return false;
 	try {
 		target.popup.setSearch(query);
+	} catch (error) {
+		return false;
+	}
+	refreshCommandMenu(activeCommandController, target.popup);
+	return true;
+}
+
+/** 桥移入口：仅在同一归属、搜索词与可选 anchor 行仍有效时移动原版 popup，不触发选择。 */
+function moveCommandSearch(bridge, direction, query, anchorRowId) {
+	if (globalThis[SURFACE_GLOBAL] !== bridge) return false;
+	if (direction !== 1 && direction !== -1) return false;
+	if (typeof query !== 'string') return false;
+	if (typeof anchorRowId !== 'string' || anchorRowId.length === 0) return false;
+	const target = commandSearchTarget();
+	if (target === null) return false;
+	if (query !== commandPopupSearch(target.state)) return false;
+	if (typeof target.popup.move !== 'function') return false;
+	const rows = commandOptionRows(target.state);
+	if (!rows.some((row) => row.id === anchorRowId && !row.disabled)) return false;
+	try {
+		target.popup.move(direction);
 	} catch (error) {
 		return false;
 	}
@@ -6640,6 +6668,7 @@ function commandOptionRows(popupState) {
 		const option = ordered[index];
 		const groupKey = commandOptionGroupKey(option);
 		rows.push({
+			// 非搜索状态的 opt:<index> 原行为不带版本 token，仅搜索时附加 view.token。
 			id: (tokenized ? 'opt:' + view.token + ':' : 'opt:') + String(index),
 			index,
 			label: isRecord(option) && typeof option.label === 'string' ? option.label : '',
@@ -7127,6 +7156,7 @@ function makeCommandMenuBridge() {
 		}
 	};
 	bridge.setSearch = (query) => setCommandSearch(bridge, query);
+	bridge.moveSearch = (direction, query, anchorRowId) => moveCommandSearch(bridge, direction, query, anchorRowId);
 	return bridge;
 }
 
