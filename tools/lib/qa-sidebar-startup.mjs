@@ -17,7 +17,7 @@ function replay(workspace, cache) {
     shellSlotModes: [], sidebarPanelSlots: ['a','b'].map(panelId => ({ panelId, icon: true, label: panelId })) };
   let disk, reads, clears, timers, applied, probes;
   const methods = ['clearStartupPanelSpace','initialSurfaceBinding','resetSurfaceCacheState','acceptSurfaceManifest',
-    'applySurfaceCacheRecord','acceptSidebarPanelSlots','acceptCompatibleClientPlugins']
+    'applySurfaceCacheRecord','samePanelRows','acceptSidebarPanelSlots','acceptCompatibleClientPlugins']
     .map(k => body(workspace, '  private ' + k + '(')).join('\n');
   const matches = body(cache, 'export function surfaceCacheRecordMatches(', '\n}').replace('export ', '');
   const Page = runInNewContext(stripTypeScriptTypes(matches + '\n(class {\n' + methods + '\n})'), {

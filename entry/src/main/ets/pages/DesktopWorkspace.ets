@@ -1296,6 +1296,7 @@ struct DesktopWorkspace {
   /** 内存中的本次缓存记录（诊断 / 覆盖重写）。 */
   private surfaceCacheRecord: DesktopSurfaceCacheRecord | undefined = undefined;
   /** 刷新轮：roundId>0 表示一轮刷新进行中（未命中后恰好一轮）。 */
+  private surfaceRoundSerial: number = 0;
   private surfaceRoundId: number = 0;
   private surfaceRoundSettings: DesktopSurfaceProbeReport | undefined = undefined;
   private surfaceRoundShell: DesktopSurfaceProbeReport | undefined = undefined;
@@ -2866,12 +2867,7 @@ struct DesktopWorkspace {
       seen.add(panelId);
       next.push({ panelId: panelId, icon: panels[i].icon, trailing: panels[i].trailing, label: panels[i].label });
     }
-    if (next.length === this.sidebarPanelSlots.length &&
-      next.every((row: DesktopNativeSidebarPanelSlot, index: number): boolean =>
-        row.panelId === this.sidebarPanelSlots[index].panelId &&
-        row.icon === this.sidebarPanelSlots[index].icon &&
-        row.trailing === this.sidebarPanelSlots[index].trailing &&
-        row.label === this.sidebarPanelSlots[index].label)) {
+    if (this.samePanelRows(next, this.sidebarPanelSlots)) {
       this.armPluginBootstrapSettle();
       return;
     }
@@ -3435,7 +3431,8 @@ struct DesktopWorkspace {
   private startSurfaceRound(): void {
     this.cancelSurfaceRound();
     this.cancelSurfaceManifestRetry();
-    const round: number = ++this.surfaceRoundId;
+    const round: number = ++this.surfaceRoundSerial;
+    this.surfaceRoundId = round;
     this.surfaceRoundSettings = undefined;
     this.surfaceRoundShell = undefined;
     this.surfaceCacheValidated = false;
@@ -3443,11 +3440,52 @@ struct DesktopWorkspace {
     this.pluginCatalogBootstrapDone = false;
     if (this.pluginBootstrapArmedOnce) { this.pluginCatalogBootstrapArmed = true; }
     this.surfaceRoundDeadlineTimer = setTimeout((): void => {
-      this.surfaceRoundDeadlineTimer = -1;
       if (round !== this.surfaceRoundId) { return; }
+      this.surfaceRoundDeadlineTimer = -1;
       this.finalizeSurfaceRound(true);
     }, SURFACE_REFRESH_TIMEOUT_MS);
     this.logSurfaceState('round-start');
+  }
+
+  private samePanelRows(rows: DesktopNativeSidebarPanelSlot[], previous: DesktopNativeSidebarPanelSlot[]): boolean {
+    return rows.length === previous.length && rows.every((row: DesktopNativeSidebarPanelSlot, index: number): boolean =>
+      row.panelId === previous[index].panelId && row.icon === previous[index].icon &&
+      row.trailing === previous[index].trailing && row.label === previous[index].label);
+  }
+
+  /** Only a complete, current settings document can contradict a previously validated record.
+   * Leave the hidden probes parked. The next manifest check will rebuild both halves together.
+   */
+  private refreshLatePanelRows(report: DesktopSurfaceProbeReport): void {
+    const cached = this.surfaceCacheRecord;
+    if (!this.pageActive || !this.surfaceCacheValidated || !this.surfaceManifestKnown || !this.surfaceManifestHasThirdParty ||
+      !this.compatibleClientPlugins || !report.fullSettings || report.domainRegistry === null || cached === undefined ||
+      !surfaceCacheRecordMatches(cached, this.surfaceCacheHostKey(), this.surfaceManifestRev, this.surfaceReleaseKey)) { return; }
+    const slots = report.sidebarSlots;
+    if (this.samePanelRows(report.sidebarPanelSlots, cached.sidebarPanelSlots) &&
+      slots.length === cached.sidebarSlots.length && slots.every((id: string): boolean => cached.sidebarSlots.includes(id))) {
+      return;
+    }
+    this.surfaceCacheRecord = undefined;
+    clearDesktopSurfaceCache(this.surfaceCacheContext());
+    // A newly mounted surface may omit its first empty, deduplicated registration callback.
+    this.acceptSidebarSlots(slots);
+    this.acceptSidebarPanelSlots(report.sidebarPanelSlots);
+  }
+
+  /** Duplicate polling samples must not postpone settling. Registration changes restart only the quiet timer. */
+  private resetSurfaceSettle(previous: DesktopSurfaceProbeReport | undefined, report: DesktopSurfaceProbeReport): void {
+    if (this.surfaceRoundSettleTimer === -1 || previous === undefined) { return; }
+    if (previous.forgeReview === report.forgeReview &&
+      (previous.domainRegistry === null) === (report.domainRegistry === null) &&
+      previous.sections.length === report.sections.length &&
+      previous.sections.every((row: DesktopNativePluginSection, index: number): boolean =>
+        row.id === report.sections[index].id && row.label === report.sections[index].label) &&
+      previous.sidebarSlots.length === report.sidebarSlots.length &&
+      previous.sidebarSlots.every((slot: string, index: number): boolean => slot === report.sidebarSlots[index]) &&
+      this.samePanelRows(report.sidebarPanelSlots, previous.sidebarPanelSlots)) { return; }
+    clearTimeout(this.surfaceRoundSettleTimer);
+    this.surfaceRoundSettleTimer = -1;
   }
 
   /**
@@ -3459,12 +3497,16 @@ struct DesktopWorkspace {
     if (report.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
       if (report.domainRegistry !== null) { this.mirrorSurfaceDomainRows(report.domainRegistry); }
       if (this.surfaceRoundId > 0) {
+        this.resetSurfaceSettle(this.surfaceRoundSettings, report);
         this.surfaceRoundSettings = report;
         this.noteSurfaceRoundProgress();
+      } else {
+        this.refreshLatePanelRows(report);
       }
       return;
     }
     if (report.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS && this.surfaceRoundId > 0) {
+      this.resetSurfaceSettle(this.surfaceRoundShell, report);
       this.surfaceRoundShell = report;
       this.noteSurfaceRoundProgress();
     }
@@ -3477,11 +3519,12 @@ struct DesktopWorkspace {
     const settings: DesktopSurfaceProbeReport | undefined = this.surfaceRoundSettings;
     const shell: DesktopSurfaceProbeReport | undefined = this.surfaceRoundShell;
     if (settings === undefined || shell === undefined || settings.domainRegistry === null) { return; }
-    this.surfaceRoundSettleTimer = setTimeout((): void => {
+    const timer: number = setTimeout((): void => {
+      if (round !== this.surfaceRoundId || timer !== this.surfaceRoundSettleTimer) { return; }
       this.surfaceRoundSettleTimer = -1;
-      if (round !== this.surfaceRoundId) { return; }
       this.finalizeSurfaceRound(false);
     }, SURFACE_ROUND_SETTLE_MS);
+    this.surfaceRoundSettleTimer = timer;
   }
 
   private surfaceShellModesOf(rows: DesktopNativePluginSection[]): string[] {
@@ -17104,16 +17147,16 @@ struct DesktopWorkspace {
 
   // ConversationRoot.module.css:550-556,741-762. The landing card and lace share the live composer width.
   private landingCardWidth(): number {
-    const column: number = Math.max(0, this.workbenchWidth - this.sidebarTrackWidth);
+    const column: number = Math.max(0, this.workbenchWidth - this.sidebarTrackWidth - this.sidebarHandleWidth);
     const clearance: Padding = this.landingInsets();
-    const available = column - this.sidebarHandleWidth - Number(clearance.left) - Number(clearance.right);
+    const available = column - Number(clearance.left) - Number(clearance.right);
     return Math.min(desktopConversationIdealWidth(column, this.landingWidthPreference) + 32, Math.max(0, available));
   }
 
   private landingInsets(): Padding {
-    // The 7vp resize grip already occupies part of the leading 16vp inset.
+    // Match the live hero inside the content column, which starts after the resize grip.
     // WebUI's trailing inset includes the 2px scrollport margin and 5px stable gutter.
-    return { top: 40, left: Math.max(0, 16 - this.sidebarHandleWidth), right: 16 + 2 + 5, bottom: 32 };
+    return { top: 40, left: 16, right: 16 + 2 + 5, bottom: 32 };
   }
 
   private landingComposerBorder(): ResourceColor {

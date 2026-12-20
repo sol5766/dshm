@@ -30,6 +30,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkSurfaceTiming } from './lib/qa-surface-timing.mjs';
 import { checkSidebarStartup } from './lib/qa-sidebar-startup.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -221,7 +222,7 @@ function validate(input) {
   need(acceptFn.includes('this.startSurfaceRound();') && !acceptFn.includes('acceptSurfaceProbeSnapshot'),
     'workspace：未命中必须且只能走 startSurfaceRound 开一轮刷新');
   const startFn = slice(workspace, 'private startSurfaceRound(): void {', '\n  }', 'startSurfaceRound');
-  need(startFn.includes('const round: number = ++this.surfaceRoundId;') &&
+  need(startFn.includes('const round: number = ++this.surfaceRoundSerial;') && startFn.includes('this.surfaceRoundId = round;') &&
     startFn.includes('this.surfaceCacheValidated = false;') &&
     startFn.includes('}, SURFACE_REFRESH_TIMEOUT_MS);') &&
     manifest.includes('export const SURFACE_REFRESH_TIMEOUT_MS: number = 12000;'),
@@ -368,6 +369,7 @@ function validate(input) {
   return errors;
 }
 
+checkSurfaceTiming(source, process.argv.includes('--self-test'));
 checkSidebarStartup(source, process.argv.includes('--self-test'));
 const current = validate(source);
 if (current.length > 0) {

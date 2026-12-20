@@ -1111,6 +1111,7 @@ const DOMAIN_REGISTRY_MAX_COUNT: number = 1024;
  * 没有宣告域注册表就绪（或模式不是设置），轮次因此不完整、不写缓存。
  */
 export interface DesktopSurfaceProbeReport {
+  fullSettings?: boolean;
   /** 'settings' | 'shell-slots' */
   mode: string;
   sections: DesktopNativePluginSection[];
@@ -7672,6 +7673,9 @@ export struct DesktopNativePluginSurface {
     }
     return {
       mode: DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS,
+      // Confirmed lite pages clear liteSettingsAttempt too. Check the actual document target.
+      fullSettings: snapshot.ready && !snapshot.error && this.shellUrl.length > 0 &&
+        this.shellUrl === desktopNativePluginTarget(this.launchUrl),
       sections: snapshot.sections.slice(),
       sidebarSlots: snapshot.sidebarSlots.slice(),
       sidebarPanelSlots: snapshot.sidebarPanelSlots.slice(),

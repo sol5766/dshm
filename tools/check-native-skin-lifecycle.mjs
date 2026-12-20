@@ -874,13 +874,13 @@ function verifyLandingLace(workspace, pane) {
     [0, undefined, 0], [320, undefined, 281], [824, undefined, 712], [1200, undefined, 800],
     [1600, undefined, 912], [1200, 840, 872], [1200, 9999, 1056]
   ]) {
-    page.workbenchWidth = column + 280;
+    page.workbenchWidth = column + 280 + page.sidebarHandleWidth;
     page.landingWidthPreference = preference;
     assert.equal(page.landingCardWidth(), expected);
   }
-  // Matched to the shipped CSS in an isolated browser (including the stable scrollbar gutter).
+  // Both native hero paths have the same content viewport after the resize grip and stable gutter.
   for (const [width, rail, handle, x, card] of [[640, 0, 0, 16, 601], [768, 56, 0, 72, 673],
-    [1024, 280, 7, 296, 705], [1100, 280, 7, 330.5, 712], [1366, 280, 7, 456, 727.04]]) {
+    [1024, 280, 7, 303, 698], [1100, 280, 7, 334, 712], [1366, 280, 7, 461.72, 722.56]]) {
     Object.assign(page, { workbenchWidth: width, sidebarTrackWidth: rail, sidebarHandleWidth: handle,
       landingWidthPreference: undefined });
     const inset = page.landingInsets();

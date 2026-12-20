@@ -9,7 +9,7 @@ function checkWorkspacePanelActions(page, native, validate) {
     assert.ok(start >= 0 && end > start, name);
     return source.slice(start, end + 4);
   };
-  const body = ['acceptSidebarPanelSlots','sidebarRows','openPanelDirectory','sidebarPanelAction',
+  const body = ['samePanelRows','acceptSidebarPanelSlots','sidebarRows','openPanelDirectory','sidebarPanelAction',
     'panelSelected','sidebarPanelActive','chromeHover','chromeHoverFill']
     .map(name => method(page, name)).join('\n');
   const owner = {};
