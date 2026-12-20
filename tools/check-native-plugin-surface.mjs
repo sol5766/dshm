@@ -20941,6 +20941,7 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   const keyMethods = projectionMethods(source, ['commandSearchKey', 'commandSearchArrowKey',
     'sendCommandSearchMoveToBridge', 'commandSearchMoveScript', 'commandSearchActiveRowItem',
     'commandSearchDocumentUrl', 'menuRowId', 'requestMenuFocus', 'resetCommandMenuSearchLocal']);
+  const KEYCODE_TAB = 2049;
   const KeyHost = runInNewContext(stripTypeScriptTypes(
     'class CommandSearchKeyHost {\n' + keyMethods + '\n}\nCommandSearchKeyHost'), {
     ...modeConstants,
@@ -20949,7 +20950,7 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     MAX_COMMAND_SEARCH_CHARS: 256,
     MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS: 512,
     KeyCode: { KEYCODE_ESCAPE: 1, KEYCODE_BACK: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_DPAD_UP: 4,
-      KEYCODE_ENTER: 5, KEYCODE_SPACE: 6 },
+      KEYCODE_ENTER: 5, KEYCODE_SPACE: 6, KEYCODE_TAB: KEYCODE_TAB },
     KeyType: { Down: 1, Up: 2 },
   });
   const keyHost = Object.assign(new KeyHost(), {
@@ -20995,17 +20996,28 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
       activate: () => {},
     }),
   });
-  const press = (type, keyCode, composing = false) => {
+  const press = (type, keyCode, composing = false, modifiers = {}) => {
     keyHost.commandSearchComposing = composing;
     keyHost.menuItems = menuRows;
     const before = focusedIds.length;
+    const modifierState = (keys) => {
+      for (const name of keys) {
+        if (name === 'Shift' && modifiers.shift === true) return true;
+        if (name === 'Ctrl' && modifiers.ctrl === true) return true;
+        if (name === 'Alt' && modifiers.alt === true) return true;
+        if (name === 'Meta' && modifiers.meta === true) return true;
+      }
+      return false;
+    };
     const result = keyHost.commandSearchKey({
-      type, keyCode, isComposing: composing, metaKey: 0,
+      type, keyCode, isComposing: composing, metaKey: modifiers.meta === true ? 1 : 0,
+      getModifierKeyState: modifierState,
       stopPropagation: () => {},
     });
     return { result, focused: focusedIds.slice(before) };
   };
-  const key = (type, keyCode, composing = false) => press(type, keyCode, composing).result;
+  const key = (type, keyCode, composing = false, modifiers = {}) =>
+    press(type, keyCode, composing, modifiers).result;
 
   assert.equal(key(1, 1), true, 'a non-composing Down Escape must be consumed by commandSearchKey');
   assert.deepEqual(closes, [1], 'a non-composing Down Escape must close the command menu exactly once');
@@ -21031,6 +21043,9 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   assert.equal(key(2, 1), false, 'KeyUp Escape must not trigger commandSearchKey');
   assert.equal(key(2, 3), false, 'KeyUp Down must not trigger commandSearchKey');
   assert.equal(key(2, 4), false, 'KeyUp Up must not trigger commandSearchKey');
+  assert.equal(key(2, KEYCODE_TAB), false, 'KeyUp Tab must not trigger commandSearchKey');
+  assert.equal(key(2, KEYCODE_TAB, false, { shift: true }), false,
+    'KeyUp Shift+Tab must not trigger commandSearchKey');
   assert.deepEqual(focusedIds, [keyHost.menuRowId('cmd:first'), keyHost.menuRowId('cmd:second')],
     'ordinary keys and KeyUp must never move menu focus');
 
@@ -21131,6 +21146,11 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   assert.equal(pendingMoveScripts.length, 1, 'a pending move must not send another moveSearch call');
   assert.equal(key(1, 5), true, 'Enter while a move is pending must stay consumed without executing');
   assert.equal(executions.length, execBeforeNew, 'Enter while a move is pending must never activate a row');
+  const pendingTab = press(1, KEYCODE_TAB);
+  assert.equal(pendingTab.result, true, 'Tab while a move is pending must stay consumed without executing');
+  assert.deepEqual(pendingTab.focused, [], 'Tab while a move is pending must not move focus');
+  assert.equal(pendingMoveScripts.length, 1, 'Tab while a move is pending must not call moveSearch');
+  assert.equal(executions.length, execBeforeNew, 'Tab while a move is pending must never activate a row');
   pendingMoveCallbacks[0].resolve('true');
   assert.equal(keyHost.commandSearchMovePending, true,
     'a successful moveSearch must keep move pending until an authoritative snapshot ack');
@@ -21141,6 +21161,12 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   assert.deepEqual(executions.slice(execBeforeNew), [],
     'Enter after an unacked successful move must not activate a row');
   assert.equal(focusedIds.length, focusBeforeNew, 'Enter on the search input must not move row focus');
+  const tabAfterMove = press(1, KEYCODE_TAB);
+  assert.equal(tabAfterMove.result, true, 'Tab after an unacked move must stay consumed without executing');
+  assert.deepEqual(tabAfterMove.focused, [], 'Tab after an unacked move must not move focus');
+  assert.equal(pendingMoveScripts.length, 1, 'Tab after an unacked move must not call moveSearch');
+  assert.deepEqual(executions.slice(execBeforeNew), [],
+    'Tab after an unacked successful move must not activate a row');
 
   // 重置 / 后续请求后，旧回调不得清 pending、置 ack 或触发刷新；失败仍清 pending。
   const settleReset = () => {
@@ -21198,15 +21224,60 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   assert.deepEqual(executions.slice(execBeforeNew), ['opt:v3:1'],
     'Enter after move pending clears must activate the current activeRowId row, not another row');
   assert.equal(focusedIds.length, focusBeforeNew, 'Enter on the search input must not move row focus');
+  const tabExecBefore = executions.length;
+  const tabPick = press(1, KEYCODE_TAB);
+  assert.equal(tabPick.result, true, 'Tab with an active row must be consumed by commandSearchKey');
+  assert.deepEqual(tabPick.focused, [], 'Tab with an active row must keep focus on the search input');
+  assert.deepEqual(executions.slice(tabExecBefore), ['opt:v3:1'],
+    'Tab with an active row must activate the current activeRowId row');
+  assert.equal(focusedIds.length, focusBeforeNew, 'Tab with an active row must not move row focus');
+  const shiftTabCloses = closes.length;
+  const shiftTab = press(1, KEYCODE_TAB, false, { shift: true });
+  assert.equal(shiftTab.result, true, 'Shift+Tab must be consumed by commandSearchKey');
+  assert.deepEqual(shiftTab.focused, [], 'Shift+Tab must not move focus');
+  assert.equal(closes.length, shiftTabCloses + 1,
+    'Shift+Tab must close the command menu exactly once');
+  assert.equal(executions.length, tabExecBefore + 1, 'Shift+Tab must never activate a row');
+  const combinedTabStart = {
+    closes: closes.length, executions: executions.length, scripts: pendingMoveScripts.length,
+  };
+  for (const [label, modifiers] of [
+    ['Ctrl+Tab', { ctrl: true }],
+    ['Alt+Tab', { alt: true }],
+    ['Meta+Tab', { meta: true }],
+  ]) {
+    const combined = press(1, KEYCODE_TAB, false, modifiers);
+    assert.equal(combined.result, false, label + ' must pass through commandSearchKey');
+    assert.deepEqual(combined.focused, [], label + ' must not move focus');
+  }
+  assert.equal(closes.length, combinedTabStart.closes,
+    'Ctrl/Alt/Meta+Tab must never close the command menu');
+  assert.equal(executions.length, combinedTabStart.executions,
+    'Ctrl/Alt/Meta+Tab must never activate a row');
+  assert.equal(pendingMoveScripts.length, combinedTabStart.scripts,
+    'Ctrl/Alt/Meta+Tab must never call moveSearch');
   const composingEnterBefore = executions.length;
   assert.equal(key(1, 5, true), false, 'composing Enter must pass through commandSearchKey');
   assert.equal(executions.length, composingEnterBefore, 'composing Enter must not execute a row');
+  assert.equal(key(1, KEYCODE_TAB, true), false, 'composing Tab must pass through commandSearchKey');
+  assert.equal(key(1, KEYCODE_TAB, true, { shift: true }), false,
+    'composing Shift+Tab must pass through commandSearchKey');
+  assert.equal(executions.length, composingEnterBefore, 'composing Tab must not execute a row');
+  assert.equal(closes.length, combinedTabStart.closes,
+    'composing Shift+Tab must not close the command menu');
   searchSynced = false;
   assert.equal(key(1, 5), false, 'Enter while query sync is pending must pass through commandSearchKey');
   assert.equal(executions.length, composingEnterBefore, 'unsynced Enter must not execute a row');
+  assert.equal(key(1, KEYCODE_TAB), false, 'Tab while query sync is pending must pass through commandSearchKey');
+  assert.equal(executions.length, composingEnterBefore, 'unsynced Tab must not execute a row');
   searchSynced = true;
 
   menuRows = [row('popup:noResults', true)];
+  const emptyTab = press(1, KEYCODE_TAB);
+  assert.equal(emptyTab.result, false, 'Tab with an empty result must pass through commandSearchKey');
+  assert.deepEqual(emptyTab.focused, [], 'Tab with an empty result must not move focus');
+  assert.equal(executions.length, composingEnterBefore, 'an empty result must not execute on Tab');
+  assert.equal(pendingMoveScripts.length, 4, 'an empty result must not call moveSearch on Tab');
   const emptyBridgeDown = press(1, 3);
   assert.equal(emptyBridgeDown.result, true,
     'an empty result on a new bridge must be consumed without moving');
@@ -21231,6 +21302,13 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   keyHost.commandSearchMovePending = false;
   keyHost.commandSearchActiveRowId = '';
   menuRows = [row('cmd:legacy')];
+  const legacyExecBefore = executions.length;
+  const legacyTab = press(1, KEYCODE_TAB);
+  assert.equal(legacyTab.result, false,
+    'Tab on a legacy bridge without an active row must pass through commandSearchKey');
+  assert.deepEqual(legacyTab.focused, [], 'a legacy bridge Tab must not move focus');
+  assert.equal(executions.length, legacyExecBefore, 'a legacy bridge Tab must never activate a row');
+  assert.equal(pendingMoveScripts.length, 4, 'a legacy bridge Tab must not call moveSearch');
   const legacyDown = press(1, 3);
   assert.equal(legacyDown.result, true, 'a legacy bridge Down must still be consumed');
   assert.deepEqual(legacyDown.focused, [keyHost.menuRowId('cmd:legacy')],

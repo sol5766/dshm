@@ -9806,7 +9806,11 @@ export struct DesktopNativePluginSurface {
     return true;
   }
 
-  /** 搜索框物理键：非组字 Esc 关闭；↑↓ 新桥走 moveSearch、旧桥回退 R155 行焦点；Enter 复用 activateMenuRow。 */
+  /**
+   * 搜索框物理键：非组字 Esc 关闭；↑↓ 新桥走 moveSearch、旧桥回退 R155 行焦点；
+   * 普通 Tab 与 Enter 一样接受当前 active，Shift+Tab 等同 Esc。
+   * 空结果 / 未同步 / 移动在途时不确认旧行：未同步时放行，移动在途时只消费按键。
+   */
   private commandSearchKey(event: KeyEvent): boolean {
     if (this.commandSearchComposing || event.type !== KeyType.Down) {
       return false;
@@ -9848,7 +9852,19 @@ export struct DesktopNativePluginSurface {
       event.stopPropagation();
       return true;
     }
-    if (key === KeyCode.KEYCODE_ENTER || key === KeyCode.KEYCODE_NUMPAD_ENTER) {
+    if (key === KeyCode.KEYCODE_TAB) {
+      if (event.metaKey === 1 || event.getModifierKeyState?.(['Ctrl']) === true ||
+        event.getModifierKeyState?.(['Alt']) === true) {
+        return false;
+      }
+      if (event.getModifierKeyState?.(['Shift']) === true) {
+        this.onClose();
+        event.stopPropagation();
+        return true;
+      }
+    }
+    if (key === KeyCode.KEYCODE_ENTER || key === KeyCode.KEYCODE_NUMPAD_ENTER ||
+      key === KeyCode.KEYCODE_TAB) {
       if (!this.commandMenuSearchSynced()) {
         return false;
       }

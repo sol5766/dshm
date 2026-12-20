@@ -675,3 +675,10 @@
 - surface 使用已绑定的 controller，移除跨 popup 缓存；保留缺失能力或异常时的 fail-closed。既有 lite entry 集合与完整文档加载次序保持不变。
 - 已重打唯一核心 SHA-256 `364492efe42320d773b2001e5b0eec6dd4c7e7a9fd0dd287a9fc6295e3ba56b8`，资源同步、三端签名 HSP 核心一致；phone/default/tablet 调试构建通过，HAP 设备类型分别为 phone/2in1/tablet。
 - 已完成完整本机回放 762 项：703 通过、59 失败，与 R156 初跑 72 红逐项比较，剩余 59 项均复现且退出码不变、无新增失败；R156 有 5 个后来已修复的夹具/锚点，本轮新增解除 8 个失败（两套真实 lite 图与两个销毁期门禁的主跑/自测）。保留未做真机与调试包结果，不记为全绿。证据在 `dist/acceptance/20261221-r157/` 的 comparison-r156.json、full-gates.json 和 core-command-filter-proof.log。
+
+## R158 原版命令选择器 Tab 行为（2026-12-21）
+
+- 命令搜索框新增 Tab 键路径。无修饰 Tab 复用现有 Enter 路径选择当前可用高亮项；空态或查询未同步时放行；方向键状态待同步时只吃键不执行；Shift+Tab 走现有 Esc 关闭；Ctrl/Alt/Meta+Tab 与 IME 期间保持原行为。
+- ArkTS 无错误，`native-plugin-surface` 主跑与自测均退出 0；没有新增真机键盘证据，关闭后的 composer 回焦仍待处理。
+- 远程目录只读审计确认本机无现成 browse 授权入口，现有远端外部原版页与原生 RPC 路径仍不同，离线夹具缺真实鉴权栈；不更改授权或统计，172/174 不变。
+- 构建结果已确认：default 和 tablet 调试构建通过，签名 HAP manifest 设备类型分别为 2in1、tablet，平板使用 entry 原生工作台。证据在 `dist/acceptance/20261221-r158/`。
