@@ -1433,6 +1433,17 @@ export struct DesktopPluginsPane {
     return { scope: this.settingsDetail, epoch: this.itemContributionEpoch };
   }
 
+  /** item 设置详情当前是否真正可见：与 build 中 BasicSettingsDetail 的挂载条件一致。 */
+  private itemDetailVisible(scope: string): boolean {
+    return this.active && scope.length > 0 && this.settingsDetail === scope && this.detailName === '' &&
+      this.canManageCatalog();
+  }
+
+  /** bundle 详情概览当前是否真正可见：同一详情已打开且未进入组件配置子页。 */
+  private bundleDetailVisible(bundle: string): boolean {
+    return this.active && bundle.length > 0 && this.detailName === bundle && !this.componentDetail;
+  }
+
   /**
    * 探针回报：按原始请求的 scope / epoch 校验，过期报告一律丢弃。
    *
@@ -3539,10 +3550,10 @@ export struct DesktopPluginsPane {
 
   @Builder
   private CardTag(label: Resource, color: Resource, info: boolean) {
-    // WebUI `Tag`（`Tag.module.css:5-43`）：药丸 + 18 高 + 左右 7 + 11/17/500；
+    // WebUI `Tag`（`Tag.module.css:5-43`）+ 标题行 `.statusTag`（`PluginManagerPage.module.css:399-404`：10/18、18 高、左右 7）；
     // info 档底为 state-business-primary 10% tint，neutral 档为 bg-module-platform。
     // 缺失/未安装调用点按 WebUI 默认 Tag tone=outline：透明底 + l4 描边 + tertiary。
-    Text(label).fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
+    Text(label).fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE)
       .fontWeight(FontWeight.Medium).fontColor(info ? color : $r('sys.color.font_tertiary'))
       .height(18).padding({ left: 7, right: 7 })
       .borderRadius(Radius.PILL)
@@ -3626,17 +3637,17 @@ export struct DesktopPluginsPane {
   private BundleDiagnostics(row: DesktopPluginRow) {
     if (row.metadataError !== undefined) {
       Text($r('app.string.desktop_plugin_bundle_error_metadata', row.metadataError))
-        .key('desktopPluginBundleMetadataError').width('100%').fontSize(Fs.COMPACT)
+        .key('desktopPluginBundleMetadataError').width('100%').fontSize(Fs.CAPTION).lineHeight(18)
         .fontColor($r('app.color.desktop_state_error_primary')).copyOption(CopyOptions.LocalDevice)
     }
     if (row.hasError) {
       if (row.errorCompatibility !== undefined) {
         Text($r('app.string.desktop_plugin_bundle_reason_label')).key('desktopPluginBundleHostError')
-          .width('100%').fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
+          .width('100%').fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_state_error_primary'))
         DesktopPluginCompatibilityNotice({ problem: row.errorCompatibility })
       } else {
         Text($r('app.string.desktop_plugin_bundle_error_reason', this.bundleErrorReason(row)))
-          .key('desktopPluginBundleHostError').width('100%').fontSize(Fs.COMPACT)
+          .key('desktopPluginBundleHostError').width('100%').fontSize(Fs.CAPTION).lineHeight(18)
           .fontColor($r('app.color.desktop_state_error_primary')).copyOption(CopyOptions.LocalDevice)
       }
     }
@@ -3779,7 +3790,7 @@ export struct DesktopPluginsPane {
                     $r('app.string.desktop_plugin_list_not_installed'), $r('sys.color.font_secondary'), false)
                 }
                 if (this.hasAvailableUpdate(row)) {
-                  Text($r('app.string.desktop_plugin_updates_badge')).fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
+                  Text($r('app.string.desktop_plugin_updates_badge')).fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE)
                     .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_state_business_primary')).height(18)
                     .padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
                     .backgroundColor($r('app.color.desktop_state_business_background'))
@@ -5048,6 +5059,7 @@ export struct DesktopPluginsPane {
               pluginEpoch: this.slotPluginEpoch,
               compact: this.paneWidth < 640,
               slotEnabled: this.hasThirdPartyBundles(),
+              slotVisible: this.itemDetailVisible(request.scope),
               optional: true,
               probeOnly: true,
               fallbackOnEmpty: true,
@@ -5490,9 +5502,9 @@ export struct DesktopPluginsPane {
               .flexShrink(0)
           }
           if (row.beta) {
-            // WebUI `PluginManagerPage.tsx:881`：详情标题行 `Tag tone="info"`（11/17/500、18 高、左右 7、10% tint）。
+            // WebUI `PluginManagerPage.tsx:881`：详情标题行 `Tag className={css.statusTag} tone="info"`（10/18、18 高、左右 7、10% tint）。
             Text($r('app.string.desktop_plugin_list_experimental_tag')).key('desktopPluginDetailBeta')
-              .fontSize(Fs.MICRO).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: WebUI Tag 11/17
+              .fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.desktop_state_business_primary'))
               .backgroundColor($r('app.color.desktop_state_business_background'))
               .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
@@ -5500,15 +5512,15 @@ export struct DesktopPluginsPane {
           this.BundleStatus(row, true)
           if (row.availability === 'missing') {
             Text(row.installed ? $r('app.string.desktop_plugin_list_missing_files') : $r('app.string.desktop_plugin_list_not_installed'))
-              .key('desktopPluginDetailMissing').fontSize(Fs.MICRO).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: WebUI Tag 11/17
+              .key('desktopPluginDetailMissing').fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_tertiary')).backgroundColor(Color.Transparent)
               .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
               .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
           }
           if (this.hasAvailableUpdate(row)) {
-            // WebUI `PluginManagerPage.tsx:884`：`Tag tone="info"`。
+            // WebUI `PluginManagerPage.tsx:884`：`Tag className={css.statusTag} tone="info"`（10/18、18 高、左右 7）。
             Text($r('app.string.desktop_plugin_updates_badge')).key('desktopPluginDetailAvailableUpdate')
-              .fontSize(Fs.MICRO).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: WebUI Tag 11/17
+              .fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.desktop_state_business_primary'))
               .backgroundColor($r('app.color.desktop_state_business_background'))
               .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
@@ -5536,7 +5548,7 @@ export struct DesktopPluginsPane {
       if (row !== undefined && row.readOnly) {
         // WebUI `PluginManagerPage.tsx:892`：readOnlyReason 以 `role="status"` 常驻描述下方。
         Text(this.bundleReadOnlyLabel(row.readOnlyReason)).key('desktopPluginDetailReadOnly-' + row.id)
-          .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_state_error_primary'))
           .width('100%').margin({ top: 8 })
           .accessibilityText(this.bundleReadOnlyLabel(row.readOnlyReason))
       }
@@ -5577,6 +5589,7 @@ export struct DesktopPluginsPane {
             pluginEpoch: this.slotPluginEpoch,
             compact: this.paneWidth < 640,
             slotEnabled: this.hasThirdPartyBundles(),
+            slotVisible: this.bundleDetailVisible(request.scope),
             probeOnly: true,
             fallbackOnEmpty: true,
             onContributionProbe: (occupied: boolean): void => {
@@ -6889,14 +6902,15 @@ export struct DesktopPluginsPane {
   private DetailPageHeader() {
     Row({ space: 10 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Row({ space: 4 }) {
-          // WebUI `.crumb`：常态 label-tertiary，hover 切 label-primary（图标与文字同色）。
+        Row({ space: 6 }) {
+          // WebUI `.crumb`：width gap 6、字号 12.5，常态 label-tertiary，hover 切 label-primary（图标与文字同色）。
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(13).height(13).rotate({ angle: 90 })
             .colorFilter(this.primaryHover === 'detailBack' ?
               $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
           Text(this.moreOpen ? $r('app.string.desktop_plugin_list_experimental') : $r('app.string.desktop_plugin_detail_crumb'))
-            .fontSize(Fs.COMPACT)
+            .fontSize(12.5)
+            // token-exempt: WebUI .crumb 12.5
             .fontColor(this.primaryHover === 'detailBack' ?
               $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
         }

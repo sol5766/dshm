@@ -106,8 +106,10 @@ export function judge(t) {
         '✗ pane：item 详情探针确认有贡献后仍常驻（缺少 !itemHasContribution 卸载条件；旧实现 5 条 WebView）');
       need(countOf(basic, 'probeOnly: true') === 1,
         '✗ pane：BasicSettingsDetail 的 probeOnly 探针数量异常');
-      need(basic.includes('slotEnabled: this.hasThirdPartyBundles(),\n              optional: true,\n              probeOnly: true,'),
-        '✗ pane：item 探针未按 hasThirdPartyBundles 收起（无第三方包仍挂隐藏 WebView）');
+      need(basic.includes('slotEnabled: this.hasThirdPartyBundles(),\n              slotVisible: this.itemDetailVisible(request.scope),\n              optional: true,\n              probeOnly: true,'),
+        '✗ pane：item 探针未按 hasThirdPartyBundles 收起 / 未按当前 scope 可见性接线（无第三方包仍挂隐藏 WebView）');
+      need(basic.includes('slotVisible: this.itemDetailVisible(request.scope),'),
+        '✗ pane：item 探针 slotVisible 未按当前请求 scope 接线');
       need(basic.includes('this.acceptItemContribution(request.scope, request.epoch, occupied)'),
         '✗ pane：item 探针回调丢失原始 scope/epoch');
     }
@@ -122,6 +124,8 @@ export function judge(t) {
         '✗ pane：bundle 合并探针目标未钉到 bundle:<包名>');
       need(probe.includes('slotEnabled: this.hasThirdPartyBundles(),'),
         '✗ pane：bundle 合并探针未按 hasThirdPartyBundles 收起');
+      need(probe.includes('slotVisible: this.bundleDetailVisible(request.scope),'),
+        '✗ pane：bundle 合并探针 slotVisible 未按当前请求 scope 接线');
       need(probe.includes('this.acceptBundleContribution(request.scope, request.epoch, occupied)'),
         '✗ pane：bundle 合并探针回调丢失原始 scope/epoch');
       need(probe.includes("accessibilityLevel('no-hide-descendants').focusable(false)"),
@@ -302,9 +306,31 @@ function main() {
 
     const itemProbeNoGate = clone();
     itemProbeNoGate.pane = itemProbeNoGate.pane.replace(
-      'slotEnabled: this.hasThirdPartyBundles(),\n              optional: true,\n              probeOnly: true,',
-      'optional: true,\n              probeOnly: true,');
+      'slotEnabled: this.hasThirdPartyBundles(),\n              slotVisible: this.itemDetailVisible(request.scope),\n              optional: true,\n              probeOnly: true,',
+      'slotVisible: this.itemDetailVisible(request.scope),\n              optional: true,\n              probeOnly: true,');
     expectFail('旧 WebView：item 探针未按第三方包收起', itemProbeNoGate);
+
+    const itemProbeNoVisible = clone();
+    itemProbeNoVisible.pane = itemProbeNoVisible.pane.replace(
+      '              slotVisible: this.itemDetailVisible(request.scope),\n', '');
+    expectFail('item 探针缺少当前 scope 可见性接线', itemProbeNoVisible);
+
+    const itemProbeWrongScope = clone();
+    itemProbeWrongScope.pane = itemProbeWrongScope.pane.replace(
+      'slotVisible: this.itemDetailVisible(request.scope),',
+      'slotVisible: this.itemDetailVisible(this.settingsDetail),');
+    expectFail('item 探针可见性未钉到请求 scope', itemProbeWrongScope);
+
+    const bundleProbeNoVisible = clone();
+    bundleProbeNoVisible.pane = bundleProbeNoVisible.pane.replace(
+      '            slotVisible: this.bundleDetailVisible(request.scope),\n', '');
+    expectFail('bundle 探针缺少当前 scope 可见性接线', bundleProbeNoVisible);
+
+    const bundleProbeWrongScope = clone();
+    bundleProbeWrongScope.pane = bundleProbeWrongScope.pane.replace(
+      'slotVisible: this.bundleDetailVisible(request.scope),',
+      'slotVisible: this.bundleDetailVisible(this.detailName),');
+    expectFail('bundle 探针可见性未钉到请求 scope', bundleProbeWrongScope);
 
     // 旧无播报 / 重复
     const noWatch = clone();

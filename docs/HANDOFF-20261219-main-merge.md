@@ -539,3 +539,9 @@
 
 - 启用包装入行开关，缺entryId、无live、只读、歧义时禁用且配置入口独立，防迟到结果错行，索引替代逐行搜索。详情操作28高、卸载描边和悬停、返回悬停及组件描述样式，保留沉浸光感。包详情单轮探针复用DOM查询、同目标清空过期行、row探测plugins.row.config。
 - dist/acceptance/20261220-r136/route.log 246项、rows.json 离线Edge合成DOM 9例、default/tablet debug、插件管理自检通过。QA平板覆盖安装，语音输入停用包详情与返回悬停查看（rest-crop.png、hover-crop.png），未操作开关、未实测第三方插件及卸载按钮或深色，172/174未变，跳过物理旋转和PC发布Profile。
+
+## R137 详情样式与空探针恢复（2026-12-20）
+
+- 调整状态标签、只读和错误提示、返回文字、组件标题计数、筛选框和行开关样式。空探针在收起后隐藏恢复可见时重新探测，不新增定时器。持续可见期间超宽限晚注册仍可能漏掉。
+- default、tablet debug 构建通过，R20、R23 自检通过。QA 平板语音输入停用详情核对了标题计数和返回查看，证据在 dist/acceptance/20261220-r137/rest-crop.png。未切换插件，未实测真实插件或筛选框、深色。
+- directory.browser.web 仍需真实 owner 回调，app-cast 仍缺真实帧传递，172/174 未变。跳过物理旋转和 PC 发布 Profile。

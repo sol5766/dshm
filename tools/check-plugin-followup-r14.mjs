@@ -89,7 +89,10 @@ export function verifyAll(s) {
     has(s.pane, "this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };") &&
     has(s.entrySwitch, "if (this.inFlight || this.busy || this.lockedReason !== '' || !this.togglable || enabled === this.hostEnabled) {") &&
     has(s.entrySwitch, ".enabled(this.togglable && this.lockedReason === '')") &&
-    has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.6 : 1)') &&
+    has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.5 : 1)') &&
+    !has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.6 : 1)') &&
+    has(s.entrySwitch, '.width(36).height(20)') &&
+    has(s.entrySwitch, '.switchStyle(desktopGeneralSwitchStyle(this.checked))') &&
     !has(s.entrySwitch, '.enabled(this.togglable && !this.busy)'));
 
   // ---------- R13-PL-02 维护 operation-error 回退 ----------
@@ -283,7 +286,10 @@ function selfTest() {
   const rep = (s, key, from, to) => { s[key] = s[key].replace(from, to); };
   const mutations = [
     ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.enabled(this.togglable && this.lockedReason === \'\')', '.enabled(this.togglable)')],
-    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.opacity(this.busy || this.inFlight ? 0.6 : 1)', '.opacity(1)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.opacity(this.busy || this.inFlight ? 0.5 : 1)', '.opacity(1)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.opacity(this.busy || this.inFlight ? 0.5 : 1)', '.opacity(this.busy || this.inFlight ? 0.6 : 1)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.width(36).height(20)', '.width(40).height(22)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.switchStyle(desktopGeneralSwitchStyle(this.checked))', '')],
     ['PL01-entry-switch', (s) => rep(s, 'pane', 'showToggle: bundle.enabled,', "showToggle: bundle.enabled && entryId.length > 0 && live !== undefined,")],
     ['PL01-entry-switch', (s) => rep(s, 'pane', '!ambiguous && ', '')],
     ['PL01-entry-switch', (s) => rep(s, 'pane', '!ambiguous && !readOnly && ', '!ambiguous && ')],

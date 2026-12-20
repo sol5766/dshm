@@ -262,6 +262,7 @@ export struct DesktopPluginBundleComponents {
   onToggle: (entryId: string, enabled: boolean) => Promise<boolean | undefined> =
     (_entryId: string, _enabled: boolean): Promise<boolean | undefined> => Promise.resolve(undefined);
   @State private query: string = '';
+  @State private searchFocused: boolean = false;
   @State private shownRows: DesktopPluginComponentView[] = [];
   @State private searchPending: boolean = false;
   @State private searchFailed: boolean = false;
@@ -387,32 +388,50 @@ export struct DesktopPluginBundleComponents {
   }
 
   build() {
-    Column({ space: 8 }) {
-      Row({ space: 8 }) {
-        Text($r('app.string.desktop_plugin_component_search_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
+    // WebUI `PluginManagerPage.tsx:302-382` + `PluginManagerPage.module.css:1611-1801`：
+    // `.detailSection` gap 12；`.sectionHead` gap 10，标题 14/20/500，计数 12/18 secondary 紧随标题；
+    // `.status` 13/20 tertiary；`.partsFilter` 200 宽、32 高（Input 原子）；`.rows` 行间无 gap，行内 hairline 分隔。
+    Column() {
+      Row({ space: 10 }) {
+        Text($r('app.string.desktop_plugin_component_search_title')).fontSize(Fs.SECONDARY).lineHeight(20)
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary'))
         if (this.rows.length > 0) {
-          Text(this.partsSummary()).key('desktopPluginComponentCounts').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
-            .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.End)
+          Text(this.partsSummary()).key('desktopPluginComponentCounts').fontSize(Fs.CAPTION).lineHeight(18)
+            .fontColor($r('app.color.desktop_surface_label_secondary'))
         }
-      }.width('100%')
-      if (this.rows.length > 10 || this.query.length > 0) {
+      }.width('100%').alignItems(VerticalAlign.Center)
+      if (this.rows.length === 0) {
+        Text($r('app.string.desktop_plugin_component_search_empty')).fontSize(Fs.COMPACT).lineHeight(20)
+          .fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ top: 12 })
+      }
+      if (this.rows.length > 10) {
         TextInput({ text: this.query, placeholder: $r('app.string.desktop_plugin_component_search_filter') })
-          .key('desktopPluginComponentsFilter').width('100%')
+          .key('desktopPluginComponentsFilter').width(200).height(32).padding({ left: 8, right: 8 })
+          .borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_layer1'))
+          .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary'))
+          .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
+          .border({ width: 0.5, color: this.searchFocused ? $r('app.color.desktop_state_business_primary') :
+            $r('app.color.desktop_hairline_l4') })
+          .margin({ top: 12 })
           .accessibilityText($r('app.string.desktop_plugin_component_search_filter'))
+          .onFocus((): void => { this.searchFocused = true; })
+          .onBlur((): void => { this.searchFocused = false; })
           .onChange((value: string): void => { this.queryChanged(value); })
       }
-      ForEach(this.shownRows, (row: DesktopPluginComponentView, index: number): void => {
-        this.ComponentRowItem(row.component.rowId, index === this.shownRows.length - 1)
-      }, (row: DesktopPluginComponentView): string => row.component.rowId)
-      if (this.rows.length === 0) {
-        Text($r('app.string.desktop_plugin_component_search_empty')).fontSize(Fs.COMPACT)
-          .fontColor($r('sys.color.font_secondary'))
-      } else if (this.searchFailed) {
-        Text($r('app.string.desktop_plugin_component_search_error')).fontSize(Fs.COMPACT)
-          .fontColor($r('sys.color.font_secondary'))
-      } else if (!this.searchPending && this.shownRows.length === 0) {
-        Text($r('app.string.desktop_plugin_component_search_no_matches')).key('desktopPluginComponentsNoMatches').fontSize(Fs.COMPACT)
-          .fontColor($r('sys.color.font_secondary'))
+      if (this.rows.length > 0 && this.searchFailed) {
+        Text($r('app.string.desktop_plugin_component_search_error')).fontSize(Fs.COMPACT).lineHeight(20)
+          .fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ top: 12 })
+      } else if (this.rows.length > 0 && !this.searchPending && this.shownRows.length === 0) {
+        Text($r('app.string.desktop_plugin_component_search_no_matches')).key('desktopPluginComponentsNoMatches')
+          .fontSize(Fs.COMPACT).lineHeight(20)
+          .fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ top: 12 })
+      }
+      if (this.shownRows.length > 0) {
+        Column() {
+          ForEach(this.shownRows, (row: DesktopPluginComponentView, index: number): void => {
+            this.ComponentRowItem(row.component.rowId, index === this.shownRows.length - 1)
+          }, (row: DesktopPluginComponentView): string => row.component.rowId)
+        }.width('100%').margin({ top: 12 })
       }
     }.key('desktopPluginBundleComponents').width('100%').alignItems(HorizontalAlign.Start)
   }

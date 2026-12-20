@@ -1,5 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { controlMaterial } from 'platform';
+import { desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
 
 export function desktopActivateOnEnter(event: KeyEvent, activate: () => void): boolean {
   const key = event.keyCode;
@@ -71,16 +72,20 @@ export struct DesktopPluginEntrySwitch {
   }
 
   build() {
-    Toggle({ type: ToggleType.Switch, isOn: $$this.checked }).systemMaterial(controlMaterial()).width(36).height(22)
+    // rc.4 `Switch.module.css`：36x20、thumb 16、圆角 10/8；未选中轨道 `border-l3`（desktop_hairline_l3），
+    // 选中轨道 `brand-primary`（desktop_action_fill）；thumb 选中 `label-primary-foreground`、未选中 `switch-thumb`。
+    Toggle({ type: ToggleType.Switch, isOn: $$this.checked }).systemMaterial(controlMaterial()).width(36).height(20)
+      .selectedColor($r('app.color.desktop_action_fill'))
+      .switchStyle(desktopGeneralSwitchStyle(this.checked))
       .key(this.controlId)
       .id(this.controlId)
       // WebUI `PluginManagerPage.tsx:254-272` `RowSwitch`：label = `partToggle`「启用组件 {name}」，
       // disabled = busy || locked，锁定原因写在 title。锁定条目保持可见但禁用；
-      // busy/inFlight 仅以 opacity + submit 守卫表达（不切 enabled，避免读屏/键盘焦点丢失）。
+      // `Switch.module.css` `.switch:disabled{cursor:default;opacity:0.5}`：上游 busy 即 disabled，这里保留不切 enabled。
       .accessibilityText($r('app.string.desktop_plugin_component_toggle', this.title))
       .accessibilityDescription(this.lockedReason)
       .enabled(this.togglable && this.lockedReason === '')
-      .opacity(this.busy || this.inFlight ? 0.6 : 1)
+      .opacity(this.busy || this.inFlight ? 0.5 : 1)
       .onChange((enabled: boolean): void => { this.submit(enabled); })
       .onKeyEvent((event: KeyEvent): boolean =>
         desktopActivateOnEnter(event, (): void => { this.submit(!this.hostEnabled); }))

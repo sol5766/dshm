@@ -160,6 +160,21 @@ export function judge(t) {
     need(clearFn !== undefined && clearFn.includes('this.probeSettleTimer !== -1') &&
       clearFn.includes('clearTimeout(this.probeSettleTimer);'),
       '✗ slot：clearTimeout 未清理 empty 宽限定时器（卸载 / 重载后可能迟到收起新探针）');
+
+    // R41-2：隐藏保活停表；从隐藏恢复可见时，已收起的探针仅在真实隐藏→可见时经 requestChanged 重启一轮。
+    const visibleChanged = slice(slot, 'private slotVisibleChanged(): void {', ['@Builder\n  noFallback()']);
+    need(visibleChanged !== undefined, '✗ slot：缺少 slotVisibleChanged()（隐藏 / 恢复路径丢失）');
+    if (visibleChanged !== undefined) {
+      need(visibleChanged.includes('if (!this.slotVisible) {\n      this.slotWasHidden = true;\n      this.clearTimeout();\n      return;\n    }'),
+        '✗ slot：隐藏时未记录隐藏前态 / 停超时表（恢复可见无法区分首次进入与隐藏→可见，已收起探针不重探或超时表泄漏）');
+      need(visibleChanged.includes('const resumedFromHidden: boolean = this.slotWasHidden;') &&
+        visibleChanged.includes('this.slotWasHidden = false;'),
+        '✗ slot：恢复可见未取用并复位 slotWasHidden（隐藏→可见判定失效）');
+      need(visibleChanged.includes('if (resumedFromHidden && this.probeOnly && this.probeSettled() && this.lifecycleActive &&\n      this.mountConditionsMet()) {\n      this.requestChanged();\n      return;\n    }'),
+        '✗ slot：隐藏→可见恢复已收起探针未走 requestChanged 重启（恢复后已收起探针不再重探）');
+      need(visibleChanged.includes('if (this.slotHeight === 0 && this.error.length === 0 && !this.probeSettled()) {\n      this.armTimeout();\n    }'),
+        '✗ slot：恢复可见未对未收起探针重新武装超时（恢复后可能丢失超时兜底）');
+    }
   }
 
   // ── 2. 宿主快照：probeOnly 的 empty 必须通知槽位；pending / detail-missing 保持软态 ──
@@ -197,11 +212,12 @@ export function judge(t) {
     need(helper !== undefined && helper.includes('!row.official && row.enabled') &&
       helper.includes("row.availability !== 'missing'"),
       '✗ pane：R23-1 hasThirdPartyBundles 收紧回退（停用 / 缺失第三方仍触发空探针）');
-    need(pane.includes('slotEnabled: this.hasThirdPartyBundles(),\n              optional: true,\n              probeOnly: true,'),
-      '✗ pane：item 探针未按 hasThirdPartyBundles 收起（零第三方仍挂隐藏 WebView）');
+    need(pane.includes('slotEnabled: this.hasThirdPartyBundles(),\n              slotVisible: this.itemDetailVisible(request.scope),\n              optional: true,\n              probeOnly: true,'),
+      '✗ pane：item 探针未按 hasThirdPartyBundles / slotVisible 收起（零第三方或不可见时仍挂隐藏 WebView）');
     need(pane.includes('slotEnabled: this.hasThirdPartyBundles(),') &&
+      pane.includes('slotVisible: this.itemDetailVisible(request.scope),') &&
       pane.includes('probeOnly: true'),
-      '✗ pane：探针 / 贡献位缺少 slotEnabled 门控');
+      '✗ pane：探针 / 贡献位缺少 slotEnabled / slotVisible 门控');
     const invalidate = slice(pane, 'private invalidateContributionProbes(): void {', ['private syncSlotPluginEpoch()']);
     need(invalidate !== undefined && invalidate.includes('this.itemContributionEpoch += 1;') &&
       invalidate.includes('this.bundleContributionEpoch += 1;') &&
@@ -259,8 +275,8 @@ function main() {
     // 旧空探针不卸载：empty 后 1vp 探针仍挂载（R23 前 / R22-3 软态直耗 45s）
     const probeStays = clone();
     probeStays.slot = rep(probeStays.slot,
-      'this.launchUrl.length > 0 && this.error.length === 0 && !this.probeSettled();',
-      'this.launchUrl.length > 0 && this.error.length === 0;');
+      'return this.mountConditionsMet() && !this.probeSettled();',
+      'return this.mountConditionsMet();');
     expectFail('旧空探针不卸载：mounted() 未排除已收起探针', probeStays);
 
     const settledNever = clone();
@@ -384,9 +400,34 @@ function main() {
 
     const probeGateLost = clone();
     probeGateLost.pane = rep(probeGateLost.pane,
-      'slotEnabled: this.hasThirdPartyBundles(),\n              optional: true,\n              probeOnly: true,',
-      'optional: true,\n              probeOnly: true,');
+      'slotEnabled: this.hasThirdPartyBundles(),\n              slotVisible: this.itemDetailVisible(request.scope),\n              optional: true,\n              probeOnly: true,',
+      'slotVisible: this.itemDetailVisible(request.scope),\n              optional: true,\n              probeOnly: true,');
     expectFail('R20/R23-1 回退：item 探针无第三方仍挂隐藏 WebView', probeGateLost);
+
+    const probeVisibleLost = clone();
+    probeVisibleLost.pane = rep(probeVisibleLost.pane,
+      'slotEnabled: this.hasThirdPartyBundles(),\n              slotVisible: this.itemDetailVisible(request.scope),\n              optional: true,\n              probeOnly: true,',
+      'slotEnabled: this.hasThirdPartyBundles(),\n              optional: true,\n              probeOnly: true,');
+    expectFail('item 探针缺少 slotVisible 门控（隐藏保活 / 恢复已收起探针未按真实可见性判定）', probeVisibleLost);
+
+    // 隐藏保活 → 恢复可见：已收起探针仅真实隐藏→可见时重启一轮
+    const reviveLost = clone();
+    reviveLost.slot = rep(reviveLost.slot,
+      'if (resumedFromHidden && this.probeOnly && this.probeSettled() && this.lifecycleActive &&\n      this.mountConditionsMet()) {\n      this.requestChanged();\n      return;\n    }',
+      'if (resumedFromHidden && this.probeOnly && this.probeSettled() && this.lifecycleActive &&\n      this.mountConditionsMet()) {\n      return;\n    }');
+    expectFail('隐藏后恢复已收起探针未重探：resume 分支未走 requestChanged', reviveLost);
+
+    const hiddenFlagLost = clone();
+    hiddenFlagLost.slot = rep(hiddenFlagLost.slot,
+      '      this.slotWasHidden = true;\n      this.clearTimeout();\n      return;',
+      '      this.clearTimeout();\n      return;');
+    expectFail('隐藏后恢复已收起探针判定失效：隐藏时未记录 slotWasHidden', hiddenFlagLost);
+
+    const reviveEveryShow = clone();
+    reviveEveryShow.slot = rep(reviveEveryShow.slot,
+      'if (resumedFromHidden && this.probeOnly && this.probeSettled() && this.lifecycleActive &&',
+      'if (this.probeOnly && this.probeSettled() && this.lifecycleActive &&');
+    expectFail('隐藏后恢复逻辑退化：未限定仅隐藏→可见时重启已收起探针', reviveEveryShow);
 
     const heartbeatLost = clone();
     heartbeatLost.surface = rep(heartbeatLost.surface,

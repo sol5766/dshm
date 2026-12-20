@@ -295,6 +295,7 @@ export struct DesktopPluginManagerSlot {
   private timeoutTimer: number = -1;
   private probeSettleTimer: number = -1;
   private lifecycleActive: boolean = false;
+  private slotWasHidden: boolean = false;
 
   aboutToAppear(): void {
     this.lifecycleActive = true;
@@ -314,7 +315,17 @@ export struct DesktopPluginManagerSlot {
   /** R41-2：隐藏保活（停表）→ 清超时表；恢复可见且仍在探测 → 重新武装超时。 */
   private slotVisibleChanged(): void {
     if (!this.slotVisible) {
+      this.slotWasHidden = true;
       this.clearTimeout();
+      return;
+    }
+    const resumedFromHidden: boolean = this.slotWasHidden;
+    this.slotWasHidden = false;
+    // 已因空态收起的探针仅在真实隐藏→可见时重启一轮（同一可见段不重复重挂）；
+    // 复用请求重置逻辑推进 epoch，旧 epoch 回调由 slotCallbackCurrent 拒绝，仍受 1.8s / 15s 上限约束。
+    if (resumedFromHidden && this.probeOnly && this.probeSettled() && this.lifecycleActive &&
+      this.mountConditionsMet()) {
+      this.requestChanged();
       return;
     }
     if (this.slotHeight === 0 && this.error.length === 0 && !this.probeSettled()) {
@@ -437,11 +448,16 @@ export struct DesktopPluginManagerSlot {
     this.probeSettleTimer = timer;
   }
 
-  /** 槽位 / 目标 / 地址都合法且探针未静默收起才挂原版页；否则整层退兜底。 */
-  private mounted(): boolean {
+  /** 除探针收起态外的挂载条件（供 mounted 与空探针恢复重探共用）。 */
+  private mountConditionsMet(): boolean {
     return this.slotEnabled && desktopPluginManagerSlotKnown(this.slot) &&
       this.target.length > 0 && desktopPluginManagerSlotTarget(this.slot, this.target) === this.target &&
-      this.launchUrl.length > 0 && this.error.length === 0 && !this.probeSettled();
+      this.launchUrl.length > 0 && this.error.length === 0;
+  }
+
+  /** 槽位 / 目标 / 地址都合法且探针未静默收起才挂原版页；否则整层退兜底。 */
+  private mounted(): boolean {
+    return this.mountConditionsMet() && !this.probeSettled();
   }
 
   private acceptHeight(value: number): void {

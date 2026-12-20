@@ -11,6 +11,7 @@
 //   dsh-client-ui-settings-models/src/client/ModelsSection.module.css:1181-1186（模型发现错误）
 //   dsh-client-ui-plan/src/client/PlanModeControl.module.css:78-82
 //   dsh-client-ui-plugin-manager/src/client/PluginManagerPage.module.css:764-768,1156-1160,1791-1799,1958-1959
+//   dsh-client-ui-plugin-manager/src/client/PluginManagerPage.tsx:892（详情只读原因 .reason 取 state-error-primary）
 //   dsh-client-ui-plugin-market/src/client/DiscoverSection.module.css:70-75,394-398
 //   dsh-client-ui-primitives/src/client/settings-form/fields.module.css:141-145 & SettingsForm.module.css:23-30
 //   dsh-client-ui-action-cards/src/client/SettingsRow.tsx:51（个性化推荐保存失败继承 label-primary）
@@ -75,7 +76,7 @@ const MIGRATED = {
   planChip: 1,
   pluginBundle: 4,
   pluginSettings: 4,
-  pluginsPane: 22,
+  pluginsPane: 23, // 原 22 + 详情只读原因行（PluginManagerPage.tsx:892 .reason）
   schedulePane: 2,
   sessionArchive: 2,
   timelinePane: 3, // 原错误行 1 + R9 层级色 error 档 1 + R9 P0 优先级 1
