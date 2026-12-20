@@ -28,8 +28,10 @@
  * 退出码：0 通过；1 判定失败；2 --self-test 有变异体没生效/没判红。
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -39,6 +41,7 @@ export const FILES = {
   documentMarkdown: 'entry/src/main/ets/desktop/DesktopDocumentMarkdown.ets',
   delimitedPreview: 'entry/src/main/ets/desktop/DesktopDelimitedPreview.ets',
   fileCodePreview: 'entry/src/main/ets/desktop/DesktopFileCodePreview.ets',
+  fileCodePreviewModel: 'entry/src/main/ets/desktop/DesktopFileCodePreviewModel.ets',
   baseColor: 'entry/src/main/resources/base/element/color.json',
   darkColor: 'entry/src/main/resources/dark/element/color.json',
 };
@@ -82,6 +85,77 @@ function colorMap(text, problems, label) {
   return map;
 }
 
+function judgeCodeFindModel(modelSource, problems) {
+  if (!modelSource) {
+    problems.push('✗ 缺少 ' + FILES.fileCodePreviewModel);
+    return;
+  }
+  let find;
+  try {
+    const cleaned = modelSource.replace(/^export\s+/gm, '');
+    const js = stripTypeScriptTypes(cleaned, { mode: 'strip' });
+    const api = runInNewContext(
+      js + '\n;({ desktopFileCodeFind: typeof desktopFileCodeFind === "function" ? desktopFileCodeFind : undefined })',
+      {}, { timeout: 1000 });
+    find = api?.desktopFileCodeFind;
+  } catch (err) {
+    problems.push(`✗ desktopFileCodeFind 模型 VM 执行失败：${err.message}`);
+    return;
+  }
+  if (typeof find !== 'function') {
+    problems.push('✗ DesktopFileCodePreviewModel 未导出 desktopFileCodeFind');
+    return;
+  }
+  const check = (name, source, query, matchCase, wholeWord, want, truncated) => {
+    let actual;
+    try {
+      actual = find(source, query, matchCase, wholeWord);
+    } catch (err) {
+      problems.push(`✗ desktopFileCodeFind ${name} 抛错：${err.message}`);
+      return;
+    }
+    const got = actual && Array.isArray(actual.matches)
+      ? actual.matches.map((m) => [m.row, m.start, m.end])
+      : null;
+    if (JSON.stringify(got) !== JSON.stringify(want) || !actual || actual.truncated !== truncated) {
+      problems.push(`✗ desktopFileCodeFind ${name} 期望 matches=${JSON.stringify(want)} truncated=${truncated}，实际 matches=${JSON.stringify(got)} truncated=${actual ? actual.truncated : 'n/a'}`);
+    }
+  };
+  check('多处同一行', 'foo bar foo\nx foo', 'foo', true, false,
+    [[0, 0, 3], [0, 8, 11], [1, 2, 5]], false);
+  check('大小写敏感', 'Foo foo FOO', 'foo', true, false, [[0, 4, 7]], false);
+  check('忽略大小写', 'Foo foo FOO', 'foo', false, false,
+    [[0, 0, 3], [0, 4, 7], [0, 8, 11]], false);
+  check('ASCII 整词', 'foo foobar barfoo _foo foo_ foo', 'foo', true, true,
+    [[0, 0, 3], [0, 28, 31]], false);
+  check('非整词', 'foobar barfoo', 'foo', true, false, [[0, 0, 3], [0, 10, 13]], false);
+  check('Unicode 整词边界', '猫 黑猫 猫粮 猫。', '猫', true, true,
+    [[0, 0, 1], [0, 8, 9]], false);
+  check('UTF-16 偏移', '😀foo😀foo', 'foo', true, false,
+    [[0, 2, 5], [0, 7, 10]], false);
+  check('特殊符号不作正则', 'a.*b x.*y a+b (c)', '.*', true, false,
+    [[0, 1, 3], [0, 6, 8]], false);
+  check('加号字面量', 'a+b a+b', '+', true, false, [[0, 1, 2], [0, 5, 6]], false);
+  check('美元字面量', 'a$b$c (x) (y)', '$', true, false, [[0, 1, 2], [0, 3, 4]], false);
+  check('CRLF 行与偏移', 'foo\r\nbar foo\r\nbaz', 'foo', true, false,
+    [[0, 0, 3], [1, 4, 7]], false);
+  check('空 query', 'foo\nbar', '', true, false, [], false);
+  check('空 source', '', 'foo', true, false, [], false);
+  for (const [count, expectedLen, expectedTruncated] of [[1000, 1000, false], [1001, 1000, true]]) {
+    let actual;
+    try {
+      actual = find('x '.repeat(count), 'x', true, false);
+    } catch (err) {
+      problems.push(`✗ desktopFileCodeFind 截断用例抛错：${err.message}`);
+      continue;
+    }
+    if (!actual || !Array.isArray(actual.matches) || actual.matches.length !== expectedLen ||
+      actual.truncated !== expectedTruncated) {
+      problems.push(`✗ desktopFileCodeFind 截断上限 ${count} 处 期望 ${expectedLen} 条/truncated=${expectedTruncated}，实际 ${actual?.matches?.length}/truncated=${actual?.truncated}`);
+    }
+  }
+}
+
 export function judge(sources) {
   const problems = [];
   const workspace = sources.workspace ?? '';
@@ -89,6 +163,7 @@ export function judge(sources) {
   const markdown = sources.documentMarkdown ?? '';
   const delimited = sources.delimitedPreview ?? '';
   const fileCode = sources.fileCodePreview ?? '';
+  const fileCodeModel = sources.fileCodePreviewModel ?? '';
 
   if (!workspace) problems.push('✗ 缺少 ' + FILES.workspace);
   if (!pane) problems.push('✗ 缺少 ' + FILES.filesPane);
@@ -268,8 +343,16 @@ export function judge(sources) {
       '复制钮应 set copyHovered 并显式 hoverEffect(HoverEffect.None)');
   }
   expect(problems, 'DesktopFileCodePreview hover reset', fileCode,
-    /if \(!this\.shown\) \{ this\.copyHovered = false; return; \}/,
+    /if \(!this\.shown\) \{ this\.copyHovered = false; this\.findButtonHovered = false; return; \}/,
     '隐藏预览时应复位 copyHovered（避免再显示时残留 hover 底）');
+
+  if (fileCode.includes('desktopFileCodeFind')) {
+    expect(problems, 'DesktopFileCodePreview search import', fileCode,
+      /import \{[^}]*desktopFileCodeFind[^}]*\} from '\.\/DesktopFileCodePreviewModel';/,
+      '代码预览视图使用 desktopFileCodeFind 但未从模型导入');
+  }
+
+  judgeCodeFindModel(fileCodeModel, problems);
 
   const base = colorMap(sources.baseColor, problems, FILES.baseColor);
   const dark = colorMap(sources.darkColor, problems, FILES.darkColor);
@@ -383,8 +466,18 @@ export function selfTest(sources) {
       "}.width('100%').padding({ left: 22, right: 18, top: 10, bottom: 8 })",
       "}.width('100%').padding({ left: 16, right: 18, top: 10, bottom: 8 })")],
     ['代码预览隐藏时丢失 copyHovered 复位', () => mutate(sources, 'fileCodePreview',
-      'if (!this.shown) { this.copyHovered = false; return; }',
-      'if (!this.shown) { return; }')],
+      'if (!this.shown) { this.copyHovered = false; this.findButtonHovered = false; return; }',
+      'if (!this.shown) { this.findButtonHovered = false; return; }')],
+    ['desktopFileCodeFind 大小写敏感丢失', () => mutate(sources, 'fileCodePreviewModel',
+      "matchCase ? 'gu' : 'giu'", "'giu'")],
+    ['desktopFileCodeFind 整词左边界丢失', () => mutate(sources, 'fileCodePreviewModel',
+      "const left = wholeWord ? '(^|[^' + CODE_FIND_IDENTIFIER + '])' : '';",
+      "const left = wholeWord ? '()' : '';")],
+    ['desktopFileCodeFind 特殊符号未转义', () => mutate(sources, 'fileCodePreviewModel',
+      "const escaped = query.replace(CODE_FIND_ESCAPE, '\\\\$&');",
+      'const escaped = query;')],
+    ['desktopFileCodeFind 上限放宽', () => mutate(sources, 'fileCodePreviewModel',
+      'const CODE_FIND_LIMIT: number = 1000;', 'const CODE_FIND_LIMIT: number = 1001;')],
   ];
 
   const failures = [];

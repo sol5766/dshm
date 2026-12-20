@@ -806,3 +806,10 @@
 - 代码预览对已完成着色的相同文件隐显跳过重复测量与着色；语言、间距、复制 hover 对照 `source/SourceBody.module.css`，源内查找未实现。
 - 6 个 watcher VM、代码刷新 VM、ArkTS 2 文件无错误，两个预览专项门禁/自测、default 与 tablet 调试构建、产物校验通过。
 - 无真机截图、未安装，按要求跳过旋转和 PC 发布 Profile；证据为 `dist/acceptance/20261221-r176/` 下 watch-runtime.log、code-refresh.log。
+
+## R177 代码预览原生查找与焦点回退（2026-12-21）
+
+- 右坞代码预览新增原生文件内查找：仅查当前已加载源，支持整词/大小写、上下匹配、逐字符高亮与计数。焦点修正：`PreviewWithNavigator` 使用 `tabStop(false)` 保持遮盖禁用与读屏隔离；Enter 走 pre-IME/safe submit，Escape 回到触发器。
+- tablet QA 用随核心打包的只读 `package.json` 验证：查找输入自动获焦；输入 `dsh` 命中 1/7，Enter 到 2/7，Shift+Enter 回 1/7；Esc 关闭并回焦；Ctrl+F 重新打开后保留原查询，鼠标上下匹配通过。验收后已切回原工作区会话并收起合成分组。
+- ArkTS 3 文件零错误；文件预览与两个焦点门禁主跑/自检、hover、tablet/default Debug 通过，phone 同既有核心。无发送，不旋转，不做 PC Profile。
+- 正则与多处同时选中仍未实现，未做全屏像素对比。证据：`dist/acceptance/20261221-r177/` 的 `qa-find-proof.json`、`qa-pointer-find.json`。

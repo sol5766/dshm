@@ -4,7 +4,7 @@
  *
  * 覆盖：
  *  A. DesktopFilesPane：导航器列表 LazyForEach + IDataSource（R13 性能 P-11）、快照同步重置、
- *     cachedCount、隐藏预览容器不再 focusable(true)（R13 a11y #4）、预览失败单次播报；
+ *     cachedCount、预览容器 tabStop(false)（R177；禁用 focusable(false)/focusable(true)）、预览失败单次播报；
  *  B. DesktopPdfPreview：密码重试后焦点回到新挂载 TextInput（R13 a11y #15）、旧播报触发序列保留；
  *  C. DesktopDelimitedPreview / WebPickerPanel：输入框补 accessibilityText（R13 a11y #12）；
  *  D. DesktopImageFilePreview / DesktopHtmlPreview / DesktopChangesPane：非激活 / 未就绪 / 隐藏态退出焦点与读屏树；
@@ -107,10 +107,11 @@ export function judge(src) {
       'drawNavigator 未把最新行同步到懒加载数据源');
     need('A', t.includes('this.navigatorSource.reset([]);'), 'reset() 未清空懒加载数据源');
     const preview = slice(t, 'private PreviewWithNavigator()', 'if (this.navigatorView.open) {');
-    need('A', preview.includes('.enabled(!this.previewCoveredByNavigator())') && preview.includes('.focusable(false)') &&
+    need('A', preview.includes('.enabled(!this.previewCoveredByNavigator())') && preview.includes('.tabStop(false)') &&
       preview.includes(".accessibilityLevel(this.previewCoveredByNavigator() ? 'no-hide-descendants' : 'auto')") &&
-      !preview.includes('.focusable(!this.previewCoveredByNavigator())') && !preview.includes('.focusable(true)'),
-      '隐藏预览容器焦点/读屏门禁回退或可见态仍 focusable(true)');
+      !preview.includes('.focusable(false)') && !preview.includes('.focusable(true)') &&
+      !preview.includes('.focusable(!this.previewCoveredByNavigator())'),
+      '隐藏预览容器焦点/读屏门禁回退（R177：须 tabStop(false)，拒绝 focusable(false) 阻断子输入与 focusable(true) 无名停靠）');
     need('A', /@State @Watch\('previewProblemChanged'\) private previewError: string = '';/.test(t) &&
       /@State @Watch\('previewProblemChanged'\) private previewUnreachable: boolean = false;/.test(t) &&
       /@State @Watch\('previewProblemChanged'\) private previewTextFailure: DesktopFilePreviewFailure \| undefined = undefined;/.test(t),
@@ -213,7 +214,9 @@ export function judge(src) {
 const MUTANTS = [
   ['A', 'LazyForEach 退回 ForEach', (s) => ({ ...s, filesPane: s.filesPane.replace('LazyForEach(this.navigatorRows(),', 'ForEach(this.navigatorRows(),') })],
   ['A', 'drawNavigator 不同步数据源', (s) => ({ ...s, filesPane: s.filesPane.replace('    this.navigatorSource.reset(view.query.trim() ? view.matches : view.rows);\n', '') })],
-  ['A', '可见预览容器退回 focusable(true)', (s) => ({ ...s, filesPane: s.filesPane.replace('          .focusable(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .focusable(!this.previewCoveredByNavigator())\n          .accessibilityLevel(this.previewCoveredByNavigator()') })],
+  ['A', '预览容器改用 focusable(false) 阻断子输入', (s) => ({ ...s, filesPane: s.filesPane.replace('          .tabStop(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .focusable(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()') })],
+  ['A', '可见预览容器退回 focusable(true)', (s) => ({ ...s, filesPane: s.filesPane.replace('          .tabStop(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .focusable(true)\n          .accessibilityLevel(this.previewCoveredByNavigator()') })],
+  ['A', '预览容器丢 tabStop(false)', (s) => ({ ...s, filesPane: s.filesPane.replace('          .tabStop(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .accessibilityLevel(this.previewCoveredByNavigator()') })],
   ['A', '预览失败不播报', (s) => ({ ...s, filesPane: s.filesPane.replace('      event.textAnnouncedForAccessibility = message;\n      accessibility.sendAccessibilityEvent(event).catch((): void => {});\n', '') })],
   ['B', 'PDF 密码态不请求焦点', (s) => ({ ...s, pdf: s.pdf.replace('        this.passwordFeedback = this.passwordAttempt;\n        this.refocusPassword();\n', '        this.passwordFeedback = this.passwordAttempt;\n') })],
   ['B', 'PDF 密码框丢 id', (s) => ({ ...s, pdf: s.pdf.replace(".id('desktopPdfPassword')", '') })],

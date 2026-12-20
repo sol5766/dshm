@@ -1,0 +1,14 @@
+{
+  "string": [
+    { "name": "desktop_source_find", "value": "Find in file" },
+    { "name": "desktop_source_find_next", "value": "Next match" },
+    { "name": "desktop_source_find_previous", "value": "Previous match" },
+    { "name": "desktop_source_find_close", "value": "Close find" },
+    { "name": "desktop_source_find_match_case", "value": "Match case" },
+    { "name": "desktop_source_find_whole_word", "value": "Whole word" },
+    { "name": "desktop_source_find_count", "value": "%1$d / %2$d" },
+    { "name": "desktop_source_find_no_matches", "value": "No matches" },
+    { "name": "desktop_source_find_partial", "value": "Searches loaded content only" },
+    { "name": "desktop_source_find_limited", "value": "Match limit reached" }
+  ]
+}

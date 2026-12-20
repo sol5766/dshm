@@ -294,7 +294,7 @@ export struct DesktopFilesPane {
   @State private previewWrap: boolean = true;
   @State private previewOffset: number = 1;
   /** 文本预览是否已经读到末页（滚到底续读的停止条件）。 */
-  private previewEnded: boolean = false;
+  @State private previewEnded: boolean = false;
   /** 已加载的正文（续读时累加；换文件/跳行/刷新时重置）。 */
   private previewText: string = '';
   /** 已加载正文的首行号：续读时保持不变，行号才连续。 */
@@ -2391,8 +2391,9 @@ export struct DesktopFilesPane {
       if (this.preview.kind !== PreviewKind.MARKDOWN && desktopFilePreviewCodeLanguage(this.preview.name)) {
         Column() {
           DesktopFileCodePreview({ source: this.preview.text, language: desktopFilePreviewCodeLanguage(this.preview.name),
-            firstLine: this.previewFirst, ownerKey: this.sessionId + ':' + this.preview.path, shown: this.shown,
-            wrap: this.previewWrap, codeFamily: this.codeFamily,
+            firstLine: this.previewFirst, ownerKey: this.sessionId + ':' + this.preview.path,
+            shown: this.shown && (!this.previewOnly || !this.previewCoveredByNavigator()),
+            wrap: this.previewWrap, codeFamily: this.codeFamily, hasMore: !this.previewEnded,
             targetLine: this.previewTargetLine, targetToken: this.previewTargetToken,
             onReachEnd: (): void => { this.loadMorePreview(); } })
         }.width('100%').layoutWeight(1)
@@ -2498,8 +2499,8 @@ export struct DesktopFilesPane {
             this.navigatorRowWidth - this.navigatorPanelWidth() - 16 : '100%').height('100%')
           .visibility(this.previewCoveredByNavigator() ? Visibility.Hidden : Visibility.Visible)
           .enabled(!this.previewCoveredByNavigator())
-          // R13 a11y #4：可见态也不把容器设成焦点节点（避免无名 Tab 停靠点）；隐藏态仍由 enabled/no-hide-descendants 兜底。
-          .focusable(false)
+          // 预览容器不占 Tab 停靠点，文件查找等子控件可聚焦；覆盖时禁用整棵子树。
+          .tabStop(false)
           .accessibilityLevel(this.previewCoveredByNavigator() ? 'no-hide-descendants' : 'auto')
       }.width('100%').height('100%')
       if (this.navigatorView.open) {

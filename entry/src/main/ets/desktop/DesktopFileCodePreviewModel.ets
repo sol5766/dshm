@@ -73,3 +73,54 @@ export function desktopFilePreviewCodeLanguage(path: string): string {
 export function desktopFileCodeSource(text: string): string {
   return text.endsWith('\n') ? text.slice(0, -1) : text;
 }
+
+export interface DesktopFileCodeMatch {
+  row: number;
+  start: number;
+  end: number;
+}
+
+export interface DesktopFileCodeFindResult {
+  matches: DesktopFileCodeMatch[];
+  truncated: boolean;
+}
+
+const CODE_FIND_LIMIT: number = 1000;
+const CODE_FIND_ESCAPE: RegExp = new RegExp('[.*+?^\\x24{}()|\\[\\]\\\\]', 'g');
+const CODE_FIND_IDENTIFIER: string = '\\p{L}\\p{N}\\p{M}\\p{Pc}$';
+
+export function desktopFileCodeFind(source: string, query: string, matchCase: boolean, wholeWord: boolean): DesktopFileCodeFindResult {
+  const matches: DesktopFileCodeMatch[] = [];
+  if (!query || !source) {
+    return { matches: matches, truncated: false };
+  }
+  const code = desktopFileCodeSource(source);
+  const escaped = query.replace(CODE_FIND_ESCAPE, '\\$&');
+  const left = wholeWord ? '(^|[^' + CODE_FIND_IDENTIFIER + '])' : '';
+  const right = wholeWord ? '(?![' + CODE_FIND_IDENTIFIER + '])' : '';
+  const pattern: RegExp = new RegExp(left + escaped + right, matchCase ? 'gu' : 'giu');
+  const lines = code.split('\n');
+  for (let row = 0; row < lines.length; row++) {
+    let line: string = lines[row];
+    if (line.endsWith('\r')) {
+      line = line.slice(0, -1);
+    }
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null = pattern.exec(line);
+    while (match !== null) {
+      if (matches.length >= CODE_FIND_LIMIT) {
+        const truncatedResult: DesktopFileCodeFindResult = { matches: matches, truncated: true };
+        return truncatedResult;
+      }
+      const item: DesktopFileCodeMatch = {
+        row: row,
+        start: match.index + (wholeWord ? match[1].length : 0),
+        end: match.index + match[0].length
+      };
+      matches.push(item);
+      match = pattern.exec(line);
+    }
+  }
+  const result: DesktopFileCodeFindResult = { matches: matches, truncated: false };
+  return result;
+}

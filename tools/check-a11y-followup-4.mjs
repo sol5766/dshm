@@ -218,9 +218,9 @@ function judge(src, strings) {
     need('F', /\.visibility\(this\.previewCoveredByNavigator\(\) \? Visibility\.Hidden : Visibility\.Visible\)/.test(body),
       'PreviewBody 显隐条件回退');
     need('F', /\.enabled\(!this\.previewCoveredByNavigator\(\)\)/.test(body) &&
-      /\.focusable\(false\)/.test(body) && !/\.focusable\(true\)/.test(body) &&
-      !/\.focusable\(!this\.previewCoveredByNavigator\(\)\)/.test(body),
-      'PreviewBody 覆盖时未禁用/移出焦点（R13 #4：可见态也不得把容器设成焦点停靠点）');
+      /\.tabStop\(false\)/.test(body) && !/\.focusable\(false\)/.test(body) &&
+      !/\.focusable\(true\)/.test(body) && !/\.focusable\(!this\.previewCoveredByNavigator\(\)\)/.test(body),
+      'PreviewBody 覆盖时未禁用/移出焦点（R177：用 tabStop(false)，禁用 focusable(false) 阻断子输入与 focusable(true) 无名停靠）');
     need('F', /\.accessibilityLevel\(this\.previewCoveredByNavigator\(\) \? 'no-hide-descendants' : 'auto'\)/.test(body),
       'PreviewBody 覆盖时仍在无障碍树');
     need('F', /this\.PreviewBody\(\)/.test(body), 'PreviewBody 渲染丢失');
@@ -424,8 +424,10 @@ function runSelfTest() {
     ['分段控件丢 Home/End', (s) => ({ ...s, pane: s.pane.replace('      code === KeyCode.KEYCODE_MOVE_HOME || code === KeyCode.KEYCODE_MOVE_END;\n', '') }), /\[D\]/],
     ['设备远程 Host 退回裸 Text', (s) => ({ ...s, device: s.device.replace(/Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\n\s*Text\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.fontSize\(Fs\.CAPTION\)\n\s*\.fontColor\(\$r\('app\.color\.desktop_state_business_primary'\)\)\n\s*\}\n\s*\.padding\(0\)\n\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_settings_device_remote_host'\)\)\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\n\s*/, "Text($r('app.string.desktop_settings_device_remote_host'))\n              .fontSize(Fs.CAPTION)\n              .fontColor($r('app.color.desktop_state_business_primary'))\n              ") }), /\[E\]/],
     ['设备撤销信任丢焦点环', (s) => ({ ...s, device: s.device.replace("                    .accessibilityText($r('app.string.desktop_settings_device_forget_host'))\n                    .focusBox(desktopFocusBox()).focusOnTouch(false)\n", "                    .accessibilityText($r('app.string.desktop_settings_device_forget_host'))\n") }), /\[E\]/],
-    ['文件预览覆盖仍进焦点/无障碍树', (s) => ({ ...s, files: s.files.replace("          .enabled(!this.previewCoveredByNavigator())\n          // R13 a11y #4：可见态也不把容器设成焦点节点（避免无名 Tab 停靠点）；隐藏态仍由 enabled/no-hide-descendants 兜底。\n          .focusable(false)\n          .accessibilityLevel(this.previewCoveredByNavigator() ? 'no-hide-descendants' : 'auto')\n", '') }), /\[F\]/],
-    ['文件预览可见态退回容器 focusable(true)', (s) => ({ ...s, files: s.files.replace('          .focusable(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .focusable(!this.previewCoveredByNavigator())\n          .accessibilityLevel(this.previewCoveredByNavigator()') }), /\[F\]/],
+    ['文件预览覆盖仍进焦点/无障碍树', (s) => ({ ...s, files: s.files.replace(/          \.enabled\(!this\.previewCoveredByNavigator\(\)\)\n(?:.*\n)*?          \.tabStop\(false\)\n          \.accessibilityLevel\(this\.previewCoveredByNavigator\(\) \? 'no-hide-descendants' : 'auto'\)\n/, '') }), /\[F\]/],
+    ['文件预览可见态退回 focusable(false) 阻断子输入', (s) => ({ ...s, files: s.files.replace('          .tabStop(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .focusable(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()') }), /\[F\]/],
+    ['文件预览可见态退回容器 focusable(true)', (s) => ({ ...s, files: s.files.replace('          .tabStop(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .focusable(true)\n          .accessibilityLevel(this.previewCoveredByNavigator()') }), /\[F\]/],
+    ['文件预览丢 tabStop(false)', (s) => ({ ...s, files: s.files.replace('          .tabStop(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .accessibilityLevel(this.previewCoveredByNavigator()') }), /\[F\]/],
     ['权限确认框丢 DIALOG 角色', (s) => ({ ...s, permission: s.permission.replace("      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)\n      .accessibilityText($r('app.string.desktop_default_permission_confirm_title'))\n", '') }), /\[G\]/],
     ['引导确认层丢 DIALOG 角色', (s) => ({ ...s, onboardingLayer: s.onboardingLayer.replace("      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)\n      .accessibilityText(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_title') :\n        $r('app.string.desktop_account_onboarding_no_credit_title'))\n", '') }), /\[G\]/],
     ['引导层旧播报回退', (s) => ({ ...s, onboardingLayer: s.onboardingLayer.replace("@Prop @Watch('announceView') view: DesktopOnboardingView", '@Prop view: DesktopOnboardingView') }), /\[G\]/],
