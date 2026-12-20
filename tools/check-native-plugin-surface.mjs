@@ -2204,6 +2204,342 @@ function checkCommandPopupOptionReplay(source) {
 }
 
 /*
+ * 原版 popup 控制器跨面重入（R150 / order.md D6）：
+ *   · 同一原版 popup 控制器在确认门（含已勾选）中退出 command-menu，再进入时不得残留旧确认门，
+ *     点击 gate:confirm 不得调用旧 confirm，也不得提交旧选项；
+ *   · 退出清理不得触碰独立 popup，也不得取消/关闭同一控制器上已更新的代次；
+ *   · 重入后原版权限确认语义不变：未勾选不能 confirm，勾选后提交的是新代次选项。
+ */
+function checkCommandMenuPopupReentry(source) {
+  const CLOSED = {
+    open: false, command: null, status: 'pending', options: [], search: '',
+    searchLabels: null, active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
+  };
+  const stockGroupKey = (option) => option.group === undefined ? undefined : option.group.name;
+  const stockGroupedOrder = (options) => {
+    const groups = new Map();
+    for (const option of options) {
+      const key = stockGroupKey(option);
+      const bucket = groups.get(key);
+      if (bucket === undefined) groups.set(key, [option]);
+      else bucket.push(option);
+    }
+    return [...groups.values()].flat();
+  };
+  const confirmationOf = (title) => ({
+    title, description: 'Original risk copy', acknowledgeLabel: 'I understand',
+    cancelLabel: 'Back', confirmLabel: 'Use ' + title,
+  });
+  const initialOptions = [
+    { id: 'alpha', label: 'Alpha', group: { name: 'g1', label: 'Group 1' } },
+    { id: 'full', label: 'Full access', group: { name: 'g2', label: 'Group 2' },
+      confirmation: confirmationOf('Risk old') },
+    { id: 'gamma', label: 'Gamma', group: { name: 'g1', label: 'Group 1' } },
+  ];
+  const freshOptions = [
+    { id: 'fresh-normal', label: 'Auto review', group: { name: 'g1', label: 'Group 1' } },
+    { id: 'full-v2', label: 'Full access v2', group: { name: 'g2', label: 'Group 2' },
+      confirmation: confirmationOf('Risk fresh') },
+  ];
+  const newerOptions = [
+    { id: 'newer-normal', label: 'Workspace write', group: { name: 'g1', label: 'Group 1' } },
+    { id: 'newer-risk', label: 'Unrestricted', group: { name: 'g2', label: 'Group 2' },
+      confirmation: confirmationOf('Risk newer') },
+  ];
+
+  const makePopup = () => {
+    let current = CLOSED;
+    let binding = null;
+    const listeners = new Set();
+    const calls = { select: [], acknowledge: [], confirm: 0, cancel: 0, dismiss: 0 };
+    const submitted = [];
+    const resolved = [];
+    const fire = () => { for (const run of Array.from(listeners)) run(); };
+    const set = (next) => { current = next; fire(); };
+    return {
+      calls, submitted, resolved,
+      state: {
+        getSnapshot: () => current,
+        subscribe: (run) => { listeners.add(run); return () => { listeners.delete(run); }; },
+      },
+      getState: () => current,
+      get binding() { return binding; },
+      beginPending: (command) => { binding = {}; set({ ...CLOSED, open: true, command, status: 'pending' }); },
+      ready: (options) => set({
+        ...current, open: true, status: 'ready', options, search: '', searchLabels: null,
+        active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
+      }),
+      openGeneration: (command, options) => { binding = {}; set({
+        ...CLOSED, open: true, command, status: 'ready', options,
+      }); },
+      retry() {},
+      acknowledge(value) {
+        const next = value === true;
+        calls.acknowledge.push(next);
+        if (!current.open || current.submitting || current.confirming === null ||
+          current.acknowledged === next) return;
+        set({ ...current, acknowledged: next });
+      },
+      cancelConfirmation() {
+        calls.cancel += 1;
+        if (!current.open || current.submitting || current.confirming === null) return;
+        set({ ...current, confirming: null, acknowledged: false });
+      },
+      confirm() {
+        calls.confirm += 1;
+        if (!current.open || current.submitting || current.confirming === null ||
+          current.acknowledged !== true) return Promise.resolve();
+        submitted.push(current.confirming.id);
+        binding = null;
+        set({ ...CLOSED });
+        return Promise.resolve();
+      },
+      select(index) {
+        calls.select.push(index);
+        if (!current.open || current.status !== 'ready' || current.submitting ||
+          current.confirming !== null) return Promise.resolve();
+        const option = stockGroupedOrder(current.options)[index];
+        if (option === undefined) return Promise.resolve();
+        if (option.confirmation !== undefined) {
+          set({ ...current, confirming: option, acknowledged: false, error: null });
+          return Promise.resolve();
+        }
+        resolved.push(option.id);
+        binding = null;
+        set({ ...current, submitting: true });
+        return Promise.resolve();
+      },
+      dismiss() {
+        calls.dismiss += 1;
+        if (!current.open) { binding = null; return; }
+        binding = null;
+        set({ ...CLOSED });
+      },
+    };
+  };
+
+  const contributions = [
+    { name: 'model', label: 'Switch model' },
+    { name: 'permission', label: 'Permission' },
+  ];
+  const makeController = (popup) => {
+    let menuState = { open: false, hit: null, generation: 0, groups: [], highlight: null };
+    const menuListeners = new Set();
+    const pickCalls = [];
+    const fireMenu = () => { for (const run of Array.from(menuListeners)) run(); };
+    const setMenu = (next) => { menuState = next; fireMenu(); };
+    const controller = {
+      menu: {
+        getSnapshot: () => menuState,
+        subscribe: (run) => { menuListeners.add(run); return () => { menuListeners.delete(run); }; },
+      },
+      toggleSource(name, hit) {
+        assert.equal(name, 'command');
+        setMenu({ open: true, hit, generation: 1,
+          groups: [{ source: 'command', status: 'ready', items: contributions }], highlight: null });
+      },
+      pick(group, index) {
+        pickCalls.push([group, index]);
+        setMenu({ open: false, hit: null, generation: 1, groups: [], highlight: null });
+        if (index === 0) popup.beginPending('model');
+      },
+    };
+    return { controller, pickCalls };
+  };
+
+  const makeWorld = () => {
+    const popup = makePopup();
+    const { controller, pickCalls } = makeController(popup);
+    const actx = {
+      bail: () => { throw new Error('command-menu must not dispatch synthetic input'); },
+      get: () => undefined,
+    };
+    const openMode = () => boot(source, 'command-menu', {
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'fixture-session',
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: () => -1,
+        clearTimeout() {},
+      },
+      ctx: {
+        get: (name) => name === 'sessions' ? { scope: () => actx }
+          : name === 'inputTriggers' ? { sessionOf: (candidate) => {
+            assert.equal(candidate, actx);
+            return controller;
+          } }
+            : name === 'commandUi' ? { popupFor: (candidate) => {
+              assert.equal(candidate, actx);
+              return popup;
+            } } : undefined,
+      },
+      querySelector: (selector) => {
+        if (selector.startsWith('style[data-plugin-css=')) return null;
+        throw new Error('command-menu must not scrape the DOM');
+      },
+    });
+    return { popup, controller, pickCalls, openMode };
+  };
+
+  const teardown = (state) => { for (const stop of state.cleanups) stop(); };
+  const enterConfirmation = (state, popup, options, acknowledge) => {
+    assert.equal(state.api.select('cmd:command:0'), true);
+    popup.ready(options);
+    let snapshot = state.api.snapshot();
+    assert.equal(snapshot.stage, 'options');
+    const ordered = stockGroupedOrder(options);
+    const index = ordered.findIndex((option) => option.confirmation !== undefined);
+    assert.ok(index >= 0, 'fixture must include a confirmation option');
+    assert.equal(state.api.select('opt:' + index), true);
+    snapshot = state.api.snapshot();
+    assert.equal(snapshot.stage, 'confirm', 'permission confirmation must stay on the original gate');
+    assert.equal(snapshot.confirming, true);
+    assert.equal(snapshot.confirmTitle, ordered[index].confirmation.title);
+    if (acknowledge) {
+      assert.equal(state.api.select('gate:ack'), true);
+      assert.equal(state.api.snapshot().menuItems[0].checked, true);
+    }
+    return { ordered, index, option: ordered[index] };
+  };
+  const reopenFresh = (state, popup, options) => {
+    let snapshot = state.api.snapshot();
+    if (snapshot.stage === 'candidate') {
+      assert.equal(state.api.select('cmd:command:0'), true);
+      popup.ready(options);
+    } else {
+      assert.equal(snapshot.stage, 'options', 'stale confirmation must be gone before reopening');
+      popup.openGeneration('model', options);
+    }
+    snapshot = state.api.snapshot();
+    assert.equal(snapshot.stage, 'options');
+    return snapshot;
+  };
+  const confirmFresh = (state, popup, options) => {
+    const ordered = stockGroupedOrder(options);
+    const index = ordered.findIndex((option) => option.confirmation !== undefined);
+    const confirmsBefore = popup.calls.confirm;
+    assert.equal(state.api.select('opt:' + index), true);
+    let snapshot = state.api.snapshot();
+    assert.equal(snapshot.stage, 'confirm');
+    assert.equal(snapshot.confirmTitle, ordered[index].confirmation.title);
+    assert.equal(snapshot.menuItems[0].checked, false, 'a fresh confirmation must start unchecked');
+    assert.equal(state.api.select('gate:confirm'), false, 'fresh confirmation must require acknowledgement');
+    assert.equal(popup.calls.confirm, confirmsBefore);
+    assert.equal(state.api.select('gate:ack'), true);
+    assert.equal(state.api.select('gate:confirm'), true);
+    assert.deepEqual(popup.submitted, [ordered[index].id]);
+  };
+
+  // ① 同一原版 popup 控制器：确认门中退出 command-menu 再重入，旧确认与旧勾选都不得残留。
+  for (const oldAcknowledged of [false, true]) {
+    const world = makeWorld();
+    const first = world.openMode();
+    enterConfirmation(first, world.popup, initialOptions, oldAcknowledged);
+    assert.equal(world.popup.getState().confirming.id, 'full');
+    teardown(first);
+    const second = world.openMode();
+    let snapshot = second.api.snapshot();
+    assert.equal(snapshot.confirming, false, 're-entry must not show the old confirmation gate');
+    assert.equal(snapshot.stage === 'confirm', false, 're-entry must leave the confirm stage');
+    assert.equal(snapshot.menuItems.some((row) =>
+      row.id === 'gate:ack' || row.id === 'gate:cancel' || row.id === 'gate:confirm'), false,
+    're-entry must not project stale gate rows');
+    assert.equal(world.popup.getState().confirming, null,
+      'the old original confirmation must be cleared or dismissed');
+    assert.equal(world.popup.getState().acknowledged, false,
+      'the old acknowledgement must be cleared');
+    const confirmsBefore = world.popup.calls.confirm;
+    assert.equal(second.api.select('gate:confirm'), false, 'a stale gate confirm must be rejected');
+    assert.equal(world.popup.calls.confirm, confirmsBefore, 'no stale original confirm may be invoked');
+    assert.deepEqual(world.popup.submitted, [], 'no stale option may be submitted');
+    reopenFresh(second, world.popup, freshOptions);
+    confirmFresh(second, world.popup, freshOptions);
+    assert.equal(world.popup.submitted.includes('full'), false, 'the old option must never be submitted');
+  }
+
+  // ② 独立 popup：另一个控制器/会话的确认门不受退出清理或重入影响。
+  {
+    const other = makePopup();
+    other.openGeneration('permission', initialOptions);
+    const otherIndex = stockGroupedOrder(initialOptions)
+      .findIndex((option) => option.confirmation !== undefined);
+    other.select(otherIndex);
+    other.acknowledge(true);
+    const otherConfirming = other.getState().confirming;
+    const world = makeWorld();
+    const first = world.openMode();
+    enterConfirmation(first, world.popup, initialOptions, true);
+    teardown(first);
+    const second = world.openMode();
+    assert.equal(second.api.snapshot().confirming, false);
+    reopenFresh(second, world.popup, freshOptions);
+    confirmFresh(second, world.popup, freshOptions);
+    assert.equal(other.getState().open, true, 'an independent popup must stay open');
+    assert.equal(other.getState().confirming, otherConfirming,
+      'an independent popup confirmation must stay untouched');
+    assert.equal(other.getState().acknowledged, true);
+    assert.equal(other.calls.confirm, 0);
+    assert.equal(other.calls.cancel, 0);
+    assert.equal(other.calls.dismiss, 0);
+    assert.deepEqual(other.submitted, []);
+  }
+
+  // ③ 更新代次（退出后、重入前原版已重开）：重入必须保留并继续驱动新代次确认。
+  {
+    const world = makeWorld();
+    const first = world.openMode();
+    enterConfirmation(first, world.popup, initialOptions, true);
+    teardown(first);
+    world.popup.openGeneration('model', newerOptions);
+    const newerOrdered = stockGroupedOrder(newerOptions);
+    const newerIndex = newerOrdered.findIndex((option) => option.confirmation !== undefined);
+    world.popup.select(newerIndex);
+    const newerConfirming = world.popup.getState().confirming;
+    const cancelBefore = world.popup.calls.cancel;
+    const dismissBefore = world.popup.calls.dismiss;
+    const second = world.openMode();
+    let snapshot = second.api.snapshot();
+    assert.equal(snapshot.stage, 'confirm', 'a newer-generation confirmation must remain visible');
+    assert.equal(snapshot.confirmTitle, 'Risk newer');
+    assert.equal(snapshot.menuItems[0].checked, false, 'old acknowledgement must not leak into the newer confirmation');
+    assert.equal(world.popup.calls.cancel, cancelBefore, 're-entry must not cancel a newer-generation confirmation');
+    assert.equal(world.popup.calls.dismiss, dismissBefore, 're-entry must not dismiss a newer-generation popup');
+    assert.equal(world.popup.getState().confirming, newerConfirming);
+    const confirmsBefore = world.popup.calls.confirm;
+    assert.equal(second.api.select('gate:confirm'), false, 'newer confirmation still requires acknowledgement');
+    assert.equal(world.popup.calls.confirm, confirmsBefore);
+    assert.equal(second.api.select('gate:ack'), true);
+    assert.equal(second.api.select('gate:confirm'), true);
+    assert.deepEqual(world.popup.submitted, [newerOrdered[newerIndex].id]);
+  }
+
+  // ④ 更新代次（旧面仍在时同控制器已切到新代次）：旧面 teardown 不得取消/关闭新代次。
+  {
+    const world = makeWorld();
+    const first = world.openMode();
+    enterConfirmation(first, world.popup, initialOptions, true);
+    world.popup.openGeneration('model', newerOptions);
+    const newerOrdered = stockGroupedOrder(newerOptions);
+    const newerIndex = newerOrdered.findIndex((option) => option.confirmation !== undefined);
+    world.popup.select(newerIndex);
+    const newerConfirming = world.popup.getState().confirming;
+    teardown(first);
+    const after = world.popup.getState();
+    assert.equal(after.open, true, 'old teardown must not close a newer-generation popup');
+    assert.equal(after.confirming, newerConfirming, 'old teardown must not cancel a newer-generation confirmation');
+    assert.equal(after.acknowledged, false, 'old teardown must not alter newer-generation acknowledgement');
+    assert.deepEqual(world.popup.submitted, []);
+    const second = world.openMode();
+    let snapshot = second.api.snapshot();
+    assert.equal(snapshot.stage, 'confirm');
+    assert.equal(snapshot.confirmTitle, 'Risk newer');
+    assert.equal(snapshot.menuItems[0].checked, false);
+    assert.equal(second.api.select('gate:ack'), true);
+    assert.equal(second.api.select('gate:confirm'), true);
+    assert.deepEqual(world.popup.submitted, [newerOrdered[newerIndex].id]);
+  }
+}
+
+/*
  * 迟到采纳（mode `command-menu`）：
  *   · `__DSHM_OPEN_WORKSPACE_SESSION__` 首帧返回 false 不算"已采纳"，不能提前绑定
  *     一个没上屏的 scope，必须停在同一有界窗口里重发；
@@ -11697,6 +12033,7 @@ checkNativeMenuOwners(original);
 checkNativeMenuErrors(original);
 checkCommandMenu(original);
 checkCommandPopupOptionReplay(original);
+checkCommandMenuPopupReentry(original);
 checkCommandMenuLateAdoption(original);
 checkCommandMenuDirectEffect(original);
 checkCommandMenuFilePick(original);

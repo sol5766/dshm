@@ -3150,6 +3150,25 @@ let activeMenuResolution = null;
 /** command-menu 当前持有的原版控制器与 popupSelect 控制器（effect 结束后清空）。 */
 let activeCommandController = null;
 let activeCommandPopup = null;
+/** 当前 command-menu effect 的身份令牌，以及它实际打开并负责的 popup 归属（含本次 open 的 binding 身份）。 */
+let activeCommandMenuOwner = null;
+const commandPopupOwners = new WeakMap();
+
+/**
+ * 读原版 `PopupSelectController` 的本次打开身份 `binding`。
+ * 公开 `state` store 在选项加载/搜索/确认等正常更新时也会换快照，不能当打开身份；
+ * `binding` 不在公开契约内，但每次 open 同步换新对象、dismiss/dispose/结算置 null，
+ * 可以区分同一控制器上的重开。字段不可读（打包改名或替身）时返回哨兵，保守不认领。
+ */
+const COMMAND_POPUP_BINDING_UNKNOWN = {};
+function commandPopupBindingOf(popup) {
+	if (popup === null || popup === undefined) return COMMAND_POPUP_BINDING_UNKNOWN;
+	try {
+		const binding = popup.binding;
+		if (binding === null || (typeof binding === 'object' && binding !== null)) return binding;
+	} catch (error) { /* 私有字段不可读 */ }
+	return COMMAND_POPUP_BINDING_UNKNOWN;
+}
 
 /**
  * `/file` 钩子的同步授权窗：只在一次真实的 `controller.pick` 调用期间为真，
@@ -6787,6 +6806,8 @@ function selectCommandCandidate(controller, menuState, target) {
 	commandDraftArmed = !filePick;
 	commandDraftRowName = row.name;
 	const offDraft = installCommandDraftPickHooks(activeCommandDraftScope);
+	const pickPopupBefore = activeCommandPopup;
+	const pickBindingBefore = commandPopupBindingOf(pickPopupBefore);
 	try {
 		controller.pick(row.source, row.index);
 	} catch (error) {
@@ -6806,6 +6827,22 @@ function selectCommandCandidate(controller, menuState, target) {
 		commandDraftArmed = false;
 		commandDraftRowName = '';
 		offDraft();
+	}
+	// 只有本次 pick 真正新开了同名原版 popup 才记为归属：比较 pick 前后 binding 身份，
+	// 预开的同名 popup（binding 未换）与之后别处 reopen 的新 binding 都不能认领/误关。
+	const openedPopup = activeCommandPopup;
+	const openedState = openedPopup !== null ? storeSnapshot(openedPopup.state) : null;
+	const openedBinding = commandPopupBindingOf(openedPopup);
+	if (openedPopup !== null && isRecord(openedState) && openedState.open === true
+		&& openedState.command === row.name && activeCommandMenuOwner !== null
+		&& openedBinding !== COMMAND_POPUP_BINDING_UNKNOWN && openedBinding !== null
+		&& pickBindingBefore !== COMMAND_POPUP_BINDING_UNKNOWN
+		&& openedBinding !== pickBindingBefore) {
+		commandPopupOwners.set(openedPopup, {
+			owner: activeCommandMenuOwner,
+			binding: openedBinding,
+			command: row.name
+		});
 	}
 	if (commandMenu.commandDraftKind.length > 0) {
 		commandMenu.closeRequested = true;
@@ -8275,6 +8312,8 @@ function applyCommandMenuMode(ctx) {
 	const bridge = makeCommandMenuBridge();
 
 	ctx.effect(() => {
+		const menuOwner = {};
+		activeCommandMenuOwner = menuOwner;
 		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
 		if (root !== null) root.setAttribute(MODE_ATTR, MODE_COMMAND_MENU);
 		globalThis[SURFACE_GLOBAL] = bridge;
@@ -8414,6 +8453,19 @@ function applyCommandMenuMode(ctx) {
 			offPopup();
 			offMenu = () => {};
 			offPopup = () => {};
+			// 清理前再核对仍是本次打开且归属它的原版 popup binding；不传 focusComposer，
+			// dismiss 只撤销 binding/中止加载，不触发确认、提交或误关节奏更新的新 popup。
+			const ownedPopup = popup !== null ? commandPopupOwners.get(popup) : undefined;
+			if (ownedPopup !== undefined && ownedPopup.owner === menuOwner) {
+				commandPopupOwners.delete(popup);
+				const nowState = storeSnapshot(popup.state);
+				if (commandPopupBindingOf(popup) === ownedPopup.binding
+					&& isRecord(nowState) && nowState.open === true && nowState.command === ownedPopup.command
+					&& typeof popup.dismiss === 'function') {
+					try { popup.dismiss(); } catch (error) { /* 已销毁 */ }
+				}
+			}
+			if (activeCommandMenuOwner === menuOwner) activeCommandMenuOwner = null;
 			// 钩子只活在本模式作用域里：退出即摘，别让别的页面看到残留授权入口。
 			if (globalThis[FILE_PICK_GLOBAL] === filePickHook) delete globalThis[FILE_PICK_GLOBAL];
 			filePickArmed = false;
