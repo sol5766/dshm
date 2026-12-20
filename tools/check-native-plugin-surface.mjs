@@ -2248,6 +2248,11 @@ function checkCommandMenuFilePick(source) {
     const draftHandlers = new Map();
     const draftResults = [];
     const draftDisposals = [];
+    const lateConsume = { calls: 0, results: [] };
+    const clock = { now: behavior.now ?? 1000 };
+    const rows = behavior.contributions ?? contributions;
+    let modalOpen = behavior.modal === true;
+    let toastOpen = behavior.toast === true;
     let menuState = { open: false, hit: null, generation: 0, groups: [], highlight: null };
     let state;
     const actx = {
@@ -2257,6 +2262,13 @@ function checkCommandMenuFilePick(source) {
         return () => {
           if (draftHandlers.get(eventName) === handler) draftHandlers.delete(eventName);
           draftDisposals.push(eventName);
+          if (behavior.lateConsumeOnCleanup === true && eventName === 'slash/input-consume-token') {
+            for (const request of behavior.drafts ?? []) {
+              if (request.event !== eventName) continue;
+              lateConsume.calls += 1;
+              lateConsume.results.push(handler(request.payload));
+            }
+          }
         };
       },
     };
@@ -2267,16 +2279,18 @@ function checkCommandMenuFilePick(source) {
       },
       toggleSource: (name, hit) => {
         assert.equal(name, 'command');
-        menuState = { open: true, hit, generation: 1, groups: [{ source: 'command', status: 'ready', items: contributions }], highlight: null };
+        menuState = { open: true, hit, generation: 1, groups: [{ source: 'command', status: 'ready', items: rows }], highlight: null };
         for (const run of Array.from(listeners)) run();
       },
       pick: (group, index) => {
         pickCalls.push([group, index]);
         menuState = { open: false, hit: null, generation: 1, groups: [], highlight: null };
         for (const run of Array.from(listeners)) run();
-        for (const request of behavior.drafts ?? []) {
-          const handler = draftHandlers.get(request.event);
-          draftResults.push(typeof handler === 'function' ? handler(request.payload) : 'missing');
+        if (behavior.lateConsumeOnCleanup !== true) {
+          for (const request of behavior.drafts ?? []) {
+            const handler = draftHandlers.get(request.event);
+            draftResults.push(typeof handler === 'function' ? handler(request.payload) : 'missing');
+          }
         }
         if (behavior.throwWithoutHook === true) throw new Error('original pick failed');
         const hook = state.sandbox[hookName];
@@ -2290,15 +2304,25 @@ function checkCommandMenuFilePick(source) {
         __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
         setTimeout: () => -1,
         clearTimeout() {},
+        Date: { now: () => clock.now },
       },
       ctx: {
         get: (name) => name === 'sessions' ? { scope: () => actx }
           : name === 'inputTriggers' ? { sessionOf: () => controller }
             : name === 'commandUi' ? { popupFor: () => null } : undefined,
       },
-      querySelector: () => null,
+      querySelector: (selector) => {
+        if (selector === '[role="dialog"][aria-modal="true"]') return modalOpen ? {} : null;
+        if (selector === '[role="alert"][style*="--dsh-toast-hold"]') return toastOpen ? {} : null;
+        return null;
+      },
     });
-    return { state, pickCalls, hookCalls, draftHandlers, draftResults, draftDisposals };
+    return {
+      state, pickCalls, hookCalls, draftHandlers, draftResults, draftDisposals, lateConsume,
+      clock,
+      setModal: (open) => { modalOpen = open === true; },
+      setToast: (open) => { toastOpen = open === true; },
+    };
   };
 
   // 真实 /file 行：钩子恰放行一次，快照只报布尔 + 既有会话，第二次调用落下。
@@ -2345,7 +2369,9 @@ function checkCommandMenuFilePick(source) {
   assert.equal(claim.state.api.select('cmd:command:0'), true);
   assert.deepEqual(claim.draftResults, [true], 'a matching claim must be captured exactly once');
   assert.equal(claim.draftHandlers.size, 0, 'input listeners must be disposed after pick');
-  assert.equal(claim.draftDisposals.length, 2);
+  assert.equal(claim.draftDisposals.length, 3);
+  assert.deepEqual(owned(claim.draftDisposals).sort(),
+    ['slash/input-begin-command', 'slash/input-consume-token', 'slash/input-insert-text']);
   snapshot = claim.state.api.snapshot();
   assert.equal(snapshot.commandDraftKind, 'claim');
   assert.equal(snapshot.commandDraftText, 'model');
@@ -2363,13 +2389,164 @@ function checkCommandMenuFilePick(source) {
   assert.equal(drafts.state.api.select('cmd:command:0'), true);
   assert.deepEqual(drafts.draftResults, [undefined, undefined, true], 'mismatched span and claim must be ignored before one capture');
   assert.equal(drafts.draftHandlers.size, 0, 'input listeners must be disposed after pick');
-  assert.deepEqual(owned(drafts.draftDisposals).sort(), ['slash/input-begin-command', 'slash/input-insert-text']);
+  assert.deepEqual(owned(drafts.draftDisposals).sort(),
+    ['slash/input-begin-command', 'slash/input-consume-token', 'slash/input-insert-text']);
   snapshot = drafts.state.api.snapshot();
   assert.equal(snapshot.commandDraftKind, 'text');
   assert.equal(snapshot.commandDraftText, '继续\n第二行');
   assert.equal(snapshot.commandDraftContinue, true);
   assert.equal(snapshot.closeRequested, true);
   assert.equal(snapshot.attachmentRequested, false);
+
+  const consumeGuard = { kind: 'span', span: { start: 0, end: 0, draftRev: 0 } };
+  const consumeDraft = (guard = consumeGuard) => ({
+    event: 'slash/input-consume-token',
+    payload: { guard },
+  });
+
+  // 合法同步 pick：原版发 consume-token 只暂存；宽限内不得提前关闭，自然 closeRequested 才公开，
+  // 且规范命令名取本次选中的真实 name（不是事件自报）；重复选择不再执行或改写。
+  const consumed = makeFixture({ drafts: [consumeDraft()] });
+  assert.equal(consumed.state.api.select('cmd:command:0'), true);
+  assert.equal(consumed.draftHandlers.size, 0, 'consume listener must be disposed after pick');
+  assert.deepEqual(owned(consumed.draftDisposals).sort(),
+    ['slash/input-begin-command', 'slash/input-consume-token', 'slash/input-insert-text']);
+  snapshot = consumed.state.api.snapshot();
+  assert.equal(snapshot.closeRequested, false, 'consume must not force the menu closed immediately');
+  assert.equal(snapshot.commandDraftKind, '', 'consume must stay hidden before natural closeRequested');
+  consumed.clock.now += 5000;
+  snapshot = consumed.state.api.snapshot();
+  assert.equal(snapshot.closeRequested, true, 'the menu closes naturally after the effect grace');
+  assert.equal(snapshot.commandDraftKind, 'consume');
+  assert.equal(snapshot.commandDraftText, 'model');
+  assert.equal(snapshot.commandDraftContinue, false);
+  assert.equal(consumed.state.api.select('cmd:command:0'), false, 'a repeated select after close must fail');
+  snapshot = consumed.state.api.snapshot();
+  assert.equal(snapshot.commandDraftKind, 'consume');
+  assert.equal(snapshot.commandDraftText, 'model', 'repeated selection must not duplicate or replace the consume name');
+
+  // 合法长度上界：1..128 的小写 ASCII 规范名（含数字 / _ / -）允许。
+  const maxConsumeName = 'a' + 'b'.repeat(127);
+  const maxNamed = makeFixture({
+    contributions: [{ name: maxConsumeName, label: 'Long command' }],
+    drafts: [consumeDraft()],
+  });
+  assert.equal(maxNamed.state.api.select('cmd:command:0'), true);
+  maxNamed.clock.now += 5000;
+  snapshot = maxNamed.state.api.snapshot();
+  assert.equal(snapshot.commandDraftKind, 'consume');
+  assert.equal(snapshot.commandDraftText, maxConsumeName);
+
+  // 后续原版 modal / toast 在屏期间不能提前关闭或公开 consume；效果离场自然关闭后才消费。
+  for (const effect of ['modal', 'toast']) {
+    const held = makeFixture({
+      modal: effect === 'modal',
+      toast: effect === 'toast',
+      drafts: [consumeDraft()],
+    });
+    assert.equal(held.state.api.select('cmd:command:0'), true);
+    held.clock.now += 5000;
+    snapshot = held.state.api.snapshot();
+    assert.equal(snapshot.closeRequested, false, effect + ' must keep the surface alive');
+    assert.equal(snapshot.overlayVisible, true, effect + ' must stay visible until it leaves');
+    assert.equal(snapshot.commandDraftKind, '', effect + ' must not expose consume early');
+    if (effect === 'modal') held.setModal(false);
+    else held.setToast(false);
+    snapshot = held.state.api.snapshot();
+    assert.equal(snapshot.closeRequested, true, effect + ' leaving must allow natural close');
+    assert.equal(snapshot.overlayVisible, false);
+    assert.equal(snapshot.commandDraftKind, 'consume');
+    assert.equal(snapshot.commandDraftText, 'model');
+  }
+
+  // 空 / 非法 guard、bare-token 一律不产生 consume。
+  const badConsumeRequests = [
+    { event: 'slash/input-consume-token', payload: {} },
+    ...([null, {}, { kind: 'bare-token', token: '/model' }, { kind: 'bare-token', token: '' },
+      { kind: 'span' }, { kind: 'span', span: { start: 0, end: 1, draftRev: 0 } },
+      { kind: 'span', span: { start: 1, end: 0, draftRev: 0 } },
+      { kind: 'span', span: { start: 0, end: 0, draftRev: 1 } },
+      { kind: 'span', span: { start: '0', end: 0, draftRev: 0 } }].map(guard => consumeDraft(guard))),
+  ];
+  for (const request of badConsumeRequests) {
+    const bad = makeFixture({ drafts: [request] });
+    assert.equal(bad.state.api.select('cmd:command:0'), true);
+    bad.clock.now += 5000;
+    snapshot = bad.state.api.snapshot();
+    assert.equal(snapshot.closeRequested, true);
+    assert.equal(snapshot.commandDraftKind, '', 'invalid consume guard must not consume: ' +
+      JSON.stringify(request.payload));
+    assert.equal(snapshot.commandDraftText, '');
+  }
+
+  // 空 / 非法规范命令名：不产生 consume（空名候选原本就不进菜单）。
+  for (const name of ['Model', '1model', 'a b', 'a/b', 'a.b', 'a' + 'b'.repeat(128), '模型']) {
+    const invalidName = makeFixture({
+      contributions: [{ name, label: 'Bad command' }],
+      drafts: [consumeDraft()],
+    });
+    assert.equal(invalidName.state.api.select('cmd:command:0'), true);
+    invalidName.clock.now += 5000;
+    snapshot = invalidName.state.api.snapshot();
+    assert.equal(snapshot.commandDraftKind, '', 'invalid canonical command name must not consume: ' + name);
+    assert.equal(snapshot.commandDraftText, '');
+  }
+
+  // 旧授权释放后的清理期间仍被持有的迟到 consume 回调必须返回空且不得消费。
+  const staleSession = makeFixture({ lateConsumeOnCleanup: true, drafts: [consumeDraft()] });
+  assert.equal(staleSession.state.api.select('cmd:command:0'), true);
+  assert.equal(staleSession.lateConsume.calls, 1, 'the retained consume callback must be invoked during cleanup');
+  assert.deepEqual(staleSession.lateConsume.results, [undefined],
+    'a late consume from a released authorization must be rejected');
+  staleSession.clock.now += 5000;
+  snapshot = staleSession.state.api.snapshot();
+  assert.equal(snapshot.commandDraftKind, '', 'a late consume from a torn-down old session must not consume');
+  assert.equal(snapshot.commandDraftText, '');
+
+  // /file 自带单次授权钩子，绝不报告 consume；pick 抛错必须清掉暂存请求。
+  const fileConsume = makeFixture({ drafts: [consumeDraft()] });
+  assert.equal(fileConsume.state.api.select('cmd:command:1'), true);
+  fileConsume.clock.now += 5000;
+  snapshot = fileConsume.state.api.snapshot();
+  assert.equal(snapshot.commandDraftKind, '', '/file must never report consume');
+  assert.equal(snapshot.commandDraftText, '');
+  const thrown = makeFixture({ throwWithoutHook: true, drafts: [consumeDraft()] });
+  assert.equal(thrown.state.api.select('cmd:command:0'), false);
+  thrown.clock.now += 5000;
+  snapshot = thrown.state.api.snapshot();
+  assert.equal(snapshot.error, 'command-select-failed');
+  assert.equal(snapshot.commandDraftKind, '', 'a throwing pick must not leak consume');
+  assert.equal(snapshot.commandDraftText, '');
+
+  // 同次 pick 重复 consume 只保留一个候选；同次 claim / text 优先级更高，consume 不得覆盖或重复。
+  const repeatedConsume = makeFixture({ drafts: [consumeDraft(), consumeDraft()] });
+  assert.equal(repeatedConsume.state.api.select('cmd:command:0'), true);
+  repeatedConsume.clock.now += 5000;
+  snapshot = repeatedConsume.state.api.snapshot();
+  assert.equal(snapshot.commandDraftKind, 'consume');
+  assert.equal(snapshot.commandDraftText, 'model');
+  const claimWins = makeFixture({
+    drafts: [consumeDraft(), {
+      event: 'slash/input-begin-command',
+      payload: { span: { start: 0, end: 0, draftRev: 0 }, claim: { name: 'model' } },
+    }],
+  });
+  assert.equal(claimWins.state.api.select('cmd:command:0'), true);
+  snapshot = claimWins.state.api.snapshot();
+  assert.equal(snapshot.commandDraftKind, 'claim');
+  assert.equal(snapshot.commandDraftText, 'model');
+  assert.equal(snapshot.closeRequested, true);
+  const textWins = makeFixture({
+    drafts: [consumeDraft(), {
+      event: 'slash/input-insert-text',
+      payload: { span: { start: 0, end: 0, draftRev: 0 }, text: '继续', continue: false },
+    }],
+  });
+  assert.equal(textWins.state.api.select('cmd:command:0'), true);
+  snapshot = textWins.state.api.snapshot();
+  assert.equal(snapshot.commandDraftKind, 'text');
+  assert.equal(snapshot.commandDraftText, '继续');
+  assert.equal(snapshot.closeRequested, true);
 }
 
 /*
@@ -8195,11 +8372,15 @@ function nodeSnapshotParsers(source, bounds) {
   };
   const whitelist = source.slice(source.indexOf('const SEAT_KINDS:'), source.indexOf('const MAX_SEAT_NODES:'));
   const parser = [whitelist, ...['desktopSidebarPanelId', 'safeDesktopNativePluginLabel', 'menuTargetId',
+    'sidebarPromptText', 'commandConsumeName', 'commandDraftClaim',
     'parseDesktopNativePluginSnapshot', 'parseDesktopNativeNodeGeometry', 'emptyDesktopNativePluginSnapshot'].map(fn),
     '({ parseDesktopNativePluginSnapshot, parseDesktopNativeNodeGeometry })'].join('\n');
   const field = type => (row, key) => typeof row?.[key] === type ? row[key] : undefined;
+  const numeric = Object.fromEntries([...source.matchAll(/^const ([A-Z_0-9]+): number = (\d+);/gm)]
+    .map(match => [match[1], Number(match[2])]));
   return runInNewContext(stripTypeScriptTypes(parser, { mode: 'strip' }), {
-    ...bounds, parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } }, getString: field('string'), getNumber: field('number'), getBoolean: field('boolean'),
+    ...numeric, ...bounds, parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } },
+    getString: field('string'), getNumber: field('number'), getBoolean: field('boolean'),
     getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined,
     getField: (row, key) => row !== null && typeof row === 'object' && Object.prototype.hasOwnProperty.call(row, key) ? row[key] : undefined,
     isStringArray: Array.isArray, toStringArray: rows => rows, DESKTOP_SIDEBAR_SLOT_IDS: [],
@@ -8223,6 +8404,49 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
     assert.deepEqual(JSON.parse(JSON.stringify(parse(JSON.stringify(raw)))), result, 'ArkWeb quoted JSON must also parse');
     return result;
   };
+  // 命令菜单草稿解析：consume 必须是合法规范命令名 + 自然关闭（closeRequested 且菜单已关、
+  // 无浮层/错误/附件、continue=false）才公开；claim/text 既有解析原样保留。
+  const parseDraft = (fields = {}) => JSON.parse(JSON.stringify(parse(JSON.stringify({
+    mode: 'command-menu', closeRequested: true, menuOpen: false,
+    overlayVisible: false, overlayInteractive: false, error: '', attachmentRequested: false,
+    commandDraftKind: 'consume', commandDraftText: 'compact', commandDraftContinue: false,
+    ...fields,
+  }))));
+  for (const name of ['a', 'compact', 'v2_-x', 'a' + 'b'.repeat(127)]) {
+    const parsedDraft = parseDraft({ commandDraftText: name, commandDraftContinue: undefined });
+    assert.equal(parsedDraft.commandDraftKind, 'consume', 'valid consume name ' + name);
+    assert.equal(parsedDraft.commandDraftText, name);
+    assert.equal(parsedDraft.commandDraftContinue, false);
+  }
+  for (const name of ['', 'Compact', '1compact', 'a b', 'a/b', 'a.b', '模型', 'a' + 'b'.repeat(128), 'a\u0000b']) {
+    const parsedDraft = parseDraft({ commandDraftText: name });
+    assert.equal(parsedDraft.commandDraftKind, '', 'invalid consume name must be rejected: ' + JSON.stringify(name));
+    assert.equal(parsedDraft.commandDraftText, '');
+  }
+  for (const change of [{ commandDraftKind: 'consume', commandDraftText: 'compact', commandDraftContinue: true },
+    { commandDraftKind: 'consume', commandDraftText: 'compact', closeRequested: false },
+    { commandDraftKind: 'consume', commandDraftText: 'compact', menuOpen: true },
+    { commandDraftKind: 'consume', commandDraftText: 'compact', overlayVisible: true },
+    { commandDraftKind: 'consume', commandDraftText: 'compact', overlayInteractive: true },
+    { commandDraftKind: 'consume', commandDraftText: 'compact', error: 'original-error' },
+    { commandDraftKind: 'consume', commandDraftText: 'compact', attachmentRequested: true },
+    { commandDraftKind: 'consume', commandDraftText: 7 }]) {
+    const parsedDraft = parseDraft(change);
+    assert.equal(parsedDraft.commandDraftKind, '', 'unsettled or guarded consume must stay hidden: ' + JSON.stringify(change));
+    assert.equal(parsedDraft.commandDraftText, '');
+  }
+  const parsedClaim = JSON.parse(JSON.stringify(parse(JSON.stringify({
+    mode: 'command-menu', commandDraftKind: 'claim', commandDraftText: 'model', commandDraftContinue: true,
+  }))));
+  assert.equal(parsedClaim.commandDraftKind, 'claim');
+  assert.equal(parsedClaim.commandDraftText, 'model');
+  assert.equal(parsedClaim.commandDraftContinue, false);
+  const parsedText = JSON.parse(JSON.stringify(parse(JSON.stringify({
+    mode: 'command-menu', commandDraftKind: 'text', commandDraftText: '继续\n第二行', commandDraftContinue: true,
+  }))));
+  assert.equal(parsedText.commandDraftKind, 'text');
+  assert.equal(parsedText.commandDraftText, '继续\n第二行');
+  assert.equal(parsedText.commandDraftContinue, true);
   surface.assistantTargetJson = JSON.stringify({ messageId: 'u1', turn: 4, seq: 7 });
   const ordered = read('settings', { mode: 'settings', ready: true, sections: [
     { id: 'first', label: 'A &= B', before: 'models' },

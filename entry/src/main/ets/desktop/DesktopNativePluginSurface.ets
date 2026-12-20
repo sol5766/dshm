@@ -593,6 +593,8 @@ const MAX_SECTION_LABEL_CHARS: number = 64;
 const MAX_SIDEBAR_PROMPT_CHARS: number = 4096;
 /** 命令菜单草稿 claim 名的字符上限：它只是"这次写回"的精确命名，超长即畸形请求。 */
 const MAX_COMMAND_DRAFT_KIND_CHARS: number = 64;
+/** 命令菜单 consume 草稿携带的规范命令名长度上限。 */
+const MAX_COMMAND_CONSUME_NAME_CHARS: number = 128;
 /** 就绪文档的轮询周期：页面内点击与原生点击都会改 selected，需要跟手。 */
 const POLL_MS: number = 900;
 /** R23-2：槽位 / 设置测量面快照稳定后的退避轮询周期（ms），仍保留低频心跳刷新真实槽位。 */
@@ -1388,6 +1390,29 @@ function sidebarPromptText(value: string): string {
  * 只放行**精确 claim**：非空、不含空白 / 斜杠 / 控制字符、长度有界；其余一律归为空串
  * （等于"没有草稿请求"）。不把可疑名字交给宿主去解释。
  */
+/**
+ * 命令菜单 consume 草稿的规范命令名：小写 ASCII 开头，后跟小写字母 / 数字 / `_` / `-`，
+ * 长度 1..128；不合法一律归为空串（等于没有草稿请求）。
+ */
+function commandConsumeName(value: string): string {
+  if (value.length === 0 || value.length > MAX_COMMAND_CONSUME_NAME_CHARS) {
+    return '';
+  }
+  const first: number = value.charCodeAt(0);
+  if (first < 0x61 || first > 0x7a) {
+    return '';
+  }
+  for (let i = 1; i < value.length; i++) {
+    const code: number = value.charCodeAt(i);
+    const lower: boolean = code >= 0x61 && code <= 0x7a;
+    const digit: boolean = code >= 0x30 && code <= 0x39;
+    if (!lower && !digit && code !== 0x5f && code !== 0x2d) {
+      return '';
+    }
+  }
+  return value;
+}
+
 function commandDraftClaim(value: string): string {
   if (value.length === 0 || value.length > MAX_COMMAND_DRAFT_KIND_CHARS) {
     return '';
@@ -1877,6 +1902,15 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
       commandDraftKind = rawCommandDraftKind;
       commandDraftText = rawCommandDraftText;
       commandDraftContinue = getBoolean(root, 'commandDraftContinue') ?? false;
+    }
+  } else if (rawCommandDraftKind === 'consume') {
+    const consumeName: string = commandConsumeName(getString(root, 'commandDraftText') ?? '');
+    const consumeContinue: boolean = getBoolean(root, 'commandDraftContinue') ?? false;
+    if (consumeName.length > 0 && !consumeContinue && closeRequested && !menuOpen &&
+      !overlayVisible && !overlayInteractive && error.length === 0 && !attachmentRequested) {
+      commandDraftKind = rawCommandDraftKind;
+      commandDraftText = consumeName;
+      commandDraftContinue = false;
     }
   }
   // 页签菜单 id 是页面自己算出的"当前活跃页签"；按外部输入净化：缺失 / 空串 / 控制字符 /
@@ -8857,7 +8891,10 @@ export struct DesktopNativePluginSurface {
     if (this.commandDraftConsumed || !this.commandMenuMode() || snapshot.commandDraftKind.length === 0) {
       return;
     }
-    this.commandDraftConsumed = true;
+    if (snapshot.commandDraftKind === 'consume' &&
+      desktopNativePluginSurfaceMode(this.mode) !== DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU) {
+      return;
+    }
     if (!this.alive || !this.readyDoc) {
       return;
     }
@@ -8869,6 +8906,7 @@ export struct DesktopNativePluginSurface {
       !this.acceptDocument(this.controller.getUrl())) {
       return;
     }
+    this.commandDraftConsumed = true;
     this.onOriginalCommandDraft(session, snapshot.commandDraftKind, snapshot.commandDraftText,
       snapshot.commandDraftContinue);
   }

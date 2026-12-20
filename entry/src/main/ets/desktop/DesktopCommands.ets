@@ -48,7 +48,7 @@ export function desktopCommandCatalog(value?: Object): DesktopCommand[] | undefi
       attachments: getBoolean(input, 'attachments') === true };
     // 展示文案不落中文：六个内置命令的 label/description 由 DesktopCommandLocale.desktopCommandFace(locale, kind)
 // 按会话语言在展示层给出（8 语言，随包 WebUI 真源）；file/model 在展示层走 desktop_command_* 资源键。
-    // alias 保留中文作为历史斜杠输入别名（findDesktopCommand 仍按 alias/name 解析，与展示语言解耦）。
+    // alias 保留中文作为历史斜杠输入别名（findDesktopCommand 按 kind 校验解析，与展示语言解耦）。
     switch (getString(row, 'definitionId')) {
       case '@deepseek-ai/dsh-command-goal':
         command.alias = '目标'; command.label = name; command.description = ''; command.kind = 'goal'; break;
@@ -75,17 +75,31 @@ export function commandInvocation(text: string): DesktopCommandInvocation | unde
   return match === null ? undefined : { token: match[1], suffix: line.slice(match[0].length) };
 }
 
+// 内置/原生命令的斜杠别名 → kind。kind 在 desktopCommandCatalog 中只按 definitionId 判定，
+// 因此第三方普通命令（kind 为 host）不会因自身 name/alias 被当成内置命令解析。
+const COMMAND_ALIAS_KINDS: Record<string, string> = {
+  'goal': 'goal', '目标': 'goal',
+  'plan': 'plan', '计划': 'plan',
+  'feedback': 'feedback', '反馈': 'feedback',
+  'compact': 'compact', '压缩': 'compact',
+  'permission': 'permission', '权限': 'permission',
+  'export': 'export', '导出': 'export',
+  'file': 'file', '文件': 'file',
+  'model': 'model', '模型': 'model'
+};
+
 /**
- * 解析斜杠命令：先按中文 alias 匹配（保留历史输入），再按 ASCII name 兜底。
- * token 允许带前导 '/'，name 比较大小写不敏感。
+ * 解析斜杠命令：先精确匹配 canonical name（大小写敏感，与上游 resolveCommand 一致），
+ * 未命中时仅按内置/原生 kind 解析约定的本地化别名；普通第三方命令不参与别名解析。
  */
 export function findDesktopCommand(commands: DesktopCommand[], token: string): DesktopCommand | undefined {
   const trimmed = token.trim();
   const name = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
-  const byAlias = commands.find((item: DesktopCommand): boolean => item.alias === name);
-  if (byAlias !== undefined) { return byAlias; }
-  const lower = name.toLowerCase();
-  return commands.find((item: DesktopCommand): boolean => item.name.toLowerCase() === lower);
+  const byName = commands.find((item: DesktopCommand): boolean => item.name === name);
+  if (byName !== undefined) { return byName; }
+  const kind = COMMAND_ALIAS_KINDS[name];
+  if (kind === undefined) { return undefined; }
+  return commands.find((item: DesktopCommand): boolean => item.kind === kind);
 }
 
 export function resolveDesktopCommand(commands: DesktopCommand[], token: string): DesktopCommand | undefined {

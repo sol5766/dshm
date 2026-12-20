@@ -220,9 +220,9 @@ const SESSION_PANEL_TOGGLE_ID: string = 'desktopSessionEnvironmentToggle';
 const STOP_MODIFIER_KEYS: number[] = [KeyCode.KEYCODE_SHIFT_LEFT, KeyCode.KEYCODE_SHIFT_RIGHT,
   KeyCode.KEYCODE_CTRL_LEFT, KeyCode.KEYCODE_CTRL_RIGHT, KeyCode.KEYCODE_ALT_LEFT, KeyCode.KEYCODE_ALT_RIGHT];
 /** 斜杠面板里的「原版插件命令」入口；独立于命令缓存，选取后只打开投影浮层。 */
-const DESKTOP_ORIGINAL_COMMAND_ENTRY: string = 'desktop-original-plugin-commands';
+const DESKTOP_ORIGINAL_COMMAND_ENTRY: string = 'entry:desktop-original-plugin-commands';
 /** 输入框「+」斜杠面板里的「原版输入框停靠」入口；选取后同样只打开投影浮层，不替换任何输入字符。 */
-const DESKTOP_ORIGINAL_DOCK_ENTRY: string = 'desktop-original-composer-dock';
+const DESKTOP_ORIGINAL_DOCK_ENTRY: string = 'entry:desktop-original-composer-dock';
 /** 原版输入卡底部停靠槽（conversation.composer.dock）在原生输入卡里让出的最大高度（vp）。 */
 const COMPOSER_DOCK_MAX_HEIGHT: number = 240;
 const COMPOSER_DOCK_SEAT_ID: string = 'conversation.composer.dock';
@@ -3671,10 +3671,13 @@ export struct DesktopConversationPane {
     }
   }
 
-  /** 内置命令的面板 token 用 ASCII name（host 命令或 name 不合规时退回 alias）。仅用于执行/输入。 */
+  /** 图标名单只在 desktopLauncherIcon 一处维护；未知 kind 原样返回 undefined。 */
+  private commandIcon(row: DesktopCommand): Resource | undefined {
+    return desktopLauncherIcon(row.kind);
+  }
+
+  /** 合法 Host 命令名的面板 token 一律用 canonical name；name 不合规时退回 alias 保留中文输入兼容。 */
   private commandToken(row: DesktopCommand): string {
-    const builtin = ['goal', 'plan', 'feedback', 'compact', 'permission', 'export', 'file', 'model'];
-    if (!builtin.includes(row.kind)) { return `/${row.alias}`; }
     return new RegExp('^[a-z][a-z0-9_-]*$').test(row.name) ? `/${row.name}` : `/${row.alias}`;
   }
 
@@ -3730,7 +3733,7 @@ export struct DesktopConversationPane {
         const title: ResourceStr = this.commandTitle(row);
         return { id: row.name, title: title, detail: this.commandDetail(row),
           alias: this.commandAlias(row, title),
-          icon: desktopLauncherIcon(row.name),
+          icon: this.commandIcon(row),
           section: ['file', 'goal', 'plan', 'feedback'].includes(row.kind) ? 'add' : 'command' };
       });
       if (this.pluginCommandEntryAvailable()) {
@@ -4688,20 +4691,39 @@ export struct DesktopConversationPane {
         if (!this.pluginCommandEntryAvailable()) { return; }
         const owner: string = this.snapshot?.sessionId ?? '';
         const captured: DesktopComposerDraft = this.composerDraft;
+        const fromLauncher: boolean = this.commandLauncherDraft !== undefined;
         this.closePalette();
         this.onOpenPluginCommandMenu(owner, token.leading, (kind: string, text: string, keepOpen: boolean): boolean => {
           if (owner !== this.sessionId || this.composerSession !== owner || !this.composerReady || this.busy ||
             !sameDesktopDraft(captured, this.composerDraft) || !sameDesktopDraft(captured, this.draft)) { return false; }
-          if (kind === 'claim' && token.leading) {
+          if (kind === 'claim' && token.leading &&
+            captured.text.slice(0, token.start).trim() === '') {
             const label = '/' + text;
-            const chip: DesktopDraftReference | undefined = token.start === 0 ?
-              { start: 0, end: label.length, kind: 'command', label: label } : undefined;
-            this.replaceComposerRange(captured.text, token.start, token.end, label + ' ', true, false, chip);
+            const chip: DesktopDraftReference = { start: 0, end: label.length, kind: 'command', label: label };
+            this.replaceComposerRange(captured.text, 0, token.end, label + ' ', true, false, chip);
             return true;
           }
           if (kind === 'text') {
             this.replaceComposerRange(captured.text, token.start, token.end, text, true, keepOpen);
             return true;
+          }
+          if (kind === 'consume' && !keepOpen && !fromLauncher) {
+            const nameValid: boolean = text.length > 0 && text.length <= 128 &&
+              new RegExp('^[a-z][a-z0-9_-]*$').test(text);
+            const start: number = token.start;
+            const end: number = token.end;
+            if (nameValid && start >= 0 && start < end && end <= captured.text.length &&
+              captured.text.charAt(start) === '/') {
+              const fragment: string = captured.text.slice(start, end);
+              const resolved = activeDesktopSlash(captured.text, end);
+              if (!new RegExp('\\s').test(fragment) && token.query === fragment.slice(1) &&
+                resolved !== undefined && resolved.start === start && resolved.end === end &&
+                resolved.query === token.query && resolved.leading === token.leading) {
+                this.replaceComposerRange(captured.text, start, end, '', true);
+                return true;
+              }
+            }
+            return false;
           }
           return false;
         });

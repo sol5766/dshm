@@ -24,6 +24,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
+import { checkCommandIdentity } from './lib/qa-command-identity.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const D = 'entry/src/main/ets/desktop/';
@@ -187,6 +188,18 @@ export function judge(src) {
       `DesktopCommands 展示字段仍硬编码中文：${shownChinese}（R15 LOC15-04）`);
     need('D', commands.includes("command.alias = '目标'") && commands.includes("alias: '文件'"),
       'DesktopCommands 中文输入别名被误删（应仅保留 alias 作输入匹配）');
+    try {
+      const identity = checkCommandIdentity(ROOT);
+      if (Array.isArray(identity) && identity.length > 0) {
+        bad('D', 'DesktopCommands 命令身份核对失败：' + identity.join('；'));
+      } else if (typeof identity === 'string' && identity.length > 0) {
+        bad('D', 'DesktopCommands 命令身份核对失败：' + identity);
+      } else if (identity === false) {
+        bad('D', 'DesktopCommands 命令身份核对失败');
+      }
+    } catch (error) {
+      bad('D', 'DesktopCommands 命令身份核对失败：' + (error && error.message ? error.message : String(error)));
+    }
 
     const draft = assetCode(src.draftSend);
     need('D', !CJK.test(draft), 'DesktopDraftSendCoordinator 仍含中文文案/标点（R15 LOC15-06）');

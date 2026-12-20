@@ -2906,6 +2906,14 @@ function commandClaimNameValid(name, expected) {
 		&& !/[\s/\u0000-\u001f\u007f-\u009f]/.test(name);
 }
 
+/** 消费 token 的命令名：本次选中的真实规范名，小写 ASCII 开头，后跟小写数字/下划线/连字符，长度 ≤128。 */
+function commandConsumeNameValid(name) {
+	return typeof name === 'string'
+		&& name.length > 0
+		&& name.length <= 128
+		&& /^[a-z][a-z0-9_-]*$/.test(name);
+}
+
 /** 草稿文本原样接受 Unicode / 多行；超过既有上限拒绝，绝不截断。 */
 function commandDraftTextValid(text) {
 	return typeof text === 'string' && text.length <= SIDEBAR_PROMPT_MAX;
@@ -3198,6 +3206,9 @@ const commandMenu = {
 	commandDraftKind: '',
 	commandDraftText: '',
 	commandDraftContinue: false,
+	// `consume` 与 claim/text 隔离暂存：只有同一同步授权 pick 的非 file 规范命令名有效，
+	// 菜单自然 closeRequested 后才由 snapshot 投影，绝不提前关闭后续弹窗/toast。
+	pendingConsumeName: '',
 	overlayVisible: false,
 	overlayInteractive: false
 };
@@ -6532,6 +6543,9 @@ function refreshCommandMenu(controller, popup) {
 	let confirmTitle = '';
 	let confirmDescription = '';
 	if (menuOpen) commandMenu.opened = true;
+	if (menuOpen && commandMenu.closeRequested === true && commandMenu.pendingConsumeName.length > 0) {
+		commandMenu.pendingConsumeName = '';
+	}
 	// 原版 popupSelect 真的上屏过 ⇒ 它的关闭就是原版结算，立刻收尾，不再等 body 效果。
 	const hadPopup = commandMenu.hadPopup === true || popupOpen;
 
@@ -6630,6 +6644,9 @@ function commandMenuSnapshot() {
 	if (commandMenu.picked === true && commandMenu.closeRequested !== true) {
 		refreshCommandMenu(activeCommandController, activeCommandPopup);
 	}
+	const consumePending = commandMenu.commandDraftKind.length === 0
+		&& commandMenu.pendingConsumeName.length > 0
+		&& commandMenu.closeRequested === true;
 	return {
 		mode: MODE_COMMAND_MENU,
 		ready: commandMenu.ready === true,
@@ -6639,9 +6656,9 @@ function commandMenuSnapshot() {
 		sessionId: commandMenu.sessionId,
 		// 只报"原版 /file 的授权 pick 里钩子被真正调用过一次"；不含文件、路径或权限。
 		attachmentRequested: commandMenu.attachmentRequested === true,
-		commandDraftKind: commandMenu.commandDraftKind,
-		commandDraftText: commandMenu.commandDraftText,
-		commandDraftContinue: commandMenu.commandDraftContinue,
+		commandDraftKind: consumePending ? 'consume' : commandMenu.commandDraftKind,
+		commandDraftText: consumePending ? commandMenu.pendingConsumeName : commandMenu.commandDraftText,
+		commandDraftContinue: consumePending ? false : commandMenu.commandDraftContinue,
 		stage: commandMenu.stage,
 		menuOpen: commandMenu.menuOpen === true,
 		overlayVisible: commandMenu.overlayVisible === true,
@@ -6710,8 +6727,24 @@ function installCommandDraftPickHooks(actx) {
 		return true;
 	}
 
+	function handleConsumeToken(request) {
+		if (activeCommandDraftScope !== actx) return undefined;
+		if (!commandDraftArmed) return undefined;
+		if (!commandMenu || commandMenu.closeRequested) return undefined;
+		if (commandDraftRowName === 'file') return undefined;
+		if (!commandConsumeNameValid(commandDraftRowName)) return undefined;
+		if (!request || !isRecord(request.guard)) return undefined;
+		if (request.guard.kind !== 'span') return undefined;
+		if (!sameCommandHitSpan(request.guard.span)) return undefined;
+
+		// 只暂存，不消费授权窗/不写 claim/text，让同次更高优先的事件先手且原版事件链继续。
+		commandMenu.pendingConsumeName = commandDraftRowName;
+		return undefined;
+	}
+
 	subscribe("slash/input-begin-command", handleClaim);
 	subscribe("slash/input-insert-text", handleText);
+	subscribe("slash/input-consume-token", handleConsumeToken);
 
 	return function cleanupCommandDraftPickHooks() {
 		while (registeredDisposers.length > 0) {
@@ -6734,6 +6767,7 @@ function selectCommandCandidate(controller, menuState, target) {
 	commandMenu.picked = true;
 	// 新一轮选择先清掉上一轮未被消费的请求，避免原生把旧信号当成这次附件意图。
 	commandMenu.attachmentRequested = false;
+	commandMenu.pendingConsumeName = '';
 	// 授权 pick 之前就开宽限：原版可能先关菜单、再过几帧才上屏 modal / toast。
 	commandMenu.effectUntil = Date.now() + MENU_SELECT_GRACE_MS;
 	notify();
@@ -6751,6 +6785,7 @@ function selectCommandCandidate(controller, menuState, target) {
 		commandMenu.commandDraftKind = '';
 		commandMenu.commandDraftText = '';
 		commandMenu.commandDraftContinue = false;
+		commandMenu.pendingConsumeName = '';
 		commandMenu.error = 'command-select-failed';
 		notify();
 		return false;
@@ -8222,6 +8257,7 @@ function applyCommandMenuMode(ctx) {
 	commandMenu.commandDraftKind = '';
 	commandMenu.commandDraftText = '';
 	commandMenu.commandDraftContinue = false;
+	commandMenu.pendingConsumeName = '';
 	filePickArmed = false;
 
 	installStyles();
@@ -8379,6 +8415,7 @@ function applyCommandMenuMode(ctx) {
 			commandMenu.commandDraftKind = '';
 			commandMenu.commandDraftText = '';
 			commandMenu.commandDraftContinue = false;
+			commandMenu.pendingConsumeName = '';
 			if (activeCommandPopup === popup) activeCommandPopup = null;
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
@@ -8399,6 +8436,7 @@ function applyCommandMenuMode(ctx) {
 			commandMenu.effectSeen = false;
 			commandMenu.hadPopup = false;
 			commandMenu.attachmentRequested = false;
+			commandMenu.pendingConsumeName = '';
 			commandMenu.overlayVisible = false;
 			commandMenu.overlayInteractive = false;
 			removeStyles();
