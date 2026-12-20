@@ -2036,6 +2036,7 @@ function checkCommandPopupOptionReplay(source) {
     const retryCalls = [];
     const searchWrites = [];
     const moveCalls = [];
+    const highlightCalls = [];
     const confirmCalls = [];
     const contributions = [
       { name: 'model', label: 'Switch model' },
@@ -2123,6 +2124,13 @@ function checkCommandPopupOptionReplay(source) {
         setPopup({ ...state, active });
       };
     }
+    if (fixture.withHighlight === true) {
+      popup.highlight = (index) => {
+        highlightCalls.push(index);
+        if (fixture.highlightThrows === true) throw new Error('original highlight failed');
+        setPopup({ ...currentPopup, active: index });
+      };
+    }
     const sessions = {
       scope: (id) => { assert.equal(id, 'fixture-session'); return actx; },
     };
@@ -2159,7 +2167,7 @@ function checkCommandPopupOptionReplay(source) {
       return state.api.snapshot();
     };
     return { state, popup, getPopup: () => currentPopup, setPopup, openOptions, selectCalls, resolved,
-      retryCalls, searchWrites, moveCalls, confirmCalls, pickCalls, filterCalls, commandPackageRequires,
+      retryCalls, searchWrites, moveCalls, highlightCalls, confirmCalls, pickCalls, filterCalls, commandPackageRequires,
       rotateBinding: () => { binding = {}; } };
   };
 
@@ -2754,6 +2762,207 @@ function checkCommandPopupOptionReplay(source) {
     'a throwing original move must return false to the bridge caller');
   assert.equal(throwingMove.getPopup().active, 0,
     'a throwing move must not fabricate movement');
+
+  // R161 悬停同步：highlightSearch 只经原版 popup.highlight 高亮有效筛后 index，不执行命令；
+  // 缺 capability 保留旧桥；旧 query / token / batch / binding / session / 确认 / 提交必须拒绝。
+  const highlightHarness = (fixture = {}) => moveHarness({ withHighlight: true, ...fixture });
+  const legacyHighlight = commandSearchHarness();
+  snapshot = openSearchable(legacyHighlight);
+  assert.equal('highlightSupported' in snapshot.commandSearch, false,
+    'a legacy popup without highlight must not expose highlightSupported');
+  assert.equal(typeof legacyHighlight.state.api.highlightSearch, 'function',
+    'the bridge must expose highlightSearch even when the popup mock is legacy');
+  assert.equal(legacyHighlight.state.api.highlightSearch('chat', 'opt:0'), false,
+    'a legacy popup without highlight must reject highlightSearch');
+  assert.deepEqual(legacyHighlight.highlightCalls, []);
+  const moveOnlySnapshot = moveBasics.state.api.snapshot();
+  assert.equal('highlightSupported' in moveOnlySnapshot.commandSearch, false,
+    'a move-only bridge without highlight must keep the old bridge shape');
+  assert.equal(moveBasics.state.api.highlightSearch('', 'opt:0'), false,
+    'a move-only popup without highlight must reject highlightSearch');
+  assert.deepEqual(moveBasics.highlightCalls, []);
+
+  const hoverBasics = highlightHarness();
+  snapshot = openSearchable(hoverBasics);
+  assert.equal(snapshot.commandSearch.highlightSupported, true,
+    'a highlight-capable popup must advertise highlightSupported');
+  assert.equal(snapshot.commandSearch.activeRowId, 'opt:0');
+  const hoverCheckedBefore = owned(snapshot.menuItems, (row) => row.checked);
+  const hoverPickBefore = hoverBasics.pickCalls.length;
+  assert.equal(hoverBasics.state.api.highlightSearch('', 'opt:3'), true,
+    'highlightSearch must accept a usable current opt row id');
+  assert.deepEqual(hoverBasics.highlightCalls, [3],
+    'highlightSearch must pass the filtered index to original popup.highlight');
+  assert.equal(hoverBasics.getPopup().active, 3);
+  snapshot = hoverBasics.state.api.snapshot();
+  assert.equal(snapshot.commandSearch.activeRowId, 'opt:3',
+    'snapshot activeRowId must follow the original highlight');
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.checked), hoverCheckedBefore,
+    'hovering must not rewrite checked flags');
+  assert.deepEqual(hoverBasics.selectCalls, [], 'highlightSearch must never call original select');
+  assert.deepEqual(hoverBasics.resolved, [], 'highlightSearch must never execute a command');
+  assert.deepEqual(hoverBasics.confirmCalls, [], 'highlightSearch must never confirm');
+  assert.equal(hoverBasics.pickCalls.length, hoverPickBefore, 'highlightSearch must not pick another command');
+  assert.equal(hoverBasics.getPopup().submitting, false);
+  assert.equal(hoverBasics.getPopup().confirming, null);
+  assert.equal(hoverBasics.getPopup().open, true);
+  assert.equal(snapshot.closeRequested, false);
+
+  const hoverFiltered = highlightHarness();
+  openSearchable(hoverFiltered);
+  assert.equal(hoverFiltered.state.api.setSearch('chat'), true);
+  snapshot = hoverFiltered.state.api.snapshot();
+  const hoverChatIds = owned(snapshot.menuItems, (row) => row.id);
+  assert.equal(hoverChatIds.length, 2);
+  const hoverChatChecked = owned(snapshot.menuItems, (row) => row.checked);
+  assert.equal(hoverFiltered.state.api.highlightSearch('', hoverChatIds[0]), false,
+    'highlightSearch must reject a stale query');
+  assert.equal(hoverFiltered.state.api.highlightSearch('chat', 'opt:0'), false,
+    'highlightSearch must reject a bare index while the query is tokenized');
+  assert.deepEqual(hoverFiltered.highlightCalls, []);
+  assert.equal(hoverFiltered.state.api.highlightSearch('chat', hoverChatIds[1]), true);
+  assert.deepEqual(hoverFiltered.highlightCalls, [1],
+    'highlightSearch must use the filtered row index');
+  assert.equal(hoverFiltered.getPopup().active, 1);
+  snapshot = hoverFiltered.state.api.snapshot();
+  assert.equal(snapshot.commandSearch.activeRowId, hoverChatIds[1]);
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.checked), hoverChatChecked,
+    'filtered hover must not rewrite checked flags');
+  assert.deepEqual(hoverFiltered.selectCalls, []);
+  assert.deepEqual(hoverFiltered.resolved, []);
+  assert.deepEqual(hoverFiltered.confirmCalls, []);
+
+  assert.equal(hoverFiltered.state.api.setSearch('reason'), true);
+  snapshot = hoverFiltered.state.api.snapshot();
+  const hoverReasonIds = owned(snapshot.menuItems, (row) => row.id);
+  assert.equal(snapshot.commandSearch.activeRowId, hoverReasonIds[0]);
+  assert.equal(hoverFiltered.state.api.highlightSearch('chat', hoverReasonIds[0]), false,
+    'highlightSearch must reject an old query with a fresh anchor');
+  assert.equal(hoverFiltered.state.api.highlightSearch('reason', hoverChatIds[0]), false,
+    'highlightSearch must reject an old filtered anchor after the query changes');
+  assert.deepEqual(hoverFiltered.highlightCalls, [1]);
+  assert.equal(hoverFiltered.state.api.highlightSearch('reason', hoverReasonIds[0]), true,
+    'highlightSearch on the already active row must stay a no-op success');
+  assert.deepEqual(hoverFiltered.highlightCalls, [1]);
+
+  const badHighlight = highlightHarness();
+  openSearchable(badHighlight);
+  assert.equal(badHighlight.state.api.highlightSearch('', 'opt:0'), true);
+  const badHighlightBase = badHighlight.highlightCalls.length;
+  for (const query of ['chat', ' ', 1, null, undefined, {}, []]) {
+    assert.equal(badHighlight.state.api.highlightSearch(query, 'opt:0'), false,
+      'highlightSearch must reject stale or non-string query ' + JSON.stringify(query));
+  }
+  for (const rowId of ['', 'opt:9', 'opt:-1', 'opt:0 ', 'opt:v0:0', 'popup:retry',
+    'popup:noResults', 'cmd:command:0', 0, null, undefined, {}]) {
+    assert.equal(badHighlight.state.api.highlightSearch('', rowId), false,
+      'highlightSearch must reject invalid row id ' + JSON.stringify(rowId));
+  }
+  assert.equal(badHighlight.highlightCalls.length, badHighlightBase,
+    'invalid query or row id must not reach popup.highlight');
+
+  const refilterHover = highlightHarness();
+  openSearchable(refilterHover);
+  assert.equal(refilterHover.state.api.setSearch('chat'), true);
+  const oldHoverAnchor = refilterHover.state.api.snapshot().commandSearch.activeRowId;
+  refilterHover.setPopup({ ...refilterHover.getPopup(), options: [
+    { id: 'new/chat-one', label: 'New chat one' },
+    { id: 'new/chat-two', label: 'New chat two' },
+  ] });
+  snapshot = refilterHover.state.api.snapshot();
+  const newHoverIds = owned(snapshot.menuItems, (row) => row.id);
+  assert.equal(newHoverIds.length, 2);
+  assert.equal(refilterHover.state.api.highlightSearch('chat', oldHoverAnchor), false,
+    'highlightSearch must reject an anchor from the previous filtered option batch');
+  assert.deepEqual(refilterHover.highlightCalls, []);
+  assert.equal(refilterHover.state.api.highlightSearch('chat', newHoverIds[1]), true);
+  assert.deepEqual(refilterHover.highlightCalls, [1]);
+
+  const emptyHover = highlightHarness();
+  openSearchable(emptyHover);
+  assert.equal(emptyHover.state.api.setSearch('none'), true);
+  snapshot = emptyHover.state.api.snapshot();
+  assert.equal(snapshot.commandSearch.activeRowId, '');
+  assert.equal(emptyHover.state.api.highlightSearch('none', 'opt:0'), false);
+  assert.equal(emptyHover.state.api.highlightSearch('none', ''), false);
+  assert.deepEqual(emptyHover.highlightCalls, [], 'an empty filtered list must not call highlight');
+
+  const supersededHover = highlightHarness();
+  openSearchable(supersededHover);
+  const oldHoverApi = supersededHover.state.api;
+  supersededHover.state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__ = {
+    snapshot: () => ({ mode: 'command-menu' }), select: () => false,
+  };
+  assert.equal(oldHoverApi.highlightSearch('', 'opt:0'), false,
+    'a superseded bridge/owner must reject highlightSearch');
+  assert.deepEqual(supersededHover.highlightCalls, []);
+
+  const tornDownHover = highlightHarness();
+  openSearchable(tornDownHover);
+  for (const stop of tornDownHover.state.cleanups) stop();
+  tornDownHover.state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__ = tornDownHover.state.api;
+  assert.equal(tornDownHover.state.api.highlightSearch('', 'opt:0'), false,
+    'a released command-menu owner must reject highlightSearch even with the bridge restored');
+  assert.deepEqual(tornDownHover.highlightCalls, []);
+
+  const reboundHover = highlightHarness();
+  openSearchable(reboundHover);
+  reboundHover.rotateBinding();
+  assert.equal(reboundHover.state.api.highlightSearch('', 'opt:0'), false,
+    'a changed popup binding must reject highlightSearch');
+  assert.equal(reboundHover.state.api.snapshot().commandSearch, null,
+    'a changed binding must hide the command search bridge');
+  assert.deepEqual(reboundHover.highlightCalls, []);
+
+  const otherSessionHover = highlightHarness();
+  openSearchable(otherSessionHover);
+  otherSessionHover.state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ = 'other-session';
+  assert.equal(otherSessionHover.state.api.highlightSearch('', 'opt:0'), false,
+    'a session change must reject highlightSearch');
+  assert.deepEqual(otherSessionHover.highlightCalls, []);
+
+  const confirmingHover = highlightHarness();
+  openSearchable(confirmingHover, confirmOptions);
+  assert.equal(confirmingHover.state.api.select('opt:1'), true);
+  assert.notEqual(confirmingHover.getPopup().confirming, null);
+  const confirmingHoverSelects = confirmingHover.selectCalls.length;
+  const confirmingHoverPicks = confirmingHover.pickCalls.length;
+  assert.equal(confirmingHover.state.api.highlightSearch('', 'opt:0'), false,
+    'a popup waiting on confirmation must reject highlightSearch');
+  assert.deepEqual(confirmingHover.highlightCalls, []);
+  assert.equal(confirmingHover.selectCalls.length, confirmingHoverSelects);
+  assert.equal(confirmingHover.pickCalls.length, confirmingHoverPicks);
+
+  const submittingHover = highlightHarness();
+  openSearchable(submittingHover);
+  assert.equal(submittingHover.state.api.select('opt:0'), true);
+  assert.equal(submittingHover.getPopup().submitting, true);
+  const submittingHoverSelects = submittingHover.selectCalls.length;
+  const submittingHoverPicks = submittingHover.pickCalls.length;
+  assert.equal(submittingHover.state.api.highlightSearch('', 'opt:0'), false,
+    'a submitting popup must reject highlightSearch');
+  assert.deepEqual(submittingHover.highlightCalls, []);
+  assert.equal(submittingHover.selectCalls.length, submittingHoverSelects);
+  assert.equal(submittingHover.pickCalls.length, submittingHoverPicks);
+
+  const unavailableHover = highlightHarness();
+  assert.equal(unavailableHover.state.api.highlightSearch('', 'opt:0'), false,
+    'the candidate stage must reject highlightSearch');
+  openSearchable(unavailableHover, replayOptions, 'failed', 'options failed');
+  assert.equal(unavailableHover.state.api.snapshot().commandSearch, null);
+  assert.equal(unavailableHover.state.api.highlightSearch('', 'opt:0'), false,
+    'a failed popup must reject highlightSearch');
+  unavailableHover.setPopup({ ...unavailableHover.getPopup(), open: false, status: 'pending', error: null });
+  assert.equal(unavailableHover.state.api.highlightSearch('', 'opt:0'), false,
+    'a closed popup must reject highlightSearch');
+  assert.deepEqual(unavailableHover.highlightCalls, []);
+
+  const throwingHighlight = highlightHarness({ highlightThrows: true });
+  openSearchable(throwingHighlight);
+  assert.equal(throwingHighlight.state.api.highlightSearch('', 'opt:1'), false,
+    'a throwing original highlight must return false to the bridge caller');
+  assert.equal(throwingHighlight.getPopup().active, 0,
+    'a throwing highlight must not fabricate movement');
 }
 
 /*
@@ -20839,6 +21048,7 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     commandSearchComposing: false, commandSearchPendingQuery: undefined, commandSearchPendingAcked: false,
     commandSearchActiveRowId: '', commandSearchMoveSupported: false, commandSearchMovePending: false,
     commandSearchMoveRequestSerial: 0,
+    commandSearchHighlightSupported: false, commandSearchHoverRowId: '', commandSearchHoverSentRowId: '',
   });
   let activeRowScrollSchedules = 0;
   searchHost.scheduleCommandActiveRowScroll = () => { activeRowScrollSchedules += 1; };
@@ -20982,6 +21192,7 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
     commandSearchComposing: false, commandSearchMoveSupported: false,
     commandSearchActiveRowId: '', commandSearchMovePending: false, commandSearchMoveAcked: false,
     commandSearchMoveRequestSerial: 0,
+    commandSearchHighlightSupported: false, commandSearchHoverRowId: '', commandSearchHoverSentRowId: '',
     commandSearch: { query: 'chat', placeholder: 'Search commands' }, commandSearchText: 'chat',
     commandSearchPlaceholder: 'Search commands', commandSearchPendingQuery: undefined,
     commandSearchPendingAcked: false,
@@ -21407,12 +21618,255 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   for (const [signature, label] of [
     ['  private resetCommandMenuSearchLocal(): void {', 'reset'],
     ['  private sendCommandSearchToBridge(query: string): boolean {', 'query send'],
-    ['  private applyCommandSearchActiveState(supportsMove: boolean, activeRowId: string): void {', 'support loss'],
+    ['  private applyCommandSearchActiveState(supportsMove: boolean, supportsHighlight: boolean, activeRowId: string): void {', 'support loss'],
   ]) {
     const body = methodBodyOf(source, signature);
     assert.ok(body.includes('this.commandSearchMovePending = false;') && body.includes('this.commandSearchMoveAcked = false;') &&
       body.includes('this.commandSearchMoveRequestSerial++;'), 'R156 ' + label + ' must clear move pending and ack and bump the serial');
   }
+
+  // R161 悬停同步：直接投影真实原版方法，保留行 builder 高亮唯一来源与 hover 转交静态断言。
+  // 支持时单行高亮、焦点留在输入框、不执行；快速悬停只保留 latest + pending；缺 capability 回退旧桥。
+  const menuRowBody = methodBodyOf(source,
+    '  private nativeMenuRow(item: DesktopNativePluginMenuItem, index: number) {');
+  assert.ok(menuRowBody.includes('.backgroundColor(this.commandMenuRowHighlighted(item) ?') &&
+    menuRowBody.includes('.onHover((hovered: boolean): void => {') &&
+    menuRowBody.includes('this.menuHover = item.id;') &&
+    menuRowBody.includes('this.onCommandMenuRowHover(item, hovered);'),
+    'R161 row builder must use commandMenuRowHighlighted and forward local hover to onCommandMenuRowHover');
+  const hoverMethods = projectionMethods(source, [
+    'onCommandMenuRowHover', 'commandMenuRowHighlighted', 'commandSearchActiveRowHighlighted',
+    'commandSearchActiveRowItem', 'commandSearchKey', 'commandSearchMoveScript',
+    'sendCommandSearchMoveToBridge', 'commandSearchDocumentUrl', 'applyCommandSearchSnapshot',
+    'applyCommandSearchActiveState', 'commandMenuSearchVisible', 'commandMenuSearchSynced',
+    'commandMenuMode', 'fileActionsMode', 'currentMenuItems', 'currentMenuParent', 'current',
+  ]);
+  const ackStart = consumeBody.indexOf('if (moveAck > 0 && moveAck === this.commandSearchMoveRequestSerial &&');
+  const ackEnd = consumeBody.indexOf('\n    // 全局菜单退出后', ackStart);
+  assert.ok(ackStart >= 0 && ackEnd > ackStart,
+    'R161 authoritative snapshot ack must keep the moveAck release block in consume');
+  const ackBlock = consumeBody.slice(ackStart, ackEnd);
+  const HoverHost = runInNewContext(stripTypeScriptTypes(
+    'class CommandSearchHoverHost {\n' + hoverMethods +
+    '\n  applyHoverMoveAck(snapshot: DesktopNativePluginSnapshot, moveAck: number): void {\n' +
+    ackBlock + '\n  }\n}\nCommandSearchHoverHost'), {
+    ...modeConstants,
+    STATE_UNAVAILABLE: 'unavailable',
+    STATE_FAILED: 'failed',
+    STATE_READY: 'ready',
+    desktopNativePluginSurfaceMode: nativeModeFunction(source),
+    MAX_COMMAND_SEARCH_CHARS: 256,
+    MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS: 512,
+    KeyCode: { KEYCODE_ESCAPE: 1, KEYCODE_BACK: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_DPAD_UP: 4,
+      KEYCODE_ENTER: 5, KEYCODE_SPACE: 6, KEYCODE_TAB: 2049 },
+    KeyType: { Down: 1, Up: 2 },
+    setTimeout: () => -1,
+    clearTimeout: () => {},
+  });
+  const makeHoverHost = (fixture = {}) => {
+    const scripts = [];
+    const pending = [];
+    const executed = [];
+    const host = Object.assign(new HoverHost(), {
+      mode: 'command-menu', alive: true, hostVisible: true, readyDoc: true,
+      origin, sessionId: session, revision: 1, documentEpoch: 1, surfaceState: 'ready',
+      overlayVisible: false, overlayInteractive: false, menuOpen: true, menuPath: [], menuItems: [],
+      controllerAttached: true, acceptDocument: () => true, canMeasureDocument: () => true,
+      scheduleCommandActiveRowScroll: () => {}, activateMenuRow: (item) => { executed.push(item.id); },
+      refreshSurfaceNow: () => {},
+      commandSearch: { query: 'chat', placeholder: 'Search commands' },
+      commandSearchText: 'chat', commandSearchPlaceholder: 'Search commands',
+      commandSearchComposing: false, commandSearchPendingQuery: undefined, commandSearchPendingAcked: false,
+      commandSearchActiveRowId: '', commandSearchMoveSupported: true,
+      commandSearchMovePending: false, commandSearchMoveAcked: false, commandSearchMoveRequestSerial: 0,
+      commandSearchHighlightSupported: true, commandSearchHoverRowId: '', commandSearchHoverSentRowId: '',
+      commandSearchFocused: true, menuFocus: '', menuHover: '',
+      ...fixture,
+    });
+    host.controller = {
+      getUrl: () => documentUrl,
+      runJavaScript: (script) => {
+        scripts.push(script);
+        const item = { script, resolve: null, reject: null };
+        pending.push(item);
+        const thenable = {
+          then: (onFulfilled) => { item.resolve = onFulfilled; return thenable; },
+          catch: (onRejected) => { item.reject = onRejected; return thenable; },
+        };
+        return thenable;
+      },
+    };
+    return { host, scripts, pending, executed };
+  };
+  const hoverRow = (id, disabled = false) => ({
+    id, parentId: '', label: id, detail: '', disabled, checked: false, danger: false,
+    separatorBefore: false, hasChildren: false, iconKey: '', commandId: '', shortcutLabel: '',
+  });
+  const hover = (ctx, item, hovered) => {
+    if (hovered) ctx.host.menuHover = item.id;
+    else if (ctx.host.menuHover === item.id) ctx.host.menuHover = '';
+    ctx.host.onCommandMenuRowHover(item, hovered);
+  };
+  const highlightedRows = (host, rows) => rows
+    .filter((item) => host.commandMenuRowHighlighted(item) === true)
+    .map((item) => item.id);
+  const applyHoverSnapshot = (ctx, activeRowId, options = {}) => {
+    const commandSearch = { query: 'chat', placeholder: 'Search commands' };
+    if (activeRowId.length > 0) {
+      commandSearch.activeRowId = activeRowId;
+      if (options.highlightSupported !== false) commandSearch.highlightSupported = true;
+      else commandSearch.highlightSupported = false;
+    }
+    const snapshot = { sessionId: session, closeRequested: options.closeRequested === true, commandSearch };
+    ctx.host.commandSearchFocused = true;
+    ctx.host.applyCommandSearchSnapshot(snapshot);
+    ctx.host.commandSearchFocused = true;
+    return snapshot;
+  };
+  const pressEnter = (ctx) => ctx.host.commandSearchKey({
+    type: 1, keyCode: 5, isComposing: false, metaKey: 0,
+    getModifierKeyState: () => false, stopPropagation: () => {},
+  });
+  const runHoverScript = (script) => {
+    const calls = [];
+    const executed = [];
+    const page = {
+      location: { origin, href: documentUrl },
+      __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: 'command-menu',
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: session,
+    };
+    page.__DSHM_NATIVE_PLUGIN_SURFACE__ = {
+      mode: 'command-menu', sessionId: session,
+      snapshot: () => ({ mode: 'command-menu', sessionId: session }),
+      highlightSearch: (query, rowId) => { calls.push([query, rowId]); return true; },
+      moveSearch: () => { throw new Error('hover must not call moveSearch'); },
+      select: () => { executed.push(1); return false; },
+    };
+    page.window = page;
+    page.top = page;
+    const result = runInNewContext(script, page, { timeout: 1000 });
+    return { result, calls, executed };
+  };
+
+  const singleHover = makeHoverHost();
+  const singleRows = [hoverRow('opt:v3:0'), hoverRow('opt:v3:1')];
+  singleHover.host.menuItems = singleRows;
+  applyHoverSnapshot(singleHover, 'opt:v3:0');
+  assert.equal(singleHover.host.commandSearchActiveRowId, 'opt:v3:0');
+  assert.equal(singleHover.host.commandSearchHighlightSupported, true);
+  hover(singleHover, singleRows[1], true);
+  assert.equal(singleHover.host.commandSearchFocused, true, 'hover must keep focus on the search input');
+  assert.equal(singleHover.scripts.length, 1, 'supported hover must send one highlight script');
+  assert.equal(singleHover.host.commandSearchMovePending, true, 'a sent hover highlight must stay pending');
+  assert.equal(singleHover.host.commandSearchHoverRowId, 'opt:v3:1',
+    'the pending hover row must be the single visible hover target');
+  assert.deepEqual(highlightedRows(singleHover.host, singleRows), ['opt:v3:1'],
+    'supported hover must highlight exactly one row before the snapshot settles');
+  assert.equal(pressEnter(singleHover), true, 'Enter while hover is pending must stay consumed');
+  assert.deepEqual(singleHover.executed, [], 'Enter while hover is pending must never execute a row');
+  assert.equal(singleHover.host.commandSearchActiveRowItem(), undefined,
+    'the active row item must stay blocked while hover is pending');
+  const singleScript = runHoverScript(singleHover.scripts[0]);
+  assert.equal(singleScript.result, true);
+  assert.deepEqual(singleScript.calls, [['chat', 'opt:v3:1']],
+    'the highlight script must send current query and hovered row id to highlightSearch');
+  assert.deepEqual(singleScript.executed, [], 'the highlight script must never execute a command');
+  const singleSerial = singleHover.host.commandSearchMoveRequestSerial;
+  singleHover.pending[0].resolve('true');
+  assert.equal(singleHover.host.commandSearchMoveAcked, true, 'a successful hover must arm the snapshot ack');
+  assert.equal(singleHover.host.commandSearchMovePending, true,
+    'a successful hover must stay pending until the authoritative snapshot ack');
+  const singleSnapshot = applyHoverSnapshot(singleHover, 'opt:v3:1');
+  singleHover.host.applyHoverMoveAck(singleSnapshot, singleSerial);
+  assert.equal(singleHover.host.commandSearchMovePending, false,
+    'the authoritative snapshot ack must release hover pending');
+  assert.equal(singleHover.host.commandSearchHoverRowId, '');
+  assert.equal(singleHover.scripts.length, 1,
+    'the authoritative snapshot ack must not resend an already active hover row');
+  assert.deepEqual(highlightedRows(singleHover.host, singleRows), ['opt:v3:1'],
+    'after snapshot the hovered active row is the only highlighted row');
+  assert.equal(pressEnter(singleHover), true, 'Enter after hover ack must stay consumed');
+  assert.deepEqual(singleHover.executed, ['opt:v3:1'],
+    'Enter after hover ack must activate the active row');
+
+  const rapidHover = makeHoverHost();
+  const rapidRows = [hoverRow('opt:v3:0'), hoverRow('opt:v3:1'), hoverRow('opt:v3:2'), hoverRow('opt:v3:3')];
+  rapidHover.host.menuItems = rapidRows;
+  applyHoverSnapshot(rapidHover, 'opt:v3:0');
+  hover(rapidHover, rapidRows[1], true);
+  assert.equal(rapidHover.scripts.length, 1);
+  hover(rapidHover, rapidRows[2], true);
+  hover(rapidHover, rapidRows[3], true);
+  hover(rapidHover, rapidRows[3], false);
+  assert.equal(rapidHover.scripts.length, 1,
+    'rapid hovers while pending must send only the first highlight request');
+  assert.equal(rapidHover.host.commandSearchMovePending, true);
+  assert.equal(rapidHover.host.commandSearchHoverSentRowId, 'opt:v3:1',
+    'the in-flight hover request must retain its sent row target');
+  assert.equal(rapidHover.host.commandSearchHoverRowId, 'opt:v3:3',
+    'hover leave must keep the latest hover intent and pending must remember it');
+  assert.deepEqual(highlightedRows(rapidHover.host, rapidRows), ['opt:v3:3'],
+    'pending rapid hover must leave a single highlighted row');
+  const rapidFirst = runHoverScript(rapidHover.scripts[0]);
+  assert.equal(rapidFirst.result, true);
+  assert.deepEqual(rapidFirst.calls, [['chat', 'opt:v3:1']]);
+  assert.deepEqual(rapidFirst.executed, [], 'a pending highlight script must never execute');
+  const rapidSerial = rapidHover.host.commandSearchMoveRequestSerial;
+  rapidHover.pending[0].resolve('true');
+  assert.equal(rapidHover.host.commandSearchMoveAcked, true);
+  assert.equal(rapidHover.host.commandSearchMovePending, true,
+    'rapid hover latest must wait for the authoritative snapshot release');
+  const rapidSnapshot = applyHoverSnapshot(rapidHover, 'opt:v3:1');
+  rapidHover.host.applyHoverMoveAck(rapidSnapshot, rapidSerial);
+  assert.equal(rapidHover.scripts.length, 2,
+    'authoritative snapshot ack must send only the latest pending hover row once');
+  assert.equal(rapidHover.host.commandSearchMoveRequestSerial, rapidSerial + 1);
+  assert.equal(rapidHover.host.commandSearchHoverSentRowId, 'opt:v3:3');
+  assert.equal(rapidHover.host.commandSearchHoverSentRowId, 'opt:v3:3');
+  assert.equal(rapidHover.host.commandSearchMovePending, true);
+  const rapidLatest = runHoverScript(rapidHover.scripts[1]);
+  assert.equal(rapidLatest.result, true);
+  assert.deepEqual(rapidLatest.calls, [['chat', 'opt:v3:3']],
+    'the serialized follow-up must send only the latest hovered row');
+  assert.deepEqual(rapidLatest.executed, []);
+  const latestSerial = rapidHover.host.commandSearchMoveRequestSerial;
+  hover(rapidHover, rapidRows[3], true);
+  assert.equal(rapidHover.scripts.length, 2,
+    'hovering the same in-flight row must not enqueue another highlight request');
+  rapidHover.pending[1].resolve('true');
+  const latestSnapshot = applyHoverSnapshot(rapidHover, 'opt:v3:1');
+  rapidHover.host.applyHoverMoveAck(latestSnapshot, latestSerial);
+  assert.equal(rapidHover.scripts.length, 2,
+    'authoritative ack must not resend the same in-flight hover row id');
+  assert.equal(rapidHover.host.commandSearchMovePending, false);
+  assert.equal(rapidHover.host.commandSearchHoverRowId, '');
+
+  const legacyHover = makeHoverHost();
+  const legacyRows = [hoverRow('opt:v3:0'), hoverRow('opt:v3:1')];
+  legacyHover.host.menuItems = legacyRows;
+  legacyHover.host.applyCommandSearchSnapshot({ commandSearch: { query: 'chat', placeholder: 'Search commands' } });
+  hover(legacyHover, legacyRows[1], true);
+  assert.equal(legacyHover.scripts.length, 0,
+    'a legacy bridge without move or highlight must not send a hover script');
+  assert.equal(legacyHover.host.commandSearchMoveSupported, false);
+  assert.equal(legacyHover.host.commandSearchHighlightSupported, false);
+  assert.equal(legacyHover.host.menuHover, 'opt:v3:1',
+    'a legacy bridge must keep the local row hover highlight');
+  assert.deepEqual(highlightedRows(legacyHover.host, legacyRows), ['opt:v3:1'],
+    'a legacy bridge hover keeps a single local row highlight');
+  assert.equal(legacyHover.host.commandSearchFocused, true, 'legacy hover must keep focus on the search input');
+  // Move-only bridge without highlight capability also stays on the legacy local highlight path.
+  applyHoverSnapshot(legacyHover, 'opt:v3:0', { highlightSupported: false });
+  legacyHover.host.menuHover = '';
+  hover(legacyHover, legacyRows[1], true);
+  assert.equal(legacyHover.host.commandSearchMoveSupported, true);
+  assert.equal(legacyHover.host.commandSearchHighlightSupported, false);
+  assert.equal(legacyHover.scripts.length, 0,
+    'a move-only bridge without highlight capability must not send a hover script');
+  assert.equal(legacyHover.host.commandMenuRowHighlighted(legacyRows[1]), true,
+    'a move-only bridge without highlight capability must keep local hover highlighting');
+  assert.equal(legacyHover.host.commandSearchActiveRowId, 'opt:v3:0',
+    'legacy fallback hover must not rewrite the active row');
 
   // R160：命令选择器初始搜索焦点（复用上面的真实 applyCommandSearchSnapshot / scheduleMenuFocus VM）。
   // 打开后首次只把焦点交给搜索框一次；重复快照与 query 变化不重复；隐藏 / 旧挂载 / 交互覆盖 /
@@ -21433,6 +21887,7 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
       commandSearchPendingAcked: false, commandSearchActiveRowId: '',
       commandSearchMoveSupported: false, commandSearchMovePending: false,
       commandSearchMoveAcked: false, commandSearchMoveRequestSerial: 0,
+      commandSearchHighlightSupported: false, commandSearchHoverRowId: '', commandSearchHoverSentRowId: '',
       commandSearchFocused: false, menuFocus: '',
       commandSearchInitialFocusGeneration: 0, commandSearchInitialFocusPending: false,
       commandMenuMode: () => true, fileActionsMode: () => false,

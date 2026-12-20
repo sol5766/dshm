@@ -698,3 +698,12 @@
 - ArkTS 检查无错误，default / tablet 调试构建通过，签名 HAP 的 deviceTypes 为 2in1 / tablet。
 - QA 平板 HDC `-r` 先 HSP 后 HAP 覆盖安装。打开加号菜单 → 原版插件命令 → 模型空态后未点击搜索框，layout 证实 desktopNativePluginCommandSearch focused=true、composer=false；注入 Shift+Tab 后搜索消失且 composer focused=true，未发送消息或选择模型。证据：`dist/acceptance/20261221-r160/` 下 focus-auto.txt、focus-after-shift-tab.txt、qa-install.log。
 - native-plugin-surface 主跑与自测均退出 0，覆盖首次聚焦、重复快照、用户移焦、旧回调失效及原有回退；模型多结果、IME 未真机验证，接线仍为 172/174。
+
+## R161 选择器搜索悬停高亮与回执合并（2026-12-21）
+
+- 原版选择器搜索框聚焦期间，悬停可用选项由新桥 `highlightSearch` 更新原版 active；搜索状态仅显示一个高亮，Enter/Tab 从已回读高亮选中。校验 query、会话、owner、binding、可用行及确认与提交守卫；悬停不执行，旧桥维持原行为。
+- 多个悬停请求按最后一项合并，旧回执不会重复发送原项；桥复用 `opt` 解析，不分配整组投影行。
+- 已重打单容器并核对实际归档、资源同步、桥方法与轻量设置/模型域两套真实 lite（26/27 包无未解析）；核心单容器、资源同步、桥表与两套真实 lite 通过。证据在 `dist/acceptance/20261221-r161/`。
+- 三端 debug 构建通过，签名 HAP 类型 default=2in1、tablet=tablet、phone=phone；HSP 单核心一致，ArkTS 无错误，插件专项主跑与 `--self-test` 均为 0，桥表通过。
+- 完整工作流首次实际跑 761 条，63 条红：59 条为与 R157 同退出码基线，额外 4 条为中途 fixture 语法带来的 tools-syntax/插件专项与 R159 台账行号主跑/自检。已修复并单独越过这 4 条，另外补跑被首条语法失败跳过的 `tools-syntax --self-test` 为 0，折合覆盖全部 762 条；59 项既有失败、无新增失败，不宣称全绿。
+- 保留未做多结果悬停真机（测试平板无可用模型）。证据：`comparison-r157.json`、`syntaxresults.txt`、`surfaceresults.txt`、`buttonresults.txt`、`client-archive.log`。172/174 不变。

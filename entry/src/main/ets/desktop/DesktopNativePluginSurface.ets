@@ -670,6 +670,8 @@ export interface DesktopNativePluginCommandSearch {
   placeholder: string;
   /** R156：当前高亮行 id；空串表示无高亮，缺字段表示旧桥不支持 moveSearch。 */
   activeRowId?: string;
+  /** R161：新桥支持 hover 调用 highlightSearch 同步原版 active；缺字段为旧桥。 */
+  highlightSupported?: boolean;
 }
 
 /**
@@ -1763,8 +1765,15 @@ function parseCommandSearch(root: Object): DesktopNativePluginCommandSearch | nu
     return null;
   }
   const activeRowId: string | undefined = getString(record, 'activeRowId');
+  const highlightSupported: boolean = getBoolean(record, 'highlightSupported') === true;
   if (activeRowId !== undefined && activeRowId.length <= MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS) {
+    if (highlightSupported) {
+      return { query: query, placeholder: placeholder, activeRowId: activeRowId, highlightSupported: true };
+    }
     return { query: query, placeholder: placeholder, activeRowId: activeRowId };
+  }
+  if (highlightSupported) {
+    return { query: query, placeholder: placeholder, highlightSupported: true };
   }
   return { query: query, placeholder: placeholder };
 }
@@ -2899,6 +2908,13 @@ export struct DesktopNativePluginSurface {
   private commandSearchMovePending: boolean = false;
   private commandSearchMoveAcked: boolean = false;
   private commandSearchMoveRequestSerial: number = 0;
+  /** R161：新桥 highlightSearch 能力（缺字段 = 旧桥，保留旧行为）。 */
+  private commandSearchHighlightSupported: boolean = false;
+  /** R161：当前 hover 同步目标行（pending 时唯一显示的悬停行，确认或清空后归位）。 */
+  @State private commandSearchHoverRowId: string = '';
+  private commandSearchHoverSentRowId: string = '';
+  /** R161：在途 hover 请求的目标行；poll 正向 ack 后用于区分已发目标与排队最新目标。 */
+  private commandSearchHoverRequestRowId: string = '';
   private commandSearchComposing: boolean = false;
   private commandSearchFocused: boolean = false;
   /** R160：本次搜索挂载的初始聚焦世代；失效 / 重排时递增，旧回调不得再落焦。 */
@@ -7287,6 +7303,7 @@ export struct DesktopNativePluginSurface {
             value.commandSearch.query.length <= ${MAX_COMMAND_SEARCH_CHARS} &&
             value.commandSearch.placeholder.length <= ${MAX_COMMAND_SEARCH_CHARS}
             ? { query: value.commandSearch.query, placeholder: value.commandSearch.placeholder,
+                highlightSupported: value.commandSearch.highlightSupported === true ? true : undefined,
                 activeRowId: (typeof value.commandSearch.activeRowId === "string" &&
                   value.commandSearch.activeRowId.length <= ${MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS})
                   ? value.commandSearch.activeRowId : undefined } : null,
@@ -8179,6 +8196,19 @@ export struct DesktopNativePluginSurface {
       snapshot.commandSearch !== null && this.commandMenuSearchSynced()) {
       this.commandSearchMovePending = false;
       this.commandSearchMoveAcked = false;
+      const sentId: string = this.commandSearchHoverSentRowId;
+      this.commandSearchHoverSentRowId = '';
+      const requestedHoverRowId: string = this.commandSearchHoverRequestRowId;
+      this.commandSearchHoverRequestRowId = '';
+      const hoveredRowId: string = this.commandSearchHoverRowId;
+      if (hoveredRowId.length === 0 || hoveredRowId === this.commandSearchActiveRowId ||
+        hoveredRowId === requestedHoverRowId || hoveredRowId === sentId) {
+        this.commandSearchHoverRowId = '';
+      } else if (!this.commandSearchFocused || snapshot.closeRequested) {
+        this.commandSearchHoverRowId = '';
+      } else if (!this.sendCommandSearchMoveToBridge(0, hoveredRowId)) {
+        this.commandSearchHoverRowId = '';
+      }
     }
     // 全局菜单退出后会上报 ready=false 和 closeRequested=true。先释放浮层，恢复原生工作台的输入。
     // 会话面板的这段通用关闭在它自己的分支之前，必须先做 scope 判断：只有同一会话的
@@ -8915,7 +8945,11 @@ export struct DesktopNativePluginSurface {
       this.menuFocus = '';
     }
     this.applyCommandSearchSnapshot(snapshot);
-    if (snapshot.closeRequested) { this.cancelCommandSearchInitialFocus(); }
+    if (snapshot.closeRequested) {
+      this.cancelCommandSearchInitialFocus();
+      this.commandSearchHoverRowId = '';
+      this.commandSearchHoverRequestRowId = '';
+    }
     // 已打开的命令菜单整体换成"只剩禁用行"时 menuOpen 可能仍为 true，上面的可见性没有变化；
     // 这里单独识别"可用行 → 无可用行"的切换（且菜单仍在显示），把焦点交给命令卡片上的 Close。
     if (nowVisible && !wasCloseNeeded && this.commandCloseFocusNeeded()) {
@@ -9212,7 +9246,7 @@ export struct DesktopNativePluginSurface {
 
   /**
    * R156：命令搜索方向键桥脚本。与 setSearch 同一套主 frame / 精确 URL / 会话 / mode 防串，
-   * 只调原版 popup.move 的入口 moveSearch，绝不执行命令。
+   * 只调原版 popup.move 的入口 moveSearch；R161 方向 0 仅供内部 hover 调 highlightSearch，绝不执行命令。
    */
   private commandSearchMoveScript(direction: number, query: string, anchorRowId: string,
     documentUrl: string, sessionId: string): string {
@@ -9220,31 +9254,46 @@ export struct DesktopNativePluginSurface {
     const href: string = JSON.stringify(documentUrl);
     const mode: string = JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU);
     const session: string = JSON.stringify(sessionId);
+    const apiMethod: string = direction === 0 ? 'highlightSearch' : 'moveSearch';
+    const apiArgs: string = direction === 0 ?
+      `${JSON.stringify(query)}, ${JSON.stringify(anchorRowId)}` :
+      `${direction === 1 ? '1' : '-1'}, ${JSON.stringify(query)}, ${JSON.stringify(anchorRowId)}`;
     return `(function () {
       try {
         if (window !== window.top || window.location.origin !== ${origin} ||
             window.location.href !== ${href}) { return false; }
         if (globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== ${mode}) { return false; }
         var api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
-        if (!api || typeof api.snapshot !== "function" || typeof api.moveSearch !== "function") { return false; }
+        if (!api || typeof api.snapshot !== "function" || typeof api.${apiMethod} !== "function") { return false; }
         var snap = api.snapshot();
         if (!snap || snap.mode !== ${mode} || snap.sessionId !== ${session}) { return false; }
-        return api.moveSearch(${direction === 1 ? '1' : '-1'}, ${JSON.stringify(query)},
-          ${JSON.stringify(anchorRowId)}) === true;
+        return api.${apiMethod}(${apiArgs}) === true;
       } catch (err) {
         return false;
       }
     })()`;
   }
 
-  /** R156：向新桥发一次方向移动；成功只触发既有刷新链回读 activeRowId，焦点留在搜索框。 */
+  /** R156：向新桥发一次方向移动（R161 方向 0 仅内部 hover 同步）；成功只触发既有刷新链回读 activeRowId，焦点留在搜索框。 */
   private sendCommandSearchMoveToBridge(direction: number, anchorRowId: string): boolean {
     if (!this.commandMenuSearchVisible() || !this.commandMenuSearchSynced() ||
       this.commandSearch === null || this.commandSearchComposing ||
       this.commandSearchPendingQuery !== undefined || this.commandSearchMovePending ||
-      (direction !== 1 && direction !== -1) || anchorRowId.length === 0 ||
+      (direction !== 1 && direction !== -1 && direction !== 0) || anchorRowId.length === 0 ||
       anchorRowId.length > MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS) {
       return false;
+    }
+    if (direction === 0) {
+      if (!this.commandSearchHighlightSupported || !anchorRowId.startsWith('opt:')) { return false; }
+      const currentRows: DesktopNativePluginMenuItem[] = this.currentMenuItems();
+      let available: boolean = false;
+      for (let i = 0; i < currentRows.length; i++) {
+        if (currentRows[i].id === anchorRowId && !currentRows[i].disabled) {
+          available = true;
+          break;
+        }
+      }
+      if (!available) { return false; }
     }
     const query: string = this.commandSearch.query;
     const sessionId: string = this.sessionId;
@@ -9253,6 +9302,9 @@ export struct DesktopNativePluginSurface {
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
     const request: number = ++this.commandSearchMoveRequestSerial;
+    if (direction !== 0 && this.commandSearchHoverRowId.length > 0) { this.commandSearchHoverRowId = ''; }
+    this.commandSearchHoverRequestRowId = direction === 0 ? anchorRowId : '';
+    this.commandSearchHoverSentRowId = direction === 0 ? anchorRowId : '';
     this.commandSearchMovePending = true;
     this.commandSearchMoveAcked = false;
     this.controller.runJavaScript(
@@ -9261,6 +9313,9 @@ export struct DesktopNativePluginSurface {
         if (!this.current(run, epoch) || request !== this.commandSearchMoveRequestSerial) { return; }
         if (result !== 'true') {
           this.commandSearchMovePending = false;
+          this.commandSearchMoveAcked = false;
+          this.commandSearchHoverRowId = '';
+          this.commandSearchHoverRequestRowId = '';
           return;
         }
         this.commandSearchMoveAcked = true;
@@ -9268,6 +9323,9 @@ export struct DesktopNativePluginSurface {
       }).catch((): void => {
         if (this.current(run, epoch) && request === this.commandSearchMoveRequestSerial) {
           this.commandSearchMovePending = false;
+          this.commandSearchMoveAcked = false;
+          this.commandSearchHoverRowId = '';
+          this.commandSearchHoverRequestRowId = '';
         }
       });
     return true;
@@ -9287,6 +9345,8 @@ export struct DesktopNativePluginSurface {
     this.commandSearchMoveRequestSerial++;
     this.commandSearchMovePending = false;
     this.commandSearchMoveAcked = false;
+    this.commandSearchHoverRowId = '';
+    this.commandSearchHoverRequestRowId = '';
     const sessionId: string = this.sessionId;
     const documentUrl: string = this.commandSearchDocumentUrl();
     if (query.length > MAX_COMMAND_SEARCH_CHARS || documentUrl.length === 0) { return false; }
@@ -9319,6 +9379,9 @@ export struct DesktopNativePluginSurface {
     this.commandSearchMovePending = false;
     this.commandSearchMoveAcked = false;
     this.commandSearchMoveRequestSerial++;
+    this.commandSearchHighlightSupported = false;
+    this.commandSearchHoverRowId = '';
+    this.commandSearchHoverRequestRowId = '';
     this.commandSearchComposing = false;
     this.commandSearchFocused = false;
     this.commandSearchPendingQuery = undefined;
@@ -9326,11 +9389,15 @@ export struct DesktopNativePluginSurface {
   }
 
   /** R156：同步新桥支持位与 activeRowId；只更新高亮状态，不触发 query 文本回写。 */
-  private applyCommandSearchActiveState(supportsMove: boolean, activeRowId: string): void {
+  private applyCommandSearchActiveState(supportsMove: boolean, supportsHighlight: boolean, activeRowId: string): void {
     const previousActive: string = this.commandSearchActiveRowId;
     const previousSupport: boolean = this.commandSearchMoveSupported;
+    const previousHighlight: boolean = this.commandSearchHighlightSupported;
     if (this.commandSearchMoveSupported !== supportsMove) {
       this.commandSearchMoveSupported = supportsMove;
+    }
+    if (this.commandSearchHighlightSupported !== supportsHighlight) {
+      this.commandSearchHighlightSupported = supportsHighlight;
     }
     const nextActive: string = supportsMove ? activeRowId : '';
     if (this.commandSearchActiveRowId !== nextActive) {
@@ -9340,6 +9407,11 @@ export struct DesktopNativePluginSurface {
       this.commandSearchMoveRequestSerial++;
       this.commandSearchMovePending = false;
       this.commandSearchMoveAcked = false;
+      this.commandSearchHoverRowId = '';
+      this.commandSearchHoverRequestRowId = '';
+    } else if (previousHighlight && !supportsHighlight) {
+      this.commandSearchHoverRowId = '';
+      this.commandSearchHoverRequestRowId = '';
     }
     if (previousActive !== nextActive || (!previousSupport && supportsMove && nextActive.length > 0)) {
       this.scheduleCommandActiveRowScroll();
@@ -9351,6 +9423,20 @@ export struct DesktopNativePluginSurface {
     return this.commandSearchMoveSupported && !item.disabled && item.id.length > 0 &&
       this.commandSearchActiveRowId === item.id &&
       this.commandMenuSearchVisible() && this.commandSearchFocused && this.commandMenuSearchSynced();
+  }
+
+  /** R161：新桥搜索聚焦态行底色唯一来源为原版 active，可额外显示 pending 当前悬停但绝不同时两条。 */
+  private commandMenuRowHighlighted(item: DesktopNativePluginMenuItem): boolean {
+    if (this.commandSearchMoveSupported && this.commandSearchHighlightSupported &&
+      this.commandMenuSearchVisible() && this.commandSearchFocused) {
+      if (item.disabled || item.id.length === 0) { return false; }
+      if (this.commandSearchHoverRowId.length > 0) {
+        return item.id === this.commandSearchHoverRowId;
+      }
+      return this.commandSearchActiveRowHighlighted(item);
+    }
+    return this.menuHover === item.id || this.menuFocus === item.id ||
+      this.commandSearchActiveRowHighlighted(item);
   }
 
   /** R156：Enter 只认搜索聚焦、查询同步且当前层级有效可用的 active 行。 */
@@ -9366,6 +9452,33 @@ export struct DesktopNativePluginSurface {
       if (rows[i].id === active && !rows[i].disabled) { return rows[i]; }
     }
     return undefined;
+  }
+
+  /** R161：仅搜索聚焦且新桥支持时，opt 可用行 hover 复用 moveSearch 管线调 highlightSearch；pending 只留最后一条。 */
+  private onCommandMenuRowHover(item: DesktopNativePluginMenuItem, hovered: boolean): void {
+    if (!this.commandSearchMoveSupported || !this.commandSearchHighlightSupported ||
+      !this.commandSearchFocused || !this.commandMenuSearchVisible() || !this.commandMenuSearchSynced()) {
+      return;
+    }
+    if (!hovered) {
+      return;
+    }
+    if (item.disabled || !item.id.startsWith('opt:')) {
+      return;
+    }
+    if (this.commandSearchMovePending) {
+      this.commandSearchHoverRowId = item.id;
+      return;
+    }
+    if (item.id === this.commandSearchActiveRowId) {
+      this.commandSearchHoverRowId = '';
+      return;
+    }
+    if (this.sendCommandSearchMoveToBridge(0, item.id)) {
+      this.commandSearchHoverRowId = item.id;
+    } else {
+      this.commandSearchHoverRowId = '';
+    }
   }
 
   private scrollCommandActiveRowIntoView(): void {
@@ -9456,14 +9569,21 @@ export struct DesktopNativePluginSurface {
       this.cancelCommandSearchInitialFocus();
       if (this.commandSearch !== null || this.commandSearchText.length > 0 ||
         this.commandSearchPlaceholder.length > 0 || this.commandSearchActiveRowId.length > 0 ||
-        this.commandSearchMoveSupported || this.commandSearchMovePending || this.commandSearchComposing ||
+        this.commandSearchMoveSupported || this.commandSearchHighlightSupported ||
+        this.commandSearchMovePending || this.commandSearchHoverRowId.length > 0 ||
+        this.commandSearchComposing ||
         this.commandSearchPendingQuery !== undefined) {
         this.resetCommandMenuSearchLocal();
       }
       return;
     }
     if (this.commandSearchComposing) { return; }
+    if (this.commandSearch !== null && this.commandSearch.query !== next.query) {
+      this.commandSearchHoverRowId = '';
+      this.commandSearchHoverRequestRowId = '';
+    }
     const supportsMove: boolean = next.activeRowId !== undefined;
+    const supportsHighlight: boolean = next.highlightSupported === true;
     const nextActiveRowId: string = next.activeRowId !== undefined ? next.activeRowId : '';
     if (this.commandSearch === null || this.commandSearchPlaceholder !== next.placeholder) {
       this.commandSearchPlaceholder = next.placeholder;
@@ -9475,7 +9595,7 @@ export struct DesktopNativePluginSurface {
         this.commandSearchPendingAcked = false;
         this.commandSearch = { query: next.query, placeholder: next.placeholder };
         if (this.commandSearchText !== next.query) { this.commandSearchText = next.query; }
-        this.applyCommandSearchActiveState(supportsMove, nextActiveRowId);
+        this.applyCommandSearchActiveState(supportsMove, supportsHighlight, nextActiveRowId);
       }
       return;
     }
@@ -9484,7 +9604,7 @@ export struct DesktopNativePluginSurface {
       this.commandSearch = { query: next.query, placeholder: next.placeholder };
     }
     if (this.commandSearchText !== next.query) { this.commandSearchText = next.query; }
-    this.applyCommandSearchActiveState(supportsMove, nextActiveRowId);
+    this.applyCommandSearchActiveState(supportsMove, supportsHighlight, nextActiveRowId);
     if (wasSearchAbsent && this.commandMenuSearchVisible() && !this.overlayVisible &&
       (this.menuOpen || this.menuItems.length > 0) &&
       (this.surfaceState === STATE_READY || snapshot.ready)) {
@@ -11280,8 +11400,7 @@ export struct DesktopNativePluginSurface {
       // `:231-234` `.item:focus-visible` 都是 `interactive-bg-hover`；危险行另走
       // `:356-360` `.danger:hover` 的 `interactive-bg-hover-danger`
       // （令牌 `design-platform.css:243` 亮 rgba(236,19,19,0.05) / `:398` 暗 rgba(242,90,90,0.15)）。
-      .backgroundColor(this.menuHover === item.id || this.menuFocus === item.id ||
-        this.commandSearchActiveRowHighlighted(item) ?
+      .backgroundColor(this.commandMenuRowHighlighted(item) ?
         (item.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
         Color.Transparent)
     }
@@ -11301,6 +11420,7 @@ export struct DesktopNativePluginSurface {
       } else if (this.menuHover === item.id) {
         this.menuHover = '';
       }
+      this.onCommandMenuRowHover(item, hovered);
     })
     .onFocus((): void => { this.menuFocus = item.id; })
     .onBlur((): void => {
@@ -11448,7 +11568,11 @@ export struct DesktopNativePluginSurface {
           this.commandSearchFocused = true;
           this.scrollCommandActiveRowIntoView();
         })
-        .onBlur((): void => { this.commandSearchComposing = false; this.commandSearchFocused = false; })
+        .onBlur((): void => {
+          this.commandSearchComposing = false;
+          this.commandSearchFocused = false;
+          this.commandSearchHoverRowId = '';
+        })
     }.width('100%').height(27).padding({ left: 7, right: 7, top: 5, bottom: 5 })
       .margin({ top: 2, bottom: 3 }).alignItems(VerticalAlign.Center)
   }

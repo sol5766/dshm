@@ -3210,6 +3210,7 @@ function commandSearchSnapshot() {
 			&& !item.disabled && typeof item.id === 'string' && item.id.startsWith('opt:'));
 		snapshot.activeRowId = row === undefined ? '' : row.id;
 	}
+	if (typeof target.popup.highlight === 'function') snapshot.highlightSupported = true;
 	return snapshot;
 }
 
@@ -3228,20 +3229,53 @@ function setCommandSearch(bridge, query) {
 	return true;
 }
 
+/**
+ * 命令搜索桥的公共授权校验：当前 bridge 身份、本次打开的 exact session/owner/binding、
+ * popup open/ready/非确认/非提交，且 query 与当前原版搜索词一致。
+ * @returns 当前可用的原版 popup 目标或 null。
+ */
+function commandSearchAuthorizedTarget(bridge, query) {
+	if (globalThis[SURFACE_GLOBAL] !== bridge) return null;
+	if (typeof query !== 'string') return null;
+	const target = commandSearchTarget();
+	if (target === null) return null;
+	if (query !== commandPopupSearch(target.state)) return null;
+	return target;
+}
+
+/** 校验 rowId 是当前筛选批（含 token）里的确切可用 opt 行，返回筛后 index。 */
+function commandSearchOptionIndex(target, rowId) {
+	if (typeof rowId !== 'string' || rowId.length === 0) return -1;
+	const view = commandOptionView(target.state);
+	return commandOptionIndex(view, rowId);
+}
+
 /** 桥移入口：仅在同一归属、搜索词与可选 anchor 行仍有效时移动原版 popup，不触发选择。 */
 function moveCommandSearch(bridge, direction, query, anchorRowId) {
-	if (globalThis[SURFACE_GLOBAL] !== bridge) return false;
 	if (direction !== 1 && direction !== -1) return false;
-	if (typeof query !== 'string') return false;
-	if (typeof anchorRowId !== 'string' || anchorRowId.length === 0) return false;
-	const target = commandSearchTarget();
+	const target = commandSearchAuthorizedTarget(bridge, query);
 	if (target === null) return false;
-	if (query !== commandPopupSearch(target.state)) return false;
 	if (typeof target.popup.move !== 'function') return false;
-	const rows = commandOptionRows(target.state);
-	if (!rows.some((row) => row.id === anchorRowId && !row.disabled)) return false;
+	if (commandSearchOptionIndex(target, anchorRowId) < 0) return false;
 	try {
 		target.popup.move(direction);
+	} catch (error) {
+		return false;
+	}
+	refreshCommandMenu(activeCommandController, target.popup);
+	return true;
+}
+
+/** 桥悬停高亮入口：只把当前筛选批里可用 opt 行的筛后 index 交给原版 highlight，不触发选择。 */
+function highlightCommandSearch(bridge, query, rowId) {
+	const target = commandSearchAuthorizedTarget(bridge, query);
+	if (target === null) return false;
+	if (typeof target.popup.highlight !== 'function') return false;
+	const index = commandSearchOptionIndex(target, rowId);
+	if (index < 0) return false;
+	if (index === target.state.active) return true;
+	try {
+		target.popup.highlight(index);
 	} catch (error) {
 		return false;
 	}
@@ -7009,6 +7043,34 @@ function selectCommandCandidate(controller, menuState, target) {
 	return true;
 }
 
+/**
+ * 精确解析 `opt:<index>` / 非空搜索 `opt:<token>:<index>` 到当前视图里的有效 index。
+ * 保留前缀、非空过滤/token、canonical 整数、长度与空搜索旧契约；无效返回 -1。
+ */
+function commandOptionIndex(view, target) {
+	if (typeof target !== 'string' || !target.startsWith('opt:')) return -1;
+	const search = typeof view.search === 'string' ? view.search : '';
+	// 非空搜索只有在原版筛选真实可用时才交出 filtered index；不可用时 fail-closed。
+	if (search.length > 0 && view.filtered !== true) return -1;
+	const suffix = target.slice(4);
+	let index = -1;
+	if (search.length > 0) {
+		const separator = suffix.indexOf(':');
+		if (separator <= 0 || view.token.length === 0) return -1;
+		const token = suffix.slice(0, separator);
+		const rest = suffix.slice(separator + 1);
+		if (token !== view.token) return -1;
+		index = Number(rest);
+		if (!Number.isInteger(index) || index < 0 || String(index) !== rest) return -1;
+	} else {
+		// 空搜索保持既有 opt:<index> 契约；上一批带令牌的筛选行在这里同样被拒绝。
+		index = Number(suffix);
+		if (!Number.isInteger(index) || index < 0 || String(index) !== suffix) return -1;
+	}
+	if (index >= view.options.length) return -1;
+	return index;
+}
+
 /** 选中一个 popup 行：选项索引按 pinned `popup.ts` 的 filtered 顺序；确认门走原版方法。 */
 function selectCommandOption(popup, popupState, target) {
 	if (target === 'popup:retry') {
@@ -7045,25 +7107,8 @@ function selectCommandOption(popup, popupState, target) {
 	if (popupState.status !== 'ready' || popupState.submitting === true) return false;
 	if (!target.startsWith('opt:')) return false;
 	const view = commandOptionView(popupState);
-	const search = commandPopupSearch(popupState);
-	// 非空搜索只有在原版筛选真实可用时才交出 filtered index；不可用时 fail-closed。
-	if (search.length > 0 && view.filtered !== true) return false;
-	const suffix = target.slice(4);
-	let index = -1;
-	if (search.length > 0) {
-		const separator = suffix.indexOf(':');
-		if (separator <= 0 || view.token.length === 0) return false;
-		const token = suffix.slice(0, separator);
-		const rest = suffix.slice(separator + 1);
-		if (token !== view.token) return false;
-		index = Number(rest);
-		if (!Number.isInteger(index) || index < 0 || String(index) !== rest) return false;
-	} else {
-		// 空搜索保持既有 opt:<index> 契约；上一批带令牌的筛选行在这里同样被拒绝。
-		index = Number(suffix);
-		if (!Number.isInteger(index) || index < 0 || String(index) !== suffix) return false;
-	}
-	if (index >= view.options.length) return false;
+	const index = commandOptionIndex(view, target);
+	if (index < 0) return false;
 
 	commandMenu.selected = target;
 	commandMenu.selecting = true;
@@ -7111,6 +7156,7 @@ function makeCommandMenuBridge() {
 	};
 	bridge.setSearch = (query) => setCommandSearch(bridge, query);
 	bridge.moveSearch = (direction, query, anchorRowId) => moveCommandSearch(bridge, direction, query, anchorRowId);
+	bridge.highlightSearch = (query, rowId) => highlightCommandSearch(bridge, query, rowId);
 	return bridge;
 }
 
