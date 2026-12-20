@@ -375,7 +375,7 @@ function judge(texts) {
   if (!process.includes('const DESKTOP_PROCESS_BODY_MAX_HEIGHT: number = 400;')) {
     problems.push('✗ 组体滚动/限高未对齐（max-height 400，ChatGroupSeat.module.css:102-107）');
   }
-  if (!buildBlock.includes('if (this.grouped) {') || !buildBlock.includes('Scroll() {') ||
+  if (!buildBlock.includes('if (this.grouped) {') || !buildBlock.includes('Scroll(this.bodyScroller) {') ||
     !buildBlock.includes('this.GroupSteps()') ||
     !buildBlock.includes('.constraintSize({ maxHeight: DESKTOP_PROCESS_BODY_MAX_HEIGHT })') ||
     !buildBlock.includes('.fadingEdge(true)')) {

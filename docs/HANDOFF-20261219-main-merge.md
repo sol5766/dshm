@@ -713,3 +713,8 @@
 - Agent 预设帮助按钮把 12/18 排版放入内嵌 Text，按钮保留实测 R116 的 36/r12、6/5 间距与可访问名称、hover/focus。QA 平板 HDC -r 先 HSP 后 HAP 覆盖，打开「Agent 预设」「如何使用」帮助并用 Esc 关闭；8 个可见帮助按钮 layout 高 68px、文字高 34px 且居中，见 guide-metrics.json、guide-open.json、guide-closed.json。只检查该控件，未改预设。
 - 市场 4 钮保持 r8 与显式受控 desktop_surface_hover、系统 HoverEffect.None，修正 R51/R56 过期锚点。第三方镜像表单 l4、无效错误色、可编辑焦点色契约已有，仅更新精确门禁；插件组件、市场、命令面板、归档等值令牌去掉裸值并移除死导入，design-tokens 检查 0。插件配置标题维持透明下划线源码，修正半径审计清单旧记录。
 - ArkTS 6 文件无错误，default/tablet debug 构建通过，产物确认 2in1/tablet，phone 未重建。相关门禁证据在 `dist/acceptance/20261221-r162/`；不写全量或逐屏全主题通过，172/174 不变。
+
+## R163 验证器修复与变异回归（2026-12-21）
+
+- 修复 8 个验证器（各主跑与自检共 16 条全部退出 0）：工作区行图标语义色与受控 hover 锚点、composer 沉浸发送钮 hover 变异、控制面 compaction 错误色变异、进程分组 `Scroll(this.bodyScroller)` 400 高与 fadingEdge、命令搜索真实 IME/键盘路由；三个流式/稳定 key VM 补实际已初始化节点座位状态与不相关几何回调。r27 自测先跑正基线，26/14/13 项变异各通过。
+- 未改 ArkTS、Host、core 或产品产物，未重建也未重复真机；仅证明静态/行为回归，接线 172/174 不变。证据在 `dist/acceptance/20261221-r163/` 的 shaperesults.txt、composerresults.txt、workspaceresults.txt、streamresults.txt。

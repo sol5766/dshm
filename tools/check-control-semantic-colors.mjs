@@ -311,8 +311,8 @@ if (process.argv.includes('--self-test')) {
       "Circle({ width: 2, height: 2 }).fill($r('app.color.desktop_surface_label_caption'))",
       "Circle({ width: 2, height: 2 }).fill($r('sys.color.font_tertiary'))"), /压缩行 2×2 分隔点/],
     ['compaction', (t) => t.replace(
-      ".fontColor(this.failed() ? $r('app.color.desktop_state_error_primary')\n          : this.active() ?",
-      ".fontColor(this.failed() ? $r('app.color.workspace_status_error')\n          : this.active() ?"), /压缩行失败摘要/],
+      ".fontColor(this.failed() ? $r('app.color.desktop_state_error_primary')\n            : this.active() ?",
+      ".fontColor(this.failed() ? $r('app.color.workspace_status_error')\n            : this.active() ?"), /压缩行失败摘要/],
     ['compaction', (t) => t.replace(
       ".fontFamily(this.codeFamily).fontColor(this.failed() ? $r('app.color.desktop_state_error_primary') :",
       ".fontFamily(this.codeFamily).fontColor(this.failed() ? $r('app.color.workspace_status_error') :"), /压缩详情失败正文/],

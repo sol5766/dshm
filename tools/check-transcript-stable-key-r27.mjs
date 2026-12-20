@@ -184,6 +184,7 @@ function checkCellReuseRuntime(pane) {
     sessionId: 's', transcriptList, transcriptOverrides: new Map(), expandedReasoning: new Map(),
     assistantReasoningFlags: new Map(), developerTools: false, transcriptListSession: 's',
     transcriptCellCache: new WeakMap(), transcriptRowRevision: 0,
+    nodeSeatRects: new Map(), nodeSeatSession: '', reconcileCommandNodeRects() {},
     refreshMessageReveal() {}, historyRowOffset() { return 0; }
   });
   const policy = { displayMode: 'standard', collapseTiming: 'next-input', foldedReplies: 'final',
@@ -354,6 +355,8 @@ function selfTest() {
     ['推理头预览文本丢失稳定 id', 'header', (s) => s.replace(
       'Text(this.preview).key(this.previewKey).id(this.previewKey)', 'Text(this.preview).key(this.previewKey)')]
   ];
+  // 正基线必须真实跑通，否则变异循环会因基线抛错而假绿。
+  checkCellReuseRuntime(pane);
   for (const [name, target, mutate] of cases) {
     let nextPane = pane;
     let nextHeader = header;

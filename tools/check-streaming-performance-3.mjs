@@ -219,6 +219,8 @@ function checkRefreshMemo(pane) {
   Object.assign(p, {
     sessionId: 's', transcriptList: transcriptList, transcriptOverrides: new Map(), expandedReasoning: new Map(),
     assistantReasoningFlags: new Map(), developerTools: false, transcriptListSession: 's',
+    nodeSeatRects: new Map(), nodeSeatSession: '',
+    reconcileCommandNodeRects() {},
     refreshMessageReveal() { revealCalls++; }, historyRowOffset() { return 0; },
     transcriptRowKey(row) { return this.sessionId + ':' + row.key; }
   });

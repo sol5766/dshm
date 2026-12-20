@@ -639,7 +639,9 @@ function checkPaneWith(pane) {
     sessionId: 's', transcriptList, transcriptOverrides: new Map([[1, false]]), expandedReasoning: new Map(),
     assistantReasoningFlags: new Map(), developerTools: false, transcriptListSession: 's',
     transcriptCellCache: new WeakMap(), refreshMessageReveal() {}, historyRowOffset() { return 0; },
-    transcriptRowKey(row) { return this.sessionId + ':' + row.key; }
+    transcriptRowKey(row) { return this.sessionId + ':' + row.key; },
+    nodeSeatRects: new Map(), nodeSeatSession: '',
+    reconcileCommandNodeRects() {}
   });
   const projectionPolicy = policy();
   view.snapshot = {

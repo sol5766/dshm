@@ -11,8 +11,10 @@
  *            visibility 菜单焦点臂、onFocus/onBlur 菜单槽与行焦点、toggleSidebarRowMenu、bindPopup。
  *            新会话钮保留 key、visibility(workspaceRowActionsVisible)、focusBox + focusOnTouch(false)、
  *            enabled(canStartNewSession)、a11y 名/状态、onFocus/onBlur、onClick newSession。
- *   HOVER    `.iconButton:hover` 只改图标颜色不铺底：两钮背景恒 Transparent、图标 hover 取
- *            font_primary（RowMenu 静止 font_tertiary），hover 走 chromeHover 各槽，不写行槽。
+ *   HOVER    行内图标钮 hover 只改图标颜色不铺底（Rows.module.css `.iconButton` / context-menu
+ *            Button.module.css `.row`：静止 `--dsw-alias-label-tertiary`，hover `--dsw-alias-label-primary`）：
+ *            RowMenu 两态取 app.color.desktop_surface_label_tertiary/primary，新会话钮 hover 取
+ *            sys.color.font_primary；两钮背景恒 Transparent，hover 走 chromeHover 各槽，不写行槽。
  *   INTERACT 旧工作区交互不回退：整行点击 toggleWorkspaceEntry、标题 focus/上下文 bindPopup、
  *            onKeyPreIme 右键菜单、onMouse/onTouch 按下整行底色、拖拽手势、行 onHover 路由；
  *            工作区菜单（重命名/删除）端点与调用链保留。
@@ -158,7 +160,7 @@ export function judge(data) {
 
   // ── HOVER：仅图标变色、不铺底、不写行槽 ──────────────────────────────────────────────────
   need('HOVER', menu.includes('this.rowIconHovered(this.sidebarRowMenuId(true, group.id)) ?') &&
-    menu.includes("$r('sys.color.font_primary') : $r('sys.color.font_tertiary')") &&
+    menu.includes("$r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary')") &&
     menu.includes(".onHover((hovered: boolean): void => {\n      this.chromeHover(this.sidebarRowMenuId(true, group.id), hovered);\n    })") &&
     !menu.includes('chromeHoverFill('),
     'RowMenu hover 仅图标变色 / chrome 槽路由回退');
@@ -294,6 +296,13 @@ export function selfTest(data) {
       mutate: (d) => ({ workspace: replaceInRegion(d.workspace, MENU_START, MENU_END,
         '.backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)',
         '.backgroundColor(this.chromeHoverFill(this.sidebarRowMenuId(true, group.id))).hoverEffect(HoverEffect.None)', 'RowMenu hover fill') }),
+    },
+    {
+      name: 'RowMenu 图标色回退系统令牌',
+      expect: /\[HOVER\]/,
+      mutate: (d) => ({ workspace: replaceInRegion(d.workspace, MENU_START, MENU_END,
+        "$r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary')",
+        "$r('sys.color.font_primary') : $r('sys.color.font_tertiary')", 'RowMenu icon color') }),
     },
     {
       name: '新会话 hover 路由断掉',

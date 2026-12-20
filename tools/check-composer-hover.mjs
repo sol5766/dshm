@@ -230,7 +230,9 @@ function selfTest(source) {
     },
     {
       name: '沉浸分支丢失悬停色',
-      mutated: source.replace('this.composerSendMaterialHover : this.composerSendMaterial)', 'this.composerSendMaterial : this.composerSendMaterial)'),
+      mutated: source.replace(
+        /(\(this\.primaryHovered\(\) && this\.composerSendMaterialHover !== undefined \?[\s\S]*?this\.)composerSendMaterialHover( : this\.composerSendMaterial\))/,
+        '$1composerSendMaterial$2'),
       expect: 'atLeastOne'
     },
     {

@@ -288,7 +288,28 @@ function judge(src) {
     if (count(t, /\.focusOnTouch\(false\)/g) < boxes) {
       fail('E', '命令面板存在 focusBox 未配套 focusOnTouch(false)');
     }
-    need('E', t, '.onChange(this.onFilter).onKeyPreIme(this.onKey)', '命令面板既有键盘路径回退');
+    needRe('E', t, /TextInput\(\{ text: this\.filter, placeholder: this\.viewMode === 'model' \? \$r\('app\.string\.desktop_palette_search_model'\) : \$r\('app\.string\.desktop_palette_search_permission'\) \}\)[\s\S]{0,700}?\.onChange\(\(value: string, preview\?: PreviewText\): void => \{\s*this\.onSearchChange\(value, preview\);\s*\}\)\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.onSearchKey\(event\)\)/, '命令面板搜索框输入/IME 键盘路径');
+    const onSearchChange = slice(t, 'private onSearchChange(value: string, preview?: PreviewText): void {', ['\n  }']);
+    if (!onSearchChange) { fail('E', '找不到 onSearchChange'); }
+    else {
+      need('E', onSearchChange, "const pending: string = preview !== undefined ? preview.value : '';", '命令面板 IME 组字快照');
+      need('E', onSearchChange, 'this.searchPreview = pending;', '命令面板 IME 组字状态保存');
+      need('E', onSearchChange, 'if (pending.length > 0) { return; }', '命令面板组字期不回写 filter');
+      need('E', onSearchChange, 'if (value !== this.filter) { this.onFilter(value); }', '命令面板非组字 filter 去重转发');
+    }
+    const onSearchKey = slice(t, 'private onSearchKey(event: KeyEvent): boolean {', ['\n  }']);
+    if (!onSearchKey) { fail('E', '找不到 onSearchKey'); }
+    else {
+      need('E', onSearchKey, 'if (this.searchPreview.length > 0 && this.searchGuard(event.keyCode)) { return false; }', '命令面板组字期候选键保护');
+      need('E', onSearchKey, 'return this.onKey(event);', '命令面板按键转发到宿主');
+    }
+    const searchGuard = slice(t, 'private searchGuard(keyCode: number): boolean {', ['\n  }']);
+    if (!searchGuard) { fail('E', '找不到 searchGuard'); }
+    else {
+      for (const key of ['KEYCODE_ENTER', 'KEYCODE_TAB', 'KEYCODE_ESCAPE', 'KEYCODE_DPAD_UP', 'KEYCODE_DPAD_DOWN', 'KEYCODE_DPAD_LEFT', 'KEYCODE_DPAD_RIGHT']) {
+        need('E', searchGuard, key, '命令面板组字期键盘保护');
+      }
+    }
   }
 
   // ── F. 焦点环批次 ──
@@ -424,6 +445,8 @@ if (process.argv.includes('--self-test')) {
     ['搜索设置丢 DIALOG 角色', (s) => ({ ...s, fileSettings: s.fileSettings.replace('.accessibilityRole(AccessibilityRoleType.DIALOG)\n      .accessibilityText($r(\'app.string.desktop_file_search_settings_title\'))', ".accessibilityText($r('app.string.desktop_file_search_settings_title'))") }), /\[D\]/],
     ['命令面板勾选丢读屏名', (s) => ({ ...s, palette: s.palette.replace(/Checkbox\(\)\.key\('desktopPermissionRiskAck'\)\.select\(this\.agreed\)\.onChange\(this\.onAgree\)\r?\n\s+\.accessibilityText\(\$r\('app\.string\.desktop_permission_risk_ack'\)\)/, "Checkbox().key('desktopPermissionRiskAck').select(this.agreed).onChange(this.onAgree)") }), /\[E\]/],
     ['命令面板丢选中态', (s) => ({ ...s, palette: s.palette.replace('.focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)', '.focusBox(desktopFocusBox())') }), /\[E\]/],
+    ['命令面板组字期仍回写 filter', (s) => ({ ...s, palette: s.palette.replace('if (pending.length > 0) { return; }', '') }), /\[E\]/],
+    ['命令面板搜索框丢按键转发', (s) => ({ ...s, palette: s.palette.replace('return this.onKey(event);', 'return false;') }), /\[E\]/],
     ['Process 按钮丢焦点环', (s) => ({ ...s, process: s.process.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '') }), /\[F\]/],
     ['Subagents chevron 被错误改成可聚焦', (s) => ({ ...s, subagents: s.subagents.replace('.focusable(false).accessibilitySelected(this.branchExpanded)', '.focusable(true).accessibilitySelected(this.branchExpanded)') }), /\[F\]/],
     ['ActionCard 既有链回退', (s) => ({ ...s, action: s.action.replace('.focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.None)', '.focusOnTouch(false).hoverEffect(HoverEffect.None)') }), /\[F\]/],
