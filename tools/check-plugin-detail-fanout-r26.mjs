@@ -24,6 +24,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkManagerSlotOwnership } from './lib/qa-manager-slot-ownership.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -89,7 +90,7 @@ export function detailPagesForMask(kind, mask) {
   return bit;
 }
 
-export function judge(files) {
+export function judge(files, options = {}) {
   const errors = [];
   const need = (ok, msg) => { if (!ok) errors.push(msg); };
   const pane = (files.pane ?? '').replace(/\r\n/g, '\n');
@@ -265,8 +266,11 @@ export function judge(files) {
     reportMask.includes('if (this.reportedMask === mask) { return; }') &&
     reportMask.includes('this.onContributionMask(mask);'),
     '✗ slot：reportContributionMask 缺 probeOnly 限制 / 1..15 校验 / 去重 / 回调');
-  need(slot.includes('onManagerSlotMask: (mask: number): void => { this.reportContributionMask(mask); },'),
-    '✗ slot：surfaceBody 未把 SURF 的 onManagerSlotMask 接到 reportContributionMask');
+  const maskWiring = blockFrom(slot, 'onManagerSlotMask: (mask: number): void => {');
+  need(maskWiring !== undefined &&
+    maskWiring.includes('this.slotCallbackCurrent(epoch)') &&
+    maskWiring.includes('this.reportContributionMask(mask);'),
+    '✗ slot：surfaceBody 未把 SURF 的 onManagerSlotMask 接到 reportContributionMask（需含 slotCallbackCurrent(epoch) 保护且仍调用 reportContributionMask）');
   const requestChanged = slice(slot, 'private requestChanged(): void {', ['private pluginEpochChanged()']);
   const epochChanged = slice(slot, 'private pluginEpochChanged(): void {', ['private reportedProbe']);
   need(requestChanged !== undefined && requestChanged.includes('this.reportedMask = 0;') &&
@@ -278,6 +282,16 @@ export function judge(files) {
   const acceptHeight = slice(slot, 'private acceptHeight(value: number): void {', ['private acceptFailure(']);
   need(acceptHeight !== undefined && acceptHeight.includes('this.reportedMask = 0;'),
     '✗ slot：贡献归零时未清 reportedMask（同掩码重新出现不重报，父级回退 15 全挂）');
+
+  // 仅对基线 slot 源码做管理器槽位所有权静态核验（变异体只验各自门禁）。
+  if (options.baseline !== false) {
+    try {
+      const ownership = checkManagerSlotOwnership(slot);
+      if (Array.isArray(ownership)) errors.push(...ownership);
+    } catch (error) {
+      errors.push('✗ slot：' + (error && error.message ? error.message : String(error)));
+    }
+  }
 
   // ── 5. SURF：探针快照回传掩码，且先于高度回调 ────────────────────────────
   need(surface.includes('contributionMask: number;'),
@@ -351,7 +365,7 @@ function main() {
       count++;
       const mutated = clone();
       mutate(mutated);
-      const found = judge(mutated);
+      const found = judge(mutated, { baseline: false });
       if (found.length === 0) {
         failures.push(`变异体未被判红：${name}`);
         console.log(`  FAIL  变异体未被判红：${name}`);

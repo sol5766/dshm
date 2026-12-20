@@ -493,3 +493,9 @@
 - 浅色独立平板同窗 2081×1388 实测四行高度由 114 到 122 物理像素，行间由 15–16 到 3–4，悬停首行，未进入配置或改动。
 - 证据在 dist/acceptance/20261220-r128/ 下 reference.log、old-geo.log、new-geo.log、newhover-crop.png。
 - default/tablet debug 通过，ArkTS 无错误有警告，R21 自检 21 项通过，未验深色窄屏，跳过旋转及 PC 发布 Profile，接线 172/174 未变。
+
+## R129 插件管理槽回调与超时（2026-12-20）
+
+- 管理槽按请求epoch重挂，高度、贡献掩码、失败、关闭四种回调核对生命周期、挂载状态和epoch，旧计时器不会清掉新超时或空贡献宽限计时器。
+- tools/lib/qa-manager-slot-ownership.mjs 离线回放及4个反向验证、R26自检23项、市场隐藏保活与零第三方专项通过，default/tablet debug构建通过，ArkTS无错误有警告。dist/acceptance/20261220-r129/ 留证。
+- 未装机，真实切换与动态更新仍待验证，接线仍172/174，跳过旋转和PC发布Profile。

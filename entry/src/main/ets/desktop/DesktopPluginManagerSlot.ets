@@ -292,13 +292,21 @@ export struct DesktopPluginManagerSlot {
   @State private probeSettledEpoch: number = -1;
   private timeoutTimer: number = -1;
   private probeSettleTimer: number = -1;
+  private lifecycleActive: boolean = false;
 
   aboutToAppear(): void {
+    this.lifecycleActive = true;
     this.armTimeout();
   }
 
   aboutToDisappear(): void {
+    this.lifecycleActive = false;
     this.clearTimeout();
+  }
+
+  /** 迟到回调门：仅生命周期活跃、同一 epoch 且当前仍挂载时接受。 */
+  private slotCallbackCurrent(epoch: number): boolean {
+    return this.lifecycleActive && this.epoch === epoch && this.mounted();
   }
 
   /** R41-2：隐藏保活（停表）→ 清超时表；恢复可见且仍在探测 → 重新武装超时。 */
@@ -379,7 +387,9 @@ export struct DesktopPluginManagerSlot {
     }
     const epoch: number = this.epoch;
     const delay: number = this.probeOnly ? PLUGIN_MANAGER_SLOT_PROBE_TIMEOUT_MS : PLUGIN_MANAGER_SLOT_TIMEOUT_MS;
-    this.timeoutTimer = setTimeout((): void => {
+    let timer: number = -1;
+    timer = setTimeout((): void => {
+      if (this.timeoutTimer !== timer) { return; }
       this.timeoutTimer = -1;
       if (this.epoch !== epoch || this.slotHeight > 0 || !this.slotEnabled || !this.slotVisible) { return; }
       if (this.probeOnly) {
@@ -390,6 +400,7 @@ export struct DesktopPluginManagerSlot {
       }
       this.error = 'plugin-manager-slot-timeout';
     }, delay);
+    this.timeoutTimer = timer;
   }
 
   /** 探针是否已确认无贡献并静默收起（不是失败态；epoch 递增即复活重探）。 */
@@ -414,11 +425,14 @@ export struct DesktopPluginManagerSlot {
     if (!this.probeOnly || this.probeSettled() || this.slotHeight > 0) { return; }
     if (this.probeSettleTimer !== -1) { return; }
     const epoch: number = this.epoch;
-    this.probeSettleTimer = setTimeout((): void => {
+    let timer: number = -1;
+    timer = setTimeout((): void => {
+      if (this.probeSettleTimer !== timer) { return; }
       this.probeSettleTimer = -1;
       if (this.epoch !== epoch || this.slotHeight > 0 || !this.slotEnabled) { return; }
       this.settleProbeEmpty();
     }, PLUGIN_MANAGER_SLOT_PROBE_EMPTY_GRACE_MS);
+    this.probeSettleTimer = timer;
   }
 
   /** 槽位 / 目标 / 地址都合法且探针未静默收起才挂原版页；否则整层退兜底。 */
@@ -532,25 +546,39 @@ export struct DesktopPluginManagerSlot {
    */
   @Builder
   private surfaceBody() {
-    DesktopNativePluginSurface({
-      launchUrl: this.launchUrl,
-      mode: DESKTOP_PLUGIN_MANAGER_SLOT_MODE,
-      managerSlot: this.slot,
-      managerSlotTarget: this.target,
-      // 探针面按当前详情四个贡献槽合并判定；展示面保持单槽精确切出。
-      managerSlotProbe: this.probeOnly,
-      pluginEpoch: this.pluginEpoch,
-      compact: this.compact,
-      // R41-2：隐藏保活期间只摘交互 / 焦点 / 读屏并停表，不卸载、不写 enabled(false)。
-      hiddenProbeSurface: !this.slotVisible,
-      poolParked: !this.slotVisible,
-      onManagerSlotHeight: (height: number): void => { this.acceptHeight(height); },
-      onManagerSlotMask: (mask: number): void => { this.reportContributionMask(mask); },
-      onManagerSlotFailure: (reason: string): void => { this.acceptFailure(reason); },
-      onClose: (): void => { this.retry(); }
-    })
-      .key('desktopPluginManagerSlot-' + this.slot + '-' + this.epoch)
-      .width('100%').height(this.slotHeight > 0 ? this.slotHeight : 1)
+    ForEach([this.epoch], (epoch: number): void => {
+      DesktopNativePluginSurface({
+        launchUrl: this.launchUrl,
+        mode: DESKTOP_PLUGIN_MANAGER_SLOT_MODE,
+        managerSlot: this.slot,
+        managerSlotTarget: this.target,
+        // 探针面按当前详情四个贡献槽合并判定；展示面保持单槽精确切出。
+        managerSlotProbe: this.probeOnly,
+        pluginEpoch: this.pluginEpoch,
+        compact: this.compact,
+        // R41-2：隐藏保活期间只摘交互 / 焦点 / 读屏并停表，不卸载、不写 enabled(false)。
+        hiddenProbeSurface: !this.slotVisible,
+        poolParked: !this.slotVisible,
+        onManagerSlotHeight: (height: number): void => {
+          if (!this.slotCallbackCurrent(epoch)) { return; }
+          this.acceptHeight(height);
+        },
+        onManagerSlotMask: (mask: number): void => {
+          if (!this.slotCallbackCurrent(epoch)) { return; }
+          this.reportContributionMask(mask);
+        },
+        onManagerSlotFailure: (reason: string): void => {
+          if (!this.slotCallbackCurrent(epoch)) { return; }
+          this.acceptFailure(reason);
+        },
+        onClose: (): void => {
+          if (!this.slotCallbackCurrent(epoch)) { return; }
+          this.retry();
+        }
+      })
+        .key('desktopPluginManagerSlot-' + this.slot + '-' + this.epoch)
+        .width('100%').height(this.slotHeight > 0 ? this.slotHeight : 1)
+    }, (epoch: number): string => epoch.toString())
   }
 
   /** 量到内容后：正常参与排版，高度就是页面实测到的贡献高度。 */
