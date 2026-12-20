@@ -6089,6 +6089,15 @@ struct DesktopWorkspace {
     }
   }
 
+  /** 仅当前仍是同一次浮层打开的宿主回调才放行，旧 ArkWeb 的迟到回调不得投到新浮层。 */
+  private pluginShellCallbackCurrent(serial: number, target: string, kind: string,
+    owner: DesktopWorkspaceData | undefined, host: string): boolean {
+    return this.pluginShellSerial === serial && this.pluginShellTarget === target &&
+      this.pluginShellTargetKind === kind && this.pluginShellSourceOwner === owner &&
+      this.pluginShellSourceHost === host && owner !== undefined && owner === this.data &&
+      host.length > 0 && host === this.hostUrl && this.pluginShellVisible();
+  }
+
   /**
    * command-menu 浮层里的原版 `/file`：会话 / 宿主在打开浮层时已锁定，这里再按当前真实状态
    * 复核一次；先销毁临时 Web 宿主，下一帧再走既有原生附件管线（用户仍可自行选择 / 取消）。
@@ -6104,10 +6113,15 @@ struct DesktopWorkspace {
       this.panel !== 'session' || this.settingsOpen) {
       return;
     }
+    const serial: number = this.pluginShellSerial;
+    const selection: number = this.nativeSelectionVersion;
+    const host: string = this.pluginShellSourceHost;
     this.closePluginShellOverlay();
-    // 浮层宿主销毁与系统选择器不能同帧抢焦点；闭包只保留 owner/session，执行前再校验。
+    // 浮层宿主销毁与系统选择器不能同帧抢焦点；时钟与归属在关闭前锁定，执行前再校验。
     setTimeout((): void => {
-      if (!this.pageActive || !this.pageVisible || this.data !== owner || this.sessionId !== session ||
+      if (this.pluginShellSerial !== serial || this.nativeSelectionVersion !== selection ||
+        this.pluginShellTarget.length !== 0 || this.hostUrl !== host ||
+        !this.pageActive || !this.pageVisible || this.data !== owner || this.sessionId !== session ||
         this.panel !== 'session' || this.settingsOpen || !this.ready || this.archivedIds.has(session) ||
         this.subagentAddresses.has(session)) {
         return;
@@ -6136,10 +6150,13 @@ struct DesktopWorkspace {
       this.panel !== 'session' || this.settingsOpen) {
       return;
     }
+    const serial: number = this.pluginShellSerial;
+    const selection: number = this.nativeSelectionVersion;
     this.closePluginShellOverlay();
-    // 浮层宿主销毁与原生输入替换不能同帧抢焦点；闭包只保留 owner/host/session/apply，执行前再校验。
+    // 浮层宿主销毁与原生输入替换不能同帧抢焦点；归属与时钟在关闭前锁定，执行前再校验。
     setTimeout((): void => {
-      if (this.pluginShellTarget.length !== 0 || !this.pageActive || !this.pageVisible ||
+      if (this.pluginShellSerial !== serial || this.nativeSelectionVersion !== selection ||
+        this.pluginShellTarget.length !== 0 || !this.pageActive || !this.pageVisible ||
         this.data !== owner || this.hostUrl !== host || this.sessionId !== session ||
         this.panel !== 'session' || this.settingsOpen || !this.ready ||
         this.archivedIds.has(session) || this.subagentAddresses.has(session)) {
@@ -17739,6 +17756,7 @@ struct DesktopWorkspace {
       inlineMenuAction: this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS ?
         this.originalFileMenuAction : this.sidebarInlineMenuAction,
       onInlineMenuRows: (rows: DesktopNativePluginMenuItem[]): void => {
+        if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
         if (this.pluginShellTargetKind === 'file-actions' && this.originalFileMenuAction.length === 0) {
           this.originalFileMenuRows = rows;
         } else if ((shellKind === 'session' || shellKind === 'workspace') &&
@@ -17748,8 +17766,12 @@ struct DesktopWorkspace {
           this.sidebarInlineMenuRows = rows;
         }
       },
-      onInlineMenuFailure: (message: string): void => { this.getUIContext().getPromptAction().showToast({ message: message }); },
+      onInlineMenuFailure: (message: string): void => {
+        if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
+        this.getUIContext().getPromptAction().showToast({ message: message });
+      },
       onInlineMenuLegacy: (): void => {
+        if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
         if (shellKind === 'session' || shellKind === 'workspace') {
           this.showOriginalSidebarRowPluginMenu(inlineSerial, shellOwner, shellHost, shellSerial);
         }
@@ -17761,13 +17783,21 @@ struct DesktopWorkspace {
         }
       },
       onClose: (): void => { this.closePluginShellOverlayOwned(shellSerial, shellTarget, shellKind, shellOwner, shellHost); },
-      onPickOriginalAttachment: (session: string): void => { this.pickOriginalAttachmentFromCommandMenu(session); },
+      onPickOriginalAttachment: (session: string): void => {
+        if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
+        this.pickOriginalAttachmentFromCommandMenu(session);
+      },
       commandLeading: this.pluginCommandLeading,
       onOriginalCommandDraft: (session: string, kind: string, text: string, keepOpen: boolean): void => {
+        if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
         this.consumeOriginalCommandDraft(session, kind, text, keepOpen);
       },
-      onShowOriginalMenu: (): void => { this.showOriginalPluginMenu(); },
+      onShowOriginalMenu: (): void => {
+        if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
+        this.showOriginalPluginMenu();
+      },
       onSidebarAction: (action: string, prompt: string, session: string): void => {
+        if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
         this.consumeOriginalSidebarAction(action, prompt, session);
       } })
       // 用户四子槽按真实气泡矩形就地落位；其余浮层仍是整窗。
@@ -18235,8 +18265,10 @@ struct DesktopWorkspace {
         this.PluginCatalogBootstrap()
       }
       if (this.pluginShellVisible()) {
-        this.PluginShellOverlay(this.pluginShellSerial, this.pluginShellTarget, this.pluginShellTargetKind,
-          this.pluginShellSourceOwner, this.pluginShellSourceHost, this.sidebarInlineMenuSerial)
+        ForEach([this.pluginShellSerial], (serial: number): void => {
+          this.PluginShellOverlay(serial, this.pluginShellTarget, this.pluginShellTargetKind,
+            this.pluginShellSourceOwner, this.pluginShellSourceHost, this.sidebarInlineMenuSerial)
+        }, (serial: number): string => serial.toString())
       }
       if (!this.settingsOpen && this.remoteFeedbackNotices.length > 0) {
         DesktopRemoteFeedbackToast({ notices: this.remoteFeedbackNotices })
