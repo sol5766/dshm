@@ -1,5 +1,6 @@
 import { checkBundledPanels } from './lib/qa-bundled-panels.mjs';
 import { checkPluginShellOwnership } from './lib/qa-plugin-shell-ownership.mjs';
+import { checkComposerInjection } from './lib/qa-composer-injection.mjs';
 import { checkNativePanelTarget } from './lib/qa-native-panel-target.mjs';
 import { checkSidebarPanelCatalog } from './lib/qa-sidebar-panel-catalog.mjs';
 import assert from 'node:assert/strict';
@@ -11032,6 +11033,7 @@ checkDock(original);
 checkMainPanel(original);
 checkNativePanelTarget(original, boot, workspacePage, nativeSurface);
 checkPluginShellOwnership(workspacePage);
+await checkComposerInjection(nativeSurface);
 checkSidebarPanelCatalog(original, boot);
 await checkBundledPanels(original, boot, process.argv.includes('--self-test'));
 checkSessionHeader(original);

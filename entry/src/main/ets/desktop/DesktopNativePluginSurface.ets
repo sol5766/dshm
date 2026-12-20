@@ -2629,6 +2629,12 @@ export struct DesktopNativePluginSurface {
   private heroFrameProbeValue: boolean = false;
   /** 已注入页面的矩形表快照：同值不重复 runJavaScript；文档重载时由 restart 清空。 */
   private composerSeatRectsInjected: string = '';
+  /** 几何注入提交轮次：仅同轮且当前 revision/epoch 的失败回执可清去重，旧回执不影响新提交。 */
+  private composerSeatRectsInjectionToken: number = 0;
+  /** 命中区解析缓存键：按可用性 / 会话 / readyIds / 有界原文去重，超限或失活即清空。 */
+  private composerSeatHitRectsKey: string = '';
+  private composerSeatHitRectsSession: string = '';
+  private composerSeatHitRectsReadyIds: string = '';
   /** 多 kind 选座节点清单（wave4）：随快照现读，会话不符时清空；条目带 kind / 节点 id / 族槽名。 */
   @State private seatNodes: DesktopNativePluginSeatNode[] = [];
   /** 原生测量和页面回执只用于对账。仅最终命中矩形需要触发界面更新。 */
@@ -2855,6 +2861,9 @@ export struct DesktopNativePluginSurface {
   private inputOverlayStateAppliedEpoch: number = -1;
   private inputOverlayStateRetryDeadline: number = 0;
   private inputOverlayStateSending: boolean = false;
+  private inputOverlayStateSendAttempt: number = 0;
+  private inputOverlayStateSendingRevision: number = -1;
+  private inputOverlayStateSendingEpoch: number = -1;
   private inputOverlayRecoveryScope: string = '';
   private inputOverlayRecoveryUsed: boolean = false;
   private inputOverlayReadyOnce: boolean = false;
@@ -3932,20 +3941,44 @@ export struct DesktopNativePluginSurface {
 
   /** 矩形表更新：只在该模式、文档就绪且同源时重写页面全局；快照轮询自然读到新矩形。 */
   private composerSeatRectsChanged(): void {
-    if (!this.alive || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { return; }
+    if (!this.alive || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      if (this.composerSeatHitRects.length === 0 && this.composerSeatHitRectsKey.length === 0 &&
+        this.composerSeatHitRectsSession.length === 0 && this.composerSeatHitRectsReadyIds.length === 0) {
+        return;
+      }
+      this.refreshComposerSeatHitRects();
+      return;
+    }
     this.refreshComposerSeatHitRects();
     if (!this.readyDoc) { return; }
-    if (this.composerSeatRects === this.composerSeatRectsInjected) { return; }
-    const assignment: string = this.composerSeatsAssignment(this.mode);
-    if (assignment.length === 0) { return; }
-    this.composerSeatRectsInjected = this.composerSeatRects;
+    const raw: string = this.composerSeatRects;
+    const oversized: boolean = raw.length > 8192;
+    if (!oversized && raw.length > 0 && raw === this.composerSeatRectsInjected) { return; }
+    const assignment: string = oversized ? '' : this.composerSeatsAssignment(this.mode);
+    const clear: boolean = assignment.length === 0;
+    const dedupKey: string = clear ? '{}' : raw;
+    if (dedupKey === this.composerSeatRectsInjected) { return; }
+    const payload: string = clear ? 'globalThis.__DSHM_NATIVE_COMPOSER_SEAT_RECTS__ = {};' : assignment;
+    this.composerSeatRectsInjectionToken++;
+    const token: number = this.composerSeatRectsInjectionToken;
+    this.composerSeatRectsInjected = dedupKey;
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
     const script: string = `(function(){try{if(window!==window.top||window.location.origin!==${JSON.stringify(this.origin)})return false;`
-      + `${assignment}return true}catch(err){return false}})()`;
-    this.controller.runJavaScript(script).then((_result: string): void => {
-      if (!this.current(run, epoch)) { return; }
-    }).catch((_error: Error): void => { /* 页面未就绪：文档开始脚本与下一拍快照仍会带上矩形 */ });
+      + `${payload}return true}catch(err){return false}})()`;
+    const clearFailedSubmission = (): void => {
+      if (!this.current(run, epoch) || token !== this.composerSeatRectsInjectionToken) { return; }
+      if (this.composerSeatRectsInjected === dedupKey) { this.composerSeatRectsInjected = ''; }
+    };
+    try {
+      this.controller.runJavaScript(script).then((result: string): void => {
+        if (result !== 'true') { clearFailedSubmission(); }
+      }).catch((_error: Error): void => {
+        clearFailedSubmission();
+      });
+    } catch (_error) {
+      clearFailedSubmission();
+    }
   }
 
   /**
@@ -3996,30 +4029,44 @@ export struct DesktopNativePluginSurface {
    * 任一条件不成立都不进表；空表 ⇒ 透明且不接命中，绝不吞原生输入事件。
    */
   private refreshComposerSeatHitRects(): void {
+    const bounded: boolean = this.composerSeatRects.length >= 2 && this.composerSeatRects.length <= 8192;
+    const active: boolean = this.alive && desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS &&
+      this.sessionId.trim().length > 0 && this.composerSeatReadyIds.length > 0 && bounded;
+    if (!active) {
+      this.composerSeatHitRectsKey = '';
+      this.composerSeatHitRectsSession = '';
+      this.composerSeatHitRectsReadyIds = '';
+      if (this.composerSeatHitRects.length > 0) { this.composerSeatHitRects = []; }
+      return;
+    }
+    if (this.composerSeatRects === this.composerSeatHitRectsKey &&
+      this.sessionId === this.composerSeatHitRectsSession &&
+      this.composerSeatReadyIds === this.composerSeatHitRectsReadyIds) {
+      return;
+    }
     const next: DesktopNativeOverlayRect[] = [];
-    if (this.alive && desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS &&
-      this.sessionId.trim().length > 0 && this.composerSeatReadyIds.length > 0 &&
-      this.composerSeatRects.length >= 2 && this.composerSeatRects.length <= 8192) {
-      const root: Object | undefined = parseJson(this.composerSeatRects);
-      const ready: string[] = this.composerSeatReadyIds.split('\n');
-      if (root !== undefined) {
-        for (const id of COMPOSER_SEAT_IDS) {
-          if (!ready.some((entry: string): boolean => entry === id)) { continue; }
-          const rect: Object | undefined = getRecord(root, id);
-          if (rect === undefined) { continue; }
-          const x: number = getNumber(rect, 'x') ?? Number.NaN;
-          const y: number = getNumber(rect, 'y') ?? Number.NaN;
-          const width: number = getNumber(rect, 'width') ?? 0;
-          const height: number = getNumber(rect, 'height') ?? 0;
-          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) ||
-            width <= 0 || height <= 0 || width > MAX_COMPOSER_SEAT_EDGE || height > MAX_COMPOSER_SEAT_EDGE ||
-            Math.abs(x) > 16384 || Math.abs(y) > 16384) {
-            continue;
-          }
-          next.push({ x: x, y: y, width: width, height: height });
+    const root: Object | undefined = parseJson(this.composerSeatRects);
+    const ready: string[] = this.composerSeatReadyIds.split('\n');
+    if (root !== undefined) {
+      for (const id of COMPOSER_SEAT_IDS) {
+        if (!ready.some((entry: string): boolean => entry === id)) { continue; }
+        const rect: Object | undefined = getRecord(root, id);
+        if (rect === undefined) { continue; }
+        const x: number = getNumber(rect, 'x') ?? Number.NaN;
+        const y: number = getNumber(rect, 'y') ?? Number.NaN;
+        const width: number = getNumber(rect, 'width') ?? 0;
+        const height: number = getNumber(rect, 'height') ?? 0;
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) ||
+          width <= 0 || height <= 0 || width > MAX_COMPOSER_SEAT_EDGE || height > MAX_COMPOSER_SEAT_EDGE ||
+          Math.abs(x) > 16384 || Math.abs(y) > 16384) {
+          continue;
         }
+        next.push({ x: x, y: y, width: width, height: height });
       }
     }
+    this.composerSeatHitRectsKey = this.composerSeatRects;
+    this.composerSeatHitRectsSession = this.sessionId;
+    this.composerSeatHitRectsReadyIds = this.composerSeatReadyIds;
     const same: boolean = next.length === this.composerSeatHitRects.length &&
       next.every((rect: DesktopNativeOverlayRect, index: number): boolean => {
         const old: DesktopNativeOverlayRect = this.composerSeatHitRects[index];
@@ -4059,9 +4106,13 @@ export struct DesktopNativePluginSurface {
   private revokeComposerProjection(): void {
     const seatsMode: boolean = desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS;
     if (seatsMode) {
+      this.composerSeatRectsInjectionToken++;
       this.composerSeatRectsInjected = '';
       this.composerSeatIds = '';
       this.composerSeatReadyIds = '';
+      this.composerSeatHitRectsKey = '';
+      this.composerSeatHitRectsSession = '';
+      this.composerSeatHitRectsReadyIds = '';
       this.composerSeatHitRects = [];
       this.onComposerSeats('', '');
     }
@@ -4359,7 +4410,9 @@ export struct DesktopNativePluginSurface {
 
   private sendInputOverlayStateIfNeeded(): void {
     if (!this.alive || !this.controllerAttached || !this.readyDoc || !this.inputOverlayMode() ||
-      this.inputOverlayState.length === 0 || this.inputOverlayStateSending ||
+      this.inputOverlayState.length === 0 ||
+      (this.inputOverlayStateSending && this.inputOverlayStateSendingRevision === this.revision &&
+        this.inputOverlayStateSendingEpoch === this.documentEpoch) ||
       (this.inputOverlayStateRetryDeadline > 0 && Date.now() >= this.inputOverlayStateRetryDeadline &&
         (this.inputOverlayStateAppliedGeneration !== this.inputOverlayStateGeneration ||
           this.inputOverlayStateAppliedEpoch !== this.documentEpoch)) ||
@@ -4374,22 +4427,37 @@ export struct DesktopNativePluginSurface {
     const epoch: number = this.documentEpoch;
     const generation: number = this.inputOverlayStateGeneration;
     const exactUrl: string = JSON.stringify(documentUrl);
+    this.inputOverlayStateSendAttempt++;
+    const attempt: number = this.inputOverlayStateSendAttempt;
     this.inputOverlayStateSending = true;
+    this.inputOverlayStateSendingRevision = run;
+    this.inputOverlayStateSendingEpoch = epoch;
     const script: string = `(function(){try{if(window!==window.top||window.location.origin!==${JSON.stringify(this.origin)}||` +
       `window.location.href!==${exactUrl})return false;` +
       `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;return !!api&&api.mode==="input-overlay"&&` +
       `api.sessionId===${JSON.stringify(this.sessionId)}&&` +
       `typeof api.setInputState==="function"&&api.setInputState(${this.inputOverlayState})}catch(err){return false}})()`;
-    this.controller.runJavaScript(script).then((_result: string): void => {
-      this.inputOverlayStateSending = false;
-      if (!this.current(run, epoch)) { return; }
-      if (generation === this.inputOverlayStateGeneration && _result === 'true') {
-        this.inputOverlayStateAppliedGeneration = generation;
-        this.inputOverlayStateAppliedEpoch = epoch;
-      }
-    }).catch((): void => {
-      this.inputOverlayStateSending = false;
-    });
+    try {
+      this.controller.runJavaScript(script).then((_result: string): void => {
+        this.releaseInputOverlayStateSend(attempt);
+        if (!this.current(run, epoch)) { return; }
+        if (generation === this.inputOverlayStateGeneration && _result === 'true') {
+          this.inputOverlayStateAppliedGeneration = generation;
+          this.inputOverlayStateAppliedEpoch = epoch;
+        }
+      }).catch((): void => {
+        this.releaseInputOverlayStateSend(attempt);
+      });
+    } catch (_) {
+      this.releaseInputOverlayStateSend(attempt);
+    }
+  }
+
+  private releaseInputOverlayStateSend(attempt: number): void {
+    if (this.inputOverlayStateSendAttempt !== attempt) { return; }
+    this.inputOverlayStateSending = false;
+    this.inputOverlayStateSendingRevision = -1;
+    this.inputOverlayStateSendingEpoch = -1;
   }
 
   private inputOverlayDismissRequestChanged(): void {
@@ -5765,6 +5833,8 @@ export struct DesktopNativePluginSurface {
     this.inputOverlayStateAppliedGeneration = -1;
     this.inputOverlayStateAppliedEpoch = -1;
     this.inputOverlayStateSending = false;
+    this.inputOverlayStateSendingRevision = -1;
+    this.inputOverlayStateSendingEpoch = -1;
     this.bridgeDeadline = 0;
     this.surfaceState = STATE_LOADING;
     // 输入区超时恢复会先卸掉旧文档：这次 about:blank 是主动卸页，不是失败。
