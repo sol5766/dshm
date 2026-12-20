@@ -2,7 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { dialogMaterial } from 'platform';
 import { KeyCode } from '@kit.InputKit';
 import { Fs, Radius, Sp } from 'appstate';
-import { getArray, getBoolean, getString, isRecord, RpcCancellation } from 'connection';
+import { getArray, getBoolean, getField, getString, isRecord, RpcCancellation } from 'connection';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_BODY_LINE, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
@@ -17,7 +17,7 @@ interface RemoteFolder {
 
 interface RemoteListing {
   path: string;
-  home: string;
+  home?: string;
   crumbs: RemoteFolder[];
   entries: RemoteFolder[];
   truncated: boolean;
@@ -55,12 +55,17 @@ function remoteListing(raw: Object | undefined): RemoteListing | undefined {
   const path = getString(raw, 'path');
   const home = getString(raw, 'home');
   const truncated = getBoolean(raw, 'truncated');
-  if (path === undefined || home === undefined || !remoteAbsolute(path) || !remoteAbsolute(home) ||
-    truncated === undefined) { return undefined; }
+  if (path === undefined || !remoteAbsolute(path) || truncated === undefined) { return undefined; }
+  if (getField(raw, 'home') !== undefined) {
+    if (home === undefined || !remoteAbsolute(home)) { return undefined; }
+  }
   const crumbs = remoteFolderRows(raw, 'crumbs');
   const entries = remoteFolderRows(raw, 'entries');
   if (entries === undefined || crumbs === undefined || !crumbs.length || crumbs[crumbs.length - 1].path !== path) {
     return undefined;
+  }
+  if (home === undefined) {
+    return { path: path, crumbs: crumbs, entries: entries, truncated: truncated };
   }
   return { path: path, home: home, crumbs: crumbs, entries: entries, truncated: truncated };
 }
@@ -118,21 +123,29 @@ class RemoteFolderSource implements IDataSource {
   }
 }
 
+function remoteSeparator(level: RemoteListing): string {
+  const first: string = level.crumbs.length > 0 ? level.crumbs[0].path : level.path;
+  const anchor: string = level.home ?? first;
+  return anchor.includes('\\') ? '\\' : '/';
+}
+
 function directoryPart(level: RemoteListing, draft: string): string {
   const slash: number = draft.lastIndexOf('/');
-  const cut: number = level.home.includes('\\') ? Math.max(slash, draft.lastIndexOf('\\')) : slash;
+  const cut: number = remoteSeparator(level) === '\\' ? Math.max(slash, draft.lastIndexOf('\\')) : slash;
   return draft.slice(0, cut + 1);
 }
 
 function directoryAnswers(level: RemoteListing, directory: string, scanned: string): boolean {
-  const separator: string = level.home.includes('\\') ? '\\' : '/';
+  const separator: string = remoteSeparator(level);
   const full: string = level.path.endsWith(separator) ? level.path : level.path + separator;
   return directory.length > 0 && (directory === full || directory === scanned);
 }
 
 function trail(level: RemoteListing): RemoteFolder[] {
-  const home: number = level.crumbs.findIndex((row: RemoteFolder): boolean => row.path === level.home);
-  return home > 0 ? level.crumbs.slice(home) : level.crumbs;
+  const home: string | undefined = level.home;
+  if (home === undefined) { return level.crumbs; }
+  const index: number = level.crumbs.findIndex((row: RemoteFolder): boolean => row.path === home);
+  return index > 0 ? level.crumbs.slice(index) : level.crumbs;
 }
 
 /**
@@ -148,7 +161,7 @@ export struct DesktopRemoteWorkspacePicker {
   private readonly pickerMaterial = dialogMaterial();
   private readonly createMaterial = dialogMaterial();
   private focusTimer: number = -1;
-  private focusKey: string = '';
+  @State private focusKey: string = '';
   private alive: boolean = false;
   private cancelRead?: RpcCancellation;
   private serial: number = 0;
@@ -337,7 +350,7 @@ export struct DesktopRemoteWorkspacePicker {
       let older: RemoteListing | undefined = this.parentLevel?.path === parentPath ? this.parentLevel :
         this.listing?.path === parentPath ? this.listing : undefined;
       // The cached parent can predate a createDirectory receipt. Refresh only on a miss.
-      const windows = target.home.includes('\\');
+      const windows = remoteSeparator(target) === '\\';
       const childPath = windows ? target.path.toLowerCase() : target.path;
       const matchesChild = (row: RemoteFolder): boolean =>
         (windows ? row.path.toLowerCase() : row.path) === childPath;
@@ -378,9 +391,15 @@ export struct DesktopRemoteWorkspacePicker {
   }
 
   private beginEdit(): void {
-    if (this.listing === undefined || this.creating || this.busy) { return; }
+    if (this.creating || (this.busy && !this.scanning) || !this.live(this.serial)) { return; }
+    const level = this.listing;
     this.stopScan();
-    this.address = this.listing.path;
+    if (level === undefined) {
+      this.address = '';
+    } else {
+      const separator: string = remoteSeparator(level);
+      this.address = level.path.endsWith(separator) ? level.path : level.path + separator;
+    }
     this.editorEpoch++;
     this.editing = true;
     this.refreshRows();
@@ -411,6 +430,7 @@ export struct DesktopRemoteWorkspacePicker {
     this.address = this.listing?.path ?? '';
     this.problem = undefined;
     this.refreshRows();
+    if (this.listing === undefined) { this.load(); }
   }
 
   private canUseDirectory(): boolean {
@@ -420,31 +440,92 @@ export struct DesktopRemoteWorkspacePicker {
   private async createFolder(): Promise<void> {
     const host = this.host;
     const listing = this.listing;
+    const name: string = this.folder;
     if (host === undefined || listing === undefined || this.composing || !this.creating || !this.live(this.serial) ||
-      !this.canUseDirectory() || !remoteFolderName(this.folder)) { return; }
+      !this.canUseDirectory() || !remoteFolderName(name)) { return; }
     this.stopScan();
     this.hovered = '';
     this.busy = true;
     this.problem = undefined;
     const token: number = ++this.serial;
+    let activeCancel: RpcCancellation | undefined = undefined;
     try {
-      const args: Record<string, Object | null> = { 'path': listing.path, 'name': this.folder };
+      const args: Record<string, Object | null> = { 'path': listing.path, 'name': name };
       const result = await host.call('directoryPicker/createDirectory', args, 15000, 65536, true);
+      const createdPath = result.value;
       if (!this.live(token)) { return; }
-      if (result.ok && typeof result.value === 'string' && remoteAbsolute(result.value)) {
-        this.creating = false;
-        this.busy = false;
-        this.folder = '';
-        this.address = result.value;
-        await this.load(result.value);
-        if (this.alive && this.current() && !this.creating) { this.focusAfterLayout('remoteNew'); }
-      } else {
+      if (!result.ok || typeof createdPath !== 'string' || !remoteAbsolute(createdPath)) {
         this.problem = $r('app.string.remote_workspace_create_failed');
+        return;
       }
+      const separator: string = remoteSeparator(listing);
+      const parentDir: string = listing.path.endsWith(separator) ? listing.path : listing.path + separator;
+      const expectedPath: string = parentDir + name;
+      const windowsParent: boolean = separator === '\\';
+      if (windowsParent ?
+        (createdPath.length !== expectedPath.length ||
+          createdPath.slice(0, parentDir.length).toLowerCase() !== parentDir.toLowerCase() ||
+          createdPath.slice(parentDir.length) !== name) :
+        createdPath !== expectedPath) {
+        this.problem = $r('app.string.remote_workspace_create_failed');
+        return;
+      }
+      const parentCancel = new RpcCancellation();
+      activeCancel = parentCancel;
+      this.cancelRead = parentCancel;
+      this.scanning = true;
+      const parentLevel = await this.scan(listing.path, parentCancel);
+      if (!this.live(token)) { return; }
+      if (parentLevel === undefined || parentLevel.path !== listing.path) {
+        this.problem = $r('app.string.remote_workspace_create_failed');
+        return;
+      }
+      const windows = remoteSeparator(parentLevel) === '\\';
+      const createdKey: string = windows ? createdPath.toLowerCase() : createdPath;
+      const matchesChild = (row: RemoteFolder): boolean =>
+        (windows ? row.path.toLowerCase() : row.path) === createdKey;
+      const matches: RemoteFolder[] = parentLevel.entries.filter(matchesChild);
+      let anchor: RemoteFolder | undefined = undefined;
+      if (matches.length > 1) {
+        this.problem = $r('app.string.remote_workspace_create_failed');
+        return;
+      }
+      if (matches.length === 1) {
+        if (matches[0].name !== name) {
+          this.problem = $r('app.string.remote_workspace_create_failed');
+          return;
+        }
+        anchor = matches[0];
+      } else if (!parentLevel.truncated) {
+        this.problem = $r('app.string.remote_workspace_create_failed');
+        return;
+      }
+      const childCancel = new RpcCancellation();
+      activeCancel = childCancel;
+      this.cancelRead = childCancel;
+      const child = await this.scan(createdPath, childCancel);
+      if (!this.live(token)) { return; }
+      if (child === undefined || child.path !== createdPath || child.crumbs.length < 2 ||
+        child.crumbs[child.crumbs.length - 2].path !== listing.path ||
+        child.crumbs[child.crumbs.length - 1].name !== name) {
+        this.problem = $r('app.string.remote_workspace_create_failed');
+        return;
+      }
+      if (!this.live(token)) { return; }
+      const anchorPath: string = anchor !== undefined ? anchor.path : createdPath;
+      this.creating = false;
+      this.folder = '';
+      this.busy = false;
+      this.land(child, parentLevel, anchorPath, '');
+      if (this.alive && this.current() && !this.creating) { this.focusAfterLayout('remoteNew'); }
     } catch (_) {
       if (this.live(token)) { this.problem = $r('app.string.remote_workspace_create_failed'); }
     } finally {
-      if (this.live(token)) { this.busy = false; }
+      if (this.live(token)) {
+        if (activeCancel !== undefined && this.cancelRead === activeCancel) { this.cancelRead = undefined; }
+        this.busy = false;
+        this.scanning = false;
+      }
     }
   }
 
@@ -472,20 +553,26 @@ export struct DesktopRemoteWorkspacePicker {
   }
 
   private actionEnabled(key: string): boolean {
-    if (key === 'remoteCancel') { return !this.creating; }
+    if (key === 'remoteCancel') { return !this.creating && (!this.busy || this.scanning); }
     if (key === 'remoteStopEdit') { return this.editing; }
     if (key === 'remoteHidden' && this.scanning && this.editing) { return true; }
+    if (key === 'remoteEdit') { return !this.creating && (!this.busy || this.scanning); }
     if (this.busy) { return false; }
     if (key === 'remoteRetry') { return this.listing === undefined && this.problem !== undefined; }
-    if (this.listing === undefined) { return false; }
+    if (this.listing === undefined) {
+      if (key === 'remoteGo') {
+        return !this.creating && this.editing && !this.composing && this.address.trim().length > 0;
+      }
+      return false;
+    }
     if (this.creating) {
       return key === 'remoteAbortCreate' ||
         (key === 'remoteCreate' && !this.composing && this.canUseDirectory() && remoteFolderName(this.folder));
     }
     if (key === 'remoteParent') { return this.listing.crumbs.length > 1; }
-    if (key === 'remoteGo') { return !this.composing && this.address.length > 0; }
+    if (key === 'remoteGo') { return this.editing && !this.composing && this.address.trim().length > 0; }
     if (key === 'remoteNew' || key === 'remoteOpen') { return this.canUseDirectory(); }
-    return key === 'remoteHome' || key === 'remoteHidden' || key === 'remoteEdit';
+    return key === 'remoteHome' || key === 'remoteHidden';
   }
 
   private actionLabel(key: string): Resource {
@@ -566,6 +653,7 @@ export struct DesktopRemoteWorkspacePicker {
       event.getModifierKeyState?.(['Alt']) || event.getModifierKeyState?.(['Shift'])) { return true; }
     if (this.creating) { this.cancelCreate(); }
     else if (this.editing) { this.endEdit(); }
+    else if (this.busy && !this.scanning && !this.creating) { return true; }
     else { this.dismiss(); }
     return true;
   }
@@ -674,16 +762,21 @@ export struct DesktopRemoteWorkspacePicker {
 
   @Builder
   private AddressEditor(epoch: number) {
-    TextInput({ text: this.address }).id('remoteAddress').defaultFocus(true).layoutWeight(1).height(36)
-      .fontSize(Fs.COMPACT).borderRadius(Radius.S).enableAutoFill(false)
+    TextInput({ text: this.address }).id('remoteAddress').defaultFocus(true).layoutWeight(1).height(22)
+      .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).padding(0)
+      .backgroundColor(Color.Transparent).border({ width: 0, radius: 0 }).enableAutoFill(false)
       .accessibilityText($r('app.string.remote_workspace_address'))
       .onChange((value: string, preview?: PreviewText): void => {
         if (!this.editorCurrent(epoch, false)) { return; }
         this.composing = preview !== undefined && preview.value.length > 0;
         if (this.composing) { this.stopScan(); } else { this.editAddress(value); }
       })
-      .onSubmit((): void => { if (this.editorCurrent(epoch, false) && !this.composing) { this.load(this.address); } })
-    this.Action('remoteGo', (): void => { if (this.editorCurrent(epoch, false)) { this.load(this.address); } })
+      .onSubmit((): void => { if (this.editorCurrent(epoch, false) && !this.composing && this.address.trim().length > 0) { this.load(this.address); } })
+    this.Action('remoteGo', (): void => {
+      if (this.editorCurrent(epoch, false) && !this.composing && this.address.trim().length > 0) {
+        this.load(this.address);
+      }
+    })
     this.Action('remoteStopEdit', (): void => { if (this.editorCurrent(epoch, false)) { this.endEdit(); } })
   }
 
@@ -700,13 +793,19 @@ export struct DesktopRemoteWorkspacePicker {
                 Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
                   .colorFilter($r('app.color.desktop_surface_label_tertiary')).draggable(false).accessibilityLevel('no')
               }
-              Button(crumb.path === (this.listing ?? this.parentLevel)?.home ? $r('app.string.remote_workspace_home') : crumb.name,
-                { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-                .height(24).constraintSize({ maxWidth: 160 }).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
-                .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
-                .fontColor(this.hovered === 'crumb' + index ? $r('app.color.desktop_surface_label_primary') :
-                  $r('app.color.desktop_surface_label_tertiary')).padding(0).borderRadius(Radius.S)
+              Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                Text(crumb.path === (this.listing ?? this.parentLevel)?.home ? $r('app.string.remote_workspace_home') : crumb.name)
+                  .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
+                  .fontColor(this.hovered === 'crumb' + index ? $r('app.color.desktop_surface_label_primary') :
+                    $r('app.color.desktop_surface_label_tertiary'))
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+                .height(24).constraintSize({ maxWidth: 160 }).fontSize(Fs.COMPACT)
+                .padding(0).borderRadius(Radius.S)
                 .hoverEffect(HoverEffect.None).stateEffect(false).enabled(!this.creating && !this.busy)
+                .accessibilityText(crumb.path === (this.listing ?? this.parentLevel)?.home ?
+                  (this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.remote_workspace_home').id) ?? crumb.name) :
+                  crumb.name)
                 .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onHover((over: boolean): void => { this.hover('crumb' + index, over); })
                 .onClick((): void => { if (this.crumbs[index]?.path === crumb.path) { this.load(crumb.path); } })
@@ -714,14 +813,38 @@ export struct DesktopRemoteWorkspacePicker {
           }.onAreaChange((_before: Area, area: Area): void => {
             this.trailScroll.scrollTo({ xOffset: Number(area.width), yOffset: 0, animation: false });
           })
-        }.layoutWeight(1).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+        }.flexGrow(0).flexShrink(1).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
         this.Action('remoteParent', (): void => {
           const crumbs = this.listing?.crumbs;
           if (crumbs && crumbs.length > 1) { this.load(crumbs[crumbs.length - 2].path); }
         })
-        this.Action('remoteEdit', (): void => { this.beginEdit(); })
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Row() {
+            Image($r('app.media.dsh_dock_edit')).width(14).height(14).supportSvg2(true)
+              .colorFilter(!this.actionEnabled('remoteEdit') ? $r('app.color.desktop_surface_label_caption') :
+                (this.hovered === 'remoteEdit' || this.focusKey === 'remoteEdit') ?
+                  $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
+              .draggable(false).accessibilityLevel('no')
+          }.width('100%').justifyContent(FlexAlign.End)
+        }.id('remoteEdit').layoutWeight(1).height(22).constraintSize({ minWidth: 34 }).padding(0)
+          .fontSize(Fs.COMPACT)
+          .backgroundColor(Color.Transparent).borderRadius(Radius.S)
+          .hoverEffect(HoverEffect.None).stateEffect(false).enabled(this.actionEnabled('remoteEdit'))
+          .opacity(this.actionEnabled('remoteEdit') ? 1 : 0.4)
+          .accessibilityText($r('app.string.remote_workspace_edit'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onFocus((): void => { this.focusKey = 'remoteEdit'; })
+          .onBlur((): void => { if (this.focusKey === 'remoteEdit') { this.focusKey = ''; } })
+          .onHover((over: boolean): void => { this.hover('remoteEdit', over); })
+          .onClick((): void => {
+            if (this.actionEnabled('remoteEdit') && this.live(this.serial)) { this.beginEdit(); }
+          })
       }
-    }.width('100%').borderRadius(Radius.S)
+    }.width('100%').constraintSize({ minHeight: 24 }).margin({ left: -9 })
+      .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
+      .border({ width: 1, radius: Radius.S, color: this.editing || (this.actionEnabled('remoteEdit') &&
+        (this.hovered === 'remoteEdit' || this.focusKey === 'remoteEdit')) ?
+        $r('app.color.desktop_hairline_l2') : Color.Transparent })
   }
 
   @Builder
@@ -812,13 +935,13 @@ export struct DesktopRemoteWorkspacePicker {
         Column({ space: Sp.S }) {
           Text($r('app.string.remote_workspace_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
             .width('100%').constraintSize({ minHeight: 28 }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.listing !== undefined || this.parentLevel !== undefined) { this.Location() }
+          this.Location()
         }.width('100%').padding({ left: 24, right: 14, top: 16, bottom: 8 })
           .border({ width: { bottom: DESKTOP_HAIRLINE_BORDER }, color: $r('app.color.desktop_hairline_l3') })
         Column({ space: Sp.S }) {
           if (this.problem !== undefined && !this.creating) {
             Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
-            if (this.listing === undefined && !this.busy) {
+            if (this.listing === undefined && !this.busy && !this.editing) {
               this.Action('remoteRetry', (): void => { this.load(); })
             }
           }

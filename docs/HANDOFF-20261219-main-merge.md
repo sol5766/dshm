@@ -352,3 +352,9 @@
 - 首页预览与稳定会话统一在侧栏拖动区之后计算内容宽度和留白。深色平板 QA 2081×1388 同窗启动 9 次采样，命中缓存，首尾品牌图标左缘 x=1067、标题 x=1159，纵向差 1px。可输入状态、提示和右侧附加工具仍随会话及插件变化。未做物理旋转、PC 发布 Profile 验收。
 - 证据在 dist/acceptance/20261220-r106/ 的 before.json、after.json、sim.log、cache.log、hero-0-crop.png、hero-8-crop.png、fit.json、update.log、verified.json、arkts.log 和 device-matrix.json。DSHM-R106.html 共 52 组对照，图片尺寸、滑杆及窄屏检查通过。
 - ArkTS 2 文件 0 错误、2099 警告。default 和 tablet 复建成功，phone 沿用 R101。三个 HAP 分别为 entry 2in1 23 项、entry tablet 16 项、phone phone 11 项。三份 HSP 核心及 12 份宿主脚本摘要符合预期，OSS、48 件快照通过。761 条回归、801 条布局断言全部通过。插件接线仍为 172/174，外部 Web 目录和投屏仍回退。
+
+## R107 远端目录路径编辑和创建回执（2026-12-20）
+
+- 对齐随包 rc.4 DirectoryBrowser：初始失败或读取中可手动输入路径；缺省 home 使用第一条面包屑推断分隔符；原名空格保留。新建回执先核同名直接子项，再重读父级后读子级，提交期间防误关闭。
+- 外部侧栏拒绝嵌入插件面。原版 directory.browser.web 工厂只在外部侧栏模拟回放中可达，不能计作原生接线；首页及导入走原生，仍为 172/174。
+- 证据见 dist/acceptance/20261220-r107/factory/result.log。仅离线验证，未在真实远程 Host 创建目录或真机验证；跳过物理旋转和 PC 发布 Profile。

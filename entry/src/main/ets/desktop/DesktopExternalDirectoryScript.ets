@@ -58,6 +58,7 @@ export function externalDirectoryScript(origin: string): string {
       const version = boot?.release?.version;
       if (location.href !== ${JSON.stringify(origin)} + '/' || document.baseURI !== location.href ||
           window.__DSH_TRANSPORT__ || window.__DSH_DIRECTORY_PICKER__ ||
+          window.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ ||
           access?.type !== 'baseline' || access.owner !== true ||
           window.__DSH_DIRECTORY_PICKER_BACKEND__?.kind !== 'browse' ||
           (version !== '0.3.0-rc.2' && version !== '0.3.0-rc.4') || !Array.isArray(boot.entries) ||

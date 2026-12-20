@@ -13,6 +13,56 @@ function method(src, name) {
   return src.slice(match.index, end + 4);
 }
 
+function editMethod(source, name, change) {
+  const match = new RegExp('  private (?:async )?' + name + '\\(').exec(source);
+  assert.ok(match, name);
+  const start = match.index;
+  const end = source.indexOf('\n  }', start);
+  assert.ok(end >= 0, name);
+  return source.slice(0, start) + change(source.slice(start, end + 4)) + source.slice(end + 4);
+}
+
+function prependMethod(source, name, code) {
+  return editMethod(source, name, block => {
+    const brace = block.indexOf('{');
+    assert.ok(brace >= 0, name);
+    return block.slice(0, brace + 1) + '\n' + code + block.slice(brace + 1);
+  });
+}
+
+function appendMethod(source, name, code) {
+  return editMethod(source, name, block => {
+    const end = block.lastIndexOf('\n  }');
+    assert.ok(end >= 0, name);
+    return block.slice(0, end) + '\n' + code + block.slice(end);
+  });
+}
+
+function replaceMethodBody(source, name, body) {
+  return editMethod(source, name, block => {
+    const brace = block.indexOf('{');
+    assert.ok(brace >= 0, name);
+    return block.slice(0, brace + 1) + '\n' + body + '\n  }';
+  });
+}
+
+function injectFunction(source, name, code) {
+  const marker = 'function ' + name + '(';
+  const start = source.indexOf(marker);
+  assert.ok(start >= 0, name);
+  const brace = source.indexOf('{', start);
+  assert.ok(brace >= 0, name);
+  return source.slice(0, brace + 1) + '\n' + code + source.slice(brace + 1);
+}
+
+function wrapCreateFolder(source, wrapper) {
+  const header = '  private async createFolder(): Promise<void> {';
+  const at = source.indexOf(header);
+  assert.ok(at >= 0, 'createFolder header');
+  return source.slice(0, at) + wrapper +
+    source.slice(at).replace(header, '  private async __qaCreateFolder(): Promise<void> {');
+}
+
 function load(root) {
   const read = name => readFileSync(join(root, name), 'utf8').replaceAll('\r\n', '\n');
   const base = 'entry/src/main/ets/';
@@ -33,7 +83,7 @@ function scenario({ workspace, picker, json, origin }) {
     'restoreExternalDirectoryFocus'].map(name => method(workspace, name)).join('\n');
   const chooser = picker.slice(picker.indexOf('interface RemoteFolder'), picker.indexOf('  @Builder'))
     .replace('@Component', '').replace('export struct DesktopRemoteWorkspacePicker', 'class Picker').replaceAll('@State ', '');
-  const source = [json, origin, 'class Owner {', methods, '}', chooser, method(picker, 'Action'), '}', '({ Owner, Picker, remoteListing })'].join('\n');
+  const source = [json, origin, 'class Owner {', methods, '}', chooser, method(picker, 'Action'), '}', '({ Owner, Picker, remoteListing, directoryPart, directoryAnswers, trail })'].join('\n');
   const host = 'https://fixture.invalid';
   const launch = host + '/?token=fixture';
   const timers = new Map();
@@ -75,7 +125,8 @@ function scenario({ workspace, picker, json, origin }) {
     revealWorkspace: id => calls.push(['reveal', id]), newSession: async id => calls.push(['session', id]),
     addWorkspace: local => calls.push(['local', local])
   });
-  return { ...runtime, owner, data, calls, timers, fire, props: () => props,
+  return { ...runtime, directoryPart: runtime.directoryPart, directoryAnswers: runtime.directoryAnswers,
+    trail: runtime.trail, owner, data, calls, timers, fire, props: () => props,
     render: (row, key, run = () => {}) => { row.Action(key, run); return button; } };
 }
 
@@ -438,6 +489,7 @@ async function replay(sources) {
   p.showHidden = true;
   assert.equal(p.actionLabel('remoteHidden'), 'app.string.remote_workspace_show');
   assert.equal(p.hiddenTone(), 'app.color.desktop_surface_label_primary');
+  p.beginEdit();
   p.address = '';
   assert.equal(s.render(p, 'remoteGo').enabled, false);
   p.address = '/unverified';
@@ -447,7 +499,12 @@ async function replay(sources) {
   assert.equal(s.render(p, 'remoteNew').enabled, false);
   await p.open();
   assert.deepEqual(s.calls, []);
-  p.address = '/';
+  p.endEdit();
+  p.address = '/unverified';
+  assert.equal(p.canUseDirectory(), false);
+  await p.open();
+  assert.deepEqual(s.calls, []);
+  p.address = p.listing.path;
   const focus = [];
   p.getUIContext = () => ({ getFocusController: () => ({ requestFocus: id => {
     p.focusKey = id;
@@ -520,10 +577,15 @@ async function replay(sources) {
   await p.createFolder();
   assert.deepEqual(seen, [['directoryPicker/list', {}, true],
     ['directoryPicker/createDirectory', { path: '/', name: 'child' }, true],
-    ['directoryPicker/list', { path: '/child' }, true], ['directoryPicker/list', { path: '/' }, true]]);
+    ['directoryPicker/list', { path: '/' }, true], ['directoryPicker/list', { path: '/child' }, true]]);
   assert.equal(p.selectedPath, child.path);
   assert.equal(s.render(p, 'remoteParent').enabled, true);
-  await Promise.all([p.open(), p.open()]);
+  const pendingOpen = p.open();
+  assert.equal(s.render(p, 'remoteCancel').enabled, false);
+  key(2070);
+  assert.equal(p.alive, true);
+  assert.equal(s.owner.externalDirectoryOpen(), true);
+  await Promise.all([pendingOpen, p.open()]);
   assert.deepEqual(s.calls, [['workspace/create', '/child'], ['reveal', 'chosen'], ['session', 'chosen']]);
   assert.equal(s.owner.externalDirectoryVisit, 0);
 
@@ -575,6 +637,306 @@ async function replay(sources) {
     if (r.owner.externalDirectoryVisit === 2) assert.equal(r.owner.externalDirectoryOpen(), true);
     else assert.equal(r.owner.externalDirectoryVisit, 0);
   }
+  await checkRemoteListingAndEdit(sources);
+  await checkRemoteCreateEdges(sources);
+}
+
+async function checkRemoteListingAndEdit(sources) {
+  const probe = scenario(sources);
+  const root = { name: '/', path: '/', hidden: false };
+  const srv = { name: 'srv', path: '/srv', hidden: false };
+  const work = { name: 'work', path: '/srv/work', hidden: false };
+  const posixRaw = { path: work.path, crumbs: [root, srv, work], entries: [], truncated: false };
+  const posixLevel = probe.remoteListing(posixRaw);
+  assert.ok(posixLevel, 'omitted home listing');
+  assert.equal(posixLevel.home, undefined, 'omitted home stays absent');
+  for (const home of [null, 7, true, ['/srv']]) {
+    assert.equal(probe.remoteListing({ ...posixRaw, home }), undefined, 'wrong home type ' + String(home));
+  }
+  assert.equal(probe.remoteListing({ ...posixRaw, home: '' }), undefined, 'empty home');
+  assert.equal(probe.remoteListing({ ...posixRaw, home: 'relative' }), undefined, 'relative home');
+  assert.ok(probe.remoteListing({ ...posixRaw, home: '/srv' }), 'string home');
+  assert.equal(probe.directoryPart(posixLevel, '/srv/work/alpha'), '/srv/work/');
+  assert.equal(probe.directoryPart(posixLevel, 'alpha'), '');
+  assert.equal(probe.directoryAnswers(posixLevel, '/srv/work/', ''), true);
+  assert.equal(probe.directoryAnswers(posixLevel, '', ''), false);
+
+  const winRoot = { name: 'D:', path: 'D:\\', hidden: false };
+  const winWork = { name: 'Work', path: 'D:\\Work', hidden: false };
+  const winRaw = { path: winWork.path, crumbs: [winRoot, winWork], entries: [
+    { name: 'One', path: 'D:\\Work\\One', hidden: false },
+    { name: 'Two words', path: 'D:\\Work\\Two words', hidden: false }], truncated: false };
+  const winLevel = probe.remoteListing(winRaw);
+  assert.ok(winLevel, 'windows omitted home listing');
+  assert.equal(winLevel.home, undefined);
+  assert.equal(probe.directoryPart(winLevel, 'D:\\Work\\Sub\\child'), 'D:\\Work\\Sub\\');
+  assert.equal(probe.directoryPart(winLevel, 'D:/Work/Sub/child'), 'D:/Work/Sub/');
+  assert.equal(probe.directoryPart(winLevel, 'child'), '');
+  assert.equal(probe.directoryAnswers(winLevel, 'D:\\Work\\', ''), true);
+
+  const names = source => Array.from({ length: source.totalCount() }, (_, i) => source.getData(i).name);
+  const alpha = { name: 'alpha', path: '/srv/work/alpha', hidden: false };
+  const twoWords = { name: 'two words', path: '/srv/work/two words', hidden: false };
+  const posixListing = { ...posixRaw, entries: [alpha, twoWords] };
+  const posixState = scenario(sources);
+  const posix = ready(posixState, async () => ({ ok: true, value: posixListing }));
+  await posix.load();
+  assert.equal(posix.listing.home, undefined);
+  assert.deepEqual(Array.from(posix.crumbs, row => row.path), ['/', '/srv', '/srv/work']);
+  assert.deepEqual(names(posix.leftRows), ['alpha', 'two words']);
+  posix.beginEdit();
+  assert.equal(posix.editing, true);
+  assert.equal(posix.address, '/srv/work/', 'edit prefills directory with trailing separator');
+  posix.editAddress('/srv/work/t');
+  assert.deepEqual(names(posix.leftRows), ['two words']);
+  posix.editAddress('alpha');
+  assert.deepEqual(names(posix.leftRows), ['alpha', 'two words']);
+  posix.endEdit();
+  assert.equal(posix.address, '/srv/work');
+
+  const winState = scenario(sources);
+  const win = ready(winState, async () => ({ ok: true, value: winRaw }));
+  await win.load();
+  assert.equal(win.listing.home, undefined);
+  win.beginEdit();
+  assert.equal(win.address, 'D:\\Work\\');
+  win.editAddress('D:\\Work\\O');
+  assert.deepEqual(names(win.leftRows), ['One']);
+  win.editAddress('plain');
+  assert.deepEqual(names(win.leftRows), ['One', 'Two words']);
+  win.endEdit();
+
+  const rootState = scenario(sources);
+  const rootListing = { path: '/', home: '/', crumbs: [root], entries: [], truncated: false };
+  const rootPicker = ready(rootState, async () => ({ ok: true, value: rootListing }));
+  await rootPicker.load();
+  rootPicker.beginEdit();
+  assert.equal(rootPicker.address, '/');
+  rootPicker.endEdit();
+
+  const manualListing = { path: '/manual/dir', home: '/manual', crumbs: [
+    { name: 'dir', path: '/manual/dir', hidden: false }], entries: [], truncated: false };
+  const failState = scenario(sources);
+  let failCalls = 0;
+  const failPicker = ready(failState, async (endpoint, body) => {
+    failCalls++;
+    if (body.path === '/manual/dir') return { ok: true, value: manualListing };
+    return { ok: false };
+  });
+  await failPicker.load();
+  assert.equal(failPicker.listing, undefined);
+  assert.equal(failPicker.problem, 'app.string.remote_workspace_unavailable');
+  failPicker.beginEdit();
+  assert.equal(failPicker.editing, true);
+  assert.equal(failPicker.address, '');
+  const manualInput = editorCallbacks(sources.picker, failPicker, 'address');
+  manualInput.change('/manual/dir');
+  assert.equal(failPicker.address, '/manual/dir');
+  assert.equal(failState.render(failPicker, 'remoteGo').enabled, true, 'remoteGo on manual absolute path');
+  manualInput.submit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(failCalls, 2);
+  assert.equal(failPicker.listing?.path, '/manual/dir');
+  assert.equal(failPicker.selectedPath, '');
+  assert.equal(failPicker.address, '/manual/dir');
+  assert.equal(failPicker.editing, false);
+
+  const homeListing = { path: '/', home: '/', crumbs: [root], entries: [], truncated: false };
+  const backState = scenario(sources);
+  const backCalls = [];
+  const backPicker = ready(backState, async (endpoint, body) => {
+    backCalls.push(body.path);
+    if (backCalls.length === 1) return { ok: false };
+    return { ok: true, value: homeListing };
+  });
+  await backPicker.load();
+  assert.equal(backPicker.listing, undefined);
+  backPicker.beginEdit();
+  assert.equal(backPicker.editing, true);
+  assert.equal(backPicker.address, '');
+  backPicker.endEdit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(backCalls.length, 2);
+  assert.equal(backCalls[1], undefined);
+  assert.equal(backPicker.listing?.path, '/');
+  assert.equal(backPicker.editing, false);
+  assert.equal(backPicker.address, '/');
+
+  const slowState = scenario(sources);
+  const slowBodies = [];
+  let resolveSlow;
+  let cancelSlow;
+  const slowPicker = ready(slowState, (endpoint, body, timeout, limit, sensitive, cancel) => {
+    slowBodies.push(body.path);
+    if (slowBodies.length === 1) {
+      cancelSlow = cancel;
+      return new Promise(resolve => { resolveSlow = resolve; });
+    }
+    return Promise.resolve({ ok: true, value: homeListing });
+  });
+  const pendingSlow = slowPicker.load();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(slowPicker.busy, true);
+  slowPicker.beginEdit();
+  assert.equal(slowPicker.editing, true);
+  assert.equal(slowPicker.address, '');
+  assert.equal(slowPicker.busy, false);
+  assert.equal(cancelSlow.cancelled, true);
+  resolveSlow({ ok: false });
+  await pendingSlow;
+  assert.equal(slowPicker.editing, true);
+  assert.equal(slowPicker.listing, undefined);
+  slowPicker.endEdit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(slowBodies.length, 2);
+  assert.equal(slowBodies[1], undefined);
+  assert.equal(slowPicker.listing?.path, '/');
+}
+
+async function checkRemoteCreateEdges(sources) {
+  const names = source => Array.from({ length: source.totalCount() }, (_, i) => source.getData(i).name);
+  const fresh = scenario(sources);
+  const freshRoot = { name: '/', path: '/', hidden: false };
+  const freshChild = { name: 'child', path: '/child', hidden: false };
+  const freshCalls = [];
+  let freshCreated = false;
+  const freshPicker = ready(fresh, async (endpoint, body) => {
+    freshCalls.push([endpoint, body.path]);
+    if (body.path === freshChild.path) {
+      return { ok: true, value: { path: freshChild.path, home: freshRoot.path,
+        crumbs: [freshRoot, freshChild], entries: [], truncated: false } };
+    }
+    return { ok: true, value: { path: freshRoot.path, home: freshRoot.path, crumbs: [freshRoot],
+      entries: freshCreated ? [freshChild] : [], truncated: false } };
+  });
+  await freshPicker.load();
+  assert.deepEqual(names(freshPicker.leftRows), []);
+  freshCreated = true;
+  await freshPicker.load(freshChild.path);
+  assert.deepEqual(freshCalls, [
+    ['directoryPicker/list', undefined],
+    ['directoryPicker/list', freshChild.path],
+    ['directoryPicker/list', freshRoot.path]
+  ], 'stale parent cache refreshes on missing anchor');
+  assert.equal(freshPicker.selectedPath, freshChild.path);
+  assert.equal(freshPicker.parentLevel?.path, freshRoot.path);
+  assert.equal(freshPicker.listing?.path, freshChild.path);
+  assert.deepEqual(Array.from(freshPicker.crumbs, row => row.path), [freshRoot.path, freshChild.path]);
+  assert.deepEqual(names(freshPicker.leftRows), ['child']);
+  const work = { name: 'work', path: '/work', hidden: false };
+  const parentListing = { path: '/work', home: '/', crumbs: [work], entries: [], truncated: false };
+  const setupCreate = async createImpl => {
+    const state = scenario(sources);
+    let listCalls = 0;
+    let createCalls = 0;
+    const p = ready(state, async (endpoint, body) => {
+      if (endpoint === 'directoryPicker/createDirectory') {
+        createCalls++;
+        return createImpl(body);
+      }
+      listCalls++;
+      return { ok: true, value: parentListing };
+    });
+    await p.load();
+    const baseline = listCalls;
+    p.beginCreate();
+    p.folder = 'Sub';
+    return { state, p, baseline, counts: () => ({ listCalls, createCalls }) };
+  };
+  for (const badPath of ['/other', '/work/Other', '/other/Sub', '/workX/Sub', '/work/Sub/extra', 'relative']) {
+    const { p, baseline, counts } = await setupCreate(() => ({ ok: true, value: badPath }));
+    await p.createFolder();
+    assert.equal(counts().createCalls, 1, badPath + ' create attempts');
+    assert.equal(counts().listCalls, baseline, badPath + ' must not list returned path');
+    assert.equal(p.listing?.path, '/work', badPath + ' keeps parent listing');
+    assert.equal(p.selectedPath, '', badPath + ' must not select');
+    assert.equal(p.address, '/work', badPath + ' keeps address');
+    assert.equal(p.problem, 'app.string.remote_workspace_create_failed', badPath + ' failure');
+  }
+  for (const failure of [
+    () => ({ ok: false }),
+    () => { throw new Error('create failed'); }
+  ]) {
+    const { p, baseline, counts } = await setupCreate(failure);
+    await p.createFolder();
+    assert.equal(counts().createCalls, 1, 'failed create not retried');
+    assert.equal(counts().listCalls, baseline, 'failed create does not list');
+    assert.equal(p.problem, 'app.string.remote_workspace_create_failed');
+    assert.equal(p.selectedPath, '');
+    assert.equal(p.listing?.path, '/work');
+    p.cancelCreate();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(counts().createCalls, 1, 'cancel after failure does not retry');
+    assert.equal(counts().listCalls, baseline);
+  }
+  for (const [label, invalidate] of [
+    ['retired', d => d.p.aboutToDisappear()],
+    ['selection revoked', d => d.state.owner.advanceNativeSelection()],
+    ['access revoked', d => { d.state.owner.archivedAccessGeneration++; }]
+  ]) {
+    const state = scenario(sources);
+    let listCalls = 0;
+    let createCalls = 0;
+    let resolveCreate;
+    const pendingPicker = ready(state, (endpoint, body, timeout, limit, sensitive, cancel) => {
+      if (endpoint === 'directoryPicker/createDirectory') {
+        createCalls++;
+        return new Promise(resolve => { resolveCreate = resolve; });
+      }
+      listCalls++;
+      return Promise.resolve({ ok: true, value: parentListing });
+    });
+    await pendingPicker.load();
+    const baseline = listCalls;
+    pendingPicker.beginCreate();
+    pendingPicker.folder = 'Sub';
+    const creating = pendingPicker.createFolder();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(createCalls, 1, label + ' create started');
+    invalidate({ state, p: pendingPicker });
+    resolveCreate({ ok: true, value: '/work/Sub' });
+    await creating;
+    assert.equal(createCalls, 1, label + ' create not retried');
+    assert.equal(listCalls, baseline, label + ' stale create does not list');
+    assert.deepEqual(state.calls, [], label + ' stale create does not adopt');
+    assert.equal(pendingPicker.listing, undefined, label + ' stale listing cleared');
+  }
+
+  const spaceState = scenario(sources);
+  const spacedExisting = { name: ' existing ', path: '/work/ existing ', hidden: false };
+  const spacedChild = { name: '  New Child  ', path: '/work/  New Child  ', hidden: false };
+  const spacedParent = { path: '/work', home: '/', crumbs: [work], entries: [spacedExisting], truncated: false };
+  const spacedChildListing = { path: spacedChild.path, home: '/', crumbs: [work, spacedChild], entries: [], truncated: false };
+  const spaceRequests = [];
+  let spaceCreated = false;
+  const spacePicker = ready(spaceState, async (endpoint, body) => {
+    spaceRequests.push([endpoint, body.path, body.name]);
+    if (endpoint === 'directoryPicker/createDirectory') {
+      spaceCreated = true;
+      return { ok: true, value: body.path + '/' + body.name };
+    }
+    if (body.path === spacedChild.path) return { ok: true, value: spacedChildListing };
+    if (body.path === '/work' && spaceCreated) {
+      return { ok: true, value: { ...spacedParent, entries: [spacedExisting, spacedChild] } };
+    }
+    return { ok: true, value: spacedParent };
+  });
+  await spacePicker.load();
+  assert.deepEqual(names(spacePicker.leftRows), [' existing ']);
+  spacePicker.beginCreate();
+  spacePicker.folder = '  New Child  ';
+  await spacePicker.createFolder();
+  const createAt = spaceRequests.findIndex(([endpoint]) => endpoint === 'directoryPicker/createDirectory');
+  assert.ok(createAt >= 0);
+  assert.deepEqual(spaceRequests[createAt], ['directoryPicker/createDirectory', '/work', '  New Child  ']);
+  const afterCreate = spaceRequests.slice(createAt + 1)
+    .filter(([endpoint]) => endpoint === 'directoryPicker/list').map(([, path]) => path);
+  assert.deepEqual(afterCreate, ['/work', spacedChild.path], 'create refreshes parent before child');
+  assert.equal(spacePicker.selectedPath, spacedChild.path);
+  assert.equal(spacePicker.listing?.path, spacedChild.path);
+  assert.equal(spacePicker.address, spacedChild.path);
+  await spacePicker.open();
+  assert.equal(spaceState.calls[0][1], spacedChild.path);
 }
 
 export async function checkRemotePicker(root, selfTest) {
@@ -616,7 +978,7 @@ export async function checkRemotePicker(root, selfTest) {
       ['picker', 'this.listing = undefined;', ''],
       ['workspace', 'this.cancelLandingDirectory();\n    if (this.chatImportRequest)', 'if (this.chatImportRequest)'],
       ['picker', 'this.address === this.listing.path', 'true'],
-      ['picker', '!remoteFolderName(this.folder)', 'false'],
+      ['picker', '!remoteFolderName(name)', 'false'],
       ['picker', 'epoch === this.editorEpoch &&', ''],
       ['picker', 'if (!this.editorCurrent(epoch, true)) { return; }', ''],
       ['picker', "this.editorCurrent(epoch, true) && this.actionEnabled('remoteCreate')", "this.actionEnabled('remoteCreate')"],
@@ -637,6 +999,59 @@ export async function checkRemotePicker(root, selfTest) {
     ]) {
       assert.ok(sources[file].includes(before), before);
       await assert.rejects(replay({ ...sources, [file]: sources[file].replace(before, after) }), 'undetected: ' + before);
+    }
+    const mutations = [
+      ['home 可缺省被拒绝', s => ({ ...s, picker: injectFunction(s.picker, 'remoteListing',
+        "if (raw && typeof raw === 'object' && raw.home === undefined) { return undefined; }") })],
+      ['home 显式错类型被接受', s => ({ ...s, picker: injectFunction(s.picker, 'remoteListing',
+        "if (raw && typeof raw === 'object' && raw.home !== undefined && typeof raw.home !== 'string') { raw.home = '/'; }") })],
+      ['无 home 分隔符未按首面包屑推断', s => ({ ...s, picker: injectFunction(s.picker, 'directoryPart',
+        "if (level.home === undefined) { return ''; }") })],
+      ['无 home 目录答案未按首面包屑推断', s => ({ ...s, picker: injectFunction(s.picker, 'directoryAnswers',
+        "if (level.home === undefined) { return false; }") })],
+      ['面包屑替换缺失 home', s => ({ ...s, picker: injectFunction(s.picker, 'trail',
+        "if (level.home === undefined) { return level.crumbs.slice(level.crumbs.length - 1); }") })],
+      ['初始失败或慢响应拒绝 beginEdit', s => ({ ...s, picker: prependMethod(s.picker, 'beginEdit',
+        "if (this.listing === undefined || this.busy) { return; }") })],
+      ['编辑地址未补尾分隔符或不为空', s => ({ ...s, picker: appendMethod(s.picker, 'beginEdit',
+        "if (this.listing === undefined) { this.address = 'stale'; } else { this.address = this.listing.path; }") })],
+      ['remoteGo 无 listing 不可用', s => ({ ...s, picker: prependMethod(s.picker, 'actionEnabled',
+        "if (key === 'remoteGo' && this.listing === undefined) { return false; }") })],
+      ['endEdit 无 listing 不重读首页', s => ({ ...s, picker: prependMethod(s.picker, 'endEdit',
+        "if (this.listing === undefined) { this.stopScan(); this.editing = false; this.composing = false; this.address = ''; this.problem = undefined; this.refreshRows(); return; }") })],
+      ['新建顺序或返回校验回退旧实现', s => ({ ...s, picker: prependMethod(s.picker, 'createFolder',
+        "if (this.host !== undefined && this.listing !== undefined && this.creating && this.folder) {\n" +
+        "      const __qaParent = this.listing;\n" +
+        "      const __qaHost = this.host;\n" +
+        "      this.busy = true;\n" +
+        "      const __qaResult = await __qaHost.call('directoryPicker/createDirectory', { 'path': __qaParent.path, 'name': this.folder }, 15000, 65536, true);\n" +
+        "      if (__qaResult && __qaResult.ok && typeof __qaResult.value === 'string') {\n" +
+        "        this.creating = false;\n" +
+        "        this.busy = false;\n" +
+        "        this.folder = '';\n" +
+        "        this.address = __qaResult.value;\n" +
+        "        await this.load(__qaResult.value);\n" +
+        "      } else {\n" +
+        "        this.busy = false;\n" +
+        "        this.problem = $r('app.string.remote_workspace_create_failed');\n" +
+        "      }\n" +
+        "      return;\n" +
+        "    }") })],
+      ['创建失败自动重试', s => ({ ...s, picker: wrapCreateFolder(s.picker,
+        "  private async createFolder(): Promise<void> {\n" +
+        "    await this.__qaCreateFolder();\n" +
+        "    if (this.creating && this.problem !== undefined && this.listing !== undefined) {\n" +
+        "      await this.__qaCreateFolder();\n" +
+        "    }\n" +
+        "  }\n") })],
+      ['过期或撤销后仍回写创建结果', s => ({ ...s, picker: replaceMethodBody(s.picker, 'live', 'return true;') })],
+      ['新建目录名丢失首尾空格', s => ({ ...s, picker: prependMethod(s.picker, 'createFolder',
+        "if (typeof this.folder === 'string') { this.folder = this.folder.trim(); }") })],
+    ];
+    for (const [name, mutate] of mutations) {
+      const mutated = mutate(sources);
+      assert.notEqual(mutated.picker, sources.picker, 'mutation applied: ' + name);
+      await assert.rejects(replay(mutated), 'undetected: ' + name);
     }
   }
   console.log('PASS remote landing picker: owner, capability, list/create, cancellation and stale adoption');
