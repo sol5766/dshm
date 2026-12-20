@@ -384,7 +384,10 @@ export struct DesktopWorkspaceSearchResults {
             .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_surface_label_tertiary'))
         }
       }
-    }.key('desktopWorkspaceSearchResults').width('100%').layoutWeight(1).scrollBar(BarState.Auto)
+    }.key('desktopWorkspaceSearchResults').layoutWeight(1).scrollBar(BarState.Auto)
+    // 与会话列表同口径的右侧 +5vp 补偿（WorkspaceBrowser.module.css 的负边距与滚动条槽），
+    // 让行底色右缘落在内容边 +2vp；父层不裁剪，5vp 仍在侧栏 8vp 右内距内。
+    .width('calc(100% + 5vp)').margin({ right: -5 })
     .fadingEdge(true)
   }
 }

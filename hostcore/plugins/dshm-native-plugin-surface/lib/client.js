@@ -12293,6 +12293,41 @@ function clearSeatFamilyVisible(previous) {
 	return null;
 }
 
+// node-lane 增量分类：只认稳定通用属性 selector，增删子树用 matches/querySelector 判定。
+const LANE_RELEVANT_ATTRS = ['data-conversation-content', 'data-chat-flow-kind', 'data-chat-node-key', 'data-chat-flow-key', 'data-dshm-native-before-row'];
+const LANE_RELEVANT_SELECTOR = LANE_RELEVANT_ATTRS.map(name => '[' + name + ']').join(',');
+const LANE_SEAT_SELECTOR = LANE_RELEVANT_ATTRS.slice(1).map(name => '[' + name + ']').join(',');
+function laneSubtreeRelevant(node) {
+	if (node === null || node === undefined || typeof node !== 'object') return true;
+	if (node.nodeType === 3 || node.nodeType === 8) return false;
+	try {
+		if (typeof node.matches === 'function' && node.matches(LANE_RELEVANT_SELECTOR)) return true;
+		if (typeof node.querySelector === 'function') return node.querySelector(LANE_RELEVANT_SELECTOR) !== null;
+	} catch (error) { return true; }
+	return true;
+}
+function laneMutationRelevant(record) {
+	try {
+		if (record === null || record === undefined || typeof record !== 'object') return true;
+		const target = record.target;
+		if (target === null || target === undefined || typeof target !== 'object') return true;
+		if (target.isConnected === false) return true;
+		if (typeof target.closest !== 'function' || typeof target.matches !== 'function') return true;
+		if (target.closest(LANE_SEAT_SELECTOR) !== null || target.matches(LANE_RELEVANT_SELECTOR)) return true;
+		if (record.type === 'childList') {
+			if (!record.addedNodes || !record.removedNodes) return true;
+			for (const node of record.addedNodes) if (laneSubtreeRelevant(node)) return true;
+			for (const node of record.removedNodes) if (laneSubtreeRelevant(node)) return true;
+			return false;
+		}
+		if (record.type === 'attributes') {
+			if (LANE_RELEVANT_ATTRS.includes(record.attributeName)) return true;
+			return target.querySelector(LANE_SEAT_SELECTOR) !== null;
+		}
+		return true;
+	} catch (error) { return true; }
+}
+
 // 索引仅记录结构候选。每次同步读取前先取出同一任务内尚未投递的变更，
 // 会话归属、唯一性、显隐、插件来源与布局仍按现场重新校验。
 function createLaneIndex() {
@@ -12300,24 +12335,27 @@ function createLaneIndex() {
 	let roots = null;
 	let scope = null;
 	const lists = new Map();
-	function clear() {
-		roots = scope = null;
-		lists.clear();
-	}
+	const clear = () => { roots = scope = null; lists.clear(); };
+	const handle = (records) => {
+		if (!Array.isArray(records)) { clear(); return; }
+		if (records.some(laneMutationRelevant)) clear();
+	};
 	let observer;
 	try {
-		observer = new MutationObserver(clear);
-		if (typeof observer.takeRecords !== 'function') return null;
+		observer = new MutationObserver(handle);
+		if (typeof observer.takeRecords !== 'function' || typeof observer.observe !== 'function') return null;
 		observer.observe(document, { childList: true, subtree: true, attributes: true,
-			attributeFilter: ['data-conversation-content', 'data-chat-flow-kind', 'data-chat-node-key', 'data-chat-flow-key'] });
+			attributeFilter: LANE_RELEVANT_ATTRS });
 	} catch (error) { return null; }
-	function drain() {
-		if (observer.takeRecords().length) clear();
-	}
+	const drain = () => {
+		const records = observer.takeRecords();
+		if (!Array.isArray(records)) { clear(); return; }
+		if (records.some(laneMutationRelevant)) clear();
+	};
 	return {
 		roots() {
 			drain();
-			if (!roots) roots = document.querySelectorAll(CONVERSATION_CONTENT_SELECTOR);
+			if (roots === null) roots = document.querySelectorAll(CONVERSATION_CONTENT_SELECTOR);
 			return roots;
 		},
 		rows(root, selector, keys) {
@@ -12326,20 +12364,15 @@ function createLaneIndex() {
 			let byKey = lists.get(selector);
 			if (!byKey) {
 				byKey = new Map();
-				for (const node of root.querySelectorAll(selector)) {
-					for (const key of seatGeometryKeys(node)) {
-						if (!byKey.has(key)) byKey.set(key, []);
-						byKey.get(key).push(node);
-					}
+				for (const node of root.querySelectorAll(selector)) for (const key of seatGeometryKeys(node)) {
+					const bucket = byKey.get(key);
+					if (bucket) bucket.push(node); else byKey.set(key, [node]);
 				}
 				lists.set(selector, byKey);
 			}
 			const found = new Set();
-			for (const key of keys.keys()) {
-				for (const node of byKey.get(key) || []) {
-					if (node.isConnected && conversationNodeOwnedByRoot(node, root) &&
-						seatGeometryKeys(node).includes(key)) found.add(node);
-				}
+			for (const key of keys.keys()) for (const node of byKey.get(key) || []) {
+				if (node.isConnected && conversationNodeOwnedByRoot(node, root) && seatGeometryKeys(node).includes(key)) found.add(node);
 			}
 			return Array.from(found);
 		},
@@ -13525,12 +13558,20 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 			return lane && (visibleSeat.length > 0 || beforeCount > 0);
 		};
 		syncNodeSeatVisuals = syncNodeSeats;
+		const handleSeatMutations = (records) => {
+			if (effective !== MODE_NODE_LANE) { syncNodeSeats(); return; }
+			if (!Array.isArray(records) || records.length === 0) { syncNodeSeats(); return; }
+			for (const record of records) if (laneMutationRelevant(record)) { syncNodeSeats(); return; }
+		};
 		if (chatNodeSeatEntryForMode(effective) !== null || effective === MODE_NODE_LANE) {
 			syncNodeSeats();
 			if (root !== null && typeof MutationObserver !== 'undefined') {
 				try {
-					seatObserver = new MutationObserver(syncNodeSeats);
-					seatObserver.observe(root, { childList: true, subtree: true });
+					seatObserver = new MutationObserver(handleSeatMutations);
+					seatObserver.observe(root, effective === MODE_NODE_LANE
+						? { childList: true, subtree: true, attributes: true,
+							attributeFilter: ['hidden', 'aria-hidden', 'inert'] }
+						: { childList: true, subtree: true });
 				} catch (error) {
 					seatObserver = null;
 				}

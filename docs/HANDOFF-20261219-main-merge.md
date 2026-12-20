@@ -576,3 +576,10 @@
 - 压缩运行文字增加可见时扫光，减弱动态或隐藏时取消。
 - `dist/acceptance/20261220-r142/` 的 motion.log 扫光用例单独 9 项离线回放通过，另有 seat.log 页面撤销及 host.log 宿主回放，三产品 debug 与单容器验证通过。
 - 未装机，未验证 ArkWeb 真机 debug 消息可达性、撤销到命中回收的真实时延和扫光逐帧效果，颜色沿用原生运行态。172/174 不变，跳过旋转和 PC 发布 Profile。
+
+## R143 插件重排与侧栏搜索（2026-12-20）
+
+- node-lane 跳过无关子树变动，观察 hidden/aria-hidden/inert，宿主按不可变命中表与几何序号去重，旧排队作废。
+- 侧栏搜索横向内缩 4vp，列表右侧补偿 5vp，筛选会话菜单 16 圆角、30 高。
+- `dist/acceptance/20261220-r143/perf.log` 离线无关子树样本布局读取 46 降到 0，非帧率，稳定快照仍测量。`composer.log` 中未修改 dsh-continue-button 及 dsh-editable-send 各 1.0.0 与真实输入适配代码、代理方法在合成会话联测共 38 项通过。
+- 三产品 debug 和插件面自检通过。未装机，未测真实发送、WebView/IME、系统菜单实际行高，172/174 不变，跳过旋转和 PC 发布 Profile。

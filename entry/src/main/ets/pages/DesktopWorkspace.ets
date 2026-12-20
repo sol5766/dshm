@@ -14792,40 +14792,50 @@ struct DesktopWorkspace {
     })
   }
 
+  private sidebarViewMenuOptions(): MenuOptions {
+    // WebUI WorkspaceBrowser.module.css:60-62 `.viewOptionsMenu{min-width:200px}` 的圆角沿用
+    // primitives Menu 默认 --dsw-radius-lg=16；只覆盖该弹层，其余共用菜单仍走桌面默认 12。
+    const options: MenuOptions = desktopMenuOptions(Placement.BottomRight);
+    options.borderRadius = DESKTOP_RADIUS_LG;
+    return options;
+  }
+
   @Builder
   private SidebarViewMenu() {
     Menu() {
       MenuItemGroup({ header: $r('app.string.desktop_sidebar_group_by') }) {
         MenuItem({ content: $r('app.string.desktop_sidebar_group_workspace'), startIcon: $r('app.media.dsh_sidebar_workspace_menu') })
-          .key('desktopSidebarGroupWorkspace').selectIcon(true).selected(this.sidebarGrouping === DesktopSessionGrouping.WORKSPACE)
+          .key('desktopSidebarGroupWorkspace').height(30).selectIcon(true).selected(this.sidebarGrouping === DesktopSessionGrouping.WORKSPACE)
           .onChange((): void => { this.setSidebarGrouping(DesktopSessionGrouping.WORKSPACE); })
         MenuItem({ content: $r('app.string.desktop_sidebar_group_tree'), startIcon: $r('app.media.dsh_sidebar_tree') })
-          .key('desktopSidebarGroupTree').selectIcon(true).selected(this.sidebarGrouping === DesktopSessionGrouping.TREE)
+          .key('desktopSidebarGroupTree').height(30).selectIcon(true).selected(this.sidebarGrouping === DesktopSessionGrouping.TREE)
           .onChange((): void => { this.setSidebarGrouping(DesktopSessionGrouping.TREE); })
         MenuItem({ content: $r('app.string.desktop_sidebar_group_flat'), startIcon: $r('app.media.dsh_sidebar_flat') })
-          .key('desktopSidebarGroupFlat').selectIcon(true).selected(this.sidebarGrouping === DesktopSessionGrouping.FLAT)
+          .key('desktopSidebarGroupFlat').height(30).selectIcon(true).selected(this.sidebarGrouping === DesktopSessionGrouping.FLAT)
           .onChange((): void => { this.setSidebarGrouping(DesktopSessionGrouping.FLAT); })
       }
       MenuItemGroup({ header: $r('app.string.desktop_sidebar_order_by') }) {
         MenuItem({ content: $r('app.string.desktop_sidebar_order_manual'), startIcon: $r('app.media.dsh_sidebar_manual') })
-          .key('desktopSidebarOrderManual').selectIcon(true).selected(this.sidebarOrdering === DesktopSessionOrdering.MANUAL)
+          .key('desktopSidebarOrderManual').height(30).selectIcon(true).selected(this.sidebarOrdering === DesktopSessionOrdering.MANUAL)
           .onChange((): void => { this.setSidebarOrdering(DesktopSessionOrdering.MANUAL); })
         MenuItem({ content: $r('app.string.desktop_sidebar_order_updated'), startIcon: $r('app.media.dsh_sidebar_updated') })
-          .key('desktopSidebarOrderUpdated').selectIcon(true).selected(this.sidebarOrdering === DesktopSessionOrdering.UPDATED)
+          .key('desktopSidebarOrderUpdated').height(30).selectIcon(true).selected(this.sidebarOrdering === DesktopSessionOrdering.UPDATED)
           .onChange((): void => { this.setSidebarOrdering(DesktopSessionOrdering.UPDATED); })
       }
       MenuItemGroup({ header: $r('app.string.desktop_sidebar_filter_by') }) {
         MenuItem({ content: $r('app.string.desktop_sidebar_filter_hidden'), startIcon: $r('app.media.dsh_session_archive_off_outline_menu') })
-          .key('desktopSidebarArchiveHide').selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.HIDE)
+          .key('desktopSidebarArchiveHide').height(30).selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.HIDE)
           .onChange((): void => { this.setArchiveFilter(DesktopArchiveFilter.HIDE); })
         MenuItem({ content: $r('app.string.desktop_sidebar_filter_all'), startIcon: $r('app.media.dsh_queue_queue_outline_menu') })
-          .key('desktopSidebarArchiveAll').selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.ALL)
+          .key('desktopSidebarArchiveAll').height(30).selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.ALL)
           .onChange((): void => { this.setArchiveFilter(DesktopArchiveFilter.ALL); })
         MenuItem({ content: $r('app.string.desktop_sidebar_filter_only'), startIcon: $r('app.media.dsh_session_archive_check_outline_menu') })
-          .key('desktopSidebarArchiveOnly').selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.ONLY)
+          .key('desktopSidebarArchiveOnly').height(30).selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.ONLY)
           .onChange((): void => { this.setArchiveFilter(DesktopArchiveFilter.ONLY); })
       }
     }
+    // dense 菜单行高 30（WebUI Menu.module.css:25-26/240-250）；最小宽 200。
+    .constraintSize({ minWidth: 200 })
   }
 
   @Builder
@@ -14898,7 +14908,8 @@ struct DesktopWorkspace {
       Row() {
         this.WorkspaceSearchField()
       }
-      .width('100%').height(36).margin({ top: 8 }).alignItems(VerticalAlign.Center)
+      .width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })
+      .alignItems(VerticalAlign.Center)
     } else {
       // WebUI WorkspaceBrowser.module.css:66-79 `.sectionHeader{gap:4px}`、:93-110 标题不另设色，
       // 由 :78 的 label-tertiary 承担；:140-145 `.headerActions{gap:4px}`。
@@ -14914,7 +14925,7 @@ struct DesktopWorkspace {
           .backgroundColor(this.chromeHoverFill('workspaceFilter')).hoverEffect(HoverEffect.None)
           .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText($r('app.string.desktop_dock_view_options')).enabled(this.ready)
           .onHover((hovered: boolean): void => { this.chromeHover('workspaceFilter', hovered); })
-          .bindMenu(this.SidebarViewMenu, desktopMenuOptions(Placement.BottomRight))
+          .bindMenu(this.SidebarViewMenu, this.sidebarViewMenuOptions())
         Row() {
           this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),
             (): void => { this.requestWorkspaceAdd(); })

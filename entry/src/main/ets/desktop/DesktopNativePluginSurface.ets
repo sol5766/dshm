@@ -2842,12 +2842,15 @@ export struct DesktopNativePluginSurface {
   private refreshTimer: number = -1;
   private refreshGeneration: number = 0;
   private refreshPending: boolean = false;
-  /** R142：node-lane 页面撤销几何的 console 唤醒：忙时合并、按几何去重并限频到 POLL_MS。 */
+  /** R142/R143：node-lane 页面撤销几何的 console 唤醒：忙时合并、按不可变命中表引用 + 几何序号去重并限频到 POLL_MS。 */
   private nodeInvalidatedPending: boolean = false;
   private nodeInvalidatedPendingRevision: number = -1;
   private nodeInvalidatedPendingEpoch: number = -1;
+  private nodeInvalidatedPendingSerial: number = -1;
+  private nodeInvalidatedPendingHits: DesktopNativeNodeSeatRect[] | undefined = undefined;
   private nodeInvalidatedLastAt: number = 0;
-  private nodeInvalidatedDedupKey: string = '';
+  private nodeInvalidatedLastSerial: number = -1;
+  private nodeInvalidatedLastHits: DesktopNativeNodeSeatRect[] | undefined = undefined;
   private closedOnce: boolean = false;
   private userBeforePending: boolean = false;
   /** 原版 `/file` 交接在本组件挂载周期内只允许一次（含重启文档）。 */
@@ -4334,12 +4337,18 @@ export struct DesktopNativePluginSurface {
     if (hits.length > 0 && !this.isNodeProjectionCurrent(this.sessionId, this.nodeGeometry, hits)) {
       // 宿主已切换几何或回收了节点。不能单方面展示 Web 并让它接收点击。
       this.onNodeProjection(this.sessionId, [], this.nodeGeometry, [], false);
-      if (this.nodeHitRects.length > 0) { this.nodeHitRects = []; }
+      if (this.nodeHitRects.length > 0) {
+        this.nodeHitRects = [];
+        this.releaseNodeInvalidatedHits();
+      }
       this.nodeProjectionPending = true;
       this.nodeProjectionHeights = [];
       return;
     }
-    if (!same) { this.nodeHitRects = hits; }
+    if (!same) {
+      this.nodeHitRects = hits;
+      this.releaseNodeInvalidatedHits();
+    }
     this.nodeProjectionPending = !settled;
     this.nodeProjectionHeights = heights;
   }
@@ -4644,8 +4653,7 @@ export struct DesktopNativePluginSurface {
     this.pollIdleMode = false;
     this.pollStableRounds = 0;
     this.lastPollText = '';
-    this.nodeInvalidatedLastAt = 0;
-    this.nodeInvalidatedDedupKey = '';
+    this.resetNodeInvalidatedState();
     this.documentEpoch++;
     this.revision++;
     this.revokeComposerProjection();
@@ -6134,25 +6142,41 @@ export struct DesktopNativePluginSurface {
     })();`;
   }
 
-  /** R142：node-lane 撤销标记只做非可信唤醒；几何键用于合并重复伪造消息。 */
-  private nodeLaneInvalidatedGeometryKey(): string {
-    let key: string = String(this.nodeGeometrySerial) + '|' + this.nodeGeometryPushedVersion + '|' +
-      String(this.nodeGeometryPushed.length) + '|' + String(this.nodeHitRects.length);
-    for (let i = 0; i < this.nodeHitRects.length && i < 32; i++) {
-      const rect: DesktopNativeNodeSeatRect = this.nodeHitRects[i];
-      key += '|' + rect.key + ',' + String(rect.x) + ',' + String(rect.y) + ',' +
-        String(rect.width) + ',' + String(rect.height);
+  /** R143：node-lane 撤销唤醒共用的活动 / 文档 / 会话闸门；不扩权、不携带数据。 */
+  private nodeLaneInvalidatedCanPoll(): boolean {
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.hostVisible ||
+      !this.nodeLaneMode() || this.nodeHitRects.length === 0 || !this.nodeHitSessionExact() ||
+      !this.canMeasureDocument()) {
+      return false;
     }
-    return key;
+    let documentUrl: string = '';
+    try { documentUrl = this.controller.getUrl(); } catch (_) { return false; }
+    return this.acceptDocument(documentUrl);
   }
 
   private clearNodeInvalidatedPending(): void {
     this.nodeInvalidatedPending = false;
     this.nodeInvalidatedPendingRevision = -1;
     this.nodeInvalidatedPendingEpoch = -1;
+    this.nodeInvalidatedPendingSerial = -1;
+    this.nodeInvalidatedPendingHits = undefined;
   }
 
-  /** 忙时合并的唤醒在既有 poll 收尾后补一次，仍走原 poll 的 epoch / 会话 / 版本闸门。 */
+  /** 命中表实际变化后旧唤醒立即失效，避免拿旧几何再补拍并释放旧引用。 */
+  private releaseNodeInvalidatedHits(): void {
+    if (this.nodeInvalidatedPending) { this.clearNodeInvalidatedPending(); }
+    this.nodeInvalidatedLastSerial = -1;
+    this.nodeInvalidatedLastHits = undefined;
+  }
+
+  private resetNodeInvalidatedState(): void {
+    this.clearNodeInvalidatedPending();
+    this.nodeInvalidatedLastAt = 0;
+    this.nodeInvalidatedLastSerial = -1;
+    this.nodeInvalidatedLastHits = undefined;
+  }
+
+  /** 忙时合并的唤醒在既有 poll 收尾后补一次；旧几何或旧文档已变化则直接作废。 */
   private flushNodeInvalidatedPoll(): void {
     if (!this.nodeInvalidatedPending) { return; }
     if (!this.current(this.nodeInvalidatedPendingRevision, this.nodeInvalidatedPendingEpoch)) {
@@ -6160,18 +6184,8 @@ export struct DesktopNativePluginSurface {
       return;
     }
     if (this.busy || this.nodeGeometryInFlight.length > 0) { return; }
-    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.hostVisible ||
-      !this.nodeLaneMode() || this.nodeHitRects.length === 0 || !this.nodeHitSessionExact() ||
-      !this.canMeasureDocument()) {
-      this.clearNodeInvalidatedPending();
-      return;
-    }
-    let documentUrl: string = '';
-    try { documentUrl = this.controller.getUrl(); } catch (_) {
-      this.clearNodeInvalidatedPending();
-      return;
-    }
-    if (!this.acceptDocument(documentUrl)) {
+    if (this.nodeGeometrySerial !== this.nodeInvalidatedPendingSerial ||
+      this.nodeHitRects !== this.nodeInvalidatedPendingHits || !this.nodeLaneInvalidatedCanPoll()) {
       this.clearNodeInvalidatedPending();
       return;
     }
@@ -6181,25 +6195,24 @@ export struct DesktopNativePluginSurface {
 
   private nodeLaneInvalidatedSignal(event?: OnConsoleEvent): boolean {
     if (!event || event.message.getMessage() !== NODE_LANE_INVALIDATED_MARKER) { return false; }
-    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.hostVisible ||
-      !this.nodeLaneMode() || this.nodeHitRects.length === 0 || !this.canMeasureDocument()) {
-      return true;
-    }
-    let documentUrl: string = '';
-    try { documentUrl = this.controller.getUrl(); } catch (_) { return true; }
-    if (!this.acceptDocument(documentUrl) || !this.nodeHitSessionExact()) { return true; }
+    if (!this.nodeLaneInvalidatedCanPoll()) { return true; }
     const now: number = Date.now();
     if (now - this.nodeInvalidatedLastAt < POLL_MS) { return true; }
-    const key: string = this.nodeLaneInvalidatedGeometryKey();
-    if (key === this.nodeInvalidatedDedupKey) { return true; }
+    const serial: number = this.nodeGeometrySerial;
+    const hits: DesktopNativeNodeSeatRect[] = this.nodeHitRects;
+    if (serial === this.nodeInvalidatedLastSerial && hits === this.nodeInvalidatedLastHits) { return true; }
     this.nodeInvalidatedLastAt = now;
-    this.nodeInvalidatedDedupKey = key;
+    this.nodeInvalidatedLastSerial = serial;
+    this.nodeInvalidatedLastHits = hits;
     if (this.busy || this.nodeGeometryInFlight.length > 0) {
       this.nodeInvalidatedPending = true;
       this.nodeInvalidatedPendingRevision = this.revision;
       this.nodeInvalidatedPendingEpoch = this.documentEpoch;
+      this.nodeInvalidatedPendingSerial = serial;
+      this.nodeInvalidatedPendingHits = hits;
       return true;
     }
+    this.clearNodeInvalidatedPending();
     this.poll().catch((): void => {});
     return true;
   }
@@ -7677,8 +7690,8 @@ export struct DesktopNativePluginSurface {
           this.poll().catch((): void => {});
         }
       }
-      // R142：忙时合并的 node-lane console 唤醒：复用既有 poll 单飞与全部闸门。
-      if (this.nodeInvalidatedPending === true) { this.flushNodeInvalidatedPoll(); }
+      // R142：忙时合并的 node-lane console 唤醒：复用既有 poll 单飞与全部闸门；旧文档回调不代拍新文档。
+      if (this.current(run, epoch) && this.nodeInvalidatedPending === true) { this.flushNodeInvalidatedPoll(); }
     }
   }
 
@@ -10445,8 +10458,7 @@ export struct DesktopNativePluginSurface {
         this.resetCompatCoverState?.();
         this.stop();
         this.documentEpoch++;
-        this.nodeInvalidatedLastAt = 0;
-        this.nodeInvalidatedDedupKey = '';
+        this.resetNodeInvalidatedState();
         if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
         if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
         this.revokeComposerProjection();

@@ -251,7 +251,7 @@ function surfaceHandshakeFixture(source) {
   });
   const hostCode = 'class Host extends SnapshotSurface {\n' + callbacks.join('\n') + '\n' +
     projectionMethods(source, ['acceptDocument', 'beginSurfaceHandshake', 'cancelSurfaceHandshake',
-      'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'startPolling', 'poll', 'consume',
+      'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'resetNodeInvalidatedState', 'releaseNodeInvalidatedHits', 'nodeLaneInvalidatedCanPoll', 'startPolling', 'poll', 'consume',
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
       'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
@@ -10953,7 +10953,7 @@ function checkPluginConfig(source, nativeSource = nativeSurface) {
  */
 function checkUserActionProbe(source) {
   const callback = methodBodyOf(source, '.onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, ratio: number): void => {');
-  const methods = ['startPolling', 'poll', 'stop', 'clearNodeInvalidatedPending', 'current', 'canMeasureDocument', 'managerCardsMode'];
+  const methods = ['startPolling', 'poll', 'stop', 'clearNodeInvalidatedPending', 'resetNodeInvalidatedState', 'releaseNodeInvalidatedHits', 'nodeLaneInvalidatedCanPoll', 'current', 'canMeasureDocument', 'managerCardsMode'];
   const code = 'class Probe {\n' + projectionMethods(source, methods) +
     '\n visibility(isVisible, ratio) {' + callback + '}\n} Probe';
   let reads = 0;
@@ -11333,7 +11333,7 @@ if (process.argv.includes('--self-test')) {
     assert.throws(() => checkBeforeLane(changed), { name: 'AssertionError' }, anchor);
   }
   for (const [from, to] of [
-    ['if (observer.takeRecords().length) clear();', ''],
+    ['const records = observer.takeRecords();', 'const records = [];'],
     ['if (node.isConnected && conversationNodeOwnedByRoot(node, root) &&', 'if (node.isConnected &&'],
     ['if (index) return index.rows(root, selector, keys);', ''],
     ['laneIndex?.close();', ''],
@@ -13774,7 +13774,7 @@ function checkNodeProjection(surface = nativeSurface, pane = conversationPane, p
   const start = surface.lastIndexOf('if (this.nodeLaneMode()) {', surface.indexOf('const exactLaneSession:'));
   assert.ok(start >= 0, 'missing lane snapshot branch');
   const snapshotBody = methodBodyOf(surface.slice(start), 'if (this.nodeLaneMode()) {');
-  const host = compile(projectionMethods(surface, ['nodeHitSessionExact', 'setNodeHitRects', 'refreshNodeHitRects'])
+  const host = compile(projectionMethods(surface, ['nodeHitSessionExact', 'setNodeHitRects', 'releaseNodeInvalidatedHits', 'clearNodeInvalidatedPending', 'refreshNodeHitRects'])
     + '\napply(snapshot) {' + snapshotBody + '}');
   const view = compile(projectionMethods(pane, ['chatNodeKey', 'commandProjected', 'resetNodeProjection',
     'acceptNodeProjection', 'shiftNodeLaneRects', 'publishNodeLaneRects', 'onNodeLaneSlots',
@@ -13954,7 +13954,7 @@ function checkBeforeGeometryBridge(surface) {
   const start = surface.lastIndexOf('if (this.nodeLaneMode()) {', surface.indexOf('const exactLaneSession:'));
   const consume = methodBodyOf(surface.slice(start), 'if (this.nodeLaneMode()) {');
   const methods = projectionMethods(surface, ['nodeGeometryScript', 'nodeHitSessionExact', 'publishNodeBeforeSizes',
-    'refreshNodeHitRects', 'setNodeHitRects']);
+    'refreshNodeHitRects', 'setNodeHitRects', 'releaseNodeInvalidatedHits', 'clearNodeInvalidatedPending']);
   const bounds = Object.fromEntries(Array.from(surface.matchAll(/const ([A-Z_]+): number = (\d+);/g),
     match => [match[1], Number(match[2])]));
   const parsers = nodeSnapshotParsers(surface, bounds);
@@ -14147,14 +14147,19 @@ function bootNodeLane(source, select, MutationObserver) {
 }
 
 function checkLaneIndex(source) {
-  let watch;
+  let watch, seatWatch;
   class Observer {
     constructor(fn) { this.notify = fn; this.pending = []; }
     observe(root, options) {
       if (!options.attributes) return;
       this.root = root;
       this.options = options;
-      watch = this;
+      if (Array.isArray(options.attributeFilter) && options.attributeFilter.includes('data-conversation-content')) {
+        watch = this;
+      } else if (Array.isArray(options.attributeFilter) && options.attributeFilter.includes('hidden') &&
+        options.attributeFilter.includes('aria-hidden') && options.attributeFilter.includes('inert')) {
+        seatWatch = this;
+      }
     }
     takeRecords() { return this.pending.splice(0); }
     disconnect() { this.closed = true; }
@@ -14165,6 +14170,10 @@ function checkLaneIndex(source) {
   assert.ok(watch && watch.root === doc && watch.options.subtree && watch.options.childList);
   for (const name of ['data-conversation-content', 'data-chat-flow-kind', 'data-chat-flow-key', 'data-chat-node-key']) {
     assert.ok(watch.options.attributeFilter.includes(name), name);
+  }
+  assert.ok(seatWatch, 'the seat visibility observer must be kept separately');
+  for (const name of ['hidden', 'aria-hidden', 'inert']) {
+    assert.ok(seatWatch.options.attributeFilter.includes(name), name);
   }
   let duplicate = false, scans = 0, irrelevant = 0, revision = 0;
   const lookup = doc.querySelectorAll, list = root.querySelectorAll, unused = collisionSeat.querySelectorAll;
@@ -14182,6 +14191,12 @@ function checkLaneIndex(source) {
   const first = scans;
   for (let i = 0; i < 24; i++) assert.equal(push(), 1);
   assert.ok(first > 0 && scans === first && irrelevant === 0, 'scroll must not scan unrelated wrappers or whole trees');
+  const unrelatedChild = { nodeType: 1, ownerDocument: doc, matches: () => false, querySelector: () => null };
+  const unrelatedTarget = { isConnected: true, ownerDocument: doc, closest: () => null, matches: () => false };
+  watch.pending.push({ type: 'childList', target: unrelatedTarget,
+    addedNodes: [unrelatedChild], removedNodes: [unrelatedChild] });
+  assert.equal(push(), 1, 'an unrelated subtree childList must keep the current geometry');
+  assert.equal(scans, first, 'an unrelated subtree childList must not rescan the document index');
   duplicate = true;
   watch.pending.push({ type: 'childList' });
   assert.equal(push(), -1, 'reject a duplicate root before observer delivery');
@@ -14300,7 +14315,7 @@ async function checkImmediateLane(source = original, surface = nativeSurface) {
     match => [match[1], Number(match[2])]));
   const Host = runInNewContext(stripTypeScriptTypes('class Host {\n' + projectionMethods(surface, [
     'nodeLaneMode', 'nodeGeometryChanged', 'pushNodeGeometry', 'nodeGeometryScript', 'sendNodeGeometry',
-    'current', 'consume', 'nodeHitSessionExact', 'refreshNodeHitRects', 'setNodeHitRects', 'poll', 'canMeasureDocument', 'managerCardsMode',
+    'current', 'consume', 'nodeHitSessionExact', 'refreshNodeHitRects', 'setNodeHitRects', 'releaseNodeInvalidatedHits', 'clearNodeInvalidatedPending', 'poll', 'canMeasureDocument', 'managerCardsMode',
     'nodeLaneContainerHitMode', 'webHitTest', 'overlayResponseRegion',
   ]) + '\n} Host'), {
     ...modeConstants, ...bounds, ...nodeSnapshotParsers(surface, bounds),
@@ -14513,6 +14528,19 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
   // ArkUI onConsole 接入固定 marker 的撤销信号，且只复用原有 poll（不新增第二套刷新路径）。
   assert.ok(nativeSource.includes("const NODE_LANE_INVALIDATED_MARKER: string = 'DSHM_NODE_LANE_INVALIDATED_V1';"),
     'ArkUI must declare the fixed node-lane invalidation marker');
+  const canPollBody = methodBodyOf(nativeSource, 'private nodeLaneInvalidatedCanPoll(): boolean {');
+  assert.ok(canPollBody.length > 0, 'nodeLaneInvalidatedCanPoll must stay extractable');
+  for (const gate of ['this.alive', 'this.readyDoc', 'this.controllerAttached', 'this.hostVisible',
+    'this.nodeLaneMode()', 'this.nodeHitRects.length === 0', 'this.nodeHitSessionExact()',
+    'this.canMeasureDocument()', 'this.acceptDocument(documentUrl)']) {
+    assert.ok(canPollBody.includes(gate), 'nodeLaneInvalidatedCanPoll must keep gate ' + gate);
+  }
+  assert.equal(canPollBody.includes('this.poll('), false,
+    'nodeLaneInvalidatedCanPoll must stay a pure gate');
+  assert.ok(nativeSource.includes('private releaseNodeInvalidatedHits(): void {'),
+    'ArkUI must keep releaseNodeInvalidatedHits');
+  assert.ok(nativeSource.includes('private resetNodeInvalidatedState(): void {'),
+    'ArkUI must keep resetNodeInvalidatedState');
   assert.match(nativeSource,
     /\.onConsole\(\(event\?: OnConsoleEvent\): boolean => this\.directorySignal\(event\) \|\|\s*this\.storageSignalConsole\(event\) \|\| this\.nodeLaneInvalidatedSignal\(event\)\)/,
     'onConsole must route the fixed node-lane invalidation marker to its handler');
@@ -14520,6 +14548,14 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
   assert.ok(invalidatedSignal.length > 0, 'nodeLaneInvalidatedSignal must stay extractable');
   assert.ok(invalidatedSignal.includes('event.message.getMessage() !== NODE_LANE_INVALIDATED_MARKER'),
     'nodeLaneInvalidatedSignal must only accept the fixed marker');
+  assert.ok(invalidatedSignal.includes('if (!this.nodeLaneInvalidatedCanPoll()) { return true; }'),
+    'nodeLaneInvalidatedSignal must gate on nodeLaneInvalidatedCanPoll');
+  assert.ok(invalidatedSignal.includes('this.nodeInvalidatedPending = true;') &&
+    invalidatedSignal.includes('this.nodeInvalidatedPendingRevision = this.revision;') &&
+    invalidatedSignal.includes('this.nodeInvalidatedPendingEpoch = this.documentEpoch;') &&
+    invalidatedSignal.includes('this.nodeInvalidatedPendingSerial = serial;') &&
+    invalidatedSignal.includes('this.nodeInvalidatedPendingHits = hits;'),
+  'nodeLaneInvalidatedSignal must coalesce busy-time invalidation into pending fields');
   assert.ok(invalidatedSignal.includes('this.poll().catch((): void => {});'),
     'nodeLaneInvalidatedSignal must reuse the original poll');
   for (const forbidden of ['this.consume(', 'this.sendNodeGeometry(', 'this.reload(', 'this.controller.loadUrl(']) {
