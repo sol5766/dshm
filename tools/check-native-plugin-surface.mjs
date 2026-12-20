@@ -12303,6 +12303,7 @@ checkCommandMenuPopupReentry(original);
 checkCommandMenuLateAdoption(original);
 checkCommandMenuDirectEffect(original);
 checkCommandMenuFilePick(original);
+checkCommandMenuSearchInteraction(nativeSurface);
 checkSidebarMore(original);
 checkConversationViews(original);
 checkAssistantActions(original);
@@ -20333,6 +20334,169 @@ function checkSidebarDrawerBehavior(source) {
     }
     for (const stop of selfInert.state.cleanups) stop();
   }
+}
+
+/*
+ * R152–R153 命令菜单原生搜索交互回归（mode `command-menu`）：
+ *   · 从 ArkTS 源提取 commandSearchScript，执行实际生成的脚本：合法调用写回查询并返回 true；
+ *   · 含引号 / 反斜杠 / 换行 / 注入片段的查询按 JSON 转义后原样送达，不执行注入代码；
+ *   · origin / href / session / mode 不匹配一律拒绝，且不触达 api.setSearch；
+ *   · 从 nativeMenuRow 的实际 onClick 回调经 activateMenuRow：模型已转 pending（同 id 行禁用）时，
+ *     旧行闭包不得调用 choose；行恢复启用后仍可正常选择。
+ */
+function checkCommandMenuSearchInteraction(source = nativeSurface) {
+  const origin = 'https://settings.example';
+  const documentUrl = origin + '/shell';
+  const session = 'fixture-session';
+  const methods = projectionMethods(source, ['commandSearchScript']);
+  const Generator = runInNewContext(
+    stripTypeScriptTypes('class CommandSearchScript {\n' + methods + '\n}\nCommandSearchScript'),
+    { ...modeConstants });
+  const generator = Object.assign(new Generator(), { origin, sessionId: session });
+
+  const run = (query, overrides = {}) => {
+    const calls = [];
+    const page = {
+      location: {
+        origin: overrides.origin ?? origin,
+        href: overrides.href ?? documentUrl,
+      },
+      __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: overrides.globalMode ?? 'command-menu',
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: overrides.globalSession ?? session,
+    };
+    page.__DSHM_NATIVE_PLUGIN_SURFACE__ = {
+      mode: overrides.apiMode ?? 'command-menu',
+      sessionId: overrides.apiSession ?? session,
+      snapshot: () => ({
+        mode: overrides.snapshotMode ?? 'command-menu',
+        sessionId: overrides.snapshotSession ?? session,
+      }),
+      setSearch: (value) => { calls.push(value); return true; },
+    };
+    page.window = page;
+    page.top = page;
+    const result = runInNewContext(generator.commandSearchScript(query, documentUrl, session), page, { timeout: 1000 });
+    return { result, calls, page };
+  };
+
+  const legal = run('chat');
+  assert.equal(legal.result, true, 'the generated command search script must accept the matching document');
+  assert.deepEqual(legal.calls, ['chat'], 'the generated search script must call api.setSearch with the query');
+
+  const quoted = 'chat "quoted" \'single\' \\ tail\nnext `tick`';
+  const quotedResult = run(quoted);
+  assert.equal(quotedResult.result, true, 'quoted queries must remain valid generated script input');
+  assert.deepEqual(quotedResult.calls, [quoted], 'quoted queries must reach api.setSearch verbatim');
+  const injectedQuery = 'x"}; globalThis.__dshmInjected = true; //';
+  const injectedResult = run(injectedQuery);
+  assert.equal(injectedResult.result, true, 'quoted JSON query text must stay data');
+  assert.deepEqual(injectedResult.calls, [injectedQuery]);
+  assert.equal(injectedResult.page.__dshmInjected, undefined, 'query text must never execute as script');
+
+  const rejections = [
+    ['origin', { origin: 'https://evil.example' }],
+    ['href', { href: origin + '/other' }],
+    ['mode global', { globalMode: 'native-menu' }],
+    ['mode snapshot', { snapshotMode: 'native-menu' }],
+    ['session', { globalSession: 'other', apiSession: 'other', snapshotSession: 'other' }],
+  ];
+  for (const [label, overrides] of rejections) {
+    const rejected = run('chat', overrides);
+    assert.equal(rejected.result, false, `the generated search script must reject a wrong ${label}`);
+    assert.deepEqual(rejected.calls, [], `a wrong ${label} must not reach api.setSearch`);
+  }
+
+  const menuBody = methodBodyOf(source,
+    'private nativeMenuRow(item: DesktopNativePluginMenuItem, index: number) {');
+  const clickAt = menuBody.indexOf('.onClick(');
+  assert.ok(clickAt >= 0, 'nativeMenuRow must keep its row click handler');
+  const open = menuBody.indexOf('(', clickAt);
+  let depth = 0;
+  let quote = '';
+  let escaped = false;
+  let close = -1;
+  for (let i = open; i < menuBody.length; i += 1) {
+    const ch = menuBody[i];
+    if (quote.length > 0) {
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\') { escaped = true; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; continue; }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) { close = i; break; }
+    }
+  }
+  assert.ok(close > open, 'nativeMenuRow click handler must have a balanced argument list');
+  const callback = menuBody.slice(open + 1, close);
+  const makeClick = runInNewContext(
+    stripTypeScriptTypes('(function(item, index) { return (' + callback + '); })'), {});
+  const rowMethods = projectionMethods(source, ['activateMenuRow', 'menuItemById']);
+  const RowHost = runInNewContext(
+    stripTypeScriptTypes('class MenuRowHost {\n' + rowMethods + '\n}\nMenuRowHost'), {});
+  const staleRow = {
+    id: 'cmd:command:0', parentId: '', label: 'Switch model', detail: '', disabled: false,
+    checked: false, danger: false, separatorBefore: false, hasChildren: false,
+    iconKey: '', commandId: '', shortcutLabel: '',
+  };
+  const host = Object.assign(new RowHost(), {
+    mode: 'command-menu', alive: true, readyDoc: true, menuOpen: true, overlayVisible: false,
+    surfaceState: 'ready', menuPath: [], menuItems: [{ ...staleRow, disabled: true }],
+  });
+  const chooseCalls = [];
+  host.choose = (id) => { chooseCalls.push(id); };
+  host.commandMenuMode = () => true;
+  host.commandMenuSearchSynced = () => false;
+  makeClick.call(host, staleRow, 0)();
+  assert.deepEqual(chooseCalls, [],
+    'a pending menu row captured before refresh must not call choose');
+  host.menuItems = [staleRow];
+  host.commandMenuSearchSynced = () => true;
+  makeClick.call(host, staleRow, 0)();
+  assert.deepEqual(chooseCalls, ['cmd:command:0'], 'an enabled fresh row must still call choose');
+
+  const searchMethods = projectionMethods(source, ['applyCommandSearchSnapshot', 'commandMenuSearchSynced',
+    'commandMenuSearchVisible', 'commandMenuMode', 'fileActionsMode', 'resetCommandMenuSearchLocal']);
+  const SearchHost = runInNewContext(stripTypeScriptTypes(
+    'class CommandSearchHost {\n' + searchMethods + '\n}\nCommandSearchHost'),
+    { ...modeConstants, desktopNativePluginSurfaceMode: nativeModeFunction(source) });
+  const searchHost = Object.assign(new SearchHost(), {
+    mode: 'command-menu', commandSearch: null, commandSearchText: '', commandSearchPlaceholder: '',
+    commandSearchComposing: false, commandSearchPendingQuery: undefined, commandSearchPendingAcked: false,
+  });
+  const searchSnapshot = (query, placeholder = 'Search commands') => ({
+    commandSearch: { query, placeholder },
+  });
+  searchHost.applyCommandSearchSnapshot(searchSnapshot(''));
+  assert.deepEqual({ ...searchHost.commandSearch }, { query: '', placeholder: 'Search commands' },
+    'the initial empty query must sync with the snapshot placeholder');
+  assert.equal(searchHost.commandMenuSearchSynced(), true, 'an empty query synced with the snapshot is selectable');
+  searchHost.commandSearchText = 'chat';
+  searchHost.commandSearchPendingQuery = 'chat';
+  searchHost.commandSearchPendingAcked = false;
+  assert.equal(searchHost.commandMenuSearchSynced(), false, 'a local query pending acknowledgement must block selection');
+  searchHost.applyCommandSearchSnapshot(searchSnapshot(''));
+  assert.deepEqual({ ...searchHost.commandSearch }, { query: '', placeholder: 'Search commands' },
+    'a stale snapshot before ack must not move commandSearch.query forward');
+  assert.equal(searchHost.commandMenuSearchSynced(), false, 'the pending query must stay unselectable');
+  searchHost.applyCommandSearchSnapshot(searchSnapshot('chat'));
+  assert.deepEqual({ ...searchHost.commandSearch }, { query: '', placeholder: 'Search commands' },
+    'a same-query snapshot before ack must not update commandSearch.query');
+  assert.equal(searchHost.commandMenuSearchSynced(), false, 'an unacknowledged query must remain unselectable');
+  searchHost.commandSearchPendingAcked = true;
+  searchHost.applyCommandSearchSnapshot(searchSnapshot('chat'));
+  assert.deepEqual({ ...searchHost.commandSearch }, { query: 'chat', placeholder: 'Search commands' },
+    'after ack the same snapshot must update commandSearch.query');
+  assert.equal(searchHost.commandSearchText, 'chat', 'after ack the input must follow the acknowledged query');
+  assert.equal(searchHost.commandMenuSearchSynced(), true, 'the acknowledged query must allow selection');
+  searchHost.applyCommandSearchSnapshot(searchSnapshot('models'));
+  assert.deepEqual({ ...searchHost.commandSearch }, { query: 'models', placeholder: 'Search commands' },
+    'later snapshots with the same placeholder must still update commandSearch.query');
+  assert.equal(searchHost.commandSearchText, 'models');
+  assert.equal(searchHost.commandMenuSearchSynced(), true);
 }
 
 let sidebarProjectionDrawerGateInfo = null;

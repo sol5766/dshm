@@ -2884,7 +2884,9 @@ export struct DesktopNativePluginSurface {
   @State private commandSearchText: string = '';
   @State private commandSearchPlaceholder: string = '';
   private commandSearchComposing: boolean = false;
+  private commandSearchFocused: boolean = false;
   private commandSearchPendingQuery: string | undefined = undefined;
+  private commandSearchPendingAcked: boolean = false;
   private commandSearchRequestSerial: number = 0;
   @State private overlayVisible: boolean = false;
   @State private overlayInteractive: boolean = false;
@@ -9107,6 +9109,13 @@ export struct DesktopNativePluginSurface {
     return this.commandMenuMode() && !this.fileActionsMode() && this.commandSearch !== null;
   }
 
+  /** 搜索框存在时，本地输入、待写查询与已确认快照必须一致，才允许执行菜单行。 */
+  private commandMenuSearchSynced(): boolean {
+    if (!this.commandMenuSearchVisible()) { return true; }
+    if (this.commandSearchComposing || this.commandSearchPendingQuery !== undefined) { return false; }
+    return this.commandSearch !== null && this.commandSearchText === this.commandSearch.query;
+  }
+
   /**
    * 原生搜索框输入：用户清空时按普通查询外发；IME 组字期间保留现状态、不回写旧快照也不外发。
    * 非组字时把输入限制在 256 字符内，记录待回显值并调用伴生侧 command-menu bridge.setSearch。
@@ -9125,6 +9134,7 @@ export struct DesktopNativePluginSurface {
     this.commandSearchText = next;
     if (!this.sendCommandSearchToBridge(next)) {
       this.commandSearchPendingQuery = undefined;
+      this.commandSearchPendingAcked = false;
     }
   }
 
@@ -9146,10 +9156,11 @@ export struct DesktopNativePluginSurface {
    * 查询经 JSON.stringify 注入。桥本身没有 api.mode：以文档 start 注入的 mode 与
    * api.snapshot() 返回的实际 mode 双重校验；另加顶层文档、精确 URL 守卫。会话归属由 JS 桥保障。
    */
-  private commandSearchScript(query: string, documentUrl: string): string {
+  private commandSearchScript(query: string, documentUrl: string, sessionId: string): string {
     const origin: string = JSON.stringify(this.origin);
     const href: string = JSON.stringify(documentUrl);
     const mode: string = JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU);
+    const session: string = JSON.stringify(sessionId);
     return `(function () {
       try {
         if (window !== window.top || window.location.origin !== ${origin} ||
@@ -9158,7 +9169,7 @@ export struct DesktopNativePluginSurface {
         var api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
         if (!api || typeof api.snapshot !== "function" || typeof api.setSearch !== "function") { return false; }
         var snap = api.snapshot();
-        if (!snap || snap.mode !== ${mode}) { return false; }
+        if (!snap || snap.mode !== ${mode} || snap.sessionId !== ${session}) { return false; }
         return api.setSearch(${JSON.stringify(query)}) === true;
       } catch (err) {
         return false;
@@ -9170,21 +9181,27 @@ export struct DesktopNativePluginSurface {
   private commandSearchRequestFailed(query: string, request: number): void {
     if (request !== this.commandSearchRequestSerial || this.commandSearchPendingQuery !== query) { return; }
     this.commandSearchPendingQuery = undefined;
+    this.commandSearchPendingAcked = false;
   }
 
   private sendCommandSearchToBridge(query: string): boolean {
+    const request: number = ++this.commandSearchRequestSerial;
+    this.commandSearchPendingQuery = undefined;
+    this.commandSearchPendingAcked = false;
+    const sessionId: string = this.sessionId;
     const documentUrl: string = this.commandSearchDocumentUrl();
     if (query.length > MAX_COMMAND_SEARCH_CHARS || documentUrl.length === 0) { return false; }
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
-    const request: number = ++this.commandSearchRequestSerial;
     this.commandSearchPendingQuery = query;
-    this.controller.runJavaScript(this.commandSearchScript(query, documentUrl)).then((result: string): void => {
+    this.controller.runJavaScript(this.commandSearchScript(query, documentUrl, sessionId)).then((result: string): void => {
       if (!this.current(run, epoch)) { return; }
+      if (request !== this.commandSearchRequestSerial || this.commandSearchPendingQuery !== query) { return; }
       if (result !== 'true') {
         this.commandSearchRequestFailed(query, request);
         return;
       }
+      this.commandSearchPendingAcked = true;
       if (this.commandMenuSearchVisible() && this.canMeasureDocument()) { this.refreshSurfaceNow(); }
     }).catch((): void => {
       if (this.current(run, epoch)) { this.commandSearchRequestFailed(query, request); }
@@ -9198,7 +9215,9 @@ export struct DesktopNativePluginSurface {
     this.commandSearchText = '';
     this.commandSearchPlaceholder = '';
     this.commandSearchComposing = false;
+    this.commandSearchFocused = false;
     this.commandSearchPendingQuery = undefined;
+    this.commandSearchPendingAcked = false;
   }
 
   /**
@@ -9217,19 +9236,22 @@ export struct DesktopNativePluginSurface {
       return;
     }
     if (this.commandSearchComposing) { return; }
-    if (this.commandSearch === null) {
-      this.commandSearch = { query: next.query, placeholder: next.placeholder };
-    }
-    if (this.commandSearchPlaceholder !== next.placeholder) {
+    if (this.commandSearch === null || this.commandSearchPlaceholder !== next.placeholder) {
       this.commandSearchPlaceholder = next.placeholder;
       this.commandSearch = { query: next.query, placeholder: next.placeholder };
     }
     if (this.commandSearchPendingQuery !== undefined) {
-      if (next.query === this.commandSearchPendingQuery) {
+      if (this.commandSearchPendingAcked && next.query === this.commandSearchPendingQuery) {
         this.commandSearchPendingQuery = undefined;
+        this.commandSearchPendingAcked = false;
+        this.commandSearch = { query: next.query, placeholder: next.placeholder };
         if (this.commandSearchText !== next.query) { this.commandSearchText = next.query; }
       }
       return;
+    }
+    if (this.commandSearch !== null &&
+      (this.commandSearch.query !== next.query || this.commandSearch.placeholder !== next.placeholder)) {
+      this.commandSearch = { query: next.query, placeholder: next.placeholder };
     }
     if (this.commandSearchText !== next.query) { this.commandSearchText = next.query; }
   }
@@ -9462,6 +9484,9 @@ export struct DesktopNativePluginSurface {
   }
 
   private activateMenuRow(item: DesktopNativePluginMenuItem): void {
+    if (this.commandMenuMode() && !this.commandMenuSearchSynced()) {
+      return;
+    }
     if (item.disabled) {
       return;
     }
@@ -9533,6 +9558,9 @@ export struct DesktopNativePluginSurface {
     setTimeout((): void => {
       if (!this.alive || (this.overlayVisible && this.overlayInteractive) ||
         (!this.menuRowsVisible() && !this.commandMenuMode())) {
+        return;
+      }
+      if (this.commandSearchFocused && this.commandMenuSearchVisible()) {
         return;
       }
       const rows: DesktopNativePluginMenuItem[] = this.currentMenuItems();
@@ -11038,7 +11066,8 @@ export struct DesktopNativePluginSurface {
         .onChange((value: string, preview?: PreviewText): void => {
           this.onCommandMenuSearchChange(value, preview);
         })
-        .onBlur((): void => { this.commandSearchComposing = false; })
+        .onFocus((): void => { this.commandSearchFocused = true; })
+        .onBlur((): void => { this.commandSearchComposing = false; this.commandSearchFocused = false; })
     }.width('100%').height(27).padding({ left: 7, right: 7, top: 5, bottom: 5 })
       .margin({ top: 2, bottom: 3 }).alignItems(VerticalAlign.Center)
   }
