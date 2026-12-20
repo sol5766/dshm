@@ -5771,13 +5771,22 @@ export struct DesktopNativePluginSurface {
         this.managerSlotLastError = reason;
         this.onManagerSlotFailure(reason);
       }
-      // R23-13：探针确认 empty（快照脚本已把加载中的空折算回 pending，见 [data-plugin-loading]
-      // 守卫）也要通知宿主：宿主按有界宽限静默收起探针并卸载 1vp WebView，不落 error 也不锁死
-      // （pluginEpoch / 请求变化可重探）；pending / detail-missing 仍保持软态不回调。
+      // R23-13：探针确认 empty（快照脚本已把加载中的空折算回 pending，见
+      // [data-dshm-client-syncing="true"] 守卫）也要通知宿主：宿主按有界宽限静默收起探针并卸载
+      // 1vp WebView，不落 error 也不锁死（pluginEpoch / 请求变化可重探）；pending / detail-missing
+      // 仍保持软态，仅在已上报 empty 后转回时补报一次 pending 撤销空态倒计时。
       if (this.managerSlotProbe && reason === 'plugin-manager-slot-empty' &&
         reason !== this.managerSlotLastError) {
         this.managerSlotLastError = reason;
         this.onManagerSlotFailure(reason);
+      }
+      // 探针已上报 empty 后页面转回加载态（pending / detail-missing）：仅一次按 pending 通知宿主，
+      // 供 Slot 撤销空态收起倒计时；初始 / 重复 pending 不回调，后续 empty 允许重新上报。
+      if (this.managerSlotProbe &&
+        (reason === 'plugin-manager-slot-pending' || reason === 'plugin-manager-slot-detail-missing') &&
+        this.managerSlotLastError === 'plugin-manager-slot-empty') {
+        this.managerSlotLastError = 'plugin-manager-slot-pending';
+        this.onManagerSlotFailure('plugin-manager-slot-pending');
       }
       return;
     }
@@ -6580,14 +6589,18 @@ export struct DesktopNativePluginSurface {
         if (manager && (value.mode !== 'plugin-manager-slot' || value.slot !== requestSlot ||
             value.target !== requestTarget || value.probe !== requestProbe)) return ${JSON.stringify(empty)};
         if (manager && value.mode === 'plugin-manager-slot' && value.ready !== true &&
-            (value.error === 'plugin-manager-slot-empty' || value.error === 'plugin-manager-slot-detail-missing')) {
-          // 原版插件管理面板仍在加载（与 client.js itemControlProjection 的 [data-plugin-loading] 同口径）：
-          // 加载期的空 / 缺详情只是临时态，按 pending 继续等待，不改宿主静态件也不误判为空。
+            (value.error === '' || value.error === 'plugin-manager-slot-pending' ||
+             value.error === 'plugin-manager-slot-empty' || value.error === 'plugin-manager-slot-detail-missing')) {
+          // 原版插件管理面板仍在加载（真实骨架屏 [data-plugin-loading] / inert / 探针同步标记，不按文案判断）：
+          // 加载期的空 / 缺详情只是临时态，按 pending 继续等待，不改宿主静态件也不误判为空；
+          // 仅真实探针认同步标记，且只限上述非硬错误。
           var loadingPanel = null;
           try {
             var managerPanels = document.querySelectorAll('[data-global-panel] [data-slot="main"][data-plugin="@deepseek-ai/dsh-client-ui-plugin-manager"] > [data-plugin-panel]');
             if (managerPanels.length === 1) {
-              loadingPanel = managerPanels[0].querySelector('[data-plugin-loading]') || managerPanels[0].closest('[inert]');
+              loadingPanel = managerPanels[0].querySelector('[data-plugin-loading]') ||
+                managerPanels[0].closest('[inert]') ||
+                (requestProbe && managerPanels[0].querySelector('[data-dshm-client-syncing="true"]'));
             }
           } catch (managerLoadingError) { loadingPanel = null; }
           if (loadingPanel) {

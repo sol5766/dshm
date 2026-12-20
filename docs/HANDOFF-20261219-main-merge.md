@@ -545,3 +545,8 @@
 - 调整状态标签、只读和错误提示、返回文字、组件标题计数、筛选框和行开关样式。空探针在收起后隐藏恢复可见时重新探测，不新增定时器。持续可见期间超宽限晚注册仍可能漏掉。
 - default、tablet debug 构建通过，R20、R23 自检通过。QA 平板语音输入停用详情核对了标题计数和返回查看，证据在 dist/acceptance/20261220-r137/rest-crop.png。未切换插件，未实测真实插件或筛选框、深色。
 - directory.browser.web 仍需真实 owner 回调，app-cast 仍缺真实帧传递，172/174 未变。跳过物理旋转和 PC 发布 Profile。
+
+## R138 同步中的空探针（2026-12-20）
+
+- 打包只对管理槽内官方 ClientSyncNotice 的实际 sync.syncing 行加标记。空探针回到加载中撤销 1.8 秒空态倒计时，15 秒总上限不变。保留骨架屏、inert、错误和普通页面行为。市场原生工具栏四按钮和卡片标题 hover 调整。
+- dist/acceptance/20261220-r138/late.log 11 项、surface.log、edge.json 离线 9 例、compiled.log 真实编译函数和三产品 debug 通过，单容器及 48 件快照一致。未装机，未实测真实第三方、市场 hover 或超时后才注册。172/174 未变，跳过旋转及 PC 发布 Profile。

@@ -492,6 +492,13 @@ export struct DesktopPluginManagerSlot {
       if (reason === 'plugin-manager-slot-empty') {
         this.reportContribution(false);
         this.scheduleProbeSettle();
+      } else if (reason === 'plugin-manager-slot-pending') {
+        // 持续可见时 empty 只是加载中的暂态：明确转回 pending 即撤销上一轮空态宽限倒计时，
+        // 但不动 15s 探针总上限；之后明确 empty 重来会重新计一轮宽限（计时中重复 empty 不重置）。
+        if (this.probeSettleTimer !== -1) {
+          clearTimeout(this.probeSettleTimer);
+          this.probeSettleTimer = -1;
+        }
       }
       return;
     }

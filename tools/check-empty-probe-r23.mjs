@@ -146,6 +146,15 @@ export function judge(t) {
         '✗ slot：非探针 empty 兜底判定被削弱');
       need(acceptFailure.includes("this.error !== reason") && acceptFailure.includes('this.error = reason;'),
         '✗ slot：真实失败不再落 error / 兜底');
+      // empty 后收到 pending：撤销空态宽限定时器，但保留探针总超时 timeoutTimer。
+      const pendingBranch = slice(acceptFailure, "} else if (reason === 'plugin-manager-slot-pending') {", ['return;']);
+      need(pendingBranch !== undefined && pendingBranch.includes('this.probeSettleTimer !== -1') &&
+        pendingBranch.includes('clearTimeout(this.probeSettleTimer);') &&
+        pendingBranch.includes('this.probeSettleTimer = -1;'),
+        '✗ slot：pending 回调未清掉空态宽限定时器 probeSettleTimer（empty 倒计时残留会在 pending 后仍静默收起探针）');
+      need(pendingBranch !== undefined && !pendingBranch.includes('this.clearTimeout()') &&
+        !pendingBranch.includes('this.timeoutTimer') && !pendingBranch.includes('settleProbeEmpty'),
+        '✗ slot：pending 清宽限时误清探针总超时（探针失去有界总超时兜底）');
     }
 
     // 复活路径：requestChanged / pluginEpochChanged 递增 epoch，静默收起自动失效；定时器一并清理。
@@ -186,9 +195,11 @@ export function judge(t) {
       need(apply.includes("if (this.managerSlotProbe && reason === 'plugin-manager-slot-empty' &&\n        reason !== this.managerSlotLastError) {") &&
         apply.includes('this.onManagerSlotFailure(reason);'),
         '✗ surface：probeOnly empty 未回调宿主槽位（旧空探针不卸载，直耗 45s）');
-      need(apply.includes('const softProbe: boolean = this.managerSlotProbe &&') &&
-        apply.includes("reason === 'plugin-manager-slot-pending'") &&
-        apply.includes("reason === 'plugin-manager-slot-detail-missing'"),
+      // 限定在 const softProbe 声明区域：empty 后转回 pending / detail-missing 的同名条件不算软态声明。
+      const softProbeDecl = slice(apply, 'const softProbe: boolean = this.managerSlotProbe &&', [';']);
+      need(softProbeDecl !== undefined &&
+        softProbeDecl.includes("reason === 'plugin-manager-slot-pending'") &&
+        softProbeDecl.includes("reason === 'plugin-manager-slot-detail-missing'"),
         '✗ surface：探针 pending / detail-missing 加载软态被回退（加载期误判失败锁死）');
       need(apply.includes("reason.indexOf('plugin-manager-slot-') === 0 && !softProbe &&\n        reason !== 'plugin-manager-slot-pending' && reason !== this.managerSlotLastError"),
         '✗ surface：真实失败 / 软态判定被削弱（不可隔离等真实失败不再回调兜底）');
@@ -196,6 +207,26 @@ export function judge(t) {
         '✗ surface：ready 分支软态 / 真实失败判定被回退');
       need(apply.includes("if (this.managerSlotLastError.length > 0) { this.managerSlotLastError = ''; }"),
         '✗ surface：量到真实高度后未清掉 lastError 去重（贡献消失后的 empty 不会再通知收起）');
+
+      // R23-13：探针先上报 empty，页面随后转回 pending / detail-missing 时补报一次 pending 撤销空态倒计时。
+      const applyNorm = apply.replace(/\s+/g, ' ');
+      need(applyNorm.includes("this.managerSlotProbe && (reason === 'plugin-manager-slot-pending' || reason === 'plugin-manager-slot-detail-missing') && this.managerSlotLastError === 'plugin-manager-slot-empty'"),
+        '✗ surface：empty 后 pending / detail-missing 未按 lastError=empty 转回 pending（Slot 空态倒计时不会撤销）');
+      need(applyNorm.includes("this.managerSlotLastError = 'plugin-manager-slot-pending';") &&
+        applyNorm.includes("this.onManagerSlotFailure('plugin-manager-slot-pending');"),
+        '✗ surface：empty 后转 pending 未通知槽位撤销空态收起倒计时');
+    }
+    // 加载中的空 / 缺详情按 pending 折算：仅真实探针识别 data-dshm-client-syncing 同步标记。
+    const loading = slice(surface, 'var loadingPanel = null;', ['// 注册探针没有']);
+    need(loading !== undefined, '✗ surface：缺少槽位加载期同步标记检测');
+    if (loading !== undefined) {
+      const loadingNorm = loading.replace(/\s+/g, ' ');
+      need(loadingNorm.includes("managerPanels[0].closest('[inert]')") &&
+        loadingNorm.includes('requestProbe && managerPanels[0].querySelector(') &&
+        loadingNorm.includes('[data-dshm-client-syncing="true"]'),
+        '✗ surface：探针加载期未检测 data-dshm-client-syncing 同步标记（加载中空态被误判为空贡献）');
+      need(loadingNorm.includes("if (loadingPanel) { value.ready = false; value.error = 'plugin-manager-slot-pending'; value.contentHeight = 0; }"),
+        '✗ surface：同步标记命中未把加载中空态折算回 pending');
     }
     // R23-2 心跳 / R22-3 加载期重载保留（避免本轮最小修复交叉回退）。
     need(surface.includes('const POLL_IDLE_MS: number = 4000;') && surface.includes('const POLL_STABLE_ROUNDS: number = 3;'),
@@ -391,6 +422,34 @@ function main() {
       "reason === 'plugin-manager-slot-pending' ||\n          reason === 'plugin-manager-slot-detail-missing'",
       "reason === 'plugin-manager-slot-unknown'");
     expectFail('R22-3 回退：pending / detail-missing 加载软态丢失', pendingNotSoft);
+
+    // R23-13：pending 撤销空态宽限但保留总超时；empty 后转 pending 补报；加载期同步标记折算 pending
+    const pendingKeepsTimer = clone();
+    pendingKeepsTimer.slot = rep(pendingKeepsTimer.slot,
+      '        if (this.probeSettleTimer !== -1) {\n          clearTimeout(this.probeSettleTimer);\n          this.probeSettleTimer = -1;\n        }\n', '');
+    expectFail('empty 后 pending 未清空态宽限定时器（倒计时残留仍收起探针）', pendingKeepsTimer);
+
+    const pendingClearsTotal = clone();
+    pendingClearsTotal.slot = rep(pendingClearsTotal.slot,
+      '          clearTimeout(this.probeSettleTimer);\n          this.probeSettleTimer = -1;\n',
+      '          this.clearTimeout();\n');
+    expectFail('empty 后 pending 误清探针总超时（失去 15s 上限）', pendingClearsTotal);
+
+    const pendingReviveLost = clone();
+    pendingReviveLost.surface = rep(pendingReviveLost.surface,
+      "this.onManagerSlotFailure('plugin-manager-slot-pending');", '');
+    expectFail('empty 后转 pending 未通知槽位（空态倒计时不撤销）', pendingReviveLost);
+
+    const pendingOnlyAfterEmpty = clone();
+    pendingOnlyAfterEmpty.surface = rep(pendingOnlyAfterEmpty.surface,
+      "this.managerSlotLastError === 'plugin-manager-slot-empty'", 'true');
+    expectFail('初始 / 重复 pending 也回调槽位（未限定仅 empty 后转回）', pendingOnlyAfterEmpty);
+
+    const syncingLost = clone();
+    syncingLost.surface = rep(syncingLost.surface,
+      "requestProbe && managerPanels[0].querySelector('[data-dshm-client-syncing=\"true\"]')",
+      'requestProbe && null');
+    expectFail('探针加载期缺少 data-dshm-client-syncing 检测（加载中空态误判为空）', syncingLost);
 
     // R23-1 / R23-2 / R22-3 交叉回退
     const thirdPartyLoose = clone();

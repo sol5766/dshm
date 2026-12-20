@@ -140,7 +140,8 @@ export function judge(t) {
         '✗ surface：ready 分支探针 detail-missing 未软处理');
     }
     need(surface.includes("querySelector('[data-plugin-loading]')") &&
-      surface.includes("managerPanels[0].querySelector('[data-plugin-loading]') || managerPanels[0].closest('[inert]')"),
+      surface.includes("loadingPanel = managerPanels[0].querySelector('[data-plugin-loading]') ||") &&
+      surface.includes("managerPanels[0].closest('[inert]') ||"),
       '✗ surface：宿主快照脚本缺少 [data-plugin-loading] / inert 的加载期 pending 守卫');
     need(surface.includes("value.error = 'plugin-manager-slot-pending';"),
       '✗ surface：加载期空结果未折算为 pending');
@@ -347,9 +348,20 @@ function main() {
 
     const noLoadingGuard = clone();
     noLoadingGuard.surface = noLoadingGuard.surface.replace(
-      "loadingPanel = managerPanels[0].querySelector('[data-plugin-loading]') || managerPanels[0].closest('[inert]');",
+      "loadingPanel = managerPanels[0].querySelector('[data-plugin-loading]') ||\n" +
+      "                managerPanels[0].closest('[inert]') ||",
       'loadingPanel = null;');
     expectFail('旧空探针：加载期空结果不折算 pending（缺 [data-plugin-loading] 守卫）', noLoadingGuard);
+
+    const noLoadingAttr = clone();
+    noLoadingAttr.surface = noLoadingAttr.surface.replace(
+      "managerPanels[0].querySelector('[data-plugin-loading]') ||", '');
+    expectFail('旧空探针：加载期守卫缺 [data-plugin-loading]', noLoadingAttr);
+
+    const noInertAttr = clone();
+    noInertAttr.surface = noInertAttr.surface.replace(
+      "managerPanels[0].closest('[inert]') ||", '');
+    expectFail('旧空探针：加载期守卫缺 inert', noInertAttr);
 
     // 旧播报过密：进度逐条 / 自动刷新也播 loading / 结果丢失
     const denseProgress = clone();

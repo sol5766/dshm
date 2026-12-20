@@ -6107,7 +6107,12 @@ export struct DesktopPluginsPane {
         .onBlur((): void => { this.marketSourceFocused = false; this.syncMarketSourceHint(); })
         .onClick((): void => { this.toggleMarketSourcePicker(false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.marketSourceButtonKey(event))
-        .bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+        .backgroundColor(this.primaryHover === 'ghost:' + MARKET_SOURCE_BUTTON_ID && !this.busy && this.sources.length > 0 ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .onHover((hovered: boolean): void => {
+          this.setPrimaryHover('ghost:' + MARKET_SOURCE_BUTTON_ID, hovered && !this.busy && this.sources.length > 0);
+        })
+        .bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
     }.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() })
       .onHover((hovered: boolean): void => { this.marketSourceHovered = hovered; this.syncMarketSourceHint(); })
       .onDisAppear((): void => { this.resetMarketSourceHint(); this.cancelMarketSourcePicker(); })
@@ -6231,10 +6236,15 @@ export struct DesktopPluginsPane {
           .height(MARKET_SM_BUTTON_HEIGHT)
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_LABELS_FONT })
           .padding({ left: 27, right: 10 }).enabled(!this.busy)
+          .backgroundColor(this.primaryHover === 'ghost:' + MARKET_LABELS_ID && !this.busy ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((hovered: boolean): void => {
+            this.setPrimaryHover('ghost:' + MARKET_LABELS_ID, hovered && !this.busy);
+          })
           .bindMenu(this.marketDeclarations.labels.map((row: DesktopMarketDeclaration): MenuElement => {
             return { value: row.title, icon: this.marketQuery.labels.includes(row.id) ? $r('app.media.dsh_dock_check') : undefined,
               action: (): void => { this.toggleMarketLabel(row.id); } };
-          }), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+          }), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
         Image($r('app.media.dsh_session_sliders_two_outline')).width(13).height(13)
           .margin({ left: 10 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no').draggable(false)
@@ -6251,7 +6261,12 @@ export struct DesktopPluginsPane {
           .height(MARKET_SM_BUTTON_HEIGHT)
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_SORT_FONT })
           .padding({ left: 10, right: 26 }).enabled(!this.busy)
-          .bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+          .backgroundColor(this.primaryHover === 'ghost:' + MARKET_SORT_ID && !this.busy ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((hovered: boolean): void => {
+            this.setPrimaryHover('ghost:' + MARKET_SORT_ID, hovered && !this.busy);
+          })
+          .bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
           .margin({ right: 10 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no').draggable(false)
@@ -6264,7 +6279,12 @@ export struct DesktopPluginsPane {
           // WebUI 纯图标 sm 幽灵钮：28×28 / r8，图标 16（Button.module.css `.sm` + `.icon{16×16}`）。
           .width(MARKET_SM_BUTTON_HEIGHT).height(MARKET_SM_BUTTON_HEIGHT)
           .padding(0).enabled(!this.busy && !this.marketLoading)
-          .onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)
+          .backgroundColor(this.primaryHover === 'ghost:' + MARKET_REFRESH_ID && !this.busy && !this.marketLoading ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((hovered: boolean): void => {
+            this.setPrimaryHover('ghost:' + MARKET_REFRESH_ID, hovered && !this.busy && !this.marketLoading);
+          })
+          .onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
         // WebUI `DiscoverSection.tsx`：`busy = listing.status === 'loading' && value !== null`：
         // 首次加载/无缓存保持静态 refresh 图标（按钮禁用），已有结果重载时才转进行中圆点。
         if (this.marketLoading && this.market.length > 0) {
@@ -6664,7 +6684,7 @@ export struct DesktopPluginsPane {
                   .focusBox(desktopFocusBox()).focusOnTouch(false)
                   .onClick((): void => { this.openMarketDetail(entry); })
                   .onKeyEvent((event: KeyEvent): boolean =>
-                    this.activateOnEnter(event, (): void => { this.openMarketDetail(entry); })).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+                    this.activateOnEnter(event, (): void => { this.openMarketDetail(entry); })).hoverEffect(HoverEffect.None).borderRadius(Radius.M)
                 ForEach(this.marketEntryLabels(entry), (row: DesktopMarketDeclaration): void => {
                   // 声明标签与插件状态标签同一套形状（.statusTag：18 高 / 左右 7 / 10 号）
                   // + 通用 Tag 的药丸圆角 999；此前 11 号 + 上下 3 + 圆角 6。
