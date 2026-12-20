@@ -1312,17 +1312,23 @@ export struct DesktopPluginsPane {
     }
   }
 
-  /** 第三方行配置清单：只接受当前详情、当前探针 epoch 与会话仍启用的第三方包回报。 */
-  private acceptBundleConfigRows(scope: string, epoch: number, rows: string): void {
-    if (!this.active || scope.length === 0 || scope !== this.detailName ||
-      epoch !== this.bundleContributionEpoch) { return; }
-    const bundle = this.bundles.find((row: DesktopPluginRow): boolean => row.id === scope);
-    if (bundle === undefined || !bundle.enabled || !this.hasThirdPartyBundles()) {
-      this.clearBundleConfigRows();
-      return;
-    }
-    const ids = this.parseBundleConfigRows(rows);
-    if (ids === undefined) { return; }
+  /**
+   * 通用行配置入口的当前授权：须为当前详情、第三方总门控打开、宿主可管理清单，
+   * 且包确实已安装且文件可用。原版 configure 独立于 pkg.enabled（停用包仍可打开
+   * 已注册的行配置），因此这里不按 bundle.enabled 拦截；Worktree 专用路径另判。
+   */
+  private bundleConfigRowAllowed(bundle: DesktopPluginRow): boolean {
+    return this.active && this.canManageCatalog() && bundle.id === this.detailName &&
+      this.hasThirdPartyBundles() && bundle.installed && bundle.availability !== 'missing';
+  }
+
+  /**
+   * 统一校验原版明确注册的行 id：候选须在当前 bundle 组件里唯一出现、符合 id 形态、
+   * 不是 Worktree 专用行且能生成精确的 `plugins.row.config` target。接收与渲染共用，
+   * 点击时也用它按实时组件清单重新确认唯一性与当前授权。
+   */
+  private bundleConfigRowIds(bundle: DesktopPluginRow, candidates: string[]): string[] {
+    if (candidates.length === 0) { return []; }
     const componentCounts = new Map<string, number>();
     for (const component of bundle.components) {
       const componentRowId = component.rowId;
@@ -1330,14 +1336,30 @@ export struct DesktopPluginsPane {
     }
     const next: string[] = [];
     const seen = new Set<string>();
-    for (const rowId of ids) {
-      if (rowId === WORKTREE_SETTINGS || !BUNDLE_CONFIG_ROW_ID_PATTERN.test(rowId) || seen.has(rowId)) { continue; }
+    for (const rowId of candidates) {
+      if (rowId.length === 0 || rowId === WORKTREE_SETTINGS || !BUNDLE_CONFIG_ROW_ID_PATTERN.test(rowId) ||
+        seen.has(rowId)) { continue; }
       seen.add(rowId);
-      if ((componentCounts.get(rowId) ?? 0) !== 1) { continue; }
-      const target: string = scope + '#' + rowId;
+      if (componentCounts.get(rowId) !== 1) { continue; }
+      const target: string = bundle.id + '#' + rowId;
       if (desktopPluginManagerSlotTarget(DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG, target) !== target) { continue; }
       next.push(rowId);
     }
+    return next;
+  }
+
+  /** 第三方行配置清单：只接受当前详情、当前探针 epoch 与仍获授权的第三方包回报。 */
+  private acceptBundleConfigRows(scope: string, epoch: number, rows: string): void {
+    if (!this.active || scope.length === 0 || scope !== this.detailName ||
+      epoch !== this.bundleContributionEpoch) { return; }
+    const bundle = this.bundles.find((row: DesktopPluginRow): boolean => row.id === scope);
+    if (bundle === undefined || !this.bundleConfigRowAllowed(bundle)) {
+      this.clearBundleConfigRows();
+      return;
+    }
+    const ids = this.parseBundleConfigRows(rows);
+    if (ids === undefined) { return; }
+    const next = this.bundleConfigRowIds(bundle, ids);
     if (next.length > 0 && this.pendingComponent.length > 0 && this.pendingComponent !== WORKTREE_SETTINGS &&
       !next.includes(this.pendingComponent)) {
       this.pendingComponent = '';
@@ -1370,14 +1392,11 @@ export struct DesktopPluginsPane {
   }
 
   private bundleConfigRowConfigurable(bundle: DesktopPluginRow, rowId: string): boolean {
-    if (!this.active || rowId.length === 0 || rowId === WORKTREE_SETTINGS || bundle.id !== this.detailName ||
-      !bundle.enabled || !this.hasThirdPartyBundles() || !BUNDLE_CONFIG_ROW_ID_PATTERN.test(rowId) ||
-      !this.bundleConfigRows.includes(rowId)) { return false; }
-    const matches = bundle.components.filter((component: DesktopPluginComponent): boolean =>
-      component.rowId === rowId);
-    if (matches.length !== 1) { return false; }
-    const target: string = bundle.id + '#' + rowId;
-    return desktopPluginManagerSlotTarget(DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG, target) === target;
+    if (rowId.length === 0 || !this.bundleConfigRowAllowed(bundle) || !this.bundleConfigRows.includes(rowId)) {
+      return false;
+    }
+    const valid = this.bundleConfigRowIds(bundle, [rowId]);
+    return valid.length === 1 && valid[0] === rowId;
   }
 
   private clearBundleConfigRows(): void {
@@ -5029,30 +5048,23 @@ export struct DesktopPluginsPane {
   private componentViewCachePlugins?: DesktopPluginRow[];
   private componentViewCacheOptional?: string[];
   private componentViewCacheConfigRows?: string[];
+  private componentViewCacheConfigAllowed: boolean = false;
   private componentViewCache: DesktopPluginComponentView[] = [];
 
   private bundleComponentState(bundle: DesktopPluginRow): DesktopPluginComponentView[] {
+    const configAllowed = this.bundleConfigRowAllowed(bundle);
     if (this.componentViewCacheBundle === bundle && this.componentViewCacheDetail === this.detailName &&
       this.componentViewCacheActive === this.active && this.componentViewCacheBundles === this.bundles &&
       this.componentViewCachePlugins === this.plugins &&
       this.componentViewCacheOptional === this.optionalNamespaces &&
-      this.componentViewCacheConfigRows === this.bundleConfigRows) {
+      this.componentViewCacheConfigRows === this.bundleConfigRows &&
+      this.componentViewCacheConfigAllowed === configAllowed) {
       return this.componentViewCache;
     }
     const configurableIds = new Set<string>();
-    if (this.active && bundle.enabled && bundle.id === this.detailName && this.hasThirdPartyBundles()) {
-      const componentCounts = new Map<string, number>();
-      for (const component of bundle.components) {
-        const componentRowId = component.rowId;
-        componentCounts.set(componentRowId, (componentCounts.get(componentRowId) ?? 0) + 1);
-      }
-      for (const rowId of this.bundleConfigRows) {
-        if (rowId.length === 0 || rowId === WORKTREE_SETTINGS || configurableIds.has(rowId) ||
-          !BUNDLE_CONFIG_ROW_ID_PATTERN.test(rowId) || (componentCounts.get(rowId) ?? 0) !== 1) { continue; }
-        const target: string = bundle.id + '#' + rowId;
-        if (desktopPluginManagerSlotTarget(DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG, target) === target) {
-          configurableIds.add(rowId);
-        }
+    if (configAllowed) {
+      for (const rowId of this.bundleConfigRowIds(bundle, this.bundleConfigRows)) {
+        configurableIds.add(rowId);
       }
     }
     const rows: DesktopPluginComponentView[] = bundle.components.map(
@@ -5080,11 +5092,13 @@ export struct DesktopPluginsPane {
     this.componentViewCachePlugins = this.plugins;
     this.componentViewCacheOptional = this.optionalNamespaces;
     this.componentViewCacheConfigRows = this.bundleConfigRows;
+    this.componentViewCacheConfigAllowed = configAllowed;
     this.componentViewCache = rows;
     return rows;
   }
 
   private openComponentSettings(rowId: string, explicit: boolean = false): void {
+    if (!this.active || !this.canManageCatalog()) { return; }
     const host = this.host;
     const bundle = this.bundles.find((item: DesktopPluginRow): boolean => item.id === this.detailName);
     if (bundle === undefined) { return; }
@@ -5211,7 +5225,7 @@ export struct DesktopPluginsPane {
     const host = this.host;
     if (!this.active || host === undefined || this.detailName !== bundleId || !this.canManageCatalog()) { return undefined; }
     const current = this.bundles.find((row: DesktopPluginRow): boolean => row.id === bundleId);
-    if (current === undefined) { return undefined; }
+    if (current === undefined || !current.enabled) { return undefined; }
     const row = this.bundleComponentState(current).find((item: DesktopPluginComponentView): boolean =>
       item.component.entryId === entryId);
     if (!row?.toggle || row.enabled === enabled || this.busy || this.catalogBusy || this.installer.busy() ||
