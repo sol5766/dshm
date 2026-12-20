@@ -620,6 +620,16 @@ function navigationReplay(src) {
   const errors = [];
   const helpers = ['desktopSettingsLiteOrigin', 'desktopSettingsLiteTarget']
     .map(name => methodSource(src.helper, 'function ' + name + '(')).join('\n');
+  const methodObject = (text, names) => {
+    const bodies = names.map(name => {
+      const body = methodSource(text, 'private ' + name + '(');
+      if (!body) throw Error('missing surface.' + name);
+      return body.replace(/^private\s+/, '');
+    }).join(',\n');
+    return vm.runInNewContext(stripTypeScriptTypes('({\n' + bodies + '\n})'));
+  };
+  const emptyNodeWakeCleanup = methodObject(src.surface, ['clearNodeInvalidatedPending', 'resetNodeInvalidatedState']);
+  const emptyCommandSearchCleanup = methodObject(src.surface, ['cancelCommandSearchInitialFocus', 'resetCommandMenuSearchLocal']);
   const origin = 'http://127.0.0.1:8080';
   const route = '/__dshm/settings-lite';
   for (const lane of ['surface', 'slot']) {
@@ -637,6 +647,7 @@ function navigationReplay(src) {
         const events = [];
         const mark = name => () => events.push(name);
         const context = {
+          ...emptyNodeWakeCleanup, ...emptyCommandSearchCleanup,
           alive: true, readyDoc: true, documentReady: true, documentEpoch: 5, origin: failed ? '' : origin, launchUrl: origin + '/',
           surfaceState: failed ? 'failed' : 'loading', slotState: failed ? 'failed' : 'loading',
           surfaceKey: () => 'current', acceptDocument: () => true,

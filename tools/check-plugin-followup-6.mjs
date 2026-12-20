@@ -327,6 +327,62 @@ export function verifyAll(s) {
     ".colorFilter($r('sys.color.font_tertiary'))\n            .draggable(false).accessibilityLevel('no')"
   ]);
 
+  // ---------- 触摸反馈：插件卡 / 内置设置卡 ----------
+  expect('VIS-plugin-touch-core',
+    count(s.pane, 'this.trackPluginCardTouch(') === 2 &&
+    hasAll(s.pane, [
+      "  @State private pressedPluginCard: string = '';",
+      "    this.hoveredBundleCard = '';\n    this.pressedPluginCard = '';",
+      "  private bundleCardHover(id: string, hovered: boolean): void {\n    if (!this.hoverPointer) { return; }",
+      "  private settingsCardHover(id: string, hovered: boolean): void {\n    if (!this.hoverPointer) { return; }",
+      "  private trackPluginCardTouch(id: string, event: TouchEvent): void {\n" +
+        "    if (event.type === TouchType.Down && !this.busy) {\n" +
+        "      this.pressedPluginCard = id;\n" +
+        "      return;\n" +
+        "    }\n" +
+        "    if (this.pressedPluginCard === id && (event.type === TouchType.Up || event.type === TouchType.Cancel)) {\n" +
+        "      this.pressedPluginCard = '';\n" +
+        "    }\n" +
+        "  }",
+      "  private pluginCardFill(hovered: string, id: string, pressId: string): ResourceColor {\n" +
+        "    if (this.hoverPointer && hovered === id) {\n" +
+        "      return this.rowHoverFill(hovered, id);\n" +
+        "    }\n" +
+        "    if (pressId === this.pressedPluginCard && !this.busy) {\n" +
+        "      return $r('app.color.desktop_surface_active');\n" +
+        "    }\n" +
+        "    return this.rowHoverFill(hovered, id);\n" +
+        "  }"
+    ]));
+  expect('VIS-bundle-card-touch',
+    count(s.pane, "this.trackPluginCardTouch('bundle:' + row.id, event)") === 1 &&
+    hasAll(s.pane, [
+      "}.padding({ top: 8, bottom: 8 }).borderRadius(Radius.XL).layoutWeight(1).key('desktopPluginBundle-' + row.id)\n" +
+        "          .id(this.bundleCardId(row.id)).focusBox(desktopFocusBox()).focusOnTouch(false)\n" +
+        "          .onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('bundle:' + row.id, event); })",
+      "          .hoverEffect(HoverEffect.None)\n" +
+        "          .onClick((): void => { this.openBundleFromCard(row, group); })",
+      "      .backgroundColor(this.pluginCardFill(this.hoveredBundleCard, row.id, 'bundle:' + row.id))\n" +
+        "      .onHover((hovered: boolean): void => { this.bundleCardHover(row.id, hovered); })\n" +
+        "      .hoverEffect(HoverEffect.None)"
+    ]));
+  expect('VIS-basic-settings-touch',
+    count(s.pane, "this.trackPluginCardTouch('basic:' + scope, event)") === 1 &&
+    hasAll(s.pane, [
+      "            .backgroundColor(this.busy ? Color.Transparent :\n" +
+        "              this.pluginCardFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope), 'basic:' + scope))",
+      "            .onHover((hovered: boolean): void => {\n" +
+        "              if (this.busy) {\n" +
+        "                this.settingsCardHover(this.settingsBasicCardId(scope), false);\n" +
+        "                return;\n" +
+        "              }\n" +
+        "              this.settingsCardHover(this.settingsBasicCardId(scope), hovered);\n" +
+        "            })",
+      "            .accessibilityText(this.basicTitle(scope)).accessibilityDescription(this.basicSummary(scope)).enabled(!this.busy)\n" +
+        "            .onClick((): void => { this.openSettingsDetail(scope); })\n" +
+        "            .onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('basic:' + scope, event); })"
+    ]));
+
   // ---------- D10-05 / D10-07 NativePluginSurface ----------
   expect('D10-native-surface', !s.nativeSurface.includes('sys.color.brand') && hasAll(s.nativeSurface, [
     "desktop_settings_nav_selected",
@@ -395,6 +451,13 @@ function selfTest() {
     ['VIS-component-title-entry', (s) => { s.bundleComponents = s.bundleComponents.replace('dsh_browser_chevron_right_outline', 'dsh_browser_refresh_outline'); }],
     ['VIS-maintenance-footer', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".enabled(false).opacity(0.4).hoverEffect(HoverEffect.None)", '.enabled(false)'); }],
     ['VIS-provider-hover', (s) => { s.settings = s.settings.replace('this.providerHoverField === field && this.canChooseWebProvider() ?', 'false ?'); }],
+    ['VIS-plugin-touch-core', (s) => { s.pane = s.pane.replace('event.type === TouchType.Up || event.type === TouchType.Cancel', 'event.type === TouchType.Up'); }],
+    ['VIS-plugin-touch-core', (s) => { s.pane = s.pane.replace('if (pressId === this.pressedPluginCard && !this.busy) {', 'if (pressId === this.pressedPluginCard) {'); }],
+    ['VIS-plugin-touch-core', (s) => { s.pane = s.pane.replace("return $r('app.color.desktop_surface_active');", "return $r('app.color.desktop_surface_hover');"); }],
+    ['VIS-bundle-card-touch', (s) => { s.pane = s.pane.replace("this.trackPluginCardTouch('bundle:' + row.id, event);", "this.trackPluginCardTouch('bundle:' + row.title, event);"); }],
+    ['VIS-bundle-card-touch', (s) => { s.pane = s.pane.replace('.onClick((): void => { this.openBundleFromCard(row, group); })', '.onClick((): void => {})'); }],
+    ['VIS-basic-settings-touch', (s) => { s.pane = s.pane.replace(".onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('basic:' + scope, event); })", '.onTouch((event: TouchEvent): void => {})'); }],
+    ['VIS-basic-settings-touch', (s) => { s.pane = s.pane.replace('.onClick((): void => { this.openSettingsDetail(scope); })', '.onClick((): void => {})'); }],
     ['D10-native-surface', (s) => { s.nativeSurface = s.nativeSurface.replace("desktop_settings_nav_selected", "sys.color.brand"); }],
     ['D10-cordis', (s) => { s.cordisControl = s.cordisControl.replace("return $r('app.color.desktop_state_business_primary');", "return $r('sys.color.brand');"); }],
     ['RES-r11-key-parity', (s) => { delete s.r11En.desktop_plugin_install_cancel_short; }],

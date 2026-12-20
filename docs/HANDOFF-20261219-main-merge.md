@@ -723,3 +723,11 @@
 
 - 8 个门禁主跑与自检共 16 项退出 0：settings-typography-r19、settings-dark-r21 的 36/32 居中及左右 4 内缩；plugins-pane-fanout-r25、market-slot-keepalive-r41 的零第三方/隐藏停表与可恢复守卫；settings-prewarm-r26 的真实停止 helper VM；plugin-followup-6、old-normal-button-radius-r35 的目录更新按钮 outline、sm h28/r8（受控 hover）；pixel-state-parity 的发送钮（非同名停止钮）原版沉浸色变异。仅改验证器/夹具，生产与包未变，无重建。
 - 原已装平板 QA 包仅用 Ctrl+K 打开侧栏搜索、Esc 关闭，不输入或改设置；布局转储外框 69px、字段包裹 61px、上下各 4px，文本输入获得焦点。只验证该控件，不写逐屏/全主题通过；172/174 不变。证据在 `dist/acceptance/20261221-r164/` 的 visualresults.txt、slotsresults.txt、slotsfinalresults.txt、prewarmresults.txt、workspace-search-layout.json、workspace-search-closed.json。
+
+## R165 工作区添加入口条件挂载与插件卡片按压态（2026-12-21）
+
+- 工作区 header 的添加 Row 仅保留现有 `directoryAccessGranted||externalDirectoryAvailable` 条件为真时挂载，无能力时不再保留 28vp 行与 gap，权限、点击和搜索框保持不变。无授权分支只用条件挂载变异验证，未切换设备权限；172/174 不变。
+- 插件 BundleCard 打开钮与 BasicSettingsCards 增加触屏 Down/Up/Cancel 受控 active 底色，保留 hover 优先以及 busy/开关/点击行为；未在真机测卡片按下状态。
+- ArkTS 两文件检查 0 错误，default/tablet 调试构建通过，签名 HAP 设备类型为 2in1/tablet，HSP 单核心一致，phone 未重建。R19/R21、plugin-followup-6、design、button metrics 相关通过。
+- 全量基线 `bf515171` 回放 762 项、22 失败；对照 R157 的 59 失败，39 项转绿，2 项为 R162 等值令牌旧锚点新报错，余 18 项为此前基线剩余。本轮单独验证 `plugin-dark-r21` 与既有 `lite-navigation-r57` 主跑/自检均为 0，未对修改后工作树重跑全量。
+- 仅做必要 QA：QA 平板 HDC `-r` 先 HSP 后 HAP 覆盖，前/后截图转储 filter `[802,887][855,940]`，新包显示 `AddWorkspace enabled at [863,887][916,940]`；设备有可用目录入口，证明已授权布局不变。取证只覆盖该屏；无授权分支只用条件挂载变异验证，未切换权限，未真机测卡片按下态。证据在 `dist/acceptance/20261221-r165/` 的 comparison-r157.json、full-gates.json、header-before.json、header-after.json、header-controls.json、darkresults.txt、finalresults.txt。

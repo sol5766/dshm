@@ -276,8 +276,8 @@ export function judge(t) {
     const basic = slice(s, 'private BasicSettingsCards() {', ['\n  }']) ?? '';
     need(basic.length > 0, 'pane：找不到 private BasicSettingsCards() 区域');
     if (basic.length > 0) {
-      need(basic.includes('Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).lineHeight(20)'),
-        'pane 基础设置卡：标题字号/行高应 Fs.SECONDARY/20');
+      need(basic.includes('Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE)'),
+        'pane 基础设置卡：标题字号/行高应 Fs.SECONDARY/DESKTOP_TYPE_SMALL_LINE');
       need(basic.includes('desktop_surface_label_primary'),
         'pane 基础设置卡：标题色应为 desktop_surface_label_primary');
       need(basic.includes('Text(this.basicSummary(scope)).fontSize(Fs.COMPACT).lineHeight(18)'),
@@ -298,8 +298,19 @@ export function judge(t) {
         'pane 基础设置卡：行高应 64');
       need(basic.includes('Radius.XL'),
         'pane 基础设置卡：行圆角应为 Radius.XL');
-      need(basic.includes('this.rowHoverFill'),
-        'pane 基础设置卡：行 hover 底色应取 this.rowHoverFill');
+      need(basic.includes(".backgroundColor(this.busy ? Color.Transparent :\n              this.pluginCardFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope), 'basic:' + scope))"),
+        'pane 基础设置卡：busy 透明，非 busy 行底色应调用 pluginCardFill(hoveredSettingsCard, settingsBasicCardId(scope), basic scope)');
+      const cardFill = structMethod(s, 'pluginCardFill').replace(/\s+/g, ' ');
+      need(cardFill.length > 0, 'pane 基础设置卡：找不到 pluginCardFill helper');
+      if (cardFill.length > 0) {
+        const hoverAt = cardFill.indexOf('if (this.hoverPointer && hovered === id) { return this.rowHoverFill(hovered, id); }');
+        const pressAt = cardFill.indexOf("if (pressId === this.pressedPluginCard && !this.busy) { return $r('app.color.desktop_surface_active'); }");
+        need(hoverAt >= 0, 'pane 基础设置卡：pluginCardFill 应保留鼠标 hover 优先走 rowHoverFill');
+        need(hoverAt >= 0 && pressAt > hoverAt,
+          'pane 基础设置卡：pluginCardFill 应在 hover 之后仅 touch down 且非 busy 才用 desktop_surface_active');
+        need(cardFill.endsWith('return this.rowHoverFill(hovered, id); }'),
+          'pane 基础设置卡：pluginCardFill 应保留原 rowHoverFill 回退');
+      }
       need(basic.includes('HoverEffect.None'),
         'pane 基础设置卡：行须 HoverEffect.None（关闭系统灰底）');
       need(basic.includes('.enabled(!this.busy)'),
@@ -387,6 +398,9 @@ if (process.argv.includes('--self-test')) {
     ['Schedule 筛选 chip 丢 hover 底', P, (t) => t.replace(
       ".backgroundColor(this.filter === item || this.filterHover === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)",
       ".backgroundColor(this.filter === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)"), /筛选 chip/],
+    ['pane 基础设置卡标题行高回退', PANE, (t) => mutateBasicSettingsCard(t, (b) => b.replace(
+      'Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE)',
+      'Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).lineHeight(20)')), /行高/],
     ['pane 基础设置卡标题色回退', PANE, (t) => mutateBasicSettingsCard(t, (b) => b.replace(
       'desktop_surface_label_primary', 'desktop_surface_label_secondary')), /标题色/],
     ['pane 基础设置卡行间距回退', PANE, (t) => mutateBasicSettingsCard(t, (b) => b.replace(

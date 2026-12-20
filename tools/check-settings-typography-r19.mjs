@@ -158,6 +158,18 @@ export function judge(t) {
         '✗ workspace：搜索态仍直接渲染 32 高字段（旧 header，列表上移 4vp）');
       need(tree.includes(".width('100%').height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })"),
         '✗ workspace：关闭态折叠 header 36 高/左边距 11/右边距 3/margin-top 8 回退');
+      const addRow = [
+        '        if (this.directoryAccessGranted || this.externalDirectoryAvailable()) {',
+        '          Row() {',
+        "            this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),",
+        '              (): void => { this.requestWorkspaceAdd(); })',
+        '          }.width(28).height(28)',
+        '        }',
+      ].join('\n');
+      need(tree.includes(addRow),
+        '✗ workspace：添加 Workspace Row 应仅在 if (this.directoryAccessGranted || this.externalDirectoryAvailable()) 下条件挂载（避免无能力时 Visibility.Hidden 占位）');
+      need(!tree.includes('this.directoryAccessGranted || this.externalDirectoryAvailable() ? Visibility.Visible : Visibility.Hidden'),
+        '✗ workspace：添加 Workspace Row 不应以 Visibility.Hidden 占位替代条件挂载');
     }
   }
 
@@ -193,6 +205,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const nativeText = "Text($r('app.string.desktop_plugin_fields_native'))\n              .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(FontWeight.Medium).maxLines(1)";
     const wrap = "Row() {\n        this.WorkspaceSearchField()\n      }\n      .width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })\n      .alignItems(VerticalAlign.Center)";
     const header = ".width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })\n      .alignItems(VerticalAlign.Center)";
+    const addRow = "        if (this.directoryAccessGranted || this.externalDirectoryAvailable()) {\n          Row() {\n            this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),\n              (): void => { this.requestWorkspaceAdd(); })\n          }.width(28).height(28)\n        }";
     const mutations = [
       ['NavCell 回 12/400', FILES.surface, navOld, '.fontSize(Fs.CAPTION).fontWeight(FontWeight.Normal)', /导航钮文案/],
       ['NavCell 选中加粗', FILES.surface, navOld, '.fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)', /导航钮文案/],
@@ -214,6 +227,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       ['搜索 header 丢垂直居中', FILES.workspace, header, ".width('100%').height(36).margin({ top: 8 }).padding({ left: 4, right: 4 })", /垂直居中/],
       ['搜索 header 丢 R143 左右 4 内缩', FILES.workspace, header,
         ".width('100%').height(36).margin({ top: 8 })\n      .alignItems(VerticalAlign.Center)", /R143|36 高 header/],
+      ['添加 Row 取消能力守卫（无条件挂载）', FILES.workspace, addRow,
+        "          Row() {\n            this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),\n              (): void => { this.requestWorkspaceAdd(); })\n          }.width(28).height(28)", /条件挂载/],
     ];
     let bad = 0;
     for (const [name, file, from, to, expect] of mutations) {

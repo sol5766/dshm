@@ -464,6 +464,7 @@ export struct DesktopPluginsPane {
   @State private bundleCards: DesktopPluginCards = { mine: [], extensions: [], more: [] };
   /** 插件卡片（含右侧开关）整行悬停时的高亮归属：卡片与开关共用一块底色，不再各画各的。 */
   @State private hoveredBundleCard: string = '';
+  @State private pressedPluginCard: string = '';
   /** 二级详情页导航栏的沉浸材质（带透明度的中性 tint，材质只在 Navigation 标题栏里出层）。 */
   private navMaterial?: SystemUiMaterial = undefined;
   @State private sources: DesktopMarketSource[] = [];
@@ -681,6 +682,7 @@ export struct DesktopPluginsPane {
     this.hoveredSettingsCard = '';
     this.hoveredMarketCard = '';
     this.hoveredBundleCard = '';
+    this.pressedPluginCard = '';
     this.retireBundleCardReturn();
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
@@ -3808,6 +3810,7 @@ export struct DesktopPluginsPane {
           }.width('100%')
         }.padding({ top: 8, bottom: 8 }).borderRadius(Radius.XL).layoutWeight(1).key('desktopPluginBundle-' + row.id)
           .id(this.bundleCardId(row.id)).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('bundle:' + row.id, event); })
           // 悬停 / 按压底色由外层卡片统一承担（连右侧开关一起），这里关掉按钮自带的那一层。
           .hoverEffect(HoverEffect.None)
           .onClick((): void => { this.openBundleFromCard(row, group); })
@@ -3835,7 +3838,7 @@ export struct DesktopPluginsPane {
       // 不占布局；用 overlay 描边代替 border，避免未高亮时也内缩 4px；2400ms 内后 1080ms 淡出。
       .overlay(this.HighlightRing(row.id), { align: Alignment.Center })
       // 整行（左侧图标 / 标题 / 右侧开关）共用一块悬停底色：开关不再像浮在外面。
-      .backgroundColor(this.rowHoverFill(this.hoveredBundleCard, row.id))
+      .backgroundColor(this.pluginCardFill(this.hoveredBundleCard, row.id, 'bundle:' + row.id))
       .onHover((hovered: boolean): void => { this.bundleCardHover(row.id, hovered); })
       .hoverEffect(HoverEffect.None)
   }
@@ -4014,6 +4017,26 @@ export struct DesktopPluginsPane {
   private rowHoverFill(current: string, id: string): ResourceColor {
     return this.hoverPointer && current === id ?
       $r('app.color.desktop_surface_hover') : Color.Transparent;
+  }
+
+  private trackPluginCardTouch(id: string, event: TouchEvent): void {
+    if (event.type === TouchType.Down && !this.busy) {
+      this.pressedPluginCard = id;
+      return;
+    }
+    if (this.pressedPluginCard === id && (event.type === TouchType.Up || event.type === TouchType.Cancel)) {
+      this.pressedPluginCard = '';
+    }
+  }
+
+  private pluginCardFill(hovered: string, id: string, pressId: string): ResourceColor {
+    if (this.hoverPointer && hovered === id) {
+      return this.rowHoverFill(hovered, id);
+    }
+    if (pressId === this.pressedPluginCard && !this.busy) {
+      return $r('app.color.desktop_surface_active');
+    }
+    return this.rowHoverFill(hovered, id);
   }
 
   @Builder
@@ -4756,10 +4779,10 @@ export struct DesktopPluginsPane {
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }.width('100%').height(48).alignItems(VerticalAlign.Center)
           }.width('100%').height(64).padding({ top: 8, bottom: 8 }).borderRadius(Radius.XL)
-            // WebUI `.card` / `.cardHead`：行高 64、上下内距 8、圆角 20，无底，仅 hover 出薄纱；
+            // WebUI `.card` / `.cardHead`：行高 64、上下内距 8、圆角 20，默认透明，悬停或按下时铺底；
             // 不设负外边距避免在 Scroll 内被裁；高亮采用 Scroll 可见宽度，左右内距为 0 使图标左缘与页标题列齐平。
             .backgroundColor(this.busy ? Color.Transparent :
-              this.rowHoverFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope)))
+              this.pluginCardFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope), 'basic:' + scope))
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => {
               if (this.busy) {
@@ -4773,6 +4796,7 @@ export struct DesktopPluginsPane {
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText(this.basicTitle(scope)).accessibilityDescription(this.basicSummary(scope)).enabled(!this.busy)
             .onClick((): void => { this.openSettingsDetail(scope); })
+            .onTouch((event: TouchEvent): void => { this.trackPluginCardTouch('basic:' + scope, event); })
         }, (scope: string): string => scope)
       }.width('100%').alignItems(HorizontalAlign.Start)
     }.key('desktopPluginBasicSettings').width('100%').alignItems(HorizontalAlign.Start)

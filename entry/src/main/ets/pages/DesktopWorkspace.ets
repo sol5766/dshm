@@ -14966,11 +14966,12 @@ struct DesktopWorkspace {
           .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText($r('app.string.desktop_dock_view_options')).enabled(this.ready)
           .onHover((hovered: boolean): void => { this.chromeHover('workspaceFilter', hovered); })
           .bindMenu(this.SidebarViewMenu, this.sidebarViewMenuOptions())
-        Row() {
-          this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),
-            (): void => { this.requestWorkspaceAdd(); })
-        }.width(28).height(28).enabled(this.directoryAccessGranted || this.externalDirectoryAvailable())
-          .visibility(this.directoryAccessGranted || this.externalDirectoryAvailable() ? Visibility.Visible : Visibility.Hidden)
+        if (this.directoryAccessGranted || this.externalDirectoryAvailable()) {
+          Row() {
+            this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),
+              (): void => { this.requestWorkspaceAdd(); })
+          }.width(28).height(28)
+        }
       }
       .width('100%').height(36).padding({ left: 11, right: 3 }).margin({ top: 8 })
     }
