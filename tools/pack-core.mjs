@@ -54,6 +54,7 @@ import { patchNativeWebPickers } from './lib/native-web-pickers.mjs';
 import { patchNativePluginFilePick } from './lib/native-plugin-file-pick.mjs';
 import { patchNativePluginSidebarMore } from './lib/native-plugin-sidebar-more.mjs';
 import { patchNativePluginRightGuideServices } from './lib/native-plugin-right-guide-services.mjs';
+import { patchNativePluginRowIdentity } from './lib/native-plugin-row-identity.mjs';
 import { patchNativePluginConversationViews } from './lib/native-plugin-conversation-views.mjs';
 import { patchNativePluginHeroOptions } from './lib/native-plugin-hero-options.mjs';
 import { patchNativePluginComposerDock } from './lib/native-plugin-composer-dock.mjs';
@@ -6490,6 +6491,8 @@ patchNativePluginSidebarMore(STAGE, log);
 /* 真实 Better Sidebar 右栏 guide「更多」：插件管理 openList 与工作区 startSession 两个共享服务的
    作用域内前置交接；只在 mode `right-guide-more` 且伴随插件已见过真实菜单时提前返回。 */
 patchNativePluginRightGuideServices(STAGE, log);
+/* 本机独立管理槽的原版 plugin-manager 行：仅在 mode `plugin-manager-slot` 时标注准确 rowId。 */
+patchNativePluginRowIdentity(STAGE, log);
 patchAccountContactDocument(STAGE);
 ensureRipgrepPlatformPackage();
 patchFsSearchFallback();

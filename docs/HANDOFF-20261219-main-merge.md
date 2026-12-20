@@ -517,3 +517,10 @@
 - 实际修复探针、plugins.item、plugins.detail.actions/badge/section 的 item 和 bundle 以及 plugins.bundle.config 各独立页从列表进入详情的路径。目标卡片和原版标题按钮必须唯一、可用并带 `_cardOpen` 后缀，卡片未到时不消耗点击，点击最多一次。不再用列表摘要充当正文。
 - dist/acceptance/20261220-r132/navigation.json 以离线 Edge 合成 DOM 对照旧版 30b348a3 与当前实现，延迟详情能定位，未触碰开关。
 - Node 10 个正例与 35 个拒绝、插件管理自检 53 项、三产品 debug、单容器与 48 项资源同步通过，核心摘要 af57640e2db937d9，47 项签名通过、7 项未检出。未装机，未执行第三方插件，未覆盖真实远端或行级 row.config 导航。接线 172/174，跳过物理旋转和 PC 发布 Profile。
+
+## R133 组件行配置导航（2026-12-20）
+
+- 原版插件管理器打包只在 plugin-manager-slot 模式额外标明 rowId，保留原 data-plugin-row，普通页面不写额外属性。
+- plugins.row.config 及行详情探针和 actions、badge、section 按包名#行ID 分两层导航，仅唯一可用标题按钮各点一次，不按 entryId 或标题猜。修复探针正文出口。
+- dist/acceptance/20261220-r133/row.json 以离线 Edge 覆盖 10 个场景，延迟样本从 6fa961a3 的缺详情变为准确返回行正文，未点击开关。Node 行级 5 个正例与 45 个拒绝、插件管理自检 53 项通过。
+- 未装机，未执行真实插件，未扩展原生行入口，接线仍为 172/174。跳过物理旋转和 PC 发布 Profile。

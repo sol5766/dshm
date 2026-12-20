@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
+import { nativePluginRowIdentitySource } from './native-plugin-row-identity.mjs';
 
 function sliceFn(source, start) {
   const open = source.indexOf('{', start);
@@ -184,6 +185,52 @@ function addDetail(doc, target, kind) {
   doc.body.children.push(root);
 }
 
+function makeRowCard(entryId, rowId, options = {}) {
+  const openClass = options.unmarked ? 'demo_cardOpen' : 'demo_rowOpen';
+  const open = mk('button', { type: 'button', 'aria-label': '配置 ' + rowId, class: openClass });
+  if (options.disabled) { open.disabled = true; open.attrs.disabled = ''; open.attrs['aria-disabled'] = 'true'; }
+  if (options.openHidden) { open.hidden = true; open.attrs.hidden = ''; }
+  const extra = options.duplicateRow ? [mk('button', { type: 'button', 'aria-label': '配置 ' + rowId, class: openClass })] : [];
+  const switcher = mk('button', { role: 'switch', 'aria-label': '启用开关' });
+  const third = mk('button', { type: 'button', 'aria-label': '第三方按钮' });
+  const inner = mk('div', {}, [open, ...extra]);
+  const outer = mk('div', {}, [switcher, third, inner]);
+  const attrs = {};
+  if (rowId !== null && rowId !== undefined) attrs['data-dshm-plugin-row-id'] = rowId;
+  if (entryId !== null && entryId !== undefined) attrs['data-plugin-row'] = entryId;
+  const row = mk('li', attrs, [outer]);
+  if (options.rowHidden) { row.hidden = true; row.attrs.hidden = ''; }
+  const decoys = () => switcher.clicks + third.clicks + extra.reduce((sum, node) => sum + node.clicks, 0);
+  return { row, open, decoys };
+}
+
+function addPackageDetail(doc, pkg, rowCards) {
+  const rows = mk('div', { 'data-plugin-rows': '' }, rowCards);
+  const root = mk('div', { 'data-plugin-detail': pkg }, [rows]);
+  root.parentElement = doc.body;
+  doc.body.children.push(root);
+  return root;
+}
+
+function addRowDetail(doc, pkg, rowId, kind) {
+  const root = mk('div', { 'data-plugin-row-detail': pkg + '#' + rowId });
+  const outlet = (slot) => mk('div', { 'data-slot': slot }, [
+    mk('div', { 'data-slot-item': '' }, [mk('span', { 'data-real': slot })])
+  ]);
+  if (kind === 'probe') {
+    root.children.push(outlet('plugins.detail.actions'), outlet('plugins.detail.badge'),
+      outlet('plugins.detail.section'), mk('div', { 'data-plugin-config': '' }, [outlet('plugins.row.config')]));
+  } else if (kind === 'plugins.row.config') {
+    root.children.push(mk('div', { 'data-plugin-config': '' }, [outlet('plugins.row.config')]));
+  } else {
+    root.children.push(outlet(kind));
+  }
+  for (const child of root.children) child.parentElement = root;
+  root.parentElement = doc.body;
+  doc.body.children.push(root);
+  return root;
+}
+
 function resultElements(result) {
   return result && Array.isArray(result.elements) ? result.elements : [];
 }
@@ -236,6 +283,100 @@ function checkBlocked(runtime, sandbox, label, slot, target, probe, setup) {
     assert.equal(card.decoys(), 0, `${label}: 开关/第三方按钮不得被点击`);
   }
   assert.equal(state.clicked.size, 0, `${label}: 被阻止的卡片不得消耗点击机会`);
+}
+
+function checkRowCase(runtime, sandbox, slot, target, probe, kind, marks) {
+  const label = `${slot} ${target} probe=${probe}`;
+  const page = makePage();
+  sandbox.document = page.doc;
+  const card = makeCard('data-plugin-package', '@demo/pkg');
+  const row = makeRowCard('entry-foo', 'foo');
+  const state = { slot, target, probe, clicked: new Set() };
+  let result = runtime.locate(state);
+  assert.equal(card.title.clicks + card.decoys() + row.open.clicks + row.decoys(), 0, `${label}: 入口缺失不得点击`);
+  assert.equal(state.clicked.size, 0, `${label}: 入口缺失不得消耗点击机会`);
+  assert.equal(resultElements(result).length, 0, `${label}: 入口缺失不得返回内容`);
+  card.card.parentElement = page.body;
+  page.body.children.push(card.card);
+  result = runtime.locate(state);
+  assert.equal(card.title.clicks, 1, `${label}: 只点唯一标题打开包一次`);
+  assert.equal(card.decoys(), 0, `${label}: 包卡开关/第三方按钮不得被点`);
+  assert.equal(row.open.clicks, 0, `${label}: 包详情未出现不得点行`);
+  assert.equal(row.decoys(), 0, `${label}: 行内开关/第三方按钮不得被点`);
+  assert.equal(result.pending, true, `${label}: 包详情未出现应保持 pending`);
+  result = runtime.locate(state);
+  assert.equal(card.title.clicks, 1, `${label}: 包标题不得重复点击`);
+  assert.equal(row.open.clicks, 0, `${label}: 包详情未出现仍不得点行`);
+  assert.equal(result.pending, true, `${label}: 包详情未出现应继续 pending`);
+  addPackageDetail(page.doc, '@demo/pkg', [row.row]);
+  result = runtime.locate(state);
+  assert.equal(card.title.clicks, 1, `${label}: 包开关后不得再点标题`);
+  assert.equal(row.open.clicks, 1, `${label}: 唯一行只点打开按钮一次`);
+  assert.equal(card.decoys() + row.decoys(), 0, `${label}: 开关/第三方按钮不得被点`);
+  assert.equal(result.pending, true, `${label}: 行详情未出现应保持 pending`);
+  result = runtime.locate(state);
+  assert.equal(row.open.clicks, 1, `${label}: 行详情未出现不得重复点行`);
+  assert.equal(result.pending, true, `${label}: 行详情未出现应继续 pending`);
+  assert.equal(hasMark(resultElements(result), 'summary'), false, `${label}: 摘要绝不能当正文`);
+  addRowDetail(page.doc, '@other/pkg', 'foo', kind);
+  result = runtime.locate(state);
+  assert.equal(row.open.clicks, 1, `${label}: 错包详情不得触发再次点击`);
+  assert.equal(result.pending, true, `${label}: 错包详情不得当目标`);
+  assert.equal(resultElements(result).length, 0, `${label}: 错包详情不得返回内容`);
+  addRowDetail(page.doc, '@demo/pkg', 'foo', kind);
+  result = runtime.locate(state);
+  assert.notEqual(result.pending, true, `${label}: 精准行详情出现后应定位成功`);
+  assert.equal(card.title.clicks, 1, `${label}: 详情出现后不得再点包`);
+  assert.equal(row.open.clicks, 1, `${label}: 详情出现后不得再点行`);
+  assert.equal(card.decoys() + row.decoys(), 0, `${label}: 开关/第三方按钮不得被点`);
+  const elements = resultElements(result);
+  assert.ok(elements.length > 0, `${label}: 应返回实际目标内容`);
+  assert.equal(hasMark(elements, 'summary'), false, `${label}: 不得返回摘要`);
+  for (const mark of marks) assert.ok(hasMark(elements, mark), `${label}: 缺实际目标内容 ${mark}`);
+}
+
+function checkRowBlocked(runtime, sandbox, label, slot, target, probe, build) {
+  const page = makePage();
+  sandbox.document = page.doc;
+  const card = makeCard('data-plugin-package', '@demo/pkg');
+  card.card.parentElement = page.body;
+  page.body.children.push(card.card);
+  const state = { slot, target, probe, clicked: new Set() };
+  runtime.locate(state);
+  const cards = build(page);
+  runtime.locate(state);
+  assert.equal(card.title.clicks, 1, `${label}: 包标题只点一次`);
+  assert.equal(card.decoys(), 0, `${label}: 包卡开关/第三方按钮不得被点`);
+  for (const row of cards) {
+    assert.equal(row.open.clicks, 0, `${label}: 行打开按钮不得被点击`);
+    assert.equal(row.decoys(), 0, `${label}: 行内开关/第三方按钮不得被点击`);
+  }
+}
+
+function checkRowIdentity() {
+  const anchor = '"data-plugin-row":row.entryId??row.rowId,';
+  const fixture = `function rowIdentity(row){return {${anchor}next:1};}`;
+  const patched = nativePluginRowIdentitySource(fixture);
+  assert.ok(patched.includes(anchor), 'row identity: 原 data-plugin-row 锚点必须保留');
+  assert.equal(nativePluginRowIdentitySource(patched), patched, 'row identity: 必须幂等');
+  assert.throws(() => nativePluginRowIdentitySource('const x = 1;'), /anchor missing/);
+  assert.throws(() => nativePluginRowIdentitySource(fixture + fixture), /duplicated/);
+  const sandbox = {};
+  const read = runInNewContext(patched + '\n;rowIdentity', sandbox);
+  const plain = read({ entryId: 'entry-1', rowId: 'foo' });
+  assert.equal(plain['data-plugin-row'], 'entry-1', 'row identity: 原 data-plugin-row 值保留');
+  assert.equal(plain['data-dshm-plugin-row-id'], undefined, 'row identity: 非管理槽不得写 rowId');
+  sandbox.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'settings';
+  const other = read({ entryId: 'entry-1', rowId: 'foo' });
+  assert.equal(other['data-plugin-row'], 'entry-1', 'row identity: 其它 mode 保留原 data-plugin-row');
+  assert.equal(other['data-dshm-plugin-row-id'], undefined, 'row identity: 其它 mode 不得写 rowId');
+  sandbox.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'plugin-manager-slot';
+  const managed = read({ entryId: 'entry-1', rowId: 'foo' });
+  assert.equal(managed['data-plugin-row'], 'entry-1', 'row identity: 管理槽保留原 data-plugin-row');
+  assert.equal(managed['data-dshm-plugin-row-id'], 'foo', 'row identity: 管理槽使用 row.rowId');
+  const fallback = read({ rowId: 'foo' });
+  assert.equal(fallback['data-plugin-row'], 'foo', 'row identity: 缺 entryId 时原回退保留');
+  assert.equal(fallback['data-dshm-plugin-row-id'], 'foo', 'row identity: 管理槽回退仍用 rowId');
 }
 
 export function checkManagerDetailNavigation(client) {
@@ -304,5 +445,72 @@ export function checkManagerDetailNavigation(client) {
       return [a];
     });
   }
-  return { cases: cases.length, blocked: modes.length * 7, opener: true };
+  const rowCases = [
+    ['plugins.row.config', '@demo/pkg#foo', false, 'plugins.row.config', ['plugins.row.config']],
+    ['plugins.detail.actions', 'row:@demo/pkg#foo', false, 'plugins.detail.actions', ['plugins.detail.actions']],
+    ['plugins.detail.badge', 'row:@demo/pkg#foo', false, 'plugins.detail.badge', ['plugins.detail.badge']],
+    ['plugins.detail.section', 'row:@demo/pkg#foo', false, 'plugins.detail.section', ['plugins.detail.section']],
+    ['plugins.detail.actions', 'row:@demo/pkg#foo', true, 'probe',
+      ['plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section', 'plugins.row.config']]
+  ];
+  for (const row of rowCases) checkRowCase(runtime, sandbox, ...row);
+  const rowScenarios = [
+    ['行重复', (page) => {
+      const a = makeRowCard('entry-foo', 'foo'), b = makeRowCard('entry-foo', 'foo');
+      addPackageDetail(page.doc, '@demo/pkg', [a.row, b.row]);
+      return [a, b];
+    }],
+    ['隐藏行', (page) => {
+      const a = makeRowCard('entry-foo', 'foo', { rowHidden: true });
+      addPackageDetail(page.doc, '@demo/pkg', [a.row]);
+      return [a];
+    }],
+    ['隐藏按钮', (page) => {
+      const a = makeRowCard('entry-foo', 'foo', { openHidden: true });
+      addPackageDetail(page.doc, '@demo/pkg', [a.row]);
+      return [a];
+    }],
+    ['禁用按钮', (page) => {
+      const a = makeRowCard('entry-foo', 'foo', { disabled: true });
+      addPackageDetail(page.doc, '@demo/pkg', [a.row]);
+      return [a];
+    }],
+    ['未标记按钮', (page) => {
+      const a = makeRowCard('entry-foo', 'foo', { unmarked: true });
+      addPackageDetail(page.doc, '@demo/pkg', [a.row]);
+      return [a];
+    }],
+    ['无rowId不可猜', (page) => {
+      const a = makeRowCard('foo', null);
+      addPackageDetail(page.doc, '@demo/pkg', [a.row]);
+      return [a];
+    }],
+    ['同entryId错rowId', (page) => {
+      const a = makeRowCard('foo', 'bar');
+      addPackageDetail(page.doc, '@demo/pkg', [a.row]);
+      return [a];
+    }],
+    ['跨包行', (page) => {
+      const a = makeRowCard('entry-foo', 'foo');
+      addPackageDetail(page.doc, '@other/pkg', [a.row]);
+      return [a];
+    }],
+    ['重复包详情', (page) => {
+      const a = makeRowCard('entry-foo', 'foo'), b = makeRowCard('entry-foo', 'foo');
+      addPackageDetail(page.doc, '@demo/pkg', [a.row]);
+      addPackageDetail(page.doc, '@demo/pkg', [b.row]);
+      return [a, b];
+    }]
+  ];
+  for (const [slot, target, probe] of rowCases) {
+    for (const [name, build] of rowScenarios) {
+      checkRowBlocked(runtime, sandbox, `${name} ${slot} ${target} probe=${probe}`,
+        slot, target, probe, build);
+    }
+  }
+  checkRowIdentity();
+  return {
+    cases: cases.length, blocked: modes.length * 7, opener: true,
+    rowCases: rowCases.length, rowBlocked: rowCases.length * rowScenarios.length, rowIdentity: true
+  };
 }
