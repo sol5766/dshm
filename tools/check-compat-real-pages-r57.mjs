@@ -6,13 +6,17 @@
  *   SYNC       compat-ui.js 与 client.js 内嵌块逐字节一致；
  *   PRIVACY    无网络/存储/日志/注入；密码值不读取不序列化；不按插件名分支；
  *   BRIDGE     client.js 仅一处惰性 createCompatUi，并在创建前配置 checkboxAsSwitch 投影；
- *   PROTOCOL   coordinator/protocol 白名单不新增 checkbox/radio，wire checkbox 仍回退；
+ *   PROTOCOL   coordinator/protocol 显式映射 radio，wire checkbox 仍回退（裸 checkbox 禁止）；
  *   HOOKS      dsh-hooks 形状夹具：label 包裹 select 标题干净（不含 option 文案）、label 去重、
  *              单值 checkbox→switch、TextInput/Select/Switch 动作与受控 patch、e2e 协调器 ready；
  *   SIDEBAR    3×Switch + textarea + 装饰 svg（按钮内/aria-hidden）ready；无文本无交互且父节有文本；
  *   SVG-HARD   role=img / title 图表 / 无标签独立 svg 仍硬失败整页回退；
  *   POCKET     role=switch button 邻近标题可读名、密码 input 邻近标题、secret 不泄漏；toggle 动作/更新；
- *   SAFETY     radio / 多选组(fieldset|同名) / mixed / 缺标签 → unsupported 且 e2e 整面回退；
+ *   RADIO      原生 HTML 同名同 form 组（>=2）映射 radio；wire radioGroup 不泄漏 DOM name；
+ *              change true 交 nativeClick、拒绝 change(false)/旧组、保留浏览器互斥；
+ *              相同 name 不同 form、hidden peers、DOM 隔离不误触；
+ *   SAFETY     role=radio/孤立/无名/不完整无标签/跨容器不安全 radio、多选组(fieldset|同名) / mixed / 缺标签
+ *              → unsupported 且 e2e 整面回退；
  *   LABEL      邻近文本 / placeholder / label[for] 回退；选项文本不污染标题；重复标题去除；
  *   LEGACY     独立适配器默认保持 legacy checkbox kind；configureWireProjection 后投影为 switch。
  *
@@ -39,7 +43,7 @@ const SURFACE_ID = 'compat:r57';
 const BEGIN_MARKER = '/* ==== DSHM COMPAT UI BEGIN (byte-identical to ./compat-ui.js; embedded verbatim for single-file module loader) ==== */';
 const END_MARKER = '/* ==== DSHM COMPAT UI END ==== */';
 const ALLOWED_HOST_KINDS = new Set([
-  'section', 'list', 'list-item', 'heading', 'text', 'switch', 'checkbox', 'select',
+  'section', 'list', 'list-item', 'heading', 'text', 'switch', 'radio', 'checkbox', 'select',
   'text-input', 'textarea', 'button', 'link', 'notice', 'loading', 'error', 'unsupported'
 ]);
 
@@ -128,7 +132,7 @@ function makeConnection() {
 }
 
 const CONN_NAMES = ['getArray', 'getBoolean', 'getNumber', 'getString', 'isRecord', 'parseJson', 'getField', 'getRecord'];
-const PROTO_NAMES = ['COMPAT_ACTION_TYPES', 'COMPAT_UI_MAX_ID', 'COMPAT_UI_PROTOCOL_VERSION',
+const PROTO_NAMES = ['COMPAT_ACTION_TYPES', 'COMPAT_UI_MAX_ID', 'COMPAT_UI_PROTOCOL_VERSION', 'COMPAT_UI_MAX_STRING', 'compatRadioGroupIdValid',
   'compatApplyPatch', 'compatFallbackTree', 'compatIdleTree', 'compatMakeAction', 'compatParseAction',
   'compatParsePatch', 'compatParseTree', 'compatSanitizeVisual'];
 const COORD_NAMES = ['DESKTOP_COMPAT_SHADOW_ENABLED', 'DESKTOP_COMPAT_PUSH_METHODS',
@@ -268,7 +272,33 @@ function createFakeEnv() {
         get() { return self.attrs.has('readonly'); },
         set(value) { if (value) self.attrs.set('readonly', ''); else self.attrs.delete('readonly'); }
       });
+      Object.defineProperty(this, 'name', {
+        configurable: true,
+        enumerable: true,
+        get() { return self.attrs.has('name') ? self.attrs.get('name') : ''; },
+        set(value) { self.attrs.set('name', String(value)); }
+      });
+      if (this.tagName === 'INPUT' || this.tagName === 'SELECT' || this.tagName === 'TEXTAREA' ||
+          this.tagName === 'BUTTON' || this.tagName === 'FIELDSET' || this.tagName === 'OUTPUT') {
+        Object.defineProperty(this, 'form', {
+          configurable: true,
+          enumerable: true,
+          get() { return self._formOwner(); }
+        });
+      }
+      if (this.tagName === 'FORM') {
+        Object.defineProperty(this, 'elements', {
+          configurable: true,
+          get() { return self._formControls(); }
+        });
+      }
       if (this.tagName === 'INPUT') {
+        Object.defineProperty(this, 'type', {
+          configurable: true,
+          enumerable: true,
+          get() { return (self.attrs.has('type') ? self.attrs.get('type') : 'text').toLowerCase(); },
+          set(value) { self.attrs.set('type', String(value)); }
+        });
         Object.defineProperty(this, 'checked', {
           configurable: true,
           get() { return self._checked; },
@@ -364,6 +394,148 @@ function createFakeEnv() {
       if (this.tagName === 'OPTION') return this.attrs.has('value') ? this.attrs.get('value') : this._textContent();
       return this._value;
     }
+    _formOwner() {
+      const associated = ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'FIELDSET', 'OUTPUT'];
+      if (!associated.includes(this.tagName)) return null;
+      const formAttr = this.attrs.has('form') ? this.attrs.get('form') : '';
+      if (formAttr.length > 0) {
+        const found = this.ownerDocument && typeof this.ownerDocument.getElementById === 'function'
+          ? this.ownerDocument.getElementById(formAttr) : null;
+        return found !== null && found !== undefined && found.tagName === 'FORM' ? found : null;
+      }
+      let current = this.parentElement;
+      let depth = 0;
+      while (current !== null && current !== undefined && depth < 128) {
+        if (current.tagName === 'FORM') return current;
+        current = current.parentElement;
+        depth += 1;
+      }
+      return null;
+    }
+    _formControls() {
+      const associated = ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'FIELDSET', 'OUTPUT'];
+      const out = [];
+      const stack = [this];
+      let guard = 0;
+      while (stack.length > 0 && guard < 2048) {
+        const node = stack.pop();
+        guard += 1;
+        if (node !== this && node.nodeType === 1 && associated.includes(node.tagName) &&
+            typeof node._formOwner === 'function' && node._formOwner() === this) {
+          out.push(node);
+        }
+        for (let i = node.childNodes.length - 1; i >= 0; i -= 1) {
+          if (node.childNodes[i].nodeType === 1) stack.push(node.childNodes[i]);
+        }
+      }
+      return out;
+    }
+    _radioPeers() {
+      if (this.tagName !== 'INPUT' || (this.getAttribute('type') || '').toLowerCase() !== 'radio') return [];
+      const name = this.getAttribute('name') || '';
+      if (name.length === 0) return [this];
+      const treeRootOf = (node) => {
+        let current = node;
+        let depth = 0;
+        while (current !== null && current !== undefined && current.parentElement !== null &&
+          current.parentElement !== undefined && depth < 256) {
+          current = current.parentElement;
+          depth += 1;
+        }
+        return current;
+      };
+      const myRoot = treeRootOf(this);
+      const myForm = typeof this._formOwner === 'function' ? this._formOwner() : null;
+      const out = [];
+      const doc = this.ownerDocument;
+      const start = doc && doc.documentElement ? doc.documentElement : myRoot;
+      const stack = [start];
+      let guard = 0;
+      while (stack.length > 0 && guard < 2048) {
+        const node = stack.pop();
+        guard += 1;
+        if (node === null || node === undefined || node.nodeType !== 1) continue;
+        if (node.tagName === 'INPUT' && (node.getAttribute('type') || '').toLowerCase() === 'radio' &&
+            (node.getAttribute('name') || '') === name && treeRootOf(node) === myRoot &&
+            (typeof node._formOwner === 'function' ? node._formOwner() : null) === myForm) {
+          out.push(node);
+        }
+        for (let i = node.childNodes.length - 1; i >= 0; i -= 1) {
+          if (node.childNodes[i].nodeType === 1) stack.push(node.childNodes[i]);
+        }
+      }
+      if (!out.includes(this)) out.push(this);
+      return out;
+    }
+    _matchesSelector(selector) {
+      const parts = String(selector).split(',');
+      for (const rawPart of parts) {
+        const part = rawPart.trim();
+        if (part.length === 0) continue;
+        if (part === '*') return true;
+        if (part.indexOf('>') >= 0) continue;
+        const attrs = [];
+        const attrRe = /\[\s*([^\s=\]]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\s*\]/g;
+        let match;
+        while ((match = attrRe.exec(part)) !== null) {
+          const value = match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] :
+            (match[4] !== undefined ? match[4].trim() : null));
+          attrs.push({ name: match[1].toLowerCase(), value });
+        }
+        const tagPart = part.replace(/\[[^\]]*\]/g, '').trim().toLowerCase();
+        if (tagPart.length > 0 && tagPart !== '*' && tagPart !== this.tagName.toLowerCase()) continue;
+        let ok = true;
+        for (const attr of attrs) {
+          const attrValue = this.getAttribute(attr.name);
+          if (attrValue === null) { ok = false; break; }
+          if (attr.value !== null && attrValue !== attr.value) { ok = false; break; }
+        }
+        if (ok) return true;
+      }
+      return false;
+    }
+    matches(selector) { return this._matchesSelector(selector); }
+    closest(selector) {
+      let current = this;
+      let depth = 0;
+      while (current !== null && current !== undefined && current.nodeType === 1 && depth < 128) {
+        if (typeof current._matchesSelector === 'function' && current._matchesSelector(selector)) return current;
+        current = current.parentElement;
+        depth += 1;
+      }
+      return null;
+    }
+    querySelectorAll(selector) {
+      const out = [];
+      const stack = [];
+      for (let i = this.childNodes.length - 1; i >= 0; i -= 1) {
+        if (this.childNodes[i].nodeType === 1) stack.push(this.childNodes[i]);
+      }
+      let guard = 0;
+      while (stack.length > 0 && guard < 2048) {
+        const node = stack.pop();
+        guard += 1;
+        if (node._matchesSelector(selector)) out.push(node);
+        for (let i = node.childNodes.length - 1; i >= 0; i -= 1) {
+          if (node.childNodes[i].nodeType === 1) stack.push(node.childNodes[i]);
+        }
+      }
+      return out;
+    }
+    querySelector(selector) {
+      const all = this.querySelectorAll(selector);
+      return all.length > 0 ? all[0] : null;
+    }
+    getRootNode() {
+      let current = this;
+      let depth = 0;
+      while (current.parentElement !== null && current.parentElement !== undefined && depth < 256) {
+        current = current.parentElement;
+        depth += 1;
+      }
+      if (current === this.ownerDocument.documentElement) return this.ownerDocument;
+      return current;
+    }
     getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
     setAttribute(name, value) {
       this.attrs.set(name, String(value));
@@ -447,6 +619,22 @@ function createFakeEnv() {
         this.dispatchEvent(new FakeMouseEvent('click', { bubbles: true, cancelable: true }));
         return;
       }
+      if (tag === 'INPUT' && type === 'radio') {
+        if (!this.disabled && this._checked !== true) {
+          for (const peer of this._radioPeers()) {
+            if (peer !== this) {
+              peer._checked = false;
+              peer.attrs.delete('checked');
+            }
+          }
+          this._checked = true;
+          this.attrs.set('checked', '');
+          this.dispatchEvent(new FakeInputEvent('input', { bubbles: true }));
+          this.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+        }
+        this.dispatchEvent(new FakeMouseEvent('click', { bubbles: true, cancelable: true }));
+        return;
+      }
       this.dispatchEvent(new FakeMouseEvent('click', { bubbles: true, cancelable: true }));
     }
   }
@@ -471,9 +659,17 @@ function createFakeEnv() {
     defaultView: null,
     querySelector(selector) {
       if (selector === '[data-dshm-native-surface-root]') return rootRef;
-      return null;
+      const all = this.querySelectorAll(selector);
+      return all.length > 0 ? all[0] : null;
     },
-    querySelectorAll() { return []; },
+    querySelectorAll(selector) {
+      if (!document.documentElement) return [];
+      return document.documentElement.querySelectorAll(selector);
+    },
+    get forms() {
+      if (!document.documentElement) return [];
+      return document.documentElement.querySelectorAll('form');
+    },
     getElementById(id) {
       const stack = [document.documentElement];
       let guard = 0;
@@ -612,7 +808,13 @@ function createFakeEnv() {
     win, document, pushed, pushedRaw, events, counters, styleTargets, el,
     setRoot(root) {
       if (!root.attrs.has('data-dshm-native-surface-root')) root.attrs.set('data-dshm-native-surface-root', '');
-      document.body.appendChild(root);
+      if (root.parentElement === null || root.parentElement === undefined) {
+        document.body.appendChild(root);
+      } else if (!document.body.contains(root)) {
+        let top = root;
+        while (top.parentElement !== null && top.parentElement !== undefined) top = top.parentElement;
+        document.body.appendChild(top);
+      }
       rootRef = root;
       return root;
     },
@@ -747,11 +949,19 @@ function judgeStatic(src, problems) {
   const pairsMatch = /const COMPAT_KIND_PAIRS: string\[\] = \[([\s\S]*?)\];/.exec(coordinator);
   if (pairsMatch === null) {
     fail('[PROTOCOL]', 'coordinator 缺少 COMPAT_KIND_PAIRS');
-  } else if (pairsMatch[1].includes("'checkbox'") || pairsMatch[1].includes("'radio'")) {
-    fail('[PROTOCOL]', 'COMPAT_KIND_PAIRS 不得新增 checkbox/radio 白名单');
+  } else {
+    if (pairsMatch[1].includes("'checkbox'")) {
+      fail('[PROTOCOL]', 'COMPAT_KIND_PAIRS 不得新增 checkbox 白名单');
+    }
+    if (!/'radio'\s*,\s*'radio'/.test(pairsMatch[1])) {
+      fail('[PROTOCOL]', "COMPAT_KIND_PAIRS 必须显式映射 'radio' → 'radio'");
+    }
   }
   if (!/function compatWireKind\(rawKind: string\): string \{[\s\S]*?return 'unsupported';\s*\}/.test(coordinator)) {
     fail('[PROTOCOL]', 'compatWireKind 必须保留未知 kind → unsupported 兜底');
+  }
+  if (!/else if \(kind === 'radio'\)[\s\S]*?getString\(raw, 'radioGroup'\)[\s\S]*?getBoolean\(raw, 'checked'\)/.test(coordinator)) {
+    fail('[PROTOCOL]', 'coordinator radio 分支必须读取 radioGroup 与 boolean checked');
   }
   if (!/export const COMPAT_UI_PROTOCOL_VERSION: number = 1;/.test(protocol)) {
     fail('[PROTOCOL]', 'CompatUI 协议版本必须保持 1');
@@ -760,8 +970,15 @@ function judgeStatic(src, problems) {
     fail('[PROTOCOL]', 'ArkTS switch 控件映射缺失');
   }
   const mappingBlock = /export const COMPAT_KIND_MAPPING: CompatKindMapping\[\] = \[([\s\S]*?)\];/.exec(protocol);
-  if (mappingBlock !== null && (mappingBlock[1].includes("kind: 'checkbox'") || mappingBlock[1].includes("kind: 'radio'"))) {
-    fail('[PROTOCOL]', 'COMPAT_KIND_MAPPING 不得新增 checkbox/radio');
+  if (mappingBlock === null) {
+    fail('[PROTOCOL]', '缺少 COMPAT_KIND_MAPPING');
+  } else {
+    if (mappingBlock[1].includes("kind: 'checkbox'")) {
+      fail('[PROTOCOL]', 'COMPAT_KIND_MAPPING 不得新增 checkbox');
+    }
+    if (!/kind:\s*'radio'\s*,\s*control:\s*CompatControl\.Radio\s*,\s*arkui:\s*'Radio'/.test(mappingBlock[1])) {
+      fail('[PROTOCOL]', "COMPAT_KIND_MAPPING 必须映射 radio → CompatControl.Radio/Radio");
+    }
   }
 }
 
@@ -1218,13 +1435,81 @@ function testSafetyFixture(compatSrc, core, problems) {
     }
   }
 
-  runCase('radio', (env) => env.el('div', {}, [
-    env.el('fieldset', {}, [
-      env.el('legend', {}, ['套餐']),
-      env.el('label', {}, [env.el('input', { type: 'radio', name: 'plan', value: 'a', checked: true }, []), '基础']),
-      env.el('label', {}, [env.el('input', { type: 'radio', name: 'plan', value: 'b' }, []), '专业'])
-    ]), ...makeFillers(env, 20)
-  ]), 'radio', '[RADIO]');
+  function runRadioFallback(name, build, tag, options = {}) {
+    const env = createFakeEnv();
+    const root = build(env);
+    const { meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    const pattern = options.reason || /radio/;
+    if (meta.status === 'unsupported') {
+      if (!pattern.test(meta.reason || '') && meta.reason !== 'unsupported-ratio') {
+        fail(tag, `${name} 整页回退原因应含 radio，实际 ${meta.status}/${meta.reason}`);
+      }
+      return;
+    }
+    if (meta.status !== 'ready') {
+      fail(tag, `${name} 应为 ready（单节点 unsupported）或整页 unsupported，实际 ${meta.status}/${meta.reason}`);
+      return;
+    }
+    const nodes = treeMessage.nodes || [];
+    const bad = nodes.filter((node) => node.kind === 'unsupported' && pattern.test(node.reason || ''));
+    if (bad.length === 0) {
+      fail(tag, `${name} 缺少 radio 类 unsupported（got ${nodes.filter((node) => node.kind === 'unsupported').map((node) => node.reason).join(',') || 'none'}）`);
+    }
+    if (options.exactReason && !nodes.some((node) => node.kind === 'unsupported' && node.reason === options.exactReason)) {
+      fail(tag, `${name} 缺少 unsupported reason=${options.exactReason}`);
+    }
+    const accepted = acceptProjectedTree(core, treeMessage);
+    if (accepted.out.mirrored !== false || accepted.out.tree.status !== 'unsupported') {
+      fail('[FALLBACK]', `${name} 端到端应整面回退（mirrored=${accepted.out.mirrored} status=${accepted.out.tree.status}）`);
+    }
+  }
+
+  const radioInput = (env, attrs) => env.el('input', { type: 'radio', ...attrs }, []);
+  const radioRow = (env, attrs, text) => env.el('label', {}, [radioInput(env, attrs), text]);
+
+  runRadioFallback('radio-role-custom', (env) => env.el('div', {}, [
+    env.el('div', { role: 'radio', 'aria-checked': 'false', 'aria-label': '自定义选择' }, [env.el('span', {}, ['A'])]),
+    ...makeFillers(env, 20)
+  ]), '[RADIO]', { exactReason: 'radio' });
+
+  runRadioFallback('radio-isolated-form', (env) => env.el('div', {}, [
+    env.el('form', {}, [radioRow(env, { name: 'plan', value: 'a' }, '孤立选项')]),
+    ...makeFillers(env, 20)
+  ]), '[RADIO]');
+
+  runRadioFallback('radio-unnamed', (env) => env.el('div', {}, [
+    env.el('form', {}, [
+      radioRow(env, { value: 'a' }, '匿名 A'),
+      radioRow(env, { value: 'b' }, '匿名 B')
+    ]),
+    ...makeFillers(env, 20)
+  ]), '[RADIO]');
+
+  runRadioFallback('radio-incomplete-unlabeled-member', (env) => env.el('div', {}, [
+    env.el('form', {}, [
+      radioRow(env, { name: 'plan', value: 'a' }, '有标签'),
+      env.el('div', {}, [radioInput(env, { name: 'plan', value: 'b' })])
+    ]),
+    ...makeFillers(env, 20)
+  ]), '[RADIO]', { reason: /radio|missing-label/ });
+
+  runRadioFallback('radio-cross-form-attr', (env) => env.el('div', {}, [
+    env.el('form', { id: 'first-form' }, [
+      radioRow(env, { name: 'plan', value: 'a' }, '表单一'),
+      radioRow(env, { name: 'plan', value: 'b', form: 'second-form' }, '表单二')
+    ]),
+    env.el('form', { id: 'second-form' }, []),
+    ...makeFillers(env, 20)
+  ]), '[RADIO]');
+
+  runRadioFallback('radio-mixed-custom-peer', (env) => env.el('div', {}, [
+    env.el('form', {}, [
+      radioRow(env, { name: 'plan', value: 'a', checked: true }, '原生 A'),
+      radioRow(env, { name: 'plan', value: 'b' }, '原生 B'),
+      env.el('div', { role: 'radio', 'aria-checked': 'false', 'aria-label': '自定义 C' }, [])
+    ]),
+    ...makeFillers(env, 20)
+  ]), '[RADIO]');
 
   runCase('checkbox-group-name', (env) => env.el('div', {}, [
     env.el('label', {}, [env.el('input', { type: 'checkbox', name: 'color', value: 'r' }, []), '红']),
@@ -1290,6 +1575,290 @@ function testSafetyFixture(compatSrc, core, problems) {
       if (!byLabel(treeMessage.nodes, '同意条款', 'switch')) fail('[LABEL]', 'label[for] 未得到 switch 名称');
       if (!byLabel(treeMessage.nodes, '搜索插件', 'text-input')) fail('[LABEL]', 'placeholder 未作为可读名回退');
     }
+  }
+}
+
+// ───────────────────────────── 原生 HTML 命名 radio 组 ─────────────────────────────
+
+function testRadioGroups(compatSrc, core, problems) {
+  const fail = (tag, msg) => problems.push(`${tag} ${msg}`);
+  const moduleApi = loadCompatModule(compatSrc);
+  const DOM_NAME = 'plan-secret-7f3a';
+
+  function expectRadioFallback(meta, treeMessage, tag, name, pattern) {
+    const re = pattern || /radio/;
+    if (meta.status === 'unsupported') {
+      if (!re.test(meta.reason || '') && meta.reason !== 'unsupported-ratio') {
+        fail(tag, `${name} 整页回退原因应含 radio，实际 ${meta.reason}`);
+      }
+      return;
+    }
+    if (meta.status !== 'ready' || !treeMessage) {
+      fail(tag, `${name} 应 ready（单节点 unsupported）或整页 unsupported，实际 ${meta.status}/${meta.reason}`);
+      return;
+    }
+    const nodes = treeMessage.nodes || [];
+    if (nodes.some((node) => node.kind === 'radio')) fail(tag, `${name} 不安全 radio 不得映射为 kind=radio`);
+    if (!nodes.some((node) => node.kind === 'unsupported' && re.test(node.reason || ''))) {
+      fail(tag, `${name} 缺少 radio 类 unsupported（got ${nodes.filter((node) => node.kind === 'unsupported').map((node) => node.reason).join(',') || 'none'}）`);
+    }
+    const accepted = acceptProjectedTree(core, treeMessage);
+    if (accepted.out.mirrored !== false || accepted.out.tree.status !== 'unsupported') {
+      fail('[FALLBACK]', `${name} 端到端应整面回退（mirrored=${accepted.out.mirrored} status=${accepted.out.tree.status}）`);
+    }
+  }
+
+  // 好路：原版 HTML form/name/checked 语义，仅由假 harness 承载，不依赖任何第三方插件。
+  {
+    const env = createFakeEnv();
+    const { el } = env;
+    const basicInput = el('input', { type: 'radio', name: DOM_NAME, value: 'basic', checked: true }, []);
+    const proInput = el('input', { type: 'radio', name: DOM_NAME, value: 'pro' }, []);
+    const form = el('form', {}, [
+      el('h3', {}, ['套餐偏好']),
+      el('label', {}, [basicInput, '基础']),
+      el('label', {}, [proInput, '专业'])
+    ]);
+    const root = el('div', {}, [el('button', { type: 'button' }, ['保存']), form]);
+    const { ui, meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    if (meta.status !== 'ready' || !treeMessage) {
+      fail('[RADIO-WIRE]', `原生命名组应 ready，实际 ${meta.status}/${meta.reason}`);
+      ui.dispose();
+      return;
+    }
+    const nodes = treeMessage.nodes;
+    const basic = byLabel(nodes, '基础', 'radio');
+    const pro = byLabel(nodes, '专业', 'radio');
+    if (!basic || !pro) fail('[RADIO-WIRE]', '原生 radio 组未映射为 kind=radio 或 label 丢失');
+    else {
+      if (basic.checked !== true || pro.checked !== false) fail('[RADIO-WIRE]', 'wire checked 必须为 boolean 且反映 DOM');
+      if (typeof basic.radioGroup !== 'string' || !/^rg-[a-z0-9]{1,12}$/.test(basic.radioGroup)) {
+        fail('[RADIO-WIRE]', `wire radioGroup 非法: ${basic.radioGroup}`);
+      }
+      if (basic.radioGroup !== pro.radioGroup) fail('[RADIO-WIRE]', '同组 radio 必须共享 radioGroup');
+      if (Object.prototype.hasOwnProperty.call(basic, 'name') || Object.prototype.hasOwnProperty.call(pro, 'name')) {
+        fail('[RADIO-PRIVACY]', 'wire radio 不得携带 name 字段');
+      }
+      if (String(basic.radioGroup).includes(DOM_NAME)) fail('[RADIO-PRIVACY]', 'radioGroup 不得包含 DOM name');
+    }
+    if (nodes.some((node) => node.kind === 'unsupported')) fail('[RADIO-WIRE]', '合法原生 radio 组不应出现 unsupported');
+    if (env.pushedRaw.join('\n').includes(DOM_NAME)) fail('[RADIO-PRIVACY]', 'DOM name 进入 wire 推送');
+
+    const accepted = acceptProjectedTree(core, treeMessage);
+    if (!accepted.out.mirrored || accepted.out.tree.status !== 'ready') {
+      fail('[RADIO-WIRE]', `coordinator 拒绝合法 radio 树（code=${accepted.out.code} status=${accepted.out.tree.status}）`);
+    } else {
+      const wb = accepted.out.tree.nodes.find((node) => node.label === '基础');
+      const wp = accepted.out.tree.nodes.find((node) => node.label === '专业');
+      if (!wb || !wp || wb.kind !== 'radio' || wp.kind !== 'radio') fail('[RADIO-WIRE]', 'ArkTS 未映射 radio');
+      else {
+        const gb = wb.group !== undefined ? wb.group : wb.radioGroup;
+        const gp = wp.group !== undefined ? wp.group : wp.radioGroup;
+        if (gb === undefined || gb !== gp || gb !== basic.radioGroup) fail('[RADIO-WIRE]', 'ArkTS radio group 未传递');
+        if (wb.value !== true || wp.value !== false) fail('[RADIO-WIRE]', 'ArkTS radio value 初值异常');
+      }
+    }
+
+    if (basic && pro) {
+      env.resetEvents();
+      let result = ui.dispatch({ nodeId: basic.id, type: 'change', value: false, seq: 1 });
+      if (result.accepted) fail('[RADIO-ACTION]', 'radio change(false) 不应接受');
+      if (env.events.length > 0 || basicInput.checked !== true || proInput.checked !== false) {
+        fail('[RADIO-ACTION]', 'change(false) 产生误触或改动 checked');
+      }
+      env.resetEvents();
+      result = ui.dispatch({ nodeId: pro.id, type: 'change', value: true, seq: 2 });
+      if (!result.accepted) fail('[RADIO-ACTION]', `radio change(true) 未被接受: ${result.reason}`);
+      if (proInput.checked !== true || basicInput.checked !== false) {
+        fail('[RADIO-ACTION]', 'change(true) 未走 nativeClick/浏览器组互斥');
+      }
+      const types = env.events.map((event) => event.type);
+      if (!types.includes('click') || !types.includes('change') || !types.includes('input')) {
+        fail('[RADIO-ACTION]', `change(true) 未交给 nativeClick: ${types.join(',')}`);
+      }
+      env.flush();
+      const patch = env.pushed.at(-1);
+      if (!patch || (patch.type !== 'patch' && patch.type !== 'tree')) {
+        fail('[RADIO-ACTION]', 'radio 动作后未推送更新');
+      } else {
+        const latest = latestNodes(env.pushed);
+        const lb = latest.find((node) => node.id === basic.id);
+        const lp = latest.find((node) => node.id === pro.id);
+        if (!lb || lb.checked !== false || !lp || lp.checked !== true) {
+          fail('[RADIO-ACTION]', 'radio 更新后组内 checked 互斥状态异常');
+        }
+        const fed = patch.type === 'patch'
+          ? acceptProjectedPatch(core, accepted.co, accepted.gen, patch)
+          : acceptProjectedTree(core, patch);
+        if (!fed.ok || !fed.mirrored) {
+          fail('[RADIO-ACTION]', 'coordinator 拒绝 radio 更新');
+        } else {
+          const fb = fed.tree.nodes.find((node) => node.id === basic.id);
+          const fp = fed.tree.nodes.find((node) => node.id === pro.id);
+          if (!fb || !fp || fb.value !== false || fp.value !== true) {
+            fail('[RADIO-ACTION]', 'coordinator radio value 未更新');
+          }
+        }
+      }
+      env.resetEvents();
+      result = ui.dispatch({ nodeId: pro.id, type: 'change', value: false, seq: 3 });
+      if (result.accepted) fail('[RADIO-ACTION]', '已选 radio change(false) 不应接受');
+      if (env.events.length > 0 || proInput.checked !== true || basicInput.checked !== false) {
+        fail('[RADIO-ACTION]', '已选 radio change(false) 产生误触');
+      }
+    }
+    ui.dispose();
+  }
+
+  // 相同 name 不同 form、hidden peers 与互斥隔离。
+  {
+    const env = createFakeEnv();
+    const { el } = env;
+    const sharedName = 'shared-plan-8b2c';
+    const a1 = el('input', { type: 'radio', name: sharedName, value: 'a1', checked: true }, []);
+    const a2 = el('input', { type: 'radio', name: sharedName, value: 'a2' }, []);
+    const b1 = el('input', { type: 'radio', name: sharedName, value: 'b1', checked: true }, []);
+    const b2 = el('input', { type: 'radio', name: sharedName, value: 'b2' }, []);
+    const formA = el('form', {}, [
+      el('label', {}, [a1, '甲一']), el('label', {}, [a2, '甲二'])
+    ]);
+    const formB = el('form', {}, [
+      el('label', {}, [b1, '乙一']), el('label', {}, [b2, '乙二'])
+    ]);
+    const root = el('div', {}, [formA, formB]);
+    const { ui, meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    if (meta.status !== 'ready' || !treeMessage) {
+      fail('[RADIO-GROUP]', `同 name 不同 form 两组应 ready，实际 ${meta.status}/${meta.reason}`);
+    } else {
+      const ra1 = byLabel(treeMessage.nodes, '甲一', 'radio');
+      const ra2 = byLabel(treeMessage.nodes, '甲二', 'radio');
+      const rb1 = byLabel(treeMessage.nodes, '乙一', 'radio');
+      const rb2 = byLabel(treeMessage.nodes, '乙二', 'radio');
+      if (!ra1 || !ra2 || !rb1 || !rb2) fail('[RADIO-GROUP]', '不同 form 四个 radio 未全部映射');
+      else {
+        if (!/^rg-[a-z0-9]{1,12}$/.test(String(ra1.radioGroup)) || !/^rg-[a-z0-9]{1,12}$/.test(String(rb1.radioGroup))) {
+          fail('[RADIO-GROUP]', 'radioGroup 格式非法');
+        }
+        if (ra1.radioGroup === rb1.radioGroup) fail('[RADIO-GROUP]', '相同 name 不同 form 不得共享 radioGroup');
+        if (ra1.radioGroup !== ra2.radioGroup || rb1.radioGroup !== rb2.radioGroup) fail('[RADIO-GROUP]', '同 form 组内 radioGroup 不一致');
+        if (env.pushedRaw.join('\n').includes(sharedName)) fail('[RADIO-PRIVACY]', '共享 name 泄漏到推送');
+        const accepted = acceptProjectedTree(core, treeMessage);
+        if (!accepted.out.mirrored || accepted.out.tree.status !== 'ready') {
+          fail('[RADIO-GROUP]', 'coordinator 拒绝双 form radio 树');
+        }
+        env.resetEvents();
+        const moved = ui.dispatch({ nodeId: ra2.id, type: 'change', value: true, seq: 21 });
+        if (!moved.accepted) fail('[RADIO-GROUP]', `form A radio change(true) 未接受: ${moved.reason}`);
+        if (a2.checked !== true || a1.checked !== false) fail('[RADIO-GROUP]', 'form A 浏览器互斥未生效');
+        if (b1.checked !== true || b2.checked !== false) fail('[RADIO-GROUP]', 'form A 互斥误伤 form B');
+        const eventTargets = env.events.filter((event) => event.type === 'change').map((event) => event.target);
+        if (eventTargets.length !== 1 || eventTargets[0] !== a2) fail('[RADIO-GROUP]', 'form B 收到误触 change 事件');
+      }
+    }
+    ui.dispose();
+  }
+
+  // hidden peers：同组隐藏成员使组不完整，不得只映射可见子集，必须整页回退且不泄漏 DOM name。
+  {
+    const env = createFakeEnv();
+    const { el } = env;
+    const visible = el('input', { type: 'radio', name: DOM_NAME, value: 'visible', checked: true }, []);
+    const hiddenPeer = el('input', { type: 'radio', name: DOM_NAME, value: 'backup', hidden: true, 'aria-label': '隐藏选项' }, []);
+    const root = el('div', {}, [
+      el('form', {}, [el('label', {}, [visible, '可见选项']), hiddenPeer])
+    ]);
+    const { ui, meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    expectRadioFallback(meta, treeMessage, '[RADIO-GROUP]', 'hidden peer', /radio/);
+    if (env.pushedRaw.join('\n').includes(DOM_NAME)) fail('[RADIO-PRIVACY]', 'hidden peer DOM name 泄漏');
+    ui.dispose();
+  }
+
+  // DOM 隔离：组外（未纳入当前 root）的同 form 同 name radio 不得参与组证明，页面回退而非错误接管。
+  {
+    const env = createFakeEnv();
+    const { el } = env;
+    const outerName = 'outer-secret-4d1e';
+    const innerInput = el('input', { type: 'radio', name: outerName, value: 'inner', checked: true }, []);
+    const innerRoot = el('div', {}, [
+      el('h3', {}, ['根内设置']),
+      el('label', {}, [innerInput, '根内选项'])
+    ]);
+    const decoyInput = el('input', { type: 'radio', name: outerName, value: 'outer' }, []);
+    const outerForm = el('form', {}, [
+      innerRoot,
+      el('div', {}, [el('label', {}, [decoyInput, '根外选项'])])
+    ]);
+    env.document.body.appendChild(outerForm);
+    const root = innerRoot;
+    const { ui, meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    expectRadioFallback(meta, treeMessage, '[RADIO-GROUP]', 'root 外同 form 同 name peer', /radio/);
+    if (env.pushedRaw.join('\n').includes('根外选项')) fail('[RADIO-GROUP]', 'root 外节点进入推送');
+    ui.dispose();
+  }
+
+  // 旧组拒绝与失败不误触：DOM 改变所属 form 后、刷新前，旧 nodeId 动作必须拒绝且不原生 click。
+  {
+    const env = createFakeEnv();
+    const { el } = env;
+    const r1 = el('input', { type: 'radio', name: 'bound-plan-9c0d', value: 'one', checked: true }, []);
+    const r2 = el('input', { type: 'radio', name: 'bound-plan-9c0d', value: 'two' }, []);
+    const l1 = el('label', {}, [r1, '旧一']);
+    const l2 = el('label', {}, [r2, '旧二']);
+    const formA = el('form', {}, [l1, l2]);
+    const formB = el('form', {}, []);
+    const root = el('div', {}, [formA, formB]);
+    const { ui, meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    if (meta.status !== 'ready' || !treeMessage) {
+      fail('[RADIO-GROUP]', `旧组夹具应 ready，实际 ${meta.status}/${meta.reason}`);
+    } else {
+      const n1 = byLabel(treeMessage.nodes, '旧一', 'radio');
+      const n2 = byLabel(treeMessage.nodes, '旧二', 'radio');
+      if (!n1 || !n2) fail('[RADIO-GROUP]', '旧组夹具 radio 未映射');
+      else {
+        formA.removeChild(l2);
+        formB.appendChild(l2);
+        env.resetEvents();
+        const stale2 = ui.dispatch({ nodeId: n2.id, type: 'change', value: true, seq: 31 });
+        if (stale2.accepted) fail('[RADIO-GROUP]', '移动表单后的旧组 action 不应接受');
+        if (env.events.length > 0 || r2.checked || !r1.checked) fail('[RADIO-GROUP]', '旧组 action 产生误触');
+        env.resetEvents();
+        const stale1 = ui.dispatch({ nodeId: n1.id, type: 'change', value: true, seq: 32 });
+        if (stale1.accepted) fail('[RADIO-GROUP]', '组不完整后的旧组 action 不应接受');
+        if (env.events.length > 0 || r2.checked || !r1.checked) fail('[RADIO-GROUP]', '不完整旧组 action 产生误触');
+        env.fireMutation();
+        env.flush();
+        env.resetEvents();
+        const late = ui.dispatch({ nodeId: n2.id, type: 'change', value: true, seq: 33 });
+        if (late.accepted) fail('[RADIO-GROUP]', '刷新后的旧 nodeId action 不应接受');
+        if (env.events.length > 0 || r2.checked || !r1.checked) fail('[RADIO-GROUP]', '刷新后旧 action 产生误触');
+      }
+    }
+    ui.dispose();
+  }
+
+  // disabled radio 即使 change(true) 也不得原生 click。
+  {
+    const env = createFakeEnv();
+    const { el } = env;
+    const enabled = el('input', { type: 'radio', name: 'locked-plan-2e4f', value: 'on', checked: true }, []);
+    const disabled = el('input', { type: 'radio', name: 'locked-plan-2e4f', value: 'off', disabled: true }, []);
+    const root = el('div', {}, [
+      el('form', {}, [el('label', {}, [enabled, '可用选项']), el('label', {}, [disabled, '禁用选项'])])
+    ]);
+    const { ui, meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    if (meta.status !== 'ready' || !treeMessage) {
+      fail('[RADIO-ACTION]', `禁用 radio 夹具应 ready，实际 ${meta.status}/${meta.reason}`);
+    } else {
+      const disabledNode = byLabel(treeMessage.nodes, '禁用选项', 'radio');
+      if (!disabledNode) fail('[RADIO-ACTION]', '禁用 radio 未映射');
+      else {
+        env.resetEvents();
+        const result = ui.dispatch({ nodeId: disabledNode.id, type: 'change', value: true, seq: 41 });
+        if (result.accepted || result.reason !== 'disabled') fail('[RADIO-ACTION]', `禁用 radio change(true) 应拒绝 disabled，实际 ${result.accepted}/${result.reason}`);
+        if (env.events.length > 0 || disabled.checked || !enabled.checked) fail('[RADIO-ACTION]', '禁用 radio 产生误触');
+      }
+    }
+    ui.dispose();
   }
 }
 
@@ -1891,6 +2460,7 @@ function validate(src) {
     testSidebarFixture(src.compatUi, core, problems);
     testPocketFixture(src.compatUi, core, problems);
     testSafetyFixture(src.compatUi, core, problems);
+    testRadioGroups(src.compatUi, core, problems);
     testPrivacyAndProjection(src.compatUi, core, problems);
   } catch (err) {
     problems.push('[RUNTIME] harness throw: ' + (err && err.stack ? err.stack : String(err)));
@@ -1904,9 +2474,9 @@ const SELF_TEST_ARMS = [
   ...[
     ['visibility-old-details-only', 'if (isHiddenElement(current, computedStyle)) return true;', ''],
     ['visibility-ignore-inherited', 'isHiddenElement(current, computedStyle)', 'isHiddenElement(el, computedStyle)'],
-    ['visibility-computed-off', 'hiddenForAction(el, state.root, state.computedVisibility ? computedStyleFn : null)',
+    ['visibility-computed-off', 'hiddenForAction(el, state.root, actionComputedStyle)',
       'hiddenForAction(el, state.root, null)'],
-    ['visibility-computed-forced', 'hiddenForAction(el, state.root, state.computedVisibility ? computedStyleFn : null)',
+    ['visibility-computed-forced', 'hiddenForAction(el, state.root, actionComputedStyle)',
       'hiddenForAction(el, state.root, computedStyleFn)'],
     ['visibility-closed-details', "parent && tagOf(parent) === 'details' && !detailsOpen(parent) &&", 'false &&'],
     ['visibility-drop-summary', "tagOf(current) !== 'summary'", 'true']
@@ -1985,10 +2555,9 @@ const SELF_TEST_ARMS = [
   ['checkbox-not-projected', '[CHECKBOX]', (s) => {
     s.compatUi = s.compatUi.replace("return { kind: 'switch' };\n\t\t\t}", "return { kind: 'unsupported', reason: 'checkbox' };\n\t\t\t}");
   }],
-  ['radio-mismapped', '[RADIO]', (s) => {
-    s.compatUi = s.compatUi.replace(
-      "if (type === 'radio' || role === 'radio' || (Array.isArray(info.flags) && info.flags.indexOf('radio') >= 0)) {\n\t\t\t\t\treturn { kind: 'unsupported', reason: 'radio' };\n\t\t\t\t}",
-      '');
+  ['radio-mismapped', '[RADIO-WIRE]', (s) => {
+    s.compatUi = s.compatUi.replace('isRadio ? projectRadio(el) : projectCheckbox(el, info)',
+      'projectCheckbox(el, info)');
   }],
   ['group-mismapped', '[GROUP]', (s) => {
     s.compatUi = s.compatUi.replace(

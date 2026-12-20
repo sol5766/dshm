@@ -309,6 +309,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return attrOf(el, 'aria-disabled') === 'true';
 	}
 
+	function isRadioDisabled(el) {
+		return isDisabled(el) || (typeof el.matches === 'function' && el.matches(':disabled'));
+	}
+
 	function detailsOpen(el) {
 		return el.open === true || attrOf(el, 'open') !== null;
 	}
@@ -810,6 +814,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const type = inputTypeOf(el);
 			if (type === 'hidden') return { skip: true };
 			if (type === 'file') return { kind: 'unsupported', hard: true, reason: 'file-input' };
+			if (projectRange && (type === 'radio' || roleRaw === 'radio')) return { kind: 'checkbox', flags: ['radio'] };
 			if (roleRaw === 'switch') return { kind: 'switch' };
 			if (type === 'checkbox') return { kind: 'checkbox' };
 			if (type === 'radio') return { kind: 'checkbox', flags: ['radio'] };
@@ -824,6 +829,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			return { kind: 'unsupported', reason: 'input-type' };
 		}
+		if (projectRange && roleRaw === 'radio') return { kind: 'checkbox', flags: ['radio'] };
 		if (tag === 'textarea') return { kind: 'textarea' };
 		if (tag === 'details' && !roleRaw && attrOf(el, 'contenteditable') === null) {
 			const summary = childElements(el)[0];
@@ -953,7 +959,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		if (kind === 'button' || kind === 'link' || kind === 'heading' || kind === 'text') {
 			return clipText(el.textContent);
 		}
-		if (kind === 'switch' || kind === 'checkbox') {
+		if (kind === 'switch' || kind === 'checkbox' || kind === 'radio') {
 			const near = nearbyLabelOf(el);
 			if (near.length > 0) return near;
 			const tag = tagOf(el);
@@ -1291,6 +1297,11 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (isReadOnly(el)) node.readOnly = true;
 				if (isRequired(el)) node.required = true;
 				if (isInvalid(el)) node.invalid = true;
+			} else if (kind === 'radio') {
+				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, 'radio');
+				node.checked = typeof el.checked === 'boolean' ? el.checked : false;
+				node.radioGroup = kindInfo.radioGroup;
+				if (kindInfo.radioRequired === true) node.required = true;
 			} else if (kind === 'switch' || kind === 'checkbox') {
 				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
 				node.checked = checkedOf(el) === true;
@@ -1302,7 +1313,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 
 			if (label.length > 0) node.label = label;
 			if (text.length > 0 && node.text === undefined) node.text = text;
-			if (INTERACTIVE.has(kind)) node.disabled = isDisabled(el) === true;
+			if (kind === 'radio') node.disabled = isRadioDisabled(el);
+			else if (INTERACTIVE.has(kind)) node.disabled = isDisabled(el);
 			if (state.nativeLayout && kindInfo.placeholderOnly) node.visual = { placeholderOnly: true, stack: true };
 
 			const description = resolveDescription(docRef, el);
@@ -1332,6 +1344,287 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			return node;
 		}
 
+		const RADIO_ARIA_BLOCKED = Object.freeze([
+			'aria-checked', 'aria-pressed', 'aria-selected', 'aria-expanded',
+			'aria-activedescendant', 'aria-controls', 'aria-owns',
+			'aria-multiselectable', 'aria-orientation', 'aria-valuenow',
+			'aria-valuemin', 'aria-valuemax', 'aria-valuetext'
+		]);
+
+		function hasRadioAriaOverride(el) {
+			for (let i = 0; i < RADIO_ARIA_BLOCKED.length; i += 1) {
+				if (attrOf(el, RADIO_ARIA_BLOCKED[i]) !== null) return true;
+			}
+			return false;
+		}
+
+		function radioFormPath(form) {
+			const parts = [];
+			let current = form;
+			let guard = 0;
+			while (current !== null && current !== undefined && guard <= 64) {
+				const parent = current.parentElement;
+				if (parent === null || parent === undefined) return null;
+				const siblings = childElements(parent);
+				let index = -1;
+				for (let i = 0; i < siblings.length; i += 1) {
+					if (siblings[i] === current) { index = i; break; }
+				}
+				if (index < 0) return null;
+				parts.push(index.toString(36));
+				if (doc !== null && doc !== undefined && parent === doc.documentElement) return parts.reverse().join('.');
+				current = parent;
+				guard += 1;
+			}
+			return null;
+		}
+
+		const radioFormKeys = new WeakMap();
+		let nextRadioFormKey = 0;
+		function radioFormIdentity(form) {
+			const existing = radioFormKeys.get(form);
+			if (existing !== undefined) return existing;
+			let basis = 'anon';
+			const formId = attrOf(form, 'id');
+			if (formId !== null && formId.length > 0) basis = 'id:' + formId;
+			else {
+				const formName = attrOf(form, 'name');
+				if (formName !== null && formName.length > 0) basis = 'name:' + formName;
+			}
+			nextRadioFormKey += 1;
+			const identity = basis + '#' + nextRadioFormKey.toString(36);
+			radioFormKeys.set(form, identity);
+			return identity;
+		}
+
+		function radioFormScope(el) {
+			let hasProperty = false;
+			let form = null;
+			try {
+				hasProperty = el.form !== undefined;
+				if (hasProperty) form = el.form;
+			} catch (error) {
+				return null;
+			}
+			if (!hasProperty) {
+				const formAttr = attrOf(el, 'form');
+				if (formAttr !== null && formAttr.length > 0) {
+					if (doc !== null && doc !== undefined && typeof doc.getElementById === 'function') {
+						try {
+							const found = doc.getElementById(formAttr);
+							if (found !== null && found !== undefined && tagOf(found) === 'form') form = found;
+						} catch (error) { form = null; }
+					}
+				} else {
+					let current = el.parentElement;
+					let depth = 0;
+					while (current !== null && current !== undefined && depth < 64) {
+						if (tagOf(current) === 'form') { form = current; break; }
+						current = current.parentElement;
+						depth += 1;
+					}
+				}
+			}
+			if (form === null || form === undefined) return { form: null, scopeKey: 'doc' };
+			if (typeof form !== 'object' || tagOf(form) !== 'form') return null;
+			const formDoc = form.ownerDocument;
+			if (formDoc !== undefined && formDoc !== null && formDoc !== doc) return null;
+			if (typeof form.isConnected === 'boolean' && form.isConnected !== true) return null;
+			const path = radioFormPath(form);
+			if (path === null) return null;
+			return { form, scopeKey: 'form:' + radioFormIdentity(form) };
+		}
+
+		function radioGroupIdOf(scopeKey, name) {
+			const key = 'dshm-radio|' + scopeKey + '|' + name;
+			const first = hash32(key).toString(36);
+			const second = hash32(key + '|dshm-radio-group').toString(36);
+			return ('rg-' + first + second).slice(0, 15);
+		}
+
+		function radioElementInRoot(el, root) {
+			if (el === null || el === undefined || root === null || root === undefined) return false;
+			if (el === root) return true;
+			if (typeof root.contains === 'function') {
+				try { return root.contains(el) === true; } catch (error) { return false; }
+			}
+			let current = el.parentElement;
+			let depth = 0;
+			while (current !== null && current !== undefined && depth <= 64) {
+				if (current === root) return true;
+				current = current.parentElement;
+				depth += 1;
+			}
+			return false;
+		}
+
+		function isStandardRadioElement(el) {
+			if (tagOf(el) !== 'input') return false;
+			if (inputTypeOf(el) !== 'radio') return false;
+			const rawType = attrOf(el, 'type');
+			if (rawType === null || rawType.trim().toLowerCase() !== 'radio') return false;
+			if (el.type !== undefined) {
+				if (typeof el.type !== 'string' || el.type.toLowerCase() !== 'radio') return false;
+			}
+			if (attrOf(el, 'role') !== null) return false;
+			if (hasRadioAriaOverride(el)) return false;
+			if (typeof el.checked !== 'boolean') return false;
+			const ownerDoc = el.ownerDocument;
+			if (ownerDoc !== undefined && ownerDoc !== null && ownerDoc !== doc) return false;
+			if (ownerDoc !== undefined && ownerDoc !== null) {
+				const view = ownerDoc.defaultView;
+				if (view !== undefined && view !== null && view !== win) return false;
+			}
+			if (typeof el.isConnected === 'boolean' && el.isConnected !== true) return false;
+			const rawName = attrOf(el, 'name');
+			if (rawName === null || rawName.length === 0) return false;
+			if (typeof el.name === 'string' && el.name !== rawName) return false;
+			return true;
+		}
+
+		function buildRadioGroupInfo(root, computedStyle) {
+			const result = { complete: true, byElement: new Map(), groups: new Map() };
+			if (root === null || root === undefined || doc === null || doc === undefined) {
+				result.complete = false;
+				return result;
+			}
+			let scanRoot = null;
+			try { scanRoot = doc.documentElement; } catch (error) { scanRoot = null; }
+			if (scanRoot === null || scanRoot === undefined) {
+				result.complete = false;
+				return result;
+			}
+			const entries = [];
+			const customRadioNames = new Set();
+			const uncertainRadioNames = new Set();
+			const stack = [{ node: scanRoot, depth: 0 }];
+			let guard = 0;
+			let truncated = false;
+			while (stack.length > 0) {
+				if (guard >= 2048) { truncated = true; break; }
+				const item = stack.pop();
+				guard += 1;
+				if (item.depth > 48) { truncated = true; continue; }
+				const node = item.node;
+				if (node !== null && node !== undefined) {
+					const tag = tagOf(node);
+					const roleAttr = attrOf(node, 'role');
+					const roleRaw = roleAttr === null ? '' : roleAttr.trim().toLowerCase();
+					const roleHasRadio = roleRaw.length > 0 && roleRaw.split(/\s+/).indexOf('radio') >= 0;
+					if (tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'button' || roleHasRadio) {
+						const rawNameAttr = attrOf(node, 'name');
+						const rawName = rawNameAttr === null ? '' : rawNameAttr;
+						const type = tag === 'input' ? inputTypeOf(node) : '';
+						const isNativeRadio = tag === 'input' && type === 'radio';
+						const isRadioLike = isNativeRadio || roleHasRadio;
+						entries.push({ el: node, name: rawName, scope: null, standard: false, isNativeRadio, isRadioLike });
+						if (!isNativeRadio && roleHasRadio && rawName.length > 0) customRadioNames.add(rawName);
+					}
+				}
+				const children = childElements(node);
+				for (let i = children.length - 1; i >= 0; i -= 1) stack.push({ node: children[i], depth: item.depth + 1 });
+			}
+			if (truncated) {
+				result.complete = false;
+				return result;
+			}
+			const buckets = new Map();
+			for (let i = 0; i < entries.length; i += 1) {
+				const entry = entries[i];
+				entry.standard = isStandardRadioElement(entry.el);
+				entry.scope = radioFormScope(entry.el);
+				if (entry.name.length === 0) continue;
+				if (entry.scope === null) {
+					if (entry.isRadioLike) uncertainRadioNames.add(entry.name);
+					continue;
+				}
+				const key = entry.scope.scopeKey + '\u0000' + entry.name;
+				let bucket = buckets.get(key);
+				if (bucket === undefined) {
+					bucket = { name: entry.name, scopeKey: entry.scope.scopeKey, entries: [] };
+					buckets.set(key, bucket);
+				}
+				bucket.entries.push(entry);
+			}
+			const candidates = [];
+			for (const bucket of buckets.values()) {
+				let hasNativeRadio = false;
+				for (let i = 0; i < bucket.entries.length; i += 1) {
+					if (bucket.entries[i].isNativeRadio) { hasNativeRadio = true; break; }
+				}
+				if (!hasNativeRadio) {
+					for (let i = 0; i < bucket.entries.length; i += 1) {
+						const entry = bucket.entries[i];
+						if (entry.isRadioLike) result.byElement.set(entry.el, { valid: false });
+					}
+					continue;
+				}
+				let valid = true;
+				let checkedCount = 0;
+				let required = false;
+				const members = [];
+				const labels = new Map();
+				if (customRadioNames.has(bucket.name) || uncertainRadioNames.has(bucket.name)) valid = false;
+				for (let i = 0; i < bucket.entries.length; i += 1) {
+					const entry = bucket.entries[i];
+					const el = entry.el;
+					if (!entry.standard || entry.scope === null) { valid = false; continue; }
+					if (!radioElementInRoot(el, root)) { valid = false; continue; }
+					if (hiddenForAction(el, root, computedStyle)) { valid = false; continue; }
+					if (typeof el.checked !== 'boolean') { valid = false; continue; }
+					if (el.checked === true) checkedCount += 1;
+					if (isRequired(el) === true) required = true;
+					const label = resolveLabel(doc, el, 'radio');
+					if (label.length === 0) { valid = false; continue; }
+					labels.set(el, label);
+					members.push(el);
+				}
+				if (checkedCount > 1) valid = false;
+				if (members.length < 2) valid = false;
+				if (bucket.entries.length !== members.length) valid = false;
+				candidates.push({
+					id: radioGroupIdOf(bucket.scopeKey, bucket.name),
+					valid,
+					members,
+					labels,
+					required,
+					entries: bucket.entries
+				});
+			}
+			for (let i = 0; i < candidates.length; i += 1) {
+				const candidate = candidates[i];
+				const group = {
+					id: candidate.id,
+					valid: candidate.valid === true,
+					members: candidate.members,
+					required: candidate.required === true
+				};
+				if (group.valid) {
+					if (result.groups.has(group.id)) {
+						const previous = result.groups.get(group.id);
+						previous.valid = false;
+						group.valid = false;
+					} else {
+						result.groups.set(group.id, group);
+					}
+				}
+				for (let j = 0; j < candidate.entries.length; j += 1) {
+					const entry = candidate.entries[j];
+					if (!entry.isRadioLike) continue;
+					if (group.valid) {
+						result.byElement.set(entry.el, {
+							valid: true,
+							group,
+							label: candidate.labels.get(entry.el) || ''
+						});
+					} else {
+						result.byElement.set(entry.el, { valid: false });
+					}
+				}
+			}
+			return result;
+		}
+
 		function extractTree(root, options) {
 			const includeBounds = options.includeBounds === true;
 			const includeLayout = options.includeLayout === true;
@@ -1339,12 +1632,17 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			// 有界单次扫描缓存。复用可见性检查的样式，不请求布局坐标或监听样式变化。
 			const styles = options.nativeLayout === true && options.wireProjection && useComputed ? new WeakMap() : null;
 			const growingRows = styles ? new Set() : null;
-			const computedStyle = !styles ? (useComputed ? computedStyleFn : null) : el => {
-				if (!styles.has(el)) styles.set(el, computedStyleFn(el));
-				return styles.get(el);
+			const scanStyleCache = useComputed ? new WeakMap() : null;
+			const computedStyle = !useComputed ? null : el => {
+				if (scanStyleCache.has(el)) return scanStyleCache.get(el);
+				const value = computedStyleFn(el);
+				scanStyleCache.set(el, value);
+				if (styles) styles.set(el, value);
+				return value;
 			};
 			const projectionOn = options.wireProjection === true;
 			let checkboxGroupCache = null;
+			let radioGroupCache = null;
 
 			function isCheckboxCandidate(node) {
 				const tag = tagOf(node);
@@ -1460,6 +1758,22 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					return { kind: 'unsupported', reason: 'checkbox-group' };
 				}
 				return { kind: 'switch' };
+			}
+
+			function projectRadio(el) {
+				if (radioGroupCache === null) radioGroupCache = buildRadioGroupInfo(root, computedStyle);
+				const info = radioGroupCache;
+				if (info === null || info.complete !== true) return { kind: 'unsupported', reason: 'radio' };
+				const entry = info.byElement.get(el);
+				if (entry === undefined || entry.valid !== true || entry.group === undefined || entry.group.valid !== true) {
+					return { kind: 'unsupported', reason: 'radio' };
+				}
+				return {
+					kind: 'radio',
+					radioGroup: entry.group.id,
+					resolvedLabel: entry.label,
+					radioRequired: entry.group.required === true
+				};
 			}
 
 			function labelFlattenPlan(el) {
@@ -1723,12 +2037,14 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				}
 				let effective = info;
 				if (projectionOn && info.kind === 'checkbox') {
-					const mapped = projectCheckbox(el, info);
+					const isRadio = (Array.isArray(info.flags) && info.flags.indexOf('radio') >= 0) ||
+						(tagOf(el) === 'input' && inputTypeOf(el) === 'radio') || roleOf(el) === 'radio';
+					const mapped = isRadio ? projectRadio(el) : projectCheckbox(el, info);
 					if (mapped.kind === 'unsupported') {
 						emit('unsupported', el, { kind: 'unsupported', reason: mapped.reason }, parentId, parentPath, counters, depth, '');
 						return;
 					}
-					effective = { kind: mapped.kind };
+					effective = mapped;
 				} else if (projectionOn && info.kind === 'switch') {
 					if ((el !== null && el !== undefined && el.indeterminate === true) || attrOf(el, 'aria-checked') === 'mixed') {
 						emit('unsupported', el, { kind: 'unsupported', reason: 'checkbox-mixed' }, parentId, parentPath, counters, depth, '');
@@ -1827,12 +2143,36 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const upserts = [];
 			const removedIds = [];
 			if (!firstTree) {
+				const changedIds = new Set();
 				for (let i = 0; i < result.nodes.length; i += 1) {
 					const node = result.nodes[i];
-					if (state.canonicalById.get(node.id) !== nextCanonical.get(node.id)) upserts.push(node);
+					if (state.canonicalById.get(node.id) !== nextCanonical.get(node.id)) changedIds.add(node.id);
+				}
+				const previousRadioGroups = new Map();
+				for (let i = 0; i < state.nodes.length; i += 1) {
+					const previous = state.nodes[i];
+					if (previous.kind === 'radio' && typeof previous.radioGroup === 'string' && previous.radioGroup.length > 0) {
+						previousRadioGroups.set(previous.id, previous.radioGroup);
+					}
+				}
+				const dirtyRadioGroups = new Set();
+				for (let i = 0; i < result.nodes.length; i += 1) {
+					const node = result.nodes[i];
+					if (node.kind !== 'radio' || typeof node.radioGroup !== 'string' || node.radioGroup.length === 0) continue;
+					if (changedIds.has(node.id) || !state.canonicalById.has(node.id)) dirtyRadioGroups.add(node.radioGroup);
 				}
 				for (const id of state.canonicalById.keys()) {
-					if (!nextCanonical.has(id)) removedIds.push(id);
+					if (!nextCanonical.has(id)) {
+						removedIds.push(id);
+						const previousGroup = previousRadioGroups.get(id);
+						if (previousGroup !== undefined) dirtyRadioGroups.add(previousGroup);
+					}
+				}
+				for (let i = 0; i < result.nodes.length; i += 1) {
+					const node = result.nodes[i];
+					if (changedIds.has(node.id) || (node.kind === 'radio' && dirtyRadioGroups.has(node.radioGroup))) {
+						upserts.push(node);
+					}
 				}
 			}
 			// A v1 patch replaces in place and appends new rows. Send an ordered tree
@@ -2321,6 +2661,33 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			});
 		}
 
+		function revalidateRadioAction(el, nodeId, computedStyle) {
+			let snapshotNode = null;
+			for (let i = 0; i < state.nodes.length; i += 1) {
+				if (state.nodes[i].id === nodeId) { snapshotNode = state.nodes[i]; break; }
+			}
+			if (snapshotNode === null || snapshotNode.kind !== 'radio' || typeof snapshotNode.radioGroup !== 'string') return null;
+			const fresh = buildRadioGroupInfo(state.root, computedStyle);
+			if (fresh.complete !== true) return null;
+			const entry = fresh.byElement.get(el);
+			if (entry === undefined || entry.valid !== true || entry.group === undefined || entry.group.valid !== true) return null;
+			if (entry.group.id !== snapshotNode.radioGroup) return null;
+			const snapshotMembers = [];
+			for (let i = 0; i < state.nodes.length; i += 1) {
+				const node = state.nodes[i];
+				if (node.kind === 'radio' && node.radioGroup === snapshotNode.radioGroup) {
+					const member = state.nodeElements.get(node.id);
+					if (member === null || member === undefined) return null;
+					snapshotMembers.push(member);
+				}
+			}
+			if (snapshotMembers.length !== entry.group.members.length) return null;
+			for (let i = 0; i < entry.group.members.length; i += 1) {
+				if (snapshotMembers.indexOf(entry.group.members[i]) < 0) return null;
+			}
+			return entry;
+		}
+
 		function dispatchAction(action, editTicket) {
 			const seq = parseActionSeq(action !== null && typeof action === 'object' ? action.seq : 0);
 			const editTicketValue = typeof editTicket === 'number' && Number.isSafeInteger(editTicket) && editTicket > 0 ? editTicket : 0;
@@ -2338,21 +2705,32 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const frameError = topFrameError();
 			if (frameError.length > 0) return rejectAction(seq, frameError);
 			if (typeof loc.origin !== 'string' || loc.origin !== state.origin) return rejectAction(seq, 'origin-changed');
+			const actionStyleCache = new WeakMap();
+			const actionComputedStyle = state.computedVisibility && computedStyleFn !== null
+				? target => {
+					if (actionStyleCache.has(target)) return actionStyleCache.get(target);
+					const value = computedStyleFn(target);
+					actionStyleCache.set(target, value);
+					return value;
+				}
+				: null;
 			const el = state.nodeElements.get(nodeId);
 			if (el === null || el === undefined) return rejectAction(seq, 'stale-node');
-			if (!elementSameOrigin(el) || hiddenForAction(el, state.root, state.computedVisibility ? computedStyleFn : null)) return rejectAction(seq, 'stale-node');
+			if (!elementSameOrigin(el) || hiddenForAction(el, state.root, actionComputedStyle)) return rejectAction(seq, 'stale-node');
 			const kind = state.nodeKinds.get(nodeId) || '';
 			if (kind === 'unsupported' || kind === '') return rejectAction(seq, 'unsupported-node');
 			// DOM 属性可能在上次快照与本次动作之间改变。
 			if (kind === 'select' && isMultipleSelect(el)) return rejectAction(seq, 'multiple-select');
-			if (INTERACTIVE.has(kind) && isDisabled(el)) return rejectAction(seq, 'disabled');
+			if (kind === 'radio' ? isRadioDisabled(el) : (INTERACTIVE.has(kind) && isDisabled(el))) {
+				return rejectAction(seq, 'disabled');
+			}
 			if ((type === 'click' || type === 'toggle') && kind !== 'button' && kind !== 'link' && kind !== 'switch' && kind !== 'checkbox') {
 				return rejectAction(seq, 'action-kind-mismatch');
 			}
 			if (type === 'toggle' && kind !== 'switch' && kind !== 'checkbox') return rejectAction(seq, 'action-kind-mismatch');
 			if (type === 'select' && kind !== 'select') return rejectAction(seq, 'action-kind-mismatch');
 			if ((type === 'input' || type === 'change') && kind !== 'slider' && kind !== 'text-input' && kind !== 'textarea' && kind !== 'select' &&
-				!(type === 'change' && (kind === 'switch' || kind === 'checkbox'))) {
+				!(type === 'change' && (kind === 'switch' || kind === 'checkbox' || kind === 'radio'))) {
 				return rejectAction(seq, 'action-kind-mismatch');
 			}
 			if ((type === 'focus' || type === 'blur') && !FOCUSABLE_KINDS.has(kind)) return rejectAction(seq, 'action-kind-mismatch');
@@ -2366,6 +2744,17 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			if (type === 'click' || type === 'toggle') {
 				if (tagOf(el) === 'a' && isUnsafeHref(attrOf(el, 'href'))) reason = 'unsafe-link';
 				else accepted = nativeClick(el);
+			} else if (type === 'change' && kind === 'radio') {
+				if (action.value !== true) {
+					reason = 'invalid-value';
+				} else {
+					const radioEntry = revalidateRadioAction(el, nodeId, actionComputedStyle);
+					if (radioEntry === null) return rejectAction(seq, 'radio-group-changed');
+					const current = el.checked;
+					if (typeof current !== 'boolean') return rejectAction(seq, 'radio-group-changed');
+					accepted = current || (nativeClick(el) && el.checked === true);
+					if (!accepted) reason = 'radio-not-selected';
+				}
 			} else if (type === 'change' && (kind === 'switch' || kind === 'checkbox')) {
 				if (typeof action.value === 'boolean') {
 					const current = checkedOf(el) === true;

@@ -792,3 +792,10 @@
 - 平板实测通过 Shift+Tab 聚焦合成会话 pane 1 页签，Ctrl+W 关闭后折回单栏；首次尝试未回焦，改为提交后从 `@State` 读布局再捕获，复验 pane 0 活动引导页签 focused=true（仅原生页签按钮焦点，原会话/草稿未操作、零发送）。证据：`dist/acceptance/20261221-r174/focus-before-retest.json`、`focus-after-retest.json`。
 - 原版插件页签菜单 gate 覆盖会话/折叠/非 dock/迟到页签/无有效 pane，主跑与自测通过，未做第三方真机。
 - ArkTS 与原生右坞门禁、两端调试构建通过，QA tablet 覆盖安装。
+
+## R175 标准 HTML 命名单选组 ArkUI Radio（2026-12-21）
+
+- 兼容镜像新增标准 HTML 命名单选组 ArkUI Radio：同 form 同名成组，同组权威 checked 且互斥，不完整或 custom ARIA 保留原版。仅 change(true) 重验目标组；禁用 fieldset、已移除或状态被 DOM 拒绝时拒绝提交，ArkUI 拒绝交还原版避免假选中。
+- 真实 Edge Chromium 两同名表单隔离通过，input/change/click 各 1；隐藏、禁用、过期与 ARIA 回退通过。R51/R54/R57 相关定向门禁、ArkTS 5 文件零错误、单核心重打与校验通过。
+- phone、tablet、2in1 调试构建通过，三份 HSP 所带核心校验和一致。tablet QA 覆盖安装并冷启，原生工作台与现有会话正常。未测试真机单选、物理旋转及 PC 发布 Profile。证据在 dist/acceptance/20261221-r175 的 browser-radio.log、r57-final-self.log 和 tablet-smoke.json。
+- 全量回放 762 项，初始 20 项失败。修正此前未跟随右坞改动的 R25 两处门禁，主跑与自检复验通过。余 18 项与 R170 基线退出码一致。证据见 compare-r170-final.json。

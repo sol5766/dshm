@@ -122,8 +122,8 @@ function validate(input) {
   // ── 4. 会话面：零第三方不挂 conversation 整页宿主 + 原生兜底不回退 ─────────────
   need(pane.includes("@Prop @Watch('pluginCompatibleChanged') pluginCompatible: boolean = false;"),
     'pane：缺少 pluginCompatible 门禁 prop（含 watch，翻假撤回 / 翻真恢复）');
-  need(pane.includes('@Prop pageVisible: boolean = true;'),
-    'pane：缺少 pageVisible prop（整域探针可见性门控）');
+  need(pane.includes("@Prop @Watch('composerPluginVisibilityChanged') pageVisible: boolean = true;"),
+    'pane：缺少 pageVisible prop（含可见性 watch，整域探针可见性门控）');
   const trajectory = slice(pane, 'private trajectoryPluginAvailable(): boolean {', '\n  }', 'trajectory');
   need(trajectory.includes('return this.pluginCompatible && this.showTrajectory && this.sessionId.length > 0 &&') &&
     trajectory.includes("(this.snapshot?.sessionId ?? '') === this.sessionId") &&
@@ -138,11 +138,13 @@ function validate(input) {
     'pane：conversation-header 整域探针必须受门禁');
   need((pane.match(/pageVisible: this\.pageVisible, pluginEpoch: this\.pluginEpoch,/g) ?? []).length === 2,
     'pane：header / body 两块整域面都要接 pageVisible 与 pluginEpoch（启停立即重探）');
-  need(pane.includes('if (this.inputOverlaySurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&\n' +
+  need(pane.includes('if (this.inputOverlaySurfaceMounted && (!this.embedded || this.pageVisible) && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&\n' +
     '        this.composerControlsVisible() && !this.pluginToolsOpen && this.pluginCompatible) {'),
-    'pane：透明 input-overlay 整页宿主必须受门禁');
-  need(pane.includes('this.composerControlsVisible() && !this.showTrajectory && !this.embedded && !this.pluginToolsOpen &&\n        this.pluginCompatible) {'),
-    'pane：composer-seats 整页宿主必须受门禁');
+    'pane：透明 input-overlay 整页宿主必须受门禁（含嵌入面可见性）');
+  need(pane.includes('if (this.composerSeatSurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&\n' +
+    '        this.composerControlsVisible() && !this.showTrajectory && (!this.embedded || this.pageVisible) && !this.pluginToolsOpen &&\n' +
+    '        this.pluginCompatible) {'),
+    'pane：composer-seats 整页宿主必须受门禁（含嵌入面可见性）');
   need(pane.includes('if (this.pluginCompatible && this.showsHeroFrameSurface()) {'),
     'pane：新会话 hero-frame 整页宿主必须受门禁');
   const triggerBlock = slice(pane, "if (this.palette === 'reference' && this.referenceToken !== undefined && this.sessionId.length > 0 &&",
@@ -270,6 +272,26 @@ if (process.argv.includes('--self-test')) {
   expectRed('无插件轨迹页不挂载透明面', (m) => {
     m.pane = replaceOnce(m.pane, 'return this.pluginCompatible && this.showTrajectory &&', 'return this.showTrajectory &&');
   }, /轨迹视图需要第三方插件/);
+  expectRed('缺少 pageVisible prop 可见性门控', (m) => {
+    m.pane = replaceOnce(m.pane,
+      "@Prop @Watch('composerPluginVisibilityChanged') pageVisible: boolean = true;",
+      '');
+  }, /pageVisible prop/);
+  expectRed('旧零第三方仍挂（透明 input-overlay 不受门禁）', (m) => {
+    m.pane = replaceOnce(m.pane,
+      'if (this.inputOverlaySurfaceMounted && (!this.embedded || this.pageVisible) && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&\n' +
+      '        this.composerControlsVisible() && !this.pluginToolsOpen && this.pluginCompatible) {',
+      'if (this.inputOverlaySurfaceMounted && (!this.embedded || this.pageVisible) && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&\n' +
+      '        this.composerControlsVisible() && !this.pluginToolsOpen) {');
+  }, /input-overlay/);
+  expectRed('旧零第三方仍挂（composer-seats 不受门禁）', (m) => {
+    m.pane = replaceOnce(m.pane,
+      'if (this.composerSeatSurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&\n' +
+      '        this.composerControlsVisible() && !this.showTrajectory && (!this.embedded || this.pageVisible) && !this.pluginToolsOpen &&\n' +
+      '        this.pluginCompatible) {',
+      'if (this.composerSeatSurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&\n' +
+      '        this.composerControlsVisible() && !this.showTrajectory && (!this.embedded || this.pageVisible) && !this.pluginToolsOpen) {');
+  }, /composer-seats/);
   expectRed('旧零第三方仍挂（审批宿主）', (m) => {
     m.interaction = replaceOnce(m.interaction,
       'if (this.pluginCompatible && this.pluginLaunchUrl.length > 0 && this.request.sessionId.length > 0) {',

@@ -67,7 +67,7 @@ export const COMPAT_TREE_STATUSES: string[] = ['loading', 'ready', 'unsupported'
 export const COMPAT_NODE_STATES: string[] = ['disabled', 'readOnly', 'invalid', 'loading', 'required'];
 
 /** 原生 → 影子运行时动作白名单（R50-1 §4.2 `action`）。 */
-export const COMPAT_ACTION_TYPES: string[] = ['click', 'toggle', 'select', 'edit', 'link', 'retry', 'openOriginal'];
+export const COMPAT_ACTION_TYPES: string[] = ['click', 'toggle', 'select', 'edit', 'link', 'retry', 'openOriginal', 'change'];
 
 /** 语义色调白名单。 */
 export const COMPAT_SEMANTICS: string[] = ['primary', 'secondary', 'danger'];
@@ -88,6 +88,7 @@ export enum CompatControl {
   Heading,
   Divider,
   Switch,
+  Radio,
   Select,
   TextInput,
   Textarea,
@@ -122,6 +123,7 @@ export const COMPAT_KIND_MAPPING: CompatKindMapping[] = [
   { kind: 'heading', control: CompatControl.Heading, arkui: 'Text' },
   { kind: 'divider', control: CompatControl.Divider, arkui: 'Divider' },
   { kind: 'switch', control: CompatControl.Switch, arkui: 'Toggle(ToggleType.Switch)' },
+  { kind: 'radio', control: CompatControl.Radio, arkui: 'Radio' },
   { kind: 'select', control: CompatControl.Select, arkui: 'Button+Menu(desktopSettingsChoiceMenu)' },
   { kind: 'text-input', control: CompatControl.TextInput, arkui: 'TextInput' },
   { kind: 'textarea', control: CompatControl.Textarea, arkui: 'TextArea' },
@@ -146,9 +148,21 @@ export function compatControlOf(kind: string): CompatControl {
 
 /** 该节点类别是否是「左侧 label/description + 右侧控件」的字段壳。 */
 export function compatControlIsField(control: CompatControl): boolean {
-  return control === CompatControl.Switch || control === CompatControl.Select ||
-    control === CompatControl.TextInput || control === CompatControl.Textarea ||
-    control === CompatControl.Slider;
+  return control === CompatControl.Switch || control === CompatControl.Radio ||
+    control === CompatControl.Select || control === CompatControl.TextInput ||
+    control === CompatControl.Textarea || control === CompatControl.Slider;
+}
+
+/** HTML radio 组 id：`^rg-[a-z0-9]{1,12}$`（总长 4..15），仅作不透明分组键，不进入 DOM。 */
+export function compatRadioGroupIdValid(raw: string): boolean {
+  if (typeof raw !== 'string' || raw.length < 4 || raw.length > 15) { return false; }
+  if (raw.charAt(0) !== 'r' || raw.charAt(1) !== 'g' || raw.charAt(2) !== '-') { return false; }
+  for (let i = 3; i < raw.length; i++) {
+    const code: number = raw.charCodeAt(i);
+    const ok: boolean = (code >= 48 && code <= 57) || (code >= 97 && code <= 122);
+    if (!ok) { return false; }
+  }
+  return true;
 }
 
 // ───────────────────────────── DTO ─────────────────────────────
@@ -279,8 +293,10 @@ export interface CompatNode {
   kind: string;
   label: string;
   description?: string;
-  /** switch=boolean；slider=number；select/text-input/textarea 等=string。 */
+  /** switch/radio=boolean；slider=number；select/text-input/textarea 等=string。 */
   value?: boolean | string | number;
+  /** 仅 radio 可带：同组互斥的不透明组 id（`rg-[a-z0-9]{1,12}`，总长 ≤15）。 */
+  radioGroup?: string;
   options?: CompatNodeOption[];
   placeholder?: string;
   state?: string[];
@@ -714,6 +730,22 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   if (actionField.present && COMPAT_ACTION_TYPES.indexOf(actionField.value) < 0) {
     return nodeFail('invalid-action', id);
   }
+  const groupField: CompatOptionalText = optionalText(raw, 'radioGroup');
+  if (!groupField.valid) {
+    return nodeFail('invalid-group', id);
+  }
+  if (control !== CompatControl.Radio) {
+    if (groupField.present) {
+      return nodeFail('invalid-group', id);
+    }
+  } else {
+    if (!groupField.present || !compatRadioGroupIdValid(groupField.value)) {
+      return nodeFail('invalid-group', id);
+    }
+    if (labelField.value.length === 0) {
+      return nodeFail('missing-label', id);
+    }
+  }
   const secretField: Object | undefined = getField(raw, 'secret');
   if (secretField !== undefined && secretField !== null && typeof secretField !== 'boolean') {
     return nodeFail('invalid-secret-flag', id);
@@ -747,6 +779,12 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
     } else {
       return nodeFail('invalid-value', id);
     }
+  } else if (control === CompatControl.Radio) {
+    if (!valuePresent || typeof valueField !== 'boolean') {
+      return nodeFail('invalid-value', id);
+    }
+    value = valueField as boolean;
+    hasValue = true;
   } else if (control === CompatControl.Slider) {
     const minField: CompatOptionalNumber = optionalNumber(raw, 'min');
     const maxField: CompatOptionalNumber = optionalNumber(raw, 'max');
@@ -841,6 +879,9 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   }
 
   const node: CompatNode = { id: id, parentId: parentId, kind: kind, label: labelField.value };
+  if (control === CompatControl.Radio) {
+    node.radioGroup = groupField.value;
+  }
   if (descriptionField.present) {
     node.description = descriptionField.value;
   }
@@ -934,6 +975,28 @@ function validateHierarchy(nodes: CompatNode[]): CompatHierarchyResult {
   return { ok: true, code: 'ok', reason: '', maxDepth: maxDepth };
 }
 
+interface CompatRadioGroupCheck {
+  ok: boolean;
+  code: string;
+  reason: string;
+}
+
+/** 同一 radioGroup 内最多一个 checked（全未选合法；组内成员数由 DOM 侧验证）。 */
+function validateRadioGroups(nodes: CompatNode[]): CompatRadioGroupCheck {
+  const selectedGroup: Map<string, string> = new Map<string, string>();
+  for (let i = 0; i < nodes.length; i++) {
+    const node: CompatNode = nodes[i];
+    if (compatControlOf(node.kind) !== CompatControl.Radio) { continue; }
+    if (node.value !== true) { continue; }
+    const group: string = node.radioGroup ?? '';
+    if (selectedGroup.has(group)) {
+      return { ok: false, code: 'radio-group-multiple-selected', reason: node.id };
+    }
+    selectedGroup.set(group, node.id);
+  }
+  return { ok: true, code: 'ok', reason: '' };
+}
+
 function copyTreeOptional(raw: Object, tree: CompatTree): CompatOptionalText {
   const titleField: CompatOptionalText = optionalText(raw, 'title');
   if (!titleField.valid) {
@@ -1021,6 +1084,10 @@ export function compatParseTree(raw: string): CompatTreeParseResult {
   const hierarchy: CompatHierarchyResult = validateHierarchy(nodes);
   if (!hierarchy.ok) {
     return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, hierarchy.code, hierarchy.reason);
+  }
+  const radioGroups: CompatRadioGroupCheck = validateRadioGroups(nodes);
+  if (!radioGroups.ok) {
+    return treeFail(envelope.surfaceId, envelope.seq, envelope.generation, radioGroups.code, radioGroups.reason);
   }
   base.nodes = nodes;
   return { ok: true, tree: base, code: 'ok', reason: '', nodeCount: nodes.length, maxDepth: hierarchy.maxDepth };
@@ -1171,6 +1238,9 @@ export function compatApplyPatch(tree: CompatTree, patch: CompatPatch): CompatTr
   if (!hierarchy.ok) {
     return undefined;
   }
+  if (!validateRadioGroups(merged).ok) {
+    return undefined;
+  }
   const next: CompatTree = {
     v: tree.v,
     surfaceId: tree.surfaceId,
@@ -1212,6 +1282,9 @@ export function compatDefaultAction(node: CompatNode): string {
   }
   if (control === CompatControl.Switch) {
     return 'toggle';
+  }
+  if (control === CompatControl.Radio) {
+    return 'change';
   }
   if (control === CompatControl.Select) {
     return 'select';

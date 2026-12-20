@@ -39,6 +39,9 @@ import {
  */
 export const COMPAT_UI_MIRROR_DEFAULT_ENABLED: boolean = false;
 
+/** 每个 CompatMirrorSurface 实例的唯一序号：拼接 radio 组命名空间，隔离同页/跨实例组。 */
+let compatMirrorInstanceSerial: number = 0;
+
 // A child flex participates in wrapping as one item. It never owns an action or a new node id.
 class CompatInlineGroup {
   items: CompatNodeSlot[];
@@ -184,6 +187,8 @@ export struct CompatMirrorSurface {
   private slotByKey: Map<string, CompatNodeSlot> = new Map<string, CompatNodeSlot>();
   /** 单调递增的组件实例序号：每次新建槽位都生成新的 ForEach/CompatLine 键。 */
   private slotSerial: number = 0;
+  /** 本 surface 实例序号（首次同步时分配，Radio 组命名空间用）。 */
+  private instanceId: number = 0;
   /** 当前树里仍存在的节点 id（丢弃已消失节点的迟到动作）。 */
   private liveIds: Set<string> = new Set<string>();
   /** 当前绑定的 surface / generation（失配即整组槽位作废重建）。 */
@@ -247,6 +252,10 @@ export struct CompatMirrorSurface {
   }
 
   private syncTree(): void {
+    if (this.instanceId === 0) {
+      compatMirrorInstanceSerial += 1;
+      this.instanceId = compatMirrorInstanceSerial;
+    }
     if (!this.mirrorEnabled) {
       this.clearSlots();
       this.boundSurfaceId = '';
@@ -289,6 +298,7 @@ export struct CompatMirrorSurface {
     slot.key = `${this.boundSurfaceId.length}:${this.boundSurfaceId}:${this.boundGeneration}:${key}`;
     this.slotSerial += 1;
     slot.key = `${slot.key}#${this.slotSerial}`;
+    slot.radioScope = `r${this.instanceId}g${this.boundGeneration}s${this.boundSurfaceId.length}:${this.boundSurfaceId}`;
     this.slotByKey.set(key, slot);
     this.liveIds.add(nodeId);
     return slot;
@@ -304,6 +314,7 @@ export struct CompatMirrorSurface {
     if (slot.parentId !== row.node.parentId) { return true; }
     const nextSecret: boolean = row.node.secret === true;
     if (slot.secret !== nextSecret) { return true; }
+    if ((slot.radioGroup ?? '') !== (row.node.radioGroup ?? '')) { return true; }
     if (!slot.isEditable()) { return false; }
     return compatNodeHasState(row.node, 'disabled') || compatNodeHasState(row.node, 'readOnly') ||
       compatNodeHasState(row.node, 'loading');

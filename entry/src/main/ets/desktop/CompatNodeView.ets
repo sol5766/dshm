@@ -78,6 +78,10 @@ export class CompatNodeSlot {
   cardFirst: boolean = false;
   cardLast: boolean = false;
   cardId: string = '';
+  /** 仅 radio：协议不透明组 id（来自 node.radioGroup）。 */
+  radioGroup: string = '';
+  /** 仅 radio：surface 实例 + 绑定世代命名空间（不透传 DOM name）。 */
+  radioScope: string = '';
   /** 本地交互态（仅渲染本地 hover/按压，不属于协议）。 */
   hoveredControl: string = '';
   linkPressed: boolean = false;
@@ -152,6 +156,8 @@ export class CompatNodeSlot {
       nextNumber = value;
     }
     if (this.boolValue !== nextBool) { this.boolValue = nextBool; }
+    const nextGroup: string = row.control === CompatControl.Radio ? (node.radioGroup ?? '') : '';
+    if (this.radioGroup !== nextGroup) { this.radioGroup = nextGroup; }
     if (this.textValue !== nextText) { this.textValue = nextText; this.editRevision++; }
     if (this.numberValue !== nextNumber) { this.numberValue = nextNumber; this.editRevision++; }
     if (!compatSameOptions(this.options, node.options)) {
@@ -667,6 +673,8 @@ export struct CompatNodeView {
   private FieldControl() {
     if (this.slot.control === CompatControl.Switch) {
       this.SwitchControl()
+    } else if (this.slot.control === CompatControl.Radio) {
+      this.RadioControl()
     } else if (this.slot.control === CompatControl.Select) {
       this.SelectControl()
     } else if (this.slot.control === CompatControl.TextInput) {
@@ -697,6 +705,33 @@ export struct CompatNodeView {
           return;
         }
         this.emit('toggle', on);
+      })
+  }
+
+  private radioGroupName(): string {
+    return `${this.slot.radioScope}|${this.slot.radioGroup}`;
+  }
+
+  @Builder
+  private RadioControl() {
+    Radio({ value: this.slot.id, group: this.radioGroupName() })
+      .checked(this.slot.boolValue)
+      .radioStyle({
+        checkedBackgroundColor: $r('app.color.desktop_action_fill'),
+        uncheckedBorderColor: $r('app.color.desktop_hairline_l4'),
+        indicatorColor: $r('app.color.desktop_surface_label_primary_foreground')
+      })
+      .enabled(this.slot.isEditable())
+      .accessibilityText(this.slot.a11yLabel())
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .onChange((on: boolean): void => {
+        if (!on || this.slot.boolValue) {
+          return;
+        }
+        if (!this.slot.isEditable()) {
+          return;
+        }
+        this.emit('change', true);
       })
   }
 

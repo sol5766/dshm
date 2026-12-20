@@ -3851,7 +3851,9 @@ export struct DesktopNativePluginSurface {
         if (!accepted) {
           // R54-1：hostcore 协议/环境类拒绝（节点失配、动作不支持、origin 变化等）→ 整面回退 C 可见；
           // 普通业务拒绝（disabled / stale-node 等）撤销对应提交的等待态。
-          if (reason === 'origin-changed' || reason === 'invalid-node' || reason === 'invalid-action' ||
+          // 单选组件会先更新原生选中态；原版拒绝时交还权威页面，避免留下假选中。
+          if (action.type === 'change' || reason === 'origin-changed' || reason === 'invalid-node' ||
+            reason === 'invalid-action' ||
             reason === 'unsupported-action' || reason === 'unsupported-node' || reason === 'action-kind-mismatch') {
             this.compatActionDiag(`surface.action.fallback type=${typeTag} node=${nodeTag} seq=${seq}` +
               ` reason=${reasonTag}`);

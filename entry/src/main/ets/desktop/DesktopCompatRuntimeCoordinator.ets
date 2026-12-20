@@ -28,6 +28,7 @@ import {
 import {
   COMPAT_ACTION_TYPES,
   COMPAT_UI_MAX_ID,
+  COMPAT_UI_MAX_STRING,
   COMPAT_UI_PROTOCOL_VERSION,
   CompatAction,
   CompatNode,
@@ -36,6 +37,7 @@ import {
   CompatTree,
   CompatTreeParseResult,
   CompatVisual,
+  compatRadioGroupIdValid,
   compatSanitizeVisual,
   compatApplyPatch,
   compatFallbackTree,
@@ -192,6 +194,7 @@ interface CompatWireNode {
   min?: number;
   max?: number;
   step?: number;
+  radioGroup?: string;
   value?: boolean | string | number;
 }
 
@@ -222,6 +225,7 @@ const COMPAT_KIND_PAIRS: string[] = [
   'button', 'button',
   'link', 'link',
   'switch', 'switch',
+  'radio', 'radio',
   'slider', 'slider',
   'select', 'select',
   'text-input', 'text-input',
@@ -315,6 +319,16 @@ function compatWireNode(raw: Object, hasChildren: boolean): CompatWireNode | und
     node.step = step;
   } else if (kind === 'switch') {
     node.value = getBoolean(raw, 'checked') === true;
+  } else if (kind === 'radio') {
+    const groupRaw: string | undefined = getString(raw, 'radioGroup');
+    if (groupRaw === undefined || !compatRadioGroupIdValid(groupRaw)) { return undefined; }
+    if (labelRaw === undefined || labelRaw.length === 0 || labelRaw.length > COMPAT_UI_MAX_STRING) {
+      return undefined;
+    }
+    const checked: boolean | undefined = getBoolean(raw, 'checked');
+    if (checked === undefined) { return undefined; }
+    node.radioGroup = groupRaw;
+    node.value = checked;
   } else if (kind === 'select') {
     const rawOptions: Object[] | undefined = getArray(raw, 'options');
     if (rawOptions === undefined) { return undefined; }
@@ -395,7 +409,8 @@ export function desktopCompatWireAction(action: CompatAction, surfaceId: string)
   if (COMPAT_ACTION_TYPES.indexOf(action.type) < 0) { return ''; }
   if (!compatSafeNodeId(action.nodeId)) { return ''; }
   let wireType: string = '';
-  if (action.type === 'click' || action.type === 'toggle' || action.type === 'select') {
+  if (action.type === 'click' || action.type === 'toggle' || action.type === 'select' ||
+    action.type === 'change') {
     wireType = action.type;
   } else if (action.type === 'edit') {
     if (action.value === undefined) {
@@ -422,6 +437,9 @@ export function desktopCompatWireAction(action: CompatAction, surfaceId: string)
     if (typeof action.value === 'string' || typeof action.value === 'number') {
       wire.value = action.value;
     }
+  } else if (wireType === 'change') {
+    if (action.value !== true) { return ''; }
+    wire.value = true;
   } else if (wireType === 'input') {
     wire.value = action.value;
     wire.commit = action.commit !== false;

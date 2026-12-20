@@ -8,8 +8,11 @@
  *   CAPS         节点 ≤256、options ≤64、字符串 ≤2048、id ≤128、深度 ≤24、容器深度 ≤2、
  *                整树 JSON ≤65536、patch 上限；超限走 unsupported 回退，不静默截断。
  *   MAPPING      `COMPAT_KIND_MAPPING` 表（section/card/list/row/text/heading/divider/switch/select/
- *                text-input/textarea/slider/button/link/notice/loading/error/empty）与
+ *                text-input/textarea/slider/button/link/radio/notice/loading/error/empty，19 种）与
  *                `CompatNodeView` 的 ArkUI 控件实现一一对应；未知 kind → Unsupported。
+ *   RADIO        仅 kind='radio' 支持组（主机 wire 入参 radioGroup → 节点 group，校验
+ *                /^rg-[a-z0-9]{1,12}$/），value 必须 boolean；完整树与已合并 patch 同组最多
+ *                1 个 true（允许 0），valid 字段/层级校验先于同组互斥，未知 kind 仍回退。
  *   UNSUPPORTED  未知节点 / 超限 / 非法协议产出 `status:'unsupported'` 的 fallback 树（nodes 空），
  *                渲染器有 UnsupportedContent / 状态视图。
  *   FALLBACK     surface 在 unsupported / error 时调用注入的 `onCompatFallback(reason)`；
@@ -62,6 +65,7 @@ const KIND_CONTROLS = {
   'slider': 'Slider',
   'button': 'Button',
   'link': 'Link',
+  'radio': 'Radio',
   'notice': 'Notice',
   'loading': 'Loading',
   'error': 'Error',
@@ -71,7 +75,7 @@ const KIND_CONTROLS = {
 const EXPECTED_WHITELISTS = {
   COMPAT_TREE_STATUSES: ['loading', 'ready', 'unsupported', 'error'],
   COMPAT_NODE_STATES: ['disabled', 'readOnly', 'invalid', 'loading', 'required'],
-  COMPAT_ACTION_TYPES: ['click', 'toggle', 'select', 'edit', 'link', 'retry', 'openOriginal'],
+  COMPAT_ACTION_TYPES: ['click', 'toggle', 'select', 'edit', 'link', 'retry', 'openOriginal', 'change'],
   COMPAT_SEMANTICS: ['primary', 'secondary', 'danger'],
   COMPAT_CONTAINER_KINDS: ['section', 'card', 'list', 'row'],
   COMPAT_LAYOUT_CONTAINER_KINDS: ['section', 'card', 'list'],
@@ -92,7 +96,7 @@ const EXPECTED_CAPS = {
 
 const NODE_DTO_FIELDS = [
   'id: string;', 'parentId: string;', 'kind: string;', 'label: string;',
-  'description?: string;', 'value?: boolean | string | number;', 'options?: CompatNodeOption[];',
+  'description?: string;', 'value?: boolean | string | number;', 'radioGroup?: string;', 'options?: CompatNodeOption[];',
   'placeholder?: string;', 'state?: string[];', 'visual?: CompatVisual;', 'semantic?: string;', 'action?: string;',
   'secret?: boolean;', 'min?: number;', 'max?: number;', 'step?: number;',
 ];
@@ -106,11 +110,12 @@ const REQUIRED_CODES = [
   'secret-value-leak', 'invalid-secret-flag', 'orphan-node', 'too-deep', 'container-too-deep',
   'missing-upserts', 'too-many-upserts', 'missing-removed', 'too-many-removed', 'invalid-removed',
   'invalid-action-type', 'invalid-node-id', 'invalid-editing-seq',
+  'invalid-group', 'missing-label', 'radio-group-multiple-selected',
 ];
 
 const VIEW_CONTROLS = [
   'Section', 'Card', 'Text', 'Heading', 'Divider', 'Switch', 'Select', 'TextInput', 'Textarea',
-  'Slider', 'Button', 'Link', 'Notice', 'Loading', 'Error', 'Empty', 'Unsupported',
+  'Slider', 'Button', 'Link', 'Radio', 'Notice', 'Loading', 'Error', 'Empty', 'Unsupported',
 ];
 
 const IMPORT_ALLOWLIST = {
@@ -316,7 +321,7 @@ export function judge(data) {
     fails.push('[MAPPING] compatControlOf 必须查表并将未知 kind 落到 CompatControl.Unsupported');
   }
   const fieldSlice = sliceBetween(protocol, 'export function compatControlIsField(', '\n}');
-  for (const control of ['Switch', 'Select', 'TextInput', 'Textarea', 'Slider']) {
+  for (const control of ['Switch', 'Radio', 'Select', 'TextInput', 'Textarea', 'Slider']) {
     if (!fieldSlice.includes(`CompatControl.${control}`)) {
       fails.push(`[MAPPING] compatControlIsField 缺 ${control}`);
     }
@@ -327,7 +332,7 @@ export function judge(data) {
     }
   }
   for (const anchor of ['Toggle({ type: ToggleType.Switch', 'desktopSettingsChoiceMenu(',
-    'TextInput({', 'TextArea({', 'Slider({', 'LoadingProgress()', 'Divider()']) {
+    'TextInput({', 'TextArea({', 'Slider({', 'Radio({', 'LoadingProgress()', 'Divider()']) {
     if (!view.includes(anchor)) fails.push(`[MAPPING] 渲染器缺少 ArkUI 控件锚点：${anchor}`);
   }
   const rowsSlice = sliceBetween(protocol, 'export function compatRenderRows(', '\n}');
@@ -1153,11 +1158,136 @@ function checkSliderRange({ compatParseTree, compatParsePatch, compatApplyPatch 
   assertAccepted({ min: 0, max: 1, step: 0.1, value: Math.fround(0.3) }, [0, 1, 0.1, 0.3], 'float32 noise snap');
 }
 
+// Replay radio wire/group acceptance against the real protocol parser and merged-patch path.
+function checkRadioGroup({ compatWireNode, compatParseTree, compatParsePatch, compatApplyPatch }) {
+  const base = { v: 1, surfaceId: 'settings', seq: 1, generation: 1, status: 'ready' };
+  const radio = (id, fields) => ({ id, kind: 'radio', label: id, ...fields });
+  const treeOf = nodes => compatParseTree(JSON.stringify({ ...base, nodes }));
+  const patchOf = upserts => compatParsePatch(JSON.stringify({
+    ...base, seq: 2, removedIds: [], upserts
+  }));
+  const assertTreeOk = (nodes, label) => {
+    const result = treeOf(nodes);
+    assert.equal(result.ok, true, `tree must accept ${label}: ${result.code}`);
+    assert.equal(result.tree.status, 'ready');
+    return result.tree;
+  };
+  const assertTreeFails = (nodes, label) => {
+    const result = treeOf(nodes);
+    assert.equal(result.ok, false, `tree must reject ${label}`);
+    assert.equal(result.tree.status, 'unsupported', `fallback status for ${label}`);
+  };
+  const assertPatchFails = (upserts, label) => {
+    const result = patchOf(upserts);
+    assert.equal(result.ok, false, `patch must reject ${label}`);
+  };
+  const rawRadio = { id: 'r1', kind: 'radio', label: 'A', radioGroup: 'rg-a', checked: true };
+  const wire = compatWireNode(rawRadio, false);
+  assert.ok(wire, 'wire radio must map');
+  assert.deepEqual({ kind: wire.kind, radioGroup: wire.radioGroup, value: wire.value },
+    { kind: 'radio', radioGroup: 'rg-a', value: true }, 'wire radio fields');
+  for (const bad of [
+    { ...rawRadio, radioGroup: 'rg-' },
+    { ...rawRadio, radioGroup: 'rg-A' },
+    { ...rawRadio, radioGroup: 'rg-0123456789abc' },
+    { ...rawRadio, radioGroup: undefined },
+    { ...rawRadio, checked: 'true' },
+    { ...rawRadio, checked: undefined },
+    { ...rawRadio, label: '' },
+  ]) {
+    assert.equal(compatWireNode(bad, false), undefined,
+      `wire radio must reject ${JSON.stringify(bad)}`);
+  }
+  assert.equal(compatWireNode({ id: 'u0', kind: 'checkbox' }, false).kind, 'unsupported',
+    'unknown wire kind must fall back');
+  const tree = assertTreeOk([
+    radio('r1', { radioGroup: 'rg-a', value: true }),
+    radio('r2', { radioGroup: 'rg-a', value: false }),
+    radio('r3', { radioGroup: 'rg-b', value: false }),
+    radio('r4', { radioGroup: 'rg-0123456789ab', value: true }),
+  ], 'valid radio groups');
+  assert.equal(tree.nodes[0].kind, 'radio');
+  assert.equal(tree.nodes[0].radioGroup, 'rg-a');
+  assert.equal(tree.nodes[0].value, true);
+  assert.equal(tree.nodes[1].value, false);
+  assert.equal(tree.nodes[3].radioGroup, 'rg-0123456789ab');
+  assertTreeOk([
+    radio('z1', { radioGroup: 'rg-zero', value: false }),
+    radio('z2', { radioGroup: 'rg-zero', value: false }),
+  ], 'zero selected radios in one group');
+  assertTreeFails([
+    radio('d1', { radioGroup: 'rg-dup', value: true }),
+    radio('d2', { radioGroup: 'rg-dup', value: true }),
+  ], 'two selected radios in one group');
+  const badField = treeOf([
+    radio('f1', { radioGroup: 'rg-f', value: true }),
+    radio('f2', { radioGroup: 'rg-f', value: true }),
+    radio('bad', { radioGroup: 'rg-f', value: 'true' }),
+  ]);
+  assert.equal(badField.code, 'invalid-value', 'field validation precedes group exclusivity');
+  const badParent = treeOf([
+    radio('h1', { radioGroup: 'rg-h', value: true }),
+    radio('h2', { radioGroup: 'rg-h', value: true }),
+    radio('h3', { radioGroup: 'rg-h', value: false, parentId: 'missing' }),
+  ]);
+  assert.equal(badParent.code, 'orphan-node', 'hierarchy validation precedes group exclusivity');
+  for (const group of ['', 'rg-', 'rg-A', 'rg-a_b', 'rg-0123456789abc', 'radio-a', 42]) {
+    assertTreeFails([radio('bad', { radioGroup: group, value: false })],
+      `group ${JSON.stringify(group)}`);
+  }
+  for (const value of ['true', 1]) {
+    assertTreeFails([radio('bad-value', { radioGroup: 'rg-a', value })],
+      `non-boolean value ${JSON.stringify(value)}`);
+  }
+  assertTreeFails([{ id: 'sw', kind: 'switch', label: 'Switch', value: false, radioGroup: 'rg-a' }],
+    'group on switch');
+  assertTreeFails([{ id: 'txt', kind: 'text', label: 'Note', radioGroup: 'rg-a' }],
+    'group on text');
+  const unknown = treeOf([{ id: 'u', kind: 'checkbox', label: 'Unknown', radioGroup: 'rg-a', value: true }]);
+  assert.equal(unknown.ok, false, 'unknown kind must still fall back');
+  assert.equal(unknown.tree.status, 'unsupported', 'unknown kind fallback status');
+
+  const baseTree = assertTreeOk([
+    radio('r1', { radioGroup: 'rg-a', value: true }),
+    radio('r2', { radioGroup: 'rg-a', value: false }),
+  ], 'base radio group');
+  const conflict = patchOf([radio('r2', { radioGroup: 'rg-a', value: true })]);
+  assert.equal(conflict.ok, true, `single radio upsert must parse: ${conflict.code}`);
+  assert.equal(compatApplyPatch(baseTree, conflict.patch), undefined,
+    'merged patch must reject two selected radios in one group');
+  const cleared = patchOf([radio('r1', { radioGroup: 'rg-a', value: false })]);
+  assert.equal(cleared.ok, true, `clearing radio upsert must parse: ${cleared.code}`);
+  const clearedTree = compatApplyPatch(baseTree, cleared.patch);
+  assert.ok(clearedTree, 'merged patch must allow zero selected radios in a group');
+  assert.deepEqual(Array.from(clearedTree.nodes, node => node.value), [false, false], 'cleared radio values');
+  const swapped = patchOf([
+    radio('r1', { radioGroup: 'rg-a', value: false }),
+    radio('r2', { radioGroup: 'rg-a', value: true }),
+  ]);
+  assert.equal(swapped.ok, true, `radio swap patch must parse: ${swapped.code}`);
+  const swappedTree = compatApplyPatch(baseTree, swapped.patch);
+  assert.ok(swappedTree, 'merged patch must allow one selected radio after swap');
+  assert.deepEqual(Array.from(swappedTree.nodes, node => node.value), [false, true], 'swapped radio values');
+  const duplicatePatch = patchOf([
+    radio('r1', { radioGroup: 'rg-a', value: true }),
+    radio('r2', { radioGroup: 'rg-a', value: true }),
+  ]);
+  if (duplicatePatch.ok) {
+    assert.equal(compatApplyPatch(baseTree, duplicatePatch.patch), undefined,
+      'merged patch must reject conflicting upserts');
+  }
+  assertPatchFails([radio('p1', { radioGroup: 'rg-', value: false })], 'bad group');
+  assertPatchFails([radio('p2', { radioGroup: 'rg-a', value: 'true' })], 'non-boolean radio value');
+  assertPatchFails([{ id: 'sw2', kind: 'switch', label: 'Switch', value: false, radioGroup: 'rg-a' }],
+    'group on switch');
+}
+
 function main() {
   const runtime = loadRuntime(load());
   checkVisual(runtime);
   checkSelectOptions(runtime);
   checkSliderRange(runtime);
+  checkRadioGroup(runtime);
   const sizes = checkMirror(runtime);
   console.log('Mirror row operations: ' + sizes.join(', '));
   const args = process.argv.slice(2);
@@ -1171,7 +1301,7 @@ function main() {
     for (const f of fails) console.error('  ' + f);
     process.exit(1);
   }
-  console.log('PASS check-compat-ui-protocol-r51（DTO/CAPS/MAPPING/UNSUPPORTED/FALLBACK/DIFF/A11Y/BUTTON/SCOPE/DEFAULT）');
+  console.log('PASS check-compat-ui-protocol-r51（DTO/CAPS/MAPPING/RADIO/UNSUPPORTED/FALLBACK/DIFF/A11Y/BUTTON/SCOPE/DEFAULT）');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
