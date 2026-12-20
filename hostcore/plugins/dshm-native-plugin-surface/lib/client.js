@@ -6438,16 +6438,125 @@ function orderCommandOptions(options) {
 }
 
 /**
- * 原版 popup 已经 ready 且没有可显示选项。此时不能当成 loading（会超时自关），
- * 而是原版真实的空态：有本地化 `searchLabels.empty` 就投影成禁用状态行，
- * 没有则保持 ready 但零行，让原生沿用既有的命令菜单空态文案。
+ * 懒取原版 `filterOptions`（`@deepseek-ai/dsh-client-ui-commands` 的公开命名导出）。
+ * 只在首次投影/选择时通过现有 module loader 的 `require` 读取并缓存；取不到或抛错
+ * 返回 null，由调用方 fail-closed，不自行复制模糊搜索逻辑、不新增常驻扫描。
+ * @returns 原版 `filterOptions(options, search)` 或 null。
+ */
+let commandFilterOptionsValue = null;
+let commandFilterMiss = null;
+
+function sameOptionRefs(left, right) {
+	if (left === right) return true;
+	if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+	for (let index = 0; index < left.length; index += 1) {
+		if (left[index] !== right[index]) return false;
+	}
+	return true;
+}
+
+function commandFilterOptions() {
+	if (commandFilterOptionsValue !== null) return commandFilterOptionsValue;
+	try {
+		const commands = require('@deepseek-ai/dsh-client-ui-commands');
+		if (isRecord(commands) && typeof commands.filterOptions === 'function') {
+			commandFilterOptionsValue = commands.filterOptions;
+		}
+	} catch (error) {
+		commandFilterOptionsValue = null;
+	}
+	return commandFilterOptionsValue;
+}
+
+/** popup.state.search 的字符串快照（缺省按空搜索处理）。 */
+function commandPopupSearch(popupState) {
+	return isRecord(popupState) && typeof popupState.search === 'string' ? popupState.search : '';
+}
+
+let commandOptionBatchSearch = '';
+let commandOptionBatchOptions = null;
+let commandOptionBatchBinding = null;
+let commandOptionVersion = 0;
+
+/**
+ * 原版弹窗当前可见行：原版 `filterOptions` 可用时返回其原对象与顺序；不可用或抛错时
+ * 只回退到既有分组排序（`filtered:false`，调用方对非空搜索保持禁用/拒绝）。
+ * @returns `{filtered, options, search, token}`。
+ */
+function commandOptionView(popupState) {
+	const options = isRecord(popupState) && Array.isArray(popupState.options)
+		? popupState.options : [];
+	const search = commandPopupSearch(popupState);
+	const status = isRecord(popupState) && typeof popupState.status === 'string' ? popupState.status : '';
+	const error = isRecord(popupState) && typeof popupState.error === 'string' ? popupState.error : '';
+	const submitting = isRecord(popupState) && popupState.submitting === true;
+	let filter = commandFilterOptionsValue;
+	if (filter === null) {
+		const miss = commandFilterMiss;
+		const sameMiss = miss !== null
+			&& miss.state === popupState
+			&& miss.search === search
+			&& miss.status === status
+			&& miss.error === error
+			&& miss.submitting === submitting
+			&& sameOptionRefs(miss.options, options);
+		if (!sameMiss) {
+			commandFilterMiss = {
+				state: popupState,
+				search,
+				status,
+				error,
+				submitting,
+				options
+			};
+			filter = commandFilterOptions();
+		}
+	} else if (commandFilterMiss !== null) {
+		commandFilterMiss = null;
+	}
+	let filteredOptions = null;
+	if (filter !== null) {
+		try {
+			const filtered = filter(options, search);
+			if (Array.isArray(filtered)) filteredOptions = filtered;
+		} catch (error) {
+			// 原版筛选抛错：继续走 fail-closed 回退。
+		}
+	}
+	const filtered = filteredOptions !== null;
+	const ordered = filtered ? filteredOptions : orderCommandOptions(options);
+	const tokenized = filtered === true && search.length > 0;
+	let token = '';
+	if (tokenized) {
+		const binding = commandPopupBindingOf(activeCommandPopup);
+		if (commandOptionBatchOptions === null
+			|| commandOptionBatchSearch !== search
+			|| commandOptionBatchBinding !== binding
+			|| !sameOptionRefs(commandOptionBatchOptions, ordered)) {
+			commandOptionVersion += 1;
+			commandOptionBatchSearch = search;
+			commandOptionBatchBinding = binding;
+			commandOptionBatchOptions = ordered;
+		}
+		token = 'v' + String(commandOptionVersion);
+	} else {
+		commandOptionBatchSearch = '';
+		commandOptionBatchBinding = null;
+		commandOptionBatchOptions = null;
+	}
+	return { filtered, options: ordered, search, token };
+}
+
+/**
+ * 原版 popup 已经 ready 且没有可显示选项（空搜索无数据或筛选无命中都算）。
+ * 此时不能当成 loading（会超时自关），由 `commandOptionRows` 投影真实空态行。
  * @param popupState - `popup.state` 快照。
- * @returns 是否为"已就绪但无选项"。
+ * @returns 是否为"已就绪但无可显示选项"。
  */
 function commandOptionsEmpty(popupState) {
 	return isRecord(popupState)
 		&& popupState.status === 'ready'
-		&& orderCommandOptions(popupState.options).length === 0;
+		&& commandOptionView(popupState).options.length === 0;
 }
 
 /** 原版本地化的空态文案（`searchLabels.empty`）；缺省返回空串（不伪造文案）。 */
@@ -6457,23 +6566,35 @@ function commandEmptyLabel(popupState) {
 	return labels !== null && typeof labels.empty === 'string' ? labels.empty : '';
 }
 
+/** 原版本地化的无匹配文案（`searchLabels.noResults`）；缺省返回空串（不伪造文案）。 */
+function commandNoResultsLabel(popupState) {
+	const labels = isRecord(popupState) && isRecord(popupState.searchLabels)
+		? popupState.searchLabels : null;
+	return labels !== null && typeof labels.noResults === 'string' ? labels.noResults : '';
+}
+
 /** popupSelect 选项 ⇒ 原生扁平行；`opt:<filteredIndex>` 可直接交给原版 `select`。 */
 function commandOptionRows(popupState) {
-	const ordered = orderCommandOptions(popupState.options);
-	const ready = popupState.status === 'ready'
-		&& (typeof popupState.search !== 'string' || popupState.search.length === 0);
+	const view = commandOptionView(popupState);
+	const ordered = view.options;
+	const search = commandPopupSearch(popupState);
+	const tokenized = view.token.length > 0;
+	// 非空搜索只有在原版筛选真实可用时才允许选择；提交中同样不可选。
+	const ready = isRecord(popupState) && popupState.status === 'ready'
+		&& (view.filtered === true || search.length === 0)
+		&& popupState.submitting !== true;
 	const rows = [];
 	let prior = null;
 	for (let index = 0; index < ordered.length; index += 1) {
 		const option = ordered[index];
 		const groupKey = commandOptionGroupKey(option);
 		rows.push({
-			id: 'opt:' + String(index),
+			id: (tokenized ? 'opt:' + view.token + ':' : 'opt:') + String(index),
 			index,
-			label: typeof option.label === 'string' ? option.label : '',
-			detail: typeof option.detail === 'string' ? option.detail : '',
+			label: isRecord(option) && typeof option.label === 'string' ? option.label : '',
+			detail: isRecord(option) && typeof option.detail === 'string' ? option.detail : '',
 			disabled: ready !== true,
-			checked: option.active === true,
+			checked: isRecord(option) && option.active === true,
 			danger: false,
 			separatorBefore: index > 0 && groupKey !== prior,
 			hasChildren: false,
@@ -6481,12 +6602,13 @@ function commandOptionRows(popupState) {
 		});
 		prior = groupKey;
 	}
-	if (ordered.length === 0 && popupState.status === 'ready') {
-		const label = commandEmptyLabel(popupState);
+	if (ordered.length === 0 && isRecord(popupState) && popupState.status === 'ready') {
+		const hasOptions = Array.isArray(popupState.options) && popupState.options.length > 0;
+		const label = hasOptions ? commandNoResultsLabel(popupState) : commandEmptyLabel(popupState);
 		if (label.length > 0) {
-			// 真实的空态也是一行：禁用 ⇒ 原生不会把它交给原版 select。
+			// 真实的空态/无匹配也是一行：禁用 ⇒ 原生不会把它交给原版 select。
 			rows.push({
-				id: 'popup:empty',
+				id: hasOptions ? 'popup:noResults' : 'popup:empty',
 				index: -1,
 				label,
 				detail: '',
@@ -6886,19 +7008,36 @@ function selectCommandOption(popup, popupState, target) {
 	}
 
 	if (popupState.status !== 'ready' || popupState.submitting === true) return false;
-	if (typeof popupState.search === 'string' && popupState.search.length > 0) return false;
 	if (!target.startsWith('opt:')) return false;
-	const index = Number(target.slice(4));
-	const ordered = orderCommandOptions(popupState.options);
-	if (!Number.isInteger(index) || index < 0 || index >= ordered.length) return false;
+	const view = commandOptionView(popupState);
+	const search = commandPopupSearch(popupState);
+	// 非空搜索只有在原版筛选真实可用时才交出 filtered index；不可用时 fail-closed。
+	if (search.length > 0 && view.filtered !== true) return false;
+	const suffix = target.slice(4);
+	let index = -1;
+	if (search.length > 0) {
+		const separator = suffix.indexOf(':');
+		if (separator <= 0 || view.token.length === 0) return false;
+		const token = suffix.slice(0, separator);
+		const rest = suffix.slice(separator + 1);
+		if (token !== view.token) return false;
+		index = Number(rest);
+		if (!Number.isInteger(index) || index < 0 || String(index) !== rest) return false;
+	} else {
+		// 空搜索保持既有 opt:<index> 契约；上一批带令牌的筛选行在这里同样被拒绝。
+		index = Number(suffix);
+		if (!Number.isInteger(index) || index < 0 || String(index) !== suffix) return false;
+	}
+	if (index >= view.options.length) return false;
 
 	commandMenu.selected = target;
 	commandMenu.selecting = true;
-	notify();
 	try {
 		// 原版 select() 自己维护 submitting / confirming / error / close；
-		// 这里只观察状态，不 await 到 UI 结束，也不提前写 closeRequested。
-		void Promise.resolve(popup.select(index)).catch(() => {
+		// 先调用再 notify，避免同步重入在本轮选择前重排投影；不 await 到 UI 结束，也不提前写 closeRequested。
+		const pending = popup.select(index);
+		notify();
+		void Promise.resolve(pending).catch(() => {
 			refreshCommandMenu(activeCommandController, popup);
 		});
 	} catch (error) {
