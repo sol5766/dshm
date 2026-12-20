@@ -5173,6 +5173,14 @@
       "value": "Open folder %s"
     },
     {
+      "name": "desktop_palette_drill_hint",
+      "value": "Browse folder"
+    },
+    {
+      "name": "desktop_palette_drill_key",
+      "value": "Tab"
+    },
+    {
       "name": "desktop_reference_sessions",
       "value": "Referenced session · %s"
     },

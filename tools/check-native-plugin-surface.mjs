@@ -15949,7 +15949,14 @@ function checkConversationRegionSurfaceBehavior(regionSource = conversationRegio
   });
   const timers = new Map();
   let nextTimerId = 1;
+  const regionConstant = (name) => {
+    const match = new RegExp('^const ' + name + '\\s*:\\s*number\\s*=\\s*(\\d+);', 'm').exec(regionSource);
+    assert.ok(match !== null, 'conversation region surface must define ' + name);
+    return Number(match[1]);
+  };
   const constants = Object.assign({}, arkSimpleConstants(regionSource), {
+    REGION_POLL_MS: regionConstant('REGION_POLL_MS'),
+    REGION_SETTLE_MS: regionConstant('REGION_SETTLE_MS'),
     parseJson: (text) => { try { return JSON.parse(text); } catch (error) { return undefined; } },
     getBoolean: (root, key) => (root !== null && typeof root === 'object' && typeof root[key] === 'boolean'
       ? root[key] : undefined),

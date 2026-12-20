@@ -596,3 +596,9 @@
 - 修正外层移动行先于视口回调时同一位移会叠加。复用已有遍历清命令座位，Diff行高和边距、工具步骤悬停与展开箭头调整。
 - `dist/acceptance/20261220-r145/drift.log` 37项、`edge.json` 离线Edge合成DOM实际命中与clip-path恢复4例通过，`commands.log` 8组。万行样本命令清理额外cell.row读取10000降至0，原遍历仍需读命令，不代表帧率。
 - default和tablet debug通过。未装机，未实测混合重排或真机滚动、第三方ArkWeb点击，172/174不变，跳过旋转和PC发布Profile。
+
+## R146 输入框加号菜单与插件首帧（2026-12-20）
+
+- 主菜单8个内置命令使用真实图标。标题旁显示裸命令名，英文同名去重，执行token保留。指针与键盘共享单一高亮。模型页和权限页沿用加号锚点，不跳到窗口最左侧。
+- 插件几何只在文档验证后按版本推送，命中区域复核裁剪值。真机QA见 dist/acceptance/20261220-r146/ 的 plus-before-crop.png、main-final-crop.png、hover-final-crop.png、permissions-final-crop.png、models-final-crop.png。clip.log 与 start.log 离线通过，default 与 tablet debug 构建通过。
+- 未更改实际权限或模型，未发送消息。未验证真实插件首帧、深色及有模型时的长列表。172/174 未变，跳过物理旋转与 PC 发布 Profile。

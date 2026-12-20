@@ -97,6 +97,7 @@ import type { DesktopCordisCard } from './DesktopCordisCards';
 import type { DesktopCordisRuntime } from './DesktopCordisRuntime';
 import type { DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
 import { DesktopCommandPalette, DesktopPaletteRow } from './DesktopCommandPalette';
+import { desktopLauncherIcon } from './DesktopLauncherIcons';
 import { activeDesktopSlash, commandCandidates, commandInvocation, desktopComposerArgumentToken,
   resolveDesktopCommand } from './DesktopCommands';
 import { DesktopSkill, desktopMayHaveSkillReference, desktopSkillCandidates } from './DesktopSkills';
@@ -1309,6 +1310,8 @@ export struct DesktopConversationPane {
   private dismissedDraft?: string;
   @State private palette: string = '';
   @State private commandLauncherDraft?: DesktopComposerDraft = undefined;
+  // 加号主菜单切到 model/permission 二级（含确认页）时继续沿用加号 popup 锚点，closePalette 清理。
+  @State private launcherChoiceSource: boolean = false;
   @State private commandSearchLoading: boolean = false;
   private commandSearchFactory?: DesktopPluginComponentSearchFactory;
   @State private query: string = '';
@@ -3188,6 +3191,7 @@ export struct DesktopConversationPane {
   private closePalette(): void {
     this.cancelSlashRefresh();
     this.palette = '';
+    this.launcherChoiceSource = false;
     this.commandLauncherDraft = undefined;
     this.inputTriggerRows = [];
     this.inputTriggerPick = '';
@@ -3312,7 +3316,7 @@ export struct DesktopConversationPane {
   }
 
   private dismissPermissionConsent(): void {
-    if (this.footerPermissionOwner.length > 0) { this.closePalette(); return; }
+    if (this.footerPermissionOwner.length > 0) { this.closePalette(); this.focusComposer(); return; }
     this.riskPreset = '';
     this.agreed = false;
   }
@@ -3524,8 +3528,26 @@ export struct DesktopConversationPane {
     return this.palette === 'commands' && this.commandLauncherDraft !== undefined;
   }
 
+  private launcherChoiceOpen(): boolean {
+    return this.launcherChoiceSource && (this.palette === 'model' || this.palette === 'permission');
+  }
+
+  /** 加号锚点当前承载的面板：主菜单或由它打开的 model/permission 二级。 */
+  private launcherAnchored(): boolean {
+    return this.launcherPopupOpen() || this.launcherChoiceOpen();
+  }
+
+  private paletteChoiceFocusable(): boolean {
+    return this.palette === 'model' || this.palette === 'permission';
+  }
+
   private composerPopupChanged(launcher: boolean, visible: boolean): void {
-    if (visible || !this.palette || this.launcherPopupOpen() !== launcher) { return; }
+    if (visible || !this.palette) { return; }
+    if (launcher) {
+      if (!this.launcherAnchored()) { return; }
+    } else if (this.launcherAnchored()) {
+      return;
+    }
     this.dismissedDraft = this.draft.text;
     this.closePalette();
   }
@@ -3610,11 +3632,30 @@ export struct DesktopConversationPane {
     }
   }
 
-  /** 内置命令的面板 token 用 ASCII name（host 命令或 name 不合规时退回 alias）。 */
+  /** 内置命令的面板 token 用 ASCII name（host 命令或 name 不合规时退回 alias）。仅用于执行/输入。 */
   private commandToken(row: DesktopCommand): string {
     const builtin = ['goal', 'plan', 'feedback', 'compact', 'permission', 'export', 'file', 'model'];
     if (!builtin.includes(row.kind)) { return `/${row.alias}`; }
     return new RegExp('^[a-z][a-z0-9_-]*$').test(row.name) ? `/${row.name}` : `/${row.alias}`;
+  }
+
+  /**
+   * 菜单别名与随包 WebUI MenuView 的 `.itemAlias` 同口径：仅当展示标题与命令名
+   * （忽略大小写）不同时显示命令名，纯展示、不加斜杠，真实执行仍走 commandToken。
+   */
+  private commandAlias(row: DesktopCommand, title: ResourceStr): string {
+    let titleText: string = '';
+    if (typeof title === 'string') {
+      titleText = title;
+    } else {
+      try {
+        titleText = this.getUIContext().getHostContext()?.resourceManager.getStringSync(title.id) ?? '';
+      } catch (_) {
+        titleText = '';
+      }
+    }
+    const name: string = row.name.startsWith('/') ? row.name.slice(1) : row.name;
+    return titleText.toLowerCase() === name.toLowerCase() ? '' : name;
   }
 
   private paletteRows(): DesktopPaletteRow[] {
@@ -3622,31 +3663,35 @@ export struct DesktopConversationPane {
       const nativeRows: DesktopPaletteRow[] = this.referenceRows.map((row: DesktopReferenceChoice): DesktopPaletteRow => ({
         id: row.id, title: row.label + (row.kind === 'directory' ? '/' : ''),
         detail: this.referenceTrail.length && row.kind !== 'session' ? '' : row.detail,
-        section: row.kind === 'session' ? 'session' : 'file', token: '', drill: row.kind === 'directory',
+        section: row.kind === 'session' ? 'session' : 'file', drill: row.kind === 'directory',
         icon: row.kind === 'session' ? $r('app.media.dsh_reference_session') :
           row.kind === 'directory' ? $r('app.media.dsh_reference_folder') : $r('app.media.dsh_reference_file')
       }));
       const providerRows: DesktopPaletteRow[] = this.inputTriggerRows.map((row: DesktopNativePluginMenuItem): DesktopPaletteRow => {
         return { id: 'provider:' + row.id, title: row.label, detail: row.detail,
-          section: 'provider', token: '', icon: $r('app.media.dsh_plugin_pinwheel_outline') };
+          section: 'provider', icon: $r('app.media.dsh_plugin_pinwheel_outline') };
       });
       return [...nativeRows, ...providerRows];
     }
     if (this.palette === 'commands') {
       const commands = this.paletteCommands().map((row: DesktopCommand): DesktopPaletteRow => {
-        return { id: row.name, title: this.commandTitle(row), detail: this.commandDetail(row), token: this.commandToken(row),
+        const title: ResourceStr = this.commandTitle(row);
+        return { id: row.name, title: title, detail: this.commandDetail(row),
+          alias: this.commandAlias(row, title),
+          icon: desktopLauncherIcon(row.name),
           section: ['file', 'goal', 'plan', 'feedback'].includes(row.kind) ? 'add' : 'command' };
       });
       if (this.pluginCommandEntryAvailable()) {
         commands.push({ id: DESKTOP_ORIGINAL_COMMAND_ENTRY, title: $r('app.string.desktop_native_plugin_commands_entry'),
-          detail: $r('app.string.desktop_native_plugin_commands_entry_detail'), token: '', section: 'command' });
+          detail: $r('app.string.desktop_native_plugin_commands_entry_detail'), section: 'command',
+          icon: $r('app.media.dsh_plugin_pinwheel_outline') });
         commands.push({ id: DESKTOP_ORIGINAL_DOCK_ENTRY, title: $r('app.string.desktop_native_plugin_composer_dock_title'),
-          detail: '', token: '', section: 'command' });
+          detail: '', section: 'command', icon: $r('app.media.dsh_plugin_pinwheel_outline') });
       }
       if (this.commandLauncherDraft !== undefined) { return commands; }
       const skills = desktopSkillCandidates(this.snapshot?.skills ?? [], this.query)
         .map((skill: DesktopSkill): DesktopPaletteRow => ({ id: 'skill:' + skill.name, title: skill.name,
-          detail: skill.description, section: 'skill', token: '', userOnly: !skill.modelInvocable }));
+          detail: skill.description, section: 'skill', userOnly: !skill.modelInvocable }));
       return [...commands, ...skills];
     }
     const needle = this.paletteFilter.trim().toLowerCase();
@@ -3656,13 +3701,13 @@ export struct DesktopConversationPane {
         .map((row: ModelOption): DesktopPaletteRow => {
           const current = this.snapshot?.selection;
           return { id: this.modelKey(row), title: row.modelName, detail: row.providerName, section: '',
-            token: current?.provider === row.provider && current?.modelId === row.modelId ? '✓' : '' };
+            checked: current?.provider === row.provider && current?.modelId === row.modelId };
         });
     }
     return (this.snapshot?.permissions ?? []).filter((row: DesktopPermissionOption): boolean =>
       `${row.title} ${row.detail} ${row.value}`.toLowerCase().includes(needle))
       .map((row: DesktopPermissionOption): DesktopPaletteRow => ({ id: row.value, title: row.title, detail: row.detail,
-        section: '', token: this.snapshot?.permission === row.value ? '✓' : '' }));
+        section: '', checked: this.snapshot?.permission === row.value }));
   }
 
   private insertFileReference(): void {
@@ -4446,11 +4491,13 @@ export struct DesktopConversationPane {
   }
 
   private openChoice(kind: string): void {
+    const fromLauncher: boolean = this.launcherPopupOpen();
     this.paletteFilter = '';
     this.highlight = 0;
     this.riskPreset = '';
     this.agreed = false;
     this.palette = kind;
+    this.launcherChoiceSource = fromLauncher && (kind === 'model' || kind === 'permission');
     if (kind === 'model') { this.onLoadModels(false); }
     if (kind === 'permission') { this.snapshot?.loadPermissionCatalog?.(); }
   }
@@ -4579,6 +4626,11 @@ export struct DesktopConversationPane {
       const preset = this.riskPreset || id;
       if (id === 'confirm' && (!this.riskPreset || !this.agreed)) { return; }
       if (!this.snapshot?.permissions.some((row: DesktopPermissionOption): boolean => row.value === preset)) { return; }
+      if (preset === this.snapshot?.permission) {
+        this.closePalette();
+        if (session === this.sessionId) { this.replaceSlash(original, token, ''); }
+        return;
+      }
       if (id !== 'confirm' && this.snapshot?.permission !== preset && this.requiresPermissionConsent(preset)) {
         this.riskPreset = preset;
         this.agreed = false;
@@ -4950,16 +5002,22 @@ export struct DesktopConversationPane {
     if (event.type !== KeyType.Down) { return false; }
     if (this.palette && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
       if (this.riskPreset) { this.dismissPermissionConsent(); }
-      else { this.dismissedDraft = this.draft.text; this.closePalette(); }
+      else {
+        this.dismissedDraft = this.draft.text;
+        this.closePalette();
+        this.focusComposer();
+      }
       return true;
     }
     if (this.riskPreset) { return false; }
     const triggerTab = event.keyCode === KeyCode.KEYCODE_TAB &&
-      (this.palette === 'commands' || this.palette === 'reference');
+      (this.palette === 'commands' || this.palette === 'reference' ||
+        this.palette === 'model' || this.palette === 'permission');
     if (triggerTab && this.composerComposing()) { return false; }
     if (triggerTab && event.getModifierKeyState?.(['Shift']) === true) {
       this.dismissedDraft = this.draft.text;
       this.closePalette();
+      this.focusComposer();
       return true;
     }
     const rows = this.palette ? this.paletteRows() : [];
@@ -4976,8 +5034,13 @@ export struct DesktopConversationPane {
       if (item.id.startsWith('provider:')) { this.pickPalette(item.id); }
       else if (!this.referenceLoading) { this.pickReference(item.id, item.drill === true); }
     } else {
-      const loading = item.id.startsWith('skill:') ? this.snapshot?.skillsLoading === true :
-        this.snapshot?.commandLoading === true || (this.query.length > 0 && this.commandSearchLoading);
+      let loading: boolean = false;
+      if (this.palette === 'model') { loading = this.snapshot?.modelsLoading === true; }
+      else if (this.palette === 'permission') { loading = this.snapshot?.permissionCatalogLoading === true; }
+      else {
+        loading = item.id.startsWith('skill:') ? this.snapshot?.skillsLoading === true :
+          this.snapshot?.commandLoading === true || (this.query.length > 0 && this.commandSearchLoading);
+      }
       if (!loading) { this.pickPalette(item.id); }
     }
     return true;
@@ -5003,6 +5066,7 @@ export struct DesktopConversationPane {
   private CommandPopup() {
     DesktopCommandPalette({ rows: this.paletteRows(), viewMode: this.palette, filter: this.paletteFilter,
       highlight: this.highlight, scroller: this.paletteScroller, agreed: this.agreed,
+      launcher: this.launcherAnchored(),
       hostWidth: this.commandPaletteWidth(),
       riskPreset: this.riskPreset, loading: this.palette === 'reference' ? this.referenceLoading :
         this.palette === 'commands' ? this.snapshot?.commandLoading === true ||
@@ -5019,6 +5083,7 @@ export struct DesktopConversationPane {
       onCrumb: (text: string): void => { this.drillReference(text); },
       onAgree: (value: boolean): void => { this.agreed = value; },
       onFilter: (value: string): void => { this.paletteFilter = value; this.highlight = 0; },
+      onHighlight: (index: number): void => { if (index >= 0 && this.highlight !== index) { this.highlight = index; } },
       onRetry: (): void => {
         if (this.palette === 'permission') { this.snapshot?.loadPermissionCatalog?.(); }
         else if (this.palette === 'reference' && this.referenceToken !== undefined) { this.queryReferences(this.referenceToken); }
@@ -5030,6 +5095,7 @@ export struct DesktopConversationPane {
       onModelsSettings: (): void => { this.closePalette(); this.onModelsSettings(); },
       onBack: (): void => { this.dismissPermissionConsent(); },
       onKey: (event: KeyEvent): boolean => this.paletteKey(event) })
+      .key('desktopCommandPalette-' + this.palette + '-' + (this.launcherChoiceSource ? 'launcher' : 'input') + '-' + this.riskPreset)
   }
 
   @Builder
@@ -7007,10 +7073,10 @@ export struct DesktopConversationPane {
       .opacity(this.composerCommandsAvailable() ? 1 : 0.5)
       .enabled(this.composerCommandsAvailable()).key('desktopComposerCommands')
       .accessibilityText($r('app.string.desktop_composer_commands'))
-      .accessibilitySelected(this.launcherPopupOpen())
+      .accessibilitySelected(this.launcherAnchored())
       .onClick((): void => { this.toggleComposerCommands(); })
-      .bindPopup(this.launcherPopupOpen(), { builder: this.CommandPopup(), placement: Placement.TopLeft,
-        enableArrow: false, mask: false, focusable: false, radius: DESKTOP_MENU_RADIUS,
+      .bindPopup(this.launcherAnchored(), { builder: this.CommandPopup(), placement: Placement.TopLeft,
+        enableArrow: false, mask: false, focusable: this.paletteChoiceFocusable(), radius: DESKTOP_RADIUS_LG,
         systemMaterial: desktopMenuOptions(Placement.TopLeft).systemMaterial,
         onStateChange: (event): void => { this.composerPopupChanged(true, event.isVisible); } })
       if (this.composerHasPermission()) {
@@ -7245,9 +7311,9 @@ export struct DesktopConversationPane {
         // WebUI 的菜单 `left:0/right:0` 贴合输入卡（MenuView.module.css:5-7）。ArkUI 弹层里的
         // 百分比宽度按窗口约束解析，写成 width('100%') 会撑满窗口；这里改由 builder 内部的
         // hostWidth 接收输入卡实测宽度，效果等价于 width('100%') 的贴合目标。
-        .bindPopup(this.palette !== '' && !this.launcherPopupOpen(), { builder: this.CommandPopup(), placement: Placement.TopLeft,
-          enableArrow: false, mask: false, focusable: this.palette === 'model' || this.palette === 'permission',
-          radius: DESKTOP_MENU_RADIUS, systemMaterial: desktopMenuOptions(Placement.TopLeft).systemMaterial,
+        .bindPopup(this.palette !== '' && !this.launcherAnchored(), { builder: this.CommandPopup(), placement: Placement.TopLeft,
+          enableArrow: false, mask: false, focusable: this.paletteChoiceFocusable(),
+          radius: DESKTOP_RADIUS_LG, systemMaterial: desktopMenuOptions(Placement.TopLeft).systemMaterial,
           onStateChange: (event): void => { this.composerPopupChanged(false, event.isVisible); } })
         this.ComposerArgumentHint()
         ForEach(this.composerQuoteMarkers, (marker: DesktopDraftQuoteMarker): void => {
@@ -8641,9 +8707,12 @@ export struct DesktopConversationPane {
       hits.length !== this.projectedNodeKeys.length) { return false; }
     return hits.every((hit: DesktopNativeNodeSeatRect, index: number): boolean => {
       const rect = this.nodeSeatRects.get(hit.key);
+      const clipped: boolean = hit.key.startsWith('7:command') || hit.key.startsWith('9:tool-call');
       return rect !== undefined && hit.key === this.projectedNodeKeys[index] &&
         hit.turn === rect.turn && hit.seq === rect.seq && hit.measureOnly !== true &&
-        hit.x === rect.x && hit.y === rect.y && hit.width === rect.width && hit.height === rect.height;
+        hit.x === rect.x && hit.y === rect.y && hit.width === rect.width && hit.height === rect.height &&
+        (!clipped || ((hit.clipTop ?? 0) === this.nodeLaneClipTop(rect) &&
+          (hit.clipBottom ?? 0) === this.nodeLaneClipBottom(rect)));
     });
   }
 

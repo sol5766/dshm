@@ -5161,6 +5161,14 @@
       "value": "打开文件夹 %s"
     },
     {
+      "name": "desktop_palette_drill_hint",
+      "value": "进入目录"
+    },
+    {
+      "name": "desktop_palette_drill_key",
+      "value": "Tab"
+    },
+    {
       "name": "desktop_reference_sessions",
       "value": "引用会话 · %s"
     },

@@ -9,8 +9,9 @@ export interface DesktopPaletteRow {
   id: string;
   title: ResourceStr;
   detail: ResourceStr;
-  token: string;
   section: string;
+  alias?: string;
+  checked?: boolean;
   icon?: Resource;
   drill?: boolean;
   userOnly?: boolean;
@@ -20,6 +21,8 @@ export interface DesktopPaletteRow {
 export struct DesktopCommandPalette {
   @Prop rows: DesktopPaletteRow[] = [];
   @Prop highlight: number = 0;
+  /** 加号 launcher 模式标记；加号与斜杠输入已共用同一命令行，保留属性兼容外部调用。 */
+  @Prop launcher: boolean = false;
   @Prop viewMode: string = '';
   @Prop crumbs: DesktopReferenceCrumb[] = [];
   @Prop filter: string = '';
@@ -30,6 +33,7 @@ export struct DesktopCommandPalette {
   @Prop agreed: boolean = false;
   @State private riskCancelHovered: boolean = false;
   @State private riskConfirmHovered: boolean = false;
+  @State private drillHovered: number = -1;
   /**
    * 宿主实测的输入卡正文宽度。ArkUI 弹层里的百分比按窗口约束解析，`width('100%')`
    * 会撑满窗口而不是贴合输入卡，所以宽度由宿主按 RichEditor 的 onAreaChange 结果传入。
@@ -40,6 +44,7 @@ export struct DesktopCommandPalette {
   onDrill: (id: string) => void = (_id: string): void => {};
   onCrumb: (text: string) => void = (_text: string): void => {};
   onFilter: (value: string) => void = (_value: string): void => {};
+  onHighlight: (index: number) => void = (_index: number): void => {};
   onRetry: () => void = (): void => {};
   onModelsSettings: () => void = (): void => {};
   onBack: () => void = (): void => {};
@@ -86,43 +91,174 @@ export struct DesktopCommandPalette {
     }
   }
 
+  /** MenuView.module.css `.item`：命令行 34 高 / 6 8 内距；PopupSelectView.module.css `.row`：子菜单行 28 高 / 5 7 内距。 */
+  private optionHeight(): number {
+    return this.viewMode === 'commands' ? 34 : 28;
+  }
+
+  private optionPadding(): Padding {
+    if (this.viewMode === 'commands') {
+      const commandsPadding: Padding = { left: 8, right: 8, top: 6, bottom: 6 };
+      return commandsPadding;
+    }
+    const menuPadding: Padding = { left: 7, right: 7, top: 5, bottom: 5 };
+    return menuPadding;
+  }
+
+  /** 菜单别名紧邻标题且不带斜杠，兼容宿主旧值里的前导斜杠。 */
+  private optionAlias(row: DesktopPaletteRow): string {
+    const raw = row.alias;
+    if (raw === undefined || raw.length === 0) { return ''; }
+    return raw.startsWith('/') ? raw.substring(1) : raw;
+  }
+
+  @Builder
+  private SectionHeading(section: string, index: number) {
+    if (section === 'skill') {
+      // MenuView.module.css `.groupTitle`：padding 6px 8px、11/15、label-tertiary。
+      Text(this.sectionText(section)).fontSize(Fs.MICRO).lineHeight(15).width('100%')
+        .fontColor($r('app.color.desktop_surface_label_tertiary'))
+        .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+    } else {
+      // MenuView.module.css `.sectionTitle`：min-height 23、padding 5px 8px 2px、
+      // 11/16/500 label-tertiary；非首组 margin-top 3。
+      Text(this.sectionText(section)).constraintSize({ minHeight: 23 }).fontSize(Fs.MICRO).lineHeight(16)
+        .fontWeight(500).width('100%').fontColor($r('app.color.desktop_surface_label_tertiary'))
+        .padding({ left: 8, right: 8, top: 5, bottom: 2 }).margin({ top: index === 0 ? 0 : 3 })
+    }
+  }
+
   @Builder
   private ReferenceRow(row: DesktopPaletteRow, index: number) {
     Column() {
       if (index === 0 || this.rows[index - 1].section !== row.section) {
-        // WebUI MenuView.module.css `.sectionTitle`：min-height 23、padding 5px 8px 2px、
-        // 11/16/500 label-tertiary；非首组 margin-top 3。
-        Text(this.sectionText(row.section)).constraintSize({ minHeight: 23 }).fontSize(Fs.MICRO).lineHeight(16)
-          .fontWeight(500).width('100%').fontColor($r('sys.color.font_tertiary'))
-          .padding({ left: 8, right: 8, top: 5, bottom: 2 }).margin({ top: index === 0 ? 0 : 3 })
+        this.SectionHeading(row.section, index)
       }
-      Row({ space: 2 }) {
-        // WebUI MenuView.module.css `.item`：min-height 34、padding 6px 8px、13/20。
+      Row() {
+        // WebUI MenuView.module.css `.item`：min-height 34、padding 6px 8px、gap 6、13/20。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
-            Image(row.icon).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            Text(row.title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary')).maxLines(1)
+            if (row.icon !== undefined) {
+              Image(row.icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+                .colorFilter($r('app.color.desktop_menu_icon'))
+            }
+            Text(row.title).fontSize(Fs.COMPACT).lineHeight(20)
+              .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
             if (this.detailVisible(row)) {
               // WebUI `.itemDescription`：12/18 label-tertiary、右对齐、占余下宽度。
-              Text(row.detail).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
+              Text(row.detail).fontSize(Fs.CAPTION).lineHeight(18)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
+            }
+            if (row.drill === true && this.highlight === index) {
+              // MenuView.module.css `.trailing/.drillHintText/.drillHint`：激活行才显示 Tab 提示。
+              if (!this.detailVisible(row)) { Blank() }
+              Row({ space: 3 }) {
+                Text($r('app.string.desktop_palette_drill_hint')).fontSize(10).lineHeight(16)
+                  .fontColor($r('app.color.desktop_surface_label_caption')).maxLines(1)
+                Text($r('app.string.desktop_palette_drill_key')).fontSize(10).lineHeight(16)
+                  .fontColor($r('app.color.desktop_surface_label_caption'))
+                  .padding({ left: 4, right: 4 }).borderRadius(DESKTOP_RADIUS_XS)
+                  .backgroundColor($r('app.color.desktop_surface_hover'))
+              }.flexShrink(0)
             }
           }.width('100%')
         }.key('desktopPaletteChoice-' + index).layoutWeight(1).height(34)
-          .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M).focusOnTouch(false)
-          .focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)
+          .padding({ left: 8, right: row.drill === true ? 0 : 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
+          .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => {
+            if (hovered && this.highlight !== index) { this.onHighlight(index); }
+          })
           .onClick((): void => { this.onPick(row.id); }).fontSize(Fs.SECONDARY)
         if (row.drill === true) {
+          // MenuView.module.css `.drill`：18×18、radius-xs、menu-icon，悬停 interactive-bg-hover + label-primary。
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
-              .accessibilityLevel('no')
-          }.key('desktopReferenceDrill-' + index).width(28).height(28).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false)
-            .focusBox(desktopFocusBox())
-            .accessibilityText($r('app.string.desktop_palette_open_folder', this.textValue(row.title))).onClick((): void => { this.onDrill(row.id); }).hoverEffect(HoverEffect.Auto)
+            Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
+              .colorFilter(this.drillHovered === index ? $r('app.color.desktop_surface_label_primary') :
+                $r('app.color.desktop_menu_icon')).accessibilityLevel('no')
+          }.key('desktopReferenceDrill-' + index).width(18).height(18).padding(0).margin({ left: 6, right: 8 })
+            .borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false).focusBox(desktopFocusBox())
+            .accessibilityText($r('app.string.desktop_palette_open_folder', this.textValue(row.title)))
+            .backgroundColor(this.drillHovered === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (hovered) {
+                this.drillHovered = index;
+                if (this.highlight !== index) { this.onHighlight(index); }
+              } else if (this.drillHovered === index) {
+                this.drillHovered = -1;
+              }
+            })
+            .onClick((): void => { this.onDrill(row.id); })
         }
-      }.width('100%').borderRadius(Radius.M)
-        .backgroundColor(this.highlight === index ? $r('app.color.workspace_selection') : Color.Transparent)
+      }.width('100%').height(34).borderRadius(Radius.M)
+        .backgroundColor(this.highlight === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+    }.width('100%')
+  }
+
+  @Builder
+  private OptionRow(row: DesktopPaletteRow, index: number) {
+    Column() {
+      if (row.section && (index === 0 || this.rows[index - 1].section !== row.section)) {
+        this.SectionHeading(row.section, index)
+      }
+      // 加号与斜杠输入共用同一命令行（MenuView.module.css `.item`）：左侧只用宿主已有的
+      // row.icon（无图标的自定义行不补图标），标题后紧邻无斜杠别名，说明占余宽右对齐。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row({ space: 6 }) {
+          if (this.viewMode === 'commands') {
+            if (row.icon !== undefined) {
+              Image(row.icon).width(14).height(14).supportSvg2(true).draggable(false)
+                .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
+            }
+            Text(row.title).fontSize(Fs.COMPACT).lineHeight(20)
+              .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
+            if (this.optionAlias(row) !== '') {
+              Text(this.optionAlias(row)).fontSize(Fs.CAPTION).lineHeight(18)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '20%' })
+            }
+            if (this.detailVisible(row) || row.userOnly === true) {
+              Text() {
+                if (row.userOnly === true) {
+                  Span($r('app.string.desktop_skills_user_only'))
+                }
+                if (row.userOnly === true && this.detailVisible(row)) { Span(' · ') }
+                if (this.detailVisible(row)) { Span(row.detail) }
+              }.fontSize(Fs.CAPTION).lineHeight(18)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
+            }
+          } else {
+            // PopupSelectView.module.css `.row`：12 标签 + 11 说明（紧随标签、左对齐）+ 尾随 check。
+            Text(row.title).fontSize(Fs.CAPTION).lineHeight(18)
+              .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+            if (this.detailVisible(row)) {
+              Text(row.detail).fontSize(Fs.MICRO).lineHeight(16)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.Start)
+            }
+            if (row.checked === true) {
+              if (!this.detailVisible(row)) { Blank() }
+              Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
+                .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
+            }
+          }
+        }.width('100%')
+      }.key('desktopSlashOption-' + row.id).width('100%').height(this.optionHeight())
+        .padding(this.optionPadding()).borderRadius(Radius.M)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilitySelected(this.highlight === index)
+        .backgroundColor(this.highlight === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .hoverEffect(HoverEffect.None)
+        .onHover((hovered: boolean): void => {
+          if (hovered && this.highlight !== index) { this.onHighlight(index); }
+        })
+        .onClick((): void => { this.onPick(row.id); }).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 
@@ -194,15 +330,19 @@ export struct DesktopCommandPalette {
           .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
         }
         if (this.viewMode === 'model' || this.viewMode === 'permission') {
-          // WebUI ModelSelect.module.css `.searchRow .search`：无底色、无描边、12 号；
-          // 5/7 padding 与 17 字身合出 27 的输入框高度。
-          TextInput({ text: this.filter, placeholder: this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') : $r('app.string.desktop_palette_search_permission') })
-            .width('100%').height(27).fontSize(Fs.CAPTION).key('desktopSlashSearch')
-            .backgroundColor(Color.Transparent).borderWidth(0)
-            .padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
-            .accessibilityText(this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') :
-              $r('app.string.desktop_palette_search_permission'))
-            .onChange(this.onFilter).onKeyPreIme(this.onKey)
+          // WebUI PopupSelectView.module.css `.search`：无底色、无描边、12 号；
+          // 5/7 padding 与 17 字身合出 27 的输入框高度，前置 14 搜索图标。
+          Row({ space: 6 }) {
+            Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true).draggable(false)
+              .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
+            TextInput({ text: this.filter, placeholder: this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') : $r('app.string.desktop_palette_search_permission') })
+              .layoutWeight(1).height(17).fontSize(Fs.CAPTION).key('desktopSlashSearch')
+              .backgroundColor(Color.Transparent).borderWidth(0).padding(0)
+              .accessibilityText(this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') :
+                $r('app.string.desktop_palette_search_permission'))
+              .onChange(this.onFilter).onKeyPreIme(this.onKey)
+          }.width('100%').height(27).padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
+            .alignItems(VerticalAlign.Center)
         }
         if (this.loading) {
           LoadingProgress().key(this.viewMode === 'permission' ? 'desktopPermissionCatalogLoading' : 'desktopSlashLoading')
@@ -228,8 +368,11 @@ export struct DesktopCommandPalette {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           } else {
-            Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') : $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(18)
-              .fontColor($r('sys.color.font_tertiary')).padding(8)
+            // PopupSelectView.module.css `.status`：7/8 内距、12/18 tertiary；模型搜索无结果用上游 search.empty 文案。
+            Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') :
+              this.viewMode === 'model' && this.filter.trim().length > 0 ? $r('app.string.desktop_chat_model_search_empty') :
+                $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(18)
+              .fontColor($r('sys.color.font_tertiary')).padding({ left: 8, right: 8, top: 7, bottom: 7 })
           }
         }
         if (this.rows.length > 0 && this.viewMode === 'reference') {
@@ -246,56 +389,12 @@ export struct DesktopCommandPalette {
           List({ scroller: this.scroller }) {
             ForEach(this.rows, (row: DesktopPaletteRow, index: number): void => {
               ListItem() {
-                Column({ space: 2 }) {
-                  if (row.section && (index === 0 || this.rows[index - 1].section !== row.section)) {
-                    // WebUI MenuGroup.module.css `.heading`：padding 4px 7px 2px、11/16/500、
-                    // label-tertiary；非首组 margin-top 3。
-                    Text(this.sectionText(row.section))
-                      .fontSize(Fs.MICRO).lineHeight(16).fontWeight(500).width('100%')
-                      .fontColor($r('sys.color.font_tertiary'))
-                      .padding({ left: 7, right: 7, top: 4, bottom: 2 })
-                      .margin({ top: index === 0 ? 0 : 3 })
-                  }
-                  // WebUI MenuView/ModelSelect 的选项是单行：13/20 label + 12/18 detail + 尾随 token。
-                  Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                    Row({ space: 6 }) {
-                      if (row.section !== 'skill') {
-                        if (this.viewMode === 'commands') {
-                          Image($r('app.media.dsh_browser_chevron_right_outline')).width(11).height(11).supportSvg2(true)
-                            .accessibilityLevel('no')
-                        } else {
-                          Circle().width(6).height(6).fill($r('sys.color.font_secondary')).accessibilityLevel('no')
-                        }
-                      }
-                      Text(row.title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary')).maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
-                      if (this.detailVisible(row) || row.userOnly === true) {
-                        Text() {
-                          if (row.userOnly === true) {
-                            Span($r('app.string.desktop_skills_user_only'))
-                          }
-                          if (row.userOnly === true && this.detailVisible(row)) { Span(' · ') }
-                          if (this.detailVisible(row)) { Span(row.detail) }
-                        }.fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
-                      } else if (row.token) {
-                        Blank()
-                      }
-                      if (row.token) {
-                        Text(row.token).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
-                          .constraintSize({ maxWidth: '20%' }).textOverflow({ overflow: TextOverflow.Ellipsis })
-                      }
-                    }.width('100%')
-                  }.key('desktopSlashOption-' + row.id).width('100%').height(34)
-                  .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
-                  .focusBox(desktopFocusBox()).focusOnTouch(false)
-                  .accessibilitySelected(this.highlight === index)
-                  .backgroundColor(this.highlight === index ? $r('app.color.workspace_selection') : Color.Transparent)
-                  .onClick((): void => { this.onPick(row.id); }).fontSize(Fs.SECONDARY)
-                }.width('100%')
+                this.OptionRow(row, index)
               }
-            }, (row: DesktopPaletteRow): string => row.id + ':' + row.section + ':' + this.textValue(row.detail) + ':' + row.userOnly)
-          }.width('100%').constraintSize({ maxHeight: 320 }).scrollBar(BarState.Auto)
+            }, (row: DesktopPaletteRow): string => row.id + ':' + row.section + ':' + this.textValue(row.detail) + ':' +
+              row.userOnly + ':' + (row.alias ?? '') + ':' + (row.checked === true ? '1' : '0') + ':' +
+              (this.launcher ? 'launcher' : 'slash'))
+          }.width('100%').constraintSize({ maxHeight: this.viewMode === 'commands' ? 400 : 320 }).scrollBar(BarState.Auto)
           .fadingEdge(true)
         }
       }

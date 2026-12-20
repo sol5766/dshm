@@ -253,7 +253,11 @@ export function judge(src) {
   const earlyReturn = text.indexOf('if (sameSession && !liveChanged && count === this.messageCount');
   need('LIVE', snapshotCall > 0 && earlyReturn > snapshotCall,
     'onSnapshotChanged 中 composerNoticeChanged() 必须在早退之前调用（snapshot.error 变化不重绘也要播报）');
-  need('LIVE', text.includes('this.announcedComposerNotice = \'\';\n      this.inputOverlayNativeRevision++;'),
+  const switchAt = text.indexOf('if (!sameSession) {');
+  const switchClose = switchAt < 0 ? -1 : text.indexOf('\n    }', switchAt);
+  const switchBlock = switchAt < 0 ? '' : text.slice(switchAt, switchClose < 0 ? switchAt + 800 : switchClose);
+  need('LIVE', switchBlock.includes("this.announcedComposerNotice = '';") &&
+    switchBlock.includes('this.inputOverlayNativeRevision++;'),
     '换会话时未重置 announcedComposerNotice（新会话同文提示可重播）');
   const noticeKeyAt = text.indexOf(".key('desktopComposerSendNotice')");
   const noticeNeighborhood = noticeKeyAt < 0 ? '' : text.slice(Math.max(0, noticeKeyAt - 1400), noticeKeyAt + 900);
@@ -266,8 +270,18 @@ export function judge(src) {
   const addButton = controlChain(text, ".enabled(this.composerCommandsAvailable()).key('desktopComposerCommands')", 1600);
   need('REG', addButton.includes(".accessibilityText($r('app.string.desktop_composer_commands'))"),
     '加号钮无障碍名称回退');
-  need('REG', addButton.includes(".accessibilitySelected(this.launcherPopupOpen())"),
-    '加号钮展开态语义回退');
+  need('REG', addButton.includes(".accessibilitySelected(this.launcherAnchored())"),
+    '加号钮展开态语义回退（应与 bindPopup 同用 launcherAnchored()，覆盖主菜单与二级 model/permission）');
+  // 加号钮锚点语义真源：主菜单与二级 model/permission 共用锚点，二级仅在从加号主菜单进入时成立。
+  need('REG', methodBody(text, 'private launcherAnchored(').includes('this.launcherPopupOpen() || this.launcherChoiceOpen()'),
+    'launcherAnchored 未合并 launcherPopupOpen() 与 launcherChoiceOpen() 真实状态');
+  need('REG', methodBody(text, 'private launcherPopupOpen(').includes("this.palette === 'commands' && this.commandLauncherDraft !== undefined"),
+    'launcherPopupOpen 未以 commands 面板 + launcher 草稿判定加号主菜单展开');
+  need('REG', methodBody(text, 'private launcherChoiceOpen(').includes("this.launcherChoiceSource && (this.palette === 'model' || this.palette === 'permission')"),
+    'launcherChoiceOpen 未以 launcherChoiceSource 限定 model/permission 二级面板');
+  need('REG', methodBody(text, 'private openChoice(').includes('const fromLauncher: boolean = this.launcherPopupOpen();') &&
+    methodBody(text, 'private openChoice(').includes("this.launcherChoiceSource = fromLauncher && (kind === 'model' || kind === 'permission');"),
+    'openChoice 未仅在从加号主菜单进入时标记 launcherChoiceSource（仅 model/permission）');
   const submit = controlChain(text, ".key('desktopComposerSubmit')", 2400);
   need('REG', submit.includes('this.handleSend()') && submit.includes('this.stopFromComposer()'),
     '发送/停止/继续点击行为回退');
@@ -440,6 +454,12 @@ function main() {
       expect: /composerNoticeChanged 缺同值去重/
     },
     {
+      name: '换会话缺 announcedComposerNotice 重置',
+      mutate: s => s.replace("      this.announcedComposerNotice = '';\n      this.resetInputRightPlaceholder();",
+        '      this.resetInputRightPlaceholder();'),
+      expect: /换会话时未重置 announcedComposerNotice/
+    },
+    {
       name: 'notice 缺 watched error 源',
       mutate: s => s.replace("@Prop @Watch('composerNoticeChanged') commandError:", '@Prop commandError:'),
       expect: /notice 源缺少 @Watch 接线/
@@ -480,6 +500,30 @@ function main() {
       name: '旧行为回退：权限药丸不展开',
       mutate: s => s.replace('this.permissionMenuOpen = !this.permissionMenuOpen;', ''),
       expect: /权限药丸触摸展开行为回退/
+    },
+    {
+      name: '旧行为回退：加号钮展开态仅认主菜单',
+      mutate: s => s.replace('.accessibilitySelected(this.launcherAnchored())',
+        '.accessibilitySelected(this.launcherPopupOpen())'),
+      expect: /加号钮展开态语义回退/
+    },
+    {
+      name: '加号锚点漏掉二级 panel',
+      mutate: s => s.replace('return this.launcherPopupOpen() || this.launcherChoiceOpen();',
+        'return this.launcherPopupOpen();'),
+      expect: /launcherAnchored 未合并/
+    },
+    {
+      name: 'launcherChoiceOpen 未限定来源',
+      mutate: s => s.replace("return this.launcherChoiceSource && (this.palette === 'model' || this.palette === 'permission');",
+        "return this.palette === 'model' || this.palette === 'permission';"),
+      expect: /launcherChoiceOpen 未以 launcherChoiceSource/
+    },
+    {
+      name: 'openChoice 非加号进入也标记二级',
+      mutate: s => s.replace("this.launcherChoiceSource = fromLauncher && (kind === 'model' || kind === 'permission');",
+        "this.launcherChoiceSource = (kind === 'model' || kind === 'permission');"),
+      expect: /openChoice 未仅在从加号主菜单进入时标记/
     },
     {
       name: '旧行为回退：hover 接线丢失',

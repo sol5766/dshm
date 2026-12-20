@@ -2411,7 +2411,7 @@ export struct DesktopNativePluginSurface {
    * `{ sessionId, mode, rects: [{ key, x, y, width, height }] }`。
    *
    * 矩形由宿主按**真实节点 key + onAreaChange**实测，相对承载正文的 Stack（vp = CSS px）。
-   * 文档开始就写进 `globalThis.__DSHM_NATIVE_PLUGIN_NODE_GEOMETRY__`，之后每次滚动 / 复用 /
+   * 文档校验通过后由宿主按 lane 版本经 `pushNodeGeometryOnDocument` / `pushNodeGeometry` 推送，之后每次滚动 / 复用 /
    * 可见性变化整份重推；空串表示没有可定位节点 —— 页面不显示任何 seat，宿主也不接命中。
    */
   @Prop @Watch('nodeGeometryChanged') nodeGeometry: string = '';
@@ -6483,13 +6483,6 @@ export struct DesktopNativePluginSurface {
     const commandLeading: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU ?
       `globalThis.__DSHM_NATIVE_PLUGIN_COMMAND_LEADING__ = ${this.commandLeading ? 'true' : 'false'};` : '';
     const overlayHostOrigin: string = JSON.stringify(this.origin);
-    /*
-     * 原位通道的几何在文档开始就写进去：页面首帧不必等第一拍脚本就能把 seat 放到原位。
-     * 只在该形态且载荷非空时写；会话 / 形态双匹配由页面与 `setNodeGeometry` 各校验一次。
-     */
-    const nodeGeometry: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE &&
-      this.nodeRects.length > 0 && this.nodeGeometry.length > 0 ?
-      `if(window.location.origin===${overlayHostOrigin})globalThis.__DSHM_NATIVE_PLUGIN_NODE_GEOMETRY__ = ${this.nodeGeometry};` : '';
     const inputOverlayAnchorValue: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY &&
       this.sessionId.trim().length > 0 ? this.inputOverlayAnchorPayload(this.inputOverlayAnchor) : 'null';
     const inputOverlayAnchor: string = inputOverlayAnchorValue !== 'null' ?
@@ -6577,7 +6570,6 @@ export struct DesktopNativePluginSurface {
       ${callIdAssignment}
       ${sidebarSlotAssignment}
       ${sidebarSlotSessionAssignment}
-      ${nodeGeometry}
       ${inputOverlayAnchor}
       ${inputOverlayState}
       ${fileTarget}
