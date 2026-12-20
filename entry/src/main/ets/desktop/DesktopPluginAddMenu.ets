@@ -34,6 +34,8 @@ export struct DesktopPluginAddMenu {
   @State private moreHovered: boolean = false;
   /** R21-2：弹层行（WebUI `Menu.module.css` `.item:hover`）自绘 hover 的归属行 key。 */
   @State private hoverRow: string = '';
+  /** 键盘焦点行与 hover 共用同一层 `desktop_surface_hover` wash。 */
+  @State private focusRow: string = '';
   @State private creator: DesktopPluginCreatorState = DesktopPluginCreatorState.CHECKING;
   private revision: number = 0;
   private focusTimer: number = -1;
@@ -48,14 +50,31 @@ export struct DesktopPluginAddMenu {
   }
 
   aboutToDisappear(): void {
-    this.revision++;
-    clearTimeout(this.focusTimer);
+    this.close();
   }
 
   private close(): void {
-    clearTimeout(this.focusTimer);
+    if (this.focusTimer !== -1) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
     this.open = false;
     this.revision++;
+    this.hoverRow = '';
+    this.focusRow = '';
+    this.keyboard = false;
+  }
+
+  /** 打开菜单后延迟把焦点落到首行；过期轮次/已关闭/非键盘打开不得覆盖新轮。 */
+  private scheduleMenuFocus(): void {
+    if (!this.open || !this.keyboard || !this.canAdd) { return; }
+    if (this.focusTimer !== -1) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
+    const revision = this.revision;
+    let timerId = -1;
+    timerId = setTimeout((): void => {
+      if (this.focusTimer !== timerId || !this.open || !this.keyboard || !this.canAdd ||
+        this.revision !== revision) { return; }
+      this.focusTimer = -1;
+      try { this.getUIContext().getFocusController().requestFocus('desktopPluginAddInstall'); } catch (_) {}
+    }, 0);
+    this.focusTimer = timerId;
   }
 
   private availabilityChanged(): void { if (!this.canAdd) { this.close(); } }
@@ -104,26 +123,30 @@ export struct DesktopPluginAddMenu {
   private MenuRow(id: string, title: Resource, icon: Resource, creatorRow: boolean) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 10 }) {
-        // WebUI `Menu.module.css:295` `.itemIcon{color:var(--dsw-alias-menu-icon)}`：亮 neutral-bluish-800 /
-        // 暗 label-primary-dimmed。无新增资源，取现有 label-primary-dimmed（暗 #EBEEF2 与真源同值；
-        // 亮 #151517 比真源 #353638 略深一档，仍比烘焙 label-secondary 更贴近菜单图标档）。
+        // WebUI `Menu.module.css` `.itemIcon{color:var(--dsw-alias-menu-icon)}`：已有 desktop_menu_icon。
         Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-          .colorFilter($r('app.color.desktop_surface_label_primary_dimmed'))
+          .colorFilter($r('app.color.desktop_menu_icon'))
         Column({ space: 2 }) {
-          Text(title).fontSize(Fs.SECONDARY).lineHeight(20).fontColor($r('sys.color.font_primary'))
+          Text(title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.actionDescription(creatorRow, this.creator)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_secondary'))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%')
-    }.key(id).id(id).width('100%').height(72).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
+    }.key(id).id(id).width('100%').height(72).padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(Radius.M)
       .enabled(this.rowEnabled(creatorRow))
-      // WebUI `Menu.module.css:223-228` `.item:hover{background:interactive-bg-hover}`：自绘 6%/8% wash，
-      // 关闭系统 hover 灰底（HoverEffect.None）；禁用行不亮 hover。
-      .backgroundColor(this.hoverRow === id && this.rowEnabled(creatorRow) ?
+      // WebUI `Menu.module.css` `.item:hover/:focus`：hover 与键盘焦点共用同一层 desktop_surface_hover；
+      // 关闭系统 hover 灰底（HoverEffect.None），禁用行不亮。
+      .backgroundColor((this.hoverRow === id || this.focusRow === id) && this.rowEnabled(creatorRow) ?
         $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))
       .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .onFocus((): void => {
+        if (this.rowEnabled(creatorRow)) { this.focusRow = id; }
+      })
+      .onBlur((): void => {
+        if (this.focusRow === id) { this.focusRow = ''; }
+      })
       .onClick((): void => {
         if (creatorRow) { this.create(); }
         else { this.install(); }
@@ -157,11 +180,7 @@ export struct DesktopPluginAddMenu {
       }.width('100%')
     }.key('desktopPluginAddPopup').width(320).padding(4)
       .onAppear((): void => {
-        if (this.keyboard) {
-          this.focusTimer = setTimeout((): void => {
-            if (this.open) { this.getUIContext().getFocusController().requestFocus('desktopPluginAddInstall'); }
-          }, 0);
-        }
+        this.scheduleMenuFocus();
       })
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
