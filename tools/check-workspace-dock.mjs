@@ -183,6 +183,49 @@ export function judge(sources) {
     (focusedHelper.match(/index \+ '-' \+ tabId/g) || []).length !== 3) {
     problems.push('dockTabFocused 未把焦点严格限定在 dockTab/dockClose/dockMore + index + tabId');
   }
+
+  // 关闭后焦点续接（WebUI close-focus.ts `closeWithPaneFocus`）：只在实际 removeDockTab 后调度，
+  // 下一帧握手 page/session/host/layout、未转移焦点与同 pane.id active/空 pane 合并回退。
+  if (!/private dockTabFocusContinuation: number = 0;/.test(workspace)) {
+    problems.push('缺少关闭后焦点续接令牌，无法作废晚到的 after-layout 回调');
+  }
+  const removeFocus = sliceUntil(workspace, 'private removeDockTab(index: number, id: string): void {', ['\n  }']);
+  if (removeFocus.length === 0 ||
+    !/const closing = pane\?\.tabs\.find\(\(tab: DesktopDockTab\): boolean => tab\.id === id\);/.test(removeFocus) ||
+    !/const closedFocus = this\.focusedDockTabButton;/.test(removeFocus) ||
+    !/const continueFocus = pane !== undefined && closing !== undefined && this\.dockTabFocused\(index, id\);/.test(removeFocus) ||
+    !/const next = index < 0 \? desktopDockCloseFloat\(layout, id\) : desktopDockCloseTab\(layout, index, id\);/.test(removeFocus) ||
+    !/this\.setDock\(next\);\s*const committed = this\.rightDock;\s*if \(continueFocus && pane !== undefined && next !== layout\) \{\s*this\.scheduleDockTabFocusContinuation\(committed, pane\.id, id, closedFocus, owner, host, session\);/.test(removeFocus)) {
+    problems.push('removeDockTab 未先记录被移除页签 chrome 焦点、只在实际移除后调度续接（关闭被拒/未变布局不调度）');
+  }
+  const closeOnly = sliceUntil(workspace, 'private closeDockTab(index: number, id: string): void {', ['\n  }']);
+  if (closeOnly.length === 0 || /scheduleDockTabFocusContinuation/.test(closeOnly) ||
+    !/if \(terminalId\) \{ this\.closeDockTerminal\(this\.sessionId, id, terminalId\); \}\s*else \{ this\.removeDockTab\(index, id\); \}/.test(closeOnly)) {
+    problems.push('closeDockTab 不应直接调度焦点续接（异步终端关闭须在实际 removeDockTab 成功后判定）');
+  }
+  const continuation = sliceUntil(workspace,
+    'private scheduleDockTabFocusContinuation(layout: DesktopDockLayout, paneId: number, removedId: string,', ['\n  /**']);
+  if (continuation.length === 0 ||
+    !/this\.getUIContext\(\)\.postFrameCallback\(new StartupFrameCallback\(\(\): void => \{/.test(continuation) ||
+    !/this\.getUIContext\(\)\.getFocusController\(\)\.requestFocus\(key\);/.test(continuation) ||
+    !/if \(token !== this\.dockTabFocusContinuation \|\| !this\.pageActive \|\| !this\.pageVisible \|\|\s*this\.panel !== 'session' \|\| this\.settingsOpen \|\| this\.switching \|\| !this\.readingFocused\) \{ return; \}/.test(continuation) ||
+    !/if \(this\.data !== owner \|\| this\.data\?\.actions !== host \|\| this\.sessionId !== session\) \{ return; \}/.test(continuation) ||
+    !/if \(this\.rightDock !== layout \|\| !this\.rightDock\.expanded \|\| this\.rightDock\.focusedFloat\.length > 0\) \{ return; \}/.test(continuation) ||
+    !/if \(this\.focusedDockTabButton\.length > 0 && this\.focusedDockTabButton !== closedFocus\) \{ return; \}/.test(continuation) ||
+    !/this\.focusedSessionRow\.length > 0 \|\| this\.focusedWorkspaceRow\.length > 0/.test(continuation) ||
+    !/this\.scheduleLauncherFocus \|\| this\.schedulePinFocus \|\| this\.sidebarRowContext !== undefined/.test(continuation) ||
+    !/this\.searchOpen \|\| this\.renameOpen \|\| this\.logDialog >= 0/.test(continuation) ||
+    !/const samePaneIndex: number = layout\.panes\.findIndex\(\(pane: DesktopDockPane\): boolean => pane\.id === paneId\);/.test(continuation) ||
+    !/const targetIndex: number = samePaneIndex >= 0 \? samePaneIndex : layout\.focus;/.test(continuation) ||
+    !/if \(samePaneIndex >= 0 && pane\.id !== paneId\) \{ return; \}/.test(continuation) ||
+    !/if \(samePaneIndex < 0 && pane\.id === paneId\) \{ return; \}/.test(continuation) ||
+    !/pane\.active !== target/.test(continuation) ||
+    !/pane\.tabs\.some\(\(tab: DesktopDockTab\): boolean => tab\.id === target\)/.test(continuation)) {
+    problems.push('关闭后焦点续接未按 WebUI closeWithPaneFocus 在 after-layout 握手后才 requestFocus（同 pane.id active / 空 pane 合并回退 / 焦点已转移保护）');
+  }
+  if (!/this\.focusedDockTabButton = '';\s*this\.dockTabFocusContinuation\+\+;/.test(workspace)) {
+    problems.push('会话切换未作废关闭后焦点续接令牌');
+  }
   const closeShown = sliceUntil(workspace, 'private dockTabCloseShown(index: number, tabId: string): boolean {', ['\n  }']);
   if (!closeShown ||
     !/return this\.dockTabHovered\(index, tabId\) \|\| this\.dockTabFocused\(index, tabId\) \|\|\s*this\.rightDock\.panes\[index\]\?\.active === tabId;/.test(closeShown)) {
@@ -601,6 +644,39 @@ function selfTest(sources) {
     ['页签键盘丢 F10+Shift 菜单键', () => mutate(sources, 'workspace',
       'key.code === KeyCode.KEYCODE_MENU || (key.code === KeyCode.KEYCODE_F10 && key.shift)',
       'key.code === KeyCode.KEYCODE_MENU')],
+    ['关闭续接丢 after-layout 调度', () => mutate(sources, 'workspace',
+      'const token: number = ++this.dockTabFocusContinuation;\n    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {',
+      'const token: number = ++this.dockTabFocusContinuation;\n    ((): void => {')],
+    ['关闭续接不判定真实移除页签焦点', () => mutate(sources, 'workspace',
+      'const continueFocus = pane !== undefined && closing !== undefined && this.dockTabFocused(index, id);',
+      'const continueFocus = pane !== undefined && closing !== undefined;')],
+    ['关闭续接绕过未实际移除判定', () => mutate(sources, 'workspace',
+      'if (continueFocus && pane !== undefined && next !== layout) {',
+      'if (continueFocus && pane !== undefined) {')],
+    ['关闭续接传原始 next 而非提交态引用', () => mutate(sources, 'workspace',
+      'this.scheduleDockTabFocusContinuation(committed, pane.id, id, closedFocus, owner, host, session);',
+      'this.scheduleDockTabFocusContinuation(next, pane.id, id, closedFocus, owner, host, session);')],
+    ['关闭续接忽略宿主切换', () => mutate(sources, 'workspace',
+      'if (this.data !== owner || this.data?.actions !== host || this.sessionId !== session) { return; }',
+      'if (this.sessionId !== session) { return; }')],
+    ['关闭续接忽略布局/浮板变化', () => mutate(sources, 'workspace',
+      'if (this.rightDock !== layout || !this.rightDock.expanded || this.rightDock.focusedFloat.length > 0) { return; }',
+      'if (!this.rightDock.expanded || this.rightDock.focusedFloat.length > 0) { return; }')],
+    ['关闭续接夺其它 dock 焦点', () => mutate(sources, 'workspace',
+      'if (this.focusedDockTabButton.length > 0 && this.focusedDockTabButton !== closedFocus) { return; }',
+      'if (false) { return; }')],
+    ['关闭续接空 pane 合并回退索引 0', () => mutate(sources, 'workspace',
+      'const targetIndex: number = samePaneIndex >= 0 ? samePaneIndex : layout.focus;',
+      'const targetIndex: number = samePaneIndex >= 0 ? samePaneIndex : 0;')],
+    ['关闭续接忽略同 pane.id', () => mutate(sources, 'workspace',
+      'if (samePaneIndex >= 0 && pane.id !== paneId) { return; }',
+      'if (false) { return; }')],
+    ['关闭续接丢 page/panel 握手', () => mutate(sources, 'workspace',
+      "if (token !== this.dockTabFocusContinuation || !this.pageActive || !this.pageVisible ||\n        this.panel !== 'session' || this.settingsOpen || this.switching || !this.readingFocused) { return; }",
+      "if (token !== this.dockTabFocusContinuation || !this.panel !== 'session') { return; }")],
+    ['closeDockTab 直接调度续接', () => mutate(sources, 'workspace',
+      'else { this.removeDockTab(index, id); }',
+      "else { this.removeDockTab(index, id); this.scheduleDockTabFocusContinuation(this.rightDock, 0, id, '', this.data, undefined, this.sessionId); }")],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

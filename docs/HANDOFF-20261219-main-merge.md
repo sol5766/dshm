@@ -786,3 +786,9 @@
 - 平板修复前只显示占满右坞宽度的引导页签和分隔条。修复后两栏各 506 px，分隔条 14 px，主区和右坞编辑器分别宽 436 px 和 446 px。关闭 QA 页签后恢复单栏，原会话仍选中。未编辑草稿或发送消息，已撤回环映射。
 - ArkTS 检查 1 个文件零错误，右坞门禁及自检、表面令牌门禁、双壳门禁和产物矩阵通过，`default` 与 `tablet` 调试构建通过。`phone` 沿用同核心产物。真机只复验了分栏、编辑器和关闭路径。键盘、第三方插件、物理旋转和 PC 发布 Profile 未做真机验证。
 - 本机证据在 `dist/acceptance/20261221-r173/` 的 `dock-fixed.json`、`input-proof.json`、`restored.json`、`qa-install.log`、`dock-self.log` 与 `device-matrix.json`。
+
+## R174 右坞关闭回焦与插件页签菜单门禁（2026-12-21）
+
+- 平板实测通过 Shift+Tab 聚焦合成会话 pane 1 页签，Ctrl+W 关闭后折回单栏；首次尝试未回焦，改为提交后从 `@State` 读布局再捕获，复验 pane 0 活动引导页签 focused=true（仅原生页签按钮焦点，原会话/草稿未操作、零发送）。证据：`dist/acceptance/20261221-r174/focus-before-retest.json`、`focus-after-retest.json`。
+- 原版插件页签菜单 gate 覆盖会话/折叠/非 dock/迟到页签/无有效 pane，主跑与自测通过，未做第三方真机。
+- ArkTS 与原生右坞门禁、两端调试构建通过，QA tablet 覆盖安装。

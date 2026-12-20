@@ -1784,6 +1784,7 @@ struct DesktopWorkspace {
   @State private hoveredChromeButton: string = '';
   @State private hoveredDockTabRow: string = '';
   @State private focusedDockTabButton: string = '';
+  private dockTabFocusContinuation: number = 0;
   /** The last input was a real key, so focus counts as keyboard focus. */
   @State private keyboardModality: boolean = false;
   /** 侧栏行菜单的系统焦点框只在键盘导航时出现；指针打开的菜单一律不画。 */
@@ -6251,6 +6252,7 @@ struct DesktopWorkspace {
     this.chatBodySlotCount = 0;
     // 坞条内部按钮的焦点 / hover 属于旧会话页签，切换后不许在新会话页签上沿用。
     this.focusedDockTabButton = '';
+    this.dockTabFocusContinuation++;
     this.hoveredDockTabRow = '';
     const hoveredDockButton: string = this.hoveredChromeButton;
     if (hoveredDockButton.startsWith('dockTab-') || hoveredDockButton.startsWith('dockClose-') ||
@@ -8126,6 +8128,7 @@ struct DesktopWorkspace {
 
   private noteKeyboardModality(event: KeyEvent): void {
     if (event.type !== KeyType.Down) { return; }
+    this.dockTabFocusContinuation++;
     this.sidebarFocusAtKeyDown = this.focusedSessionRow;
     const key = event.keyCode;
     if (key === KeyCode.KEYCODE_TAB || key === KeyCode.KEYCODE_MOVE_HOME || key === KeyCode.KEYCODE_MOVE_END ||
@@ -8138,6 +8141,7 @@ struct DesktopWorkspace {
   }
 
   private notePointerModality(): void {
+    this.dockTabFocusContinuation++;
     // Keep physical focus so a later navigation key can reveal the same focused row.
     this.sidebarFocusAtKeyDown = undefined;
     this.keyboardModality = false;
@@ -11334,10 +11338,23 @@ struct DesktopWorkspace {
   }
 
   private removeDockTab(index: number, id: string): void {
+    const layout = this.rightDock;
+    const pane = index >= 0 ? layout.panes[index] : undefined;
+    const closing = pane?.tabs.find((tab: DesktopDockTab): boolean => tab.id === id);
+    const closedFocus = this.focusedDockTabButton;
+    const continueFocus = pane !== undefined && closing !== undefined && this.dockTabFocused(index, id);
+    const owner = this.data;
+    const host = owner?.actions;
+    const session = this.sessionId;
     this.documentViews.delete(this.documentViewKey(id));
     if (this.terminalCreateRequest?.tabId === id) { this.terminalCreateRequest = undefined; }
     this.dockTabBounds.delete(id);
-    this.setDock(index < 0 ? desktopDockCloseFloat(this.rightDock, id) : desktopDockCloseTab(this.rightDock, index, id));
+    const next = index < 0 ? desktopDockCloseFloat(layout, id) : desktopDockCloseTab(layout, index, id);
+    this.setDock(next);
+    const committed = this.rightDock;
+    if (continueFocus && pane !== undefined && next !== layout) {
+      this.scheduleDockTabFocusContinuation(committed, pane.id, id, closedFocus, owner, host, session);
+    }
   }
 
   private hideDockTool(kind: DesktopDockKind): void {
@@ -16921,6 +16938,47 @@ struct DesktopWorkspace {
     const focused = this.focusedDockTabButton;
     return focused === 'dockTab-' + index + '-' + tabId || focused === 'dockClose-' + index + '-' + tabId ||
       focused === 'dockMore-' + index + '-' + tabId;
+  }
+
+  /**
+   * WebUI `closeWithPaneFocus`（dsh-client-ui-sidebar-right/src/client/shell/close-focus.ts）原生续接：
+   * 只在 removeDockTab 实际移除后调度；下一帧布局完成并握手通过才 requestFocus 目标页签标题。
+   * 同一 pane.id 仍在时取该 pane 的真实 active；仅空 pane 合并使原 pane.id 消失才回退当前 active pane。
+   */
+  private scheduleDockTabFocusContinuation(layout: DesktopDockLayout, paneId: number, removedId: string,
+    closedFocus: string, owner: DesktopWorkspaceData | undefined, host: DesktopHostActions | undefined,
+    session: string): void {
+    if (paneId < 0 || session.length === 0) { return; }
+    const samePaneIndex: number = layout.panes.findIndex((pane: DesktopDockPane): boolean => pane.id === paneId);
+    const targetIndex: number = samePaneIndex >= 0 ? samePaneIndex : layout.focus;
+    const targetPane = layout.panes[targetIndex];
+    const target: string = targetPane?.active ?? '';
+    if (targetPane === undefined || target.length === 0 || target === removedId ||
+      !targetPane.tabs.some((tab: DesktopDockTab): boolean => tab.id === target)) { return; }
+    const key: string = 'desktopDockTab-' + targetIndex + '-' + target;
+    const token: number = ++this.dockTabFocusContinuation;
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (token !== this.dockTabFocusContinuation || !this.pageActive || !this.pageVisible ||
+        this.panel !== 'session' || this.settingsOpen || this.switching || !this.readingFocused) { return; }
+      if (this.data !== owner || this.data?.actions !== host || this.sessionId !== session) { return; }
+      if (this.rightDock !== layout || !this.rightDock.expanded || this.rightDock.focusedFloat.length > 0) { return; }
+      if (this.focusedDockTabButton.length > 0 && this.focusedDockTabButton !== closedFocus) { return; }
+      if (this.focusedSessionRow.length > 0 || this.focusedWorkspaceRow.length > 0 ||
+        this.focusedWorkspaceMenu.length > 0 || this.focusedPanelRow.length > 0 ||
+        this.scheduleLauncherFocus || this.schedulePinFocus || this.sidebarRowContext !== undefined) { return; }
+      if (this.dockTabContext !== undefined || this.terminalRename !== undefined ||
+        this.pluginShellTarget.length > 0 || this.externalDirectoryVisit > 0 ||
+        this.accountOnboarding.visible || this.quotaDialogToken >= 0 ||
+        this.searchOpen || this.renameOpen || this.logDialog >= 0) { return; }
+      const pane = this.rightDock.panes[targetIndex];
+      if (pane === undefined || pane.active !== target) { return; }
+      if (samePaneIndex >= 0 && pane.id !== paneId) { return; }
+      if (samePaneIndex < 0 && pane.id === paneId) { return; }
+      if (!pane.tabs.some((tab: DesktopDockTab): boolean => tab.id === target)) { return; }
+      try {
+        this.getUIContext().getFocusController().requestFocus(key);
+      } catch (_) {}
+    }));
   }
 
   /** dockkit `.tabClose` 在 active、chip 悬停或页签内部聚焦（:focus-within）时可见可点。 */

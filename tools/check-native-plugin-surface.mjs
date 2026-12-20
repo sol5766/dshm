@@ -1124,7 +1124,12 @@ function dockFixture(openTabs) {
     title: (address) => address.startsWith('dsh-resource://changes-review/') ? 'Review turn 3' : address,
   };
   let mounted = 'fixture-session';
+  let expanded = true;
+  let host = 'dock';
+  let position = null;
   const record = { id: 'genuine-7', kind: 'files' };
+  const nextRecord = { id: 'genuine-8', kind: 'files' };
+  let active = record;
   const calls = [];
   const fixture = {
     globals: {
@@ -1144,9 +1149,9 @@ function dockFixture(openTabs) {
       },
       sidebarRight: {
         mounted: { getSnapshot: () => mounted },
-        isExpanded: () => true,
-        active: () => record,
-        commandTarget: () => ({ sessionId: mounted, host: 'dock', paneId: 'pane-1', tabId: record.id }),
+        isExpanded: () => expanded,
+        active: () => active,
+        commandTarget: () => ({ sessionId: mounted, host, paneId: 'pane-1', tabId: active.id, ...(position ?? {}) }),
         actionsFor: id => attempts > 1 && id === 'fixture-session' ? { setExpanded() {} } : undefined,
         tabsIn: (id) => id === 'fixture-session' ? openTabs : [],
         openTabIn: (id, kind) => {
@@ -1158,7 +1163,14 @@ function dockFixture(openTabs) {
     },
     querySelector: selector => open && selector.includes('data-sidebar-right-session="fixture-session"') ? {} : null,
   };
-  return { fixture, timers, calls, record, attempts: () => attempts, setMounted: (value) => { mounted = value; } };
+  return {
+    fixture, timers, calls, record, nextRecord, attempts: () => attempts,
+    setMounted: (value) => { mounted = value; },
+    setExpanded: (value) => { expanded = value; },
+    setHost: (value) => { host = value; },
+    setActive: (value) => { active = value; },
+    setPosition: (value) => { position = value; },
+  };
 }
 
 function checkDock(source) {
@@ -1181,10 +1193,37 @@ function checkDock(source) {
   assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.record.id), true);
   assert.equal(closed.calls.length, 1);
   assert.equal(closed.calls[0].kind, 'tab');
+  assert.deepEqual(Object.keys(closed.calls[0].value).sort(), ['paneId', 'sessionId', 'tab']);
+  assert.equal(closed.calls[0].value.sessionId, 'fixture-session');
   assert.equal(closed.calls[0].value.tab, closed.record);
   assert.equal(closed.calls[0].value.paneId, 'pane-1');
+
+  // 拒绝路径都不得调用 contextMenus.open：错误会话、折叠、非 dock 宿主、切页后迟到 tabId、pane 失配。
+  const successfulCalls = closed.calls.length;
+  assert.equal(closedBoot.api.openTabMenu('other-session', closed.record.id), false);
+  assert.equal(closed.calls.length, successfulCalls);
+  closed.setExpanded(false);
+  assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.record.id), false);
+  assert.equal(closed.calls.length, successfulCalls);
+  closed.setExpanded(true);
+  closed.setHost('main');
+  assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.record.id), false);
+  assert.equal(closed.calls.length, successfulCalls);
+  closed.setHost('dock');
+  closed.setActive(closed.nextRecord);
+  assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.record.id), false);
+  assert.equal(closed.calls.length, successfulCalls);
+  closed.setPosition({ tabId: closed.record.id });
+  assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.nextRecord.id), false);
+  assert.equal(closed.calls.length, successfulCalls);
+  closed.setPosition({ paneId: '' });
+  assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.nextRecord.id), false);
+  assert.equal(closed.calls.length, successfulCalls);
+  closed.setPosition(null);
+  closed.setActive(closed.record);
   closed.setMounted('other');
   assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.record.id), false);
+  assert.equal(closed.calls.length, successfulCalls);
 
   // ② 会话里已开着一张真实地址的改动审查页：标签取 `TabRecord.title`（不是合成地址），
   //    并且原生按 kind 能选中它。
