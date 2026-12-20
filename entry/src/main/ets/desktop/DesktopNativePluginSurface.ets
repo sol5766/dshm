@@ -595,6 +595,8 @@ const MAX_SIDEBAR_PROMPT_CHARS: number = 4096;
 const MAX_COMMAND_DRAFT_KIND_CHARS: number = 64;
 /** 命令菜单 consume 草稿携带的规范命令名长度上限。 */
 const MAX_COMMAND_CONSUME_NAME_CHARS: number = 128;
+/** 命令菜单搜索查询与占位文案的字符上限（与伴生侧 COMMAND_SEARCH_MAX 同口径）。 */
+const MAX_COMMAND_SEARCH_CHARS: number = 256;
 /** 就绪文档的轮询周期：页面内点击与原生点击都会改 selected，需要跟手。 */
 const POLL_MS: number = 900;
 /** R23-2：槽位 / 设置测量面快照稳定后的退避轮询周期（ms），仍保留低频心跳刷新真实槽位。 */
@@ -658,6 +660,12 @@ export interface DesktopNativePluginSection {
   id: string;
   label: string;
   before?: string;
+}
+
+/** command-menu 搜索框快照：仅在原版 popup 可搜索时非 null；query / placeholder 均有界。 */
+export interface DesktopNativePluginCommandSearch {
+  query: string;
+  placeholder: string;
 }
 
 /**
@@ -961,6 +969,8 @@ export interface DesktopNativePluginSnapshot {
   menuOpen: boolean;
   /** 扁平原版菜单模型，顺序即页面给出的顺序。 */
   menuItems: DesktopNativePluginMenuItem[];
+  /** 命令菜单的原版 popup 搜索状态；null 表示当前不可搜索 / 不显示搜索框。仅 command-menu 消费。 */
+  commandSearch: DesktopNativePluginCommandSearch | null;
   /** 页面浮层（提示 / 弹窗）是否可见：原生形态只在这时露出透明 ArkWeb。 */
   overlayVisible: boolean;
   /** 页面浮层是否要接管输入；非模态提示为 false，输入仍交给原生控件。 */
@@ -1145,7 +1155,7 @@ export interface DesktopNativeSeatSnapshot {
 export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot {
   return { ready: false, sections: [], selected: '', closeRequested: false,
     details: false, fold: false,
-    menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false, overlayActionRegions: [], error: '',
+    menuOpen: false, menuItems: [], commandSearch: null, overlayVisible: false, overlayInteractive: false, overlayActionRegions: [], error: '',
     attachmentRequested: false, commandDraftKind: '', commandDraftText: '', commandDraftContinue: false,
     sessionId: '', sidebarAction: '', sidebarPrompt: '',
     dockTabMenuId: '', contentHeight: 0, contributionMask: 0, inputTriggerRevision: -1,
@@ -1736,6 +1746,22 @@ export function sameDesktopNativePluginMenuItems(left: DesktopNativePluginMenuIt
 }
 
 /**
+ * 解析 command-menu 的搜索快照：缺失 / 非对象 / 字段缺失 / 超过 256 字符一律视为 null（不显示搜索框）。
+ * 文本不进入脚本拼接；仅作为原生 TextInput 的当前值与占位文案。
+ */
+function parseCommandSearch(root: Object): DesktopNativePluginCommandSearch | null {
+  const record: Object | undefined = getRecord(root, 'commandSearch');
+  if (record === undefined) { return null; }
+  const query: string | undefined = getString(record, 'query');
+  const placeholder: string | undefined = getString(record, 'placeholder');
+  if (query === undefined || placeholder === undefined ||
+    query.length > MAX_COMMAND_SEARCH_CHARS || placeholder.length > MAX_COMMAND_SEARCH_CHARS) {
+    return null;
+  }
+  return { query: query, placeholder: placeholder };
+}
+
+/**
  * 解析 `snapshot()` 的返回文本。
  *
  * 页面可能返回一个对象、也可能被序列化成字符串（不同页面实现）；两种都按 JSON 读。
@@ -2163,9 +2189,10 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     domainRegistry.push({ slot: slot, count: count, keys: keys });
   }
   const forgeReview: boolean = getBoolean(root, 'forgeReview') ?? false;
+  const commandSearch: DesktopNativePluginCommandSearch | null = parseCommandSearch(root);
   return { ready: ready, sections: sections, selected: selected, closeRequested: closeRequested,
     details: sessionPanelDetails, fold: sessionPanelFold,
-    menuOpen: menuOpen, menuItems: menuItems, overlayVisible: overlayVisible,
+    menuOpen: menuOpen, menuItems: menuItems, commandSearch: commandSearch, overlayVisible: overlayVisible,
     overlayInteractive: overlayInteractive, overlayActionRegions: parseToastActionRegions(root), error: error,
     attachmentRequested: attachmentRequested, commandDraftKind: commandDraftKind,
     commandDraftText: commandDraftText, commandDraftContinue: commandDraftContinue,
@@ -2852,6 +2879,13 @@ export struct DesktopNativePluginSurface {
   /** 原版菜单模型（native-menu 形态）：是否打开、扁平行、浮层可见 / 可交互。 */
   @State private menuOpen: boolean = false;
   @State private menuItems: DesktopNativePluginMenuItem[] = [];
+  /** command-menu 快照给的搜索状态：null 隐藏搜索框；非 null 时显示原生搜索输入。 */
+  @State private commandSearch: DesktopNativePluginCommandSearch | null = null;
+  @State private commandSearchText: string = '';
+  @State private commandSearchPlaceholder: string = '';
+  private commandSearchComposing: boolean = false;
+  private commandSearchPendingQuery: string | undefined = undefined;
+  private commandSearchRequestSerial: number = 0;
   @State private overlayVisible: boolean = false;
   @State private overlayInteractive: boolean = false;
   @State private overlayActionRegions: DesktopNativeToastActionRegion[] = [];
@@ -3074,6 +3108,7 @@ export struct DesktopNativePluginSurface {
   }
 
   aboutToDisappear(): void {
+    this.resetCommandMenuSearchLocal();
     this.cancelSurfaceHandshake();
     this.clearLiteSettingsDeadline();
     // R59-1：销毁时撤销 cookie 预置硬超时并取消在途请求，避免迟到回调触碰已销毁组件。
@@ -4692,6 +4727,7 @@ export struct DesktopNativePluginSurface {
   }
 
   private restart(): void {
+    this.resetCommandMenuSearchLocal();
     // R51-4：每轮重启先撤销 lite 期限与「正在尝试」标记；`liteSettingsExhausted` 保留
     // （回退后的重启直接走原地址，不循环；换 launchUrl / lite 地址变化才复位）。
     this.clearLiteSettingsDeadline();
@@ -7223,6 +7259,11 @@ export struct DesktopNativePluginSurface {
           commandDraftKind: typeof value.commandDraftKind === "string" ? value.commandDraftKind : "",
           commandDraftText: typeof value.commandDraftText === "string" ? value.commandDraftText : null,
           commandDraftContinue: value.commandDraftContinue === true,
+          commandSearch: value.commandSearch && typeof value.commandSearch === "object" &&
+            typeof value.commandSearch.query === "string" && typeof value.commandSearch.placeholder === "string" &&
+            value.commandSearch.query.length <= ${MAX_COMMAND_SEARCH_CHARS} &&
+            value.commandSearch.placeholder.length <= ${MAX_COMMAND_SEARCH_CHARS}
+            ? { query: value.commandSearch.query, placeholder: value.commandSearch.placeholder } : null,
           sessionId: typeof value.sessionId === "string" ? value.sessionId : null,
           sidebarAction: typeof value.sidebarAction === "string" ? value.sidebarAction : "",
           sidebarPrompt: typeof value.sidebarPrompt === "string" ? value.sidebarPrompt : "",
@@ -8839,6 +8880,7 @@ export struct DesktopNativePluginSurface {
       this.menuPath = [];
       this.menuFocus = '';
     }
+    this.applyCommandSearchSnapshot(snapshot);
     // 已打开的命令菜单整体换成"只剩禁用行"时 menuOpen 可能仍为 true，上面的可见性没有变化；
     // 这里单独识别"可用行 → 无可用行"的切换（且菜单仍在显示），把焦点交给命令卡片上的 Close。
     if (nowVisible && !wasCloseNeeded && this.commandCloseFocusNeeded()) {
@@ -9060,6 +9102,138 @@ export struct DesktopNativePluginSurface {
     return this.menuOpen || this.menuItems.length > 0;
   }
 
+  /** 搜索框只在 command-menu 展示、且快照明确给出非 null 的 commandSearch 时出现。 */
+  private commandMenuSearchVisible(): boolean {
+    return this.commandMenuMode() && !this.fileActionsMode() && this.commandSearch !== null;
+  }
+
+  /**
+   * 原生搜索框输入：用户清空时按普通查询外发；IME 组字期间保留现状态、不回写旧快照也不外发。
+   * 非组字时把输入限制在 256 字符内，记录待回显值并调用伴生侧 command-menu bridge.setSearch。
+   */
+  private onCommandMenuSearchChange(value: string, preview?: PreviewText): void {
+    if (this.commandSearch === null || !this.commandMenuSearchVisible()) { return; }
+    const composing: string = preview !== undefined ? preview.value : '';
+    if (composing.length > 0) {
+      this.commandSearchComposing = true;
+      return;
+    }
+    this.commandSearchComposing = false;
+    const next: string = value.length > MAX_COMMAND_SEARCH_CHARS ?
+      value.substring(0, MAX_COMMAND_SEARCH_CHARS) : value;
+    if (next === this.commandSearchText && this.commandSearchPendingQuery === undefined) { return; }
+    this.commandSearchText = next;
+    if (!this.sendCommandSearchToBridge(next)) {
+      this.commandSearchPendingQuery = undefined;
+    }
+  }
+
+  /** 调用桥前的现有闸门：当前 WebView 已挂、文档就绪且仍是本形态的本机同源文档，返回当前精确 URL。 */
+  private commandSearchDocumentUrl(): string {
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.commandMenuMode() ||
+      this.fileActionsMode() || this.surfaceState === STATE_UNAVAILABLE || this.surfaceState === STATE_FAILED) {
+      return '';
+    }
+    try {
+      const documentUrl: string = this.controller.getUrl();
+      return this.acceptDocument(documentUrl) ? documentUrl : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /**
+   * 查询经 JSON.stringify 注入。桥本身没有 api.mode：以文档 start 注入的 mode 与
+   * api.snapshot() 返回的实际 mode 双重校验；另加顶层文档、精确 URL 守卫。会话归属由 JS 桥保障。
+   */
+  private commandSearchScript(query: string, documentUrl: string): string {
+    const origin: string = JSON.stringify(this.origin);
+    const href: string = JSON.stringify(documentUrl);
+    const mode: string = JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU);
+    return `(function () {
+      try {
+        if (window !== window.top || window.location.origin !== ${origin} ||
+            window.location.href !== ${href}) { return false; }
+        if (globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== ${mode}) { return false; }
+        var api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
+        if (!api || typeof api.snapshot !== "function" || typeof api.setSearch !== "function") { return false; }
+        var snap = api.snapshot();
+        if (!snap || snap.mode !== ${mode}) { return false; }
+        return api.setSearch(${JSON.stringify(query)}) === true;
+      } catch (err) {
+        return false;
+      }
+    })()`;
+  }
+
+  /** 只有最新一次查询请求才允许清 pending；失败后由下一份权威快照恢复同步。 */
+  private commandSearchRequestFailed(query: string, request: number): void {
+    if (request !== this.commandSearchRequestSerial || this.commandSearchPendingQuery !== query) { return; }
+    this.commandSearchPendingQuery = undefined;
+  }
+
+  private sendCommandSearchToBridge(query: string): boolean {
+    const documentUrl: string = this.commandSearchDocumentUrl();
+    if (query.length > MAX_COMMAND_SEARCH_CHARS || documentUrl.length === 0) { return false; }
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    const request: number = ++this.commandSearchRequestSerial;
+    this.commandSearchPendingQuery = query;
+    this.controller.runJavaScript(this.commandSearchScript(query, documentUrl)).then((result: string): void => {
+      if (!this.current(run, epoch)) { return; }
+      if (result !== 'true') {
+        this.commandSearchRequestFailed(query, request);
+        return;
+      }
+      if (this.commandMenuSearchVisible() && this.canMeasureDocument()) { this.refreshSurfaceNow(); }
+    }).catch((): void => {
+      if (this.current(run, epoch)) { this.commandSearchRequestFailed(query, request); }
+    });
+    return true;
+  }
+
+  /** 清除原生搜索框的本地状态（文档重启 / 失败 / 快照 null 共用）。 */
+  private resetCommandMenuSearchLocal(): void {
+    this.commandSearch = null;
+    this.commandSearchText = '';
+    this.commandSearchPlaceholder = '';
+    this.commandSearchComposing = false;
+    this.commandSearchPendingQuery = undefined;
+  }
+
+  /**
+   * 同步快照里的 commandSearch：null 隐藏并清理；组字期间不被旧快照覆盖；
+   * 本地刚发出的查询等待页面回显，只有确认值或页面主动变更时才回写输入框。
+   */
+  private applyCommandSearchSnapshot(snapshot: DesktopNativePluginSnapshot): void {
+    const next: DesktopNativePluginCommandSearch | null =
+      this.commandMenuMode() && !this.fileActionsMode() ? snapshot.commandSearch : null;
+    if (next === null) {
+      if (this.commandSearch !== null || this.commandSearchText.length > 0 ||
+        this.commandSearchPlaceholder.length > 0 || this.commandSearchComposing ||
+        this.commandSearchPendingQuery !== undefined) {
+        this.resetCommandMenuSearchLocal();
+      }
+      return;
+    }
+    if (this.commandSearchComposing) { return; }
+    if (this.commandSearch === null) {
+      this.commandSearch = { query: next.query, placeholder: next.placeholder };
+    }
+    if (this.commandSearchPlaceholder !== next.placeholder) {
+      this.commandSearchPlaceholder = next.placeholder;
+      this.commandSearch = { query: next.query, placeholder: next.placeholder };
+    }
+    if (this.commandSearchPendingQuery !== undefined) {
+      if (next.query === this.commandSearchPendingQuery) {
+        this.commandSearchPendingQuery = undefined;
+        if (this.commandSearchText !== next.query) { this.commandSearchText = next.query; }
+      }
+      return;
+    }
+    if (this.commandSearchText !== next.query) { this.commandSearchText = next.query; }
+  }
+
   private choose(id: string, onFailure?: (message: string) => void): void {
     const failedText: string = this.text($r('app.string.desktop_native_plugin_surface_select_failed'));
     if (!this.alive || !this.readyDoc || id.length === 0 || id === this.selected) {
@@ -9192,6 +9366,7 @@ export struct DesktopNativePluginSurface {
     this.menuFocus = '';
     this.menuHover = '';
     this.originalFallbackOnce = false;
+    this.resetCommandMenuSearchLocal();
     this.surfaceState = STATE_FAILED;
     this.cancelInputOverlayRecovery(true);
     this.withdrawMeasuredSlots();
@@ -10837,17 +11012,44 @@ export struct DesktopNativePluginSurface {
     .onBlur((): void => {
       if (this.menuFocus === 'desktopNativePluginCommandClose') { this.menuFocus = ''; }
     })
-    .onClick((): void => { this.onClose(); })
+    .onClick((): void => {
+      this.onClose();
+    })
     // 物理 Esc 在部分设备上先走 pre-IME，onKeyEvent 收不到；两条路径都接住。
     .onKeyPreIme((event: KeyEvent): boolean => this.commandCloseKey(event))
     .onKeyEvent((event: KeyEvent): boolean => this.commandCloseKey(event))
-    .keyboardShortcut(FunctionKey.ESC, [], () => { this.onClose(); })
+    .keyboardShortcut(FunctionKey.ESC, [], () => {
+      // IME 组字中的 Esc 用于取消候选，不能提前关闭命令卡片。
+      if (this.commandSearchComposing) { return; }
+      this.onClose();
+    })
+  }
+
+  /** 命令菜单搜索框：沿用 PopupSelectView `.search` 的既有搜索样式与图标，词取快照。 */
+  @Builder
+  private commandMenuSearchRow() {
+    Row({ space: 6 }) {
+      Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true).draggable(false)
+        .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
+      TextInput({ text: this.commandSearchText, placeholder: this.commandSearchPlaceholder })
+        .layoutWeight(1).height(17).fontSize(Fs.CAPTION).key('desktopNativePluginCommandSearch')
+        .backgroundColor(Color.Transparent).borderWidth(0).padding(0).maxLength(MAX_COMMAND_SEARCH_CHARS)
+        .accessibilityText(this.commandSearchPlaceholder)
+        .onChange((value: string, preview?: PreviewText): void => {
+          this.onCommandMenuSearchChange(value, preview);
+        })
+        .onBlur((): void => { this.commandSearchComposing = false; })
+    }.width('100%').height(27).padding({ left: 7, right: 7, top: 5, bottom: 5 })
+      .margin({ top: 2, bottom: 3 }).alignItems(VerticalAlign.Center)
   }
 
   /** 原生菜单卡片：层级行 + 返回行 + 原版兜底行；材质 / 圆角沿用工作台面板。 */
   @Builder
   private nativeMenuCard() {
     Column({ space: 2 }) {
+      if (this.commandMenuSearchVisible()) {
+        this.commandMenuSearchRow()
+      }
       if (this.menuRowsVisible() && (!this.fileActionsMode() || this.menuItems.length > 0)) {
         if (this.menuPath.length > 0) {
           this.nativeMenuBackRow()
@@ -10913,7 +11115,9 @@ export struct DesktopNativePluginSurface {
         Column()
           .width('100%').height('100%')
           .accessibilityLevel('no')
-          .onClick((): void => { this.onClose(); })
+          .onClick((): void => {
+            this.onClose();
+          })
         Stack({ alignContent: Alignment.TopEnd }) {
           this.nativeMenuCard()
         }

@@ -258,7 +258,8 @@ function surfaceHandshakeFixture(source) {
     projectionMethods(source, ['acceptDocument', 'beginSurfaceHandshake', 'cancelSurfaceHandshake',
       'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'resetNodeInvalidatedState', 'releaseNodeInvalidatedHits', 'nodeLaneInvalidatedCanPoll', 'startPolling', 'poll', 'consume',
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
-      'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection']) + '\n} Host';
+      'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection',
+      'resetCommandMenuSearchLocal']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
     match => [match[1], Number(match[2])]));
   const origin = 'https://settings.example';
@@ -1991,6 +1992,7 @@ function checkCommandMenu(source) {
  *   · 同名选项来自不同 provider 不得去重，`opt:<index>` 点击必须落到对应 provider 的 option；
  *   · 交错组按首次出现成组；未分组（undefined）与显式空名（''）是两个独立分组；
  *   · 接入 filterOptions 后，非空 search 按原版 filtered 顺序投影并传 filtered 索引进 select；
+ *   · 合成搜索桥 setSearch 只写可用 popup 的原版 query，旧 bridge/只读/确认/提交/超长拒绝；
  *   · options 加载失败时只投影重试行，陈旧 opt 行不可选，重试只在 failed 状态有效。
  */
 function checkCommandPopupOptionReplay(source) {
@@ -2014,6 +2016,7 @@ function checkCommandPopupOptionReplay(source) {
       open: false, command: null, status: 'pending', options: [], search: '',
       searchLabels: null, active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
     };
+    let binding = null;
     let menuState = { open: false, hit: null, generation: 0, groups: [], highlight: null };
     const menuListeners = new Set();
     const popupListeners = new Set();
@@ -2021,6 +2024,7 @@ function checkCommandPopupOptionReplay(source) {
     const selectCalls = [];
     const resolved = [];
     const retryCalls = [];
+    const searchWrites = [];
     const contributions = [
       { name: 'model', label: 'Switch model' },
       { name: 'other', label: 'Other' },
@@ -2029,6 +2033,12 @@ function checkCommandPopupOptionReplay(source) {
     const firePopup = () => { for (const run of Array.from(popupListeners)) run(); };
     const setMenu = (next) => { menuState = next; fireMenu(); };
     const setPopup = (next) => { currentPopup = next; firePopup(); };
+    const writeSearch = (value) => {
+      const query = typeof value === 'string' ? value : String(value ?? '');
+      searchWrites.push(query);
+      setPopup({ ...currentPopup, search: query });
+      return true;
+    };
     const actx = {
       bail: () => { throw new Error('command-menu must not dispatch synthetic input'); },
       get: () => undefined,
@@ -2047,6 +2057,8 @@ function checkCommandPopupOptionReplay(source) {
         pickCalls.push([group, index]);
         setMenu({ open: false, hit: null, generation: 1, groups: [], highlight: null });
         if (index === 0) {
+          // 与 R150 同一原版模型：本次真实 pick 同步换新打开身份 binding，生产按 pick 前后身份认领。
+          binding = {};
           setPopup({ ...currentPopup, open: true, command: 'model', status: 'pending', options: [],
             search: '', searchLabels: null, active: 0, submitting: false, confirming: null,
             acknowledged: false, error: null });
@@ -2057,7 +2069,12 @@ function checkCommandPopupOptionReplay(source) {
       state: {
         getSnapshot: () => currentPopup,
         subscribe: (run) => { popupListeners.add(run); return () => { popupListeners.delete(run); }; },
+        setSearch: writeSearch,
       },
+      get binding() { return binding; },
+      setSearch: writeSearch,
+      setQuery: writeSearch,
+      search: writeSearch,
       retry: () => { retryCalls.push(true); setPopup({ ...currentPopup, status: 'pending', error: null }); },
       acknowledge: (value) => { setPopup({ ...currentPopup, acknowledged: value === true }); },
       cancelConfirmation: () => { setPopup({ ...currentPopup, confirming: null, acknowledged: false }); },
@@ -2111,7 +2128,8 @@ function checkCommandPopupOptionReplay(source) {
         searchLabels, active: 0, submitting: false, confirming: null, acknowledged: false, error });
       return state.api.snapshot();
     };
-    return { state, getPopup: () => currentPopup, setPopup, openOptions, selectCalls, resolved, retryCalls };
+    return { state, getPopup: () => currentPopup, setPopup, openOptions, selectCalls, resolved, retryCalls,
+      searchWrites };
   };
 
   // 交错组 + 同名不同 provider：pA/pB 各自的第一项与回插项交错出现。
@@ -2336,6 +2354,115 @@ function checkCommandPopupOptionReplay(source) {
   assert.equal(failed.state.api.select('opt:0'), false);
   assert.equal(failed.state.api.select('popup:retry'), false, 'retry is only executable in the failed state');
   assert.deepEqual(failed.selectCalls, []);
+
+  // 合成命令 popup 搜索桥回放（R152）：可用状态写 query 必须写回原版 popup.search，
+  // 行按原版 filterOptions 排序并保留筛选令牌；旧 bridge / 只读 / 确认 / 提交 / 超长一律拒绝且不落写。
+  const searchFixtureLabels = {
+    empty: 'No commands', noResults: 'No matching commands', placeholder: 'Search commands',
+    search: 'Search commands', searchPlaceholder: 'Search commands',
+  };
+  const openSearchable = (harness, options = replayOptions, status = 'ready', error = null) => {
+    harness.openOptions(options, '', status, error, searchFixtureLabels);
+    harness.setPopup({ ...harness.getPopup(), placeholder: 'Search commands',
+      placeholderText: 'Search commands', searchPlaceholder: 'Search commands',
+      searchLabels: searchFixtureLabels });
+    return harness.state.api.snapshot();
+  };
+  const commandSearchHarness = () => makeHarness({
+    moduleRequire: commandModules(searchFilter),
+    filterOptions: searchFilter,
+  });
+
+  const readOnlySearch = commandSearchHarness();
+  snapshot = readOnlySearch.state.api.snapshot();
+  assert.equal(snapshot.commandSearch, null, 'candidate stage must not expose a popup search bridge');
+  assert.equal(readOnlySearch.state.api.setSearch('chat'), false,
+    'candidate stage must reject a popup search write');
+  assert.deepEqual(readOnlySearch.searchWrites, [], 'a rejected search write must not reach the original popup');
+  openSearchable(readOnlySearch, replayOptions, 'failed', 'options failed');
+  assert.equal(readOnlySearch.state.api.setSearch('chat'), false,
+    'a failed popup must reject a popup search write');
+  assert.deepEqual(readOnlySearch.searchWrites, []);
+  readOnlySearch.setPopup({ ...readOnlySearch.getPopup(), open: false, status: 'pending', error: null });
+  assert.equal(readOnlySearch.state.api.setSearch('chat'), false,
+    'a closed popup must reject a popup search write');
+  assert.deepEqual(readOnlySearch.searchWrites, []);
+
+  const usableSearch = commandSearchHarness();
+  snapshot = openSearchable(usableSearch);
+  assert.deepEqual({ ...snapshot.commandSearch }, { query: '', placeholder: 'Search commands' },
+    'a usable popup must expose the original query and placeholder');
+  assert.equal(usableSearch.state.api.setSearch('chat'), true,
+    'a usable popup must accept a popup search write');
+  assert.equal(usableSearch.getPopup().search, 'chat',
+    'the search bridge must write query into the original popup state');
+  assert.deepEqual(usableSearch.searchWrites, ['chat']);
+  snapshot = usableSearch.state.api.snapshot();
+  assert.deepEqual({ ...snapshot.commandSearch }, { query: 'chat', placeholder: 'Search commands' });
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.detail), ['Provider B chat', 'Provider A chat'],
+    'rows must follow the original filterOptions order after writing query');
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.separatorBefore), [false, true]);
+  const queryIds = owned(snapshot.menuItems, (row) => row.id);
+  assert.equal(/^opt:v\d+:0$/.test(queryIds[0]), true, 'filtered query rows must carry the projection token');
+  assert.equal(/^opt:v\d+:1$/.test(queryIds[1]), true, 'filtered query rows must carry the filtered index');
+  assert.equal(usableSearch.state.api.select('opt:0'), false,
+    'a bare index must stay rejected while a written query is active');
+  assert.equal(usableSearch.state.api.setSearch(''), true, 'clearing the query must be accepted');
+  snapshot = usableSearch.state.api.snapshot();
+  assert.deepEqual({ ...snapshot.commandSearch }, { query: '', placeholder: 'Search commands' });
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), expected.map((_, index) => 'opt:' + index),
+    'clearing query must restore the original grouped option order');
+  assert.equal(usableSearch.state.api.setSearch('chat'), true);
+  snapshot = usableSearch.state.api.snapshot();
+  const freshQueryIds = owned(snapshot.menuItems, (row) => row.id);
+  assert.equal(usableSearch.state.api.select(freshQueryIds[1]), true);
+  assert.deepEqual(usableSearch.selectCalls, [1]);
+  assert.equal(usableSearch.resolved[0].id, 'pA/chat',
+    'the selected row after writing query must resolve the original filtered index');
+
+  const staleBridge = commandSearchHarness();
+  openSearchable(staleBridge);
+  const oldBridge = staleBridge.state.api;
+  const replacementBridge = { snapshot: () => ({ mode: 'command-menu' }), select: () => false };
+  staleBridge.state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__ = replacementBridge;
+  assert.equal(oldBridge.setSearch('chat'), false, 'a superseded bridge must reject a popup search write');
+  assert.deepEqual(staleBridge.searchWrites, [], 'a superseded bridge must not write the original popup');
+  assert.equal(staleBridge.getPopup().search, '');
+
+  const confirmOptions = [
+    { id: 'alpha', label: 'Alpha', group: { name: 'g1', label: 'Group 1' } },
+    { id: 'risk', label: 'Risk', group: { name: 'g2', label: 'Group 2' }, confirmation: {
+      title: 'Risk', description: 'Original risk copy', acknowledgeLabel: 'I understand',
+      cancelLabel: 'Back', confirmLabel: 'Use Risk',
+    } },
+  ];
+  const confirmSearch = commandSearchHarness();
+  openSearchable(confirmSearch, confirmOptions);
+  assert.equal(confirmSearch.state.api.select('opt:1'), true);
+  assert.notEqual(confirmSearch.getPopup().confirming, null);
+  assert.equal(confirmSearch.state.api.setSearch('chat'), false,
+    'a popup waiting on confirmation must reject a popup search write');
+  assert.deepEqual(confirmSearch.searchWrites, []);
+  assert.equal(confirmSearch.getPopup().search, '');
+
+  const submittingSearch = commandSearchHarness();
+  openSearchable(submittingSearch);
+  assert.equal(submittingSearch.state.api.select('opt:0'), true);
+  assert.equal(submittingSearch.getPopup().submitting, true);
+  assert.equal(submittingSearch.state.api.setSearch('chat'), false,
+    'a submitting popup must reject a popup search write');
+  assert.deepEqual(submittingSearch.searchWrites, []);
+  assert.equal(submittingSearch.getPopup().search, '');
+
+  const longSearch = commandSearchHarness();
+  openSearchable(longSearch);
+  assert.equal(longSearch.state.api.setSearch('x'.repeat(10000)), false,
+    'an overlong query must be rejected by the popup search bridge');
+  assert.deepEqual(longSearch.searchWrites, [], 'an overlong query must not reach the original popup');
+  assert.equal(longSearch.getPopup().search, '');
+  assert.equal(longSearch.state.api.setSearch('chat'), true,
+    'the popup search bridge must stay usable after an overlong rejection');
+  assert.deepEqual(longSearch.searchWrites, ['chat']);
 }
 
 /*
@@ -9067,7 +9194,7 @@ function nodeSnapshotParsers(source, bounds) {
   };
   const whitelist = source.slice(source.indexOf('const SEAT_KINDS:'), source.indexOf('const MAX_SEAT_NODES:'));
   const parser = [whitelist, ...['desktopSidebarPanelId', 'safeDesktopNativePluginLabel', 'menuTargetId',
-    'sidebarPromptText', 'commandConsumeName', 'commandDraftClaim',
+    'sidebarPromptText', 'commandConsumeName', 'commandDraftClaim', 'parseCommandSearch',
     'parseDesktopNativePluginSnapshot', 'parseDesktopNativeNodeGeometry', 'emptyDesktopNativePluginSnapshot'].map(fn),
     '({ parseDesktopNativePluginSnapshot, parseDesktopNativeNodeGeometry })'].join('\n');
   const field = type => (row, key) => typeof row?.[key] === type ? row[key] : undefined;
@@ -9076,6 +9203,10 @@ function nodeSnapshotParsers(source, bounds) {
   return runInNewContext(stripTypeScriptTypes(parser, { mode: 'strip' }), {
     ...numeric, ...bounds, parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } },
     getString: field('string'), getNumber: field('number'), getBoolean: field('boolean'),
+    getRecord: (row, key) => {
+      const value = row !== null && row !== undefined && typeof row === 'object' ? row[key] : undefined;
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+    },
     getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined,
     getField: (row, key) => row !== null && typeof row === 'object' && Object.prototype.hasOwnProperty.call(row, key) ? row[key] : undefined,
     isStringArray: Array.isArray, toStringArray: rows => rows, DESKTOP_SIDEBAR_SLOT_IDS: [],
@@ -9314,7 +9445,7 @@ function snapshotSurfaceModel(source) {
     return source.slice(start, end);
   });
   const numericConstants = Object.fromEntries([...source.matchAll(
-    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_MANAGER_SLOT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS): number = (\d+);/g,
+    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_MANAGER_SLOT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS|MAX_COMMAND_SEARCH_CHARS): number = (\d+);/g,
   )].map((match) => [match[1], Number(match[2])]));
   for (const name of ['MAX_SECTIONS', 'MAX_MENU_ITEMS', 'MAX_TOAST_ACTION_REGIONS', 'MAX_INLINE_CONTENT_HEIGHT',
     'MAX_MANAGER_SLOT_HEIGHT', 'MAX_CHAT_BODY_SLOTS', 'MAX_COMPOSER_DOCK_HEIGHT', 'MAX_COMPOSER_SEATS']) {

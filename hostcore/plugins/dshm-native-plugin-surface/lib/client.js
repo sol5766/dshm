@@ -2864,6 +2864,9 @@ const SIDEBAR_PROMPT_MAX = 4096;
 /** 命令候选的 source 名（ui-commands 注册的 '/' 源）。 */
 const COMMAND_SOURCE = 'command';
 
+/** 原版 popup 搜索查询长度上限（字符数）；超限拒绝，不截断。 */
+const COMMAND_SEARCH_MAX = 256;
+
 /**
  * 打开命令候选用的合成 hit：只带位置与 pick-time span（draftRev=0
  * 表示不认任何 Web 草稿的 CAS）。本插件不输入文本，也不改动原生草稿。
@@ -3168,6 +3171,54 @@ function commandPopupBindingOf(popup) {
 		if (binding === null || (typeof binding === 'object' && binding !== null)) return binding;
 	} catch (error) { /* 私有字段不可读 */ }
 	return COMMAND_POPUP_BINDING_UNKNOWN;
+}
+
+/**
+ * 当前可搜索的原版 popup：只认本浮层 pick 打开并归属当前 owner 的 popup，
+ * 且 binding 仍是打开时那一份；顶层 menu / 确认门 / 未就绪 / 提交中都不支持。
+ * @returns `{popup, state, placeholder}` 或 null。
+ */
+function commandSearchTarget() {
+	if (activeMode !== MODE_COMMAND_MENU || commandMenu.closeRequested === true) return null;
+	if (commandMenu.sessionId.length === 0 || readSessionId() !== commandMenu.sessionId) return null;
+	const popup = activeCommandPopup;
+	if (popup === null || activeCommandMenuOwner === null) return null;
+	const owned = commandPopupOwners.get(popup);
+	if (owned === undefined || owned.owner !== activeCommandMenuOwner) return null;
+	const binding = commandPopupBindingOf(popup);
+	if (binding === COMMAND_POPUP_BINDING_UNKNOWN || binding === null || binding !== owned.binding) return null;
+	const state = storeSnapshot(popup.state);
+	if (!isRecord(state) || state.open !== true) return null;
+	if (isRecord(state.confirming)) return null;
+	if (state.status !== 'ready' || state.submitting === true) return null;
+	if (typeof popup.setSearch !== 'function') return null;
+	if (commandFilterOptions() === null) return null;
+	const labels = isRecord(state.searchLabels) ? state.searchLabels : null;
+	if (labels === null || typeof labels.placeholder !== 'string') return null;
+	return { popup, state, placeholder: labels.placeholder };
+}
+
+/** 快照 commandSearch：不支持时 null；支持时带当前 query 与原版 placeholder。 */
+function commandSearchSnapshot() {
+	const target = commandSearchTarget();
+	if (target === null) return null;
+	const query = typeof target.state.search === 'string' ? target.state.search : '';
+	return { query, placeholder: target.placeholder };
+}
+
+/** 桥写入口：只改归属本次浮层 popup 的搜索词，不触碰执行或确认。 */
+function setCommandSearch(bridge, query) {
+	if (globalThis[SURFACE_GLOBAL] !== bridge) return false;
+	if (typeof query !== 'string' || query.length > COMMAND_SEARCH_MAX) return false;
+	const target = commandSearchTarget();
+	if (target === null) return false;
+	try {
+		target.popup.setSearch(query);
+	} catch (error) {
+		return false;
+	}
+	refreshCommandMenu(activeCommandController, target.popup);
+	return true;
 }
 
 /**
@@ -6830,6 +6881,7 @@ function commandMenuSnapshot() {
 		confirming: commandMenu.stage === 'confirm',
 		confirmTitle: commandMenu.confirmTitle,
 		confirmDescription: commandMenu.confirmDescription,
+		commandSearch: commandSearchSnapshot(),
 		error: commandMenu.error
 	};
 }
@@ -7068,12 +7120,14 @@ function selectCommandRow(id) {
 
 /** 命令菜单桥。 */
 function makeCommandMenuBridge() {
-	return {
+	const bridge = {
 		snapshot: commandMenuSnapshot,
 		select(id) {
 			return selectCommandRow(id);
 		}
 	};
+	bridge.setSearch = (query) => setCommandSearch(bridge, query);
+	return bridge;
 }
 
 /**
