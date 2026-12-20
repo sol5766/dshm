@@ -796,23 +796,27 @@ function verifyBlankSessionHero(source) {
     assert.ok(start > 0 && end > start, name);
     return source.slice(start, end + 4);
   };
-  const constants = source.match(/^const (?:COMPOSER_SIDE_INSET|COMPOSER_FRAME_EXTRA|HERO_SCROLL_GUTTER|EMBEDDED_CONTENT_MAX): number = [0-9]+;/gm);
-  assert.equal(constants.length, 4);
+  const constants = source.match(/^const [A-Z][A-Z0-9_]*: number = [0-9.]+;/gm) ?? [];
+  assert.ok(constants.length >= 4);
   const code = read('entry/src/main/ets/desktop/DesktopConversationWidth.ets').replace(/^export /gm, '') + '\n' +
     constants.join('\n') + '\nclass Hero {\n' + method('compactHero') + '\n' +
-    method('composerContentWidth') + '\n}\n;({ Hero, desktopConversationWidthGeometry })';
+    method('transcriptSideInset') + '\n' + method('composerSideClearance') + '\n' +
+    method('transcriptContentWidth') + '\n' + method('composerContentWidth') + '\n' +
+    method('embeddedTranscriptContentWidth') + '\n' + method('embeddedComposerCardWidth') + '\n' +
+    method('dockContentWidth') + '\n}\n;({ Hero, desktopConversationWidthGeometry })';
   const { Hero, desktopConversationWidthGeometry } = runInNewContext(stripTypeScriptTypes(code));
   const hero = new Hero();
   let blank = true, axis = false, inset = 0;
   Object.assign(hero, { sessionPanelInset: () => inset, showsNewSessionHero: () => blank,
-    hasConversationWidthAxis: () => axis, heroWindowWidth: 1100 });
+    hasConversationWidthAxis: () => axis, heroWindowWidth: 1100, embedded: false,
+    transcriptWidth: 0, widthGeometry: desktopConversationWidthGeometry(0) });
   for (const [width, preference, reserved, expected] of [
     [813, undefined, 0, 712], [320, undefined, 0, 281], [1100, undefined, 0, 736],
     [1450, undefined, 0, 912], [1100, 820, 0, 852], [813, undefined, 200, 574]
   ]) {
     inset = reserved;
     hero.transcriptWidth = width;
-    hero.widthGeometry = desktopConversationWidthGeometry(width, preference, reserved);
+    hero.widthGeometry = desktopConversationWidthGeometry(width, preference, reserved, 32);
     assert.equal(hero.composerContentWidth(), expected, 'blank session card width');
   }
   for (const [width, compact] of [[640,true],[641,false],[1100,false]]) {
@@ -820,12 +824,28 @@ function verifyBlankSessionHero(source) {
     assert.equal(hero.compactHero(), compact, 'brand breakpoint uses the full window');
   }
   hero.embedded = true;
-  assert.equal(hero.composerContentWidth(), 748, 'embedded panes keep their original cap');
+  for (const [width, transcript, card, dock] of [[600, 520, 568, 552], [1400, 880, 912, 896],
+    [0, 880, 912, 896], [10, 0, 0, 0]]) {
+    inset = 0;
+    hero.transcriptWidth = width;
+    hero.widthGeometry = desktopConversationWidthGeometry(width, undefined, 0, 32);
+    assert.equal(hero.transcriptContentWidth(), transcript, 'embedded transcript width');
+    assert.equal(hero.composerContentWidth(), card, 'embedded composer card width');
+    assert.equal(hero.dockContentWidth(16), dock, 'embedded dock stats width');
+  }
+  assert.equal(hero.transcriptSideInset(), 24, 'embedded transcript side inset');
+  assert.equal(hero.composerSideClearance(), 8, 'embedded composer side clearance');
   hero.embedded = false;
   blank = false;
-  assert.equal(hero.composerContentWidth(), 748);
   axis = true;
+  inset = 200;
+  hero.transcriptWidth = 813;
+  hero.widthGeometry = desktopConversationWidthGeometry(813, undefined, 200, 32);
   assert.equal(hero.composerContentWidth(), 581, 'existing conversation has no hero gutter');
+  assert.equal(hero.transcriptContentWidth(), 549, 'main transcript keeps its width axis');
+  axis = false;
+  assert.equal(hero.transcriptContentWidth(), 748, 'main non-width-axis transcript cap');
+  assert.equal(hero.composerContentWidth(), 748, 'main non-width-axis composer cap');
   const stack = method('NewSessionHeroStack');
   const row = method('HeroWorkspaceRow');
   assert.ok(stack.indexOf('this.NewSessionHero()') < stack.indexOf('this.HeroWorkspaceRow()') &&
@@ -1198,7 +1218,8 @@ if (process.argv.includes('--self-test')) {
     ['this.heroWindowWidth > 0 ? this.heroWindowWidth', 'false ? this.heroWindowWidth'],
     ['this.HeroWorkspaceRow()', 'this.NewSessionHero()'],
     ["this.takeComposerSeatRect('conversation.hero.workspace', area);", ''],
-    ['!this.embedded && this.showsNewSessionHero()', 'this.showsNewSessionHero()'],
+    ['if (this.embedded) { return this.embeddedComposerCardWidth(); }', ''],
+    ['scrollContentWidth - EMBEDDED_TRANSCRIPT_COLUMN_SIDE_INSET', 'scrollContentWidth'],
     ['onPick: this.onHeroWorkspacePick', 'onPick: () => {}']
   ]) {
     const mutant = pane.replace(needle, replacement);

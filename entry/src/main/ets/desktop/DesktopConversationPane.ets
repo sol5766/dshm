@@ -206,9 +206,23 @@ const COMPOSER_SKIN_LACE_SEGMENT: number = 54;
 const COMPOSER_SKIN_LACE_TILE_HEIGHT: number = 33;
 const COMPOSER_SKIN_LACE_INSET: number = 53;
 const COMPOSER_SKIN_LACE_VISIBLE: number = 12;
-// WebUI 的 --dsh-chat-content-width 默认 748px；正文列宽与它取齐。
-const EMBEDDED_CONTENT_MAX: number = 748;
-const EMBEDDED_DOCK_MAX: number = 688;
+// 非 embedded 的非 width-axis 快路径沿用旧上限（WebUI 的 --dsh-chat-content-width 默认 748px）。
+const MAIN_FALLBACK_CONTENT_MAX: number = 748;
+const MAIN_FALLBACK_DOCK_MAX: number = 688;
+// 右坞 embedded（ConversationRoot.module.css `.embeddedBody`）：
+// --dsh-chat-content-width: min(calc(100% - 32px), 880px)；原版 ChatView.module.css `.scroll` 在
+// embedded 左右各 calc(8vp+16vp)=24，`.column` max-width 的百分比基于 Scroll 内容框后再减 32。
+const EMBEDDED_CONTENT_MAX: number = 880;
+// 第一层：转录区 `.scroll` 左右各 24（8+16）。
+const EMBEDDED_TRANSCRIPT_SIDE_INSET: number = 24;
+// 第二层：转录列 `.column` 的 CSS 32 约束，基于 Scroll 内容框再扣。
+const EMBEDDED_TRANSCRIPT_COLUMN_SIDE_INSET: number = 32;
+// --dsh-composer-side-clearance: 8px（InputBar `.root` 左右外距）。
+const EMBEDDED_COMPOSER_SIDE_CLEARANCE: number = 8;
+// --dsh-composer-card-max-width: min(calc(100% - 16px), 912px)：
+// 百分比基准是 `.root` 内框（hostWidth - 2×8），再减 16 得窄档有效卡宽 hostWidth - 32。
+const EMBEDDED_COMPOSER_CARD_SIDE_INSET: number = 16;
+const EMBEDDED_COMPOSER_CARD_MAX: number = 912;
 // WebUI Modal.module.css:70-96、TeamDisableConfirmation.module.css:15-20、Button.module.css:11-25：
 // 警告态弹层标题 16/24/500，正文与页脚按钮 14/22（按钮高 36、r12）。
 const TEAM_DIALOG_TITLE_LINE: number = 24;
@@ -2037,21 +2051,47 @@ export struct DesktopConversationPane {
     return value;
   }
 
+  private transcriptSideInset(): number {
+    return this.embedded ? EMBEDDED_TRANSCRIPT_SIDE_INSET : TRANSCRIPT_SIDE_INSET;
+  }
+
+  private composerSideClearance(): number {
+    if (this.embedded) { return EMBEDDED_COMPOSER_SIDE_CLEARANCE; }
+    return this.hasConversationWidthAxis() ? COMPOSER_SIDE_INSET : TRANSCRIPT_SIDE_INSET;
+  }
+
+  private embeddedTranscriptContentWidth(): number {
+    const hostWidth: number = this.transcriptWidth;
+    if (!(hostWidth > 0)) { return EMBEDDED_CONTENT_MAX; }
+    const scrollContentWidth: number = hostWidth - 2 * EMBEDDED_TRANSCRIPT_SIDE_INSET;
+    return Math.max(0, Math.min(EMBEDDED_CONTENT_MAX, scrollContentWidth - EMBEDDED_TRANSCRIPT_COLUMN_SIDE_INSET));
+  }
+
+  private embeddedComposerCardWidth(): number {
+    const hostWidth: number = this.transcriptWidth;
+    if (!(hostWidth > 0)) { return EMBEDDED_COMPOSER_CARD_MAX; }
+    const rootContentWidth: number = Math.max(0, hostWidth - 2 * EMBEDDED_COMPOSER_SIDE_CLEARANCE);
+    return Math.max(0, Math.min(rootContentWidth - EMBEDDED_COMPOSER_CARD_SIDE_INSET, EMBEDDED_COMPOSER_CARD_MAX));
+  }
+
   private transcriptContentWidth(): number {
-    return this.hasConversationWidthAxis() ? this.widthGeometry.renderedWidth : EMBEDDED_CONTENT_MAX;
+    if (this.embedded) { return this.embeddedTranscriptContentWidth(); }
+    return this.hasConversationWidthAxis() ? this.widthGeometry.renderedWidth : MAIN_FALLBACK_CONTENT_MAX;
   }
 
   private composerContentWidth(): number {
+    if (this.embedded) { return this.embeddedComposerCardWidth(); }
     // Blank sessions have no width drag handles, but their cards still follow the saved width.
     const hero = this.transcriptWidth > 0 && !this.embedded && this.showsNewSessionHero();
-    if (!hero && !this.hasConversationWidthAxis()) { return EMBEDDED_CONTENT_MAX; }
+    if (!hero && !this.hasConversationWidthAxis()) { return MAIN_FALLBACK_CONTENT_MAX; }
     const available = this.transcriptWidth - this.sessionPanelInset() - 2 * COMPOSER_SIDE_INSET;
     return Math.min(this.widthGeometry.idealWidth + COMPOSER_FRAME_EXTRA,
       Math.max(0, available - (hero ? HERO_SCROLL_GUTTER : 0)));
   }
 
   private dockContentWidth(inset: number): number {
-    return this.hasConversationWidthAxis() ? Math.max(0, this.composerContentWidth() - inset) : EMBEDDED_DOCK_MAX;
+    if (this.embedded) { return Math.max(0, this.composerContentWidth() - inset); }
+    return this.hasConversationWidthAxis() ? Math.max(0, this.composerContentWidth() - inset) : MAIN_FALLBACK_DOCK_MAX;
   }
 
   private updateConversationWidth(): void {
@@ -8244,8 +8284,8 @@ export struct DesktopConversationPane {
           this.SubmissionRows('steering')
         }
         .fadingEdge(true)
-        .id(this.reasoningStickyScroll.viewportId).height('100%').width('100%').padding({ left: TRANSCRIPT_SIDE_INSET,
-          right: TRANSCRIPT_SIDE_INSET + this.sessionPanelInset(), top: TRANSCRIPT_VERTICAL_INSET, bottom: TRANSCRIPT_VERTICAL_INSET })
+        .id(this.reasoningStickyScroll.viewportId).height('100%').width('100%').padding({ left: this.transcriptSideInset(),
+          right: this.transcriptSideInset() + this.sessionPanelInset(), top: TRANSCRIPT_VERTICAL_INSET, bottom: TRANSCRIPT_VERTICAL_INSET })
         .alignListItem(ListItemAlign.Center)
         .contentEndOffset(this.outlineEndOffset + this.composerTranscriptOverlap())
         .cachedCount(2)
@@ -8482,7 +8522,7 @@ export struct DesktopConversationPane {
               this.setQuestionReviewPage(sessionId, callId, page);
             },
             onClose: (): void => { this.reviewedQuestion = undefined; } })
-        }.width('100%').padding({ left: TRANSCRIPT_SIDE_INSET, right: TRANSCRIPT_SIDE_INSET + this.sessionPanelInset(), bottom: 8 })
+        }.width('100%').padding({ left: this.transcriptSideInset(), right: this.transcriptSideInset() + this.sessionPanelInset(), bottom: 8 })
           .justifyContent(FlexAlign.Center)
       } else if (this.visibleInteraction().length > 0) {
         Row() {
@@ -8504,7 +8544,7 @@ export struct DesktopConversationPane {
             })
           }, (row: DesktopInteraction): string => row.sessionId + ':' + row.id)
         }
-        .width('100%').padding({ left: TRANSCRIPT_SIDE_INSET, right: TRANSCRIPT_SIDE_INSET + this.sessionPanelInset(), bottom: 8 })
+        .width('100%').padding({ left: this.transcriptSideInset(), right: this.transcriptSideInset() + this.sessionPanelInset(), bottom: 8 })
         .justifyContent(FlexAlign.Center)
       } else if (this.interactions.some((row: DesktopInteraction): boolean => row.reviewHidden === true)) {
         Button(this.conversationCopy.continueReview, { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -8608,8 +8648,8 @@ export struct DesktopConversationPane {
             .padding({ left: 24, right: 24, bottom: 20 })
         }
       }.width('100%').padding({
-        left: this.hasConversationWidthAxis() ? COMPOSER_SIDE_INSET : TRANSCRIPT_SIDE_INSET,
-        right: (this.hasConversationWidthAxis() ? COMPOSER_SIDE_INSET : TRANSCRIPT_SIDE_INSET) + this.sessionPanelInset(),
+        left: this.composerSideClearance(),
+        right: this.composerSideClearance() + this.sessionPanelInset(),
         // WebUI 的 .root 底部只留 4px（InputBar.module.css:10），输入卡到视口底边的间距此前是 16。
         bottom: 4
       }).alignItems(HorizontalAlign.Center)

@@ -744,3 +744,10 @@
 - 右坞：WebUI `div.tab` 为 80–170 内容盒加 20 左右边距；原生整颗 100–190 宽度预算先扣关闭/更多独立动作靶的现有占宽，标题图标与字间 5、r8，活动页签 hover 优先。关闭钮仅在 active、hover 或页签内精确 focus-within 时显示且可命中，隐藏时不吃触屏，保留键盘与原命令行为。常规设置非策展空组隐藏，全部有字段时复用原数组。插件设置标签/帮助内距 4、与徽章/重置间距 8，行为不变。
 - ArkTS 3 文件无错，default/tablet debug 通过，签名设备 2in1/tablet、HSP 核对一致；settings-chat-group、settings-pixel-scale、workspace-dock 主/自测与设计令牌/像素门禁通过，check-remaining-button-metrics-r41 主跑及 --self-test 均退出 0。
 - QA 无现成适合验证可关闭多页签的布局，本轮不重装、不声称真机或逐屏通过，172/174 不变。证据在 `dist/acceptance/20261221-r167/`。备注：右坞 composer 宽度是另一个已静态发现的问题，未改。
+
+## R168 右坞嵌入转录与输入卡宽度收束（2026-12-21）
+
+- 右坞嵌入转录按 ChatView 左右各 24 内缩，列内容盒再减 32、上限 880；输入卡外缘左右各 8，`.root` 内框再减 16、上限 912。dock 限制由实际卡宽扣现有 inset 得到，主会话保留 748/688 回退；宽度 axis 与拖拽不变，仅复用已有量宽状态。计算基于原生可用宽度，不模拟 WebUI 浏览器滚动条预留，不声称逐屏像素等价。
+- 夹具 600→转录 520/卡 568/dock 552，1400→880/912/896；覆盖未测/极窄与主链路。
+- ArkTS 无错误；default/tablet 调试通过，HAP 设备类型为 2in1/tablet，HSP 核心一致。native-skin-lifecycle 主跑自测、design-tokens、workspace-dock、按钮度量主跑自测与流式/稳定 key 相关通过。
+- 证据在 `dist/acceptance/20261221-r168/` 的 widthfinalresults.txt、ledgerresults.txt、prereqresults.txt。QA 只有一个已选的已有会话，未新建会话、未重装、未实测右坞宽度，172/174 不变。
