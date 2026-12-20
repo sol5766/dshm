@@ -28,6 +28,7 @@ const FILES = {
   addMenu: 'entry/src/main/ets/desktop/DesktopPluginAddMenu.ets',
   cordis: 'entry/src/main/ets/desktop/DesktopCordisControl.ets',
   schedule: 'entry/src/main/ets/desktop/DesktopSchedulePane.ets',
+  pane: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets',
 };
 
 function slice(text, start, ends) {
@@ -44,6 +45,14 @@ function slice(text, start, ends) {
 function mutateMenuRow(text, fn) {
   const from = text.indexOf('private MenuRow(');
   const to = text.indexOf('@Builder\n  private Popup()', from);
+  if (from < 0 || to < 0) return text;
+  return text.slice(0, from) + fn(text.slice(from, to)) + text.slice(to);
+}
+
+function mutateBasicSettingsCard(text, fn) {
+  const start = 'private BasicSettingsCards() {';
+  const from = text.indexOf(start);
+  const to = text.indexOf('\n  }', from + start.length);
   if (from < 0 || to < 0) return text;
   return text.slice(0, from) + fn(text.slice(from, to)) + text.slice(to);
 }
@@ -261,6 +270,43 @@ export function judge(t) {
       'schedule：R20 虚拟化或新建 split 回退');
   }
 
+  // ── 6. DesktopPluginsPane：基础设置卡行 ──────────────────────────────────────
+  {
+    const s = t.pane ?? '';
+    const basic = slice(s, 'private BasicSettingsCards() {', ['\n  }']) ?? '';
+    need(basic.length > 0, 'pane：找不到 private BasicSettingsCards() 区域');
+    if (basic.length > 0) {
+      need(basic.includes('Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).lineHeight(20)'),
+        'pane 基础设置卡：标题字号/行高应 Fs.SECONDARY/20');
+      need(basic.includes('desktop_surface_label_primary'),
+        'pane 基础设置卡：标题色应为 desktop_surface_label_primary');
+      need(basic.includes('Text(this.basicSummary(scope)).fontSize(Fs.COMPACT).lineHeight(18)'),
+        'pane 基础设置卡：摘要字号/行高应 Fs.COMPACT/18');
+      need(basic.includes('desktop_surface_label_tertiary'),
+        'pane 基础设置卡：摘要色应为 desktop_surface_label_tertiary');
+      need(basic.includes('.width(48).height(48)'),
+        'pane 基础设置卡：图标尺寸应 48x48');
+      need(basic.includes('Radius.L'),
+        'pane 基础设置卡：图标圆角应为 Radius.L');
+      need(basic.includes('desktop_hairline_l3'),
+        'pane 基础设置卡：描边色应为 desktop_hairline_l3');
+      need(basic.includes('Row({ space: 14 })'),
+        'pane 基础设置卡：图文间距应 Row({ space: 14 })');
+      need(basic.includes('Column({ space: 2 })'),
+        'pane 基础设置卡：行间距应 Column({ space: 2 })');
+      need(basic.includes('.height(64)'),
+        'pane 基础设置卡：行高应 64');
+      need(basic.includes('Radius.XL'),
+        'pane 基础设置卡：行圆角应为 Radius.XL');
+      need(basic.includes('this.rowHoverFill'),
+        'pane 基础设置卡：行 hover 底色应取 this.rowHoverFill');
+      need(basic.includes('HoverEffect.None'),
+        'pane 基础设置卡：行须 HoverEffect.None（关闭系统灰底）');
+      need(basic.includes('.enabled(!this.busy)'),
+        'pane 基础设置卡：busy 时应 .enabled(!this.busy)');
+    }
+  }
+
   return problems;
 }
 
@@ -287,6 +333,7 @@ if (process.argv.includes('--self-test')) {
   const A = 'addMenu';
   const C = 'cordis';
   const P = 'schedule';
+  const PANE = 'pane';
   const mutations = [
     ['NavCell 回未选中描边', S, (t) => t.replace(
       "              .backgroundColor(this.selected === row.id ? $r('app.color.desktop_settings_nav_selected') :\n                (this.sectionHover === row.id ? $r('app.color.desktop_surface_hover') : Color.Transparent))",
@@ -340,6 +387,10 @@ if (process.argv.includes('--self-test')) {
     ['Schedule 筛选 chip 丢 hover 底', P, (t) => t.replace(
       ".backgroundColor(this.filter === item || this.filterHover === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)",
       ".backgroundColor(this.filter === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)"), /筛选 chip/],
+    ['pane 基础设置卡标题色回退', PANE, (t) => mutateBasicSettingsCard(t, (b) => b.replace(
+      'desktop_surface_label_primary', 'desktop_surface_label_secondary')), /标题色/],
+    ['pane 基础设置卡行间距回退', PANE, (t) => mutateBasicSettingsCard(t, (b) => b.replace(
+      'Column({ space: 2 })', 'Column({ space: 8 })')), /行间距/],
   ];
   let missed = 0;
   for (const [name, key, mutate, expect] of mutations) {

@@ -3603,8 +3603,9 @@ export struct DesktopPluginsPane {
 
   @Builder
   private BundleCard(row: DesktopPluginRow, group: 'mine' | 'extensions' | 'more') {
-    Column({ space: 5 }) {
-      Row({ space: 8 }) {
+    // WebUI PluginManagerPage.module.css:446-463 `.card`（无行内间距）与 `.cardHead{padding:8px;gap:14px}`。
+    Column() {
+      Row({ space: 14 }) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 14 }) {
             Column() {
@@ -3613,8 +3614,9 @@ export struct DesktopPluginsPane {
               .key('desktopPluginBundleArtwork-' + row.id)
               .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
             Column({ space: 4 }) {
-              // WebUI PluginManagerPage.module.css:435-441 `.titleRow{gap:8px}`；原 6 → 8。
-              Row({ space: 8 }) {
+              // WebUI PluginManagerPage.module.css:495-501 `.titleRow{gap:8px;flex-wrap:wrap}`；原版窄宽时标签换行。
+              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+                space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
                 Text(row.title).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
@@ -3645,7 +3647,7 @@ export struct DesktopPluginsPane {
               }
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           }.width('100%')
-        }.padding({ top: 8, bottom: 8, right: 8 }).borderRadius(Radius.XL).layoutWeight(1).key('desktopPluginBundle-' + row.id)
+        }.padding({ top: 8, bottom: 8 }).borderRadius(Radius.XL).layoutWeight(1).key('desktopPluginBundle-' + row.id)
           .id(this.bundleCardId(row.id)).focusBox(desktopFocusBox()).focusOnTouch(false)
           // 悬停 / 按压底色由外层卡片统一承担（连右侧开关一起），这里关掉按钮自带的那一层。
           .hoverEffect(HoverEffect.None)
@@ -3656,15 +3658,16 @@ export struct DesktopPluginsPane {
       }.width('100%').padding({ right: 8 })
       if (row.metadataError !== undefined) {
         Text($r('app.string.desktop_plugin_bundle_error_metadata', row.metadataError))
-          .key('desktopPluginCardMetadataError-' + row.id).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
-          .margin({ left: 62, right: 8, bottom: 4 }).copyOption(CopyOptions.LocalDevice)
+          .key('desktopPluginCardMetadataError-' + row.id).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
+          .fontColor($r('app.color.desktop_state_error_primary'))
+          .margin({ left: 62, right: 8, bottom: 8 }).copyOption(CopyOptions.LocalDevice)
       }
       if (this.cardReasonVisible(row)) {
         // WebUI `PluginManagerPage.tsx:635-637`：卡片原因行只在 not-running 或 unsupported-platform 时出现一行，
         // unsupported-platform 直接显示平台句（不再叠加下面独立的「宿主平台不支持」重复行）。
         Text(this.cardReasonText(row))
           .key('desktopPluginCardReason-' + row.id).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
-          .fontColor($r('app.color.desktop_state_error_primary')).margin({ left: 62, right: 8, bottom: 4 })
+          .fontColor($r('app.color.desktop_state_error_primary')).margin({ left: 62, right: 8, bottom: 8 })
           .copyOption(CopyOptions.LocalDevice)
       }
     }.key('desktopPluginCard-' + row.id).width('100%').alignItems(HorizontalAlign.Start)
@@ -3687,8 +3690,8 @@ export struct DesktopPluginsPane {
       }, (row: DesktopPluginRow): string => this.bundleRowKey(row))
     }.width('100%').alignItems(HorizontalAlign.Start)
       // WebUI 用 `margin:0 -8px` 让卡片悬停面向外扩 8；ArkUI 这边外层是 Scroll，负外边距会被裁掉
-      // （真机表现：卡片左侧连同图标被切一条）。改为卡片贴齐内容区，靠条目内的 padding 对齐图标，
-      // 于是整行（图标 / 标题 / 右侧开关）是一块完整的悬停面，左右都不再被裁。
+      // （真机表现：卡片左侧连同图标被切一条）。改为卡片贴齐内容区、不设左右内距，
+      // 高亮采用 Scroll 可见宽度，整行（图标 / 标题 / 右侧开关）是一块完整的悬停面，左右都不再被裁。
   }
 
   @Builder
@@ -4540,30 +4543,45 @@ export struct DesktopPluginsPane {
   private BasicSettingsCards() {
     Column({ space: 8 }) {
       Text($r('app.string.desktop_plugin_list_built_in')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)
-      ForEach(this.basicScopes, (scope: string): void => {
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Row({ space: 12 }) {
-            Image(this.basicArtwork(scope)).width(36).height(36).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            Column({ space: 4 }) {
-              Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-              Text(this.basicSummary(scope)).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            Image($r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16)
-              .supportSvg2(true).draggable(false).accessibilityLevel('no')
-          }.width('100%').padding(9)
-        }.width('100%').constraintSize({ minHeight: 60 }).padding(0).borderRadius(Radius.XL)
-          // 同列表行口径：WebUI `.card` 无底色 + `border-radius:xl(20)`，hover 才出薄纱
-          // （`PluginManagerPage.module.css:446-456,527-531`）。内置插件配置这几行此前是
-          // `workspace_panel` 灰底 + r12，既多了一层 WebUI 没有的底，圆角也低一档。
-          .backgroundColor(this.rowHoverFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope)))
-          .hoverEffect(HoverEffect.None)
-          .onHover((hovered: boolean): void => { this.settingsCardHover(this.settingsBasicCardId(scope), hovered); })
-          .key(this.settingsBasicCardId(scope))
-          .id(this.settingsBasicCardId(scope))
-          .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .accessibilityText(this.basicTitle(scope)).enabled(!this.busy)
-          .onClick((): void => { this.openSettingsDetail(scope); })
-      }, (scope: string): string => scope)
+      Column({ space: 2 }) {
+        ForEach(this.basicScopes, (scope: string): void => {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 14 }) {
+              // WebUI `.cardIcon`：48vp 盒 + 0.5 细边框 + Radius.L（lg），原 logo 居中。
+              Column() {
+                Image(this.basicArtwork(scope)).width(36).height(36).supportSvg2(true).draggable(false)
+                  .accessibilityLevel('no')
+              }.width(48).height(48).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+                .borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+              Column({ space: 4 }) {
+                Text(this.basicTitle(scope)).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.desktop_surface_label_primary'))
+                  .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(this.basicSummary(scope)).fontSize(Fs.COMPACT).lineHeight(18)
+                  .fontColor($r('app.color.desktop_surface_label_tertiary'))
+                  .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            }.width('100%').height(48).alignItems(VerticalAlign.Center)
+          }.width('100%').height(64).padding({ top: 8, bottom: 8 }).borderRadius(Radius.XL)
+            // WebUI `.card` / `.cardHead`：行高 64、上下内距 8、圆角 20，无底，仅 hover 出薄纱；
+            // 不设负外边距避免在 Scroll 内被裁；高亮采用 Scroll 可见宽度，左右内距为 0 使图标左缘与页标题列齐平。
+            .backgroundColor(this.busy ? Color.Transparent :
+              this.rowHoverFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope)))
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (this.busy) {
+                this.settingsCardHover(this.settingsBasicCardId(scope), false);
+                return;
+              }
+              this.settingsCardHover(this.settingsBasicCardId(scope), hovered);
+            })
+            .key(this.settingsBasicCardId(scope))
+            .id(this.settingsBasicCardId(scope))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .accessibilityText(this.basicTitle(scope)).accessibilityDescription(this.basicSummary(scope)).enabled(!this.busy)
+            .onClick((): void => { this.openSettingsDetail(scope); })
+        }, (scope: string): string => scope)
+      }.width('100%').alignItems(HorizontalAlign.Start)
     }.key('desktopPluginBasicSettings').width('100%').alignItems(HorizontalAlign.Start)
   }
 
