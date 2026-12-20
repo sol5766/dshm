@@ -3910,17 +3910,25 @@ export struct DesktopPluginsPane {
 
   @Builder
   private BundleDetailActions(row: DesktopPluginRow) {
+    // WebUI `.detailActions`（PluginManagerPage.module.css:717-722）gap:16；窄屏保留换行（cross 8）避免动作溢出。
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.End,
-      space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+      space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(8) } }) {
       // 原版配置：第三方插件把自己的配置项注册在 `plugins.bundle.config` 上，只有原版插件管理器
       // 能渲染它（槽位授权按注册者判定）。这里只负责把"哪个包"交出去。
       if (row.installed) {
+        // 原版配置是 WebUI outline 按钮（Button.module.css:56-66）：透明常态 + 0.5 细描边 +
+        // 文字主色；hover 用原生按钮反馈（desktop_surface_hover），保留 32 高 / key / 无障碍。
         Button($r('app.string.desktop_plugin_detail_stock_config'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopPluginStockConfig-' + row.id).height(32).fontSize(Fs.COMPACT).borderRadius(Radius.S)
+          .fontColor($r('sys.color.font_primary'))
+          .backgroundColor(this.primaryHover === 'stockConfig-' + row.id && !this.busy ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy)
           .accessibilityText($r('app.string.desktop_plugin_detail_stock_config'))
-          .onClick((): void => { this.onStockConfig(row.id); }).hoverEffect(HoverEffect.Auto)
+          .onHover((isHover: boolean): void => { this.setPrimaryHover('stockConfig-' + row.id, isHover && !this.busy); })
+          .onClick((): void => { this.onStockConfig(row.id); }).hoverEffect(HoverEffect.None)
       }
       this.PluginManageMenu(row)
       if (this.hasCatalogUpdate(row)) {
@@ -4637,7 +4645,7 @@ export struct DesktopPluginsPane {
     }.width('100%')
   }
 
-  /** bundle 详情标题区的第三方贡献标签（`plugins.detail.badge`），不带 stock 版本 / 状态标签。 */
+  /** bundle 详情标题区的第三方贡献标签（`plugins.detail.badge`），不带 stock 版本 / 状态标签；由标题行 Flex 承载。 */
   @Builder
   private BundleContributionBadges(bundle: string) {
     Column() {
@@ -4650,8 +4658,7 @@ export struct DesktopPluginsPane {
             pluginEpoch: this.slotPluginEpoch,
             compact: this.paneWidth < 640,
             slotEnabled: this.hasThirdPartyBundles(),
-            optional: true,
-            spacingAbove: 8
+            optional: true
           })
         }
       }
@@ -5176,7 +5183,7 @@ export struct DesktopPluginsPane {
   @Builder
   private BundleDetailHeader(row: DesktopPluginRow | undefined) {
     // 不用 `Column({ space: 8 })`：actions / badge 是可选贡献位，空槽也会吃两道间距。
-    // 头行与标题之间原本是 8(space)+12(margin)，这里收到标题自身的 20；贡献位出现时
+    // 头行与标题之间原本是 8(space)+12(margin)，这里收到标题自身的 20；actions 贡献位出现时
     // 由它自己的 spacingAbove 补 8，前后视觉与原来一致。
     Column() {
       // 返回按钮已经上移到二级页自己的导航栏（DetailPageHeader，带沉浸材质），
@@ -5193,17 +5200,21 @@ export struct DesktopPluginsPane {
       }.key('desktopPluginDetailHead').width('100%')
       // 详情头的第三方动作：stock 动作行里混有更新 / 卸载 / 开关，这里只放行该槽出口。
       this.BundleContributionActions(this.detailName)
+      // WebUI `.titleRow`：标题与状态标签同一 wrap Flex，横纵 gap 均 8；第三方 badge 作为最后一个子项。
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-        space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
+        space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         Text((this.detailName === this.requestedBundle ? this.requestedTitle : '') || row?.title || this.detailName)
           .key('desktopPluginDetailTitle').fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '100%' }).wordBreak(WordBreak.BREAK_ALL).flexShrink(0)
         if (row !== undefined) {
           if (row.version) {
-            // 同 .statusTag：18 高 / 左右 7 / 10 号 / 圆角 999（此前 11 号 + 上下 2 + 圆角 5）。
+            // WebUI Tag neutral（Tag.module.css:4-14 + .neutral）：11/17/500、内距 1/8、胶囊；版本标签不参与伸缩。
             Text($r('app.string.desktop_plugin_detail_version', row.version)).key('desktopPluginDetailVersion')
-              .fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_secondary')).borderRadius(Radius.PILL)
-              .backgroundColor($r('app.color.composer_selector_fill')).height(18).padding({ left: 7, right: 7 })
+              .fontSize(Fs.MICRO).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: WebUI Tag 11/17
+              .fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.composer_selector_fill'))
+              .height(19).padding({ top: 1, bottom: 1, left: 8, right: 8 }).borderRadius(Radius.PILL)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '100%' })
+              .flexShrink(0)
           }
           if (row.beta) {
             // WebUI `PluginManagerPage.tsx:881`：详情标题行 `Tag tone="info"`（11/17/500、18 高、左右 7、10% tint）。
@@ -5234,11 +5245,16 @@ export struct DesktopPluginsPane {
           DesktopConnectorBadge({ text: this.connectorAccounts.byBundle(this.detailName)?.badge ?? '',
             phase: this.connectorAccounts.byBundle(this.detailName)?.phase ?? '' })
         }
+        // 第三方标签紧贴标题行末尾：仅掩码允许且确有第三方时才挂容器，避免空槽在换行时多占 8vp；
+        // 96vp 基础宽 + flexGrow 1 在宽时吃掉剩余空间、窄时自动换行，不挤压标题。
+        if (this.bundleSlotAllows(this.detailName, DETAIL_MASK_BADGE) && this.hasThirdPartyBundles()) {
+          Row() {
+            this.BundleContributionBadges(this.detailName)
+          }.flexGrow(1).flexBasis(96).flexShrink(0)
+        }
       }.key('desktopPluginDetailTitleRow').width('100%').margin({ top: 20 })
-      // 标题区的第三方标签：stock 的版本 / beta / 状态标签不随本槽搬过来。
-      this.BundleContributionBadges(this.detailName)
       Text(this.detailName).key('desktopPluginBundleIdentity').fontSize(Fs.CAPTION).fontFamily(this.codeFamily)
-        .lineHeight(18).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
+        .lineHeight(18).fontColor($r('sys.color.font_tertiary')).copyOption(CopyOptions.LocalDevice)
         .wordBreak(WordBreak.BREAK_ALL).margin({ top: 8 })
       if (this.bundleDescription(row)) {
         Text(this.bundleDescription(row)).key('desktopPluginBundleDescription').fontSize(Fs.SECONDARY).lineHeight(22)

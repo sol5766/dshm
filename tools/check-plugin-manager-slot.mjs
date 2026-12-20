@@ -18,7 +18,7 @@
  *      badge 必须落在标题行内）/ 行内配置 / 添加菜单 / 启用引导六处原生页面真的引用了对应槽位常量；
  *   5. bundle 级详情贡献必须落到 `bundle:<包名>` 目标，而不是只挂 item / row。
  *
- * 【怎么查】`node tools/check-plugin-manager-slot.mjs` 只读检查；`--self-test` 用 48 个
+ * 【怎么查】`node tools/check-plugin-manager-slot.mjs` 只读检查；`--self-test` 用一组
  * 变异体证明上述任一条被削弱都会判红。锚点一律走**词边界**匹配：旧实现的 `includes`
  * 会被 `onManagerSlotHeightRemoved` / `data-plugin-row-detail-removed` 这类子串骗过，
  * 页签、行详情、高度回传、高度上限四条变异因此静默通过。
@@ -413,6 +413,43 @@ export function validate(files) {
   }
   if (!hasToken(pane, 'this.BundleActivationSlot()')) {
     errors.push('DesktopPluginsPane 的列表页没有挂启用引导槽位');
+  }
+  // bundle 详情徽标：唯一调用在 desktopPluginDetailTitleRow 的 Flex 内（更新徽标后），受徽标掩码 + 第三方门控，且本身无正上间距。
+  const bHead = sectionOf(pane, 'private BundleDetailHeader(', 'private liveBundleComponents(');
+  const bBadge = sectionOf(pane, 'private BundleContributionBadges(', 'private BundleContributionSections(');
+  const bCall = 'this.BundleContributionBadges(this.detailName)';
+  const bGuard = 'if (this.bundleSlotAllows(this.detailName, DETAIL_MASK_BADGE) && this.hasThirdPartyBundles()) {';
+  const bTitleAt = bHead.indexOf("}.key('desktopPluginDetailTitleRow')");
+  const bFlexAt = bHead.lastIndexOf('Flex({', bTitleAt);
+  const bGuardBlock = collectBraceBlocks(bHead, bGuard)[0];
+  const bCallAt = bHead.indexOf(bCall);
+  if (countToken(pane, bCall) !== 1) errors.push(`DesktopPluginsPane 全文件应恰好调用一次 ${bCall}（实际 ${countToken(pane, bCall)} 次）`);
+  const bFlexText = bFlexAt < 0 || bTitleAt < 0 ? '' : bHead.slice(bFlexAt, bTitleAt);
+  if (bFlexAt < 0 || bTitleAt < 0 || bCallAt < bFlexAt || bCallAt > bTitleAt ||
+      !bFlexText.includes('desktopPluginDetailAvailableUpdate') ||
+      bFlexText.indexOf('desktopPluginDetailAvailableUpdate') > bFlexText.indexOf(bCall)) {
+    errors.push('bundle 详情第三方徽标必须在 desktopPluginDetailTitleRow 的 Flex 内、更新徽标之后');
+  }
+  if (bGuardBlock === undefined || bCallAt < bGuardBlock.start || bCallAt >= bGuardBlock.end) {
+    errors.push('bundle 详情第三方徽标必须由 DETAIL_MASK_BADGE 与 hasThirdPartyBundles() 保护');
+  }
+  const detailTitle = sectionOf(pane, ".key('desktopPluginDetailTitle')", 'if (row !== undefined) {').replace(/\s+/g, ' ');
+  const detailVersion = sectionOf(pane, ".key('desktopPluginDetailVersion')", '.maxLines(1)').replace(/\s+/g, ' ');
+  if (bFlexText.length === 0 || !bFlexText.replace(/\s+/g, ' ').includes(
+    'space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) }')) {
+    errors.push('bundle 详情标题行 Flex 的 main / cross 间距必须均为 LengthMetrics.vp(8)');
+  }
+  if (!detailTitle.includes(".constraintSize({ maxWidth: '100%' }).wordBreak(WordBreak.BREAK_ALL)") ||
+      detailTitle.includes('maxLines(2)')) {
+    errors.push('desktopPluginDetailTitle 必须全宽折行，不得退回 maxLines(2) 强截断');
+  }
+  for (const token of ['fontSize(Fs.MICRO)', 'lineHeight(17)', 'fontWeight(FontWeight.Medium)', '.height(19)',
+    '.padding({ top: 1, bottom: 1, left: 8, right: 8 })']) {
+    if (!detailVersion.includes(token)) errors.push('desktopPluginDetailVersion 段缺少：' + token);
+  }
+  if (bBadge.length === 0 || !hasToken(bBadge, 'slotEnabled: this.hasThirdPartyBundles()') ||
+      !hasToken(bBadge, 'optional: true') || hasToken(bBadge, 'spacingAbove') || /\.margin\(\{\s*top\s*:/.test(bBadge)) {
+    errors.push('BundleContributionBadges 必须 optional 且按 hasThirdPartyBundles 收起（无贡献不建常驻 Web），且不得带正上间距');
   }
 
   // 0 贡献不占位 / 官方能力即时可用：槽位组件本身的能力接线。
@@ -956,6 +993,28 @@ function main() {
       '// 无贡献：严格复用 stock 原始层级',
       '// 无贡献');
     expectFail('无贡献分支丢掉 stock 的 Column({ space: 12 })', plainGapMissing);
+
+    // 徽标回退：调用移回正文尾部 / 丢掉外层掩码。
+    const bundleBadgeBody = clone();
+    bundleBadgeBody.pane = bundleBadgeBody.pane
+      .replace(/\s*Row\(\) \{\n\s*this\.BundleContributionBadges\(this\.detailName\)\n\s*\}\.flexGrow\(1\)\.flexBasis\(96\)\.flexShrink\(0\)/, '')
+      .replace(/this\.BundleContributionActions\(this\.detailName\)/, 'this.BundleContributionActions(this.detailName)\n      this.BundleContributionBadges(this.detailName)');
+    expectFail('bundle 详情徽标退回正文（不在 desktopPluginDetailTitleRow 的 Flex 内）', bundleBadgeBody);
+    const bundleBadgeMask = clone();
+    bundleBadgeMask.pane = bundleBadgeMask.pane.replace('if (this.bundleSlotAllows(this.detailName, DETAIL_MASK_BADGE) && this.hasThirdPartyBundles()) {', 'if (this.hasThirdPartyBundles()) {');
+    expectFail('bundle 详情徽标失去外层 DETAIL_MASK_BADGE 掩码', bundleBadgeMask);
+
+    // 【标题 / 版本段】防止退回旧版截断与旧版高度。
+    const detailTitleTruncated = clone();
+    detailTitleTruncated.pane = detailTitleTruncated.pane.replace(
+      ".constraintSize({ maxWidth: '100%' }).wordBreak(WordBreak.BREAK_ALL).flexShrink(0)",
+      '.maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(0)');
+    expectFail('详情标题退回 maxLines(2) 强截断', detailTitleTruncated);
+    const detailVersionHeight = clone();
+    detailVersionHeight.pane = detailVersionHeight.pane.replace(
+      '.height(19).padding({ top: 1, bottom: 1, left: 8, right: 8 })',
+      '.height(18).padding({ top: 1, bottom: 1, left: 8, right: 8 })');
+    expectFail('版本标签退回旧高度', detailVersionHeight);
 
     const noAddGate = clone();
     noAddGate.addMenu = strip(noAddGate.addMenu, 'slotEnabled: this.contributionsEnabled', 'slotEnabled: true');
