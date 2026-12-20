@@ -2903,6 +2903,7 @@ export struct IndexContent {
               Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 Row({ space: 6 }) {
                   Image($r('app.media.dsh_browser_globe_outline')).width(14).height(14).supportSvg2(true)
+                    .colorFilter($r('app.color.desktop_surface_label_primary'))
                     .draggable(false).accessibilityLevel('no')
                   Text($r('app.string.desktop_settings_open_web_label')).fontSize(Fs.CAPTION).lineHeight(18)
                     .fontColor($r('sys.color.font_primary')).maxLines(1)
@@ -2910,21 +2911,24 @@ export struct IndexContent {
                 }
               }.height(32).margin({ top: 18, right: 8 }).padding({ left: 8, right: 8 }).borderRadius(Radius.S)
                 .backgroundColor(this.settingsOpenWebHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-                .hoverEffect(HoverEffect.None)
+                .stateEffect(false).hoverEffect(HoverEffect.None)
                 .focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopSettingsOpenWeb')
                 .onHover((hovered: boolean): void => { this.settingsOpenWebHovered = hovered; })
+                .onDisAppear((): void => { this.settingsOpenWebHovered = false; })
                 .accessibilityText($r('app.string.desktop_settings_open_web_section'))
                 .onClick((): void => { this.onOpenWebSettingsSection?.(this.nav.settingsSection); }).fontSize(Fs.COMPACT)
             }
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
+                .colorFilter($r('app.color.desktop_surface_label_primary'))
                 .draggable(false).accessibilityLevel('no')
             }.width(28).height(28).margin({ top: 20 }).padding(0).borderRadius(Radius.S)
             .backgroundColor(this.settingsCloseHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopSettingsClose')
             .accessibilityText($r('app.string.desktop_settings_close'))
             .onHover((hovered: boolean): void => { this.settingsCloseHovered = hovered; })
-            .hoverEffect(HoverEffect.None)
+            .onDisAppear((): void => { this.settingsCloseHovered = false; })
+            .stateEffect(false).hoverEffect(HoverEffect.None)
             .onClick((): void => this.closeDesktopSettings())
             if (this.desktopSettingsVisible && !this.desktopShortcutOpen) {
               Row() {

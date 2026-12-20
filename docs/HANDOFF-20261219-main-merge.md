@@ -400,3 +400,9 @@
 - 分区缓存按 `[id,label,before]` 保存七个原生锚点；旧非空二元组需重探一次，空列表仍可复用。迟到的完整设置报告即使只有排序信息变化也会撤销旧记录，静默期观察同样字段，只有权威空目录才清除旧插件分区。
 - 浅色平板 QA 2081×1388：首次 round-complete，关闭再启动 cache-hit。两次均为通用、模型、Agent 预设、DevEco Code、云同步、技能与命令、Hooks，与随包顺序一致，额外原生入口保留。
 - 未改账号配置，跳过物理旋转和 PC 发布 Profile。仅专项验收。证据：dist/acceptance/20261220-r114/ 的 cache.log、settings-crop.png、cached-crop.png、current-gate.log、arkts.log、device-matrix.json。
+
+## R115 设置导航滚动条与标题栏悬停（2026-12-20）
+
+- 宽窄桌面设置栏改为 5vp 二层滚动条并移除底部渐隐；分区移除时清掉旧悬停。标题栏关闭和 WebUI 按钮清理旧高亮，保留原生 CENTER 弹层及系统材质。
+- 独立 QA 浅色平板 2081×1388：设备行恢复清晰，悬停两个按钮并验证关闭返回，未切换配置。原生节点实读 SheetWrapper 高 1316px，SheetPage 与 desktopSettingsSurfaceRoot 同为 1184px（约 90%），内容已填满系统分配高度，与 WebUI 按上下 24vp 留白计算的约 1225px 仍差约 41px；不能从这一个窗口推断所有设备都限高 90%。
+- 未测窄屏实机、旋转和 PC 发布 Profile。仅专项验收。证据：dist/acceptance/20261220-r115/ 的 geometry.json、rail-crop.png、close-hover-crop.png、web-hover-crop.png、check32.log、sheet/actual.log、update.log。

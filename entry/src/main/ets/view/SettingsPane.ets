@@ -753,6 +753,7 @@ export struct SettingsPane {
     const next: string = this.domainPluginsSignatureOf();
     if (next === this.domainPluginsSignature) { return; }
     this.domainPluginsSignature = next;
+    this.pruneHoveredNav();
     this.domainGate.markChanged();
     this.requestDomainRefresh();
   }
@@ -763,6 +764,7 @@ export struct SettingsPane {
     const next: string = this.domainSectionListSignatureOf();
     if (next === this.domainSectionListSignature) { return; }
     this.domainSectionListSignature = next;
+    this.pruneHoveredNav();
     this.domainGate.markChanged();
     this.requestDomainRefresh();
   }
@@ -1084,6 +1086,12 @@ export struct SettingsPane {
   private desktopNavRowIndex(id: string, index: number): number {
     const rows = this.desktopNavRows();
     return rows[index] === id ? index : rows.indexOf(id);
+  }
+
+  /** 分区 / 第三方目录变化后，导航行已被移除则清掉其 hover 残留，避免同名行复出时误亮。 */
+  private pruneHoveredNav(): void {
+    if (this.hoveredNavId.length === 0) { return; }
+    if (this.desktopNavRows().indexOf(this.hoveredNavId) < 0) { this.hoveredNavId = ''; }
   }
 
   private desktopNavSelectedIndex(): number {
@@ -2078,6 +2086,7 @@ export struct SettingsPane {
     }
     // 第三方分区目录变化往往伴随插件启停 / 升级：先请求一次合并后的再探测。
     this.requestDomainRefresh();
+    this.pruneHoveredNav();
     const id: string = this.pluginSectionIdOf(this.section);
     if (id.length === 0) { return; }
     const rows: PluginSectionRow[] = this.pluginSectionRows();
@@ -2195,7 +2204,6 @@ export struct SettingsPane {
         ListItem() { this.desktopNavCell(id, index) }
       }, (id: string): string => this.desktopNavRowKey(id))
     }.key('desktopSettingsNavRail')
-    .fadingEdge(true)
       .listDirection(Axis.Vertical)
       // WebUI 的设置导航列在网格里是 212px（SettingsRoot.module.css .panel 的 grid-template-columns），
       // 轨道自身左右 12px 内边距，正好容下 40 高、12/16 内边距的导航格。
@@ -2204,6 +2212,8 @@ export struct SettingsPane {
       .layoutWeight(1)
       .padding({ left: 12, right: 12, top: 10 })
       .edgeEffect(EdgeEffect.None).scrollBar(BarState.Auto)
+      .scrollBarWidth(5)
+      .scrollBarColor($r('app.color.desktop_settings_scroll_thumb'))
       .onAreaChange((_old: Area, area: Area): void => { this.alignNavRail(false, Number(area.height)); })
   }
 
@@ -2225,12 +2235,13 @@ export struct SettingsPane {
         ListItem() { this.desktopNavCell(id, index) }
       }, (id: string): string => this.desktopNavRowKey(id))
     }.key('desktopSettingsNavStrip')
-    .fadingEdge(true)
       .listDirection(Axis.Horizontal)
       .width('100%').height(66)
       .padding({ top: 12, bottom: 14 })
       .contentStartOffset(16).contentEndOffset(16)
       .edgeEffect(EdgeEffect.None).scrollBar(BarState.On)
+      .scrollBarWidth(5)
+      .scrollBarColor($r('app.color.desktop_settings_scroll_thumb'))
       .onAreaChange((_old: Area, area: Area): void => { this.alignNavRail(true, Number(area.width)); })
   }
 

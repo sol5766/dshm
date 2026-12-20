@@ -7,7 +7,11 @@
  *           选中块 0.5 hairline-l4 描边 + elevation-soft 柔光（4 / 16px / #08000000）、
  *           禁用段 opacity 0.4；保留 R25/R26 既有 h28 / r8 / 13-20-500 / padding 0 16 / focusBox / HOVER 自绘。
  *   HEADER  #5 设置 header 两按钮补 focusBox(desktopFocusBox())；「在 WebUI 打开」补自绘 hover wash
- *           （settingsOpenWebHovered + desktop_surface_hover + HoverEffect.None），与关闭钮一致。
+ *           （settingsOpenWebHovered + desktop_surface_hover + HoverEffect.None），与关闭钮一致；
+ *           两个按钮在 onDisAppear 时重置各自 hover 状态（防止消失后残留 hover wash）。
+ *   SCROLL  精简设置导航：desktopNavRail / desktopNavStrip 去掉 .fadingEdge(true) 裁淡，
+ *           滚动条使用 5vp + desktop_settings_scroll_thumb（desktopNavRail、desktopNavStrip），
+ *           保留原有布局（方向 / 尺寸 / 内边距 / 偏移 / edgeEffect / scrollBar 语义）与焦点滚动接线。
  *   NAV     #6 导航轨/横条第三方分区的真实行下标映射（官方 + 插件锚点 + 本地扩展）；
  *           焦点滚动与 alignNavRail 选中滚动不再落回第一个第三方行 / 直接返回；保留 R32-2 host 作用域 key。
  *   PADDING #7 导航轨顶部 padding 12 → 10；#8 插件接口头部左右 20 → 24（紧凑 16）。
@@ -89,6 +93,7 @@ export function judge(data) {
     "}.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))");
   const headerBeforeDivider = slice(pane, 'private pluginInterfaceSection() {', 'Divider().color($r(\'app.color.desktop_hairline_l2\'))');
   const railFn = slice(pane, 'private desktopNavRail() {', '\n  private alignNavRail(');
+  const stripFn = slice(pane, 'private desktopNavStrip() {', '\n  private desktopNavCell(');
   const alignFn = slice(pane, 'private alignNavRail(compact: boolean, extent: number): void {', '\n  }');
   const cellFn = slice(pane, 'private desktopNavCell(id: string, index: number) {', '\n  @Builder\n  tabBar()');
   const rowIndexFn = slice(pane, 'private desktopNavRowIndex(id: string, index: number): number {', '\n  }');
@@ -155,6 +160,10 @@ export function judge(data) {
     closeBtn.includes(".backgroundColor(this.settingsCloseHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)") &&
     closeBtn.includes('.hoverEffect(HoverEffect.None)'),
     '设置关闭钮缺 focusBox 或既有 hover 语义回退');
+  need('HEADER', openWeb.includes(".onDisAppear((): void => { this.settingsOpenWebHovered = false; })"),
+    '「在 WebUI 打开」按钮消失时未重置 settingsOpenWebHovered（hover wash 残留）');
+  need('HEADER', closeBtn.includes(".onDisAppear((): void => { this.settingsCloseHovered = false; })"),
+    '设置关闭钮消失时未重置 settingsCloseHovered（hover wash 残留）');
   
   // ── NAV：#6 第三方分区真实行下标映射 + R32-2 key 不回退 ────────────────
   need('NAV', visibleRows.includes('this.pluginSectionRows()') && visibleRows.includes('PLUGIN_SECTION_ID_PREFIX + row.id'),
@@ -184,6 +193,27 @@ export function judge(data) {
     keyFn.includes("return this.desktopNavHostScope() + '\\u0000' + this.desktopNavRowKind(id) + '\\u0000' + id;"),
     'R32-2 设置导航 key host 作用域 / 行类别回退');
   try { verifyNavResize(pane); } catch (error) { fails.push('[NAV] ' + error.message); }
+
+  // ── SCROLL：精简设置导航滚动条（去 fadingEdge 裁淡 + 5vp thumb + 布局/焦点保留） ──
+  need('SCROLL', railFn.length > 0 && stripFn.length > 0 &&
+    !railFn.includes('.fadingEdge(true)') && !stripFn.includes('.fadingEdge(true)'),
+    '导航轨/横条仍保留 .fadingEdge(true) 裁淡');
+  const thumbOk = (fn) => /\.scrollBarWidth\((?:5|DESKTOP_SCROLLBAR_WIDTH)\)/.test(fn) &&
+    fn.includes("$r('app.color.desktop_settings_scroll_thumb')");
+  need('SCROLL', thumbOk(railFn) && thumbOk(stripFn),
+    '导航轨/横条滚动条未使用 5vp + desktop_settings_scroll_thumb（SettingsRoot scrollbar）');
+  need('SCROLL', railFn.includes('.listDirection(Axis.Vertical)') &&
+    railFn.includes(".width('100%')") && railFn.includes('.layoutWeight(1)') &&
+    railFn.includes('.padding({ left: 12, right: 12, top: 10 })') &&
+    railFn.includes('.edgeEffect(EdgeEffect.None).scrollBar(BarState.Auto)') &&
+    railFn.includes('this.alignNavRail(false, Number(area.height))') &&
+    stripFn.includes('.listDirection(Axis.Horizontal)') &&
+    stripFn.includes(".width('100%').height(66)") &&
+    stripFn.includes('.padding({ top: 12, bottom: 14 })') &&
+    stripFn.includes('.contentStartOffset(16).contentEndOffset(16)') &&
+    stripFn.includes('.edgeEffect(EdgeEffect.None).scrollBar(BarState.On)') &&
+    stripFn.includes('this.alignNavRail(true, Number(area.width))'),
+    '导航轨/横条去掉 fadingEdge 后原有布局/滚动对齐锚点回退');
 
   // ── PADDING：#7 导航轨 top 10 / #8 插件接口头部左右 24 ────────────────
   need('PADDING', railFn.length > 0 && railFn.includes('.padding({ left: 12, right: 12, top: 10 })') &&
@@ -368,8 +398,57 @@ function selfTest(data) {
       name: '旧缺 hover：设置 header「在 WebUI 打开」去掉自绘 hover wash',
       expect: /\[HEADER\]/,
       mutate: (d) => ({ ...d, index: replaceOnce(d.index,
-        "                .backgroundColor(this.settingsOpenWebHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)\n                .hoverEffect(HoverEffect.None)\n                .focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopSettingsOpenWeb')\n                .onHover((hovered: boolean): void => { this.settingsOpenWebHovered = hovered; })\n",
+        "                .backgroundColor(this.settingsOpenWebHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)\n                .stateEffect(false).hoverEffect(HoverEffect.None)\n                .focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopSettingsOpenWeb')\n                .onHover((hovered: boolean): void => { this.settingsOpenWebHovered = hovered; })\n                .onDisAppear((): void => { this.settingsOpenWebHovered = false; })\n",
         "                .focusOnTouch(false).key('desktopSettingsOpenWeb')\n") }),
+    },
+    {
+      name: '旧缺 reset：在 WebUI 打开按钮去掉 onDisAppear 重置',
+      expect: /\[HEADER\]/,
+      mutate: (d) => ({ ...d, index: replaceOnce(d.index,
+        "                .onDisAppear((): void => { this.settingsOpenWebHovered = false; })\n",
+        '') }),
+    },
+    {
+      name: '旧缺 reset：设置关闭钮去掉 onDisAppear 重置',
+      expect: /\[HEADER\]/,
+      mutate: (d) => ({ ...d, index: replaceOnce(d.index,
+        "            .onDisAppear((): void => { this.settingsCloseHovered = false; })\n",
+        '') }),
+    },
+    {
+      name: '旧淡出：导航轨恢复 .fadingEdge(true)',
+      expect: /\[SCROLL\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "    }.key('desktopSettingsNavRail')\n      .listDirection(Axis.Vertical)",
+        "    }.key('desktopSettingsNavRail')\n      .fadingEdge(true)\n      .listDirection(Axis.Vertical)") }),
+    },
+    {
+      name: '旧淡出：导航横条恢复 .fadingEdge(true)',
+      expect: /\[SCROLL\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "    }.key('desktopSettingsNavStrip')\n      .listDirection(Axis.Horizontal)",
+        "    }.key('desktopSettingsNavStrip')\n      .fadingEdge(true)\n      .listDirection(Axis.Horizontal)") }),
+    },
+    {
+      name: '旧滚动条：导航轨去掉 5vp thumb',
+      expect: /\[SCROLL\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "      .edgeEffect(EdgeEffect.None).scrollBar(BarState.Auto)\n      .scrollBarWidth(5)\n      .scrollBarColor($r('app.color.desktop_settings_scroll_thumb'))\n",
+        "      .edgeEffect(EdgeEffect.None).scrollBar(BarState.Auto)\n") }),
+    },
+    {
+      name: '旧滚动条：导航横条去掉 5vp thumb',
+      expect: /\[SCROLL\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "      .edgeEffect(EdgeEffect.None).scrollBar(BarState.On)\n      .scrollBarWidth(5)\n      .scrollBarColor($r('app.color.desktop_settings_scroll_thumb'))\n",
+        "      .edgeEffect(EdgeEffect.None).scrollBar(BarState.On)\n") }),
+    },
+    {
+      name: '旧宽度：导航滚动条宽度不是 5vp',
+      expect: /\[SCROLL\]/,
+      mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
+        "      .scrollBarWidth(5)\n",
+        "      .scrollBarWidth(8)\n") }),
     },
     {
       name: '旧缺 focusBox：设置关闭钮去掉 focusBox(desktopFocusBox())',
