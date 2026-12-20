@@ -771,3 +771,10 @@
 - 现有真实方法 VM 覆盖可见同目标、撤许可/隐藏/旧页签/自有 busy 与互斥；native-plugin-surface 主跑与自测 0，workspace-dock 主跑与自测 0，native-skin、R41、hover-policy、design-tokens 相关通过。未修改的两个原版输入插件回放仍 38/38（既有路径，不能当成右坞真机）。
 - ArkTS 3 文件无错误，default/tablet 调试构建通过，签名 manifest 2in1/tablet，复用同一 HSP 核心；phone 未重建。QA 没有第二条可用于右坞的会话，未装机、未实际发送或测右坞插件真机；172/174 仅沿既有静态计数，不宣称逐屏。
 - 证据在 `dist/acceptance/20261221-r171/` 的 surfaceresults.txt、dockresults.txt、targetresults.txt、original-plugin-regression.log。
+
+## R172 合成会话导入与冷启侧栏复核（2026-12-21）
+
+- 真机实测：HEAD 源码 `bf80976c`（R171）签名 DEBUG 平板 QA 包 `com.dshm.dshmstartupqa`，先 HSP 后 HAP `hdc install -r` 通过。证据本机 `dist/acceptance/20261221-r172/` 的 qa-install.log 与浅层 device-summary.json。
+- 用官方生成器新建 `_no-cwd` 合成样本（1 turn、1 step、6 events、475 B），官方格式目录恢复自检通过。经合法回环路径的 DEBUG 导入器写入，hilog 确认整份 475 B 写入；未改动其他包、会话或草稿，未连接 provider、未发送消息。
+- 随后冷启侧栏仍只有 1 个已有会话，没有该合成 id 的行。仅记录当前负读数，不推断列不出的原因；`docs/HANDOFF.md:514` 为先前负证据，不作本轮原因断言。
+- 已清理自己的 rport，随后 `fport ls` 为空且本地服务已停，临时布局已删。右坞几何与插件真机未验证；无代码改动、无新增槽位清点，物理旋转与 PC 发布 Profile 跳过。
