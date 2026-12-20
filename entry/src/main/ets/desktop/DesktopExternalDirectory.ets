@@ -1,10 +1,10 @@
 import { webview } from '@kit.ArkWeb';
 import { KeyCode } from '@kit.InputKit';
+import { controlMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { externalDirectoryOrigin, externalDirectoryScript } from './DesktopExternalDirectoryScript';
-
 const EXTERNAL_DIRECTORY_CLOSE_ID: string = 'desktopExternalDirectoryClose';
 const EXTERNAL_DIRECTORY_PAGE_ID: string = 'desktopExternalDirectoryPage';
 const EXTERNAL_DIRECTORY_FOCUS_DELAY: number = 30;
@@ -14,45 +14,61 @@ const EXTERNAL_DIRECTORY_FOCUS_DELAY: number = 30;
  */
 @Component
 export struct DesktopExternalDirectory {
-  @Prop origin: string = '';
-  @Prop visit: number = 0;
+  @Prop @Watch('scopeChanged') origin: string = '';
+  @Prop @Watch('scopeChanged') visit: number = 0;
   current: (visit: number) => boolean = (): boolean => false;
   close: (visit: number) => void = (): void => {};
   @State private ready: boolean = false;
   @State private failed: boolean = false;
+  @State private closeHovered: boolean = false;
   private readonly page: webview.WebviewController = new webview.WebviewController();
   private timer: number = -1;
   private timeout: number = -1;
   private focusTimer: number = -1;
   private alive: boolean = false;
   private committed: boolean = false;
+  private started: boolean = false;
+  private attached: boolean = false;
+  private began: boolean = false;
+  private loadPending: boolean = false;
+  private boundVisit: number = 0;
+  private boundOrigin: string = '';
+  private epoch: number = 0;
   private focusKey: string = EXTERNAL_DIRECTORY_CLOSE_ID;
+  // 会话绑定：visit/origin 必须与已加载页一致。
+  // 每次 start/stop 递增 epoch；延迟焦点、超时、轮询 Promise 与页面回调都先校验归属。
+  // 复用实例遇到 visit/origin 不一致时由 scopeChanged 停旧页并作废回调。
 
   private valid(): boolean {
-    return this.alive && !this.failed && this.current(this.visit);
+    return this.alive && !this.failed && this.visit === this.boundVisit &&
+      this.origin === this.boundOrigin && this.current(this.visit);
   }
 
   private stop(): void {
     this.alive = false;
     this.ready = false;
-    clearTimeout(this.timer);
-    clearTimeout(this.timeout);
+    this.attached = false; this.began = false; this.loadPending = false;
+    this.epoch++;
+    if (this.timer !== -1) { clearTimeout(this.timer); this.timer = -1; }
+    if (this.timeout !== -1) { clearTimeout(this.timeout); this.timeout = -1; }
+    if (this.focusTimer !== -1) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
     try { this.page.stop(); } catch (_) {}
   }
 
   aboutToAppear(): void {
-    this.alive = true;
-    this.timeout = setTimeout((): void => { this.fail(); }, 20000);
-    // defaultFocus(true) 承接初始焦点；再补一次显式请求，保证遮罩层出现后焦点确实进入模态。
+    this.started = true;
+    this.begin();
+    const epoch: number = this.epoch;
     this.focusTimer = setTimeout((): void => {
+      if (epoch !== this.epoch || !this.valid()) { return; }
       this.focusTimer = -1;
       try { this.getUIContext().getFocusController().requestFocus(EXTERNAL_DIRECTORY_CLOSE_ID); } catch (_) {}
     }, EXTERNAL_DIRECTORY_FOCUS_DELAY);
   }
 
   aboutToDisappear(): void {
-    clearTimeout(this.focusTimer);
-    this.focusTimer = -1;
+    this.started = false;
+    this.closeHovered = false;
     this.stop();
   }
 
@@ -84,19 +100,6 @@ export struct DesktopExternalDirectory {
     this.stop();
   }
 
-  private load(): void {
-    if (!this.valid() || !this.origin || externalDirectoryOrigin(this.origin) !== this.origin) {
-      this.fail();
-      return;
-    }
-    // The same launch URL already bound to the active Connection. Do not extract or copy its credential.
-    try {
-      this.page.loadUrl(AppStorage.get<string>('dshHostLaunchUrl') ?? '');
-    } catch (_) {
-      this.fail();
-    }
-  }
-
   private acceptNavigation(href: string): boolean {
     if (!this.valid() || this.committed) { return false; }
     return href === 'about:blank' || href === this.origin + '/' ||
@@ -124,20 +127,27 @@ export struct DesktopExternalDirectory {
 
   private poll(): void {
     if (!this.valid()) { this.fail(); return; }
+    const epoch: number = this.epoch; const visit: number = this.boundVisit; const origin: string = this.boundOrigin;
     const check = `(() => {
-      if (location.href !== ${JSON.stringify(this.origin)} + '/') return 'failed';
+      if (location.href !== ${JSON.stringify(origin)} + '/') return 'failed';
       const result = globalThis.__DSHM_EXTERNAL_DIRECTORY_STATE__?.();
       return result === 'ready' || result === 'closed' || result === 'pending' ? result : 'failed';
     })()`;
     this.page.runJavaScript(check).then((state: string): void => {
-      if (!this.valid()) { this.fail(); return; }
+      if (!this.owns(epoch, visit, origin)) { return; }
       if (state === 'closed') { this.stop(); this.close(this.visit); return; }
       if (state === 'ready') {
-        this.ready = true;
-        clearTimeout(this.timeout);
+        if (!this.ready) {
+          this.ready = true; if (this.timeout !== -1) { clearTimeout(this.timeout); this.timeout = -1; }
+        }
       } else if (state !== 'pending' || this.ready) { this.fail(); return; }
-      this.timer = setTimeout((): void => { this.poll(); }, 120);
-    }).catch((): void => { this.fail(); });
+      this.timer = setTimeout((): void => {
+        if (this.owns(epoch, visit, origin)) { this.poll(); }
+      }, 120);
+    }).catch((): void => {
+      if (!this.owns(epoch, visit, origin)) { return; }
+      this.fail();
+    });
   }
 
   build() {
@@ -148,10 +158,15 @@ export struct DesktopExternalDirectory {
         Button($r('app.string.desktop_common_close')).key('desktopExternalDirectoryClose')
           .defaultFocus(true).focusBox(desktopFocusBox()).focusOnTouch(false)
           .id(EXTERNAL_DIRECTORY_CLOSE_ID)
+          .buttonStyle(ButtonStyleMode.TEXTUAL).systemMaterial(controlMaterial())
+          .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
+          .stateEffect(false)
           .onFocus((): void => { this.focusKey = EXTERNAL_DIRECTORY_CLOSE_ID; })
           .onKeyEvent((event: KeyEvent): boolean => this.externalDirectoryTabKey(event))
-          .onClick((): void => { this.stop(); this.close(this.visit); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.stop(); this.close(this.boundVisit); })
           .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+          .hoverEffect(HoverEffect.None)
       }.width('100%').padding(12)
       Stack() {
         if (!this.failed) {
@@ -163,16 +178,24 @@ export struct DesktopExternalDirectory {
             .focusable(this.ready).onFocus((): void => { this.focusKey = EXTERNAL_DIRECTORY_PAGE_ID; })
             .accessibilityLevel(this.ready ? 'auto' : 'no-hide-descendants').clip(true)
             .runJavaScriptOnDocumentStart(this.scripts())
-            .onControllerAttached((): void => { this.timer = setTimeout((): void => { this.load(); }, 20); })
+            .onControllerAttached((): void => {
+              if (!this.valid()) { return; }
+              this.attached = true;
+              this.scheduleLoad();
+            })
             .onLoadIntercept((event: OnLoadInterceptEvent): boolean => {
-              return !event.data.isMainFrame() || !this.acceptNavigation(event.data.getRequestUrl());
+              return !this.valid() || !this.attached || !event.data.isMainFrame() ||
+                !this.acceptNavigation(event.data.getRequestUrl());
             })
             .onInterceptRequest((event: OnInterceptRequestEvent): WebResourceResponse | null =>
               this.intercept(event.request))
             .onPageBegin((event: OnPageBeginEvent): void => {
-              if (!this.acceptNavigation(event.url)) { this.fail(); }
+              if (!this.valid() || !this.attached) { return; }
+              if (!this.acceptNavigation(event.url)) { this.fail(); return; }
+              if (this.loadPending && event.url !== 'about:blank') { this.began = true; }
             })
             .onPageEnd((event: OnPageEndEvent): void => {
+              if (!this.valid() || !this.attached || !this.began) { return; }
               if (event.url === 'about:blank' && !this.committed) { return; }
               if (this.committed || event.url !== this.origin + '/') { this.fail(); return; }
               this.committed = true;
@@ -199,7 +222,69 @@ export struct DesktopExternalDirectory {
       .accessibilityRole(AccessibilityRoleType.DIALOG)
       .accessibilityText($r('app.string.desktop_experiment_add_workspace'))
       .onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {
-        this.stop(); this.close(this.visit);
+        this.stop(); this.close(this.boundVisit);
       }))
+  }
+
+  private scopeChanged(): void {
+    if (!this.started) { return; }
+    if (this.visit === this.boundVisit && this.origin === this.boundOrigin) { return; }
+    // 复用实例的 visit/origin 与已绑定页面不一致：停止旧页并作废全部回调，不把旧页结果投给新 visit。
+    this.stop();
+    this.committed = false;
+    this.focusKey = EXTERNAL_DIRECTORY_CLOSE_ID;
+    this.failed = true;
+  }
+
+  private owns(epoch: number, visit: number, origin: string): boolean {
+    return this.alive && !this.failed && this.epoch === epoch && this.visit === visit &&
+      this.origin === origin && visit === this.boundVisit && origin === this.boundOrigin &&
+      this.current(visit);
+  }
+
+  private load(): void {
+    if (!this.valid() || !this.origin || externalDirectoryOrigin(this.origin) !== this.origin) {
+      this.fail();
+      return;
+    }
+    // The same launch URL already bound to the active Connection. Do not extract or copy its credential.
+    try {
+      this.loadPending = true; this.began = false;
+      this.page.loadUrl(AppStorage.get<string>('dshHostLaunchUrl') ?? '');
+    } catch (_) {
+      this.fail();
+    }
+  }
+
+  private begin(): void {
+    if (this.alive) { this.stop(); }
+    this.alive = true;
+    this.failed = false;
+    this.ready = false;
+    this.committed = false;
+    this.focusKey = EXTERNAL_DIRECTORY_CLOSE_ID;
+    this.boundVisit = this.visit;
+    this.boundOrigin = this.origin;
+    this.epoch++;
+    const epoch: number = this.epoch;
+    this.timeout = setTimeout((): void => {
+      if (this.owns(epoch, this.boundVisit, this.boundOrigin)) {
+        this.timeout = -1;
+        this.fail();
+      }
+    }, 20000);
+  }
+
+  private scheduleLoad(): void {
+    if (!this.valid()) { return; }
+    if (this.timer !== -1) { clearTimeout(this.timer); this.timer = -1; }
+    const epoch: number = this.epoch;
+    const visit: number = this.boundVisit;
+    const origin: string = this.boundOrigin;
+    this.timer = setTimeout((): void => {
+      if (!this.owns(epoch, visit, origin)) { return; }
+      this.timer = -1;
+      this.load();
+    }, 20);
   }
 }

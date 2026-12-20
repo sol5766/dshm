@@ -18272,11 +18272,13 @@ struct DesktopWorkspace {
       if (this.externalDirectoryOpen() && this.landingDirectoryScope !== undefined) {
         this.LandingDirectoryPicker(this.externalDirectoryVisit, this.landingDirectoryScope)
       } else if (this.externalDirectoryOpen()) {
-        DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,
-          current: (visit: number): boolean => this.externalDirectoryCurrent(visit),
-          close: (visit: number): void => {
-            if (visit === this.externalDirectoryVisit) { this.closeExternalDirectory(); }
-          } })
+        ForEach([this.externalDirectoryVisit], (visit: number) => {
+          DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: visit,
+            current: (currentVisit: number): boolean => this.externalDirectoryCurrent(currentVisit),
+            close: (closedVisit: number): void => {
+              if (closedVisit === this.externalDirectoryVisit) { this.closeExternalDirectory(); }
+            } })
+        }, (visit: number): string => visit.toString())
       }
     }.width('100%').height('100%')
     .onKeyEvent((event: KeyEvent): boolean => {

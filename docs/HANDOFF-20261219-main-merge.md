@@ -375,3 +375,10 @@
 - 原生兼容表单对堆叠选择器使用实测宽度，96 到 720vp 生效，宽度变化时才更新，保留系统材质。选项、选中值、可写状态或身份失效时不重复写入，保留空值复位。
 - 独立 QA 深色平板 2081×1388，Hooks profile 字段触发框宽 532px，菜单轮廓估算由 287px 到 526px。中间扫描行边缘差 1 到 2px，含圆角的整体估算两侧各内缩 3px。Esc 收起保留 Web，未切换配置或执行 Hook。只验了当前单选项，长列表和其他系统未上机。
 - 按要求只做专项验收，跳过旋转和 PC 发布 Profile。证据见 dist/acceptance/20261220-r110/ 的 measure.log、before-dropdown-crop.png、dropdown-crop.png、escape-crop.png、update-aligned.log。
+
+## R111 外部目录弹层与访问生命周期（2026-12-20）
+
+- 外部目录侧栏投影按 visit 重挂，旧回调、计时器及旧弹窗标记撤销；子对话框置顶时底层不接收交互，避免相同标记与 ready 重复写。关闭按钮保留系统材质和受控悬停。
+- 真实 ArkTS 与 document-start 脚本以模拟 DOM、定时器和 Web 控制器离线验收，R23 门禁 33 变异通过。
+- 外部侧栏原版 browse 仍属 WebUI 回退，未接真实远端、未新建目录，未计入原生槽位。投屏仍依赖真实转发帧，跳过物理旋转及 PC 发布 Profile。
+- 证据：dist/acceptance/20261220-r111/ 的 regression.log、replay-current.log、self.log、stock.log、arkts.log。

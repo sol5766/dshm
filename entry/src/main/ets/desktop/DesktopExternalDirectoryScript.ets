@@ -28,10 +28,102 @@ export function externalDirectoryScript(origin: string): string {
     const error = dialog + ':has(._G5b-a_modalError[role="alert"])';
     const portal = 'body > ._7dXmda_root[role="presentation"]';
     const allowed = '[data-dshm-external-visible]';
+    const dialogSelector = '[role="dialog"],[role="alertdialog"],dialog[open]';
     let terminal = '', active = false, clicked = false, opened = false, button, channel, style;
+    let mainDialog = null, childDialog = null, layerParents = [];
+    function mark(node) {
+      if (!node || typeof node.setAttribute !== 'function') return;
+      if (typeof node.hasAttribute === 'function' && node.hasAttribute('data-dshm-external-visible')) return;
+      node.setAttribute('data-dshm-external-visible','');
+    }
+    function unmark(node) {
+      if (!node || typeof node.removeAttribute !== 'function') return;
+      if (typeof node.hasAttribute === 'function' && !node.hasAttribute('data-dshm-external-visible')) return;
+      node.removeAttribute('data-dshm-external-visible');
+    }
+    function clearLayers() {
+      for (const parent of layerParents) unmark(parent);
+      layerParents = [];
+      mainDialog = null;
+      childDialog = null;
+    }
+    function connected(node) {
+      if (!node) return false;
+      return typeof node.isConnected === 'boolean' ? node.isConnected : true;
+    }
+    function contains(root, node) {
+      if (!root || !node) return false;
+      if (root === node) return true;
+      if (typeof root.contains === 'function') {
+        try { return root.contains(node); } catch (_) { return false; }
+      }
+      let current = node.parentElement;
+      for (let depth = 0; current && depth < 128; depth += 1) {
+        if (current === root) return true;
+        current = current.parentElement;
+      }
+      return false;
+    }
+    function isDialogLike(node) {
+      if (!node || typeof node.matches !== 'function') return false;
+      try {
+        if (node.matches(main) || node.matches(nested) || node.matches(error)) return true;
+        return node.matches(dialogSelector);
+      } catch (_) {
+        return false;
+      }
+    }
+    function setLayers(dialogs) {
+      let nextMain = null, nextChild = null;
+      const nextParents = [];
+      for (const el of dialogs) {
+        if (el.matches(main) || el.matches(error)) nextMain = el;
+        if (el.matches(nested)) nextChild = el;
+        if (el.parentElement && !nextParents.includes(el.parentElement)) nextParents.push(el.parentElement);
+      }
+      for (const parent of layerParents) {
+        if (!nextParents.includes(parent)) unmark(parent);
+      }
+      mainDialog = nextMain;
+      childDialog = nextChild;
+      layerParents = nextParents;
+      for (const parent of nextParents) mark(parent);
+    }
+    function liveLayer() {
+      const top = childDialog || mainDialog;
+      if (!mainDialog || !top || !connected(mainDialog)) return null;
+      if (childDialog && !connected(childDialog)) return null;
+      if (!mainDialog.matches(main) && !mainDialog.matches(error)) return null;
+      if (childDialog && !childDialog.matches(nested)) return null;
+      const parent = top.parentElement;
+      if (!parent || !connected(parent) || !parent.matches(portal) || !layerParents.includes(parent)) return null;
+      if (typeof parent.hasAttribute === 'function' && !parent.hasAttribute('data-dshm-external-visible')) return null;
+      return top;
+    }
+    function authorized(el, target) {
+      if (!el || !target) return false;
+      if (!mainDialog && !childDialog) {
+        if (opened || !button || !connected(button) || target !== button) return false;
+        if (typeof button.hasAttribute === 'function' && !button.hasAttribute('data-dshm-external-visible')) return false;
+        return contains(button, el);
+      }
+      const top = liveLayer();
+      if (!top) return false;
+      const parent = top.parentElement;
+      if (target !== parent || !contains(parent, el)) return false;
+      let current = el;
+      for (let depth = 0; current && depth < 128; depth += 1) {
+        if (isDialogLike(current)) return current === top;
+        if (current === parent) break;
+        current = current.parentElement;
+      }
+      return true;
+    }
     function finish(state = 'failed') {
       if (!terminal) terminal = state;
       if (document.body) document.body.inert = true;
+      clearLayers();
+      unmark(button);
       active = false;
       return terminal;
     }
@@ -83,21 +175,21 @@ export function externalDirectoryScript(origin: string): string {
         document.head.append(style);
       }
       if (!style.isConnected || !style.sheet) return finish();
-      const dialogs = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"],dialog[open]')];
+      const dialogs = [...document.querySelectorAll(dialogSelector)];
       if (dialogs.length > 0) {
         if (!clicked || dialogs.length > 2 || !dialogs.every(el => el.parentElement?.matches(portal) &&
             (el.matches(main) || el.matches(nested) || el.matches(error)))) return finish();
         if (dialogs.filter(el => el.matches(main) || el.matches(error)).length !== 1) return finish();
         opened = true;
-        button.removeAttribute('data-dshm-external-visible');
-        if (button.matches(':popover-open')) button.hidePopover();
-        for (const el of dialogs) el.parentElement.setAttribute('data-dshm-external-visible','');
+        setLayers(dialogs);
+        unmark(button);
+        if (button && typeof button.matches === 'function' && button.matches(':popover-open')) button.hidePopover();
       } else if (opened) return finish('closed');
       else if (!button) {
         button = buttons[0];
         if (!button.ariaLabel || button.disabled || typeof button.showPopover !== 'function') return finish();
         button.popover = 'manual';
-        button.setAttribute('data-dshm-external-visible','');
+        mark(button);
         button.showPopover();
       }
       active = true;
@@ -108,12 +200,16 @@ export function externalDirectoryScript(origin: string): string {
     for (const name of ['click','pointerdown','keydown','keyup','submit','contextmenu']) {
       addEventListener(name, event => {
         const el = event.target instanceof Element ? event.target : null;
-        const target = el?.closest(allowed);
+        if (active && event.isTrusted && (name === 'click' || name === 'pointerdown' || name === 'submit')) {
+          try { read(); } catch (_) { finish(); }
+        }
+        const target = el && typeof el.closest === 'function' ? el.closest(allowed) : null;
         const edit = el?.matches('input,textarea');
         const modifier = (event.ctrlKey || event.metaKey || event.altKey) &&
           !(edit && !event.altKey && ['a','c','x','v','z','y'].includes(event.key?.toLowerCase()));
         if (!active || !event.isTrusted || !target || modifier || name === 'contextmenu' ||
-            channel?.readyState !== 1 || !eligible() || (target === button && clicked)) {
+            channel?.readyState !== 1 || !eligible() || !authorized(el, target) ||
+            (target === button && clicked)) {
           event.preventDefault(); event.stopImmediatePropagation(); return;
         }
         if (name === 'click' && target === button) clicked = true;

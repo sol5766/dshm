@@ -817,7 +817,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/desktop/DesktopExternalDirectory.ets",
     "label": "R34-1 形状类型小改保留 #13",
-    "snippet": "boolean => this.externalDirectoryTabKey(event)) .onClick((): void => { this.stop(); this.close(this.visit); }).hoverEffect(HoverEffect.Auto) .type(ButtonType.Normal)"
+    "snippet": "boolean => this.externalDirectoryTabKey(event)) .onClick((): void => { this.stop(); this.close(this.boundVisit); }) .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY) .hoverEffect(HoverEffect.None)"
   },
   {
     "file": "entry/src/main/ets/desktop/DesktopFilesPane.ets",

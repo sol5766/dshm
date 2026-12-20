@@ -173,7 +173,7 @@ export function judge(src) {
     const t = src.external;
     need('E', t.includes("import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';"),
       'ExternalDirectory 未导入 desktopDialogEscapeClose');
-    need('E', t.includes('.onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {\n        this.stop(); this.close(this.visit);\n      }))'),
+    need('E', t.includes('.onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {\n        this.stop(); this.close(this.boundVisit);\n      }))'),
       'ExternalDirectory 根节点未本地处理 Escape');
     need('E', t.includes('.accessibilityRole(AccessibilityRoleType.DIALOG)') &&
       t.includes(".accessibilityText($r('app.string.desktop_experiment_add_workspace'))"),
@@ -222,7 +222,7 @@ const MUTANTS = [
   ['D', '图片预览隐藏态读屏回退', (s) => ({ ...s, image: s.image.replace("      .accessibilityLevel(this.active ? 'auto' : 'no-hide-descendants')\n", '') })],
   ['D', 'Html 未就绪 Web 读屏回退', (s) => ({ ...s, html: s.html.replace("        .accessibilityLevel(this.loaded ? 'auto' : 'no-hide-descendants')\n", '') })],
   ['D', 'Changes 隐藏态焦点回退', (s) => ({ ...s, changes: s.changes.replace('    .enabled(this.shown)\n', '') })],
-  ['E', 'ExternalDirectory 丢本地 Escape', (s) => ({ ...s, external: s.external.replace('      .onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {\n        this.stop(); this.close(this.visit);\n      }))\n', '') })],
+  ['E', 'ExternalDirectory 丢本地 Escape', (s) => ({ ...s, external: s.external.replace('      .onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {\n        this.stop(); this.close(this.boundVisit);\n      }))\n', '') })],
   ['F', '英文资源混入中文', (s) => ({ ...s, 'string:en': s['string:en'].replace('"value": "Address"', '"value": "地址"') })],
   ['F', '缺少资源键', (s) => ({ ...s, 'string:base': s['string:base'].replace('"name": "desktop_files_r14_delimited_address"', '"name": "desktop_files_r14_missing"') })],
   ['G', 'spinner 漏色', (s) => ({ ...s, pdf: s.pdf.replace(".color($r('sys.color.font_tertiary')).accessibilityLevel('no')", ".accessibilityLevel('no')") })]

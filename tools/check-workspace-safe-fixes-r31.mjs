@@ -173,9 +173,23 @@ export function judge(data) {
       '账号引导模态被错误包进隔离容器（模态自身必须保持可聚焦 / 可读屏）');
     need('MODAL', externalIdx > isoEnd,
       '外部目录模态被错误包进隔离容器（R23-17 焦点陷阱 / Escape 失效）');
+    const externalMountAnchor = '      } else if (this.externalDirectoryOpen()) {\n' +
+      '        ForEach([this.externalDirectoryVisit], (visit: number) => {\n' +
+      '          DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: visit,';
+    const externalMountEnd = '\n        }, (visit: number): string => visit.toString())';
+    const externalMountStart = build.indexOf(externalMountAnchor);
+    const externalMountTail = externalMountStart < 0 ? -1 :
+      build.indexOf(externalMountEnd, externalMountStart + externalMountAnchor.length);
+    const externalMount = externalMountStart < 0 || externalMountTail < 0 ? '' :
+      build.slice(externalMountStart, externalMountTail + externalMountEnd.length);
     need('MODAL', build.includes('if (this.accountOnboarding.visible) {\n        DesktopAccountOnboardingLayer({') &&
-      build.includes('if (this.externalDirectoryOpen()) {\n        DesktopExternalDirectory('),
-      '模态挂载条件 / 缩进锚点回退');
+      externalMount.length > 0 &&
+      externalMount.includes('DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: visit,') &&
+      externalMount.includes('current: (currentVisit: number): boolean => this.externalDirectoryCurrent(currentVisit),') &&
+      externalMount.includes('if (closedVisit === this.externalDirectoryVisit) { this.closeExternalDirectory(); }') &&
+      !externalMount.includes('visit: this.externalDirectoryVisit,') &&
+      externalMount.endsWith(', (visit: number): string => visit.toString())'),
+      '模态挂载条件 / 缩进锚点回退（else if(this.externalDirectoryOpen()) 内须以 ForEach([this.externalDirectoryVisit], ...) 与 visit.toString() 键按访问序精确标识新实例）');
   }
   need('MODAL', ws.includes('if (this.externalDirectoryVisit > 0) {\n        if (event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_ESCAPE) {') &&
     ws.includes('this.closeExternalDirectory();'),
@@ -283,11 +297,14 @@ function selfTest(data) {
         '.enabled(!this.externalDirectoryOpen())', '.enabled(true)') }),
     },
     {
-      name: '外部目录模态挂载条件偏离开放判定',
+      name: '旧外部目录模态直接挂载（无 ForEach 键控新实例身份）',
       expect: /\[MODAL\]/,
       mutate: (d) => ({ ...d, workspace: replaceOnce(d.workspace,
-        'if (this.externalDirectoryOpen()) {\n        DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,',
-        'if (this.externalDirectoryVisit > 0) {\n        DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,') }),
+        '      } else if (this.externalDirectoryOpen()) {\n' +
+        '        ForEach([this.externalDirectoryVisit], (visit: number) => {\n' +
+        '          DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: visit,',
+        '      } else if (this.externalDirectoryOpen()) {\n' +
+        '        DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,') }),
     },
     {
       name: '旧 #7：晚到 presence(true) 清掉 fallback 撤销 A',

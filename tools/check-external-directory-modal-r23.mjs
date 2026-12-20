@@ -17,6 +17,7 @@ import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkExternalDirectoryLifetime } from './lib/qa-external-directory-lifetime.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WORKSPACE = 'entry/src/main/ets/pages/DesktopWorkspace.ets';
@@ -52,29 +53,126 @@ function replayDirectory(source) {
       addEventListener(event, fn) { socketEvents[event] = fn; }
     }
     class Node {
-      ariaLabel = 'Add workspace';
-      visible = false;
-      open = false;
-      setAttribute(name) { if (name === 'data-dshm-external-visible') this.visible = true; }
-      removeAttribute() { this.visible = false; }
-      showPopover() { this.open = true; }
-      hidePopover() { this.open = false; }
-      matches(selector) { return selector === ':popover-open' && this.open; }
-      closest() { return this.visible ? this : null; }
+      constructor(tag = 'div', options = {}) {
+        this.tagName = String(tag).toUpperCase();
+        this.classes = new Set(options.classes || []);
+        this.attrs = new Map();
+        this.children = [];
+        this.parentElement = options.parentElement || null;
+        this.ariaLabel = options.ariaLabel || '';
+        this.disabled = Boolean(options.disabled);
+        this.role = options.role || '';
+        if (this.role) this.attrs.set('role', this.role);
+        for (const [name, value] of Object.entries(options.attrs || {})) this.attrs.set(name, String(value));
+        this.modalError = Boolean(options.modalError);
+        this.textContent = options.textContent || '';
+        this.popover = '';
+        this._open = false;
+        this.inert = false;
+        this.isConnected = true;
+        this.sheet = {};
+        if (this.parentElement) this.parentElement.children.push(this);
+      }
+      get visible() { return this.hasAttribute('data-dshm-external-visible'); }
+      get open() { return this._open; }
+      setAttribute(name, value) { this.attrs.set(name, String(value)); }
+      removeAttribute(name) { this.attrs.delete(name); }
+      hasAttribute(name) { return this.attrs.has(name); }
+      getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
+      showPopover() { this._open = true; }
+      hidePopover() { this._open = false; }
+      append(child) { child.parentElement = this; this.children.push(child); }
+      contains(node) {
+        for (let cur = node; cur; cur = cur.parentElement) if (cur === this) return true;
+        return false;
+      }
+      closest(selector) {
+        for (let cur = this; cur; cur = cur.parentElement) if (cur.matches(selector)) return cur;
+        return null;
+      }
+      querySelectorAll(selector) {
+        const found = [];
+        for (const child of this.children) {
+          if (child.matches(selector)) found.push(child);
+          found.push(...child.querySelectorAll(selector));
+        }
+        return found;
+      }
+      querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+      matches(selector) {
+        return String(selector).split(',').some(part => {
+          const chain = part.split('>').map(segment => segment.trim()).filter(Boolean);
+          let node = this;
+          for (let i = chain.length - 1; i >= 0; i -= 1) {
+            if (!node || !node.matchesCompound(chain[i])) return false;
+            if (i > 0) node = node.parentElement;
+          }
+          return chain.length > 0;
+        });
+      }
+      matchesCompound(part) {
+        if (!part) return false;
+        if (part.includes(':has(._G5b-a_modalError')) return this.modalError;
+        if (part.includes('._7dXmda_root')) return this.classes.has('_7dXmda_root') && this.role === 'presentation';
+        if (part.includes('._7dXmda_dialog')) {
+          if ((this.role !== 'dialog' && this.role !== 'alertdialog') || !this.classes.has('_7dXmda_dialog')) return false;
+          if (part.includes('.ZuhsRW_dialog') && !this.classes.has('ZuhsRW_dialog')) return false;
+          if (part.includes('.ZuhsRW_createDialog') && !this.classes.has('ZuhsRW_createDialog')) return false;
+          if (part.includes('_G5b-a_modalError') && !this.modalError) return false;
+          return true;
+        }
+        let rest = part.trim();
+        const tagMatch = rest.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
+        if (tagMatch) {
+          if (this.tagName !== tagMatch[0].toUpperCase()) return false;
+          rest = rest.slice(tagMatch[0].length);
+        }
+        while (rest) {
+          if (rest[0] === '.') {
+            const cls = rest.slice(1).match(/^[A-Za-z0-9_-]+/);
+            if (!cls || !this.classes.has(cls[0])) return false;
+            rest = rest.slice(1 + cls[0].length);
+          } else if (rest[0] === '[') {
+            const end = rest.indexOf(']');
+            if (end < 0) return false;
+            const expr = rest.slice(1, end);
+            const eq = expr.indexOf('=');
+            if (eq < 0) {
+              if (!this.hasAttribute(expr.trim())) return false;
+            } else {
+              const name = expr.slice(0, eq).trim();
+              const value = expr.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+              if (this.attrs.get(name) !== value) return false;
+            }
+            rest = rest.slice(end + 1);
+          } else if (rest.startsWith(':popover-open')) {
+            if (!this._open) return false;
+            rest = rest.slice(':popover-open'.length);
+          } else if (rest.startsWith(':not(')) {
+            const end = rest.indexOf(')');
+            if (end < 0) return false;
+            if (this.matches(rest.slice(':not('.length, end))) return false;
+            rest = rest.slice(end + 1);
+          } else return false;
+        }
+        return true;
+      }
     }
-    const button = new Node();
+    const body = new Node('body');
+    const button = new Node('button', { parentElement: body, ariaLabel: 'Add workspace' });
     const buttons = [button], dialogs = [];
     const scripts = ['globalThis["__DSH_REMOTE_ACCESS__"] = {"type":"baseline","owner":true}',
       'globalThis["__DSH_DIRECTORY_PICKER_BACKEND__"] = {"kind":"browse"}'].map(textContent => ({ textContent }));
     const document = {
-      body: {}, baseURI: origin + '/', readyState: 'complete',
+      body, baseURI: origin + '/', readyState: 'complete',
       head: { querySelectorAll: () => scripts, append() {} },
-      createElement: () => ({ isConnected: true, sheet: {} }),
+      createElement: tag => new Node(tag),
       querySelectorAll: selector => {
         if (selector === '[role="dialog"],[role="alertdialog"],dialog[open]') return dialogs;
-        assert.equal(selector, '[data-sidebar-workspace-header] .bhn1Oq_headerActions > button.bhn1Oq_iconButton:has(> svg[data-icon="dsw-icon-project-add-outline-regular"])');
-        return buttons;
-      }
+        if (selector === '[data-sidebar-workspace-header] .bhn1Oq_headerActions > button.bhn1Oq_iconButton:has(> svg[data-icon="dsw-icon-project-add-outline-regular"])') return buttons;
+        return body.querySelectorAll(selector);
+      },
+      querySelector: selector => document.querySelectorAll(selector)[0] || null
     };
     const scope = {
       location: new URL(document.baseURI), document, Element: Node, WebSocket: Socket,
@@ -87,17 +185,24 @@ function replayDirectory(source) {
     scope.top = scope.window = scope;
     runInNewContext(script, scope);
     const socket = new scope.WebSocket('wss://workspace.invalid/api/remote.mux');
-    const dialog = suffix => {
-      const portal = new Node();
-      portal.matches = selector => selector === 'body > ._7dXmda_root[role="presentation"]';
-      return { parentElement: portal, matches: key => key === '[role="dialog"]._7dXmda_dialog' + suffix };
+    const dialog = (suffix, parent = body) => {
+      const portal = new Node('div', { parentElement: parent, classes: ['_7dXmda_root'], role: 'presentation' });
+      const classes = ['_7dXmda_dialog'];
+      if (suffix === '.ZuhsRW_dialog') classes.push('ZuhsRW_dialog');
+      if (suffix === '.ZuhsRW_createDialog') classes.push('ZuhsRW_createDialog');
+      return new Node('div', {
+        parentElement: portal, classes, role: 'dialog',
+        modalError: suffix.includes('_G5b-a_modalError')
+      });
     };
-    const click = trusted => {
+    const click = (trusted, target = button, extra = {}) => {
       let blocked = false;
-      listeners.click({ target: button, isTrusted: trusted, preventDefault() { blocked = true; }, stopImmediatePropagation() {} });
+      listeners.click({ target, isTrusted: trusted, ...extra,
+        preventDefault() { blocked = true; }, stopImmediatePropagation() {} });
       return !blocked;
     };
-    return { scope, button, buttons, dialogs, dialog, socket, socketEvents, scripts, click,
+    return { scope, body, button, buttons, dialogs, dialog, socket, socketEvents, scripts, click,
+      node: (tag, options) => new Node(tag, options),
       read: scope.__DSHM_EXTERNAL_DIRECTORY_STATE__ };
   }
   for (const version of ['0.3.0-rc.2', '0.3.0-rc.4']) {
@@ -136,6 +241,85 @@ function replayDirectory(source) {
     invalidate(p);
     assert.equal(p.read(), 'failed', String(invalidate));
     assert.equal(p.click(true), false);
+  }
+  // Layered replacement: stale visibility marks must be removed, replaced layers must reject clicks,
+  // a nested create dialog owns input while open, and a stray marker node must never be interactive.
+  {
+    const p = page('0.3.0-rc.4');
+    assert.equal(p.read(), 'ready');
+    assert.ok(p.button.visible && p.button.open);
+    assert.ok(!p.click(false));
+    assert.ok(p.click(true));
+    assert.ok(!p.click(true), 'single activation');
+    const main = p.dialog('.ZuhsRW_dialog');
+    const mainChild = p.node('button', { parentElement: main });
+    p.dialogs.push(main);
+    assert.equal(p.read(), 'ready');
+    assert.ok(!p.button.visible, 'button marker cleared when main layer opens');
+    assert.ok(main.parentElement.visible, 'main layer marked');
+    assert.ok(p.click(true, main), 'main layer accepts trusted click');
+    assert.ok(p.click(true, mainChild), 'main layer descendant accepts trusted click');
+    assert.ok(!p.click(false, main), 'main layer rejects simulated click');
+
+    const nested = p.dialog('.ZuhsRW_createDialog');
+    const nestedChild = p.node('div', { parentElement: nested });
+    p.dialogs.push(nested);
+    assert.equal(p.read(), 'ready');
+    assert.ok(nested.parentElement.visible, 'nested layer marked');
+    assert.ok(p.click(true, nested), 'active nested top accepts trusted click');
+    assert.ok(p.click(true, nestedChild), 'active nested descendant accepts trusted click');
+    assert.ok(!p.click(true, main), 'main dialog rejected while nested top active');
+    assert.ok(!p.click(true, mainChild), 'main descendant rejected while nested top active');
+    assert.ok(!p.click(true, main.parentElement), 'main layer rejected while nested top active');
+    assert.ok(p.click(true, nested), 'active nested top remains usable');
+
+    p.dialogs.pop();
+    assert.equal(p.read(), 'ready');
+    assert.ok(!nested.parentElement.visible, 'nested marker removed after returning to main');
+    assert.ok(main.parentElement.visible, 'main marker retained after nested closes');
+    assert.ok(p.click(true, main), 'main layer usable after nested closes');
+    assert.ok(!p.click(true, nested), 'closed nested layer rejects click');
+    p.dialogs.push(nested);
+    assert.equal(p.read(), 'ready');
+
+    const error = p.dialog(':has(._G5b-a_modalError[role="alert"])');
+    const errorChild = p.node('div', { parentElement: error });
+    p.dialogs.splice(0, p.dialogs.length, error);
+    assert.equal(p.read(), 'ready');
+    assert.ok(!main.parentElement.visible, 'stale main marker removed after error page');
+    assert.ok(!nested.parentElement.visible, 'stale nested marker removed after error page');
+    assert.ok(error.parentElement.visible, 'error page marked');
+    assert.ok(!p.click(true, main), 'old main layer click rejected');
+    assert.ok(!p.click(true, nested), 'old nested layer click rejected');
+    assert.ok(p.click(true, error), 'active error page accepts trusted click');
+    assert.ok(p.click(true, errorChild), 'active error page descendant accepts trusted click');
+
+    const decoy = p.node('div', { parentElement: p.body, attrs: { 'data-dshm-external-visible': '' } });
+    const decoyChild = p.node('button', { parentElement: decoy });
+    assert.ok(!p.click(true, decoy), 'stray marked node rejected');
+    assert.ok(!p.click(true, decoyChild), 'stray marked subtree rejected');
+    assert.equal(p.read(), 'ready', 'stray marker does not disturb active layer');
+    assert.ok(p.click(true, error), 'active error page still usable beside stray marker');
+
+    p.scope.__DSH_REMOTE_ACCESS__.owner = false;
+    assert.equal(p.read(), 'failed', 'revocation fails active layer');
+    assert.ok(!error.parentElement.visible, 'revocation clears stale layer marker');
+    assert.ok(!p.click(true, error), 'revoked active layer rejects click');
+    assert.ok(!p.click(true, decoy), 'revoked stray marker rejects click');
+  }
+  {
+    const p = page('0.3.0-rc.4');
+    assert.equal(p.read(), 'ready');
+    assert.ok(p.click(true));
+    const main = p.dialog('.ZuhsRW_dialog');
+    p.dialogs.push(main);
+    assert.equal(p.read(), 'ready');
+    assert.ok(main.parentElement.visible);
+    p.dialogs.length = 0;
+    assert.equal(p.read(), 'closed');
+    assert.ok(!main.parentElement.visible, 'closed layer marker removed');
+    assert.ok(!p.click(true, main), 'closed old layer rejects click');
+    assert.equal(p.read(), 'closed');
   }
 }
 
@@ -217,8 +401,16 @@ export function judge(data) {
     "      .enabled(!this.accountOnboarding.visible)\n" +
     "      .accessibilityLevel(this.accountOnboarding.visible ? 'no-hide-descendants' : 'auto')"),
     '账号引导既有隔离链被改动（不得影响其它对话框）');
-  need('ISO', ws.includes('if (this.externalDirectoryOpen()) {\n        DesktopExternalDirectory('),
-    '外部目录模态挂载条件未与 externalDirectoryOpen() 对齐');
+  need('ISO', ws.includes(
+    '      } else if (this.externalDirectoryOpen()) {\n' +
+    '        ForEach([this.externalDirectoryVisit], (visit: number) => {\n' +
+    '          DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: visit,\n' +
+    '            current: (currentVisit: number): boolean => this.externalDirectoryCurrent(currentVisit),\n' +
+    '            close: (closedVisit: number): void => {\n' +
+    '              if (closedVisit === this.externalDirectoryVisit) { this.closeExternalDirectory(); }\n' +
+    '            } })\n' +
+    '        }, (visit: number): string => visit.toString())'),
+    '外部目录模态需由 externalDirectoryOpen() 挂载，ForEach 以 externalDirectoryVisit / visit.toString() 键控，子组件接收 visit 且保留 current / close 校验');
 
   // ---------- B. Workspace：关闭后焦点归还入口按钮 ----------
   need('FOCUS', ws.includes('.id(EXTERNAL_DIRECTORY_TRIGGER_ID).onClick(action)'),
@@ -277,17 +469,20 @@ export function judge(data) {
     tabBody.includes('event.stopPropagation();') && tabBody.includes('return true;'),
     'Tab 陷阱未请求下一焦点/未消费事件（焦点可逃逸到底层）');
   need('BEHAVIOR', ext.includes('.onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {\n' +
-    '        this.stop(); this.close(this.visit);\n      }))'),
+    '        this.stop(); this.close(this.boundVisit);\n      }))'),
     '模态根 Escape 关闭行为丢失');
+  need('BEHAVIOR', ext.includes('.onClick((): void => { this.stop(); this.close(this.boundVisit); })'),
+    '关闭钮未停止会话并回报绑定 visit');
 
   // ---------- D. 既有外部目录加载/失败/选择行为保留 ----------
   need('BEHAVIOR', ext.includes("this.page.loadUrl(AppStorage.get<string>('dshHostLaunchUrl') ?? '');") &&
     ext.includes('externalDirectoryOrigin(this.origin) !== this.origin'),
     '外部目录加载/来源校验回退');
   need('BEHAVIOR', ext.includes('response.setResponseCode(403)') &&
-    ext.includes('this.timer = setTimeout((): void => { this.poll(); }, 120);') &&
-    ext.includes("if (state === 'closed') { this.stop(); this.close(this.visit); return; }"),
-    '外部目录拦截/轮询/关闭回调回退');
+    ext.includes('this.timer = setTimeout((): void => {\n        if (this.owns(epoch, visit, origin)) { this.poll(); }\n      }, 120);') &&
+    (ext.includes("if (state === 'closed') { this.stop(); this.close(this.visit); return; }") ||
+      ext.includes("if (state === 'closed') { this.stop(); this.close(this.boundVisit); return; }")),
+    '外部目录拦截/轮询归属守卫/关闭回调回退');
   need('BEHAVIOR', ext.includes('.accessibilityRole(AccessibilityRoleType.DIALOG)') &&
     ext.includes('.hitTestBehavior(HitTestMode.Default)'),
     '模态 DIALOG 角色/命中阻断回退');
@@ -320,6 +515,10 @@ function selfTest(data) {
       ['错误后端被接受', "window.__DSH_DIRECTORY_PICKER_BACKEND__?.kind !== 'browse'", 'false'],
       ['允许模拟点击', '!event.isTrusted ||', ''],
       ['旧连接失效后继续', "socket.addEventListener('close', () => finish(), {once:true});", ''],
+      ['旧层标记未撤：替换弹层保留旧 parent 标记', 'if (!nextParents.includes(parent)) unmark(parent);', 'if (!nextParents.includes(parent)) {}'],
+      ['活动层仍为主层：嵌套创建子层不接管点击', 'const top = childDialog || mainDialog;', 'const top = mainDialog;'],
+      ['点击只认可见标记：旧层/无关标记节点可穿透', 'if (target !== parent || !contains(parent, el)) return false;', 'if (!target) return false;'],
+      ['结束状态不清理层标记：关闭/撤权留下旧可见层', '      clearLayers();\n', ''],
     ].map(([name, before, after]) => ({
       name, expect: /\[DIRECTORY\]/,
       mutate: d => ({ ...d, script: replaceOnce(d.script, before, after) }),
@@ -337,7 +536,7 @@ function selfTest(data) {
     {
       name: '旧挂载条件硬编码：模态挂载不走 externalDirectoryOpen()',
       expect: /\[ISO\]/,
-      mutate: (d) => ({ ...d, workspace: replaceOnce(d.workspace, 'if (this.externalDirectoryOpen()) {\n        DesktopExternalDirectory(', 'if (this.externalDirectoryVisit > 0 && this.externalDirectoryCurrent(this.externalDirectoryVisit)) {\n        DesktopExternalDirectory(') }),
+      mutate: (d) => ({ ...d, workspace: replaceOnce(d.workspace, 'else if (this.externalDirectoryOpen()) {\n        ForEach([this.externalDirectoryVisit]', 'else if (this.externalDirectoryVisit > 0 && this.externalDirectoryCurrent(this.externalDirectoryVisit)) {\n        ForEach([this.externalDirectoryVisit]') }),
     },
     {
       name: '破坏账号引导既有隔离链（影响其它对话框）',
@@ -402,7 +601,12 @@ function selfTest(data) {
     {
       name: '旧 Escape 关闭丢失',
       expect: /\[BEHAVIOR\]/,
-      mutate: (d) => ({ ...d, external: replaceOnce(d.external, "      .onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {\n        this.stop(); this.close(this.visit);\n      }))\n", '') }),
+      mutate: (d) => ({ ...d, external: replaceOnce(d.external, "      .onKeyEvent((event: KeyEvent): boolean => desktopDialogEscapeClose(event, (): void => {\n        this.stop(); this.close(this.boundVisit);\n      }))\n", '') }),
+    },
+    {
+      name: '轮询计时器去掉归属守卫',
+      expect: /\[BEHAVIOR\]/,
+      mutate: (d) => ({ ...d, external: replaceOnce(d.external, 'this.timer = setTimeout((): void => {\n        if (this.owns(epoch, visit, origin)) { this.poll(); }\n      }, 120);', 'this.timer = setTimeout((): void => { this.poll(); }, 120);') }),
     },
     {
       name: '旧 DIALOG 角色丢失',
@@ -433,6 +637,7 @@ function selfTest(data) {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
+  await checkExternalDirectoryLifetime(ROOT, process.argv.includes('--self-test'));
   const data = load();
   if (process.argv.includes('--self-test')) {
     process.exitCode = selfTest(data);
