@@ -48,6 +48,48 @@ const KEY_DETAIL_WIDTH: string = 'detailWidth';
  */
 const KEY_SIDEBAR_EXPANDED: string = 'sidebarExpanded';
 
+/**
+ * 移动端界面风格（2026-12-19）：
+ *   · harmony = 鸿蒙原生移动界面（ArkUI）
+ *   · dsh     = 官方 DSH Web 界面（现有 ArkWeb 壳）
+ *
+ * 每台设备独立保存，不随云同步跨设备覆盖；与深浅色主题正交。
+ */
+const PREF_KEY_UI_STYLE: string = 'uiStyle';
+const PREF_KEY_ACTIVE_HOST: string = 'activeHost';
+
+/** 界面风格取值（与 AppStorage 键 `dshMobileUiStyle` 共用同一组字面量） */
+export enum UiStyle {
+  HARMONY = 'harmony',
+  DSH = 'dsh'
+}
+
+/** AppStorage 中当前界面风格的键（能力层 / WebApp / 原生移动壳共用） */
+export const KEY_UI_STYLE: string = 'dshMobileUiStyle';
+/** 升级用户首次启动的一次性提示开关（读完即清） */
+export const KEY_UI_STYLE_NOTICE: string = 'dshMobileUiStyleNotice';
+/** 当前选中的远端主机 id（空串或未设置 = 本机）；原生壳与 Web 壳共享 */
+export const KEY_ACTIVE_HOST_ID: string = 'dshmActiveHostId';
+/** 本机 Host 沙箱工作区路径（EntryAbility 从 host-ready.json 发布，原生壳建会话默认使用） */
+export const KEY_LOCAL_HOST_WORKSPACE: string = 'dshmLocalHostWorkspace';
+export const KEY_ACTIVE_HOST_NAME: string = 'dshmActiveHostName';
+
+export interface ActiveHostChoice {
+  id: string;
+  name: string;
+}
+
+/** 把任意输入收窄为界面风格；未知值回退到 fallback（默认官方 DSH 界面） */
+export function uiStyleOf(raw: string, fallback: UiStyle = UiStyle.DSH): UiStyle {
+  if (raw === UiStyle.HARMONY) {
+    return UiStyle.HARMONY;
+  }
+  if (raw === UiStyle.DSH) {
+    return UiStyle.DSH;
+  }
+  return fallback;
+}
+
 /** 主题模式（D3 §8 的三个取值） */
 export enum ThemeMode {
   /** 跟随系统（默认） */
@@ -64,6 +106,10 @@ export enum ThemeMode {
  * 没有任何报错。集中在唯一的事实落点，两边都 import 它。
  */
 export const KEY_THEME_MODE: string = 'dshThemeMode';
+/** 原生移动界面当前实际明暗（跟随主题模式/系统解析后的布尔值） */
+export const KEY_NATIVE_DARK: string = 'dshmNativeDark';
+/** 回前台递增信号（原生壳据此刷新当前会话历史与运行态，补齐后台期间事件） */
+export const KEY_APP_FOREGROUND: string = 'dshForegroundTick';
 
 /**
  * 把主题模式**真正应用到系统**（D1 §7.6.5 判据：1 秒内生效）。
@@ -251,6 +297,115 @@ export class LocalPrefs {
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'saveThemeMode failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /**
+   * 同步读取界面风格（启动建窗前调用）。
+   *
+   * 界面风格决定是否创建 ArkWeb：AsyncStorage/Preferences 异步读期间页面会先按
+   * `dsh` 默认值挂载主 WebView，导致鸿蒙原生界面下也孵化 ArkWeb render 进程
+   * （系统里出现第二个 DSHM 进程）。在 `loadContent` 前同步把真实风格写进
+   * AppStorage，首帧就能按正确风格渲染，原生模式全程不创建 Web 组件。
+   */
+  loadUiStyleSync(context: common.UIAbilityContext): UiStyle | undefined {
+    try {
+      const store: preferences.Preferences = preferences.getPreferencesSync(context, { name: STORE });
+      if (!store.hasSync(PREF_KEY_UI_STYLE)) {
+        return undefined;
+      }
+      const raw: preferences.ValueType = store.getSync(PREF_KEY_UI_STYLE, UiStyle.DSH as string);
+      return uiStyleOf(typeof raw === 'string' ? raw as string : `${raw}`, UiStyle.DSH);
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadUiStyleSync failed: %{public}s', e.message);
+      return undefined;
+    }
+  }
+
+  /** 同步写入界面风格（仅启动期默认策略落盘用，避免异步链二次弹出升级提示） */
+  saveUiStyleSync(context: common.UIAbilityContext, style: UiStyle): boolean {
+    try {
+      const store: preferences.Preferences = preferences.getPreferencesSync(context, { name: STORE });
+      store.putSync(PREF_KEY_UI_STYLE, style as string);
+      store.flushSync();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveUiStyleSync failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取界面风格；**没有记录时返回 `undefined`**（由启动策略决定新装/升级默认值） */
+  async loadUiStyle(): Promise<UiStyle | undefined> {
+    if (this.store === undefined) {
+      return undefined;
+    }
+    try {
+      const present: boolean = await this.store.has(PREF_KEY_UI_STYLE);
+      if (!present) {
+        return undefined;
+      }
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_UI_STYLE, UiStyle.DSH as string);
+      return uiStyleOf(typeof raw === 'string' ? raw as string : `${raw}`, UiStyle.DSH);
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadUiStyle failed: %{public}s', e.message);
+      return undefined;
+    }
+  }
+
+  async saveUiStyle(style: UiStyle): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      await this.store.put(PREF_KEY_UI_STYLE, style as string);
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveUiStyle failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取上次激活的主机（没有记录或读取失败返回 undefined） */
+  async loadActiveHost(): Promise<ActiveHostChoice | undefined> {
+    if (this.store === undefined) {
+      return undefined;
+    }
+    try {
+      const raw: string = await this.store.get(PREF_KEY_ACTIVE_HOST, '') as string;
+      if (raw.length === 0) {
+        return undefined;
+      }
+      const parsed: ActiveHostChoice = JSON.parse(raw) as ActiveHostChoice;
+      if (parsed === null || parsed === undefined || typeof parsed.id !== 'string') {
+        return undefined;
+      }
+      return { id: parsed.id, name: typeof parsed.name === 'string' ? parsed.name : '' };
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadActiveHost failed: %{public}s', e.message);
+      return undefined;
+    }
+  }
+
+  async saveActiveHost(id: string, name: string): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      const value: ActiveHostChoice = { id: id, name: name };
+      await this.store.put(PREF_KEY_ACTIVE_HOST, JSON.stringify(value));
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveActiveHost failed: %{public}s', e.message);
       return false;
     }
   }

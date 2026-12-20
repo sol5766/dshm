@@ -731,6 +731,125 @@ function ensureMarketRows(profileDir, profileName, io) {
  * @param io        可选注入 { log }（去重计数要进启动日志才有可观测性）
  * @returns 需要追加的条目文本（可能为空串）
  */
+/**
+ * 种子行里允许跨启动保留的用户可改配置字段（飞书 #137）。
+ *
+ * 设置页把值写进 profile 的 cordis.patch.yml；DSHM 每次完整启动会用核心种子整份覆盖
+ * profile patch，随后 carryForeignTopLevelEntries 又跳过种子中已定义的条目 ⇒
+ * permission.defaultPreset 等用户设置会在下次重启被种子默认值悄悄覆盖。
+ * 这里只按白名单字段把上一份 patch 里用户改过的值合并回当前种子行，
+ * 保留种子的其它字段与后续升级字段，不整条照搬旧条目。
+ */
+const SEED_ROW_CONFIG_CARRY = new Map([
+  ['permission', ['defaultPreset']],
+]);
+
+/** 解析 YAML 单行标量（覆盖配置里的字符串/布尔/数字，剥掉简单引号与行尾注释）。 */
+function parseYamlScalar(raw) {
+  let v = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+    try { return JSON.parse(v); } catch (e) { return v.slice(1, -1); }
+  }
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) {
+    return v.slice(1, -1).replace(/''/g, "'");
+  }
+  const hash = v.indexOf(' #');
+  if (hash >= 0) v = v.slice(0, hash).trim();
+  return v;
+}
+
+/**
+ * 在一条顶层 patch 行文本里找 config.<field> 的标量值。
+ * 支持设置页常见的块写法与简单 flow 写法。
+ * @returns {{ found: boolean, raw: string, value: string, lineIndex: number, indent: number } | null}
+ */
+function readConfigScalar(entryText, field) {
+  const lines = entryText.split('\n');
+  let inConfig = false;
+  let configIndent = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const cfg = /^(\s*)config:\s*$/.exec(line);
+    if (cfg !== null) {
+      inConfig = true;
+      configIndent = cfg[1].length;
+      continue;
+    }
+    if (inConfig) {
+      const indent = (/^\s*/.exec(line) || [''])[0].length;
+      if (line.trim().length > 0 && indent <= configIndent) {
+        inConfig = false;
+      } else {
+        const m = new RegExp('^(\\s*' + field + ':\\s*)(.*)$').exec(line);
+        if (m !== null) {
+          const raw = m[2];
+          return { found: true, raw, value: parseYamlScalar(raw), lineIndex: i, indent: indent };
+        }
+      }
+    }
+  }
+  const flow = /\bconfig:\s*\{([^}]*)\}/.exec(entryText);
+  if (flow !== null) {
+    const fields = flow[1].split(',');
+    for (const part of fields) {
+      const m = new RegExp('^\\s*' + field + '\\s*:\\s*(.*?)\\s*$').exec(part);
+      if (m !== null) {
+        const raw = m[1];
+        return { found: true, raw, value: parseYamlScalar(raw), lineIndex: -1, indent: -1 };
+      }
+    }
+  }
+  return null;
+}
+
+/** 把上一份 patch 里用户改过的白名单配置合并进当前种子条目；无变化返回空串。 */
+function carrySeedConfigOverrides(key, seedEntry, prevEntry, iLog) {
+  const fields = SEED_ROW_CONFIG_CARRY.get(key);
+  if (fields === undefined || fields.length === 0) return '';
+  const baseLines = seedEntry.split('\n');
+  while (baseLines.length > 0 && /^\s*(?:#.*)?$/.test(baseLines[baseLines.length - 1])) {
+    baseLines.pop();
+  }
+  let merged = baseLines.join('\n');
+  let changed = false;
+  for (const field of fields) {
+    let prev = null;
+    try { prev = readConfigScalar(prevEntry, field); } catch (e) { prev = null; }
+    if (prev === null || !prev.found) continue;
+    let seed = null;
+    try { seed = readConfigScalar(merged, field); } catch (e) { seed = null; }
+    if (seed !== null && seed.found && JSON.stringify(seed.value) === JSON.stringify(prev.value)) {
+      continue;
+    }
+    const lines = merged.split('\n');
+    if (seed !== null && seed.found && seed.lineIndex >= 0) {
+      const line = lines[seed.lineIndex];
+      const indent = line.match(/^\s*/)[0];
+      lines[seed.lineIndex] = indent + field + ': ' + prev.raw.trim();
+      merged = lines.join('\n');
+      changed = true;
+      continue;
+    }
+    let inserted = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const cfg = /^(\s*)config:\s*$/.exec(lines[i]);
+      if (cfg !== null) {
+        const childIndent = ' '.repeat(cfg[1].length + 2);
+        lines.splice(i + 1, 0, childIndent + field + ': ' + prev.raw.trim());
+        inserted = true;
+        break;
+      }
+    }
+    if (inserted) {
+      merged = lines.join('\n');
+      changed = true;
+    } else {
+      iLog('Could not carry ' + key + '.' + field + ' user configuration (seed row has no block config)');
+    }
+  }
+  return changed ? merged : '';
+}
+
 function carryForeignTopLevelEntries(seedText, prevText, io) {
   const iLog = typeof (io || {}).log === 'function' ? io.log : () => {};
   if (typeof prevText !== 'string' || prevText.length === 0) {
@@ -812,7 +931,15 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
           if (!known || Object.keys(row).some(field => field !== 'id' && field !== 'config')) kept.push(entry);
         } catch (error) { iLog(`Could not classify previous ${key} configuration: ${error.message}`); }
       }
-      continue;                            // 种子已定义：以种子为准（升级要能流入）
+      const seedEntry = seedEntries.find((candidate) => keyOf(candidate) === key);
+      if (seedEntry !== undefined) {
+        const override = carrySeedConfigOverrides(key, seedEntry, entry, iLog);
+        if (override.length > 0) {
+          kept.push(override);
+          iLog(`用户配置保留：${key}（种子已定义条目的用户改动将覆盖种子默认值）`);
+        }
+      }
+      continue;                            // 种子已定义：其余配置以种子为准（升级要能流入）
     }
     /*
      * 【D1（2026-10-03）市场行不由 carry 供给】

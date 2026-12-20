@@ -92,7 +92,13 @@ function localRequestAllowed(request) {
   const remote = request.socket && request.socket.remoteAddress ? String(request.socket.remoteAddress) : '';
   if (remote && !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(remote)) return false;
   const origin = request.headers.origin;
-  if (origin !== undefined && origin !== `http://${host}`) return false;
+  if (origin !== undefined) {
+    const allowed = `http://${host}`;
+    // ArkTS 的 WebSocket 会在 header 原有 Origin 之外追加一条按 URL 推导的 Origin（常丢端口），
+    // 线上可能呈现为逗号列表。与 webServer 的 allowOriginList 同口径：任一项同源即放行。
+    const origins = String(origin).split(',').map((item) => item.trim()).filter((item) => item.length > 0);
+    if (origins.length === 0 || !origins.some((item) => item === allowed)) return false;
+  }
   return true;
 }
 

@@ -123,6 +123,7 @@ interface ShotResult {
   height: number;
   display_width?: number;
   display_height?: number;
+  mime_type?: string;
   provider: string;
 }
 
@@ -846,6 +847,10 @@ export class ComputerControlService {
   private async captureScreen(args: Record<string, Object> | undefined): Promise<Object> {
     const displayArg = args?.['displayId'];
     const displayId = typeof displayArg === 'number' ? displayArg : 0;
+    // 官方 Computer Use provider 要求 PNG；既有 computer_* 工具保持 JPEG 默认。
+    const formatArg = args?.['format'];
+    const usePng = formatArg === 'png';
+    const mimeType = usePng ? 'image/png' : 'image/jpeg';
     const option: screenshot.CaptureOption = {
       displayId: displayId,
     };
@@ -861,8 +866,8 @@ export class ComputerControlService {
       }
       const packer: image.ImagePacker = image.createImagePacker();
       const buffer: ArrayBuffer = await packer.packing(pixelMap, {
-        format: 'image/jpeg',
-        quality: SCREENSHOT_JPEG_QUALITY,
+        format: usePng ? 'image/png' : 'image/jpeg',
+        quality: usePng ? 100 : SCREENSHOT_JPEG_QUALITY,
       });
       const info = await pixelMap.getImageInfo();
       this.lastShotWidth = info.size.width;
@@ -875,7 +880,7 @@ export class ComputerControlService {
       } catch (err) {
         // 目录已存在属预期
       }
-      const shotPath = `${shotsDir}/shot-${Date.now()}.jpeg`;
+      const shotPath = `${shotsDir}/shot-${Date.now()}.${usePng ? 'png' : 'jpeg'}`;
       const file = fs.openSync(shotPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       try {
         fs.writeSync(file.fd, buffer);
@@ -889,6 +894,7 @@ export class ComputerControlService {
         height: info.size.height,
         display_width: displayWidth,
         display_height: displayHeight,
+        mime_type: mimeType,
         provider: 'arkts-screenshot',
       };
       if (this.status.capture !== 'ready') {

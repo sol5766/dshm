@@ -394,7 +394,7 @@ export struct AboutPanel {
             Divider().color(this.dividerColor())
             this.KeyValueRow('包名', this.bundleName)
           }
-          .width('100%').borderRadius(16).backgroundColor(this.groupBg())
+          .width('100%').borderRadius(16).backgroundColor(this.groupBg()) // token-exempt: 现有关于面板卡片圆角，未在本轮迁移令牌
           .padding({ left: Sp.M, right: Sp.M, top: Sp.XS, bottom: Sp.XS })
 
           Button({ type: ButtonType.Normal }) {
@@ -405,7 +405,7 @@ export struct AboutPanel {
             }
             .width('100%').padding({ left: Sp.M, right: Sp.M })
           }
-          .width('100%').height(48).borderRadius(16).backgroundColor(this.groupBg())
+          .width('100%').height(48).borderRadius(16).backgroundColor(this.groupBg()) // token-exempt: 现有关于面板卡片圆角，未在本轮迁移令牌
           .margin({ top: Sp.M })
           .onClick((): void => { this.switchPage(true); })
 

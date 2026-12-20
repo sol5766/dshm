@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
 
 		const PKG = '@deepseek-ai/dshm-remote-pc-entry';
 		const CONTROL_ID = 'dshm-device-control';
+		const UI_STYLE_PANEL_ID = 'dshm-ui-style';
 		const REQUEST_TIMEOUT_MS = 10000;
 		const jsx = React.createElement;
 		/*
@@ -2322,10 +2323,69 @@ window.__ModuleLoader__.load({
 						jsx('path', { d: 'M6.5 18h5M9 14v4' }),
 						jsx('rect', { x: 17, y: 8, width: 4.5, height: 10, rx: 1.2 }));
 				}
+				if (kind === 'style') {
+					return jsx('svg', common,
+						jsx('path', { d: 'M4 7h9M4 12h16M4 17h6' }),
+						jsx('circle', { cx: 16, cy: 7, r: 2 }),
+						jsx('circle', { cx: 13, cy: 17, r: 2 }));
+				}
 				return jsx('svg', common,
 					jsx('path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z' }),
 					jsx('path', { d: 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z' }));
 			}
+			/*
+			 * 手机端：DSH 官方 Web 界面里的「界面风格」入口。
+			 * 只有提供了 openUiStyleSwitch 原生桥的手机壳才注册，桌面/平板保持原侧栏。
+			 */
+			function uiStyleBridgeAvailable() {
+				try {
+					const bridge = globalThis.__DSHM_BRIDGES__;
+					return bridge !== null && typeof bridge === 'object'
+						&& typeof bridge.openUiStyleSwitch === 'function';
+				} catch (_) { return false; }
+			}
+			function UiStylePanel() {
+				const openStyleSheet = () => {
+					try {
+						const bridge = globalThis.__DSHM_BRIDGES__;
+						if (bridge && typeof bridge.openUiStyleSwitch === 'function') bridge.openUiStyleSwitch();
+					} catch (_) { /* 桥不可用忽略 */ }
+				};
+				return jsx('div', { className: 'dshm-page' },
+					jsx('div', { className: 'dshm-pageInner' },
+						jsx('div', { className: 'dshm-pageHead' },
+							jsx('h2', { className: 'dshm-pageTitle' }, '界面风格')),
+						HCard({
+							title: '界面风格',
+							children: [
+								HRow({
+									title: '鸿蒙原生界面',
+									desc: '更轻快的 ArkUI 原生移动界面，适合手机日常使用；点击切换到鸿蒙原生',
+									trailing: jsx('span', { className: 'dshm-link', style: { fontSize: 13, whiteSpace: 'nowrap' } }, '切换'),
+									onClick: openStyleSheet,
+								}),
+								HRow({
+									title: '官方 DSH 网页',
+									desc: '当前正在使用的官方 Web 界面，保留完整桌面端能力',
+									trailing: jsx('span', { className: 'dshm-rowDesc', style: { fontSize: 12, whiteSpace: 'nowrap' } }, '当前'),
+								}),
+							],
+						}),
+						jsx('p', { className: 'dshm-hint' }, '切换界面风格不会重启 Host，也不会丢失当前会话；每台设备独立保存。')
+					));
+			}
+			const registerUiStyle = () => {
+				if (!uiStyleBridgeAvailable()) return;
+				ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: UI_STYLE_PANEL_ID }, UiStylePanel)), PKG + ': ui style main');
+				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+					name: 'sidebar.panellist', id: UI_STYLE_PANEL_ID, order: 4, label: () => '界面风格',
+				}, ({ size, active }) => {
+					void active;
+					return PanelGlyph('style', size);
+				})), PKG + ': ui style sidebar');
+			};
+			registerUiStyle();
+
 			const registerFloating = () => {
 				ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'dshm-floating-ball' }, FloatingPanel)), PKG + ': floating main');
 				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dshm-floating-ball', order: 3, label: () => '鸿蒙特性设置' }, ({ size, active }) => {

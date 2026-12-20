@@ -311,6 +311,10 @@
     {
       "name": "perm_screen_capture_reason",
       "value": "用于在您主动开启“电脑控制”后截取本机屏幕，供 AI 识别当前界面"
+    },
+    {
+      "name": "perm_detect_gesture_reason",
+      "value": "用于悬浮球感知左右手握持姿态并自动贴边"
     }
   ]
 }

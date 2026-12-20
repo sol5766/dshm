@@ -71,6 +71,10 @@ const { mirrorUrlFor } = require('./fetch-shim.js');
 const DEFAULT_REGISTRY = 'https://registry.npmmirror.com';
 /** 依赖递归最大深度（顶层为 0）。 */
 const MAX_DEPTH = 3;
+/** Claude Code 子智能体在 OpenHarmony 上改用的纯 JS CLI（官方 native package 是 Linux Bun 二进制，在 OHOS 会 SIGABRT）。 */
+const CLAUDE_SUBAGENT_PACKAGE = '@deepseek-ai/dsh-subagent-claude-code';
+const CLAUDE_CODE_PACKAGE = '@anthropic-ai/claude-code';
+const CLAUDE_CODE_JS_VERSION = '2.1.112';
 /** 单包下载超时（ms）。 */
 const FETCH_TIMEOUT_MS = 30000;
 /**
@@ -675,21 +679,32 @@ function cmpVersionByKey(a, b) {
  */
 function optionalDependencyApplies(depName) {
   const name = String(depName || '').toLowerCase();
-  const m = /-(win32|darwin|linux|openharmony|android|freebsd)-(x64|arm64|ia32|arm|ppc64|s390x)$/.exec(name);
-  if (m === null) {
+  /*
+   * 带平台/架构后缀的 optionalDependency 是原生资产包：npm 上的 linux-* 是给
+   * GNU/Linux（含 glibc / musl 两套 loader）的，OpenHarmony 虽同为 musl 但 ABI
+   * 与 loader/系统调用不同，不能当 linux 包直接执行。这里只接受显式标明
+   * openharmony-arm64 的包，其余平台资产一律跳过（optional 语义本就允许缺失）。
+   * 例如 @anthropic-ai/claude-agent-sdk-linux-arm64(-musl)、@img/sharp-linux-*
+   * 在端侧都不下载，Claude 子智能体改用纯 JS cli.js。
+   */
+  const platform = /(?:^|[-_/])(openharmony|linuxmusl|linux|darwin|win32|android|freebsd)[-_](x64|arm64|ia32|arm|ppc64|s390x)(?:[-_](musl|gnu|glibc))?(?:$|[-_/])/i.exec(name);
+  if (platform === null) {
     return true;
   }
-  return (m[1] === 'linux' || m[1] === 'openharmony') && m[2] === 'arm64';
+  return platform[1].toLowerCase() === 'openharmony' && platform[2].toLowerCase() === 'arm64';
 }
 
 /** 把包 manifest 的 dependencies / 适配后的 optionalDependencies 追加到安装队列。 */
-function enqueuePackageDependencies(queue, pkgMeta, depth) {
+function enqueuePackageDependencies(queue, pkgMeta, depth, parentJob) {
   if (depth >= MAX_DEPTH || pkgMeta === null || typeof pkgMeta !== 'object') {
     return;
   }
   const deps = pkgMeta.dependencies || {};
   for (const depName of Object.keys(deps)) {
     queue.push({ spec: depName + '@' + deps[depName], depth: depth + 1 });
+  }
+  if (parentJob && parentJob.skipOptional === true) {
+    return;
   }
   const optional = pkgMeta.optionalDependencies || {};
   for (const depName of Object.keys(optional)) {
@@ -956,6 +971,82 @@ function patchCodexSubagentForExternalCodex(profileDir, packageName) {
  * orca-link / skin-manager **三个子包都声明了 `dsh.bundle`**，任何"挑那个像插件的"
  * 启发式在这类仓库上都没有区分度 ⇒ 多候选时如实列给用户，不猜。
  */
+/**
+ * 落位校验判据（安装器内部 + 门禁共用）。
+ *  - 顶层插件（depth 0）：沿用 userRowLoadable，要求根入口可解析；
+ *  - Claude 纯 JS CLI 辅助包：只要求 cli.js 存在；
+ *  - 其他传递依赖：只要求 package.json 在（合法 npm 包可能只暴露子路径 exports）。
+ */
+function placementLoadabilityReason(profileDir, packageName, job, dest) {
+  if (!job || job.depth === 0) {
+    return userRowLoadable(profileDir, packageName);
+  }
+  if (job.auxiliary === true) {
+    return fs.existsSync(path.join(dest, 'cli.js'))
+      ? ''
+      : '入口文件缺失：node_modules/' + packageName + '/cli.js';
+  }
+  return fs.existsSync(path.join(dest, 'package.json'))
+    ? ''
+    : '清单缺失：node_modules/' + packageName + '/package.json';
+}
+
+/**
+ * 把 dsh-subagent-claude-code 切到纯 JS 的 @anthropic-ai/claude-code cli.js。
+ *
+ * 【为什么不能在 OpenHarmony 用官方 native package】官方 SDK 默认按系统平台找
+ * @anthropic-ai/claude-agent-sdk-<platform>-<arch>/claude；OpenHarmony 上既没有对应
+ * 平台包，linux-arm64-musl 的 Bun 二进制实测会以 SIGABRT 崩溃。2.1.112 是最后一个
+ * 带 cli.js 的纯 JS 发布物，Node 可直接运行（含 SDK 需要的 stream-json 协议）。
+ * 通过 SDK 的 pathToClaudeCodeExecutable + executable 选项改用随包 Node 启动它。
+ */
+function patchClaudeSubagentForJsCli(profileDir, packageName) {
+  if (packageName !== CLAUDE_SUBAGENT_PACKAGE) {
+    return { patched: false, reason: 'not-subagent-claude-code' };
+  }
+  const cliFile = path.join(profileDir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
+  if (!fs.existsSync(cliFile)) {
+    return { patched: false, reason: 'claude-cli-missing' };
+  }
+  const file = path.join(profileDir, 'node_modules', packageName, 'lib', 'index.js');
+  if (!fs.existsSync(file)) {
+    return { patched: false, reason: 'plugin-entry-missing' };
+  }
+  let text = fs.readFileSync(file, 'utf8');
+  const marker = '/* DSHM_CLAUDE_JS_CLI: OpenHarmony 改用纯 JS cli.js + 随包 Node，避开官方 native Bun 二进制 SIGABRT。 */';
+  if (text.includes(marker)) {
+    return { patched: false, reason: 'already-patched', cli: cliFile };
+  }
+  const anchor = 'function claudeQueryOptions(spec, controller, capture, captureDiagnostic) {\n\treturn {\n\t\tabortController: controller,\n\t\tcwd: spec.cwd,';
+  if (!text.includes(anchor)) {
+    throw new Error('subagent-claude-code 启动代码形态变化，拒绝静默不改：lib/index.js 的 claudeQueryOptions 锚点不匹配');
+  }
+  if (!text.includes('dshmClaudeExistsSync')) {
+    text = 'import { existsSync as dshmClaudeExistsSync } from "node:fs";\n'
+      + 'import { fileURLToPath as dshmClaudeFileURLToPath } from "node:url";\n' + text;
+  }
+  const replacement = marker + '\n'
+    + 'function dshmClaudeNodeExecutable() {\n'
+    + '  const sandbox = typeof process.env.DSHM_SANDBOX_HOME === "string" ? process.env.DSHM_SANDBOX_HOME.trim() : "";\n'
+    + '  const home = typeof process.env.HOME === "string" ? process.env.HOME.trim() : "";\n'
+    + '  const candidates = [process.env.DSHM_CLAUDE_CODE_NODE, process.env.DSH_NODE, process.env.DSH_DESKTOP_NODE_EXECUTABLE, sandbox ? sandbox + "/bin/node" : "", home ? home + "/bin/node" : ""];\n'
+    + '  for (const candidate of candidates) {\n'
+    + '    if (typeof candidate === "string" && candidate.length > 0 && dshmClaudeExistsSync(candidate)) return candidate;\n'
+    + '  }\n'
+    + '  return "node";\n'
+    + '}\n'
+    + 'function claudeQueryOptions(spec, controller, capture, captureDiagnostic) {\n'
+    + '\treturn {\n'
+    + '\t\t' + marker + '\n'
+    + '\t\tpathToClaudeCodeExecutable: process.env.DSHM_CLAUDE_CODE_CLI || dshmClaudeFileURLToPath(new URL("../../../@anthropic-ai/claude-code/cli.js", import.meta.url)),\n'
+    + '\t\texecutable: dshmClaudeNodeExecutable(),\n'
+    + '\t\tabortController: controller,\n'
+    + '\t\tcwd: spec.cwd,';
+  text = text.replace(anchor, () => replacement);
+  fs.writeFileSync(file, text, 'utf8');
+  return { patched: true, reason: 'patched', cli: cliFile };
+}
+
 function findPackageRoots(baseDir, maxDepth) {
   const out = [];
   const walk = (dir, rel, depth) => {
@@ -1389,6 +1480,7 @@ async function installSpecInner(spec, opts) {
    * 占位名是 `owner--repo`，与 tarball 内真名（如 `dshmarket`）不同，不记就会在"第二次
    * 安装"时找不到已落位目录、把结果说成"包已存在（幂等，无需重装）"（名字还是错的）。 */
   let githubFallbackNote = '';
+  let claudeJsCliQueued = false;
   const queue = [{ spec: spec.trim(), depth: 0 }];
   while (queue.length > 0) {
     const job = queue.shift();
@@ -1418,6 +1510,15 @@ async function installSpecInner(spec, opts) {
       log('依赖解析失败（跳过）：' + job.spec + '：' + (e && e.message));
       continue; // 子依赖失败：如实记录、不阻断
     }
+    if (job.depth === 0 && resolved.name === CLAUDE_SUBAGENT_PACKAGE && !claudeJsCliQueued) {
+      claudeJsCliQueued = true;
+      queue.push({
+        spec: CLAUDE_CODE_PACKAGE + '@' + CLAUDE_CODE_JS_VERSION,
+        depth: 1,
+        skipOptional: true,
+        auxiliary: true,
+      });
+    }
     if (seen.has(resolved.name)) {
       continue;
     }
@@ -1436,7 +1537,30 @@ async function installSpecInner(spec, opts) {
       // 磁盘 manifest 的 version 与本次解析出的目标版本不一致 ⇒ 视为未装、重落位。
       const haveVersion = readInstalledVersion(dest);
       const drifted = versionDrifted(resolved, haveVersion);
-      if (userRowLoadable(profileDir, resolved.name).length === 0 && !drifted) {
+      const existingLoadable = placementLoadabilityReason(profileDir, resolved.name, job, dest);
+      if (existingLoadable.length === 0 && !drifted) {
+        /*
+         * 【顶层包已在但依赖缺失的修复路径】上次整单在后续依赖失败后可能留下顶层包
+         *（例如 Claude 子智能体老版本死在 @modelcontextprotocol/sdk 校验，主包与部分
+         * 依赖已经落盘、profile 却没登记）。这里跳过重下顶层包后，必须先把顶层
+         * 记账补上：否则后续依赖补齐使 installed 非空，会走到整单收尾分支，用空
+         * topName 写 dependencies、且 topPkgForRow=null 导致 bundle 不登记。
+         */
+        if (job.depth === 0 && topName.length === 0) {
+          const existingPkg = readJsonSafe(path.join(dest, 'package.json'));
+          topName = typeof resolved.aliasName === 'string' && resolved.aliasName.length > 0
+            ? resolved.aliasName
+            : (existingPkg && typeof existingPkg.name === 'string' && existingPkg.name.length > 0
+              ? existingPkg.name
+              : resolved.name);
+          topVersion = haveVersion.length > 0
+            ? haveVersion
+            : (existingPkg && typeof existingPkg.version === 'string'
+              ? existingPkg.version
+              : String(resolved.version || ''));
+          topBeforeVersion = '';
+          topPkgForRow = existingPkg;
+        }
         seen.add(resolved.name);
         /*
          * 顶层包可能已完整，但上次整单在后续依赖失败后回滚/残留，导致依赖缺失。
@@ -1444,7 +1568,7 @@ async function installSpecInner(spec, opts) {
          * 真机现场：subagent-codex 主包已在，@openai/codex 缺失，启动时才报
          * Cannot find module '@openai/codex/package.json'。
          */
-        enqueuePackageDependencies(queue, readJsonSafe(path.join(dest, 'package.json')), job.depth);
+        enqueuePackageDependencies(queue, readJsonSafe(path.join(dest, 'package.json')), job.depth, job);
         continue; // 已装、完整、且版本一致（真幂等）
       }
       if (drifted) {
@@ -1576,7 +1700,10 @@ async function installSpecInner(spec, opts) {
     // 启用报异常"）。落位即校验，与启动期 userRowLoadable 同判据；不完整直接
     // 回滚删除并整体报失败——宁可不装，不留半残。tgz 字节数与解包文件数进 error
     // （.fail JSON 持久化），下次复现可直接定位是下载截断还是解包丢文件。
-    const loadableReason = userRowLoadable(profileDir, finalName);
+    // 顶层插件才做根入口校验；传递依赖只需 manifest 完整（不少合法 npm 包只保留
+    // 子路径 exports，例如 @modelcontextprotocol/sdk 1.32.x 的 published tarball 就没有
+    // dist/esm/index.js 根入口；缺根入口不应让整个插件安装回滚）。
+    const loadableReason = placementLoadabilityReason(profileDir, finalName, job, finalDest);
     if (loadableReason.length > 0) {
       fs.rmSync(finalDest, { recursive: true, force: true });
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -1630,13 +1757,15 @@ async function installSpecInner(spec, opts) {
     }
     fs.rmSync(tmp, { recursive: true, force: true });
     seen.add(finalName);
-    installed.push({
-      name: finalName,
-      version: String(pkgMeta.version || resolved.version),
-      files: ext.written,
-      skippedLinks: ext.skipped.length,
-    });
-    if (topName.length === 0) {
+    if (job.auxiliary !== true) {
+      installed.push({
+        name: finalName,
+        version: String(pkgMeta.version || resolved.version),
+        files: ext.written,
+        skippedLinks: ext.skipped.length,
+      });
+    }
+    if (job.depth === 0 && topName.length === 0) {
       topName = finalName;
       topVersion = String(pkgMeta.version || resolved.version);
       // 【P1-2】顶层包若是"被版本漂移顶掉"的那个，把旧版本记下来（首次安装时 map 里没有 ⇒ 空串）。
@@ -1646,7 +1775,7 @@ async function installSpecInner(spec, opts) {
       // 不要在循环末再读一次文件（那会多一次 I/O，也容易读到别的东西）。
       topPkgForRow = pkgMeta;
     }
-    enqueuePackageDependencies(queue, pkgMeta, job.depth);
+    enqueuePackageDependencies(queue, pkgMeta, job.depth, job);
   }
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   const requestedNpm = parseNpm(spec.trim());
@@ -1658,6 +1787,10 @@ async function installSpecInner(spec, opts) {
       const patched = patchCodexSubagentForExternalCodex(profileDir, topPatchName);
       if (patched.reason === 'patched' || patched.reason === 'already-patched') {
         log('subagent-codex 已切换到原生 Codex：' + patched.bin);
+      }
+      const patchedClaude = patchClaudeSubagentForJsCli(profileDir, topPatchName);
+      if (patchedClaude.reason === 'patched' || patchedClaude.reason === 'already-patched') {
+        log('subagent-claude-code 已切换到纯 JS CLI：' + patchedClaude.cli);
       }
     } catch (e) {
       throw e;
@@ -2141,6 +2274,8 @@ module.exports = {
   externalCodexCaFile,
   installExternalCodexShim,
   patchCodexSubagentForExternalCodex,
+  patchClaudeSubagentForJsCli,
+  placementLoadabilityReason,
   // 【为什么导出这两个纯函数】它们的判据是"猜测"性质的（下探哪个目录、回退到哪个包），
   // 靠集成测试只能覆盖到手上恰好有的那几个仓库。导出后可在门禁里用临时目录把边界
   // （多候选、node_modules 干扰、不同仓库、repository 缺失）逐条钉住，零网络。

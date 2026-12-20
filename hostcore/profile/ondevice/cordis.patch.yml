@@ -561,6 +561,33 @@
     - id: dshm-computer-control-tools
       name: '@deepseek-ai/dshm-computer-control-tools'
 
+# ⑦b4 官方自动电脑操作（ui-cua / @deepseek-ai/dsh-cua，2026-12-20）
+#
+#   官方 0.3.0-rc.4 的 cua.patch.yml 按 darwin/win32 门禁禁用 ui-cua，且核心树未携带
+#   OpenHarmony 的 native provider。这里在 PC/2in1 entry 形态打开 ui-cua，并把自带
+#   provider `@deepseek-ai/dshm-cua-ohos` 插入 cua-runtime 组；provider 复用现有
+#   /dshm-computer-control/tool 桥（PNG 截屏 + 坐标输入）实现官方 NativeClient 协议。
+#   frame-forwarding / app-cast / cua-animations 依赖桌面原生件，OpenHarmony 禁用。
+- id: ui-cua
+  disabled: !!js "process.platform === 'darwin' || process.platform === 'win32' || !((process.env.DSHM_DEVICE_FORM === 'desktop' || process.env.DSHM_PC_MODE === '1') && process.env.DSHM_ENTRY_MODULE === 'entry')"
+- id: frame-forwarding
+  disabled: true
+- id: app-cast
+  disabled: true
+- id: cua-animations
+  disabled: true
+- id: cua-runtime
+  insert:
+    - id: dshm-cua-ohos
+      name: '@deepseek-ai/dshm-cua-ohos'
+      inject:
+        - cuaEnabled
+      config:
+        agentPreset: false
+        timeoutMs: 60000
+        screenshotTimeoutMs: 20000
+        connectTimeoutMs: 3000
+
 # ⑦c 浏览器自动化工具（DSHM 自带插件，2026-10-16）
 #
 #    【缺口】模型侧没有任何"操作 PC 浏览器"的入口；而调研（docs/173）与 PoC（docs/174）证明：

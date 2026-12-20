@@ -578,6 +578,25 @@ const HOST_TRANSPORT_SHIM_JS: string = `(function () {
     if (globalThis.__DSHM_HOST_TRANSPORT__) { return; }
     var id = '';
     try { id = String(globalThis.sessionStorage && globalThis.sessionStorage.getItem('dshm.activeHostId') || ''); } catch (e) { id = ''; }
+    /* 原生界面切换过主机：sessionStorage 尚无值时向原生桥取当前主机并补写 */
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      try {
+        var hb = globalThis.__DSHM_BRIDGES__;
+        if (hb && typeof hb.platformActiveHost === 'function') {
+          var bridged = String(hb.platformActiveHost() || '');
+          if (/^[A-Za-z0-9_-]{1,64}$/.test(bridged)) {
+            id = bridged;
+            try {
+              if (globalThis.sessionStorage) {
+                globalThis.sessionStorage.setItem('dshm.activeHostId', id);
+                var bname = typeof hb.platformActiveHostName === 'function' ? String(hb.platformActiveHostName() || '') : '';
+                if (bname) { globalThis.sessionStorage.setItem('dshm.activeHostName', bname.slice(0, 80)); }
+              }
+            } catch (e2) { /* 补写失败仍可用桥上的 id */ }
+          }
+        }
+      } catch (e) { /* 桥不可用按本机处理 */ }
+    }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return; }
     var origin = '';
     try { origin = String(globalThis.location && globalThis.location.origin || ''); } catch (e) { origin = ''; }
@@ -5089,6 +5108,30 @@ struct WebApp {
     this.refreshPhysicalKeyboard();
   };
 
+  /**
+   * 物理键盘/触控板已连接时不让输入框弹出整块系统软键盘（飞书 #134）。
+   * ArkWeb 在可编辑元素聚焦前回调 onInterceptKeyboardAttach；返回空自定义键盘
+   * 即不启动软键盘，同时保留 Web 输入焦点，物理键盘继续正常输入。
+   */
+  @Builder
+  EmptyWebKeyboard() {
+    Column()
+      .width('100%')
+      .height(0)
+  }
+
+  private handleWebKeyboardAttach(_info: WebKeyboardCallbackInfo): WebKeyboardOptions {
+    if (this.physicalKeyboard) {
+      return {
+        useSystemKeyboard: false,
+        customKeyboard: (): void => {
+          this.EmptyWebKeyboard();
+        }
+      };
+    }
+    return { useSystemKeyboard: true };
+  }
+
   private refreshPhysicalKeyboard(): void {
     const revision: number = ++this.keyboardRevision;
     inputDevice.getDeviceList().then(async (ids: number[]): Promise<void> => {
@@ -7783,7 +7826,7 @@ struct WebApp {
     if (this.launchUrl.length === 0) return;
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
-    FloatingBallService.startPolling(ctx, this.launchUrl);
+    FloatingBallService.startPolling(ctx, this.launchUrl, 'FloatingBallAbility');
   }
 
   private onLaunchUrlChanged(): void {
@@ -9402,6 +9445,9 @@ struct WebApp {
           .onContextMenuShow((event?: OnContextMenuShowEvent): boolean => {
             return this.handleWebContextMenuShow(event);
           })
+          // 平板接物理键盘+触控板时，点输入框只保留焦点/输入法工具栏，不弹出整块软键盘。
+          .onInterceptKeyboardAttach((info: WebKeyboardCallbackInfo): WebKeyboardOptions =>
+            this.handleWebKeyboardAttach(info))
           .javaScriptAccess(true)
           .domStorageAccess(true)
           .fileAccess(false)

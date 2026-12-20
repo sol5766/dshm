@@ -33,6 +33,21 @@ import { deviceInfo } from '@kit.BasicServicesKit';
  * 以 `uiMaterial.ImmersiveStyle.X` 作实参的调用点必须先判
  * `deviceInfo.sdkApiVersion >= 26` 再进 try（下方三个包装即此范式）。
  */
+/** 当前设备/系统是否真正支持 API 26 沉浸光感材质（供原生界面选择材质或兜底样式）。 */
+export function immersiveMaterialSupported(): boolean {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return false;
+  }
+  try {
+    if (typeof uiMaterial.isImmersiveMaterialSupported === 'function') {
+      return uiMaterial.isImmersiveMaterialSupported();
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 export function immersiveMaterialOf(style: uiMaterial.ImmersiveStyle,
   interactive: boolean): uiMaterial.ImmersiveMaterial | undefined {
   if (deviceInfo.sdkApiVersion < 26) {
@@ -94,6 +109,44 @@ export function controlMaterial(): uiMaterial.ImmersiveMaterial | undefined {
   }
   try {
     return immersiveMaterialOf(uiMaterial.ImmersiveStyle.REGULAR, true);
+  } catch (e) {
+    return undefined;
+  }
+}
+
+/**
+ * 带色调/交互参数的原生沉浸材质（API 26），供原生移动界面统一使用。
+ * 风格参数用中性字符串表达，调用方不需要接触 `uiMaterial` 枚举（避免低版本求值崩溃）。
+ */
+export function tintedMaterial(weight: string, interactive: boolean,
+  materialColor: string, applyShadow: boolean): uiMaterial.ImmersiveMaterial | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    if (typeof uiMaterial.isImmersiveMaterialSupported === 'function'
+      && !uiMaterial.isImmersiveMaterialSupported()) {
+      return undefined;
+    }
+    let style: uiMaterial.ImmersiveStyle = uiMaterial.ImmersiveStyle.REGULAR;
+    if (weight === 'ultra_thin') {
+      style = uiMaterial.ImmersiveStyle.ULTRA_THIN;
+    } else if (weight === 'thin') {
+      style = uiMaterial.ImmersiveStyle.THIN;
+    } else if (weight === 'thick') {
+      style = uiMaterial.ImmersiveStyle.THICK;
+    } else if (weight === 'ultra_thick') {
+      style = uiMaterial.ImmersiveStyle.ULTRA_THICK;
+    }
+    const opts: uiMaterial.ImmersiveOptions = {
+      style: style,
+      applyShadow: applyShadow,
+      interactive: interactive
+    };
+    if (materialColor.length > 0) {
+      opts.materialColor = materialColor;
+    }
+    return new uiMaterial.ImmersiveMaterial(opts);
   } catch (e) {
     return undefined;
   }

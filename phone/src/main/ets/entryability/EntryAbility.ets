@@ -31,7 +31,7 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -77,7 +77,14 @@ import {
   HostStore,
   isHandheldForm,
   KeepAlive,
+  KEY_ACTIVE_HOST_ID,
+  KEY_ACTIVE_HOST_NAME,
+  KEY_APP_FOREGROUND,
+  KEY_LOCAL_HOST_WORKSPACE,
+  KEY_NATIVE_DARK,
   KEY_THEME_MODE,
+  KEY_UI_STYLE,
+  KEY_UI_STYLE_NOTICE,
   LocalPrefs,
   NotificationCenter,
   parseWindowParams,
@@ -89,6 +96,7 @@ import {
   restoreFolderGrants,
   SecretLoadState,
   ThemeMode,
+  UiStyle,
   unregisterWindow,
   windowCount,
   WindowKind,
@@ -673,6 +681,8 @@ export default class EntryAbility extends UIAbility {
   private notifier: NotificationCenter = new NotificationCenter();
   /** 本机偏好（主题模式等） */
   private prefs: LocalPrefs = new LocalPrefs();
+  /** 界面风格是否已在建窗前完成同步引导（避免异步链重复判定/覆盖一次性提示） */
+  private uiStyleBootstrapped: boolean = false;
   /** 通知授权是否已查过（只查/只弹一次） */
   private notifyChecked: boolean = false;
   private notifyReady: boolean = false;
@@ -910,6 +920,12 @@ export default class EntryAbility extends UIAbility {
     this.healWorkspaceRegistry(startupHome);
     // 先于 onWindowStageCreate 发布：窗口标签与「是否主窗」的判断都依赖它
     this.applyLaunchParams(want);
+    /*
+     * 界面风格同步引导：必须在 loadContent 之前把真实风格写入 AppStorage。
+     * 此前风格在 prefs.attach().then(...) 异步读取，首帧默认 'dsh' 会先挂载
+     * ArkWeb，即使随后切回 harmony 也已孵化 render 进程（出现第二个 DSHM 进程）。
+     */
+    this.bootstrapUiStyleSync();
     if (this.launchParams.kind === WindowKind.MAIN) {
       if (!this.launchHostProvided) {
         this.bundledCoreVerification = resolveHostModulePaths(this.context)
@@ -940,6 +956,47 @@ export default class EntryAbility extends UIAbility {
       AppStorage.setOrCreate<boolean>(KEY_THEME_APPLIED, applyThemeMode(this.context, mode));
       // 界面据此渲染「本机偏好」分组里的当前值
       AppStorage.setOrCreate<string>(KEY_THEME_MODE, mode as string);
+      let startupDark: boolean = mode === ThemeMode.DARK;
+      if (mode === ThemeMode.SYSTEM) {
+        try {
+          startupDark = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+        } catch (e) {
+          startupDark = false;
+        }
+      }
+      AppStorage.setOrCreate<boolean>(KEY_NATIVE_DARK, startupDark);
+
+      if (!this.uiStyleBootstrapped) {
+        /*
+         * 移动端界面风格默认策略（2026-12-19 用户拍板）：
+         *   · 新装用户：默认鸿蒙原生界面；
+         *   · 升级用户：首次保持官方 DSH 界面，并给一次性提示（可手动切换）。
+         * 用 bundle 的 installTime/updateTime 判断升级；判定结果落盘后不再重复计算。
+         */
+        let style: UiStyle | undefined = await this.prefs.loadUiStyle();
+        let notice: string = '';
+        if (style === undefined) {
+          let upgraded: boolean = false;
+          try {
+            const bundle: bundleManager.BundleInfo =
+              bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+            upgraded = bundle.updateTime > bundle.installTime + 1000;
+          } catch (e) {
+            upgraded = false;
+          }
+          style = upgraded ? UiStyle.DSH : UiStyle.HARMONY;
+          await this.prefs.saveUiStyle(style);
+          if (upgraded) {
+            notice = '1';
+          }
+        }
+        AppStorage.setOrCreate<string>(KEY_UI_STYLE, style as string);
+        AppStorage.setOrCreate<string>(KEY_UI_STYLE_NOTICE, notice);
+      }
+
+      const activeHost = await this.prefs.loadActiveHost();
+      AppStorage.setOrCreate<string>(KEY_ACTIVE_HOST_ID, activeHost === undefined ? '' : activeHost.id);
+      AppStorage.setOrCreate<string>(KEY_ACTIVE_HOST_NAME, activeHost === undefined ? '' : activeHost.name);
     }).catch((_error: Object) => {
       // attach 内部已兜底（失败时 store = undefined，读取返回 SYSTEM）
     });
@@ -1224,6 +1281,7 @@ export default class EntryAbility extends UIAbility {
     while (baseUrl.endsWith('/')) {
       baseUrl = baseUrl.substring(0, baseUrl.length - 1);
     }
+    this.publishLocalHostWorkspace();
     const cutToken: number = handleUrl.indexOf('token=');
     const token: string = cutToken >= 0 ? handleUrl.substring(cutToken + 'token='.length) : '';
     if (baseUrl.length === 0) {
@@ -1300,6 +1358,24 @@ export default class EntryAbility extends UIAbility {
    * pid 守卫与 `NodeRuntime.readAuthUrl` 同源：dsh 每次启动换 token，文件里若是上一次
    * 进程留下的（pid 不符），拿去只会换来 401。读不到一律返回空串，不猜。
    */
+  /** 从本端 host-ready.json 发布沙箱默认工作区，供原生移动壳建会话时使用。 */
+  private publishLocalHostWorkspace(): void {
+    try {
+      const path: string = `${this.context.filesDir}/dsh/home/host-ready.json`;
+      if (!fs.accessSync(path)) {
+        return;
+      }
+      const parsed = JSON.parse(fs.readTextSync(path)) as Record<string, string>;
+      const workspace: string = typeof parsed.workspace === 'string' ? parsed.workspace : '';
+      if (workspace.length > 0) {
+        AppStorage.setOrCreate<string>(KEY_LOCAL_HOST_WORKSPACE, workspace);
+        hilog.info(DOMAIN, TAG, '本端默认工作区已发布：%{public}s', workspace);
+      }
+    } catch (e) {
+      // 读不到时保持空值，由原生壳提示用户选择工作空间
+    }
+  }
+
   private readLocalHostReadyUrl(): string {
     try {
       const path: string = `${this.context.filesDir}/dsh/home/host-ready.json`;
@@ -1311,12 +1387,30 @@ export default class EntryAbility extends UIAbility {
       if (url.length === 0 || `${parsed.pid}` !== `${process.pid}`) {
         return '';
       }
+      const workspace: string = typeof parsed.workspace === 'string' ? parsed.workspace : '';
+      if (workspace.length > 0) {
+        AppStorage.setOrCreate<string>(KEY_LOCAL_HOST_WORKSPACE, workspace);
+      }
       return url;
     } catch (e) {
       const err = e as BusinessError;
       hilog.warn(DOMAIN, TAG, '读 host-ready.json 失败（补票窗口继续）：%{public}s', err.message);
       return '';
     }
+  }
+
+  /** 跟随系统主题模式下，系统深浅色切换时同步原生界面主题状态。 */
+  onConfigurationUpdate(newConfig: Configuration): void {
+    try {
+      const saved: string = AppStorage.get<string>(KEY_THEME_MODE) ?? (ThemeMode.SYSTEM as string);
+      if (saved === (ThemeMode.SYSTEM as string) || saved.length === 0) {
+        const dark: boolean = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+        AppStorage.setOrCreate<boolean>(KEY_NATIVE_DARK, dark);
+      }
+    } catch (e) {
+      // 忽略配置读取失败
+    }
+    super.onConfigurationUpdate(newConfig);
   }
 
   onDestroy(): void {
@@ -1955,6 +2049,37 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /**
+   * 建窗前同步解析界面风格并写入 AppStorage。
+   *
+   * 鸿蒙原生界面不应创建主 ArkWeb：如果按异步默认值 'dsh' 先渲染首帧，
+   * Web 组件和 render 进程会被拉起，即使随后切回 harmony 进程也已存在。
+   */
+  private bootstrapUiStyleSync(): void {
+    let style: UiStyle | undefined = this.prefs.loadUiStyleSync(this.context);
+    let notice: string = '';
+    if (style === undefined) {
+      let upgraded: boolean = false;
+      try {
+        const bundle: bundleManager.BundleInfo =
+          bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+        upgraded = bundle.updateTime > bundle.installTime + 1000;
+      } catch (e) {
+        upgraded = false;
+      }
+      style = upgraded ? UiStyle.DSH : UiStyle.HARMONY;
+      this.prefs.saveUiStyleSync(this.context, style);
+      if (upgraded) {
+        notice = '1';
+      }
+    }
+    this.uiStyleBootstrapped = true;
+    AppStorage.setOrCreate<string>(KEY_UI_STYLE, style as string);
+    if (notice.length > 0) {
+      AppStorage.setOrCreate<string>(KEY_UI_STYLE_NOTICE, notice);
+    }
+  }
+
   /** onWindowStageCreate / onWindowStageRestore 共用的窗口阶段初始化（接续目的端不重复建 UI）。 */
   private setupWindowStage(windowStage: window.WindowStage): void {
     this.windowStageReady = true;
@@ -2132,6 +2257,10 @@ export default class EntryAbility extends UIAbility {
    * 异常只记日志：引擎装载失败时 Web 组件首次挂载会自建，功能不受影响。
    */
   private warmWebEngineOnce(): void {
+    if (AppStorage.get<string>(KEY_UI_STYLE) === UiStyle.HARMONY) {
+      // 鸿蒙原生界面是本地遥控器，不启动 ArkWeb 引擎；切回 DSH 时由 Web 组件自行初始化。
+      return;
+    }
     if (webEngineWarmed) {
       return;
     }
@@ -2208,6 +2337,9 @@ export default class EntryAbility extends UIAbility {
     this.refreshDecorCaps(this.mainWindow);
     if (this.launchParams.kind === WindowKind.MAIN) {
       writeAppLifecycle(this.context.filesDir, true, 'onForeground');
+      // 通知原生壳刷新当前会话：后台期间 WebSocket/事件流可能挂起，回前台必须补拉历史。
+      const fgTick: number = AppStorage.get<number>(KEY_APP_FOREGROUND) ?? 0;
+      AppStorage.setOrCreate<number>(KEY_APP_FOREGROUND, fgTick + 1);
     }
 
     /*

@@ -24,13 +24,37 @@ function create({ executable, env, roots, workspace }) {
        */
       const uml = globalThis.__DSHM_PYTHON_UML__;
       const umlRoot = uml && typeof uml.workspace === 'function' ? uml.workspace() : undefined;
-      const rootPath = umlRoot || sessionRoot || workspace;
-      if (!rootPath || !path.isAbsolute(rootPath)) throw Error('absolute workspace required');
+      /*
+       * 【2026-12-20】以本次请求的会话工作区优先；uml.workspace() 只作兜底。
+       * 旧顺序让上一次 bash/python 的 preferredCwd 覆盖当前会话，导致 cwd 收缩到错误根、
+       * file 模式报 script outside workspace 或 Python requires a granted UML workspace。
+       * 每个候选仍必须落在 roots 允许面内，避免放宽权限边界。
+       */
+      const allowedRoot = value => {
+        if (typeof value !== 'string' || value.length === 0 || !path.isAbsolute(value)) return '';
+        try {
+          const real = fs.realpathSync(value);
+          if (!fs.statSync(real).isDirectory()) return '';
+          if (!roots.some(rootValue => {
+            try { const allowed = fs.realpathSync(rootValue); return allowed !== '/' && inside(allowed, real); }
+            catch { return false; }
+          })) return '';
+          return value;
+        } catch {
+          return '';
+        }
+      };
+      const candidates = [sessionRoot, workspace, umlRoot];
+      let rootPath = '';
+      let sawOutside = false;
+      for (const candidate of candidates) {
+        if (typeof candidate !== 'string' || candidate.length === 0 || !path.isAbsolute(candidate)) continue;
+        const selected = allowedRoot(candidate);
+        if (selected.length > 0) { rootPath = selected; break; }
+        sawOutside = true;
+      }
+      if (!rootPath) throw Error(sawOutside ? 'workspace outside allowed roots' : 'absolute workspace required');
       const root = fs.realpathSync(rootPath);
-      if (!roots.some(value => {
-        try { const allowed = fs.realpathSync(value); return allowed !== '/' && inside(allowed, root); }
-        catch { return false; }
-      })) throw Error('workspace outside allowed roots');
       if (cwd && !path.isAbsolute(cwd)) throw Error('absolute cwd required');
       let resolvedCwd;
       try {
@@ -93,7 +117,15 @@ function create({ executable, env, roots, workspace }) {
         });
       });
       const acquire = globalThis.__DSHM_PYTHON_UML__;
-      if (result.spawnCode !== 'EACCES' || !['phone', 'tablet'].includes(env.DSHM_DEVICE_FORM) || !acquire) return result;
+      /*
+       * 【2026-12-20】手机/平板宿主 CPython 不能 execve：真实错误可能是 EACCES/EPERM/ENOENT，
+       * 或同步 spawn 异常没有 spawnCode。旧实现只认 EACCES ⇒ 这些情况直接失败、完全不走 UML。
+       * 只要宿主 spawn 失败（非取消/停止）就回落 UML guest 的 CPython 3.12。
+       */
+      const hostSpawnFailed = result.ok === false || Boolean(result.spawnCode);
+      const cancelledHost = result.ok === false && /cancel|stopped/i.test(String(result.error || ''));
+      const mobile = ['phone', 'tablet'].includes(String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase());
+      if (!mobile || !acquire || !hostSpawnFailed || cancelledHost) return result;
       const controller = new AbortController();
       const cancelGuest = reason => controller.abort(Error(reason));
       const abort = () => cancelGuest('cancelled');

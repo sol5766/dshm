@@ -208,7 +208,7 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
   deviceModel: string = '', nativeTerminalOnly: boolean = false, deviceFamily: string = '',
   nativeLibsDir: string = '', hostResourceDir: string = '',
   pcResfileDir: string = '', compileCacheDir: string = '', umlRootFile: string = '',
-  entryModule: string = ''): string[] {
+  entryModule: string = '', pcMode: boolean = false): string[] {
   const env: string[] = [
     `DSHM_CORE_DIR=${coreDir}`,
     `DSHM_HOME=${homeDir}`,
@@ -223,6 +223,9 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
        电脑控制只允许 entry 安装包；device_* 在手持包或非 entry 的回退形态注册。 */
     `DSHM_ENTRY_MODULE=${entryModule.length > 0 ? entryModule : 'unknown'}`,
     `DSHM_NATIVE_TERMINAL_ONLY=${nativeTerminalOnly ? '1' : '0'}`,
+    /* 双形态平板 PC 模式：deviceForm 仍可能上报 tablet，但窗口已是桌面形态。
+       仅用于 CUA 能力门禁（不改变平板 UI 形态/终端路线）。 */
+    `DSHM_PC_MODE=${pcMode ? '1' : '0'}`,
     // 【必须】关掉 libuv 的 io_uring。
     // 真机崩溃日志（D6 E42）：`Reason:Signal:SIGSYS(SYS_SECCOMP) syscall number is 425`，
     // 栈为 `uv_loop_init ← node::tracing::Agent::Agent() ← node::V8Platform::Initialize ← node::Start`。

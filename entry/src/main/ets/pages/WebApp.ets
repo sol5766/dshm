@@ -253,8 +253,8 @@ struct WebContextMenuPanelView {
           .objectFit(ImageFit.Contain)
       }
       Text(item.label)
-        .fontSize(14)
-        .lineHeight(22)
+        .fontSize(14) // token-exempt: 原生上下文菜单固定字号/行高，沿用平台菜单尺寸
+        .lineHeight(22) // token-exempt: 原生上下文菜单固定字号/行高，沿用平台菜单尺寸
     }
     .height(40)
     .constraintSize({ minWidth: 124, maxWidth: 280 })
@@ -577,6 +577,25 @@ const HOST_TRANSPORT_SHIM_JS: string = `(function () {
     if (globalThis.__DSHM_HOST_TRANSPORT__) { return; }
     var id = '';
     try { id = String(globalThis.sessionStorage && globalThis.sessionStorage.getItem('dshm.activeHostId') || ''); } catch (e) { id = ''; }
+    /* 原生界面切换过主机：sessionStorage 尚无值时向原生桥取当前主机并补写 */
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      try {
+        var hb = globalThis.__DSHM_BRIDGES__;
+        if (hb && typeof hb.platformActiveHost === 'function') {
+          var bridged = String(hb.platformActiveHost() || '');
+          if (/^[A-Za-z0-9_-]{1,64}$/.test(bridged)) {
+            id = bridged;
+            try {
+              if (globalThis.sessionStorage) {
+                globalThis.sessionStorage.setItem('dshm.activeHostId', id);
+                var bname = typeof hb.platformActiveHostName === 'function' ? String(hb.platformActiveHostName() || '') : '';
+                if (bname) { globalThis.sessionStorage.setItem('dshm.activeHostName', bname.slice(0, 80)); }
+              }
+            } catch (e2) { /* 补写失败仍可用桥上的 id */ }
+          }
+        }
+      } catch (e) { /* 桥不可用按本机处理 */ }
+    }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return; }
     var origin = '';
     try { origin = String(globalThis.location && globalThis.location.origin || ''); } catch (e) { origin = ''; }
@@ -7624,7 +7643,7 @@ struct WebApp {
     if (this.launchUrl.length === 0) return;
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
-    FloatingBallService.startPolling(ctx, this.launchUrl);
+    FloatingBallService.startPolling(ctx, this.launchUrl, 'FloatingBallAbility');
   }
 
   private onLaunchUrlChanged(): void {

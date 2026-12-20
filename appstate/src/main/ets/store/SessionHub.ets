@@ -727,6 +727,15 @@ export class SessionHub {
   private notifyHooks?: NotifyHooks;
   /** 一元读回历史的兜底轮询计时器（-1 = 未启用） */
   private pageTimer: number = -1;
+  /** 运行中兜底轮询（-1 = 未启用）：事件流漏掉 turn/end / 工具结果时靠 session/page 补齐 */
+  private runWatchTimer: number = -1;
+  /** 当前轮次用户提示词（用于确认 session/page 已包含本轮记录） */
+  private runAnchor: string = '';
+  /** 开跑前最后一条可见条目的 id（避免把上一轮遗留的最终回答误判为本轮已完成） */
+  private runBaselineId: string = '';
+  /** turn/end 已到但页面投影可能还差一拍：保持补齐轮询直到最终回答落盘 */
+  private turnSettling: boolean = false;
+  private runWatchTicks: number = 0;
 
   /** waterfall 待答项：eventId → 呈现项 id（应答时必须原样带回 eventId） */
   private waterfallEventIds: Map<string, string> = new Map();
@@ -2201,6 +2210,25 @@ export class SessionHub {
   }
 
   /**
+   * 重新订阅工作区注册表流（移动端选择/创建工作区后刷新列表）。
+   * 取消旧流再开新流，等待 Host 发送 baseline；已有 baseline 时重复订阅幂等。
+   */
+  refreshWorkspaceRegistry(): void {
+    if (!this.unaryReady) {
+      return;
+    }
+    if (this.cancelWorkspace !== undefined) {
+      try {
+        this.cancelWorkspace();
+      } catch (e) {
+        // 旧流已结束：忽略
+      }
+      this.cancelWorkspace = undefined;
+    }
+    this.openWorkspaceStream();
+  }
+
+  /**
    * 清理**本机缓存**（E130：诊断页「清理离线缓存」此前是空实现）。
    *
    * 【清什么、不清什么】只清我们自己攒下的东西：旁路日志、未识别事件清单、
@@ -2227,6 +2255,12 @@ export class SessionHub {
       this.record(`默认工作区 ${dir.length > 0 ? dir : '(未设)'}`);
       this.defaultWorkspace = dir;
     }
+  }
+
+  /** 清除已注册工作区选择，让下一次新建会话回到 Host 默认/默认工作区 */
+  clearWorkspaceSelection(): void {
+    this.workspaceId = '';
+    this.workspacePath = '';
   }
 
   /** 当前生效的默认工作区（诊断用；空串表示未设） */
@@ -2324,6 +2358,241 @@ export class SessionHub {
     this.notify();
   }
 
+  /** 运行中兜底：每 2s 拉会话列表 + session/page，补偿事件流丢失的 turn/end、工具结果与最终回答。 */
+  private startRunWatch(): void {
+    if (this.runWatchTimer !== -1) {
+      return;
+    }
+    this.runWatchTimer = setInterval((): void => {
+      if (this.selectedSessionId.length === 0 || !this.unaryReady
+        || (!this.running && !this.turnSettling)) {
+        this.stopRunWatch();
+        return;
+      }
+      this.refreshRunFallback(this.selectedSessionId).catch((_err: Object): void => {});
+    }, 2000);
+  }
+
+  private stopRunWatch(): void {
+    if (this.runWatchTimer !== -1) {
+      clearInterval(this.runWatchTimer);
+      this.runWatchTimer = -1;
+    }
+  }
+
+  /** 记录本轮基线：上一轮最后一条可见内容 + 当前用户提示词。 */
+  private captureRunStart(anchor: string): void {
+    this.turnSettling = false;
+    this.runWatchTicks = 0;
+    if (anchor.trim().length > 0) {
+      this.runAnchor = anchor.trim();
+    }
+    let lastId: string = '';
+    for (let i = this.trajectoryList.length - 1; i >= 0; i--) {
+      const item: TrajectoryItem = this.trajectoryList[i];
+      if (item.internal) {
+        continue;
+      }
+      if (item.kind === TrajectoryKind.MESSAGE && item.speaker === Speaker.SYSTEM) {
+        continue;
+      }
+      lastId = item.id;
+      break;
+    }
+    this.runBaselineId = lastId;
+    if (this.runAnchor.length === 0) {
+      for (let i = this.trajectoryList.length - 1; i >= 0; i--) {
+        const item: TrajectoryItem = this.trajectoryList[i];
+        if (!item.internal && item.kind === TrajectoryKind.MESSAGE && item.speaker === Speaker.USER) {
+          this.runAnchor = item.body.trim();
+          break;
+        }
+      }
+    }
+  }
+
+  /**
+   * 轨迹是否已经落到本轮最终态：
+   * ① 页面里已经出现本轮提示词（防止先读到上一轮遗留回答）；
+   * ② 没有仍在运行/流式的工具或消息；
+   * ③ 最后一条可见内容是本轮助手回答或错误，且不再是开跑前的基线条目。
+   */
+  private trajectorySettled(): boolean {
+    const anchor: string = this.runAnchor.trim();
+    if (anchor.length > 0) {
+      let matched: boolean = false;
+      for (let i = 0; i < this.trajectoryList.length; i++) {
+        const item: TrajectoryItem = this.trajectoryList[i];
+        if (item.internal || item.kind !== TrajectoryKind.MESSAGE || item.speaker !== Speaker.USER) {
+          continue;
+        }
+        const body: string = item.body.trim();
+        if (body.length === 0) {
+          continue;
+        }
+        if (body === anchor || body.startsWith(anchor) || anchor.startsWith(body)) {
+          matched = true;
+        }
+      }
+      if (!matched) {
+        return false;
+      }
+    }
+    let lastVisible: number = -1;
+    for (let i = 0; i < this.trajectoryList.length; i++) {
+      const item: TrajectoryItem = this.trajectoryList[i];
+      if (item.internal) {
+        continue;
+      }
+      if (item.kind === TrajectoryKind.MESSAGE && item.speaker === Speaker.SYSTEM) {
+        continue;
+      }
+      lastVisible = i;
+      if (item.streaming) {
+        return false;
+      }
+      if (item.kind === TrajectoryKind.TOOL
+        && (item.toolState === ToolState.PENDING || item.toolState === ToolState.RUNNING)) {
+        return false;
+      }
+    }
+    if (lastVisible < 0) {
+      return false;
+    }
+    const last: TrajectoryItem = this.trajectoryList[lastVisible];
+    if (this.runBaselineId.length > 0 && last.id === this.runBaselineId) {
+      return false;
+    }
+    if (last.kind === TrajectoryKind.ERROR) {
+      return true;
+    }
+    if (last.kind === TrajectoryKind.MESSAGE && last.speaker === Speaker.ASSISTANT) {
+      return last.body.trim().length > 0 || last.reasoning.trim().length > 0;
+    }
+    return false;
+  }
+
+  /** 立即探一次当前页面（不改变运行态）；供 turn/end 与取消后的补齐使用。 */
+  private scheduleRunProbe(sessionId: string, delay: number = 250): void {
+    setTimeout((): void => {
+      if (this.selectedSessionId !== sessionId || !this.unaryReady) {
+        return;
+      }
+      if (!this.running && !this.turnSettling) {
+        return;
+      }
+      this.refreshRunFallback(sessionId).catch((_err: Object): void => {});
+    }, delay);
+  }
+
+  /** 取消等一次性场景：稍后补拉一次列表与轨迹，不进入持续轮询。 */
+  private refreshPageSoon(sessionId: string, delay: number = 400): void {
+    setTimeout((): void => {
+      this.refreshPageOnce(sessionId).catch((_err: Object): void => {});
+    }, delay);
+  }
+
+  private async refreshPageOnce(sessionId: string): Promise<void> {
+    if (this.selectedSessionId !== sessionId || !this.unaryReady) {
+      return;
+    }
+    await this.refreshSessions();
+    if (this.selectedSessionId !== sessionId || !this.unaryReady) {
+      return;
+    }
+    await this.refreshTrajectoryByPage();
+    this.notify();
+  }
+
+  private async refreshRunFallback(sessionId: string): Promise<void> {
+    if (this.selectedSessionId !== sessionId) {
+      this.stopRunWatch();
+      return;
+    }
+    this.runWatchTicks += 1;
+    await this.refreshSessions();
+    if (this.selectedSessionId !== sessionId) {
+      this.stopRunWatch();
+      return;
+    }
+    let selectedRunning: boolean = true;
+    let found: boolean = false;
+    for (let i = 0; i < this.sessions.length; i++) {
+      if (this.sessions[i].id === sessionId) {
+        selectedRunning = this.sessions[i].running;
+        found = true;
+        break;
+      }
+    }
+    await this.refreshTrajectoryByPage();
+    if (this.selectedSessionId !== sessionId) {
+      this.stopRunWatch();
+      return;
+    }
+    const settled: boolean = this.trajectorySettled();
+    const hostQuiet: boolean = found && !selectedRunning;
+    if (settled && (this.turnSettling || hostQuiet)) {
+      this.running = false;
+      this.turnSettling = false;
+      this.runAnchor = '';
+      this.runBaselineId = '';
+      this.stopRunWatch();
+      try {
+        await this.refreshGoal();
+      } catch (e) { /* 目标刷新失败不影响历史补齐 */ }
+    } else if (this.runWatchTicks > 45 && hostQuiet) {
+      /* Host 明确不在跑且长时间等不到可确认的最终回答：停止轮询，避免后台空转。 */
+      this.running = false;
+      this.turnSettling = false;
+      this.runAnchor = '';
+      this.runBaselineId = '';
+      this.stopRunWatch();
+    }
+    this.notify();
+  }
+
+  /**
+   * 回前台补拉（原生壳）：后台期间事件流可能被系统挂起/断开，当前轨迹与运行态会停在离开那一刻。
+   * 顺序：刷新会话列表（拿最新 asOfSeq 与 running）→ 一元 session/page 整体替换轨迹 → 刷新目标。
+   */
+  async resumeAfterForeground(): Promise<void> {
+    if (!this.unaryReady) {
+      this.notify();
+      return;
+    }
+    await this.refreshSessions();
+    let selectedRunning: boolean = false;
+    let found: boolean = false;
+    for (let i = 0; i < this.sessions.length; i++) {
+      if (this.sessions[i].id === this.selectedSessionId) {
+        selectedRunning = this.sessions[i].running;
+        found = true;
+        break;
+      }
+    }
+    if (this.selectedSessionId.length > 0) {
+      await this.refreshTrajectoryByPage();
+      try {
+        await this.refreshGoal();
+      } catch (e) { /* 目标读取失败不影响历史刷新 */ }
+    }
+    if (found) {
+      this.running = selectedRunning;
+      if (this.running) {
+        if (!this.turnSettling) {
+          this.captureRunStart('');
+        }
+        this.startRunWatch();
+      } else {
+        this.turnSettling = false;
+        this.runAnchor = '';
+        this.runBaselineId = '';
+        this.stopRunWatch();
+      }
+    }
+    this.notify();
+  }
+
   private scheduleSessionRefresh(): void {
     const now: number = Date.now();
     if (now - this.lastRefreshAt < SESSION_REFRESH_THROTTLE_MS) {
@@ -2369,6 +2638,11 @@ export class SessionHub {
     this.selectedSessionId = sessionId;
     this.trajectoryList = [];
     this.running = false;
+    this.turnSettling = false;
+    this.runAnchor = '';
+    this.runBaselineId = '';
+    this.runWatchTicks = 0;
+    this.stopRunWatch();
     if (changed) {
       // 附件回执是**上一个会话的** Agent 作用域内的东西，切会话后一律失效。
       // 不清理会让用户以为附件还挂着，实际发送时被 Host 判为未知回执。
@@ -2996,6 +3270,9 @@ export class SessionHub {
            * 因为把一次正常完成误报成失败会让用户白查一场。
            */
           this.running = false;
+          this.turnSettling = true;
+          this.startRunWatch();
+          this.scheduleRunProbe(this.selectedSessionId);
           this.publishTurnNotice(event);
         }
       }
@@ -3004,7 +3281,11 @@ export class SessionHub {
     }
     if (type === 'assistant-stream') {
       // 进行中的助手输出：当前只用于把「运行中」点亮，逐块文本渲染待事件契约确认后接入
+      if (!this.running) {
+        this.captureRunStart('');
+      }
       this.running = true;
+      this.startRunWatch();
       this.notify();
       return;
     }
@@ -3100,7 +3381,8 @@ export class SessionHub {
         changed = true;
         next.push({
           id: s.id, title: title, cwd: s.cwd, updatedAt: s.updatedAt, createdAt: s.createdAt,
-          running: s.running, blank: s.blank, raw: s.raw
+          running: s.running, blank: s.blank, raw: s.raw,
+          parentSessionId: s.parentSessionId, origin: s.origin
         });
       } else {
         next.push(s);
@@ -4298,7 +4580,9 @@ export class SessionHub {
     }
     const result: RpcResult = await this.conn.call(SESSION_PROMPT_ENDPOINT, args);
     if (result.ok && projectSessionPrompt(result.value).accepted) {
+      this.captureRunStart(text);
       this.running = true;
+      this.startRunWatch();
       // 回执「成功进入收件箱」后即被 Host 回收，因此本地列表必须同时清空：
       // 留着它下次再发会被判为未知回执，而用户以为附件还在。
       this.attachmentList = [];
@@ -4351,6 +4635,11 @@ export class SessionHub {
     const result: RpcResult = await this.conn.call(SESSION_CANCEL_ENDPOINT, args);
     if (result.ok) {
       this.running = false;
+      this.turnSettling = false;
+      this.runAnchor = '';
+      this.runBaselineId = '';
+      this.stopRunWatch();
+      this.refreshPageSoon(sessionId, 250);
       this.record('cancel accepted');
       this.notify();
       return true;

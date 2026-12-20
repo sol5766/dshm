@@ -62,12 +62,15 @@ export class HttpClient {
    * @param collectCookies 是否解析并合并 Set-Cookie
    */
   async send(url: string, authority: string, post: boolean, body: string | undefined,
-    timeoutMs: number, collectCookies: boolean): Promise<HttpOutcome> {
+    timeoutMs: number, collectCookies: boolean, origin?: string): Promise<HttpOutcome> {
     const request: http.HttpRequest = http.createHttp();
     const header: Record<string, string> = {};
     header['accept'] = 'application/json, text/plain, */*';
     if (post) {
       header['content-type'] = 'application/json';
+    }
+    if (origin !== undefined && origin.length > 0) {
+      header['origin'] = origin;
     }
     const cookie: string | undefined = this.jar.headerFor(authority);
     if (cookie !== undefined) {
@@ -94,11 +97,18 @@ export class HttpClient {
      * 用 `console.info` 而不是 `hilog`：本文件没有 hilog 导入，而 console 同样进 hilog
      * （此前几轮因"用了没导入的 hilog"把构建打挂过两次，这里避开该坑）。
      */
-    console.info(`DSHM-REQ ${post ? 'POST' : 'GET'} ${url}`
+    const safeUrl: string = url.replace(/([?&](?:token|dshToken|key|code)=)[^&]*/gi, '$1***');
+    /* 日志纪律：配对 URI / 启动令牌 / 凭据请求体不得进日志；普通诊断体只保留前 120 字节。 */
+    const sensitiveBody: boolean = body !== undefined &&
+      (/token|secret|password|passwd|api[_-]?key|credential|authorization|dshkit:|qrText/i.test(body)
+        || /"(?:key|value|uri)"\s*:/i.test(body));
+    const bodyForLog: string = body === undefined ? '' :
+      (sensitiveBody ? ' body=[redacted]' : ` body=${body.substring(0, 120)}`);
+    console.info(`DSHM-REQ ${post ? 'POST' : 'GET'} ${safeUrl}`
       + ` content-type=${header['content-type'] ?? '(none)'}`
       + ` cookie=${cookie === undefined ? '(none)' : `${cookie.length}B`}`
       + ` bodyLen=${body === undefined ? 0 : body.length}`
-      + (body === undefined ? '' : ` body=${body.substring(0, 120)}`));
+      + bodyForLog);
     try {
       const options: http.HttpRequestOptions = {
         method: post ? http.RequestMethod.POST : http.RequestMethod.GET,

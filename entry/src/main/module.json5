@@ -264,6 +264,16 @@
         }
       },
       {
+        "name": "ohos.permission.DETECT_GESTURE",
+        "reason": "$string:perm_detect_gesture_reason",
+        "usedScene": {
+          "abilities": [
+            "FloatingBallAbility"
+          ],
+          "when": "inuse"
+        }
+      },
+      {
         /*
          * 2026-12-16 电脑控制（CUA）：
          * CONTROL_DEVICE：辅助操作（输入注入），system_basic / manual_settings，API 26，仅 2in1；
@@ -451,6 +461,26 @@
          * 配合窗口侧 setWindowFocusable(false)，避免切换器出现一张没有画面的 PetAbility 卡片。
          */
         "excludeFromMissions": true,
+        "supportWindowMode": [
+          "floating"
+        ]
+      },
+      {
+        /*
+         * 应用自绘悬浮球（PC / 平板，2026-12-20）：透明子窗承载两行玻璃悬浮球，
+         * 支持智感握姿左右贴边与 API 26 沉浸光感；不进最近任务/切换器。
+         */
+        "name": "FloatingBallAbility",
+        "srcEntry": "./ets/entryability/FloatingBallAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:floating_transparent",
+        "launchType": "singleton",
+        "exported": false,
+        "excludeFromMissions": true,
+        "removeMissionAfterTerminate": true,
         "supportWindowMode": [
           "floating"
         ]

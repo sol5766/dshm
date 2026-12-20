@@ -59,7 +59,7 @@ const SELF = fileURLToPath(import.meta.url)
 
 // ── CLI ───────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const opt = { target: '', skipBuild: false, hap: '', hsp: '', buildMode: 'debug', bootWaitSec: 90 }
+  const opt = { target: '', skipBuild: false, hap: '', hsp: '', buildMode: 'debug', bootWaitSec: 90, module: '' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--help' || a === '-h') {
@@ -73,6 +73,8 @@ function parseArgs(argv) {
       opt.hap = argv[++i] ?? ''
     } else if (a === '--hsp') {
       opt.hsp = argv[++i] ?? ''
+    } else if (a === '--module') {
+      opt.module = argv[++i] ?? ''
     } else if (a === '--build-mode') {
       opt.buildMode = argv[++i] ?? 'debug'
     } else if (a === '--boot-wait-sec') {
@@ -87,6 +89,10 @@ function parseArgs(argv) {
     console.error(`--build-mode 只接受 debug|release，收到：${opt.buildMode}`)
     process.exit(2)
   }
+  if (opt.module !== '' && !['entry', 'tablet', 'phone'].includes(opt.module)) {
+    console.error(`--module 只接受 entry|tablet|phone，收到：${opt.module}`)
+    process.exit(2)
+  }
   if (!Number.isInteger(opt.bootWaitSec) || opt.bootWaitSec <= 0) {
     console.error(`--boot-wait-sec 需为正整数，收到：${opt.bootWaitSec}`)
     process.exit(2)
@@ -96,7 +102,7 @@ function parseArgs(argv) {
 
 function printUsage() {
   console.log('用法：node tools/update-device.mjs [--target <connectKey>] [--skip-build]')
-  console.log('                       [--hap <路径>] [--hsp <路径>] [--build-mode debug|release] [--boot-wait-sec <秒>]')
+  console.log('                       [--hap <路径>] [--hsp <路径>] [--module entry|tablet|phone] [--build-mode debug|release] [--boot-wait-sec <秒>]')
 }
 
 const OPT = parseArgs(process.argv.slice(2))
@@ -186,7 +192,9 @@ function shell(cmd) {
 }
 
 function selectModuleName(rawType) {
+  if (OPT.module.length > 0) return OPT.module
   if (/phone/.test(rawType)) return 'phone'
+  // 双形态平板 PC 模式/默认 2in1 侧载仍走 entry（含 CUA）；需要平板包显示时用 --module tablet。
   return 'entry'
 }
 

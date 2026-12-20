@@ -1166,6 +1166,9 @@ const DSHM_PLUGIN_PACKAGES = [
   // 电脑控制 CUA Agent 工具（2026-12-16）：computer_* 16 个结构化工具，仅 entry/2in1 注册。
   // 宿主侧见 dshm-computer-control.cjs；与 device_*（HDC 调试通道）分离，不互相替代。
   { name: '@deepseek-ai/dshm-computer-control-tools', dir: 'dshm-computer-control-tools' },
+  // 官方 Computer Use（ui-cua / @deepseek-ai/dsh-cua）的 OpenHarmony provider 适配层。
+  // 复用现有电脑控制桥（PNG 截屏 + 坐标输入），只在 entry / PC 形态启用。
+  { name: '@deepseek-ai/dshm-cua-ohos', dir: 'dshm-cua-ohos' },
   // 模型可见的浏览器自动化工具（2026-10-16，docs/173/174）：browser_* 工具 → 宿主进程内
   // 浏览器桥（/dshm-browser/*）；设备本机浏览器里的 DSHM Browser Bridge 扩展经
   // ws://127.0.0.1:19390 连入。扩展源码在 hostcore/browser-extension/。

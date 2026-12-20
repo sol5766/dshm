@@ -8966,6 +8966,36 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
    */
   installElfLaunchers(binDir, resRoot);
   /*
+   * 飞书 #136 / GH#19：插件用 child_process 直接 spawn PATH 上的 files/bin/node 时，
+   * 不再是上面的 shell wrapper（它已按 P0-2 换成 ELF nodecli），因此 wrapper 里导出
+   * 的 LD_LIBRARY_PATH / DSHM_NODE_LIBNODE 不再生效。nodecli 动态依赖 libc++_shared.so，
+   * 子进程拿不到库目录会在 --version 探测阶段直接失败，插件（billion-context）遂判定
+   * 没有可用 Node runtime。把库目录写进宿主进程环境，子进程自动继承。
+   */
+  try {
+    const libsDir = String(NATIVE_LIBS || '').trim();
+    if (libsDir.length > 0) {
+      const current = String(process.env.LD_LIBRARY_PATH || '');
+      const parts = current.split(path.delimiter).filter((item) => item.length > 0);
+      if (!parts.includes(libsDir)) {
+        parts.unshift(libsDir);
+        process.env.LD_LIBRARY_PATH = parts.join(path.delimiter);
+      }
+      if (!process.env.DSHM_NODE_LIBNODE) {
+        for (const ver of ['147', '137', '127']) {
+          const candidate = path.join(libsDir, 'libnode.so.' + ver);
+          if (fs.existsSync(candidate)) {
+            process.env.DSHM_NODE_LIBNODE = candidate;
+            break;
+          }
+        }
+      }
+      diag(`子进程 Node 库环境：LD_LIBRARY_PATH=${process.env.LD_LIBRARY_PATH || ''} DSHM_NODE_LIBNODE=${process.env.DSHM_NODE_LIBNODE || ''}`);
+    }
+  } catch (e) {
+    diag(`子进程 Node 库环境设置失败（忽略）：${String(e && e.message ? e.message : e)}`);
+  }
+  /*
    * Codex 子智能体 CODEX_HOME 启动期自愈（P0-2，docs/267）
    *
    * 【为什么需要第二次兜底】安装器打补丁时已补 mkdir（对**新装**生效）；但设备上

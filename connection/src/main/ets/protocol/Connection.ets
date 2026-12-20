@@ -380,7 +380,8 @@ export class Connection {
     if (this.mux === undefined) {
       const base: string = address === undefined ? '' : address.wsBaseUrl;
       const authority: string = address === undefined ? '' : address.authority;
-      const mux: RemoteMux = new RemoteMux(base, () => this.jar.headerFor(authority), this.surface);
+      const origin: string = address === undefined ? '' : address.origin;
+      const mux: RemoteMux = new RemoteMux(base, () => this.jar.headerFor(authority), this.surface, origin);
       /**
        * 底层（RemoteMux）判定物理连接失效时，把事实传上来。
        *
@@ -660,7 +661,7 @@ export class Connection {
   /** 探测端点可达性（用根路径 HEAD 语义的 GET，不消耗业务端点） */
   private async probeReachable(address: HostAddress): Promise<boolean> {
     const outcome: HttpOutcome =
-      await this.http.send(`${address.baseUrl}/`, address.authority, false, undefined, 8000, false);
+      await this.http.send(`${address.origin}/`, address.authority, false, undefined, 8000, false);
     return outcome.responded;
   }
 

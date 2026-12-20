@@ -1,0 +1,8772 @@
+/**
+ * 手机 / 折叠屏折叠态 · 鸿蒙原生移动界面（首期垂直线）。
+ *
+ * 与官方 DSH Web 界面是同一份 Host 连接与业务能力：
+ *   · 数据统一走 SessionHub（本机或经本机 /__dshm_remote 代理的远端主机）；
+ *   · 主机列表与切换走本机 Host 的 /dshm-hosts/api/*；
+ *   · 界面风格由 LocalPrefs 持久化，热切换不重启 Host。
+ *
+ * 首期覆盖：首页、会话列表、会话详情/输入区、待处理与运行中任务、我的（风格/主机/连接）。
+ */
+
+import { bundleManager, common, ConfigurationConstant } from '@kit.AbilityKit';
+import fs from '@ohos.file.fs';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
+import {
+  HdsNavigation,
+  HdsNavigationTitleMode,
+  HdsTabs,
+  HdsTabsController,
+  hdsMaterial,
+  ScrollEffectType,
+  BlurStrategy
+} from '@kit.UIDesignKit';
+import { getBoolean, getNumber, getString, parseTarget } from 'connection';
+import {
+  HubPhase,
+  NodeKind,
+  PendingKind,
+  PIAI_SETTINGS_NS,
+  baseURLPlaceholder,
+  buildRouteProfile,
+  checkApiKeyDraft,
+  checkBaseURL,
+  checkModels,
+  checkProtocol,
+  checkRoute,
+  deriveKeyRef,
+  makeItem,
+  parseSettingInput,
+  piAiRoutePath,
+  protocolLabel,
+  SettingsWriteOutcome,
+  permissionConfirmCopy,
+  permissionLabelOf,
+  permissionNeedsConfirm,
+  pluginSummary,
+  presetIsBundled,
+  projectGeneralGroups,
+  SessionHub,
+  SettingKind,
+  Speaker,
+  ToolState,
+  TrajectoryKind
+} from 'appstate';
+import type {
+  ActionNotice,
+  AgentPresetRow,
+  AttachOutcome,
+  CommandCandidate,
+  CredentialItem,
+  CredentialWriteResult,
+  FileNode,
+  FilePreview,
+  HubSnapshot,
+  HubSubscriber,
+  ModelOption,
+  PendingAttachment,
+  PendingChoice,
+  PendingItem,
+  PermissionOption,
+  SettingInputResult,
+  PiAiModelRow,
+  PiAiProviderView,
+  PluginItem,
+  QueuedItem,
+  SessionJob,
+  SettingChoice,
+  SettingGroup,
+  SettingItem,
+  SessionListItem,
+  SkillRow,
+  TrajectoryItem,
+  WorkspaceRow
+} from 'appstate';
+import {
+  KEY_ACTIVE_HOST_ID,
+  KEY_ACTIVE_HOST_NAME,
+  KEY_APP_FOREGROUND,
+  KEY_LOCAL_HOST_WORKSPACE,
+  KEY_NATIVE_DARK,
+  KEY_THEME_MODE,
+  BackgroundTransfer,
+  LocalPrefs,
+  applyThemeMode,
+  themeModeOf,
+  ThemeMode,
+  pickDocument,
+  pickFolder,
+  ReadAloud,
+  shareText,
+  PickOutcome,
+  immersiveMaterialSupported,
+  tintedMaterial,
+  UiStyle
+} from 'platform';
+import type { PickedFile, PickedFolder } from 'platform';
+import { MobileHostClient } from './MobileHostClient';
+import type { MobileHostInfo } from './MobileHostClient';
+
+const TAB_HOME: string = 'home';
+const TAB_SESSIONS: string = 'sessions';
+const TAB_TASKS: string = 'tasks';
+const TAB_ME: string = 'me';
+/** @Builder 参数不使用空串（ArkUI 对空串实参的行为不可靠）；选择本地时用该哨兵再归一为 '' */
+const LOCAL_HOST_ID: string = '__local__';
+
+/** 对话列表展示条目：把同一轮里被 Host 分成多段的助手输出收拢成一张卡 */
+interface ConversationEntry {
+  id: string;
+  /** 'user' | 'assistant' | 'item'（item = 目标/任务/子代理等独立后续条目） */
+  role: string;
+  at: number;
+  model: string;
+  body: string;
+  reasoning: string;
+  streaming: boolean;
+  tools: TrajectoryItem[];
+  errors: string;
+  item: TrajectoryItem;
+}
+
+let NATIVE_DARK: boolean = false;
+
+/**
+ * 原生界面主题色板：明亮/暗黑两套，由主题模式解析后的 NATIVE_DARK 实时取值。
+ * 暗黑模式使用纯黑 OLED 背景（#000000）+ 中性深灰表面，避免蓝灰/藏青色调。
+ */
+class Light {
+  static get BG(): string { return NATIVE_DARK ? '#000000' : '#F1F3F5'; }
+  static get SURFACE(): string { return NATIVE_DARK ? '#101012' : '#FFFFFF'; }
+  static get SURFACE_ALT(): string { return NATIVE_DARK ? '#1A1A1D' : '#F5F7FA'; }
+  static get ACCENT(): string { return NATIVE_DARK ? '#5B9BFF' : '#0A59F7'; }
+  static get ACCENT_DARK(): string { return NATIVE_DARK ? '#3F7DE0' : '#0847C9'; }
+  static get ACCENT_SOFT(): string { return NATIVE_DARK ? '#13243D' : '#E8F1FF'; }
+  static get ACCENT_SOFT_2(): string { return NATIVE_DARK ? '#0B1420' : '#F3F8FF'; }
+  static get TEXT(): string { return NATIVE_DARK ? '#F5F5F7' : '#182431'; }
+  static get TEXT_SECONDARY(): string { return NATIVE_DARK ? '#A8A8AE' : '#66707A'; }
+  static get TEXT_TERTIARY(): string { return NATIVE_DARK ? '#77777D' : '#99A0A8'; }
+  static get BORDER(): string { return NATIVE_DARK ? '#252528' : '#E5E8EB'; }
+  static get DIVIDER(): string { return NATIVE_DARK ? '#1C1C1F' : '#EEF0F3'; }
+  static get SUCCESS(): string { return NATIVE_DARK ? '#4CC38A' : '#3FAE5A'; }
+  static get SUCCESS_SOFT(): string { return NATIVE_DARK ? '#0F2B1C' : '#EAF7EE'; }
+  static get WARNING(): string { return NATIVE_DARK ? '#F6A04D' : '#ED6F21'; }
+  static get WARNING_SOFT(): string { return NATIVE_DARK ? '#2D2114' : '#FFF3E8'; }
+  static get WARNING_BORDER(): string { return NATIVE_DARK ? '#4A351F' : '#F6D7B8'; }
+  static get DANGER(): string { return NATIVE_DARK ? '#FF6B5E' : '#E84026'; }
+  static get DANGER_SOFT(): string { return NATIVE_DARK ? '#2F1513' : '#FDEEEC'; }
+  static get SHADOW(): string { return NATIVE_DARK ? '#66000000' : '#0A000000'; }
+  static get SHADOW_SOFT(): string { return NATIVE_DARK ? '#33000000' : '#05000000'; }
+  static get BACKDROP(): string { return NATIVE_DARK ? '#99000000' : '#40182431'; }
+  static get CARD(): string { return NATIVE_DARK ? '#E6101012' : '#F2FFFFFF'; }
+  static get CARD_BORDER(): string { return NATIVE_DARK ? '#26FFFFFF' : '#CCFFFFFF'; }
+  static get CARD_STRONG(): string { return NATIVE_DARK ? '#E6141417' : '#E6FFFFFF'; }
+  static get TOOLBAR_BG(): string { return NATIVE_DARK ? '#CC17171A' : '#B8FFFFFF'; }
+  static get TRACK_BG(): string { return NATIVE_DARK ? '#1E1E21' : '#E9EBEE'; }
+  static get HERO_INNER(): string { return NATIVE_DARK ? '#0A0A0B' : '#FFFFFF'; }
+  static get HERO_GLOW(): string { return NATIVE_DARK ? '#22FFFFFF' : '#66FFFFFF'; }
+  static get HERO_SHADOW(): string { return NATIVE_DARK ? '#66000000' : '#1A415A8A'; }
+  static get HERO_FLOAT_BG(): string { return NATIVE_DARK ? '#F2141416' : '#F7FFFFFF'; }
+  static get HERO_FLOAT_SHADOW(): string { return NATIVE_DARK ? '#44000000' : '#14000000'; }
+  static get SHADOW_CARD(): string { return NATIVE_DARK ? '#33000000' : '#12000000'; }
+  static get RING_1(): string { return NATIVE_DARK ? '#5B9BFF' : '#5B8CFF'; }
+  static get RING_2(): string { return NATIVE_DARK ? '#A78BFA' : '#9C7CFF'; }
+  static get RING_3(): string { return NATIVE_DARK ? '#FF9A76' : '#FFAE87'; }
+  static get RING_LINE(): string { return NATIVE_DARK ? '#2C2C30' : '#D9E4FF'; }
+  static get HERO_AURA_1(): string { return NATIVE_DARK ? '#14FFFFFF' : '#66DCE8FF'; }
+  static get HERO_AURA_2(): string { return NATIVE_DARK ? '#0DFFFFFF' : '#66EDE4FF'; }
+  static get HERO_AURA_3(): string { return NATIVE_DARK ? '#0AFFFFFF' : '#66FFE1D2'; }
+  static get GRAD_1(): string { return NATIVE_DARK ? '#000000' : '#F1ECFF'; }
+  static get GRAD_2(): string { return NATIVE_DARK ? '#000000' : '#F8F8FD'; }
+  static get GRAD_3(): string { return NATIVE_DARK ? '#000000' : '#F5F8FF'; }
+  static get GRAD_4(): string { return NATIVE_DARK ? '#000000' : '#FDF0EA'; }
+  static get CIRCLE_1(): string { return NATIVE_DARK ? '#00000000' : '#33B7A6FF'; }
+  static get CIRCLE_2(): string { return NATIVE_DARK ? '#00000000' : '#2EFFC7BA'; }
+  static get CIRCLE_3(): string { return NATIVE_DARK ? '#00000000' : '#2616B8F0'; }
+  static get CIRCLE_4(): string { return NATIVE_DARK ? '#00000000' : '#24A6D8FF'; }
+  static get CIRCLE_1_END(): string { return NATIVE_DARK ? '#00000000' : '#00B7A6FF'; }
+  static get CIRCLE_2_END(): string { return NATIVE_DARK ? '#00000000' : '#00FFC7BA'; }
+  static get CIRCLE_3_END(): string { return NATIVE_DARK ? '#00000000' : '#0016B8F0'; }
+  static get CIRCLE_4_END(): string { return NATIVE_DARK ? '#00000000' : '#00A6D8FF'; }
+  static get OVERLAY_1(): string { return NATIVE_DARK ? '#E6000000' : '#E6FFFFFF'; }
+  static get OVERLAY_2(): string { return NATIVE_DARK ? '#99000000' : '#99FFFFFF'; }
+  static get OVERLAY_3(): string { return NATIVE_DARK ? '#00000000' : '#00FFFFFF'; }
+}
+
+interface SessionGroup {
+  cwd: string;
+  label: string;
+  sessions: SessionListItem[];
+}
+
+interface FileTreeRow {
+  node: FileNode;
+  depth: number;
+}
+
+@Component
+export struct MobileShell {
+  /** 当前是否显示原生界面（由 WebApp 按界面风格传入）；隐藏时保留状态 */
+  @Prop @Watch('onActiveChanged') active: boolean = false;
+  /** 本机 Host 启动 URL（含 token；由 WebApp 透传，不落盘、不打印） */
+  @Prop @Watch('onLaunchUrlChanged') launchUrl: string = '';
+  @Prop hostBootError: string = '';
+  /** 应用外观是否深色（仅作占位，视觉主要用系统语义色） */
+  @Prop themeDark: boolean = false;
+  /** 底部系统避让高度（vp）；WebApp 已持有该读数，原生壳沿用同一安全区 */
+  @Prop bottomInset: number = 0;
+  /** 切换到另一套界面风格（由 WebApp 落盘并切换可见性） */
+  onSwitchStyle: (style: string) => void = (_style: string): void => {};
+  /** 通知宿主重新断言状态栏外观（明亮/暗黑主题切换后同步系统栏） */
+  onNeedLightChrome: () => void = (): void => {};
+  /** 打开宿主原生云同步/云备份面板 */
+  onOpenCloudSync: () => void = (): void => {};
+
+  @StorageProp(KEY_ACTIVE_HOST_ID) @Watch('onActiveHostStorageChanged') activeHostId: string = '';
+  @StorageProp(KEY_ACTIVE_HOST_NAME) activeHostName: string = '';
+  /** 本机 Host 沙箱默认工作区（EntryAbility 从 host-ready.json 发布） */
+  @StorageProp(KEY_LOCAL_HOST_WORKSPACE) localHostWorkspace: string = '';
+  @StorageProp(KEY_NATIVE_DARK) @Watch('onNativeDarkChanged') private nativeDark: boolean = false;
+  @StorageProp(KEY_THEME_MODE) private themeModeSetting: string = 'system';
+  @StorageProp(KEY_APP_FOREGROUND) @Watch('onAppForeground') private appForegroundTick: number = 0;
+  @StorageProp('dshBackTick') @Watch('onShellBackTick') private shellBackTick: number = 0;
+
+  @State private snap: HubSnapshot = SessionHub.shared().snapshot();
+  /** API 26 沉浸光感可用（不可用时回退到渐变/模糊兜底样式） */
+  @State private materialSupported: boolean = false;
+  @State @Watch('onChromeLayoutChanged') private tab: string = TAB_HOME;
+  @State @Watch('onChromeLayoutChanged') private detailOpen: boolean = false;
+  @State private draft: string = '';
+  @State private sending: boolean = false;
+  @State private notice: string = '';
+  @State private sessionGroups: SessionGroup[] = [];
+
+  @State private hosts: MobileHostInfo[] = [];
+  @State private localName: string = '本机';
+  @State private hostsLoading: boolean = false;
+  @State private hostsError: string = '';
+  @State private hostsChecking: boolean = false;
+  @State private hostPickerOpen: boolean = false;
+  @State private connectBusy: boolean = false;
+
+  /** 功能 Sheet：'' | model | permission | commands | files */
+  @State private sheet: string = '';
+  @State private currentModelProvider: string = '';
+  @State private currentModelId: string = '';
+  @State private currentModelName: string = '';
+  @State private currentModelEffort: string = '';
+  @State private modelPickProvider: string = '';
+  @State private modelPickModel: string = '';
+  @State private modelPickName: string = '';
+  @State private modelPickEfforts: string[] = [];
+  @State private modelPickEffort: string = '';
+  @State private attachBusy: boolean = false;
+  @State private modelTarget: string = 'session';
+  @State private settingsTab: string = 'models';
+  @State private credentialEditing: string = '';
+  @State private credentialDraft: string = '';
+  @State private credentialBusy: boolean = false;
+  @State private credentialNote: string = '';
+  /** 当前选择的工作空间（空 = 使用 Host 默认工作区） */
+  @State private selectedWorkspaceId: string = '';
+  @State private selectedWorkspacePath: string = '';
+  @State private workspacePicking: boolean = false;
+  @State private workspaceNote: string = '';
+  /** 权限面板：default（新会话默认）| session（当前会话） */
+  @State private permissionTarget: string = 'default';
+  @State private permissionPending: string = '';
+  @State private permissionAck: boolean = false;
+  @State private permissionNote: string = '';
+  @State private permissionBusy: boolean = false;
+  /** 通用设置 / 预设 / 诊断交互态 */
+  @State private settingsNote: string = '';
+  @State private settingEditKey: string = '';
+  @State private settingEditDraft: string = '';
+  @State private settingBusy: boolean = false;
+  @State private presetFromId: string = '';
+  @State private presetCopyId: string = '';
+  @State private presetCopyName: string = '';
+  @State private presetViewId: string = '';
+  @State private presetViewText: string = '';
+  @State private diagnosticsNote: string = '';
+  @State private meScrolled: boolean = false;
+  @State private homeScrolled: boolean = false;
+  @State private sessionsScrolled: boolean = false;
+  @State private tasksScrolled: boolean = false;
+  /** 新增主机（扫码/配对码） */
+  @State private pairingUri: string = '';
+  @State private pairingToken: string = '';
+  @State private pairingNote: string = '';
+  @State private pairingBusy: boolean = false;
+  @State private scanning: boolean = false;
+  @State private ossCode: string = '';
+  @State private pairIncludeToken: boolean = true;
+  @State private hostPairRunning: boolean = false;
+  @State private hostPairUri: string = '';
+  @State private hostPairCode: string = '';
+  @State private hostPairExpires: number = 0;
+  private pairPollTimer: number = -1;
+  private floatingPollTimer: number = -1;
+  /** 设备控制（无线调试） */
+  @State private devicePort: string = '';
+  @State private deviceAuthorized: boolean = false;
+  @State private deviceAutoReconnect: boolean = false;
+  @State private deviceNote: string = '';
+  @State private deviceBusy: boolean = false;
+  @State private deviceDiscovering: boolean = false;
+  /** 鸿蒙特性（悬浮球/隐私/云同步/后台继续任务） */
+  @State private backgroundTransferEnabled: boolean = true;
+  @State private floatingEnabled: boolean = false;
+  @State private floatingPrivacy: boolean = false;
+  @State private floatingOpacity: number = 100;
+  @State private floatingBg: string = '#1769df';
+  @State private floatingFg: string = '#ffffff';
+  @State private floatingTitle: string = '';
+  @State private floatingContent: string = '';
+  @State private floatingSessionTitle: string = '';
+  @State private floatingPhase: string = 'idle';
+  @State private floatingRunning: number = 0;
+  @State private floatingWaiting: number = 0;
+  @State private floatingNote: string = '';
+  @State private floatingBusy: boolean = false;
+  /** 新增模型提供方 */
+  @State private addModelRoute: string = '';
+  @State private addModelName: string = '';
+  @State private addModelBaseUrl: string = '';
+  @State private addModelApi: string = '';
+  @State private addModelId: string = '';
+  @State private addModelDisplay: string = '';
+  @State private addModelKey: string = '';
+  @State private addModelNote: string = '';
+  @State private addModelBusy: boolean = false;
+  @State private newModelProvider: string = '';
+  @State private newModelId: string = '';
+  @State private newModelName: string = '';
+  @State private newModelEffort: string = '';
+  @State private creatingSession: boolean = false;
+  @State private sessionQuery: string = '';
+  @State private showArchived: boolean = false;
+  @State private openedGroupCwd: string = '';
+  @State private openedGroupArchived: boolean = false;
+  @State private archivedGroups: SessionGroup[] = [];
+
+  @State private appVersion: string = '';
+  /** 正在朗读的助手卡 entry id（空 = 未朗读） */
+  @State private readingEntryId: string = '';
+
+  private hub: SessionHub = SessionHub.shared();
+  private hostClient: MobileHostClient = new MobileHostClient();
+  private prefs: LocalPrefs = new LocalPrefs();
+  private listener: HubSubscriber = (snapshot: HubSnapshot): void => {
+    this.applySnapshot(snapshot);
+  };
+  private connectedKey: string = '';
+  private cachedLocalWorkspace: string = '';
+  private cachedLocalWorkspaceRead: boolean = false;
+  private switching: boolean = false;
+  private connectGeneration: number = 0;
+  private lastSelectedSession: string = '';
+  private hdsStack: NavPathStack = new NavPathStack();
+  private hdsTabs: HdsTabsController = new HdsTabsController();
+  private homeScroller: Scroller = new Scroller();
+  private sessionsScroller: Scroller = new Scroller();
+  private tasksScroller: Scroller = new Scroller();
+  private meScroller: Scroller = new Scroller();
+  private detailScroller: Scroller = new Scroller();
+  private detailScrollKey: string = '';
+  private readAloud: ReadAloud = new ReadAloud();
+  private readTimer: number = -1;
+  private taskPollTimer: number = -1;
+  @State private featureSheetVisible: boolean = false;
+
+  aboutToAppear(): void {
+    NATIVE_DARK = this.nativeDark;
+    this.materialSupported = immersiveMaterialSupported();
+    BackgroundTransfer.init();
+    this.backgroundTransferEnabled = BackgroundTransfer.enabled();
+    this.hub.subscribe(this.listener);
+    this.applySnapshot(this.hub.snapshot());
+    this.startTaskPoll();
+    this.prefs.attach(getContext(this) as common.UIAbilityContext).then(async () => {
+      // 预加载界面风格/主机偏好（EntryAbility 已发布初始值；这里只确保本地偏好库已打开）
+    }).catch((_err: Object) => {});
+    try {
+      const info: bundleManager.BundleInfo =
+        bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      this.appVersion = info.versionName;
+    } catch (e) {
+      this.appVersion = '';
+    }
+    if (this.launchUrl.length > 0) {
+      this.onLaunchUrlChanged();
+    }
+    if (this.active) {
+      this.startOrRefresh(false);
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.hub.unsubscribe(this.listener);
+    if (this.taskPollTimer >= 0) {
+      clearInterval(this.taskPollTimer);
+      this.taskPollTimer = -1;
+    }
+    this.stopReadAloud();
+    try {
+      this.readAloud.release();
+    } catch (e) { /* 已释放 */ }
+  }
+
+  /** 任务页轮询：事件流可能漏掉状态变化，这里确保运行中会话/子智能体实时刷新。 */
+  private startTaskPoll(): void {
+    if (this.taskPollTimer >= 0) {
+      return;
+    }
+    this.taskPollTimer = setInterval((): void => {
+      if (!this.active) {
+        return;
+      }
+      if (this.tab === TAB_TASKS && !this.detailOpen) {
+        this.hub.refreshSessions().catch((_err: Object): void => {});
+      }
+    }, 2000);
+  }
+
+  private onShellBackTick(): void {
+    if (!this.active) {
+      return;
+    }
+    if (this.sheet.length > 0 || this.featureSheetVisible || this.hostPickerOpen) {
+      this.hostPickerOpen = false;
+      this.closeSheet();
+      return;
+    }
+    if (this.detailOpen) {
+      this.closeDetail();
+      return;
+    }
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      ctx.moveAbilityToBackground().then((): void => {}).catch((_err: Object): void => {});
+    } catch (e) { /* 最小化失败则保持前台 */ }
+  }
+
+  private closeDetail(): void {
+    this.stopReadAloud();
+    this.detailOpen = false;
+    this.notice = '';
+  }
+
+  private onNativeDarkChanged(): void {
+    NATIVE_DARK = this.nativeDark;
+    this.onNeedLightChrome();
+  }
+
+  /** 回到前台补拉当前会话历史与运行态：后台期间模型/工具结果可能已结束但事件流未送达。 */
+  private onAppForeground(): void {
+    if (!this.active || this.launchUrl.length === 0) {
+      return;
+    }
+    this.hub.resumeAfterForeground().then((): void => {
+      if (this.detailOpen) {
+        this.detailScrollKey = '';
+        this.scrollConversationToBottom();
+      }
+    }).catch((_err: Object) => {});
+  }
+
+  /** 设置原生界面主题：跟随系统 / 浅色 / 深色 */
+  private setNativeTheme(mode: string): void {
+    const next: ThemeMode = themeModeOf(mode);
+    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    this.prefs.saveThemeMode(next).catch((_err: Object) => {});
+    applyThemeMode(ctx, next);
+    AppStorage.setOrCreate<string>(KEY_THEME_MODE, next as string);
+    let dark: boolean = next === ThemeMode.DARK;
+    if (next === ThemeMode.SYSTEM) {
+      try {
+        dark = ctx.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+      } catch (e) {
+        dark = false;
+      }
+    }
+    AppStorage.setOrCreate<boolean>(KEY_NATIVE_DARK, dark);
+    setTimeout(() => {
+      try {
+        const saved: string = AppStorage.get<string>(KEY_THEME_MODE) ?? (ThemeMode.SYSTEM as string);
+        if (saved === (next as string) && next === ThemeMode.SYSTEM) {
+          const d: boolean = ctx.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+          AppStorage.setOrCreate<boolean>(KEY_NATIVE_DARK, d);
+        }
+      } catch (e) {
+        // 忽略配置读取失败
+      }
+      this.onNeedLightChrome();
+    }, 160);
+  }
+
+  private clockLabel(ms: number): string {
+    if (ms <= 0) {
+      return '';
+    }
+    const d: Date = new Date(ms);
+    const hh: string = d.getHours() < 10 ? `0${d.getHours()}` : `${d.getHours()}`;
+    const mm: string = d.getMinutes() < 10 ? `0${d.getMinutes()}` : `${d.getMinutes()}`;
+    return `${hh}:${mm}`;
+  }
+
+  // ───────────────────────── 功能面板：模型 / 插件 / 会话模式 / 主机 / 设备 / 鸿蒙特性 ─────────────────────────
+
+  private openModelsSheet(): void {
+    this.settingsNote = '';
+    this.notice = '';
+    this.hub.refreshSettings().catch((_err: Object) => {});
+    this.hub.loadStaticFacts().catch((_err: Object) => {});
+    this.showSheet('modelsettings');
+  }
+
+  private openPluginsSheet(): void {
+    this.notice = '';
+    this.hub.loadStaticFacts().catch((_err: Object) => {});
+    this.showSheet('plugins');
+  }
+
+  private openAddModelSheet(): void {
+    this.addModelRoute = '';
+    this.addModelName = '';
+    this.addModelBaseUrl = '';
+    this.addModelApi = this.snap.piAiProtocols.length > 0 ? this.snap.piAiProtocols[0] : '';
+    this.addModelId = '';
+    this.addModelDisplay = '';
+    this.addModelKey = '';
+    this.addModelNote = '';
+    this.addModelBusy = false;
+    this.hub.refreshSettings().catch((_err: Object) => {});
+    this.showSheet('addmodel');
+  }
+
+  private async submitAddModel(): Promise<void> {
+    if (this.addModelBusy) {
+      return;
+    }
+    const route: string = this.addModelRoute.trim();
+    const taken: string[] = [];
+    for (let i = 0; i < this.snap.piAiProviders.length; i++) {
+      taken.push(this.snap.piAiProviders[i].route);
+    }
+    let check = checkRoute(route, taken);
+    if (!check.ok) {
+      this.addModelNote = check.message;
+      return;
+    }
+    check = checkBaseURL(this.addModelBaseUrl);
+    if (!check.ok) {
+      this.addModelNote = check.message;
+      return;
+    }
+    check = checkProtocol(this.addModelApi, this.snap.piAiProtocols);
+    if (!check.ok) {
+      this.addModelNote = check.message;
+      return;
+    }
+    const modelId: string = this.addModelId.trim();
+    const models: PiAiModelRow[] = [{
+      id: modelId,
+      name: this.addModelDisplay.trim(),
+      contextWindow: 0,
+      maxTokens: 0
+    }];
+    check = checkModels(models);
+    if (!check.ok) {
+      this.addModelNote = check.message;
+      return;
+    }
+    check = checkApiKeyDraft(this.addModelKey);
+    if (!check.ok) {
+      this.addModelNote = check.message;
+      return;
+    }
+    const storesKey: boolean = this.addModelKey.trim().length > 0;
+    const keyRef: string = deriveKeyRef(route);
+    const view: PiAiProviderView = {
+      route: route,
+      displayName: this.addModelName.trim(),
+      baseURL: this.addModelBaseUrl.trim(),
+      api: this.addModelApi,
+      apiKeyEnv: storesKey ? keyRef : '',
+      models: models
+    };
+    const profile: Record<string, Object> = buildRouteProfile(view, storesKey, keyRef);
+    this.addModelBusy = true;
+    this.addModelNote = '正在保存模型提供方…';
+    try {
+      const res = await this.hub.writeSettingPath(PIAI_SETTINGS_NS, piAiRoutePath(route), profile as Object);
+      if (res.outcome !== SettingsWriteOutcome.OK) {
+        this.addModelNote = res.message;
+        return;
+      }
+      if (storesKey) {
+        const stored: CredentialWriteResult = await this.hub.setCredential(keyRef, this.addModelKey.trim());
+        if (!stored.ok) {
+          this.addModelNote = `提供方已保存，但密钥未写入：${stored.message}`;
+          return;
+        }
+      }
+      this.settingsNote = `已添加模型提供方「${route}」${storesKey ? '，密钥已写入' : ''}。`;
+      this.notice = this.settingsNote;
+      this.hub.refreshSettings().catch((_err: Object) => {});
+      this.hub.loadStaticFacts().catch((_err: Object) => {});
+      this.openModelsSheet();
+      this.settingsNote = this.notice;
+    } catch (e) {
+      this.addModelNote = `保存失败：${(e as Error).message}`;
+    } finally {
+      this.addModelBusy = false;
+    }
+  }
+
+  private openPairingSheet(): void {
+    this.pairingUri = '';
+    this.pairingToken = '';
+    this.pairingNote = '';
+    this.ossCode = '';
+    this.pairingBusy = false;
+    this.scanning = false;
+    this.stopOssPairPoll();
+    this.showSheet('pairing');
+    this.hostClient.hostPairState().then((res): void => {
+      if (res.ok && res.body !== undefined) {
+        this.applyHostPairSnapshot(res.body);
+      }
+    }).catch((_err: Object) => {});
+  }
+
+  private async scanPairing(): Promise<void> {
+    if (this.scanning || this.pairingBusy) {
+      return;
+    }
+    this.scanning = true;
+    this.pairingNote = '正在打开扫码…';
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const result = await scanBarcode.startScanForResult(ctx, { scanTypes: [scanCore.ScanType.QR_CODE] });
+      const text: string = result !== undefined && result !== null && typeof result.originalValue === 'string'
+        ? result.originalValue : '';
+      this.scanning = false;
+      if (text.length === 0) {
+        this.pairingNote = '已取消扫码';
+        if (this.sheet !== 'pairing') {
+          this.showSheet('pairing');
+        }
+        return;
+      }
+      await this.handlePairingText(text);
+    } catch (e) {
+      this.scanning = false;
+      this.pairingNote = '扫码失败或已取消';
+    }
+    if (this.sheet !== 'pairing') {
+      this.showSheet('pairing');
+    }
+  }
+
+  private async handlePairingText(text: string): Promise<void> {
+    const value: string = text.trim();
+    if (value.length === 0) {
+      this.pairingNote = '请扫码或粘贴配对链接';
+      return;
+    }
+    this.pairingBusy = true;
+    this.ossCode = '';
+    this.pairingNote = '正在配对…';
+    try {
+      if (value.startsWith('dshkit:')) {
+        const res = await this.hostClient.connectRemote(value, this.pairingToken.trim());
+        if (res.ok) {
+          this.pairingNote = '配对成功，远程主机已加入主机列表。';
+          this.pairingUri = '';
+          this.pairingToken = '';
+          await this.loadHosts();
+        } else {
+          this.pairingNote = `连接失败：${res.error}`;
+        }
+        return;
+      }
+      if (/^https?:\/\//i.test(value)) {
+        const res = await this.hostClient.ossPairStart(value);
+        if (res.ok && res.body !== undefined) {
+          const code: string = getString(res.body, 'verificationCode') ?? '';
+          this.ossCode = code;
+          this.pairingUri = '';
+          this.pairingNote = code.length > 0
+            ? `已读取配对码，请把 8 位验证码 ${code} 告诉对方，并在对方设备上确认绑定。`
+            : '配对请求已发送，等待对方确认…';
+          this.startOssPairPoll();
+        } else {
+          this.pairingNote = `配对失败：${res.error}`;
+        }
+        return;
+      }
+      this.pairingNote = '无法识别的内容：请扫描 DSHM 或 Remote 配对二维码';
+    } catch (e) {
+      this.pairingNote = `配对失败：${(e as Error).message}`;
+    } finally {
+      this.pairingBusy = false;
+    }
+  }
+
+  private stopOssPairPoll(): void {
+    if (this.pairPollTimer !== -1) {
+      clearInterval(this.pairPollTimer);
+      this.pairPollTimer = -1;
+    }
+  }
+
+  private startOssPairPoll(): void {
+    this.stopOssPairPoll();
+    this.pairPollTimer = setInterval((): void => {
+      this.hostClient.ossPairStatus().then((res): void => {
+        if (!res.ok || res.body === undefined) {
+          return;
+        }
+        const state: string = getString(res.body, 'state') ?? '';
+        if (state === 'completed') {
+          this.stopOssPairPoll();
+          this.ossCode = '';
+          this.pairingNote = '配对完成，远程主机已加入主机列表。';
+          this.loadHosts().catch((_err: Object) => {});
+        } else if (state === 'failed' || state === 'expired' || state === 'cancelled') {
+          this.stopOssPairPoll();
+          const reason: string = getString(res.body, 'failureReason') ?? '';
+          this.pairingNote = `配对结束：${state}${reason.length > 0 ? '（' + reason + '）' : ''}`;
+        }
+      }).catch((_err: Object) => {});
+    }, 2200);
+  }
+
+  private applyHostPairSnapshot(body: Record<string, Object>): void {
+    this.hostPairRunning = getBoolean(body, 'running') === true;
+    this.hostPairUri = getString(body, 'uri') ?? '';
+    this.hostPairCode = getString(body, 'manualCode') ?? '';
+    this.hostPairExpires = getNumber(body, 'expiresAt') ?? 0;
+    if (!this.hostPairRunning) {
+      this.hostPairUri = '';
+      this.hostPairCode = '';
+      this.hostPairExpires = 0;
+    }
+  }
+
+  private async generateHostPairing(): Promise<void> {
+    if (this.pairingBusy) {
+      return;
+    }
+    this.pairingBusy = true;
+    this.pairingNote = '正在生成配对码…';
+    try {
+      const res = await this.hostClient.hostPair(this.pairIncludeToken);
+      if (res.ok && res.body !== undefined) {
+        this.applyHostPairSnapshot(res.body);
+        this.pairingNote = this.hostPairCode.length > 0
+          ? '配对码已生成，5 分钟内有效。'
+          : '已开启被连接，可直接用其他设备扫码配对。';
+      } else {
+        this.pairingNote = `生成配对码失败：${res.error}`;
+      }
+    } catch (e) {
+      this.pairingNote = `生成配对码失败：${(e as Error).message}`;
+    } finally {
+      this.pairingBusy = false;
+    }
+  }
+
+  private async stopHostPairing(): Promise<void> {
+    if (this.pairingBusy) {
+      return;
+    }
+    this.pairingBusy = true;
+    try {
+      const res = await this.hostClient.hostStop();
+      if (res.ok) {
+        this.hostPairRunning = false;
+        this.hostPairUri = '';
+        this.hostPairCode = '';
+        this.hostPairExpires = 0;
+        this.pairingNote = '已停止被连接。';
+      } else {
+        this.pairingNote = `停止失败：${res.error}`;
+      }
+    } finally {
+      this.pairingBusy = false;
+    }
+  }
+
+  private openDeviceControlSheet(): void {
+    this.deviceNote = '';
+    this.deviceBusy = false;
+    this.showSheet('devicecontrol');
+    this.refreshDeviceControl().catch((_err: Object) => {});
+  }
+
+  private async refreshDeviceControl(): Promise<void> {
+    const res = await this.hostClient.deviceControlState();
+    if (res.ok && res.body !== undefined) {
+      this.applyDeviceControlState(res.body);
+    } else {
+      this.deviceNote = `读取设备控制状态失败：${res.error}`;
+    }
+  }
+
+  private applyDeviceControlState(body: Record<string, Object>): void {
+    this.deviceAuthorized = getBoolean(body, 'authenticated') === true;
+    this.deviceAutoReconnect = getBoolean(body, 'autoReconnect') === true;
+    const draftPort: number = getNumber(body, 'draftPort') ?? 0;
+    const savedPort: number = getNumber(body, 'port') ?? 0;
+    if (this.devicePort.length === 0) {
+      const port: number = draftPort > 0 ? draftPort : savedPort;
+      if (port > 0) {
+        this.devicePort = String(port);
+      }
+    }
+  }
+
+  private async discoverDevicePort(): Promise<void> {
+    if (this.deviceDiscovering) {
+      return;
+    }
+    this.deviceDiscovering = true;
+    this.deviceNote = '正在查找本机无线调试端口…';
+    try {
+      const res = await this.hostClient.deviceDiscover();
+      if (res.body !== undefined) {
+        const port: number = getNumber(res.body, 'port') ?? 0;
+        if (port > 0) {
+          this.devicePort = String(port);
+          this.deviceNote = `已发现无线调试端口 ${port}，请点“授权连接”。`;
+        } else {
+          const reason: string = getString(res.body, 'error') ?? '';
+          this.deviceNote = reason.length > 0 ? `未找到端口：${reason}` : '未找到无线调试端口，请确认已开启无线调试后手动输入。';
+        }
+      } else {
+        this.deviceNote = `查找端口失败：${res.error}`;
+      }
+    } catch (e) {
+      this.deviceNote = `查找端口失败：${(e as Error).message}`;
+    } finally {
+      this.deviceDiscovering = false;
+    }
+  }
+
+  private async authorizeDevice(): Promise<void> {
+    if (this.deviceBusy) {
+      return;
+    }
+    const port: number = Number(this.devicePort.trim());
+    if (!this.devicePort.trim().match(/^[0-9]{1,5}$/) || port < 1 || port > 65535) {
+      this.deviceNote = '请输入手机「无线调试」页面显示的端口';
+      return;
+    }
+    this.deviceBusy = true;
+    this.deviceNote = '正在请求系统 HDC 授权认证…';
+    try {
+      const res = await this.hostClient.deviceAuthorize(port);
+      if (res.ok) {
+        this.deviceAuthorized = true;
+        this.deviceNote = 'HDC 授权认证成功，本机无线调试已连接。';
+      } else {
+        const reason: string = res.body !== undefined ? (getString(res.body, 'error') ?? '') : '';
+        this.deviceNote = `授权失败：${reason.length > 0 ? reason : res.error}`;
+      }
+    } catch (e) {
+      this.deviceNote = `授权失败：${(e as Error).message}`;
+    } finally {
+      this.deviceBusy = false;
+    }
+  }
+
+  private async saveDeviceAutoReconnect(value: boolean): Promise<void> {
+    this.deviceAutoReconnect = value;
+    const body: Record<string, Object> = { 'autoReconnect': value };
+    const res = await this.hostClient.deviceControlSave(body);
+    if (!res.ok) {
+      this.deviceAutoReconnect = !value;
+      this.deviceNote = `保存设置失败：${res.error}`;
+    } else {
+      this.deviceNote = value ? '已开启自动重连。' : '已关闭自动重连。';
+    }
+  }
+
+  private openHarmonySheet(): void {
+    this.floatingNote = '';
+    this.showSheet('harmony');
+    this.refreshFloating().catch((_err: Object) => {});
+    if (this.floatingPollTimer >= 0) {
+      clearInterval(this.floatingPollTimer);
+    }
+    this.floatingPollTimer = setInterval((): void => {
+      if (this.sheet === 'harmony') {
+        this.refreshFloating().catch((_err: Object) => {});
+      }
+    }, 3000);
+  }
+
+  private applyFloatingState(body: Record<string, Object>): void {
+    // POST /dshm-floating/api/settings 只回 settings 字段，不包含运行态；
+    // 若整包覆盖会把正在运行的 title/running/waiting/state 清空，故按字段存在性局部更新。
+    const enabled: boolean | undefined = getBoolean(body, 'enabled');
+    if (enabled !== undefined) {
+      this.floatingEnabled = enabled;
+    }
+    const phase: string | undefined = getString(body, 'state');
+    if (phase !== undefined && phase.length > 0) {
+      this.floatingPhase = phase;
+    }
+    const running: number | undefined = getNumber(body, 'running');
+    if (running !== undefined) {
+      this.floatingRunning = running;
+    }
+    const waiting: number | undefined = getNumber(body, 'waiting');
+    if (waiting !== undefined) {
+      this.floatingWaiting = waiting;
+    }
+    const title: string | undefined = getString(body, 'title');
+    if (title !== undefined) {
+      this.floatingTitle = title;
+    }
+    const sessionTitle: string | undefined = getString(body, 'sessionTitle');
+    if (sessionTitle !== undefined) {
+      this.floatingSessionTitle = sessionTitle;
+    }
+    const content: string | undefined = getString(body, 'content');
+    if (content !== undefined) {
+      this.floatingContent = content;
+    }
+    const bg: string = getString(body, 'bgColor') ?? '';
+    if (/^#[0-9a-fA-F]{6}$/.test(bg)) {
+      this.floatingBg = bg;
+    }
+    const fg: string = getString(body, 'fgColor') ?? '';
+    if (/^#[0-9a-fA-F]{6}$/.test(fg)) {
+      this.floatingFg = fg;
+    }
+    const opacity: number = getNumber(body, 'opacity') ?? -1;
+    if (opacity >= 10 && opacity <= 100) {
+      this.floatingOpacity = opacity;
+    }
+    const privacy: boolean | undefined = getBoolean(body, 'privacy');
+    if (privacy !== undefined) {
+      this.floatingPrivacy = privacy;
+    }
+  }
+
+  private async refreshFloating(): Promise<void> {
+    const res = await this.hostClient.floatingStatus();
+    if (res.ok && res.body !== undefined) {
+      this.applyFloatingState(res.body);
+    } else {
+      this.floatingNote = `读取悬浮球状态失败：${res.error}`;
+    }
+  }
+
+  private async saveFloating(body: Record<string, Object>): Promise<void> {
+    if (this.floatingBusy) {
+      return;
+    }
+    this.floatingBusy = true;
+    this.floatingNote = '';
+    try {
+      const res = await this.hostClient.floatingSave(body);
+      if (res.ok && res.body !== undefined) {
+        this.applyFloatingState(res.body);
+      } else {
+        this.floatingNote = `保存失败：${res.error}`;
+      }
+    } catch (e) {
+      this.floatingNote = `保存失败：${(e as Error).message}`;
+    } finally {
+      this.floatingBusy = false;
+    }
+  }
+
+  private openNativeCloudSync(): void {
+    this.closeSheet();
+    setTimeout(() => {
+      this.onOpenCloudSync();
+    }, 120);
+  }
+
+  private onActiveChanged(): void {
+    if (!this.active) {
+      this.stopReadAloud();
+      return;
+    }
+    if (this.active) {
+      if (this.launchUrl.length > 0) {
+        this.hostClient.configure(this.launchUrl);
+        this.loadHosts();
+      }
+      this.startOrRefresh(false);
+    }
+  }
+
+  /**
+   * HDS 在页签切换 / 进出详情后会按系统外观重写状态栏图标（系统深色时变白）；
+   * 等本帧 HDS 布局完成后再让宿主把明亮状态栏（深色图标）补回来。
+   */
+  private onChromeLayoutChanged(): void {
+    setTimeout(() => {
+      this.onNeedLightChrome();
+    }, 120);
+    setTimeout(() => {
+      this.onNeedLightChrome();
+    }, 450);
+  }
+
+  private onLaunchUrlChanged(): void {
+    this.cachedLocalWorkspaceRead = false;
+    if (this.launchUrl.length === 0) {
+      return;
+    }
+    this.hostClient.configure(this.launchUrl);
+    this.loadHosts();
+    if (this.active) {
+      this.startOrRefresh(false);
+    }
+  }
+
+  private onActiveHostStorageChanged(): void {
+    if (!this.active) {
+      // 非激活期间主机变了：下次显示时按新主机重连
+      this.connectedKey = '';
+      return;
+    }
+    this.startOrRefresh(false);
+  }
+
+  private applySnapshot(snapshot: HubSnapshot): void {
+    const selectionChanged: boolean = snapshot.selectedSessionId !== this.lastSelectedSession;
+    this.snap = snapshot;
+    this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
+    if (selectionChanged) {
+      this.lastSelectedSession = snapshot.selectedSessionId;
+      this.syncDefaultModel(snapshot);
+    } else if (this.currentModelId.length === 0 && snapshot.defaultSelection !== undefined) {
+      this.syncDefaultModel(snapshot);
+    }
+    if (this.detailOpen) {
+      const key: string = `${snapshot.selectedSessionId}:${snapshot.trajectory.length}`;
+      if (key !== this.detailScrollKey) {
+        this.detailScrollKey = key;
+        this.scrollConversationToBottom();
+      }
+    }
+  }
+
+  /** 打开会话与收到新消息时滚动到最新一条（历史记录从旧到新，打开即见当前进度）。 */
+  private scrollConversationToBottom(): void {
+    setTimeout((): void => {
+      if (!this.detailOpen) {
+        return;
+      }
+      const total: number = this.conversationEntries().length + this.pendingForSelected().length;
+      if (total <= 0) {
+        return;
+      }
+      try {
+        this.detailScroller.scrollToIndex(total - 1, false, ScrollAlign.END);
+      } catch (e) { /* 列表尚未挂载时忽略，下一次快照会再试 */ }
+    }, 160);
+  }
+
+  private syncDefaultModel(snapshot: HubSnapshot): void {
+    const def = snapshot.defaultSelection;
+    if (def === undefined || def.modelId.length === 0) {
+      return;
+    }
+    this.currentModelProvider = def.provider;
+    this.currentModelId = def.modelId;
+    this.currentModelEffort = def.effort;
+    let name: string = def.modelId;
+    for (let i = 0; i < snapshot.models.length; i++) {
+      const m: ModelOption = snapshot.models[i];
+      if (m.provider === def.provider && m.modelId === def.modelId) {
+        name = m.modelName.length > 0 ? m.modelName : m.modelId;
+        break;
+      }
+    }
+    this.currentModelName = name;
+  }
+
+  private isSubagentSession(item: SessionListItem): boolean {
+    return item.origin === 'subagent' || item.parentSessionId.length > 0;
+  }
+
+  private pathKey(path: string): string {
+    let out: string = path;
+    while (out.length > 1 && (out.charAt(out.length - 1) === '/' || out.charAt(out.length - 1) === '\\')) {
+      out = out.substring(0, out.length - 1);
+    }
+    return out;
+  }
+
+  private workspaceTitleFor(path: string): string {
+    const tail: string = this.workspaceTail(path);
+    return tail.length > 0 ? tail : (path.length > 0 ? path : '未分组工作区');
+  }
+
+  private findOrCreateGroup(groups: SessionGroup[], cwd: string, title: string): SessionGroup {
+    const key: string = this.pathKey(cwd);
+    for (let i = 0; i < groups.length; i++) {
+      if (this.pathKey(groups[i].cwd) === key) {
+        return groups[i];
+      }
+    }
+    const created: SessionGroup = {
+      cwd: cwd,
+      label: title.length > 0 ? title : this.workspaceTitleFor(cwd),
+      sessions: []
+    };
+    groups.push(created);
+    return created;
+  }
+
+  private rebuildGroups(sessions: SessionListItem[], archivedIds: string[]): void {
+    const activeGroups: SessionGroup[] = [];
+    const archivedGroups: SessionGroup[] = [];
+    const query: string = this.sessionQuery.trim().toLowerCase();
+    // 原生工作区注册表锚定分组：每个工作区目录一组，空工作区也如实显示 0 个会话
+    if (query.length === 0) {
+      for (let i = 0; i < this.snap.workspaceRows.length; i++) {
+        const row: WorkspaceRow = this.snap.workspaceRows[i];
+        const existingKey: string = this.pathKey(row.path);
+        let exists: boolean = false;
+        for (let j = 0; j < activeGroups.length; j++) {
+          if (this.pathKey(activeGroups[j].cwd) === existingKey) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          activeGroups.push({
+            cwd: row.path,
+            label: row.title.length > 0 ? row.title : this.workspaceTitleFor(row.path),
+            sessions: []
+          });
+        }
+      }
+    }
+    for (let i = 0; i < sessions.length; i++) {
+      const item: SessionListItem = sessions[i];
+      // 子智能体会话归任务页，不作为工作区普通会话重复显示
+      if (this.isSubagentSession(item)) {
+        continue;
+      }
+      const isArchived: boolean = archivedIds.indexOf(item.id) >= 0;
+      if (query.length > 0) {
+        const haystack: string = `${this.sessionTitle(item)} ${item.cwd}`.toLowerCase();
+        if (haystack.indexOf(query) < 0) {
+          continue;
+        }
+      }
+      const groups: SessionGroup[] = isArchived ? archivedGroups : activeGroups;
+      const cwd: string = item.cwd.length > 0 ? item.cwd : '';
+      const group: SessionGroup = this.findOrCreateGroup(groups, cwd, '');
+      group.sessions.push(item);
+    }
+    if (query.length > 0) {
+      for (let i = activeGroups.length - 1; i >= 0; i--) {
+        if (activeGroups[i].sessions.length === 0) {
+          activeGroups.splice(i, 1);
+        }
+      }
+      for (let i = archivedGroups.length - 1; i >= 0; i--) {
+        if (archivedGroups[i].sessions.length === 0) {
+          archivedGroups.splice(i, 1);
+        }
+      }
+    }
+    this.sessionGroups = activeGroups;
+    this.archivedGroups = archivedGroups;
+  }
+
+  private onSessionQueryChanged(): void {
+    this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+  }
+
+  private activeSessionCount(): number {
+    let count: number = 0;
+    for (let i = 0; i < this.sessionGroups.length; i++) {
+      count += this.sessionGroups[i].sessions.length;
+    }
+    return count;
+  }
+
+  private async loadHosts(): Promise<void> {
+    if (!this.hostClient.isConfigured()) {
+      return;
+    }
+    this.hostsLoading = true;
+    const result = await this.hostClient.listHosts();
+    this.hostsLoading = false;
+    if (result.ok) {
+      this.hosts = result.hosts;
+      this.localName = result.localName.length > 0 ? result.localName : '本机';
+      this.hostsError = '';
+    } else {
+      this.hostsError = result.error;
+    }
+  }
+
+  /** 生成 SessionHub 可连接的目标：本机启动 URL，或带路径前缀的本机远端代理 URL */
+  private connectUrlFor(hostId: string): string {
+    if (hostId.length === 0) {
+      return this.launchUrl;
+    }
+    const target = parseTarget(this.launchUrl);
+    if (target === undefined) {
+      return '';
+    }
+    const tokenPart: string = target.token !== undefined && target.token.length > 0
+      ? `?token=${encodeURIComponent(target.token)}` : '';
+    return `${target.address.origin}/__dshm_remote/${encodeURIComponent(hostId)}${tokenPart}`;
+  }
+
+  private hostNameOf(hostId: string): string {
+    if (hostId.length === 0) {
+      return this.localName.length > 0 ? this.localName : '本机';
+    }
+    for (let i = 0; i < this.hosts.length; i++) {
+      if (this.hosts[i].id === hostId) {
+        return this.hosts[i].name;
+      }
+    }
+    return this.activeHostName.length > 0 ? this.activeHostName : '远端主机';
+  }
+
+  private activeHostLabel(): string {
+    return this.hostNameOf(this.activeHostId);
+  }
+
+  private async startOrRefresh(force: boolean): Promise<void> {
+    if (!this.active || this.launchUrl.length === 0) {
+      return;
+    }
+    this.hostClient.configure(this.launchUrl);
+    const hostId: string = this.activeHostId;
+    const key: string = `${this.launchUrl}|${hostId}`;
+    if (!force && key === this.connectedKey) {
+      return;
+    }
+    this.connectedKey = key;
+    const generation: number = ++this.connectGeneration;
+    const url: string = this.connectUrlFor(hostId);
+    if (url.length === 0) {
+      this.notice = '无法解析本机启动地址';
+      return;
+    }
+    this.connectBusy = true;
+    this.notice = '';
+    const hub: SessionHub = this.hub;
+    await hub.disconnect();
+    if (generation !== this.connectGeneration) {
+      return;
+    }
+    if (!hub.configure(url, this.hostNameOf(hostId))) {
+      this.connectBusy = false;
+      this.notice = 'Host 地址无法解析';
+      return;
+    }
+    const ok: boolean = await hub.connect();
+    if (generation !== this.connectGeneration) {
+      return;
+    }
+    this.connectBusy = false;
+    if (!ok) {
+      const fresh: HubSnapshot = hub.snapshot();
+      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '连接 Host 失败';
+      if (hostId.length > 0) {
+        this.hostsError = this.notice;
+        this.loadHosts().catch((_err: Object) => {});
+      }
+      return;
+    }
+    const localWs: string = this.localWorkspacePath();
+    if (this.activeHostId.length === 0 && localWs.length > 0
+      && this.selectedWorkspacePath.length === 0) {
+      this.hub.setDefaultWorkspace(localWs);
+      this.hub.ensureWorkspace(localWs).catch((_err: Object) => {});
+    }
+  }
+
+  private hostIdValue(id: string): string {
+    return id === LOCAL_HOST_ID ? '' : id;
+  }
+
+  private isActiveHost(id: string): boolean {
+    return this.hostIdValue(id) === this.activeHostId;
+  }
+
+  private openHostPicker(): void {
+    this.hostPickerOpen = true;
+    this.hostsError = '';
+    this.loadHosts().then(() => this.detectHosts(false)).catch((_err: Object) => {});
+  }
+
+  /** 检测所有已配对远端主机是否在线；connectWhenOnline 为真时自动切换到在线主机 */
+  private async detectHosts(connectWhenOnline: boolean): Promise<void> {
+    if (this.hostsChecking || !this.hostClient.isConfigured()) {
+      return;
+    }
+    this.hostsChecking = true;
+    this.hostsError = '';
+    try {
+      await this.loadHosts();
+      const targets: MobileHostInfo[] = this.hosts.slice();
+      let onlineId: string = '';
+      let onlineName: string = '';
+      let lastError: string = '';
+      for (let i = 0; i < targets.length; i++) {
+        const h: MobileHostInfo = targets[i];
+        const result = await this.hostClient.connectHost(h.id);
+        if (result.ok) {
+          if (result.hosts.length > 0) {
+            this.hosts = result.hosts;
+          }
+          const status: string = result.host !== undefined ? result.host.status : 'online';
+          if (status === 'online' || status.length === 0) {
+            if (onlineId.length === 0 || h.id === this.activeHostId) {
+              onlineId = h.id;
+              onlineName = h.name;
+            }
+          }
+        } else if (lastError.length === 0) {
+          lastError = result.error;
+        }
+      }
+      await this.loadHosts();
+      if (onlineId.length > 0) {
+        this.hostsError = '';
+        if (connectWhenOnline) {
+          if (onlineId === this.activeHostId) {
+            this.notice = `主机「${onlineName}」在线`;
+            this.startOrRefresh(true).catch((_err: Object) => {});
+          } else {
+            await this.selectHost(onlineId, onlineName, true);
+          }
+        } else {
+          this.notice = `检测到在线主机：${onlineName}`;
+        }
+      } else {
+        this.hostsError = targets.length === 0
+          ? '暂无已配对的远端主机，请先到「新增主机」扫码配对'
+          : (lastError.length > 0 ? `远端主机均不可用：${lastError}` : '未检测到在线的远端主机');
+        this.notice = this.hostsError;
+      }
+    } catch (e) {
+      this.hostsError = `检测主机失败：${(e as Error).message}`;
+    } finally {
+      this.hostsChecking = false;
+    }
+  }
+
+  private async selectHost(id: string, name: string, skipProbe: boolean = false): Promise<void> {
+    if (this.connectBusy) {
+      return;
+    }
+    const targetId: string = this.hostIdValue(id);
+    if (targetId === this.activeHostId) {
+      this.hostPickerOpen = false;
+      return;
+    }
+    this.connectBusy = true;
+    this.hostsError = '';
+    this.notice = '';
+    try {
+      if (targetId.length > 0) {
+        let status: string = '';
+        for (let i = 0; i < this.hosts.length; i++) {
+          if (this.hosts[i].id === targetId) {
+            status = this.hosts[i].status;
+            break;
+          }
+        }
+        if (!skipProbe || status !== 'online') {
+          this.notice = `正在检测「${name}」是否在线…`;
+          const result = await this.hostClient.connectHost(targetId);
+          if (!result.ok) {
+            this.connectBusy = false;
+            this.hostsError = `主机「${name}」连接失败：${result.error}`;
+            this.notice = this.hostsError;
+            this.loadHosts().catch((_err: Object) => {});
+            return;
+          }
+          if (result.hosts.length > 0) {
+            this.hosts = result.hosts;
+          }
+          const onlineStatus: string = result.host !== undefined ? result.host.status : 'online';
+          if (onlineStatus.length > 0 && onlineStatus !== 'online') {
+            this.connectBusy = false;
+            this.hostsError = `主机「${name}」当前离线（${this.hostStatusLabel(onlineStatus)}）`;
+            this.notice = this.hostsError;
+            this.loadHosts().catch((_err: Object) => {});
+            return;
+          }
+        }
+      }
+      this.connectBusy = false;
+      const targetName: string = targetId.length === 0
+        ? (this.localName.length > 0 ? this.localName : '本机') : name;
+      AppStorage.setOrCreate<string>(KEY_ACTIVE_HOST_ID, targetId);
+      AppStorage.setOrCreate<string>(KEY_ACTIVE_HOST_NAME, targetName);
+      this.hostPickerOpen = false;
+      this.notice = '';
+      this.prefs.saveActiveHost(targetId, targetName).catch((_err: Object) => {});
+    } catch (e) {
+      this.connectBusy = false;
+      this.hostsError = `切换主机失败：${(e as Error).message}`;
+      this.notice = this.hostsError;
+    }
+  }
+
+  private async switchStyle(style: string): Promise<void> {
+    if (this.switching) {
+      return;
+    }
+    this.switching = true;
+    this.onSwitchStyle(style);
+    this.switching = false;
+  }
+
+  private openWorkspaceGroup(group: SessionGroup, archived: boolean): void {
+    this.openedGroupCwd = group.cwd;
+    this.openedGroupArchived = archived;
+    this.showSheet('workspaceSessions');
+  }
+
+  private openedGroupSessions(): SessionListItem[] {
+    const groups: SessionGroup[] = this.openedGroupArchived ? this.archivedGroups : this.sessionGroups;
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].cwd === this.openedGroupCwd) {
+        return groups[i].sessions;
+      }
+    }
+    return [];
+  }
+
+  private openedGroupLabel(): string {
+    const groups: SessionGroup[] = this.openedGroupArchived ? this.archivedGroups : this.sessionGroups;
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].cwd === this.openedGroupCwd) {
+        return groups[i].label;
+      }
+    }
+    return this.workspaceTitleFor(this.openedGroupCwd);
+  }
+
+  private openSession(item: SessionListItem, fromTasks: boolean = false): void {
+    this.stopReadAloud();
+    this.detailOpen = true;
+    this.detailScrollKey = '';
+    this.tab = fromTasks ? TAB_TASKS : TAB_SESSIONS;
+    this.notice = '';
+    this.featureSheetVisible = false;
+    this.sheet = '';
+    this.hub.selectSession(item.id).then((): void => {
+      // commandsFor 在 selectSession 内异步拉取命令目录后才有值，稍等再读目标
+      setTimeout((): void => {
+        if (this.snap.selectedSessionId === item.id) {
+          this.hub.refreshGoal().catch((_err: Object) => {});
+        }
+      }, 700);
+    }).catch((_err: Object) => {});
+  }
+
+  private async newSession(): Promise<void> {
+    this.openNewSessionSheet();
+  }
+
+  private openNewSessionSheet(): void {
+    this.notice = '';
+    const def = this.snap.defaultSelection;
+    this.newModelProvider = def === undefined ? '' : def.provider;
+    this.newModelId = def === undefined ? '' : def.modelId;
+    this.newModelEffort = def === undefined ? '' : def.effort;
+    this.newModelName = this.newModelId.length > 0 ? this.newModelId : '';
+    for (let i = 0; i < this.snap.models.length; i++) {
+      const m: ModelOption = this.snap.models[i];
+      if (m.provider === this.newModelProvider && m.modelId === this.newModelId) {
+        this.newModelName = m.modelName.length > 0 ? m.modelName : m.modelId;
+        break;
+      }
+    }
+    this.showSheet('new');
+  }
+
+  private pickNewSessionModel(model: ModelOption): void {
+    this.newModelProvider = model.provider;
+    this.newModelId = model.modelId;
+    this.newModelName = model.modelName.length > 0 ? model.modelName : model.modelId;
+    this.newModelEffort = model.defaultEffort.length > 0
+      ? model.defaultEffort : (model.efforts.length > 0 ? model.efforts[0] : '');
+  }
+
+  private async confirmNewSession(): Promise<void> {
+    if (this.creatingSession) {
+      return;
+    }
+    this.creatingSession = true;
+    this.notice = '';
+    try {
+      const workspaceReady: boolean = await this.prepareWorkspaceForNewSession();
+      if (!workspaceReady) {
+        return;
+      }
+      const id: string | undefined = await this.hub.createSession();
+      if (id === undefined) {
+        const fresh: HubSnapshot = this.hub.snapshot();
+        this.notice = fresh.lastError.length > 0 ? fresh.lastError : '新建会话失败';
+        return;
+      }
+      if (this.newModelProvider.length > 0 && this.newModelId.length > 0) {
+        await this.hub.selectSessionModel(this.newModelProvider, this.newModelId, this.newModelEffort);
+      }
+      this.closeSheet();
+      this.tab = TAB_SESSIONS;
+      this.detailOpen = true;
+    } finally {
+      this.creatingSession = false;
+    }
+  }
+
+  private workspaceTail(path: string): string {
+    if (path.length === 0) {
+      return '';
+    }
+    let end: number = path.length;
+    while (end > 0 && (path.charAt(end - 1) === '/' || path.charAt(end - 1) === '\\')) {
+      end--;
+    }
+    let start: number = end;
+    while (start > 0) {
+      const ch: string = path.charAt(start - 1);
+      if (ch === '/' || ch === '\\') {
+        break;
+      }
+      start--;
+    }
+    return path.substring(start, end);
+  }
+
+  /** 从本端 host-ready.json 读取沙箱默认工作区（AppStorage 未及时发布时的兜底） */
+  private readLocalHostWorkspaceFile(): string {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const path: string = `${ctx.filesDir}/dsh/home/host-ready.json`;
+      if (!fs.accessSync(path)) {
+        return '';
+      }
+      const parsed = JSON.parse(fs.readTextSync(path)) as Record<string, string>;
+      return typeof parsed.workspace === 'string' ? parsed.workspace : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  private localWorkspacePath(): string {
+    if (this.localHostWorkspace.length > 0) {
+      return this.localHostWorkspace;
+    }
+    if (!this.cachedLocalWorkspaceRead) {
+      this.cachedLocalWorkspace = this.readLocalHostWorkspaceFile();
+      this.cachedLocalWorkspaceRead = true;
+    }
+    return this.cachedLocalWorkspace;
+  }
+
+  private pickerWorkspaceRows(): WorkspaceRow[] {
+    const out: WorkspaceRow[] = [];
+    const localPath: string = this.localWorkspacePath();
+    const localKey: string = this.activeHostId.length === 0 && localPath.length > 0
+      ? this.pathKey(localPath) : '';
+    for (let i = 0; i < this.snap.workspaceRows.length; i++) {
+      const row: WorkspaceRow = this.snap.workspaceRows[i];
+      if (localKey.length > 0 && this.pathKey(row.path) === localKey) {
+        continue;
+      }
+      out.push(row);
+    }
+    return out;
+  }
+
+  /**
+   * 建会话前准备有效工作区：本机优先使用 Host 沙箱默认目录并注册，
+   * 避免 Host 回落到工作目录 / 被 DSHM 访问围栏拒绝；远端主机保留其自身默认工作区。
+   */
+  private async prepareWorkspaceForNewSession(): Promise<boolean> {
+    if (this.selectedWorkspacePath.length > 0) {
+      this.hub.setDefaultWorkspace(this.selectedWorkspacePath);
+      const note: string = await this.hub.ensureWorkspace(this.selectedWorkspacePath);
+      if (note.indexOf('工作区已') !== 0) {
+        this.notice = note;
+        return false;
+      }
+      return true;
+    }
+    if (this.activeHostId.length === 0) {
+      let path: string = this.localWorkspacePath();
+      if (path.length === 0) {
+        const rows: WorkspaceRow[] = this.pickerWorkspaceRows();
+        if (rows.length > 0) {
+          path = rows[0].path;
+        }
+      }
+      if (path.length === 0) {
+        this.hub.clearWorkspaceSelection();
+        this.notice = '未找到可用的默认工作区，请先打开「工作空间」选择或创建目录。';
+        return false;
+      }
+      this.hub.setDefaultWorkspace(path);
+      const note: string = await this.hub.ensureWorkspace(path);
+      if (note.indexOf('工作区已') !== 0) {
+        this.notice = '默认工作区准备失败：' + note;
+        return false;
+      }
+      return true;
+    }
+    this.hub.clearWorkspaceSelection();
+    this.hub.setDefaultWorkspace('');
+    return true;
+  }
+
+  private workspaceLabel(): string {
+    if (this.selectedWorkspacePath.length === 0) {
+      const localPath: string = this.localWorkspacePath();
+      if (this.activeHostId.length === 0 && localPath.length > 0) {
+        return '应用专属目录';
+      }
+      return '工作空间';
+    }
+    for (let i = 0; i < this.snap.workspaceRows.length; i++) {
+      const row: WorkspaceRow = this.snap.workspaceRows[i];
+      if (row.path === this.selectedWorkspacePath && row.title.length > 0) {
+        return row.title;
+      }
+    }
+    const tail: string = this.workspaceTail(this.selectedWorkspacePath);
+    return tail.length > 0 ? tail : this.selectedWorkspacePath;
+  }
+
+  private openWorkspaceSheet(): void {
+    this.workspaceNote = '';
+    this.workspacePicking = false;
+    this.notice = '';
+    this.hub.refreshWorkspaceRegistry();
+    this.hub.refreshSessions().catch((_err: Object) => {});
+    this.showSheet('workspace');
+  }
+
+  private selectDefaultWorkspace(): void {
+    this.hub.clearWorkspaceSelection();
+    this.hub.setDefaultWorkspace('');
+    this.selectedWorkspaceId = '';
+    this.selectedWorkspacePath = '';
+    this.workspaceNote = '';
+    this.closeSheet();
+  }
+
+  private async chooseWorkspaceRow(row: WorkspaceRow): Promise<void> {
+    if (this.workspacePicking) {
+      return;
+    }
+    this.workspacePicking = true;
+    this.workspaceNote = `正在选择工作空间：${row.path}`;
+    try {
+      this.hub.setDefaultWorkspace(row.path);
+      const note: string = await this.hub.ensureWorkspace(row.path);
+      if (note.indexOf('工作区已') === 0) {
+        this.selectedWorkspaceId = row.id;
+        this.selectedWorkspacePath = row.path;
+        this.workspaceNote = '';
+        this.closeSheet();
+      } else {
+        this.workspaceNote = note;
+      }
+    } catch (e) {
+      this.workspaceNote = `选择工作空间失败：${(e as Error).message}`;
+    } finally {
+      this.workspacePicking = false;
+    }
+  }
+
+  private async pickNewWorkspace(): Promise<void> {
+    if (this.workspacePicking) {
+      return;
+    }
+    this.workspacePicking = true;
+    this.workspaceNote = '正在打开文件夹选择器…';
+    try {
+      const picked: PickedFolder = await pickFolder(getContext(this) as common.UIAbilityContext);
+      if (picked.outcome === PickOutcome.CANCELLED) {
+        this.workspaceNote = '已取消选择文件夹';
+        return;
+      }
+      if (picked.outcome !== PickOutcome.PICKED || picked.path.length === 0) {
+        this.workspaceNote = picked.reason.length > 0 ? picked.reason : '未能取得所选文件夹路径';
+        return;
+      }
+      const path: string = picked.path;
+      this.hub.setDefaultWorkspace(path);
+      const note: string = await this.hub.ensureWorkspace(path);
+      if (note.indexOf('工作区已') !== 0) {
+        this.workspaceNote = note;
+        return;
+      }
+      this.selectedWorkspaceId = '';
+      this.selectedWorkspacePath = path;
+      for (let i = 0; i < this.snap.workspaceRows.length; i++) {
+        const row: WorkspaceRow = this.snap.workspaceRows[i];
+        if (row.path === path) {
+          this.selectedWorkspaceId = row.id;
+          break;
+        }
+      }
+      this.hub.refreshWorkspaceRegistry();
+      this.hub.refreshSessions().catch((_err: Object) => {});
+      this.workspaceNote = picked.reason.length > 0 ? `${note}；${picked.reason}` : note;
+    } catch (e) {
+      this.workspaceNote = `创建工作空间失败：${(e as Error).message}`;
+    } finally {
+      this.workspacePicking = false;
+    }
+  }
+
+  private async archiveCurrentSession(): Promise<void> {
+    const sid: string = this.snap.selectedSessionId;
+    if (sid.length === 0) {
+      return;
+    }
+    const note: ActionNotice = await this.hub.archiveSession(sid);
+    if (note.code === 'session.archived') {
+      this.detailOpen = false;
+      this.notice = '已归档当前会话';
+    } else {
+      const reason: string = note.params['reason'] ?? note.code;
+      this.notice = `归档失败：${reason}`;
+    }
+  }
+
+  private openSettingsSheet(tab: string = 'models'): void {
+    this.settingsTab = tab;
+    this.credentialEditing = '';
+    this.credentialDraft = '';
+    this.credentialNote = '';
+    this.settingsNote = '';
+    this.settingEditKey = '';
+    this.settingEditDraft = '';
+    this.presetFromId = '';
+    this.presetViewId = '';
+    this.presetViewText = '';
+    this.diagnosticsNote = '';
+    this.notice = '';
+    this.hub.refreshSettings().catch((_err: Object) => {});
+    this.hub.refreshCredentials().catch((_err: Object) => {});
+    this.hub.refreshSkills().catch((_err: Object) => {});
+    this.hub.refreshAgentPresets().catch((_err: Object) => {});
+    this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+    this.hub.loadStaticFacts().catch((_err: Object) => {});
+    this.showSheet('settings');
+  }
+
+  private async saveCredential(): Promise<void> {
+    if (this.credentialBusy || this.credentialEditing.length === 0) {
+      return;
+    }
+    const ref: string = this.credentialEditing;
+    const value: string = this.credentialDraft;
+    this.credentialBusy = true;
+    const result: CredentialWriteResult = await this.hub.setCredential(ref, value);
+    this.credentialBusy = false;
+    this.credentialNote = result.message;
+    if (result.ok) {
+      this.credentialDraft = '';
+      this.credentialEditing = '';
+    }
+  }
+
+  private async clearCredential(ref: string): Promise<void> {
+    if (this.credentialBusy) {
+      return;
+    }
+    this.credentialBusy = true;
+    const result: CredentialWriteResult = await this.hub.unsetCredential(ref);
+    this.credentialBusy = false;
+    this.credentialNote = result.message;
+  }
+
+  private async deletePreset(id: string): Promise<void> {
+    const note: ActionNotice = await this.hub.deleteAgentPreset(id);
+    if (note.code !== 'agentPreset.deleted' && note.code !== 'preset.deleted') {
+      if (note.code !== 'preset.delete.ok') {
+        const reason: string = note.params['reason'] ?? '';
+        if (reason.length > 0) {
+          this.notice = `删除预设失败：${reason}`;
+        }
+      }
+    }
+  }
+
+  private async sendDraft(): Promise<void> {
+    const text: string = this.draft.trim();
+    if (text.length === 0 || this.sending) {
+      return;
+    }
+    if (this.snap.selectedSessionId.length === 0) {
+      await this.newSession();
+      if (this.snap.selectedSessionId.length === 0) {
+        return;
+      }
+    }
+    this.sending = true;
+    this.notice = '';
+    const command: CommandCandidate | undefined = this.findCommandForText(text);
+    if (command !== undefined) {
+      const note: ActionNotice = await this.hub.executeCommand(text);
+      this.sending = false;
+      const err: string = this.actionError(note, ['command.executed']);
+      if (err.length > 0) {
+        this.notice = `命令执行失败：${err}`;
+      } else {
+        this.draft = '';
+      }
+      return;
+    }
+    const ok: boolean = await this.hub.sendPrompt(text);
+    this.sending = false;
+    if (ok) {
+      this.draft = '';
+    } else {
+      const fresh: HubSnapshot = this.hub.snapshot();
+      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '发送失败';
+    }
+  }
+
+  private async quickSend(): Promise<void> {
+    const text: string = this.draft.trim();
+    if (text.length === 0 || this.sending) {
+      return;
+    }
+    this.sending = true;
+    this.notice = '';
+    const workspaceReady: boolean = await this.prepareWorkspaceForNewSession();
+    if (!workspaceReady) {
+      this.sending = false;
+      return;
+    }
+    const id: string | undefined = await this.hub.createSession();
+    if (id === undefined) {
+      this.sending = false;
+      const fresh: HubSnapshot = this.hub.snapshot();
+      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '新建会话失败';
+      return;
+    }
+    const ok: boolean = await this.hub.sendPrompt(text);
+    this.sending = false;
+    if (ok) {
+      this.draft = '';
+      this.tab = TAB_SESSIONS;
+      this.detailOpen = true;
+    } else {
+      const fresh: HubSnapshot = this.hub.snapshot();
+      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '发送失败';
+    }
+  }
+
+  private async stopTurn(): Promise<void> {
+    await this.hub.cancelTurn();
+  }
+
+  private decidePending(item: PendingItem, allow: boolean): void {
+    if (item.kind === PendingKind.APPROVAL) {
+      this.hub.decideApproval(item.id, allow, false).catch((_err: Object) => {});
+    }
+  }
+
+  private answerPending(item: PendingItem, choiceId: string): void {
+    const selected: string[] = [choiceId];
+    this.hub.answerQuestion(item.id, selected, '').catch((_err: Object) => {});
+  }
+
+  // ───────────────────────── 会话内 DSH 原生能力 ─────────────────────────
+
+  private showSheet(name: string): void {
+    this.sheet = name;
+    this.featureSheetVisible = true;
+  }
+
+  private closeSheet(): void {
+    this.stopOssPairPoll();
+    if (this.floatingPollTimer >= 0) {
+      clearInterval(this.floatingPollTimer);
+      this.floatingPollTimer = -1;
+    }
+    this.featureSheetVisible = false;
+    this.sheet = '';
+    this.modelPickModel = '';
+    this.modelPickProvider = '';
+    this.modelPickName = '';
+    this.modelPickEfforts = [];
+    this.modelPickEffort = '';
+  }
+
+  private sheetHasHeader(): boolean {
+    return this.sheet !== 'modelsettings' && this.sheet !== 'plugins' && this.sheet !== 'pairing'
+      && this.sheet !== 'devicecontrol' && this.sheet !== 'harmony' && this.sheet !== 'addmodel'
+      && this.sheet !== 'permission';
+  }
+
+  private sheetTitle(): string {
+    if (this.sheet === 'model') {
+      return '选择模型';
+    }
+    if (this.sheet === 'permission') {
+      return '会话模式';
+    }
+    if (this.sheet === 'modelsettings') {
+      return '模型设置';
+    }
+    if (this.sheet === 'plugins') {
+      return '插件';
+    }
+    if (this.sheet === 'pairing') {
+      return '新增主机';
+    }
+    if (this.sheet === 'devicecontrol') {
+      return '设备控制';
+    }
+    if (this.sheet === 'harmony') {
+      return '鸿蒙特性';
+    }
+    if (this.sheet === 'addmodel') {
+      return '添加模型提供方';
+    }
+    if (this.sheet === 'workspaceSessions') {
+      return this.openedGroupLabel();
+    }
+    if (this.sheet === 'workspace') {
+      return '工作空间';
+    }
+    if (this.sheet === 'commands') {
+      return '斜杠命令';
+    }
+    if (this.sheet === 'files') {
+      return '工作区文件';
+    }
+    if (this.sheet === 'settings') {
+      return '设置中心';
+    }
+    if (this.sheet === 'new') {
+      return '新建会话';
+    }
+    return '';
+  }
+
+  private sheetSubtitle(): string {
+    if (this.sheet === 'model') {
+      return this.modelTarget === 'default'
+        ? '选择新会话默认使用的模型与推理强度'
+        : '选择当前会话使用的模型与推理强度';
+    }
+    if (this.sheet === 'permission') {
+      return '设置新会话默认或当前会话的权限模式';
+    }
+    if (this.sheet === 'modelsettings') {
+      return '默认模型、自定义模型提供方与模型目录';
+    }
+    if (this.sheet === 'plugins') {
+      return '查看已安装插件的启用状态与运行阶段';
+    }
+    if (this.sheet === 'pairing') {
+      return '扫码连接其他设备，或生成本机配对二维码';
+    }
+    if (this.sheet === 'devicecontrol') {
+      return '无线调试授权与本机操作开关';
+    }
+    if (this.sheet === 'harmony') {
+      return '云同步、悬浮球与隐私';
+    }
+    if (this.sheet === 'addmodel') {
+      return '新增自定义模型 API 与模型';
+    }
+    if (this.sheet === 'workspaceSessions') {
+      return `${this.openedGroupSessions().length} 个会话`;
+    }
+    if (this.sheet === 'workspace') {
+      return '选择或创建 Agent 工作目录';
+    }
+    if (this.sheet === 'commands') {
+      return '点选后填入输入框，补充参数后发送执行';
+    }
+    if (this.sheet === 'files') {
+      return '浏览当前会话工作区并预览文本文件';
+    }
+    if (this.sheet === 'settings') {
+      return '通用、权限、模型、凭据、插件、技能与预设';
+    }
+    if (this.sheet === 'new') {
+      return '选择工作区与模型后创建新会话';
+    }
+    return '';
+  }
+
+  private actionError(note: ActionNotice, okCodes: string[]): string {
+    for (let i = 0; i < okCodes.length; i++) {
+      if (note.code === okCodes[i]) {
+        return '';
+      }
+    }
+    const reason: string = note.params['reason'] ?? '';
+    if (reason.length > 0) {
+      return reason;
+    }
+    return note.code;
+  }
+
+  private modelLabel(): string {
+    const name: string = this.currentModelName.length > 0 ? this.currentModelName : this.currentModelId;
+    if (name.length === 0) {
+      return '选择模型';
+    }
+    if (this.currentModelEffort.length > 0) {
+      return `${name} · ${this.currentModelEffort}`;
+    }
+    return name;
+  }
+
+  private permissionLabel(): string {
+    const current: string = this.snap.permissionsCurrent;
+    if (current.length === 0) {
+      return '权限';
+    }
+    return permissionLabelOf(current, this.snap.permissionOptions);
+  }
+
+  private openModelSheet(target: string = 'session'): void {
+    this.modelTarget = target;
+    this.modelPickModel = '';
+    this.modelPickProvider = '';
+    this.modelPickName = '';
+    this.modelPickEfforts = [];
+    this.modelPickEffort = '';
+    this.notice = '';
+    this.showSheet('model');
+  }
+
+  private pickModel(model: ModelOption): void {
+    const efforts: string[] = model.efforts;
+    if (efforts.length > 1) {
+      this.modelPickProvider = model.provider;
+      this.modelPickModel = model.modelId;
+      this.modelPickName = model.modelName.length > 0 ? model.modelName : model.modelId;
+      this.modelPickEfforts = efforts.slice();
+      this.modelPickEffort = model.defaultEffort.length > 0 ? model.defaultEffort : efforts[0];
+      return;
+    }
+    const effort: string = efforts.length === 1 ? efforts[0] : (model.defaultEffort.length > 0 ? model.defaultEffort : '');
+    this.applyModelSelection(model.provider, model.modelId,
+      model.modelName.length > 0 ? model.modelName : model.modelId, effort);
+  }
+
+  private async applyModelSelection(provider: string, modelId: string, name: string, effort: string): Promise<void> {
+    if (this.modelTarget === 'default') {
+      const message: string = await this.hub.setDefaultModel(provider, modelId, effort);
+      this.notice = message;
+      this.currentModelProvider = provider;
+      this.currentModelId = modelId;
+      this.currentModelName = name;
+      this.currentModelEffort = effort;
+      this.closeSheet();
+      return;
+    }
+    const note: ActionNotice = await this.hub.selectSessionModel(provider, modelId, effort);
+    const err: string = this.actionError(note, ['model.selected']);
+    if (err.length > 0) {
+      this.notice = `切换模型失败：${err}`;
+      return;
+    }
+    this.currentModelProvider = provider;
+    this.currentModelId = modelId;
+    this.currentModelName = name;
+    this.currentModelEffort = effort;
+    this.closeSheet();
+  }
+
+  private openPermissionSheet(target: string = ''): void {
+    this.permissionTarget = target.length > 0 ? target
+      : (this.snap.selectedSessionId.length > 0 ? 'session' : 'default');
+    this.permissionPending = '';
+    this.permissionAck = false;
+    this.permissionNote = '';
+    this.notice = '';
+    this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+    this.hub.refreshSettings().catch((_err: Object) => {});
+    this.showSheet('permission');
+  }
+
+  private permissionOptionsFor(target: string): PermissionOption[] {
+    if (target === 'default') {
+      return this.snap.permissionDefaultOptions.length > 0
+        ? this.snap.permissionDefaultOptions : this.snap.permissionOptions;
+    }
+    return this.snap.permissionOptions;
+  }
+
+  private permissionCurrentFor(target: string): string {
+    return target === 'default' ? this.snap.permissionDefaultPreset : this.snap.permissionsCurrent;
+  }
+
+  private permissionLabelForTarget(value: string, target: string): string {
+    if (value.length === 0) {
+      return target === 'default' ? '未设置' : '未报告';
+    }
+    return permissionLabelOf(value, this.permissionOptionsFor(target));
+  }
+
+  private permissionDescriptionFor(value: string, target: string): string {
+    const list: PermissionOption[] = this.permissionOptionsFor(target);
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].value === value) {
+        return list[i].description;
+      }
+    }
+    return '';
+  }
+
+  private permissionConfirmTitle(): string {
+    return permissionConfirmCopy(this.permissionPending).title;
+  }
+
+  private permissionConfirmDescription(): string {
+    return permissionConfirmCopy(this.permissionPending).description;
+  }
+
+  private permissionConfirmAckLabel(): string {
+    return permissionConfirmCopy(this.permissionPending).ack;
+  }
+
+  private permissionConfirmCancelLabel(): string {
+    return permissionConfirmCopy(this.permissionPending).cancel;
+  }
+
+  private permissionConfirmEnableLabel(): string {
+    return permissionConfirmCopy(this.permissionPending).enable;
+  }
+
+  private choosePermission(preset: string): void {
+    if (this.permissionBusy) {
+      return;
+    }
+    const current: string = this.permissionCurrentFor(this.permissionTarget);
+    if (preset === current && this.permissionPending.length === 0) {
+      return;
+    }
+    if (permissionNeedsConfirm(preset)) {
+      this.permissionPending = preset;
+      this.permissionAck = false;
+      return;
+    }
+    this.applyPermission(preset).catch((_err: Object) => {});
+  }
+
+  private async applyPermission(preset: string): Promise<void> {
+    if (this.permissionBusy || preset.length === 0) {
+      return;
+    }
+    this.permissionBusy = true;
+    this.permissionNote = '';
+    try {
+      if (this.permissionTarget === 'default') {
+        const note: ActionNotice = await this.hub.setDefaultPermission(preset);
+        if (note.code === 'permission.default.set') {
+          this.permissionPending = '';
+          this.permissionAck = false;
+          this.permissionNote = `已设置新会话默认权限：${this.permissionLabelForTarget(preset, 'default')}`;
+        } else {
+          const reason: string = note.params['reason'] ?? '';
+          this.permissionNote = reason.length > 0
+            ? `设置默认权限失败：${reason}`
+            : '设置默认权限失败，请检查 Host 权限设置是否可写。';
+        }
+      } else {
+        const note: ActionNotice = await this.hub.setSessionPermission(preset);
+        const err: string = this.actionError(note, ['command.executed']);
+        if (err.length > 0) {
+          this.permissionNote = `切换会话权限失败：${err}`;
+        } else {
+          this.permissionPending = '';
+          this.permissionAck = false;
+          this.permissionNote = `当前会话权限已切换：${this.permissionLabelForTarget(preset, 'session')}`;
+        }
+      }
+    } catch (e) {
+      this.permissionNote = `修改权限失败：${(e as Error).message}`;
+    } finally {
+      this.permissionBusy = false;
+    }
+  }
+
+  private generalGroups(): SettingGroup[] {
+    return projectGeneralGroups(this.snap.settings);
+  }
+
+  private settingValueText(item: SettingItem): string {
+    if (item.textValue.length > 0) {
+      return item.textValue;
+    }
+    if (item.kind === SettingKind.TOGGLE) {
+      return item.boolValue ? '已开启' : '已关闭';
+    }
+    return '—';
+  }
+
+  private settingWritable(item: SettingItem): boolean {
+    return item.hostWritable && !item.readOnly && !this.settingBusy;
+  }
+
+  private async writeSettingValue(item: SettingItem, value: Object): Promise<void> {
+    if (this.settingBusy) {
+      return;
+    }
+    this.settingBusy = true;
+    this.settingsNote = '';
+    try {
+      const result = await this.hub.writeSetting(item.key, value);
+      this.settingsNote = result.message;
+    } catch (e) {
+      this.settingsNote = `写入设置失败：${(e as Error).message}`;
+    } finally {
+      this.settingBusy = false;
+    }
+  }
+
+  private toggleSettingItem(item: SettingItem, value: boolean): void {
+    this.writeSettingValue(item, value as Object).catch((_err: Object) => {});
+  }
+
+  private chooseSettingItem(item: SettingItem, value: string): void {
+    this.writeSettingValue(item, value as Object).catch((_err: Object) => {});
+  }
+
+  private startSettingEdit(item: SettingItem): void {
+    this.settingEditKey = item.key;
+    this.settingEditDraft = item.textValue;
+    this.settingsNote = '';
+  }
+
+  private async saveSettingEdit(item: SettingItem): Promise<void> {
+    const parsed: SettingInputResult = parseSettingInput(item, this.settingEditDraft);
+    if (!parsed.ok) {
+      this.settingsNote = parsed.message;
+      return;
+    }
+    await this.writeSettingValue(item, parsed.value as Object);
+    if (this.settingsNote.indexOf('已写入') >= 0) {
+      this.settingEditKey = '';
+      this.settingEditDraft = '';
+    }
+  }
+
+  private async unsetSettingItem(item: SettingItem): Promise<void> {
+    if (this.settingBusy) {
+      return;
+    }
+    this.settingBusy = true;
+    this.settingsNote = '';
+    try {
+      const result = await this.hub.unsetSetting(item.key);
+      this.settingsNote = result.message;
+    } catch (e) {
+      this.settingsNote = `恢复默认失败：${(e as Error).message}`;
+    } finally {
+      this.settingBusy = false;
+    }
+  }
+
+  private startCopyPreset(preset: AgentPresetRow): void {
+    this.presetFromId = preset.id;
+    this.presetCopyId = `${preset.id}-copy`;
+    this.presetCopyName = `${preset.name.length > 0 ? preset.name : preset.id} 副本`;
+    this.presetViewId = '';
+    this.presetViewText = '';
+    this.settingsNote = '';
+  }
+
+  private async confirmCopyPreset(): Promise<void> {
+    const id: string = this.presetCopyId.trim();
+    const name: string = this.presetCopyName.trim();
+    const note: ActionNotice = await this.hub.copyAgentPreset(this.presetFromId, id, name);
+    if (note.code === 'preset.copied') {
+      this.settingsNote = `已复制预设：${name}`;
+      this.presetFromId = '';
+    } else {
+      const reason: string = note.params['reason'] ?? note.code;
+      this.settingsNote = `复制预设失败：${reason}`;
+    }
+  }
+
+  private async viewPreset(preset: AgentPresetRow): Promise<void> {
+    this.presetViewId = preset.id;
+    this.presetViewText = '正在读取预设内容…';
+    const text: string = await this.hub.readAgentPreset(preset.id);
+    if (this.presetViewId !== preset.id) {
+      return;
+    }
+    const clipped: string = text.length > 4000 ? `${text.substring(0, 4000)}…` : text;
+    this.presetViewText = clipped.length > 0 ? clipped : '没有读取到预设内容。';
+  }
+
+  private async diagnoseNow(): Promise<void> {
+    this.diagnosticsNote = '正在运行诊断…';
+    try {
+      await this.hub.diagnose();
+      this.diagnosticsNote = '诊断检查已完成，结果已记录到运行日志。';
+    } catch (e) {
+      this.diagnosticsNote = `诊断失败：${(e as Error).message}`;
+    }
+  }
+
+  private openCommandsSheet(): void {
+    this.notice = '';
+    this.hub.refreshCommands().catch((_err: Object) => {});
+    this.showSheet('commands');
+  }
+
+  private chooseCommand(cmd: CommandCandidate): void {
+    const hint: string = cmd.args.trim();
+    this.draft = `${cmd.name} `;
+    this.closeSheet();
+    this.notice = hint.length > 0
+      ? `已填入 ${cmd.name}（参数：${hint}），补充后发送即可执行`
+      : `已填入 ${cmd.name}，发送即可执行`;
+  }
+
+  private openFilesSheet(): void {
+    this.notice = '';
+    if (this.snap.selectedSessionId.length > 0) {
+      this.hub.openWorkspace(this.snap.selectedSessionId).catch((_err: Object) => {});
+    }
+    this.showSheet('files');
+  }
+
+  private collectFileRows(nodes: FileNode[], depth: number, out: FileTreeRow[]): void {
+    for (let i = 0; i < nodes.length; i++) {
+      const node: FileNode = nodes[i];
+      out.push({ node: node, depth: depth });
+      if (node.kind === NodeKind.DIRECTORY && node.children.length > 0) {
+        this.collectFileRows(node.children, depth + 1, out);
+      }
+    }
+  }
+
+  private fileTreeRows(): FileTreeRow[] {
+    const out: FileTreeRow[] = [];
+    this.collectFileRows(this.snap.fileNodes, 0, out);
+    return out;
+  }
+
+  private tapFileNode(node: FileNode): void {
+    if (node.kind === NodeKind.DIRECTORY) {
+      this.hub.toggleDirectory(node.path).catch((_err: Object) => {});
+    } else {
+      this.hub.openFile(node.path, node.name).catch((_err: Object) => {});
+    }
+  }
+
+  private onComposerChip(kind: string): void {
+    if (kind === 'model') {
+      this.openModelSheet();
+    } else if (kind === 'permission') {
+      this.openPermissionSheet('session');
+    } else if (kind === 'commands') {
+      this.openCommandsSheet();
+    } else if (kind === 'files') {
+      this.openFilesSheet();
+    } else if (kind === 'attach') {
+      this.addAttachment().catch((_err: Object) => {});
+    } else if (kind === 'plan') {
+      this.togglePlan().catch((_err: Object) => {});
+    }
+  }
+
+  private async togglePlan(): Promise<void> {
+    if (this.snap.selectedSessionId.length === 0) {
+      this.notice = '请先选择一个会话';
+      return;
+    }
+    const note: ActionNotice = await this.hub.executeCommand('/plan');
+    const err: string = this.actionError(note, ['command.executed']);
+    if (err.length > 0) {
+      this.notice = `切换计划模式失败：${err}`;
+    }
+  }
+
+  private async addAttachment(): Promise<void> {
+    if (this.attachBusy) {
+      return;
+    }
+    if (this.snap.selectedSessionId.length === 0) {
+      this.notice = '请先选择一个会话再添加附件';
+      return;
+    }
+    this.attachBusy = true;
+    try {
+      const picked: PickedFile = await pickDocument(getContext(this) as common.UIAbilityContext);
+      if (picked.outcome === PickOutcome.CANCELLED) {
+        return;
+      }
+      if (picked.outcome === PickOutcome.TOO_LARGE || picked.outcome === PickOutcome.FAILED) {
+        this.notice = picked.reason.length > 0 ? picked.reason : '选择文件失败';
+        return;
+      }
+      const outcome: AttachOutcome = await this.hub.attachLocalFile(picked.name, picked.base64,
+        picked.bytes, picked.mediaType);
+      if (!outcome.ok) {
+        this.notice = `附件「${picked.name}」添加失败：${outcome.reason}`;
+      }
+    } catch (e) {
+      this.notice = '添加附件失败';
+    } finally {
+      this.attachBusy = false;
+    }
+  }
+
+  private removeAttachment(receiptId: string): void {
+    this.hub.removeAttachment(receiptId);
+  }
+
+  private async steerQueued(item: QueuedItem): Promise<void> {
+    const ok: boolean = await this.hub.steerQueuedItem(item.id);
+    if (!ok) {
+      const fresh: HubSnapshot = this.hub.snapshot();
+      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '插话失败';
+    }
+  }
+
+  private async removeQueued(item: QueuedItem): Promise<void> {
+    const ok: boolean = await this.hub.removeQueuedItem(item.id);
+    if (!ok) {
+      const fresh: HubSnapshot = this.hub.snapshot();
+      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '移除排队项失败';
+    }
+  }
+
+  private findCommandForText(text: string): CommandCandidate | undefined {
+    const trimmed: string = text.trim();
+    if (!trimmed.startsWith('/')) {
+      return undefined;
+    }
+    const space: number = trimmed.indexOf(' ');
+    const token: string = space >= 0 ? trimmed.substring(0, space) : trimmed;
+    for (let i = 0; i < this.snap.commands.length; i++) {
+      const cmd: CommandCandidate = this.snap.commands[i];
+      if (cmd.name === token) {
+        return cmd;
+      }
+    }
+    return undefined;
+  }
+
+  private newConversationEntry(id: string, role: string, at: number, item: TrajectoryItem): ConversationEntry {
+    return {
+      id: id,
+      role: role,
+      at: at,
+      model: '',
+      body: '',
+      reasoning: '',
+      streaming: false,
+      tools: [],
+      errors: '',
+      item: item
+    };
+  }
+
+  private joinConversationText(previous: string, next: string): string {
+    if (previous.length === 0) {
+      return next;
+    }
+    if (next.length === 0 || previous === next) {
+      return previous;
+    }
+    return previous + '\n\n' + next;
+  }
+
+  /**
+   * ForEach 键：同一轮助手卡 id 固定（assistant:<首条记录 id>），新增工具结果或最终回答时
+   * 只有条目内容变化而 id 不变；若键只看 id，ArkUI 会复用旧节点导致界面停在“运行中”。
+   * 把可变的正文/思考/错误/流式状态与工具状态一起纳入哈希，内容推进时键随之变化。
+   */
+  private conversationEntryKey(entry: ConversationEntry): string {
+    let raw: string = entry.role + '|' + entry.body + '|' + entry.reasoning + '|' + entry.errors
+      + '|' + (entry.streaming ? '1' : '0');
+    for (let i = 0; i < entry.tools.length; i++) {
+      const tool: TrajectoryItem = entry.tools[i];
+      raw += '|' + tool.id + ':' + tool.toolState + ':' + tool.toolArgs + ':' + tool.toolOutput;
+    }
+    if (entry.item !== undefined) {
+      raw += '|' + entry.item.id + ':' + entry.item.title + ':' + entry.item.progress + ':' + entry.item.body;
+    }
+    let hash: number = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+      hash ^= raw.charCodeAt(i);
+      hash = (hash * 16777619) >>> 0;
+    }
+    return entry.id + '#' + hash.toString(16);
+  }
+
+  private conversationEntryHasContent(entry: ConversationEntry): boolean {
+    return entry.body.length > 0 || entry.reasoning.length > 0
+      || entry.tools.length > 0 || entry.errors.length > 0 || entry.streaming;
+  }
+
+  /**
+   * 对话视图条目：同一用户消息之后、下一条用户消息之前的助手消息 / 思考 / 工具 / 错误
+   * 合并到一张助手卡，避免 Host 分步落盘的大模型输出显示成很多段。
+   * 空内容助手事件（只有 tool-call 块）不单独成卡；对应工具卡直接并入同一轮。
+   */
+  private conversationEntries(): ConversationEntry[] {
+    const out: ConversationEntry[] = [];
+    let current: ConversationEntry | undefined = undefined;
+    for (let i = 0; i < this.snap.trajectory.length; i++) {
+      const item: TrajectoryItem = this.snap.trajectory[i];
+      if (item.internal) {
+        continue;
+      }
+      // 系统注入的上下文提醒不是用户可见对话（官方 Web 会话区同样不展示）
+      if (item.kind === TrajectoryKind.MESSAGE
+        && item.body.trimStart().startsWith('<system-reminder>')) {
+        continue;
+      }
+      if (item.kind === TrajectoryKind.MESSAGE && item.speaker === Speaker.USER) {
+        if (current !== undefined) {
+          if (this.conversationEntryHasContent(current)) {
+            out.push(current);
+          }
+          current = undefined;
+        }
+        const entry: ConversationEntry = this.newConversationEntry(`user:${item.id}`, 'user', item.at, item);
+        entry.body = item.body;
+        out.push(entry);
+        continue;
+      }
+      if (item.kind === TrajectoryKind.MESSAGE || item.kind === TrajectoryKind.REASONING
+        || item.kind === TrajectoryKind.TOOL || item.kind === TrajectoryKind.ERROR) {
+        if (current === undefined) {
+          current = this.newConversationEntry(`assistant:${item.id}`, 'assistant', item.at, item);
+        }
+        if (item.at > current.at) {
+          current.at = item.at;
+        }
+        if (item.kind === TrajectoryKind.MESSAGE) {
+          if (item.reasoning.length > 0) {
+            current.reasoning = this.joinConversationText(current.reasoning, item.reasoning);
+          }
+          if (item.body.length > 0) {
+            current.body = this.joinConversationText(current.body, item.body);
+          }
+          if (item.model.length > 0 && current.model.length === 0) {
+            current.model = item.model;
+          }
+          if (item.streaming) {
+            current.streaming = true;
+          }
+        } else if (item.kind === TrajectoryKind.REASONING) {
+          current.reasoning = this.joinConversationText(current.reasoning, item.body);
+        } else if (item.kind === TrajectoryKind.TOOL) {
+          current.tools.push(item);
+        } else {
+          current.errors = this.joinConversationText(current.errors,
+            item.body.length > 0 ? item.body : '执行出错');
+        }
+        continue;
+      }
+      if (current !== undefined) {
+        if (this.conversationEntryHasContent(current)) {
+          out.push(current);
+        }
+        current = undefined;
+      }
+      const standalone: ConversationEntry = this.newConversationEntry(`item:${item.id}`, 'item', item.at, item);
+      standalone.item = item;
+      out.push(standalone);
+    }
+    if (current !== undefined && this.conversationEntryHasContent(current)) {
+      out.push(current);
+    }
+    return out;
+  }
+
+  private selectedSession(): SessionListItem | undefined {
+    for (let i = 0; i < this.snap.sessions.length; i++) {
+      if (this.snap.sessions[i].id === this.snap.selectedSessionId) {
+        return this.snap.sessions[i];
+      }
+    }
+    return undefined;
+  }
+
+  private sessionTitle(item: SessionListItem): string {
+    if (item.blank) {
+      return '新会话';
+    }
+    return item.title.length > 0 ? item.title : '未命名会话';
+  }
+
+  private sessionCwdLabel(cwd: string): string {
+    if (cwd.length === 0) {
+      return '默认工作区';
+    }
+    const parts: string[] = cwd.split('/');
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (parts[i].length > 0) {
+        return parts[i];
+      }
+    }
+    return cwd;
+  }
+
+  private phaseLabel(): string {
+    if (this.connectBusy) {
+      return '连接中…';
+    }
+    if (this.snap.phase === HubPhase.LIVE) {
+      return '已连接';
+    }
+    if (this.snap.phase === HubPhase.CONNECTING) {
+      return '连接中';
+    }
+    if (this.snap.phase === HubPhase.DEGRADED) {
+      return '连接异常';
+    }
+    if (this.snap.phase === HubPhase.IDLE) {
+      return '未连接';
+    }
+    return '连接中';
+  }
+
+  private phaseColor(): string {
+    if (this.snap.phase === HubPhase.LIVE) {
+      return Light.SUCCESS;
+    }
+    if (this.snap.phase === HubPhase.DEGRADED) {
+      return Light.DANGER;
+    }
+    return Light.WARNING;
+  }
+
+  private timeLabel(ms: number): string {
+    if (ms <= 0) {
+      return '';
+    }
+    const diff: number = Date.now() - ms;
+    if (diff < 60000) {
+      return '刚刚';
+    }
+    if (diff < 3600000) {
+      return `${Math.floor(diff / 60000)} 分钟前`;
+    }
+    if (diff < 86400000) {
+      return `${Math.floor(diff / 3600000)} 小时前`;
+    }
+    const d: Date = new Date(ms);
+    const month: number = d.getMonth() + 1;
+    const day: number = d.getDate();
+    return `${month}/${day}`;
+  }
+
+  private greeting(): string {
+    const hour: number = new Date().getHours();
+    if (hour < 6) {
+      return '夜深了';
+    }
+    if (hour < 12) {
+      return '上午好';
+    }
+    if (hour < 18) {
+      return '下午好';
+    }
+    return '晚上好';
+  }
+
+  private hostStatusLabel(status: string): string {
+    if (status === 'online') {
+      return '在线';
+    }
+    if (status === 'reauth') {
+      return '需重新授权';
+    }
+    if (status === 'incompatible') {
+      return '版本不兼容';
+    }
+    if (status === 'connecting') {
+      return '连接中';
+    }
+    return '离线';
+  }
+
+  private hostStatusColor(status: string): string {
+    if (status === 'online') {
+      return Light.SUCCESS;
+    }
+    if (status === 'reauth' || status === 'incompatible') {
+      return Light.WARNING;
+    }
+    return Light.TEXT_TERTIARY;
+  }
+
+  // ───────────────────────── 明亮主题通用构件 ─────────────────────────
+
+  @Builder
+  SectionTitle(title: string, hint: string) {
+    Row({ space: 8 }) {
+      Text(title)
+        .fontSize(15)
+        .fontWeight(600)
+        .fontColor(Light.TEXT)
+        .layoutWeight(1)
+      if (hint.length > 0) {
+        Text(hint)
+          .fontSize(12)
+          .fontColor(Light.ACCENT)
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  TopBar() {
+    Column() {
+      Row({ space: 10 }) {
+        Column({ space: 2 }) {
+          Row({ space: 5 }) {
+            Circle({ width: 6, height: 6 })
+              .fill(Light.ACCENT)
+            Text('DSHM · 鸿蒙原生')
+              .fontSize(11)
+              .fontWeight(600)
+              .fontColor(Light.ACCENT)
+          }
+          .alignItems(VerticalAlign.Center)
+          Text(this.tab === TAB_HOME ? this.greeting() : this.tabTitle())
+            .fontSize(27)
+            .fontWeight(700)
+            .lineHeight(34)
+            .fontColor(Light.TEXT)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Row({ space: 6 }) {
+          Circle({ width: 8, height: 8 })
+            .fill(this.phaseColor())
+          Text(this.activeHostLabel())
+            .fontSize(13)
+            .fontWeight(500)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 104 })
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(12)
+            .fontColor([Light.TEXT_TERTIARY])
+            .rotate({ angle: 90 })
+        }
+        .height(38)
+        .padding({ left: 12, right: 10 })
+        .borderRadius(19)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+        .shadow({ radius: 12, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 3 })
+        .onClick(() => {
+          this.openHostPicker();
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+    .backgroundColor(Light.BG)
+  }
+
+  private tabTitle(): string {
+    if (this.tab === TAB_SESSIONS) {
+      return '会话';
+    }
+    if (this.tab === TAB_TASKS) {
+      return '任务';
+    }
+    if (this.tab === TAB_ME) {
+      return '我的';
+    }
+    return '首页';
+  }
+
+  private currentTabIndex(): number {
+    if (this.tab === TAB_SESSIONS) {
+      return 1;
+    }
+    if (this.tab === TAB_TASKS) {
+      return 2;
+    }
+    if (this.tab === TAB_ME) {
+      return 3;
+    }
+    return 0;
+  }
+
+  private currentScroller(): Scroller {
+    if (this.tab === TAB_SESSIONS) {
+      return this.sessionsScroller;
+    }
+    if (this.tab === TAB_TASKS) {
+      return this.tasksScroller;
+    }
+    if (this.tab === TAB_ME) {
+      return this.meScroller;
+    }
+    return this.homeScroller;
+  }
+
+  private tabFromIndex(index: number): string {
+    if (index === 1) {
+      return TAB_SESSIONS;
+    }
+    if (index === 2) {
+      return TAB_TASKS;
+    }
+    if (index === 3) {
+      return TAB_ME;
+    }
+    return TAB_HOME;
+  }
+
+  private switchTab(tab: string): void {
+    this.stopReadAloud();
+    this.tab = tab;
+    this.detailOpen = false;
+    this.notice = '';
+    if (tab === TAB_TASKS) {
+      this.hub.refreshSessions().catch((_err: Object): void => {});
+    }
+    try {
+      this.hdsTabs.changeIndex(this.currentTabIndex());
+    } catch (e) { /* 首次渲染前控制器未绑定 */ }
+  }
+
+  @Builder
+  HdsTitleBar() {
+    Row({ space: 10 }) {
+      Column({ space: 1 }) {
+        Row({ space: 5 }) {
+          Circle({ width: 6, height: 6 })
+            .fill(Light.ACCENT)
+          Text('DSHM · 鸿蒙原生')
+            .fontSize(10)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+        }
+        .alignItems(VerticalAlign.Center)
+        Text(this.tab === TAB_HOME ? this.greeting() : this.tabTitle())
+          .fontSize(22)
+          .fontWeight(700)
+          .lineHeight(28)
+          .fontColor(Light.TEXT)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Row({ space: 6 }) {
+        Circle({ width: 8, height: 8 })
+          .fill(this.phaseColor())
+        Text(this.activeHostLabel())
+          .fontSize(13)
+          .fontWeight(500)
+          .fontColor(Light.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 104 })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([Light.TEXT_TERTIARY])
+          .rotate({ angle: 90 })
+      }
+      .height(36)
+      .padding({ left: 12, right: 10 })
+      .borderRadius(18)
+      .backgroundColor(Light.CARD_STRONG)
+      .border({ width: 1, color: Light.BORDER })
+      .onClick(() => {
+        this.openHostPicker();
+      })
+    }
+    .width('100%')
+    .height(54)
+    .padding({ left: 18, right: 18 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  TabBarItem(tab: string, symbol: Resource, label: string) {
+    Column({ space: 2 }) {
+      SymbolGlyph(symbol)
+        .fontSize(21)
+        .fontColor([this.tab === tab && !this.detailOpen ? Light.ACCENT : Light.TEXT_TERTIARY])
+      Text(label)
+        .fontSize(10)
+        .fontWeight(this.tab === tab && !this.detailOpen ? 600 : 400)
+        .fontColor(this.tab === tab && !this.detailOpen ? Light.ACCENT : Light.TEXT_TERTIARY)
+    }
+    .width(62)
+    .height(46)
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  NavItem(tab: string, symbol: Resource, label: string) {
+    Column() {
+      Column({ space: 3 }) {
+        SymbolGlyph(symbol)
+          .fontSize(22)
+          .fontColor([this.tab === tab && !this.detailOpen ? Light.ACCENT : Light.TEXT_TERTIARY])
+        Text(label)
+          .fontSize(11)
+          .fontWeight(this.tab === tab && !this.detailOpen ? 600 : 400)
+          .fontColor(this.tab === tab && !this.detailOpen ? Light.ACCENT : Light.TEXT_TERTIARY)
+      }
+      .width('100%')
+      .height(48)
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(16)
+      .backgroundColor(this.tab === tab && !this.detailOpen ? Light.ACCENT_SOFT : Color.Transparent)
+      .onClick(() => {
+        this.switchTab(tab);
+      })
+    }
+    .layoutWeight(1)
+    .padding({ left: 4, right: 4 })
+  }
+
+  @Builder
+  BottomNav() {
+    Row({ space: 4 }) {
+      this.NavItem(TAB_HOME, $r('sys.symbol.lightbulb'), '首页')
+      this.NavItem(TAB_SESSIONS, $r('sys.symbol.doc_text'), '会话')
+      this.NavItem(TAB_TASKS, $r('sys.symbol.checkmark_circle'), '任务')
+      this.NavItem(TAB_ME, $r('sys.symbol.person_2'), '我的')
+    }
+    .width('100%')
+    .height(66 + this.bottomInset)
+    .padding({ left: 12, right: 12, top: 4, bottom: this.bottomInset + 4 })
+    .alignItems(VerticalAlign.Top)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: { top: 1 }, color: Light.BORDER })
+  }
+
+  private homeModelLabel(): string {
+    if (this.currentModelName.length > 0) return this.currentModelName;
+    if (this.currentModelId.length > 0) return this.currentModelId;
+    const def = this.snap.defaultSelection;
+    if (def !== undefined && def.modelId.length > 0) return def.modelId;
+    return '默认模型';
+  }
+
+  private homePermissionLabel(): string {
+    if (this.snap.permissionDefaultPreset.length > 0) {
+      return permissionLabelOf(this.snap.permissionDefaultPreset, this.snap.permissionDefaultOptions);
+    }
+    if (this.snap.permissionsCurrent.length > 0) {
+      return this.permissionLabel();
+    }
+    return '默认权限';
+  }
+
+  private onHomeQuick(action: string): void {
+    if (action === 'new') {
+      this.openNewSessionSheet();
+    } else if (action === 'workspace') {
+      this.openWorkspaceSheet();
+    } else if (action === 'files') {
+      this.openFilesSheet();
+    } else if (action === 'tasks') {
+      this.switchTab(TAB_TASKS);
+    } else if (action === 'host') {
+      this.openHostPicker();
+    }
+  }
+
+  private onHomeMeta(kind: string): void {
+    if (kind === 'host') {
+      this.openHostPicker();
+    } else if (kind === 'workspace') {
+      this.openWorkspaceSheet();
+    } else if (kind === 'permission') {
+      this.openPermissionSheet('default');
+    }
+  }
+
+  // ───────────────────────── 首页 ─────────────────────────
+
+  @Builder
+  StatusHint() {
+    if (this.notice.length > 0) {
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+          .fontSize(16)
+          .fontColor([Light.WARNING])
+        Text(this.notice)
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .lineHeight(18)
+          .layoutWeight(1)
+          .maxLines(3)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .borderRadius(14)
+      .backgroundColor(Light.WARNING_SOFT)
+    }
+  }
+
+  @Builder
+  SessionRow(item: SessionListItem) {
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r('sys.symbol.doc_text'))
+          .fontSize(20)
+          .fontColor([Light.ACCENT])
+      }
+      .width(42)
+      .height(42)
+      .borderRadius(14)
+      .backgroundColor(Light.ACCENT_SOFT)
+
+      Column({ space: 3 }) {
+        Row({ space: 6 }) {
+          Text(this.sessionTitle(item))
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (item.running) {
+            Text('运行中')
+              .fontSize(10)
+              .fontWeight(500)
+              .fontColor(Light.SUCCESS)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor(Light.SUCCESS_SOFT)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        Text(`${this.sessionCwdLabel(item.cwd)} · ${this.timeLabel(item.updatedAt)}`)
+          .fontSize(13)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([Light.TEXT_TERTIARY])
+    }
+    .width('100%')
+    .height(68)
+    .padding({ left: 16, right: 14 })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.openSession(item);
+    })
+  }
+
+  @Builder
+  SessionCard(item: SessionListItem) {
+    Column() {
+      this.SessionRow(item)
+    }
+    .width('100%')
+    .borderRadius(20)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 1, color: Light.BORDER })
+  }
+
+  @Builder
+  EmptyCard(icon: Resource, title: string, desc: string) {
+    Column({ space: 10 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(icon)
+          .fontSize(26)
+          .fontColor([Light.ACCENT])
+      }
+      .width(56)
+      .height(56)
+      .borderRadius(20)
+      .backgroundColor(Light.ACCENT_SOFT)
+      Text(title)
+        .fontSize(16)
+        .fontWeight(600)
+        .fontColor(Light.TEXT)
+      Text(desc)
+        .fontSize(12)
+        .fontColor(Light.TEXT_SECONDARY)
+        .textAlign(TextAlign.Center)
+        .lineHeight(18)
+    }
+    .width('100%')
+    .padding({ left: 24, right: 24, top: 28, bottom: 28 })
+    .borderRadius(22)
+    .backgroundColor(Light.SURFACE)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  TopGlassOverlay() {
+    if (this.materialSupported) {
+      Row()
+        .width('100%')
+        .height(72)
+        .systemMaterial(tintedMaterial('thin', false,
+          this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+        .hitTestBehavior(HitTestMode.None)
+    } else {
+      Row()
+        .width('100%')
+        .height(72)
+        .backdropBlur(24)
+        .linearGradient({
+          angle: 180,
+          colors: [[Light.OVERLAY_1, 0], [Light.OVERLAY_2, 0.55], [Light.OVERLAY_3, 1]]
+        })
+        .hitTestBehavior(HitTestMode.None)
+    }
+  }
+
+  @Builder
+  HomeLogoScene() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width(260)
+        .height(150)
+        .borderRadius(75)
+        .radialGradient({
+          center: ['50%', '50%'],
+          radius: 130,
+          colors: [[Light.HERO_AURA_1, 0], ['#00000000', 1]]
+        })
+        .opacity(0.9)
+
+      Circle({ width: 164, height: 164 })
+        .fill(Color.Transparent)
+        .stroke(Light.RING_LINE)
+        .strokeWidth(1.2)
+        .opacity(0.75)
+
+      Column() {
+        Column() {
+          Image($r('app.media.logo_dark'))
+            .width(68)
+            .height(68)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(110)
+        .height(110)
+        .borderRadius(55)
+        .backgroundColor(Light.HERO_INNER)
+        .border({ width: 1, color: Light.CARD_BORDER })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      }
+      .width(122)
+      .height(122)
+      .borderRadius(61)
+      .linearGradient({
+        angle: 135,
+        colors: [[Light.RING_1, 0], [Light.RING_2, 0.5], [Light.RING_3, 1]]
+      })
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .shadow({ radius: 28, color: Light.HERO_SHADOW, offsetX: 0, offsetY: 12 })
+
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r('sys.symbol.doc_text'))
+          .fontSize(18)
+          .fontColor([Light.ACCENT])
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(13)
+      .backgroundColor(Light.HERO_FLOAT_BG)
+      .border({ width: 1, color: Light.CARD_BORDER })
+      .shadow({ radius: 14, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 5 })
+      .rotate({ angle: -8 })
+      .offset({ x: -104, y: -46 })
+
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r('sys.symbol.list_bullet'))
+          .fontSize(18)
+          .fontColor([Light.SUCCESS])
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(13)
+      .backgroundColor(Light.HERO_FLOAT_BG)
+      .border({ width: 1, color: Light.CARD_BORDER })
+      .shadow({ radius: 14, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 5 })
+      .rotate({ angle: 7 })
+      .offset({ x: 100, y: -48 })
+
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r('sys.symbol.code'))
+          .fontSize(18)
+          .fontColor([Light.WARNING])
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(13)
+      .backgroundColor(Light.HERO_FLOAT_BG)
+      .border({ width: 1, color: Light.CARD_BORDER })
+      .shadow({ radius: 14, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 5 })
+      .rotate({ angle: 6 })
+      .offset({ x: -98, y: 48 })
+
+      Column({ space: 3 }) {
+        Row({ space: 3 }) {
+          Column().width(8).height(8).borderRadius(2).backgroundColor(Light.ACCENT)
+          Column().width(8).height(8).borderRadius(2).backgroundColor(Light.RING_2)
+        }
+        Row({ space: 3 }) {
+          Column().width(8).height(8).borderRadius(2).backgroundColor(Light.SUCCESS)
+          Column().width(8).height(8).borderRadius(2).backgroundColor(Light.WARNING)
+        }
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(13)
+      .backgroundColor(Light.HERO_FLOAT_BG)
+      .border({ width: 1, color: Light.CARD_BORDER })
+      .shadow({ radius: 14, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 5 })
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .rotate({ angle: -6 })
+      .offset({ x: 102, y: 44 })
+
+      Circle({ width: 9, height: 9 })
+        .fill(Light.RING_2)
+        .opacity(0.9)
+        .offset({ x: 72, y: -2 })
+      Circle({ width: 6, height: 6 })
+        .fill(Light.RING_3)
+        .opacity(0.9)
+        .offset({ x: -76, y: 2 })
+    }
+    .width('100%')
+    .height(140)
+  }
+
+  @Builder
+  QuickChip(symbol: Resource, label: string, action: string) {
+    Row({ space: 5 }) {
+      SymbolGlyph(symbol)
+        .fontSize(13)
+        .fontColor([Light.ACCENT])
+      Text(label)
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Light.TEXT)
+        .maxLines(1)
+    }
+    .height(34)
+    .padding({ left: 10, right: 11 })
+    .borderRadius(17)
+    .backgroundColor(Light.CARD)
+    .border({ width: 1, color: Light.CARD_BORDER })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.onHomeQuick(action);
+    })
+  }
+
+  @Builder
+  HomeMetaChip(symbol: Resource, label: string, kind: string) {
+    Row({ space: 4 }) {
+      SymbolGlyph(symbol)
+        .fontSize(13)
+        .fontColor([Light.TEXT_SECONDARY])
+      Text(label)
+        .fontSize(12)
+        .fontColor(Light.TEXT_SECONDARY)
+        .maxLines(1)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(10)
+        .fontColor([Light.TEXT_TERTIARY])
+        .rotate({ angle: 90 })
+    }
+    .height(28)
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.onHomeMeta(kind);
+    })
+  }
+
+  @Builder
+  HomeTab() {
+    Stack({ alignContent: Alignment.TopStart }) {
+    Scroll(this.homeScroller) {
+      Column({ space: 12 }) {
+        // 品牌助手主视觉（小艺 Work 风格：柔和光晕 + 悬浮技能小卡 + 大标题）
+        this.HomeLogoScene()
+
+        Text('轻松工作，就用 DSHM')
+          .fontSize(24)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Light.TEXT)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+
+        // 快捷技能胶囊
+        Scroll() {
+          Row({ space: 8 }) {
+            this.QuickChip($r('sys.symbol.plus_circle'), '新会话', 'new')
+            this.QuickChip($r('sys.symbol.folder'), '工作区', 'workspace')
+            this.QuickChip($r('sys.symbol.checkmark_circle'), '任务中心', 'tasks')
+            this.QuickChip($r('sys.symbol.link'), '切换主机', 'host')
+          }
+          .justifyContent(FlexAlign.Center)
+          .constraintSize({ minWidth: '100%' })
+        }
+        .width('100%')
+        .height(38)
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+
+        // 悬浮大输入卡（对应小艺 Work 的任务输入框）
+        Column({ space: 10 }) {
+          TextArea({ text: this.draft, placeholder: '需要帮你执行什么任务？' })
+            .fontSize(16)
+            .fontColor(Light.TEXT)
+            .placeholderColor(Light.TEXT_TERTIARY)
+            .backgroundColor(Color.Transparent)
+            .borderRadius(0)
+            .padding(0)
+            .height(82)
+            .width('100%')
+            .onChange((value: string) => {
+              this.draft = value;
+            })
+
+          Row({ space: 10 }) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.plus_circle'))
+                .fontSize(20)
+                .fontColor([Light.TEXT_SECONDARY])
+            }
+            .width(36)
+            .height(36)
+            .backgroundColor(Light.SURFACE_ALT)
+            .onClick(() => {
+              this.openNewSessionSheet();
+            })
+
+            Blank()
+
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.lightbulb'))
+                .fontSize(14)
+                .fontColor([Light.ACCENT])
+              Text(this.homeModelLabel())
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 160 })
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(11)
+                .fontColor([Light.TEXT_TERTIARY])
+                .rotate({ angle: 90 })
+            }
+            .height(34)
+            .padding({ left: 8, right: 8 })
+            .borderRadius(17)
+            .backgroundColor(Light.SURFACE_ALT)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.openModelSheet('default');
+            })
+
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.arrow_up'))
+                .fontSize(20)
+                .fontColor(['#FFFFFF'])
+            }
+            .width(44)
+            .height(44)
+            .backgroundColor(Light.ACCENT)
+            .enabled(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE)
+            .opacity(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE ? 1 : 0.35)
+            .onClick(() => {
+              this.quickSend().catch((_err: Object) => {});
+            })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 14, bottom: 12 })
+      .borderRadius(26)
+      .backgroundColor(Light.CARD)
+      .border({ width: 1, color: Light.CARD_BORDER })
+      .shadow({ radius: 24, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 8 })
+      .systemMaterial(tintedMaterial('thick', true,
+        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+
+        // 输入框下方工具栏（本机 / 工作空间 / 权限）
+        Row({ space: 14 }) {
+          this.HomeMetaChip($r('sys.symbol.link'), this.activeHostLabel(), 'host')
+          this.HomeMetaChip($r('sys.symbol.folder'), this.workspaceLabel(), 'workspace')
+          this.HomeMetaChip($r('sys.symbol.checkmark_circle'), this.homePermissionLabel(), 'permission')
+        }
+        .width('100%')
+        .height(36)
+        .padding({ left: 14, right: 14 })
+        .borderRadius(18)
+        .backgroundColor(Light.TOOLBAR_BG)
+        .alignItems(VerticalAlign.Center)
+
+        if (this.launchUrl.length === 0) {
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.lightbulb'))
+              .fontSize(18)
+              .fontColor([Light.ACCENT])
+            Column({ space: 2 }) {
+              Text('正在启动本地核心…')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              if (this.hostBootError.length > 0) {
+                Text(this.hostBootError)
+                  .fontSize(12)
+                  .fontColor(Light.DANGER)
+                  .maxLines(2)
+              }
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(18)
+          .backgroundColor(Light.CARD_STRONG)
+        }
+
+        this.StatusHint()
+
+        if (this.snap.pending.length > 0 || this.runningSessions().length > 0) {
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(20)
+                .fontColor([Light.ACCENT])
+            }
+            .width(42)
+            .height(42)
+            .borderRadius(14)
+            .backgroundColor(Light.SURFACE)
+            Column({ space: 3 }) {
+              Text(this.snap.pending.length > 0 ? `有 ${this.snap.pending.length} 项待处理` : `${this.runningSessions().length} 个会话运行中`)
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text('点按查看任务进度并处理审批')
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(14)
+              .fontColor([Light.ACCENT])
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(20)
+          .backgroundColor(Light.CARD_STRONG)
+          .border({ width: 1, color: Light.CARD_BORDER })
+          .onClick(() => {
+            this.switchTab(TAB_TASKS);
+          })
+        }
+
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 18, bottom: 132 })
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onScroll((_xOffset: number, yOffset: number): void => {
+      const scrolled: boolean = yOffset > 6;
+      if (scrolled !== this.homeScrolled) {
+        this.homeScrolled = scrolled;
+      }
+    })
+    if (this.homeScrolled) {
+      this.TopGlassOverlay()
+    }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // ───────────────────────── 会话列表 ─────────────────────────
+
+  @Builder
+  SessionsTab() {
+    Stack({ alignContent: Alignment.TopStart }) {
+    Scroll(this.sessionsScroller) {
+      Column({ space: 12 }) {
+        Row({ space: 10 }) {
+          Search({ value: this.sessionQuery, placeholder: '搜索会话标题或工作区' })
+            .width('100%')
+            .height(44)
+            .backgroundColor(Light.SURFACE)
+            .borderRadius(22)
+            .placeholderColor(Light.TEXT_TERTIARY)
+            .fontColor(Light.TEXT)
+            .layoutWeight(1)
+            .onChange((value: string) => {
+              this.sessionQuery = value;
+              this.onSessionQueryChanged();
+            })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.plus_circle'))
+              .fontSize(22)
+              .fontColor(['#FFFFFF'])
+          }
+          .width(44)
+          .height(44)
+          .backgroundColor(Light.ACCENT)
+          .onClick(() => {
+            this.newSession().catch((_err: Object) => {});
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Row({ space: 4 }) {
+          Text(`会话 ${this.activeSessionCount()}`)
+            .fontSize(13)
+            .fontWeight(this.showArchived ? FontWeight.Regular : FontWeight.Medium)
+            .fontColor(this.showArchived ? Light.TEXT_SECONDARY : Light.TEXT)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(34)
+            .borderRadius(12)
+            .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
+            .onClick(() => { this.showArchived = false; })
+          Text(`归档 ${this.snap.archivedSessionIds.length}`)
+            .fontSize(13)
+            .fontWeight(this.showArchived ? FontWeight.Medium : FontWeight.Regular)
+            .fontColor(this.showArchived ? Light.TEXT : Light.TEXT_SECONDARY)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(34)
+            .borderRadius(12)
+            .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
+            .onClick(() => { this.showArchived = true; })
+        }
+        .width('100%')
+        .padding(4)
+        .borderRadius(16)
+        .backgroundColor(Light.TRACK_BG)
+
+        this.StatusHint()
+
+        if ((this.showArchived ? this.archivedGroups : this.sessionGroups).length === 0) {
+          this.EmptyCard($r('sys.symbol.doc_text'),
+            this.snap.phase === HubPhase.LIVE ? (this.showArchived ? '没有归档会话' : '暂无会话') : '正在连接 Host…',
+            this.snap.lastError.length > 0 ? this.snap.lastError : '连接就绪后，这里会列出当前主机的全部会话。')
+        } else {
+          ForEach(this.showArchived ? this.archivedGroups : this.sessionGroups, (group: SessionGroup) => {
+            Row({ space: 12 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph($r('sys.symbol.folder'))
+                  .fontSize(19)
+                  .fontColor([Light.ACCENT])
+              }
+              .width(42)
+              .height(42)
+              .borderRadius(14)
+              .backgroundColor(Light.ACCENT_SOFT)
+              Column({ space: 3 }) {
+                Text(group.label)
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                Text(`${group.sessions.length} 个会话`)
+                  .fontSize(12)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .width('100%')
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([Light.TEXT_TERTIARY])
+            }
+            .width('100%')
+            .height(68)
+            .padding({ left: 14, right: 14 })
+            .borderRadius(20)
+            .backgroundColor(Light.SURFACE)
+            .border({ width: 1, color: Light.BORDER })
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => { this.openWorkspaceGroup(group, this.showArchived); })
+          }, (group: SessionGroup) => `${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}`)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 18, bottom: 110 })
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onScroll((_xOffset: number, yOffset: number): void => {
+      const scrolled: boolean = yOffset > 6;
+      if (scrolled !== this.sessionsScrolled) {
+        this.sessionsScrolled = scrolled;
+      }
+    })
+    if (this.sessionsScrolled) {
+      this.TopGlassOverlay()
+    }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // ───────────────────────── 会话详情 ─────────────────────────
+
+  @Builder
+  PendingCard(item: PendingItem) {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph(item.kind === PendingKind.APPROVAL
+            ? $r('sys.symbol.exclamationmark_circle')
+            : $r('sys.symbol.questionmark_circle'))
+            .fontSize(19)
+            .fontColor([Light.WARNING])
+        }
+        .width(38)
+        .height(38)
+        .borderRadius(13)
+        .backgroundColor(Light.WARNING_SOFT)
+
+        Column({ space: 2 }) {
+          Text(item.kind === PendingKind.APPROVAL ? '需要授权' : '需要回答')
+            .fontSize(11)
+            .fontWeight(600)
+            .fontColor(Light.WARNING)
+          Text(item.title.length > 0 ? item.title : '执行前需要确认')
+            .fontSize(14)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (item.detail.length > 0) {
+        Text(item.detail)
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      if (item.kind === PendingKind.APPROVAL) {
+        Row({ space: 10 }) {
+          Button('拒绝')
+            .fontSize(13)
+            .fontWeight(500)
+            .height(38)
+            .layoutWeight(1)
+            .backgroundColor(Light.SURFACE_ALT)
+            .fontColor(Light.TEXT_SECONDARY)
+            .onClick(() => {
+              this.decidePending(item, false);
+            })
+          Button('允许')
+            .fontSize(13)
+            .fontWeight(600)
+            .height(38)
+            .layoutWeight(1)
+            .backgroundColor(Light.ACCENT)
+            .fontColor('#FFFFFF')
+            .onClick(() => {
+              this.decidePending(item, true);
+            })
+        }
+        .width('100%')
+      } else {
+        Row({ space: 8 }) {
+          ForEach(item.choices.slice(0, 3), (choice: PendingChoice) => {
+            Button(choice.label)
+              .fontSize(12)
+              .fontWeight(500)
+              .height(38)
+              .layoutWeight(1)
+              .backgroundColor(Light.ACCENT_SOFT)
+              .fontColor(Light.ACCENT)
+              .onClick(() => {
+                this.answerPending(item, choice.id);
+              })
+          }, (choice: PendingChoice) => choice.id)
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(14)
+    .borderRadius(20)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 1, color: Light.WARNING_BORDER })
+    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+  }
+
+  @Builder
+  TrajectoryRow(item: TrajectoryItem) {
+    if (item.kind === TrajectoryKind.MESSAGE) {
+      if (item.speaker === Speaker.USER) {
+        Row() {
+          // 气泡样式直接挂在 Text 上：避免 Column 限宽 + 子 Text width 100% 造成宽度反算、
+          // 文本溢出气泡左侧（真机旧版出现过白字「1+1」飘在蓝色气泡外）。
+          Text(item.body)
+            .fontSize(15)
+            .lineHeight(22)
+            .fontColor('#FFFFFF')
+            .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+            .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
+            .backgroundColor(Light.ACCENT)
+            .constraintSize({ maxWidth: '80%' })
+            .shadow({ radius: 12, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+      } else {
+        Row({ space: 8 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            Image($r('app.media.logo_dark'))
+              .width(19)
+              .height(19)
+              .objectFit(ImageFit.Contain)
+          }
+          .width(30)
+          .height(30)
+          .borderRadius(15)
+          .backgroundColor(Light.HERO_INNER)
+          .border({ width: 1, color: Light.CARD_BORDER })
+          .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
+
+          Column({ space: 7 }) {
+            Row({ space: 6 }) {
+              Text('DSH 助手')
+                .fontSize(11)
+                .fontWeight(600)
+                .fontColor(Light.ACCENT)
+              if (item.model.length > 0) {
+                Text(item.model)
+                  .fontSize(10)
+                  .fontColor(Light.TEXT_TERTIARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .constraintSize({ maxWidth: 150 })
+              }
+              if (item.at > 0) {
+                Text(this.messageTime(item.at))
+                  .fontSize(10)
+                  .fontColor(Light.TEXT_TERTIARY)
+              }
+            }
+            .alignItems(VerticalAlign.Center)
+            if (item.reasoning.length > 0) {
+              Column({ space: 3 }) {
+                Row({ space: 4 }) {
+                  SymbolGlyph($r('sys.symbol.lightbulb'))
+                    .fontSize(11)
+                    .fontColor([Light.TEXT_TERTIARY])
+                  Text('思考过程')
+                    .fontSize(10)
+                    .fontWeight(500)
+                    .fontColor(Light.TEXT_SECONDARY)
+                }
+                .alignItems(VerticalAlign.Center)
+                Text(item.reasoning)
+                  .fontSize(12)
+                  .lineHeight(18)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(3)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
+              .width('100%')
+              .padding({ left: 9, right: 9, top: 7, bottom: 8 })
+              .borderRadius(12)
+              .backgroundColor(Light.SURFACE_ALT)
+              .alignItems(HorizontalAlign.Start)
+            }
+            if (item.body.length > 0) {
+              Text(item.body)
+                .fontSize(15)
+                .lineHeight(23)
+                .fontColor(Light.TEXT)
+                .width('100%')
+                .copyOption(CopyOptions.LocalDevice)
+            } else if (item.reasoning.length === 0) {
+              Text(item.streaming ? '正在思考…' : '（空消息）')
+                .fontSize(13)
+                .fontColor(Light.TEXT_TERTIARY)
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 13, right: 13, top: 11, bottom: 12 })
+          .borderRadius({ topLeft: 6, topRight: 18, bottomLeft: 18, bottomRight: 18 })
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.CARD_BORDER })
+          .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+      }
+    } else if (item.kind === TrajectoryKind.TOOL) {
+      Row({ space: 10 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        }
+        .width(38)
+        .height(38)
+        .borderRadius(12)
+        .backgroundColor(Light.ACCENT_SOFT)
+
+        Column({ space: 4 }) {
+          Row({ space: 6 }) {
+            Text(item.toolName.length > 0 ? item.toolName : '工具调用')
+              .fontSize(14)
+              .fontWeight(600)
+              .fontColor(Light.TEXT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Text(item.toolState === ToolState.RUNNING ? '运行中'
+              : (item.toolState === ToolState.FAILED ? '失败' : '工具'))
+              .fontSize(10)
+              .fontWeight(600)
+              .fontColor(item.toolState === ToolState.FAILED ? Light.DANGER
+                : (item.toolState === ToolState.RUNNING ? Light.ACCENT : Light.TEXT_TERTIARY))
+              .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor(item.toolState === ToolState.FAILED ? Light.DANGER_SOFT
+                : (item.toolState === ToolState.RUNNING ? Light.ACCENT_SOFT : Light.SURFACE_ALT))
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          if (item.toolOutput.length > 0) {
+            Text(item.toolOutput)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(5)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          } else if (item.toolArgs.length > 0) {
+            Text(item.toolArgs)
+              .fontSize(12)
+              .fontColor(Light.TEXT_TERTIARY)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .padding(12)
+      .borderRadius(18)
+      .backgroundColor(Light.SURFACE)
+      .border({ width: 1, color: Light.BORDER })
+    } else if (item.kind === TrajectoryKind.REASONING) {
+      Column({ space: 4 }) {
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.lightbulb'))
+            .fontSize(12)
+            .fontColor([Light.TEXT_TERTIARY])
+          Text('思考过程')
+            .fontSize(10)
+            .fontWeight(500)
+            .fontColor(Light.TEXT_SECONDARY)
+        }
+        .alignItems(VerticalAlign.Center)
+        Text(item.body)
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 9 })
+      .borderRadius(14)
+      .backgroundColor(Light.SURFACE_ALT)
+      .border({ width: 1, color: Light.BORDER })
+      .alignItems(HorizontalAlign.Start)
+    } else if (item.kind === TrajectoryKind.ERROR) {
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+          .fontSize(16)
+          .fontColor([Light.DANGER])
+        Text(item.body.length > 0 ? item.body : '执行出错')
+          .fontSize(13)
+          .fontColor(Light.DANGER)
+          .lineHeight(19)
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding(12)
+      .borderRadius(16)
+      .backgroundColor(Light.DANGER_SOFT)
+    } else if (item.body.length > 0) {
+      Text(item.body)
+        .fontSize(13)
+        .fontColor(Light.TEXT_SECONDARY)
+        .maxLines(3)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .padding({ left: 4, right: 4 })
+    }
+  }
+
+  private pendingForSelected(): PendingItem[] {
+    const out: PendingItem[] = [];
+    const sid: string = this.snap.selectedSessionId;
+    for (let i = 0; i < this.snap.pending.length; i++) {
+      const item: PendingItem = this.snap.pending[i];
+      if (item.sessionId.length === 0 || item.sessionId === sid) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  private messageTime(at: number): string {
+    if (at <= 0) {
+      return '';
+    }
+    const d: Date = new Date(at);
+    const hh: string = d.getHours() < 10 ? `0${d.getHours()}` : `${d.getHours()}`;
+    const mm: string = d.getMinutes() < 10 ? `0${d.getMinutes()}` : `${d.getMinutes()}`;
+    const now: Date = new Date();
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
+      && d.getDate() === now.getDate()) {
+      return `今天 ${hh}:${mm}`;
+    }
+    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+  }
+
+  private composerHint(): string {
+    if (this.snap.permissionsCurrent.length > 0) {
+      return `${this.activeHostLabel()} · 权限 ${this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')}`;
+    }
+    return `${this.activeHostLabel()} · ${this.phaseLabel()}`;
+  }
+
+  @Builder
+  InlineToolRow(item: TrajectoryItem) {
+    Row({ space: 8 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
+          .fontSize(14)
+          .fontColor([Light.ACCENT])
+      }
+      .width(28)
+      .height(28)
+      .borderRadius(9)
+      .backgroundColor(Light.ACCENT_SOFT)
+
+      Column({ space: 3 }) {
+        Row({ space: 6 }) {
+          Text(item.toolName.length > 0 ? item.toolName : '工具调用')
+            .fontSize(12)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text(item.toolState === ToolState.RUNNING ? '运行中'
+            : (item.toolState === ToolState.FAILED ? '失败' : '工具'))
+            .fontSize(9)
+            .fontWeight(600)
+            .fontColor(item.toolState === ToolState.FAILED ? Light.DANGER
+              : (item.toolState === ToolState.RUNNING ? Light.ACCENT : Light.TEXT_TERTIARY))
+            .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+            .borderRadius(7)
+            .backgroundColor(item.toolState === ToolState.FAILED ? Light.DANGER_SOFT
+              : (item.toolState === ToolState.RUNNING ? Light.ACCENT_SOFT : Light.SURFACE))
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        if (item.toolOutput.length > 0) {
+          Text(item.toolOutput)
+            .fontSize(11)
+            .lineHeight(16)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(3)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        } else if (item.toolArgs.length > 0) {
+          Text(item.toolArgs)
+            .fontSize(11)
+            .fontColor(Light.TEXT_TERTIARY)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(9)
+    .borderRadius(12)
+    .backgroundColor(Light.SURFACE_ALT)
+    .border({ width: 1, color: Light.DIVIDER })
+    .alignItems(VerticalAlign.Top)
+  }
+
+  @Builder
+  AssistantTurnCard(entry: ConversationEntry) {
+    Row({ space: 8 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Image($r('app.media.logo_dark'))
+          .width(19)
+          .height(19)
+          .objectFit(ImageFit.Contain)
+      }
+      .width(30)
+      .height(30)
+      .borderRadius(15)
+      .backgroundColor(Light.HERO_INNER)
+      .border({ width: 1, color: Light.CARD_BORDER })
+      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
+
+      Column({ space: 7 }) {
+        Row({ space: 6 }) {
+          Text('DSH 助手')
+            .fontSize(11)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+          if (entry.model.length > 0) {
+            Text(entry.model)
+              .fontSize(10)
+              .fontColor(Light.TEXT_TERTIARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 150 })
+          }
+          if (entry.at > 0) {
+            Text(this.messageTime(entry.at))
+              .fontSize(10)
+              .fontColor(Light.TEXT_TERTIARY)
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+
+        if (entry.reasoning.length > 0) {
+          Column({ space: 3 }) {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.lightbulb'))
+                .fontSize(11)
+                .fontColor([Light.TEXT_TERTIARY])
+              Text('思考过程')
+                .fontSize(10)
+                .fontWeight(500)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(VerticalAlign.Center)
+            Text(entry.reasoning)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(4)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 9, right: 9, top: 7, bottom: 8 })
+          .borderRadius(12)
+          .backgroundColor(Light.SURFACE_ALT)
+          .alignItems(HorizontalAlign.Start)
+        }
+
+        if (entry.tools.length > 0) {
+          Column({ space: 6 }) {
+            ForEach(entry.tools, (tool: TrajectoryItem) => {
+              this.InlineToolRow(tool)
+            }, (tool: TrajectoryItem) => tool.id)
+          }
+          .width('100%')
+        }
+
+        if (entry.body.length > 0) {
+          Text(entry.body)
+            .fontSize(15)
+            .lineHeight(23)
+            .fontColor(Light.TEXT)
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+        } else if (entry.tools.length === 0 && entry.errors.length === 0) {
+          Text(entry.streaming ? '正在思考…' : '（无文本回复）')
+            .fontSize(13)
+            .fontColor(Light.TEXT_TERTIARY)
+        }
+
+        if (entry.errors.length > 0) {
+          Row({ space: 6 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+              .fontSize(14)
+              .fontColor([Light.DANGER])
+            Text(entry.errors)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.DANGER)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding({ left: 9, right: 9, top: 8, bottom: 8 })
+          .borderRadius(12)
+          .backgroundColor(Light.DANGER_SOFT)
+          .alignItems(VerticalAlign.Top)
+        }
+
+        if (entry.streaming) {
+          Row({ space: 5 }) {
+            Circle({ width: 5, height: 5 })
+              .fill(Light.ACCENT)
+            Text('正在输出…')
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+
+        if (!entry.streaming && entry.body.trim().length > 0) {
+          Row({ space: 8 }) {
+            Row({ space: 4 }) {
+              if (this.readingEntryId === entry.id) {
+                SymbolGlyph($r('sys.symbol.speaker_wave_3'))
+                  .fontSize(13)
+                  .fontColor([Light.ACCENT])
+              } else {
+                SymbolGlyph($r('sys.symbol.speaker_wave_2'))
+                  .fontSize(13)
+                  .fontColor([Light.TEXT_SECONDARY])
+              }
+              Text(this.readingEntryId === entry.id ? '停止朗读' : '朗读')
+                .fontSize(11)
+                .fontColor(this.readingEntryId === entry.id ? Light.ACCENT : Light.TEXT_SECONDARY)
+            }
+            .height(28)
+            .padding({ left: 9, right: 10 })
+            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_ALT)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.toggleReadAloud(entry);
+            })
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.share'))
+                .fontSize(13)
+                .fontColor([Light.TEXT_SECONDARY])
+              Text('分享')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .height(28)
+            .padding({ left: 9, right: 10 })
+            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_ALT)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.shareAssistantText(entry);
+            })
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 13, right: 13, top: 11, bottom: 12 })
+      .borderRadius({ topLeft: 6, topRight: 18, bottomLeft: 18, bottomRight: 18 })
+      .backgroundColor(Light.SURFACE)
+      .border({ width: 1, color: Light.CARD_BORDER })
+      .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+  }
+
+  @Builder
+  ConversationEntryRow(entry: ConversationEntry) {
+    if (entry.role === 'user') {
+      Row() {
+        Text(entry.body)
+          .fontSize(15)
+          .lineHeight(22)
+          .fontColor('#FFFFFF')
+          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+          .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
+          .backgroundColor(Light.ACCENT)
+          .constraintSize({ maxWidth: '80%' })
+          .shadow({ radius: 12, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.End)
+    } else if (entry.role === 'item') {
+      this.TrajectoryRow(entry.item)
+    } else {
+      this.AssistantTurnCard(entry)
+    }
+  }
+
+  @Builder
+  ConversationView() {
+    Column() {
+      Row({ space: 10 }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.chevron_left'))
+            .fontSize(18)
+            .fontColor([Light.TEXT])
+        }
+        .width(38)
+        .height(38)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+        .onClick(() => {
+          this.closeDetail();
+        })
+
+        Column({ space: 2 }) {
+          Text(this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : '会话')
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row({ space: 5 }) {
+            Circle({ width: 6, height: 6 })
+              .fill(this.phaseColor())
+            Text(this.composerHint())
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.archivebox'))
+            .fontSize(16)
+            .fontColor([Light.TEXT_SECONDARY])
+        }
+        .width(36)
+        .height(36)
+        .backgroundColor(Light.SURFACE_ALT)
+        .onClick(() => {
+          this.archiveCurrentSession().catch((_err: Object) => {});
+        })
+
+        if (this.snap.running) {
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.circle'))
+              .fontSize(11)
+              .fontColor([Light.DANGER])
+            Text('停止')
+              .fontSize(12)
+              .fontWeight(600)
+              .fontColor(Light.DANGER)
+          }
+          .height(34)
+          .padding({ left: 10, right: 12 })
+          .borderRadius(17)
+          .backgroundColor(Light.DANGER_SOFT)
+          .onClick(() => {
+            this.stopTurn().catch((_err: Object) => {});
+          })
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 10 })
+      .backgroundColor(Color.Transparent)
+      .systemMaterial(tintedMaterial('thin', false,
+        this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+      .alignItems(VerticalAlign.Center)
+
+      if (this.snap.goalText.length > 0) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.lightbulb'))
+            .fontSize(15)
+            .fontColor([Light.ACCENT])
+          Column({ space: 1 }) {
+            Text('当前目标')
+              .fontSize(10)
+              .fontWeight(600)
+              .fontColor(Light.ACCENT)
+            Text(this.snap.goalText)
+              .fontSize(12)
+              .lineHeight(17)
+              .fontColor(Light.TEXT)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+        .backgroundColor(Light.ACCENT_SOFT_2)
+        .border({ width: { bottom: 1 }, color: Light.BORDER })
+        .alignItems(VerticalAlign.Top)
+      }
+
+      if (this.snap.trajectory.length === 0) {
+        Column({ space: 12 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.doc_text'))
+              .fontSize(28)
+              .fontColor([Light.ACCENT])
+          }
+          .width(64)
+          .height(64)
+          .borderRadius(22)
+          .backgroundColor(Light.ACCENT_SOFT)
+          Text('这个会话还没有消息')
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+          Text('在下方输入任务开始对话。')
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      } else {
+        List({ space: 12, scroller: this.detailScroller }) {
+          ForEach(this.conversationEntries(), (entry: ConversationEntry) => {
+            ListItem() {
+              this.ConversationEntryRow(entry)
+            }
+          }, (entry: ConversationEntry) => this.conversationEntryKey(entry))
+          ForEach(this.pendingForSelected(), (item: PendingItem) => {
+            ListItem() {
+              this.PendingCard(item)
+            }
+          }, (item: PendingItem) => `pending:${item.id}`)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .scrollBar(BarState.Off)
+        .onAppear(() => {
+          this.scrollConversationToBottom();
+        })
+      }
+
+      // 输入区（含 DSH 原生工具条、附件、排队项）：透明外层 + 悬浮玻璃卡片，露出氛围背景
+      Column() {
+        Column({ space: 8 }) {
+        if (this.notice.length > 0) {
+          this.StatusHint()
+        }
+        if (this.snap.queued.length > 0) {
+          Column({ space: 6 }) {
+            ForEach(this.snap.queued.slice(0, 2), (item: QueuedItem) => {
+              Row({ space: 8 }) {
+                Column({ space: 2 }) {
+                  Text(item.placement === 'steering' ? '插话中' : '排队中')
+                    .fontSize(10)
+                    .fontWeight(600)
+                    .fontColor(Light.WARNING)
+                  Text(item.text)
+                    .fontSize(12)
+                    .lineHeight(17)
+                    .fontColor(Light.TEXT)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Text('插话')
+                  .fontSize(11)
+                  .fontWeight(600)
+                  .fontColor(Light.ACCENT)
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(10)
+                  .backgroundColor(Light.ACCENT_SOFT)
+                  .onClick(() => {
+                    this.steerQueued(item).catch((_err: Object) => {});
+                  })
+                Text('移除')
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(10)
+                  .backgroundColor(Light.SURFACE_ALT)
+                  .onClick(() => {
+                    this.removeQueued(item).catch((_err: Object) => {});
+                  })
+              }
+              .width('100%')
+              .padding({ left: 10, right: 8, top: 8, bottom: 8 })
+              .borderRadius(14)
+              .backgroundColor(Light.WARNING_SOFT)
+              .alignItems(VerticalAlign.Top)
+            }, (item: QueuedItem) => `queued:${item.id}`)
+            if (this.snap.queued.length > 2) {
+              Text(`另有 ${this.snap.queued.length - 2} 条排队消息`)
+                .fontSize(11)
+                .fontColor(Light.TEXT_TERTIARY)
+                .width('100%')
+                .padding({ left: 4 })
+            }
+          }
+          .width('100%')
+        }
+        if (this.snap.attachments.length > 0) {
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.snap.attachments, (att: PendingAttachment) => {
+                Row({ space: 5 }) {
+                  SymbolGlyph($r('sys.symbol.paperclip'))
+                    .fontSize(12)
+                    .fontColor([Light.ACCENT])
+                  Text(att.name)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .constraintSize({ maxWidth: 140 })
+                  SymbolGlyph($r('sys.symbol.xmark'))
+                    .fontSize(11)
+                    .fontColor([Light.TEXT_TERTIARY])
+                }
+                .height(30)
+                .padding({ left: 9, right: 8 })
+                .borderRadius(15)
+                .backgroundColor(Light.ACCENT_SOFT)
+                .onClick(() => {
+                  this.removeAttachment(att.receiptId);
+                })
+              }, (att: PendingAttachment) => att.receiptId)
+            }
+          }
+          .width('100%')
+          .height(34)
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+        }
+        Scroll() {
+          Row({ space: 8 }) {
+            this.ComposerChip('model', $r('sys.symbol.lightbulb'), this.modelLabel(), false)
+            this.ComposerChip('permission', $r('sys.symbol.key'), this.permissionLabel(), false)
+            this.ComposerChip('commands', $r('sys.symbol.code'), '命令', false)
+            this.ComposerChip('files', $r('sys.symbol.folder'), '文件', false)
+            this.ComposerChip('attach', $r('sys.symbol.paperclip'),
+              this.attachBusy ? '上传中…' : (this.snap.attachments.length > 0 ? `${this.snap.attachments.length} 个附件` : '附件'),
+              this.snap.attachments.length > 0)
+            this.ComposerChip('plan', $r('sys.symbol.list_bullet'),
+              this.snap.planActive ? '计划中' : '计划', this.snap.planActive)
+          }
+        }
+        .width('100%')
+        .height(36)
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        Row({ space: 10 }) {
+          TextInput({ text: this.draft, placeholder: '给 DSH 发消息…' })
+            .fontSize(15)
+            .fontColor(Light.TEXT)
+            .placeholderColor(Light.TEXT_TERTIARY)
+            .backgroundColor(Light.SURFACE_ALT)
+            .borderRadius(22)
+            .height(44)
+            .padding({ left: 16, right: 16 })
+            .layoutWeight(1)
+            .onChange((value: string) => {
+              this.draft = value;
+            })
+            .onSubmit(() => {
+              this.sendDraft().catch((_err: Object) => {});
+            })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.arrow_up'))
+              .fontSize(19)
+              .fontColor(['#FFFFFF'])
+          }
+          .width(44)
+          .height(44)
+          .backgroundColor(Light.ACCENT)
+          .enabled(this.draft.trim().length > 0 && !this.sending)
+          .opacity(this.draft.trim().length > 0 && !this.sending ? 1 : 0.45)
+          .onClick(() => {
+            this.sendDraft().catch((_err: Object) => {});
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+        .borderRadius(24)
+        .backgroundColor(Light.CARD_STRONG)
+        .border({ width: 1, color: Light.CARD_BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
+        .systemMaterial(tintedMaterial('thick', true,
+          this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 6, bottom: 8 + this.bottomInset })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .backgroundColor(Color.Transparent)
+    .gesture(
+      PanGesture({ direction: PanDirection.Right, distance: 90 })
+        .onActionEnd(() => {
+          if (this.detailOpen) {
+            this.closeDetail();
+          }
+        })
+    )
+  }
+
+  /** 朗读文本预处理：剥离 Markdown 标记与代码块，避免读出符号。 */
+  private speechText(markdown: string): string {
+    const clean: string = markdown
+      .replace(/```[\s\S]*?```/g, ' 代码块 ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/[*_>~|#]/g, ' ')
+      .replace(/\s+/g, ' ');
+    return clean.trim();
+  }
+
+  private stopReadAloud(): void {
+    if (this.readTimer >= 0) {
+      clearTimeout(this.readTimer);
+      this.readTimer = -1;
+    }
+    this.readingEntryId = '';
+    try {
+      this.readAloud.stop();
+    } catch (e) { /* 尚未初始化 */ }
+  }
+
+  private toggleReadAloud(entry: ConversationEntry): void {
+    if (this.readingEntryId === entry.id) {
+      this.stopReadAloud();
+      return;
+    }
+    this.stopReadAloud();
+    const clean: string = this.speechText(entry.body);
+    if (clean.length === 0) {
+      this.notice = '这条回答没有可朗读的文本';
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      if (ctx === undefined || ctx === null) {
+        this.notice = '当前环境不支持语音播报';
+        return;
+      }
+      const outcome: string = this.readAloud.start(ctx, clean);
+      if (outcome === 'unavailable' || outcome === 'empty') {
+        this.notice = '当前设备不支持语音播报';
+        return;
+      }
+      this.readingEntryId = entry.id;
+      const estimate: number = Math.min(300000, Math.max(4000, clean.length * 190));
+      this.readTimer = setTimeout((): void => {
+        this.readingEntryId = '';
+        this.readTimer = -1;
+      }, estimate);
+    } catch (e) {
+      this.notice = '语音播报启动失败';
+    }
+  }
+
+  private shareAssistantText(entry: ConversationEntry): void {
+    const text: string = entry.body.trim();
+    if (text.length === 0) {
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      if (ctx === undefined || ctx === null) {
+        this.notice = '无法打开系统分享面板';
+        return;
+      }
+      const title: string = this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : 'DSHM 回答';
+      shareText(ctx, { content: text, title: title }).then((ok: boolean): void => {
+        if (!ok) {
+          this.notice = '未能打开系统分享面板';
+        }
+      }).catch((_err: Object): void => {
+        this.notice = '分享失败';
+      });
+    } catch (e) {
+      this.notice = '分享失败';
+    }
+  }
+
+  // ───────────────────────── 任务中心 ───────────���─────────────
+
+  private runningSessions(): SessionListItem[] {
+    const out: SessionListItem[] = [];
+    for (let i = 0; i < this.snap.sessions.length; i++) {
+      if (this.snap.sessions[i].running) {
+        out.push(this.snap.sessions[i]);
+      }
+    }
+    return out;
+  }
+
+  private mainRunningSessions(): SessionListItem[] {
+    const out: SessionListItem[] = [];
+    let hasSelected: boolean = false;
+    for (let i = 0; i < this.snap.sessions.length; i++) {
+      const item: SessionListItem = this.snap.sessions[i];
+      if (item.running && !this.isSubagentSession(item)) {
+        out.push(item);
+        if (item.id === this.snap.selectedSessionId) {
+          hasSelected = true;
+        }
+      }
+    }
+    if (!hasSelected && this.snap.running && this.snap.selectedSessionId.length > 0) {
+      for (let i = 0; i < this.snap.sessions.length; i++) {
+        const item: SessionListItem = this.snap.sessions[i];
+        if (item.id === this.snap.selectedSessionId && !this.isSubagentSession(item)) {
+          out.unshift(item);
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  private runningSubagentSessions(): SessionListItem[] {
+    const out: SessionListItem[] = [];
+    for (let i = 0; i < this.snap.sessions.length; i++) {
+      const item: SessionListItem = this.snap.sessions[i];
+      if (item.running && this.isSubagentSession(item)) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  private subagentTrajectoryItems(): TrajectoryItem[] {
+    const out: TrajectoryItem[] = [];
+    if (!this.snap.running) {
+      return out;
+    }
+    for (let i = 0; i < this.snap.trajectory.length; i++) {
+      const item: TrajectoryItem = this.snap.trajectory[i];
+      if (item.kind === TrajectoryKind.SUBAGENT && !item.internal) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  private parentTitleOf(item: SessionListItem): string {
+    if (item.parentSessionId.length === 0) {
+      return '';
+    }
+    for (let i = 0; i < this.snap.sessions.length; i++) {
+      const parent: SessionListItem = this.snap.sessions[i];
+      if (parent.id === item.parentSessionId) {
+        return this.sessionTitle(parent);
+      }
+    }
+    return '上级会话';
+  }
+
+  private subagentItemTitle(item: TrajectoryItem): string {
+    return item.subagentName.length > 0 ? item.subagentName : (item.title.length > 0 ? item.title : '未命名子代理');
+  }
+
+  private activeSubagentCount(): number {
+    return this.runningSubagentSessions().length + this.subagentTrajectoryItems().length;
+  }
+
+  private openSubagentParent(item: SessionListItem): void {
+    if (item.parentSessionId.length === 0) {
+      return;
+    }
+    for (let i = 0; i < this.snap.sessions.length; i++) {
+      const parent: SessionListItem = this.snap.sessions[i];
+      if (parent.id === item.parentSessionId) {
+        this.openSession(parent, true);
+        return;
+      }
+    }
+  }
+
+  @Builder
+  TasksTab() {
+    Stack({ alignContent: Alignment.TopStart }) {
+    Scroll(this.tasksScroller) {
+      Column({ space: 16 }) {
+        Row({ space: 12 }) {
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                  .fontSize(17)
+                  .fontColor([Light.ACCENT])
+              }
+              .width(34)
+              .height(34)
+              .borderRadius(12)
+              .backgroundColor(Light.ACCENT_SOFT)
+              Text('运行中会话')
+                .fontSize(13)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Text(`${this.mainRunningSessions().length}`)
+              .fontSize(28)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+          }
+          .layoutWeight(1)
+          .padding(14)
+          .borderRadius(20)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
+          .alignItems(HorizontalAlign.Start)
+
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph($r('sys.symbol.person_2'))
+                  .fontSize(17)
+                  .fontColor([Light.ACCENT])
+              }
+              .width(34)
+              .height(34)
+              .borderRadius(12)
+              .backgroundColor(Light.ACCENT_SOFT)
+              Text('活跃子智能体')
+                .fontSize(13)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Text(`${this.activeSubagentCount()}`)
+              .fontSize(28)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+          }
+          .layoutWeight(1)
+          .padding(14)
+          .borderRadius(20)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+
+        this.StatusHint()
+
+        this.SectionTitle('运行中的会话', `${this.mainRunningSessions().length}`)
+        if (this.mainRunningSessions().length === 0) {
+          this.EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的会话', '会话开始运行后，这里会实时显示正在执行的任务。')
+        } else {
+          Column() {
+            ForEach(this.mainRunningSessions(), (item: SessionListItem, index: number) => {
+              Column() {
+                Row({ space: 12 }) {
+                  Stack({ alignContent: Alignment.Center }) {
+                    SymbolGlyph($r('sys.symbol.doc_text'))
+                      .fontSize(19)
+                      .fontColor([Light.ACCENT])
+                  }
+                  .width(42)
+                  .height(42)
+                  .borderRadius(14)
+                  .backgroundColor(Light.ACCENT_SOFT)
+                  Column({ space: 3 }) {
+                    Row({ space: 6 }) {
+                      Text(this.sessionTitle(item))
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(Light.TEXT)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                      Text('运行中')
+                        .fontSize(10)
+                        .fontWeight(500)
+                        .fontColor(Light.SUCCESS)
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .borderRadius(8)
+                        .backgroundColor(Light.SUCCESS_SOFT)
+                    }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
+                    Text(`${this.sessionCwdLabel(item.cwd)} · ${this.timeLabel(item.updatedAt)}`)
+                      .fontSize(12)
+                      .fontColor(Light.TEXT_SECONDARY)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(14)
+                    .fontColor([Light.TEXT_TERTIARY])
+                }
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                .alignItems(VerticalAlign.Center)
+                .onClick(() => { this.openSession(item, true); })
+                if (index < this.mainRunningSessions().length - 1) {
+                  Divider()
+                    .strokeWidth(0.5)
+                    .color(Light.DIVIDER)
+                    .margin({ left: 68, right: 16 })
+                }
+              }
+              .width('100%')
+            }, (item: SessionListItem) => `task-run:${item.id}`)
+          }
+          .width('100%')
+          .borderRadius(22)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
+        }
+
+        this.SectionTitle('子智能体', `${this.activeSubagentCount()}`)
+        if (this.runningSubagentSessions().length === 0 && this.subagentTrajectoryItems().length === 0) {
+          this.EmptyCard($r('sys.symbol.person_2'), '当前没有活跃的子智能体', '会话委派子智能体后，它们正在执行的内容会显示在这里。')
+        } else {
+          if (this.runningSubagentSessions().length > 0) {
+            Column() {
+              ForEach(this.runningSubagentSessions(), (item: SessionListItem, index: number) => {
+                Column() {
+                  Row({ space: 12 }) {
+                    Stack({ alignContent: Alignment.Center }) {
+                      SymbolGlyph($r('sys.symbol.person_2'))
+                        .fontSize(18)
+                        .fontColor([Light.ACCENT])
+                    }
+                    .width(40)
+                    .height(40)
+                    .borderRadius(13)
+                    .backgroundColor(Light.ACCENT_SOFT)
+                    Column({ space: 3 }) {
+                      Row({ space: 6 }) {
+                        Text(this.sessionTitle(item))
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(Light.TEXT)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
+                        Text('运行中')
+                          .fontSize(10)
+                          .fontWeight(500)
+                          .fontColor(Light.SUCCESS)
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .borderRadius(8)
+                          .backgroundColor(Light.SUCCESS_SOFT)
+                      }
+                      .width('100%')
+                      .alignItems(VerticalAlign.Center)
+                      Text(`上级：${this.parentTitleOf(item)} · ${this.sessionCwdLabel(item.cwd)}`)
+                        .fontSize(12)
+                        .fontColor(Light.TEXT_SECONDARY)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                  }
+                  .width('100%')
+                  .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                  .alignItems(VerticalAlign.Center)
+                  .onClick(() => { this.openSubagentParent(item); })
+                  if (index < this.runningSubagentSessions().length - 1 && this.subagentTrajectoryItems().length === 0) {
+                    Divider()
+                      .strokeWidth(0.5)
+                      .color(Light.DIVIDER)
+                      .margin({ left: 66, right: 16 })
+                  }
+                }
+                .width('100%')
+              }, (item: SessionListItem) => `task-sub:${item.id}`)
+            }
+            .width('100%')
+            .borderRadius(22)
+            .backgroundColor(Light.SURFACE)
+            .border({ width: 1, color: Light.BORDER })
+          }
+          if (this.subagentTrajectoryItems().length > 0) {
+            Column({ space: 8 }) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.person_2'))
+                  .fontSize(14)
+                  .fontColor([Light.ACCENT])
+                Text('当前会话子智能体')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT_SECONDARY)
+                Blank()
+                Text('运行中')
+                  .fontSize(11)
+                  .fontColor(Light.SUCCESS)
+              }
+              .width('100%')
+              .padding({ left: 4, right: 4 })
+              .alignItems(VerticalAlign.Center)
+              ForEach(this.subagentTrajectoryItems(), (item: TrajectoryItem) => {
+                Column({ space: 6 }) {
+                  Row({ space: 8 }) {
+                    Text(this.subagentItemTitle(item))
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Light.TEXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                    if (item.model.length > 0) {
+                      Text(item.model)
+                        .fontSize(10)
+                        .fontColor(Light.ACCENT)
+                        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                        .borderRadius(8)
+                        .backgroundColor(Light.ACCENT_SOFT)
+                    }
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+                  if (item.body.length > 0) {
+                    Text(item.body)
+                      .fontSize(12)
+                      .lineHeight(18)
+                      .fontColor(Light.TEXT_SECONDARY)
+                      .maxLines(4)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  if (item.elapsedMs > 0) {
+                    Text(`耗时 ${Math.max(1, Math.round(item.elapsedMs / 1000))} 秒`)
+                      .fontSize(11)
+                      .fontColor(Light.TEXT_TERTIARY)
+                      .width('100%')
+                  }
+                }
+                .width('100%')
+                .padding(12)
+                .borderRadius(16)
+                .backgroundColor(Light.SURFACE)
+                .border({ width: 1, color: Light.BORDER })
+                .alignItems(HorizontalAlign.Start)
+                .onClick(() => {
+                  const selected: SessionListItem | undefined = this.selectedSession();
+                  if (selected !== undefined) {
+                    this.openSession(selected, true);
+                  }
+                })
+              }, (item: TrajectoryItem) => `task-subitem:${item.id}`)
+            }
+            .width('100%')
+          }
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 18, bottom: 110 })
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onScroll((_xOffset: number, yOffset: number): void => {
+      const scrolled: boolean = yOffset > 6;
+      if (scrolled !== this.tasksScrolled) {
+        this.tasksScrolled = scrolled;
+      }
+    })
+    if (this.tasksScrolled) {
+      this.TopGlassOverlay()
+    }
+    }
+    .width('100%')
+    .height('100%')
+    .onAppear(() => {
+      this.hub.refreshSessions().catch((_err: Object): void => {});
+    })
+  }
+
+  // ───────────────────────── 我的 ─────────────────────────
+
+  @Builder
+  StyleCard(style: string, title: string, desc: string) {
+    Column({ space: 8 }) {
+      if (style === UiStyle.HARMONY) {
+        // 明亮界面预览
+        Column({ space: 4 }) {
+          Row({ space: 4 }) {
+            Circle({ width: 8, height: 8 })
+              .fill(Light.ACCENT)
+            Row()
+              .width(34)
+              .height(6)
+              .borderRadius(3)
+              .backgroundColor(Light.BORDER)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Row()
+            .width('100%')
+            .height(14)
+            .borderRadius(7)
+            .backgroundColor(Light.SURFACE)
+          Row({ space: 4 }) {
+            Row()
+              .width('55%')
+              .height(8)
+              .borderRadius(4)
+              .backgroundColor(Light.ACCENT_SOFT)
+            Blank()
+            Circle({ width: 12, height: 12 })
+              .fill(Light.ACCENT)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .height(72)
+        .padding(10)
+        .borderRadius(14)
+        .backgroundColor(Light.ACCENT_SOFT_2)
+      } else {
+        // 官方 Web 预览
+        Column({ space: 4 }) {
+          Row({ space: 4 }) {
+            Circle({ width: 8, height: 8 })
+              .fill('#5B8CFF')
+            Row()
+              .width(30)
+              .height(6)
+              .borderRadius(3)
+              .backgroundColor('#3A4356')
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Row()
+            .width('100%')
+            .height(14)
+            .borderRadius(7)
+            .backgroundColor('#2A3140')
+          Row({ space: 4 }) {
+            Row()
+              .width('48%')
+              .height(8)
+              .borderRadius(4)
+              .backgroundColor('#3A4356')
+            Blank()
+            Circle({ width: 12, height: 12 })
+              .fill('#5B8CFF')
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .height(72)
+        .padding(10)
+        .borderRadius(14)
+        .backgroundColor('#1D2433')
+      }
+
+      Row({ space: 4 }) {
+        Text(title)
+          .fontSize(14)
+          .fontWeight(600)
+          .fontColor(Light.TEXT)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (style === UiStyle.HARMONY) {
+          SymbolGlyph($r('sys.symbol.checkmark_circle'))
+            .fontSize(16)
+            .fontColor([Light.ACCENT])
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Text(desc)
+        .fontSize(11)
+        .lineHeight(16)
+        .fontColor(Light.TEXT_SECONDARY)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+    }
+    .layoutWeight(1)
+    .padding(10)
+    .borderRadius(20)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: style === UiStyle.HARMONY ? 1.5 : 1,
+      color: style === UiStyle.HARMONY ? Light.ACCENT : Light.BORDER })
+    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+    .onClick(() => {
+      if (style !== UiStyle.HARMONY) {
+        this.switchStyle(style).catch((_err: Object) => {});
+      }
+    })
+  }
+
+  @Builder
+  HostRow(id: string, name: string, provider: string, status: string) {
+    Row({ space: 10 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(this.hostIdValue(id).length === 0
+          ? $r('sys.symbol.link')
+          : $r('sys.symbol.folder'))
+          .fontSize(17)
+          .fontColor([this.isActiveHost(id) ? Light.ACCENT : Light.TEXT_SECONDARY])
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(13)
+      .backgroundColor(this.isActiveHost(id) ? Light.SURFACE : Light.SURFACE_ALT)
+
+      Column({ space: 3 }) {
+        Row({ space: 6 }) {
+          Text(name)
+            .fontSize(14)
+            .fontWeight(this.isActiveHost(id) ? 600 : 500)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.isActiveHost(id)) {
+            Text('当前')
+              .fontSize(10)
+              .fontWeight(600)
+              .fontColor('#FFFFFF')
+              .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+              .borderRadius(7)
+              .backgroundColor(Light.ACCENT)
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+        Row({ space: 5 }) {
+          Circle({ width: 7, height: 7 })
+            .fill(this.hostIdValue(id).length === 0 ? Light.SUCCESS : this.hostStatusColor(status))
+          Text(this.hostIdValue(id).length === 0
+            ? '本地核心 · 在线'
+            : `${provider === 'native' ? '原生远端' : '远端主机'} · ${this.hostStatusLabel(status)}`)
+            .fontSize(11)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (this.isActiveHost(id)) {
+        SymbolGlyph($r('sys.symbol.checkmark_circle'))
+          .fontSize(18)
+          .fontColor([Light.ACCENT])
+      }
+    }
+    .width('100%')
+    .padding({ left: 10, right: 12, top: 10, bottom: 10 })
+    .borderRadius(16)
+    .backgroundColor(this.isActiveHost(id) ? Light.ACCENT_SOFT_2 : Color.Transparent)
+    .border({ width: this.isActiveHost(id) ? 1 : 0, color: Light.ACCENT_SOFT })
+    .onClick(() => {
+      this.selectHost(id, name).catch((_err: Object) => {});
+    })
+  }
+
+  private onMeFeature(action: string): void {
+    if (action === 'models') {
+      this.openModelsSheet();
+    } else if (action === 'session') {
+      this.openPermissionSheet('default');
+    } else if (action === 'plugins') {
+      this.openPluginsSheet();
+    } else if (action === 'pair') {
+      this.openPairingSheet();
+    } else if (action === 'device') {
+      this.openDeviceControlSheet();
+    } else if (action === 'harmony') {
+      this.openHarmonySheet();
+    }
+  }
+
+  @Builder
+  MeFeatureRow(icon: Resource, title: string, subtitle: string, action: string) {
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(icon)
+          .fontSize(18)
+          .fontColor([Light.ACCENT])
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(12)
+      .backgroundColor(Light.ACCENT_SOFT)
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(15)
+          .fontColor(Light.TEXT)
+        Text(subtitle)
+          .fontSize(11)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([Light.TEXT_TERTIARY])
+    }
+    .width('100%')
+    .height(58)
+    .padding({ left: 14, right: 14 })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => { this.onMeFeature(action); })
+  }
+
+  @Builder
+  ThemeChoice(mode: string, label: string) {
+    Row() {
+      Text(label)
+        .fontSize(13)
+        .fontWeight(this.themeModeSetting === mode ? 600 : 400)
+        .fontColor(this.themeModeSetting === mode ? Light.ACCENT : Light.TEXT_SECONDARY)
+    }
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .height(36)
+    .layoutWeight(1)
+    .borderRadius(14)
+    .backgroundColor(this.themeModeSetting === mode ? Light.SURFACE : Color.Transparent)
+    .onClick(() => { this.setNativeTheme(mode); })
+  }
+
+  @Builder
+  MeTab() {
+    Stack({ alignContent: Alignment.TopStart }) {
+    Scroll(this.meScroller) {
+      Column({ space: 16 }) {
+        // 账号/设备头部
+        Row({ space: 14 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            Image($r('app.media.logo_dark'))
+              .width(44)
+              .height(44)
+              .objectFit(ImageFit.Contain)
+          }
+          .width(56)
+          .height(56)
+          .borderRadius(18)
+          .backgroundColor(Light.HERO_INNER)
+          .border({ width: 1, color: Light.CARD_BORDER })
+          .shadow({ radius: 12, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 4 })
+
+          Column({ space: 4 }) {
+            Row({ space: 8 }) {
+              Text('DSHM')
+                .fontSize(20)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text('鸿蒙原生')
+                .fontSize(11)
+                .fontColor(Light.ACCENT)
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .borderRadius(9)
+                .backgroundColor(Light.ACCENT_SOFT)
+            }
+            .alignItems(VerticalAlign.Center)
+            Text(this.appVersion.length > 0 ? `版本 ${this.appVersion} · ${this.activeHostLabel()}` : this.activeHostLabel())
+              .fontSize(13)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .padding(16)
+        .borderRadius(24)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+        .alignItems(VerticalAlign.Center)
+
+        // 原生能力入口（华为设置列表行风格）
+        Column() {
+          this.MeFeatureRow($r('sys.symbol.lightbulb'), '模型设置', '默认模型、自定义提供方与新增模型', 'models')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          this.MeFeatureRow($r('sys.symbol.checkmark_circle'), '会话模式',
+            this.snap.selectedSessionId.length > 0
+              ? `默认：${this.homePermissionLabel()} · 当前：${this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')}`
+              : `新会话默认：${this.homePermissionLabel()}`, 'session')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          this.MeFeatureRow($r('sys.symbol.square_and_pencil'), '插件', pluginSummary(this.visiblePlugins()), 'plugins')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          this.MeFeatureRow($r('sys.symbol.plus_circle'), '新增主机', '扫码配对或生成本机配对码', 'pair')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          this.MeFeatureRow($r('sys.symbol.key'), '设备控制', '无线调试授权与本机操作', 'device')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          this.MeFeatureRow($r('sys.symbol.list_bullet'), '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
+        }
+        .width('100%')
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('主题', '')
+        Row({ space: 4 }) {
+          this.ThemeChoice('system', '跟随系统')
+          this.ThemeChoice('light', '浅色')
+          this.ThemeChoice('dark', '深色')
+        }
+        .width('100%')
+        .padding(4)
+        .borderRadius(18)
+        .backgroundColor(Light.TRACK_BG)
+
+        this.SectionTitle('界面风格', '')
+        Row({ space: 12 }) {
+          this.StyleCard(UiStyle.HARMONY, '鸿蒙原生', '更轻快，适合手机日常使用')
+          this.StyleCard(UiStyle.DSH, '官方 DSH', '保留完整官方 Web 界面')
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+        Text('切换风格不会重启 Host，也不会丢失当前会话；每台设备独立保存。')
+          .fontSize(12)
+          .lineHeight(17)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+
+        Row({ space: 8 }) {
+          Text('主机')
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Light.TEXT)
+            .layoutWeight(1)
+          Text('管理')
+            .fontSize(14)
+            .fontColor(Light.ACCENT)
+            .onClick(() => {
+              this.openHostPicker();
+            })
+        }
+        .width('100%')
+        .padding({ left: 4, right: 4 })
+
+        Column({ space: 2 }) {
+          this.HostRow(LOCAL_HOST_ID, this.localName, '', 'online')
+          ForEach(this.hosts, (host: MobileHostInfo) => {
+            this.HostRow(host.id, host.name, host.provider, host.status)
+          }, (host: MobileHostInfo) => host.id)
+          if (this.hosts.length === 0) {
+            Text(this.hostsLoading ? '正在读取已配对主机…' : (this.hostsError.length > 0 ? this.hostsError : '暂无已配对的远端主机'))
+              .fontSize(12)
+              .fontColor(this.hostsError.length > 0 ? Light.DANGER : Light.TEXT_TERTIARY)
+              .width('100%')
+              .padding(12)
+          }
+        }
+        .width('100%')
+        .padding(6)
+        .borderRadius(22)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('连接', '')
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            Circle({ width: 8, height: 8 })
+              .fill(this.phaseColor())
+            Text(this.phaseLabel())
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
+            Blank()
+            if (this.snap.authority.length > 0) {
+              Text(this.snap.authority)
+                .fontSize(12)
+                .fontColor(Light.TEXT_TERTIARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 160 })
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          if (this.snap.lastError.length > 0) {
+            Text(this.snap.lastError)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.DANGER)
+              .width('100%')
+              .maxLines(3)
+          }
+          Row({ space: 10 }) {
+            Button('刷新主机')
+              .fontSize(14)
+              .height(40)
+              .layoutWeight(1)
+              .backgroundColor(Light.SURFACE_ALT)
+              .fontColor(Light.TEXT)
+              .onClick(() => {
+                this.loadHosts().catch((_err: Object) => {});
+              })
+            Button('重新连接')
+              .fontSize(14)
+              .height(40)
+              .layoutWeight(1)
+              .backgroundColor(Light.ACCENT_SOFT)
+              .fontColor(Light.ACCENT)
+              .onClick(() => {
+                this.startOrRefresh(true).catch((_err: Object) => {});
+              })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding(16)
+        .borderRadius(22)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 18, bottom: 110 })
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onScroll((_xOffset: number, yOffset: number): void => {
+      const scrolled: boolean = yOffset > 6;
+      if (scrolled !== this.meScrolled) {
+        this.meScrolled = scrolled;
+      }
+    })
+    if (this.meScrolled) {
+      this.TopGlassOverlay()
+    }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  ComposerChip(kind: string, symbol: Resource, label: string, active: boolean) {
+    Row({ space: 5 }) {
+      SymbolGlyph(symbol)
+        .fontSize(14)
+        .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
+      Text(label)
+        .fontSize(12)
+        .fontWeight(active ? 600 : 400)
+        .fontColor(active ? Light.ACCENT : Light.TEXT_SECONDARY)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 130 })
+    }
+    .height(34)
+    .padding({ left: 10, right: 12 })
+    .borderRadius(17)
+    .backgroundColor(active ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+    .onClick(() => {
+      this.onComposerChip(kind);
+    })
+  }
+
+  @Builder
+  ModelSheetContent() {
+    Scroll() {
+      Column({ space: 10 }) {
+        if (this.modelPickModel.length > 0) {
+          Row({ space: 8 }) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(16)
+                .fontColor([Light.TEXT])
+            }
+            .width(34)
+            .height(34)
+            .backgroundColor(Light.SURFACE_ALT)
+            .onClick(() => {
+              this.modelPickModel = '';
+              this.modelPickProvider = '';
+              this.modelPickName = '';
+              this.modelPickEfforts = [];
+              this.modelPickEffort = '';
+            })
+            Column({ space: 2 }) {
+              Text(this.modelPickName)
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text('选择推理强度')
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Row({ space: 8 }) {
+            ForEach(this.modelPickEfforts, (effort: string) => {
+              Text(effort)
+                .fontSize(13)
+                .fontWeight(this.modelPickEffort === effort ? 600 : 400)
+                .fontColor(this.modelPickEffort === effort ? Light.ACCENT : Light.TEXT_SECONDARY)
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .borderRadius(14)
+                .backgroundColor(this.modelPickEffort === effort ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+                .onClick(() => { this.modelPickEffort = effort; })
+            }, (effort: string) => effort)
+          }
+          .width('100%')
+
+          Button('使用此模型')
+            .fontSize(14)
+            .fontWeight(500)
+            .height(44)
+            .width('100%')
+            .backgroundColor(Light.ACCENT)
+            .fontColor('#FFFFFF')
+            .onClick(() => {
+              this.applyModelSelection(this.modelPickProvider, this.modelPickModel,
+                this.modelPickName, this.modelPickEffort).catch((_err: Object) => {});
+            })
+        } else if (this.snap.models.length === 0) {
+          this.EmptyCard($r('sys.symbol.lightbulb'), '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
+        } else {
+          ForEach(this.snap.models, (model: ModelOption) => {
+            Row({ space: 12 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph($r('sys.symbol.lightbulb'))
+                  .fontSize(18)
+                  .fontColor([Light.ACCENT])
+              }
+              .width(40)
+              .height(40)
+              .borderRadius(13)
+              .backgroundColor(Light.ACCENT_SOFT)
+              Column({ space: 3 }) {
+                Text(model.modelName.length > 0 ? model.modelName : model.modelId)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(model.providerName.length > 0
+                  ? `${model.providerName}${model.description.length > 0 ? ' · ' + model.description : ''}`
+                  : (model.description.length > 0 ? model.description : model.modelId))
+                  .fontSize(12)
+                  .lineHeight(17)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              if (this.currentModelProvider === model.provider && this.currentModelId === model.modelId) {
+                SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                  .fontSize(18)
+                  .fontColor([Light.ACCENT])
+              }
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(this.currentModelProvider === model.provider && this.currentModelId === model.modelId
+              ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
+            .onClick(() => { this.pickModel(model); })
+          }, (model: ModelOption) => `${model.provider}/${model.modelId}`)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 20 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  private permissionCanEdit(): boolean {
+    if (this.permissionTarget === 'default') {
+      return this.snap.permissionDefaultPresent && this.snap.permissionDefaultWritable;
+    }
+    return this.snap.selectedSessionId.length > 0;
+  }
+
+  @Builder
+  PermissionSheetContent() {
+    Scroll() {
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text('默认模式')
+            .fontSize(13)
+            .fontWeight(this.permissionTarget === 'default' ? 600 : 400)
+            .fontColor(this.permissionTarget === 'default' ? Light.ACCENT : Light.TEXT_SECONDARY)
+            .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+            .borderRadius(15)
+            .backgroundColor(this.permissionTarget === 'default' ? Light.ACCENT_SOFT : Light.TRACK_BG)
+            .onClick(() => {
+              if (this.permissionTarget !== 'default') {
+                this.permissionTarget = 'default';
+                this.permissionPending = '';
+                this.permissionAck = false;
+                this.permissionNote = '';
+                this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+                this.hub.refreshSettings().catch((_err: Object) => {});
+              }
+            })
+          Text('当前会话')
+            .fontSize(13)
+            .fontWeight(this.permissionTarget === 'session' ? 600 : 400)
+            .fontColor(this.permissionTarget === 'session' ? Light.ACCENT : Light.TEXT_SECONDARY)
+            .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+            .borderRadius(15)
+            .backgroundColor(this.permissionTarget === 'session' ? Light.ACCENT_SOFT : Light.TRACK_BG)
+            .onClick(() => {
+              if (this.permissionTarget !== 'session') {
+                this.permissionTarget = 'session';
+                this.permissionPending = '';
+                this.permissionAck = false;
+                this.permissionNote = '';
+                this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+              }
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        if (this.permissionNote.length > 0) {
+          Text(this.permissionNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+        if (this.snap.permissionError.length > 0) {
+          Text(this.snap.permissionError)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.DANGER)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.DANGER_SOFT)
+        }
+        if (this.permissionTarget === 'default'
+          && (!this.snap.permissionDefaultPresent || !this.snap.permissionDefaultWritable)) {
+          Text(!this.snap.permissionDefaultPresent
+            ? 'Host 没有报告 permission 设置命名空间，当前无法修改新会话默认权限。'
+            : 'Host 当前不接受修改新会话默认权限。')
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.WARNING_SOFT)
+        }
+        if (this.permissionTarget === 'session' && this.snap.selectedSessionId.length === 0) {
+          Text('当前没有选中的会话，只能查看或修改新会话默认权限。')
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.WARNING_SOFT)
+        }
+
+        if (this.permissionPending.length > 0) {
+          Column({ space: 10 }) {
+            Text(this.permissionConfirmTitle())
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+              .width('100%')
+            Text(this.permissionConfirmDescription())
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+            Row({ space: 8 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                if (this.permissionAck) {
+                  SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                    .fontSize(16)
+                    .fontColor([Light.ACCENT])
+                }
+              }
+              .width(18)
+              .height(18)
+              .borderRadius(9)
+              .border({ width: 1.5, color: this.permissionAck ? Light.ACCENT : Light.TEXT_TERTIARY })
+              Text(this.permissionConfirmAckLabel())
+                .fontSize(12)
+                .fontColor(Light.TEXT)
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.SURFACE_ALT)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => { this.permissionAck = !this.permissionAck; })
+            Row({ space: 8 }) {
+              Button(this.permissionConfirmCancelLabel())
+                .fontSize(13)
+                .height(38)
+                .layoutWeight(1)
+                .backgroundColor(Light.SURFACE_ALT)
+                .fontColor(Light.TEXT_SECONDARY)
+                .onClick(() => {
+                  this.permissionPending = '';
+                  this.permissionAck = false;
+                })
+              Button(this.permissionConfirmEnableLabel())
+                .fontSize(13)
+                .height(38)
+                .layoutWeight(1)
+                .backgroundColor(Light.DANGER)
+                .fontColor('#FFFFFF')
+                .enabled(this.permissionAck && !this.permissionBusy)
+                .onClick(() => {
+                  this.applyPermission(this.permissionPending).catch((_err: Object) => {});
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(18)
+          .backgroundColor(Light.WARNING_SOFT)
+          .border({ width: 1, color: Light.WARNING })
+          .alignItems(HorizontalAlign.Start)
+        }
+
+        Row({ space: 8 }) {
+          Text(this.permissionTarget === 'default' ? '新会话默认权限' : '当前会话权限')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Light.TEXT_SECONDARY)
+            .layoutWeight(1)
+          Text(this.permissionLabelForTarget(this.permissionCurrentFor(this.permissionTarget), this.permissionTarget))
+            .fontSize(12)
+            .fontColor(Light.ACCENT)
+        }
+        .width('100%')
+        .padding({ left: 4, right: 4 })
+        .alignItems(VerticalAlign.Center)
+
+        if (this.permissionOptionsFor(this.permissionTarget).length === 0) {
+          this.EmptyCard($r('sys.symbol.key'), '暂无权限选项', '权限预设目录会在连接 Host 后自动读取。')
+          Button('重新读取权限目录')
+            .fontSize(13)
+            .height(40)
+            .width('100%')
+            .backgroundColor(Light.ACCENT_SOFT)
+            .fontColor(Light.ACCENT)
+            .onClick(() => {
+              this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+            })
+        } else {
+          ForEach(this.permissionOptionsFor(this.permissionTarget), (opt: PermissionOption) => {
+            Row({ space: 12 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph($r('sys.symbol.key'))
+                  .fontSize(17)
+                  .fontColor([this.permissionCurrentFor(this.permissionTarget) === opt.value
+                    ? Light.ACCENT : Light.TEXT_SECONDARY])
+              }
+              .width(38)
+              .height(38)
+              .borderRadius(12)
+              .backgroundColor(Light.ACCENT_SOFT)
+              Column({ space: 3 }) {
+                Text(permissionLabelOf(opt.value, [opt]))
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                if (opt.description.length > 0) {
+                  Text(opt.description)
+                    .fontSize(12)
+                    .lineHeight(17)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .maxLines(3)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              if (this.permissionCurrentFor(this.permissionTarget) === opt.value) {
+                SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                  .fontSize(18)
+                  .fontColor([Light.ACCENT])
+              }
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(this.permissionCurrentFor(this.permissionTarget) === opt.value
+              ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
+            .opacity(this.permissionCanEdit() ? 1 : 0.55)
+            .onClick(() => {
+              if (this.permissionCanEdit()) {
+                this.choosePermission(opt.value);
+              }
+            })
+          }, (opt: PermissionOption) => opt.value)
+        }
+
+        Text(this.permissionTarget === 'default'
+          ? '修改的是 Host 设置 permission.defaultPreset，影响之后新建的会话。'
+          : '切换通过 Host 斜杠命令 /permission 执行，只影响当前会话。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  CommandSheetContent() {
+    Scroll() {
+      Column({ space: 8 }) {
+        if (this.snap.commands.length === 0) {
+          this.EmptyCard($r('sys.symbol.code'), '暂无可用命令', '当前会话没有返回斜杠命令目录。')
+        } else {
+          ForEach(this.snap.commands, (cmd: CommandCandidate) => {
+            Row({ space: 10 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph($r('sys.symbol.code'))
+                  .fontSize(16)
+                  .fontColor([Light.ACCENT])
+              }
+              .width(36)
+              .height(36)
+              .borderRadius(12)
+              .backgroundColor(Light.ACCENT_SOFT)
+              Column({ space: 3 }) {
+                Text(`${cmd.name}${cmd.args.length > 0 ? ' ' + cmd.args : ''}`)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (cmd.detail.length > 0) {
+                  Text(cmd.detail)
+                    .fontSize(12)
+                    .lineHeight(17)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(13)
+                .fontColor([Light.TEXT_TERTIARY])
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(Light.SURFACE_ALT)
+            .onClick(() => { this.chooseCommand(cmd); })
+          }, (cmd: CommandCandidate) => `${cmd.name}|${cmd.args}`)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 20 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  private hasPreview(): boolean { return this.snap.filePreview !== undefined; }
+  private previewName(): string { const p: FilePreview | undefined = this.snap.filePreview; return p === undefined ? '' : p.name; }
+  private previewPath(): string { const p: FilePreview | undefined = this.snap.filePreview; return p === undefined ? '' : p.path; }
+  private previewNote(): string { const p: FilePreview | undefined = this.snap.filePreview; return p === undefined ? '' : p.note; }
+  private previewText(): string { const p: FilePreview | undefined = this.snap.filePreview; return p === undefined ? '' : p.text; }
+  private workspaceLabelOfSelected(): string {
+    const selected: SessionListItem | undefined = this.selectedSession();
+    return selected !== undefined ? this.sessionCwdLabel(selected.cwd) : '当前会话';
+  }
+
+  @Builder
+  FilesSheetContent() {
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Column({ space: 2 }) {
+          Text(this.workspaceLabelOfSelected())
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.snap.fileTruncated ? '文件较多，仅显示前一部分条目' : '点按目录展开，点按文本文件预览')
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Button('刷新')
+          .fontSize(12)
+          .height(32)
+          .padding({ left: 12, right: 12 })
+          .backgroundColor(Light.SURFACE_ALT)
+          .fontColor(Light.TEXT)
+          .onClick(() => {
+            if (this.snap.selectedSessionId.length > 0) {
+              this.hub.openWorkspace(this.snap.selectedSessionId).catch((_err: Object) => {});
+            }
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+      .alignItems(VerticalAlign.Center)
+
+      if (this.hasPreview()) {
+        Column({ space: 6 }) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.doc_text'))
+              .fontSize(16)
+              .fontColor([Light.ACCENT])
+            Text(this.previewName())
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Text('关闭')
+              .fontSize(12)
+              .fontColor(Light.ACCENT)
+              .onClick(() => { this.hub.closeFilePreview(); })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Text(this.previewPath())
+            .fontSize(11)
+            .fontColor(Light.TEXT_TERTIARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          if (this.previewNote().length > 0) {
+            Text(this.previewNote())
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+          } else {
+            Text(this.previewText())
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT)
+              .maxLines(18)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .backgroundColor(Light.ACCENT_SOFT_2)
+        .alignItems(HorizontalAlign.Start)
+      }
+
+      if (this.snap.fileNodes.length === 0) {
+        Column() {
+          this.EmptyCard($r('sys.symbol.folder'), '暂无可显示的文件', '当前会话没有返回工作区文件列表。')
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+      } else {
+        Scroll() {
+          Column({ space: 2 }) {
+            ForEach(this.fileTreeRows(), (row: FileTreeRow) => {
+              Row({ space: 7 }) {
+                SymbolGlyph(row.node.kind === NodeKind.DIRECTORY ? $r('sys.symbol.folder') : $r('sys.symbol.doc_text'))
+                  .fontSize(16)
+                  .fontColor([row.node.kind === NodeKind.DIRECTORY ? Light.ACCENT : Light.TEXT_SECONDARY])
+                Text(row.node.name)
+                  .fontSize(14)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                if (row.node.deliverable) {
+                  Text('交付物')
+                    .fontSize(10)
+                    .fontColor(Light.ACCENT)
+                    .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                    .borderRadius(6)
+                    .backgroundColor(Light.ACCENT_SOFT)
+                }
+                if (row.node.kind === NodeKind.DIRECTORY) {
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(12)
+                    .fontColor([Light.TEXT_TERTIARY])
+                    .rotate({ angle: row.node.loaded ? 90 : 0 })
+                }
+              }
+              .width('100%')
+              .height(40)
+              .padding({ left: 16 + row.depth * 16, right: 16 })
+              .alignItems(VerticalAlign.Center)
+              .onClick(() => { this.tapFileNode(row.node); })
+            }, (row: FileTreeRow) => `${row.node.path}|${row.node.loaded ? '1' : '0'}`)
+          }
+          .width('100%')
+          .padding({ top: 2, bottom: 16 })
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .align(Alignment.TopStart)
+        .scrollBar(BarState.Off)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
+  @Builder
+  SettingsTabChip(tab: string, label: string) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.settingsTab === tab ? 600 : 400)
+      .fontColor(this.settingsTab === tab ? Light.ACCENT : Light.TEXT_SECONDARY)
+      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+      .borderRadius(16)
+      .backgroundColor(this.settingsTab === tab ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+      .onClick(() => { this.settingsTab = tab; })
+  }
+
+  @Builder
+  SettingsModelsContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Row({ space: 10 }) {
+          Column({ space: 3 }) {
+            Text('默认模型')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+            Text(this.modelLabel())
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text('新会话默认使用，可在会话内单独切换')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Button('选择')
+            .fontSize(13)
+            .height(36)
+            .padding({ left: 14, right: 14 })
+            .backgroundColor(Light.ACCENT)
+            .fontColor('#FFFFFF')
+            .onClick(() => { this.openModelSheet('default'); })
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE_ALT)
+        .alignItems(VerticalAlign.Center)
+
+        if (this.settingsNote.length > 0) {
+          Text(this.settingsNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+
+        Button('+ 添加模型提供方（自定义 API 与模型）')
+          .fontSize(14)
+          .fontWeight(500)
+          .height(42)
+          .width('100%')
+          .backgroundColor(Light.ACCENT)
+          .fontColor('#FFFFFF')
+          .onClick(() => { this.openAddModelSheet(); })
+
+        this.SectionTitle('可用模型与提供方', `${this.snap.models.length}`)
+        if (this.snap.models.length === 0) {
+          this.EmptyCard($r('sys.symbol.lightbulb'), '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
+        } else {
+          ForEach(this.snap.models, (model: ModelOption) => {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.lightbulb'))
+                .fontSize(16)
+                .fontColor([Light.ACCENT])
+              Column({ space: 2 }) {
+                Text(model.modelName.length > 0 ? model.modelName : model.modelId)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                Text(model.providerName.length > 0 ? model.providerName : model.provider)
+                  .fontSize(12)
+                  .fontColor(Light.TEXT_SECONDARY)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              if (model.efforts.length > 0) {
+                Text(`${model.efforts.length} 档`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_TERTIARY)
+              }
+            }
+            .width('100%')
+            .padding(10)
+            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_ALT)
+          }, (model: ModelOption) => `set-model:${model.provider}/${model.modelId}`)
+        }
+        if (this.snap.providerCatalog.length > 0) {
+          Text(`已注册提供方：${this.snap.providerCatalog.join(' · ')}`)
+            .fontSize(11)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+        }
+        this.SectionTitle('模型提供方', `${this.snap.piAiProviders.length}`)
+        if (this.snap.piAiProviders.length === 0) {
+          Text('未检测到自定义模型提供方路由；可在官方 DSH 界面的模型设置中新增。')
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+        } else {
+          ForEach(this.snap.piAiProviders, (provider: PiAiProviderView) => {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.link'))
+                .fontSize(16)
+                .fontColor([Light.ACCENT])
+              Column({ space: 2 }) {
+                Text(provider.displayName.length > 0 ? provider.displayName : provider.route)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(`${provider.api} · ${provider.baseURL.length > 0 ? provider.baseURL : '未配置端点'}`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(`${provider.models.length} 个模型 · 凭据 ${provider.apiKeyEnv.length > 0 ? provider.apiKeyEnv : '—'}`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_TERTIARY)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .padding(10)
+            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_ALT)
+          }, (provider: PiAiProviderView) => provider.route)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 20 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsCredentialsContent() {
+    Scroll() {
+      Column({ space: 10 }) {
+        if (this.credentialNote.length > 0) {
+          Text(this.credentialNote)
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+        if (this.snap.credentials.length === 0) {
+          this.EmptyCard($r('sys.symbol.key'), '暂无凭据引用', 'Host 返回的凭据引用会显示在这里。')
+        } else {
+          ForEach(this.snap.credentials, (cred: CredentialItem) => {
+            Column({ space: 8 }) {
+              Row({ space: 10 }) {
+                SymbolGlyph($r('sys.symbol.key'))
+                  .fontSize(16)
+                  .fontColor([cred.configured ? Light.SUCCESS : Light.TEXT_TERTIARY])
+                Column({ space: 2 }) {
+                  Text(cred.ref)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Light.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(`${cred.configured ? '已配置' : '未配置'}${cred.source.length > 0 ? ' · ' + cred.source : ''}${cred.writable ? '' : ' · 只读'}`)
+                    .fontSize(12)
+                    .fontColor(Light.TEXT_SECONDARY)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                if (cred.writable && this.credentialEditing !== cred.ref) {
+                  Text(cred.configured ? '修改' : '设置')
+                    .fontSize(13)
+                    .fontColor(Light.ACCENT)
+                    .onClick(() => {
+                      this.credentialEditing = cred.ref;
+                      this.credentialDraft = '';
+                      this.credentialNote = '';
+                    })
+                }
+                if (cred.writable && cred.configured && this.credentialEditing !== cred.ref) {
+                  Text('清除')
+                    .fontSize(13)
+                    .fontColor(Light.DANGER)
+                    .onClick(() => { this.clearCredential(cred.ref).catch((_err: Object) => {}); })
+                }
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              if (this.credentialEditing === cred.ref) {
+                Row({ space: 8 }) {
+                  TextInput({ text: this.credentialDraft, placeholder: '输入新值' })
+                    .type(InputType.Password)
+                    .fontSize(13)
+                    .backgroundColor(Light.SURFACE_ALT)
+                    .borderRadius(14)
+                    .height(40)
+                    .layoutWeight(1)
+                    .onChange((value: string) => { this.credentialDraft = value; })
+                  Button('保存')
+                    .fontSize(12)
+                    .height(40)
+                    .backgroundColor(Light.ACCENT)
+                    .fontColor('#FFFFFF')
+                    .enabled(!this.credentialBusy && this.credentialDraft.length > 0)
+                    .onClick(() => { this.saveCredential().catch((_err: Object) => {}); })
+                  Button('取消')
+                    .fontSize(12)
+                    .height(40)
+                    .backgroundColor(Light.SURFACE_ALT)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .onClick(() => { this.credentialEditing = ''; this.credentialDraft = ''; })
+                }
+                .width('100%')
+              }
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(Light.SURFACE_ALT)
+          }, (cred: CredentialItem) => cred.ref)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 20 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  private experimentalPluginModules(): string[] {
+    // 与内置核心 cordis.patch.yml 的实验性插件条目一一对应（按实际模块名，不是 bundle 别名）。
+    return [
+      '@deepseek-ai/dsh-client-ui-connectors',
+      '@deepseek-ai/dsh-client-ui-exec-host',
+      '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
+      '@deepseek-ai/dsh-client-ui-plugin-market',
+      '@deepseek-ai/dsh-client-ui-read-aloud',
+      '@deepseek-ai/dsh-client-ui-slot-inspector',
+      '@deepseek-ai/dsh-exec-host',
+      '@deepseek-ai/dsh-exec-host-ssh-config',
+      '@deepseek-ai/dsh-experimental-api-speech-to-text',
+      '@deepseek-ai/dsh-experimental-auto-review',
+      '@deepseek-ai/dsh-experimental-client-ui-cot-translation',
+      '@deepseek-ai/dsh-experimental-client-ui-forge',
+      '@deepseek-ai/dsh-experimental-client-ui-stats',
+      '@deepseek-ai/dsh-experimental-client-ui-voice-input',
+      '@deepseek-ai/dsh-experimental-forge',
+      '@deepseek-ai/dsh-experimental-forge-github',
+      '@deepseek-ai/dsh-experimental-forge-session',
+      '@deepseek-ai/dsh-experimental-inspector',
+      '@deepseek-ai/dsh-experimental-liveshare',
+      '@deepseek-ai/dsh-experimental-session-inspector',
+      '@deepseek-ai/dsh-experimental-speech-to-text',
+      '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice',
+      '@deepseek-ai/dsh-experimental-tool-worktree',
+      '@deepseek-ai/dsh-experimental-translator',
+      '@deepseek-ai/dsh-experimental-worktree',
+      '@deepseek-ai/dsh-forge-gitlab',
+      '@deepseek-ai/dsh-plugin-market',
+      '@deepseek-ai/dsh-read-aloud',
+      '@deepseek-ai/dsh-session-auto-resume',
+      '@deepseek-ai/dsh-session-query-sqlite',
+      '@deepseek-ai/dsh-session-title-all-prompts-llm',
+      '@deepseek-ai/dsh-skill-badge',
+      '@deepseek-ai/dsh-speech-to-text-deepseek',
+      '@deepseek-ai/dsh-terminal',
+      '@deepseek-ai/dsh-terminal-panel',
+      '@deepseek-ai/dsh-text-to-speech',
+      '@deepseek-ai/dsh-text-to-speech-deepseek',
+      '@deepseek-ai/dsh-timeline',
+      '@deepseek-ai/dsh-tool-exec-host',
+      '@deepseek-ai/dsh-tool-ralph',
+      '@deepseek-ai/dsh-tool-session-query',
+      '@deepseek-ai/dsh-tool-terminal',
+      '@deepseek-ai/dsh-workflow-ptc'
+    ];
+  }
+
+  /** 仅展示官方实验性插件与用户自行安装的插件 */
+  private visiblePlugins(): PluginItem[] {
+    const experimental: string[] = this.experimentalPluginModules();
+    const out: PluginItem[] = [];
+    for (let i = 0; i < this.snap.plugins.length; i++) {
+      const item: PluginItem = this.snap.plugins[i];
+      const isExperimental: boolean = experimental.indexOf(item.moduleName) >= 0;
+      const isCustom: boolean = item.moduleName.indexOf('@deepseek-ai/dshm-') === 0 || !item.firstParty;
+      if (isExperimental || isCustom) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  @Builder
+  SettingsPluginsContent() {
+    Scroll() {
+      Column({ space: 8 }) {
+        Text(pluginSummary(this.visiblePlugins()))
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+        if (this.visiblePlugins().length === 0) {
+          this.EmptyCard($r('sys.symbol.square_and_pencil'), '暂无插件',
+            '这里只显示官方实验性插件和用户自行安装的插件。')
+        } else {
+          ForEach(this.visiblePlugins(), (plugin: PluginItem) => {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.square_and_pencil'))
+                .fontSize(15)
+                .fontColor([plugin.enabled ? Light.ACCENT : Light.TEXT_TERTIARY])
+              Column({ space: 2 }) {
+                Text(plugin.moduleName)
+                  .fontSize(13)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(`${plugin.enabled ? '已启用' : '未启用'}${plugin.phase.length > 0 ? ' · ' + plugin.phase : ''}${this.experimentalPluginModules().indexOf(plugin.moduleName) >= 0 ? ' · 官方实验性' : ' · 用户安装'}`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_ALT)
+          }, (plugin: PluginItem) => plugin.entryId)
+        }
+        Text('仅显示官方实验性插件与用户自行安装的插件；基础运行模块不在此列出。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 20 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsSkillsContent() {
+    Scroll() {
+      Column({ space: 10 }) {
+        if (this.snap.skillNote.length > 0) {
+          Text(this.snap.skillNote)
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+        }
+        if (this.snap.skills.length === 0) {
+          this.EmptyCard($r('sys.symbol.lightbulb'), '暂无技能', '当前 Host 没有返回技能清单。')
+        } else {
+          ForEach(this.snap.skills, (skill: SkillRow) => {
+            Column({ space: 4 }) {
+              Text(skill.name)
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              if (skill.description.length > 0) {
+                Text(skill.description)
+                  .fontSize(12)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(3)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(Light.SURFACE_ALT)
+            .alignItems(HorizontalAlign.Start)
+          }, (skill: SkillRow) => `${skill.provider}/${skill.name}`)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 20 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsPresetsContent() {
+    Scroll() {
+      Column({ space: 10 }) {
+        if (this.settingsNote.length > 0) {
+          Text(this.settingsNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+        if (this.snap.presetNote.length > 0) {
+          Text(this.snap.presetNote)
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+        }
+        if (this.snap.presets.length === 0) {
+          this.EmptyCard($r('sys.symbol.person_2'), '暂无预设', '当前 Host 没有返回 Agent 预设。')
+        } else {
+          ForEach(this.snap.presets, (preset: AgentPresetRow) => {
+            Column({ space: 8 }) {
+              Row({ space: 10 }) {
+                SymbolGlyph($r('sys.symbol.person_2'))
+                  .fontSize(16)
+                  .fontColor([Light.ACCENT])
+                Column({ space: 2 }) {
+                  Row({ space: 6 }) {
+                    Text(preset.name.length > 0 ? preset.name : preset.id)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Light.TEXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                    if (preset.isDefault) {
+                      Text('默认')
+                        .fontSize(10)
+                        .fontColor(Light.ACCENT)
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .borderRadius(7)
+                        .backgroundColor(Light.ACCENT_SOFT)
+                    }
+                    if (presetIsBundled(preset)) {
+                      Text('随附')
+                        .fontSize(10)
+                        .fontColor(Light.TEXT_TERTIARY)
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .borderRadius(7)
+                        .backgroundColor(Light.SURFACE)
+                    }
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+                  if (preset.description.length > 0) {
+                    Text(preset.description)
+                      .fontSize(11)
+                      .fontColor(Light.TEXT_SECONDARY)
+                      .maxLines(2)
+                  }
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Row({ space: 10 }) {
+                  Text('查看')
+                    .fontSize(12)
+                    .fontColor(Light.ACCENT)
+                    .onClick(() => { this.viewPreset(preset).catch((_err: Object) => {}); })
+                  Text('复制')
+                    .fontSize(12)
+                    .fontColor(Light.ACCENT)
+                    .onClick(() => { this.startCopyPreset(preset); })
+                  if (!presetIsBundled(preset)) {
+                    Text('删除')
+                      .fontSize(12)
+                      .fontColor(Light.DANGER)
+                      .onClick(() => { this.deletePreset(preset.id).catch((_err: Object) => {}); })
+                  }
+                }
+                .alignItems(VerticalAlign.Center)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
+
+              if (this.presetFromId === preset.id) {
+                Column({ space: 8 }) {
+                  TextInput({ text: this.presetCopyId, placeholder: '新预设 ID（kebab-case）' })
+                    .fontSize(13)
+                    .fontColor(Light.TEXT)
+                    .backgroundColor(Light.SURFACE)
+                    .borderRadius(12)
+                    .height(38)
+                    .width('100%')
+                    .onChange((value: string) => { this.presetCopyId = value; })
+                  TextInput({ text: this.presetCopyName, placeholder: '显示名称' })
+                    .fontSize(13)
+                    .fontColor(Light.TEXT)
+                    .backgroundColor(Light.SURFACE)
+                    .borderRadius(12)
+                    .height(38)
+                    .width('100%')
+                    .onChange((value: string) => { this.presetCopyName = value; })
+                  Row({ space: 8 }) {
+                    Button('取消')
+                      .fontSize(12)
+                      .height(36)
+                      .layoutWeight(1)
+                      .backgroundColor(Light.SURFACE)
+                      .fontColor(Light.TEXT_SECONDARY)
+                      .onClick(() => { this.presetFromId = ''; })
+                    Button('确认复制')
+                      .fontSize(12)
+                      .height(36)
+                      .layoutWeight(1)
+                      .backgroundColor(Light.ACCENT)
+                      .fontColor('#FFFFFF')
+                      .enabled(this.presetCopyId.trim().length > 0 && this.presetCopyName.trim().length > 0)
+                      .onClick(() => { this.confirmCopyPreset().catch((_err: Object) => {}); })
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+                .padding(10)
+                .borderRadius(12)
+                .backgroundColor(Light.ACCENT_SOFT_2)
+              }
+
+              if (this.presetViewId === preset.id) {
+                Column({ space: 6 }) {
+                  Row() {
+                    Text('预设内容')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Light.TEXT)
+                      .layoutWeight(1)
+                    Text('关闭')
+                      .fontSize(12)
+                      .fontColor(Light.ACCENT)
+                      .onClick(() => {
+                        this.presetViewId = '';
+                        this.presetViewText = '';
+                      })
+                  }
+                  .width('100%')
+                  Text(this.presetViewText)
+                    .fontSize(11)
+                    .lineHeight(16)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .width('100%')
+                    .maxLines(16)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .width('100%')
+                .padding(10)
+                .borderRadius(12)
+                .backgroundColor(Light.ACCENT_SOFT_2)
+                .alignItems(HorizontalAlign.Start)
+              }
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_ALT)
+            .alignItems(HorizontalAlign.Start)
+          }, (preset: AgentPresetRow) => preset.id)
+        }
+        Text('可复制任意预设创建自定义版本；随附预设不可删除。')
+          .fontSize(11)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  private timeText(ms: number): string {
+    if (ms <= 0) {
+      return '—';
+    }
+    if (ms < 1000) {
+      return `${ms} 毫秒`;
+    }
+    return `${(ms / 1000).toFixed(1)} 秒`;
+  }
+
+  @Builder
+  GeneralSettingRow(item: SettingItem) {
+    Column({ space: 8 }) {
+      Row({ space: 10 }) {
+        Column({ space: 2 }) {
+          Text(item.label)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Light.TEXT)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (item.hint.length > 0) {
+            Text(item.hint)
+              .fontSize(11)
+              .lineHeight(16)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(3)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        if (item.kind === SettingKind.TOGGLE) {
+          Toggle({ type: ToggleType.Switch, isOn: item.boolValue })
+            .selectedColor(Light.ACCENT)
+            .enabled(this.settingWritable(item))
+            .onChange((isOn: boolean) => {
+              this.toggleSettingItem(item, isOn);
+            })
+        } else if (item.kind === SettingKind.TEXT && this.settingEditKey !== item.key) {
+          Row({ space: 6 }) {
+            Text(item.textValue.length > 0 ? item.textValue : '未设置')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 110 })
+            if (this.settingWritable(item)) {
+              Text('编辑')
+                .fontSize(12)
+                .fontColor(Light.ACCENT)
+                .onClick(() => { this.startSettingEdit(item); })
+            }
+          }
+          .alignItems(VerticalAlign.Center)
+        } else if (item.kind !== SettingKind.CHOICE && this.settingEditKey !== item.key) {
+          Text(this.settingValueText(item))
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 130 })
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (item.kind === SettingKind.CHOICE && item.choices.length > 0) {
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(item.choices, (choice: SettingChoice) => {
+              Text(choice.label.length > 0 ? choice.label : choice.value)
+                .fontSize(12)
+                .fontWeight(item.textValue === choice.value ? 600 : 400)
+                .fontColor(item.textValue === choice.value ? Light.ACCENT : Light.TEXT_SECONDARY)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(12)
+                .backgroundColor(item.textValue === choice.value ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+                .opacity(this.settingWritable(item) ? 1 : 0.6)
+                .onClick(() => {
+                  if (this.settingWritable(item)) {
+                    this.chooseSettingItem(item, choice.value);
+                  }
+                })
+            }, (choice: SettingChoice) => choice.value)
+          }
+        }
+        .width('100%')
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      } else if (item.kind === SettingKind.CHOICE && item.options.length > 0) {
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(item.options, (opt: string) => {
+              Text(opt)
+                .fontSize(12)
+                .fontWeight(item.textValue === opt ? 600 : 400)
+                .fontColor(item.textValue === opt ? Light.ACCENT : Light.TEXT_SECONDARY)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(12)
+                .backgroundColor(item.textValue === opt ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+                .opacity(this.settingWritable(item) ? 1 : 0.6)
+                .onClick(() => {
+                  if (this.settingWritable(item)) {
+                    this.chooseSettingItem(item, opt);
+                  }
+                })
+            }, (opt: string) => opt)
+          }
+        }
+        .width('100%')
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
+
+      if (item.kind === SettingKind.TEXT && this.settingEditKey === item.key) {
+        Row({ space: 8 }) {
+          TextInput({ text: this.settingEditDraft, placeholder: item.textValue })
+            .fontSize(13)
+            .fontColor(Light.TEXT)
+            .backgroundColor(Light.SURFACE_ALT)
+            .borderRadius(12)
+            .height(38)
+            .layoutWeight(1)
+            .onChange((value: string) => { this.settingEditDraft = value; })
+          Button('保存')
+            .fontSize(12)
+            .height(38)
+            .backgroundColor(Light.ACCENT)
+            .fontColor('#FFFFFF')
+            .enabled(!this.settingBusy)
+            .onClick(() => { this.saveSettingEdit(item).catch((_err: Object) => {}); })
+          Button('取消')
+            .fontSize(12)
+            .height(38)
+            .backgroundColor(Light.SURFACE_ALT)
+            .fontColor(Light.TEXT_SECONDARY)
+            .onClick(() => {
+              this.settingEditKey = '';
+              this.settingEditDraft = '';
+            })
+        }
+        .width('100%')
+      }
+
+      if ((!item.hostWritable || item.readOnly) && item.kind !== SettingKind.INFO) {
+        Text(item.hostWritable ? '此设置形态暂不支持在手机端编辑。' : 'Host 不允许修改这一项。')
+          .fontSize(11)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+      }
+      if (item.userSet && this.settingWritable(item)) {
+        Row({ space: 6 }) {
+          Text('已修改')
+            .fontSize(10)
+            .fontColor(Light.WARNING)
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(7)
+            .backgroundColor(Light.WARNING_SOFT)
+          Blank()
+          Text('恢复默认')
+            .fontSize(12)
+            .fontColor(Light.ACCENT)
+            .onClick(() => { this.unsetSettingItem(item).catch((_err: Object) => {}); })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+    }
+    .width('100%')
+    .padding(12)
+    .borderRadius(16)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 1, color: Light.BORDER })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  SettingsGeneralContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        if (this.settingsNote.length > 0) {
+          Text(this.settingsNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+        if (this.generalGroups().length === 0) {
+          this.EmptyCard($r('sys.symbol.square_and_pencil'), '暂无通用设置', '连接 Host 后会自动读取通用设置分组。')
+        } else {
+          ForEach(this.generalGroups(), (group: SettingGroup) => {
+            Column({ space: 8 }) {
+              Text(group.title)
+                .fontSize(13)
+                .fontWeight(600)
+                .fontColor(Light.TEXT_SECONDARY)
+                .width('100%')
+                .padding({ left: 4, right: 4 })
+              ForEach(group.items, (item: SettingItem) => {
+                this.GeneralSettingRow(item)
+              }, (item: SettingItem) => item.key)
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+          }, (group: SettingGroup) => group.title)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsPermissionsContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        if (this.permissionNote.length > 0) {
+          Text(this.permissionNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+        if (this.snap.permissionError.length > 0) {
+          Text(this.snap.permissionError)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.DANGER)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.DANGER_SOFT)
+        }
+        Column({ space: 8 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(17)
+                .fontColor([Light.ACCENT])
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Column({ space: 2 }) {
+              Text('新会话默认权限')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text(this.homePermissionLabel())
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Button('修改')
+              .fontSize(12)
+              .height(34)
+              .backgroundColor(Light.ACCENT_SOFT)
+              .fontColor(Light.ACCENT)
+              .onClick(() => { this.openPermissionSheet('default'); })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Text('对应 Host 设置 permission.defaultPreset，影响之后创建的新会话。')
+            .fontSize(11)
+            .lineHeight(16)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(16)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+        .alignItems(HorizontalAlign.Start)
+
+        Column({ space: 8 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.key'))
+                .fontSize(17)
+                .fontColor([Light.ACCENT])
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Column({ space: 2 }) {
+              Text('当前会话权限')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text(this.snap.selectedSessionId.length > 0
+                ? this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')
+                : '未选择会话')
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Button('修改')
+              .fontSize(12)
+              .height(34)
+              .backgroundColor(Light.ACCENT_SOFT)
+              .fontColor(Light.ACCENT)
+              .enabled(this.snap.selectedSessionId.length > 0)
+              .onClick(() => { this.openPermissionSheet('session'); })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Text('通过 Host 斜杠命令 /permission 切换当前会话权限，需要先选中会话。')
+            .fontSize(11)
+            .lineHeight(16)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(16)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+        .alignItems(HorizontalAlign.Start)
+
+        Button('重新读取权限目录')
+          .fontSize(13)
+          .height(40)
+          .width('100%')
+          .backgroundColor(Light.ACCENT_SOFT)
+          .fontColor(Light.ACCENT)
+          .onClick(() => {
+            this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsUsageContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Row({ space: 12 }) {
+          Column({ space: 4 }) {
+            Text('轮次')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+            Text(`${this.snap.statsTurns}`)
+              .fontSize(24)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+          }
+          .layoutWeight(1)
+          .padding(14)
+          .borderRadius(18)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
+          .alignItems(HorizontalAlign.Start)
+
+          Column({ space: 4 }) {
+            Text('步数')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+            Text(`${this.snap.statsSteps}`)
+              .fontSize(24)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+          }
+          .layoutWeight(1)
+          .padding(14)
+          .borderRadius(18)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+
+        Column({ space: 10 }) {
+          Row() {
+            Text('模型用时').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
+            Text(this.timeText(this.snap.statsLlmMs)).fontSize(13).fontColor(Light.TEXT)
+          }.width('100%')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER)
+          Row() {
+            Text('工具用时').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
+            Text(this.timeText(this.snap.statsToolMs)).fontSize(13).fontColor(Light.TEXT)
+          }.width('100%')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER)
+          Row() {
+            Text('首字延迟').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
+            Text(`${this.timeText(this.snap.statsTtftMs)} · ${this.snap.statsTtftSteps} 步`).fontSize(13).fontColor(Light.TEXT)
+          }.width('100%')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER)
+          Row() {
+            Text('解码速度').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
+            Text(`${this.snap.statsDecodeTokens} tokens · ${this.timeText(this.snap.statsDecodeMs)}`).fontSize(13).fontColor(Light.TEXT)
+          }.width('100%')
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('Token 用量', '')
+        Column({ space: 10 }) {
+          Row() {
+            Text('未缓存输入').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
+            Text(`${this.snap.tokensUncachedInput}`).fontSize(13).fontColor(Light.TEXT)
+          }.width('100%')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER)
+          Row() {
+            Text('输出').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
+            Text(`${this.snap.tokensOutput}`).fontSize(13).fontColor(Light.TEXT)
+          }.width('100%')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER)
+          Row() {
+            Text('缓存读取').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
+            Text(`${this.snap.tokensCacheRead}`).fontSize(13).fontColor(Light.TEXT)
+          }.width('100%')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER)
+          Row() {
+            Text('缓存写入').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
+            Text(`${this.snap.tokensCacheWrite}`).fontSize(13).fontColor(Light.TEXT)
+          }.width('100%')
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        if (this.snap.statsTurns === 0 && this.snap.statsSteps === 0) {
+          Text('当前会话还没有可用的用量统计；发起对话后会自动累计。')
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsDiagnosticsContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Column({ space: 8 }) {
+          Row({ space: 8 }) {
+            Circle({ width: 8, height: 8 }).fill(this.phaseColor())
+            Text(this.phaseLabel())
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+            Blank()
+            Text(`流 ${this.snap.activeStreams} · 待发 ${this.snap.outbox}`)
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Text(this.snap.authority.length > 0 ? this.snap.authority : '未知 Host 地址')
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          if (this.snap.lastError.length > 0) {
+            Text(this.snap.lastError)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.DANGER)
+              .width('100%')
+          }
+          if (this.diagnosticsNote.length > 0) {
+            Text(this.diagnosticsNote)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+          }
+          Row({ space: 8 }) {
+            Button('运行诊断')
+              .fontSize(13)
+              .height(38)
+              .layoutWeight(1)
+              .backgroundColor(Light.ACCENT_SOFT)
+              .fontColor(Light.ACCENT)
+              .onClick(() => { this.diagnoseNow().catch((_err: Object) => {}); })
+            Button('清理本机缓存')
+              .fontSize(13)
+              .height(38)
+              .layoutWeight(1)
+              .backgroundColor(Light.SURFACE_ALT)
+              .fontColor(Light.TEXT)
+              .onClick(() => {
+                this.hub.clearLocalCache();
+                this.diagnosticsNote = '已清理本机缓存';
+              })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('未识别事件', `${this.snap.unknownEventTypes.length}`)
+        Text(this.snap.unknownEventTypes.length > 0
+          ? this.snap.unknownEventTypes.join(' · ')
+          : '暂无未识别事件')
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+          .padding(12)
+          .borderRadius(14)
+          .backgroundColor(Light.SURFACE)
+
+        this.SectionTitle('运行日志', `${this.snap.trace.length}`)
+        Text(this.snap.trace.length > 0
+          ? this.snap.trace.slice(Math.max(0, this.snap.trace.length - 25)).join('\n')
+          : '暂无运行日志')
+          .fontSize(11)
+          .lineHeight(17)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+          .padding(12)
+          .borderRadius(14)
+          .backgroundColor(Light.SURFACE)
+          .maxLines(80)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsSheetContent() {
+    Column({ space: 8 }) {
+      Scroll() {
+        Row({ space: 8 }) {
+          this.SettingsTabChip('general', '通用')
+          this.SettingsTabChip('permissions', '权限')
+          this.SettingsTabChip('models', '模型')
+          this.SettingsTabChip('credentials', '凭据')
+          this.SettingsTabChip('plugins', '插件')
+          this.SettingsTabChip('skills', '技能')
+          this.SettingsTabChip('presets', '预设')
+          this.SettingsTabChip('usage', '用量')
+          this.SettingsTabChip('diagnostics', '诊断')
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .height(40)
+      if (this.settingsTab === 'general') {
+        this.SettingsGeneralContent()
+      } else if (this.settingsTab === 'permissions') {
+        this.SettingsPermissionsContent()
+      } else if (this.settingsTab === 'models') {
+        this.SettingsModelsContent()
+      } else if (this.settingsTab === 'credentials') {
+        this.SettingsCredentialsContent()
+      } else if (this.settingsTab === 'plugins') {
+        this.SettingsPluginsContent()
+      } else if (this.settingsTab === 'skills') {
+        this.SettingsSkillsContent()
+      } else if (this.settingsTab === 'presets') {
+        this.SettingsPresetsContent()
+      } else if (this.settingsTab === 'usage') {
+        this.SettingsUsageContent()
+      } else {
+        this.SettingsDiagnosticsContent()
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
+  @Builder
+  NewSessionSheetContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        this.SectionTitle('工作空间', '')
+        Column({ space: 8 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.folder'))
+                .fontSize(17)
+                .fontColor([Light.ACCENT])
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Column({ space: 2 }) {
+              Text(this.selectedWorkspacePath.length > 0 ? this.workspaceLabel() : '默认工作区')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.selectedWorkspacePath.length > 0 ? this.selectedWorkspacePath : '使用 Host 默认工作区')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Text('更换')
+              .fontSize(13)
+              .fontColor(Light.ACCENT)
+              .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+              .onClick(() => { this.openWorkspaceSheet(); })
+          }
+          .width('100%')
+          .padding(11)
+          .borderRadius(14)
+          .backgroundColor(Light.SURFACE_ALT)
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+
+        this.SectionTitle('模型', '')
+        if (this.snap.models.length === 0) {
+          Text('使用 Host 默认模型')
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+        } else {
+          Column({ space: 6 }) {
+            ForEach(this.snap.models, (model: ModelOption) => {
+              Row({ space: 10 }) {
+                Column({ space: 2 }) {
+                  Text(model.modelName.length > 0 ? model.modelName : model.modelId)
+                    .fontSize(14)
+                    .fontColor(Light.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(model.providerName.length > 0 ? model.providerName : model.provider)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_SECONDARY)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                if (this.newModelProvider === model.provider && this.newModelId === model.modelId) {
+                  SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                    .fontSize(17)
+                    .fontColor([Light.ACCENT])
+                }
+              }
+              .width('100%')
+              .padding(11)
+              .borderRadius(14)
+              .backgroundColor(this.newModelProvider === model.provider && this.newModelId === model.modelId
+                ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
+              .onClick(() => { this.pickNewSessionModel(model); })
+            }, (model: ModelOption) => `new-model:${model.provider}/${model.modelId}`)
+          }
+          .width('100%')
+        }
+
+        Button(this.creatingSession ? '正在创建…' : '创建会话')
+          .fontSize(15)
+          .fontWeight(500)
+          .height(44)
+          .width('100%')
+          .backgroundColor(Light.ACCENT)
+          .fontColor('#FFFFFF')
+          .enabled(!this.creatingSession)
+          .onClick(() => {
+            this.confirmNewSession().catch((_err: Object) => {});
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  PairingSheetContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Column({ space: 10 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.link'))
+                .fontSize(17)
+                .fontColor([Light.ACCENT])
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Column({ space: 2 }) {
+              Text('扫码添加主机')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text('扫描其他设备「被远程连接」的二维码，或粘贴配对链接')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(2)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Button(this.scanning ? '正在打开扫码…' : '扫码配对')
+            .fontSize(14)
+            .fontWeight(500)
+            .height(42)
+            .width('100%')
+            .backgroundColor(Light.ACCENT)
+            .fontColor('#FFFFFF')
+            .enabled(!this.scanning && !this.pairingBusy)
+            .onClick(() => {
+              this.scanPairing().catch((_err: Object) => {});
+            })
+
+          TextInput({ text: this.pairingUri, placeholder: '粘贴 dshkit://pair?... 或 https://.../pair#v1...' })
+            .fontSize(12)
+            .fontColor(Light.TEXT)
+            .placeholderColor(Light.TEXT_TERTIARY)
+            .backgroundColor(Light.SURFACE_ALT)
+            .borderRadius(12)
+            .height(40)
+            .width('100%')
+            .onChange((value: string) => { this.pairingUri = value; })
+
+          TextInput({ text: this.pairingToken, placeholder: 'PC 启动令牌（配对URI未含 dshToken 时填写）' })
+            .type(InputType.Password)
+            .fontSize(12)
+            .fontColor(Light.TEXT)
+            .placeholderColor(Light.TEXT_TERTIARY)
+            .backgroundColor(Light.SURFACE_ALT)
+            .borderRadius(12)
+            .height(40)
+            .width('100%')
+            .onChange((value: string) => { this.pairingToken = value; })
+
+          Button(this.pairingBusy ? '正在处理…' : '连接 / 配对')
+            .fontSize(13)
+            .height(40)
+            .width('100%')
+            .backgroundColor(Light.ACCENT_SOFT)
+            .fontColor(Light.ACCENT)
+            .enabled(!this.pairingBusy && this.pairingUri.trim().length > 0)
+            .onClick(() => {
+              this.handlePairingText(this.pairingUri).catch((_err: Object) => {});
+            })
+
+          if (this.ossCode.length > 0) {
+            Column({ space: 4 }) {
+              Text('8 位验证码')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+              Text(this.ossCode)
+                .fontSize(28)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Light.TEXT)
+                .letterSpacing(4)
+              Text('请把这个验证码告诉对方，并在对方设备上确认绑定')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+                .textAlign(TextAlign.Center)
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(14)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+            .alignItems(HorizontalAlign.Center)
+          }
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        Column({ space: 10 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.folder'))
+                .fontSize(17)
+                .fontColor([Light.ACCENT])
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Column({ space: 2 }) {
+              Text('本机配对码')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text('让其他设备扫描二维码或输入配对码连接本机')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text('包含启动令牌')
+                .fontSize(13)
+                .fontColor(Light.TEXT)
+              Text('仅分享给可信设备，扫码后可直连')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.pairIncludeToken })
+              .selectedColor(Light.ACCENT)
+              .onChange((isOn: boolean) => { this.pairIncludeToken = isOn; })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          if (this.hostPairRunning && this.hostPairUri.length > 0) {
+            Column({ space: 8 }) {
+              QRCode(this.hostPairUri)
+                .width(176)
+                .height(176)
+              if (this.hostPairCode.length > 0) {
+                Text(`配对码 ${this.hostPairCode}`)
+                  .fontSize(22)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(Light.TEXT)
+                  .letterSpacing(2)
+              }
+              if (this.hostPairExpires > 0) {
+                Text(`有效期至 ${this.clockLabel(this.hostPairExpires)}`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_TERTIARY)
+              }
+              Row({ space: 8 }) {
+                Button(this.pairingBusy ? '处理中…' : '刷新配对码')
+                  .fontSize(12)
+                  .height(38)
+                  .layoutWeight(1)
+                  .backgroundColor(Light.ACCENT_SOFT)
+                  .fontColor(Light.ACCENT)
+                  .enabled(!this.pairingBusy)
+                  .onClick(() => { this.generateHostPairing().catch((_err: Object) => {}); })
+                Button('停止被连接')
+                  .fontSize(12)
+                  .height(38)
+                  .layoutWeight(1)
+                  .backgroundColor(Light.SURFACE_ALT)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .enabled(!this.pairingBusy)
+                  .onClick(() => { this.stopHostPairing().catch((_err: Object) => {}); })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(Light.HERO_INNER)
+            .alignItems(HorizontalAlign.Center)
+          } else {
+            Button(this.pairingBusy ? '正在生成…' : '生成配对二维码')
+              .fontSize(14)
+              .fontWeight(500)
+              .height(42)
+              .width('100%')
+              .backgroundColor(Light.ACCENT)
+              .fontColor('#FFFFFF')
+              .enabled(!this.pairingBusy)
+              .onClick(() => { this.generateHostPairing().catch((_err: Object) => {}); })
+          }
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        if (this.pairingNote.length > 0) {
+          Text(this.pairingNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+        Text('配对成功后，主机会出现在「主机」列表，可直接切换并接管远端会话。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  DeviceControlSheetContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Circle({ width: 8, height: 8 })
+              .fill(this.deviceAuthorized ? Light.SUCCESS : Light.TEXT_TERTIARY)
+            Text(this.deviceAuthorized ? '本机无线调试已授权' : '本机无线调试未连接')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.deviceAuthorized ? Light.SUCCESS : Light.TEXT)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Row({ space: 8 }) {
+            Text('无线调试端口')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+            Text('扫描本机监听端口')
+              .fontSize(11)
+              .fontColor(Light.ACCENT)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .borderRadius(10)
+              .backgroundColor(Light.ACCENT_SOFT)
+              .opacity(this.deviceDiscovering ? 0.5 : 1)
+              .onClick(() => {
+                if (!this.deviceDiscovering) {
+                  this.discoverDevicePort().catch((_err: Object) => {});
+                }
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          TextInput({ text: this.devicePort, placeholder: '输入无线调试页面显示的端口' })
+            .type(InputType.Number)
+            .fontSize(14)
+            .fontColor(Light.TEXT)
+            .placeholderColor(Light.TEXT_TERTIARY)
+            .backgroundColor(Light.SURFACE_ALT)
+            .borderRadius(12)
+            .height(42)
+            .width('100%')
+            .onChange((value: string) => {
+              this.devicePort = value.replace(/[^0-9]/g, '').slice(0, 5);
+            })
+          Text('开启路径：设置 → 系统 → 开发者选项 → 无线调试（需连接 Wi-Fi）')
+            .fontSize(11)
+            .lineHeight(16)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+          Button(this.deviceBusy ? '正在授权…' : (this.deviceAuthorized ? '已授权' : '授权连接'))
+            .fontSize(14)
+            .fontWeight(500)
+            .height(42)
+            .width('100%')
+            .backgroundColor(Light.ACCENT)
+            .fontColor('#FFFFFF')
+            .enabled(!this.deviceBusy && !this.deviceAuthorized)
+            .onClick(() => { this.authorizeDevice().catch((_err: Object) => {}); })
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text('自动重连')
+                .fontSize(13)
+                .fontColor(Light.TEXT)
+              Text('启动时自动连接上次授权的设备')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.deviceAutoReconnect })
+              .selectedColor(Light.ACCENT)
+              .onChange((isOn: boolean) => {
+                this.saveDeviceAutoReconnect(isOn).catch((_err: Object) => {});
+              })
+          }
+          .width('100%')
+          .padding({ top: 4 })
+          .alignItems(VerticalAlign.Center)
+          Button('刷新状态')
+            .fontSize(12)
+            .height(36)
+            .width('100%')
+            .backgroundColor(Light.SURFACE_ALT)
+            .fontColor(Light.TEXT_SECONDARY)
+            .onClick(() => {
+              this.deviceNote = '';
+              this.refreshDeviceControl().catch((_err: Object) => {});
+            })
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        if (this.deviceNote.length > 0) {
+          Text(this.deviceNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+        Text('授权后 AI 可在当前对话中通过无线调试操作本机；仅在你信任的任务中使用。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  private floatingPhaseLabel(): string {
+    if (this.floatingPhase === 'waiting') {
+      return '有待授权操作';
+    }
+    if (this.floatingPhase === 'running') {
+      return '任务执行中';
+    }
+    if (this.floatingPhase === 'done') {
+      return '刚完成一个任务';
+    }
+    return '空闲';
+  }
+
+  @Builder
+  HarmonySheetContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Column({ space: 10 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.archivebox'))
+                .fontSize(17)
+                .fontColor([Light.ACCENT])
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Column({ space: 2 }) {
+              Text('云同步与云备份')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text('华为账号云同步、上传/拉取与云备份')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Button('打开云同步')
+            .fontSize(14)
+            .fontWeight(500)
+            .height(42)
+            .width('100%')
+            .backgroundColor(Light.ACCENT)
+            .fontColor('#FFFFFF')
+            .onClick(() => { this.openNativeCloudSync(); })
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        Column({ space: 10 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.lightbulb'))
+                .fontSize(17)
+                .fontColor([Light.ACCENT])
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT)
+              Column({ space: 2 }) {
+              Text('悬浮球')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              if (this.floatingEnabled) {
+                Text(this.floatingTitle.length > 0 ? this.floatingTitle
+                  : (this.floatingSessionTitle.length > 0 ? this.floatingSessionTitle : '空闲'))
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                Text(this.floatingContent.length > 0 ? this.floatingContent
+                  : `${this.floatingPhaseLabel()} · 执行中 ${this.floatingRunning} · 待授权 ${this.floatingWaiting}`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              } else {
+                Text('在其他应用上方显示任务状态')
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(2)
+              }
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.floatingEnabled })
+              .selectedColor(Light.ACCENT)
+              .enabled(!this.floatingBusy)
+              .onChange((isOn: boolean) => {
+                this.saveFloating({ 'enabled': isOn }).catch((_err: Object) => {});
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text('后台继续任务')
+                .fontSize(13)
+                .fontColor(Light.TEXT)
+              Text('切到后台时保持会话运行，系统可能显示通知')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(2)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.backgroundTransferEnabled })
+              .selectedColor(Light.ACCENT)
+              .onChange((isOn: boolean) => {
+                this.backgroundTransferEnabled = isOn;
+                BackgroundTransfer.confirm(isOn);
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text('会话防截屏')
+                .fontSize(13)
+                .fontColor(Light.TEXT)
+              Text('截屏与录屏显示黑屏')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.floatingPrivacy })
+              .selectedColor(Light.ACCENT)
+              .enabled(!this.floatingBusy)
+              .onChange((isOn: boolean) => {
+                this.saveFloating({ 'privacy': isOn }).catch((_err: Object) => {});
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Row({ space: 8 }) {
+            Text('透明档位')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+            Text('100%')
+              .fontSize(12)
+              .fontColor(this.floatingOpacity === 100 ? Light.ACCENT : Light.TEXT_SECONDARY)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(11)
+              .backgroundColor(this.floatingOpacity === 100 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+              .onClick(() => { this.saveFloating({ 'opacity': 100 }).catch((_err: Object) => {}); })
+            Text('85%')
+              .fontSize(12)
+              .fontColor(this.floatingOpacity === 85 ? Light.ACCENT : Light.TEXT_SECONDARY)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(11)
+              .backgroundColor(this.floatingOpacity === 85 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+              .onClick(() => { this.saveFloating({ 'opacity': 85 }).catch((_err: Object) => {}); })
+            Text('70%')
+              .fontSize(12)
+              .fontColor(this.floatingOpacity === 70 ? Light.ACCENT : Light.TEXT_SECONDARY)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(11)
+              .backgroundColor(this.floatingOpacity === 70 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+              .onClick(() => { this.saveFloating({ 'opacity': 70 }).catch((_err: Object) => {}); })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Row({ space: 8 }) {
+            Text('悬浮球底色')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+            this.FloatingColorDot('#1769df')
+            this.FloatingColorDot('#2eb872')
+            this.FloatingColorDot('#f59e0b')
+            this.FloatingColorDot('#8b5cf6')
+            this.FloatingColorDot('#1f2328')
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        if (this.floatingNote.length > 0) {
+          Text(this.floatingNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+        Text('云同步使用 Host 原生云同步面板；悬浮球开关、防截屏与外观直接写入 Host 配置。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  FloatingColorDot(color: string) {
+    Column()
+      .width(28)
+      .height(28)
+      .borderRadius(14)
+      .backgroundColor(color)
+      .border({
+        width: this.floatingBg.toLowerCase() === color.toLowerCase() ? 2 : 0,
+        color: Light.TEXT
+      })
+      .onClick(() => {
+        this.saveFloating({ 'bgColor': color }).catch((_err: Object) => {});
+      })
+  }
+
+  @Builder
+  AddModelSheetContent() {
+    Scroll() {
+      Column({ space: 10 }) {
+        Text('为 pi-ai 目录之外的中转站或自部署服务声明端点、协议与模型。')
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+
+        Text('Provider ID')
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+        TextInput({ text: this.addModelRoute, placeholder: 'my-gateway' })
+          .fontSize(14)
+          .fontColor(Light.TEXT)
+          .backgroundColor(Light.SURFACE_ALT)
+          .borderRadius(12)
+          .height(42)
+          .width('100%')
+          .onChange((value: string) => { this.addModelRoute = value.trim(); })
+        Text('小写字母、数字与连字符，同时作为设置键与凭据引用名。')
+          .fontSize(11)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+
+        Text('显示名（可选）')
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+        TextInput({ text: this.addModelName, placeholder: '我的模型服务' })
+          .fontSize(14)
+          .fontColor(Light.TEXT)
+          .backgroundColor(Light.SURFACE_ALT)
+          .borderRadius(12)
+          .height(42)
+          .width('100%')
+          .onChange((value: string) => { this.addModelName = value; })
+
+        Text('API 地址（端点）')
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+        TextInput({ text: this.addModelBaseUrl, placeholder: baseURLPlaceholder(this.addModelApi) })
+          .fontSize(14)
+          .fontColor(Light.TEXT)
+          .backgroundColor(Light.SURFACE_ALT)
+          .borderRadius(12)
+          .height(42)
+          .width('100%')
+          .onChange((value: string) => { this.addModelBaseUrl = value; })
+
+        Text('API 协议')
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+        if (this.snap.piAiProtocols.length === 0) {
+          Text('Host 未报告可声明的协议（schema 未读到），暂时无法新增模型。')
+            .fontSize(12)
+            .fontColor(Light.WARNING)
+            .width('100%')
+        } else {
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.snap.piAiProtocols, (api: string) => {
+                Text(protocolLabel(api))
+                  .fontSize(12)
+                  .fontWeight(this.addModelApi === api ? 600 : 400)
+                  .fontColor(this.addModelApi === api ? Light.ACCENT : Light.TEXT_SECONDARY)
+                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                  .borderRadius(14)
+                  .backgroundColor(this.addModelApi === api ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+                  .onClick(() => { this.addModelApi = api; })
+              }, (api: string) => api)
+            }
+          }
+          .width('100%')
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+        }
+
+        Text('模型 ID')
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+        TextInput({ text: this.addModelId, placeholder: '例如 deepseek-chat' })
+          .fontSize(14)
+          .fontColor(Light.TEXT)
+          .backgroundColor(Light.SURFACE_ALT)
+          .borderRadius(12)
+          .height(42)
+          .width('100%')
+          .onChange((value: string) => { this.addModelId = value; })
+
+        Text('模型显示名（可选）')
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+        TextInput({ text: this.addModelDisplay, placeholder: '例如 DeepSeek Chat' })
+          .fontSize(14)
+          .fontColor(Light.TEXT)
+          .backgroundColor(Light.SURFACE_ALT)
+          .borderRadius(12)
+          .height(42)
+          .width('100%')
+          .onChange((value: string) => { this.addModelDisplay = value; })
+
+        Text('API 密钥（可选）')
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .width('100%')
+        TextInput({ text: this.addModelKey, placeholder: '留空可稍后在凭据中配置' })
+          .type(InputType.Password)
+          .fontSize(14)
+          .fontColor(Light.TEXT)
+          .backgroundColor(Light.SURFACE_ALT)
+          .borderRadius(12)
+          .height(42)
+          .width('100%')
+          .onChange((value: string) => { this.addModelKey = value; })
+
+        if (this.addModelNote.length > 0) {
+          Text(this.addModelNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(this.addModelNote.indexOf('已添加') === 0 ? Light.SUCCESS : Light.DANGER)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+
+        Row({ space: 8 }) {
+          Button('取消')
+            .fontSize(13)
+            .height(42)
+            .layoutWeight(1)
+            .backgroundColor(Light.SURFACE_ALT)
+            .fontColor(Light.TEXT_SECONDARY)
+            .onClick(() => { this.showSheet('modelsettings'); })
+          Button(this.addModelBusy ? '正在保存…' : '添加')
+            .fontSize(13)
+            .fontWeight(500)
+            .height(42)
+            .layoutWeight(1)
+            .backgroundColor(Light.ACCENT)
+            .fontColor('#FFFFFF')
+            .enabled(!this.addModelBusy)
+            .onClick(() => { this.submitAddModel().catch((_err: Object) => {}); })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  WorkspaceSessionsContent() {
+    Scroll() {
+      Column({ space: 10 }) {
+        if (this.openedGroupCwd.length > 0) {
+          Text(this.openedGroupCwd)
+            .fontSize(11)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+            .padding({ left: 4, right: 4 })
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        if (this.openedGroupSessions().length === 0) {
+          this.EmptyCard($r('sys.symbol.doc_text'), '该工作区暂无会话', '在首页输入任务或点击「+」即可在该工作区新建会话。')
+        } else {
+          Column() {
+            ForEach(this.openedGroupSessions(), (item: SessionListItem, index: number) => {
+              Column() {
+                this.SessionRow(item)
+                if (index < this.openedGroupSessions().length - 1) {
+                  Divider()
+                    .strokeWidth(0.5)
+                    .color(Light.DIVIDER)
+                    .margin({ left: 70, right: 16 })
+                }
+              }
+              .width('100%')
+              .onClick(() => { this.openSession(item); })
+            }, (item: SessionListItem) => item.id)
+          }
+          .width('100%')
+          .borderRadius(22)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
+        }
+        Text('点击会话后会加载历史记录，并在原会话内继续发送消息。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  WorkspaceSheetContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Column({ space: 4 }) {
+          Text('当前工作空间')
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+          Text(this.selectedWorkspacePath.length > 0 ? this.selectedWorkspacePath
+            : (this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
+              ? this.localWorkspacePath() : 'Host 默认工作区'))
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Light.TEXT)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(16)
+        .backgroundColor(Light.ACCENT_SOFT_2)
+        .alignItems(HorizontalAlign.Start)
+
+        if (this.workspaceNote.length > 0) {
+          Text(this.workspaceNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.SURFACE_ALT)
+        }
+
+        Button(this.workspacePicking ? '正在处理…' : '选择文件夹并创建工作空间')
+          .fontSize(14)
+          .fontWeight(500)
+          .height(42)
+          .width('100%')
+          .backgroundColor(Light.ACCENT)
+          .fontColor('#FFFFFF')
+          .enabled(!this.workspacePicking)
+          .onClick(() => {
+            this.pickNewWorkspace().catch((_err: Object) => {});
+          })
+
+        this.SectionTitle('DSH 工作区', `${this.pickerWorkspaceRows().length}`)
+        Column({ space: 6 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.folder'))
+                .fontSize(16)
+                .fontColor([this.selectedWorkspacePath.length === 0 ? Light.ACCENT : Light.TEXT_SECONDARY])
+            }
+            .width(36)
+            .height(36)
+            .borderRadius(12)
+            .backgroundColor(this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+            Column({ space: 2 }) {
+              Text(this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
+                ? '应用专属目录' : '默认工作区')
+                .fontSize(14)
+                .fontColor(Light.TEXT)
+              Text(this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
+                ? 'Host 沙箱默认工作区' : '使用 Host 默认工作区')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            if (this.selectedWorkspacePath.length === 0) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(17)
+                .fontColor([Light.ACCENT])
+            }
+          }
+          .width('100%')
+          .padding(11)
+          .borderRadius(14)
+          .backgroundColor(this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => { this.selectDefaultWorkspace(); })
+
+          ForEach(this.pickerWorkspaceRows(), (row: WorkspaceRow) => {
+            Row({ space: 10 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph($r('sys.symbol.folder'))
+                  .fontSize(16)
+                  .fontColor([row.path === this.selectedWorkspacePath ? Light.ACCENT : Light.TEXT_SECONDARY])
+              }
+              .width(36)
+              .height(36)
+              .borderRadius(12)
+              .backgroundColor(row.path === this.selectedWorkspacePath ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+              Column({ space: 2 }) {
+                Text(row.title.length > 0 ? row.title : this.workspaceTitleFor(row.path))
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(`${row.path} · ${row.sessionCount} 个会话`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              if (row.path === this.selectedWorkspacePath) {
+                SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                  .fontSize(17)
+                  .fontColor([Light.ACCENT])
+              }
+            }
+            .width('100%')
+            .padding(11)
+            .borderRadius(14)
+            .backgroundColor(row.path === this.selectedWorkspacePath ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.chooseWorkspaceRow(row).catch((_err: Object) => {});
+            })
+          }, (row: WorkspaceRow) => row.id)
+
+          if (this.pickerWorkspaceRows().length === 0) {
+            Text('还没有注册的工作区，可点上方按钮选择文件夹创建。')
+              .fontSize(12)
+              .fontColor(Light.TEXT_TERTIARY)
+              .width('100%')
+              .padding(10)
+          }
+        }
+        .width('100%')
+
+        Text('选择工作区后，新会话会在该目录下创建；创建只登记目录，不会改动目录里的文件。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  FeatureSheetLayer() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        if (this.sheetHasHeader()) {
+          Column({ space: 2 }) {
+            Text(this.sheetTitle())
+              .fontSize(20)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+            Text(this.sheetSubtitle())
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+        } else {
+          Blank()
+        }
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(15)
+            .fontColor([Light.TEXT_SECONDARY])
+        }
+        .width(34)
+        .height(34)
+        .backgroundColor(Light.SURFACE_ALT)
+        .onClick(() => { this.closeSheet(); })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2 })
+      .alignItems(VerticalAlign.Center)
+
+      this.StatusHint()
+      if (this.sheet === 'model') {
+        this.ModelSheetContent()
+      } else if (this.sheet === 'permission') {
+        this.PermissionSheetContent()
+      } else if (this.sheet === 'commands') {
+        this.CommandSheetContent()
+      } else if (this.sheet === 'files') {
+        this.FilesSheetContent()
+      } else if (this.sheet === 'settings') {
+        this.SettingsSheetContent()
+      } else if (this.sheet === 'new') {
+        this.NewSessionSheetContent()
+      } else if (this.sheet === 'workspace') {
+        this.WorkspaceSheetContent()
+      } else if (this.sheet === 'modelsettings') {
+        this.SettingsModelsContent()
+      } else if (this.sheet === 'plugins') {
+        this.SettingsPluginsContent()
+      } else if (this.sheet === 'pairing') {
+        this.PairingSheetContent()
+      } else if (this.sheet === 'devicecontrol') {
+        this.DeviceControlSheetContent()
+      } else if (this.sheet === 'harmony') {
+        this.HarmonySheetContent()
+      } else if (this.sheet === 'addmodel') {
+        this.AddModelSheetContent()
+      } else if (this.sheet === 'workspaceSessions') {
+        this.WorkspaceSessionsContent()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ bottom: 4 + this.bottomInset })
+  }
+
+  // ───────────────────────── 主机选择浮层 ─────────────────────────
+
+  @Builder
+  HostPickerLayer() {
+    Column({ space: 10 }) {
+      Row() {
+        Column({ space: 2 }) {
+          Text('选择主机')
+            .fontSize(19)
+            .fontWeight(700)
+            .fontColor(Light.TEXT)
+          Text('只显示已配对的远端主机，切换后接管对应会话')
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(15)
+            .fontColor([Light.TEXT_SECONDARY])
+        }
+        .width(34)
+        .height(34)
+        .backgroundColor(Light.SURFACE_ALT)
+        .onClick(() => {
+          this.hostPickerOpen = false;
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Button(this.hostsChecking ? '正在检测在线主机…' : '检测在线并连接')
+        .fontSize(13)
+        .fontWeight(500)
+        .height(38)
+        .width('100%')
+        .backgroundColor(Light.ACCENT_SOFT)
+        .fontColor(Light.ACCENT)
+        .enabled(!this.hostsChecking && !this.connectBusy)
+        .onClick(() => {
+          this.detectHosts(true).catch((_err: Object) => {});
+        })
+      if (this.hostsError.length > 0) {
+        Text(this.hostsError)
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(Light.DANGER)
+          .width('100%')
+          .padding(10)
+          .borderRadius(12)
+          .backgroundColor(Light.DANGER_SOFT)
+      }
+      this.StatusHint()
+      Column({ space: 2 }) {
+        this.HostRow(LOCAL_HOST_ID, this.localName, '', 'online')
+        ForEach(this.hosts, (host: MobileHostInfo) => {
+          this.HostRow(host.id, host.name, host.provider, host.status)
+        }, (host: MobileHostInfo) => `pick:${host.id}`)
+        if (this.hosts.length === 0) {
+          Text(this.hostsLoading ? '正在读取已配对主机…' : '暂无已配对的远端主机，请点击下方「新增主机」或在「我的 → 新增主机」扫码配对')
+            .fontSize(12)
+            .lineHeight(17)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+            .padding(12)
+        }
+      }
+      .width('100%')
+      Text('新增主机')
+        .fontSize(13)
+        .fontColor(Light.ACCENT)
+        .width('100%')
+        .padding({ left: 4, top: 4, bottom: 2 })
+        .onClick(() => {
+          this.hostPickerOpen = false;
+          this.openPairingSheet();
+        })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 4, bottom: 12 + this.bottomInset })
+  }
+
+  build() {
+    WithTheme({ colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Stack() {
+      // 氛围背景层：落在内容下方，为 HDS 标题栏/悬浮页签和顶部玻璃提供可透视内容
+      Column() {
+        Column()
+          .width(460)
+          .height(460)
+          .borderRadius(230)
+          .radialGradient({
+            center: ['50%', '50%'],
+            radius: 230,
+            colors: [[Light.CIRCLE_1, 0], [Light.CIRCLE_1_END, 1]]
+          })
+          .position({ x: -140, y: -150 })
+        Column()
+          .width(430)
+          .height(430)
+          .borderRadius(215)
+          .radialGradient({
+            center: ['50%', '50%'],
+            radius: 215,
+            colors: [[Light.CIRCLE_2, 0], [Light.CIRCLE_2_END, 1]]
+          })
+          .position({ x: 220, y: 20 })
+        Column()
+          .width(420)
+          .height(420)
+          .borderRadius(210)
+          .radialGradient({
+            center: ['50%', '50%'],
+            radius: 210,
+            colors: [[Light.CIRCLE_3, 0], [Light.CIRCLE_3_END, 1]]
+          })
+          .position({ x: 170, y: 900 })
+        Column()
+          .width(420)
+          .height(420)
+          .borderRadius(210)
+          .radialGradient({
+            center: ['50%', '50%'],
+            radius: 210,
+            colors: [[Light.CIRCLE_4, 0], [Light.CIRCLE_4_END, 1]]
+          })
+          .position({ x: -160, y: 1360 })
+      }
+      .width('100%')
+      .height('100%')
+      .hitTestBehavior(HitTestMode.None)
+
+      Column() {
+        /*
+         * 沉浸光感采用官方 Demo 的 HDS 组件轨道（API 23+）：
+         *   · 标题栏材质写在 HdsNavigation titleBar.style.systemMaterialEffect；
+         *   · 底部悬浮页签走 HdsTabs 的 barOverlap + vertical(false) + barPosition(End)
+         *     + barFloatingStyle.systemMaterialEffect；
+         *   · 普通内容区不挂 systemMaterial（官方明确不在生效范围内）。
+         */
+        HdsNavigation() {
+          if (this.detailOpen) {
+            this.ConversationView()
+          } else {
+            HdsTabs({ controller: this.hdsTabs, index: this.currentTabIndex() }) {
+              TabContent() {
+                this.HomeTab()
+              }
+              .tabBar(new BottomTabBarStyle({
+                normal: new SymbolGlyphModifier($r('sys.symbol.lightbulb'))
+                  .fontColor([$r('sys.color.font_secondary')]),
+                selected: new SymbolGlyphModifier($r('sys.symbol.lightbulb'))
+                  .fontColor([$r('sys.color.brand')])
+              }, '首页'))
+
+              TabContent() {
+                this.SessionsTab()
+              }
+              .tabBar(new BottomTabBarStyle({
+                normal: new SymbolGlyphModifier($r('sys.symbol.doc_text'))
+                  .fontColor([$r('sys.color.font_secondary')]),
+                selected: new SymbolGlyphModifier($r('sys.symbol.doc_text'))
+                  .fontColor([$r('sys.color.brand')])
+              }, '会话'))
+
+              TabContent() {
+                this.TasksTab()
+              }
+              .tabBar(new BottomTabBarStyle({
+                normal: new SymbolGlyphModifier($r('sys.symbol.checkmark_circle'))
+                  .fontColor([$r('sys.color.font_secondary')]),
+                selected: new SymbolGlyphModifier($r('sys.symbol.checkmark_circle'))
+                  .fontColor([$r('sys.color.brand')])
+              }, '任务'))
+
+              TabContent() {
+                this.MeTab()
+              }
+              .tabBar(new BottomTabBarStyle({
+                normal: new SymbolGlyphModifier($r('sys.symbol.person_2'))
+                  .fontColor([$r('sys.color.font_secondary')]),
+                selected: new SymbolGlyphModifier($r('sys.symbol.person_2'))
+                  .fontColor([$r('sys.color.brand')])
+              }, '我的'))
+            }
+            .width('100%')
+            .height('100%')
+            .barOverlap(true)
+            .vertical(false)
+            .barPosition(BarPosition.End)
+            .barFloatingStyle({
+              barBottomMargin: 14,
+              adaptToHandedness: true,
+              systemMaterialEffect: {
+                materialType: hdsMaterial.MaterialType.IMMERSIVE,
+                materialLevel: hdsMaterial.MaterialLevel.GENTLE
+              }
+            })
+            .onChange((index: number) => {
+              this.tab = this.tabFromIndex(index);
+            })
+          }
+        }
+        .width('100%')
+        .height('100%')
+        .mode(NavigationMode.Stack)
+        .hideBackButton(true)
+        .hideTitleBar(true)
+        .titleMode(HdsNavigationTitleMode.MINI)
+        .bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
+        .titleBar({
+          style: {
+            scrollEffectOpts: {
+              enableScrollEffect: true,
+              scrollEffectType: ScrollEffectType.IMMERSIVE_GRADIENT_BLUR,
+              blurEffectiveStartOffset: LengthMetrics.vp(0),
+              blurEffectiveEndOffset: LengthMetrics.vp(24)
+            },
+            blurStrategy: BlurStrategy.ENABLE,
+            /*
+             * 明亮版统一沉浸：顶部原始态完全透明；上滑后由浅色玻璃 + 模糊接管，
+             * maskExtraHeight 归零去掉系统深色模式在状态栏交界处留下的黑色渐变阴影。
+             */
+            originalStyle: {
+              backgroundStyle: {
+                backgroundColor: NATIVE_DARK ? '#00000000' : '#00FFFFFF',
+                maskExtraHeight: 0,
+                blurRadius: 0
+              },
+              contentStyle: {
+                titleStyle: {
+                  mainTitleColor: Light.TEXT,
+                  subTitleColor: Light.TEXT_SECONDARY
+                }
+              }
+            },
+            scrollEffectStyle: {
+              backgroundStyle: {
+                backgroundColor: NATIVE_DARK ? '#CC000000' : '#D9FFFFFF',
+                maskExtraHeight: 0,
+                blurRadius: 24
+              },
+              contentStyle: {
+                titleStyle: {
+                  mainTitleColor: Light.TEXT,
+                  subTitleColor: Light.TEXT_SECONDARY
+                }
+              }
+            },
+            systemMaterialEffect: {
+              materialType: hdsMaterial.MaterialType.IMMERSIVE,
+              materialLevel: hdsMaterial.MaterialLevel.GENTLE
+            }
+          },
+          content: {
+            title: {
+              mainTitle: this.tab === TAB_HOME ? 'DSHM' : this.tabTitle(),
+              subTitle: `${this.activeHostLabel()} · ${this.phaseLabel()}`
+            }
+          }
+        })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(Color.Transparent)
+
+      /*
+       * 弹层/半模态走系统接口（不铺内容区材质）：
+       * API 26 + 应用级 UIMaterial.state=enable 时，bindSheet 自动获得材质、形变与流光；
+       * systemMaterial 传入 THICK 档，低版本返回 undefined 时回退系统默认背景。
+       */
+      Column()
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .bindSheet($$this.hostPickerOpen, this.HostPickerLayer(), {
+          preferType: SheetType.BOTTOM,
+          height: 540,
+          dragBar: true,
+          showClose: false,
+          // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
+          systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
+          onDisappear: () => { this.hostPickerOpen = false; }
+        })
+
+      Column()
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .bindSheet($$this.featureSheetVisible, this.FeatureSheetLayer(), {
+          preferType: SheetType.BOTTOM,
+          height: 620,
+          dragBar: true,
+          showClose: false,
+          // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
+          systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
+          onDisappear: () => { this.closeSheet(); }
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Light.BG)
+      .linearGradient({
+        angle: 150,
+        colors: [[Light.GRAD_1, 0], [Light.GRAD_2, 0.32], [Light.GRAD_3, 0.62], [Light.GRAD_4, 1]]
+      })
+    }
+  }
+}

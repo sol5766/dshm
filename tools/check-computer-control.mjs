@@ -133,8 +133,10 @@ function evaluate(f) {
   need(JSON.stringify(f.pluginTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C2 插件工具名与 16 项契约不符：' + f.pluginTools.join(','));
   need(f.plugin.includes("'/dshm-computer-control/tool'") && f.plugin.includes('DSHM_DEVICE_FORM')
     && f.plugin.includes('DSHM_ENTRY_MODULE'), 'C3 插件转发/桌面门禁缺失（需同时判定形态与 entry 安装包）');
-  need(f.host.includes('DSHM_ENTRY_MODULE') && /supported\s*=\s*deviceForm\s*===\s*'desktop'\s*&&\s*entryModule\s*===\s*'entry'/.test(f.host),
-    'C3b host 电脑控制必须同时要求 desktop 形态与 entry 安装包');
+  need(f.host.includes('DSHM_ENTRY_MODULE') && f.host.includes('DSHM_PC_MODE') && /supported\s*=\s*\(deviceForm\s*===\s*'desktop'\s*\|\|\s*pcMode\)\s*&&\s*entryModule\s*===\s*'entry'/.test(f.host),
+    'C3b host 电脑控制必须要求 (desktop 形态或双形态 PC 模式) 与 entry 安装包');
+  need(f.plugin.includes('DSHM_PC_MODE') && /\(form\s*===\s*'desktop'\s*\|\|\s*pcMode\)\s*&&\s*entryModule\s*===\s*'entry'/.test(f.plugin),
+    'C3c 插件门禁需接受双形态 PC 模式（DSHM_PC_MODE）与 entry 安装包');
   need(f.panel.includes('/dshm-computer-control/status') && f.panel.includes('/dshm-computer-control/settings')
     && f.panel.includes('本机电脑控制（CUA）') && f.panel.includes('去开启') && f.panel.includes('启用电脑控制'),
     'C4 设备与连接面板缺 CUA 状态/开关/权限入口');

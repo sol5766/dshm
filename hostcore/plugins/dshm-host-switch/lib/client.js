@@ -93,28 +93,60 @@ window.__ModuleLoader__.load({
 
 		function readActiveHostId() {
 			try {
-				if (typeof globalThis === 'undefined' || !globalThis.sessionStorage) return '';
-				const value = String(globalThis.sessionStorage.getItem(STORAGE_HOST_ID) || '');
+				if (typeof globalThis === 'undefined') return '';
+				let value = '';
+				try {
+					value = String(globalThis.sessionStorage && globalThis.sessionStorage.getItem(STORAGE_HOST_ID) || '');
+				} catch (_) { value = ''; }
+				if (!HOST_ID_PATTERN.test(value)) {
+					try {
+						const b = globalThis.__DSHM_BRIDGES__;
+						if (b && typeof b.platformActiveHost === 'function') {
+							const bridged = String(b.platformActiveHost() || '');
+							if (HOST_ID_PATTERN.test(bridged)) value = bridged;
+						}
+					} catch (_) { /* 桥不可用按本机处理 */ }
+				}
 				return HOST_ID_PATTERN.test(value) ? value : '';
 			} catch (_) { return ''; }
 		}
 		function readActiveHostName() {
 			try {
-				if (typeof globalThis === 'undefined' || !globalThis.sessionStorage) return '';
-				return String(globalThis.sessionStorage.getItem(STORAGE_HOST_NAME) || '').slice(0, 80);
+				if (typeof globalThis === 'undefined') return '';
+				let value = '';
+				try {
+					value = String(globalThis.sessionStorage && globalThis.sessionStorage.getItem(STORAGE_HOST_NAME) || '');
+				} catch (_) { value = ''; }
+				if (!value) {
+					try {
+						const b = globalThis.__DSHM_BRIDGES__;
+						if (b && typeof b.platformActiveHostName === 'function') {
+							value = String(b.platformActiveHostName() || '');
+						}
+					} catch (_) { /* 忽略 */ }
+				}
+				return value.slice(0, 80);
 			} catch (_) { return ''; }
 		}
 		function writeActiveHost(id, name) {
 			try {
-				if (typeof globalThis === 'undefined' || !globalThis.sessionStorage) return;
-				if (typeof id === 'string' && HOST_ID_PATTERN.test(id)) {
-					globalThis.sessionStorage.setItem(STORAGE_HOST_ID, id);
-					globalThis.sessionStorage.setItem(STORAGE_HOST_NAME, String(name || '').slice(0, 80));
-				} else {
-					globalThis.sessionStorage.removeItem(STORAGE_HOST_ID);
-					globalThis.sessionStorage.removeItem(STORAGE_HOST_NAME);
+				if (typeof globalThis !== 'undefined' && globalThis.sessionStorage) {
+					if (typeof id === 'string' && HOST_ID_PATTERN.test(id)) {
+						globalThis.sessionStorage.setItem(STORAGE_HOST_ID, id);
+						globalThis.sessionStorage.setItem(STORAGE_HOST_NAME, String(name || '').slice(0, 80));
+					} else {
+						globalThis.sessionStorage.removeItem(STORAGE_HOST_ID);
+						globalThis.sessionStorage.removeItem(STORAGE_HOST_NAME);
+					}
 				}
 			} catch (_) { /* 存储失败时仍继续 reload，由启动垫片回退本机 */ }
+			try {
+				const b = globalThis.__DSHM_BRIDGES__;
+				if (b && typeof b.platformSetActiveHost === 'function') {
+					const cleanId = typeof id === 'string' && HOST_ID_PATTERN.test(id) ? id : '';
+					b.platformSetActiveHost(cleanId, String(name || '').slice(0, 80));
+				}
+			} catch (_) { /* 原生壳未接桥时忽略 */ }
 		}
 		function clearActiveHost() { writeActiveHost('', ''); }
 		function reloadPage() {

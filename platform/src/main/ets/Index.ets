@@ -19,6 +19,8 @@ export type { NotificationDraft, NotifyFacts, NotifyRoute } from './notify/Notif
 
 // ── 后台保活 ──
 export { BackgroundTransfer } from './notify/BackgroundTransfer';
+export { gripHandednessSupported, watchGripHandedness } from './system/GripHandedness';
+export type { GripSide } from './system/GripHandedness';
 export { KeepAlive } from './notify/KeepAlive';
 export type { KeepAliveFacts } from './notify/KeepAlive';
 
@@ -71,7 +73,7 @@ export { FloatingBallService, fetchFloatingStatus } from './system/FloatingBall'
 export { OcrService } from './system/OcrService';
 export type { FloatingStatus } from './system/FloatingBall';
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
-export { immersiveMaterialOf, dialogMaterial, shellMaterial, controlMaterial } from './ui/ImmersiveMaterialKit';
+export { immersiveMaterialOf, immersiveMaterialSupported, dialogMaterial, shellMaterial, controlMaterial, tintedMaterial } from './ui/ImmersiveMaterialKit';
 
 // ── 输入设备采集（P3：输入模态的**真实事实**来源；SDK 枚举，不靠形态猜） ──
 export { readInputSources, watchInputSources } from './system/InputDevices';
@@ -79,11 +81,21 @@ export type { InputSourceReading } from './system/InputDevices';
 export {
   applyThemeMode,
   colorModeOf,
+  KEY_ACTIVE_HOST_ID,
+  KEY_ACTIVE_HOST_NAME,
+  KEY_LOCAL_HOST_WORKSPACE,
+  KEY_APP_FOREGROUND,
   KEY_THEME_MODE,
+  KEY_NATIVE_DARK,
+  KEY_UI_STYLE,
+  KEY_UI_STYLE_NOTICE,
   LocalPrefs,
   ThemeMode,
-  themeModeOf
+  themeModeOf,
+  UiStyle,
+  uiStyleOf
 } from './system/LocalPrefs';
+export type { ActiveHostChoice } from './system/LocalPrefs';
 export {
   // 【2026-10-03】启动期**幂等认领**本应用在公共 Download 下的专属目录
   //（DOWNLOAD 模式、无 UI、每次启动重认一次）。结果经 `buildHostEnv()` 的
@@ -249,6 +261,7 @@ export type { CloudActionDecision, CloudActionFacts } from './sync/SyncActions';
 export { SyncRoot, encodeCloudState, encodePlugins, encodeUnits, cloudScopeReady, hostOriginOf } from './sync/SyncState';
 // 云同步的原生面板（官方 LoginPanel 只能渲染在页面里；两个壳共用同一份界面）
 export { CloudSyncSettings } from './view/CloudSyncSettings';
+export { FloatingBallOverlay } from './view/FloatingBallOverlay';
 // 应用内 ArkWeb 浏览器面（browser_* 的端侧后端）：三端共享同一份实现。
 export { BrowserSurfaceHost } from './view/BrowserSurface';
 // 设计令牌（尺度原语：Sp / Radius / Border / Fs / Lh / Dur / Sz / Breakpoint / SemanticColor）。
