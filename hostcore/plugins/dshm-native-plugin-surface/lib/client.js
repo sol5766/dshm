@@ -12694,6 +12694,30 @@ function readSeatGeometryPayload(mode) {
 		if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) continue;
 		if (Math.abs(x) > MAX_SEAT_RECT_COORD || Math.abs(y) > MAX_SEAT_RECT_COORD) continue;
 		if (!(width > 0) || !(height > 0) || width > MAX_SEAT_RECT_COORD || height > MAX_SEAT_RECT_COORD) continue;
+		// 可选垂直裁剪：仅 node-lane 的命令 / 工具 seat 允许携带 clipTop / clipBottom，
+		// 值为相对整行顶 / 底裁掉的非负 vp 像素。出现字段即严格校验，非法则该条按未命中处理。
+		let clipTop = 0;
+		let clipBottom = 0;
+		let clipSum = 0;
+		if (mode === MODE_NODE_LANE) {
+			const rawClipTop = row.clipTop;
+			const rawClipBottom = row.clipBottom;
+			const hasClip = rawClipTop !== undefined || rawClipBottom !== undefined;
+			const clipAllowed = row.key.startsWith('9:tool-call') || row.key.startsWith('7:command');
+			if (hasClip && !clipAllowed) continue;
+			if (hasClip) {
+				if (rawClipTop !== undefined) {
+					if (typeof rawClipTop !== 'number' || !Number.isFinite(rawClipTop) || rawClipTop < 0) continue;
+					clipTop = rawClipTop;
+				}
+				if (rawClipBottom !== undefined) {
+					if (typeof rawClipBottom !== 'number' || !Number.isFinite(rawClipBottom) || rawClipBottom < 0) continue;
+					clipBottom = rawClipBottom;
+				}
+				clipSum = clipTop + clipBottom;
+				if (!Number.isFinite(clipSum) || clipSum >= height) continue;
+			}
+		}
 		if (mode === MODE_NODE_LANE && row.key.startsWith(LANE_BEFORE_KEY)) {
 			if (seenBefore.has(row.key)) { before.delete(row.key); continue; }
 			seenBefore.add(row.key);
@@ -12711,7 +12735,10 @@ function readSeatGeometryPayload(mode) {
 		// `${kind.length}:${kind}${id}`（命令 `7:command<id>`、工具 `9:tool-call<callId>`），
 		// 宿主按同一编码下发。禁止再按 `:` / `/` 末段做模糊变体，否则不同会话 / 不同节点的
 		// 同尾 key 会互相串目标（坐标碰撞）。会话唯一性由整份载荷的 `sessionId` 闸门保证。
-		rects.set(row.key, { x, y, width, height });
+		// 原始 x/y/width/height 始终保持不变，clipTop / clipBottom 仅作为可选的视觉裁剪附加字段。
+		rects.set(row.key, clipSum > 0
+			? { x, y, width, height, clipTop, clipBottom }
+			: { x, y, width, height });
 	}
 	// 版本：宿主每次推几何都会带一个新序号；页面把**应用过的那个**原样回报，
 	// 宿主只认与"最后一次推出去"相同的版本，滚动后旧的锚定不再有资格接管命中。
@@ -12732,6 +12759,53 @@ function seatGeometryKeys(node) {
 	const flowKey = readAssistantActionsAttrText(node, 'data-chat-flow-key');
 	if (flowKey.length > 0 && flowKey !== nodeKey) keys.push(flowKey);
 	return keys;
+}
+
+/** 可选垂直裁剪对应的 CSS `clip-path: inset(...)` 值；无裁剪返回空串。 */
+function seatClipPathValue(rect) {
+	const clipTop = rect && typeof rect.clipTop === 'number' && Number.isFinite(rect.clipTop) && rect.clipTop > 0
+		? rect.clipTop : 0;
+	const clipBottom = rect && typeof rect.clipBottom === 'number' && Number.isFinite(rect.clipBottom) && rect.clipBottom > 0
+		? rect.clipBottom : 0;
+	if (clipTop === 0 && clipBottom === 0) return '';
+	const px = (value) => Math.round(value * 100) / 100 + 'px';
+	return 'inset(' + px(clipTop) + ' 0px ' + px(clipBottom) + ' 0px)';
+}
+
+const seatClipPathOriginals = new WeakMap();
+
+/** 还原首次覆盖前的内联 clip-path 与优先级；未覆盖过的节点不动。 */
+function restoreSeatClipPath(node) {
+	const original = seatClipPathOriginals.get(node);
+	if (original === undefined) return;
+	seatClipPathOriginals.delete(node);
+	const style = node && node.style;
+	if (!style) return;
+	try {
+		if (original.value) {
+			style.setProperty('clip-path', original.value, original.priority);
+		} else if (typeof style.removeProperty === 'function') {
+			style.removeProperty('clip-path');
+		}
+	} catch (error) { /* 属性缺失 */ }
+}
+
+/** 只在 node-lane 需要裁剪时写入内联 clip-path；无裁剪时精确还原。 */
+function applySeatClipPath(node, value) {
+	const style = node && node.style;
+	if (!style) return;
+	if (!value) {
+		restoreSeatClipPath(node);
+		return;
+	}
+	if (typeof style.setProperty !== 'function') return;
+	const currentValue = typeof style.getPropertyValue === 'function' ? style.getPropertyValue('clip-path') : '';
+	const currentPriority = typeof style.getPropertyPriority === 'function' ? style.getPropertyPriority('clip-path') : '';
+	if (currentValue === value && currentPriority === 'important') return;
+	if (!seatClipPathOriginals.has(node)) {
+		seatClipPathOriginals.set(node, { value: currentValue, priority: currentPriority });
+	}
+	style.setProperty('clip-path', value, 'important');
 }
 
 /** 逐条把矩形写成 inline 几何（`!important` 才压得住样式表里的本族规则）。 */
@@ -12764,6 +12838,7 @@ function writeSeatGeometry(node, rect) {
 /** 收回一条 seat 的原位几何：滚动出屏 / 行被复用 / 会话切换都走这里，不留旧坐标。 */
 function clearSeatGeometry(node) {
 	laneStyles.delete(node);
+	restoreSeatClipPath(node);
 	const style = node && node.style;
 	if (typeof node?.removeAttribute === 'function') {
 		try { node.removeAttribute(SEAT_GEOMETRY_ATTR); } catch (error) { /* 非元素节点 */ }
@@ -12798,13 +12873,21 @@ function clearTrackedSeatGeometry() {
 const laneStyles = new WeakMap();
 function writeLaneGeometry(node, rect) {
 	const last = laneStyles.get(node);
+	const clipValue = seatClipPathValue(rect);
+	const lastClip = last === undefined ? '' : seatClipPathValue(last.rect);
 	if (last && readAssistantActionsAttrText(node, SEAT_GEOMETRY_ATTR) === '1'
 		&& readAssistantActionsAttrText(node, 'style') === last.css) {
 		for (const [key, name] of [['x', 'left'], ['y', 'top'], ['width', 'width'], ['height', 'height']]) {
 			if (last.rect[key] === rect[key]) continue;
 			node.style.setProperty(name, Math.round(rect[key] * 100) / 100 + 'px', 'important');
 		}
-	} else if (!writeSeatGeometry(node, rect)) return false;
+		if (lastClip !== clipValue) {
+			applySeatClipPath(node, clipValue);
+		}
+	} else {
+		if (!writeSeatGeometry(node, rect)) return false;
+		if (clipValue || lastClip !== clipValue) applySeatClipPath(node, clipValue);
+	}
 	const css = readAssistantActionsAttrText(node, 'style');
 	if (css) laneStyles.set(node, { rect, css });
 	return true;

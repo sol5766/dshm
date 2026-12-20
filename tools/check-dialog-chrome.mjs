@@ -16,8 +16,9 @@
  *   1. 关闭钮：`Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })`，
  *      保留 28×28、padding(0)、`borderRadius(Radius.S)`；不得残留 `ButtonType.Circle`。
  *   2. 关闭钮交互：`hoverEffect(HoverEffect.None)` + `onHover` 写入 `closeHovered`，
- *      背景在 `desktop_surface_hover` / `Color.Transparent` 间切换；图标 `fillColor` 在
- *      `font_primary` / `font_secondary` 间随 hover 切换。
+ *      背景在 `desktop_surface_hover` / `Color.Transparent` 间切换；图标 `fillColor` 默认在
+ *      `font_primary` / `font_secondary` 间随 hover 切换，R144 起 DesktopRenameDialog 例外：
+ *      hover 只换底色，图标固定 `font_secondary`。
  *   3. 关闭钮行为：保留点击关闭回调、原有无障碍名称、原有可用性判断（pending 时禁用）与既有 key。
  *   4. Modal 根：`.accessibilityRole(AccessibilityRoleType.DIALOG)` 且
  *      `.accessibilityText(<既有标题资源或既有本地化标题表达式>)`；保留视觉标题与标题 key。
@@ -41,6 +42,7 @@ const DIALOGS = {
     closeA11y: 'this.labels().close',
     closeClick: '.onClick(this.onCancel)',
     closeDisabled: '.enabled(!this.pending)',
+    closeIcon: 'secondary',
     rootTitle: 'this.dialogTitle()',
   },
   [DIR + 'DesktopWorkspaceRemovalDialog.ets']: {
@@ -232,7 +234,12 @@ export function judge(texts) {
         problems.push(`✗ ${name}：关闭钮背景须在 desktop_surface_hover / Color.Transparent 间随 closeHovered 切换`);
       }
       const icon = argOf(chain, 'colorFilter');
-      if (icon === null || !icon.includes('closeHovered') || !icon.includes('sys.color.font_primary')
+      if (spec.closeIcon === 'secondary') {
+        if (icon === null || !icon.includes('sys.color.font_secondary')
+          || icon.includes('sys.color.font_primary') || icon.includes('closeHovered')) {
+          problems.push(`✗ ${name}：关闭图标 colorFilter 须固定 font_secondary（hover 只换底色）`);
+        }
+      } else if (icon === null || !icon.includes('closeHovered') || !icon.includes('sys.color.font_primary')
         || !icon.includes('sys.color.font_secondary')) {
         problems.push(`✗ ${name}：关闭图标 colorFilter 须在 font_primary / font_secondary 间随 closeHovered 切换`);
       }
@@ -297,6 +304,9 @@ if (process.argv.includes('--self-test')) {
     [rename, rep(rename, '.accessibilityText(this.labels().close)', ''), /closeA11y|无障碍名称|关闭钮无障碍/],
     [rename, rep(rename, '.onClick(this.onCancel)', '.onClick(): void => {}'), /点击回调/],
     [rename, rep(rename, '.accessibilityText(this.dialogTitle())', '.accessibilityText(this.workspace ? \'a\' : \'b\')'), /DIALOG/],
+    [rename, rep(rename, ".colorFilter($r('sys.color.font_secondary'))", ".colorFilter($r('sys.color.font_primary'))"), /关闭图标 colorFilter/],
+    [rename, rep(rename, ".colorFilter($r('sys.color.font_secondary'))", ".colorFilter(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))"), /关闭图标 colorFilter/],
+    [rename, rep(rename, "this.closeHovered && !this.pending ? $r('app.color.desktop_surface_hover') : Color.Transparent", 'Color.Transparent'), /desktop_surface_hover/],
     [removal, rep(removal, "$r('app.color.desktop_surface_hover')", 'Color.Transparent'), /desktop_surface_hover/],
     [removal, rep(removal, '.enabled(!this.pending)', '.enabled(true)'), /可用性判断/],
     [removal, rep(removal, 'AccessibilityRoleType.DIALOG', 'AccessibilityRoleType.ALERT_DIALOG'), /ALERT_DIALOG/],

@@ -78,7 +78,7 @@ const MIGRATED = {
   pluginSettings: 4,
   pluginsPane: 23, // 原 22 + 详情只读原因行（PluginManagerPage.tsx:892 .reason）
   schedulePane: 2,
-  sessionArchive: 2,
+  sessionArchive: 1, // R144：错误提示改取 error_primary（原 warn_label），确认钮危险文字经共享 DesktopDialogButton dangerText
   timelinePane: 3, // 原错误行 1 + R9 层级色 error 档 1 + R9 P0 优先级 1
   timelinePriority: 1,
   voicePreparation: 3,
@@ -146,6 +146,18 @@ function judge(texts) {
   require(count(job, `$r('app.color.${SECONDARY}')`) === 1,
     `\u2717 DesktopJobOutputText 的 ${SECONDARY} 应恰有一处（次色映射）`);
   require(!job.includes(OLD), `\u2717 DesktopJobOutputText 残留 ${OLD}`);
+
+  // ---- R144：DesktopSessionArchive 错误提示取 error_primary，确认钮仍为共享 OUTLINE + dangerText ----
+  const archive = texts.sessionArchive;
+  require(!archive.includes('desktop_state_warn_label') && !archive.includes('desktop_state_warn_primary'),
+    '\u2717 DesktopSessionArchive 错误提示不得回退旧警告色（应取 desktop_state_error_primary）');
+  require(archive.includes(`$r('app.color.${NEW}')`),
+    `\u2717 DesktopSessionArchive 错误提示未取 ${NEW}`);
+  require(archive.includes("import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';"),
+    '\u2717 DesktopSessionArchive 未引入共享 DesktopDialogButton');
+  requireRegex(archive,
+    /label: \$r\('app\.string\.desktop_archive_confirm'\),\s*variant: DesktopDialogButtonVariant\.OUTLINE,[\s\S]{0,160}?dangerText: true,\s*isDisabled: this\.busy,\s*buttonKey: 'desktopArchiveConfirm'/,
+    '\u2717 DesktopSessionArchive 确认按钮须为共享 DesktopDialogButton OUTLINE + dangerText: true');
 
   // ---- DesktopNativePluginSurface：危险菜单项迁移，原生通知保持并记录 ----
   const nps = texts.nativePluginSurface;
@@ -304,6 +316,9 @@ if (process.argv.includes('--self-test')) {
     ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${OLD}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`), /残留 workspace_status_error/],
     ['replyActions', (t) => t.replace("Text(this.ratingNotice())", `// ${CAPTION}\n        Text(this.ratingNotice())`), /残留 desktop_code_caption_ink/],
     ['timelinePane', (t) => t.replace("if (this.view.error) { Text(this.view.error).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')) }", "if (this.view.error) { Text(this.view.error).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')) }"), /DesktopTimelinePane 原错误行未取/],
+    ['sessionArchive', (t) => t.replace(`$r('app.color.${NEW}')`, "$r('app.color.desktop_state_warn_label')"), /回退旧警告色/],
+    ['sessionArchive', (t) => t.replace('dangerText: true, isDisabled: this.busy, buttonKey:', 'isDisabled: this.busy, buttonKey:'), /确认按钮须为共享 DesktopDialogButton OUTLINE \+ dangerText/],
+    ['sessionArchive', (t) => t.replace(`label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.OUTLINE`, `label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.PRIMARY`), /确认按钮须为共享 DesktopDialogButton OUTLINE \+ dangerText/],
   );
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

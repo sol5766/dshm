@@ -38,6 +38,7 @@ const ALLOWED_RETAINED = new Set([
   // desktop_state_warn_primary（StateDot/ActivityStatusIcon 真源），不再属于保留白名单。
   // R11：DesktopSkillToolRow stopped 已取 desktop_state_warn_label（SkillRow.module.css:31-33），
   // DesktopJobOutputText warn-secondary 已取 desktop_state_warn_secondary，两者不再保留 sys.color.warning。
+  // R144：DesktopSessionArchive 错误提示由 warn_label 改取 desktop_state_error_primary，不再属于警告语义。
 ]);
 
 function read(rel) {
@@ -146,6 +147,22 @@ function judge(texts) {
     problems.push('\u2717 DesktopJobOutputText state-warn-secondary 应映射 desktop_state_warn_secondary');
   }
 
+  // R144：DesktopSessionArchive 错误提示从警告色改取错误主色，必须拒绝旧 warn_label / warn_primary。
+  const archive = texts[join(ETS_ROOT, 'desktop/DesktopSessionArchive.ets')] ?? '';
+  if (count(archive, "$r('app.color.desktop_state_warn_label')") !== 0) {
+    problems.push('\u2717 DesktopSessionArchive 错误提示不得回退 desktop_state_warn_label（应取 desktop_state_error_primary）');
+  }
+  if (count(archive, "$r('app.color.desktop_state_warn_primary')") !== 0) {
+    problems.push('\u2717 DesktopSessionArchive 错误提示不得取 desktop_state_warn_primary（应取 desktop_state_error_primary）');
+  }
+  if (!archive.includes(".fontColor(this.busy ? $r('sys.color.font_secondary') : $r('app.color.desktop_state_error_primary'))")) {
+    problems.push('\u2717 DesktopSessionArchive 错误提示未取 desktop_state_error_primary');
+  }
+  if (!archive.includes("label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.OUTLINE")
+    || !/\n\s*dangerText: true, isDisabled: this\.busy, buttonKey: 'desktopArchiveConfirm'/.test(archive)) {
+    problems.push('\u2717 DesktopSessionArchive 确认按钮未保持共享 Button OUTLINE + dangerText: true');
+  }
+
   const anchors = [
     ['desktop/DesktopWorkspaceSearch.ets', "if (this.marker() === 'pending') { return $r('app.color.desktop_state_warn_primary'); }", 1],
     ['desktop/DesktopTimelinePriorityControl.ets', "$r('app.color.desktop_state_warn_primary')", 1],
@@ -157,7 +174,6 @@ function judge(texts) {
     ['desktop/DesktopSchedulePane.ets', ".id('desktopScheduleLimitError').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1)", 1],
     ['desktop/DesktopConnectorAccountView.ets', "case 'unavailable': return $r('app.color.desktop_state_warn_primary');", 1],
     ['desktop/DesktopPluginSettings.ets', ".fontColor($r('app.color.desktop_state_warn_label'))", 2],
-    ['desktop/DesktopSessionArchive.ets', "$r('app.color.desktop_state_warn_label')", 1],
     ['desktop/DesktopProcessPane.ets', "if (row.questionExit?.interrupted) { return $r('app.color.desktop_state_warn_label'); }", 1],
     ['desktop/DesktopShortcutDialog.ets', ".fontColor(this.failed ? $r('app.color.desktop_state_warn_label') : $r('sys.color.font_secondary'))", 1],
     ['desktop/DesktopInteractionPane.ets', "Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.font_tertiary') :\n            $r('app.color.desktop_state_warn_primary'))", 1],
@@ -242,6 +258,9 @@ if (process.argv.includes('--self-test')) {
     [K('desktop/DesktopSubagentsControl.ets'), (t) => t.replace("if (this.task.blocked) { return $r('app.color.desktop_state_warn_primary'); }", `if (this.task.blocked) { return ${W}; }`), /blocked 圆点|DesktopSubagentsControl 团队失败点保留点/],
     [K('desktop/DesktopJobOutputText.ets'), (t) => t.replace("$r('app.color.desktop_state_warn_primary')", W), /DesktopJobOutputText state-warn-primary 应恰映射/],
     [K('desktop/DesktopJobOutputText.ets'), (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_secondary');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');"), /DesktopJobOutputText 已迁移|DesktopJobOutputText state-warn-secondary/],
+    [K('desktop/DesktopSessionArchive.ets'), (t) => t.replace("$r('app.color.desktop_state_error_primary')", "$r('app.color.desktop_state_warn_label')"), /DesktopSessionArchive.*desktop_state_warn_label|DesktopSessionArchive 错误提示/],
+    [K('desktop/DesktopSessionArchive.ets'), (t) => t.replace("$r('app.color.desktop_state_error_primary')", "$r('app.color.desktop_state_warn_primary')"), /DesktopSessionArchive.*desktop_state_warn_primary/],
+    [K('desktop/DesktopSessionArchive.ets'), (t) => t.replace("dangerText: true, isDisabled: this.busy, buttonKey: 'desktopArchiveConfirm'", "isDisabled: this.busy, buttonKey: 'desktopArchiveConfirm'"), /DesktopSessionArchive 确认按钮/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

@@ -711,7 +711,7 @@ const DATA = {
       "line": 3884,
       "anchor": ".key('desktopPluginCatalogUpdate-' + row.id)",
       "radius": [
-        "chain:Radius.M"
+        "chain:Radius.S"
       ],
       "text": "R35-2 补半径：插件目录更新钮（原 R34-3 预存豁免转原半径锁）"
     },

@@ -583,3 +583,10 @@
 - 侧栏搜索横向内缩 4vp，列表右侧补偿 5vp，筛选会话菜单 16 圆角、30 高。
 - `dist/acceptance/20261220-r143/perf.log` 离线无关子树样本布局读取 46 降到 0，非帧率，稳定快照仍测量。`composer.log` 中未修改 dsh-continue-button 及 dsh-editable-send 各 1.0.0 与真实输入适配代码、代理方法在合成会话联测共 38 项通过。
 - 三产品 debug 和插件面自检通过。未装机，未测真实发送、WebView/IME、系统菜单实际行高，172/174 不变，跳过旋转和 PC 发布 Profile。
+
+## R144 分组工具行裁剪与会话弹窗（2026-12-20）
+
+- 过程组内层400vp滚动与外层正文视口合并裁剪，原始几何保持。Web clip-path与原生触摸、鼠标命中同步扣除上下裁剪，完全移出即收回，卸载和切会话清理。
+- 归档确认中英文恢复指引、活动列表单复数、按钮和错误色，重命名输入框与关闭hover。
+- dist/acceptance/20261220-r144/ 下 archive.log 73项、process.log、regions.log、seat.log离线回放通过，三产品debug和容器同步通过。
+- 真机只读核对：当前正式、Beta和startupqa主包均只声明tablet，hostruntime为共享模块。本轮未装机，未在真机滚动或归档真实会话，未验证ArkWeb点位。172/174不变，跳过旋转和PC发布Profile。

@@ -4,7 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { KeyCode } from '@kit.InputKit';
 import { url, util } from '@kit.ArkTS';
 import { emitter } from '@kit.BasicServicesKit';
-import { getArray, getBoolean, getNumber, getRecord, getString, isRecord, isStringArray, toStringArray, parseJson } from 'connection';
+import { getArray, getBoolean, getField, getNumber, getRecord, getString, isRecord, isStringArray, toStringArray, parseJson } from 'connection';
 import { INPUT_OVERLAY_PROXY_METHODS } from 'dshcompat';
 import type { InputOverlayProxy } from 'dshcompat';
 import { HostStore, installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
@@ -772,6 +772,9 @@ export interface DesktopNativeNodeSeatRect {
   seq?: number;
   maxWidth?: number;
   measureOnly?: boolean;
+  /** 行内滚动裁剪：相对完整 seat 顶/底裁掉的非负 vp 像素（仅 9:tool-call / 7:command）。 */
+  clipTop?: number;
+  clipBottom?: number;
 }
 
 export interface DesktopNativeBeforeSize {
@@ -1767,6 +1770,28 @@ export function parseDesktopNativeNodeGeometry(text: string, sessionId: string,
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) { continue; }
     if (Math.abs(x) > 32768 || Math.abs(y) > 32768) { continue; }
     if (!(width > 0) || !(height > 0) || width > 32768 || height > 32768) { continue; }
+    const rawClipTop: Object | undefined = getField(row, 'clipTop');
+    const rawClipBottom: Object | undefined = getField(row, 'clipBottom');
+    const hasClip: boolean = rawClipTop !== undefined || rawClipBottom !== undefined;
+    const clipAllowed: boolean = key.startsWith('9:tool-call') || key.startsWith('7:command');
+    if (hasClip && !clipAllowed) { continue; }
+    let clipTop: number = 0;
+    let clipBottom: number = 0;
+    let clipSum: number = 0;
+    if (hasClip) {
+      if (rawClipTop !== undefined) {
+        const parsedTop: number = getNumber(row, 'clipTop') ?? Number.NaN;
+        if (!Number.isFinite(parsedTop) || parsedTop < 0) { continue; }
+        clipTop = parsedTop;
+      }
+      if (rawClipBottom !== undefined) {
+        const parsedBottom: number = getNumber(row, 'clipBottom') ?? Number.NaN;
+        if (!Number.isFinite(parsedBottom) || parsedBottom < 0) { continue; }
+        clipBottom = parsedBottom;
+      }
+      clipSum = clipTop + clipBottom;
+      if (!Number.isFinite(clipSum) || clipSum >= height) { continue; }
+    }
     if (key.startsWith('13:input-message')) {
       const turn = getNumber(row, 'turn') ?? -1;
       const seq = getNumber(row, 'seq') ?? -1;
@@ -1778,6 +1803,9 @@ export function parseDesktopNativeNodeGeometry(text: string, sessionId: string,
         (measure && (width !== maxWidth || height !== 1))) { continue; }
       rects.push({ key: key, x: x, y: y, width: width, height: height, turn: turn, seq: seq,
         maxWidth: maxWidth, measureOnly: measure });
+    } else if (clipSum > 0) {
+      rects.push({ key: key, x: x, y: y, width: width, height: height,
+        clipTop: clipTop, clipBottom: clipBottom });
     } else {
       rects.push({ key: key, x: x, y: y, width: width, height: height });
     }
@@ -4326,7 +4354,9 @@ export struct DesktopNativePluginSurface {
       const old: DesktopNativeNodeSeatRect = this.nodeHitRects[i];
       const next: DesktopNativeNodeSeatRect = hits[i];
       same = next.key === old.key && next.x === old.x && next.y === old.y &&
-        next.width === old.width && next.height === old.height;
+        next.width === old.width && next.height === old.height &&
+        (next.clipTop ?? 0) === (old.clipTop ?? 0) &&
+        (next.clipBottom ?? 0) === (old.clipBottom ?? 0);
     }
     // 相同命中也要确认父层仍已让位。布局更新或被拒的旧回执可能只清掉了父层。
     if (same && (!settled || !this.nodeProjectionPending) &&
@@ -10271,6 +10301,26 @@ export struct DesktopNativePluginSurface {
     return this.bodyReady && this.nodeHitRects.length > 0 ? HitTestMode.Transparent : HitTestMode.None;
   }
 
+  /** 节点命中矩形：先按行内裁剪扣掉顶/底再取整；非法几何或裁剪归零面积避免错点。 */
+  private clippedNodeHitRect(rect: DesktopNativeNodeSeatRect): Rectangle {
+    if (!Number.isFinite(rect.x) || !Number.isFinite(rect.y) ||
+      !Number.isFinite(rect.width) || !Number.isFinite(rect.height) ||
+      rect.width <= 0 || rect.height <= 0) {
+      return { x: 0, y: 0, width: 0, height: 0 };
+    }
+    const clipTop: number = rect.clipTop === undefined ? 0 : rect.clipTop;
+    const clipBottom: number = rect.clipBottom === undefined ? 0 : rect.clipBottom;
+    if (!Number.isFinite(clipTop) || !Number.isFinite(clipBottom) ||
+      clipTop < 0 || clipBottom < 0 || clipTop + clipBottom >= rect.height) {
+      return { x: 0, y: 0, width: 0, height: 0 };
+    }
+    return {
+      x: Math.round(rect.x), y: Math.round(rect.y + clipTop),
+      width: Math.max(0, Math.round(rect.width)),
+      height: Math.max(0, Math.round(rect.height - clipTop - clipBottom))
+    };
+  }
+
   private overlayResponseRegion(): Rectangle | Rectangle[] {
     if (this.shellBarMode() || this.mode === 'shell-slots') {
       if (this.shellBarPaused || !this.bodyReady || this.shellControls.length === 0) {
@@ -10286,10 +10336,8 @@ export struct DesktopNativePluginSurface {
       if (this.nodeHitRects.length === 0) {
         return { x: 0, y: 0, width: 0, height: 0 };
       }
-      return this.nodeHitRects.map((rect: DesktopNativeNodeSeatRect): Rectangle => ({
-        x: Math.round(rect.x), y: Math.round(rect.y),
-        width: Math.round(rect.width), height: Math.round(rect.height)
-      }));
+      return this.nodeHitRects.map((rect: DesktopNativeNodeSeatRect): Rectangle =>
+        this.clippedNodeHitRect(rect));
     }
     if (this.sidebarFooterMode()) {
       // 宿主页按整窗宽布局（宽档），但只有侧栏这一条属于页脚投影：其余区域一律不接命中。

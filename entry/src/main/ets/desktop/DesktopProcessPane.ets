@@ -38,6 +38,16 @@ interface DesktopProcessStepPresentation {
   status: string;
 }
 
+/** 分组内层 400vp Scroll 裁剪缓存：原始几何保持不变，clipTop/clipBottom 为相对整行的裁掉量。 */
+interface DesktopProcessStepClip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  contentTop: number;
+  contentReady: boolean;
+}
+
 const DESKTOP_PROCESS_BODY_MAX_HEIGHT: number = 400;
 const DESKTOP_PROCESS_LIVE_DETAIL_MAX_CHARS: number = 160;
 /** process-activity.ts:28-31 `LIVE_TOOL_DETAIL_KEYS` 顺序。 */
@@ -197,8 +207,8 @@ function desktopProcessActivity(name: string): string {
 export struct DesktopProcessPane {
   @Prop contentMaxWidth: number = 712;
   @Prop @Watch('syncGroupShimmer') group: DesktopProcessGroup | undefined = undefined;
-  @Prop expanded: boolean = false;
-  @Prop grouped: boolean = true;
+  @Prop @Watch('onExpandedChange') expanded: boolean = false;
+  @Prop @Watch('onGroupedChange') grouped: boolean = true;
   @Prop liveProcessDetail: boolean = false;
   @Prop localOnly: boolean = false;
   @Prop inspected: string = '';
@@ -220,9 +230,13 @@ export struct DesktopProcessPane {
   /**
    * 步骤级几何透传（wave7）：每个**具体 tool call** 的根节点用 `onAreaChange` 上报屏幕矩形，
    * 宿主据此在正文原位通道里只定位这一条 tool seat。折叠 / 卸载时回调零尺寸把该条收回。
+   * 分组成员展开时附带内层 400vp Scroll 的 clipTop/clipBottom（相对整行裁掉的非负 vp 像素），
+   * 无裁剪省略或传 0；完全移出视口按零尺寸撤销。
    */
-  onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number) => void =
-    (_callId: string, _x: number, _y: number, _width: number, _height: number): void => {};
+  onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number,
+    clipTop?: number, clipBottom?: number) => void =
+    (_callId: string, _x: number, _y: number, _width: number, _height: number,
+      _clipTop?: number, _clipBottom?: number): void => {};
   onFile: (path: string, name: string) => void = (_path: string, _name: string): void => {};
   onOpenQuestion: (id: string) => boolean = (_id: string): boolean => false;
   private stepPresentations: WeakMap<DesktopToolStep, DesktopProcessStepPresentation> =
@@ -244,16 +258,54 @@ export struct DesktopProcessPane {
   private shimmerCacheInk: number = -1;
   private shimmerCacheDark: boolean = false;
   private shimmerCacheStyle?: ShaderStyle = undefined;
+  private bodyScroller: Scroller = new Scroller();
+  private clipRows: Map<string, DesktopProcessStepClip> = new Map<string, DesktopProcessStepClip>();
+  private clipViewportValid: boolean = false;
+  private clipViewportTop: number = 0;
+  private clipViewportHeight: number = 0;
+  private clipOffset: number = 0;
+  private clipGroupId: string = '';
 
   aboutToAppear(): void {
     this.shimmerMounted = true;
+    this.clipGroupId = this.group?.id ?? '';
     this.refreshShimmerAppearance();
   }
 
   aboutToDisappear(): void {
+    this.releaseStepClips();
     this.shimmerMounted = false;
     this.shimmerVisible = false;
     this.stopGroupShimmer();
+  }
+
+  private onExpandedChange(): void {
+    this.releaseStepClips();
+  }
+
+  private onGroupedChange(): void {
+    this.releaseStepClips();
+  }
+
+  private ensureClipGroup(): void {
+    const groupId: string = this.group?.id ?? '';
+    if (this.clipGroupId !== groupId) {
+      this.clipGroupId = groupId;
+      this.releaseStepClips();
+    }
+  }
+
+  private releaseStepClips(): void {
+    if (this.clipRows.size > 0) {
+      this.clipRows.forEach((_clip: DesktopProcessStepClip, callId: string): void => {
+        this.onStepAreaChange(callId, 0, 0, 0, 0);
+      });
+      this.clipRows.clear();
+    }
+    this.clipViewportValid = false;
+    this.clipViewportTop = 0;
+    this.clipViewportHeight = 0;
+    this.clipOffset = 0;
   }
 
   onWillApplyTheme(_theme: Theme): void {
@@ -301,6 +353,7 @@ export struct DesktopProcessPane {
   }
 
   private syncGroupShimmer(): void {
+    this.ensureClipGroup();
     if (!this.shimmerMounted || !this.shimmerVisible || !this.groupShimmerActive()) {
       this.stopGroupShimmer();
       return;
@@ -943,6 +996,142 @@ export struct DesktopProcessPane {
     return Number.isFinite(natural) && natural > 0 ? natural : 0;
   }
 
+  private invalidateClipViewport(): void {
+    this.clipViewportValid = false;
+    this.clipViewportTop = 0;
+    this.clipViewportHeight = 0;
+    this.clipOffset = 0;
+    this.clipRows.forEach((clip: DesktopProcessStepClip, callId: string): void => {
+      clip.contentReady = false;
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+    });
+  }
+
+  private reportStepArea(callId: string, x: number, y: number, width: number, height: number): void {
+    const valid = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(width) && Number.isFinite(height) &&
+      width > 0 && height > 0;
+    if (!this.grouped) {
+      this.clipRows.delete(callId);
+      if (valid) {
+        this.onStepAreaChange(callId, x, y, width, height);
+      } else {
+        this.onStepAreaChange(callId, 0, 0, 0, 0);
+      }
+      return;
+    }
+    // 分组折叠态绝不发布非零矩形；旧命中立即收回。
+    if (!this.expanded) {
+      this.clipRows.delete(callId);
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+      return;
+    }
+    if (!valid) {
+      this.clipRows.delete(callId);
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+      return;
+    }
+    let clip: DesktopProcessStepClip | undefined = this.clipRows.get(callId);
+    if (clip === undefined) {
+      const created: DesktopProcessStepClip = { x: x, y: y, width: width, height: height, contentTop: 0, contentReady: false };
+      this.clipRows.set(callId, created);
+      clip = created;
+    } else {
+      clip.x = x;
+      clip.y = y;
+      clip.width = width;
+      clip.height = height;
+    }
+    if (!this.clipViewportValid) {
+      // 展开首帧视口尚未量到：撤销旧命中，先记原始几何，等视口恢复后重算。
+      clip.contentReady = false;
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+      return;
+    }
+    // onDidScroll 可能晚于 onAreaChange：直接用滚动容器的当前 offset，避免双扣。
+    const currentOffset: number = this.bodyScroller.currentOffset().yOffset;
+    if (!Number.isFinite(currentOffset)) {
+      this.clipRows.delete(callId);
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+      this.invalidateClipViewport();
+      return;
+    }
+    this.clipOffset = currentOffset;
+    clip.contentTop = y - this.clipViewportTop + currentOffset;
+    clip.contentReady = true;
+    this.publishStepClip(callId, clip);
+  }
+
+  private measureScrollViewport(area: Area): void {
+    const width = Number(area.width);
+    const height = Number(area.height);
+    const top = Number(area.globalPosition.y);
+    const offset: number = this.bodyScroller.currentOffset().yOffset;
+    if (!this.grouped || !this.expanded || !Number.isFinite(width) || !Number.isFinite(height) ||
+      !Number.isFinite(top) || !Number.isFinite(offset) || !(width > 0) || !(height > 0)) {
+      this.invalidateClipViewport();
+      return;
+    }
+    this.clipViewportTop = top;
+    this.clipViewportHeight = height;
+    this.clipViewportValid = true;
+    this.clipOffset = offset;
+    this.clipRows.forEach((clip: DesktopProcessStepClip, callId: string): void => {
+      if (!clip.contentReady) {
+        clip.contentTop = clip.y - this.clipViewportTop + this.clipOffset;
+        clip.contentReady = true;
+      }
+      this.publishStepClip(callId, clip);
+    });
+  }
+
+  private onBodyScroll(): void {
+    if (!this.grouped || !this.expanded) { return; }
+    const offset: number = this.bodyScroller.currentOffset().yOffset;
+    if (!Number.isFinite(offset)) {
+      this.invalidateClipViewport();
+      return;
+    }
+    this.clipOffset = offset;
+    if (!this.clipViewportValid) { return; }
+    this.clipRows.forEach((clip: DesktopProcessStepClip, callId: string): void => {
+      if (clip.contentReady) { this.publishStepClip(callId, clip); }
+    });
+  }
+
+  private publishStepClip(callId: string, clip: DesktopProcessStepClip): void {
+    // 折叠态/视口失效/尺寸非有限时绝不重新发布非零尺寸。
+    if (!this.grouped || !this.expanded || !this.clipViewportValid) {
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+      return;
+    }
+    const rowStart = clip.contentTop;
+    const rowEnd = rowStart + clip.height;
+    const viewStart = this.clipOffset;
+    const viewEnd = viewStart + this.clipViewportHeight;
+    const globalTop = this.clipViewportTop + rowStart - viewStart;
+    if (!Number.isFinite(clip.x) || !Number.isFinite(clip.y) || !Number.isFinite(clip.width) ||
+      !Number.isFinite(clip.height) || !Number.isFinite(rowStart) || !Number.isFinite(rowEnd) ||
+      !Number.isFinite(viewStart) || !Number.isFinite(viewEnd) || !Number.isFinite(globalTop) ||
+      !(clip.width > 0) || !(clip.height > 0) || !(this.clipViewportHeight > 0)) {
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+      return;
+    }
+    const visibleStart = Math.max(rowStart, viewStart);
+    const visibleEnd = Math.min(rowEnd, viewEnd);
+    if (visibleEnd <= visibleStart) {
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+      return;
+    }
+    const clipTop = visibleStart - rowStart;
+    const clipBottom = rowEnd - visibleEnd;
+    if (!Number.isFinite(clipTop) || !Number.isFinite(clipBottom)) {
+      this.onStepAreaChange(callId, 0, 0, 0, 0);
+      return;
+    }
+    // 当前全局原始顶（不减 clipTop），宽高保持原始测量值，只通过 clipTop/clipBottom 裁剪。
+    this.onStepAreaChange(callId, clip.x, globalTop, clip.width, clip.height, clipTop, clipBottom);
+  }
+
   @Builder
   private Step(row: DesktopToolStep) {
     // 外层只负责层级缩进，投影从实际内容左缘开始，嵌套工具也不占用缩进区。
@@ -975,10 +1164,13 @@ export struct DesktopProcessPane {
     .accessibilityLevel(this.stepProjected(row) ? 'no-hide-descendants' : 'auto')
     // 行被复用 / 折叠 / 卸载时 `.onDisAppear` 带零尺寸，让宿主把该调用的旧矩形收回。
     .onAreaChange((_oldArea: Area, area: Area): void => {
-      this.onStepAreaChange(row.id, Number(area.globalPosition.x), Number(area.globalPosition.y),
+      this.reportStepArea(row.id, Number(area.globalPosition.x), Number(area.globalPosition.y),
         Number(area.width), Number(area.height));
     })
-    .onDisAppear((): void => { this.onStepAreaChange(row.id, 0, 0, 0, 0); })
+    .onDisAppear((): void => {
+      this.clipRows.delete(row.id);
+      this.onStepAreaChange(row.id, 0, 0, 0, 0);
+    })
   }
 
   @Builder
@@ -1158,11 +1350,17 @@ export struct DesktopProcessPane {
       if (this.expanded || !this.grouped) {
         // ChatGroupSeat.module.css:102-107：分组态组体 max-height 400 + 纵向滚动，展开态(flat)不限高。
         if (this.grouped) {
-          Scroll() {
+          Scroll(this.bodyScroller) {
             this.GroupSteps()
           }.key('desktopProcessGroupBody-' + (this.group?.id ?? ''))
             .width('100%').constraintSize({ maxHeight: DESKTOP_PROCESS_BODY_MAX_HEIGHT })
             .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).align(Alignment.TopStart).fadingEdge(true)
+            .onAreaChange((_previous: Area, current: Area): void => {
+              this.measureScrollViewport(current);
+            })
+            .onDidScroll((_xOffset: number, _yOffset: number, _state: ScrollState): void => {
+              this.onBodyScroll();
+            })
         } else {
           this.GroupSteps()
         }

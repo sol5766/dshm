@@ -359,6 +359,9 @@ interface DesktopNodeLaneRect {
   measureOnly?: boolean;
   ownerHeight?: number;
   confirmed?: boolean;
+  /** 内层过程组滚动裁剪：相对完整行顶/底要裁掉的非负 vp 像素（不含外层滚动）。 */
+  clipTop?: number;
+  clipBottom?: number;
 }
 
 export interface DesktopComposerSkinLaceProps {
@@ -2958,6 +2961,7 @@ export struct DesktopConversationPane {
     this.transcriptLiveCells = nextLiveCells;
     this.transcriptLiveRows = nextLiveRows;
     this.transcriptList.replace(cells, resetList);
+    this.reconcileCommandNodeRects(cells);
     if (stableRowUpdated) { this.transcriptRowRevision = (this.transcriptRowRevision || 0) + 1; }
     this.transcriptEmpty = cells.length === 0;
     this.historyRowVisible = this.historyRowOffset() > 0;
@@ -6219,8 +6223,9 @@ export struct DesktopConversationPane {
           this.inspectedTool = this.inspectedTool === id ? '' : id;
         },
         // 工具族按**具体 tool call** 的步骤级 onAreaChange 记录矩形（折叠 / 展开 / 复用都收敛到这里）。
-        onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number): void => {
-          this.recordNodeLaneStepRect(callId, x, y, width, height);
+        onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number,
+          clipTop?: number, clipBottom?: number): void => {
+          this.recordNodeLaneStepRect(callId, x, y, width, height, clipTop, clipBottom);
         } })
     }
   }
@@ -8001,9 +8006,14 @@ export struct DesktopConversationPane {
           }
           const nextWide = this.transcriptWidth > 900;
           const nextHeight = Number(area.height);
-          const outlineChanged = nextWide !== this.outlineWide || nextHeight !== this.outlineHeight;
+          const heightChanged = nextHeight !== this.outlineHeight;
+          const outlineChanged = nextWide !== this.outlineWide || heightChanged;
           this.outlineWide = nextWide;
           this.outlineHeight = nextHeight;
+          // 外侧可见区变化会改变 node-lane 座位的合并裁剪；重新发布会触发投影刷新。
+          if (heightChanged && (this.nodeCommandEnabled || this.nodeToolEnabled) && this.nodeSeatRects.size > 0) {
+            this.queueNodeLanePublish();
+          }
           // 同尺寸反复回调（焦点/子布局抖动）不重算大纲；宽度 / 高度或宽档真变了才刷新。
           if (widthChanged || outlineChanged) { this.refreshTurnOutline(); }
         })
@@ -8564,6 +8574,7 @@ export struct DesktopConversationPane {
     // 若本次布局的即时回执已先于观察者到达，不能再把同一版的让位清掉。
     if (this.nodeGeometryJson.length > 0 && this.projectedNodeGeometry === this.nodeGeometryJson) { return; }
     this.projectedNodeGeometry = '';
+    this.projectedRegionsCache = undefined;
     if (this.projectedNodeKeys.length > 0) { this.projectedNodeKeys = []; }
     if (this.nodeGeometryJson.length === 0 && this.projectedNodeHeights.size > 0) {
       this.projectedNodeHeights = new Map<string, number>();
@@ -8601,6 +8612,7 @@ export struct DesktopConversationPane {
     if (accepted.length !== this.projectedNodeKeys.length ||
       !accepted.every((key: string, i: number): boolean => key === this.projectedNodeKeys[i])) {
       this.projectedNodeKeys = accepted;
+      this.projectedRegionsCache = undefined;
     }
     if (settled && (measured.size !== this.projectedNodeHeights.size ||
       accepted.some((key: string): boolean => measured.get(key) !== this.projectedNodeHeights.get(key)))) {
@@ -8633,9 +8645,18 @@ export struct DesktopConversationPane {
       const rect: DesktopNodeLaneRect | undefined = this.nodeSeatRects.get(key);
       if (rect === undefined) { continue; }
       const x: number = Math.round(rect.x);
-      const y: number = Math.round(rect.y);
+      let y: number = Math.round(rect.y);
       const width: number = Math.round(rect.width);
-      const height: number = Math.round(rect.height);
+      let height: number = Math.round(rect.height);
+      if (key.startsWith('7:command') || key.startsWith('9:tool-call')) {
+        const clipTop: number = this.nodeLaneClipTop(rect);
+        const clipBottom: number = this.nodeLaneClipBottom(rect);
+        const visibleHeight: number = rect.height - clipTop - clipBottom;
+        if (!(visibleHeight > 0)) { continue; }
+        y = Math.round(rect.y + clipTop);
+        height = Math.round(visibleHeight);
+        if (!(height > 0)) { continue; }
+      }
       if (next === undefined && (cached === undefined || count >= cached.length ||
         cached[count].x !== x || cached[count].y !== y ||
         cached[count].width !== width || cached[count].height !== height)) {
@@ -8664,6 +8685,15 @@ export struct DesktopConversationPane {
     return this.projectedNodeKeys.includes(this.chatNodeKey('command', id));
   }
 
+  /** 切会话 / 撤通道时连同投影回执与响应区域缓存一起作废，避免旧会话残留。 */
+  private clearNodeProjectionState(): void {
+    this.projectedNodeGeometry = '';
+    this.projectedRegionsCache = undefined;
+    if (this.projectedNodeKeys.length > 0) { this.projectedNodeKeys = []; }
+    if (this.projectedNodeHeights.size > 0) { this.projectedNodeHeights = new Map<string, number>(); }
+    if (this.publishedNodeLayout.length > 0) { this.publishedNodeLayout = []; }
+  }
+
   private resetNodeLaneSlots(): void {
     this.nodePublishPending = false;
     if (this.beforeMotionTimer >= 0) { clearTimeout(this.beforeMotionTimer); this.beforeMotionTimer = -1; }
@@ -8673,6 +8703,7 @@ export struct DesktopConversationPane {
     this.nodeDormantShift = 0;
     if (this.nodeBeforeSizes.size > 0) { this.nodeBeforeSizes.clear(); }
     if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
+    this.clearNodeProjectionState();
   }
 
   private onNodeLaneSlots(session: string, names: string[]): void {
@@ -8716,6 +8747,7 @@ export struct DesktopConversationPane {
     this.nodeSeatTrimTick = 0;
     this.nodeSeatSession = '';
     if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
+    this.clearNodeProjectionState();
   }
 
   /**
@@ -8738,7 +8770,7 @@ export struct DesktopConversationPane {
     if (cell.row.item?.command === undefined && cell.row.item?.process === undefined) { return; }
     if (!this.nodePaneMeasured || this.showTrajectory) { return; }
     if (this.nodeSeatSession !== this.sessionId) {
-      this.nodeSeatRects.clear();
+      this.clearNodeLaneRects();
       this.nodeSeatSession = this.sessionId;
     }
     const command: DesktopCommandRecord | undefined = cell.row.item?.command;
@@ -8755,17 +8787,48 @@ export struct DesktopConversationPane {
   }
 
   /**
+   * LazyForEach 命令行的卸载 / 重排回收：行被替换或移除时不会再保证派发零尺寸
+   * onAreaChange。此处以当前 cells 的命令 key 集合做差量清理：仍在表里的同 key
+   * 绝不误删，非当前会话或旧会话数据一律跳过。
+   */
+  private reconcileCommandNodeRects(cells: DesktopTranscriptListItem[]): void {
+    if (this.nodeSeatRects.size === 0 || this.nodeSeatSession.length === 0 ||
+      this.nodeSeatSession !== this.sessionId) { return; }
+    let hasCommand: boolean = false;
+    this.nodeSeatRects.forEach((_rect: DesktopNodeLaneRect, key: string): void => {
+      if (key.startsWith('7:command')) { hasCommand = true; }
+    });
+    if (!hasCommand) { return; }
+    const active: Set<string> = new Set<string>();
+    for (let i = 0; i < cells.length; i++) {
+      const command: DesktopCommandRecord | undefined = cells[i].row.item?.command;
+      if (command !== undefined && command.id.length > 0) {
+        active.add(this.chatNodeKey('command', command.id));
+      }
+    }
+    let removed: boolean = false;
+    this.nodeSeatRects.forEach((_rect: DesktopNodeLaneRect, key: string): void => {
+      if (key.startsWith('7:command') && !active.has(key)) {
+        this.nodeSeatRects.delete(key);
+        removed = true;
+      }
+    });
+    if (removed) { this.queueNodeLanePublish(); }
+  }
+
+  /**
    * 步骤级矩形：`DesktopProcessPane` 的 `desktopProcessStep-<callId>` 用 `onAreaChange` 透传。
    * 每个具体 tool call 独立一条；折叠时步骤卸载，回调带零尺寸把这条收回。
    */
   private recordNodeLaneStepRect(callId: string, globalX: number, globalY: number,
-    width: number, height: number): void {
+    width: number, height: number, clipTop?: number, clipBottom?: number): void {
     if (callId.length === 0 || !this.nodePaneMeasured || this.showTrajectory) { return; }
     if (this.nodeSeatSession !== this.sessionId) {
-      this.nodeSeatRects.clear();
+      this.clearNodeLaneRects();
       this.nodeSeatSession = this.sessionId;
     }
-    this.writeNodeLaneRect(this.chatNodeKey('tool-call', callId), globalX, globalY, width, height);
+    this.writeNodeLaneRect(this.chatNodeKey('tool-call', callId), globalX, globalY, width, height,
+      clipTop, clipBottom);
   }
 
   private clearStepNodeRects(steps: DesktopToolStep[]): void {
@@ -8786,17 +8849,41 @@ export struct DesktopConversationPane {
     });
   }
 
+  /** 内层裁剪值：非负、有限、取整；缺失/非法按 0。 */
+  private nodeLaneClipValue(value: number | undefined): number {
+    if (value === undefined || !Number.isFinite(value) || value <= 0) { return 0; }
+    return Math.round(value);
+  }
+
+  /** 有效顶部裁剪 = 内层裁剪与外层正文可见区 [0, outlineHeight] 的裁剪取最大。 */
+  private nodeLaneClipTop(rect: DesktopNodeLaneRect): number {
+    const inner: number = this.nodeLaneClipValue(rect.clipTop);
+    const outer: number = rect.y < 0 ? -rect.y : 0;
+    return Math.max(inner, outer);
+  }
+
+  /** 有效底部裁剪 = 内层裁剪与外层正文可见区 [0, outlineHeight] 的裁剪取最大。 */
+  private nodeLaneClipBottom(rect: DesktopNodeLaneRect): number {
+    const inner: number = this.nodeLaneClipValue(rect.clipBottom);
+    const limit: number = this.outlineHeight;
+    const bottom: number = rect.y + rect.height;
+    const outer: number = limit > 0 && bottom > limit ? bottom - limit : 0;
+    return Math.max(inner, outer);
+  }
+
   /**
    * 把一条实测矩形换算到承载正文的 Stack 并写入表：非正尺寸 / 完全出屏的条目直接删除
-   * （滚动出屏、行复用、分组折叠共用这条回收路径）；同一 key 几何未变则不重发载荷。
+   * （滚动出屏、行复用、分组折叠共用这条回收路径）；同一 key 几何与内层裁剪未变则不重发载荷。
    */
   private writeNodeLaneRect(key: string, globalX: number, globalY: number,
-    width: number, height: number): void {
+    width: number, height: number, clipTop?: number, clipBottom?: number): void {
     if (key.length === 0) { return; }
     const x: number = Math.round(globalX - this.nodePaneX);
     const y: number = Math.round(globalY - this.nodePaneY);
     const w: number = Math.round(width);
     const h: number = Math.round(height);
+    const innerClipTop: number = this.nodeLaneClipValue(clipTop);
+    const innerClipBottom: number = this.nodeLaneClipValue(clipBottom);
     // `outlineHeight` 尚未量到（0）时不做下界判断，否则首个布局拍会把所有行都当成出屏。
     if (!(w > 0) || !(h > 0) || y + h <= 0 || (this.outlineHeight > 0 && y >= this.outlineHeight) ||
       x + w <= 0 || w > 16384) {
@@ -8811,7 +8898,8 @@ export struct DesktopConversationPane {
     const storedY = y + dormant;
     const previous: DesktopNodeLaneRect | undefined = this.nodeSeatRects.get(key);
     if (previous !== undefined && previous.x === x && previous.y === storedY &&
-      previous.width === w && previous.height === h) {
+      previous.width === w && previous.height === h &&
+      (previous.clipTop ?? 0) === innerClipTop && (previous.clipBottom ?? 0) === innerClipBottom) {
       return;
     }
     if (previous !== undefined) {
@@ -8819,8 +8907,11 @@ export struct DesktopConversationPane {
       previous.y = storedY;
       previous.width = w;
       previous.height = h;
+      previous.clipTop = innerClipTop;
+      previous.clipBottom = innerClipBottom;
     } else {
-      this.nodeSeatRects.set(key, { key: key, x: x, y: storedY, width: w, height: h });
+      this.nodeSeatRects.set(key, { key: key, x: x, y: storedY, width: w, height: h,
+        clipTop: innerClipTop, clipBottom: innerClipBottom });
     }
     if (!this.nodeCommandEnabled && !this.nodeToolEnabled) {
       // 休眠期（三槽全关）惰性裁剪：写入累计到表规模/次数阈值才按已累计位移还原当前 y 并删除明显出屏条目，
@@ -8931,7 +9022,16 @@ export struct DesktopConversationPane {
       }
       if (!(command && rect.key.startsWith('7:command')) &&
         !(tool && rect.key.startsWith('9:tool-call'))) { return; }
-      rows.push({ key: rect.key, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+      const clipTop: number = this.nodeLaneClipTop(rect);
+      const clipBottom: number = this.nodeLaneClipBottom(rect);
+      if (!(rect.height - clipTop - clipBottom > 0)) { return; }
+      const row: DesktopNodeLaneRect = { key: rect.key, x: rect.x, y: rect.y,
+        width: rect.width, height: rect.height };
+      if (clipTop > 0 || clipBottom > 0) {
+        row.clipTop = clipTop;
+        row.clipBottom = clipBottom;
+      }
+      rows.push(row);
     });
     // 对比独立副本，不能把会被滚动原地平移的矩形引用当成上一版布局。
     if (this.nodeGeometryJson.length > 0 && rows.length === this.publishedNodeLayout.length &&
@@ -8941,7 +9041,8 @@ export struct DesktopConversationPane {
         // position stays valid until the owner, available width or placement changes.
         return row.key === old.key && (row.measureOnly === true || (row.x === old.x && row.y === old.y)) &&
           row.width === old.width && row.height === old.height && row.turn === old.turn && row.seq === old.seq &&
-          row.maxWidth === old.maxWidth && row.measureOnly === old.measureOnly;
+          row.maxWidth === old.maxWidth && row.measureOnly === old.measureOnly &&
+          row.clipTop === old.clipTop && row.clipBottom === old.clipBottom;
       })) { return; }
     this.publishedNodeLayout = rows;
     this.nodeLayoutRevision = (this.nodeLayoutRevision || 0) + 1;

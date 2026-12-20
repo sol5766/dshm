@@ -110,6 +110,12 @@ export struct DesktopRenameDialog {
     if (this.ready()) { this.onConfirm(this.draft.trim()); }
   }
 
+  /** WebUI `.renameInput`：静止 label-primary（亮 #0F1115 / 暗 #F9FAFB），禁用 label-dimmed（亮 #E1E5EE / 暗 #43454A）。 */
+  private inputTextColor(): ResourceColor {
+    if (!this.pending) { return $r('app.color.desktop_surface_label_primary'); }
+    return $r('app.color.desktop_rename_input_dimmed');
+  }
+
   // 输入框聚焦时 Escape 可能被输入法吞掉，因此 onKeyPreIme 与根节点共用同一关闭入口。
   private dialogEscape(event: KeyEvent): boolean {
     if (this.composing) { return false; }
@@ -137,7 +143,7 @@ export struct DesktopRenameDialog {
           .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            .colorFilter(this.closeHovered && !this.pending ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter($r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.pending)
           .backgroundColor(this.closeHovered && !this.pending ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -150,6 +156,8 @@ export struct DesktopRenameDialog {
         TextInput({ text: this.draft, controller: this.controller })
           .key('desktopWorkspaceRenameInput').defaultFocus(true).enabled(!this.pending)
           .height(44).fontSize(Fs.SECONDARY)
+          .lineHeight(22) // token-exempt: WebUI WorkspaceBrowser.module.css `.renameInput` line-height: 22px
+          .fontWeight(FontWeight.Regular).fontColor(this.inputTextColor())
           .padding({ left: 14, right: 14, top: 7, bottom: 7 })
           .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4'), radius: 16 })
           .accessibilityText(this.nameField()).accessibilityDescription(this.inputDescription()).enterKeyType(EnterKeyType.Done)

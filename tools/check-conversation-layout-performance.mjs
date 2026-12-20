@@ -29,7 +29,8 @@ const methods = [
   'beforeExtent', 'recordBeforeArea', 'releaseBeforeArea', 'acceptNodeBeforeSizes', 'userSlotLayoutId', 'queueBeforeMotion',
   'isNodeProjectionCurrent', 'acceptNodeProjection', 'resetNodeProjection', 'projectedNodeRegions',
   'recordNodeLaneStepRect', 'queueNodeLanePublish', 'writeNodeLaneRect', 'shiftNodeLaneRects',
-  'publishNodeLaneRects', 'aboutToDisappear', 'invalidateBeforeSizes', 'onTypographyChanged', 'reflowBeforeOnWidthChange'
+  'publishNodeLaneRects', 'clearNodeProjectionState', 'nodeLaneClipValue', 'nodeLaneClipTop', 'nodeLaneClipBottom',
+  'aboutToDisappear', 'invalidateBeforeSizes', 'onTypographyChanged', 'reflowBeforeOnWidthChange'
 ].map(name => {
   const start = source.indexOf(name === 'aboutToDisappear' ? '  aboutToDisappear(' : '  private ' + name + '(');
   const end = source.indexOf('\n  }', start);
@@ -56,6 +57,9 @@ async function check(code) {
     nodePaneX: 0, nodePaneY: 0, nodePaneMeasured: true, userNodeProbeAvailable: () => true,
     nodeCommandEnabled: false, nodeToolEnabled: false, nodePublishPending: false,
     nodeBeforeEnabled: false, nodeBeforeSizes: new Map(), beforeMotionTimer: -1,
+    nodeDormantShift: 0, nodeSeatTrimTick: 0, nodeLayoutRevision: 0, publishedNodeLayout: [],
+    projectedNodeGeometry: '', projectedNodeKeys: [], projectedNodeHeights: new Map(),
+    projectedRegionsCache: undefined, transcriptWidth: 0,
     stopSequence: { reset: noop }, closeSessionTitleContext: noop, resetComposerEnter: noop,
     cancelConversationWidth: noop, closeSessionPanelOverlay: noop, resetComposerVoiceActivity: noop,
     closeTeamDialog: noop, cancelSlashRefresh: noop, cancelReferenceLookup: noop, scheduleComposerSync: noop
@@ -124,6 +128,8 @@ async function check(code) {
   Object.assign(p, {
     sessionId: 's', snapshot: { sessionId: 's' }, nodeSeatSession: 's', projectedNodeKeys: [],
     projectedNodeHeights: new Map(), projectedNodeGeometry: '', nodeSeatRects: new Map(), nodeGeometryJson: '',
+    publishedNodeLayout: [], projectedRegionsCache: undefined, nodeLayoutRevision: 0,
+    nodeDormantShift: 0, nodeSeatTrimTick: 0,
     nodePaneX: 10, nodePaneY: 20, nodePaneMeasured: true, outlineHeight: 450,
     showsOriginalUserBefore: () => true, regionBodyReplacesNative: () => false
   });
@@ -240,6 +246,116 @@ async function check(code) {
   await Promise.resolve();
   assert.equal(p.nodeBeforeSizes.size, 0, 'width change must invalidate stale sizes');
   assert.ok(serializations > widthSerial, 'width change must republish node lane');
+
+  // R144 裁剪链：内层 clipTop/clipBottom 归一化后与外层正文可见区取最大，半裁行带裁剪量发布，
+  // 全裁行与出屏行必须从载荷、投影与响应区域里一并收回。
+  Object.assign(p, {
+    sessionId: 'clip', snapshot: { sessionId: 'clip' }, showTrajectory: false,
+    nodeSeatSession: '', nodeSeatRects: new Map(), nodeBeforeSizes: new Map(),
+    nodeGeometryJson: '', nodePublishPending: false, beforeMotionTimer: -1,
+    nodeCommandEnabled: false, nodeToolEnabled: false, nodeBeforeEnabled: false,
+    nodeDormantShift: 0, nodeSeatTrimTick: 0, nodePaneX: 10, nodePaneY: 20, nodePaneMeasured: true,
+    outlineHeight: 100, transcriptWidth: 0, publishedNodeLayout: [], nodeLayoutRevision: 0,
+    projectedNodeGeometry: '', projectedNodeKeys: [], projectedNodeHeights: new Map(),
+    projectedRegionsCache: undefined
+  });
+  p.onNodeLaneSlots('clip', tool);
+  const clipStep = (id, x, y, width, height, clipTop, clipBottom) =>
+    p.recordNodeLaneStepRect(id, x, y, width, height, clipTop, clipBottom);
+  const clipRects = () => (p.nodeGeometryJson ? JSON.parse(p.nodeGeometryJson).rects : []);
+  const clipKey = id => p.chatNodeKey('tool-call', id);
+  assert.equal(p.nodeLaneClipValue(undefined), 0);
+  assert.equal(p.nodeLaneClipValue(-6), 0);
+  assert.equal(p.nodeLaneClipValue(Number.NaN), 0);
+  assert.equal(p.nodeLaneClipValue(Number.POSITIVE_INFINITY), 0);
+  assert.equal(p.nodeLaneClipValue(4.6), 5, 'clip value rounding');
+
+  clipStep('inner', 30, 50, 100, 40, 10, 5);
+  await Promise.resolve();
+  const innerKey = clipKey('inner');
+  assert.deepEqual(clipRects()[0],
+    { key: innerKey, x: 20, y: 30, width: 100, height: 40, clipTop: 10, clipBottom: 5 },
+    'inner clip carried on published row');
+  const innerGeom = p.nodeGeometryJson;
+  p.acceptNodeProjection('clip', [innerKey], innerGeom, [25], true);
+  assert.equal(p.projectedNodeHeights.get(innerKey), 25);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.projectedNodeRegions())),
+    [{ x: 20, y: 40, width: 100, height: 25 }], 'projected region applies inner clip');
+
+  clipStep('outer-top', 30, 5, 100, 40, 0, 0);
+  await Promise.resolve();
+  assert.deepEqual(clipRects().find(row => row.key === clipKey('outer-top')),
+    { key: clipKey('outer-top'), x: 20, y: -15, width: 100, height: 40, clipTop: 15, clipBottom: 0 },
+    'outer top clip uses viewport edge');
+  clipStep('outer-bottom', 30, 100, 100, 40);
+  await Promise.resolve();
+  assert.deepEqual(clipRects().find(row => row.key === clipKey('outer-bottom')),
+    { key: clipKey('outer-bottom'), x: 20, y: 80, width: 100, height: 40, clipTop: 0, clipBottom: 20 },
+    'outer bottom clip uses viewport edge');
+  clipStep('combined', 30, 10, 100, 100, 4, 6);
+  await Promise.resolve();
+  assert.deepEqual(clipRects().find(row => row.key === clipKey('combined')),
+    { key: clipKey('combined'), x: 20, y: -10, width: 100, height: 100, clipTop: 10, clipBottom: 6 },
+    'inner and outer clip take maximum not sum');
+  clipStep('bottom-max', 30, 90, 100, 50, 0, 30);
+  await Promise.resolve();
+  assert.deepEqual(clipRects().find(row => row.key === clipKey('bottom-max')),
+    { key: clipKey('bottom-max'), x: 20, y: 70, width: 100, height: 50, clipTop: 0, clipBottom: 30 },
+    'inner bottom clip overrides smaller outer clip');
+
+  const clipSerial = serializations;
+  clipStep('bottom-max', 30, 90, 100, 50, 0, 30);
+  await Promise.resolve();
+  assert.equal(serializations, clipSerial, 'identical clip geometry must not republish');
+  clipStep('bottom-max', 30, 90, 100, 50, 0, 35);
+  await Promise.resolve();
+  assert.ok(serializations > clipSerial, 'clip change must republish');
+
+  clipStep('gone', 40, 60, 80, 30, 0, 0);
+  await Promise.resolve();
+  const goneKey = clipKey('gone');
+  assert.ok(clipRects().some(row => row.key === goneKey), 'row visible before clip');
+  const goneGeom = p.nodeGeometryJson;
+  p.acceptNodeProjection('clip', [goneKey], goneGeom, [30], true);
+  assert.ok(p.projectedNodeKeys.includes(goneKey));
+  assert.deepEqual(JSON.parse(JSON.stringify(p.projectedNodeRegions())),
+    [{ x: 30, y: 40, width: 80, height: 30 }], 'unclipped tool row projects as-is');
+  clipStep('gone', 40, 60, 80, 30, 20, 10);
+  await Promise.resolve();
+  assert.ok(!clipRects().some(row => row.key === goneKey), 'fully clipped row withdraws');
+  assert.notEqual(p.nodeGeometryJson, goneGeom, 'withdrawal publishes a new layout');
+  p.resetNodeProjection();
+  assert.equal(p.projectedNodeKeys.length, 0, 'clip withdrawal clears projected hits');
+  assert.equal(p.isNodeProjectionCurrent('clip', goneGeom, []), false, 'stale geometry after clip withdrawal');
+  assert.deepEqual(JSON.parse(JSON.stringify(p.projectedNodeRegions())),
+    [{ x: 0, y: 0, width: 0, height: 0 }], 'withdrawn row has no response region');
+
+  clipStep('edge', 30, 110, 100, 20, 0, 0);
+  await Promise.resolve();
+  assert.ok(clipRects().some(row => row.key === clipKey('edge')), 'edge row visible before viewport exit');
+  const edgeSerial = serializations;
+  clipStep('edge', 30, 140, 100, 20, 0, 0);
+  await Promise.resolve();
+  assert.ok(!clipRects().some(row => row.key === clipKey('edge')), 'off-viewport row withdraws');
+  assert.ok(!p.nodeSeatRects.has(clipKey('edge')), 'off-viewport rect removed');
+  assert.ok(serializations > edgeSerial, 'viewport exit must republish');
+
+  const beforeClear = p.nodeGeometryJson;
+  p.acceptNodeProjection('clip', [innerKey], beforeClear, [25], true);
+  assert.equal(p.projectedNodeHeights.get(innerKey), 25);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.projectedNodeRegions())),
+    [{ x: 20, y: 40, width: 100, height: 25 }], 'remaining clipped row projects with clip');
+  p.clearNodeLaneRects();
+  assert.equal(p.nodeGeometryJson, '', 'clear withdraws geometry');
+  assert.equal(p.nodeSeatRects.size, 0, 'clear withdraws rects');
+  assert.equal(p.projectedNodeGeometry, '', 'clear resets projected geometry');
+  assert.equal(p.projectedNodeKeys.length, 0, 'clear resets projected keys');
+  assert.equal(p.projectedNodeHeights.size, 0, 'clear resets projected heights');
+  assert.equal(p.publishedNodeLayout.length, 0, 'clear resets published layout');
+  assert.equal(p.projectedRegionsCache, undefined, 'clear resets region cache');
+  p.acceptNodeProjection('clip', [innerKey], beforeClear, [25], true);
+  assert.equal(p.projectedNodeKeys.length, 0, 'stale projection receipt rejected after clear');
+  assert.equal(p.isNodeProjectionCurrent('clip', beforeClear, []), false, 'stale geometry after clear');
 }
 
 await check(methods);
@@ -504,7 +620,13 @@ if (process.argv.includes('--self-test')) {
       'if (false) { this.nodeBeforeSizes.clear(); }', /font change must invalidate stale sizes/],
     ['this.invalidateBeforeSizes();\n    this.queueNodeLanePublish();\n  }',
       'this.invalidateBeforeSizes();\n  }', /width change must republish/],
-    ['aboutToDisappear(): void {\n    this.nodePublishPending = false;', 'aboutToDisappear(): void {', /pane teardown/]
+    ['aboutToDisappear(): void {\n    this.nodePublishPending = false;', 'aboutToDisappear(): void {', /pane teardown/],
+    ['if (!(rect.height - clipTop - clipBottom > 0)) { return; }', 'if (false) { return; }', /fully clipped row withdraws/],
+    ['(previous.clipTop ?? 0) === innerClipTop && (previous.clipBottom ?? 0) === innerClipBottom', 'true',
+      /clip change must republish/],
+    ['const outer: number = rect.y < 0 ? -rect.y : 0;', 'const outer: number = 0;', /outer top clip uses viewport edge/],
+    ['if (this.projectedNodeHeights.size > 0) { this.projectedNodeHeights = new Map<string, number>(); }',
+      'if (false) { this.projectedNodeHeights = new Map<string, number>(); }', /clear resets projected heights/]
   ];
   for (const [before, after, expected] of mutations) {
     assert.ok(methods.includes(before), 'missing mutation target ' + before);

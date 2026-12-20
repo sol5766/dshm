@@ -4698,7 +4698,7 @@
     },
     {
       "name": "desktop_archive_activity_list",
-      "value": "Active items"
+      "value": "Work that will be stopped"
     },
     {
       "name": "desktop_archive_busy",
@@ -4710,7 +4710,11 @@
     },
     {
       "name": "desktop_archive_activity_turn",
-      "value": "Running turn"
+      "value": "The turn in progress"
+    },
+    {
+      "name": "desktop_archive_activity_separator",
+      "value": ", "
     },
     {
       "name": "desktop_terminal_screen",
@@ -5122,27 +5126,39 @@
     },
     {
       "name": "desktop_archive_body",
-      "value": "Stop and archive \"%s\"? Running activity will be interrupted."
+      "value": "“%s” still has work in progress. Archiving stops it first; you can restore the session later from the “All conversations (show archived)” filter in the sidebar, and the stopped work will not resume on its own."
     },
     {
       "name": "desktop_archive_activity_subagent",
       "value": "%d running subagents: %s"
     },
     {
+      "name": "desktop_archive_activity_subagent_one",
+      "value": "%d running subagent: %s"
+    },
+    {
       "name": "desktop_archive_activity_job",
-      "value": "%d running jobs: %s"
+      "value": "%d background jobs: %s"
+    },
+    {
+      "name": "desktop_archive_activity_job_one",
+      "value": "%d background job: %s"
     },
     {
       "name": "desktop_archive_activity_schedule",
-      "value": "%d scheduled tasks: %s"
+      "value": "%d scheduled reminders: %s"
+    },
+    {
+      "name": "desktop_archive_activity_schedule_one",
+      "value": "%d scheduled reminder: %s"
     },
     {
       "name": "desktop_archive_activity_other",
-      "value": "%d items (%s)"
+      "value": "%d other items of work (%s)"
     },
     {
-      "name": "desktop_archive_activity_other_plain",
-      "value": "%s"
+      "name": "desktop_archive_activity_other_one",
+      "value": "%d other item of work (%s)"
     },
     {
       "name": "desktop_files_rows",

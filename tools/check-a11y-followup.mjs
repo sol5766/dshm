@@ -27,6 +27,7 @@ const FILES = {
   attachments: D + 'DesktopAttachments.ets',
   markdown: D + 'DesktopMarkdownImage.ets',
   archive: D + 'DesktopSessionArchive.ets',
+  dialogButton: D + 'DesktopDialogButton.ets',
   browser: D + 'DesktopBrowserPane.ets',
   files: D + 'DesktopFilesPane.ets',
   fileSettings: D + 'DesktopFileSearchSettings.ets',
@@ -150,8 +151,10 @@ function judge(src) {
   // ── A4. 会话归档确认 ──
   {
     const t = src.archive;
+    const shared = src.dialogButton;
     need('A4', t, "import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';", '归档确认');
     need('A4', t, "import { desktopFocusBox } from './DesktopFocus';", '归档确认');
+    need('A4', t, "import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';", '归档确认');
     needRe('A4', t, /\.accessibilityRole\(AccessibilityRoleType\.ALERT_DIALOG\)\s*\n\s*\.accessibilityText\(\$r\('app\.string\.desktop_archive_title'\)\)\s*\n\s*\.focusable\(true\)\.defaultFocus\(true\)\.onKeyEvent\(\(event: KeyEvent\): boolean => this\.dialogEscape\(event\)\)/, '归档 ALERT_DIALOG 语义/初始焦点/Escape');
     const esc = slice(t, 'private dialogEscape(event: KeyEvent): boolean {', ['\n  }']);
     if (!esc) { fail('A4', '找不到归档 dialogEscape'); }
@@ -159,9 +162,49 @@ function judge(src) {
       need('A4', esc, 'if (this.busy) { return false; }', '归档 Escape 忙碌守卫');
       need('A4', esc, 'desktopDialogEscapeClose(event, (): void => { this.onClose(); })', '归档 Escape 只取消不确认');
     }
-    if (count(t, /(?<![A-Za-z])Button\(/g) !== 3 || count(t, /\.focusBox\(desktopFocusBox\(\)\)/g) < 3) {
-      fail('A4', '归档 3 个按钮焦点环覆盖不足');
+    const dialogCalls = [];
+    let from = 0;
+    while (true) {
+      const at = t.indexOf('DesktopDialogButton({', from);
+      if (at < 0) { break; }
+      const end = t.indexOf('})', at);
+      dialogCalls.push(t.slice(at, end < 0 ? t.length : end + 2));
+      from = at + 1;
     }
+    if (dialogCalls.length !== 2) {
+      fail('A4', `归档取消/确认应使用 2 个共享 DesktopDialogButton，实际 ${dialogCalls.length}`);
+    }
+    const cancelCall = dialogCalls.find((call) => call.includes("buttonKey: 'desktopArchiveCancel'")) || '';
+    if (!cancelCall) { fail('A4', '归档取消钮未使用 DesktopDialogButton（desktopArchiveCancel）'); }
+    else {
+      need('A4', cancelCall, "label: $r('app.string.desktop_common_cancel')", '归档取消钮真实标签');
+      need('A4', cancelCall, 'variant: DesktopDialogButtonVariant.OUTLINE', '归档取消钮 outline 变体');
+      need('A4', cancelCall, 'isDisabled: this.busy', '归档取消钮禁用守卫');
+      need('A4', cancelCall, 'activate: this.onClose', '归档取消钮回调');
+    }
+    const confirmCall = dialogCalls.find((call) => call.includes("buttonKey: 'desktopArchiveConfirm'")) || '';
+    if (!confirmCall) { fail('A4', '归档确认钮未使用 DesktopDialogButton（desktopArchiveConfirm）'); }
+    else {
+      need('A4', confirmCall, "label: $r('app.string.desktop_archive_confirm')", '归档确认钮真实标签');
+      need('A4', confirmCall, 'variant: DesktopDialogButtonVariant.OUTLINE', '归档确认钮 outline 变体');
+      need('A4', confirmCall, 'dangerText: true', '归档确认钮危险文字');
+      need('A4', confirmCall, 'isDisabled: this.busy', '归档确认钮禁用守卫');
+      need('A4', confirmCall, 'activate: this.onConfirm', '归档确认钮回调');
+    }
+    const buttons = count(t, /(?<![A-Za-z])Button\(/g);
+    const boxes = count(t, /\.focusBox\(desktopFocusBox\(\)\)/g);
+    if (buttons !== 1 || boxes < 1) {
+      fail('A4', `归档仅外层关闭保留 1 个内联 Button 且焦点环不缺失（Button ${buttons} / focusBox ${boxes}）`);
+    }
+    needRe('A4', t, /\.accessibilityText\(\$r\('app\.string\.a11y_close_session_archive'\)\)[\s\S]{0,160}?\.enabled\(!this\.busy\)[\s\S]{0,160}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '归档外层关闭保留焦点环/忙碌守卫');
+    if (!shared.includes("import { desktopFocusBox } from './DesktopFocus';")) {
+      fail('A4', 'DesktopDialogButton 未导入共享 desktopFocusBox');
+    }
+    needRe('A4', shared, /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL \}\)/, 'DesktopDialogButton 使用 ButtonType.Normal');
+    need('A4', shared, '.focusBox(desktopFocusBox())', 'DesktopDialogButton 焦点环');
+    need('A4', shared, '.focusOnTouch(false)', 'DesktopDialogButton 焦点环仅键盘');
+    need('A4', shared, '.enabled(!this.isDisabled)', 'DesktopDialogButton 禁用守卫');
+    need('A4', shared, '.onClick((): void => { this.activate(); })', 'DesktopDialogButton 回调');
     need('A4', t, '.accessibilityText($r(\'app.string.desktop_archive_activity_list\'))', '归档活动列表标签');
   }
 
@@ -330,7 +373,7 @@ function judge(src) {
     try { en = JSON.parse(src.enStrings).string; } catch (_) { fail('I', 'en_US string.json 解析失败'); }
     const baseMap = new Map(base.map((entry) => [entry.name, entry.value]));
     const enMap = new Map(en.map((entry) => [entry.name, entry.value]));
-    for (const key of ['desktop_browser_loading', 'desktop_archive_activity_list']) {
+    for (const key of ['desktop_browser_loading', 'desktop_archive_activity_list', 'desktop_common_cancel', 'desktop_archive_confirm']) {
       if (!baseMap.has(key)) { fail('I', `base 缺少 ${key}`); }
       if (!enMap.has(key)) { fail('I', `en_US 缺少 ${key}`); }
       else if (/[\u4e00-\u9fff]/.test(String(enMap.get(key)))) { fail('I', `en_US ${key} 含中文`); }
@@ -351,7 +394,7 @@ function runMain() {
   const sources = load();
   const problems = judge(sources);
   if (problems.length === 0) {
-    console.log('✓ 第 7 轮无障碍 follow-up 检查通过（弹层语义/Escape/播报/焦点环 15 个组件 + 文案资源）');
+    console.log('✓ 第 7 轮无障碍 follow-up 检查通过（弹层语义/Escape/播报/焦点环 16 个组件 + 文案资源）');
     return 0;
   }
   for (const problem of problems) console.log(problem);
@@ -368,7 +411,12 @@ if (process.argv.includes('--self-test')) {
     ['查看器去掉失败播报', (s) => ({ ...s, attachments: s.attachments.replace("this.announceState(picture === undefined ? $r('app.string.desktop_image_failed') : undefined);", '') }), /\[A2\]/],
     ['灯箱 Escape 跳过右键菜单', (s) => ({ ...s, markdown: s.markdown.replace('if (this.imageMenu.keyboard(event, this.transfer)) { return true; }\n    ', '') }), /\[A3\]/],
     ['归档 Escape 不守卫忙碌', (s) => ({ ...s, archive: s.archive.replace('if (this.busy) { return false; }\n    return desktopDialogEscapeClose', 'return desktopDialogEscapeClose') }), /\[A4\]/],
-    ['归档按钮丢焦点环', (s) => ({ ...s, archive: s.archive.replace('.focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)\n      }.width(\'100%\').justifyContent(FlexAlign.End)', ".borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)\n      }.width('100%').justifyContent(FlexAlign.End)") }), /\[A4\]/],
+    ['归档外层关闭丢焦点环', (s) => ({ ...s, archive: s.archive.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '') }), /\[A4\]/],
+    ['归档取消钮丢真实标签', (s) => ({ ...s, archive: s.archive.replace("label: $r('app.string.desktop_common_cancel')", "label: ''") }), /\[A4\]/],
+    ['归档确认钮丢禁用守卫', (s) => ({ ...s, archive: s.archive.replace("isDisabled: this.busy, buttonKey: 'desktopArchiveConfirm'", "isDisabled: false, buttonKey: 'desktopArchiveConfirm'") }), /\[A4\]/],
+    ['归档确认钮回调错接取消', (s) => ({ ...s, archive: s.archive.replace('activate: this.onConfirm', 'activate: this.onClose') }), /\[A4\]/],
+    ['共享对话框按钮丢 Normal', (s) => ({ ...s, dialogButton: s.dialogButton.replace('Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })', 'Button({ buttonStyle: ButtonStyleMode.NORMAL })') }), /\[A4\]/],
+    ['共享对话框按钮丢焦点环', (s) => ({ ...s, dialogButton: s.dialogButton.replace('.focusBox(desktopFocusBox())', '') }), /\[A4\]/],
     ['浏览器地址栏丢读屏名', (s) => ({ ...s, browser: s.browser.replace(".accessibilityText($r('app.string.desktop_browser_address'))", '') }), /\[B\]/],
     ['浏览器错误不去重', (s) => ({ ...s, browser: s.browser.replace('if (key !== this.announcedProblem) {', 'if (true) {') }), /\[B\]/],
     ['文件搜索框丢读屏名', (s) => ({ ...s, files: s.files.replace(".accessibilityText($r('app.string.desktop_file_results_placeholder'))\n        .padding({ left: 1, right: 1 })", '.padding({ left: 1, right: 1 })') }), /\[C\]/],

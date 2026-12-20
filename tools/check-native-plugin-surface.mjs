@@ -8201,6 +8201,7 @@ function nodeSnapshotParsers(source, bounds) {
   return runInNewContext(stripTypeScriptTypes(parser, { mode: 'strip' }), {
     ...bounds, parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } }, getString: field('string'), getNumber: field('number'), getBoolean: field('boolean'),
     getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined,
+    getField: (row, key) => row !== null && typeof row === 'object' && Object.prototype.hasOwnProperty.call(row, key) ? row[key] : undefined,
     isStringArray: Array.isArray, toStringArray: rows => rows, DESKTOP_SIDEBAR_SLOT_IDS: [],
     DESKTOP_NATIVE_PLUGIN_SIDEBAR_ACTION_CREATE: 'create', DESKTOP_NATIVE_PLUGIN_SIDEBAR_ACTION_BROWSE: 'browse',
     parseToastActionRegions: () => [], parseInputOverlayRegions: () => [], parseInputOverlaySideSize: () => 0,
@@ -8325,6 +8326,30 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
     { maxWidth: 901, width: 901 }]) {
     assert.deepEqual(readRect({ ...beforeProbe, ...change }), [], 'rejected user-before probe');
   }
+  const clippedCommand = {
+    key: '7:commandc1', x: 10, y: 20, width: 100, height: 30, clipTop: 4, clipBottom: 6
+  };
+  assert.deepEqual(readRect(clippedCommand), [clippedCommand],
+    'command seats must keep original geometry and carry optional relative clips');
+  const clippedTool = { key: '9:tool-callt1', x: 12, y: 34, width: 80, height: 24, clipTop: 3 };
+  assert.deepEqual(readRect(clippedTool), [{ ...clippedTool, clipBottom: 0 }],
+    'tool seats must normalise the omitted clip side to 0 while keeping coordinates');
+  const unclippedCommand = { key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 };
+  assert.deepEqual(readRect(unclippedCommand), [unclippedCommand], 'no-clip rows must stay unchanged');
+  assert.deepEqual(readRect({ ...unclippedCommand, clipTop: 0, clipBottom: 0 }), [unclippedCommand],
+    'zero clip values must behave like an unclipped row');
+  for (const bad of [{ ...clippedCommand, clipTop: -1 }, { ...clippedCommand, clipBottom: -2 },
+    { ...clippedCommand, clipTop: '4' }, { ...clippedCommand, clipBottom: null },
+    { ...clippedCommand, clipTop: 20, clipBottom: 10 }]) {
+    assert.deepEqual(readRect(bad), [], 'invalid clip values must drop the row');
+  }
+  for (const key of ['13:input-messagea:b', '4:usera:b']) {
+    assert.deepEqual(readRect({ ...clippedCommand, key }), [],
+      'clip fields are only allowed on command / tool-call seats');
+  }
+  const inputProbe = { key: '13:input-messagea:b', turn: 1, seq: 2, x: 10, y: 20, width: 64, height: 1,
+    maxWidth: 64, measureOnly: true };
+  assert.deepEqual(readRect(inputProbe), [inputProbe], 'measurement and input-message rows stay unclipped');
   const natural = read('node-lane', { ...lane, nodeAnchors: [{ ...anchor, contentHeight: 81 }] });
   assert.deepEqual(natural.nodeAnchors, [{ ...anchor, contentHeight: 81 }],
     'bridge must carry natural height separately from the measured hit rect');
@@ -12998,17 +13023,18 @@ if (process.argv.includes('--self-test')) {
 
   // wave7 逐调用：步骤卸载回收 / 模糊 key 回潮 / 命令回到分组私有 key 都必须判红。
   const stepAreaDropped = processPane.replace(
-    '.onDisAppear((): void => { this.onStepAreaChange(row.id, 0, 0, 0, 0); })', '');
+    '    .onDisAppear((): void => {\n      this.clipRows.delete(row.id);\n      this.onStepAreaChange(row.id, 0, 0, 0, 0);\n    })', '');
   assert.ok(stepAreaDropped !== processPane, 'expected the step-level disappear anchor was not found');
   assert.throws(() => checkNodeLaneSurface(original, nativeSurface, conversationPane, stepAreaDropped));
 
-  const fuzzyKeyRestored = original.replace('rects.set(row.key, { x, y, width, height });',
-    'rects.set(String(row.key).slice(-1), { x, y, width, height });');
+  const fuzzyKeyRestored = original.replace('rects.set(row.key, clipSum > 0',
+    'rects.set(String(row.key).slice(-1), clipSum > 0');
   assert.ok(fuzzyKeyRestored !== original, 'expected the exact seat key anchor was not found');
   assert.throws(() => checkNodeLaneSurface(fuzzyKeyRestored), /exact core node key/);
 
-  const commandGroupKeyRestored = conversationPane.replace("this.chatNodeKey('command', command.id)",
-    'cell.row.key');
+  const commandGroupKeyRestored = conversationPane.replace(
+    "this.writeNodeLaneRect(this.chatNodeKey('command', command.id),",
+    'this.writeNodeLaneRect(cell.row.key,');
   assert.ok(commandGroupKeyRestored !== conversationPane, 'expected the command core key anchor was not found');
   assert.throws(() => checkNodeLaneSurface(original, nativeSurface, commandGroupKeyRestored));
 
@@ -13539,7 +13565,7 @@ function checkColdUserSlots(pane = conversationPane, workspace = workspacePage) 
   const compile = code => runInNewContext(stripTypeScriptTypes(code.replace(/^export /gm, '')), globals);
   const view = compile(presentation.slice(presentation.indexOf('function itemTurn(')) + '\n' +
     list.slice(list.indexOf('export class DesktopTranscriptListSource')) + '\nclass View {\n' +
-    projectionMethods(pane, ['reconcileStartupHistory', 'lastHistoryMessage', 'refreshTranscript', 'transcriptRowKey',
+    projectionMethods(pane, ['reconcileStartupHistory', 'lastHistoryMessage', 'refreshTranscript', 'reconcileCommandNodeRects', 'transcriptRowKey',
       'userSlotSourceName', 'userNodeSlotsExact', 'userSlotRegistered', 'onUserNodeSeatSlotNames',
       'sameUserNodeSlotNames', 'isUserNodeSlotName', 'canProjectUserMessage', 'showsOriginalUserBefore', 'showsOriginalUserSlot',
       'openOriginalUserSlot', 'resetUserNodeSlots', 'userSlotLayoutId', 'userActionsTarget',
@@ -13556,6 +13582,7 @@ function checkColdUserSlots(pane = conversationPane, workspace = workspacePage) 
     sessionId: 's', expandedReasoning: new Map(), assistantReasoningFlags: new Map(), transcriptOverrides: new Map(),
     historyRowOffset: () => 0, refreshMessageReveal() {}, pluginCommandEntryAvailable: () => true,
     userNodeSlotsKnown: false, userNodeSlotsSession: '', embedded: false,
+    nodeSeatRects: new Map(), nodeSeatSession: 's',
   });
   const preview = { id: 'ev-7', sequence: 7, message: { id: 'ev-7', speaker: 'user', body: 'same prompt' } };
   const live = { ...preview, humanPrompt: true, originalUserMessageId: 'msg-42', turn: 3 };
@@ -13778,8 +13805,9 @@ function checkNodeProjection(surface = nativeSurface, pane = conversationPane, p
     + '\napply(snapshot) {' + snapshotBody + '}');
   const view = compile(projectionMethods(pane, ['chatNodeKey', 'commandProjected', 'resetNodeProjection',
     'acceptNodeProjection', 'shiftNodeLaneRects', 'publishNodeLaneRects', 'onNodeLaneSlots',
-    'clearNodeLaneRects', 'nodeLaneAvailable', 'resetNodeLaneSlots', 'recordNodeLaneStepRect',
-    'writeNodeLaneRect', 'queueNodeLanePublish', 'projectedNodeRegions', 'isNodeProjectionCurrent'])
+    'clearNodeLaneRects', 'clearNodeProjectionState', 'nodeLaneAvailable', 'resetNodeLaneSlots',
+    'recordNodeLaneStepRect', 'writeNodeLaneRect', 'queueNodeLanePublish', 'projectedNodeRegions',
+    'isNodeProjectionCurrent', 'nodeLaneClipValue', 'nodeLaneClipTop', 'nodeLaneClipBottom'])
     + '\n' + projectionMethods(process, ['stepProjected', 'stepMinHeight']));
   // Run the actual GenericStep click handler as a last line of defence if a Web tap
   // also reaches the underlying native button. Both ordinary and question rows matter.
@@ -13795,8 +13823,10 @@ function checkNodeProjection(surface = nativeSurface, pane = conversationPane, p
   Object.assign(view, {
     sessionId: 's', snapshot: { sessionId: 's' }, nodeSeatSession: 's',
     nodePaneMeasured: true, nodePaneX: 7, nodePaneY: 22, nodeLayoutRevision: 0, projectedNodeGeometry: '',
+    projectedRegionsCache: undefined, projectedNodeKeys: [], projectedNodeHeights: new Map(),
+    publishedNodeLayout: [],
     nodeSeatRects: new Map([cmd, tool].map(row => [row.key, { ...row }])), outlineHeight: 400,
-    projectedNodeKeys: [], projectedNodeHeights: new Map(), nodeCommandEnabled: false, nodeToolEnabled: false,
+    nodeCommandEnabled: false, nodeToolEnabled: false,
     nodeBeforeEnabled: false, nodeBeforeSizes: new Map(), regionBodyReplacesNative: () => false,
     userNodeProbeAvailable: () => true, showsNewSessionHero: () => false,
   });
@@ -13948,6 +13978,31 @@ function checkNodeProjection(surface = nativeSurface, pane = conversationPane, p
   inspected.length = 0;
   click.call(view, { id: 'x' });
   assert.deepEqual(inspected, ['x'], 'a released tool must accept native clicks again');
+
+  // 客户端裁剪协议：步骤回调携带的相对 clipTop/clipBottom 只进入可选字段，原始几何不变。
+  Object.assign(view, {
+    nodeSeatRects: new Map(), nodeSeatSession: 's', nodePaneMeasured: true, nodePaneX: 7, nodePaneY: 22,
+    nodeCommandEnabled: false, nodeToolEnabled: true, nodeBeforeEnabled: false, outlineHeight: 400,
+    nodePublishPending: false, beforeMotionTimer: -1, nodeDormantShift: 0, showTrajectory: false,
+    publishedNodeLayout: [], projectedNodeKeys: [], projectedNodeHeights: new Map(),
+    projectedNodeGeometry: '', projectedRegionsCache: undefined,
+  });
+  view.recordNodeLaneStepRect('x', tool.x + view.nodePaneX, tool.y + view.nodePaneY, tool.width, tool.height, 4, 6);
+  if (view.nodePublishPending) view.publishNodeLaneRects();
+  assert.deepEqual(JSON.parse(geometry).rects, [{ ...tool, clipTop: 4, clipBottom: 6 }],
+    'pane must preserve geometry and attach relative clips');
+  view.projectedNodeKeys = [tool.key];
+  assert.deepEqual(Array.from(view.projectedNodeRegions(), r => ({ ...r })),
+    [{ x: tool.x, y: tool.y + 4, width: tool.width, height: tool.height - 10 }],
+    'outer response regions must apply clips without scaling');
+  view.recordNodeLaneStepRect('x', tool.x + view.nodePaneX, tool.y + view.nodePaneY, tool.width, tool.height);
+  if (view.nodePublishPending) view.publishNodeLaneRects();
+  assert.deepEqual(JSON.parse(geometry).rects, [tool],
+    'no-clip rows must stay unchanged and omit clip fields');
+  view.projectedNodeKeys = [tool.key];
+  assert.deepEqual(Array.from(view.projectedNodeRegions(), r => ({ ...r })),
+    [{ x: tool.x, y: tool.y, width: tool.width, height: tool.height }],
+    'no-clip response regions must keep the original geometry');
 }
 
 function checkBeforeGeometryBridge(surface) {
@@ -14023,6 +14078,10 @@ function checkNativeLaneRegistration(paneSource, nativeSource) {
     'nodeLaneAvailable(): boolean', 'resetNodeLaneSlots(): void',
     'onNodeLaneSlots(session: string, names: string[]): void',
     'publishNodeLaneRects(): void', 'shiftNodeLaneRects(offset: number): void',
+    'clearNodeProjectionState(): void',
+    'nodeLaneClipValue(value: number | undefined): number',
+    'nodeLaneClipTop(rect: DesktopNodeLaneRect): number',
+    'nodeLaneClipBottom(rect: DesktopNodeLaneRect): number',
   ].map(signature => signature + ' {' + methodBodyOf(paneSource, 'private ' + signature + ' {') + '}');
   const Lane = runInNewContext(stripTypeScriptTypes('class Lane {\n' + methods.join('\n') + '\n} Lane'),
     { DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE: 'node-lane' });
@@ -14032,6 +14091,8 @@ function checkNativeLaneRegistration(paneSource, nativeSource) {
     nodeCommandEnabled: false, nodeToolEnabled: false, outlineHeight: 400,
     nodeBeforeEnabled: false, nodeBeforeSizes: new Map(), regionBodyReplacesNative: () => false,
     userNodeProbeAvailable: () => true, showsNewSessionHero: () => false,
+    projectedNodeGeometry: '', projectedRegionsCache: undefined, projectedNodeKeys: [],
+    projectedNodeHeights: new Map(), publishedNodeLayout: [],
   });
   pane.onNodeLaneSlots('other', ['tool.call.images']);
   assert.equal(pane.nodeLaneAvailable(), false, 'foreign registration must not mount a lane');
@@ -14057,6 +14118,32 @@ function checkNativeLaneRegistration(paneSource, nativeSource) {
     assert.equal(pane.nodeGeometryJson, '', 'withdrawal must clear exported geometry');
   }
   pane.onNodeLaneSlots('s', ['tool.call.images']);
+  const toolRow = pane.nodeSeatRects.get('9:tool-callt');
+  toolRow.clipTop = 3;
+  toolRow.clipBottom = 5;
+  pane.publishNodeLaneRects();
+  assert.deepEqual(JSON.parse(pane.nodeGeometryJson).rects,
+    [{ key: '9:tool-callt', x: 0, y: 15, width: 100, height: 16, clipTop: 3, clipBottom: 5 }],
+    'tool rows must keep original geometry and publish relative clips');
+  pane.nodeToolEnabled = false;
+  pane.nodeCommandEnabled = true;
+  const commandRow = pane.nodeSeatRects.get('7:commandc');
+  commandRow.clipTop = 2;
+  pane.publishNodeLaneRects();
+  assert.deepEqual(JSON.parse(pane.nodeGeometryJson).rects,
+    [{ key: '7:commandc', x: 0, y: 15, width: 100, height: 16, clipTop: 2, clipBottom: 0 }],
+    'command rows must publish clipTop and normalised clipBottom without rescaling');
+  pane.outlineHeight = 20;
+  pane.publishNodeLaneRects();
+  assert.deepEqual(JSON.parse(pane.nodeGeometryJson).rects,
+    [{ key: '7:commandc', x: 0, y: 15, width: 100, height: 16, clipTop: 2, clipBottom: 11 }],
+    'outer body clipping must raise the relative clip without changing original geometry');
+  commandRow.clipTop = 0;
+  pane.outlineHeight = 400;
+  pane.publishNodeLaneRects();
+  assert.deepEqual(JSON.parse(pane.nodeGeometryJson).rects,
+    [{ key: '7:commandc', x: 0, y: 15, width: 100, height: 16 }],
+    'unclipped rows must omit clipTop/clipBottom');
   pane.resetNodeLaneSlots();
   assert.equal(pane.nodeLaneAvailable(), false, 'epoch changes must suspend the lane');
   assert.equal(pane.nodeGeometryJson, '');
@@ -14099,7 +14186,9 @@ function bootNodeLane(source, select, MutationObserver) {
         removeProperty: (name) => { style.delete(name); },
         get: (name) => style.get(name) ?? null,
       },
-      getAttribute: (name) => (name in attrs ? attrs[name] : null),
+      getAttribute: (name) => (name === 'style'
+        ? Array.from(style, ([key, value]) => key + ':' + value).join(';')
+        : (name in attrs ? attrs[name] : null)),
       setAttribute: (name, value) => { attrs[name] = String(value); },
       removeAttribute: (name) => { delete attrs[name]; },
     };
@@ -14316,7 +14405,7 @@ async function checkImmediateLane(source = original, surface = nativeSurface) {
   const Host = runInNewContext(stripTypeScriptTypes('class Host {\n' + projectionMethods(surface, [
     'nodeLaneMode', 'nodeGeometryChanged', 'pushNodeGeometry', 'nodeGeometryScript', 'sendNodeGeometry',
     'current', 'consume', 'nodeHitSessionExact', 'refreshNodeHitRects', 'setNodeHitRects', 'releaseNodeInvalidatedHits', 'clearNodeInvalidatedPending', 'poll', 'canMeasureDocument', 'managerCardsMode',
-    'nodeLaneContainerHitMode', 'webHitTest', 'overlayResponseRegion',
+    'nodeLaneContainerHitMode', 'webHitTest', 'clippedNodeHitRect', 'overlayResponseRegion',
   ]) + '\n} Host'), {
     ...modeConstants, ...bounds, ...nodeSnapshotParsers(surface, bounds),
     desktopNativePluginSurfaceMode: mode => mode, STATE_READY: 'ready', STATE_LOADING: 'loading',
@@ -14503,6 +14592,20 @@ async function checkImmediateLane(source = original, surface = nativeSurface) {
   abandoned.resolve(oldSession);
   await flush();
   verify(null, 'late acknowledgement after a session change');
+  host.nodeHitRects = [
+    { key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 },
+    { key: '9:tool-callt1', x: 12, y: 30, width: 80, height: 24, clipTop: 4, clipBottom: 6 },
+    { key: '7:commandc2', x: 1, y: 2, width: 50, height: 20, clipTop: 20 },
+    { key: '9:tool-callx', x: 1, y: 2, width: 50, height: 20, clipTop: -1 },
+    { key: '7:commandc3', x: 1, y: 2, width: 50, height: 20, clipBottom: NaN }
+  ];
+  assert.deepEqual(JSON.parse(JSON.stringify(host.overlayResponseRegion())), [
+    { x: 10, y: 20, width: 100, height: 30 },
+    { x: 12, y: 34, width: 80, height: 14 },
+    { x: 0, y: 0, width: 0, height: 0 },
+    { x: 0, y: 0, width: 0, height: 0 },
+    { x: 0, y: 0, width: 0, height: 0 }
+  ], 'node hit regions must apply relative clips without scaling or moving x/width');
   for (const stop of state.cleanups) stop();
   assert.equal(receipt(payload(20), 'lane-after-dispose'), null, 'a disposed lane must reject pushes');
 }
@@ -14570,8 +14673,18 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
   // 核心 key 是 `${kind.length}:${kind}${id}`；末段 / 前缀变体会让同尾节点在不同会话 / 不同 kind 间串目标。
   assert.ok(!source.includes('canonicalSeatKey'),
     'wave7 must remove last-segment / prefix key canonicalisation');
-  assert.ok(source.includes('rects.set(row.key, { x, y, width, height });'),
+  assert.ok(source.includes('rects.set(row.key, clipSum > 0') &&
+    source.includes('? { x, y, width, height, clipTop, clipBottom }') &&
+    source.includes(': { x, y, width, height });'),
     'seat geometry must be keyed by the exact core node key');
+  assert.ok(source.includes("const clipAllowed = row.key.startsWith('9:tool-call') || row.key.startsWith('7:command');") &&
+    source.includes('if (!Number.isFinite(clipSum) || clipSum >= height) continue;'),
+    'clip fields must only apply to tool-call / command node-lane seats');
+  assert.ok(source.includes('function seatClipPathValue(rect) {') &&
+    source.includes("return 'inset(' + px(clipTop) + ' 0px ' + px(clipBottom) + ' 0px)';") &&
+    source.includes('function applySeatClipPath(node, value) {') &&
+    source.includes('function restoreSeatClipPath(node) {'),
+    'node lane clipping must use inline clip-path inset without rescaling seats');
   const cssStart = source.indexOf('function nodeFamilySurfaceCss(mode) {');
   const cssEnd = source.indexOf('function readAssistantActionsAttrText(', cssStart);
   assert.ok(cssStart >= 0 && cssEnd > cssStart, 'the node-family css must stay extractable');
@@ -14705,6 +14818,49 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
   assert.equal(JSON.stringify(snapshot.nodeAnchors), JSON.stringify([]),
     'an empty payload must not report any seat anchor');
 
+  // 可选垂直裁剪：原始几何保持不变，只用 clip-path:inset 裁剪；非法或越界字段只丢该条。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+    { key: '7:commandc1', x: 10, y: 20, width: 100, height: 30, clipTop: 4, clipBottom: 6 },
+    { key: '9:tool-callt1', x: 12, y: 30, width: 80, height: 24, clipTop: 3 }
+  ] }, 'lane-7'), true, 'clip fields on command / tool seats must be accepted');
+  assert.equal(commandSeat.style.get('left'), '10px', 'clipping must keep original x');
+  assert.equal(commandSeat.style.get('top'), '20px', 'clipping must keep original y');
+  assert.equal(commandSeat.style.get('width'), '100px', 'clipping must keep original width');
+  assert.equal(commandSeat.style.get('height'), '30px', 'clipping must keep original height');
+  assert.equal(commandSeat.style.get('clip-path'), 'inset(4px 0px 6px 0px)',
+    'command seat must clip through clip-path inset');
+  assert.equal(toolSeat.style.get('clip-path'), 'inset(3px 0px 0px 0px)',
+    'tool seat must normalise an omitted clip side to 0px');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.seatAnchored, 2, 'both clipped seats must still anchor');
+  assert.deepEqual(Array.from(snapshot.nodeAnchors, anchor => ({
+    key: anchor.key, x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height
+  })).sort((a, b) => a.key.localeCompare(b.key)), [
+    { key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 },
+    { key: '9:tool-callt1', x: 12, y: 30, width: 80, height: 24 }
+  ], 'original geometry must still be reported back for projection receipts');
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+    { key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 }
+  ] }, 'lane-8'), true, 'unclipped payload must be accepted');
+  assert.equal(commandSeat.style.get('left'), '10px', 'unclipped row must stay at its original x');
+  assert.equal(commandSeat.style.get('clip-path'), null, 'removing clip fields must restore clip-path');
+  assert.equal(toolSeat.style.get('clip-path'), null, 'withdrawn clipped row must restore clip-path');
+  const baseClip = { key: '7:commandc1', x: 10, y: 20, width: 100, height: 30, clipTop: 4 };
+  for (const bad of [{ ...baseClip, clipTop: -1 }, { ...baseClip, clipBottom: -1 },
+    { ...baseClip, clipTop: '4' }, { ...baseClip, clipBottom: null },
+    { ...baseClip, clipTop: 20, clipBottom: 10 }]) {
+    assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [bad] }, 'lane-bad'), true,
+      'invalid clip must drop only the row, not fail the whole lane');
+    assert.equal(commandSeat.style.get('left'), null, 'invalid clip must withdraw the seat');
+    assert.equal(state.api.snapshot().seatAnchored, 0, 'invalid clip must never anchor');
+  }
+  for (const key of ['13:input-messagea:b', '4:usera:b']) {
+    assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane',
+      rects: [{ ...baseClip, key }] }, 'lane-bad-key'), true,
+      'clip on a non-command/tool seat must drop only the row');
+    assert.equal(state.api.snapshot().seatAnchored, 0, 'clip must not leak to another node family');
+  }
+
   for (const stop of state.cleanups) stop();
 
   // 未注册：两个族槽都没有 ⇒ 空态，不 ready、不定位（原生行照常可读）。
@@ -14734,10 +14890,19 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
     'the lane surface must accept the measured node geometry');
   assert.ok(nativeSource.includes('export function parseDesktopNativeNodeGeometry('),
     'the lane geometry parser must stay a named export');
+  assert.ok(nativeSource.includes("const rawClipTop: Object | undefined = getField(row, 'clipTop');") &&
+    nativeSource.includes("const rawClipBottom: Object | undefined = getField(row, 'clipBottom');"),
+    'the native parser must read optional clip fields through getField');
   assert.ok(nativeSource.includes('  private nodeLaneMode(): boolean {'),
     'the lane must dispatch through a dedicated helper');
-  assert.ok(nativeSource.includes('this.nodeHitRects.map((rect: DesktopNativeNodeSeatRect): Rectangle => ({'),
+  assert.ok(nativeSource.includes('this.nodeHitRects.map((rect: DesktopNativeNodeSeatRect): Rectangle =>\n        this.clippedNodeHitRect(rect));') &&
+    nativeSource.includes('  private clippedNodeHitRect(rect: DesktopNativeNodeSeatRect): Rectangle {') &&
+    nativeSource.includes('.responseRegion(this.overlayResponseRegion())') &&
+    nativeSource.includes('.mouseResponseRegion(this.overlayResponseRegion())'),
     'the lane response region must be built from the host rects that the page really anchored');
+  assert.ok(nativeSource.includes('(next.clipTop ?? 0) === (old.clipTop ?? 0) &&') &&
+    nativeSource.includes('(next.clipBottom ?? 0) === (old.clipBottom ?? 0);'),
+    'clip changes must refresh the cached lane hit rects');
   // 过期 / 空 / 错位一律不可点击：命中区必须同时过会话、版本、逐条 key + 坐标三道闸。
   const hitGateStart = nativeSource.indexOf('  private refreshNodeHitRects(): void {');
   const hitGateEnd = nativeSource.indexOf('  private nodeHitSessionExact(): boolean {', hitGateStart);
@@ -14778,34 +14943,53 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
   // 命令 / 工具核心 key 编码：`${kind.length}:${kind}${id}`，不再用宿主私有 `command:<会话>:<id>`。
   assert.ok(paneSource.includes('  private chatNodeKey(kind: string, id: string): string {'),
     'the pane must derive the core chat node key from kind length');
-  assert.ok(paneSource.includes("this.chatNodeKey('command', command.id)"),
+  assert.ok(paneSource.includes("this.writeNodeLaneRect(this.chatNodeKey('command', command.id),"),
     'a command row must be keyed as its core command node key');
   assert.ok(paneSource.includes("this.chatNodeKey('tool-call', callId)"),
     'a tool step must be keyed as its core tool-call node key');
   // 工具族逐调用：步骤级回调 + 专用记录函数；过程分组行本身不再占 seat。
-  assert.ok(paneSource.includes('  private recordNodeLaneStepRect(callId: string, globalX: number, globalY: number,'),
+  assert.ok(paneSource.includes('  private recordNodeLaneStepRect(callId: string, globalX: number, globalY: number,\n    width: number, height: number, clipTop?: number, clipBottom?: number): void {'),
     'the pane must record one rect per concrete tool call');
+  assert.ok(paneSource.includes('this.writeNodeLaneRect(this.chatNodeKey(\'tool-call\', callId), globalX, globalY, width, height,\n      clipTop, clipBottom);'),
+    'the pane must keep the original tool-call geometry while attaching its clip');
   assert.ok(paneSource.includes('  private clearStepNodeRects(steps: DesktopToolStep[]): void {'),
     'collapsing a process group must clear its per-call rects');
   assert.ok(!paneSource.includes("kind + '|' + cell.row.key"),
     'the tool family must not be keyed by the process group key');
-  assert.ok(paneSource.includes('onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number): void => {'),
+  assert.ok(paneSource.includes('onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number,\n          clipTop?: number, clipBottom?: number): void => {'),
     'the pane must forward the step-level area callback');
-  assert.ok(paneSource.includes('this.recordNodeLaneStepRect(callId, x, y, width, height);'),
-    'the pane must store the exact tool-call rect');
+  assert.ok(paneSource.includes('this.recordNodeLaneStepRect(callId, x, y, width, height, clipTop, clipBottom);'),
+    'the pane must store the exact tool-call rect with optional clip values');
   assert.ok(paneSource.includes('  private shiftNodeLaneRects(offset: number): void {'),
     'the pane must shift and prune the rects while scrolling');
   assert.ok(paneSource.includes('.onAreaChange((_oldArea: Area, area: Area): void => {\n' +
     '                  this.recordNodeLaneRect(cell, area);'), 'the command row must report its own area');
   assert.ok(paneSource.includes('          this.shiftNodeLaneRects(offset);'),
     'the transcript scroll must keep the lane rects in sync');
+  assert.ok(paneSource.includes('const clipTop: number = this.nodeLaneClipTop(rect);') &&
+    paneSource.includes('const clipBottom: number = this.nodeLaneClipBottom(rect);') &&
+    paneSource.includes('if (clipTop > 0 || clipBottom > 0) {') &&
+    paneSource.includes('row.clipTop = clipTop;\n        row.clipBottom = clipBottom;'),
+    'published command / tool rows must keep original geometry and only add optional clips');
+  assert.ok(paneSource.includes('private nodeLaneClipValue(value: number | undefined): number {') &&
+    paneSource.includes('private nodeLaneClipTop(rect: DesktopNodeLaneRect): number {') &&
+    paneSource.includes('private nodeLaneClipBottom(rect: DesktopNodeLaneRect): number {'),
+    'the pane must compute inner clips as relative non-negative pixels');
 
   // 步骤级 onAreaChange（Windows / 折叠展开 / 复用 / 卸载的回收）：工具族必须落在具体 tool call 上。
-  assert.ok(processSource.includes('onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number) => void ='),
-    'DesktopProcessPane must expose the step-level area callback');
-  assert.ok(processSource.includes('      this.onStepAreaChange(row.id, Number(area.globalPosition.x), Number(area.globalPosition.y),'),
+  assert.ok(processSource.includes('  onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number,\n    clipTop?: number, clipBottom?: number) => void ='),
+    'DesktopProcessPane must expose the step-level area callback with optional relative clips');
+  assert.ok(processSource.includes('      this.reportStepArea(row.id, Number(area.globalPosition.x), Number(area.globalPosition.y),\n        Number(area.width), Number(area.height));'),
     'every tool step must report its own onAreaChange');
-  assert.ok(processSource.includes('.onDisAppear((): void => { this.onStepAreaChange(row.id, 0, 0, 0, 0); })'),
+  assert.ok(processSource.includes('this.onStepAreaChange(callId, x, y, width, height);'),
+    'ungrouped tool steps must keep the no-clip callback shape');
+  assert.ok(processSource.includes('const clipTop = visibleStart - rowStart;') &&
+    processSource.includes('const clipBottom = rowEnd - visibleEnd;') &&
+    processSource.includes('this.onStepAreaChange(callId, clip.x, globalTop, clip.width, clip.height, clipTop, clipBottom);'),
+    'clipped steps must pass relative top/bottom clips over the unchanged original geometry');
+  assert.ok(processSource.includes('this.onStepAreaChange(callId, 0, 0, 0, 0);'),
+    'fully hidden tool steps must withdraw with a zero-size callback');
+  assert.ok(processSource.includes('    .onDisAppear((): void => {\n      this.clipRows.delete(row.id);\n      this.onStepAreaChange(row.id, 0, 0, 0, 0);\n    })'),
     'a collapsed / recycled tool step must withdraw its own rect');
 }
 

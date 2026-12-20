@@ -364,6 +364,10 @@
     {
       "name": "onboarding_secondary_fill",
       "value": "#48494C"
+    },
+    {
+      "name": "desktop_rename_input_dimmed",
+      "value": "#43454A"
     }
   ]
 }

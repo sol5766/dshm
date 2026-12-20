@@ -5,6 +5,7 @@ import { OPEN_LINK_CTX_KEY } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { desktopFocusBox } from './DesktopFocus';
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 
 /** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源；无资源回落英文。 */
 function desktopArchiveActivityText(key: Resource, fallback: string): string {
@@ -115,17 +116,29 @@ export struct DesktopArchiveDialog {
   /** Copy follows the app language, so the label stays a Resource instead of a resolved string. */
   private activityLabel(row: DesktopArchiveActivity): ResourceStr {
     const count = row.names.length;
-    const names = row.names.join(', ');
+    const separator = desktopArchiveActivityText($r('app.string.desktop_archive_activity_separator'), ', ');
+    const names = row.names.join(separator);
     if (row.kind === 'turn') { return $r('app.string.desktop_archive_activity_turn'); }
-    if (row.kind === 'subagent') { return $r('app.string.desktop_archive_activity_subagent', count, names); }
-    if (row.kind === 'job') { return $r('app.string.desktop_archive_activity_job', count, names); }
-    if (row.kind === 'schedule') { return $r('app.string.desktop_archive_activity_schedule', count, names); }
-    return count > 0 ? $r('app.string.desktop_archive_activity_other', count, row.kind) :
-      $r('app.string.desktop_archive_activity_other_plain', row.kind);
+    if (row.kind === 'subagent') {
+      return count === 1 ? $r('app.string.desktop_archive_activity_subagent_one', count, names) :
+        $r('app.string.desktop_archive_activity_subagent', count, names);
+    }
+    if (row.kind === 'job') {
+      return count === 1 ? $r('app.string.desktop_archive_activity_job_one', count, names) :
+        $r('app.string.desktop_archive_activity_job', count, names);
+    }
+    if (row.kind === 'schedule') {
+      return count === 1 ? $r('app.string.desktop_archive_activity_schedule_one', count, names) :
+        $r('app.string.desktop_archive_activity_schedule', count, names);
+    }
+    return count === 1 ? $r('app.string.desktop_archive_activity_other_one', count, row.kind) :
+      $r('app.string.desktop_archive_activity_other', count, row.kind);
   }
 
   build() {
-    Column({ space: 20 }) {
+    // WebUI Modal.module.css：header `22 24 12`，description 紧接其后；body 距 description 8，
+    // 活动 `<ul>` margin-bottom 8；dialog 内容与 footer 间距 20。
+    Column() {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_archive_title')).key('desktopArchiveDialogTitle').fontSize(Fs.TITLE_S).lineHeight(24)
           .fontWeight(FontWeight.Medium)
@@ -134,7 +147,7 @@ export struct DesktopArchiveDialog {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_session_archive')).enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-      }.width('100%')
+      }.width('100%').margin({ bottom: 12 })
       Text($r('app.string.desktop_archive_body', this.title))
         .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
       if (this.activity.length > 0) {
@@ -146,26 +159,30 @@ export struct DesktopArchiveDialog {
               Text(this.activityLabel(row)).fontSize(Fs.COMPACT).lineHeight(20)
                 .fontColor($r('sys.color.font_primary')).width('100%')
             }, (row: DesktopArchiveActivity, index: number): string => row.kind + ':' + index)
-          }.width('100%').padding({ left: 18 }).margin({ bottom: 8 })
+          }.width('100%').padding({ left: 18 })
         }.width('100%').constraintSize({ maxHeight: 160 }).accessibilityText($r('app.string.desktop_archive_activity_list'))
         .accessibilityDescription($r('app.string.desktop_archive_pending'))
-        .fadingEdge(true)
+        .fadingEdge(true).margin({ top: 8, bottom: 8 })
       }
       if (this.busy || this.problem) {
-        Text(this.busy ? $r('app.string.desktop_archive_busy') : this.problem).fontSize(Fs.COMPACT).width('100%')
-          .fontColor(this.busy ? $r('sys.color.font_secondary') : $r('app.color.desktop_state_warn_label'))
+        // WebUI `.deleteStatus` 12/18 label-secondary；`.renameError` 12/18 state-error-primary。
+        Text(this.busy ? $r('app.string.desktop_archive_busy') : this.problem)
+          .fontSize(Fs.CAPTION).lineHeight(18).width('100%')
+          .fontColor(this.busy ? $r('sys.color.font_secondary') : $r('app.color.desktop_state_error_primary'))
+          .margin({ top: this.activity.length > 0 ? 0 : 8 })
       }
+      // WebUI `ArchiveSession.tsx:100-111`：两钮均为 Button variant="outline"（0.5 border-l3、
+      // padding 0 14、hover 自绘 wash）；确认钮只经 `.deleteAction` 把可用态文字改为 error-primary。
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_common_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveCancel')
-          .enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-          .focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
-        // WebUI Modal 的 footer 危险动作是 outline 描边红字，不是实底红。
-        Button($r('app.string.desktop_archive_confirm'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopArchiveConfirm').enabled(!this.busy).onClick(this.onConfirm)
-          .backgroundColor(Color.Transparent).fontColor($r('app.color.desktop_state_error_primary'))
-          .border({ width: 0.5, color: $r('app.color.desktop_state_error_primary'), radius: 12 })
-          .focusBox(desktopFocusBox()).focusOnTouch(false).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
-      }.width('100%').justifyContent(FlexAlign.End)
+        DesktopDialogButton({
+          label: $r('app.string.desktop_common_cancel'), variant: DesktopDialogButtonVariant.OUTLINE,
+          isDisabled: this.busy, buttonKey: 'desktopArchiveCancel', activate: this.onClose
+        })
+        DesktopDialogButton({
+          label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.OUTLINE,
+          dangerText: true, isDisabled: this.busy, buttonKey: 'desktopArchiveConfirm', activate: this.onConfirm
+        })
+      }.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
       .accessibilityText($r('app.string.desktop_archive_title'))

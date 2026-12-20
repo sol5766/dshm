@@ -901,8 +901,13 @@ export const STATE_LOCKS = [
   },
   {
     "file": "entry/src/main/ets/desktop/DesktopSessionArchive.ets",
-    "label": "R34-1 形状类型小改保留 #30",
-    "snippet": "Button($r('app.string.desktop_common_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveCancel') .enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto) .focusBox(deskt"
+    "label": "R34-1 归档取消钮共享按钮保留（真实标签/禁用守卫/回调）",
+    "snippet": "DesktopDialogButton({ label: $r('app.string.desktop_common_cancel'), variant: DesktopDialogButtonVariant.OUTLINE, isDisabled: this.busy, buttonKey: 'desktopArchiveCancel', activate: this.onClose })"
+  },
+  {
+    "file": "entry/src/main/ets/desktop/DesktopSessionArchive.ets",
+    "label": "R34-1 归档确认钮共享按钮保留（真实标签/危险文字/禁用守卫/回调）",
+    "snippet": "DesktopDialogButton({ label: $r('app.string.desktop_archive_confirm'), variant: DesktopDialogButtonVariant.OUTLINE, dangerText: true, isDisabled: this.busy, buttonKey: 'desktopArchiveConfirm', activate: this.onConfirm })"
   },
   {
     "file": "entry/src/main/ets/desktop/DesktopShortcutDialog.ets",
@@ -1779,6 +1784,26 @@ export function selfTest(base) {
         checkedFiles: d.checkedFiles,
       }),
     },
+    {
+      name: '归档共享按钮回退：取消钮退回缺省内联 Button',
+      expect: /\[CAPSULE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/desktop/DesktopSessionArchive.ets', (s) => replaceOnce(s,
+          "DesktopDialogButton({\n          label: $r('app.string.desktop_common_cancel'), variant: DesktopDialogButtonVariant.OUTLINE,\n          isDisabled: this.busy, buttonKey: 'desktopArchiveCancel', activate: this.onClose\n        })",
+          "Button($r('app.string.desktop_common_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveCancel').enabled(!this.busy).onClick(this.onClose)")),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: '归档共享按钮改动：确认钮禁用守卫被去掉',
+      expect: /\[STATE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/desktop/DesktopSessionArchive.ets', (s) => replaceOnce(s,
+          "dangerText: true, isDisabled: this.busy, buttonKey: 'desktopArchiveConfirm', activate: this.onConfirm",
+          "dangerText: true, isDisabled: false, buttonKey: 'desktopArchiveConfirm', activate: this.onConfirm")),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
   ];
 
   const baseline = evaluate(base.sources, base.checkedFiles);
@@ -1807,7 +1832,7 @@ if (isMain) {
   const base = load();
   if (process.argv.includes('--self-test')) {
     const ok = selfTest(base);
-    if (ok) console.log(`✓ check-all-buttons-normal-r34 --self-test 通过（${EXEMPTIONS.length} 条豁免 / ${STATE_LOCKS.length} 条状态锁 / 14 条注入用例）`);
+    if (ok) console.log(`✓ check-all-buttons-normal-r34 --self-test 通过（${EXEMPTIONS.length} 条豁免 / ${STATE_LOCKS.length} 条状态锁 / 16 条注入用例）`);
     process.exitCode = ok ? 0 : 1;
   } else {
     const { fails, stats } = evaluate(base.sources, base.checkedFiles);

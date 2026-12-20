@@ -602,7 +602,7 @@ function checkCellCache(pane) {
     { key: 'r1', item: { id: 'b' }, showReasoning: false, previewReasoning: false, groupProcess: false, liveProcessDetail: false }
   ];
   let currentRows = rowObjs;
-  const Probe = compileClass([method], {
+  const Probe = compileClass([method, sliceMethod(pane, 'private reconcileCommandNodeRects(cells: DesktopTranscriptListItem[]): void {')], {
     desktopTranscriptRowsIncremental: () => { rowCalls++; return { rows: currentRows }; },
     desktopTranscriptItemHasReasoningBlocks: () => false
   });
@@ -614,6 +614,7 @@ function checkCellCache(pane) {
   const p = new Probe();
   Object.assign(p, {
     sessionId: 's', transcriptList, transcriptOverrides: new Map(), expandedReasoning: new Map(),
+    nodeSeatRects: new Map(), nodeSeatSession: 's',
     assistantReasoningFlags: new Map(), developerTools: false, transcriptListSession: 's',
     transcriptCellCache: new WeakMap(),
     refreshMessageReveal() {}, historyRowOffset() { return 0; },
