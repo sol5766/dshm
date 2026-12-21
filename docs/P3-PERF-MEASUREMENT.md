@@ -36,28 +36,42 @@
 node tools/measure-device-perf.mjs --device 7ZU0226403000317 --phase cold-start --duration 20
 ```
 
-记录：进程出现延迟、就绪标记延迟（首帧尽力而为，需配合 `snapshot_display` 截图或帧采样面板复核）、冷启后管理槽 / 行槽承载面计数。
+- **就绪口径（r205-p3 修正）**：启动前先记录 `node-output.log` / `dshm-host.log` 的基线文本；拉起后只在本次启动新增的日志内容上匹配 ready 标记，上一轮残留的旧 `READY` 行不再计入。日志被轮转 / 重写时，增量结果带 `truncated` / `rotated` 标记，判读从宽但需人工复核。
+- **严格模式**：加 `--strict-ready` 后，基线缺失或日志轮转 / 截断时不把现有内容判成本次就绪（`readySource=baseline-invalid`）。
+- 记录：进程出现延迟、就绪标记延迟、冷启后管理槽 / 行槽承载面计数。报告内 `readySource`、`readyNote`、`limitations` 标明来源与限制；**首帧未直接测量**，需配合 `snapshot_display` 截图时间戳或帧采样面板复核，脚本不臆造帧率。
 
-### 3.2 稳态 / 滚动 CPU 与内存
+### 3.2 稳态 CPU 与内存
 
 ```powershell
 node tools/measure-device-perf.mjs --device 7ZU0226403000317 --phase steady --duration 20 --interval 250
 ```
 
-- 稳态：停留首页 / 会话列表，不操作。
-- 滚动：在长历史会话内上下滚动，脚本按间隔采样；峰值 CPU 对应滚动段。
+- 稳态：停留首页 / 会话列表，不操作；脚本按间隔采样 RSS 与 CPU，输出均值 / 峰值。
 
-### 3.3 切会话回收
+### 3.3 长历史滚动（scroll）
 
 ```powershell
-node tools/measure-device-perf.mjs --device 7ZU0226403000317 --phase session-switch --iterations 3 --duration 10
+node tools/measure-device-perf.mjs --device 7ZU0226403000317 --phase scroll --scroll-swipes 10 --duration 20 --interval 250
 ```
 
-每一轮在真机上手动切换到另一个会话；脚本在动作前后各取一次布局并采样稳态，对比挂载计数回落与 RSS 变化。
+- 脚本通过 `uitest uiInput swipe` 在应用内容区按固定节奏上下滑动，同时采样 CPU / RSS，记录均值、峰值与全部样本。
+- 坐标缺省按屏幕尺寸百分比落在内容区中段（x≈0.55W，y 0.72H→0.28H，避开顶栏 / 侧栏边缘）；`wm size` 不可用时回退 2560×1600。可配置项：
+  - `--scroll-swipes`：滑动次数（默认 10）；`--scroll-duration`：单次滑动时长 ms（默认 250）；`--scroll-pause`：两次滑动间隔 ms（默认 350）。
+  - `--scroll-x1 --scroll-y1 --scroll-x2 --scroll-y2`：覆盖为绝对坐标；`--scroll-width --scroll-height`：覆盖屏幕尺寸。
+- 滚动前请先打开一个长历史会话，确保内容区可滚动；峰值 CPU 对应滚动段，帧率仍以帧采样面板复核。
 
-### 3.4 产物
+### 3.4 切会话回收
 
-JSON 报告落在 `dist/perf/perf-<时间戳>.json`，含各阶段样本、布局计数与门禁判定；布局原始 dump 同目录 `layout-*.json`。
+```powershell
+node tools/measure-device-perf.mjs --device 7ZU0226403000317 --phase session-switch --iterations 3 --duration 10 --switch-action manual
+```
+
+- **脚本不伪造真实切换**：`--switch-action` 标明切换方式。缺省 `manual`（`switchMarker=manual-required`）表示需要人工在设备旁切换到另一个会话；`none` 表示本轮不切换、只做静态采样；`scripted:<id>` 为预留入口，当前同样不驱动切换，不回填虚构的切换结果。
+- 每一轮在切换前后各取一次布局并采样稳态，统计四类槽位（`desktopPluginManagerSlot-` / `desktopSessionRowLeadingSlot-` / `desktopSessionRowTrailingSlot-` / `desktopSessionRowActionSlot-`）挂载计数，对比挂载计数回落、轮次间行槽涨幅与 RSS 变化。
+
+### 3.5 产物
+
+JSON 报告落在 `dist/perf/perf-<时间戳>.json`，含各阶段样本、布局计数、冷启日志基线信息、切换标记与门禁判定；布局原始 dump 同目录 `layout-*.json`。滚动阶段报告内含 `scroll`（坐标 / 时长 / 间隔）、`screenSize` 与 `samples` 明细。
 
 ## 4. 指标定义与初始判据
 
@@ -65,12 +79,12 @@ JSON 报告落在 `dist/perf/perf-<时间戳>.json`，含各阶段样本、布�
 
 | 指标 | 定义 | 初始判据（平板） | 采集点 |
 |---|---|---|---|
-| 冷启首帧 | `aa start` → 设备侧持久日志出现就绪标记的墙钟 | ≤ 2500 ms（二次暖启 ≤ 1500 ms） | 3.1 |
+| 冷启首帧 | `aa start` → 本次启动新增日志内容中出现就绪标记的墙钟（旧日志基线不计入；首帧需截图复核） | ≤ 2500 ms（二次暖启 ≤ 1500 ms） | 3.1 |
 | 稳态 CPU | 空闲期 `/proc/<pid>/stat` utime+stime 折算占比均值 | ≤ 8% | 3.2 稳态段 |
-| 滚动 CPU | 长历史滚动段 CPU 峰值 | ≤ 25% | 3.2 滚动段 |
-| RSS 增长 | 切会话后 RSS 均值相对上一轮稳态的幅度 | 绝对值 ≤ 15% | 3.3 |
-| 行槽承载面 | 单个可见会话行 leading + trailing + action 承载面合计 | ≤ 3 | 3.3 切换后布局 |
-| 挂载回收 | 切换 / 离开后隐藏面是否被停表 / 卸载，计数不随重复切换爬升 | 轮次间挂载计数涨幅 ≤ 0 | 3.3 |
+| 滚动 CPU | 长历史滚动段 CPU 峰值 | ≤ 25% | 3.3 滚动段 |
+| RSS 增长 | 切会话后 RSS 均值相对上一轮稳态的幅度 | 绝对值 ≤ 15% | 3.4 |
+| 行槽承载面 | 单个可见会话行 leading + trailing + action 承载面合计 | ≤ 3 | 3.4 切换后布局 |
+| 挂载回收 | 切换 / 离开后隐藏面是否被停表 / 卸载，计数不随重复切换爬升 | 轮次间挂载计数涨幅 ≤ 0 | 3.4 |
 
 ### 手动复核项（脚本不臆造帧率）
 
@@ -90,3 +104,11 @@ JSON 报告落在 `dist/perf/perf-<时间戳>.json`，含各阶段样本、布�
 - 真实 ArkWeb 控制器数量无法从布局直接读出；当前以承载面节点数代理，最终以调试态 WebView 计数 / 内存剖面复核。
 - 长历史极限长度（数百轮）与超长文档的滚动帧率，需在真机造数后复测；离线只守住结构身份与复用缓存。
 - 镜像隐藏页面的保活与回收时长，待真机对照 R53 既有门禁做剖面确认。
+- 会话切换目前由人工在设备旁完成；`scripted:<id>` 驱动入口预留未实现，真实切换前的布局 / RSS 数据仅作静态对照。
+- 滚动坐标缺省按屏幕百分比落到内容区中段；不同分辨率 / 折叠形态需先对照首屏安全区，必要时用绝对坐标参数覆盖。
+
+## 7. 自测与离线门禁
+
+- 采集器纯函数自测（不连设备）：`node tools/measure-device-perf.mjs --self-test`，覆盖日志增量匹配、严格模式判定、样本统计、阈值判定、布局挂载计数。
+- 离线门禁主跑：`node tools/check-p3-performance-redundancy.mjs`；变异体自检：`node tools/check-p3-performance-redundancy.mjs --self-test`（12 个变异体必须逐条判红）。
+- 真机首帧 / 帧率 / CPU / 内存 / 挂载计数 / 回收仍以上述真机剖面为准，离线门禁不能替代真机验收。

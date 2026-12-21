@@ -7,19 +7,24 @@
  * 守住；本工具只负责把真机剖面数据落到 JSON，供后续判读。
  *
  * 采集项：
- *   · 冷启：force-stop → 拉起 EntryAbility → 进程出现 / 就绪标记的墙钟时长（首帧尽力而为，
- *     需配合截图 `snapshot_display` 或帧采样面板复核，本工具不臆造帧率）。
+ *   · 冷启：force-stop → 拉起 EntryAbility → 进程出现 / 就绪标记的墙钟时长。
+ *     就绪判定只匹配本次启动之后新增的日志内容（启动前先记录基线文本），旧 READY 行
+ *     不再计入；首帧未直接测量，需配合截图 `snapshot_display` 或帧采样面板复核。
  *   · 稳态 / 滚动：按间隔采样 `/proc/<pid>/status` 的 VmRSS、`/proc/<pid>/stat` 的
- *     utime+stime，折算 CPU% 与 RSS 均值 / 峰值。
+ *     utime+stime，折算 CPU% 与 RSS 均值 / 峰值。滚动阶段通过 `uitest uiInput swipe`
+ *     在内容区按固定节奏上下滑动，坐标 / 时长 / 间隔可配置，默认对平板安全。
  *   · 挂载计数：`uitest dumpLayout` 导出布局，按节点 id 前缀统计管理槽、行 leading /
  *     trailing / action 槽对应的承载面数量（代理 ArkWeb 实例数）。
  *   · 回收：会话切换 / 离开后再取一次布局，对比挂载计数是否回落；记录 RSS 是否随
- *     重复切换单调爬升。
+ *     重复切换单调爬升。脚本不伪造真实切换：`--switch-action` 标明切换方式，缺省
+ *     `manual` 表示需要人工在设备旁完成切换，before/after 布局与 RSS 仅作静态对照。
  *
  * 用法（在工程根执行，设备已 `hdc list targets` 可见）：
  *   node tools/measure-device-perf.mjs --device 7ZU0226403000317 --phase all
  *   node tools/measure-device-perf.mjs --phase cold-start --duration 20 --interval 250
- *   node tools/measure-device-perf.mjs --phase session-switch --iterations 3 --out dist/perf
+ *   node tools/measure-device-perf.mjs --phase scroll --scroll-swipes 10 --duration 20
+ *   node tools/measure-device-perf.mjs --phase session-switch --iterations 3 --switch-action manual
+ *   node tools/measure-device-perf.mjs --self-test
  *
  * 仅读设备；不调用 `hdc install`、`hdc uninstall`、`aa force-stop` 之外的写操作。
  * 阈值是初始基线，需用首份真机剖面校准后再固化为门禁。
@@ -32,6 +37,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
+const LOG_FILES = ['node-output.log', 'dshm-host.log'];
+const LOG_DIR = (bundle) => `/data/app/el2/100/base/${bundle}/haps/entry/files`;
+
 const DEFAULTS = {
   device: '7ZU0226403000317',
   bundle: 'com.dshm.dshclient',
@@ -41,6 +49,21 @@ const DEFAULTS = {
   iterations: 3,
   out: 'dist/perf',
   readyMarker: 'READY|FIRST_FRAME|history ready|core ready',
+  // 严格就绪模式：基线缺失 / 日志被轮转截断时，不把现有内容判成本次启动就绪。
+  strictReady: false,
+  // 滚动阶段：滑动次数、单次滑动时长 ms、两次滑动间隔 ms；坐标缺省按屏幕尺寸百分比
+  // 落在内容区中段（避开顶栏 / 侧栏边缘），可用绝对坐标参数覆盖。
+  scrollSwipes: 10,
+  scrollDuration: 250,
+  scrollPause: 350,
+  scrollWidth: null,
+  scrollHeight: null,
+  scrollX1: null,
+  scrollY1: null,
+  scrollX2: null,
+  scrollY2: null,
+  // manual：人工在设备旁切换；none：不切换只采样；scripted:<id>：预留，当前不驱动切换。
+  switchAction: 'manual',
   // 初始判据（毫秒 / 百分比 / 计数），真机首跑后按基线校准。
   criteria: {
     coldStartFirstFrameMs: 2500,
@@ -56,18 +79,30 @@ const DEFAULTS = {
 
 function parseArgs(argv) {
   const opts = { ...DEFAULTS };
+  const num = (v) => Number(v);
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = () => argv[i + 1];
     if (arg === '--device') { opts.device = next(); i += 1; }
     else if (arg === '--bundle') { opts.bundle = next(); i += 1; }
     else if (arg === '--ability') { opts.ability = next(); i += 1; }
-    else if (arg === '--duration') { opts.duration = Number(next()); i += 1; }
-    else if (arg === '--interval') { opts.interval = Number(next()); i += 1; }
-    else if (arg === '--iterations') { opts.iterations = Number(next()); i += 1; }
+    else if (arg === '--duration') { opts.duration = num(next()); i += 1; }
+    else if (arg === '--interval') { opts.interval = num(next()); i += 1; }
+    else if (arg === '--iterations') { opts.iterations = num(next()); i += 1; }
     else if (arg === '--out') { opts.out = next(); i += 1; }
     else if (arg === '--ready-marker') { opts.readyMarker = next(); i += 1; }
     else if (arg === '--phase') { opts.phase = next(); i += 1; }
+    else if (arg === '--strict-ready') { opts.strictReady = true; }
+    else if (arg === '--switch-action') { opts.switchAction = next(); i += 1; }
+    else if (arg === '--scroll-swipes') { opts.scrollSwipes = num(next()); i += 1; }
+    else if (arg === '--scroll-duration') { opts.scrollDuration = num(next()); i += 1; }
+    else if (arg === '--scroll-pause') { opts.scrollPause = num(next()); i += 1; }
+    else if (arg === '--scroll-width') { opts.scrollWidth = num(next()); i += 1; }
+    else if (arg === '--scroll-height') { opts.scrollHeight = num(next()); i += 1; }
+    else if (arg === '--scroll-x1') { opts.scrollX1 = num(next()); i += 1; }
+    else if (arg === '--scroll-y1') { opts.scrollY1 = num(next()); i += 1; }
+    else if (arg === '--scroll-x2') { opts.scrollX2 = num(next()); i += 1; }
+    else if (arg === '--scroll-y2') { opts.scrollY2 = num(next()); i += 1; }
   }
   if (!opts.phase) opts.phase = 'all';
   return opts;
@@ -90,7 +125,7 @@ function resolveHdc() {
 const HDC = resolveHdc();
 
 function runHdc(args, opts) {
-  const targs = opts.device ? ['-t', opts.device] : [];
+  const targs = opts && opts.device ? ['-t', opts.device] : [];
   try {
     return execFileSync(HDC, [...targs, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   } catch (err) {
@@ -115,12 +150,12 @@ function readProc(pid, opts) {
   const stat = runHdc(['shell', `cat /proc/${pid}/stat`], opts ?? { device: undefined });
   const rssMatch = /^VmRSS:\s*(\d+)\s*kB/m.exec(status);
   const rssKb = rssMatch ? Number(rssMatch[1]) : null;
-  // /proc/<pid>/stat：字段 14 utime、15 stime（时钟滴答）；comm 内含空格时按右括号后切分。
+  // /proc/<pid>/stat：comm 内含空格时按右括号后切分；fields[0] 是 state（原第 3 列），
+  // 原第 14/15 列 utime/stime 位于 fields[11]/fields[12]（时钟滴答）。
   const rb = stat.lastIndexOf(')');
   let utime = null; let stime = null;
   if (rb >= 0) {
     const fields = stat.slice(rb + 2).split(/\s+/);
-    // fields[0] 是 state（原 stat 第 3 列）⇒ 原第 14/15 列 utime/stime 位于 fields[11]/fields[12]。
     utime = Number(fields[11]);
     stime = Number(fields[12]);
   }
@@ -135,13 +170,95 @@ function cpuPercent(prev, curr, intervalMs) {
   return Math.round((elapsedTicks / ticksPerSec / seconds) * 1000) / 10;
 }
 
-/** 布局挂载计数：按节点 id 前缀统计承载面，代理 ArkWeb 实例数。 */
+/* ── 日志增量匹配（纯函数，可自测） ─────────────────────────────────────── */
+
+/** 读取设备侧持久日志文本；文件缺失或不可读时返回空串。 */
+function readRemoteLog(opts, name) {
+  return runHdc(['shell', `cat ${LOG_DIR(opts.bundle)}/${name}`], opts);
+}
+
+/** 启动前记录各日志基线：保留全文用于前缀比对，同时记录长度便于判读。 */
+function captureLogBaseline(opts) {
+  return LOG_FILES.map((name) => {
+    const text = readRemoteLog(opts, name);
+    return { name, exists: text.length > 0, size: text.length, text };
+  });
+}
+
+/**
+ * 由基线与当前内容推导本次启动的增量文本。
+ * - 基线文件在启动前不存在：当前内容视为新增（rotated=true）。
+ * - 当前文本以基线开头：只取追加部分（truncated=false）。
+ * - 否则视为日志被轮转 / 重写：整段当前内容按新增处理并打 truncated 标记，保守判读。
+ */
+function deriveIncremental(baseline, current) {
+  if (baseline === null || baseline.exists === false) {
+    return { text: current, truncated: true, rotated: true };
+  }
+  if (current.startsWith(baseline.text)) {
+    return { text: current.slice(baseline.text.length), truncated: false, rotated: false };
+  }
+  return { text: current, truncated: true, rotated: false };
+}
+
+/** 在增量文本上匹配就绪标记；返回是否命中与命中来源文本段。 */
+function matchReadyMarker(incremental, markerSource) {
+  const re = new RegExp(markerSource, 'i');
+  return { matched: re.test(incremental.text), truncated: incremental.truncated, rotated: incremental.rotated };
+}
+
+/**
+ * 严格模式判定：基线无效（轮转 / 截断）时不把现有内容判就绪；
+ * 非严格模式从宽命中，但仍带 truncated/rotated 标记供人工复核。
+ */
+function readyAllowed(verdict, strictReady) {
+  const invalid = verdict.truncated || verdict.rotated;
+  return verdict.matched && (!strictReady || !invalid);
+}
+
+/* ── 样本统计（纯函数，可自测） ────────────────────────────────────────── */
+
+/** 汇总一组采样点的 RSS / CPU 均值与峰值；null 样本不计入。 */
+function summarizeSamples(samples) {
+  const rss = samples.filter((s) => s.rssKb !== null).map((s) => s.rssKb);
+  const cpu = samples.filter((s) => s.cpuPct !== null).map((s) => s.cpuPct);
+  return {
+    samples: samples.length,
+    rssKb: {
+      avg: rss.length ? Math.round(rss.reduce((a, b) => a + b, 0) / rss.length) : null,
+      peak: rss.length ? Math.max(...rss) : null
+    },
+    cpuPct: {
+      avg: cpu.length ? Math.round((cpu.reduce((a, b) => a + b, 0) / cpu.length) * 10) / 10 : null,
+      peak: cpu.length ? Math.max(...cpu) : null
+    }
+  };
+}
+
+/* ── 布局挂载计数（纯函数，可自测） ────────────────────────────────────── */
+
 const SLOT_PREFIXES = {
   manager: 'desktopPluginManagerSlot-',
   rowLeading: 'desktopSessionRowLeadingSlot-',
   rowTrailing: 'desktopSessionRowTrailingSlot-',
   rowAction: 'desktopSessionRowActionSlot-'
 };
+
+/** 按节点 id 前缀统计承载面数量，代理 ArkWeb 实例数。 */
+function countLayoutNodes(nodes) {
+  const counts = {};
+  for (const [label, prefix] of Object.entries(SLOT_PREFIXES)) {
+    counts[label] = nodes.filter((node) => String(node.id).startsWith(prefix)).length;
+  }
+  counts.rowSlotTotal = counts.rowLeading + counts.rowTrailing + counts.rowAction;
+  return counts;
+}
+
+function walkLayout(node, out) {
+  if (!node) return;
+  if (node.id) out.push(node);
+  for (const child of node.children ?? []) walkLayout(child, out);
+}
 
 function dumpLayout(opts, tag) {
   const remote = `/data/local/tmp/perf-${tag}.json`;
@@ -152,18 +269,8 @@ function dumpLayout(opts, tag) {
   let parsed;
   try { parsed = JSON.parse(readFileSync(local, 'utf8')); } catch { return { counts: {}, nodes: [] }; }
   const nodes = [];
-  const walk = (node) => {
-    if (!node) return;
-    if (node.id) nodes.push(node);
-    for (const child of node.children ?? []) walk(child);
-  };
-  walk(parsed);
-  const counts = {};
-  for (const [label, prefix] of Object.entries(SLOT_PREFIXES)) {
-    counts[label] = nodes.filter((node) => String(node.id).startsWith(prefix)).length;
-  }
-  counts.rowSlotTotal = counts.rowLeading + counts.rowTrailing + counts.rowAction;
-  return { counts, nodes };
+  walkLayout(parsed, nodes);
+  return { counts: countLayoutNodes(nodes), nodes };
 }
 
 function sampleSteady(opts, seconds, tag) {
@@ -184,23 +291,82 @@ function sampleSteady(opts, seconds, tag) {
     const before = Date.now();
     while (Date.now() - before < intervalMs) { /* spin */ }
   }
-  const rss = samples.filter((s) => s.rssKb !== null).map((s) => s.rssKb);
-  const cpu = samples.filter((s) => s.cpuPct !== null).map((s) => s.cpuPct);
-  const summary = {
-    samples: samples.length,
-    rssKb: {
-      avg: rss.length ? Math.round(rss.reduce((a, b) => a + b, 0) / rss.length) : null,
-      peak: rss.length ? Math.max(...rss) : null
-    },
-    cpuPct: {
-      avg: cpu.length ? Math.round((cpu.reduce((a, b) => a + b, 0) / cpu.length) * 10) / 10 : null,
-      peak: cpu.length ? Math.max(...cpu) : null
-    }
-  };
-  return { tag, summary };
+  return { tag, summary: summarizeSamples(samples), samples };
 }
 
+/* ── 屏幕尺寸与滚动驱动 ────────────────────────────────────────────────── */
+
+/** 读取屏幕尺寸；`wm size` 不可用时回退到配置 / 默认 2560×1600（平板常见档）。 */
+function getScreenSize(opts) {
+  const w = opts.scrollWidth;
+  const h = opts.scrollHeight;
+  if (w && h) return { w, h, source: 'config' };
+  const raw = runHdc(['shell', 'wm size'], opts);
+  const match = /(\d+)\s*x\s*(\d+)/.exec(raw);
+  if (match) return { w: Number(match[1]), h: Number(match[2]), source: 'wm-size' };
+  return { w: 2560, h: 1600, source: 'fallback' };
+}
+
+/** 解析滑动坐标：显式绝对坐标优先；否则按屏幕尺寸百分比落在内容区中段。 */
+function resolveScrollPoints(opts, size) {
+  const px = (v, ratio) => (v === null || v === undefined ? Math.round(size.w * ratio) : v);
+  const py = (v, ratio) => (v === null || v === undefined ? Math.round(size.h * ratio) : v);
+  return {
+    x1: px(opts.scrollX1, 0.55),
+    y1: py(opts.scrollY1, 0.72),
+    x2: px(opts.scrollX2, 0.55),
+    y2: py(opts.scrollY2, 0.28)
+  };
+}
+
+function swipeOnce(opts, points) {
+  const args = ['shell', `uitest uiInput swipe ${points.x1} ${points.y1} ${points.x2} ${points.y2} ${opts.scrollDuration}`];
+  runHdc(args, opts);
+}
+
+function scrollPhase(opts) {
+  const size = getScreenSize(opts);
+  const points = resolveScrollPoints(opts, size);
+  const samples = [];
+  const intervalMs = Math.max(opts.interval, 50);
+  const deadline = Date.now() + opts.duration * 1000;
+  let prev = null;
+  let swipesDone = 0;
+  let nextSwipeAt = Date.now();
+  while (Date.now() < deadline) {
+    const now = Date.now();
+    if (swipesDone < opts.scrollSwipes && now >= nextSwipeAt) {
+      swipeOnce(opts, points);
+      swipesDone += 1;
+      nextSwipeAt = now + opts.scrollPause;
+    }
+    const pid = pidOf(opts.bundle, opts);
+    if (pid === null) {
+      samples.push({ at: now, pid: null, rssKb: null, cpuPct: null });
+      break;
+    }
+    const curr = readProc(pid, opts);
+    curr.cpuPct = cpuPercent(prev, curr, intervalMs);
+    samples.push(curr);
+    prev = curr;
+    const before = Date.now();
+    while (Date.now() - before < intervalMs) { /* spin */ }
+  }
+  return {
+    phase: 'scroll',
+    swipes: swipesDone,
+    screenSize: size,
+    scroll: { ...points, durationMs: opts.scrollDuration, pauseMs: opts.scrollPause },
+    summary: summarizeSamples(samples),
+    samples
+  };
+}
+
+/* ── 冷启 ─────────────────────────────────────────────────────────────── */
+
 function coldStart(opts) {
+  // 启动前先记录持久日志基线，避免把上一轮残留的 READY 行算成本次启动就绪。
+  const baseline = captureLogBaseline(opts);
   runHdc(['shell', `aa force-stop ${opts.bundle}`], opts);
   const t0 = Date.now();
   runHdc(['shell', `aa start -b ${opts.bundle} -a ${opts.ability}`], opts);
@@ -211,17 +377,33 @@ function coldStart(opts) {
     pid = pidOf(opts.bundle, opts);
     if (pid !== null) { pidAt = Date.now(); break; }
   }
-  // 就绪标记：设备侧持久日志（node-output.log / dshm-host.log），兜底为超时。
-  const readyRe = new RegExp(opts.readyMarker, 'i');
+
+  // 就绪标记：只在本次启动新增的日志内容上匹配；严格模式下基线缺失 / 轮转不判就绪。
+  const readyDeadline = Date.now() + opts.duration * 1000;
   let readyAt = null;
   let readySource = 'timeout';
-  const readyDeadline = Date.now() + opts.duration * 1000;
+  let readyNote = '';
   while (Date.now() < readyDeadline) {
-    const logs = ['node-output.log', 'dshm-host.log']
-      .map((name) => runHdc(['shell', `cat /data/app/el2/100/base/${opts.bundle}/haps/entry/files/${name}`], opts))
-      .join('\n');
-    if (readyRe.test(logs)) { readyAt = Date.now(); readySource = 'persistent-log'; break; }
+    const incrementals = baseline.map((b) => {
+      const current = readRemoteLog(opts, b.name);
+      return { name: b.name, ...deriveIncremental(b, current) };
+    });
+    const joined = incrementals.map((inc) => inc.text).join('\n');
+    const verdict = matchReadyMarker({ text: joined }, opts.readyMarker);
+    const baselineInvalid = incrementals.some((inc) => inc.rotated || inc.truncated);
+    if (readyAllowed(verdict, opts.strictReady)) {
+      readyAt = Date.now();
+      readySource = baselineInvalid ? 'persistent-log-incremental-rotated' : 'persistent-log-incremental';
+      readyNote = '日志基线在启动前已记录；命中来自本次启动新增内容';
+      break;
+    }
+    if (opts.strictReady && baselineInvalid) {
+      readySource = 'baseline-invalid';
+      readyNote = '严格模式：日志基线缺失或被轮转，未把现有内容判成本次就绪';
+      break;
+    }
   }
+
   const layout = dumpLayout(opts, 'cold-start');
   return {
     phase: 'cold-start',
@@ -229,47 +411,81 @@ function coldStart(opts) {
     pidDelayMs: pidAt === null ? null : pidAt - t0,
     readyDelayMs: readyAt === null ? null : readyAt - t0,
     readySource,
+    readyStrict: opts.strictReady,
+    readyNote,
+    firstFrameMeasurement: 'not-measured-directly',
+    limitations: [
+      '就绪为持久日志标记，不等于首帧上屏；首帧需截图时间戳或帧采样面板复核',
+      '日志被轮转 / 重写时，增量匹配会打 truncated/rotated 标记，判读从宽但需人工复核'
+    ],
+    baseline: baseline.map((b) => ({ name: b.name, exists: b.exists, size: b.size })),
     layout: layout.counts
   };
 }
 
+/* ── 会话切换 / 插件面挂载回收 ──────────────────────────────────────────── */
+
 function sessionSwitch(opts) {
   const rounds = [];
   let prevSteady = null;
+  let prevAfterLayout = null;
+  const action = String(opts.switchAction || 'manual');
+  // 脚本不驱动真实会话切换：缺省 manual 表示需人工在设备旁完成；none 只静态采样；
+  // scripted:<id> 为预留入口，当前同样不伪造切换结果。
+  const scripted = action.startsWith('scripted:');
+  const switchDriven = false;
+  const switchMarker = action === 'none' ? 'skipped-manual' : 'manual-required';
+  const switchNote = scripted
+    ? 'scripted 切换为预留入口，当前未驱动真实会话切换；布局 / RSS 仅作静态对照'
+    : action === 'none'
+      ? '本轮未切换会话；前后布局与 RSS 只反映静态停留状态'
+      : '脚本未执行真实会话切换；切换需人工在设备旁完成，before/after 布局与 RSS 仅作静态对照';
+
   for (let i = 0; i < opts.iterations; i += 1) {
-    // 手动在真机上切换到另一个会话；脚本只在动作前后采样并取布局。
     const before = dumpLayout(opts, `switch-${i}-before`);
     const steady = sampleSteady(opts, Math.min(opts.duration, 10), `switch-${i}`);
     const after = dumpLayout(opts, `switch-${i}-after`);
     const rssGrowth = prevSteady === null || prevSteady.summary.rssKb.avg === null
       ? null
       : Math.round(((steady.summary.rssKb.avg - prevSteady.summary.rssKb.avg) / prevSteady.summary.rssKb.avg) * 1000) / 10;
+    const mountDelta = prevAfterLayout === null
+      ? null
+      : after.counts.rowSlotTotal - prevAfterLayout.rowSlotTotal;
     rounds.push({
       index: i,
       beforeLayout: before.counts,
       afterLayout: after.counts,
       steady,
-      rssGrowthPct: rssGrowth
+      rssGrowthPct: rssGrowth,
+      mountDeltaRowSlots: mountDelta
     });
     prevSteady = steady;
+    prevAfterLayout = after.counts;
   }
-  return { phase: 'session-switch', rounds };
+  return {
+    phase: 'session-switch',
+    switchAction: action,
+    switchDriven,
+    switchMarker,
+    switchNote,
+    rounds
+  };
 }
 
-function evaluate(report, opts) {
-  const c = opts.criteria;
+/* ── 阈值判定（纯函数，可自测） ────────────────────────────────────────── */
+
+function evaluateChecks(report, criteria) {
+  const c = criteria;
   const checks = [];
   const cold = report.phases.find((p) => p.phase === 'cold-start');
-  if (cold) {
-    if (cold.readyDelayMs !== null) {
-      checks.push({
-        id: 'cold-first-frame',
-        pass: cold.readyDelayMs <= c.coldStartFirstFrameMs,
-        observedMs: cold.readyDelayMs,
-        thresholdMs: c.coldStartFirstFrameMs,
-        note: '就绪标记来自设备侧持久日志，首帧需截图/帧采样面板复核'
-      });
-    }
+  if (cold && cold.readyDelayMs !== null) {
+    checks.push({
+      id: 'cold-first-frame',
+      pass: cold.readyDelayMs <= c.coldStartFirstFrameMs,
+      observedMs: cold.readyDelayMs,
+      thresholdMs: c.coldStartFirstFrameMs,
+      note: `就绪标记来源：${cold.readySource}；首帧需截图/帧采样面板复核`
+    });
   }
   for (const phase of report.phases) {
     if (phase.phase === 'steady' && phase.cpuPct?.avg !== null && phase.cpuPct?.avg !== undefined) {
@@ -279,6 +495,15 @@ function evaluate(report, opts) {
         observedPct: phase.cpuPct.avg,
         thresholdPct: c.idleCpuPct,
         note: '稳态空闲期 CPU 均值；滚动段峰值另见 summary.cpuPct.peak'
+      });
+    }
+    if (phase.phase === 'scroll' && phase.summary?.cpuPct?.peak !== null && phase.summary?.cpuPct?.peak !== undefined) {
+      checks.push({
+        id: 'scroll-cpu-peak',
+        pass: phase.summary.cpuPct.peak <= c.scrollCpuPct,
+        observedPct: phase.summary.cpuPct.peak,
+        thresholdPct: c.scrollCpuPct,
+        note: '长历史滚动段 CPU 峰值；滑动节奏与坐标见 report.scroll'
       });
     }
     if (phase.phase === 'session-switch') {
@@ -300,14 +525,116 @@ function evaluate(report, opts) {
             note: '切会话后 RSS 相对上一轮稳态的允许涨幅（回收不下滑为正）'
           });
         }
+        if (round.mountDeltaRowSlots !== null) {
+          checks.push({
+            id: `mount-growth-${round.index}`,
+            pass: round.mountDeltaRowSlots <= c.mountGrowthOnSwitch,
+            observed: round.mountDeltaRowSlots,
+            threshold: c.mountGrowthOnSwitch,
+            note: '轮次间行槽承载面涨幅；隐藏面不应随重复切换反复重建'
+          });
+        }
       }
     }
   }
   return checks;
 }
 
+/* ── 纯函数自测 ────────────────────────────────────────────────────────── */
+
+function runSelfTest() {
+  const failures = [];
+  const check = (name, cond) => {
+    if (!cond) failures.push(name);
+  };
+
+  // 1. 旧日志中的 READY 行不计入本次启动：增量里没有标记就不命中。
+  const baselineOld = { name: 'node-output.log', exists: true, size: 19, text: 'old READY line\n' };
+  const currentOld = baselineOld.text + 'new frame\n';
+  const incOld = deriveIncremental(baselineOld, currentOld);
+  const verdictOld = matchReadyMarker(incOld, 'READY|FIRST_FRAME');
+  check('selftest/old-ready-ignored: 基线旧 READY 不应命中', verdictOld.matched === false);
+
+  // 2. 新增内容里出现 FIRST_FRAME 应命中，且命中来自增量。
+  const incNew = deriveIncremental(baselineOld, baselineOld.text + 'FIRST_FRAME ok\n');
+  const verdictNew = matchReadyMarker(incNew, 'READY|FIRST_FRAME');
+  check('selftest/new-ready-matched: 增量 FIRST_FRAME 应命中', verdictNew.matched === true);
+  check('selftest/new-ready-text: 增量只含追加部分', incNew.text === 'FIRST_FRAME ok\n');
+
+  // 3. 日志被轮转 / 重写：整段按新增并打 truncated 标记。
+  const incRot = deriveIncremental(baselineOld, 'fresh log\ncontent\n');
+  check('selftest/log-rotated-flag: 轮转应打 truncated', incRot.truncated === true);
+  check('selftest/log-rotated-text: 轮转后整段视为增量', incRot.text === 'fresh log\ncontent\n');
+
+  // 4. 基线文件启动前不存在：当前内容视为新增并打 rotated 标记。
+  const missingBase = { name: 'dshm-host.log', exists: false, size: 0, text: '' };
+  const incMissing = deriveIncremental(missingBase, 'READY boot\n');
+  check('selftest/baseline-missing: 缺基线应打 rotated', incMissing.rotated === true);
+
+  // 5. 样本统计：null 不计入，均值 / 峰值正确。
+  const samples = [
+    { rssKb: 100, cpuPct: 10 },
+    { rssKb: null, cpuPct: null },
+    { rssKb: 200, cpuPct: 20 },
+    { rssKb: 300, cpuPct: 30 }
+  ];
+  const summary = summarizeSamples(samples);
+  check('selftest/summary-rss-avg: RSS 均值', summary.rssKb.avg === 200);
+  check('selftest/summary-rss-peak: RSS 峰值', summary.rssKb.peak === 300);
+  check('selftest/summary-cpu-avg: CPU 均值', summary.cpuPct.avg === 20);
+  check('selftest/summary-cpu-peak: CPU 峰值', summary.cpuPct.peak === 30);
+  check('selftest/summary-count: 样本条数（含 null）', summary.samples === 4);
+
+  // 6. 阈值判定：达标通过、越线判红。
+  const reportPass = { phases: [{ phase: 'cold-start', readyDelayMs: 2000 }] };
+  const reportFail = { phases: [{ phase: 'cold-start', readyDelayMs: 3000 }] };
+  const crit = { coldStartFirstFrameMs: 2500 };
+  const passCheck = evaluateChecks(reportPass, crit)[0];
+  const failCheck = evaluateChecks(reportFail, crit)[0];
+  check('selftest/judge-pass: 2000ms 应通过', passCheck.pass === true);
+  check('selftest/judge-fail: 3000ms 应判红', failCheck.pass === false);
+
+  // 7. 布局挂载计数：四类前缀分别统计，行槽合计正确。
+  const nodes = [
+    { id: 'desktopPluginManagerSlot-1' },
+    { id: 'desktopPluginManagerSlot-2' },
+    { id: 'desktopSessionRowLeadingSlot-1' },
+    { id: 'desktopSessionRowTrailingSlot-1' },
+    { id: 'desktopSessionRowActionSlot-1' },
+    { id: 'desktopOther-1' }
+  ];
+  const counts = countLayoutNodes(nodes);
+  check('selftest/layout-manager: 管理槽计数', counts.manager === 2);
+  check('selftest/layout-row-leading: 行 leading 计数', counts.rowLeading === 1);
+  check('selftest/layout-row-trailing: 行 trailing 计数', counts.rowTrailing === 1);
+  check('selftest/layout-row-action: 行 action 计数', counts.rowAction === 1);
+  check('selftest/layout-row-total: 行槽合计', counts.rowSlotTotal === 3);
+
+  // 8. 严格模式：基线无效（轮转 / 截断）时，即使现有内容含标记也不判就绪；非严格模式从宽命中。
+  const incStrict = deriveIncremental(baselineOld, 'READY rotated boot\n');
+  const strictVerdict = matchReadyMarker(incStrict, 'READY|FIRST_FRAME');
+  check('selftest/strict-invalid-blocked: 严格模式基线无效不判就绪',
+    readyAllowed(strictVerdict, true) === false);
+  check('selftest/nonstrict-invalid-relaxed: 非严格模式基线无效从宽命中',
+    readyAllowed(strictVerdict, false) === true);
+
+  if (failures.length > 0) {
+    console.error(`自检失败：${failures.length} 项未通过：`);
+    for (const f of failures) console.error(`✗ ${f}`);
+    process.exit(3);
+  }
+  console.log('自检通过：日志增量匹配、严格模式判定、样本统计、阈值判定、布局挂载计数全部通过。');
+}
+
+/* ── 主流程 ────────────────────────────────────────────────────────────── */
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (process.argv.includes('--self-test')) {
+    runSelfTest();
+    return;
+  }
+
   const targets = listTargets();
   if (targets.length === 0) {
     console.error('没有在线设备（hdc list targets 为空）。接上平板后重跑。');
@@ -324,6 +651,7 @@ function main() {
   if (opts.phase === 'all' || opts.phase === 'steady') {
     phases.push({ phase: 'steady', ...sampleSteady(opts, opts.duration, 'steady').summary });
   }
+  if (opts.phase === 'all' || opts.phase === 'scroll') phases.push(scrollPhase(opts));
   if (opts.phase === 'all' || opts.phase === 'session-switch') phases.push(sessionSwitch(opts));
 
   const report = {
@@ -333,17 +661,17 @@ function main() {
     phase: opts.phase,
     phases
   };
-  report.checks = evaluate(report, opts);
+  report.checks = evaluateChecks(report, opts.criteria);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const reportPath = join(resolve(ROOT, opts.out), `perf-${stamp}.json`);
   writeFileSync(reportPath, JSON.stringify(report, null, 2), 'utf8');
 
   console.log(`采集完成：${reportPath}`);
-  for (const check of report.checks) {
-    const mark = check.pass ? '✅' : '⚠️';
-    console.log(`${mark} ${check.id}: ${JSON.stringify(check.observed ?? check.observedMs ?? check.observedPct)}` +
-      (check.note ? `（${check.note}）` : ''));
+  for (const checkItem of report.checks) {
+    const mark = checkItem.pass ? '✅' : '⚠️';
+    console.log(`${mark} ${checkItem.id}: ${JSON.stringify(checkItem.observed ?? checkItem.observedMs ?? checkItem.observedPct)}` +
+      (checkItem.note ? `（${checkItem.note}）` : ''));
   }
   const failed = report.checks.filter((c) => !c.pass).length;
   if (failed > 0) console.log(`提示：${failed} 项未达初始阈值，需结合真机剖面判读，不直接等同回归。`);
