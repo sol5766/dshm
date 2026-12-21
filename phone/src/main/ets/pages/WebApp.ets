@@ -45,7 +45,7 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, window, FrameCallback } from '@kit.ArkUI';
+import { curves, window, FrameCallback, uiMaterial } from '@kit.ArkUI';
 import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
@@ -62,7 +62,7 @@ import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
 import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
-import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import { copyText, hapticTap, dialogMaterial, immersiveMaterialSupported, ScanSaveKind, persistScanResults, scanUris } from 'platform';
 import {
   buildWebClipboardPasteScript,
   readWebClipboardPayload,
@@ -4020,6 +4020,11 @@ const KEY_HOST_LAUNCH_URL: string = 'dshHostLaunchUrl';
 const KEY_HOST_BOOT_ERROR: string = 'dshHostBootError';
 /** 【与 PC 壳对齐（2026-11-26）：Web 预挂】预挂期 ArkWeb 承载的空页（entry 壳同名常量） */
 const STARTUP_BLANK_URL: string = 'about:blank';
+/**
+ * 半模态「居中样式」成立的最小窗口宽度（vp）——框架明文规则：窗口 <600vp 只有底部 / 全屏两种样式，
+ * preferType 写 CENTER 也不被采用。关于面板据此决定要不要传 width（见 aboutSheetOptions）。
+ */
+const SHEET_CENTER_MIN_WINDOW_VP: number = 600;
 
 /** EntryAbility 发布的三键可见性（自由窗口 ⟺ 三键在）：与能力层**同名同值**的约定键 */
 const KEY_DECOR_KEYS_VISIBLE: string = 'dshDecorKeysVisible';
@@ -4269,6 +4274,8 @@ struct WebApp {
   @State cloudSyncOpen: boolean = false;
   /** 左下角账号菜单 → 关于本项目（与 entry/tablet 同一份 AboutPanel）。 */
   @State aboutOpen: boolean = false;
+  /** 主窗宽度（vp）；0 = 尚未读到。关于面板的 sheet 参数随它重算（见 aboutSheetOptions）。 */
+  @State windowWidthVp: number = 0;
   /** 打开面板时是否**落地即弹**官方登录面板（一次性；由 CloudSyncSettings 自己消费并清零）。 */
   @State cloudSyncAutoLogin: boolean = false;
   /** 云同步清单统计是否在刷新（同步桥 + 异步统计的并发去重，见 refreshCloudStats）。 */
@@ -4590,8 +4597,21 @@ struct WebApp {
   private keyboardVisible: boolean = false;
   /** 主窗几何变化：与 EntryAbility 的几何记忆监听并存，只负责页面视口回正 */
   private onWindowGeometryChanged: () => void = (): void => {
+    this.applyWindowWidth(this.decorWin);
     this.scheduleViewportReconcile('window-geometry');
   };
+
+  /** 读一次主窗宽度（vp）记进状态；窗口已销毁等时序性异常时保持上一次的值。 */
+  private applyWindowWidth(win: window.Window | undefined): void {
+    if (win === undefined) {
+      return;
+    }
+    try {
+      this.windowWidthVp = px2vp(win.getWindowProperties().windowRect.width);
+    } catch (e) {
+      // 窗口已销毁等时序性异常：忽略
+    }
+  }
 
   // ── 窗口外观取色 ──
   @State windowBg: string = '#FFFFFF';
@@ -6550,6 +6570,7 @@ struct WebApp {
     }
     window.getLastWindow(ctx).then((win: window.Window) => {
       this.decorWin = win;
+      this.applyWindowWidth(win);
       this.applyDecorRect(win.getTitleButtonRect());
       win.on('windowTitleButtonRectChange', (rect: window.TitleButtonRect) => {
         this.applyDecorRect(rect);
@@ -7730,6 +7751,17 @@ struct WebApp {
     }
     this.systemBarApplied = mode;
     this.themeMode = mode; // @State：图标/三键等图形元素据此取色（见字段注释）
+    /*
+     * 【外观切换后必须重采页面底色（2026-12-21 手机真机）】pageBg 只在 onPageEnd 采一次：
+     * 应用内由浅色切到深色后它仍是浅色时采到的 #FFFFFF，下面这行 `windowBg` 便继续取白，
+     * 而手持档状态栏透明、露出的是根容器底色 ⇒ 深色页面头顶一条白带。
+     * 官方 ui-theme 改 color-scheme 后 body 背景同步生效，故这里立即重采一次；
+     * 样式可能稍晚稳定，400ms 后再补一次（与 onPageEnd 同口径，幂等）。
+     */
+    this.samplePageBackground();
+    setTimeout((): void => {
+      this.samplePageBackground();
+    }, 400);
     // 取色只有一份真源（平台侧 windowChromeFor）：能力层在切后台时的"再收敛一次"用同一份，
     // 见 platform/.../WindowChrome.ets 与 docs/166 §2 的竞态说明。
     const chrome = windowChromeFor(mode);
@@ -8259,12 +8291,72 @@ struct WebApp {
     }
   }
 
+  /**
+   * 关于面板的 sheet 参数（随窗口宽度、应用外观重算，故读 @State windowWidthVp / themeMode）。
+   *
+   * 形态由框架按窗口宽度裁定，preferType 说了不算：窗口 <600vp（手机）只有底部样式，居中样式
+   * 要 ≥600vp（折叠展开）才成立。两种形态各取所需：
+   * - 底部样式：**不传 width**，sheet 默认铺满窗口宽。此前恒传 360vp，手机上左右各留一条边
+   *   （2026-12-21 真机：sheet 页 [53..1268] / 1320px）。此形态下 height 无效、高度由 detents 定：
+   *   两档停靠 —— 中档约等于原先的 448vp，大档留给开源声明的长清单（原先固定 448vp，几百行
+   *   只能在小半屏里滚）。系统拖拽条关掉：它建在系统主题作用域里，底色跟**系统**深浅色，
+   *   系统深色 + 应用浅色时浅色面板顶上横一条深色带（同次真机复现）；指示条改由 AboutPanel
+   *   自画（dragHandle，随应用外观取色）。
+   * - 居中样式：保留 360×448 的紧凑弹窗（此形态下 MEDIUM / LARGE 档位无效，height 生效）。
+   *
+   * 材质：沉浸光感（THICK，不赋色）——保留完整材质滤镜/折射/高光；`materialColor` 哪怕留一成
+   * 透明度也会把光感盖成接近纯白（2026-12-21 真机：90% 白赋色下用户反馈"没感觉有沉浸光感"）。
+   * 材质层自身深浅跟**当前显示外观**走，所以面板文字也按 `systemAppearance()` 取深浅（与材质同一侧），
+   * 不再用赋色去硬掰应用外观；材质不可用（API<26 等）时 AboutPanel 退回实底兜底。
+   */
+  private aboutSheetOptions(): SheetOptions {
+    const opts: SheetOptions = {
+      preferType: SheetType.CENTER, height: 448,
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      showClose: false, dragBar: false,
+      systemMaterial: this.aboutSheetMaterial(),
+      onDisappear: (): void => { this.aboutOpen = false; }
+    };
+    if (this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP) {
+      opts.width = 360;
+    }
+    return opts;
+  }
+
+  /** 关于 sheet 的材质是否已构造过（含"判定为不可用"的结果，避免每帧重建材质对象）。 */
+  private aboutMaterialBuilt: boolean = false;
+  private aboutMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
+
+  /**
+   * 关于 sheet 的沉浸光感材质（THICK、不赋色，构造一次复用）：返回 undefined = 挂不上
+   * （API<26 / 设备不支持），此时 AboutPanel 改用自带实底兜底（solidSurface）。
+   */
+  private aboutSheetMaterial(): uiMaterial.ImmersiveMaterial | undefined {
+    if (!this.aboutMaterialBuilt) {
+      this.aboutMaterialBuilt = true;
+      this.aboutMaterial = immersiveMaterialSupported() ? dialogMaterial() : undefined;
+    }
+    return this.aboutMaterial;
+  }
+
+  /** 当前窗口是否窄到只落成底部样式（见 aboutSheetOptions）。 */
+  private aboutSheetIsBottom(): boolean {
+    return this.windowWidthVp < SHEET_CENTER_MIN_WINDOW_VP;
+  }
+
+  /** 面板文字深浅跟材质层的实际外观（systemAppearance，与 config.colorMode 同源）走，不跟 Web 应用外观。 */
+  private aboutSheetDark(): boolean {
+    return this.systemAppearance() === 'dark';
+  }
+
   @Builder
   ProjectAboutSheet() {
-    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
       AboutPanel({
         coreVersion: this.dshCoreVersion(),
-        themeDark: this.themeMode === 'dark',
+        themeDark: this.aboutSheetDark(),
+        dragHandle: this.aboutSheetIsBottom(),
+        solidSurface: this.aboutSheetMaterial() === undefined,
         onLink: (url: string): void => this.openExternal(url, 'confirm'),
         onClose: (): void => { this.aboutOpen = false; }
       })
@@ -8705,18 +8797,18 @@ struct WebApp {
        * 一并删掉了（动作分支与 import 都还在）。门禁 `check-cloud-sync-plugin`
        * 的「原生壳必须有 CloudSyncSettings({」当场判红 —— 这条判据救了一次。
        */
-      /* 关于本项目 Sheet（账号菜单回调打开；手机宽度自适应居中）。 */
+/* 关于本项目 Sheet（账号菜单回调打开）。
+         【sheet 外框管不到主题】sheet 页（材质 / 系统拖拽条）建在系统主题作用域里：锚点外再包一层
+         WithTheme 也不跟应用外观（2026-12-21 手机真机验证过，浅色面板顶上仍是一条系统深色的拖拽条区）。
+         所以应用外观只由面板这一侧负责：材质按应用外观赋色（aboutSheetOptions）、系统拖拽条关掉改由
+         AboutPanel 自画指示条，builder 内再包 WithTheme 管内容里的滚动条。 */
       Column()
         .width(1)
         .height(1)
         .position({ x: 0, y: 0 })
         .hitTestBehavior(HitTestMode.None)
         .id('dshm-account-anchor')
-        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), {
-          preferType: SheetType.CENTER, width: 360, height: 448, showClose: false, dragBar: false,
-          systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.aboutOpen = false; }
-        })
+        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), this.aboutSheetOptions())
 
       /* 界面风格 Sheet（账号菜单 → 界面风格打开；手机端原生居中浮层）。 */
       Column()
