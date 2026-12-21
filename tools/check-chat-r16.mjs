@@ -328,6 +328,9 @@ export function judge(src) {
     need('E', running.includes('.shaderStyle(this.buildShader())') &&
       running.includes("Text(this.label()).key('desktopChatRunningLabel')"),
       'DesktopChatRunningStatus 运行文字未挂扫光着色器');
+    need('E', running.includes('shimmerIntensity(width * position, band, width)') &&
+      !running.includes('shimmerIntensity(band + width * position'),
+      'DesktopChatRunningStatus 扫光采样点重复叠加 band（高光不会随 sweep 平移）');
     const intervalCount = (running.match(/setInterval\(/g) ?? []).length;
     need('E', intervalCount === 1 && !running.includes('requestAnimationFrame'),
       'DesktopChatRunningStatus 扫光不得新增高频定时器/帧回调（保持单一 1000ms 时钟）');
@@ -397,7 +400,9 @@ const MUTANTS = [
   ['E', '去掉可见区闸门', (s) => ({ ...s, chatRunning: s.chatRunning.replace('.onVisibleAreaChange([0],', '.onVisibleAreaChange([0.5],') })],
   ['E', '去掉主题配色重读', (s) => ({ ...s, chatRunning: s.chatRunning.replace('if (this.mounted) { this.refreshShimmerAppearance(); }', 'if (this.mounted) { }') })],
   ['E', '扫光新增高频定时器', (s) => ({ ...s, chatRunning: s.chatRunning.replace('this.timer = setInterval(', 'this.timer = setInterval((): void => {}, 16); this.timer = setInterval(') })],
-  ['E', '去掉动画帧归属校验', (s) => ({ ...s, chatRunning: s.chatRunning.replace('if (this.animator !== animator) { return; }', '') })]
+  ['E', '去掉动画帧归属校验', (s) => ({ ...s, chatRunning: s.chatRunning.replace('if (this.animator !== animator) { return; }', '') })],
+  ['E', '扫光采样点重复叠加 band', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'shimmerIntensity(width * position, band, width)', 'shimmerIntensity(band + width * position, band, width)') })]
 ];
 
 export function selfTest(src) {

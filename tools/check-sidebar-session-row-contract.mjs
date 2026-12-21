@@ -62,6 +62,15 @@ function sliceBuilder(text, startAnchor, nextAnchor) {
 function locateUpstreamRows() {
   const workRoot = join(ROOT, 'dist', 'core', 'work');
   if (!existsSync(workRoot)) return '';
+  const rel = ['node_modules', '@deepseek-ai', 'dsh-client-ui-workspace', 'src', 'client', 'rows', 'Rows.tsx'];
+  // 优先按配方 coreVersion 定位当前核心树，避免被 dist/core/work 中残留的历史核心版本抢先命中。
+  try {
+    const recipe = JSON.parse(readFileSync(join(ROOT, 'hostcore', 'core-recipe.json'), 'utf8'));
+    if (typeof recipe.coreVersion === 'string' && recipe.coreVersion.length > 0) {
+      const current = join(workRoot, `dsh-core-${recipe.coreVersion}`, ...rel);
+      if (existsSync(current)) return current;
+    }
+  } catch (_) {}
   for (const entry of readdirSync(workRoot)) {
     const candidate = join(workRoot, entry, 'node_modules', '@deepseek-ai',
       'dsh-client-ui-workspace', 'src', 'client', 'rows', 'Rows.tsx');
@@ -124,8 +133,8 @@ function judge(input) {
     if (hoverLine < 0) problems.push('✗ 原版 Rows.tsx 未渲染 hover 槽（HoverCard 内）');
     if (actionLine < 0) problems.push('✗ 原版 Rows.tsx 未渲染 action 槽（行内动作区）');
     // leading 必须落在 css.slot 行内格，trailing 必须落在 css.rowResting 行尾格。
-    if (leadingLine >= 0 && !upstream.slice(0, leadingLine).lastIndexOf('css.slot') >
-      upstream.slice(0, leadingLine).lastIndexOf('css.rowResting')) {
+    if (leadingLine >= 0 && !(upstream.slice(0, leadingLine).lastIndexOf('css.slot') >
+      upstream.slice(0, leadingLine).lastIndexOf('css.rowResting'))) {
       problems.push('✗ 原版 leading 槽未位于 css.slot 行内标记格');
     }
     if (trailingLine >= 0 && upstream.slice(0, trailingLine).lastIndexOf('css.rowResting') < 0) {

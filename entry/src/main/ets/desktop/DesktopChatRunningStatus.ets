@@ -241,7 +241,8 @@ export struct DesktopChatRunningStatus {
     const colors: Array<[ResourceColor, number]> = [];
     const highlight = this.runningHighlight;
     for (const position of positions) {
-      const shimmer = shimmerIntensity(band + width * position, band, width);
+      // 遮罩条随 sweep 平移：屏幕坐标 position 对应条内偏移 (position*width - band)，不能把 band 再加到采样点上。
+      const shimmer = shimmerIntensity(width * position, band, width);
       colors.push([shimmerColor(base, highlight, shimmer), position]);
     }
     const options: LinearGradientOptions = { angle: 105, colors: colors };
