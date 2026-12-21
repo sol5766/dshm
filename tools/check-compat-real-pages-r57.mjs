@@ -2755,7 +2755,7 @@ const SELF_TEST_ARMS = [
       'const visibleLabel = clipText(el.parentElement?.textContent);');
   }],
   ['accessible-name-collapsed', '[A11Y-LABEL]', (s) => {
-    s.compatUi = s.compatUi.replace('a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);',
+    s.compatUi = s.compatUi.replace(/a11yLabel = compoundHeader !== null[\s\S]*?: resolveAccessibleLabel\(docRef, el, kind, kindInfo, computedStyle\);/,
       'a11yLabel = label;');
   }],
   ['label-dedup-dropped', '[DEDUP]', (s) => {

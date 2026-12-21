@@ -383,7 +383,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	// 统一的有界文本遍历：只读文本节点（不 innerText、不读控件 value）。
 	// mode: 'visual' 展示（含 aria-hidden）、'screen' 读屏（排除 aria-hidden）、
 	// 'reference' aria-labelledby 显式引用（隐藏根允许其隐藏文字，可见根按读屏递归）。
-	function textOf(el, mode, computedStyleFn) {
+	function textOf(el, mode, computedStyleFn, skipChild) {
 		if (el === null || el === undefined) return '';
 		const includeHiddenRoot = mode === 'reference' && isHiddenElement(el, computedStyleFn);
 		const screenMode = mode === 'screen' || (mode === 'reference' && !includeHiddenRoot);
@@ -404,6 +404,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (item.nodeType !== 1) continue;
 				const child = item.element;
 				if (child === null || child === undefined) continue;
+				if (skipChild && skipChild(child)) continue;
 				const tag = tagOf(child);
 				if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') continue;
 				if (!includeHiddenRoot) {
@@ -902,7 +903,18 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		if (row && Number(css.flexGrow) > 0) growingRows.add(start + 1);
 	}
 
-	function classifyElement(el, projectRange) {
+	const COMPOUND_WRAPPER_TAGS = new Set(['div', 'span', 'p', 'strong', 'em', 'label', 'b', 'i', 'u', 'small', 'mark', 'code', 'kbd', 's', 'time', 'abbr', 'sub', 'sup', 'br']);
+	const COMPOUND_BLOCKED_ATTRS = Object.freeze(['formaction', 'formmethod', 'formtarget', 'formnovalidate', 'onclick', 'onchange', 'oninput', 'onsubmit', 'onkeydown', 'onkeyup', 'onfocus', 'onblur', 'onmousedown', 'onmouseup', 'onpointerdown', 'onpointerup']);
+	function hasCompoundBlockedAttr(el) { for (let i = 0; i < COMPOUND_BLOCKED_ATTRS.length; i += 1) if (attrOf(el, COMPOUND_BLOCKED_ATTRS[i]) !== null) return true; return false; }
+	function hasCompoundInteractiveDescendant(el, depth) { if (depth > 24) return false; const list = childElements(el); for (let i = 0; i < list.length; i += 1) { const child = list[i], tag = tagOf(child); if (tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'button' || tag === 'a' || roleOf(child) !== '' || attrOf(child, 'tabindex') !== null || attrOf(child, 'contenteditable') !== null || hasCompoundInteractiveDescendant(child, depth + 1)) return true; } return false; }
+
+	function linkPolicyReason(el) {
+		if (attrOf(el, 'download') !== null) return 'download-link';
+		if ((attrOf(el, 'target') || '').trim().toLowerCase() === '_blank') return 'new-window-link';
+		return isUnsafeHref(attrOf(el, 'href')) ? 'unsafe-link' : '';
+	}
+
+	function classifyElement(el, projectRange, projectCompound) {
 		const tag = tagOf(el);
 		const roleRaw = (attrOf(el, 'role') || '').trim().toLowerCase().split(/\s+/)[0] || '';
 
@@ -929,9 +941,12 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		if (tag === 'textarea') return { kind: 'textarea' };
 		if (tag === 'details' && !roleRaw && attrOf(el, 'contenteditable') === null) {
 			const summary = childElements(el)[0];
-			if (tagOf(summary) !== 'summary' || hasInteractiveDescendant(summary, 0) ||
-				attrOf(summary, 'contenteditable') !== null || isHiddenElement(summary, null)) {
+			if (tagOf(summary) !== 'summary' || attrOf(summary, 'contenteditable') !== null || isHiddenElement(summary, null)) {
 				return { kind: 'unsupported', hard: true, reason: 'complex-disclosure' };
+			}
+			if (projectCompound ? hasCompoundInteractiveDescendant(summary, 0) : hasInteractiveDescendant(summary, 0)) {
+				if (!projectCompound) return { kind: 'unsupported', hard: true, reason: 'complex-disclosure' };
+				return { kind: 'disclosure', summary, compound: true };
 			}
 			return { kind: 'disclosure', summary };
 		}
@@ -946,12 +961,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		}
 		if (tag === 'a') {
 			const href = attrOf(el, 'href');
-			if (roleRaw === 'button') return { kind: 'button' };
-			if (href === null && roleRaw !== 'link') return { kind: 'text' };
-			if (attrOf(el, 'download') !== null) return { kind: 'unsupported', hard: true, reason: 'download-link' };
-			if ((attrOf(el, 'target') || '').trim().toLowerCase() === '_blank') return { kind: 'unsupported', hard: true, reason: 'new-window-link' };
-			if (isUnsafeHref(href)) return { kind: 'unsupported', hard: true, reason: 'unsafe-link' };
-			return { kind: 'link' };
+			if (href === null && roleRaw !== 'link' && roleRaw !== 'button') return { kind: 'text' };
+			const reason = linkPolicyReason(el);
+			if (reason) return { kind: 'unsupported', hard: true, reason };
+			return { kind: roleRaw === 'button' ? 'button' : 'link' };
 		}
 		if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') {
 			return { kind: 'heading', level: Number(tag.charAt(1)) };
@@ -1353,8 +1366,11 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				label = clipText(attrOf(el, 'aria-label'));
 				if (label.length === 0 && childElements(el).length === 0) text = clipText(el.textContent);
 			} else if (kind === 'button' || kind === 'link') {
-				a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
-				const visibleLabel = textOf(el, 'visual', computedStyle);
+				const compoundHeader = typeof kindInfo.headerLabel === 'string' ? kindInfo.headerLabel : null;
+				a11yLabel = compoundHeader !== null && compoundHeader.length > 0
+					? (clipText(attrOf(el, 'aria-label')) || resolveLabelledByExplicit(docRef, attrOf(el, 'aria-labelledby'), computedStyle) || compoundHeader)
+					: resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
+				const visibleLabel = compoundHeader !== null ? compoundHeader : textOf(el, 'visual', computedStyle);
 				label = visibleLabel || a11yLabel || (kindInfo.resolvedLabel ?? '');
 				if (iconEnabled === true && kind === 'button' && tag === 'button' &&
 					visibleLabel.length === 0 && a11yLabel.length > 0) {
@@ -1781,6 +1797,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				return value;
 			};
 			const projectionOn = options.wireProjection === true;
+			const compoundDisclosure = projectionOn && options.nativeLayout === true;
 			let checkboxGroupCache = null;
 			let radioGroupCache = null;
 
@@ -1916,13 +1933,89 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				};
 			}
 
+			function compoundControl(el) {
+				if (attrOf(el, 'contenteditable') !== null || hasCompoundBlockedAttr(el)) return null;
+				const tag = tagOf(el), role = roleOf(el), info = classifyElement(el, projectionOn, false);
+				if (tag === 'input') {
+					const type = inputTypeOf(el);
+					if (isSecretInput(el, type)) return null;
+					if (type === 'text' || type === 'number') return role === '' && attrOf(el, 'list') === null ? { kind: 'text-input' } : null;
+					if (type === 'checkbox') {
+						if ((role !== '' && role !== 'switch' && role !== 'checkbox') || el.indeterminate === true || attrOf(el, 'aria-checked') === 'mixed') return null;
+						return projectCheckbox(el, info).kind === 'unsupported' ? null : { kind: 'switch' };
+					}
+					if (type === 'button') return role === '' || role === 'button' || role === 'switch'
+						? (info.kind === 'button' || info.kind === 'switch' ? { kind: info.kind } : null) : null;
+					return null;
+				}
+				if (tag === 'button') {
+					const type = (attrOf(el, 'type') || '').trim().toLowerCase();
+					if (type !== 'button' || (role !== '' && role !== 'button' && role !== 'switch')) return null;
+					return info.kind === 'button' || info.kind === 'switch' ? { kind: info.kind } : null;
+				}
+				if (tag === 'a') return (role === '' || role === 'button' || role === 'link') && (info.kind === 'button' || info.kind === 'link') ? { kind: info.kind } : null;
+
+				return null;
+			}
+
+			function compoundSummaryPlan(summary) {
+				if (roleOf(summary) !== '' || attrOf(summary, 'tabindex') !== null || attrOf(summary, 'contenteditable') !== null || attrOf(summary, 'aria-disabled') !== null || attrOf(summary, 'disabled') !== null || hasCompoundBlockedAttr(summary) || isHiddenElement(summary, computedStyle)) return null;
+				const controls = [], associated = [], stack = [];
+				const push = (parent, owner, depth) => {
+					for (const child of childElements(parent).reverse()) stack.push({ el: child, owner, depth });
+				};
+				push(summary, false, 1);
+				for (let visited = 0; stack.length > 0;) {
+					const entry = stack.pop(), el = entry.el;
+					if (++visited > 128 || entry.depth > 8) return null;
+					const tag = tagOf(el), role = roleOf(el);
+					if (tag === 'label') associated.push(el);
+					if (tag === 'svg') { if (!isDecorativeSvg(el, root)) return null; continue; }
+					const controlLike = tag === 'input' || tag === 'button' || tag === 'a' || tag === 'select' || tag === 'textarea' || role !== '' || attrOf(el, 'contenteditable') !== null || attrOf(el, 'tabindex') !== null;
+					if (controlLike) {
+						if (entry.owner) return null;
+						const control = compoundControl(el);
+						if (control === null || isHiddenElement(el, computedStyle) || (root !== null && typeof root.contains === 'function' && !root.contains(el)) ||
+							resolveLabel(doc, el, control.kind).length === 0) return null;
+						controls.push({ el, kind: control.kind });
+						push(el, true, entry.depth + 1);
+						continue;
+					}
+					if (!COMPOUND_WRAPPER_TAGS.has(tag) || role !== '' || attrOf(el, 'tabindex') !== null || attrOf(el, 'contenteditable') !== null || attrOf(el, 'aria-disabled') !== null || attrOf(el, 'disabled') !== null || hasCompoundBlockedAttr(el) || isHiddenElement(el, computedStyle)) return null;
+					push(el, entry.owner, entry.depth + 1);
+				}
+				if (controls.length === 0 || controls.length > 16) return null;
+				const controlIds = new Set(), namedIds = new Set();
+				for (const control of controls) {
+					const id = (attrOf(control.el, 'id') || '').trim();
+					if (id.length > 0) controlIds.add(id);
+					const ids = (attrOf(control.el, 'aria-labelledby') || '').trim().split(/\s+/);
+					for (let j = 0; j < ids.length && j < 4; j += 1) if (ids[j].length > 0) namedIds.add(ids[j]);
+				}
+				const skipHeader = (el) => {
+					if (controls.some(control => control.el === el)) return true;
+					const id = (attrOf(el, 'id') || '').trim(), forId = tagOf(el) === 'label' ? (attrOf(el, 'for') || '').trim() : '';
+					if ((id.length > 0 && namedIds.has(id)) || (forId.length > 0 && controlIds.has(forId))) return true;
+					return tagOf(el) === 'label' && controls.some((control) => {
+						try { return typeof el.contains === 'function' && el.contains(control.el); } catch (error) { return true; }
+					});
+				};
+				for (const label of associated) {
+					const forId = attrOf(label, 'for');
+					if (forId !== null && !controlIds.has(forId)) return null;
+				}
+				const headerLabel = textOf(summary, 'visual', computedStyle, skipHeader);
+				if (headerLabel.length === 0 && clipText(attrOf(summary, 'aria-label')).length === 0 && resolveLabelledByExplicit(doc, attrOf(summary, 'aria-labelledby'), computedStyle).length === 0) return null;
+				return { controls, headerLabel };
+			}
+
 			function labelFlattenPlan(el) {
 				if (!projectionOn || tagOf(el) !== 'label') return null;
 				const controls = [];
 				collectLabelControls(el, controls, 0);
 				if (controls.length !== 1) return null;
 				const control = controls[0];
-				const info = classifyElement(control, projectionOn);
+				const info = classifyElement(control, projectionOn, false);
 				const kind = info !== null && info !== undefined && typeof info.kind === 'string' ? info.kind : 'button';
 				const label = resolveLabel(doc, control, kind);
 				const own = ownTextOf(el, 0);
@@ -2103,7 +2196,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			function visit(el, parentId, parentPath, counters, depth) {
 				if (aborted || el === null || el === undefined) return;
 				if (isHiddenElement(el, computedStyle)) return;
-				const info = classifyElement(el, projectionOn);
+				const info = classifyElement(el, projectionOn, compoundDisclosure);
 				if (info.skip === true) return;
 				if (info.hard === true) {
 					if (projectionOn && (info.reason || '') === 'svg' && isDecorativeSvg(el, root)) return;
@@ -2115,12 +2208,14 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				}
 				if (info.kind === 'disclosure') {
 					const summary = info.summary;
-					if (isHiddenElement(summary, computedStyle) || !resolveLabel(doc, summary, 'button')) {
-						hardFailure = 'complex-disclosure';
-						return;
-					}
-					const path = parentPath + pathSegment('details', counters).segment;
-					emit('button', summary, { kind: 'button' }, parentId, path, new Map(), depth, '');
+					const plan = info.compound === true ? compoundSummaryPlan(summary) : null;
+					if (isHiddenElement(summary, computedStyle) || (info.compound === true && plan === null) ||
+						(info.compound !== true && !resolveLabel(doc, summary, 'button'))) { hardFailure = 'complex-disclosure'; return; }
+					const path = parentPath + pathSegment('details', counters).segment, start = nodes.length;
+					emit('button', summary, info.compound === true ? { kind: 'button', headerLabel: plan.headerLabel } : { kind: 'button' }, parentId, path, new Map(), depth, '');
+					if (info.compound === true) {
+						for (let i = 0; i < plan.controls.length; i += 1) walkElement(plan.controls[i].el, parentId, path + '/control' + i, new Map(), depth);
+						if (styles) arrangeVisualGroup(nodes, start, styles.get(summary), 'summary', styles.get(el.parentElement), summary, styles, growingRows); }
 					if (detailsOpen(el)) walkChildren(el, parentId, path + '/body', new Map(), depth + 1, summary);
 					return;
 				}
@@ -2923,8 +3018,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			let sliderTarget = null;
 			let reason = '';
 			if (type === 'click' || type === 'toggle') {
-				if (tagOf(el) === 'a' && isUnsafeHref(attrOf(el, 'href'))) reason = 'unsafe-link';
-				else accepted = nativeClick(el);
+				if (tagOf(el) === 'a') reason = linkPolicyReason(el);
+				if (reason.length === 0) accepted = nativeClick(el);
 			} else if (type === 'change' && kind === 'radio') {
 				if (action.value !== true) {
 					reason = 'invalid-value';

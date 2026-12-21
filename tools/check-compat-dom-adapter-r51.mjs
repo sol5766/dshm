@@ -1148,6 +1148,101 @@ function testDisclosure(api) {
 	assert.equal(collapsed.upserts[0].label, '▸ Advanced');
 }
 
+function buildDisclosureControls(env) {
+	const button = env.el('button', { type: 'button' }, ['Run']);
+	const link = env.el('a', { href: '/settings/more' }, ['More']);
+	const number = env.el('input', { type: 'number', min: '0', max: '10', step: '1', 'aria-label': 'Level' }, [], { value: '5' });
+	const sw = env.el('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Notify' }, [], { checked: true });
+	const box = env.el('input', { type: 'checkbox', 'aria-label': 'Accept' }, [], { checked: true });
+	const apply = env.el('button', { type: 'button' }, ['Apply']);
+	const reset = env.el('button', { type: 'button' }, ['Reset']);
+	const summary = env.el('summary', {}, ['Advanced', button, link, number, sw, box]);
+	const details = env.el('details', {}, [summary, env.el('div', {}, [apply, reset])]);
+	return { details, summary, button, link, number, sw, box, apply, reset };
+}
+
+function testDisclosureNativeLayoutControls(api) {
+	// legacy 未启用 native wires：compound summary 保持拒绝，整面回退 complex-disclosure。
+	{
+		const env = createFakeEnv();
+		const built = buildDisclosureControls(env);
+		env.setRoot(env.el('div', {}, [built.details, env.el('button', {}, ['Next'])]));
+		const ui = env.makeUi(api, { checkboxAsSwitch: true });
+		const meta = ui.subscribe({ surfaceId: 'settings:details-controls-legacy', generation: 1, nativeLayout: false });
+		assert.equal(meta.status, 'unsupported', 'legacy compound summary 必须整页回退');
+		assert.equal(meta.reason, 'complex-disclosure', 'legacy compound summary 原因');
+		assert.equal(env.pushed[0].status, 'unsupported');
+		assert.equal(env.pushed[0].fallbackReason, 'complex-disclosure');
+	}
+	// native wires：独立控件在 summary 内，closed 可见标题与独立控件、不可见 body；open 反转。
+	{
+		const env = createFakeEnv();
+		const built = buildDisclosureControls(env);
+		const hits = [];
+		built.summary.addEventListener('click', (event) => { if (event.target === built.summary) hits.push('summary'); });
+		built.button.addEventListener('click', (event) => { if (event.target === built.button) hits.push('button'); });
+		built.link.addEventListener('click', (event) => { if (event.target === built.link) hits.push('link'); });
+		env.setRoot(env.el('div', {}, [built.details, env.el('button', {}, ['Next'])]));
+		const ui = env.makeUi(api, { checkboxAsSwitch: true });
+		const meta = ui.subscribe({ surfaceId: 'settings:details-controls-native', generation: 1, nativeLayout: true });
+		assert.equal(meta.status, 'ready', 'native compound summary: ' + meta.reason);
+		const closed = env.pushed[0].nodes;
+		assert.deepEqual(closed.map((node) => node.label), ['▸ Advanced', 'Run', 'More', 'Level', 'Notify', 'Accept', 'Next']);
+		assert.deepEqual(closed.map((node) => node.kind), ['button', 'button', 'link', 'text-input', 'switch', 'switch', 'button']);
+		assert.equal(closed.some((node) => node.kind === 'slider'), false, '不得使用 range/slider');
+		assert.equal(closed.some((node) => node.label === 'Apply' || node.label === 'Reset'), false, 'closed 不得看到 details body');
+		assert.equal(closed.find((node) => node.kind === 'text-input').value, '5');
+		assert.equal(closed.find((node) => node.kind === 'link').hrefKind, 'internal');
+		const summaryId = closed[0].id;
+		for (let i = 1; i <= 5; i += 1) assert.equal(closed[i].parentId, closed[0].parentId, 'summary 与独立控件必须同父兄弟');
+		assert.equal(ui.dispatch({ nodeId: summaryId, type: 'click' }).accepted, true);
+		assert.deepEqual(hits, ['summary'], 'fake click 只被动验证 summary target');
+		built.details.setAttribute('open', '');
+		env.triggerMutations(built.details);
+		env.runRaf();
+		const opened = env.pushed.at(-1);
+		assert.equal(opened.type, 'tree');
+		const nodes = opened.nodes;
+		assert.equal(nodes[0].id, summaryId);
+		assert.deepEqual(nodes.map((node) => node.label), ['▾ Advanced', 'Run', 'More', 'Level', 'Notify', 'Accept', 'Apply', 'Reset', 'Next']);
+		assert.deepEqual(nodes.map((node) => node.kind), ['button', 'button', 'link', 'text-input', 'switch', 'switch', 'button', 'button', 'button']);
+		for (let i = 1; i <= 5; i += 1) assert.equal(nodes[i].parentId, nodes[0].parentId, 'summary 与独立控件必须同父兄弟');
+		assert.notEqual(nodes[6].parentId, summaryId, 'body 按钮不得挂进 summary');
+		assert.equal(ui.dispatch({ nodeId: nodes[1].id, type: 'click' }).accepted, true);
+		assert.equal(ui.dispatch({ nodeId: nodes[2].id, type: 'click' }).accepted, true);
+		assert.deepEqual(hits, ['summary', 'button', 'link'], 'fake click 仅被动验证独立 target，真实 default 事件由浏览器回放');
+		assert.equal(built.details.hasAttribute('open'), true);
+		built.details.removeAttribute('open');
+		env.triggerMutations(built.details);
+		env.runRaf();
+		const reclosed = env.pushed.at(-1);
+		assert.equal(reclosed.type, 'patch');
+		assert.equal(reclosed.removedIds.includes(nodes[6].id), true, 'closed 后 body 按钮移除');
+		assert.equal(reclosed.removedIds.includes(nodes[7].id), true, 'closed 后 body 按钮移除');
+		assert.equal(reclosed.upserts.some((node) => node.id === summaryId && node.label === '▸ Advanced'), true);
+	}
+	// 危险：实际 widget / _blank link 均位于 summary 内，严禁 ready；_blank 整面回退原因允许 complex-disclosure 或 new-window-link。
+	for (const [name, build, allowed] of [
+		['complex-widget', (env) => env.setRoot(env.el('div', {}, [
+			env.el('details', {}, [env.el('summary', {}, ['Advanced', env.el('my-widget', { role: 'button', 'aria-label': 'Widget' }, ['Widget'])])])
+		])), ['complex-disclosure']],
+		['target-blank', (env) => env.setRoot(env.el('div', {}, [
+			env.el('details', {}, [env.el('summary', {}, ['Advanced', env.el('a', { href: 'https://example.com', target: '_blank' }, ['Ext'])])])
+		])), ['complex-disclosure', 'new-window-link']]
+	]) {
+		const env = createFakeEnv();
+		build(env);
+		const ui = env.makeUi(api, { checkboxAsSwitch: true });
+		const meta = ui.subscribe({ surfaceId: 'settings:details-fallback-' + name, generation: 1, nativeLayout: true });
+		assert.notEqual(meta.status, 'ready', name + ' 严禁 ready');
+		assert.equal(meta.status, 'unsupported', name + ' 必须整页回退');
+		assert.ok(allowed.includes(meta.reason), name + ' 原因: ' + meta.reason);
+		assert.equal(env.pushed[0].status, 'unsupported');
+		assert.equal(env.pushed[0].fallbackReason, meta.reason);
+		assert.deepEqual(env.pushed[0].nodes, []);
+	}
+}
+
 function testSelectSemantics(api) {
 	for (const collection of [true, false]) {
 		const env = createFakeEnv();
@@ -1183,6 +1278,7 @@ function testSelectSemantics(api) {
 
 function testEventsAndSecurity(api) {
 	testDisclosure(api);
+	testDisclosureNativeLayoutControls(api);
 	testSelectSemantics(api);
 	const env = createFakeEnv();
 	env.installAccessTraps();

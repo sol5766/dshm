@@ -75,7 +75,7 @@ const MIGRATED = {
   piDiscovery: 1,
   planChip: 1,
   pluginBundle: 4,
-  pluginSettings: 4,
+  pluginSettings: 5, // 原 4 + R183 原生插件通用 Field 无效描边（fieldBorderColor invalid 分支 ← fields.module.css aria-invalid）
   pluginsPane: 23, // 原 22 + 详情只读原因行（PluginManagerPage.tsx:892 .reason）
   schedulePane: 2,
   sessionArchive: 1, // R144：错误提示改取 error_primary（原 warn_label），确认钮危险文字经共享 DesktopDialogButton dangerText
@@ -136,6 +136,14 @@ function judge(texts) {
       `\u2717 ${label} 的 ${NEW} 次数 ${got} !== ${expected}（应为 WebUI state-error-primary 迁移点）`);
     require(!text.includes(OLD), `\u2717 ${label} 残留 ${OLD}`);
   }
+
+  // ---- R183：原生插件通用 Field 无效描边取 error_primary（fields.module.css aria-invalid） ----
+  const settings = texts.pluginSettings;
+  const borderStart = settings.indexOf('private fieldBorderColor(');
+  const borderEnd = borderStart >= 0 ? settings.indexOf('\n  }', borderStart) : -1;
+  const borderColor = borderStart >= 0 && borderEnd > borderStart ? settings.slice(borderStart, borderEnd) : '';
+  require(borderColor.includes(`if (this.invalidWebLimit(namespace, field) || this.invalidIntegerField(namespace, field)) {\n      return $r('app.color.${NEW}');\n    }`),
+    `\u2717 DesktopPluginSettings.fieldBorderColor 非法字段描边未取 ${NEW}（R183 通用 Field invalid 分支）`);
 
   // ---- DesktopJobOutputText：主色、次色均已迁移新令牌 ----
   const job = texts.jobOutputText;
@@ -337,6 +345,9 @@ if (process.argv.includes('--self-test')) {
     ['commandPalette', (t) => t.replace("Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)", "Text($r('app.string.desktop_palette_no_option')).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)"), /ModelFailureRow 错误提示未展示真实 failure\.message/],
     ['commandPalette', (t) => t.replace("fontColor($r('app.color.desktop_state_error_primary')).maxLines(2)", "fontColor($r('app.color.desktop_state_warn_label')).maxLines(2)"), /ModelFailureRow 错误提示未取 desktop_state_error_primary/],
     ['commandPalette', (t) => t.replace("}.key('desktopPaletteModelFailure-' + index)", "}.onClick((): void => {}).key('desktopPaletteModelFailure-' + index)"), /ModelFailureRow 错误提示不可选/],
+    ['pluginSettings', (t) => t.replace(
+      `if (this.invalidWebLimit(namespace, field) || this.invalidIntegerField(namespace, field)) {\n      return $r('app.color.${NEW}');\n    }`,
+      `if (this.invalidWebLimit(namespace, field) || this.invalidIntegerField(namespace, field)) {\n      return $r('sys.color.font_primary');\n    }`), /fieldBorderColor 非法字段描边未取/],
   );
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {
