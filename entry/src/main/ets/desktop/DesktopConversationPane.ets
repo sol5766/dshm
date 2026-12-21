@@ -523,11 +523,12 @@ export struct DesktopConversationPane {
   onRemoveAttachment: (receiptId: string) => void = () => {};
   onSend: (alternateDelivery: boolean) => void = (_alternateDelivery: boolean): void => {};
   /**
-   * 右侧插件控件请求发送（`conversation.input.right`）：文本已经过一次性令牌与状态校验，
-   * 这里只把「原样文本」交给宿主的冻结发送链，**不读也不改**原生草稿与附件。
+   * 右侧插件控件请求发送（`conversation.input.right`）：文本已经过一次性令牌与状态校验。
+   * 可选第三参是整包载荷 JSON（暂存附件与引用片段）；各宿主接线决定是否并入本次发送。
    * 返回 false 表示宿主没有发出（页面不得当作已发送）。
    */
-  onInputRightSubmit: (text: string) => boolean = (_text: string): boolean => false;
+  onInputRightSubmit: (text: string, payloadJson?: string) => boolean =
+    (_text: string, _payloadJson?: string): boolean => false;
   onQueueAction: (session: string, id: string, action: QueueActionBody) => Promise<string> =
     (_session: string, _id: string, _action: QueueActionBody): Promise<string> => Promise.resolve('');
   onSteerQueue: () => void = (): void => {};
@@ -4283,7 +4284,9 @@ export struct DesktopConversationPane {
 
   /**
    * 返回第一条不成立的守卫代号（空串 = 全部通过）。顺序与 {@link inputRightActionAllowed}
-   * 的历史判据一致，便于在真机日志里区分「忙 / 输入法预览 / 附件 / 引用」等拒绝原因。
+   * 的历史判据一致，便于在真机日志里区分「忙 / 输入法预览」等拒绝原因。暂存附件与引用
+   * 不再作为捕获拒绝项：由各宿主接线决定是否把它们并入本次独立提交（主栏仍只发动作文本，
+   * 右坞按整包载荷暂存并在成功后清场）。
    */
   private inputRightRefusal(): string {
     if (this.embedded && !this.pageVisible) { return 'hidden'; }
@@ -4302,8 +4305,6 @@ export struct DesktopConversationPane {
     if (this.stopping) { return 'stopping'; }
     if (this.composerArgumentPreedit) { return 'argumentPreedit'; }
     if (this.composer.controller.getPreviewText()?.value) { return 'imePreview'; }
-    if (this.attachments.length > 0) { return 'attachments'; }
-    if (this.composerDraft.references.length > 0) { return 'references'; }
     return '';
   }
 
@@ -4334,7 +4335,7 @@ export struct DesktopConversationPane {
    * 消费右槽令牌并请求宿主走冻结发送链。令牌**先作废**（一次性），任何一项不成立都返回
    * false 且什么都不发：失败绝不能顺带清空或改写原生草稿，也不能吞掉附件。
    */
-  inputRightSubmit(snapshot: string, text: string): boolean {
+  inputRightSubmit(snapshot: string, text: string, payloadJson?: string): boolean {
     const captured: string = this.inputRightCaptureJson;
     this.inputRightCaptureJson = '';
     if (captured.length === 0 || snapshot !== captured || text.length > 4096 || text.trim().length === 0) {
@@ -4345,7 +4346,7 @@ export struct DesktopConversationPane {
       !sameDesktopDraft(this.inputRightCaptureDraft, this.composerDraft)) {
       return false;
     }
-    return this.onInputRightSubmit(text);
+    return this.onInputRightSubmit(text, payloadJson);
   }
 
   /**
@@ -4363,8 +4364,8 @@ export struct DesktopConversationPane {
   }
 
   /** 右槽提交的页面入口：同样只加一条只读诊断日志。 */
-  private submitInputRightFromPage(snapshot: string, text: string): boolean {
-    const accepted: boolean = this.inputRightSubmit(snapshot, text);
+  private submitInputRightFromPage(snapshot: string, text: string, payloadJson?: string): boolean {
+    const accepted: boolean = this.inputRightSubmit(snapshot, text, payloadJson);
     console.info(`[dshm-input-right] submit ${accepted ? 'accepted' : 'refused'}`);
     return accepted;
   }
@@ -9466,8 +9467,8 @@ export struct DesktopConversationPane {
             }
           },
           onInputRightCapture: (): string => this.captureInputRightForPage(),
-          onInputRightSubmit: (snapshot: string, text: string): boolean =>
-            this.submitInputRightFromPage(snapshot, text),
+          onInputRightSubmit: (snapshot: string, text: string, payloadJson?: string): boolean =>
+            this.submitInputRightFromPage(snapshot, text, payloadJson),
           onComposerSeatProbe: (contribution: boolean): void => {
             if (contribution !== this.composerSeatProbe) { this.composerSeatProbe = contribution; }
             this.updateComposerSeatSurfaceMount();

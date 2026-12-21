@@ -1,32 +1,57 @@
 /**
- * Narrow native contract for the desktop conversation input overlay.
- *
- * A capture is an opaque snapshot bound to the active session, draft and
- * selection. The insert call must compare that same state before replacing
- * text, and must never submit or send the conversation.
+ * 原生输入覆盖层（`conversation.input.overlay` / `conversation.input.right`）代理对象。
+ * 与 dshcompat methodList 登记的方法一一对应；两端签名必须保持一致。
  */
-export interface InputOverlayProxy {
-  /** Capture the current composer insertion state as an opaque JSON string. */
-  captureInputOverlay(): string;
-  /** Insert text only while the captured composer state still matches. */
-  insertInputOverlayText(snapshot: string, text: string): boolean;
-  /**
-   * 输入区右侧插件控件的一次性动作令牌（`conversation.input.right`）：
-   * 空串 = 宿主拒绝，页面收到空串后不得再发提交。
-   * 令牌只对签发那一刻的会话 / 草稿版本 / 文档世代有效，**无论提交成败都立刻作废**。
-   */
-  captureInputRightAction(): string;
-  /**
-   * 用上面的令牌请求宿主走既有冻结发送链提交插件控件给出的文本。
-   * 令牌不匹配 / 状态已变 / 文本非法一律返回 false，**失败不发送、不改原生草稿**。
-   */
-  submitInputRightAction(snapshot: string, text: string): boolean;
+
+/** 右槽独立提交：暂存附件的安全外形（按回执引用，不含本体字节）。 */
+export interface InputRightSubmitAttachment {
+  receiptId: string;
+  name: string;
+  bytes: number;
+  mediaType: string;
 }
 
-/** Explicit method allowlist used by bridge registration and its static gate. */
+/** 右槽独立提交：引用片段的安全外形。 */
+export interface InputRightSubmitReference {
+  start: number;
+  end: number;
+  kind: string;
+  label: string;
+}
+
+/** 右槽独立提交的整包载荷：本次一并发出的暂存附件与引用片段。 */
+export interface InputRightSubmitPayload {
+  attachments: InputRightSubmitAttachment[];
+  references: InputRightSubmitReference[];
+}
+
+/** 载荷 JSON 文本上限（字符数）。 */
+export const INPUT_RIGHT_PAYLOAD_MAX_CHARS: number = 8192;
+/** 单次独立提交允许携带的附件条数上限。 */
+export const INPUT_RIGHT_PAYLOAD_MAX_ATTACHMENTS: number = 32;
+/** 单次独立提交允许携带的引用片段条数上限。 */
+export const INPUT_RIGHT_PAYLOAD_MAX_REFERENCES: number = 32;
+
+/** methodList 登记的四项代理方法；契约之外不得新增公开方法。 */
 export const INPUT_OVERLAY_PROXY_METHODS: string[] = [
   'captureInputOverlay',
   'insertInputOverlayText',
   'captureInputRightAction',
   'submitInputRightAction'
 ];
+
+/** 输入覆盖层代理：捕获一次性插入/右槽动作令牌，提交时逐项回比。 */
+export interface InputOverlayProxy {
+  /** 捕获当前输入区令牌；空串表示当前不允许插入。 */
+  captureInputOverlay(): string;
+  /** 一次性把捕获区间替换为给定文本；任何前置条件变化都返回 false。 */
+  insertInputOverlayText(snapshot: string, text: string): boolean;
+  /** 捕获当前右槽动作令牌；空串表示当前不允许提交。 */
+  captureInputRightAction(): string;
+  /**
+   * 右槽独立提交。旧调用方只传 `snapshot`/`text` 仍然成立；第三个参数是可选的整包载荷
+   * JSON，携带本次一并发出的暂存附件与引用片段。畸形、超限或缺字段一律拒发，不改动
+   * 宿主侧草稿与附件。
+   */
+  submitInputRightAction(snapshot: string, text: string, payloadJson?: string): boolean;
+}

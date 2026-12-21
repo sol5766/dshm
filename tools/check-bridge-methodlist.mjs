@@ -129,8 +129,8 @@ function judgeInputOverlay(surfaceSrc, contract, entrySrc, phoneSrc, coordinator
     problems.push('InputOverlayProxy 的两项签名必须与 capture string / insert(snapshot, text): boolean 契约一致');
   }
   if (!/captureInputRightAction\s*\(\s*\)\s*:\s*string\s*;/.test(interfaceMatch[1]) ||
-      !/submitInputRightAction\s*\(\s*snapshot:\s*string,\s*text:\s*string\s*\)\s*:\s*boolean\s*;/.test(interfaceMatch[1])) {
-    problems.push('输入区右侧动作必须为 captureInputRightAction(): string / submitInputRightAction(snapshot, text): boolean');
+      !/submitInputRightAction\s*\(\s*snapshot:\s*string,\s*text:\s*string(,\s*payloadJson\??:\s*string)?\s*\)\s*:\s*boolean\s*;/.test(interfaceMatch[1])) {
+    problems.push('输入区右侧动作必须为 captureInputRightAction(): string / submitInputRightAction(snapshot, text, payloadJson?): boolean');
   }
   if (allowlisted.join(',') !== INPUT_OVERLAY_METHODS.join(',')) {
     problems.push(`INPUT_OVERLAY_PROXY_METHODS 必须且只能登记 ${INPUT_OVERLAY_METHODS.join(', ')}`);
@@ -155,8 +155,8 @@ function judgeInputOverlay(surfaceSrc, contract, entrySrc, phoneSrc, coordinator
     if (!/captureInputRightAction\(\)\s*:\s*string\s*\{/.test(bridgeBody)) {
       problems.push('captureInputRightAction 签名必须为 (): string');
     }
-    if (!/submitInputRightAction\(snapshot:\s*string,\s*text:\s*string\)\s*:\s*boolean\s*\{/.test(bridgeBody)) {
-      problems.push('submitInputRightAction 签名必须为 (snapshot: string, text: string): boolean');
+    if (!/submitInputRightAction\(snapshot:\s*string,\s*text:\s*string(,\s*payloadJson\??:\s*string)?\)\s*:\s*boolean\s*\{/.test(bridgeBody)) {
+      problems.push('submitInputRightAction 签名必须为 (snapshot: string, text: string, payloadJson?: string): boolean');
     }
     /*
      * R52-1：同一桥对象只允许在契约四项之外新增 compatPush（默认关不进 methodList，
@@ -291,11 +291,15 @@ for (const [label, mutatedSurface, mutatedContract, mutatedEntry, mutatedPhone, 
   ['删掉 overlay proxy capture 方法', inputOverlaySurface.replace(/^\s*captureInputOverlay\(\): string \{[\s\S]*?^\s*\}\n/m, ''), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   ['改坏 overlay insert 参数类型', inputOverlaySurface.replace('insertInputOverlayText(snapshot: string, text: string): boolean {', 'insertInputOverlayText(snapshot: string, text: number): boolean {'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   ['把新 API 并入旧 DSHM_BRIDGES methodList', inputOverlaySurface, inputOverlayContract, srcs.entry.replace(/methodList:\s*\[([^\]]*)\]/, (whole, list) => whole.replace(list, `${list}, 'captureInputOverlay'`)), srcs.phone, inputOverlayCoordinator],
-  ['向 dshcompat 加入泛化方法', inputOverlaySurface, inputOverlayContract.replace('  /** Capture', '  genericCall(name: string): string;\n  /** Capture'), srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['向 dshcompat 加入泛化方法', inputOverlaySurface, inputOverlayContract.replace('  captureInputOverlay(): string;', '  genericCall(name: string): string;\n  captureInputOverlay(): string;'), srcs.entry, srcs.phone, inputOverlayCoordinator],
   // 右槽提交桥被改名（契约还在、实现没了）⇒ 桥方法表与实现层脱节，必须判红。
   ['删掉 overlay bridge 的右槽提交方法', inputOverlaySurface.replace(
-    'submitInputRightAction(snapshot: string, text: string): boolean {',
+    'submitInputRightAction(snapshot: string, text: string, payloadJson?: string): boolean {',
     'submitRightAction(snapshot: string, text: string): boolean {'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  // 右槽提交桥载荷参数类型被改坏 ⇒ 签名契约不一致，必须判红。
+  ['改坏右槽提交载荷参数类型', inputOverlaySurface.replace(
+    'submitInputRightAction(snapshot: string, text: string, payloadJson?: string): boolean {',
+    'submitInputRightAction(snapshot: string, text: number): boolean {'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   // R52-1：compatPush 单一代理接线必须按真实实现钉死（默认关 / 仅设置模式 / 仅 compatPush）。
   ['methodList 非 overlay 分支退回空表（丢 compatPush）', inputOverlaySurface.replace(
     '(this.settingsCompatProxyMethods?.() ?? [])', '[]'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],

@@ -9445,6 +9445,15 @@ function checkInputOverlayProxyMethods(source) {
     ...modeConstants,
     desktopNativePluginSurfaceMode: nativeModeFunction(source),
     url: { URL: { parseURL: (value) => ({ origin: new URL(value).origin }) } },
+    parseJson: (text) => { try { return JSON.parse(text); } catch (_) { return undefined; } },
+    getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined,
+    getRecord: (row, key) => { const v = row?.[key]; return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : undefined; },
+    getString: (row, key) => typeof row?.[key] === 'string' ? row[key] : undefined,
+    getNumber: (row, key) => typeof row?.[key] === 'number' && !Number.isNaN(row[key]) ? row[key] : undefined,
+    isRecord: (v) => v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v),
+    INPUT_RIGHT_PAYLOAD_MAX_CHARS: Number(/INPUT_RIGHT_PAYLOAD_MAX_CHARS:\s*number\s*=\s*(\d+)/.exec(inputOverlayProxy)?.[1]),
+    INPUT_RIGHT_PAYLOAD_MAX_ATTACHMENTS: Number(/INPUT_RIGHT_PAYLOAD_MAX_ATTACHMENTS:\s*number\s*=\s*(\d+)/.exec(inputOverlayProxy)?.[1]),
+    INPUT_RIGHT_PAYLOAD_MAX_REFERENCES: Number(/INPUT_RIGHT_PAYLOAD_MAX_REFERENCES:\s*number\s*=\s*(\d+)/.exec(inputOverlayProxy)?.[1]),
   });
   const surface = new ProxySurface();
   const sessionToken = 'opaque-session-draft-selection-token';
@@ -9535,9 +9544,11 @@ function checkInputOverlayProxyMethods(source) {
   const rightToken = 'opaque-right-action-token';
   const installRight = () => {
     reset();
+    surface.inputOverlayStateGeneration = 0;
+    surface.inputOverlayRightCaptureStateGeneration = -1;
     surface.inputOverlayRightCaptureToken = '';
     surface.onInputRightCapture = () => { calls.push(['right-capture']); return rightToken; };
-    surface.onInputRightSubmit = (snapshot, text) => { calls.push(['right-submit', snapshot, text]); return true; };
+    surface.onInputRightSubmit = (snapshot, text, payloadJson) => { calls.push(['right-submit', snapshot, text, payloadJson]); return true; };
   };
   const rightSubmits = () => calls.filter((call) => call[0] === 'right-submit').length;
   installRight();
@@ -9546,7 +9557,7 @@ function checkInputOverlayProxyMethods(source) {
   assert.equal(surface.inputOverlayRightCaptureRevision, 7);
   assert.equal(surface.inputOverlayRightCaptureEpoch, 3);
   assert.equal(surface.submitInputRightActionFromProxy(rightToken, '继续'), true);
-  assert.deepEqual(calls.slice(-2), [['right-capture'], ['right-submit', rightToken, '继续']]);
+  assert.deepEqual(calls.slice(-2), [['right-capture'], ['right-submit', rightToken, '继续', undefined]]);
   assert.equal(surface.inputOverlayRightCaptureToken, '', 'a right-slot action token can be consumed only once');
   assert.equal(surface.submitInputRightActionFromProxy(rightToken, '继续'), false, 'a replayed right token must fail');
 
@@ -9585,6 +9596,49 @@ function checkInputOverlayProxyMethods(source) {
   surface.captureInputRightActionFromProxy();
   assert.equal(surface.submitInputRightActionFromProxy(rightToken, '继续'), false,
     'a host refusal must be reported to the page instead of being swallowed');
+
+  // 整包载荷（P1.1）：畸形/超限/缺字段一律拒发，合法载荷原样带到宿主回调。
+  const payloadMaxMatch = /INPUT_RIGHT_PAYLOAD_MAX_CHARS:\s*number\s*=\s*(\d+)/.exec(inputOverlayProxy);
+  assert.ok(payloadMaxMatch !== null, 'proxy contract must declare the right-submit payload char cap');
+  const payloadMaxChars = Number(payloadMaxMatch[1]);
+  installRight();
+  surface.captureInputRightActionFromProxy();
+  const malformedBase = rightSubmits();
+  assert.equal(surface.submitInputRightActionFromProxy(rightToken, '继续', '{not-json'), false,
+    'malformed right-submit payload must be refused');
+  assert.equal(rightSubmits(), malformedBase, 'malformed payload must not reach the host callback');
+
+  installRight();
+  surface.captureInputRightActionFromProxy();
+  const oversizePayload = `{"pad":"${'x'.repeat(payloadMaxChars)}"}`;
+  assert.equal(surface.submitInputRightActionFromProxy(rightToken, '继续', oversizePayload), false,
+    'oversize right-submit payload must be refused');
+
+  installRight();
+  surface.captureInputRightActionFromProxy();
+  const badAttachmentPayload = JSON.stringify({
+    attachments: [{ receiptId: '', name: '', bytes: -1, mediaType: '' }]
+  });
+  assert.equal(surface.submitInputRightActionFromProxy(rightToken, '继续', badAttachmentPayload), false,
+    'malformed attachment entries must be refused');
+
+  installRight();
+  surface.captureInputRightActionFromProxy();
+  const badReferencePayload = JSON.stringify({
+    references: [{ start: 5, end: 2, kind: '', label: '' }]
+  });
+  assert.equal(surface.submitInputRightActionFromProxy(rightToken, '继续', badReferencePayload), false,
+    'malformed reference entries must be refused');
+
+  installRight();
+  surface.captureInputRightActionFromProxy();
+  const validPayload = JSON.stringify({
+    attachments: [{ receiptId: 'r1', name: 'a.txt', bytes: 12, mediaType: 'text/plain' }],
+    references: [{ start: 0, end: 1, kind: 'quote', label: 'q' }]
+  });
+  assert.equal(surface.submitInputRightActionFromProxy(rightToken, '继续', validPayload), true,
+    'valid right-submit payload must reach the host callback');
+  assert.deepEqual(calls.slice(-1)[0], ['right-submit', rightToken, '继续', validPayload]);
 
   for (const [label, configure] of blocked) {
     installRight();
@@ -10451,9 +10505,6 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
     ['stopping reply', () => { pane.stopping = true; }],
     ['input preedit', () => { pane.composerArgumentPreedit = true; }],
     ['IME preview', () => { controller.getPreviewText = () => ({ value: 'composition' }); }],
-    ['pending attachment', () => { pane.attachments = [{ receiptId: 'r1', name: 'a.txt', bytes: 1 }]; }],
-    ['quoted reference', () => { pane.composerDraft = { text: 'hello world', references: [{ start: 0, end: 5,
-      kind: 'quote', label: 'q' }] }; }],
   ];
   for (const [label, mutate] of rightDenied) {
     const current = rightCaptureFor(mutate);
@@ -10476,9 +10527,6 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
     ['stopping reply', () => { pane.stopping = true; }],
     ['input preedit', () => { pane.composerArgumentPreedit = true; }],
     ['IME preview', () => { controller.getPreviewText = () => ({ value: 'composition' }); }],
-    ['pending attachment', () => { pane.attachments = [{ receiptId: 'r1', name: 'a.txt', bytes: 1 }]; }],
-    ['quoted reference', () => { pane.composerDraft = { text: 'hello world', references: [{ start: 0, end: 5,
-      kind: 'quote', label: 'q' }] }; }],
     ['session changed', () => { pane.sessionId = 'session-B'; }],
     ['composer session changed', () => { pane.composerSession = 'session-B'; }],
     ['snapshot session changed', () => { pane.snapshot = { sessionId: 'session-B', loading: false }; }],
@@ -10561,11 +10609,6 @@ function checkEmbeddedComposerSurfaceBoundary(paneSource = conversationPane) {
  *     quoted references, IME/blank/oversize text and busy/stopping states keep refusing.
  */
 async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace = workspacePage) {
-  const extractMethod = (signature) => {
-    const body = methodBodyOf(dockSource, signature);
-    assert.ok(body.length > 0, 'dock right-slot gate must extract: ' + signature);
-    return signature + body + '}';
-  };
   assert.ok(workspace.includes('private dockChatPluginPageVisible(index: number, tab: DesktopDockTab): boolean {'),
     'workspace must keep one plugin visibility predicate for dock chat panes');
   const pageVisible = methodBodyOf(workspace, 'private dockChatPluginPageVisible(index: number, tab: DesktopDockTab): boolean {');
@@ -10597,44 +10640,102 @@ async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace =
   ]) {
     assert.ok(actionsSource.includes(line), 'dock approval must keep exact target, tab visibility and existing endpoint authorization: ' + line);
   }
-  assert.ok(dockSource.includes('inputRightSubmit: (text: string): boolean => this.submitInputRight(text),'),
+  assert.ok(dockSource.includes('inputRightSubmit: (text: string, payloadJson?: string): boolean =>'),
     'the dock pane bridge must route Pane right-slot submits back into the dock session');
-  assert.ok(dockSource.includes('private readonly onInputRightSubmit = (text: string): boolean =>\n    this.bridge?.inputRightSubmit(text) === true;'),
+  assert.ok(dockSource.includes('this.submitInputRight(text, payloadJson),'),
+    'the dock pane bridge must forward the optional right-submit payload');
+  assert.ok(dockSource.includes('private readonly onInputRightSubmit = (text: string, payloadJson?: string): boolean =>'),
     'the dock host must hand its own right-slot submit callback to the embedded pane');
+  assert.ok(dockSource.includes('this.bridge?.inputRightSubmit(text, payloadJson) === true;'),
+    'the dock host must forward the optional right-submit payload to the embedded pane');
   assert.ok(dockSource.includes('pageVisible: this.panePageVisible(),'),
     'the dock host must expose its exact page visibility to the embedded pane');
   assert.ok(dockSource.includes('embedded: true,'),
     'the dock host must keep rendering the conversation as embedded');
-  const submit = methodBodyOf(dockSource, 'private submitInputRight(text: string): boolean {');
+  const submit = methodBodyOf(dockSource, 'private submitInputRight(text: string, payloadJson?: string): boolean {');
   assert.ok(submit.length > 0, 'the dock right-slot submit method must stay extractable');
   for (const token of [
     '!this.shown', '!this.pluginPageVisible', '!this.composerPromptAllowed', 'this.busy', 'this.stopping',
-    'this.attachments.length > 0', 'this.draft.references.length > 0', 'snapshot.sessionId !== target.id',
-    'snapshot.loading !== false', 'text.length > 4096', 'text.trim().length === 0',
+    'snapshot.sessionId !== target.id', 'snapshot.loading !== false',
+    'text.length > 4096', 'text.trim().length === 0',
     'actions.composerActionAllowed(target.id, SESSION_PROMPT_ENDPOINT)',
-    'binding.conversation.send(id, text, [], actions.exportLog,', 'false);',
+    'decodeRightSubmitPayload(payloadJson)', 'draftSubmissionWellFormed(this.draft, this.attachments)',
+    'mergeRightSubmitFiles(this.attachments, payload.attachments)',
+    'mergeRightSubmitReferences(this.draft.references, payload.references)',
+    'binding.conversation.send(id, prompt, sentFiles, actions.exportLog,',
+    'actions.writeDraft(id, EMPTY_DESKTOP_DRAFT);',
+    'actions.writeAttachments(id, actions.readAttachments(id)',
   ]) {
-    assert.ok(submit.includes(token), 'dock right-slot submit must keep guard/binding: ' + token);
+    assert.ok(submit.includes(token), 'dock right-slot submit must keep guard/payload/binding: ' + token);
   }
-  for (const forbidden of ['sendComposerPayload', 'readDraft', 'writeDraft', 'readAttachments', 'writeAttachments',
-    'pickAttachments', 'dropAttachments', 'pasteAttachments']) {
+  for (const forbidden of ['sendComposerPayload', 'pickAttachments', 'dropAttachments', 'pasteAttachments']) {
     assert.equal(submit.includes(forbidden), false, 'dock right-slot submit must never touch main draft/attachment API: ' + forbidden);
   }
 
-  const code = 'class DockPane {\n' + extractMethod('private submitInputRight(text: string): boolean {') + '\n' +
-    extractMethod('private panePageVisible(): boolean {') + '\n' +
-    extractMethod('private draftSubmissionWellFormed(draft: DesktopComposerDraft, files: DesktopDraftAttachment[]): boolean {') +
-    '\n}\nDockPane';
-  const DockPane = runInNewContext(stripTypeScriptTypes(code, { mode: 'strip' }), {
+  const sliceExport = (source, startMarker) => {
+    const start = source.indexOf(startMarker);
+    assert.ok(start >= 0, 'draft helper must stay extractable: ' + startMarker);
+    const brace = source.indexOf('{', start);
+    let depth = 0;
+    for (let i = brace; i < source.length; i += 1) {
+      const ch = source[i];
+      if (ch === '{') depth += 1;
+      else if (ch === '}') { depth -= 1; if (depth === 0) return source.slice(start, i + 1).replaceAll('export function ', 'function '); }
+    }
+    assert.ok(false, 'draft helper must close: ' + startMarker);
+  };
+  const draftCode = sliceExport(draftReferences, 'export function sameDesktopDraft(') +
+    '\n' + sliceExport(draftReferences, 'export function serializeDesktopDraftPrompt(draft: DesktopComposerDraft): string {');
+  const extractMethod = (decl) => {
+    const start = dockSource.indexOf(decl);
+    assert.ok(start >= 0, 'dock right-slot gate must extract: ' + decl);
+    const brace = dockSource.indexOf('{', start);
+    let depth = 0;
+    for (let i = brace; i < dockSource.length; i += 1) {
+      const ch = dockSource[i];
+      if (ch === '{') depth += 1;
+      else if (ch === '}') { depth -= 1; if (depth === 0) return dockSource.slice(start, i + 1); }
+    }
+    assert.ok(false, 'dock method must close: ' + decl);
+  };
+  const dockMethods = [
+    extractMethod('private submitInputRight(text: string, payloadJson?: string): boolean {'),
+    extractMethod('private panePageVisible(): boolean {'),
+    extractMethod('private draftSubmissionWellFormed(draft: DesktopComposerDraft, files: DesktopDraftAttachment[]): boolean {'),
+    extractMethod('private decodeRightSubmitPayload(payloadJson?: string): InputRightSubmitPayload | undefined {'),
+    extractMethod('private mergeRightSubmitFiles(staged: DesktopDraftAttachment[],'),
+    extractMethod('private mergeRightSubmitReferences(staged: DesktopDraftReference[],'),
+    extractMethod('private rightSubmitPrompt(actionText: string, sentDraft: DesktopComposerDraft): string {'),
+  ].join('\n');
+  const DockPane = runInNewContext(stripTypeScriptTypes(`${draftCode}\nclass DockPane {\n${dockMethods}\n}\nDockPane`, {
+    mode: 'strip',
+  }), {
     SESSION_PROMPT_ENDPOINT: 'session/prompt',
+    EMPTY_DESKTOP_DRAFT: { text: '', references: [] },
+    parseJson: (text) => { try { return JSON.parse(text); } catch (_) { return undefined; } },
+    getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined,
+    getRecord: (row, key) => { const v = row?.[key]; return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : undefined; },
+    getString: (row, key) => typeof row?.[key] === 'string' ? row[key] : undefined,
+    getNumber: (row, key) => typeof row?.[key] === 'number' && !Number.isNaN(row[key]) ? row[key] : undefined,
+    isRecord: (v) => v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v),
   }, { timeout: 1000 });
   const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
   const make = (overrides = {}) => {
-    const calls = { allowed: [], run: [], send: [], draft: [], attachments: [], feedback: [], exportLog: [], main: [] };
+    const calls = { allowed: [], run: [], send: [], readDraft: [], writeDraft: [],
+      readAttachments: [], writeAttachments: [], feedback: [], exportLog: [], main: [] };
     const control = { approval: overrides.approval !== false, defer: false, deferred: null };
-    const binding = { conversation: { send(...args) { calls.send.push(args); return Promise.resolve(''); } } };
-    const draft = { text: '普通未发草稿保留不碰', references: [] };
-    const attachments = [];
+    const mainDraft = { text: '主栏未发草稿', references: [] };
+    const mainAttachments = [{ receiptId: 'main-a', name: 'main.txt', bytes: 3 }];
+    const draft = { text: overrides.draftText ?? '右坞暂存草稿', references: overrides.references ?? [] };
+    const attachments = (overrides.attachments ?? []).map((file) => ({ ...file }));
+    const binding = {
+      conversation: {
+        send(id, prompt, files, exportLog, feedback, alternate) {
+          calls.send.push({ id, prompt, files, alternate });
+          return Promise.resolve(overrides.sendResult ?? '');
+        }
+      }
+    };
     const actions = {
       run(id, operation) {
         calls.run.push(id);
@@ -10651,12 +10752,21 @@ async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace =
       },
       exportLog(id) { calls.exportLog.push(id); return Promise.resolve(''); },
       feedback(id, conversation) { calls.feedback.push([id, conversation]); return Promise.resolve(''); },
-      readDraft(id) { calls.draft.push(['read', id]); return draft; },
-      writeDraft(id, value) { calls.draft.push(['write', id, value]); },
-      readAttachments(id) { calls.attachments.push(['read', id]); return attachments; },
-      writeAttachments(id, files) { calls.attachments.push(['write', id, files]); },
+      readDraft(id) { calls.readDraft.push(id); return id === 'dock-1' ? draft : mainDraft; },
+      writeDraft(id, value) {
+        calls.writeDraft.push([id, value]);
+        if (id === 'dock-1') { draft.text = value.text; draft.references = value.references.map((r) => ({ ...r })); }
+      },
+      readAttachments(id) { calls.readAttachments.push(id); return id === 'dock-1' ? attachments : mainAttachments; },
+      writeAttachments(id, files) {
+        calls.writeAttachments.push([id, files]);
+        if (id === 'dock-1') { attachments.splice(0, attachments.length, ...files.map((f) => ({ ...f }))); }
+      },
     };
     const pane = new DockPane();
+    // 拒绝臂覆盖面板判据字段；保留 draft/attachments/actions/binding/control 等夹具内部句柄。
+    const { draftText, references, attachments: _files, approval: _approval, sendResult: _result,
+      text: _text, ...panelOverrides } = overrides;
     Object.assign(pane, {
       actions, binding, target: { id: 'dock-1' }, snapshot: { sessionId: 'dock-1', loading: false },
       shown: true, pluginPageVisible: true, pluginCompatible: true,
@@ -10667,8 +10777,8 @@ async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace =
         snapshot: () => pane.snapshot, actions: () => pane.actions,
       },
       sendComposerPayload(text) { calls.main.push(text); return true; },
-    }, overrides);
-    return { pane, calls, control, binding, actions, draft, attachments };
+    }, panelOverrides);
+    return { pane, calls, control, binding, actions, draft, attachments, mainDraft, mainAttachments };
   };
 
   // Visibility predicate must bind the exact still-mounted shown target.
@@ -10685,31 +10795,69 @@ async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace =
   const noBinding = make(); noBinding.pane.binding = undefined;
   assert.equal(noBinding.pane.panePageVisible(), false, 'a dock pane without its live binding must refuse pane visibility');
 
-  // Allowed path: same visible target, existing approval, clean terminal text isolation.
-  const ok = make();
-  assert.equal(ok.pane.submitInputRight('来自右槽'), true, 'clean visible dock right-slot text must be accepted');
+  // 准入：暂存附件 + 引用随独立提交发出；成功只清右坞本会话。
+  const stagedFiles = [{ receiptId: 'r1', name: 'a.txt', bytes: 12, mediaType: 'text/plain' }];
+  const ok = make({
+    draftText: '引用正文片段',
+    references: [{ start: 0, end: 2, kind: 'quote', label: '引' }],
+    attachments: stagedFiles
+  });
+  assert.equal(ok.pane.submitInputRight('来自右槽'), true, 'staged attachments/references must be allowed into the independent submit');
   await flush();
-  assert.deepEqual(ok.calls.allowed, [['dock-1', 'session/prompt'], ['dock-1', 'session/prompt']],
-    'approval must be checked only for the exact dock session and prompt endpoint');
   assert.deepEqual(ok.calls.run, ['dock-1']);
   assert.equal(ok.calls.send.length, 1, 'the dock native conversation send binding must be called once');
-  const args = ok.calls.send[0];
-  assert.equal(args[0], 'dock-1');
-  assert.equal(args[1], '来自右槽');
-  assert.ok(Array.isArray(args[2]) && args[2].length === 0,
-    'the right-slot submit must never carry attachments');
-  assert.equal(args[3], ok.actions.exportLog);
-  assert.equal(typeof args[4], 'function');
-  assert.equal(args[5], false, 'the dock right-slot submit must use the fixed non-alternate send path');
-  assert.equal(await args[4]('dock-1'), '');
-  assert.deepEqual(ok.calls.feedback, [['dock-1', ok.binding.conversation]], 'feedback must stay bound to the dock conversation');
-  assert.equal(ok.pane.draft, ok.draft);
-  assert.equal(ok.pane.draft.text, '普通未发草稿保留不碰', 'ordinary draft text must stay untouched');
+  const sent = ok.calls.send[0];
+  assert.equal(sent.id, 'dock-1');
+  assert.equal(sent.prompt, '引用\n\n正文片段');
+  assert.deepEqual(sent.files.map((file) => ({
+    receiptId: file.receiptId, name: file.name, bytes: file.bytes, mediaType: file.mediaType
+  })), stagedFiles);
+  assert.equal(sent.alternate, false);
+  assert.deepEqual(ok.calls.writeDraft, [['dock-1', { text: '', references: [] }]]);
+  assert.deepEqual(ok.calls.writeAttachments, [['dock-1', []]]);
+  assert.equal(ok.pane.draft.text, '');
   assert.equal(ok.pane.draft.references.length, 0);
-  assert.deepEqual(ok.calls.draft, [], 'right-slot submit must not read/write the ordinary draft store');
-  assert.deepEqual(ok.calls.attachments, [], 'right-slot submit must not read/write/clear attachments');
-  assert.deepEqual(ok.calls.main, [], 'right-slot submit must never call the main composer send hook');
+  assert.equal(ok.attachments.length, 0);
+  assert.deepEqual(ok.mainDraft, { text: '主栏未发草稿', references: [] });
+  assert.deepEqual(ok.mainAttachments, [{ receiptId: 'main-a', name: 'main.txt', bytes: 3 }]);
+  assert.deepEqual(ok.calls.main, [], 'the independent submit must never call the main composer send hook');
   assert.equal(ok.pane.problem, '');
+
+  // 合法整包载荷：动作自带的附件/引用并入本次发送。
+  const withPayload = make({ draftText: 'p', references: [{ start: 0, end: 1, kind: 'quote', label: 'p' }], attachments: [] });
+  const payload = JSON.stringify({
+    attachments: [{ receiptId: 'p1', name: 'p.txt', bytes: 7, mediaType: 'text/plain' }],
+    references: [{ start: 0, end: 1, kind: 'quote', label: 'p' }]
+  });
+  assert.equal(withPayload.pane.submitInputRight('来自插件', payload), true, 'a valid payload must be accepted');
+  await flush();
+  const payloadSent = withPayload.calls.send[0];
+  assert.deepEqual(payloadSent.files.map((file) => ({
+    receiptId: file.receiptId, name: file.name, bytes: file.bytes, mediaType: file.mediaType
+  })), [{ receiptId: 'p1', name: 'p.txt', bytes: 7, mediaType: 'text/plain' }]);
+  assert.equal(payloadSent.prompt, 'p');
+
+  // 旧协议兼容：两参调用（载荷缺省）在干净暂存下仍然成立。
+  const legacy = make({ draftText: '纯文本草稿', references: [], attachments: [] });
+  assert.equal(legacy.pane.submitInputRight('旧协议文本'), true, 'legacy two-argument callers must stay compatible');
+  await flush();
+  assert.equal(legacy.calls.send[0].prompt, '纯文本草稿');
+  assert.deepEqual(legacy.calls.send[0].files, []);
+
+  // 失败/未知结果：草稿与附件全部保留，不写清场。
+  const failed = make({
+    sendResult: '发送失败',
+    draftText: '待发草稿', references: [{ start: 0, end: 1, kind: 'quote', label: 'q' }],
+    attachments: [{ receiptId: 'f1', name: 'f.txt', bytes: 5, mediaType: 'text/plain' }]
+  });
+  assert.equal(failed.pane.submitInputRight('失败路径'), true, 'the failure path still admits the frozen send chain');
+  await flush();
+  assert.equal(failed.calls.send.length, 1);
+  assert.deepEqual(failed.calls.writeDraft, [], 'a failure must not clear the draft');
+  assert.deepEqual(failed.calls.writeAttachments, [], 'a failure must not remove attachments');
+  assert.equal(failed.pane.draft.text, '待发草稿');
+  assert.equal(failed.pane.draft.references.length, 1);
+  assert.equal(failed.attachments.length, 1);
 
   const denied = [
     ['hidden dock', { shown: false }],
@@ -10725,17 +10873,18 @@ async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace =
     ['prompt permission forbidden', { composerPromptAllowed: false }],
     ['busy session', { busy: true }],
     ['stopping session', { stopping: true }],
-    ['pending attachment', { attachments: [{ receiptId: 'r1', name: 'a.txt', bytes: 1 }] }],
-    ['quoted draft reference', { draft: { text: '普通草稿', references: [{ start: 0, end: 1, kind: 'quote', label: 'q' }] } }],
+    ['malformed attachment receipt', { attachments: [{ receiptId: '', name: 'x.txt', bytes: 1 }] }],
+    ['malformed reference offset', { draftText: 'abc', references: [{ start: 0, end: 9, kind: 'quote', label: 'q' }] }],
   ];
   for (const [label, overrides] of denied) {
     const t = make(overrides);
-    assert.equal(t.pane.submitInputRight('继续'), false, label + ' must reject the dock right-slot submit');
+    const text = overrides.text ?? '继续';
+    assert.equal(t.pane.submitInputRight(text), false, label + ' must reject the dock right-slot submit');
     await flush();
     assert.equal(t.calls.run.length, 0, label + ' must not start actions.run');
     assert.equal(t.calls.send.length, 0, label + ' must not trigger the dock send binding');
-    assert.deepEqual(t.calls.draft, [], label + ' must not touch the draft');
-    assert.deepEqual(t.calls.attachments, [], label + ' must not touch attachments');
+    assert.deepEqual(t.calls.writeDraft, [], label + ' must not write the draft');
+    assert.deepEqual(t.calls.writeAttachments, [], label + ' must not write attachments');
     assert.deepEqual(t.calls.main, [], label + ' must not trigger the main send');
   }
   const approvalRefused = make(); approvalRefused.control.approval = false;
@@ -10749,6 +10898,24 @@ async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace =
     await flush();
     assert.equal(t.calls.run.length, 0);
     assert.equal(t.calls.send.length, 0);
+  }
+
+  // 畸形/超限载荷：表面与面板两层都拒发，不动暂存状态。
+  // 长度/条数上限由表面层 rightSubmitPayloadValid 在回调前拒发（见上方 ProxySurface 回放）；
+  // 这里只校验面板解码层对畸形外形/字段类型的拒发。
+  const payloadDenied = [
+    ['payload non-JSON', '{not-json'],
+    ['attachment missing fields', JSON.stringify({ attachments: [{ receiptId: '', name: '', bytes: -1, mediaType: '' }] })],
+    ['reference offset reversed', JSON.stringify({ references: [{ start: 5, end: 2, kind: '', label: '' }] })],
+  ];
+  for (const [label, payloadJson] of payloadDenied) {
+    const t = make({ draftText: '草稿', references: [], attachments: [] });
+    assert.equal(t.pane.submitInputRight('继续', payloadJson), false, label + ' must reject the payload');
+    await flush();
+    assert.equal(t.calls.run.length, 0, label + ' must not start actions.run');
+    assert.equal(t.calls.send.length, 0, label + ' must not trigger the send binding');
+    assert.deepEqual(t.calls.writeDraft, [], label + ' must not change the draft');
+    assert.deepEqual(t.calls.writeAttachments, [], label + ' must not change attachments');
   }
 
   // Accepted before the owner/page/target changed: the late native callback must stay inert.
@@ -14156,16 +14323,9 @@ if (process.argv.includes('--self-test')) {
     '    const captured: string = this.inputRightCaptureJson;');
   assert.ok(paneInputRightReplayable !== conversationPane, 'expected right-slot one-shot mutation anchor was not found');
   assert.throws(() => checkConversationInputOverlay(paneInputRightReplayable));
-  const paneInputRightIgnoresAttachments = conversationPane.replace(
-    "    if (this.attachments.length > 0) { return 'attachments'; }\n" +
-      "    if (this.composerDraft.references.length > 0) { return 'references'; }\n",
-    '');
-  assert.ok(paneInputRightIgnoresAttachments !== conversationPane,
-    'expected right-slot attachment guard mutation anchor was not found');
-  assert.throws(() => checkConversationInputOverlay(paneInputRightIgnoresAttachments));
   const paneInputRightFalseSuccess = conversationPane.replace(
-    '    return this.onInputRightSubmit(text);',
-    '    this.onInputRightSubmit(text);\n    return true;');
+    '    return this.onInputRightSubmit(text, payloadJson);',
+    '    this.onInputRightSubmit(text, payloadJson);\n    return true;');
   assert.ok(paneInputRightFalseSuccess !== conversationPane,
     'expected right-slot submit result mutation anchor was not found');
   assert.throws(() => checkConversationInputOverlay(paneInputRightFalseSuccess));
@@ -14921,11 +15081,10 @@ if (process.argv.includes('--self-test')) {
     'target.id.length === 0 || ');
   assert.ok(dockHiddenAllowed !== dockChatPane, 'expected dock hidden guard mutation anchor was not found');
   await assert.rejects(checkEmbeddedDockRightSlot(dockHiddenAllowed, workspacePage));
-  const dockAttachmentsAllowed = dockChatPane.replace(
-    'this.attachments.length > 0 || this.draft.references.length > 0 ||',
-    'this.draft.references.length > 0 ||');
-  assert.ok(dockAttachmentsAllowed !== dockChatPane, 'expected dock attachment guard mutation anchor was not found');
-  await assert.rejects(checkEmbeddedDockRightSlot(dockAttachmentsAllowed, workspacePage));
+  const dockPayloadAttachmentsNotMerged = dockChatPane.replace(
+    'mergeRightSubmitFiles(this.attachments, payload.attachments)', 'this.attachments');
+  assert.ok(dockPayloadAttachmentsNotMerged !== dockChatPane, 'expected dock payload merge mutation anchor was not found');
+  await assert.rejects(checkEmbeddedDockRightSlot(dockPayloadAttachmentsNotMerged, workspacePage));
   const dockStaleSessionAllowed = dockChatPane.replace(
     'if (session !== id || !alive()) { return Promise.resolve(\'\'); }', 'if (!alive()) { return Promise.resolve(\'\'); }');
   assert.ok(dockStaleSessionAllowed !== dockChatPane, 'expected dock stale-session mutation anchor was not found');

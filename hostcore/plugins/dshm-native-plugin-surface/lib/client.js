@@ -16563,10 +16563,10 @@ function applyInputOverlayMode(ctx) {
 			return api !== null && typeof api === 'object' && typeof api.captureInputRightAction === 'function'
 				? api.captureInputRightAction() : '';
 		},
-		submitInputRightAction(captureJson, text) {
+		submitInputRightAction(captureJson, text, payloadJson) {
 			const api = globalThis[INPUT_OVERLAY_GLOBAL];
 			return api !== null && typeof api === 'object' && typeof api.submitInputRightAction === 'function'
-				? api.submitInputRightAction(captureJson, text) === true : false;
+				? api.submitInputRightAction(captureJson, text, payloadJson) === true : false;
 		}
 	};
 

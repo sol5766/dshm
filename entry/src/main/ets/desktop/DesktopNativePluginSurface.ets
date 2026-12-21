@@ -5,7 +5,8 @@ import { KeyCode } from '@kit.InputKit';
 import { url, util } from '@kit.ArkTS';
 import { emitter } from '@kit.BasicServicesKit';
 import { getArray, getBoolean, getField, getNumber, getRecord, getString, isRecord, isStringArray, toStringArray, parseJson } from 'connection';
-import { INPUT_OVERLAY_PROXY_METHODS } from 'dshcompat';
+import { INPUT_OVERLAY_PROXY_METHODS, INPUT_RIGHT_PAYLOAD_MAX_CHARS,
+  INPUT_RIGHT_PAYLOAD_MAX_ATTACHMENTS, INPUT_RIGHT_PAYLOAD_MAX_REFERENCES } from 'dshcompat';
 import type { InputOverlayProxy } from 'dshcompat';
 import { HostStore, installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
 import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT,
@@ -710,10 +711,12 @@ class DesktopNativePluginInputOverlayBridge implements InputOverlayProxy {
   private captureHandler: (() => string) | undefined = undefined;
   private insertHandler: ((snapshot: string, text: string) => boolean) | undefined = undefined;
   private captureRightHandler: (() => string) | undefined = undefined;
-  private submitRightHandler: ((snapshot: string, text: string) => boolean) | undefined = undefined;
+  private submitRightHandler: ((snapshot: string, text: string, payloadJson?: string) => boolean)
+    | undefined = undefined;
 
   bind(capture: () => string, insert: (snapshot: string, text: string) => boolean,
-    captureRight: () => string, submitRight: (snapshot: string, text: string) => boolean): void {
+    captureRight: () => string,
+    submitRight: (snapshot: string, text: string, payloadJson?: string) => boolean): void {
     this.captureHandler = capture;
     this.insertHandler = insert;
     this.captureRightHandler = captureRight;
@@ -735,9 +738,9 @@ class DesktopNativePluginInputOverlayBridge implements InputOverlayProxy {
     return this.captureRightHandler();
   }
 
-  submitInputRightAction(snapshot: string, text: string): boolean {
+  submitInputRightAction(snapshot: string, text: string, payloadJson?: string): boolean {
     if (this.submitRightHandler === undefined) { return false; }
-    return this.submitRightHandler(snapshot, text);
+    return this.submitRightHandler(snapshot, text, payloadJson);
   }
 
   // ── R52-1：通用兼容影子推送入口（同一 javaScriptProxy 对象上的新增方法） ──────────
@@ -2541,8 +2544,8 @@ export struct DesktopNativePluginSurface {
   /** 右侧插件控件的一次性动作令牌；空串 = 拒绝（父级守卫不满足时不得提交）。 */
   onInputRightCapture: () => string = (): string => '';
   /** 消费令牌并走宿主既有冻结发送链；返回 false 表示未发送（页面不得重试同一次动作）。 */
-  onInputRightSubmit: (snapshot: string, text: string) => boolean =
-    (_snapshot: string, _text: string): boolean => false;
+  onInputRightSubmit: (snapshot: string, text: string, payloadJson?: string) => boolean =
+    (_snapshot: string, _text: string, _payloadJson?: string): boolean => false;
   /**
    * 侧栏 / 右侧「更多」里的精确动作（仅 sidebar-more / right-guide-more 调用）：
    * `browse-plugins` 的 prompt 恒为空串；`create-plugin` 附带原版本地化纯文本草稿（≤4096）。
@@ -3139,7 +3142,8 @@ export struct DesktopNativePluginSurface {
     this.inputOverlayBridge.bind((): string => this.captureInputOverlayFromProxy(),
       (snapshot: string, text: string): boolean => this.insertInputOverlayTextFromProxy(snapshot, text),
       (): string => this.captureInputRightActionFromProxy(),
-      (snapshot: string, text: string): boolean => this.submitInputRightActionFromProxy(snapshot, text));
+      (snapshot: string, text: string, payloadJson?: string): boolean =>
+        this.submitInputRightActionFromProxy(snapshot, text, payloadJson));
     this.inputOverlayBridge.bindCompatPush((raw: string): void => this.compatPushFromProxy(raw));
     // R53-2：加载相位诊断（仅设置模式且宿主已下发影子 surfaceId 时生效；只含枚举 / 计数）。
     this.compatShadowLoadDiag?.('appear');
@@ -4066,7 +4070,7 @@ export struct DesktopNativePluginSurface {
     return token;
   }
 
-  private submitInputRightActionFromProxy(snapshot: string, text: string): boolean {
+  private submitInputRightActionFromProxy(snapshot: string, text: string, payloadJson?: string): boolean {
     if (snapshot.length === 0 || snapshot !== this.inputOverlayRightCaptureToken || text.length > 4096 ||
       this.inputOverlayRightCaptureRevision !== this.revision || this.inputOverlayRightCaptureEpoch !== this.documentEpoch ||
       this.inputOverlayRightCaptureStateGeneration !== this.inputOverlayStateGeneration ||
@@ -4074,9 +4078,57 @@ export struct DesktopNativePluginSurface {
       this.inputOverlayRightCaptureToken = '';
       return false;
     }
+    if (!this.rightSubmitPayloadValid(payloadJson)) {
+      this.inputOverlayRightCaptureToken = '';
+      return false;
+    }
     // 一次性：先作废再回调，回调失败也不会留下可重放的令牌。
     this.inputOverlayRightCaptureToken = '';
-    return this.onInputRightSubmit(snapshot, text);
+    return this.onInputRightSubmit(snapshot, text, payloadJson);
+  }
+
+  /**
+   * 右槽整包载荷外形校验：空载荷（未传第三参）成立；JSON 必须是对象，附件/引用条数、字段
+   * 类型与取值都在界内。畸形、超限或字段类型不符一律返回 false，绝不放宽到 `any` 读取。
+   */
+  private rightSubmitPayloadValid(payloadJson?: string): boolean {
+    if (payloadJson === undefined || payloadJson.length === 0) { return true; }
+    if (payloadJson.length > INPUT_RIGHT_PAYLOAD_MAX_CHARS) { return false; }
+    const root: Object | undefined = parseJson(payloadJson);
+    if (root === undefined) { return false; }
+    const attachments: Object[] = getArray(root, 'attachments') ?? [];
+    if (attachments.length > INPUT_RIGHT_PAYLOAD_MAX_ATTACHMENTS) { return false; }
+    for (let i = 0; i < attachments.length; i++) {
+      const item: Object | undefined = attachments[i];
+      if (!isRecord(item)) { return false; }
+      const receiptId: string | undefined = getString(item, 'receiptId');
+      const name: string | undefined = getString(item, 'name');
+      const bytes: number | undefined = getNumber(item, 'bytes');
+      const mediaType: string | undefined = getString(item, 'mediaType');
+      if (receiptId === undefined || receiptId.trim().length === 0 || receiptId.length > 4096 ||
+        name === undefined || name.trim().length === 0 || name.length > 4096 ||
+        bytes === undefined || !Number.isFinite(bytes) || bytes < 0 ||
+        mediaType === undefined || mediaType.trim().length === 0 || mediaType.length > 256) {
+        return false;
+      }
+    }
+    const references: Object[] = getArray(root, 'references') ?? [];
+    if (references.length > INPUT_RIGHT_PAYLOAD_MAX_REFERENCES) { return false; }
+    for (let i = 0; i < references.length; i++) {
+      const item: Object | undefined = references[i];
+      if (!isRecord(item)) { return false; }
+      const start: number | undefined = getNumber(item, 'start');
+      const end: number | undefined = getNumber(item, 'end');
+      const kind: string | undefined = getString(item, 'kind');
+      const label: string | undefined = getString(item, 'label');
+      if (start === undefined || end === undefined || !Number.isFinite(start) || !Number.isFinite(end) ||
+        !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start ||
+        kind === undefined || kind.trim().length === 0 ||
+        label === undefined || label.trim().length === 0 || label.length > 4096) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** 只把变化过的右槽宽度交给父级；0 = 父级收回原生预留位。 */
