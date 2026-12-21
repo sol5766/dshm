@@ -660,6 +660,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-dock-plugin-submit.mjs --self-test
 
+      - name: 门禁 · 侧栏常驻会话行插件贡献契约（白名单 / 原生基线 / 原版归属）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sidebar-session-row-contract.mjs
+
+      - name: 自检 · 侧栏常驻会话行插件贡献契约（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sidebar-session-row-contract.mjs --self-test
+
       - name: 门禁 · 本机主窗口皮肤预览与插件生命周期
         if: ${{ !cancelled() }}
         run: node tools/check-native-skin-lifecycle.mjs --self-test
