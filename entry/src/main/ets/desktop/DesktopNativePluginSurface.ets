@@ -8409,6 +8409,12 @@ export struct DesktopNativePluginSurface {
     if (this.commandMenuMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed) {
       this.emitInlineMenuRows(snapshot.menuItems);
     }
+    // R205 P1.1：贡献行发起的命令菜单浮层在挂载时就带上一次性行 id；若 Watch 早于就绪态，
+    // 这里在首份 ready 快照落定后补一次 attempt，复用既有 choose/select 通道。
+    if (this.commandMenuMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed &&
+      this.inlineMenuAction.trim().length > 0) {
+      this.inlineMenuActionChanged();
+    }
   }
 
   /**

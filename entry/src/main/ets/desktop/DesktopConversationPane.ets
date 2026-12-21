@@ -458,13 +458,17 @@ export struct DesktopConversationPane {
    * 空串即入口不出现（宿主未就绪 / 未认证时不能凭空长出一颗钮）。
    */
   @Prop @Watch('pluginToolsChanged') pluginLaunchUrl: string = '';
-  /** 打开原版客户端命令投影浮层；会话 id 在点击时锁定，原生草稿与会话都不切换。 */
+  /**
+   * 打开原版客户端命令投影浮层；会话 id 在点击时锁定，原生草稿与会话都不切换。
+   * `action` 非空表示由第三方 commandUi 贡献行发起：父级把该候选行 id 交给同一浮层的
+   * 既有 `inlineMenuAction` 一次性选择通道，由原版控制器 `pick(source,index)` 承接。
+   */
   onOpenPluginCommandMenu: (session: string, leading: boolean,
     applyInput: (kind: string, text: string, keepOpen: boolean) => boolean,
-    restoreFocus?: () => void) => void =
+    restoreFocus: () => void, action: string) => void =
     (_session: string, _leading: boolean,
       _applyInput: (kind: string, text: string, keepOpen: boolean) => boolean,
-      _restoreFocus?: () => void): void => {};
+      _restoreFocus: () => void, _action: string): void => {};
   @Prop @Watch('scheduleComposerSync') draft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
   @Prop @Watch('scheduleComposerSync') draftSessionId: string = '';
   @Prop @Watch('scheduleComposerSync') appearance: string = 'system';
@@ -1316,8 +1320,6 @@ export struct DesktopConversationPane {
    * 草稿世代变化时清空，不与命令菜单表面同名行双重挂载。
    */
   @State private commandContributionRows: DesktopNativePluginMenuItem[] = [];
-  /** 一次性点选：贡献行在原版命令控制器候选里的稳定 id，交既有表面桥 `select` 路由。 */
-  @State private commandContributionAction: string = '';
   private inputOverlayCaptureJson: string = '';
   private inputOverlayCaptureDraft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
   private inputOverlayCaptureSession: string = '';
@@ -3263,7 +3265,6 @@ export struct DesktopConversationPane {
     this.inputTriggerRows = [];
     this.inputTriggerPick = '';
     this.commandContributionRows = [];
-    this.commandContributionAction = '';
     this.inputTriggerCapture = undefined;
     this.inputTriggerCaptureSession = '';
     this.inputTriggerCaptureSessionDirectory = '';
@@ -4841,7 +4842,7 @@ export struct DesktopConversationPane {
       if (id === DESKTOP_ORIGINAL_COMMAND_ENTRY) {
         if (!this.pluginCommandEntryAvailable()) { return; }
         this.closePalette();
-        this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand);
+        this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand, '');
         return;
       }
       if (id === DESKTOP_ORIGINAL_DOCK_ENTRY) {
@@ -4870,9 +4871,9 @@ export struct DesktopConversationPane {
         // R205 P1.1：第三方贡献行点选路由既有原版命令菜单表面（command/input-trigger 桥）。
         // 选择 id 交表面既有 select 通道由原版控制器 pick(source,index) 承接；会话 / 草稿 /
         // 世代 / stale 守卫由表面既有校验承担，这里不合成 submit/text，也不新增未登记桥方法。
-        this.commandContributionAction = row.rowId;
+        const action: string = row.rowId;
         this.closePalette();
-        this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand);
+        this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand, action);
         return;
       }
       if (row.kind === 'file') {
@@ -8590,7 +8591,7 @@ export struct DesktopConversationPane {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, hiddenProbeSurface: true,
           sessionId: this.sessionId, pluginEpoch: this.pluginEpoch,
-          commandMenuRowsReport: true, inlineMenuAction: this.commandContributionAction,
+          commandMenuRowsReport: true,
           onInlineMenuRows: (rows: DesktopNativePluginMenuItem[]): void => {
             this.commandContributionRows = rows;
           },

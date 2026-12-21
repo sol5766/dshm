@@ -45,6 +45,7 @@ const FILES = {
   pane: 'entry/src/main/ets/desktop/DesktopConversationPane.ets',
   icons: 'entry/src/main/ets/desktop/DesktopLauncherIcons.ets',
   surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   client: 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js',
 };
 
@@ -59,7 +60,7 @@ function need(problems, id, condition, message) {
 
 function judge(sources) {
   const problems = [];
-  const { commands, pane, icons, surface, client } = sources;
+  const { commands, pane, icons, surface, workspace, client } = sources;
 
   // ── C1 分组名单与固定顺序（presentation.ts SECTION_ROWS） ────────────────────
   need(problems, 'C1',
@@ -192,17 +193,26 @@ function judge(sources) {
       pane.includes('disabled: row.disabled === true };') &&
       pane.includes('if (row.disabled === true) { return; }'),
     '贡献行 checked/disabled 未透传，或禁用行仍可点选');
-  // ⑦ 点选只走既有命令菜单表面 select 桥：rowId 交表面既有 choose/select 通道；
-  //    不新增桥方法、不合成 submit/text；会话归属与世代/stale 守卫留在表面既有校验。
+  // ⑦ 点选只走既有命令菜单表面 select 桥：rowId 随回调交父级，再经 command-menu 浮层既有
+  //    inlineMenuAction → choose/select 通道；不新增桥方法、不合成 submit/text；会话归属与
+  //    世代/stale 守卫留在表面既有校验。等待就绪后补一次 attempt，避免 Watch 早于 READY 丢失。
   need(problems, 'C9',
     pane.includes('if (row.rowId !== undefined) {') &&
-      pane.includes('this.commandContributionAction = row.rowId;') &&
-      pane.includes('this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand);') &&
-      pane.includes('commandMenuRowsReport: true, inlineMenuAction: this.commandContributionAction,') &&
+      pane.includes('const action: string = row.rowId;') &&
+      pane.includes('this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand, action);') &&
+      pane.includes('commandMenuRowsReport: true,') &&
+      !pane.includes('commandContributionAction') &&
+      workspace.includes('this.pluginCommandInlineAction = action.trim();') &&
+      workspace.includes('commandMenuRowsReport: this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU &&') &&
+      workspace.includes('this.pluginCommandInlineAction.length > 0,') &&
+      workspace.includes('this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU ?') &&
+      workspace.includes('this.pluginCommandInlineAction : (this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS ?') &&
       surface.includes('const actionMode: boolean = this.inlineActionMenuMode() ||') &&
       surface.includes('(this.commandMenuMode() && this.commandMenuRowsReport);') &&
-      surface.includes('this.emitInlineMenuRows(snapshot.menuItems);'),
-    '贡献行点选未路由既有命令菜单表面 select 桥，或隐藏读取面未复用既有快照/动作通道');
+      surface.includes('this.emitInlineMenuRows(snapshot.menuItems);') &&
+      surface.includes('if (this.commandMenuMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed &&') &&
+      surface.includes('this.inlineMenuActionChanged();'),
+    '贡献行点选未路由既有命令菜单表面 select 桥，或隐藏读取面/命令菜单浮层未复用既有快照/动作通道');
   // ⑧ 隐藏读取面生命周期随面板开合：仅 commands 面板、当前会话、宿主兼容时挂载；
   //    快照携带 commandId/source 供合并去重与回选，不新增未登记桥方法。
   need(problems, 'C9',
@@ -268,8 +278,18 @@ function selfTestMutations(sources) {
 
   // ⑩ 贡献行点选不再驱动既有表面 select 桥：C9 判红
   push('贡献行点选断掉表面 select 通道', (src) => src.replace(
-    'this.commandContributionAction = row.rowId;',
-    'this.commandContributionAction = \'\';'));
+    'const action: string = row.rowId;',
+    'const action: string = \'\';'));
+
+  // ⑭ 浮层提示未锁定贡献动作 id：C9 判红
+  push('命令菜单浮层未锁定贡献动作 id', (src) => src.replace(
+    'this.pluginCommandInlineAction = action.trim();',
+    'this.pluginCommandInlineAction = \'\';'));
+
+  // ⑮ 就绪后补发一次性动作缺失：C9 判红
+  push('就绪后未补发贡献动作', (src) => src.replace(
+    '      this.inlineMenuActionChanged();\n',
+    ''));
 
   // ⑪ 贡献行禁用态透传被抹掉：C9 判红
   push('贡献行 disabled 不再透传', (src) => src.replace(

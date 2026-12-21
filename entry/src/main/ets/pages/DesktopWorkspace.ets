@@ -760,7 +760,7 @@ interface DesktopMainPaneHandlers {
   onChanges: (target: DesktopChangeTarget) => void;
   onOpenPluginCommandMenu: (session: string, leading: boolean,
     apply: (kind: string, text: string, keepOpen: boolean) => boolean,
-    restoreFocus?: () => void) => void;
+    restoreFocus: () => void, action: string) => void;
   onAddAttachment: () => void;
   onDropAttachments: (files: DesktopDroppedFiles) => void;
   onPasteAttachments: () => void;
@@ -845,7 +845,7 @@ const DESKTOP_MAIN_PANE_NOOP_HANDLERS: DesktopMainPaneHandlers = {
   onChanges: (_target: DesktopChangeTarget): void => {},
   onOpenPluginCommandMenu: (_session: string, _leading: boolean,
     _apply: (kind: string, text: string, keepOpen: boolean) => boolean,
-    _restoreFocus?: () => void): void => {},
+    _restoreFocus: () => void, _action: string): void => {},
   onAddAttachment: (): void => {},
   onDropAttachments: (_files: DesktopDroppedFiles): void => {},
   onPasteAttachments: (): void => {},
@@ -1738,6 +1738,8 @@ struct DesktopWorkspace {
   @State private pluginCommandLeading: boolean = true;
   private pluginCommandDraftApply?: (kind: string, text: string, keepOpen: boolean) => boolean;
   private pluginCommandRestoreFocus?: () => void;
+  /** R205 P1.1：贡献行发起时锁定候选行 id，由 command-menu 浮层既有 inlineMenuAction 一次性选择。 */
+  @State private pluginCommandInlineAction: string = '';
   @State private pluginName: string = '';
   /** 非空时在主区插件面板之上叠一层"原版配置"（stock `plugins.bundle.config` 区块）。 */
   @State private pluginStockConfigBundle: string = '';
@@ -5885,6 +5887,7 @@ struct DesktopWorkspace {
     if (target.length === 0) {
       return;
     }
+    if (mode !== DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU) { this.pluginCommandInlineAction = ''; }
     // 每次换浮层先从"无锚点"起步：用户子槽模式由 openOriginalUserSlot 随后补上真实矩形。
     this.pluginShellUserAnchorId = '';
     this.pluginShellUserRect = undefined;
@@ -5914,13 +5917,14 @@ struct DesktopWorkspace {
    */
   private openPluginCommandMenu(session: string, leading: boolean,
     apply: (kind: string, text: string, keepOpen: boolean) => boolean,
-    restoreFocus?: () => void): void {
+    restoreFocus: () => void, action: string = ''): void {
     if (!this.pluginShellAvailable(session) || this.pluginShellTarget.length !== 0) { return; }
     const target: string = this.pluginShellHeaderTarget(session);
     if (target.length === 0) { return; }
     this.pluginCommandLeading = leading;
     this.pluginCommandDraftApply = apply;
     this.pluginCommandRestoreFocus = restoreFocus;
+    this.pluginCommandInlineAction = action.trim();
     this.openPluginShellTarget(target, 'commands', session, false, '',
       DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU);
   }
@@ -6241,6 +6245,7 @@ struct DesktopWorkspace {
     this.pluginCommandLeading = true;
     this.pluginCommandDraftApply = undefined;
     this.pluginCommandRestoreFocus = undefined;
+    this.pluginCommandInlineAction = '';
     // R40-1：插件壳浮层关闭后补排空闲预热（资格含 !pluginShellVisible；不满足自动拒绝）。
     this.prewarmTimingLog('prewarm.opportunity', 'reason=plugin-shell-closed');
     this.scheduleSettingsOverlayPrewarm();
@@ -15659,8 +15664,8 @@ struct DesktopWorkspace {
       onChanges: (target: DesktopChangeTarget): void => { this.showChanges(target); },
       onOpenPluginCommandMenu: (session: string, leading: boolean,
         apply: (kind: string, text: string, keepOpen: boolean) => boolean,
-        restoreFocus?: () => void): void => {
-        this.openPluginCommandMenu(session, leading, apply, restoreFocus);
+        restoreFocus: () => void, action: string): void => {
+        this.openPluginCommandMenu(session, leading, apply, restoreFocus, action);
       },
       onAddAttachment: (): void => this.attachDocument(),
       onDropAttachments: (files: DesktopDroppedFiles): void => { this.attachDroppedFiles(files); },
@@ -18046,8 +18051,11 @@ struct DesktopWorkspace {
       thirdPartyMenuOnly: this.pluginShellTargetKind === 'session' || this.pluginShellTargetKind === 'workspace',
       actionMenuInline: this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS ||
         (shellKind === 'session' || shellKind === 'workspace'),
-      inlineMenuAction: this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS ?
-        this.originalFileMenuAction : this.sidebarInlineMenuAction,
+      commandMenuRowsReport: this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU &&
+        this.pluginCommandInlineAction.length > 0,
+      inlineMenuAction: this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU ?
+        this.pluginCommandInlineAction : (this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS ?
+        this.originalFileMenuAction : this.sidebarInlineMenuAction),
       onInlineMenuRows: (rows: DesktopNativePluginMenuItem[]): void => {
         if (!this.pluginShellCallbackCurrent(shellSerial, shellTarget, shellKind, shellOwner, shellHost)) { return; }
         if (this.pluginShellTargetKind === 'file-actions' && this.originalFileMenuAction.length === 0) {
