@@ -36,12 +36,8 @@ const ON_DEVICE_PROFILE: string = 'ondevice';
 
 export interface OpResult {
   ok: boolean;
-  /**
-   * 结果说明。**已放宽为 `ResourceStr`**：核心状态/切换结果这句话要跟随系统语言，
-   * 由调用方按语言取值（`Text` 可直接渲染；string 上下文用 `typeof === 'string'` 收窄）。
-   * 内部错误文本仍以 `string` 赋值（`string ⊂ ResourceStr`）。
-   */
-  message: ResourceStr;
+  /** 结果说明（内部错误文本以 string 赋值；跨 HAP 边界只传字符串，界面按系统语言显示时由调用点决定）。 */
+  message: string;
 }
 
 function ok(message: string): OpResult {
@@ -513,8 +509,7 @@ export class CoreStore {
     }
     const w: OpResult = this.writeState(decision.next);
     if (!w.ok) {
-      const why: string = typeof w.message === 'string' ? w.message : '';
-      return { action: ActivationAction.REFUSE, reason: $r('app.string.host_core_state_write_failed', why), next: state };
+      return { action: ActivationAction.REFUSE, reason: `状态写入失败，保持原版本：${w.message}`, next: state };
     }
     return decision;
   }
@@ -528,8 +523,7 @@ export class CoreStore {
     }
     const w: OpResult = this.writeState(decision.next);
     if (!w.ok) {
-      const why: string = typeof w.message === 'string' ? w.message : '';
-      return { action: ActivationAction.REFUSE, reason: $r('app.string.host_core_state_write_failed', why), next: state };
+      return { action: ActivationAction.REFUSE, reason: `状态写入失败，保持原版本：${w.message}`, next: state };
     }
     return decision;
   }

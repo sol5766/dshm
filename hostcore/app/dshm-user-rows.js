@@ -1017,7 +1017,7 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
           if (!known || Object.keys(row).some(field => field !== 'id' && field !== 'config')) kept.push(entry);
         } catch (error) { iLog(`Could not classify previous ${key} configuration: ${error.message}`); }
       }
-      const seedEntry = seedEntries.find((candidate) => keyOf(candidate) === key);
+      const seedEntry = seedEntries.find((candidate) => patchEntryKey(candidate) === key);
       if (seedEntry !== undefined) {
         const override = carrySeedConfigOverrides(key, seedEntry, entry, iLog);
         if (override.length > 0) {
