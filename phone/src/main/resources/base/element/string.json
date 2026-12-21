@@ -1167,6 +1167,14 @@
     {
       "name": "phone_speech_err_start_timeout",
       "value": "系统语音引擎 3 秒内未进入 onStart"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "最近会话"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "任务状态"
     }
   ]
 }

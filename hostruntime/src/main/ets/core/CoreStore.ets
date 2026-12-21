@@ -216,12 +216,15 @@ export class CoreStore {
 
   private writeState(state: CoreState): OpResult {
     try {
-      const file: fs.File = fs.openSync(this.statePath(), fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      /* 原子写：先写临时文件再 rename，进程被杀时不留下截断的 state.json（否则 current/previous 全丢）。 */
+      const tmpPath: string = this.statePath() + '.tmp';
+      const file: fs.File = fs.openSync(tmpPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       try {
         fs.writeSync(file.fd, serializeState(state));
       } finally {
         fs.closeSync(file);
       }
+      fs.renameSync(tmpPath, this.statePath());
       return ok('state.json 已写入');
     } catch (e) {
       const err: BusinessError = e as BusinessError;

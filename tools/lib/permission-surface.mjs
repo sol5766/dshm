@@ -11,17 +11,17 @@ const device = ['MICROPHONE', 'GET_NETWORK_INFO', 'RUNNING_LOCK'];
    tablet/phone 不启用电脑控制，不声明该 user_grant 权限，避免无功能权限与审核风险。 */
 const screenCapture = ['CUSTOM_SCREEN_CAPTURE'];
 const largeScreen = ['kernel.ALLOW_WRITABLE_CODE_MEMORY', ...network, 'PREPARE_APP_TERMINATE'];
-const largeScreenTools = [...tools, ...directories, ...device];
+const largeScreenTools = [...tools, ...directories, ...device, 'WINDOW_TOPMOST'];
 /* 2026-12-15：全盘权限评审通过，仅 entry（2in1）声明；tablet/phone 不声明。 */
-const entryTools = [...tools, ...directories, 'ACCESS_USER_FULL_DISK', ...device];
+const entryTools = [...tools, ...directories, 'ACCESS_USER_FULL_DISK', ...device, 'WINDOW_TOPMOST'];
 const phone = [...network, 'FILE_ACCESS_PERSIST', ...tools, ...device, ...floatingBall];
-const tablet = [...largeScreen, 'FILE_ACCESS_PERSIST', ...largeScreenTools, ...floatingBall];
+const tablet = [...largeScreen, 'FILE_ACCESS_PERSIST', ...largeScreenTools, ...floatingBall, 'DETECT_GESTURE', 'SET_WINDOW_TRANSPARENT'];
 /* 2026-12-16：电脑控制 CUA 的辅助操作（CONTROL_DEVICE）仅 entry/2in1：manual_settings 受限权限
    （Profile ACL 已含，AGC eligible 仅 2in1）；截屏权限也只在 entry 声明。 */
 const entryOnlyComputerControl = ['CONTROL_DEVICE'];
 const entry = [...largeScreen, 'ALLOW_EXTERNAL_NATIVE_CODE', 'FILE_ACCESS_PERSIST', 'CUSTOM_SANDBOX',
   'kernel.IGNORE_LIBRARY_VALIDATION', 'kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY', ...entryTools, ...floatingBall,
-  ...entryOnlyComputerControl, ...screenCapture];
+  'DETECT_GESTURE', ...entryOnlyComputerControl, ...screenCapture, 'SET_WINDOW_TRANSPARENT'];
 const qualify = names => names.map(name => `ohos.permission.${name}`);
 export const permissions = { entry: qualify(entry), tablet: qualify(tablet), phone: qualify(phone), hostruntime: [] };
 

@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+/**
+ * 门禁：手机鸿蒙原生移动 UI 首期垂直线（2026-12-19）。
+ *
+ * 覆盖：界面风格偏好与默认策略、原生壳共享 SessionHub / 主机切换 / 会话与输入区、
+ * WebApp 热切换与账号菜单入口、远端代理路径前缀与 Origin 兼容。
+ * 用法：node tools/check-mobile-ui.mjs
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
+const problems = [];
+const passed = [];
+const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+const must = (cond, label) => { if (cond) passed.push(label); else problems.push(label); };
+const has = (text, needle) => text.includes(needle);
+
+const prefs = read('platform/src/main/ets/system/LocalPrefs.ets');
+must(has(prefs, "export enum UiStyle") && has(prefs, "HARMONY = 'harmony'") && has(prefs, "DSH = 'dsh'"), 'LocalPrefs 定义 UiStyle 两档');
+must(has(prefs, "export const KEY_UI_STYLE: string = 'dshMobileUiStyle'"), 'AppStorage 界面风格键单点定义');
+must(has(prefs, "loadUiStyle") && has(prefs, "saveUiStyle") && has(prefs, "loadActiveHost") && has(prefs, "saveActiveHost"), '偏好持久化含界面风格与当前主机');
+must(has(prefs, 'loadUiStyleSync') && has(prefs, 'saveUiStyleSync') && has(prefs, 'getPreferencesSync'), '界面风格支持建窗前同步读取/落盘（避免首帧误挂 ArkWeb）');
+must(has(prefs, "PREF_KEY_UI_STYLE") && has(prefs, 'return undefined;'), '界面风格无记录返回 undefined（交给首次启动策略）');
+must(!has(prefs, "const KEY_UI_STYLE: string = 'uiStyle'"), '内部偏好键与导出 AppStorage 键不重名');
+
+const ability = read('phone/src/main/ets/entryability/EntryAbility.ets');
+must(has(ability, 'KEY_UI_STYLE') && has(ability, 'KEY_UI_STYLE_NOTICE'), 'EntryAbility 启动发布界面风格与一次性提示');
+must(has(ability, 'upgraded = bundle.updateTime > bundle.installTime + 1000'), '新装/升级用 installTime/updateTime 判定');
+must(has(ability, 'style = upgraded ? UiStyle.DSH : UiStyle.HARMONY'), '新装默认鸿蒙原生 / 升级保持 DSH');
+must(has(ability, 'this.bootstrapUiStyleSync()') && has(ability, 'bootstrapUiStyleSync(): void'), 'EntryAbility 在 loadContent 前同步引导界面风格');
+must(has(ability, "AppStorage.get<string>(KEY_UI_STYLE) === UiStyle.HARMONY") && has(ability, 'warmWebEngineOnce'), '原生界面启动不预热 ArkWeb 引擎');
+must(has(ability, 'KEY_APP_FOREGROUND') && has(ability, 'fgTick + 1'), 'EntryAbility 回前台递增刷新信号');
+must(has(ability, 'KEY_ACTIVE_HOST_ID') && has(ability, 'loadActiveHost'), '启动恢复上次当前主机');
+
+const shell = read('phone/src/main/ets/mobile/MobileShell.ets');
+must(existsSync(join(ROOT, 'phone/src/main/ets/mobile/MobileHostClient.ets')), '存在移动端 Host 管理客户端');
+const client = read('phone/src/main/ets/mobile/MobileHostClient.ets');
+must(has(client, '/dshm-hosts/api/list') && has(client, '/dshm-hosts/api/connect') && has(client, 'AuthSession'), 'Host 客户端复用本机 cookie 鉴权调 hosts API');
+must(has(shell, 'SessionHub.shared()') && has(shell, 'subscribe(this.listener)'), '原生壳复用共享 SessionHub');
+must(has(shell, '/__dshm_remote/') && has(shell, 'connectUrlFor'), '远端主机经本机同源代理接入 SessionHub');
+must(has(shell, 'selectHost') && has(shell, 'LOCAL_HOST_ID'), '主机切换使用非空哨兵规避 @Builder 空串实参问题');
+must(has(shell, 'onActiveHostStorageChanged') && has(shell, 'startOrRefresh'), '主机选择经 AppStorage @Watch 触发重连');
+must(has(shell, 'switchStyle') && has(shell, 'UiStyle.HARMONY') && has(shell, 'UiStyle.DSH'), '原生壳提供两档界面风格切换');
+must(has(shell, 'quickSend') && has(shell, 'sendDraft') && has(shell, 'cancelTurn'), '首期输入区含快捷新建发送、会话发送与停止');
+must(has(shell, 'decideApproval') && has(shell, 'answerQuestion'), '待处理审批/提问可处理');
+must(has(shell, "startsWith('<system-reminder>')"), '会话区过滤系统注入的 system-reminder');
+must(has(shell, 'conversationEntries()') && has(shell, 'AssistantTurnCard') && has(shell, 'InlineToolRow'), '同轮助手多段输出合并到一张卡并收纳工具与思考');
+must(has(shell, 'conversationEntryHasContent') && has(shell, 'current.tools.push(item)') && has(shell, "if (item.reasoning.length > 0)"), '空内容助手消息不单独成卡，工具并入同轮卡片');
+must(has(shell, 'detailScroller') && has(shell, 'scrollToIndex(total - 1') && has(shell, 'scrollConversationToBottom'), '打开会话及新消息时自动滚到最新记录');
+must(has(shell, "from '@kit.UIDesignKit'"), '原生壳使用 HDS / ArkUI API 26 能力');
+must(has(shell, '@Watch(\'onAppForeground\')') && has(shell, 'resumeAfterForeground()'), '回前台补拉当前会话历史与运行态（补齐后台期间完成的消息）');
+must(has(shell, 'bottomInset') && has(shell, 'align(Alignment.TopStart)'), '首期布局处理底部安全区与顶对齐');
+must(has(shell, 'selectSessionModel') && has(shell, 'ModelSheetContent') && has(shell, 'modelPickEfforts'), '原生会话支持模型与推理强度选择');
+must(has(shell, 'setSessionPermission') && has(shell, 'PermissionSheetContent') && has(shell, 'refreshPermissionCatalog'), '原生会话支持权限预设选择');
+must(has(shell, 'executeCommand') && has(shell, 'CommandSheetContent') && has(shell, 'findCommandForText'), '原生输入区支持斜杠命令面板与直接执行');
+must(has(shell, 'openWorkspace') && has(shell, 'toggleDirectory') && has(shell, 'openFile') && has(shell, 'FilesSheetContent'), '原生会话支持工作区文件树与文本预览');
+must(has(shell, 'pickDocument') && has(shell, 'attachLocalFile') && has(shell, 'removeAttachment'), '原生输入区支持附件选择/上传/移除');
+must(has(shell, 'steerQueuedItem') && has(shell, 'removeQueuedItem') && has(shell, 'queued.slice(0, 2)'), '原生会话支持排队项插话与移除');
+must(has(shell, 'refreshGoal') && has(shell, 'goalText'), '原生会话读取并展示当前目标');
+must(has(shell, 'togglePlan') && has(shell, 'planActive'), '原生会话支持计划模式切换');
+must(has(shell, 'ComposerChip') && has(shell, 'FeatureSheetLayer'), '原生输入区工具条与功能 Sheet 已接入');
+must(has(shell, 'SettingsSheetContent') && has(shell, 'SettingsModelsContent') && has(shell, 'SettingsCredentialsContent'), '原生设置中心含模型与凭据分区');
+must(has(shell, 'SettingsPluginsContent') && has(shell, 'SettingsSkillsContent') && has(shell, 'SettingsPresetsContent'), '原生设置中心含插件、技能与预设分区');
+must(has(shell, 'setDefaultModel') && has(shell, 'setCredential') && has(shell, 'unsetCredential') && has(shell, 'deleteAgentPreset'), '设置中心提供默认模型、凭据读写与预设删除');
+must(has(shell, 'NewSessionSheetContent') && has(shell, 'confirmNewSession') && has(shell, 'ensureWorkspace'), '新建会话支持工作区与模型选择');
+must(has(shell, 'sessionQuery') && has(shell, 'showArchived') && has(shell, 'archivedGroups') && has(shell, 'archiveSession'), '会话列表支持搜索与归档视图');
+const appstateHub = read('appstate/src/main/ets/store/SessionHub.ets');
+must(has(appstateHub, 'clearWorkspaceSelection()'), 'SessionHub 支持清除工作区选择以使用 Host 默认工作区');
+must(has(appstateHub, 'resumeAfterForeground(): Promise<void>') && has(appstateHub, 'this.running = selectedRunning'), 'SessionHub 回前台刷新列表/轨迹并恢复运行态');
+const materialKit = read('platform/src/main/ets/ui/ImmersiveMaterialKit.ets');
+must(has(materialKit, 'export function tintedMaterial') && has(materialKit, 'uiMaterial.isImmersiveMaterialSupported'), '平台层提供 API 26 沉浸光感材质工厂与兼容保护');
+must(has(shell, "from '@kit.UIDesignKit'") && has(shell, 'HdsNavigation') && has(shell, 'HdsTabs') && has(shell, 'hdsMaterial'), '移动原生壳采用官方 Demo 的 HDS 沉浸光感轨道');
+must(has(shell, 'barOverlap(true)') && has(shell, 'vertical(false)') && has(shell, 'barPosition(BarPosition.End)'), '底部悬浮页签满足 HDS 材质生效三条件');
+must(has(shell, 'barFloatingStyle({') && has(shell, 'systemMaterialEffect:') && has(shell, 'MaterialType.IMMERSIVE'), '底部页签配置 HDS 沉浸材质 systemMaterialEffect');
+must(has(shell, '.titleBar({') && has(shell, 'MaterialType.IMMERSIVE') && has(shell, 'HdsNavigationTitleMode.MINI'), 'HDS 标题栏配置沉浸材质与小标题模式');
+must(has(shell, 'bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])'), '标题栏绑定四页滚动容器');
+must(has(shell, 'ScrollEffectType.IMMERSIVE_GRADIENT_BLUR') && has(shell, 'maskExtraHeight: 0') && has(shell, 'BlurStrategy.ENABLE'), '四页滚动统一为无黑边浅色沉浸模糊标题栏');
+must(has(shell, 'pickFolder') && has(shell, 'refreshWorkspaceRegistry') && has(shell, 'WorkspaceSheetContent'), '原生工作空间支持选择/创建并刷新注册表');
+must(has(shell, 'permissionTarget') && has(shell, 'setDefaultPermission') && has(shell, 'setSessionPermission') && has(shell, 'permissionNeedsConfirm'), '权限弹层支持默认/会话权限修改与风险确认');
+must(has(shell, 'runningSubagentSessions') && has(shell, 'subagentTrajectoryItems') && has(shell, 'isSubagentSession'), '任务页展示运行中会话与子智能体内容');
+must(has(shell, 'SettingsGeneralContent') && has(shell, 'SettingsPermissionsContent') && has(shell, 'SettingsUsageContent') && has(shell, 'SettingsDiagnosticsContent'), '设置中心接入通用设置、权限、用量与诊断');
+must(has(shell, '.hideTitleBar(true)') && has(shell, "Image($r('app.media.logo_dark'))"), '四个主页面统一去掉左上标题并以 logo 作为头像');
+must(!has(shell, '.systemMaterial(this.'), '内容区普通组件不再误挂无效 systemMaterial（官方生效范围约束）');
+must(has(shell, '.bindSheet($$this.hostPickerOpen') && has(shell, '.bindSheet($$this.featureSheetVisible'), '主机选择与功能面板改为系统原生 bindSheet');
+must(has(shell, "tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true)"), '原生弹层随明暗主题使用 THICK 沉浸材质');
+must(has(shell, "static get BG(): string { return NATIVE_DARK ? '#000000'") && has(shell, "static get GRAD_1(): string { return NATIVE_DARK ? '#000000'"), '原生暗黑主题使用纯黑 OLED 背景与中性深灰表面');
+must(has(shell, 'this.materialSupported') && has(shell, '.systemMaterial(tintedMaterial(') && has(shell, 'TopGlassOverlay') && has(shell, 'immersiveMaterialSupported'), '全局沉浸光感：顶栏/输入区/会话面板接入 API 26 systemMaterial 并有兼容兜底');
+must(has(shell, 'linearGradient') && has(shell, 'radialGradient'), '背景氛围层为悬浮页签与顶部玻璃提供可透视色层');
+must(has(shell, 'detectHosts') && has(shell, 'hostsChecking') && has(shell, '检测在线并连接'), '远端主机支持在线检测并自动连接');
+must(has(shell, 'visiblePlugins') && has(shell, 'experimentalPluginModules') && has(shell, '用户自行安装'), '插件列表只显示官方实验性插件与用户自行安装插件');
+must(has(shell, "'@deepseek-ai/dsh-experimental-session-inspector'") && has(shell, "'@deepseek-ai/dsh-terminal-panel'") && !has(shell, 'dsh-experimental-terminal-bundle'), '官方实验性插件按实际模块名匹配（非 bundle 别名）');
+must(has(shell, 'const enabled: boolean | undefined = getBoolean(body, \'enabled\')') && has(shell, 'const phase: string | undefined = getString(body, \'state\')'), '悬浮球设置回包按字段局部更新，不覆盖运行态');
+must(has(shell, 'PairingSheetContent') && has(shell, 'scanBarcode') && has(shell, 'QRCode(this.hostPairUri)') && has(shell, 'connectRemote'), '新增主机支持扫码配对与本机配对码');
+must(has(shell, 'DeviceControlSheetContent') && has(shell, 'deviceAuthorize') && has(shell, 'deviceControlState'), '设备控制接入无线调试授权');
+must(has(shell, 'discoverDevicePort') && has(client, 'deviceDiscover()') && has(client, '/dshm-device-control/discover'), '设备控制支持自动发现无线调试端口');
+const deviceHost = read('hostcore/app/dshm-device-control.cjs');
+must(has(deviceHost, 'normalized(node.label)') && has(deviceHost, 'haystack.toLowerCase().includes(wantedLower)'), '设备点击同时匹配 text/label（修复“知道了”按钮找不到）');
+must(has(shell, 'HarmonySheetContent') && has(shell, 'floatingSave') && has(shell, 'openNativeCloudSync'), '鸿蒙特性接入云同步与悬浮球');
+must(has(shell, "getString(body, 'sessionTitle')") && has(shell, "getString(body, 'content')") && has(shell, 'floatingContent') && has(shell, 'floatingPollTimer'), '手机原生面板按 Host 两行口径同步会话标题/任务状态并轮询刷新');
+must(has(shell, "Text('后台继续任务')") && has(shell, 'BackgroundTransfer.confirm(isOn)') && has(shell, 'backgroundTransferEnabled'), '鸿蒙特性提供后台继续任务开关并写入后台保活偏好');
+must(has(shell, 'AddModelSheetContent') && has(shell, 'submitAddModel') && has(shell, 'writeSettingPath') && has(shell, 'setCredential'), '模型设置支持新增自定义模型提供方与模型');
+must(has(shell, 'setNativeTheme') && has(shell, 'KEY_NATIVE_DARK') && has(shell, '跟随系统') && has(shell, '浅色') && has(shell, '深色'), '主题支持明暗两套与跟随系统');
+const phoneModule = read('phone/src/main/module.json5');
+must(has(phoneModule, "ohos.arkui.UIMaterial.state") && has(phoneModule, '"value": "enable"'), '手机模块开启应用级沉浸光感开关');
+const buildProfile = read('build-profile.json5');
+must(has(buildProfile, '"targetSdkVersion": "26.0.0"') || has(buildProfile, "targetSdkVersion: '26.0.0'"), 'targetSdkVersion 达到 26.0.0（ArkUI 沉浸光感硬前提）');
+
+const web = read('phone/src/main/ets/pages/WebApp.ets');
+must(has(web, "import { MobileShell } from '../mobile/MobileShell'"), 'WebApp 挂载移动原生壳');
+must(has(web, '@StorageProp(KEY_UI_STYLE)') && has(web, 'applyUiStyle'), 'WebApp 订阅并热切换界面风格');
+must(has(web, 'openUiStyleSwitch') && has(web, "'platformActiveHost'") && has(web, "'platformSetActiveHost'"), 'Web 桥暴露风格入口与当前主机同步');
+must(has(web, "methodList: ['startPick'") && has(web, "'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost'"), '新桥方法已登记 methodList');
+must(has(web, "'setHorizontalGesture': (blocked: string)") && has(web, "'setHorizontalGesture'"), 'Web 桥暴露横向内容手势阻塞标记');
+must(has(web, 'isHorizontalScrollTarget') && has(web, 'horizontalDragging') && has(web, 'overflowX'), 'Web 垫片识别表格/代码块/横向滚动容器并阻止误触侧栏');
+must(has(web, 'if (dx > 0 && adx >= 72') && has(web, 'this.runSwipeShim(-1)') && has(web, "return 'noop';"), '手机侧栏手势只保留左滑（右滑不再打开右侧栏）');
+must(has(web, "if (this.uiStyle === 'harmony')") && has(web, 'return;'), '原生激活时忽略隐藏 WebView 的主机回写');
+must(has(web, 'syncWebActiveHost') && has(web, "sessionStorage.setItem('dshm.activeHostId'"), '切回 Web 时同步当前主机到 sessionStorage 并重载');
+must(has(web, 'UiStyleSheet') && has(web, '界面风格'), '账号菜单原生 Sheet 提供风格卡片');
+must(has(web, 'visibility(this.uiStyle === \'harmony\' ? Visibility.Visible : Visibility.None)'), '原生壳隐藏时保留状态（热切换不销毁）');
+must(has(web, "if (this.uiStyle !== 'harmony' &&\n        (this.phase !== WebPhase.BOOTING || this.startupWebPrepared))"), '鸿蒙原生界面不挂载主 ArkWeb（不孵化 render 进程）');
+must(has(web, 'releaseWebViewForNative()') && has(web, 'prepareWebViewForDsh()'), '原生模式卸载 Web 状态，切回 DSH 时重建并重新加载');
+must(has(web, 'this.startupWebPrepared = false;') && has(web, 'this.startupControllerAttached = false;'), '重建 Web 时清理预挂状态避免停在 about:blank');
+const httpClient = read('connection/src/main/ets/protocol/HttpClient.ets');
+must(has(httpClient, 'body=[redacted]') && has(httpClient, 'const safeUrl'), 'HTTP 请求日志对配对/令牌/凭据体脱敏');
+
+const menu = read('dshcompat/src/main/ets/WebAccountMenu.ets');
+must(has(menu, 'function addUiStyle') && has(menu, "typeof b.openUiStyleSwitch !== 'function'"), '账号菜单按桥方法能力追加界面风格项');
+must(has(menu, "label.textContent = '界面风格'") && has(menu, 'b.openUiStyleSwitch()'), '界面风格菜单项调用原生入口');
+must(has(menu, "button[data-collapsed][aria-haspopup=\"menu\"]") && !has(menu, "button[data-signed-out][data-collapsed]"), '账号菜单触发匹配同时覆盖已登录/未登录态');
+must(has(menu, 'items.length < 2 || items.length > 8') && has(menu, 'looksAccount'), '账号菜单项数量不写死并校验账号语义');
+const remotePlugin = read('hostcore/plugins/dshm-remote-pc-entry/lib/client.js');
+must(has(remotePlugin, "UI_STYLE_PANEL_ID = 'dshm-ui-style'") && has(remotePlugin, 'function UiStylePanel'), 'DSH 侧栏插件提供界面风格面板');
+must(has(remotePlugin, "label: () => '界面风格'") && has(remotePlugin, 'openUiStyleSwitch'), 'DSH 侧栏界面可直达原生风格切换');
+must(has(remotePlugin, 'if (!uiStyleBridgeAvailable()) return;'), '界面风格侧栏项仅手机桥可用时注册');
+
+const proxy = read('hostcore/app/dshm-host-proxy.cjs');
+must(has(proxy, "split(',')") && has(proxy, '.some((item) => item === allowed)'), '远端代理接受 ArkTS 追加的逗号 Origin 列表');
+must(has(proxy, "origins.length === 0 || !origins.some"), '远端代理仍拒绝无同源项的 Origin');
+
+const addr = read('connection/src/main/ets/protocol/HostAddress.ets');
+must(has(addr, 'origin: string;') && has(addr, 'pathPrefix: string;'), 'HostAddress 支持 origin/pathPrefix');
+must(has(addr, 'const baseUrl: string = `${origin}${pathPrefix}`;') && has(addr, '`${wsScheme}://${authority}${pathPrefix}`'), 'HTTP/WS 基址都携带路径前缀');
+const auth = read('connection/src/main/ets/protocol/AuthSession.ets');
+must(has(auth, '${this.address.origin}/?token='), '认证交换仍打在站点根路径');
+const mux = read('connection/src/main/ets/protocol/RemoteMux.ets');
+must(has(mux, "this.origin.startsWith('http://')") && has(mux, "header['origin'] = this.origin"), 'RemoteMux 支持 http(s) 站点根的 Origin');
+must(has(mux, 'Promise.race') && has(mux, '1200'), 'mux.close 有超时上限，主机切换不悬挂');
+const conn = read('connection/src/main/ets/protocol/Connection.ets');
+must(has(conn, 'new RemoteMux(base, () => this.jar.headerFor(authority), this.surface, origin)'), 'Connection 向 RemoteMux 传入站点根 Origin');
+must(has(conn, '${address.origin}/'), '可达性探测使用站点根');
+
+const plugin = read('hostcore/plugins/dshm-host-switch/lib/client.js');
+must(has(plugin, 'platformActiveHost') && has(plugin, 'platformActiveHostName'), 'Web 主机插件可回退读取原生当前主机');
+must(has(plugin, 'platformSetActiveHost'), 'Web 主机插件切换后同步原生当前主机');
+const transport = read('phone/src/main/ets/pages/WebApp.ets');
+must(has(transport, 'hb.platformActiveHost') && has(transport, 'sessionStorage.setItem(\'dshm.activeHostId\', id)'), '传输垫片在首次加载时采用原生当前主机');
+
+if (problems.length === 0) {
+  console.log(`# 门禁：手机鸿蒙原生移动 UI\nPASS ${passed.length} 项：风格/默认策略、原生壳、热切换、主机切换、代理路径前缀与 Origin 兼容。`);
+  process.exit(0);
+}
+console.error(`# 门禁：手机鸿蒙原生移动 UI\n❌ ${problems.length} 项缺失：`);
+for (const p of problems) console.error(`   - ${p}`);
+process.exit(1);

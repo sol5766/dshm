@@ -2,8 +2,8 @@
  * 外开桥（ArkTS 侧）——把 Host 的「打开外部链接 / 拉起浏览器」请求转成系统 `openLink`。
  *
  * ── 为什么需要这座桥（2026-10-17 用户口径：浏览器没启动时也要能直接拉起）────────
- * browser_* 工具链要靠**浏览器里的 DSHM Browser Bridge 扩展**回连宿主 WS；浏览器没起时
- * 就没有客户端，工具只能报"没有已连接的浏览器扩展"。而"把 https 链接交给系统默认方式
+ * PC 端 browser_* 工具链经由海泰浏览器内置调试端口（CDP 127.0.0.1:9222）直连，浏览器没起时
+ * 工具需要先把海泰浏览器拉起来；移动端则用应用内 ArkWeb 浏览器面。而"把 https 链接交给系统默认方式
  * 打开（没有浏览器就拉起它）"是 ArkTS 的 `openLink` 能力（登录流程外开授权页走的就是这条，
  * 见 `platform/src/main/ets/system/OpenLink.ets`）——Host 里的 Node 进程调不到。
  * 所以沿用项目既成的**文件队列**范式（`host-stop-request` / `host-exit-mode` / 语音桥
@@ -13,7 +13,7 @@
  * 目录：`$DSH_HOME/open-link/`（真机 = `<filesDir>/dsh/home/open-link`）
  *   · Host 写 `<id>.req` —— JSON `{ "url": "https://…", "bundle": "com.haitai.htbrowser", "requestedAt": 1234567890 }`
  *     （`bundle` 可缺省；有则**优先显式 startAbility** 拉起该浏览器 —— 真机实测：`openLink`
- *      走系统默认浏览器，本机默认不是装了扩展的海泰，只走 openLink 会拉起"另一个浏览器"）
+ *      走系统默认浏览器，不一定拉起装有调试端口的海泰，只走 openLink 可能拉起"另一个浏览器"）
  *   · 本模块写 `<id>.done` —— JSON `{ "ok": true, "detail": "launched" }`
  *   · 失败写 `<id>.fail` —— JSON `{ "ok": false, "error": "原因" }`
  * Host 侧 `/dshm-open-link?token&url&timeout` 等到 `.done/.fail` 再作答，失败不静默。

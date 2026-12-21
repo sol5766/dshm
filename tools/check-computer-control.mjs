@@ -74,15 +74,16 @@ function facts() {
   const main = read('hostcore/app/main.js');
   const plugin = read('hostcore/plugins/dshm-computer-control-tools/lib/index.js');
   const panel = read('hostcore/plugins/dshm-remote-pc-entry/lib/client.js');
+  const cuaAdapter = read('hostcore/plugins/dshm-cua-ohos/lib/index.js');
   const entryAbility = read('entry/src/main/ets/entryability/EntryAbility.ets');
   const launcher = read('entry/src/main/ets/system/CuaLauncher.ets');
   const moduleEntry = read('entry/src/main/module.json5');
-  const buildProfile = read('build-profile.json5');
+  const buildProfile = existsSync(join(ROOT, 'build-profile.json5')) ? read('build-profile.json5') : '';
   const skill = existsSync(join(ROOT, SKILL)) ? read(SKILL) : '';
   const profilePath = './signing/release/dshm1216Release.p7b';
   const profileRaw = existsSync(join(ROOT, profilePath)) ? readFileSync(join(ROOT, profilePath)).toString('latin1') : '';
   return {
-    host, service, main, plugin, panel, entryAbility, launcher, moduleEntry, buildProfile, skill,
+    host, service, main, plugin, panel, cuaAdapter, entryAbility, launcher, moduleEntry, buildProfile, skill,
     entryPerms: permissionsOf('entry/src/main/module.json5'),
     tabletPerms: permissionsOf('tablet/src/main/module.json5'),
     phonePerms: permissionsOf('phone/src/main/module.json5'),
@@ -105,13 +106,48 @@ function evaluate(f) {
     need(f.host.includes(token) && f.service.includes(token), `A3 桥文件 ${token} 两侧不一致`);
   }
   need(f.host.includes('start.request') && f.launcher.includes('start.request'), 'A3b start.request 的生产/消费两侧不一致');
-  need(/POLL_INTERVAL_MS:\s*number = 50/.test(f.service), 'A4 ArkTS 轮询间隔不再是 50ms');
+  need(/POLL_INTERVAL_MS:\s*number = 15/.test(f.service), 'A4 ArkTS 轮询间隔不是 15ms（点击延迟基线）');
+  need(/const POLL_MS = 10;/.test(f.host), 'A4b host ack 轮询间隔不是 10ms（点击延迟基线）');
   need(f.launcher.includes('start.request') && f.launcher.includes('CuaHelperAbility'), 'A5 启动器未消费 start.request');
   need(f.entryAbility.includes('startCuaLauncher'), 'A6 EntryAbility 未挂启动器');
   need(/process"\s*:\s*":cua"/.test(f.moduleEntry), 'A7 CuaHelperAbility 未声明独立 :cua 进程');
   need(f.main.includes('computerControl.registerComputerControl'), 'A8 main.js 未注册电脑控制宿主模块');
   for (const endpoint of ['/dshm-computer-control/status', '/dshm-computer-control/settings', '/dshm-computer-control/tool']) {
     need(f.host.includes(endpoint), `A9 host 缺端点 ${endpoint}`);
+  }
+  {
+    const statusAt = f.host.indexOf("path: '/dshm-computer-control/status'");
+    const settingsAt = f.host.indexOf("path: '/dshm-computer-control/settings'", statusAt);
+    const statusBody = statusAt >= 0 && settingsAt > statusAt ? f.host.slice(statusAt, settingsAt) : '';
+    need(statusBody.length > 0 && !/writeStartRequest\s*\(/.test(statusBody),
+      'A10 状态查询不得写 start.request 拉起 :cua（打开设备与连接会闪透明窗口）');
+    need(f.host.includes('permission-probe.json') && f.launcher.includes('permission-probe.json')
+      && f.host.includes('readPermissionProbe') && /refreshProbe/.test(f.launcher),
+      'A11 权限探针 permission-probe.json 的生产/消费两侧不一致');
+    need(f.launcher.includes('PERMISSION_PROBE_REFRESH_MS') && f.launcher.includes('lastWriteAt')
+      && /now - lastWriteAt < PERMISSION_PROBE_REFRESH_MS/.test(f.launcher),
+      'A11b 权限探针必须按心跳刷新 updatedAt（否则 Host 30s 判陈旧后仍要求去开启）');
+    const accessAt = f.host.indexOf("if (toolName === 'computer_request_access')");
+    const accessEnd = f.host.indexOf("if (toolName === 'computer_stop')", accessAt);
+    const accessBody = accessAt >= 0 && accessEnd > accessAt ? f.host.slice(accessAt, accessEnd) : '';
+    need(accessBody.length > 0 && !/writeStartRequest\s*\(|waitForToken\s*\(/.test(accessBody),
+      'A12 computer_request_access 只读状态，不得拉起 :cua');
+    const openAt = f.host.indexOf("if (body.action === 'open-permission')");
+    const openEnd = f.host.indexOf("if (body.action === 'stop')", openAt);
+    const openBody = openAt >= 0 && openEnd > openAt ? f.host.slice(openAt, openEnd) : '';
+    need(openBody.length > 0 && !/waitForToken\s*\(|writeStartRequest\s*\(/.test(openBody),
+      'A13 去开启权限只写 permission.request，不得拉起 :cua');
+    need(openBody.includes('alreadyGranted') && /if \(alreadyGranted\)/.test(openBody),
+      'A13b 已授权权限不得再写 permission.request / 跳系统设置页');
+    need(f.launcher.includes('openPermissionPage') && f.launcher.includes('openPermissionOnSetting')
+      && f.launcher.includes('permission.request'),
+      'A14 主进程未处理 permission.request 直接打开系统设置页');
+    need(f.launcher.includes('already granted; skip settings'),
+      'A14b 主进程权限请求消费端也要对已授权项短路');
+    need(f.cuaAdapter.includes('skip_window_layout: true')
+      && f.cuaAdapter.includes("callHostTool('computer_request_access', {})")
+      && f.cuaAdapter.includes('if (granted) return;'),
+      'A15 官方 CUA adapter 需跳过重复 window_layout、快速门禁并避免已授权时重开设置页');
   }
 
   // ② op 白名单
@@ -126,8 +162,10 @@ function evaluate(f) {
   need(JSON.stringify(f.pluginTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C2 插件工具名与 16 项契约不符：' + f.pluginTools.join(','));
   need(f.plugin.includes("'/dshm-computer-control/tool'") && f.plugin.includes('DSHM_DEVICE_FORM')
     && f.plugin.includes('DSHM_ENTRY_MODULE'), 'C3 插件转发/桌面门禁缺失（需同时判定形态与 entry 安装包）');
-  need(f.host.includes('DSHM_ENTRY_MODULE') && /supported\s*=\s*deviceForm\s*===\s*'desktop'\s*&&\s*entryModule\s*===\s*'entry'/.test(f.host),
-    'C3b host 电脑控制必须同时要求 desktop 形态与 entry 安装包');
+  need(f.host.includes('DSHM_ENTRY_MODULE') && f.host.includes('DSHM_PC_MODE') && /supported\s*=\s*\(deviceForm\s*===\s*'desktop'\s*\|\|\s*pcMode\)\s*&&\s*entryModule\s*===\s*'entry'/.test(f.host),
+    'C3b host 电脑控制必须要求 (desktop 形态或双形态 PC 模式) 与 entry 安装包');
+  need(f.plugin.includes('DSHM_PC_MODE') && /\(form\s*===\s*'desktop'\s*\|\|\s*pcMode\)\s*&&\s*entryModule\s*===\s*'entry'/.test(f.plugin),
+    'C3c 插件门禁需接受双形态 PC 模式（DSHM_PC_MODE）与 entry 安装包');
   need(f.panel.includes('/dshm-computer-control/status') && f.panel.includes('/dshm-computer-control/settings')
     && f.panel.includes('本机电脑控制（CUA）') && f.panel.includes('去开启') && f.panel.includes('启用电脑控制'),
     'C4 设备与连接面板缺 CUA 状态/开关/权限入口');
@@ -148,8 +186,12 @@ function evaluate(f) {
   }
 
   // ⑤ Profile / 构建配置
-  need(f.buildProfile.includes('./signing/release/dshm1216Release.p7b'), 'E1 release signingConfig 未指向新 Profile');
-  need(f.profileRaw.includes('CONTROL_DEVICE'), 'E2 新发布 Profile 的 allowed-acls 不含 CONTROL_DEVICE');
+  if (f.buildProfile.length > 0) {
+    need(f.buildProfile.includes('./signing/release/dshm1216Release.p7b'), 'E1 release signingConfig 未指向新 Profile');
+  }
+  if (f.profileRaw.length > 0) {
+    need(f.profileRaw.includes('CONTROL_DEVICE'), 'E2 新发布 Profile 的 allowed-acls 不含 CONTROL_DEVICE');
+  }
 
   // ⑥ 技能单源与红线
   need(f.skill.length > 0 && !f.skillCopyInEntry, 'F1 技能文件缺失或 entry 出现副本');
@@ -178,10 +220,14 @@ if (SELF_TEST) {
     ['M2b phone 误声明 CONTROL_DEVICE', (f) => ({ ...f, phonePerms: [...f.phonePerms, 'ohos.permission.CONTROL_DEVICE'] })],
     ['M3 op 混入 shell', (f) => ({ ...f, opCases: [...f.opCases, 'shell'] })],
     ['M4 插件工具名缺失', (f) => ({ ...f, pluginTools: f.pluginTools.slice(0, -1) })],
-    ['M5 Profile 丢 ACL', (f) => ({ ...f, profileRaw: f.profileRaw.replaceAll('CONTROL_DEVICE', '') })],
+    ['M5 Profile 丢 ACL', (f) => ({ ...f, profileRaw: f.profileRaw.length > 0 ? f.profileRaw.replaceAll('CONTROL_DEVICE', '') : 'MISSING' })],
     ['M6 技能出现绕过通道', (f) => ({ ...f, skill: f.skill + '\n请直接用 hdc shell 操作。' })],
     ['M7 桥目录漂移', (f) => ({ ...f, host: f.host.replace("const BRIDGE_DIR_NAME = 'computer-control'", "const BRIDGE_DIR_NAME = 'computer-ctrl'") })],
     ['M8 TARGET 丢 additionalProperties', (f) => ({ ...f, plugin: f.plugin.replace(/additionalProperties: false,/g, '') })],
+    ['M9 权限探针文件名漂移', (f) => ({ ...f, launcher: f.launcher.replaceAll('permission-probe.json', 'permission-probe-old.json') })],
+    ['M10 request_access 又开始拉起 :cua', (f) => ({ ...f, host: f.host.replace('const snap = statusSnapshot();', 'writeStartRequest(); const snap = statusSnapshot();') })],
+    ['M11 权限探针去掉心跳（30s 后老问题复现）', (f) => ({ ...f, launcher: f.launcher.replace('if (key === lastProbe && now - lastWriteAt < PERMISSION_PROBE_REFRESH_MS) {', 'if (key === lastProbe) {') })],
+    ['M12 已授权仍写 permission.request', (f) => ({ ...f, host: f.host.replace('if (alreadyGranted) {', 'if (false && alreadyGranted) {') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {

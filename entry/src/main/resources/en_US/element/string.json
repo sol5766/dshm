@@ -10083,6 +10083,14 @@
     {
       "name": "desktop_task_notify_window_main",
       "value": "Main window"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Recent session"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "Task status"
     }
   ]
 }

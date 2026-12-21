@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
 
 		const PKG = '@deepseek-ai/dshm-remote-pc-entry';
 		const CONTROL_ID = 'dshm-device-control';
+		const UI_STYLE_PANEL_ID = 'dshm-ui-style';
 		const REQUEST_TIMEOUT_MS = 10000;
 		const jsx = React.createElement;
 		/*
@@ -24,223 +25,286 @@ window.__ModuleLoader__.load({
 		const OSS_DISCLAIMER = '本地及云端均不设置服务器；因开源方案造成的损失与本应用无关。';
 
 		/*
-		 * ── 鸿蒙（HarmonyOS）设计口径 ─────────────────────────────────────────
-		 * 面板按鸿蒙设置页的视觉与交互重写：浅灰底 + 白色卡片 + 16vp 圆角，
-		 * 行高 56、左侧 16 内边距、标题 16 号字、副标题 12 号字（次级文字 60% 黑），
-		 * 开关用系统样式（36×20 轨道、16 圆形滑块、开启 #0A59F7），按钮为胶囊形。
-		 * 只保留「设置项 + 开关/按钮」两类元素，去掉此前自绘的高对比描边与长文案。
+		 * ── DSH 原生设计口径 ───────────────────────────────────────────────
+		 * 面板与官方设置页同构：直接使用 DSH 主题 token（--dsw-alias-* / --dsw-radius-*），
+		 * 不再自带鸿蒙配色或自定义暗色主题。分组标题 13/22、卡片圆角 radius-xl +
+		 * settings-card-stroke、行高 14/22 + 12/18 说明、按钮 36 高 radius-md、
+		 * 开关 36×20 胶囊滑块，全部对齐官方 settings / primitives。
 		 */
-		const HS_THEME_STYLE_ID = 'dshm-hs-theme-tokens';
-		const HS_THEME_CSS = `
-:root {
-  --dshm-hs-brand: #0A59F7;
-  --dshm-hs-danger: #E84026;
-  --dshm-hs-success: #64BB5C;
-  --dshm-hs-bg: #F1F3F5;
-  --dshm-hs-card: #FFFFFF;
-  --dshm-hs-text: #182431;
-  --dshm-hs-sub: rgba(0,0,0,0.6);
-  --dshm-hs-hint: rgba(0,0,0,0.4);
-  --dshm-hs-divider: rgba(0,0,0,0.05);
-  --dshm-hs-fill: rgba(0,0,0,0.03);
-  --dshm-hs-on-brand: #FFFFFF;
-  --dshm-hs-switch-off: rgba(0,0,0,0.15);
-  --dshm-hs-knob: #FFFFFF;
-  --dshm-hs-knob-shadow: 0 1px 2px rgba(0,0,0,0.18);
-  --dshm-hs-overlay: rgba(0,0,0,0.45);
-  --dshm-hs-tab-active: #FFFFFF;
-  --dshm-hs-tab-shadow: 0 1px 3px rgba(0,0,0,0.08);
-  --dshm-hs-swatch-outline: rgba(0,0,0,0.18);
-  --dshm-hs-color-scheme: light;
+		const UI_STYLE_ID = 'dshm-remote-native-ui';
+		const UI_CSS = `
+.dshm-page{box-sizing:border-box;height:100%;min-height:100%;padding:0 clamp(20px,4vw,48px) 48px;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-pageInner{display:flex;flex-direction:column;gap:28px;width:100%;max-width:760px;min-width:0;margin:0 auto;color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-pageHead{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:calc(28px + var(--dsh-frame-top-clearance,0px));padding-bottom:28px}
+.dshm-pageTitle{margin:0;font-size:20px;line-height:28px;font-weight:500;color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-iconBtn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:none;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,#575d68);font-size:18px;line-height:1;cursor:pointer}
+@media (hover:hover){.dshm-iconBtn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}}
+.dshm-section{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dshm-stack{display:flex;flex-direction:column;gap:28px;min-width:0}
+.dshm-stackTight{display:flex;flex-direction:column;gap:16px;min-width:0}
+.dshm-formCol{display:flex;flex-direction:column;gap:8px;min-width:0}
+.dshm-formCol>.dshm-btn{align-self:flex-start}
+.dshm-formCol>.dshm-btnBlock{align-self:stretch}
+.dshm-groupTitle{margin:0;font-size:13px;line-height:22px;font-weight:500;color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-card{min-width:0;padding:0 16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,rgba(0,0,0,.16)));border-radius:var(--dsw-radius-xl,20px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-2,#fff))}
+.dshm-card>*+*{border-top:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1))}
+.dshm-row{display:flex;align-items:center;justify-content:space-between;gap:24px;width:100%;min-height:52px;padding:16px 0;box-sizing:border-box;border:none;background:transparent;text-align:left;font:inherit;color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-rowClickable{cursor:pointer}
+.dshm-rowClickable:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px;border-radius:var(--dsw-radius-sm,8px)}
+.dshm-rowMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.dshm-rowTitle{font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary,#1f2329);overflow-wrap:anywhere}
+.dshm-rowDesc{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6f7682);overflow-wrap:anywhere;white-space:pre-line}
+.dshm-rowTrailing{flex:none;display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary,#575d68);white-space:nowrap}
+.dshm-hint{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6f7682);overflow-wrap:anywhere;white-space:pre-line}
+.dshm-cardNote{margin:0;padding:0 0 16px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6f7682);overflow-wrap:anywhere;white-space:pre-line}
+.dshm-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 0 16px}
+.dshm-actionsEnd{justify-content:flex-end}
+.dshm-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:36px;padding:0 14px;border:0;border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--dsw-alias-label-primary,#1f2329);font:inherit;font-size:14px;line-height:22px;white-space:nowrap;cursor:pointer;transition:background 120ms ease}
+.dshm-btnPrimary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#1f2329));color:var(--dsw-alias-label-primary-foreground,#fff)}
+@media (hover:hover){.dshm-btnPrimary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,#2d3138)}}
+.dshm-btnSecondary{box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l3,rgba(0,0,0,.12))}
+@media (hover:hover){.dshm-btnSecondary:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}}
+.dshm-btnSecondary:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active,rgba(38,49,72,.1))}
+.dshm-btn:disabled{cursor:not-allowed;opacity:.4}
+.dshm-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px}
+.dshm-btnSmall{height:28px;padding:0 10px;font-size:12px;line-height:18px;border-radius:var(--dsw-radius-sm,8px)}
+.dshm-btnBlock{width:100%}
+.dshm-input{box-sizing:border-box;height:36px;min-width:0;margin:0;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4,rgba(0,0,0,.16));border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,#1f2329);font:inherit;font-size:14px;line-height:22px;outline:none}
+.dshm-input::placeholder{color:var(--dsw-alias-label-tertiary,#6f7682)}
+.dshm-input:focus{border-color:var(--dsw-alias-state-business-primary,#4176e6)}
+.dshm-input:disabled{opacity:.5}
+.dshm-inputFull{width:100%}
+.dshm-inputNarrow{width:104px;text-align:right}
+.dshm-inputCode{width:96px;font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:13px}
+.dshm-textarea{box-sizing:border-box;width:100%;min-height:88px;max-height:220px;margin:0;padding:10px;border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,#1f2329);font:inherit;font-size:14px;line-height:20px;outline:none;resize:vertical}
+@media (pointer:coarse){.dshm-input,.dshm-textarea{font-size:16px}}
+.dshm-fieldLabel{display:flex;flex-direction:column;gap:6px;padding:12px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6f7682)}
+.dshm-statusRow{display:flex;align-items:center;gap:10px;padding:16px 0}
+.dshm-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-idle-primary,#c5cad1)}
+.dshm-dotOn{background:var(--dsw-alias-state-success-primary,#22c55e)}
+.dshm-block{padding:14px 0 16px;min-width:0}
+.dshm-subTitle{font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-subGap{margin-top:14px}
+.dshm-swatches{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.dshm-swatch{flex:none;width:34px;height:26px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);cursor:pointer;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,rgba(0,0,0,.16))}
+.dshm-swatchActive{box-shadow:0 0 0 2px var(--dsw-alias-bg-layer-2,#fff),0 0 0 4px var(--dsw-alias-state-business-primary,#4176e6)}
+.dshm-rangeRow{display:flex;align-items:center;gap:12px;margin-top:8px}
+.dshm-range{flex:1;min-width:0;accent-color:var(--dsw-alias-state-business-primary,#4176e6)}
+.dshm-rangeValue{width:44px;text-align:right;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6f7682)}
+.dshm-segmented{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;width:100%;padding:4px;box-sizing:border-box;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
+.dshm-segBtn{box-sizing:border-box;height:32px;padding:0 16px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,#575d68);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer}
+.dshm-segBtnActive{background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2329);box-shadow:var(--dsw-elevation-soft,0 1px 3px rgba(0,0,0,.08))}
+.dshm-divider{height:.5px;margin:12px 0;background:var(--dsw-alias-border-l2,rgba(0,0,0,.1))}
+.dshm-statusText{margin:0;padding:0 0 14px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary,#575d68);overflow-wrap:anywhere;white-space:pre-line}
+.dshm-statusTextOk{color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-error{color:var(--dsw-alias-state-error-primary,#dc2626)}
+.dshm-ok{color:var(--dsw-alias-state-success-primary,#22c55e)}
+.dshm-warn{color:var(--dsw-alias-state-warn-label,#b45309)}
+.dshm-link{color:var(--dsw-alias-link,#4176e6)}
+.dshm-qr{display:flex;justify-content:center;margin:12px 0 8px}
+.dshm-qrBox{padding:10px;border-radius:var(--dsw-radius-md,12px);background:#fff}
+.dshm-code{margin:0;text-align:center;font-size:28px;line-height:36px;letter-spacing:6px;font-weight:500;color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-deviceRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1))}
+.dshm-deviceName{flex:1;min-width:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary,#1f2329);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshm-sectionTabs{margin-bottom:4px}
+.dshm-hostRow{display:flex;align-items:center;gap:8px;padding:12px 0;border-top:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));flex-wrap:wrap;min-width:0}
+.dshm-hostRow:first-of-type{border-top:0}
+.dshm-hostMain{flex:1;min-width:140px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.dshm-hostNameLine{display:flex;align-items:center;gap:6px;min-width:0}
+.dshm-hostName{min-width:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary,#1f2329);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshm-hostMeta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#6f7682);overflow-wrap:anywhere}
+.dshm-hostDot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-idle-primary,#c5cad1)}
+.dshm-hostDotOn{background:var(--dsw-alias-state-success-primary,#22c55e)}
+.dshm-hostDotWarn{background:var(--dsw-alias-state-warn-label,#b45309)}
+.dshm-hostBadge{flex:none;padding:0 5px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06));color:var(--dsw-alias-label-tertiary,#6f7682);font-size:10px;line-height:16px}
+.dshm-hostActions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.dshm-hostEdit{display:flex;flex:1;min-width:0;align-items:center;gap:4px}
+.dshm-scrollBox{flex-shrink:0;max-height:40vh;overflow-y:auto;overflow-wrap:anywhere;padding-bottom:4px}
+.dshm-workarea{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-workareaHead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;padding:12px 16px;border-bottom:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1))}
+.dshm-workareaMain{flex:1;min-width:0}
+.dshm-iframe{width:100%;height:100%;border:0;background:var(--dsw-alias-bg-base,#fff)}
+.dshm-modalOverlay{position:fixed;inset:0;z-index:10010;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.24));backdrop-filter:var(--dsw-mask-blur,none)}
+.dshm-modal{box-sizing:border-box;display:flex;flex-direction:column;gap:16px;width:min(520px,100%);max-height:85%;padding:24px;overflow-y:auto;border-radius:var(--dsw-radius-panel,28px);background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-primary,#1f2329);box-shadow:var(--dsw-elevation-prominent,0 8px 32px rgba(0,0,0,.18))}
+.dshm-modalTitle{margin:0;font-size:16px;line-height:24px;font-weight:500}
+.dshm-modalList{display:flex;flex-direction:column;gap:6px;margin:0;padding-left:20px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary,#575d68)}
+.dshm-modalActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.dshm-notice{display:flex;align-items:flex-start;gap:8px;margin:0 0 12px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1,transparent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#575d68)}
+.dshm-noticeError{color:var(--dsw-alias-state-error-primary,#dc2626)}
+.dshm-progress{display:flex;flex-direction:column;gap:6px;padding:4px 0 16px;min-width:0}
+.dshm-progressHead{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;line-height:20px}
+.dshm-progressTitle{color:var(--dsw-alias-label-primary,#1f2329)}
+.dshm-progressStage{flex:none;color:var(--dsw-alias-label-secondary,#575d68)}
+.dshm-bar{height:6px;border-radius:3px;overflow:hidden;background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
+.dshm-barFill{height:100%;background:var(--dsw-alias-state-success-primary,#22c55e);transition:width .2s ease}
+.dshm-barWarn{background:var(--dsw-alias-state-warn-primary,#f59e0b)}
+.dshm-counts{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6f7682)}
+.dshm-scope{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#575d68)}
+.dshm-scopeNo{color:var(--dsw-alias-label-tertiary,#6f7682)}
+.dshm-scopeNote{padding:4px 0 16px}
+.dshm-cloudHero{display:flex;flex-direction:column;gap:14px;padding:18px 0 16px;min-width:0}
+.dshm-cloudHeroTop{display:flex;align-items:center;gap:12px;min-width:0}
+.dshm-cloudIcon{flex:none;display:flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-state-business-tertiary,#e8f0fe);color:var(--dsw-alias-state-business-primary,#4176e6)}
+.dshm-cloudHeroText{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.dshm-cloudHeroTitle{font-size:16px;line-height:24px;font-weight:500;color:var(--dsw-alias-label-primary,#1f2329);overflow-wrap:anywhere}
+.dshm-cloudHeroSub{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6f7682);overflow-wrap:anywhere}
+.dshm-cloudPill{flex:none;display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;line-height:16px;font-weight:500;background:var(--dsw-alias-state-success-tertiary,#e6faed);color:var(--dsw-alias-state-success-primary,#16a34a);white-space:nowrap}
+.dshm-cloudPillWarn{background:var(--dsw-alias-state-warn-tertiary,#fef5e7);color:var(--dsw-alias-state-warn-label,#b45309)}
+.dshm-cloudActionsRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.dshm-cloudStats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:14px 0 16px}
+.dshm-cloudStat{min-width:0;padding:12px;border-radius:var(--dsw-radius-md,12px);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:var(--dsw-alias-bg-layer-1,transparent)}
+.dshm-cloudStatTitle{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6f7682)}
+.dshm-cloudStatValue{margin-top:2px;font-size:14px;line-height:22px;font-weight:500;color:var(--dsw-alias-label-primary,#1f2329);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dshm-cloudStatHint{margin-top:2px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#6f7682);overflow-wrap:anywhere}
+@media (max-width:520px){.dshm-cloudStats{grid-template-columns:minmax(0,1fr)}}
+/* 远程登录弹窗（ds-harness-remote）：页签是切换 DSHM 配对 / 各扫码登录 / 密码登录的唯一入口。
+   平板上视口高度偏矮时，弹窗正文需要滚动，页签容易被滚出视口；这里强制页签保持可见并允许换行，
+   同时在矮屏压缩二维码与内边距，让整个登录区一屏放下（PC 高窗口不受影响）。 */
+.dshRemoteLoginHeading{display:flex !important;visibility:visible !important;opacity:1 !important}
+.dshRemoteLoginTabs{display:flex !important;visibility:visible !important;opacity:1 !important;flex-wrap:wrap !important;height:auto !important;overflow:visible !important}
+@media (max-height:760px){
+.dshRemotePage{max-height:calc(100vh - 16px) !important}
+.dshRemotePageBody{padding:12px 20px !important;gap:10px !important}
+.dshRemoteEnable{min-height:0 !important;gap:8px !important}
+.dshRemoteLoginContent{height:auto !important;min-height:0 !important;max-height:256px !important;padding-top:4px !important;overflow:auto !important}
+.dshRemoteLoginTabs>button{min-height:32px !important;padding:4px 10px !important}
+.dshRemoteQrLogin{padding-top:0 !important;gap:4px !important}
+.dshRemoteQrLogin img,.dshRemoteQrPlaceholder{width:160px !important;height:160px !important}
+.dshRemoteLoginContent .dshRemoteQrOpen{min-height:0 !important}
+.dshRemoteLoginContent .dshRemoteQrPlaceholder,.dshRemoteLoginContent .dshRemoteInlineSignInQrState{height:160px !important;min-height:160px !important}
+.dshRemoteServiceAddress{height:auto !important;min-height:30px !important;margin:0 !important}
 }
-html[data-dshm-hs-theme="dark"] {
-  --dshm-hs-brand: #6BAEFF;
-  --dshm-hs-danger: #FF7A6E;
-  --dshm-hs-success: #74D66F;
-  --dshm-hs-bg: #101419;
-  --dshm-hs-card: #1B222B;
-  --dshm-hs-text: #EDF3FA;
-  --dshm-hs-sub: rgba(255,255,255,0.68);
-  --dshm-hs-hint: rgba(255,255,255,0.48);
-  --dshm-hs-divider: rgba(255,255,255,0.10);
-  --dshm-hs-fill: rgba(255,255,255,0.07);
-  --dshm-hs-on-brand: #06111D;
-  --dshm-hs-switch-off: rgba(255,255,255,0.24);
-  --dshm-hs-knob: #F7FAFD;
-  --dshm-hs-knob-shadow: 0 1px 2px rgba(0,0,0,0.45);
-  --dshm-hs-overlay: rgba(0,0,0,0.62);
-  --dshm-hs-tab-active: rgba(255,255,255,0.14);
-  --dshm-hs-tab-shadow: 0 1px 3px rgba(0,0,0,0.4);
-  --dshm-hs-swatch-outline: rgba(255,255,255,0.28);
-  --dshm-hs-color-scheme: dark;
-}`;
-
-		function installHarmonyTheme() {
+`;
+		function installPanelStyles() {
 			try {
-				if (typeof document === 'undefined' || !document.documentElement) return;
-				if (!document.getElementById(HS_THEME_STYLE_ID)) {
-					const style = document.createElement('style');
-					style.id = HS_THEME_STYLE_ID;
-					style.textContent = HS_THEME_CSS;
-					(document.head || document.documentElement).appendChild(style);
-				}
-				const root = document.documentElement;
-				const resolve = () => {
-					let scheme = '';
-					try {
-						scheme = String(getComputedStyle(root).colorScheme || '').toLowerCase();
-					} catch (_) { scheme = ''; }
-					if (scheme.indexOf('dark') >= 0) return 'dark';
-					if (scheme.indexOf('light') >= 0) return 'light';
-					try {
-						if (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-							&& window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
-					} catch (_) { /* */ }
-					if (root.getAttribute('data-ds-dark-theme') === 'true'
-						|| (root.classList && root.classList.contains('dark'))
-						|| (document.body && document.body.classList && document.body.classList.contains('dark'))) return 'dark';
-					return 'light';
-				};
-				let last = '';
-				const apply = () => {
-					const mode = resolve();
-					if (mode === last) return;
-					last = mode;
-					root.setAttribute('data-dshm-hs-theme', mode);
-				};
-				try {
-					const mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-						? window.matchMedia('(prefers-color-scheme: dark)') : null;
-					if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', apply);
-					else if (mq && typeof mq.addListener === 'function') mq.addListener(apply);
-				} catch (_) { /* */ }
-				try {
-					new MutationObserver(apply).observe(root, {
-						attributes: true, attributeFilter: ['style', 'class', 'data-ds-dark-theme']
-					});
-				} catch (_) { /* */ }
-				apply();
-				setTimeout(apply, 60);
-				setTimeout(apply, 1200);
-			} catch (_) { /* */ }
+				if (typeof document === 'undefined' || !document.head) return;
+				if (document.getElementById(UI_STYLE_ID)) return;
+				const style = document.createElement('style');
+				style.id = UI_STYLE_ID;
+				style.dataset.plugin = PKG;
+				style.textContent = UI_CSS;
+				document.head.appendChild(style);
+			} catch (_) { /* 样式注入失败不影响面板渲染 */ }
 		}
-		installHarmonyTheme();
+		installPanelStyles();
+		/* 远程登录界面诊断：登录区挂载后记一行（排查平板上页签是否被滚出/缺失）。 */
+		function watchRemoteLoginUi() {
+			try {
+				if (typeof document === 'undefined' || typeof MutationObserver !== 'function' || !document.body) return;
+				const probe = () => {
+					try {
+						const page = document.querySelector('.dshRemotePage');
+						if (!page || page.dataset.dshmLoginProbe === '1') return;
+						if (!page.querySelector('.dshRemoteEnable, .dshRemoteQrLogin, .dshRemoteLoginTabs')) return;
+						page.dataset.dshmLoginProbe = '1';
+						const heading = page.querySelector('.dshRemoteLoginHeading');
+						const tabs = page.querySelector('.dshRemoteLoginTabs');
+						const body = page.querySelector('.dshRemotePageBody');
+						const rect = tabs ? tabs.getBoundingClientRect() : null;
+						console.info('[dshm-remote-login] heading=' + (heading ? '1' : '0')
+							+ ' tabs=' + (tabs ? '1' : '0')
+							+ ' buttons=' + (tabs ? tabs.querySelectorAll('button').length : 0)
+							+ ' tabsBox=' + (rect ? Math.round(rect.width) + 'x' + Math.round(rect.height) : 'na')
+							+ ' bodyTop=' + (body ? Math.round(body.scrollTop) : 'na'));
+					} catch (_) { /* 诊断失败忽略 */ }
+				};
+				new MutationObserver(probe).observe(document.body, { childList: true, subtree: true });
+				probe();
+			} catch (_) { /* 诊断失败不影响面板 */ }
+		}
+		watchRemoteLoginUi();
 
-		const HS = {
-			brand: 'var(--dshm-hs-brand, #0A59F7)',
-			danger: 'var(--dshm-hs-danger, #E84026)',
-			success: 'var(--dshm-hs-success, #64BB5C)',
-			bg: 'var(--dshm-hs-bg, #F1F3F5)',
-			card: 'var(--dshm-hs-card, #FFFFFF)',
-			text: 'var(--dshm-hs-text, #182431)',
-			sub: 'var(--dshm-hs-sub, rgba(0,0,0,0.6))',
-			hint: 'var(--dshm-hs-hint, rgba(0,0,0,0.4))',
-			divider: 'var(--dshm-hs-divider, rgba(0,0,0,0.05))',
-			fill: 'var(--dshm-hs-fill, rgba(0,0,0,0.03))',
-			onBrand: 'var(--dshm-hs-on-brand, #FFFFFF)',
-			switchOff: 'var(--dshm-hs-switch-off, rgba(0,0,0,0.15))',
-			knob: 'var(--dshm-hs-knob, #FFFFFF)',
-			knobShadow: 'var(--dshm-hs-knob-shadow, 0 1px 2px rgba(0,0,0,0.18))',
-			overlay: 'var(--dshm-hs-overlay, rgba(0,0,0,0.45))',
-			tabActive: 'var(--dshm-hs-tab-active, #FFFFFF)',
-			tabShadow: 'var(--dshm-hs-tab-shadow, 0 1px 3px rgba(0,0,0,0.08))',
-			swatchOutline: 'var(--dshm-hs-swatch-outline, rgba(0,0,0,0.18))',
-			colorScheme: 'var(--dshm-hs-color-scheme, light)',
-			radius: 16,
-		};
-
-		/** 鸿蒙开关：36×20 轨道 + 16 圆滑块；关闭态灰轨，开启态品牌蓝。 */
+		/** DSH 原生风格开关：36×20 轨道 + 16px 滑块（对齐 ui-primitives/Switch）。 */
 		function HSwitch(props) {
 			const on = props && props.on === true;
 			const disabled = props && props.disabled === true;
 			return jsx('span', {
 				'aria-hidden': 'true',
 				style: {
-					width: 36, height: 20, borderRadius: 10, flex: 'none', position: 'relative',
-					display: 'inline-block',
-					background: on ? HS.brand : HS.switchOff,
-					opacity: disabled ? 0.4 : 1,
-					transition: 'background 120ms linear',
+					boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', flex: 'none',
+					width: 36, height: 20, padding: 2, borderRadius: 999,
+					background: on
+						? 'var(--dsw-alias-brand-primary, #1f2329)'
+						: 'var(--dsw-alias-border-l3, rgba(0,0,0,0.12))',
+					opacity: disabled ? 0.5 : 1,
+					transition: 'background 120ms ease',
 				},
 			}, jsx('span', {
+				key: 'thumb',
 				style: {
-					position: 'absolute', top: 2, left: on ? 18 : 2, width: 16, height: 16,
-					borderRadius: 8, background: HS.knob,
-					boxShadow: HS.knobShadow,
-					transition: 'left 120ms linear',
+					display: 'block', width: 16, height: 16, borderRadius: '50%',
+					background: on
+						? 'var(--dsw-alias-label-primary-foreground, #fff)'
+						: 'var(--dsw-alias-switch-thumb, #a9afb8)',
+					transform: on ? 'translateX(16px)' : 'translateX(0)',
+					transition: 'transform 120ms ease, background 120ms ease',
 				},
 			}));
 		}
 
-		/** 设置行：左标题/说明，右开关或自定义尾元素；行间分割线内缩 16。 */
+		/** 设置行：左标题/说明，右开关或自定义尾元素；行间分割线由卡片统一添加。 */
 		function HRow(props) {
 			const disabled = props && props.disabled === true;
 			const clickable = typeof (props && props.onClick) === 'function' && !disabled;
 			const body = [
-				jsx('span', { key: 'text', style: { flex: 1, minWidth: 0, padding: '12px 0' } },
-					jsx('span', { style: { display: 'block', fontSize: 16, lineHeight: '22px', color: HS.text } }, props.title),
-					props.desc ? jsx('span', {
-						style: { display: 'block', marginTop: 2, fontSize: 12, lineHeight: '16px', color: HS.sub },
-					}, props.desc) : null),
-				props.trailing === undefined ? null : jsx('span', {
-					key: 'tail', style: { flex: 'none', marginLeft: 12, display: 'flex', alignItems: 'center' },
-				}, props.trailing),
+				jsx('div', { key: 'text', className: 'dshm-rowMain' },
+					jsx('div', { key: 't', className: 'dshm-rowTitle' }, props.title),
+					props.desc
+						? jsx('p', { key: 'd', className: 'dshm-rowDesc' }, props.desc)
+						: null),
+				props.trailing === undefined || props.trailing === null
+					? null
+					: jsx('div', { key: 'tail', className: 'dshm-rowTrailing' }, props.trailing),
 			];
 			const common = {
-				style: {
-					display: 'flex', width: '100%', alignItems: 'center', gap: 0,
-					border: 0, background: 'transparent', textAlign: 'left',
-					padding: '0 16px', boxSizing: 'border-box',
-					cursor: clickable ? 'pointer' : 'default',
-					opacity: disabled ? 0.4 : 1,
-				},
+				className: 'dshm-row' + (clickable ? ' dshm-rowClickable' : ''),
+				style: disabled ? { opacity: 0.5 } : undefined,
 			};
-			if (clickable && typeof props.checked === 'boolean') {
-				common.role = 'switch';
-				common['aria-checked'] = props.checked;
+			if (clickable) {
+				common.role = typeof props.checked === 'boolean' ? 'switch' : 'button';
+				common.tabIndex = 0;
+				if (typeof props.checked === 'boolean') common['aria-checked'] = props.checked;
+				common.onClick = props.onClick;
+				common.onKeyDown = (event) => {
+					if (event && (event.key === 'Enter' || event.key === ' ')) {
+						if (typeof event.preventDefault === 'function') event.preventDefault();
+						props.onClick(event);
+					}
+				};
 			}
-			return clickable
-				? jsx('button', Object.assign({ type: 'button', onClick: props.onClick }, common), body)
-				: jsx('div', common, body);
+			return jsx('div', common, ...body);
 		}
 
-		/** 卡片分组：可选分组标题；最后一行不带分割线。 */
+		/** 卡片分组：官方设置页同款分组标题 + 圆角描边卡片。 */
 		function HCard(props) {
-			const children = (Array.isArray(props.children) ? props.children : [props.children]).filter(Boolean);
-			const rows = children.map((child, index) => jsx('div', {
-				key: index,
-				style: index === 0 ? undefined : { borderTop: '0.5px solid ' + HS.divider },
-			}, child));
-			return jsx('div', { style: { marginTop: 12 } },
-				props.title ? jsx('div', {
-					style: { padding: '0 16px 6px', fontSize: 14, lineHeight: '19px', color: HS.hint },
-				}, props.title) : null,
-				jsx('div', {
-					style: { background: HS.card, borderRadius: HS.radius, overflow: 'hidden' },
-				}, rows));
+			const raw = Array.isArray(props.children) ? props.children : [props.children];
+			const children = raw.filter(Boolean);
+			const card = jsx('div', { className: 'dshm-card' }, ...children);
+			if (props.title === undefined || props.title === null || props.title === '') return card;
+			return jsx('section', { className: 'dshm-section' },
+				jsx('h3', { className: 'dshm-groupTitle' }, props.title),
+				card);
 		}
 
-		/** 胶囊按钮：主按钮品牌蓝实心，次按钮浅灰底。 */
+		/** 官方按钮形态：36 高 radius-md；primary 填充 / secondary 描边。 */
 		function HButton(props, child) {
 			const primary = props.variant !== 'secondary';
 			const disabled = props.disabled === true;
+			const className = 'dshm-btn'
+				+ (primary ? ' dshm-btnPrimary' : ' dshm-btnSecondary')
+				+ (props.block ? ' dshm-btnBlock' : '')
+				+ (props.small ? ' dshm-btnSmall' : '');
 			return jsx('button', {
-				type: 'button', disabled: disabled, onClick: props.onClick,
-				style: {
-					width: props.block ? '100%' : 'auto',
-					height: 40, padding: '0 20px', border: 0, borderRadius: 20,
-					background: primary ? HS.brand : HS.fill,
-					color: primary ? HS.onBrand : HS.brand,
-					fontSize: 16, fontWeight: 500, cursor: disabled ? 'default' : 'pointer',
-					opacity: disabled ? 0.4 : 1, whiteSpace: 'nowrap',
-				},
+				type: 'button', className, disabled, onClick: props.onClick,
+				'aria-label': props.ariaLabel,
 			}, child === undefined ? props.children : child);
 		}
 
-		/** 单行输入：鸿蒙设置里的圆角填充框。 */
+		/** 单行输入：官方 Input 描边 + radius-md。 */
 		function HField(props) {
 			return jsx('input', {
 				type: props.type || 'text',
+				name: props.name,
 				value: props.value,
 				placeholder: props.placeholder,
 				inputMode: props.inputMode,
@@ -248,11 +312,8 @@ html[data-dshm-hs-theme="dark"] {
 				'aria-label': props.ariaLabel,
 				onChange: props.onChange,
 				onBlur: props.onBlur,
-				style: {
-					width: '100%', height: 44, boxSizing: 'border-box', margin: 0,
-					padding: '0 12px', border: 0, borderRadius: 12,
-					background: HS.fill, color: HS.text, fontSize: 16, outline: 'none',
-				},
+				className: props.className || 'dshm-input',
+				style: props.style,
 			});
 		}
 
@@ -327,8 +388,17 @@ html[data-dshm-hs-theme="dark"] {
 						} catch (_) { /* 宿主未就绪：保持上次展示 */ }
 					};
 					void tick();
-					const timer = setInterval(() => { void tick(); }, 3000);
-					return () => { active = false; clearInterval(timer); };
+					/* 宿主权限状态来自主进程探针，返回页面（窗口重新聚焦/可见）时立刻补一拍。 */
+					const wake = () => { if (typeof document === 'undefined' || !document.hidden) void tick(); };
+					const timer = setInterval(() => { void tick(); }, 2000);
+					if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake);
+					if (typeof window !== 'undefined') window.addEventListener('focus', wake);
+					return () => {
+						active = false;
+						clearInterval(timer);
+						if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake);
+						if (typeof window !== 'undefined') window.removeEventListener('focus', wake);
+					};
 				}, []);
 				const post = async (body, fallbackNote) => {
 					if (busy) return;
@@ -357,9 +427,11 @@ html[data-dshm-hs-theme="dark"] {
 					title,
 					desc,
 					trailing: jsx('span', {
-						style: { fontSize: 14, color: granted(kind) ? HS.success : HS.brand, whiteSpace: 'nowrap' },
+						className: granted(kind) ? 'dshm-ok' : 'dshm-link',
+						style: { fontSize: 13, lineHeight: '20px', whiteSpace: 'nowrap' },
 					}, granted(kind) ? '已开启' : '去开启'),
 					onClick: () => {
+						if (granted(kind)) return;
 						void post({ action: 'open-permission', permission: kind === 'controlDevice' ? 'control' : 'screen' },
 							kind === 'controlDevice' ? '已打开「辅助操作」系统设置页' : '已打开「截屏」系统设置页');
 					},
@@ -369,7 +441,7 @@ html[data-dshm-hs-theme="dark"] {
 				return HCard({
 					title: '本机电脑控制（CUA）',
 					children: [
-						jsx('div', { style: { padding: '4px 16px 10px', fontSize: 12, lineHeight: '18px', color: HS.sub } },
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
 							(supported
 								? '由 AI 截屏观察并按坐标点击/输入；仅 2in1/PC 形态安装的 entry 包可用。默认关闭，两项系统权限缺一不可。'
 								: '当前安装包或运行形态不支持本机电脑控制：仅 2in1/PC 形态安装的 entry 包可用，平板/手机安装包不注册 computer_* 工具。')
@@ -395,13 +467,118 @@ html[data-dshm-hs-theme="dark"] {
 								void post({ enabled: !enabled });
 							},
 						}),
-						note.length > 0 ? jsx('div', {
-							style: { padding: '0 16px 12px', fontSize: 12, lineHeight: '16px', color: HS.sub, whiteSpace: 'pre-line' },
+						note.length > 0 ? jsx('p', {
+							className: 'dshm-cardNote', style: { paddingBottom: 14 }, role: 'status',
 						}, note) : null,
 					],
 				});
 			}
 
+			/** 「设备与连接 → 浏览器（海泰直连）」：PC 直接经海泰浏览器内置 CDP（9222）驱动，无需扩展。 */
+			function BrowserExtensionCard() {
+				const [info, setInfo] = React.useState(null);
+				const [busy, setBusy] = React.useState(false);
+				const [note, setNote] = React.useState('');
+				const readInfo = async () => {
+					const response = await fetch('/dshm-browser/haitai', { cache: 'no-store' });
+					let result = null;
+					try { result = await response.json(); } catch (_) { result = null; }
+					return { response, result };
+				};
+				React.useEffect(() => {
+					let active = true;
+					const tick = async () => {
+						try {
+							const r = await readInfo();
+							if (active && r.response.ok && r.result && r.result.ok === true) setInfo(r.result);
+						} catch (_) { /* 宿主未就绪：保持上次展示 */ }
+					};
+					void tick();
+					const timer = setInterval(() => { void tick(); }, 4000);
+					return () => { active = false; clearInterval(timer); };
+				}, []);
+				const test = async () => {
+					if (busy) return;
+					setBusy(true);
+					setNote('');
+					try {
+						const r = await readInfo();
+						if (!r.response.ok || !r.result || r.result.ok !== true) {
+							throw new Error(String((r.result && r.result.error) || ('HTTP ' + r.response.status)));
+						}
+						setInfo(r.result);
+						const cdp = r.result.cdp && typeof r.result.cdp === 'object' ? r.result.cdp : null;
+						if (cdp && cdp.available === true) {
+							setNote('连接正常：已连接海泰浏览器（' + String(cdp.browser || 'Chromium') + '，' + String(cdp.pageCount || 0) + ' 个标签页）');
+						} else {
+							const why = cdp && cdp.error ? ('（' + String(cdp.error) + '）') : '';
+							setNote('未检测到海泰浏览器 CDP' + why + '：请先打开海泰浏览器，再点「连接测试」。');
+						}
+					} catch (error) {
+						setNote('连接测试失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setBusy(false);
+					}
+				};
+				const supported = !!(info && info.supported === true);
+				const cdp = info && info.cdp && typeof info.cdp === 'object' ? info.cdp : null;
+				const cdpReady = !!(cdp && cdp.available === true);
+				const browser = cdp && typeof cdp.browser === 'string' ? cdp.browser : '';
+				return HCard({
+					title: '浏览器（海泰直连）',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							'PC 端浏览器自动化由海泰浏览器内置调试接口（CDP 127.0.0.1:9222）直接驱动，与官方 HT Web Agent 使用同一条能力通路，不需要再安装或加载扩展；移动端仍使用应用内浏览器。'),
+						...(supported ? [
+							HRow({
+								title: '海泰浏览器',
+								desc: cdpReady
+									? ('已连接：' + browser + '，当前 ' + String(cdp.pageCount || 0) + ' 个标签页。首次使用请保持海泰浏览器处于打开状态。')
+									: ('未检测到：' + String((cdp && cdp.error) || '请先打开海泰浏览器，确认其调试端口 127.0.0.1:9222 可用') + '。'),
+								trailing: jsx('span', {
+									className: cdpReady ? 'dshm-ok' : 'dshm-link',
+									style: { fontSize: 13, lineHeight: '20px', whiteSpace: 'nowrap' },
+								}, cdpReady ? '已连接' : '未连接'),
+							}),
+							HRow({
+								title: '连接测试',
+								desc: '检查海泰浏览器 CDP 是否可用；Agent 的 browser_* 工具会直接在这里操作浏览器。',
+								trailing: HButton({
+									variant: 'secondary', small: true, disabled: busy, ariaLabel: '连接测试',
+									onClick: () => { void test(); },
+								}, busy ? '测试中…' : '连接测试'),
+								onClick: () => { void test(); },
+								disabled: busy,
+							}),
+							note.length > 0 ? jsx('p', {
+								className: 'dshm-cardNote', style: { paddingBottom: 14 }, role: 'status',
+							}, note) : null,
+						] : [
+							jsx('p', { className: 'dshm-cardNote', style: { paddingBottom: 14 } },
+								'当前形态不提供 PC 浏览器直连：仅 PC / 2in1 形态连接海泰浏览器；移动端使用应用内浏览器。'),
+						]),
+					],
+				});
+			}
+
+			function panelActiveHostId() {
+				try {
+					const id = globalThis.sessionStorage && globalThis.sessionStorage.getItem('dshm.activeHostId');
+					return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '';
+				} catch (_) { return ''; }
+			}
+			function panelWriteActiveHost(id, name) {
+				try {
+					if (!globalThis.sessionStorage) return;
+					if (typeof id === 'string' && id.length > 0) {
+						globalThis.sessionStorage.setItem('dshm.activeHostId', id);
+						globalThis.sessionStorage.setItem('dshm.activeHostName', String(name || '').slice(0, 80));
+					} else {
+						globalThis.sessionStorage.removeItem('dshm.activeHostId');
+						globalThis.sessionStorage.removeItem('dshm.activeHostName');
+					}
+				} catch (_) { /* 忽略 */ }
+			}
 			function ControlPanel() {
 				const [file, setFile] = React.useState(officeFile);
 				const [fileMessage, setFileMessage] = React.useState('');
@@ -913,42 +1090,145 @@ html[data-dshm-hs-theme="dark"] {
 					void refresh();
 					return () => { active = false; clearTimeout(timer); };
 				}, [remoteUrl, file]);
+				/* ── 设备与连接分区：控制设备 / 远程主机 ───────────────────── */
+				const [deviceSection, setDeviceSection] = React.useState(readPref('dshm-device-section', 'control') === 'remote' ? 'remote' : 'control');
+				const [hostList, setHostList] = React.useState([]);
+				const [hostListLoaded, setHostListLoaded] = React.useState(false);
+				const [hostListNote, setHostListNote] = React.useState('');
+				const [hostListBusy, setHostListBusy] = React.useState('');
+				const [hostEditingId, setHostEditingId] = React.useState('');
+				const [hostNameDraft, setHostNameDraft] = React.useState('');
+				const [hostRemovingId, setHostRemovingId] = React.useState('');
+				const [addHostOpen, setAddHostOpen] = React.useState(false);
+				React.useEffect(() => {
+					writePref('dshm-device-section', deviceSection);
+				}, [deviceSection]);
+				const refreshHostList = async () => {
+					try {
+						const response = await fetch('/dshm-hosts/api/list', { cache: 'no-store' });
+						if (!response.ok) return;
+						let result = null;
+						try { result = await response.json(); } catch (_) { result = null; }
+						if (result && result.ok === true && Array.isArray(result.hosts)) {
+							setHostList(result.hosts);
+							setHostListLoaded(true);
+						}
+					} catch (_) { /* 忽略 */ }
+				};
+				React.useEffect(() => {
+					let active = true;
+					const load = async () => {
+						try {
+							const response = await fetch('/dshm-hosts/api/list', { cache: 'no-store' });
+							if (!response.ok) return;
+							let result = null;
+							try { result = await response.json(); } catch (_) { result = null; }
+							if (active && result && result.ok === true && Array.isArray(result.hosts)) {
+								setHostList(result.hosts);
+								setHostListLoaded(true);
+							}
+						} catch (_) { /* 忽略 */ }
+					};
+					void load();
+					let timer = 0;
+					if (typeof setInterval === 'function') timer = setInterval(() => { void load(); }, 5000);
+					return () => { active = false; if (timer && typeof clearInterval === 'function') clearInterval(timer); };
+				}, []);
+				React.useEffect(() => {
+					const onSection = (event) => {
+						const next = event && event.detail === 'remote' ? 'remote' : event && event.detail === 'control' ? 'control' : '';
+						if (next.length > 0) setDeviceSection(next);
+					};
+					if (typeof globalThis.addEventListener !== 'function') return undefined;
+					globalThis.addEventListener('dshm-device-section', onSection);
+					return () => {
+						if (typeof globalThis.removeEventListener === 'function') {
+							globalThis.removeEventListener('dshm-device-section', onSection);
+						}
+					};
+				}, []);
+				const hostApiPost = async (action, body) => {
+					const response = await fetch('/dshm-hosts/api/' + action, {
+						method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}),
+					});
+					let result = null;
+					try { result = await response.json(); } catch (_) { result = null; }
+					if (!response.ok || !result) throw new Error('HTTP ' + response.status);
+					if (result.ok !== true) throw new Error(String(result.error || '操作失败'));
+					return result;
+				};
+				const applyHostListResult = (result) => {
+					if (result && Array.isArray(result.hosts)) {
+						setHostList(result.hosts);
+						setHostListLoaded(true);
+					}
+				};
+				const switchHostFromPanel = async (host) => {
+					if (hostListBusy) return;
+					setHostListBusy(host ? host.id : '__local__');
+					setHostListNote('');
+					try {
+						if (host) {
+							const result = await hostApiPost('connect', { hostId: host.id });
+							if (result.host && result.host.status === 'reauth') throw new Error('该主机需要重新配对');
+							panelWriteActiveHost(host.id, host.name);
+						} else {
+							panelWriteActiveHost('', '');
+						}
+						try { globalThis.location && typeof globalThis.location.reload === 'function' && globalThis.location.reload(); } catch (_) { /* 忽略 */ }
+					} catch (error) {
+						setHostListNote('切换失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setHostListBusy('');
+					}
+				};
+				const beginHostRename = (host) => {
+					setHostEditingId(host.id);
+					setHostNameDraft(String(host.name || ''));
+					setHostRemovingId('');
+					setHostListNote('');
+				};
+				const saveHostRename = async (host) => {
+					const name = String(hostNameDraft || '').trim();
+					if (name.length === 0) { setHostListNote('主机名称不能为空'); return; }
+					setHostListBusy('rename:' + host.id);
+					setHostListNote('');
+					try {
+						const result = await hostApiPost('rename', { hostId: host.id, name });
+						applyHostListResult(result);
+						if (panelActiveHostId() === host.id) {
+							panelWriteActiveHost(host.id, result.host && result.host.name ? result.host.name : name);
+						}
+						setHostEditingId('');
+						setHostNameDraft('');
+					} catch (error) {
+						setHostListNote('重命名失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setHostListBusy('');
+					}
+				};
+				const removeHostFromPanel = async (host) => {
+					setHostListBusy('remove:' + host.id);
+					setHostListNote('');
+					try {
+						const result = await hostApiPost('remove', { hostId: host.id });
+						applyHostListResult(result);
+						setHostRemovingId('');
+						if (panelActiveHostId() === host.id) {
+							panelWriteActiveHost('', '');
+							try { globalThis.location && typeof globalThis.location.reload === 'function' && globalThis.location.reload(); } catch (_) { /* 忽略 */ }
+						}
+					} catch (error) {
+						setHostListNote('移除失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setHostListBusy('');
+					}
+				};
 				const toggleConsent = () => { setConsent(!consent); setAuthText(''); };
 				/*
 				 * 顺序语义：先「授权连接」完成系统无线调试授权，再打开「授权操作」允许 AI 操作本机。
 				 * 端口由用户填写（已授权的端口会回显），不再提供自动发现端口。
 				 */
-				const T = {
-					bg: HS.bg, card: HS.card, text: HS.text, sub: HS.sub, caption: HS.hint,
-					success: HS.success, tertiary: HS.hint, border: HS.divider, brand: HS.brand,
-					onColor: HS.onBrand, inputBg: HS.fill,
-				};
-				const pageStyle = {
-					padding: 16, height: '100%', minHeight: '100%', boxSizing: 'border-box',
-					background: T.bg, color: T.text, colorScheme: HS.colorScheme,
-					overflowY: 'auto', WebkitOverflowScrolling: 'touch',
-				};
-				const cardStyle = { maxWidth: 720, margin: '0 auto', color: T.text };
-				const headerStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 4px 8px' };
-				const titleStyle = { margin: 0, fontSize: 24, lineHeight: '32px', fontWeight: 700, color: T.text };
-				const iconButton = { border: 0, background: 'transparent', color: T.sub, fontSize: 16, cursor: 'pointer', padding: '6px 8px' };
-				const closeButton = { ...iconButton, width: 36, height: 36, fontSize: 22, lineHeight: 1 };
-				const rowDesc = { margin: 0, fontSize: 12, lineHeight: '18px', color: T.sub };
-				const sectionLabel = { padding: '0 16px 6px', fontSize: 14, lineHeight: '19px', color: T.caption };
-				const secondaryStyle = {
-					flex: 'none', height: 40, padding: '0 20px', border: 0, borderRadius: 20,
-					background: HS.fill, color: T.brand, fontSize: 16, fontWeight: 500, cursor: 'pointer',
-				};
-				const inputStyle = {
-					boxSizing: 'border-box', width: 'calc(100% - 32px)', height: 44, margin: '8px 16px',
-					padding: '0 12px', border: 0, borderRadius: 12, background: T.inputBg,
-					color: T.text, fontSize: 16, outline: 'none',
-				};
-				const primaryStyle = {
-					height: 40, padding: '0 20px', border: 0, borderRadius: 20,
-					background: T.brand, color: T.onColor, fontSize: 16, fontWeight: 500, cursor: 'pointer',
-				};
-				const hostPrimaryStyle = { ...primaryStyle, background: T.brand, color: T.onColor, border: 0 };
 				const form = readForm();
 				/*
 				 * 2026-12-16：PC 的本机控制改用新原生 CUA（computer_*），
@@ -964,21 +1244,14 @@ html[data-dshm-hs-theme="dark"] {
 				const statusSub = authenticated
 					? (consentActive ? '调试已授权，AI 操作已开启' : '调试已授权，可开启「授权操作」')
 					: '填写无线调试端口后点「授权连接」';
-				const statusRow = jsx('div', {
-					style: { display: 'flex', alignItems: 'center', gap: 10, padding: '16px' },
-				},
-					jsx('span', {
-						style: {
-							width: 8, height: 8, borderRadius: 4, flex: 'none',
-							background: authenticated ? HS.success : HS.hint,
-						},
-					}),
-					jsx('span', { style: { flex: 1, minWidth: 0 } },
-						jsx('span', { style: { display: 'block', fontSize: 16, lineHeight: '22px', color: HS.text } }, statusTitle),
-						jsx('span', { style: { display: 'block', marginTop: 2, fontSize: 12, lineHeight: '16px', color: HS.sub } }, statusSub)));
-				const portField = jsx('input', {
-					type: 'text', name: 'dshm-debug-port', inputMode: 'numeric', autoComplete: 'off', 'aria-label': '无线调试端口',
-					value: portText, placeholder: '端口',
+				const statusRow = jsx('div', { className: 'dshm-statusRow' },
+					jsx('span', { className: 'dshm-dot' + (authenticated ? ' dshm-dotOn' : '') }),
+					jsx('div', { className: 'dshm-rowMain' },
+						jsx('div', { className: 'dshm-rowTitle' }, statusTitle),
+						jsx('p', { className: 'dshm-rowDesc' }, statusSub)));
+				const portField = HField({
+					name: 'dshm-debug-port', inputMode: 'numeric', ariaLabel: '无线调试端口',
+					value: portText, placeholder: '端口', className: 'dshm-input dshm-inputNarrow',
 					onChange: (event) => {
 						editedPort.current = true;
 						const raw = event && event.target ? event.target.value : '';
@@ -989,11 +1262,6 @@ html[data-dshm-hs-theme="dark"] {
 						setAuthText('');
 					},
 					onBlur: flushDraft,
-					style: {
-						width: 104, height: 36, boxSizing: 'border-box', padding: '0 12px',
-						border: 0, borderRadius: 12, background: HS.fill, color: HS.text,
-						fontSize: 16, textAlign: 'right', outline: 'none',
-					},
 				});
 				const localSection = localSupported ? jsx(React.Fragment, null,
 					HCard({
@@ -1005,7 +1273,7 @@ html[data-dshm-hs-theme="dark"] {
 								desc: '设置 → 系统 → 开发者选项 → 无线调试',
 								trailing: portField,
 							}),
-							jsx('div', { style: { padding: '4px 16px 16px' } },
+							jsx('div', { className: 'dshm-block' },
 								HButton({
 									block: true,
 									disabled: authBusy || authenticated,
@@ -1019,6 +1287,7 @@ html[data-dshm-hs-theme="dark"] {
 							HRow({
 								title: '授权操作',
 								desc: '允许 AI 在当前对话操作本机',
+								checked: consentActive,
 								trailing: HSwitch({ on: consentActive, disabled: !consentEnabled }),
 								onClick: () => {
 									if (!consentEnabled) { setAuthText('请先完成「授权连接」'); return; }
@@ -1028,127 +1297,130 @@ html[data-dshm-hs-theme="dark"] {
 							HRow({
 								title: '自动重连',
 								desc: '启动时连接上次授权的设备',
+								checked: autoReconnect,
 								trailing: HSwitch({ on: autoReconnect }),
 								onClick: () => { void saveLocalSettings({ autoReconnect: !autoReconnect }); },
 							}),
 						],
 					}),
-					authText.length > 0 ? jsx('div', {
-						style: { padding: '10px 16px 0', fontSize: 12, lineHeight: '18px', color: HS.sub, whiteSpace: 'pre-line' },
+					authText.length > 0 ? jsx('p', {
+						role: 'status', className: 'dshm-hint', style: { padding: '0 2px' },
 					}, authText) : null
-				) : jsx('div', {
-					style: { padding: '16px', fontSize: 12, lineHeight: '18px', color: HS.sub },
-				}, '当前设备不支持本机操控，可直接使用远程连接。');
+				) : jsx('p', { className: 'dshm-hint' }, '当前设备不支持本机操控，可直接使用远程连接。');
 
 				/* desktop 走新 CUA；mobile/tablet 保留 HDC 本机调试。 */
 				const cuaSection = desktopForm ? jsx(CuaDeviceCard, null) : localSection;
 
-				const remoteInner = jsx('div', null,
-					jsx('div', { style: sectionLabel }, '远程其他鸿蒙设备'),
-					jsx('p', { style: { ...rowDesc, padding: '0 16px 8px' } }, canScan ? '扫对方「被远程连接」的二维码，或粘贴配对链接；一次配对、端到端加密。' : '粘贴对方设备生成的配对链接，一次配对、端到端加密。'),
-					canScan ? jsx('button', {
-						type: 'button', onClick: scanRemote,
-						style: { ...hostPrimaryStyle, marginTop: 6 }
-					}, scanning ? '正在扫码…' : '扫码连接') : null,
-					jsx('input', {
-						type: 'text', value: remoteUri, placeholder: 'dshkit://pair?...',
-						'aria-label': '配对 URL', autoComplete: 'off',
-						onChange: (event) => { setRemoteToken(''); setRemoteUri(String(event && event.target ? event.target.value : '')); },
-						style: inputStyle
-					}),
-					needsToken(remoteUri.trim()) ? jsx('input', {
-						type: 'password', autoComplete: 'off', value: remoteToken, placeholder: '输入对方的 DSH 启动令牌',
-						'aria-label': 'DSH 启动令牌', onChange: (event) => setRemoteToken(event.target.value), style: inputStyle
-					}) : null,
-					jsx('button', {
-						type: 'button', disabled: remoteBusy || scanning || remoteUri.length === 0,
-						onClick: () => connectRemote(remoteUri, remoteToken),
-						style: { ...secondaryStyle, width: '100%', flex: 'none' }
-					}, '连接'),
-					jsx('p', { role: 'status', style: { ...rowDesc, color: T.text } }, remoteText),
-					history.length > 0 ? jsx('div', { style: rowDesc }, '连接过的设备（再次连接请使用新配对码）：',
-						...history.map((device) => jsx('p', { key: device.id }, String(device.name || device.host) + ' · ' + String(device.host) + ':' + String(device.port)))) : null
-				);
+				const remoteInner = HCard({
+					title: '远程其他鸿蒙设备',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							canScan ? '扫对方「被远程连接」的二维码，或粘贴配对链接；一次配对、端到端加密。' : '粘贴对方设备生成的配对链接，一次配对、端到端加密。'),
+						jsx('div', { className: 'dshm-block' },
+							jsx('div', { className: 'dshm-formCol' },
+								canScan ? HButton({
+									disabled: scanning, onClick: scanRemote,
+								}, scanning ? '正在扫码…' : '扫码连接') : null,
+								jsx('input', {
+									type: 'text', value: remoteUri, placeholder: 'dshkit://pair?...',
+									'aria-label': '配对 URL', autoComplete: 'off',
+									className: 'dshm-input dshm-inputFull',
+									onChange: (event) => { setRemoteToken(''); setRemoteUri(String(event && event.target ? event.target.value : '')); },
+								}),
+								needsToken(remoteUri.trim()) ? jsx('input', {
+									type: 'password', autoComplete: 'off', value: remoteToken, placeholder: '输入对方的 DSH 启动令牌',
+									'aria-label': 'DSH 启动令牌', className: 'dshm-input dshm-inputFull',
+									onChange: (event) => setRemoteToken(event.target.value),
+								}) : null,
+								HButton({
+									variant: 'secondary', block: true, disabled: remoteBusy || scanning || remoteUri.length === 0,
+									onClick: () => connectRemote(remoteUri, remoteToken),
+								}, '连接'),
+								jsx('p', { role: 'status', className: 'dshm-statusText dshm-statusTextOk', style: { paddingBottom: 0 } }, remoteText)
+							)
+						)
+					]
+				});
 				const hostDevices = hostInfo && Array.isArray(hostInfo.devices) ? hostInfo.devices : [];
-				const hostInner = jsx('div', null,
-					jsx('div', { style: sectionLabel }, '被其他鸿蒙设备远程'),
-					jsx('p', { style: { margin: '0 0 4px', padding: '0 16px', fontSize: 12, lineHeight: '18px', color: T.sub } },
-						'让对方扫码或粘贴配对链接；公网直连需自行准备可入站地址与 TLS 证书。'),
-					hostInfo === null ? HRow({
-						title: '公网直连', desc: '用公网域名或 IPv6 直连本机',
-						trailing: HSwitch({ on: publicMode, disabled: hostBusy }),
-						disabled: hostBusy,
-						onClick: () => setPublicMode(!publicMode),
-					}) : HRow({
-						title: '连接方式',
-						desc: hostInfo.mode === 'public' ? '公网 TLS 直连' : '局域网连接',
-					}),
-					publicMode && hostInfo === null ? jsx('div', null,
-						jsx('p', { style: { margin: '0 16px 4px', fontSize: 12, lineHeight: '18px', color: T.sub } }, '填写域名或 IPv6 地址，以及匹配的证书与私钥路径。'),
-						...[
-							['公网域名或 IPv6 地址', publicHost, setPublicHost],
-							['Hostkit 监听端口', publicPort, (value) => {
-								editedPublicPort.current = true;
-								setPublicPort(value);
-								if (/^\d{1,5}$/.test(value) && validPort(Number(value))) draft.current.publicPort = Number(value);
-								else delete draft.current.publicPort;
-							}],
-							['证书 PEM 绝对路径', certPath, setCertPath],
-							['私钥 PEM 绝对路径', keyPath, setKeyPath]
-						].map(([label, value, change]) => jsx('label', { key: label, style: { ...rowDesc, display: 'block' } }, label,
-							jsx('input', { type: 'text', value, disabled: hostBusy, autoComplete: 'off', onChange: (event) => change(event.target.value), onBlur: flushDraft, style: inputStyle })))
-					) : null,
-					HRow({
-						title: '包含启动令牌', desc: '仅分享给可信设备',
-						trailing: HSwitch({ on: includeToken }),
-						onClick: () => setIncludeToken(!includeToken),
-					}),
-					hostInfo === null ? jsx('button', {
-						type: 'button', disabled: hostBusy, onClick: startHost,
-						style: { ...hostPrimaryStyle, marginTop: 6 }
-					}, hostBusy ? '正在生成…' : '生成配对二维码')
-					: jsx('div', null,
-						hostInfo.uri ? jsx('div', null, jsx('div', {
-							dangerouslySetInnerHTML: { __html: hostInfo.qrSvg || '' },
-							style: { display: 'flex', justifyContent: 'center', marginTop: 12 }
+				const hostInner = HCard({
+					title: '被其他鸿蒙设备远程',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							'让对方扫码或粘贴配对链接；公网直连需自行准备可入站地址与 TLS 证书。'),
+						hostInfo === null ? HRow({
+							title: '公网直连', desc: '用公网域名或 IPv6 直连本机',
+							checked: publicMode,
+							trailing: HSwitch({ on: publicMode, disabled: hostBusy }),
+							disabled: hostBusy,
+							onClick: () => setPublicMode(!publicMode),
+						}) : HRow({
+							title: '连接方式',
+							desc: hostInfo.mode === 'public' ? '公网 TLS 直连' : '局域网连接',
 						}),
-						jsx('button', {
-							type: 'button', onClick: copyHostUri,
-							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 6 }
-						}, '复制链接'),
-						jsx('p', { style: rowDesc },
-							'配对截止：' + new Date(hostInfo.expiresAt).toLocaleTimeString())
-						) : jsx('p', { style: rowDesc }, '配对码已使用或过期，请刷新配对码。'),
-						hostDevices.length > 0 ? jsx('div', { style: { marginTop: 8 } },
-							jsx('div', { style: sectionLabel }, '已配对设备'),
-							...hostDevices.map((device) => jsx('div', {
-								key: String(device.deviceId),
-								style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '8px 0', borderTop: '0.5px solid ' + T.border }
-							},
-								jsx('span', { style: { flex: 1, minWidth: 0, fontSize: 13, color: T.text, overflow: 'hidden', textOverflow: 'ellipsis' } },
-									String(device.deviceName || device.deviceId)),
-								jsx('button', {
-									type: 'button', disabled: hostBusy, onClick: () => revokeHost(String(device.deviceId)),
-									style: { ...secondaryStyle, flex: 'none', width: 'auto', height: 32, padding: '0 12px', fontSize: 12 }
-								}, '撤销')
-							))
-						) : jsx('p', { style: rowDesc }, '暂无已配对设备。'),
-						jsx('button', {
-							type: 'button', disabled: hostBusy, onClick: refreshHost,
-							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 8 }
-						}, '刷新配对码'),
-						jsx('button', {
-							type: 'button', disabled: hostBusy, onClick: stopHost,
-							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 8 }
-						}, '停止被连接')
-					),
-					jsx('p', { style: { ...rowDesc, color: T.text } }, hostText)
-				);
-				const remoteGroup = jsx('div', null,
-					remoteInner,
-					jsx('div', { style: { height: 1, background: T.border, margin: '12px 0' } }),
-					hostInner
-				);
+						publicMode && hostInfo === null ? jsx('div', { className: 'dshm-block' },
+							jsx('div', { className: 'dshm-formCol' },
+								jsx('p', { className: 'dshm-hint' }, '填写域名或 IPv6 地址，以及匹配的证书与私钥路径。'),
+								...[
+									['公网域名或 IPv6 地址', publicHost, setPublicHost],
+									['Hostkit 监听端口', publicPort, (value) => {
+										editedPublicPort.current = true;
+										setPublicPort(value);
+										if (/^\d{1,5}$/.test(value) && validPort(Number(value))) draft.current.publicPort = Number(value);
+										else delete draft.current.publicPort;
+									}],
+									['证书 PEM 绝对路径', certPath, setCertPath],
+									['私钥 PEM 绝对路径', keyPath, setKeyPath]
+								].map(([label, value, change]) => jsx('label', { key: label, className: 'dshm-fieldLabel' }, label,
+									jsx('input', { type: 'text', value, disabled: hostBusy, autoComplete: 'off', className: 'dshm-input dshm-inputFull',
+										onChange: (event) => change(event.target.value), onBlur: flushDraft })))
+							)
+						) : null,
+						HRow({
+							title: '包含启动令牌', desc: '仅分享给可信设备',
+							checked: includeToken,
+							trailing: HSwitch({ on: includeToken }),
+							onClick: () => setIncludeToken(!includeToken),
+						}),
+						jsx('div', { className: 'dshm-block' },
+							jsx('div', { className: 'dshm-formCol' },
+								hostInfo === null ? HButton({
+									disabled: hostBusy, onClick: startHost,
+								}, hostBusy ? '正在生成…' : '生成配对二维码')
+								: jsx(React.Fragment, null,
+									hostInfo.uri ? jsx(React.Fragment, null,
+										jsx('div', { className: 'dshm-qr' },
+											jsx('div', { className: 'dshm-qrBox', dangerouslySetInnerHTML: { __html: hostInfo.qrSvg || '' } })),
+										HButton({
+											variant: 'secondary', block: true, onClick: copyHostUri,
+										}, '复制链接'),
+										jsx('p', { className: 'dshm-hint' },
+											'配对截止：' + new Date(hostInfo.expiresAt).toLocaleTimeString())
+									) : jsx('p', { className: 'dshm-hint' }, '配对码已使用或过期，请刷新配对码。'),
+									hostDevices.length > 0 ? jsx('div', null,
+										jsx('div', { className: 'dshm-groupTitle', style: { paddingTop: 4 } }, '已配对设备'),
+										...hostDevices.map((device) => jsx('div', {
+											key: String(device.deviceId), className: 'dshm-deviceRow',
+										},
+											jsx('span', { className: 'dshm-deviceName' }, String(device.deviceName || device.deviceId)),
+											HButton({
+												variant: 'secondary', small: true, disabled: hostBusy,
+												onClick: () => revokeHost(String(device.deviceId)),
+											}, '撤销')
+										))
+									) : jsx('p', { className: 'dshm-hint' }, '暂无已配对设备。'),
+									HButton({
+										variant: 'secondary', block: true, disabled: hostBusy, onClick: refreshHost,
+									}, '刷新配对码'),
+									HButton({
+										variant: 'secondary', block: true, disabled: hostBusy, onClick: stopHost,
+									}, '停止被连接')
+								),
+								jsx('p', { role: 'status', className: 'dshm-statusText', style: { paddingBottom: 0 } }, hostText)
+							)
+						)
+					]
+				});
+				const remoteGroup = remoteInner;
 				/* 打开官方 Remote 界面（完整会话 UI 由 ds-harness-remote 客户端提供）；
 				 * 本区只负责配对与被远程状态。DOM 点击为 best-effort：入口在侧栏底部。 */
 				const openRemoteUi = () => {
@@ -1188,97 +1460,115 @@ html[data-dshm-hs-theme="dark"] {
 					} catch (error) { setOssText('重置失败：' + String(error && error.message ? error.message : error)); }
 					finally { setOssBusy(false); }
 				};
-				/* ── 开源方案（ds-harness-remote）：配对 + 受控端自动上线 + 控制端自动连接 ── */
-				const ossSection = jsx('div', null,
-					jsx('p', { style: { ...rowDesc, color: T.text } }, OSS_DISCLAIMER),
-					ossConsent ? jsx('div', null,
-						jsx('div', { style: sectionLabel }, '远程端（扫码连接其他设备）'),
-						jsx('p', { style: rowDesc }, '让对方在官方「Remote」中生成配对二维码：有摄像头用「扫码配对」，电脑/无摄像头请让对方点「复制配对链接」后把链接发来，粘贴到下面输入框。配对成功后，打开官方「Remote」即可看到该主机，点选进入完整会话界面。'),
-						canScan ? jsx('button', {
-							type: 'button', disabled: ossBusy || scanning, onClick: ossScan,
-							style: { ...hostPrimaryStyle, marginTop: 6 }
-						}, scanning ? '正在扫码…' : '扫码配对') : null,
-						jsx('input', {
-							type: 'text', autoComplete: 'off', value: ossQrText,
-							placeholder: '粘贴配对二维码内容（https://…/pair#v1.…）',
-							onChange: (event) => setOssQrText(String(event && event.target ? event.target.value : '')),
-							style: inputStyle
-						}),
-						jsx('button', {
-							type: 'button', disabled: ossBusy || ossQrText.trim().length === 0,
-							onClick: () => { void ossPair(ossQrText.trim()); },
-							style: { ...secondaryStyle, width: '100%', flex: 'none' }
-						}, '配对'),
-						ossVerificationCode.length > 0 ? jsx('div', { style: { textAlign: 'center', marginTop: 8 } },
-							jsx('p', { style: rowDesc }, '把此验证码告诉对方，并在其设备上确认：'),
-							jsx('p', { style: { fontSize: 28, letterSpacing: 6, fontWeight: 700, color: T.text } }, ossVerificationCode)
-						) : null,
-						jsx('div', { style: { height: 1, background: T.border, margin: '12px 0' } }),
-						jsx('div', { style: sectionLabel }, '被远程端（本机被其他设备远程）'),
-						jsx('p', { style: rowDesc }, '在本机官方「Remote」中生成配对二维码，让对方设备扫码，并在本机确认其显示的 8 位验证码。配对后对方即可远程本机。'),
-						jsx('button', { type: 'button', onClick: openRemoteUi, style: { ...hostPrimaryStyle, marginTop: 6 } }, '打开 Remote 界面'),
-						jsx('button', {
-							type: 'button', disabled: ossBusy, onClick: () => { void ossCopyPairLink(); },
-							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 6 }
-						}, '复制配对链接（给电脑粘贴）'),
-						jsx('div', { style: { height: 1, background: T.border, margin: '12px 0' } }),
-						jsx('button', {
-							type: 'button', disabled: ossBusy, onClick: () => { void ossReset(); },
-							style: { ...secondaryStyle, width: '100%', flex: 'none' }
-						}, '重置 Remote 状态（清空配对与凭据）'),
-						jsx('p', { style: rowDesc }, '重置会清空本机在 Remote 插件中的身份、凭据与配对记录，并在服务器撤销本设备；重置后需重启应用并重新配对。'),
-						jsx('p', { style: { ...rowDesc, color: T.text } }, ossText),
-						jsx('button', {
-							type: 'button',
-							onClick: () => { try { globalThis.localStorage && globalThis.localStorage.removeItem('dshm-oss-consent'); } catch (_) {} setOssConsent(false); },
-							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 8 }
-						}, '撤回同意')
-					) : jsx('div', null,
-						jsx('button', {
-							type: 'button', onClick: () => setOssModalOpen(true),
-							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 8 }
-						}, '查看风险并启用')
-					)
+				/* ── 开源方案（ds-harness-remote）：远程主机配对 / 本机被远程 ── */
+				const ossControlledCard = ossConsent ? HCard({
+					title: '被远程端（本机被其他设备远程）',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							'在本机官方「Remote」中生成配对二维码，让对方设备扫码，并在本机确认其显示的 8 位验证码。配对后对方即可远程本机。'),
+						jsx('div', { className: 'dshm-block' },
+							jsx('div', { className: 'dshm-formCol' },
+								HButton({ onClick: openRemoteUi }, '打开 Remote 界面'),
+								HButton({
+									variant: 'secondary', block: true, disabled: ossBusy, onClick: () => { void ossCopyPairLink(); },
+								}, '复制配对链接（给电脑粘贴）'),
+								HButton({
+									variant: 'secondary', block: true, disabled: ossBusy, onClick: () => { void ossReset(); },
+								}, '重置 Remote 状态（清空配对与凭据）'),
+								jsx('p', { className: 'dshm-hint' },
+									'重置会清空本机在 Remote 插件中的身份、凭据与配对记录，并在服务器撤销本设备；重置后需重启应用并重新配对。'),
+								ossText.length > 0 ? jsx('p', { role: 'status', className: 'dshm-statusText', style: { paddingBottom: 0 } }, ossText) : null,
+								HButton({
+									variant: 'secondary', block: true,
+									onClick: () => { try { globalThis.localStorage && globalThis.localStorage.removeItem('dshm-oss-consent'); } catch (_) {} setOssConsent(false); },
+								}, '撤回同意')
+							)
+						)
+					]
+				}) : HCard({
+					title: '被远程端（开源方案）',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							'沿用官方 Remote 开源协议，需要先查看并同意风险告知。'),
+						jsx('div', { className: 'dshm-block' },
+							HButton({
+								variant: 'secondary', block: true, onClick: () => setOssModalOpen(true),
+							}, '查看风险并启用'))
+					]
+				});
+				const ossSection = jsx(React.Fragment, null,
+					jsx('p', { className: 'dshm-hint', style: { padding: '0 2px' } }, OSS_DISCLAIMER),
+					ossConsent ? HCard({
+						title: '远程端（扫码连接其他设备）',
+						children: [
+							jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+								'让对方在官方「Remote」中生成配对二维码：有摄像头用「扫码配对」，电脑/无摄像头请让对方点「复制配对链接」后把链接发来，粘贴到下面输入框。配对完成后会出现在上方「已配对远端主机」，可直接切换主机。'),
+							jsx('div', { className: 'dshm-block' },
+								jsx('div', { className: 'dshm-formCol' },
+									canScan ? HButton({
+										disabled: ossBusy || scanning, onClick: ossScan,
+									}, scanning ? '正在扫码…' : '扫码配对') : null,
+									jsx('input', {
+										type: 'text', autoComplete: 'off', value: ossQrText,
+										placeholder: '粘贴配对二维码内容（https://…/pair#v1.…）',
+										'aria-label': '配对二维码内容',
+										className: 'dshm-input dshm-inputFull',
+										onChange: (event) => setOssQrText(String(event && event.target ? event.target.value : '')),
+									}),
+									HButton({
+										variant: 'secondary', block: true, disabled: ossBusy || ossQrText.trim().length === 0,
+										onClick: () => { void ossPair(ossQrText.trim()); },
+									}, '配对'),
+									ossVerificationCode.length > 0 ? jsx('div', null,
+										jsx('p', { className: 'dshm-hint' }, '把此验证码告诉对方，并在其设备上确认：'),
+										jsx('p', { className: 'dshm-code' }, ossVerificationCode)
+									) : null,
+									ossText.length > 0 ? jsx('p', { role: 'status', className: 'dshm-statusText', style: { paddingBottom: 0 } }, ossText) : null
+								)
+							)
+						]
+					}) : HCard({
+						title: '开源方案（ds-harness-remote）',
+						children: [
+							jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } }, OSS_DISCLAIMER),
+							jsx('div', { className: 'dshm-block' },
+								HButton({
+									variant: 'secondary', block: true, onClick: () => setOssModalOpen(true),
+								}, '查看风险并启用'))
+						]
+					})
 				);
-				const ossModal = ossModalOpen ? jsx('section', {
-					'aria-label': '开源方案风险告知',
-					style: { position: 'fixed', inset: 0, zIndex: 10010, display: 'flex', alignItems: 'center', justifyContent: 'center', background: HS.overlay, padding: 16 }
+				const ossModal = ossModalOpen ? jsx('div', {
+					className: 'dshm-modalOverlay', role: 'presentation',
 				},
-					jsx('div', { style: { width: '100%', maxWidth: 560, maxHeight: '85%', overflowY: 'auto', background: T.bg, color: T.text, borderRadius: 14, padding: 18, boxSizing: 'border-box' } },
-						jsx('h3', { style: { margin: '0 0 10px', fontSize: 16, fontWeight: 700 } }, '启用开源方案（ds-harness-remote）—— 风险告知'),
-						jsx('ol', { style: { paddingLeft: 20, margin: '8px 0', fontSize: 13, lineHeight: '20px' } },
-							...OSS_RISK_NOTICE.map((text, index) => jsx('li', { key: index, style: { margin: '6px 0' } }, text))
+					jsx('section', {
+						className: 'dshm-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '开源方案风险告知',
+					},
+						jsx('h3', { className: 'dshm-modalTitle' }, '启用开源方案（ds-harness-remote）—— 风险告知'),
+						jsx('ol', { className: 'dshm-modalList' },
+							...OSS_RISK_NOTICE.map((text, index) => jsx('li', { key: index }, text))
 						),
-						jsx('button', {
-							type: 'button',
-							onClick: () => { try { globalThis.localStorage && globalThis.localStorage.setItem('dshm-oss-consent', '1'); } catch (_) {} setOssConsent(true); setOssModalOpen(false); },
-							style: { ...hostPrimaryStyle, marginTop: 12 }
-						}, '我已知晓并同意'),
-						jsx('button', {
-							type: 'button', onClick: () => setOssModalOpen(false),
-							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 8 }
-						}, '取消')
+						jsx('div', { className: 'dshm-modalActions' },
+							HButton({
+								variant: 'secondary', onClick: () => setOssModalOpen(false),
+							}, '取消'),
+							HButton({
+								onClick: () => { try { globalThis.localStorage && globalThis.localStorage.setItem('dshm-oss-consent', '1'); } catch (_) {} setOssConsent(true); setOssModalOpen(false); },
+							}, '我已知晓并同意')
+						)
 					)
 				) : null;
 				const planTabs = jsx('div', {
-					style: {
-						display: 'flex', gap: 4, margin: '12px 0', padding: 4,
-						borderRadius: 12, background: HS.fill,
-					},
+					className: 'dshm-segmented', role: 'tablist',
 				},
 					...[
 						['native', '鸿蒙设备间（原生）'],
 						['oss', '开源方案（扫码配对）']
 					].map((pair) => jsx('button', {
-						key: pair[0], type: 'button',
+						key: pair[0], type: 'button', role: 'tab',
+						'aria-selected': activePlan === pair[0],
+						className: 'dshm-segBtn' + (activePlan === pair[0] ? ' dshm-segBtnActive' : ''),
 						onClick: () => setActivePlan(pair[0] === 'oss' ? 'oss' : 'native'),
-						style: {
-							flex: 1, height: 36, border: 0, borderRadius: 10, fontSize: 14,
-							cursor: 'pointer', background: activePlan === pair[0] ? HS.tabActive : 'transparent',
-							color: activePlan === pair[0] ? T.text : T.sub,
-							fontWeight: activePlan === pair[0] ? 600 : 400,
-							boxShadow: activePlan === pair[0] ? HS.tabShadow : 'none',
-						}
 					}, pair[1]))
 				);
 				const openLocal = (location) => {
@@ -1315,13 +1605,13 @@ html[data-dshm-hs-theme="dark"] {
 				const officeJobMatchesFile = !!(file && officeJob && officeJob.path === file.path);
 				const officeConsent = !!(file && officeConsentFile === file);
 				const officeCard = (file || officeJob) && jsx('div', {
-					style: { flexShrink: 0, maxHeight: '40vh', overflowY: 'auto', overflowWrap: 'anywhere', paddingBottom: 8 }
+					className: 'dshm-scrollBox',
 				}, HCard({
 					title: 'Office 文件 · 原生远程工作区' + connection,
 					children: [
 						file ? HRow({ title: file.name, desc: file.path,
-							trailing: HButton({ variant: 'secondary', onClick: () => selectOffice(null) }, '移除') }) : null,
-						file?.visible ? jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 } },
+							trailing: HButton({ variant: 'secondary', small: true, onClick: () => selectOffice(null) }, '移除') }) : null,
+						file?.visible ? jsx('div', { className: 'dshm-actions' },
 							HButton({ onClick: () => openLocal(false) }, '打开 / 刷新预览'),
 							HButton({ variant: 'secondary', onClick: () => openLocal(true) }, '文件管理')) : null,
 						file && officeTransferAvailable && !officeJobActive && (!officeJobMatchesFile || officeJob.state === 'error') ? jsx(React.Fragment, null,
@@ -1332,7 +1622,7 @@ html[data-dshm-hs-theme="dark"] {
 								trailing: HSwitch({ on: officeConsent }),
 								onClick: () => setOfficeConsentFile(officeConsent ? null : file),
 							}),
-							jsx('div', { style: { padding: '8px 16px' } }, HButton({
+							jsx('div', { className: 'dshm-block' }, HButton({
 								block: true, disabled: !officeConsent || officeBusy,
 								onClick: () => { if (file === officeFile && officeConsent) void officeAction('start', file.path); }
 							}, officeBusy ? '正在处理…' : '发送到电脑'))
@@ -1343,11 +1633,11 @@ html[data-dshm-hs-theme="dark"] {
 							HRow({ title: '电脑端文件', desc: officeJob.pcPath ? String(officeJob.pcPath.split('/').pop()) + ' · ' + String(officeJob.pcName || '电脑') + ' · ' + officeJob.pcPath : (officeJob.pcName ? String(officeJob.pcName) + ' · 等待电脑接收' : '尚未发送到电脑') }),
 							HRow({ title: '手机副本', desc: officeJob.copy || '尚未生成' }),
 							HRow({ title: '版本', desc: officeJob.version == null ? '未知' : String(officeJob.version) }),
-							officeJob.state === 'conflict' ? jsx('p', { style: { ...rowDesc, padding: '8px 16px' } }, '检测到电脑端和手机端内容不一致，传输已暂停。继续时会使用新的冲突副本。') : null,
-							officeJob.copy ? jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 } },
+							jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } }, '检测到电脑端和手机端内容不一致，传输已暂停。继续时会使用新的冲突副本。'),
+							officeJob.copy ? jsx('div', { className: 'dshm-actions' },
 								HButton({ onClick: () => openOfficeCopy(false) }, '预览手机副本'),
 								HButton({ variant: 'secondary', onClick: () => openOfficeCopy(true) }, '副本位置')) : null,
-							jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 } },
+							jsx('div', { className: 'dshm-actions' },
 								officeJob.state === 'conflict' ? HButton({ disabled: officeBusy,
 									onClick: () => { void officeAction('resume'); }
 								}, '继续使用新冲突副本') : null,
@@ -1355,45 +1645,152 @@ html[data-dshm-hs-theme="dark"] {
 									onClick: () => { void officeAction('stop'); }
 								}, '停止同步') : null)
 						) : null,
-						file ? jsx('p', { role: 'status', style: { ...rowDesc, padding: '8px 16px' } }, fileMessage || (file.visible
+						file ? jsx('p', { role: 'status', className: 'dshm-cardNote', style: { paddingTop: 14 } }, fileMessage || (file.visible
 							? officeTransferAvailable ? '选择并同意后，将通过原生连接发送到电脑。' : '如需传输，请在文件管理中手动选择文件和接收设备。'
 							: '请先从原应用将文件另存到共享目录。')) : null,
-						officeText ? jsx('p', { role: 'status', style: { ...rowDesc, padding: '8px 16px', color: HS.danger } }, officeText) : null
+						officeText ? jsx('p', { role: 'status', className: 'dshm-cardNote dshm-error', style: { paddingTop: 14 } }, officeText) : null
 					]
 				}));
+				const currentActiveHostId = panelActiveHostId();
+				const hostDotClass = (status) => 'dshm-hostDot' + (status === 'online' ? ' dshm-hostDotOn'
+					: (status === 'reauth' || status === 'incompatible' ? ' dshm-hostDotWarn' : ''));
+				const hostStatusLabel = (status) => status === 'online' ? '在线'
+					: status === 'reauth' ? '需要重新配对'
+					: status === 'incompatible' ? '版本不兼容'
+					: status === 'offline' ? '离线' : '未连接';
+				const hostRowForPanel = (host) => {
+					const editing = hostEditingId === host.id;
+					if (editing) {
+						return jsx('div', { key: host.id, className: 'dshm-hostRow', 'data-host-id': host.id },
+							jsx('div', { className: 'dshm-hostEdit' },
+								jsx('input', {
+									type: 'text', className: 'dshm-input', value: hostNameDraft, maxLength: 40,
+									'aria-label': '主机名称', autoComplete: 'off',
+									onChange: (event) => setHostNameDraft(String(event && event.target ? event.target.value : '')),
+									onKeyDown: (event) => {
+										if (!event) return;
+										if (event.key === 'Enter') { event.preventDefault(); void saveHostRename(host); }
+										if (event.key === 'Escape') { event.preventDefault(); setHostEditingId(''); setHostNameDraft(''); }
+									},
+								}),
+								HButton({ small: true, disabled: hostListBusy === 'rename:' + host.id, onClick: () => { void saveHostRename(host); } }, '保存'),
+								HButton({ variant: 'secondary', small: true, onClick: () => { setHostEditingId(''); setHostNameDraft(''); } }, '取消')
+							)
+						);
+					}
+					const removing = hostRemovingId === host.id;
+					const isCurrent = host.id === currentActiveHostId;
+					return jsx('div', { key: host.id, className: 'dshm-hostRow', 'data-host-id': host.id },
+						jsx('div', { className: 'dshm-hostMain' },
+							jsx('div', { className: 'dshm-hostNameLine' },
+								jsx('span', { className: hostDotClass(host.status), 'aria-hidden': 'true' }),
+								jsx('span', { className: 'dshm-hostName' }, String(host.name || host.id)),
+								jsx('span', { className: 'dshm-hostBadge' }, host.provider === 'native' ? '原生直连' : '公网'),
+								isCurrent ? jsx('span', { className: 'dshm-hostBadge' }, '当前') : null),
+							jsx('div', { className: 'dshm-hostMeta' },
+								hostStatusLabel(host.status) + (host.remoteCoreVersion ? ' · ' + host.remoteCoreVersion : ''))),
+						jsx('div', { className: 'dshm-hostActions' },
+							HButton({
+								small: true, disabled: Boolean(hostListBusy) || isCurrent,
+								onClick: () => { void switchHostFromPanel(host); },
+							}, isCurrent ? '使用中' : '切换'),
+							HButton({
+								variant: 'secondary', small: true, disabled: Boolean(hostListBusy),
+								onClick: () => beginHostRename(host),
+							}, '重命名'),
+							removing ? HButton({
+								variant: 'secondary', small: true, disabled: Boolean(hostListBusy),
+								onClick: () => { void removeHostFromPanel(host); },
+							}, '确认移除') : HButton({
+								variant: 'secondary', small: true, disabled: Boolean(hostListBusy),
+								onClick: () => { setHostRemovingId(host.id); setHostEditingId(''); setHostListNote(''); },
+							}, '移除'),
+							removing ? HButton({
+								variant: 'secondary', small: true,
+								onClick: () => setHostRemovingId(''),
+							}, '取消') : null)
+					);
+				};
+				const pairedHostsCard = HCard({
+					title: '已配对远端主机',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							'这里只显示已配对的远端主机；点击主机后其工作区与会话会映射到主界面，并可自定义名称或移除配对记录。'),
+						...hostList.map(hostRowForPanel),
+						hostList.length === 0 ? jsx('p', { className: 'dshm-hint', style: { padding: '8px 0' } },
+							hostListLoaded ? '暂无已配对远端主机，可点击下方「添加远端主机」。' : '正在读取主机列表…') : null,
+						hostListNote.length > 0 ? jsx('p', { role: 'status', className: 'dshm-hint dshm-error', style: { paddingTop: 4 } }, hostListNote) : null,
+						jsx('div', { className: 'dshm-actions' },
+							currentActiveHostId ? HButton({
+								variant: 'secondary', small: true, disabled: Boolean(hostListBusy),
+								onClick: () => { void switchHostFromPanel(null); },
+							}, '切回本机') : null,
+							HButton({
+								variant: 'secondary', small: true, disabled: Boolean(hostListBusy),
+								onClick: () => { setHostListNote(''); void refreshHostList(); },
+							}, '刷新主机列表'),
+							HButton({
+								variant: 'secondary', small: true,
+								onClick: () => setAddHostOpen(!addHostOpen),
+							}, addHostOpen ? '收起添加' : '添加远端主机'))
+					]
+				});
+				const sectionTabs = jsx('div', {
+					className: 'dshm-segmented dshm-sectionTabs', role: 'tablist', 'aria-label': '设备与连接分区',
+				},
+					...[
+						['control', '控制设备'],
+						['remote', '远程主机']
+					].map((pair) => jsx('button', {
+						key: pair[0], type: 'button', role: 'tab',
+						'aria-selected': deviceSection === pair[0],
+						className: 'dshm-segBtn' + (deviceSection === pair[0] ? ' dshm-segBtnActive' : ''),
+						onClick: () => setDeviceSection(pair[0]),
+					}, pair[1]))
+				);
+				const browserExtSection = desktopForm ? jsx(BrowserExtensionCard, null) : null;
+				const controlPane = jsx('div', { className: 'dshm-stack', role: 'tabpanel', 'aria-label': '控制设备' },
+					cuaSection,
+					browserExtSection,
+					hostInner,
+					ossControlledCard
+				);
+				const remoteHostsPane = jsx('div', { className: 'dshm-stack', role: 'tabpanel', 'aria-label': '远程主机' },
+					pairedHostsCard,
+					addHostOpen ? jsx('div', { className: 'dshm-stack' },
+						jsx('h3', { className: 'dshm-groupTitle', style: { paddingTop: 4 } }, '添加远端主机'),
+						planTabs,
+						activePlan === 'native' ? remoteGroup : ossSection) : null
+				);
 				if (remoteUrl) return jsx('section', {
 					'aria-label': '远程工作区',
-					style: { position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', flexDirection: 'column', background: T.bg, color: T.text }
+					className: 'dshm-workarea',
 				},
-					jsx('header', { style: { ...headerStyle, gap: 12, padding: '8px 12px', flexShrink: 0 } },
-						jsx('div', null, jsx('h2', { style: titleStyle }, '远程工作区'),
-							jsx('p', { role: 'status', style: rowDesc }, remoteText)),
-						jsx('button', { type: 'button', 'aria-label': '返回会话', onClick: closePanel, style: closeButton }, '×'),
-						jsx('button', { type: 'button', onClick: disconnectRemote,
-							style: { ...secondaryStyle, flex: 'none', padding: '0 12px' } }, '断开并返回')),
+					jsx('header', { className: 'dshm-workareaHead' },
+						jsx('div', { className: 'dshm-workareaMain' },
+							jsx('h2', { className: 'dshm-pageTitle' }, '远程工作区'),
+							jsx('p', { role: 'status', className: 'dshm-hint' }, remoteText)),
+						jsx('button', { type: 'button', className: 'dshm-btn dshm-btnSecondary',
+							onClick: disconnectRemote }, '断开并返回'),
+						jsx('button', { type: 'button', className: 'dshm-iconBtn', 'aria-label': '返回会话', onClick: closePanel }, '×')),
 					officeCard,
 					jsx('iframe', { key: 'workspace', referrerPolicy: 'no-referrer', src: remoteUrl, title: '远程工作区',
-						style: { width: '100%', flex: 1, minHeight: 0, border: 0, background: T.inputBg } })
+						className: 'dshm-iframe' })
 				);
-				return jsx('section', { style: pageStyle },
-					jsx('div', { style: cardStyle },
-						jsx('div', { style: headerStyle },
-							jsx('h2', { style: titleStyle }, '设备与连接'),
-							jsx('button', { type: 'button', 'aria-label': '关闭', onClick: closePanel, style: closeButton }, '×')
-						),
+				return jsx('section', { className: 'dshm-page' },
+					jsx('div', { className: 'dshm-pageInner' },
+						jsx('header', { className: 'dshm-pageHead' },
+							jsx('h1', { className: 'dshm-pageTitle' }, '设备与连接'),
+							jsx('button', { type: 'button', className: 'dshm-iconBtn', 'aria-label': '关闭', onClick: closePanel }, '×')),
+						sectionTabs,
 						officeCard,
-						!file && cuaSection,
-						planTabs,
-						jsx('div', {
-							style: { background: HS.card, borderRadius: HS.radius, marginTop: 4, paddingBottom: 8 },
-						}, activePlan === 'native' ? remoteGroup : ossSection),
-						file && cuaSection,
+						deviceSection === 'remote' ? remoteHostsPane : controlPane
 					),
 					ossModal
 				);
 			}
 
-			let controlRegistered = false;
+						let controlRegistered = false;
 			// 后台传输偏好仅在手机端原生确认后写入，不依赖悬浮球开关。
 			function transferSnapshot(action) {
 				try {
@@ -1403,7 +1800,379 @@ html[data-dshm-hs-theme="dark"] {
 					return typeof raw === 'string' ? raw : '';
 				} catch (_) { return ''; }
 			}
-			function transferRow(raw) {
+			const CLOUD_POLL_MS = 1500;
+			const CLOUD_MIN_REFRESH_MS = 800;
+			const CLOUD_STAGE_TEXT = {
+				scan: '扫描', stage_file: '准备文件', write_db: '写入同步表', cloud_sync: '云端同步', verify: '核对',
+				discover: '发现变更', fetch_meta: '取元数据', fetch_asset: '下载内容', ready: '待导入',
+				map_workspace: '映射工作区', stage: '暂存', commit: '落位', verify_usable: '可用性验收',
+				done: '完成', failed: '失败，可重试'
+			};
+			const CLOUD_TASK_TEXT = { upload: '上传进度', pull: '拉取进度', import: '导入进度', plugins: '插件安装' };
+			let cloudLoginPending = null;
+
+			function cloudBridge() {
+				try {
+					const b = globalThis.__DSHM_BRIDGES__;
+					return b === undefined || b === null ? null : b;
+				} catch (e) {
+					return null;
+				}
+			}
+			function cloudEmptyState() {
+				return {
+					ready: false, signedIn: false, maskedUnionId: '', accountLabel: '',
+					loggingIn: false, loginNote: '', displayName: '华为账号用户',
+					cloudText: '尚未检测', cloudOk: false, cloudBadge: '未检测', enabled: false,
+					lastSyncText: '', pendingSessions: 0, pendingBytes: 0, pluginCount: 0,
+					plugins: [], units: {}, busy: false, progress: null
+				};
+			}
+			function cloudReadState() {
+				const b = cloudBridge();
+				if (b === null || typeof b.cloudSyncState !== 'function') return cloudEmptyState();
+				let raw = '';
+				try { raw = b.cloudSyncState(); } catch (e) { return cloudEmptyState(); }
+				if (typeof raw !== 'string' || raw.length === 0) return cloudEmptyState();
+				let parsed = null;
+				try { parsed = JSON.parse(raw); } catch (e) { return cloudEmptyState(); }
+				if (parsed === null || typeof parsed !== 'object' || parsed.ready !== true) return cloudEmptyState();
+				const base = cloudEmptyState();
+				const pick = (key) => (parsed[key] === undefined || parsed[key] === null ? base[key] : parsed[key]);
+				const progress = parsed.progress !== null && typeof parsed.progress === 'object'
+					? {
+						task: String(parsed.progress.task || ''),
+						stage: String(parsed.progress.stage || ''),
+						total: Number(parsed.progress.total) || 0,
+						succeeded: Number(parsed.progress.succeeded) || 0,
+						failed: Number(parsed.progress.failed) || 0,
+						skipped: Number(parsed.progress.skipped) || 0,
+						note: String(parsed.progress.note || ''),
+						finished: parsed.progress.finished === true
+					}
+					: null;
+				const plugins = Array.isArray(parsed.plugins)
+					? parsed.plugins
+						.filter((p) => p !== null && typeof p === 'object' && typeof p.name === 'string')
+						.map((p) => ({
+							name: p.name,
+							spec: typeof p.spec === 'string' ? p.spec : '',
+							kind: typeof p.kind === 'string' ? p.kind : 'npm'
+						}))
+					: [];
+				const units = parsed.units !== null && typeof parsed.units === 'object' ? parsed.units : {};
+				return {
+					ready: true,
+					signedIn: parsed.signedIn === true,
+					authExpired: parsed.authExpired === true,
+					restoreNote: typeof parsed.restoreNote === 'string' ? parsed.restoreNote : '',
+					loggingIn: parsed.loggingIn === true,
+					loginNote: typeof parsed.loginNote === 'string' ? parsed.loginNote : '',
+					maskedUnionId: String(pick('maskedUnionId')),
+					accountLabel: String(pick('accountLabel')),
+					displayName: String(pick('displayName')),
+					cloudText: String(pick('cloudText')),
+					cloudOk: parsed.cloudOk === true,
+					cloudBadge: String(pick('cloudBadge')),
+					enabled: parsed.enabled === true,
+					lastSyncText: String(pick('lastSyncText')),
+					pendingSessions: Number(pick('pendingSessions')) || 0,
+					pendingBytes: Number(pick('pendingBytes')) || 0,
+					pluginCount: Number(pick('pluginCount')) || 0,
+					plugins: plugins,
+					units: units,
+					busy: parsed.busy === true,
+					supportsCancel: parsed.supportsCancel === true,
+					retryAction: ['upload', 'pull'].includes(parsed.retryAction) ? parsed.retryAction : '',
+					progress: progress
+				};
+			}
+			function cloudSendAction(action) {
+				const b = cloudBridge();
+				if (b === null || typeof b.cloudSyncAction !== 'function') {
+					return { ok: false, message: '原生桥未就绪' };
+				}
+				let raw = '';
+				try { raw = b.cloudSyncAction(action); } catch (e) { return { ok: false, message: '动作调用失败' }; }
+				if (typeof raw !== 'string' || raw.length === 0) return { ok: false, message: '原生侧没有回执' };
+				try {
+					const r = JSON.parse(raw);
+					return { ok: r.ok === true, code: typeof r.code === 'string' ? r.code : '', message: typeof r.message === 'string' ? r.message : '' };
+				} catch (e) {
+					return { ok: false, message: '回执格式不可读' };
+				}
+			}
+			function cloudBytesText(bytes) {
+				const n = typeof bytes === 'number' && isFinite(bytes) ? bytes : 0;
+				if (n < 1024) return n + ' B';
+				if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+				if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+				return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+			}
+			function cloudUnitText(units, kind) {
+				const u = units === null || units === undefined ? undefined : units[kind];
+				if (u === undefined || u === null || typeof u.count !== 'number') return '';
+				if (u.count === 0) return '尚未同步';
+				return '同步表 ' + u.count + ' 项 · ' + cloudBytesText(Number(u.bytes) || 0);
+			}
+			function cloudRatio(p) {
+				if (p === null || p.total <= 0) return 0;
+				const done = p.succeeded + p.failed + p.skipped;
+				return Math.max(0, Math.min(1, done / p.total));
+			}
+			function CloudProgressBlock(props) {
+				const p = props.p;
+				if (p === null) return null;
+				const pct = Math.round(cloudRatio(p) * 100);
+				const stage = CLOUD_STAGE_TEXT[p.stage] || p.stage || '';
+				const title = p.task === 'upload' && p.stage !== 'done' ? '本地处理进度（云端结果见下方）' : (CLOUD_TASK_TEXT[p.task] || '同步进度');
+				return jsx('div', { className: 'dshm-progress' },
+					jsx('div', { className: 'dshm-progressHead' },
+						jsx('span', { className: 'dshm-progressTitle' }, title),
+						jsx('span', { className: 'dshm-progressStage' }, stage)),
+					jsx('div', { className: 'dshm-bar' },
+						jsx('div', {
+							className: 'dshm-barFill' + (p.failed > 0 ? ' dshm-barWarn' : ''),
+							style: { width: pct + '%' }
+						})),
+					p.note ? jsx('p', { className: 'dshm-hint' }, p.note) : null,
+					jsx('div', { className: 'dshm-counts' },
+						jsx('span', null, (p.task === 'upload' && p.stage !== 'done' ? '本地已准备 ' : '成功 ') + p.succeeded),
+						p.failed > 0 ? jsx('span', null, '失败 ' + p.failed) : null,
+						p.skipped > 0 ? jsx('span', null, '跳过 ' + p.skipped) : null,
+						jsx('span', null, (p.succeeded + p.failed + p.skipped) + '/' + p.total))
+				);
+			}
+			function CloudScopeList() {
+				const yes = ['会话记录与附件', '工作区元数据', '技能', '插件清单（只记安装地址）'];
+				const no = ['核心运行库与缓存', '账号凭据与授权码', '本机绝对路径'];
+				const kids = [];
+				for (let i = 0; i < yes.length; i++) kids.push(jsx('span', { key: 'y' + i }, '✓ ' + yes[i]));
+				for (let i = 0; i < no.length; i++) kids.push(jsx('span', { key: 'n' + i, className: 'dshm-scopeNo' }, '✕ ' + no[i]));
+				return jsx('div', { className: 'dshm-scope' }, ...kids);
+			}
+			function CloudGlyph(size) {
+				const px = Number(size) > 0 ? Number(size) : 20;
+				return jsx('svg', {
+					width: px, height: px, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+					strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+				},
+					jsx('path', { d: 'M7 18h10a4 4 0 0 0 .7-7.94A6 6 0 0 0 6.1 9.5 4.5 4.5 0 0 0 7 18z' }),
+					jsx('path', { d: 'M12 11v5m0 0l-2-2m2 2l2-2' }));
+			}
+			function CloudSyncSection() {
+				const [state, setState] = React.useState(cloudReadState);
+				const [notice, setNotice] = React.useState({ text: '', error: false });
+				let lastRefreshAt = 0;
+				React.useEffect(() => {
+					let timer = 0;
+					const visible = () => {
+						try { return typeof document === 'undefined' || document.visibilityState !== 'hidden'; }
+						catch (e) { return true; }
+					};
+					const tick = () => {
+						if (!visible()) return;
+						const now = Date.now();
+						if (now - lastRefreshAt < CLOUD_MIN_REFRESH_MS) return;
+						lastRefreshAt = now;
+						setState(cloudReadState());
+					};
+					const start = () => { if (timer === 0) timer = setInterval(tick, CLOUD_POLL_MS); };
+					const stop = () => { if (timer !== 0) { clearInterval(timer); timer = 0; } };
+					const onVisibility = () => {
+						if (visible()) { tick(); start(); } else stop();
+					};
+					start();
+					try {
+						if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+							document.addEventListener('visibilitychange', onVisibility);
+						}
+					} catch (e) { /* 无 document：退化为纯定时器 */ }
+					return () => {
+						stop();
+						try {
+							if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+								document.removeEventListener('visibilitychange', onVisibility);
+							}
+						} catch (e) { /* 同上 */ }
+					};
+				}, []);
+				const act = (action, okText) => {
+					const r = cloudSendAction(action);
+					if (!r.ok) {
+						setNotice({ text: r.message || '操作未受理', error: true });
+						return;
+					}
+					if (action === 'login') cloudLoginPending = { at: Date.now(), saw: false };
+					setNotice({ text: r.message || okText, error: false });
+					setState(cloudReadState());
+				};
+				React.useEffect(() => {
+					if (cloudLoginPending === null) return;
+					if (state.signedIn) {
+						cloudLoginPending = null;
+						setNotice({ text: '已登录华为账号', error: false });
+						return;
+					}
+					if (state.loggingIn) { cloudLoginPending.saw = true; return; }
+					if (state.loginNote) {
+						cloudLoginPending = null;
+						setNotice({ text: state.loginNote, error: true });
+						return;
+					}
+					if (cloudLoginPending.saw) {
+						cloudLoginPending = null;
+						setNotice({ text: '登录未完成，请重试', error: true });
+						return;
+					}
+					if (Date.now() - cloudLoginPending.at > 90000) {
+						cloudLoginPending = null;
+						setNotice({ text: '登录未完成：等待系统授权超时，请重试', error: true });
+					}
+				}, [state]);
+				const openBackupInterface = () => {
+					const b = cloudBridge();
+					if (b === null || typeof b.openCloudBackupSettings !== 'function') {
+						setNotice({ text: '当前设备暂不支持跳转到系统云备份设置', error: true });
+						return;
+					}
+					try {
+						b.openCloudBackupSettings();
+					} catch (e) {
+						setNotice({ text: '打不开系统云备份设置：' + String(e && e.message ? e.message : e), error: true });
+					}
+				};
+				if (!state.ready) {
+					return HCard({
+						title: '云备份',
+						children: [jsx('p', { className: 'dshm-hint', style: { padding: '14px 0' } }, '云同步尚未就绪（原生桥未挂载）。')]
+					});
+				}
+				const cards = [];
+				const badLogin = state.loginNote || state.restoreNote || '';
+				const backupButtonLabel = '开启云备份';
+				if (!state.signedIn) {
+					cards.push(HCard({
+						title: '云备份',
+						children: [
+							jsx('div', { className: 'dshm-cloudHero' },
+								jsx('div', { className: 'dshm-cloudHeroTop' },
+									jsx('div', { className: 'dshm-cloudIcon' }, CloudGlyph(20)),
+									jsx('div', { className: 'dshm-cloudHeroText' },
+										jsx('div', { className: 'dshm-cloudHeroTitle' }, '备份到华为云空间'),
+										jsx('div', { className: 'dshm-cloudHeroSub' },
+											'登录华为账号后，可将本机数据备份到云端；换一台设备登录同一账号即可恢复并继续工作。'))),
+								badLogin.length > 0
+									? jsx('p', { className: 'dshm-cloudHeroSub dshm-error', role: 'status' }, badLogin)
+									: null,
+								jsx('div', { className: 'dshm-cloudActionsRow' },
+									HButton({ onClick: () => act('login', '正在登录华为账号…') }, '登录华为账号'),
+									HButton({ variant: 'secondary', onClick: openBackupInterface }, backupButtonLabel)),
+								jsx('p', { className: 'dshm-cloudHeroSub' },
+									'若云同步不可用，请点「开启云备份」到系统「云空间 → 云同步」中打开 DSHM 开关。'))
+						]
+					}));
+				} else {
+					const busy = state.busy;
+					const lastText = state.lastSyncText.length > 0 ? '最近一次：' + state.lastSyncText : '还没有备份过';
+					cards.push(HCard({
+						title: '云备份',
+						children: [
+							jsx('div', { className: 'dshm-cloudHero' },
+								jsx('div', { className: 'dshm-cloudHeroTop' },
+									jsx('div', { className: 'dshm-cloudIcon' }, CloudGlyph(20)),
+									jsx('div', { className: 'dshm-cloudHeroText' },
+										jsx('div', { className: 'dshm-cloudHeroTitle' }, state.displayName),
+										jsx('div', { className: 'dshm-cloudHeroSub' },
+											'华为账号 ' + (state.accountLabel || '已登录') + ' · ' + state.cloudText)),
+									jsx('span', { className: 'dshm-cloudPill' + (state.cloudOk ? '' : ' dshm-cloudPillWarn') }, state.cloudBadge)),
+								jsx('div', { className: 'dshm-cloudActionsRow' },
+									HButton({ disabled: busy || !state.enabled, onClick: () => act('upload') }, busy ? '进行中…' : '备份本机到云端'),
+									HButton({ variant: 'secondary', disabled: busy, onClick: () => act('pull') }, busy ? '进行中…' : '从云端恢复'),
+									!busy && state.retryAction ? HButton({ variant: 'secondary', disabled: state.retryAction === 'upload' && !state.enabled, onClick: () => act(state.retryAction) }, '重试上次任务') : null,
+									busy && state.supportsCancel && !state.progress?.finished ? HButton({ variant: 'secondary', onClick: () => act('cancel') }, '取消当前任务') : null,
+									HButton({ variant: 'secondary', onClick: openBackupInterface }, backupButtonLabel)),
+								jsx('p', { className: 'dshm-cloudHeroSub' },
+									'备份只更新本设备的数据，不会改动同账号其他设备的备份；恢复时不会覆盖本机已有不同内容的文件。'),
+								jsx('p', { className: 'dshm-cloudHeroSub' },
+									'若云同步不可用，请点「开启云备份」到系统「云空间 → 云同步」中打开 DSHM 开关。'),
+								jsx('p', { className: 'dshm-cloudHeroSub' }, lastText)),
+							HRow({
+								title: '开启云同步',
+								desc: state.enabled ? '已开启 · 数据变更后可同步到云端' : '已关闭 · 仅在本机保存，不会上传',
+								checked: state.enabled,
+								trailing: HSwitch({ on: state.enabled, disabled: busy }),
+								disabled: busy,
+								onClick: () => act(state.enabled ? 'disable' : 'enable')
+							})
+						]
+					}));
+					if (busy || (state.progress && state.progress.finished && state.progress.note)) {
+						cards.push(HCard({
+							children: [jsx(CloudProgressBlock, { p: state.progress })]
+						}));
+					}
+					const sessionSynced = cloudUnitText(state.units, 'session');
+					const workspaceSynced = cloudUnitText(state.units, 'workspace');
+					const skillSynced = cloudUnitText(state.units, 'skill');
+					const pluginSynced = cloudUnitText(state.units, 'plugin_manifest');
+					const pluginHints = [];
+					if (state.pluginCount === 0) {
+						pluginHints.push('本机没有安装用户插件');
+					} else {
+						for (let i = 0; i < state.plugins.length; i++) {
+							const item = state.plugins[i];
+							pluginHints.push(item.name + (item.kind === 'git' ? '（GitHub）' : ''));
+						}
+						if (state.pluginCount > state.plugins.length) {
+							pluginHints.push('…另有 ' + (state.pluginCount - state.plugins.length) + ' 个');
+						}
+					}
+					const pendingText = state.pendingSessions > 0
+						? '本机待同步 ' + state.pendingSessions + ' 个 · ' + cloudBytesText(state.pendingBytes)
+						: '会话与附件随账号备份';
+					const stat = (title, value, hint) => jsx('div', { className: 'dshm-cloudStat' },
+						jsx('div', { className: 'dshm-cloudStatTitle' }, title),
+						jsx('div', { className: 'dshm-cloudStatValue' }, value),
+						jsx('div', { className: 'dshm-cloudStatHint' }, hint));
+					cards.push(HCard({
+						title: '同步内容',
+						children: [
+							jsx('div', { className: 'dshm-cloudStats' },
+								stat('会话与附件', sessionSynced === '' ? '尚未同步' : sessionSynced, pendingText),
+								stat('工作区元数据', workspaceSynced === '' ? '尚未同步' : workspaceSynced, '工作区标题、路径与会话归属'),
+								stat('自建技能', skillSynced === '' ? '尚未同步' : skillSynced, '仅同步用户自建技能'),
+								stat('插件清单', pluginSynced === '' ? (state.pluginCount === 0 ? '未安装' : state.pluginCount + ' 个') : pluginSynced,
+									pluginHints.join(' · ') || '只记录安装地址')),
+							jsx('div', { className: 'dshm-actions' },
+								HButton({ variant: 'secondary', onClick: () => act('restore', '已打开插件恢复') }, '从云端恢复插件'))
+						]
+					}));
+				}
+				const kids = [];
+				if (notice.text.length > 0) {
+					kids.push(jsx('div', {
+						key: 'notice',
+						className: 'dshm-notice' + (notice.error ? ' dshm-noticeError' : ''),
+						role: 'status'
+					},
+						jsx('span', { key: 'i' }, notice.error ? '⚠' : '✓'),
+						jsx('span', { key: 't' }, notice.text)));
+				}
+				for (let i = 0; i < cards.length; i++) kids.push(cards[i]);
+				kids.push(HCard({
+					title: '同步范围',
+					children: [
+						jsx('div', { className: 'dshm-block' },
+							CloudScopeList(),
+							jsx('p', { className: 'dshm-hint', style: { marginTop: 8 } },
+								'云侧数据归属于你的华为账号；退出登录后本机数据不受影响。'))
+					]
+				}));
+				return jsx(React.Fragment, null, ...kids);
+			}
+
+						function transferRow(raw) {
 				if (!raw) return null;
 				let state;
 				try { state = JSON.parse(raw); } catch (_) { return null; }
@@ -1495,15 +2264,10 @@ html[data-dshm-hs-theme="dark"] {
 				const FG_SWATCHES = ['#ffffff', '#1f2328', '#e5e7eb', '#fde68a'];
 				const swatch = (kind, color, current) => jsx('button', {
 					key: kind + color, type: 'button', title: color,
+					className: 'dshm-swatch' + (String(current).toLowerCase() === color.toLowerCase() ? ' dshm-swatchActive' : ''),
+					style: { background: color },
 					onClick: () => { void saveColor(kind, color); },
-					style: {
-						width: 34, height: 26, borderRadius: 8, border: 0, cursor: 'pointer', flex: 'none',
-						background: color,
-						outline: String(current).toLowerCase() === color.toLowerCase() ? '2px solid ' + HS.brand : '1px solid ' + HS.swatchOutline,
-						outlineOffset: 1,
-					},
 				});
-				const hexInputStyle = { width: 92, height: 30, borderRadius: 8, border: '1px solid ' + HS.divider, background: 'transparent', color: 'inherit', fontFamily: 'monospace', fontSize: 13, padding: '0 8px', boxSizing: 'border-box' };
 				const saveColor = async (kind, value) => {
 					if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) return;
 					try {
@@ -1606,27 +2370,39 @@ html[data-dshm-hs-theme="dark"] {
 					}
 				};
 				const phaseText = phase === 'waiting' ? '有待授权操作' : phase === 'running' ? '任务执行中' : phase === 'done' ? '刚完成一个任务' : '空闲';
-				return jsx('div', { style: { padding: 16, height: '100%', minHeight: '100%', boxSizing: 'border-box', background: HS.bg, color: HS.text, colorScheme: HS.colorScheme, overflowY: 'auto', WebkitOverflowScrolling: 'touch' } },
-					jsx('div', { style: { maxWidth: 720, margin: '0 auto', color: HS.text } },
-						jsx('div', { style: { padding: '4px 4px 8px' } },
-							jsx('h2', { style: { margin: 0, fontSize: 24, lineHeight: '32px', fontWeight: 700, color: HS.text } }, '鸿蒙特性设置')),
+				const colorInput = (kind, value, title) => jsx('input', {
+					type: 'text', value, maxLength: 7, title,
+					className: 'dshm-input dshm-inputCode', 'aria-label': title,
+					onChange: (event) => {
+						const v = String(event && event.target ? event.target.value : '');
+						if (/^#[0-9a-fA-F]{6}$/.test(v)) void saveColor(kind, v);
+					},
+				});
+				return jsx('section', { className: 'dshm-page' },
+					jsx('div', { className: 'dshm-pageInner' },
+						jsx('header', { className: 'dshm-pageHead' },
+							jsx('h1', { className: 'dshm-pageTitle' }, '鸿蒙特性设置')),
 						HCard({
 							title: '运行状态',
 							children: [
-								jsx('div', { style: { padding: '14px 16px' } },
-									jsx('div', { style: { fontSize: 16, lineHeight: '22px', color: HS.text } }, title),
-									jsx('div', { style: { marginTop: 2, fontSize: 12, lineHeight: '16px', color: HS.sub } },
+								jsx('div', { className: 'dshm-block' },
+									jsx('div', { className: 'dshm-subTitle' }, title),
+									jsx('p', { className: 'dshm-rowDesc' },
 										phaseText + ' · 执行中 ' + running + ' · 待授权 ' + waiting),
-									content.length > 0 ? jsx('div', { style: { marginTop: 4, fontSize: 12, lineHeight: '16px', color: HS.sub } }, content) : null),
-								transferRow(transfer),
+									content.length > 0
+										? jsx('p', { className: 'dshm-hint', style: { marginTop: 4 } }, content)
+										: null),
+								transferRow(transfer)
 							],
 						}),
+						jsx(CloudSyncSection, null),
 						HCard({
 							title: '显示',
 							children: [
 								HRow({
 									title: '悬浮球',
 									desc: '在其他应用上方显示任务状态',
+									checked: enabled,
 									trailing: HSwitch({ on: enabled, disabled: busy }),
 									disabled: busy,
 									onClick: toggle,
@@ -1638,6 +2414,7 @@ html[data-dshm-hs-theme="dark"] {
 								HRow({
 									title: '会话防截屏',
 									desc: '截屏与录屏显示黑屏',
+									checked: privacy,
 									trailing: HSwitch({ on: privacy }),
 									onClick: () => { void savePrivacy(!privacy); },
 								}),
@@ -1646,41 +2423,129 @@ html[data-dshm-hs-theme="dark"] {
 						HCard({
 							title: '外观',
 							children: [
-								jsx('div', { style: { padding: '14px 16px' } },
-									jsx('div', { style: { fontSize: 16, color: HS.text } }, '背景色'),
-									jsx('div', { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' } },
+								jsx('div', { className: 'dshm-block' },
+									jsx('div', { className: 'dshm-subTitle' }, '背景色'),
+									jsx('div', { className: 'dshm-swatches' },
 										...BG_SWATCHES.map((color) => swatch('bgColor', color, bgColor)),
-										jsx('input', { type: 'text', value: bgColor, maxLength: 7, title: '背景色（#RRGGBB）', onChange: (event) => { const v = String(event && event.target ? event.target.value : ''); if (/^#[0-9a-fA-F]{6}$/.test(v)) void saveColor('bgColor', v); }, style: hexInputStyle })),
-									jsx('div', { style: { marginTop: 14, fontSize: 16, color: HS.text } }, '文字色'),
-									jsx('div', { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' } },
+										colorInput('bgColor', bgColor, '背景色（#RRGGBB）')),
+									jsx('div', { className: 'dshm-subTitle dshm-subGap' }, '文字色'),
+									jsx('div', { className: 'dshm-swatches' },
 										...FG_SWATCHES.map((color) => swatch('fgColor', color, fgColor)),
-										jsx('input', { type: 'text', value: fgColor, maxLength: 7, title: '文字色（#RRGGBB）', onChange: (event) => { const v = String(event && event.target ? event.target.value : ''); if (/^#[0-9a-fA-F]{6}$/.test(v)) void saveColor('fgColor', v); }, style: hexInputStyle })),
-									jsx('div', { style: { marginTop: 14, fontSize: 16, color: HS.text } }, '透明度'),
-									jsx('div', { style: { display: 'flex', alignItems: 'center', gap: 12, marginTop: 8 } },
-										jsx('input', { type: 'range', min: '10', max: '100', step: '5', value: String(opacity), onChange: (event) => { void saveOpacity(event && event.target ? event.target.value : 100); }, style: { flex: 1, minWidth: 0 } }),
-										jsx('span', { style: { width: 44, textAlign: 'right', fontSize: 12, color: HS.sub } }, opacity + '%'))),
+										colorInput('fgColor', fgColor, '文字色（#RRGGBB）')),
+									jsx('div', { className: 'dshm-subTitle dshm-subGap' }, '透明度'),
+									jsx('div', { className: 'dshm-rangeRow' },
+										jsx('input', {
+											type: 'range', min: '10', max: '100', step: '5',
+											value: String(opacity), 'aria-label': '透明度', className: 'dshm-range',
+											onChange: (event) => { void saveOpacity(event && event.target ? event.target.value : 100); },
+										}),
+										jsx('span', { className: 'dshm-rangeValue' }, opacity + '%')))
 							],
 						}),
 						HCard({
 							title: '工具',
 							children: [
-								jsx('div', { style: { padding: '14px 16px' } },
-									jsx('div', { style: { fontSize: 16, color: HS.text } }, '图片文字识别'),
-									jsx('div', { style: { marginTop: 2, fontSize: 12, color: HS.sub } }, '端侧识别，不上传'),
+								jsx('div', { className: 'dshm-block' },
+									jsx('div', { className: 'dshm-subTitle' }, '图片文字识别'),
+									jsx('p', { className: 'dshm-rowDesc' }, '端侧识别，不上传'),
 									jsx('div', { style: { marginTop: 10 } },
 										HButton({ disabled: ocrBusy, onClick: runOcr }, ocrBusy ? '正在识别…' : '选择图片')),
 									ocrText.length > 0 ? jsx('div', { style: { marginTop: 10 } },
-										jsx('textarea', { readOnly: true, value: ocrText, style: { width: '100%', minHeight: 88, maxHeight: 200, boxSizing: 'border-box', borderRadius: 12, border: 0, background: HS.fill, color: HS.text, fontSize: 14, lineHeight: '20px', padding: 10, resize: 'vertical' } }),
-										jsx('div', { style: { marginTop: 8 } }, HButton({ variant: 'secondary', onClick: copyOcr }, '复制'))) : null),
+										jsx('textarea', { readOnly: true, value: ocrText, className: 'dshm-textarea', 'aria-label': '识别结果' }),
+										jsx('div', { style: { marginTop: 8 } },
+											HButton({ variant: 'secondary', onClick: copyOcr }, '复制'))) : null)
 							],
 						}),
-						text.length > 0 ? jsx('div', { style: { padding: '10px 16px 0', fontSize: 12, lineHeight: '18px', color: HS.sub } }, text) : null
+						text.length > 0
+							? jsx('p', { className: 'dshm-hint', style: { padding: '0 2px' }, role: 'status' }, text)
+							: null
 					)
 				);
 			}
+
+			/** 侧栏图标：与官方面板同等粗细的 24 网格线性 SVG，跟随当前文字颜色。 */
+			function PanelGlyph(kind, size) {
+				const px = Number(size) > 0 ? Number(size) : 16;
+				const common = {
+					width: px, height: px, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+					strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+					style: { display: 'block' },
+				};
+				if (kind === 'device') {
+					return jsx('svg', common,
+						jsx('rect', { x: 2.5, y: 4, width: 14, height: 10, rx: 2 }),
+						jsx('path', { d: 'M6.5 18h5M9 14v4' }),
+						jsx('rect', { x: 17, y: 8, width: 4.5, height: 10, rx: 1.2 }));
+				}
+				if (kind === 'style') {
+					return jsx('svg', common,
+						jsx('path', { d: 'M4 7h9M4 12h16M4 17h6' }),
+						jsx('circle', { cx: 16, cy: 7, r: 2 }),
+						jsx('circle', { cx: 13, cy: 17, r: 2 }));
+				}
+				return jsx('svg', common,
+					jsx('path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z' }),
+					jsx('path', { d: 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z' }));
+			}
+			/*
+			 * 手机端：DSH 官方 Web 界面里的「界面风格」入口。
+			 * 只有提供了 openUiStyleSwitch 原生桥的手机壳才注册，桌面/平板保持原侧栏。
+			 */
+			function uiStyleBridgeAvailable() {
+				try {
+					const bridge = globalThis.__DSHM_BRIDGES__;
+					return bridge !== null && typeof bridge === 'object'
+						&& typeof bridge.openUiStyleSwitch === 'function';
+				} catch (_) { return false; }
+			}
+			function UiStylePanel() {
+				const openStyleSheet = () => {
+					try {
+						const bridge = globalThis.__DSHM_BRIDGES__;
+						if (bridge && typeof bridge.openUiStyleSwitch === 'function') bridge.openUiStyleSwitch();
+					} catch (_) { /* 桥不可用忽略 */ }
+				};
+				return jsx('div', { className: 'dshm-page' },
+					jsx('div', { className: 'dshm-pageInner' },
+						jsx('div', { className: 'dshm-pageHead' },
+							jsx('h2', { className: 'dshm-pageTitle' }, '界面风格')),
+						HCard({
+							title: '界面风格',
+							children: [
+								HRow({
+									title: '鸿蒙原生界面',
+									desc: '更轻快的 ArkUI 原生移动界面，适合手机日常使用；点击切换到鸿蒙原生',
+									trailing: jsx('span', { className: 'dshm-link', style: { fontSize: 13, whiteSpace: 'nowrap' } }, '切换'),
+									onClick: openStyleSheet,
+								}),
+								HRow({
+									title: '官方 DSH 网页',
+									desc: '当前正在使用的官方 Web 界面，保留完整桌面端能力',
+									trailing: jsx('span', { className: 'dshm-rowDesc', style: { fontSize: 12, whiteSpace: 'nowrap' } }, '当前'),
+								}),
+							],
+						}),
+						jsx('p', { className: 'dshm-hint' }, '切换界面风格不会重启 Host，也不会丢失当前会话；每台设备独立保存。')
+					));
+			}
+			const registerUiStyle = () => {
+				if (!uiStyleBridgeAvailable()) return;
+				ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: UI_STYLE_PANEL_ID }, UiStylePanel)), PKG + ': ui style main');
+				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+					name: 'sidebar.panellist', id: UI_STYLE_PANEL_ID, order: 4, label: () => '界面风格',
+				}, ({ size, active }) => {
+					void active;
+					return PanelGlyph('style', size);
+				})), PKG + ': ui style sidebar');
+			};
+			registerUiStyle();
+
 			const registerFloating = () => {
 				ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'dshm-floating-ball' }, FloatingPanel)), PKG + ': floating main');
-				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dshm-floating-ball', order: 3, label: () => '鸿蒙特性设置' }, ({ size }) => jsx('span', { style: { fontSize: size } }, '◉'))), PKG + ': floating sidebar');
+				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dshm-floating-ball', order: 3, label: () => '鸿蒙特性设置' }, ({ size, active }) => {
+					void active;
+					return PanelGlyph('features', size);
+				})), PKG + ': floating sidebar');
 			};
 			registerFloating();
 
@@ -1688,7 +2553,10 @@ html[data-dshm-hs-theme="dark"] {
 				if (controlRegistered) return;
 				controlRegistered = true;
 				ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: CONTROL_ID }, ControlPanel)), PKG + ': control main');
-				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: CONTROL_ID, order: 2, label: () => '设备与连接' }, ({ size }) => jsx('span', { style: { fontSize: size } }, '◎'))), PKG + ': control sidebar');
+				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: CONTROL_ID, order: 2, label: () => '设备与连接' }, ({ size, active }) => {
+					void active;
+					return PanelGlyph('device', size);
+				})), PKG + ': control sidebar');
 			};
 			const readForm = () => {
 				try {

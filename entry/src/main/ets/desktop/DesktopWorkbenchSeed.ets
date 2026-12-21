@@ -84,7 +84,7 @@ export function desktopWorkbenchSeedGroupTitle(seed: DesktopWorkbenchSeed, sessi
 export function desktopWorkbenchSeedSessionRow(session: DesktopWorkspaceResumeSession): SessionListItem {
   return {
     id: session.id, title: session.title, cwd: '', updatedAt: 0, createdAt: 0,
-    running: false, blank: false, raw: ''
+    running: false, blank: false, raw: '', parentSessionId: '', origin: ''
   };
 }
 

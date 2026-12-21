@@ -23,6 +23,9 @@ import { t } from './Strings';
 const DOMAIN: number = 0xD5A2;
 const TAG: string = 'platform/floating';
 
+/** 主应用是否在前台（AppStorage 键）：自绘悬浮球据此在应用内隐藏、切后台恢复。 */
+export const FLOATING_MAIN_FOREGROUND_KEY: string = 'dshFloatingMainForeground';
+
 /** 宿主 /dshm-floating/api/status 的响应。 */
 export interface FloatingStatus {
   ok?: boolean;
@@ -84,9 +87,17 @@ export class FloatingBallService {
   private static privacyApplied: boolean = false;
   /** 本服务主动停止的时间：紧随其后的 STOPPED 事件不当作“用户删除”。 */
   private static lastSelfStopAt: number = 0;
+  /** PC/平板应用自绘悬浮球 Ability 名（空 = 使用系统闪控球模板） */
+  private static customAbilityName: string = '';
+  private static customLaunchAt: number = 0;
 
-  /** 传入 UIAbilityContext 与宿主 launchUrl（形如 http://127.0.0.1:3120/?token=…）。 */
-  static startPolling(context: common.UIAbilityContext, launchUrl: string): void {
+  /**
+   * 传入 UIAbilityContext 与宿主 launchUrl（形如 http://127.0.0.1:3120/?token=…）。
+   * customAbilityName 非空时优先拉起应用自绘悬浮球（沉浸光感 + 握姿）；
+   * 未存活时仍用系统闪控球兜底，杜绝无球可用。
+   */
+  static startPolling(context: common.UIAbilityContext, launchUrl: string,
+    customAbilityName: string = ''): void {
     if (context === undefined || launchUrl.length === 0) return;
     const match: RegExpMatchArray | null = launchUrl.match(/^https?:\/\/[^/]+/);
     if (match === null) return;
@@ -94,6 +105,13 @@ export class FloatingBallService {
     FloatingBallService.origin = match[0];
     FloatingBallService.bundleName = context.abilityInfo.bundleName;
     FloatingBallService.moduleName = context.abilityInfo.moduleName;
+    if (customAbilityName.length > 0) {
+      FloatingBallService.customAbilityName = customAbilityName;
+      /* 首次启动未收到生命周期回调前按前台处理：避免应用内先弹出自绘球。 */
+      if (AppStorage.get<boolean>(FLOATING_MAIN_FOREGROUND_KEY) === undefined) {
+        AppStorage.setOrCreate<boolean>(FLOATING_MAIN_FOREGROUND_KEY, true);
+      }
+    }
     if (FloatingBallService.timer >= 0) return;
     void FloatingBallService.tick();
     FloatingBallService.timer = setInterval((): void => { void FloatingBallService.tick(); }, 3000);
@@ -106,6 +124,20 @@ export class FloatingBallService {
     }
   }
 
+  /** 主应用回前台：自绘球页面监听同一键后自行结束，前台周期内不再拉起。 */
+  static noteMainForeground(): void {
+    AppStorage.setOrCreate<boolean>(FLOATING_MAIN_FOREGROUND_KEY, true);
+  }
+
+  /** 主应用切后台：立即按上一轮状态同步一次，尽快拉起自绘球（系统球由 framework 隐藏）。 */
+  static noteMainBackground(): void {
+    AppStorage.setOrCreate<boolean>(FLOATING_MAIN_FOREGROUND_KEY, false);
+    FloatingBallService.customLaunchAt = 0;
+    if (FloatingBallService.timer >= 0) {
+      void FloatingBallService.tick(true);
+    }
+  }
+
   private static supported(): boolean {
     try {
       return floatingBall.isFloatingBallEnabled();
@@ -114,7 +146,7 @@ export class FloatingBallService {
     }
   }
 
-  private static async tick(): Promise<void> {
+  private static async tick(force: boolean = false): Promise<void> {
     if (FloatingBallService.ticking) return;
     FloatingBallService.ticking = true;
     try {
@@ -126,6 +158,27 @@ export class FloatingBallService {
        * 再决定是否启停闪控球。
        */
       if (typeof status.privacy === 'boolean') await FloatingBallService.applyPrivacy(status.privacy);
+      if (FloatingBallService.customAbilityName.length > 0) {
+        if (status.enabled !== true) {
+          await FloatingBallService.syncOff();
+          return;
+        }
+        const foreground: boolean =
+          AppStorage.get<boolean>(FLOATING_MAIN_FOREGROUND_KEY) === true;
+        if (foreground) {
+          /* 主应用在前台：自绘球页面自行结束；保持系统模板球关闭，避免双球/前台弹球。 */
+          await FloatingBallService.syncOff();
+          return;
+        }
+        const alive: boolean = AppStorage.get<boolean>('dshFloatingCustomAlive') === true;
+        if (!alive) {
+          FloatingBallService.ensureCustomBall(force);
+        } else {
+          // 自绘球已存活：停掉系统模板球，避免同时出现两个悬浮球。
+          await FloatingBallService.syncOff();
+        }
+        return;
+      }
       if (!FloatingBallService.supported()) {
         await FloatingBallService.syncOff();
         return;
@@ -161,6 +214,28 @@ export class FloatingBallService {
 
   private static async fetchStatus(): Promise<FloatingStatus | null> {
     return fetchFloatingStatus(FloatingBallService.origin);
+  }
+
+  /** 拉起应用自绘悬浮球 Ability（节流；force 用于切后台立即拉起）。 */
+  private static ensureCustomBall(force: boolean = false): void {
+    const ctx = FloatingBallService.ctx;
+    if (ctx === undefined || FloatingBallService.customAbilityName.length === 0) return;
+    const now: number = Date.now();
+    if (!force && now - FloatingBallService.customLaunchAt < 5000) return;
+    FloatingBallService.customLaunchAt = now;
+    try {
+      const want: Want = {
+        bundleName: FloatingBallService.bundleName,
+        abilityName: FloatingBallService.customAbilityName,
+        moduleName: FloatingBallService.moduleName
+      };
+      ctx.startAbility(want).catch((e: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, '拉起自绘悬浮球失败（回退系统球）：%{public}s', e.message ?? String(e));
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '拉起自绘悬浮球异常（回退系统球）：%{public}s',
+        (e as BusinessError).message ?? String(e));
+    }
   }
 
   private static async syncOn(status: FloatingStatus): Promise<void> {

@@ -372,6 +372,10 @@ async function runExtractionGate({ spec, session, env = process.env }) {
       return null;
     }
     if (timedOut) {
+      /* 超时只拒绝不够：清点命令还在 guest 的串行队列里占着，会话会卡死。取消本次会话。 */
+      if (typeof session.cancel === 'function') {
+        try { session.cancel(); } catch (_) { /* 取消失败不掩盖拒绝原因 */ }
+      }
       return {
         code: GATE_REJECT_CODE,
         diagnostic: `dshm: 解包闸门拦截（命令未执行）：清点归档 ${parsed.archive} 超过 ${listTimeoutMs} ms 未完成，`

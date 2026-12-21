@@ -382,10 +382,11 @@ static napi_value RunFile(napi_env env, napi_callback_info info) {
     unsigned long gilState = 0;
     if (g_py.GILEnsure) gilState = g_py.GILEnsure();
     int rc = g_py.RunSimpleFile(fp, path.data());
+    /* ErrPrint 必须在 GILRelease 之前（释放后调 CPython API = fatal，同 RunString 的教训）。 */
+    if (rc != 0 && g_py.ErrPrint) g_py.ErrPrint();
     if (g_py.GILRelease) g_py.GILRelease(gilState);
     fclose(fp);
     if (rc != 0) {
-        if (g_py.ErrPrint) g_py.ErrPrint();
         return MakeObj(env, false, "PyRun_SimpleFile 返回非零（Python 异常）");
     }
     return MakeObj(env, true);

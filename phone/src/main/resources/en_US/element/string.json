@@ -1167,6 +1167,14 @@
     {
       "name": "phone_speech_err_start_timeout",
       "value": "System speech engine did not enter onStart within 3 seconds"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Recent session"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "Task status"
     }
   ]
 }

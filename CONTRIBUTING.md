@@ -20,25 +20,25 @@
 - Node.js（仅用于仓库内的构建与检查脚本）
 - Python 3（`tools/sign-tar-elf.py` 用它的 `tarfile` 改写工具链归档；Windows 上只有它能在保住归档内 symlink 的前提下改字节）
 
-**本仓库不含**原生库、核心包、工具链归档、入口脚本、Node 头文件与签名材料 —— 它们是构建产物或机器绑定材料。完整清单与获取方式见根 `README.md` 的「不入库的产物」表。
+**本仓库不含**原生库、核心包、工具链归档与签名材料 —— 它们是构建产物或机器绑定材料；Node 头文件已入库，生成的入口脚本不入库（构建 / CI 前由 `node tools/place-host-app.mjs` 生成）。完整清单见根 `README.md` 的「构建产物与机器绑定材料」表。
 
 构建与安装：
 
 ```bash
 devecocli build
-hdc install -r <hap>  # 仅 Windows 开发端；本机无 hdc 服务端，交付证据上限 = 离线门禁 + 包结构
+hdc install -r <hap>  # hdc 随 DevEco Command Line Tools 提供
 ```
 
 ## 动手前必读：真机数据保全
 
 **禁止**执行 `hdc uninstall` / `bm uninstall`，或任何删除 `/data/app/el2/...` 的命令。
 
-`el2` 下是用户数据（会话 / 插件 / 工作区），**没有任何可用备份通道**（`hdc` 读不到、`smode` 被拒、`run-as` 不存在），删掉不可恢复。本项目已因此丢过一次真实数据，事故复盘见 [`AGENTS.md`](AGENTS.md)。
+`el2` 下是用户数据（会话 / 插件 / 工作区），**没有任何可用备份通道**（`hdc` 读不到、`smode` 被拒、`run-as` 不存在），删掉不可恢复。本项目已因此丢过一次真实数据。
 
 判断依据只有一条：**这条命令会不会碰 `el2`？会，就是禁止的。**
 
 装机一律用覆盖安装 `hdc install -r <hap>` —— 它只换 `el1`（代码与资源），不动 `el2`。
-> 环境边界：本机无 hdc 服务端（UDS bind 被拒），上述命令**本机不可执行**；交付证据只到「离线门禁 + 包结构」，真机结论须分开写。
+> 环境边界：拿不到 hdc 的环境里上述命令不可执行，此时交付证据只到「离线门禁 + 包结构」，真机结论须分开写。
 
 ## 回归纪律
 
@@ -54,17 +54,15 @@ hdc install -r <hap>  # 仅 Windows 开发端；本机无 hdc 服务端，交付
 node tools/assert-cli-shim.mjs
 node tools/assert-resfile-sync.mjs
 node tools/check-parity.mjs
-node tools/compat-drift.mjs
+node tools/compat-drift.mjs                # 需要本机 .research/protocol/contracts.json（未入库），干净克隆中以非零码结束
 node tools/assert-exec-fix.mjs
 node tools/assert-python-bridge.mjs
-node tools/assert-fs-search-fallback.mjs
+node tools/assert-fs-search-fallback.mjs  # 需要先物化核心树（dist/core/work/），干净克隆中以非零码结束
 node tools/check-fetch-mirror.cjs
 ```
 
-> **权威清单是 `AGENTS.md` 的「必跑的回归门禁」块**（当前 16 项：15 条 node + `device-acceptance.ps1`，另含
-> `check-web-fetch-jitless` / `check-worker-jitless` / `check-internal-undici` / `check-skill-sync.cjs` /
-> 3 条 PTC 门禁 / `check-core-openharmony-patches.mjs`）。上面这段是**给人类贡献者的最小集**（跑得快、覆盖面广）；两者若不一致，
-> **以 `AGENTS.md` 为准**（此处不再复制全清单，避免两处分叉——2026-10-05 审计发现过一次分叉）。
+> **CI 实际执行的门禁清单在 [`.github/workflows/gates.yml`](.github/workflows/gates.yml)**（每个门禁一步，与脚本一一对应；需要核心树或本机材料的门禁，会在该文件头注里说明为何不在 CI 里跑）。
+> 上面这段是**给人类贡献者的最小集**（跑得快、覆盖面广）；与 CI 清单不一致时，以 `gates.yml` 为准。
 
 `tools/` 下另有专项门禁（设计令牌棘轮、文档引用、布局断言、上架红线、协议往返、原生闭包等）。改动涉及哪个面就跑哪个；不确定时全跑一遍。
 

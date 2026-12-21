@@ -373,7 +373,7 @@ export class NodeRuntime implements RuntimePort {
    * 探测：向原生模块要"链接进来的 Node 是哪个版本"。
    *
    * 这一问就是运行时门的判据（D6 E31）：只要它返回非空，就同时证明
-   * ① `libdshhost.so` 加载并绑定成功；② 它 `NEEDED` 的 `libnode.so.127` 也在设备上
+   * ① `libdshhost.so` 加载并绑定成功；② 它 `NEEDED` 的 `libnode.so.147` 也在设备上
    * 加载成功。**不填猜测值**：拿不到就 available=false 并说清原因。
    */
   async probe(): Promise<RuntimeProbe> {
@@ -505,14 +505,16 @@ export class NodeRuntime implements RuntimePort {
     // env 在 spawn 前定死，Host 读到的一定是本次进程已由 activatePermission 恢复的授权。
     const umlRootFile: string = this.abilityContext !== undefined
       ? `${this.abilityContext.filesDir}/dshm-uml-root.json` : '';
+    const pcMode: boolean = AppStorage.get<boolean>('dshPcMode') === true;
     const env: string[] = buildHostEnv(coreDir, homeDir, this.sandboxHome, port, profile,
       publicDownload, facts.form, facts.productModel, nativeTerminalOnly,
       familyModel, this.resolvedNativeLibsDir, this.resolvedResourceDir, this.pcResfileDir,
-      this.compileCacheDir, umlRootFile, entryModule);
+      this.compileCacheDir, umlRootFile, entryModule, pcMode);
     hilog.info(DOMAIN, TAG,
-      'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s module=%{public}s nativeTerminalOnly=%{public}s',
+      'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s module=%{public}s nativeTerminalOnly=%{public}s pcMode=%{public}s',
       facts.form, facts.productModel, facts.model, familyModel.length > 0 ? familyModel : '(空)',
-      entryModule.length > 0 ? entryModule : '(空)', nativeTerminalOnly ? 'true' : 'false');
+      entryModule.length > 0 ? entryModule : '(空)', nativeTerminalOnly ? 'true' : 'false',
+      pcMode ? 'true' : 'false');
     hilog.info(DOMAIN, TAG, 'startHost：入口=%{public}s 核心=%{public}s profile=%{public}s 端口=%{public}d',
       this.entryScript, coreDir, profile, port);
     hilog.info(DOMAIN, TAG, 'startHost：DSHM_PUBLIC_DOWNLOAD=%{public}s（空=Host 会回退沙箱工作区）',

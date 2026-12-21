@@ -110,6 +110,7 @@ FILES.push('dshm-office-transfer.cjs');
 FILES.push('dshm-extensions.cjs');
 // 应用内 ArkWeb 浏览器桥（2026-12-16）：main.js 顶层 require。
 FILES.push('dshm-browser-arkweb.cjs');
+FILES.push('dshm-browser-cdp.cjs');
 // PC 开发环境对齐（P0）：登录 shell 环境快照 + 工具链探针；漏掉会被吞成 diag，PC 静默无读数。
 FILES.push('dshm-pc-shell-env.cjs');
 FILES.push('dshm-pc-toolchain.cjs');
@@ -141,11 +142,18 @@ FILES.push('dshm-device-control.cjs');
 // 电脑控制 CUA 宿主编排（2026-12-16）：漏掉它 main.js 顶层 require 直接 MODULE_NOT_FOUND。
 FILES.push('dshm-computer-control.cjs');
 FILES.push('dshm-floating.cjs');
+FILES.push('dshm-cloud-import.cjs');
 FILES.push('dshm-remote.cjs');
 FILES.push('dshm-oss-pair.cjs');
 FILES.push('dshm-oss-connect.cjs');
 FILES.push('dshm-oss-host.cjs');
 FILES.push('dshm-oss-plugin-bridge.cjs');
+FILES.push('dshm-host-registry.cjs');
+FILES.push('dshm-oss-host-store.cjs');
+FILES.push('dshm-native-host-store.cjs');
+FILES.push('dshm-host-proxy.cjs');
+FILES.push('dshm-hosts-api.cjs');
+FILES.push('dshm-hosts-overview.cjs');
 FILES.push('dshm-yaml-guard.cjs');
 FILES.push('oss-secure-transport.mjs');
 FILES.push('vendor-qrcode.cjs');
@@ -205,6 +213,7 @@ for (const name of listFiles('remote-host')) {
   contents.set(dst, content);
   plans.push(planWrite(dst, content));
 }
+
 const result = applyPlans(plans, { content: contents, dryRun, backupDir });
 for (const dst of result.written) {
   console.log(`${dryRun ? 'would write' : 'placed   :'} ${dst.slice(DEST.length + 1)}`);

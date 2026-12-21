@@ -55,13 +55,11 @@ const PANEL_BASE = 'platform/src/main/resources/base/element/string.json';
 const PANEL_EN = 'platform/src/main/resources/en_US/element/string.json';
 const STORE = 'platform/src/main/ets/sync/SyncStore.ets';
 const CONTRACT = 'platform/src/main/ets/sync/SyncContract.ets';
-const PLUGIN_SRC = 'hostcore/plugins/dshm-cloud-sync/src/client.src.js';
-const PLUGIN_LIB = 'hostcore/plugins/dshm-cloud-sync/lib/client.js';
-const UI_FILES = [PANEL, PLUGIN_SRC, PLUGIN_LIB];
-/* 确认框文案已资源化（2026-12-07 i18n 批次）：正文在 string.json 里，判据必须跟到资源值上，
+const REMOTE_PANEL = 'hostcore/plugins/dshm-remote-pc-entry/lib/client.js';
+const UI_FILES = [PANEL, REMOTE_PANEL];
+/* 确认框文案已资源化（2026-12-07 i18n 批次）：正文在 entry 壳 string.json 里，判据必须跟到资源值上，
    否则源码里只剩 $r(...) 键名，门禁会既误报（缺「取消」/缺返回应用）又失去变异体（改回旧承诺不判红）。 */
 const SHELL_COPIES = ['entry/src/main/resources/base/element/string.json'];
-/* phone 壳尚未资源化：同样是这套文案就以字面量判，见 judgeShell 的键名或字面量兜底。 */
 const ALL = [...SHELLS, IMPORT, ENGINE, STATE, ACCOUNT, STORE, CONTRACT, ...UI_FILES, ...SHELL_COPIES];
 
 function judgeShell(rel, src) {
@@ -216,7 +214,7 @@ function judgeUi(rel, src) {
     return out;
   }
   /* ④ 三处 UI 都不许再拼 maskedUnionId（含资源化后的 trf/platform_sync_account_line 形态） */
-  if (/subtitle:.*maskedUnionId|hint:.*maskedUnionId|华为账号 \$\{this\.engineState\.maskedUnionId\}|platform_sync_account_line[^\n]*maskedUnionId|account\.label['"]?\s*:[^\n]*maskedUnionId|account\.label',\s*\{\s*label:\s*state\.maskedUnionId/.test(src)) {
+  if (/subtitle:.*maskedUnionId|hint:.*maskedUnionId|desc:.*maskedUnionId|华为账号 .*maskedUnionId|华为账号 \$\{this\.engineState\.maskedUnionId\}|platform_sync_account_line[^\n]*maskedUnionId|account\.label['"]?\s*:[^\n]*maskedUnionId|account\.label',\s*\{\s*label:\s*state\.maskedUnionId/.test(src)) {
     out.push(`[${tag}] 账号显示又退回 ****abcd（脱敏 UnionID）`);
   }
   if (!/accountLabel/.test(src)) {
@@ -426,8 +424,9 @@ const arms = [
       const at = s.indexOf('aboutToAppear(): void {');
       return s.slice(0, at) + s.slice(at).replace('this.confirmSignIn();', 'this.signIn();');
     }],
-  ['网页插件把账号显示退回 ****abcd', PLUGIN_SRC,
-    (s) => s.replace("children: t('section.status')", "children: state.maskedUnionId")],
+  ['网页面板把账号显示退回 ****abcd', REMOTE_PANEL,
+    (s) => s.replace("'华为账号 ' + (state.accountLabel || '已登录')",
+      "'华为账号 ' + state.maskedUnionId")],
   ['HuaweiCloud 越权申请 phone scope', ACCOUNT,
     (s) => s.replace("request.scopes = ['profile'];", "request.scopes = ['profile', 'phone'];")],
   ['华为登录退回静默模式', ACCOUNT,

@@ -10083,6 +10083,26 @@
     {
       "name": "desktop_task_notify_window_main",
       "value": "主窗"
+    },
+    {
+      "name": "pet_topmost_reason",
+      "value": "用于让 dsh-pet 桌面宠物窗口保持在其他应用窗口之上"
+    },
+    {
+      "name": "perm_detect_gesture_reason",
+      "value": "用于悬浮球感知左右手握持姿态并自动贴边"
+    },
+    {
+      "name": "perm_window_transparent_reason",
+      "value": "用于将桌宠的透明宿主窗口背景与阴影设为透明，避免拖动桌宠时露出白色底块"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "最近会话"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "任务状态"
     }
   ]
 }

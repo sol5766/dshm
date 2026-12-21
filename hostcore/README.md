@@ -1,7 +1,7 @@
 # hostcore —— 端侧 dsh 核心的构建期事实来源
 
 > 这个目录**不是** ArkTS 模块（没有 `oh-package.json5`），它是**打包期**的数据与配方。
-> 运行期的 ArkTS 代码在 `hostruntime/`（见 D6 §2）；本目录只被 `tools/pack-core.mjs` 读取。
+> 运行期的 ArkTS 代码在 `hostruntime/`；本目录由 `tools/pack-core.mjs`（核心配方与 profile）和 `tools/place-host-app.mjs`（`app/` 入口脚本）读取。
 
 ## 内容
 
@@ -9,7 +9,9 @@
 |---|---|
 | `core-recipe.json` | **唯一事实来源**：核心版本、平台（openharmony/arm64）、把硬原生依赖别名到鸿蒙移植版的 overrides、裁剪规则、必需原生产物清单 |
 | `profile/ondevice/package.json` | 端侧 profile 的组合（`dsh.profile.bundles` = base + web-app，`patchReload: startup`） |
-| `profile/ondevice/cordis.patch.yml` | 端侧 profile 的**用户 patch 层**。阶段一故意为空（不覆盖任何 dsh 行），以便先回答"三个鸿蒙移植件能不能加载"；某行被实测证伪后才在此加 `{id, disabled: true}` 并附证据 |
+| `profile/ondevice/cordis.patch.yml` | 端侧 profile 的 patch 层：登记 DSHM 插件行并覆盖 dsh 组件配置。每次启动按种子重新播种，用户自定义行保留（种子与合并逻辑在 `app/dshm-user-rows.js`） |
+| `app/` | 端侧 Host 的入口脚本（`main.js`、`fetch` 垫片、`undici` 解析钩子、插件安装器等）。由 `tools/place-host-app.mjs` 同步到 `hostruntime/src/main/resources/resfile/resources/app/`，两处须逐字节一致（`tools/assert-resfile-sync.mjs`） |
+| `plugins/` | 随包的 DSHM 插件（`dshm-vm-bash`、`dshm-boot-rescue`、`dshm-market-bridge` 等），随核心树打包 |
 
 ## PC 侧栏终端
 
@@ -31,7 +33,7 @@ node tools/pack-core.mjs --skip-install
 #   dist/core/dsh-core-<ver>-openharmony-arm64.zip     ← 随应用分发的容器（zip，见 D6 §4.2 R5）
 #   dist/core/dsh-core-<ver>.manifest.json             ← 版本/体积/条目数/sha256/原生签名清单
 #
-# 加 --place-in-app 会把 zip 复制到 entry/src/main/resources/resfile/（随 HAP 分发；该文件不入库）
+# 加 --place-in-app 会把 zip 复制到 hostruntime/src/main/resources/resfile/（随共享 HSP 分发；该文件不入库）
 node tools/pack-core.mjs --place-in-app
 ```
 
@@ -51,6 +53,6 @@ node tools/pack-core.mjs --place-in-app
 ## 已知的、尚未处理的事（不要当成已完成）
 
 - **`--ignore-scripts`**：目标平台的原生模块 postinstall 在宿主上跑不了，所以跳过。若某个包依赖 postinstall 产物，需要在配方里显式补。
-- **`koffi` 是 2.x 而 dsh 0.1.5-rc.2 声明 `^3.1.4`**：overrides 强制降级，API 是否兼容**尚未验证**。这是 D6 §5.1 里要逐个验证的第一项。
-- **裁剪可能过度**：`node-pty/scripts`、`node-pty/third_party` 已删；目前只做了静态判断，**没有在设备上跑过**。
-- **签名只验了"段存在"**，没有验证签名与 HAP 的签名链是否匹配（要等真机加载才算数）。
+- **硬原生依赖的版本约束**：`koffi`、`node-pty` 等通过 `core-recipe.json` 的 `overrides` 固定到鸿蒙移植版；升级核心版本时须重新核对它们的版本约束与 API 兼容性。
+- **裁剪清单**：`node-pty/scripts`、`node-pty/third_party` 等按 `prune` 规则裁掉；调整裁剪规则后必须在设备上冒烟，静态判断不足以确认。
+- **签名校验**：打包期只确认 ELF 带 `.codesign` 签名段；签名与 HAP 签名链是否匹配，由装机后的真机加载确认。

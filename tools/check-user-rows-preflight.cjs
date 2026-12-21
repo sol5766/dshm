@@ -965,6 +965,31 @@ function makeUserRowYamlFixtureParser() {
     check('insert 种子回归的负控制：普通用户插件仍被携带', carried.includes('regular-user-plugin'), carried);
   }
 
+  // ── 16. 种子已定义行里的用户配置（飞书 #137 permission.defaultPreset） ──
+  {
+    const seed = [
+      '- id: permission',
+      '  disabled: false',
+      '  config:',
+      '    defaultPreset: workspace-write',
+      '    futureField: keep-me',
+    ].join('\n');
+    const prev = [
+      '- id: permission',
+      '  disabled: false',
+      '  config:',
+      '    defaultPreset: danger-full-access',
+    ].join('\n');
+    const carried = mod.carryForeignTopLevelEntries(seed, prev, { log: () => {} });
+    check('carry 保留种子已定义行的用户改动 permission.defaultPreset', carried.includes('defaultPreset: danger-full-access'), carried);
+    check('carry 合并保留种子其它字段并去掉种子尾随注释', carried.includes('futureField: keep-me') && carried.includes('disabled: false') && !carried.includes('#'), carried);
+    const same = mod.carryForeignTopLevelEntries(seed, seed, { log: () => {} });
+    check('用户值等于种子默认时不重复携带', same === '', same);
+    const flowPrev = '- id: permission\n  config: {defaultPreset: danger-full-access}\n';
+    const fromFlow = mod.carryForeignTopLevelEntries(seed, flowPrev, { log: () => {} });
+    check('支持设置页 flow 写法的用户改动', fromFlow.includes('defaultPreset: danger-full-access'), fromFlow);
+  }
+
   console.log(`\ncheck-user-rows-preflight：${pass} 项通过，${fail} 项失败`);
   process.exit(fail > 0 ? 1 : 0);
 })();

@@ -154,6 +154,8 @@ export function makeItem(id: string, kind: TrajectoryKind, at: number): Trajecto
 export function mergeTrajectoryItem(previous: TrajectoryItem, next: TrajectoryItem): TrajectoryItem {
   const merged: TrajectoryItem = makeItem(previous.id, next.kind, Math.max(previous.at, next.at));
   merged.body = next.body.length > 0 ? next.body : previous.body;
+  // 思考内容与内部标记同样需要保留：合并重复事件时不能把 reasoning 丢掉
+  merged.reasoning = next.reasoning.length > 0 ? next.reasoning : previous.reasoning;
   merged.speaker = next.speaker;
   merged.model = next.model.length > 0 ? next.model : previous.model;
   merged.elapsedMs = next.elapsedMs > 0 ? next.elapsedMs : previous.elapsedMs;
@@ -171,6 +173,7 @@ export function mergeTrajectoryItem(previous: TrajectoryItem, next: TrajectoryIt
   merged.percent = next.percent >= 0 ? next.percent : previous.percent;
   merged.streaming = next.streaming;
   merged.expanded = next.expanded || previous.expanded;
+  merged.internal = next.internal || previous.internal;
   return merged;
 }
 

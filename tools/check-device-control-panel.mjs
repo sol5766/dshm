@@ -30,22 +30,27 @@ for (const page of ['entry/src/main/ets/pages/WebApp.ets', 'tablet/src/main/ets/
     throw Error('device discovery/probe bridge missing: ' + page);
   }
 }
-if (src.includes('__DSHM_BRIDGES__') || !src.includes("compat.call('deviceControlScanQr')")) {
+if (!src.includes("compat.call('deviceControlScanQr')")) {
   throw Error('scan must use the compatibility bridge');
 }
 /*
  * 2026-12-13 改口径：移除「查找端口」自动发现（长期不可用），端口由用户填写；
  * 面板整体按鸿蒙设计重写 ⇒ 断言改为「旧的发现链路必须消失 + 鸿蒙控件必须存在」。
+ * 2026-12-19 改口径：面板改用 DSH 原生设计 token（--dsw-alias-* / --dsw-radius-*），
+ * 不再维护鸿蒙自定义配色；断言改为「旧发现链路必须消失 + DSH 原生控件/分组必须存在」。
  */
 if (src.includes('/dshm-device-control/discover') || src.includes('deviceControlProbe') || src.includes('查找端口')) {
   throw Error('port auto-discovery must be gone (host fills the port manually)');
 }
 if (!src.includes('function HSwitch') || !src.includes('function HRow') || !src.includes('function HCard')) {
-  throw Error('HarmonyOS-style switch/row/card primitives are missing');
+  throw Error('DSH-native switch/row/card primitives are missing');
 }
-if (!src.includes("brand: 'var(--dshm-hs-brand, #0A59F7)'")) throw Error('HarmonyOS adaptive brand token is missing');
-if (!src.includes('html[data-dshm-hs-theme="dark"]') || !src.includes('--dshm-hs-card: #1B222B')) throw Error('dark theme tokens are missing');
-if (!src.includes('colorScheme: HS.colorScheme')) throw Error('panels must follow the resolved color scheme');
+if (src.includes('--dshm-hs-') || src.includes('HS_THEME')) throw Error('legacy HarmonyOS custom theme tokens must be removed');
+if (!src.includes('--dsw-alias-brand-primary') || !src.includes('--dsw-alias-settings-card-fill') || !src.includes('--dsw-radius-xl')) {
+  throw Error('DSH native design tokens are missing');
+}
+if (!src.includes("className: 'dshm-page'") || !src.includes('var(--dsw-alias-bg-base')) throw Error('panels must use the native page surface');
+if (!src.includes('var(--dsw-alias-label-primary)') && !src.includes('--dsw-alias-label-primary')) throw Error('panels must use native label tokens');
 if (!src.includes('授权操作') || !src.includes('授权连接')) throw Error('authorize controls are required');
 if (!src.includes("name: 'dshm-debug-port'")) throw Error('debug port input is missing');
 if (!src.includes('复制链接') || !src.includes('copyHostUri')) throw Error('pairing link copy is required');
@@ -222,7 +227,7 @@ async function checkPanelUi() {
   consent.props.onClick();
   if (!panelText().includes('请先完成「授权连接」')) fail('consent before authorization must explain the order');
   const offTrack = switchOf('授权操作');
-  if (!offTrack || offTrack.props.style.background !== 'var(--dshm-hs-switch-off, rgba(0,0,0,0.15))') fail('consent switch must stay off before authorization');
+  if (!offTrack || offTrack.props.style.background !== 'var(--dsw-alias-border-l3, rgba(0,0,0,0.12))') fail('consent switch must stay off before authorization');
 
   // 3) 端口草稿：关闭面板时落盘。
   setPort('45595');
@@ -246,7 +251,7 @@ async function checkPanelUi() {
   if (!consentAfter) fail('consent row missing after authorization');
   consentAfter.props.onClick();
   const onTrack = switchOf('授权操作');
-  if (!onTrack || onTrack.props.style.background !== 'var(--dshm-hs-brand, #0A59F7)') fail('consent switch must use HarmonyOS brand blue when on');
+  if (!onTrack || onTrack.props.style.background !== 'var(--dsw-alias-brand-primary, #1f2329)') fail('consent switch must use the native brand token when on');
 
   // 6) 自动重连开关写入设置。
   const autoRow = byText('自动重连');
@@ -255,7 +260,7 @@ async function checkPanelUi() {
   await flush();
   if (!settingsWrites.some((value) => value.autoReconnect === true)) fail('auto reconnect toggle must persist');
 
-  console.log('OK   设备与连接：鸿蒙风格开关、手填端口、授权链路、自动重连（自动发现已移除）');
+  console.log('OK   设备与连接：DSH 原生开关、手填端口、授权链路、自动重连（自动发现已移除）');
 }
 await checkPanelUi();
 

@@ -131,6 +131,34 @@ function publish(staged: string, target: string): boolean {
   }
 }
 
+function removeDirRecursive(dir: string): void {
+  try {
+    const names: string[] = fs.listFileSync(dir);
+    for (const name of names) {
+      const p: string = `${dir}/${name}`;
+      try {
+        if (fs.lstatSync(p).isDirectory()) {
+          removeDirRecursive(p);
+        } else {
+          fs.unlinkSync(p);
+        }
+      } catch (e) { /* best-effort */ }
+    }
+  } catch (e) { /* best-effort */ }
+  try { fs.rmdirSync(dir); } catch (e) { /* best-effort */ }
+}
+
+function sweepStaleStageDirs(targetFilesDir: string): void {
+  try {
+    const names: string[] = fs.listFileSync(targetFilesDir);
+    for (const name of names) {
+      if (name.startsWith('.entry-migration-')) {
+        removeDirRecursive(`${targetFilesDir}/${name}`);
+      }
+    }
+  } catch (e) { /* 目录尚不存在：忽略 */ }
+}
+
 async function copyTree(source: string, target: string, sourceRoot: string, stage: string,
   stats: CopyStats): Promise<void> {
   try {
@@ -256,10 +284,11 @@ export async function migrateLegacyEntryStorage(
   };
 
   // The host uses filesDir as HOME, separately from DSH_HOME=dsh/home.
-  const entries: string[] = ['../preferences', 'dsh/home', '.dsh', '.agents', '.codex', 'workspace'];
+  const entries: string[] = ['../preferences', 'dsh/home', 'dsh/scans', '.dsh', '.agents', '.codex', 'workspace'];
   const baseFilesDir = `${targetFilesDir.substring(0, targetFilesDir.length - CURRENT_SUFFIX.length)}/files`;
   let present: number = 0;
   let stage: string = '';
+  sweepStaleStageDirs(targetFilesDir);
   try {
     // Module-independent preferences may already exist on a fresh install.
     // They are not evidence that the former entry module ever held user data.

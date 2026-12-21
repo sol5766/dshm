@@ -12,12 +12,14 @@
       },
       "isDefault": true,
       "isDynamic": true,
-      "updateEnabled": false,
+      "updateEnabled": true,
       "defaultDimension": "2*2",
       "supportDimensions": [
         "2*2",
-        "2*4"
-      ]
+        "2*4",
+        "4*4"
+      ],
+      "updateDuration": 1
     }
   ]
 }

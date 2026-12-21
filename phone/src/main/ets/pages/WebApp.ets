@@ -52,6 +52,7 @@ import { BackgroundTransfer, SemanticColor } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
 import { ACCOUNT_MENU_SHIM_JS, finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS } from 'dshcompat';
 import { AboutPanel } from '../view/AboutPanel';
+import { MobileShell } from '../mobile/MobileShell';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
 // 语音音频换算（路线 A）：HMS 只收 16k/单声道/16位，且 writeAudio 只收 640/1280 字节
@@ -79,7 +80,7 @@ import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@ki
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
+import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -100,9 +101,19 @@ import { canPreviewFile, mimeTypeForName, openFileLocation as openFileLocationPi
  * 登录/开关/上传/拉取/导入全部由**这一份**中枢（platform）执行 ——
  * 与 PC / 平板壳共用同一份实现与同一套判定，不存在"平板有、手机没有"。
  */
-import { BrowserSurfaceHost, CloudSyncSettings } from 'platform';
+import { BrowserSurfaceHost, CloudSyncSettings, openCloudBackupSettings } from 'platform';
 import {
-  SyncEngine, SyncEngineState, SyncRoot, encodeCloudState, decideCloudAction, encodeCloudActionReply,
+  KEY_ACTIVE_HOST_ID,
+  KEY_ACTIVE_HOST_NAME,
+  KEY_NATIVE_DARK,
+  KEY_THEME_MODE,
+  KEY_UI_STYLE,
+  KEY_UI_STYLE_NOTICE,
+  LocalPrefs,
+  UiStyle
+} from 'platform';
+import {
+  SyncEngine, SyncEngineState, SyncRoot, encodeCloudState, hostOriginOf, decideCloudAction, encodeCloudActionReply,
   CloudActionDecision, silentSignIn, SilentSignInKind, fetchAccountDisplayName,
   CLOUD_ACTION_LOGIN, CLOUD_ACTION_SIGNOUT, CLOUD_ACTION_UPLOAD, CLOUD_ACTION_PULL, CLOUD_ACTION_ENABLE,
   CLOUD_ACTION_DISABLE, CLOUD_ACTION_RESTORE
@@ -594,6 +605,70 @@ const PLUGIN_COMPAT_JS: string = `(function () {
 function pluginCompatScript(): string {
   return 'globalThis.__DSHM_API_LEVEL__ = ' + String(deviceInfo.sdkApiVersion) + ';\n' + PLUGIN_COMPAT_JS;
 }
+
+/*
+ * 远端主机传输垫片（2026-12-19）：在 DSH 前端 bundle 启动前读取当前主机。
+ *   · 本机：不安装覆盖，沿用默认相对 /api 请求与 /api/remote.mux；
+ *   · 远端：把 __DSH_TRANSPORT__ 指向本机同源代理 /__dshm_remote/<hostId>/，
+ *     上游 ui-workspace / ui-conversation 原生渲染远端工作区、会话与实时流。
+ * 只重写 connection.rpc 的 `/api` 相对路由，不碰本机 DSHM 接口（/dshm-*、__dshm_*）。
+ */
+const HOST_TRANSPORT_SHIM_JS: string = `(function () {
+  try {
+    if (globalThis.__DSHM_HOST_TRANSPORT__) { return; }
+    var id = '';
+    try { id = String(globalThis.sessionStorage && globalThis.sessionStorage.getItem('dshm.activeHostId') || ''); } catch (e) { id = ''; }
+    /* 原生界面切换过主机：sessionStorage 尚无值时向原生桥取当前主机并补写 */
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      try {
+        var hb = globalThis.__DSHM_BRIDGES__;
+        if (hb && typeof hb.platformActiveHost === 'function') {
+          var bridged = String(hb.platformActiveHost() || '');
+          if (/^[A-Za-z0-9_-]{1,64}$/.test(bridged)) {
+            id = bridged;
+            try {
+              if (globalThis.sessionStorage) {
+                globalThis.sessionStorage.setItem('dshm.activeHostId', id);
+                var bname = typeof hb.platformActiveHostName === 'function' ? String(hb.platformActiveHostName() || '') : '';
+                if (bname) { globalThis.sessionStorage.setItem('dshm.activeHostName', bname.slice(0, 80)); }
+              }
+            } catch (e2) { /* 补写失败仍可用桥上的 id */ }
+          }
+        }
+      } catch (e) { /* 桥不可用按本机处理 */ }
+    }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { return; }
+    var origin = '';
+    try { origin = String(globalThis.location && globalThis.location.origin || ''); } catch (e) { origin = ''; }
+    if (!/^http:\\/\\/127\\.0\\.0\\.1:\\d+$/.test(origin)) { return; }
+    var base = origin + '/__dshm_remote/' + encodeURIComponent(id) + '/';
+    var enabled = { activeHostId: id, base: base };
+    globalThis.__DSHM_HOST_TRANSPORT__ = enabled;
+    var baseFetch = globalThis.fetch.bind(globalThis);
+    var remoteFetch = function (input, init) {
+      var raw = '';
+      if (typeof input === 'string') { raw = input; }
+      else if (input && typeof input.url === 'string') { raw = input.url; }
+      else if (input && typeof input.href === 'string') { raw = input.href; }
+      else { raw = String(input); }
+      if (raw.indexOf('/__dshm_remote/') === 0) { return baseFetch(input, init); }
+      var isLocalApi = raw.indexOf('api/') === 0 || raw.indexOf('/api/') === 0;
+      if (!isLocalApi) { return baseFetch(input, init); }
+      var relative = raw.charAt(0) === '/' ? raw.slice(1) : raw;
+      var target = base + relative;
+      if (typeof Request !== 'undefined' && input instanceof Request) {
+        return baseFetch(new Request(target, input), init);
+      }
+      return baseFetch(target, init);
+    };
+    var transport = globalThis.__DSH_TRANSPORT__ && typeof globalThis.__DSH_TRANSPORT__ === 'object'
+      ? globalThis.__DSH_TRANSPORT__ : {};
+    transport.fetch = remoteFetch;
+    transport.streamBaseUrl = base;
+    transport.__dshmHostTransport = id;
+    globalThis.__DSH_TRANSPORT__ = transport;
+  } catch (e) { /* 垫片失败：回退本机传输 */ }
+})();`;
 
 const PICKER_SHIM_JS: string = `(function () {
   var pending = {};
@@ -2013,6 +2088,46 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     var FLICK_MAX_MS = 300;
     var FLICK_MIN_PX = 60;
     var start = null;
+    var horizontalDragging = false;
+    function isHorizontalScrollTarget(target) {
+      if (!target || target.nodeType !== 1) { return false; }
+      try {
+        if (target.closest && target.closest('table, pre, [contenteditable="true"], textarea, input')) { return true; }
+      } catch (e) { /* ignore */ }
+      var el = target;
+      var guard = 0;
+      while (el && el.nodeType === 1 && guard < 14) {
+        guard += 1;
+        if (el === document.body || el === document.documentElement) { break; }
+        var sw = Number(el.scrollWidth || 0);
+        var cw = Number(el.clientWidth || 0);
+        if (sw > cw + 2) {
+          var ox = '';
+          try { ox = String(globalThis.getComputedStyle(el).overflowX || ''); } catch (e2) { ox = ''; }
+          if (ox === 'auto' || ox === 'scroll' || ox === 'overlay') { return true; }
+        }
+        el = el.parentElement;
+      }
+      return false;
+    }
+    function reportHorizontalGesture(blocked) {
+      horizontalDragging = blocked;
+      try {
+        var b = globalThis.__DSHM_BRIDGES__;
+        if (b && typeof b.setHorizontalGesture === 'function') {
+          b.setHorizontalGesture(blocked ? '1' : '0');
+        }
+      } catch (e) { /* 桥尚未就绪时原生侧保持上一次状态 */ }
+    }
+    try {
+      document.addEventListener('touchstart', function (ev) {
+        var t = ev && ev.target ? ev.target : null;
+        reportHorizontalGesture(isHorizontalScrollTarget(t));
+      }, { capture: true, passive: true });
+      document.addEventListener('touchend', function () { reportHorizontalGesture(false); }, { capture: true, passive: true });
+      document.addEventListener('touchcancel', function () { reportHorizontalGesture(false); }, { capture: true, passive: true });
+    } catch (e) { /* touch listeners unavailable */ }
+    globalThis.__DSHM_HORIZONTAL_GUARD__ = { blocked: function () { return horizontalDragging; } };
     function handheldOnly() {
       var cls = document.documentElement.getAttribute('class') || '';
       return cls.indexOf(HANDHELD_CLASS) >= 0 && cls.indexOf(TABLET_CLASS) < 0;
@@ -2070,14 +2185,15 @@ const SIDEBAR_SHIM_JS: string = `(function () {
         y: e.clientY,
         at: Date.now(),
         editable: target !== null && target.closest !== undefined
-          && target.closest('input,textarea,[contenteditable="true"]') !== null
+          && target.closest('input,textarea,[contenteditable="true"]') !== null,
+        horizontal: isHorizontalScrollTarget(target)
       };
     }, { capture: true, passive: true });
     document.addEventListener('pointercancel', function () { start = null; }, { capture: true, passive: true });
     document.addEventListener('pointerup', function (e) {
       var origin = start;
       start = null;
-      if (origin === null || !handheldOnly() || origin.editable) { return; }
+      if (origin === null || !handheldOnly() || origin.editable || origin.horizontal || horizontalDragging) { return; }
       if (Date.now() - origin.at > FLICK_MAX_MS) { return; }
       if (e.pointerType !== 'touch') { return; }
       var touch = e;
@@ -2086,7 +2202,8 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       if (Math.abs(dx) < FLICK_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) { return; }
       /* 有浮层/弹窗/菜单时不开侧栏，避免"滑一下把面板顶掉"（与原生返回的浮层判据同口径）。 */
       if (document.querySelector('[role="dialog"],[data-shortcut-modal],[aria-modal="true"],[role="menu"],[role="listbox"]') !== null) { return; }
-      if (dx > 0) { openLeft(); } else { openRight(); }
+      /* 只保留左滑（从左向右）呼出左侧栏；不因拖动宽表格/内容误开右栏。 */
+      if (dx > 0) { openLeft(); }
     }, { capture: true, passive: true });
   })();
   tick();
@@ -2331,6 +2448,69 @@ const MARKET_WIDE_SHIM_JS: string = `(function () {
   /* 每次打开最多三次、每文档最多十二次；不记录正文、URL 或认证信息。 */
   diagTimer = setInterval(diagnose, 2000);
 })();`
+
+const CAMERA_SHIM_JS: string = `
+(function () {
+  if (globalThis.__DSHM_CAMERA_SHIM__) { return; }
+  globalThis.__DSHM_CAMERA_SHIM__ = true;
+  function findPlus() {
+    var buttons = document.querySelectorAll('button,[role=button]');
+    for (var i = 0; i < buttons.length; i++) {
+      var label = (buttons[i].getAttribute('aria-label') || '') + ' ' + (buttons[i].title || '');
+      if (label.indexOf('添加文件') >= 0 || label.indexOf('input.commands') >= 0 ||
+          label.indexOf('attach') >= 0 || label.indexOf('附件') >= 0) {
+        return buttons[i];
+      }
+    }
+    return null;
+  }
+  function makeButton() {
+    var btn = document.createElement('button');
+    btn.id = 'dshm-take-photo';
+    btn.type = 'button';
+    btn.title = '拍照';
+    btn.setAttribute('aria-label', '拍照');
+    btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+      + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+      + '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>'
+      + '<circle cx="12" cy="13" r="4"/></svg>';
+    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
+      + 'display:inline-flex;align-items:center;justify-content:center;'
+      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
+    btn.addEventListener('click', function () {
+      try {
+        var bridges = window.__DSHM_BRIDGES__;
+        if (bridges && typeof bridges.startCamera === 'function') { bridges.startCamera(); }
+        var input = document.querySelector('input[type=file]');
+        if (!input) {
+          input = document.createElement('input');
+          input.type = 'file';
+          input.style.display = 'none';
+          document.body.appendChild(input);
+        }
+        input.value = '';
+        input.click();
+      } catch (e) { /* 垫片失败不影响网页自身交互 */ }
+    });
+    return btn;
+  }
+  function ensureButtons() {
+    var plus = findPlus();
+    if (!plus || !plus.parentElement) { return; }
+    var host = plus.parentElement;
+    if (host.querySelector('#dshm-take-photo')) { return; }
+    host.insertBefore(makeButton(), plus.nextSibling);
+  }
+  function start() {
+    ensureButtons();
+    var observer = new MutationObserver(function () { ensureButtons(); });
+    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    setInterval(ensureButtons, 1500);
+  }
+  if (document.readyState !== 'loading') { start(); }
+  else { document.addEventListener('DOMContentLoaded', start); }
+})();
+`;
 
 const SETTINGS_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_SETTINGS__) { return; }
@@ -3306,6 +3486,60 @@ const ACTIVE_SESSION_REPORTER_JS: string = `(function () {
   });
 })();
 `;
+const OPEN_LAST_SESSION_SCRIPT: string = `(function () {
+  try {
+    var sid = '';
+    var title = '';
+    try {
+      var raw = localStorage.getItem('dshm-last-session');
+      if (raw) {
+        var p = JSON.parse(raw);
+        sid = String(p.sid || '');
+        title = String(p.title || '');
+      }
+    } catch (e) { /* 缓存不可读时回退首行 */ }
+    function visible(el) {
+      if (!el || el.getClientRects().length === 0) { return false; }
+      var cs = window.getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    }
+    function clickFirst() {
+      var rows = document.querySelectorAll('[data-row-key^="session:"]');
+      for (var i = 0; i < rows.length; i++) {
+        if (!visible(rows[i])) { continue; }
+        var key = String(rows[i].getAttribute('data-row-key') || '');
+        var label = (rows[i].getAttribute('aria-label') || rows[i].textContent || '').trim();
+        if ((sid && key.indexOf(sid) >= 0) || (title && label.indexOf(title) >= 0)) {
+          rows[i].click();
+          return 'clicked-stored';
+        }
+      }
+      for (var j = 0; j < rows.length; j++) {
+        if (visible(rows[j])) { rows[j].click(); return 'clicked-first'; }
+      }
+      return '';
+    }
+    var hit = clickFirst();
+    if (hit) { return hit; }
+    var sb = globalThis.__DSHM_SIDEBAR__;
+    if (sb && typeof sb.toggle === 'function' && typeof sb.state === 'function' && sb.state() !== 'expanded') {
+      sb.toggle();
+      setTimeout(function () {
+        try {
+          var rows = document.querySelectorAll('[data-row-key^="session:"]');
+          for (var k = 0; k < rows.length; k++) {
+            if (visible(rows[k])) { rows[k].click(); return; }
+          }
+        } catch (e2) { /* ignore */ }
+      }, 350);
+      return 'opening-drawer';
+    }
+    return 'no-session';
+  } catch (e) {
+    return 'error:' + (e && e.message ? e.message : String(e));
+  }
+})()`;
+
 const NEW_SESSION_SCRIPT: string = `(function () {
   try {
     var labels = ['新建会话', 'New session', '新規セッション', 'Nueva sesión', 'Nouvelle séance', 'Neue Sitzung', 'Новая сессия', 'Nova sessão'];
@@ -3811,7 +4045,28 @@ const BACK_SHIM_JS: string = `(function () {
    * 侧栏左右滑只保留 SIDEBAR_SHIM_JS 里的 __DSHM_FLICK__ 一路（与 entry 完全同源；
    * 单指快滑、有编辑区/浮层判据）。原先这里另有一份原生侧滑桥 + ArkTS onTouch
    * 第二套，快速滑动会两路各触发一次；2026-12-17 已删除，避免双触发。
+   * 手机 web 区侧栏手势（2026-12-20 收敛）：只保留从左向右滑呼出左侧边栏；
+   * 右滑不再打开右侧栏（右侧栏由顶部按钮打开），并放行表格/代码块/横向滚动内容。
    */
+  globalThis.__DSHM_SWIPE__ = function (dir) {
+    var guard = globalThis.__DSHM_HORIZONTAL_GUARD__;
+    if (guard !== undefined && guard !== null && typeof guard.blocked === 'function' && guard.blocked()) {
+      return 'content-skip';
+    }
+    if (topOverlay() !== null) { return 'overlay-skip'; }
+    /* 只保留左侧栏手势；右侧栏由顶部按钮打开，避免拖动宽表格时误触右栏。 */
+    if (dir < 0) {
+      var sb = globalThis.__DSHM_SIDEBAR__;
+      if (sb !== undefined && sb !== null && typeof sb.state === 'function' && sb.state() === 'expanded') { return 'left-open'; }
+      if (sb !== undefined && sb !== null && typeof sb.toggle === 'function') {
+        sb.toggle();
+        log('swipe: open left');
+        return 'left';
+      }
+      return 'left-none';
+    }
+    return 'noop';
+  };
   globalThis.__DSHM_BACK__ = {
     consume: consume,
     /* 验收读数：这一拍"返回"会消费掉什么（只读，不产生副作用）。 */
@@ -4596,6 +4851,11 @@ struct WebApp {
    * 与窗口外观（第 11 轮 N3）；ready 后真正外观仍由 THEME_SHIM 上报。
    */
   @StorageProp('dshConfigTick') @Watch('onSystemConfigChanged') private configTick: number = 0;
+  /** 移动端界面风格：harmony = 鸿蒙原生界面；dsh = 官方 DSH Web 界面 */
+  @StorageProp(KEY_UI_STYLE) @Watch('onUiStyleChanged') uiStyle: string = 'dsh';
+  @StorageProp(KEY_UI_STYLE_NOTICE) @Watch('onUiStyleNoticeChanged') uiStyleNotice: string = '';
+  @State styleSheetOpen: boolean = false;
+  private webSyncedHostId: string = '';
   @State @Watch('onPhaseChanged') phase: WebPhase = WebPhase.BOOTING;
   /** 启动页是否用深色：按系统当前深浅色，在 aboutToAppear 里定（web 主题上报前）。 */
   @State splashDark: boolean = false;
@@ -4640,6 +4900,8 @@ struct WebApp {
   private pendingScanMode: number = -1;
   /** 第 12 轮：预埋时刻；超过 3s 未触发 onShowFileSelector 视为过期，避免残留模式污染后续普通文件选择 */
   private pendingScanAt: number = 0;
+  /** 系统相机拍照（F3）：待拦截的 file selector 请求。 */
+  private pendingCameraRequest: boolean = false;
   // ── 启动加载页品牌动效 ────────────────────────────────────────────────
   // 两个属性分工与 PC / 平板壳一致（docs/320）：brandOpacity 负责淡入、
   // brandBreath 负责常驻呼吸缩放。手机壳原先只有呼吸、没有淡入 —— 换标后两端
@@ -4986,7 +5248,60 @@ struct WebApp {
   private webThemeReported: boolean = false;
 
   private controller: webview.WebviewController = new webview.WebviewController();
-  /* 侧栏左右滑只在网页垫片 __DSHM_FLICK__ 里做（与 entry 同源）；原生 onTouch 仅保留触感收尾。 */
+  /*
+   * 手机 web 区左右滑（2026-12-09）：左滑开左侧栏、右滑开右侧栏。
+   * 仅在 Web 组件 onTouch 里跟踪；阈值 72vp 且横向占优 1.6 倍才触发，
+   * 避免与页面内横向滚动/长按选择抢手势。动作交给 web 垫片 __DSHM_SWIPE__。
+   */
+  private swipeStartX: number = 0;
+  private swipeStartY: number = 0;
+  private swipeFired: boolean = false;
+  /** Web 垫片同步回传：当前触点落在表格/横向滚动容器/输入控件内，不抢侧栏手势 */
+  private horizontalGestureBlocked: boolean = false;
+
+  /**
+   * 手机 web 区侧栏手势：只保留「从左向右滑呼出左侧栏」，移除右滑开右栏；
+   * 表格 / 代码块 / 横向滚动容器内拖动时由 Web 垫片桥同步设置 blocked，直接放行给内容滚动。
+   */
+  private handleWebSwipeTouch(event: TouchEvent): void {
+    if (event.touches.length === 0) {
+      return;
+    }
+    const touch: TouchObject = event.touches[0];
+    if (event.type === TouchType.Down) {
+      this.swipeStartX = touch.x;
+      this.swipeStartY = touch.y;
+      this.swipeFired = false;
+      return;
+    }
+    if (event.type === TouchType.Move && !this.swipeFired) {
+      if (this.horizontalGestureBlocked) {
+        return;
+      }
+      const dx: number = touch.x - this.swipeStartX;
+      const dy: number = touch.y - this.swipeStartY;
+      const adx: number = Math.abs(dx);
+      const ady: number = Math.abs(dy);
+      if (dx > 0 && adx >= 72 && adx > ady * 1.6) {
+        this.swipeFired = true;
+        this.runSwipeShim(-1);
+      }
+    }
+  }
+
+  private runSwipeShim(dir: number): void {
+    try {
+      const script: string = '(function(){var s=globalThis.__DSHM_SWIPE__;return s?String(s(' + dir + ')):\'no-shim\';})();';
+      this.controller.runJavaScript(script, (err: BusinessError, result: string) => {
+        try {
+          hilog.info(DOMAIN, TAG, 'web swipe dir=%{public}d -> %{public}s', dir,
+            err !== undefined && err !== null ? err.message : String(result));
+        } catch (e) { /* 日志失败不影响手势 */ }
+      });
+    } catch (e) {
+      // controller 未挂载（BOOTING/ERROR 期）：与既有 runJavaScript 同一纪律，忽略
+    }
+  }
   /** `.onConsole` 实际被触发的次数（与落盘行数分开记，用于区分"回调没来"和"落盘失败"） */
   private consoleCbCount: number = 0;
   /** 目录选择桥：见类头注释。构造即建（无副作用），getter 惰性取宿主上下文 */
@@ -5338,7 +5653,16 @@ struct WebApp {
    */
   private bridges: Record<string, Function> = {
     'startPick': (id: string): string => this.dirPickerBridge.startPick(id),
+        'startCamera': (): string => {
+          this.pendingCameraRequest = true;
+          hilog.info(DOMAIN, TAG, '网页垫片请求系统相机');
+          return 'ok';
+        },
     'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
+    'setHorizontalGesture': (blocked: string): string => {
+      this.horizontalGestureBlocked = blocked === '1';
+      return 'ok';
+    },
             // 网页垫片「扫描文档/提取表格」入口：只打标，input.click 在网页侧同步发起
             'startScan': (mode: number): string => {
               this.pendingScanMode = mode;
@@ -5384,8 +5708,12 @@ struct WebApp {
     /* 设置横置 / 登录引导共用的“当前只有一块可用屏”判据。 */
     ,'platformSingleScreen': (): boolean => this.phone || isFoldableSingleScreen()
     ,'requestSystemBack': (): void => this.requestWebRootBack()
+    /* 直达云备份界面（鸿蒙特性设置 → 云同步）：打开原生云备份面板。 */
+    ,'openCloudSync': (): string => this.openCloudSyncPanel()
+    /* 直达系统「云空间 → 云同步」列表（DSHM 开关所在页）。 */
+    ,'openCloudBackupSettings': (): void => this.openCloudBackupPanel()
     /*
-     * 云同步状态读数（docs/320）：「设置 → 云同步」分区每秒读一次。
+     * 云同步状态读数（docs/320）：鸿蒙特性设置 → 云同步 每秒读一次。
      * 拼 JSON 的口径在 platform 的 `encodeCloudState()` —— 与 PC / 平板壳**逐字同一份**。
      */
     ,'cloudSyncState': (): string => this.cloudSyncStateJson()
@@ -5406,6 +5734,11 @@ struct WebApp {
     ,'platformBackgroundTransfer': (action: string): string => this.backgroundTransfer(action)
     ,'platformNetworkType': (): string => this.networkType
     ,'openProjectAbout': (): void => { this.aboutOpen = true; }
+    /* 移动端界面风格与当前主机同步（原生移动壳 ↔ Web 壳）。 */
+    ,'openUiStyleSwitch': (): void => { this.styleSheetOpen = true; }
+    ,'platformActiveHost': (): string => AppStorage.get<string>(KEY_ACTIVE_HOST_ID) ?? ''
+    ,'platformActiveHostName': (): string => AppStorage.get<string>(KEY_ACTIVE_HOST_NAME) ?? ''
+    ,'platformSetActiveHost': (id: string, name: string): void => this.onWebActiveHost(id, name)
   };
 
   /**
@@ -5418,20 +5751,65 @@ struct WebApp {
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       SyncRoot.attach(ctx === undefined || ctx === null ? '' : ctx.filesDir);
-      if (ctx !== undefined && ctx !== null) { SyncEngine.attachAccount(ctx); }
+      if (ctx !== undefined && ctx !== null) {
+        SyncEngine.attachAccount(ctx);
+        SyncEngine.attachHostOrigin(hostOriginOf(this.launchUrl));
+      }
     } catch (e) {
       /* 读不到就留空：分区会显示"尚未统计"，不伪造数字 */
     }
   }
 
   /** 同步状态 JSON（桥 `cloudSyncState`）。 */
-  private cloudSyncStateJson(): string {
-    /* 第 11 轮 N8：禁用提示随系统语言；资源取不到时退回既有中文常量（保持禁用语义） */
-    const msg: string = this.textRes($r('app.string.desktop_webapp_cloud_disabled'));
-    if (msg.length === 0) {
-      return '{"ready":false,"disabled":true,"message":"云同步功能开发中，后续开放"}';
+  private openCloudSyncPanel(): string {
+    try {
+      this.attachSyncRoot();
+      this.cloudSyncOpen = true;
+      return 'ok';
+    } catch (e) {
+      return `fail:${e}`;
     }
-    return JSON.stringify({ ready: false, disabled: true, message: msg });
+  }
+  private openCloudBackupPanel(): void {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      if (ctx === undefined || ctx === null) {
+        this.showCloudBackupFallback();
+        return;
+      }
+      openCloudBackupSettings(ctx).then((ok: boolean): void => {
+        if (!ok) {
+          this.showCloudBackupFallback();
+        }
+      }).catch((): void => {
+        this.showCloudBackupFallback();
+      });
+    } catch (e) {
+      this.showCloudBackupFallback();
+    }
+  }
+
+  private showCloudBackupFallback(): void {
+    try {
+      this.getUIContext().showAlertDialog({
+        title: '开启云备份',
+        message: '请前往：设置 → 华为账号 → 云空间 → 云同步 → 打开 DSHM 开关。',
+        confirm: {
+          value: '知道了',
+          action: (): void => {
+          }
+        }
+      });
+    } catch (e) {
+      /* 没有 UI 上下文：静默忽略 */
+    }
+  }
+
+  private cloudSyncStateJson(): string {
+    this.attachSyncRoot();
+    /* 清单统计（会话/附件/技能/插件）由同步表聚合，缓存在 SyncEngine；这里顺手刷一次 */
+    this.refreshCloudStats();
+    return encodeCloudState();
   }
 
   /**
@@ -5445,11 +5823,54 @@ struct WebApp {
    * @returns `{"ok":…,"message":"…"}`
    */
   private cloudSyncAction(action: string): string {
-    const msg: string = this.textRes($r('app.string.desktop_webapp_cloud_disabled'));
-    if (msg.length === 0) {
-      return JSON.stringify({ ok: false, code: 'disabled', message: '云同步功能开发中，后续开放' });
+    try {
+      this.attachSyncRoot();
+      const st: SyncEngineState = SyncEngine.state();
+      const decision: CloudActionDecision = decideCloudAction(action,
+        { signedIn: st.signedIn, enabled: st.enabled, running: SyncEngine.isRunning() });
+      if (!decision.ok) {
+        return encodeCloudActionReply(decision);
+      }
+      switch (action) {
+        case CLOUD_ACTION_LOGIN:
+          /*
+           * 【2026-10-31 修复（docs/323）】**就地静默登录，不打开任何面板**。
+           *
+           * 旧实现在这里置 `cloudSyncOpen = true`，于是点一下登录就整屏盖上
+           * `CloudSyncSettings`（800×min(800,vh-48) + 遮罩），再在面板里静默登录 ——
+           * 用户看到的仍是"跳了个二级菜单"，正是他明确要求去掉的割裂（docs/322 §7）。
+           * 静默授权本来就**不需要界面**：直接调、成功后由状态回流驱动分区刷新。
+           */
+          this.confirmCloudLogin();
+          break;
+        case 'cancel':
+          SyncEngine.cancelCurrent();
+          break;
+        case CLOUD_ACTION_SIGNOUT:
+          SyncEngine.signOut();
+          this.cloudSyncAutoLogin = false;
+          break;
+        case CLOUD_ACTION_ENABLE:
+        case CLOUD_ACTION_DISABLE:
+          this.applyCloudEnabled(action === CLOUD_ACTION_ENABLE);
+          break;
+        case CLOUD_ACTION_UPLOAD:
+        case CLOUD_ACTION_PULL:
+          this.runCloudTask(action);
+          break;
+        case CLOUD_ACTION_RESTORE:
+          /* 逐项勾选在原生面板里做（官方分区没有多选控件） */
+          this.cloudSyncAutoLogin = false;
+          this.cloudSyncOpen = true;
+          break;
+        default:
+          break;
+      }
+      return encodeCloudActionReply(decision);
+    } catch (e) {
+      const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
+      return JSON.stringify({ ok: false, message: '执行失败：' + msg });
     }
-    return JSON.stringify({ ok: false, code: 'disabled', message: msg });
   }
 
   /** 原生朗读入口（2026-11-15）：Web 侧已剥掉 Markdown，ArkTS 只做合成/播放。 */
@@ -5576,6 +5997,228 @@ struct WebApp {
       this.getUIContext().getPromptAction().showToast({ message: message, duration: 2500 });
     } catch (e) {
       /* 没有 UI 上下文：状态里仍有原因 */
+    }
+  }
+
+  // ── 移动端界面风格切换 / 当前主机同步 ──────────────────────────────
+
+  private persistUiStyle(style: string): void {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const prefs: LocalPrefs = new LocalPrefs();
+      const value: UiStyle = style === 'harmony' ? UiStyle.HARMONY : UiStyle.DSH;
+      prefs.attach(ctx).then(() => prefs.saveUiStyle(value)).catch((_err: Object) => {});
+    } catch (e) {
+      /* 偏好落盘失败不阻塞本次热切换 */
+    }
+  }
+
+  private persistActiveHost(id: string, name: string): void {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const prefs: LocalPrefs = new LocalPrefs();
+      prefs.attach(ctx).then(() => prefs.saveActiveHost(id, name)).catch((_err: Object) => {});
+    } catch (e) {
+      /* 忽略 */
+    }
+  }
+
+  private applyUiStyle(style: string): void {
+    this.styleSheetOpen = false;
+    const next: string = style === 'harmony' ? 'harmony' : 'dsh';
+    if (next === this.uiStyle) {
+      return;
+    }
+    this.persistUiStyle(next);
+    AppStorage.setOrCreate<string>(KEY_UI_STYLE, next);
+    this.toast(next === 'harmony' ? '已切换到鸿蒙原生界面' : '已切换到官方 DSH 界面');
+  }
+
+  private onUiStyleChanged(): void {
+    if (this.uiStyle === 'harmony') {
+      this.styleSheetOpen = false;
+      this.applyNativeLightChrome();
+      // 鸿蒙原生界面不保留主 ArkWeb：卸载 Web 组件并清理启动/重试状态，
+      // 避免隐藏 WebView 继续占用 render 进程（系统里出现第二个 DSHM 进程）。
+      this.releaseWebViewForNative();
+      return;
+    }
+    this.prepareWebViewForDsh();
+    this.restoreWebChrome();
+    if (!this.webReady) {
+      return;
+    }
+    const id: string = AppStorage.get<string>(KEY_ACTIVE_HOST_ID) ?? '';
+    if (id !== this.webSyncedHostId) {
+      this.syncWebActiveHost();
+    }
+  }
+
+  /** 原生界面接管期间释放 Web 启动状态；build() 会把主 Web 组件整体卸载。 */
+  private releaseWebViewForNative(): void {
+    this.startupWebPrepared = false;
+    this.startupControllerAttached = false;
+    this.preparedLaunchUrl = '';
+    this.webReady = false;
+    this.everReady = false;
+    this.clearAutoRetry();
+    this.clearPostLoadSettle();
+    this.stopLoadTicker();
+  }
+
+  /** 切回官方 DSH Web 界面：重建 Web 组件并从当前 launchUrl 完整加载。 */
+  private prepareWebViewForDsh(): void {
+    // 原 controller 绑定的是已卸载的 Web 组件；重建 Web 时必须换新实例再挂载。
+    this.controller = new webview.WebviewController();
+    this.startupWebPrepared = false;
+    this.startupControllerAttached = false;
+    this.preparedLaunchUrl = '';
+    this.webReady = false;
+    this.everReady = false;
+    this.clearAutoRetry();
+    this.clearPostLoadSettle();
+    if (this.launchUrl.length > 0) {
+      this.loadFailed = false;
+      this.errorText = '';
+      this.enterLoading();
+    }
+  }
+
+  /** 鸿蒙原生界面首期固定明亮主题：状态栏/窗口底色同步为浅色壳 */
+  private applyNativeLightChrome(): void {
+    const dark: boolean = AppStorage.get<boolean>(KEY_NATIVE_DARK) === true;
+    const bg: string = dark ? '#000000' : '#F4F7FB';
+    this.windowBg = bg;
+    AppStorage.setOrCreate<string>(KEY_APPEARANCE_MODE, dark ? 'dark' : 'light');
+    const win: window.Window | undefined = this.decorWin;
+    if (win === undefined) {
+      return;
+    }
+    try {
+      win.setWindowBackgroundColor(bg);
+      win.setWindowSystemBarProperties({
+        statusBarColor: SYSTEM_BAR_HANDOFF_BG,
+        statusBarContentColor: dark ? '#FFFFFFFF' : '#FF111827',
+        isStatusBarLightIcon: dark
+      }).catch((_err: BusinessError): void => {});
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '原生状态栏设置失败（忽略）');
+    }
+  }
+
+  private restoreWebChrome(): void {
+    const mode: string = this.themeMode.length > 0 ? this.themeMode : this.systemAppearance();
+    this.systemBarApplied = '';
+    this.applySystemBarTheme(mode);
+  }
+
+  private onUiStyleNoticeChanged(): void {
+    this.showUiStyleNotice();
+  }
+
+  private showUiStyleNotice(): void {
+    if (this.uiStyleNotice !== '1') {
+      return;
+    }
+    AppStorage.setOrCreate<string>(KEY_UI_STYLE_NOTICE, '');
+    this.toast('已保留官方 DSH 界面，可在左下角账号菜单「界面风格」切换为鸿蒙原生界面');
+  }
+
+  private onWebActiveHost(id: string, name: string): void {
+    // 原生界面激活时由原生壳拥有主机选择；隐藏的 WebView 轮询不得把主机覆盖回去
+    if (this.uiStyle === 'harmony') {
+      return;
+    }
+    AppStorage.setOrCreate<string>(KEY_ACTIVE_HOST_ID, id);
+    AppStorage.setOrCreate<string>(KEY_ACTIVE_HOST_NAME, name);
+    this.webSyncedHostId = id;
+    this.persistActiveHost(id, name);
+  }
+
+  /** 原生壳切换了主机后回到 Web 壳：写 sessionStorage 并整页重载，复用既有主机垫片 */
+  private syncWebActiveHost(): void {
+    const id: string = AppStorage.get<string>(KEY_ACTIVE_HOST_ID) ?? '';
+    const name: string = AppStorage.get<string>(KEY_ACTIVE_HOST_NAME) ?? '';
+    this.webSyncedHostId = id;
+    const idJson: string = JSON.stringify(id);
+    const nameJson: string = JSON.stringify(name);
+    const js: string = `(function(){try{if(${idJson}.length>0){sessionStorage.setItem('dshm.activeHostId',${idJson});sessionStorage.setItem('dshm.activeHostName',${nameJson});}else{sessionStorage.removeItem('dshm.activeHostId');sessionStorage.removeItem('dshm.activeHostName');}location.reload();}catch(e){}})();`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) {
+          hilog.warn(DOMAIN, TAG, '同步 Web 主机失败');
+        }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '同步 Web 主机异常');
+    }
+  }
+
+  @Builder
+  UiStyleSheet() {
+    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Column({ space: 14 }) {
+        Text('界面风格')
+          .fontSize(Fs.TITLE_M)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('sys.color.font_primary'))
+        Text('两套界面共用同一 Host 连接与数据，切换不重启核心、不丢失当前会话。')
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+        Column({ space: 10 }) {
+          Column({ space: 4 }) {
+            Row() {
+              Text('鸿蒙原生')
+                .fontSize(Fs.BODY)
+                .fontWeight(600)
+                .fontColor($r('sys.color.font_primary'))
+                .layoutWeight(1)
+              Text(this.uiStyle === 'harmony' ? '✓ 当前' : '切换')
+                .fontSize(Fs.CAPTION)
+                .fontColor(this.uiStyle === 'harmony' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+            }
+            .width('100%')
+            Text('ArkUI 原生界面，适合手机高频使用')
+              .fontSize(Fs.CAPTION)
+              .fontColor($r('sys.color.font_secondary'))
+              .width('100%')
+          }
+          .width('100%')
+          .padding(12)
+          .borderRadius(12)
+          .backgroundColor($r('sys.color.background_secondary'))
+          .border({ width: 1, color: this.uiStyle === 'harmony' ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
+          .onClick(() => { this.applyUiStyle('harmony'); })
+
+          Column({ space: 4 }) {
+            Row() {
+              Text('官方 DSH 网页')
+                .fontSize(Fs.BODY)
+                .fontWeight(600)
+                .fontColor($r('sys.color.font_primary'))
+                .layoutWeight(1)
+              Text(this.uiStyle === 'dsh' ? '✓ 当前' : '切换')
+                .fontSize(Fs.CAPTION)
+                .fontColor(this.uiStyle === 'dsh' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+            }
+            .width('100%')
+            Text('保留完整官方 Web UI，适合熟悉桌面端的操作')
+              .fontSize(Fs.CAPTION)
+              .fontColor($r('sys.color.font_secondary'))
+              .width('100%')
+          }
+          .width('100%')
+          .padding(12)
+          .borderRadius(12)
+          .backgroundColor($r('sys.color.background_secondary'))
+          .border({ width: 1, color: this.uiStyle === 'dsh' ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
+          .onClick(() => { this.applyUiStyle('dsh'); })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(20)
+      .alignItems(HorizontalAlign.Start)
     }
   }
 
@@ -6246,6 +6889,8 @@ struct WebApp {
     { script: BRIDGE_CONTRACT_JS, scriptRules: ['*'] },
     /* 插件能力兼容层（2026-12-09）：紧随契约层，插件侧读 __DSHM_COMPAT__ 判能力与降级。 */
     { script: pluginCompatScript(), scriptRules: ['*'] },
+    /* 主机切换传输垫片：必须早于 DSH connection 插件读取 __DSH_TRANSPORT__。 */
+    { script: HOST_TRANSPORT_SHIM_JS, scriptRules: ['*'] },
     /* 应用接续：当前会话上报（见 ACTIVE_SESSION_REPORTER_JS 头注）。 */
     { script: ACTIVE_SESSION_REPORTER_JS, scriptRules: ['*'] },
     { script: PICKER_SHIM_JS, scriptRules: ['*'] },
@@ -6254,6 +6899,7 @@ struct WebApp {
     { script: TOUCH_FEEDBACK_SHIM_JS, scriptRules: ['*'] },
     // 会话区「加号」扫描入口（2026-11-25）：在网页 DOM 里注入两个扫描按钮
     { script: SCAN_SHIM_JS, scriptRules: ['*'] },
+    { script: CAMERA_SHIM_JS, scriptRules: ['*'] },
     { script: THEME_SHIM_JS, scriptRules: ['*'] },
     { script: OPEN_LINK_SHIM_JS, scriptRules: ['*'] },
     { script: SIDEBAR_SHIM_JS, scriptRules: ['*'] },
@@ -6392,6 +7038,20 @@ struct WebApp {
     } catch (_) { this.windowProbeBeta = false; }
     this.startupPageActive = true;
     this.nativeCaptureDisposed = false;
+    this.showUiStyleNotice();
+    if (this.uiStyle === 'harmony') {
+      setTimeout((): void => {
+        if (this.uiStyle === 'harmony') {
+          this.applyNativeLightChrome();
+        }
+      }, 240);
+      setTimeout((): void => {
+        if (this.uiStyle === 'harmony') {
+          this.applyNativeLightChrome();
+        }
+      }, 1200);
+    }
+    this.webSyncedHostId = AppStorage.get<string>(KEY_ACTIVE_HOST_ID) ?? '';
     // 启动页首帧就要定深浅：web 主题还没上报，只能读系统 colorMode（见 systemAppearance）。
     this.splashDark = this.systemAppearance() === 'dark';
     /*
@@ -6400,7 +7060,13 @@ struct WebApp {
      * 于是深色系统下启动页 logo 可见期间状态栏仍是白条，直到 web 就绪才变深。
      * 首帧前先按系统深浅色初始化根容器底色，与启动页 `start_window_background` 同源。
      */
-    this.windowBg = windowChromeFor(this.systemAppearance()).bg;
+    if (this.uiStyle === 'harmony') {
+      const nativeDarkStart: boolean = AppStorage.get<boolean>(KEY_NATIVE_DARK) === true
+        || (AppStorage.get<string>(KEY_THEME_MODE) === 'system' && this.systemAppearance() === 'dark');
+      this.windowBg = nativeDarkStart ? '#000000' : '#F4F7FB';
+    } else {
+      this.windowBg = windowChromeFor(this.systemAppearance()).bg;
+    }
     /*
      * ArkWeb 网页下载落地（2026-11-15）：官方 Web 的「下载 Session 日志」是
      * `<a download>`，没有委托时任务停在 PENDING、文件不落地。安装一次全局委托，
@@ -6622,6 +7288,46 @@ struct WebApp {
    * 【为什么消费后要清掉】不清掉则此后每次回到前台都会重复执行一次
    * （"我只是切回来，它却突然开了个新会话"）。
    */
+  /** 最近会话快捷方式：Web UI 兜底点击最近/首个会话行（冷启动 AppStorage 尚未上报时）。 */
+  private runLastSessionAction(): void {
+    try {
+      this.controller.runJavaScript(OPEN_LAST_SESSION_SCRIPT,
+        (err: BusinessError, result: string) => {
+          if (err) {
+            hilog.warn(DOMAIN, TAG, '最近会话注入失败 err=%{public}s', err.message);
+            return;
+          }
+          hilog.info(DOMAIN, TAG, '最近会话注入结果=%{public}s', result);
+        });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '最近会话注入异常（controller 未挂载？）');
+    }
+  }
+
+  /** 任务状态快捷方式：读 task-state.json 并给出当前状态提示。 */
+  private showTaskStatus(): void {
+    let message: string = '当前无进行中任务';
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = ctx.filesDir + '/dsh/home/task-state.json';
+      if (fileIo.accessSync(path)) {
+        const rec = JSON.parse(fileIo.readTextSync(path)) as Record<string, Object>;
+        if (rec.active === true) {
+          const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
+          const turn: number = Number(rec.turn);
+          message = '任务执行中：' + title + (Number.isFinite(turn) && turn > 0 ? '（第 ' + turn + ' 轮）' : '');
+        } else if (String(rec.state ?? '') === 'error') {
+          message = '最近任务失败';
+        } else if (String(rec.state ?? '') === 'done') {
+          message = '最近任务已完成';
+        }
+      }
+    } catch (e) { /* 读不到就报空闲 */ }
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message, duration: 2500 });
+    } catch (e) { /* ignore */ }
+  }
+
   private applyLaunchAction(): void {
     const id: string = this.launchAction;
     // 真机判据（docs/172）：每次检查都留痕（空也打），用于区分"没被调用"与"读到空值"
@@ -6631,11 +7337,55 @@ struct WebApp {
       return;
     }
     AppStorage.setOrCreate<string>('dshLaunchAction', '');
+    if (id === 'open-last-session') {
+      if (this.uiStyle === 'harmony') {
+        AppStorage.setOrCreate<string>('dshNativeLaunchAction', id);
+        return;
+      }
+      const sid: string = AppStorage.get<string>('dshActiveSessionId') ?? '';
+      const title: string = AppStorage.get<string>('dshActiveSessionTitle') ?? '';
+      this.pendingOpenSessionId = sid;
+      this.pendingOpenSessionTitle = title;
+      if (sid.length > 0) {
+        this.dispatchWebAction('open-session');
+      } else {
+        this.dispatchWebAction('open-last-session');
+      }
+      return;
+    }
+    if (id === 'open-task-status') {
+      if (this.uiStyle === 'harmony') {
+        AppStorage.setOrCreate<string>('dshNativeLaunchAction', id);
+        return;
+      }
+      this.showTaskStatus();
+      return;
+    }
+    if (id === 'stop-task') {
+      const sid: string = AppStorage.get<string>('dshLaunchSessionId') ?? '';
+      const title: string = AppStorage.get<string>('dshLaunchTitle') ?? '';
+      AppStorage.setOrCreate<string>('dshLaunchSessionId', '');
+      AppStorage.setOrCreate<string>('dshLaunchTitle', '');
+      if (this.uiStyle === 'harmony') {
+        AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', sid);
+        AppStorage.setOrCreate<string>('dshNativeLaunchAction', id);
+        return;
+      }
+      this.pendingOpenSessionId = sid;
+      this.pendingOpenSessionTitle = title;
+      this.dispatchWebAction(id);
+      return;
+    }
     if (id === 'open-session') {
       const sid: string = AppStorage.get<string>('dshLaunchSessionId') ?? '';
       const title: string = AppStorage.get<string>('dshLaunchTitle') ?? '';
       AppStorage.setOrCreate<string>('dshLaunchSessionId', '');
       AppStorage.setOrCreate<string>('dshLaunchTitle', '');
+      if (this.uiStyle === 'harmony') {
+        AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', sid);
+        AppStorage.setOrCreate<string>('dshNativeLaunchAction', id);
+        return;
+      }
       this.pendingOpenSessionId = sid;
       this.pendingOpenSessionTitle = title;
       this.dispatchWebAction(id);
@@ -6643,6 +7393,10 @@ struct WebApp {
     }
     if (id !== 'new-session') {
       hilog.warn(DOMAIN, TAG, 'DSHM-ACTION 忽略白名单外动作 id=%{public}s', id);
+      return;
+    }
+    if (this.uiStyle === 'harmony') {
+      AppStorage.setOrCreate<string>('dshNativeLaunchAction', id);
       return;
     }
     this.dispatchWebAction(id);
@@ -6657,6 +7411,14 @@ struct WebApp {
     }
     if (id === 'open-session') {
       this.runOpenSessionAction(this.pendingOpenSessionId, this.pendingOpenSessionTitle);
+      return;
+    }
+    if (id === 'open-last-session') {
+      this.runLastSessionAction();
+      return;
+    }
+    if (id === 'stop-task') {
+      this.runStopTaskAction(this.pendingOpenSessionTitle, this.pendingOpenSessionId);
       return;
     }
     this.runNewSessionAction();
@@ -6677,6 +7439,63 @@ struct WebApp {
         });
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'DSHM-ACTION 直达会话注入异常（controller 未挂载？）');
+    }
+  }
+
+  /** 通知动作按钮「停止任务」：先切到目标会话（若有），再点击官方 Web UI 的停止生成按钮。 */
+  private runStopTaskAction(title: string, sessionId: string): void {
+    const wantTitle: string = JSON.stringify(title);
+    const wantId: string = JSON.stringify(sessionId);
+    const script: string = `(function () {
+  try {
+    var wantTitle = ${wantTitle};
+    var wantId = ${wantId};
+    function visible(el) {
+      if (!el || el.getClientRects().length === 0) { return false; }
+      var cs = window.getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    }
+    function clickStop() {
+      var labels = ['停止生成', 'Stop generating'];
+      var btns = document.querySelectorAll('button[aria-label]');
+      for (var i = 0; i < btns.length; i++) {
+        var label = String(btns[i].getAttribute('aria-label') || '').trim();
+        if (labels.indexOf(label) >= 0) {
+          if (btns[i].disabled) { return 'already-stopped'; }
+          btns[i].click();
+          return 'clicked-stop';
+        }
+      }
+      return 'stop-not-found';
+    }
+    if (wantId.length > 0 || wantTitle.length > 0) {
+      var rows = document.querySelectorAll('[data-row-key]');
+      for (var j = 0; j < rows.length; j++) {
+        var key = String(rows[j].getAttribute('data-row-key') || '');
+        var label = (rows[j].getAttribute('aria-label') || rows[j].textContent || '').trim();
+        if (((wantId.length > 0 && key.indexOf(wantId) >= 0)
+          || (wantTitle.length > 0 && label.indexOf(wantTitle) >= 0)) && visible(rows[j])) {
+          rows[j].click();
+          setTimeout(clickStop, 700);
+          return 'clicked-session-then-stop';
+        }
+      }
+    }
+    return clickStop();
+  } catch (e) {
+    return 'error:' + (e && e.message ? e.message : String(e));
+  }
+})()`;
+    try {
+      this.controller.runJavaScript(script, (err: BusinessError, result: string) => {
+        if (err) {
+          hilog.warn(DOMAIN, TAG, '停止任务注入失败 err=%{public}s', err.message);
+          return;
+        }
+        hilog.info(DOMAIN, TAG, '停止任务注入结果=%{public}s', result);
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '停止任务注入异常（controller 未挂载？）');
     }
   }
 
@@ -7207,6 +8026,10 @@ struct WebApp {
 
   private onLaunchUrlChanged(): void {
     this.startFloatingBallService();
+    if (this.uiStyle === 'harmony') {
+      // 原生界面直接使用 launchUrl，不驱动 Web 阶段机，也不触碰 WebView。
+      return;
+    }
     if (this.launchUrl.length > 0) {
       this.enterLoading();
       this.loadPreparedHostPage();
@@ -7329,7 +8152,8 @@ struct WebApp {
 
   private preparePhoneWebAfterFrame(): void {
     const prepare = (): void => {
-      if (!this.startupPageActive || this.phase !== WebPhase.BOOTING || this.launchUrl.length > 0) {
+      if (this.uiStyle === 'harmony' || !this.startupPageActive ||
+        this.phase !== WebPhase.BOOTING || this.launchUrl.length > 0) {
         return;
       }
       this.startupDocumentScripts = this.localizedShimScripts(this.pickerShimScripts).map((item: ScriptItem): ScriptItem => {
@@ -7410,7 +8234,8 @@ struct WebApp {
 
   /** 预挂版导航：URL 与控制器都就位时直接 loadUrl，绕过 Web 组件冷建。 */
   private loadPreparedHostPage(): boolean {
-    if (!this.startupPageActive || !this.startupWebPrepared || !this.startupControllerAttached ||
+    if (this.uiStyle === 'harmony' || !this.startupPageActive || !this.startupWebPrepared ||
+      !this.startupControllerAttached ||
       this.launchUrl.length === 0 || this.launchUrl === this.preparedLaunchUrl) {
       return false;
     }
@@ -7777,6 +8602,12 @@ struct WebApp {
   }
 
   onBackPress(): boolean {
+    if (this.uiStyle === 'harmony') {
+      /* 鸿蒙原生界面接管返回：递增 tick，由 MobileShell 逐级关闭 详情/面板/最小化。 */
+      const tick: number = AppStorage.get<number>('dshBackTick') ?? 0;
+      AppStorage.setOrCreate<number>('dshBackTick', tick + 1);
+      return true;
+    }
     if (this.consumeNativeOverlayBack()) {
       return true;
     }
@@ -7811,6 +8642,9 @@ struct WebApp {
   }
 
   private onBackTickRequest(): void {
+    if (this.uiStyle === 'harmony') {
+      return;
+    }
     if (this.consumeNativeOverlayBack()) { return; }
     /* 第 14 轮 F10：BOOTING/LOADING/ERROR 期 Web 尚未就绪（__DSHM_BACK__ 缺席），返回=最小化而非被吃掉。 */
     if (this.phase !== undefined && String(this.phase) !== 'READY') {
@@ -8036,6 +8870,11 @@ struct WebApp {
       return;
     }
     this.pageBg = hex;
+    if (this.uiStyle === 'harmony') {
+      // 原生明亮界面激活时不采纳隐藏 Web 页的深色采样，保持浅色状态栏/窗口底色
+      this.applyNativeLightChrome();
+      return;
+    }
     this.pageBgMode = this.themeMode;
     this.windowBg = hex;
     /* 第 12 轮 P9：发布给 EntryAbility.reassertWindowChrome（系统配置变化/三键变化后不再被固定 chrome 色覆写）；
@@ -8102,6 +8941,13 @@ struct WebApp {
       AppStorage.setOrCreate<string>(KEY_APPEARANCE_MODE, '');
     }
     this.applyDecorButtonMode(mode);
+    if (this.uiStyle === 'harmony') {
+      // 原生界面首期固定明亮：Web 壳隐藏时仍会上报深色外观，这里只记录其外观供切回时恢复，
+      // 系统状态栏/窗口底色保持浅色壳，不能被隐藏 Web 的深色外观覆盖。
+      this.themeMode = mode;
+      this.applyNativeLightChrome();
+      return;
+    }
     if (this.systemBarApplied === mode) {
       return; // 幂等：同一个模式不重复设（web 侧已做过变化判断，这里是第二道闸）
     }
@@ -8775,6 +9621,29 @@ struct WebApp {
       hilog.warn(DOMAIN, TAG, '扫码回传异常');
     }
   }
+  /**
+   * 系统相机拍照入会话（F3）：cameraPicker 由系统相机 UI 完成，不声明 CAMERA 权限。
+   * 使用被拦截的 file selector 把沙箱图片 URI 回传网页，进入正常附件上传链路。
+   */
+  private async runTakePhoto(event: OnShowFileSelectorEvent): Promise<void> {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const file = await takePhoto(ctx);
+      if (file.outcome === PickOutcome.PICKED && file.uri.length > 0) {
+        hilog.info(DOMAIN, TAG, '拍照完成：回传沙箱 URI 进入附件链路');
+        event.result.handleFileList([file.uri]);
+      } else {
+        if (file.outcome !== PickOutcome.CANCELLED && file.reason.length > 0) {
+          hilog.warn(DOMAIN, TAG, '拍照未完成：%{public}s', file.reason);
+        }
+        event.result.handleFileList([]);
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '拍照处理异常');
+      try { event.result.handleFileList([]); } catch (_e) { /* ignore */ }
+    }
+  }
+
   private startScanQr(): string {
     this.runScanQr();
     return 'ok';
@@ -8819,8 +9688,11 @@ struct WebApp {
       /* R24-5：底层内容（Web / 启动页 / ERROR / 回退弹层）整体包一层，云同步浮层打开时
          统一禁用并移出读屏树；内部各组件 R23 的 workspaceBrowserOpen 隔离属性原样保留。 */
       Stack() {
-      // Web 放最底层：ERROR 时也不卸载（保持 controller 可用，重试走 refresh）
-      if (this.phase !== WebPhase.BOOTING || this.startupWebPrepared) {
+      // Web 放最底层：ERROR 时也不卸载（保持 controller 可用，重试走 refresh）。
+      // 鸿蒙原生界面不挂载主 ArkWeb（相当于本地遥控器，只与 Host 通信），
+      // 否则即使隐藏也会孵化 ArkWeb render 进程，出现第二个 DSHM 进程。
+      if (this.uiStyle !== 'harmony' &&
+        (this.phase !== WebPhase.BOOTING || this.startupWebPrepared)) {
         Web({
           // 【Web 预挂（2026-11-26，与 PC 壳对齐）】预挂后 src 冻结在 about:blank，
           // 之后一切导航都走已附着控制器的 loadUrl —— Web 组件不再因 src 变化重建。
@@ -8868,7 +9740,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession'],
+            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -8964,6 +9836,8 @@ struct WebApp {
              * 「新建会话」按钮属于侧栏常驻 DOM，页面加载完成即可点；SPA 内部路由不影响它。
              */
             this.webReady = true;
+            this.webSyncedHostId = AppStorage.get<string>(KEY_ACTIVE_HOST_ID) ?? '';
+            this.showUiStyleNotice();
             // 采样真实背景色（状态栏透明后露出的就是它）；样式可能稍晚稳定，400ms 再采一次（幂等）。
             this.samplePageBackground();
             setTimeout((): void => {
@@ -9016,6 +9890,12 @@ struct WebApp {
             }
             hilog.info(DOMAIN, TAG, 'onShowFileSelector 触发（会话区扫描 / input[type=file]）');
             this.dirPickerBridge.writeDiagMarkerPublic('diag-file-selector');
+            if (this.pendingCameraRequest) {
+              this.pendingCameraRequest = false;
+              hilog.info(DOMAIN, TAG, '拍照请求：启动系统相机');
+              this.runTakePhoto(event).catch((_e: Object): void => {});
+              return true;
+            }
             if (!canIUse('SystemCapability.AI.Component.DocScan')) {
               hilog.info(DOMAIN, TAG, '本机无 DocScan 能力，沿用系统文件选择器');
               this.pendingScanMode = -1;
@@ -9119,6 +9999,7 @@ struct WebApp {
           .enabled(!this.workspaceBrowserOpen)
           .focusable(!this.workspaceBrowserOpen)
           .accessibilityLevel(this.workspaceBrowserOpen ? 'no-hide-descendants' : 'auto')
+          .visibility(this.uiStyle === 'harmony' ? Visibility.Hidden : Visibility.Visible)
           /*
            * 【2026-12-07 用户反馈：composer 底边贴住小白条】安全区只挡"压进手势区"，
            * 输入框底栏视觉上仍贴边 ⇒ 手持档再留 WEB_BOTTOM_BREATH_VP 呼吸位，把 Web 内容框
@@ -9152,8 +10033,9 @@ struct WebApp {
       //     之后 enterLoading() → LOADING ⇒ **白屏窗口** ⇒ 200
       // 修法：把启动页挂在 `BOOTING || LOADING` 上 —— 它本来就该覆盖"还没就绪"的全程。
       // 顺带把首屏体验统一：用户从启动到可用只看到同一个品牌页，不再有白屏跳变。
-      if (this.phase === WebPhase.BOOTING
-        || (this.phase === WebPhase.LOADING && !this.everReady)) {
+      if (this.uiStyle !== 'harmony' &&
+        (this.phase === WebPhase.BOOTING
+        || (this.phase === WebPhase.LOADING && !this.everReady))) {
         Column() {
           /*
            * logo 与进度条同组、首帧直接可见。此前 logo 有 80ms 延迟 + 640ms
@@ -9222,7 +10104,7 @@ struct WebApp {
       }
 
       // 错误覆盖层（ERROR）：盖在 Web 之上，保留重试入口
-      if (this.phase === WebPhase.ERROR) {
+      if (this.uiStyle !== 'harmony' && this.phase === WebPhase.ERROR) {
         Column({ space: 14 }) {
           Text($r('app.string.desktop_web_error_connect_title'))
             .fontSize(Fs.TITLE_M)
@@ -9343,8 +10225,64 @@ struct WebApp {
           onDisappear: (): void => { this.aboutOpen = false; }
         })
 
+      /* 界面风格 Sheet（账号菜单 → 界面风格打开；手机端原生居中浮层）。 */
+      Column()
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .id('dshm-ui-style-anchor')
+        .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), {
+          preferType: SheetType.CENTER, width: 340, height: 360, showClose: true, dragBar: true,
+          systemMaterial: dialogMaterial(),
+          onDisappear: (): void => { this.styleSheetOpen = false; }
+        })
+
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
+
+      /*
+       * 移动端鸿蒙原生界面（2026-12-19）：像本地遥控器一样直接驱动 Host。
+       * 原生模式不挂载主 ArkWeb（卸载 Web 组件，不孵化 render 进程）；
+       * 切回官方 DSH 界面时再重建 Web 组件并重新加载 launchUrl。
+       * 原生壳常驻此处以保留会话/草稿/输入状态，仅用可见性切换。
+       */
+      Column() {
+        MobileShell({
+          active: this.uiStyle === 'harmony',
+          launchUrl: this.launchUrl,
+          hostBootError: this.hostBootError,
+          themeDark: this.themeMode === 'dark',
+          bottomInset: this.bottomInsetVp,
+          onSwitchStyle: (style: string): void => { this.applyUiStyle(style); },
+          onNeedLightChrome: (): void => { this.applyNativeLightChrome(); },
+          onOpenCloudSync: (): void => {
+            this.cloudSyncOpen = true;
+            this.cloudSyncAutoLogin = false;
+          }
+        })
+      }
+      .width('100%')
+      .height('100%')
+      .visibility(this.uiStyle === 'harmony' ? Visibility.Visible : Visibility.None)
+      .hitTestBehavior(this.uiStyle === 'harmony' ? HitTestMode.Default : HitTestMode.None)
+      .zIndex(50)
+
+      /* 云同步设置页（生产界面）：放在原生壳之上，原生/Web 两种界面都能打开 */
+      if (this.cloudSyncOpen) {
+        Column() {
+          CloudSyncSettings({
+            autoLogin: this.cloudSyncAutoLogin,
+            onClose: (): void => {
+              this.cloudSyncOpen = false;
+              this.cloudSyncAutoLogin = false;
+            }
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .zIndex(60)
+      }
 
       /*
        * 【沉浸光感（ohos.arkui.UIMaterial，API 26）最小试探结论 —— 2026-10-11，未采用】
@@ -9412,3 +10350,5 @@ struct WebApp {
       this.handheld ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : this.bottomSafeAreaEdges())
   }
 }
+
+

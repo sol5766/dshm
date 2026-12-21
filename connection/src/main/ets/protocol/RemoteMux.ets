@@ -118,6 +118,8 @@ const PROBE_FAIL_THRESHOLD: number = 3;
 
 export class RemoteMux {
   private baseUrl: string;
+  /** 站点根地址：WebSocket 握手的 Origin 必须是站点根，不能带路径前缀 */
+  private origin: string;
   private cookieProvider: () => string | undefined;
   /** 上游接口面（路径等事实由兼容面注入，不在本类硬编码） */
   private surface: ProtocolSurface;
@@ -155,10 +157,11 @@ export class RemoteMux {
   private probeFailCount: number = 0;
 
   constructor(baseUrl: string, cookieProvider: () => string | undefined,
-    surface: ProtocolSurface = FALLBACK_SURFACE) {
+    surface: ProtocolSurface = FALLBACK_SURFACE, origin?: string) {
     this.baseUrl = baseUrl;
     this.cookieProvider = cookieProvider;
     this.surface = surface;
+    this.origin = origin !== undefined && origin.length > 0 ? origin : originOfBaseUrl(baseUrl);
   }
 
   getState(): MuxState {
@@ -304,10 +307,13 @@ export class RemoteMux {
      *     http(s) 源，不是 `ws:`），让列表里至少有一项是语义正确的同源值。
      * 回归检查：`node tools/check-origin-fence.mjs`（本地无设备，含正/反控制组）。
      */
-    if (this.baseUrl.startsWith('wss://')) {
-      header['origin'] = `https://${this.baseUrl.substring('wss://'.length)}`;
-    } else if (this.baseUrl.startsWith('ws://')) {
-      header['origin'] = `http://${this.baseUrl.substring('ws://'.length)}`;
+    if (this.origin.startsWith('wss://')) {
+      header['origin'] = `https://${this.origin.substring('wss://'.length)}`;
+    } else if (this.origin.startsWith('ws://')) {
+      header['origin'] = `http://${this.origin.substring('ws://'.length)}`;
+    } else if (this.origin.startsWith('http://') || this.origin.startsWith('https://')) {
+      /* Connection 传入的是站点根 http(s)://origin（可能带路径前缀的 baseUrl 被剥掉了） */
+      header['origin'] = this.origin;
     }
     /**
      * 连接选项：**刻意不设客户端心跳**。
@@ -733,7 +739,16 @@ export class RemoteMux {
     this.onSocketClosed('client closed');
     if (socket !== undefined) {
       try {
-        await socket.close();
+        // 部分平台在失效 socket 上 close() 可能一直不 resolve；限时等待，绝不阻塞主机切换
+        const closing: Promise<void> = socket.close().then(
+          (_closed: boolean | void): void => {},
+          (_error: BusinessError): void => {});
+        await Promise.race([
+          closing,
+          new Promise<void>((resolve: () => void): void => {
+            setTimeout((): void => resolve(), 1200);
+          })
+        ]);
       } catch (error) {
         // 忽略关闭异常
       }
@@ -749,4 +764,13 @@ function randomId(): string {
     out += hex.charAt(Math.floor(Math.random() * 16));
   }
   return `${out.substring(0, 8)}-${out.substring(8, 12)}-${out.substring(12, 16)}-${out.substring(16, 20)}-${out.substring(20)}`;
+}
+
+/** 从基址提取站点根（协议 + authority），用于 Origin 头；无法解析时原样返回 */
+function originOfBaseUrl(baseUrl: string): string {
+  const match: RegExpMatchArray | null = baseUrl.match(/^(wss?|https?):\/\/([^/]+)/i);
+  if (match === null) {
+    return baseUrl;
+  }
+  return `${match[1].toLowerCase()}://${match[2]}`;
 }

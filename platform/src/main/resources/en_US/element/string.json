@@ -33,6 +33,10 @@
       "value": "Step %1$d"
     },
     {
+      "name": "platform_card_turn",
+      "value": "Round %1$d"
+    },
+    {
       "name": "platform_card_balance",
       "value": "Balance %1$s"
     },

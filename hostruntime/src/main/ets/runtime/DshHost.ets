@@ -251,7 +251,8 @@ export class DshHost {
       note: probe.note,
       // Node 版本以原生模块的读数为准：那是"被链接进来的运行时"本身，
       // 而文件里的 process.version 是同一个进程的自述，两者一致时无差别，冲突时前者更硬。
-      nodeVersion: probe.nodeVersion.length > 0 ? probe.nodeVersion : raw.nodeVersion,
+      // 实际加载的运行时以宿主进程自述为准（probe 是头文件常量，只作可用性判据）
+      nodeVersion: raw.nodeVersion.length > 0 ? raw.nodeVersion : probe.nodeVersion,
       platform: probe.platform.length > 0 ? probe.platform : raw.platform,
       zstd: probe.zstd === null ? raw.zstd : probe.zstd,
       jitless: probe.jitless === null ? raw.jitless : probe.jitless,
@@ -464,19 +465,47 @@ export class DshHost {
     this.transient = HostState.STARTING;
     this.lastFailureNote = '';
     this.clearStaleStopRequest();
+    let startedHandle: HostHandle | null = null;
     try {
       const handle: HostHandle = await this.port.start(
         this.store.coreDir(launchVersion), this.store.homeDir(), this.profile, this.portOverride);
+      startedHandle = handle;
       this.handle = handle;
       this.finishBundledUpgrade();
       this.transient = null;
       return { ok: true, note: $r('app.string.host_core_started', launchVersion), handle: handle };
     } catch (e) {
       const err = e as Error;
-      const note: ResourceStr = $r('app.string.host_core_start_failed', err.message);
+      const failureMessage: string = err.message;
+      const note: ResourceStr = $r('app.string.host_core_start_failed', failureMessage);
+      /* finishBundledUpgrade 抛错时宿主进程已经起来：先停掉，别留一个"在跑但 handle=null"的孤儿。 */
+      if (startedHandle !== null) {
+        try { await this.port.stop(); } catch (stopErr) { /* 停止失败不掩盖原错误 */ }
+      }
       this.handle = null;
       this.transient = null;
       this.lastFailureNote = note;
+      /* 【自动回滚】切换/升级后新版本起不来：若上一版本还在且可用，写回状态并起回旧版。 */
+      const afterState: CoreState = this.store.readState();
+      const installedAfter: string[] = this.store.listInstalled();
+      if (this.bundledUpgrade.length === 0 && afterState.previous.length > 0
+        && afterState.previous !== launchVersion && installedAfter.includes(afterState.previous)) {
+        const rolled: ActivationDecision = this.store.rollback();
+        if (rolled.action !== ActivationAction.REFUSE) {
+          try {
+            const backHandle: HostHandle = await this.port.start(
+              this.store.coreDir(rolled.next.current), this.store.homeDir(), this.profile, this.portOverride);
+            this.handle = backHandle;
+            this.transient = null;
+            return { ok: true, note: `启动失败：${failureMessage}；已自动回滚到 ${rolled.next.current}`, handle: backHandle };
+          } catch (rollbackErr) {
+            this.handle = null;
+            this.transient = null;
+            this.lastFailureNote = `启动失败：${failureMessage}；自动回滚到 ${rolled.next.current} 也失败：${(rollbackErr as Error).message}`;
+            return { ok: false, note: this.lastFailureNote, handle: null };
+          }
+        }
+      }
       return { ok: false, note: note, handle: null };
     }
   }

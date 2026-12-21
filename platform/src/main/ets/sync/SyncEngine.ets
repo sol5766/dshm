@@ -22,20 +22,28 @@ import { common } from '@kit.AbilityKit';
 import { bindStringsContext, t, tf } from '../system/Strings';
 import { SyncTask } from './SyncTask';
 import { fileIo as fs } from '@kit.CoreFileKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { buildManifest, SyncManifest } from '../system/SessionSyncScope';
 import { maskUnionId, silentSignIn, SilentSignInKind, SilentSignInResult } from '../system/HuaweiCloud';
 import { preferences } from '@kit.ArkData';
-import { initialProgress, TaskProgress } from './SyncModel';
-import { mergePlans, planAttachments, planSessions, planSkills, PlanResult, workspaceIdOf } from './SyncPlanner';
-import { runUpload, UploadReport, sha256OfFile } from './UploadRunner';
+import { initialProgress, TaskProgress, makeUnitId, UnitKind, UnitOutcome } from './SyncModel';
 import {
-  discoverImportCandidates, ImportCandidate, ImportReport, runImport, WorkspaceMapping
+  mergePlans,
+  planAttachments,
+  planSessions,
+  planSkills,
+  planWorkspaces,
+  PlanResult,
+  UnitPlan,
+  projectKeyOf,
+  workspaceIdOfProjectKey,
+} from './SyncPlanner';
+import { runUpload, UploadReport } from './UploadRunner';
+import {
+  discoverImportCandidates, ImportCandidate, ImportOutcome, ImportReport, runImport, WorkspaceMapping
 } from './ImportRunner';
-import { discardUnregisteredAsset, enableCloudSync, openStore, reusableAsset, runCloudSync, statByKind, KindStat, SYNC_TABLE, stageAsset, upsertUnit } from './SyncStore';
+import { enableCloudSync, markSynced, openStore, runCloudSync, statByKind, KindStat, SYNC_TABLE } from './SyncStore';
 import { relationalStore } from '@kit.ArkData';
-import { SyncUnit, UnitKind, encodeMetadata, UNIT_METADATA_SCHEMA, deviceIdNow } from './SyncModel';
-import { makeUnitId } from './SyncModel';
 import { PluginManifest, PluginSpec, readPluginManifest, toInstallPayload } from './PluginManifest';
 import { diffPlugins, PluginDiff, PluginRestoreReport, runPluginRestore } from './PluginRestore';
 
@@ -95,6 +103,11 @@ export interface SyncEngineState {
   cloudServiceOk: boolean;
 }
 
+interface StorePullResult {
+  ok: boolean;
+  error: string;
+}
+
 export class SyncEngine {
   /** 登录态：UnionID 原文只在内存，展示时一律脱敏。 */
   private static unionId: string = '';
@@ -127,6 +140,102 @@ export class SyncEngine {
   private static running: boolean = false;
   private static task: SyncTask | undefined = undefined;
   private static generation: number = 0;
+  /** 宿主回环地址（如 http://127.0.0.1:3120）；跨端导入落盘时用，由壳在拿到 launchUrl 时注入 */
+  private static hostOrigin: string = '';
+
+  /** 由壳注入宿主回环地址（`http://127.0.0.1:<port>`，不含路径/查询串）。 */
+  static attachHostOrigin(origin: string): void {
+    const v: string = String(origin === undefined || origin === null ? '' : origin).trim().replace(/\/+$/, '');
+    if (v.length > 0) {
+      SyncEngine.hostOrigin = v;
+    }
+  }
+
+  /** 当前宿主回环地址（未注入为空串）。 */
+  static currentHostOrigin(): string {
+    return SyncEngine.hostOrigin;
+  }
+
+  /** 内置技能文件名兜底清单（宿主启动时会写 $DSH_HOME/dshm-builtin-skills.json，取不到时用它）。 */
+  private static defaultBuiltinSkills(): string[] {
+    return ['ohos-computer-use.md', 'ohos-deveco.md', 'ohos-device-control.md', 'ohos-document-view.md',
+      'ohos-extensions.md', 'ohos-office.md', 'ohos-pc.md', 'ohos-plugin-install.md', 'ohos-python.md',
+      'ohos-shell.md', 'ohos-workspace.md'];
+  }
+
+  /** 读取内置技能名单（用于从同步计划里排除内置技能，只同步用户自建技能）。 */
+  private static builtinSkillNames(home: string): string[] {
+    try {
+      const p: string = `${home}/dshm-builtin-skills.json`;
+      if (!fs.accessSync(p)) {
+        return SyncEngine.defaultBuiltinSkills();
+      }
+      const text: string = fs.readTextSync(p);
+      const parsed: Record<string, Object> = JSON.parse(text) as Record<string, Object>;
+      const arrObj: Object | undefined = parsed === null ? undefined : parsed['names'];
+      if (arrObj === undefined || arrObj === null || !Array.isArray(arrObj)) {
+        return SyncEngine.defaultBuiltinSkills();
+      }
+      const arr: Object[] = arrObj as Object[];
+      const out: string[] = [];
+      for (let i: number = 0; i < arr.length; i++) {
+        if (typeof arr[i] === 'string') {
+          out.push(arr[i] as string);
+        }
+      }
+      return out.length > 0 ? out : SyncEngine.defaultBuiltinSkills();
+    } catch (e) {
+      return SyncEngine.defaultBuiltinSkills();
+    }
+  }
+
+  /** 当前设备形态（desktop / phone / tablet / foldable；供技能平台过滤）。 */
+  private static currentDeviceForm(): string {
+    try {
+      const t: string = String(deviceInfo.deviceType === undefined ? '' : deviceInfo.deviceType).trim().toLowerCase();
+      if (t === '2in1' || t === 'pc' || t === 'desktop') {
+        return 'desktop';
+      }
+      if (t === 'phone' || t === 'tablet' || t === 'foldable') {
+        return t;
+      }
+      return t;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /** 把插件清单并进同步计划（一份文本，固定 unit_id；不再单独触发第二次 cloudSync）。 */
+  private static pluginManifestPlan(): UnitPlan | null {
+    if (SyncEngine.profileDir.length === 0) {
+      return null;
+    }
+    let json: string = '';
+    try {
+      json = SyncEngine.exportPluginManifest();
+    } catch (e) {
+      json = '';
+    }
+    if (json.length === 0) {
+      return null;
+    }
+    return {
+      unitId: makeUnitId(UnitKind.PLUGIN_MANIFEST, 'global', 'current'),
+      kind: UnitKind.PLUGIN_MANIFEST,
+      workspaceId: 'global',
+      sessionId: '',
+      version: 0,
+      sourcePath: '',
+      assetName: 'plugin-manifest.json',
+      displayName: '插件清单',
+      bytes: json.length,
+      updatedAt: Date.now(),
+      deviceForm: '',
+      sourceCwd: '',
+      role: '',
+      inlineContent: json
+    };
+  }
 
   static currentGeneration(): number {
     return SyncEngine.generation;
@@ -587,39 +696,35 @@ export class SyncEngine {
     SyncEngine.lastSync = t(undefined, $r('app.string.platform_sync_syncing'), "Syncing…");
     try {
       /*
-       * 规划范围（docs/313 §1.1）：会话 + 附件 + 技能。
-       * 插件清单在批次 D 接入（它不走文件搬运，走清单比对）。
+       * 规划范围（v2）：会话 + 附件 + 用户自建技能 + 工作区元数据 + 插件清单。
+       * 工作区产出文件、设置、定时任务、凭据不在范围内。
        */
       const home: string = SyncEngine.homeOf(SyncEngine.sessionsRoot);
-      const plan: PlanResult = mergePlans([
+      const parts: PlanResult[] = [
         planSessions(SyncEngine.sessionsRoot),
         planAttachments(`${home}/attachments`),
-        planSkills(`${home}/skills`)
-      ]);
+        planSkills(`${home}/skills`, SyncEngine.builtinSkillNames(home), SyncEngine.currentDeviceForm()),
+        planWorkspaces(SyncEngine.sessionsRoot, `${home}/storages/workspace.json`)
+      ];
+      const pm: UnitPlan | null = SyncEngine.pluginManifestPlan();
+      if (pm !== null) {
+        parts.push({ plans: [pm], skipped: [], workspaces: [] });
+      }
+      const plan: PlanResult = mergePlans(parts);
       const report: UploadReport = await runUpload(ctx, plan, (p: TaskProgress) => {
         if (task.isCurrent()) { SyncEngine.progress = p; }
       }, task);
       task.check();
-      /*
-       * 插件清单单独上传（它不是文件搬运，是一份文本）：
-       * 换设备时靠它把插件装回去（docs/313 §7）。失败不阻断整批同步，
-       * 但要在结果里说清楚，不能让用户以为插件也备份好了。
-       */
-      const pluginNote: string = await SyncEngine.uploadPluginManifest(ctx, task);
-      task.check();
-      SyncEngine.lastSync = pluginNote.length > 0
-        ? tf(undefined, $r('app.string.platform_sync_upload_summary_with_plugin'), [report.summary, pluginNote],
-          `${report.summary} (${pluginNote})`)
-        : report.summary;
+      SyncEngine.lastSync = report.summary;
       /* 云服务状态按真实结果更新（不是"登录了就可用"） */
       if (report.cloudError.length > 0) {
         SyncEngine.setCloudService(false, report.cloudError, t(undefined, $r('app.string.platform_sync_badge_error'), "Error"));
-      } else if (report.ok && pluginNote.length === 0) {
+      } else if (report.ok) {
         SyncEngine.setCloudService(true, t(undefined, $r('app.string.platform_sync_connected_desc'), "Connected; data can be synced to the cloud"), t(undefined, $r('app.string.platform_sync_connected'), "Connected"));
       } else {
         SyncEngine.setCloudService(false, t(undefined, $r('app.string.platform_sync_partial_failed'), "Some items failed to sync"), t(undefined, $r('app.string.platform_sync_badge_partial_failed'), "Partially failed"));
       }
-      if (report.ok && pluginNote.length === 0) {
+      if (report.ok) {
         SyncEngine.finishProgress(SyncEngine.lastSync, false);
         SyncEngine.journal('');
         return '';
@@ -702,7 +807,7 @@ export class SyncEngine {
       }
       const store: relationalStore.RdbStore = storeRes.value;
 
-      /* ── ① 拉取 ─────────────────────────────────────────────── */
+      /* ── ① 拉取记录与资产 ──────────────────────────────────────── */
       SyncEngine.progress.stage = 'discover';
       SyncEngine.progress.note = t(undefined, $r('app.string.platform_sync_pulling'), "Pulling from the cloud…");
       const enable = await enableCloudSync(store);
@@ -710,26 +815,41 @@ export class SyncEngine {
       if (!enable.ok) {
         return SyncEngine.failPullOrImport(enable.error);
       }
-      const pullRes = await runCloudSync(store, relationalStore.SyncMode.SYNC_MODE_CLOUD_FIRST,
-        (schedule: number, code: number) => {
-          if (!task.isCurrent()) { return; }
-          SyncEngine.progress.note = tf(undefined, $r('app.string.platform_sync_pulling_progress'), [String(schedule), String(code)], "'Pulling from cloud (schedule=' + schedule + ' code=' + code + ')'");
-        }, 120000, () => task.isCurrent());
+      const pullRes: StorePullResult = await SyncEngine.pullCloud(store, task);
       task.check();
       if (!pullRes.ok) {
         return SyncEngine.failPullOrImport(pullRes.error);
       }
 
-      /* ── ② 导入 ─────────────────────────────────────────────── */
+      /* ── ② 导入 ─────────────────────────────────────────────────── */
       SyncEngine.progress = initialProgress('import');
       SyncEngine.progress.note = t(undefined, $r('app.string.platform_sync_importing'), "Importing…");
-      const mappings: WorkspaceMapping[] = SyncEngine.resolveMappings();
+      const home: string = SyncEngine.homeOf(SyncEngine.sessionsRoot);
+      const mappings: WorkspaceMapping[] = await SyncEngine.resolveWorkspaceMappings(store, home);
+      task.check();
       const candidates: ImportCandidate[] = await discoverImportCandidates(store, mappings);
       task.check();
       const report: ImportReport = await runImport(ctx, SyncEngine.sessionsRoot, candidates,
         mappings, (p: TaskProgress) => {
           if (task.isCurrent()) { SyncEngine.progress = p; }
-        }, task);
+        }, task, SyncEngine.hostOrigin);
+      task.check();
+      /* 导入成功的行也记入账本「上次同步确认摘要」，供后续上传对账 */
+      const outcomeMap: Map<string, UnitOutcome> = new Map<string, UnitOutcome>();
+      for (let i: number = 0; i < report.outcomes.length; i++) {
+        const o: ImportOutcome = report.outcomes[i];
+        outcomeMap.set(o.unitId, o.outcome);
+      }
+      for (let i: number = 0; i < candidates.length; i++) {
+        const cand: ImportCandidate = candidates[i];
+        const oc: UnitOutcome | undefined = outcomeMap.get(cand.unitId);
+        if (oc === UnitOutcome.OK || oc === UnitOutcome.SKIPPED) {
+          const sha: string = String(cand.sha256).toLowerCase();
+          if (sha.length === 64) {
+            await markSynced(store, cand.unitId, sha);
+          }
+        }
+      }
       task.check();
       SyncEngine.setCloudService(report.ok, report.summary, report.ok ? t(undefined, $r('app.string.platform_sync_connected'), "Connected") : t(undefined, $r('app.string.platform_sync_badge_missing_failed'), "Missing/failed items"));
       if (!report.ok) { return SyncEngine.failSync('pull', report.summary); }
@@ -749,28 +869,101 @@ export class SyncEngine {
     }
   }
 
+  /** 触发一次 CLODE_FIRST 拉取（抽出来便于按结果收敛进度文案）。 */
+  private static async pullCloud(store: relationalStore.RdbStore, task: SyncTask): Promise<StorePullResult> {
+    const res = await runCloudSync(store, relationalStore.SyncMode.SYNC_MODE_CLOUD_FIRST,
+      (schedule: number, code: number) => {
+        if (!task.isCurrent()) { return; }
+        SyncEngine.progress.note = tf(undefined, $r('app.string.platform_sync_pulling_progress'), [String(schedule), String(code)], "'Pulling from cloud (schedule=' + schedule + ' code=' + code + ')'");
+      }, 120000, () => task.isCurrent());
+    return { ok: res.ok, error: res.error };
+  }
+
   /**
-   * 解析工作区映射。
+   * 解析工作区映射（workspaceId → 本机目标目录）。
    *
-   * 【首版策略】用"本机 sessions 目录里真实存在的工作区"作为候选集：
-   * 只有**本机确实有这个工作区**才允许往它下面写，
-   * 这等价于"用户已经有了这个工作区"，避免凭空建目录（docs/313 §3.1）。
+   * 两个来源：
+   *   ① 本机现有工作区注册表 `$DSH_HOME/storages/workspace.json`（同路径工作区直接复用原目录）；
+   *   ② 云端 `workspace/<wsId>/meta` 记录：本机还没有该工作区时，映射到
+   *      `$DSH_HOME/imported-workspaces/<wsId>`（由宿主导入时创建目录并写注册表）。
    */
-  private static resolveMappings(): WorkspaceMapping[] {
-    const out: WorkspaceMapping[] = [];
-    let keys: string[] = [];
+  private static async resolveWorkspaceMappings(store: relationalStore.RdbStore,
+    home: string): Promise<WorkspaceMapping[]> {
+    const byId: Map<string, WorkspaceMapping> = new Map<string, WorkspaceMapping>();
+    /* ① 本机注册表 */
     try {
-      keys = fs.listFileSync(SyncEngine.sessionsRoot);
-    } catch (e) {
-      return out;
-    }
-    for (let i: number = 0; i < keys.length; i++) {
-      const k: string = keys[i];
-      if (!k.startsWith('--') || !k.endsWith('--')) {
-        continue;
+      const regPath: string = `${home}/storages/workspace.json`;
+      if (fs.accessSync(regPath)) {
+        const text: string = fs.readTextSync(regPath);
+        const parsed: Record<string, Object> = JSON.parse(text) as Record<string, Object>;
+        if (parsed !== null && parsed['tables'] !== undefined && parsed['tables'] !== null) {
+          const tables: Record<string, Object> = parsed['tables'] as Record<string, Object>;
+          if (tables['workspaces'] !== undefined && tables['workspaces'] !== null) {
+            const table: Record<string, Object> = tables['workspaces'] as Record<string, Object>;
+            const keys: string[] = Object.keys(table);
+            for (let i: number = 0; i < keys.length; i++) {
+              const recObj: Object = table[keys[i]];
+              if (recObj === undefined || recObj === null || typeof recObj !== 'object') {
+                continue;
+              }
+              const rec: Record<string, Object> = recObj as Record<string, Object>;
+              const pathText: string = rec['path'] === undefined ? '' : String(rec['path']);
+              if (pathText.length === 0) {
+                continue;
+              }
+              const pk: string = projectKeyOf(pathText);
+              if (pk.length === 0) {
+                continue;
+              }
+              const wsId: string = workspaceIdOfProjectKey(pk);
+              const title: string = rec['title'] === undefined ? '' : String(rec['title']);
+              byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: pathText, title: title });
+            }
+          }
+        }
       }
-      out.push({ workspaceId: workspaceIdOf(k), projectKey: k });
+    } catch (e) {
+      /* 注册表读不了：只靠云端工作区元数据 */
     }
+    /* ② 云端工作区元数据（本机没有的工作区映射到 imported-workspaces/<wsId>） */
+    try {
+      const rs = await store.querySql(
+        `SELECT workspace_id, payload FROM ${SYNC_TABLE} WHERE kind = 'workspace'`);
+      try {
+        while (await rs.goToNextRow()) {
+          const wsId: string = rs.getString(rs.getColumnIndex('workspace_id'));
+          if (wsId.length === 0 || byId.has(wsId)) {
+            continue;
+          }
+          let title: string = '';
+          try {
+            const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
+            const p: string = asset.path === undefined ? '' : String(asset.path);
+            if (p.length > 0 && fs.accessSync(p)) {
+              const metaText: string = fs.readTextSync(p);
+              const meta: Record<string, Object> = JSON.parse(metaText) as Record<string, Object>;
+              if (meta !== null && meta['title'] !== undefined) {
+                title = String(meta['title']);
+              }
+            }
+          } catch (metaError) {
+            title = '';
+          }
+          const cwd: string = `${home}/imported-workspaces/${wsId}`;
+          const pk: string = projectKeyOf(cwd);
+          if (pk.length === 0) {
+            continue;
+          }
+          byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: cwd, title: title });
+        }
+      } finally {
+        await rs.close();
+      }
+    } catch (e) {
+      /* 查询失败：用本机注册表已有的映射 */
+    }
+    const out: WorkspaceMapping[] = [];
+    byId.forEach((m: WorkspaceMapping) => { out.push(m); });
     return out;
   }
 
@@ -792,102 +985,6 @@ export class SyncEngine {
   /** 读最近一次清单统计（同步返回，UI 直接用）。 */
   static stats(): KindStat[] {
     return SyncEngine.kindStat;
-  }
-
-  /**
-   * 上传插件清单（批次 D：让另一台设备能把插件装回去）。
-   *
-   * 清单是几 KB 文本，写成 Asset 挂在一个固定 `unit_id` 上：
-   * 每次上传覆盖同一条，云端永远只保留"当前清单"。
-   *
-   * @returns '' 表示成功或无插件；非空为提示语（附在同步结论后面）
-   */
-  private static async uploadPluginManifest(ctx: common.Context, task: SyncTask): Promise<string> {
-    task.check();
-    if (SyncEngine.profileDir.length === 0) {
-      return '';
-    }
-    let json: string = '';
-    try {
-      json = SyncEngine.exportPluginManifest();
-    } catch (e) {
-      json = '';
-    }
-    if (json.length === 0) {
-      return '';
-    }
-    const storeRes = await openStore(ctx);
-    task.check();
-    if (!storeRes.ok || storeRes.value === null) {
-      return t(undefined, $r('app.string.platform_sync_manifest_store_unavailable'), "Plugin list not uploaded (sync database unavailable)");
-    }
-    /* 先落一个临时文件，再按 Asset 规范搬进 distributedFilesDir */
-    const tmpDir: string = `${ctx.cacheDir}/dshm-plugin-manifest`;
-    let snapshot: relationalStore.Asset | undefined = undefined;
-    try {
-      if (!fs.accessSync(tmpDir)) {
-        fs.mkdirSync(tmpDir, true);
-      }
-      const tmp: string = `${tmpDir}/plugins.json`;
-      if (fs.accessSync(tmp)) {
-        fs.unlinkSync(tmp);
-      }
-      const f: fs.File = fs.openSync(tmp,
-        fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-      try {
-        fs.writeSync(f.fd, json);
-      } finally {
-        fs.closeSync(f);
-      }
-      const sourceSha: string = await sha256OfFile(tmp);
-      task.check();
-      const previous: relationalStore.Asset | undefined = await reusableAsset(storeRes.value,
-        makeUnitId(UnitKind.PLUGIN_MANIFEST, 'global', 'current'), sourceSha, task);
-      task.check();
-      // Only staging can be skipped: a reusable local row is not a cloud receipt.
-      if (previous === undefined) {
-      const assetRes = stageAsset(ctx, tmp, 'plugin-manifest.json');
-      if (!assetRes.ok || assetRes.value === null) {
-        return t(undefined, $r('app.string.platform_sync_manifest_not_uploaded'), "Plugin list not uploaded");
-      }
-      snapshot = assetRes.value;
-      const sha: string = await sha256OfFile(assetRes.value.path);
-      task.check();
-      const unit: SyncUnit = {
-        unitId: makeUnitId(UnitKind.PLUGIN_MANIFEST, 'global', 'current'),
-        kind: UnitKind.PLUGIN_MANIFEST,
-        workspaceId: 'global',
-        sessionId: '',
-        version: 0,
-        sha256: sha,
-        bytes: Number(assetRes.value.size),
-        updatedAt: Date.now(),
-        deviceId: deviceIdNow(),
-        uploadedAt: Date.now(),
-        metadata: encodeMetadata({
-          schema: UNIT_METADATA_SCHEMA,
-          displayName: t(undefined, $r('app.string.platform_sync_manifest_display_name'), "Plugin list"),
-          fileName: 'plugin-manifest.json',
-          formatVersion: -1
-        })
-      };
-      const up = await upsertUnit(storeRes.value, unit, assetRes.value, task);
-      task.check();
-      if (!up.ok) { return tf(undefined, $r('app.string.platform_sync_manifest_not_uploaded_detail'), [up.error], "'Plugin list not uploaded: ' + up.error"); }
-      }
-      const enabled = await enableCloudSync(storeRes.value);
-      task.check();
-      if (!enabled.ok) { return tf(undefined, $r('app.string.platform_sync_manifest_not_confirmed_detail'), [enabled.error], "'Plugin list not confirmed: ' + enabled.error"); }
-      const result = await runCloudSync(storeRes.value, relationalStore.SyncMode.SYNC_MODE_NATIVE_FIRST,
-        (schedule: number, code: number): void => {
-          if (task.isCurrent()) { SyncEngine.progress.note = tf(undefined, $r('app.string.platform_sync_manifest_confirming'), [String(schedule), String(code)], "'Confirming plugin list (' + schedule + '/' + code + ')'"); }
-        }, 120000, () => task.isCurrent());
-      return result.ok ? '' : tf(undefined, $r('app.string.platform_sync_manifest_not_confirmed_detail'), [result.error], "'Plugin list not confirmed: ' + result.error");
-    } catch (e) {
-      return t(undefined, $r('app.string.platform_sync_manifest_not_uploaded'), "Plugin list not uploaded");
-    } finally {
-      if (snapshot !== undefined) { discardUnregisteredAsset(snapshot); }
-    }
   }
 
   /**

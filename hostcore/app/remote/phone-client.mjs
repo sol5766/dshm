@@ -66,6 +66,15 @@ export function requestJson(url, body, options = {}) {
   });
 }
 
+function storageHost(host) {
+  return String(host || '').replace(/^\[|\]$/g, '');
+}
+
+function endpointAuthority(host, port) {
+  const clean = storageHost(host);
+  return `${clean.includes(':') ? '[' + clean + ']' : clean}:${port}`;
+}
+
 export class PhoneTunnel {
   static async pair(uri, token = '') {
     const p = parsePhonePairing(uri);
@@ -73,7 +82,7 @@ export class PhoneTunnel {
     const devicePrivate = generateIdentityPrivate();
     const devicePublic = identityPublicFromPrivate(devicePrivate);
     const deviceId = randomUUID();
-    const authority = `${p.host.includes(':') && !p.host.startsWith('[') ? '[' + p.host + ']' : p.host}:${p.port}`;
+    const authority = endpointAuthority(p.host, p.port);
     const options = p.tls ? { checkServerIdentity: certCheck(p.certFp) } : {};
     const reply = await requestJson(new URL(`${p.tls ? 'https' : 'http'}://${authority}/pair`), sealPairing({
       pairId: p.pairId, pairToken: p.pairToken, deviceId, devicePub: devicePublic, deviceName: 'DSHM 手机',
@@ -84,7 +93,84 @@ export class PhoneTunnel {
     try {
       client = await clientHandshake(ws, { deviceId, devicePrivate, devicePublic, hostkitPublic: p.hostkitPub });
       const tunnel = new PhoneTunnel(client, p.name, p.hostkitPub);
+      tunnel.identity = {
+        deviceId,
+        devicePrivate,
+        devicePublic,
+        hostkitPub: p.hostkitPub,
+        host: storageHost(p.host),
+        port: p.port,
+        tls: p.tls === true,
+        certFp: p.certFp || '',
+        dshToken: p.dshToken || token,
+      };
       await tunnel.authenticate(p.dshToken || token);
+      return tunnel;
+    } catch (error) {
+      if (client) client.close();
+      ws.destroy();
+      throw error;
+    }
+  }
+
+  /**
+   * 使用本机已保存的配对身份重新握手（PC 端白名单仍信任该设备时无需重新扫码）。
+   * DSH token 失效时抛出授权错误，由上层标记为需重新配对。
+   */
+  static async reconnect(record) {
+    if (!record || typeof record !== 'object') throw new Error('缺少已保存的主机凭据');
+    const host = storageHost(record.host);
+    const port = Number(record.port);
+    if (!host || !/^[a-zA-Z0-9.:[\]-]+$/.test(host) || host === '0.0.0.0' || host === '::'
+      || !Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error('已保存的主机地址无效');
+    }
+    if (typeof record.hostkitPub !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(record.hostkitPub)
+      || Buffer.from(record.hostkitPub, 'base64url').toString('base64url') !== record.hostkitPub) {
+      throw new Error('hostkit 主机公钥无效');
+    }
+    if (typeof record.deviceId !== 'string' || !record.deviceId
+      || typeof record.devicePrivate !== 'string' || record.devicePrivate.length < 20
+      || typeof record.devicePublic !== 'string' || record.devicePublic.length < 20) {
+      throw new Error('缺少已保存的设备身份，请重新配对');
+    }
+    if (!record.dshToken) throw new Error('缺少DSH启动令牌，请重新配对');
+    const tls = record.tls === true;
+    const ip = isIP(host);
+    const privateV4 = ip === 4 && (/^(127\.|10\.|192\.168\.|169\.254\.)/.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host));
+    const privateV6 = ip === 6 && (host === '::1' || /^(fc|fd)[a-f0-9]{2}:|^fe[89ab][a-f0-9]:/i.test(host));
+    if (!tls && !privateV4 && !privateV6 && host !== 'localhost') throw new Error('公网配对必须使用有效TLS证书');
+    const authority = endpointAuthority(host, port);
+    const options = tls ? { checkServerIdentity: certCheck(record.certFp || '') } : {};
+    const ws = await connect(new URL(`${tls ? 'wss' : 'ws'}://${authority}/tunnel`), options);
+    let client;
+    try {
+      try {
+        client = await clientHandshake(ws, {
+          deviceId: record.deviceId,
+          devicePrivate: record.devicePrivate,
+          devicePublic: record.devicePublic,
+          hostkitPublic: record.hostkitPub,
+        });
+      } catch (error) {
+        if (/handshake rejected/i.test(String(error && error.message))) {
+          throw new Error('设备已不在PC配对白名单，请重新配对');
+        }
+        throw error;
+      }
+      const tunnel = new PhoneTunnel(client, record.name || host, record.hostkitPub);
+      tunnel.identity = {
+        deviceId: record.deviceId,
+        devicePrivate: record.devicePrivate,
+        devicePublic: record.devicePublic,
+        hostkitPub: record.hostkitPub,
+        host,
+        port,
+        tls,
+        certFp: record.certFp || '',
+        dshToken: record.dshToken,
+      };
+      await tunnel.authenticate(record.dshToken);
       return tunnel;
     } catch (error) {
       if (client) client.close();
@@ -188,19 +274,40 @@ export class PhoneTunnel {
     if (reply.status === 401 || reply.status === 403 || this.cookies.size === 0) throw new Error('DSH授权失败，请获取PC重启后的最新token');
   }
 
+  async ensureServer() {
+    if (this.server) return;
+    const server = http.createServer((req, res) => { void this.handle(req, res); });
+    server.on('upgrade', (req, socket, head) => { void this.upgrade(req, socket, head); });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    this.server = server;
+    this.origin = `http://127.0.0.1:${server.address().port}`;
+  }
+
   async startLocal(parentOrigin = '') {
     if (parentOrigin && !/^http:\/\/127\.0\.0\.1:\d+$/.test(parentOrigin)) throw new Error('工作区来源无效');
     this.frameAncestor = parentOrigin;
     this.capability = randomToken(32);
     this.session = randomToken(32);
-    this.server = http.createServer((req, res) => { void this.handle(req, res); });
-    this.server.on('upgrade', (req, socket, head) => { void this.upgrade(req, socket, head); });
-    await new Promise((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(0, '127.0.0.1', resolve);
-    });
-    this.origin = `http://127.0.0.1:${this.server.address().port}`;
+    await this.ensureServer();
     return `${this.origin}/__dshm_bootstrap/${this.capability}`;
+  }
+
+  /**
+   * 供本机同源代理使用的无 iframe 本地转发入口：返回 origin/host/cookie，
+   * 主界面通过该入口把 /api 请求和 remote.mux 原样转发到加密隧道。
+   */
+  async startLoopbackProxy() {
+    if (this.closed) throw new Error('PC连接已断开');
+    await this.ensureServer();
+    if (!this.session) this.session = randomToken(32);
+    return {
+      origin: this.origin,
+      host: this.origin.slice(7),
+      cookie: `dshm_remote=${this.session}`,
+    };
   }
 
   resumeLocal(parentOrigin) {

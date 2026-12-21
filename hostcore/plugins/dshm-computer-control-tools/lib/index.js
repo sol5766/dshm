@@ -30,7 +30,9 @@ export function computerControlToolsEnabled(env = process.env) {
    * 电脑控制按钮。单测/手动宿主可用 DSHM_COMPUTER_CONTROL_TOOLS=force 强制。
    */
   const entryModule = String(env.DSHM_ENTRY_MODULE || '').trim().toLowerCase();
-  return form === 'desktop' && entryModule === 'entry';
+  const pcMode = String(env.DSHM_PC_MODE || '').trim() === '1';
+  /* DSHM 端侧补丁 2026-12-20：双形态平板 PC 模式也允许 entry 包注册 CUA 工具。 */
+  return (form === 'desktop' || pcMode) && entryModule === 'entry';
 }
 
 async function hostBaseUrl() {

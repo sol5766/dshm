@@ -7028,7 +7028,8 @@ struct DesktopWorkspace {
     const rootSession = group.sessions.find((row: SessionListItem): boolean => row.id === root);
     const summary = this.sessionSummaries.find((row: SessionListItem): boolean => row.id === child.id);
     const session: SessionListItem = summary ?? { id: child.id, title: child.label || child.name,
-      cwd: rootSession?.cwd ?? group.path, createdAt: child.createdAt, updatedAt: 0, running: false, blank: false, raw: '' };
+      cwd: rootSession?.cwd ?? group.path, createdAt: child.createdAt, updatedAt: 0, running: false, blank: false, raw: '',
+      parentSessionId: root, origin: 'subagent' };
     this.selectSession(group, session, child);
     this.revealWorkspace(group.id);
     this.revealSidebarSession(group.id, root);
@@ -10019,7 +10020,8 @@ struct DesktopWorkspace {
     if (group === undefined) { return; }
     const session = this.sessionSummaries.find((item: SessionListItem): boolean => item.id === id);
     const target: SessionListItem = session ?? { id: id, title: title, cwd: this.selectedSessionDirectory,
-      createdAt: subagent?.createdAt ?? 0, updatedAt: 0, running: false, blank: false, raw: '' };
+      createdAt: subagent?.createdAt ?? 0, updatedAt: 0, running: false, blank: false, raw: '',
+      parentSessionId: subagent?.parentId ?? '', origin: subagent ? 'subagent' : '' };
     this.selectSession(group, target, subagent ?? desktopSubagentFromSummary(target));
     if (subagent?.label) { this.selectedTitle = subagent.label; }
     this.panel = 'session';

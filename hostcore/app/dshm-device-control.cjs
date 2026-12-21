@@ -475,9 +475,20 @@ async function tap(port, target, options) {
   if (wanted.length === 0) return { ok: false, error: '缺少 text 或坐标' };
   const observation = await observe(port, opts);
   if (!observation.ok) return observation;
-  const matches = observation.nodes.filter((node) => node.text.includes(wanted));
-  const hit = matches.find((node) => node.clickable) || matches[0];
-  if (!hit) return { ok: false, error: `未找到文本：${wanted}` };
+  /* 布局树里文字可能落在 text，也可能只在 label/accessibilityText（弹窗按钮很常见）。
+     旧实现只匹配 node.text，导致 observe 能看到的「知道了」按钮 tap 却报未找到文本。 */
+  const normalized = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+  const wantedText = normalized(wanted);
+  const wantedLower = wantedText.toLowerCase();
+  const matchNode = (node) => {
+    const haystack = [normalized(node.text), normalized(node.label), normalized(node.id)].join('\n');
+    return haystack.includes(wanted) || haystack.toLowerCase().includes(wantedLower);
+  };
+  const matches = observation.nodes.filter(matchNode);
+  const hit = matches.find((node) => node.clickable)
+    || matches.find((node) => normalized(node.text) === wantedText || normalized(node.label) === wantedText)
+    || matches[0];
+  if (!hit) return { ok: false, error: `未找到文本：${wanted}（当前界面 ${observation.nodes.length} 个节点）` };
   const bounds = parseBounds(hit.bounds);
   if (bounds === null) return { ok: false, error: '目标节点没有坐标' };
   const result = await runShell(port, `uitest uiInput click ${bounds.cx} ${bounds.cy}`, opts);
@@ -1005,6 +1016,22 @@ function registerDeviceControl(ctx, options) {
             sendJson(response, 403, { ok: false, error: 'forbidden' }); return;
           }
           if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
+          /* 优先验证已保存/已授权端口，命中即秒回；端口变化时才走完整扫描。 */
+          const knownPorts = [];
+          for (const value of [authenticatedPort, savedPort(), settings.draftPort]) {
+            if (Number.isInteger(value) && value >= 1 && value <= 65535 && !knownPorts.includes(value)) {
+              knownPorts.push(value);
+            }
+          }
+          for (const known of knownPorts) {
+            if (await probeHdcPort(known, 1200, '127.0.0.1')) {
+              rememberPort(known);
+              const knownResult = { ok: true, port: known, stage: 30, via: 'known', candidates: 1 };
+              diag(`设备操控：端口发现命中已知端口 ${known}`);
+              sendJson(response, 200, knownResult);
+              return;
+            }
+          }
           const result = await discoverDebugPort({});
           diag(`设备操控：端口发现 ok=${result.ok} stage=${result.stage} via=${result.via || '-'} candidates=${result.candidates === undefined ? '?' : result.candidates} scanned=${result.scanned === undefined ? '?' : result.scanned} open=${(result.openPorts || []).join(',') || '-'} port=${result.ok ? result.port : 0}`);
           sendJson(response, 200, result);
@@ -1017,7 +1044,9 @@ function registerDeviceControl(ctx, options) {
      * 受控命令执行（观察/点击/输入的基础）：只允许结构化调试命令前缀，
      * 且禁止 shell 组合符，避免页面注入任意 shell。
      */
-    const ALLOWED_PREFIXES = ['uitest ', 'snapshot_display ', 'aa ', 'bm ', 'toybox ', 'echo ', 'id'];
+    /* 【安全收紧】只放行设备操控真正用到的结构化子命令；toybox/aa/bm/echo/id 等
+       整个子命令空间会以 shell 权限落到 hdcd（rm/chmod/bm uninstall 都能过），一律移除。 */
+    const ALLOWED_PREFIXES = ['uitest uiInput ', 'uitest dumpLayout ', 'snapshot_display '];
     ctx.webServer.register({
       kind: 'exact',
       path: '/dshm-device-control/exec',

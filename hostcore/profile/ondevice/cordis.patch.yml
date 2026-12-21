@@ -536,16 +536,39 @@
     - id: dshm-computer-control-tools
       name: '@deepseek-ai/dshm-computer-control-tools'
 
-# ⑦c 浏览器自动化工具（DSHM 自带插件，2026-10-16）
+# ⑦b4 官方自动电脑操作（ui-cua / @deepseek-ai/dsh-cua，2026-12-20）
 #
-#    【缺口】模型侧没有任何"操作 PC 浏览器"的入口；而调研（docs/173）与 PoC（docs/174）证明：
-#    设备本机浏览器（海泰等 Chromium 系）可加载自研扩展，扩展凭 chrome.debugger/scripting
-#    在浏览器内部完成 CDP 导航 / 注入 / 点击 / 读树 —— 不需要浏览器开放任何外部调试端口。
+#   官方 0.3.0-rc.4 的 cua.patch.yml 按 darwin/win32 门禁禁用 ui-cua，且核心树未携带
+#   OpenHarmony 的 native provider。这里在 PC/2in1 entry 形态打开 ui-cua，并把自带
+#   provider `@deepseek-ai/dshm-cua-ohos` 插入 cua-runtime 组；provider 复用现有
+#   /dshm-computer-control/tool 桥（PNG 截屏 + 坐标输入）实现官方 NativeClient 协议。
+#   frame-forwarding / app-cast / cua-animations 依赖桌面原生件，OpenHarmony 禁用。
+- id: ui-cua
+  disabled: !!js "process.platform === 'darwin' || process.platform === 'win32' || !((process.env.DSHM_DEVICE_FORM === 'desktop' || process.env.DSHM_PC_MODE === '1') && process.env.DSHM_ENTRY_MODULE === 'entry')"
+- id: frame-forwarding
+  disabled: true
+- id: app-cast
+  disabled: true
+- id: cua-animations
+  disabled: true
+- id: cua-runtime
+  insert:
+    - id: dshm-cua-ohos
+      name: '@deepseek-ai/dshm-cua-ohos'
+      inject:
+        - cuaEnabled
+      config:
+        agentPreset: false
+        timeoutMs: 60000
+        screenshotTimeoutMs: 20000
+        connectTimeoutMs: 3000
+
+# ⑦c 浏览器自动化工具（DSHM 自带插件，2026-10-16；2026-12-20 切海泰 CDP / ArkWeb）
 #
-#    【本行做什么】注册 browser_* 工具（status / navigate / tree / click / text），接到宿主
-#    进程内的浏览器桥（HTTP /dshm-browser/*；扩展经 ws://127.0.0.1:19390/browser-bridge 连入）。
-#    实现与边界见 `hostcore/plugins/dshm-tool-browser/lib/index.js` 头注（需用户先加载扩展；
-#    debugger 独占与 WorkBuddy 的 Ultron 冲突时如实报错；无可用 http(s) 页面时 navigate 报错）。
+#    【本行做什么】注册 browser_* 工具（status / navigate / tree / click / text 等），接到宿主
+#    进程内的浏览器桥（HTTP /dshm-browser/*）：PC/2in1 由宿主直连海泰浏览器内置 CDP
+#    （127.0.0.1:9222），移动端走应用内 ArkWeb 浏览器面。实现与边界见
+#    `hostcore/plugins/dshm-tool-browser/lib/index.js` 头注。
 #
 #    【恢复条件】若上游出现官方浏览器工具面，删掉本行 + pack-core 清单里那一项即可。
 - insert:
@@ -876,6 +899,14 @@
 - insert:
     - id: dshm-remote-pc-entry
       name: '@deepseek-ai/dshm-remote-pc-entry'
+
+# ⑬c3 主界面主机选择器（2026-12-19）
+#
+# 在会话输入区工具行注册「本机 / 远端 DSH 主机」下拉；
+# 数据接口由宿主 /dshm-hosts/api/* 提供，远端切换代理在 /__dshm_remote/*。
+- insert:
+    - id: dshm-host-switch
+      name: '@deepseek-ai/dshm-host-switch'
 
 # ⑬d 原生朗读 / 分享动作条（2026-11-15）
 #

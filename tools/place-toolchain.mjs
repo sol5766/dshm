@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * 把端侧工具链归档放进应用内置资源（entry/src/main/resources/resfile/toolchain/）。
+ * 把端侧工具链归档放进应用内置资源（hostruntime/src/main/resources/resfile/toolchain/）。
  *
  * 【资产来源】（third_party/ 下手工取得，字节不进库、方法进库）：
  *   · python/cpython-3.12.14-aarch64-musl-install_only_stripped.tar.gz

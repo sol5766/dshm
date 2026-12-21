@@ -38,7 +38,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { commonEventManager } from '@kit.BasicServicesKit';
 import { appRecovery } from '@kit.AbilityKit';
 import { process, util } from '@kit.ArkTS';
-import { connection } from '@kit.NetworkKit';
+import { http, connection } from '@kit.NetworkKit';
 import { externalDirectoryOrigin } from '../desktop/DesktopExternalDirectoryScript';
 import fs from '@ohos.file.fs';
 
@@ -83,6 +83,7 @@ import { distributedDataObject, commonType } from '@kit.ArkData';
 import { fileUri } from '@kit.CoreFileKit';
 import {
   applyThemeMode,
+  FloatingBallService,
   EVENT_HOST_CONNECTED,
   EVENT_KEY_HOST_TOKEN,
   EVENT_KEY_HOST_URL,
@@ -714,6 +715,11 @@ export default class EntryAbility extends UIAbility {
   private knockWindowId: number = -1;
   /** 本实例的主窗口对象；几何读写与监听释放都要用它 */
   private mainWindow: window.Window | undefined = undefined;
+  /** dsh-pet 桌面宿主只启动一次；插件未装时 PetAbility 会因页面 404 自行退出。 */
+  private petStarted: boolean = false;
+  private petWatchTimer: number = -1;
+  private petQueryBusy: boolean = false;
+  private petHttp: http.HttpRequest = http.createHttp();
   private pendingAuthReturnWant: Want | undefined = undefined;
   /** 窗口记忆（preferences 句柄），onWindowStageCreate 时 attach */
   private memory: WindowMemory = new WindowMemory();
@@ -737,6 +743,8 @@ export default class EntryAbility extends UIAbility {
    * 释放时机：`onDestroy`。申请失败只降级（日志警告），不阻断任何功能。
    */
   private keepAlive: KeepAlive = new KeepAlive();
+  /** 电脑控制主进程启动器/权限探针的清理函数（onDestroy 调用，避免复用失效 context）。 */
+  private stopCuaLauncher: (() => void) | undefined = undefined;
   /** 系统已报告危急内存：禁止再申请后台保活，直到下次冷启动（反馈 #6）。 */
   private memoryCritical: boolean = false;
   /** 屏幕亮灭监听是否已注册（只注册一次）。 */
@@ -1208,7 +1216,7 @@ export default class EntryAbility extends UIAbility {
      * 不弹授权框。只有 2in1 产品声明了该组件。
      */
     if (readDeviceFacts().desktopForced && this.context.abilityInfo.deviceTypes.includes('2in1')) {
-      startCuaLauncher(this.context.filesDir, this.context);
+      this.stopCuaLauncher = startCuaLauncher(this.context.filesDir, this.context);
       // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
       try {
         const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
@@ -1777,6 +1785,19 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   }
 
   /**
+   * 宿主是否已就绪：本端 host.start() 成功发布过启动 URL（adoptLocalHost），
+   * 或启动参数带入了外部宿主链接；两者都写 KEY_HOST_LAUNCH_URL。
+   * 未就绪前不要拉 PetAbility，否则它在等待宿主时会以默认尺寸主窗显示在屏幕上。
+   */
+  private hostReadyForPet(): boolean {
+    const launchUrl: string = AppStorage.get<string>(KEY_HOST_LAUNCH_URL) ?? '';
+    if (launchUrl.length > 0) {
+      return true;
+    }
+    return this.readLocalHostReadyUrl(this.context.filesDir).length > 0;
+  }
+
+  /**
    * 读本端 `host-ready.json` 的完整启动链接（含 token），**只认本次进程写下的那份**。
    *
    * pid 守卫与 `NodeRuntime.readAuthUrl` 同源：dsh 每次启动换 token，文件里若是上一次
@@ -1810,6 +1831,14 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     this.stopTaskWatch();
     // qP2-6：Host 连接事件按同一具名回调摘除（原先只 on 不 off ⇒ 主窗每重建一次叠一个）
     emitter.off(EVENT_HOST_CONNECTED, this.onHostConnected);
+    if (this.stopCuaLauncher !== undefined) {
+      try {
+        this.stopCuaLauncher();
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, '停止电脑控制启动器失败：%{public}s', (err as Error).message);
+      }
+      this.stopCuaLauncher = undefined;
+    }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
     /*
      * 释放长时任务。
@@ -3211,6 +3240,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       if (BuildProfile.DEBUG) {
         resumeDesktopFrameSampler(this.context.filesDir);
       }
+      FloatingBallService.noteMainForeground();
     }
 
     /*
@@ -3712,6 +3742,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       /* 进后台先停帧采样：不停的话 `frameMetricsMeasured` 订阅跨前后台泄漏，
        * 回前台再订阅一次会变成双份样本（读数直接翻倍）。残窗会补落一行。 */
       stopDesktopFrameSampler();
+      FloatingBallService.noteMainBackground();
     }
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）
     /* 第二个参数 false = "正在离开前台"：手持档在这条链上一律不碰系统状态栏（见函数头注）。 */
@@ -3728,6 +3759,145 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    *
    * 两者都失败时只记日志：此时窗口仍是用户自己的状态，不会比"唤不回来"更糟。
    */
+  /** 轮询 dsh-pet 配置：只有存在 desktop/both 宠物才启动桌面宿主，避免无宠时多出黑框。 */
+  private startPetWatcher(): void {
+    if (isHandheldForm() || this.petWatchTimer >= 0) {
+      return;
+    }
+    this.pollPetConfig();
+    this.petWatchTimer = setInterval((): void => {
+      this.pollPetConfig();
+    }, 2000);
+  }
+
+  /**
+   * 本地 dsh-pet 配置文本（`$DSH_HOME/dsh-pet/main-config.jsonc`）。
+   *
+   * 【2026-11-27】0.2.3-alpha.2 的鉴权只在 `GET /` 上用 `?token=` 换 Cookie，
+   * 其它路径只认 Cookie。本方法所在的原生 HTTP 客户端没有 Cookie ⇒
+   * `GET /dsh-pet-7340/config?token=…` 恒 404 ⇒ 桌面宠物永远起不来。
+   * 改为先读同沙箱配置文件，读不到再走原 HTTP。
+   */
+  private localPetConfigText(): string {
+    try {
+      const home: string = this.context.filesDir + '/dsh/home';
+      const paths: string[] = [
+        home + '/dsh-pet/main-config.jsonc',
+        home + '/dsh-pet/main-config.json',
+      ];
+      for (const path of paths) {
+        try {
+          const text: string = fs.readTextSync(path);
+          if (text.length > 0) {
+            return text;
+          }
+        } catch (e) {
+          // 该候选不存在：继续下一个
+        }
+      }
+    } catch (e) {
+      // 拿不到 filesDir：交给 HTTP 回退
+    }
+    return '';
+  }
+
+  private pollPetConfig(): void {
+    if (this.petQueryBusy) {
+      return;
+    }
+    /*
+     * 【2026-11-27 启动门改读本地配置】见 localPetConfigText 头注：
+     * 0.2.3 的鉴权语义变了，原生侧带 `?token=` 请求恒 404。
+     */
+    const localConfig: string = this.localPetConfigText();
+    if (localConfig.length > 0) {
+      const localHasDesktop: boolean =
+        /"display"\s*:\s*"(desktop|both)"/.test(localConfig);
+      const hostReady: boolean = this.hostReadyForPet();
+      if (hostReady && localHasDesktop && !this.petStarted) {
+        this.startPetAbility();
+      } else if (!localHasDesktop && this.petStarted) {
+        this.petStarted = false;
+      } else if (hostReady && localHasDesktop && this.petStarted
+        && AppStorage.get<boolean>('dshPetAlive') === false) {
+        // PetAbility 已退出（启动竞态/被系统回收）：复位标记并重新拉起，避免桌宠永久消失。
+        this.petStarted = false;
+        this.startPetAbility();
+      }
+      return;
+    }
+    const base: string = AppStorage.get<string>('dshLastHostUrl') ?? '';
+    const token: string = AppStorage.get<string>('dshLastHostToken') ?? '';
+    if (base.length === 0) {
+      return;
+    }
+    this.petQueryBusy = true;
+    const origin: string = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    const url: string = origin + '/dsh-pet-7340/config'
+      + (token.length > 0 ? '?token=' + encodeURIComponent(token) : '');
+    this.petHttp.request(url, {
+      method: http.RequestMethod.GET,
+      connectTimeout: 3000,
+      readTimeout: 3000,
+      expectDataType: http.HttpDataType.STRING
+    }).then((resp: http.HttpResponse): void => {
+      this.petQueryBusy = false;
+      const body: string = String(resp.result ?? '');
+      const hasDesktop: boolean = resp.responseCode === 200
+        && /"display"\s*:\s*"(desktop|both)"/.test(body);
+      const hostReady: boolean = this.hostReadyForPet();
+      if (hostReady && hasDesktop && !this.petStarted) {
+        // 注意：不要在这里先置 petStarted——startPetAbility 自带同一守卫，
+        // 先置 true 会让它直接 return，PetAbility 永远起不来。
+        this.startPetAbility();
+      } else if (!hasDesktop && this.petStarted) {
+        // PetAbility 自己也会轮询并在无桌面宠物时退出；这里复位，便于用户再次开启。
+        this.petStarted = false;
+      } else if (hostReady && hasDesktop && this.petStarted
+        && AppStorage.get<boolean>('dshPetAlive') === false) {
+        // PetAbility 已退出：复位并重新拉起。
+        this.petStarted = false;
+        this.startPetAbility();
+      }
+    }).catch((_e: BusinessError): void => {
+      this.petQueryBusy = false;
+    });
+  }
+
+  /** 启动 dsh-pet 桌面宿主 Ability（仅 PC/2in1）。 */
+  private startPetAbility(): void {
+    if (this.petStarted || isHandheldForm()) {
+      return;
+    }
+    this.petStarted = true;
+    try {
+      const want: Want = {
+        bundleName: this.context.abilityInfo.bundleName,
+        abilityName: 'PetAbility',
+        moduleName: 'entry'
+      };
+      /*
+       * 【2026-12-18 自动拉起修复】这里曾用 StartOptions.startupVisibility = STARTUP_HIDE
+       * 来避免启动闪双窗，但没有同时给 processMode。平台 NAPI 解析 StartOptions 时，
+       * 只要出现 startupVisibility 就要求同时有 processMode（UnwrapProcessOptions），
+       * 缺了会同步抛 invalid startOptions，被外层 catch 吞成「dsh-pet 桌面宿主启动异常」，
+       * PetAbility 永远拉不起来。ProcessMode 的公开取值都会新建进程或绑定托盘，而
+       * PetAbility 必须与 EntryAbility 同进程共享 AppStorage（dshLastHostUrl/dshLastHostToken），
+       * 所以这里退回裸 Want 启动。防闪双窗需另做跨进程 URL/Token 传递后再启用 STARTUP_HIDE。
+       */
+      this.context.startAbility(want).then((): void => {
+        hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
+      }).catch((e: BusinessError): void => {
+        this.petStarted = false;
+        hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动失败：%{public}d %{public}s', e.code, e.message);
+      });
+    } catch (e) {
+      this.petStarted = false;
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常：%{public}d %{public}s', err.code, err.message);
+    }
+  }
+
   private ensureWindowShown(): void {
     const win: window.Window | undefined = this.mainWindow;
     if (win === undefined) {
@@ -3996,6 +4166,8 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     if (this.launchParams.kind !== WindowKind.MAIN) {
       return;
     }
+    /* dsh-pet 桌面宿主：仅 PC/2in1；按 /dsh-pet-7340/config 的 display 决定是否启动。 */
+    this.startPetWatcher();
     /* 【2026-11-07】主窗已就绪：平板沉浸式状态栏在这之后才真正能设（见 onWindowStageCreate 的时序注）。 */
     this.enterTabletImmersive();
     /*

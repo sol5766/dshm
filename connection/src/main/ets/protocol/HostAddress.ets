@@ -23,9 +23,13 @@ export interface HostAddress {
   port: number;
   /** http | https */
   scheme: string;
-  /** HTTP 基址，如 `http://127.0.0.1:3000` */
+  /** 站点根地址（不含路径前缀），如 `http://127.0.0.1:3000` */
+  origin: string;
+  /** 规范化路径前缀（无尾斜杠；根地址为空串），如 `/__dshm_remote/host-1` */
+  pathPrefix: string;
+  /** HTTP 基址（含路径前缀），如 `http://127.0.0.1:3000` */
   baseUrl: string;
-  /** WebSocket 基址，如 `ws://127.0.0.1:3000` */
+  /** WebSocket 基址（含路径前缀），如 `ws://127.0.0.1:3000` */
   wsBaseUrl: string;
   /** 是否 loopback（用于诊断与 L0/L1 路径判定） */
   isLoopback: boolean;
@@ -63,15 +67,25 @@ export function parseHostAddress(input: string): HostAddress | undefined {
     scheme = schemeMatch[1].toLowerCase();
     rest = raw.substring(schemeMatch[0].length);
   }
-  // 去掉路径/查询（Host 地址只取 authority）
+  // 分离 authority 与路径/查询：路径前缀用于同源代理（如 /__dshm_remote/<hostId>）
+  let pathPart: string = '';
   const slashIndex: number = rest.search(/[/?#]/);
   if (slashIndex >= 0) {
+    pathPart = rest.substring(slashIndex);
     rest = rest.substring(0, slashIndex);
   }
   // 去掉可能的凭据段
   const atIndex: number = rest.lastIndexOf('@');
   if (atIndex >= 0) {
     rest = rest.substring(atIndex + 1);
+  }
+  let pathPrefix: string = '';
+  const beforeQuery: string = pathPart.split(/[?#]/, 1)[0];
+  const trimmedPath: string = beforeQuery.replace(/\/+$/, '');
+  if (trimmedPath.length > 0
+    && /^\/[A-Za-z0-9_$.-]+(?:\/[A-Za-z0-9_$.-]+)*$/.test(trimmedPath)
+    && trimmedPath.indexOf('..') < 0) {
+    pathPrefix = trimmedPath;
   }
   if (rest.length === 0) {
     return undefined;
@@ -120,15 +134,18 @@ export function parseHostAddress(input: string): HostAddress | undefined {
   }
 
   const authority: string = `${hostname}:${port}`;
-  const baseUrl: string = `${scheme}://${authority}`;
+  const origin: string = `${scheme}://${authority}`;
+  const baseUrl: string = `${origin}${pathPrefix}`;
   const wsScheme: string = scheme === 'https' ? 'wss' : 'ws';
   return {
     authority: authority,
     hostname: hostname,
     port: port,
     scheme: scheme,
+    origin: origin,
+    pathPrefix: pathPrefix,
     baseUrl: baseUrl,
-    wsBaseUrl: `${wsScheme}://${authority}`,
+    wsBaseUrl: `${wsScheme}://${authority}${pathPrefix}`,
     isLoopback: isLoopbackHostname(hostname)
   };
 }

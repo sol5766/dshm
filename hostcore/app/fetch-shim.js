@@ -718,8 +718,40 @@ function onceFetch(url, init, headers, encoded, signal, redirectsLeft, timeoutMs
         if (location !== null) {
           const nextUrl = new URL(location, parsed).toString();
           const nextInit = { ...init };
-          if (status === 303 && options.method !== 'HEAD') nextInit.method = 'GET';
-          res2(onceFetch(nextUrl, nextInit, headers, undefined, signal, redirectsLeft - 1, timeoutMs, lookup, redirectMode));
+          /* fetch 规范：303 改 GET（HEAD 除外）；301/302 的 POST 改 GET（body 在重定向时本就不重放）。 */
+          let nextMethod = String(options.method).toUpperCase();
+          if (status === 303 && nextMethod !== 'HEAD') nextMethod = 'GET';
+          if ((status === 301 || status === 302) && nextMethod === 'POST') nextMethod = 'GET';
+          const methodChanged = nextMethod !== String(options.method).toUpperCase();
+          if (methodChanged) nextInit.method = nextMethod;
+          /* 跨源跳转剥离凭据头（标准 fetch 行为；否则 Authorization 会被带到第三方主机）。 */
+          let nextHeaders = headers;
+          let headersCopied = false;
+          const editableHeaders = () => {
+            if (!headersCopied) {
+              nextHeaders = new DshmHeaders(headers);
+              headersCopied = true;
+            }
+            return nextHeaders;
+          };
+          let crossOrigin = false;
+          try {
+            crossOrigin = new URL(nextUrl).origin !== parsed.origin;
+          } catch (e) {
+            crossOrigin = true;
+          }
+          if (crossOrigin) {
+            const h = editableHeaders();
+            for (const sensitive of ['authorization', 'cookie', 'proxy-authorization']) h.delete(sensitive);
+          }
+          if (methodChanged) {
+            /* 方法从带 body 变成 GET 后，旧 content-length/content-type/transfer-encoding 与 body
+               不能再沿用到下一次请求（否则 GET 带非零长度头会让网关等待 body 或直接报协议错）。 */
+            const h = editableHeaders();
+            for (const stale of ['content-length', 'content-type', 'transfer-encoding']) h.delete(stale);
+            delete nextInit.body;
+          }
+          res2(onceFetch(nextUrl, nextInit, nextHeaders, undefined, signal, redirectsLeft - 1, timeoutMs, lookup, redirectMode));
           return;
         }
       }

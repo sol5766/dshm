@@ -104,7 +104,7 @@ assert.ok(render().some(node => node.type === 'iframe' && node.props.src === '/w
 assert.ok(render().some(node => typeof node === 'string' && node.includes('工作区已连接')));
 assert.ok(render().some(node => typeof node === 'string' && node.includes('同意将此文件发送到电脑')));
 assert.equal(button('发送到电脑').props.disabled, true);
-const consent = render().find(node => node.type === 'button' && node.props.role === 'switch');
+const consent = render().find(node => node.props?.role === 'switch');
 consent.props.onClick();
 button('发送到电脑').props.onClick();
 await new Promise(resolve => setImmediate(resolve));

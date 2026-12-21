@@ -10,8 +10,7 @@
  *   ① 正式包保持历史端口 3120；
  *   ② Beta 显式固定 3121，不参与哈希或回落到正式端口；
  *   ③ 运行期优先从 UIAbilityContext 取 Beta 包名，bundleManager 只作兜底；
- *   ④ RuntimePort 的正式默认口仍为 3120；
- *   ⑤ 浏览器桥随 Host 端口同步偏移：正式 19390 / Beta 19391。
+ *   ④ RuntimePort 的正式默认口仍为 3120。
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,11 +28,6 @@ function inspect(nodeRuntime, runtimePort) {
 
   check(runtimePort.includes('export const HOST_DEFAULT_PORT: number = 3120;'),
     '正式包默认端口必须保持 3120');
-  check(runtimePort.includes('export const BROWSER_BRIDGE_DEFAULT_PORT: number = 19390;'),
-    '正式包浏览器桥默认端口必须保持 19390');
-  check(runtimePort.includes(
-    '`DSHM_BROWSER_PORT=${BROWSER_BRIDGE_DEFAULT_PORT + (port - HOST_DEFAULT_PORT)}`'),
-  '浏览器桥端口必须随 Host 端口同步隔离');
   check(nodeRuntime.includes("const PROD_BUNDLE_NAME: string = 'com.dshm.dshclient';"),
     '正式包 bundle 常量存在');
   check(nodeRuntime.includes("const BETA_BUNDLE_NAME: string = 'com.dshm.dshmbeta';"),
@@ -41,11 +35,6 @@ function inspect(nodeRuntime, runtimePort) {
   check(nodeRuntime.includes('const BETA_HOST_PORT: number = 3121;'),
     'Beta 固定端口必须是 3121');
   const hostDefault = Number(/HOST_DEFAULT_PORT: number = (\d+)/.exec(runtimePort)?.[1] ?? NaN);
-  const browserDefault = Number(
-    /BROWSER_BRIDGE_DEFAULT_PORT: number = (\d+)/.exec(runtimePort)?.[1] ?? NaN);
-  const betaHost = Number(/BETA_HOST_PORT: number = (\d+)/.exec(nodeRuntime)?.[1] ?? NaN);
-  check(browserDefault + (betaHost - hostDefault) === 19391,
-    `Beta 浏览器桥计算结果必须为 19391（实际 ${browserDefault + (betaHost - hostDefault)}）`);
 
   const betaBranch = nodeRuntime.match(
     /if \(bundle === BETA_BUNDLE_NAME\) \{\s*return BETA_HOST_PORT;\s*\}/);
@@ -88,12 +77,6 @@ const arms = [
       /const contextBundle: string = abilityContext === undefined[\s\S]{0,500}?this\.bundleName = contextBundle\.length > 0 \? contextBundle : readBundleName\(\);/,
       'this.bundleName = readBundleName();'),
     port,
-  })],
-  ['去掉浏览器桥端口隔离', (node, port) => ({
-    node,
-    port: port.replace(
-      '`DSHM_BROWSER_PORT=${BROWSER_BRIDGE_DEFAULT_PORT + (port - HOST_DEFAULT_PORT)}`,',
-      '`DSHM_BROWSER_PORT=19390`,'),
   })],
 ];
 

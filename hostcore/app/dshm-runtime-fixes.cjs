@@ -111,6 +111,49 @@ function patchFsLocal(coreDir, diag) {
 
 
 /**
+ * ③ dsh-sandbox-local：手机/平板没有 bubblewrap/Landlock；真正的隔离由 dshm-vm-bash 的
+ *    UML guest hostfs（仅挂授权工作区）承担。默认权限「工作区内修改」若走外层
+ *    sandbox.prepare 会直接报 "no sandbox backend is usable"，bash / python / 工具链全部不可用。
+ *    这里仅对 phone/tablet 的 workspace-write 返回透传 argv，让 dsh-bash-sandbox 继续调用
+ *    ctx.subprocess.spawn（被 dshm-vm-bash 改派 UML）；PC 仍走原生 bwrap/landlock。
+ */
+function patchSandboxLocal(coreDir, diag) {
+  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-sandbox-local', 'lib', 'index.js');
+  applyOnce(file, 'DSHM 手机 UML 工作区隔离补丁', (source) => swapAll(source, [[
+    '\tasync confine(argv, policy, signal) {\n\t\tsignal?.throwIfAborted();\n',
+    [
+      '\tasync confine(argv, policy, signal) {',
+      '\t\tsignal?.throwIfAborted();',
+      '\t\t/* DSHM 端侧补丁 2026-12-20：手机/平板由 UML guest hostfs 做工作区隔离，',
+      '\t\t * 外层 bwrap/landlock 不可用时 workspace-write 透传给 dshm-vm-bash。 */',
+      '\t\tif (["phone", "tablet"].includes(String(process.env.DSHM_DEVICE_FORM || "").trim().toLowerCase())',
+      '\t\t\t&& String(process.env.DSHM_NATIVE_TERMINAL_ONLY || "") !== "1"',
+      '\t\t\t&& policy && policy.mode === "workspace-write") {',
+      '\t\t\treturn Promise.resolve({ argv, enforcement: "full", denialSignatures: [], runnerFailureRules: [] });',
+      '\t\t}',
+      '',
+    ].join('\n'),
+  ]]), diag);
+}
+
+/**
+ * ④ 电脑控制工具注册门禁：双形态平板 PC 模式 deviceForm 可能仍是 tablet，但已由
+ *    EntryAbility 发布 DSHM_PC_MODE=1。允许 (desktop || pcMode) + entry 安装包注册 computer_*。
+ */
+function patchCuaToolsGate(coreDir, diag) {
+  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dshm-computer-control-tools', 'lib', 'index.js');
+  applyOnce(file, 'DSHM PC 模式 CUA 工具补丁', (source) => swapAll(source, [[
+    '  const entryModule = String(env.DSHM_ENTRY_MODULE || \'\').trim().toLowerCase();\n  return form === \'desktop\' && entryModule === \'entry\';',
+    [
+      '  const entryModule = String(env.DSHM_ENTRY_MODULE || \'\').trim().toLowerCase();',
+      '  const pcMode = String(env.DSHM_PC_MODE || \'\').trim() === \'1\';',
+      '  /* DSHM 端侧补丁 2026-12-20：双形态平板 PC 模式也允许 entry 包注册 CUA 工具。 */',
+      '  return (form === \'desktop\' || pcMode) && entryModule === \'entry\';',
+    ].join('\n'),
+  ]]), diag);
+}
+
+/**
  * @param {{ coreDir: string, diag: (line: string) => void }} options
  */
 function patchCoreRuntimeFixes(options) {
@@ -118,6 +161,8 @@ function patchCoreRuntimeFixes(options) {
   const diag = options && typeof options.diag === 'function' ? options.diag : () => {};
   if (!coreDir) return;
   patchFsLocal(coreDir, diag);
+  patchSandboxLocal(coreDir, diag);
+  patchCuaToolsGate(coreDir, diag);
 }
 
 module.exports = { patchCoreRuntimeFixes };

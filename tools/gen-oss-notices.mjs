@@ -202,7 +202,7 @@ const RUNTIME_COMPONENTS = [
     evidence: [join(RESFILE_ENTRY, 'toolchain', 'ffmpeg')],
   },
   {
-    name: 'BusyBox', version: '', license: 'GPL-2.0',
+    name: 'BusyBox', version: '1.37.0', license: 'GPL-2.0',
     copyright: 'Copyright (c) Erik Andersen, Rob Landley, Denys Vlasenko and others',
     source: 'https://busybox.net/',
     note: 'GPL 系列：随包仅提供可执行件，源码获取见上游地址',
@@ -213,7 +213,7 @@ const RUNTIME_COMPONENTS = [
     copyright: 'Copyright (c) QEMU contributors',
     source: 'https://www.qemu.org/',
     note: 'GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址',
-    evidence: [join(LIBS, 'libqemu-system-aarch64.so'), join(RESFILE_HOST, 'vm')],
+    evidence: [join(LIBS, 'libqemu-system-aarch64.so')],
   },
   {
     name: 'HiSH 运行件（guest VM 资产与构建配方）', version: 'release-20260516',

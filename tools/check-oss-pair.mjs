@@ -80,6 +80,12 @@ function evaluate({ panelCode, pairCode, profileCode, packCode, mainCode, placeC
   /* A 路（2026-12-10 裁决）：开源方案区改为配对/被远程网关 + 一键打开官方 Remote UI。 */
   need(panelCode.includes('打开 Remote 界面') && panelCode.includes('重置 Remote 状态')
     && panelCode.includes('扫码配对') && !panelCode.includes('/dshm-oss/api/host/create'), 'P22 开源方案区缺件（远程端扫码/被远程打开 Remote/重置；受控端自建出码应已移除）');
+  /* 平板矮屏：登录方式页签（DSHM/各扫码/密码）必须在可视区，不能被弹窗滚动挤出。 */
+  need(panelCode.includes('.dshRemoteLoginTabs{display:flex !important')
+    && panelCode.includes('@media (max-height:760px)')
+    && panelCode.includes('.dshRemoteEnable{min-height:0 !important')
+    && panelCode.includes('.dshRemoteLoginContent{height:auto !important')
+    && panelCode.includes('watchRemoteLoginUi'), 'P30 远程登录弹窗缺少平板矮屏适配（页签可见性/紧凑布局）');
   /* S3 受控端 host 侧：自动上线 */
   need(mainCode.includes('registerOssHost(ctx'), 'P23 宿主未注册受控端模块');
   need(placeCode.includes("FILES.push('dshm-oss-host.cjs')"), 'P24 打包清单缺少受控端模块（漏掉=require 崩）');
@@ -124,6 +130,7 @@ if (SELF_TEST) {
     ['M11 面板删重置入口', () => ({ ...base, panelCode: panel.replaceAll('重置 Remote 状态', '清空') })],
   ['M12 打包漏插件桥接', () => ({ ...base, placeCode: placeHost.replaceAll("FILES.push('dshm-oss-plugin-bridge.cjs');", '') })],
   ['M13 恢复 DSH Go 品牌', () => ({ ...base, vendorClientCode: vendorClient.replace('DSHM', 'DSH Go') })],
+  ['M14 删平板矮屏登录页签适配', () => ({ ...base, panelCode: panel.replace('@media (max-height:760px)', '@media (max-height:1px)') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {

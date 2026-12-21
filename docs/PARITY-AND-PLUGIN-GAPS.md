@@ -161,3 +161,5 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - **r205-p3 采集器增强（离线，未连设备）**：冷启就绪改为启动前记录日志基线、只在本次新增内容上匹配（`--strict-ready` 基线无效不判就绪），旧 READY 行不再误报；新增 `--phase scroll` 经 `uitest uiInput swipe` 按可配置节奏滚动并采样 CPU/RSS 均值/峰值/样本；session-switch 统计四类槽位挂载计数并以 `--switch-action` 标明人工切换（不伪造真实切换）；采集器自带纯函数 `--self-test` 覆盖增量匹配、严格模式、样本统计、阈值判定与布局计数。离线门禁主跑 + 12 变异自检通过；滚动 / 切会话真机剖面仍待上设备复测。
 
 本清单已补记截至 R204 的可见证据：R196–R204 的离线实现与真机正例见上表；R203 补 R200 常驻侧栏行、R204 补纯右槽 ready 修复 + 右坞真实附件/引用载荷 + 中文提交、R198 outline 真实 DOM 原生镜像渲染、合并 R198/P1.1/P1.2 三个独立工作树提交并取得 P3 首份真机剖面与采集器修复（`dist/acceptance/20261221-r202-device/`）。R204 结束已通过插件页卸载并重启核验：`@local/dsh-r202-probe`、`@local/r203-dock-probe`、`@local/r203-r198-outline-probe` 均不在已安装列表，`@local/dsh-deveco-code` 与 `dsh-hooks` 保留，未卸载应用/清数据；设备自建测试附件 `r201-attach-probe.txt` 已删除。鼠标滚轮/实体键盘、P1.1 内联授权、P1.2 真机逐屏配对、P2 原包矩阵、两处原版回退真机前置条件与 R199 扫光帧率仍待补，不将离线门禁等同于真机验收。
+
+2026-12-22 同步 `origin/main`（e483af0d，1.2.1 / 1010042、core dshm.47）并解决 63 个冲突；tablet/phone 构建成功，QA 包已同批安装 HSP/HAP 覆盖更新，真机冒烟布局与截图见 `dist/acceptance/20261222-main-merge-smoke/`，记录见 [交接](HANDOFF-20261219-main-merge.md)「同步源仓库 origin/main（2026-12-22）」。清单剩余真机/配对/性能项未因同步改变状态。

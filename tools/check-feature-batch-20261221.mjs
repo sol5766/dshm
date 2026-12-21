@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+/**
+ * 2026-12-21 批次静态门禁：
+ *   F1 服务卡片（4×4 + 定时刷新 + 会话清理）
+ *   F3 系统相机拍照入会话（不新增 CAMERA 权限）
+ *   F4 快捷方式（修正 tablet 目标模块 + 最近会话 / 任务状态）
+ *   F6 通知角标 + 最多两个动作按钮（打开会话 / 停止任务）
+ *   闪控球 PC 白方块回归（宿主透明窗 + overlay 去 systemMaterial + 前台隐藏）
+ *
+ * 只做源码/配置层断言；真机表现仍需设备验收。
+ */
+import { readFileSync, existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+const mods = ['entry', 'tablet', 'phone'];
+let fail = 0;
+const ok = (cond, label) => {
+  if (cond) console.log('  PASS  ' + label);
+  else { fail++; console.log('  FAIL  ' + label); }
+};
+
+console.log('# 2026-12-21 批次（F1/F3/F4/F6 + 闪控球回归）');
+
+// F1
+for (const mod of mods) {
+  const cfg = JSON.parse(read(`${mod}/src/main/resources/base/profile/form_config.json`));
+  const form = cfg.forms?.[0] ?? {};
+  ok(form.updateEnabled === true && form.updateDuration === 1
+    && form.supportDimensions?.includes('2*2') && form.supportDimensions?.includes('2*4')
+    && form.supportDimensions?.includes('4*4'), `${mod} 卡片 4*4 + 30min 定时刷新`);
+  ok(read(`${mod}/src/main/ets/form/pages/UsageCard.ets`).includes('open-session'),
+    `${mod} 卡片点击直达会话`);
+  ok(read(`${mod}/src/main/ets/form/CardState.ets`).includes('formDimension')
+    && read(`${mod}/src/main/ets/form/UsageFormAbility.ets`).includes('loadFormDimension'),
+    `${mod} 卡片尺寸档透传（4*4 排版）`);
+}
+ok(read('hostcore/app/main.js').includes('cardSessionStillExists')
+  && read('hostcore/app/main.js').includes('sessionCleanupTimer'),
+  'Host 会话删除后清空卡片会话');
+
+// F3
+ok(existsSync(join(ROOT, 'platform/src/main/ets/system/CameraPicker.ets')), 'CameraPicker 平台封装存在');
+ok(read('platform/src/main/ets/system/CameraPicker.ets').includes('cameraPicker.pick')
+  && !read('platform/src/main/ets/system/CameraPicker.ets').includes('ohos.permission.CAMERA'),
+  '相机使用 cameraPicker 且不申请 CAMERA 权限');
+for (const mod of mods) {
+  const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
+  ok(web.includes('CAMERA_SHIM_JS') && web.includes("'startCamera'") && web.includes('runTakePhoto'),
+    `${mod} Web 壳拍照入口接线`);
+  const moduleJson = read(`${mod}/src/main/module.json5`);
+  ok(!/"name"\s*:\s*"ohos\.permission\.CAMERA"/.test(moduleJson), `${mod} 未新增 CAMERA 权限`);
+}
+ok(read('phone/src/main/ets/mobile/MobileShell.ets').includes('takePhoto')
+  && read('phone/src/main/ets/mobile/MobileShell.ets').includes('addPhoto'),
+  'phone 原生壳拍照入口接线');
+
+// F4
+for (const mod of mods) {
+  const cfg = JSON.parse(read(`${mod}/src/main/resources/base/profile/shortcuts_config.json`));
+  const list = cfg.shortcuts ?? [];
+  const actions = list.map((s) => s?.wants?.[0]?.parameters?.dshAction);
+  ok(list.length >= 3 && actions.includes('new-session') && actions.includes('open-last-session')
+    && actions.includes('open-task-status'), `${mod} 快捷方式动作齐全`);
+  ok(list.every((s) => s?.wants?.[0]?.moduleName === mod && s?.wants?.[0]?.bundleName === 'com.dshm.dshclient'),
+    `${mod} 快捷方式目标模块正确`);
+  const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
+  ok(web.includes("id === 'open-last-session'") && web.includes("id === 'open-task-status'")
+    && web.includes('showTaskStatus'), `${mod} applyLaunchAction 处理新快捷方式`);
+}
+ok(read('phone/src/main/ets/mobile/MobileShell.ets').includes('consumeNativeLaunchAction')
+  && read('phone/src/main/ets/mobile/MobileShell.ets').includes("id === 'open-last-session'"),
+  'phone 原生壳处理快捷方式动作');
+
+// F6
+const nc = read('platform/src/main/ets/notify/NotificationCenter.ets');
+ok(nc.includes('setBadgeNumber') && nc.includes('liveDecision') && nc.includes('syncBadge'),
+  '通知角标按待决通知绝对值同步');
+ok(nc.includes('actionButtons') && nc.includes('buildActionButtons')
+  && nc.includes("'打开会话'") && nc.includes("'停止任务'"),
+  '通知动作按钮：打开会话 / 停止任务（最多 2 个）');
+ok(nc.includes('includeStop') && !nc.includes("'复制结果'"), '不提供第三个复制结果按钮');
+for (const mod of mods) {
+  const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
+  ok(web.includes("id === 'stop-task'") && web.includes('runStopTaskAction'),
+    `${mod} Web 壳处理停止任务动作`);
+}
+ok(read('phone/src/main/ets/mobile/MobileShell.ets').includes("id === 'stop-task'")
+  && read('phone/src/main/ets/mobile/MobileShell.ets').includes('cancelTurn(sid)'),
+  'phone 原生壳处理停止任务动作');
+ok(read('appstate/src/main/ets/store/SessionHub.ets').includes('cancelTurn(sessionIdOverride?: string)'),
+  'SessionHub 支持按通知会话 id 取消');
+
+// 闪控球回归：恢复最初版本（系统 floatingBall 模板，不拉起自绘 Ability）
+for (const mod of ['entry', 'tablet', 'phone']) {
+  const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
+  ok(web.includes('FloatingBallService.startPolling(ctx, this.launchUrl);')
+    && !web.includes("startPolling(ctx, this.launchUrl, 'FloatingBallAbility')"),
+    `${mod} 使用系统闪控球模板（最初版本）`);
+}
+
+console.log(fail === 0 ? '\nRESULT: PASS —— 全部批次断言通过' : `\nRESULT: FAIL —— ${fail} 项失败`);
+process.exit(fail === 0 ? 0 : 1);

@@ -62,6 +62,8 @@ export class NotificationCenter {
   private lastError: string = '';
   /** 去重键 → 已发布的通知 id */
   private live: Map<string, number> = new Map();
+  /** 当前已发布的决策类（审批/提问）通知键：桌面角标显示其数量（F6）。 */
+  private liveDecision: Set<string> = new Set();
 
   /** 绑定 UIAbility 上下文。必须在发布前调用。 */
   attach(context: common.UIAbilityContext): void {
@@ -118,6 +120,10 @@ export class NotificationCenter {
       await notificationManager.requestEnableNotification(this.context);
       this.diag('requestEnableNotification 已调用');
       this.enabled = await notificationManager.isNotificationEnabled();
+      if (!this.enabled) {
+        this.liveDecision.clear();
+      }
+      void this.syncBadge();
       return this.enabled;
     } catch (err) {
       const e = err as BusinessError;
@@ -330,8 +336,20 @@ export class NotificationCenter {
       if (agent !== undefined) {
         request.wantAgent = agent;
       }
+      const actionSid: string = draft.route !== undefined && draft.route.sessionId !== undefined
+        ? draft.route.sessionId : '';
+      if (actionSid.length > 0) {
+        const actions = await this.buildActionButtons(id, actionSid, draft.slot !== NotifySlot.OUTCOME);
+        if (actions !== undefined) request.actionButtons = actions;
+      }
       await notificationManager.publish(request);
       this.live.set(draft.key, id);
+      if (draft.slot === NotifySlot.DECISION) {
+        this.liveDecision.add(draft.key);
+      } else {
+        this.liveDecision.delete(draft.key);
+      }
+      void this.syncBadge();
       this.lastError = '';
       this.diag(`publish OK key=${draft.key} id=${id}`);
       return id;
@@ -378,6 +396,10 @@ export class NotificationCenter {
         await this.buildRouteAgent(id, this.routeForSession(sessionId));
       if (progressAgent !== undefined) {
         request.wantAgent = progressAgent;
+      }
+      if (sessionId !== undefined && sessionId.length > 0) {
+        const actions = await this.buildActionButtons(id, sessionId, true);
+        if (actions !== undefined) request.actionButtons = actions;
       }
       await notificationManager.publish(request);
       this.live.set('progress:' + taskId, id);
@@ -449,6 +471,10 @@ export class NotificationCenter {
       if (agent !== undefined) {
         request.wantAgent = agent;
       }
+      if (sessionId !== undefined && sessionId.length > 0) {
+        const actions = await this.buildActionButtons(id, sessionId, false);
+        if (actions !== undefined) request.actionButtons = actions;
+      }
       await notificationManager.publish(request);
       this.live.set('done:' + taskId, id);
       this.diag(`completion OK taskId=${taskId} id=${id} failed=${failed}`);
@@ -468,23 +494,27 @@ export class NotificationCenter {
       return;
     }
     this.live.delete(key);
+    this.liveDecision.delete(key);
     try {
       await notificationManager.cancel(id);
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'cancel %{public}d failed: %{public}s', id, e.message);
     }
+    void this.syncBadge();
   }
 
   /** 撤回全部本应用通知（退出登录 / 切换 Host / 用户手动清空时使用）。 */
   async withdrawAll(): Promise<void> {
     this.live.clear();
+    this.liveDecision.clear();
     try {
       await notificationManager.cancelAll();
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'cancelAll failed: %{public}s', e.message);
     }
+    void this.syncBadge();
   }
 
   /** 当前通知中心事实（诊断页展示，D1 §7.8）。 */
@@ -512,6 +542,71 @@ export class NotificationCenter {
 
   private async buildAgent(id: number, draft: NotificationDraft): Promise<WantAgent | undefined> {
     return this.buildRouteAgent(id, draft.route);
+  }
+
+  /** 同步桌面角标：绝对值 = 当前待决（审批/提问）通知数；权限关闭/无待决时清 0。 */
+  private async syncBadge(): Promise<void> {
+    if (this.context === undefined) return;
+    const count: number = this.enabled ? this.liveDecision.size : 0;
+    try {
+      await notificationManager.setBadgeNumber(count);
+      this.diag(`badge set count=${count}`);
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.debug(DOMAIN, TAG, 'setBadgeNumber(%{public}d) failed: %{public}s', count, e.message);
+    }
+  }
+
+  /**
+   * 构造动作按钮（系统上限 2 个）：打开会话 / 停止任务。
+   * completion 不挂停止按钮（任务已结束）；其余有 sessionId 的通知最多挂这两个。
+   */
+  private async buildActionButtons(id: number, sessionId: string, includeStop: boolean):
+    Promise<Array<notificationManager.NotificationActionButton> | undefined> {
+    if (this.context === undefined || sessionId.length === 0) return undefined;
+    const out: Array<notificationManager.NotificationActionButton> = [];
+    const openParams: Record<string, Object> = {};
+    openParams['dshAction'] = 'open-session';
+    openParams['dshSessionId'] = sessionId;
+    openParams['dshTitle'] = '';
+    const openButton = await this.buildActionButton(id + 1, '打开会话', openParams);
+    if (openButton !== undefined) out.push(openButton);
+    if (includeStop) {
+      const stopParams: Record<string, Object> = {};
+      stopParams['dshAction'] = 'stop-task';
+      stopParams['dshSessionId'] = sessionId;
+      const stopButton = await this.buildActionButton(id + 2, '停止任务', stopParams);
+      if (stopButton !== undefined) out.push(stopButton);
+    }
+    return out.length > 0 ? out : undefined;
+  }
+
+  private async buildActionButton(requestCode: number, title: string,
+    parameters: Record<string, Object>): Promise<notificationManager.NotificationActionButton | undefined> {
+    if (this.context === undefined) return undefined;
+    try {
+      const info: wantAgent.WantAgentInfo = {
+        wants: [
+          {
+            bundleName: this.context.abilityInfo.bundleName,
+            abilityName: this.context.abilityInfo.name,
+            parameters: parameters
+          }
+        ],
+        actionType: wantAgent.OperationType.START_ABILITY,
+        requestCode: requestCode
+      };
+      const agent: WantAgent = await wantAgent.getWantAgent(info);
+      const button: notificationManager.NotificationActionButton = {
+        title: title,
+        wantAgent: agent
+      };
+      return button;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'getWantAgent(action=%{public}s) failed: %{public}s', title, e.message);
+      return undefined;
+    }
   }
 
   /**

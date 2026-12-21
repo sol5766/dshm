@@ -86,7 +86,7 @@ function fixture(seed = {}) {
     import: async (ctx, root, candidates, mappings, sink) => {
       const p = progress('import');
       sink(p);
-      return { ok: true, summary: 'Import complete', progress: p, outcomes: [] };
+      return { ok: true, summary: 'Import complete', progress: p, outcomes: [], needsRestart: false };
     }
   };
   const store = {
@@ -127,6 +127,10 @@ function fixture(seed = {}) {
     silentSignIn: (ctx, interactive) => { env.silentCalls++; return env.signIn(ctx, interactive); },
     SilentSignInKind: { OK: 'ok', NOT_SIGNED_IN: 'not-signed-in', CANCELED: 'canceled' },
     initialProgress: (task) => ({ ...progress(task), total: 0, succeeded: 0, preparedBytes: 0 }),
+    deviceInfo: { deviceType: 'tablet' },
+    UnitOutcome: { PENDING: 'pending', OK: 'ok', SKIPPED: 'skipped', FAILED: 'failed', CONFLICT: 'conflict' },
+    planWorkspaces: () => ({}),
+    markSynced: async () => {},
     buildManifest: () => ({ sessionCount: 1, totalBytes: 8 }),
     mergePlans: () => ({}), planSessions: () => ({}), planAttachments: () => ({}), planSkills: () => ({}),
     runUpload: (...args) => env.upload(...args),
@@ -138,7 +142,7 @@ function fixture(seed = {}) {
     runPluginRestore: (...args) => env.restorePlugins(...args),
     statByKind: async () => ({ ok: true, value: [] }),
     relationalStore: { SyncMode: { SYNC_MODE_CLOUD_FIRST: 1 } },
-    fileIo: {}, fs: { listFileSync: () => [] },
+    fileIo: {}, fs: { listFileSync: () => [], accessSync: () => false, readTextSync: () => '' },
     fetchAccountDisplayName: (...args) => env.profile(...args),
     getContext: () => ({}), px2vp: (value) => value,
     window: { getLastWindow: async () => ({ getWindowProperties: () => ({ windowRect: { height: 800 } }) }) },
@@ -276,13 +280,12 @@ for (const change of ['signOut', 'switchAccount']) {
 const failures = [
   ['upload exception', 'upload', (f) => { f.env.upload = async () => { throw new Error('upload failed'); }; }],
   ['upload report', 'upload', (f) => { f.env.upload = async () => ({ ok: false, summary: 'Cloud failed', cloudError: 'offline' }); }],
-  ['plugin manifest', 'upload', (f) => { f.engine.uploadPluginManifest = async () => 'Plugin manifest failed'; }],
   ['store open', 'pull', (f) => { f.env.openStore = async () => ({ ok: false, value: null, error: 'Store failed' }); }],
   ['enable cloud', 'pull', (f) => { f.env.enable = async () => ({ ok: false, error: 'Enable failed' }); }],
   ['pull cloud', 'pull', (f) => { f.env.cloud = async () => ({ ok: false, error: 'Cloud failed' }); }],
   ['discovery', 'pull', (f) => { f.env.discover = async () => { throw new Error('Discovery failed'); }; }],
   ['import exception', 'pull', (f) => { f.env.import = async () => { throw new Error('Import failed'); }; }],
-  ['import report', 'pull', (f) => { f.env.import = async () => ({ ok: false, summary: 'Import partially failed' }); }]
+  ['import report', 'pull', (f) => { f.env.import = async () => ({ ok: false, summary: 'Import partially failed', outcomes: [], needsRestart: false }); }]
 ];
 for (const [name, action, configure] of failures) {
   test(`${name} converges progress, result and persisted retry action`, async () => {

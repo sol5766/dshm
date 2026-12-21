@@ -69,11 +69,14 @@ export class HttpClient {
   async send(url: string, authority: string, post: boolean, body: string | ArrayBuffer | undefined,
     timeoutMs: number, collectCookies: boolean, responseLimit?: number, sensitiveBody?: boolean,
     byteAttachment: boolean = false, cancellation?: RpcCancellation, maxRedirects?: number,
-    redactQuery: boolean = false): Promise<HttpOutcome> {
+    redactQuery: boolean = false, origin?: string): Promise<HttpOutcome> {
     const header: Record<string, string> = {};
     header['accept'] = byteAttachment ? 'multipart/form-data, application/json' : 'application/json, text/plain, */*';
     if (post && body !== undefined) {
       header['content-type'] = body instanceof ArrayBuffer ? 'application/octet-stream' : 'application/json';
+    }
+    if (origin !== undefined && origin.length > 0) {
+      header['origin'] = origin;
     }
     const cookie: string | undefined = this.jar.headerFor(authority);
     if (cookie !== undefined) {
@@ -103,12 +106,19 @@ export class HttpClient {
      * （此前几轮因"用了没导入的 hilog"把构建打挂过两次，这里避开该坑）。
      */
     if (!(body instanceof ArrayBuffer)) {
-      const loggedUrl: string = redactQuery ? url.split('?')[0].split('#')[0] : url;
-      console.info(`DSHM-REQ ${post ? 'POST' : 'GET'} ${loggedUrl}`
+      const safeUrl: string = redactQuery ? url.split('?')[0].split('#')[0]
+        : url.replace(/([?&](?:token|dshToken|key|code)=)[^&]*/gi, '$1***');
+      /* 日志纪律：配对 URI / 启动令牌 / 凭据请求体不得进日志；普通诊断体只保留前 120 字节。 */
+      const bodySensitive: boolean = sensitiveBody === true || (body !== undefined &&
+        (/token|secret|password|passwd|api[_-]?key|credential|authorization|dshkit:|qrText/i.test(body)
+          || /"(?:key|value|uri)"\s*:/i.test(body)));
+      const bodyForLog: string = body === undefined ? '' :
+        (bodySensitive ? ' body=[redacted]' : ` body=${body.substring(0, 120)}`);
+      console.info(`DSHM-REQ ${post ? 'POST' : 'GET'} ${safeUrl}`
         + ` content-type=${header['content-type'] ?? '(none)'}`
         + ` cookie=${cookie === undefined ? '(none)' : `${cookie.length}B`}`
         + ` bodyLen=${body === undefined ? 0 : body.length}`
-        + (body === undefined || sensitiveBody ? '' : ` body=${body.substring(0, 120)}`));
+        + bodyForLog);
     }
     if (cancellation !== undefined && typeof body === 'string' && post && !byteAttachment) {
       const reply = await this.sendCancellable(url, header, body, timeoutMs, responseLimit ?? 1024 * 1024, cancellation);

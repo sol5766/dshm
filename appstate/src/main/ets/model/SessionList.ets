@@ -44,6 +44,10 @@ export interface SessionListItem {
   blank: boolean;
   /** 原始对象（供尚未建模的字段使用） */
   raw: Object;
+  /** 父会话 id（仅子智能体会话有） */
+  parentSessionId: string;
+  /** 来源（实测唯一取值 'subagent'） */
+  origin: string;
 }
 
 /** 列表返回 */
@@ -110,7 +114,9 @@ export function projectSessionList(value: Object | undefined): SessionListPage {
       createdAt: pickNumber(raw, FIELD_ALIASES.createdAt),
       running: pickBoolean(raw, FIELD_ALIASES.running),
       blank: pickBoolean(raw, ['blank']),
-      raw: raw
+      raw: raw,
+      parentSessionId: pickString(raw, ['parentSessionId']),
+      origin: pickString(raw, ['origin'])
     };
     if (item.id.length === 0) {
       // 无 id 的条目无法用于后续调用，跳过而不是产出脏数据

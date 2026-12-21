@@ -24,9 +24,13 @@ const TOKEN_FILE = 'token.json';
 const STATUS_FILE = 'status.json';
 const START_REQUEST_FILE = 'start.request';
 const PERMISSION_REQUEST_FILE = 'permission.request';
+const PERMISSION_PROBE_FILE = 'permission-probe.json';
+/* 主进程探针按 5s 心跳刷新 updatedAt；30s 未更新才视为陈旧，回退到 :cua status.json / 未知。 */
+const PERMISSION_PROBE_STALE_MS = 30 * 1000;
 const CMD_PREFIX = 'cmd-';
 const ACK_PREFIX = 'ack-';
-const POLL_MS = 25;
+/* 文件桥 ack 轮询：10ms 一次，并先读再睡，避免每次点击白等一个固定 25ms 间隔。 */
+const POLL_MS = 10;
 const MAX_OPS_PER_COMMAND = 500;
 const MAX_TEXT_LENGTH = 5000;
 const WHEEL_NOTCHES_PER_PAGE = 3;
@@ -258,6 +262,51 @@ function charToKeyOps(char) {
   return ops;
 }
 
+/**
+ * 官方 CUA 协议把 key 与 modifiers 分开传；这里解析成 host key token。
+ * 支持单字符（含大写/符号自动补 Shift）与常见命名键（Return/Escape/ArrowUp/PageDown 等）。
+ */
+function cuaSingleKey(key) {
+  const raw = String(key ?? '').trim();
+  if (raw.length === 0) throw fail('invalid_request', 'key must be non-empty');
+  if (raw.length === 1) {
+    const entry = CHAR_KEY_TABLE.get(raw) ?? CHAR_KEY_TABLE.get(raw.toLowerCase());
+    if (!entry) throw fail('invalid_request', `unsupported key: ${raw}`);
+    return { token: entry.key, shift: entry.shift === true };
+  }
+  const lower = raw.toLowerCase().replace(/\s+/g, '');
+  const named = NAMED_KEY_ALIASES.get(lower) ?? NAMED_KEY_ALIASES.get(lower.replace(/[_-]/g, ''));
+  if (named) return { token: named, shift: false };
+  throw fail('invalid_request', `unsupported key: ${raw}`);
+}
+
+function cuaKeyOps(key, modifiers, direction) {
+  const resolved = cuaSingleKey(key);
+  const mods = modifiersToKeyNames(modifiers ?? []);
+  if (direction === 'down' || direction === 'up') {
+    const seq = [];
+    if (resolved.shift) seq.push('shift_left');
+    seq.push(resolved.token);
+    if (direction === 'down') return seq.map((token) => ({ op: 'key_down', key: token }));
+    return [...seq].reverse().map((token) => ({ op: 'key_up', key: token }));
+  }
+  const chord = [];
+  const seen = new Set();
+  const add = (token) => {
+    if (seen.has(token)) return;
+    seen.add(token);
+    chord.push(token);
+  };
+  for (const mod of mods) add(mod);
+  if (resolved.shift) add('shift_left');
+  add(resolved.token);
+  if (chord.length > 5) throw fail('invalid_request', 'at most 5 keys can be held simultaneously');
+  const ops = [];
+  for (const token of chord) ops.push({ op: 'key_down', key: token });
+  for (const token of [...chord].reverse()) ops.push({ op: 'key_up', key: token });
+  return ops;
+}
+
 function buttonOf(mouseButton) {
   const value = mouseButton ?? 'left';
   if (value === 'left' || value === 'l') return 0;
@@ -408,12 +457,15 @@ function registerComputerControl(ctx, options) {
   const auditFile = path.join(home, BRIDGE_DIR_NAME, 'audit.jsonl');
   const deviceForm = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
   const entryModule = String(process.env.DSHM_ENTRY_MODULE || '').trim().toLowerCase();
+  const pcMode = String(process.env.DSHM_PC_MODE || '').trim() === '1';
   /*
-   * 2026-12-17：电脑控制只属于 2in1/PC 形态的 entry 安装包。
-   * 双形态平板安装 tablet 包（哪怕处于 PC 模式）不再被型号白名单强行算 desktop；
-   * 而在 PC 模式安装 entry 包时 deviceForm=desktop 且 module=entry，才可用。
+   * 2026-12-20：双形态平板 PC 模式下 deviceForm 可能仍为 tablet（系统原始 deviceType），
+   * 但窗口已是桌面形态；允许 (desktop 或 pcMode) + entry 安装包启用 CUA。
+   * 仍要求 entry 安装包：tablet 包没有 :cua ability / CONTROL_DEVICE 权限，不能伪装支持。
    */
-  const supported = deviceForm === 'desktop' && entryModule === 'entry';
+  const supported = (deviceForm === 'desktop' || pcMode) && entryModule === 'entry';
+  const unsupportedReason = supported ? ''
+    : (entryModule !== 'entry' ? 'wrong_package' : 'not_pc_mode');
 
   let settingsCache = null;
   let settingsMtime = -1;
@@ -471,6 +523,19 @@ function registerComputerControl(ctx, options) {
     const parsed = readJsonFile(path.join(bridgeDir, STATUS_FILE));
     return isPlainObject(parsed) ? parsed : null;
   }
+  function readPermissionProbe() {
+    const parsed = readJsonFile(path.join(bridgeDir, PERMISSION_PROBE_FILE));
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.permissions)) return null;
+    const updatedAt = Number(parsed.updatedAt) || 0;
+    if (!Number.isFinite(updatedAt) || updatedAt <= 0 || Date.now() - updatedAt > PERMISSION_PROBE_STALE_MS) {
+      return null;
+    }
+    return {
+      controlDevice: parsed.permissions.controlDevice === true,
+      screenCapture: parsed.permissions.screenCapture === true,
+      updatedAt,
+    };
+  }
   function writeStartRequest() {
     ensureBridgeDir();
     const target = path.join(bridgeDir, START_REQUEST_FILE);
@@ -520,7 +585,6 @@ function registerComputerControl(ctx, options) {
     const deadline = Date.now() + timeoutMs;
     try {
       while (Date.now() < deadline) {
-        await sleep(POLL_MS);
         const ack = readJsonFile(ackPath);
         if (ack && ack.id === id) {
           if (ack.ok === true) return ack.data ?? {};
@@ -528,6 +592,7 @@ function registerComputerControl(ctx, options) {
           const message = typeof ack.error?.message === 'string' ? ack.error.message : '电脑控制执行端返回失败';
           throw fail(mapHelperCode(code), message, false);
         }
+        await sleep(POLL_MS);
       }
       throw fail('timeout', `电脑控制执行端在 ${timeoutMs}ms 内未应答（命令类型 ${type}）；请重新观察后再决定，不要盲目重试`, true);
     } finally {
@@ -546,23 +611,29 @@ function registerComputerControl(ctx, options) {
 
   function statusSnapshot(extra) {
     const status = readStatus();
+    const probe = readPermissionProbe();
     const tokenAlive = readToken().length > 0;
     const current = loadSettings();
-    const permissions = isPlainObject(status?.permissions)
-      ? {
-        controlDevice: status.permissions.controlDevice === true,
-        screenCapture: status.permissions.screenCapture === true,
-      }
-      : { controlDevice: false, screenCapture: false };
+    // 权限优先取主进程探针 permission-probe.json：:cua 空闲退出后 status.json 会清掉，
+    // 不能因为执行端没在运行就把已授予的系统权限显示成「去开启」。
+    const source = probe !== null
+      ? probe
+      : (status && isPlainObject(status.permissions) ? status.permissions : null);
+    const permissions = {
+      controlDevice: source !== null && source.controlDevice === true,
+      screenCapture: source !== null && source.screenCapture === true,
+    };
     const granted = permissions.controlDevice && permissions.screenCapture;
-    const permission = status && typeof status.permission === 'string'
-      ? status.permission
-      : (granted ? 'granted' : 'unknown');
+    const permission = source !== null
+      ? (granted ? 'granted' : 'needs-grant')
+      : (status && typeof status.permission === 'string' ? status.permission : 'unknown');
     return {
       ok: true,
       supported,
+      unsupportedReason,
       deviceForm,
       entryModule,
+      pcMode,
       toolsRegistered: !!(globalThis.__DSHM_CUA_TOOLS__ && Number(globalThis.__DSHM_CUA_TOOLS__.count) > 0),
       toolsForm: globalThis.__DSHM_CUA_TOOLS__ ? String(globalThis.__DSHM_CUA_TOOLS__.form || '') : '',
       enabled: current.enabled,
@@ -709,8 +780,8 @@ function registerComputerControl(ctx, options) {
     return out;
   }
 
-  async function captureScreenshot(settings, timeoutMs) {
-    const shot = await callBridge('screenshot', { displayId: 0 }, timeoutMs);
+  async function captureScreenshot(settings, timeoutMs, format = 'jpeg') {
+    const shot = await callBridge('screenshot', { displayId: 0, ...(format === 'png' ? { format: 'png' } : {}) }, timeoutMs);
     const file = typeof shot?.path === 'string' ? shot.path : '';
     if (file === '') throw fail('screenshot_unavailable', 'screenshot: bridge returned no path');
     let bytes = 0;
@@ -741,6 +812,9 @@ function registerComputerControl(ctx, options) {
       height,
       display_width: displayWidth,
       display_height: displayHeight,
+      mime_type: typeof shot.mime_type === 'string' && shot.mime_type.length > 0
+        ? shot.mime_type
+        : (format === 'png' ? 'image/png' : 'image/jpeg'),
       provider: typeof shot.provider === 'string' ? shot.provider : 'arkts-screenshot',
     };
   }
@@ -757,16 +831,8 @@ function registerComputerControl(ctx, options) {
     const started = Date.now();
     let auditBundle = '';
     try {
-      // —— 无副作用/状态类工具：不要求 enabled，但按需拉起 helper 以读权限快照 ——
+      // —— 无副作用/状态类工具：不要求 enabled；只读主进程权限探针，不拉起 :cua ——
       if (toolName === 'computer_request_access') {
-        if (supported && readToken().length === 0) {
-          try { writeStartRequest(); } catch { /* ignore */ }
-          try {
-            await waitForToken(Math.min(timeouts.bridgeMs, 4000));
-          } catch { /* 返回 bridge_alive:false */ }
-        }
-        // 等一拍让 :cua 写首份 status.json
-        for (let i = 0; i < 10 && readStatus() === null; i += 1) await sleep(100);
         const snap = statusSnapshot();
         scheduleIdleShutdown();
         return {
@@ -823,6 +889,9 @@ function registerComputerControl(ctx, options) {
             windows: rects,
             target_window_rect: target,
             own_window_rect: layout?.ownWindowRect ?? null,
+            ...(state.shot
+              ? { display_width: state.shot.display_width, display_height: state.shot.display_height }
+              : {}),
             note: '窗口信息只有矩形、没有身份/标题；坐标始终按整屏操作，target_window_rect 仅作诊断参考，不要减偏移。',
           };
         }
@@ -849,9 +918,11 @@ function registerComputerControl(ctx, options) {
             await sleep(400);
           }
           let layout;
-          try {
-            layout = await callBridge('window_layout', {}, timeouts.commandMs);
-          } catch { layout = undefined; }
+          if (args.skip_window_layout !== true) {
+            try {
+              layout = await callBridge('window_layout', {}, timeouts.commandMs);
+            } catch { layout = undefined; }
+          }
           const rects = Array.isArray(layout?.windows) ? layout.windows : [];
           const target = pickTargetWindow(rects);
           const payload = {
@@ -864,7 +935,12 @@ function registerComputerControl(ctx, options) {
               : { window_id: 0, title: 'full display', bounds: 'full-display', display_id: 0 },
             tree: 'visual mode: 本平台没有无障碍树；用截图观察、按截图坐标操作',
             text: 'visual mode: 本平台没有无障碍树；用截图观察、按截图坐标操作',
-            display: { display_id: 0 },
+            display: {
+              display_id: 0,
+              ...(state.shot
+                ? { width: state.shot.display_width, height: state.shot.display_height }
+                : {}),
+            },
             windows: rects,
             target_window_rect: target,
             own_window_rect: layout?.ownWindowRect ?? null,
@@ -876,19 +952,22 @@ function registerComputerControl(ctx, options) {
           };
           if (includeScreenshot) {
             try {
-              const shot = await captureScreenshot(settings, timeouts.commandMs);
+              const shotFormat = args.screenshot_format === 'png' ? 'png' : 'jpeg';
+              const shot = await captureScreenshot(settings, timeouts.commandMs, shotFormat);
               payload.capture = {
                 provider: shot.provider,
                 bytes: shot.bytes,
                 width: shot.width,
                 height: shot.height,
-                mime_type: 'image/jpeg',
+                display_width: shot.display_width,
+                display_height: shot.display_height,
+                mime_type: shot.mime_type,
               };
-              payload.image = { mime_type: 'image/jpeg', width: shot.width, height: shot.height };
+              payload.image = { mime_type: shot.mime_type, width: shot.width, height: shot.height };
               payload.screenshot_path = shot.path;
               payload.coordinate_scale = { x: shot.display_width / shot.width, y: shot.display_height / shot.height };
               payload.screenshot_hint =
-                '截图已保存为沙箱 JPEG；请调用 read_image 并传入 screenshot_path 查看当前界面（模型需支持图像输入）。'
+                `截图已保存为沙箱 ${shotFormat === 'png' ? 'PNG' : 'JPEG'}；请调用 read_image 并传入 screenshot_path 查看当前界面（模型需支持图像输入）。`
                 + '图片可能缩到 1280 宽；坐标从返回图片读取 0<=x<width、0<=y<height 并原样提交，运行时自动还原到显示像素。';
             } catch (error) {
               payload.screenshot = `unavailable: ${error?.message ?? error}`;
@@ -900,17 +979,31 @@ function registerComputerControl(ctx, options) {
           return payload;
         }
         case 'computer_click': {
-          const { x, y } = requireCoordinateTarget(args.target, toolName);
           const button = buttonOf(args.mouse_button);
+          if (args.cua_toggle === 'down' || args.cua_toggle === 'up') {
+            const ops = [{ op: args.cua_toggle === 'down' ? 'button_down' : 'button_up', button }];
+            await callBridge('exec', { ops }, timeouts.actionMs);
+            scheduleIdleShutdown();
+            return { action_sent: true };
+          }
+          const { x, y } = requireCoordinateTarget(args.target, toolName);
           const count = Math.min(Math.max(Number(args.click_count) || 1, 1), 3);
           const mods = modifiersToKeyNames(args.modifiers);
           if (args.strategy === 'a11y') {
             throw fail('action_unavailable', 'strategy=a11y 在本平台不可用（没有无障碍树）；请使用坐标点击');
           }
+          if (args.move_only === true) {
+            const prepared = prepareOps([{ op: 'move', x, y }], args.coordinate_space);
+            await callBridge('exec', { ops: prepared }, timeouts.actionMs);
+            scheduleIdleShutdown();
+            return { action_sent: true, moved: true };
+          }
+          const holdMs = clampNumber(args.hold_ms, 0, 5000, 0);
           const ops = [{ op: 'move', x, y }];
           for (const key of mods) ops.push({ op: 'key_down', key });
           for (let i = 0; i < count; i += 1) {
             ops.push({ op: 'button_down', button });
+            if (holdMs > 0) ops.push({ op: 'sleep', ms: holdMs });
             ops.push({ op: 'button_up', button });
           }
           for (const key of [...mods].reverse()) ops.push({ op: 'key_up', key });
@@ -923,18 +1016,22 @@ function registerComputerControl(ctx, options) {
           const from = requireCoordinateTarget(args.from_target ?? args.from, toolName);
           const to = requireCoordinateTarget(args.to ?? args.to_target, toolName);
           const mods = modifiersToKeyNames(args.modifiers);
+          const button = buttonOf(args.mouse_button);
+          const steps = clampNumber(args.steps, 1, 50, 6);
+          const durationMs = clampNumber(args.duration_ms, 0, 5000, 0);
+          const stepSleep = durationMs > 0 ? Math.max(1, Math.round(durationMs / steps)) : 0;
           const ops = [{ op: 'move', x: from.x, y: from.y }];
           for (const key of mods) ops.push({ op: 'key_down', key });
-          ops.push({ op: 'button_down', button: 0 });
-          const steps = 6;
+          ops.push({ op: 'button_down', button });
           for (let i = 1; i <= steps; i += 1) {
             ops.push({
               op: 'move',
               x: Math.round(from.x + (to.x - from.x) * (i / steps)),
               y: Math.round(from.y + (to.y - from.y) * (i / steps)),
             });
+            if (stepSleep > 0) ops.push({ op: 'sleep', ms: stepSleep });
           }
-          ops.push({ op: 'button_up', button: 0 });
+          ops.push({ op: 'button_up', button });
           for (const key of [...mods].reverse()) ops.push({ op: 'key_up', key });
           const prepared = prepareOps(ops, args.coordinate_space);
           await callBridge('exec', { ops: prepared }, timeouts.actionMs);
@@ -943,11 +1040,23 @@ function registerComputerControl(ctx, options) {
         }
         case 'computer_scroll': {
           const { x, y } = requireCoordinateTarget(args.target, toolName);
-          const direction = String(args.scroll_direction ?? 'down');
-          if (!['up', 'down', 'left', 'right'].includes(direction)) {
-            throw fail('invalid_request', `unsupported scroll_direction: ${direction}`);
+          let ops;
+          if (args.delta_lines_x !== undefined || args.delta_lines_y !== undefined) {
+            const dx = Math.min(10, Math.max(-10, Math.trunc(Number(args.delta_lines_x) || 0)));
+            const dy = Math.min(10, Math.max(-10, Math.trunc(Number(args.delta_lines_y) || 0)));
+            if (dx === 0 && dy === 0) {
+              return { action_sent: false, note: 'scroll delta is zero; no input sent' };
+            }
+            ops = [{ op: 'move', x, y }];
+            if (dy !== 0) ops.push({ op: 'wheel', axis: 'vertical', value: -dy });
+            if (dx !== 0) ops.push({ op: 'wheel', axis: 'horizontal', value: -dx });
+          } else {
+            const direction = String(args.scroll_direction ?? 'down');
+            if (!['up', 'down', 'left', 'right'].includes(direction)) {
+              throw fail('invalid_request', `unsupported scroll_direction: ${direction}`);
+            }
+            ops = [{ op: 'move', x, y }, ...wheelOps(direction, args.scroll_amount)];
           }
-          const ops = [{ op: 'move', x, y }, ...wheelOps(direction, args.scroll_amount)];
           const prepared = prepareOps(ops, args.coordinate_space);
           await callBridge('exec', { ops: prepared }, timeouts.actionMs);
           scheduleIdleShutdown();
@@ -994,6 +1103,18 @@ function registerComputerControl(ctx, options) {
           };
         }
         case 'computer_key': {
+          if (typeof args.cua_key === 'string' && args.cua_key.trim().length > 0) {
+            const direction = args.key_direction === 'down' || args.key_direction === 'up'
+              ? args.key_direction
+              : undefined;
+            const ops = cuaKeyOps(args.cua_key, args.modifiers, direction);
+            if (ops.length > MAX_OPS_PER_COMMAND) {
+              throw fail('invalid_request', `key expands to ${ops.length} ops (limit ${MAX_OPS_PER_COMMAND})`);
+            }
+            await callBridge('exec', { ops }, timeouts.actionMs);
+            scheduleIdleShutdown();
+            return { action_sent: true };
+          }
           const names = parseKeyChord(args.text);
           if (names.length === 0) throw fail('invalid_request', 'key needs a non-empty text chord (e.g. "Ctrl+A")');
           if (names.length > 5) throw fail('invalid_request', 'at most 5 keys can be held simultaneously');
@@ -1093,14 +1214,20 @@ function registerComputerControl(ctx, options) {
       if (request.method !== 'GET') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
       try {
         const settings = loadSettings();
-        // 打开面板/状态查询时按需拉起 :cua（写 start.request，不写权限请求，不弹授权框）。
-        if (supported && readToken().length === 0 && Date.now() - state.lastWakeWriteAt > 2000) {
-          try { writeStartRequest(); } catch { /* ignore */ }
-        }
+        // 状态查询只读：不在这里拉起 :cua，避免打开「设备与连接」时闪出透明执行端窗口。
+        // 权限状态读主进程探针 permission-probe.json（ArkTS 主进程每秒刷新），
+        // 执行端 :cua 没在运行时也能立刻识别已授予的「辅助操作」「截屏」。
+        // 仅在用户明确开启/点「去开启权限」或执行电脑控制工具时才由 waitForToken 写 start.request。
         // 已开启但任一权限被撤销 ⇒ 自动关闭（不自动重开）并给出一次性提示。
         let notice = '';
         const status = readStatus();
-        if (settings.enabled && status !== null && status.permission !== 'granted') {
+        const probe = readPermissionProbe();
+        const permSource = probe !== null
+          ? probe
+          : (status && isPlainObject(status.permissions) ? status.permissions : null);
+        const permissionsRevoked = permSource !== null
+          && (permSource.controlDevice !== true || permSource.screenCapture !== true);
+        if (settings.enabled && permissionsRevoked) {
           settings.enabled = false;
           try { saveSettings(settings); } catch { /* ignore */ }
           notice = 'permissions_revoked';
@@ -1134,20 +1261,40 @@ function registerComputerControl(ctx, options) {
         const settings = loadSettings();
         if (body.action === 'open-permission') {
           if (!supported) { sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1 的 entry 安装包' }); return; }
-          if (readToken().length === 0) {
-            try {
-              await waitForToken(loadSettings().timeouts.bridgeMs);
-            } catch (error) {
-              sendJson(response, 503, { ok: false, error: error?.code ?? 'helper_unavailable', message: error?.message ?? String(error) });
-              return;
-            }
-          }
           const permission = body.permission === 'control' || body.permission === 'screen' ? body.permission : '';
+          // 已经授予的权限不再写 permission.request / 不再跳系统设置页：
+          // 面板缓存、旧会话或模型重复请求都不能把用户反复带去「去开启」。
+          const snapshot = statusSnapshot();
+          const alreadyGranted = permission === 'control'
+            ? snapshot.permissions.controlDevice === true
+            : permission === 'screen'
+              ? snapshot.permissions.screenCapture === true
+              : snapshot.permissions.controlDevice === true && snapshot.permissions.screenCapture === true;
+          if (alreadyGranted) {
+            scheduleIdleShutdown();
+            sendJson(response, 200, {
+              ...snapshot,
+              ok: true,
+              requested: false,
+              alreadyGranted: true,
+              permission,
+              message: permission === 'control'
+                ? '「辅助操作」已开启，无需重复设置'
+                : permission === 'screen'
+                  ? '「截屏」已开启，无需重复设置'
+                  : '两项权限均已开启，无需重复设置',
+            });
+            return;
+          }
+          // 只写 permission.request：由 ArkTS 主进程 CuaLauncher 直接打开系统设置页，
+          // 不再等待/拉起 :cua（拉起会闪一下透明执行端窗口）。
           writePermissionRequest(permission);
           scheduleIdleShutdown();
           sendJson(response, 200, {
+            ...snapshot,
             ok: true,
             requested: true,
+            alreadyGranted: false,
             permission,
             message: permission === 'control'
               ? '已打开「辅助操作」系统设置页；开启后请返回这里'
@@ -1168,22 +1315,11 @@ function registerComputerControl(ctx, options) {
               sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1 的 entry 安装包' });
               return;
             }
-            if (readToken().length === 0) {
-              try { await waitForToken(settings.timeouts.bridgeMs); } catch { /* 交给下面权限判定 */ }
-            }
-            let status = readStatus();
-            if (status === null) {
-              for (let i = 0; i < 15 && status === null; i += 1) {
-                await sleep(100);
-                status = readStatus();
-              }
-            }
-            const permissions = isPlainObject(status?.permissions)
-              ? status.permissions
-              : { controlDevice: false, screenCapture: false };
-            if (status?.permission !== 'granted' || permissions.controlDevice !== true || permissions.screenCapture !== true) {
+            // 权限判定只读主进程探针，不为了检查权限拉起 :cua（会闪透明窗口）。
+            const snapshot = statusSnapshot();
+            if (snapshot.permissions.controlDevice !== true || snapshot.permissions.screenCapture !== true) {
               sendJson(response, 200, {
-                ...statusSnapshot(),
+                ...snapshot,
                 ok: false,
                 error: 'permission_needed',
                 message: '请先点「去开启权限」，在系统设置中开启「辅助操作」与「截屏」两项权限；开启后回到这里重新打开开关。',

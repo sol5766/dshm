@@ -68,6 +68,7 @@ import { patchNativePluginSessionPanel } from './lib/native-plugin-session-panel
 import { patchNativePluginGeneralExtensions } from './lib/native-plugin-general-extensions.mjs';
 import { patchOpenInAppReveal } from './lib/open-in-app-reveal.mjs';
 import { prepareSpreadsheetPreview } from './lib/spreadsheet-preview.mjs';
+import { patchWorkspaceRemoteSlot } from './lib/workspace-remote-slot.mjs';
 import { patchTerminalFont } from './lib/terminal-font.mjs';
 import { patchSettingsNoDocumentAction } from './lib/settings-no-doc.mjs';
 import { patchWebCancellation } from './lib/web-cancellation.mjs';
@@ -129,7 +130,7 @@ const OUT_DIR = resolve(ROOT, arg('--out', 'dist/core'));
 const WORK_ROOT = resolve(ROOT, arg('--work', 'dist/core/work'));
 const SKIP_INSTALL = process.argv.includes('--skip-install');
 /*
- * `--place-in-app`：把本次产出的核心容器**拷进 entry 的 resfile**。
+ * `--place-in-app`：把本次产出的核心容器**拷进 hostruntime 的 resfile**。
  *
  * 【为什么必须有它】AGENTS.md「出包与核心树的三个坑」第 1 条：只跑裸 pack-core 时
  * 新包留在 `dist/core/`，HAP 里带的还是**旧容器** ⇒ 所有核心侧改动全部不生效，
@@ -1386,9 +1387,12 @@ const DSHM_PLUGIN_PACKAGES = [
   // 电脑控制 CUA Agent 工具（2026-12-16）：computer_* 16 个结构化工具，仅 entry/2in1 注册。
   // 宿主侧见 dshm-computer-control.cjs；与 device_*（HDC 调试通道）分离，不互相替代。
   { name: '@deepseek-ai/dshm-computer-control-tools', dir: 'dshm-computer-control-tools' },
+  // 官方 Computer Use（ui-cua / @deepseek-ai/dsh-cua）的 OpenHarmony provider 适配层。
+  // 复用现有电脑控制桥（PNG 截屏 + 坐标输入），只在 entry / PC 形态启用。
+  { name: '@deepseek-ai/dshm-cua-ohos', dir: 'dshm-cua-ohos' },
   // 模型可见的浏览器自动化工具（2026-10-16，docs/173/174）：browser_* 工具 → 宿主进程内
-  // 浏览器桥（/dshm-browser/*）；设备本机浏览器里的 DSHM Browser Bridge 扩展经
-  // ws://127.0.0.1:19390 连入。扩展源码在 hostcore/browser-extension/。
+  // 浏览器桥（/dshm-browser/*）；PC 由宿主直连海泰浏览器内置 CDP（127.0.0.1:9222），
+  // 移动端走应用内 ArkWeb 浏览器面；旧扩展方案已移除。
   { name: '@deepseek-ai/dshm-tool-browser', dir: 'dshm-tool-browser' },
   // 默认工作区登记（见 cordis.patch.yml ⑧ 与插件头注）：把 ArkTS
   // 认领到的 `Download/<包名>/` 在启动期登记进工作区注册表，使官方 Web UI 的
@@ -1467,6 +1471,9 @@ const DSHM_PLUGIN_PACKAGES = [
    * 功能完成后再删 profile 那条 disabled 行即恢复。
    */
   { name: '@deepseek-ai/dshm-remote-pc-entry', dir: 'dshm-remote-pc-entry' },
+  // 主界面主机切换（2026-12-19）：把已配对远端 DSH 主机接进 composer 选项与侧栏标识。
+  // 纯客户端插件，数据走宿主 /dshm-hosts/api/*；页面切主机后由 WebView 传输垫片接管。
+  { name: '@deepseek-ai/dshm-host-switch', dir: 'dshm-host-switch' },
   // 原生朗读/分享动作条（2026-11-15）：纯客户端插件，注册官方
   // `conversation.chat.assistant-actions`；能力在 ArkTS 桥（ReadAloud/ShareBoard）。
   // 见 hostcore/profile/ondevice/cordis.patch.yml ⑬d 与插件头注。
@@ -6818,6 +6825,9 @@ patchOpenInAppReveal(STAGE);
 prepareSpreadsheetPreview(STAGE, ROOT);
 await prepareBundledOverlayStartup(STAGE, log);
 const authorityWriters = patchAuthorityWriters(STAGE, log);
+/* 主界面侧栏映射槽位（2026-12-19）：在 WorkspaceBrowser 列表底部加 remoteHosts 子槽位。 */
+if (patchWorkspaceRemoteSlot(STAGE)) log('[pack-core]   侧栏映射槽位补丁：sidebar.workspaces.remoteHosts');
+else log('[pack-core]   侧栏映射槽位补丁已存在（跳过）');
 /* 终端 UI 字体兜底（2026-12-07）：monospace 无中文字形 ⇒ 中文文件名显示为 ?。 */
 patchTerminalFont(STAGE);
 /* 设置页隐藏「打开配置文件」（2026-12-07）：鸿蒙没有可用的外部打开通道。 */
@@ -6865,7 +6875,7 @@ if (PLACE_IN_APP) {
 }
 
 /**
- * 把本次产出的核心容器放进 resfile（`--place-in-app`，唯一的放置入口）。
+ * 把本次产出的核心容器放进 resfile（`--place-in-app`，唯一的放置入口）；hostruntime 侧 resfile 同样由此放置。
  *
  * 四条纪律（都来自实测事故）：
  *   1. 目标文件名**必须**与配方 `coreVersion` 一致 —— 端侧按目录名/文件名认版本；

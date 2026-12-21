@@ -346,6 +346,102 @@ function tarHeader(name, size, type) {
     fs.rmSync(h404, { recursive: true, force: true });
   }
 
+  // ── 8j. Claude Code 子智能体安装回归（零网络）──
+  // ① 可选平台原生包只接受 openharmony-arm64；② 传递依赖缺根入口不再拖垮整单；
+  // ③ dsh-subagent-claude-code 落位后切到纯 JS cli.js + 随包 Node，且幂等。
+  {
+    const optionalCases = [
+      ['@anthropic-ai/claude-agent-sdk-linux-arm64-musl', false],
+      ['@anthropic-ai/claude-agent-sdk-linux-arm64', false],
+      ['@anthropic-ai/claude-agent-sdk-openharmony-arm64', true],
+      ['@img/sharp-linux-arm64', false],
+      ['@rollup/rollup-linux-arm64-gnu', false],
+      ['@esbuild/win32-x64', false],
+      ['some-linux-tools', true],
+      ['debug', true],
+    ];
+    check('optionalDependencyApplies only accepts openharmony-arm64 platform assets',
+      optionalCases.every(([name, expect]) => installer.optionalDependencyApplies(name) === expect),
+      optionalCases.map(([name]) => name + '=' + installer.optionalDependencyApplies(name)).join(', '));
+
+    const skipQueue = [];
+    installer.enqueuePackageDependencies(skipQueue, {
+      dependencies: { plain: '1.0.0' },
+      optionalDependencies: { '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': '0.1.0', 'native-openharmony-arm64': '1.0.0' },
+    }, 0, { depth: 0, skipOptional: true });
+    check('auxiliary package skips optionalDependencies',
+      skipQueue.length === 1 && skipQueue[0].spec === 'plain@1.0.0', JSON.stringify(skipQueue));
+
+    const cHome = makeHome();
+    const cProfile = path.join(cHome, 'profiles', 'ondevice');
+    const pluginDir = path.join(cProfile, 'node_modules', '@deepseek-ai', 'dsh-subagent-claude-code');
+    fs.mkdirSync(path.join(pluginDir, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({
+      name: '@deepseek-ai/dsh-subagent-claude-code', version: '0.3.0-rc.4', main: 'lib/index.js',
+    }));
+    const pluginEntry = path.join(pluginDir, 'lib', 'index.js');
+    const anchorText = 'function claudeQueryOptions(spec, controller, capture, captureDiagnostic) {\n\treturn {\n\t\tabortController: controller,\n\t\tcwd: spec.cwd,';
+    fs.writeFileSync(pluginEntry, anchorText + '\n\t\t// body\n\t};\n}\n');
+    const missingCli = installer.patchClaudeSubagentForJsCli(cProfile, '@deepseek-ai/dsh-subagent-claude-code');
+    check('claude patch refuses when pure-JS cli.js is missing',
+      missingCli.patched === false && missingCli.reason === 'claude-cli-missing', JSON.stringify(missingCli));
+
+    const cliDir = path.join(cProfile, 'node_modules', '@anthropic-ai', 'claude-code');
+    fs.mkdirSync(cliDir, { recursive: true });
+    const cliPath = path.join(cliDir, 'cli.js');
+    fs.writeFileSync(cliPath, '// stub cli\n');
+    const patched = installer.patchClaudeSubagentForJsCli(cProfile, '@deepseek-ai/dsh-subagent-claude-code');
+    const patchedText = fs.readFileSync(pluginEntry, 'utf8');
+    check('claude patch applies pathToClaudeCodeExecutable + executable to cli.js',
+      patched.patched === true && patchedText.includes('DSHM_CLAUDE_JS_CLI')
+        && patchedText.includes('pathToClaudeCodeExecutable:')
+        && patchedText.includes('executable: dshmClaudeNodeExecutable(),')
+        && patchedText.includes('import { existsSync as dshmClaudeExistsSync } from "node:fs";'));
+    const resolvedCli = path.resolve(path.dirname(pluginEntry), '../../../@anthropic-ai/claude-code/cli.js');
+    check('claude patch relative cli.js path resolves to installed package',
+      resolvedCli === path.resolve(cliPath), resolvedCli);
+    const again = installer.patchClaudeSubagentForJsCli(cProfile, '@deepseek-ai/dsh-subagent-claude-code');
+    check('claude patch is idempotent', again.reason === 'already-patched' && fs.readFileSync(pluginEntry, 'utf8') === patchedText);
+
+    const badDir = path.join(cProfile, 'node_modules', '@deepseek-ai', 'broken-claude');
+    fs.mkdirSync(path.join(badDir, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(badDir, 'package.json'), '{"name":"@deepseek-ai/dsh-subagent-claude-code"}');
+    fs.writeFileSync(path.join(badDir, 'lib', 'index.js'), 'export const changed = true;\n');
+    let anchorThrew = false;
+    try {
+      installer.patchClaudeSubagentForJsCli(cProfile, '@deepseek-ai/broken-claude');
+    } catch { anchorThrew = true; }
+    check('claude patch rejects non-target package name without writing',
+      anchorThrew === false && fs.readFileSync(path.join(badDir, 'lib', 'index.js'), 'utf8') === 'export const changed = true;\n');
+
+    // 落位校验：顶层必须根入口可加载；传递依赖只求 manifest；Claude 辅助包必须有 cli.js。
+    const topPkg = path.join(cProfile, 'node_modules', 'fake-top-plugin');
+    fs.mkdirSync(topPkg, { recursive: true });
+    fs.writeFileSync(path.join(topPkg, 'package.json'), JSON.stringify({ name: 'fake-top-plugin', main: 'lib/index.js' }));
+    const topJob = { depth: 0 };
+    check('placement validation rejects top-level package with missing root entry',
+      installer.placementLoadabilityReason(cProfile, 'fake-top-plugin', topJob, topPkg).length > 0);
+    fs.mkdirSync(path.join(topPkg, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(topPkg, 'lib', 'index.js'), 'export default {};\n');
+    check('placement validation accepts complete top-level package',
+      installer.placementLoadabilityReason(cProfile, 'fake-top-plugin', topJob, topPkg) === '');
+
+    const mcpPkg = path.join(cProfile, 'node_modules', '@modelcontextprotocol', 'sdk');
+    fs.mkdirSync(mcpPkg, { recursive: true });
+    fs.writeFileSync(path.join(mcpPkg, 'package.json'), JSON.stringify({
+      name: '@modelcontextprotocol/sdk', exports: { '.': { import: './dist/esm/index.js' } },
+    }));
+    check('placement validation accepts transitive dependency without root entry',
+      installer.placementLoadabilityReason(cProfile, '@modelcontextprotocol/sdk', { depth: 1 }, mcpPkg) === '');
+
+    const auxJob = { depth: 1, auxiliary: true, skipOptional: true };
+    check('placement validation requires cli.js for Claude auxiliary package',
+      installer.placementLoadabilityReason(cProfile, '@anthropic-ai/claude-code', auxJob, cliDir).length === 0
+        && installer.placementLoadabilityReason(cProfile, '@anthropic-ai/claude-code', auxJob,
+          path.join(cProfile, 'node_modules', '@anthropic-ai', 'missing-cli')).length > 0);
+    fs.rmSync(cHome, { recursive: true, force: true });
+  }
+
   // ── 9. GitHub 装不上时的两条出路（网络集成，2026-09-30 用户报的问题本体）──
   // 9a. 源码树缺构建产物 ⇒ 回退 registry 同名包（dsh-market 的 lib/ 只随 npm 发布物
   //     存在，GitHub tarball 里没有 ⇒ 旧实现必报"落位校验失败"）。

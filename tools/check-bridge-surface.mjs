@@ -13,8 +13,8 @@
  *   1. 两壳契约都含 `origin-denied` 闸门；对外 API 只有 call/callAsync/complete/pending*，
  *      不暴露 eval / Function / 动态执行口。
  *   2. `openExternal` 必须调 `isOpenableUrl(target)` 复校。
- *   3. `isExternalNavigation` 必须是主机名**全等**白名单（127.0.0.1 / localhost / [::1]），
- *      且先剥 userinfo（`split('@')`）。
+ *   3. `isExternalNavigation` 必须按 `launchUrl` 的 **origin 全等**判定（scheme+host+port
+ *      整体相等才算应用内；`targetOrigin !== ownOrigin`），不得用前缀/主机名包含判断。
  *   4. `onLoadIntercept` 必须用 `isExternalNavigation` 判定。
  *   5. methodList 不得出现通用执行类名字（exec/eval/run/shell/system）。
  *
@@ -46,9 +46,12 @@ function judge(src) {
   }
 
   if (!/if \(!isOpenableUrl\(target\)\)/.test(src)) problems.push('openExternal 没有调 isOpenableUrl 复校');
-  if (!src.includes("authority.split('@')")) problems.push('isExternalNavigation 没剥 userinfo');
-  if (!/if \(host === '127\.0\.0\.1' \|\| host === 'localhost' \|\| host === '\[::1\]'\)/.test(src)) {
-    problems.push('isExternalNavigation 不是主机名全等白名单（前缀匹配可被 127.0.0.1.evil.com 绕过）');
+  if (!/const ownOrigin: string =/.test(src) || !/const targetOrigin: string =/.test(src)
+    || !/return targetOrigin !== ownOrigin;/.test(src)) {
+    problems.push('isExternalNavigation 不是 launchUrl origin 全等判定（必须 targetOrigin !== ownOrigin）');
+  }
+  if (/targetOrigin\.startsWith\(|host\.startsWith\(/.test(src)) {
+    problems.push('isExternalNavigation 出现了前缀匹配（可被 127.0.0.1.evil.com 绕过）');
   }
   if (!/onLoadIntercept\([^)]*\)[\s\S]{0,400}?isExternalNavigation\(/.test(src)) {
     problems.push('onLoadIntercept 未使用 isExternalNavigation 判定');
@@ -83,7 +86,7 @@ console.log(`  基线：${problems.length} 处问题（应为 0）`);
 let ok = problems.length === 0;
 const mutations = [
   ['去掉 openExternal 的协议复校', srcs.entry.replace('if (!isOpenableUrl(target)) {', 'if (false) {')],
-  ['把主机名全等改成前缀', srcs.entry.replace("if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]')", "if (host.startsWith('127.0.0.1'))")],
+  ['把 origin 全等改成前缀', srcs.entry.replace('return targetOrigin !== ownOrigin;', 'return u.startsWith(ownOrigin);')],
   ['去掉契约同源闸门', srcs.entry.replace(/'origin-denied'/g, "'denied'")],
   ['给 methodList 加 exec', srcs.entry.replace("methodList: ['startPick'", "methodList: ['exec', 'startPick'")],
 ];

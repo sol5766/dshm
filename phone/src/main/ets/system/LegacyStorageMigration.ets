@@ -27,6 +27,7 @@
  *      瞬态控制文件，避免把旧 PID、旧 token 或待退出请求带进新进程。
  */
 import fs from '@ohos.file.fs';
+import { BusinessError } from '@kit.BasicServicesKit';
 
 const LEGACY_SUFFIX: string = '/haps/entry/files';
 const CURRENT_SUFFIX: string = '/haps/phone/files';
@@ -104,7 +105,47 @@ function isTransientHomeFile(name: string, sourceRoot: string): boolean {
   return false;
 }
 
-async function copyTree(source: string, target: string, sourceRoot: string,
+function publish(staged: string, target: string): boolean {
+  try {
+    fs.moveFileSync(staged, target, 1);
+    return true;
+  } catch (e) {
+    if ((e as BusinessError).code === 13900015) {
+      return false;
+    }
+    throw e as Error;
+  }
+}
+
+function removeDirRecursive(dir: string): void {
+  try {
+    const names: string[] = fs.listFileSync(dir);
+    for (const name of names) {
+      const p: string = `${dir}/${name}`;
+      try {
+        if (fs.lstatSync(p).isDirectory()) {
+          removeDirRecursive(p);
+        } else {
+          fs.unlinkSync(p);
+        }
+      } catch (e) { /* best-effort */ }
+    }
+  } catch (e) { /* best-effort */ }
+  try { fs.rmdirSync(dir); } catch (e) { /* best-effort */ }
+}
+
+function sweepStaleStageDirs(targetFilesDir: string): void {
+  try {
+    const names: string[] = fs.listFileSync(targetFilesDir);
+    for (const name of names) {
+      if (name.startsWith('.entry-migration-')) {
+        removeDirRecursive(`${targetFilesDir}/${name}`);
+      }
+    }
+  } catch (e) { /* 目录尚不存在：忽略 */ }
+}
+
+async function copyTree(source: string, target: string, sourceRoot: string, stage: string,
   stats: CopyStats): Promise<void> {
   try {
     if (!fs.accessSync(target)) {
@@ -133,13 +174,19 @@ async function copyTree(source: string, target: string, sourceRoot: string,
     try {
       const stat = fs.statSync(from);
       if (stat.isDirectory()) {
-        await copyTree(from, to, sourceRoot, stats);
+        await copyTree(from, to, sourceRoot, stage, stats);
       } else if (stat.isFile()) {
         if (fs.accessSync(to)) {
           stats.skippedExisting += 1;
           continue;
         }
-        await fs.copyFile(from, to);
+        /* 先拷到私有暂存文件再排他发布：中断也不会留下"看似已存在"的半成品。 */
+        const staged: string = `${stage}/file`;
+        await fs.copyFile(from, staged);
+        if (!publish(staged, to)) {
+          stats.skippedExisting += 1;
+          continue;
+        }
         stats.files += 1;
         stats.bytes += stat.size;
       }
@@ -208,21 +255,34 @@ export async function migrateLegacyEntryStorage(
     failures: [],
   };
 
-  const entries: string[] = ['dsh/home', 'workspace'];
+  sweepStaleStageDirs(targetFilesDir);
+  const entries: string[] = ['dsh/home', 'dsh/scans', 'workspace'];
   let present: number = 0;
-  for (const relative of entries) {
-    const from: string = `${sourceFilesDir}/${relative}`;
-    let exists: boolean = false;
-    try {
-      exists = fs.accessSync(from);
-    } catch {
-      exists = false;
+  let stage: string = '';
+  try {
+    for (const relative of entries) {
+      const from: string = `${sourceFilesDir}/${relative}`;
+      let exists: boolean = false;
+      try {
+        exists = fs.accessSync(from);
+      } catch {
+        exists = false;
+      }
+      if (!exists) {
+        continue;
+      }
+      present += 1;
+      if (stage.length === 0) {
+        stage = fs.mkdtempSync(`${targetFilesDir}/.entry-migration-`);
+      }
+      await copyTree(from, `${targetFilesDir}/${relative}`, from, stage, stats);
     }
-    if (!exists) {
-      continue;
+  } catch (e) {
+    stats.failures.push(`迁移暂存失败：${String(e)}`);
+  } finally {
+    if (stage.length > 0) {
+      try { fs.rmdirSync(stage); } catch (e) { /* 私有暂存目录，忽略 */ }
     }
-    present += 1;
-    await copyTree(from, `${targetFilesDir}/${relative}`, from, stats);
   }
 
   if (present === 0) {

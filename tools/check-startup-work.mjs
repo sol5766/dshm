@@ -91,6 +91,9 @@ export async function verifyStartupWork(text = main, implementation = production
   ];
   const bootSummary = 'boot-summary';
   assert.deepEqual(requestNames, [...existingRequests, bootSummary, ...storageRequests.map(([name]) => name), 'pc-toolchain', 'pc-deveco-wrappers']);
+  /* PC 两条延后请求各只出现一次（多行闭包按首行计数）。 */
+  assert.equal(requests.filter((line) => /^\s*startupWork\.request\('pc-deveco-wrappers'/.test(line)).length, 1);
+  assert.equal(requests.filter((line) => /^\s*startupWork\.request\('pc-toolchain'/.test(line)).length, 1);
   const ready = text.indexOf('  startupWork.markReady();');
   const bootSummaryLine = requests.find((line) => line.includes("'" + bootSummary + "'"));
   assert.ok(bootSummaryLine, 'boot-summary request missing');
@@ -151,6 +154,8 @@ export async function verifyStartupWork(text = main, implementation = production
   assert.match(text, /runtimeFacts\(\);\s*stage\('BOOT_42_NATIVE_READY'\);/);
   assert.match(code, /scheduleNativeRuntimeFacts\(startupWork\);\s*startupWork\.markReady\(\);/);
   assert.equal((code.match(/pcToolchain\.probeAndRecordPcToolchain\(/g) ?? []).length, 1);
+  /* 2026-12-17：PC 专用 pc-toolchain 延后请求（仅 desktop）必须被接线。 */
+  assert.match(code, /startupWork\.request\('pc-toolchain', \(\) => pcToolchain\.probeAndRecordPcToolchain\(/);
   const transaction = text.indexOf('  globalThis.__dshmUpdateTransaction =');
   assert(transaction >= 0 && transaction < text.indexOf('const result = await profileBoot.runProfile('));
   // Exercise absence of storage owners separately. Replaying the desktop block

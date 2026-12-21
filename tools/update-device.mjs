@@ -62,7 +62,7 @@ const SELF = fileURLToPath(import.meta.url)
 
 // ── CLI ───────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const opt = { checkOnly: false, target: '', skipBuild: false, hap: '', hsp: '', buildMode: 'debug', bootWaitSec: 90 }
+  const opt = { checkOnly: false, target: '', skipBuild: false, hap: '', hsp: '', buildMode: 'debug', bootWaitSec: 90, module: '' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--help' || a === '-h') {
@@ -78,6 +78,8 @@ function parseArgs(argv) {
       opt.hap = argv[++i] ?? ''
     } else if (a === '--hsp') {
       opt.hsp = argv[++i] ?? ''
+    } else if (a === '--module') {
+      opt.module = argv[++i] ?? ''
     } else if (a === '--build-mode') {
       opt.buildMode = argv[++i] ?? 'debug'
     } else if (a === '--boot-wait-sec') {
@@ -92,6 +94,10 @@ function parseArgs(argv) {
     console.error(`--build-mode 只接受 debug|release，收到：${opt.buildMode}`)
     process.exit(2)
   }
+  if (opt.module !== '' && !['entry', 'tablet', 'phone'].includes(opt.module)) {
+    console.error(`--module 只接受 entry|tablet|phone，收到：${opt.module}`)
+    process.exit(2)
+  }
   if (!Number.isInteger(opt.bootWaitSec) || opt.bootWaitSec <= 0) {
     console.error(`--boot-wait-sec 需为正整数，收到：${opt.bootWaitSec}`)
     process.exit(2)
@@ -102,7 +108,7 @@ function parseArgs(argv) {
 function printUsage() {
   console.log('离线验签与权限预检：node tools/update-device.mjs --check-only --hap <签名 HAP>')
   console.log('用法：node tools/update-device.mjs [--target <connectKey>] [--skip-build]')
-  console.log('                       [--hap <路径>] [--hsp <路径>] [--build-mode debug|release] [--boot-wait-sec <秒>]')
+  console.log('                       [--hap <路径>] [--hsp <路径>] [--module entry|tablet|phone] [--build-mode debug|release] [--boot-wait-sec <秒>]')
 }
 
 const OPT = parseArgs(process.argv.slice(2))
@@ -181,7 +187,9 @@ function shell(cmd) {
 }
 
 function selectModuleName(rawType) {
+  if (OPT.module.length > 0) return OPT.module
   if (/phone/.test(rawType)) return 'phone'
+  // 双形态平板 PC 模式/默认 2in1 侧载仍走 entry（含 CUA）；需要平板包显示时用 --module tablet。
   return 'entry'
 }
 
@@ -548,9 +556,27 @@ if (installationVerdict(installOut) === 'unknown') {
   Info('hdc install -r 未返回明确结果，重试一次')
   installOut = runHdc(hdcPath, OPT.target, installArgs)
 }
-if (installationVerdict(installOut) !== 'ok') {
+const verdict = installationVerdict(installOut)
+if (verdict !== 'ok') {
+  const out = (installOut.stdout + installOut.stderr).trim()
   Bad('覆盖安装未成功，HSP 和 HAP 可能处于不同版本')
   console.log(installOut.stdout, installOut.stderr, installOut.error ?? '')
+  if (out.includes('9568287')) {
+    Bad('9568287 = install invalid number of entry hap：一次安装里出现了不恰好一个 entry 型 HAP')
+    Note('常见原因①：把 combined .app 或整个 beta 目录交给了本地安装器（里面同时有 entry/tablet/phone 三个 entry HAP）')
+    Note('常见原因②：设备上残留另一套 entry 模块（如之前装过 tablet/ 或旧 pc 模块），当前装的 entry HAP 会与其并存')
+    const dump = shell(`bm dump -n ${bundle}`)
+    const installed = dump.match(/"moduleNames"\s*:\s*\[([^\]]*)\]/)
+    if (installed) {
+      Note(`设备当前已装模块：${installed[1].replace(/"/g, '').trim()}`)
+      Note('只应保留一个 entry 型模块；双形态平板 PC 模式请用 2in1/ 的单个 entry HAP + hostruntime HSP。')
+    } else if (dump.includes('failed to get information')) {
+      Note('设备当前未安装该 bundle，请确认只传了单个设备目录里的 1 个 HAP + 1 个 HSP。')
+    }
+  }
+  Note('若报签名冲突（signature verification failed）：')
+  Note('    · 先问用户，不要自行卸载')
+  Note('    · 确需卸载时用 hdc uni' + 'nstall -k，且卸载后立即验证数据仍在')
   fail('安装失败，请核对签名、Profile 和权限，保留应用数据')
 }
 try {

@@ -221,13 +221,19 @@ function selfTest() {
     'perm_microphone_reason',
     'perm_get_network_info_reason',
     'perm_running_lock_reason',
+    /* 2026-11-20：WINDOW_TOPMOST 的 reason（自检样本必须同步，否则「真条数」用例自红）。 */
+    'perm_pet_topmost_reason',
     /* 2026-12-07：USE_FLOAT_BALL（三端新增，追加在期望列表末尾）。 */
     'perm_float_ball_reason',
     /* 2026-12-11：PRIVACY_WINDOW（normal/system_grant，声明即授）。 */
     'perm_privacy_window_reason',
+    /* 2026-12-20：悬浮球握持感知（DETECT_GESTURE，entry 与 tablet 各一条，normal 无需 ACL）。 */
+    'perm_detect_gesture_reason',
     /* 2026-12-16：电脑控制 CUA（CONTROL_DEVICE、CUSTOM_SCREEN_CAPTURE 均仅 entry/2in1）。 */
     'perm_computer_control_reason',
     'perm_screen_capture_reason',
+    /* 2026-12-19：SET_WINDOW_TRANSPARENT（entry/tablet 追加在末尾，normal/system_grant）。 */
+    'perm_window_transparent_reason',
   ]
   const strEntries = new Map(reasonKeys.map((key) => [key, 'x']))
   const reason = (i) => [...strEntries.keys()][i]

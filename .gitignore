@@ -206,3 +206,12 @@ qa-*.txt
 /docs/uml-network-round23.md
 /tablet/src/main/resources/resfile/toolchain/
 /plugins-external/dsh-official-brand/lib/client.js
+
+# 证书/密钥材料通配：放在仓库任何目录都不入库
+*.p12
+*.p7b
+*.cer
+*.csr
+
+# 生成的入口脚本副本（由 tools/place-host-app.mjs 产出，不入库；CI/构建前重新生成）
+/hostruntime/src/main/resources/resfile/resources/app/

@@ -126,6 +126,8 @@ function startHost(tag) {
         DSHM_PORT: String(PORT),
         DSHM_PROFILE: 'ondevice',
         DSHM_PLATFORM: 'ohos',
+        // 门禁离线：别让 DSHM 专属市场目录的后台镜像刷新在测试里发网络请求。
+        DSHM_MARKET_CATALOG_REFRESH: 'off',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

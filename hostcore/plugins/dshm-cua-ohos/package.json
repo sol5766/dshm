@@ -1,0 +1,25 @@
+{
+  "name": "@deepseek-ai/dshm-cua-ohos",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM OpenHarmony Computer Use provider adapter for the official @deepseek-ai/dsh-cua executor. Bridges the official JSONL CUA protocol to the existing DSHM computer-control file bridge.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": {
+      "default": "./package.json"
+    }
+  },
+  "files": [
+    "lib/index.js"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-cua": "0.3.0-rc.4",
+    "@deepseek-ai/schemastery": "~3.19.0"
+  }
+}

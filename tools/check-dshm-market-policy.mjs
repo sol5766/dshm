@@ -3,11 +3,13 @@
  * check-dshm-market-policy.mjs —— DSHM 专属插件目录默认 policy 的离线门禁。
  *
  * 覆盖：
- *   · 全新 home 创建 policy.json，且条目符合 dshmarket catalog 结构；
+ *   · 全新 home 创建 policy.json（目录用本地 file 源）并落地目录文件；
  *   · 二次运行幂等（不重写）；
  *   · 已有 policy 只追加缺失目录，原字段/原目录保留；
+ *   · 旧版本写下的远端 url 条目就地迁移成 file 条目（同 id 或同 url 两种形态）；
+ *   · 目录文件损坏时用随包快照重建；
  *   · 非法 JSON / 非对象 / catalogs 非数组 / 显式 DSH_MARKET_POLICY / 关闭开关时不写；
- *   · 同 id 或同 url 已存在时视为已登记。
+ *   · 刷新开关关闭时绝不发起网络请求（本门禁全程离线）。
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
@@ -16,12 +18,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
-const { ensureMarketPolicy, CATALOG_ID, CATALOG_URL, CATALOG_LABEL } = require('../hostcore/app/dshm-market-policy.cjs');
+const { ensureMarketPolicy, CATALOG_ID, CATALOG_LABEL, REFRESH_OFF_ENV } = require('../hostcore/app/dshm-market-policy.cjs');
 
 const base = mkdtempSync(join(tmpdir(), 'dshm-market-policy-'));
 let count = 0;
 const ok = (name) => { count += 1; console.log(`ok  ${String(count).padStart(2, '0')} · ${name}`); };
-const env = {};
+const env = { [REFRESH_OFF_ENV]: 'off' };
+const LEGACY_URL = 'https://cdn.jsdelivr.net/gh/sol5766/dshm-market@main/plugins.json';
+
+const catalogOf = (home) => JSON.parse(readFileSync(join(home, 'dsh-market', 'catalogs', 'dshm-exclusive.json'), 'utf8'));
 
 try {
   const home = join(base, 'fresh');
@@ -30,11 +35,16 @@ try {
   assert.equal(r1.changed, true);
   assert.equal(r1.reason, 'created');
   assert.ok(existsSync(file));
+  assert.ok(existsSync(r1.catalogPath), '目录文件必须落地');
   const doc = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(doc.publicCatalog, undefined, '不应擅自关闭/修改公共目录');
   assert.equal(doc.catalogs.length, 1);
-  assert.deepEqual(doc.catalogs[0], { id: CATALOG_ID, label: { ...CATALOG_LABEL }, url: CATALOG_URL });
-  ok('全新 home 创建包含 DSHM 目录的 policy');
+  assert.deepEqual(doc.catalogs[0], { id: CATALOG_ID, label: { ...CATALOG_LABEL }, file: r1.catalogPath });
+  assert.equal(doc.catalogs[0].url, undefined, '本地文件源不应再带远端 url（dshmarket 要求二选一）');
+  const seeded = catalogOf(home);
+  assert.ok(Array.isArray(seeded.plugins) && seeded.plugins.length > 0, '随包快照要有插件');
+  assert.ok(seeded.plugins.every((p) => typeof p.name === 'string' && /^https?:/u.test(p.url)));
+  ok('全新 home 创建 file 源目录并写入快照');
 
   const before = readFileSync(file, 'utf8');
   const r2 = ensureMarketPolicy({ homeDir: home, env });
@@ -60,15 +70,44 @@ try {
   assert.equal(merged.catalogs.length, 2);
   assert.equal(merged.catalogs[0].id, 'mine');
   assert.equal(merged.catalogs[1].id, CATALOG_ID);
+  assert.equal(typeof merged.catalogs[1].file, 'string');
   ok('已有 policy 只追加目录并保留用户字段');
+
+  const legacy = join(base, 'legacy');
+  mkdirSync(join(legacy, 'dsh-market'), { recursive: true });
+  const legacyFile = join(legacy, 'dsh-market', 'policy.json');
+  writeFileSync(legacyFile, JSON.stringify({
+    catalogs: [{ id: CATALOG_ID, label: { zh: 'DSHM 专属插件' }, url: LEGACY_URL }],
+  }));
+  const r4 = ensureMarketPolicy({ homeDir: legacy, env });
+  assert.equal(r4.changed, true);
+  assert.equal(r4.reason, 'migrated');
+  const migrated = JSON.parse(readFileSync(legacyFile, 'utf8'));
+  assert.equal(migrated.catalogs.length, 1, '迁移是就地替换，不是追加');
+  assert.equal(migrated.catalogs[0].id, CATALOG_ID);
+  assert.equal(typeof migrated.catalogs[0].file, 'string');
+  assert.equal(migrated.catalogs[0].url, undefined);
+  ok('旧 url 条目就地迁移成 file 条目');
+
+  const foreign = join(base, 'foreign-url');
+  mkdirSync(join(foreign, 'dsh-market'), { recursive: true });
+  const foreignFile = join(foreign, 'dsh-market', 'policy.json');
+  writeFileSync(foreignFile, JSON.stringify({ catalogs: [{ id: 'my-dshm', label: { zh: '已有' }, url: LEGACY_URL }] }));
+  const r5 = ensureMarketPolicy({ homeDir: foreign, env });
+  assert.equal(r5.changed, true);
+  assert.equal(r5.reason, 'migrated');
+  const foreignDoc = JSON.parse(readFileSync(foreignFile, 'utf8'));
+  assert.equal(foreignDoc.catalogs.length, 1);
+  assert.equal(foreignDoc.catalogs[0].id, CATALOG_ID);
+  ok('同 url 的旧条目也迁移（不产生重复目录）');
 
   const broken = join(base, 'broken');
   mkdirSync(join(broken, 'dsh-market'), { recursive: true });
   const brokenFile = join(broken, 'dsh-market', 'policy.json');
   writeFileSync(brokenFile, '{ not json');
-  const r4 = ensureMarketPolicy({ homeDir: broken, env });
-  assert.equal(r4.changed, false);
-  assert.equal(r4.reason, 'invalid-json');
+  const r6 = ensureMarketPolicy({ homeDir: broken, env });
+  assert.equal(r6.changed, false);
+  assert.equal(r6.reason, 'invalid-json');
   assert.equal(readFileSync(brokenFile, 'utf8'), '{ not json');
   ok('损坏 policy 不覆盖');
 
@@ -76,34 +115,32 @@ try {
   mkdirSync(join(badShape, 'dsh-market'), { recursive: true });
   const badShapeFile = join(badShape, 'dsh-market', 'policy.json');
   writeFileSync(badShapeFile, JSON.stringify({ catalogs: {} }));
-  const r5 = ensureMarketPolicy({ homeDir: badShape, env });
-  assert.equal(r5.reason, 'invalid-catalogs');
+  const r7 = ensureMarketPolicy({ homeDir: badShape, env });
+  assert.equal(r7.reason, 'invalid-catalogs');
   assert.deepEqual(JSON.parse(readFileSync(badShapeFile, 'utf8')), { catalogs: {} });
   ok('catalogs 非数组不覆盖');
 
   const envHome = join(base, 'env');
-  const r6 = ensureMarketPolicy({ homeDir: envHome, env: { DSH_MARKET_POLICY: '/tmp/other.json' } });
-  assert.equal(r6.changed, false);
-  assert.equal(r6.reason, 'env-policy');
+  const r8 = ensureMarketPolicy({ homeDir: envHome, env: { ...env, DSH_MARKET_POLICY: '/tmp/other.json' } });
+  assert.equal(r8.changed, false);
+  assert.equal(r8.reason, 'env-policy');
   assert.equal(existsSync(join(envHome, 'dsh-market', 'policy.json')), false);
   ok('显式 DSH_MARKET_POLICY 时跳过');
 
   const offHome = join(base, 'off');
-  const r7 = ensureMarketPolicy({ homeDir: offHome, env: { DSHM_MARKET_DEFAULT_CATALOG: 'OFF' } });
-  assert.equal(r7.changed, false);
-  assert.equal(r7.reason, 'disabled');
-  ok('DSHM_MARKET_DEFAULT_CATALOG=off 时跳过');
+  const r9 = ensureMarketPolicy({ homeDir: offHome, env: { ...env, DSHM_MARKET_DEFAULT_CATALOG: 'OFF' } });
+  assert.equal(r9.changed, false);
+  assert.equal(r9.reason, 'disabled');
+  assert.equal(existsSync(join(offHome, 'dsh-market', 'catalogs')), false);
+  ok('DSHM_MARKET_DEFAULT_CATALOG=off 时完全跳过');
 
-  const sameUrl = join(base, 'same-url');
-  mkdirSync(join(sameUrl, 'dsh-market'), { recursive: true });
-  const sameUrlFile = join(sameUrl, 'dsh-market', 'policy.json');
-  writeFileSync(sameUrlFile, JSON.stringify({
-    catalogs: [{ id: 'my-dshm', label: { zh: '已有' }, url: CATALOG_URL }],
-  }));
-  const r8 = ensureMarketPolicy({ homeDir: sameUrl, env });
-  assert.equal(r8.changed, false);
-  assert.equal(r8.reason, 'already-registered');
-  ok('同 url 已存在时不重复追加');
+  const corrupt = join(base, 'corrupt-catalog');
+  mkdirSync(join(corrupt, 'dsh-market', 'catalogs'), { recursive: true });
+  writeFileSync(join(corrupt, 'dsh-market', 'catalogs', 'dshm-exclusive.json'), '{"plugins": "nope"}');
+  const r10 = ensureMarketPolicy({ homeDir: corrupt, env });
+  assert.equal(r10.changed, true);
+  assert.ok(catalogOf(corrupt).plugins.length > 0);
+  ok('目录文件损坏时用随包快照重建');
 
   console.log(`check-dshm-market-policy：${count} 项通过`);
 } finally {

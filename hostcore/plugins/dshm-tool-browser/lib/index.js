@@ -1,25 +1,17 @@
 /**
- * `browser_*` 工具：模型可见的 PC 浏览器自动化入口（2026-10-16）。
+ * `browser_*` 工具：模型可见的浏览器自动化入口。
  *
- * 【是什么】把"设备本机浏览器（海泰等 Chromium 系）里的 DSHM Browser Bridge 扩展"接进
- * Agent 工具面：扩展主动连**宿主进程内**的浏览器桥（ws://127.0.0.1:19390/browser-bridge），
- * 本插件经宿主 HTTP 端点 `/dshm-browser/invoke` 转发工具调用。浏览器侧的一切
- * （CDP 导航 / 脚本注入 / 点击 / 读元素树）由扩展完成——调研与 PoC 见 `docs/173`、`docs/174`。
+ * 【PC（desktop）】宿主经海泰浏览器内置的 Chrome DevTools Protocol（127.0.0.1:9222）直连驱动，
+ * 与官方 HT Web Agent 使用同一条浏览器调试通路；不需要安装任何扩展，也不再弹出旧的桥接调试页。
+ * 浏览器拉起走 `/dshm-open-link`（优先显式拉起海泰浏览器），随后等 `/dshm-browser/status`
+ * 的 `cdp.available=true` 再调用 `/dshm-browser/invoke`。
+ *
+ * 【手机 / 平板】使用应用内 ArkWeb 浏览器面（BrowserSurfaceHost + 宿主文件桥）。
  *
  * 【通道】与 `dshm-tool-python` 同款：走 `http://127.0.0.1:<port>/dshm-browser/*`
  * （端口 / token 取 `$DSHM_HOME/host-ready.json`——当前进程写出的权威值；插件不 require 宿主模块）。
- *
- * 【边界（如实写进工具描述）】
- *   · 需要用户先在目标浏览器里"加载已解压的扩展"（DSHM 随包提供扩展源码，引导安装）；
- *   · **浏览器没启动也能用**（2026-10-17）：`browser_navigate` 发现桥上没有扩展客户端时，
- *     经 `/dshm-open-link` 请求 ArkTS 壳层**显式拉起海泰**（`startAbility`，bundle 见
- *     `PREFERRED_BROWSER_BUNDLE`；失败回退系统 `openLink`），再等扩展回连；
- *     拉起失败/扩展未回连都会如实报错（不假装成功）。
- *   · Chrome 调试器**独占**：与其它占用调试器的扩展（如 WorkBuddy 的 Ultron）互斥，
- *     冲突时扩展侧会返回明确错误——此时应提示用户先断开对方；
- *   · 海泰浏览器禁扩展建/控标签页 ⇒ navigate 在**已存在的 http(s) 标签页**上用 CDP 导航，
- *     没有可用页面时工具如实报错（先让用户开一个普通网页）。
  */
+
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -36,9 +28,9 @@ const MIN_TIMEOUT_SEC = 5;
 const MAX_TIMEOUT_SEC = 120;
 
 /**
- * 浏览器自动化在三端开放（2026-12-16）：
- *   手机/平板/PC 均可用应用内 ArkWeb 浏览器面（BrowserSurfaceHost + 宿主文件桥）；
- *   PC 若已有海泰扩展客户端则兼容走扩展，否则/默认走应用内 ArkWeb。
+ * 浏览器自动化在三端开放（2026-12-16；2026-12-20 起 PC 全面切到海泰 CDP）：
+ *   PC（desktop）只走海泰浏览器内置 CDP（127.0.0.1:9222）；
+ *   手机/平板只走应用内 ArkWeb 浏览器面（BrowserSurfaceHost + 宿主文件桥）。
  * DSHM_BROWSER_TOOLS=off 可整体关闭（诊断/回退）。
  */
 export function browserToolsEnabled(env = process.env) {
@@ -48,8 +40,7 @@ export function browserToolsEnabled(env = process.env) {
 }
 
 /**
- * 浏览器截图工具默认开启（应用内 ArkWeb 后端用 ArkUI 组件快照/窗口快照落盘）。
- * 海泰扩展仍不支持截图（扩展侧 fail-fast），所以 PC 若显式连接扩展会如实报错；
+ * 浏览器截图工具默认开启（移动端 ArkWeb 用组件/窗口快照，PC 走 CDP Page.captureScreenshot）。
  * DSHM_BROWSER_SCREENSHOT=off 可关闭注册。
  */
 export function browserScreenshotEnabled(env = process.env) {
@@ -58,9 +49,9 @@ export function browserScreenshotEnabled(env = process.env) {
 }
 
 /**
- * 「拉起浏览器」后的回连预算：`/dshm-open-link` 受理 ≈ 壳层立刻 openLink，
- * 浏览器冷启动 + MV3 SW 拉起 + WS 回连通常 2~5s；15s 覆盖首次冷启动的慢路径。
- * 轮询间隔 1s（`/dshm-browser/status` 是免 token 的本地只读端点，代价可忽略）。
+ * 「拉起浏览器」后的就绪预算：`/dshm-open-link` 受理 ≈ 壳层立刻 startAbility/openLink，
+ * 海泰浏览器冷启动并开放 CDP 通常 2~5s；15s 覆盖首次冷启动的慢路径。
+ * 轮询间隔 1s（`/dshm-browser/status` 为本地只读端点，带 host token）。
  */
 const LAUNCH_CONNECT_BUDGET_MS = 15000;
 const LAUNCH_CONNECT_POLL_MS = 1000;
@@ -135,21 +126,18 @@ function clampTimeoutSec(value) {
   return Math.min(MAX_TIMEOUT_SEC, Math.max(MIN_TIMEOUT_SEC, Math.round(seconds)));
 }
 
-/**
- * 桥上有几个扩展客户端？—— `/dshm-browser/status` 是免 token 的只读端点。
- * @returns 客户端数组（读不到时抛错，由调用方决定是否吞）。
- */
-async function statusClients() {
-  const { baseUrl, token } = await bridgeEndpoint();
-  const raw = await getJson(`${baseUrl}/dshm-browser/status?token=${encodeURIComponent(token)}`, 5000);
-  return Array.isArray(raw.clients) ? raw.clients : [];
+function isDesktopForm(env = process.env) {
+  return String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
 }
 
-/** 普通 http 的本地启动页：让 browser_status 拉起后就有可驱动标签，而不是 chrome://newtab。 */
-async function browserStartUrl() {
-  const { baseUrl } = await bridgeEndpoint();
-  return `${baseUrl}/dshm-browser/start`;
+/** 宿主浏览器桥是否已有可用后端：PC 只认海泰 CDP，移动端只认应用内 ArkWeb。 */
+async function browserReady() {
+  const { baseUrl, token } = await bridgeEndpoint();
+  const raw = await getJson(`${baseUrl}/dshm-browser/status?token=${encodeURIComponent(token)}`, 5000);
+  if (isDesktopForm()) return !!(raw.cdp && raw.cdp.available === true);
+  return !!(raw.arkweb && raw.arkweb.available === true);
 }
+
 
 /**
  * 「浏览器没起时也能用」：没有扩展客户端 ⇒ 请求 ArkTS 壳层用 `openLink` 拉起浏览器，
@@ -165,7 +153,7 @@ async function browserStartUrl() {
 async function ensureClient(launchUrl, options = {}) {
   if (options.force !== true) {
     try {
-      if ((await statusClients()).length > 0) {
+      if (await browserReady()) {
         return { connected: true, launched: false, launch: null };
       }
     } catch (error) {
@@ -186,7 +174,7 @@ async function ensureClient(launchUrl, options = {}) {
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, LAUNCH_CONNECT_POLL_MS));
     try {
-      if ((await statusClients()).length > 0) {
+      if (await browserReady()) {
         return { connected: true, launched: true, launch };
       }
     } catch (error) {
@@ -204,23 +192,17 @@ async function browserStatusRaw(timeoutSec = 30) {
 
 /** 调一次桥；返回 Bridge/ArkWeb 侧 result 原样 JSON。 */
 async function invokeTool(tool, args, timeoutSec) {
-  const desktop = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
-  const status = await browserStatusRaw(timeoutSec).catch(() => null);
-  const clients = status && Array.isArray(status.clients) ? status.clients : [];
-  const arkweb = status && status.arkweb && typeof status.arkweb === 'object' ? status.arkweb : null;
-  const arkwebAvailable = !!(arkweb && arkweb.available === true);
-  if (tool === 'screenshot' && arkweb && arkweb.mounted === true && arkweb.active !== true) {
-    throw new Error('browser_screenshot：内置浏览器当前未显示（active=false）。请先用 browser_navigate 让浏览器面显示，或切回浏览器页后再截图。');
-  }
-  if (clients.length === 0 && !arkwebAvailable && desktop) {
-    /* PC 上没有可用浏览器面时保留旧行为：拉起海泰扩展并等它回连。 */
-    const target = tool === 'navigate' && typeof args.url === 'string'
-      ? args.url
-      : await browserStartUrl();
-    const ensured = await ensureClient(target);
-    if (!ensured.connected) {
-      const why = ensured.launch && ensured.launch.error ? ensured.launch.error : '扩展未回连';
-      throw new Error(`${tool}：浏览器未连接，主动拉起失败（${why}）`);
+  const desktop = isDesktopForm();
+  /* PC（desktop）：宿主按海泰浏览器内置 CDP（127.0.0.1:9222）直连；
+     移动端（phone/tablet）：走应用内 ArkWeb 浏览器面。 */
+  if (!desktop) {
+    const status = await browserStatusRaw(timeoutSec).catch(() => null);
+    const arkweb = status && status.arkweb && typeof status.arkweb === 'object' ? status.arkweb : null;
+    if (tool === 'screenshot' && arkweb && arkweb.mounted === true && arkweb.active !== true) {
+      throw new Error('browser_screenshot：内置浏览器当前未显示（active=false）。请先用 browser_navigate 让浏览器面显示，或切回浏览器页后再截图。');
+    }
+    if (!(arkweb && arkweb.available === true)) {
+      throw new Error(`${tool}：内置浏览器尚未就绪。请先调用 browser_navigate（传入目标网址）打开页面，再执行本操作。`);
     }
   }
   const { baseUrl, token } = await bridgeEndpoint();
@@ -243,27 +225,28 @@ function assertInnerOk(tool, result) {
   return result;
 }
 
-/** 桥状态：ArkWeb 应用内浏览器面 +（PC 可选的）扩展客户端。 */
+/** 桥状态：PC 的海泰浏览器 CDP / 移动端 ArkWeb 浏览器面。 */
 async function runStatus(args) {
   const timeoutSec = clampTimeoutSec(args.timeoutSec);
-  const desktop = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
-  const { baseUrl } = await bridgeEndpoint();
-  let raw = await getJson(`${baseUrl}/dshm-browser/status`, (timeoutSec + 10) * 1000);
-  let clients = Array.isArray(raw.clients) ? raw.clients : [];
-  let arkweb = raw.arkweb && typeof raw.arkweb === 'object' ? raw.arkweb : null;
-  let ensured = null;
-  if (clients.length === 0 && !(arkweb && arkweb.available === true) && desktop) {
-    ensured = await ensureClient(await browserStartUrl());
-    raw = await getJson(`${baseUrl}/dshm-browser/status`, (timeoutSec + 10) * 1000);
-    clients = Array.isArray(raw.clients) ? raw.clients : [];
-    arkweb = raw.arkweb && typeof raw.arkweb === 'object' ? raw.arkweb : null;
-  }
+  const desktop = isDesktopForm();
+  const { baseUrl, token } = await bridgeEndpoint();
+  const raw = await getJson(`${baseUrl}/dshm-browser/status?token=${encodeURIComponent(token)}`, (timeoutSec + 10) * 1000);
+  const arkweb = raw.arkweb && typeof raw.arkweb === 'object' ? raw.arkweb : null;
+  const cdpRaw = raw.cdp && typeof raw.cdp === 'object' ? raw.cdp : null;
+  const cdpReady = !!(cdpRaw && cdpRaw.available === true);
+  const connectedCount = desktop
+    ? (cdpReady ? 1 : 0)
+    : (arkweb && arkweb.available === true ? 1 : 0);
+  const cdpDetail = cdpReady
+    ? `cdp=ready(${String(cdpRaw.browser || 'Chromium')}, tabs=${Number(cdpRaw.pageCount) || 0})`
+    : `cdp=unavailable${cdpRaw && cdpRaw.error ? ` reason=${String(cdpRaw.error).slice(0, 80)}` : ''}`;
+  /* 只读查询：不会拉起浏览器。 */
   const screenshot = browserScreenshotEnabled()
     ? (arkweb && arkweb.available === true ? 'enabled(arkweb)' : 'enabled(opt-in)')
     : 'disabled';
-  const clientDetail = clients
-    .map((c) => `${c.id}: ${(c.info && c.info.displayName) || '?'} v${(c.info && c.info.extensionVersion) || '?'}`)
-    .join('; ');
+  const screenshotLabel = desktop
+    ? (browserScreenshotEnabled() ? 'enabled(cdp)' : 'disabled')
+    : screenshot;
   const arkDetail = arkweb && arkweb.available === true
     ? `arkweb=${arkweb.active ? 'active' : 'ready'}`
       + `(mounted=${arkweb.mounted === true} ready=${arkweb.ready === true} active=${arkweb.active === true})`
@@ -271,13 +254,14 @@ async function runStatus(args) {
     : `arkweb=unavailable(available=false mounted=${arkweb ? arkweb.mounted === true : false}`
       + ` ready=${arkweb ? arkweb.ready === true : false} active=${arkweb ? arkweb.active === true : false}`
       + `${arkweb && arkweb.statusReason ? ` reason=${arkweb.statusReason}` : ''})`;
+  const detail = desktop
+    ? `connected=${connectedCount}; ${cdpDetail}; screenshot=${screenshotLabel}`
+    : `connected=${connectedCount}; ${arkDetail}; screenshot=${screenshotLabel}`;
   return {
     ok: raw.ok === true,
-    connected: clients.length + (arkweb && arkweb.available === true ? 1 : 0),
-    screenshot,
-    detail: `connected=${clients.length + (arkweb && arkweb.available === true ? 1 : 0)}; ${arkDetail}; screenshot=${screenshot}; `
-      + (ensured === null ? '' : `launch=${ensured.connected ? 'launched-and-connected' : 'failed'}; `)
-      + (clientDetail.length > 0 ? clientDetail : '(无扩展连接)'),
+    connected: connectedCount,
+    screenshot: screenshotLabel,
+    detail,
   };
 }
 
@@ -299,9 +283,9 @@ function apply(ctx) {
   }
   ctx.tools.register(defineTool({
     name: 'browser_status',
-    description: 'Check available browser automation: the in-app ArkWeb browser surface (available on all device forms) '
-      + 'and any connected external DSHM Browser Bridge extension clients (optional on PC). On desktop, if neither is '
-      + 'available this may launch the preferred browser and wait for the extension to reconnect.',
+    description: 'Check available browser automation: on PC it uses Haitai browser over its local CDP endpoint '
+      + '(127.0.0.1:9222); on phone/tablet it uses the in-app ArkWeb browser surface. '
+      + 'Read-only: never launches or opens a browser.',
     parameters: {
       timeoutSec: { type: 'number', description: 'Timeout seconds (default 30, clamped 5..120).' },
     },
@@ -325,9 +309,9 @@ function apply(ctx) {
 
   ctx.tools.register(defineTool({
     name: 'browser_navigate',
-    description: 'Navigate the browser to a URL. By default this opens the page in DSHM\'s in-app ArkWeb browser '
-      + 'surface (visible to the user on phone/tablet/PC); on PC with a connected DSHM Browser Bridge extension it '
-      + 'navigates the external browser tab instead. Fails with an actionable message when no browser surface is ready.',
+    description: 'Navigate the browser to a URL. On PC it drives Haitai browser over its local CDP endpoint '
+      + '(127.0.0.1:9222); on phone/tablet it opens the page in DSHM\'s in-app ArkWeb browser surface. '
+      + 'Fails with an actionable message when no browser is available.',
     parameters: {
       url: { type: 'string', description: 'Absolute URL to open (https://...).' },
       timeoutSec: { type: 'number', description: 'Timeout seconds (default 30, clamped 5..120).' },
@@ -352,15 +336,14 @@ function apply(ctx) {
         result = await invokeTool('navigate', { url }, timeoutSec);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const desktop = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
-        if (!desktop) throw error;
-        /* PC 兜底：应用内浏览器面不可用时尝试拉起外部海泰扩展（保持旧能力）。 */
+        if (!isDesktopForm()) throw error;
+        /* PC 兜底：海泰浏览器 CDP 未就绪时尝试拉起海泰浏览器，等待 CDP 可用后重试。 */
         const ensured = await ensureClient(url);
         if (!ensured.connected) {
           const launchNote = ensured.launched
-            ? '已受理 openLink 拉起浏览器'
-            : `拉起浏览器未成功（${(ensured.launch && ensured.launch.error) || '未知原因'}）`;
-          throw new Error(`browser_navigate：应用内浏览器与外部浏览器均不可用（${message}；${launchNote}）`);
+            ? '已受理启动海泰浏览器'
+            : `拉起海泰浏览器未成功（${(ensured.launch && ensured.launch.error) || '未知原因'}）`;
+          throw new Error(`browser_navigate：海泰浏览器未连接或无法启动（${message}；${launchNote}）`);
         }
         result = await invokeTool('navigate', { url }, timeoutSec);
       }

@@ -42,8 +42,18 @@ const PURE_SHARED = new Set([
   'form/pages/UsageCard.ets',               // 2026-12-09 P0-1 令牌化已三端同步
   'insightintents/StartNewSessionImpl.ets',
   'share/ShareReceiverAbility.ets',
+  'system/CardMaterial.ets',
   'system/CardStateWatcher.ets',
   'view/AboutPanel.ets',
+]);
+
+/**
+ * 仅手机端新增的原生移动 UI 文件（2026-12-19 首期范围：手机 + 折叠屏折叠态）。
+ * 不属于 tablet ↔ phone 共享面；后续平板接入时再移入共享清单。
+ */
+const PHONE_ONLY = new Set([
+  'mobile/MobileHostClient.ets',
+  'mobile/MobileShell.ets',
 ]);
 
 /** 已知分叉：带形态适配或历史版本差异，允许两端不同，但必须两端都在。 */
@@ -89,8 +99,8 @@ function check() {
   /* 1) phone 文件集 = 共享面基准：未登记的新共享文件判红。 */
   const phoneFiles = walk(dirs.phone).map((f) => relative(dirs.phone, f).split(sep).join('/'));
   for (const rel of phoneFiles) {
-    if (!PURE_SHARED.has(rel) && !KNOWN_DIVERGENT.has(rel)) {
-      problems.push(`phone 新增共享文件未登记：${rel}（归入纯共享或已知分叉后才能过闸）`);
+    if (!PURE_SHARED.has(rel) && !KNOWN_DIVERGENT.has(rel) && !PHONE_ONLY.has(rel)) {
+      problems.push(`phone 新增共享文件未登记：${rel}（归入纯共享、已知分叉或 PHONE_ONLY 后才能过闸）`);
     }
   }
 
@@ -140,7 +150,7 @@ if (process.argv.includes('--self-test')) {
 const problems = check();
 console.log('# 门禁：移动端双壳一致性（tablet ↔ phone，三端各改各的 + 移动端壳看齐）');
 if (problems.length === 0) {
-  console.log(`PASS 共享面受控：纯共享 ${PURE_SHARED.size} 个逐字节一致；已知分叉 ${KNOWN_DIVERGENT.size} 个登记在案；phone 新共享文件必须显式归类。`);
+  console.log(`PASS 共享面受控：纯共享 ${PURE_SHARED.size} 个逐字节一致；已知分叉 ${KNOWN_DIVERGENT.size} 个登记在案；手机专属原生 UI ${PHONE_ONLY.size} 个；phone 新共享文件必须显式归类。`);
   process.exit(0);
 }
 console.error(`❌ 移动端双壳漂移（${problems.length} 处）：`);

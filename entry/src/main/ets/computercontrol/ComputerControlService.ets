@@ -38,8 +38,8 @@ const RECORD_FPS_MAX: number = 5;
 const RECORD_MAX_FRAMES_DEFAULT: number = 300;
 const CMD_PREFIX: string = 'cmd-';
 const ACK_PREFIX: string = 'ack-';
-// 桥轮询间隔：注入延迟上限（Node 侧 25ms 轮询 ack，端到端 ~2 个间隔）。
-const POLL_INTERVAL_MS: number = 50;
+// 桥轮询间隔：注入延迟上限（Node 侧 10ms 轮询 ack，先把等待压到 ~25ms 量级）。
+const POLL_INTERVAL_MS: number = 15;
 // 权限轮询间隔：设置页门控的状态回流上限（impl-04 全盘文件同款常驻轮询范式）。
 const PERMISSION_POLL_INTERVAL_MS: number = 1000;
 const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
@@ -123,6 +123,7 @@ interface ShotResult {
   height: number;
   display_width?: number;
   display_height?: number;
+  mime_type?: string;
   provider: string;
 }
 
@@ -312,9 +313,10 @@ export class ComputerControlService {
 
   private token: string = '';
   private pollTimer: number = -1;
-  // 单飞行：50ms tick 会重叠，重入会让两条命令的按键事件交错（真机实证 4300001）。
+  // 单飞行：15ms tick 会重叠，重入会让两条命令的按键事件交错（真机实证 4300001）。
   private consuming: boolean = false;
   private permissionTimer: number = -1;
+  private accessTokenId: number = -1;
   private mouse: inputEventClient.MouseController | undefined = undefined;
   private keyboard: inputEventClient.KeyboardController | undefined = undefined;
   private status: ControlStatus = {
@@ -846,6 +848,10 @@ export class ComputerControlService {
   private async captureScreen(args: Record<string, Object> | undefined): Promise<Object> {
     const displayArg = args?.['displayId'];
     const displayId = typeof displayArg === 'number' ? displayArg : 0;
+    // 官方 Computer Use provider 要求 PNG；既有 computer_* 工具保持 JPEG 默认。
+    const formatArg = args?.['format'];
+    const usePng = formatArg === 'png';
+    const mimeType = usePng ? 'image/png' : 'image/jpeg';
     const option: screenshot.CaptureOption = {
       displayId: displayId,
     };
@@ -860,9 +866,9 @@ export class ComputerControlService {
         await pixelMap.scale(shotScale, shotScale);
       }
       const packer: image.ImagePacker = image.createImagePacker();
-      const buffer: ArrayBuffer = await packer.packing(pixelMap, {
-        format: 'image/jpeg',
-        quality: SCREENSHOT_JPEG_QUALITY,
+      const buffer: ArrayBuffer = await packer.packToData(pixelMap, {
+        format: usePng ? 'image/png' : 'image/jpeg',
+        quality: usePng ? 100 : SCREENSHOT_JPEG_QUALITY,
       });
       const info = await pixelMap.getImageInfo();
       this.lastShotWidth = info.size.width;
@@ -875,7 +881,7 @@ export class ComputerControlService {
       } catch (err) {
         // 目录已存在属预期
       }
-      const shotPath = `${shotsDir}/shot-${Date.now()}.jpeg`;
+      const shotPath = `${shotsDir}/shot-${Date.now()}.${usePng ? 'png' : 'jpeg'}`;
       const file = fs.openSync(shotPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       try {
         fs.writeSync(file.fd, buffer);
@@ -889,6 +895,7 @@ export class ComputerControlService {
         height: info.size.height,
         display_width: displayWidth,
         display_height: displayHeight,
+        mime_type: mimeType,
         provider: 'arkts-screenshot',
       };
       if (this.status.capture !== 'ready') {
@@ -1076,14 +1083,17 @@ export class ComputerControlService {
   }
 
   private consumePermissionRequest(): void {
+    const reqPath = `${this.bridgeDir}/${PERMISSION_REQUEST_FILENAME}`;
+    const claimPath = `${reqPath}.${Date.now()}.${Math.floor(Math.random() * 1000000)}.claim`;
+    let requested: string = '';
     try {
-      const reqPath = `${this.bridgeDir}/${PERMISSION_REQUEST_FILENAME}`;
       if (!fs.accessSync(reqPath)) {
         return;
       }
-      let requested: string = '';
+      // 原子抢占：主进程 CuaLauncher 也在轮询 permission.request，只有 rename 成功的一方处理。
+      fs.renameSync(reqPath, claimPath);
       try {
-        const raw = fs.readTextSync(reqPath);
+        const raw = fs.readTextSync(claimPath);
         const parsed = JSON.parse(raw) as PermissionRequestFile;
         const kind = parsed.permission;
         if (typeof kind === 'string') {
@@ -1092,14 +1102,18 @@ export class ComputerControlService {
       } catch (parseErr) {
         // 旧请求文件没有 permission 字段：按自动分流处理。
       }
-      fs.unlinkSync(reqPath);
-      const context = this.contextForPermission;
-      if (context !== undefined) {
-        this.openPermissionPanel(context, requested);
-      }
     } catch (err) {
-      hilog.warn(0x0000, TAG, 'consume permission request failed: %{public}s',
-        JSON.stringify(err));
+      // 文件不存在或已被主进程抢先处理：本拍跳过。
+      return;
+    }
+    try {
+      fs.unlinkSync(claimPath);
+    } catch (err) {
+      // 抢占文件清理失败不影响下一步。
+    }
+    const context = this.contextForPermission;
+    if (context !== undefined) {
+      this.openPermissionPanel(context, requested);
     }
   }
 
@@ -1221,10 +1235,13 @@ export class ComputerControlService {
       return denied;
     }
     try {
-      const info = bundleManager.getBundleInfoForSelfSync(
-        bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+      if (this.accessTokenId < 0) {
+        const info = bundleManager.getBundleInfoForSelfSync(
+          bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+        this.accessTokenId = info.appInfo.accessTokenId;
+      }
       const atManager = abilityAccessCtrl.createAtManager();
-      const tokenId = info.appInfo.accessTokenId;
+      const tokenId = this.accessTokenId;
       return {
         controlDevice: atManager.checkAccessTokenSync(tokenId, CONTROL_DEVICE_PERMISSION) === 0,
         screenCapture: atManager.checkAccessTokenSync(tokenId, SCREEN_CAPTURE_PERMISSION) === 0,
@@ -1332,9 +1349,9 @@ export class ComputerControlService {
   private cleanStaleBridgeFiles(): void {
     try {
       for (const name of fs.listFileSync(this.bridgeDir)) {
-        // permission.request 一并清：上一次进程遗留的请求不该在本次启动弹面板。
-        if (name.startsWith(CMD_PREFIX) || name.startsWith(ACK_PREFIX) ||
-          name === PERMISSION_REQUEST_FILENAME) {
+        // permission.request 不在这里清：主进程 CuaLauncher 启动时已清理遗留请求，
+        // 而运行中 host 刚写下的请求不能被 :cua 启动清理误删。
+        if (name.startsWith(CMD_PREFIX) || name.startsWith(ACK_PREFIX)) {
           fs.unlinkSync(`${this.bridgeDir}/${name}`);
         }
       }

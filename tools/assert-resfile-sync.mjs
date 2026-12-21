@@ -25,7 +25,15 @@ const FILES = [
   'dshm-device-control.cjs',
   'dshm-computer-control.cjs',
   'dshm-floating.cjs',
+'dshm-cloud-import.cjs',
   'dshm-remote.cjs',
+  // 主界面多主机（2026-12-19）：注册表 / OSS 主机凭据 / 同源代理 / 管理接口。
+  'dshm-host-registry.cjs',
+  'dshm-oss-host-store.cjs',
+  'dshm-native-host-store.cjs',
+  'dshm-host-proxy.cjs',
+  'dshm-hosts-api.cjs',
+  'dshm-hosts-overview.cjs',
   'main.js',
   'startup-work.cjs',
   'dshm-office-content.cjs',
@@ -65,6 +73,7 @@ const FILES = [
   'python-site-preset.cjs',
   'dshm-extensions.cjs',
   'dshm-browser-arkweb.cjs',
+  'dshm-browser-cdp.cjs',
   'dshm-pc-shell-env.cjs',
   'dshm-pc-toolchain.cjs',
   'dshm-pc-deveco-env.cjs',
@@ -128,6 +137,7 @@ for (const name of REMOTE_FILES) {
     console.log(`ok  ：remote/${name} 一致`);
   }
 }
+
 
 // package.json 由 place-host-app 内联生成（非拷贝），走语义锁：
 // CommonJS 关键约束 = 无 "type" 字段 + main 指向 main.js（有 "type":"module"

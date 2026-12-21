@@ -44,8 +44,9 @@ export class ReconnectController {
     return this.attempt;
   }
 
-  /** 重置到第 1 档（对应上游「重新连接」语义） */
+  /** 重置到第 1 档并解除「永久停止」（对应上游「重新连接」语义） */
   reset(): void {
+    this.stopped = false;
     this.attempt = 0;
     this.cancelTimer();
   }

@@ -33,6 +33,10 @@
       "value": "第 %1$d 步"
     },
     {
+      "name": "platform_card_turn",
+      "value": "第 %1$d 轮"
+    },
+    {
       "name": "platform_card_balance",
       "value": "余额 %1$s"
     },

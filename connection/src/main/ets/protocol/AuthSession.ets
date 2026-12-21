@@ -75,7 +75,8 @@ export class AuthSession {
    * 无论最终状态码是 200 还是 303 本身，只要**收获到 cookie** 即视为成功。
    */
   async exchange(token: string): Promise<AuthOutcome> {
-    const url: string = `${this.address.baseUrl}/?token=${encodeURIComponent(token)}`;
+    // 路径前缀（如远端代理）只用于 API，认证交换始终打在站点根路径。
+    const url: string = `${this.address.origin}/?token=${encodeURIComponent(token)}`;
     const outcome: HttpOutcome =
       await this.http.send(url, this.address.authority, false, undefined, 15000, true);
 

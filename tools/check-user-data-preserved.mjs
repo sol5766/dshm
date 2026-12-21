@@ -94,6 +94,32 @@ const ALLOW = [
     argOk: /rmSync\(\s*(rowsPath|full|markerPath)/,
   },
   {
+    file: 'hostcore/app/dshm-native-host-store.cjs',
+    what: '已移除远端主机对应的原生主机绑定文件',
+    why: 'deleteNativeBinding() 只在用户显式移除主机绑定时删除该 hostId 的 credentialFile（hosts/<hostId>.json），'
+      + '不触碰 dsh/home 的会话/工作区/插件；home 只是凭据目录的父路径。',
+    argOk: /fs\.rmSync\(\s*credentialFile\(\s*home\s*,\s*hostId\s*\)/,
+  },
+  {
+    file: 'hostruntime/src/main/resources/resfile/resources/app/dshm-native-host-store.cjs',
+    what: '与 hostcore/app/dshm-native-host-store.cjs 同一份代码的构建副本',
+    why: 'place-host-app.mjs 逐字拷贝；删除目标同为单个 hostId 的 credentialFile。',
+    argOk: /fs\.rmSync\(\s*credentialFile\(\s*home\s*,\s*hostId\s*\)/,
+  },
+  {
+    file: 'hostcore/app/dshm-oss-host-store.cjs',
+    what: '已移除远端主机对应的 OSS 主机绑定文件',
+    why: 'deleteHostBinding() 只在用户显式移除主机绑定时删除该 hostId 的 credentialFile（hosts/<hostId>.json），'
+      + '不触碰 dsh/home 的会话/工作区/插件；home 只是凭据目录的父路径。',
+    argOk: /fs\.rmSync\(\s*credentialFile\(\s*home\s*,\s*hostId\s*\)/,
+  },
+  {
+    file: 'hostruntime/src/main/resources/resfile/resources/app/dshm-oss-host-store.cjs',
+    what: '与 hostcore/app/dshm-oss-host-store.cjs 同一份代码的构建副本',
+    why: 'place-host-app.mjs 逐字拷贝；删除目标同为单个 hostId 的 credentialFile。',
+    argOk: /fs\.rmSync\(\s*credentialFile\(\s*home\s*,\s*hostId\s*\)/,
+  },
+  {
     file: 'hostcore/plugins/dshm-boot-rescue/lib/index.js',
     what: '原子重写的临时文件',
     why: '`mutateTextFile()` 先写 `<file>.tmp-<uuid>`，复核未被外部修改后 rename 到目标；'

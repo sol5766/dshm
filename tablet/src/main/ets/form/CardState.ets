@@ -113,7 +113,7 @@ function cardString(res: resourceManager.ResourceManager | undefined, id: Resour
 }
 
 /** 状态 → 卡片绑定数据（key 与 UsageCard 的 @LocalStorageProp 一一对应）。 */
-export function buildCardBinding(state: CardState, res?: resourceManager.ResourceManager): Record<string, string | boolean> {
+export function buildCardBinding(state: CardState, res?: resourceManager.ResourceManager, formDimension: string = '2'): Record<string, string | boolean> {
   const running: boolean = state.session.state === 'running';
   const done: boolean = state.session.state === 'done';
   let sessionTitle: string = state.session.title;
@@ -128,10 +128,14 @@ export function buildCardBinding(state: CardState, res?: resourceManager.Resourc
   const sessionProgress: string = state.session.step > 0
     ? cardString(res, $r('app.string.platform_card_step'), `Step ${state.session.step}`, String(state.session.step))
     : '';
+  const sessionTurnText: string = state.session.turn > 0
+    ? cardString(res, $r('app.string.platform_card_turn'), `Round ${state.session.turn}`, String(state.session.turn))
+    : '';
   const useBalance: boolean = state.balance.available && state.balance.display.length > 0;
   const balanceText: string = useBalance
     ? cardString(res, $r('app.string.platform_card_balance'), `Balance ${state.balance.display}`, state.balance.display)
     : '';
+  const balanceValue: string = useBalance ? state.balance.display : '';
   let updatedText: string = cardString(res, $r('app.string.platform_card_waiting'), 'Waiting for data');
   if (state.updatedAt > 0) {
     const d: Date = new Date(state.updatedAt);
@@ -142,11 +146,14 @@ export function buildCardBinding(state: CardState, res?: resourceManager.Resourc
   return {
     'sessionId': state.session.sessionId,
     'sessionTitle': sessionTitle,
+    'sessionState': state.session.state,
     'sessionStateText': sessionStateText,
     /* 稳定布尔：UsageCard 配色只看它，绝不比较本地化文案 */
     'sessionRunning': running,
     'sessionProgress': sessionProgress,
+    'sessionTurnText': sessionTurnText,
     'useBalance': useBalance,
+    'balanceValue': balanceValue,
     'balanceText': balanceText,
     /*
      * FormBindingData 跨进程会序列化为字符串。若这里给 number、卡片侧又声明 number，
@@ -158,6 +165,7 @@ export function buildCardBinding(state: CardState, res?: resourceManager.Resourc
     'usage7d': String(state.usage.last7d),
     'usage30d': String(state.usage.last30d),
     'updatedText': updatedText,
+    'formDimension': formDimension,
   };
 }
 
@@ -184,5 +192,63 @@ export function saveFormIds(filesDir: string, ids: string[]): void {
     fs.renameSync(tmp, path);
   } catch (e) {
     // 卡片列表落盘失败只影响推送，不影响卡片首帧
+  }
+}
+
+/** 读取某张卡片的尺寸档（2=2×2 / 3=2×4 / 4=4×4；缺省按 2×2）。 */
+export function loadFormDimension(filesDir: string, formId: string): string {
+  const path: string = `${filesDir}/dsh/home/form-dims.json`;
+  try {
+    if (!fs.accessSync(path)) return '2';
+    const parsed = JSON.parse(fs.readTextSync(path)) as Record<string, string>;
+    const value: string = parsed !== null && typeof parsed === 'object' ? parsed[formId] : '';
+    return typeof value === 'string' && value.length > 0 ? value : '2';
+  } catch (e) {
+    return '2';
+  }
+}
+
+/** 持久化卡片尺寸（onUpdateForm 只拿到 formId，必须回查尺寸）。 */
+export function saveFormDimension(filesDir: string, formId: string, dimension: string): void {
+  if (formId.length === 0) return;
+  const path: string = `${filesDir}/dsh/home/form-dims.json`;
+  const tmp: string = path + '.tmp';
+  try {
+    let map: Record<string, string> = {};
+    try {
+      if (fs.accessSync(path)) {
+        const parsed = JSON.parse(fs.readTextSync(path)) as Record<string, string>;
+        if (parsed !== null && typeof parsed === 'object') map = parsed;
+      }
+    } catch (e) { /* 损坏则重建 */ }
+    map[formId] = dimension;
+    const f: fs.File = fs.openSync(tmp, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    fs.writeSync(f.fd, JSON.stringify(map));
+    fs.closeSync(f);
+    fs.renameSync(tmp, path);
+  } catch (e) {
+    // 尺寸落盘失败退化为 2×2 排版，不影响卡片数据
+  }
+}
+
+export function removeFormDimension(filesDir: string, formId: string): void {
+  const path: string = `${filesDir}/dsh/home/form-dims.json`;
+  const tmp: string = path + '.tmp';
+  try {
+    if (!fs.accessSync(path)) return;
+    const parsed = JSON.parse(fs.readTextSync(path)) as Record<string, string>;
+    if (parsed === null || typeof parsed !== 'object' || parsed[formId] === undefined) return;
+    const next: Record<string, string> = {};
+    const keys: string[] = Object.keys(parsed);
+    for (let i = 0; i < keys.length; i++) {
+      const key: string = keys[i];
+      if (key !== formId && typeof parsed[key] === 'string') next[key] = parsed[key];
+    }
+    const f: fs.File = fs.openSync(tmp, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    fs.writeSync(f.fd, JSON.stringify(next));
+    fs.closeSync(f);
+    fs.renameSync(tmp, path);
+  } catch (e) {
+    // 删除失败只留下一条失效记录，下次同 formId 会被覆盖
   }
 }

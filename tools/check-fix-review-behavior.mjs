@@ -134,6 +134,7 @@ async function runEngine(text) {
     ...resStubs,
     SyncTask: Task, initialProgress: task => ({ task, note: '' }),
     maskUnionId: () => '', planSessions: () => [], planAttachments: () => [], planSkills: () => [],
+    planWorkspaces: () => ({ plans: [], skipped: [], workspaces: [] }),
     mergePlans: () => ({}), runUpload: async (_ctx, _plan, sink, token) => {
       uploadCount++;
       await new Promise(resolve => { resume = resolve; });
@@ -162,21 +163,31 @@ async function runEngine(text) {
   return 5;
 }
 console.log(`E04 production engine async cancellation/lock/root: ${await runEngine(engineSource)} assertions PASS`);
-function runMappings(text) {
-  let keys = ['--first--'];
+async function runMappings(text) {
+  let table = {};
   const Engine = loadEngine(text, {
     ...resStubs,
-    SyncTask: Task, initialProgress: () => ({}),
-    fs: { listFileSync: () => keys }, workspaceIdOf: k => k
+    SyncTask: Task, initialProgress: () => ({}), SYNC_TABLE: 'sync_units',
+    fs: {
+      accessSync: () => true,
+      readTextSync: () => JSON.stringify({ tables: { workspaces: table } }),
+      mkdirSync() {}, writeTextSync() {}, renameSync() {}, unlinkSync() {}
+    },
+    projectKeyOf: k => k === '' ? '' : '--' + k + '--',
+    workspaceIdOfProjectKey: k => 'ws:' + k
   });
+  const store = { querySql: async () => ({
+    goToNextRow: async () => false, close: async () => {}, getColumnIndex: k => k, getString: () => ''
+  }) };
   Engine.attachSessionsRoot('/sessions');
-  assert.equal(Engine.resolveMappings().length, 1);
-  keys = ['--first--', '--second--'];
-  assert.equal(Engine.resolveMappings().length, 2);
-  keys = [];
-  assert.equal(Engine.resolveMappings().length, 0);
+  table = {};
+  assert.equal((await Engine.resolveWorkspaceMappings(store, '/home')).length, 0);
+  table = { a: { path: '/work/a', title: 'A' } };
+  assert.equal((await Engine.resolveWorkspaceMappings(store, '/home')).length, 1);
+  table = { a: { path: '/work/a', title: 'A' }, b: { path: '/work/b', title: 'B' } };
+  assert.equal((await Engine.resolveWorkspaceMappings(store, '/home')).length, 2);
 }
-runMappings(engineSource);
+await runMappings(engineSource);
 console.log('E02 production mapping refresh: initial/new-directory/empty PASS (3)');
 const importSource = fs.readFileSync('platform/src/main/ets/sync/ImportRunner.ets', 'utf8');
 async function runUnmapped(text) {
@@ -218,8 +229,8 @@ if (process.argv.includes('--self-test')) {
   console.log('B01 mutation: failed acquire increments refs rejected 1/1');
   await assert.rejects(() => runEngine(engineSource.replace('SyncEngine.task?.cancel();', '/* cancellation removed */')));
   console.log('E04 mutation: logout does not cancel rejected 1/1');
-  assert.throws(() => runMappings(engineSource.replace('const out: WorkspaceMapping[] = [];',
-    'if (SyncEngine.saved) return SyncEngine.saved; const out: WorkspaceMapping[] = [];').replace('return out;\n  }\n\n  /** 刷新', 'SyncEngine.saved = out; return out;\n  }\n\n  /** 刷新')));
+  await assert.rejects(() => runMappings(engineSource.replace('const out: WorkspaceMapping[] = [];',
+    'if (SyncEngine.saved) return SyncEngine.saved; const out: WorkspaceMapping[] = [];').replace('return out;\n  }\n\n  /** 刷新清单统计', 'SyncEngine.saved = out; return out;\n  }\n\n  /** 刷新清单统计')));
   console.log('E02 mutation: nonempty cached mappings rejected 1/1');
   await assert.rejects(() => runUnmapped(importSource.replace('const ws: string = rs.getString(rs.getColumnIndex(\'workspace_id\'));',
     "const ws: string = rs.getString(rs.getColumnIndex('workspace_id')); if (knownWorkspaces.length === 0) continue;")));

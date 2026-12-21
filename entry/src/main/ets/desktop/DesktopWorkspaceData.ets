@@ -1009,7 +1009,8 @@ export class DesktopWorkspaceData {
     }
     if (previous.running === running) { return; }
     const updated: SessionListItem = { id: previous.id, title: previous.title, cwd: previous.cwd, blank: previous.blank,
-      raw: previous.raw, running: running, createdAt: previous.createdAt, updatedAt: previous.updatedAt };
+      raw: previous.raw, running: running, createdAt: previous.createdAt, updatedAt: previous.updatedAt,
+      parentSessionId: previous.parentSessionId, origin: previous.origin };
     this.sessions = this.sessions.map((row: SessionListItem): SessionListItem => row.id === id ? updated : row);
     this.publish();
   }

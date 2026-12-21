@@ -967,6 +967,26 @@
     {
       "name": "desktop_task_notify_window_main",
       "value": "Main window"
+    },
+    {
+      "name": "perm_custom_sandbox_reason",
+      "value": "Run bundled signed git, rg, shell, and Python tools in the dynamic sandbox execution domain"
+    },
+    {
+      "name": "perm_ignore_library_validation_reason",
+      "value": "Load native libraries supplied by local development tools and plugins without system library signature validation"
+    },
+    {
+      "name": "perm_executable_memory_reason",
+      "value": "Provide anonymous executable memory for runtime JIT and the local virtual machine translation cache"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Recent session"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "Task status"
     }
   ]
 }

@@ -1,6 +1,14 @@
 #!/usr/bin/env node
 /**
- * 门禁：云同步暂未开放，设置分区只展示“开发中，后续开放”，三端桥必须阻断实际动作。
+ * 门禁：云同步 UI 已迁入「鸿蒙特性设置」（不再占用设置分区），三端壳桥保持可用。
+ *
+ * 断言：
+ *   · dshm-cloud-sync 插件仍可材料化出 apply/inject，但不再注册 settings.section；
+ *   · dshm-remote-pc-entry 客户端注册「鸿蒙特性设置」主面板，内含云同步卡片：
+ *     读取 cloudSyncState/cloudSyncAction，文案含「上传本机数据（全量更新）」「拉取并导入」，
+ *     使用 accountLabel 显示账号，且不再出现禁用占位文案；
+ *   · 三端壳 cloudSyncStateJson 走 encodeCloudState()、cloudSyncAction 走共用判定
+ *     decideCloudAction()，attachSyncRoot 注入账户恢复与宿主回环地址（attachHostOrigin）。
  */
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -8,14 +16,16 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const PLUGIN = join(ROOT, 'hostcore', 'plugins', 'dshm-cloud-sync', 'lib', 'client.js');
-const SRC = join(ROOT, 'hostcore', 'plugins', 'dshm-cloud-sync', 'src', 'client.src.js');
+const CLOUD_SRC = join(ROOT, 'hostcore', 'plugins', 'dshm-cloud-sync', 'src', 'client.src.js');
+const CLOUD_LIB = join(ROOT, 'hostcore', 'plugins', 'dshm-cloud-sync', 'lib', 'client.js');
+const PANEL = join(ROOT, 'hostcore', 'plugins', 'dshm-remote-pc-entry', 'lib', 'client.js');
+const CLOUD_BACKUP = join(ROOT, 'platform', 'src', 'main', 'ets', 'system', 'CloudBackupSettings.ets');
 const SHELLS = [
   'entry/src/main/ets/pages/WebApp.ets',
   'tablet/src/main/ets/pages/WebApp.ets',
   'phone/src/main/ets/pages/WebApp.ets',
 ];
-const TEXT = '云同步功能开发中，后续开放';
+const TEXT_DISABLED = '云同步功能开发中，后续开放';
 const selfTest = process.argv.includes('--self-test');
 
 /* 渲染期间也挂载兼容层，防止入口重新读取账号状态。 */
@@ -41,165 +51,157 @@ function ok(name, cond, detail = '') {
   return false;
 }
 
-function createElement(type, props, ...children) {
-  return { type, props: props ?? {}, children: children.flat(Infinity) };
-}
-function flatten(node) {
-  if (node === null || node === undefined || node === false || node === true) return null;
-  if (typeof node === 'string' || typeof node === 'number') return node;
-  if (Array.isArray(node)) return node.map(flatten).filter((n) => n !== null);
-  if (typeof node === 'object' && typeof node.type === 'function') {
-    const kids = node.children.length > 0 ? node.children : undefined;
-    return flatten(node.type({ ...node.props, ...(kids ? { children: kids } : {}) }));
-  }
-  const p = node?.props ?? {};
-  const kids = Array.isArray(node.children) && node.children.length > 0
-    ? node.children : (p.children !== undefined ? [].concat(p.children) : []);
-  return { tag: String(node.type), props: p, children: kids.map(flatten).filter((n) => n !== null) };
-}
-function textOf(node) {
-  const flat = flatten(node);
-  if (flat === null) return '';
-  if (typeof flat === 'string') return flat;
-  if (Array.isArray(flat)) return flat.map(textOf).join(' ');
-  return flat.children.map(textOf).join(' ');
-}
-function clickablesOf(node) {
-  const out = [];
-  const walk = (n) => {
-    if (n === null || n === undefined) return;
-    if (Array.isArray(n)) { for (const x of n) walk(x); return; }
-    if (typeof n === 'string') return;
-    const p = n.props ?? {};
-    if (n.tag === 'button' && typeof p.onClick === 'function') out.push(p);
-    if (p.role === 'switch' && typeof p.onClick === 'function') out.push(p);
-    for (const c of n.children) walk(c);
-  };
-  walk(flatten(node));
-  return out;
-}
-
-function loadPlugin(lang) {
-  const entries = [];
-  const bridgeCalls = [];
+function materialize(code, expectedId) {
+  const captured = [];
   const noop = () => {};
   const ReactStub = {
-    createElement,
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
     useState: (init) => [typeof init === 'function' ? init() : init, noop],
     useEffect: noop,
+    useRef: (init) => ({ current: init }),
   };
-  const registry = [];
-  const windowObj = { __ModuleLoader__: { load: (m) => registry.push(m) } };
+  const windowObj = { __ModuleLoader__: { load: (m) => captured.push(m) } };
   const documentObj = {
     createElement: () => ({ dataset: {}, appendChild: noop, textContent: '' }),
     head: { appendChild: noop },
+    getElementById: () => null,
     querySelector: () => null,
+    addEventListener: noop,
+    removeEventListener: noop,
   };
-  const bridge = {
-    cloudSyncState: () => { bridgeCalls.push('state'); return '{}'; },
-    cloudSyncAction: (action) => { bridgeCalls.push('action:' + action); return '{"ok":true}'; },
-  };
-  globalThis.__DSHM_BRIDGES__ = bridge;
-  installCompat();
-  new Function('window', 'document', 'React', readFileSync(PLUGIN, 'utf8'))(windowObj, documentObj, ReactStub);
-  const loaded = registry[0];
-  const mod = loaded.factory((id) => {
+  const savedBridge = globalThis.__DSHM_BRIDGES__;
+  globalThis.__DSHM_BRIDGES__ = {};
+  try {
+    new Function('window', 'document', 'React', code)(windowObj, documentObj, ReactStub);
+  } finally {
+    globalThis.__DSHM_BRIDGES__ = savedBridge;
+  }
+  if (captured.length !== 1) throw new Error(`模块注册次数异常：${captured.length}`);
+  const entry = captured[0];
+  if (entry.id !== expectedId) throw new Error(`模块 id 不符：${entry.id}`);
+  return entry.factory((id) => {
     if (id === 'react') return ReactStub;
     throw new Error('未预期的 require：' + id);
   });
+}
+
+function applyPlugin(mod, { withLayout = false } = {}) {
+  const entries = [];
+  const noop = () => {};
   const ctx = {
     effect: (fn) => { const off = fn(); return typeof off === 'function' ? off : noop; },
-    locale: lang ? {
-      register(_namespace, dictionaries) { this.dict = dictionaries[lang]; },
-      bind() { return key => this.dict[key]; },
-    } : undefined,
+    layout: withLayout ? { selectPanel: noop } : undefined,
     slots: {
-      inject: (name, fn) => name === 'settings.section' ? fn() : undefined,
+      inject: (name, fn) => fn(),
       register: (options, Component) => { entries.push({ ...options, Component }); return noop; },
     },
   };
   mod.apply(ctx);
-  return { mod, entries, bridgeCalls };
+  return entries;
 }
 
-function checkPlugin(label, lang) {
-  const { mod, entries, bridgeCalls } = loadPlugin(lang);
-  ok(`${label}导出 apply`, typeof mod.apply === 'function');
-  ok(`${label}inject 含 slots`, Array.isArray(mod.inject) && mod.inject.includes('slots'));
-  const mine = entries.filter((e) => e.name === 'settings.section' && e.id === 'dshm-cloud-sync');
-  if (!ok(`${label}注册 settings.section`, mine.length === 1, `命中 ${mine.length}`)) return;
-  ok(`${label}分区标签仍为云同步`, mine[0].label() === (lang === 'en' ? 'Cloud Sync' : '云同步'), String(mine[0].label()));
-  const node = { type: mine[0].Component, props: { close() {}, renderSlot: () => [], t: (k) => k }, children: [] };
-  const text = textOf(node);
-  ok(`${label}展示开发中后续开放文案`, text.includes(lang === 'en' ? 'Cloud sync is in development' : TEXT), text.slice(0, 120));
-  ok(`${label}不提供任何开关/按钮`, clickablesOf(node).length === 0, String(clickablesOf(node).length));
-  ok(`${label}不读取云同步状态桥`, bridgeCalls.length === 0, bridgeCalls.join(','));
-  const src = readFileSync(SRC, 'utf8');
-  ok(`${label}源码不再声明云同步动作入口`,
-    !src.includes('cloudSyncState') && !src.includes('cloudSyncAction') && !src.includes('上传本机数据') && !src.includes('登录华为账号'));
+function cloudPluginProblems(src) {
+  const out = [];
+  if (/ctx\.slots/.test(src)) out.push('云同步插件仍在使用 slots（应已迁出设置分区）');
+  if (/name:\s*['"]settings\.section['"]/.test(src)) out.push('云同步插件仍注册 settings.section');
+  return out;
+}
+
+function panelProblems(src) {
+  const out = [];
+  if (src.includes(TEXT_DISABLED)) out.push('源码仍含禁用占位文案');
+  if (!src.includes('cloudSyncState') || !src.includes('cloudSyncAction')) out.push('未读取状态桥与动作桥');
+  if (!src.includes('备份本机到云端') || !src.includes('从云端恢复')) out.push('缺少备份/恢复动作文案');
+  if (!src.includes('开启云备份') || !src.includes('openCloudBackupSettings')) out.push('缺少直达系统云备份开关按钮或宿主桥');
+  if (!src.includes('accountLabel')) out.push('未使用 accountLabel 显示账号');
+  if (/subtitle:.*maskedUnionId|hint:.*maskedUnionId|desc:\s*'华为账号 '\s*\+\s*state\.maskedUnionId/.test(src)) out.push('退回使用脱敏 UnionID 展示');
+  if (!src.includes('鸿蒙特性设置')) out.push('缺少鸿蒙特性设置主面板');
+  return out;
 }
 
 function shellProblems(text, label) {
   const problems = [];
   const state = /private cloudSyncStateJson\(\): string \{([\s\S]*?)\n  \}/.exec(text);
-  if (!state || !state[1].includes(TEXT) || !state[1].includes('"disabled":true')) {
-    problems.push(`${label} cloudSyncStateJson 未返回禁用状态`);
+  if (!state || !state[1].includes('encodeCloudState()') || state[1].includes(TEXT_DISABLED)) {
+    problems.push(`${label} cloudSyncStateJson 未恢复 encodeCloudState()`);
   }
   const action = /private cloudSyncAction\([^\n]*\): string \{([\s\S]*?)\n  \}/.exec(text);
-  if (!action || !action[1].includes(TEXT) || !action[1].includes("ok: false")) {
-    problems.push(`${label} cloudSyncAction 未阻断动作`);
+  if (!action || !action[1].includes('decideCloudAction(') || !action[1].includes('encodeCloudActionReply(')
+    || action[1].includes(TEXT_DISABLED)) {
+    problems.push(`${label} cloudSyncAction 未恢复共用判定`);
   }
-  if (text.includes('private openCloudSyncPanel(): string {')) {
-    const open = /private openCloudSyncPanel\(\): string \{([\s\S]*?)\n  \}/.exec(text);
-    if (!open || !open[1].includes("return 'disabled'")) problems.push(`${label} openCloudSyncPanel 未禁用`);
-  }
-  const appear = /aboutToAppear\(\): void \{([\s\S]*?)\n  \}/.exec(text);
-  if (!appear || appear[1].includes('this.attachSyncRoot();')) {
-    problems.push(`${label} 启动时仍触发云同步账号挂载`);
+  const attach = /private attachSyncRoot\(\): void \{([\s\S]*?)\n  \}/.exec(text);
+  if (!attach || !attach[1].includes('SyncRoot.attach(') || !attach[1].includes('SyncEngine.attachAccount(')
+    || !attach[1].includes('attachHostOrigin(')) {
+    problems.push(`${label} attachSyncRoot 未注入账户恢复与宿主地址`);
   }
   return problems;
 }
 
-const savedBridge = globalThis.__DSHM_BRIDGES__;
-const savedCompat = globalThis.__DSHM_COMPAT__;
-try {
-  checkPlugin('插件:');
-  checkPlugin('英文:', 'en');
-} finally {
-  globalThis.__DSHM_BRIDGES__ = savedBridge;
-  globalThis.__DSHM_COMPAT__ = savedCompat;
+const cloudSrc = readFileSync(CLOUD_SRC, 'utf8');
+const cloudLib = readFileSync(CLOUD_LIB, 'utf8');
+const panelSrc = readFileSync(PANEL, 'utf8');
+
+// 0) 系统云备份开关直达：云空间 → 云同步（DSHM 开关）页面跳转
+{
+  const backup = readFileSync(CLOUD_BACKUP, 'utf8');
+  ok('云备份直达使用云空间 MainAbility + pushParams', backup.includes("bundleName: 'com.huawei.hmos.clouddrive'")
+    && backup.includes("abilityName: 'MainAbility'") && backup.includes('pushParams'));
+  ok('云备份直达保留系统账号页兜底', backup.includes('hms_account_home_settings'));
 }
+
+// 1) 云同步插件保留空壳，不再占设置分区
+{
+  const mod = materialize(cloudLib, '@deepseek-ai/dshm-cloud-sync');
+  ok('云同步插件导出 apply', typeof mod.apply === 'function');
+  ok('云同步插件 inject 非空', Array.isArray(mod.inject) && mod.inject.length > 0);
+  ok('云同步插件 apply 不注册任何槽位', applyPlugin(mod).length === 0);
+  for (const problem of cloudPluginProblems(cloudSrc)) ok(`插件源码:${problem}`, false);
+  for (const problem of cloudPluginProblems(cloudLib)) ok(`插件产物:${problem}`, false);
+}
+
+// 2) 鸿蒙特性设置主面板承载云同步 UI
+{
+  const mod = materialize(panelSrc, '@deepseek-ai/dshm-remote-pc-entry');
+  ok('面板插件导出 apply', typeof mod.apply === 'function');
+  const entries = applyPlugin(mod, { withLayout: true });
+  const main = entries.filter((e) => e.name === 'main' && e.key === 'dshm-floating-ball');
+  ok('面板注册 dshm-floating-ball 主面板', main.length === 1, `命中 ${main.length}`);
+  const sidebar = entries.filter((e) => e.name === 'sidebar.panellist' && e.id === 'dshm-floating-ball');
+  ok('侧栏含鸿蒙特性设置入口', sidebar.length === 1 && sidebar[0].label() === '鸿蒙特性设置' && sidebar[0].order === 3);
+  for (const problem of panelProblems(panelSrc)) ok(`面板:${problem}`, false);
+}
+
+// 3) 三端壳桥
 for (const rel of SHELLS) {
-  for (const problem of shellProblems(readFileSync(join(ROOT, rel), 'utf8'), rel.split('/')[0])) {
-    ok(problem, false);
-  }
-  ok(`${rel.split('/')[0]} 云同步壳桥禁用检查`, shellProblems(readFileSync(join(ROOT, rel), 'utf8'), rel.split('/')[0]).length === 0);
+  const label = rel.split('/')[0];
+  const text = readFileSync(join(ROOT, rel), 'utf8');
+  for (const problem of shellProblems(text, label)) ok(problem, false);
+  ok(`${label} 云同步壳桥启用检查`, shellProblems(text, label).length === 0);
 }
 
 if (failures.length > 0) {
-  console.error('\n❌ 云同步禁用门禁失败：' + failures.length + ' 处（通过 ' + passed + '）');
+  console.error('\n❌ 云同步 UI 迁移门禁失败：' + failures.length + ' 处（通过 ' + passed + '）');
   process.exit(1);
 }
-console.log('✅ 通过：' + passed + ' 条判据（云同步仅展示开发中文案，三端桥和启动恢复均已禁用）');
+console.log('✅ 通过：' + passed + ' 条判据（云同步已迁入鸿蒙特性设置，设置分区已移除，三端壳桥正常）');
 
 if (selfTest) {
-  const mutants = [
-    ['恢复错误文案', () => readFileSync(SRC, 'utf8').replace(TEXT, '登录华为账号')],
-    ['恢复状态桥调用', () => readFileSync(SRC, 'utf8') + '\nbridge.cloudSyncState();'],
-  ];
   let failed = 0;
-  for (const [name, mutate] of mutants) {
-    const text = mutate();
-    const all = text.includes(TEXT) && !text.includes('cloudSyncState') && !text.includes('登录华为账号');
-    if (all) { console.error('  ✗ 变异体未判红：' + name); failed += 1; }
-    else console.log('  ✓ 变异体判红：' + name);
-  }
-  for (const [name, replacement] of [
-    ['恢复状态桥', (s) => s.replace(/private cloudSyncStateJson\(\): string \{[\s\S]*?\n  \}/, 'private cloudSyncStateJson(): string {\n    return encodeCloudState();\n  }')],
-    ['恢复启动账号挂载', (s) => s.replace('aboutToAppear(): void {', 'aboutToAppear(): void { this.attachSyncRoot();')],
+  const cloudMutant = cloudSrc + "\nctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'dshm-cloud-sync' }, () => null));\n";
+  const cloudRed = cloudPluginProblems(cloudMutant).length > 0;
+  console.log((cloudRed ? '  ✓ 变异体判红：' : '  ✗ 变异体未判红：') + '云同步插件重新注册设置分区');
+  if (!cloudRed) failed += 1;
+  const panelMutant = panelSrc + '\nconst __disabled = "' + TEXT_DISABLED + '";\n';
+  const panelRed = panelProblems(panelMutant).length > 0;
+  console.log((panelRed ? '  ✓ 变异体判红：' : '  ✗ 变异体未判红：') + '面板恢复禁用占位文案');
+  if (!panelRed) failed += 1;
+  const shellText = readFileSync(join(ROOT, SHELLS[0]), 'utf8');
+  for (const [name, mutated] of [
+    ['恢复禁用状态', shellText.replace(/private cloudSyncStateJson\(\): string \{[\s\S]*?\n  \}/,
+      `private cloudSyncStateJson(): string {\n    return '{"ready":false,"disabled":true,"message":"${TEXT_DISABLED}"}';\n  }`)],
+    ['去掉宿主地址注入', shellText.replace(/SyncEngine\.attachHostOrigin\(hostOriginOf\(this\.launchUrl\)\);/g, '')],
   ]) {
-    const source = readFileSync(join(ROOT, SHELLS[0]), 'utf8');
-    const mutated = replacement(source);
     const red = shellProblems(mutated, 'entry').length > 0;
     console.log((red ? '  ✓ 变异体判红：' : '  ✗ 变异体未判红：') + name);
     if (!red) failed += 1;
