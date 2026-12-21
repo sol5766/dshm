@@ -271,8 +271,18 @@ export function judge(data) {
     if (!nodeDto.includes(field)) fails.push(`[DTO] CompatNode 缺字段：${field}`);
   }
   const visualDto = sliceBetween(protocol, 'export interface CompatVisual {', '\n}');
-  if (!visualDto.includes('icon?: string;')) {
-    fails.push('[DTO] CompatVisual 缺字段：icon?: string;');
+  for (const field of ['icon?: string;', 'disclosureOpen?: boolean;', 'disclosureChevron?: boolean;']) {
+    if (!visualDto.includes(field)) {
+      fails.push(`[DTO] CompatVisual 缺字段：${field}`);
+    }
+  }
+  const sanitizeSlice = sliceBetween(protocol, 'export function compatSanitizeVisual(', '\n}');
+  const allowAt = sanitizeSlice.indexOf('if (allowIcon) {');
+  for (const field of ['disclosureOpen', 'disclosureChevron']) {
+    const at = sanitizeSlice.indexOf(`getBoolean(source, '${field}')`);
+    if (at < 0 || allowAt < 0 || at < allowAt) {
+      fails.push(`[DTO] ${field} 必须仅在按钮 allowIcon 分支解析`);
+    }
   }
   for (const [name, expected] of Object.entries(EXPECTED_WHITELISTS)) {
     const actual = parseStringArrayConst(protocol, name);
@@ -640,7 +650,14 @@ function selfTest() {
     ['protocol', 'COMPAT_VISUAL_ICONS.indexOf(icon) >= 0', 'true', /wire visual/],
     ['protocol', 'left.icon === right.icon &&', 'true &&', /changed visual/],
     ['coordinator', "compatSanitizeVisual(rawVisual, node.kind === 'button')",
-      'compatSanitizeVisual(rawVisual, true)', /must reject icon/]
+      'compatSanitizeVisual(rawVisual, true)', /must reject icon/],
+    ['protocol', "if (disclosureOpen !== undefined) { visual.disclosureOpen = disclosureOpen; accepted = true; }",
+      'if (disclosureOpen !== undefined) { accepted = true; }', /wire visual/],
+    ['protocol', 'if (visual.disclosureOpen !== undefined && visual.icon === undefined) {',
+      'if (true) {', /wire visual/],
+    ['protocol', 'left.disclosureOpen === right.disclosureOpen && left.disclosureChevron === right.disclosureChevron &&',
+      'true &&', /changed visual/],
+    ['protocol', 'if (allowIcon) {', 'if (false) {', /wire visual/]
   ];
   for (const [file, before, after, expected] of visualCases) {
     const runtime = loadRuntime({ ...base, [file]: replaceOnce(base[file], before, after) });
@@ -714,6 +731,15 @@ function selfTest() {
       mutate: (d) => {
         const next = d.protocol.replace(/^[ \t]*icon\?: string;[^\n]*\n/m, '');
         assert.notEqual(next, d.protocol, 'self-test 锚点未命中：icon DTO 字段');
+        d.protocol = next;
+      },
+    },
+    {
+      name: 'DTO 删除 disclosureOpen 可选字段',
+      expect: '[DTO]',
+      mutate: (d) => {
+        const next = d.protocol.replace(/^[ \t]*disclosureOpen\?: boolean;[^\n]*\n/m, '');
+        assert.notEqual(next, d.protocol, 'self-test 锚点未命中：disclosureOpen DTO 字段');
         d.protocol = next;
       },
     },
@@ -986,6 +1012,43 @@ function checkVisual(runtime) {
   assert.equal(iconWire.label, '', 'icon-only wire label must stay omitted');
   assert.equal(iconWire.a11yLabel, 'Close panel', 'icon-only wire keeps original a11yLabel');
   assert.equal(iconWire.visual.icon, 'close-outline', 'icon-only wire icon');
+  // Disclosure hints: boolean summary state and controlled chevron; wire/tree/patch round-trip.
+  for (const open of [true, false]) {
+    for (const chevron of [true, false]) {
+      check({ disclosureOpen: open, disclosureChevron: chevron, gap: 6 },
+        { disclosureOpen: open, disclosureChevron: chevron, gap: 6 });
+    }
+    check({ disclosureOpen: open }, { disclosureOpen: open });
+    assert.equal(runtime.compatSameVisual({ disclosureOpen: open }, { disclosureOpen: open, disclosureChevron: true }), false, 'changed visual');
+  }
+  check({ disclosureChevron: true }, undefined);
+  check({ disclosureChevron: true, gap: 6 }, { gap: 6 });
+  check({ disclosureOpen: true, icon: 'close-outline', disclosureChevron: true },
+    { icon: 'close-outline', disclosureOpen: true });
+  for (const bad of [null, 1, 'true', {}, []]) {
+    check({ disclosureOpen: bad, gap: 6 }, { gap: 6 });
+    check({ disclosureOpen: true, disclosureChevron: bad, gap: 6 }, { disclosureOpen: true, gap: 6 });
+  }
+  assert.equal(runtime.compatSameVisual({ disclosureOpen: true }, { disclosureOpen: false }), false, 'changed visual');
+  assert.equal(runtime.compatSameVisual({ disclosureOpen: true }, {}), false, 'changed visual');
+  assert.equal(runtime.compatSameVisual({ disclosureOpen: false }, { disclosureOpen: false }), true, 'equal visual');
+  for (const kind of ['link', 'switch', 'text-input']) {
+    const raw = { kind, id: 'other', label: 'Label', visual: { disclosureOpen: true, disclosureChevron: true, gap: 6 } };
+    const wire = runtime.compatWireNode(raw, false);
+    assert.equal(wire.visual?.disclosureOpen, undefined, kind + ' wire must reject disclosureOpen');
+    assert.equal(wire.visual?.disclosureChevron, undefined, kind + ' wire must reject disclosureChevron');
+    assert.equal(wire.visual?.gap, 6);
+    const tree = runtime.compatParseTree(JSON.stringify({ ...iconBase, nodes: [raw] }));
+    assert.equal(tree.ok, true, tree.code);
+    assert.equal(tree.tree.nodes[0].visual?.disclosureOpen, undefined, kind + ' tree must reject disclosureOpen');
+    assert.equal(tree.tree.nodes[0].visual?.disclosureChevron, undefined, kind + ' tree must reject disclosureChevron');
+    assert.equal(tree.tree.nodes[0].visual?.gap, 6);
+    const patch = runtime.compatParsePatch(JSON.stringify({ ...iconBase, seq: 2, upserts: [raw], removedIds: [] }));
+    assert.equal(patch.ok, true, patch.code);
+    assert.equal(patch.patch.upserts[0].visual?.disclosureOpen, undefined, kind + ' patch must reject disclosureOpen');
+    assert.equal(patch.patch.upserts[0].visual?.disclosureChevron, undefined, kind + ' patch must reject disclosureChevron');
+    assert.equal(patch.patch.upserts[0].visual?.gap, 6);
+  }
 }
 
 function checkMirror(runtime) {
@@ -1160,6 +1223,28 @@ function checkMirror(runtime) {
   assert.equal(iconSlot.visual, undefined);
   assert.equal(iconSlot.label, 'Add');
   assert.equal(iconSlot.a11yLabel(), 'Add item');
+  // Legacy summary tree (no disclosure hints) adopts true/false/removal patches without replacing its slot.
+  const legacySummary = { id: 'summary', kind: 'button', label: '▸ Advanced' };
+  const summaryTree = parse([text('leading'), legacySummary]);
+  const summarySlots = show(summaryTree);
+  const summarySlot = summarySlots[1];
+  assert.equal(summarySlot.label, '▸ Advanced');
+  assert.equal(summarySlot.visual, undefined);
+  let summaryState = summaryTree;
+  for (const [label, visual] of [
+    ['▾ Advanced', { disclosureOpen: true, disclosureChevron: true }],
+    ['▸ Advanced', { disclosureOpen: false, disclosureChevron: true }],
+    ['▸ Advanced', { disclosureOpen: false, disclosureChevron: false }],
+    ['Advanced', undefined]
+  ]) {
+    summaryState = patch(summaryState, [{ ...legacySummary, label, visual }]);
+    const nextSlots = show(summaryState);
+    assert.equal(nextSlots, summarySlots, 'disclosure patch replaced the slots array');
+    assert.equal(nextSlots[1], summarySlot, 'disclosure patch replaced the slot');
+    assert.equal(summarySlot.label, label);
+    assert.equal(summarySlot.visual?.disclosureOpen, visual?.disclosureOpen);
+    assert.equal(summarySlot.visual?.disclosureChevron, visual?.disclosureChevron);
+  }
   checkCompatSlotIdentity(runtime);
   const sizes = [];
   for (const total of [64, 128, 256]) {

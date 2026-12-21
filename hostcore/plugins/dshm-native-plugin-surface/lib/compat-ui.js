@@ -689,6 +689,44 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return paths !== undefined && verifyIconSymbol(symbol, symbolId, paths) ? glyph : '';
 	}
 
+	// R187：原包 ds-harness-remote 折叠箭头是末位纯装饰内联 SVG；只认逐属性一致的原包形状。
+	function trailingDecorativeOnly(parent, last) {
+		const children = childNodesList(parent);
+		let seen = false;
+		for (let i = 0; i < children.length; i += 1) {
+			const item = children[i];
+			if (item.element === last) { seen = true; continue; }
+			if (!seen) continue;
+			if (item.nodeType === 1) return false;
+			if (item.nodeType === 3 && clipText(item.element !== null && item.element !== undefined ? item.element.nodeValue : '').length > 0) return false;
+		}
+		return seen;
+	}
+
+	function summaryChevronMatched(summary, computedStyle) {
+		if (computedStyle === null || computedStyle === undefined) return false;
+		let svg = summary;
+		for (let depth = 0; depth < 4; depth += 1) {
+			const list = childElements(svg);
+			if (list.length === 0 || !trailingDecorativeOnly(svg, list[list.length - 1])) return false;
+			svg = list[list.length - 1];
+			if (tagOf(svg) === 'svg') break;
+			if (tagOf(svg) !== 'span') return false;
+		}
+		if (tagOf(svg) !== 'svg' || svg.namespaceURI !== SVG_NS || svg.children.length !== 1 || clipText(svg.textContent).length > 0) return false;
+		const parent = svg.parentElement;
+		if (tagOf(parent) !== 'span' || parent.namespaceURI !== 'http://www.w3.org/1999/xhtml' || childElements(parent).length !== 1 || clipText(parent.textContent).length > 0) return false;
+		if (!exactAttributes(parent, [['class', 'dshRemoteAcpChevron'], ['aria-hidden', 'true']]) &&
+			!exactAttributes(parent, [['class', 'dshRemoteAcpSummaryMeta']])) return false;
+		if (!exactAttributes(svg, [['class', 'dshRemoteAcpChevron'], ['width', '12'], ['height', '12'], ['viewBox', '0 0 16 16'], ['aria-hidden', 'true']])) return false;
+		const path = svg.children[0];
+		if (tagOf(path) !== 'path' || path.namespaceURI !== SVG_NS || path.children.length !== 0 ||
+			!exactAttributes(path, [['d', 'M4 6l4 4 4-4'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '1.75'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']])) return false;
+		if (isVisuallyHiddenElement(svg, computedStyle) || isVisuallyHiddenElement(parent, computedStyle)) return false;
+		const css = computedStyle(svg);
+		return css !== null && css !== undefined && Number(css.opacity) !== 0 && css.width === '20px' && css.height === '20px';
+	}
+
 	// ArkUI sliders need a finite interval and a discrete, representable step grid.
 	function rangeFields(el) {
 		if (tagOf(el) !== 'input' || inputTypeOf(el) !== 'range' || isSecretInput(el, 'range') ||
@@ -1380,7 +1418,16 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 						label = '';
 					}
 				}
-				if (tag === 'summary') label = clipText((detailsOpen(el.parentElement) ? '▾ ' : '▸ ') + label);
+				if (tag === 'summary') {
+					const details = el.parentElement;
+					const disclosureOpen = detailsOpen(details);
+					label = clipText((disclosureOpen ? '▾ ' : '▸ ') + label);
+					if (kind === 'button' && iconEnabled === true && tagOf(details) === 'details' && childElements(details)[0] === el) {
+						const visual = node.visual || (node.visual = {});
+						visual.disclosureOpen = disclosureOpen;
+						if (summaryChevronMatched(el, computedStyle)) visual.disclosureChevron = true;
+					}
+				}
 				if (kind === 'link') {
 					const href = (attrOf(el, 'href') || '').trim().toLowerCase();
 					node.hrefKind = href.startsWith('http://') || href.startsWith('https://') ? 'external' : 'internal';

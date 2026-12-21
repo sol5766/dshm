@@ -881,3 +881,11 @@
 - 证据见 dist/acceptance/20261221-r186/ 下的 remote-baseline.json、remote-original.json、qa-remote-protocol.log 与 disclosure-browser.log。
 - 单核心归档和资源同步校验通过，phone、tablet、2in1 调试构建及包结构检查通过。平板 QA 覆盖安装后打开 Hooks 并回到原会话，未编辑设置。复合折叠交互采用离线回放验收，按要求跳过物理旋转及 PC 发布 Profile。
 - 全量回放 762 项。补齐 R183 无效输入描边的语义色判据后，相关主门禁和自检定向复验通过，其余 18 项失败与 R181 基线退出码一致。
+
+## R187 折叠标题图标与读屏状态（2026-12-21）
+
+- 原生镜像增加可选展开状态，沿用旧版标签前缀作为视觉回退。ArkUI 用独立的本地化状态描述播报展开或折叠，读屏名称只保留标题。展开和关闭仍由原 DOM 处理。
+- 只有匹配原包末尾装饰 SVG 的形状、尺寸和属性时，原生按钮才显示随包 20 vp 图标。打开旋转 180°，悬停提升图标墨色。图标资源保留 DSH Remote 的 MIT 署名。
+- 随包 React 的隔离回放测得原包两态均为 20×20 px，展开旋转 180°。同一原包共享模型分区的开合树均通过 ArkTS 协调器；完整配置页仍保留原版回退。证据见 dist/acceptance/20261221-r187/ 下的 remote-original.json 和 qa-remote-protocol.log。
+- ArkTS 两文件零错误，三端 Debug 构建及包结构检查通过，tablet HAP 含一份受控 SVG。平板覆盖安装后打开 Hooks 并回到原会话，未改设置或草稿。图标墨色和读屏属性采用离线渲染回放验收，未开启真机读屏。按要求跳过物理旋转和 PC 发布 Profile。
+- 全量回放 762 项，18 项失败与 R181 基线退出码一致。证据见 compare-r181.json。

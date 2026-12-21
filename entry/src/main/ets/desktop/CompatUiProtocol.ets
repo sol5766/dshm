@@ -204,6 +204,10 @@ export interface CompatVisual {
   tone?: string;
   /** 仅 button 可携带：纯图标按钮的受控图标键（仅白名单三值）。 */
   icon?: string;
+  /** 仅真 HTML summary button 可携带：展开态（旧消费者仍依赖 label 的 ▸/▾ 前缀）。 */
+  disclosureOpen?: boolean;
+  /** 仅同一按钮有 disclosureOpen 且无纯图标 icon 时携带：折叠图标为受控内联 SVG。 */
+  disclosureChevron?: boolean;
 }
 
 const COMPAT_VISUAL_TONES: string[] = [
@@ -276,6 +280,13 @@ export function compatSanitizeVisual(source: Object, allowIcon: boolean): Compat
   if (allowIcon) {
     const icon: string | undefined = getString(source, 'icon');
     if (icon !== undefined && COMPAT_VISUAL_ICONS.indexOf(icon) >= 0) { visual.icon = icon; accepted = true; }
+    const disclosureOpen: boolean | undefined = getBoolean(source, 'disclosureOpen');
+    if (disclosureOpen !== undefined) { visual.disclosureOpen = disclosureOpen; accepted = true; }
+    // 折叠图标只跟随带展开态的 summary 按钮；纯图标按钮保持 icon 语义，不混入。
+    if (visual.disclosureOpen !== undefined && visual.icon === undefined) {
+      const disclosureChevron: boolean | undefined = getBoolean(source, 'disclosureChevron');
+      if (disclosureChevron !== undefined) { visual.disclosureChevron = disclosureChevron; accepted = true; }
+    }
   }
   return accepted ? visual : undefined;
 }
@@ -292,6 +303,7 @@ export function compatSameVisual(left: CompatVisual | undefined, right: CompatVi
     left.titleOnly === right.titleOnly && left.lightInk === right.lightInk && left.placeholderOnly === right.placeholderOnly &&
     left.stack === right.stack && left.tone === right.tone &&
     left.icon === right.icon &&
+    left.disclosureOpen === right.disclosureOpen && left.disclosureChevron === right.disclosureChevron &&
     left.neutralTint === right.neutralTint && left.disabledOpacity === right.disabledOpacity;
 }
 

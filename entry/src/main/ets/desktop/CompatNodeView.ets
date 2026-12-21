@@ -934,9 +934,49 @@ export struct CompatNodeView {
     }
   }
 
+  /** R187：仅真 HTML summary button 且带受控展开态时，使用尾随折叠图标。 */
+  private disclosureChevron(): boolean {
+    const visual: CompatVisual | undefined = this.slot.visual;
+    if (visual === undefined) { return false; }
+    return visual.disclosureChevron === true && visual.disclosureOpen !== undefined;
+  }
+
+  /** 旧消费者仍依赖 label 的 ▸/▾ 前缀；原生绘制去掉前缀箭头及其后空格。 */
+  private disclosureLabel(): string {
+    const raw: string = this.slot.label.length > 0 ? this.slot.label : this.slot.description;
+    return raw.startsWith('▸ ') || raw.startsWith('▾ ') ? raw.slice(2) : raw;
+  }
+
+  /** 折叠图标常态 tertiary，悬停 primary；禁用保持 tertiary。 */
+  private disclosureChevronColor(): ResourceColor {
+    if (this.slot.isEditable() && this.slot.hoveredControl === 'button') {
+      return $r('app.color.desktop_surface_label_primary');
+    }
+    return $r('app.color.desktop_surface_label_tertiary');
+  }
+
   @Builder
   private ButtonFace() {
-    if (this.slot.label.length === 0 && this.buttonIconMedia() !== undefined) {
+    if (this.disclosureChevron()) {
+      Row({ space: 16 }) {
+        Text(this.disclosureLabel())
+          .fontSize(this.visualSize(Fs.SECONDARY))
+          .fontWeight(this.slot.visual?.weight ?? FontWeight.Normal)
+          .fontColor(this.buttonFontColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .textAlign(TextAlign.Start)
+          .accessibilityLevel('no')
+        Image($r('app.media.dsh_plugin_disclosure_chevron'))
+          .width(20)
+          .height(20)
+          .supportSvg2(true)
+          .colorFilter(this.disclosureChevronColor())
+          .rotate({ angle: this.slot.visual?.disclosureOpen === true ? 180 : 0 })
+          .draggable(false)
+          .accessibilityLevel('no')
+      }.alignItems(VerticalAlign.Center)
+    } else if (this.slot.label.length === 0 && this.buttonIconMedia() !== undefined) {
       Image(this.buttonIconMedia() ?? '')
         .width(16)
         .height(16)
@@ -978,8 +1018,12 @@ export struct CompatNodeView {
       if (this.slot.visual?.tone === 'ghost') { this.onLinkTouch(event.type); }
     })
     .focusBox(desktopFocusBox()).focusOnTouch(false)
-    .accessibilityText(this.slot.a11yLabelOr(this.slot.label.length > 0 ? this.slot.label : this.slot.description))
+    .accessibilityText(this.slot.a11yLabelOr(this.slot.visual?.disclosureOpen !== undefined ? this.disclosureLabel() :
+      (this.slot.label.length > 0 ? this.slot.label : this.slot.description)))
     .accessibilityDescription(this.slot.description)
+    .accessibilityStateDescription(this.slot.visual?.disclosureOpen !== undefined ?
+      (this.slot.visual?.disclosureOpen === true ? $r('app.string.desktop_a11y_section_expanded') :
+        $r('app.string.desktop_a11y_section_collapsed')) : undefined)
     .onClick((): void => {
       if (!this.slot.isEditable()) {
         return;

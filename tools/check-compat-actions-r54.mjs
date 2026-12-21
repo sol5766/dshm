@@ -99,6 +99,17 @@ function replayButtonContent(source) {
     source.slice(bodyStart, bodyEnd + 1) + ')' + source.slice(bodyEnd + 1);
 }
 
+/** Replay the disclosure header Row builder inside ButtonFace. */
+function replayRowFace(source) {
+  const marker = 'Row({ space: 16 }) {';
+  const start = source.indexOf(marker);
+  if (start < 0) { return source; }
+  const open = start + marker.length - 1;
+  const close = matchBrace(source, open);
+  if (close < 0) { return source; }
+  return source.slice(0, open - 2) + ', () => ' + source.slice(open, close + 1) + ')' + source.slice(close + 1);
+}
+
 function extractMethod(src, marker) {
   const start = src.indexOf(marker);
   if (start < 0) { return ''; }
@@ -1391,15 +1402,17 @@ function testVisualHints(source, protocol) {
   const rawMethods = ['inlineItem', 'visualSize', 'visualHeight', 'visualRadius', 'visualPadding', 'visualInk',
     'buttonFontColor', 'buttonBorderColor', 'controlFill', 'rowPadding', 'fieldLimit', 'hoverControl',
     'emit', 'selectedLabel', 'choiceItems', 'buttonIconMedia', 'ButtonFace',
+    'disclosureChevron', 'disclosureLabel', 'disclosureChevronColor',
     'ButtonContent', 'LinkContent', 'onLinkTouch', 'textSize', 'cardCorner']
     .map(name => extractMethod(source, 'private ' + name + '(')).join('\n');
-  const methods = replayButtonContent(rawMethods);
+  const methods = replayRowFace(replayButtonContent(rawMethods));
   const attrs = {};
   const makeRecorder = (store) => {
     const proxy = new Proxy({}, { get: (_, key) => value => { store[key] = value; return proxy; } });
     return proxy;
   };
   const button = makeRecorder(attrs);
+  const row = makeRecorder({});
   const images = [];
   const texts = [];
   let buttonCall = { content: undefined, hasChildren: false };
@@ -1408,6 +1421,10 @@ function testVisualHints(source, protocol) {
     attrs.content = content;
     if (typeof children === 'function') { children(); }
     return button;
+  };
+  const Row = (options, children) => {
+    if (typeof children === 'function') { children(); }
+    return row;
   };
   const Image = (src) => {
     const store = {};
@@ -1422,8 +1439,9 @@ function testVisualHints(source, protocol) {
     ' }\n;({ Slot: CompatNodeSlot, View })'), {
     ...protocol, $r: name => name, Color: { Transparent: 'clear' }, Sp: { M: 12, L: 16, S: 8 },
     Fs: { SECONDARY: 14, CAPTION: 12, TITLE_S: 16 }, Radius: { M: 12, S: 8, XL: 20 },
-    FontWeight: { Normal: 400 }, Button, Image, Text, ButtonType: {}, ButtonStyleMode: {},
-    TextOverflow: { Ellipsis: 'ellipsis' }, TextAlign: { Center: 'center' }, LayoutPolicy: { wrapContent: 'wrap' },
+    FontWeight: { Normal: 400 }, Button, Row, Image, Text, ButtonType: {}, ButtonStyleMode: {},
+    TextOverflow: { Ellipsis: 'ellipsis' }, TextAlign: { Center: 'center', Start: 'start' },
+    VerticalAlign: { Center: 'center' }, LayoutPolicy: { wrapContent: 'wrap' },
     DESKTOP_HAIRLINE_BORDER: 0.5, HoverEffect: {}, desktopFocusBox: () => ({}), TouchType: { Down: 1, Move: 2, Up: 3 }
   });
   const view = new View();
@@ -1710,6 +1728,89 @@ function testVisualHints(source, protocol) {
   texts.length = 0;
   view.LinkContent();
   assert.equal(images.length, 0, 'link must not render button icon');
+  assert.equal(buttonCall.content, 'item', 'link keeps text label');
+
+  // R187 disclosure summary button: controlled chevron resource, state announcement separate from visible label.
+  const chrome = () => ({ height: attrs.height, fontSize: attrs.fontSize, fontWeight: attrs.fontWeight,
+    padding: attrs.padding, borderRadius: attrs.borderRadius, backgroundColor: attrs.backgroundColor,
+    fontColor: attrs.fontColor, border: attrs.border, opacity: attrs.opacity, enabled: attrs.enabled });
+  const styled = { tone: 'primary', weight: 560, pad: 13, radius: 8, height: 33, row: 1 };
+  applyButtonNode('Advanced', undefined, styled);
+  view.hoverControl('button', false);
+  view.ButtonContent();
+  const plainChrome = chrome();
+  applyButtonNode('▸ Advanced', undefined, { ...styled, disclosureOpen: false, disclosureChevron: true });
+  images.length = 0;
+  texts.length = 0;
+  view.ButtonContent();
+  assert.deepEqual(texts, ['Advanced'], 'closed summary strips legacy marker from visible label');
+  assert.equal(images.length, 1, 'closed summary renders controlled chevron');
+  assert.equal(images[0].src, 'app.media.dsh_plugin_disclosure_chevron', 'summary chevron resource');
+  assert.deepEqual([images[0].attrs.width, images[0].attrs.height, images[0].attrs.supportSvg2,
+    images[0].attrs.draggable, images[0].attrs.accessibilityLevel], [20, 20, true, false, 'no'], 'chevron metrics');
+  assert.equal(images[0].attrs.rotate.angle, 0, 'closed chevron points down');
+  assert.equal(images[0].attrs.colorFilter, 'app.color.desktop_surface_label_tertiary', 'closed chevron ink');
+  assert.equal(attrs.accessibilityText, 'Advanced', 'summary accessible name');
+  assert.equal(attrs.accessibilityStateDescription, 'app.string.desktop_a11y_section_collapsed',
+    'collapsed state announced separately');
+  assert.deepEqual(chrome(), plainChrome, 'disclosure hints preserve button chrome');
+  attrs.onHover(true);
+  images.length = 0;
+  view.ButtonContent();
+  assert.equal(images[0].attrs.colorFilter, 'app.color.desktop_surface_label_primary', 'hovered chevron ink');
+  applyButtonNode('▾ Advanced', undefined, { ...styled, disclosureOpen: true, disclosureChevron: true });
+  images.length = 0;
+  texts.length = 0;
+  view.hoverControl('button', false);
+  view.ButtonContent();
+  assert.deepEqual(texts, ['Advanced'], 'open summary strips legacy marker from visible label');
+  assert.equal(images.length, 1, 'open summary keeps controlled chevron');
+  assert.equal(images[0].attrs.rotate.angle, 180, 'open chevron is rotated 180');
+  assert.equal(attrs.accessibilityText, 'Advanced', 'open summary accessible name');
+  assert.equal(attrs.accessibilityStateDescription, 'app.string.desktop_a11y_section_expanded',
+    'expanded state announced separately');
+  assert.deepEqual(chrome(), plainChrome, 'open disclosure hints preserve button chrome');
+  applyButtonNode('▸ Advanced', 'Remote section', { ...styled, disclosureOpen: false, disclosureChevron: true });
+  images.length = 0;
+  texts.length = 0;
+  view.ButtonContent();
+  assert.deepEqual(texts, ['Advanced'], 'visible label stays independent from a11y label');
+  assert.equal(attrs.accessibilityText, 'Remote section', 'summary keeps explicit a11y label');
+  assert.equal(attrs.accessibilityStateDescription, 'app.string.desktop_a11y_section_collapsed',
+    'explicit a11y label must not swallow state announcement');
+  update('button', { ...styled, disclosureOpen: false, disclosureChevron: true }, ['disabled']);
+  view.hoverControl('button', true);
+  images.length = 0;
+  view.ButtonContent();
+  assert.equal(images[0].attrs.colorFilter, 'app.color.desktop_surface_label_tertiary',
+    'disabled chevron keeps tertiary ink');
+  applyButtonNode('▸ Advanced', undefined, undefined);
+  images.length = 0;
+  texts.length = 0;
+  view.ButtonContent();
+  assert.equal(images.length, 0, 'legacy button must not render chevron');
+  assert.deepEqual(texts, ['▸ Advanced'], 'legacy button keeps prefixed label');
+  assert.equal(attrs.accessibilityText, '▸ Advanced', 'legacy accessible name');
+  assert.equal(attrs.accessibilityStateDescription, undefined, 'legacy button has no state announcement');
+  applyButtonNode('▾ Advanced', undefined, { disclosureOpen: true, disclosureChevron: false });
+  images.length = 0;
+  texts.length = 0;
+  view.ButtonContent();
+  assert.equal(images.length, 0, 'summary without chevron hint keeps text marker');
+  assert.deepEqual(texts, ['▾ Advanced'], 'non-chevron summary keeps legacy label');
+  assert.equal(attrs.accessibilityText, 'Advanced', 'generic summary announces the title without the marker');
+  assert.equal(attrs.accessibilityStateDescription, 'app.string.desktop_a11y_section_expanded',
+    'generic summary also announces its state');
+  applyButtonNode('Advanced', undefined, { disclosureChevron: true });
+  images.length = 0;
+  texts.length = 0;
+  view.ButtonContent();
+  assert.equal(images.length, 0, 'chevron without disclosureOpen must not render');
+  update('link', { disclosureOpen: true, disclosureChevron: true });
+  images.length = 0;
+  texts.length = 0;
+  view.LinkContent();
+  assert.equal(images.length, 0, 'link must not render disclosure chevron');
   assert.equal(buttonCall.content, 'item', 'link keeps text label');
 }
 
@@ -2545,6 +2646,24 @@ const SELF_TEST_ARMS = [
   ['select-neutral-hover-regression', '[VISUAL]', s => {
     s.view = s.view.replace("if (control === 'select' && this.slot.visual?.neutralTint === true) {",
       'if (false) {');
+  }],
+  ['disclosure-chevron-lost', '[VISUAL]', s => {
+    s.view = s.view.replace('return visual.disclosureChevron === true && visual.disclosureOpen !== undefined;',
+      'return false;');
+  }],
+  ['disclosure-resource-changed', '[VISUAL]', s => {
+    s.view = s.view.replace('app.media.dsh_plugin_disclosure_chevron',
+      'app.media.dsh_queue_chevron_down_outline');
+  }],
+  ['disclosure-rotate-lost', '[VISUAL]', s => {
+    s.view = s.view.replace('? 180 : 0', '? 0 : 0');
+  }],
+  ['disclosure-state-lost', '[VISUAL]', s => {
+    s.view = s.view.replace("$r('app.string.desktop_a11y_section_expanded')",
+      "$r('app.string.desktop_a11y_section_collapsed')");
+  }],
+  ['disclosure-label-marker-kept', '[VISUAL]', s => {
+    s.view = s.view.replace("raw.startsWith('▸ ') || raw.startsWith('▾ ') ? raw.slice(2) : raw", 'raw');
   }],
   ['link-pressed', '[POINTER]', s => {
     s.view = s.view.replaceAll('desktop_surface_active', 'desktop_surface_hover');
