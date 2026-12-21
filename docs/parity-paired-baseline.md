@@ -117,9 +117,11 @@ dist/acceptance/<batch>/<group>/<screen>/
 
 ## 7. 后续真机配对执行步骤
 
+> 逐屏分类（A 可直接配对 / B 待补 fixture / C 阻塞）、证据字段与既有真机复用配对点见 [parity-paired-device-plan.md](parity-paired-device-plan.md)；可执行拍摄步骤见 gitignored 运行手册 `dist/acceptance/20261222-r203-paired/device-runbook.md`。
+
 1. **准备**：覆盖安装隔离 QA 包与样本数据；记录主题、语言、缩放、视口（2090×1394）；沿用既有 QA RPC 与截图口径，不改设备配置。
 2. **复现状态**：按 `groups.json` 各屏 `deviceSteps` 逐条复现；同一屏的 hover/pressed/focused/selected/disabled 分别停留截图。
-3. **落盘配对**：`native-<screen>-<theme>-<viewport>.png` 与离线 `webui-*` 同名同位；截图后回填对应 manifest 的配对记录。
+3. **落盘配对**：`native-<screen>-<state>-<theme>-<viewport>.png`（命名口径见 `parity-paired-device-plan.md` §6.1）与离线 `webui-*` 一一对应；截图后回填对应 manifest 的配对记录。
 4. **对照判读**：按 §5 规则核对几何（≤2px）、色值 token 对应、状态保真与结构顺序；差值记入配对报告，超出既有离线结论的条目先查是否需要补门禁。
 5. **关闭缺口**：清单中 `blocked`/`anchor-mapped` 屏逐条补 fixture 或真机证据；真实数据态以真机为准，离线合成样本不替代真机结论。
 6. **回归**：改动 ArkTS 后按 AGENTS.md §4 跑 `check_ets_files`/`check_cpp_files` 与相关既有门禁；不得借对照新增宿主 DOM 读取或几何观察。
