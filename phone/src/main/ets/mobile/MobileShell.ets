@@ -3251,7 +3251,7 @@ export struct MobileShell {
 
           Row({ space: 10 }) {
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.plus_circle'))
+              SymbolGlyph($r('sys.symbol.plus'))
                 .fontSize(20)
                 .fontColor([Light.TEXT_SECONDARY])
             }
@@ -3441,7 +3441,7 @@ export struct MobileShell {
           this.onSessionQueryChanged();
         })
       Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.plus_circle'))
+        SymbolGlyph($r('sys.symbol.plus'))
           .fontSize(22)
           .fontColor(['#FFFFFF'])
       }
