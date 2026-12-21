@@ -3,6 +3,7 @@ import { desktopCreatorAvailability } from './DesktopAgentPresetPicker';
 import { desktopFocusBox } from './DesktopFocus';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';
 import { actionButtonMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { DesktopPluginManagerSlot, DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS } from './DesktopPluginManagerSlot';
@@ -150,7 +151,7 @@ export struct DesktopPluginAddMenu {
       .onClick((): void => {
         if (creatorRow) { this.create(); }
         else { this.install(); }
-      }).hoverEffect(HoverEffect.None)
+      }).hoverEffect(HoverEffect.None).stateEffect(false)
       .onHover((hovered: boolean): void => {
         if (hovered && this.rowEnabled(creatorRow)) { this.hoverRow = id; }
         else if (this.hoverRow === id) { this.hoverRow = ''; }
@@ -255,7 +256,8 @@ export struct DesktopPluginAddMenu {
           return false;
         })
         .bindPopup(this.open, { builder: this.Popup(), placement: Placement.BottomRight,
-          focusable: true, mask: false, enableArrow: false, systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
+          focusable: true, mask: false, enableArrow: false, radius: DESKTOP_RADIUS_LG,
+          systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
           onStateChange: (event): void => { if (!event.isVisible && this.open) { this.close(); } } })
     }.alignItems(VerticalAlign.Center)
       // WebUI `PluginManagerPage.tsx:83`：`.addGroup role="group" aria-label={t('addPlugin')}`。

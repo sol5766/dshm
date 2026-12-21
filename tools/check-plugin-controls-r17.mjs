@@ -182,6 +182,18 @@ export function judge(input) {
     if (moreAt < 0 || popupAt < 0 || popupAt < moreAt) {
       problems.push('✗ add split：弹层须挂在右箭头钮上（align end）');
     }
+    // 添加方式弹层外框：bindPopup 显式 radius: DESKTOP_RADIUS_LG，且保留原 systemMaterial 接线。
+    const popupEnd = popupAt >= 0 ? body.indexOf('alignItems(VerticalAlign.Center)', popupAt) : -1;
+    const popupBlock = popupAt >= 0 ? body.slice(popupAt, popupEnd > popupAt ? popupEnd : undefined) : '';
+    if (!/\bradius\s*:\s*DESKTOP_RADIUS_LG\b/.test(popupBlock)) {
+      problems.push('✗ add split：添加方式弹层 bindPopup 须显式 radius: DESKTOP_RADIUS_LG（菜单外框 16vp）');
+    }
+    if (!/\bsystemMaterial\s*:\s*desktopMenuOptions\(Placement\.BottomRight\)\.systemMaterial\b/.test(popupBlock)) {
+      problems.push('✗ add split：添加方式弹层 bindPopup 须保留 systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial');
+    }
+    if (!/import\s*\{[^}]*\bDESKTOP_RADIUS_LG\b[^}]*\}\s*from\s*'\.\/DesktopSurfaceTokens'/.test(addMenu)) {
+      problems.push('✗ add split：DESKTOP_RADIUS_LG 须从 ./DesktopSurfaceTokens 引入');
+    }
     if (!/Image\(\$r\('app\.media\.dsh_reference_menu_plus_inverse'\)\)\.width\(13\)\.height\(13\)\.supportSvg2\(true\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary_foreground'\)\)/.test(body)) {
       problems.push('✗ add split：加号 13px 须 colorFilter label-primary-foreground（fillColor 在白底不可见）');
     }
@@ -196,6 +208,13 @@ export function judge(input) {
     }
     if (addMenu.includes('buttonWidth') || addMenu.includes('onAreaChange') || addMenu.includes('Number(event.x)')) {
       problems.push('✗ add split：不得回退单颗按钮 buttonWidth / 点击 x 分区 hack');
+    }
+    // MenuRow：WebUI Menu.module.css .item 仅 hover/focus-visible，无按下底色 → 关闭系统按下态。
+    const menuRowAt = addMenu.indexOf('private MenuRow(');
+    const menuRowEnd = menuRowAt >= 0 ? addMenu.indexOf('.onHover((hovered: boolean)', menuRowAt) : -1;
+    const menuRow = menuRowAt >= 0 && menuRowEnd > menuRowAt ? addMenu.slice(menuRowAt, menuRowEnd) : '';
+    if (!menuRow.includes('.hoverEffect(HoverEffect.None).stateEffect(false)')) {
+      problems.push('✗ add 弹层 MenuRow：须 hoverEffect(HoverEffect.None).stateEffect(false) 关闭系统按下材质');
     }
   }
 
@@ -222,6 +241,11 @@ function selfTest(base) {
   const rep = (value, from, to) => {
     if (!value.includes(from)) throw new Error(`self-test 变异锚点缺失：${from}`);
     return value.replace(from, to);
+  };
+  const repRe = (value, re, to) => {
+    const out = value.replace(re, to);
+    if (out === value) throw new Error(`self-test 变异锚点缺失：${re}`);
+    return out;
   };
   const paneKey = FILES.pane;
   const addKey = FILES.addMenu;
@@ -262,6 +286,12 @@ function selfTest(base) {
       "Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)") } }), /add split：.*chevron|fillColor/],
     ['add 沉浸材质丢失', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
       '.systemMaterial(this.moreMaterial)', '') } }), /add split：.*沉浸材质/],
+    ['add 弹层缺 radius DESKTOP_RADIUS_LG', (s) => ({ ...s, sources: { ...s.sources, [addKey]: repRe(s.sources[addKey],
+      /\bradius\s*:\s*DESKTOP_RADIUS_LG\s*,?/, '') } }), /add split：.*radius/],
+    ['add 弹层丢 systemMaterial 接线', (s) => ({ ...s, sources: { ...s.sources, [addKey]: repRe(s.sources[addKey],
+      /\bsystemMaterial\s*:\s*desktopMenuOptions\(Placement\.BottomRight\)\.systemMaterial\s*,?/, '') } }), /add split：.*systemMaterial/],
+    ['add 菜单行恢复系统按下态', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
+      '.hoverEffect(HoverEffect.None).stateEffect(false)', '.hoverEffect(HoverEffect.None)') } }), /MenuRow.*stateEffect/],
     ['插件范围图标回退 fillColor', (s) => ({ ...s, icons: { ...s.icons, 'DesktopPluginSettings.ets': rep(s.icons['DesktopPluginSettings.ets'],
       ".colorFilter($r('sys.color.font_tertiary'))", ".fillColor($r('sys.color.font_tertiary'))") } }), /fillColor|colorFilter/],
   ];
