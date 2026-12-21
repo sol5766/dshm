@@ -137,18 +137,18 @@ let NATIVE_DARK: boolean = false;
  * 暗黑模式使用纯黑 OLED 背景（#000000）+ 中性深灰表面，避免蓝灰/藏青色调。
  */
 class Light {
-  static get BG(): string { return NATIVE_DARK ? '#000000' : '#F1F3F5'; }
-  static get SURFACE(): string { return NATIVE_DARK ? '#101012' : '#FFFFFF'; }
-  static get SURFACE_ALT(): string { return NATIVE_DARK ? '#1A1A1D' : '#F5F7FA'; }
-  static get ACCENT(): string { return NATIVE_DARK ? '#5B9BFF' : '#0A59F7'; }
+  static get BG(): string { return NATIVE_DARK ? '#000000' : '#F4F5F7'; }
+  static get SURFACE(): string { return NATIVE_DARK ? '#111114' : '#FFFFFF'; }
+  static get SURFACE_ALT(): string { return NATIVE_DARK ? '#1B1B1F' : '#F4F6F9'; }
+  static get ACCENT(): string { return NATIVE_DARK ? '#6AA6FF' : '#0A59F7'; }
   static get ACCENT_DARK(): string { return NATIVE_DARK ? '#3F7DE0' : '#0847C9'; }
-  static get ACCENT_SOFT(): string { return NATIVE_DARK ? '#13243D' : '#E8F1FF'; }
-  static get ACCENT_SOFT_2(): string { return NATIVE_DARK ? '#0B1420' : '#F3F8FF'; }
-  static get TEXT(): string { return NATIVE_DARK ? '#F5F5F7' : '#182431'; }
-  static get TEXT_SECONDARY(): string { return NATIVE_DARK ? '#A8A8AE' : '#66707A'; }
-  static get TEXT_TERTIARY(): string { return NATIVE_DARK ? '#77777D' : '#99A0A8'; }
-  static get BORDER(): string { return NATIVE_DARK ? '#252528' : '#E5E8EB'; }
-  static get DIVIDER(): string { return NATIVE_DARK ? '#1C1C1F' : '#EEF0F3'; }
+  static get ACCENT_SOFT(): string { return NATIVE_DARK ? '#13243D' : '#EAF2FF'; }
+  static get ACCENT_SOFT_2(): string { return NATIVE_DARK ? '#0B1420' : '#F5F9FF'; }
+  static get TEXT(): string { return NATIVE_DARK ? '#F5F5F7' : '#1B2028'; }
+  static get TEXT_SECONDARY(): string { return NATIVE_DARK ? '#A8A8AE' : '#69727E'; }
+  static get TEXT_TERTIARY(): string { return NATIVE_DARK ? '#77777D' : '#98A1AD'; }
+  static get BORDER(): string { return NATIVE_DARK ? '#26262A' : '#E4E7EC'; }
+  static get DIVIDER(): string { return NATIVE_DARK ? '#1D1D21' : '#EEF0F4'; }
   static get SUCCESS(): string { return NATIVE_DARK ? '#4CC38A' : '#3FAE5A'; }
   static get SUCCESS_SOFT(): string { return NATIVE_DARK ? '#0F2B1C' : '#EAF7EE'; }
   static get WARNING(): string { return NATIVE_DARK ? '#F6A04D' : '#ED6F21'; }
@@ -157,34 +157,34 @@ class Light {
   static get DANGER(): string { return NATIVE_DARK ? '#FF6B5E' : '#E84026'; }
   static get DANGER_SOFT(): string { return NATIVE_DARK ? '#2F1513' : '#FDEEEC'; }
   static get SHADOW(): string { return NATIVE_DARK ? '#66000000' : '#0A000000'; }
-  static get SHADOW_SOFT(): string { return NATIVE_DARK ? '#33000000' : '#05000000'; }
+  static get SHADOW_SOFT(): string { return NATIVE_DARK ? '#33000000' : '#08000000'; }
   static get BACKDROP(): string { return NATIVE_DARK ? '#99000000' : '#40182431'; }
-  static get CARD(): string { return NATIVE_DARK ? '#E6101012' : '#F2FFFFFF'; }
+  static get CARD(): string { return NATIVE_DARK ? '#E6111114' : '#F7FFFFFF'; }
   static get CARD_BORDER(): string { return NATIVE_DARK ? '#26FFFFFF' : '#CCFFFFFF'; }
-  static get CARD_STRONG(): string { return NATIVE_DARK ? '#E6141417' : '#E6FFFFFF'; }
-  static get TOOLBAR_BG(): string { return NATIVE_DARK ? '#CC17171A' : '#B8FFFFFF'; }
-  static get TRACK_BG(): string { return NATIVE_DARK ? '#1E1E21' : '#E9EBEE'; }
+  static get CARD_STRONG(): string { return NATIVE_DARK ? '#E6151518' : '#F0FFFFFF'; }
+  static get TOOLBAR_BG(): string { return NATIVE_DARK ? '#CC17171A' : '#E8EDF3'; }
+  static get TRACK_BG(): string { return NATIVE_DARK ? '#1E1E21' : '#E9ECF1'; }
   static get HERO_INNER(): string { return NATIVE_DARK ? '#0A0A0B' : '#FFFFFF'; }
   static get HERO_GLOW(): string { return NATIVE_DARK ? '#22FFFFFF' : '#66FFFFFF'; }
-  static get HERO_SHADOW(): string { return NATIVE_DARK ? '#66000000' : '#1A415A8A'; }
+  static get HERO_SHADOW(): string { return NATIVE_DARK ? '#66000000' : '#12415A8A'; }
   static get HERO_FLOAT_BG(): string { return NATIVE_DARK ? '#F2141416' : '#F7FFFFFF'; }
-  static get HERO_FLOAT_SHADOW(): string { return NATIVE_DARK ? '#44000000' : '#14000000'; }
-  static get SHADOW_CARD(): string { return NATIVE_DARK ? '#33000000' : '#12000000'; }
+  static get HERO_FLOAT_SHADOW(): string { return NATIVE_DARK ? '#44000000' : '#12000000'; }
+  static get SHADOW_CARD(): string { return NATIVE_DARK ? '#33000000' : '#0D000000'; }
   static get RING_1(): string { return NATIVE_DARK ? '#5B9BFF' : '#5B8CFF'; }
   static get RING_2(): string { return NATIVE_DARK ? '#A78BFA' : '#9C7CFF'; }
   static get RING_3(): string { return NATIVE_DARK ? '#FF9A76' : '#FFAE87'; }
   static get RING_LINE(): string { return NATIVE_DARK ? '#2C2C30' : '#D9E4FF'; }
-  static get HERO_AURA_1(): string { return NATIVE_DARK ? '#14FFFFFF' : '#66DCE8FF'; }
-  static get HERO_AURA_2(): string { return NATIVE_DARK ? '#0DFFFFFF' : '#66EDE4FF'; }
-  static get HERO_AURA_3(): string { return NATIVE_DARK ? '#0AFFFFFF' : '#66FFE1D2'; }
-  static get GRAD_1(): string { return NATIVE_DARK ? '#000000' : '#F1ECFF'; }
-  static get GRAD_2(): string { return NATIVE_DARK ? '#000000' : '#F8F8FD'; }
-  static get GRAD_3(): string { return NATIVE_DARK ? '#000000' : '#F5F8FF'; }
-  static get GRAD_4(): string { return NATIVE_DARK ? '#000000' : '#FDF0EA'; }
-  static get CIRCLE_1(): string { return NATIVE_DARK ? '#00000000' : '#33B7A6FF'; }
-  static get CIRCLE_2(): string { return NATIVE_DARK ? '#00000000' : '#2EFFC7BA'; }
-  static get CIRCLE_3(): string { return NATIVE_DARK ? '#00000000' : '#2616B8F0'; }
-  static get CIRCLE_4(): string { return NATIVE_DARK ? '#00000000' : '#24A6D8FF'; }
+  static get HERO_AURA_1(): string { return NATIVE_DARK ? '#14FFFFFF' : '#4DDCE8FF'; }
+  static get HERO_AURA_2(): string { return NATIVE_DARK ? '#0DFFFFFF' : '#38EDE4FF'; }
+  static get HERO_AURA_3(): string { return NATIVE_DARK ? '#0AFFFFFF' : '#2EFFE1D2'; }
+  static get GRAD_1(): string { return NATIVE_DARK ? '#000000' : '#F7F8FC'; }
+  static get GRAD_2(): string { return NATIVE_DARK ? '#000000' : '#F4F5F7'; }
+  static get GRAD_3(): string { return NATIVE_DARK ? '#000000' : '#F6F7FA'; }
+  static get GRAD_4(): string { return NATIVE_DARK ? '#000000' : '#FAF8F5'; }
+  static get CIRCLE_1(): string { return NATIVE_DARK ? '#00000000' : '#1FB7A6FF'; }
+  static get CIRCLE_2(): string { return NATIVE_DARK ? '#00000000' : '#1AFFC7BA'; }
+  static get CIRCLE_3(): string { return NATIVE_DARK ? '#00000000' : '#1716B8F0'; }
+  static get CIRCLE_4(): string { return NATIVE_DARK ? '#00000000' : '#14A6D8FF'; }
   static get CIRCLE_1_END(): string { return NATIVE_DARK ? '#00000000' : '#00B7A6FF'; }
   static get CIRCLE_2_END(): string { return NATIVE_DARK ? '#00000000' : '#00FFC7BA'; }
   static get CIRCLE_3_END(): string { return NATIVE_DARK ? '#00000000' : '#0016B8F0'; }
@@ -193,7 +193,6 @@ class Light {
   static get OVERLAY_2(): string { return NATIVE_DARK ? '#99000000' : '#99FFFFFF'; }
   static get OVERLAY_3(): string { return NATIVE_DARK ? '#00000000' : '#00FFFFFF'; }
 }
-
 interface SessionGroup {
   cwd: string;
   label: string;
@@ -1929,9 +1928,8 @@ export struct MobileShell {
   }
 
   private sheetHasHeader(): boolean {
-    return this.sheet !== 'modelsettings' && this.sheet !== 'plugins' && this.sheet !== 'pairing'
-      && this.sheet !== 'devicecontrol' && this.sheet !== 'harmony' && this.sheet !== 'addmodel'
-      && this.sheet !== 'permission';
+    // 所有原生浮层统一使用顶部标题 + 副标题 + 关闭按钮，避免不同面板头部样式不一致。
+    return this.sheet.length > 0;
   }
 
   private sheetTitle(): string {
@@ -3119,15 +3117,15 @@ export struct MobileShell {
     Column({ space: 10 }) {
       Stack({ alignContent: Alignment.Center }) {
         SymbolGlyph(icon)
-          .fontSize(26)
+          .fontSize(24)
           .fontColor([Light.ACCENT])
       }
-      .width(56)
-      .height(56)
-      .borderRadius(20)
+      .width(52)
+      .height(52)
+      .borderRadius(17)
       .backgroundColor(Light.ACCENT_SOFT)
       Text(title)
-        .fontSize(16)
+        .fontSize(15)
         .fontWeight(600)
         .fontColor(Light.TEXT)
       Text(desc)
@@ -3137,9 +3135,10 @@ export struct MobileShell {
         .lineHeight(18)
     }
     .width('100%')
-    .padding({ left: 24, right: 24, top: 28, bottom: 28 })
-    .borderRadius(22)
+    .padding({ left: 24, right: 24, top: 26, bottom: 26 })
+    .borderRadius(20)
     .backgroundColor(Light.SURFACE)
+    .border({ width: 1, color: Light.BORDER })
     .alignItems(HorizontalAlign.Center)
   }
 
@@ -3167,149 +3166,64 @@ export struct MobileShell {
 
   @Builder
   HomeLogoScene() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width(260)
-        .height(150)
-        .borderRadius(75)
-        .radialGradient({
-          center: ['50%', '50%'],
-          radius: 130,
-          colors: [[Light.HERO_AURA_1, 0], ['#00000000', 1]]
-        })
-        .opacity(0.9)
-
-      Circle({ width: 164, height: 164 })
-        .fill(Color.Transparent)
-        .stroke(Light.RING_LINE)
-        .strokeWidth(1.2)
-        .opacity(0.75)
-
-      Column() {
-        Column() {
+    Column() {
+      Stack({ alignContent: Alignment.Center }) {
+        Column()
+          .width(188)
+          .height(188)
+          .borderRadius(94)
+          .radialGradient({
+            center: ['50%', '50%'],
+            radius: 94,
+            colors: [[Light.HERO_AURA_1, 0], ['#00000000', 1]]
+          })
+        Stack({ alignContent: Alignment.Center }) {
           Image($r('app.media.logo_dark'))
-            .width(68)
-            .height(68)
+            .width(48)
+            .height(48)
             .objectFit(ImageFit.Contain)
         }
-        .width(110)
-        .height(110)
-        .borderRadius(55)
+        .width(84)
+        .height(84)
+        .borderRadius(26)
         .backgroundColor(Light.HERO_INNER)
-        .border({ width: 1, color: Light.CARD_BORDER })
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
+        .border({ width: 1, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 8 })
       }
-      .width(122)
-      .height(122)
-      .borderRadius(61)
-      .linearGradient({
-        angle: 135,
-        colors: [[Light.RING_1, 0], [Light.RING_2, 0.5], [Light.RING_3, 1]]
-      })
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .shadow({ radius: 28, color: Light.HERO_SHADOW, offsetX: 0, offsetY: 12 })
-
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph($r('sys.symbol.doc_text'))
-          .fontSize(18)
-          .fontColor([Light.ACCENT])
-      }
-      .width(38)
-      .height(38)
-      .borderRadius(13)
-      .backgroundColor(Light.HERO_FLOAT_BG)
-      .border({ width: 1, color: Light.CARD_BORDER })
-      .shadow({ radius: 14, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 5 })
-      .rotate({ angle: -8 })
-      .offset({ x: -104, y: -46 })
-
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph($r('sys.symbol.list_bullet'))
-          .fontSize(18)
-          .fontColor([Light.SUCCESS])
-      }
-      .width(38)
-      .height(38)
-      .borderRadius(13)
-      .backgroundColor(Light.HERO_FLOAT_BG)
-      .border({ width: 1, color: Light.CARD_BORDER })
-      .shadow({ radius: 14, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 5 })
-      .rotate({ angle: 7 })
-      .offset({ x: 100, y: -48 })
-
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph($r('sys.symbol.code'))
-          .fontSize(18)
-          .fontColor([Light.WARNING])
-      }
-      .width(38)
-      .height(38)
-      .borderRadius(13)
-      .backgroundColor(Light.HERO_FLOAT_BG)
-      .border({ width: 1, color: Light.CARD_BORDER })
-      .shadow({ radius: 14, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 5 })
-      .rotate({ angle: 6 })
-      .offset({ x: -98, y: 48 })
-
-      Column({ space: 3 }) {
-        Row({ space: 3 }) {
-          Column().width(8).height(8).borderRadius(2).backgroundColor(Light.ACCENT)
-          Column().width(8).height(8).borderRadius(2).backgroundColor(Light.RING_2)
-        }
-        Row({ space: 3 }) {
-          Column().width(8).height(8).borderRadius(2).backgroundColor(Light.SUCCESS)
-          Column().width(8).height(8).borderRadius(2).backgroundColor(Light.WARNING)
-        }
-      }
-      .width(38)
-      .height(38)
-      .borderRadius(13)
-      .backgroundColor(Light.HERO_FLOAT_BG)
-      .border({ width: 1, color: Light.CARD_BORDER })
-      .shadow({ radius: 14, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 5 })
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .rotate({ angle: -6 })
-      .offset({ x: 102, y: 44 })
-
-      Circle({ width: 9, height: 9 })
-        .fill(Light.RING_2)
-        .opacity(0.9)
-        .offset({ x: 72, y: -2 })
-      Circle({ width: 6, height: 6 })
-        .fill(Light.RING_3)
-        .opacity(0.9)
-        .offset({ x: -76, y: 2 })
+      .width(188)
+      .height(112)
     }
     .width('100%')
-    .height(140)
+    .alignItems(HorizontalAlign.Center)
   }
 
   @Builder
-  QuickChip(symbol: Resource, label: string, action: string) {
-    Row({ space: 5 }) {
-      SymbolGlyph(symbol)
-        .fontSize(13)
-        .fontColor([Light.ACCENT])
+  HomeAction(symbol: Resource, label: string, action: string) {
+    Column({ space: 6 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(symbol)
+          .fontSize(19)
+          .fontColor([Light.ACCENT])
+      }
+      .width(42)
+      .height(42)
+      .borderRadius(14)
+      .backgroundColor(Light.ACCENT_SOFT)
+
       Text(label)
         .fontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor(Light.TEXT)
         .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .height(34)
-    .padding({ left: 10, right: 11 })
-    .borderRadius(17)
-    .backgroundColor(Light.CARD)
-    .border({ width: 1, color: Light.CARD_BORDER })
-    .alignItems(VerticalAlign.Center)
+    .layoutWeight(1)
+    .padding({ top: 4, bottom: 4 })
+    .alignItems(HorizontalAlign.Center)
     .onClick(() => {
       this.onHomeQuick(action);
     })
   }
-
   @Builder
   HomeMetaChip(symbol: Resource, label: string, kind: string) {
     Row({ space: 4 }) {
@@ -3320,11 +3234,14 @@ export struct MobileShell {
         .fontSize(12)
         .fontColor(Light.TEXT_SECONDARY)
         .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(10)
         .fontColor([Light.TEXT_TERTIARY])
         .rotate({ angle: 90 })
     }
+    .layoutWeight(1)
     .height(28)
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
@@ -3336,34 +3253,32 @@ export struct MobileShell {
   HomeTab() {
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.homeScroller) {
-      Column({ space: 12 }) {
-        // 品牌助手主视觉（小艺 Work 风格：柔和光晕 + 悬浮技能小卡 + 大标题）
+      Column({ space: 14 }) {
+        // 轻量品牌头图：柔和光晕 + 品牌标，首页保持克制留白
         this.HomeLogoScene()
 
-        Text('轻松工作，就用 DSHM')
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Light.TEXT)
-          .width('100%')
-          .textAlign(TextAlign.Center)
-
-        // 快捷技能胶囊
-        Scroll() {
-          Row({ space: 8 }) {
-            this.QuickChip($r('sys.symbol.plus_circle'), '新会话', 'new')
-            this.QuickChip($r('sys.symbol.folder'), '工作区', 'workspace')
-            this.QuickChip($r('sys.symbol.checkmark_circle'), '任务中心', 'tasks')
-            this.QuickChip($r('sys.symbol.link'), '切换主机', 'host')
-          }
-          .justifyContent(FlexAlign.Center)
-          .constraintSize({ minWidth: '100%' })
+        Column({ space: 4 }) {
+          Text('轻松工作，就用 DSHM')
+            .fontSize(21)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Light.TEXT)
+          Text('对话、文件与任务，一个原生入口')
+            .fontSize(13)
+            .fontColor(Light.TEXT_SECONDARY)
         }
         .width('100%')
-        .height(38)
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
+        .alignItems(HorizontalAlign.Center)
 
-        // 悬浮大输入卡（对应小艺 Work 的任务输入框）
+        // 四列快捷入口
+        Row() {
+          this.HomeAction($r('sys.symbol.plus_circle'), '新会话', 'new')
+          this.HomeAction($r('sys.symbol.folder'), '工作区', 'workspace')
+          this.HomeAction($r('sys.symbol.checkmark_circle'), '任务中心', 'tasks')
+          this.HomeAction($r('sys.symbol.link'), '切换主机', 'host')
+        }
+        .width('100%')
+
+        // 悬浮输入卡
         Column({ space: 10 }) {
           TextArea({ text: this.draft, placeholder: '需要帮你执行什么任务？' })
             .fontSize(16)
@@ -3372,7 +3287,7 @@ export struct MobileShell {
             .backgroundColor(Color.Transparent)
             .borderRadius(0)
             .padding(0)
-            .height(82)
+            .height(78)
             .width('100%')
             .onChange((value: string) => {
               this.draft = value;
@@ -3436,25 +3351,26 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
         }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 14, bottom: 12 })
-      .borderRadius(26)
+      .padding({ left: 16, right: 16, top: 14, bottom: 12 })
+      .borderRadius(24)
       .backgroundColor(Light.CARD)
       .border({ width: 1, color: Light.CARD_BORDER })
-      .shadow({ radius: 24, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 8 })
+      .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
       .systemMaterial(tintedMaterial('thick', true,
         this.nativeDark ? '#80000000' : '#99FFFFFF', true))
 
         // 输入框下方工具栏（本机 / 工作空间 / 权限）
-        Row({ space: 14 }) {
+        Row({ space: 10 }) {
           this.HomeMetaChip($r('sys.symbol.link'), this.activeHostLabel(), 'host')
           this.HomeMetaChip($r('sys.symbol.folder'), this.workspaceLabel(), 'workspace')
           this.HomeMetaChip($r('sys.symbol.checkmark_circle'), this.homePermissionLabel(), 'permission')
         }
         .width('100%')
-        .height(36)
+        .height(38)
         .padding({ left: 14, right: 14 })
-        .borderRadius(18)
+        .borderRadius(19)
         .backgroundColor(Light.TOOLBAR_BG)
+        .border({ width: 1, color: Light.DIVIDER })
         .alignItems(VerticalAlign.Center)
 
         if (this.launchUrl.length === 0) {
@@ -3555,6 +3471,7 @@ export struct MobileShell {
             .width('100%')
             .height(44)
             .backgroundColor(Light.SURFACE)
+            .border({ width: 1, color: Light.BORDER })
             .borderRadius(22)
             .placeholderColor(Light.TEXT_TERTIARY)
             .fontColor(Light.TEXT)
@@ -3763,10 +3680,10 @@ export struct MobileShell {
     }
     .width('100%')
     .padding(14)
-    .borderRadius(20)
+    .borderRadius(18)
     .backgroundColor(Light.SURFACE)
     .border({ width: 1, color: Light.WARNING_BORDER })
-    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+    .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
   }
 
   @Builder
@@ -3781,10 +3698,10 @@ export struct MobileShell {
             .lineHeight(22)
             .fontColor('#FFFFFF')
             .padding({ left: 14, right: 14, top: 11, bottom: 11 })
-            .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
+            .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: 18, bottomRight: 4 })
             .backgroundColor(Light.ACCENT)
             .constraintSize({ maxWidth: '80%' })
-            .shadow({ radius: 12, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+            .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
         }
         .width('100%')
         .justifyContent(FlexAlign.End)
@@ -3800,8 +3717,8 @@ export struct MobileShell {
           .height(30)
           .borderRadius(15)
           .backgroundColor(Light.HERO_INNER)
-          .border({ width: 1, color: Light.CARD_BORDER })
-          .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
+          .border({ width: 1, color: Light.BORDER })
+          .shadow({ radius: 4, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 1 })
 
           Column({ space: 7 }) {
             Row({ space: 6 }) {
@@ -3865,10 +3782,10 @@ export struct MobileShell {
           }
           .alignItems(HorizontalAlign.Start)
           .padding({ left: 13, right: 13, top: 11, bottom: 12 })
-          .borderRadius({ topLeft: 6, topRight: 18, bottomLeft: 18, bottomRight: 18 })
+          .borderRadius({ topLeft: 4, topRight: 18, bottomLeft: 18, bottomRight: 18 })
           .backgroundColor(Light.SURFACE)
-          .border({ width: 1, color: Light.CARD_BORDER })
-          .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+          .border({ width: 1, color: Light.BORDER })
+          .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
           .layoutWeight(1)
         }
         .width('100%')
@@ -4095,8 +4012,8 @@ export struct MobileShell {
       .height(30)
       .borderRadius(15)
       .backgroundColor(Light.HERO_INNER)
-      .border({ width: 1, color: Light.CARD_BORDER })
-      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
+      .border({ width: 1, color: Light.BORDER })
+      .shadow({ radius: 4, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 1 })
 
       Column({ space: 7 }) {
         Row({ space: 6 }) {
@@ -4244,10 +4161,10 @@ export struct MobileShell {
       }
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 13, right: 13, top: 11, bottom: 12 })
-      .borderRadius({ topLeft: 6, topRight: 18, bottomLeft: 18, bottomRight: 18 })
+      .borderRadius({ topLeft: 4, topRight: 18, bottomLeft: 18, bottomRight: 18 })
       .backgroundColor(Light.SURFACE)
-      .border({ width: 1, color: Light.CARD_BORDER })
-      .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+      .border({ width: 1, color: Light.BORDER })
+      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
       .layoutWeight(1)
     }
     .width('100%')
@@ -4263,10 +4180,10 @@ export struct MobileShell {
           .lineHeight(22)
           .fontColor('#FFFFFF')
           .padding({ left: 14, right: 14, top: 11, bottom: 11 })
-          .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
+          .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: 18, bottomRight: 4 })
           .backgroundColor(Light.ACCENT)
           .constraintSize({ maxWidth: '80%' })
-          .shadow({ radius: 12, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+          .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
       }
       .width('100%')
       .justifyContent(FlexAlign.End)
@@ -4570,10 +4487,10 @@ export struct MobileShell {
         }
         .width('100%')
         .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .borderRadius(24)
+        .borderRadius(22)
         .backgroundColor(Light.CARD_STRONG)
         .border({ width: 1, color: Light.CARD_BORDER })
-        .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
+        .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
         .systemMaterial(tintedMaterial('thick', true,
           this.nativeDark ? '#80000000' : '#99FFFFFF', true))
       }
@@ -4793,8 +4710,8 @@ export struct MobileShell {
             .width('100%')
             .alignItems(VerticalAlign.Center)
             Text(`${this.mainRunningSessions().length}`)
-              .fontSize(28)
-              .fontWeight(FontWeight.Medium)
+              .fontSize(26)
+              .fontWeight(600)
               .fontColor(Light.TEXT)
           }
           .layoutWeight(1)
@@ -4822,8 +4739,8 @@ export struct MobileShell {
             .width('100%')
             .alignItems(VerticalAlign.Center)
             Text(`${this.activeSubagentCount()}`)
-              .fontSize(28)
-              .fontWeight(FontWeight.Medium)
+              .fontSize(26)
+              .fontWeight(600)
               .fontColor(Light.TEXT)
           }
           .layoutWeight(1)
@@ -4908,7 +4825,7 @@ export struct MobileShell {
 
         this.SectionTitle('子智能体', `${this.activeSubagentCount()}`)
         if (this.runningSubagentSessions().length === 0 && this.subagentTrajectoryItems().length === 0) {
-          this.EmptyCard($r('sys.symbol.person_2'), '当前没有活跃的子智能体', '会话委派子智能体后，它们正在执行的内容会显示在这里。')
+          this.EmptyCard($r('sys.symbol.person_2'), '当前没有活跃的子智能体', '会话委派子智能体后，执行内容会显示在这里。')
         } else {
           if (this.runningSubagentSessions().length > 0) {
             Column() {
@@ -5107,9 +5024,9 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
         }
         .width('100%')
-        .height(72)
-        .padding(10)
-        .borderRadius(14)
+        .height(64)
+        .padding(9)
+        .borderRadius(12)
         .backgroundColor(Light.ACCENT_SOFT_2)
       } else {
         // 官方 Web 预览
@@ -5144,9 +5061,9 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
         }
         .width('100%')
-        .height(72)
-        .padding(10)
-        .borderRadius(14)
+        .height(64)
+        .padding(9)
+        .borderRadius(12)
         .backgroundColor('#1D2433')
       }
 
@@ -5176,12 +5093,11 @@ export struct MobileShell {
         .width('100%')
     }
     .layoutWeight(1)
-    .padding(10)
-    .borderRadius(20)
-    .backgroundColor(Light.SURFACE)
+    .padding(11)
+    .borderRadius(18)
+    .backgroundColor(style === UiStyle.HARMONY ? Light.ACCENT_SOFT_2 : Light.SURFACE)
     .border({ width: style === UiStyle.HARMONY ? 1.5 : 1,
       color: style === UiStyle.HARMONY ? Light.ACCENT : Light.BORDER })
-    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
     .onClick(() => {
       if (style !== UiStyle.HARMONY) {
         this.switchStyle(style).catch((_err: Object) => {});
@@ -5300,8 +5216,8 @@ export struct MobileShell {
         .fontColor([Light.TEXT_TERTIARY])
     }
     .width('100%')
-    .height(58)
-    .padding({ left: 14, right: 14 })
+    .height(56)
+    .padding({ left: 16, right: 16 })
     .alignItems(VerticalAlign.Center)
     .onClick(() => { this.onMeFeature(action); })
   }
@@ -5339,15 +5255,15 @@ export struct MobileShell {
           .width(56)
           .height(56)
           .borderRadius(18)
-          .backgroundColor(Light.HERO_INNER)
-          .border({ width: 1, color: Light.CARD_BORDER })
-          .shadow({ radius: 12, color: Light.HERO_FLOAT_SHADOW, offsetX: 0, offsetY: 4 })
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
+          .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
 
           Column({ space: 4 }) {
             Row({ space: 8 }) {
               Text('DSHM')
                 .fontSize(20)
-                .fontWeight(FontWeight.Medium)
+                .fontWeight(600)
                 .fontColor(Light.TEXT)
               Text('鸿蒙原生')
                 .fontSize(11)
@@ -5368,7 +5284,7 @@ export struct MobileShell {
         }
         .width('100%')
         .padding(16)
-        .borderRadius(24)
+        .borderRadius(20)
         .backgroundColor(Light.SURFACE)
         .border({ width: 1, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
@@ -5376,18 +5292,18 @@ export struct MobileShell {
         // 原生能力入口（华为设置列表行风格）
         Column() {
           this.MeFeatureRow($r('sys.symbol.lightbulb'), '模型设置', '默认模型、自定义提供方与新增模型', 'models')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow($r('sys.symbol.checkmark_circle'), '会话模式',
             this.snap.selectedSessionId.length > 0
               ? `默认：${this.homePermissionLabel()} · 当前：${this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')}`
               : `新会话默认：${this.homePermissionLabel()}`, 'session')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow($r('sys.symbol.square_and_pencil'), '插件', pluginSummary(this.visiblePlugins()), 'plugins')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow($r('sys.symbol.plus_circle'), '新增主机', '扫码配对或生成本机配对码', 'pair')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow($r('sys.symbol.key'), '设备控制', '无线调试授权与本机操作', 'device')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 16 })
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow($r('sys.symbol.list_bullet'), '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
         }
         .width('100%')
@@ -5451,7 +5367,7 @@ export struct MobileShell {
         }
         .width('100%')
         .padding(6)
-        .borderRadius(22)
+        .borderRadius(20)
         .backgroundColor(Light.SURFACE)
         .border({ width: 1, color: Light.BORDER })
 
@@ -5508,7 +5424,7 @@ export struct MobileShell {
         }
         .width('100%')
         .padding(16)
-        .borderRadius(22)
+        .borderRadius(20)
         .backgroundColor(Light.SURFACE)
         .border({ width: 1, color: Light.BORDER })
       }
@@ -8400,12 +8316,19 @@ export struct MobileShell {
   @Builder
   FeatureSheetLayer() {
     Column({ space: 8 }) {
+      Row()
+        .width(36)
+        .height(4)
+        .borderRadius(2)
+        .backgroundColor(Light.TEXT_TERTIARY)
+        .margin({ top: 6 })
+
       Row({ space: 8 }) {
         if (this.sheetHasHeader()) {
           Column({ space: 2 }) {
             Text(this.sheetTitle())
               .fontSize(20)
-              .fontWeight(FontWeight.Medium)
+              .fontWeight(600)
               .fontColor(Light.TEXT)
             Text(this.sheetSubtitle())
               .fontSize(12)
@@ -8423,16 +8346,22 @@ export struct MobileShell {
             .fontSize(15)
             .fontColor([Light.TEXT_SECONDARY])
         }
-        .width(34)
-        .height(34)
+        .width(32)
+        .height(32)
         .backgroundColor(Light.SURFACE_ALT)
         .onClick(() => { this.closeSheet(); })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 2 })
+      .padding({ left: 18, right: 18, top: 0 })
       .alignItems(VerticalAlign.Center)
 
-      this.StatusHint()
+      if (this.notice.length > 0) {
+        Column() {
+          this.StatusHint()
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+      }
       if (this.sheet === 'model') {
         this.ModelSheetContent()
       } else if (this.sheet === 'permission') {
@@ -8466,6 +8395,7 @@ export struct MobileShell {
     .width('100%')
     .height('100%')
     .padding({ bottom: 4 + this.bottomInset })
+    .alignItems(HorizontalAlign.Center)
   }
 
   // ───────────────────────── 主机选择浮层 ─────────────────────────
@@ -8473,11 +8403,18 @@ export struct MobileShell {
   @Builder
   HostPickerLayer() {
     Column({ space: 10 }) {
+      Row()
+        .width(36)
+        .height(4)
+        .borderRadius(2)
+        .backgroundColor(Light.TEXT_TERTIARY)
+        .margin({ top: 6 })
+
       Row() {
         Column({ space: 2 }) {
           Text('选择主机')
-            .fontSize(19)
-            .fontWeight(700)
+            .fontSize(20)
+            .fontWeight(600)
             .fontColor(Light.TEXT)
           Text('只显示已配对的远端主机，切换后接管对应会话')
             .fontSize(12)
@@ -8490,8 +8427,8 @@ export struct MobileShell {
             .fontSize(15)
             .fontColor([Light.TEXT_SECONDARY])
         }
-        .width(34)
-        .height(34)
+        .width(32)
+        .height(32)
         .backgroundColor(Light.SURFACE_ALT)
         .onClick(() => {
           this.hostPickerOpen = false;
@@ -8549,6 +8486,7 @@ export struct MobileShell {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 4, bottom: 12 + this.bottomInset })
+    .alignItems(HorizontalAlign.Center)
   }
 
   build() {
@@ -8748,7 +8686,7 @@ export struct MobileShell {
         .bindSheet($$this.hostPickerOpen, this.HostPickerLayer(), {
           preferType: SheetType.BOTTOM,
           height: 540,
-          dragBar: true,
+          dragBar: false,
           showClose: false,
           // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
           systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
@@ -8763,7 +8701,7 @@ export struct MobileShell {
         .bindSheet($$this.featureSheetVisible, this.FeatureSheetLayer(), {
           preferType: SheetType.BOTTOM,
           height: 620,
-          dragBar: true,
+          dragBar: false,
           showClose: false,
           // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
           systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
