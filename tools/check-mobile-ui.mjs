@@ -90,6 +90,9 @@ must(has(shell, 'this.materialSupported') && has(shell, '.systemMaterial(tintedM
 must(has(shell, 'linearGradient') && has(shell, 'radialGradient'), '背景氛围层为悬浮页签与顶部玻璃提供可透视色层');
 must(has(shell, 'detectHosts') && has(shell, 'hostsChecking') && has(shell, '检测在线并连接'), '远端主机支持在线检测并自动连接');
 must(has(shell, 'visiblePlugins') && has(shell, 'experimentalPluginModules') && has(shell, '用户自行安装'), '插件列表只显示官方实验性插件与用户自行安装插件');
+const purePlusCount = shell.split("SymbolGlyph($r('sys.symbol.plus'))").length - 1;
+must(purePlusCount === 2 && has(shell, "MeFeatureRow($r('sys.symbol.plus_circle'), '新增主机'"), '首页与会话页新建按钮使用纯加号（新增主机入口保留带圈加号）');
+must(has(shell, "MeFeatureRow($r('sys.symbol.AI_model'), '模型设置'") && has(shell, "MeFeatureRow($r('sys.symbol.checkmark_shield'), '会话模式'") && has(shell, "MeFeatureRow($r('sys.symbol.puzzle'), '插件'") && has(shell, "SymbolGlyph($r('sys.symbol.puzzle'))"), '模型/会话模式/插件选用贴合 WebUI 语义的专用系统符号');
 must(has(shell, "'@deepseek-ai/dsh-experimental-session-inspector'") && has(shell, "'@deepseek-ai/dsh-terminal-panel'") && !has(shell, 'dsh-experimental-terminal-bundle'), '官方实验性插件按实际模块名匹配（非 bundle 别名）');
 must(has(shell, 'const enabled: boolean | undefined = getBoolean(body, \'enabled\')') && has(shell, 'const phase: string | undefined = getString(body, \'state\')'), '悬浮球设置回包按字段局部更新，不覆盖运行态');
 must(has(shell, 'PairingSheetContent') && has(shell, 'scanBarcode') && has(shell, 'QRCode(this.hostPairUri)') && has(shell, 'connectRemote'), '新增主机支持扫码配对与本机配对码');

@@ -3265,7 +3265,7 @@ export struct MobileShell {
             Blank()
 
             Row({ space: 4 }) {
-              SymbolGlyph($r('sys.symbol.lightbulb'))
+              SymbolGlyph($r('sys.symbol.AI_model'))
                 .fontSize(14)
                 .fontColor([Light.ACCENT])
               Text(this.homeModelLabel())
@@ -3319,7 +3319,7 @@ export struct MobileShell {
         Row({ space: 10 }) {
           this.HomeMetaChip($r('sys.symbol.link'), this.activeHostLabel(), 'host')
           this.HomeMetaChip($r('sys.symbol.folder'), this.workspaceLabel(), 'workspace')
-          this.HomeMetaChip($r('sys.symbol.checkmark_circle'), this.homePermissionLabel(), 'permission')
+          this.HomeMetaChip($r('sys.symbol.checkmark_shield'), this.homePermissionLabel(), 'permission')
         }
         .width('100%')
         .height(38)
@@ -4409,8 +4409,8 @@ export struct MobileShell {
         }
         Scroll() {
           Row({ space: 8 }) {
-            this.ComposerChip('model', $r('sys.symbol.lightbulb'), this.modelLabel(), false)
-            this.ComposerChip('permission', $r('sys.symbol.key'), this.permissionLabel(), false)
+            this.ComposerChip('model', $r('sys.symbol.AI_model'), this.modelLabel(), false)
+            this.ComposerChip('permission', $r('sys.symbol.checkmark_shield'), this.permissionLabel(), false)
             this.ComposerChip('commands', $r('sys.symbol.code'), '命令', false)
             this.ComposerChip('files', $r('sys.symbol.folder'), '文件', false)
             this.ComposerChip('attach', $r('sys.symbol.paperclip'),
@@ -5263,20 +5263,20 @@ export struct MobileShell {
 
         // 原生能力入口（华为设置列表行风格）
         Column() {
-          this.MeFeatureRow($r('sys.symbol.lightbulb'), '模型设置', '默认模型、自定义提供方与新增模型', 'models')
+          this.MeFeatureRow($r('sys.symbol.AI_model'), '模型设置', '默认模型、自定义提供方与新增模型', 'models')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
-          this.MeFeatureRow($r('sys.symbol.checkmark_circle'), '会话模式',
+          this.MeFeatureRow($r('sys.symbol.checkmark_shield'), '会话模式',
             this.snap.selectedSessionId.length > 0
               ? `默认：${this.homePermissionLabel()} · 当前：${this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')}`
               : `新会话默认：${this.homePermissionLabel()}`, 'session')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
-          this.MeFeatureRow($r('sys.symbol.square_and_pencil'), '插件', pluginSummary(this.visiblePlugins()), 'plugins')
+          this.MeFeatureRow($r('sys.symbol.puzzle'), '插件', pluginSummary(this.visiblePlugins()), 'plugins')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow($r('sys.symbol.plus_circle'), '新增主机', '扫码配对或生成本机配对码', 'pair')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow($r('sys.symbol.key'), '设备控制', '无线调试授权与本机操作', 'device')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
-          this.MeFeatureRow($r('sys.symbol.list_bullet'), '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
+          this.MeFeatureRow($r('sys.symbol.gearshape'), '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
         }
         .width('100%')
         .borderRadius(20)
@@ -5506,12 +5506,12 @@ export struct MobileShell {
                 this.modelPickName, this.modelPickEffort).catch((_err: Object) => {});
             })
         } else if (this.snap.models.length === 0) {
-          this.EmptyCard($r('sys.symbol.lightbulb'), '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
+          this.EmptyCard($r('sys.symbol.AI_model'), '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
           ForEach(this.snap.models, (model: ModelOption) => {
             Row({ space: 12 }) {
               Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.lightbulb'))
+                SymbolGlyph($r('sys.symbol.AI_model'))
                   .fontSize(18)
                   .fontColor([Light.ACCENT])
               }
@@ -5735,7 +5735,7 @@ export struct MobileShell {
         .alignItems(VerticalAlign.Center)
 
         if (this.permissionOptionsFor(this.permissionTarget).length === 0) {
-          this.EmptyCard($r('sys.symbol.key'), '暂无权限选项', '权限预设目录会在连接 Host 后自动读取。')
+          this.EmptyCard($r('sys.symbol.checkmark_shield'), '暂无权限选项', '权限预设目录会在连接 Host 后自动读取。')
           Button('重新读取权限目录')
             .fontSize(13)
             .height(40)
@@ -5749,7 +5749,7 @@ export struct MobileShell {
           ForEach(this.permissionOptionsFor(this.permissionTarget), (opt: PermissionOption) => {
             Row({ space: 12 }) {
               Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.key'))
+                SymbolGlyph($r('sys.symbol.checkmark_shield'))
                   .fontSize(17)
                   .fontColor([this.permissionCurrentFor(this.permissionTarget) === opt.value
                     ? Light.ACCENT : Light.TEXT_SECONDARY])
@@ -6083,11 +6083,11 @@ export struct MobileShell {
 
         this.SectionTitle('可用模型与提供方', `${this.snap.models.length}`)
         if (this.snap.models.length === 0) {
-          this.EmptyCard($r('sys.symbol.lightbulb'), '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
+          this.EmptyCard($r('sys.symbol.AI_model'), '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
         } else {
           ForEach(this.snap.models, (model: ModelOption) => {
             Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.lightbulb'))
+              SymbolGlyph($r('sys.symbol.AI_model'))
                 .fontSize(16)
                 .fontColor([Light.ACCENT])
               Column({ space: 2 }) {
@@ -6337,12 +6337,12 @@ export struct MobileShell {
           .fontColor(Light.TEXT_SECONDARY)
           .width('100%')
         if (this.visiblePlugins().length === 0) {
-          this.EmptyCard($r('sys.symbol.square_and_pencil'), '暂无插件',
+          this.EmptyCard($r('sys.symbol.puzzle'), '暂无插件',
             '这里只显示官方实验性插件和用户自行安装的插件。')
         } else {
           ForEach(this.visiblePlugins(), (plugin: PluginItem) => {
             Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.square_and_pencil'))
+              SymbolGlyph($r('sys.symbol.puzzle'))
                 .fontSize(15)
                 .fontColor([plugin.enabled ? Light.ACCENT : Light.TEXT_TERTIARY])
               Column({ space: 2 }) {
@@ -6801,7 +6801,7 @@ export struct MobileShell {
             .backgroundColor(Light.ACCENT_SOFT_2)
         }
         if (this.generalGroups().length === 0) {
-          this.EmptyCard($r('sys.symbol.square_and_pencil'), '暂无通用设置', '连接 Host 后会自动读取通用设置分组。')
+          this.EmptyCard($r('sys.symbol.gearshape'), '暂无通用设置', '连接 Host 后会自动读取通用设置分组。')
         } else {
           ForEach(this.generalGroups(), (group: SettingGroup) => {
             Column({ space: 8 }) {
@@ -6900,7 +6900,7 @@ export struct MobileShell {
         Column({ space: 8 }) {
           Row({ space: 10 }) {
             Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.key'))
+              SymbolGlyph($r('sys.symbol.checkmark_shield'))
                 .fontSize(17)
                 .fontColor([Light.ACCENT])
             }
