@@ -2259,10 +2259,55 @@ function testInlinePacks(api, core) {
   ui.dispose();
 }
 
+// R198: stock Button outline variant 必须识别为独立 outline 语义（内嵌描边）；
+// 透明无描边仍为 ghost，主钮/普通钮语义不得回归；缺 inset 描边或非 stock 类名不得判为 outline。
+function testOutlineButtons(api, core) {
+  const env = createFakeEnv();
+  const { el } = env;
+  const styled = (node, style) => { node.style = style; return node; };
+  const row = items => styled(el('div', {}, items), { display: 'flex', flexDirection: 'row', columnGap: '8px' });
+  const base = {
+    fontSize: '14px', fontWeight: '400', lineHeight: '22px', paddingLeft: '14px',
+    paddingTop: '0px', paddingBottom: '0px', borderTopLeftRadius: '12px'
+  };
+  const outlineStyle = {
+    ...base, backgroundColor: 'rgba(0, 0, 0, 0)',
+    borderTopWidth: '0.5px', borderTopColor: 'rgba(0, 0, 0, 0)',
+    boxShadow: 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.12)', color: 'rgb(15, 17, 21)'
+  };
+  const outline = styled(el('button', { class: 'D8qCfW_button D8qCfW_outline D8qCfW_md' }, ['Outline']), outlineStyle);
+  const ghost = styled(el('button', {}, ['Ghost']), {
+    ...base, backgroundColor: 'rgba(0, 0, 0, 0)', borderTopWidth: '0px', color: 'rgb(97, 102, 107)'
+  });
+  const primary = styled(el('button', {}, ['Apply']), {
+    ...base, backgroundColor: 'rgb(65, 118, 230)', color: 'rgb(255, 255, 255)'
+  });
+  const noShadow = styled(el('button', { class: 'D8qCfW_button D8qCfW_outline D8qCfW_md' }, ['NoShadow']),
+    { ...outlineStyle, boxShadow: 'none' });
+  const wrongClass = styled(el('button', { class: 'custom-outline-btn' }, ['WrongClass']), outlineStyle);
+  for (const btn of [outline, ghost, primary, noShadow, wrongClass]) {
+    btn.namespaceURI = 'http://www.w3.org/1999/xhtml';
+  }
+  env.setRoot(row([outline, ghost, primary, noShadow, wrongClass]));
+  const ui = env.makeUi(api, true);
+  ui.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true });
+  const first = env.pushed.find(m => m.type === 'tree');
+  const { out } = acceptProjectedTree(core, first);
+  const get = label => out.tree.nodes.find(n => n.label === label);
+  const tone = label => get(label).visual?.tone;
+  assert.equal(tone('Outline'), 'outline', 'stock outline 必须识别为 outline 语义');
+  assert.equal(tone('Ghost'), 'ghost', '透明无描边仍为 ghost');
+  assert.equal(tone('Apply'), 'primary', '主钮语义不得回归');
+  assert.equal(tone('NoShadow'), 'ghost', '缺 inset 描边不得判为 outline');
+  assert.equal(tone('WrongClass'), 'ghost', '非 stock 类名不得判为 outline');
+  ui.dispose();
+}
+
 function testNativeLayout(compatSrc, core) {
   const api = loadCompatModule(compatSrc);
   testMeasuredLayout(api, core);
   testInlinePacks(api, core);
+  testOutlineButtons(api, core);
   const legacy = layoutFixture(api, core, false);
   assert.ok(legacy.message.nodes.every(n => !n.visual), 'layout must be opt-in');
   legacy.ui.dispose();
@@ -2720,6 +2765,10 @@ const SELF_TEST_ARMS = [
     ['layout-on-by-default', 'compatUi', 'state.nativeLayout = opts.nativeLayout === true;', 'state.nativeLayout = true;'],
     ['layout-no-panel', 'compatUi', 'hint.panel = start + 1;', 'hint.panel = 0;'],
     ['layout-badge-tone', 'compatUi', "visual.tone = 'badge';", "visual.tone = 'filled';"],
+    ['layout-outline-drop-recognition', 'compatUi', "else if (kind === 'button' && isStockOutlineButton(el, css, fill)) visual.tone = 'outline';",
+      "else if (false) { }"],
+    ['layout-outline-as-ghost', 'compatUi', "else if (kind === 'button' && isStockOutlineButton(el, css, fill)) visual.tone = 'outline';",
+      "else if (kind === 'button' && isStockOutlineButton(el, css, fill)) visual.tone = 'ghost';"],
     ['layout-field-width', 'compatUi', 'hint.maxWidth = width;', 'hint.maxWidth = 48;'],
     ['layout-unpaired-select', 'compatUi', "['select', 'text-input'].includes(item.kind)", "['text-input'].includes(item.kind)"],
     ['layout-leaks-css', 'compatUi', 'node.visual = visual;', 'visual.css = css.cssText; node.visual = visual;'],

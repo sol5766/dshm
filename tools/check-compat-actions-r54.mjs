@@ -1602,6 +1602,31 @@ function testVisualHints(source, protocol) {
   assert.equal(attrs.border.color, 'clear', 'disabled toolbar border must be transparent');
   assert.equal(attrs.opacity, 0.4, 'toolbar disabled opacity');
   assert.equal(attrs.enabled, false, 'toolbar disabled must disable');
+
+  // R198 stock outline button: transparent idle fill, label-primary ink, hairline l3 inset stroke;
+  // hover only lifts the fill; disabled keeps the idle fill and ignores hover (0.4 / disabled).
+  update('button', { tone: 'outline' });
+  view.hoverControl('button', false);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'clear', 'outline idle fill must be transparent');
+  assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'outline label-primary ink');
+  assert.equal(attrs.border.color, 'app.color.desktop_hairline_l3', 'outline stroke must be hairline l3');
+  assert.equal(attrs.opacity, 1, 'editable outline opacity');
+  assert.equal(attrs.enabled, true, 'editable outline enabled');
+  attrs.onHover(true);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_surface_hover', 'outline hover fill');
+  assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'outline hover keeps label-primary ink');
+  assert.equal(attrs.border.color, 'app.color.desktop_hairline_l3', 'outline hover keeps hairline l3 stroke');
+  update('button', { tone: 'outline' }, ['disabled']);
+  attrs.onHover(true);
+  view.ButtonContent();
+  assert.equal(slot.hoveredControl, '', 'disabled outline must ignore hover');
+  assert.equal(attrs.backgroundColor, 'clear', 'disabled outline keeps idle fill');
+  assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'disabled outline keeps label-primary ink');
+  assert.equal(attrs.border.color, 'app.color.desktop_hairline_l3', 'disabled outline keeps hairline l3 stroke');
+  assert.equal(attrs.opacity, 0.4, 'outline disabled opacity');
+  assert.equal(attrs.enabled, false, 'outline disabled must disable');
   update('button', { tone: 'ghost' });
   view.hoverControl('button', false);
   view.ButtonContent();
@@ -2722,6 +2747,18 @@ const SELF_TEST_ARMS = [
   }],
   ['toolbar-border-opaque', '[VISUAL]', s => {
     s.view = s.view.replace("tone === 'badge' || tone === 'toolbar'", "tone === 'badge'");
+  }],
+  ['outline-hover-fill-lost', '[VISUAL]', s => {
+    s.view = s.view.replace("return hover ? $r('app.color.desktop_surface_hover') : Color.Transparent;",
+      'return Color.Transparent;');
+  }],
+  ['outline-ink-lost', '[VISUAL]', s => {
+    s.view = s.view.replace("this.slot.visual?.tone === 'toolbar' || this.slot.visual?.tone === 'outline'",
+      "this.slot.visual?.tone === 'toolbar'");
+  }],
+  ['outline-border-clear', '[VISUAL]', s => {
+    s.view = s.view.replace(/if \(tone === 'outline'\) \{\s*return \$r\('app\.color\.desktop_hairline_l3'\);\s*\}/,
+      "if (tone === 'outline') { return Color.Transparent; }");
   }],
   ['disclosure-rotate-lost', '[VISUAL]', s => {
     s.view = s.view.replace('? 180 : 0', '? 0 : 0');

@@ -453,7 +453,7 @@ export struct CompatNodeView {
   }
 
   private buttonFontColor(): ResourceColor {
-    if (this.slot.visual?.tone === 'toolbar') {
+    if (this.slot.visual?.tone === 'toolbar' || this.slot.visual?.tone === 'outline') {
       return $r('app.color.desktop_surface_label_primary');
     }
     if (this.slot.visual?.tone === 'ghost') {
@@ -510,6 +510,9 @@ export struct CompatNodeView {
       if (tone === 'badge') {
         return hover ? $r('app.color.desktop_surface_hover_solid') : $r('app.color.desktop_surface_active');
       }
+      if (tone === 'outline' && control === 'button') {
+        return hover ? $r('app.color.desktop_surface_hover') : Color.Transparent;
+      }
       if (tone === 'ghost' && enabled && this.slot.linkPressed) { return $r('app.color.desktop_surface_active'); }
     }
     if (control === 'button' && this.slot.semantic === 'primary') {
@@ -535,6 +538,9 @@ export struct CompatNodeView {
     const tone: string | undefined = this.slot.visual?.tone;
     if (tone === 'primary' || tone === 'brand' || tone === 'ghost' || tone === 'badge' || tone === 'toolbar') {
       return Color.Transparent;
+    }
+    if (tone === 'outline') {
+      return $r('app.color.desktop_hairline_l3');
     }
     if (tone === 'filled' && this.slot.hoveredControl === 'button' && this.slot.isEditable() &&
       this.slot.visual?.neutralTint !== true) {

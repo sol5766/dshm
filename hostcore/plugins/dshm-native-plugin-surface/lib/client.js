@@ -994,6 +994,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	const TOOLBAR_BUTTON_TOKENS = ['D8qCfW_button', 'D8qCfW_toolbar', 'D8qCfW_md', 'D8qCfW_sm'];
 	const TOOLBAR_BUTTON_FILL = ['rgba(84,85,87,0.5)', 'rgba(84,85,87,0.502)', '#54555780'];
 	const TOOLBAR_BUTTON_HOVER = ['rgba(84,85,87,0.6)', '#54555799'];
+	const OUTLINE_BUTTON_TOKENS = ['D8qCfW_button', 'D8qCfW_outline', 'D8qCfW_md', 'D8qCfW_sm'];
 	function isHtmlButton(el) {
 		return el !== null && el !== undefined && tagOf(el) === 'button' &&
 			el.namespaceURI === 'http://www.w3.org/1999/xhtml';
@@ -1019,6 +1020,22 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		if (!TOOLBAR_BUTTON_FILL.includes(fill) || !TOOLBAR_BUTTON_HOVER.includes(hover)) return false;
 		const background = compactCssValue(css.backgroundColor);
 		return TOOLBAR_BUTTON_FILL.includes(background) || TOOLBAR_BUTTON_HOVER.includes(background);
+	}
+	// 仅匹配 stock Button 的 outline variant：透明填充 + 0.5px 透明边框 + 内嵌描边由 inset box-shadow 给出。
+	function isStockOutlineButton(el, css, fill) {
+		if (!isHtmlButton(el) || css === null || css === undefined) return false;
+		let className = '';
+		try { className = typeof el.className === 'string' ? el.className : (attrOf(el, 'class') || ''); } catch (error) { return false; }
+		const tokens = className.trim().split(/\s+/);
+		if (!tokens.includes('D8qCfW_button') || !tokens.includes('D8qCfW_outline')) return false;
+		for (let i = 0; i < tokens.length; i += 1) {
+			if (!OUTLINE_BUTTON_TOKENS.includes(tokens[i])) return false;
+		}
+		if (fill !== '') return false;
+		if (!visualPx(css.borderTopWidth)) return false;
+		if (visualColor(css.borderTopColor)) return false;
+		const shadow = String(css.boxShadow || '');
+		return shadow.indexOf('inset') >= 0;
 	}
 
 	function visualLeaf(node, css, el) {
@@ -1055,6 +1072,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			if (kind === 'link' || kind === 'button') {
 				if (kind === 'button' && isStockToolbarButton(el, css)) visual.tone = 'toolbar';
+				else if (kind === 'button' && isStockOutlineButton(el, css, fill)) visual.tone = 'outline';
 				else if (fill === 'brand') {
 					visual.tone = 'primary';
 					// Preserve contrasting light/dark ink without forwarding raw CSS or an arbitrary color.

@@ -218,7 +218,7 @@ const COMPAT_VISUAL_TONES: string[] = [
 ];
 
 /** 仅 button（allowIcon）可用的 tone；不污染 link/field 等其它节点。 */
-const COMPAT_VISUAL_BUTTON_TONES: string[] = ['toolbar'];
+const COMPAT_VISUAL_BUTTON_TONES: string[] = ['toolbar', 'outline'];
 
 const COMPAT_VISUAL_ICONS: string[] = [
   'close-outline', 'plus-outline', 'search-outline'

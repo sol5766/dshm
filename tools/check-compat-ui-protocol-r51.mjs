@@ -643,8 +643,10 @@ function selfTest() {
     ['protocol', 'COMPAT_VISUAL_TONES.indexOf(tone) >= 0', 'true', /wire visual/],
     ['protocol', '(allowIcon && COMPAT_VISUAL_BUTTON_TONES.indexOf(tone) >= 0)',
       'COMPAT_VISUAL_BUTTON_TONES.indexOf(tone) >= 0', /must reject toolbar/],
-    ['protocol', "const COMPAT_VISUAL_BUTTON_TONES: string[] = ['toolbar'];",
+    ['protocol', "const COMPAT_VISUAL_BUTTON_TONES: string[] = ['toolbar', 'outline'];",
       'const COMPAT_VISUAL_BUTTON_TONES: string[] = [];', /wire visual/],
+    ['protocol', "const COMPAT_VISUAL_BUTTON_TONES: string[] = ['toolbar', 'outline'];",
+      "const COMPAT_VISUAL_BUTTON_TONES: string[] = ['toolbar'];", /wire visual/],
     ['protocol', 'left.tone === right.tone', 'true', /changed visual/],
     ['protocol', 'if (lightInk !== undefined)', 'if (lightInk)', /wire visual/],
     ['protocol', 'if (placeholderOnly !== undefined)', 'if (placeholderOnly)', /wire visual/],
@@ -967,6 +969,11 @@ function checkVisual(runtime) {
   assert.equal(runtime.compatSameVisual({ tone: 'toolbar' }, { tone: 'toolbar' }), true, 'equal visual');
   assert.equal(runtime.compatSameVisual({ tone: 'toolbar' }, {}), false, 'changed visual');
   assert.equal(runtime.compatSameVisual({ tone: 'toolbar' }, { tone: 'ghost' }), false, 'changed visual');
+  // R198 stock outline tone is button-only; wire/tree/patch round-trip and other kinds ignore it.
+  check({ tone: 'outline', gap: 6 }, { tone: 'outline', gap: 6 });
+  assert.equal(runtime.compatSameVisual({ tone: 'outline' }, { tone: 'outline' }), true, 'equal visual');
+  assert.equal(runtime.compatSameVisual({ tone: 'outline' }, {}), false, 'changed visual');
+  assert.equal(runtime.compatSameVisual({ tone: 'outline' }, { tone: 'ghost' }), false, 'changed visual');
   for (const key of ['lightInk', 'placeholderOnly', 'titleOnly', 'packSpread', 'packGrow', 'neutralTint']) {
     for (const flag of [false, true]) check({ [key]: flag }, { [key]: flag });
     for (const flag of [null, 0, 1, 'false', 'true', {}, []]) check({ [key]: flag, gap: 6 }, { gap: 6 });
@@ -1021,20 +1028,22 @@ function checkVisual(runtime) {
   assert.equal(iconWire.label, '', 'icon-only wire label must stay omitted');
   assert.equal(iconWire.a11yLabel, 'Close panel', 'icon-only wire keeps original a11yLabel');
   assert.equal(iconWire.visual.icon, 'close-outline', 'icon-only wire icon');
-  // R190 stock toolbar tone is button-only; other kinds ignore it across wire/tree/patch.
-  for (const kind of ['link', 'switch', 'text-input', 'text']) {
-    const raw = { kind, id: 'other', label: 'Label', visual: { tone: 'toolbar', gap: 6 } };
-    const wire = runtime.compatWireNode(raw, false);
-    assert.equal(wire.visual?.tone, undefined, kind + ' wire must reject toolbar');
-    assert.equal(wire.visual?.gap, 6, kind + ' keeps other visual hints');
-    const tree = runtime.compatParseTree(JSON.stringify({ ...iconBase, nodes: [raw] }));
-    assert.equal(tree.ok, true, tree.code);
-    assert.equal(tree.tree.nodes[0].visual?.tone, undefined, kind + ' tree must reject toolbar');
-    assert.equal(tree.tree.nodes[0].visual?.gap, 6, kind + ' tree keeps other visual hints');
-    const patch = runtime.compatParsePatch(JSON.stringify({ ...iconBase, seq: 2, upserts: [raw], removedIds: [] }));
-    assert.equal(patch.ok, true, patch.code);
-    assert.equal(patch.patch.upserts[0].visual?.tone, undefined, kind + ' patch must reject toolbar');
-    assert.equal(patch.patch.upserts[0].visual?.gap, 6, kind + ' patch keeps other visual hints');
+  // R190/R198 stock toolbar/outline tones are button-only; other kinds ignore them across wire/tree/patch.
+  for (const tone of ['toolbar', 'outline']) {
+    for (const kind of ['link', 'switch', 'text-input', 'text']) {
+      const raw = { kind, id: 'other', label: 'Label', visual: { tone, gap: 6 } };
+      const wire = runtime.compatWireNode(raw, false);
+      assert.equal(wire.visual?.tone, undefined, kind + ' wire must reject ' + tone);
+      assert.equal(wire.visual?.gap, 6, kind + ' keeps other visual hints');
+      const tree = runtime.compatParseTree(JSON.stringify({ ...iconBase, nodes: [raw] }));
+      assert.equal(tree.ok, true, tree.code);
+      assert.equal(tree.tree.nodes[0].visual?.tone, undefined, kind + ' tree must reject ' + tone);
+      assert.equal(tree.tree.nodes[0].visual?.gap, 6, kind + ' tree keeps other visual hints');
+      const patch = runtime.compatParsePatch(JSON.stringify({ ...iconBase, seq: 2, upserts: [raw], removedIds: [] }));
+      assert.equal(patch.ok, true, patch.code);
+      assert.equal(patch.patch.upserts[0].visual?.tone, undefined, kind + ' patch must reject ' + tone);
+      assert.equal(patch.patch.upserts[0].visual?.gap, 6, kind + ' patch keeps other visual hints');
+    }
   }
   // Disclosure hints: boolean summary state and controlled chevron; wire/tree/patch round-trip.
   for (const open of [true, false]) {
