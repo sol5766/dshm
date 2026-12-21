@@ -18875,6 +18875,8 @@ const sidebarSlot = {
 	registrations: [],
 	/** 当前打了专用标记的那一份工厂锚点（换面板 / 换页时要摘干净）。 */
 	target: null,
+	/** 逐会话行槽位：已尝试点开过的折叠工作区分组 key，避免轮询重复点击又折回去。 */
+	expandedGroups: new Set(),
 	/** 窄屏抽屉侧栏列 inert 守卫的同步函数（仅本模式使用）。 */
 	syncInert: null
 };
@@ -19562,7 +19564,21 @@ function sessionRowSlotAnchor(slotId, sessionId) {
 	const rowSelector = '[' + SIDEBAR_ROW_KEY_ATTR + '="' + SIDEBAR_SESSION_ROW_PREFIX + sessionId + '"]';
 	let rows = [];
 	try { rows = document.querySelectorAll(rowSelector); } catch (error) { rows = []; }
-	if (rows.length === 0) return { marker: null, error: 'sidebar-slot-row-missing' };
+	if (rows.length === 0) {
+		// R202-R200：原版侧栏默认折叠无子工作区／未分组；原生侧栏已展开的行在隐藏投影面里
+		// 可能根本不在 DOM。投影面本来就不是用户界面，只需为目标行临时点开所有折叠工作区
+		// 分组让原版渲染该行；每个分组只点一次，避免下一步轮询把它再次折回去。
+		let groups = [];
+		try { groups = document.querySelectorAll('[data-row-key^="workspace:"][aria-expanded="false"]'); } catch (error) { groups = []; }
+		for (let i = 0; i < groups.length; i++) {
+			const group = groups[i];
+			const key = group.getAttribute('data-row-key') || '';
+			if (key.length === 0 || sidebarSlot.expandedGroups.has(key)) continue;
+			sidebarSlot.expandedGroups.add(key);
+			try { group.click(); } catch (error) { sidebarSlot.expandedGroups.delete(key); }
+		}
+		return { marker: null, error: 'sidebar-slot-row-missing' };
+	}
 	if (rows.length > 1) return { marker: null, error: 'sidebar-slot-row-ambiguous' };
 	let list = [];
 	try { list = rows[0].querySelectorAll('[' + SIDEBAR_SLOT_ATTR + '="' + slotId + '"]'); } catch (error) { list = []; }
@@ -20109,6 +20125,7 @@ function applySidebarSlotMode(ctx) {
 	// 逐会话行槽位：真实 sessionId 与槽位一起读，两者不同源就会拿到别的行的锚点。
 	sidebarSlot.session = readSidebarSlotSession(sidebarSlot.slotId);
 	sidebarSlot.registrations = [];
+	sidebarSlot.expandedGroups = new Set();
 	sidebarSlot.syncInert = null;
 
 	installStyles();
