@@ -203,6 +203,7 @@ export interface CompatVisual {
   /** 节点标签仅用于读屏，视觉提示由占位文字承担。 */
   placeholderOnly?: boolean;
   titleOnly?: boolean;
+  /** 仅 button 可携带 `toolbar`（R190，实际 stock Button 样式），其余 tone 通用。 */
   tone?: string;
   /** 仅 button 可携带：纯图标按钮的受控图标键（仅白名单三值）。 */
   icon?: string;
@@ -215,6 +216,9 @@ export interface CompatVisual {
 const COMPAT_VISUAL_TONES: string[] = [
   'muted', 'secondary', 'badge', 'primary', 'ghost', 'danger', 'filled', 'brand'
 ];
+
+/** 仅 button（allowIcon）可用的 tone；不污染 link/field 等其它节点。 */
+const COMPAT_VISUAL_BUTTON_TONES: string[] = ['toolbar'];
 
 const COMPAT_VISUAL_ICONS: string[] = [
   'close-outline', 'plus-outline', 'search-outline'
@@ -278,7 +282,8 @@ export function compatSanitizeVisual(source: Object, allowIcon: boolean, allowFi
   const placeholderOnly: boolean | undefined = getBoolean(source, 'placeholderOnly');
   if (placeholderOnly !== undefined) { visual.placeholderOnly = placeholderOnly; accepted = true; }
   const tone: string | undefined = getString(source, 'tone');
-  if (tone !== undefined && COMPAT_VISUAL_TONES.indexOf(tone) >= 0) { visual.tone = tone; accepted = true; }
+  if (tone !== undefined && (COMPAT_VISUAL_TONES.indexOf(tone) >= 0 ||
+    (allowIcon && COMPAT_VISUAL_BUTTON_TONES.indexOf(tone) >= 0))) { visual.tone = tone; accepted = true; }
   if (allowIcon) {
     const icon: string | undefined = getString(source, 'icon');
     if (icon !== undefined && COMPAT_VISUAL_ICONS.indexOf(icon) >= 0) { visual.icon = icon; accepted = true; }

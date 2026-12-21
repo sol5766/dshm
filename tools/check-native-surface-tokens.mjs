@@ -146,6 +146,10 @@ const TOKENS = [
     webui: '兼容插件中性控件（neutralTint filled button / select）静止底：rgba(128,132,144,0.12)' },
   { name: 'desktop_plugin_neutral_hover', base: '#38808490', dark: '#38808490',
     webui: '兼容插件中性控件（neutralTint filled button）hover 底：rgba(128,132,144,0.22)' },
+  { name: 'desktop_plugin_toolbar_fill', base: '#80545557', dark: '#80545557',
+    webui: 'WebUI `--dsw-alias-button-tool-bar-fill`：rgba(84,85,87,0.5)（design-platform.css:221/376）' },
+  { name: 'desktop_plugin_toolbar_hover', base: '#99545557', dark: '#99545557',
+    webui: 'WebUI `--dsw-alias-button-tool-bar-hover`：rgba(84,85,87,0.6)（design-platform.css:222/377）' },
   { name: 'desktop_plugin_remove_border', base: '#4DEC1313', dark: '#4DF25A5A',
     webui: '插件管理页移除钮描边：base rgba(236,19,19,0.30) / dark rgba(242,90,90,0.30)（危险色系）' },
   { name: 'desktop_plugin_remove_hover', base: '#14EC1313', dark: '#14F25A5A',
@@ -1823,6 +1827,19 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         /color: header \? \$r\('app\.color\.markdown_table_header_border'\) : \$r\('app\.color\.desktop_hairline_l2'\)/,
         "color: header ? $r('app.color.markdown_table_header_border') : $r('app.color.workspace_border')"),
+    },
+    {
+      name: '58 插件工具栏填充令牌回退透明（WebUI 是 rgba(84,85,87,0.5)）',
+      fileKey: 'baseTokens',
+      mutate: (text) => text.replace(
+        /("name":\s*"desktop_plugin_toolbar_fill",\s*"value":\s*)"#[0-9A-Fa-f]+"/,
+        '$1"#00000000"'),
+    },
+    {
+      name: '59 dark 缺插件工具栏 hover 令牌（WebUI 是 rgba(84,85,87,0.6)）',
+      fileKey: 'darkTokens',
+      mutate: (text) => text.replace(
+        /\s*\{\s*"name":\s*"desktop_plugin_toolbar_hover",\s*"value":\s*"[^"]+"\s*,?\}/, ''),
     },
   ];
 

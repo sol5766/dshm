@@ -864,6 +864,36 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return rounded >= FIELD_WIDTH_MIN && rounded <= FIELD_WIDTH_MAX ? rounded : 0;
 	}
 
+	const TOOLBAR_BUTTON_TOKENS = ['D8qCfW_button', 'D8qCfW_toolbar', 'D8qCfW_md', 'D8qCfW_sm'];
+	const TOOLBAR_BUTTON_FILL = ['rgba(84,85,87,0.5)', 'rgba(84,85,87,0.502)', '#54555780'];
+	const TOOLBAR_BUTTON_HOVER = ['rgba(84,85,87,0.6)', '#54555799'];
+	function isHtmlButton(el) {
+		return el !== null && el !== undefined && tagOf(el) === 'button' &&
+			el.namespaceURI === 'http://www.w3.org/1999/xhtml';
+	}
+	function compactCssValue(raw) {
+		return typeof raw === 'string' ? raw.replace(/\s+/g, '').toLowerCase() : '';
+	}
+	// 仅匹配 stock Button 的 toolbar variant：精确类名对 + 未覆写的主题变量 + stock 背景。
+	function isStockToolbarButton(el, css) {
+		if (!isHtmlButton(el) || css === null || css === undefined || typeof css.getPropertyValue !== 'function') return false;
+		let className = '';
+		try { className = typeof el.className === 'string' ? el.className : (attrOf(el, 'class') || ''); } catch (error) { return false; }
+		const tokens = className.trim().split(/\s+/);
+		if (!tokens.includes('D8qCfW_button') || !tokens.includes('D8qCfW_toolbar')) return false;
+		for (let i = 0; i < tokens.length; i += 1) {
+			if (!TOOLBAR_BUTTON_TOKENS.includes(tokens[i])) return false;
+		}
+		let fill = '', hover = '';
+		try {
+			fill = compactCssValue(css.getPropertyValue('--dsw-alias-button-tool-bar-fill'));
+			hover = compactCssValue(css.getPropertyValue('--dsw-alias-button-tool-bar-hover'));
+		} catch (error) { return false; }
+		if (!TOOLBAR_BUTTON_FILL.includes(fill) || !TOOLBAR_BUTTON_HOVER.includes(hover)) return false;
+		const background = compactCssValue(css.backgroundColor);
+		return TOOLBAR_BUTTON_FILL.includes(background) || TOOLBAR_BUTTON_HOVER.includes(background);
+	}
+
 	function visualLeaf(node, css, el) {
 		const size = visualPx(css.fontSize, 22);
 		if (size < 10) return;
@@ -897,7 +927,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				}
 			}
 			if (kind === 'link' || kind === 'button') {
-				if (fill === 'brand') {
+				if (kind === 'button' && isStockToolbarButton(el, css)) visual.tone = 'toolbar';
+				else if (fill === 'brand') {
 					visual.tone = 'primary';
 					// Preserve contrasting light/dark ink without forwarding raw CSS or an arbitrary color.
 					const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css.color);
@@ -2590,6 +2621,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				records.every(record => record.type === 'attributes' &&
 					NATIVE_ICON_OBSERVED_ATTRIBUTES.includes(record.attributeName) &&
 					!state.observedSprite?.contains(record.target) &&
+					!(record.attributeName === 'class' && isHtmlButton(record.target)) &&
 					tagOf(record.target) !== 'input' &&
 					(tagOf(record.target) !== 'svg' || tagOf(record.target.parentElement) !== 'button'))) return;
 			state.dirty = true;

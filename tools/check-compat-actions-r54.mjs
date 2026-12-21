@@ -1580,6 +1580,41 @@ function testVisualHints(source, protocol) {
   assert.equal(attrs.backgroundColor, 'clear', 'tone change must not revive ghost hover or press');
   assert.equal(attrs.fontColor, idleInk);
 
+  // R190 stock toolbar button: idle/hover fill, label-primary ink, transparent border, disabled 0.4.
+  update('button', { tone: 'toolbar' });
+  view.hoverControl('button', false);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_plugin_toolbar_fill', 'toolbar idle fill');
+  assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'toolbar label-primary ink');
+  assert.equal(attrs.border.color, 'clear', 'toolbar border must be transparent');
+  assert.equal(attrs.opacity, 1, 'editable toolbar opacity');
+  attrs.onHover(true);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_plugin_toolbar_hover', 'toolbar hover fill');
+  assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'toolbar hover ink');
+  assert.equal(attrs.border.color, 'clear', 'toolbar hover border must be transparent');
+  update('button', { tone: 'toolbar' }, ['disabled']);
+  attrs.onHover(true);
+  view.ButtonContent();
+  assert.equal(slot.hoveredControl, '', 'disabled toolbar must ignore hover');
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_plugin_toolbar_fill', 'disabled toolbar keeps idle fill');
+  assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'disabled toolbar keeps label-primary ink');
+  assert.equal(attrs.border.color, 'clear', 'disabled toolbar border must be transparent');
+  assert.equal(attrs.opacity, 0.4, 'toolbar disabled opacity');
+  assert.equal(attrs.enabled, false, 'toolbar disabled must disable');
+  update('button', { tone: 'ghost' });
+  view.hoverControl('button', false);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'clear', 'ghost button idle fill unchanged');
+  assert.equal(attrs.fontColor, idleInk, 'ghost button idle ink unchanged');
+  attrs.onHover(true);
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, 'app.color.desktop_surface_hover', 'ghost hover keeps surface hover');
+  assert.equal(attrs.fontColor, hoverInk, 'ghost hover ink unchanged');
+  attrs.onTouch({ type: 1 });
+  view.ButtonContent();
+  assert.equal(attrs.backgroundColor, activeFill, 'ghost press fill unchanged');
+
   // neutralTint filled button: neutral fill/hover, border stays hairline l3 on hover.
   update('button', { tone: 'filled', neutralTint: true });
   view.hoverControl('button', false);
@@ -2680,6 +2715,13 @@ const SELF_TEST_ARMS = [
   ['disclosure-resource-changed', '[VISUAL]', s => {
     s.view = s.view.replace('app.media.dsh_plugin_disclosure_chevron',
       'app.media.dsh_queue_chevron_down_outline');
+  }],
+  ['toolbar-hover-fill-lost', '[VISUAL]', s => {
+    s.view = s.view.replace("return hover ? $r('app.color.desktop_plugin_toolbar_hover') : $r('app.color.desktop_plugin_toolbar_fill');",
+      "return $r('app.color.desktop_plugin_toolbar_fill');");
+  }],
+  ['toolbar-border-opaque', '[VISUAL]', s => {
+    s.view = s.view.replace("tone === 'badge' || tone === 'toolbar'", "tone === 'badge'");
   }],
   ['disclosure-rotate-lost', '[VISUAL]', s => {
     s.view = s.view.replace('? 180 : 0', '? 0 : 0');

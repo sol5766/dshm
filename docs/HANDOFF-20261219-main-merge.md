@@ -905,3 +905,11 @@
 - 证据见 dist/acceptance/20261221-r189/ 下的 remote-width-baseline.json、remote-original.json、qa-remote-protocol.log 和 qa-field-width.log。
 - ArkTS 三文件零错误。三端调试构建、包内单核心校验和一致。平板覆盖安装后打开 Hooks 并恢复原会话，未改设置。紧凑输入框以原包和 ArkTS 离线回放验收，真机仅做设置冒烟。按要求跳过物理旋转和 PC 发布 Profile。
 - 全量回放 762 项，18 项失败与 R181 基线退出码一致。证据见 compare-r181.json。
+
+## R190 插件工具栏按钮的悬停色（2026-12-21）
+
+- 兼容层识别随包 Button 的 toolbar 变体及其默认配色。原生镜像使用同一色相的常态和悬停填充，透明度分别为 50% 与 60%；禁用时保持常态填充。普通按钮或带自定义悬停变量的按钮沿用既有语义，沉浸材质与动作路由保留。
+- 离线 Chromium 使用随包的 Button 函数、真实 React 和官方样式渲染对照，确认工具栏变体进入对应 tone，普通 ghost 与自定义工具栏按钮维持原分支。证据见 dist/acceptance/20261221-r190/ 下的 qa-toolbar-stock.log、r51-self.log 与 r54.log。
+- 发布样式会把两档半透明色压缩为 `#54555780` 和 `#54555799`。识别器接收这两个精确表示，经未修改的编译版 Button 与主题样式复验仍得到 toolbar tone。证据见 qa-toolbar-compiled.log。
+- ArkTS 两文件零错误，三端调试构建和包结构检查通过。平板覆盖安装后打开 Hooks 并回到原会话，未编辑设置。工具栏色阶以浅色和深色离线回放验收，真机仅做设置冒烟。按要求跳过物理旋转和 PC 发布 Profile。
+- 两项工具栏颜色已登记到原生表面令牌门禁，78 条自检全部通过。最终版全量回放 762 项，18 项失败与 R181 基线退出码一致，见 compare-r181.json。

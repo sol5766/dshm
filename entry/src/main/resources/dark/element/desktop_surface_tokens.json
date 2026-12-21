@@ -19,6 +19,8 @@
     { "name": "desktop_plugin_ink_light", "value": "#FFFFFF" },
     { "name": "desktop_plugin_neutral_fill", "value": "#1F808490" },
     { "name": "desktop_plugin_neutral_hover", "value": "#38808490" },
+    { "name": "desktop_plugin_toolbar_fill", "value": "#80545557" },
+    { "name": "desktop_plugin_toolbar_hover", "value": "#99545557" },
     { "name": "desktop_plugin_ink_dark", "value": "#10131A" },
     { "name": "desktop_surface_label_primary", "value": "#F9FAFB" },
     { "name": "desktop_surface_label_secondary", "value": "#CFD3D6" },
