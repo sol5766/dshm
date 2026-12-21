@@ -401,6 +401,19 @@ function dshmRightSnapshot(sessionId) { return dshmSideSnapshot('right', session
 /** 快照里的 `left`。 */
 function dshmLeftSnapshot(sessionId) { return dshmSideSnapshot('left', sessionId); }
 
+/**
+ * 输入浮层就绪判定：浮层根控件或任一侧槽有实测内容都算就绪。
+ * 侧槽控件有意不混入 `controls`（避免原生误判“浮层插件在场”），但纯侧槽贡献
+ * 没有浮层根控件，必须凭侧槽宽高进入就绪态，否则右/左预留位会被按 0 收回。
+ */
+function dshmOverlayReadiness(controls, right, left) {
+  const sideWidth = side => side !== null && typeof side === 'object'
+    && Number.isFinite(side.width) && side.width > 0;
+  const ready = (Array.isArray(controls) && controls.length > 0)
+    || sideWidth(right) || sideWidth(left);
+  return { ready, error: ready ? '' : 'input-overlay-empty' };
+}
+
 /** 右槽指针按下时刻（仅记录 `isTrusted` 的真实指针）。 */
 const dshmRightPress = { at: 0 };
 
@@ -520,10 +533,15 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
           });
         }
       }
+      const right = dshmRightSnapshot(sessionId);
+      const left = dshmLeftSnapshot(sessionId);
+      const readiness = dshmOverlayReadiness(controls, right, left);
       return {
         sessionId,
-        ready: controls.length > 0,
-        error: controls.length > 0 ? '' : 'input-overlay-empty',
+        // 侧槽与浮层根是两条并行扩展面：纯 conversation.input.right / input.left 贡献
+        // 没有浮层根控件，也必须算就绪，否则原生按 0 收回预留位、侧槽永远隐藏。
+        ready: readiness.ready,
+        error: readiness.error,
         rootRect: { x: rootRect.x, y: rootRect.y, width: rootRect.width, height: rootRect.height },
         controls,
         portals: portals.map(portal => {
@@ -546,8 +564,8 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
             rect: { x: left, y: top, width: right - left, height: bottom - top }
           };
         }),
-        right: dshmRightSnapshot(sessionId),
-        left: dshmLeftSnapshot(sessionId)
+        right,
+        left
       };
     },
     setAnchor(anchor) {
@@ -794,6 +812,7 @@ export function nativePluginInputOverlaySource(source) {
     dshmSideSnapshot.toString(),
     dshmRightSnapshot.toString(),
     dshmLeftSnapshot.toString(),
+    dshmOverlayReadiness.toString(),
     dshmCreateFrameScheduler.toString(),
     dshmNoteRightPointerDown.toString(),
     dshmMakeRightBoundary.toString(),
@@ -887,8 +906,20 @@ function selfTest() {
   assert.match(patched, /'data-dshm-native-input-right': sessionId/);
   assert.match(patched, /'data-dshm-native-input-right-content': sessionId/);
   assert.match(patched, /onPointerDownCapture: dshmNoteRightPointerDown/);
-  assert.match(patched, /right: dshmRightSnapshot\(sessionId\)/);
-  assert.match(patched, /left: dshmLeftSnapshot\(sessionId\)/);
+  assert.match(patched, /const right = dshmRightSnapshot\(sessionId\);/);
+  assert.match(patched, /const left = dshmLeftSnapshot\(sessionId\);/);
+  assert.match(patched, /dshmOverlayReadiness\(controls, right, left\)/);
+  // 纯侧槽贡献（无浮层根控件）也必须 ready：否则原生把侧槽宽度按 0 收回并永久隐藏。
+  assert.deepEqual(dshmOverlayReadiness([], { width: 84, height: 28 }, { width: 0, height: 0 }),
+    { ready: true, error: '' }, 'pure right-slot contribution must be ready');
+  assert.deepEqual(dshmOverlayReadiness([], { width: 0, height: 0 }, { width: 64, height: 28 }),
+    { ready: true, error: '' }, 'pure left-slot contribution must be ready');
+  assert.deepEqual(dshmOverlayReadiness([{ id: 'a' }], { width: 0, height: 0 }, { width: 0, height: 0 }),
+    { ready: true, error: '' }, 'overlay-root control keeps ready');
+  assert.deepEqual(dshmOverlayReadiness([], { width: 0, height: 0 }, { width: 0, height: 0 }),
+    { ready: false, error: 'input-overlay-empty' }, 'no controls and no side content stays not ready');
+  assert.deepEqual(dshmOverlayReadiness([], null, { width: Number.NaN, height: 0 }),
+    { ready: false, error: 'input-overlay-empty' }, 'malformed side size never marks ready');
   // 会话查找：静态 querySelectorAll + 逐节点精确比对属性，旧节点/动态选择器都不允许回归。
   assert.match(patched, /function dshmUniqueSessionNode\(root, attr, sessionId\)/);
   assert.ok(patched.includes("dshmUniqueSessionNode(document, 'data-dshm-native-input-overlay', sessionId)"));
