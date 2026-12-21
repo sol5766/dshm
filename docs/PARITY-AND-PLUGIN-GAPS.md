@@ -57,8 +57,14 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 | 回退 | 当前缺少的前置条件 | 恢复后验收门槛 |
 | --- | --- | --- |
-| `directory.browser.web` | **可用的真实 browse 上下文**：需要已授权并明确声明 browse 能力的 Host / WebUI 上下文。**真实工厂 owner 与回调**：接入持有 `uiWorkspace` 和选中/取消回调的目录发起方，分清首页、已有工作区和导入目标。**独立的交接生命周期**：选取结果回到发起流程，认证、页面退出和 owner 变更时能撤销旧请求。 | 先用真实已授权的目录入口证明工厂被正确调用，再在真机分别验证三种入口的选择、取消和回填；导入应回到导入目标。保留无能力、失效 owner 和未授权状态的回退证据。见 [契约](../tools/lib/webui-slot-contract.json) 与 [交接](HANDOFF-20261219-main-merge.md) R100–R101、R137。 |
-| `app-cast.overlay` | **真实帧源与目标设备**：需要受支持的投屏发送端、接收端和能稳定产生画面的会话。**原生视频层**：接通真实帧或共享纹理，并在工作台中建立视频层与控制栏之间的叠加宿主。**身份、坐标和生命周期**：让 keyed overlay 的 `entryKey` 与当前投屏实例绑定，具备尺寸/命中区域、切窗、断开、重连和卸载证据。 | 先看到原生层连续收到真实帧，再用真实设备验证叠加位置、缩放与输入命中，覆盖切窗、断开/重连、关闭和实例隔离。合成窗口可用于验证拒绝分支与 teardown。见 [契约](../tools/lib/webui-slot-contract.json) 与 [交接](HANDOFF-20261219-main-merge.md) R100、R137。 |
+| `directory.browser.web` | **可用的真实 browse 上下文**：需要已授权并明确声明 browse 能力的 Host / WebUI 上下文。**真实工厂 owner 与回调**：接入持有 `uiWorkspace` 和选中/取消回调的目录发起方，分清首页、已有工作区和导入目标。**独立的交接生命周期**：选取结果回到发起流程，认证、页面退出和 owner 变更时能撤销旧请求。 | 先用真实已授权的目录入口证明工厂被正确调用，再在真机分别验证三种入口的选择、取消和回填；导入应回到导入目标。保留无能力、失效 owner 和未授权状态的回退证据。离线门禁 `check-fallback-slots.mjs` 已覆盖契约身份、目录分发/投影守卫与合成拒绝分支/生命周期（R202）；真机阻塞项见门禁验收清单。见 [契约](../tools/lib/webui-slot-contract.json) 与 [交接](HANDOFF-20261219-main-merge.md) R100–R101、R137、R202。 |
+| `app-cast.overlay` | **真实帧源与目标设备**：需要受支持的投屏发送端、接收端和能稳定产生画面的会话。**原生视频层**：接通真实帧或共享纹理，并在工作台中建立视频层与控制栏之间的叠加宿主。**身份、坐标和生命周期**：让 keyed overlay 的 `entryKey` 与当前投屏实例绑定，具备尺寸/命中区域、切窗、断开、重连和卸载证据。 | 先看到原生层连续收到真实帧，再用真实设备验证叠加位置、缩放与输入命中，覆盖切窗、断开/重连、关闭和实例隔离。合成窗口可用于验证拒绝分支与 teardown。离线门禁 `check-fallback-slots.mjs` 已覆盖契约身份、投屏禁桩（不得预造原生空壳）与合成拒绝分支/生命周期（R202）；真机阻塞项见门禁验收清单。见 [契约](../tools/lib/webui-slot-contract.json) 与 [交接](HANDOFF-20261219-main-merge.md) R100、R137、R202。 |
+
+### 时间线 WebUI 逃生入口（R202）
+
+- 原生时间线详情卡保留一颗切回原版 WebUI 的逃生按钮（`DesktopTimelinePane.ets` 的 `.key('desktopTimelineOpenWeb')`），点击经面板 `onWeb` 回调接到工作台既有壳切换 `this.openWeb(false)`；未注册独立桥方法、cordis 路由或插件动作。
+- 上游语义核对：上游 WebUI 时间线/报告面板（`dsh-client-ui-trajectory`）没有"切回原版壳"的入口，该按钮是原生侧额外保留项。本轮**不移除、不对齐上游**：移除会少一条排障通道，需产品拍板并在真机复核；在此之前按有意保留的边界登记，门禁 `check-timeline-web-entry.mjs` 锁定唯一入口、路由接线与无桥动作，防止漂移或被当成已对齐。
+- 边界：本门禁不判断按钮 UX 去留；合成/离线核对不替代真机复核。证据口径：上游对照基于仓内 rc.5 解包核心布局，契约基准核心为 rc.4+dshm.41，版本差异已记录。
 
 ## 一、原生界面与 WebUI
 
@@ -79,11 +85,11 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 | 输入草稿、输入法及发送 | 待验 | 中文组字、长按键、焦点切换、空态、历史回填、选择、任务进行中、不同确认级别、实际发送/取消/重试/工具选项。右坞二次输入与主输入并行。 | [交接](HANDOFF-20261219-main-merge.md) R147–R160、R171–R174。已覆盖空态与部分键盘回焦，真实 IME、两会话与更多 Host 写回需要隔离场景验收。 |
 | 模型、权限、预设和设置下拉 | 待验 | 真实长列表、搜索、多个供应商、失效和忙态、危险权限确认、子层定位及回焦；设置各域日期、数字、选择与禁用同行对照。 | [交接](HANDOFF-20261219-main-merge.md) R147、R191。R191 对模型/预设/权限外框作了对应修改，平板权限菜单只验证开合，未选择权限。 |
 | 附件、文件与预览 | 待验 | 拖入、粘贴、@ 文件、上传失败/重试、图片/Office/PDF/Markdown 页内状态、复制/下载、长行/宽字符、滚动条及缩放后的截图。 | [工作台对照](native-workbench.md) 的 File Mention、[右坞历史对照](parity-dock-20261209.md) 与 [交接](HANDOFF-20261219-main-merge.md) R176–R185。源码字号、行距、查找和全选已分别做过验证，仍缺各种文件样本的整屏与端到端交互。 |
-| 浏览目录与工作区选取 | 回退 | 普通系统选择器或原生远程 RPC 与原版 `directory.browser.web` 的调用者和呈现路径不同。导入目标、首页选取和远端现有工作区三种语义需各自确认。 | [槽位契约](../tools/lib/webui-slot-contract.json) 中 `directory.browser.web`、[交接](HANDOFF-20261219-main-merge.md) R138–R139、R158。见插件缺口表。 |
+| 浏览目录与工作区选取 | 回退 | 普通系统选择器或原生远程 RPC 与原版 `directory.browser.web` 的调用者和呈现路径不同。导入目标、首页选取和远端现有工作区三种语义需各自确认。R202 离线门禁 `check-fallback-slots.mjs` 已锁目录分发/投影守卫与合成生命周期，真机 browse 授权上下文与三入口回填仍阻塞。 | [槽位契约](../tools/lib/webui-slot-contract.json) 中 `directory.browser.web`、[交接](HANDOFF-20261219-main-merge.md) R138–R139、R158、R202。见插件缺口表。 |
 | 右坞、文件页签和会话内嵌 | 待验 | 空坞/常驻/浮窗/双栏/全屏、标签激活与关闭、宽度联动及第三方输入控制，缺不同窗口宽度和多会话的完整覆盖。 | [交接](HANDOFF-20261219-main-merge.md) R171–R174 修过真实双栏并量过样本；该样本不能替代真实第三方切换、长视图和重新挂载。R191 已对齐文件和坞页签菜单外框。 |
 | 右坞独立插件提交 | 已完成（离线实现；真机待贡献正例） | R197 已加隔离回放、畸形暂存拒发与一次性令牌/迟到回执同判据；R201 扩展 `submitInputRightAction(snapshot, text, payloadJson?)`，支持预览附件（receiptId/name/bytes/mediaType）与引用（start/end/kind/label），表面层校验长度/条数/字段，右坞按冻结快照合并发送、去重、成功只清本坞本次草稿与已发附件、失败保留，主栏与其他会话隔离。旧两参调用兼容。真机两会话/实体键盘/中文 IME/回执撤销仍需兼容插件正例。 | [右坞会话面板](../entry/src/main/ets/desktop/DesktopDockChatPane.ets) 的提交守卫与 [交接](HANDOFF-20261219-main-merge.md) R171、R197、R201。测试时须区分插件提交与普通原生发送。 |
 | 终端、浏览器、轨迹与变更面板 | 待验 | 终端各设备后端、键鼠/拖选与字体，浏览器导航/返回/分栏、轨迹层与变更图、详情展开和性能，在窗口切换与重启下需核对。 | [右坞历史对照](parity-dock-20261209.md) 与 [交接](HANDOFF-20261219-main-merge.md)。功能层历史正例按版本保留，旧项不自动等同当前版逐屏覆盖。 |
-| 时间线入口 | 实差 | 原生时间线保留额外的 WebUI 动作入口。 | [原生时间线](../entry/src/main/ets/desktop/DesktopTimelinePane.ets) 的 `desktopTimelineOpenWeb` 与 [右坞历史对照](parity-dock-20261209.md)。 |
+| 时间线入口 | 实差（R202 已登记边界，保留待产品确认） | 原生时间线保留额外的 WebUI 动作入口：`.key('desktopTimelineOpenWeb')` 经 `onWeb` → `openWeb(false)` 切回原版壳，无独立桥方法/插件动作；上游 WebUI 时间线面板无此入口，本轮不移除、不对齐上游，删除需产品拍板并真机复核。门禁 `check-timeline-web-entry.mjs` 锁定唯一入口与路由。 | [原生时间线](../entry/src/main/ets/desktop/DesktopTimelinePane.ets) 的 `desktopTimelineOpenWeb`、[右坞历史对照](parity-dock-20261209.md) 与 [交接](HANDOFF-20261219-main-merge.md) R202。 |
 | 浏览器权限与设备分档 | 平台边界 | 原生内置浏览器维持现有的沙箱和网页权限策略。普通平板、手机、2in1 分别按各自产品归属验收。 | [浏览器边界记录](parity-dock-20261209.md)、[原生浏览器](../entry/src/main/ets/desktop/DesktopBrowserPane.ets)。产物声明分别为 `tablet`、`phone` 和 `2in1`，见 [交接](HANDOFF-20261219-main-merge.md) R74 及后续设备矩阵。 |
 | 插件市场、管理、详情和添加菜单 | 已完成（R196 离线实现；真机冒烟通过，贡献正例待补） | 添加菜单原生宽度与原版收缩公式对齐；R196 接入限高、贡献列表内部滚动、焦点跟随与第三方关闭请求/回焦（离线回放 10/10、4 变异自检通过）。平板冒烟覆盖冷启、插件页、添加菜单开合、点空白关闭、安装对话框与探针安装/启停/卸载；探针客户端日志确认注册成功但菜单未显示其行，贡献项关闭回焦与长列表滚动/焦点跟随仍缺真机正例。市场加载/空态、失败/安装/更新/启停/卸载、配置嵌入的完整视觉与 Host 结果未逐一复验。 | [插件槽承载](../entry/src/main/ets/desktop/DesktopPluginAddMenu.ets)、[交接](HANDOFF-20261219-main-merge.md) R192–R194、R196。添加菜单的原生 Popup 与 stock Menu 是两个所有者；见下一节的关闭请求。 |
 | 设置域和系统弹层 | 待验 | 通用、模型、预设、快捷键、核心、同步、设备、插件库存和 native-interface 等状态；布局和焦点、无效输入、保存/取消、系统子菜单和空态需逐域、逐屏验收。 | [槽位运行时验收](slot-runtime-acceptance.md)、[交接](HANDOFF-20261219-main-merge.md) R180–R183。Hooks 冒烟只覆盖设置入口与正常返回。 |

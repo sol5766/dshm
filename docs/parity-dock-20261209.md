@@ -20,7 +20,7 @@
 | 10 | 查看器切换只有两态 | **已对齐** | Markdown、HTML 和 HTM 使用查看器菜单。按钮显示当前模式，菜单列出渲染与源码，对应 WebUI 的查看器选单。MatePad Edge 已用合成 HTML 验证源码与预览往返。 |
 | 11 | 时间线缺「定时报告已关闭」提示 | **已对齐** | `DesktopTimelinePane.ets:68` `reportsEnabled`，`:1487` 关闭时渲染提示 |
 | 12 | 文件页搜索栏常驻 | **已对齐** | `DesktopFilesPane.ets:172` `searchBarOpen`、`:411` 切换、`:1881` 按状态渲染 |
-| 13 | 时间线多一个 WebUI 逃生按钮 | **仍多（保留）** | `DesktopTimelinePane.ets:1471` `desktopTimelineOpenWeb`，点击切到 WebUI。`docs/native-workbench.md` 的有意边界没有列时间线，所以既不能算已对齐，也不能算已声明；删掉会少一条排障通道，等产品确认 |
+| 13 | 时间线多一个 WebUI 逃生按钮 | **仍多（保留，R202 已登记边界）** | `DesktopTimelinePane.ets` `.key('desktopTimelineOpenWeb')`，点击经 `onWeb` → 工作台 `openWeb(false)` 切到 WebUI，无独立桥方法/插件动作。上游 WebUI 时间线面板无此入口；本轮不移除、不对齐上游，删除需产品拍板并真机复核。门禁 `check-timeline-web-entry.mjs` 锁定唯一入口、路由接线与文档登记；R202 记录见 `PARITY-AND-PLUGIN-GAPS.md`「时间线 WebUI 逃生入口」。 |
 | 14 | 文件树空态/截断文案漂移 | **已对齐** | `desktop_files_empty` = 「空目录」、`desktop_files_list_truncated` = 「条目太多，只显示了一部分。」、`desktop_files_empty_hidden` = 「隐藏项未显示」，与 `sidebar-files/locales.ts:28-30` 逐字一致 |
 
 ## 本轮的代码改动

@@ -453,6 +453,26 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/qa-slot-runtime.mjs --self-test
 
+      # 2026-12-21（R202）：两条明确原版回退槽的前置条件、拒绝分支与生命周期离线验收。
+      # 不装载前端、不跑 ArkWeb、不连宿主；真机前置（browse 授权上下文 / 三入口 owner 回填 /
+      # 投屏真实帧源与视频层）在门禁验收清单里单列阻塞项，不由合成模型判绿。
+      - name: 门禁 · check-fallback-slots（directory.browser.web / app-cast.overlay：契约身份 / 分发守卫 / 投屏禁桩 / 合成生命周期）
+        if: ${{ !cancelled() }}
+        run: node tools/check-fallback-slots.mjs
+
+      - name: 自检 · check-fallback-slots（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-fallback-slots.mjs --self-test
+
+      # 2026-12-21（R202）：原生时间线额外 WebUI 逃生入口的唯一登记与路由锁定；UX 去留待产品拍板。
+      - name: 门禁 · check-timeline-web-entry（时间线 WebUI 逃生入口唯一登记 / onWeb 路由 / 无独立桥动作）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-web-entry.mjs
+
+      - name: 自检 · check-timeline-web-entry（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-web-entry.mjs --self-test
+
       # 2026-12-14：槽位接线的**真实源码装载验收**（qa-slot-dom-integration）。上面那条是静态文本扫描 +
       # 合成槽位服务，证明不了"宿主真的会按 mode 去读真实槽位台账"；这条把仓内真实
       # hostcore/plugins/dshm-native-plugin-surface/lib/client.js 原样丢进 node:vm 执行（不复制、
