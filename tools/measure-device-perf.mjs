@@ -162,11 +162,15 @@ function readProc(pid, opts) {
   return { pid, rssKb, utime, stime, at: Date.now() };
 }
 
-function cpuPercent(prev, curr, intervalMs) {
+function cpuPercent(prev, curr, fallbackIntervalMs) {
   if (prev === null || curr.utime === null || curr.stime === null) return null;
   const ticksPerSec = 100; // 常见 OH/Linux 内核 HZ
   const elapsedTicks = (curr.utime + curr.stime) - (prev.utime + prev.stime);
-  const seconds = Math.max(intervalMs / 1000, 1e-3);
+  // 采样间隔不能固定用 spin 的 intervalMs：hdc 读取和滚动注入本身可能阻塞数秒，
+  // 必须用两次 /proc 读取的实际时间差，否则滑动阶段 CPU 会被放大数倍。
+  const observedMs = Number.isFinite(prev.at) && Number.isFinite(curr.at) && curr.at > prev.at
+    ? curr.at - prev.at : fallbackIntervalMs;
+  const seconds = Math.max(observedMs / 1000, 1e-3);
   return Math.round((elapsedTicks / ticksPerSec / seconds) * 1000) / 10;
 }
 
@@ -617,6 +621,13 @@ function runSelfTest() {
     readyAllowed(strictVerdict, true) === false);
   check('selftest/nonstrict-invalid-relaxed: 非严格模式基线无效从宽命中',
     readyAllowed(strictVerdict, false) === true);
+
+  // 9. CPU 百分比必须按实际采样时间差：4 秒内 100 ticks = 25%，不能被 intervalMs=250 放大成 400%。
+  const cpuPrev = { utime: 1000, stime: 400, at: 10000 };
+  const cpuCurr = { utime: 1060, stime: 440, at: 14000 };
+  check('selftest/cpu-actual-elapsed: CPU 按实际耗时归一化', cpuPercent(cpuPrev, cpuCurr, 250) === 25);
+  check('selftest/cpu-short-elapsed: 500ms 内 50 ticks = 100%', cpuPercent(
+    { utime: 10, stime: 0, at: 1000 }, { utime: 40, stime: 20, at: 1500 }, 500) === 100);
 
   if (failures.length > 0) {
     console.error(`自检失败：${failures.length} 项未通过：`);
