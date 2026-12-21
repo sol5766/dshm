@@ -1,0 +1,46 @@
+<!doctype html>
+<!--
+  离线 fixture：右键上下文菜单（g4-context-menu）。
+  DOM 锚定随包核心树 dsh-client-ui-primitives/src/client/Menu.module.css；
+  样式由 capture-offline.mjs 从核心树注入。本文件只放静态结构与合成样本，
+  不发起任何网络请求。含：分组标题、普通项、选中标记项、分隔线、危险项、禁用项。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      /* 离线 fixture 复位锚点定位：真实菜单锚定由真机复核，基线只测卡片内部度量。 */
+      .stage { padding: 24px; }
+      .stage .list { position: static; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="surface list" data-context-menu data-key="context-menu">
+        <div class="label" role="presentation">会话操作</div>
+        <button type="button" role="menuitem" class="item" data-key="cm-copy">
+          <span class="itemIcon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 009.5 2H3.5A1.5 1.5 0 002 3.5v6A1.5 1.5 0 003.5 11H5" /></svg>
+          </span>
+          <span class="itemLabel">复制内容</span>
+          <span class="shortcut"><span class="shortcutKeys">⌘C</span></span>
+        </button>
+        <button type="button" role="menuitem" class="item selected" aria-selected="true" data-key="cm-check">
+          <span class="check" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="itemLabel">已选中项</span>
+        </button>
+        <div class="separator" role="separator"></div>
+        <button type="button" role="menuitem" class="item danger" data-key="cm-delete">
+          <span class="itemIcon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4h10M6.5 4V3h3v1M5 4l.7 8.5h4.6L11 4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="itemLabel">删除会话</span>
+        </button>
+        <button type="button" role="menuitem" class="item" disabled aria-disabled="true" data-key="cm-disabled">
+          <span class="itemLabel">暂不可用项</span>
+        </button>
+      </div>
+    </main>
+  </body>
+</html>
