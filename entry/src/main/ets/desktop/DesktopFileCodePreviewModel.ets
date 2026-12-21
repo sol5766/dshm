@@ -87,13 +87,36 @@ export interface DesktopFileCodeFindResult {
 }
 
 const CODE_FIND_LIMIT: number = 1000;
+export const DESKTOP_SOURCE_FIND_SELECTION_LIMIT: number = 100000;
 const CODE_FIND_ESCAPE: RegExp = new RegExp('[.*+?^\\x24{}()|\\[\\]\\\\]', 'g');
 const CODE_FIND_IDENTIFIER: string = '\\p{L}\\p{N}\\p{M}\\p{Pc}$';
 
 export function desktopFileCodeFind(source: string, query: string, matchCase: boolean, wholeWord: boolean): DesktopFileCodeFindResult {
+  const found: DesktopFileCodeSelectionResult = codeFindLiteralMatches(source, query, matchCase, wholeWord,
+    CODE_FIND_LIMIT, false);
+  const result: DesktopFileCodeFindResult = { matches: found.matches, truncated: found.truncated };
+  return result;
+}
+
+const CODE_FIND_WORD: RegExp = new RegExp('[' + CODE_FIND_IDENTIFIER + ']', 'u');
+
+export interface DesktopFileCodeRegexResult extends DesktopFileCodeFindResult {
+  invalid: boolean;
+}
+
+export interface DesktopFileCodeSelectionResult extends DesktopFileCodeRegexResult {
+  text: string;
+}
+
+function codeFindLiteralMatches(source: string, query: string, matchCase: boolean,
+  wholeWord: boolean, limit: number, collectText: boolean): DesktopFileCodeSelectionResult {
   const matches: DesktopFileCodeMatch[] = [];
+  const parts: string[] = [];
   if (!query || !source) {
-    return { matches: matches, truncated: false };
+    const emptyResult: DesktopFileCodeSelectionResult = {
+      matches: matches, truncated: false, invalid: false, text: ''
+    };
+    return emptyResult;
   }
   const code = desktopFileCodeSource(source);
   const escaped = query.replace(CODE_FIND_ESCAPE, '\\$&');
@@ -109,8 +132,11 @@ export function desktopFileCodeFind(source: string, query: string, matchCase: bo
     pattern.lastIndex = 0;
     let match: RegExpExecArray | null = pattern.exec(line);
     while (match !== null) {
-      if (matches.length >= CODE_FIND_LIMIT) {
-        const truncatedResult: DesktopFileCodeFindResult = { matches: matches, truncated: true };
+      if (matches.length >= limit) {
+        const truncatedResult: DesktopFileCodeSelectionResult = {
+          matches: matches, truncated: true, invalid: false,
+          text: collectText ? parts.join('\n') : ''
+        };
         return truncatedResult;
       }
       const item: DesktopFileCodeMatch = {
@@ -119,17 +145,17 @@ export function desktopFileCodeFind(source: string, query: string, matchCase: bo
         end: match.index + match[0].length
       };
       matches.push(item);
+      if (collectText) {
+        parts.push(line.slice(item.start, item.end));
+      }
       match = pattern.exec(line);
     }
   }
-  const result: DesktopFileCodeFindResult = { matches: matches, truncated: false };
+  const result: DesktopFileCodeSelectionResult = {
+    matches: matches, truncated: false, invalid: false,
+    text: collectText ? parts.join('\n') : ''
+  };
   return result;
-}
-
-const CODE_FIND_WORD: RegExp = new RegExp('[' + CODE_FIND_IDENTIFIER + ']', 'u');
-
-export interface DesktopFileCodeRegexResult extends DesktopFileCodeFindResult {
-  invalid: boolean;
 }
 
 function codeFindLineStarts(code: string): number[] {
@@ -176,23 +202,30 @@ function codeFindIdentifierBefore(code: string, offset: number): boolean {
   return codeFindIdentifierAt(code, offset - width);
 }
 
-export function desktopFileCodeRegexFind(source: string, query: string, matchCase: boolean,
-  wholeWord: boolean): DesktopFileCodeRegexResult {
+function codeFindRegexMatches(source: string, query: string, matchCase: boolean,
+  wholeWord: boolean, limit: number, collectText: boolean): DesktopFileCodeSelectionResult {
   const matches: DesktopFileCodeMatch[] = [];
+  const parts: string[] = [];
   if (!query) {
-    const emptyQuery: DesktopFileCodeRegexResult = { matches: matches, truncated: false, invalid: false };
+    const emptyQuery: DesktopFileCodeSelectionResult = {
+      matches: matches, truncated: false, invalid: false, text: ''
+    };
     return emptyQuery;
   }
   let pattern: RegExp;
   try {
     pattern = new RegExp(query, matchCase ? 'gmu' : 'gimu');
   } catch (_) {
-    const invalidResult: DesktopFileCodeRegexResult = { matches: matches, truncated: false, invalid: true };
+    const invalidResult: DesktopFileCodeSelectionResult = {
+      matches: matches, truncated: false, invalid: true, text: ''
+    };
     return invalidResult;
   }
   const code: string = desktopFileCodeSource(source.replace(/\r\n/g, '\n'));
   if (!code) {
-    const emptySource: DesktopFileCodeRegexResult = { matches: matches, truncated: false, invalid: false };
+    const emptySource: DesktopFileCodeSelectionResult = {
+      matches: matches, truncated: false, invalid: false, text: ''
+    };
     return emptySource;
   }
   const starts: number[] = codeFindLineStarts(code);
@@ -200,13 +233,22 @@ export function desktopFileCodeRegexFind(source: string, query: string, matchCas
   while (match !== null) {
     const start: number = match.index;
     const end: number = start + match[0].length;
-    if (end === start) { pattern.lastIndex = codeFindAdvance(code, start); }
+    if (end === start) {
+      pattern.lastIndex = codeFindAdvance(code, start);
+      if (collectText) {
+        match = pattern.exec(code);
+        continue;
+      }
+    }
     if (wholeWord && (codeFindIdentifierBefore(code, start) || codeFindIdentifierAt(code, end))) {
       match = pattern.exec(code);
       continue;
     }
-    if (matches.length >= CODE_FIND_LIMIT) {
-      const limitResult: DesktopFileCodeRegexResult = { matches: matches, truncated: true, invalid: false };
+    if (matches.length >= limit) {
+      const limitResult: DesktopFileCodeSelectionResult = {
+        matches: matches, truncated: true, invalid: false,
+        text: collectText ? parts.join('\n') : ''
+      };
       return limitResult;
     }
     const row: number = codeFindRowAt(starts, start);
@@ -227,8 +269,33 @@ export function desktopFileCodeRegexFind(source: string, query: string, matchCas
       };
       matches.push(multiLine);
     }
+    // CodeMirror slices its normalized document and joins ranges with the document line break.
+    if (collectText) { parts.push(code.slice(start, end)); }
     match = pattern.exec(code);
   }
-  const result: DesktopFileCodeRegexResult = { matches: matches, truncated: false, invalid: false };
+  const result: DesktopFileCodeSelectionResult = {
+    matches: matches, truncated: false, invalid: false,
+    text: collectText ? parts.join('\n') : ''
+  };
   return result;
+}
+
+export function desktopFileCodeRegexFind(source: string, query: string, matchCase: boolean,
+  wholeWord: boolean): DesktopFileCodeRegexResult {
+  const found: DesktopFileCodeSelectionResult = codeFindRegexMatches(source, query, matchCase, wholeWord,
+    CODE_FIND_LIMIT, false);
+  const result: DesktopFileCodeRegexResult = {
+    matches: found.matches, truncated: found.truncated, invalid: found.invalid
+  };
+  return result;
+}
+
+export function desktopFileCodeSelectMatches(source: string, query: string, matchCase: boolean,
+  wholeWord: boolean, regexp: boolean): DesktopFileCodeSelectionResult {
+  if (regexp) {
+    return codeFindRegexMatches(source, query, matchCase, wholeWord,
+      DESKTOP_SOURCE_FIND_SELECTION_LIMIT, true);
+  }
+  return codeFindLiteralMatches(source, query, matchCase, wholeWord,
+    DESKTOP_SOURCE_FIND_SELECTION_LIMIT, true);
 }

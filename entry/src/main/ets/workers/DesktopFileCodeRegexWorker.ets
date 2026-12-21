@@ -1,5 +1,8 @@
 import { MessageEvents, ThreadWorkerGlobalScope, worker } from '@kit.ArkTS';
-import { DesktopFileCodeMatch, desktopFileCodeRegexFind } from '../desktop/DesktopFileCodePreviewModel';
+import { getBoolean, getField, getNumber, getString } from 'connection';
+import { desktopFileCodeRegexFind, desktopFileCodeSelectMatches } from '../desktop/DesktopFileCodePreviewModel';
+import { DesktopFileCodeMatch } from '../desktop/DesktopFileCodePreviewModel';
+import { encodeDesktopFileCodeSelectReply } from '../desktop/DesktopFileCodeSelectionWire';
 
 interface DesktopFileCodeRegexRequest {
   requestId: number;
@@ -7,6 +10,8 @@ interface DesktopFileCodeRegexRequest {
   query: string;
   matchCase: boolean;
   wholeWord: boolean;
+  regexp: boolean;
+  selectAll: boolean;
 }
 
 interface DesktopFileCodeRegexStarted {
@@ -25,23 +30,54 @@ const parentPort: ThreadWorkerGlobalScope = worker.workerPort;
 let used: boolean = false;
 
 function decodeRegexRequest(value: Object): DesktopFileCodeRegexRequest | undefined {
+  if (value instanceof ArrayBuffer) { return undefined; }
+  const requestId = getNumber(value, 'requestId');
+  const source = getString(value, 'source');
+  const query = getString(value, 'query');
+  const matchCase = getBoolean(value, 'matchCase');
+  const wholeWord = getBoolean(value, 'wholeWord');
+  if (requestId === undefined || !Number.isSafeInteger(requestId) || requestId < 1 ||
+    source === undefined || query === undefined ||
+    matchCase === undefined || wholeWord === undefined) {
+    return undefined;
+  }
+  let selectAll: boolean = false;
+  if (getField(value, 'mode') !== undefined) {
+    const mode = getString(value, 'mode');
+    if (mode === undefined || mode !== 'selectAll') { return undefined; }
+    selectAll = true;
+  }
+  const regexp = getBoolean(value, 'regexp');
+  if (selectAll) {
+    if (regexp === undefined) { return undefined; }
+  } else if (getField(value, 'regexp') !== undefined) {
+    return undefined;
+  }
+  const request: DesktopFileCodeRegexRequest = {
+    requestId: requestId,
+    source: source,
+    query: query,
+    matchCase: matchCase,
+    wholeWord: wholeWord,
+    regexp: selectAll && regexp === true,
+    selectAll: selectAll
+  };
+  return request;
+}
+
+function buildSelectReply(request: DesktopFileCodeRegexRequest): ArrayBuffer | undefined {
   try {
-    const raw = value as DesktopFileCodeRegexRequest;
-    if (typeof raw.requestId !== 'number' || !Number.isSafeInteger(raw.requestId) ||
-      typeof raw.source !== 'string' || typeof raw.query !== 'string' ||
-      typeof raw.matchCase !== 'boolean' || typeof raw.wholeWord !== 'boolean') {
+    const result = desktopFileCodeSelectMatches(request.source, request.query,
+      request.matchCase, request.wholeWord, request.regexp);
+    return encodeDesktopFileCodeSelectReply(request.requestId, result.invalid === true, result.truncated === true,
+      result.matches, typeof result.text === 'string' ? result.text : '');
+  } catch (_) {
+    const emptyMatches: DesktopFileCodeMatch[] = [];
+    try {
+      return encodeDesktopFileCodeSelectReply(request.requestId, true, false, emptyMatches, '');
+    } catch (_) {
       return undefined;
     }
-    const request: DesktopFileCodeRegexRequest = {
-      requestId: raw.requestId,
-      source: raw.source,
-      query: raw.query,
-      matchCase: raw.matchCase,
-      wholeWord: raw.wholeWord
-    };
-    return request;
-  } catch (_) {
-    return undefined;
   }
 }
 
@@ -62,6 +98,15 @@ parentPort.onmessage = (event: MessageEvents): void => {
     parentPort.postMessage(started);
   } catch (_) {
     closeRegexWorker();
+    return;
+  }
+  if (request.selectAll) {
+    const buffer: ArrayBuffer | undefined = buildSelectReply(request);
+    if (buffer === undefined) { closeRegexWorker(); return; }
+    try {
+      const transfer: ArrayBuffer[] = [buffer];
+      parentPort.postMessage(buffer, transfer);
+    } catch (_) { closeRegexWorker(); }
     return;
   }
   let reply: DesktopFileCodeRegexReply;

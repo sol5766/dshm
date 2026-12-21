@@ -16,6 +16,7 @@ const CODE_LINE: number = 20;
 const FIND_PANEL_WIDTH: number = 400;
 const FIND_FOCUS_RETRY_MS: number = 35;
 const FIND_REGEX_DEBOUNCE_MS: number = 150;
+const SELECT_ALL_LIMIT: number = 100000;
 let desktopFileCodePreviewSerial: number = 0;
 
 interface DesktopFileCodeRow {
@@ -33,6 +34,7 @@ interface DesktopFileCodeSegment {
   text: string;
   token?: DesktopMarkdownCodeToken;
   match: number;
+  selected: boolean;
 }
 
 class DesktopFileCodeData implements IDataSource {
@@ -120,6 +122,11 @@ export struct DesktopFileCodePreview {
   @State private findTruncated: boolean = false;
   @State private findHover: string = '';
   @State private findButtonHovered: boolean = false;
+  @State private selectionActive: boolean = false;
+  @State private selectionCount: number = 0;
+  @State private selectionLimited: boolean = false;
+  @State private selectionCopyState: string = 'idle';
+  @State private selectionTick: number = 0;
   @State private viewWidth: number = 0;
   @State private codeWidth: number = 0;
   @State private numberWidth: number = 22;
@@ -149,6 +156,17 @@ export struct DesktopFileCodePreview {
   private findSearchSerial: number = 0;
   private findInputTimer: number = -1;
   private readonly regexSearch: DesktopFileCodeRegexSearch = new DesktopFileCodeRegexSearch();
+  private readonly selectionSearch: DesktopFileCodeRegexSearch = new DesktopFileCodeRegexSearch();
+  private selectionMatches: DesktopFileCodeMatch[] = [];
+  private selectionText: string = '';
+  private selectionSerial: number = 0;
+  private selectionPending: boolean = false;
+  private selectionCopyTimer: number = -1;
+  private selectionCacheRevision: number = -1;
+  private selectionRowCache: Map<number, DesktopFileCodeMatch[]> = new Map<number, DesktopFileCodeMatch[]>();
+  private sourceFocused: boolean = false;
+  private selectAllFocused: boolean = false;
+  private selectionCopyPending: boolean = false;
   private findScrollTimer: number = -1;
   private findOwnerKey: string = '';
   private lastFocusKey: string = '';
@@ -165,6 +183,8 @@ export struct DesktopFileCodePreview {
     this.mounted = false;
     this.generation++;
     this.findRevision++;
+    this.clearSelection();
+    this.sourceFocused = false;
     this.invalidateFindSearch();
     this.findRegexState = 'idle';
     clearTimeout(this.findScrollTimer);
@@ -228,6 +248,8 @@ export struct DesktopFileCodePreview {
   private resetFindForOwner(): void {
     this.findRevision++;
     this.invalidateFindSearch();
+    this.clearSelection();
+    this.sourceFocused = false;
     this.findRegexState = 'idle';
     clearTimeout(this.findScrollTimer);
     this.findScrollTimer = -1;
@@ -245,6 +267,7 @@ export struct DesktopFileCodePreview {
   private refresh(): void {
     if (!this.mounted) { return; }
     this.syncFindOwner();
+    this.clearSelection();
     const generation = ++this.generation;
     this.highlighter?.reset();
     clearTimeout(this.copyTimer);
@@ -253,6 +276,7 @@ export struct DesktopFileCodePreview {
     if (!this.shown) {
       if (this.findOpen) { this.closeFind(false); }
       this.invalidateFindSearch();
+      this.sourceFocused = false;
       this.findRegexState = 'idle';
       this.copyHovered = false;
       this.findButtonHovered = false;
@@ -330,6 +354,8 @@ export struct DesktopFileCodePreview {
   private findPrevId(): string { return this.focusBase + '-find-prev'; }
   private findNextId(): string { return this.focusBase + '-find-next'; }
   private findCloseId(): string { return this.focusBase + '-find-close'; }
+  private findSelectAllId(): string { return this.focusBase + '-find-select-all'; }
+  private sourceFocusId(): string { return this.focusBase + '-source'; }
   private copyButtonId(): string { return this.focusBase + '-copy'; }
 
   private focusFindLater(id: string, revision: number, owner: string, wantOpen: boolean): void {
@@ -383,6 +409,8 @@ export struct DesktopFileCodePreview {
     if (!this.findOpen) { return; }
     const owner = this.ownerKey;
     const revision = ++this.findRevision;
+    this.clearSelection();
+    this.sourceFocused = false;
     this.invalidateFindSearch();
     this.findRegexState = 'idle';
     clearTimeout(this.findScrollTimer);
@@ -401,6 +429,7 @@ export struct DesktopFileCodePreview {
   }
 
   private changeFindQuery(value: string, preview?: PreviewText): void {
+    this.clearSelection();
     this.findComposing = (preview?.value.length ?? 0) > 0;
     this.findQuery = value;
     if (!this.findOpen) { return; }
@@ -420,16 +449,19 @@ export struct DesktopFileCodePreview {
   }
 
   private toggleFindRegexp(): void {
+    this.clearSelection();
     this.findRegexp = !this.findRegexp;
     this.recomputeFind(false, true);
   }
 
   private toggleFindMatchCase(): void {
+    this.clearSelection();
     this.findMatchCase = !this.findMatchCase;
     this.recomputeFind(false, true);
   }
 
   private toggleFindWholeWord(): void {
+    this.clearSelection();
     this.findWholeWord = !this.findWholeWord;
     this.recomputeFind(false, true);
   }
@@ -480,6 +512,7 @@ export struct DesktopFileCodePreview {
   }
 
   private stepFind(delta: number): void {
+    this.clearSelection();
     if (!this.findOpen || this.findMatches.length === 0) { return; }
     const count = this.findMatches.length;
     let next = (this.findIndex + delta) % count;
@@ -733,6 +766,201 @@ export struct DesktopFileCodePreview {
     this.findRowRanges = nextRows;
   }
 
+  private clearSelection(): void {
+    this.selectionSerial++;
+    this.selectionSearch.cancel();
+    clearTimeout(this.selectionCopyTimer);
+    this.selectionCopyTimer = -1;
+    const hadWork: boolean = this.selectionActive || this.selectionPending || this.selectionCount > 0 ||
+      this.selectionLimited || this.selectionCopyState !== 'idle';
+    this.selectionPending = false;
+    this.selectionMatches = [];
+    this.selectionText = '';
+    this.selectionCopyPending = false;
+    this.selectionRowCache.clear();
+    this.selectionCacheRevision = -1;
+    if (hadWork) {
+      this.selectionActive = false;
+      this.selectionCount = 0;
+      this.selectionLimited = false;
+      this.selectionCopyState = 'idle';
+      this.selectionTick = this.selectionTick + 1;
+    }
+  }
+
+  private selectAllMatches(): void {
+    if (!this.mounted || !this.shown || !this.findOpen || this.findComposing) { return; }
+    const query = this.findQuery;
+    if (query.length === 0) { return; }
+    this.clearSelection();
+    const serial = this.selectionSerial;
+    const owner = this.ownerKey;
+    const generation = this.generation;
+    const source = this.source;
+    const matchCase = this.findMatchCase;
+    const wholeWord = this.findWholeWord;
+    const regexp = this.findRegexp;
+    this.selectionPending = true;
+    try {
+      this.selectionSearch.selectAll(source, query, matchCase, wholeWord, regexp,
+        (outcome): void => {
+          this.finishSelectAll(outcome.status, outcome.matches, outcome.truncated, outcome.text,
+            serial, owner, generation, query, matchCase, wholeWord, regexp);
+        });
+    } catch (_) {
+      if (this.selectionSerial === serial) { this.selectionPending = false; }
+    }
+  }
+
+  private isCurrentSelectAll(serial: number, owner: string, generation: number, query: string,
+    matchCase: boolean, wholeWord: boolean, regexp: boolean): boolean {
+    return this.mounted && this.shown && this.findOpen && !this.findComposing &&
+      this.selectionSerial === serial && this.ownerKey === owner && this.generation === generation &&
+      this.findQuery === query && this.findMatchCase === matchCase && this.findWholeWord === wholeWord &&
+      this.findRegexp === regexp;
+  }
+
+  private finishSelectAll(status: string, matches: DesktopFileCodeMatch[], truncated: boolean, text: string,
+    serial: number, owner: string, generation: number, query: string, matchCase: boolean,
+    wholeWord: boolean, regexp: boolean): void {
+    if (!this.isCurrentSelectAll(serial, owner, generation, query, matchCase, wholeWord, regexp)) { return; }
+    this.selectionPending = false;
+    if (status !== 'ok' || text.length === 0 || matches.length === 0) { return; }
+    const valid: DesktopFileCodeMatch[] = [];
+    for (const match of matches) {
+      const endRow = match.endRow ?? match.row;
+      if (endRow === match.row && match.end <= match.start) { continue; }
+      if (valid.length >= SELECT_ALL_LIMIT) { break; }
+      valid.push(match);
+    }
+    if (valid.length === 0) { return; }
+    this.selectionMatches = valid;
+    this.selectionText = text;
+    this.selectionCount = valid.length;
+    this.selectionLimited = truncated || matches.length > SELECT_ALL_LIMIT;
+    this.selectionCopyState = 'idle';
+    this.selectionActive = true;
+    this.selectionRowCache.clear();
+    this.selectionCacheRevision = -1;
+    this.selectionTick = this.selectionTick + 1;
+    this.focusSelectionLater(serial, owner, generation);
+  }
+
+  private focusSelectionLater(serial: number, owner: string, generation: number): void {
+    const focus = (retry: boolean): void => {
+      if (!this.mounted || !this.shown || !this.selectionActive || this.selectionSerial !== serial ||
+        this.ownerKey !== owner || this.generation !== generation) { return; }
+      try {
+        this.getUIContext().getFocusController().requestFocus(this.findSelectAllId());
+      } catch (_) {
+        if (retry) { setTimeout((): void => { focus(false); }, FIND_FOCUS_RETRY_MS); }
+      }
+    };
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => { focus(true); }));
+  }
+
+  private handleSourceTouch(event: TouchEvent): void {
+    if (event.type !== TouchType.Down) { return; }
+    if (this.selectionActive || this.selectionPending || this.selectionCopyState !== 'idle') {
+      this.clearSelection();
+    }
+  }
+
+  private sourceKey(event: KeyEvent): boolean {
+    if ((!this.sourceFocused && !this.selectAllFocused) || !this.selectionActive || this.selectionText.length === 0 ||
+      this.selectionCount === 0) { return false; }
+    if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_C) { return false; }
+    const ctrl = event.getModifierKeyState?.(['Ctrl']) === true;
+    const meta = event.metaKey === 1;
+    if ((!ctrl && !meta) || event.getModifierKeyState?.(['Alt']) === true ||
+      event.getModifierKeyState?.(['Shift']) === true) { return false; }
+    event.stopPropagation();
+    this.copySelectedMatches();
+    return true;
+  }
+
+  private async copySelectedMatches(): Promise<void> {
+    if (!this.mounted || !this.shown || !this.selectionActive || this.selectionCopyPending ||
+      (!this.sourceFocused && !this.selectAllFocused)) { return; }
+    const text = this.selectionText;
+    if (text.length === 0) { return; }
+    const serial = this.selectionSerial;
+    const owner = this.ownerKey;
+    const generation = this.generation;
+    this.selectionCopyPending = true;
+    let copied: boolean = false;
+    try { copied = await copyText(text); } catch (_) { copied = false; }
+    if (this.selectionSerial === serial) { this.selectionCopyPending = false; }
+    if (!this.mounted || !this.shown || !this.selectionActive || this.selectionSerial !== serial ||
+      this.ownerKey !== owner || this.generation !== generation) { return; }
+    clearTimeout(this.selectionCopyTimer);
+    this.selectionCopyState = copied ? 'copied' : 'failed';
+    this.announceSelectionCopy(copied);
+    this.selectionCopyTimer = setTimeout((): void => {
+      this.selectionCopyTimer = -1;
+      if (this.mounted && this.selectionSerial === serial) { this.selectionCopyState = 'idle'; }
+    }, 1000);
+  }
+
+  private announceSelectionCopy(copied: boolean): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textResourceAnnouncedForAccessibility = copied ?
+        $r('app.string.desktop_source_find_selection_copied') :
+        $r('app.string.desktop_source_find_selection_copy_failed');
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private selectionRangesForRow(row: number): DesktopFileCodeMatch[] {
+    const revision = this.selectionTick;
+    const ranges: DesktopFileCodeMatch[] = [];
+    if (!this.selectionActive || this.selectionMatches.length === 0) { return ranges; }
+    if (this.selectionCacheRevision !== revision) {
+      this.selectionRowCache.clear();
+      this.selectionCacheRevision = revision;
+    }
+    const cached = this.selectionRowCache.get(row);
+    if (cached !== undefined) { return cached; }
+    const matches = this.selectionMatches;
+    let low = 0;
+    let high = matches.length - 1;
+    let first = matches.length;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const match = matches[mid];
+      const endRow = match.endRow ?? match.row;
+      if (endRow >= row) {
+        first = mid;
+        high = mid - 1;
+      } else {
+        low = mid + 1;
+      }
+    }
+    const lineLength = this.rowLength(row);
+    for (let index = first; index < matches.length; index++) {
+      const match = matches[index];
+      if (match.row > row) { break; }
+      const endRow = match.endRow ?? match.row;
+      if (endRow < row) { continue; }
+      let start = 0;
+      let end = lineLength;
+      if (match.row === row) { start = match.start; }
+      if (endRow === row) { end = match.end; }
+      start = Math.max(0, Math.min(start, lineLength));
+      end = Math.max(start, Math.min(end, lineLength));
+      if (end > start) {
+        const part: DesktopFileCodeMatch = { row: row, start: start, end: end };
+        ranges.push(part);
+      }
+    }
+    this.selectionRowCache.set(row, ranges);
+    return ranges;
+  }
+
   private findStatus(): ResourceStr {
     if (this.findQuery.length === 0) { return ''; }
     if (this.findRegexp) {
@@ -747,7 +975,7 @@ export struct DesktopFileCodePreview {
   }
 
   private segmentColor(segment: DesktopFileCodeSegment): ResourceColor {
-    if (segment.match === 2) { return HarmonyColor.ON_BRAND_TEXT; }
+    if (!segment.selected && segment.match === 2) { return HarmonyColor.ON_BRAND_TEXT; }
     if (segment.token !== undefined) { return this.tokenColor(segment.token); }
     return $r('sys.color.font_primary');
   }
@@ -761,6 +989,9 @@ export struct DesktopFileCodePreview {
   }
 
   private segmentBackground(segment: DesktopFileCodeSegment): TextBackgroundStyle {
+    if (segment.selected) {
+      return { color: $r('app.color.desktop_trajectory_selection'), radius: 2 };
+    }
     if (segment.match === 2) {
       return { color: $r('app.color.desktop_state_business_primary'), radius: 2 };
     }
@@ -771,78 +1002,98 @@ export struct DesktopFileCodePreview {
   }
 
   private lineSegments(line: DesktopFileCodeRow): DesktopFileCodeSegment[] {
+    const selectedRanges = this.selectionRangesForRow(line.number - this.firstLine);
     const tokens = line.tokens;
     if (tokens !== undefined && tokens.length > 0 && line.text.length > 0) {
       let total = 0;
       for (const token of tokens) { total += token.text.length; }
       if (total === line.text.length) {
-        return this.tokenSegments(tokens, line.findRanges, line.findActiveStart, line.findActiveEnd);
+        return this.tokenSegments(tokens, line.findRanges, line.findActiveStart, line.findActiveEnd,
+          selectedRanges);
       }
     }
     const text = line.text.length > 0 ? line.text : ' ';
-    return this.plainSegments(text, line.findRanges, line.findActiveStart, line.findActiveEnd);
+    return this.plainSegments(text, line.findRanges, line.findActiveStart, line.findActiveEnd, selectedRanges);
   }
 
   private plainSegments(text: string, ranges: DesktopFileCodeMatch[], activeStart: number,
-    activeEnd: number): DesktopFileCodeSegment[] {
+    activeEnd: number, selectedRanges: DesktopFileCodeMatch[]): DesktopFileCodeSegment[] {
     const segments: DesktopFileCodeSegment[] = [];
     let cursor = 0;
     let rangeIndex = 0;
+    let selectedIndex = 0;
     while (cursor < text.length) {
       while (rangeIndex < ranges.length && ranges[rangeIndex].end <= cursor) { rangeIndex++; }
-      const range: DesktopFileCodeMatch | undefined = rangeIndex < ranges.length ? ranges[rangeIndex] : undefined;
-      if (range !== undefined && range.start <= cursor && cursor < range.end) {
-        const end = Math.min(text.length, range.end);
-        const kind = range.start === activeStart && range.end === activeEnd ? 2 : 1;
-        if (end <= cursor) { break; }
-        segments.push({ key: 'p' + cursor + ':' + kind, text: text.slice(cursor, end), match: kind });
-        cursor = end;
-      } else {
-        let stop = text.length;
-        if (range !== undefined && range.start > cursor) { stop = Math.min(stop, range.start); }
-        if (stop <= cursor) { break; }
-        segments.push({ key: 'p' + cursor + ':0', text: text.slice(cursor, stop), match: 0 });
-        cursor = stop;
+      while (selectedIndex < selectedRanges.length && selectedRanges[selectedIndex].end <= cursor) {
+        selectedIndex++;
       }
+      const range: DesktopFileCodeMatch | undefined = rangeIndex < ranges.length ? ranges[rangeIndex] : undefined;
+      const selectedRange: DesktopFileCodeMatch | undefined = selectedIndex < selectedRanges.length ?
+        selectedRanges[selectedIndex] : undefined;
+      const inRange: boolean = range !== undefined && range.start <= cursor && cursor < range.end;
+      const inSelected: boolean = selectedRange !== undefined && selectedRange.start <= cursor &&
+        cursor < selectedRange.end;
+      let stop = text.length;
+      if (range !== undefined && range.start > cursor) { stop = Math.min(stop, range.start); }
+      if (selectedRange !== undefined && selectedRange.start > cursor) {
+        stop = Math.min(stop, selectedRange.start);
+      }
+      if (inRange && range !== undefined) { stop = Math.min(stop, range.end); }
+      if (inSelected && selectedRange !== undefined) { stop = Math.min(stop, selectedRange.end); }
+      if (stop <= cursor) { break; }
+      const kind = inRange && range !== undefined ?
+        (range.start === activeStart && range.end === activeEnd ? 2 : 1) : 0;
+      const suffix = inSelected ? 's' : '';
+      segments.push({ key: 'p' + cursor + ':' + kind + suffix, text: text.slice(cursor, stop),
+        match: kind, selected: inSelected });
+      cursor = stop;
     }
     if (segments.length === 0) {
-      segments.push({ key: 'p0:0', text: text.length > 0 ? text : ' ', match: 0 });
+      segments.push({ key: 'p0:0', text: text.length > 0 ? text : ' ', match: 0, selected: false });
     }
     return segments;
   }
 
   private tokenSegments(tokens: DesktopMarkdownCodeToken[], ranges: DesktopFileCodeMatch[],
-    activeStart: number, activeEnd: number): DesktopFileCodeSegment[] {
+    activeStart: number, activeEnd: number, selectedRanges: DesktopFileCodeMatch[]): DesktopFileCodeSegment[] {
     const segments: DesktopFileCodeSegment[] = [];
     let cursor = 0;
     let rangeIndex = 0;
+    let selectedIndex = 0;
     for (const token of tokens) {
       const tokenText = token.text;
       let local = 0;
       while (local < tokenText.length) {
         while (rangeIndex < ranges.length && ranges[rangeIndex].end <= cursor) { rangeIndex++; }
-        const range: DesktopFileCodeMatch | undefined = rangeIndex < ranges.length ? ranges[rangeIndex] : undefined;
-        if (range !== undefined && range.start <= cursor && cursor < range.end) {
-          const take = Math.min(tokenText.length - local, range.end - cursor);
-          if (take <= 0) { break; }
-          const kind = range.start === activeStart && range.end === activeEnd ? 2 : 1;
-          segments.push({ key: 't' + cursor + ':' + kind, text: tokenText.slice(local, local + take),
-            token: token, match: kind });
-          cursor += take;
-          local += take;
-        } else {
-          let advance = tokenText.length - local;
-          if (range !== undefined && range.start > cursor) { advance = Math.min(advance, range.start - cursor); }
-          if (advance <= 0) { break; }
-          segments.push({ key: 't' + cursor + ':0', text: tokenText.slice(local, local + advance),
-            token: token, match: 0 });
-          cursor += advance;
-          local += advance;
+        while (selectedIndex < selectedRanges.length && selectedRanges[selectedIndex].end <= cursor) {
+          selectedIndex++;
         }
+        const range: DesktopFileCodeMatch | undefined = rangeIndex < ranges.length ? ranges[rangeIndex] : undefined;
+        const selectedRange: DesktopFileCodeMatch | undefined = selectedIndex < selectedRanges.length ?
+          selectedRanges[selectedIndex] : undefined;
+        const inRange: boolean = range !== undefined && range.start <= cursor && cursor < range.end;
+        const inSelected: boolean = selectedRange !== undefined && selectedRange.start <= cursor &&
+          cursor < selectedRange.end;
+        let stop = cursor + (tokenText.length - local);
+        if (range !== undefined && range.start > cursor) { stop = Math.min(stop, range.start); }
+        if (selectedRange !== undefined && selectedRange.start > cursor) {
+          stop = Math.min(stop, selectedRange.start);
+        }
+        if (inRange && range !== undefined) { stop = Math.min(stop, range.end); }
+        if (inSelected && selectedRange !== undefined) { stop = Math.min(stop, selectedRange.end); }
+        const take = stop - cursor;
+        if (take <= 0) { break; }
+        const kind = inRange && range !== undefined ?
+          (range.start === activeStart && range.end === activeEnd ? 2 : 1) : 0;
+        const suffix = inSelected ? 's' : '';
+        segments.push({ key: 't' + cursor + ':' + kind + suffix,
+          text: tokenText.slice(local, local + take), token: token, match: kind, selected: inSelected });
+        cursor += take;
+        local += take;
       }
     }
     if (segments.length === 0) {
-      segments.push({ key: 't0:0', text: ' ', match: 0 });
+      segments.push({ key: 't0:0', text: ' ', match: 0, selected: false });
     }
     return segments;
   }
@@ -937,16 +1188,23 @@ export struct DesktopFileCodePreview {
                   .fontWeight(this.segmentFontWeight(segment))
                   .textBackgroundStyle(this.segmentBackground(segment))
               }, (segment: DesktopFileCodeSegment, index: number): string =>
-                String(index) + ':' + segment.match + ':' + segment.text)
+                String(index) + ':' + segment.match + ':' + (segment.selected ? '1' : '0') + ':' + segment.text)
             }.key('desktopFileCodeLine-' + line.number).layoutWeight(1).fontSize(CODE_SIZE).fontFamily(this.codeFamily)
               .lineHeight(CODE_LINE).fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
               .wordBreak(this.wrap ? WordBreak.BREAK_ALL : WordBreak.NORMAL)
+              .onTouch((event: TouchEvent): void => { this.handleSourceTouch(event); })
           }.width('100%').padding({ left: 16, right: 16 }).alignItems(VerticalAlign.Top)
             .backgroundColor(line.number === this.markedLine && this.markHighlight ?
               $r('app.color.workspace_selection') : Color.Transparent)
+            .onTouch((event: TouchEvent): void => { this.handleSourceTouch(event); })
         }
       }, (line: DesktopFileCodeRow): string => line.key)
-    }.width(width).height('100%').padding({ top: 12, bottom: 12 }).scrollBar(BarState.Auto)
+    }.key('desktopFileCodeSource').id(this.sourceFocusId()).width(width).height('100%')
+    .padding({ top: 12, bottom: 12 }).scrollBar(BarState.Auto)
+    .focusable(true).focusOnTouch(false)
+    .onFocus((): void => { this.sourceFocused = true; })
+    .onBlur((): void => { this.sourceFocused = false; })
+    .onKeyEvent((event: KeyEvent): boolean => this.sourceKey(event))
     .fadingEdge(true)
     .onReachEnd((): void => { this.onReachEnd(); })
   }
@@ -970,6 +1228,7 @@ export struct DesktopFileCodePreview {
           .onChange((value: string, preview?: PreviewText): void => {
             this.changeFindQuery(value, preview);
           })
+          .onFocus((): void => { this.sourceFocused = false; this.selectAllFocused = false; })
           .onKeyPreIme((event: KeyEvent): boolean => this.findInputKey(event))
           .enterKeyType(EnterKeyType.Search)
           .onSubmit((_key: EnterKeyType, event: SubmitEvent): void => {
@@ -1022,6 +1281,24 @@ export struct DesktopFileCodePreview {
           .onHover((hovered: boolean): void => { this.findHover = hovered ? 'word' : ''; })
           .hoverEffect(HoverEffect.None)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Text($r('app.string.desktop_source_find_select_all'))
+            .fontSize(Fs.MICRO)
+            .fontColor(this.selectionActive || this.findHover === 'select' ?
+              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+        }.key('desktopFileCodeFindSelectAll').id(this.findSelectAllId()).height(24).flexShrink(0)
+          .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .accessibilityText($r('app.string.desktop_source_find_select_all'))
+          .accessibilitySelected(this.selectionActive)
+          .backgroundColor(this.selectionActive ? $r('app.color.desktop_trajectory_selection') :
+            (this.findHover === 'select' ? $r('app.color.desktop_surface_hover') : Color.Transparent))
+          .onFocus((): void => { this.selectAllFocused = true; })
+          .onBlur((): void => { this.selectAllFocused = false; })
+          .onKeyPreIme((event: KeyEvent): boolean => this.sourceKey(event))
+          .onClick((): void => { this.selectAllMatches(); })
+          .onHover((hovered: boolean): void => { this.findHover = hovered ? 'select' : ''; })
+          .hoverEffect(HoverEffect.None)
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_queue_chevron_up_outline'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
             .colorFilter(this.findHover === 'prev' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
@@ -1064,6 +1341,30 @@ export struct DesktopFileCodePreview {
           if (this.findTruncated || this.hasMore) {
             Text(this.findLimitNotice()).key('desktopFileCodeFindNotice').fontSize(Fs.MICRO)
               .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
+          }
+        }.width('100%')
+      }
+      if (this.selectionActive || this.selectionCopyState !== 'idle') {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          if (this.selectionActive) {
+            Text($r('app.string.desktop_source_find_selected_count', this.selectionCount))
+              .key('desktopFileCodeSelectionCount').fontSize(Fs.MICRO)
+              .fontColor($r('sys.color.font_secondary'))
+          }
+          if (this.selectionLimited) {
+            Text($r('app.string.desktop_source_find_selection_limited'))
+              .key('desktopFileCodeSelectionLimited').fontSize(Fs.MICRO)
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          if (this.selectionCopyState === 'copied') {
+            Text($r('app.string.desktop_source_find_selection_copied'))
+              .key('desktopFileCodeSelectionCopied').fontSize(Fs.MICRO)
+              .fontColor($r('sys.color.font_secondary'))
+          } else if (this.selectionCopyState === 'failed') {
+            Text($r('app.string.desktop_source_find_selection_copy_failed'))
+              .key('desktopFileCodeSelectionCopyFailed').fontSize(Fs.MICRO)
+              .fontColor($r('sys.color.font_secondary'))
           }
         }.width('100%')
       }

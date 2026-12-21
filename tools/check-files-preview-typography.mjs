@@ -94,15 +94,17 @@ function judgeCodeFindModel(modelSource, problems) {
   }
   let find;
   let regexFind;
+  let selectFind;
   let js = '';
   try {
     const cleaned = modelSource.replace(/^export\s+/gm, '');
     js = stripTypeScriptTypes(cleaned, { mode: 'strip' });
     const api = runInNewContext(
-      js + '\n;({ desktopFileCodeFind: typeof desktopFileCodeFind === "function" ? desktopFileCodeFind : undefined, desktopFileCodeRegexFind: typeof desktopFileCodeRegexFind === "function" ? desktopFileCodeRegexFind : undefined })',
+      js + '\n;({ desktopFileCodeFind: typeof desktopFileCodeFind === "function" ? desktopFileCodeFind : undefined, desktopFileCodeRegexFind: typeof desktopFileCodeRegexFind === "function" ? desktopFileCodeRegexFind : undefined, desktopFileCodeSelectMatches: typeof desktopFileCodeSelectMatches === "function" ? desktopFileCodeSelectMatches : undefined })',
       {}, { timeout: 1000 });
     find = api?.desktopFileCodeFind;
     regexFind = api?.desktopFileCodeRegexFind;
+    selectFind = api?.desktopFileCodeSelectMatches;
   } catch (err) {
     problems.push(`✗ desktopFileCodeFind 模型 VM 执行失败：${err.message}`);
     return;
@@ -112,6 +114,9 @@ function judgeCodeFindModel(modelSource, problems) {
   }
   if (typeof regexFind !== 'function') {
     problems.push('✗ DesktopFileCodePreviewModel 未导出 desktopFileCodeRegexFind');
+  }
+  if (typeof selectFind !== 'function') {
+    problems.push('✗ DesktopFileCodePreviewModel 未导出 desktopFileCodeSelectMatches');
   }
   if (typeof find === 'function') {
     const check = (name, source, query, matchCase, wholeWord, want, truncated) => {
@@ -219,6 +224,84 @@ function judgeCodeFindModel(modelSource, problems) {
         problems.push(`✗ desktopFileCodeRegexFind 截断上限 ${count} 处 期望 ${expectedLen} 条/truncated=${expectedTruncated}，实际 ${actual?.matches?.length}/truncated=${actual?.truncated}`);
       }
     }
+  }
+  if (typeof selectFind === 'function') {
+    const callSelect = (source, query, matchCase, wholeWord, regexp) => runInNewContext(
+      js + '\n;desktopFileCodeSelectMatches(__args[0], __args[1], __args[2], __args[3], __args[4])',
+      { __args: [source, query, matchCase, wholeWord, regexp] },
+      { timeout: 3000 });
+    const checkSelect = (name, source, query, matchCase, wholeWord, regexp, wantMatches,
+      wantText, wantTruncated = false, wantInvalid = false) => {
+      let actual;
+      try {
+        actual = callSelect(source, query, matchCase, wholeWord, regexp);
+      } catch (err) {
+        problems.push(`✗ desktopFileCodeSelectMatches ${name} 抛错：${err.message}`);
+        return;
+      }
+      const got = actual && Array.isArray(actual.matches)
+        ? actual.matches.map((m) => [m.row, m.start, m.end, m.endRow ?? m.row])
+        : null;
+      const text = actual && typeof actual.text === 'string' ? actual.text : null;
+      if (!actual || JSON.stringify(got) !== JSON.stringify(wantMatches) || text !== wantText ||
+        actual.truncated !== wantTruncated || actual.invalid !== wantInvalid) {
+        problems.push(`✗ desktopFileCodeSelectMatches ${name} 期望 matches=${JSON.stringify(wantMatches)} truncated=${wantTruncated} invalid=${wantInvalid} text=${JSON.stringify(wantText)}，实际 matches=${JSON.stringify(got)} truncated=${actual ? actual.truncated : 'n/a'} invalid=${actual ? actual.invalid : 'n/a'} text=${JSON.stringify(text)}`);
+      }
+    };
+    const checkSelectLimit = (name, count, wantCount, wantTruncated, regexp) => {
+      const source = 'x '.repeat(count);
+      let actual;
+      try {
+        actual = callSelect(source, 'x', true, false, regexp);
+      } catch (err) {
+        problems.push(`✗ desktopFileCodeSelectMatches ${name} 抛错：${err.message}`);
+        return;
+      }
+      const matches = actual && Array.isArray(actual.matches) ? actual.matches : null;
+      const text = actual && typeof actual.text === 'string' ? actual.text : null;
+      const wantText = 'x\n'.repeat(wantCount - 1) + 'x';
+      const first = matches && matches.length > 0 ? matches[0] : null;
+      const last = matches && matches.length === wantCount ? matches[wantCount - 1] : null;
+      const lastStart = (wantCount - 1) * 2;
+      const edgesOk = first !== null && first.row === 0 && first.start === 0 && first.end === 1 &&
+        last !== null && last.row === 0 && last.start === lastStart && last.end === lastStart + 1;
+      if (!actual || actual.truncated !== wantTruncated || actual.invalid !== false || !matches ||
+        matches.length !== wantCount || !edgesOk || text !== wantText) {
+        problems.push(`✗ desktopFileCodeSelectMatches ${name} 期望 ${wantCount} 条/truncated=${wantTruncated}/textLen=${wantText.length}，实际 ${matches ? matches.length : 'n/a'} 条/truncated=${actual ? actual.truncated : 'n/a'}/invalid=${actual ? actual.invalid : 'n/a'}/textLen=${text === null ? 'n/a' : text.length}`);
+      }
+    };
+    checkSelect('字面多处按序换行分隔', 'foo bar foo\nx foo', 'foo', true, false, false,
+      [[0, 0, 3, 0], [0, 8, 11, 0], [1, 2, 5, 1]], 'foo\nfoo\nfoo');
+    checkSelect('字面大小写敏感', 'Foo foo FOO', 'foo', true, false, false,
+      [[0, 4, 7, 0]], 'foo');
+    checkSelect('字面忽略大小写', 'Foo foo FOO', 'foo', false, false, false,
+      [[0, 0, 3, 0], [0, 4, 7, 0], [0, 8, 11, 0]], 'Foo\nfoo\nFOO');
+    checkSelect('字面整词', 'foo foobar barfoo _foo foo_ foo', 'foo', true, true, false,
+      [[0, 0, 3, 0], [0, 28, 31, 0]], 'foo\nfoo');
+    checkSelect('字面 Unicode 整词', '猫 黑猫 猫粮 猫。', '猫', true, true, false,
+      [[0, 0, 1, 0], [0, 8, 9, 0]], '猫\n猫');
+    checkSelect('字面 UTF-16 偏移', '😀foo😀foo', 'foo', true, false, false,
+      [[0, 2, 5, 0], [0, 7, 10, 0]], 'foo\nfoo');
+    checkSelect('正则基本', 'foo123 bar456\nbaz789', '(foo|bar)\\d+', true, false, true,
+      [[0, 0, 6, 0], [0, 7, 13, 0]], 'foo123\nbar456');
+    checkSelect('正则忽略大小写', 'Foo foo FOO', 'fo+', false, false, true,
+      [[0, 0, 3, 0], [0, 4, 7, 0], [0, 8, 11, 0]], 'Foo\nfoo\nFOO');
+    checkSelect('正则整词', '猫 黑猫 猫粮 猫。', '猫', true, true, true,
+      [[0, 0, 1, 0], [0, 8, 9, 0]], '猫\n猫');
+    checkSelect('正则跨行与多处换行分隔', 'ab\ncd ef', 'ab\\ncd|ef', true, false, true,
+      [[0, 0, 2, 1], [1, 3, 5, 1]], 'ab\ncd\nef');
+    checkSelect('正则零宽不选', 'foo foo', '(?=foo)', true, false, true,
+      [], '');
+    checkSelect('空 query 字面', 'foo\nbar', '', true, false, false, [], '');
+    checkSelect('空 query 正则', 'foo\nbar', '', true, false, true, [], '');
+    checkSelect('空 source', '', 'foo', true, false, false, [], '');
+    checkSelect('无命中', 'foo\nbar', 'zzz', true, false, false, [], '');
+    checkSelect('非法正则无剪贴板文本', 'abc', '(', true, false, true,
+      [], '', false, true);
+    checkSelectLimit('超过 1000 仍全选（字面）', 1001, 1001, false, false);
+    checkSelectLimit('超过 1000 仍全选（正则）', 1001, 1001, false, true);
+    checkSelectLimit('100000 处不截断', 100000, 100000, false, false);
+    checkSelectLimit('100001 处截断到 100000', 100001, 100000, true, false);
   }
 }
 
@@ -414,6 +497,9 @@ export function judge(sources) {
   expect(problems, 'DesktopFileCodePreview wrapped find options', findPanel,
     /Flex\(\{ wrap: FlexWrap\.Wrap[\s\S]*?desktopFileCodeFindRegexp[\s\S]*?\.flexShrink\(0\)/,
     '文件查找选项须在窄坞换行并保留正则按钮宽度');
+  expect(problems, 'DesktopFileCodePreview selection copy key', findPanel,
+    /desktopFileCodeFindSelectAll[\s\S]*?\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.sourceKey\(event\)\)/,
+    '全选键盘入口须在输入法之前分派显式复制，查找输入框保留自身按键');
   expect(problems, 'DesktopFileCodePreview hover reset', fileCode,
     /if \(!this\.shown\) \{[\s\S]*?this\.copyHovered = false;\s*this\.findButtonHovered = false;\s*return;\s*\}/,
     '隐藏预览时应复位 copyHovered（避免再显示时残留 hover 底）');
@@ -564,6 +650,9 @@ export function selfTest(sources) {
     ['desktopFileCodeFind 特殊符号未转义', () => mutate(sources, 'fileCodePreviewModel',
       "const escaped = query.replace(CODE_FIND_ESCAPE, '\\\\$&');",
       'const escaped = query;')],
+    ['选中全部按钮丢失复制快捷键', () => mutate(sources, 'fileCodePreview',
+      '.onKeyPreIme((event: KeyEvent): boolean => this.sourceKey(event))',
+      '.onKeyPreIme((_event: KeyEvent): boolean => false)')],
     ['文件查找选项在窄坞被压缩', () => mutate(sources, 'fileCodePreview',
       'Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,',
       'Flex({ wrap: FlexWrap.NoWrap, alignItems: ItemAlign.Center,')],
