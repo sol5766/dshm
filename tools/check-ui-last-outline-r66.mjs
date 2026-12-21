@@ -185,7 +185,12 @@ export function judge(data) {
   '选择框描边须为 0.5 desktop_hairline_l4');
   need('MIRROR', count(inputs, '.border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor() })') === 2,
   '文本输入框与多行框描边须分别走 fieldBorderColor（l4 / 无效错误色 / 聚焦业务色）');
-  need('MIRROR', count(buttons, 'app.color.desktop_hairline_l3') === 3, '镜像普通按钮和两个回退按钮应使用 l3');
+  const buttonBorder = sliceBetween(mirror, 'private buttonBorderColor()', ['private rowPadding()']);
+  need('MIRROR', buttonBorder.includes("if (tone === 'outline')") &&
+    buttonBorder.includes("return $r('app.color.desktop_hairline_l3');"),
+  '镜像 outline 按钮描边须走 desktop_hairline_l3（R198）');
+  need('MIRROR', count(buttons, 'app.color.desktop_hairline_l3') === 4,
+    '镜像普通按钮、两个回退按钮与 outline 按钮应使用 l3');
   return fails;
 }
 
@@ -195,6 +200,13 @@ function selfTest(data) {
       name: '镜像普通按钮误换 l4',
       expect: /\[MIRROR\]/,
       mutate: (d) => ({ mirror: d.mirror.replace('desktop_hairline_l3', 'desktop_hairline_l4') }),
+    },
+    {
+      name: '镜像 outline 按钮描边丢失',
+      expect: /\[MIRROR\]/,
+      mutate: (d) => ({ mirror: replaceInside(d.mirror, 'private buttonBorderColor()', 'private rowPadding()',
+        "if (tone === 'outline') {\n      return $r('app.color.desktop_hairline_l3');\n    }",
+        "if (tone === 'outline') {\n      return Color.Transparent;\n    }", 'outline border') }),
     },
     {
       name: '镜像输入框回退旧描边',
