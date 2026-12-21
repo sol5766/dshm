@@ -1041,3 +1041,23 @@
 - 探针增强点：可捕获并展示历史快照（`serial/sessionId/draftRev/长度`）、选中旧快照在当前会话重放、两会话标识显示、可选延迟提交（捕获后延时再提交，配合切会话验证撤销）、清空记录与载荷模式切换；面板自查口 `__DSHM_R205_R201_PROBE__`。
 - 设备安装路径、逐项操作矩阵、每条预期 hilog token（`capture ok` / `capture refused: <代号>` / `submit accepted` / `submit refused`）、探针回执字段、截图证据与清理步骤见包内 `README.md`；场景预期与证据字段见 `evidence-expected.json`。
 - 离线门禁复跑：`check-dock-plugin-submit` 主跑、`check-bridge-methodlist --self-test`（19 变异全红）、`check-native-plugin-surface --self-test` 均通过；真机正例（隔离、IME 组字、实体键、过期快照、载荷成功回执）待设备采集。
+
+## R205 真机验收续做：P1.1 内联闭环修复与正例、P3 剖面、P1.2 初判（2026-12-21）
+
+- 主工作树：`D:\Temp\dshm-native-web-menus`，分支 `codex/arkts-ui`，基线 `d1a28ceb`。本轮新增提交并已推 `gh443` / `fork`：
+  - `4562137c`：P1.1 内联贡献行点选经 `onOpenPluginCommandMenu(..., action)` 传 `rowId` 到 `DesktopWorkspace`，新增 `pluginCommandInlineAction`，command-menu 浮层挂载时同时带 `commandMenuRowsReport` 与 `inlineMenuAction`，复用既有 `inlineMenuActionChanged → choose/select` 通道；`DesktopNativePluginSurface` 在首份 ready 快照落定后补发一次 `inlineMenuActionChanged()`（避免 Watch 早于 READY）；移除 pane 里被 `closePalette()` 过早清空的 `commandContributionAction`；门禁 C9 增补 2 条自检变异体（共 15 条全红）。
+  - `eb386c80`：P3 `tools/measure-device-perf.mjs` 的 CPU 百分比改为按两次 `/proc` 实际采样时间差 `curr.at-prev.at` 归一，不再使用固定 `intervalMs`；自检新增 2 条断言通过。
+- **真机正例（平板 `7ZU0226403000317`，QA 包 `com.dshm.dshmstartupqa`，新 HSP/HAP 覆盖安装重启）**：先复现并定位 P1.1 首次实现的两个真实缺陷——①点选贡献行时 `commandContributionAction` 刚赋值就被 `closePalette()` 清空；②`PluginShellOverlay` 的 command-menu 模式未接 `pluginCommandInlineAction` 且新挂载浮层在就绪前触发 Watch 会丢失动作。修复后重打 `devecocli build --product tablet` 退出 0（日志 `dist/acceptance/20261221-r202-device/r205-build-tablet-fix.log`），用探针 `@local/r205-plusmenu-probe` 实测：
+  - 加号菜单布局文本顺序：`添加：文件/目标/计划/反馈` → `指令：压缩/权限/模型/下载日志(export)` → 贡献 `探针命令甲 r205-alpha`、`探针选项乙 r205-pick` → `原版插件命令`；截图 `r205-plusmenu-open.png`。
+  - 点 `探针选项乙`：弹出原版 popupSelect 选项 `探针选项甲/第一项`、`探针选项乙/第二项 ✓`、搜索占位 `搜索探针选项` 与 `关闭`；点 `探针选项甲` 后浮层关闭（`stillOptions=False`）；截图 `r205-plusmenu-pick-options.png`。
+  - 点 `探针命令甲`：不再残留原版命令浮层（`overlayCommandListOpen=False`），action 浮层自动收尾。
+  - 仍待补真机：标题/别名/图标/禁用态、两条回退入口逐项、长列表/窄窗/实体键盘/IME、多插件启停/卸载刷新；`@local/r205-plusmenu-probe` 验收后已按插件页流程卸载（保留 `@local/dsh-deveco-code`、`dsh-hooks`）。
+- **P3 真机增强剖面（QA 包，探针卸载后，`dist/acceptance/20261221-r202-device/perf-r205/`）**：
+  - cold-start：`readyDelayMs=778`、`readySource=persistent-log-incremental-rotated`、`pid=26262`、`pidDelayMs=418`，`layout` 挂载计数全 0；仍为日志就绪口径，`firstFrameMeasurement=not-measured-directly`（未直接测首帧）。
+  - steady（conversation）：CPU 均值 `34.3%`，阈值 8%，判红。
+  - scroll（conversation，`--scroll-swipes 3 --duration 25`）：实际 `swipes=3`（单次 `uitest uiInput swipe` 阻塞数秒），11 样本，CPU 均值 `31.6%`/峰值 `43.9%`（阈值 25%，判红），RSS 均值 `857197 kB`/峰值 `866116 kB`；坐标 fallback `screenSize=2560×1600`。
+  - session-switch：手动切 `DSHM synthetic session 1x1` 再回 `hello-r204`，2 iterations；row-slot-count 0、rss-growth `0.7%`、mount-growth 0 通过。
+  - 采集器 `--help` 不支持，未知参数会进入默认全阶段采集；参数以 `parseArgs` 为准。`tools/measure-device-perf.mjs` CPU 修复已提交 `eb386c80`。
+- **P1.2 真机配对进展（仅初判，未完成逐屏配对）**：设备布局根 bounds `0,0,2612,1658` 与原版 fixture 截图 `2090×1394` 不一致；`devecocli ui screenshot` 与 `hdc shell snapshot_display -f /data/local/tmp/x.jpeg` 均得到 `3120×2080` 桌面（含 QA 窗口/任务栏），不是 app-only 干净截图，需窗口裁切或记录视口限制。已拍 `r205-plugin-manager-top.png`、`r205-settings-open.png`，目视对照原版 `g3-settings-general` / `g3-plugin-manager-page`：原生为模态+侧栏+语言/字号/会话偏好，原版 fixture 是独立通用设置页（主题三按钮/开发者工具/启动恢复会话/当前版本），属真实差异，**不能标 done**。逐屏配对计划与命名规范见 `docs/parity-paired-device-plan.md`，可执行 runbook 在 `D:\Temp\dshm-r205-p12-device\dist\acceptance\20261222-r203-paired\device-runbook.md`（gitignored）。
+- **鼠标滚轮注入仍无正例**：`uinput -M -q` 鼠标可见，`uinput -M -m` 移动后 `-s -3/-10/-20/+10` 在插件列表与设置模态均未使布局滚动（bounds 不变）。两处原版回退（`directory.browser.web` / `app-cast.overlay`）、R201 S1–S5 真机矩阵、R199 扫光帧率、P2 原包闭环矩阵仍未完成。
+- **门禁**：`check-plus-menu-command-merge-r202.mjs --self-test`（静态 0 问题、15 变异全红）、`check-bridge-methodlist`、`check-dual-shell-parity`、`check-import-path`、`check-module-path-guard`、`check-fallback-slots`、`check-plugin-add-menu-r196`、`measure-device-perf.mjs --self-test` 均退出 0；`devecocli build --product tablet` 退出 0 并成功覆盖安装。基线既有失败不变：`check-doc-index.mjs` 缺未跟踪 `docs/README.md` ENOENT；`check-doc-refs.mjs` 旧 `docs/native-workbench.md` 128 处 dist 导航链接悬空。
