@@ -47,7 +47,7 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 
 具体落成四件事：
 
-- **运行时不依赖系统，随包分发。** HAP 内自带 Node 运行时与全部原生库，构建期完成自签名以进入应用签名域。当前 AGC 合并 .app 约 636 MB（2026-12-20 的 1.2.1 / 1010042 构建，666,975,649 字节；2026-11-06 瘦身后的旧读数 566 MB 已作废），换来"装上就能跑，不必先配环境"。
+- **运行时不依赖系统，随包分发。** HAP 内自带 Node 运行时与全部原生库，构建期完成自签名以进入应用签名域。当前 AGC 合并 .app 约 636 MB（2026-12-21 的 1.2.1 / 1010042 构建，666,995,673 字节；2026-11-06 瘦身后的旧读数 566 MB 已作废），换来"装上就能跑，不必先配环境"。
 - **核心树可切换、可回滚。** dsh 核心树以归档形式随包分发，首次启动解包进应用数据目录下的版本仓库（`dsh/cores/<version>`），通过激活事务切换版本，失败可回滚 ⇒ **升级上游 = 换一个核心归档**，App 代码不动。
 - **宿主重写，界面不重写。** 界面内容仍是官方 Web 前端；ArkUI 侧只承担平台宿主职责，设计令牌从官方 `--dsw-*` 映射到鸿蒙语义色与系统符号，不做 Web CSS 的像素级翻译——官方主题更新时不需要重做整套界面。
 - **上架友好、数据保全优先。** 权限面为 **entry 26 条 / tablet 19 条 / phone 11 条**（entry 与 tablet 自 2026-12-20 起含 `DETECT_GESTURE`、自 2026-12-21 起含 `SET_WINDOW_TRANSPARENT`，均为普通 `normal/system_grant` 权限、无需 ACL；其余含已审批 ACL：`ALLOW_EXTERNAL_NATIVE_CODE`、`FILE_ACCESS_PERSIST`、`CUSTOM_SANDBOX`、`READ_PASTEBOARD`、三个目录读写、`kernel.ALLOW_WRITABLE_CODE_MEMORY` 与 `USE_FLOAT_BALL`；2026-12-15 全盘权限评审通过，`ACCESS_USER_FULL_DISK` 仅 entry/2in1 声明），逐项见 `entry/src/main/module.json5`、`tablet/src/main/module.json5` 与 `phone/src/main/module.json5`；**不接受**任何未获批的受限条目。装机一律 `hdc install -r` 覆盖安装，应用数据原地保留（详见下文「真机数据保全」）。
