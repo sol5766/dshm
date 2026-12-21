@@ -925,3 +925,9 @@
 - 添加方式弹层显式使用 16 vp 外框，沿用沉浸材质。菜单行关闭系统按下材质，保留既有悬停和焦点填充、菜单焦点恢复与插件槽。
 - Chromium 以随包 PluginManagerPage、MenuSurface 和 Menu 样式测得外框宽 320 px、圆角 16 px，行高 72 px、圆角 12 px。指针按住时与悬停使用同一底色，禁用行不亮。原版在 280 px 窗口收至 232 px，窄窗菜单宽度仍需单独对齐。证据见 dist/acceptance/20261221-r192/ 下的 qa-plugin-add-stock.log。
 - ArkTS 单文件零错误，tablet 与 2in1 调试构建、原核心摘要和专项门禁通过。平板已验证添加菜单的两行可见及展开、关闭、回到原会话，未触发安装或创建。圆角及按下态以原版 Chromium 和 ArkTS 编译产物对照，真机未逐像素量测。证据见 qa-plugin-add.json 和 qa-add-compiled.log。
+
+## R193 添加插件菜单随窗口收缩（2026-12-21）
+
+- 插件管理页把已测量的工作台根宽度传给添加菜单。弹层宽度为窗口宽减 48 vp 后取最多 320 vp，保留小数尺寸；未完成测量时使用 320 vp。当前开合状态、贡献槽和行样式沿用既有逻辑。
+- Chromium 原版样式与真实 ArkTS 宽度函数在 256、280、320、367、368 和 768 六档逐一一致。证据见 dist/acceptance/20261221-r193/ 下的 qa-add-viewport.log。窄窗对照是离线验收。
+- ArkTS 三文件零错误，tablet 和 2in1 调试构建及专项门禁通过，沿用已校验的单核心。平板覆盖安装后打开与关闭添加菜单并回到原会话，未执行安装或创建。属性链和宽度计算见 viewport-compiled.log，真机烟测见 qa-plugin-add.json。按要求跳过物理旋转及 PC 发布 Profile。

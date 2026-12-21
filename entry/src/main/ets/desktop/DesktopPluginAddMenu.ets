@@ -27,6 +27,8 @@ export struct DesktopPluginAddMenu {
   @Prop catalogEpoch: number = 0;
   /** 没有任何第三方包时连探测面都不挂：菜单只保留原生两项。 */
   @Prop contributionsEnabled: boolean = true;
+  /** 工作台根区宽度（vp），用于弹层宽度自适应；0 或无效值沿用 320。 */
+  @Prop viewportWidth: number = 0;
   @Prop @Watch('availabilityChanged') canAdd: boolean = false;
   onInstall: () => void = (): void => {};
   onCreate: () => void = (): void => {};
@@ -158,6 +160,11 @@ export struct DesktopPluginAddMenu {
       })
   }
 
+  private popupWidth(): number {
+    if (!Number.isFinite(this.viewportWidth) || this.viewportWidth <= 0) { return 320; }
+    return Math.max(1, Math.min(320, this.viewportWidth - 48));
+  }
+
   @Builder
   private Popup() {
     Column() {
@@ -179,7 +186,7 @@ export struct DesktopPluginAddMenu {
           optional: true
         })
       }.width('100%')
-    }.key('desktopPluginAddPopup').width(320).padding(4)
+    }.key('desktopPluginAddPopup').width(this.popupWidth()).padding(4)
       .onAppear((): void => {
         this.scheduleMenuFocus();
       })

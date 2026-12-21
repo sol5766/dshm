@@ -216,6 +216,19 @@ export function judge(input) {
     if (!menuRow.includes('.hoverEffect(HoverEffect.None).stateEffect(false)')) {
       problems.push('✗ add 弹层 MenuRow：须 hoverEffect(HoverEffect.None).stateEffect(false) 关闭系统按下材质');
     }
+    // 添加方式弹层宽度：WebUI `.addMenu{width:320px;max-width:calc(100vw - 48px)}`，宽度经 viewportWidth 透传，不再锁死 320。
+    if (!addMenu.includes('@Prop viewportWidth: number = 0;')) {
+      problems.push('✗ add 弹层宽度：须声明 @Prop viewportWidth（缺省 0 → 320）');
+    }
+    if (!addMenu.includes("private popupWidth(): number {\n    if (!Number.isFinite(this.viewportWidth) || this.viewportWidth <= 0) { return 320; }\n    return Math.max(1, Math.min(320, this.viewportWidth - 48));\n  }")) {
+      problems.push('✗ add 弹层宽度：无效/未测保持 320，有效正宽取 Math.max(1, Math.min(320, viewportWidth - 48))');
+    }
+    if (!addMenu.includes(".key('desktopPluginAddPopup').width(this.popupWidth()).padding(4)")) {
+      problems.push('✗ add 弹层宽度：外框须 width(this.popupWidth()).padding(4)');
+    }
+    if (!pane.includes('viewportWidth: this.viewportWidth')) {
+      problems.push('✗ add 弹层宽度：DesktopPluginsPane 须把 viewportWidth 透传给 DesktopPluginAddMenu');
+    }
   }
 
   return problems;
@@ -290,6 +303,12 @@ function selfTest(base) {
       /\bradius\s*:\s*DESKTOP_RADIUS_LG\s*,?/, '') } }), /add split：.*radius/],
     ['add 弹层丢 systemMaterial 接线', (s) => ({ ...s, sources: { ...s.sources, [addKey]: repRe(s.sources[addKey],
       /\bsystemMaterial\s*:\s*desktopMenuOptions\(Placement\.BottomRight\)\.systemMaterial\s*,?/, '') } }), /add split：.*systemMaterial/],
+    ['add 弹层宽度回退固定 320', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
+      ".width(this.popupWidth()).padding(4)", '.width(320).padding(4)') } }), /add 弹层宽度/],
+    ['add 弹层宽度丢下限', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
+      'Math.max(1, Math.min(320, this.viewportWidth - 48))', 'Math.min(320, this.viewportWidth - 48)') } }), /add 弹层宽度/],
+    ['add 弹层宽度未透传', (s) => ({ ...s, sources: { ...s.sources, [paneKey]: rep(s.sources[paneKey],
+      'viewportWidth: this.viewportWidth,', '') } }), /add 弹层宽度/],
     ['add 菜单行恢复系统按下态', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
       '.hoverEffect(HoverEffect.None).stateEffect(false)', '.hoverEffect(HoverEffect.None)') } }), /MenuRow.*stateEffect/],
     ['插件范围图标回退 fillColor', (s) => ({ ...s, icons: { ...s.icons, 'DesktopPluginSettings.ets': rep(s.icons['DesktopPluginSettings.ets'],

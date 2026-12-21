@@ -190,7 +190,11 @@ function judge(t) {
     need('pluginAdd', '.enabled(this.canAdd)', 'enabled 保持');
     need('pluginAdd', ".accessibilityText($r('app.string.desktop_plugin_add_method')).accessibilitySelected(this.open)", '右段无障碍锚点（选择添加方式 + 展开态）');
     need('pluginAdd', '.bindPopup(this.open, { builder: this.Popup(), placement: Placement.BottomRight', '添加方式弹层保持');
-    need('pluginAdd', ".key('desktopPluginAddPopup').width(320).padding(4)", '弹层几何保持');
+    need('pluginAdd', "/** 工作台根区宽度（vp），用于弹层宽度自适应；0 或无效值沿用 320。 */\n  @Prop viewportWidth: number = 0;",
+      '弹层宽度来源 viewportWidth（旧调用缺省 0）');
+    need('pluginAdd', "private popupWidth(): number {\n    if (!Number.isFinite(this.viewportWidth) || this.viewportWidth <= 0) { return 320; }\n    return Math.max(1, Math.min(320, this.viewportWidth - 48));\n  }",
+      '弹层宽度纯函数：有效正宽 max(1,min(320,vw-48))，无效/未测 320');
+    need('pluginAdd', ".key('desktopPluginAddPopup').width(this.popupWidth()).padding(4)", '弹层几何走自适应宽度并保留 pad4');
     absent('pluginAdd', 'HarmonyColor.ON_BRAND_TEXT', '不得残留品牌白字');
     absent('pluginAdd', 'Color.White', '不得硬编码白字/白图标');
     absent('pluginAdd', '#E60A59F7', '不得写死旧品牌蓝');
@@ -295,6 +299,8 @@ if (process.argv.includes('--self-test')) {
     ['pluginAdd', (t) => t.replace("Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)\n              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))", "Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)"), /pluginAdd: 下箭头/],
     ['pluginAdd', (t) => t.replace(".backgroundColor(this.hovered && this.canAdd ? $r('app.color.desktop_approval_primary_hover')\n          : $r('app.color.desktop_action_fill'))", ".backgroundColor($r('app.color.desktop_action_fill'))"), /pluginAdd: 主按钮 fill\/hover/],
     ['pluginAdd', (t) => t.replace('.onHover((isHover: boolean): void => { this.hovered = isHover; })', ''), /pluginAdd: hover 接线/],
+    ['pluginAdd', (t) => t.replace(".key('desktopPluginAddPopup').width(this.popupWidth()).padding(4)", ".key('desktopPluginAddPopup').width(320).padding(4)"), /pluginAdd: 弹层几何/],
+    ['pluginAdd', (t) => t.replace('Math.max(1, Math.min(320, this.viewportWidth - 48))', 'Math.min(320, this.viewportWidth)'), /pluginAdd: 弹层宽度纯函数/],
     ['pluginAdd', (t) => t.split("actionButtonMaterial($r('app.color.desktop_action_fill'))").join("actionButtonMaterial($r('app.color.desktop_surface_label_primary'))"), /pluginAdd: 沉浸材质/],
     ['pluginAdd', (t) => t.replace('.systemMaterial(this.addMaterial)', ''), /pluginAdd: 沉浸材质挂点/],
     ['terminal', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_foreground'))\n          .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')\n            : $r('app.color.desktop_action_fill'))", ".fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))"), /terminal: 关闭确认 primary/],

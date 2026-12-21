@@ -17787,6 +17787,7 @@ struct DesktopWorkspace {
                 Stack({ alignContent: Alignment.TopStart }) {
                   DesktopPluginsPane({
                     host: this.data.actions, surfaceUrl: this.hostUrl,
+                    viewportWidth: this.workbenchWidth,
                     installer: this.data.pluginInstall, maintenance: this.data.pluginMaintenance,
                     connectorAccounts: this.data.connectorAccounts, localePreference: this.data.accountLanguagePreference(),
                     requestedBundle: this.pluginName, requestedLocation: this.pluginLocation, requestedTitle: this.pluginTitle,

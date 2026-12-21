@@ -392,6 +392,7 @@ export struct DesktopPluginsPane {
   host?: DesktopHostActions;
   /** Host 同源页地址：`plugins.*` 槽位的原版贡献面挂在这份页面上（空 = 宿主未就绪）。 */
   @Prop surfaceUrl: string = '';
+  @Prop viewportWidth: number = 0;
   @ObjectLink installer: DesktopPluginInstall;
   @ObjectLink maintenance: DesktopPluginMaintenance;
   @Prop @Watch('catalogLocaleChanged') localePreference: string = 'system';
@@ -6925,6 +6926,7 @@ export struct DesktopPluginsPane {
           .onClick((): void => { this.openInstall(); }).hoverEffect(HoverEffect.None)
       } else if (this.canManageCatalog() && this.tab === 'bundles') {
         DesktopPluginAddMenu({ host: this.host, surfaceUrl: this.surfaceUrl,
+          viewportWidth: this.viewportWidth,
           catalogEpoch: this.slotPluginEpoch,
           contributionsEnabled: this.hasThirdPartyBundles(),
           canAdd: !this.catalogBusy || this.catalogLoaded,
