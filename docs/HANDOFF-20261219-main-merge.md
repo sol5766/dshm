@@ -954,3 +954,11 @@
 - 新增暂存附件回执/名称与引用偏移的畸形判拒，初检与迟到回执复用同一判据；附件/引用并入插件独立提交仍属跨模块协议项，需要扩展 `submitInputRightAction` 载荷、对齐主栏与原版语义后再放开，本轮未硬改。
 - 新门禁 `tools/check-dock-plugin-submit.mjs` 以隔离回放覆盖主栏/右坞草稿、动作与回执隔离，以及隐藏、不兼容、旧目标、缺绑定、许可禁止、忙碌/停止、附件/引用、畸形与超限等不受理分支；`--self-test` 5 个静态与 1 个回放变异体全部判红。既有 `check-native-plugin-surface --self-test`、`check-workspace-dock --self-test` 与门禁清单一致性通过。
 - ArkTS 单文件零错误；tablet、default、phone 三端调试构建成功。平板覆盖安装冷启后打开插件页与添加菜单、点空白关闭并保持页面；未改设置或执行 Hook。设备无可用兼容第三方插件，右坞独立提交与附件/引用边界采用离线隔离回放，真机两会话/IME/回执路径仍待专用样本。按要求跳过物理旋转和 PC 发布 Profile。证据见 dist/acceptance/20261221-r197/。
+
+## R198 镜像 outline 按钮描边与各状态（2026-12-21）
+
+- `visual.tone` 新增 wire 值 `outline`，只允许 button；link/switch/text-input/text 上在 wire、tree、patch 三路均拒绝。经 `compatWireNode`/`compatParseTree`/`compatParsePatch`/`compatApplyPatch` 往返一致，`compatSameVisual` 的相等/变更判定包含 tone。
+- 原版实测（核心 `0.3.0-rc.4+dshm.41` 随包源码）：outline 使用透明填充 + `0.5px solid transparent` 边框 + inset `box-shadow` 描边（`--dsw-alias-border-l3` 浅 rgba(0,0,0,0.12) / 深 rgba(255,255,255,0.16)）；文字 `--dsw-alias-label-primary`；hover 仅换填充 `--dsw-alias-interactive-bg-hover`，描边/文字不变；无 pressed/selected 专属规则，disabled 继承透明度 0.4；focus 走全局 focus-visible。
+- 原生 `CompatNodeView`：outline 空闲透明填充 + label-primary 文字 + hairline l3 内嵌描边；hover 仅换填充（与既有 ghost hover 同档）；disabled 保持空闲填充并忽略 hover。`compat-ui.js` 的 `isStockOutlineButton` 需同时满足精确 stock 类名 token、透明填充、0.5px 透明边框与 inset 阴影；缺任一项回落 ghost，主钮/普通钮不变。
+- 门禁：`check-compat-ui-protocol-r51`、`check-compat-actions-r54`（87 变异）、`check-compat-real-pages-r57`、`check-compat-dom-adapter-r51`（18/18 变异）及既有按钮/控件/令牌门禁全部通过。
+- 核心重打 sha256 `3e584a02ae978209607bcadde7dcead9b9a27874984725a9a5cb2952eaa12c34`，单容器与 resfile 同步核验、OpenHarmony 补丁自检 257 项通过。ArkTS 单文件检查无误；tablet/default/phone 三端构建成功；平板覆盖安装冷启后打开插件页与添加菜单可见。设备无可用兼容插件，outline 实际渲染与真实 DOM 类名回落仍待真机正例。证据见 dist/acceptance/20261221-r198/。

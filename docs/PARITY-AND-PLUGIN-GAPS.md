@@ -75,7 +75,7 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196 已补平板�
 | 插件市场、管理、详情和添加菜单 | 待验 | 添加菜单原生宽度已与原版收缩公式对齐；R196 接入限高、贡献列表内部滚动与第三方关闭请求（离线回放通过），真机合成贡献项的关闭回焦与长列表滚动/焦点跟随仍缺正例。市场加载/空态、失败/安装/更新/启停/卸载、配置嵌入的完整视觉与 Host 结果未逐一复验。 | [插件槽承载](../entry/src/main/ets/desktop/DesktopPluginAddMenu.ets)、[交接](HANDOFF-20261219-main-merge.md) R192–R194、R196。添加菜单的原生 Popup 与 stock Menu 是两个所有者；见下一节的关闭请求。 |
 | 设置域和系统弹层 | 待验 | 通用、模型、预设、快捷键、核心、同步、设备、插件库存和 native-interface 等状态；布局和焦点、无效输入、保存/取消、系统子菜单和空态需逐域、逐屏验收。 | [槽位运行时验收](slot-runtime-acceptance.md)、[交接](HANDOFF-20261219-main-merge.md) R180–R183。Hooks 冒烟只覆盖设置入口与正常返回。 |
 | 配色、材质、圆角与动效 | 待验 | 浅/深/自定义皮肤的根层、分层模糊、阴影、圆角、字重、描边、沉浸光感及鼠标 hover/pressed/focused/disabled 每态分别核对。 | [原生工作台对照](native-workbench.md) 表面令牌及 [交接](HANDOFF-20261219-main-merge.md) R182、R187、R190–R193。有多个原版计算值和原生令牌回放，缺整屏合成与动态帧对照。 |
-| 镜像按钮的描边 | 实差 | 原版 outline Button 使用内嵌描边，当前通用镜像没有独立的 outline 样式分支，符合纯透明与无描边判据时会落入 ghost。 | [DOM 适配器](../hostcore/plugins/dshm-native-plugin-surface/lib/compat-ui.js) 的 `visualLeaf` 与 [原生节点视图](../entry/src/main/ets/desktop/CompatNodeView.ets) 的描边判定。按真实 Button 的主题和悬停态比较。 |
+| 镜像按钮的描边 | 部分收口（真机待验） | R198 已新增 `outline` tone：透明填充、label-primary 文字、hairline l3 内嵌描边，hover 仅换填充，disabled 保持空闲填充并忽略 hover；只在精确 stock 类名 + 透明填充 + 0.5px 透明边框 + inset 阴影同时满足时识别，否则回落 ghost。设备无可用兼容插件，实际渲染与类名捕获待验。 | [DOM 适配器](../hostcore/plugins/dshm-native-plugin-surface/lib/compat-ui.js) 的 `visualLeaf` 与 [原生节点视图](../entry/src/main/ets/desktop/CompatNodeView.ets) 的描边判定。按真实 Button 的主题和悬停态比较。 |
 | 键盘、读屏与多语言 | 待验 | Tab 序、方向键、Esc 回焦、菜单嵌套、触摸/键鼠模态区分、动态播报、双向文字、长译文、不同语言和字体回退。 | [逐域历史复核](parity-domains-20261209.md)、[交接](HANDOFF-20261219-main-merge.md) R150–R161、R181、R187。不可用早期字面量统计推断当前翻译缺口，须以真实文本和读屏结果复核。 |
 
 ## 二、插件兼容与剩余验收
