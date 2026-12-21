@@ -107,6 +107,7 @@ import {
 import type { PickedFile, PickedFolder } from 'platform';
 import { MobileHostClient } from './MobileHostClient';
 import type { MobileHostInfo } from './MobileHostClient';
+import { permissionWebGlyph, WebUiGlyph, WebUiIcon } from './WebUiIcon';
 
 const TAB_HOME: string = 'home';
 const TAB_SESSIONS: string = 'sessions';
@@ -3003,6 +3004,26 @@ export struct MobileShell {
     return '默认权限';
   }
 
+  private homePermissionGlyph(): WebUiGlyph {
+    if (this.snap.permissionDefaultPreset.length > 0) {
+      return permissionWebGlyph(this.snap.permissionDefaultPreset);
+    }
+    if (this.snap.permissionsCurrent.length > 0) {
+      return permissionWebGlyph(this.snap.permissionsCurrent);
+    }
+    return WebUiGlyph.SHIELD;
+  }
+
+  private currentPermissionGlyph(): WebUiGlyph {
+    if (this.snap.permissionsCurrent.length > 0) {
+      return permissionWebGlyph(this.snap.permissionsCurrent);
+    }
+    if (this.snap.permissionDefaultPreset.length > 0) {
+      return permissionWebGlyph(this.snap.permissionDefaultPreset);
+    }
+    return WebUiGlyph.SHIELD;
+  }
+
   private onHomeMeta(kind: string): void {
     if (kind === 'host') {
       this.openHostPicker();
@@ -3135,6 +3156,34 @@ export struct MobileShell {
   }
 
   @Builder
+  WebEmptyCard(glyph: WebUiGlyph, title: string, desc: string) {
+    Column({ space: 10 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        WebUiIcon({ glyph: glyph, iconSize: 26, color: Light.ACCENT, strokeWidth: 1.15 })
+      }
+      .width(52)
+      .height(52)
+      .borderRadius(17)
+      .backgroundColor(Light.ACCENT_SOFT)
+      Text(title)
+        .fontSize(15)
+        .fontWeight(600)
+        .fontColor(Light.TEXT)
+      Text(desc)
+        .fontSize(12)
+        .fontColor(Light.TEXT_SECONDARY)
+        .textAlign(TextAlign.Center)
+        .lineHeight(18)
+    }
+    .width('100%')
+    .padding({ left: 24, right: 24, top: 26, bottom: 26 })
+    .borderRadius(20)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 1, color: Light.BORDER })
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
   TopGlassOverlay() {
     if (this.materialSupported) {
       Row()
@@ -3190,11 +3239,19 @@ export struct MobileShell {
   }
 
   @Builder
-  HomeMetaChip(symbol: Resource, label: string, kind: string) {
+  HomeMetaChip(label: string, kind: string) {
     Row({ space: 4 }) {
-      SymbolGlyph(symbol)
-        .fontSize(13)
-        .fontColor([Light.TEXT_SECONDARY])
+      if (kind === 'host') {
+        SymbolGlyph($r('sys.symbol.link'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_SECONDARY])
+      } else if (kind === 'workspace') {
+        SymbolGlyph($r('sys.symbol.folder'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_SECONDARY])
+      } else {
+        WebUiIcon({ glyph: this.homePermissionGlyph(), iconSize: 15, color: Light.TEXT_SECONDARY, strokeWidth: 1.15 })
+      }
       Text(label)
         .fontSize(12)
         .fontColor(Light.TEXT_SECONDARY)
@@ -3265,9 +3322,7 @@ export struct MobileShell {
             Blank()
 
             Row({ space: 4 }) {
-              SymbolGlyph($r('sys.symbol.AI_model'))
-                .fontSize(14)
-                .fontColor([Light.ACCENT])
+              WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 15, color: Light.ACCENT, strokeWidth: 1.2 })
               Text(this.homeModelLabel())
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
@@ -3317,9 +3372,9 @@ export struct MobileShell {
 
         // 输入框下方工具栏（本机 / 工作空间 / 权限）
         Row({ space: 10 }) {
-          this.HomeMetaChip($r('sys.symbol.link'), this.activeHostLabel(), 'host')
-          this.HomeMetaChip($r('sys.symbol.folder'), this.workspaceLabel(), 'workspace')
-          this.HomeMetaChip($r('sys.symbol.checkmark_shield'), this.homePermissionLabel(), 'permission')
+          this.HomeMetaChip(this.activeHostLabel(), 'host')
+          this.HomeMetaChip(this.workspaceLabel(), 'workspace')
+          this.HomeMetaChip(this.homePermissionLabel(), 'permission')
         }
         .width('100%')
         .height(38)
@@ -4409,14 +4464,14 @@ export struct MobileShell {
         }
         Scroll() {
           Row({ space: 8 }) {
-            this.ComposerChip('model', $r('sys.symbol.AI_model'), this.modelLabel(), false)
-            this.ComposerChip('permission', $r('sys.symbol.checkmark_shield'), this.permissionLabel(), false)
-            this.ComposerChip('commands', $r('sys.symbol.code'), '命令', false)
-            this.ComposerChip('files', $r('sys.symbol.folder'), '文件', false)
-            this.ComposerChip('attach', $r('sys.symbol.paperclip'),
+            this.ComposerChip('model', this.modelLabel(), false)
+            this.ComposerChip('permission', this.permissionLabel(), false)
+            this.ComposerChip('commands', '命令', false)
+            this.ComposerChip('files', '文件', false)
+            this.ComposerChip('attach',
               this.attachBusy ? '上传中…' : (this.snap.attachments.length > 0 ? `${this.snap.attachments.length} 个附件` : '附件'),
               this.snap.attachments.length > 0)
-            this.ComposerChip('plan', $r('sys.symbol.list_bullet'),
+            this.ComposerChip('plan',
               this.snap.planActive ? '计划中' : '计划', this.snap.planActive)
           }
         }
@@ -5160,12 +5215,31 @@ export struct MobileShell {
   }
 
   @Builder
-  MeFeatureRow(icon: Resource, title: string, subtitle: string, action: string) {
+  MeFeatureRow(iconKind: string, title: string, subtitle: string, action: string) {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(icon)
-          .fontSize(18)
-          .fontColor([Light.ACCENT])
+        if (iconKind === 'model') {
+          WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+        } else if (iconKind === 'session') {
+          WebUiIcon({
+            glyph: this.snap.selectedSessionId.length > 0 ? this.currentPermissionGlyph() : this.homePermissionGlyph(),
+            iconSize: 19,
+            color: Light.ACCENT,
+            strokeWidth: 1.2
+          })
+        } else if (iconKind === 'plugin') {
+          WebUiIcon({ glyph: WebUiGlyph.PLUGIN, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+        } else if (iconKind === 'harmony') {
+          WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+        } else if (iconKind === 'pair') {
+          SymbolGlyph($r('sys.symbol.plus_circle'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        } else {
+          SymbolGlyph($r('sys.symbol.key'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        }
       }
       .width(38)
       .height(38)
@@ -5263,20 +5337,20 @@ export struct MobileShell {
 
         // 原生能力入口（华为设置列表行风格）
         Column() {
-          this.MeFeatureRow($r('sys.symbol.AI_model'), '模型设置', '默认模型、自定义提供方与新增模型', 'models')
+          this.MeFeatureRow('model', '模型设置', '默认模型、自定义提供方与新增模型', 'models')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
-          this.MeFeatureRow($r('sys.symbol.checkmark_shield'), '会话模式',
+          this.MeFeatureRow('session', '会话模式',
             this.snap.selectedSessionId.length > 0
               ? `默认：${this.homePermissionLabel()} · 当前：${this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')}`
               : `新会话默认：${this.homePermissionLabel()}`, 'session')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
-          this.MeFeatureRow($r('sys.symbol.puzzle'), '插件', pluginSummary(this.visiblePlugins()), 'plugins')
+          this.MeFeatureRow('plugin', '插件', pluginSummary(this.visiblePlugins()), 'plugins')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
-          this.MeFeatureRow($r('sys.symbol.plus_circle'), '新增主机', '扫码配对或生成本机配对码', 'pair')
+          this.MeFeatureRow('pair', '新增主机', '扫码配对或生成本机配对码', 'pair')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
-          this.MeFeatureRow($r('sys.symbol.key'), '设备控制', '无线调试授权与本机操作', 'device')
+          this.MeFeatureRow('device', '设备控制', '无线调试授权与本机操作', 'device')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
-          this.MeFeatureRow($r('sys.symbol.gearshape'), '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
+          this.MeFeatureRow('harmony', '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
         }
         .width('100%')
         .borderRadius(20)
@@ -5422,11 +5496,29 @@ export struct MobileShell {
   }
 
   @Builder
-  ComposerChip(kind: string, symbol: Resource, label: string, active: boolean) {
+  ComposerChip(kind: string, label: string, active: boolean) {
     Row({ space: 5 }) {
-      SymbolGlyph(symbol)
-        .fontSize(14)
-        .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
+      if (kind === 'model') {
+        WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
+      } else if (kind === 'permission') {
+        WebUiIcon({ glyph: this.currentPermissionGlyph(), iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
+      } else if (kind === 'commands') {
+        SymbolGlyph($r('sys.symbol.code'))
+          .fontSize(14)
+          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
+      } else if (kind === 'files') {
+        SymbolGlyph($r('sys.symbol.folder'))
+          .fontSize(14)
+          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
+      } else if (kind === 'attach') {
+        SymbolGlyph($r('sys.symbol.paperclip'))
+          .fontSize(14)
+          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
+      } else {
+        SymbolGlyph($r('sys.symbol.list_bullet'))
+          .fontSize(14)
+          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
+      }
       Text(label)
         .fontSize(12)
         .fontWeight(active ? 600 : 400)
@@ -5506,14 +5598,12 @@ export struct MobileShell {
                 this.modelPickName, this.modelPickEffort).catch((_err: Object) => {});
             })
         } else if (this.snap.models.length === 0) {
-          this.EmptyCard($r('sys.symbol.AI_model'), '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
+          this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
           ForEach(this.snap.models, (model: ModelOption) => {
             Row({ space: 12 }) {
               Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.AI_model'))
-                  .fontSize(18)
-                  .fontColor([Light.ACCENT])
+                WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
               }
               .width(40)
               .height(40)
@@ -5735,7 +5825,7 @@ export struct MobileShell {
         .alignItems(VerticalAlign.Center)
 
         if (this.permissionOptionsFor(this.permissionTarget).length === 0) {
-          this.EmptyCard($r('sys.symbol.checkmark_shield'), '暂无权限选项', '权限预设目录会在连接 Host 后自动读取。')
+          this.WebEmptyCard(WebUiGlyph.SHIELD, '暂无权限选项', '权限预设目录会在连接 Host 后自动读取。')
           Button('重新读取权限目录')
             .fontSize(13)
             .height(40)
@@ -5749,10 +5839,13 @@ export struct MobileShell {
           ForEach(this.permissionOptionsFor(this.permissionTarget), (opt: PermissionOption) => {
             Row({ space: 12 }) {
               Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.checkmark_shield'))
-                  .fontSize(17)
-                  .fontColor([this.permissionCurrentFor(this.permissionTarget) === opt.value
-                    ? Light.ACCENT : Light.TEXT_SECONDARY])
+                WebUiIcon({
+                  glyph: permissionWebGlyph(opt.value),
+                  iconSize: 19,
+                  color: this.permissionCurrentFor(this.permissionTarget) === opt.value
+                    ? Light.ACCENT : Light.TEXT_SECONDARY,
+                  strokeWidth: 1.2
+                })
               }
               .width(38)
               .height(38)
@@ -6083,13 +6176,11 @@ export struct MobileShell {
 
         this.SectionTitle('可用模型与提供方', `${this.snap.models.length}`)
         if (this.snap.models.length === 0) {
-          this.EmptyCard($r('sys.symbol.AI_model'), '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
+          this.WebEmptyCard(WebUiGlyph.MODEL, '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
         } else {
           ForEach(this.snap.models, (model: ModelOption) => {
             Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.AI_model'))
-                .fontSize(16)
-                .fontColor([Light.ACCENT])
+              WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 17, color: Light.ACCENT, strokeWidth: 1.2 })
               Column({ space: 2 }) {
                 Text(model.modelName.length > 0 ? model.modelName : model.modelId)
                   .fontSize(14)
@@ -6337,14 +6428,15 @@ export struct MobileShell {
           .fontColor(Light.TEXT_SECONDARY)
           .width('100%')
         if (this.visiblePlugins().length === 0) {
-          this.EmptyCard($r('sys.symbol.puzzle'), '暂无插件',
+          this.WebEmptyCard(WebUiGlyph.PLUGIN, '暂无插件',
             '这里只显示官方实验性插件和用户自行安装的插件。')
         } else {
           ForEach(this.visiblePlugins(), (plugin: PluginItem) => {
             Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.puzzle'))
-                .fontSize(15)
-                .fontColor([plugin.enabled ? Light.ACCENT : Light.TEXT_TERTIARY])
+              Image($r('app.media.webui_plugin_row'))
+                .width(26)
+                .height(26)
+                .opacity(plugin.enabled ? 1 : 0.45)
               Column({ space: 2 }) {
                 Text(plugin.moduleName)
                   .fontSize(13)
@@ -6801,7 +6893,7 @@ export struct MobileShell {
             .backgroundColor(Light.ACCENT_SOFT_2)
         }
         if (this.generalGroups().length === 0) {
-          this.EmptyCard($r('sys.symbol.gearshape'), '暂无通用设置', '连接 Host 后会自动读取通用设置分组。')
+          this.WebEmptyCard(WebUiGlyph.SETTINGS, '暂无通用设置', '连接 Host 后会自动读取通用设置分组。')
         } else {
           ForEach(this.generalGroups(), (group: SettingGroup) => {
             Column({ space: 8 }) {
@@ -6900,9 +6992,7 @@ export struct MobileShell {
         Column({ space: 8 }) {
           Row({ space: 10 }) {
             Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.checkmark_shield'))
-                .fontSize(17)
-                .fontColor([Light.ACCENT])
+              WebUiIcon({ glyph: WebUiGlyph.SHIELD, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
             }
             .width(38)
             .height(38)
