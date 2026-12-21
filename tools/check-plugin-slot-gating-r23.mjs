@@ -195,11 +195,11 @@ function main() {
 
     const noOptional = clone();
     noOptional.addMenu = rep(noOptional.addMenu, `pluginEpoch: this.catalogEpoch,
-          compact: true,
-          slotEnabled: this.contributionsEnabled,
-          optional: true`, `pluginEpoch: this.catalogEpoch,
-          compact: true,
-          slotEnabled: this.contributionsEnabled`);
+            compact: true,
+            slotEnabled: this.contributionsEnabled,
+            optional: true,`, `pluginEpoch: this.catalogEpoch,
+            compact: true,
+            slotEnabled: this.contributionsEnabled,`);
     expectFail('R20 回退：AddMenu 槽位丢失 optional', noOptional);
 
     const noFocus = clone();

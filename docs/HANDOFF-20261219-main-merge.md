@@ -938,3 +938,12 @@
 - 保留的原生 Creator 在 `cordis` 预设带 `broken` 状态时禁用，沿用原版可用性判定。Chromium 使用随包 renderer 生成真实 wrapper，验证了标记范围；兼容门禁覆盖不同 owner、同 owner 其它 id、深层包装、旧出口和空槽。证据见 dist/acceptance/20261221-r194/ 下的 qa-slot-wrapper.log 和 qa-creator-filter.log。
 - 核心补丁自检 257 项通过。三端调试构建及单核心产物检查通过。平板覆盖安装后打开、关闭添加菜单并恢复原会话，未执行安装或创建。去重与异常预设采用离线回放和门禁验证，真机仅做菜单开合。按要求跳过物理旋转和 PC 发布 Profile。
 - 全量回放 762 项。同步预设菜单的度量台账行号后，两条专项复验通过，其余 18 项失败与 R181 基线退出码一致。
+
+## R196 添加菜单的第三方关闭请求与限高滚动（2026-12-21）
+
+- P0.1：`plugins.add.actions` 嵌入面只在见过带 menuitem 的菜单后、菜单 DOM 真正消失时锁存一次 `closeRequested`；首帧、空槽、失败、重绘保持关闭请求为 false，旧挂载与重复轮询不重复上报。原生表面解析快照并经槽位 epoch 门控回调添加菜单，关闭弹层后延迟把焦点还给 `desktopPluginAddMore`；每轮挂载只消费一次，重新打开后新请求可再次生效。
+- P0.2：工作台根把实测 `workbenchHeight` 传入插件管理页和添加菜单；弹层上限按原版 24vp 视口内扣，贡献列表进入独立 `Scroll`（上限为弹层限高减去两条固定原生行与 8vp 内边距），宽度公式、16vp 外框、圆角与沉浸材质保持不变。固定行不随贡献滚动移出，Esc 外层关闭逻辑保留。
+- 离线回放使用真实 `client.js` + 假 DOM，覆盖首帧、空槽、触发失败、重绘保持打开、见过菜单后消失关闭一次、重复轮询幂等与重开再次关闭，共 10/10；`check-plugin-add-menu-r196.mjs --self-test` 4 条变异体全部判红。`check-plugin-slot-gating-r23.mjs --self-test` 的 optional 变异体模式随新缩进更新后 11 条全部判红。
+- 核心重打并核验单容器摘要 `c4aa8a0ec30e022f8dd511efe25dadaed29e300c4a99019e9b9527b11662364b`，补丁自检 257 项通过。ArkTS 5 个改动文件零错误；tablet、default、phone 三端调试构建均成功。
+- 平板覆盖安装（先 HSP 后 HAP）冷启后打开插件页与添加菜单，两行原生项可见；点击空白关闭后插件页保持并可再次打开；安装对话框可打开。真机用合成探针（`dist/acceptance/20261221-r196/probe-plugin`，未入库）尝试经本地目录安装以触发贡献项关闭与长列表滚动，但设备沙箱与共享文档路径对 Host 不可读/非有效包，未安装任何插件、未修改既有插件。贡献项 `onDismiss` 收起外层并回焦、长贡献列表触摸/鼠标滚动、末项可达与焦点跟随即真机未验证项。`devecocli press_key Escape` 走系统返回退出插件页，未作为弹层 Esc 判据。按要求跳过物理旋转和 PC 发布 Profile。
+- 全量回放 762 项：20 项失败与 R194 基线退出码一致；回放期间唯一新增的 `check-plugin-slot-gating-r23.mjs --self-test` 已按上述修正并单独复跑通过。证据见 dist/acceptance/20261221-r196/ 下的 qa-plugin-add.json、compare-r194.json、gating23-selftest.log 与各构建/门禁日志。
