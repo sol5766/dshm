@@ -962,3 +962,10 @@
 - 原生 `CompatNodeView`：outline 空闲透明填充 + label-primary 文字 + hairline l3 内嵌描边；hover 仅换填充（与既有 ghost hover 同档）；disabled 保持空闲填充并忽略 hover。`compat-ui.js` 的 `isStockOutlineButton` 需同时满足精确 stock 类名 token、透明填充、0.5px 透明边框与 inset 阴影；缺任一项回落 ghost，主钮/普通钮不变。
 - 门禁：`check-compat-ui-protocol-r51`、`check-compat-actions-r54`（87 变异）、`check-compat-real-pages-r57`、`check-compat-dom-adapter-r51`（18/18 变异）及既有按钮/控件/令牌门禁全部通过。
 - 核心重打 sha256 `3e584a02ae978209607bcadde7dcead9b9a27874984725a9a5cb2952eaa12c34`，单容器与 resfile 同步核验、OpenHarmony 补丁自检 257 项通过。ArkTS 单文件检查无误；tablet/default/phone 三端构建成功；平板覆盖安装冷启后打开插件页与添加菜单可见。设备无可用兼容插件，outline 实际渲染与真实 DOM 类名回落仍待真机正例。证据见 dist/acceptance/20261221-r198/。
+
+## R199 运行状态扫光与侧栏常驻会话行契约（2026-12-21）
+
+- 运行状态扫光：`DesktopChatRunningStatus.ets` 把上游 TextShimmer.module.css 参数（1500ms / 300ms 延迟 / steps(48,end) / 48 步、0..32 步行程、105deg）落到 ArkUI `Animator` + `ShaderStyle`；基色/高光从 `desktop_chat_running_label` / `desktop_chat_running_shimmer` 读取，失败兜底原静态值。只保留原有 1000ms 时钟，无新增定时器或 `requestAnimationFrame`；`aboutToDisappear` 取消动画、清空 `onFrame`、释放动效减弱监听，`onVisibleAreaChange` 隐藏时停动画，主题切换后重读配色。
+- 集成修正：原 R199 的渐变采样点写成 `band + width * position` 再减 `band`，导致高光固定在中部不随 sweep 平移；已改为 `shimmerIntensity(width * position, band, width)`，并在 `check-chat-r16` 增加对应红臂变异体（自检 31 项）。
+- 侧栏常驻会话行：只新增离线契约门禁 `tools/check-sidebar-session-row-contract.mjs`（白名单 / SessionRow 不得半成品挂载 leading、trailing、hover / action 必须绑定本行 sessionId / 原版 Rows.tsx 归属；5 变异体）。**未实现**原生常驻承载，缺口仍为实差。集成时修正门禁两处问题：优先按 `hostcore/core-recipe.json` 的 `coreVersion` 定位当前核心树（避免 `dist/core/work` 遗留旧核心抢命中），以及 leading 位于 `css.slot` 且早于 `css.rowResting` 的运算符优先级错误。
+- 验证：ArkTS 单文件检查零错误；`check-chat-r16` 与 `--self-test`（31 变异）、`check-sidebar-session-row-contract` 与 `--self-test`（5 变异）、`check-gate-inventory`（754 步）通过；tablet/default/phone 三端构建成功。平板覆盖安装冷启后打开添加菜单、点空白关闭并保持插件页；未创建或改动会话，扫光实际观感/帧率与侧栏常驻行真机验证仍待办。证据见 dist/acceptance/20261221-r199/。
