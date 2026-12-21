@@ -20,6 +20,12 @@ const DOMAIN: number = 0xD5A2;
 const TAG: string = 'platform/cua-launcher';
 const POLL_MS: number = 300;
 const PERMISSION_POLL_MS: number = 500;
+/*
+ * 探针心跳间隔：Host 侧 `PERMISSION_PROBE_STALE_MS = 30s` 会把超过 30 秒未更新的
+ * permission-probe.json 判为陈旧并丢弃。这里只做「值变化才写」会让已授权状态在启动
+ * 30 秒后集体失效（UI 重新要求去开启）；因此即使值不变也按 5s 刷新一次 updatedAt。
+ */
+const PERMISSION_PROBE_REFRESH_MS: number = 5000;
 const HELPER_ABILITY: string = 'CuaHelperAbility';
 const PERMISSION_REQUEST_FILENAME: string = 'permission.request';
 const PERMISSION_PROBE_FILENAME: string = 'permission-probe.json';
@@ -43,14 +49,19 @@ interface PermissionRequestFile {
 }
 
 let launcherStarted: boolean = false;
+/** accessTokenId 进程内固定；缓存避免每 500ms 走一次 bundleManager 同步查询。 */
+let cachedAccessTokenId: number = -1;
 
 function probePermissions(): PermissionProbe {
   const denied: PermissionProbe = { controlDevice: false, screenCapture: false };
   try {
-    const info = bundleManager.getBundleInfoForSelfSync(
-      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+    if (cachedAccessTokenId < 0) {
+      const info = bundleManager.getBundleInfoForSelfSync(
+        bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+      cachedAccessTokenId = info.appInfo.accessTokenId;
+    }
     const atManager = abilityAccessCtrl.createAtManager();
-    const tokenId = info.appInfo.accessTokenId;
+    const tokenId = cachedAccessTokenId;
     return {
       controlDevice: atManager.checkAccessTokenSync(tokenId, CONTROL_DEVICE_PERMISSION) === 0,
       screenCapture: atManager.checkAccessTokenSync(tokenId, SCREEN_CAPTURE_PERMISSION) === 0,
@@ -112,16 +123,28 @@ function openPermissionPage(ctx: common.UIAbilityContext, requested: string): vo
   hilog.info(DOMAIN, TAG,
     'permission request: control=%{public}s capture=%{public}s requested=%{public}s',
     `${granted.controlDevice}`, `${granted.screenCapture}`, requested);
+  // 已授权就不再跳系统设置页（避免旧 UI 快照或重复请求把用户反复带去设置）。
   if (requested === 'screen') {
+    if (granted.screenCapture) {
+      hilog.info(DOMAIN, TAG, 'screen capture already granted; skip settings');
+      return;
+    }
     openAppSettingsPage(ctx, 'screen capture permission');
     return;
   }
   if (requested === 'control') {
+    if (granted.controlDevice) {
+      hilog.info(DOMAIN, TAG, 'control device already granted; skip settings');
+      return;
+    }
     openControlPermissionPage(ctx);
     return;
   }
   if (!granted.screenCapture) {
     openAppSettingsPage(ctx, 'screen capture permission');
+    return;
+  }
+  if (granted.controlDevice) {
     return;
   }
   openControlPermissionPage(ctx);
@@ -188,17 +211,20 @@ export function startCuaLauncher(filesDir: string, abilityCtx: common.UIAbilityC
     // 文件不存在属预期。
   }
 
-  // 主进程权限探针：值变化才落盘；Host 只读本文件即可展示授权态，不拉起 :cua。
+  // 主进程权限探针：值变化立即落盘，值不变也按心跳刷新 updatedAt（Host 30s 判陈旧）。
   let lastProbe: string = '';
+  let lastWriteAt: number = 0;
   const refreshProbe = (): void => {
     const probe = probePermissions();
     const key = `${probe.controlDevice}|${probe.screenCapture}`;
-    if (key === lastProbe) {
+    const now: number = Date.now();
+    if (key === lastProbe && now - lastWriteAt < PERMISSION_PROBE_REFRESH_MS) {
       return;
     }
     try {
       writeProbeFile(probePath, probe);
       lastProbe = key;
+      lastWriteAt = now;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'write permission probe failed: %{public}s', JSON.stringify(err));
     }

@@ -485,7 +485,7 @@
         "description": "$string:EntryAbility_desc",
         "icon": "$media:app_icon",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon",
+        "startWindowIcon": "$media:cua_transparent",
         "startWindowBackground": "$color:floating_transparent",
         "launchType": "singleton",
         "exported": false,

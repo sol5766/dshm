@@ -97,6 +97,7 @@ import {
   ThemeMode,
   pickDocument,
   pickFolder,
+  takePhoto,
   ReadAloud,
   shareText,
   PickOutcome,
@@ -231,6 +232,9 @@ export struct MobileShell {
   @StorageProp(KEY_THEME_MODE) private themeModeSetting: string = 'system';
   @StorageProp(KEY_APP_FOREGROUND) @Watch('onAppForeground') private appForegroundTick: number = 0;
   @StorageProp('dshBackTick') @Watch('onShellBackTick') private shellBackTick: number = 0;
+  /** WebApp 转交的快捷方式动作（phone 原生界面不加载 Web DOM，改由本壳执行）。 */
+  @StorageProp('dshNativeLaunchAction') @Watch('onNativeLaunchActionChanged')
+  private nativeLaunchAction: string = '';
 
   @State private snap: HubSnapshot = SessionHub.shared().snapshot();
   /** API 26 沉浸光感可用（不可用时回退到渐变/模糊兜底样式） */
@@ -403,7 +407,118 @@ export struct MobileShell {
     }
     if (this.active) {
       this.startOrRefresh(false);
+      this.consumeNativeLaunchAction();
     }
+  }
+
+  private onNativeLaunchActionChanged(): void {
+    this.consumeNativeLaunchAction();
+  }
+
+  /** 消费快捷方式动作：new-session / open-last-session / open-task-status（phone 原生界面）。 */
+  private consumeNativeLaunchAction(): void {
+    if (!this.active) {
+      return;
+    }
+    const id: string = this.nativeLaunchAction;
+    if (id.length === 0) {
+      return;
+    }
+    AppStorage.setOrCreate<string>('dshNativeLaunchAction', '');
+    if (id === 'new-session') {
+      this.tab = TAB_HOME;
+      this.detailOpen = false;
+      this.notice = '';
+      return;
+    }
+    if (id === 'open-session') {
+      const sid: string = AppStorage.get<string>('dshNativeLaunchSessionId') ?? '';
+      AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', '');
+      let target: SessionListItem | undefined = undefined;
+      for (let i = 0; i < this.snap.sessions.length; i++) {
+        if (this.snap.sessions[i].id === sid) {
+          target = this.snap.sessions[i];
+          break;
+        }
+      }
+      if (target !== undefined) {
+        this.openSession(target);
+      } else {
+        this.notice = '找不到对应会话';
+      }
+      return;
+    }
+    if (id === 'open-last-session') {
+      let target: SessionListItem | undefined = undefined;
+      const activeSid: string = AppStorage.get<string>('dshActiveSessionId') ?? '';
+      let latestAt: number = -1;
+      for (let i = 0; i < this.snap.sessions.length; i++) {
+        const row: SessionListItem = this.snap.sessions[i];
+        if (row.origin === 'subagent') {
+          continue;
+        }
+        if (activeSid.length > 0 && row.id === activeSid) {
+          target = row;
+          break;
+        }
+        if (target === undefined || row.updatedAt > latestAt) {
+          target = row;
+          latestAt = row.updatedAt;
+        }
+      }
+      if (target !== undefined) {
+        this.openSession(target);
+      } else {
+        this.notice = '暂无最近会话';
+      }
+      return;
+    }
+    if (id === 'open-task-status') {
+      this.showNativeTaskStatus();
+      return;
+    }
+    if (id === 'stop-task') {
+      const overrideSid: string = AppStorage.get<string>('dshNativeLaunchSessionId') ?? '';
+      AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', '');
+      const sid: string = overrideSid.length > 0 ? overrideSid : this.snap.selectedSessionId;
+      if (sid.length === 0) {
+        this.notice = '当前没有可停止的任务';
+        return;
+      }
+      this.hub.cancelTurn(sid).then((ok: boolean): void => {
+        if (!ok) {
+          const fresh = this.hub.snapshot();
+          this.notice = fresh.lastError.length > 0 ? fresh.lastError : '停止任务失败';
+        }
+      }).catch((_err: Object): void => {
+        this.notice = '停止任务失败';
+      });
+    }
+  }
+
+  /** 读 task-state.json 并用系统 Toast + 页内提示告知任务状态。 */
+  private showNativeTaskStatus(): void {
+    let message: string = '当前无进行中任务';
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = ctx.filesDir + '/dsh/home/task-state.json';
+      if (fs.accessSync(path)) {
+        const rec = JSON.parse(fs.readTextSync(path)) as Record<string, Object>;
+        if (rec.active === true) {
+          const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
+          const turn: number = Number(rec.turn);
+          message = '任务执行中：' + title + (Number.isFinite(turn) && turn > 0 ? '（第 ' + turn + ' 轮）' : '');
+        } else if (String(rec.state ?? '') === 'error') {
+          message = '最近任务失败';
+        } else if (String(rec.state ?? '') === 'done') {
+          message = '最近任务已完成';
+        }
+      }
+    } catch (e) { /* 读不到按无任务 */ }
+    this.notice = message;
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message, duration: 2500 });
+    } catch (e) { /* ignore */ }
   }
 
   aboutToDisappear(): void {
@@ -1011,6 +1126,7 @@ export struct MobileShell {
         this.loadHosts();
       }
       this.startOrRefresh(false);
+      this.consumeNativeLaunchAction();
     }
   }
 
@@ -2402,6 +2518,8 @@ export struct MobileShell {
       this.openFilesSheet();
     } else if (kind === 'attach') {
       this.addAttachment().catch((_err: Object) => {});
+    } else if (kind === 'camera') {
+      this.addPhoto().catch((_err: Object) => {});
     } else if (kind === 'plan') {
       this.togglePlan().catch((_err: Object) => {});
     }
@@ -2444,6 +2562,37 @@ export struct MobileShell {
       }
     } catch (e) {
       this.notice = '添加附件失败';
+    } finally {
+      this.attachBusy = false;
+    }
+  }
+
+  /** 系统相机拍照入会话（F3，无需 CAMERA 权限）；与附件共用同一上传链路。 */
+  private async addPhoto(): Promise<void> {
+    if (this.attachBusy) {
+      return;
+    }
+    if (this.snap.selectedSessionId.length === 0) {
+      this.notice = '请先选择一个会话再拍照';
+      return;
+    }
+    this.attachBusy = true;
+    try {
+      const picked: PickedFile = await takePhoto(getContext(this) as common.UIAbilityContext);
+      if (picked.outcome === PickOutcome.CANCELLED) {
+        return;
+      }
+      if (picked.outcome === PickOutcome.TOO_LARGE || picked.outcome === PickOutcome.FAILED) {
+        this.notice = picked.reason.length > 0 ? picked.reason : '拍照失败';
+        return;
+      }
+      const outcome: AttachOutcome = await this.hub.attachLocalFile(picked.name, picked.base64,
+        picked.bytes, picked.mediaType);
+      if (!outcome.ok) {
+        this.notice = `照片「${picked.name}」添加失败：${outcome.reason}`;
+      }
+    } catch (e) {
+      this.notice = '拍照失败';
     } finally {
       this.attachBusy = false;
     }
@@ -4527,6 +4676,7 @@ export struct MobileShell {
             this.ComposerChip('attach', $r('sys.symbol.paperclip'),
               this.attachBusy ? '上传中…' : (this.snap.attachments.length > 0 ? `${this.snap.attachments.length} 个附件` : '附件'),
               this.snap.attachments.length > 0)
+            this.ComposerChip('camera', $r('sys.symbol.picture'), '拍照', false)
             this.ComposerChip('plan', $r('sys.symbol.list_bullet'),
               this.snap.planActive ? '计划中' : '计划', this.snap.planActive)
           }

@@ -291,6 +291,14 @@
     {
       "name": "perm_window_transparent_reason",
       "value": "用于将桌宠的透明宿主窗口背景与阴影设为透明，避免拖动桌宠时露出白色底块"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "最近会话"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "任务状态"
     }
   ]
 }

@@ -16,6 +16,40 @@
           }
         }
       ]
+    },
+    {
+      "shortcutId": "id_recent_session",
+      "label": "$string:shortcut_recent_session",
+      "icon": "$media:startIcon",
+      "visible": true,
+      "wants": [
+        {
+          "bundleName": "com.dshm.dshclient",
+          "moduleName": "phone",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "dshWindow": "main",
+            "dshAction": "open-last-session"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "id_task_status",
+      "label": "$string:shortcut_task_status",
+      "icon": "$media:startIcon",
+      "visible": true,
+      "wants": [
+        {
+          "bundleName": "com.dshm.dshclient",
+          "moduleName": "phone",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "dshWindow": "main",
+            "dshAction": "open-task-status"
+          }
+        }
+      ]
     }
   ]
 }

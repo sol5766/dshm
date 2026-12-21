@@ -6237,6 +6237,28 @@ function registerCardState(ctx) {
     let lastBalanceAt = 0;
 
     /**
+     * 会话删除后清卡片：卡片数据来自 card-state.json，而「删除会话」不产生
+     * session/event，因此卡片不会自动收到通知。这里按当前 sessionId 检查
+     * `$DSH_HOME/sessions/<project>/<sid>` 是否仍存在（只在已保存会话且无活动任务时每 30s
+     * 轻量检查）；会话被删则把当前会话清为空态并触发写盘，桌面卡片/Watcher 随更新消失旧标题。
+     */
+    const cardSessionStillExists = (sid) => {
+      if (typeof sid !== 'string' || sid.length === 0) return false;
+      const root = path.join(HOME_DIR, 'sessions');
+      try {
+        for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+          if (!ent.isDirectory()) continue;
+          if (ent.name === sid) return true;
+          try {
+            const children = fs.readdirSync(path.join(root, ent.name), { withFileTypes: true });
+            if (children.some((c) => c.isDirectory() && c.name === sid)) return true;
+          } catch { /* 单个 project 目录不可读继续 */ }
+        }
+      } catch { /* sessions 不存在：视为不存在 */ }
+      return false;
+    };
+
+    /**
      * 取会话标题：优先用本次进程收到过的 `session/title` 事件；没有就**回看会话内存日志**
      * （`session.log`）里最后一条 session/title —— 老会话的标题是在上一次进程里生成的，
      * 新启动的宿主不会重放那个事件，只看实时事件会得到空标题（真机实测：卡片只显示"执行中"）。
@@ -6789,6 +6811,15 @@ function registerCardState(ctx) {
       if (Date.now() - usageLastCompactAt >= 10 * 60 * 1000) compactUsage();
     }, 10 * 60 * 1000);
     if (balanceTimer.unref) balanceTimer.unref();
+    const sessionCleanupTimer = setInterval(() => {
+      if (current.sessionId.length === 0) return;
+      if (activeTasks.has(current.sessionId) || taskActive) return;
+      if (cardSessionStillExists(current.sessionId)) return;
+      diag('card-state: 当前会话已被删除，卡片清为空态 sessionId=' + String(current.sessionId));
+      current = { sessionId: '', title: '', state: 'idle', turn: 0, step: 0 };
+      scheduleWrite();
+    }, 30 * 1000);
+    if (sessionCleanupTimer.unref) sessionCleanupTimer.unref();
     return { stateFile, usageFile };
   } catch (e) {
     diag('card-state 注册异常：' + String(e && e.message ? e.message : e));

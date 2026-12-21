@@ -14,7 +14,10 @@ import { formBindingData, FormExtensionAbility, formInfo, formProvider } from '@
 import { Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { buildCardBinding, loadFormIds, readCardState, saveFormIds } from './CardState';
+import {
+  buildCardBinding, loadFormDimension, loadFormIds, readCardState, removeFormDimension,
+  saveFormDimension, saveFormIds
+} from './CardState';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-CARD';
@@ -36,14 +39,21 @@ export default class UsageFormAbility extends FormExtensionAbility {
         saveFormIds(filesDir, ids);
       }
     }
-    hilog.info(DOMAIN, TAG, 'onAddForm formId=%{public}s', formId);
-    return formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir)));
+    let dimension: string = '2';
+    try {
+      const rawDim = want.parameters ? want.parameters[formInfo.FormParam.DIMENSION_KEY] : undefined;
+      if (rawDim !== undefined && rawDim !== null) dimension = String(rawDim);
+    } catch (e) { dimension = '2'; }
+    if (formId.length > 0) saveFormDimension(filesDir, formId, dimension);
+    hilog.info(DOMAIN, TAG, 'onAddForm formId=%{public}s dim=%{public}s', formId, dimension);
+    return formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir), dimension));
   }
 
   onUpdateForm(formId: string): void {
     const filesDir: string = this.context.filesDir;
+    const dimension: string = loadFormDimension(filesDir, formId);
     const data: formBindingData.FormBindingData =
-      formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir)));
+      formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir), dimension));
     formProvider.updateForm(formId, data).catch((error: BusinessError) => {
       hilog.warn(DOMAIN, TAG, 'onUpdateForm 更新失败 code=%{public}d msg=%{public}s', error.code, error.message);
     });
@@ -58,6 +68,7 @@ export default class UsageFormAbility extends FormExtensionAbility {
     const filesDir: string = this.context.filesDir;
     const ids: string[] = loadFormIds(filesDir).filter((x: string): boolean => x !== formId);
     saveFormIds(filesDir, ids);
+    removeFormDimension(filesDir, formId);
     hilog.info(DOMAIN, TAG, 'onRemoveForm formId=%{public}s', formId);
   }
 }

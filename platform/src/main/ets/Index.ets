@@ -135,6 +135,7 @@ export {
   readAppVersionText
 } from './system/FilePicker';
 export type { PickedFile, PickedFolder } from './system/FilePicker';
+export { takePhoto } from './system/CameraPicker';
 // 【2026-10-06】目录授权的**持久化与跨启动恢复**（`persistPermission` 记下来 +
 // 启动 `activatePermission` 启用回来）。手持档"侧边栏工作区文件"选完当场能读、重启后也能读
 // 靠的就是这一对；判据与真机原始读数见 docs/105。

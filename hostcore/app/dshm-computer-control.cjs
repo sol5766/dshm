@@ -25,11 +25,12 @@ const STATUS_FILE = 'status.json';
 const START_REQUEST_FILE = 'start.request';
 const PERMISSION_REQUEST_FILE = 'permission.request';
 const PERMISSION_PROBE_FILE = 'permission-probe.json';
-/* 主进程每 500ms 刷新探针；超过该窗口视为陈旧，回退到 :cua status.json / 未知，避免旧授权态长期生效。 */
+/* 主进程探针按 5s 心跳刷新 updatedAt；30s 未更新才视为陈旧，回退到 :cua status.json / 未知。 */
 const PERMISSION_PROBE_STALE_MS = 30 * 1000;
 const CMD_PREFIX = 'cmd-';
 const ACK_PREFIX = 'ack-';
-const POLL_MS = 25;
+/* 文件桥 ack 轮询：10ms 一次，并先读再睡，避免每次点击白等一个固定 25ms 间隔。 */
+const POLL_MS = 10;
 const MAX_OPS_PER_COMMAND = 500;
 const MAX_TEXT_LENGTH = 5000;
 const WHEEL_NOTCHES_PER_PAGE = 3;
@@ -584,7 +585,6 @@ function registerComputerControl(ctx, options) {
     const deadline = Date.now() + timeoutMs;
     try {
       while (Date.now() < deadline) {
-        await sleep(POLL_MS);
         const ack = readJsonFile(ackPath);
         if (ack && ack.id === id) {
           if (ack.ok === true) return ack.data ?? {};
@@ -592,6 +592,7 @@ function registerComputerControl(ctx, options) {
           const message = typeof ack.error?.message === 'string' ? ack.error.message : '电脑控制执行端返回失败';
           throw fail(mapHelperCode(code), message, false);
         }
+        await sleep(POLL_MS);
       }
       throw fail('timeout', `电脑控制执行端在 ${timeoutMs}ms 内未应答（命令类型 ${type}）；请重新观察后再决定，不要盲目重试`, true);
     } finally {
@@ -917,9 +918,11 @@ function registerComputerControl(ctx, options) {
             await sleep(400);
           }
           let layout;
-          try {
-            layout = await callBridge('window_layout', {}, timeouts.commandMs);
-          } catch { layout = undefined; }
+          if (args.skip_window_layout !== true) {
+            try {
+              layout = await callBridge('window_layout', {}, timeouts.commandMs);
+            } catch { layout = undefined; }
+          }
           const rects = Array.isArray(layout?.windows) ? layout.windows : [];
           const target = pickTargetWindow(rects);
           const payload = {
@@ -1258,15 +1261,40 @@ function registerComputerControl(ctx, options) {
         const settings = loadSettings();
         if (body.action === 'open-permission') {
           if (!supported) { sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1 的 entry 安装包' }); return; }
+          const permission = body.permission === 'control' || body.permission === 'screen' ? body.permission : '';
+          // 已经授予的权限不再写 permission.request / 不再跳系统设置页：
+          // 面板缓存、旧会话或模型重复请求都不能把用户反复带去「去开启」。
+          const snapshot = statusSnapshot();
+          const alreadyGranted = permission === 'control'
+            ? snapshot.permissions.controlDevice === true
+            : permission === 'screen'
+              ? snapshot.permissions.screenCapture === true
+              : snapshot.permissions.controlDevice === true && snapshot.permissions.screenCapture === true;
+          if (alreadyGranted) {
+            scheduleIdleShutdown();
+            sendJson(response, 200, {
+              ...snapshot,
+              ok: true,
+              requested: false,
+              alreadyGranted: true,
+              permission,
+              message: permission === 'control'
+                ? '「辅助操作」已开启，无需重复设置'
+                : permission === 'screen'
+                  ? '「截屏」已开启，无需重复设置'
+                  : '两项权限均已开启，无需重复设置',
+            });
+            return;
+          }
           // 只写 permission.request：由 ArkTS 主进程 CuaLauncher 直接打开系统设置页，
           // 不再等待/拉起 :cua（拉起会闪一下透明执行端窗口）。
-          const permission = body.permission === 'control' || body.permission === 'screen' ? body.permission : '';
           writePermissionRequest(permission);
           scheduleIdleShutdown();
           sendJson(response, 200, {
-            ...statusSnapshot(),
+            ...snapshot,
             ok: true,
             requested: true,
+            alreadyGranted: false,
             permission,
             message: permission === 'control'
               ? '已打开「辅助操作」系统设置页；开启后请返回这里'

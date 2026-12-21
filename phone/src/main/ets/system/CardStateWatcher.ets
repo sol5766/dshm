@@ -12,7 +12,7 @@ import { formBindingData, formProvider } from '@kit.FormKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { buildCardBinding, loadFormIds, readCardState } from '../form/CardState';
+import { buildCardBinding, loadFormDimension, loadFormIds, readCardState } from '../form/CardState';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-CARD';
@@ -51,10 +51,11 @@ export function startCardStateWatcher(filesDir: string): () => void {
       if (pending.length === 0) {
         return;
       }
-      const binding: formBindingData.FormBindingData =
-        formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir)));
+      const state = readCardState(filesDir);
       hilog.info(DOMAIN, TAG, '准备更新卡片 forms=%{public}d rawLen=%{public}d', pending.length, raw.length);
       for (const id of pending) {
+        const binding: formBindingData.FormBindingData = formBindingData.createFormBindingData(
+          buildCardBinding(state, loadFormDimension(filesDir, id)));
         formProvider.updateForm(id, binding).then((): void => {
           deliveredRaw.set(id, raw);
           hilog.info(DOMAIN, TAG, '卡片更新成功 formId=%{public}s', id);

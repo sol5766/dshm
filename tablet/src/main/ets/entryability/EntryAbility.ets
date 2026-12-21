@@ -70,6 +70,7 @@ import { distributedDataObject, commonType } from '@kit.ArkData';
 import { fileUri } from '@kit.CoreFileKit';
 import {
   applyThemeMode,
+  FloatingBallService,
   EVENT_HOST_CONNECTED,
   EVENT_KEY_HOST_TOKEN,
   EVENT_KEY_HOST_URL,
@@ -2716,6 +2717,7 @@ export default class EntryAbility extends UIAbility {
     this.refreshDecorCaps(this.mainWindow);
     if (this.launchParams.kind === WindowKind.MAIN) {
       writeAppLifecycle(this.context.filesDir, true, 'onForeground');
+      FloatingBallService.noteMainForeground();
     }
 
     /*
@@ -3210,6 +3212,7 @@ export default class EntryAbility extends UIAbility {
     this.appBackgrounded = true;
     if (this.launchParams.kind === WindowKind.MAIN) {
       writeAppLifecycle(this.context.filesDir, false, 'onBackground');
+      FloatingBallService.noteMainBackground();
     }
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）
     /* 第二个参数 false = "正在离开前台"：手持档在这条链上一律不碰系统状态栏（见函数头注）。 */

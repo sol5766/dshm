@@ -1,7 +1,13 @@
 {
   "string": [
-    { "name": "perm_float_ball_reason", "value": "Shows DSHM task status as a floating ball above other apps" },
-    { "name": "perm_writable_code_memory_reason", "value": "Accelerates code execution and tool calls in the built-in script engine" },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "Shows DSHM task status as a floating ball above other apps"
+    },
+    {
+      "name": "perm_writable_code_memory_reason",
+      "value": "Accelerates code execution and tool calls in the built-in script engine"
+    },
     {
       "name": "module_desc",
       "value": "DSHM"
@@ -269,6 +275,14 @@
     {
       "name": "perm_running_lock_reason",
       "value": "Keep the CPU awake while a long task (core unpack, host startup, package install) runs, so it is not throttled or suspended halfway"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Recent session"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "Task status"
     }
   ]
 }
