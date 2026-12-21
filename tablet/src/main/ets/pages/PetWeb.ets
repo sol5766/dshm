@@ -50,11 +50,38 @@ class PetBridge {
   private nativePx: number = Number.NaN;
   private nativePy: number = Number.NaN;
   private nativeCount: number = 0;
-
+  private lastPushAt: number = 0;
+  private lastPushPx: number = Number.NaN;
+  private lastPushPy: number = Number.NaN;
+  /**
+   * 与 setBounds 等价，但由 asyncMethodList 暴露：插件调用时不会阻塞 WebView 的 JS 线程
+   * （同步桥每次往返约 4~6ms，拖动时每帧都调会把页面帧率拖低）。本方法已在 UI 线程执行，
+   * 直接应用即可，不再额外 setTimeout 延迟一帧。
+   */
+  setBoundsAsync(x: number, y: number, w: number, h: number, boxX: number, boxY: number,
+    size: number, bottomPad: number, vx: number, vy: number, marginL: number, marginT: number): void {
+    this.setBounds(x, y, w, h, boxX, boxY, size, bottomPad, vx, vy, marginL, marginT);
+  }
   noteNativePointer(x: number, y: number): void {
     this.nativePx = x;
     this.nativePy = y;
     this.nativeCount++;
+    // 指针推送节流：每 ~8ms 且移动超过 0.5vp 才推一次，避免高频 runJavaScript 拖慢触摸派发。
+    const now: number = Date.now();
+    if (now - this.lastPushAt < 8) {
+      return;
+    }
+    if (Number.isFinite(this.lastPushPx) &&
+      Math.abs(x - this.lastPushPx) < 0.5 && Math.abs(y - this.lastPushPy) < 0.5) {
+      return;
+    }
+    this.lastPushAt = now;
+    this.lastPushPx = x;
+    this.lastPushPy = y;
+    const c: webview.WebviewController | undefined = this.controller;
+    if (c !== undefined) {
+      c.runJavaScript(`window.__DSHM_PET_POINTER__=[${x},${y},${this.nativeCount}]`).catch((): void => {});
+    }
   }
 
   getNativePointer(): string {
@@ -495,6 +522,7 @@ struct PetWeb {
           name: '__DSHM_PET_BRIDGE__',
           methodList: ['setBounds', 'getWinOrigin', 'getNativePointer', 'setInteractive', 'setInputBusy', 'setInputRegions',
             'requestKeyboardFocus', 'openDshSite', 'focusDshHost'],
+          asyncMethodList: ['setBoundsAsync'],
           controller: this.controller
         })
         .onTouch((e: TouchEvent): void => {
