@@ -20,6 +20,8 @@
  *     state-success-primary = static-green-500（:36,:122 rgb(34,197,94) = #22C55E，亮暗同值）；
  *     dsh-client-ui-primitives/src/client/StateDot.module.css:17-19 done → state-success-primary，
  *     Rows.tsx:346-348 未读完成 = done / 未读失败 = error。
+ * - R183 代码预览宽度：DesktopFileCodePreview.refresh 以最宽源码行测量值 + 行号宽 + 48 得到 codeWidth。
+ *     宽字形用当前字体实测，Tab 保留为源码字符；同源续读只测新增整行。
  *
  * 用法：
  *   node tools/check-files-preview-typography.mjs
@@ -85,6 +87,67 @@ function colorMap(text, problems, label) {
     }
   }
   return map;
+}
+
+// ---- R183 代码预览宽度：抽取真实 measureSourceWidth 做针对性行为测试 ----
+function judgeFileCodeWidthBehavior(fileCode, problems) {
+  if (!fileCode) return;
+  const endAnchor = '\n  private findInputId';
+  let region = sliceRegion(fileCode, '  private sampleWidth(', endAnchor);
+  if (!region.includes('private measureSourceWidth(')) region = sliceRegion(fileCode, '  private measureSourceWidth(', endAnchor);
+  if (!region.includes('private measureSourceWidth(')) { problems.push('✗ DesktopFileCodePreview 找不到 measureSourceWidth'); return; }
+  const cx = { CODE_SIZE: 13 };
+  let Harness;
+  try {
+    const src = region.replace(/^[ \t]*(?:private|public|protected|static)[ \t]+/gm, '');
+    Harness = runInNewContext(stripTypeScriptTypes('class __H {\n' + src + '\n}\n__H', { mode: 'strip' }), cx, { timeout: 1000 });
+  } catch (err) {
+    problems.push(`✗ DesktopFileCodePreview 宽度行为无法执行：${err.message}`);
+    return;
+  }
+  const calls = [];
+  const measureText = (req) => {
+    const text = String(req && req.textContent !== undefined ? req.textContent : '');
+    calls.push(text);
+    let width = 0;
+    for (const ch of text) width += ch.codePointAt(0) > 0x2e80 ? 18 : 6;
+    return width;
+  };
+  const make = () => {
+    const self = new Harness();
+    self.codeFamily = 'monospace';
+    self.getUIContext = () => ({ getMeasureUtils: () => ({ measureText }), px2vp: (v) => v });
+    return self;
+  };
+  try {
+    const self = make();
+    const ascii = 'a'.repeat(30);
+    const cjk = '中'.repeat(19);
+    const wAscii = self.measureSourceWidth([ascii], 0, 0);
+    const wCjk = self.measureSourceWidth([cjk], 0, 0);
+    const wBoth = self.measureSourceWidth([ascii, cjk], 0, 0);
+    if (!(wCjk > wAscii && wBoth === wCjk)) problems.push(`✗ DesktopFileCodePreview 宽度行为 全角视觉更宽：ASCII=${wAscii} 全角=${wCjk} 混排=${wBoth}`);
+    calls.length = 0;
+    const next = self.measureSourceWidth([ascii, 'b'.repeat(50)], 1, wAscii);
+    if (!(next >= wAscii) || calls.length === 0 || calls.some((text) => text.includes(ascii))) {
+      problems.push(`✗ DesktopFileCodePreview 宽度行为 增量只测新尾部：calls=${JSON.stringify(calls)} next=${next}`);
+    }
+    calls.length = 0;
+    const raw = ['a\tb'];
+    self.measureSourceWidth(raw, 0, 0);
+    if (raw[0] !== 'a\tb' || calls.length !== 1 || calls[0] !== raw[0]) {
+      problems.push('✗ DesktopFileCodePreview 宽度行为 交给字体度量的原行必须保留 Tab');
+    }
+    const lines = sliceRegion(fileCode, 'private SourceLines(', 'private findLimitNotice');
+    expect(problems, 'DesktopFileCodePreview SourceLines', lines,
+      /\.wordBreak\(this\.wrap \? WordBreak\.BREAK_ALL : WordBreak\.NORMAL\)/,
+      '关闭换行应保留 wordBreak 绑定');
+    if (!/\.maxLines\(this\.wrap\s*\?\s*[^:]+:\s*1\)/.test(lines)) {
+      problems.push('✗ DesktopFileCodePreview 宽度行为 关闭换行 maxLines 应绑定 1');
+    }
+  } catch (err) {
+    problems.push(`✗ DesktopFileCodePreview 宽度行为抛错：${err.message}`);
+  }
 }
 
 function judgeCodeFindModel(modelSource, problems) {
@@ -511,6 +574,7 @@ export function judge(sources) {
   }
 
   judgeCodeFindModel(fileCodeModel, problems);
+  judgeFileCodeWidthBehavior(fileCode, problems);
 
   if (!regexWorker) {
     problems.push('✗ 缺少 ' + FILES.fileCodeRegexWorker);

@@ -145,6 +145,7 @@ export struct DesktopFileCodePreview {
   private lastLanguage: string = '';
   private lastOwnerKey: string = '';
   private lastCodeFamily: string = '';
+  private maxLineTextWidth: number = 0;
   /** 当前这次渲染的着色已完成，或确认无可着色内容；取消/失败/隐藏时保持 false 以便重试。 */
   private highlightSettled: boolean = false;
   private jumpTimer: number = -1;
@@ -295,23 +296,24 @@ export struct DesktopFileCodePreview {
     }
     this.highlightSettled = false;
     const lines = code.split('\n');
-    let longest = '';
     const rows = lines.map((line: string, index: number): DesktopFileCodeRow => {
-      if (line.length > longest.length) { longest = line; }
       const number = this.firstLine + index;
       return { key: generation + ':' + number, number: number, text: line, findRanges: [],
         findActiveStart: -1, findActiveEnd: -1 };
     });
     const ui = this.getUIContext();
-    const measure = ui.getMeasureUtils();
-    this.numberWidth = Math.max(2, String(this.firstLine + rows.length - 1).length) * 9;
-    this.codeWidth = Math.ceil(ui.px2vp(measure.measureText({ textContent: longest,
-      fontFamily: this.codeFamily, fontSize: CODE_SIZE }))) + this.numberWidth + 48;
     const continuing: boolean = this.lastOwnerKey === this.ownerKey && this.lastSource.length > 0 &&
       this.lastFirstLine === this.firstLine &&
-      this.lastLanguage === this.language && code.startsWith(this.lastSource);
+      this.lastLanguage === this.language &&
+      (code === this.lastSource || code.startsWith(this.lastSource + '\n'));
+    const previousRows = continuing ? this.data.totalCount() : 0;
+    const reuseWidth = previousRows > 0 && this.lastCodeFamily === this.codeFamily;
+    this.maxLineTextWidth = this.measureSourceWidth(lines, reuseWidth ? previousRows : 0,
+      reuseWidth ? this.maxLineTextWidth : 0);
+    this.numberWidth = Math.max(2, String(this.firstLine + rows.length - 1).length) * 9;
+    this.codeWidth = Math.ceil(this.maxLineTextWidth) + this.numberWidth + 48;
     if (continuing) {
-      this.data.append(rows.slice(this.lastSource.split('\n').length));
+      this.data.append(rows.slice(previousRows));
     } else {
       this.data.reset(rows);
       this.findRowRanges.clear();
@@ -345,6 +347,61 @@ export struct DesktopFileCodePreview {
 
   private tokenColor(token: DesktopMarkdownCodeToken): ResourceColor {
     return (this.darkCode ? token.dark : token.light) || $r('sys.color.font_primary');
+  }
+
+  private sampleWidth(text: string, fallback: number): number {
+    try {
+      const ui = this.getUIContext();
+      const pixels = ui.getMeasureUtils().measureText({ textContent: text, fontFamily: this.codeFamily,
+        fontSize: CODE_SIZE });
+      if (Number.isFinite(pixels) && pixels > 0) {
+        const value = ui.px2vp(pixels);
+        if (Number.isFinite(value) && value > 0) { return value; }
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
+  private isPlainAsciiLine(line: string): boolean {
+    for (let index = 0; index < line.length; index++) {
+      const code: number = line.charCodeAt(index);
+      if (code < 0x20 || code > 0x7e) { return false; }
+    }
+    return true;
+  }
+
+  /**
+   * 换行关闭时的源码文本宽：只实测当前源页/增量尾部，并复用已缓存的最大宽。
+   * 已知等宽字族的纯 ASCII 无 tab 行按最长行实测一次；其他字族及含非 ASCII/tab 的行逐条实测，
+   * 重复行复用同次结果，避免流式追加每次重测已缓存页。
+   */
+  private measureSourceWidth(lines: string[], startIndex: number, priorWidth: number): number {
+    let width = priorWidth;
+    if (lines.length <= startIndex) { return width; }
+    const monospace = this.codeFamily === 'monospace';
+    let longestAscii = '';
+    const measuredLines: Map<string, number> = new Map<string, number>();
+    for (let index = startIndex; index < lines.length; index++) {
+      const line = lines[index];
+      if (line.length === 0) { continue; }
+      if (monospace && this.isPlainAsciiLine(line)) {
+        if (line.length > longestAscii.length) { longestAscii = line; }
+        continue;
+      }
+      const cached = measuredLines.get(line);
+      if (cached !== undefined) {
+        if (cached > width) { width = cached; }
+        continue;
+      }
+      const measured = this.sampleWidth(line, line.length * CODE_SIZE * 3);
+      measuredLines.set(line, measured);
+      if (measured > width) { width = measured; }
+    }
+    if (longestAscii.length > 0) {
+      const measured = this.sampleWidth(longestAscii, longestAscii.length * CODE_SIZE);
+      if (measured > width) { width = measured; }
+    }
+    return width;
   }
 
   private findInputId(): string { return this.focusBase + '-find-input'; }
@@ -1192,6 +1249,7 @@ export struct DesktopFileCodePreview {
                 String(index) + ':' + segment.match + ':' + (segment.selected ? '1' : '0') + ':' + segment.text)
             }.key('desktopFileCodeLine-' + line.number).layoutWeight(1).fontSize(CODE_SIZE).fontFamily(this.codeFamily)
               .lineHeight(CODE_LINE).fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
+              .maxLines(this.wrap ? 0x7fffffff : 1)
               .wordBreak(this.wrap ? WordBreak.BREAK_ALL : WordBreak.NORMAL)
               .onTouch((event: TouchEvent): void => { this.handleSourceTouch(event); })
           }.width('100%').padding({ left: 16, right: 16 }).alignItems(VerticalAlign.Top)

@@ -851,3 +851,11 @@
 - tablet QA 覆盖安装后打开 Hooks 设置并返回会话，未编辑设置或发送消息。图标专项用 Chromium 和 ArkUI 渲染回放验收，未在真机逐项验图。按要求跳过物理旋转和 PC 发布 Profile。
 - 全量回放 762 项。适配观察器静态判据后，R51/R57 四条定向复验通过，其余 18 项失败与 R181 基线退出码一致。
 - 证据见 dist/acceptance/20261221-r182/ 下的 icons-browser.log、r54-final-self.log、compiler-icon-observation.log、device-matrix.json、qa-settings-smoke.json 和 compare-r181.json。
+
+## R183 插件输入描边与文件预览单行宽度（2026-12-21）
+
+- 原生插件通用设置输入框按 WebUI 的无效、聚焦、普通顺序选择描边，禁用时使用低强调文字。焦点按命名空间和字段跟踪，前一字段迟到失焦不会清除当前字段描边。
+- 文件预览关闭换行时每条源码保持单行，并用当前字体度量宽度。默认等宽字体的纯 ASCII 行合并成一次实测，完整行续读复用前页最大宽，源码中的 Tab 和复制偏移原样保留。
+- Edge 复现旧版按字符数选宽度导致的 10 组低估。文件预览专项门禁覆盖宽字符、增量尾部、原始 Tab 和单行设置；设置回放覆盖 Chromium 样式和 ArkTS 状态切换，共 27 项通过。
+- ArkTS 两文件零错误，tablet 与 2in1 调试构建和产物检查通过。证据见 dist/acceptance/20261221-r183/ 下的 preview-width-oracle.log、preview-typography-self.log、settings-field-state.log 和 device-matrix.json。
+- tablet QA 覆盖安装后打开原生设置并返回会话。当前设置导航未匹配到子智能体入口，字段焦点及预览滚动以本机回放验收。未修改真机设置，按要求跳过物理旋转和 PC 发布 Profile。证据见 qa-settings-smoke.json。

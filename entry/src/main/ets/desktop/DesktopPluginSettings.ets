@@ -81,6 +81,7 @@ export struct DesktopPluginSettings {
   @State @Watch('providerFailureChanged') private providerFailure: boolean = false;
   @State private providerPickerOpen: boolean = false;
   @State private resetHoverField: string = '';
+  @State private focusedFieldKey: string = '';
   @State private providerHoverField: string = '';
   @State private billingHoverField: string = '';
   @State private defaultModelHover: boolean = false;
@@ -1064,6 +1065,20 @@ export struct DesktopPluginSettings {
     return namespace + '|' + field;
   }
 
+  private fieldFocused(namespace: string, field: string): boolean {
+    return this.canEdit() && this.focusedFieldKey === this.resetFieldKey(namespace, field);
+  }
+
+  private fieldBorderColor(namespace: string, field: string): ResourceColor {
+    if (this.invalidWebLimit(namespace, field) || this.invalidIntegerField(namespace, field)) {
+      return $r('app.color.desktop_state_error_primary');
+    }
+    if (this.fieldFocused(namespace, field)) {
+      return $r('app.color.desktop_state_business_primary');
+    }
+    return $r('app.color.desktop_hairline_l4');
+  }
+
   /** WebUI `fields.tsx`：字段非法时只显示内联错误文案，替换提示与生效值；aria-describedby 也指向该错误。 */
   private fieldInvalidText(namespace: string, field: string): string {
     if (!this.invalidWebLimit(namespace, field) && !this.invalidIntegerField(namespace, field)) { return ''; }
@@ -1118,9 +1133,11 @@ export struct DesktopPluginSettings {
         .key('pluginSetting-' + field)
         .id(this.isAgentLoopParallelField(namespace, field) ? DESKTOP_AGENT_LOOP_PARALLEL_INPUT_ID : 'pluginSetting-' + field)
         .nextFocus(this.agentLoopParallelFieldFocus(namespace, field))
-        // WebUI `fields.module.css:115-125` `.input`：0.5px `border-l4` 描边、`bg-layer-3` 底色。
+        // WebUI `fields.module.css:115-139` `.input`：0.5px idle `border-l4`、可编辑聚焦 `state-business-primary`、
+        // `aria-invalid` 严格优先 `state-error-primary`；disabled 文字 `label-tertiary`，无 hover 边框/outline。
         .width('100%').height(34).fontSize(Fs.COMPACT).borderRadius(Radius.M).padding({ left: 12, right: 12 })
-        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+        .fontColor(this.canEdit() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor(namespace, field) })
         .backgroundColor($r('app.color.desktop_surface_layer3'))
         .enabled(this.canEdit())
         .accessibilityText(ariaLabel)
@@ -1133,9 +1150,11 @@ export struct DesktopPluginSettings {
           if (text !== this.field(namespace, field)) { this.stage(namespace, field, text); }
         })
         .onFocus((): void => {
+          if (this.canEdit()) { this.focusedFieldKey = this.resetFieldKey(namespace, field); }
           if (this.isAgentLoopParallelField(namespace, field)) { this.agentLoopParallelInputFocused = true; }
         })
         .onBlur((): void => {
+          if (this.focusedFieldKey === this.resetFieldKey(namespace, field)) { this.focusedFieldKey = ''; }
           if (this.isAgentLoopParallelField(namespace, field)) { this.agentLoopParallelInputFocused = false; }
         })
         .onKeyPreIme((event: KeyEvent): boolean => this.agentLoopParallelBackKey(event, namespace, field))
