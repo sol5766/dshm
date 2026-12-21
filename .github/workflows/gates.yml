@@ -1761,6 +1761,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-remaining-performance.mjs --self-test
 
+      - name: 门禁 · check-p3-performance-redundancy（P3 冷启 / 长历史 / 切会话 / 槽位挂载冗余收口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-p3-performance-redundancy.mjs
+
+      - name: 自检 · check-p3-performance-redundancy（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-p3-performance-redundancy.mjs --self-test
+
       - name: 门禁 · check-streaming-performance-2（第六轮流式 / 会话性能 follow-up）
         if: ${{ !cancelled() }}
         run: node tools/check-streaming-performance-2.mjs
