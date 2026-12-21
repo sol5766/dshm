@@ -945,6 +945,21 @@ function judgeStatic(src, problems) {
   for (const token of ['checkbox-group', 'checkbox-mixed', 'missing-label', 'radio']) {
     if (!compat.includes(`reason: '${token}'`)) fail('[STATIC]', '缺少安全降级原因: ' + token);
   }
+  const observeBlocks = Array.from(compat.matchAll(/\.observe\([^,]+,\s*\{([\s\S]*?)\}\);/g), (match) => match[1]);
+  const observedBlock = observeBlocks.find((block) => /attributeFilter\s*:/.test(block));
+  if (observedBlock === undefined) {
+    fail('[R55]', '页面观察器必须保留显式 attributeFilter');
+  } else {
+    let filterText = observedBlock;
+    const filterIdent = /attributeFilter\s*:\s*([A-Za-z_$][\w$]*)\s*\.slice\s*\(\s*\)/.exec(observedBlock);
+    if (filterIdent !== null) {
+      const escaped = filterIdent[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const declared = new RegExp('const\\s+' + escaped + '\\s*=\\s*(?:Object\\.freeze\\()?\\[([\\s\\S]*?)\\]').exec(compat);
+      if (declared !== null) filterText = declared[1];
+    }
+    if (/['"](?:style|class)['"]/.test(filterText)) fail('[R55]', '页面观察器不得全量监听 style/class');
+    if (!/['"](?:hidden|aria-hidden)['"]/.test(filterText)) fail('[R55]', '页面观察器需保留 hidden/aria-hidden 显隐观察');
+  }
 
   const pairsMatch = /const COMPAT_KIND_PAIRS: string\[\] = \[([\s\S]*?)\];/.exec(coordinator);
   if (pairsMatch === null) {
@@ -2509,12 +2524,147 @@ function testControlHeights(compatSrc, core, problems) {
   }
 }
 
+function testVisibleA11yLabels(compatSrc, core, problems) {
+  const fail = (msg) => problems.push('[A11Y-LABEL] ' + msg);
+  const api = loadCompatModule(compatSrc);
+  const env = createFakeEnv();
+  const { el } = env;
+  const hiddenRef = el('span', { id: 'save-name', hidden: true }, ['保存更改']);
+  const noneRef = el('span', { id: 'close-name' }, ['关闭面板']);
+  noneRef.style = { display: 'none' };
+  const save = el('button', { type: 'button', 'aria-label': '回退名称', 'aria-labelledby': 'save-name' }, ['保存']);
+  const close = el('button', { type: 'button', 'aria-labelledby': 'close-name' }, ['关闭']);
+  const exportBtn = el('button', { type: 'button', 'aria-label': '导出全部' }, ['导出']);
+  const hiddenChild = el('span', { hidden: true }, ['隐藏子']);
+  const noneChild = el('span', {}, ['不显示子']);
+  noneChild.style = { display: 'none' };
+  const ariaHiddenChild = el('span', { 'aria-hidden': 'true' }, ['可见辅助']);
+  const mixed = el('button', { type: 'button' }, [hiddenChild, noneChild, ariaHiddenChild, '主操作']);
+  const longHidden = 'HIDDEN_WIDTH_MARKER'.repeat(8);
+  const shortBtn = el('button', { type: 'button' }, ['短按钮', el('span', { hidden: true }, [longHidden])]);
+  const iconBtn = el('button', { type: 'button', 'aria-label': '图标按钮' }, [
+    el('svg', { 'aria-hidden': 'true' }, [el('path', { d: 'M0 0' }, [])])
+  ]);
+  const dynExtra = el('span', { hidden: true }, ['展开项']);
+  const dynBtn = el('button', { type: 'button' }, ['动态主', dynExtra]);
+  const root = el('div', {}, [save, close, exportBtn, mixed, shortBtn, iconBtn, dynBtn, hiddenRef, noneRef]);
+  const { ui, meta, treeMessage } = subscribeProjected(api, env, root);
+  if (meta.status !== 'ready' || treeMessage === null) {
+    fail(`标签页应 ready，实际 ${meta.status}/${meta.reason}`);
+    ui.dispose();
+    return;
+  }
+  const buttons = treeMessage.nodes.filter((node) => node.kind === 'button');
+  const pick = (tag, tokens) => {
+    const node = buttons.find((item) => tokens.some((token) =>
+      String(item.label || '').includes(token) || String(item.a11yLabel || '').includes(token)));
+    if (!node) fail(`缺少 ${tag} 按钮节点`);
+    return node || null;
+  };
+  const saveNode = pick('保存', ['保存', '回退名称']);
+  if (saveNode) {
+    if (saveNode.label !== '保存') fail(`可见按钮 label=${saveNode.label} 期望 保存`);
+    if (saveNode.a11yLabel !== '保存更改') fail(`aria-labelledby 应优先 aria-label 且隐藏引用用于读屏，实际 ${saveNode.a11yLabel}`);
+  }
+  const closeNode = pick('关闭', ['关闭', '关闭面板']);
+  if (closeNode) {
+    if (closeNode.label !== '关闭') fail(`display:none 引用不应进入可见 label，实际 ${closeNode.label}`);
+    if (closeNode.a11yLabel !== '关闭面板') fail(`display:none 引用应可用于读屏，实际 ${closeNode.a11yLabel}`);
+  }
+  const exportNode = pick('导出', ['导出', '导出全部']);
+  if (exportNode) {
+    if (exportNode.label !== '导出') fail(`可见按钮 label=${exportNode.label} 期望 导出`);
+    if (exportNode.a11yLabel !== '导出全部') fail(`aria-label 应仅作读屏，实际 ${exportNode.a11yLabel}`);
+  }
+  const mixedNode = pick('显隐混合', ['主操作', '可见辅助', '隐藏子', '不显示子']);
+  if (mixedNode) {
+    if (!String(mixedNode.label || '').includes('主操作') || !String(mixedNode.label || '').includes('可见辅助')) {
+      fail(`aria-hidden 可见文字应显示且主文字可见，实际 label=${mixedNode.label}`);
+    }
+    if (String(mixedNode.label || '').includes('隐藏子') || String(mixedNode.label || '').includes('不显示子')) {
+      fail(`hidden/display:none 文字不应进入可见 label，实际 ${mixedNode.label}`);
+    }
+  }
+  const shortNode = pick('隐藏宽度', ['短按钮', 'HIDDEN_WIDTH_MARKER']);
+  if (shortNode && shortNode.label !== '短按钮') fail(`隐藏子树不得扩展可见文字，实际 ${shortNode.label}`);
+  const iconNode = pick('图标', ['图标按钮']);
+  if (iconNode) {
+    if (iconNode.label !== '图标按钮') fail(`icon-only 老兜底 label=${iconNode.label} 期望 图标按钮`);
+    if (iconNode.a11yLabel !== undefined && iconNode.a11yLabel !== '图标按钮') {
+      fail(`icon-only a11yLabel 不应偏离兜底，实际 ${iconNode.a11yLabel}`);
+    }
+  }
+  const dynNode = pick('动态', ['动态主', '展开项']);
+  if (dynNode) {
+    if (dynNode.label !== '动态主') fail(`动态按钮初始可见 label=${dynNode.label} 期望 动态主`);
+  }
+  const initialJson = JSON.stringify(treeMessage);
+  if (initialJson.includes('HIDDEN_WIDTH_MARKER')) fail('隐藏子树文字泄漏到可见树');
+  if (treeMessage.nodes.some((node) => node.kind === 'text' && (node.text === '保存更改' || node.text === '关闭面板'))) {
+    fail('aria-labelledby 隐藏引用不应显示为独立文本');
+  }
+
+  const accepted = acceptProjectedTree(core, treeMessage);
+  if (!accepted.out.mirrored || accepted.out.tree.status !== 'ready') {
+    fail(`coordinator/mirror 未接管标签树（code=${accepted.out.code} status=${accepted.out.tree.status}）`);
+  } else {
+    const wire = accepted.out.tree.nodes;
+    const wireSave = wire.find((node) => node.kind === 'button' && node.label === '保存');
+    if (!wireSave || wireSave.a11yLabel !== '保存更改') fail('e2e mirror 未保留可见 label/隐藏 aria-labelledby a11yLabel');
+    const wireClose = wire.find((node) => node.kind === 'button' && node.label === '关闭');
+    if (!wireClose || wireClose.a11yLabel !== '关闭面板') fail('e2e mirror 丢失 display:none aria-labelledby');
+    const wireExport = wire.find((node) => node.kind === 'button' && node.label === '导出');
+    if (!wireExport || wireExport.a11yLabel !== '导出全部') fail('e2e mirror 丢失可见字与 aria-label 分离');
+    const wireShort = wire.find((node) => node.kind === 'button' && node.label === '短按钮');
+    if (!wireShort) fail('e2e mirror 隐藏子树扩展了可见 label');
+    const wireIcon = wire.find((node) => node.kind === 'button' && node.label === '图标按钮');
+    if (!wireIcon) fail('e2e mirror 破坏 icon-only 老兜底');
+  }
+
+  const initialPushed = env.pushed.length;
+  dynExtra.removeAttribute('hidden');
+  env.fireMutation();
+  env.flush();
+  const shown = ui.getTree().nodes.find((node) => node.kind === 'button' &&
+    (String(node.label || '').includes('动态主') || String(node.label || '').includes('展开项')));
+  if (!shown || !String(shown.label || '').includes('动态主') || !String(shown.label || '').includes('展开项')) {
+    fail(`已观测 hidden 属性变化后可见 label 未更新，实际 ${shown && shown.label}`);
+  }
+  if (accepted.out.mirrored) {
+    const wireDynId = accepted.out.tree.nodes.find((node) => node.kind === 'button' &&
+      String(node.label || '').includes('动态主'))?.id;
+    const last = env.pushed.slice(initialPushed).filter((msg) => msg && (msg.type === 'patch' || msg.type === 'tree')).at(-1);
+    let wireDyn = null;
+    if (last && last.type === 'patch') {
+      const fed = acceptProjectedPatch(core, accepted.co, accepted.gen, last);
+      if (!fed.ok || !fed.mirrored) fail(`动态 patch coordinator 拒绝（code=${fed.code}）`);
+      else wireDyn = fed.tree.nodes.find((node) => node.id === wireDynId) || null;
+    } else if (last && last.type === 'tree') {
+      const fed = acceptProjectedTree(core, last);
+      wireDyn = fed.out.tree.nodes.find((node) => node.kind === 'button' && String(node.label || '').includes('动态主')) || null;
+    }
+    if (!wireDyn || !String(wireDyn.label || '').includes('展开项')) {
+      fail('e2e coordinator/mirror 未随动态显隐更新可见 label');
+    }
+  }
+  dynExtra.setAttribute('hidden', '');
+  env.fireMutation();
+  env.flush();
+  const hiddenAgain = ui.getTree().nodes.find((node) => node.kind === 'button' &&
+    (String(node.label || '').includes('动态主') || String(node.label || '').includes('展开项')));
+  if (!hiddenAgain || String(hiddenAgain.label || '').includes('展开项')) {
+    fail(`重新隐藏后可见 label 仍含隐藏文字，实际 ${hiddenAgain && hiddenAgain.label}`);
+  }
+  ui.dispose();
+}
+
 function validate(src) {
   const problems = [];
   try {
     judgeStatic(src, problems);
     const core = loadCore(src.coordinator, src.protocol);
     testHooksFixture(src.compatUi, core, problems);
+    try { testVisibleA11yLabels(src.compatUi, core, problems); } catch (error) { problems.push('[A11Y-LABEL] ' + error.stack); }
     try { testNativeLayout(src.compatUi, core); } catch (error) { problems.push('[LAYOUT] ' + error.stack); }
     testControlHeights(src.compatUi, core, problems);
     try { testActionVisibility(src.compatUi, core); } catch (error) { problems.push('[VISIBILITY] ' + error.stack); }
@@ -2604,12 +2754,12 @@ const SELF_TEST_ARMS = [
     s.compatUi = s.compatUi.replace('focusElement(el, win);', 'focusElement(el, win); ');
   }],
   ['label-option-pollution', '[LABEL]', (s) => {
-    s.compatUi = s.compatUi.replace(
-      "const value = labelEl !== null && labelEl !== undefined ? ownTextOf(labelEl, 0) : '';",
-      "const value = labelEl !== null && labelEl !== undefined ? clipText(labelEl.textContent) : '';");
-    s.compatUi = s.compatUi.replace(
-      "const value = ownTextOf(parent, 0);\n\t\t\t\tif (value.length > 0) return kind === 'button' || kind === 'link' ? '' : value;",
-      "const value = clipText(parent.textContent);\n\t\t\t\tif (value.length > 0) return kind === 'button' || kind === 'link' ? '' : value;");
+    s.compatUi = s.compatUi.replace("const visibleLabel = associatedLabelText(el, kind, 'visual', computedStyle);",
+      'const visibleLabel = clipText(el.parentElement?.textContent);');
+  }],
+  ['accessible-name-collapsed', '[A11Y-LABEL]', (s) => {
+    s.compatUi = s.compatUi.replace('a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);',
+      'a11yLabel = label;');
   }],
   ['label-dedup-dropped', '[DEDUP]', (s) => {
     s.compatUi = s.compatUi.replace('if (single !== null) {\n\t\t\t\t\t\twalkElement(single, parentId, parentPath, counters, depth);\n\t\t\t\t\t\treturn;\n\t\t\t\t\t}', 'if (false) { }');
@@ -2650,7 +2800,7 @@ const SELF_TEST_ARMS = [
       'if (true) return true;');
   }],
   ['nearby-label-dropped', '[POCKET]', (s) => {
-    s.compatUi = s.compatUi.replace('const near = nearbyLabelOf(el);\n\t\t\tif (near.length > 0) return near;', "const near = '';\n\t\t\tif (near.length > 0) return near;");
+    s.compatUi = s.compatUi.replaceAll('const near = nearbyLabelOf(el);\n\t\t\tif (near.length > 0) return near;', "const near = '';\n\t\t\tif (near.length > 0) return near;");
   }],
   ['change-action-dropped', '[ACTION]', (s) => {
     s.compatUi = s.compatUi.replace(

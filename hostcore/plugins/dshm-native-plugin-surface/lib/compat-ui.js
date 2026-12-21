@@ -344,6 +344,106 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return clipText(parts.join(' '));
 	}
 
+	const VISIBLE_TEXT_SKIP_TAGS = new Set([
+		'input', 'select', 'textarea', 'option', 'optgroup', 'button', 'a', 'svg',
+		'script', 'style', 'noscript', 'template', 'canvas', 'iframe', 'frame',
+		'frameset', 'object', 'embed', 'video', 'audio', 'map', 'datalist', 'output'
+	]);
+	const INLINE_TEXT_TAGS = new Set([
+		'span', 'strong', 'em', 'b', 'i', 'u', 's', 'small', 'mark', 'code', 'kbd',
+		'sub', 'sup', 'abbr', 'time', 'br', 'wbr'
+	]);
+	// 展示用可见判定：hidden/display:none/visibility:hidden 不参与展示文本；aria-hidden 本身不隐藏视觉。
+	function isVisuallyHiddenElement(el, computedStyleFn) {
+		if (el === null || el === undefined) return true;
+		if (el.hidden === true || attrOf(el, 'hidden') !== null) return true;
+		const tag = tagOf(el);
+		if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') return true;
+		const style = el.style;
+		if (style !== null && typeof style === 'object') {
+			if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true;
+			if (typeof style.getPropertyValue === 'function') {
+				try {
+					const display = style.getPropertyValue('display');
+					const visibility = style.getPropertyValue('visibility');
+					if (display === 'none' || visibility === 'hidden' || visibility === 'collapse') return true;
+				} catch (error) { /* 忽略异常样式对象 */ }
+			}
+		}
+		if (computedStyleFn !== null && computedStyleFn !== undefined) {
+			let computed = null;
+			try { computed = computedStyleFn(el); } catch (error) { computed = null; }
+			if (computed !== null && computed !== undefined) {
+				if (computed.display === 'none' || computed.visibility === 'hidden' || computed.visibility === 'collapse') return true;
+			}
+		}
+		return false;
+	}
+
+	// 统一的有界文本遍历：只读文本节点（不 innerText、不读控件 value）。
+	// mode: 'visual' 展示（含 aria-hidden）、'screen' 读屏（排除 aria-hidden）、
+	// 'reference' aria-labelledby 显式引用（隐藏根允许其隐藏文字，可见根按读屏递归）。
+	function textOf(el, mode, computedStyleFn) {
+		if (el === null || el === undefined) return '';
+		const includeHiddenRoot = mode === 'reference' && isHiddenElement(el, computedStyleFn);
+		const screenMode = mode === 'screen' || (mode === 'reference' && !includeHiddenRoot);
+		const parts = [];
+		let visited = 0;
+		let total = 0;
+		const visit = (parent, depth) => {
+			if (depth > 8 || visited > 512 || total > LIMITS.maxText * 4) return;
+			const nodes = childNodesList(parent);
+			for (let i = 0; i < nodes.length; i += 1) {
+				if (visited++ > 512 || total > LIMITS.maxText * 4) return;
+				const item = nodes[i];
+				if (item.nodeType === 3) {
+					const value = item.element !== null && item.element !== undefined && typeof item.element.nodeValue === 'string' ? item.element.nodeValue : '';
+					if (value.length > 0) { parts.push(value); total += value.length; }
+					continue;
+				}
+				if (item.nodeType !== 1) continue;
+				const child = item.element;
+				if (child === null || child === undefined) continue;
+				const tag = tagOf(child);
+				if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') continue;
+				if (!includeHiddenRoot) {
+					if (VISIBLE_TEXT_SKIP_TAGS.has(tag)) continue;
+					if (isVisuallyHiddenElement(child, computedStyleFn)) continue;
+					if (screenMode && attrOf(child, 'aria-hidden') === 'true') continue;
+					const role = roleOf(child);
+					if (role.length > 0 && LABEL_SKIP_ROLES.has(role)) continue;
+				}
+				const boundary = !INLINE_TEXT_TAGS.has(tag);
+				if (boundary) parts.push(' ');
+				visit(child, depth + 1);
+				if (boundary) parts.push(' ');
+			}
+		};
+		visit(el, 0);
+		if (parts.length === 0) return '';
+		return clipText(parts.join(includeHiddenRoot ? ' ' : ''));
+	}
+
+	// aria-labelledby 显式引用：按 ID 顺序累积；隐藏根允许隐藏文字（W3C AccName），
+	// 可见根只读普通读屏文本，不把普通隐藏子项读出来。
+	function resolveLabelledByExplicit(doc, ids, computedStyleFn) {
+		if (typeof ids !== 'string' || ids.trim().length === 0) return '';
+		const parts = ids.trim().split(/\s+/).slice(0, 4);
+		const texts = [];
+		for (let i = 0; i < parts.length; i += 1) {
+			const id = parts[i];
+			if (id.length === 0 || doc === null || doc === undefined || typeof doc.getElementById !== 'function') continue;
+			let target = null;
+			try { target = doc.getElementById(id); } catch (error) { target = null; }
+			if (target !== null && target !== undefined) {
+				const value = textOf(target, 'reference', computedStyleFn);
+				if (value.length > 0) texts.push(value);
+			}
+		}
+		return clipText(texts.join(' '));
+	}
+
+	// 保留原有邻近标签兜底，用于没有显式标签的字段。
 	function nearbyLabelOf(el) {
 		let current = el;
 		for (let level = 0; level < 3 && current !== null && current !== undefined; level += 1) {
@@ -377,6 +477,45 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			current = parent;
 		}
 		return '';
+	}
+
+	function associatedLabelText(el, kind, mode, computedStyleFn) {
+		const parts = [];
+		if (el.labels !== null && el.labels !== undefined && typeof el.labels.length === 'number') {
+			for (let i = 0; i < el.labels.length && i < 2; i += 1) {
+				const labelEl = el.labels[i];
+				const value = labelEl !== null && labelEl !== undefined ? textOf(labelEl, mode, computedStyleFn) : '';
+				if (value.length > 0) parts.push(value);
+			}
+		}
+		if (parts.length > 0) return clipText(parts.join(' '));
+		if (kind !== 'button' && kind !== 'link') {
+			let parent = el.parentElement;
+			let depth = 0;
+			while (parent !== null && parent !== undefined && depth < 3) {
+				if (tagOf(parent) === 'label') {
+					const value = textOf(parent, mode, computedStyleFn);
+					if (value.length > 0) return value;
+					break;
+				}
+				parent = parent.parentElement;
+				depth += 1;
+			}
+		}
+		return '';
+	}
+
+	function resolveAccessibleLabel(doc, el, kind, source, computedStyleFn) {
+		const labelledBy = resolveLabelledByExplicit(doc, attrOf(el, 'aria-labelledby'), computedStyleFn);
+		if (labelledBy.length > 0) return labelledBy;
+		const aria = clipText(attrOf(el, 'aria-label'));
+		if (aria.length > 0) return aria;
+		const associated = associatedLabelText(el, kind, 'screen', computedStyleFn);
+		if (associated.length > 0) return associated;
+		if (kind === 'button' || kind === 'link') {
+			return textOf(el, 'screen', computedStyleFn) || clipText(attrOf(el, 'title'));
+		}
+		return resolveLabel(doc, el, kind, source);
 	}
 
 	function collectLabelControls(el, out, depth) {
@@ -1105,12 +1244,13 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			pushMessage(message);
 		}
 
-		function buildNodeFields(el, kindInfo, docRef) {
+		function buildNodeFields(el, kindInfo, docRef, computedStyle) {
 			const kind = kindInfo.kind;
 			const tag = tagOf(el);
 			const node = { kind };
 			let label = '';
 			let text = '';
+			let a11yLabel = '';
 			if (kind === 'heading' || kind === 'text' || kind === 'notice' || kind === 'error' || kind === 'loading') {
 				text = clipText(el.textContent);
 				label = clipText(attrOf(el, 'aria-label'));
@@ -1128,15 +1268,18 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				label = clipText(attrOf(el, 'aria-label'));
 				if (label.length === 0 && childElements(el).length === 0) text = clipText(el.textContent);
 			} else if (kind === 'button' || kind === 'link') {
-				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
-				if (label.length === 0) label = clipText(attrOf(el, 'title'));
+				a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
+				label = textOf(el, 'visual', computedStyle) || a11yLabel || (kindInfo.resolvedLabel ?? '');
 				if (tag === 'summary') label = clipText((detailsOpen(el.parentElement) ? '▾ ' : '▸ ') + label);
 				if (kind === 'link') {
 					const href = (attrOf(el, 'href') || '').trim().toLowerCase();
 					node.hrefKind = href.startsWith('http://') || href.startsWith('https://') ? 'external' : 'internal';
 				}
 			} else if (kind === 'select') {
-				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
+				const legacyLabel = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
+				const visibleLabel = associatedLabelText(el, kind, 'visual', computedStyle);
+				label = visibleLabel.length > 0 ? visibleLabel : legacyLabel;
+				a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
 				const parsed = kindInfo.selectOptions;
 				if (parsed) {
 					node.options = parsed.options;
@@ -1153,13 +1296,19 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					if (selectedIndex >= 0) node.selectedIndex = selectedIndex;
 				}
 			} else if (kind === 'slider') {
-				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
+				const legacyLabel = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
+				const visibleLabel = associatedLabelText(el, kind, 'visual', computedStyle);
+				label = visibleLabel.length > 0 ? visibleLabel : legacyLabel;
+				a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
 				node.min = kindInfo.min;
 				node.max = kindInfo.max;
 				node.step = kindInfo.step;
 				node.value = kindInfo.value;
 			} else if (kind === 'text-input' || kind === 'textarea') {
-				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
+				const legacyLabel = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
+				const visibleLabel = associatedLabelText(el, kind, 'visual', computedStyle);
+				label = visibleLabel.length > 0 ? visibleLabel : legacyLabel;
+				a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
 				const type = tag === 'input' ? inputTypeOf(el) : '';
 				const secret = tag === 'input' && isSecretInput(el, type);
 				if (secret) node.secret = true;
@@ -1171,12 +1320,18 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (isRequired(el)) node.required = true;
 				if (isInvalid(el)) node.invalid = true;
 			} else if (kind === 'radio') {
-				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, 'radio');
+				const legacyLabel = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, 'radio');
+				const visibleLabel = associatedLabelText(el, kind, 'visual', computedStyle);
+				label = visibleLabel.length > 0 ? visibleLabel : legacyLabel;
+				a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
 				node.checked = typeof el.checked === 'boolean' ? el.checked : false;
 				node.radioGroup = kindInfo.radioGroup;
 				if (kindInfo.radioRequired === true) node.required = true;
 			} else if (kind === 'switch' || kind === 'checkbox') {
-				label = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
+				const legacyLabel = kindInfo.resolvedLabel ?? resolveLabel(docRef, el, kind);
+				const visibleLabel = associatedLabelText(el, kind, 'visual', computedStyle);
+				label = visibleLabel.length > 0 ? visibleLabel : legacyLabel;
+				a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
 				node.checked = checkedOf(el) === true;
 				if (kindInfo.flags !== undefined && kindInfo.flags.includes('radio')) node.radio = true;
 			} else if (kind === 'unsupported') {
@@ -1185,6 +1340,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 
 			if (label.length > 0) node.label = label;
+			if (a11yLabel.length > 0 && a11yLabel !== label) node.a11yLabel = a11yLabel;
 			if (text.length > 0 && node.text === undefined) node.text = text;
 			if (kind === 'radio') node.disabled = isRadioDisabled(el);
 			else if (INTERACTIVE.has(kind)) node.disabled = isDisabled(el);
@@ -1737,7 +1893,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					: makeId(key);
 				const fields = kind === 'unsupported'
 					? { kind: 'unsupported', unsupported: true, reason: kindInfo.reason || 'unknown' }
-					: buildNodeFields(el, kindInfo, doc);
+					: buildNodeFields(el, kindInfo, doc, computedStyle);
 				const node = { id, parentId, kind: fields.kind };
 				const keys = Object.keys(fields);
 				for (let i = 0; i < keys.length; i += 1) {
@@ -1885,13 +2041,14 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (info.kind === 'skip') return;
 				if (info.kind === 'neutral') {
 					const children = childElements(el);
-					const hasText = children.length === 0 && clipText(el.textContent).length > 0;
+					const plain = clipText(el.textContent);
+					const hasText = children.length === 0 && plain.length > 0;
 					if (hasText) {
 						emit('text', el, { kind: 'text' }, parentId, parentPath, counters, depth, '');
 					} else if (children.length > 0) {
 						// 中性容器拍平：只把直接文本节点 + 子元素按原父级继续归类。
 						walkChildren(el, parentId, parentPath, counters, depth);
-					} else if (clipText(el.textContent).length > 0) {
+					} else if (plain.length > 0) {
 						emit('text', el, { kind: 'text' }, parentId, parentPath, counters, depth, '');
 					}
 					return;

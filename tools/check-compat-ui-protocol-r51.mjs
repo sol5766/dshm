@@ -20,7 +20,8 @@
  *   DIFF         槽位键 = `id|kind`；刷新时复用 `slotByKey` 中的同一对象并原地 `applyRow`，
  *                ForEach 以 `slot.key` 为键；`@ObjectLink` 只重画本行 → 不重建组件/焦点。
  *   A11Y         每个控件行/交互控件都有 accessibilityText/Description；根行 accessibilityGroup；
- *                secret 值不进读屏文本；装饰图标 accessibilityLevel('no')。
+ *                secret 值不进读屏文本；装饰图标 accessibilityLevel('no')；可选 a11yLabel
+ *                独立覆盖读屏文本（不改变可见 label/description，缺省/移除时回退）。
  *   BUTTON       所有 Button 均为 ButtonType.Normal + 显式 height/fontSize/borderRadius(Radius.M|S)
  *                + desktopFocusBox()+focusOnTouch(false)+accessibilityText；md=36/14、sm=28/12。
  *   SCOPE        三文件无 hostcore / javaScriptProxy / WebView / fetch / 定时器 / eval；
@@ -96,7 +97,7 @@ const EXPECTED_CAPS = {
 
 const NODE_DTO_FIELDS = [
   'id: string;', 'parentId: string;', 'kind: string;', 'label: string;',
-  'description?: string;', 'value?: boolean | string | number;', 'radioGroup?: string;', 'options?: CompatNodeOption[];',
+  'description?: string;', 'a11yLabel?: string;', 'value?: boolean | string | number;', 'radioGroup?: string;', 'options?: CompatNodeOption[];',
   'placeholder?: string;', 'state?: string[];', 'visual?: CompatVisual;', 'semantic?: string;', 'action?: string;',
   'secret?: boolean;', 'min?: number;', 'max?: number;', 'step?: number;',
 ];
@@ -687,6 +688,15 @@ function selfTest() {
       mutate: (d) => { d.protocol = replaceOnce(d.protocol, 'COMPAT_UI_PROTOCOL_VERSION: number = 1;', 'COMPAT_UI_PROTOCOL_VERSION: number = 2;'); },
     },
     {
+      name: 'DTO 删除 a11yLabel 可选字段',
+      expect: '[DTO]',
+      mutate: (d) => {
+        const next = d.protocol.replace(/^[ \t]*a11yLabel\?: string;[^\n]*\n/m, '');
+        assert.notEqual(next, d.protocol, 'self-test 锚点未命中：a11yLabel DTO 字段');
+        d.protocol = next;
+      },
+    },
+    {
       name: 'DTO 删除 secret-value-leak 校验',
       expect: '[DTO]',
       mutate: (d) => { d.protocol = replaceOnce(d.protocol, "return nodeFail('secret-value-leak', id);", "return nodeFail('invalid-value', id);"); },
@@ -1116,6 +1126,82 @@ function checkSelectOptions({ compatParseTree: parse, compatParsePatch, compatAp
   assert.equal(select(['', 'manual'], 'missing').code, 'select-value-missing');
 }
 
+// Optional a11yLabel overrides screen-reader text without touching visible label/description.
+function checkA11yLabel({ compatParseTree, compatParsePatch, compatApplyPatch, CompatMirrorSurface }) {
+  const base = { v: 1, surfaceId: 'settings', seq: 1, generation: 1, status: 'ready' };
+  const treeOf = (nodes, seq = 1) => compatParseTree(JSON.stringify({ ...base, seq, nodes }));
+  const patchOf = (upserts, seq = 2) => compatParsePatch(JSON.stringify({
+    ...base, seq, removedIds: [], upserts
+  }));
+  const visible = {
+    id: 'name', kind: 'text-input', label: 'Display name', description: 'Shown on profile',
+    value: 'Ada', a11yLabel: 'Profile name field'
+  };
+  const parsed = treeOf([visible]);
+  assert.equal(parsed.ok, true, parsed.code);
+  const node = parsed.tree.nodes[0];
+  assert.equal(node.label, 'Display name');
+  assert.equal(node.description, 'Shown on profile');
+  assert.equal(node.a11yLabel, 'Profile name field');
+  const mirror = new CompatMirrorSurface();
+  mirror.mirrorEnabled = true;
+  const show = source => {
+    mirror.tree = source;
+    mirror.syncTree();
+    return mirror.slots;
+  };
+  const slots = show(parsed.tree);
+  const slot = slots[0];
+  assert.equal(slot.label, 'Display name');
+  assert.equal(slot.description, 'Shown on profile');
+  assert.equal(slot.a11yLabel(), 'Profile name field');
+  const revision = slot.editRevision;
+  const renamed = patchOf([{ ...visible, a11yLabel: 'Profile name, required' }]);
+  assert.equal(renamed.ok, true, renamed.code);
+  const renamedTree = compatApplyPatch(parsed.tree, renamed.patch);
+  assert.ok(renamedTree, 'a11yLabel patch must apply');
+  assert.equal(renamedTree.nodes[0].label, 'Display name');
+  assert.equal(renamedTree.nodes[0].a11yLabel, 'Profile name, required');
+  const sameSlots = show(renamedTree);
+  assert.equal(sameSlots, slots, 'a11yLabel-only patch rebuilt slots');
+  assert.equal(sameSlots[0], slot, 'a11yLabel-only patch replaced the slot');
+  assert.equal(slot.label, 'Display name');
+  assert.equal(slot.a11yLabel(), 'Profile name, required');
+  assert.equal(slot.editRevision, revision);
+  const cleared = patchOf([{ id: visible.id, kind: visible.kind, label: visible.label,
+    description: visible.description, value: visible.value }], 3);
+  assert.equal(cleared.ok, true, cleared.code);
+  const clearedTree = compatApplyPatch(renamedTree, cleared.patch);
+  assert.ok(clearedTree, 'patch without a11yLabel must apply');
+  assert.equal(clearedTree.nodes[0].a11yLabel, undefined);
+  assert.equal(show(clearedTree), slots);
+  assert.equal(slot.a11yLabel(), 'Display name。Shown on profile', 'patch removal must fall back');
+  assert.equal(slot.label, 'Display name');
+  const snapshot = treeOf([
+    { id: 'save', kind: 'button', label: 'Save' },
+    { id: 'note', kind: 'text', label: '', description: 'Only description' }
+  ]);
+  assert.equal(snapshot.ok, true, snapshot.code);
+  assert.equal(snapshot.tree.nodes[0].a11yLabel, undefined);
+  const plain = show(snapshot.tree);
+  assert.equal(plain[0].a11yLabel(), 'Save', 'snapshot without a11yLabel must fall back to label');
+  assert.equal(plain[1].a11yLabel(), 'Only description', 'snapshot fallback must use description');
+  const maxText = 'a'.repeat(2048);
+  const maxTree = treeOf([{ id: 'max', kind: 'text', label: 'Max', a11yLabel: maxText }]);
+  assert.equal(maxTree.ok, true, maxTree.code);
+  assert.equal(maxTree.tree.nodes[0].a11yLabel, maxText);
+  for (const bad of [42, true, {}, [], 'b'.repeat(2049)]) {
+    const badTree = treeOf([{ id: 'bad', kind: 'text', label: 'Bad', a11yLabel: bad }]);
+    const badPatch = patchOf([{ id: 'bad', kind: 'text', label: 'Bad', a11yLabel: bad }]);
+    assert.equal(badTree.ok, false, 'tree must reject bad a11yLabel');
+    assert.equal(badPatch.ok, false, 'patch must reject bad a11yLabel');
+    const descTree = treeOf([{ id: 'bad', kind: 'text', label: 'Bad', description: bad }]);
+    const descPatch = patchOf([{ id: 'bad', kind: 'text', label: 'Bad', description: bad }]);
+    assert.equal(badTree.code, descTree.code, 'a11yLabel tree rejection must match description');
+    assert.equal(badPatch.code, descPatch.code, 'a11yLabel patch rejection must match description');
+  }
+}
+
 // Replay slider range/value acceptance against the host rangeFields/rangeValue rules.
 function checkSliderRange({ compatParseTree, compatParsePatch, compatApplyPatch }) {
   const node = fields => ({ id: 'volume', kind: 'slider', ...fields });
@@ -1286,6 +1372,7 @@ function main() {
   const runtime = loadRuntime(load());
   checkVisual(runtime);
   checkSelectOptions(runtime);
+  checkA11yLabel(runtime);
   checkSliderRange(runtime);
   checkRadioGroup(runtime);
   const sizes = checkMirror(runtime);

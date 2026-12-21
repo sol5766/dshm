@@ -153,7 +153,7 @@ export function checkCompatFieldStates(source, helpers) {
 
   if (switchCtl && SlotCtor) {
     try {
-      SlotCtor.prototype.a11yLabel = () => '';
+      SlotCtor.prototype.a11yLabel = function () { return this.a11yName; };
       let current = null;
       const chain = () => new Proxy({}, {
         get(_target, prop) {
@@ -196,6 +196,8 @@ export function checkCompatFieldStates(source, helpers) {
         const view = new SwitchView();
         const slot = new SlotCtor();
         slot.boolValue = scenario.bool;
+        slot.a11yName = 'Spoken switch';
+        slot.description = 'Extra help';
         slot.disabled = scenario.disabled;
         slot.readOnly = scenario.readOnly;
         slot.loading = scenario.loading;
@@ -222,6 +224,10 @@ export function checkCompatFieldStates(source, helpers) {
         expectArg('height', 20);
         expectArg('selectedColor', COLOR.actionFill);
         expectArg('enabled', editable);
+        expectArg('accessibilityText', 'Spoken switch');
+        expectArg('accessibilityDescription', 'Extra help');
+        expectArg('focusBox', 'focus:box');
+        expectArg('focusOnTouch', false);
         const styleCall = findCall('switchStyle');
         if (!styleCall) {
           add(TAG_SWITCH, `${desc} 缺少 .switchStyle()`);

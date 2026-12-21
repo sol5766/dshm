@@ -835,3 +835,10 @@
 - ArkTS 四个文件零错误，phone、tablet、2in1 调试构建和三份 HSP 的核心校验通过。平板 QA 覆盖安装后启动原生工作台，打开 Hooks 设置入口并返回。未编辑插件设置或发送消息。单选细节和按钮状态用真实浏览器与定向回放验证。
 - 全量回放 762 项，初始失败 21 项。补齐文件预览按钮度量台账并修复悬停自检标签后，三个项目定向复验通过。其余 18 项与 R175 基线退出码一致。目录浏览和 App Cast 的原生接线仍有缺口。
 - 证据见 dist/acceptance/20261221-r180/ 下的 browser-settings-state.log、domain-writes.log、ghost-color.log、qa-settings-smoke.json 与 compare-r175.json。
+
+## R181 兼容镜像可见标签与读屏名称分离（2026-12-21）
+
+- 镜像协议 v1 增加可选读屏名称。按钮、链接和有明确关联标签的字段使用可见文字绘制。显式隐藏引用可继续命名控件，视觉文字排除隐藏后缀。纯图标按钮仍用原有文字兜底。
+- 用 Chromium 对照原版 DOM 的可见文字和可访问名称。隐藏后缀显隐及只改读屏名称都能通过 MutationObserver 更新，名称更新时可见标签保持原样。Switch 与 Slider 接入统一键盘焦点框。
+- ArkTS 三文件零错误，三端调试构建通过，运行时核心摘要一致。tablet QA 覆盖安装并打开 Hooks 设置后返回，未编辑插件设置或发送。未开启真机读屏或做全屏像素对比。按要求跳过物理旋转及 PC 发布 Profile。
+- 全量回放 762 项，18 项失败均与 R180 基线退出码一致。证据见 dist/acceptance/20261221-r181/ 下的 labels-observer.log、r57-label-self.log、qa-settings-smoke.json 和 compare-r180.json。

@@ -1213,7 +1213,8 @@ async function testEditRejection(src, core) {
   let change, displayed;
   const builder = {
     width() { return this; }, enabled() { return this; }, accessibilityText() { return this; },
-    accessibilityDescription() { return this; }, onChange(fn) { change = fn; }
+    accessibilityDescription() { return this; }, focusBox() { return this; }, focusOnTouch() { return this; },
+    onChange(fn) { change = fn; }
   };
   const sliderValueHelper = extractMethod(src.view, 'private sliderValue(');
   const sliderMethods = [
@@ -1224,7 +1225,8 @@ async function testEditRejection(src, core) {
   const SliderView = vm.runInNewContext(sanitizeTs('(class SliderView { ' + sliderMethods + ' })'), {
     SliderChangeMode: { End: 1, Click: 2 },
     Slider: props => { displayed = props.value; return builder; },
-    compatSliderValue: core.protocol.compatSliderValue
+    compatSliderValue: core.protocol.compatSliderValue,
+    desktopFocusBox: () => 'focus:box'
   });
   const slider = new SliderView();
   slider.slot = sliderSlot;
@@ -2395,7 +2397,11 @@ async function validateDynamic(src, problems) {
 async function validate(src) {
   const problems = [];
   validateStatic(src, problems);
-  for (const problem of checkCompatFieldStates(src.view, { matchBrace, sanitizeTs, vm })) {
+  for (const problem of checkCompatFieldStates(src.view, {
+    matchBrace,
+    sanitizeTs,
+    vm
+  })) {
     problems.push(problem);
   }
   await validateDynamic(src, problems);

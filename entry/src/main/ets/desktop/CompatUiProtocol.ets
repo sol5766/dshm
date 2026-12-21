@@ -293,6 +293,8 @@ export interface CompatNode {
   kind: string;
   label: string;
   description?: string;
+  /** 读屏独立名称（可选；不参与视觉绘制，空/缺失时回退 label/description）。 */
+  a11yLabel?: string;
   /** switch/radio=boolean；slider=number；select/text-input/textarea 等=string。 */
   value?: boolean | string | number;
   /** 仅 radio 可带：同组互斥的不透明组 id（`rg-[a-z0-9]{1,12}`，总长 ≤15）。 */
@@ -708,6 +710,10 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   if (!descriptionField.valid) {
     return nodeFail('string-too-long', id);
   }
+  const a11yLabelField: CompatOptionalText = optionalText(raw, 'a11yLabel');
+  if (!a11yLabelField.valid) {
+    return nodeFail('string-too-long', id);
+  }
   const placeholderField: CompatOptionalText = optionalText(raw, 'placeholder');
   if (!placeholderField.valid) {
     return nodeFail('string-too-long', id);
@@ -884,6 +890,9 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   }
   if (descriptionField.present) {
     node.description = descriptionField.value;
+  }
+  if (a11yLabelField.present) {
+    node.a11yLabel = a11yLabelField.value;
   }
   if (placeholderField.present) {
     node.placeholder = placeholderField.value;

@@ -53,6 +53,8 @@ export class CompatNodeSlot {
   parentId: string = '';
   control: CompatControl = CompatControl.Unsupported;
   label: string = '';
+  /** 独立读屏名称（协议可选 a11yLabel；空串时回退 label/description，仅读屏消费）。 */
+  a11yName: string = '';
   description: string = '';
   boolValue: boolean = false;
   textValue: string = '';
@@ -98,8 +100,11 @@ export class CompatNodeSlot {
     return !this.disabled && !this.readOnly && !this.loading;
   }
 
-  /** 读屏文本：label + 说明（不包含 secret 的值）。 */
+  /** 读屏文本：独立名称优先，否则 label + 说明（不包含 secret 的值）。 */
   a11yLabel(): string {
+    if (this.a11yName.length > 0) {
+      return this.a11yName;
+    }
     if (this.label.length > 0 && this.description.length > 0) {
       return `${this.label}。${this.description}`;
     }
@@ -107,6 +112,11 @@ export class CompatNodeSlot {
       return this.label;
     }
     return this.description;
+  }
+
+  /** 单字段读屏文本：独立名称优先，否则保留原控件回退文本。 */
+  a11yLabelOr(fallback: string): string {
+    return this.a11yName.length > 0 ? this.a11yName : fallback;
   }
 
   /** 用新的渲染行原地更新槽位（只赋值发生变化的字段，减少无谓重绘）。 */
@@ -143,6 +153,8 @@ export class CompatNodeSlot {
     if (this.kind !== node.kind) { this.kind = node.kind; }
     if (this.control !== row.control) { this.control = row.control; }
     if (this.label !== row.label) { this.label = row.label; }
+    const nextA11yName: string = node.a11yLabel ?? '';
+    if (this.a11yName !== nextA11yName) { this.a11yName = nextA11yName; }
     if (this.description !== row.description) { this.description = row.description; }
     let nextBool: boolean = false;
     let nextText: string = '';
@@ -703,6 +715,8 @@ export struct CompatNodeView {
       .hoverEffect(HoverEffect.None)
       .enabled(this.slot.isEditable())
       .accessibilityText(this.slot.a11yLabel())
+      .accessibilityDescription(this.slot.a11yName.length > 0 ? this.slot.description : '')
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onChange((on: boolean): void => {
         if (on === this.slot.boolValue) {
           return;
@@ -729,6 +743,7 @@ export struct CompatNodeView {
       })
       .enabled(this.slot.isEditable())
       .accessibilityText(this.slot.a11yLabel())
+      .accessibilityDescription(this.slot.a11yName.length > 0 ? this.slot.description : '')
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onChange((on: boolean): void => {
         if (!on || this.slot.boolValue) {
@@ -768,7 +783,7 @@ export struct CompatNodeView {
     .borderRadius(this.visualRadius(Radius.M))
     .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)
     .enabled(this.slot.isEditable() && this.slot.options.length > 0)
-    .accessibilityText(this.slot.label)
+    .accessibilityText(this.slot.a11yLabelOr(this.slot.label))
     .accessibilityDescription(this.selectedLabel())
     .stateEffect(false).hoverEffect(HoverEffect.None)
     .onHover((inside: boolean): void => { this.hoverControl('select', inside && this.slot.options.length > 0); })
@@ -802,7 +817,7 @@ export struct CompatNodeView {
       .padding({ left: this.slot.visual?.pad ?? Sp.M, right: this.slot.visual?.pad ?? Sp.M, top: 0, bottom: 0 })
       .enabled(this.slot.isEditable())
       .focusBox(desktopFocusBox()).focusOnTouch(true)
-      .accessibilityText(this.slot.label)
+      .accessibilityText(this.slot.a11yLabelOr(this.slot.label))
       .accessibilityDescription(this.slot.description)
       .onFocus((): void => {
         this.beginEdit();
@@ -835,7 +850,7 @@ export struct CompatNodeView {
       .enabled(this.slot.isEditable())
       .opacity(this.slot.visual !== undefined && this.slot.disabled ? 0.5 : 1)
       .focusBox(desktopFocusBox()).focusOnTouch(true)
-      .accessibilityText(this.slot.label)
+      .accessibilityText(this.slot.a11yLabelOr(this.slot.label))
       .accessibilityDescription(this.slot.description)
       .onFocus((): void => {
         this.beginEdit();
@@ -861,8 +876,9 @@ export struct CompatNodeView {
     Slider({ value: this.displayedSliderValue(), min: this.slot.min, max: this.slot.max, step: this.slot.step })
       .width(this.slot.visual?.stack === true ? '100%' : 160)
       .enabled(this.slot.isEditable())
-      .accessibilityText(this.slot.label)
+      .accessibilityText(this.slot.a11yLabelOr(this.slot.label))
       .accessibilityDescription(this.slot.description)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onChange((value: number, mode: SliderChangeMode): void => {
         if (!this.slot.isEditable()) {
           return;
@@ -928,7 +944,7 @@ export struct CompatNodeView {
         if (this.slot.visual?.tone === 'ghost') { this.onLinkTouch(event.type); }
       })
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .accessibilityText(this.slot.label.length > 0 ? this.slot.label : this.slot.description)
+      .accessibilityText(this.slot.a11yLabelOr(this.slot.label.length > 0 ? this.slot.label : this.slot.description))
       .accessibilityDescription(this.slot.description)
       .onClick((): void => {
         if (!this.slot.isEditable()) {

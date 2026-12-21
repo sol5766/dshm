@@ -19,6 +19,7 @@
 import {
   getArray,
   getBoolean,
+  getField,
   getNumber,
   getRecord,
   getString,
@@ -185,6 +186,7 @@ interface CompatWireNode {
   parentId: string;
   kind: string;
   label: string;
+  a11yLabel?: string;
   description?: string;
   placeholder?: string;
   state?: string[];
@@ -294,6 +296,13 @@ function compatWireNode(raw: Object, hasChildren: boolean): CompatWireNode | und
     else if (labelRaw !== undefined) { label = labelRaw; }
   }
   const node: CompatWireNode = { id: id, parentId: parentId, kind: kind, label: label };
+  const rawA11yLabel: Object | undefined = getField(raw, 'a11yLabel');
+  if (rawA11yLabel !== undefined && rawA11yLabel !== null) {
+    if (typeof rawA11yLabel !== 'string') { return undefined; }
+    const a11yText: string = rawA11yLabel as string;
+    if (a11yText.length > COMPAT_UI_MAX_STRING) { return undefined; }
+    node.a11yLabel = a11yText;
+  }
   const description: string | undefined = getString(raw, 'description');
   if (description !== undefined && description.length > 0 && description !== label) {
     node.description = description;
@@ -795,6 +804,7 @@ export class DesktopCompatRuntimeCoordinator {
       const kind: string = childIds.has(old.id) ? 'row' : 'text';
       if (old.kind === kind) { continue; }
       const parent: CompatWireNode = { id: old.id, parentId: old.parentId, kind: kind, label: old.label };
+      if (old.a11yLabel !== undefined) { parent.a11yLabel = old.a11yLabel; }
       if (old.description !== undefined) { parent.description = old.description; }
       if (old.state !== undefined) { parent.state = old.state; }
       upserts.push(parent);
