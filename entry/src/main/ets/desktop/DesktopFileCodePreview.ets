@@ -13,6 +13,7 @@ import { Fs, HarmonyColor, Radius } from 'appstate';
 
 const CODE_SIZE: number = 13;
 const CODE_LINE: number = 20;
+const CODE_LANGUAGE_LINE_HEIGHT: number = 18;
 const FIND_PANEL_WIDTH: number = 400;
 const FIND_FOCUS_RETRY_MS: number = 35;
 const FIND_REGEX_DEBOUNCE_MS: number = 150;
@@ -1137,7 +1138,7 @@ export struct DesktopFileCodePreview {
     // 基线：WebUI source/SourceBody.module.css `.toolbar`（padding 10 18 8 22、11/18 等宽语言标签）
     // 与 `.action`（24×24、radius-sm、hover interactive-bg-hover）；颜色保留原生系统主题。
     Row({ space: 12 }) {
-      Text(this.language).key('desktopFileCodeLanguage').fontSize(Fs.MICRO).lineHeight(18)
+      Text(this.language).key('desktopFileCodeLanguage').fontSize(Fs.MICRO).lineHeight(CODE_LANGUAGE_LINE_HEIGHT)
         .fontFamily(this.codeFamily).wordBreak(WordBreak.BREAK_WORD)
         .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
       Row({ space: 4 }) {

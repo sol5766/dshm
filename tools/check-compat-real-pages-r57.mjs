@@ -512,7 +512,7 @@ function createFakeEnv() {
         if (this.childNodes[i].nodeType === 1) stack.push(this.childNodes[i]);
       }
       let guard = 0;
-      while (stack.length > 0 && guard < 2048) {
+      while (stack.length > 0 && guard < 100000) {
         const node = stack.pop();
         guard += 1;
         if (node._matchesSelector(selector)) out.push(node);
@@ -1796,6 +1796,65 @@ function testRadioGroups(compatSrc, core, problems) {
     ui.dispose();
   }
 
+  // 命名控件 DOM 清单：root 外 2100 个纯装饰兄弟不得挤占清单；旧的全树 2048 步扫描会截断误回退。
+  {
+    const env = createFakeEnv();
+    const { el } = env;
+    const scanName = 'scan-plan-7a4c';
+    const first = el('input', { type: 'radio', name: scanName, value: 'first', checked: true }, []);
+    const second = el('input', { type: 'radio', name: scanName, value: 'second' }, []);
+    const root = el('div', {}, [
+      el('form', {}, [
+        el('label', {}, [first, '扫描甲']),
+        el('label', {}, [second, '扫描乙'])
+      ])
+    ]);
+    const decorations = [];
+    for (let i = 0; i < 2100; i += 1) decorations.push(el('span', { class: 'decor' }, []));
+    const container = el('div', {}, [...decorations, root]);
+    env.document.body.appendChild(container);
+    const { ui, meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    if (meta.status !== 'ready' || !treeMessage) {
+      fail('[RADIO-SCAN]', `2100 个装饰兄弟外的命名 radio 组应 ready，实际 ${meta.status}/${meta.reason}`);
+    } else {
+      const n1 = byLabel(treeMessage.nodes, '扫描甲', 'radio');
+      const n2 = byLabel(treeMessage.nodes, '扫描乙', 'radio');
+      if (!n1 || !n2) fail('[RADIO-SCAN]', '装饰兄弟存在时两个命名 radio 未匹配');
+      else if (n1.radioGroup !== n2.radioGroup) fail('[RADIO-SCAN]', '装饰兄弟存在时同组 radioGroup 不一致');
+      if (treeMessage.nodes.some((node) => node.kind === 'unsupported')) fail('[RADIO-SCAN]', '装饰兄弟存在时出现 unsupported');
+      if (env.pushedRaw.join('\n').includes(scanName)) fail('[RADIO-PRIVACY]', '扫描夹具 DOM name 泄漏');
+      const accepted = acceptProjectedTree(core, treeMessage);
+      if (!accepted.out.mirrored || accepted.out.tree.status !== 'ready') fail('[RADIO-SCAN]', 'coordinator 未接管装饰兄弟页');
+    }
+    ui.dispose();
+  }
+
+  // 同一扫描清单下，root 外同 form 同 name 的真实命名成员仍须参与组证明并触发回退。
+  {
+    const env = createFakeEnv();
+    const { el } = env;
+    const outerName = 'outer-secret-4d1e';
+    const innerInput = el('input', { type: 'radio', name: outerName, value: 'inner', checked: true }, []);
+    const innerRoot = el('div', {}, [
+      el('h3', {}, ['根内设置']),
+      el('label', {}, [innerInput, '根内选项'])
+    ]);
+    const decoyInput = el('input', { type: 'radio', name: outerName, value: 'outer' }, []);
+    const outerForm = el('form', {}, [
+      innerRoot,
+      el('div', {}, [el('label', {}, [decoyInput, '根外选项'])])
+    ]);
+    const decorations = [];
+    for (let i = 0; i < 2100; i += 1) decorations.push(el('span', { class: 'decor' }, []));
+    const container = el('div', {}, [...decorations, outerForm]);
+    env.document.body.appendChild(container);
+    const root = innerRoot;
+    const { ui, meta, treeMessage } = subscribeProjected(moduleApi, env, root);
+    expectRadioFallback(meta, treeMessage, '[RADIO-GROUP]', 'root 外同 form 同 name 真实成员（含装饰兄弟）', /radio/);
+    if (env.pushedRaw.join('\n').includes('根外选项')) fail('[RADIO-GROUP]', 'root 外真实成员节点进入推送');
+    ui.dispose();
+  }
+
   // 旧组拒绝与失败不误触：DOM 改变所属 form 后、刷新前，旧 nodeId 动作必须拒绝且不原生 click。
   {
     const env = createFakeEnv();
@@ -2411,8 +2470,9 @@ function testControlHeights(compatSrc, core, problems) {
     const disabledHalf = button('DisabledHalf', { disabled: true }, { opacity: '0.5' });
     const enabledHalf = button('EnabledHalf', {}, { opacity: '0.5' });
     const disabledDefault = button('DisabledDefault', { disabled: true }, { opacity: '0.4' });
+    const disabledGhost = button('DisabledGhost', { disabled: true }, { opacity: '1', backgroundColor: 'rgba(0, 0, 0, 0)' });
     visualEnv.setRoot(vEl('div', {}, [
-      neutral, neutralInput, red, redInput, clear, clearInput, disabledHalf, enabledHalf, disabledDefault
+      neutral, neutralInput, red, redInput, clear, clearInput, disabledHalf, enabledHalf, disabledDefault, disabledGhost
     ]));
     const vUi = visualEnv.makeUi(api, true);
     const vMeta = vUi.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true });
@@ -2437,6 +2497,8 @@ function testControlHeights(compatSrc, core, problems) {
         if (!enabled || enabled.visual?.disabledOpacity !== undefined) fail(`${tag} 可用按钮不应投影 disabledOpacity`);
         const fallback = get(message, 'DisabledDefault', 'button');
         if (!fallback || fallback.visual?.disabledOpacity !== undefined) fail(`${tag} 默认 0.4 禁用按钮不应投影 disabledOpacity`);
+        const ghost = get(message, 'DisabledGhost', 'button');
+        if (!ghost || ghost.visual?.disabledOpacity !== 100) fail(`${tag} 禁用 ghost opacity=1 按钮未投影 disabledOpacity=100`);
       };
       checkVisual(vMsg, '[TINT]');
       const accepted = acceptProjectedTree(core, vMsg);

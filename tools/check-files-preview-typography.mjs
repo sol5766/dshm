@@ -472,8 +472,8 @@ export function judge(sources) {
     problems.push('✗ 找不到 DesktopFileCodePreview.Toolbar');
   } else {
     expect(problems, 'DesktopFileCodePreview Toolbar language', codeToolbar,
-      /Text\(this\.language\)\.key\('desktopFileCodeLanguage'\)\.fontSize\(Fs\.MICRO\)\.lineHeight\(18\)\s*\n?\s*\.fontFamily\(this\.codeFamily\)\.wordBreak\(WordBreak\.BREAK_WORD\)/,
-      '语言标签应取 Fs.MICRO / lineHeight(18) / codeFamily / BREAK_WORD（SourceBody.module.css .language）');
+      /Text\(this\.language\)\.key\('desktopFileCodeLanguage'\)\.fontSize\(Fs\.MICRO\)\.lineHeight\(CODE_LANGUAGE_LINE_HEIGHT\)\s*\n?\s*\.fontFamily\(this\.codeFamily\)\.wordBreak\(WordBreak\.BREAK_WORD\)/,
+      '语言标签应取 Fs.MICRO / 语言行高 / codeFamily / BREAK_WORD（SourceBody.module.css .language）');
     expect(problems, 'DesktopFileCodePreview Toolbar', codeToolbar,
       /Row\(\{ space: 12 \}\) \{\s*\n?\s*Text\(this\.language\)/,
       '工具栏 Row 应为 space: 12（SourceBody.module.css .toolbar）');
@@ -634,8 +634,8 @@ export function selfTest(sources) {
     ['success 暗档令牌值错误', () => ({ ...sources,
       darkColor: setColor(sources.darkColor, 'desktop_state_success_primary', '#4ED17E') })],
     ['代码预览语言标签回退 Fs.COMPACT', () => mutate(sources, 'fileCodePreview',
-      'fontSize(Fs.MICRO).lineHeight(18)',
-      'fontSize(Fs.COMPACT).lineHeight(18)')],
+      'fontSize(Fs.MICRO).lineHeight(CODE_LANGUAGE_LINE_HEIGHT)',
+      'fontSize(Fs.COMPACT).lineHeight(CODE_LANGUAGE_LINE_HEIGHT)')],
     ['代码预览工具栏 padding 漂移', () => mutate(sources, 'fileCodePreview',
       "}.width('100%').padding({ left: 22, right: 18, top: 10, bottom: 8 })",
       "}.width('100%').padding({ left: 16, right: 18, top: 10, bottom: 8 })")],

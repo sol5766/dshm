@@ -578,7 +578,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			visual.pad = visualPx(css.paddingLeft, 24);
 			if ((kind === 'button' || kind === 'link') && node.disabled === true) {
 				const opacity = Number(css.opacity);
-				if (Number.isFinite(opacity) && opacity >= 0.2 && opacity <= 0.9) {
+				if (Number.isFinite(opacity) && opacity >= 0.2 && opacity <= 1) {
 					const disabledOpacity = Math.round(opacity * 100);
 					if (disabledOpacity !== 40) visual.disabledOpacity = disabledOpacity;
 				}
@@ -1223,6 +1223,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			'aria-multiselectable', 'aria-orientation', 'aria-valuenow',
 			'aria-valuemin', 'aria-valuemax', 'aria-valuetext'
 		]);
+		const RADIO_CONTROL_SELECTOR = 'input[name],select[name],textarea[name],button[name],[role][name]';
+		const RADIO_CONTROL_LIMIT = 2048;
 
 		function hasRadioAriaOverride(el) {
 			for (let i = 0; i < RADIO_ARIA_BLOCKED.length; i += 1) {
@@ -1362,44 +1364,58 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				return result;
 			}
 			let scanRoot = null;
-			try { scanRoot = doc.documentElement; } catch (error) { scanRoot = null; }
-			if (scanRoot === null || scanRoot === undefined) {
+			let matches = null;
+			try {
+				scanRoot = doc.documentElement;
+				if (scanRoot === null || scanRoot === undefined || typeof doc.querySelectorAll !== 'function') {
+					result.complete = false;
+					return result;
+				}
+				const scanRootDoc = scanRoot.ownerDocument;
+				if (scanRootDoc !== undefined && scanRootDoc !== null && scanRootDoc !== doc) {
+					result.complete = false;
+					return result;
+				}
+				matches = doc.querySelectorAll(RADIO_CONTROL_SELECTOR);
+			} catch (error) {
+				result.complete = false;
+				return result;
+			}
+			if (matches === null || matches === undefined || typeof matches.length !== 'number') {
+				result.complete = false;
+				return result;
+			}
+			const matchedCount = matches.length;
+			if (matchedCount > RADIO_CONTROL_LIMIT) {
 				result.complete = false;
 				return result;
 			}
 			const entries = [];
 			const customRadioNames = new Set();
 			const uncertainRadioNames = new Set();
-			const stack = [{ node: scanRoot, depth: 0 }];
-			let guard = 0;
-			let truncated = false;
-			while (stack.length > 0) {
-				if (guard >= 2048) { truncated = true; break; }
-				const item = stack.pop();
-				guard += 1;
-				if (item.depth > 48) { truncated = true; continue; }
-				const node = item.node;
-				if (node !== null && node !== undefined) {
-					const tag = tagOf(node);
-					const roleAttr = attrOf(node, 'role');
-					const roleRaw = roleAttr === null ? '' : roleAttr.trim().toLowerCase();
-					const roleHasRadio = roleRaw.length > 0 && roleRaw.split(/\s+/).indexOf('radio') >= 0;
-					if (tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'button' || roleHasRadio) {
-						const rawNameAttr = attrOf(node, 'name');
-						const rawName = rawNameAttr === null ? '' : rawNameAttr;
-						const type = tag === 'input' ? inputTypeOf(node) : '';
-						const isNativeRadio = tag === 'input' && type === 'radio';
-						const isRadioLike = isNativeRadio || roleHasRadio;
-						entries.push({ el: node, name: rawName, scope: null, standard: false, isNativeRadio, isRadioLike });
-						if (!isNativeRadio && roleHasRadio && rawName.length > 0) customRadioNames.add(rawName);
-					}
+			for (let i = 0; i < matchedCount; i += 1) {
+				const node = matches[i];
+				if (node === null || node === undefined) {
+					result.complete = false;
+					return result;
 				}
-				const children = childElements(node);
-				for (let i = children.length - 1; i >= 0; i -= 1) stack.push({ node: children[i], depth: item.depth + 1 });
-			}
-			if (truncated) {
-				result.complete = false;
-				return result;
+				const nodeDoc = node.ownerDocument;
+				if (nodeDoc !== undefined && nodeDoc !== null && nodeDoc !== doc) {
+					result.complete = false;
+					return result;
+				}
+				const tag = tagOf(node);
+				const roleAttr = attrOf(node, 'role');
+				const roleRaw = roleAttr === null ? '' : roleAttr.trim().toLowerCase();
+				const roleHasRadio = roleRaw.length > 0 && roleRaw.split(/\s+/).indexOf('radio') >= 0;
+				if (tag !== 'input' && tag !== 'select' && tag !== 'textarea' && tag !== 'button' && !roleHasRadio) continue;
+				const rawNameAttr = attrOf(node, 'name');
+				const rawName = rawNameAttr === null ? '' : rawNameAttr;
+				const type = tag === 'input' ? inputTypeOf(node) : '';
+				const isNativeRadio = tag === 'input' && type === 'radio';
+				const isRadioLike = isNativeRadio || roleHasRadio;
+				entries.push({ el: node, name: rawName, scope: null, standard: false, isNativeRadio, isRadioLike });
+				if (!isNativeRadio && roleHasRadio && rawName.length > 0) customRadioNames.add(rawName);
 			}
 			const buckets = new Map();
 			for (let i = 0; i < entries.length; i += 1) {

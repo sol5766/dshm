@@ -3235,10 +3235,14 @@ struct DesktopWorkspace {
   /** 域注册表镜像写入（编码后 ≤8192 的单行串；covered=true 表示权威可信）。 */
   private mirrorSurfaceDomainRows(rows: DesktopNativeDomainRegistrySlot[]): void {
     const encoded: string = encodeSurfaceDomainRows(rows);
-    this.surfaceDomainMirror = encoded;
-    this.surfaceDomainMirrorCovered = true;
-    AppStorage.setOrCreate<string>('dshSurfaceDomainMirror', encoded);
-    AppStorage.setOrCreate<boolean>('dshSurfaceDomainMirrorCovered', true);
+    if (this.surfaceDomainMirror !== encoded) { this.surfaceDomainMirror = encoded; }
+    if (!this.surfaceDomainMirrorCovered) { this.surfaceDomainMirrorCovered = true; }
+    if (AppStorage.get<string>('dshSurfaceDomainMirror') !== encoded) {
+      AppStorage.setOrCreate<string>('dshSurfaceDomainMirror', encoded);
+    }
+    if (AppStorage.get<boolean>('dshSurfaceDomainMirrorCovered') !== true) {
+      AppStorage.setOrCreate<boolean>('dshSurfaceDomainMirrorCovered', true);
+    }
   }
 
   /** 域注册表镜像失效（零第三方 / 换宿主 / rev 变化 / 清缓存）。 */

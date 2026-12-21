@@ -427,9 +427,12 @@ export struct CompatNodeView {
   }
 
   private buttonFontColor(): ResourceColor {
-    if (this.slot.visual?.tone === 'ghost' && this.slot.isEditable() &&
-      (this.slot.hoveredControl === 'button' || this.slot.hoveredControl === 'link')) {
-      return $r('app.color.desktop_surface_label_primary');
+    if (this.slot.visual?.tone === 'ghost') {
+      if (this.slot.isEditable() &&
+        (this.slot.hoveredControl === 'button' || this.slot.hoveredControl === 'link')) {
+        return $r('app.color.desktop_surface_label_primary');
+      }
+      return $r('app.color.desktop_surface_label_secondary');
     }
     if (this.slot.visual?.tone === 'primary') {
       if (this.slot.visual.lightInk !== undefined) {
@@ -484,6 +487,9 @@ export struct CompatNodeView {
       return $r('app.color.desktop_surface_active');
     }
     if (hover) {
+      if (control === 'select' && this.slot.visual?.neutralTint === true) {
+        return $r('app.color.desktop_plugin_neutral_fill');
+      }
       return $r('app.color.desktop_surface_hover');
     }
     if (control === 'select') {

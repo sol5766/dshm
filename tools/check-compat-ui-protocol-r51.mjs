@@ -909,10 +909,10 @@ function checkVisual(runtime) {
     assert.equal(runtime.compatSameVisual({ [key]: true }, { [key]: false }), false, 'changed visual');
     assert.equal(runtime.compatSameVisual({ [key]: false }, { [key]: true }), false, 'changed visual');
   }
-  for (const value of [20, 21, 50, 89, 90]) {
+  for (const value of [20, 21, 50, 89, 90, 99, 100]) {
     check({ disabledOpacity: value, gap: 6 }, { disabledOpacity: value, gap: 6 });
   }
-  for (const value of [19, 91, 20.5, 50.5, 89.5, '20', '90', true, false, null, undefined]) {
+  for (const value of [19, 101, 20.5, 50.5, 89.5, 100.5, '20', '100', true, false, null, undefined]) {
     check({ disabledOpacity: value, gap: 6 }, { gap: 6 });
   }
   assert.equal(runtime.compatSameVisual({ disabledOpacity: 20 }, { disabledOpacity: 20 }), true, 'equal visual');

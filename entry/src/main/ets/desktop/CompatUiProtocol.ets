@@ -259,7 +259,7 @@ export function compatSanitizeVisual(source: Object): CompatVisual | undefined {
   if (lightInk !== undefined) { visual.lightInk = lightInk; accepted = true; }
   const neutralTint: boolean | undefined = getBoolean(source, 'neutralTint');
   if (neutralTint !== undefined) { visual.neutralTint = neutralTint; accepted = true; }
-  const disabledOpacity: number | undefined = visualInteger(source, 'disabledOpacity', 20, 90);
+  const disabledOpacity: number | undefined = visualInteger(source, 'disabledOpacity', 20, 100);
   if (disabledOpacity !== undefined) { visual.disabledOpacity = disabledOpacity; accepted = true; }
   const titleOnly = getBoolean(source, 'titleOnly');
   if (titleOnly !== undefined) { visual.titleOnly = titleOnly; accepted = true; }

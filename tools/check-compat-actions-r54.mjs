@@ -1530,14 +1530,21 @@ function testVisualHints(source, protocol) {
     assert.equal(attrs.opacity, 1, kind + ' editable must ignore disabledOpacity');
   }
 
-  // select neutralTint: neutral idle fill, existing hover fill unchanged.
+  // select neutralTint: neutral fill stays on idle and hover; plain select keeps layer3/surface hover.
   update('select', { neutralTint: true });
   view.hoverControl('select', false);
   assert.equal(view.controlFill('select'), 'app.color.desktop_plugin_neutral_fill',
     'neutralTint select idle fill');
   view.hoverControl('select', true);
+  assert.equal(view.controlFill('select'), 'app.color.desktop_plugin_neutral_fill',
+    'neutralTint select hover keeps neutral fill');
+  update('select');
+  view.hoverControl('select', false);
+  assert.equal(view.controlFill('select'), 'app.color.desktop_surface_layer3',
+    'plain select idle keeps layer3');
+  view.hoverControl('select', true);
   assert.equal(view.controlFill('select'), 'app.color.desktop_surface_hover',
-    'neutralTint select hover keeps existing fill');
+    'plain select hover keeps surface hover');
   view.hoverControl('select', false);
 
   // Replay real select slot updates: stale menus opened before A→B→A or editability toggles must die,
@@ -2441,6 +2448,10 @@ const SELF_TEST_ARMS = [
   }],
   ['disabled-hover', '[POINTER]', s => {
     s.view = s.view.replace('enabled && this.slot.hoveredControl === control', 'this.slot.hoveredControl === control');
+  }],
+  ['select-neutral-hover-regression', '[VISUAL]', s => {
+    s.view = s.view.replace("if (control === 'select' && this.slot.visual?.neutralTint === true) {",
+      'if (false) {');
   }],
   ['link-pressed', '[POINTER]', s => {
     s.view = s.view.replaceAll('desktop_surface_active', 'desktop_surface_hover');
