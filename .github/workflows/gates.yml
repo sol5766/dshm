@@ -561,6 +561,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-plugin-add-menu-r196.mjs --self-test
 
+      - name: 门禁 · check-plus-menu-command-merge-r202（加号一级菜单与客户端插件命令合并规则：分组/顺序/名称/别名/图标/选中态/动作/回退入口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plus-menu-command-merge-r202.mjs
+
+      - name: 自检 · check-plus-menu-command-merge-r202（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plus-menu-command-merge-r202.mjs --self-test
+
       - name: 门禁 · native-plugin-assistant-actions --self-test（原版 TurnTailNodeView 分支：轮次尾部与消息动作同卡 + V1/V2→V3 迁移 + fail-loud）
         if: ${{ !cancelled() }}
         run: node tools/lib/native-plugin-assistant-actions.mjs --self-test

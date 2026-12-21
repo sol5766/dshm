@@ -131,6 +131,44 @@ export function activeDesktopSlash(text: string, caret: number): DesktopSlashTok
   return undefined;
 }
 
+/**
+ * 加号一级菜单的分组与顺序规则，对齐随包 WebUI
+ * dsh-client-ui-commands/src/client/presentation.ts 的 sectionRows：
+ *
+ * - Add 区：file → goal → plan → feedback（使用频次序，缺行跳过）；
+ * - Commands 区：compact → permission → model → export；名单之外的目录行与客户端贡献行
+ *   按输入顺序收尾在 Commands 区；
+ * - 空查询按此分组；有查询走共享名称/别名排序，不再分组。
+ *
+ * 候选合成顺序（service.ts candidates）：Host 目录行在前，客户端贡献行在后；
+ * 贡献与 Host 同名在原版 fail-loud，原生侧保留目录行、不重复挂载贡献行。
+ * 贡献行自身的 popup/action 仍由原版插件命令通道承载（回退入口不删）。
+ */
+
+/** Add 区固定顺序（presentation.ts SECTION_ROWS.add）。 */
+export const PLUS_MENU_ADD_ROWS: string[] = ['file', 'goal', 'plan', 'feedback'];
+
+/** Commands 区固定顺序（presentation.ts SECTION_ROWS.commands）。 */
+export const PLUS_MENU_COMMAND_ROWS: string[] = ['compact', 'permission', 'model', 'export'];
+
+/** 一行归属的菜单分组；两份名单之外的命令收尾在 Commands 区。 */
+export function desktopPlusMenuSection(command: string): 'add' | 'command' {
+  return PLUS_MENU_ADD_ROWS.indexOf(command) >= 0 ? 'add' : 'command';
+}
+
+/** 空查询排序位次：Add 区固定序 → Commands 区固定序 → 未列名行保持输入序（位次取名单总长）。 */
+export function desktopPlusMenuOrderIndex(command: string): number {
+  const addIndex: number = PLUS_MENU_ADD_ROWS.indexOf(command);
+  if (addIndex >= 0) {
+    return addIndex;
+  }
+  const commandIndex: number = PLUS_MENU_COMMAND_ROWS.indexOf(command);
+  if (commandIndex >= 0) {
+    return PLUS_MENU_ADD_ROWS.length + commandIndex;
+  }
+  return PLUS_MENU_ADD_ROWS.length + PLUS_MENU_COMMAND_ROWS.length;
+}
+
 export function commandCandidates(commands: DesktopCommand[], query: string, leading: boolean,
   search?: DesktopPluginComponentSearchFactory): DesktopCommand[] {
   // 原生候选只保留稳定 name/alias（中文别名用于输入命中）与 kind；展示层 commandTitle/commandDetail
@@ -147,7 +185,6 @@ export function commandCandidates(commands: DesktopCommand[], query: string, lea
       ({ fuzzy: [item.name, item.alias, item.label], substring: [] }));
     return search(keys)(query).map((index: number): DesktopCommand => eligible[index]);
   }
-  const order = ['file', 'goal', 'plan', 'feedback', 'compact', 'permission', 'model', 'export'];
   const needle = query.toLowerCase();
   return eligible.filter((item: DesktopCommand): boolean =>
     !needle || [item.name, item.alias, item.label].some((term: string): boolean => term.toLowerCase().includes(needle)))
@@ -155,9 +192,7 @@ export function commandCandidates(commands: DesktopCommand[], query: string, lea
       if (needle && (left.name === needle || left.alias === needle) !== (right.name === needle || right.alias === needle)) {
         return left.name === needle || left.alias === needle ? -1 : 1;
       }
-      const a = order.indexOf(left.kind);
-      const b = order.indexOf(right.kind);
-      return (a < 0 ? order.length : a) - (b < 0 ? order.length : b);
+      return desktopPlusMenuOrderIndex(left.kind) - desktopPlusMenuOrderIndex(right.kind);
     });
 }
 

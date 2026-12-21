@@ -99,7 +99,7 @@ import type { DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
 import { DesktopCommandPalette, DesktopPaletteRow } from './DesktopCommandPalette';
 import { desktopLauncherIcon } from './DesktopLauncherIcons';
 import { activeDesktopSlash, commandCandidates, commandInvocation, desktopComposerArgumentToken,
-  resolveDesktopCommand } from './DesktopCommands';
+  desktopPlusMenuSection, resolveDesktopCommand } from './DesktopCommands';
 import { DesktopSkill, desktopMayHaveSkillReference, desktopSkillCandidates } from './DesktopSkills';
 import { desktopPreparingSkillTool } from './DesktopSkillToolModel';
 import { DesktopSkillToolRow } from './DesktopSkillToolRow';
@@ -3785,7 +3785,7 @@ export struct DesktopConversationPane {
         return { id: row.name, title: title, detail: this.commandDetail(row),
           alias: this.commandAlias(row, title),
           icon: this.commandIcon(row),
-          section: ['file', 'goal', 'plan', 'feedback'].includes(row.kind) ? 'add' : 'command' };
+          section: desktopPlusMenuSection(row.kind) };
       });
       if (this.pluginCommandEntryAvailable()) {
         commands.push({ id: DESKTOP_ORIGINAL_COMMAND_ENTRY, title: $r('app.string.desktop_native_plugin_commands_entry'),
