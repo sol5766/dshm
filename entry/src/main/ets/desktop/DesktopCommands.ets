@@ -9,6 +9,32 @@ export interface DesktopCommand {
   kind: string;
   hint?: string;
   attachments: boolean;
+  /** R205 P1.1：第三方 commandUi 贡献行透传的禁用态（Host / 内置行为不变）。 */
+  disabled?: boolean;
+  /** R205 P1.1：贡献行选中态（单选高亮由命令菜单表面既有通道承载）。 */
+  checked?: boolean;
+  /** 贡献行上游图标键；本地映射未收录时回退 undefined（不显示图标）。 */
+  iconKey?: string;
+  /** 贡献行在原版命令控制器候选里的稳定 id（`cmd:source:index`），用于点选路由回既有桥。 */
+  rowId?: string;
+  /** 贡献行所属原版控制器来源（`controller.pick` 的 source 参数）。 */
+  source?: string;
+}
+
+/**
+ * R205 P1.1：第三方 commandUi.register / decorate 贡献行，取自既有命令菜单表面
+ * 已校验的快照（不新增未登记桥方法）。字段口径对齐上游 `InputTriggerCandidate`：
+ * 名称 `label ?? name`、图标键、选中 / 禁用态与点选路由 id。
+ */
+export interface DesktopCommandContribution {
+  rowId: string;
+  source: string;
+  name: string;
+  label: string;
+  description: string;
+  iconKey: string;
+  disabled: boolean;
+  checked: boolean;
 }
 
 export interface DesktopSlashToken {
@@ -170,15 +196,36 @@ export function desktopPlusMenuOrderIndex(command: string): number {
 }
 
 export function commandCandidates(commands: DesktopCommand[], query: string, leading: boolean,
-  search?: DesktopPluginComponentSearchFactory): DesktopCommand[] {
+  search?: DesktopPluginComponentSearchFactory,
+  contributions?: DesktopCommandContribution[]): DesktopCommand[] {
   // 原生候选只保留稳定 name/alias（中文别名用于输入命中）与 kind；展示层 commandTitle/commandDetail
 // 对 file/model 走资源键，不再在此写中文 label/description。
   const native: DesktopCommand[] = [
     { name: 'file', alias: '文件', label: 'file', description: '', kind: 'file', attachments: true },
     { name: 'model', alias: '模型', label: 'model', description: '', kind: 'model', attachments: false }
   ];
-  const all = [...commands, ...native.filter((choice: DesktopCommand): boolean =>
+  const catalog: DesktopCommand[] = [...commands, ...native.filter((choice: DesktopCommand): boolean =>
     !commands.some((command: DesktopCommand): boolean => command.name === choice.name))];
+  // R205 P1.1：Host 目录行 + 内置行在前，第三方贡献行收尾 Commands 区；同名（忽略大小写）
+  // 保留目录行，贡献行不重复挂载。贡献名称取 label ?? name，图标键 / 选中 / 禁用态透传。
+  const catalogNames: Set<string> = new Set(catalog.map((item: DesktopCommand): string => item.name.toLowerCase()));
+  const contributionCommands: DesktopCommand[] = (contributions ?? [])
+    .filter((contribution: DesktopCommandContribution): boolean => !catalogNames.has(contribution.name.toLowerCase()))
+    .map((contribution: DesktopCommandContribution): DesktopCommand => ({
+      name: contribution.name,
+      alias: contribution.name,
+      label: contribution.label.length > 0 ? contribution.label : contribution.name,
+      description: contribution.description,
+      kind: 'contribution',
+      hint: undefined,
+      attachments: false,
+      disabled: contribution.disabled,
+      checked: contribution.checked,
+      iconKey: contribution.iconKey,
+      rowId: contribution.rowId,
+      source: contribution.source
+    }));
+  const all = [...catalog, ...contributionCommands];
   const eligible = all.filter((item: DesktopCommand): boolean => leading || item.hint === undefined || item.kind === 'feedback');
   if (query && search !== undefined) {
     const keys = eligible.map((item: DesktopCommand): DesktopPluginComponentSearchKeys =>

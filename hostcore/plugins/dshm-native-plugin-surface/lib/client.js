@@ -7844,6 +7844,7 @@ function commandMenuSnapshot() {
 			id: row.id,
 			parentId: '',
 			label: row.label,
+			commandId: row.name,
 			detail: row.detail,
 			disabled: row.disabled,
 			checked: row.checked,

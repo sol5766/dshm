@@ -28,6 +28,8 @@ export interface DesktopPaletteRow {
   groupLabel?: string;
   groupId?: string;
   badge?: ResourceStr;
+  /** R205 P1.1：贡献行禁用态；禁用行不可点选、不承接高亮。 */
+  disabled?: boolean;
 }
 
 @Component
@@ -368,13 +370,18 @@ export struct DesktopCommandPalette {
       }.key('desktopSlashOption-' + row.id).width('100%').height(this.optionHeight())
         .padding(this.optionPadding()).borderRadius(Radius.M)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .enabled(row.disabled !== true)
+        .opacity(row.disabled === true ? 0.4 : 1)
         .accessibilitySelected(this.highlight === index)
         .backgroundColor(this.highlight === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
         .hoverEffect(HoverEffect.None)
         .onHover((hovered: boolean): void => {
-          if (hovered && this.highlight !== index) { this.onHighlight(index); }
+          if (hovered && this.highlight !== index && row.disabled !== true) { this.onHighlight(index); }
         })
-        .onClick((): void => { this.onPick(row.id); }).fontSize(Fs.SECONDARY)
+        .onClick((): void => {
+          if (row.disabled === true) { return; }
+          this.onPick(row.id);
+        }).fontSize(Fs.SECONDARY)
     }.width('100%')
   }
 

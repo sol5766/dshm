@@ -1012,3 +1012,24 @@
 - **阻塞与未决**：本工作树缺 gitignore 生成的 `build-profile.json5`（内含签名口令，按规则不得从主树复制）与 `hvigor-config.json5`，同批 R203 工作树同样缺，故本轮未跑成真实 hvigor ArkTS 编译；ArkTS 结论以门禁判定器自检与既有主线构建为准，不得当作已编译通过。是否提升 R202 原生边界（贡献行 popup/action 留原版通道、两回退入口保留、原生不重复挂载同名贡献行）属既定方案变更，需明确授权，本轮未动。
 - **门禁证据**：`dist/acceptance/20261221-r203-p11/`（目录 gitignored）：`plus-menu-self-test.txt`（静态 0 问题，7 变异全红）、`bridge-methodlist.txt`、`native-plugin-surface.txt`、`native-plugin-surface-self-test.txt`、`bridge-contract.txt`、`bridge-surface.txt`，均退出 0。
 - **真机待验点**：可用兼容插件注册贡献在加号/命令菜单表面按 Host→贡献顺序出现；分组、标题/别名、图标、禁用/选中态、分隔线同屏对照；点击路由原版通道（授权 pick、文本回填、consume、确认门、错误/重试），关闭回焦；长列表、窄窗、实体键盘与中文 IME；model/permission 子面板选中态；多插件并存与启停/卸载后清单刷新。
+
+## R205 P1.1 第三方 commandUi 贡献内联加号菜单与门禁（2026-12-21）
+
+- 工作树：`D:\Temp\dshm-r205-p11-inline`，分支 `r205-p11-inline`，基线 `6f79227b`。本轮未改签名 / resfile / 真实数据 / 核心树，未推送。边界已获授权解除（R202 原先贡献走独立命令/输入触发表面、两回退入口保留），本轮做内联；两原版回退入口与 popup/action 兼容通道仍保留，未合成 submit/text，未新增未登记桥方法。
+- **实现落点**（对照 R203 P1.1 审计缺口①–⑤，见上节）：
+  - `entry/src/main/ets/desktop/DesktopCommands.ets`：`DesktopCommand` 增补 `disabled/checked/iconKey/rowId/source`；新增 `DesktopCommandContribution`。`commandCandidates(commands, query, leading, search?, contributions?)` 把 Host 目录行 + 内置 `file`/`model` 排在前，第三方贡献行收尾 Commands 区；同名（忽略大小写）命中目录/内置即丢弃贡献行、目录行保留；名称 `label ?? name`；`checked/disabled/iconKey/rowId/source` 透传。分组/位次仍走 `desktopPlusMenuSection` / `desktopPlusMenuOrderIndex`，贡献 kind 落在 Commands 未列名位次、保持输入序。
+  - `entry/src/main/ets/desktop/DesktopConversationPane.ets`：新增 `commandContributionRows` / `commandContributionAction` 状态；`commandContributionChoices()` 按会话归属、快照会话一致与 `pluginCompatible` 守卫落表，命令名取快照 `commandId`（缺失退回标题），二次按名去重。`paletteCommands()` 并入贡献；命令行映射携带 `rowId/checked/disabled`，`commandIcon()` 优先按上游 `iconKey` 映射、未知回退 `undefined`。贡献行点选交既有命令菜单表面 `select` 桥（`inlineMenuAction` → 表面 `choose`），复用原版通道的会话/草稿/世代/stale 守卫与回焦回执；隐藏读取面仅在 `commands` 面板、当前会话、宿主兼容时挂载，`closePalette()` / 会话切换 / 草稿世代变化时清空。
+  - `entry/src/main/ets/desktop/DesktopCommandPalette.ets`：`DesktopPaletteRow` 增补 `disabled`；禁用行不可点选、不承接 hover 高亮，透明度 0.4。
+  - `entry/src/main/ets/desktop/DesktopNativePluginSurface.ets`：新增只读 `commandMenuRowsReport` 标记；命令菜单模式下把既有已校验快照 `menuItems` 经既有 `onInlineMenuRows` 回传面板；`inlineMenuActionChanged` 在该报告模式放行既有 `choose/select` 通道。原始命令浮层路径与既有 file-actions / 原生菜单内联路径不受影响。
+  - `hostcore/plugins/dshm-native-plugin-surface/lib/client.js`：`commandMenuSnapshot` 的命令候选 `menuItems` 回传 `commandId: row.name`（供合并去重与回选）；`parentId` 仍按既有契约保持空串，未改桥方法签名。
+- **门禁结果（本轮工作树实测退出码）**：
+  - `tools/check-plus-menu-command-merge-r202.mjs --self-test`：静态 0 问题，13 条自检变异体全部判红（覆盖贡献合并、顺序、同名去重、分组、图标、别名、点击路由、禁用态、快照命令名回传、两回退入口保留）。
+  - `tools/check-bridge-methodlist.mjs`：退出 0（methodList 覆盖全部桥调用，登记项均有定义）。
+  - `tools/check-native-plugin-surface.mjs --self-test`：退出 0（settings / 右坞文件工厂 / 主面板 / 会话头 / 浮层 / 原生菜单 / 命令菜单 / 侧栏 More / 侧栏槽位 / 会话视图 / 助手动作 / 输入卡槽位 / hero 框 / 节点通道 / 会话区域全部通过）。
+  - `tools/check-bridge-contract.mjs --self-test`：退出 0；`tools/check-bridge-surface.mjs --self-test`：退出 0。
+  - `tools/check-dual-shell-parity.mjs`：退出 0；`tools/check-import-path.mjs`、`tools/check-module-path-guard.mjs`、`tools/check-fallback-slots.mjs`、`tools/check-plugin-add-menu-r196.mjs`：退出 0。
+- **已知限制与未验项**：
+  - 本工作树缺 gitignore 生成的 `build-profile.json5` 与 `hvigor/hvigor-config.json5`，`tools/check-arkts-entry.mjs` 未跑成（hvigor `00304004 Not Found`），**ArkTS 编译器未在本轮验证**；上述结论以静态门禁判定器与既有主线构建为准，不得当作已编译通过。
+  - 隐藏读取面在命令菜单控制器尚未打开 popup 时能否取到候选行，需真机确认；贡献行从加号菜单直接预选并回落到原版表面 action 通道的衔接为后续项，当前点选先打开既有原版命令通道承接。
+  - 贡献图标键复用既有 `desktopLauncherIcon` 八类映射；上游未收录的图标键回退不显示图标（与上游规则一致），后续如需补充键位映射再单独立项。
+- **真机验证步骤**：① 装一款可注册 `/` 命令与 `@` 触发器的兼容插件，打开会话加号菜单，确认 Host 目录行在前、贡献行收尾 Commands 区，同名贡献不重复出现；② 对照标题/别名（标题与命令名不同才显别名）、图标、禁用/选中态、分隔线；③ 点选贡献行：确认走原版控制器 `pick(source,index)`，授权回填 / 文本回填 / consume / 确认门 / 错误与重试回执正常，关闭后焦点回到输入卡；④ 长列表、窄窗、实体键盘与中文 IME；⑤ 多插件并存、启停与卸载后清单刷新；⑥ 两条原版回退入口（原版插件命令、原版输入区扩展）仍可达。

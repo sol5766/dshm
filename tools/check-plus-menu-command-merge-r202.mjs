@@ -25,6 +25,10 @@
  *   C1 分组名单与顺序常量；C2 分组归属/位次 helper；C3 面板按 helper 分组；
  *   C4 目录在前、贡献在后、同名不重复挂载、可见性过滤；C5 两个回退入口及其动作分支；
  *   C6 图标名单与未知回退；C7 名称/别名口径；C8 选中态/点击动作与客户端投影顺序。
+ *   C9（R205 P1.1）第三方 commandUi 贡献行内联：贡献并入加号候选、收尾 Commands 区、
+ *   同名去重保留目录行、label ?? name、别名忽略大小写、图标键映射未知回退、
+ *   checked/disabled 透传且禁用不可点选；点选只走既有命令菜单表面 select 桥，不新增桥方法、
+ *   不合成 submit/text；隐藏读取面随面板开合挂载/卸载，会话归属与世代守卫保留。
  *
  * 退出码：0 通过；1 契约失败；3 前置源码缺失。
  * 用法：
@@ -40,6 +44,7 @@ const FILES = {
   commands: 'entry/src/main/ets/desktop/DesktopCommands.ets',
   pane: 'entry/src/main/ets/desktop/DesktopConversationPane.ets',
   icons: 'entry/src/main/ets/desktop/DesktopLauncherIcons.ets',
+  surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
   client: 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js',
 };
 
@@ -54,7 +59,7 @@ function need(problems, id, condition, message) {
 
 function judge(sources) {
   const problems = [];
-  const { commands, pane, icons, client } = sources;
+  const { commands, pane, icons, surface, client } = sources;
 
   // ── C1 分组名单与固定顺序（presentation.ts SECTION_ROWS） ────────────────────
   need(problems, 'C1',
@@ -83,7 +88,7 @@ function judge(sources) {
       /import \{[^}]*desktopPlusMenuSection[^}]*\} from '\.\/DesktopCommands'/.test(pane),
     '会话面板未从 DesktopCommands 接入 desktopPlusMenuSection');
   need(problems, 'C3',
-    pane.includes('section: desktopPlusMenuSection(row.kind) }'),
+    pane.includes('section: desktopPlusMenuSection(row.kind),'),
     '命令行分组未走 desktopPlusMenuSection(row.kind)');
   need(problems, 'C3',
     !pane.includes("['file', 'goal', 'plan', 'feedback'].includes(row.kind)"),
@@ -91,9 +96,10 @@ function judge(sources) {
 
   // ── C4 合并顺序：目录在前、贡献在后、同名不重复挂载、可见性过滤 ────────────────
   need(problems, 'C4',
-    commands.includes('const all = [...commands, ...native.filter((choice: DesktopCommand): boolean =>') &&
-      commands.includes('!commands.some((command: DesktopCommand): boolean => command.name === choice.name)'),
-    '候选合成未保持 Host 目录行在前、原生/贡献行在后；同名贡献行不得重复挂载');
+    commands.includes('const catalog: DesktopCommand[] = [...commands, ...native.filter((choice: DesktopCommand): boolean =>') &&
+      commands.includes('!commands.some((command: DesktopCommand): boolean => command.name === choice.name))];') &&
+      commands.includes('const all = [...catalog, ...contributionCommands];'),
+    '候选合成未保持 Host 目录行 + 内置行在前、第三方贡献行在后；同名贡献行不得重复挂载');
   need(problems, 'C4',
     commands.includes("const eligible = all.filter((item: DesktopCommand): boolean => leading || item.hint === undefined || item.kind === 'feedback');"),
     '可见性过滤缺失：非 leading 位置应丢弃无 hint 的行（feedback 例外保留）');
@@ -138,8 +144,9 @@ function judge(sources) {
   // ── C8 选中态 / 点击动作 / 客户端投影顺序 ─────────────────────────────────────
   need(problems, 'C8',
     pane.includes('checked: checked') &&
-      pane.includes('const row = this.paletteCommands().find((item: DesktopCommand): boolean => item.name === id);'),
-    'model/permission 选中态未透传，或命令行点击未按 name 解析回原生候选');
+      pane.includes('const row = this.paletteCommands().find((item: DesktopCommand): boolean =>') &&
+      pane.includes('(item.rowId !== undefined && item.rowId === id) || item.name === id);'),
+    'model/permission 选中态未透传，或命令行点击未按 rowId/name 解析回原生候选');
   need(problems, 'C8',
     client.includes('function commandOptionRows(popupState) {') &&
       client.includes('const ordered = view.options;') &&
@@ -148,6 +155,61 @@ function judge(sources) {
   need(problems, 'C8',
     client.includes('checked:') && client.includes('disabled:') && client.includes('iconKey:'),
     '客户端投影未透传 checked/disabled/iconKey 行属性');
+
+  // ── C9 R205 P1.1 第三方 commandUi 贡献行内联 ─────────────────────────────────
+  // ① 贡献并入加号候选：commandCandidates 接收 contributions 并映射为候选行。
+  need(problems, 'C9',
+    commands.includes('contributions?: DesktopCommandContribution[]): DesktopCommand[]') &&
+      commands.includes('const contributionCommands: DesktopCommand[] = (contributions ?? [])') &&
+      pane.includes('commandCandidates(commands, this.query, this.leading, this.commandSearchFactory,') &&
+      pane.includes('this.commandContributionChoices())'),
+    '第三方贡献行未并入加号候选表（commandCandidates 未接 contributions 或面板未回传贡献）');
+  // ② 同名去重：贡献名（忽略大小写）命中目录/内置行即丢弃，目录行保留。
+  need(problems, 'C9',
+    commands.includes('const catalogNames: Set<string> = new Set(catalog.map((item: DesktopCommand): string => item.name.toLowerCase()));') &&
+      commands.includes('!catalogNames.has(contribution.name.toLowerCase())'),
+    '贡献行同名去重缺失：与 Host 目录行（忽略大小写）同名时应保留目录行、不重复挂载贡献行');
+  // ③ 名称口径 label ?? name；贡献行分区收尾 Commands 区。
+  need(problems, 'C9',
+    commands.includes('label: contribution.label.length > 0 ? contribution.label : contribution.name,') &&
+      commands.includes("kind: 'contribution',") &&
+      pane.includes('section: desktopPlusMenuSection(row.kind),'),
+    '贡献行名称未取 label ?? name，或未按 helper 收尾 Commands 区');
+  // ④ 别名仅在标题与命令名（忽略大小写）不同时显示（复用 C7 比较口径）。
+  need(problems, 'C9',
+    pane.includes('titleText.toLowerCase() === name.toLowerCase()') &&
+      pane.includes('const name: string = row.name.startsWith(\'/\') ? row.name.slice(1) : row.name;'),
+    '贡献行别名口径缺失：标题与命令名不同（忽略大小写）才显示命令名');
+  // ⑤ 图标键映射：贡献行按上游 iconKey 映射，未知回退 undefined（不补图标）。
+  need(problems, 'C9',
+    pane.includes('if (row.iconKey !== undefined && row.iconKey.length > 0) {') &&
+      pane.includes('return desktopLauncherIcon(row.iconKey);') &&
+      icons.includes('default:') && /default:\s*return undefined;/.test(icons),
+    '贡献行图标键未映射，或未知图标未回退 undefined');
+  // ⑥ checked/disabled 透传；禁用行不可点选、不承接高亮。
+  need(problems, 'C9',
+    pane.includes('checked: row.checked === true,') &&
+      pane.includes('disabled: row.disabled === true };') &&
+      pane.includes('if (row.disabled === true) { return; }'),
+    '贡献行 checked/disabled 未透传，或禁用行仍可点选');
+  // ⑦ 点选只走既有命令菜单表面 select 桥：rowId 交表面既有 choose/select 通道；
+  //    不新增桥方法、不合成 submit/text；会话归属与世代/stale 守卫留在表面既有校验。
+  need(problems, 'C9',
+    pane.includes('if (row.rowId !== undefined) {') &&
+      pane.includes('this.commandContributionAction = row.rowId;') &&
+      pane.includes('this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand);') &&
+      pane.includes('commandMenuRowsReport: true, inlineMenuAction: this.commandContributionAction,') &&
+      surface.includes('const actionMode: boolean = this.inlineActionMenuMode() ||') &&
+      surface.includes('(this.commandMenuMode() && this.commandMenuRowsReport);') &&
+      surface.includes('this.emitInlineMenuRows(snapshot.menuItems);'),
+    '贡献行点选未路由既有命令菜单表面 select 桥，或隐藏读取面未复用既有快照/动作通道');
+  // ⑧ 隐藏读取面生命周期随面板开合：仅 commands 面板、当前会话、宿主兼容时挂载；
+  //    快照携带 commandId/source 供合并去重与回选，不新增未登记桥方法。
+  need(problems, 'C9',
+    pane.includes('@State private commandContributionRows: DesktopNativePluginMenuItem[] = [];') &&
+      pane.includes("this.palette === 'commands' && this.sessionId.length > 0 && !this.embedded &&") &&
+      client.includes('commandId: row.name,'),
+    '贡献行读取状态/生命周期守卫缺失，或快照未回传 commandId（合并去重与回选依赖既有快照字段）');
 
   return problems;
 }
@@ -165,8 +227,8 @@ function selfTestMutations(sources) {
 
   // ② 面板回退到内联分组名单：C3 判红
   push('面板命令行回退内联 Add 区名单', (src) => src.replace(
-    'section: desktopPlusMenuSection(row.kind) }',
-    "section: ['file', 'goal', 'plan', 'feedback'].includes(row.kind) ? 'add' : 'command' }"));
+    'section: desktopPlusMenuSection(row.kind),',
+    "section: ['file', 'goal', 'plan', 'feedback'].includes(row.kind) ? 'add' : 'command',"));
 
   // ③ 删掉原版输入区扩展入口行：C5 判红
   push('删除原版输入区扩展回退入口行', (src) => src.replace(
@@ -185,14 +247,44 @@ function selfTestMutations(sources) {
     ''));
 
   // ⑥ 目录/贡献合成顺序颠倒：C4 判红
-  push('候选合成顺序颠倒为原生在前', (src) => src.replace(
-    'const all = [...commands, ...native.filter((choice: DesktopCommand): boolean =>',
-    'const all = [...native, ...commands.filter((choice: DesktopCommand): boolean =>'));
+  push('候选合成顺序颠倒为贡献在前', (src) => src.replace(
+    'const all = [...catalog, ...contributionCommands];',
+    'const all = [...contributionCommands, ...catalog];'));
 
-  // ⑦ 别名比较去掉忽略大小写：C7 判红
+  // ⑦ 别名比较去掉忽略大小写：C7/C9 判红
   push('别名比较不再忽略大小写', (src) => src.replace(
     'titleText.toLowerCase() === name.toLowerCase()',
     'titleText === name'));
+
+  // ⑧ 贡献行未并入加号候选（丢掉 contributionCommands）：C9 判红
+  push('贡献行未并入候选表', (src) => src.replace(
+    'const all = [...catalog, ...contributionCommands];',
+    'const all = [...catalog];'));
+
+  // ⑨ 同名去重去掉忽略大小写：C9 判红
+  push('贡献同名去重区分大小写', (src) => src.replace(
+    '!catalogNames.has(contribution.name.toLowerCase())',
+    '!catalogNames.has(contribution.name)'));
+
+  // ⑩ 贡献行点选不再驱动既有表面 select 桥：C9 判红
+  push('贡献行点选断掉表面 select 通道', (src) => src.replace(
+    'this.commandContributionAction = row.rowId;',
+    'this.commandContributionAction = \'\';'));
+
+  // ⑪ 贡献行禁用态透传被抹掉：C9 判红
+  push('贡献行 disabled 不再透传', (src) => src.replace(
+    'disabled: row.disabled === true };',
+    'disabled: false };'));
+
+  // ⑫ 贡献行名称不再取 label ?? name：C9 判红
+  push('贡献行名称丢弃 label 回退', (src) => src.replace(
+    'label: contribution.label.length > 0 ? contribution.label : contribution.name,',
+    'label: contribution.name,'));
+
+  // ⑬ 快照丢掉 commandId/source：C9 判红
+  push('快照回传命令名/来源缺失', (src) => src.replace(
+    'commandId: row.name,',
+    'commandId: \'\','));
 
   const results = [];
   for (const mutation of mutations) {

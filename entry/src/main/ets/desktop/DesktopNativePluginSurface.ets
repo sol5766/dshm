@@ -2633,6 +2633,11 @@ export struct DesktopNativePluginSurface {
    * 再经由同一 `choose` 回传页面；同一文档世代只消费一次。
    */
   @Prop @Watch('inlineMenuActionChanged') inlineMenuAction: string = '';
+  /**
+   * R205 P1.1：命令菜单模式下把既有快照候选行回传给面板加号菜单（隐藏读取面）。
+   * 只复用已校验快照与既有 `select` 桥，不新增桥方法；原始命令浮层路径不受影响。
+   */
+  @Prop commandMenuRowsReport: boolean = false;
   /** 行内模式：原版行模型的交接（尚未选择时，含清空）。 */
   onInlineMenuRows: (rows: DesktopNativePluginMenuItem[]) => void =
     (_rows: DesktopNativePluginMenuItem[]): void => {};
@@ -4796,7 +4801,9 @@ export struct DesktopNativePluginSurface {
    * `failInlineMenu` 关闭路径，避免父级弹层隐式卡住。
    */
   private inlineMenuActionChanged(): void {
-    if (!this.inlineActionMenuMode() || this.inlineMenuActionConsumed) {
+    const actionMode: boolean = this.inlineActionMenuMode() ||
+      (this.commandMenuMode() && this.commandMenuRowsReport);
+    if (!actionMode || this.inlineMenuActionConsumed) {
       return;
     }
     const action: string = this.inlineMenuAction.trim();
@@ -8397,6 +8404,9 @@ export struct DesktopNativePluginSurface {
       this.notice = '';
     }
     if (this.nativeMenuMode() && this.inlineActionMenuMode() && !this.inlineMenuActionConsumed) {
+      this.emitInlineMenuRows(snapshot.menuItems);
+    }
+    if (this.commandMenuMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed) {
       this.emitInlineMenuRows(snapshot.menuItems);
     }
   }

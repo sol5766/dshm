@@ -41,6 +41,7 @@ import { DesktopAgentPresetPicker } from './DesktopAgentPresetPicker';
 import { DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK, DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS,
   DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME,
   DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER,
+  DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU,
   DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY, DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER,
   DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL, DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_HEADER,
   DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_BODY, DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,
@@ -103,7 +104,7 @@ import { activeDesktopSlash, commandCandidates, commandInvocation, desktopCompos
 import { DesktopSkill, desktopMayHaveSkillReference, desktopSkillCandidates } from './DesktopSkills';
 import { desktopPreparingSkillTool } from './DesktopSkillToolModel';
 import { DesktopSkillToolRow } from './DesktopSkillToolRow';
-import type { DesktopCommand, DesktopCommandRecord, DesktopSlashToken } from './DesktopCommands';
+import type { DesktopCommand, DesktopCommandContribution, DesktopCommandRecord, DesktopSlashToken } from './DesktopCommands';
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearchFactory } from './DesktopPluginComponentSearch';
 import { desktopMenuOptions, desktopPluginEntryItems } from './DesktopMenuOptions';
@@ -1309,6 +1310,14 @@ export struct DesktopConversationPane {
   private inputTriggerCaptureLaunchUrl: string = '';
   private inputTriggerCaptureCaret: number = -1;
   private inputTriggerCaptureToken?: DesktopReferenceToken;
+  /**
+   * R205 P1.1：既有命令菜单表面快照回传的第三方 commandUi 贡献行（Host 目录行不在此列）。
+   * 仅在加号 commands 面板打开、宿主兼容且会话归属一致时落表；面板开合 / 会话切换 /
+   * 草稿世代变化时清空，不与命令菜单表面同名行双重挂载。
+   */
+  @State private commandContributionRows: DesktopNativePluginMenuItem[] = [];
+  /** 一次性点选：贡献行在原版命令控制器候选里的稳定 id，交既有表面桥 `select` 路由。 */
+  @State private commandContributionAction: string = '';
   private inputOverlayCaptureJson: string = '';
   private inputOverlayCaptureDraft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
   private inputOverlayCaptureSession: string = '';
@@ -3253,6 +3262,8 @@ export struct DesktopConversationPane {
     this.commandLauncherDraft = undefined;
     this.inputTriggerRows = [];
     this.inputTriggerPick = '';
+    this.commandContributionRows = [];
+    this.commandContributionAction = '';
     this.inputTriggerCapture = undefined;
     this.inputTriggerCaptureSession = '';
     this.inputTriggerCaptureSessionDirectory = '';
@@ -3686,10 +3697,39 @@ export struct DesktopConversationPane {
     });
   }
 
+  /**
+   * R205 P1.1：既有命令菜单表面快照回传的第三方贡献行，按会话归属 / 宿主兼容守卫落表。
+   * 上游命令名取快照 `commandId`（缺失时退回展示标题）；同名去重在 commandCandidates 内
+   * 再按 Host 目录行保留一次。
+   */
+  private commandContributionChoices(): DesktopCommandContribution[] {
+    const session = this.sessionId;
+    const snapshot = this.snapshot;
+    if (session.length === 0 || snapshot === undefined || snapshot.sessionId !== session ||
+      !this.pluginCompatible) {
+      return [];
+    }
+    const choices: DesktopCommandContribution[] = [];
+    const seen: Set<string> = new Set();
+    for (const row of this.commandContributionRows) {
+      const name: string = row.commandId.length > 0 ? row.commandId : row.label;
+      const key: string = name.toLowerCase();
+      if (name.length === 0 || seen.has(key)) { continue; }
+      seen.add(key);
+      choices.push({
+        rowId: row.id, source: row.parentId, name: name,
+        label: row.label, description: row.detail, iconKey: row.iconKey,
+        disabled: row.disabled, checked: row.checked
+      });
+    }
+    return choices;
+  }
+
   private paletteCommands(): DesktopCommand[] {
     const canPick = this.composerFilePickerAvailable();
     const commands = this.localizedCommandChoices(this.snapshot?.commands ?? []);
-    return commandCandidates(commands, this.query, this.leading, this.commandSearchFactory)
+    return commandCandidates(commands, this.query, this.leading, this.commandSearchFactory,
+      this.commandContributionChoices())
       .filter((row: DesktopCommand): boolean => row.kind !== 'file' || canPick);
   }
 
@@ -3722,8 +3762,11 @@ export struct DesktopConversationPane {
     }
   }
 
-  /** 图标名单只在 desktopLauncherIcon 一处维护；未知 kind 原样返回 undefined。 */
+  /** 图标名单只在 desktopLauncherIcon 一处维护；贡献行优先按上游 iconKey 映射，未知原样返回 undefined。 */
   private commandIcon(row: DesktopCommand): Resource | undefined {
+    if (row.iconKey !== undefined && row.iconKey.length > 0) {
+      return desktopLauncherIcon(row.iconKey);
+    }
     return desktopLauncherIcon(row.kind);
   }
 
@@ -3782,10 +3825,14 @@ export struct DesktopConversationPane {
     if (this.palette === 'commands') {
       const commands = this.paletteCommands().map((row: DesktopCommand): DesktopPaletteRow => {
         const title: ResourceStr = this.commandTitle(row);
-        return { id: row.name, title: title, detail: this.commandDetail(row),
+        const contribution: boolean = row.rowId !== undefined;
+        return { id: contribution && row.rowId !== undefined ? row.rowId : row.name,
+          title: title, detail: this.commandDetail(row),
           alias: this.commandAlias(row, title),
           icon: this.commandIcon(row),
-          section: desktopPlusMenuSection(row.kind) };
+          section: desktopPlusMenuSection(row.kind),
+          checked: row.checked === true,
+          disabled: row.disabled === true };
       });
       if (this.pluginCommandEntryAvailable()) {
         commands.push({ id: DESKTOP_ORIGINAL_COMMAND_ENTRY, title: $r('app.string.desktop_native_plugin_commands_entry'),
@@ -4743,55 +4790,58 @@ export struct DesktopConversationPane {
     const view = this.palette;
     let problem = '';
     if (view === 'commands') {
-      if (id === DESKTOP_ORIGINAL_COMMAND_ENTRY) {
-        if (!this.pluginCommandEntryAvailable()) { return; }
-        const owner: string = this.snapshot?.sessionId ?? '';
-        const captured: DesktopComposerDraft = this.composerDraft;
-        const fromLauncher: boolean = this.commandLauncherDraft !== undefined;
-        const draftHost = this.host;
-        const epochAtOpen: number = this.pluginEpoch;
-        this.closePalette();
-        this.onOpenPluginCommandMenu(owner, token.leading, (kind: string, text: string, keepOpen: boolean): boolean => {
-          if (owner !== this.sessionId || this.composerSession !== owner || !this.composerReady || this.busy ||
-            !sameDesktopDraft(captured, this.composerDraft) || !sameDesktopDraft(captured, this.draft)) { return false; }
-          if (kind === 'claim' && token.leading &&
-            captured.text.slice(0, token.start).trim() === '') {
-            const label = '/' + text;
-            const chip: DesktopDraftReference = { start: 0, end: label.length, kind: 'command', label: label };
-            this.replaceComposerRange(captured.text, 0, token.end, label + ' ', true, false, chip);
-            return true;
-          }
-          if (kind === 'text') {
-            this.replaceComposerRange(captured.text, token.start, token.end, text, true, keepOpen);
-            return true;
-          }
-          if (kind === 'consume' && !keepOpen && !fromLauncher) {
-            const nameValid: boolean = text.length > 0 && text.length <= 128 &&
-              new RegExp('^[a-z][a-z0-9_-]*$').test(text);
-            const start: number = token.start;
-            const end: number = token.end;
-            if (nameValid && start >= 0 && start < end && end <= captured.text.length &&
-              captured.text.charAt(start) === '/') {
-              const fragment: string = captured.text.slice(start, end);
-              const resolved = activeDesktopSlash(captured.text, end);
-              if (!new RegExp('\\s').test(fragment) && token.query === fragment.slice(1) &&
-                resolved !== undefined && resolved.start === start && resolved.end === end &&
-                resolved.query === token.query && resolved.leading === token.leading) {
-                this.replaceComposerRange(captured.text, start, end, '', true);
-                return true;
-              }
+      // 原版命令通道（含 R205 P1.1 内联贡献行）共用同一套会话/草稿/世代守卫与回焦回执。
+      const owner: string = this.snapshot?.sessionId ?? '';
+      const captured: DesktopComposerDraft = this.composerDraft;
+      const fromLauncher: boolean = this.commandLauncherDraft !== undefined;
+      const draftHost = this.host;
+      const epochAtOpen: number = this.pluginEpoch;
+      const applyOriginalCommand = (kind: string, text: string, keepOpen: boolean): boolean => {
+        if (owner !== this.sessionId || this.composerSession !== owner || !this.composerReady || this.busy ||
+          !sameDesktopDraft(captured, this.composerDraft) || !sameDesktopDraft(captured, this.draft)) { return false; }
+        if (kind === 'claim' && token.leading &&
+          captured.text.slice(0, token.start).trim() === '') {
+          const label = '/' + text;
+          const chip: DesktopDraftReference = { start: 0, end: label.length, kind: 'command', label: label };
+          this.replaceComposerRange(captured.text, 0, token.end, label + ' ', true, false, chip);
+          return true;
+        }
+        if (kind === 'text') {
+          this.replaceComposerRange(captured.text, token.start, token.end, text, true, keepOpen);
+          return true;
+        }
+        if (kind === 'consume' && !keepOpen && !fromLauncher) {
+          const nameValid: boolean = text.length > 0 && text.length <= 128 &&
+            new RegExp('^[a-z][a-z0-9_-]*$').test(text);
+          const start: number = token.start;
+          const end: number = token.end;
+          if (nameValid && start >= 0 && start < end && end <= captured.text.length &&
+            captured.text.charAt(start) === '/') {
+            const fragment: string = captured.text.slice(start, end);
+            const resolved = activeDesktopSlash(captured.text, end);
+            if (!new RegExp('\\s').test(fragment) && token.query === fragment.slice(1) &&
+              resolved !== undefined && resolved.start === start && resolved.end === end &&
+              resolved.query === token.query && resolved.leading === token.leading) {
+              this.replaceComposerRange(captured.text, start, end, '', true);
+              return true;
             }
-            return false;
           }
           return false;
-        }, (): void => {
-          if (draftHost === undefined || this.host !== draftHost || this.pluginEpoch !== epochAtOpen ||
-            !this.pageVisible || !this.pluginCompatible || !this.composerReady || owner.length === 0 ||
-            this.sessionId !== owner || this.snapshot?.sessionId !== owner ||
-            this.composerSession !== owner || this.draftSessionId !== owner ||
-            !this.composerCardInteractive()) { return; }
-          this.focusComposer();
-        });
+        }
+        return false;
+      };
+      const restoreFocusOriginalCommand = (): void => {
+        if (draftHost === undefined || this.host !== draftHost || this.pluginEpoch !== epochAtOpen ||
+          !this.pageVisible || !this.pluginCompatible || !this.composerReady || owner.length === 0 ||
+          this.sessionId !== owner || this.snapshot?.sessionId !== owner ||
+          this.composerSession !== owner || this.draftSessionId !== owner ||
+          !this.composerCardInteractive()) { return; }
+        this.focusComposer();
+      };
+      if (id === DESKTOP_ORIGINAL_COMMAND_ENTRY) {
+        if (!this.pluginCommandEntryAvailable()) { return; }
+        this.closePalette();
+        this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand);
         return;
       }
       if (id === DESKTOP_ORIGINAL_DOCK_ENTRY) {
@@ -4812,8 +4862,19 @@ export struct DesktopConversationPane {
         this.replaceComposerRange(original, token.start, token.end, literal + ' ', true, false, reference);
         return;
       }
-      const row = this.paletteCommands().find((item: DesktopCommand): boolean => item.name === id);
+      const row = this.paletteCommands().find((item: DesktopCommand): boolean =>
+        (item.rowId !== undefined && item.rowId === id) || item.name === id);
       if (row === undefined) { return; }
+      if (row.disabled === true) { return; }
+      if (row.rowId !== undefined) {
+        // R205 P1.1：第三方贡献行点选路由既有原版命令菜单表面（command/input-trigger 桥）。
+        // 选择 id 交表面既有 select 通道由原版控制器 pick(source,index) 承接；会话 / 草稿 /
+        // 世代 / stale 守卫由表面既有校验承担，这里不合成 submit/text，也不新增未登记桥方法。
+        this.commandContributionAction = row.rowId;
+        this.closePalette();
+        this.onOpenPluginCommandMenu(owner, token.leading, applyOriginalCommand, restoreFocusOriginalCommand);
+        return;
+      }
       if (row.kind === 'file') {
         if (!this.canReadComposerAttachments()) { return; }
         this.closePalette();
@@ -8519,6 +8580,22 @@ export struct DesktopConversationPane {
           onInputTriggerInsert: (session: string, revision: number, start: number, end: number, text: string): void => {
             this.inputTriggerInsert(session, revision, start, end, text);
           } })
+          .width(0).height(0).opacity(0).hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no-hide-descendants')
+      }
+      // R205 P1.1：既有命令菜单表面快照的隐藏读取面，只把第三方 commandUi 贡献行回传加号菜单；
+      // 不重复打开原始命令浮层，点选走表面既有 select 桥。面板开合 / 会话切换 / 草稿世代变化时卸载清空。
+      if (this.palette === 'commands' && this.sessionId.length > 0 && !this.embedded &&
+        this.pluginLaunchUrl.length > 0 && this.pluginCompatible) {
+        DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+          mode: DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, hiddenProbeSurface: true,
+          sessionId: this.sessionId, pluginEpoch: this.pluginEpoch,
+          commandMenuRowsReport: true, inlineMenuAction: this.commandContributionAction,
+          onInlineMenuRows: (rows: DesktopNativePluginMenuItem[]): void => {
+            this.commandContributionRows = rows;
+          },
+          onInlineMenuFailure: (): void => {},
+          onInlineMenuLegacy: (): void => {} })
           .width(0).height(0).opacity(0).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no-hide-descendants')
       }
