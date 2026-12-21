@@ -10622,7 +10622,9 @@ async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace =
   }
 
   const code = 'class DockPane {\n' + extractMethod('private submitInputRight(text: string): boolean {') + '\n' +
-    extractMethod('private panePageVisible(): boolean {') + '\n}\nDockPane';
+    extractMethod('private panePageVisible(): boolean {') + '\n' +
+    extractMethod('private draftSubmissionWellFormed(draft: DesktopComposerDraft, files: DesktopDraftAttachment[]): boolean {') +
+    '\n}\nDockPane';
   const DockPane = runInNewContext(stripTypeScriptTypes(code, { mode: 'strip' }), {
     SESSION_PROMPT_ENDPOINT: 'session/prompt',
   }, { timeout: 1000 });

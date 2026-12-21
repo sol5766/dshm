@@ -652,6 +652,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-native-plugin-surface.mjs --self-test
 
+      - name: 门禁 · R197 右坞独立插件提交隔离与附件/引用边界
+        if: ${{ !cancelled() }}
+        run: node tools/check-dock-plugin-submit.mjs
+
+      - name: 自检 · R197 右坞独立插件提交
+        if: ${{ !cancelled() }}
+        run: node tools/check-dock-plugin-submit.mjs --self-test
+
       - name: 门禁 · 本机主窗口皮肤预览与插件生命周期
         if: ${{ !cancelled() }}
         run: node tools/check-native-skin-lifecycle.mjs --self-test

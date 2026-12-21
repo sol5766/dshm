@@ -739,6 +739,31 @@ export struct DesktopDockChatPane {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(key.id) ?? '';
   }
 
+  /**
+   * 右槽独立插件提交（R171/R197）。
+   *
+   * 准入与目标隔离沿用 R171：宿主绑定、目标会话、可见性、许可、忙碌/停止、加载态、
+   * 草稿版本、一次性提交令牌与 endpoint 授权全部一致才受理；迟到回执（stale callback）
+   * 重验同一组判据，会话不一致即返回空串，不调用主栏发送钩子、不清草稿、不附带附件。
+   *
+   * R197 边界（跨模块契约项，未在此轮硬改）：现有插件代理协议（`submitInputRightAction`）
+   * 只携带右槽控件给出的文本；暂存的附件/引用仍归普通原生作曲发送入口。把附件/引用并入
+   * 插件独立提交需要先扩展代理载荷并对齐主栏与原版语义，见交接报告的阻塞点与所需契约。
+   * 畸形/超限暂存件在此确定性判拒，安全回退到原生发送入口；本路不改草稿或附件暂存。
+   */
+  private draftSubmissionWellFormed(draft: DesktopComposerDraft, files: DesktopDraftAttachment[]): boolean {
+    for (const file of files) {
+      if (file.receiptId === undefined || file.name === undefined ||
+        file.receiptId.length === 0 || file.name.length === 0) { return false; }
+    }
+    for (const reference of draft.references) {
+      const start = Number.isFinite(reference.start) ? reference.start : -1;
+      const end = Number.isFinite(reference.end) ? reference.end : -1;
+      if (start < 0 || end < start || end > draft.text.length) { return false; }
+    }
+    return true;
+  }
+
   /** 右槽独立文本提交：同步校验通过才交给 actions.run，绝不触碰普通草稿或附件。 */
   private submitInputRight(text: string): boolean {
     const actions = this.actions;
@@ -748,7 +773,8 @@ export struct DesktopDockChatPane {
     if (actions === undefined || binding === undefined || target === undefined || snapshot === undefined ||
       target.id.length === 0 || !this.shown || !this.pluginPageVisible || !this.pluginCompatible ||
       this.pluginLaunchUrl.length === 0 || !this.composerPromptAllowed ||
-      this.busy || this.stopping || this.attachments.length > 0 || this.draft.references.length > 0 ||
+      this.busy || this.stopping || !this.draftSubmissionWellFormed(this.draft, this.attachments) ||
+      this.attachments.length > 0 || this.draft.references.length > 0 ||
       snapshot.sessionId !== target.id || snapshot.loading !== false ||
       text.length > 4096 || text.trim().length === 0 ||
       !actions.composerActionAllowed(target.id, SESSION_PROMPT_ENDPOINT)) {
@@ -760,6 +786,7 @@ export struct DesktopDockChatPane {
       this.binding === binding && this.target?.id === id && this.shown && this.pluginPageVisible &&
       this.pluginCompatible && this.pluginLaunchUrl.length > 0 &&
       this.snapshot?.sessionId === id && this.snapshot?.loading === false && !this.stopping &&
+      this.draftSubmissionWellFormed(this.draft, this.attachments) &&
       this.attachments.length === 0 && this.draft.references.length === 0 && this.composerPromptAllowed &&
       actions.composerActionAllowed(id, SESSION_PROMPT_ENDPOINT);
     this.problem = '';
