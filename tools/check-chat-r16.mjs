@@ -288,6 +288,50 @@ export function judge(src) {
       src.pane.includes('.join(separator)'),
       'ConversationPane 引用标签分隔符仍固定全角顿号（R15 本地化）');
   }
+
+  // ---- E. R199 运行状态扫光：上游 CSS 参数 + 生命周期清理 ----
+  {
+    const running = src.chatRunning;
+    const stopBlock = slice(running, 'private stopShimmer(', 'private syncShimmer(');
+    const disappear = slice(running, 'aboutToDisappear(): void {', 'onWillApplyTheme');
+    const options = slice(running, 'const options: AnimatorOptions', 'const animator =');
+    need('E', running.includes('SHIMMER_STEPS: number = 48') &&
+      running.includes('SHIMMER_TRAVEL_STEPS: number = 32') &&
+      running.includes('SHIMMER_DURATION: number = 1500') &&
+      running.includes('SHIMMER_DELAY: number = 300'),
+      'DesktopChatRunningStatus 扫光参数偏离上游 TextShimmer.module.css（48 步 / 32 步行程 / 1500ms / 300ms 延迟）');
+    need('E', options.includes("iterations: -1") && options.includes("easing: 'linear'") &&
+      options.includes("fill: 'none'"),
+      'DesktopChatRunningStatus 扫光 AnimatorOptions 偏离上游（线性 / 无限循环 / fill none）');
+    need('E', running.includes('angle: 105'),
+      'DesktopChatRunningStatus 扫光渐变角度偏离上游 105deg');
+    need('E', running.includes("desktop_chat_running_label") &&
+      running.includes("desktop_chat_running_shimmer") &&
+      running.includes('0xFF345EBA') && running.includes('0xFF243D80'),
+      'DesktopChatRunningStatus 扫光未取基色/扫光令牌或兜底值缺失');
+    need('E', stopBlock.includes('animator.cancel()') && stopBlock.includes('animator.onFrame = (_: number)'),
+      'DesktopChatRunningStatus stopShimmer 未取消动画帧并清空回调（动画帧泄漏）');
+    need('E', disappear.includes('this.stopClock();') && disappear.includes('this.stopShimmer();') &&
+      disappear.includes('this.releaseMotionListener();'),
+      'DesktopChatRunningStatus aboutToDisappear 未清理时钟 / 扫光动画 / 动效监听');
+    need('E', running.includes('accessibility.onAnimationReduceStateChange(this.motionChanged)') &&
+      running.includes('accessibility.offAnimationReduceStateChange(this.motionChanged)'),
+      'DesktopChatRunningStatus 动效减弱监听未注册/未释放');
+    need('E', running.includes('.onVisibleAreaChange([0]'),
+      'DesktopChatRunningStatus 扫光缺少可见区闸门（隐藏时未停动画）');
+    need('E', running.includes('private refreshShimmerAppearance(): void') &&
+      running.includes('if (this.mounted) { this.refreshShimmerAppearance(); }'),
+      'DesktopChatRunningStatus 切主题后未重读扫光配色');
+    need('E', running.includes('this.getUIContext().createAnimator(options)') &&
+      running.includes('if (this.animator !== animator) { return; }'),
+      'DesktopChatRunningStatus 扫光动画帧缺少归属校验（旧动画回调泄漏）');
+    need('E', running.includes('.shaderStyle(this.buildShader())') &&
+      running.includes("Text(this.label()).key('desktopChatRunningLabel')"),
+      'DesktopChatRunningStatus 运行文字未挂扫光着色器');
+    const intervalCount = (running.match(/setInterval\(/g) ?? []).length;
+    need('E', intervalCount === 1 && !running.includes('requestAnimationFrame'),
+      'DesktopChatRunningStatus 扫光不得新增高频定时器/帧回调（保持单一 1000ms 时钟）');
+  }
   return problems;
 }
 
@@ -343,7 +387,17 @@ const MUTANTS = [
     'locale: this.sessionLocale, summaries: this.sessionSummaries,', 'summaries: this.sessionSummaries,') })],
   ['D', '分隔符退回顿号', (s) => ({ ...s, pane: s.pane.replace(
     "const separator = this.sessionLocale === 'zh' || this.sessionLocale === 'ja' ? '、' : ', ';",
-    "const separator = '、';") })]
+    "const separator = '、';") })],
+  ['E', '扫光去掉 shaderStyle', (s) => ({ ...s, chatRunning: s.chatRunning.replace('.shaderStyle(this.buildShader())', '') })],
+  ['E', '扫光时长偏离上游', (s) => ({ ...s, chatRunning: s.chatRunning.replace('SHIMMER_DURATION: number = 1500', 'SHIMMER_DURATION: number = 1200') })],
+  ['E', '扫光延迟清零', (s) => ({ ...s, chatRunning: s.chatRunning.replace('SHIMMER_DELAY: number = 300', 'SHIMMER_DELAY: number = 0') })],
+  ['E', 'stopShimmer 不取消动画', (s) => ({ ...s, chatRunning: s.chatRunning.replace('animator.cancel();', '') })],
+  ['E', '销毁时不释放动效监听', (s) => ({ ...s, chatRunning: s.chatRunning.replace('this.releaseMotionListener();\n    this.paletteReady = false;', 'this.paletteReady = false;') })],
+  ['E', '去掉 offAnimationReduceStateChange', (s) => ({ ...s, chatRunning: s.chatRunning.replace('accessibility.offAnimationReduceStateChange(this.motionChanged);', '') })],
+  ['E', '去掉可见区闸门', (s) => ({ ...s, chatRunning: s.chatRunning.replace('.onVisibleAreaChange([0],', '.onVisibleAreaChange([0.5],') })],
+  ['E', '去掉主题配色重读', (s) => ({ ...s, chatRunning: s.chatRunning.replace('if (this.mounted) { this.refreshShimmerAppearance(); }', 'if (this.mounted) { }') })],
+  ['E', '扫光新增高频定时器', (s) => ({ ...s, chatRunning: s.chatRunning.replace('this.timer = setInterval(', 'this.timer = setInterval((): void => {}, 16); this.timer = setInterval(') })],
+  ['E', '去掉动画帧归属校验', (s) => ({ ...s, chatRunning: s.chatRunning.replace('if (this.animator !== animator) { return; }', '') })]
 ];
 
 export function selfTest(src) {
