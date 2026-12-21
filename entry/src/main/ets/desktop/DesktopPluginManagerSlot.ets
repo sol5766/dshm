@@ -625,7 +625,9 @@ export struct DesktopPluginManagerSlot {
   /** 量到内容后：正常参与排版，高度就是页面实测到的贡献高度。 */
   @Builder
   private slotSurface() {
-    Column() {
+    // 与 probeSurface 使用同一根组件类型（Stack），高度从 1vp 长到实测值时
+    // 只更新属性、不重建子树，避免 surfaceBody/ArkWeb 被卸载重载后再次回到 1vp 形成循环。
+    Stack({ alignContent: Alignment.TopStart }) {
       this.surfaceBody()
     }.width('100%')
   }
@@ -666,13 +668,18 @@ export struct DesktopPluginManagerSlot {
         // 纯第三方贡献位：只有真的挂上页面时才渲染；探测面绝对定位、不占排版，
         // empty / 超时后整块收起，也不会因为 1vp 把上下文挤出空档。
         if (this.mounted()) {
-          if (this.slotHeight > 0) {
-            this.slotSurface()
-          } else {
-            this.probeSurface()
-          }
+          // R202：探针→有效高度只改属性，不切换 probeSurface/slotSurface 两套树。
+          // 切换会重建 DesktopNativePluginSurface（新 WebView 重新加载回 pending/0 高），
+          // 形成 pending → ready → 重建 → pending 的无限重载，贡献永远长不出来。
+          Column() {
+            Stack({ alignContent: Alignment.TopStart }) {
+              this.surfaceBody()
+            }.width('100%').height(this.slotHeight > 0 ? this.slotHeight : 1)
+              .position({ x: 0, y: 0 })
+              .hitTestBehavior(this.slotHeight > 0 ? HitTestMode.Default : HitTestMode.None)
+          }.width('100%').height(this.slotHeight > 0 ? this.slotHeight : 0)
         }
-      } else if (this.mounted()) {
+      } else if (!this.optional && this.mounted()) {
         // 官方配置 / 市场：探测期先上原生兜底，量到外部贡献后再原位替换。
         // 1vp 探测面绝对定位覆在兜底上，正文不等高度、立刻原生呈现。
         if (this.showsProbeFallback()) {

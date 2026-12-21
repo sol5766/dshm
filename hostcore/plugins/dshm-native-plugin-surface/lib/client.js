@@ -15857,13 +15857,21 @@ function locatePluginManagerSlot(state) {
 			const now = Date.now();
 			if (now - state.menuClickedAt > 1000) {
 				state.menuClickedAt = now;
-				const trigger = document.querySelector('button[aria-haspopup="menu"]');
+				// 必须限定在插件管理器面板的「添加插件」分组里：主页面其它按钮也可能带
+				// aria-haspopup=menu，全局 querySelector 会点到无关菜单，添加菜单永远 pending。
+				const addPanel = managedPluginPanel();
+				const addScope = addPanel !== null ? addPanel : document;
+				const trigger = addScope.querySelector('[role="group"] button[aria-haspopup="menu"]') ||
+					addScope.querySelector('button[aria-haspopup="menu"]');
 				if (trigger !== null) { try { trigger.click(); } catch (error) { return { error: 'plugin-manager-slot-add-click-failed' }; } }
 			}
 			return { pending: true };
 		}
+		// R202-P0.1：只要原版菜单 DOM 真的出现过就记「已见菜单」，不能依赖 `menu.children`
+		// 直接挂 menuitem——原版菜单把行包在嵌套容器里，children 过滤结果可能为空，导致关闭后
+		// menuSeenOpen 仍为 false、被误判成首帧并再次点触发器把菜单重新打开。
+		state.menuSeenOpen = true;
 		const stockItems = Array.from(menu.children).filter((node) => node.getAttribute('role') === 'menuitem');
-		if (stockItems.length > 0) { state.menuSeenOpen = true; }
 		const outlet = pluginManagerSlotOutlet(menu, 'plugins.add.actions');
 		const outletItems = pluginManagerSlotOutletItems(outlet, true);
 		if (outletItems.length > 0) return { elements: outletItems };
