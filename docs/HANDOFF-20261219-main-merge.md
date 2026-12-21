@@ -859,3 +859,10 @@
 - Edge 复现旧版按字符数选宽度导致的 10 组低估。文件预览专项门禁覆盖宽字符、增量尾部、原始 Tab 和单行设置；设置回放覆盖 Chromium 样式和 ArkTS 状态切换，共 27 项通过。
 - ArkTS 两文件零错误，tablet 与 2in1 调试构建和产物检查通过。证据见 dist/acceptance/20261221-r183/ 下的 preview-width-oracle.log、preview-typography-self.log、settings-field-state.log 和 device-matrix.json。
 - tablet QA 覆盖安装后打开原生设置并返回会话。当前设置导航未匹配到子智能体入口，字段焦点及预览滚动以本机回放验收。未修改真机设置，按要求跳过物理旋转和 PC 发布 Profile。证据见 qa-settings-smoke.json。
+
+## R184 文件预览跟随全局代码字号（2026-12-21）
+
+- 源码正文及行号使用主题代码字号，行高为字号加 8，与随包 CodeMirror 字体令牌一致。变更时重新度量行号和正文，不重置着色、查找及选区；隐藏预览延后度量。
+- Edge 加载原版样式，字号 10、11、16 px 的计算行高分别为 18、19、24 px。平板用随包只读 package.json 测出正文及行号行高均为 36 设备像素，与默认 19 vp 对齐。验收后已返回原工作区，未改设置或草稿。
+- ArkTS 两文件零错误，文件预览主门禁和 33 个变异、R41 按钮台账、tablet 和 2in1 调试构建及产物校验通过。证据见 dist/acceptance/20261221-r184/ 下的 qa-browser-typography.log、qa-font-metric.json 和 preview-self.log。
+- 未验收字体回退逐像素一致性、远程插件原包完整渲染、物理旋转及 PC 发布 Profile。

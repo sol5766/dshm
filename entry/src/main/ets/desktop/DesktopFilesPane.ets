@@ -2393,7 +2393,8 @@ export struct DesktopFilesPane {
           DesktopFileCodePreview({ source: this.preview.text, language: desktopFilePreviewCodeLanguage(this.preview.name),
             firstLine: this.previewFirst, ownerKey: this.sessionId + ':' + this.preview.path,
             shown: this.shown && (!this.previewOnly || !this.previewCoveredByNavigator()),
-            wrap: this.previewWrap, codeFamily: this.codeFamily, hasMore: !this.previewEnded,
+            wrap: this.previewWrap, codeFamily: this.codeFamily, codeSize: this.typography.codeSize,
+            hasMore: !this.previewEnded,
             targetLine: this.previewTargetLine, targetToken: this.previewTargetToken,
             onReachEnd: (): void => { this.loadMorePreview(); } })
         }.width('100%').layoutWeight(1)

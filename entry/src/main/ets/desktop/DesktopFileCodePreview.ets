@@ -8,11 +8,10 @@ import type { DesktopMarkdownCodeHighlighter, DesktopMarkdownCodeToken } from '.
 import { DesktopFileCodeMatch, desktopFileCodeFind, desktopFileCodeSource } from './DesktopFileCodePreviewModel';
 import { DesktopFileCodeRegexOutcome, DesktopFileCodeRegexSearch } from './DesktopFileCodeRegexSearch';
 import { desktopFocusBox } from './DesktopFocus';
+import { DESKTOP_CODE_SIZE } from './DesktopTheme';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { Fs, HarmonyColor, Radius } from 'appstate';
 
-const CODE_SIZE: number = 13;
-const CODE_LINE: number = 20;
 const CODE_LANGUAGE_LINE_HEIGHT: number = 18;
 const FIND_PANEL_WIDTH: number = 400;
 const FIND_FOCUS_RETRY_MS: number = 35;
@@ -98,6 +97,8 @@ export struct DesktopFileCodePreview {
   @Prop @Watch('refresh') shown: boolean = true;
   @Prop wrap: boolean = true;
   @Prop @Watch('refresh') codeFamily: string = 'monospace';
+  /** 代码字号跟随主题 typography.codeSize（10–16，默认 11）；行高对齐 WebUI 的 size+8。 */
+  @Prop @Watch('codeSizeChanged') codeSize: number = DESKTOP_CODE_SIZE.defaultValue;
   /** 加载页之外是否还有未载入内容：查找结果只覆盖已载入源码，需要如实提示。 */
   @Prop hasMore: boolean = false;
   /** 滚到列表末尾时通知宿主继续取下一页（WebUI TextPreview 的"滚到底自动续读"，本轮先做续读触发本身）。 */
@@ -145,6 +146,7 @@ export struct DesktopFileCodePreview {
   private lastLanguage: string = '';
   private lastOwnerKey: string = '';
   private lastCodeFamily: string = '';
+  private lastCodeSize: number = DESKTOP_CODE_SIZE.defaultValue;
   private maxLineTextWidth: number = 0;
   /** 当前这次渲染的着色已完成，或确认无可着色内容；取消/失败/隐藏时保持 false 以便重试。 */
   private highlightSettled: boolean = false;
@@ -288,7 +290,7 @@ export struct DesktopFileCodePreview {
     const dark = this.isDark();
     if (this.highlightSettled && this.lastOwnerKey === this.ownerKey && this.lastSource === code &&
       this.lastFirstLine === this.firstLine && this.lastLanguage === this.language &&
-      this.lastCodeFamily === this.codeFamily && this.darkCode === dark) {
+      this.lastCodeFamily === this.codeFamily && this.lastCodeSize === this.codeSize && this.darkCode === dark) {
       if (this.findOpen && this.findRegexp && this.findRegexState === 'searching') {
         this.recomputeFind(false, false);
       }
@@ -307,10 +309,11 @@ export struct DesktopFileCodePreview {
       this.lastLanguage === this.language &&
       (code === this.lastSource || code.startsWith(this.lastSource + '\n'));
     const previousRows = continuing ? this.data.totalCount() : 0;
-    const reuseWidth = previousRows > 0 && this.lastCodeFamily === this.codeFamily;
+    const reuseWidth = previousRows > 0 && this.lastCodeFamily === this.codeFamily &&
+      this.lastCodeSize === this.codeSize;
     this.maxLineTextWidth = this.measureSourceWidth(lines, reuseWidth ? previousRows : 0,
       reuseWidth ? this.maxLineTextWidth : 0);
-    this.numberWidth = Math.max(2, String(this.firstLine + rows.length - 1).length) * 9;
+    this.numberWidth = this.numberColumnWidth(rows.length);
     this.codeWidth = Math.ceil(this.maxLineTextWidth) + this.numberWidth + 48;
     if (continuing) {
       this.data.append(rows.slice(previousRows));
@@ -323,6 +326,7 @@ export struct DesktopFileCodePreview {
     this.lastLanguage = this.language;
     this.lastOwnerKey = this.ownerKey;
     this.lastCodeFamily = this.codeFamily;
+    this.lastCodeSize = this.codeSize;
     this.darkCode = dark;
     if (this.findOpen) {
       // 续读追加时刷新命中并保留同一当前 match；不触碰 R176 着色缓存/测量。
@@ -349,11 +353,33 @@ export struct DesktopFileCodePreview {
     return (this.darkCode ? token.dark : token.light) || $r('sys.color.font_primary');
   }
 
+  /**
+   * 字号变化只重测现有源码宽与行号宽：不调用 refresh/reset/highlighter，
+   * 已着色行、查找命中与选区保持不变。
+   */
+  private codeSizeChanged(): void {
+    if (!this.mounted || !this.shown || this.lastCodeSize === this.codeSize) { return; }
+    this.lastCodeSize = this.codeSize;
+    this.numberWidth = this.numberColumnWidth(this.data.totalCount());
+    const lines = this.lastSource.split('\n');
+    this.maxLineTextWidth = this.measureSourceWidth(lines, 0, 0);
+    this.codeWidth = Math.ceil(this.maxLineTextWidth) + this.numberWidth + 48;
+  }
+
+  private codeLineHeight(): number {
+    return this.codeSize + 8;
+  }
+
+  private numberColumnWidth(rowCount: number): number {
+    const digits = Math.max(2, String(this.firstLine + Math.max(1, rowCount) - 1).length);
+    return Math.ceil(this.sampleWidth('0'.repeat(digits), digits * this.codeSize * 0.7));
+  }
+
   private sampleWidth(text: string, fallback: number): number {
     try {
       const ui = this.getUIContext();
       const pixels = ui.getMeasureUtils().measureText({ textContent: text, fontFamily: this.codeFamily,
-        fontSize: CODE_SIZE });
+        fontSize: this.codeSize });
       if (Number.isFinite(pixels) && pixels > 0) {
         const value = ui.px2vp(pixels);
         if (Number.isFinite(value) && value > 0) { return value; }
@@ -393,12 +419,12 @@ export struct DesktopFileCodePreview {
         if (cached > width) { width = cached; }
         continue;
       }
-      const measured = this.sampleWidth(line, line.length * CODE_SIZE * 3);
+      const measured = this.sampleWidth(line, line.length * this.codeSize * 3);
       measuredLines.set(line, measured);
       if (measured > width) { width = measured; }
     }
     if (longestAscii.length > 0) {
-      const measured = this.sampleWidth(longestAscii, longestAscii.length * CODE_SIZE);
+      const measured = this.sampleWidth(longestAscii, longestAscii.length * this.codeSize);
       if (measured > width) { width = measured; }
     }
     return width;
@@ -1237,7 +1263,7 @@ export struct DesktopFileCodePreview {
         ListItem() {
           Row({ space: 12 }) {
             Text(String(line.number)).key('desktopFileCodeNumber-' + line.number).width(this.numberWidth)
-              .fontSize(CODE_SIZE).fontFamily(this.codeFamily).lineHeight(CODE_LINE).textAlign(TextAlign.End)
+              .fontSize(this.codeSize).fontFamily(this.codeFamily).lineHeight(this.codeLineHeight()).textAlign(TextAlign.End)
               .fontColor($r('sys.color.font_tertiary'))
             Text() {
               ForEach(this.lineSegments(line), (segment: DesktopFileCodeSegment): void => {
@@ -1247,8 +1273,8 @@ export struct DesktopFileCodePreview {
                   .textBackgroundStyle(this.segmentBackground(segment))
               }, (segment: DesktopFileCodeSegment, index: number): string =>
                 String(index) + ':' + segment.match + ':' + (segment.selected ? '1' : '0') + ':' + segment.text)
-            }.key('desktopFileCodeLine-' + line.number).layoutWeight(1).fontSize(CODE_SIZE).fontFamily(this.codeFamily)
-              .lineHeight(CODE_LINE).fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
+            }.key('desktopFileCodeLine-' + line.number).layoutWeight(1).fontSize(this.codeSize).fontFamily(this.codeFamily)
+              .lineHeight(this.codeLineHeight()).fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
               .maxLines(this.wrap ? 0x7fffffff : 1)
               .wordBreak(this.wrap ? WordBreak.BREAK_ALL : WordBreak.NORMAL)
               .onTouch((event: TouchEvent): void => { this.handleSourceTouch(event); })

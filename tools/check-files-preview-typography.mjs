@@ -93,10 +93,10 @@ function colorMap(text, problems, label) {
 function judgeFileCodeWidthBehavior(fileCode, problems) {
   if (!fileCode) return;
   const endAnchor = '\n  private findInputId';
-  let region = sliceRegion(fileCode, '  private sampleWidth(', endAnchor);
+  let region = sliceRegion(fileCode, '  private codeSizeChanged(', endAnchor);
   if (!region.includes('private measureSourceWidth(')) region = sliceRegion(fileCode, '  private measureSourceWidth(', endAnchor);
   if (!region.includes('private measureSourceWidth(')) { problems.push('✗ DesktopFileCodePreview 找不到 measureSourceWidth'); return; }
-  const cx = { CODE_SIZE: 13 };
+  const cx = {};
   let Harness;
   try {
     const src = region.replace(/^[ \t]*(?:private|public|protected|static)[ \t]+/gm, '');
@@ -106,16 +106,19 @@ function judgeFileCodeWidthBehavior(fileCode, problems) {
     return;
   }
   const calls = [];
+  const sizes = [];
   const measureText = (req) => {
     const text = String(req && req.textContent !== undefined ? req.textContent : '');
     calls.push(text);
+    sizes.push(req ? req.fontSize : undefined);
     let width = 0;
     for (const ch of text) width += ch.codePointAt(0) > 0x2e80 ? 18 : 6;
-    return width;
+    return width * req.fontSize / 11;
   };
   const make = () => {
     const self = new Harness();
     self.codeFamily = 'monospace';
+    self.codeSize = 11;
     self.getUIContext = () => ({ getMeasureUtils: () => ({ measureText }), px2vp: (v) => v });
     return self;
   };
@@ -137,6 +140,21 @@ function judgeFileCodeWidthBehavior(fileCode, problems) {
     self.measureSourceWidth(raw, 0, 0);
     if (raw[0] !== 'a\tb' || calls.length !== 1 || calls[0] !== raw[0]) {
       problems.push('✗ DesktopFileCodePreview 宽度行为 交给字体度量的原行必须保留 Tab');
+    }
+    Object.assign(self, { mounted: true, shown: true, codeSize: 16, lastCodeSize: 11, lastSource: ascii,
+      firstLine: 1, data: { totalCount: () => 1 } });
+    sizes.length = 0;
+    self.codeSizeChanged();
+    if (sizes.length !== 2 || sizes.some((size) => size !== 16) ||
+        self.maxLineTextWidth !== wAscii * 16 / 11 || self.codeLineHeight() !== 24) {
+      problems.push('✗ DesktopFileCodePreview 字号变化需更新正文字宽、行号宽和行高');
+    }
+    self.shown = false;
+    self.codeSize = 10;
+    sizes.length = 0;
+    self.codeSizeChanged();
+    if (sizes.length !== 0 || self.lastCodeSize !== 16) {
+      problems.push('✗ DesktopFileCodePreview 隐藏时不应重新测量源码');
     }
     const lines = sliceRegion(fileCode, 'private SourceLines(', 'private findLimitNotice');
     expect(problems, 'DesktopFileCodePreview SourceLines', lines,
@@ -573,6 +591,31 @@ export function judge(sources) {
       '代码预览视图使用 desktopFileCodeFind 但未从模型导入');
   }
 
+  // ---- R184 代码预览字号接线与缓存失效：@Prop codeSize 由 typography.codeSize 传入 ----
+  expect(problems, 'DesktopFilesPane codeSize',
+    sliceRegion(pane, 'DesktopFileCodePreview({', 'onReachEnd:'),
+    /codeSize: this\.typography\.codeSize/,
+    'DesktopFileCodePreview 未透传 typography.codeSize');
+  const codeSizeDecl = (fileCode.match(/@Prop[^\n]*\bcodeSize\s*:\s*number\s*=[^\n]*/) ?? [''])[0];
+  const sizeHook = (/@Watch\('([^']+)'\)/.exec(codeSizeDecl) ?? ['', ''])[1];
+  if (!codeSizeDecl) {
+    problems.push('✗ DesktopFileCodePreview 缺少 @Prop codeSize');
+  } else if (!sizeHook || sizeHook === 'refresh') {
+    problems.push('✗ DesktopFileCodePreview codeSize 需独立 @Watch（不能复用 refresh）');
+  } else {
+    const hookBody = sliceRegion(fileCode, `private ${sizeHook}(`, '\n  }\n');
+    if (!hookBody || !/this\.measureSourceWidth\([^;]*,\s*0,\s*0\)/.test(hookBody) ||
+      !/this\.codeWidth\s*=/.test(hookBody)) {
+      problems.push(`✗ DesktopFileCodePreview ${sizeHook} 应全量（0,0）重测宽并更新 codeWidth`);
+    } else if (/highlight|refresh\(|recomputeFind|invalidateFindSearch|resetFind|clearSelection/.test(hookBody)) {
+      problems.push(`✗ DesktopFileCodePreview ${sizeHook} 不应重跑着色/查找/选中`);
+    }
+  }
+  const r184Lines = sliceRegion(fileCode, 'private SourceLines(', 'private findLimitNotice');
+  if ((r184Lines.match(/\.fontSize\(this\.codeSize\)/g) ?? []).length < 2 ||
+    (r184Lines.match(/\.lineHeight\(this\.codeLineHeight\(\)\)/g) ?? []).length < 2) {
+    problems.push('✗ DesktopFileCodePreview SourceLines 行号与正文应共享代码字号和行高');
+  }
   judgeCodeFindModel(fileCodeModel, problems);
   judgeFileCodeWidthBehavior(fileCode, problems);
 
