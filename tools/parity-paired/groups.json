@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "batch": "20261221-r202-paired",
+  "batch": "20261222-r203-paired",
   "task": "P1.2 逐组同屏对照：原版 WebUI 离线基线与原生截图配对工作流",
   "baseline": {
     "commit": "2ea32fc1",
@@ -92,7 +92,7 @@
         {
           "id": "g1-trigger-menu-drill",
           "title": "钻取子菜单（面包屑 + 下级列表）",
-          "fixture": null,
+          "fixture": "fixtures/g1-trigger-menu-drill.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-input-trigger", "path": "src/client/MenuView.tsx", "selector": ".crumbs / .crumb / .crumbCurrent / .crumbSeparator" },
             { "package": "dsh-client-ui-primitives", "path": "src/client/Menu.module.css", "selector": ".submenu[data-submenu-layout='side'|'page']" }
@@ -106,15 +106,15 @@
           ],
           "states": ["idle", "crumb-hover", "active"],
           "dataNote": "合成两级面包屑：上级可返回、当前级为 crumbCurrent；下级列表复用根选项行结构。",
-          "selectors": [".crumbs", ".crumb", ".crumbCurrent", ".crumbSeparator", ".submenu", ".item"],
-          "offline": { "status": "anchor-mapped" },
+          "selectors": [".crumbs", ".crumb", ".crumbCurrent", ".crumbSeparator", ".submenu", ".item", ".itemIcon", ".itemName", ".itemDescription", ".trailing", ".drill", ".sectionTitle"],
+          "offline": { "status": "fixture-ready" },
           "gaps": ["side/page 两种子菜单布局的锚点定位（position-anchor / position-try）在离线 fixture 中只能静态复现，落点由真机复核。"],
           "deviceSteps": ["真机钻取一个可展开来源，核对面包屑文案、返回行为、子菜单位置与宽度。"]
         },
         {
           "id": "g1-add-menu",
           "title": "输入框加号添加菜单（插件/工具/技能/文件入口）",
-          "fixture": null,
+          "fixture": "fixtures/g1-add-menu.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-primitives", "path": "src/client/Menu.module.css", "selector": ".list.addMenu / .item" },
             { "package": "dsh-client-ui-plugin-manager", "path": "src/client/PluginManagerPage.module.css" }
@@ -128,8 +128,8 @@
           ],
           "states": ["idle", "hover", "pressed", "disabled"],
           "dataNote": "合成添加项：插件、工具、技能、本地文件；行高 72、圆角 12、内距 6px 12px（沿用 r193 离线实测契约）。",
-          "selectors": [".list", ".item", ".itemIcon", ".itemLabel", ".shortcut"],
-          "offline": { "status": "anchor-mapped" },
+          "selectors": [".list", ".addMenu", ".item", ".itemIcon", ".addMenuItem", ".itemLabel", ".addMenuDescription", ".shortcut"],
+          "offline": { "status": "fixture-ready" },
           "gaps": ["添加项清单随宿主注册变化，离线样本不代表真机；弹层宽度函数 popupWidth 六档断点已由 r193 门禁核对，本轮复用其结论。"],
           "deviceSteps": ["真机点加号打开添加菜单，逐行核对图标/文案/顺序/禁用态与弹层宽度。"]
         },
@@ -214,7 +214,7 @@
         {
           "id": "g2-files-navigator",
           "title": "文件导航树（标题 / 搜索 / 目录树）",
-          "fixture": null,
+          "fixture": "fixtures/g2-files-navigator.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-sidebar-files", "path": "src/client/FileNavigator.tsx" },
             { "package": "dsh-client-ui-sidebar-files", "path": "src/client/FilesBody.tsx" },
@@ -228,8 +228,8 @@
           ],
           "states": ["idle", "hover", "selected", "expand"],
           "dataNote": "合成两层目录与三个文件；记录树行缩进、展开箭头、文件类型图标位。",
-          "selectors": [".filesTitle", ".searchSettings", ".fileTree", ".treeRow", ".treeRow.leading"],
-          "offline": { "status": "anchor-mapped" },
+          "selectors": [".navigator", ".header", ".titleIcon", ".searchBar", ".searchField", ".searchTool", ".searchInput", ".externalActions", ".body", ".level", ".item", ".row", ".action", ".accessory", ".icon", ".fileIcon", ".name"],
+          "offline": { "status": "fixture-ready" },
           "gaps": ["真实文件树来自工作区目录，离线样本不代表真实层级；长文件名省略规则待实测。"],
           "deviceSteps": ["真机打开文件页，核对目录展开/收起、选中行与文件类型图标。"]
         },
@@ -251,7 +251,7 @@
         {
           "id": "g2-guide-tab",
           "title": "引导页签（GuideBody 条目与动作）",
-          "fixture": null,
+          "fixture": "fixtures/g2-guide-tab.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-sidebar-right", "path": "src/client/tabs/guide/GuideBody.tsx" }
           ],
@@ -262,8 +262,8 @@
           ],
           "states": ["idle", "hover", "action"],
           "dataNote": "合成引导条目：标题、摘要、更多动作。",
-          "selectors": [".guideBody", ".guideEntry", ".guideTitle", ".guideMore"],
-          "offline": { "status": "anchor-mapped" },
+          "selectors": [".guide", ".hero", ".entryCell", ".entry", ".entryIcon", ".entryText", ".entryTitle", ".entryDescription", ".moreAnchor"],
+          "offline": { "status": "fixture-ready" },
           "gaps": ["引导条目内容来自后端/包清单，离线为合成样本。"],
           "deviceSteps": ["真机核对引导页条目布局、动作入口与空态。"]
         },
@@ -322,21 +322,27 @@
         {
           "id": "g3-settings-general",
           "title": "通用设置分组（显示/交互/通知/更新/数据）",
-          "fixture": null,
+          "fixture": "fixtures/g3-settings-general.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-settings-general", "path": "src/client/GeneralSection.tsx" },
-            { "package": "dsh-client-ui-settings-general", "path": "src/client/SettingsRoot.tsx" }
+            { "package": "dsh-client-ui-settings-general", "path": "src/client/SettingsRoot.tsx" },
+            { "package": "dsh-client-ui-theme", "path": "src/client/AppearanceRow.tsx（外观立方体）" },
+            { "package": "dsh-client-ui-settings-general", "path": "src/client/DeveloperToolsRow.tsx（开关行）" },
+            { "package": "dsh-client-ui-primitives", "path": "src/client/Switch.module.css（开关控件）" }
           ],
           "cssAssets": [
             "/dsh-client-ui-theme/src/styles/base.css",
             "/dsh-client-ui-theme/src/styles/design-platform.css",
             "/dsh-client-ui-settings-general/src/client/GeneralSection.module.css",
-            "/dsh-client-ui-settings-general/src/client/SettingsRoot.module.css"
+            "/dsh-client-ui-settings-general/src/client/SettingsRoot.module.css",
+            "/dsh-client-ui-theme/src/client/AppearanceRow.module.css",
+            "/dsh-client-ui-settings-general/src/client/DeveloperToolsRow.module.css",
+            "/dsh-client-ui-primitives/src/client/Switch.module.css"
           ],
           "states": ["idle", "toggle-on", "toggle-off", "hover"],
-          "dataNote": "合成分组行：开关、单选、版本行、渠道行；记录卡片内距、行间距、开关尺寸。",
-          "selectors": [".settingsRoot", ".settingsGroup", ".settingsRow", ".switch", ".sectionTitle"],
-          "offline": { "status": "anchor-mapped" },
+          "dataNote": "合成分组行：外观立方体、开关、版本行；记录卡片内距、行间距、开关尺寸。",
+          "selectors": [".settingsRoot", ".options", ".section", ".title", ".group", ".groupTitle", ".card", ".cubeRow", ".themeCube", ".row", ".switch", ".thumb"],
+          "offline": { "status": "fixture-ready" },
           "gaps": ["版本号/更新状态来自宿主，离线为占位；系统级开关取值留真机。"],
           "deviceSteps": ["真机打开通用设置，逐组核对开关、选项与版本行。"]
         },
@@ -404,29 +410,31 @@
         {
           "id": "g3-plugin-manager-page",
           "title": "插件管理页（已安装列表 / 详情 / 版本 / 审批）",
-          "fixture": null,
+          "fixture": "fixtures/g3-plugin-manager-page.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-plugin-manager", "path": "src/client/PluginManagerPage.tsx" },
             { "package": "dsh-client-ui-plugin-manager", "path": "src/client/PluginReference.tsx" },
-            { "package": "dsh-client-ui-plugin-manager", "path": "src/client/BuildApproval.tsx" }
+            { "package": "dsh-client-ui-plugin-manager", "path": "src/client/BuildApproval.tsx" },
+            { "package": "dsh-client-ui-primitives", "path": "src/client/Switch.module.css（启停开关）" }
           ],
           "cssAssets": [
             "/dsh-client-ui-theme/src/styles/base.css",
             "/dsh-client-ui-theme/src/styles/design-platform.css",
             "/dsh-client-ui-plugin-manager/src/client/PluginManagerPage.module.css",
-            "/dsh-client-ui-plugin-manager/src/client/PluginReference.module.css"
+            "/dsh-client-ui-plugin-manager/src/client/PluginReference.module.css",
+            "/dsh-client-ui-primitives/src/client/Switch.module.css"
           ],
           "states": ["idle", "detail", "approval", "busy", "failure"],
           "dataNote": "合成已安装插件行：名称、版本、状态徽标、配置/启停动作；详情段与审批条。",
-          "selectors": [".pluginManagerPage", ".pluginRow", ".pluginReference", ".bundleDetail", ".approvalRow", ".failureNotice"],
-          "offline": { "status": "anchor-mapped" },
+          "selectors": [".pluginManagerPage", ".page", ".pageHead", ".pageHeading", ".pageTitle", ".pageIntro", ".toolbar", ".pageBody", ".group", ".groupHead", ".groupTitle", ".cards", ".card", ".cardHead", ".cardIcon", ".cardMain", ".titleRow", ".cardTitle", ".cardDesc", ".cardEnd", ".bundleToggle", ".switch", ".statusTag", ".failure", ".approvalRow", ".approval"],
+          "offline": { "status": "fixture-ready" },
           "gaps": ["插件清单与构建状态来自宿主/插件目录；离线不代表真机启停与审批结果。"],
           "deviceSteps": ["真机打开插件管理页，核对列表、详情、版本、审批与失败提示。"]
         },
         {
           "id": "g3-plugin-market",
           "title": "插件市场（分类 Pill / 搜索框 / 工具条 / 卡片）",
-          "fixture": null,
+          "fixture": "fixtures/g3-plugin-market.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-plugin-market", "path": "src/client/DiscoverSection.tsx" },
             { "package": "dsh-client-ui-plugin-market", "path": "src/client/PluginDetailSection.tsx" }
@@ -440,8 +448,8 @@
           ],
           "states": ["idle", "pill-selected", "search-focus", "card-hover"],
           "dataNote": "沿用 r51 实测契约：Pill h24/r999/12-18；搜索框 h32/r12；工具条 sm 按钮 h28/r8/12-18/500。",
-          "selectors": [".discoverSection", ".categoryPill", ".marketSearch", ".marketToolbar", ".pluginCard"],
-          "offline": { "status": "anchor-mapped" },
+          "selectors": [".discoverSection", ".section", ".toolbar", ".wrap", ".search", ".icon", ".input", ".categories", ".pill", ".marketButton", ".cards", ".card", ".main", ".titleRow", ".cardOpen", ".cardTitle", ".description", ".meta", ".cardEnd", ".blocked"],
+          "offline": { "status": "fixture-ready" },
           "gaps": ["市场卡片来自远程目录；离线为合成卡片。分类/排序/来源按钮的真实选项留真机。"],
           "deviceSteps": ["真机打开市场，核对 Pill 选中、搜索聚焦、工具条按钮与卡片布局。"]
         },
@@ -580,21 +588,23 @@
         {
           "id": "g4-toast-tooltip",
           "title": "通知条 / 提示气泡",
-          "fixture": null,
+          "fixture": "fixtures/g4-toast-tooltip.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-primitives", "path": "src/client/Toast.module.css" },
-            { "package": "dsh-client-ui-primitives", "path": "src/client/Tooltip.module.css" }
+            { "package": "dsh-client-ui-primitives", "path": "src/client/Tooltip.module.css" },
+            { "package": "dsh-client-ui-primitives", "path": "src/client/ShortcutKeys.module.css（键位帽）" }
           ],
           "cssAssets": [
             "/dsh-client-ui-theme/src/styles/base.css",
             "/dsh-client-ui-theme/src/styles/design-platform.css",
             "/dsh-client-ui-primitives/src/client/Toast.module.css",
-            "/dsh-client-ui-primitives/src/client/Tooltip.module.css"
+            "/dsh-client-ui-primitives/src/client/Tooltip.module.css",
+            "/dsh-client-ui-primitives/src/client/ShortcutKeys.module.css"
           ],
           "states": ["toast", "tooltip", "action"],
           "dataNote": "合成通知条（文案 + 动作）与悬停提示（含键位帽）。",
-          "selectors": [".toast", ".tooltip", ".tooltipLabel", ".shortcutKeys"],
-          "offline": { "status": "anchor-mapped" },
+          "selectors": [".toast", ".icon", ".success", ".text", ".action", ".bubble", ".label", ".keys", ".key", ".joined"],
+          "offline": { "status": "fixture-ready" },
           "gaps": ["通知出现时机与文案来自宿主事件；停留/退场动画留真机。"],
           "deviceSteps": ["真机触发对应通知/提示，核对底色、文案、动作与键位提示。"]
         },

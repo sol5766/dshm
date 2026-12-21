@@ -1,0 +1,66 @@
+<!doctype html>
+<!--
+  离线 fixture：输入框加号添加菜单（g1-add-menu）。
+  DOM 锚定随包核心树 dsh-client-ui-primitives/src/client/Menu.module.css 与
+  dsh-client-ui-plugin-manager/src/client/PluginManagerPage.module.css（.addMenu 行高 72、
+  内距 6px 12px、圆角 12，沿用 r193 离线实测契约）；样式由 capture-offline.mjs 注入。
+  本文件只放静态结构与合成样本，不发起任何网络请求。
+  含：插件、工具、技能、本地文件四个合成添加项，其中一项禁用。
+  添加项清单随宿主注册变化，离线样本不代表真机；弹层宽度六档断点已由 r193 门禁核对。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      /* 离线 fixture 复位锚点定位：真实弹层锚定由真机与宽度门禁覆盖，
+         本基线只测卡片内部度量（行高/内距/圆角/色值/状态）。 */
+      .stage { padding: 24px; }
+      .stage .list, .stage .menu { position: static; }
+      .stage .list { max-height: none; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="surface list addMenu" data-add-menu data-key="add-menu">
+        <button type="button" role="menuitem" class="item" data-key="add-plugin">
+          <span class="itemIcon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2"/><path d="M6 8h4M8 6v4" stroke-linecap="round"/></svg>
+          </span>
+          <span class="addMenuItem">
+            <span class="itemLabel">插件</span>
+            <span class="addMenuDescription">从已安装插件中选择一个能力加入对话</span>
+          </span>
+        </button>
+
+        <button type="button" role="menuitem" class="item" data-key="add-tool">
+          <span class="itemIcon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3L10.5 2.5z" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="addMenuItem">
+            <span class="itemLabel">工具</span>
+            <span class="addMenuDescription">调用内置工具执行操作</span>
+          </span>
+        </button>
+
+        <button type="button" role="menuitem" class="item" data-key="add-skill">
+          <span class="itemIcon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 2l2 3.5L14 7l-4 1.5L8 12l-2-3.5L2 7l4-1.5L8 2z" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="addMenuItem">
+            <span class="itemLabel">技能</span>
+            <span class="addMenuDescription">使用已配置的技能与指令模板</span>
+          </span>
+        </button>
+
+        <button type="button" role="menuitem" class="item" disabled aria-disabled="true" data-key="add-file">
+          <span class="itemIcon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5h5l3 3V13H4V2.5z" stroke-linejoin="round"/><path d="M9 2.5V6h3" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="addMenuItem">
+            <span class="itemLabel">本地文件</span>
+            <span class="addMenuDescription">该入口当前不可用（禁用行对照）</span>
+          </span>
+        </button>
+      </div>
+    </main>
+  </body>
+</html>

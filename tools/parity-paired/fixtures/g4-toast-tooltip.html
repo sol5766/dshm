@@ -1,0 +1,39 @@
+<!doctype html>
+<!--
+  离线 fixture：通知条 / 提示气泡（g4-toast-tooltip）。
+  DOM 锚定随包核心树 dsh-client-ui-primitives/src/client/Toast.module.css、Tooltip.module.css；
+  键位帽样式取自 ShortcutKeys.module.css。样式由 capture-offline.mjs 从核心树注入。
+  本文件只放静态结构与合成样本，不发起任何网络请求。
+  含：成功态通知条（图标 + 文案 + 动作）、悬停提示气泡（文案 + 键位帽）。
+  通知出现时机与文案来自宿主事件；停留/退场动画留真机。
+  离线复位：固定定位与进场/退场动画在 fixture 内置静，避免截图时通知淡出不可见。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 24px; display: flex; flex-direction: column; gap: 24px; align-items: flex-start; }
+      .stage .toast { position: static; transform: none; animation: none; }
+      .stage .bubble { position: static; transform: none; animation: none; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="toast" data-toast data-key="toast-success">
+        <span class="icon success" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="text">操作已完成</span>
+        <button type="button" class="action" data-key="toast-action">撤销</button>
+      </div>
+
+      <div class="bubble" data-side="bottom" data-has-shortcut="true" data-tooltip data-key="tooltip-send">
+        <span class="label">发送消息</span>
+        <span class="keys" aria-label="快捷键">
+          <span class="joined"><span class="key">⌘</span></span>
+          <span class="separator" aria-hidden="true">+</span>
+          <span class="joined"><span class="key">Enter</span></span>
+        </span>
+      </div>
+    </main>
+  </body>
+</html>

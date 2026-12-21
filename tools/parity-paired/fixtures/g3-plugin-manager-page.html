@@ -1,0 +1,115 @@
+<!doctype html>
+<!--
+  离线 fixture：插件管理页（g3-plugin-manager-page）。
+  DOM 锚定随包核心树 dsh-client-ui-plugin-manager/src/client/PluginManagerPage.tsx、
+  PluginReference.tsx、BuildApproval.tsx；开关样式取自 Switch.module.css。
+  样式由 capture-offline.mjs 从核心树注入。本文件只放静态结构与合成样本，不发起网络请求。
+  含：页头标题/简介/工具条、已安装卡片列表（启用、停用、失败三态）、审批提示条。
+  插件清单与构建状态来自宿主/插件目录；离线不代表真机启停与审批结果。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 24px; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="pluginManagerPage page" data-plugin-manager-page data-key="plugin-manager-page">
+        <div class="pageHead">
+          <div class="pageHeading">
+            <h1 class="pageTitle">插件管理</h1>
+            <p class="pageIntro">已安装的插件与其配置状态</p>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="iconButton" aria-label="刷新" data-key="pm-refresh">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13 8a5 5 0 11-1.5-3.5M13 2v3h-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="addPrimary" data-key="pm-add">添加插件</button>
+          </div>
+        </div>
+
+        <div class="pageBody">
+          <div class="group">
+            <div class="groupHead">
+              <h2 class="groupTitle">已安装</h2>
+              <span class="statusTag">3</span>
+            </div>
+            <ul class="cards">
+              <li class="card" data-key="card-enabled">
+                <div class="cardHead">
+                  <span class="cardIcon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2"/><path d="M6 8h4M8 6v4" stroke-linecap="round"/></svg>
+                  </span>
+                  <div class="cardMain">
+                    <div class="titleRow">
+                      <button type="button" class="cardOpen"><span class="cardTitle">网页浏览</span></button>
+                      <span class="statusTag">已启用</span>
+                    </div>
+                    <p class="cardDesc">在会话中打开并抓取网页内容</p>
+                  </div>
+                  <div class="cardEnd">
+                    <span class="bundleToggle">
+                      <button type="button" class="switch" role="switch" aria-checked="true" data-key="switch-browser">
+                        <span class="thumb"></span>
+                      </button>
+                    </span>
+                  </div>
+                </div>
+              </li>
+
+              <li class="card" data-key="card-disabled">
+                <div class="cardHead">
+                  <span class="cardIcon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3L10.5 2.5z" stroke-linejoin="round"/></svg>
+                  </span>
+                  <div class="cardMain">
+                    <div class="titleRow">
+                      <button type="button" class="cardOpen"><span class="cardTitle">代码执行</span></button>
+                      <span class="statusTag">已停用</span>
+                    </div>
+                    <p class="cardDesc">运行隔离脚本并返回结果</p>
+                  </div>
+                  <div class="cardEnd">
+                    <span class="bundleToggle">
+                      <button type="button" class="switch" role="switch" aria-checked="false" data-key="switch-code">
+                        <span class="thumb"></span>
+                      </button>
+                    </span>
+                  </div>
+                </div>
+              </li>
+
+              <li class="card" data-key="card-failed">
+                <div class="failure">
+                  <span class="failureIcon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 5v3M8 10.5v.1" stroke-linecap="round"/></svg>
+                  </span>
+                  <div class="failureBody">
+                    <div class="failureHead">
+                      <p class="failureText">安装该插件时构建失败，可重试或移除。</p>
+                      <button type="button" class="failureRetry" data-key="pm-retry">重试</button>
+                    </div>
+                    <ul class="failureList">
+                      <li><span class="failureName">示例插件</span><span class="failureMessage">依赖解析失败（合成样本）</span></li>
+                    </ul>
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="approvalRow" data-key="approval-row">
+            <div class="approval">
+              <h3 class="approvalTitle">需要审批的安装脚本</h3>
+              <p class="approvalText">以下包包含安装脚本，尚未运行：</p>
+              <div class="approvalList">
+                <code>example-plugin</code>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

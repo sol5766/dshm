@@ -71,21 +71,42 @@ dist/acceptance/<batch>/<group>/<screen>/
 
 ## 6. 四组清单与本轮离线状态
 
-明细以 `tools/parity-paired/groups.json` 为准（每屏含锚点、采集项、缺口、真机步骤）。汇总：
+明细以 `tools/parity-paired/groups.json` 为准（每屏含锚点、采集项、缺口、真机步骤）。状态口径：
 
-| 组 | 槽位族 | 屏数 | 本轮 done | 状态分布 |
-|---|---|---|---|---|
-| G1 加号/斜杠及子菜单 | `conversation.input.overlay`、`input.model.pane`、`plugins.add.actions` | 6 | 2 | done：`g1-trigger-menu-root`、`g1-menu-state-matrix`；anchor-mapped：钻取子菜单、添加菜单、命令弹出层、模型弹层 |
-| G2 文件/页签/右坞 | `rightbar`、`rightbar.session`、`sidebar.right.pane.tab`、`sidebar.right.tab.*`、`deliverables.*`、`forge.*` | 7 | 0 | anchor-mapped：标签栏、文件导航树、预览页签、引导页签、会话头部；blocked：交付物、变更差异 |
-| G3 设置/插件管理 | `settings.*`、`plugins.*` | 7 | 0 | anchor-mapped：通用、模型、其余设置、插件管理页、市场、安装对话框；blocked：账号区 |
-| G4 其余壳层和内容 | `shell.*`、`sidebar.*`、`conversation.chat.*`、`contextMenu.*`、`connectors.*`、`workspace.picker.*` | 10 | 1 | done：`g4-context-menu`；anchor-mapped：侧栏、会话行、空态 Hero、输入卡、通知提示、工作区选择、顶栏；blocked：消息气泡、连接器 |
+- `done`：离线 fixture 与 WebUI 证据已闭环，且已按 §7 与真机配对核对；本轮之前入库的 3 屏为离线基线口径，真机配对仍待办。
+- `fixture-ready`：fixture 与离线 WebUI 截图/指标已生成，**真机配对尚未完成**；不得在配对核对前改标 `done`。
+- `anchor-mapped`：锚点（包/路径/选择器）已定位，fixture 未建。
+- `blocked`：需要运行时数据，离线不可复现。
 
-### 6.1 本轮已生成离线证据
+汇总（done 3 / fixture-ready 8 / anchor-mapped 14 / blocked 5，共 30 屏）：
+
+| 组 | 槽位族 | 屏数 | 状态分布 |
+|---|---|---|---|
+| G1 加号/斜杠及子菜单 | `conversation.input.overlay`、`input.model.pane`、`plugins.add.actions` | 6 | done：`g1-trigger-menu-root`、`g1-menu-state-matrix`；fixture-ready：钻取子菜单、添加菜单；anchor-mapped：命令弹出层、模型弹层 |
+| G2 文件/页签/右坞 | `rightbar`、`rightbar.session`、`sidebar.right.pane.tab`、`sidebar.right.tab.*`、`deliverables.*`、`forge.*` | 7 | fixture-ready：文件导航树、引导页签；anchor-mapped：标签栏、预览页签、会话头部；blocked：交付物、变更差异 |
+| G3 设置/插件管理 | `settings.*`、`plugins.*` | 7 | fixture-ready：通用设置、插件管理页、插件市场；anchor-mapped：模型、其余设置、安装对话框；blocked：账号区 |
+| G4 其余壳层和内容 | `shell.*`、`sidebar.*`、`conversation.chat.*`、`contextMenu.*`、`connectors.*`、`workspace.picker.*` | 10 | done：`g4-context-menu`；fixture-ready：通知提示；anchor-mapped：侧栏、会话行、空态 Hero、输入卡、工作区选择、顶栏；blocked：消息气泡、连接器 |
+
+### 6.1 已生成离线证据
+
+**批次 20261221-r202-paired（既有离线基线）**
 
 - `dist/acceptance/20261221-r202-paired/g1/g1-trigger-menu-root/`：斜杠菜单根视图，light/dark × 3 视口，共 6 截图 + 6 指标 JSON + manifest。实测行高 34、圆角 12、内距 `6px 8px`、字号 13/行高 20；高亮行底色 `rgba(38,49,72,0.06)`（light）；禁用行 `aria-disabled` + 0.4 透明度；骨架条 `bg-skeleton` token。
 - `dist/acceptance/20261221-r202-paired/g1/g1-menu-state-matrix/`：同 fixture 的状态矩阵变体（idle/active/selected/disabled/skeleton）。
 - `dist/acceptance/20261221-r202-paired/g4/g4-context-menu/`：右键上下文菜单，普通项/选中标记/分隔线/危险项/禁用项；危险字色 `rgb(236,19,19)`（light `state-error-primary`）。
-- 全部变体 `blockedRequests = 0`，`cssMissing = []`。
+
+**批次 20261222-r203-paired（本轮新补 fixture-ready）**，输出根 `dist/acceptance/20261222-r203-paired/`，每屏 light/dark × narrow/tablet-qapair/wide 共 6 截图 + 6 指标 JSON + manifest：
+
+- `g1/g1-trigger-menu-drill/`：钻取子菜单，两级面包屑（上级返回 / 当前级 `crumbCurrent`）+ 下级列表（普通/高亮/禁用行）。
+- `g1/g1-add-menu/`：加号添加菜单，插件/工具/技能/本地文件合成行；行高 72、圆角 12、内距 `6px 12px`。
+- `g2/g2-files-navigator/`：文件导航树，标题区、搜索框、两层目录树（展开目录 + 两个文件、收起目录、当前选中行）。
+- `g2/g2-guide-tab/`：引导页签，罗盘 Hero + 三个合成入口胶囊 + More 锚点。
+- `g3/g3-settings-general/`：通用设置，外观三立方体、开关行（开/关）、版本行。
+- `g3/g3-plugin-manager-page/`：插件管理页，页头工具条 + 已安装卡片（启用/停用/失败三态）+ 审批提示条。
+- `g3/g3-plugin-market/`：插件市场，搜索框 + 分类 Pill + 三张合成卡片（含不可安装对照行）。
+- `g4/g4-toast-tooltip/`：通知条（图标 + 文案 + 动作）+ 提示气泡（文案 + 键位帽）；离线在 fixture 内复位固定定位与进场/退场动画。
+
+- 两批全部变体 `blockedRequests = 0`，`cssMissing = []`，`elementMissing = []`；fixture 只放静态结构与合成样本，不替代真机结论。
 
 ### 6.2 各组关键缺口（明细见清单）
 
