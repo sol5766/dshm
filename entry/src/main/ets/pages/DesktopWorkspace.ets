@@ -8000,6 +8000,33 @@ struct DesktopWorkspace {
     return hovered || keyboardFocused || this.menuSessionRow === session.id;
   }
 
+  /**
+   * 行首 leading 常驻槽是否允许在本行挂投影层（对齐原版 Rows.tsx :646-649）：
+   * archived / blank 不渲染；行自带状态点（待批 / 运行 / 未读 / 日程）时让位，
+   * 不挂 leading。条件与 `SidebarSessionDot` 同一组判定，保证二者互占同一标记格。
+   */
+  private sessionRowLeadingSlotReady(session: SessionListItem, archived: boolean): boolean {
+    if (archived || session.blank || session.id.length === 0) { return false; }
+    if (this.hostUrl.length === 0) { return false; }
+    if (!this.sidebarSlotHit('sidebar.session.row.leading')) { return false; }
+    if (this.sidebarPending.has(session.id)) { return false; }
+    const live: SessionListItem = this.sidebarLiveSession(session);
+    if (live.running || this.runningSidebarChildren.has(session.id)) { return false; }
+    if (this.unreadSession(session.id) !== undefined) { return false; }
+    if (this.scheduleSessionTaskCount(session.id) > 0) { return false; }
+    return true;
+  }
+
+  /**
+   * 行尾 trailing 常驻槽是否允许在本行挂投影层（对齐原版 Rows.tsx :661-671）：
+   * 仅 blank 不渲染；archived 行仍按原版保留 trailing 位，位置在相对时间之后、置顶之前。
+   */
+  private sessionRowTrailingSlotReady(session: SessionListItem): boolean {
+    if (session.blank || session.id.length === 0) { return false; }
+    if (this.hostUrl.length === 0) { return false; }
+    return this.sidebarSlotHit('sidebar.session.row.trailing');
+  }
+
   /** Selection/hover fill; no-hover rows stay unhighlighted although their actions are permanent. */
   private sessionRowHighlighted(id: string): boolean {
     const pressed: boolean = this.pressedSessionRow.length > 0 && this.pressedSessionRow === id;
@@ -14600,7 +14627,16 @@ struct DesktopWorkspace {
   @Builder
   private SidebarSessionDot(session: SessionListItem, archived: boolean) {
     Stack() {
-      if (!archived && !session.blank) {
+      if (this.sessionRowLeadingSlotReady(session, archived)) {
+        // 行首 leading 常驻槽：挂进原版 `.slot` 同一标记格（16×20）；无状态点时让位给插件贡献。
+        // key 带 sessionId，行卸载 / 会话切换随条件一起消失，ArkWeb 控制器与监听由挂载件回收。
+        Column() {
+          this.SidebarRowSlotProjection(session.id, 'sidebar.session.row.leading', 16)
+        }
+        .key('desktopSessionRowLeadingSlot-' + session.id)
+        .id('desktopSessionRowLeadingSlot-' + session.id)
+        .width(16).height(20).clip(true)
+      } else if (!archived && !session.blank) {
         if (this.sidebarPending.has(session.id)) {
           Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary')).key('desktopSessionPending-' + session.id)
         } else if (this.sidebarLiveSession(session).running || this.runningSidebarChildren.has(session.id)) {
@@ -14616,7 +14652,7 @@ struct DesktopWorkspace {
       }
     // WebUI `.slot` 是 16 宽：会话行文字要落在「9 内边距 + 16 槽 + 6 间距 = 31」，
     // 和工作区行标题左缘对齐（原来 14 宽会左偏约 4vp）。
-    }.width(16).accessibilityLevel('no')
+    }.width(16).height(20).accessibilityLevel('no')
   }
 
   @Builder
@@ -14667,6 +14703,16 @@ struct DesktopWorkspace {
                 $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 76 }).accessibilityLevel('no')
           }
+          if (this.sessionRowTrailingSlotReady(session)) {
+            // 行尾 trailing 常驻槽：原版 `.rowResting` 内相对时间之后、置顶之前；blank 不渲染。
+            // key 带 sessionId，行卸载 / 会话切换随条件一起消失，ArkWeb 控制器与监听由挂载件回收。
+            Column() {
+              this.SidebarRowSlotProjection(session.id, 'sidebar.session.row.trailing', 20)
+            }
+            .key('desktopSessionRowTrailingSlot-' + session.id)
+            .id('desktopSessionRowTrailingSlot-' + session.id)
+            .width(20).height(32).clip(true)
+          }
           if (this.sessionRowReveal(session, archived).showRestingPin) {
             Image($r('app.media.dsh_session_pin_fill')).width(14).height(14).supportSvg2(true)
               .draggable(false).colorFilter($r('app.color.desktop_surface_label_caption')).accessibilityText($r('app.string.desktop_dock_pinned'))
@@ -14715,7 +14761,7 @@ struct DesktopWorkspace {
       // 里取锚点）；只在注册命中且本行可交互时实例化，未注册整块不存在，原生更多菜单保持原样。
       if (this.sessionRowActionSlotReady(session, archived)) {
         Column() {
-          this.SidebarRowSlotProjection(session.id, 56)
+          this.SidebarRowSlotProjection(session.id, 'sidebar.workspaces.session.row.action', 56)
         }
         .key('desktopSessionRowActionSlot-' + session.id)
         .id('desktopSessionRowActionSlot-' + session.id)
@@ -15291,15 +15337,16 @@ struct DesktopWorkspace {
    * 【为什么单独一支】`sidebar.workspaces.session.row.action` 等 row 槽位在原版页面上
    * **每行一份**锚点，只按槽名扫描必然歧义；行身份由这里的 sessionId 提供，页面只在
    * `[data-row-key="session:<id>"]` 那一行里取锚点，取不到就报未就绪（不回退到别的行）。
+   * `slotId` 由调用点显式传入（action / leading / trailing 共用这一支落点，不另起 WebView）；
    * `widthVp` 把这块 ArkWeb 收成一格，动作条按内容宽度画在这一格里，不吃掉整行宽度。
    */
   @Builder
-  private SidebarRowSlotProjection(sessionId: string, widthVp: number) {
-    if (sessionId.length > 0 && this.hostUrl.length > 0 &&
-      this.sidebarSlotHit('sidebar.workspaces.session.row.action')) {
+  private SidebarRowSlotProjection(sessionId: string, slotId: string, widthVp: number) {
+    if (sessionId.length > 0 && slotId.length > 0 && this.hostUrl.length > 0 &&
+      this.sidebarSlotHit(slotId)) {
       DesktopSidebarSlotMount({
         launchUrl: this.hostUrl,
-        slotId: 'sidebar.workspaces.session.row.action',
+        slotId: slotId,
         slotSessionId: sessionId,
         compact: true,
         widthVp: widthVp

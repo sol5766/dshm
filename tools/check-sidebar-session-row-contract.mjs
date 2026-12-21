@@ -1,23 +1,29 @@
 #!/usr/bin/env node
 /**
- * R199 P1.2 侧栏常驻会话行插件贡献：原版 DOM 事实 + 原生基线 + 后续实现契约（离线源码门禁）。
+ * R199 P1.2 侧栏常驻会话行插件贡献：原版 DOM 事实 + 原生常驻承载契约（离线源码门禁）。
  *
  * 原版（随包 dsh-client-ui-workspace / rows/Rows.tsx，dist/core/work/dsh-core-<coreVersion>/）：
- *   - `sidebar.session.row.leading` ：行内常驻，位于左侧标记格（`css.slot`，:646-649）；行自带状态点时让位。
- *   - `sidebar.session.row.trailing`：行内常驻，位于相对时间 / 置顶之后（`css.rowResting`，:662-669）；空白行不渲染。
- *   - `sidebar.session.row.hover` ：仅悬停 HoverCard 内（SessionHoverContent :405），触屏无 hover。
- *   - `sidebar.workspaces.session.row.action`：行内动作区（:685），悬停露出；原生当前逐行挂载该槽。
+ *   - `sidebar.session.row.leading` ：行内常驻，位于左侧标记格（`css.slot`，:646-649）；
+ *     行自带状态点（待批 / 运行 / 未读 / 日程）时让位；archived / blank 不渲染。
+ *   - `sidebar.session.row.trailing`：行内常驻，位于相对时间之后、置顶之前（`css.rowResting`，:662-671）；
+ *     blank 不渲染；archived 行仍按原版保留 trailing 位。
+ *   - `sidebar.session.row.hover` ：仅悬停 HoverCard 内（SessionHoverContent :405），触屏无 hover；
+ *     原生尚无等价 HoverCard 浮层，保持未实现，不得挂进行内常驻。
+ *   - `sidebar.workspaces.session.row.action`：行内动作区（:685），悬停 / 键盘焦点 / 菜单露出；
+ *     原生按既有逐行投影挂载，本次不改其行为。
  *
- * 原生基线（本仓）：SessionRow 仅按 hover || 键盘焦点 || 菜单 open 挂载 action 槽；
- * leading / trailing / hover 已在白名单 `DESKTOP_SIDEBAR_SESSION_SLOT_IDS` 登记，但未在原生行内承载。
- * 对应缺口：docs/PARITY-AND-PLUGIN-GAPS.md 第 58 行（P1.2，常驻侧栏插件行内容）。
- *
- * 后续实现必须满足的契约（本门禁在源码层钉住；半成品挂载会被判红）：
- *   C1 leading / trailing 必须行内常驻：不得挂在 hover / 焦点 / 菜单才出现的侧挂卡里；触屏无 hover 也要可见。
- *   C2 每个逐行槽位必须绑定本行真实 sessionId（`data-row-key="session:<id>"`），禁止无绑定取锚点。
- *   C3 行卸载 / 会话切换必须回收 ArkWeb 控制器与监听；key 带 sessionId，切行换实例。
- *   C4 hover 槽保持悬停专属；action 维持现状；可点控件走既有适配器回发，不得点穿整行打开会话。
- *   C5 几何：leading 占左侧标记格，trailing 占行尾；贡献宽度由实测决定，0 高不占位。
+ * 原生实现必须满足的契约（本门禁在源码层钉住；半成品挂载会被判红）：
+ *   C1 常驻不挂悬停侧挂卡：leading / trailing 由独立 ready 闸挂载，不读 hover / 焦点 / 菜单状态；
+ *      触屏无 hover 也要可见；hover 槽不得出现在行内。
+ *   C2 每个逐行槽位绑定本行真实 sessionId（`data-row-key="session:<id>"`）；投影落点拒绝空 sessionId，
+ *      并把 sessionId 传给挂载件；禁止无绑定取锚点。
+ *   C3 行卸载 / 会话切换回收 ArkWeb 控制器与监听：leading / trailing / action 外壳 key 都带 sessionId，
+ *      切行换实例；落点闸门带 hostUrl 非空。
+ *   C4 条件与让位：leading 在 archived / blank 或行自带状态点时让位；trailing 仅 blank 不渲染；
+ *      可点控件走既有 `DesktopSidebarSlotMount` 适配器回发，SessionRow 内不得另起裸 ArkWeb 挂载；
+ *      不点穿整行（控件命中由挂载件自己的 ArkWeb 层承接，行 onClick 只负责打开会话）。
+ *   C5 几何与顺序：leading 占左侧 16×20 标记格；trailing 占行尾 20×32 格、裁切；顺序为
+ *      相对时间 → trailing → 置顶；空槽位 0 高不占位（由挂载件探测条实测纪律保证）。
  *
  * 风险 / 未决（离线无法闭环，须真机逐屏 + 帧率复核）：
  *   R1 逐行 ArkWeb 实例数（action + leading + trailing）对内存 / 滚动帧率的影响，需真机剖面。
@@ -45,6 +51,13 @@ const ROW_SLOTS = {
   trailing: 'sidebar.session.row.trailing',
   hover: 'sidebar.session.row.hover'
 };
+
+const LEADING_CALL = `this.SidebarRowSlotProjection(session.id, '${ROW_SLOTS.leading}', 16)`;
+const TRAILING_CALL = `this.SidebarRowSlotProjection(session.id, '${ROW_SLOTS.trailing}', 20)`;
+const ACTION_CALL = `this.SidebarRowSlotProjection(session.id, '${ROW_SLOTS.action}', 56)`;
+const LEADING_KEY = "'desktopSessionRowLeadingSlot-' + session.id";
+const TRAILING_KEY = "'desktopSessionRowTrailingSlot-' + session.id";
+const ACTION_KEY = "'desktopSessionRowActionSlot-' + session.id";
 
 function read(rel) {
   const abs = join(ROOT, rel);
@@ -100,28 +113,131 @@ function judge(input) {
     }
   }
 
-  // B. 原生基线：SessionRow 建造块只挂载 action 槽；leading / trailing / hover 尚未行内承载。
-  //    （将来落地常驻承载时，须把本条基线断言换成 C1..C5 契约断言：绑定 sessionId、非 hover 门控、卸载回收。）
+  // B. 原生承载块抽取：SessionRow 行体、左侧标记格 Builder、两支 ready 闸、逐行投影落点。
   const rowBuilder = sliceBuilder(workspace, 'private SessionRow(', '@Builder');
-  if (!rowBuilder) {
-    problems.push('✗ DesktopWorkspace 未定位到 SessionRow 建造块');
-  } else {
-    if (!rowBuilder.includes('this.SidebarRowSlotProjection(session.id, 56)')) {
-      problems.push('✗ SessionRow 动作槽投影基线丢失（action 槽应逐行挂载）');
-    }
-    for (const slotId of [ROW_SLOTS.leading, ROW_SLOTS.trailing, ROW_SLOTS.hover]) {
-      if (rowBuilder.includes(slotId)) {
-        problems.push(`✗ SessionRow 直接引用 ${slotId}：在未满足 C1..C5 契约（常驻 / 绑定 / 回收 / 几何）前不得半成品挂载`);
-      }
-    }
-    // C2 基线：既有 action 投影必须带 sessionId 绑定，禁止无锚点取槽。
-    const projection = sliceBuilder(workspace, 'private SidebarRowSlotProjection(', '}');
-    if (!projection.includes('slotSessionId: sessionId') || !projection.includes('sessionId.length > 0')) {
-      problems.push('✗ SidebarRowSlotProjection 未绑定本行真实 sessionId（契约 C2）');
+  const dotBuilder = sliceBuilder(workspace, 'private SidebarSessionDot(', '@Builder');
+  const leadingHelper = sliceBuilder(workspace,
+    'private sessionRowLeadingSlotReady(session: SessionListItem, archived: boolean): boolean {', '\n  }\n');
+  const trailingHelper = sliceBuilder(workspace,
+    'private sessionRowTrailingSlotReady(session: SessionListItem): boolean {', '\n  }\n');
+  const projectionBuilder = sliceBuilder(workspace, 'private SidebarRowSlotProjection(', '\n  }\n');
+
+  if (!rowBuilder) problems.push('✗ DesktopWorkspace 未定位到 SessionRow 建造块');
+  if (!dotBuilder) problems.push('✗ DesktopWorkspace 未定位到 SidebarSessionDot 标记格建造块');
+  if (!projectionBuilder) problems.push('✗ DesktopWorkspace 未定位到逐行投影落点 SidebarRowSlotProjection');
+
+  // C1 常驻位置：leading 在标记格、trailing 在行体；hover 不得行进常驻；两支闸不读悬停/焦点/菜单态。
+  if (rowBuilder && !dotBuilder.includes(LEADING_CALL)) {
+    problems.push('✗ C1 leading 常驻槽未挂进左侧标记格（SidebarSessionDot），或未绑定本行 sessionId / 16vp 格宽');
+  }
+  if (rowBuilder && !rowBuilder.includes(TRAILING_CALL)) {
+    problems.push('✗ C1 trailing 常驻槽未挂进行体行尾，或未绑定本行 sessionId / 20vp 格宽');
+  }
+  if (rowBuilder && !rowBuilder.includes(ACTION_CALL)) {
+    problems.push('✗ action 槽投影基线丢失（action 槽应逐行挂载，绑定本行 sessionId）');
+  }
+  if (rowBuilder && rowBuilder.includes(ROW_SLOTS.hover)) {
+    problems.push('✗ C1 hover 槽被挂进行内常驻：它只属于悬停 HoverCard，触屏无 hover 路径不得承载');
+  }
+  if (dotBuilder && dotBuilder.includes(ROW_SLOTS.hover)) {
+    problems.push('✗ C1 hover 槽被挂进左侧标记格：hover 槽不得作为常驻行内内容');
+  }
+  for (const [name, body] of [['leading', leadingHelper], ['trailing', trailingHelper]]) {
+    if (body && (body.includes('hoveredSessionRow') || body.includes('focusedSessionRow') ||
+      body.includes('menuSessionRow'))) {
+      problems.push(`✗ C1 ${name} 常驻槽被悬停 / 键盘焦点 / 菜单门控：常驻内容在触屏无 hover 时也必须可见`);
     }
   }
 
-  // C. 原版事实臂：随包 Rows.tsx 在位时核对常驻 / 悬停 / 动作归属；核心树缺失则跳过。
+  // C2 sessionId 绑定：落点拒绝空 sessionId、传 slotSessionId；三支调用都用本行 session.id。
+  if (projectionBuilder) {
+    if (!projectionBuilder.includes('sessionId.length > 0 &&')) {
+      problems.push('✗ C2 逐行投影落点未拒绝空 sessionId：禁止无绑定跨行取锚点');
+    }
+    if (!projectionBuilder.includes('slotSessionId: sessionId,')) {
+      problems.push('✗ C2 逐行投影落点未把本行 sessionId 传给挂载件');
+    }
+    if (!projectionBuilder.includes('slotId: slotId,')) {
+      problems.push('✗ C2 逐行投影落点未把行槽 id 传给挂载件');
+    }
+    if (!projectionBuilder.includes('this.sidebarSlotHit(slotId)')) {
+      problems.push('✗ C2 逐行投影落点未按真实注册命中闸');
+    }
+    if (!projectionBuilder.includes('this.hostUrl.length > 0 &&')) {
+      problems.push('✗ C2 逐行投影落点未校验 hostUrl 非空');
+    }
+  }
+  for (const call of [LEADING_CALL, TRAILING_CALL, ACTION_CALL]) {
+    if (workspace && !workspace.includes(call)) {
+      problems.push(`✗ C2 逐行槽调用未绑定本行 sessionId：${call}`);
+    }
+  }
+
+  // C3 key / 回收：三支外壳 key 带 sessionId；条件消失即随块卸载，控制器与监听由挂载件回收。
+  if (dotBuilder && !dotBuilder.includes(LEADING_KEY)) {
+    problems.push('✗ C3 leading 外壳 key 未带 sessionId：切行 / 卸载必须换实例并回收 ArkWeb 控制器与监听');
+  }
+  if (rowBuilder && !rowBuilder.includes(TRAILING_KEY)) {
+    problems.push('✗ C3 trailing 外壳 key 未带 sessionId：切行 / 卸载必须换实例并回收 ArkWeb 控制器与监听');
+  }
+  if (rowBuilder && !rowBuilder.includes(ACTION_KEY)) {
+    problems.push('✗ C3 action 外壳 key 未带 sessionId：切行 / 卸载必须换实例并回收 ArkWeb 控制器与监听');
+  }
+
+  // C4 条件与让位：leading 对 archived / blank / 状态点让位；trailing 仅 blank 不渲染；
+  //    行体与标记格内不得另起裸 ArkWeb 挂载（复用既有 DesktopSidebarSlotMount 适配器）。
+  if (leadingHelper) {
+    if (!leadingHelper.includes('if (archived || session.blank')) {
+      problems.push('✗ C4 leading 未对 archived / blank 行让位（原版 archived、blank 不渲染标记格贡献）');
+    }
+    if (!leadingHelper.includes('this.sidebarPending.has(session.id)') ||
+      !leadingHelper.includes('this.runningSidebarChildren.has(session.id)') ||
+      !leadingHelper.includes('this.unreadSession(session.id)') ||
+      !leadingHelper.includes('this.scheduleSessionTaskCount(session.id)')) {
+      problems.push('✗ C4 leading 未在行自带状态点（待批 / 运行 / 未读 / 日程）时让位');
+    }
+    if (!leadingHelper.includes(`this.sidebarSlotHit('${ROW_SLOTS.leading}')`)) {
+      problems.push('✗ C4 leading 落点未按 leading 槽真实注册命中闸');
+    }
+  }
+  if (trailingHelper) {
+    if (!trailingHelper.includes('session.blank')) {
+      problems.push('✗ C4 trailing 未对 blank 行让位（原版 blank 行无 trailing 细节）');
+    }
+    if (trailingHelper.includes('archived')) {
+      problems.push('✗ C4 trailing 误排除 archived 行：原版 archived 行仍保留 trailing 位');
+    }
+    if (!trailingHelper.includes(`this.sidebarSlotHit('${ROW_SLOTS.trailing}')`)) {
+      problems.push('✗ C4 trailing 落点未按 trailing 槽真实注册命中闸');
+    }
+  }
+  if (rowBuilder && rowBuilder.includes('DesktopSidebarSlotMount({')) {
+    problems.push('✗ C4 SessionRow 内另起裸 ArkWeb 挂载：逐行贡献必须复用既有 SidebarRowSlotProjection 适配器');
+  }
+  if (dotBuilder && dotBuilder.includes('DesktopSidebarSlotMount({')) {
+    problems.push('✗ C4 标记格内另起裸 ArkWeb 挂载：逐行贡献必须复用既有 SidebarRowSlotProjection 适配器');
+  }
+
+  // C5 几何与顺序：leading 16×20 标记格；trailing 20×32 裁切；时间 → trailing → 置顶。
+  if (dotBuilder && !dotBuilder.includes('.width(16).height(20)')) {
+    problems.push('✗ C5 leading 未占 16×20 左侧标记格（对齐原版 `.slot`）');
+  }
+  if (rowBuilder && !rowBuilder.includes('.width(20).height(32).clip(true)')) {
+    problems.push('✗ C5 trailing 未占 20×32 行尾格并裁切');
+  }
+  if (rowBuilder) {
+    const timeAt = rowBuilder.indexOf('desktopSessionTrailing-');
+    const trailingAt = rowBuilder.indexOf('desktopSessionRowTrailingSlot-');
+    const pinAt = rowBuilder.indexOf('showRestingPin');
+    if (timeAt >= 0 && trailingAt >= 0 && trailingAt < timeAt) {
+      problems.push('✗ C5 trailing 顺序错误：原版位于相对时间之后');
+    }
+    if (trailingAt >= 0 && pinAt >= 0 && trailingAt > pinAt) {
+      problems.push('✗ C5 trailing 顺序错误：原版位于置顶指示之前');
+    }
+  }
+
+  // D. 原版事实臂：随包 Rows.tsx 在位时核对常驻 / 悬停 / 动作归属；核心树缺失则跳过。
   const upstream = input.upstream;
   if (upstream) {
     const leadingLine = upstream.indexOf("renderSlot('" + ROW_SLOTS.leading + "'");
@@ -158,7 +274,7 @@ if (problems.length) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log('PASS 侧栏常驻会话行契约：白名单 / 原生基线 / 原版归属一致（R199 P1.2）' +
+console.log('PASS 侧栏常驻会话行契约：白名单 / 常驻承载 / sessionId 绑定 / key 回收 / 让位条件 / 几何顺序一致（R199 P1.2）' +
   (input.upstream ? '；上游 Rows.tsx 已核对' : '；核心树缺失，上游事实臂跳过'));
 
 if (process.argv.includes('--self-test')) {
@@ -176,16 +292,27 @@ if (process.argv.includes('--self-test')) {
       /会话行白名单缺 leading/],
     ['总侧栏白名单丢 trailing', mutate('surface', (s) => s.replace("  'sidebar.session.row.trailing',\n", '')),
       /总侧栏白名单缺 trailing/],
-    ['SessionRow 半成品挂载 leading', mutate('workspace', (s) => {
-      const at = s.indexOf('this.SidebarRowSlotProjection(session.id, 56)');
+    ['leading 裸挂无 session 绑定', mutate('workspace', (s) =>
+      s.replace(LEADING_CALL, `DesktopSidebarSlotMount({ slotId: '${ROW_SLOTS.leading}' })\n`)),
+      /C2|C4/],
+    ['leading 丢 archived/blank 让位', mutate('workspace', (s) =>
+      s.replace('private sessionRowLeadingSlotReady(session: SessionListItem, archived: boolean): boolean {\n    if (archived || session.blank || session.id.length === 0) { return false; }',
+        'private sessionRowLeadingSlotReady(session: SessionListItem, archived: boolean): boolean {\n    if (session.blank || session.id.length === 0) { return false; }')), /C4 leading/],
+    ['trailing 丢 blank 让位', mutate('workspace', (s) =>
+      s.replace('private sessionRowTrailingSlotReady(session: SessionListItem): boolean {\n    if (session.blank || session.id.length === 0) { return false; }',
+        'private sessionRowTrailingSlotReady(session: SessionListItem): boolean {\n    if (session.id.length === 0) { return false; }')), /C4 trailing/],
+    ['leading 被悬停门控', mutate('workspace', (s) =>
+      s.replace('if (this.hostUrl.length === 0) { return false; }\n    if (!this.sidebarSlotHit(\'sidebar.session.row.leading\'))',
+        'if (this.hostUrl.length === 0 || this.hoveredSessionRow !== session.id) { return false; }\n    if (!this.sidebarSlotHit(\'sidebar.session.row.leading\'))')), /C1 leading/],
+    ['trailing 外壳 key 丢 sessionId', mutate('workspace', (s) =>
+      s.split(TRAILING_KEY).join("'desktopSessionRowTrailingSlot-'")), /C3 trailing/],
+    ['action 投影基线丢失', mutate('workspace', (s) =>
+      s.replace(ACTION_CALL, '/* action slot mount removed */')), /action 槽投影基线丢失/],
+    ['hover 槽行进常驻', mutate('workspace', (s) => {
+      const at = s.indexOf(ACTION_CALL);
       return at < 0 ? s : s.slice(0, at) +
-        "DesktopSidebarSlotMount({ slotId: 'sidebar.session.row.leading' })\n" + s.slice(at);
-    }), /SessionRow 直接引用 sidebar\.session\.row\.leading/],
-    ['动作槽投影丢 sessionId 绑定', mutate('workspace', (s) =>
-      s.replace('slotSessionId: sessionId,', "slotSessionId: '',")), /SidebarRowSlotProjection 未绑定/],
-    ['动作槽行内挂载基线丢失', mutate('workspace', (s) =>
-      s.replace('this.SidebarRowSlotProjection(session.id, 56)', '/* action slot mount removed */')),
-      /动作槽投影基线丢失/]
+        `DesktopSidebarSlotMount({ slotId: '${ROW_SLOTS.hover}' })\n` + s.slice(at);
+    }), /C1 hover|C4/]
   ];
   let missed = 0;
   for (const [label, mutated, expect] of arms) {

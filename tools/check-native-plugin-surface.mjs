@@ -14372,8 +14372,8 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkSidebarSlot(original, sidebarSlotEarlyMount));
   // 逐会话行投影：丢掉本行 sessionId 闸 / 不传 slotSessionId / 并进 15 槽位共用落点，都必须红。
   const rowSlotNoSessionGate = workspacePage.replace(
-    'if (sessionId.length > 0 && this.hostUrl.length > 0 &&',
-    'if (this.hostUrl.length > 0 &&');
+    'if (sessionId.length > 0 && slotId.length > 0 && this.hostUrl.length > 0 &&',
+    'if (slotId.length > 0 && this.hostUrl.length > 0 &&');
   assert.ok(rowSlotNoSessionGate !== workspacePage,
     'expected row slot session gate mutation was not found');
   assert.throws(() => checkSidebarSlot(original, rowSlotNoSessionGate));
@@ -14382,7 +14382,7 @@ if (process.argv.includes('--self-test')) {
     'expected row slot session prop mutation was not found');
   assert.throws(() => checkSidebarSlot(original, rowSlotNoSessionProp));
   const rowSlotMerged = workspacePage.replace(
-    "DesktopSidebarSlotMount({\n        launchUrl: this.hostUrl,\n        slotId: 'sidebar.workspaces.session.row.action',",
+    "DesktopSidebarSlotMount({\n        launchUrl: this.hostUrl,\n        slotId: slotId,",
     "this.SidebarSlotProjection('sidebar.workspaces.session.row.action',");
   assert.ok(rowSlotMerged !== workspacePage,
     'expected row slot merge mutation was not found');
@@ -19419,7 +19419,7 @@ function checkSidebarSlot(source, page = workspacePage) {
     'the flow-spacing panellist positions must stay inside the zero-spacing container');
 
   // 行投影单独一支：必须自带本行 sessionId、单独命中闸、真实注册，且不与 15 个位置合并。
-  const rowStart = page.indexOf('private SidebarRowSlotProjection(sessionId: string, widthVp: number) {');
+  const rowStart = page.indexOf('private SidebarRowSlotProjection(sessionId: string, slotId: string, widthVp: number) {');
   const rowEnd = page.indexOf('\n  }\n', rowStart) + 4;
   assert.ok(rowStart >= 0 && rowEnd > rowStart, 'the per-session row projection must stay extractable');
   const rowBuilder = page.slice(rowStart, rowEnd);
@@ -19427,9 +19427,11 @@ function checkSidebarSlot(source, page = workspacePage) {
     'the row projection must refuse to mount without its own real session id');
   assert.ok(rowBuilder.includes('slotSessionId: sessionId,'),
     'the row projection must hand its own session id to the slot mount');
+  assert.ok(rowBuilder.includes('slotId: slotId,'),
+    'the row projection must forward its row slot id to the slot mount');
   assert.ok(rowBuilder.includes('widthVp: widthVp'),
     'the row projection must keep the per-row width it was given');
-  assert.ok(rowBuilder.includes("this.sidebarSlotHit('sidebar.workspaces.session.row.action')"),
+  assert.ok(rowBuilder.includes('this.sidebarSlotHit(slotId)'),
     'the row projection must stay gated on a real third-party hit for the row slot');
   assert.ok(rowBuilder.includes('this.hostUrl.length > 0 &&'),
     'the row projection must stay gated on a live host url');

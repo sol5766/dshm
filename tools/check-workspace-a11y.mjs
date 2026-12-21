@@ -156,7 +156,7 @@ export function judge(src) {
     let checked = 0;
     for (let i = 0; i < lines.length; i++) {
       if (!/(?<![A-Za-z])Button\s*\(/.test(lines[i])) { continue; }
-      const window = lines.slice(i, i + 40).join('\n');
+      const window = lines.slice(i, i + 60).join('\n');
       let exempt = false;
       for (const token of SIDEBAR_RING_EXEMPT) {
         if (lines.slice(i, i + 12).join('\n').includes(token)) { exempt = true; }
