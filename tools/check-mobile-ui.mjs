@@ -81,7 +81,7 @@ must(has(shell, 'pickFolder') && has(shell, 'refreshWorkspaceRegistry') && has(s
 must(has(shell, 'permissionTarget') && has(shell, 'setDefaultPermission') && has(shell, 'setSessionPermission') && has(shell, 'permissionNeedsConfirm'), '权限弹层支持默认/会话权限修改与风险确认');
 must(has(shell, 'runningSubagentSessions') && has(shell, 'subagentTrajectoryItems') && has(shell, 'isSubagentSession'), '任务页展示运行中会话与子智能体内容');
 must(has(shell, 'SettingsGeneralContent') && has(shell, 'SettingsPermissionsContent') && has(shell, 'SettingsUsageContent') && has(shell, 'SettingsDiagnosticsContent'), '设置中心接入通用设置、权限、用量与诊断');
-must(has(shell, '.hideTitleBar(true)') && has(shell, "Image($r('app.media.logo_dark'))"), '四个主页面统一去掉左上标题并以 logo 作为头像');
+must(has(shell, '.hideTitleBar(this.tab !== TAB_SESSIONS || this.detailOpen)') && has(shell, "Image($r('app.media.logo_dark'))") && has(shell, 'stackBuilder:') && has(shell, 'bottomBuilder:'), '四个主页面无左上标题并以 logo 作为头像，会话页标题栏只承载材质控件');
 must(!has(shell, '.systemMaterial(this.'), '内容区普通组件不再误挂无效 systemMaterial（官方生效范围约束）');
 must(has(shell, '.bindSheet($$this.hostPickerOpen') && has(shell, '.bindSheet($$this.featureSheetVisible'), '主机选择与功能面板改为系统原生 bindSheet');
 must(has(shell, "tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true)"), '原生弹层随明暗主题使用 THICK 沉浸材质');

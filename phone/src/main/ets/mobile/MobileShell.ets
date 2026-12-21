@@ -12,7 +12,7 @@
 import { bundleManager, common, ConfigurationConstant } from '@kit.AbilityKit';
 import fs from '@ohos.file.fs';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
+import { LengthMetrics, SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI';
 import {
   HdsNavigation,
   HdsNavigationTitleMode,
@@ -114,6 +114,13 @@ const TAB_TASKS: string = 'tasks';
 const TAB_ME: string = 'me';
 /** @Builder 参数不使用空串（ArkUI 对空串实参的行为不可靠）；选择本地时用该哨兵再归一为 '' */
 const LOCAL_HOST_ID: string = '__local__';
+/** 会话/归档切换段的选中滑块材质；未选中项返回 undefined 不挂材质。 */
+function sessionSegmentMaterial(active: boolean, dark: boolean): uiMaterial.ImmersiveMaterial | undefined {
+  if (!active) {
+    return undefined;
+  }
+  return tintedMaterial('thick', true, dark ? '#80000000' : '#CCFFFFFF', true);
+}
 
 /** 对话列表展示条目：把同一轮里被 Host 分成多段的助手输出收拢成一张卡 */
 interface ConversationEntry {
@@ -291,7 +298,6 @@ export struct MobileShell {
   @State private diagnosticsNote: string = '';
   @State private meScrolled: boolean = false;
   @State private homeScrolled: boolean = false;
-  @State private sessionsScrolled: boolean = false;
   @State private tasksScrolled: boolean = false;
   /** 新增主机（扫码/配对码） */
   @State private pairingUri: string = '';
@@ -3411,67 +3417,92 @@ export struct MobileShell {
 
   // ───────────────────────── 会话列表 ─────────────────────────
 
+  /*
+   * 会话页顶部控件放进 HdsNavigation 标题栏的自定义区域：
+   * ArkUI 沉浸光感对普通组件仅限定在导航标题栏 / 横向页签底栏区域生效，
+   * 放在 TabContent 内容区里的 systemMaterial 不会渲染材质。
+   */
+  @Builder
+  SessionsSearchHeader() {
+    Row({ space: 10 }) {
+      Search({ value: this.sessionQuery, placeholder: '搜索会话标题或工作区' })
+        .width('100%')
+        .height(44)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+        .borderRadius(22)
+        .placeholderColor(Light.TEXT_TERTIARY)
+        .fontColor(Light.TEXT)
+        .layoutWeight(1)
+        .systemMaterial(tintedMaterial('thick', true,
+          this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+        .onChange((value: string) => {
+          this.sessionQuery = value;
+          this.onSessionQueryChanged();
+        })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.plus_circle'))
+          .fontSize(22)
+          .fontColor(['#FFFFFF'])
+      }
+      .width(44)
+      .height(44)
+      .backgroundColor(Light.ACCENT)
+      .systemMaterial(tintedMaterial('thick', true,
+        this.nativeDark ? '#996AA6FF' : '#990A59F7', true))
+      .onClick(() => {
+        this.newSession().catch((_err: Object) => {});
+      })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  SessionsSegmentHeader() {
+    Column() {
+      Row({ space: 4 }) {
+        Text(`会话 ${this.activeSessionCount()}`)
+          .fontSize(13)
+          .fontWeight(this.showArchived ? FontWeight.Regular : FontWeight.Medium)
+          .fontColor(this.showArchived ? Light.TEXT_SECONDARY : Light.TEXT)
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .height(34)
+          .borderRadius(12)
+          .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
+          .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
+          .onClick(() => { this.showArchived = false; })
+        Text(`归档 ${this.snap.archivedSessionIds.length}`)
+          .fontSize(13)
+          .fontWeight(this.showArchived ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.showArchived ? Light.TEXT : Light.TEXT_SECONDARY)
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .height(34)
+          .borderRadius(12)
+          .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
+          .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
+          .onClick(() => { this.showArchived = true; })
+      }
+      .width('100%')
+      .height(42)
+      .padding(4)
+      .borderRadius(16)
+      .backgroundColor(Light.TRACK_BG)
+      .systemMaterial(tintedMaterial('thin', true,
+        this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 2, bottom: 6 })
+  }
+
   @Builder
   SessionsTab() {
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.sessionsScroller) {
       Column({ space: 12 }) {
-        Row({ space: 10 }) {
-          Search({ value: this.sessionQuery, placeholder: '搜索会话标题或工作区' })
-            .width('100%')
-            .height(44)
-            .backgroundColor(Light.SURFACE)
-            .border({ width: 1, color: Light.BORDER })
-            .borderRadius(22)
-            .placeholderColor(Light.TEXT_TERTIARY)
-            .fontColor(Light.TEXT)
-            .layoutWeight(1)
-            .onChange((value: string) => {
-              this.sessionQuery = value;
-              this.onSessionQueryChanged();
-            })
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.plus_circle'))
-              .fontSize(22)
-              .fontColor(['#FFFFFF'])
-          }
-          .width(44)
-          .height(44)
-          .backgroundColor(Light.ACCENT)
-          .onClick(() => {
-            this.newSession().catch((_err: Object) => {});
-          })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-
-        Row({ space: 4 }) {
-          Text(`会话 ${this.activeSessionCount()}`)
-            .fontSize(13)
-            .fontWeight(this.showArchived ? FontWeight.Regular : FontWeight.Medium)
-            .fontColor(this.showArchived ? Light.TEXT_SECONDARY : Light.TEXT)
-            .textAlign(TextAlign.Center)
-            .layoutWeight(1)
-            .height(34)
-            .borderRadius(12)
-            .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
-            .onClick(() => { this.showArchived = false; })
-          Text(`归档 ${this.snap.archivedSessionIds.length}`)
-            .fontSize(13)
-            .fontWeight(this.showArchived ? FontWeight.Medium : FontWeight.Regular)
-            .fontColor(this.showArchived ? Light.TEXT : Light.TEXT_SECONDARY)
-            .textAlign(TextAlign.Center)
-            .layoutWeight(1)
-            .height(34)
-            .borderRadius(12)
-            .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
-            .onClick(() => { this.showArchived = true; })
-        }
-        .width('100%')
-        .padding(4)
-        .borderRadius(16)
-        .backgroundColor(Light.TRACK_BG)
-
         this.StatusHint()
 
         if ((this.showArchived ? this.archivedGroups : this.sessionGroups).length === 0) {
@@ -3521,21 +3552,12 @@ export struct MobileShell {
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 18, bottom: 110 })
+      .padding({ left: 16, right: 16, top: 120, bottom: 110 })
     }
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
-    .onScroll((_xOffset: number, yOffset: number): void => {
-      const scrolled: boolean = yOffset > 6;
-      if (scrolled !== this.sessionsScrolled) {
-        this.sessionsScrolled = scrolled;
-      }
-    })
-    if (this.sessionsScrolled) {
-      this.TopGlassOverlay()
-    }
     }
     .width('100%')
     .height('100%')
@@ -8495,7 +8517,8 @@ export struct MobileShell {
          *   · 标题栏材质写在 HdsNavigation titleBar.style.systemMaterialEffect；
          *   · 底部悬浮页签走 HdsTabs 的 barOverlap + vertical(false) + barPosition(End)
          *     + barFloatingStyle.systemMaterialEffect；
-         *   · 普通内容区不挂 systemMaterial（官方明确不在生效范围内）。
+         *   · 普通内容区不挂 systemMaterial（官方明确不在生效范围内）；
+         *   · 会话页顶部搜索框、按钮与归档滑块放进标题栏 stackBuilder / bottomBuilder 内再挂材质。
          */
         HdsNavigation() {
           if (this.detailOpen) {
@@ -8564,7 +8587,7 @@ export struct MobileShell {
         .height('100%')
         .mode(NavigationMode.Stack)
         .hideBackButton(true)
-        .hideTitleBar(true)
+        .hideTitleBar(this.tab !== TAB_SESSIONS || this.detailOpen)
         .titleMode(HdsNavigationTitleMode.MINI)
         .bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
         .titleBar({
@@ -8612,9 +8635,11 @@ export struct MobileShell {
             }
           },
           content: {
-            title: {
-              mainTitle: this.tab === TAB_HOME ? 'DSHM' : this.tabTitle(),
-              subTitle: `${this.activeHostLabel()} · ${this.phaseLabel()}`
+            // 会话页搜索框、新建按钮、会话/归档切换滑块：放进标题栏的沉浸光感生效区域
+            stackBuilder: (): void => this.SessionsSearchHeader(),
+            bottomBuilder: {
+              builder: (): void => this.SessionsSegmentHeader(),
+              height: 50
             }
           }
         })
