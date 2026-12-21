@@ -1261,7 +1261,7 @@ export struct DesktopFileCodePreview {
     List({ scroller: this.vertical }) {
       LazyForEach(this.data, (line: DesktopFileCodeRow): void => {
         ListItem() {
-          Row({ space: 12 }) {
+          Row({ space: 16 }) {
             Text(String(line.number)).key('desktopFileCodeNumber-' + line.number).width(this.numberWidth)
               .fontSize(this.codeSize).fontFamily(this.codeFamily).lineHeight(this.codeLineHeight()).textAlign(TextAlign.End)
               .fontColor($r('sys.color.font_tertiary'))

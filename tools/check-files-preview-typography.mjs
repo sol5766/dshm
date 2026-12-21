@@ -616,6 +616,14 @@ export function judge(sources) {
     (r184Lines.match(/\.lineHeight\(this\.codeLineHeight\(\)\)/g) ?? []).length < 2) {
     problems.push('✗ DesktopFileCodePreview SourceLines 行号与正文应共享代码字号和行高');
   }
+  {
+    const sourceRow = /ListItem\(\) \{[\s\S]*?Row\(\{ space: 16 \}\) \{[\s\S]*?\.width\('100%'\)\.padding\(\{ left: 16, right: 16 \}\)/.test(r184Lines);
+    const codeWidth = /this\.codeWidth = Math\.ceil\(this\.maxLineTextWidth\) \+ this\.numberWidth \+ 48;/.test(fileCode);
+    const horizontal = /this\.SourceLines\(Math\.max\(this\.viewWidth, this\.codeWidth\)\)/.test(fileCode);
+    if (!sourceRow || !codeWidth || !horizontal) {
+      problems.push('✗ DesktopFileCodePreview 行号列到正文间距应为 16、左右内距 16（SourceLines Row space/padding），codeWidth = 正文宽 + numberWidth + 48（两侧 32 + 间距 16）且横向滚动取 max(viewWidth, codeWidth)');
+    }
+  }
   judgeCodeFindModel(fileCodeModel, problems);
   judgeFileCodeWidthBehavior(fileCode, problems);
 
