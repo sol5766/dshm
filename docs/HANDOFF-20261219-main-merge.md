@@ -962,6 +962,7 @@
 - 原生 `CompatNodeView`：outline 空闲透明填充 + label-primary 文字 + hairline l3 内嵌描边；hover 仅换填充（与既有 ghost hover 同档）；disabled 保持空闲填充并忽略 hover。`compat-ui.js` 的 `isStockOutlineButton` 需同时满足精确 stock 类名 token、透明填充、0.5px 透明边框与 inset 阴影；缺任一项回落 ghost，主钮/普通钮不变。
 - 门禁：`check-compat-ui-protocol-r51`、`check-compat-actions-r54`（87 变异）、`check-compat-real-pages-r57`、`check-compat-dom-adapter-r51`（18/18 变异）及既有按钮/控件/令牌门禁全部通过。
 - 核心重打 sha256 `3e584a02ae978209607bcadde7dcead9b9a27874984725a9a5cb2952eaa12c34`，单容器与 resfile 同步核验、OpenHarmony 补丁自检 257 项通过。ArkTS 单文件检查无误；tablet/default/phone 三端构建成功；平板覆盖安装冷启后打开插件页与添加菜单可见。设备无可用兼容插件，outline 实际渲染与真实 DOM 类名回落仍待真机正例。证据见 dist/acceptance/20261221-r198/。
+- QA 真机正例样本已备（2026-12-22，分支 `r203-r198-probe`，基线 `5d27e1b4`）：本地探针包 `@local/r203-r198-outline-probe` 位于 `dist/acceptance/20261222-r198-probe/probe/`（gitignored，不进核心树）；用兼容插件真实 DOM Button 复现 stock outline 口径，含 idle / disabled 两态与可切换 hover 填充（触屏无 hover，PC/鼠标验证）。安装与验收口径、证据字段见包内 `README.md` 与 `evidence-expected.json`。本轮未跑真机、未起真实 Host、未碰真实会话数据；相关离线门禁（`check-compat-ui-protocol-r51`、`check-compat-actions-r54`、`check-compat-real-pages-r57`、`check-compat-dom-adapter-r51`、`check-ui-last-outline-r66`、`check-plugin-module-format`、`check-plugin-manifest`、`check-import-path`）主跑与自检通过。真机 outline 渲染与真实 DOM 类名回落正例仍待采集。
 
 ## R199 运行状态扫光与侧栏常驻会话行契约（2026-12-21）
 
