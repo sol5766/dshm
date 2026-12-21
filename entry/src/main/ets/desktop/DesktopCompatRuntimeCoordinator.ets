@@ -191,6 +191,7 @@ interface CompatWireNode {
   placeholder?: string;
   state?: string[];
   secret?: boolean;
+  integerInput?: boolean;
   options?: CompatWireOption[];
   visual?: CompatVisual;
   min?: number;
@@ -315,6 +316,10 @@ function compatWireNode(raw: Object, hasChildren: boolean): CompatWireNode | und
     } else {
       const value: string | undefined = getString(raw, 'value');
       if (value !== undefined) { node.value = value; }
+      // R188：仅真正 text-input 且非 secret 透传 boolean true；其余（textarea/类型错误/false）丢弃。
+      if (kind === 'text-input' && getBoolean(raw, 'integerInput') === true) {
+        node.integerInput = true;
+      }
     }
   } else if (kind === 'slider') {
     const value: number | undefined = getNumber(raw, 'value');

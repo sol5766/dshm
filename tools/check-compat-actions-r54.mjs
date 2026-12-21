@@ -674,6 +674,8 @@ function validateStatic(src, problems) {
   '[FIELDS]', '选择器间距、箭头或空值选项色阶偏离 WebUI');
   check(view.includes('TextInput({ text: this.displayText()') && view.includes('TextArea({ text: this.displayText()'),
     '[INPUT]', 'TextInput/Textarea 必须绑定 displayText()（等待树回执期间保持草稿）');
+  check(textInputCtl.includes('.type(this.slot.secret ? InputType.Password : (this.slot.integerInput ? InputType.Number : InputType.Normal))'),
+    '[INPUT]', 'TextInput 类型绑定必须保留 secret→Password、integerInput→Number、否则 Normal');
   check(textInputCtl.includes('.onFocus((): void => {') && textInputCtl.includes('this.beginEdit();'),
     '[INPUT]', 'TextInput onFocus 必须进入编辑并同步页面焦点');
   check(textInputCtl.includes('.onChange((value: string, preview?: PreviewText): void => {\n        this.onDraftChange(value, preview);'),
@@ -2873,6 +2875,9 @@ const SELF_TEST_ARMS = [
   }],
   ['embedded-core-desync', '[SYNC]', (s) => {
     s.compatUi = s.compatUi.replace('focusElement(el, win);', 'focusElement(el, win); ');
+  }],
+  ['integer-input-type-lost', '[INPUT]', (s) => {
+    s.view = s.view.replace('(this.slot.integerInput ? InputType.Number : InputType.Normal)', 'InputType.Normal');
   }]
 ];
 

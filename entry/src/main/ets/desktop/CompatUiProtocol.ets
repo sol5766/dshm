@@ -329,6 +329,8 @@ export interface CompatNode {
   visual?: CompatVisual;
   action?: string;
   secret?: boolean;
+  /** R188：仅 text-input 且非 secret 的规范非负安全整数输入；仅决定软键盘 InputType.Number，值仍为 string draft。 */
+  integerInput?: boolean;
   min?: number;
   max?: number;
   step?: number;
@@ -780,6 +782,9 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
     return nodeFail('invalid-secret-flag', id);
   }
   const secret: boolean = secretField === true;
+  // R188：仅真正 text-input 且非 secret 接受 boolean true；其它类型 / false / 无效值静默丢弃，不拒绝节点。
+  const integerInput: boolean = control === CompatControl.TextInput && !secret &&
+    getField(raw, 'integerInput') === true;
   const optionsFieldCheck: Object | undefined = getField(raw, 'options');
   if (optionsFieldCheck !== undefined && optionsFieldCheck !== null && Array.isArray(optionsFieldCheck) &&
     (optionsFieldCheck as Object[]).length > COMPAT_UI_MAX_OPTIONS) {
@@ -936,6 +941,9 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   }
   if (secret) {
     node.secret = true;
+  }
+  if (integerInput) {
+    node.integerInput = true;
   }
   if (options.length > 0) {
     node.options = options;

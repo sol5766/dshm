@@ -72,6 +72,7 @@ export class CompatNodeSlot {
   semantic: string = 'secondary';
   action: string = 'click';
   secret: boolean = false;
+  integerInput: boolean = false;
   min: number = 0;
   max: number = 100;
   step: number = 1;
@@ -190,6 +191,8 @@ export class CompatNodeSlot {
     if (this.action !== nextAction) { this.action = nextAction; }
     const nextSecret: boolean = node.secret === true;
     if (this.secret !== nextSecret) { this.secret = nextSecret; }
+    const nextIntegerInput: boolean = row.control === CompatControl.TextInput && !nextSecret && node.integerInput === true;
+    if (this.integerInput !== nextIntegerInput) { this.integerInput = nextIntegerInput; }
     if (this.min !== nextMin) { this.min = nextMin; }
     if (this.max !== nextMax) { this.max = nextMax; }
     if (this.step !== nextStep) { this.step = nextStep; }
@@ -801,7 +804,7 @@ export struct CompatNodeView {
   @Builder
   private TextInputControl() {
     TextInput({ text: this.displayText(), placeholder: this.slot.placeholder })
-      .type(this.slot.secret ? InputType.Password : InputType.Normal)
+      .type(this.slot.secret ? InputType.Password : (this.slot.integerInput ? InputType.Number : InputType.Normal))
       .showPasswordIcon(false)
       .enableAutoFill(false)
       .width('100%').height(this.visualHeight(34))

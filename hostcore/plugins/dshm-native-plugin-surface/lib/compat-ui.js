@@ -1471,6 +1471,22 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (secret) node.secret = true;
 				else if (typeof el.value === 'string') node.value = clipRaw(el.value, LIMITS.maxText);
 				else if (attrOf(el, 'value') !== null) node.value = clipRaw(attrOf(el, 'value'), LIMITS.maxText);
+				if (iconEnabled === true && kind === 'text-input' && type === 'number' && !secret &&
+					el.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+					typeof node.value === 'string' && /^\d*$/.test(node.value)) {
+					const minRaw = attrOf(el, 'min');
+					const stepRaw = attrOf(el, 'step');
+					const maxRaw = attrOf(el, 'max');
+					const minNum = minRaw !== null ? Number(minRaw) : NaN;
+					const minOk = Number.isSafeInteger(minNum) && minNum >= 0 && String(minNum) === minRaw;
+					const stepOk = stepRaw === null || stepRaw === '1';
+					let maxOk = maxRaw === null;
+					if (!maxOk) {
+						const maxNum = Number(maxRaw);
+						maxOk = Number.isSafeInteger(maxNum) && String(maxNum) === maxRaw && maxNum >= minNum;
+					}
+					if (minOk && stepOk && maxOk) node.integerInput = true;
+				}
 				const placeholder = clipText(attrOf(el, 'placeholder'));
 				if (placeholder.length > 0) node.placeholder = placeholder;
 				if (isReadOnly(el)) node.readOnly = true;

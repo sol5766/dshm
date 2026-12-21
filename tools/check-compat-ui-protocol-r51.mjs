@@ -102,7 +102,7 @@ const NODE_DTO_FIELDS = [
   'id: string;', 'parentId: string;', 'kind: string;', 'label: string;',
   'description?: string;', 'a11yLabel?: string;', 'value?: boolean | string | number;', 'radioGroup?: string;', 'options?: CompatNodeOption[];',
   'placeholder?: string;', 'state?: string[];', 'visual?: CompatVisual;', 'semantic?: string;', 'action?: string;',
-  'secret?: boolean;', 'min?: number;', 'max?: number;', 'step?: number;',
+  'secret?: boolean;', 'integerInput?: boolean;', 'min?: number;', 'max?: number;', 'step?: number;',
 ];
 
 const REQUIRED_CODES = [
@@ -1362,6 +1362,59 @@ function checkA11yLabel({ compatParseTree, compatParsePatch, compatApplyPatch, C
   }
 }
 
+// R188: optional integerInput hint is accepted/cleared only as primitive true on non-secret text-input.
+function checkIntegerInput({ compatParseTree, compatParsePatch, compatApplyPatch, CompatMirrorSurface }) {
+  const base = { v: 1, surfaceId: 'settings', seq: 1, generation: 1, status: 'ready' };
+  const treeOf = (node, seq = 1) => compatParseTree(JSON.stringify({ ...base, seq, nodes: [node] }));
+  const patchOf = (node, seq = 2) => compatParsePatch(JSON.stringify({ ...base, seq, removedIds: [], upserts: [node] }));
+  const field = { id: 'count', kind: 'text-input', label: 'Count', value: '3', min: 0, step: 1 };
+  const plain = treeOf(field);
+  assert.equal(plain.ok, true, plain.code);
+  assert.equal(plain.tree.nodes[0].integerInput, undefined);
+  const snapshot = treeOf({ ...field, integerInput: true });
+  assert.equal(snapshot.ok, true, snapshot.code);
+  assert.equal(snapshot.tree.nodes[0].integerInput, true, 'snapshot must keep primitive true');
+  assert.equal(snapshot.tree.nodes[0].value, '3', 'draft stays the original v1 string');
+  const enabled = patchOf({ ...field, integerInput: true });
+  assert.equal(enabled.ok, true, enabled.code);
+  assert.equal(enabled.patch.upserts[0].integerInput, true, 'patch must keep primitive true');
+  const enabledTree = compatApplyPatch(plain.tree, enabled.patch);
+  assert.equal(enabledTree.nodes[0].integerInput, true);
+  assert.equal(enabledTree.nodes[0].value, '3');
+  const mirror = new CompatMirrorSurface();
+  mirror.mirrorEnabled = true;
+  const show = source => { mirror.tree = source; mirror.syncTree(); return mirror.slots; };
+  const slots = show(plain.tree);
+  const slot = slots[0];
+  const revision = slot.editRevision;
+  assert.equal(show(snapshot.tree), slots, 'integerInput snapshot must keep slots');
+  assert.equal(show(enabledTree), slots, 'integerInput patch must keep slots');
+  assert.equal(show(enabledTree)[0], slot, 'integerInput patch must keep the slot');
+  for (const cleared of [{ ...field }, { ...field, integerInput: false }]) {
+    const off = patchOf(cleared, 3);
+    assert.equal(off.ok, true, off.code);
+    const offTree = compatApplyPatch(enabledTree, off.patch);
+    assert.equal(offTree.nodes[0].integerInput, undefined, 'patch without true must clear integerInput');
+    assert.equal(show(offTree), slots, 'clearing integerInput must keep slots');
+    assert.equal(show(offTree)[0], slot, 'clearing integerInput must keep the slot');
+    assert.equal(slot.editRevision, revision, 'integerInput change must not reset the draft');
+  }
+  for (const bad of [false, 1, 'true', null, {}, [], [true]]) {
+    const badTree = treeOf({ ...field, integerInput: bad });
+    const badPatch = patchOf({ ...field, integerInput: bad });
+    assert.equal(badTree.ok, true, `snapshot must ignore ${JSON.stringify(bad)}: ${badTree.code}`);
+    assert.equal(badPatch.ok, true, `patch must ignore ${JSON.stringify(bad)}: ${badPatch.code}`);
+    assert.equal(badTree.tree.nodes[0].integerInput, undefined);
+    assert.equal(badPatch.patch.upserts[0].integerInput, undefined);
+  }
+  for (const other of [{ ...field, id: 'area', kind: 'textarea' }, { ...field, id: 'note', kind: 'text' },
+    { ...field, id: 'secret', value: '', secret: true }]) {
+    const result = treeOf({ ...other, integerInput: true });
+    assert.equal(result.ok, true, result.code);
+    assert.equal(result.tree.nodes[0].integerInput, undefined, 'hint only allowed on non-secret text-input');
+  }
+}
+
 // Replay slider range/value acceptance against the host rangeFields/rangeValue rules.
 function checkSliderRange({ compatParseTree, compatParsePatch, compatApplyPatch }) {
   const node = fields => ({ id: 'volume', kind: 'slider', ...fields });
@@ -1533,6 +1586,7 @@ function main() {
   checkVisual(runtime);
   checkSelectOptions(runtime);
   checkA11yLabel(runtime);
+  checkIntegerInput(runtime);
   checkSliderRange(runtime);
   checkRadioGroup(runtime);
   const sizes = checkMirror(runtime);
