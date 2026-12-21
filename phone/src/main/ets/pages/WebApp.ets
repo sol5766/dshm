@@ -46,7 +46,7 @@ import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback, uiMaterial } from '@kit.ArkUI';
-import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
+import { Fs, HarmonyAppColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
 import { ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
@@ -5341,74 +5341,224 @@ struct WebApp {
     }
   }
 
-  @Builder
-  UiStyleSheet() {
-    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      Column({ space: 14 }) {
-        Text('界面风格')
-          .fontSize(Fs.TITLE_M)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('sys.color.font_primary'))
-        Text('两套界面共用同一 Host 连接与数据，切换不重启核心、不丢失当前会话。')
-          .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.font_secondary'))
-        Column({ space: 10 }) {
-          Column({ space: 4 }) {
-            Row() {
-              Text('鸿蒙原生')
-                .fontSize(Fs.BODY)
-                .fontWeight(600)
-                .fontColor($r('sys.color.font_primary'))
-                .layoutWeight(1)
-              Text(this.uiStyle === 'harmony' ? '✓ 当前' : '切换')
-                .fontSize(Fs.CAPTION)
-                .fontColor(this.uiStyle === 'harmony' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
-            }
-            .width('100%')
-            Text('ArkUI 原生界面，适合手机高频使用')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(12)
-          .backgroundColor($r('sys.color.background_secondary'))
-          .border({ width: 1, color: this.uiStyle === 'harmony' ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
-          .onClick(() => { this.applyUiStyle('harmony'); })
-
-          Column({ space: 4 }) {
-            Row() {
-              Text('官方 DSH 网页')
-                .fontSize(Fs.BODY)
-                .fontWeight(600)
-                .fontColor($r('sys.color.font_primary'))
-                .layoutWeight(1)
-              Text(this.uiStyle === 'dsh' ? '✓ 当前' : '切换')
-                .fontSize(Fs.CAPTION)
-                .fontColor(this.uiStyle === 'dsh' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
-            }
-            .width('100%')
-            Text('保留完整官方 Web UI，适合熟悉桌面端的操作')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(12)
-          .backgroundColor($r('sys.color.background_secondary'))
-          .border({ width: 1, color: this.uiStyle === 'dsh' ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
-          .onClick(() => { this.applyUiStyle('dsh'); })
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding(20)
-      .alignItems(HorizontalAlign.Start)
+  /**
+   * 界面风格面板的 sheet 参数：与关于面板同源——手机（窗口 <600vp）是铺满宽度的
+   * 底部半模态（不传 width，由 detents 定高），大屏才保留 360 宽的居中弹窗。
+   * 沉浸光感材质复用 aboutSheetMaterial()（THICK、不赋色），系统拖拽条关掉，
+   * 底部形态由面板自画指示条，文字深浅跟 systemAppearance（材质同侧）走。
+   */
+  private styleSheetOptions(): SheetOptions {
+    const wide: boolean = this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP;
+    const opts: SheetOptions = {
+      preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
+      height: wide ? 420 : 400,
+      showClose: false, dragBar: false,
+      systemMaterial: this.aboutSheetMaterial(),
+      onDisappear: (): void => { this.styleSheetOpen = false; }
+    };
+    if (wide) {
+      opts.width = 360;
     }
+    return opts;
   }
 
+  @Builder
+  StyleOptionCard(style: string, title: string, desc: string) {
+    Row({ space: Sp.M }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (style === 'harmony') {
+          Column({ space: 4 }) {
+            Row({ space: 4 }) {
+              Circle({ width: 6, height: 6 })
+                .fill($r('sys.color.brand'))
+              Row()
+                .width(24)
+                .height(5)
+                .borderRadius(Radius.XS)
+                .backgroundColor(this.aboutSheetDark() ? '#3A4A63' : '#CBD8EE')
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Row()
+              .width('100%')
+              .height(12)
+              .borderRadius(Radius.S)
+              .backgroundColor(this.aboutSheetDark() ? '#263A59' : '#D8E4F8')
+            Row({ space: 4 }) {
+              Row()
+                .width('56%')
+                .height(6)
+                .borderRadius(Radius.XS)
+                .backgroundColor($r('sys.color.brand'))
+              Blank()
+              Circle({ width: 10, height: 10 })
+                .fill($r('sys.color.brand'))
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .padding(Sp.S)
+          .borderRadius(Radius.M)
+          .backgroundColor(this.aboutSheetDark() ? '#18243A' : '#EEF4FF')
+        } else {
+          Column({ space: 4 }) {
+            Row({ space: 4 }) {
+              Circle({ width: 6, height: 6 })
+                .fill('#6EA2FF')
+              Row()
+                .width(22)
+                .height(5)
+                .borderRadius(Radius.XS)
+                .backgroundColor('#3A4356')
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Row()
+              .width('100%')
+              .height(12)
+              .borderRadius(Radius.S)
+              .backgroundColor('#2A3140')
+            Row({ space: 4 }) {
+              Row()
+                .width('50%')
+                .height(6)
+                .borderRadius(Radius.XS)
+                .backgroundColor('#3A4356')
+              Blank()
+              Circle({ width: 10, height: 10 })
+                .fill('#6EA2FF')
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .padding(Sp.S)
+          .borderRadius(Radius.M)
+          .backgroundColor('#1D2433')
+        }
+      }
+      .width(64)
+      .height(64)
+      .borderRadius(Radius.M)
+      .clip(true)
+
+      Column({ space: 4 }) {
+        Row({ space: 6 }) {
+          Text(title)
+            .fontSize(Fs.BODY)
+            .fontWeight(600)
+            .fontColor($r('sys.color.font_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (this.uiStyle === style) {
+            Text('当前')
+              .fontSize(Fs.CAPTION)
+              .fontWeight(600)
+              .fontColor($r('sys.color.brand'))
+              .padding({ left: Sp.S, right: Sp.S, top: 2, bottom: 2 })
+              .borderRadius(Radius.S)
+              .backgroundColor($r('sys.color.background_primary'))
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        Text(desc)
+          .fontSize(Fs.CAPTION)
+          .lineHeight(Fs.CAPTION * 1.45)
+          .fontColor($r('sys.color.font_secondary'))
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (this.uiStyle === style) {
+        SymbolGlyph($r('sys.symbol.checkmark_circle'))
+          .fontSize(20)
+          .fontColor([$r('sys.color.brand')])
+      } else {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(16)
+          .fontColor([$r('sys.color.font_tertiary')])
+      }
+    }
+    .width('100%')
+    .padding(Sp.M)
+    .borderRadius(Radius.L)
+    .backgroundColor($r('sys.color.background_secondary'))
+    .border({
+      width: this.uiStyle === style ? 1.5 : 1,
+      color: this.uiStyle === style ? $r('sys.color.brand') : $r('sys.color.comp_divider')
+    })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => { this.applyUiStyle(style); })
+  }
+
+  @Builder
+  UiStyleSheet() {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Column() {
+        if (this.aboutSheetIsBottom()) {
+          Row()
+            .width(36)
+            .height(Sp.XS)
+            .borderRadius(Radius.XS)
+            .backgroundColor($r('sys.color.font_tertiary'))
+            .margin({ top: Sp.S })
+        }
+        Row({ space: Sp.M }) {
+          Column({ space: 4 }) {
+            Text('界面风格')
+              .fontSize(Fs.TITLE_M)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.font_primary'))
+            Text('两套界面共用同一 Host 连接与数据，切换不重启核心、不丢失当前会话。')
+              .fontSize(Fs.CAPTION)
+              .lineHeight(Fs.CAPTION * 1.45)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(16)
+              .fontColor([$r('sys.color.font_secondary')])
+          }
+          .width(36)
+          .height(36)
+          .backgroundColor($r('sys.color.background_secondary'))
+          .onClick(() => { this.styleSheetOpen = false; })
+        }
+        .width('100%')
+        .margin({ top: this.aboutSheetIsBottom() ? Sp.M : 0 })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column({ space: Sp.M }) {
+            this.StyleOptionCard('harmony', '鸿蒙原生', 'ArkUI 原生界面，轻快流畅，适合日常使用')
+            this.StyleOptionCard('dsh', '官方 DSH 网页', '保留完整官方网页界面，适合桌面端习惯')
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .align(Alignment.TopStart)
+        .margin({ top: Sp.M })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: Sp.L, right: Sp.L, top: Sp.S, bottom: HarmonySpacing.PAGE })
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor(this.aboutSheetMaterial() === undefined
+        ? HarmonyAppColor.surface(this.aboutSheetDark()) : Color.Transparent)
+    }
+  }
   /** 开关落地（异步，不阻塞桥）。 */
   private applyCloudEnabled(on: boolean): void {
     SyncEngine.setEnabled(on).then((reason: string): void => {
@@ -8817,11 +8967,7 @@ struct WebApp {
         .position({ x: 0, y: 0 })
         .hitTestBehavior(HitTestMode.None)
         .id('dshm-ui-style-anchor')
-        .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), {
-          preferType: SheetType.CENTER, width: 340, height: 360, showClose: true, dragBar: true,
-          systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.styleSheetOpen = false; }
-        })
+        .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), this.styleSheetOptions())
 
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
