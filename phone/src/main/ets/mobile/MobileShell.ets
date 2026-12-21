@@ -2997,20 +2997,6 @@ export struct MobileShell {
     return '默认权限';
   }
 
-  private onHomeQuick(action: string): void {
-    if (action === 'new') {
-      this.openNewSessionSheet();
-    } else if (action === 'workspace') {
-      this.openWorkspaceSheet();
-    } else if (action === 'files') {
-      this.openFilesSheet();
-    } else if (action === 'tasks') {
-      this.switchTab(TAB_TASKS);
-    } else if (action === 'host') {
-      this.openHostPicker();
-    }
-  }
-
   private onHomeMeta(kind: string): void {
     if (kind === 'host') {
       this.openHostPicker();
@@ -3198,33 +3184,6 @@ export struct MobileShell {
   }
 
   @Builder
-  HomeAction(symbol: Resource, label: string, action: string) {
-    Column({ space: 6 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(symbol)
-          .fontSize(19)
-          .fontColor([Light.ACCENT])
-      }
-      .width(42)
-      .height(42)
-      .borderRadius(14)
-      .backgroundColor(Light.ACCENT_SOFT)
-
-      Text(label)
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(Light.TEXT)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .layoutWeight(1)
-    .padding({ top: 4, bottom: 4 })
-    .alignItems(HorizontalAlign.Center)
-    .onClick(() => {
-      this.onHomeQuick(action);
-    })
-  }
-  @Builder
   HomeMetaChip(symbol: Resource, label: string, kind: string) {
     Row({ space: 4 }) {
       SymbolGlyph(symbol)
@@ -3268,15 +3227,6 @@ export struct MobileShell {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Center)
-
-        // 四列快捷入口
-        Row() {
-          this.HomeAction($r('sys.symbol.plus_circle'), '新会话', 'new')
-          this.HomeAction($r('sys.symbol.folder'), '工作区', 'workspace')
-          this.HomeAction($r('sys.symbol.checkmark_circle'), '任务中心', 'tasks')
-          this.HomeAction($r('sys.symbol.link'), '切换主机', 'host')
-        }
-        .width('100%')
 
         // 悬浮输入卡
         Column({ space: 10 }) {
