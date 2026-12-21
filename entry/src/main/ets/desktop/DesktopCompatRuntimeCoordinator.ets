@@ -365,7 +365,8 @@ function compatWireNode(raw: Object, hasChildren: boolean): CompatWireNode | und
   }
   const rawVisual: Object | undefined = getRecord(raw, 'visual');
   if (rawVisual !== undefined) {
-    const visual: CompatVisual | undefined = compatSanitizeVisual(rawVisual, node.kind === 'button');
+    const visual: CompatVisual | undefined =
+      compatSanitizeVisual(rawVisual, node.kind === 'button', node.kind === 'text-input');
     if (visual !== undefined) { node.visual = visual; }
   }
   const state: string[] = compatWireState(raw);

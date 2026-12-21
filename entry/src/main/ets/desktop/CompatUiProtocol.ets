@@ -192,6 +192,8 @@ export interface CompatVisual {
   weight?: number;
   height?: number;
   maxWidth?: number;
+  /** 仅 text-input 可携带：WebUI 入框自身定长 CSS 的 border-box 宽度（vp，整数 32..720）。 */
+  fieldWidth?: number;
   spread?: boolean;
   stack?: boolean;
   /** 显式浅色或深色前景，未指定时沿用主题默认色。 */
@@ -225,7 +227,7 @@ function visualInteger(source: Object, key: string, min: number, max: number): n
 }
 
 /** A rejected hint never removes an otherwise valid interactive control. */
-export function compatSanitizeVisual(source: Object, allowIcon: boolean): CompatVisual | undefined {
+export function compatSanitizeVisual(source: Object, allowIcon: boolean, allowFieldWidth: boolean = false): CompatVisual | undefined {
   if (!isRecord(source)) { return undefined; }
   const visual: CompatVisual = {};
   let accepted: boolean = false;
@@ -288,6 +290,10 @@ export function compatSanitizeVisual(source: Object, allowIcon: boolean): Compat
       if (disclosureChevron !== undefined) { visual.disclosureChevron = disclosureChevron; accepted = true; }
     }
   }
+  if (allowFieldWidth) {
+    const fieldWidth: number | undefined = visualInteger(source, 'fieldWidth', 32, 720);
+    if (fieldWidth !== undefined) { visual.fieldWidth = fieldWidth; accepted = true; }
+  }
   return accepted ? visual : undefined;
 }
 
@@ -299,7 +305,8 @@ export function compatSameVisual(left: CompatVisual | undefined, right: CompatVi
     left.packSpread === right.packSpread && left.packGrow === right.packGrow &&
     left.space === right.space && left.inset === right.inset && left.rule === right.rule && left.pad === right.pad &&
     left.radius === right.radius && left.size === right.size && left.weight === right.weight &&
-    left.height === right.height && left.maxWidth === right.maxWidth && left.spread === right.spread &&
+    left.height === right.height && left.maxWidth === right.maxWidth &&
+    left.fieldWidth === right.fieldWidth && left.spread === right.spread &&
     left.titleOnly === right.titleOnly && left.lightInk === right.lightInk && left.placeholderOnly === right.placeholderOnly &&
     left.stack === right.stack && left.tone === right.tone &&
     left.icon === right.icon &&
@@ -930,7 +937,8 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   }
   const rawVisual: Object | undefined = getRecord(raw, 'visual');
   if (rawVisual !== undefined) {
-    const visual: CompatVisual | undefined = compatSanitizeVisual(rawVisual, control === CompatControl.Button);
+    const visual: CompatVisual | undefined =
+      compatSanitizeVisual(rawVisual, control === CompatControl.Button, control === CompatControl.TextInput);
     if (visual !== undefined) { node.visual = visual; }
   }
   if (semanticField.present) {

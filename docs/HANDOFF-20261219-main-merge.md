@@ -897,3 +897,11 @@
 - 证据见 dist/acceptance/20261221-r188/ 下的 remote-original.json、qa-remote-protocol.log 和 qa-integer-browser.log。
 - 三端调试构建和包结构检查通过。平板包的编译产物确认整数提示绑定为 InputType.Number。平板覆盖安装后打开 Hooks 并返回原会话，未编辑设置。实际软键盘界面采用编译产物和离线回放验收，未在真机改动插件字段。按要求跳过物理旋转和 PC 发布 Profile。
 - ArkTS 三文件零错误；全量回放 762 项，18 项失败与 R181 基线退出码一致，见 compare-r181.json。
+
+## R189 插件文本输入的定长宽度（2026-12-21）
+
+- 原生镜像从输入自身的 CSS Typed OM 读取可用像素宽度。对定长最小和最大宽度进行约束，并把 content-box 换算成外框宽度。自动、百分比、弹性拉伸及越界值沿用既有布局。原生文本输入按此宽度限制上限，最小宽度为 0，容器变窄时可收缩。
+- 逐字节未改的 ds-harness-remote 共享模型分区中，并发输入的原始外框 52 px 与 ArkTS 协调器接收的 52 vp 对应。合成 Chromium 夹具验证固定、百分比、内容盒、尺寸边界、禁用和动态撤销宽度，草稿与整数键盘提示保持。完整原版配置页保留 WebView 回退。
+- 证据见 dist/acceptance/20261221-r189/ 下的 remote-width-baseline.json、remote-original.json、qa-remote-protocol.log 和 qa-field-width.log。
+- ArkTS 三文件零错误。三端调试构建、包内单核心校验和一致。平板覆盖安装后打开 Hooks 并恢复原会话，未改设置。紧凑输入框以原包和 ArkTS 离线回放验收，真机仅做设置冒烟。按要求跳过物理旋转和 PC 发布 Profile。
+- 全量回放 762 项，18 项失败与 R181 基线退出码一致。证据见 compare-r181.json。

@@ -710,7 +710,8 @@ function validateStatic(src, problems) {
   '[INPUT]', '权威值变化或 surface 世代/槽位实例替换必须使旧草稿失效');
   check(view.includes('.width(this.slot.inlineItem() ? LayoutPolicy.wrapContent') &&
     view.includes('this.StackedField()') && !stacked.includes('maxWidth: this.fieldLimit(') &&
-    textInputCtl.includes('maxWidth: this.fieldLimit(200)') && selectCtl.includes('maxWidth: this.fieldLimit(240)') &&
+    textInputCtl.includes(".width('100%')") && textInputCtl.includes('minWidth: this.textFieldMinWidth()') &&
+    textInputCtl.includes('maxWidth: this.textFieldMaxWidth()') && selectCtl.includes('maxWidth: this.fieldLimit(240)') &&
     view.includes("this.slot.visual?.tone === 'badge'") && view.includes('.padding(this.rowPadding())'),
     '[VISUAL]', '自适应行、纵排表单、徽章或外边距绑定丢失');
   check(stacked.includes('this.slot.visual?.placeholderOnly !== true') &&
@@ -1402,7 +1403,8 @@ async function testEditRejection(src, core) {
 function testVisualHints(source, protocol) {
   const slots = source.slice(source.indexOf('export class CompatNodeSlot'), source.indexOf('@Component'));
   const rawMethods = ['inlineItem', 'visualSize', 'visualHeight', 'visualRadius', 'visualPadding', 'visualInk',
-    'buttonFontColor', 'buttonBorderColor', 'controlFill', 'rowPadding', 'fieldLimit', 'hoverControl',
+    'buttonFontColor', 'buttonBorderColor', 'controlFill', 'rowPadding', 'fieldLimit',
+    'textFieldMaxWidth', 'textFieldMinWidth', 'hoverControl',
     'emit', 'selectedLabel', 'choiceItems', 'buttonIconMedia', 'ButtonFace',
     'disclosureChevron', 'disclosureLabel', 'disclosureChevronColor',
     'ButtonContent', 'LinkContent', 'onLinkTouch', 'textSize', 'cardCorner']
@@ -1499,6 +1501,22 @@ function testVisualHints(source, protocol) {
   assert.equal(view.fieldLimit(200), 280);
   update('text-input', { stack: true, maxWidth: 150 });
   assert.equal(view.fieldLimit(200), 150);
+  update('text-input', { fieldWidth: 52 });
+  assert.equal(view.textFieldMaxWidth(), 52, 'fieldWidth caps the text-input width');
+  assert.equal(view.textFieldMinWidth(), 0, 'fieldWidth allows the text-input to shrink in narrow containers');
+  update('text-input', { fieldWidth: 150, maxWidth: 96 });
+  assert.equal(view.textFieldMaxWidth(), 96, 'smaller valid maxWidth still caps fieldWidth');
+  update('text-input', { fieldWidth: 52, maxWidth: 200 });
+  assert.equal(view.textFieldMaxWidth(), 52, 'fieldWidth caps a larger valid maxWidth');
+  update('text-input', { fieldWidth: 720 });
+  assert.equal(view.textFieldMaxWidth(), 720, 'fieldWidth 720 without maxWidth uses fieldWidth');
+  assert.equal(view.textFieldMinWidth(), 0);
+  update('text-input', { maxWidth: 200 });
+  assert.equal(view.textFieldMaxWidth(), 200, 'old wire maxWidth path unchanged');
+  assert.equal(view.textFieldMinWidth(), 120, 'old wire minWidth default unchanged');
+  update('text-input');
+  assert.equal(view.textFieldMaxWidth(), 200, 'old wire fallback maxWidth unchanged');
+  assert.equal(view.textFieldMinWidth(), 120, 'old wire fallback minWidth unchanged');
   assert.equal(slot.editRevision, revision, 'visual updates must not invalidate the active draft');
   update('link');
   view.LinkContent();
@@ -2632,6 +2650,12 @@ const SELF_TEST_ARMS = [
   ['visual-width-limit-lost', '[VISUAL]', s => {
     s.view = s.view.replace('if (hinted !== undefined) { return hinted; }', 'if (false) { return hinted; }')
       .replace('this.slot.visual?.maxWidth ?? 720', '720');
+  }],
+  ['field-width-max-lost', '[VISUAL]', s => {
+    s.view = s.view.replace('if (fixedWidth === undefined) { return this.fieldLimit(200); }', 'if (true) { return this.fieldLimit(200); }');
+  }],
+  ['field-width-min-lost', '[VISUAL]', s => {
+    s.view = s.view.replace('if (this.slot.visual?.fieldWidth !== undefined) { return 0; }', '');
   }],
   ['visual-inline-label-lost', '[VISUAL]', s => {
     s.view = s.view.replace('kind === CompatControl.Text || kind === CompatControl.Heading', 'kind === CompatControl.Heading');

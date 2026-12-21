@@ -271,7 +271,7 @@ export function judge(data) {
     if (!nodeDto.includes(field)) fails.push(`[DTO] CompatNode 缺字段：${field}`);
   }
   const visualDto = sliceBetween(protocol, 'export interface CompatVisual {', '\n}');
-  for (const field of ['icon?: string;', 'disclosureOpen?: boolean;', 'disclosureChevron?: boolean;']) {
+  for (const field of ['icon?: string;', 'disclosureOpen?: boolean;', 'disclosureChevron?: boolean;', 'fieldWidth?: number;']) {
     if (!visualDto.includes(field)) {
       fails.push(`[DTO] CompatVisual 缺字段：${field}`);
     }
@@ -649,8 +649,8 @@ function selfTest() {
     ['protocol', 'if (allowIcon) {', 'if (true) {', /must reject icon/],
     ['protocol', 'COMPAT_VISUAL_ICONS.indexOf(icon) >= 0', 'true', /wire visual/],
     ['protocol', 'left.icon === right.icon &&', 'true &&', /changed visual/],
-    ['coordinator', "compatSanitizeVisual(rawVisual, node.kind === 'button')",
-      'compatSanitizeVisual(rawVisual, true)', /must reject icon/],
+    ['coordinator', "compatSanitizeVisual(rawVisual, node.kind === 'button', node.kind === 'text-input')",
+      "compatSanitizeVisual(rawVisual, true, node.kind === 'text-input')", /must reject icon/],
     ['protocol', "if (disclosureOpen !== undefined) { visual.disclosureOpen = disclosureOpen; accepted = true; }",
       'if (disclosureOpen !== undefined) { accepted = true; }', /wire visual/],
     ['protocol', 'if (visual.disclosureOpen !== undefined && visual.icon === undefined) {',
@@ -1415,6 +1415,82 @@ function checkIntegerInput({ compatParseTree, compatParsePatch, compatApplyPatch
   }
 }
 
+// R189: optional fieldWidth (integer 32..720 vp) only on text-input; visual-only updates keep slots.
+function checkFieldWidth({ compatParseTree, compatParsePatch, compatApplyPatch, compatWireNode, compatSameVisual, CompatMirrorSurface }, view) {
+  const base = { v: 1, surfaceId: 'settings', seq: 1, generation: 1, status: 'ready' };
+  const field = { id: 'model', kind: 'text-input', label: 'Model', value: 'v1', visual: { fieldWidth: 52, maxWidth: 200 } };
+  const treeOf = (node, seq = 1) => compatParseTree(JSON.stringify({ ...base, seq, nodes: [node] }));
+  const patchOf = (node, seq = 2) => compatParsePatch(JSON.stringify({ ...base, seq, removedIds: [], upserts: [node] }));
+  const plain = value => JSON.parse(JSON.stringify(value));
+  for (const width of [32, 52, 720]) {
+    const node = { ...field, visual: { fieldWidth: width, maxWidth: 200 } };
+    const tree = treeOf(node);
+    assert.equal(tree.ok, true, tree.code);
+    assert.deepEqual(plain(tree.tree.nodes[0].visual), { fieldWidth: width, maxWidth: 200 }, 'snapshot fieldWidth');
+    const update = patchOf(node);
+    assert.equal(update.ok, true, update.code);
+    assert.deepEqual(plain(update.patch.upserts[0].visual), { fieldWidth: width, maxWidth: 200 }, 'patch fieldWidth');
+    assert.equal(compatWireNode(node, false).visual.fieldWidth, width, 'wire text-input fieldWidth');
+    assert.equal(compatApplyPatch(tree.tree, update.patch).nodes[0].visual.fieldWidth, width, 'merged fieldWidth');
+  }
+  assert.equal(compatSameVisual({ fieldWidth: 32 }, { fieldWidth: 32 }), true, 'equal fieldWidth');
+  assert.equal(compatSameVisual({ fieldWidth: 32 }, { fieldWidth: 52 }), false, 'changed fieldWidth');
+  assert.equal(compatSameVisual({ fieldWidth: 32 }, {}), false, 'added fieldWidth');
+  for (const bad of [31, 721, 52.5, '52', true, null, {}, []]) {
+    const node = { ...field, visual: { fieldWidth: bad, maxWidth: 200 } };
+    const tree = treeOf(node);
+    const update = patchOf(node);
+    assert.equal(tree.ok, true, `snapshot must ignore ${JSON.stringify(bad)}: ${tree.code}`);
+    assert.equal(update.ok, true, `patch must ignore ${JSON.stringify(bad)}: ${update.code}`);
+    assert.deepEqual(plain(tree.tree.nodes[0].visual), { maxWidth: 200 }, 'invalid snapshot fieldWidth');
+    assert.deepEqual(plain(update.patch.upserts[0].visual), { maxWidth: 200 }, 'invalid patch fieldWidth');
+    assert.equal(compatWireNode(node, false).visual.fieldWidth, undefined, 'invalid wire fieldWidth');
+  }
+  const otherKinds = [{ ...field, id: 'area', kind: 'textarea' }, { ...field, id: 'note', kind: 'text' },
+    { ...field, id: 'btn', kind: 'button' }];
+  for (const other of otherKinds) {
+    const node = { ...other, visual: { fieldWidth: 52 } };
+    const result = treeOf(node);
+    assert.equal(result.ok, true, result.code);
+    assert.equal(result.tree.nodes[0].visual, undefined, 'fieldWidth only allowed on text-input');
+    assert.equal(compatWireNode(node, false).visual, undefined, 'non-text-input wire ignores fieldWidth');
+  }
+  const leading = { id: 'lead', kind: 'text', label: 'Lead' };
+  const trailing = { id: 'tail', kind: 'text', label: 'Tail' };
+  const parse = (node, seq = 1) => compatParseTree(JSON.stringify({ ...base, seq, nodes: [leading, node, trailing] }));
+  const patchTree = (tree, node) => {
+    const update = compatParsePatch(JSON.stringify({ ...base, seq: tree.seq + 1, upserts: [node], removedIds: [] }));
+    assert.equal(update.ok, true, update.code);
+    return compatApplyPatch(tree, update.patch);
+  };
+  const mirror = new CompatMirrorSurface();
+  mirror.mirrorEnabled = true;
+  const show = source => { mirror.tree = source; mirror.syncTree(); return mirror.slots; };
+  const snapshot = parse(field);
+  assert.equal(snapshot.ok, true, snapshot.code);
+  const slots = show(snapshot.tree);
+  assert.deepEqual(Array.from(slots, slot => slot.id), ['lead', 'model', 'tail']);
+  const slot = slots[1];
+  const revision = slot.editRevision;
+  const updated = patchTree(snapshot.tree, { ...field, visual: { fieldWidth: 720, maxWidth: 200 } });
+  assert.equal(show(updated), slots, 'fieldWidth update must keep slots');
+  assert.deepEqual(Array.from(slots, item => item.id), ['lead', 'model', 'tail'], 'fieldWidth update must not reorder');
+  assert.equal(slots[1], slot, 'fieldWidth update must keep slot');
+  assert.equal(slot.visual.fieldWidth, 720);
+  assert.equal(slot.editRevision, revision, 'fieldWidth update must not reset draft');
+  const removed = patchTree(updated, { ...field, visual: { maxWidth: 200 } });
+  assert.equal(show(removed), slots, 'fieldWidth removal must keep slots');
+  assert.equal(slots[1], slot, 'fieldWidth removal must keep slot');
+  assert.equal(slot.visual.fieldWidth, undefined);
+  assert.equal(slot.editRevision, revision, 'fieldWidth removal must not reset draft');
+  const oldWire = treeOf({ ...field, visual: { maxWidth: 200 } });
+  assert.deepEqual(plain(oldWire.tree.nodes[0].visual), { maxWidth: 200 }, 'old wire keeps maxWidth unchanged');
+  const control = sliceBetween(view, 'private TextInputControl() {', '\n  @Builder\n  private TextareaControl()');
+  assert.ok(control.includes(".width('100%')"), 'text-input must keep width 100% to shrink in narrow containers');
+  assert.ok(control.includes('.constraintSize({ minWidth: this.textFieldMinWidth(), maxWidth: this.textFieldMaxWidth() })'),
+    'text-input must wire fieldWidth minWidth/maxWidth constraints');
+}
+
 // Replay slider range/value acceptance against the host rangeFields/rangeValue rules.
 function checkSliderRange({ compatParseTree, compatParsePatch, compatApplyPatch }) {
   const node = fields => ({ id: 'volume', kind: 'slider', ...fields });
@@ -1587,6 +1663,7 @@ function main() {
   checkSelectOptions(runtime);
   checkA11yLabel(runtime);
   checkIntegerInput(runtime);
+  checkFieldWidth(runtime, load().view);
   checkSliderRange(runtime);
   checkRadioGroup(runtime);
   const sizes = checkMirror(runtime);

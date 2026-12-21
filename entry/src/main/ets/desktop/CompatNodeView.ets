@@ -430,6 +430,17 @@ export struct CompatNodeView {
     return this.slot.visual?.stack === true ? 720 : fallback;
   }
 
+  private textFieldMaxWidth(): number {
+    const fixedWidth: number | undefined = this.slot.visual?.fieldWidth;
+    if (fixedWidth === undefined) { return this.fieldLimit(200); }
+    return Math.min(fixedWidth, this.slot.visual?.maxWidth ?? fixedWidth);
+  }
+
+  private textFieldMinWidth(): number {
+    if (this.slot.visual?.fieldWidth !== undefined) { return 0; }
+    return this.slot.visual?.stack === true ? 0 : Math.min(120, this.slot.visual?.maxWidth ?? 120);
+  }
+
   /** SettingsForm 输入边框：校验错误优先，其次可编辑获焦（提交未失焦仍保持），普通态 hairline l4。 */
   private fieldBorderColor(): ResourceColor {
     if (this.slot.invalid) {
@@ -816,7 +827,7 @@ export struct CompatNodeView {
         $r('app.color.desktop_plugin_neutral_fill') : $r('app.color.desktop_surface_layer3'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.fieldBorderColor() })
       .borderRadius(this.visualRadius(Radius.M))
-      .constraintSize({ minWidth: this.slot.visual?.stack === true ? 0 : Math.min(120, this.slot.visual?.maxWidth ?? 120), maxWidth: this.fieldLimit(200) })
+      .constraintSize({ minWidth: this.textFieldMinWidth(), maxWidth: this.textFieldMaxWidth() })
       .padding({ left: this.slot.visual?.pad ?? Sp.M, right: this.slot.visual?.pad ?? Sp.M, top: 0, bottom: 0 })
       .enabled(this.slot.isEditable())
       .focusBox(desktopFocusBox()).focusOnTouch(true)

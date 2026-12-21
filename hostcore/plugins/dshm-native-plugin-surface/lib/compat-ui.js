@@ -817,6 +817,53 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return Math.max(20, Math.min(64, Math.round(height)));
 	}
 
+	const FIELD_WIDTH_MIN = 32;
+	const FIELD_WIDTH_MAX = 720;
+
+	function computedCssPx(raw) {
+		if (typeof raw !== 'string') return 0;
+		const match = /^(\d+(?:\.\d+)?|\.\d+)px$/.exec(raw.trim().toLowerCase());
+		return match ? parseFloat(match[1]) : 0;
+	}
+
+	function explicitFieldWidth(el, css) {
+		if (el === null || el === undefined || el.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+			typeof el.computedStyleMap !== 'function') return 0;
+		if (Number(css.flexGrow) > 0) return 0;
+		let styleMap = null;
+		try { styleMap = el.computedStyleMap(); } catch (error) { return 0; }
+		if (styleMap === null || styleMap === undefined || typeof styleMap.get !== 'function') return 0;
+		const read = prop => {
+			try { return styleMap.get(prop); } catch (error) { return null; }
+		};
+		const width = read('width');
+		if (width === null || width === undefined || width.unit !== 'px' ||
+			typeof width.value !== 'number' || !Number.isFinite(width.value)) return 0;
+		let min = 0;
+		const minRaw = read('min-width');
+		if (minRaw !== null && minRaw !== undefined) {
+			if (typeof minRaw.value === 'string' && minRaw.value.trim().toLowerCase() === 'auto') min = 0;
+			else if (minRaw.unit === 'px' && typeof minRaw.value === 'number' && Number.isFinite(minRaw.value)) min = minRaw.value;
+			else return 0;
+		}
+		let max = Infinity;
+		const maxRaw = read('max-width');
+		if (maxRaw !== null && maxRaw !== undefined) {
+			if (typeof maxRaw.value === 'string' && maxRaw.value.trim().toLowerCase() === 'none') max = Infinity;
+			else if (maxRaw.unit === 'px' && typeof maxRaw.value === 'number' && Number.isFinite(maxRaw.value)) max = maxRaw.value;
+			else return 0;
+		}
+		let extra = 0;
+		if (css.boxSizing === 'content-box') {
+			extra = computedCssPx(css.paddingLeft) + computedCssPx(css.paddingRight)
+				+ computedCssPx(css.borderLeftWidth) + computedCssPx(css.borderRightWidth);
+		} else if (css.boxSizing !== 'border-box') return 0;
+		const boxWidth = Math.max(min, Math.min(max, width.value)) + extra;
+		if (!Number.isFinite(boxWidth)) return 0;
+		const rounded = Math.round(boxWidth);
+		return rounded >= FIELD_WIDTH_MIN && rounded <= FIELD_WIDTH_MAX ? rounded : 0;
+	}
+
 	function visualLeaf(node, css, el) {
 		const size = visualPx(css.fontSize, 22);
 		if (size < 10) return;
@@ -835,6 +882,10 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				const explicit = explicitControlHeight(el, css);
 				visual.height = explicit > 0 ? explicit : Math.max(20, Math.min(64, line + visualPx(css.paddingTop) + visualPx(css.paddingBottom)
 					+ visualPx(css.borderTopWidth) + visualPx(css.borderBottomWidth)));
+			}
+			if (kind === 'text-input' && tagOf(el) === 'input') {
+				const fieldWidth = explicitFieldWidth(el, css);
+				if (fieldWidth > 0) visual.fieldWidth = fieldWidth;
 			}
 			visual.radius = visualPx(css.borderTopLeftRadius, 24);
 			visual.pad = visualPx(css.paddingLeft, 24);
@@ -2539,6 +2590,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				records.every(record => record.type === 'attributes' &&
 					NATIVE_ICON_OBSERVED_ATTRIBUTES.includes(record.attributeName) &&
 					!state.observedSprite?.contains(record.target) &&
+					tagOf(record.target) !== 'input' &&
 					(tagOf(record.target) !== 'svg' || tagOf(record.target.parentElement) !== 'button'))) return;
 			state.dirty = true;
 			scheduleFlush();
