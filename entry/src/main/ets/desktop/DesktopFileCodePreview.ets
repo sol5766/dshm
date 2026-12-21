@@ -1,10 +1,12 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { resourceManager } from '@kit.LocalizationKit';
+import { LengthMetrics } from '@kit.ArkUI';
 import { copyText } from 'platform';
 import lazy { createDesktopMarkdownCodeHighlighter } from './DesktopMarkdownCodeClient';
 import type { DesktopMarkdownCodeHighlighter, DesktopMarkdownCodeToken } from './DesktopMarkdownCodeEngine';
 import { DesktopFileCodeMatch, desktopFileCodeFind, desktopFileCodeSource } from './DesktopFileCodePreviewModel';
+import { DesktopFileCodeRegexOutcome, DesktopFileCodeRegexSearch } from './DesktopFileCodeRegexSearch';
 import { desktopFocusBox } from './DesktopFocus';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { Fs, HarmonyColor, Radius } from 'appstate';
@@ -13,6 +15,7 @@ const CODE_SIZE: number = 13;
 const CODE_LINE: number = 20;
 const FIND_PANEL_WIDTH: number = 400;
 const FIND_FOCUS_RETRY_MS: number = 35;
+const FIND_REGEX_DEBOUNCE_MS: number = 150;
 let desktopFileCodePreviewSerial: number = 0;
 
 interface DesktopFileCodeRow {
@@ -110,6 +113,8 @@ export struct DesktopFileCodePreview {
   @State private findQuery: string = '';
   @State private findMatchCase: boolean = false;
   @State private findWholeWord: boolean = false;
+  @State private findRegexp: boolean = false;
+  @State private findRegexState: string = 'idle';
   @State private findIndex: number = 0;
   @State private findCount: number = 0;
   @State private findTruncated: boolean = false;
@@ -140,10 +145,10 @@ export struct DesktopFileCodePreview {
   private findComposing: boolean = false;
   private findMatches: DesktopFileCodeMatch[] = [];
   private findRowRanges: Map<number, DesktopFileCodeMatch[]> = new Map<number, DesktopFileCodeMatch[]>();
-  private appliedFindRow: number = -1;
-  private appliedFindStart: number = -1;
-  private appliedFindEnd: number = -1;
   private findRevision: number = 0;
+  private findSearchSerial: number = 0;
+  private findInputTimer: number = -1;
+  private readonly regexSearch: DesktopFileCodeRegexSearch = new DesktopFileCodeRegexSearch();
   private findScrollTimer: number = -1;
   private findOwnerKey: string = '';
   private lastFocusKey: string = '';
@@ -160,6 +165,8 @@ export struct DesktopFileCodePreview {
     this.mounted = false;
     this.generation++;
     this.findRevision++;
+    this.invalidateFindSearch();
+    this.findRegexState = 'idle';
     clearTimeout(this.findScrollTimer);
     this.findScrollTimer = -1;
     this.highlighter?.reset();
@@ -220,6 +227,8 @@ export struct DesktopFileCodePreview {
 
   private resetFindForOwner(): void {
     this.findRevision++;
+    this.invalidateFindSearch();
+    this.findRegexState = 'idle';
     clearTimeout(this.findScrollTimer);
     this.findScrollTimer = -1;
     this.findOpen = false;
@@ -231,9 +240,6 @@ export struct DesktopFileCodePreview {
     this.findCount = 0;
     this.findIndex = 0;
     this.findRowRanges.clear();
-    this.appliedFindRow = -1;
-    this.appliedFindStart = -1;
-    this.appliedFindEnd = -1;
   }
 
   private refresh(): void {
@@ -244,13 +250,22 @@ export struct DesktopFileCodePreview {
     clearTimeout(this.copyTimer);
     this.copied = false;
     this.copyFailed = false;
-    if (!this.shown && this.findOpen) { this.closeFind(false); }
-    if (!this.shown) { this.copyHovered = false; this.findButtonHovered = false; return; }
+    if (!this.shown) {
+      if (this.findOpen) { this.closeFind(false); }
+      this.invalidateFindSearch();
+      this.findRegexState = 'idle';
+      this.copyHovered = false;
+      this.findButtonHovered = false;
+      return;
+    }
     const code = desktopFileCodeSource(this.source);
     const dark = this.isDark();
     if (this.highlightSettled && this.lastOwnerKey === this.ownerKey && this.lastSource === code &&
       this.lastFirstLine === this.firstLine && this.lastLanguage === this.language &&
       this.lastCodeFamily === this.codeFamily && this.darkCode === dark) {
+      if (this.findOpen && this.findRegexp && this.findRegexState === 'searching') {
+        this.recomputeFind(false, false);
+      }
       return;
     }
     this.highlightSettled = false;
@@ -275,9 +290,6 @@ export struct DesktopFileCodePreview {
     } else {
       this.data.reset(rows);
       this.findRowRanges.clear();
-      this.appliedFindRow = -1;
-      this.appliedFindStart = -1;
-      this.appliedFindEnd = -1;
     }
     this.lastSource = code;
     this.lastFirstLine = this.firstLine;
@@ -314,6 +326,7 @@ export struct DesktopFileCodePreview {
   private findToggleId(): string { return this.focusBase + '-find-toggle'; }
   private findCaseId(): string { return this.focusBase + '-find-case'; }
   private findWordId(): string { return this.focusBase + '-find-word'; }
+  private findRegexpId(): string { return this.focusBase + '-find-regexp'; }
   private findPrevId(): string { return this.focusBase + '-find-prev'; }
   private findNextId(): string { return this.focusBase + '-find-next'; }
   private findCloseId(): string { return this.focusBase + '-find-close'; }
@@ -370,6 +383,8 @@ export struct DesktopFileCodePreview {
     if (!this.findOpen) { return; }
     const owner = this.ownerKey;
     const revision = ++this.findRevision;
+    this.invalidateFindSearch();
+    this.findRegexState = 'idle';
     clearTimeout(this.findScrollTimer);
     this.findScrollTimer = -1;
     this.findOpen = false;
@@ -388,7 +403,24 @@ export struct DesktopFileCodePreview {
   private changeFindQuery(value: string, preview?: PreviewText): void {
     this.findComposing = (preview?.value.length ?? 0) > 0;
     this.findQuery = value;
-    if (this.findComposing || !this.findOpen) { return; }
+    if (!this.findOpen) { return; }
+    if (this.findComposing) {
+      if (this.findRegexp) {
+        this.invalidateFindSearch();
+        this.findRegexState = 'idle';
+        this.findMatches = [];
+        this.findTruncated = false;
+        this.findCount = 0;
+        this.findIndex = 0;
+        this.applyFindHighlights();
+      }
+      return;
+    }
+    this.recomputeFind(false, true, this.findRegexp);
+  }
+
+  private toggleFindRegexp(): void {
+    this.findRegexp = !this.findRegexp;
     this.recomputeFind(false, true);
   }
 
@@ -453,7 +485,7 @@ export struct DesktopFileCodePreview {
     let next = (this.findIndex + delta) % count;
     if (next < 0) { next += count; }
     this.findIndex = next;
-    this.applyFindHighlights(true);
+    this.applyFindHighlights();
     this.revealActiveMatch();
   }
 
@@ -473,23 +505,69 @@ export struct DesktopFileCodePreview {
   }
 
   private matchIndexIn(matches: DesktopFileCodeMatch[], target: DesktopFileCodeMatch): number {
+    const targetEndRow = target.endRow ?? target.row;
     for (let index = 0; index < matches.length; index++) {
       const match = matches[index];
-      if (match.row === target.row && match.start === target.start && match.end === target.end) {
+      const endRow = match.endRow ?? match.row;
+      if (match.row === target.row && match.start === target.start && match.end === target.end &&
+        endRow === targetEndRow) {
         return index;
       }
     }
     return -1;
   }
 
-  private recomputeFind(preserveActive: boolean, revealActive: boolean): void {
-    if (!this.mounted || !this.shown) { return; }
-    let previous: DesktopFileCodeMatch | undefined = undefined;
-    if (preserveActive && this.findIndex >= 0 && this.findIndex < this.findMatches.length) {
-      previous = this.findMatches[this.findIndex];
+  private invalidateFindSearch(): number {
+    this.findSearchSerial++;
+    clearTimeout(this.findInputTimer);
+    this.findInputTimer = -1;
+    this.regexSearch.cancel();
+    return this.findSearchSerial;
+  }
+
+  private isCurrentRegexSearch(serial: number, owner: string, generation: number, query: string,
+    matchCase: boolean, wholeWord: boolean): boolean {
+    return this.mounted && this.shown && this.findOpen && this.findRegexp &&
+      this.findSearchSerial === serial && this.ownerKey === owner && this.generation === generation &&
+      this.findQuery === query && this.findMatchCase === matchCase && this.findWholeWord === wholeWord;
+  }
+
+  private scheduleRegexFind(query: string, previous: DesktopFileCodeMatch | undefined, revealActive: boolean,
+    debounce: boolean): void {
+    const serial = this.invalidateFindSearch();
+    this.findMatches = [];
+    this.findTruncated = false;
+    this.findCount = 0;
+    this.findIndex = 0;
+    this.findRegexState = 'searching';
+    this.applyFindHighlights();
+    const owner = this.ownerKey;
+    const generation = this.generation;
+    const source = this.source;
+    const matchCase = this.findMatchCase;
+    const wholeWord = this.findWholeWord;
+    const run = (): void => {
+      this.findInputTimer = -1;
+      if (!this.isCurrentRegexSearch(serial, owner, generation, query, matchCase, wholeWord)) { return; }
+      this.regexSearch.run(source, query, matchCase, wholeWord,
+        (outcome: DesktopFileCodeRegexOutcome): void => {
+          this.finishRegexFind(outcome, serial, owner, generation, query, matchCase, wholeWord,
+            previous, revealActive);
+        });
+    };
+    if (debounce) {
+      this.findInputTimer = setTimeout((): void => { run(); }, FIND_REGEX_DEBOUNCE_MS);
+    } else {
+      run();
     }
-    const query = this.findQuery;
-    if (!this.findOpen || query.length === 0) {
+  }
+
+  private finishRegexFind(outcome: DesktopFileCodeRegexOutcome, serial: number, owner: string,
+    generation: number, query: string, matchCase: boolean, wholeWord: boolean,
+    previous: DesktopFileCodeMatch | undefined, revealActive: boolean): void {
+    if (!this.isCurrentRegexSearch(serial, owner, generation, query, matchCase, wholeWord)) { return; }
+    this.findRegexState = outcome.status;
+    if (outcome.status !== 'ok') {
       this.findMatches = [];
       this.findTruncated = false;
       this.findCount = 0;
@@ -497,6 +575,48 @@ export struct DesktopFileCodePreview {
       this.applyFindHighlights();
       return;
     }
+    this.findMatches = outcome.matches;
+    this.findTruncated = outcome.truncated;
+    this.findCount = outcome.matches.length;
+    if (this.findCount === 0) {
+      this.findIndex = 0;
+      this.applyFindHighlights();
+      return;
+    }
+    let nextIndex = 0;
+    if (previous !== undefined) {
+      const found = this.matchIndexIn(outcome.matches, previous);
+      if (found >= 0) { nextIndex = found; }
+    }
+    if (nextIndex < 0 || nextIndex >= this.findCount) { nextIndex = 0; }
+    this.findIndex = nextIndex;
+    this.applyFindHighlights();
+    if (revealActive) { this.revealActiveMatch(); }
+  }
+
+  private recomputeFind(preserveActive: boolean, revealActive: boolean, debounce: boolean = false): void {
+    if (!this.mounted || !this.shown) { return; }
+    let previous: DesktopFileCodeMatch | undefined = undefined;
+    if (preserveActive && this.findIndex >= 0 && this.findIndex < this.findMatches.length) {
+      previous = this.findMatches[this.findIndex];
+    }
+    const query = this.findQuery;
+    if (!this.findOpen || query.length === 0) {
+      this.invalidateFindSearch();
+      this.findRegexState = 'idle';
+      this.findMatches = [];
+      this.findTruncated = false;
+      this.findCount = 0;
+      this.findIndex = 0;
+      this.applyFindHighlights();
+      return;
+    }
+    if (this.findRegexp) {
+      this.scheduleRegexFind(query, previous, revealActive, debounce);
+      return;
+    }
+    this.invalidateFindSearch();
+    this.findRegexState = 'idle';
     const result = desktopFileCodeFind(this.source, query,
       this.findMatchCase, this.findWholeWord);
     this.findMatches = result.matches;
@@ -528,51 +648,100 @@ export struct DesktopFileCodePreview {
     return true;
   }
 
-  private applyFindHighlights(keepRanges: boolean = false): void {
+  private rowLength(row: number): number {
     const rowCount = this.data.totalCount();
-    const nextRows: Map<number, DesktopFileCodeMatch[]> = keepRanges ? this.findRowRanges :
-      new Map<number, DesktopFileCodeMatch[]>();
-    const affected = new Set<number>();
-    if (!keepRanges) {
-      this.findRowRanges.forEach((_ranges: DesktopFileCodeMatch[], index: number): void => { affected.add(index); });
-      for (const match of this.findMatches) {
-        if (match.row < 0 || match.row >= rowCount) { continue; }
-        const ranges = nextRows.get(match.row);
-        if (ranges === undefined) { nextRows.set(match.row, [match]); }
-        else { ranges.push(match); }
-        affected.add(match.row);
+    if (row < 0 || row >= rowCount) { return 0; }
+    return this.data.getData(row).text.length;
+  }
+
+  private displayPart(row: number, start: number, end: number, lineLength: number): DesktopFileCodeMatch {
+    let left = Math.max(0, Math.min(start, lineLength));
+    let right = Math.max(left, Math.min(end, lineLength));
+    if (right <= left) {
+      if (lineLength <= 0) {
+        left = 0;
+        right = 1;
+      } else if (left >= lineLength) {
+        left = lineLength - 1;
+        right = lineLength;
+      } else {
+        right = left + 1;
       }
     }
-    let activeRow = -1;
-    let activeStart = -1;
-    let activeEnd = -1;
-    if (this.findOpen && this.findIndex >= 0 && this.findIndex < this.findMatches.length) {
-      const active = this.findMatches[this.findIndex];
-      activeRow = active.row;
-      activeStart = active.start;
-      activeEnd = active.end;
+    const part: DesktopFileCodeMatch = { row: row, start: left, end: right };
+    return part;
+  }
+
+  /** 跨行结果按行拆成高亮子段；零宽结果展开为一个字符/占位符，保证可导航且可见。 */
+  private displayParts(match: DesktopFileCodeMatch, rowCount: number): DesktopFileCodeMatch[] {
+    const parts: DesktopFileCodeMatch[] = [];
+    const endRow = match.endRow ?? match.row;
+    if (endRow <= match.row) {
+      if (match.row < 0 || match.row >= rowCount) { return parts; }
+      const lineLength = this.rowLength(match.row);
+      parts.push(this.displayPart(match.row, match.start, match.end, lineLength));
+      return parts;
     }
-    if (activeRow >= 0) { affected.add(activeRow); }
-    if (this.appliedFindRow >= 0 && this.appliedFindRow < rowCount) { affected.add(this.appliedFindRow); }
+    const lastRow = Math.min(endRow, rowCount - 1);
+    for (let row = Math.max(0, match.row); row <= lastRow; row++) {
+      const lineLength = this.rowLength(row);
+      let start = 0;
+      let end = lineLength;
+      if (row === match.row) { start = match.start; }
+      if (row === endRow) { end = match.end; }
+      parts.push(this.displayPart(row, start, end, lineLength));
+    }
+    return parts;
+  }
+
+  private applyFindHighlights(): void {
+    const rowCount = this.data.totalCount();
+    const nextRows: Map<number, DesktopFileCodeMatch[]> = new Map<number, DesktopFileCodeMatch[]>();
+    for (const match of this.findMatches) {
+      const parts = this.displayParts(match, rowCount);
+      for (const part of parts) {
+        if (part.row < 0 || part.row >= rowCount) { continue; }
+        const ranges = nextRows.get(part.row);
+        if (ranges === undefined) { nextRows.set(part.row, [part]); }
+        else { ranges.push(part); }
+      }
+    }
+    const activeByRow: Map<number, DesktopFileCodeMatch> = new Map<number, DesktopFileCodeMatch>();
+    if (this.findOpen && this.findIndex >= 0 && this.findIndex < this.findMatches.length) {
+      const activeParts = this.displayParts(this.findMatches[this.findIndex], rowCount);
+      for (const part of activeParts) {
+        if (part.row >= 0 && part.row < rowCount) { activeByRow.set(part.row, part); }
+      }
+    }
+    const affected = new Set<number>();
+    this.findRowRanges.forEach((_ranges: DesktopFileCodeMatch[], index: number): void => { affected.add(index); });
+    nextRows.forEach((_ranges: DesktopFileCodeMatch[], index: number): void => { affected.add(index); });
+    activeByRow.forEach((_part: DesktopFileCodeMatch, index: number): void => { affected.add(index); });
     affected.forEach((index: number): void => {
+      if (index < 0 || index >= rowCount) { return; }
       const oldRanges: DesktopFileCodeMatch[] = this.findRowRanges.get(index) ?? [];
       const newRanges: DesktopFileCodeMatch[] = nextRows.get(index) ?? [];
-      const oldStart = index === this.appliedFindRow ? this.appliedFindStart : -1;
-      const oldEnd = index === this.appliedFindRow ? this.appliedFindEnd : -1;
-      const newStart = index === activeRow ? activeStart : -1;
-      const newEnd = index === activeRow ? activeEnd : -1;
-      if (!this.sameRanges(oldRanges, newRanges) || oldStart !== newStart || oldEnd !== newEnd) {
+      const row = this.data.getData(index);
+      const active = activeByRow.get(index);
+      const newStart = active === undefined ? -1 : active.start;
+      const newEnd = active === undefined ? -1 : active.end;
+      if (!this.sameRanges(oldRanges, newRanges) || row.findActiveStart !== newStart ||
+        row.findActiveEnd !== newEnd) {
         this.data.setFind(index, newRanges, newStart, newEnd);
       }
     });
     this.findRowRanges = nextRows;
-    this.appliedFindRow = activeRow;
-    this.appliedFindStart = activeStart;
-    this.appliedFindEnd = activeEnd;
   }
 
   private findStatus(): ResourceStr {
     if (this.findQuery.length === 0) { return ''; }
+    if (this.findRegexp) {
+      if (this.findRegexState === 'searching') { return $r('app.string.desktop_source_find_searching'); }
+      if (this.findRegexState === 'invalid') { return $r('app.string.desktop_source_find_invalid_regexp'); }
+      if (this.findRegexState === 'timeout') { return $r('app.string.desktop_source_find_timeout'); }
+      if (this.findRegexState === 'unavailable') { return $r('app.string.desktop_source_find_unavailable'); }
+      if (this.findRegexState !== 'ok') { return ''; }
+    }
     if (this.findCount === 0) { return $r('app.string.desktop_source_find_no_matches'); }
     return $r('app.string.desktop_source_find_count', this.findIndex + 1, this.findCount);
   }
@@ -808,12 +977,27 @@ export struct DesktopFileCodePreview {
             if (!this.findComposing) { this.stepFind(1); }
           })
       }.width('100%')
-      Row({ space: 4 }) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+        space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Text($r('app.string.desktop_source_find_regexp'))
+            .fontSize(Fs.MICRO)
+            .fontColor(this.findRegexp ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+        }.key('desktopFileCodeFindRegexp').id(this.findRegexpId()).height(24).flexShrink(0)
+          .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .accessibilityText($r('app.string.desktop_source_find_regexp'))
+          .accessibilitySelected(this.findRegexp)
+          .backgroundColor(this.findRegexp ? $r('app.color.workspace_selection') :
+            (this.findHover === 'regexp' ? $r('app.color.desktop_surface_hover') : Color.Transparent))
+          .onClick((): void => { this.toggleFindRegexp(); })
+          .onHover((hovered: boolean): void => { this.findHover = hovered ? 'regexp' : ''; })
+          .hoverEffect(HoverEffect.None)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Text($r('app.string.desktop_source_find_match_case'))
             .fontSize(Fs.MICRO)
             .fontColor(this.findMatchCase ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-        }.key('desktopFileCodeFindCase').id(this.findCaseId()).height(24)
+        }.key('desktopFileCodeFindCase').id(this.findCaseId()).height(24).flexShrink(0)
           .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find_match_case'))
@@ -827,7 +1011,7 @@ export struct DesktopFileCodePreview {
           Text($r('app.string.desktop_source_find_whole_word'))
             .fontSize(Fs.MICRO)
             .fontColor(this.findWholeWord ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-        }.key('desktopFileCodeFindWord').id(this.findWordId()).height(24)
+        }.key('desktopFileCodeFindWord').id(this.findWordId()).height(24).flexShrink(0)
           .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find_whole_word'))
@@ -841,7 +1025,7 @@ export struct DesktopFileCodePreview {
           Image($r('app.media.dsh_queue_chevron_up_outline'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
             .colorFilter(this.findHover === 'prev' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-        }.key('desktopFileCodeFindPrevious').id(this.findPrevId()).width(24).height(24).padding(0)
+        }.key('desktopFileCodeFindPrevious').id(this.findPrevId()).width(24).height(24).flexShrink(0).padding(0)
           .borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find_previous'))
           .backgroundColor(this.findHover === 'prev' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -852,7 +1036,7 @@ export struct DesktopFileCodePreview {
           Image($r('app.media.dsh_queue_chevron_down_outline'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
             .colorFilter(this.findHover === 'next' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-        }.key('desktopFileCodeFindNext').id(this.findNextId()).width(24).height(24).padding(0)
+        }.key('desktopFileCodeFindNext').id(this.findNextId()).width(24).height(24).flexShrink(0).padding(0)
           .borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find_next'))
           .backgroundColor(this.findHover === 'next' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -863,14 +1047,14 @@ export struct DesktopFileCodePreview {
           Image($r('app.media.dsh_dock_close'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
             .colorFilter(this.findHover === 'close' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-        }.key('desktopFileCodeFindClose').id(this.findCloseId()).width(24).height(24).padding(0)
+        }.key('desktopFileCodeFindClose').id(this.findCloseId()).width(24).height(24).flexShrink(0).padding(0)
           .borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find_close'))
           .backgroundColor(this.findHover === 'close' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onClick((): void => { this.closeFind(true); })
           .onHover((hovered: boolean): void => { this.findHover = hovered ? 'close' : ''; })
           .hoverEffect(HoverEffect.None)
-      }.width('100%').alignItems(VerticalAlign.Center)
+      }.width('100%')
       if (this.findQuery.length > 0 || this.findTruncated || this.hasMore) {
         Row({ space: 8 }) {
           if (this.findQuery.length > 0) {

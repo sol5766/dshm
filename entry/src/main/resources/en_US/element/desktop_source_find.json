@@ -9,6 +9,11 @@
     { "name": "desktop_source_find_count", "value": "%1$d / %2$d" },
     { "name": "desktop_source_find_no_matches", "value": "No matches" },
     { "name": "desktop_source_find_partial", "value": "Searches loaded content only" },
-    { "name": "desktop_source_find_limited", "value": "Match limit reached" }
+    { "name": "desktop_source_find_limited", "value": "Match limit reached" },
+    { "name": "desktop_source_find_regexp", "value": "Regular expression" },
+    { "name": "desktop_source_find_invalid_regexp", "value": "Invalid regular expression" },
+    { "name": "desktop_source_find_timeout", "value": "Regular expression search timed out" },
+    { "name": "desktop_source_find_unavailable", "value": "Regular expression search is unavailable" },
+    { "name": "desktop_source_find_searching", "value": "Searching" }
   ]
 }

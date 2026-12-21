@@ -813,3 +813,10 @@
 - tablet QA 用随核心打包的只读 `package.json` 验证：查找输入自动获焦；输入 `dsh` 命中 1/7，Enter 到 2/7，Shift+Enter 回 1/7；Esc 关闭并回焦；Ctrl+F 重新打开后保留原查询，鼠标上下匹配通过。验收后已切回原工作区会话并收起合成分组。
 - ArkTS 3 文件零错误；文件预览与两个焦点门禁主跑/自检、hover、tablet/default Debug 通过，phone 同既有核心。无发送，不旋转，不做 PC Profile。
 - 正则与多处同时选中仍未实现，未做全屏像素对比。证据：`dist/acceptance/20261221-r177/` 的 `qa-find-proof.json`、`qa-pointer-find.json`。
+
+## R178 代码预览正则查找与 Worker 隔离（2026-12-21）
+
+- 正则查找只处理已加载源码，支持跨行、逐行锚点、零宽与整词。线程启动与计算分别限时，切换文件、关闭查找或晚到的回执不会更新当前预览。
+- ArkTS 4 文件零错误，Worker 生命周期回归 5 组通过，预览门禁及 32 个变异通过。tablet 与 2in1 调试构建、设备类型和 HSP 核心产物校验通过。
+- 平板 QA 用包内只读文件输入 `0`，正则模式显示 `1 / 3`。窄右坞选项支持换行，正则钮实测宽度从 16 px 恢复到 127 px。语法错误、取消和超时采用离线夹具验证。
+- 选中所有命中项及其多选区复制仍待补齐。未发送消息，按要求跳过物理旋转和 PC 发布 Profile。本机证据见 `dist/acceptance/20261221-r178/` 的 `qa-regex-proof.json`、`qa-wrap-proof.json`、`regex-worker-proof.log` 与 `qa-restored.json`。

@@ -4,7 +4,8 @@
     "sourceOption": {
       "workers": [
         "./src/main/ets/workers/DesktopMarkdownCodeWorker.js",
-        "./src/main/ets/workers/DesktopDirectWorkspaceWorker.ets"
+        "./src/main/ets/workers/DesktopDirectWorkspaceWorker.ets",
+        "./src/main/ets/workers/DesktopFileCodeRegexWorker.ets"
       ]
     },
     "resOptions": {

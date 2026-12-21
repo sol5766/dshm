@@ -9,6 +9,11 @@
     { "name": "desktop_source_find_count", "value": "%1$d / %2$d" },
     { "name": "desktop_source_find_no_matches", "value": "无匹配" },
     { "name": "desktop_source_find_partial", "value": "仅在已加载内容中查找" },
-    { "name": "desktop_source_find_limited", "value": "匹配数已达上限" }
+    { "name": "desktop_source_find_limited", "value": "匹配数已达上限" },
+    { "name": "desktop_source_find_regexp", "value": "正则表达式" },
+    { "name": "desktop_source_find_invalid_regexp", "value": "无效的正则表达式" },
+    { "name": "desktop_source_find_timeout", "value": "正则查找超时" },
+    { "name": "desktop_source_find_unavailable", "value": "正则查找暂不可用" },
+    { "name": "desktop_source_find_searching", "value": "正在查找" }
   ]
 }

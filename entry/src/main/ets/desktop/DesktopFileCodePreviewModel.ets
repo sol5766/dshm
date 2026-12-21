@@ -78,6 +78,7 @@ export interface DesktopFileCodeMatch {
   row: number;
   start: number;
   end: number;
+  endRow?: number;
 }
 
 export interface DesktopFileCodeFindResult {
@@ -122,5 +123,112 @@ export function desktopFileCodeFind(source: string, query: string, matchCase: bo
     }
   }
   const result: DesktopFileCodeFindResult = { matches: matches, truncated: false };
+  return result;
+}
+
+const CODE_FIND_WORD: RegExp = new RegExp('[' + CODE_FIND_IDENTIFIER + ']', 'u');
+
+export interface DesktopFileCodeRegexResult extends DesktopFileCodeFindResult {
+  invalid: boolean;
+}
+
+function codeFindLineStarts(code: string): number[] {
+  const starts: number[] = [0];
+  let from: number = 0;
+  while (from < code.length) {
+    const next: number = code.indexOf('\n', from);
+    if (next < 0) { break; }
+    starts.push(next + 1);
+    from = next + 1;
+  }
+  return starts;
+}
+
+function codeFindRowAt(starts: number[], offset: number): number {
+  let low: number = 0;
+  let high: number = starts.length - 1;
+  while (low < high) {
+    const mid: number = Math.floor((low + high + 1) / 2);
+    if (starts[mid] <= offset) { low = mid; }
+    else { high = mid - 1; }
+  }
+  return low;
+}
+
+function codeFindAdvance(code: string, index: number): number {
+  if (index >= code.length) { return code.length + 1; }
+  const first: number = code.charCodeAt(index);
+  if (first >= 0xD800 && first <= 0xDBFF && index + 1 < code.length) {
+    const second: number = code.charCodeAt(index + 1);
+    if (second >= 0xDC00 && second <= 0xDFFF) { return index + 2; }
+  }
+  return index + 1;
+}
+
+function codeFindIdentifierAt(code: string, offset: number): boolean {
+  const point = code.codePointAt(offset);
+  return point !== undefined && CODE_FIND_WORD.test(String.fromCodePoint(point));
+}
+
+function codeFindIdentifierBefore(code: string, offset: number): boolean {
+  const previous = code.charCodeAt(offset - 1);
+  const width = previous >= 0xDC00 && previous <= 0xDFFF ? 2 : 1;
+  return codeFindIdentifierAt(code, offset - width);
+}
+
+export function desktopFileCodeRegexFind(source: string, query: string, matchCase: boolean,
+  wholeWord: boolean): DesktopFileCodeRegexResult {
+  const matches: DesktopFileCodeMatch[] = [];
+  if (!query) {
+    const emptyQuery: DesktopFileCodeRegexResult = { matches: matches, truncated: false, invalid: false };
+    return emptyQuery;
+  }
+  let pattern: RegExp;
+  try {
+    pattern = new RegExp(query, matchCase ? 'gmu' : 'gimu');
+  } catch (_) {
+    const invalidResult: DesktopFileCodeRegexResult = { matches: matches, truncated: false, invalid: true };
+    return invalidResult;
+  }
+  const code: string = desktopFileCodeSource(source.replace(/\r\n/g, '\n'));
+  if (!code) {
+    const emptySource: DesktopFileCodeRegexResult = { matches: matches, truncated: false, invalid: false };
+    return emptySource;
+  }
+  const starts: number[] = codeFindLineStarts(code);
+  let match: RegExpExecArray | null = pattern.exec(code);
+  while (match !== null) {
+    const start: number = match.index;
+    const end: number = start + match[0].length;
+    if (end === start) { pattern.lastIndex = codeFindAdvance(code, start); }
+    if (wholeWord && (codeFindIdentifierBefore(code, start) || codeFindIdentifierAt(code, end))) {
+      match = pattern.exec(code);
+      continue;
+    }
+    if (matches.length >= CODE_FIND_LIMIT) {
+      const limitResult: DesktopFileCodeRegexResult = { matches: matches, truncated: true, invalid: false };
+      return limitResult;
+    }
+    const row: number = codeFindRowAt(starts, start);
+    const endRow: number = codeFindRowAt(starts, end);
+    if (endRow === row) {
+      const sameLine: DesktopFileCodeMatch = {
+        row: row,
+        start: start - starts[row],
+        end: end - starts[row]
+      };
+      matches.push(sameLine);
+    } else {
+      const multiLine: DesktopFileCodeMatch = {
+        row: row,
+        start: start - starts[row],
+        endRow: endRow,
+        end: end - starts[endRow]
+      };
+      matches.push(multiLine);
+    }
+    match = pattern.exec(code);
+  }
+  const result: DesktopFileCodeRegexResult = { matches: matches, truncated: false, invalid: false };
   return result;
 }
