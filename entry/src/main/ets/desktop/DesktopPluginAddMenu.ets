@@ -15,6 +15,23 @@ enum DesktopPluginCreatorState {
   MISSING
 }
 
+/**
+ * 原版菜单外沿安全边距（vp）：`Menu.module.css` `.scrollable{max-height:calc(100vh - 12px -
+ * max(12px, var(--dsh-frame-overlay-top,12px)))}`，overlay-top 缺省 12 ⇒ 上下共留 24vp。
+ */
+const ADD_MENU_VIEWPORT_INSET: number = 24;
+/** 外框内边距：原版 `.list{padding:4px}`，上下共 8vp。 */
+const ADD_MENU_PADDING_HEIGHT: number = 8;
+/** 两条原生固定行高度：原版 `.addMenuItem{min-height:72px}`，两行共 144vp。 */
+const ADD_MENU_FIXED_ROWS_HEIGHT: number = 144;
+/** 限高下限：至少容纳一条 72vp 贡献行 + 上下内框。 */
+const ADD_MENU_MIN_HEIGHT: number = 80;
+/**
+ * 未测到工作台高度时的回退上限（vp）。原版 CSS 以视口高度为基准、不给固定数值；
+ * 这里沿用工作台根 `workbenchHeight` 的状态默认值 640，已测量路径仍按原版 24vp 内扣。
+ */
+const ADD_MENU_MAX_HEIGHT_FALLBACK: number = 640;
+
 @Component
 export struct DesktopPluginAddMenu {
   host?: DesktopHostActions;
@@ -29,6 +46,8 @@ export struct DesktopPluginAddMenu {
   @Prop contributionsEnabled: boolean = true;
   /** 工作台根区宽度（vp），用于弹层宽度自适应；0 或无效值沿用 320。 */
   @Prop viewportWidth: number = 0;
+  /** 工作台根区高度（vp），用于弹层限高；0 或无效值沿用 ADD_MENU_MAX_HEIGHT_FALLBACK。 */
+  @Prop viewportHeight: number = 0;
   @Prop @Watch('availabilityChanged') canAdd: boolean = false;
   onInstall: () => void = (): void => {};
   onCreate: () => void = (): void => {};
@@ -43,6 +62,8 @@ export struct DesktopPluginAddMenu {
   private revision: number = 0;
   private focusTimer: number = -1;
   private keyboard: boolean = false;
+  /** 贡献项内部滚动容器：长列表在限高内滚动，焦点移入 / 移出时由容器保持可见。 */
+  private addMenuScroller: Scroller = new Scroller();
   /** 与自动化任务「新建」同款的沉浸材质（按压挤压形变 + 点光源）；split 两段各自挂一份、视觉一致。 */
   private addMaterial?: SystemUiMaterial = undefined;
   private moreMaterial?: SystemUiMaterial = undefined;
@@ -76,6 +97,26 @@ export struct DesktopPluginAddMenu {
         this.revision !== revision) { return; }
       this.focusTimer = -1;
       try { this.getUIContext().getFocusController().requestFocus('desktopPluginAddInstall'); } catch (_) {}
+    }, 0);
+    this.focusTimer = timerId;
+  }
+
+  /** R196-P0.1：第三方贡献明确关闭外层菜单：关闭弹层并把焦点还给触发器。 */
+  private dismissFromContribution(): void {
+    if (!this.open) { return; }
+    this.close();
+    const revision: number = this.revision;
+    this.refocusTrigger(revision);
+  }
+
+  /** 关闭后延迟把焦点还给触发器；过期轮次 / 已重新打开不得覆盖新轮。 */
+  private refocusTrigger(revision: number): void {
+    if (this.focusTimer !== -1) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
+    let timerId = -1;
+    timerId = setTimeout((): void => {
+      if (this.focusTimer !== timerId || this.open || this.revision !== revision) { return; }
+      this.focusTimer = -1;
+      try { this.getUIContext().getFocusController().requestFocus('desktopPluginAddMore'); } catch (_) {}
     }, 0);
     this.focusTimer = timerId;
   }
@@ -165,6 +206,20 @@ export struct DesktopPluginAddMenu {
     return Math.max(1, Math.min(320, this.viewportWidth - 48));
   }
 
+  /** 弹层限高：按工作台实测高度扣原版 24vp 内边距；未测量回退保守上限。 */
+  private popupMaxHeight(): number {
+    if (!Number.isFinite(this.viewportHeight) || this.viewportHeight <= 0) {
+      return ADD_MENU_MAX_HEIGHT_FALLBACK;
+    }
+    return Math.max(ADD_MENU_MIN_HEIGHT, Math.floor(this.viewportHeight - ADD_MENU_VIEWPORT_INSET));
+  }
+
+  /** 贡献滚动区上限：弹层限高减去两条固定原生行与外框内边距。 */
+  private contributionMaxHeight(): number {
+    return Math.max(ADD_MENU_MIN_HEIGHT,
+      this.popupMaxHeight() - ADD_MENU_FIXED_ROWS_HEIGHT - ADD_MENU_PADDING_HEIGHT);
+  }
+
   @Builder
   private Popup() {
     Column() {
@@ -175,18 +230,25 @@ export struct DesktopPluginAddMenu {
       // `plugins.add.actions`：stock「添加插件」菜单里 stock 自有项之后的贡献项，按原版行高
       // （72）与菜单顺序内嵌；没有贡献 / 菜单未打开时不占位，原生两项仍是唯一可见入口。
       // `optional`：没有内容时不留间距，超时后连探测面一起收起，不在菜单尾部留 1vp。
-      Column() {
-        DesktopPluginManagerSlot({
-          slot: DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS,
-          target: 'add',
-          launchUrl: this.surfaceUrl,
-          pluginEpoch: this.catalogEpoch,
-          compact: true,
-          slotEnabled: this.contributionsEnabled,
-          optional: true
-        })
-      }.width('100%')
+      // R196-P0.2：长列表在限高内部滚动，两条固定原生行不随滚动移出；焦点移入 / 移出滚动区时
+      // 由滚动容器保持可见，Esc 仍由外层 KeyEvent 关闭。
+      Scroll(this.addMenuScroller) {
+        Column() {
+          DesktopPluginManagerSlot({
+            slot: DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS,
+            target: 'add',
+            launchUrl: this.surfaceUrl,
+            pluginEpoch: this.catalogEpoch,
+            compact: true,
+            slotEnabled: this.contributionsEnabled,
+            optional: true,
+            onManagerSlotClose: (): void => { this.dismissFromContribution(); }
+          })
+        }.width('100%')
+      }.width('100%').constraintSize({ maxHeight: this.contributionMaxHeight() })
+        .scrollBar(BarState.Auto).fadingEdge(true)
     }.key('desktopPluginAddPopup').width(this.popupWidth()).padding(4)
+      .constraintSize({ maxHeight: this.popupMaxHeight() })
       .onAppear((): void => {
         this.scheduleMenuFocus();
       })

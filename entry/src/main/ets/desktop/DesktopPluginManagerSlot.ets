@@ -281,6 +281,11 @@ export struct DesktopPluginManagerSlot {
   onContributionMask: (mask: number) => void = (_mask: number): void => {};
   /** 详情分区探针快照同拍带回的配置行（仅 bundle 详情分区、非探针面不回调）。 */
   onConfigRows: (rows: string) => void = (_rows: string): void => {};
+  /**
+   * R196-P0.1：添加菜单明确关闭（快照 `closeRequested`）时回调宿主；只在当前 epoch 挂载内生效。
+   * 宿主据此关闭外层弹层并把焦点还给触发器。
+   */
+  onManagerSlotClose: () => void = (): void => {};
   /** 原生兜底：页面不可隔离 / 超时 / 宿主缺地址时渲染。 */
   @BuilderParam fallbackContent: () => void = this.noFallback;
   @State private slotHeight: number = 0;
@@ -602,6 +607,10 @@ export struct DesktopPluginManagerSlot {
           if (!this.target.startsWith('bundle:')) { return; }
           if (rows.length === 0 || rows.length > 8192) { return; }
           if (this.onConfigRows) { this.onConfigRows(rows); }
+        },
+        onManagerSlotClose: (): void => {
+          if (!this.slotCallbackCurrent(epoch)) { return; }
+          this.onManagerSlotClose();
         },
         onClose: (): void => {
           if (!this.slotCallbackCurrent(epoch)) { return; }

@@ -553,6 +553,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-plugin-manager-slot.mjs --self-test
 
+      - name: 门禁 · check-plugin-add-menu-r196（plugins.add.actions 关闭请求回焦 + 限高内部滚动：静态契约 / 真实 client.js 回放）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-add-menu-r196.mjs
+
+      - name: 自检 · check-plugin-add-menu-r196（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-add-menu-r196.mjs --self-test
+
       - name: 门禁 · native-plugin-assistant-actions --self-test（原版 TurnTailNodeView 分支：轮次尾部与消息动作同卡 + V1/V2→V3 迁移 + fail-loud）
         if: ${{ !cancelled() }}
         run: node tools/lib/native-plugin-assistant-actions.mjs --self-test

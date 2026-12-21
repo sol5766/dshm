@@ -393,6 +393,8 @@ export struct DesktopPluginsPane {
   /** Host 同源页地址：`plugins.*` 槽位的原版贡献面挂在这份页面上（空 = 宿主未就绪）。 */
   @Prop surfaceUrl: string = '';
   @Prop viewportWidth: number = 0;
+  /** 工作台根区高度（vp），透传给添加菜单做限高；0 或无效值由 AddMenu 回退。 */
+  @Prop viewportHeight: number = 0;
   @ObjectLink installer: DesktopPluginInstall;
   @ObjectLink maintenance: DesktopPluginMaintenance;
   @Prop @Watch('catalogLocaleChanged') localePreference: string = 'system';
@@ -6927,6 +6929,7 @@ export struct DesktopPluginsPane {
       } else if (this.canManageCatalog() && this.tab === 'bundles') {
         DesktopPluginAddMenu({ host: this.host, surfaceUrl: this.surfaceUrl,
           viewportWidth: this.viewportWidth,
+          viewportHeight: this.viewportHeight,
           catalogEpoch: this.slotPluginEpoch,
           contributionsEnabled: this.hasThirdPartyBundles(),
           canAdd: !this.catalogBusy || this.catalogLoaded,

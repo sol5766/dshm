@@ -17788,6 +17788,7 @@ struct DesktopWorkspace {
                   DesktopPluginsPane({
                     host: this.data.actions, surfaceUrl: this.hostUrl,
                     viewportWidth: this.workbenchWidth,
+                    viewportHeight: this.workbenchHeight,
                     installer: this.data.pluginInstall, maintenance: this.data.pluginMaintenance,
                     connectorAccounts: this.data.connectorAccounts, localePreference: this.data.accountLanguagePreference(),
                     requestedBundle: this.pluginName, requestedLocation: this.pluginLocation, requestedTitle: this.pluginTitle,

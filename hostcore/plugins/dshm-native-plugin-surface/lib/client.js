@@ -15830,6 +15830,12 @@ function locatePluginManagerSlot(state) {
 		let menu = null;
 		try { menu = document.querySelector('[role="menu"]'); } catch (error) { menu = null; }
 		if (menu === null) {
+			// R196-P0.1：这一轮已经见过真菜单，随后菜单 DOM 消失 ⇒ 贡献/菜单明确关闭。
+			// latch 之后重复扫描保持 dismissed（幂等），不再点触发器把旧菜单救回来；
+			// 首帧（未见过菜单）仍按 pending 打开。
+			if (state.dismissed === true || state.menuSeenOpen === true) {
+				return { dismissed: true };
+			}
 			const now = Date.now();
 			if (now - state.menuClickedAt > 1000) {
 				state.menuClickedAt = now;
@@ -15838,14 +15844,15 @@ function locatePluginManagerSlot(state) {
 			}
 			return { pending: true };
 		}
+		const stockItems = Array.from(menu.children).filter((node) => node.getAttribute('role') === 'menuitem');
+		if (stockItems.length > 0) { state.menuSeenOpen = true; }
 		const outlet = pluginManagerSlotOutlet(menu, 'plugins.add.actions');
 		const outletItems = pluginManagerSlotOutletItems(outlet, true);
 		if (outletItems.length > 0) return { elements: outletItems };
 		// 过滤后确实空态：不得回退到 items.slice(1) 复活原版 Creator 项；
 		// 没有已知贡献 metadata（出口缺失 / 空包装）时保留原 fallback。
 		if (outlet !== null && pluginManagerSlotOutletItems(outlet).length > 0) return { elements: [] };
-		const items = Array.from(menu.children).filter((node) => node.getAttribute('role') === 'menuitem');
-		return items.length <= 1 ? { elements: [] } : { elements: items.slice(1) };
+		return stockItems.length <= 1 ? { elements: [] } : { elements: stockItems.slice(1) };
 	}
 	if (slot === 'plugins.bundle.activation') {
 		const bundle = target.startsWith('bundle:') ? target.slice(7) : '';
@@ -15872,7 +15879,11 @@ function scanPluginManagerSlot(state) {
 	} else {
 		let located = null;
 		try { located = locatePluginManagerSlot(state); } catch (cause) { located = { error: 'plugin-manager-slot-scan-failed' }; }
-		if (located.error !== undefined) {
+		if (located.dismissed === true) {
+			// R196-P0.1：添加菜单明确关闭。只 latch 一次，不带高度 / 错误；后续幂等保持。
+			state.dismissed = true;
+			error = '';
+		} else if (located.error !== undefined) {
 			error = located.error;
 		} else if (located.pending === true) {
 			error = 'plugin-manager-slot-pending';
@@ -15922,7 +15933,9 @@ function pluginManagerSlotSnapshot(state) {
 		ready: state.ready === true,
 		sections: [],
 		selected: '',
-		closeRequested: false,
+		// R196-P0.1：只有 `plugins.add.actions` 这一轮 latch 了关闭请求才报 true；
+		// 其它槽位 / 首帧 / 空槽 / 失败 / 重绘一律 false。
+		closeRequested: state.slot === 'plugins.add.actions' && state.dismissed === true,
 		contentHeight: state.height,
 		error: state.error
 	};
@@ -15949,6 +15962,11 @@ function applyPluginManagerSlotMode(ctx) {
 		probe: request !== null && request.probe === true,
 		clicked: new Set(),
 		menuClickedAt: 0,
+		// R196-P0.1：添加菜单这一轮是否已经见过真菜单（带 menuitem）。见过之后菜单 DOM
+		// 消失才判为贡献/菜单明确关闭；首帧、空槽、重绘、失败都不置关闭。
+		menuSeenOpen: false,
+		// 关闭请求是否已 latch：同一挂载轮只上报一次，重开（重新挂载）后新请求可再次生效。
+		dismissed: false,
 		// R25-5：缓存 / 失效状态。仅结构、目标、几何或视口变化时重算标记与几何。
 		dirty: true,
 		cached: false,

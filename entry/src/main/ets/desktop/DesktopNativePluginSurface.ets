@@ -111,6 +111,8 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG: string = 'plugin-config';
  *     由原生退到调用方给的原生兜底（不伪造"没有贡献"）。
  */
 export const DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT: string = 'plugin-manager-slot';
+/** R196-P0.1：添加菜单槽位 id（与 DesktopPluginManagerSlot 常量同值，避免循环引用）。 */
+const MANAGER_SLOT_ADD_ACTIONS: string = 'plugins.add.actions';
 /**
  * 会话视图：当前会话的原版会话视图页，与 `main-panel` 共用同一套原生外壳
  * （标题 / 分区选择器 / 原生返回 / 失败与重试），正文按页面 `snapshot()` 的
@@ -2588,6 +2590,11 @@ export struct DesktopNativePluginSurface {
   /** 页面明确报出的不可隔离原因（只在该形态下回调）。 */
   onManagerSlotFailure: (reason: string) => void = (_reason: string): void => {};
   /**
+   * R196-P0.1：`plugins.add.actions` 贡献 / 外层菜单明确关闭（快照 `closeRequested`）时回调；
+   * 同一挂载轮只消费一次。宿主据此关闭外层弹层并把焦点还给触发器。
+   */
+  onManagerSlotClose: () => void = (): void => {};
+  /**
    * 插件清单变化代号（宿主在 `onPluginManagerChanged` 时自增）。
    *
    * 原版页面的模块与槽位注册在文档加载时就固定了：插件被停用 / 启用 / 升级后，已挂载的
@@ -2683,6 +2690,8 @@ export struct DesktopNativePluginSurface {
   private managerSlotLastError: string = '';
   /** R26-2：最近一次回传的探针贡献掩码（只在变化时回调宿主；0 = 当前无有效掩码）。 */
   private managerSlotMaskLast: number = 0;
+  /** R196-P0.1：外层菜单关闭请求是否已消费（同一挂载轮只回调一次，旧 epoch 重复请求不重放）。 */
+  private managerSlotCloseFired: boolean = false;
   private managerConfigRowsLast: string = '';
   /** 最近确认配置行清单的 bundle 目标；`''` 未确认与 `'[]'` 已确认空列表分开，只清同目标旧入口。 */
   private managerConfigRowsTarget: string = '';
@@ -5876,6 +5885,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotHeight = 0;
     this.managerSlotLastError = '';
     this.managerSlotMaskLast = 0;
+    this.managerSlotCloseFired = false;
     this.managerConfigRowsLast = '';
     this.managerConfigRowsTarget = '';
     this.onManagerSlotHeight(0);
@@ -5897,6 +5907,13 @@ export struct DesktopNativePluginSurface {
    * 不是失败态）；pending / detail-missing 仍是加载中软态，不回调失败，继续等页面结论。
    */
   private applyManagerSlotSnapshot(snapshot: DesktopNativePluginSnapshot): void {
+    // R196-P0.1：只认 `plugins.add.actions` 这一轮的明确关闭请求；同一挂载轮消费一次，
+    // 旧 epoch / 重复 closeRequested / 空槽 / 失败都不再重放。
+    if (snapshot.closeRequested && this.managerSlot === MANAGER_SLOT_ADD_ACTIONS &&
+      !this.managerSlotCloseFired) {
+      this.managerSlotCloseFired = true;
+      this.onManagerSlotClose();
+    }
     const incomingManagerConfigRows: string | undefined = snapshot.managerConfigRows;
     if (this.managerSlotProbe && this.managerSlotTarget.startsWith('bundle:')) {
       const configRowsTarget: string = this.managerSlotTarget;
