@@ -6420,6 +6420,45 @@ function patchRemoteFrameSrc() {
   log('[pack-core]   remote frame patch：已允许回环 iframe 工作区');
 }
 
+/**
+ * 原生「添加插件」菜单 Creator 贡献项（R194）：官方 compiled `dsh-client-ui-renderer/lib/client.js`
+ * 的列表项锚点读取 `item.entry.module` / `item.id`（来自 `entry.options.id`），但 DOM 上只发布
+ * `data-plugin` + `data-slot-item`。这里只新增只读 `data-slot-entry-id`：仅当 `slotKey` 精确为
+ * `plugins.add.actions` 且 `item.id` 精确为 `create-plugin` 时输出 `item.id`，其它槽位/条目一律
+ * `void 0`（不暴露其它 metadata）。不改原 JSX 的 `data-plugin`、key、children 与生命周期；
+ * 锚点必须唯一命中，缺失/重复/冲突即 die，重复 pack 按标记与精确注入片段跳过。
+ */
+function patchRendererSlotEntryId() {
+  const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-client-ui-renderer', 'lib', 'client.js');
+  if (!existsSync(target)) die(`renderer slot-entry-id 补丁：找不到 ${target}`);
+  let text = readFileSync(target, 'utf8');
+  const MARK = 'DSHM_RENDERER_SLOT_ENTRY_ID';
+  const anchor = '"data-plugin":item.entry.module??``,"data-slot-item":``,style:ANCHOR_STYLE,children:guarded(item.entry)}';
+  const insertion = '/* ' + MARK + ' */"data-slot-entry-id":slotKey===`plugins.add.actions`&&item.id===`create-plugin`?item.id:void 0,';
+  const patched = '"data-plugin":item.entry.module??``,"data-slot-item":``,' + insertion
+    + 'style:ANCHOR_STYLE,children:guarded(item.entry)}';
+  const count = (needle) => text.split(needle).length - 1;
+  const anchorHits = count(anchor);
+  const patchedHits = count(patched);
+  const markerHits = count(MARK);
+  const keyHits = count('"data-slot-entry-id"');
+  if (anchorHits === 0 && patchedHits === 1 && markerHits === 1 && keyHits === 1) {
+    log('[pack-core]   renderer slot-entry-id 补丁已存在（跳过）');
+    return;
+  }
+  if (anchorHits !== 1) {
+    die('renderer slot-entry-id 补丁：锚点缺失或不唯一'
+      + `（hits=${anchorHits}，期望 1）—— 上游 dsh-client-ui-renderer/lib/client.js 列表项结构变化，拒绝静默跳过`);
+  }
+  if (patchedHits !== 0 || markerHits !== 0 || keyHits !== 0) {
+    die('renderer slot-entry-id 补丁：检测到冲突标记/属性'
+      + `（patched=${patchedHits} / marker=${markerHits} / key=${keyHits}），拒绝重复注入`);
+  }
+  text = text.replace(anchor, () => patched);
+  writeFileSync(target, text, 'utf8');
+  log('[pack-core]   renderer slot-entry-id 补丁：plugins.add.actions 的 create-plugin 已暴露只读 data-slot-entry-id');
+}
+
 // ── 主流程 ──────────────────────────────────────────────────────────────
 log(`[pack-core] 配方 ${RECIPE_PATH}`);
 log(`[pack-core] 核心 ${recipe.coreVersion} @ ${recipe.platform.os}/${recipe.platform.cpu}`);
@@ -6791,6 +6830,9 @@ patchWebCancellation(STAGE);
 /* 命令弹层过滤只读能力（R157）：必须在 zip/自签名之前落到最终物化的 commands client.js；
    不碰 manifest inject 顺序与依赖图。 */
 patchPopupSelectFilterProjection();
+/* 原生添加插件菜单 Creator 项精确 id（R194）：只给 renderer 列表锚点新增只读 data-slot-entry-id，
+   slotKey/item.id 精确命中 plugins.add.actions + create-plugin 才输出，必须在 selfSign/pack 之前落盘。 */
+patchRendererSlotEntryId();
 /*
  * 【报告 3 ③】构建期自签名**必须放在最后、pack() 之前**。
  * 踩过的坑：最初放在 replaceKoffiJs() 之后，结果签名被后续的

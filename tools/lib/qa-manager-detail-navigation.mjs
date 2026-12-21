@@ -379,6 +379,77 @@ function checkRowIdentity() {
   assert.equal(fallback['data-dshm-plugin-row-id'], 'foo', 'row identity: 管理槽回退仍用 rowId');
 }
 
+function checkAddActionsCreator(runtime, sandbox) {
+  const OWNER = '@deepseek-ai/dsh-client-ui-agent-preset';
+  const entry = (mark, attrs = {}, text = mark) => {
+    const content = mk('span', { 'data-real': mark });
+    content.textContent = text;
+    return mk('div', { 'data-slot-item': '', ...attrs }, [content]);
+  };
+  const locateAdd = (children) => {
+    const page = makePage();
+    sandbox.document = page.doc;
+    const menu = mk('div', { role: 'menu' }, children);
+    menu.parentElement = page.body;
+    page.body.children.push(menu);
+    const result = runtime.locate({ slot: 'plugins.add.actions', target: 'add', probe: false, clicked: new Set(), menuClickedAt: 0 });
+    assert.equal(result.error, undefined, '添加菜单定位不应报错');
+    assert.notEqual(result.pending, true, '添加菜单定位不应停在 pending');
+    return resultElements(result);
+  };
+  const outlet = (children) => mk('div', { 'data-slot': 'plugins.add.actions' }, children);
+  const stock = (mark, text) => {
+    const content = mk('span', { 'data-real': mark });
+    content.textContent = text;
+    return mk('li', { role: 'menuitem' }, [content]);
+  };
+  // 精确直接 wrapper（owner + id）去重，第三方贡献保留。
+  const filtered = locateAdd([outlet([
+    entry('creator', { 'data-plugin': OWNER, 'data-slot-entry-id': 'create-plugin' }, 'Create plugin'),
+    entry('third-party', { 'data-plugin': 'third-party-qa', 'data-slot-entry-id': 'other-action' }, 'QA action'),
+  ])]);
+  assert.equal(hasMark(filtered, 'creator'), false, '真实 owner+id 直接 wrapper 必须被略过');
+  assert.equal(hasMark(filtered, 'third-party'), true, '其它贡献项不得被连带删除');
+  // 同 id 第三方、同 owner 别的条目、缺元数据（中英文标题均不参与判定）都保留。
+  const kept = locateAdd([outlet([
+    entry('other-owner', { 'data-plugin': 'third-party-qa', 'data-slot-entry-id': 'create-plugin' }, 'Create plugin'),
+    entry('same-owner-other', { 'data-plugin': OWNER, 'data-slot-entry-id': 'another-entry' }, '创建插件'),
+    entry('missing-id', { 'data-plugin': OWNER }, 'Create plugin'),
+    entry('missing-owner', { 'data-slot-entry-id': 'create-plugin' }, '创建插件'),
+  ])]);
+  for (const mark of ['other-owner', 'same-owner-other', 'missing-id', 'missing-owner']) {
+    assert.equal(hasMark(kept, mark), true, `不得误删 ${mark}（只按 owner + id 精确匹配，不看标题）`);
+  }
+  // 不可信深层节点不算直接 wrapper，即便带齐 owner + id 也保留。
+  const deep = locateAdd([outlet([
+    mk('div', {}, [entry('deep', { 'data-plugin': OWNER, 'data-slot-entry-id': 'create-plugin' }, 'Create plugin')]),
+  ])]);
+  assert.equal(hasMark(deep, 'deep'), true, '深层非直接 wrapper 不得被去重');
+  // 空贡献：过滤后不得回退 items.slice(1) 复活菜单项；缺出口时保留原 fallback。
+  const empty = locateAdd([
+    stock('stock-install', '安装插件'),
+    stock('stock-creator', '创建插件'),
+    outlet([entry('creator-only', { 'data-plugin': OWNER, 'data-slot-entry-id': 'create-plugin' }, 'Create plugin')]),
+  ]);
+  assert.equal(empty.length, 0, '过滤后为空不得回退复活菜单项');
+  const fallback = locateAdd([stock('stock-install', '安装插件'), stock('stock-legacy', 'Create plugin')]);
+  assert.equal(fallback.length, 1, '缺出口时旧菜单 fallback 保持原行为');
+  assert.equal(hasMark(fallback, 'stock-legacy'), true, '缺出口 fallback 应返回第二个菜单项');
+  // 该去重只属于 plugins.add.actions：其它槽的同 owner+id 条目保留。
+  const page = makePage();
+  sandbox.document = page.doc;
+  const detail = mk('div', { 'data-plugin-detail': 'demo' }, [
+    mk('div', { 'data-slot': 'plugins.detail.actions' }, [
+      entry('same-creator-elsewhere', { 'data-plugin': OWNER, 'data-slot-entry-id': 'create-plugin' }, 'Create plugin'),
+    ]),
+  ]);
+  detail.parentElement = page.body;
+  page.body.children.push(detail);
+  const elsewhere = runtime.locate({ slot: 'plugins.detail.actions', target: 'bundle:demo', probe: false, clicked: new Set() });
+  assert.equal(hasMark(resultElements(elsewhere), 'same-creator-elsewhere'), true,
+    'Creator 去重只能作用于 plugins.add.actions，不得外溢到其它槽');
+}
+
 export function checkManagerDetailNavigation(client) {
   assert.equal(typeof client, 'string');
   const { runtime, sandbox } = buildRuntime(client);
@@ -509,8 +580,10 @@ export function checkManagerDetailNavigation(client) {
     }
   }
   checkRowIdentity();
+  checkAddActionsCreator(runtime, sandbox);
   return {
     cases: cases.length, blocked: modes.length * 7, opener: true,
-    rowCases: rowCases.length, rowBlocked: rowCases.length * rowScenarios.length, rowIdentity: true
+    rowCases: rowCases.length, rowBlocked: rowCases.length * rowScenarios.length, rowIdentity: true,
+    addActionsCreator: true
   };
 }

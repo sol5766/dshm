@@ -15428,9 +15428,12 @@ function pluginManagerSlotOutlet(root, slot) {
  * `getBoundingClientRect()` 恒为 0。所以 list 项要落到它的元素子节点上量高，
  * 否则贡献永远量不到、槽位永远不 ready。
  * @param outlet - `pluginManagerSlotOutlet` 的结果。
+ * @param omitCreator - 仅 `plugins.add.actions` 显式启用：原生已有固定 Creator 行，
+ *   只略过可信直接 wrapper 上 owner + id 都精确匹配的原版 `create-plugin` 项；
+ *   默认不过滤任何槽，缺元数据 / 深层节点 / 其它 owner 或 id 一律保留。
  * @returns 有真实内容、可量测的贡献项（可能为空）。
  */
-function pluginManagerSlotOutletItems(outlet) {
+function pluginManagerSlotOutletItems(outlet, omitCreator) {
 	if (outlet === null || outlet === undefined) return [];
 	let items = [];
 	try { items = Array.from(outlet.querySelectorAll('[data-slot-item]')); } catch (error) { items = []; }
@@ -15439,6 +15442,9 @@ function pluginManagerSlotOutletItems(outlet) {
 		for (let i = 0; i < items.length; i++) {
 			const item = items[i];
 			if (!heroOptionsHasContent(item)) continue;
+			if (omitCreator === true && item.parentElement === outlet &&
+				item.getAttribute('data-plugin') === '@deepseek-ai/dsh-client-ui-agent-preset' &&
+				item.getAttribute('data-slot-entry-id') === 'create-plugin') continue;
 			const children = item.children === undefined || item.children === null ? [] : item.children;
 			if (children.length === 0) { out.push(item); continue; }
 			for (let j = 0; j < children.length; j++) out.push(children[j]);
@@ -15833,8 +15839,11 @@ function locatePluginManagerSlot(state) {
 			return { pending: true };
 		}
 		const outlet = pluginManagerSlotOutlet(menu, 'plugins.add.actions');
-		const outletItems = pluginManagerSlotOutletItems(outlet);
+		const outletItems = pluginManagerSlotOutletItems(outlet, true);
 		if (outletItems.length > 0) return { elements: outletItems };
+		// 过滤后确实空态：不得回退到 items.slice(1) 复活原版 Creator 项；
+		// 没有已知贡献 metadata（出口缺失 / 空包装）时保留原 fallback。
+		if (outlet !== null && pluginManagerSlotOutletItems(outlet).length > 0) return { elements: [] };
 		const items = Array.from(menu.children).filter((node) => node.getAttribute('role') === 'menuitem');
 		return items.length <= 1 ? { elements: [] } : { elements: items.slice(1) };
 	}

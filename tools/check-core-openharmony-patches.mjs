@@ -902,6 +902,42 @@ function clientHmrPollStructural(text) {
   return fails;
 }
 
+// R194 opt-in slot wrapper metadata —— 目标：dsh-client-ui-renderer/lib/client.js（树根相对）
+const RENDERER_CLIENT = 'node_modules/@deepseek-ai/dsh-client-ui-renderer/lib/client.js';
+const SLOT_ENTRY_ATTR = 'data-slot-entry-id';
+const SLOT_LIST_ANCHOR = '"data-slot-item":``';
+const SLOT_ENTRY_GATE_RE = /"data-slot-entry-id"\s*:\s*slotKey\s*===\s*`plugins\.add\.actions`\s*&&\s*item\.id\s*===\s*`create-plugin`\s*\?\s*item\.id\s*:\s*void\s+0\s*,/;
+
+/**
+ * R194 slot wrapper metadata 的判据：只允许 list 的 data-slot-item 条目在
+ * slotKey === "plugins.add.actions" 且 item.id === "create-plugin" 时写出 data-slot-entry-id。
+ * 上游 list 渲染段/锚点漂移时显式报「锚点漂移」；属性外溢或缺少白名单门也红。
+ */
+function slotEntryIdStructural(text) {
+  const fails = [];
+  const listStart = text.indexOf('const rows=host.entriesOfSlot(slotKey).map');
+  const mapStart = listStart < 0 ? -1 : text.indexOf('list.map((item,i)=>item.entry!==void 0?', listStart);
+  const mapEnd = mapStart < 0 ? -1 : text.indexOf('"data-slot-error":slotKey', mapStart);
+  if (listStart < 0 || mapStart < 0 || mapEnd < 0) {
+    fails.push('锚点漂移：找不到 renderer/client.js 的 list data-slot-item 渲染段（上游 SlotOutlet 结构已变）—— 补丁锚点失去依据，需与 pack-core 同步复核');
+    return fails;
+  }
+  const segment = text.slice(mapStart, mapEnd);
+  if (!segment.includes(SLOT_LIST_ANCHOR)) {
+    fails.push(`锚点漂移：list 渲染段里找不到 ${SLOT_LIST_ANCHOR} —— 上游改了 data-slot-item 锚点，需与 pack-core 同步复核`);
+  }
+  const inSegment = countOf(segment, SLOT_ENTRY_ATTR);
+  const total = countOf(text, SLOT_ENTRY_ATTR);
+  if (inSegment !== 1 || total !== 1) {
+    fails.push(`${SLOT_ENTRY_ATTR} 在 list data-slot-item 段内出现 ${inSegment} 次、全文件 ${total} 次（规定均为 1 次）—— 该属性只能在 list 的 data-slot-item 条目上 opt-in 输出`);
+    return fails;
+  }
+  if (!SLOT_ENTRY_GATE_RE.test(segment)) {
+    fails.push(`${SLOT_ENTRY_ATTR} 缺少精确白名单门（slotKey === "plugins.add.actions" 且 item.id === "create-plugin"）—— 不得对所有 slot 条目输出`);
+  }
+  return fails;
+}
+
 const INJECTED_PATCHES = [
   /* ── ① 语音 · 原生采集（追加式） ── */
   {
@@ -1850,6 +1886,22 @@ const INJECTED_PATCHES = [
       },
     ],
   },
+  {
+    key: 'slot 条目包装元数据',
+    fn: 'patchRendererSlotEntryId()',
+    note: '仅随包 renderer 的 list data-slot-item 条目在 slotKey==="plugins.add.actions" 且 '
+      + 'item.id==="create-plugin" 时写 data-slot-entry-id；属性必须恰好 1 处且落在 list 渲染段内，'
+      + '缺少白名单门或上游锚点漂移均显式报红（锚点漂移）。',
+    sites: CORE_030_RC4 ? [{
+      rel: RENDERER_CLIENT,
+      markers: [[SLOT_ENTRY_ATTR, 1]],
+      forward: [
+        [SLOT_ENTRY_ATTR, 'list data-slot-item 上的 opt-in 包装元数据属性（仅白名单条目）'],
+      ],
+      reverse: [],
+      structural: slotEntryIdStructural,
+    }] : [],
+  },
 ];
 
 function auditSettingsHandoff(text) {
@@ -2672,6 +2724,14 @@ function selfTest() {
       .filter((n) => /^profile-boot-.*\.js$/.test(n))
       .find((n) => readFileSync(join(marketLibDir, n), 'utf8').includes(DSH_MARKET_MARKER));
     const handCases = [
+      ...(CORE_030_RC4 ? [{
+        name: 'Creator 条目 id 外溢到其它槽或条目 ⇒ 红',
+        run: () => mutateTree(RENDERER_CLIENT, (t) => t.replace(
+          SLOT_ENTRY_GATE_RE, '"data-slot-entry-id":item.id,',
+        )),
+        expect: /slot 条目包装元数据.*缺少精确白名单门/,
+        only: /slot 条目包装元数据/,
+      }] : []),
       {
         name: 'M1 资源装甲标记（client-resources）被改名 → ①红',
         run: () => mutate(ARMOR_SITES[0].rel,

@@ -213,6 +213,12 @@ export function judge(texts) {
   req(/Row\(\{ space: 6 \}\) \{ this\.Caption\(\{ disabled: false \}\) \}\s*\.key\('desktopAgentPresetLabel'\)\.accessibilityGroup\(true\)/.test(src),
     '需保留只读标签分支（desktopAgentPresetLabel）');
 
+  req(/interface DesktopAgentPresetChoice \{\s*id: string;\s*name\?: string;\s*description\?: string;\s*broken\?: string;\s*\}/.test(src),
+    '候选需按原协议携带可选 broken?: string');
+  req(/rows\.push\(\{ id: id, name: getString\(item, 'name'\), description: getString\(item, 'description'\),\s*broken: getString\(item, 'broken'\) \}\);/.test(src),
+    'roster 需正常读取 host 的 broken 字段');
+  req(/return roster\?\.some\(\(preset: DesktopAgentPresetChoice\): boolean =>\s*preset\.id === 'cordis' && preset\.broken === undefined\);/.test(src),
+    'Creator 可用性仅对 id=cordis 且 broken 未定义返回 true');
   // ── 令牌纪律 ────────────────────────────────────────────────
   req(!/\.fontSize\(\s*\d/.test(src), '不得出现裸字号字面量（应使用 Fs 令牌）');
   req(!/\.lineHeight\(\s*\d/.test(src), '不得出现裸行高字面量（应使用 DESKTOP_TYPE_SMALL_LINE）');
@@ -281,6 +287,8 @@ if (process.argv.includes('--self-test')) {
     [PICKER, rep(PICKER, 'this.accepted = reply.value;', "this.accepted = '';"), /写回成功 accepted/],
     [PICKER, rep(PICKER, "desktopAgentPresetLabel", "desktopAgentPresetNone"), /desktopAgentPresetLabel/],
     [PICKER, rep(PICKER, '.fontSize(Fs.COMPACT)', '.fontSize(13)'), /字号应使用 Fs\.COMPACT/],
+    [PICKER, rep(PICKER, "preset.id === 'cordis' && preset.broken === undefined", "preset.id === 'cordis'"), /Creator 可用性仅对/],
+    [PICKER, rep(PICKER, "broken: getString(item, 'broken')", ''), /roster 需正常读取/],
   ];
 
   let missed = 0;

@@ -12,6 +12,7 @@ interface DesktopAgentPresetChoice {
   id: string;
   name?: string;
   description?: string;
+  broken?: string;
 }
 
 interface DesktopPresetCaptionArgs {
@@ -29,7 +30,10 @@ class DesktopAgentPresetRosterRead {
       const rows: DesktopAgentPresetChoice[] = [];
       for (const item of getArray(reply.value, 'presets') ?? []) {
         const id = getString(item, 'id');
-        if (id) { rows.push({ id: id, name: getString(item, 'name'), description: getString(item, 'description') }); }
+        if (id) {
+          rows.push({ id: id, name: getString(item, 'name'), description: getString(item, 'description'),
+            broken: getString(item, 'broken') });
+        }
       }
       return rows;
     }, (): undefined => {
@@ -51,7 +55,8 @@ function readPresetRoster(host: DesktopHostActions): Promise<DesktopAgentPresetC
 
 export async function desktopCreatorAvailability(host: DesktopHostActions): Promise<boolean | undefined> {
   const roster = await readPresetRoster(host);
-  return roster?.some((preset: DesktopAgentPresetChoice): boolean => preset.id === 'cordis');
+  return roster?.some((preset: DesktopAgentPresetChoice): boolean =>
+    preset.id === 'cordis' && preset.broken === undefined);
 }
 
 // rc.4 display.ts 按发布名称区分内置与自定义。名称、描述和分组共用同一份表。
