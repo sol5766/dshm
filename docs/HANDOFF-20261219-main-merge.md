@@ -1033,3 +1033,11 @@
   - 隐藏读取面在命令菜单控制器尚未打开 popup 时能否取到候选行，需真机确认；贡献行从加号菜单直接预选并回落到原版表面 action 通道的衔接为后续项，当前点选先打开既有原版命令通道承接。
   - 贡献图标键复用既有 `desktopLauncherIcon` 八类映射；上游未收录的图标键回退不显示图标（与上游规则一致），后续如需补充键位映射再单独立项。
 - **真机验证步骤**：① 装一款可注册 `/` 命令与 `@` 触发器的兼容插件，打开会话加号菜单，确认 Host 目录行在前、贡献行收尾 Commands 区，同名贡献不重复出现；② 对照标题/别名（标题与命令名不同才显别名）、图标、禁用/选中态、分隔线；③ 点选贡献行：确认走原版控制器 `pick(source,index)`，授权回填 / 文本回填 / consume / 确认门 / 错误与重试回执正常，关闭后焦点回到输入卡；④ 长列表、窄窗、实体键盘与中文 IME；⑤ 多插件并存、启停与卸载后清单刷新；⑥ 两条原版回退入口（原版插件命令、原版输入区扩展）仍可达。
+## R205 R201/P1.1 剩余真机探针增强包（2026-12-21）
+
+- 工作树：`D:\Temp\dshm-r205-r201-probe`，分支 `r205-r201-probe`，基线 `6f79227b`。本轮未改 ArkTS / 原生 / 核心 / 签名 / resfile / 真实数据，未接触设备，未推送。
+- 探针包（gitignored，不入库）：`dist/acceptance/20261223-r205-r201-probe/probe/`，包名 `@local/r205-r201-probe` `0.1.0`；只注册 `conversation.input.right` 纯右槽正例，只调用既有桥方法 `captureInputRightAction()` / `submitInputRightAction(snapshot, text, payloadJson?)`，不新增桥方法；全部合成内存数据，不联网、不读用户数据、不写持久存储。
+- 覆盖剩余真机正例：S1 两会话隔离（主栏与右坞、不同右坞会话草稿/附件/引用互不污染）；S2 IME 预编辑/组字拒发（真实中文输入法，拒绝代号 `argumentPreedit` / `imePreview`）；S3 实体键盘 Tab/Enter/Escape/方向键（键码与 `uitest`/`uinput` 步骤见包内 README）；S4 旧目标/过期快照撤销（A 捕获 → 切 B → 旧令牌重放必须拒发）；S5 合法附件/引用载荷成功提交回执核对。
+- 探针增强点：可捕获并展示历史快照（`serial/sessionId/draftRev/长度`）、选中旧快照在当前会话重放、两会话标识显示、可选延迟提交（捕获后延时再提交，配合切会话验证撤销）、清空记录与载荷模式切换；面板自查口 `__DSHM_R205_R201_PROBE__`。
+- 设备安装路径、逐项操作矩阵、每条预期 hilog token（`capture ok` / `capture refused: <代号>` / `submit accepted` / `submit refused`）、探针回执字段、截图证据与清理步骤见包内 `README.md`；场景预期与证据字段见 `evidence-expected.json`。
+- 离线门禁复跑：`check-dock-plugin-submit` 主跑、`check-bridge-methodlist --self-test`（19 变异全红）、`check-native-plugin-surface --self-test` 均通过；真机正例（隔离、IME 组字、实体键、过期快照、载荷成功回执）待设备采集。
