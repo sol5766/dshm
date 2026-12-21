@@ -104,15 +104,15 @@ function listTargets() {
     .filter((line) => line.length > 0 && line !== '[Empty]');
 }
 
-function pidOf(bundle) {
-  const out = runHdc(['shell', `pidof ${bundle}`], { device: undefined });
+function pidOf(bundle, opts) {
+  const out = runHdc(['shell', `pidof ${bundle}`], opts ?? { device: undefined });
   const match = /\d+/.exec(out);
   return match ? Number(match[0]) : null;
 }
 
-function readProc(pid) {
-  const status = runHdc(['shell', `cat /proc/${pid}/status`], { device: undefined });
-  const stat = runHdc(['shell', `cat /proc/${pid}/stat`], { device: undefined });
+function readProc(pid, opts) {
+  const status = runHdc(['shell', `cat /proc/${pid}/status`], opts ?? { device: undefined });
+  const stat = runHdc(['shell', `cat /proc/${pid}/stat`], opts ?? { device: undefined });
   const rssMatch = /^VmRSS:\s*(\d+)\s*kB/m.exec(status);
   const rssKb = rssMatch ? Number(rssMatch[1]) : null;
   // /proc/<pid>/stat：字段 14 utime、15 stime（时钟滴答）；comm 内含空格时按右括号后切分。
@@ -120,8 +120,9 @@ function readProc(pid) {
   let utime = null; let stime = null;
   if (rb >= 0) {
     const fields = stat.slice(rb + 2).split(/\s+/);
-    utime = Number(fields[1]);
-    stime = Number(fields[2]);
+    // fields[0] 是 state（原 stat 第 3 列）⇒ 原第 14/15 列 utime/stime 位于 fields[11]/fields[12]。
+    utime = Number(fields[11]);
+    stime = Number(fields[12]);
   }
   return { pid, rssKb, utime, stime, at: Date.now() };
 }
@@ -171,12 +172,12 @@ function sampleSteady(opts, seconds, tag) {
   const deadline = Date.now() + seconds * 1000;
   let prev = null;
   while (Date.now() < deadline) {
-    const pid = pidOf(opts.bundle);
+    const pid = pidOf(opts.bundle, opts);
     if (pid === null) {
       samples.push({ at: Date.now(), pid: null, rssKb: null, cpuPct: null });
       break;
     }
-    const curr = readProc(pid);
+    const curr = readProc(pid, opts);
     curr.cpuPct = cpuPercent(prev, curr, intervalMs);
     samples.push(curr);
     prev = curr;
@@ -207,7 +208,7 @@ function coldStart(opts) {
   let pidAt = null;
   const pidDeadline = t0 + 10_000;
   while (Date.now() < pidDeadline) {
-    pid = pidOf(opts.bundle);
+    pid = pidOf(opts.bundle, opts);
     if (pid !== null) { pidAt = Date.now(); break; }
   }
   // 就绪标记：设备侧持久日志（node-output.log / dshm-host.log），兜底为超时。
