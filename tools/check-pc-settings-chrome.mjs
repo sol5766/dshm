@@ -33,6 +33,19 @@ function check(text) {
 }
 check(source);
 check(readFileSync('tablet/src/main/ets/pages/WebApp.ets', 'utf8'));
+const tabletAbility = readFileSync('tablet/src/main/ets/entryability/EntryAbility.ets', 'utf8');
+assert(!tabletAbility.includes('win.setWindowDecorVisible(true)'),
+  'tablet PC mode must not restore the desktop system titlebar');
+assert(tabletAbility.includes('win.setWindowDecorVisible(false)') && tabletAbility.includes("'hide-pc'"),
+  'tablet PC mode hides system titlebar decoration');
+assert(/if \(restore\) \{[\s\S]*?win\.setWindowDecorVisible\(false\)[\s\S]*?win\.setWindowTitleButtonVisible\(true, true, true\)/.test(tabletAbility),
+  'tablet free/PC window refresh keeps decor hidden and three buttons visible');
+assert(/const decorPresent: boolean = decorPresentOf\([\s\S]*?this\.publishDecorKeysVisible\(decorPresent\);/.test(tabletAbility),
+  'tablet free/PC window refresh republishes three-key avoidance state');
+assert(/this\.freeWindowStatus === window\.WindowStatusType\.FLOATING\s*\|\| \(this\.freeWindowMode === true && this\.freeWindowStatus === window\.WindowStatusType\.MAXIMIZE\)/.test(tabletAbility)
+  && /decorPresentOf\([\s\S]*?keysOverlay\);/.test(tabletAbility),
+  'tablet maximized free window keeps three-key avoidance (no overlap with right sidebar button)');
+console.log('PASS tablet PC mode hides system titlebar decoration while keeping window buttons and immersive inset');
 console.log('PASS settings panel keeps official colors on all form factors; no native modal tint; non-settings dialogs still glassed; ArkWeb extends to the top edge');
 if (process.argv.includes('--self-test')) {
   const mutants = [

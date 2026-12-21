@@ -5000,7 +5000,8 @@ struct WebApp {
   private handheld: boolean = isHandheldForm();
   /**
    * PC 模式（手持形态 + 自由窗口）：由能力层 EntryAbility 发布（键 dshPcMode）。
-   * 为真时 platformForm() 答 desktop，页面挂 dshm-pc（桌面档布局 + 浮动入口）。
+   * 2026-11-07 起 platformForm() 恒答 tablet（移动端形态）；2026-12-21 起能力层在
+   * PC 模式下隐藏系统标题栏装饰、保留三键，页面按三键状态做沉浸让位。
    */
   @StorageProp('dshPcMode') private pcMode: boolean = false;
   /**
@@ -5364,9 +5365,10 @@ struct WebApp {
      * ⇒ 桌面档判据、抽屉全不变；四档里只有 phone 额外拿 dshm-phone。
      * 【2026-11-07 平板口径】移除 `this.pcMode ? 'desktop'` 映射：平板无论全屏还是
      * 自由窗口，恒答 'tablet'（移动端手持档），不再切 PC 桌面档 —— 用户裁决「平板跟
-     * 手机一样、不要跟 PC 对齐、移动端就移动端的样子」。能力层 pcMode 仍保留系统
-     * 装饰（自由窗口四边缩放），与页面形态解耦；分屏/自由窗口能力由 module.json5
-     * 的 supportWindowMode 声明。
+     * 手机一样、不要跟 PC 对齐、移动端就移动端的样子」。
+     * 【2026-12-21 双形态平板 PC 模式修正】能力层在 PC/自由窗口与 entry/2in1 一样
+     * 隐藏系统标题栏装饰、只保留右上角三键；页面仍按 tablet 移动端档渲染，并通过
+     * 三键让位避免重叠（系统透明标题栏区域保留拖动/缩放/分屏入口），与页面形态解耦。
      */
     ,'platformHandheld': (): boolean => this.handheld
     ,'platformForm': (): string => this.phone ? 'phone' : (!this.handheld ? 'desktop' : (this.foldable ? (isFoldableSingleScreenNow() ? 'phone' : 'foldable') : 'tablet'))

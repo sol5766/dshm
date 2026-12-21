@@ -311,11 +311,13 @@ const KEY_DECOR_STYLE_WINDOW_ID: string = 'dshDecorStyleWindowId';
  * 而 `afterWindowStageReady` 又无条件 `setWindowDecorVisible(false)` ⇒ 系统标题栏与
  * **四边缩放边框**一起消失，只剩左右下角拖拽点（内测原话"只能从左下、右下调节窗口大小"）。
  *
- * 本键 = "手持形态 + 自由窗口（FLOATING）"。语义：
- *   · 能力层：**不隐藏**系统装饰（保住标题栏的四边缩放），也不隐藏三键；
- *   · 页面侧：`platformForm()` 返回 `desktop` 并挂 `dshm-pc` ⇒ 桌面档布局（侧栏常驻），
- *     收起态由页面里的浮动 ⊞ 提供入口（见 SIDEBAR_SHIM_JS 的 §D）。
- * 读不到窗口状态（801）时按原行为（隐藏装饰）处理 —— 宁可沉浸，也不要把桌面档误开。
+ * 本键 = "手持形态 + 自由窗口（FLOATING）"。语义（2026-12-21 修正后）：
+ *   · 能力层：与 entry/2in1 一致，**隐藏系统标题栏装饰**（去掉图标 + 应用名），
+ *     但**保留右上角三键**作为最小化/最大化/关闭/分屏入口，并保留系统透明标题栏
+ *     的拖动/缩放区域；
+ *   · 页面侧：仍按平板/移动端形态渲染（`platformForm()` 恒答 tablet），不切桌面档；
+ *     页面根据 `decorKeysVisible` 做三键让位，避免与 Web 顶栏按钮重叠。
+ * 读不到窗口状态（801）时按原行为（隐藏装饰）处理。
  */
 const KEY_PC_MODE: string = 'dshPcMode';
 /** 「返回」请求计数器：能力层 -> 页面（页面 @Watch 后走 BACK_SHIM 的逐级消费）。 */
@@ -470,21 +472,17 @@ function markMemCritical(filesDir: string, reason: string): void {
  * "系统三键此刻是否浮在窗口内容之上（因此页面必须让位）" 的**纯函数判据**。
  *
  * 四个输入各有明确语义，互不替代：
- *   · `decorHiddenOk` —— `setWindowDecorVisible(false)` 成功。**标题栏还留着时不必让位**：
- *     系统会自己占住那一条，内容从标题栏下方开始，压根不会重叠。（真机实测：手机是
- *     `visible=ok` + `FULL_SCREEN` ⇒ 由下面的状态判据给出 false；这条分支留给「调用真的失败」的形态。）
- *   · `titleButtonsHiddenOk` —— 手机 / 平板已用 `setWindowTitleButtonVisible(false,false,false)`
- *     明确隐藏系统三键。此时页面绝不需要让位，窗口状态读数不得覆盖这个结论。
- *   · `statusFloating` —— 窗口状态，`true` = 自由窗口（`WindowStatusType.FLOATING`）。
- *     **状态可读时它是唯一权威**：真机实证（MatePad Edge 同应用三张截图）**最大化态右上角
- *     没有系统按钮**（只有应用自己的两枚图标），只有自由窗口才浮出系统三键 ⇒ 最大化 / 全屏
- *     一律不让位（否则白白空出一条 38vp 的底色带）。
- *   · `decorHeightVp` —— `getWindowDecorHeight()` 的读数。**只在状态读不到（801）时**当保守
- *     兜底用：> 0 = 系统确实还画着一条装饰带 ⇒ 宁肯多让一条（页面按常量让位）也不让按钮被压住。
+ *   · `decorHiddenOk` —— `setWindowDecorVisible(false)` 成功。标题栏还留着时不必让位；
+ *     隐藏装饰后内容才铺到标题栏区域。
+ *   · `titleButtonsHiddenOk` —— 已用 `setWindowTitleButtonVisible(false,false,false)`
+ *     明确隐藏系统三键，此时页面不需要让位，窗口状态读数不得覆盖这个结论。
+ *   · `statusFloating` —— 当前窗口是否处于"三键浮在内容上"的形态。调用方应把
+ *     FLOATING 以及自由窗口 MAXIMIZE 都传 true（本应用在 PC/自由窗口两种状态下都会
+ *     显式显示三键）；全屏 / 普通平板最大化且三键已隐藏时传 false。状态读不到时
+ *     传 undefined，退回 `decorHeightVp > 0` 的保守兜底。
+ *   · `decorHeightVp` —— `getWindowDecorHeight()` 的读数，仅在状态读不到时兜底。
  *
- * 【为什么抽成纯函数】与 `decorTopInsetVp` 同一理由：抽出来才能被门禁
- * `tools/check-decor-button-mode.mjs` 直接求值断言（含"标题栏没隐藏 ⇒ 恒 false"与
- * "最大化态不让位"的负例）。
+ * 【为什么抽成纯函数】与 `decorTopInsetVp` 同一理由：抽出来才能被门禁直接求值断言。
  */
 function decorPresentOf(decorHiddenOk: boolean, titleButtonsHiddenOk: boolean, decorHeightVp: number,
   statusFloating: boolean | undefined): boolean {
@@ -823,7 +821,9 @@ export default class EntryAbility extends UIAbility {
   private continueImport: Promise<void> | null = null;
   private freeWindowMode: boolean | undefined = undefined;
   private freeWindowStatus: window.WindowStatusType | undefined = undefined;
-  private freeDecorShown: boolean = false;
+  /** 自由窗口沉浸刷新：隐藏标题栏装饰是否成功（三键仍保留）。 */
+  private freeDecorHiddenOk: boolean = false;
+  /** 自由窗口沉浸刷新：系统三键显式显示是否成功。 */
   private freeButtonsShown: boolean = false;
   private onFreeWindowModeChanged: ((enabled: boolean) => void) | undefined = undefined;
   /**
@@ -3681,9 +3681,10 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
      * 而且它是个自锁环：没有装饰 ⇒ 进不了 FLOATING ⇒ 下面 refreshDecorCaps 里那段
      * 「进入自由窗口恢复装饰」永远没有机会执行，一进来就锁死在全屏无装饰状态。
      *
-     * 现在的取舍（用户 2026-11-12 裁决「A」）：**自由窗口 / 分屏里保留系统标题栏与三键**，
-     * 换来分屏与拖拽；全屏（含手机全屏）仍然隐藏装饰、保持沉浸。手机与 PC/2in1 的
-     * 装饰策略不变（PC 档 isHandheldForm() 为假，本来就不走这一段）。 */
+     * 【2026-12-21 双形态平板 PC 模式修正】PC/自由窗口里不再显示系统标题栏图标与应用名：
+     * 只隐藏装饰、保留右上角三键（与 entry/2in1 桌面窗口同一套沉浸策略），页面仍按平板/
+     * 移动端形态渲染，并通过让位避开三键。这样既不再出现"桌面标题栏 + 平板内容"的混搭，
+     * 也保留最小化/最大化/关闭/分屏入口与系统透明标题栏拖动区域。 */
     /* 【2026-11-19 修复 A：撤销 11-12 留下的"手持档早分支"】
      *
      * 11-12 落地 docs/416 时，这里多出一个 `if (isHandheldForm()) { …只设 pcMode… } else { …原链… }`
@@ -3692,9 +3693,8 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
      * `decorPresentOf`、`writeDecorCapsDiag`、`reassertWindowChrome` **一次都执行不到**。
      * 真机读数因此恒为 `decor=skip buttons=skip show=false`（与用户 2026-11-19 的探针一致）。
      *
-     * 现在统一走下面这条完整链：`pcMode = 手持 && FLOATING`（PC 档 isHandheldForm() 为假
-     * ⇒ 恒 false，行为逐字不变）。全屏仍隐藏装饰保持沉浸；自由窗口/分屏才把系统标题栏与
-     * 三键拉回来，分屏与拖拽入口随之恢复。 */
+     * 当时统一走完整链：`pcMode = 手持 && FLOATING`。2026-12-21 进一步改为：自由窗口
+     * 也不显示系统标题栏图标与文字，只隐藏装饰并保留三键；全屏维持沉浸并隐藏三键。 */
     let statusPre: window.WindowStatusType | undefined = undefined;
     try {
       statusPre = win.getWindowStatus();
@@ -3707,27 +3707,20 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     AppStorage.setOrCreate<boolean>(KEY_PC_MODE, pcMode);
     let decorHiddenOk: boolean = false;
     let decorVisibleRaw: string = '';
-    if (pcMode) {
-      /* 自由窗口：显式把系统装饰拉回来（含右上角三键），分屏/拖拽才有入口。 */
-      try {
-        win.setWindowDecorVisible(true);
-        decorVisibleRaw = 'keep-pc';
-        hilog.info(DOMAIN, TAG, '自由窗口：保留系统标题栏（分屏与拖拽入口）');
-      } catch (err) {
-        decorVisibleRaw = `err=${(err as BusinessError).code}`;
-      }
-    } else {
-      /* 【2026-11-16 用户裁决：保留系统三键、去掉图标与文字（=隐藏装饰），
-       * 标题栏内容改由自绘 TopBar 承担（三点菜单 + 拖动热区），并要求与页面同色沉浸。 */
-      try {
-        win.setWindowDecorVisible(false);
-        decorHiddenOk = true;
-        hilog.info(DOMAIN, TAG, '窗口标题栏已隐藏：内容接管原标题栏区域（沉浸第一步）');
-      } catch (err) {
-        const e = err as BusinessError;
-        decorVisibleRaw = `err=${e.code}`;
-        hilog.info(DOMAIN, TAG, '窗口装饰隐藏不适用（全屏模式属正常）：%{public}s', e.message);
-      }
+    /* 【2026-12-21 双形态平板 PC 模式修正】无论全屏还是 PC/自由窗口都隐藏系统标题栏
+     * 装饰（图标 + 应用名）。PC 模式走下一行 showTitleButtons 保留三键与分屏入口；
+     * 全屏走 hideHandheldTitleButtons 继续隐藏三键，维持移动端沉浸。 */
+    try {
+      win.setWindowDecorVisible(false);
+      decorHiddenOk = true;
+      decorVisibleRaw = pcMode ? 'hide-pc' : 'hide';
+      hilog.info(DOMAIN, TAG, pcMode
+        ? 'PC/自由窗口：隐藏系统标题栏装饰，保留右上角三键（沉浸 + 窗口入口）'
+        : '窗口标题栏已隐藏：内容接管原标题栏区域（沉浸第一步）');
+    } catch (err) {
+      const e = err as BusinessError;
+      decorVisibleRaw = `err=${e.code}`;
+      hilog.info(DOMAIN, TAG, '窗口装饰隐藏不适用（全屏模式属正常）：%{public}s', e.message);
     }
     const titleButtonRaw: string = pcMode ? this.showTitleButtons(win) : this.hideHandheldTitleButtons(win);
     const decorButtonsHiddenOk: boolean = titleButtonRaw === 'ok';
@@ -4335,7 +4328,7 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
       this.onDecorStatusChanged = undefined;
       this.freeWindowMode = undefined;
       this.freeWindowStatus = undefined;
-      this.freeDecorShown = false;
+      this.freeDecorHiddenOk = false;
       this.freeButtonsShown = false;
     }
     try {
@@ -4407,45 +4400,71 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
       this.pcMode = pcModeNow;
       AppStorage.setOrCreate<boolean>(KEY_PC_MODE, pcModeNow);
     }
-    this.freeDecorShown = false;
+    this.freeDecorHiddenOk = false;
     this.freeButtonsShown = false;
     const restore: boolean = shouldRestoreFreeDecor(this.freeWindowMode, this.freeWindowStatus,
       this.decorForeground && !this.appBackgrounded);
-    if (restore) {
-      try {
-        const id: string = String(win.getWindowProperties().id);
-        this.decorStyleWindowId = id;
-        AppStorage.setOrCreate<string>(KEY_DECOR_STYLE_WINDOW_ID, id);
-        this.decorStyleWritable = true;
-        AppStorage.setOrCreate<boolean>(KEY_DECOR_STYLE_WRITABLE, true);
-        this.reassertDecorButtons(win);
-      } catch (err) {
-        this.revokeDecorStyle();
-      }
-    }
     let decorResult: string = 'skip';
     let buttonsResult: string = 'skip';
     if (restore) {
+      /* 【2026-12-21】自由/PC 窗口保持"无系统标题栏"：隐藏装饰图标与文字，保留三键
+       * 作为窗口操作/分屏入口，与 entry/2in1 的桌面沉浸策略一致。 */
       try {
-        win.setWindowDecorVisible(true);
-        this.freeDecorShown = true;
-        decorResult = 'ok';
+        win.setWindowDecorVisible(false);
+        this.freeDecorHiddenOk = true;
+        this.decorHiddenOk = true;
+        decorResult = 'hidden';
       } catch (err) {
         decorResult = `error=${String(err)}`;
       }
       try {
         win.setWindowTitleButtonVisible(true, true, true);
         this.freeButtonsShown = true;
-        buttonsResult = 'ok';
+        this.decorButtonsHidden = false;
+        buttonsResult = 'shown';
       } catch (err) {
         buttonsResult = `error=${String(err)}`;
+      }
+    } else if (this.decorForeground && !this.appBackgrounded
+      && this.freeWindowStatus === window.WindowStatusType.FULL_SCREEN) {
+      /* 从 PC/自由窗口切回全屏：收起系统三键，恢复移动端沉浸。 */
+      const hiddenRaw: string = this.hideHandheldTitleButtons(win);
+      buttonsResult = hiddenRaw;
+      if (hiddenRaw === 'ok') {
+        this.decorButtonsHidden = true;
+      }
+    }
+    /* 自由窗口的 FLOATING 与 MAXIMIZE 都会显式显示三键（见上方 restore 分支），
+       两者都必须让页面让位；否则最大化时三键会压在右侧边栏按钮上。
+       普通平板全屏/最大化下三键已隐藏，decorButtonsHidden=true 会先行返回 false。 */
+    const keysOverlay: boolean | undefined = this.freeWindowStatus === undefined
+      ? undefined
+      : (this.freeWindowStatus === window.WindowStatusType.FLOATING
+        || (this.freeWindowMode === true && this.freeWindowStatus === window.WindowStatusType.MAXIMIZE));
+    const decorPresent: boolean = decorPresentOf(
+      this.decorHiddenOk, this.decorButtonsHidden, this.decorHeightVp, keysOverlay);
+    if (this.decorPublished !== decorPresent) {
+      this.decorPublished = decorPresent;
+      this.publishDecorKeysVisible(decorPresent);
+    }
+    let styleResult: string = 'skip';
+    if (restore && this.decorForeground && !this.appBackgrounded) {
+      try {
+        const id: string = String(win.getWindowProperties().id);
+        this.decorStyleWindowId = id;
+        AppStorage.setOrCreate<string>(KEY_DECOR_STYLE_WINDOW_ID, id);
+        this.decorStyleWritable = true;
+        AppStorage.setOrCreate<boolean>(KEY_DECOR_STYLE_WRITABLE, true);
+        styleResult = this.reassertDecorButtons(win);
+      } catch (err) {
+        this.revokeDecorStyle();
       }
     }
     writeDecorCapsDiag(this.context.filesDir,
       `free=${String(this.freeWindowMode)} status=${String(this.freeWindowStatus)} ` +
-      `foreground=${this.decorForeground && !this.appBackgrounded} desired=${restore ? 'restore' : 'system'} ` +
-      `decor=${decorResult} buttons=${buttonsResult} ` +
-      `decorCallOk=${this.freeDecorShown} buttonsCallOk=${this.freeButtonsShown}`);
+      `foreground=${this.decorForeground && !this.appBackgrounded} desired=${restore ? 'immersive' : 'system'} ` +
+      `decor=${decorResult} buttons=${buttonsResult} style=${styleResult} overlay=${String(keysOverlay)} present=${decorPresent} ` +
+      `decorCallOk=${this.freeDecorHiddenOk} buttonsCallOk=${this.freeButtonsShown}`);
     if (this.decorForeground && !this.appBackgrounded) {
       this.reassertWindowChrome('decor-status');
     }
