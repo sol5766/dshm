@@ -970,3 +970,23 @@
 - 侧栏常驻会话行：只新增离线契约门禁 `tools/check-sidebar-session-row-contract.mjs`（白名单 / SessionRow 不得半成品挂载 leading、trailing、hover / action 必须绑定本行 sessionId / 原版 Rows.tsx 归属；5 变异体）。**未实现**原生常驻承载，缺口仍为实差。集成时修正门禁两处问题：优先按 `hostcore/core-recipe.json` 的 `coreVersion` 定位当前核心树（避免 `dist/core/work` 遗留旧核心抢命中），以及 leading 位于 `css.slot` 且早于 `css.rowResting` 的运算符优先级错误。
 - 验证：ArkTS 单文件检查零错误；`check-chat-r16` 与 `--self-test`（31 变异）、`check-sidebar-session-row-contract` 与 `--self-test`（5 变异）、`check-gate-inventory`（754 步）通过；tablet/default/phone 三端构建成功。平板覆盖安装冷启后打开添加菜单、点空白关闭并保持插件页；未创建或改动会话，扫光实际观感/帧率与侧栏常驻行真机验证仍待办。证据见 dist/acceptance/20261221-r199/。
 - 全量回放发现既有 `check-ui-last-outline-r66.mjs` 因 R198 新增 outline 分支（镜像 l3 处数由 3 变 4）而误报；已更新门禁期望并新增 outline 描边丢失变异体（自检 24/24）。复跑该两步骤后，762 步失败集与 R194 基线完全一致（20 项既有失败，无新增），对比见 dist/acceptance/20261221-r199/compare-r194.json 与 full-gates.json。
+
+## R200 侧栏常驻会话行 leading/trailing 原生承载（2026-12-21）
+
+- P1.2：`SidebarSessionDot` 在 16×20 标记格内承载 `sidebar.session.row.leading`；archived/blank 不渲染；行自带待批/运行/未读/日程状态点时让位给原生圆点，互占同一格。行体在相对时间之后、置顶之前承载 `sidebar.session.row.trailing`，20×32 裁切；仅 blank 不渲染，archived 保留（对齐原版 `Rows.tsx` / `Rows.module.css`）。
+- 逐行落点 `SidebarRowSlotProjection` 泛化为 `(sessionId, slotId, widthVp)`，action、leading、trailing 共用既有 `DesktopSidebarSlotMount` 适配器，未另起 WebView；三支持入本行 `session.id`，外壳 `.key(...)` 带 `sessionId`。hover 槽保持原版悬停 HoverCard 策略，未挂进行内；action 行为不变。
+- 门禁：`check-sidebar-session-row-contract` 从 R199 的基线断言改为 C1–C5 实现契约（常驻位置/条件、sessionId 绑定、key/回收、让位规则、复用适配器不点穿、几何/顺序），保留原版 Rows.tsx 事实臂，9 个变异体全红；`check-native-plugin-surface` 同步泛化后的落点签名与自检；`check-workspace-a11y` 焦点环扫描窗口 40→60 行（24 变异）。相关 13 个门禁主跑与自检均通过；主树有 `dist/core/work`，上游事实臂实际执行。
+- 风险与未验证：每行最多三块 ArkWeb 的实例数/内存/长列表滚动帧率需真机剖面；挂载件只测高度，trailing 20vp、leading 16vp 对宽标签/图标的裁切与换行需真机贡献样本；第三方图标可访问名、焦点顺序与原生行焦点隔离未离线验证。平板覆盖安装后冷启、侧栏/插件页/添加菜单无回归；设备无该槽位兼容插件，常驻贡献正例待补。
+
+## R201 右坞独立插件提交附件/引用载荷（2026-12-21）
+
+- P1.1：`submitInputRightAction(snapshot, text, payloadJson?)` 向后兼容扩展（未新增桥方法名）；`InputRightSubmitAttachment/Reference/Payload` 进入 `dshcompat` 与 `InputOverlayProxy`，`DesktopConversationPane` 与 `DesktopNativePluginSurface` 透传第三参。表面层 `rightSubmitPayloadValid` 校验 JSON/总长 8192/附件与引用各 32 条/字段类型与偏移，一次性令牌先作废再回调。
+- 右坞 `DesktopDockChatPane` 解码载荷，将预览附件按 `receiptId` 去重合并入发送包（暂存在前）、引用按 `start:end:kind:label` 去重；消息体取当前暂存草稿序列化（空则退回动作文本），载荷并入项不回写暂存草稿。受理后冻结快照；成功只清本右坞会话冻结前草稿与本次已发附件，失败/未知结果保留草稿与附件；主栏及其他会话任何臂不触碰。`client.js` 桥对象同步透传第三参（位于内嵌 compat 同步块外）。
+- 门禁：`check-dock-plugin-submit` 重写为静态契约 + VM 回放，覆盖准入、成功只清右坞、失败保留、畸形/超限拒发、旧两参兼容、迟到回执/stale callback/旧目标旧会话与主栏隔离，5 变异全红；`check-native-plugin-surface` 右槽载荷校验回放与自检通过；`check-bridge-methodlist` 允许可选第三参并通过 19 变异自检；`check-bridge-contract`、`check-compat-ui-protocol-r51`、`check-plugin-controls-r17`、`check-sidebar-session-row-contract`、`check-workspace-a11y`、`check-gate-inventory` 主跑/自检均通过。
+- 核心重打并核验单容器/resfile 同步/补丁自检 257 项；新容器 sha256=`bf535243dcf4c29e744f0516474f53faa36ebdae3c668c06215b0940f553d00c`（131.1 MB，21936 条目）。ArkTS 5 个改动文件检查零错误；tablet/default/phone 三端调试构建均成功。平板覆盖安装（HSP→HAP）冷启后插件页/添加菜单冒烟通过，未改设置或创建/发送会话。
+- 未验证：右坞两会话隔离、实体键盘/中文 IME、附件/引用实际发送与回执撤销、迟到回执重验；设备无可用兼容插件，真机正例待补。载荷引用偏移与暂存草稿文本的对齐关系为当前设计假设；面板侧不重复校验载荷，由表面层负责（当前无绕过路径，后续新入口需复查）。
+
+## R196–R201 设备探针结论（2026-12-21）
+
+- 通过 `hdc file send -b com.dshm.dshmstartupqa` 写应用模块私有 `.../haps/entry/files/plugin-imports/r196-addprobe`，插件页安装对话框填写该路径可 inspect、安装、启用、重启；探针 `client.js` 在设备日志确认 `module evaluated`、`apply called, slots=yes`、16 项 `plugins.add.actions` 注册成功（`dispose=function`），但添加菜单原生两项之外仍无探针行，`render` 日志未出现。说明第三方客户端模块已加载并调用槽位注册，但贡献项未进入 native mirror 所读的页面 DOM；P0.1/P0.2 正例与侧栏常驻行真机正例仍缺。测试后已通过插件页卸载探针；未触碰既有 `dsh-hooks`、`@local/dsh-deveco-code`。
+- 证据目录：`dist/acceptance/20261221-r200/`（构建日志、安装/冷启/插件页/添加菜单/探针截图与布局 JSON）与 `dist/acceptance/20261221-r196/probe-plugin/`（合成探针，未入库）。
