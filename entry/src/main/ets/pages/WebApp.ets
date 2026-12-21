@@ -83,7 +83,7 @@ import { FloatingBallService, OcrService } from 'platform';
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
+import { PickOutcome, takePhoto, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -2668,6 +2668,69 @@ const MARKET_WIDE_SHIM_JS: string = `(function () {
  * entry 是 2in1/PC 包（deviceTypes=["2in1"]），本机没有 DocScan 能力，
  * 注入这两个按钮只会让用户看到"拍照"入口却落到普通选文件 —— 直接不注入。 */
 
+const CAMERA_SHIM_JS: string = `
+(function () {
+  if (globalThis.__DSHM_CAMERA_SHIM__) { return; }
+  globalThis.__DSHM_CAMERA_SHIM__ = true;
+  function findPlus() {
+    var buttons = document.querySelectorAll('button,[role=button]');
+    for (var i = 0; i < buttons.length; i++) {
+      var label = (buttons[i].getAttribute('aria-label') || '') + ' ' + (buttons[i].title || '');
+      if (label.indexOf('添加文件') >= 0 || label.indexOf('input.commands') >= 0 ||
+          label.indexOf('attach') >= 0 || label.indexOf('附件') >= 0) {
+        return buttons[i];
+      }
+    }
+    return null;
+  }
+  function makeButton() {
+    var btn = document.createElement('button');
+    btn.id = 'dshm-take-photo';
+    btn.type = 'button';
+    btn.title = '拍照';
+    btn.setAttribute('aria-label', '拍照');
+    btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+      + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+      + '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>'
+      + '<circle cx="12" cy="13" r="4"/></svg>';
+    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
+      + 'display:inline-flex;align-items:center;justify-content:center;'
+      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
+    btn.addEventListener('click', function () {
+      try {
+        var bridges = window.__DSHM_BRIDGES__;
+        if (bridges && typeof bridges.startCamera === 'function') { bridges.startCamera(); }
+        var input = document.querySelector('input[type=file]');
+        if (!input) {
+          input = document.createElement('input');
+          input.type = 'file';
+          input.style.display = 'none';
+          document.body.appendChild(input);
+        }
+        input.value = '';
+        input.click();
+      } catch (e) { /* 垫片失败不影响网页自身交互 */ }
+    });
+    return btn;
+  }
+  function ensureButtons() {
+    var plus = findPlus();
+    if (!plus || !plus.parentElement) { return; }
+    var host = plus.parentElement;
+    if (host.querySelector('#dshm-take-photo')) { return; }
+    host.insertBefore(makeButton(), plus.nextSibling);
+  }
+  function start() {
+    ensureButtons();
+    var observer = new MutationObserver(function () { ensureButtons(); });
+    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    setInterval(ensureButtons, 1500);
+  }
+  if (document.readyState !== 'loading') { start(); }
+  else { document.addEventListener('DOMContentLoaded', start); }
+})();
+`;
+
 const SETTINGS_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_SETTINGS__) { return; }
   /* 直板机总开关（SIDEBAR_SHIM_JS 挂上；本垫片只读它，不自己下判断）。
@@ -3544,6 +3607,60 @@ const ACTIVE_SESSION_REPORTER_JS: string = `(function () {
   setInterval(tick, 1500);
 })();
 `;
+const OPEN_LAST_SESSION_SCRIPT: string = `(function () {
+  try {
+    var sid = '';
+    var title = '';
+    try {
+      var raw = localStorage.getItem('dshm-last-session');
+      if (raw) {
+        var p = JSON.parse(raw);
+        sid = String(p.sid || '');
+        title = String(p.title || '');
+      }
+    } catch (e) { /* 缓存不可读时回退首行 */ }
+    function visible(el) {
+      if (!el || el.getClientRects().length === 0) { return false; }
+      var cs = window.getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    }
+    function clickFirst() {
+      var rows = document.querySelectorAll('[data-row-key^="session:"]');
+      for (var i = 0; i < rows.length; i++) {
+        if (!visible(rows[i])) { continue; }
+        var key = String(rows[i].getAttribute('data-row-key') || '');
+        var label = (rows[i].getAttribute('aria-label') || rows[i].textContent || '').trim();
+        if ((sid && key.indexOf(sid) >= 0) || (title && label.indexOf(title) >= 0)) {
+          rows[i].click();
+          return 'clicked-stored';
+        }
+      }
+      for (var j = 0; j < rows.length; j++) {
+        if (visible(rows[j])) { rows[j].click(); return 'clicked-first'; }
+      }
+      return '';
+    }
+    var hit = clickFirst();
+    if (hit) { return hit; }
+    var sb = globalThis.__DSHM_SIDEBAR__;
+    if (sb && typeof sb.toggle === 'function' && typeof sb.state === 'function' && sb.state() !== 'expanded') {
+      sb.toggle();
+      setTimeout(function () {
+        try {
+          var rows = document.querySelectorAll('[data-row-key^="session:"]');
+          for (var k = 0; k < rows.length; k++) {
+            if (visible(rows[k])) { rows[k].click(); return; }
+          }
+        } catch (e2) { /* ignore */ }
+      }, 350);
+      return 'opening-drawer';
+    }
+    return 'no-session';
+  } catch (e) {
+    return 'error:' + (e && e.message ? e.message : String(e));
+  }
+})()`;
+
 const NEW_SESSION_SCRIPT: string = `(function () {
   try {
     var labels = ['新建会话', 'New session'];
@@ -4907,6 +5024,8 @@ struct WebApp {
   private pendingContinueSid: string = '';
   private pendingContinueTitle: string = '';
   private continueReloadPending: boolean = false;
+  /** 系统相机拍照（F3）：待拦截的 file selector 请求。 */
+  private pendingCameraRequest: boolean = false;
   /**
    * 碰一碰接收器（仅 PC 档创建并注册；普通平板/手机不注册，docs/418 §5 范围裁定）。
    * 接收到的文件经 base64 注入合成 paste 走官方 file intake，进输入框不自动发送。
@@ -5258,6 +5377,11 @@ struct WebApp {
    */
   private bridges: Record<string, Function> = {
     'startPick': (id: string): string => this.dirPickerBridge.startPick(id),
+        'startCamera': (): string => {
+          this.pendingCameraRequest = true;
+          hilog.info(DOMAIN, TAG, '网页垫片请求系统相机');
+          return 'ok';
+        },
     'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
     'allowTitleDrag': (): void => {
       if (this.titleDown !== undefined) { this.titleDragAllowed = true; }
@@ -6470,6 +6594,7 @@ struct WebApp {
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     /* 市场 681px 分桶（平板窄屏必需，phone 同款）。 */
     { script: MARKET_WIDE_SHIM_JS, scriptRules: ['*'] },
+    { script: CAMERA_SHIM_JS, scriptRules: ['*'] },
     { script: SETTINGS_SHIM_JS, scriptRules: ['*'] },
     { script: ONBOARDING_SHIM_JS, scriptRules: ['*'] },
       { script: BACK_SHIM_JS, scriptRules: ['*'] },
@@ -6770,6 +6895,46 @@ struct WebApp {
    * 【为什么消费后要清掉】不清掉则此后每次回到前台都会重复执行一次
    * （"我只是切回来，它却突然开了个新会话"）。
    */
+  /** 最近会话快捷方式：Web UI 兜底点击最近/首个会话行（冷启动 AppStorage 尚未上报时）。 */
+  private runLastSessionAction(): void {
+    try {
+      this.controller.runJavaScript(OPEN_LAST_SESSION_SCRIPT,
+        (err: BusinessError, result: string) => {
+          if (err) {
+            hilog.warn(DOMAIN, TAG, '最近会话注入失败 err=%{public}s', err.message);
+            return;
+          }
+          hilog.info(DOMAIN, TAG, '最近会话注入结果=%{public}s', result);
+        });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '最近会话注入异常（controller 未挂载？）');
+    }
+  }
+
+  /** 任务状态快捷方式：读 task-state.json 并给出当前状态提示。 */
+  private showTaskStatus(): void {
+    let message: string = '当前无进行中任务';
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path: string = ctx.filesDir + '/dsh/home/task-state.json';
+      if (fileIo.accessSync(path)) {
+        const rec = JSON.parse(fileIo.readTextSync(path)) as Record<string, Object>;
+        if (rec.active === true) {
+          const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
+          const turn: number = Number(rec.turn);
+          message = '任务执行中：' + title + (Number.isFinite(turn) && turn > 0 ? '（第 ' + turn + ' 轮）' : '');
+        } else if (String(rec.state ?? '') === 'error') {
+          message = '最近任务失败';
+        } else if (String(rec.state ?? '') === 'done') {
+          message = '最近任务已完成';
+        }
+      }
+    } catch (e) { /* 读不到就报空闲 */ }
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message, duration: 2500 });
+    } catch (e) { /* ignore */ }
+  }
+
   private applyLaunchAction(): void {
     const id: string = this.launchAction;
     // 真机判据（docs/172）：每次检查都留痕（空也打），用于区分"没被调用"与"读到空值"
@@ -6779,6 +6944,32 @@ struct WebApp {
       return;
     }
     AppStorage.setOrCreate<string>('dshLaunchAction', '');
+    if (id === 'open-last-session') {
+      const sid: string = AppStorage.get<string>('dshActiveSessionId') ?? '';
+      const title: string = AppStorage.get<string>('dshActiveSessionTitle') ?? '';
+      this.pendingOpenSessionId = sid;
+      this.pendingOpenSessionTitle = title;
+      if (sid.length > 0) {
+        this.dispatchWebAction('open-session');
+      } else {
+        this.dispatchWebAction('open-last-session');
+      }
+      return;
+    }
+    if (id === 'open-task-status') {
+      this.showTaskStatus();
+      return;
+    }
+    if (id === 'stop-task') {
+      const sid: string = AppStorage.get<string>('dshLaunchSessionId') ?? '';
+      const title: string = AppStorage.get<string>('dshLaunchTitle') ?? '';
+      AppStorage.setOrCreate<string>('dshLaunchSessionId', '');
+      AppStorage.setOrCreate<string>('dshLaunchTitle', '');
+      this.pendingOpenSessionId = sid;
+      this.pendingOpenSessionTitle = title;
+      this.dispatchWebAction(id);
+      return;
+    }
     if (id === 'open-session') {
       const sid: string = AppStorage.get<string>('dshLaunchSessionId') ?? '';
       const title: string = AppStorage.get<string>('dshLaunchTitle') ?? '';
@@ -6807,6 +6998,14 @@ struct WebApp {
       this.runOpenSessionAction(this.pendingOpenSessionId, this.pendingOpenSessionTitle);
       return;
     }
+    if (id === 'open-last-session') {
+      this.runLastSessionAction();
+      return;
+    }
+    if (id === 'stop-task') {
+      this.runStopTaskAction(this.pendingOpenSessionTitle, this.pendingOpenSessionId);
+      return;
+    }
     this.runNewSessionAction();
   }
 
@@ -6825,6 +7024,63 @@ struct WebApp {
         });
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'DSHM-ACTION 直达会话注入异常（controller 未挂载？）');
+    }
+  }
+
+  /** 通知动作按钮「停止任务」：先切到目标会话（若有），再点击官方 Web UI 的停止生成按钮。 */
+  private runStopTaskAction(title: string, sessionId: string): void {
+    const wantTitle: string = JSON.stringify(title);
+    const wantId: string = JSON.stringify(sessionId);
+    const script: string = `(function () {
+  try {
+    var wantTitle = ${wantTitle};
+    var wantId = ${wantId};
+    function visible(el) {
+      if (!el || el.getClientRects().length === 0) { return false; }
+      var cs = window.getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    }
+    function clickStop() {
+      var labels = ['停止生成', 'Stop generating'];
+      var btns = document.querySelectorAll('button[aria-label]');
+      for (var i = 0; i < btns.length; i++) {
+        var label = String(btns[i].getAttribute('aria-label') || '').trim();
+        if (labels.indexOf(label) >= 0) {
+          if (btns[i].disabled) { return 'already-stopped'; }
+          btns[i].click();
+          return 'clicked-stop';
+        }
+      }
+      return 'stop-not-found';
+    }
+    if (wantId.length > 0 || wantTitle.length > 0) {
+      var rows = document.querySelectorAll('[data-row-key]');
+      for (var j = 0; j < rows.length; j++) {
+        var key = String(rows[j].getAttribute('data-row-key') || '');
+        var label = (rows[j].getAttribute('aria-label') || rows[j].textContent || '').trim();
+        if (((wantId.length > 0 && key.indexOf(wantId) >= 0)
+          || (wantTitle.length > 0 && label.indexOf(wantTitle) >= 0)) && visible(rows[j])) {
+          rows[j].click();
+          setTimeout(clickStop, 700);
+          return 'clicked-session-then-stop';
+        }
+      }
+    }
+    return clickStop();
+  } catch (e) {
+    return 'error:' + (e && e.message ? e.message : String(e));
+  }
+})()`;
+    try {
+      this.controller.runJavaScript(script, (err: BusinessError, result: string) => {
+        if (err) {
+          hilog.warn(DOMAIN, TAG, '停止任务注入失败 err=%{public}s', err.message);
+          return;
+        }
+        hilog.info(DOMAIN, TAG, '停止任务注入结果=%{public}s', result);
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '停止任务注入异常（controller 未挂载？）');
     }
   }
 
@@ -7753,7 +8009,7 @@ struct WebApp {
     if (this.launchUrl.length === 0) return;
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
-    FloatingBallService.startPolling(ctx, this.launchUrl, 'FloatingBallAbility');
+    FloatingBallService.startPolling(ctx, this.launchUrl);
   }
 
   private onLaunchUrlChanged(): void {
@@ -9333,6 +9589,29 @@ struct WebApp {
     this.runDeviceProbe(id, page, port, ++this.discoverGeneration);
     return 'ok';
   }
+  /**
+   * 系统相机拍照入会话（F3）：cameraPicker 由系统相机 UI 完成，不声明 CAMERA 权限。
+   * 使用被拦截的 file selector 把沙箱图片 URI 回传网页，进入正常附件上传链路。
+   */
+  private async runTakePhoto(event: OnShowFileSelectorEvent): Promise<void> {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const file = await takePhoto(ctx);
+      if (file.outcome === PickOutcome.PICKED && file.uri.length > 0) {
+        hilog.info(DOMAIN, TAG, '拍照完成：回传沙箱 URI 进入附件链路');
+        event.result.handleFileList([file.uri]);
+      } else {
+        if (file.outcome !== PickOutcome.CANCELLED && file.reason.length > 0) {
+          hilog.warn(DOMAIN, TAG, '拍照未完成：%{public}s', file.reason);
+        }
+        event.result.handleFileList([]);
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '拍照处理异常');
+      try { event.result.handleFileList([]); } catch (_e) { /* ignore */ }
+    }
+  }
+
   private startScanQr(): string {
     this.runScanQr();
     return 'ok';
@@ -9411,7 +9690,7 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)
@@ -9607,6 +9886,12 @@ struct WebApp {
             }
             hilog.info(DOMAIN, TAG, 'onShowFileSelector 触发（ArkWeb 默认文件选择，input[type=file] 路径）');
             this.dirPickerBridge.writeDiagMarkerPublic('diag-file-selector');
+            if (this.pendingCameraRequest) {
+              this.pendingCameraRequest = false;
+              hilog.info(DOMAIN, TAG, '拍照请求：启动系统相机');
+              this.runTakePhoto(event).catch((_e: Object): void => {});
+              return true;
+            }
             return false;
           })
           // web 侧 console 全量转发到 hilog：官方 web UI 的启动/运行错误

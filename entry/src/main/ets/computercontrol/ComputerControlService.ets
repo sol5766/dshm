@@ -38,8 +38,8 @@ const RECORD_FPS_MAX: number = 5;
 const RECORD_MAX_FRAMES_DEFAULT: number = 300;
 const CMD_PREFIX: string = 'cmd-';
 const ACK_PREFIX: string = 'ack-';
-// 桥轮询间隔：注入延迟上限（Node 侧 25ms 轮询 ack，端到端 ~2 个间隔）。
-const POLL_INTERVAL_MS: number = 50;
+// 桥轮询间隔：注入延迟上限（Node 侧 10ms 轮询 ack，先把等待压到 ~25ms 量级）。
+const POLL_INTERVAL_MS: number = 15;
 // 权限轮询间隔：设置页门控的状态回流上限（impl-04 全盘文件同款常驻轮询范式）。
 const PERMISSION_POLL_INTERVAL_MS: number = 1000;
 const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
@@ -313,9 +313,10 @@ export class ComputerControlService {
 
   private token: string = '';
   private pollTimer: number = -1;
-  // 单飞行：50ms tick 会重叠，重入会让两条命令的按键事件交错（真机实证 4300001）。
+  // 单飞行：15ms tick 会重叠，重入会让两条命令的按键事件交错（真机实证 4300001）。
   private consuming: boolean = false;
   private permissionTimer: number = -1;
+  private accessTokenId: number = -1;
   private mouse: inputEventClient.MouseController | undefined = undefined;
   private keyboard: inputEventClient.KeyboardController | undefined = undefined;
   private status: ControlStatus = {
@@ -865,7 +866,7 @@ export class ComputerControlService {
         await pixelMap.scale(shotScale, shotScale);
       }
       const packer: image.ImagePacker = image.createImagePacker();
-      const buffer: ArrayBuffer = await packer.packing(pixelMap, {
+      const buffer: ArrayBuffer = await packer.packToData(pixelMap, {
         format: usePng ? 'image/png' : 'image/jpeg',
         quality: usePng ? 100 : SCREENSHOT_JPEG_QUALITY,
       });
@@ -1234,10 +1235,13 @@ export class ComputerControlService {
       return denied;
     }
     try {
-      const info = bundleManager.getBundleInfoForSelfSync(
-        bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+      if (this.accessTokenId < 0) {
+        const info = bundleManager.getBundleInfoForSelfSync(
+          bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+        this.accessTokenId = info.appInfo.accessTokenId;
+      }
       const atManager = abilityAccessCtrl.createAtManager();
-      const tokenId = info.appInfo.accessTokenId;
+      const tokenId = this.accessTokenId;
       return {
         controlDevice: atManager.checkAccessTokenSync(tokenId, CONTROL_DEVICE_PERMISSION) === 0,
         screenCapture: atManager.checkAccessTokenSync(tokenId, SCREEN_CAPTURE_PERMISSION) === 0,

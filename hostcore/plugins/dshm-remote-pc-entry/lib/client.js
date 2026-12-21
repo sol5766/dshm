@@ -419,6 +419,7 @@ window.__ModuleLoader__.load({
 						style: { fontSize: 13, lineHeight: '20px', whiteSpace: 'nowrap' },
 					}, granted(kind) ? '已开启' : '去开启'),
 					onClick: () => {
+						if (granted(kind)) return;
 						void post({ action: 'open-permission', permission: kind === 'controlDevice' ? 'control' : 'screen' },
 							kind === 'controlDevice' ? '已打开「辅助操作」系统设置页' : '已打开「截屏」系统设置页');
 					},

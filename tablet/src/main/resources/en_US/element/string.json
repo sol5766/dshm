@@ -1,7 +1,13 @@
 {
   "string": [
-    { "name": "perm_float_ball_reason", "value": "Shows DSHM task status as a floating ball above other apps" },
-    { "name": "perm_writable_code_memory_reason", "value": "Accelerates code execution and tool calls in the built-in script engine" },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "Shows DSHM task status as a floating ball above other apps"
+    },
+    {
+      "name": "perm_writable_code_memory_reason",
+      "value": "Accelerates code execution and tool calls in the built-in script engine"
+    },
     {
       "name": "module_desc",
       "value": "DSHM"
@@ -273,6 +279,14 @@
     {
       "name": "action_paste",
       "value": "Paste"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Recent session"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "Task status"
     }
   ]
 }

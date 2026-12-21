@@ -25,9 +25,10 @@ const SHARED = [
   'form/UsageFormAbility.ets',
   'form/pages/UsageCard.ets',
   'insightintents/StartNewSessionImpl.ets',
+  'system/CardMaterial.ets',
   'system/CardStateWatcher.ets',
 ];
-const SHARED_COUNT = 6;
+const SHARED_COUNT = 7;
 
 /**
  * 2026-12-09：agentextability/AgentExtAbility.ets 移出共享清单——**平台支持面不同**：

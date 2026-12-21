@@ -74,6 +74,7 @@ function facts() {
   const main = read('hostcore/app/main.js');
   const plugin = read('hostcore/plugins/dshm-computer-control-tools/lib/index.js');
   const panel = read('hostcore/plugins/dshm-remote-pc-entry/lib/client.js');
+  const cuaAdapter = read('hostcore/plugins/dshm-cua-ohos/lib/index.js');
   const entryAbility = read('entry/src/main/ets/entryability/EntryAbility.ets');
   const launcher = read('entry/src/main/ets/system/CuaLauncher.ets');
   const moduleEntry = read('entry/src/main/module.json5');
@@ -82,7 +83,7 @@ function facts() {
   const profilePath = './signing/release/dshm1216Release.p7b';
   const profileRaw = existsSync(join(ROOT, profilePath)) ? readFileSync(join(ROOT, profilePath)).toString('latin1') : '';
   return {
-    host, service, main, plugin, panel, entryAbility, launcher, moduleEntry, buildProfile, skill,
+    host, service, main, plugin, panel, cuaAdapter, entryAbility, launcher, moduleEntry, buildProfile, skill,
     entryPerms: permissionsOf('entry/src/main/module.json5'),
     tabletPerms: permissionsOf('tablet/src/main/module.json5'),
     phonePerms: permissionsOf('phone/src/main/module.json5'),
@@ -105,7 +106,8 @@ function evaluate(f) {
     need(f.host.includes(token) && f.service.includes(token), `A3 桥文件 ${token} 两侧不一致`);
   }
   need(f.host.includes('start.request') && f.launcher.includes('start.request'), 'A3b start.request 的生产/消费两侧不一致');
-  need(/POLL_INTERVAL_MS:\s*number = 50/.test(f.service), 'A4 ArkTS 轮询间隔不再是 50ms');
+  need(/POLL_INTERVAL_MS:\s*number = 15/.test(f.service), 'A4 ArkTS 轮询间隔不是 15ms（点击延迟基线）');
+  need(/const POLL_MS = 10;/.test(f.host), 'A4b host ack 轮询间隔不是 10ms（点击延迟基线）');
   need(f.launcher.includes('start.request') && f.launcher.includes('CuaHelperAbility'), 'A5 启动器未消费 start.request');
   need(f.entryAbility.includes('startCuaLauncher'), 'A6 EntryAbility 未挂启动器');
   need(/process"\s*:\s*":cua"/.test(f.moduleEntry), 'A7 CuaHelperAbility 未声明独立 :cua 进程');
@@ -122,6 +124,9 @@ function evaluate(f) {
     need(f.host.includes('permission-probe.json') && f.launcher.includes('permission-probe.json')
       && f.host.includes('readPermissionProbe') && /refreshProbe/.test(f.launcher),
       'A11 权限探针 permission-probe.json 的生产/消费两侧不一致');
+    need(f.launcher.includes('PERMISSION_PROBE_REFRESH_MS') && f.launcher.includes('lastWriteAt')
+      && /now - lastWriteAt < PERMISSION_PROBE_REFRESH_MS/.test(f.launcher),
+      'A11b 权限探针必须按心跳刷新 updatedAt（否则 Host 30s 判陈旧后仍要求去开启）');
     const accessAt = f.host.indexOf("if (toolName === 'computer_request_access')");
     const accessEnd = f.host.indexOf("if (toolName === 'computer_stop')", accessAt);
     const accessBody = accessAt >= 0 && accessEnd > accessAt ? f.host.slice(accessAt, accessEnd) : '';
@@ -132,9 +137,17 @@ function evaluate(f) {
     const openBody = openAt >= 0 && openEnd > openAt ? f.host.slice(openAt, openEnd) : '';
     need(openBody.length > 0 && !/waitForToken\s*\(|writeStartRequest\s*\(/.test(openBody),
       'A13 去开启权限只写 permission.request，不得拉起 :cua');
+    need(openBody.includes('alreadyGranted') && /if \(alreadyGranted\)/.test(openBody),
+      'A13b 已授权权限不得再写 permission.request / 跳系统设置页');
     need(f.launcher.includes('openPermissionPage') && f.launcher.includes('openPermissionOnSetting')
       && f.launcher.includes('permission.request'),
       'A14 主进程未处理 permission.request 直接打开系统设置页');
+    need(f.launcher.includes('already granted; skip settings'),
+      'A14b 主进程权限请求消费端也要对已授权项短路');
+    need(f.cuaAdapter.includes('skip_window_layout: true')
+      && f.cuaAdapter.includes("callHostTool('computer_request_access', {})")
+      && f.cuaAdapter.includes('if (granted) return;'),
+      'A15 官方 CUA adapter 需跳过重复 window_layout、快速门禁并避免已授权时重开设置页');
   }
 
   // ② op 白名单
@@ -213,6 +226,8 @@ if (SELF_TEST) {
     ['M8 TARGET 丢 additionalProperties', (f) => ({ ...f, plugin: f.plugin.replace(/additionalProperties: false,/g, '') })],
     ['M9 权限探针文件名漂移', (f) => ({ ...f, launcher: f.launcher.replaceAll('permission-probe.json', 'permission-probe-old.json') })],
     ['M10 request_access 又开始拉起 :cua', (f) => ({ ...f, host: f.host.replace('const snap = statusSnapshot();', 'writeStartRequest(); const snap = statusSnapshot();') })],
+    ['M11 权限探针去掉心跳（30s 后老问题复现）', (f) => ({ ...f, launcher: f.launcher.replace('if (key === lastProbe && now - lastWriteAt < PERMISSION_PROBE_REFRESH_MS) {', 'if (key === lastProbe) {') })],
+    ['M12 已授权仍写 permission.request', (f) => ({ ...f, host: f.host.replace('if (alreadyGranted) {', 'if (false && alreadyGranted) {') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {

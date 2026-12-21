@@ -4631,9 +4631,14 @@ export class SessionHub {
     this.notify();
   }
 
-  /** 取消当前轮次（D3 §5.1 Esc / 停止按钮） */
-  async cancelTurn(): Promise<boolean> {
-    const sessionId: string = this.selectedSessionId;
+  /**
+   * 取消当前轮次（D3 §5.1 Esc / 停止按钮）。
+   * 可选 sessionIdOverride 用于通知动作按钮等非当前选中会话的取消请求。
+   */
+  async cancelTurn(sessionIdOverride?: string): Promise<boolean> {
+    const target: string = sessionIdOverride !== undefined && sessionIdOverride.length > 0
+      ? sessionIdOverride : this.selectedSessionId;
+    const sessionId: string = target;
     if (sessionId.length === 0) {
       return false;
     }
@@ -4646,11 +4651,13 @@ export class SessionHub {
     }
     const result: RpcResult = await this.conn.call(SESSION_CANCEL_ENDPOINT, args);
     if (result.ok) {
-      this.running = false;
-      this.turnSettling = false;
-      this.runAnchor = '';
-      this.runBaselineId = '';
-      this.stopRunWatch();
+      if (sessionId === this.selectedSessionId) {
+        this.running = false;
+        this.turnSettling = false;
+        this.runAnchor = '';
+        this.runBaselineId = '';
+        this.stopRunWatch();
+      }
       this.refreshPageSoon(sessionId, 250);
       this.record('cancel accepted');
       this.notify();

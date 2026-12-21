@@ -395,6 +395,7 @@ async function ensureMetrics() {
   const payload = await callHostTool('computer_get_state', {
     include_screenshot: true,
     screenshot_format: 'png',
+    skip_window_layout: true,
   });
   if (typeof payload?.screenshot_path !== 'string' || payload.screenshot_path.length === 0) {
     throw fail(
@@ -407,7 +408,17 @@ async function ensureMetrics() {
 
 async function refreshGate() {
   if (metrics === null) return ensureMetrics();
-  await callHostTool('computer_get_state', { include_screenshot: false });
+  /*
+   * 每次 getState 都走一次 computer_get_state 会多一次文件桥 window_layout 往返；
+   * 这里改用纯状态读取（主进程探针，不拉起 helper），只做 enabled/双权限门禁。
+   */
+  const info = await callHostTool('computer_request_access', {});
+  if (info?.enabled !== true) {
+    throw fail('PERMISSION_NEEDED', '电脑控制未开启：请先在「设备与连接 → 本机电脑控制」打开开关');
+  }
+  if (info?.permission !== 'granted') {
+    throw fail('PERMISSION_NEEDED', '电脑控制权限未就绪：请在系统设置开启「辅助操作」与「截屏」');
+  }
   return metrics;
 }
 
@@ -449,11 +460,23 @@ function existingPathOrNull(file) {
 }
 
 async function requestHostPermission(kind) {
+  let info = null;
   try {
-    await callHostTool('computer_request_access', {});
+    info = await callHostTool('computer_request_access', {});
   } catch {
     // 即使 helper 还没拉起，仍写下 permission.request，下一次 helper 启动会消费。
   }
+  /*
+   * 已授权就不再写 permission.request：避免旧状态/重复调用反复拉起系统设置页。
+   * 只有确缺该项权限时才落请求。
+   */
+  const permissions = info && typeof info.permissions === 'object' && info.permissions !== null
+    ? info.permissions
+    : null;
+  const granted = permissions !== null && (kind === 'screenRecording'
+    ? permissions.screenCapture === true
+    : permissions.controlDevice === true);
+  if (granted) return;
   await writePermissionRequest(kind);
 }
 
@@ -590,6 +613,7 @@ async function handleNative(method, rawParams) {
       const payload = await callHostTool('computer_get_state', {
         include_screenshot: true,
         screenshot_format: 'png',
+        skip_window_layout: true,
       });
       const file = existingPathOrNull(payload?.screenshot_path);
       if (file === null || payload?.capture === undefined) {

@@ -42,6 +42,7 @@ const PURE_SHARED = new Set([
   'form/pages/UsageCard.ets',               // 2026-12-09 P0-1 令牌化已三端同步
   'insightintents/StartNewSessionImpl.ets',
   'share/ShareReceiverAbility.ets',
+  'system/CardMaterial.ets',
   'system/CardStateWatcher.ets',
   'view/AboutPanel.ets',
 ]);

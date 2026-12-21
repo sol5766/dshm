@@ -59,6 +59,21 @@ export default class FloatingBallAbility extends UIAbility {
       this.margin = Math.round(20 * density);
 
       this.hostWin = host;
+      /*
+       * 宿主主窗只作「置顶父窗 + 子窗跟随」的定位锚点，绝不能露出底色。
+       * FloatingBallHost 页面本身透明，但窗口默认背景仍是系统 #FFF0F0F0（深色 #FF1A1A1A）；
+       * 不抹掉的话会从半透明悬浮球中心透出一块白方块（PC 实测复现）。桌宠 PetAbility
+       * 已踩过同款坑：宿主要同时清窗口背景、容器色、阴影，启动窗图标也要用透明资源。
+       */
+      try {
+        host.setWindowBackgroundColor('#00000000');
+      } catch (e) { /* 旧版本忽略 */ }
+      try {
+        await host.setWindowShadowEnabled(false);
+      } catch (e) { /* 忽略 */ }
+      try {
+        host.setWindowContainerColor('#00000000', '#00000000');
+      } catch (e) { /* 忽略 */ }
       try {
         await host.setWindowLimits({ minWidth: 40, minHeight: 40 }, true);
       } catch (e) { /* 部分形态不支持缩限：忽略 */ }
@@ -84,6 +99,13 @@ export default class FloatingBallAbility extends UIAbility {
       await sub.setUIContent('pages/FloatingBall');
       try {
         sub.setWindowBackgroundColor('#00000000');
+      } catch (e) { /* 忽略 */ }
+      /* 圆角/阴影由卡片自身绘制，关掉系统窗口装饰，避免与半透明卡片叠出白边。 */
+      try {
+        await sub.setWindowCornerRadius(0);
+      } catch (e) { /* 忽略 */ }
+      try {
+        sub.setWindowShadowRadius(0);
       } catch (e) { /* 忽略 */ }
       try {
         await sub.setWindowFocusable(false);

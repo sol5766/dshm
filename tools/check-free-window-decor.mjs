@@ -391,8 +391,10 @@ function inspect(source, webSource, moduleName) {
   assert.ok(destroy.indexOf('this.decorContentReady = false;') < destroy.indexOf('this.unbindGeometry('));
   assert.ok(destroy.includes('this.decorStage = undefined;'));
   assert.ok(destroy.includes('this.mainWindow = undefined;'));
-  assert.ok(production.methods.get('onWindowStageCreate').includes('this.decorStage !== windowStage'));
-  assert.ok(production.methods.get('onWindowStageCreate').includes('this.decorContentReady = !err.code;'));
+  const stageCreate = (production.methods.get('onWindowStageCreate') ?? '') + '\n'
+    + (production.methods.get('setupWindowStage') ?? '');
+  assert.ok(stageCreate.includes('this.decorStage !== windowStage'));
+  assert.ok(stageCreate.includes('this.decorContentReady = !err.code;'));
   assert.ok(production.methods.get('onBackground').includes('this.decorForeground = false;'));
   assert.ok(!production.methods.get('refreshDecorCaps').includes('setTimeout'));
   assert.ok(diagnostics.some(line => line.includes('desired=restore') && line.includes('decorCallOk=')));

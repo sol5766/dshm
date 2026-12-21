@@ -301,6 +301,16 @@
           "when": "inuse"
         }
       },
+      {
+        "name": "ohos.permission.SET_WINDOW_TRANSPARENT",
+        "reason": "$string:perm_window_transparent_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      }
     ],
     "abilities": [
       {
@@ -452,8 +462,8 @@
         "description": "$string:EntryAbility_desc",
         "icon": "$media:app_icon",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon",
-        "startWindowBackground": "$color:start_window_background",
+        "startWindowIcon": "$media:cua_transparent",
+        "startWindowBackground": "$color:cua_transparent",
         "launchType": "specified",
         "exported": false,
         /*
@@ -475,7 +485,7 @@
         "description": "$string:EntryAbility_desc",
         "icon": "$media:app_icon",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon",
+        "startWindowIcon": "$media:cua_transparent",
         "startWindowBackground": "$color:floating_transparent",
         "launchType": "singleton",
         "exported": false,
