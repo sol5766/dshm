@@ -990,3 +990,4 @@
 
 - 通过 `hdc file send -b com.dshm.dshmstartupqa` 写应用模块私有 `.../haps/entry/files/plugin-imports/r196-addprobe`，插件页安装对话框填写该路径可 inspect、安装、启用、重启；探针 `client.js` 在设备日志确认 `module evaluated`、`apply called, slots=yes`、16 项 `plugins.add.actions` 注册成功（`dispose=function`），但添加菜单原生两项之外仍无探针行，`render` 日志未出现。说明第三方客户端模块已加载并调用槽位注册，但贡献项未进入 native mirror 所读的页面 DOM；P0.1/P0.2 正例与侧栏常驻行真机正例仍缺。测试后已通过插件页卸载探针；未触碰既有 `dsh-hooks`、`@local/dsh-deveco-code`。
 - 证据目录：`dist/acceptance/20261221-r200/`（构建日志、安装/冷启/插件页/添加菜单/探针截图与布局 JSON）与 `dist/acceptance/20261221-r196/probe-plugin/`（合成探针，未入库）。
+- 全量回放 762 项：20 项失败与 R194 基线完全一致（added=[]，removed=[]），证据见 dist/acceptance/20261221-r200/ 下的 full-gates.json 与 compare-r194.json。
