@@ -12,7 +12,9 @@
  *     继承；原生取既有弱化档 `desktop_surface_label_tertiary`）；
  *   - `.chevron:119-122` color label-caption（原生镜像 `desktop_surface_label_caption`）。
  * 交互/无障碍/协议不回退：focusOnTouch(false)、accessibilityGroup/Selected/Text、
- * bindMenu + desktopMenuOptions(Placement.BottomLeft) 沉浸材质入口、agentPresets/select 写回。
+ * bindMenu + desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG) 沉浸材质入口
+ * （PresetPicker.tsx:104 <Menu> 不传 compact → MenuSurface 默认 --dsw-radius-lg 16 外框）、
+ * agentPresets/select 写回。
  *
  * 用法：
  *   node tools/check-agent-preset-picker.mjs
@@ -133,8 +135,8 @@ export function judge(texts) {
   // ── 度量 / 几何 ──────────────────────────────────────────────
   req(typeof tokensSrc === 'string' && /export const DESKTOP_TYPE_SMALL_LINE: number = 20;/.test(tokensSrc),
     'DesktopSurfaceTokens：缺少 DESKTOP_TYPE_SMALL_LINE = 20（13/20 行高档）');
-  req(/import \{ DESKTOP_TYPE_SMALL_LINE \} from '\.\/DesktopSurfaceTokens';/.test(src),
-    '未从 ./DesktopSurfaceTokens 引入 DESKTOP_TYPE_SMALL_LINE');
+  req(/import \{ DESKTOP_RADIUS_LG, DESKTOP_TYPE_SMALL_LINE \} from '\.\/DesktopSurfaceTokens';/.test(src),
+    '未从 ./DesktopSurfaceTokens 引入 DESKTOP_RADIUS_LG 与 DESKTOP_TYPE_SMALL_LINE');
   req(/\.fontSize\(Fs\.COMPACT\)/.test(caption), '主文字字号应使用 Fs.COMPACT（13）');
   req(/\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/.test(caption),
     '主文字缺少行高 20（lineHeight(DESKTOP_TYPE_SMALL_LINE)）');
@@ -200,8 +202,8 @@ export function judge(texts) {
     'onClick 需切换展开并在打开时 load()');
   req(/\.bindMenu\(this\.open, this\.PresetMenu, this\.menuOptions\(\)\)/.test(chain),
     '需保留 bindMenu(this.open, this.PresetMenu, this.menuOptions())');
-  req(/const options = desktopMenuOptions\(Placement\.BottomLeft\);\s*options\.onDisappear = \(\): void => \{ this\.closeMenu\(\); \};/.test(src),
-    '需保留 desktopMenuOptions(Placement.BottomLeft) 与 onDisappear closeMenu');
+  req(/const options = desktopMenuOptions\(Placement\.BottomLeft, DESKTOP_RADIUS_LG\);\s*options\.onDisappear = \(\): void => \{ this\.closeMenu\(\); \};/.test(src),
+    '需保留 desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG) 外框 16 与 onDisappear closeMenu');
   req(/ForEach\(this\.available\(\),[\s\S]*?MenuItem\(\{ content: desktopAgentPresetName\(choice\.id, choice\.name\), labelInfo: displayDescription\(choice\) \}\)[\s\S]*?\.key\('desktopAgentPreset-' \+ choice\.id\)\.selectIcon\(true\)\.selected\(this\.currentId\(\) === choice\.id\)[\s\S]*?\.onChange\(\(\): void => \{ this\.select\(choice\); \}\)/.test(menu),
     '菜单项需保留可用预设过滤、名称/描述、选中态与 select 回调');
   req(/host\.call\('agentPresets\/select', \{ 'agentId': owner, 'agentPreset': choice\.id \}\)/.test(select),
@@ -271,7 +273,9 @@ if (process.argv.includes('--self-test')) {
     [PICKER, rep(PICKER, 'desktop_a11y_agent_preset_picker', 'desktop_agent_preset_standard'), /desktop_a11y_agent_preset_picker/],
     [PICKER, rep(PICKER, 'this.open = !this.open;\n            if (this.open) { this.load(); }', 'this.open = true;'), /onClick 需切换/],
     [PICKER, rep(PICKER, '.bindMenu(this.open, this.PresetMenu, this.menuOptions())', ''), /bindMenu\(this\.open/],
-    [PICKER, rep(PICKER, 'desktopMenuOptions(Placement.BottomLeft)', 'desktopMenuOptions(Placement.TopLeft)'), /Placement\.BottomLeft/],
+    [PICKER, rep(PICKER, 'desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG)', 'desktopMenuOptions(Placement.TopLeft, DESKTOP_RADIUS_LG)'), /Placement\.BottomLeft/],
+    [PICKER, rep(PICKER, 'desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG)', 'desktopMenuOptions(Placement.BottomLeft)'), /DESKTOP_RADIUS_LG/],
+    [PICKER, rep(PICKER, "import { DESKTOP_RADIUS_LG, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", "import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';"), /未从 \.\/DesktopSurfaceTokens 引入 DESKTOP_RADIUS_LG/],
     [PICKER, rep(PICKER, ".selectIcon(true).selected(this.currentId() === choice.id)", '.selected(this.currentId() === choice.id)'), /菜单项需保留/],
     [PICKER, rep(PICKER, "host.call('agentPresets/select', { 'agentId': owner, 'agentPreset': choice.id })", "host.call('agentPresets/set', { 'agentId': owner, 'agentPreset': choice.id })"), /agentPresets\/select/],
     [PICKER, rep(PICKER, 'this.accepted = reply.value;', "this.accepted = '';"), /写回成功 accepted/],

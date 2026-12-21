@@ -16,7 +16,8 @@ import { DesktopFilePreviewFailure, desktopFilePreviewFailureRecourse, desktopFi
   desktopFilePreviewRetryLabel } from './DesktopFilePreviewErrors';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
-import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';
 import { DesktopFileSearchPreferencePatch, DesktopFileSearchRule } from './DesktopFileSearchModel';
 import { DesktopFileSearchPreferenceBook } from './DesktopFileSearchPreference';
 import { DesktopFileNameSpan, desktopWorkspaceRelativePath } from './DesktopFileSearchResults';
@@ -1788,17 +1789,19 @@ export struct DesktopFilesPane {
 
   private fileContextOptions(key: string): ContextMenuOptions {
     const visible = this.fileMenu;
+    // 原版文件预览（TextPreview kind='file'）走 MenuOverlay 的默认 Menu：未传 compact，
+    // 外框为 --dsw-radius-lg（16vp），故这里用 DESKTOP_RADIUS_LG，不跟随普通菜单的 12。
     if (visible?.target.key !== key) {
       if (this.idleFileContextOptions === undefined) {
         const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
-        this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,
+        this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,
           systemMaterial: idle.systemMaterial };
       }
       return this.idleFileContextOptions;
     }
     const options: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
     const serial = visible.serial;
-    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,
+    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,
       systemMaterial: options.systemMaterial, offset: visible.offset,
       onDisappear: (): void => { this.finishFileMenu(serial); } };
   }

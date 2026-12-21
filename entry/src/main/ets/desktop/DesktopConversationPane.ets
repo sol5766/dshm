@@ -3387,7 +3387,7 @@ export struct DesktopConversationPane {
   }
 
   private permissionMenuOptions(): MenuOptions {
-    const options = desktopMenuOptions(this.menuOptions?.placement ?? Placement.TopLeft);
+    const options = desktopMenuOptions(this.menuOptions?.placement ?? Placement.TopLeft, DESKTOP_RADIUS_LG);
     options.onDisappear = (): void => { this.permissionMenuOpen = false; };
     return options;
   }

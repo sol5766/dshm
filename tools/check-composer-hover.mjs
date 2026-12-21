@@ -68,6 +68,17 @@ export function verify(source) {
     }
   }
   if (source.includes('.hoverEffect(HoverEffect.Highlight)')) problems.push('会话区不得叠加系统灰高亮');
+  // PermissionSelect.tsx:174 <Menu> 不传 compact → MenuSurface 默认 --dsw-radius-lg(16) 外框。
+  const permOptsAt = source.indexOf('  private permissionMenuOptions(): MenuOptions {');
+  const permOpts = permOptsAt < 0 ? '' : source.slice(permOptsAt, permOptsAt + 500);
+  if (permOpts.length === 0) {
+    problems.push('找不到 permissionMenuOptions，无法确认权限菜单外框');
+  } else if (!permOpts.includes('desktopMenuOptions(this.menuOptions?.placement ?? Placement.TopLeft, DESKTOP_RADIUS_LG)')) {
+    problems.push('权限菜单未显式以 DESKTOP_RADIUS_LG 取外框（MenuSurface 非 compact 默认 16）');
+  }
+  if (!source.includes('.bindMenu(this.permissionMenuOpen, this.permissionMenuItems(), this.permissionMenuOptions())')) {
+    problems.push('权限药丸 bindMenu 未接 permissionMenuOptions()');
+  }
   if (!source.includes("this.hoveredControl === 'composerPermission' && !this.busy ?")) {
     problems.push('忙碌状态的权限按钮不得继续悬停');
   }
@@ -235,6 +246,14 @@ function selfTest(source) {
       mutated: source.replace("fontColor: $r('app.color.desktop_surface_label_caption')", "fontColor: $r('sys.color.font_tertiary')") },
     { name: '权限菜单箭头不翻转', expect: 'atLeastOne',
       mutated: source.replace('angle: this.permissionMenuOpen ? 180 : 0', 'angle: 0') },
+    { name: '权限菜单外框退回默认 12', expect: 'atLeastOne',
+      mutated: source.replace(
+        'this.menuOptions?.placement ?? Placement.TopLeft, DESKTOP_RADIUS_LG',
+        'this.menuOptions?.placement ?? Placement.TopLeft') },
+    { name: '权限药丸 bindMenu 未接 permissionMenuOptions', expect: 'atLeastOne',
+      mutated: source.replace(
+        '.bindMenu(this.permissionMenuOpen, this.permissionMenuItems(), this.permissionMenuOptions())',
+        '.bindMenu(this.permissionMenuOpen, this.permissionMenuItems(), desktopMenuOptions(Placement.TopLeft))') },
     {
       name: '对照臂：当前树零问题',
       mutated: source,

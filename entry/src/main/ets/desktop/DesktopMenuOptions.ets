@@ -2,7 +2,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { LengthMetrics, uiMaterial } from '@kit.ArkUI';
 import { immersiveMaterialOf } from 'platform';
 
-/** WebUI 菜单外框圆角：`--dsw-radius-md` = 12（MenuView.module.css 的 .menu）。 */
+/** 共用原生默认值，对应 WebUI compact MenuSurface 的 `--dsw-radius-md`（12 vp）。 */
 export const DESKTOP_MENU_RADIUS: number = 12;
 
 /** 使用量/上下文等统计弹层的圆角：WebUI stat-dialog 的 --dsw-radius-lg = 16。 */
@@ -28,16 +28,17 @@ export function desktopPluginEntryItems(browse: (() => void) | undefined, create
   return items;
 }
 
-export function desktopMenuOptions(placement: Placement): MenuOptions {
+/** 已核对原版为非 compact 的入口显式传入 `DESKTOP_RADIUS_LG`。 */
+export function desktopMenuOptions(placement: Placement, radius: number = DESKTOP_MENU_RADIUS): MenuOptions {
   if (deviceInfo.sdkApiVersion >= 26) {
     try {
-      return { placement: placement, borderRadius: DESKTOP_MENU_RADIUS,
+      return { placement: placement, borderRadius: radius,
         systemMaterial: immersiveMaterialOf(uiMaterial.ImmersiveStyle.THICK, false) };
     } catch (_) {
-      return { placement: placement, borderRadius: DESKTOP_MENU_RADIUS };
+      return { placement: placement, borderRadius: radius };
     }
   }
-  return { placement: placement, borderRadius: DESKTOP_MENU_RADIUS };
+  return { placement: placement, borderRadius: radius };
 }
 
 /** 宽字段的下拉以触发框起点为锚。限制可见高度避免长菜单挤到左侧导航上。 */

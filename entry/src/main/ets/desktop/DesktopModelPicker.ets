@@ -4,12 +4,12 @@ import { accessibility } from '@kit.AccessibilityKit';
 import { KeyCode } from '@kit.InputKit';
 import type { ModelOption, ModelSelection } from 'appstate';
 import { desktopLocalizedText } from './DesktopHostActions';
-import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopFilterModelGroups, desktopModelEffort, desktopModelMatches } from './DesktopModelCatalog';
 import type { DesktopModelCatalog, DesktopModelFailure, DesktopModelGroup } from './DesktopModelCatalog';
 import { controlMaterial, motionDuration } from 'platform';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
 
 @Component
@@ -641,7 +641,7 @@ export struct DesktopModelPicker {
         return false;
       })
       .bindPopup(this.opened, { builder: this.Popup(), placement: this.placement, focusable: true, mask: false,
-        enableArrow: false, radius: DESKTOP_MENU_RADIUS,
+        enableArrow: false, radius: DESKTOP_RADIUS_LG,
         systemMaterial: desktopMenuOptions(this.placement).systemMaterial,
         onStateChange: (event): void => { if (!event.isVisible && this.opened) { this.close(); } } }).hoverEffect(HoverEffect.None)
   }

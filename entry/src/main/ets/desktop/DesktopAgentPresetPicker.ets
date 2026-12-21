@@ -4,7 +4,7 @@ import { desktopHostProblem } from './DesktopHostActions';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopPresetVisible } from './DesktopCodingTools';
 import { desktopMenuOptions } from './DesktopMenuOptions';
-import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_LG, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 
@@ -151,7 +151,7 @@ export struct DesktopAgentPresetPicker {
   }
 
   private menuOptions(): MenuOptions {
-    const options = desktopMenuOptions(Placement.BottomLeft);
+    const options = desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG);
     options.onDisappear = (): void => { this.closeMenu(); };
     return options;
   }

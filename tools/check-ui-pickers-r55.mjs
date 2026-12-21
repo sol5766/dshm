@@ -18,7 +18,9 @@
  *   [B-14] ModelPicker TeamPane teamProblem：Row(space 6) + pad 6 7 + Radius.M +
  *          margin bottom 3 + lineHeight 16 + desktop_surface_hover_danger 底
  *          （ModelSelect.module.css .error，interactive-bg-hover-danger）。
- *   [REGRESS] 焦点 / a11y / hover / 键盘 / 回调 / 业务分支与尺寸不回退。
+ *   [REGRESS] 焦点 / a11y / hover / 键盘 / 回调 / 业务分支与尺寸不回退；
+ *             ModelPicker.bindPopup 外框显式 radius: DESKTOP_RADIUS_LG（ModelSelect.tsx:552
+ *             <MenuSurface> 不传 compact，ModelSelect.module.css .menu/.settingsMenu 未覆盖半径）。
  *   [FOCUS] ModelPicker.focusAfterRender / close 真实方法 stripTypeScriptTypes+vm 假定时器回放：
  *           requestFocus(150002) 异常不外冒；close(true) 回焦 trigger；旧轮/会话/菜单变化不聚焦。
  *
@@ -265,6 +267,9 @@ export function judge(data) {
     model.includes('systemMaterial: desktopMenuOptions(this.placement).systemMaterial') &&
     model.includes('focusBox(desktopFocusBox())'),
     'ModelPicker 团队失败播报 / 弹层材质 / 焦点环回退');
+  need('REGRESS', model.includes('enableArrow: false, radius: DESKTOP_RADIUS_LG,') &&
+    model.includes("import { DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';"),
+    'ModelPicker bindPopup 外框半径未显式取 DESKTOP_RADIUS_LG（MenuSurface 非 compact 默认 16）');
 
   // ── 全局回归：三文件 hover 策略 / 键盘可达性 ───────────────────────────────────────────────
   need('REGRESS', picker.includes("if (this.snapshot.ready) {\n          Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))") &&
@@ -338,6 +343,20 @@ export function selfTest(data) {
       mutate: (d) => ({ approval: replaceOnce(d.approval,
         ".backgroundColor(this.rejectHoverActive() ? $r('app.color.desktop_approval_reject_hover_background') : Color.Transparent)",
         ".backgroundColor(Color.Transparent)", 'reject hover bg') }),
+    },
+    {
+      name: 'REGRESS ModelPicker 弹层外框半径退回默认 12',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'enableArrow: false, radius: DESKTOP_RADIUS_LG,',
+        'enableArrow: false, radius: 12,', 'model popup radius') }),
+    },
+    {
+      name: 'REGRESS ModelPicker 弹层外框漏引 DESKTOP_RADIUS_LG',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "import { DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
+        "import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", 'model radius import') }),
     },
     {
       name: 'B-13 重名行内层 gap 回退 6',

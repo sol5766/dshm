@@ -16239,7 +16239,7 @@ struct DesktopWorkspace {
   }
 
   private dockTabContextOptions(pane: number, tab: string): MenuOptions {
-    const options = desktopMenuOptions(Placement.BottomLeft);
+    const options = desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG);
     const menu = this.dockTabContext;
     if (menu === undefined || !this.isDockTabContext(pane, tab)) { return options; }
     options.offset = menu.offset;
@@ -17138,7 +17138,7 @@ struct DesktopWorkspace {
           .backgroundColor(this.chromeHoverFill('dockMore-' + index + '-' + tab.id))
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.chromeHover('dockMore-' + index + '-' + tab.id, hovered); })
-          .bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft))
+          .bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG))
       }
     }.height(28).borderRadius(8).hoverEffect(HoverEffect.None)
       .border({ width: { left: DOCK_TAB_START_BORDER }, color: this.dockDropCue === tab.id ? $r('app.color.desktop_state_business_primary') : Color.Transparent })

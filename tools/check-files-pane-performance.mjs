@@ -149,10 +149,10 @@ export function judge(files) {
     /private idleFileContextOptions\?: ContextMenuOptions = undefined;/,
     '缺少 idleFileContextOptions 惰性缓存字段');
   expect(problems, 'fileContextOptions', regions.contextOptions,
-    /const visible = this\.fileMenu;\s*\n\s*if \(visible\?\.target\.key !== key\) \{\s*\n\s*if \(this\.idleFileContextOptions === undefined\) \{\s*\n\s*const idle: MenuOptions = desktopMenuOptions\(Placement\.BottomLeft\);\s*\n\s*this\.idleFileContextOptions = \{ placement: Placement\.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,\s*\n\s*systemMaterial: idle\.systemMaterial \};\s*\n\s*\}\s*\n\s*return this\.idleFileContextOptions;\s*\n\s*\}/,
+    /const visible = this\.fileMenu;(?:\s*\n\s*\/\/[^\n]*)*\s*\n\s*if \(visible\?\.target\.key !== key\) \{\s*\n\s*if \(this\.idleFileContextOptions === undefined\) \{\s*\n\s*const idle: MenuOptions = desktopMenuOptions\(Placement\.BottomLeft\);\s*\n\s*this\.idleFileContextOptions = \{ placement: Placement\.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,\s*\n\s*systemMaterial: idle\.systemMaterial \};\s*\n\s*\}\s*\n\s*return this\.idleFileContextOptions;\s*\n\s*\}/,
     '非当前菜单的 options 应复用同一 idle 对象，不得每次重建');
   expect(problems, 'fileContextOptions', regions.contextOptions,
-    /return \{ placement: Placement\.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,\s*\n\s*systemMaterial: options\.systemMaterial, offset: visible\.offset,\s*\n\s*onDisappear: \(\): void => \{ this\.finishFileMenu\(serial\); \} \};/,
+    /return \{ placement: Placement\.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,\s*\n\s*systemMaterial: options\.systemMaterial, offset: visible\.offset,\s*\n\s*onDisappear: \(\): void => \{ this\.finishFileMenu\(serial\); \} \};/,
     '当前菜单 options 的 offset / onDisappear(serial) 行为丢失');
   if (regions.contextOptions.includes('desktopMenuOptions(Placement.BottomLeft)') === false) {
     problems.push('✗ fileContextOptions 不再经 desktopMenuOptions（沉浸材质配置丢失）');
@@ -293,15 +293,23 @@ const MUTANTS = [
     (t) => t.replace(`    if (visible?.target.key !== key) {
       if (this.idleFileContextOptions === undefined) {
         const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
-        this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,
+        this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,
           systemMaterial: idle.systemMaterial };
       }
       return this.idleFileContextOptions;
     }`,
     `    if (visible?.target.key !== key) {
       const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
-      return { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS, systemMaterial: idle.systemMaterial };
+      return { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG, systemMaterial: idle.systemMaterial };
     }`)],
+  ['fileContextOptions idle 圆角回退 12',
+    (t) => t.replace(`this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,`,
+      `this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,`)],
+  ['fileContextOptions 当前菜单圆角回退 12',
+    (t) => t.replace(`    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,
+      systemMaterial: options.systemMaterial, offset: visible.offset,`,
+      `    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,
+      systemMaterial: options.systemMaterial, offset: visible.offset,`)],
   ['fileContextOptions 丢失 onDisappear',
     (t) => t.replace(`      systemMaterial: options.systemMaterial, offset: visible.offset,
       onDisappear: (): void => { this.finishFileMenu(serial); } };`,

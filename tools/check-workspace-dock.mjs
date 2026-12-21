@@ -394,6 +394,19 @@ export function judge(sources) {
     }
   }
 
+  // 12b. 右坞页签菜单外框对齐 WebUI MenuOverlay 默认 Menu（--dsw-radius-lg = 16vp），
+  //      经 desktopMenuOptions 可选 radius（默认仍为 DESKTOP_MENU_RADIUS = 12，不改其它菜单）。
+  const dockTabOptions = sliceUntil(workspace, 'private dockTabContextOptions(pane: number, tab: string): MenuOptions {', ['\n  }']);
+  if (dockTabOptions.length === 0 ||
+    !/const options = desktopMenuOptions\(Placement\.BottomLeft, DESKTOP_RADIUS_LG\);/.test(dockTabOptions) ||
+    !/options\.offset = menu\.offset;/.test(dockTabOptions) ||
+    !/options\.onDisappear = \(\): void => \{/.test(dockTabOptions)) {
+    problems.push('dockTabContextOptions 未以 DESKTOP_RADIUS_LG 取菜单外框（或丢失 offset/onDisappear 行为）');
+  }
+  if (!workspace.includes('.bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG))')) {
+    problems.push('DockTab 更多钮 bindMenu(DockTabMenu) 未以 DESKTOP_RADIUS_LG 取菜单外框');
+  }
+
   // 10. 分栏上限保持 2：偏好恢复 / 模型拆分 / 宿主渲染三处一致（MAX_DOCK_PANES=4 需嵌套 split 树，原生为单 fraction 两分栏）。
   if (!/if \(rows\.length > 2\) \{ return layout; \}/.test(preference) ||
     !/fraction: panes\.length === 2 \? layout\.fraction : 0\.5/.test(preference)) {
@@ -674,6 +687,14 @@ function selfTest(sources) {
     ['关闭续接丢 page/panel 握手', () => mutate(sources, 'workspace',
       "if (token !== this.dockTabFocusContinuation || !this.pageActive || !this.pageVisible ||\n        this.panel !== 'session' || this.settingsOpen || this.switching || !this.readingFocused) { return; }",
       "if (token !== this.dockTabFocusContinuation || !this.panel !== 'session') { return; }")],
+    ['DockTab 页签菜单外框回退 12', () => mutate(sources, 'workspace',
+      'const options = desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG);',
+      'const options = desktopMenuOptions(Placement.BottomLeft);')],
+    ['DockTab 更多钮菜单外框回退 12', () => mutate(sources, 'workspace',
+      '.bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG))',
+      '.bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft))')],
+    ['DockTab 菜单选项丢 offset', () => mutate(sources, 'workspace',
+      '    options.offset = menu.offset;\n', '')],
     ['closeDockTab 直接调度续接', () => mutate(sources, 'workspace',
       'else { this.removeDockTab(index, id); }',
       "else { this.removeDockTab(index, id); this.scheduleDockTabFocusContinuation(this.rightDock, 0, id, '', this.data, undefined, this.sessionId); }")],
