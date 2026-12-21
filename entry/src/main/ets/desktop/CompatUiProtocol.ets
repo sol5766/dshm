@@ -202,10 +202,16 @@ export interface CompatVisual {
   placeholderOnly?: boolean;
   titleOnly?: boolean;
   tone?: string;
+  /** 仅 button 可携带：纯图标按钮的受控图标键（仅白名单三值）。 */
+  icon?: string;
 }
 
 const COMPAT_VISUAL_TONES: string[] = [
   'muted', 'secondary', 'badge', 'primary', 'ghost', 'danger', 'filled', 'brand'
+];
+
+const COMPAT_VISUAL_ICONS: string[] = [
+  'close-outline', 'plus-outline', 'search-outline'
 ];
 
 function visualInteger(source: Object, key: string, min: number, max: number): number | undefined {
@@ -215,7 +221,7 @@ function visualInteger(source: Object, key: string, min: number, max: number): n
 }
 
 /** A rejected hint never removes an otherwise valid interactive control. */
-export function compatSanitizeVisual(source: Object): CompatVisual | undefined {
+export function compatSanitizeVisual(source: Object, allowIcon: boolean): CompatVisual | undefined {
   if (!isRecord(source)) { return undefined; }
   const visual: CompatVisual = {};
   let accepted: boolean = false;
@@ -267,6 +273,10 @@ export function compatSanitizeVisual(source: Object): CompatVisual | undefined {
   if (placeholderOnly !== undefined) { visual.placeholderOnly = placeholderOnly; accepted = true; }
   const tone: string | undefined = getString(source, 'tone');
   if (tone !== undefined && COMPAT_VISUAL_TONES.indexOf(tone) >= 0) { visual.tone = tone; accepted = true; }
+  if (allowIcon) {
+    const icon: string | undefined = getString(source, 'icon');
+    if (icon !== undefined && COMPAT_VISUAL_ICONS.indexOf(icon) >= 0) { visual.icon = icon; accepted = true; }
+  }
   return accepted ? visual : undefined;
 }
 
@@ -281,6 +291,7 @@ export function compatSameVisual(left: CompatVisual | undefined, right: CompatVi
     left.height === right.height && left.maxWidth === right.maxWidth && left.spread === right.spread &&
     left.titleOnly === right.titleOnly && left.lightInk === right.lightInk && left.placeholderOnly === right.placeholderOnly &&
     left.stack === right.stack && left.tone === right.tone &&
+    left.icon === right.icon &&
     left.neutralTint === right.neutralTint && left.disabledOpacity === right.disabledOpacity;
 }
 
@@ -902,7 +913,7 @@ function parseNode(raw: Object, seen: Set<string>): CompatNodeParse {
   }
   const rawVisual: Object | undefined = getRecord(raw, 'visual');
   if (rawVisual !== undefined) {
-    const visual: CompatVisual | undefined = compatSanitizeVisual(rawVisual);
+    const visual: CompatVisual | undefined = compatSanitizeVisual(rawVisual, control === CompatControl.Button);
     if (visual !== undefined) { node.visual = visual; }
   }
   if (semanticField.present) {

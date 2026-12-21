@@ -923,35 +923,69 @@ export struct CompatNodeView {
     }.width(this.slot.inlineItem() ? LayoutPolicy.wrapContent : '100%').alignItems(HorizontalAlign.Start)
   }
 
+  /** 协议白名单仅允许 close/plus/search；未知图标不映射默认资源。 */
+  private buttonIconMedia(): Resource | undefined {
+    const icon: string = this.slot.visual?.icon ?? '';
+    switch (icon) {
+      case 'close-outline': return $r('app.media.dsh_dock_close');
+      case 'plus-outline': return $r('app.media.dsh_reference_menu_plus');
+      case 'search-outline': return $r('app.media.dsh_workspace_search_outline');
+      default: return undefined;
+    }
+  }
+
+  @Builder
+  private ButtonFace() {
+    if (this.slot.label.length === 0 && this.buttonIconMedia() !== undefined) {
+      Image(this.buttonIconMedia() ?? '')
+        .width(16)
+        .height(16)
+        .supportSvg2(true)
+        .colorFilter(this.buttonFontColor())
+        .draggable(false)
+        .accessibilityLevel('no')
+    } else {
+      Text(this.slot.label.length > 0 ? this.slot.label : this.slot.description)
+        .fontSize(this.visualSize(Fs.SECONDARY))
+        .fontWeight(this.slot.visual?.weight ?? FontWeight.Normal)
+        .fontColor(this.buttonFontColor())
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .textAlign(TextAlign.Center)
+        .accessibilityLevel('no')
+    }
+  }
+
   @Builder
   private ButtonContent() {
-    Button(this.slot.label.length > 0 ? this.slot.label : this.slot.description,
-      { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-      .height(this.visualHeight(36))
-      .fontSize(this.visualSize(Fs.SECONDARY))
-      .fontWeight(this.slot.visual?.weight ?? FontWeight.Normal)
-      .fontColor(this.buttonFontColor())
-      .backgroundColor(this.controlFill('button'))
-      .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.buttonBorderColor() })
-      .padding(this.visualPadding(14))
-      .borderRadius(this.visualRadius(Radius.M))
-      .enabled(this.slot.isEditable())
-      .opacity(this.slot.disabled === true && this.slot.visual?.disabledOpacity !== undefined ?
-        this.slot.visual.disabledOpacity / 100 : (this.slot.isEditable() ? 1 : 0.4))
-      .stateEffect(false).hoverEffect(HoverEffect.None)
-      .onHover((inside: boolean): void => { this.hoverControl('button', inside); })
-      .onTouch((event: TouchEvent): void => {
-        if (this.slot.visual?.tone === 'ghost') { this.onLinkTouch(event.type); }
-      })
-      .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .accessibilityText(this.slot.a11yLabelOr(this.slot.label.length > 0 ? this.slot.label : this.slot.description))
-      .accessibilityDescription(this.slot.description)
-      .onClick((): void => {
-        if (!this.slot.isEditable()) {
-          return;
-        }
-        this.emit(this.slot.action, undefined);
-      })
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+      this.ButtonFace()
+    }
+    .height(this.visualHeight(36))
+    .fontSize(this.visualSize(Fs.SECONDARY))
+    .fontWeight(this.slot.visual?.weight ?? FontWeight.Normal)
+    .fontColor(this.buttonFontColor())
+    .backgroundColor(this.controlFill('button'))
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.buttonBorderColor() })
+    .padding(this.visualPadding(14))
+    .borderRadius(this.visualRadius(Radius.M))
+    .enabled(this.slot.isEditable())
+    .opacity(this.slot.disabled === true && this.slot.visual?.disabledOpacity !== undefined ?
+      this.slot.visual.disabledOpacity / 100 : (this.slot.isEditable() ? 1 : 0.4))
+    .stateEffect(false).hoverEffect(HoverEffect.None)
+    .onHover((inside: boolean): void => { this.hoverControl('button', inside); })
+    .onTouch((event: TouchEvent): void => {
+      if (this.slot.visual?.tone === 'ghost') { this.onLinkTouch(event.type); }
+    })
+    .focusBox(desktopFocusBox()).focusOnTouch(false)
+    .accessibilityText(this.slot.a11yLabelOr(this.slot.label.length > 0 ? this.slot.label : this.slot.description))
+    .accessibilityDescription(this.slot.description)
+    .onClick((): void => {
+      if (!this.slot.isEditable()) {
+        return;
+      }
+      this.emit(this.slot.action, undefined);
+    })
   }
 
   @Builder

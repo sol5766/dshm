@@ -950,15 +950,12 @@ function judgeStatic(src, problems) {
   if (observedBlock === undefined) {
     fail('[R55]', '页面观察器必须保留显式 attributeFilter');
   } else {
-    let filterText = observedBlock;
-    const filterIdent = /attributeFilter\s*:\s*([A-Za-z_$][\w$]*)\s*\.slice\s*\(\s*\)/.exec(observedBlock);
-    if (filterIdent !== null) {
-      const escaped = filterIdent[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const declared = new RegExp('const\\s+' + escaped + '\\s*=\\s*(?:Object\\.freeze\\()?\\[([\\s\\S]*?)\\]').exec(compat);
-      if (declared !== null) filterText = declared[1];
+    const filter = /attributeFilter\s*:\s*(?:OBSERVED_ATTRIBUTES\.slice\(\)|state\.nativeLayout\s*\?\s*OBSERVED_ATTRIBUTES\.concat\(NATIVE_ICON_OBSERVED_ATTRIBUTES\)\s*:\s*OBSERVED_ATTRIBUTES\.slice\(\))/;
+    const base = /const OBSERVED_ATTRIBUTES = Object\.freeze\(\[([\s\S]*?)\]\)/.exec(compat)?.[1] ?? '';
+    if (!filter.test(observedBlock) || !/['"]hidden['"]/.test(base) || !/['"]aria-hidden['"]/.test(base)) {
+      fail('[R55]', '页面观察器需保留 hidden/aria-hidden 显隐观察');
     }
-    if (/['"](?:style|class)['"]/.test(filterText)) fail('[R55]', '页面观察器不得全量监听 style/class');
-    if (!/['"](?:hidden|aria-hidden)['"]/.test(filterText)) fail('[R55]', '页面观察器需保留 hidden/aria-hidden 显隐观察');
+    if (/['"](?:style|class)['"]/.test(base)) fail('[R55]', '页面观察器不得全量监听 style/class');
   }
 
   const pairsMatch = /const COMPAT_KIND_PAIRS: string\[\] = \[([\s\S]*?)\];/.exec(coordinator);
@@ -2814,6 +2811,12 @@ const SELF_TEST_ARMS = [
     s.client = s.client.replace(
       '__DSHM_COMPAT_UI_MODULE__.configureWireProjection({ checkboxAsSwitch: true });',
       '__DSHM_COMPAT_UI_MODULE__.configureWireProjection({ checkboxAsSwitch: false });');
+  }],
+  ['observer-drop-hidden', '[R55]', (s) => {
+    for (const file of ['compatUi', 'client']) s[file] = s[file].replace("'hidden', 'open',", "'open',");
+  }],
+  ['observer-drop-aria-hidden', '[R55]', (s) => {
+    for (const file of ['compatUi', 'client']) s[file] = s[file].replace("'aria-hidden', 'aria-invalid',", "'aria-invalid',");
   }],
   ['privacy-network-added', '[PRIVACY]', (s) => {
     s.compatUi = s.compatUi.replace('const PROTOCOL_VERSION = 1;', "const PROTOCOL_VERSION = 1;\nfetch('https://x');");

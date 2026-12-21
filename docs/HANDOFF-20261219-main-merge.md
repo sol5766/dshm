@@ -842,3 +842,12 @@
 - 用 Chromium 对照原版 DOM 的可见文字和可访问名称。隐藏后缀显隐及只改读屏名称都能通过 MutationObserver 更新，名称更新时可见标签保持原样。Switch 与 Slider 接入统一键盘焦点框。
 - ArkTS 三文件零错误，三端调试构建通过，运行时核心摘要一致。tablet QA 覆盖安装并打开 Hooks 设置后返回，未编辑插件设置或发送。未开启真机读屏或做全屏像素对比。按要求跳过物理旋转及 PC 发布 Profile。
 - 全量回放 762 项，18 项失败均与 R180 基线退出码一致。证据见 dist/acceptance/20261221-r181/ 下的 labels-observer.log、r57-label-self.log、qa-settings-smoke.json 和 compare-r180.json。
+
+## R182 插件镜像标准图标按钮（2026-12-21）
+
+- 仅在原生镜像为关闭、添加、搜索三种 16×16 标准按钮复用仓内 SVG。WebUI 读屏名称保留在按钮上；未知图标、混合文字、尺寸不符及主题替换均沿用文字回退。协议 v1 只传白名单值，图标更新沿用原按钮槽位。
+- Chromium 用原版 SVG 定义验证绘制尺寸和自动更新。主题替换、图标隐藏及引用改变通过既有合并调度补丁更新。普通 DOM 节点的样式和 class 属性变化不会因此发起镜像重扫。
+- ArkTS 三文件零错误；phone、tablet、2in1 调试构建和产物检查通过，三份 HSP 的核心摘要一致。
+- tablet QA 覆盖安装后打开 Hooks 设置并返回会话，未编辑设置或发送消息。图标专项用 Chromium 和 ArkUI 渲染回放验收，未在真机逐项验图。按要求跳过物理旋转和 PC 发布 Profile。
+- 全量回放 762 项。适配观察器静态判据后，R51/R57 四条定向复验通过，其余 18 项失败与 R181 基线退出码一致。
+- 证据见 dist/acceptance/20261221-r182/ 下的 icons-browser.log、r54-final-self.log、compiler-icon-observation.log、device-matrix.json、qa-settings-smoke.json 和 compare-r181.json。

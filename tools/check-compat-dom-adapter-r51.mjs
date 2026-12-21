@@ -89,21 +89,34 @@ function judgeStatic(compat, client) {
 		if (!compatCode.includes(token)) fail('compat-ui.js 缺少限制常量: ' + token);
 	}
 
-	// 3) MutationObserver 回调只标脏 + 调度，不做 DOM 读取/扫描/序列化。
-	const cbMatch = /function onMutation\(\) \{([\s\S]*?)\n\t\t\}/.exec(compatCode);
+	// 3) MutationObserver 回调只标脏 + 调度，不做 DOM 读取/扫描/序列化；仅过滤无关属性变更。
+	const cbMatch = /function onMutation\(([^)]*)\) \{([\s\S]*?)\n\t\t\}/.exec(compatCode);
 	if (cbMatch === null) fail('找不到 onMutation 回调');
 	else {
-		const body = cbMatch[1];
+		const params = cbMatch[1].trim();
+		const body = cbMatch[2];
+		if (params !== 'records') fail('onMutation 必须接收 records 参数');
 		if (!body.includes('state.dirty = true;') || !body.includes('scheduleFlush();')) fail('onMutation 必须只标脏并 scheduleFlush');
+		for (const token of ["record.type === 'attributes'", 'record.attributeName', 'NATIVE_ICON_OBSERVED_ATTRIBUTES.includes(record.attributeName)']) {
+			if (!body.includes(token)) fail('onMutation 必须按 mutation record 过滤无关属性: ' + token);
+		}
 		for (const bad of ['querySelector', 'getAttribute', 'extractTree', 'applyScan', 'JSON.stringify', 'getBoundingClientRect', 'childNodes']) {
 			if (body.includes(bad)) fail('onMutation 回调内出现 DOM/扫描调用: ' + bad);
 		}
 	}
 
-	// 4) 观察器只挂受控根；属性过滤显式且排除 style。
+	// 4) 观察器只挂受控根；root 属性过滤显式且排除 style，nativeLayout 才追加原生图标属性。
 	if (!/state\.observer\.observe\(root,\s*\{/.test(compatCode)) fail('观察器未绑定受控根 root');
 	if (/\.observe\([^)]*\bbody\b/.test(compatCode)) fail('禁止观察 document.body');
-	if (!compatCode.includes('attributeFilter: OBSERVED_ATTRIBUTES.slice()')) fail('观察器必须使用显式 attributeFilter');
+	const rootObserveMatch = /state\.observer\.observe\(root,\s*\{([\s\S]*?)\}\);/.exec(compatCode);
+	if (rootObserveMatch === null) fail('找不到 root 观察器配置');
+	else {
+		const options = rootObserveMatch[1];
+		if (!/attributeFilter:/.test(options)) fail('观察器必须使用显式 attributeFilter');
+		if (!options.includes('OBSERVED_ATTRIBUTES.slice()')) fail('root 观察器原分支必须使用 OBSERVED_ATTRIBUTES.slice()');
+		if (!options.includes('OBSERVED_ATTRIBUTES.concat(NATIVE_ICON_OBSERVED_ATTRIBUTES)')) fail('root 观察器 nativeLayout 分支必须在原属性上 concat NATIVE_ICON_OBSERVED_ATTRIBUTES');
+	}
+	if (!compatCode.includes('const NATIVE_ICON_OBSERVED_ATTRIBUTES = Object.freeze([')) fail('缺少 NATIVE_ICON_OBSERVED_ATTRIBUTES 显式过滤');
 	const filterMatch = /const OBSERVED_ATTRIBUTES = Object\.freeze\(\[([\s\S]*?)\]\);/.exec(compatCode);
 	if (filterMatch === null) fail('缺少 OBSERVED_ATTRIBUTES');
 	else if (/['"]style['"]/.test(filterMatch[1]) || /['"]class['"]/.test(filterMatch[1])) fail('OBSERVED_ATTRIBUTES 不应包含 style/class（动画噪声）');
@@ -1611,7 +1624,9 @@ function testSelfTestMutations(baseProblems) {
 	assert.deepEqual(baseProblems, [], '基线静态判官必须为绿');
 	const mutations = [
 		['observer 回调丢失 dirty', (compat, client) => [compat.replace('state.dirty = true;\n\t\t\tscheduleFlush();', 'return;'), client]],
-		['observer 回调偷扫 DOM', (compat, client) => [compat.replace('function onMutation() {\n\t\t\tstate.dirty = true;\n\t\t\tscheduleFlush();', 'function onMutation() {\n\t\t\textractTree(document.querySelector(ROOT_SELECTOR), {});'), client]],
+		['observer 回调偷扫 DOM', (compat, client) => [compat.replace('function onMutation(records) {', 'function onMutation(records) {\n\t\t\textractTree(document.querySelector(ROOT_SELECTOR), {});'), client]],
+		['root 观察器失去原属性过滤', (compat, client) => [compat.replace('attributeFilter: state.nativeLayout\n\t\t\t\t\t\t\t? OBSERVED_ATTRIBUTES.concat(NATIVE_ICON_OBSERVED_ATTRIBUTES)\n\t\t\t\t\t\t\t: OBSERVED_ATTRIBUTES.slice()', 'attributeFilter: NATIVE_ICON_OBSERVED_ATTRIBUTES.slice()'), client]],
+		['onMutation 丢弃 records 过滤', (compat, client) => [compat.replace("record.type === 'attributes'", 'true'), client]],
 		['内嵌块漂移', (compat, client) => [compat, client.replace(BEGIN_MARKER + '\n' + compat.trim(), BEGIN_MARKER + '\n' + compat.trim().replace('maxNodes: 256', 'maxNodes: 512'))]],
 		['引入网络读取', (compat, client) => [compat.replace("const PROTOCOL_VERSION = 1;", "const PROTOCOL_VERSION = 1;\nfetch('https://x');"), client]],
 		['放宽节点上限', (compat, client) => [compat.replace('maxNodes: 256', 'maxNodes: 9999'), client]],

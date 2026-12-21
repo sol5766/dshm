@@ -24,6 +24,9 @@
  *                独立覆盖读屏文本（不改变可见 label/description，缺省/移除时回退）。
  *   BUTTON       所有 Button 均为 ButtonType.Normal + 显式 height/fontSize/borderRadius(Radius.M|S)
  *                + desktopFocusBox()+focusOnTouch(false)+accessibilityText；md=36/14、sm=28/12。
+ *   ICON         CompatVisual.icon 仅 button 接受白名单三值；16×16 纯图标保留 a11yLabel，
+ *                未知/移除图标回退文字；映射 dsh_dock_close/dsh_reference_menu_plus/
+ *                dsh_workspace_search_outline。
  *   SCOPE        三文件无 hostcore / javaScriptProxy / WebView / fetch / 定时器 / eval；
  *                仅白名单 import；未接入 SettingsPane / DesktopWorkspace / DesktopNativePluginSurface。
  *   DEFAULT      `COMPAT_UI_MIRROR_DEFAULT_ENABLED = false`；mirrorEnabled 默认取该常量；
@@ -266,6 +269,10 @@ export function judge(data) {
   const nodeDto = sliceBetween(protocol, 'export interface CompatNode {', '\n}');
   for (const field of NODE_DTO_FIELDS) {
     if (!nodeDto.includes(field)) fails.push(`[DTO] CompatNode 缺字段：${field}`);
+  }
+  const visualDto = sliceBetween(protocol, 'export interface CompatVisual {', '\n}');
+  if (!visualDto.includes('icon?: string;')) {
+    fails.push('[DTO] CompatVisual 缺字段：icon?: string;');
   }
   for (const [name, expected] of Object.entries(EXPECTED_WHITELISTS)) {
     const actual = parseStringArrayConst(protocol, name);
@@ -628,7 +635,12 @@ function selfTest() {
     ['protocol', 'if (lightInk !== undefined)', 'if (lightInk)', /wire visual/],
     ['protocol', 'if (placeholderOnly !== undefined)', 'if (placeholderOnly)', /wire visual/],
     ['protocol', 'left.lightInk === right.lightInk', 'true', /changed visual/],
-    ['protocol', 'left.placeholderOnly === right.placeholderOnly', 'true', /changed visual/]
+    ['protocol', 'left.placeholderOnly === right.placeholderOnly', 'true', /changed visual/],
+    ['protocol', 'if (allowIcon) {', 'if (true) {', /must reject icon/],
+    ['protocol', 'COMPAT_VISUAL_ICONS.indexOf(icon) >= 0', 'true', /wire visual/],
+    ['protocol', 'left.icon === right.icon &&', 'true &&', /changed visual/],
+    ['coordinator', "compatSanitizeVisual(rawVisual, node.kind === 'button')",
+      'compatSanitizeVisual(rawVisual, true)', /must reject icon/]
   ];
   for (const [file, before, after, expected] of visualCases) {
     const runtime = loadRuntime({ ...base, [file]: replaceOnce(base[file], before, after) });
@@ -693,6 +705,15 @@ function selfTest() {
       mutate: (d) => {
         const next = d.protocol.replace(/^[ \t]*a11yLabel\?: string;[^\n]*\n/m, '');
         assert.notEqual(next, d.protocol, 'self-test 锚点未命中：a11yLabel DTO 字段');
+        d.protocol = next;
+      },
+    },
+    {
+      name: 'DTO 删除 icon 可选字段',
+      expect: '[DTO]',
+      mutate: (d) => {
+        const next = d.protocol.replace(/^[ \t]*icon\?: string;[^\n]*\n/m, '');
+        assert.notEqual(next, d.protocol, 'self-test 锚点未命中：icon DTO 字段');
         d.protocol = next;
       },
     },
@@ -933,6 +954,38 @@ function checkVisual(runtime) {
   for (const key of ['tone','stack','spread']) {
     assert.equal(runtime.compatSameVisual({ [key]: key === 'tone' ? 'primary' : true }, {}), false, 'changed visual');
   }
+  // Optional icon hint: whitelist three keys on ordinary buttons only; wire/tree/patch round-trip.
+  const iconBase = { v: 1, surfaceId: 'settings', seq: 1, generation: 1, status: 'ready' };
+  const iconKeys = ['close-outline', 'plus-outline', 'search-outline'];
+  for (const icon of iconKeys) {
+    check({ icon }, { icon });
+    assert.equal(runtime.compatSameVisual({ icon }, { icon }), true, 'equal visual');
+  }
+  for (const bad of ['unknown-outline', 'theme-close', 'Close', '', 42, true, null, {}, []]) {
+    check({ icon: bad, gap: 6 }, { gap: 6 });
+  }
+  assert.equal(runtime.compatSameVisual({ icon: 'close-outline' }, { icon: 'plus-outline' }), false, 'changed visual');
+  assert.equal(runtime.compatSameVisual({ icon: 'close-outline' }, {}), false, 'changed visual');
+  const nonButton = { kind: 'link', id: 'other', label: 'Label', visual: { icon: 'close-outline', gap: 6 } };
+  const nonButtonWire = runtime.compatWireNode(nonButton, false);
+  assert.equal(nonButtonWire.kind, 'link', 'semantic control preserved');
+  assert.equal(nonButtonWire.visual?.icon, undefined, 'non-button wire must reject icon');
+  assert.equal(nonButtonWire.visual?.gap, 6, 'non-button keeps other visual hints');
+  const nonButtonTree = runtime.compatParseTree(JSON.stringify({ ...iconBase, nodes: [nonButton] }));
+  assert.equal(nonButtonTree.ok, true, nonButtonTree.code);
+  assert.equal(nonButtonTree.tree.nodes[0].visual?.icon, undefined, 'non-button tree must reject icon');
+  assert.equal(nonButtonTree.tree.nodes[0].visual?.gap, 6);
+  const nonButtonPatch = runtime.compatParsePatch(JSON.stringify({
+    ...iconBase, seq: 2, upserts: [nonButton], removedIds: []
+  }));
+  assert.equal(nonButtonPatch.ok, true, nonButtonPatch.code);
+  assert.equal(nonButtonPatch.patch.upserts[0].visual?.icon, undefined, 'non-button patch must reject icon');
+  const iconOnly = { kind: 'button', id: 'icon', label: '', a11yLabel: 'Close panel',
+    visual: { icon: 'close-outline' } };
+  const iconWire = runtime.compatWireNode(iconOnly, false);
+  assert.equal(iconWire.label, '', 'icon-only wire label must stay omitted');
+  assert.equal(iconWire.a11yLabel, 'Close panel', 'icon-only wire keeps original a11yLabel');
+  assert.equal(iconWire.visual.icon, 'close-outline', 'icon-only wire icon');
 }
 
 function checkMirror(runtime) {
@@ -1085,6 +1138,28 @@ function checkMirror(runtime) {
   assert.equal(mirror.lines.length, 1, 'reparenting without changing ids');
   show(tree);
   assert.equal(mirror.lines.length, 0, 'legacy tree keeps flat projection');
+  // Icon-only button keeps the same slot across snapshot, icon change and icon removal.
+  const iconOnly = { id: 'icon-action', kind: 'button', label: '', a11yLabel: 'Close panel',
+    visual: { icon: 'close-outline' } };
+  const iconTree = parse([text('leading'), iconOnly]);
+  const iconSlots = show(iconTree);
+  const iconSlot = iconSlots[1];
+  assert.equal(iconSlot.label, '');
+  assert.equal(iconSlot.a11yLabel(), 'Close panel');
+  assert.equal(iconSlot.visual.icon, 'close-outline');
+  const changedIconTree = patch(iconTree, [{ ...iconOnly, visual: { icon: 'plus-outline' } }]);
+  const changedIconSlots = show(changedIconTree);
+  assert.equal(changedIconSlots[1], iconSlot, 'icon change must keep slot');
+  assert.equal(iconSlot.visual.icon, 'plus-outline');
+  assert.equal(iconSlot.a11yLabel(), 'Close panel');
+  const removedIconTree = patch(changedIconTree, [
+    { id: 'icon-action', kind: 'button', label: 'Add', a11yLabel: 'Add item' }
+  ]);
+  const removedIconSlots = show(removedIconTree);
+  assert.equal(removedIconSlots[1], iconSlot, 'icon removal must keep slot');
+  assert.equal(iconSlot.visual, undefined);
+  assert.equal(iconSlot.label, 'Add');
+  assert.equal(iconSlot.a11yLabel(), 'Add item');
   checkCompatSlotIdentity(runtime);
   const sizes = [];
   for (const total of [64, 128, 256]) {

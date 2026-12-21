@@ -604,6 +604,90 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return false;
 	}
 
+	const SVG_NS = 'http://www.w3.org/2000/svg';
+	const NATIVE_ICON_SYMBOL_PATTERN = /^#dsw-icon-(close-outline|plus-outline|search-outline)-regular$/;
+	// regular 1px stock artwork（artwork.ts，顺序即绘制顺序）；主题替换或几何改动必须回退。
+	const NATIVE_ICON_ARTWORK = Object.freeze({
+		'close-outline': Object.freeze(['M2.5 2.5L13.5 13.5', 'M13.5 2.5L2.5 13.5']),
+		'plus-outline': Object.freeze(['M8 2V14', 'M2 8H14']),
+		'search-outline': Object.freeze([
+			'M6.58727 11.8586C9.55061 11.8586 11.9529 9.45637 11.9529 6.49304C11.9529 3.5297 9.55061 1.12744 6.58727 1.12744C3.62394 1.12744 1.22168 3.5297 1.22168 6.49304C1.22168 9.45637 3.62394 11.8586 6.58727 11.8586Z',
+			'M10.2991 10.3933L14.7783 14.8725'
+		])
+	});
+	const NATIVE_ICON_OBSERVED_ATTRIBUTES = Object.freeze(['class', 'data-icon', 'height', 'style', 'width']);
+
+	function exactAttributes(el, expected) {
+		const attrs = el.attributes;
+		if (attrs.length !== expected.length) return false;
+		for (let i = 0; i < expected.length; i += 1) {
+			if (attrOf(el, expected[i][0]) !== expected[i][1]) return false;
+		}
+		return true;
+	}
+
+	function symbolInIconSprite(symbol, doc) {
+		if (symbol === null || symbol === undefined || tagOf(symbol) !== 'symbol' || symbol.namespaceURI !== SVG_NS) return false;
+		if (symbol.ownerDocument !== doc || symbol.isConnected !== true) return false;
+		const wrapper = symbol.parentElement;
+		return wrapper !== null && wrapper !== undefined && tagOf(wrapper) === 'svg' && wrapper.namespaceURI === SVG_NS &&
+			attrOf(wrapper, 'data-dsh-icon-sprite') !== null && wrapper.ownerDocument === doc && wrapper.isConnected === true;
+	}
+
+	function verifyIconSymbol(symbol, symbolId, paths) {
+		if (symbol.namespaceURI !== SVG_NS || clipText(symbol.textContent).length > 0) return false;
+		if (!exactAttributes(symbol, [['id', symbolId], ['viewBox', '0 0 16 16'], ['fill', 'none'], ['stroke-width', '1']])) return false;
+		const children = symbol.children;
+		if (children.length !== paths.length) return false;
+		for (let i = 0; i < children.length; i += 1) {
+			const path = children[i];
+			if (tagOf(path) !== 'path' || path.namespaceURI !== SVG_NS || path.children.length !== 0) return false;
+			if (!exactAttributes(path, [['vector-effect', 'non-scaling-stroke'], ['d', paths[i]], ['stroke', 'currentColor']])) return false;
+		}
+		return true;
+	}
+
+	// 官方图标仅带 width/height/class/data-icon/aria-hidden；style、transform 等会改绘制的属性一律拒绝。
+	function svgRootMatchesIcon(svg, symbolId) {
+		if (svg.namespaceURI !== SVG_NS) return false;
+		const attrs = svg.attributes;
+		for (let i = 0; i < attrs.length; i += 1) {
+			const name = attrs[i].name;
+			const value = attrs[i].value;
+			if (name === 'class') continue;
+			if (name === 'width' || name === 'height') { if (value !== '16') return false; continue; }
+			if (name === 'aria-hidden') { if (value !== 'true') return false; continue; }
+			if (name === 'data-icon') { if (value !== symbolId) return false; continue; }
+			return false;
+		}
+		return attrOf(svg, 'width') === '16' && attrOf(svg, 'height') === '16' &&
+			attrOf(svg, 'aria-hidden') === 'true' && attrOf(svg, 'data-icon') === symbolId;
+	}
+
+	function nativeButtonIcon(el, doc, computedStyle) {
+		if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || el.children.length !== 1 ||
+			clipText(el.textContent).length > 0) return '';
+		const svg = el.children[0];
+		if (tagOf(svg) !== 'svg' || svg.namespaceURI !== SVG_NS || svg.children.length !== 1) return '';
+		const useEl = svg.children[0];
+		if (tagOf(useEl) !== 'use' || useEl.namespaceURI !== SVG_NS || useEl.children.length !== 0 ||
+			clipText(svg.textContent).length > 0) return '';
+		const match = NATIVE_ICON_SYMBOL_PATTERN.exec(attrOf(useEl, 'href') || '');
+		if (!match) return '';
+		const glyph = match[1];
+		const symbolId = 'dsw-icon-' + glyph + '-regular';
+		if (!exactAttributes(useEl, [['href', '#' + symbolId]]) || !svgRootMatchesIcon(svg, symbolId)) return '';
+		if (computedStyle === null || computedStyle === undefined || isVisuallyHiddenElement(svg, computedStyle)) return '';
+		const css = computedStyle(svg);
+		if (css === null || css === undefined || Number(css.opacity) === 0 || css.width !== '16px' || css.height !== '16px') return '';
+		if (doc === null || doc === undefined || typeof doc.getElementById !== 'function') return '';
+		let symbol = null;
+		try { symbol = doc.getElementById(symbolId); } catch (error) { symbol = null; }
+		if (!symbolInIconSprite(symbol, doc)) return '';
+		const paths = NATIVE_ICON_ARTWORK[glyph];
+		return paths !== undefined && verifyIconSymbol(symbol, symbolId, paths) ? glyph : '';
+	}
+
 	// ArkUI sliders need a finite interval and a discrete, representable step grid.
 	function rangeFields(el) {
 		if (tagOf(el) !== 'input' || inputTypeOf(el) !== 'range' || isSecretInput(el, 'range') ||
@@ -1119,6 +1203,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			root: null,
 			observer: null,
 			observedTarget: null,
+			observedSprite: null,
 			waitingRoot: false,
 			rafId: null,
 			timerId: null,
@@ -1244,7 +1329,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			pushMessage(message);
 		}
 
-		function buildNodeFields(el, kindInfo, docRef, computedStyle) {
+		function buildNodeFields(el, kindInfo, docRef, computedStyle, iconEnabled) {
 			const kind = kindInfo.kind;
 			const tag = tagOf(el);
 			const node = { kind };
@@ -1269,7 +1354,16 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				if (label.length === 0 && childElements(el).length === 0) text = clipText(el.textContent);
 			} else if (kind === 'button' || kind === 'link') {
 				a11yLabel = resolveAccessibleLabel(docRef, el, kind, kindInfo, computedStyle);
-				label = textOf(el, 'visual', computedStyle) || a11yLabel || (kindInfo.resolvedLabel ?? '');
+				const visibleLabel = textOf(el, 'visual', computedStyle);
+				label = visibleLabel || a11yLabel || (kindInfo.resolvedLabel ?? '');
+				if (iconEnabled === true && kind === 'button' && tag === 'button' &&
+					visibleLabel.length === 0 && a11yLabel.length > 0) {
+					const icon = nativeButtonIcon(el, docRef, computedStyle);
+					if (icon.length > 0) {
+						node.visual = { icon };
+						label = '';
+					}
+				}
 				if (tag === 'summary') label = clipText((detailsOpen(el.parentElement) ? '▾ ' : '▸ ') + label);
 				if (kind === 'link') {
 					const href = (attrOf(el, 'href') || '').trim().toLowerCase();
@@ -1676,6 +1770,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			const useComputed = options.computedVisibility !== false && computedStyleFn !== null;
 			// 有界单次扫描缓存。复用可见性检查的样式，不请求布局坐标或监听样式变化。
 			const styles = options.nativeLayout === true && options.wireProjection && useComputed ? new WeakMap() : null;
+			const iconEnabled = styles !== null;
 			const growingRows = styles ? new Set() : null;
 			const scanStyleCache = useComputed ? new WeakMap() : null;
 			const computedStyle = !useComputed ? null : el => {
@@ -1893,7 +1988,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 					: makeId(key);
 				const fields = kind === 'unsupported'
 					? { kind: 'unsupported', unsupported: true, reason: kindInfo.reason || 'unknown' }
-					: buildNodeFields(el, kindInfo, doc, computedStyle);
+					: buildNodeFields(el, kindInfo, doc, computedStyle, iconEnabled);
 				const node = { id, parentId, kind: fields.kind };
 				const keys = Object.keys(fields);
 				for (let i = 0; i < keys.length; i += 1) {
@@ -2124,7 +2219,15 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			let bytes = 0;
 			try { bytes = JSON.stringify(nodes).length; } catch (error) { bytes = LIMITS.maxTreeBytes + 1; }
 			if (styles && bytes > LIMITS.maxTreeBytes) {
-				for (const node of nodes) delete node.visual;
+				for (const node of nodes) {
+					// Dropping layout hints must restore the icon button's visible fallback.
+					if (node.visual !== undefined && node.visual.icon !== undefined && !node.label &&
+						typeof node.a11yLabel === 'string' && node.a11yLabel.length > 0) {
+						node.label = node.a11yLabel;
+						delete node.a11yLabel;
+					}
+					delete node.visual;
+				}
 				try { bytes = JSON.stringify(nodes).length; } catch (error) { bytes = LIMITS.maxTreeBytes + 1; }
 			}
 			if (bytes > LIMITS.maxTreeBytes) {
@@ -2141,6 +2244,7 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			state.scanCount += 1;
 			const root = findRoot();
 			if (root !== state.root || (root === null && !state.waitingRoot)) observeCurrentRoot(root);
+			else if (root !== null && state.nativeLayout === true && state.observer !== null && state.observedSprite === null) observeIconSprite(root);
 			if (root === null) {
 				const nextStatus = state.lastStatus === 'ready' ? 'loading' : (state.lastStatus === '' ? 'loading' : state.status);
 				state.status = nextStatus;
@@ -2271,8 +2375,13 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			applyScan('push');
 		}
 
-		// MutationObserver 回调：只标脏 + 调度，绝不遍历 DOM / 序列化。
-		function onMutation() {
+		// Ignore unrelated changes from the extra SVG attributes watched in native layout.
+		function onMutation(records) {
+			if (state.nativeLayout && Array.isArray(records) && records.length > 0 &&
+				records.every(record => record.type === 'attributes' &&
+					NATIVE_ICON_OBSERVED_ATTRIBUTES.includes(record.attributeName) &&
+					!state.observedSprite?.contains(record.target) &&
+					(tagOf(record.target) !== 'svg' || tagOf(record.target.parentElement) !== 'button'))) return;
 			state.dirty = true;
 			scheduleFlush();
 		}
@@ -2308,6 +2417,29 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 			}
 			state.observer = null;
 			state.observedTarget = null;
+			state.observedSprite = null;
+		}
+
+		function observeIconSprite(root) {
+			if (state.observer === null || state.nativeLayout !== true || doc === null || doc === undefined ||
+				typeof doc.querySelector !== 'function') return;
+			let sprite = null;
+			try { sprite = doc.querySelector('svg[data-dsh-icon-sprite]'); } catch (error) { sprite = null; }
+			if (sprite === null || sprite === undefined || sprite === root) return;
+			if (tagOf(sprite) !== 'svg' || sprite.namespaceURI !== SVG_NS ||
+				attrOf(sprite, 'data-dsh-icon-sprite') === null || sprite.ownerDocument !== doc ||
+				sprite.isConnected !== true) return;
+			try {
+				if (typeof root.contains === 'function' && root.contains(sprite) === true) {
+					// root 子树已覆盖 childList；只补 sprite 内无过滤的属性观察，避免改写 root 选项。
+					state.observer.observe(sprite, { subtree: true, attributes: true });
+				} else {
+					state.observer.observe(sprite, { childList: true, subtree: true, attributes: true });
+				}
+				state.observedSprite = sprite;
+			} catch (error) {
+				state.observedSprite = null;
+			}
 		}
 
 		function observeCurrentRoot(root) {
@@ -2336,13 +2468,16 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 						subtree: true,
 						characterData: true,
 						attributes: true,
-						attributeFilter: OBSERVED_ATTRIBUTES.slice()
+						attributeFilter: state.nativeLayout
+							? OBSERVED_ATTRIBUTES.concat(NATIVE_ICON_OBSERVED_ATTRIBUTES)
+							: OBSERVED_ATTRIBUTES.slice()
 					});
 					state.observedTarget = root;
 				} catch (error) {
 					state.observer = null;
 				}
 			}
+			observeIconSprite(root);
 		}
 
 		function stopRuntime() {

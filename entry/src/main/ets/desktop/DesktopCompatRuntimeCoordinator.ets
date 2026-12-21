@@ -360,7 +360,7 @@ function compatWireNode(raw: Object, hasChildren: boolean): CompatWireNode | und
   }
   const rawVisual: Object | undefined = getRecord(raw, 'visual');
   if (rawVisual !== undefined) {
-    const visual: CompatVisual | undefined = compatSanitizeVisual(rawVisual);
+    const visual: CompatVisual | undefined = compatSanitizeVisual(rawVisual, node.kind === 'button');
     if (visual !== undefined) { node.visual = visual; }
   }
   const state: string[] = compatWireState(raw);

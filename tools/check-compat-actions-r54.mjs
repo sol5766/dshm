@@ -87,6 +87,18 @@ function matchBrace(src, openIndex) {
   return -1;
 }
 
+/** Replay the content builder of the custom-label ArkUI button. */
+function replayButtonContent(source) {
+  const marker = 'Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {';
+  const start = source.indexOf(marker);
+  if (start < 0) { return source; }
+  const bodyStart = start + marker.length - 1;
+  const bodyEnd = matchBrace(source, bodyStart);
+  assert.ok(bodyEnd > bodyStart, 'Button child builder is unclosed');
+  return source.slice(0, bodyStart - 2) + ', () => ' +
+    source.slice(bodyStart, bodyEnd + 1) + ')' + source.slice(bodyEnd + 1);
+}
+
 function extractMethod(src, marker) {
   const start = src.indexOf(marker);
   if (start < 0) { return ''; }
@@ -1376,18 +1388,42 @@ async function testEditRejection(src, core) {
 // Replay the observed slot and native button builders without mounting ArkUI.
 function testVisualHints(source, protocol) {
   const slots = source.slice(source.indexOf('export class CompatNodeSlot'), source.indexOf('@Component'));
-  const methods = ['inlineItem', 'visualSize', 'visualHeight', 'visualRadius', 'visualPadding', 'visualInk',
+  const rawMethods = ['inlineItem', 'visualSize', 'visualHeight', 'visualRadius', 'visualPadding', 'visualInk',
     'buttonFontColor', 'buttonBorderColor', 'controlFill', 'rowPadding', 'fieldLimit', 'hoverControl',
-    'emit', 'selectedLabel', 'choiceItems',
+    'emit', 'selectedLabel', 'choiceItems', 'buttonIconMedia', 'ButtonFace',
     'ButtonContent', 'LinkContent', 'onLinkTouch', 'textSize', 'cardCorner']
     .map(name => extractMethod(source, 'private ' + name + '(')).join('\n');
+  const methods = replayButtonContent(rawMethods);
   const attrs = {};
-  const button = new Proxy({}, { get: (_, key) => value => { attrs[key] = value; return button; } });
+  const makeRecorder = (store) => {
+    const proxy = new Proxy({}, { get: (_, key) => value => { store[key] = value; return proxy; } });
+    return proxy;
+  };
+  const button = makeRecorder(attrs);
+  const images = [];
+  const texts = [];
+  let buttonCall = { content: undefined, hasChildren: false };
+  const Button = (content, children) => {
+    buttonCall = { content, hasChildren: typeof children === 'function' };
+    attrs.content = content;
+    if (typeof children === 'function') { children(); }
+    return button;
+  };
+  const Image = (src) => {
+    const store = {};
+    images.push({ src, attrs: store });
+    return makeRecorder(store);
+  };
+  const Text = (value) => {
+    texts.push(value);
+    return makeRecorder({});
+  };
   const { Slot, View } = vm.runInNewContext(sanitizeTs(slots + '\nclass View { ' + methods +
     ' }\n;({ Slot: CompatNodeSlot, View })'), {
     ...protocol, $r: name => name, Color: { Transparent: 'clear' }, Sp: { M: 12, L: 16, S: 8 },
     Fs: { SECONDARY: 14, CAPTION: 12, TITLE_S: 16 }, Radius: { M: 12, S: 8, XL: 20 },
-    FontWeight: { Normal: 400 }, Button: () => button, ButtonType: {}, ButtonStyleMode: {},
+    FontWeight: { Normal: 400 }, Button, Image, Text, ButtonType: {}, ButtonStyleMode: {},
+    TextOverflow: { Ellipsis: 'ellipsis' }, TextAlign: { Center: 'center' }, LayoutPolicy: { wrapContent: 'wrap' },
     DESKTOP_HAIRLINE_BORDER: 0.5, HoverEffect: {}, desktopFocusBox: () => ({}), TouchType: { Down: 1, Move: 2, Up: 3 }
   });
   const view = new View();
@@ -1624,6 +1660,57 @@ function testVisualHints(source, protocol) {
   }
   assert.equal(editSlot.editRevision, textRevision,
     'select invalidation must not bump non-select editRevision');
+
+  // Icon-only ordinary button: 16×16 resources by whitelist key, a11y label kept, text fallback.
+  const applyButtonNode = (label, a11yLabel, visual) => {
+    const node = { id: 'a', kind: 'button', parentId: '', state: [], visual };
+    if (a11yLabel !== undefined) { node.a11yLabel = a11yLabel; }
+    slot.applyRow({ node, control: protocol.compatControlOf('button'), depth: 1, inCard: true,
+      cardFirst: true, label, description: '', cardId: 'card', cardLast: false });
+  };
+  for (const [icon, resource] of [
+    ['close-outline', 'app.media.dsh_dock_close'],
+    ['plus-outline', 'app.media.dsh_reference_menu_plus'],
+    ['search-outline', 'app.media.dsh_workspace_search_outline']
+  ]) {
+    applyButtonNode('', 'Close panel', { icon });
+    images.length = 0;
+    texts.length = 0;
+    view.ButtonContent();
+    assert.equal(images.length, 1, icon + ' must render exactly one icon');
+    assert.equal(images[0].src, resource, icon + ' resource mapping');
+    assert.deepEqual([images[0].attrs.width, images[0].attrs.height, images[0].attrs.supportSvg2,
+      images[0].attrs.accessibilityLevel, images[0].attrs.draggable],
+      [16, 16, true, 'no', false], icon + ' icon metrics');
+    assert.equal(images[0].attrs.colorFilter, view.buttonFontColor(), icon + ' icon ink');
+    assert.equal(texts.length, 0, icon + ' icon-only button must not render text');
+    assert.equal(attrs.accessibilityText, 'Close panel', icon + ' button keeps a11yLabel');
+    assert.equal(attrs.accessibilityDescription, '');
+  }
+  applyButtonNode('Save', 'Save changes', { icon: 'theme-close' });
+  images.length = 0;
+  texts.length = 0;
+  view.ButtonContent();
+  assert.equal(images.length, 0, 'unknown/theme icon must fall back to text');
+  assert.deepEqual(texts, ['Save'], 'unknown icon keeps text label');
+  assert.equal(attrs.accessibilityText, 'Save changes');
+  applyButtonNode('', 'Restore item', { icon: 'close-outline' });
+  images.length = 0;
+  view.ButtonContent();
+  assert.equal(images.length, 1, 'known icon renders before removal');
+  applyButtonNode('Restore', 'Restore item', undefined);
+  images.length = 0;
+  texts.length = 0;
+  view.ButtonContent();
+  assert.equal(images.length, 0, 'removed icon must fall back to text');
+  assert.deepEqual(texts, ['Restore'], 'removed icon restores label');
+  assert.equal(attrs.accessibilityText, 'Restore item');
+  update('link', { icon: 'close-outline' });
+  images.length = 0;
+  texts.length = 0;
+  view.LinkContent();
+  assert.equal(images.length, 0, 'link must not render button icon');
+  assert.equal(buttonCall.content, 'item', 'link keeps text label');
 }
 
 function testControlStates(source) {
