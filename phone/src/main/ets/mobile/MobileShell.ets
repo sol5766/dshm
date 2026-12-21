@@ -2966,10 +2966,10 @@ export struct MobileShell {
   @Builder
   BottomNav() {
     Row({ space: 4 }) {
-      this.NavItem(TAB_HOME, $r('sys.symbol.lightbulb'), '首页')
-      this.NavItem(TAB_SESSIONS, $r('sys.symbol.doc_text'), '会话')
-      this.NavItem(TAB_TASKS, $r('sys.symbol.checkmark_circle'), '任务')
-      this.NavItem(TAB_ME, $r('sys.symbol.person_2'), '我的')
+      this.NavItem(TAB_HOME, $r('sys.symbol.house_fill'), '首页')
+      this.NavItem(TAB_SESSIONS, $r('sys.symbol.message_fill'), '会话')
+      this.NavItem(TAB_TASKS, $r('sys.symbol.list_bullet_square_fill'), '任务')
+      this.NavItem(TAB_ME, $r('sys.symbol.person_fill'), '我的')
     }
     .width('100%')
     .height(66 + this.bottomInset)
@@ -8556,9 +8556,9 @@ export struct MobileShell {
                 this.HomeTab()
               }
               .tabBar(new BottomTabBarStyle({
-                normal: new SymbolGlyphModifier($r('sys.symbol.lightbulb'))
+                normal: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
                   .fontColor([$r('sys.color.font_secondary')]),
-                selected: new SymbolGlyphModifier($r('sys.symbol.lightbulb'))
+                selected: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
                   .fontColor([$r('sys.color.brand')])
               }, '首页'))
 
@@ -8566,9 +8566,9 @@ export struct MobileShell {
                 this.SessionsTab()
               }
               .tabBar(new BottomTabBarStyle({
-                normal: new SymbolGlyphModifier($r('sys.symbol.doc_text'))
+                normal: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
                   .fontColor([$r('sys.color.font_secondary')]),
-                selected: new SymbolGlyphModifier($r('sys.symbol.doc_text'))
+                selected: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
                   .fontColor([$r('sys.color.brand')])
               }, '会话'))
 
@@ -8576,9 +8576,9 @@ export struct MobileShell {
                 this.TasksTab()
               }
               .tabBar(new BottomTabBarStyle({
-                normal: new SymbolGlyphModifier($r('sys.symbol.checkmark_circle'))
+                normal: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
                   .fontColor([$r('sys.color.font_secondary')]),
-                selected: new SymbolGlyphModifier($r('sys.symbol.checkmark_circle'))
+                selected: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
                   .fontColor([$r('sys.color.brand')])
               }, '任务'))
 
@@ -8586,9 +8586,9 @@ export struct MobileShell {
                 this.MeTab()
               }
               .tabBar(new BottomTabBarStyle({
-                normal: new SymbolGlyphModifier($r('sys.symbol.person_2'))
+                normal: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
                   .fontColor([$r('sys.color.font_secondary')]),
-                selected: new SymbolGlyphModifier($r('sys.symbol.person_2'))
+                selected: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
                   .fontColor([$r('sys.color.brand')])
               }, '我的'))
             }
@@ -8602,7 +8602,7 @@ export struct MobileShell {
               adaptToHandedness: true,
               systemMaterialEffect: {
                 materialType: hdsMaterial.MaterialType.IMMERSIVE,
-                materialLevel: hdsMaterial.MaterialLevel.GENTLE
+                materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
               }
             })
             .onChange((index: number) => {
