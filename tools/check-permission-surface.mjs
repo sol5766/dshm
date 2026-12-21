@@ -232,6 +232,8 @@ function selfTest() {
     /* 2026-12-16：电脑控制 CUA（CONTROL_DEVICE、CUSTOM_SCREEN_CAPTURE 均仅 entry/2in1）。 */
     'perm_computer_control_reason',
     'perm_screen_capture_reason',
+    /* 2026-12-19：SET_WINDOW_TRANSPARENT（entry/tablet 追加在末尾，normal/system_grant）。 */
+    'perm_window_transparent_reason',
   ]
   const strEntries = new Map(reasonKeys.map((key) => [key, 'x']))
   const reason = (i) => [...strEntries.keys()][i]

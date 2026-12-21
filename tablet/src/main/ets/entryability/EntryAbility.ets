@@ -1536,6 +1536,19 @@ export default class EntryAbility extends UIAbility {
   }
 
   /**
+   * 宿主是否已就绪：本端 host.start() 成功发布过启动 URL（adoptLocalHost），
+   * 或启动参数带入了外部宿主链接；两者都写 KEY_HOST_LAUNCH_URL。
+   * 未就绪前不要拉 PetAbility，否则它在等待宿主时会以默认尺寸主窗显示在屏幕上。
+   */
+  private hostReadyForPet(): boolean {
+    const launchUrl: string = AppStorage.get<string>(KEY_HOST_LAUNCH_URL) ?? '';
+    if (launchUrl.length > 0) {
+      return true;
+    }
+    return this.readLocalHostReadyUrl().length > 0;
+  }
+
+  /**
    * 读本端 `host-ready.json` 的完整启动链接（含 token），**只认本次进程写下的那份**。
    *
    * pid 守卫与 `NodeRuntime.readAuthUrl` 同源：dsh 每次启动换 token，文件里若是上一次
@@ -3276,10 +3289,16 @@ export default class EntryAbility extends UIAbility {
     if (localConfig.length > 0) {
       const localHasDesktop: boolean =
         /"display"\s*:\s*"(desktop|both)"/.test(localConfig);
-      if (localHasDesktop && !this.petStarted) {
+      const hostReady: boolean = this.hostReadyForPet();
+      if (hostReady && localHasDesktop && !this.petStarted) {
         this.startPetAbility();
       } else if (!localHasDesktop && this.petStarted) {
         this.petStarted = false;
+      } else if (hostReady && localHasDesktop && this.petStarted
+        && AppStorage.get<boolean>('dshPetAlive') === false) {
+        // PetAbility 已退出（启动竞态/被系统回收）：复位标记并重新拉起，避免桌宠永久消失。
+        this.petStarted = false;
+        this.startPetAbility();
       }
       return;
     }
@@ -3302,13 +3321,19 @@ export default class EntryAbility extends UIAbility {
       const body: string = String(resp.result ?? '');
       const hasDesktop: boolean = resp.responseCode === 200
         && /"display"\s*:\s*"(desktop|both)"/.test(body);
-      if (hasDesktop && !this.petStarted) {
+      const hostReady: boolean = this.hostReadyForPet();
+      if (hostReady && hasDesktop && !this.petStarted) {
         // 注意：不要在这里先置 petStarted——startPetAbility 自带同一守卫，
         // 先置 true 会让它直接 return，PetAbility 永远起不来。
         this.startPetAbility();
       } else if (!hasDesktop && this.petStarted) {
         // PetAbility 自己也会轮询并在无桌面宠物时退出；这里复位，便于用户再次开启。
         this.petStarted = false;
+      } else if (hostReady && hasDesktop && this.petStarted
+        && AppStorage.get<boolean>('dshPetAlive') === false) {
+        // PetAbility 已退出：复位并重新拉起。
+        this.petStarted = false;
+        this.startPetAbility();
       }
     }).catch((_e: BusinessError): void => {
       this.petQueryBusy = false;
