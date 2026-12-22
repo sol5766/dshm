@@ -408,6 +408,25 @@ export struct MobileShell {
   private cachedPending: PendingItem[] = [];
   private pendingReady: boolean = false;
   private detailScrollTimer: number = -1;
+  /** 派生列表（运行中会话/插件/设置分组等）每次快照只计算一次。 */
+  private snapshotVersion: number = 0;
+  private groupsVersion: number = 0;
+  private derivedReady: boolean = false;
+  private derivedRunningSessions: SessionListItem[] = [];
+  private derivedMainRunning: SessionListItem[] = [];
+  private derivedSubagentSessions: SessionListItem[] = [];
+  private derivedSubagentTrajectory: TrajectoryItem[] = [];
+  private derivedVisiblePlugins: PluginItem[] = [];
+  private derivedGeneralGroups: SettingGroup[] = [];
+  private activeSessionCountValue: number = 0;
+  private openedGroupCacheKey: string = '';
+  private openedGroupCache: SessionListItem[] = [];
+  private fileTreeCache: FileTreeRow[] = [];
+  private fileTreeVersion: number = -1;
+  private lastGroupsSessions: SessionListItem[] | undefined = undefined;
+  private lastGroupsArchived: string[] | undefined = undefined;
+  private lastGroupsWorkspace: WorkspaceRow[] | undefined = undefined;
+  private lastGroupsQuery: string = '';
   private connectedKey: string = '';
   private cachedLocalWorkspace: string = '';
   private cachedLocalWorkspaceRead: boolean = false;
@@ -1250,6 +1269,8 @@ export struct MobileShell {
     const selectionChanged: boolean = snapshot.selectedSessionId !== this.lastSelectedSession;
     this.entriesReady = false;
     this.pendingReady = false;
+    this.derivedReady = false;
+    this.snapshotVersion++;
     this.snap = snapshot;
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
     if (selectionChanged) {
@@ -1341,6 +1362,15 @@ export struct MobileShell {
   }
 
   private rebuildGroups(sessions: SessionListItem[], archivedIds: string[]): void {
+    if (this.lastGroupsSessions === sessions && this.lastGroupsArchived === archivedIds
+      && this.lastGroupsWorkspace === this.snap.workspaceRows
+      && this.lastGroupsQuery === this.sessionQuery) {
+      return;
+    }
+    this.lastGroupsSessions = sessions;
+    this.lastGroupsArchived = archivedIds;
+    this.lastGroupsWorkspace = this.snap.workspaceRows;
+    this.lastGroupsQuery = this.sessionQuery;
     const activeGroups: SessionGroup[] = [];
     const archivedGroups: SessionGroup[] = [];
     const query: string = this.sessionQuery.trim().toLowerCase();
@@ -1395,8 +1425,14 @@ export struct MobileShell {
         }
       }
     }
+    let activeCount: number = 0;
+    for (let i = 0; i < activeGroups.length; i++) {
+      activeCount += activeGroups[i].sessions.length;
+    }
+    this.activeSessionCountValue = activeCount;
     this.sessionGroups = activeGroups;
     this.archivedGroups = archivedGroups;
+    this.groupsVersion++;
   }
 
   private onSessionQueryChanged(): void {
@@ -1404,11 +1440,7 @@ export struct MobileShell {
   }
 
   private activeSessionCount(): number {
-    let count: number = 0;
-    for (let i = 0; i < this.sessionGroups.length; i++) {
-      count += this.sessionGroups[i].sessions.length;
-    }
-    return count;
+    return this.activeSessionCountValue;
   }
 
   private async loadHosts(): Promise<void> {
@@ -1654,13 +1686,21 @@ export struct MobileShell {
   }
 
   private openedGroupSessions(): SessionListItem[] {
+    const key: string = `${this.groupsVersion}|${this.openedGroupArchived ? '1' : '0'}|${this.openedGroupCwd}`;
+    if (key === this.openedGroupCacheKey) {
+      return this.openedGroupCache;
+    }
     const groups: SessionGroup[] = this.openedGroupArchived ? this.archivedGroups : this.sessionGroups;
+    let found: SessionListItem[] = [];
     for (let i = 0; i < groups.length; i++) {
       if (groups[i].cwd === this.openedGroupCwd) {
-        return groups[i].sessions;
+        found = groups[i].sessions;
+        break;
       }
     }
-    return [];
+    this.openedGroupCacheKey = key;
+    this.openedGroupCache = found;
+    return found;
   }
 
   private openedGroupLabel(): string {
@@ -2429,7 +2469,8 @@ export struct MobileShell {
   }
 
   private generalGroups(): SettingGroup[] {
-    return projectGeneralGroups(this.snap.settings);
+    this.ensureDerived();
+    return this.derivedGeneralGroups;
   }
 
   private settingValueText(item: SettingItem): string {
@@ -2582,8 +2623,13 @@ export struct MobileShell {
   }
 
   private fileTreeRows(): FileTreeRow[] {
+    if (this.fileTreeVersion === this.snapshotVersion) {
+      return this.fileTreeCache;
+    }
     const out: FileTreeRow[] = [];
     this.collectFileRows(this.snap.fileNodes, 0, out);
+    this.fileTreeCache = out;
+    this.fileTreeVersion = this.snapshotVersion;
     return out;
   }
 
@@ -4869,23 +4915,24 @@ this.ComposerChip('camera', '拍照', false)
 
   // ───────────────────────── 任务中心 ───────────���─────────────
 
-  private runningSessions(): SessionListItem[] {
-    const out: SessionListItem[] = [];
-    for (let i = 0; i < this.snap.sessions.length; i++) {
-      if (this.snap.sessions[i].running) {
-        out.push(this.snap.sessions[i]);
-      }
+  private ensureDerived(): void {
+    if (this.derivedReady) {
+      return;
     }
-    return out;
-  }
-
-  private mainRunningSessions(): SessionListItem[] {
-    const out: SessionListItem[] = [];
+    const running: SessionListItem[] = [];
+    const mainRunning: SessionListItem[] = [];
+    const subagentSessions: SessionListItem[] = [];
     let hasSelected: boolean = false;
     for (let i = 0; i < this.snap.sessions.length; i++) {
       const item: SessionListItem = this.snap.sessions[i];
-      if (item.running && !this.isSubagentSession(item)) {
-        out.push(item);
+      if (!item.running) {
+        continue;
+      }
+      running.push(item);
+      if (this.isSubagentSession(item)) {
+        subagentSessions.push(item);
+      } else {
+        mainRunning.push(item);
         if (item.id === this.snap.selectedSessionId) {
           hasSelected = true;
         }
@@ -4895,37 +4942,57 @@ this.ComposerChip('camera', '拍照', false)
       for (let i = 0; i < this.snap.sessions.length; i++) {
         const item: SessionListItem = this.snap.sessions[i];
         if (item.id === this.snap.selectedSessionId && !this.isSubagentSession(item)) {
-          out.unshift(item);
+          mainRunning.unshift(item);
           break;
         }
       }
     }
-    return out;
+    const subTrajectory: TrajectoryItem[] = [];
+    if (this.snap.running) {
+      for (let i = 0; i < this.snap.trajectory.length; i++) {
+        const item: TrajectoryItem = this.snap.trajectory[i];
+        if (item.kind === TrajectoryKind.SUBAGENT && !item.internal) {
+          subTrajectory.push(item);
+        }
+      }
+    }
+    const experimental: string[] = this.experimentalPluginModules();
+    const plugins: PluginItem[] = [];
+    for (let i = 0; i < this.snap.plugins.length; i++) {
+      const item: PluginItem = this.snap.plugins[i];
+      const isExperimental: boolean = experimental.indexOf(item.moduleName) >= 0;
+      const isCustom: boolean = item.moduleName.indexOf('@deepseek-ai/dshm-') === 0 || !item.firstParty;
+      if (isExperimental || isCustom) {
+        plugins.push(item);
+      }
+    }
+    this.derivedRunningSessions = running;
+    this.derivedMainRunning = mainRunning;
+    this.derivedSubagentSessions = subagentSessions;
+    this.derivedSubagentTrajectory = subTrajectory;
+    this.derivedVisiblePlugins = plugins;
+    this.derivedGeneralGroups = projectGeneralGroups(this.snap.settings);
+    this.derivedReady = true;
+  }
+
+  private runningSessions(): SessionListItem[] {
+    this.ensureDerived();
+    return this.derivedRunningSessions;
+  }
+
+  private mainRunningSessions(): SessionListItem[] {
+    this.ensureDerived();
+    return this.derivedMainRunning;
   }
 
   private runningSubagentSessions(): SessionListItem[] {
-    const out: SessionListItem[] = [];
-    for (let i = 0; i < this.snap.sessions.length; i++) {
-      const item: SessionListItem = this.snap.sessions[i];
-      if (item.running && this.isSubagentSession(item)) {
-        out.push(item);
-      }
-    }
-    return out;
+    this.ensureDerived();
+    return this.derivedSubagentSessions;
   }
 
   private subagentTrajectoryItems(): TrajectoryItem[] {
-    const out: TrajectoryItem[] = [];
-    if (!this.snap.running) {
-      return out;
-    }
-    for (let i = 0; i < this.snap.trajectory.length; i++) {
-      const item: TrajectoryItem = this.snap.trajectory[i];
-      if (item.kind === TrajectoryKind.SUBAGENT && !item.internal) {
-        out.push(item);
-      }
-    }
-    return out;
+    this.ensureDerived();
+    return this.derivedSubagentTrajectory;
   }
 
   private parentTitleOf(item: SessionListItem): string {
@@ -6659,17 +6726,8 @@ this.ComposerChip('camera', '拍照', false)
 
   /** 仅展示官方实验性插件与用户自行安装的插件 */
   private visiblePlugins(): PluginItem[] {
-    const experimental: string[] = this.experimentalPluginModules();
-    const out: PluginItem[] = [];
-    for (let i = 0; i < this.snap.plugins.length; i++) {
-      const item: PluginItem = this.snap.plugins[i];
-      const isExperimental: boolean = experimental.indexOf(item.moduleName) >= 0;
-      const isCustom: boolean = item.moduleName.indexOf('@deepseek-ai/dshm-') === 0 || !item.firstParty;
-      if (isExperimental || isCustom) {
-        out.push(item);
-      }
-    }
-    return out;
+    this.ensureDerived();
+    return this.derivedVisiblePlugins;
   }
 
   @Builder
