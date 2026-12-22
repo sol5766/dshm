@@ -214,3 +214,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 ### R207 补记（P2 not-bundle 根因 + 多插件并存）
 
 - `action-cards` `not-bundle` 根因：上游 `resolveBundleDir` 安装锚点（核心）优先于 profile，核心 rc.4 的 `@deepseek-ai/dsh-client-ui-action-cards` 无 `dsh.bundle`，与本地 alpha 组合包同名冲突；非安装器落位失败。干净包 `dsh-context@0.95.1`、`@dr-co/dsh-assistants@0.9.15` 经同一 `pluginManager/installBundle` RPC 均 `enabled:true/application:applied`，双包并存后 QA 冷启侧栏「上下文洞察」正常（`dist/acceptance/20261222-p2-lifecycle/p2-18-multi-plugin.png`）。报告 `dist/subagents/r206-p2-lifecycle-report.md`。真实模型动作/非零 Token/事务回滚仍缺。
+
+### R207 P3 补测与清理
+
+- 冷启 `readyDelayMs=626ms`（persistent-log 增量就绪标记，`firstFrameMeasurement=marker-not-found`，首帧直接测量仍未闭环）；证据 `dist/acceptance/20261222-r207/perf-cold/perf-2026-12-22T09-50-42-156Z.json`。
+- 隔离 Host 干净 profile 同时启用 `dsh-context@0.95.1` + `@dr-co/dsh-assistants@0.9.15` 时 landing 稳态 CPU **7.7%**（≤8%），证据 `dist/acceptance/20261222-r207/perf-steady-multi/perf-2026-12-22T09-51-03-505Z.json`；滚动峰值/RSS/切会话/保活预算仍未重测。
+- 设备遗留探针导入目录 `plugin-imports/r203-dock-probe` 已 `rm -rf` 清理并复查不存在。报告 `dist/subagents/r207-p3-cleanup-report.md`。
