@@ -87,7 +87,9 @@ must(has(shell, 'SettingsGeneralContent') && has(shell, 'SettingsPermissionsCont
 must(has(shell, '.hideTitleBar(this.tab !== TAB_SESSIONS || this.detailOpen)') && has(shell, "Image($r('app.media.logo_dark'))") && has(shell, 'stackBuilder:') && has(shell, 'bottomBuilder:'), '四个主页面无左上标题并以 logo 作为头像，会话页标题栏只承载材质控件');
 must(!has(shell, '.systemMaterial(this.'), '内容区普通组件不再误挂无效 systemMaterial（官方生效范围约束）');
 must(has(shell, '.bindSheet($$this.hostPickerOpen') && has(shell, '.bindSheet($$this.featureSheetVisible'), '主机选择与功能面板改为系统原生 bindSheet');
-must(has(shell, "tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true)"), '原生弹层随明暗主题使用 THICK 沉浸材质');
+must(has(shell, 'systemMaterial: this.sheetSystemMaterial()') && has(materialKit, 'export function adaptiveMaterial') && has(shell, 'adaptiveMaterial(false, this.nativeDark ?'), '原生抽屉浮层使用系统自适应沉浸材质（不写死档位，仅轻微调节实心度）');
+must(has(shell, 'SettingsAppearanceContent') && has(shell, "'外观与个性化'") && has(shell, 'openAboutFromSettings') && has(shell, 'ProjectAboutSheet'), '设置中心含外观与个性化分类与独立关于页');
+must(has(shell, "MeFeatureRow('appearance'") && has(shell, "MeFeatureRow('presets'") && has(shell, "MeFeatureRow('credentials'") && has(shell, "MeFeatureRow('about'") && !has(shell, 'SettingsHubContent'), '设置项直接整合在设置页（我的），不再有抽屉里的设置中心首页');
 must(has(shell, "static get BG(): string { return NATIVE_DARK ? '#000000'") && has(shell, "static get GRAD_1(): string { return NATIVE_DARK ? '#000000'"), '原生暗黑主题使用纯黑 OLED 背景与中性深灰表面');
 must(has(shell, 'this.materialSupported') && has(shell, '.systemMaterial(tintedMaterial(') && has(shell, 'TopGlassOverlay') && has(shell, 'immersiveMaterialSupported'), '全局沉浸光感：顶栏/输入区/会话面板接入 API 26 systemMaterial 并有兼容兜底');
 must(has(shell, 'linearGradient') && has(shell, 'radialGradient'), '背景氛围层为悬浮页签与顶部玻璃提供可透视色层');

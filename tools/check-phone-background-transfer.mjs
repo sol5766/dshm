@@ -56,6 +56,11 @@ assert.equal(restarted.enabled(), false, 'do not overwrite saved choice');
 const timers = new Map();
 const env = {
   BackgroundTransfer, isHandheldForm: () => true, HANDHELD_CARD_STATE_POLL_MS: 1500,
+  AppStorage: {
+    get(key) { return store.get(key); },
+    setOrCreate(key, value) { store.set(key, value); },
+  },
+  KEY_APP_FOREGROUND_ACTIVE: 'dshForegroundActive',
   WindowKind: { MAIN: 1 }, hilog: { info() {}, warn() {} }, DOMAIN: 1, TAG: 'test',
   setTimeout(fn, ms) { timers.set(ms, fn); return ms; },
   setInterval(fn, ms) { timers.set(ms, fn); return ms; },

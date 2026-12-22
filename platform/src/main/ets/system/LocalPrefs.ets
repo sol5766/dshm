@@ -120,6 +120,8 @@ export const KEY_THEME_MODE: string = 'dshThemeMode';
 export const KEY_NATIVE_DARK: string = 'dshmNativeDark';
 /** 回前台递增信号（原生壳据此刷新当前会话历史与运行态，补齐后台期间事件） */
 export const KEY_APP_FOREGROUND: string = 'dshForegroundTick';
+/** 应用是否处于前台（布尔；后台时原生壳暂停 UI 快照刷新与任务页轮询） */
+export const KEY_APP_FOREGROUND_ACTIVE: string = 'dshForegroundActive';
 
 /**
  * 把主题模式**真正应用到系统**（D1 §7.6.5 判据：1 秒内生效）。
