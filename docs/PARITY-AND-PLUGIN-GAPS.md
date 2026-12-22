@@ -248,3 +248,8 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 - **S4 产品侧补丁**：`hostcore/app/dshm-runtime-fixes.cjs` 新增 `patchSidebarRightLazyAdopt`，在启动期对 `@deepseek-ai/dsh-client-ui-sidebar-right/lib/client.js` 幂等注入：控制器暴露 `fallbackStore=store`；`openTabIn(sessionId,kind,options)` 在 `actionsFor(sessionId)` 为 `undefined` 时调用 `fallbackStore.create(sessionId)` 触发既有 `create→adopt` 注册，再重取 actions 并正常 `placeTab`。隔离核心已应用（`fallbackStore` 标记存在，`node --check` 通过），`node tools/check-core-openharmony-patches.mjs` 输出 **279 passed / 0 failed**。tablet 构建 `build-tablet-r213.log` 退出 0，新的 HSP/HAP 已覆盖安装 QA。
 - **验证边界**：本轮仅完成代码级补丁、核心树应用与门禁；外部 Host 重启后 QA 探针面板在窄窗下点击目标输入/③ 后面板消失，未取得 `openTabInResult=true`、切 B 或 replay/delayed/submit 的新 hilog/截图，因此 S4 仍不能判通过、§三仍不勾选。S5 Host/mock 成功链路沿用 R211 证据；真机右坞提交成功清场与 actions 重建清场未验证。P1.2/P2/P3 剩余项与全量 56 门本轮未推进。
+
+### R214 补记（S4 openTabIn 返回 true 真机复验）
+
+- **补丁增强**：`patchSidebarRightLazyAdopt` 在成功 `placeTab` 后返回 `true`、失败返回 `false`；重打/重启 Host 后抓取实际核心 bundle 确认含 `fallbackStore` 与 `return true}return false}`。
+- **真机结果（外部隔离 Host + QA 窗口 221）**：输入目标 `session-c3ab4eec-017b-4533-ad14-e89ede1a9c26` 点“③ 右坞切会话”，hilog 记录 `openGlobalPresent:true, openResult:true, openTabInResult:true, firstSuccessKind:"guide", triedKinds` 全 true、`mountedSession=session-c3ab…`（证据 `dist/acceptance/20261222-r208-s4s5/r216-hilog.txt`）。但截图 `r216-after-dock.png` 主栏标题/消息仍为 A `session-7c0786…`，且诊断字段 `adoptedKeys` 在循环前取样仅含 A、`rightKeys:[]`，说明 openTabIn API 层面已成功返回但可视会话切换/右坞页签呈现仍未完成；跨右坞 replay/delayed/submit 正反例未验证，S4 仍不判通过。S5 右坞提交清场、P1.2/P2/P3 与全量 56 门本轮未推进。

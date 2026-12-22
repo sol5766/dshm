@@ -163,7 +163,7 @@ function patchSidebarRightLazyAdopt(coreDir, diag) {
   const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-client-ui-sidebar-right', 'lib', 'client.js');
   applyOnce(file, 'DSHM 右坞合成会话惰性采纳补丁', (source) => {
     const a = 'openTabIn(sessionId,kind,options={}){const actions=this.actionsFor(sessionId);if(actions!==void 0)this.placeTab(sessionId,actions,kind,options)}';
-    const b = 'openTabIn(sessionId,kind,options={}){let actions=this.actionsFor(sessionId);if(actions===void 0&&this.fallbackStore!==void 0){try{this.fallbackStore.create(sessionId)}catch(error){console.error(`DSHM sidebarRight lazy adopt failed`,error)}actions=this.actionsFor(sessionId)}if(actions!==void 0)this.placeTab(sessionId,actions,kind,options)}';
+    const b = 'openTabIn(sessionId,kind,options={}){let actions=this.actionsFor(sessionId);if(actions===void 0&&this.fallbackStore!==void 0){try{this.fallbackStore.create(sessionId)}catch(error){console.error(`DSHM sidebarRight lazy adopt failed`,error)}actions=this.actionsFor(sessionId)}if(actions!==void 0){this.placeTab(sessionId,actions,kind,options);return true}return false}';
     const c = 'const store={...handle,create:scopeKey=>{';
     const d = 'const store={...handle,create:scopeKey=>{';
     if (source.split(a).length - 1 !== 1 || source.split(c).length - 1 !== 1) return source;
@@ -190,3 +190,4 @@ function patchCoreRuntimeFixes(options) {
 }
 
 module.exports = { patchCoreRuntimeFixes };
+
