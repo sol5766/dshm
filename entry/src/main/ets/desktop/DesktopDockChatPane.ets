@@ -906,16 +906,20 @@ export struct DesktopDockChatPane {
         (feedbackSession: string): Promise<string> => actions.feedback(feedbackSession, binding.conversation), false);
     }).then((problem: string): void => {
       const accepted: boolean = problem === '';
-      if (generation !== this.generation || this.actions !== actions || this.binding !== binding ||
-        this.target?.id !== id || !accepted) { return; }
+      const currentActions = this.actions;
+      // 发送完成会刷新会话快照并重建 dock actions 对象；清场必须以当前 actions 写入同一
+      // generation/target，不能因 actions 身份变化跳过本坞清场（否则成功发送后草稿残留）。
+      if (generation !== this.generation || currentActions === undefined ||
+        currentActions.readDraft === undefined || currentActions.writeDraft === undefined ||
+        currentActions.writeAttachments === undefined || this.target?.id !== id || !accepted) { return; }
       // 成功只清本右坞会话：草稿清空、本次已发附件移除；主栏与其他会话不触碰。
       // 草稿按受理时冻结的暂存快照比对，载荷并入的引用片段不回写暂存草稿。
-      if (sameDesktopDraft(actions.readDraft(id), captureDraft)) {
-        actions.writeDraft(id, EMPTY_DESKTOP_DRAFT);
+      if (sameDesktopDraft(currentActions.readDraft(id), captureDraft)) {
+        currentActions.writeDraft(id, EMPTY_DESKTOP_DRAFT);
         this.draft = EMPTY_DESKTOP_DRAFT;
       }
       const sentIds: Set<string> = new Set(sentFiles.map((file: DesktopDraftAttachment): string => file.receiptId));
-      actions.writeAttachments(id, actions.readAttachments(id)
+      currentActions.writeAttachments(id, currentActions.readAttachments(id)
         .filter((file: DesktopDraftAttachment): boolean => !sentIds.has(file.receiptId)));
     });
     return true;

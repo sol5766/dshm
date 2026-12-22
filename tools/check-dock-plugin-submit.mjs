@@ -163,6 +163,8 @@ function make(overrides = {}) {
     conversation: {
       send(id, prompt, files, exportLog, feedback, alternate) {
         calls.send.push({ id, prompt, files, alternate });
+        // 模拟发送完成后会话快照刷新：父层重建 actions 对象，清场必须使用当前 actions。
+        pane.actions = { ...pane.actions };
         return Promise.resolve(overrides.sendResult ?? '');
       }
     }
@@ -254,15 +256,17 @@ function submitRight(pane, text, payloadJson) {
       (feedbackSession) => actions.feedback(feedbackSession, binding.conversation), false);
   }).then((problem) => {
     const accepted = problem === '';
-    if (generation !== pane.generation || pane.actions !== actions || pane.binding !== binding ||
-      pane.target?.id !== id || !accepted) { return; }
+    const currentActions = pane.actions;
+    if (generation !== pane.generation || currentActions === undefined ||
+      typeof currentActions.readDraft !== 'function' || typeof currentActions.writeDraft !== 'function' ||
+      typeof currentActions.writeAttachments !== 'function' || pane.target?.id !== id || !accepted) { return; }
     // 成功只清本右坞会话：草稿清空、本次已发附件移除；主栏与其他会话不触碰。
-    if (sameDraft(actions.readDraft(id), sentDraft)) {
-      actions.writeDraft(id, { text: '', references: [] });
+    if (sameDraft(currentActions.readDraft(id), sentDraft)) {
+      currentActions.writeDraft(id, { text: '', references: [] });
       pane.draft = { text: '', references: [] };
     }
     const sentIds = new Set(sentFiles.map((file) => file.receiptId));
-    actions.writeAttachments(id, actions.readAttachments(id)
+    currentActions.writeAttachments(id, currentActions.readAttachments(id)
       .filter((file) => !sentIds.has(file.receiptId)));
   });
   return true;
@@ -298,8 +302,8 @@ function staticContract() {
   if (!DOCK_SOURCE.includes('binding.conversation.send(id, prompt, sentFiles, actions.exportLog,')) {
     problems.push('右坞独立提交必须把暂存附件并入宿主既有冻结发送链');
   }
-  if (!DOCK_SOURCE.includes('actions.writeDraft(id, EMPTY_DESKTOP_DRAFT);') ||
-    !DOCK_SOURCE.includes('actions.writeAttachments(id, actions.readAttachments(id)')) {
+  if (!DOCK_SOURCE.includes('currentActions.writeDraft(id, EMPTY_DESKTOP_DRAFT);') ||
+    !DOCK_SOURCE.includes('currentActions.writeAttachments(id, currentActions.readAttachments(id)')) {
     problems.push('受理成功后必须只清本右坞会话草稿与已发附件');
   }
   return problems;
@@ -485,11 +489,12 @@ function selfTest() {
       DOCK_SOURCE.replace('mergeRightSubmitFiles(this.attachments, payload.attachments)', 'this.attachments'),
       (src) => src.includes('mergeRightSubmitFiles(this.attachments, payload.attachments)')],
     ['面板不清本右坞草稿',
-      DOCK_SOURCE.replaceAll('actions.writeDraft(id, EMPTY_DESKTOP_DRAFT);', '/* draft kept */'),
-      (src) => src.includes('actions.writeDraft(id, EMPTY_DESKTOP_DRAFT);')],
+      DOCK_SOURCE.replaceAll('currentActions.writeDraft(id, EMPTY_DESKTOP_DRAFT);', '/* draft kept */'),
+      (src) => src.includes('currentActions.writeDraft(id, EMPTY_DESKTOP_DRAFT);')],
     ['面板不移除已发附件',
-      DOCK_SOURCE.replaceAll('actions.writeAttachments(id, actions.readAttachments(id)', '/* attachments kept */'),
-      (src) => src.includes('actions.writeAttachments(id, actions.readAttachments(id)')],
+      DOCK_SOURCE.replaceAll('currentActions.writeAttachments(id, currentActions.readAttachments(id)',
+        '/* attachments kept */'),
+      (src) => src.includes('currentActions.writeAttachments(id, currentActions.readAttachments(id)')],
   ];
   for (const [label, mutated, present] of arms) {
     const red = present(mutated) === false;

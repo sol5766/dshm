@@ -1071,3 +1071,14 @@
 - 真机覆盖安装：`hdc install -r` 先装 HSP 报 `9568284 install version not compatible`（BMS `CheckVersionCompatibilityForApplication`：已装包含 entry 时，单装更高版本无 entry 的 HSP 会被拒）；改为 `hdc file send` 两包到 `/data/local/tmp` 后执行 `bm install -r -p hostruntime-default-signed.hsp entry-default-signed.hap` 同批安装成功，未卸载/清数据。设备 `com.dshm.dshmstartupqa` 已更新为 `1.2.1 / 1010042`。
 - 真机冒烟发现并修复两处合并遗漏：① `git rm` 上游删除的 resfile 生成副本后未运行 `node tools/place-host-app.mjs`，HSP 内缺 `resources/resfile/resources/app/main.js`；② `hostcore/app/dshm-user-rows.js:1020` 合并后引用未定义的 `keyOf`（应为 `patchEntryKey`），导致 Host 在 `BOOT_21_STORAGE_AUTHORITY` 抛 `ReferenceError` 退出；③ 跨 HAP 边界的 `DshHost/CoreStore/Types` 资源化 `ResourceStr` 经 entry resourceManager 解析报 Invalid resource ID，已把 `HostStartResult/OpResult/ActivationDecision` 回落为 string（保留上游功能与孤儿清理），tablet/phone 均重新 `BUILD SUCCESSFUL`。修复后 QA 进程及 render 进程存活，布局可读到「DSHM / 新会话 / 插件 / 设备与连接 / 鸿蒙特性设置 / 自动化任务 / 安全中心」以及插件页「已安装」，证据 `dist/acceptance/20261222-main-merge-smoke/qa-home-ok.png`、`qa-layout-ok.json`。
 - 门禁复核：`check-sync-engine`、`check-sync-update`、`check-cloud-sync-plugin`、`check-cloud-sync-policy`、`check-feature-batch-20261221`、`check-mobile-ui`、`check-mobile-shell-parity`、`check-dual-shell-parity`、`check-usage-card`、`check-fix-review-behavior --self-test`（6 变异全红）均退出 0。已知环境差异：`check-cloud-import` 在 Windows 宿主因 `path.join` 生成 `C:\...` 非 POSIX cwd 导致首轮导入失败（生产导入逻辑面向 OpenHarmony POSIX，未改生产代码）；`check-gate-inventory` 报上游 gates 重复项及新增门禁未登记（非本轮冲突引入）。
+
+## R205 QA 真机 R201/P1.1 续测与探针清理（2026-12-22）
+
+- 在 QA `com.dshm.dshmstartupqa`（1.2.1/1010042）用 `@local/r205-r201-probe` 继续 R201 矩阵：
+  - S1：右坞 A `session-5ce32591-ae63-4731-876a-c374d87227d1` 与主栏合成 B 捕获记录 `captureSession == observedSession`，A 草稿在 B 捕获、切 guide 再回 A 后保留（`dist/qa-s1-*`、`dist/qa-back-a.json`、`dist/qa-s5-reopen.json`）；B 侧独立草稿/附件未可靠取证。
+  - S3：注入 Tab/Escape/DPAD 后草稿不变、无插件 submit accepted/菜单误触；普通 Enter 走既有发送并清空草稿（`dist/qa-s3-*.json`）。
+  - S4：对已消费一次性令牌重放返回 `reason:"replay-rejected"`（`dist/qa-s4-replay2.json`）；跨右坞会话 B 的重放/延迟臂未做。
+  - S5：`valid` 载荷提交探针 `ok:true, reason:"submitted"`、`payloadLen:171`、hilog `capture ok`→`submit accepted`，发出 `/api/session/prompt` 后 Host 连接被拒/未确认，失败按语义保留草稿（`dist/qa-s5-post2.json`、`dist/qa-s5-logs.txt`）；真实成功清场待有可用 Host 的隔离会话补测。顺带修复 `submitInputRight` 成功清场在 actions 重建后跳过：`.then` 使用当前 `this.actions`，测试夹具在 send 时替换 actions 对象，`check-dock-plugin-submit` 主跑通过、5 变异自检全红。
+  - S2：中文输入法组字预编辑需真实 IME，`uitest`/`ui text` 只能注入已提交文本，本轮未取得合法正例。
+- 探针已按插件页详情「卸载」并重启 QA 核验：插件列表与右坞均无 `@local/r205-r201-probe`/面板（`dist/qa-plugin-list-after-remove.json`、`dist/qa-probe-gone.json`），未卸载应用、未清数据，`@local/dsh-deveco-code`、`dsh-hooks` 保留。
+- 清单已同步补记到 `docs/PARITY-AND-PLUGIN-GAPS.md`「R205 真机矩阵补记」。
