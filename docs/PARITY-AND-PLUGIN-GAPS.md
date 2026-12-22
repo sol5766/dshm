@@ -38,6 +38,16 @@
 - **S4 旧目标/过期快照撤销（部分通过）**：对已消费的一次性令牌点「重放过期快照」，记录 `source:"replay", ok:false, reason:"replay-rejected"`，未产生 `submit accepted`；证据：`dist/qa-s4-replay2.json`。缺口：未完成 A 捕获→切到独立右坞会话 B→重放/延迟提交的跨会话臂。
 - **S5 带附件/引用载荷提交与清场（部分通过）**：`valid` 模式下捕获并提交，探针记录 `ok:true, reason:"submitted"`、`payloadLen:171`，hilog `capture ok`→`submit accepted` 并发出 `/api/session/prompt` RPC；随后宿主连接拒绝、发送未确认，按失败保留语义草稿保留（与既有 R204 成功正例不矛盾：当前 QA 会话无模型凭据且 Host 随后连接失败）。修复 `DesktopDockChatPane.submitInputRight` 成功清场在发送后 actions 重建时跳过的问题：清场改用当前 `this.actions` 且补离线回归（`check-dock-plugin-submit` 在发送完成时替换 actions 对象，主跑通过、5 变异自检全红），但成功清场真机正例仍待有可用 Host/凭据的隔离会话复测。证据：`dist/qa-s5-post2.json`、`dist/qa-s5-logs.txt`。
 
+### R205 离线推进与 P1.2 口径补记（2026-12-22）
+
+- **P1.1 剩余项离线核对**：`dist/subagents/p11-commandui-report.md`。第三方 `commandUi` 标题/别名/图标/禁用态已在 `DesktopCommands.ets:29-38`、`DesktopConversationPane.ets:3717-3796`、`DesktopCommandPalette.ets:373-383` 贯通；两条回退入口（`ConversationPane.ets:3838-3844,4842-4855`、`DesktopWorkspace.ets:15667-15671`）；长列表/窄窗/实体键盘/IME 路径在 `DesktopPluginAddMenu.ets:204-249`、`ConversationPane.ets:5079-5095,5326-5368`、`DesktopDockChatPane.ets:858-866`；多插件启停/卸载刷新在 `DesktopWorkspace.ets:4036-4057`、`DesktopPluginsPane.ets:1506-1513,3240-3370`、`DesktopNativePluginSurface.ets:3988-4007`。离线门禁 `check-plus-menu-command-merge-r202`、`check-fallback-slots`、`check-plugin-add-menu-r196`、`check-dock-plugin-submit`、`check-command-catalog-invalidation`、`check-plugin-toggle`、`check-plugin-manager-slot`、`check-webui-slot-contract`、`check-bridge-methodlist`、`check-bridge-contract`、`check-plugin-controls-r17`、`check-tools-syntax`、`check-arkts-entry` 均过；夹具补 `pluginCommandInlineAction: ''`（`tools/lib/qa-plugin-shell-ownership.mjs`）。真机渲染/路由/键盘 IME/多插件并发现仍未验收，不标完成。
+- **P1.2 截图口径已解决**：最大化 QA 窗口后 layout 根 bounds=`0,0,3120,2080`，与 `ui screenshot` 帧尺寸一致，app-only 无需原点裁切。新帧及 layout 在 `dist/acceptance/20261222-p1-2-native/`（深/浅设置模态、插件列表、宿主 ArkUI 设置壳页）。上游 1.2.1 / core `dshm.47` 的 `SettingsRoot.tsx` 为居中模态 dialog（非独立页），原旧 fixture `g3-settings-general` 仅正文样本，壳层口径滞后，不能据此判原生设置模态错。配对脚本 `tools/parity-paired/compare-pairs.py`（self-test 过）；旧帧 17 对 + 最大化 4 对（3 ok + 1 blocked）产物在 `dist/acceptance/20261222-p1-2-compare/`，报告 `dist/subagents/p12-compare-report.md`。仅完成 G3 两个面首轮口径与对照，其余组与同状态逐屏补拍未完成。
+- **R199 扫光**：`DesktopChatRunningStatus.ets` 原生 Animator + ShaderStyle 参数与上游一致（48 步/32 步/1500ms/300ms/105deg），离线 60Hz 轨迹 90 帧/33 可见态/静态段 32.2%（`dist/subagents/evidence/r199-sweep-trace.json`），降级/停表分支齐全；真机观感、掉帧与减弱动效仍待帧采样，本轮无真机正例。
+- **P2 全链路离线审计**：`dist/subagents/p2-matrix-report.md`、`p2-matrix.json`、`p2-evidence.json`、`p2-evidence-selftest.json`。56 项主跑 46 绿/10 红（红门：Windows 符号链接 EPERM、Windows 宿主 `mkdtemp` 路径、缺 `unzip` 历史门禁、打包面板 dshm.41→.47 常量过期、compat 直摸桥、云同步测试期望过期、旧核心路径、工具链根断言、缺交接文档、漏挂弹窗材质）；23 项自检全绿。离线只证明接线/合成/真实 DOM，真机安装-注册-呈现-动作-读回-启停-升级-卸载-冷启-多窗恢复全链路未闭环。
+- **两处原版回退**：`check-fallback-slots.mjs` 合成 18 项通过；`directory.browser.web` 仍缺真实 browse 授权上下文/三入口 owner 回填/端到端生命周期，`app-cast.overlay` 仍缺真实帧源与接收器/原生视频层宿主/真机几何与断连重连。可合成分支已验，阻塞证据见报告；不标完成。
+- **时间线入口**：`check-timeline-web-entry.mjs` 自检 5 变异通过；`desktopTimelineOpenWeb` 仍是有意保留的原生 WebUI 逃生按钮（无上游对应、无桥动作），保持登记不擅自移除或对齐。
+- **P3 新真机基线（QA 探针卸载后、最大化前）**：`dist/acceptance/20261222-r205-clean/perf/`：steady 31 样本 CPU 均值 `29.1%`/峰值 `67.6%`、RSS 均值 `738304 kB`/峰值 `740872 kB`（仍高于 8% 阈值判红）；scroll 峰值 `60.3%`（阈值 25% 判红）。较 R205 有探针时下降但仍需 hot path 真机 trace；离线新增定时器范围审计 `dist/subagents/evidence/p3-timer-scope-audit.json`（工作区壳 0 interval，桌面 18 个均有 clearInterval），未改 ArkTS 行为。
+
 ## 执行顺序与优先级
 
 当前目标保持暂停。恢复后按下表推进。同一批先做离线复现和回归，再在单个 QA 构建上集中完成相关真机项。优先处理有明确复现、会中断交互的差异，其次处理画面差异和验收缺口；需要专用环境的两处回退并行准备前置条件。
@@ -161,6 +171,18 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - [ ] 量化冷启动、首次挂载、滚动和切会话的帧率、CPU、内存和 WebView 保活。现有扫描、重复报告、缓存/订阅和打包结果只能证明相应指标；全域清理和性能预算尚待实测。
 - [ ] 保留此次回归记录。R194 全量回放 762 项，修正按钮行号台账后两条定向复验通过，剩余 18 项与 R181 基线退出码一致。后续需独立清理这些基线失败。
 - [ ] **跳过**：物理横竖屏旋转、PC 发布 Profile。tablet／2in1／phone 调试构建及 tablet QA 冒烟证据不能替代这两项或三端实机的全量像素验收。
+
+**§三矩阵逐项核对（2026-12-22，未勾选即未满足）：**
+
+| 勾选项 | 结论 | 依据 / 缺口 |
+| --- | --- | --- |
+| 1 成对截图（同主题/尺寸/缩放/数据/模态） | 部分，不勾 | 最大化口径解决；G3 插件列表/设置模态首轮 4 对（3 ok + 1 blocked）；其余组与逐屏状态/窄窗补拍未做。`dist/subagents/p12-compare-report.md` |
+| 2 可缩放窗口实测（常宽/窄窗/分屏/浮窗/恢复） | 部分，不勾 | R193 256–768 计算/夹具与 `check-window-mode` 过；真机系统窗口 resize 全链路未测。 |
+| 3 逐个真实原包全生命周期 | 部分，不勾 | 离线 56 门禁 46 绿/10 红、23 自检全绿；R204 探针卸载重启正例；真实原包端到端与多插件并存/升级未做。`dist/subagents/p2-matrix-report.md` |
+| 4 沉浸材质/叠加/遮挡/响应区域 | 部分，不勾 | `check-settings-immersive-r42`/`check-plugin-surface-visuals` 过；`check-immersive-material` 红（5 弹窗仅 4 挂 `dialogMaterial()`）；真机遮挡/命中未验。 |
+| 5 冷启/首挂/滚动/切会话帧率·CPU·内存·保活 | 部分，不勾 | 新真机 steady `29.1%`/峰值 `67.6%`、RSS 738MB、scroll 峰值 `60.3%`；首帧仍 `not-measured-directly`，保活回收与预算未闭环。 |
+| 6 保留回归记录 | 部分，不勾 | 既有 R194 762 项记录留档；本轮 56+23 离线门禁落盘 `p2-evidence*.json`；14 红/环境阻塞未清，未重跑全量。 |
+| 7 跳过物理旋转/PC 发布 Profile | 保持跳过 | 无需动作；不计为通过。 |
 
 ### P3 本次落地（r202-perf，基线 2ea32fc1）
 

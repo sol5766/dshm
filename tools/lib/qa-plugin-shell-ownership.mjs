@@ -74,6 +74,7 @@ export function checkPluginShellOwnership(source) {
       pluginShellSession: session, pluginShellMode: MODE_COMMAND, pluginShellVisible: () => true,
       pluginCommandLeading: true, shortcutBindings: [], sidebarInlineMenuRows: [],
       sidebarInlineMenuAction: '', sidebarInlineMenuSerial: 3, originalFileMenuAction: [],
+      pluginCommandInlineAction: '',
       sidebarRowContext: { serial: 3, id: 'row-id', workspace: false, owner }, userBeforeDismissRequest: undefined,
       pluginCommandDraftApply: (kind, text, keepOpen) => { log.applied.push({ kind, text, keepOpen }); },
       attachDocument: () => { log.attach++; record('attachDocument'); },

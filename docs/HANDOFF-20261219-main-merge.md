@@ -1082,3 +1082,13 @@
   - S2：中文输入法组字预编辑需真实 IME，`uitest`/`ui text` 只能注入已提交文本，本轮未取得合法正例。
 - 探针已按插件页详情「卸载」并重启 QA 核验：插件列表与右坞均无 `@local/r205-r201-probe`/面板（`dist/qa-plugin-list-after-remove.json`、`dist/qa-probe-gone.json`），未卸载应用、未清数据，`@local/dsh-deveco-code`、`dsh-hooks` 保留。
 - 清单已同步补记到 `docs/PARITY-AND-PLUGIN-GAPS.md`「R205 真机矩阵补记」。
+
+## R205 并行离线核对与 P1.2 口径突破（2026-12-22）
+
+- 并行子任务（只落 `dist/subagents/` 证据与报告，未改 ArkTS）：
+  - `p11-commandui-report.md`：P1.1 标题/别名/图标/禁用态、两条回退入口、长列表/窄窗/键盘/IME、多插件启停卸载刷新源码路径与门禁均核对；夹具补 `pluginCommandInlineAction: ''`（`tools/lib/qa-plugin-shell-ownership.mjs`），`check-plus-menu-command-merge-r202`、`check-fallback-slots`、`check-plugin-add-menu-r196`、`check-dock-plugin-submit`、`check-command-catalog-invalidation`、`check-plugin-toggle`、`check-plugin-manager-slot`、`check-webui-slot-contract`、`check-bridge-methodlist`、`check-bridge-contract`、`check-plugin-controls-r17`、`check-tools-syntax`、`check-arkts-entry` 均过；`check-native-plugin-surface` 仍因打包面板 dshm.41 常量过期判红。
+  - `p12-compare-report.md` + `tools/parity-paired/compare-pairs.py`：点击 QA 窗口 `EnhanceMaximizeBtn` 后 layout 根 bounds=`0,0,3120,2080` 与 screenshot 一致，app-only 口径解决；新帧在 `dist/acceptance/20261222-p1-2-native/`，配对产物在 `dist/acceptance/20261222-p1-2-compare/`（旧帧 17 对 + 最大化 4 对=3 ok+1 blocked）。复核 core `dshm.47` 的 `SettingsRoot.tsx`：上游设置是居中模态 dialog，旧 fixture 仅 GeneralSection 正文，壳层口径滞后，原生设置模态并非错配。
+  - `r199-p3-fallback-timeline-report.md`：R199 离线 60Hz 轨迹/降级分支、P3 定时器审计（`dist/subagents/evidence/p3-timer-scope-audit.json`，桌面 18 interval 均可回收）、两处回退 9+9 合成检查通过但真机阻塞 3+3 条、时间线入口仍为有意保留逃生按钮；`check-p3-performance-redundancy`、`check-chat-r16`、`check-fallback-slots`、`check-timeline-web-entry` 等自检通过。
+  - `p2-matrix-report.md`/`p2-matrix.json`/`p2-evidence*.json`：56 项主跑 46 绿/10 红（环境 3：Windows symlink EPERM、Windows mkdtemp 路径、缺 unzip；离线可修/待核实 7：打包面板常量、compat 直摸桥、云同步测试期望、旧核心路径、工具链根断言、缺交接文档、漏挂弹窗材质），23 项自检全绿；离线不等于真机闭环。
+- 新真机性能基线（QA 探针卸载后，`dist/acceptance/20261222-r205-clean/perf/`）：steady 31 样本 CPU 均值 29.1%/峰值 67.6%、RSS 均值 738304 kB/峰值 740872 kB；scroll 峰值 60.3%，仍判红。
+- 该批 QA 已最大化并切浅色主题（QA profile 内），采集最大化后当前态截图；探针保持已卸载。
