@@ -50,8 +50,11 @@ for (const [input, consistent, reason] of cases) {
 if (!/registerPluginStateEndpoint/.test(main) || !/'\/dshm-plugins\/state'/.test(main)) {
   problems.push('main.js 未注册 /dshm-plugins/state 单一真源端点');
 }
-if (!existsSync(join(ROOT, 'JD/DSHM-邀测BUG修复方案-20261130.md'))) {
-  problems.push('修复方案文档缺失');
+/* 跨角色交接文档（JD/…）不随本工作树分发；按 AGENTS.md §8，实质结论记录在
+ * `.workbuddy/memory/YYYY-MM-DD.md`。这里钉这份在树内的日期记录，而不是缺席的 JD 产物。 */
+const decisionDoc = join(ROOT, '.workbuddy/memory/2026-11-30.md');
+if (!existsSync(decisionDoc)) {
+  problems.push('邀测 #93/#94/#97 修复结论记录缺失（.workbuddy/memory/2026-11-30.md）');
 }
 
 console.log('# 插件状态门禁（邀测 #93/#94/#97）');

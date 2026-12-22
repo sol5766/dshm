@@ -1,12 +1,17 @@
 #!/usr/bin/env node
 // Real materialized manager methods with IO/package-manager boundaries injected.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { withUpdateTransaction } = require('../hostcore/app/dshm-update-transaction.cjs');
 const { withProfileWriter, currentToken, assertQueueOwnership } = require('../hostcore/app/dshm-profile-writer.cjs');
-let source = fs.readFileSync('dist/core/work/dsh-core-0.2.2-rc.2+dshm.1/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js', 'utf8');
+const ROOT = path.join(__dirname, '..');
+/* 核心树跟随 hostcore/core-recipe.json（唯一事实来源），不写死 dshm.<n> 版本号。 */
+const recipe = require('../hostcore/core-recipe.json');
+const managerFile = path.join(ROOT, 'dist', 'core', 'work', `dsh-core-${recipe.coreVersion}`, 'node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js');
+let source = fs.readFileSync(managerFile, 'utf8');
 if (process.argv.includes('--mutate-reconcile')) source = source.replace('reconcile: ids => this.configure(() => this.publishAndReload(ids))', 'reconcile: () => ({})');
 function method(name, next) {
   const begin = source.indexOf('\n\t\t' + name);
@@ -17,7 +22,7 @@ function method(name, next) {
 }
 const update = method('async updateBundle(', '\n\t\t/**\n\t\t* The target of a Git');
 const remove = method('removeBundle(', '\n\t\t/** The rows a bundle');
-const root = fs.mkdtempSync('/data/storage/el2/base/files/tmp/deveco/manager-chain-');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deveco-manager-chain-'));
 async function main() {
   let count = 0;
   for (const scenario of ['check', 'remove-refused', 'dual-failure', 'enable-failure', 'official-restore', 'no-hmr']) {
@@ -43,7 +48,10 @@ async function main() {
     manager.installedFrom = new Map(); manager.configuredRegistries = {};
     manager.ctx = { loader: { entries: () => [] } };
     manager.bundleRows = () => [{ id: 'different-entry', name: 'module' }];
-    manager.listBundles = async () => [{ name: 'demo', kind: 'registry', installed: '1.0.0', removable: scenario !== 'remove-refused', enabled: enabled.value, bundle: { enabled: true } }];
+    const records = [{ name: 'demo', kind: 'registry', installed: '1.0.0', removable: scenario !== 'remove-refused', enabled: enabled.value, bundle: { enabled: true } }];
+    manager.listBundles = async () => records;
+    /* 当前核心树 inner 经同步 `this.listing(only)` 取清单（旧版走 listBundles），mock 同源返回。 */
+    manager.listing = () => records;
     manager.checkRegistryUpdate = async () => ({ spec: 'demo@2.0.0' });
     manager.configure = async fn => fn();
     manager.selectBundle = async (_name, value) => { enabled.value = value; };

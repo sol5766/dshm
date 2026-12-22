@@ -10663,8 +10663,8 @@ async function checkEmbeddedDockRightSlot(dockSource = dockChatPane, workspace =
     'mergeRightSubmitFiles(this.attachments, payload.attachments)',
     'mergeRightSubmitReferences(this.draft.references, payload.references)',
     'binding.conversation.send(id, prompt, sentFiles, actions.exportLog,',
-    'actions.writeDraft(id, EMPTY_DESKTOP_DRAFT);',
-    'actions.writeAttachments(id, actions.readAttachments(id)',
+    'currentActions.writeDraft(id, EMPTY_DESKTOP_DRAFT);',
+    'currentActions.writeAttachments(id, currentActions.readAttachments(id)',
   ]) {
     assert.ok(submit.includes(token), 'dock right-slot submit must keep guard/payload/binding: ' + token);
   }

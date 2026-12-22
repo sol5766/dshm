@@ -536,7 +536,14 @@ const PLUGIN_COMPAT_JS: string = `(function () {
     openWebActionMenu: ['openWebActionMenu', 0, '退化为 WebUI 自身菜单'],
     openCloudSync: ['openCloudSync', 0, '退化为 cloudSyncState/Action 两桥的状态展示'],
     writeGlassDiag: ['writeGlassDiag', 0, '不写诊断（只影响沉浸材质排查）'],
-    startPick: ['startPick', 0, '退化为手输路径']
+    startPick: ['startPick', 0, '退化为手输路径'],
+    startCamera: ['startCamera', 0, '不提供原生相机（退化为网页 input 拍照）'],
+    openCloudBackupSettings: ['openCloudBackupSettings', 0, '不提供直达系统云空间/云同步列表'],
+    openUiStyleSwitch: ['openUiStyleSwitch', 0, '不提供界面风格切换入口'],
+    platformActiveHost: ['platformActiveHost', 0, '按本机处理'],
+    platformActiveHostName: ['platformActiveHostName', 0, '活动主机名留空'],
+    platformSetActiveHost: ['platformSetActiveHost', 0, '不切换活动主机'],
+    setHorizontalGesture: ['setHorizontalGesture', 0, '不接管横向内容手势']
   };
   function entryOf(name) {
     return Object.prototype.hasOwnProperty.call(TABLE, name) ? TABLE[name] : null;
@@ -5794,6 +5801,7 @@ struct WebApp {
       this.getUIContext().showAlertDialog({
         title: '开启云备份',
         message: '请前往：设置 → 华为账号 → 云空间 → 云同步 → 打开 DSHM 开关。',
+        systemMaterial: dialogMaterial(),
         confirm: {
           value: '知道了',
           action: (): void => {

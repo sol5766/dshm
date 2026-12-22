@@ -155,16 +155,15 @@ function nodesOf(node, out = []) {
 }
 
 /* ── 挂载一个真实客户端 ────────────────────────────────────────────────── */
-function cloudSourceOf(text) {
+function applyMutation(text) {
   const mutation = process.env.DSHM_ACCEPT_MUTATION || '';
-  const target = 'function CloudSyncSection() {';
-  if (mutation === 'state') return text.replace(target, target + " globalThis.__DSHM_COMPAT__.call('cloudSyncState');");
-  if (mutation === 'action') return text.replace(target, target + " globalThis.__DSHM_COMPAT__.call('cloudSyncAction', 'pull');");
-  if (mutation === 'button') return text.replace("jsx('p', { key: 'status'", "jsx('button', { key: 'status'");
+  if (mutation === 'state') return text.replace(/cloudSyncState/g, 'disabledStateBridge');
+  if (mutation === 'action') return text.replace(/cloudSyncAction/g, 'disabledActionBridge');
+  if (mutation === 'backup') return text.replace(/openCloudBackupSettings/g, 'disabledBackupBridge');
   return text;
 }
 
-function mount(relativeFile, bridges) {
+function mount(relativeFile, bridges, sourceOverride) {
   const runtime = createRuntime();
   let exported;
   const sandbox = {
@@ -194,8 +193,8 @@ function mount(relativeFile, bridges) {
     }
   };
   vm.runInNewContext(SHIM, sandbox, { timeout: 5000 });
-  const source = readFileSync(join(ROOT, relativeFile), 'utf8');
-  vm.runInNewContext(relativeFile === CLIENTS.cloud ? cloudSourceOf(source) : source, sandbox, { timeout: 5000 });
+  const source = sourceOverride !== undefined ? sourceOverride : readFileSync(join(ROOT, relativeFile), 'utf8');
+  vm.runInNewContext(source, sandbox, { timeout: 5000 });
   const ctx = {
     effect: (effect) => { const off = effect(); if (typeof off === 'function') { void off; } },
     slots: runtime.slots,
@@ -220,36 +219,29 @@ function mount(relativeFile, bridges) {
   return { ...runtime, sandbox, exported, render, click, ctx };
 }
 
-/* ── A. 云同步：分区注册 + 禁用状态 + 桥隔离 ─────────────────── */
+/* ── A. 云同步：归属迁移到 remote-pc-entry 的鸿蒙特性设置面板 ─────────── */
 function checkCloud() {
-  const actions = [];
-  let stateCalls = 0;
-  const state = {
-    ready: true, signedIn: true, accountLabel: '138****5678', displayName: '华为账号用户',
-    cloudBadge: '已连接', cloudOk: true, enabled: true, lastSyncText: '上传 12 项',
-    pendingSessions: 13, pendingBytes: 2048, pluginCount: 0, plugins: [],
-    units: { session: { count: 12, bytes: 2048 }, skill: { count: 4, bytes: 0 }, plugin_manifest: { count: 1, bytes: 512 } },
-    busy: true, progress: { task: 'upload', stage: 'cloud_sync', total: 12, succeeded: 9, failed: 0, skipped: 0, note: '正在云端同步 9/12', finished: false }
-  };
-  const bridge = {
-    cloudSyncState: () => { stateCalls += 1; return JSON.stringify(state); },
-    cloudSyncAction: (action) => { actions.push(action); return JSON.stringify({ ok: true }); }
-  };
-  for (const [label, bridges] of [['忙碌', bridge], ['空闲', bridge], ['无桥', {}]]) {
-    state.busy = label === '忙碌';
-    if (!state.busy) state.progress = { task: 'upload', stage: 'done', finished: true };
-    const live = mount(CLIENTS.cloud, bridges);
-    const section = live.registrations.find((entry) => entry.name === 'settings.section' && entry.id === 'dshm-cloud-sync');
-    ok('云同步：注册 settings.section/dshm-cloud-sync', section !== undefined);
-    ok('云同步：分区标签为「云同步」', section !== undefined && section.label() === '云同步');
-    const tree = live.render(section.Component, { close() {}, renderSlot: () => [], t: (key) => key });
-    const text = textOf(tree);
-    ok('云同步：仅显示开发中提示 ' + label, text.trim() === '云同步 云同步功能开发中，后续开放', text);
-    ok('云同步：无交互入口 ' + label, !nodesOf(tree).some(item =>
-      ['button', 'input', 'a'].includes(item.tag) || item.props.role === 'switch' || typeof item.props.onClick === 'function'));
-  }
-  ok('云同步：不读状态桥', stateCalls === 0, String(stateCalls));
-  ok('云同步：不发送动作', actions.length === 0, actions.join(','));
+  // 云同步 UI 已从设置分区迁入「鸿蒙特性设置」面板（dshm-remote-pc-entry 渲染）；
+  // dshm-cloud-sync 浏览器半边只剩包身份空壳，不再注册 settings.section。
+  const cloudLive = mount(CLIENTS.cloud, {});
+  ok('云同步：空壳客户端不注册任何槽位', cloudLive.registrations.length === 0);
+
+  const remoteSource = applyMutation(readFileSync(join(ROOT, CLIENTS.remote), 'utf8'));
+  const live = mount(CLIENTS.remote, {
+    cloudSyncState: () => JSON.stringify({ ready: false }),
+    cloudSyncAction: () => JSON.stringify({ ok: true }),
+    openCloudBackupSettings: () => {}
+  }, remoteSource);
+  const main = live.registrations.find((entry) => entry.name === 'main' && entry.key === 'dshm-floating-ball');
+  ok('云同步：remote-pc-entry 注册鸿蒙特性设置主面板', main !== undefined);
+  const sidebar = live.registrations.find((entry) => entry.name === 'sidebar.panellist' && entry.id === 'dshm-floating-ball');
+  ok('云同步：侧栏入口标签为「鸿蒙特性设置」',
+    sidebar !== undefined && sidebar.label() === '鸿蒙特性设置' && sidebar.order === 3);
+
+  ok('云同步：面板读取 cloudSyncState 状态桥', remoteSource.includes('cloudSyncState'));
+  ok('云同步：面板发送 cloudSyncAction 动作桥', remoteSource.includes('cloudSyncAction'));
+  ok('云同步：面板提供 openCloudBackupSettings 直达', remoteSource.includes('openCloudBackupSettings'));
+  ok('云同步：不含禁用占位文案', !remoteSource.includes('云同步功能开发中，后续开放'));
 }
 
 /* ── B. 远程/设备：侧栏 + 主面板注册确实挂上 ───────────────────────────── */
@@ -340,9 +332,9 @@ if (process.argv.includes('--self-test') && !process.env.DSHM_ACCEPT_MUTATION) {
     process.exit(1);
   }
   const arms = [
-    ['state', 'FAIL  云同步：不读状态桥'],
-    ['action', 'FAIL  云同步：不发送动作'],
-    ['button', 'FAIL  云同步：无交互入口']
+    ['state', 'FAIL  云同步：面板读取 cloudSyncState 状态桥'],
+    ['action', 'FAIL  云同步：面板发送 cloudSyncAction 动作桥'],
+    ['backup', 'FAIL  云同步：面板提供 openCloudBackupSettings 直达']
   ];
   let red = 0;
   for (const [mutation, expected] of arms) {

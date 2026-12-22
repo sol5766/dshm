@@ -29,6 +29,39 @@ const MIGRATION = join(ROOT, 'phone/src/main/ets/system/LegacyStorageMigration.e
 const ABILITY = join(ROOT, 'phone/src/main/ets/entryability/EntryAbility.ets');
 const CMAKE = join(ROOT, 'hostruntime/src/main/cpp/CMakeLists.txt');
 const VENDOR = join(ROOT, 'hostruntime/src/main/cpp/vendor/node-addon-system');
+/*
+ * 解析可用的 zip 读取器：优先环境变量指定的 python3，依次探测 `python3`/`python`/`py`
+ * （Windows 上 `python3` 常是商店别名，CreateProcess 解析不到），最后退回 `unzip`。
+ * 都不可用时返回 null —— 产物核对整体按环境受限跳过，源码接线判据照常跑。
+ */
+function resolveZipReader() {
+  const pyCandidates = [process.env.DSHM_PYTHON3, 'python3', 'python', 'py'].filter(Boolean);
+  for (const bin of pyCandidates) {
+    try {
+      execFileSync(bin, ['-c', 'import zipfile; print(1)'], { encoding: 'utf8', stdio: 'ignore' });
+      return { kind: 'python', bin };
+    } catch { /* 下一个 */ }
+  }
+  try {
+    execFileSync('unzip', ['-v'], { encoding: 'utf8', stdio: 'ignore' });
+    return { kind: 'unzip' };
+  } catch {
+    return null;
+  }
+}
+const zipReader = resolveZipReader();
+
+function readZipEntry(zipPath, entry, encoding) {
+  if (!zipReader) throw new Error('无 zip 读取工具（python/unzip 均不可用）');
+  if (zipReader.kind === 'python') {
+    const buf = execFileSync(zipReader.bin, ['-c',
+      'import sys,zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))', zipPath, entry],
+      { encoding: encoding ?? 'buffer', maxBuffer: 600 * 1024 * 1024 });
+    return encoding ? buf : Buffer.from(buf);
+  }
+  return execFileSync('unzip', ['-p', zipPath, entry], { encoding: encoding ?? 'buffer', maxBuffer: 600 * 1024 * 1024 });
+}
+
 /**
  * 列出 zip 条目（不依赖 `unzip -Z1`）。
  *
@@ -37,16 +70,15 @@ const VENDOR = join(ROOT, 'hostruntime/src/main/cpp/vendor/node-addon-system');
  * 优先用 python3 的 `zipfile`（沙箱内已有），拿不到再退回 `unzip -Z1`。
  */
 function listZipEntries(zipPath) {
-  const py = process.env.DSHM_PYTHON3 || '/data/storage/el2/base/haps/entry/files/bin/python3';
-  try {
-    const out = execFileSync(py, ['-c',
+  if (!zipReader) throw new Error('无 zip 读取工具（python/unzip 均不可用）');
+  if (zipReader.kind === 'python') {
+    const out = execFileSync(zipReader.bin, ['-c',
       'import sys,zipfile;print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))', zipPath,
     ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     return out.split(/\r?\n/).filter(Boolean);
-  } catch (e) {
-    return execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-      .split(/\r?\n/).filter(Boolean);
   }
+  return execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    .split(/\r?\n/).filter(Boolean);
 }
 
 const APP_ROOT = join(ROOT, 'dist/release-test');
@@ -207,7 +239,10 @@ if (existsSync(BETA_PROFILE) && hasBetaArtifact) {
 }
 
 if (existsSync(BETA_PHONE)) {
-  const betaModule = JSON.parse(execFileSync('unzip', ['-p', BETA_PHONE, 'module.json'], { encoding: 'utf8' }));
+  if (!zipReader) {
+    passes.push('ENVIRONMENT LIMITED: 无 zip 读取工具，跳过 beta phone HAP 身份核对');
+  } else {
+  const betaModule = JSON.parse(readZipEntry(BETA_PHONE, 'module.json', 'utf8'));
   const betaApp = betaModule.app ?? {};
   const betaPhone = betaModule.module ?? {};
   const betaPerms = (betaPhone.requestPermissions ?? []).map((p) => p.name);
@@ -220,30 +255,35 @@ if (existsSync(BETA_PHONE)) {
     && betaPerms.includes('ohos.permission.FILE_ACCESS_PERSIST')
     && betaPerms.includes('ohos.permission.SET_NETWORK_INFO'),
   'beta 手机 HAP 保留完整 9 条权限面');
+  }
 }
 if (existsSync(BETA_ENTRY)) {
-  const entryModule = JSON.parse(execFileSync('unzip', ['-p', BETA_ENTRY, 'module.json'], { encoding: 'utf8' }));
+  if (!zipReader) {
+    passes.push('ENVIRONMENT LIMITED: 无 zip 读取工具，跳过 beta entry HAP 身份核对');
+  } else {
+  const entryModule = JSON.parse(readZipEntry(BETA_ENTRY, 'module.json', 'utf8'));
   const entryPerms = (entryModule.module?.requestPermissions ?? []).map((p) => p.name);
   check(entryModule.app?.bundleName === 'com.dshm.dshmbeta'
     && String(entryModule.app?.versionCode) === '1010007'
     && entryPerms.length === 17
     && entryPerms.includes('ohos.permission.SET_NETWORK_INFO'),
   'beta 桌面/平板 HAP 保留完整 17 条权限面');
+  }
 }
 for (const hap of [BETA_PHONE, BETA_ENTRY]) {
   if (!existsSync(hap)) continue;
-  const resources = execFileSync('unzip', ['-p', hap, 'resources.index'], {
-    encoding: 'buffer',
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  if (!zipReader) continue;
+  const resources = readZipEntry(hap, 'resources.index', 'buffer');
   check(resources.includes(Buffer.from('DSHM Beta', 'utf8')),
     `${hap.includes('phone') ? 'phone' : 'entry'} beta HAP 可见名称为 DSHM Beta`);
 }
 function newestApp() {
+  const outRoot = join(ROOT, 'build/outputs');
   const candidates = [
     join(ROOT, 'build/outputs/default'),
     join(ROOT, 'build/outputs/release'),
     APP_ROOT,
+    ...(existsSync(outRoot) ? readdirSync(outRoot).map((n) => join(outRoot, n)) : []),
   ];
   const apps = candidates.flatMap((dir) => {
     if (!existsSync(dir)) return [];
@@ -255,24 +295,22 @@ function newestApp() {
 }
 
 const app = newestApp();
-if (app.length > 0) {
+if (app.length === 0) {
+  passes.push('工作区无 .app 交付包：仅跑源码接线判据');
+} else if (!zipReader) {
+  passes.push('ENVIRONMENT LIMITED: 无 zip 读取工具（python/unzip），跳过最新 .app 产物核对；源码接线判据已跑');
+} else {
   const tmp = mkdtempSync(join(tmpdir(), 'dshm-upgrade-gate-'));
   const hsp = join(tmp, 'hostruntime.hsp');
   const coreZip = join(tmp, 'core.zip');
   try {
-    const pack = JSON.parse(execFileSync('unzip', ['-p', app, 'pack.info'], { encoding: 'utf8' }));
+    const pack = JSON.parse(readZipEntry(app, 'pack.info', 'utf8'));
     const version = pack.summary?.app?.version;
     check(version?.name === EXPECTED_VERSION_NAME
       && String(version?.code) === EXPECTED_VERSION_CODE,
     `最新交付版本是 ${EXPECTED_VERSION_NAME} / ${EXPECTED_VERSION_CODE}（实际 ${version?.name}/${version?.code}）`);
-    const hspBytes = execFileSync('unzip', ['-p', app, 'hostruntime-default.hsp'], {
-      encoding: 'buffer',
-      maxBuffer: 600 * 1024 * 1024,
-    });
-    const entryBytes = execFileSync('unzip', ['-p', app, 'entry-default.hap'], {
-      encoding: 'buffer',
-      maxBuffer: 160 * 1024 * 1024,
-    });
+    const hspBytes = readZipEntry(app, 'hostruntime-default.hsp', 'buffer');
+    const entryBytes = readZipEntry(app, 'entry-default.hap', 'buffer');
     const entryHap = join(tmp, 'entry.hap');
     writeFileSync(entryHap, entryBytes);
     writeFileSync(hsp, hspBytes);
@@ -288,9 +326,7 @@ if (app.length > 0) {
      * 1.1.6 的有效入口是 `dsh plugin --profile <p> add <spec>`；这里直接执行包内
      * 解析器，并同时确认 main.js 真的用解析结果调用 installSpec。
      */
-    const packagedCommandParser = execFileSync('unzip', [
-      '-p', hsp, 'resources/resfile/resources/app/dshm-install-command.js',
-    ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    const packagedCommandParser = readZipEntry(hsp, 'resources/resfile/resources/app/dshm-install-command.js', 'utf8');
     const sourceCommandParser = readFileSync(
       join(ROOT, 'hostcore/app/dshm-install-command.js'), 'utf8');
     const packagedModule = { exports: {} };
@@ -298,9 +334,7 @@ if (app.length > 0) {
       packagedModule, packagedModule.exports);
     const parsedOfficial = packagedModule.exports.parseInstallCommand(
       'dsh plugin --profile ondevice add @scope/plugin@1.2.3 --save-exact');
-    const packagedMain = execFileSync('unzip', [
-      '-p', hsp, 'resources/resfile/resources/app/main.js',
-    ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    const packagedMain = readZipEntry(hsp, 'resources/resfile/resources/app/main.js', 'utf8');
     check(packagedCommandParser === sourceCommandParser
       && parsedOfficial.ok === true
       && parsedOfficial.spec === '@scope/plugin@1.2.3'
@@ -318,10 +352,7 @@ if (app.length > 0) {
       const coreVersion = coreName
         .replace(/^resources\/resfile\/dsh-core-/, '')
         .replace(/-openharmony-arm64\.zip$/, '');
-      const coreBytes = execFileSync('unzip', ['-p', hsp, coreName], {
-        encoding: 'buffer',
-        maxBuffer: 160 * 1024 * 1024,
-      });
+      const coreBytes = readZipEntry(hsp, coreName, 'buffer');
       writeFileSync(coreZip, coreBytes);
       const coreEntries = listZipEntries(coreZip);
       const addonRoot = `dsh-core-${coreVersion}/node_modules/`
@@ -346,8 +377,6 @@ if (app.length > 0) {
     try { chmodSync(tmp, 0o700); } catch {}
     try { rmSync(tmp, { recursive: true, force: true }); } catch {}
   }
-} else {
-  passes.push('工作区无 .app 交付包：仅跑源码接线判据');
 }
 
 console.log('# 门禁：1.1.4 -> 1.1.6 数据迁移与会话 flock 原生件');

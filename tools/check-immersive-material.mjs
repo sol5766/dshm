@@ -172,20 +172,41 @@ function judgeRevert(src) {
  * B 组（弹窗材质）主跑约束（2026-12-16 第 5 轮任务 12 恢复）：
  * 2026-11 的 phone backgroundTransfer() 弹窗漏挂 systemMaterial: dialogMaterial()，
  * 当时已并入本脚本的 judge() 但 judge() 已退出主跑；该弹窗补齐后恢复独立判据进主跑。
- * 只看代码（去注释），统计两模块全部 showAlertDialog 与 systemMaterial: dialogMaterial()。
+ * 只看代码（去注释）。按 showAlertDialog({ … }) 块逐个配对：bindSheet 上挂的
+ * systemMaterial 不计入弹窗计数，避免多余的 sheet 材质掩盖某一个弹窗漏挂。
  */
+function dialogBlockCounts(text) {
+  const code = codeOnlyText(text);
+  const lines = code.split('\n');
+  let inDialog = false;
+  let depth = 0;
+  let dialogs = 0;
+  let dialogMaterials = 0;
+  for (const line of lines) {
+    if (!inDialog && /showAlertDialog\(\{/.test(line)) {
+      inDialog = true;
+      depth = 1;
+      dialogs += 1;
+    }
+    if (inDialog) {
+      if (/systemMaterial: dialogMaterial\(\)/.test(line)) dialogMaterials += 1;
+      depth += (line.match(/{/g) || []).length - (line.match(/}/g) || []).length;
+      if (depth <= 0) inDialog = false;
+    }
+  }
+  return { dialogs, dialogMaterials };
+}
+
 function judgeDialogMaterial(src) {
   const problems = [];
   for (const [mod, text] of [['entry', src.entryWeb], ['phone', src.phoneWeb]]) {
-    const code = codeOnlyText(text);
-    const dialogCount = (code.match(/showAlertDialog\(\{/g) || []).length;
-    const materialCount = (code.match(/systemMaterial: dialogMaterial\(\)/g) || []).length;
+    const { dialogs: dialogCount, dialogMaterials: materialCount } = dialogBlockCounts(text);
     if (dialogCount === 0) {
       problems.push(`B[${mod}]: 找不到 showAlertDialog（锚点漂移？）`);
     } else if (materialCount < dialogCount) {
       problems.push(`B[${mod}]: ${dialogCount} 处弹窗只有 ${materialCount} 处挂了 systemMaterial: dialogMaterial()`);
     }
-    if (!/import \{[^}]*dialogMaterial[^}]*\} from 'platform'/.test(code)) {
+    if (!/import \{[^}]*dialogMaterial[^}]*\} from 'platform'/.test(codeOnlyText(text))) {
       problems.push(`B[${mod}]: 未从 platform 导入 dialogMaterial`);
     }
   }

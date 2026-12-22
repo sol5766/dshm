@@ -7,10 +7,10 @@ import type { DesktopNativeSidebarPanelSlot } from './DesktopNativePluginSurface
 import type { DesktopSurfaceManifest, DesktopSurfaceManifestEntry } from './DesktopSurfaceManifest';
 
 // Generated from the reviewed first-party client by tools/lib/qa-bundled-panels.mjs.
-const BUNDLED_PANEL_CORE: string = '0.3.0-rc.4+dshm.41';
+const BUNDLED_PANEL_CORE: string = '0.3.0-rc.4+dshm.47';
 const BUNDLED_PANEL_MODULE: string = '@deepseek-ai/dshm-remote-pc-entry';
-const BUNDLED_PANEL_DIGEST: string = '44011ebeeed39b9102a54e8eac145c1bc70ba86484b073a003b0c2d18f2bb643';
-const BUNDLED_PANEL_BYTES: number = 86986;
+const BUNDLED_PANEL_DIGEST: string = '9b80fd990d7d6ef3f9f361641ba7bdd842807be3d11acd482bc6b769d7ede000';
+const BUNDLED_PANEL_BYTES: number = 135170;
 const BUNDLED_PANEL_INJECT: string[] = [
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-layout'

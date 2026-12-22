@@ -130,12 +130,28 @@ const PLUGIN_BRIDGE_CAPABILITIES = {
     fallback: '无（只在原生面板打开期间有意义）' },
   openWebActionMenu: { bridge: 'openWebActionMenu', shells: ['entry'], minApi: 0,
     fallback: '退化为 WebUI 自身菜单', note: '手机壳走 WebUI 菜单' },
-  openCloudSync: { bridge: 'openCloudSync', shells: ['entry', 'tablet'], minApi: 0,
+  openCloudSync: { bridge: 'openCloudSync', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '退化为 cloudSyncState/Action 两桥的状态展示' },
   writeGlassDiag: { bridge: 'writeGlassDiag', shells: ['entry', 'tablet'], minApi: 0,
     fallback: '不写诊断（只影响沉浸材质排查）' },
   startPick: { bridge: 'startPick', shells: ['entry', 'phone', 'tablet'], minApi: 0,
-    fallback: '退化为手输路径' }
+    fallback: '退化为手输路径' },
+
+  // ── 相机 / 云备份直达 / 活动主机 / 横向手势─────────────────────────
+  startCamera: { bridge: 'startCamera', shells: ['entry', 'phone', 'tablet'], minApi: 0,
+    fallback: '不提供原生相机（退化为网页 input 拍照）' },
+  openCloudBackupSettings: { bridge: 'openCloudBackupSettings', shells: ['entry', 'phone', 'tablet'], minApi: 0,
+    fallback: '不提供直达系统云空间/云同步列表' },
+  openUiStyleSwitch: { bridge: 'openUiStyleSwitch', shells: ['phone'], minApi: 0,
+    fallback: '不提供界面风格切换入口', note: '移动端界面风格切换只在手机壳' },
+  platformActiveHost: { bridge: 'platformActiveHost', shells: ['phone'], minApi: 0,
+    fallback: '按本机处理', note: '活动主机标识只在手机壳' },
+  platformActiveHostName: { bridge: 'platformActiveHostName', shells: ['phone'], minApi: 0,
+    fallback: '活动主机名留空', note: '活动主机标识只在手机壳' },
+  platformSetActiveHost: { bridge: 'platformSetActiveHost', shells: ['phone'], minApi: 0,
+    fallback: '不切换活动主机', note: '活动主机标识只在手机壳' },
+  setHorizontalGesture: { bridge: 'setHorizontalGesture', shells: ['phone'], minApi: 0,
+    fallback: '不接管横向内容手势', note: '横向手势阻塞标记只在手机壳' }
 };
 
 /** 调用失败原因（插件侧可据此决定 UI 文案，不必自己解析字符串）。 */

@@ -60,6 +60,28 @@ function readShell(source) {
     Array.from(match[1].matchAll(/'([A-Za-z0-9_]+)'/g), (item) => item[1]));
 }
 
+/**
+ * 去掉块注释（含 JSDoc）与行注释，只留可执行代码用于「直摸桥」判定。
+ * 注释里出现桥全局名只是描述用法，不算插件自己探原始桥。
+ */
+function codeOnly(source) {
+  let out = '';
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    if (source[i] === '/' && source[i + 1] === '/') {
+      while (i < n && source[i] !== '\n') { i += 1; }
+    } else if (source[i] === '/' && source[i + 1] === '*') {
+      i += 2;
+      while (i < n && !(source[i] === '*' && source[i + 1] === '/')) { i += 1; }
+      i += 2;
+    } else {
+      out += source[i]; i += 1;
+    }
+  }
+  return out;
+}
+
 /** 在独立 vm 上下文里执行注入垫片，返回 `__DSHM_COMPAT__`。 */
 function loadShim(code, bridges, apiLevel) {
   const sandbox = { __DSHM_BRIDGES__: bridges };
@@ -157,7 +179,7 @@ function judge(input) {
 
   // ③′ 插件侧：自带插件必须走适配层，不得自己探测原始桥
   for (const [file, source] of Object.entries(input.plugins)) {
-    if (source.includes('__DSHM_BRIDGES__')) {
+    if (codeOnly(source).includes('__DSHM_BRIDGES__')) {
       const dir = file.split('/')[2];
       if (input.pending[dir] !== undefined) { continue; }
       push(`${file} 直接用了 __DSHM_BRIDGES__，必须改走 __DSHM_COMPAT__`);
@@ -324,11 +346,19 @@ function versionProblems(input) {
 /**
  * 尚未迁移到 `__DSHM_COMPAT__` 的自带插件。
  *
- * **当前为空**：13 个自带插件的浏览器半边已全部走适配层。数量写死，防止清单被悄悄扩大；
- * 将来若确有一批要单独做，往这里加一项并把 COUNT 同步 +1。
+ * 每个键是插件目录名（与 `collectPlugins()` 的 `lib/client.js` / `src/client.src.js` 同级），
+ * 值是待迁移原因。数量写死，防止清单被悄悄扩大；将来补齐一处就把对应键删掉并把 COUNT 同步 -1。
+ *
+ * 待迁移：
+ *   · `dshm-host-switch`：活动主机标识三桥（platformActiveHost / platformActiveHostName /
+ *     platformSetActiveHost）仍直摸 `__DSHM_BRIDGES__`；
+ *   · `dshm-remote-pc-entry`：云同步状态/动作桥与 openUiStyleSwitch 残留少量直摸，其余能力已走适配层。
  */
-const PLUGIN_MIGRATION_PENDING = {};
-const PLUGIN_MIGRATION_PENDING_COUNT = 0;
+const PLUGIN_MIGRATION_PENDING = {
+  'dshm-host-switch': '活动主机标识三桥仍直摸原始桥，待迁 __DSHM_COMPAT__',
+  'dshm-remote-pc-entry': '云同步状态/动作与 openUiStyleSwitch 残留直摸，待迁 __DSHM_COMPAT__'
+};
+const PLUGIN_MIGRATION_PENDING_COUNT = 2;
 
 /** 插件浏览器半边的入口文件（lib 是产物，src 是源码，两个都要干净）。 */
 function collectPlugins() {

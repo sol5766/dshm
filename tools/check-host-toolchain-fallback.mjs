@@ -12,7 +12,8 @@ async function judge(text) {
   const finishes = [];
   const specs = ['bash', 'gh', 'npm', 'pnpm', 'tmux'].map(name => ({ name, root: '/' + name, probe: ['probe'] }));
   const sandbox = {
-    path, RES_ROOT: '/resources', TOOLCHAIN_DIR: '/toolchain', EXTRA_TOOLCHAINS: specs,
+    path: path.posix, RES_ROOT: '/resources', TOOLCHAIN_DIR: '/toolchain', EXTRA_TOOLCHAINS: specs,
+    process: { env: {}, platform: 'linux', arch: 'arm64', versions: {} },
     extraReady: () => false, needsReextractForSign: () => false,
     fs: { existsSync: () => true, readdirSync: () => ['a.tar.gz', 'b.tar.gz'], appendFileSync: () => {}, renameSync: () => {}, statSync: () => ({ size: 1 }) },
     diag: () => {}, ensureDir: () => {},
@@ -44,7 +45,8 @@ async function judge(text) {
   const finishEnd = text.indexOf('\n{\n', finishStart);
   const markers = [];
   const finishSandbox = {
-    path, RES_ROOT: '/resources', PYTHON_PREFIX: '/python', GIT_ROOT: '/git', TOOLCHAIN_DIR: '/toolchain',
+    path: path.posix, RES_ROOT: '/resources', PYTHON_PREFIX: '/python', GIT_ROOT: '/git', TOOLCHAIN_DIR: '/toolchain',
+    process: { env: {}, platform: 'linux', arch: 'arm64', versions: {} },
     EXTRA_TOOLCHAINS: specs, TOOLCHAIN_SIGN_MARKER_FILE: 'signed',
     fs: { existsSync: () => false, renameSync: () => {}, rmSync: () => {}, writeFileSync: p => markers.push(p) },
     readArchiveSignMarker: () => 'new', statSize: () => 1, extraReady: () => true,
@@ -98,7 +100,7 @@ async function judge(text) {
   let denied = false;
   let compatAttempts = 0;
   const task = {
-    path, HOME_DIR: '/files/dsh/home', SANDBOX_HOME: '/files', DSH_BASE: '',
+    path: path.posix, HOME_DIR: '/files/dsh/home', SANDBOX_HOME: '/files', DSH_BASE: '',
     Date, diag: () => {}, stage: () => {}, setTimeout: () => {},
     titles: new Map(), current: {}, titleOf: () => 'test', scheduleWrite: () => {},
     refreshBalance: async () => {},
