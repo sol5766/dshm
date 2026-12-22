@@ -80,6 +80,7 @@ import {
   KEY_ACTIVE_HOST_ID,
   KEY_ACTIVE_HOST_NAME,
   KEY_APP_FOREGROUND,
+  KEY_APP_FOREGROUND_ACTIVE,
   KEY_LOCAL_HOST_WORKSPACE,
   KEY_NATIVE_DARK,
   KEY_THEME_MODE,
@@ -618,6 +619,8 @@ export default class EntryAbility extends UIAbility {
   private lastDoneKey: string = '';
   /** 首轮轮询只对齐基线，不回放历史任务。 */
   private taskWatchPrimed: boolean = false;
+  /** 上次写进 diag-taskwatch 的状态键：空闲轮询不再每 5s 追加日志。 */
+  private lastTaskDiag: string = '';
   /** 当前 Ability 是否在后台；只有后台周期才做长时任务 reconcile。 */
   private appBackgrounded: boolean = false;
   /** 后台期间读取 Host 写出的真实会话状态；-1 = 未启动。 */
@@ -2337,6 +2340,7 @@ export default class EntryAbility extends UIAbility {
     this.refreshDecorCaps(this.mainWindow);
     if (this.launchParams.kind === WindowKind.MAIN) {
       writeAppLifecycle(this.context.filesDir, true, 'onForeground');
+      AppStorage.setOrCreate<boolean>(KEY_APP_FOREGROUND_ACTIVE, true);
       // 通知原生壳刷新当前会话：后台期间 WebSocket/事件流可能挂起，回前台必须补拉历史。
       const fgTick: number = AppStorage.get<number>(KEY_APP_FOREGROUND) ?? 0;
       AppStorage.setOrCreate<number>(KEY_APP_FOREGROUND, fgTick + 1);
@@ -2423,6 +2427,15 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 仅在状态键变化时写诊断，避免空闲轮询每 5s 追加日志。 */
+  private diagTaskWatchOnce(key: string, line: string): void {
+    if (key === this.lastTaskDiag) {
+      return;
+    }
+    this.lastTaskDiag = key;
+    this.diagTaskWatch(line);
+  }
+
   private pollTaskState(): void {
     let text: string = '';
     try {
@@ -2435,12 +2448,13 @@ export default class EntryAbility extends UIAbility {
        */
       const p: string = `${this.context.filesDir}/dsh/home/task-state.json`;
       if (!fs.accessSync(p)) {
-        this.diagTaskWatch(`poll: 读不到 ${p}（Host 还没写 / turn 事件没到？）`);
+        this.diagTaskWatchOnce('missing', `poll: 读不到 ${p}（Host 还没写 / turn 事件没到？）`);
         return;
       }
       text = fs.readTextSync(p);
     } catch (e) {
-      this.diagTaskWatch(`poll: 读 task-state.json 失败 ${(e as Error).message}`);
+      this.diagTaskWatchOnce(`readerr:${(e as Error).message}`,
+        `poll: 读 task-state.json 失败 ${(e as Error).message}`);
       return;
     }
     let rec: Record<string, Object> = {};
@@ -2483,7 +2497,8 @@ export default class EntryAbility extends UIAbility {
       this.diagTaskWatch(`primed: active=${active} taskId=${taskId} seq=${seq} state=${state} at=${at}`);
       return;
     }
-    this.diagTaskWatch(`poll: active=${active} taskId=${taskId} seq=${seq} state=${state}`
+    this.diagTaskWatchOnce(`state:${active}|${taskId}|${seq}|${state}|${at}`,
+      `poll: active=${active} taskId=${taskId} seq=${seq} state=${state}`
       + ` lastDoneKey=${this.lastDoneKey.length > 0 ? 'set' : 'empty'}`
       + ` progressTaskId=${this.progressTaskId}`);
     /* ① 任务开始：发进度通知（同一 taskId 只发一次） */
@@ -2763,6 +2778,7 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
     this.appBackgrounded = true;
     if (this.launchParams.kind === WindowKind.MAIN) {
+      AppStorage.setOrCreate<boolean>(KEY_APP_FOREGROUND_ACTIVE, false);
       writeAppLifecycle(this.context.filesDir, false, 'onBackground');
     }
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）

@@ -87,6 +87,7 @@ import {
   KEY_ACTIVE_HOST_ID,
   KEY_ACTIVE_HOST_NAME,
   KEY_APP_FOREGROUND,
+  KEY_APP_FOREGROUND_ACTIVE,
   KEY_LOCAL_HOST_WORKSPACE,
   KEY_NATIVE_DARK,
   KEY_THEME_MODE,
@@ -239,6 +240,8 @@ export struct MobileShell {
   @StorageProp(KEY_NATIVE_DARK) @Watch('onNativeDarkChanged') private nativeDark: boolean = false;
   @StorageProp(KEY_THEME_MODE) private themeModeSetting: string = 'system';
   @StorageProp(KEY_APP_FOREGROUND) @Watch('onAppForeground') private appForegroundTick: number = 0;
+  @StorageProp(KEY_APP_FOREGROUND_ACTIVE) @Watch('onForegroundActiveChanged')
+  private appForegroundActive: boolean = true;
   @StorageProp('dshBackTick') @Watch('onShellBackTick') private shellBackTick: number = 0;
   /** WebApp 转交的快捷方式动作（phone 原生界面不加载 Web DOM，改由本壳执行）。 */
   @StorageProp('dshNativeLaunchAction') @Watch('onNativeLaunchActionChanged')
@@ -370,8 +373,14 @@ export struct MobileShell {
   private hostClient: MobileHostClient = new MobileHostClient();
   private prefs: LocalPrefs = new LocalPrefs();
   private listener: HubSubscriber = (snapshot: HubSnapshot): void => {
+    if (!this.active || !this.appForegroundActive) {
+      this.snapshotDirty = true;
+      return;
+    }
     this.applySnapshot(snapshot);
   };
+  /** 隐藏/后台期间跳过的快照更新标记：重新激活时一次性补齐。 */
+  private snapshotDirty: boolean = false;
   private connectedKey: string = '';
   private cachedLocalWorkspace: string = '';
   private cachedLocalWorkspaceRead: boolean = false;
@@ -551,7 +560,7 @@ export struct MobileShell {
       return;
     }
     this.taskPollTimer = setInterval((): void => {
-      if (!this.active) {
+      if (!this.active || !this.appForegroundActive) {
         return;
       }
       if (this.tab === TAB_TASKS && !this.detailOpen) {
@@ -1128,6 +1137,9 @@ export struct MobileShell {
       return;
     }
     if (this.active) {
+      // 隐藏/后台期间 listener 只置脏标记；重新显示时一次性补齐最新快照。
+      this.snapshotDirty = false;
+      this.applySnapshot(this.hub.snapshot());
       if (this.launchUrl.length > 0) {
         this.hostClient.configure(this.launchUrl);
         this.loadHosts();
@@ -1135,6 +1147,15 @@ export struct MobileShell {
       this.startOrRefresh(false);
       this.consumeNativeLaunchAction();
     }
+  }
+
+  /** 回到前台：补上后台期间跳过的快照更新（不重新订阅/不重建连接）。 */
+  private onForegroundActiveChanged(): void {
+    if (!this.appForegroundActive || !this.active) {
+      return;
+    }
+    this.snapshotDirty = false;
+    this.applySnapshot(this.hub.snapshot());
   }
 
   /**
