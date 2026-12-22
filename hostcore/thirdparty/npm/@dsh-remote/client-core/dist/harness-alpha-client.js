@@ -1,13 +1,15 @@
 import { HarnessQuestions } from './harness-questions.js';
-import { RemoteGatewayError, RemoteTypertGateway, createRemoteId } from './remote-gateway.js';
-import { REMOTE_COMPACTION_CAPABILITY, } from '@dsh-remote/protocol';
+import { RemoteGatewayError, RemoteTypertGateway, createRemoteId, } from './remote-gateway.js';
+import { compactPageBoundary, REMOTE_COMPACTION_CAPABILITY, REMOTE_SESSION_LIST_ARCHIVE_FILTER_CAPABILITY, } from '@dsh-remote/protocol';
 const LEGACY_AGENT_PRESET = 'code';
 const LEGACY_AGENT_PRESET_TARGET = 'ptc';
 const SESSION_LIST_COALESCE_WINDOW_MS = 5_000;
+const SESSION_LIST_SETTLED_REUSE_MS = 2_000;
 export class HarnessAlphaClient {
     host;
     onFrame;
     compactionPersistence;
+    followOnlyProjection;
     mode = 'remote';
     questions;
     gateway;
@@ -21,15 +23,19 @@ export class HarnessAlphaClient {
     followGeneration = 0;
     sessionListEpoch = 0;
     sessionListSeq = 0;
-    latestAppliedSessionListSeq = 0;
-    pendingSessionList;
+    latestAppliedSessionListSeqByFilter = new Map();
+    settledSessionLists = new Map();
+    pendingSessionLists = new Map();
     eventClientId;
     eventHostHome;
     hasLoadedSessionList = false;
-    constructor(core, host = {}, onFrame, compactionPersistence) {
+    constructor(core, host = {}, onFrame, compactionPersistence, 
+    /** Large detail projection owned by the active view, never by the catalog cache. */
+    followOnlyProjection) {
         this.host = host;
         this.onFrame = onFrame;
         this.compactionPersistence = compactionPersistence;
+        this.followOnlyProjection = followOnlyProjection;
         this.gateway = new RemoteTypertGateway(core);
         this.questions = new HarnessQuestions(this.gateway, (id, outcome) => this.respondEvent(id, outcome), frame => this.emitFrame(frame));
     }
@@ -55,22 +61,37 @@ export class HarnessAlphaClient {
         this.sessionFollow = undefined;
         this.events = undefined;
         this.control = undefined;
+        const pending = [...this.pendingEvents.values()];
+        this.pendingEvents.clear();
         await Promise.all([
+            ...pending.map(event => this.closeHandle(event.timeout, notifyRemote)),
             this.closeHandle(follow, notifyRemote),
             this.closeHandle(events, notifyRemote),
             this.closeHandle(control, notifyRemote),
         ]);
-        this.pendingEvents.clear();
         this.sessionsCache.clear();
+        this.latestAppliedSessionListSeqByFilter.clear();
         this.hasLoadedSessionList = false;
         this.eventClientId = undefined;
     }
     invalidateSessionListInFlight() {
         this.sessionListEpoch += 1;
-        this.pendingSessionList = undefined;
+        this.pendingSessionLists.clear();
+        this.settledSessionLists.clear();
     }
-    async sessionList() {
-        const existing = this.pendingSessionList;
+    supportsSessionListArchiveFilter() {
+        return this.host.capabilities?.includes(REMOTE_SESSION_LIST_ARCHIVE_FILTER_CAPABILITY) === true;
+    }
+    async sessionList(options) {
+        const wireArchivedFilter = this.supportsSessionListArchiveFilter()
+            ? (options?.archivedFilter ?? 'active')
+            : undefined;
+        const filterKey = wireArchivedFilter ?? 'active';
+        const settled = this.settledSessionLists.get(filterKey);
+        if (settled !== undefined && performance.now() - settled.settledAt < SESSION_LIST_SETTLED_REUSE_MS) {
+            return [...settled.items];
+        }
+        const existing = this.pendingSessionLists.get(filterKey);
         if (existing !== undefined && (performance.now() - existing.startedAt) < SESSION_LIST_COALESCE_WINDOW_MS) {
             return [...await existing.promise];
         }
@@ -83,24 +104,26 @@ export class HarnessAlphaClient {
             promise: Promise.resolve([]),
         };
         entry.promise = (async () => {
-            const result = await this.callValue('session/list', { _request: {} });
+            const result = await this.callValue('session/list', { _request: {} }, undefined, wireArchivedFilter === undefined ? undefined : { archivedFilter: wireArchivedFilter });
             const items = Array.isArray(result.items)
                 ? result.items.map(item => normalizeSession(item)).filter((item) => item !== undefined)
                 : [];
-            if (this.sessionListEpoch === epoch && seq >= this.latestAppliedSessionListSeq) {
-                this.latestAppliedSessionListSeq = seq;
+            const latestAppliedSeq = this.latestAppliedSessionListSeqByFilter.get(filterKey) ?? 0;
+            if (this.sessionListEpoch === epoch && seq >= latestAppliedSeq) {
+                this.latestAppliedSessionListSeqByFilter.set(filterKey, seq);
+                this.settledSessionLists.set(filterKey, { settledAt: performance.now(), items });
                 this.hasLoadedSessionList = true;
                 for (const item of items)
                     this.sessionsCache.set(item.sessionId, item);
             }
             return items;
         })().finally(() => {
-            if (this.pendingSessionList === entry) {
-                this.pendingSessionList = undefined;
+            if (this.pendingSessionLists.get(filterKey) === entry) {
+                this.pendingSessionLists.delete(filterKey);
             }
         });
         void entry.promise.catch(() => undefined);
-        this.pendingSessionList = entry;
+        this.pendingSessionLists.set(filterKey, entry);
         return [...await entry.promise];
     }
     async sessionCreate(workspaceId, cwd) {
@@ -472,6 +495,22 @@ export class HarnessAlphaClient {
             ? { kind: 'session', sessionId }
             : { kind: 'subagent', parentSessionId, childSessionId: sessionId, mode: 'unknown' };
     }
+    async searchSessionBodies(query, signal) {
+        const value = await this.callValue('session/search', { request: { query } }, signal);
+        if (!isRecord(value) || !Array.isArray(value.items)) {
+            throw new RemoteGatewayError('INVALID_MESSAGE', 'The Host returned an invalid search response.');
+        }
+        const items = value.items.flatMap((item) => {
+            if (!isRecord(item))
+                return [];
+            const session = isRecord(item.session) ? item.session : undefined;
+            const sessionId = item.sessionId ?? item.id ?? session?.sessionId ?? session?.id;
+            if (typeof sessionId !== 'string' || !sessionId.trim())
+                return [];
+            return [{ sessionId, snippet: typeof item.snippet === 'string' ? item.snippet : '' }];
+        });
+        return { items, hasMore: value.hasMore === true };
+    }
     async sessionHistory(sessionId, beforeSeq, maxMessages = 60, parentSessionId) {
         if (beforeSeq !== undefined) {
             const throughSeq = this.followCursors.get(sessionId) ?? beforeSeq;
@@ -483,8 +522,10 @@ export class HarnessAlphaClient {
                     maxMessages,
                 },
             });
+            const events = historyEntriesFromRecords(Array.isArray(page.records) ? page.records : []);
             return {
-                events: historyEntriesFromRecords(Array.isArray(page.records) ? page.records : []),
+                events,
+                ...compactPageBoundary(page.compactOldestSeq, beforeSeq, events),
                 hasMore: page.hasMore === true,
                 throughSeq,
             };
@@ -529,11 +570,19 @@ export class HarnessAlphaClient {
         }
         const snapshot = first.value;
         const cursor = typeof snapshot.cursor === 'number' ? snapshot.cursor : undefined;
+        const events = historyEntriesFromRecords(Array.isArray(snapshot.records) ? snapshot.records : []);
+        let boundary;
+        try {
+            boundary = compactPageBoundary(snapshot.compactOldestSeq, undefined, events);
+        }
+        catch {
+            await this.closeSessionFollow();
+            throw new RemoteGatewayError('INVALID_MESSAGE', 'The Host returned an invalid history boundary.');
+        }
         if (cursor !== undefined)
             this.followCursors.set(sessionId, cursor);
         handle.durableCursor = cursor ?? -1;
         handle.transientInGap = 0;
-        const events = historyEntriesFromRecords(Array.isArray(snapshot.records) ? snapshot.records : []);
         if (this.host.sessionFormat === 3) {
             handle.assistant = assistantStreamBaseline(snapshot.assistantStream);
             if (handle.assistant !== undefined && handle.assistant.nextIndex >= 0
@@ -559,6 +608,7 @@ export class HarnessAlphaClient {
         void this.pumpSessionFollow(handle, iterator).catch(error => this.emitStreamFailure(handle, this.sessionFollow, error));
         return {
             events,
+            ...boundary,
             hasMore: snapshot.hasMore === true,
             ...(cursor === undefined ? {} : { throughSeq: cursor }),
         };
@@ -864,8 +914,24 @@ export class HarnessAlphaClient {
     async respondQuestion(frameRpcId, sessionId, answer) {
         if (await this.questions.answer(frameRpcId, sessionId, answer))
             return;
-        await this.respondEvent(frameRpcId, { kind: 'result', value: answer });
+        const pending = this.pendingEvents.get(frameRpcId);
+        if (pending?.event !== 'user-questions/request' || pending.sessionId !== sessionId || pending.answering) {
+            throw new RemoteGatewayError('PERMISSION_NOT_PENDING', 'That question is no longer pending.');
+        }
+        pending.answering = true;
+        try {
+            await this.respondEvent(frameRpcId, { kind: 'result', value: answer });
+        }
+        catch (error) {
+            // A lost response cannot establish whether the Host accepted the answer.
+            if (this.pendingEvents.get(frameRpcId) === pending)
+                this.cancelRemoteEvent(frameRpcId);
+            throw error;
+        }
+        if (this.pendingEvents.get(frameRpcId) !== pending)
+            return;
         this.pendingEvents.delete(frameRpcId);
+        void this.closeHandle(pending.timeout, true);
         this.emitFrame({
             rpcId: '',
             payload: { type: 'question/resolved', sessionId, questionRpcId: frameRpcId, outcome: 'answered' },
@@ -883,8 +949,10 @@ export class HarnessAlphaClient {
             },
         });
     }
-    async callValue(endpoint, args, signal) {
-        const value = await this.gateway.call(endpoint, { args }, signal);
+    async callValue(endpoint, args, signal, options) {
+        const value = options === undefined
+            ? await this.gateway.call(endpoint, { args }, signal)
+            : await this.gateway.call(endpoint, { args }, signal, options);
         if (isRecord(value) && value.ok === true)
             return value.value;
         if (isRecord(value) && value.ok === false && isRecord(value.error)) {
@@ -1028,6 +1096,7 @@ export class HarnessAlphaClient {
                 const session = normalizeSession(args[0]);
                 if (session === undefined)
                     return;
+                this.invalidateSessionListInFlight();
                 const known = this.sessionsCache.has(session.sessionId);
                 this.sessionsCache.set(session.sessionId, session);
                 this.emitFrame({ rpcId: '', payload: { type: 'session/added', session, known } });
@@ -1037,6 +1106,7 @@ export class HarnessAlphaClient {
                 const sessionId = args[0];
                 if (typeof sessionId !== 'string' || sessionId.length === 0)
                     return;
+                this.invalidateSessionListInFlight();
                 const existed = this.sessionsCache.delete(sessionId);
                 this.emitFrame({ rpcId: '', payload: { type: 'session/removed', sessionId, existed } });
                 return;
@@ -1046,6 +1116,7 @@ export class HarnessAlphaClient {
                 const running = args[1];
                 if (typeof sessionId !== 'string' || sessionId.length === 0 || typeof running !== 'boolean')
                     return;
+                this.invalidateSessionListInFlight();
                 const cached = this.sessionsCache.get(sessionId);
                 if (cached !== undefined && cached.running !== running) {
                     this.sessionsCache.set(sessionId, { ...cached, running });
@@ -1058,6 +1129,7 @@ export class HarnessAlphaClient {
                 const updatedAt = args[1];
                 if (typeof sessionId !== 'string' || sessionId.length === 0 || typeof updatedAt !== 'number' || !Number.isFinite(updatedAt))
                     return;
+                this.invalidateSessionListInFlight();
                 const cached = this.sessionsCache.get(sessionId);
                 if (cached !== undefined && updatedAt > cached.updatedAt) {
                     this.sessionsCache.set(sessionId, { ...cached, updatedAt });
@@ -1110,9 +1182,70 @@ export class HarnessAlphaClient {
                     questions: Array.isArray(request.questions) ? request.questions : [],
                 },
             };
-            this.pendingEvents.set(eventId, { event, eventId, sessionId, frame });
+            const pending = { event, eventId, sessionId, frame };
+            const id = isRecord(request.timeout) ? request.timeout.id : undefined;
+            if (typeof id === 'string' && id.length > 0) {
+                pending.timeout = { id, controller: new AbortController() };
+                frame.payload.questionState = 'open';
+            }
+            void this.closeHandle(this.pendingEvents.get(eventId)?.timeout, true);
+            this.pendingEvents.set(eventId, pending);
             this.emitFrame(frame);
+            // A legacy bridge can reject observation. The original event still owns the reply.
+            if (pending.timeout)
+                void this.watchQuestionTimeout(pending, pending.timeout).catch(() => undefined);
         }
+    }
+    async watchQuestionTimeout(pending, timeout) {
+        const stream = await this.gateway.open('userQuestions/watchTimeout', {
+            args: { agentId: pending.sessionId, id: timeout.id },
+        }, timeout.controller.signal);
+        if (timeout.controller.signal.aborted) {
+            await stream.close(false);
+            return;
+        }
+        timeout.stream = stream;
+        for await (const value of stream) {
+            if (this.pendingEvents.get(pending.eventId) !== pending || pending.timeout !== timeout)
+                return;
+            if (!isRecord(value))
+                continue;
+            if (value.held === true) {
+                this.clearQuestionTimeout(pending);
+                return;
+            }
+            const ms = value.remainingMs;
+            if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms < 0 || ms > 2_147_483_647)
+                continue;
+            pending.frame = { ...pending.frame, payload: { ...pending.frame.payload, deadline: Date.now() + ms } };
+            this.emitFrame(pending.frame);
+        }
+    }
+    /** Only a user gesture can stop a blocking deadline. Observation never claims the answer. */
+    async holdQuestionTimeout(eventId, sessionId) {
+        const pending = this.pendingEvents.get(eventId);
+        const timeout = pending?.timeout;
+        if (!pending || pending.sessionId !== sessionId || pending.answering || !timeout || timeout.holding)
+            return;
+        timeout.holding = true;
+        try {
+            const held = await this.gateway.call('userQuestions/holdTimeout', {
+                args: { agentId: sessionId, id: timeout.id },
+            }, timeout.controller.signal);
+            if (held === true && this.pendingEvents.get(eventId) === pending && pending.timeout === timeout) {
+                this.clearQuestionTimeout(pending);
+            }
+        }
+        finally {
+            timeout.holding = false;
+        }
+    }
+    clearQuestionTimeout(pending) {
+        void this.closeHandle(pending.timeout, true);
+        pending.timeout = undefined;
+        const { deadline: _deadline, ...payload } = pending.frame.payload;
+        pending.frame = { ...pending.frame, payload };
+        this.emitFrame(pending.frame);
     }
     republishPendingSessionInteractions(sessionId, hasUserQuestionsProjection) {
         if (!hasUserQuestionsProjection)
@@ -1129,6 +1262,7 @@ export class HarnessAlphaClient {
         if (pending === undefined)
             return;
         this.pendingEvents.delete(eventId);
+        void this.closeHandle(pending.timeout, true);
         if (pending.event === 'approval/request') {
             this.emitFrame({
                 rpcId: '',
@@ -1193,6 +1327,14 @@ export class HarnessAlphaClient {
             return;
         const seq = typeof block.asOfSeq === 'number' ? block.asOfSeq : undefined;
         const values = normalizeProjectionValues(block.values);
+        // Only a complete baseline for this session can clear a missing detail key.
+        // List summaries and unrelated control changes must leave it alone.
+        const detail = this.followOnlyProjection;
+        if (detail !== undefined) {
+            const value = Object.hasOwn(values, detail) ? values[detail] : undefined;
+            delete values[detail];
+            this.applyProjection(sessionId, detail, value, seq);
+        }
         const cached = this.sessionsCache.get(sessionId);
         if (cached !== undefined) {
             this.sessionsCache.set(sessionId, {
@@ -1204,6 +1346,12 @@ export class HarnessAlphaClient {
             this.applyProjection(sessionId, key, value, seq);
     }
     applyProjection(sessionId, key, value, seq) {
+        if (key === this.followOnlyProjection) {
+            if (this.sessionFollow?.sessionId === sessionId) {
+                this.emitFrame({ rpcId: '', payload: { type: 'session/projection', sessionId, key, value, seq } });
+            }
+            return;
+        }
         const projectedValue = normalizeProjectionValue(key, value);
         const cached = this.sessionsCache.get(sessionId);
         if (cached !== undefined) {

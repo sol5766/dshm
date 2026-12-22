@@ -1,3 +1,5 @@
+export { imageFrameReceiver, imageFragmentSchema, MAX_IMAGE_FRAME_LENGTH, MAX_IMAGE_FRAME_PARTS } from './image-frame.js';
+export { acpContentBlocks, acpReplyImages, codexImagePath, codexToolImageSources } from './reply-images.js';
 export { LAN_UPLOAD_CAPABILITY, LAN_UPLOAD_MIN_BYTES, LAN_UPLOAD_TICKET_MS, LAN_UPLOAD_CONNECT_MS, lanUploadScopeSchema, lanUploadRequestSchema, lanUploadOfferSchema, isLanUploadAddress, validateLanUploadOffer, createLanUploadPrologue } from './lan-upload.js';
 import { TRANSPORT_UPGRADE_METHODS } from './transport-upgrade.js';
 export { TRANSPORT_UPGRADE_METHODS, TRANSPORT_UPGRADE_CAPABILITY, UPGRADE_SEQUENCE_HEADER_BYTES, MAX_REORDER_BUFFERED_FRAMES, MAX_REORDER_BUFFERED_BYTES, DEFAULT_REORDER_GAP_TIMEOUT_MS, DEFAULT_PREVIOUS_LEG_DRAIN_MS, transportUpgradeCandidateSchema, transportUpgradeOfferSchema, transportUpgradeIceSchema, transportUpgradeActivateSchema, transportUpgradeDrainSchema, transportUpgradeAbortSchema, transportTierRank, wireFromTransportTier, wrapUpgradedTransportFrame, unwrapUpgradedTransportFrame, SequencedCiphertextReorderBuffer, } from './transport-upgrade.js';
@@ -6,11 +8,43 @@ export { BINARY_WORKSPACE_READ_CAPABILITY } from './binary-workspace-read.js';
 import { encodeBinaryUpload, decodeBinaryUpload } from './binary-upload.js';
 export { BINARY_UPLOAD_CAPABILITY, BINARY_UPLOAD_CHUNK_BYTES } from './binary-upload.js';
 export * from './loopback.js';
+// A device may miss a rediscovery hint while offline. Cache hits never extend this deadline.
+export const GATEWAY_CACHE_MS = 5 * 60_000;
+export function isGatewayOrigin(server, api) {
+    if (typeof api !== 'string')
+        return false;
+    try {
+        const url = new URL(api);
+        return url.origin === api && url.port !== '0'
+            && (url.protocol === 'https:' || (url.protocol === 'http:' && api === server));
+    }
+    catch {
+        return false;
+    }
+}
+/** Trust only the authenticated Server's complete endpoint pair. IDs are opaque. */
+export function parseGatewayRoute(server, value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return undefined;
+    const { lane, gatewayId, apiBaseUrl, deviceWsUrl } = value;
+    if (lane !== 'standard' && lane !== 'pro')
+        return undefined;
+    if (gatewayId !== undefined && (lane !== 'standard' || typeof gatewayId !== 'string' || !gatewayId.trim()))
+        return undefined;
+    // Legacy standard responses may omit endpoints. Never infer a different origin.
+    if (lane === 'standard' && gatewayId === undefined && deviceWsUrl === undefined
+        && (apiBaseUrl === undefined || apiBaseUrl === server))
+        return { lane, origin: server };
+    if (!isGatewayOrigin(server, apiBaseUrl) || deviceWsUrl !== apiBaseUrl.replace(/^http/, 'ws') + '/ws/v1/connect')
+        return undefined;
+    return { lane, origin: apiBaseUrl };
+}
 import { parseWireJson } from './wire-json.js';
 export { parseWireJson } from './wire-json.js';
 import { ATTENTION_SIGNAL_CAPABILITY, PUSH_WAKE_CAPABILITY, attentionDigestSchema, attentionRpcMethods, hostAttentionSignalPayloadSchema, } from './attention.js';
 export * from './attention.js';
 import { WORKSPACE_GIT_METHODS } from './workspace-git.js';
+import { MODEL_SHARE_METHODS } from './model-share.js';
 import { z } from 'zod';
 export const WEBRTC_RESUME_CAPABILITY = 'transport.webrtc.resume.v1';
 export const RELAY_RESUME_CAPABILITY = 'transport.relay.resume.v1';
@@ -103,6 +137,7 @@ export const ACP_OPENCODE_CAPABILITY = 'agent.acp.opencode.v1';
 export const ACP_OPENCODE_ARCHIVE_CAPABILITY = 'agent.acp.opencode.archive.v1';
 export const ACP_SESSION_TOOLS_CAPABILITY = 'agent.acp.session.tools.v1';
 export const ACP_HISTORY_PAGE_CAPABILITY = 'agent.acp.history.page.v1';
+export const ACP_FORK_MESSAGE_CAPABILITY = 'agent.acp.fork.message.v1';
 export const ACP_TOOL_CALL_ENDPOINTS = ['workspaceFiles/list', 'workspaceFiles/stat', 'workspaceFiles/read', 'workspaceFiles/readBytes', 'workspaceFiles/readAll',
     'terminal/environment', 'terminal/shells', 'terminal/list', 'terminal/create', 'terminal/write', 'terminal/resize', 'terminal/rename', 'terminal/close'];
 export const ACP_TOOL_STREAM_ENDPOINTS = ['workspaceFiles/changes', 'terminal/follow', 'terminal/retain'];
@@ -154,6 +189,7 @@ export const rpcMethods = [
     ...sessionTransferMethods,
     ...attentionRpcMethods,
     ...WORKSPACE_GIT_METHODS,
+    ...MODEL_SHARE_METHODS,
     'workspace.upload.lan.open',
     'workspace.upload.open',
     'workspace.upload.chunk',
@@ -316,14 +352,55 @@ export const controlCapabilities = [
  * harness.remote.v3); advertising both is a protocol violation.
  */
 export const WORKSPACE_DOWNLOAD_CAPABILITY = 'workspace.download.binary.v1';
+export const WORKSPACE_OFFICE_DOWNLOAD_CAPABILITY = 'workspace.download.office.v1';
 export const WORKSPACE_DOWNLOAD_LARGE_CHUNK_CAPABILITY = 'workspace.download.chunk.1m.v1';
+export const AGENT_BACKENDS_CAPABILITY = 'agent.backends.v1';
+export const DSH_GO_AGENTS_CAPABILITY = 'dsh.go.agents.v1';
+export const DSH_GO_AGENTS_ONLY_CAPABILITY = 'dshgo.agents-only.v1';
 export const WORKSPACE_DOWNLOAD_LARGE_CHUNK_BYTES = 1024 * 1024;
+export const workspaceDownloadFileSchema = z.object({
+    sessionId: z.string().min(1).max(512),
+    path: z.string().min(1).max(4096).refine(path => !path.includes('\0')),
+}).strict();
+export const workspaceDownloadOpenSchema = workspaceDownloadFileSchema.extend({
+    chunkBytes: z.literal(WORKSPACE_DOWNLOAD_LARGE_CHUNK_BYTES).optional(),
+    office: z.enum(['officeKit', 'officeToPdf']).optional(),
+});
+export const workspaceOfficeMetadataSchema = z.object({
+    absolutePath: z.string().min(1),
+    version: z.string().min(1),
+    generation: z.string().min(1),
+    missingFonts: z.array(z.string().min(1).max(256)).max(32),
+});
+export const workspaceDownloadDescriptorSchema = z.object({
+    transferId: z.string().uuid(),
+    totalBytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    chunkBytes: z.literal(WORKSPACE_DOWNLOAD_LARGE_CHUNK_BYTES).optional(),
+    office: workspaceOfficeMetadataSchema.strict().optional(),
+}).strict();
+// Filtered pages may have no remaining events. A boundary must still move
+// strictly backwards and cannot skip over the first retained event.
+export function compactPageBoundary(value, beforeSeq, events) {
+    if (value === undefined)
+        return {};
+    const seq = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).parse(value);
+    if ((beforeSeq !== undefined && seq >= beforeSeq) || events?.some(row => row.event.seq >= 0 && row.event.seq < seq)) {
+        throw new Error('Invalid compact history boundary');
+    }
+    return { compactOldestSeq: seq };
+}
+export const historyConfigureSchema = z.union([
+    z.object({ compact: z.boolean() }).strict(),
+    z.object({ compact: z.literal(true), filterTools: z.literal(true) }).strict(),
+]);
 export const harnessCapabilityValues = [
     'session.transfer.export.v1',
     'session.transfer.import.v1',
     'remote.history.compact.v1',
+    'remote.history.filter-tools.v1',
     'remote.compaction.async.v1',
     'remote.session.events.v1',
+    'remote.session.list.archive-filter.v1',
     'workspace.upload.v1',
     'workspace.upload.binary.v1',
     'harness.api.v1',
@@ -333,12 +410,16 @@ export const harnessCapabilityValues = [
     'harness.remote.transfer.v1',
     'harness.remote.stream.transfer.v1',
     WORKSPACE_DOWNLOAD_CAPABILITY,
+    WORKSPACE_OFFICE_DOWNLOAD_CAPABILITY,
     WORKSPACE_DOWNLOAD_LARGE_CHUNK_CAPABILITY,
     'workspace.read.binary.v1',
     'codex.appserver.v1',
     'codex.appserver.transfer.v1',
     'codex.project.manage.v1',
     'plugin.route.v1',
+    AGENT_BACKENDS_CAPABILITY,
+    DSH_GO_AGENTS_CAPABILITY,
+    DSH_GO_AGENTS_ONLY_CAPABILITY,
 ];
 export function selectProtocolVersion(offered, supported = [PROTOCOL_VERSION]) {
     const supportedVersions = new Set(supported);
@@ -363,6 +444,15 @@ export function workspaceUploadMaxBytes(mode, member = false) {
         return 1024 ** 3;
     return (member && (mode === 'TURN' || mode === 'Relay') ? 100 : 20) * 1024 ** 2;
 }
+/** Exact registration key, never a URL, prefix, query or caller-selected authority. */
+export const pluginHttpCallSchema = z.object({
+    route: z.literal('plugin.http'),
+    body: z.object({
+        packageName: z.string().min(1).max(214),
+        endpoint: z.string().max(256).regex(/^(fetch|web) (GET|POST) (?:\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}){2,12}$/),
+        payload: z.record(z.string(), z.unknown()).optional(),
+    }).strict(),
+}).strict().refine(({ body }) => body.endpoint.includes(' POST ') === (body.payload !== undefined));
 /**
  * Remote-owned asynchronous compaction contract.
  *
@@ -378,6 +468,8 @@ export function workspaceUploadMaxBytes(mode, member = false) {
  */
 export const REMOTE_COMPACTION_CAPABILITY = 'remote.compaction.async.v1';
 export const REMOTE_SESSION_EVENTS_CAPABILITY = 'remote.session.events.v1';
+export const REMOTE_SESSION_LIST_ARCHIVE_FILTER_CAPABILITY = 'remote.session.list.archive-filter.v1';
+export const sessionListArchivedFilters = ['active', 'archived', 'all'];
 const rpcMethodSchema = z.enum(rpcMethods);
 const messageTypeSchema = z.enum(messageTypes);
 const controlFrameTypeSchema = z.enum(controlFrameTypes);
@@ -389,9 +481,9 @@ const boundedUtf8Schema = (minimum, maximum) => z.string()
     .refine(value => utf8Length(value) >= minimum && utf8Length(value) <= maximum);
 const deviceIdSchema = z.string().refine(value => (/^[0-9A-HJKMNP-TV-Z]{26}$/iu.test(value)
     || /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)), 'Device ID must be a ULID or UUID.');
-const deviceNameSchema = boundedUtf8Schema(1, MAX_DEVICE_NAME_LENGTH)
+export const deviceNameSchema = boundedUtf8Schema(1, MAX_DEVICE_NAME_LENGTH)
     .refine(value => value.trim().length > 0, 'Device name must contain visible text.');
-const devicePlatformSchema = z.string().min(1).max(MAX_DEVICE_PLATFORM_LENGTH)
+export const devicePlatformSchema = z.string().min(1).max(MAX_DEVICE_PLATFORM_LENGTH)
     .regex(/^[a-z0-9][a-z0-9._-]*$/u);
 const identityKeySchema = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u);
 const canonicalBase64UrlSchema = z.string().min(1).regex(/^[A-Za-z0-9_-]+$/u).refine(value => {
@@ -903,6 +995,8 @@ function cryptoRandomId() {
 }
 export * from './dsh-web.js';
 export * from './workspace-git.js';
+export * from './model-share.js';
 export * from './base64.js';
+export * from './base64url.js';
 export * from './ice-servers.js';
 //# sourceMappingURL=index.js.map

@@ -105,12 +105,19 @@ window.__ModuleLoader__.load({
 				if (busy) return;
 				setBusy(true); setError(''); setNotice('');
 				request('/dshm-pc-env/refresh', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
-					.then(() => { setNotice('已刷新登录 shell 环境、工具链探针与包装器。'); return load(); })
+					.then(() => { setNotice('已刷新登录 shell 环境、工具链探针、权限读数与包装器。'); return load(); })
 					.catch((failure) => setError(String(failure && failure.message ? failure.message : failure)))
 					.finally(() => setBusy(false));
 			};
 			const tc = data && data.toolchain ? data.toolchain : null;
 			const shell = data && data.shellEnv ? data.shellEnv : null;
+			const perms = data && data.permissions ? data.permissions : (tc && tc.permissions ? tc.permissions : null);
+			const permReady = Boolean(perms && perms.fresh === true);
+			const permDetail = (text) => permReady
+				? text
+				: (perms && perms.available ? '权限探针已过期（30 秒内无心跳）；请点击刷新或确认应用主进程正在运行'
+					: '等待主进程写入权限探针（permission-probe.json）');
+			const permValue = (value) => !perms ? '尚未探测' : (!perms.fresh ? '探针未就绪' : (value ? '已授权' : '未授权'));
 			const wrappers = data && data.wrappers && Array.isArray(data.wrappers.wrappers) ? data.wrappers.wrappers : [];
 			const card = (label, value, detail, ok) => h('div', { className: 'dshmDevCard', key: label },
 				h('div', { className: 'dshmDevLabel' }, label),
@@ -134,7 +141,7 @@ window.__ModuleLoader__.load({
 					h('div', { className: 'dshmExtCardHead' },
 						h('strong', null, '开发环境（PC / 2in1）'),
 						h('button', { type: 'button', className: 'primary', disabled: busy, onClick: refresh }, busy ? '刷新中…' : '刷新环境与探针')),
-					h('p', { className: 'dshmExtHint' }, '诊断登录 shell 快照、DevEco CLT、devecocli 签名状态、Harmonybrew 与运行时包装器；刷新会重新捕获 .zshenv / .zshrc 并重跑探针。'),
+					h('p', { className: 'dshmExtHint' }, '诊断登录 shell 快照、DevEco CLT、devecocli 签名状态、Harmonybrew、PC 开发权限与运行时包装器；刷新会重新捕获 .zshenv / .zshrc、重跑探针并读取权限心跳。'),
 					shell ? card('登录 shell 环境',
 						shell.ok ? ('已加载（' + (shell.source || 'unknown') + '）') : '未加载',
 						(shell.snapshot && shell.snapshot.capturedAt ? '捕获于 ' + shell.snapshot.capturedAt + '；' : '')
@@ -142,6 +149,12 @@ window.__ModuleLoader__.load({
 							+ (shell.error ? '；' + shell.error : ''),
 						shell.ok === true) : null,
 					h('div', { className: 'dshmDevGrid' },
+						card('ALLOW_USE_BM', permValue(perms && perms.allowUseBm),
+							permDetail('ohos.permission.ALLOW_USE_BM · bm 本地构建产物安装、更新、查询与清缓存'),
+							perms ? (perms.fresh ? perms.allowUseBm === true : null) : null),
+						card('LOCAL_DEBUG_OTHER_APPS', permValue(perms && perms.localDebugOtherApps),
+							permDetail('ohos.permission.LOCAL_DEBUG_OTHER_APPS · aa 启动/停止本机 Ability 调试（海泰浏览器登录、BrowserUSE）'),
+							perms ? (perms.fresh ? perms.localDebugOtherApps === true : null) : null),
 						toolCard('CLT node', tc ? tc.node : null),
 						toolCard('hvigor', tc ? tc.hvigor : null),
 						toolCard('ohpm', tc ? tc.ohpm : null),

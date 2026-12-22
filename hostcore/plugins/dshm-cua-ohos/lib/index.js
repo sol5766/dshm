@@ -70,6 +70,14 @@ const Config = Schema.object({
 const inject = ['computerUse', 'tools', 'systemPrompt', 'agents'];
 
 const APP_ALIASES = new Map([
+  ['海泰浏览器', 'com.haitai.htbrowser'],
+  ['haitai', 'com.haitai.htbrowser'],
+  ['haitai browser', 'com.haitai.htbrowser'],
+  ['htbrowser', 'com.haitai.htbrowser'],
+  ['微信', 'com.tencent.wechat.pc'],
+  ['wechat', 'com.tencent.wechat.pc'],
+  ['weixin', 'com.tencent.wechat.pc'],
+  ['qq', 'com.tencent.harmonyqq'],
   ['default browser', 'com.huawei.hmos.browser'],
   ['browser', 'com.huawei.hmos.browser'],
   ['浏览器', 'com.huawei.hmos.browser'],
@@ -90,6 +98,9 @@ const APP_ALIASES = new Map([
 ]);
 
 const FALLBACK_APPS = [
+  { name: '海泰浏览器', bundle_id: 'com.haitai.htbrowser', running: false },
+  { name: '微信', bundle_id: 'com.tencent.wechat.pc', running: false },
+  { name: 'QQ', bundle_id: 'com.tencent.harmonyqq', running: false },
   { name: 'HarmonyOS Desktop', bundle_id: DESKTOP_BUNDLE, running: true },
   { name: 'Default Browser', bundle_id: 'com.huawei.hmos.browser', running: false },
   { name: 'Chromium', bundle_id: 'com.huawei.ohos_chromium', running: false },

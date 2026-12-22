@@ -246,6 +246,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-computer-control.mjs
 
+      # 2026-12-22 语音/屏幕伴随（方案 B）：dry-run/guide 只读门禁、会话协议、壳层语音/菜单接线。
+      - name: 门禁 · check-companion（语音伴随模式门禁与接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-companion.mjs && node tools/check-companion.mjs --self-test
+
       # 2026-12-16 PC P0：登录 shell 环境快照 + 工具链分级探针（仅 desktop）。
       - name: 门禁 · check-pc-toolchain（PC 环境快照/工具链探针/非 desktop 跳过）
         if: ${{ !cancelled() }}
@@ -705,10 +710,6 @@ jobs:
       - name: 自检 · check-web-paste（焦点记忆 / 文字与 HTML / PNG 图片 / 普通输入框回退 / 三端接入，变异体必须判红）
         if: ${{ !cancelled() }}
         run: node tools/check-web-paste.mjs --self-test
-
-      - name: 自检 · check-web-touch-scrollbar（全局 CSS / 滚动活动 / 按住加粗松手缩回 / 嵌套与横向 / 三端登记，变异体必须判红）
-        if: ${{ !cancelled() }}
-        run: node tools/check-web-touch-scrollbar.mjs --self-test
 
       - name: 自检 · check-sidebar-shim-bridges（局部 bridges 声明 / 未就绪桥降级 / 三端检查，变异体必须判红）
         if: ${{ !cancelled() }}

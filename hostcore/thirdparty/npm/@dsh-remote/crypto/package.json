@@ -4,6 +4,9 @@
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -11,6 +14,7 @@
     }
   },
   "dependencies": {
+    "@dsh-remote/protocol": "file:../protocol",
     "@lukeburns/clatterjs": "1.0.0",
     "@noble/ciphers": "^1.1.3",
     "@noble/curves": "^1.7.0",

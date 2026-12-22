@@ -70,6 +70,9 @@ const TOOL_NAME_SET = new Set(TOOL_NAMES);
 
 /* 公开 SDK 无法枚举已安装应用：只列真机常用入口，不冒充完整列表。 */
 const CURATED_APPS = [
+  { name: '海泰浏览器', bundle_id: 'com.haitai.htbrowser' },
+  { name: '微信', bundle_id: 'com.tencent.wechat.pc' },
+  { name: 'QQ', bundle_id: 'com.tencent.harmonyqq' },
   { name: 'Default Browser', bundle_id: 'com.huawei.hmos.browser' },
   { name: 'Chromium', bundle_id: 'com.huawei.ohos_chromium' },
   { name: 'Settings', bundle_id: 'com.huawei.hmos.settings', ability: 'com.huawei.hmos.settings.MainAbility' },
@@ -78,6 +81,14 @@ const CURATED_APPS = [
   { name: 'Calculator', bundle_id: 'com.huawei.hmos.calculator' },
 ];
 const APP_ALIASES = new Map([
+  ['海泰浏览器', 'com.haitai.htbrowser'],
+  ['haitai', 'com.haitai.htbrowser'],
+  ['haitai browser', 'com.haitai.htbrowser'],
+  ['htbrowser', 'com.haitai.htbrowser'],
+  ['微信', 'com.tencent.wechat.pc'],
+  ['wechat', 'com.tencent.wechat.pc'],
+  ['weixin', 'com.tencent.wechat.pc'],
+  ['qq', 'com.tencent.harmonyqq'],
   ['default browser', 'com.huawei.hmos.browser'],
   ['browser', 'com.huawei.hmos.browser'],
   ['浏览器', 'com.huawei.hmos.browser'],
@@ -533,6 +544,8 @@ function registerComputerControl(ctx, options) {
     return {
       controlDevice: parsed.permissions.controlDevice === true,
       screenCapture: parsed.permissions.screenCapture === true,
+      allowUseBm: parsed.permissions.allowUseBm === true,
+      localDebugOtherApps: parsed.permissions.localDebugOtherApps === true,
       updatedAt,
     };
   }
@@ -622,11 +635,15 @@ function registerComputerControl(ctx, options) {
     const permissions = {
       controlDevice: source !== null && source.controlDevice === true,
       screenCapture: source !== null && source.screenCapture === true,
+      allowUseBm: source !== null && source.allowUseBm === true,
+      localDebugOtherApps: source !== null && source.localDebugOtherApps === true,
     };
     const granted = permissions.controlDevice && permissions.screenCapture;
     const permission = source !== null
       ? (granted ? 'granted' : 'needs-grant')
       : (status && typeof status.permission === 'string' ? status.permission : 'unknown');
+    const devGranted = permissions.allowUseBm && permissions.localDebugOtherApps;
+    const devPermission = source !== null ? (devGranted ? 'granted' : 'needs-grant') : 'unknown';
     return {
       ok: true,
       supported,
@@ -641,6 +658,7 @@ function registerComputerControl(ctx, options) {
       apiAvailable: status ? status.apiAvailable === true : false,
       permission,
       permissions,
+      devPermission,
       capture: typeof status?.capture === 'string' ? status.capture : 'unsupported',
       recording: state.recordingActive,
       notice: extra?.notice ?? '',
@@ -1161,6 +1179,16 @@ function registerComputerControl(ctx, options) {
   async function executeWithAudit(toolName, args) {
     const startedAt = Date.now();
     try {
+      /*
+       * 语音伴随模式门禁（2026-12-22）：dry-run / guide 只允许观察类工具，
+       * 写操作在进入 :cua 桥之前就被拦住；未武装或 drive 模式时完全放行，
+       * 不影响普通 CUA 会话。门禁放在审计包装内，拦截也会留下审计记录。
+       */
+      const companionGate = typeof opts.companionGate === 'function' ? opts.companionGate(toolName) : null;
+      if (companionGate !== null && companionGate !== undefined) {
+        throw fail(companionGate.code || 'companion_readonly',
+          companionGate.message || `语音伴随模式已拦截 ${toolName}`);
+      }
       const result = await executeTool(toolName, args);
       state.lastError = '';
       const bundle = state.currentAuditBundle;

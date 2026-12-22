@@ -151,6 +151,9 @@ const BETA_ACLS = [
   'ohos.permission.READ_PASTEBOARD',
   'ohos.permission.USE_FLOAT_BALL',
   'ohos.permission.CONTROL_DEVICE',
+  /* 2026-12-22：PC/2in1 本地应用调测（bm / aa），与 release Profile DSHM1222 对齐。 */
+  'ohos.permission.ALLOW_USE_BM',
+  'ohos.permission.LOCAL_DEBUG_OTHER_APPS',
 ];
 const BETA_ACL_JIT = 'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY';
 const argv = process.argv.slice(2);

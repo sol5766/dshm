@@ -49,7 +49,9 @@ export function judge(text) {
     };
     try {
       vm.createContext(context);
-      vm.runInContext(block + '\nthis.write = writeTaskState;', context);
+      /* taskActive 在 main.js 中提升到 `if (typeof ctx.on === 'function')` 之外，
+         本切片从 taskStateFile 开始，需补上该声明供 writeTaskState 读取。 */
+      vm.runInContext('let taskActive = false;\n' + block + '\nthis.write = writeTaskState;', context);
       for (const state of ['running', 'done', 'error', 'done']) {
         context.write({ active: state === 'running', state });
         const main = writes.get('/files/dsh/home/task-state.json');

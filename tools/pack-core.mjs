@@ -1478,7 +1478,7 @@ function embedOssRemotePlugin() {
   /* 2026-12-09（第二次裁决）：恢复开源方案——上游 MIT 插件原样内置（宿主侧 + 官方 Web 客户端）。
      自研完整客户端进行中；本期先落地配对链路。vendor 在 hostcore/thirdparty/。 */
   const OSS_REMOTE_DIR = join(ROOT, 'hostcore', 'thirdparty', 'ds-harness-remote');
-  const OSS_REMOTE_VERSION = '0.6.11';
+  const OSS_REMOTE_VERSION = '0.6.12';
   log('\n[pack-core] ④c 第三方协议栈 ds-harness-remote（MIT）');
   const manifestPath = join(OSS_REMOTE_DIR, 'package.json');
   if (!existsSync(manifestPath)) die('ds-harness-remote vendor 缺失：' + manifestPath);
@@ -1499,13 +1499,13 @@ function embedOssRemotePlugin() {
   /* 2026-12-09 S3：上游 MIT 客户端栈（@dsh-remote/*，已本地构建；crypto 依赖嵌套隔离）。 */
   const dshRemoteSrc = join(ROOT, 'hostcore', 'thirdparty', 'npm', '@dsh-remote');
   if (existsSync(dshRemoteSrc)) {
-    for (const name of ['protocol', 'crypto', 'webrtc', 'client-core']) {
+    for (const name of ['protocol', 'p2p', 'crypto', 'webrtc', 'client-core']) {
       const srcDir = join(dshRemoteSrc, name);
       if (!existsSync(join(srcDir, 'package.json'))) die('@dsh-remote/' + name + ' vendor 缺失');
       mkdirSync(join(nm, '@dsh-remote', name), { recursive: true });
       cpSync(srcDir, join(nm, '@dsh-remote', name), { recursive: true, force: true });
     }
-    log('[pack-core]   @dsh-remote/{protocol,crypto,webrtc,client-core} → node_modules（S3 客户端栈）');
+    log('[pack-core]   @dsh-remote/{protocol,p2p,crypto,webrtc,client-core} → node_modules（S3 客户端栈）');
   }
   const declarerPath = join(nm, DSHM_PLUGIN_DECLARER, 'package.json');
   if (!existsSync(declarerPath)) die('ds-harness-remote 的声明处不存在：' + declarerPath);
@@ -1852,7 +1852,8 @@ function buildFallbackArgv(toolName, argv) {
 			// fs-search 的 negation 实际形态是 \`--glob=!**/name\`（值带 ! 前缀；
 			// DSHM 底本的 "--glob!" 分支永不命中）。系统 find/grep 无对应语义，忽略。
 			const g = a.slice("--glob=".length);
-			if (globPattern === "" && !g.startsWith("!")) globPattern = g;
+			// fs-search 可能先注入 --glob=!** / --glob={dirs}/ 做剪枝；最后一个非否定 glob 才是用户 pattern（rg 语义：后匹配覆盖先前）。
+			if (!g.startsWith("!")) globPattern = g;
 		}
 	}
 	if (toolName === "glob") {

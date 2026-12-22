@@ -1,6 +1,5 @@
 import { type ErrorCode, type TransportStats } from '@dsh-remote/protocol';
-import { type RtcIceServer, type RtcPeerConnectionFactory } from './rtc-adapter.js';
-import { type RtcConnectionDiagnostics, type RtcConnectionDetails, type RtcDiagnosticEvent } from './rtc-data-channel.js';
+import { type RtcIceServer, type RtcPeerConnectionFactory, type RtcConnectionDiagnostics, type RtcConnectionDetails, type RtcDiagnosticEvent } from './rtc.js';
 import { BaseTransport } from './transport.js';
 export interface AdaptiveTransportOptions {
     role: 'client';
@@ -14,6 +13,7 @@ export interface AdaptiveTransportOptions {
     onParallelConnections?: () => void;
     onConnectAccepted?: (info: {
         parallelConnections: boolean;
+        turnAvailable: boolean;
     }) => void;
     onWebRtcStarted?: (timeoutMs: number) => void;
     forceRelay?: boolean;

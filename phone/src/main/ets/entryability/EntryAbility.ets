@@ -85,6 +85,7 @@ import {
   KEY_THEME_MODE,
   KEY_UI_STYLE,
   KEY_UI_STYLE_NOTICE,
+  UI_STYLE_POLICY_VERSION,
   LocalPrefs,
   NotificationCenter,
   parseWindowParams,
@@ -968,14 +969,18 @@ export default class EntryAbility extends UIAbility {
 
       if (!this.uiStyleBootstrapped) {
         /*
-         * 移动端界面风格默认策略（2026-12-19 用户拍板）：
-         *   · 新装用户：默认鸿蒙原生界面；
-         *   · 升级用户：首次保持官方 DSH 界面，并给一次性提示（可手动切换）。
+         * 手机端界面风格默认策略（2026-12-22 调整）：
+         *   · 新装与升级统一默认官方 DSH 原生界面；
+         *   · 旧版曾把新装默认的鸿蒙原生自动落盘，这里一次性归一为 DSH，
+         *     落盘策略版本后保留用户后续手动切换的风格；
+         *   · 升级用户首次给出一次性提示，可手动切换鸿蒙原生界面。
          * 用 bundle 的 installTime/updateTime 判断升级；判定结果落盘后不再重复计算。
          */
         let style: UiStyle | undefined = await this.prefs.loadUiStyle();
         let notice: string = '';
-        if (style === undefined) {
+        const policy: string = this.prefs.loadUiStylePolicyVersionSync(this.context);
+        const needsDefault: boolean = policy !== UI_STYLE_POLICY_VERSION || style === undefined;
+        if (needsDefault) {
           let upgraded: boolean = false;
           try {
             const bundle: bundleManager.BundleInfo =
@@ -984,10 +989,14 @@ export default class EntryAbility extends UIAbility {
           } catch (e) {
             upgraded = false;
           }
-          style = upgraded ? UiStyle.DSH : UiStyle.HARMONY;
+          const previous: UiStyle | undefined = style;
+          style = UiStyle.DSH;
           await this.prefs.saveUiStyle(style);
-          if (upgraded) {
-            notice = '1';
+          if (policy !== UI_STYLE_POLICY_VERSION) {
+            this.prefs.saveUiStylePolicyVersionSync(this.context, UI_STYLE_POLICY_VERSION);
+            if (upgraded && previous !== UiStyle.DSH) {
+              notice = '1';
+            }
           }
         }
         AppStorage.setOrCreate<string>(KEY_UI_STYLE, style as string);
@@ -2058,7 +2067,16 @@ export default class EntryAbility extends UIAbility {
   private bootstrapUiStyleSync(): void {
     let style: UiStyle | undefined = this.prefs.loadUiStyleSync(this.context);
     let notice: string = '';
-    if (style === undefined) {
+    const policy: string = this.prefs.loadUiStylePolicyVersionSync(this.context);
+    const needsDefault: boolean = policy !== UI_STYLE_POLICY_VERSION || style === undefined;
+    if (needsDefault) {
+      /*
+       * 手机端界面风格默认策略（2026-12-22 调整）：
+       *   · 新装与升级统一默认官方 DSH 原生界面；
+       *   · 旧版曾把新装默认的鸿蒙原生自动落盘，这里一次性归一为 DSH，
+       *     落盘策略版本后保留用户后续手动切换的风格；
+       *   · 升级用户首次给出一次性提示，可手动切换鸿蒙原生界面。
+       */
       let upgraded: boolean = false;
       try {
         const bundle: bundleManager.BundleInfo =
@@ -2067,10 +2085,14 @@ export default class EntryAbility extends UIAbility {
       } catch (e) {
         upgraded = false;
       }
-      style = upgraded ? UiStyle.DSH : UiStyle.HARMONY;
+      const previous: UiStyle | undefined = style;
+      style = UiStyle.DSH;
       this.prefs.saveUiStyleSync(this.context, style);
-      if (upgraded) {
-        notice = '1';
+      if (policy !== UI_STYLE_POLICY_VERSION) {
+        this.prefs.saveUiStylePolicyVersionSync(this.context, UI_STYLE_POLICY_VERSION);
+        if (upgraded && previous !== UiStyle.DSH) {
+          notice = '1';
+        }
       }
     }
     this.uiStyleBootstrapped = true;

@@ -35,4 +35,5 @@ whenToUse: 用户提及"鸿蒙设备/个人磁盘/大小屏/沙箱"时；建模�
 - PC Host 实测可写的个人子目录包括 `data`、`Images`、`Music` 和 `Videos`。`Documents`、`Desktop` 和 `Download` 根目录可能返回 `EPERM`。以会话 cwd 和实际读写结果为准，完整目录表见 `ohos-workspace.md`。
 - 在 ondevice Host 的 `$DSHM_HOME/host-ready.json` 中只读取所需的 `runtime` 字段，避免输出含 token 的整份文件。`runtime.natives.bundle-dlopen` 记录随包签名 HAP 原生库的正式加载结果；正式加载必须来自 HAP `libs/`，不能从可写数据目录 `dlopen`。`sandbox-dlopen` 仅记录数据目录 `pty.node` 的诊断探测结果，不代表受支持的加载方式；默认 `ok: null` 表示未探测，设置 `DSHM_PTY_DLOPEN_PROBE=on` 后启动 Host 可实测。验证终端能否启动请查看 `pty-spawn`。检查 Python 桥可访问本次启动的 `baseUrl` 下的 `/dshm-python/status`。bash 输出截断时，可用宿主文件工具按返回的 spill 路径分段读取全文。
 - 若 `bm`、`aa`、`hilog`、`hidumper` 或 `hdc` 在当前环境不可用，如实报告未取得该项结果，不模拟命令或输出。本应用的诊断以 PC 诊断页为准；点击「导出日志」可将报告复制到剪贴板，它不是系统日志。
+- PC 版已获批 `ALLOW_USE_BM`（`bm` 安装/更新/查询/清缓存）与 `LOCAL_DEBUG_OTHER_APPS`（`aa` 启动/停止本机 Ability 调试），可在设置「开发环境（PC / 2in1）」查看实时授权读数；`bm` 覆盖安装仍保留应用数据，绝不执行 `bm uninstall`。
 - `run_code` 以当前会话的预设和工具列表为准。`standard` 只支持有限算术或返回字符串；`ptc` 才支持通过绑定的工具编排操作。`return "ok"` 在两者中均可用，不能据此判定 PTC 已启用。PTC 不是文件系统沙箱：代码没有 Node API，但可调用的绑定工具按各自权限策略执行文件操作。

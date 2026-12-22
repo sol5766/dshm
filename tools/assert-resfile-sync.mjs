@@ -20,6 +20,7 @@ const FILES = [
   'dshm-profile-writer.cjs',
   'dshm-device-control.cjs',
   'dshm-computer-control.cjs',
+  'dshm-companion.cjs',
   'dshm-floating.cjs',
 'dshm-cloud-import.cjs',
   'dshm-remote.cjs',

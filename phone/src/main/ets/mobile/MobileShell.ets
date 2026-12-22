@@ -385,7 +385,7 @@ export struct MobileShell {
   private meScroller: Scroller = new Scroller();
   private detailScroller: Scroller = new Scroller();
   private detailScrollKey: string = '';
-  private readAloud: ReadAloud = new ReadAloud();
+  private readAloud: ReadAloud = ReadAloud.sharedInstance();
   private readTimer: number = -1;
   private taskPollTimer: number = -1;
   @State private featureSheetVisible: boolean = false;
@@ -3442,7 +3442,7 @@ export struct MobileShell {
 
         // 悬浮输入卡
         Column({ space: 10 }) {
-          TextArea({ text: this.draft, placeholder: '需要帮你执行什么任务？' })
+          TextArea({ text: $$this.draft, placeholder: '需要帮你执行什么任务？' })
             .fontSize(16)
             .fontColor(Light.TEXT)
             .placeholderColor(Light.TEXT_TERTIARY)
@@ -3451,9 +3451,6 @@ export struct MobileShell {
             .padding(0)
             .height(78)
             .width('100%')
-            .onChange((value: string) => {
-              this.draft = value;
-            })
 
           Row({ space: 10 }) {
             Button({ type: ButtonType.Circle }) {
@@ -4622,7 +4619,7 @@ this.ComposerChip('camera', '拍照', false)
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
         Row({ space: 10 }) {
-          TextInput({ text: this.draft, placeholder: '给 DSH 发消息…' })
+          TextInput({ text: $$this.draft, placeholder: '给 DSH 发消息…' })
             .fontSize(15)
             .fontColor(Light.TEXT)
             .placeholderColor(Light.TEXT_TERTIARY)
@@ -4631,9 +4628,6 @@ this.ComposerChip('camera', '拍照', false)
             .height(44)
             .padding({ left: 16, right: 16 })
             .layoutWeight(1)
-            .onChange((value: string) => {
-              this.draft = value;
-            })
             .onSubmit(() => {
               this.sendDraft().catch((_err: Object) => {});
             })

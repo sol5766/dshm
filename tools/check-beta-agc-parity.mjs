@@ -164,8 +164,8 @@ if (agcApp && betaApp) {
  * 取构建期真实使用的两份 profile：release 走 AGC-operations、beta 走 .certs/beta-*。
  */
 const PROFILES = [
-  // 2026-12-16：AGC 发布 Profile 已更新（含 CONTROL_DEVICE；目录内旧档保留作历史备份）。
-  ['AGC release', join(ROOT, 'signing/release/dshm1216Release.p7b')],
+  // 2026-12-22：AGC 发布 Profile 已更新（DSHM1222，含 CONTROL_DEVICE 与 ALLOW_USE_BM/LOCAL_DEBUG_OTHER_APPS；旧档保留作历史备份）。
+  ['AGC release', join(ROOT, 'signing/release/DSHM1222Release.p7b')],
   ['beta debug', BETA_PROFILE],
 ];
 const acls = new Map();

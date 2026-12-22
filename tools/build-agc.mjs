@@ -70,6 +70,9 @@ const ACL_SENSITIVE = new Set([
   /* 2026-12-16：电脑控制输入注入（system_basic/manual_settings），新 Profile 已含。
      CUSTOM_SCREEN_CAPTURE 是 user_grant/normal（SDK 实读），不受 ACL 约束，不加入此集合。 */
   'ohos.permission.CONTROL_DEVICE',
+  /* 2026-12-22：PC/2in1 本地应用调测（bm / aa），Release Profile DSHM1222 已含。 */
+  'ohos.permission.ALLOW_USE_BM',
+  'ohos.permission.LOCAL_DEBUG_OTHER_APPS',
 ]);
 function fail(message) {
   throw new Error(message);

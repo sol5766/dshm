@@ -310,6 +310,32 @@
           ],
           "when": "always"
         }
+      },
+      {
+        /*
+         * 2026-12-22：PC/2in1 本地应用调测权限（释放 Profile DSHM1222 已含 ACL）。
+         * ALLOW_USE_BM：允许在终端 / Agent 中调用系统 bm 安装、更新、查询、清缓存本地应用；
+         * LOCAL_DEBUG_OTHER_APPS：允许通过 aa 启动/停止/调测本地应用 Ability。
+         * 仅 entry（2in1）声明，tablet/phone 不声明。
+         */
+        "name": "ohos.permission.ALLOW_USE_BM",
+        "reason": "$string:perm_allow_use_bm_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
+      },
+      {
+        "name": "ohos.permission.LOCAL_DEBUG_OTHER_APPS",
+        "reason": "$string:perm_local_debug_other_apps_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
       }
     ],
     "abilities": [
@@ -482,6 +508,26 @@
          */
         "name": "FloatingBallAbility",
         "srcEntry": "./ets/entryability/FloatingBallAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:cua_transparent",
+        "startWindowBackground": "$color:floating_transparent",
+        "launchType": "singleton",
+        "exported": false,
+        "excludeFromMissions": true,
+        "removeMissionAfterTerminate": true,
+        "supportWindowMode": [
+          "floating"
+        ]
+      },
+      {
+        /*
+         * 语音/屏幕伴随悬浮条（PC / 2in1，2026-12-22）：透明宿主主窗 + 透明子窗承载
+         * 原生语音交互条（Core Speech Kit + 宿主 /dshm-companion/*）；不进最近任务。
+         */
+        "name": "CompanionAbility",
+        "srcEntry": "./ets/entryability/CompanionAbility.ets",
         "description": "$string:EntryAbility_desc",
         "icon": "$media:app_icon",
         "label": "$string:EntryAbility_label",

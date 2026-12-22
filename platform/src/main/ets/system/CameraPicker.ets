@@ -59,9 +59,12 @@ export async function takePhoto(context: common.UIAbilityContext): Promise<Picke
   }
 
   try {
-    const profile: cameraPicker.PickerProfile = new cameraPicker.PickerProfile();
-    profile.cameraPosition = camera.CameraPosition.CAMERA_POSITION_BACK;
-    profile.saveUri = fileUri.getUriFromPath(path);
+    /* PickerProfile 在运行时不可写（new 出来的实例字段只读，赋属性会抛
+       "Cannot assign to read only property"），按官方示例用对象字面量构造。 */
+    const profile: cameraPicker.PickerProfile = {
+      cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK,
+      saveUri: fileUri.getUriFromPath(path)
+    };
     const result: cameraPicker.PickerResult =
       await cameraPicker.pick(context, [cameraPicker.PickerMediaType.PHOTO], profile);
     if (result.resultCode !== 0) {

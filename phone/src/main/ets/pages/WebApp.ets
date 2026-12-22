@@ -45,7 +45,7 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, window, FrameCallback, uiMaterial } from '@kit.ArkUI';
+import { curves, window, FrameCallback, uiMaterial, KeyboardAvoidMode } from '@kit.ArkUI';
 import { Fs, HarmonyAppColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
@@ -67,8 +67,7 @@ import {
   buildWebClipboardPasteScript,
   readWebClipboardPayload,
   WEB_CLIPBOARD_PASTE_SHIM_JS,
-  WEB_MOUSE_SELECTION_SHIM_JS,
-  WEB_TOUCH_SCROLLBAR_SHIM_JS
+  WEB_MOUSE_SELECTION_SHIM_JS
 } from 'platform';
 import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
@@ -2282,6 +2281,7 @@ const CAMERA_SHIM_JS: string = `
     return btn;
   }
   function ensureButtons() {
+    if (document.getElementById('dshm-take-photo')) { return; }
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
     var host = plus.parentElement;
@@ -2290,7 +2290,11 @@ const CAMERA_SHIM_JS: string = `
   }
   function start() {
     ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
+    var pending = 0;
+    var observer = new MutationObserver(function () {
+      if (pending !== 0) { return; }
+      pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200);
+    });
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     setInterval(ensureButtons, 1500);
   }
@@ -2972,7 +2976,7 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   }
   function schedule() {
     if (stopped || document.visibilityState === 'hidden' || pending !== 0) { return; }
-    pending = setTimeout(function () { pending = 0; tick(); }, 0);
+    pending = setTimeout(function () { pending = 0; tick(); }, 250);
   }
   function pause() {
     if (observer !== null) { observer.disconnect(); }
@@ -4318,6 +4322,7 @@ const SCAN_SHIM_JS: string = `
    * 用 MutationObserver 监听 DOM 变化，按钮不在就重新插入；再配一个低频定时轮询兜底。
    */
   function ensureButtons() {
+    if (document.getElementById('dshm-scan-doc')) { return; }
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
     var host = plus.parentElement;
@@ -4327,7 +4332,11 @@ const SCAN_SHIM_JS: string = `
   }
   function start() {
     ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
+    var pending = 0;
+    var observer = new MutationObserver(function () {
+      if (pending !== 0) { return; }
+      pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200);
+    });
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     setInterval(ensureButtons, 1500);
   }
@@ -4951,7 +4960,7 @@ struct WebApp {
     }
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
-  private readAloud: ReadAloud = new ReadAloud();
+  private readAloud: ReadAloud = ReadAloud.sharedInstance();
   /** 外观跟随桥（报告 5 §2.2）：web 侧观测到明暗变化 → 同步回调这里 */
   private themeBridge: DshThemeBridge = new DshThemeBridge((mode: string): void => {
     this.applySystemBarTheme(mode);
@@ -5432,7 +5441,7 @@ struct WebApp {
       return;
     }
     AppStorage.setOrCreate<string>(KEY_UI_STYLE_NOTICE, '');
-    this.toast('已保留官方 DSH 界面，可在左下角账号菜单「界面风格」切换为鸿蒙原生界面');
+    this.toast('已切换为官方 DSH 界面，可在左下角账号菜单「界面风格」切换为鸿蒙原生界面');
   }
 
   private onWebActiveHost(id: string, name: string): void {
@@ -6344,8 +6353,6 @@ struct WebApp {
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
     /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
     { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
-    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
-    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
     /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
     { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
@@ -6464,6 +6471,13 @@ struct WebApp {
   }
 
   aboutToAppear(): void {
+    /* 移动端输入框/软键盘避让用 RESIZE：默认 OFFSET 会整页平移，收起输入法时容易停在中间再回落；
+       RESIZE 直接改变页面高度，输入框贴底跟随键盘，删除/收起时不再二次回弹。 */
+    if (this.handheld) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+      } catch (_e) { /* 低版本或非页面上下文忽略，保持系统默认 */ }
+    }
     try {
       const probeCtx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       this.windowProbeBeta = probeCtx.abilityInfo.bundleName === 'com.dshm.dshmbeta';

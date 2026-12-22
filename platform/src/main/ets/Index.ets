@@ -30,8 +30,7 @@ export {
   buildWebClipboardPasteScript,
   readWebClipboardPayload,
   requestClipboardReadPermission,
-  WEB_CLIPBOARD_PASTE_SHIM_JS,
-  WEB_TOUCH_SCROLLBAR_SHIM_JS
+  WEB_CLIPBOARD_PASTE_SHIM_JS
 } from './system/WebClipboard';
 export type { WebClipboardPayload } from './system/WebClipboard';
 export { WEB_MOUSE_SELECTION_SHIM_JS } from './system/WebSelection';
@@ -98,6 +97,7 @@ export {
   KEY_NATIVE_DARK,
   KEY_UI_STYLE,
   KEY_UI_STYLE_NOTICE,
+  UI_STYLE_POLICY_VERSION,
   LocalPrefs,
   ThemeMode,
   themeModeOf,

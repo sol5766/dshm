@@ -207,6 +207,13 @@ export class ClientLiveTransportUpgrader {
                 emitTelemetry('rejected');
                 return false;
             }
+            if (this.closed || !upgraded.getStats().connected) {
+                void this.options.rpc.rpc('remote.transport.upgrade.abort', { attemptId }, undefined, 3_000).catch(() => undefined);
+                attachedLeg = undefined;
+                await this.options.channel.detachLeg(upgraded);
+                emitTelemetry('aborted');
+                return false;
+            }
             const authoritativeMode = activation.mode === 'LAN' || activation.mode === 'P2P' || activation.mode === 'TURN'
                 ? activation.mode
                 : provisionalMode;

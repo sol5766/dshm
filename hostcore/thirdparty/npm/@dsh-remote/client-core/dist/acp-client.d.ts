@@ -1,6 +1,6 @@
-import type { AcpAvailableCommand, AcpModelSelection, AcpSessionModels, AcpSessionModes, AcpWorkspaceToolCallEndpoint, AgentAcpStreamOpenParams, AgentAcpFrameData, AgentAcpStreamClosedData, AcpSessionArchivedData } from '@dsh-remote/protocol';
+import type { AcpAvailableCommand, AcpContextUsage, AcpModelSelection, AcpSessionModels, AcpSessionModes, AcpWorkspaceToolCallEndpoint, AgentAcpStreamOpenParams, AgentAcpFrameData, AgentAcpStreamClosedData, AcpSessionArchivedData } from '@dsh-remote/protocol';
 import type { RemoteClientCore } from './index.js';
-export type AcpAgentBackend = 'cursor' | 'antigravity' | 'pi' | 'opencode' | 'claude' | 'hermes' | 'kimi' | (string & {});
+export type AcpAgentBackend = 'cursor' | 'antigravity' | 'pi' | 'opencode' | 'claude' | 'hermes' | 'kimi' | 'copilot' | (string & {});
 /**
  * `session/prompt` blocks until the upstream turn finishes. Keep this well above
  * the default RemoteClientCore timeout (Android uses ~35s for ApiProxy).
@@ -26,10 +26,12 @@ export interface AcpStream {
 /** Shared Web/Android client for the generic Agent ACP domain in Remote. */
 export declare class AgentAcpClient {
     private readonly core;
-    private readonly capabilities;
+    private capabilities;
     constructor(core: RemoteClientCore, capabilities?: readonly string[]);
+    updateCapabilities(capabilities: readonly string[]): void;
     supportsArchive(backend: string): boolean;
     supportsHistoryPagination(): boolean;
+    supportsMessageFork(): boolean;
     onSessionArchived(handler: (data: AcpSessionArchivedData) => void): () => void;
     archiveSession(sessionId: string, backend: string, signal?: AbortSignal): Promise<AcpSessionArchivedData>;
     call(method: string, params?: unknown, signal?: AbortSignal): Promise<unknown>;
@@ -49,8 +51,14 @@ export declare class AgentAcpClient {
         currentModeId?: string;
     }>;
     sessionCommands(sessionId: string, backend: AcpAgentBackend, signal?: AbortSignal): Promise<AcpAvailableCommand[]>;
-    forkSession(sessionId: string, backend: AcpAgentBackend, signal?: AbortSignal): Promise<{
+    forkSession(sessionId: string, backend: AcpAgentBackend, signal?: AbortSignal, options?: {
+        messageId?: string;
+    }): Promise<{
         sessionId: string;
+    }>;
+    renameSession(sessionId: string, backend: AcpAgentBackend, title: string, signal?: AbortSignal): Promise<{
+        sessionId: string;
+        title: string;
     }>;
     createWorkspace(path: string, backend: AcpAgentBackend, title?: string, signal?: AbortSignal): Promise<{
         path: string;
@@ -74,6 +82,7 @@ export declare class AgentAcpClient {
     listSessions(path: string, backend?: AcpAgentBackend, limit?: number, signal?: AbortSignal): Promise<Array<{
         conversationId: string;
         title: string;
+        titleOverridden?: boolean;
         createdAt: number;
         updatedAt: number;
     }>>;
@@ -87,9 +96,11 @@ export declare class AgentAcpClient {
         models?: AcpSessionModels;
         modes?: AcpSessionModes;
         commands?: AcpAvailableCommand[];
+        contextUsage?: AcpContextUsage;
         running?: boolean;
         hasMore?: boolean;
         oldestSeq?: number;
+        compactOldestSeq?: number;
     }>;
     createSession(cwd: string, mode?: 'agent' | 'plan' | 'ask', backend?: AcpAgentBackend, signal?: AbortSignal): Promise<AcpRemoteSession>;
     prompt(sessionId: string, text: string, signal?: AbortSignal, images?: Array<{

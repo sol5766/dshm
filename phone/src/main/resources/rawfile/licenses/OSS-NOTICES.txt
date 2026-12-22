@@ -1,7 +1,7 @@
 DSHM 关于 —— 版本、开源组件声明与版权信息
 
-核心版本：0.3.0-rc.4+dshm.47
-生成时间：2026-12-20T15:09:10.336Z
+核心版本：0.3.0-rc.4+dshm.50
+生成时间：2026-12-22T14:35:54.855Z
 
 一、版本信息
   应用：DSHM（HarmonyOS 客户端）
@@ -625,7 +625,7 @@ DSHM 关于 —— 版本、开源组件声明与版权信息
   608. detect-libc 2.1.2 - Apache-2.0
   609. dfa 1.2.0 - MIT
   610. diff 9.0.0 - BSD-3-Clause
-  611. ds-harness-remote 0.6.11 - MIT
+  611. ds-harness-remote 0.6.12 - MIT
   612. ecdsa-sig-formatter 1.0.11 - Apache-2.0
   613. ee-first 1.1.1 - MIT
   614. encodeurl 2.0.3 - MIT
@@ -778,7 +778,12 @@ DSHM 关于 —— 版本、开源组件声明与版权信息
   761. yoctocolors 2.2.0 - MIT
   762. zod 4.6.6 - MIT
 
-  以上为随包全部第三方开源组件；本应用未使用上述清单之外的第三方开源库。
+  （4）设计参考（未随包分发源码或二进制）
+  1. Freefall v0.3.0 - MIT License（Copyright (c) 2026 Freefall contributors）
+     来源：https://github.com/walidboulanouar/freefall
+     说明：语音/屏幕伴随与悬浮助手交互方案的设计参考；DSHM 使用自有 ArkTS / Node 实现，未随包分发其源码或二进制。
+
+  以上（1）–（3）为随包全部第三方开源组件；（4）仅作设计参考、不随包分发；本应用未使用上述清单之外的第三方开源库。
 
 三、许可证分布（核心树 npm 依赖）
   MIT：605 个
@@ -798,6 +803,7 @@ DSHM 关于 —— 版本、开源组件声明与版权信息
   DSHM 应用与鸿蒙适配：MIT License，Copyright (c) 2026 sol
   上游 DeepSeek Harness：MIT License，Copyright (c) 2026 DeepSeek
   上游源码：https://github.com/deepseek-ai/deepseek-harness
+  设计参考 Freefall：MIT License，Copyright (c) 2026 Freefall contributors，https://github.com/walidboulanouar/freefall
   采用 GPL / LGPL / MPL 等需要提供源码的组件，逐一列明上游获取地址：
     - Git：https://git-scm.com/（GPL 系列：随包仅提供可执行件，源码获取见上游地址）
     - FFmpeg：https://ffmpeg.org/download.html（GPL/LGPL 系列：随包内附 COPYING.GPLv2 / COPYING.GPLv3 / COPYING.LGPLv2.1 / COPYING.LGPLv3 全文）

@@ -86,6 +86,7 @@ devecocli auth status 2>&1 | head -5
 
    若 `hdc list targets` 为空，先确认设备已开启无线调试并完成连接/授权；不要伪造 target 或安装成功。
    同一设备调试可用 `bm install -r -p <hap> <hsp>`（保留应用数据；**绝不 `bm uninstall`**）。
+   PC 版 release/beta 已获批 `ALLOW_USE_BM` 与 `LOCAL_DEBUG_OTHER_APPS`，可在设置「开发环境（PC / 2in1）」查看两项权限的实时授权状态；未授权时先如实报告，不要假设命令一定可用。
 
 5. **界面调试（仅本工作区构建的应用）**：
 

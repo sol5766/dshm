@@ -160,7 +160,7 @@ window.__ModuleLoader__.load({
 /* 远程登录弹窗（ds-harness-remote）：页签是切换 DSHM 配对 / 各扫码登录 / 密码登录的唯一入口。
    平板上视口高度偏矮时，弹窗正文需要滚动，页签容易被滚出视口；这里强制页签保持可见并允许换行，
    同时在矮屏压缩二维码与内边距，让整个登录区一屏放下（PC 高窗口不受影响）。 */
-.dshRemoteLoginHeading{display:flex !important;visibility:visible !important;opacity:1 !important}
+.dshRemoteLoginHeading{display:none !important}
 .dshRemoteLoginTabs{display:flex !important;visibility:visible !important;opacity:1 !important;flex-wrap:wrap !important;height:auto !important;overflow:visible !important}
 @media (max-height:760px){
 .dshRemotePage{max-height:calc(100vh - 16px) !important}
@@ -174,6 +174,33 @@ window.__ModuleLoader__.load({
 .dshRemoteLoginContent .dshRemoteQrPlaceholder,.dshRemoteLoginContent .dshRemoteInlineSignInQrState{height:160px !important;min-height:160px !important}
 .dshRemoteServiceAddress{height:auto !important;min-height:30px !important;margin:0 !important}
 }
+/* 远程登录页（三端共用）：压缩字号与留白，隐藏与页头重复的登录标题/说明；保留页头「开源项目，欢迎Star~」链接。 */
+.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageHeader{min-height:0 !important;padding:10px 16px !important;gap:10px !important}
+.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageHeader strong{font-size:14px !important;line-height:1.35 !important}
+.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageHeader p{display:none !important}
+.dshRemotePage .dshRemoteStarLink{font-size:11px !important;line-height:1.4 !important}
+.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageBody{padding:14px 18px 14px !important;gap:10px !important}
+.dshRemotePage .dshRemoteEnable{min-height:0 !important;gap:8px !important;margin-top:0 !important}
+.dshRemotePage .dshRemoteLoginTabs{margin-bottom:8px !important;padding:2px !important;border-radius:9px !important}
+.dshRemotePage .dshRemoteLoginTabs>button{min-height:30px !important;padding:4px 10px !important;font-size:12px !important;line-height:1.35 !important;border-radius:7px !important}
+.dshRemotePage .dshRemoteLoginContent{height:auto !important;min-height:0 !important;max-height:none !important;padding-top:2px !important;overflow:visible !important;scrollbar-gutter:auto !important}
+.dshRemotePage .dshRemotePairing{padding:2px 0 4px !important;border-bottom:0 !important}
+.dshRemotePage .dshRemotePairingHeading{margin-bottom:8px !important}
+.dshRemotePage .dshRemotePairingInstructions{font-size:12px !important;line-height:1.55 !important}
+.dshRemotePage .dshRemotePairingInstructionPrimary{font-size:13px !important;line-height:1.5 !important;font-weight:600 !important}
+.dshRemotePage .dshRemotePairingInstructionSecondary{font-size:11px !important;line-height:1.5 !important}
+.dshRemotePage .dshRemotePairingCountdown{font-size:12px !important}
+.dshRemotePage .dshRemotePairingQrActions>button{min-height:32px !important;padding:5px 12px !important;font-size:12px !important}
+.dshRemotePage .dshRemotePairingActions{margin:8px 0 0 !important}
+.dshRemotePage .dshRemotePairingActions>button{min-height:34px !important;padding:6px 14px !important;font-size:12px !important;border-radius:8px !important}
+.dshRemotePage .dshRemoteSave{background:var(--dsw-alias-label-primary,#1f2329) !important;color:var(--dsw-alias-label-primary-foreground,#fff) !important}
+.dshRemotePage .dshRemotePairingCodeForm>label,.dshRemotePage .dshRemotePairingCodeWarning,.dshRemotePage .dshRemotePairingCodeActions>button{font-size:12px !important}
+.dshRemotePage .dshRemotePairingCodeForm input{height:38px !important;font-size:16px !important}
+.dshRemotePage .dshRemoteQrLogin>strong{font-size:13px !important}
+.dshRemotePage .dshRemoteQrLogin>p,.dshRemotePage .dshRemoteQrOpen,.dshRemotePage .dshRemoteError,.dshRemotePage .dshRemoteNotice{font-size:11px !important}
+.dshRemotePage .dshRemoteClientLogin input{height:36px !important;font-size:12px !important}
+.dshRemotePage .dshRemoteClientLogin>button{min-height:36px !important;font-size:12px !important}
+.dshRemotePage .dshRemoteServiceAddress{height:auto !important;min-height:0 !important;margin:8px 0 0 !important;padding-top:8px !important;font-size:11px !important}
 `;
 		function installPanelStyles() {
 			try {

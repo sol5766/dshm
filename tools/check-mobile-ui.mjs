@@ -28,7 +28,9 @@ must(!has(prefs, "const KEY_UI_STYLE: string = 'uiStyle'"), '内部偏好键与�
 const ability = read('phone/src/main/ets/entryability/EntryAbility.ets');
 must(has(ability, 'KEY_UI_STYLE') && has(ability, 'KEY_UI_STYLE_NOTICE'), 'EntryAbility 启动发布界面风格与一次性提示');
 must(has(ability, 'upgraded = bundle.updateTime > bundle.installTime + 1000'), '新装/升级用 installTime/updateTime 判定');
-must(has(ability, 'style = upgraded ? UiStyle.DSH : UiStyle.HARMONY'), '新装默认鸿蒙原生 / 升级保持 DSH');
+must((ability.split('style = UiStyle.DSH;').length - 1) === 2 && !has(ability, 'style = upgraded ? UiStyle.DSH : UiStyle.HARMONY'), '新装与升级均默认官方 DSH 原生界面');
+must(has(prefs, 'PREF_KEY_UI_STYLE_POLICY') && has(prefs, 'UI_STYLE_POLICY_VERSION') && has(prefs, 'loadUiStylePolicyVersionSync') && has(prefs, 'saveUiStylePolicyVersionSync'), '界面风格默认策略版本支持同步读写');
+must(has(ability, 'policy !== UI_STYLE_POLICY_VERSION') && has(ability, 'previous !== UiStyle.DSH'), '旧版自动落盘的鸿蒙原生偏好一次性归一为 DSH，之后保留用户手动选择');
 must(has(ability, 'this.bootstrapUiStyleSync()') && has(ability, 'bootstrapUiStyleSync(): void'), 'EntryAbility 在 loadContent 前同步引导界面风格');
 must(has(ability, "AppStorage.get<string>(KEY_UI_STYLE) === UiStyle.HARMONY") && has(ability, 'warmWebEngineOnce'), '原生界面启动不预热 ArkWeb 引擎');
 must(has(ability, 'KEY_APP_FOREGROUND') && has(ability, 'fgTick + 1'), 'EntryAbility 回前台递增刷新信号');
