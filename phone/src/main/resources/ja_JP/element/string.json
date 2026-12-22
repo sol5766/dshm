@@ -363,6 +363,14 @@
     {
       "name": "shortcut_new_session",
       "value": "新しいセッション"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "最近のセッション"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "タスクの状態"
     }
   ]
 }

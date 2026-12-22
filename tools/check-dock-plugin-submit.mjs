@@ -28,6 +28,7 @@ const PROXY_SOURCE = read('dshcompat/src/main/ets/InputOverlayProxy.ets');
 const SURFACE_SOURCE = read('entry/src/main/ets/desktop/DesktopNativePluginSurface.ets');
 const CLIENT_SOURCE = read('hostcore/plugins/dshm-native-plugin-surface/lib/client.js');
 const DOCK_SOURCE = read('entry/src/main/ets/desktop/DesktopDockChatPane.ets');
+const WORKSPACE_SOURCE = read('entry/src/main/ets/pages/DesktopWorkspace.ets');
 
 const SESSION_PROMPT_ENDPOINT = 'session/prompt';
 const PAYLOAD_MAX_CHARS = 8192;
@@ -306,6 +307,17 @@ function staticContract() {
     !DOCK_SOURCE.includes('currentActions.writeAttachments(id, currentActions.readAttachments(id)')) {
     problems.push('受理成功后必须只清本右坞会话草稿与已发附件');
   }
+  if (!WORKSPACE_SOURCE.includes('onInputRightSubmit: (text: string, payloadJson?: string) => boolean;')) {
+    problems.push('主栏右槽提交回调必须透传可选载荷 JSON 第三参');
+  }
+  if (!WORKSPACE_SOURCE.includes('private sendComposerPayload(text: string, payloadJson?: string): boolean')) {
+    problems.push('主栏插件动作发送必须接受可选载荷 JSON');
+  }
+  if (!WORKSPACE_SOURCE.includes('decodeRightSubmitPayload') ||
+    !WORKSPACE_SOURCE.includes('mergeRightSubmitFiles') ||
+    !WORKSPACE_SOURCE.includes('mergeRightSubmitReferences')) {
+    problems.push('主栏必须解码载荷并合并暂存附件/引用');
+  }
   return problems;
 }
 
@@ -495,6 +507,13 @@ function selfTest() {
       DOCK_SOURCE.replaceAll('currentActions.writeAttachments(id, currentActions.readAttachments(id)',
         '/* attachments kept */'),
       (src) => src.includes('currentActions.writeAttachments(id, currentActions.readAttachments(id)')],
+    ['主栏回调丢弃载荷第三参',
+      WORKSPACE_SOURCE.replace('onInputRightSubmit: (text: string, payloadJson?: string) => boolean;',
+        'onInputRightSubmit: (text: string) => boolean;'),
+      (src) => src.includes('onInputRightSubmit: (text: string, payloadJson?: string) => boolean;')],
+    ['主栏不合并载荷附件',
+      WORKSPACE_SOURCE.replace('mergeRightSubmitFiles(staged, payload.attachments)', 'staged'),
+      (src) => src.includes('mergeRightSubmitFiles(staged, payload.attachments)')],
   ];
   for (const [label, mutated, present] of arms) {
     const red = present(mutated) === false;

@@ -265,9 +265,12 @@ if (process.argv.includes('--self-test')) {
     ['SVG 混入多余颜色', (t) => ({ ...t, svg: { ...t.svg, [svgKey('base', 'dsh_sidebar_manual.svg')]: t.svg[svgKey('base', 'dsh_sidebar_manual.svg')].replace('</svg>', '<path stroke="#FF0000"/></svg>') } }), /base dsh_sidebar_manual\.svg 取色/],
     ['SVG 非文档', (t) => ({ ...t, svg: { ...t.svg, [svgKey('base', 'dsh_sidebar_tree.svg')]: 'not-svg' } }), /base dsh_sidebar_tree\.svg 不是 SVG/],
     // 令牌：错值 / 缺失 / 重复
-    ['令牌亮色旧蓝', (t) => ({ ...t, tokens: { ...t.tokens, baseColor: t.tokens.baseColor.replace('"#345EBA","name":"desktop_chat_running_label"', '"#3367E3","name":"desktop_chat_running_label"') } }), /base desktop_chat_running_label/],
+    ['令牌亮色旧蓝', (t) => ({ ...t, tokens: { ...t.tokens, baseColor: t.tokens.baseColor.replace(
+      '"value": "#345EBA",\n      "name": "desktop_chat_running_label"',
+      '"value": "#3367E3",\n      "name": "desktop_chat_running_label"') } }), /base desktop_chat_running_label/],
     ['令牌暗色旧蓝', (t) => ({ ...t, tokens: { ...t.tokens, darkColor: t.tokens.darkColor.replace('"#7D9ADE","name":"desktop_chat_running_label"', '"#7397F7","name":"desktop_chat_running_label"') } }), /dark desktop_chat_running_label/],
-    ['令牌亮色缺失', (t) => ({ ...t, tokens: { ...t.tokens, baseColor: t.tokens.baseColor.replace(/\{"value":"#345EBA","name":"desktop_chat_running_label"\},?\n?/, '') } }), /base desktop_chat_running_label 期望/],
+    ['令牌亮色缺失', (t) => ({ ...t, tokens: { ...t.tokens, baseColor: t.tokens.baseColor.replace(
+      '"name": "desktop_chat_running_label"', '"name": "desktop_chat_running_labelx"') } }), /base desktop_chat_running_label 期望/],
     ['令牌跨文件重复', (t) => ({ ...t, tokens: { ...t.tokens, baseSurface: t.tokens.baseSurface.replace('"color": [', '"color": [\n    { "name": "desktop_chat_running_label", "value": "#345EBA" },\n    { "name": "desktop_state_business_primary", "value": "#4176E6" },') } }), /同时在 color\.json 与 desktop_surface_tokens\.json|重复定义/],
     // WebP 指纹回退
     ['WebP 亮色指纹回退', (t) => ({ ...t, webp: { ...t.webp, base: '0'.repeat(64) } }), /base entry\/src\/main\/resources\/base\/media\/dsh_chat_running_whale\.webp 指纹不符/],

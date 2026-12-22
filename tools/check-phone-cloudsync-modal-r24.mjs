@@ -88,7 +88,7 @@ function judge(data) {
   need('CS-ISOLATE', innerRegion.includes('Stack() {'), '缺少底层内容包装 Stack');
   /* 包住 Web 与 ERROR / 回退弹层，且在云同步浮层之前闭合 */
   need('CS-ISOLATE', innerRegion.includes('Web({') && innerRegion.includes('this.WorkspaceBrowserOverlay()')
-    && innerRegion.includes('if (this.phase === WebPhase.ERROR)'),
+    && innerRegion.includes('this.phase === WebPhase.ERROR'),
     '底层包装 Stack 未覆盖 Web / ERROR / 回退弹层');
   need('CS-ISOLATE', !innerRegion.includes('if (this.cloudSyncOpen) {'),
     '云同步浮层不应位于底层包装 Stack 内部（应在其上层兄弟节点）');
@@ -108,7 +108,7 @@ function judge(data) {
     && webRegion.includes('.focusable(!this.workspaceBrowserOpen)')
     && webRegion.includes(".accessibilityLevel(this.workspaceBrowserOpen ? 'no-hide-descendants' : 'auto')"),
     'R23-3 Web 的三项 workspaceBrowserOpen 隔离属性被破坏');
-  const errorAt = web.indexOf('if (this.phase === WebPhase.ERROR)');
+  const errorAt = web.indexOf('this.phase === WebPhase.ERROR');
   const errorEnd = errorAt >= 0 ? web.indexOf('if (this.workspaceBrowserOpen) {', errorAt) : -1;
   const errorRegion = errorAt >= 0 && errorEnd > errorAt ? web.slice(errorAt, errorEnd) : '';
   need('CS-ISOLATE', errorRegion.includes('.enabled(!this.workspaceBrowserOpen)')

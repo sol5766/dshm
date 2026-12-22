@@ -366,11 +366,17 @@ function listStartupMarkFiles(opts) {
   return parseStartupMarkFiles(listing);
 }
 
-/** 读取最新一轮启动的标记 JSONL；文件不可读时返回空标记列表。 */
-function readStartupMarks(opts) {
+/**
+ * 读取本轮启动的标记 JSONL；优先匹配当前 pid 的文件，避免重复冷启时读到上一轮残留。
+ * 文件不可读时返回空标记列表。
+ */
+function readStartupMarks(opts, pid) {
   const files = listStartupMarkFiles(opts);
   if (files.length === 0) return { marks: [], files };
-  const text = runHdc(['shell', `cat ${STARTUP_MARK_DIR(opts.bundle)}/${files[0].file}`], opts);
+  const chosen = (pid !== null && pid !== undefined)
+    ? files.find((f) => f.pid === Number(pid)) ?? files[0]
+    : files[0];
+  const text = runHdc(['shell', `cat ${STARTUP_MARK_DIR(opts.bundle)}/${chosen.file}`], opts);
   return { marks: parseStartupMarkLines(text), files };
 }
 
@@ -567,7 +573,7 @@ function coldStart(opts) {
   if (opts.firstFrame) {
     // 端侧 JSONL 标记优先：S3/S3F 由 EntryAbility/页面首帧回调落盘，带 epochMs 与进程内 ts；
     // 缺失时回退 hilog dump 正则匹配，两者都未命中记 marker-not-found，不伪造首帧。
-    const deviceMarks = readStartupMarks(opts);
+    const deviceMarks = readStartupMarks(opts, pid);
     startupMarksSummary = summarizeMarks(deviceMarks.marks, t0);
     firstFrame = firstFrameFromMarks(deviceMarks.marks, t0);
     if (firstFrame === null) {

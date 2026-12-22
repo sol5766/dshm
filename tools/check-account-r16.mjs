@@ -157,7 +157,9 @@ if (process.argv.includes('--self-test')) {
     ['F4 说明页丢 no-hide-descendants', rep('guide', ".accessibilityLevel(this.showingUsage ? 'no-hide-descendants' : 'auto')", ".accessibilityLevel('auto')"), /说明页/],
     ['F4 用例页丢 enabled', rep('guide', '.focusable(this.showingUsage).enabled(this.showingUsage)', '.focusable(this.showingUsage)'), /用例页/],
     ['F4 用例页丢 no-hide-descendants', rep('guide', ".accessibilityLevel(this.showingUsage ? 'auto' : 'no-hide-descendants')", ".accessibilityLevel('auto')"), /用例页/],
-    ['D15-04 color.json 残留 caption ink', rep('baseColor', '"name": "desktop_todo_idle", "value": "#D4D4D4" },', '"name": "desktop_todo_idle", "value": "#D4D4D4" },\n    { "name": "desktop_code_caption_ink", "value": "#ADB2B8" },'), /desktop_code_caption_ink/],
+    ['D15-04 color.json 残留 caption ink', rep('baseColor',
+      '"name": "desktop_todo_idle",\n      "value": "#D4D4D4"\n    },',
+      '"name": "desktop_todo_idle",\n      "value": "#D4D4D4"\n    },\n    {\n      "name": "desktop_code_caption_ink",\n      "value": "#ADB2B8"\n    },'), /desktop_code_caption_ink/],
     ['D15-04 surface tokens 残留 caret', rep('baseSurface', '"name": "desktop_scrollbar_thumb", "value": "#FFE5E5E5" },', '"name": "desktop_surface_caret", "value": "#FF4176E6" },\n    { "name": "desktop_scrollbar_thumb", "value": "#FFE5E5E5" },'), /desktop_surface_caret/],
     ['D15-04 schedule 残留 glyph', rep('darkSchedule', '"name": "desktop_schedule_tile",\n      "value": "#2c2c2e"', '"name": "desktop_schedule_tile",\n      "value": "#2c2c2e"\n    },\n    {\n      "name": "desktop_schedule_glyph",\n      "value": "#7aaaff"'), /desktop_schedule_glyph/],
     ['D15-04 误删兄弟令牌', rep('baseColor', '"name": "desktop_state_error_background",\n      "value": "#14EC1313"', '"name": "desktop_state_error_background_removed",\n      "value": "#14EC1313"'), /desktop_state_error_background/]

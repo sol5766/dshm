@@ -363,6 +363,14 @@
     {
       "name": "shortcut_new_session",
       "value": "Nueva sesión"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Sesión reciente"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "Estado de la tarea"
     }
   ]
 }

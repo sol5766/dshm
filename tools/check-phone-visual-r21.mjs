@@ -204,7 +204,7 @@ function judge(data) {
 
   /* ---------- ERROR 整页底走 app 画布 token ---------- */
   const errorRegion = (() => {
-    const start = web.indexOf('if (this.phase === WebPhase.ERROR)');
+    const start = web.indexOf('this.phase === WebPhase.ERROR');
     const end = web.indexOf('if (this.workspaceBrowserOpen)', start);
     return start >= 0 && end > start ? web.slice(start, end) : '';
   })();

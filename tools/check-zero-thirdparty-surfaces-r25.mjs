@@ -148,7 +148,7 @@ function validate(input) {
   need(pane.includes('if (this.pluginCompatible && this.showsHeroFrameSurface()) {'),
     'pane：新会话 hero-frame 整页宿主必须受门禁');
   const triggerBlock = slice(pane, "if (this.palette === 'reference' && this.referenceToken !== undefined && this.sessionId.length > 0 &&",
-    'if (!this.showTrajectory && this.snapshot?.historyRepair !== undefined) {', 'input-trigger block');
+    "if (this.palette === 'commands'", 'input-trigger block');
   need(triggerBlock.includes('this.pluginLaunchUrl.length > 0 && this.pluginCompatible) {') &&
     triggerBlock.includes('hiddenProbeSurface: true,'),
     'pane：input-trigger 0×0 探针必须受门禁，且保留 hiddenProbeSurface 隐藏读屏 / 焦点语义');

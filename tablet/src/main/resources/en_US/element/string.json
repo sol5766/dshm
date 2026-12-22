@@ -969,16 +969,16 @@
       "value": "Main window"
     },
     {
-      "name": "perm_custom_sandbox_reason",
-      "value": "Run bundled signed git, rg, shell, and Python tools in the dynamic sandbox execution domain"
+      "name": "pet_topmost_reason",
+      "value": "Keep the dsh-pet desktop pet window above other app windows"
     },
     {
-      "name": "perm_ignore_library_validation_reason",
-      "value": "Load native libraries supplied by local development tools and plugins without system library signature validation"
+      "name": "perm_detect_gesture_reason",
+      "value": "Let the floating ball detect left/right grip posture and dock automatically"
     },
     {
-      "name": "perm_executable_memory_reason",
-      "value": "Provide anonymous executable memory for runtime JIT and the local virtual machine translation cache"
+      "name": "perm_window_transparent_reason",
+      "value": "Keep the pet's transparent host window background and shadow clear to avoid a white block while dragging"
     },
     {
       "name": "shortcut_recent_session",

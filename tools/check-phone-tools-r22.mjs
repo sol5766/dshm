@@ -72,7 +72,10 @@ const DESKTOP_ONLY_PERM = new Set([
   'perm_external_native_reason',
   'perm_ignore_library_validation_reason',
   'perm_prepare_terminate_reason',
-  'perm_writable_code_memory_reason'
+  'perm_writable_code_memory_reason',
+  /* DETECT_GESTURE / SET_WINDOW_TRANSPARENT：entry 与 tablet 声明，phone 不声明（permission-surface.mjs）。 */
+  'perm_detect_gesture_reason',
+  'perm_window_transparent_reason'
 ]);
 /** R21-6 已收敛的旧漂移键：必须三壳 base/en_US 一致（`PERM_DRIFT_ALLOW` 中已过时项）。 */
 const UNIFIED_PERM_KEYS = ['perm_read_pasteboard_reason', 'perm_vibrate_reason'];

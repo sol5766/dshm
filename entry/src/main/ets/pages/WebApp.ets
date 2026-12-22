@@ -6498,7 +6498,7 @@ struct WebApp {
     const authority: string = rest.split('/')[0];
     const hostPort: string = authority.split('@').pop() ?? authority;
     let host: string = hostPort;
-    if (host.startsWith('[')) {
+    if (host.charAt(0) === '[') {
       /* IPv6 字面量：[::1]:3120 → [::1] */
       const close: number = host.indexOf(']');
       host = close > 0 ? host.substring(0, close + 1) : host;

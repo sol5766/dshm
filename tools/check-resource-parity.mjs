@@ -42,7 +42,10 @@ const PERM_DESKTOP_ONLY = new Set([
   'perm_external_native_reason',
   'perm_ignore_library_validation_reason',
   'perm_prepare_terminate_reason',
-  'perm_writable_code_memory_reason'
+  'perm_writable_code_memory_reason',
+  /* DETECT_GESTURE / SET_WINDOW_TRANSPARENT：entry 与 tablet 声明，phone 不声明（permission-surface.mjs）。 */
+  'perm_detect_gesture_reason',
+  'perm_window_transparent_reason'
 ]);
 /** LOC15-12 已裁决的跨壳 perm 漂移（不阻断，保留待产品决定）。 */
 const PERM_DRIFT_ALLOW = new Set(['perm_read_pasteboard_reason', ...PERM_DESKTOP_ONLY]);

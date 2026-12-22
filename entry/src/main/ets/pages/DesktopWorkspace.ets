@@ -14,7 +14,7 @@ import type { DesktopFlatSessionRow } from '../desktop/DesktopFlatSessionsSource
 import { KnockShareReceiver } from '../system/KnockShareReceiver';
 import type { KnockFile } from '../system/KnockShareReceiver';
 import { desktopDockTabRevealDelta } from '../desktop/DesktopDockTabScroll';
-import { getArray, getBoolean, getRecord, getString, parseTarget, randomUuid, RpcCancellation } from 'connection';
+import { getArray, getBoolean, getNumber, getRecord, getString, isRecord, parseJson, parseTarget, randomUuid, RpcCancellation } from 'connection';
 import type { RpcResult } from 'connection';
 import { FILE_UPLOAD_ENDPOINT, SESSION_CANCEL_ENDPOINT, SESSION_FORK_ENDPOINT, SESSION_PAGE_ENDPOINT, SESSION_PROMPT_ENDPOINT,
   SESSION_RENAME_ENDPOINT, SESSION_STATUS_MARK_ENDPOINT,
@@ -127,6 +127,8 @@ import type { DesktopScheduleTargetSessionChoice, DesktopScheduleTargetWorkspace
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { followSessionAddress, followSubagentAddress, Fs, projectSessionPage, Radius, sessionListStoredTitle, SessionHub, Speaker } from 'appstate';
 import type { ModelSelection, QueueActionBody, SessionListItem } from 'appstate';
+import { INPUT_RIGHT_PAYLOAD_MAX_ATTACHMENTS, INPUT_RIGHT_PAYLOAD_MAX_CHARS, INPUT_RIGHT_PAYLOAD_MAX_REFERENCES } from 'dshcompat';
+import type { InputRightSubmitAttachment, InputRightSubmitReference, InputRightSubmitPayload } from 'dshcompat';
 import { DesktopComposerSkinLace, DesktopConversationPane } from '../desktop/DesktopConversationPane';
 import type { DesktopUserSlotProjection } from '../desktop/DesktopConversationPane';
 import { desktopUserSlotBubbleNodeId, desktopUserSlotImagesNodeId } from '../desktop/DesktopUserMessageActions';
@@ -147,7 +149,7 @@ import { DesktopReplyMedia } from '../desktop/DesktopReplyMedia';
 import type { DesktopDockChatActions } from '../desktop/DesktopDockChatPane';
 import { EMPTY_DESKTOP_DRAFT, sameDesktopDraft, serializeDesktopDraftPrompt } from '../desktop/DesktopDraftReferences';
 import { DesktopComposerDraftStore } from '../desktop/DesktopComposerDraftStore';
-import type { DesktopComposerDraft } from '../desktop/DesktopDraftReferences';
+import type { DesktopComposerDraft, DesktopDraftReference } from '../desktop/DesktopDraftReferences';
 import { DesktopShortcutDialog } from '../desktop/DesktopShortcutDialog';
 import { DesktopShortcut, desktopShortcutEqual, desktopShortcutFromEvent, desktopShortcutIsChord, desktopShortcutIsDockCommand,
   desktopShortcutLabels, desktopShortcutModifiers, desktopShortcutOverlaps, desktopShortcutRows, desktopShortcutValue,
@@ -772,7 +774,7 @@ interface DesktopMainPaneHandlers {
   composerActionAllowed: (session: string, endpoint: string) => boolean;
   onDraft: (session: string, value: DesktopComposerDraft) => void;
   onSend: (alternateDelivery: boolean) => void;
-  onInputRightSubmit: (text: string) => boolean;
+  onInputRightSubmit: (text: string, payloadJson?: string) => boolean;
   onQueueAction: (session: string, id: string, action: QueueActionBody) => Promise<string>;
   onSteerQueue: () => void;
   onLoadModels: (refresh: boolean) => void;
@@ -857,7 +859,7 @@ const DESKTOP_MAIN_PANE_NOOP_HANDLERS: DesktopMainPaneHandlers = {
   composerActionAllowed: (_session: string, _endpoint: string): boolean => false,
   onDraft: (_session: string, _value: DesktopComposerDraft): void => {},
   onSend: (_alternateDelivery: boolean): void => {},
-  onInputRightSubmit: (_text: string): boolean => false,
+  onInputRightSubmit: (_text: string, _payloadJson?: string): boolean => false,
   onQueueAction: (_session: string, _id: string, _action: QueueActionBody): Promise<string> => Promise.resolve(''),
   onSteerQueue: (): void => {},
   onLoadModels: (_refresh: boolean): void => {},
@@ -10707,29 +10709,137 @@ struct DesktopWorkspace {
    * - 插件动作是**另一路**发送入口，绝不能借用或覆盖用户还没发出的草稿，也不能改写
    *   "已登记但还没发出"的那次用户意图，所以只在协调器完全 Idle 时开工；有 pending
    *   意图就当场拒绝（连 abort 都不做，用户意图原样保留）。
+   * - 可选第三参 `payloadJson` 按既有 `InputRightSubmitPayload` 外形校验，与本会话暂存
+   *   附件/引用合并后并入本次冻结意图；畸形/超限载荷当场拒发。
    * - 一次动作只发一次：先绑好目标与能力，blockReason 非 None 时**不登记等待意图**
    *   （插件动作没有"稍后自动重试"的语义），直接返回 false 让页面知道没发出去。
-   * - 真正派发仍然只有一处：`submitFrozenDraft(false)` 走既有冻结发送链，附件不参与、
-   *   审批流程不变。
+   * - 真正派发仍然只有一处：`submitFrozenDraft(false)` 走既有冻结发送链，审批流程不变。
    */
-  private sendComposerPayload(text: string): boolean {
+  private sendComposerPayload(text: string, payloadJson?: string): boolean {
     const target = this.workbenchSessionId();
     if (target.length === 0) { return false; }
     if (this.draftSend.phase() !== DesktopDraftSendPhase.Idle) { return false; }
-    const draft: DesktopComposerDraft = { text: text, references: [], recalledSequence: 0 };
+    const payload = this.decodeRightSubmitPayload(payloadJson);
+    if (payload === undefined) { return false; }
+    const staged = this.draftSendAttachments(target);
+    const mergedFiles = this.mergeRightSubmitFiles(staged, payload.attachments);
+    const stagedDraft = this.workbenchDraft(target);
+    const mergedReferences = this.mergeRightSubmitReferences(stagedDraft.references, payload.references);
+    const draft: DesktopComposerDraft = { text: text, references: mergedReferences, recalledSequence: 0 };
+    if (!this.rightSubmitWellFormed(draft, mergedFiles)) { return false; }
     this.draftSend.updateTarget(this.draftSendTarget(), this.draftSendCapability());
     if (this.draftSend.blockReason() !== DesktopDraftSendBlock.None) {
       this.refreshDraftSendView();
       return false;
     }
-    const decision = this.draftSend.trigger(draft, []);
+    // 载荷并入的回执先落入本会话暂存，冻结链才能按回执解析到本次已发附件；受理后由既有
+    // 成功清场一并移除；非 Submit 臂恢复原暂存，不把合成回执留在用户草稿里。
+    this.setAttachments(target, mergedFiles);
+    const receiptIds: string[] = [];
+    for (const file of mergedFiles) { receiptIds.push(file.receiptId); }
+    const decision = this.draftSend.trigger(draft, receiptIds);
     this.refreshDraftSendView();
     if (decision !== DesktopDraftSendDecision.Submit) {
       this.draftSend.abort();
+      this.setAttachments(target, staged);
       this.refreshDraftSendView();
       return false;
     }
     this.submitFrozenDraft(false);
+    return true;
+  }
+
+  /** 整包载荷解码：空载荷成立；任一外形不符返回 undefined，由调用方判拒。 */
+  private decodeRightSubmitPayload(payloadJson?: string): InputRightSubmitPayload | undefined {
+    if (payloadJson === undefined || payloadJson.trim().length === 0) {
+      return { attachments: [], references: [] };
+    }
+    if (payloadJson.length > INPUT_RIGHT_PAYLOAD_MAX_CHARS) { return undefined; }
+    const root: Object | undefined = parseJson(payloadJson);
+    if (root === undefined) { return undefined; }
+    const rawAttachments: Object[] = getArray(root, 'attachments') ?? [];
+    if (rawAttachments.length > INPUT_RIGHT_PAYLOAD_MAX_ATTACHMENTS) { return undefined; }
+    const attachments: InputRightSubmitAttachment[] = [];
+    for (let i = 0; i < rawAttachments.length; i++) {
+      const item: Object | undefined = rawAttachments[i];
+      if (!isRecord(item)) { return undefined; }
+      const receiptId: string | undefined = getString(item, 'receiptId');
+      const name: string | undefined = getString(item, 'name');
+      const bytes: number | undefined = getNumber(item, 'bytes');
+      const mediaType: string | undefined = getString(item, 'mediaType');
+      if (receiptId === undefined || receiptId.trim().length === 0 || receiptId.length > 4096 ||
+        name === undefined || name.trim().length === 0 || name.length > 4096 ||
+        bytes === undefined || !Number.isFinite(bytes) || bytes < 0 ||
+        mediaType === undefined || mediaType.trim().length === 0 || mediaType.length > 256) {
+        return undefined;
+      }
+      attachments.push({ receiptId: receiptId, name: name, bytes: bytes, mediaType: mediaType });
+    }
+    const rawReferences: Object[] = getArray(root, 'references') ?? [];
+    if (rawReferences.length > INPUT_RIGHT_PAYLOAD_MAX_REFERENCES) { return undefined; }
+    const references: InputRightSubmitReference[] = [];
+    for (let i = 0; i < rawReferences.length; i++) {
+      const item: Object | undefined = rawReferences[i];
+      if (!isRecord(item)) { return undefined; }
+      const start: number | undefined = getNumber(item, 'start');
+      const end: number | undefined = getNumber(item, 'end');
+      const kind: string | undefined = getString(item, 'kind');
+      const label: string | undefined = getString(item, 'label');
+      if (start === undefined || end === undefined || !Number.isFinite(start) || !Number.isFinite(end) ||
+        !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start ||
+        kind === undefined || kind.trim().length === 0 ||
+        label === undefined || label.trim().length === 0 || label.length > 4096) {
+        return undefined;
+      }
+      references.push({ start: start, end: end, kind: kind, label: label });
+    }
+    return { attachments: attachments, references: references };
+  }
+
+  /** 合并暂存附件与载荷附件：按回执去重，暂存件在前。 */
+  private mergeRightSubmitFiles(staged: DesktopDraftAttachment[],
+    extra: InputRightSubmitAttachment[]): DesktopDraftAttachment[] {
+    const out: DesktopDraftAttachment[] = staged.map((file: DesktopDraftAttachment): DesktopDraftAttachment => ({
+      receiptId: file.receiptId, name: file.name, bytes: file.bytes, mediaType: file.mediaType
+    }));
+    const seen: Set<string> = new Set(staged.map((file: DesktopDraftAttachment): string => file.receiptId));
+    for (const item of extra) {
+      if (seen.has(item.receiptId)) { continue; }
+      seen.add(item.receiptId);
+      out.push({ receiptId: item.receiptId, name: item.name, bytes: item.bytes, mediaType: item.mediaType });
+    }
+    return out;
+  }
+
+  /** 合并暂存引用与载荷引用；载荷引用只做有限偏移校验，不回写暂存草稿偏移；同元组去重。 */
+  private mergeRightSubmitReferences(staged: DesktopDraftReference[],
+    extra: InputRightSubmitReference[]): DesktopDraftReference[] {
+    const out: DesktopDraftReference[] = staged.map((reference: DesktopDraftReference): DesktopDraftReference => ({
+      start: reference.start, end: reference.end, kind: reference.kind, label: reference.label
+    }));
+    const seen: Set<string> = new Set(staged.map((reference: DesktopDraftReference): string =>
+      `${reference.start}:${reference.end}:${reference.kind}:${reference.label}`));
+    for (const item of extra) {
+      if (item.start < 0 || item.end < item.start) { continue; }
+      const key: string = `${item.start}:${item.end}:${item.kind}:${item.label}`;
+      if (seen.has(key)) { continue; }
+      seen.add(key);
+      out.push({ start: item.start, end: item.end, kind: item.kind, label: item.label });
+    }
+    return out;
+  }
+
+  /** 提交外形校验：回执/名称非空；引用偏移落在草稿文本内。 */
+  private rightSubmitWellFormed(draft: DesktopComposerDraft, files: DesktopDraftAttachment[]): boolean {
+    for (const file of files) {
+      if (file.receiptId === undefined || file.name === undefined ||
+        file.receiptId.length === 0 || file.name.length === 0) { return false; }
+    }
+    for (const reference of draft.references) {
+      const start = Number.isFinite(reference.start) ? reference.start : -1;
+      const end = Number.isFinite(reference.end) ? reference.end : -1;
+      if (start < 0 || end < start || end > draft.text.length) { return false; }
+    }
     return true;
   }
 
@@ -15689,7 +15799,7 @@ struct DesktopWorkspace {
         this.mainPaneDraftWrite(session, value);
       },
       onSend: (alternateDelivery: boolean): void => this.sendMessage(alternateDelivery),
-      onInputRightSubmit: (text: string): boolean => this.sendComposerPayload(text),
+      onInputRightSubmit: (text: string, payloadJson?: string): boolean => this.sendComposerPayload(text, payloadJson),
       onQueueAction: (session: string, id: string, action: QueueActionBody): Promise<string> =>
         this.data?.conversation.updateQueue(session, id, action) ??
           Promise.resolve(this.localized($r('app.string.desktop_dock_chat_unavailable'))),

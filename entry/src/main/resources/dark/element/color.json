@@ -368,6 +368,10 @@
     {
       "name": "desktop_rename_input_dimmed",
       "value": "#43454A"
+    },
+    {
+      "name": "floating_transparent",
+      "value": "#00000000"
     }
   ]
 }

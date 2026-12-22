@@ -524,11 +524,11 @@ export function selfTest(data) {
         '{ "name": "desktop_surface_layer2", "value": "#000000" }', 'dark layer2') }),
     },
     {
-      name: 'TOKEN 亮色 desktop_hairline_l4 缺失',
+      name: 'TOKEN 亮色 desktop_hairline_l4 值漂移',
       expect: /\[TOKEN\]/,
       mutate: (d) => ({ baseColor: replaceOnce(d.baseColor,
-        '{ "name": "desktop_hairline_l4", "value": "#29000000" }',
-        '{ "name": "desktop_hairline_l4x", "value": "#29000000" }', 'base l4') }),
+        '"name": "desktop_hairline_l4",\n      "value": "#29000000"',
+        '"name": "desktop_hairline_l4",\n      "value": "#1A191C20"', 'base l4') }),
     },
   ];
 

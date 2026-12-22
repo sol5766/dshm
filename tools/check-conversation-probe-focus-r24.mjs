@@ -150,7 +150,7 @@ export function judge(t) {
     }
     const triggerProbe = slice(pane,
       "      if (this.palette === 'reference' && this.referenceToken !== undefined",
-      ['\n      if (!this.showTrajectory && this.snapshot?.historyRepair !== undefined) {']);
+      ['\n      if (this.palette === \'commands\'']);
     need(triggerProbe !== undefined, '✗ pane：找不到 input-trigger-menu 0×0 探针挂载');
     if (triggerProbe !== undefined) {
       need(triggerProbe.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER'),

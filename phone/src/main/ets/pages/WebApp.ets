@@ -4050,30 +4050,9 @@ const BACK_SHIM_JS: string = `(function () {
   var backBusy = false;
   /*
    * 侧栏左右滑只保留 SIDEBAR_SHIM_JS 里的 __DSHM_FLICK__ 一路（与 entry 完全同源；
-   * 单指快滑、有编辑区/浮层判据）。原先这里另有一份原生侧滑桥 + ArkTS onTouch
-   * 第二套，快速滑动会两路各触发一次；2026-12-17 已删除，避免双触发。
-   * 手机 web 区侧栏手势（2026-12-20 收敛）：只保留从左向右滑呼出左侧边栏；
-   * 右滑不再打开右侧栏（右侧栏由顶部按钮打开），并放行表格/代码块/横向滚动内容。
+   * 单指快滑、有编辑区/浮层判据）。原先另有一份原生侧滑桥 + ArkTS onTouch 第二套，
+   * 快速滑动会两路各触发一次；已删除，避免双触发。右侧栏由顶部按钮打开。
    */
-  globalThis.__DSHM_SWIPE__ = function (dir) {
-    var guard = globalThis.__DSHM_HORIZONTAL_GUARD__;
-    if (guard !== undefined && guard !== null && typeof guard.blocked === 'function' && guard.blocked()) {
-      return 'content-skip';
-    }
-    if (topOverlay() !== null) { return 'overlay-skip'; }
-    /* 只保留左侧栏手势；右侧栏由顶部按钮打开，避免拖动宽表格时误触右栏。 */
-    if (dir < 0) {
-      var sb = globalThis.__DSHM_SIDEBAR__;
-      if (sb !== undefined && sb !== null && typeof sb.state === 'function' && sb.state() === 'expanded') { return 'left-open'; }
-      if (sb !== undefined && sb !== null && typeof sb.toggle === 'function') {
-        sb.toggle();
-        log('swipe: open left');
-        return 'left';
-      }
-      return 'left-none';
-    }
-    return 'noop';
-  };
   globalThis.__DSHM_BACK__ = {
     consume: consume,
     /* 验收读数：这一拍"返回"会消费掉什么（只读，不产生副作用）。 */
@@ -5255,60 +5234,11 @@ struct WebApp {
   private webThemeReported: boolean = false;
 
   private controller: webview.WebviewController = new webview.WebviewController();
-  /*
-   * 手机 web 区左右滑（2026-12-09）：左滑开左侧栏、右滑开右侧栏。
-   * 仅在 Web 组件 onTouch 里跟踪；阈值 72vp 且横向占优 1.6 倍才触发，
-   * 避免与页面内横向滚动/长按选择抢手势。动作交给 web 垫片 __DSHM_SWIPE__。
-   */
-  private swipeStartX: number = 0;
-  private swipeStartY: number = 0;
-  private swipeFired: boolean = false;
-  /** Web 垫片同步回传：当前触点落在表格/横向滚动容器/输入控件内，不抢侧栏手势 */
-  private horizontalGestureBlocked: boolean = false;
-
   /**
-   * 手机 web 区侧栏手势：只保留「从左向右滑呼出左侧栏」，移除右滑开右栏；
-   * 表格 / 代码块 / 横向滚动容器内拖动时由 Web 垫片桥同步设置 blocked，直接放行给内容滚动。
+   * Web 垫片同步回传：当前触点落在表格/横向滚动容器/输入控件内，不抢侧栏手势。
+   * 侧栏快滑只保留 SIDEBAR_SHIM_JS 内的 __DSHM_FLICK__ 一路；原生不再另设手势桥。
    */
-  private handleWebSwipeTouch(event: TouchEvent): void {
-    if (event.touches.length === 0) {
-      return;
-    }
-    const touch: TouchObject = event.touches[0];
-    if (event.type === TouchType.Down) {
-      this.swipeStartX = touch.x;
-      this.swipeStartY = touch.y;
-      this.swipeFired = false;
-      return;
-    }
-    if (event.type === TouchType.Move && !this.swipeFired) {
-      if (this.horizontalGestureBlocked) {
-        return;
-      }
-      const dx: number = touch.x - this.swipeStartX;
-      const dy: number = touch.y - this.swipeStartY;
-      const adx: number = Math.abs(dx);
-      const ady: number = Math.abs(dy);
-      if (dx > 0 && adx >= 72 && adx > ady * 1.6) {
-        this.swipeFired = true;
-        this.runSwipeShim(-1);
-      }
-    }
-  }
-
-  private runSwipeShim(dir: number): void {
-    try {
-      const script: string = '(function(){var s=globalThis.__DSHM_SWIPE__;return s?String(s(' + dir + ')):\'no-shim\';})();';
-      this.controller.runJavaScript(script, (err: BusinessError, result: string) => {
-        try {
-          hilog.info(DOMAIN, TAG, 'web swipe dir=%{public}d -> %{public}s', dir,
-            err !== undefined && err !== null ? err.message : String(result));
-        } catch (e) { /* 日志失败不影响手势 */ }
-      });
-    } catch (e) {
-      // controller 未挂载（BOOTING/ERROR 期）：与既有 runJavaScript 同一纪律，忽略
-    }
-  }
+  private horizontalGestureBlocked: boolean = false;
   /** `.onConsole` 实际被触发的次数（与落盘行数分开记，用于区分"回调没来"和"落盘失败"） */
   private consoleCbCount: number = 0;
   /** 目录选择桥：见类头注释。构造即建（无副作用），getter 惰性取宿主上下文 */
@@ -5803,7 +5733,7 @@ struct WebApp {
         message: '请前往：设置 → 华为账号 → 云空间 → 云同步 → 打开 DSHM 开关。',
         systemMaterial: dialogMaterial(),
         confirm: {
-          value: '知道了',
+          value: $r('app.string.phone_common_ok'),
           action: (): void => {
           }
         }
@@ -6183,7 +6113,7 @@ struct WebApp {
                 .layoutWeight(1)
               Text(this.uiStyle === 'harmony' ? '✓ 当前' : '切换')
                 .fontSize(Fs.CAPTION)
-                .fontColor(this.uiStyle === 'harmony' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+                .fontColor(this.uiStyle === 'harmony' ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
             }
             .width('100%')
             Text('ArkUI 原生界面，适合手机高频使用')
@@ -6194,8 +6124,8 @@ struct WebApp {
           .width('100%')
           .padding(12)
           .borderRadius(12)
-          .backgroundColor($r('sys.color.background_secondary'))
-          .border({ width: 1, color: this.uiStyle === 'harmony' ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
+          .backgroundColor(SemanticColor.BG_SECONDARY)
+          .border({ width: 1, color: this.uiStyle === 'harmony' ? $r('app.color.desktop_state_business_primary') : SemanticColor.DIVIDER })
           .onClick(() => { this.applyUiStyle('harmony'); })
 
           Column({ space: 4 }) {
@@ -6207,7 +6137,7 @@ struct WebApp {
                 .layoutWeight(1)
               Text(this.uiStyle === 'dsh' ? '✓ 当前' : '切换')
                 .fontSize(Fs.CAPTION)
-                .fontColor(this.uiStyle === 'dsh' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+                .fontColor(this.uiStyle === 'dsh' ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
             }
             .width('100%')
             Text('保留完整官方 Web UI，适合熟悉桌面端的操作')
@@ -6218,8 +6148,8 @@ struct WebApp {
           .width('100%')
           .padding(12)
           .borderRadius(12)
-          .backgroundColor($r('sys.color.background_secondary'))
-          .border({ width: 1, color: this.uiStyle === 'dsh' ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
+          .backgroundColor(SemanticColor.BG_SECONDARY)
+          .border({ width: 1, color: this.uiStyle === 'dsh' ? $r('app.color.desktop_state_business_primary') : SemanticColor.DIVIDER })
           .onClick(() => { this.applyUiStyle('dsh'); })
         }
         .width('100%')
@@ -6412,7 +6342,7 @@ struct WebApp {
     const authority: string = rest.split('/')[0];
     const hostPort: string = authority.split('@').pop() ?? authority;
     let host: string = hostPort;
-    if (host.startsWith('[')) {
+    if (host.charAt(0) === '[') {
       /* IPv6 字面量：[::1]:3120 → [::1] */
       const close: number = host.indexOf(']');
       host = close > 0 ? host.substring(0, close + 1) : host;
@@ -8650,10 +8580,10 @@ struct WebApp {
   }
 
   private onBackTickRequest(): void {
+    if (this.consumeNativeOverlayBack()) { return; }
     if (this.uiStyle === 'harmony') {
       return;
     }
-    if (this.consumeNativeOverlayBack()) { return; }
     /* 第 14 轮 F10：BOOTING/LOADING/ERROR 期 Web 尚未就绪（__DSHM_BACK__ 缺席），返回=最小化而非被吃掉。 */
     if (this.phase !== undefined && String(this.phase) !== 'READY') {
       if (this.handheld) { this.minimizeToBackground(); }

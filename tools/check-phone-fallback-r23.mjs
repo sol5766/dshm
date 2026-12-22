@@ -248,7 +248,7 @@ function judge(data) {
     && bootRegion.includes(".accessibilityLevel(this.workspaceBrowserOpen ? 'no-hide-descendants' : 'auto')"),
     '启动页未在弹层打开时隔离');
 
-  const errorAt = web.indexOf('if (this.phase === WebPhase.ERROR)');
+  const errorAt = web.indexOf('this.phase === WebPhase.ERROR');
   const errorEnd = errorAt >= 0 ? web.indexOf('if (this.workspaceBrowserOpen)', errorAt) : -1;
   const errorRegion = errorAt >= 0 && errorEnd > errorAt ? web.slice(errorAt, errorEnd) : '';
   need('FALLBACK-MODAL', errorRegion.length > 0, '未能切取 ERROR 覆盖层');

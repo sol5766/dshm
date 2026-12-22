@@ -363,6 +363,14 @@
     {
       "name": "shortcut_new_session",
       "value": "Новый сеанс"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Недавний сеанс"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "Статус задачи"
     }
   ]
 }

@@ -1085,6 +1085,13 @@ export struct CloudSyncSettings {
                   showDivider: false
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
+                    /* AR-14：开关自身可读名（标题在相邻 SettingLine，不合并则开关匿名） */
+                    .accessibilityText(this.syncA11yPlugins)
+                    .id('cloudSyncPluginToggle')
+                    .focusable(true)
+                    .onFocus((): void => {
+                      this.cloudSyncFocusKey = 'cloudSyncPluginToggle';
+                    })
                     .onChange((on: boolean): void => {
                       this.pluginSyncOn = on;
                       if (on && this.engineState.pluginCount === 0) {
