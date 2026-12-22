@@ -253,3 +253,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 - **补丁增强**：`patchSidebarRightLazyAdopt` 在成功 `placeTab` 后返回 `true`、失败返回 `false`；重打/重启 Host 后抓取实际核心 bundle 确认含 `fallbackStore` 与 `return true}return false}`。
 - **真机结果（外部隔离 Host + QA 窗口 221）**：输入目标 `session-c3ab4eec-017b-4533-ad14-e89ede1a9c26` 点“③ 右坞切会话”，hilog 记录 `openGlobalPresent:true, openResult:true, openTabInResult:true, firstSuccessKind:"guide", triedKinds` 全 true、`mountedSession=session-c3ab…`（证据 `dist/acceptance/20261222-r208-s4s5/r216-hilog.txt`）。但截图 `r216-after-dock.png` 主栏标题/消息仍为 A `session-7c0786…`，且诊断字段 `adoptedKeys` 在循环前取样仅含 A、`rightKeys:[]`，说明 openTabIn API 层面已成功返回但可视会话切换/右坞页签呈现仍未完成；跨右坞 replay/delayed/submit 正反例未验证，S4 仍不判通过。S5 右坞提交清场、P1.2/P2/P3 与全量 56 门本轮未推进。
+
+### R215 补记（S4 真实 UI 路径“在右侧打开”真机正例）
+
+- **方法**：QA 最大化后侧栏展开 workspace，主栏为会话 A `session-7c0786…`；长按另一会话行 B `session-c3ab4eec…` 弹出上下文菜单（`r217-ctx2.json`），点击「在右侧打开」（首次点击未生效，确认主栏 sessionId 与目标会话关系后重试成功）。
+- **真机结果**：右坞打开，布局出现 `desktopOpenOriginalSessionPanel "原版会话面板"` 与工作目录 `D:\Temp\dshm-r206-host\dsh\home`，主栏仍保持 A 的「R211 mock smoke from RPC」消息，形成主栏 A + 右坞 B 面板同屏（`r217-after-open-right.json`、`r217-after-open-right.png`）。说明真实 UI 会话菜单路径可在混合壳打开目标会话右坞面板。
+- **未完成**：右坞 B 的跨右坞 replay/delayed/submit 正反例未执行；S5 右坞提交成功后的草稿/附件/actions 重建清场、P1.2/P2/P3 与全量 56 门本轮未推进，§三仍不勾。
