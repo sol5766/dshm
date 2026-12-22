@@ -119,12 +119,6 @@ const TAB_ME: string = 'me';
 /** @Builder 参数不使用空串（ArkUI 对空串实参的行为不可靠）；选择本地时用该哨兵再归一为 '' */
 const LOCAL_HOST_ID: string = '__local__';
 /** 会话/归档切换段的选中滑块材质；未选中项返回 undefined 不挂材质。 */
-function sessionSegmentMaterial(active: boolean, dark: boolean): uiMaterial.ImmersiveMaterial | undefined {
-  if (!active) {
-    return undefined;
-  }
-  return tintedMaterial('thick', true, dark ? '#80000000' : '#CCFFFFFF', true);
-}
 
 /** 对话列表展示条目：把同一轮里被 Host 分成多段的助手输出收拢成一张卡 */
 interface ConversationEntry {
@@ -225,7 +219,6 @@ export struct MobileShell {
   @Prop @Watch('onLaunchUrlChanged') launchUrl: string = '';
   @Prop hostBootError: string = '';
   /** 应用外观是否深色（仅作占位，视觉主要用系统语义色） */
-  @Prop themeDark: boolean = false;
   /** 底部系统避让高度（vp）；WebApp 已持有该读数，原生壳沿用同一安全区 */
   @Prop bottomInset: number = 0;
   /** 切换到另一套界面风格（由 WebApp 落盘并切换可见性） */
@@ -1334,6 +1327,26 @@ export struct MobileShell {
     this.scrollConversationToBottom();
   }
 
+  /** 材质对象按明暗/档位/颜色缓存，避免每次 build 重新构造 ImmersiveMaterial。 */
+  private materialCache: Map<string, uiMaterial.ImmersiveMaterial | undefined> = new Map();
+  private materialFor(weight: string, interactive: boolean, color: string,
+    applyShadow: boolean): uiMaterial.ImmersiveMaterial | undefined {
+    const key: string = `${this.nativeDark ? 'd' : 'l'}|${weight}|${interactive ? '1' : '0'}|${color}|${applyShadow ? '1' : '0'}`;
+    if (this.materialCache.has(key)) {
+      return this.materialCache.get(key);
+    }
+    const created: uiMaterial.ImmersiveMaterial | undefined = tintedMaterial(weight, interactive, color, applyShadow);
+    this.materialCache.set(key, created);
+    return created;
+  }
+
+  private segmentMaterial(active: boolean): uiMaterial.ImmersiveMaterial | undefined {
+    if (!active) {
+      return undefined;
+    }
+    return this.materialFor('thick', true, this.nativeDark ? '#80000000' : '#CCFFFFFF', true);
+  }
+
   /** 打开会话与收到新消息时滚动到最新一条（历史记录从旧到新，打开即见当前进度）。 */
   private scrollConversationToBottom(): void {
     if (this.detailScrollTimer >= 0) {
@@ -2053,28 +2066,6 @@ export struct MobileShell {
     }
   }
 
-  private openSettingsSheet(tab: string = 'models'): void {
-    this.settingsTab = tab;
-    this.credentialEditing = '';
-    this.credentialDraft = '';
-    this.credentialNote = '';
-    this.settingsNote = '';
-    this.settingEditKey = '';
-    this.settingEditDraft = '';
-    this.presetFromId = '';
-    this.presetViewId = '';
-    this.presetViewText = '';
-    this.diagnosticsNote = '';
-    this.notice = '';
-    this.hub.refreshSettings().catch((_err: Object) => {});
-    this.hub.refreshCredentials().catch((_err: Object) => {});
-    this.hub.refreshSkills().catch((_err: Object) => {});
-    this.hub.refreshAgentPresets().catch((_err: Object) => {});
-    this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
-    this.hub.loadStaticFacts().catch((_err: Object) => {});
-    this.showSheet('settings');
-  }
-
   private async saveCredential(): Promise<void> {
     if (this.credentialBusy || this.credentialEditing.length === 0) {
       return;
@@ -2431,16 +2422,6 @@ export struct MobileShell {
       return target === 'default' ? '未设置' : '未报告';
     }
     return permissionLabelOf(value, this.permissionOptionsFor(target));
-  }
-
-  private permissionDescriptionFor(value: string, target: string): string {
-    const list: PermissionOption[] = this.permissionOptionsFor(target);
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].value === value) {
-        return list[i].description;
-      }
-    }
-    return '';
   }
 
   private permissionConfirmTitle(): string {
@@ -3096,62 +3077,6 @@ export struct MobileShell {
     .width('100%')
   }
 
-  @Builder
-  TopBar() {
-    Column() {
-      Row({ space: 10 }) {
-        Column({ space: 2 }) {
-          Row({ space: 5 }) {
-            Circle({ width: 6, height: 6 })
-              .fill(Light.ACCENT)
-            Text('DSHM · 鸿蒙原生')
-              .fontSize(11)
-              .fontWeight(600)
-              .fontColor(Light.ACCENT)
-          }
-          .alignItems(VerticalAlign.Center)
-          Text(this.tab === TAB_HOME ? this.greeting() : this.tabTitle())
-            .fontSize(27)
-            .fontWeight(700)
-            .lineHeight(34)
-            .fontColor(Light.TEXT)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-
-        Row({ space: 6 }) {
-          Circle({ width: 8, height: 8 })
-            .fill(this.phaseColor())
-          Text(this.activeHostLabel())
-            .fontSize(13)
-            .fontWeight(500)
-            .fontColor(Light.TEXT)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 104 })
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(12)
-            .fontColor([Light.TEXT_TERTIARY])
-            .rotate({ angle: 90 })
-        }
-        .height(38)
-        .padding({ left: 12, right: 10 })
-        .borderRadius(19)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 1, color: Light.BORDER })
-        .shadow({ radius: 12, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 3 })
-        .onClick(() => {
-          this.openHostPicker();
-        })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-    }
-    .width('100%')
-    .padding({ left: 20, right: 20, top: 8, bottom: 8 })
-    .backgroundColor(Light.BG)
-  }
-
   private tabTitle(): string {
     if (this.tab === TAB_SESSIONS) {
       return '会话';
@@ -3176,19 +3101,6 @@ export struct MobileShell {
       return 3;
     }
     return 0;
-  }
-
-  private currentScroller(): Scroller {
-    if (this.tab === TAB_SESSIONS) {
-      return this.sessionsScroller;
-    }
-    if (this.tab === TAB_TASKS) {
-      return this.tasksScroller;
-    }
-    if (this.tab === TAB_ME) {
-      return this.meScroller;
-    }
-    return this.homeScroller;
   }
 
   private tabFromIndex(index: number): string {
@@ -3218,73 +3130,6 @@ export struct MobileShell {
   }
 
   @Builder
-  HdsTitleBar() {
-    Row({ space: 10 }) {
-      Column({ space: 1 }) {
-        Row({ space: 5 }) {
-          Circle({ width: 6, height: 6 })
-            .fill(Light.ACCENT)
-          Text('DSHM · 鸿蒙原生')
-            .fontSize(10)
-            .fontWeight(600)
-            .fontColor(Light.ACCENT)
-        }
-        .alignItems(VerticalAlign.Center)
-        Text(this.tab === TAB_HOME ? this.greeting() : this.tabTitle())
-          .fontSize(22)
-          .fontWeight(700)
-          .lineHeight(28)
-          .fontColor(Light.TEXT)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Row({ space: 6 }) {
-        Circle({ width: 8, height: 8 })
-          .fill(this.phaseColor())
-        Text(this.activeHostLabel())
-          .fontSize(13)
-          .fontWeight(500)
-          .fontColor(Light.TEXT)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 104 })
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(12)
-          .fontColor([Light.TEXT_TERTIARY])
-          .rotate({ angle: 90 })
-      }
-      .height(36)
-      .padding({ left: 12, right: 10 })
-      .borderRadius(18)
-      .backgroundColor(Light.CARD_STRONG)
-      .border({ width: 1, color: Light.BORDER })
-      .onClick(() => {
-        this.openHostPicker();
-      })
-    }
-    .width('100%')
-    .height(54)
-    .padding({ left: 18, right: 18 })
-    .alignItems(VerticalAlign.Center)
-  }
-
-  @Builder
-  TabBarItem(tab: string, symbol: Resource, label: string) {
-    Column({ space: 2 }) {
-      SymbolGlyph(symbol)
-        .fontSize(21)
-        .fontColor([this.tab === tab && !this.detailOpen ? Light.ACCENT : Light.TEXT_TERTIARY])
-      Text(label)
-        .fontSize(10)
-        .fontWeight(this.tab === tab && !this.detailOpen ? 600 : 400)
-        .fontColor(this.tab === tab && !this.detailOpen ? Light.ACCENT : Light.TEXT_TERTIARY)
-    }
-    .width(62)
-    .height(46)
-    .justifyContent(FlexAlign.Center)
-  }
-
-  @Builder
   NavItem(tab: string, symbol: Resource, label: string) {
     Column() {
       Column({ space: 3 }) {
@@ -3307,22 +3152,6 @@ export struct MobileShell {
     }
     .layoutWeight(1)
     .padding({ left: 4, right: 4 })
-  }
-
-  @Builder
-  BottomNav() {
-    Row({ space: 4 }) {
-      this.NavItem(TAB_HOME, $r('sys.symbol.house_fill'), '首页')
-      this.NavItem(TAB_SESSIONS, $r('sys.symbol.message_fill'), '会话')
-      this.NavItem(TAB_TASKS, $r('sys.symbol.list_bullet_square_fill'), '任务')
-      this.NavItem(TAB_ME, $r('sys.symbol.person_fill'), '我的')
-    }
-    .width('100%')
-    .height(66 + this.bottomInset)
-    .padding({ left: 12, right: 12, top: 4, bottom: this.bottomInset + 4 })
-    .alignItems(VerticalAlign.Top)
-    .backgroundColor(Light.SURFACE)
-    .border({ width: { top: 1 }, color: Light.BORDER })
   }
 
   private homeModelLabel(): string {
@@ -3528,7 +3357,7 @@ export struct MobileShell {
       Row()
         .width('100%')
         .height(72)
-        .systemMaterial(tintedMaterial('thin', false,
+        .systemMaterial(this.materialFor('thin', false,
           this.nativeDark ? '#66000000' : '#80FFFFFF', false))
         .hitTestBehavior(HitTestMode.None)
     } else {
@@ -3710,7 +3539,7 @@ export struct MobileShell {
       .backgroundColor(Light.CARD)
       .border({ width: 1, color: Light.CARD_BORDER })
       .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
-      .systemMaterial(tintedMaterial('thick', true,
+      .systemMaterial(this.materialFor('thick', true,
         this.nativeDark ? '#80000000' : '#99FFFFFF', true))
 
         // 输入框下方工具栏（本机 / 工作空间 / 权限）
@@ -3832,7 +3661,7 @@ export struct MobileShell {
         .placeholderColor(Light.TEXT_TERTIARY)
         .fontColor(Light.TEXT)
         .layoutWeight(1)
-        .systemMaterial(tintedMaterial('thick', true,
+        .systemMaterial(this.materialFor('thick', true,
           this.nativeDark ? '#80000000' : '#99FFFFFF', true))
         .onChange((value: string) => {
           this.sessionQuery = value;
@@ -3847,7 +3676,7 @@ export struct MobileShell {
       .height(44)
       .backgroundColor(Light.ACCENT)
       .accessibilityText('新建会话')
-      .systemMaterial(tintedMaterial('thick', true,
+      .systemMaterial(this.materialFor('thick', true,
         this.nativeDark ? '#996AA6FF' : '#990A59F7', true))
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
@@ -3871,7 +3700,7 @@ export struct MobileShell {
           .height(34)
           .borderRadius(12)
           .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
-          .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
+          .systemMaterial(this.segmentMaterial(!this.showArchived))
           .onClick(() => { this.showArchived = false; })
         Text(`归档 ${this.snap.archivedSessionIds.length}`)
           .fontSize(13)
@@ -3882,7 +3711,7 @@ export struct MobileShell {
           .height(34)
           .borderRadius(12)
           .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
-          .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
+          .systemMaterial(this.segmentMaterial(this.showArchived))
           .onClick(() => { this.showArchived = true; })
       }
       .width('100%')
@@ -3890,7 +3719,7 @@ export struct MobileShell {
       .padding(4)
       .borderRadius(16)
       .backgroundColor(Light.TRACK_BG)
-      .systemMaterial(tintedMaterial('thin', true,
+      .systemMaterial(this.materialFor('thin', true,
         this.nativeDark ? '#66000000' : '#80FFFFFF', false))
     }
     .width('100%')
@@ -4675,7 +4504,7 @@ export struct MobileShell {
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 10 })
       .backgroundColor(Color.Transparent)
-      .systemMaterial(tintedMaterial('thin', false,
+      .systemMaterial(this.materialFor('thin', false,
         this.nativeDark ? '#66000000' : '#80FFFFFF', false))
       .alignItems(VerticalAlign.Center)
 
@@ -4933,7 +4762,7 @@ this.ComposerChip('camera', '拍照', false)
         .backgroundColor(Light.CARD_STRONG)
         .border({ width: 1, color: Light.CARD_BORDER })
         .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-        .systemMaterial(tintedMaterial('thick', true,
+        .systemMaterial(this.materialFor('thick', true,
           this.nativeDark ? '#80000000' : '#99FFFFFF', true))
       }
       .width('100%')
@@ -9191,7 +9020,8 @@ this.ComposerChip('camera', '拍照', false)
           dragBar: false,
           showClose: false,
           // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
-          systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
+          systemMaterial: this.materialFor('thick', false,
+            this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
           onDisappear: () => { this.hostPickerOpen = false; }
         })
 
@@ -9206,7 +9036,8 @@ this.ComposerChip('camera', '拍照', false)
           dragBar: false,
           showClose: false,
           // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
-          systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
+          systemMaterial: this.materialFor('thick', false,
+            this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
           onDisappear: () => { this.closeSheet(); }
         })
     }

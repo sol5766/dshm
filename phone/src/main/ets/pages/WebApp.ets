@@ -9290,7 +9290,6 @@ struct WebApp {
           active: this.uiStyle === 'harmony',
           launchUrl: this.launchUrl,
           hostBootError: this.hostBootError,
-          themeDark: this.themeMode === 'dark',
           bottomInset: this.bottomInsetVp,
           onSwitchStyle: (style: string): void => { this.applyUiStyle(style); },
           onNeedLightChrome: (): void => { this.applyNativeLightChrome(); },
