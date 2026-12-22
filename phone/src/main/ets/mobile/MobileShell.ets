@@ -119,6 +119,12 @@ const TAB_ME: string = 'me';
 /** @Builder 参数不使用空串（ArkUI 对空串实参的行为不可靠）；选择本地时用该哨兵再归一为 '' */
 const LOCAL_HOST_ID: string = '__local__';
 /** 会话/归档切换段的选中滑块材质；未选中项返回 undefined 不挂材质。 */
+function sessionSegmentMaterial(active: boolean, dark: boolean): uiMaterial.ImmersiveMaterial | undefined {
+  if (!active) {
+    return undefined;
+  }
+  return tintedMaterial('thick', true, dark ? '#80000000' : '#CCFFFFFF', true);
+}
 
 /** 对话列表展示条目：把同一轮里被 Host 分成多段的助手输出收拢成一张卡 */
 interface ConversationEntry {
@@ -1326,26 +1332,6 @@ export struct MobileShell {
     this.detailAtBottom = true;
     this.detailHasNew = false;
     this.scrollConversationToBottom();
-  }
-
-  /** 材质对象按明暗/档位/颜色缓存，避免每次 build 重新构造 ImmersiveMaterial。 */
-  private materialCache: Map<string, uiMaterial.ImmersiveMaterial | undefined> = new Map();
-  private materialFor(weight: string, interactive: boolean, color: string,
-    applyShadow: boolean): uiMaterial.ImmersiveMaterial | undefined {
-    const key: string = `${this.nativeDark ? 'd' : 'l'}|${weight}|${interactive ? '1' : '0'}|${color}|${applyShadow ? '1' : '0'}`;
-    if (this.materialCache.has(key)) {
-      return this.materialCache.get(key);
-    }
-    const created: uiMaterial.ImmersiveMaterial | undefined = tintedMaterial(weight, interactive, color, applyShadow);
-    this.materialCache.set(key, created);
-    return created;
-  }
-
-  private segmentMaterial(active: boolean): uiMaterial.ImmersiveMaterial | undefined {
-    if (!active) {
-      return undefined;
-    }
-    return this.materialFor('thick', true, this.nativeDark ? '#80000000' : '#CCFFFFFF', true);
   }
 
   /** 打开会话与收到新消息时滚动到最新一条（历史记录从旧到新，打开即见当前进度）。 */
@@ -3367,7 +3353,7 @@ export struct MobileShell {
       Row()
         .width('100%')
         .height(72)
-        .systemMaterial(this.materialFor('thin', false,
+        .systemMaterial(tintedMaterial('thin', false,
           this.nativeDark ? '#66000000' : '#80FFFFFF', false))
         .hitTestBehavior(HitTestMode.None)
     } else {
@@ -3549,7 +3535,7 @@ export struct MobileShell {
       .backgroundColor(Light.CARD)
       .border({ width: 1, color: Light.CARD_BORDER })
       .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
-      .systemMaterial(this.materialFor('thick', true,
+      .systemMaterial(tintedMaterial('thick', true,
         this.nativeDark ? '#80000000' : '#99FFFFFF', true))
 
         // 输入框下方工具栏（本机 / 工作空间 / 权限）
@@ -3671,7 +3657,7 @@ export struct MobileShell {
         .placeholderColor(Light.TEXT_TERTIARY)
         .fontColor(Light.TEXT)
         .layoutWeight(1)
-        .systemMaterial(this.materialFor('thick', true,
+        .systemMaterial(tintedMaterial('thick', true,
           this.nativeDark ? '#80000000' : '#99FFFFFF', true))
         .onChange((value: string) => {
           this.sessionQuery = value;
@@ -3686,7 +3672,7 @@ export struct MobileShell {
       .height(44)
       .backgroundColor(Light.ACCENT)
       .accessibilityText('新建会话')
-      .systemMaterial(this.materialFor('thick', true,
+      .systemMaterial(tintedMaterial('thick', true,
         this.nativeDark ? '#996AA6FF' : '#990A59F7', true))
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
@@ -3710,7 +3696,7 @@ export struct MobileShell {
           .height(34)
           .borderRadius(12)
           .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
-          .systemMaterial(this.segmentMaterial(!this.showArchived))
+          .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
           .onClick(() => { this.showArchived = false; })
         Text(`归档 ${this.snap.archivedSessionIds.length}`)
           .fontSize(13)
@@ -3721,7 +3707,7 @@ export struct MobileShell {
           .height(34)
           .borderRadius(12)
           .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
-          .systemMaterial(this.segmentMaterial(this.showArchived))
+          .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
           .onClick(() => { this.showArchived = true; })
       }
       .width('100%')
@@ -3729,7 +3715,7 @@ export struct MobileShell {
       .padding(4)
       .borderRadius(16)
       .backgroundColor(Light.TRACK_BG)
-      .systemMaterial(this.materialFor('thin', true,
+      .systemMaterial(tintedMaterial('thin', true,
         this.nativeDark ? '#66000000' : '#80FFFFFF', false))
     }
     .width('100%')
@@ -4514,7 +4500,7 @@ export struct MobileShell {
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 10 })
       .backgroundColor(Color.Transparent)
-      .systemMaterial(this.materialFor('thin', false,
+      .systemMaterial(tintedMaterial('thin', false,
         this.nativeDark ? '#66000000' : '#80FFFFFF', false))
       .alignItems(VerticalAlign.Center)
 
@@ -4772,7 +4758,7 @@ this.ComposerChip('camera', '拍照', false)
         .backgroundColor(Light.CARD_STRONG)
         .border({ width: 1, color: Light.CARD_BORDER })
         .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-        .systemMaterial(this.materialFor('thick', true,
+        .systemMaterial(tintedMaterial('thick', true,
           this.nativeDark ? '#80000000' : '#99FFFFFF', true))
       }
       .width('100%')
@@ -9030,8 +9016,7 @@ this.ComposerChip('camera', '拍照', false)
           dragBar: false,
           showClose: false,
           // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
-          systemMaterial: this.materialFor('thick', false,
-            this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
+          systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
           onDisappear: () => { this.hostPickerOpen = false; }
         })
 
@@ -9046,8 +9031,7 @@ this.ComposerChip('camera', '拍照', false)
           dragBar: false,
           showClose: false,
           // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
-          systemMaterial: this.materialFor('thick', false,
-            this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
+          systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
           onDisappear: () => { this.closeSheet(); }
         })
     }
