@@ -220,3 +220,4 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 冷启 `readyDelayMs=626ms`（persistent-log 增量就绪标记，`firstFrameMeasurement=marker-not-found`，首帧直接测量仍未闭环）；证据 `dist/acceptance/20261222-r207/perf-cold/perf-2026-12-22T09-50-42-156Z.json`。
 - 隔离 Host 干净 profile 同时启用 `dsh-context@0.95.1` + `@dr-co/dsh-assistants@0.9.15` 时 landing 稳态 CPU **7.7%**（≤8%），证据 `dist/acceptance/20261222-r207/perf-steady-multi/perf-2026-12-22T09-51-03-505Z.json`；滚动峰值/RSS/切会话/保活预算仍未重测。
 - 设备遗留探针导入目录 `plugin-imports/r203-dock-probe` 已 `rm -rf` 清理并复查不存在。报告 `dist/subagents/r207-p3-cleanup-report.md`。
+
