@@ -3602,39 +3602,6 @@ export struct MobileShell {
   }
 
   @Builder
-  HomeLogoScene() {
-    Column() {
-      Stack({ alignContent: Alignment.Center }) {
-        Column()
-          .width(150)
-          .height(150)
-          .borderRadius(75)
-          .radialGradient({
-            center: ['50%', '50%'],
-            radius: 75,
-            colors: [[Light.HERO_AURA_1, 0], ['#00000000', 1]]
-          })
-        Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.logo_dark'))
-            .width(42)
-            .height(42)
-            .objectFit(ImageFit.Contain)
-        }
-        .width(76)
-        .height(76)
-        .borderRadius(25)
-        .backgroundColor(Light.HERO_INNER)
-        .border({ width: 0.5, color: Light.TILE_BORDER })
-        .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
-      }
-      .width(150)
-      .height(96)
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
   HomeMetaChip(label: string, kind: string) {
     Row({ space: 4 }) {
       if (kind === 'host') {
@@ -3672,42 +3639,44 @@ export struct MobileShell {
   HomeTab() {
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.homeScroller) {
-      Column({ space: 16 }) {
-        // 轻量品牌头图：柔和光晕 + 品牌标，首页保持克制留白
-        this.HomeLogoScene()
-
-
-        Column({ space: 6 }) {
-          Text('DSHM')
-            .fontSize(11)
-            .fontWeight(600)
-            .letterSpacing(2.4)
-            .fontColor(Light.TEXT_TERTIARY)
-            .padding({ top: 4 })
+      Column({ space: 20 }) {
+        // 无品牌标识的简洁首页：用留白、细装饰线和清晰的输入卡构成主视觉
+        Column({ space: 10 }) {
+          Row()
+            .width(34)
+            .height(4)
+            .borderRadius(2)
+            .linearGradient({
+              angle: 90,
+              colors: [[Light.ACCENT, 0], [Light.RING_2, 1]]
+            })
+            .opacity(0.85)
           Text('今天，想完成什么？')
-            .fontSize(25)
+            .fontSize(27)
             .fontWeight(600)
-            .letterSpacing(0.2)
+            .letterSpacing(0.4)
             .fontColor(Light.TEXT)
           Text('对话、文件与任务，一个入口完成')
-            .fontSize(13)
-            .letterSpacing(0.2)
+            .fontSize(14)
+            .letterSpacing(0.3)
             .fontColor(Light.TEXT_SECONDARY)
         }
         .width('100%')
         .alignItems(HorizontalAlign.Center)
+        .padding({ top: 92, bottom: 4 })
 
         // 悬浮输入卡
-        Column({ space: 10 }) {
+        Column({ space: 12 }) {
           TextArea({ text: this.draft, placeholder: '描述你想完成的任务…' })
             .accessibilityText('任务输入框')
             .fontSize(16)
+            .lineHeight(24)
             .fontColor(Light.TEXT)
             .placeholderColor(Light.TEXT_TERTIARY)
             .backgroundColor(Color.Transparent)
             .borderRadius(0)
             .padding(0)
-            .height(80)
+            .height(88)
             .width('100%')
             .onChange((value: string) => {
               this.draft = value;
@@ -3731,7 +3700,7 @@ export struct MobileShell {
 
             Blank()
 
-            Row({ space: 4 }) {
+            Row({ space: 5 }) {
               WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 15, color: Light.ACCENT, strokeWidth: 1.2 })
               Text(this.homeModelLabel())
                 .fontSize(12)
@@ -3746,9 +3715,9 @@ export struct MobileShell {
                 .fontColor([Light.TEXT_TERTIARY])
                 .rotate({ angle: 90 })
             }
-            .height(34)
-            .padding({ left: 10, right: 9 })
-            .borderRadius(17)
+            .height(36)
+            .padding({ left: 11, right: 10 })
+            .borderRadius(18)
             .backgroundColor(Light.SURFACE_ALT)
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .alignItems(VerticalAlign.Center)
@@ -3761,10 +3730,10 @@ export struct MobileShell {
                 .fontSize(19)
                 .fontColor(['#FFFFFF'])
             }
-            .width(44)
-            .height(44)
+            .width(46)
+            .height(46)
             .backgroundColor(Light.ACCENT)
-            .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
+            .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 5 })
             .accessibilityText('发送消息')
             .enabled(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE)
             .opacity(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE ? 1 : 0.35)
@@ -3776,11 +3745,11 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
         }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 16, bottom: 14 })
-      .borderRadius(26)
+      .padding({ left: 18, right: 18, top: 18, bottom: 16 })
+      .borderRadius(28)
       .backgroundColor(Light.CARD)
       .border({ width: 0.5, color: Light.CARD_BORDER })
-      .shadow({ radius: 24, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 10 })
+      .shadow({ radius: 26, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 12 })
       .systemMaterial(tintedMaterial('thick', true,
         this.nativeDark ? '#80000000' : '#99FFFFFF', true))
 
@@ -3791,9 +3760,9 @@ export struct MobileShell {
           this.HomeMetaChip(this.homePermissionLabel(), 'permission')
         }
         .width('100%')
-        .height(42)
+        .height(44)
         .padding({ left: 14, right: 14 })
-        .borderRadius(21)
+        .borderRadius(22)
         .backgroundColor(Light.TOOLBAR_BG)
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
