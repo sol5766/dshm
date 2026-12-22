@@ -285,7 +285,8 @@ export struct MobileShell {
   @State private modelPickEffort: string = '';
   @State private attachBusy: boolean = false;
   @State private modelTarget: string = 'session';
-  @State private settingsTab: string = 'models';
+  /** 设置中心当前子页；空串表示分类首页。 */
+  @State private settingsTab: string = '';
   @State private credentialEditing: string = '';
   @State private credentialDraft: string = '';
   @State private credentialBusy: boolean = false;
@@ -2189,6 +2190,9 @@ export struct MobileShell {
   // ───────────────────────── 会话内 DSH 原生能力 ─────────────────────────
 
   private showSheet(name: string): void {
+    if (name === 'settings') {
+      this.settingsTab = '';
+    }
     this.sheet = name;
     this.featureSheetVisible = true;
   }
@@ -2201,6 +2205,7 @@ export struct MobileShell {
     }
     this.featureSheetVisible = false;
     this.sheet = '';
+    this.settingsTab = '';
     this.modelPickModel = '';
     this.modelPickProvider = '';
     this.modelPickName = '';
@@ -2251,7 +2256,7 @@ export struct MobileShell {
       return '工作区文件';
     }
     if (this.sheet === 'settings') {
-      return '设置中心';
+      return this.settingsTab.length > 0 ? this.settingsPageTitle() : '设置中心';
     }
     if (this.sheet === 'new') {
       return '新建会话';
@@ -2299,12 +2304,97 @@ export struct MobileShell {
       return '浏览当前会话工作区并预览文本文件';
     }
     if (this.sheet === 'settings') {
-      return '通用、权限、模型、凭据、插件、技能与预设';
+      return this.settingsTab.length > 0 ? this.settingsPageSubtitle()
+        : '按类别管理模型、权限、扩展与运行状态';
     }
     if (this.sheet === 'new') {
       return '选择工作区与模型后创建新会话';
     }
     return '';
+  }
+
+  private settingsPageTitle(): string {
+    if (this.settingsTab === 'general') {
+      return '通用设置';
+    }
+    if (this.settingsTab === 'permissions') {
+      return '权限与会话模式';
+    }
+    if (this.settingsTab === 'models') {
+      return '模型设置';
+    }
+    if (this.settingsTab === 'credentials') {
+      return '凭据';
+    }
+    if (this.settingsTab === 'plugins') {
+      return '插件';
+    }
+    if (this.settingsTab === 'skills') {
+      return '技能';
+    }
+    if (this.settingsTab === 'presets') {
+      return 'Agent 预设';
+    }
+    if (this.settingsTab === 'usage') {
+      return '用量统计';
+    }
+    return '诊断与日志';
+  }
+
+  private settingsPageSubtitle(): string {
+    if (this.settingsTab === 'general') {
+      return 'Host 提供的通用设置分组';
+    }
+    if (this.settingsTab === 'permissions') {
+      return '新会话默认权限与当前会话权限';
+    }
+    if (this.settingsTab === 'models') {
+      return '默认模型、自定义模型提供方与模型目录';
+    }
+    if (this.settingsTab === 'credentials') {
+      return '查看、修改或清除 Host 凭据引用';
+    }
+    if (this.settingsTab === 'plugins') {
+      return '查看已安装插件的启用状态与运行阶段';
+    }
+    if (this.settingsTab === 'skills') {
+      return '当前 Host 可用的技能清单';
+    }
+    if (this.settingsTab === 'presets') {
+      return '查看、复制或删除 Agent 预设';
+    }
+    if (this.settingsTab === 'usage') {
+      return '当前会话的轮次、步骤与 Token 用量';
+    }
+    return '连接状态、未识别事件与运行日志';
+  }
+
+  /** 浮层头部是否需要返回按钮（设置子页与添加模型返回模型设置）。 */
+  private sheetCanGoBack(): boolean {
+    if (this.sheet === 'addmodel') {
+      return true;
+    }
+    return this.sheet === 'settings' && this.settingsTab.length > 0;
+  }
+
+  private sheetGoBack(): void {
+    if (this.sheet === 'addmodel') {
+      this.sheet = 'modelsettings';
+      return;
+    }
+    if (this.sheet === 'settings' && this.settingsTab.length > 0) {
+      this.settingsTab = '';
+    }
+  }
+
+  private credentialSummary(): string {
+    let configured: number = 0;
+    for (let i = 0; i < this.snap.credentials.length; i++) {
+      if (this.snap.credentials[i].configured) {
+        configured++;
+      }
+    }
+    return `${configured} / ${this.snap.credentials.length} 已配置`;
   }
 
   private actionError(note: ActionNotice, okCodes: string[]): string {
@@ -5472,6 +5562,8 @@ this.ComposerChip('camera', '拍照', false)
       this.openDeviceControlSheet();
     } else if (action === 'harmony') {
       this.openHarmonySheet();
+    } else if (action === 'settings') {
+      this.showSheet('settings');
     }
   }
 
@@ -5492,6 +5584,10 @@ this.ComposerChip('camera', '拍照', false)
           WebUiIcon({ glyph: WebUiGlyph.PLUGIN, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
         } else if (iconKind === 'harmony') {
           WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+        } else if (iconKind === 'settings') {
+          SymbolGlyph($r('sys.symbol.list_bullet'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
         } else if (iconKind === 'pair') {
           SymbolGlyph($r('sys.symbol.plus_circle'))
             .fontSize(18)
@@ -5596,7 +5692,8 @@ this.ComposerChip('camera', '拍照', false)
         .border({ width: 1, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
 
-        // 原生能力入口（华为设置列表行风格）
+        // 原生能力入口（按类别分组，保持华为设置列表行风格）
+        this.SectionTitle('助手与模型', '')
         Column() {
           this.MeFeatureRow('model', '模型设置', '默认模型、自定义提供方与新增模型', 'models')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
@@ -5606,12 +5703,28 @@ this.ComposerChip('camera', '拍照', false)
               : `新会话默认：${this.homePermissionLabel()}`, 'session')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow('plugin', '插件', pluginSummary(this.visiblePlugins()), 'plugins')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
+        }
+        .width('100%')
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('连接与设备', '')
+        Column() {
           this.MeFeatureRow('pair', '新增主机', '扫码配对或生成本机配对码', 'pair')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow('device', '设备控制', '无线调试授权与本机操作', 'device')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 66, right: 16 })
           this.MeFeatureRow('harmony', '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
+        }
+        .width('100%')
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('更多', '')
+        Column() {
+          this.MeFeatureRow('settings', '设置中心', '通用、权限、凭据、技能、预设、用量与诊断', 'settings')
         }
         .width('100%')
         .borderRadius(20)
@@ -6375,15 +6488,68 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
-  SettingsTabChip(tab: string, label: string) {
-    Text(label)
-      .fontSize(13)
-      .fontWeight(this.settingsTab === tab ? 600 : 400)
-      .fontColor(this.settingsTab === tab ? Light.ACCENT : Light.TEXT_SECONDARY)
-      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-      .borderRadius(16)
-      .backgroundColor(this.settingsTab === tab ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-      .onClick(() => { this.settingsTab = tab; })
+  SettingsHubRow(iconKind: string, title: string, subtitle: string, page: string) {
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (iconKind === 'model') {
+          WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+        } else if (iconKind === 'plugin') {
+          WebUiIcon({ glyph: WebUiGlyph.PLUGIN, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+        } else if (iconKind === 'general') {
+          WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+        } else if (iconKind === 'permissions') {
+          WebUiIcon({ glyph: WebUiGlyph.SHIELD, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+        } else if (iconKind === 'presets') {
+          SymbolGlyph($r('sys.symbol.person_2'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        } else if (iconKind === 'skills') {
+          SymbolGlyph($r('sys.symbol.lightbulb'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        } else if (iconKind === 'credentials') {
+          SymbolGlyph($r('sys.symbol.key'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        } else if (iconKind === 'usage') {
+          SymbolGlyph($r('sys.symbol.doc_text'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        } else {
+          SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        }
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(12)
+      .backgroundColor(Light.ACCENT_SOFT)
+
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Light.TEXT)
+        Text(subtitle)
+          .fontSize(11)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([Light.TEXT_TERTIARY])
+    }
+    .width('100%')
+    .height(58)
+    .padding({ left: 14, right: 14 })
+    .alignItems(VerticalAlign.Center)
+    .accessibilityText(`${title}，${subtitle}`)
+    .onClick(() => { this.settingsTab = page; })
   }
 
   @Builder
@@ -7523,48 +7689,90 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
-  SettingsSheetContent() {
-    Column({ space: 8 }) {
-      Scroll() {
-        Row({ space: 8 }) {
-          this.SettingsTabChip('general', '通用')
-          this.SettingsTabChip('permissions', '权限')
-          this.SettingsTabChip('models', '模型')
-          this.SettingsTabChip('credentials', '凭据')
-          this.SettingsTabChip('plugins', '插件')
-          this.SettingsTabChip('skills', '技能')
-          this.SettingsTabChip('presets', '预设')
-          this.SettingsTabChip('usage', '用量')
-          this.SettingsTabChip('diagnostics', '诊断')
+  SettingsHubContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        this.SectionTitle('模型与对话', '')
+        Column() {
+          this.SettingsHubRow('models', '模型设置', `默认 ${this.modelLabel()}`, 'models')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
+          this.SettingsHubRow('presets', 'Agent 预设', `${this.snap.presets.length} 个预设`, 'presets')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
+          this.SettingsHubRow('permissions', '权限与会话模式', `新会话默认：${this.homePermissionLabel()}`, 'permissions')
         }
+        .width('100%')
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('扩展与凭据', '')
+        Column() {
+          this.SettingsHubRow('plugins', '插件', pluginSummary(this.visiblePlugins()), 'plugins')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
+          this.SettingsHubRow('skills', '技能', `${this.snap.skills.length} 个技能`, 'skills')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
+          this.SettingsHubRow('credentials', '凭据', this.credentialSummary(), 'credentials')
+        }
+        .width('100%')
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('系统与运行', '')
+        Column() {
+          this.SettingsHubRow('general', '通用设置', `${this.generalGroups().length} 个设置分组`, 'general')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
+          this.SettingsHubRow('usage', '用量统计', `${this.snap.statsTurns} 轮 · ${this.snap.statsSteps} 步`, 'usage')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
+          this.SettingsHubRow('diagnostics', '诊断与日志', `${this.phaseLabel()} · ${this.snap.trace.length} 条日志`, 'diagnostics')
+        }
+        .width('100%')
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        Text('设置变更会直接同步到当前 Host；返回后继续操作当前会话。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16 })
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .height(40)
-      if (this.settingsTab === 'general') {
-        this.SettingsGeneralContent()
-      } else if (this.settingsTab === 'permissions') {
-        this.SettingsPermissionsContent()
-      } else if (this.settingsTab === 'models') {
-        this.SettingsModelsContent()
-      } else if (this.settingsTab === 'credentials') {
-        this.SettingsCredentialsContent()
-      } else if (this.settingsTab === 'plugins') {
-        this.SettingsPluginsContent()
-      } else if (this.settingsTab === 'skills') {
-        this.SettingsSkillsContent()
-      } else if (this.settingsTab === 'presets') {
-        this.SettingsPresetsContent()
-      } else if (this.settingsTab === 'usage') {
-        this.SettingsUsageContent()
-      } else {
-        this.SettingsDiagnosticsContent()
-      }
+      .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsSheetContent() {
+    if (this.settingsTab.length === 0) {
+      this.SettingsHubContent()
+    } else if (this.settingsTab === 'general') {
+      this.SettingsGeneralContent()
+    } else if (this.settingsTab === 'permissions') {
+      this.SettingsPermissionsContent()
+    } else if (this.settingsTab === 'models') {
+      this.SettingsModelsContent()
+    } else if (this.settingsTab === 'credentials') {
+      this.SettingsCredentialsContent()
+    } else if (this.settingsTab === 'plugins') {
+      this.SettingsPluginsContent()
+    } else if (this.settingsTab === 'skills') {
+      this.SettingsSkillsContent()
+    } else if (this.settingsTab === 'presets') {
+      this.SettingsPresetsContent()
+    } else if (this.settingsTab === 'usage') {
+      this.SettingsUsageContent()
+    } else if (this.settingsTab === 'diagnostics') {
+      this.SettingsDiagnosticsContent()
+    } else {
+      this.SettingsHubContent()
+    }
   }
 
   @Builder
@@ -8644,12 +8852,27 @@ this.ComposerChip('camera', '拍照', false)
         .margin({ top: 6 })
 
       Row({ space: 8 }) {
+        if (this.sheetCanGoBack()) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(16)
+              .fontColor([Light.TEXT])
+          }
+          .width(32)
+          .height(32)
+          .backgroundColor(Light.SURFACE_ALT)
+          .accessibilityText('返回')
+          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+          .onClick(() => { this.sheetGoBack(); })
+        }
         if (this.sheetHasHeader()) {
           Column({ space: 2 }) {
             Text(this.sheetTitle())
               .fontSize(20)
               .fontWeight(600)
               .fontColor(Light.TEXT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(this.sheetSubtitle())
               .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
