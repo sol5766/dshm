@@ -624,6 +624,7 @@ export struct DesktopCommandPalette {
     // 容器级键盘兜底：行按钮持有焦点或 Tab 进入面板后，Tab/方向/Enter/Escape 在面板内闭环。
     .focusable(true)
     .onAppear((): void => { this.schedulePanelFocus(); })
+    .onKeyPreIme((event: KeyEvent): boolean => this.containerKey(event))
     .onKeyEvent((event: KeyEvent): boolean => this.containerKey(event))
   }
 }
