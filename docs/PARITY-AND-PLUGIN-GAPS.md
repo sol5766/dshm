@@ -176,7 +176,7 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 | 勾选项 | 结论 | 依据 / 缺口 |
 | --- | --- | --- |
-| 1 成对截图（同主题/尺寸/缩放/数据/模态） | 部分，不勾 | 前次最大化 9 对 = 7 ok + 2 blocked；**R208 全量补拍/配对**：30 张真机源帧、22 对 = **7 ok（全部 partial-diff，share 0.02–0.08，mean 2.91–6.05）+ 15 blocked**，另有 17 帧 nativeOnly（fixture 无 tablet 配对）。真实条目差异：G1 调色板分组/条目与 fixture 不同；G2 指南入口不同；G3 插件管理三组+实验性关闭 vs fixture 合成三态/失败条/审批条，原生无 stock 通用设置模态；G4 会话菜单 8 项 vs fixture 消息菜单。口径/受限：文件清单为真实工作区、MISSING_CREDENTIAL 空态、认证弹窗、空数据洞察；hover/pressed/focused/selected/disabled/skeleton、窄窗/宽视口、钻取子菜单、文档预览、动画帧未采；C 类阻塞未清。报告 `dist/subagents/r208-p12-report.md`、`dist/subagents/p12-compare-report.md` |
+| 1 成对截图（同主题/尺寸/缩放/数据/模态） | 部分，不勾 | R208 补拍 30 张真机源帧，22 对 = 7 ok（全部 partial-diff，share 0.02–0.08、mean 2.91–6.05）+ 15 blocked，17 帧 nativeOnly。真实条目差异：G1 调色板分组/条目不同；G2 指南入口不同；G3 插件管理三组+实验性关闭 vs fixture 合成三态/失败条/审批条，原生无 stock 通用设置模态；G4 会话菜单 8 项 vs fixture 消息菜单。hover/pressed/focused/selected/disabled/skeleton、窄窗/宽视口、钻取/文档预览/动画帧及 C 类后端态未采；§三第 1 项仍不勾。报告 `dist/subagents/r208-p12-report.md`、`dist/acceptance/20261222-r208-p12/` |
 | 2 可缩放窗口实测（常宽/窄窗/分屏/浮窗/恢复） | 部分，不勾 | R193 256–768 计算/夹具与 `check-window-mode` 过；真机系统窗口 resize 全链路未测。 |
 | 3 逐个真实原包全生命周期 | 部分，不勾 | 前次 56 门 46 绿/10 红；本轮 R1–R10 主跑与自检均退出 0；本地闭环 56 门 47 通过/9 既有失败，隔离 Host/7 样本注入/严格安装探针通过；R204/probe2 探针卸载重启正例。**R206 真机单包闭环**：本地原包 `dsh-context` 0.95.0→0.95.1 经 `dshm-installer` 安装落位、Host `listBundles` 注册、ArkWeb 原生面板「上下文洞察」渲染、Host 统计读回、RPC 启停（禁用后入口消失、恢复后重现）、升级重装、`removeBundle` 卸载及每步 QA 冷启/窗口恢复均留证。仍不勾：action-cards 的 UI confirm `not-bundle` 根因已定位为**包名与核心内置 client 行冲突**（`resolveBundleDir` 优先读 installAnchor 核心包，核心 rc.4 该包无 `dsh.bundle`；RPC 直装核心同名包必报 not-bundle）；`dsh-context` 与 `@dr-co/dsh-assistants` 经同一 `installBundle` RPC 均成功且双包并存启用（`p2-18-multi-plugin.png`）。真实模型消息动作/非零 Token/事务失败回滚未做。`dist/acceptance/20261222-p2-lifecycle/`、`dist/subagents/r206-p2-lifecycle-report.md`、`p2-redfix-report.md`、`p2-local-loop-report.md` |
 | 4 沉浸材质/叠加/遮挡/响应区域 | 部分，不勾 | `check-settings-immersive-r42`/`check-plugin-surface-visuals` 过；`check-immersive-material` 本轮补 `dialogMaterial()` 后主跑/自检 0；真机遮挡/命中/材质逐屏未验。 |
@@ -220,4 +220,3 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 冷启 `readyDelayMs=626ms`（persistent-log 增量就绪标记，`firstFrameMeasurement=marker-not-found`，首帧直接测量仍未闭环）；证据 `dist/acceptance/20261222-r207/perf-cold/perf-2026-12-22T09-50-42-156Z.json`。
 - 隔离 Host 干净 profile 同时启用 `dsh-context@0.95.1` + `@dr-co/dsh-assistants@0.9.15` 时 landing 稳态 CPU **7.7%**（≤8%），证据 `dist/acceptance/20261222-r207/perf-steady-multi/perf-2026-12-22T09-51-03-505Z.json`；滚动峰值/RSS/切会话/保活预算仍未重测。
 - 设备遗留探针导入目录 `plugin-imports/r203-dock-probe` 已 `rm -rf` 清理并复查不存在。报告 `dist/subagents/r207-p3-cleanup-report.md`。
-
