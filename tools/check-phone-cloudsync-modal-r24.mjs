@@ -204,10 +204,12 @@ function judge(data) {
       '系统返回关闭云同步浮层未还焦 webAppWebView（或丢其它浮层守卫）');
   }
 
-  /* ================= CS-KEEP：同步/桥/错误语义保持 ================= */
-  need('CS-KEEP', /private cloudSyncStateJson\(\): string \{[\s\S]*?desktop_webapp_cloud_disabled[\s\S]*?"disabled":true/.test(web)
-    && /private cloudSyncAction\([^\n]*\): string \{[\s\S]*?ok: false/.test(web),
-    '云同步禁用桥语义被改动');
+  /* CS-KEEP：云同步状态/动作委托 platform 共享编码器（旧内联禁用桩已退役）。 */
+  const stateBody = extractBalanced(web, '  private cloudSyncStateJson(): string');
+  need('CS-KEEP', /encodeCloudState\(\)/.test(stateBody), 'cloudSyncStateJson 未委托 platform 共享编码器 encodeCloudState()');
+  const actionBody = extractBalanced(web, '  private cloudSyncAction(action: string): string');
+  need('CS-KEEP', /encodeCloudActionReply\(/.test(actionBody) && /decideCloudAction\(/.test(actionBody),
+    'cloudSyncAction 未委托 platform 共享判定 encodeCloudActionReply()/decideCloudAction()');
   need('CS-KEEP', overlay.includes('CloudSyncSettings({') && overlay.includes('onClose: (): void => {'),
     'CloudSyncSettings 挂载/关闭回调丢失');
   need('CS-KEEP', /'cloudSyncState': \(\): string => this\.cloudSyncStateJson\(\)/.test(web)
@@ -308,6 +310,19 @@ function selfTest(data) {
       expect: /\[CS-ISOLATE\]/,
       mutate: (d) => ({ ...d, web: d.web.replace(
         "          .accessibilityLevel(this.workspaceBrowserOpen ? 'no-hide-descendants' : 'auto')\n", '') }),
+    },
+    {
+      name: 'CS-KEEP 回归：stateJson 退回内联禁用桩（丢 encodeCloudState 委托）',
+      expect: /\[CS-KEEP\]/,
+      mutate: (d) => ({ ...d, web: d.web.replace(
+        'return encodeCloudState();', "return '{\"ready\":false,\"disabled\":true}'") }),
+    },
+    {
+      name: 'CS-KEEP 回归：action 丢 decideCloudAction 共享判定委托',
+      expect: /\[CS-KEEP\]/,
+      mutate: (d) => ({ ...d, web: d.web.replace(
+        'const decision: CloudActionDecision = decideCloudAction(action,',
+        'const decision: CloudActionDecision = decideCloudActionDisabled(action,') }),
     },
   ];
 

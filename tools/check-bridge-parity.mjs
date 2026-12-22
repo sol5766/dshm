@@ -47,8 +47,13 @@ const DEVICE_ONLY = {
   allowTitleDrag: { sides: ['entry', 'tablet'], reason: 'main 1.2.0 Web 标题栏拖拽（usesWebTitle）只在桌面/平板壳注册；手机壳无自绘 Web 标题栏' },
   titleButtonInset: { sides: ['entry', 'tablet'], reason: '同上：Web 标题栏右侧保留位仅桌面/平板壳使用' },
   tabletSafeArea: { sides: ['tablet'], reason: '平板安全区查询只由平板壳注册；桌面/手机壳不暴露' },
-  openCloudSync: { sides: ['entry', 'tablet'], reason: '桌面和平板保留兼容入口，当前统一禁用云同步' },
-  writeGlassDiag: { sides: ['entry', 'tablet'], reason: '沉浸材质诊断写盘只在桌面与平板壳（docs/280 的排查钩子）' }
+  writeGlassDiag: { sides: ['entry', 'tablet'], reason: '沉浸材质诊断写盘只在桌面与平板壳（docs/280 的排查钩子）' },
+  /* 以下五项按 hostcore/app/dshm-plugin-compat.js PLUGIN_BRIDGE_CAPABILITIES 真源：仅手机壳承载。 */
+  openUiStyleSwitch: { sides: ['phone'], reason: '移动端界面风格切换入口只在手机壳；桌面/平板保持原侧栏' },
+  platformActiveHost: { sides: ['phone'], reason: '活动主机标识只在手机壳；桌面/平板按本机处理，不走原生活动主机' },
+  platformActiveHostName: { sides: ['phone'], reason: '活动主机名只在手机壳；桌面/平板原生侧不维护主机名' },
+  platformSetActiveHost: { sides: ['phone'], reason: '活动主机切换只在手机壳；桌面/平板不切活动主机' },
+  setHorizontalGesture: { sides: ['phone'], reason: '横向手势阻塞标记只在手机壳；桌面/平板不接管横向内容手势' }
 };
 
 function readShell(file) {

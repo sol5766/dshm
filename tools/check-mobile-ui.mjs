@@ -114,7 +114,8 @@ must(has(web, 'openUiStyleSwitch') && has(web, "'platformActiveHost'") && has(we
 must(has(web, "methodList: ['startPick'") && has(web, "'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost'"), '新桥方法已登记 methodList');
 must(has(web, "'setHorizontalGesture': (blocked: string)") && has(web, "'setHorizontalGesture'"), 'Web 桥暴露横向内容手势阻塞标记');
 must(has(web, 'isHorizontalScrollTarget') && has(web, 'horizontalDragging') && has(web, 'overflowX'), 'Web 垫片识别表格/代码块/横向滚动容器并阻止误触侧栏');
-must(has(web, 'if (dx > 0 && adx >= 72') && has(web, 'this.runSwipeShim(-1)') && has(web, "return 'noop';"), '手机侧栏手势只保留左滑（右滑不再打开右侧栏）');
+must(has(web, 'if (dx > 0) { openLeft(); }') && has(web, 'FLICK_MIN_PX') && has(web, 'FLICK_MAX_MS'),
+  '手机侧栏手势只保留 __DSHM_FLICK__ 左滑快滑（dx>0 呼出左栏；右滑不打开右侧栏），阈值与横向滚动守卫由快滑垫片负责');
 must(has(web, "if (this.uiStyle === 'harmony')") && has(web, 'return;'), '原生激活时忽略隐藏 WebView 的主机回写');
 must(has(web, 'syncWebActiveHost') && has(web, "sessionStorage.setItem('dshm.activeHostId'"), '切回 Web 时同步当前主机到 sessionStorage 并重载');
 must(has(web, 'UiStyleSheet') && has(web, '界面风格'), '账号菜单原生 Sheet 提供风格卡片');

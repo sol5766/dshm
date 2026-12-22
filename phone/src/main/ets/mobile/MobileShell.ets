@@ -3871,6 +3871,7 @@ export struct MobileShell {
       if (item.kind === PendingKind.APPROVAL) {
         Row({ space: 10 }) {
           Button('拒绝')
+            .type(ButtonType.Normal)
             .fontSize(13)
             .fontWeight(500)
             .height(38)
@@ -3881,6 +3882,7 @@ export struct MobileShell {
               this.decidePending(item, false);
             })
           Button('允许')
+            .type(ButtonType.Normal)
             .fontSize(13)
             .fontWeight(600)
             .height(38)
@@ -3896,6 +3898,7 @@ export struct MobileShell {
         Row({ space: 8 }) {
           ForEach(item.choices.slice(0, 3), (choice: PendingChoice) => {
             Button(choice.label)
+              .type(ButtonType.Normal)
               .fontSize(12)
               .fontWeight(500)
               .height(38)

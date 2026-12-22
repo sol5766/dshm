@@ -1239,6 +1239,42 @@ export const CIRCLE_ALLOWLIST = [
     "anchor": ".key('desktopPiAiReasoningHelpButton-' + this.rowIndex)",
     "why": "既有显式 ButtonType.Circle 圆形图标钮（args=['?']）",
     "id": "entry-PiAiModelReasoning-circle-14"
+  },
+  {
+    "file": "phone/src/main/ets/mobile/MobileShell.ets",
+    "anchor": "this.openNewSessionSheet()",
+    "why": "手机壳首页 36×36 圆形新建会话图标钮（plus_circle），非缺省胶囊",
+    "id": "phone-MobileShell-circle-new-session"
+  },
+  {
+    "file": "phone/src/main/ets/mobile/MobileShell.ets",
+    "anchor": "this.quickSend()",
+    "why": "手机壳 44×44 圆形快捷发送图标钮（arrow_up），品牌底，非缺省胶囊",
+    "id": "phone-MobileShell-circle-quick-send"
+  },
+  {
+    "file": "phone/src/main/ets/mobile/MobileShell.ets",
+    "anchor": "this.newSession()",
+    "why": "手机壳会话列表 44×44 圆形新建图标钮（plus_circle），品牌底，非缺省胶囊",
+    "id": "phone-MobileShell-circle-list-new-session"
+  },
+  {
+    "file": "phone/src/main/ets/mobile/MobileShell.ets",
+    "anchor": "this.closeDetail()",
+    "why": "手机壳会话详情 38×38 圆形返回图标钮（chevron_left），非缺省胶囊",
+    "id": "phone-MobileShell-circle-detail-back"
+  },
+  {
+    "file": "phone/src/main/ets/mobile/MobileShell.ets",
+    "anchor": "this.archiveCurrentSession()",
+    "why": "手机壳会话详情 36×36 圆形归档图标钮（archivebox），非缺省胶囊",
+    "id": "phone-MobileShell-circle-archive"
+  },
+  {
+    "file": "phone/src/main/ets/mobile/MobileShell.ets",
+    "anchor": "this.sendDraft()",
+    "why": "手机壳输入区 44×44 圆形发送图标钮（arrow_up），品牌底，非缺省胶囊",
+    "id": "phone-MobileShell-circle-send-draft"
   }
 ];
 

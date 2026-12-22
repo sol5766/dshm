@@ -272,17 +272,20 @@ function judge(data) {
     && /static readonly BG_SECONDARY: Resource = \$r\('app\.color\.platform_surface_2'\);/.test(data.platformTokens),
     'platform SemanticColor 表面 token 未映射到 platform_surface_1/2');
 
-  /* ---------- F11：UsageCard 分支 + check-usage-card 旧断言 ---------- */
-  const usagePattern = /if \(!this\.useBalance\) \{\s*Divider\(\)\.color\(HarmonyColor\.DIVIDER\)\s*this\.usageBar\(\$r\('app\.string\.platform_card_today'\), this\.usageNumber\(this\.usageToday\)\)\s*this\.usageBar\(\$r\('app\.string\.platform_card_5h'\), this\.usageNumber\(this\.usage5h\)\)\s*this\.usageBar\(\$r\('app\.string\.platform_card_7d'\), this\.usageNumber\(this\.usage7d\)\)\s*this\.usageBar\(\$r\('app\.string\.platform_card_30d'\), this\.usageNumber\(this\.usage30d\)\)\s*\}/;
+  /* ---------- F11：UsageCard 余额分支 + 四档柱状图（重构后 usageChart/usageColumn） ---------- */
   need('F11', /if \(this\.useBalance\)/.test(data.usageCard), 'UsageCard 缺余额分支 if (this.useBalance)');
-  need('F11', usagePattern.test(data.usageCard),
-    'UsageCard 四档 token 条未包在 if (!this.useBalance) 内（旧行为：始终显示或漏包）');
+  need('F11', /this\.usageChart\(/.test(data.usageCard)
+    && /this\.usageColumn\('今日'/.test(data.usageCard)
+    && /this\.usageColumn\('5h'/.test(data.usageCard)
+    && /this\.usageColumn\('7天'/.test(data.usageCard)
+    && /this\.usageColumn\('30天'/.test(data.usageCard),
+    'UsageCard 四档柱状图（今日/5h/7天/30天）缺失或未走 usageColumn');
   need('F11-GATE', !data.usageGate.includes('四档用量条形图始终显示'),
     'check-usage-card.mjs 仍保留过时断言“四档用量条形图始终显示”');
-  need('F11-GATE', data.usageGate.includes('!this\\.useBalance'),
-    'check-usage-card.mjs 未钉住 !this.useBalance 条件');
+  need('F11-GATE', data.usageGate.includes("ui.includes('if (this.useBalance)')"),
+    'check-usage-card.mjs 未钉住 useBalance 余额条件');
   need('F11-GATE', /name:\s*'M：/.test(data.usageGate) && /if \(true\) \{/.test(data.usageGate),
-    'check-usage-card.mjs 缺“拆掉 !useBalance 条件”对照臂');
+    'check-usage-card.mjs 缺“拆掉余额显示条件”对照臂');
 
   /* ---------- F8：AgentExt 口语命中 ---------- */
   need('F8', data.agentExt.includes("indexOf('新建会话')"), 'AgentExtAbility 缺中文“新建会话”命中');
@@ -365,14 +368,14 @@ function selfTest(data) {
       mutate: (d) => ({ ...d, web: d.web.replace("              .fontColor($r('app.color.start_window_background'))\n              .borderRadius(Radius.M)\n              .onClick(() => {\n                this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });", "              .borderRadius(Radius.M)\n              .onClick(() => {\n                this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });") }),
     },
     {
-      name: '旧行为：UsageCard 拆掉 !useBalance 包裹（四档条始终显示）',
+      name: '旧行为：UsageCard 拆掉 useBalance 余额条件（无余额也显示余额标签）',
       expect: /\[F11\]/,
-      mutate: (d) => ({ ...d, usageCard: d.usageCard.replace(/if \(!this\.useBalance\) \{\s*Divider/, 'if (true) {\n        Divider') }),
+      mutate: (d) => ({ ...d, usageCard: d.usageCard.replace('if (this.useBalance) {', 'if (true) {') }),
     },
     {
-      name: '旧断言：check-usage-card 退回“四档用量条形图始终显示”',
+      name: '旧断言：check-usage-card 不再钉住 useBalance 余额条件',
       expect: /\[F11-GATE\]/,
-      mutate: (d) => ({ ...d, usageGate: d.usageGate.replace('余额不可用（!useBalance）才显示四档 token 用量条形图（R16 F11）', '四档用量条形图始终显示') }),
+      mutate: (d) => ({ ...d, usageGate: d.usageGate.replace("ui.includes('if (this.useBalance)')", "ui.includes('if (true)')") }),
     },
     {
       name: '旧行为：AgentExt 去掉 new chat 口语',

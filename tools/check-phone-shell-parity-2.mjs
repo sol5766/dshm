@@ -215,12 +215,12 @@ function evaluate(src) {
   need('N8', !web.includes('工作区-${stamp}'), '新建目录前缀仍硬编码中文');
   need('N8', /desktop_webapp_new_folder_prefix/.test(web), '新建目录前缀未走资源');
   const stateJson = extractMethod(web, 'cloudSyncStateJson');
-  need('N8', /desktop_webapp_cloud_disabled/.test(stateJson), 'cloudSyncStateJson 未走资源');
-  need('N8', stateJson.includes('云同步功能开发中，后续开放') && stateJson.includes('"disabled":true'),
-    'cloudSyncStateJson 旧门禁契约（中文禁用 + disabled:true）丢失');
+  /* 云同步状态/动作已委托 platform 共享编码器（encodeCloudState / encodeCloudActionReply），
+     旧的内联禁用桩（desktop_webapp_cloud_disabled + 中文兜底 + disabled:true）已退役。 */
+  need('N8', /encodeCloudState\(\)/.test(stateJson), 'cloudSyncStateJson 未委托 platform 共享编码器 encodeCloudState()');
   const actionJson = extractMethod(web, 'cloudSyncAction');
-  need('N8', /desktop_webapp_cloud_disabled/.test(actionJson) && actionJson.includes('云同步功能开发中，后续开放'),
-    'cloudSyncAction 未走资源或旧门禁契约丢失');
+  need('N8', /encodeCloudActionReply\(/.test(actionJson) && /decideCloudAction\(/.test(actionJson),
+    'cloudSyncAction 未委托 platform 共享判定 encodeCloudActionReply()/decideCloudAction()');
   need('N8', /desktop_webapp_sync_failed/.test(web) && /desktop_webapp_sync_unknown_error/.test(web),
     '同步失败提示未资源化');
   let jb = null;
@@ -780,7 +780,7 @@ function selfTest(src) {
   mutate('N1', (s) => { s.web = s.web.replace('if (sampledMode !== this.themeMode) {', 'if (false) {'); });
   mutate('N2', (s) => { s.web = s.web.replace('setFlag(htmlEl, HANDHELD_CLASS, !desktop);', ''); });
   mutate('N2', (s) => { s.web = s.web.replace('if (on === has) { return; }', ''); });
-  mutate('N3', (s) => { s.entry = s.entry.replace(/  onConfigurationUpdate\(_newConfig: Configuration\): void \{[\s\S]*?\n  \}/, ''); });
+  mutate('N3', (s) => { s.entry = s.entry.replace(/  onConfigurationUpdate\(newConfig: Configuration\): void \{[\s\S]*?\n  \}/, ''); });
   mutate('N3', (s) => { s.web = s.web.replace(/@StorageProp\('dshConfigTick'\) @Watch\('onSystemConfigChanged'\)/, ''); });
   mutate('N4', (s) => { s.web = s.web.replace('      applyLang(existingDoc, titles.doc);\n      applyLang(existingSheet, titles.sheet);', ''); });
   mutate('N4', (s) => { s.web = s.web.replace("attributeFilter: ['lang']", 'attributeFilter: []'); });
@@ -794,7 +794,8 @@ function selfTest(src) {
     s.web = s.web.replace("const prefix: string = this.textRes($r('app.string.desktop_webapp_new_folder_prefix'));", "const prefix: string = '工作区-';");
     s.web = s.web.replace("${prefix.length > 0 ? prefix : 'workspace-'}${stamp}", '工作区-${stamp}');
   });
-  mutate('N8', (s) => { s.web = s.web.replace('const msg: string = this.textRes($r(\'app.string.desktop_webapp_cloud_disabled\'));\n    if (msg.length === 0) {\n      return \'{"ready":false,"disabled":true,"message":"云同步功能开发中，后续开放"}\';', "return '{\"ready\":false,\"disabled\":true,\"message\":\"云同步功能开发中，后续开放\"}';"); });
+  mutate('N8', (s) => { s.web = s.web.replace("return encodeCloudState();", "return '{\"ready\":false,\"disabled\":true}'"); });
+  mutate('N8', (s) => { s.web = s.web.replace('const decision: CloudActionDecision = decideCloudAction(action,', 'const decision: CloudActionDecision = decideCloudActionDisabled(action,'); });
   mutate('N8', (s) => { s.en = s.en.replace(/\{\s*"name": "desktop_webapp_pick_timeout",\s*"value": "[^"]*"\s*\},?/, ''); });
   mutate('N10', (s) => { s.web = s.web.replace('    if (existingDoc && existingDoc.isConnected && existingSheet && existingSheet.isConnected) {', '    if (false) {'); });
   mutate('N10', (s) => { s.web = s.web.replace('    if (!force && now - lastScanAt < SCAN_RETRY_MS) { return; }', ''); });
