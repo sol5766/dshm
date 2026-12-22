@@ -40,8 +40,10 @@ const FILES = {
   ability: 'entry/src/main/ets/entryability/EntryAbility.ets',
 };
 
-/** DEBUG 武装闸的字面（只有这一种写法；`BuildProfile.DEBUG` 为假时整块不执行）。 */
-const DEBUG_NEEDLE = 'if (BuildProfile.DEBUG) {';
+/** DEBUG 武装闸的字面：必须同时是显式 --ps dshFrameSampler 1 开关（默认关闭，不能每帧常驻 QA 包）。 */
+const DEBUG_NEEDLE = 'if (BuildProfile.DEBUG && this.desktopFrameSamplerRequested) {';
+/** 显式开关的解析行：缺省（未传参数）必须为 false。 */
+const OPT_IN_ASSIGN = "this.desktopFrameSamplerRequested = String(want.parameters?.[KEY_LAUNCH_FRAME_SAMPLER] ?? '') === '1';";
 
 /** 采样器里必须存在的通道字面（少一条就是"某条口径没接上"）。 */
 const SAMPLER_NEEDLES = [
@@ -224,6 +226,11 @@ function checkWiring(texts, problems) {
       problems.push(`✗ ${FILES.ability}：import 里缺 \`${symbol}\``);
     }
   }
+  for (const needle of ['KEY_LAUNCH_FRAME_SAMPLER', "dshFrameSampler", OPT_IN_ASSIGN]) {
+    if (!text.includes(needle)) {
+      problems.push(`✗ ${FILES.ability}：缺帧采样器显式开关（默认关闭；需要 ${needle}）`);
+    }
+  }
 
   // DEBUG 闸在同一个 Ability 里有多处（启动探针等），所以判据是「落在**任一** DEBUG 花括号内」，
   // 不是"落在第一处"。块用花括号配对逐段求出；一处都没有就直接判红。
@@ -322,6 +329,11 @@ function selfTest(sourceRoot) {
       mutate: (text) => text
         .replace(/\n\s*stopDesktopFrameSampler\(\);\n/, '\n')
         .replace(/(onForeground\(\): void \{)/, '$1\n    stopDesktopFrameSampler();'),
+    },
+    {
+      name: '⑧ 去掉显式开关（恢复成 DEBUG 包默认每帧武装）',
+      fileKey: 'ability',
+      mutate: (text) => text.replace(OPT_IN_ASSIGN, 'this.desktopFrameSamplerRequested = true;'),
     },
   ];
 

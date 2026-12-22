@@ -295,6 +295,8 @@ const KEY_MAIN_WINDOW_ID: string = 'dshMainWindowId';
  */
 const KEY_LAUNCH_HOST: string = 'dshHost';
 const KEY_LAUNCH_TOKEN: string = 'dshToken';
+/** 显式启用 DEBUG 帧节奏采样器（`--ps dshFrameSampler 1`）；缺省不武装。 */
+const KEY_LAUNCH_FRAME_SAMPLER: string = 'dshFrameSampler';
 /** 本机偏好「主题模式」经 AppStorage 交给页面的键（页面据此渲染当前值并写回） */
 const KEY_THEME_APPLIED: string = 'dshThemeApplied';
 /**
@@ -707,6 +709,11 @@ export default class EntryAbility extends UIAbility {
    * （标签、是否恢复几何），给一个安全默认值可以省掉每一个使用点的判空。
    */
   private launchParams: WindowParams = parseWindowParams(undefined);
+  /**
+   * 帧节奏采样器显式开关：`aa start ... --ps dshFrameSampler 1` 才在 DEBUG 包里武装。
+   * 默认关闭——采样器每帧回调会显著抬高稳态 CPU，不能把诊断仪器默认挂在所有 QA 构建上。
+   */
+  private desktopFrameSamplerRequested: boolean = false;
   /** 每个 Want 递增一次，仅用于区分相同目标的启动信封，不进入日志与业务语义。 */
   private desktopLaunchSerial: number = 0;
   /** 本实例窗口的系统 id（字符串化）。空串 = 尚未取到（此时不登记台账）。 */
@@ -1202,6 +1209,8 @@ export default class EntryAbility extends UIAbility {
      * 所以桥必须常驻，不能等到点按钮才起。
      */
     startHmsSpeechBridge(this.context.filesDir, this.context);
+    /* 显式采样开关：只有传 --ps dshFrameSampler 1 才武装帧采样器（默认关闭）。 */
+    this.desktopFrameSamplerRequested = String(want.parameters?.[KEY_LAUNCH_FRAME_SAMPLER] ?? '') === '1';
     /* Task 1 探针：`aa start ... --ps dshProbe long --ps dshProbeSec 30`（人工诊断用） */
     this.handleSpeechProbeWant(want);
     /*
@@ -3236,8 +3245,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     if (this.launchParams.kind === WindowKind.MAIN) {
       AppStorage.setOrCreate<boolean>('dshDesktopVoiceForeground', true);
       writeAppLifecycle(this.context.filesDir, true, 'onForeground');
-      /* 【DEBUG】回前台恢复帧采样（复用武装时记下的主窗引用，见 DesktopFrameSampler.resume）。 */
-      if (BuildProfile.DEBUG) {
+      /* 【DEBUG】回前台恢复帧采样（仅显式 dshFrameSampler=1 时武装；默认关闭）。 */
+      if (BuildProfile.DEBUG && this.desktopFrameSamplerRequested) {
         resumeDesktopFrameSampler(this.context.filesDir);
       }
       FloatingBallService.noteMainForeground();
@@ -4176,7 +4185,7 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
      * `<filesDir>/perf-frame-sampler.jsonl`。只在主窗武装：会话窗重复武装会把两套样本
      * 写进同一份产物；release 不执行（正式包不背常驻回调）。
      */
-    if (BuildProfile.DEBUG) {
+    if (BuildProfile.DEBUG && this.desktopFrameSamplerRequested) {
       startDesktopFrameSampler(this.context.filesDir, win);
     }
     // ── 自由窗口标题栏沉浸（2026-09-21 品牌对齐）──────────────────────────

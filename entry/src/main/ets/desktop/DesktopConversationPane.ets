@@ -1277,6 +1277,8 @@ export struct DesktopConversationPane {
   private composerEditorHeight: number = 0;
   private composerReady: boolean = false;
   @State private composerArgumentPreedit: boolean = false;
+  /** QA 合成预编辑态测试桥；只参与输入区捕获/提交拒发，不写入草稿。 */
+  private inputRightTestPreedit: boolean = false;
   @State private composerCommandSelected: boolean = false;
   private composerCommandBackward?: boolean;
   private composerPreeditEnterKey: number = 0;
@@ -4241,7 +4243,8 @@ export struct DesktopConversationPane {
       !this.inputOverlayStateSessionReady || this.composerHydratingSession === this.sessionId ||
       this.sessionId.length === 0 ||
       snapshot?.sessionId !== this.sessionId || snapshot.loading !== false || this.busy || this.promptSending() ||
-      this.composerArgumentPreedit || !!this.composer.controller.getPreviewText()?.value) { return ''; }
+      this.inputRightTestPreedit || this.composerArgumentPreedit ||
+      !!this.composer.controller.getPreviewText()?.value) { return ''; }
     let editorStart: number = this.inputOverlaySelectionStart;
     let editorEnd: number = this.inputOverlaySelectionEnd;
     if (this.composerFocused) {
@@ -4292,8 +4295,9 @@ export struct DesktopConversationPane {
       this.sessionId !== this.inputOverlayCaptureSession ||
       this.host !== this.inputOverlayCaptureHost || this.snapshot?.sessionId !== this.sessionId ||
       this.inputOverlayNativeRevision !== this.inputOverlayCaptureRevision ||
-      this.snapshot?.loading !== false || this.busy || this.promptSending() || this.composerArgumentPreedit ||
-      !!this.composer.controller.getPreviewText()?.value || !sameDesktopDraft(this.inputOverlayCaptureDraft, this.composerDraft)) {
+      this.snapshot?.loading !== false || this.busy || this.promptSending() || this.inputRightTestPreedit ||
+      this.composerArgumentPreedit || !!this.composer.controller.getPreviewText()?.value ||
+      !sameDesktopDraft(this.inputOverlayCaptureDraft, this.composerDraft)) {
       return false;
     }
     const selection = this.composer.controller.getSelection();
@@ -4351,9 +4355,20 @@ export struct DesktopConversationPane {
     if (this.busy) { return 'busy'; }
     if (this.promptSending()) { return 'sending'; }
     if (this.stopping) { return 'stopping'; }
+    if (this.inputRightTestPreedit) { return 'argumentPreedit'; }
     if (this.composerArgumentPreedit) { return 'argumentPreedit'; }
     if (this.composer.controller.getPreviewText()?.value) { return 'imePreview'; }
     return '';
+  }
+
+  /**
+   * 合成预编辑态测试桥（QA 验证用）：真实 ArkUI IME 组字态由系统输入法私有持有，
+   * DOM composition 事件到不了原生 TextInput；本入口只切换拒发标记，便于真机
+   * 验证“预编辑期间拒发、结束后重新捕获并提交”的守卫链路，不写草稿也不发送。
+   */
+  private setInputRightPreeditForTest(active: boolean): boolean {
+    this.inputRightTestPreedit = active;
+    return this.inputRightTestPreedit === active;
   }
 
   /**
@@ -9547,6 +9562,7 @@ export struct DesktopConversationPane {
           onInputRightCapture: (): string => this.captureInputRightForPage(),
           onInputRightSubmit: (snapshot: string, text: string, payloadJson?: string): boolean =>
             this.submitInputRightFromPage(snapshot, text, payloadJson),
+          onInputRightPreedit: (active: boolean): boolean => this.setInputRightPreeditForTest(active),
           onComposerSeatProbe: (contribution: boolean): void => {
             if (contribution !== this.composerSeatProbe) { this.composerSeatProbe = contribution; }
             this.updateComposerSeatSurfaceMount();

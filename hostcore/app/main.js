@@ -6534,6 +6534,12 @@ function registerCardState(ctx) {
     };
     setTimeout(backfillUsage, 8000);
 
+    /*
+     * 任务活动表与总开关在任务事件订阅块之外也要留给 30s 会话清理定时器读取；
+     * 原先只在 `if (ctx.on)` 块内声明，有会话事件后定时器会抛 ReferenceError 打崩 Host。
+     */
+    let taskActive = false;
+    const activeTasks = new Map();
     if (typeof ctx.on === 'function') {
       /*
        * ── 任务状态文件（2026-11-04，任务完成通知/提示音的触发源）─────────────────
@@ -6551,9 +6557,7 @@ function registerCardState(ctx) {
        */
       const taskStateFile = path.join(HOME_DIR, 'task-state.json');
       let taskSeq = 0;
-      let taskActive = false;
       const tasks = new Map();
-      const activeTasks = new Map();
       const closedTasks = new Set();
       const CLOSED_TASK_LIMIT = 1024;
       /*

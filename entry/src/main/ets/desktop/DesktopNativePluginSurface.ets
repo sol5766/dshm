@@ -713,14 +713,17 @@ class DesktopNativePluginInputOverlayBridge implements InputOverlayProxy {
   private captureRightHandler: (() => string) | undefined = undefined;
   private submitRightHandler: ((snapshot: string, text: string, payloadJson?: string) => boolean)
     | undefined = undefined;
+  private preeditHandler: ((active: boolean) => boolean) | undefined = undefined;
 
   bind(capture: () => string, insert: (snapshot: string, text: string) => boolean,
     captureRight: () => string,
-    submitRight: (snapshot: string, text: string, payloadJson?: string) => boolean): void {
+    submitRight: (snapshot: string, text: string, payloadJson?: string) => boolean,
+    preedit: (active: boolean) => boolean = (): boolean => false): void {
     this.captureHandler = capture;
     this.insertHandler = insert;
     this.captureRightHandler = captureRight;
     this.submitRightHandler = submitRight;
+    this.preeditHandler = preedit;
   }
 
   captureInputOverlay(): string {
@@ -741,6 +744,12 @@ class DesktopNativePluginInputOverlayBridge implements InputOverlayProxy {
   submitInputRightAction(snapshot: string, text: string, payloadJson?: string): boolean {
     if (this.submitRightHandler === undefined) { return false; }
     return this.submitRightHandler(snapshot, text, payloadJson);
+  }
+
+  /** 合成预编辑拒发测试桥；仅影响输入区右侧动作守卫。 */
+  setInputRightPreedit(active: boolean): boolean {
+    if (this.preeditHandler === undefined) { return false; }
+    return this.preeditHandler(active);
   }
 
   // ── R52-1：通用兼容影子推送入口（同一 javaScriptProxy 对象上的新增方法） ──────────
@@ -2546,6 +2555,8 @@ export struct DesktopNativePluginSurface {
   /** 消费令牌并走宿主既有冻结发送链；返回 false 表示未发送（页面不得重试同一次动作）。 */
   onInputRightSubmit: (snapshot: string, text: string, payloadJson?: string) => boolean =
     (_snapshot: string, _text: string, _payloadJson?: string): boolean => false;
+  /** 合成预编辑态测试桥（仅 QA 合成事件验证；正常输入法路径仍由 previewText 守卫）。 */
+  onInputRightPreedit: (active: boolean) => boolean = (_active: boolean): boolean => false;
   /**
    * 侧栏 / 右侧「更多」里的精确动作（仅 sidebar-more / right-guide-more 调用）：
    * `browse-plugins` 的 prompt 恒为空串；`create-plugin` 附带原版本地化纯文本草稿（≤4096）。
@@ -3148,7 +3159,8 @@ export struct DesktopNativePluginSurface {
       (snapshot: string, text: string): boolean => this.insertInputOverlayTextFromProxy(snapshot, text),
       (): string => this.captureInputRightActionFromProxy(),
       (snapshot: string, text: string, payloadJson?: string): boolean =>
-        this.submitInputRightActionFromProxy(snapshot, text, payloadJson));
+        this.submitInputRightActionFromProxy(snapshot, text, payloadJson),
+      (active: boolean): boolean => this.onInputRightPreedit(active));
     this.inputOverlayBridge.bindCompatPush((raw: string): void => this.compatPushFromProxy(raw));
     // R53-2：加载相位诊断（仅设置模式且宿主已下发影子 surfaceId 时生效；只含枚举 / 计数）。
     this.compatShadowLoadDiag?.('appear');

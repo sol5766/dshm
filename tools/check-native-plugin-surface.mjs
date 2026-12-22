@@ -9409,8 +9409,8 @@ function checkInputOverlayProxyScope(source, proxySource = inputOverlayProxy) {
   assert.ok(methodNamesMatch, 'input-overlay proxy allowlist must remain explicit');
   const methods = [...methodNamesMatch[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(methods, ['captureInputOverlay', 'insertInputOverlayText',
-    'captureInputRightAction', 'submitInputRightAction'],
-    'only the overlay capture / conditional insert and the one-shot right-slot action belong on the proxy');
+    'captureInputRightAction', 'submitInputRightAction', 'setInputRightPreedit'],
+    'overlay capture / conditional insert, one-shot right-slot action and synthetic preedit test bridge belong on the proxy');
 
   const ModeSurface = runInNewContext(stripTypeScriptTypes(`class InputOverlayModeSurface {\n${modeMethod}\n}\nInputOverlayModeSurface`, {
     mode: 'strip',

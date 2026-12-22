@@ -32,12 +32,13 @@ export const INPUT_RIGHT_PAYLOAD_MAX_ATTACHMENTS: number = 32;
 /** 单次独立提交允许携带的引用片段条数上限。 */
 export const INPUT_RIGHT_PAYLOAD_MAX_REFERENCES: number = 32;
 
-/** methodList 登记的四项代理方法；契约之外不得新增公开方法。 */
+/** methodList 登记的代理方法；契约之外不得新增公开方法。 */
 export const INPUT_OVERLAY_PROXY_METHODS: string[] = [
   'captureInputOverlay',
   'insertInputOverlayText',
   'captureInputRightAction',
-  'submitInputRightAction'
+  'submitInputRightAction',
+  'setInputRightPreedit'
 ];
 
 /** 输入覆盖层代理：捕获一次性插入/右槽动作令牌，提交时逐项回比。 */
@@ -54,4 +55,10 @@ export interface InputOverlayProxy {
    * 宿主侧草稿与附件。
    */
   submitInputRightAction(snapshot: string, text: string, payloadJson?: string): boolean;
+  /**
+   * 合成预编辑态测试桥（QA 验证用）：native 输入组字态通常由 IME 私有持有，
+   * 页面无法伪造；本方法只切换输入区右键动作捕获/提交的预编辑拒发标记，
+   * 不写入草稿、不发送消息。active=false 恢复后需重新捕获令牌再提交。
+   */
+  setInputRightPreedit(active: boolean): boolean;
 }

@@ -43,7 +43,7 @@ const COMPAT_PUSH_METHODS = ['compatPush'];
  * 手机壳的旧 `__DSHM_BRIDGES__` 一条都不许沾。
  */
 const INPUT_OVERLAY_METHODS = ['captureInputOverlay', 'insertInputOverlayText',
-  'captureInputRightAction', 'submitInputRightAction'];
+  'captureInputRightAction', 'submitInputRightAction', 'setInputRightPreedit'];
 
 function judge(src) {
   const problems = [];
@@ -142,7 +142,7 @@ function judgeInputOverlay(surfaceSrc, contract, entrySrc, phoneSrc, coordinator
   } else {
     const bridgeBody = bridgeClass[1];
     const methodsInSurface = Array.from(bridgeBody.matchAll(
-      /^\s*(captureInputOverlay|insertInputOverlayText|captureInputRightAction|submitInputRightAction)\s*\(/gm), (m) => m[1]);
+      /^\s*(captureInputOverlay|insertInputOverlayText|captureInputRightAction|submitInputRightAction|setInputRightPreedit)\s*\(/gm), (m) => m[1]);
     if (methodsInSurface.join(',') !== INPUT_OVERLAY_METHODS.join(',')) {
       problems.push('overlay bridge 必须且只能暴露契约里的四个方法');
     }
