@@ -17,10 +17,17 @@
  * 单独成组、默认收起（可展开、可逐条核对），其余第三方仍平铺。
  * 合规口径不变：**所有**第三方库仍完整列出，只是默认收起一组。
  *
- * 由系统居中 Sheet 承载，标题固定，版本信息和完整声明独立滚动。
+ * 由系统 Sheet 承载，标题固定，版本信息和完整声明独立滚动。
+ * 底色两种（`solidSurface`）：默认**透明**，露出 sheet 的沉浸光感材质；置真时面板自带实底
+ * （`HarmonyAppColor.surface`，随应用外观），用于 sheet 上挂不上材质的场合兜底可读。
+ * 【面板文字跟材质同一外观，不给材质赋色】材质层自身的深浅按**当前显示外观**取（config.colorMode）；
+ * `materialColor` 会把材质滤镜/折射/高光盖掉（2026-12-21 真机：90% 白赋色下几乎看不出光感）。
+ * 解法是调用方按 `systemAppearance()` 给 `themeDark`，与材质同一侧，不再用赋色硬掰应用外观。
+ * sheet 外框（材质 / 系统拖拽条）建在另一个主题作用域里，应用侧的 WithTheme 管不到它，所以底部
+ * 半模态形态下把系统拖拽条关掉，由 `dragHandle` 在面板顶部自画一条随面板外观取色的指示条。
  * @module AboutPanel
  */
-import { Fs, HarmonyAppColor, Sp } from 'appstate';
+import { Fs, HarmonyAppColor, HarmonySpacing, Radius, Sp } from 'appstate';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -28,6 +35,8 @@ import { util } from '@kit.ArkTS';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-ABOUT';
+/** 拖拽指示条宽度（vp）：对齐系统底部半模态把手的视觉量级；高 Sp.XS，圆角取满即成药丸。 */
+const DRAG_HANDLE_WIDTH: number = 36;
 
 /** 组件行（npm / ohpm / 原生库共用）。 */
 interface SupportLink {
@@ -46,8 +55,15 @@ export struct AboutPanel {
   /** 当前运行的 dsh 核心版本（父组件从 cores 目录读到）。 */
   @Prop coreVersion: string = '';
   @State private showLicenses: boolean = false;
-  /** 应用当前是否深色外观（父组件按 `themeMode` 传入）——决定材质深浅与回退底色。 */
+  /** 应用当前是否深色外观（父组件按 `themeMode` 传入）——决定文字、分组底与自带实底的深浅。 */
   @Prop themeDark: boolean = false;
+  /** 是否在面板顶部画拖拽指示条：仅底部半模态形态（手机）为真，居中弹窗形态不画。 */
+  @Prop dragHandle: boolean = false;
+  /**
+   * 是否由面板自带实底。默认透明、露出 sheet 的材质（挂材质的一方按应用外观赋色，见文件头）；
+   * sheet 上挂不上材质时（API<26 等）置真，用实底兜底可读。
+   */
+  @Prop solidSurface: boolean = false;
   /** 关闭回调（父组件把 `aboutOpen` 置假）。 */
   onClose: () => void = (): void => {
   };
@@ -368,6 +384,15 @@ export struct AboutPanel {
 
   @Builder
   private PanelBody() {
+    if (this.dragHandle) {
+      /* 拖拽指示条：系统拖拽条已关（它的底色跟系统深浅色，见文件头），改由面板自画。 */
+      Row()
+        .width(DRAG_HANDLE_WIDTH)
+        .height(Sp.XS)
+        .borderRadius(Radius.XS)
+        .backgroundColor(this.txtFaint())
+        .margin({ top: Sp.S })
+    }
     this.Header()
     if (this.loadError.length > 0) {
       Text(this.loadError)
@@ -394,7 +419,7 @@ export struct AboutPanel {
             Divider().color(this.dividerColor())
             this.KeyValueRow('包名', this.bundleName)
           }
-          .width('100%').borderRadius(16).backgroundColor(this.groupBg()) // token-exempt: 现有关于面板卡片圆角，未在本轮迁移令牌
+          .width('100%').borderRadius(Radius.L).backgroundColor(this.groupBg())
           .padding({ left: Sp.M, right: Sp.M, top: Sp.XS, bottom: Sp.XS })
 
           Button({ type: ButtonType.Normal }) {
@@ -405,7 +430,7 @@ export struct AboutPanel {
             }
             .width('100%').padding({ left: Sp.M, right: Sp.M })
           }
-          .width('100%').height(48).borderRadius(16).backgroundColor(this.groupBg()) // token-exempt: 现有关于面板卡片圆角，未在本轮迁移令牌
+          .width('100%').height(48).borderRadius(Radius.L).backgroundColor(this.groupBg())
           .margin({ top: Sp.M })
           .onClick((): void => { this.switchPage(true); })
 
@@ -542,7 +567,11 @@ export struct AboutPanel {
         }
       }
       .width('100%')
-      .padding({ left: Sp.L, right: Sp.L, top: Sp.S })
+      /*
+       * 底部留一页级空白：手机上本面板是底部半模态，滚动内容会伸到手势指示条下面；
+       * 不留白时清单末行（声明生成时间）停在指示条底下，读不全。
+       */
+      .padding({ left: Sp.L, right: Sp.L, top: Sp.S, bottom: HarmonySpacing.PAGE })
       .alignItems(HorizontalAlign.Start)
     }
     /*
@@ -561,5 +590,6 @@ export struct AboutPanel {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(this.solidSurface ? HarmonyAppColor.surface(this.themeDark) : Color.Transparent)
   }
 }

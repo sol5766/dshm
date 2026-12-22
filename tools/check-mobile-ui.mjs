@@ -81,7 +81,7 @@ must(has(shell, 'pickFolder') && has(shell, 'refreshWorkspaceRegistry') && has(s
 must(has(shell, 'permissionTarget') && has(shell, 'setDefaultPermission') && has(shell, 'setSessionPermission') && has(shell, 'permissionNeedsConfirm'), '权限弹层支持默认/会话权限修改与风险确认');
 must(has(shell, 'runningSubagentSessions') && has(shell, 'subagentTrajectoryItems') && has(shell, 'isSubagentSession'), '任务页展示运行中会话与子智能体内容');
 must(has(shell, 'SettingsGeneralContent') && has(shell, 'SettingsPermissionsContent') && has(shell, 'SettingsUsageContent') && has(shell, 'SettingsDiagnosticsContent'), '设置中心接入通用设置、权限、用量与诊断');
-must(has(shell, '.hideTitleBar(true)') && has(shell, "Image($r('app.media.logo_dark'))"), '四个主页面统一去掉左上标题并以 logo 作为头像');
+must(has(shell, '.hideTitleBar(this.tab !== TAB_SESSIONS || this.detailOpen)') && has(shell, "Image($r('app.media.logo_dark'))") && has(shell, 'stackBuilder:') && has(shell, 'bottomBuilder:'), '四个主页面无左上标题并以 logo 作为头像，会话页标题栏只承载材质控件');
 must(!has(shell, '.systemMaterial(this.'), '内容区普通组件不再误挂无效 systemMaterial（官方生效范围约束）');
 must(has(shell, '.bindSheet($$this.hostPickerOpen') && has(shell, '.bindSheet($$this.featureSheetVisible'), '主机选择与功能面板改为系统原生 bindSheet');
 must(has(shell, "tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true)"), '原生弹层随明暗主题使用 THICK 沉浸材质');
@@ -90,6 +90,11 @@ must(has(shell, 'this.materialSupported') && has(shell, '.systemMaterial(tintedM
 must(has(shell, 'linearGradient') && has(shell, 'radialGradient'), '背景氛围层为悬浮页签与顶部玻璃提供可透视色层');
 must(has(shell, 'detectHosts') && has(shell, 'hostsChecking') && has(shell, '检测在线并连接'), '远端主机支持在线检测并自动连接');
 must(has(shell, 'visiblePlugins') && has(shell, 'experimentalPluginModules') && has(shell, '用户自行安装'), '插件列表只显示官方实验性插件与用户自行安装插件');
+const purePlusCount = shell.split("SymbolGlyph($r('sys.symbol.plus'))").length - 1;
+must(purePlusCount === 2 && has(shell, "MeFeatureRow('pair', '新增主机'"), '首页与会话页新建按钮使用纯加号（新增主机入口保留带圈加号）');
+const webIcon = read('phone/src/main/ets/mobile/WebUiIcon.ets');
+must(has(shell, "from './WebUiIcon'") && has(shell, 'WebUiGlyph.MODEL') && has(shell, 'WebUiGlyph.PLUGIN') && has(shell, 'WebUiGlyph.SETTINGS') && has(shell, 'permissionWebGlyph(opt.value)') && has(shell, 'app.media.webui_plugin_row') && has(webIcon, 'plugin-pinwheel-outline') && has(webIcon, 'data-outline') && has(webIcon, 'settings-outline') && has(webIcon, 'PermissionIcon.tsx') && existsSync(join(ROOT, 'phone/src/main/resources/base/media/webui_plugin_row.svg')), '模型/会话模式/插件/设置使用 WebUI 原始自定义图标路径（非系统符号）');
+must(!has(shell, 'sys.symbol.AI_model') && !has(shell, 'sys.symbol.checkmark_shield') && !has(shell, 'sys.symbol.puzzle') && !has(shell, 'sys.symbol.gearshape'), '已移除对应的系统图标近似替代');
 must(has(shell, "'@deepseek-ai/dsh-experimental-session-inspector'") && has(shell, "'@deepseek-ai/dsh-terminal-panel'") && !has(shell, 'dsh-experimental-terminal-bundle'), '官方实验性插件按实际模块名匹配（非 bundle 别名）');
 must(has(shell, 'const enabled: boolean | undefined = getBoolean(body, \'enabled\')') && has(shell, 'const phase: string | undefined = getString(body, \'state\')'), '悬浮球设置回包按字段局部更新，不覆盖运行态');
 must(has(shell, 'PairingSheetContent') && has(shell, 'scanBarcode') && has(shell, 'QRCode(this.hostPairUri)') && has(shell, 'connectRemote'), '新增主机支持扫码配对与本机配对码');

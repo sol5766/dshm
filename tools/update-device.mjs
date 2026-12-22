@@ -423,8 +423,16 @@ if (OPT.hap.toLowerCase().endsWith('.app')) {
 }
 if (!existsSync(OPT.hap)) fail(`找不到 HAP：${OPT.hap}`)
 {
-  const mjText = readZipEntryText(OPT.hap, 'module.json')
-  const selected = mjText === null ? '' : (mjText.match(/"name"\s*:\s*"([^"]+)"/)?.[1] ?? '')
+  // module.json 里 metadata / requestPermissions / abilities 都带 "name"，
+  // 取第一个会拿到 metadata（如 ohos.arkui.UIMaterial.state）而不是模块名。
+  // 按 JSON 结构读 module.name；解析失败时保持空串（与读不到包一致的从严口径）。
+  let selected = ''
+  try {
+    const mjText = readZipEntryText(OPT.hap, 'module.json')
+    selected = mjText === null ? '' : (JSON.parse(mjText)?.module?.name ?? '')
+  } catch {
+    selected = ''
+  }
   if (selected !== '' && selected !== moduleName) {
     fail(`HAP 模块=${selected}，但当前设备需要 ${moduleName}；本地一次只能安装一个 entry`)
   }

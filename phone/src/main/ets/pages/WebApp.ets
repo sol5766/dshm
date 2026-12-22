@@ -34,7 +34,6 @@ import type { PickerResult } from '../../cpp/types/libdshmpicker/index';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { webview } from '@kit.ArkWeb';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
-import { pasteboard } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { inputDevice } from '@kit.InputKit';
@@ -46,8 +45,8 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, window, FrameCallback } from '@kit.ArkUI';
-import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
+import { curves, window, FrameCallback, uiMaterial } from '@kit.ArkUI';
+import { Fs, HarmonyAppColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
 import { ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
@@ -63,7 +62,15 @@ import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
 import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
-import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import { copyText, hapticTap, dialogMaterial, immersiveMaterialSupported, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import {
+  buildWebClipboardPasteScript,
+  readWebClipboardPayload,
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_MOUSE_SELECTION_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
+} from 'platform';
+import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
@@ -4130,6 +4137,11 @@ const KEY_HOST_LAUNCH_URL: string = 'dshHostLaunchUrl';
 const KEY_HOST_BOOT_ERROR: string = 'dshHostBootError';
 /** 【与 PC 壳对齐（2026-11-26）：Web 预挂】预挂期 ArkWeb 承载的空页（entry 壳同名常量） */
 const STARTUP_BLANK_URL: string = 'about:blank';
+/**
+ * 半模态「居中样式」成立的最小窗口宽度（vp）——框架明文规则：窗口 <600vp 只有底部 / 全屏两种样式，
+ * preferType 写 CENTER 也不被采用。关于面板据此决定要不要传 width（见 aboutSheetOptions）。
+ */
+const SHEET_CENTER_MIN_WINDOW_VP: number = 600;
 
 /** EntryAbility 发布的三键可见性（自由窗口 ⟺ 三键在）：与能力层**同名同值**的约定键 */
 const KEY_DECOR_KEYS_VISIBLE: string = 'dshDecorKeysVisible';
@@ -4379,6 +4391,8 @@ struct WebApp {
   @State cloudSyncOpen: boolean = false;
   /** 左下角账号菜单 → 关于本项目（与 entry/tablet 同一份 AboutPanel）。 */
   @State aboutOpen: boolean = false;
+  /** 主窗宽度（vp）；0 = 尚未读到。关于面板的 sheet 参数随它重算（见 aboutSheetOptions）。 */
+  @State windowWidthVp: number = 0;
   /** 打开面板时是否**落地即弹**官方登录面板（一次性；由 CloudSyncSettings 自己消费并清零）。 */
   @State cloudSyncAutoLogin: boolean = false;
   /** 云同步清单统计是否在刷新（同步桥 + 异步统计的并发去重，见 refreshCloudStats）。 */
@@ -4702,8 +4716,21 @@ struct WebApp {
   private keyboardVisible: boolean = false;
   /** 主窗几何变化：与 EntryAbility 的几何记忆监听并存，只负责页面视口回正 */
   private onWindowGeometryChanged: () => void = (): void => {
+    this.applyWindowWidth(this.decorWin);
     this.scheduleViewportReconcile('window-geometry');
   };
+
+  /** 读一次主窗宽度（vp）记进状态；窗口已销毁等时序性异常时保持上一次的值。 */
+  private applyWindowWidth(win: window.Window | undefined): void {
+    if (win === undefined) {
+      return;
+    }
+    try {
+      this.windowWidthVp = px2vp(win.getWindowProperties().windowRect.width);
+    } catch (e) {
+      // 窗口已销毁等时序性异常：忽略
+    }
+  }
 
   // ── 窗口外观取色 ──
   @State windowBg: string = '#FFFFFF';
@@ -5438,74 +5465,224 @@ struct WebApp {
     }
   }
 
-  @Builder
-  UiStyleSheet() {
-    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      Column({ space: 14 }) {
-        Text('界面风格')
-          .fontSize(Fs.TITLE_M)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('sys.color.font_primary'))
-        Text('两套界面共用同一 Host 连接与数据，切换不重启核心、不丢失当前会话。')
-          .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.font_secondary'))
-        Column({ space: 10 }) {
-          Column({ space: 4 }) {
-            Row() {
-              Text('鸿蒙原生')
-                .fontSize(Fs.BODY)
-                .fontWeight(600)
-                .fontColor($r('sys.color.font_primary'))
-                .layoutWeight(1)
-              Text(this.uiStyle === 'harmony' ? '✓ 当前' : '切换')
-                .fontSize(Fs.CAPTION)
-                .fontColor(this.uiStyle === 'harmony' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
-            }
-            .width('100%')
-            Text('ArkUI 原生界面，适合手机高频使用')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(12)
-          .backgroundColor($r('sys.color.background_secondary'))
-          .border({ width: 1, color: this.uiStyle === 'harmony' ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
-          .onClick(() => { this.applyUiStyle('harmony'); })
-
-          Column({ space: 4 }) {
-            Row() {
-              Text('官方 DSH 网页')
-                .fontSize(Fs.BODY)
-                .fontWeight(600)
-                .fontColor($r('sys.color.font_primary'))
-                .layoutWeight(1)
-              Text(this.uiStyle === 'dsh' ? '✓ 当前' : '切换')
-                .fontSize(Fs.CAPTION)
-                .fontColor(this.uiStyle === 'dsh' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
-            }
-            .width('100%')
-            Text('保留完整官方 Web UI，适合熟悉桌面端的操作')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(12)
-          .backgroundColor($r('sys.color.background_secondary'))
-          .border({ width: 1, color: this.uiStyle === 'dsh' ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
-          .onClick(() => { this.applyUiStyle('dsh'); })
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding(20)
-      .alignItems(HorizontalAlign.Start)
+  /**
+   * 界面风格面板的 sheet 参数：与关于面板同源——手机（窗口 <600vp）是铺满宽度的
+   * 底部半模态（不传 width，由 detents 定高），大屏才保留 360 宽的居中弹窗。
+   * 沉浸光感材质复用 aboutSheetMaterial()（THICK、不赋色），系统拖拽条关掉，
+   * 底部形态由面板自画指示条，文字深浅跟 systemAppearance（材质同侧）走。
+   */
+  private styleSheetOptions(): SheetOptions {
+    const wide: boolean = this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP;
+    const opts: SheetOptions = {
+      preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
+      height: wide ? 420 : 400,
+      showClose: false, dragBar: false,
+      systemMaterial: this.aboutSheetMaterial(),
+      onDisappear: (): void => { this.styleSheetOpen = false; }
+    };
+    if (wide) {
+      opts.width = 360;
     }
+    return opts;
   }
 
+  @Builder
+  StyleOptionCard(style: string, title: string, desc: string) {
+    Row({ space: Sp.M }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (style === 'harmony') {
+          Column({ space: 4 }) {
+            Row({ space: 4 }) {
+              Circle({ width: 6, height: 6 })
+                .fill($r('sys.color.brand'))
+              Row()
+                .width(24)
+                .height(5)
+                .borderRadius(Radius.XS)
+                .backgroundColor(this.aboutSheetDark() ? '#3A4A63' : '#CBD8EE')
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Row()
+              .width('100%')
+              .height(12)
+              .borderRadius(Radius.S)
+              .backgroundColor(this.aboutSheetDark() ? '#263A59' : '#D8E4F8')
+            Row({ space: 4 }) {
+              Row()
+                .width('56%')
+                .height(6)
+                .borderRadius(Radius.XS)
+                .backgroundColor($r('sys.color.brand'))
+              Blank()
+              Circle({ width: 10, height: 10 })
+                .fill($r('sys.color.brand'))
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .padding(Sp.S)
+          .borderRadius(Radius.M)
+          .backgroundColor(this.aboutSheetDark() ? '#18243A' : '#EEF4FF')
+        } else {
+          Column({ space: 4 }) {
+            Row({ space: 4 }) {
+              Circle({ width: 6, height: 6 })
+                .fill('#6EA2FF')
+              Row()
+                .width(22)
+                .height(5)
+                .borderRadius(Radius.XS)
+                .backgroundColor('#3A4356')
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Row()
+              .width('100%')
+              .height(12)
+              .borderRadius(Radius.S)
+              .backgroundColor('#2A3140')
+            Row({ space: 4 }) {
+              Row()
+                .width('50%')
+                .height(6)
+                .borderRadius(Radius.XS)
+                .backgroundColor('#3A4356')
+              Blank()
+              Circle({ width: 10, height: 10 })
+                .fill('#6EA2FF')
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .padding(Sp.S)
+          .borderRadius(Radius.M)
+          .backgroundColor('#1D2433')
+        }
+      }
+      .width(64)
+      .height(64)
+      .borderRadius(Radius.M)
+      .clip(true)
+
+      Column({ space: 4 }) {
+        Row({ space: 6 }) {
+          Text(title)
+            .fontSize(Fs.BODY)
+            .fontWeight(600)
+            .fontColor($r('sys.color.font_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (this.uiStyle === style) {
+            Text('当前')
+              .fontSize(Fs.CAPTION)
+              .fontWeight(600)
+              .fontColor($r('sys.color.brand'))
+              .padding({ left: Sp.S, right: Sp.S, top: 2, bottom: 2 })
+              .borderRadius(Radius.S)
+              .backgroundColor($r('sys.color.background_primary'))
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        Text(desc)
+          .fontSize(Fs.CAPTION)
+          .lineHeight(Fs.CAPTION * 1.45)
+          .fontColor($r('sys.color.font_secondary'))
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (this.uiStyle === style) {
+        SymbolGlyph($r('sys.symbol.checkmark_circle'))
+          .fontSize(20)
+          .fontColor([$r('sys.color.brand')])
+      } else {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(16)
+          .fontColor([$r('sys.color.font_tertiary')])
+      }
+    }
+    .width('100%')
+    .padding(Sp.M)
+    .borderRadius(Radius.L)
+    .backgroundColor($r('sys.color.background_secondary'))
+    .border({
+      width: this.uiStyle === style ? 1.5 : 1,
+      color: this.uiStyle === style ? $r('sys.color.brand') : $r('sys.color.comp_divider')
+    })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => { this.applyUiStyle(style); })
+  }
+
+  @Builder
+  UiStyleSheet() {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Column() {
+        if (this.aboutSheetIsBottom()) {
+          Row()
+            .width(36)
+            .height(Sp.XS)
+            .borderRadius(Radius.XS)
+            .backgroundColor($r('sys.color.font_tertiary'))
+            .margin({ top: Sp.S })
+        }
+        Row({ space: Sp.M }) {
+          Column({ space: 4 }) {
+            Text('界面风格')
+              .fontSize(Fs.TITLE_M)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.font_primary'))
+            Text('两套界面共用同一 Host 连接与数据，切换不重启核心、不丢失当前会话。')
+              .fontSize(Fs.CAPTION)
+              .lineHeight(Fs.CAPTION * 1.45)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(16)
+              .fontColor([$r('sys.color.font_secondary')])
+          }
+          .width(36)
+          .height(36)
+          .backgroundColor($r('sys.color.background_secondary'))
+          .onClick(() => { this.styleSheetOpen = false; })
+        }
+        .width('100%')
+        .margin({ top: this.aboutSheetIsBottom() ? Sp.M : 0 })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column({ space: Sp.M }) {
+            this.StyleOptionCard('harmony', '鸿蒙原生', 'ArkUI 原生界面，轻快流畅，适合日常使用')
+            this.StyleOptionCard('dsh', '官方 DSH 网页', '保留完整官方网页界面，适合桌面端习惯')
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .align(Alignment.TopStart)
+        .margin({ top: Sp.M })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: Sp.L, right: Sp.L, top: Sp.S, bottom: HarmonySpacing.PAGE })
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor(this.aboutSheetMaterial() === undefined
+        ? HarmonyAppColor.surface(this.aboutSheetDark()) : Color.Transparent)
+    }
+  }
   /** 开关落地（异步，不阻塞桥）。 */
   private applyCloudEnabled(on: boolean): void {
     SyncEngine.setEnabled(on).then((reason: string): void => {
@@ -6165,6 +6342,12 @@ struct WebApp {
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
     /* 触摸按压高亮去除（2026-12-09）：见 TAP_HIGHLIGHT_SHIM_JS 头注。 */
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
+    /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
+    { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
+    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
+    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
+    /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
+    { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     { script: MARKET_WIDE_SHIM_JS, scriptRules: ['*'] },
@@ -6815,6 +6998,7 @@ struct WebApp {
     }
     window.getLastWindow(ctx).then((win: window.Window) => {
       this.decorWin = win;
+      this.applyWindowWidth(win);
       this.applyDecorRect(win.getTitleButtonRect());
       win.on('windowTitleButtonRectChange', (rect: window.TitleButtonRect) => {
         this.applyDecorRect(rect);
@@ -7995,6 +8179,17 @@ struct WebApp {
     }
     this.systemBarApplied = mode;
     this.themeMode = mode; // @State：图标/三键等图形元素据此取色（见字段注释）
+    /*
+     * 【外观切换后必须重采页面底色（2026-12-21 手机真机）】pageBg 只在 onPageEnd 采一次：
+     * 应用内由浅色切到深色后它仍是浅色时采到的 #FFFFFF，下面这行 `windowBg` 便继续取白，
+     * 而手持档状态栏透明、露出的是根容器底色 ⇒ 深色页面头顶一条白带。
+     * 官方 ui-theme 改 color-scheme 后 body 背景同步生效，故这里立即重采一次；
+     * 样式可能稍晚稳定，400ms 后再补一次（与 onPageEnd 同口径，幂等）。
+     */
+    this.samplePageBackground();
+    setTimeout((): void => {
+      this.samplePageBackground();
+    }, 400);
     // 取色只有一份真源（平台侧 windowChromeFor）：能力层在切后台时的"再收敛一次"用同一份，
     // 见 platform/.../WindowChrome.ets 与 docs/166 §2 的竞态说明。
     const chrome = windowChromeFor(mode);
@@ -8266,7 +8461,10 @@ struct WebApp {
     }
   }
 
-  /** 粘贴：先完成运行时授权，再读系统剪贴板 → 注入 web 当前焦点处。 */
+  /**
+   * 粘贴：先完成运行时授权，再读系统剪贴板（文字 / HTML / 图片）→ 合成官方
+   * paste 路由。与 entry/tablet 共用平台层实现；图片走官方 file intake。
+   */
   private async pasteFromClipboard(): Promise<void> {
     if (this.phase === WebPhase.BOOTING) {
       return;
@@ -8277,19 +8475,20 @@ struct WebApp {
       return;
     }
     try {
-      const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
-      const data: pasteboard.PasteData = await board.getData();
-      const text: string | undefined = data.getPrimaryText();
-      if (text === undefined || text.length === 0) {
-        return; // 空剪贴板：与桌面「粘贴无内容」一致，静默
+      const payload: WebClipboardPayload = await readWebClipboardPayload();
+      if (payload.kind === 'empty') {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', 'empty or unsupported clipboard');
+        return;
       }
-      // JSON.stringify 把任意文本（引号/换行/反斜杠）编码成安全 JS 字面量
-      const js: string = `document.execCommand('insertText', false, ${JSON.stringify(text)})`;
-      this.controller.runJavaScript(js);
+      const script: string = buildWebClipboardPasteScript(payload);
+      this.controller.runJavaScript(script, (err: BusinessError, result: string): void => {
+        this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste',
+          `kind=${payload.kind} err=${err ? err.message : 'none'} result=${result}`);
+      });
       await hapticTap();
     } catch (e) {
       const err = e as BusinessError;
-      hilog.warn(DOMAIN, TAG, '剪贴板读取失败：code=%{public}d msg=%{public}s', err.code, err.message);
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webpaste', `exception ${err.message}`);
     }
   }
 
@@ -8543,12 +8742,72 @@ struct WebApp {
     }
   }
 
+  /**
+   * 关于面板的 sheet 参数（随窗口宽度、应用外观重算，故读 @State windowWidthVp / themeMode）。
+   *
+   * 形态由框架按窗口宽度裁定，preferType 说了不算：窗口 <600vp（手机）只有底部样式，居中样式
+   * 要 ≥600vp（折叠展开）才成立。两种形态各取所需：
+   * - 底部样式：**不传 width**，sheet 默认铺满窗口宽。此前恒传 360vp，手机上左右各留一条边
+   *   （2026-12-21 真机：sheet 页 [53..1268] / 1320px）。此形态下 height 无效、高度由 detents 定：
+   *   两档停靠 —— 中档约等于原先的 448vp，大档留给开源声明的长清单（原先固定 448vp，几百行
+   *   只能在小半屏里滚）。系统拖拽条关掉：它建在系统主题作用域里，底色跟**系统**深浅色，
+   *   系统深色 + 应用浅色时浅色面板顶上横一条深色带（同次真机复现）；指示条改由 AboutPanel
+   *   自画（dragHandle，随应用外观取色）。
+   * - 居中样式：保留 360×448 的紧凑弹窗（此形态下 MEDIUM / LARGE 档位无效，height 生效）。
+   *
+   * 材质：沉浸光感（THICK，不赋色）——保留完整材质滤镜/折射/高光；`materialColor` 哪怕留一成
+   * 透明度也会把光感盖成接近纯白（2026-12-21 真机：90% 白赋色下用户反馈"没感觉有沉浸光感"）。
+   * 材质层自身深浅跟**当前显示外观**走，所以面板文字也按 `systemAppearance()` 取深浅（与材质同一侧），
+   * 不再用赋色去硬掰应用外观；材质不可用（API<26 等）时 AboutPanel 退回实底兜底。
+   */
+  private aboutSheetOptions(): SheetOptions {
+    const opts: SheetOptions = {
+      preferType: SheetType.CENTER, height: 448,
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      showClose: false, dragBar: false,
+      systemMaterial: this.aboutSheetMaterial(),
+      onDisappear: (): void => { this.aboutOpen = false; }
+    };
+    if (this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP) {
+      opts.width = 360;
+    }
+    return opts;
+  }
+
+  /** 关于 sheet 的材质是否已构造过（含"判定为不可用"的结果，避免每帧重建材质对象）。 */
+  private aboutMaterialBuilt: boolean = false;
+  private aboutMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
+
+  /**
+   * 关于 sheet 的沉浸光感材质（THICK、不赋色，构造一次复用）：返回 undefined = 挂不上
+   * （API<26 / 设备不支持），此时 AboutPanel 改用自带实底兜底（solidSurface）。
+   */
+  private aboutSheetMaterial(): uiMaterial.ImmersiveMaterial | undefined {
+    if (!this.aboutMaterialBuilt) {
+      this.aboutMaterialBuilt = true;
+      this.aboutMaterial = immersiveMaterialSupported() ? dialogMaterial() : undefined;
+    }
+    return this.aboutMaterial;
+  }
+
+  /** 当前窗口是否窄到只落成底部样式（见 aboutSheetOptions）。 */
+  private aboutSheetIsBottom(): boolean {
+    return this.windowWidthVp < SHEET_CENTER_MIN_WINDOW_VP;
+  }
+
+  /** 面板文字深浅跟材质层的实际外观（systemAppearance，与 config.colorMode 同源）走，不跟 Web 应用外观。 */
+  private aboutSheetDark(): boolean {
+    return this.systemAppearance() === 'dark';
+  }
+
   @Builder
   ProjectAboutSheet() {
-    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
       AboutPanel({
         coreVersion: this.dshCoreVersion(),
-        themeDark: this.themeMode === 'dark',
+        themeDark: this.aboutSheetDark(),
+        dragHandle: this.aboutSheetIsBottom(),
+        solidSurface: this.aboutSheetMaterial() === undefined,
         onLink: (url: string): void => this.openExternal(url, 'confirm'),
         onClose: (): void => { this.aboutOpen = false; }
       })
@@ -8995,18 +9254,18 @@ struct WebApp {
        * 一并删掉了（动作分支与 import 都还在）。门禁 `check-cloud-sync-plugin`
        * 的「原生壳必须有 CloudSyncSettings({」当场判红 —— 这条判据救了一次。
        */
-      /* 关于本项目 Sheet（账号菜单回调打开；手机宽度自适应居中）。 */
+/* 关于本项目 Sheet（账号菜单回调打开）。
+         【sheet 外框管不到主题】sheet 页（材质 / 系统拖拽条）建在系统主题作用域里：锚点外再包一层
+         WithTheme 也不跟应用外观（2026-12-21 手机真机验证过，浅色面板顶上仍是一条系统深色的拖拽条区）。
+         所以应用外观只由面板这一侧负责：材质按应用外观赋色（aboutSheetOptions）、系统拖拽条关掉改由
+         AboutPanel 自画指示条，builder 内再包 WithTheme 管内容里的滚动条。 */
       Column()
         .width(1)
         .height(1)
         .position({ x: 0, y: 0 })
         .hitTestBehavior(HitTestMode.None)
         .id('dshm-account-anchor')
-        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), {
-          preferType: SheetType.CENTER, width: 360, height: 448, showClose: false, dragBar: false,
-          systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.aboutOpen = false; }
-        })
+        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), this.aboutSheetOptions())
 
       /* 界面风格 Sheet（账号菜单 → 界面风格打开；手机端原生居中浮层）。 */
       Column()
@@ -9015,11 +9274,7 @@ struct WebApp {
         .position({ x: 0, y: 0 })
         .hitTestBehavior(HitTestMode.None)
         .id('dshm-ui-style-anchor')
-        .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), {
-          preferType: SheetType.CENTER, width: 340, height: 360, showClose: true, dragBar: true,
-          systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.styleSheetOpen = false; }
-        })
+        .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), this.styleSheetOptions())
 
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()

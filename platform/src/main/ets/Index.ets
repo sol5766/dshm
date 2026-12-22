@@ -26,6 +26,15 @@ export type { KeepAliveFacts } from './notify/KeepAlive';
 
 // ── 系统能力 ──
 export { clearClipboard, copyText, readText } from './system/Clipboard';
+export {
+  buildWebClipboardPasteScript,
+  readWebClipboardPayload,
+  requestClipboardReadPermission,
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
+} from './system/WebClipboard';
+export type { WebClipboardPayload } from './system/WebClipboard';
+export { WEB_MOUSE_SELECTION_SHIM_JS } from './system/WebSelection';
 export { hapticTap } from './system/Haptic';
 export { isOpenableUrl, openExternalUrl, OPEN_LINK_CTX_KEY } from './system/OpenLink';
 // ArkWeb 网页下载落地（Session 日志 / 工作区文件）：见 system/WebDownloads.ets
