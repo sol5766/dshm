@@ -154,6 +154,29 @@ function patchCuaToolsGate(coreDir, diag) {
 }
 
 /**
+ * ⑤ 右坞 openTabIn：主栏合成会话在混合壳里没有挂 rightbar.session 槽位，
+ *    控制器的 adopted 表缺少其 store，openTabIn 静默 no-op。这里给控制器挂上
+ *    store 工厂；openTabIn 发现目标会话无 actions 时惰性 create（其 create 钩子
+ *    会同步 adopt），随后正常 placeTab。
+ */
+function patchSidebarRightLazyAdopt(coreDir, diag) {
+  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-client-ui-sidebar-right', 'lib', 'client.js');
+  applyOnce(file, 'DSHM 右坞合成会话惰性采纳补丁', (source) => {
+    const a = 'openTabIn(sessionId,kind,options={}){const actions=this.actionsFor(sessionId);if(actions!==void 0)this.placeTab(sessionId,actions,kind,options)}';
+    const b = 'openTabIn(sessionId,kind,options={}){let actions=this.actionsFor(sessionId);if(actions===void 0&&this.fallbackStore!==void 0){try{this.fallbackStore.create(sessionId)}catch(error){console.error(`DSHM sidebarRight lazy adopt failed`,error)}actions=this.actionsFor(sessionId)}if(actions!==void 0)this.placeTab(sessionId,actions,kind,options)}';
+    const c = 'const store={...handle,create:scopeKey=>{';
+    const d = 'const store={...handle,create:scopeKey=>{';
+    if (source.split(a).length - 1 !== 1 || source.split(c).length - 1 !== 1) return source;
+    let out = source.replace(a, () => b);
+    out = out.replace(c, () => 'controller.fallbackStore=undefined;' + d + '');
+    const marker = 'const injected={syncPresentation(';
+    if (out.split(marker).length - 1 !== 1) return out;
+    out = out.replace(marker, () => 'controller.fallbackStore=store;' + marker);
+    return out;
+  }, diag);
+}
+
+/**
  * @param {{ coreDir: string, diag: (line: string) => void }} options
  */
 function patchCoreRuntimeFixes(options) {
@@ -163,6 +186,7 @@ function patchCoreRuntimeFixes(options) {
   patchFsLocal(coreDir, diag);
   patchSandboxLocal(coreDir, diag);
   patchCuaToolsGate(coreDir, diag);
+  patchSidebarRightLazyAdopt(coreDir, diag);
 }
 
 module.exports = { patchCoreRuntimeFixes };
