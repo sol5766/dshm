@@ -177,6 +177,42 @@ function patchSidebarRightLazyAdopt(coreDir, diag) {
 }
 
 /**
+ * ⑥ 同名 bundle 解析回退：上游 `resolveBundleDir` 锚点核心包优先于 profile。核心内置的
+ *    `@deepseek-ai/dsh-client-ui-action-cards` 只声明 `dsh.client`（web-app 内置 client 行），
+ *    没有 `dsh.bundle`；本地同名 alpha 组合包在 profile 声明了 `dsh.bundle.patch`。上游仍先
+ *    读到核心纯客户端行 ⇒ `bundleManifest` 为空 ⇒ 安装报 `not-bundle`，启动加载也会跳过该层。
+ *    这里放宽解析：锚点/profile 副本任一声明 `dsh.bundle` 即返回该副本；都没声明时退回首个
+ *    存在目录（与上游行为一致）。核心自带 bundle 仍优先于 profile（安装优先契约不变）。
+ */
+function patchBundleProfileFallback(coreDir, diag) {
+  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-app-boot', 'lib', 'index.js');
+  applyOnce(file, 'DSHM 同名 bundle profile 回退补丁', (source) => swapAll(source, [[
+    'function resolveBundleDir(binName, packageName, installAnchor, profileDir) {\n' +
+      '\tfor (const anchor of [installAnchor, join(profileDir, "package.json")]) {\n' +
+      '\t\tconst dir = packageDirFromAnchor(anchor, packageName);\n' +
+      '\t\tif (dir !== void 0) return dir;\n' +
+      '\t}\n' +
+      '\tthrow new Error(`${binName}: cannot resolve profile bundle ${JSON.stringify(packageName)} from the dsh installation or ${profileDir}; run \'dsh plugin --profile ${basename(profileDir)} install\' if its dependency is not installed`);\n' +
+      '}',
+    'function resolveBundleDir(binName, packageName, installAnchor, profileDir) {\n' +
+      '\tlet dshmFallback;\n' +
+      '\tfor (const anchor of [installAnchor, join(profileDir, "package.json")]) {\n' +
+      '\t\tconst dir = packageDirFromAnchor(anchor, packageName);\n' +
+      '\t\tif (dir === void 0) continue;\n' +
+      '\t\tif (dshmFallback === void 0) dshmFallback = dir;\n' +
+      '\t\t/* DSHM 同名 bundle profile 回退补丁 2026-12-22：锚点核心包未声明 dsh.bundle（内置 web\n' +
+      '\t\t * client 行）而 profile 同名副本声明了 bundle 时回退到 profile 副本；核心自带 bundle\n' +
+      '\t\t * 仍优先于 profile（安装优先契约不变）。 */\n' +
+      '\t\tconst dshmManifest = readProfileManifest(binName, dir);\n' +
+      '\t\tif (dshmManifest?.dsh?.bundle !== void 0) return dir;\n' +
+      '\t}\n' +
+      '\tif (dshmFallback !== void 0) return dshmFallback;\n' +
+      '\tthrow new Error(`${binName}: cannot resolve profile bundle ${JSON.stringify(packageName)} from the dsh installation or ${profileDir}; run \'dsh plugin --profile ${basename(profileDir)} install\' if its dependency is not installed`);\n' +
+      '}',
+  ]]), diag);
+}
+
+/**
  * @param {{ coreDir: string, diag: (line: string) => void }} options
  */
 function patchCoreRuntimeFixes(options) {
@@ -187,6 +223,7 @@ function patchCoreRuntimeFixes(options) {
   patchSandboxLocal(coreDir, diag);
   patchCuaToolsGate(coreDir, diag);
   patchSidebarRightLazyAdopt(coreDir, diag);
+  patchBundleProfileFallback(coreDir, diag);
 }
 
 module.exports = { patchCoreRuntimeFixes };

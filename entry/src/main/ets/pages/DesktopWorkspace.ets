@@ -113,7 +113,8 @@ import { DesktopAccountQuotaDialog, DesktopQuotaToast, DESKTOP_QUOTA_TOAST_HOLD_
   from '../desktop/DesktopQuotaNotice';
 import type { DesktopQuotaNotice } from '../desktop/DesktopQuotaNoticeModel';
 import { controlMaterial, copyText, dialogMaterial, folderSelectionAvailable, mimeTypeForName, openExternalUrl, openFileLocation, openSystemPreview, PickOutcome,
-  FormFactor, HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration } from 'platform';
+  FormFactor, HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration,
+  StartupPhase, startupMarks } from 'platform';
 import { desktopMenuOptions, desktopPluginEntryItems } from '../desktop/DesktopMenuOptions';
 import { DesktopMenuRow } from '../desktop/DesktopMenuList';
 import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
@@ -13733,6 +13734,9 @@ struct DesktopWorkspace {
     if (ready && !this.measured && (this.ready || this.workbenchSeedModel() !== undefined)) {
       this.measured = true;
       hilog.warn(DOMAIN, TAG, 'DSHM-TRACE ArkUI 工作区和会话列表可见');
+      // S3F：原生工作台首帧已上屏（晚于 EntryAbility 的 loadContent 回调 S3），
+      // 写入启动标记 JSONL，供真机首帧延迟采集（startupMarks 内部按 id 幂等）。
+      startupMarks.mark('S3F', StartupPhase.FIRST_FRAME, 'first_painted_frame', 'workspace-visible');
     }
   }
 

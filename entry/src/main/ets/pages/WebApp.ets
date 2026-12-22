@@ -8597,6 +8597,8 @@ struct WebApp {
       if (this.startupPageActive && this.phase === WebPhase.READY && !this.webVisibleFrameReported) {
         this.webVisibleFrameReported = true;
         hilog.warn(DOMAIN, TAG, 'DSHM-TRACE ArkWeb 内容可见帧');
+        // S3F：ArkWeb 内容可见帧打点，写入启动标记 JSONL（id 幂等，重复回调不重复记录）。
+        startupMarks.mark('S3F', StartupPhase.FIRST_FRAME, 'first_painted_frame', 'web-visible-frame');
       }
     }));
   }

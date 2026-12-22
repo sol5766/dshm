@@ -765,11 +765,19 @@ function makeUserRowYamlFixtureParser() {
   }
 
   // 顶层安装事务仍按 Cordis 根入口严格校验，只有 job.depth>0 才走依赖子路径判据。
+  // 2026-12-22 重构：内联三元收敛为 placementLoadabilityReason(profileDir, packageName, job, dest)
+  // 辅助判据；锚点从内联表达式改为辅助函数名 + 两处调用点，契约不变（depth 0 严格根入口，
+  // 非零深度只校验依赖子路径存在性）。
   {
     const installer = fs.readFileSync(path.join(__dirname, '..', 'hostcore', 'app', 'dshm-installer.js'), 'utf8');
+    const helperDefined = /function\s+placementLoadabilityReason\(profileDir, packageName, job, dest\)/.test(installer);
+    const depthZeroStrict = /!\s*job\s*\|\|\s*job\.depth === 0\)/.test(installer);
+    const rootEntryLoadable = /return\s+userRowLoadable\(profileDir, packageName\)/.test(installer);
+    const depExists = /fs\.existsSync\(path\.join\(dest, 'package\.json'\)\)/.test(installer);
+    const callResolved = /placementLoadabilityReason\(profileDir, resolved\.name, job, dest\)/.test(installer);
+    const callFinal = /placementLoadabilityReason\(profileDir, finalName, job, finalDest\)/.test(installer);
     check('installer 以 depth 区分根插件与传递依赖入口校验',
-      /job\.depth === 0\s*\?\s*userRowLoadable\(profileDir, finalName\)\s*:\s*userRowDependencyLoadable\(profileDir, finalName\)/.test(installer)
-        && /job\.depth === 0\s*\?\s*userRowLoadable\(profileDir, resolved\.name\)\s*:\s*userRowDependencyLoadable\(profileDir, resolved\.name\)/.test(installer));
+      helperDefined && depthZeroStrict && rootEntryLoadable && depExists && callResolved && callFinal);
   }
 
   // ── 13. quarantine 不应因普通启动失败而隔离 home patch ──

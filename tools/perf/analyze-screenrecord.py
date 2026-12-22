@@ -172,6 +172,14 @@ def sweep_detected(prev_bright_ratio: Optional[float], prev_centroid_x: Optional
     return shift >= max(1.0, shift_frac * frame_width)
 
 
+def first_content_frame_index(luma_means: List[float], threshold: float) -> Optional[int]:
+    """首个平均亮度达到阈值的帧索引；全黑/全暗返回 None。"""
+    for i, v in enumerate(luma_means):
+        if v >= threshold:
+            return i
+    return None
+
+
 # ---------------------------------------------------------------------------
 # 帧解码与差分
 # ---------------------------------------------------------------------------
@@ -308,6 +316,7 @@ def analyze_video(video: str, args: argparse.Namespace) -> dict:
     # 逐帧差分 + 扫光
     diffs: List[float] = []
     sweep_frames = 0
+    luma_means: List[float] = []
     prev_arr = None
     prev_bright_ratio: Optional[float] = None
     prev_centroid_x: Optional[float] = None
@@ -336,10 +345,12 @@ def analyze_video(video: str, args: argparse.Namespace) -> dict:
                 centroid_x = float((cols * bright_mask).sum() / bright_mask.sum())
             else:
                 centroid_x = None
+            luma_means.append(float(luma.mean()))
         else:  # 纯 Python 兜底（慢）
             view = arr
             bright_cnt = 0
             col_sum = 0
+            luma_sum = 0.0
             if prev_arr is not None:
                 diff_acc = 0
                 n = len(view)
@@ -350,11 +361,13 @@ def analyze_video(video: str, args: argparse.Namespace) -> dict:
             px_per_row = width if not roi_xywh else roi_xywh[2]
             for idx, (pr, pg, pb) in enumerate(view):
                 luma = 0.299 * pr + 0.587 * pg + 0.114 * pb
+                luma_sum += luma
                 if luma >= args.bright_threshold:
                     bright_cnt += 1
                     col_sum += idx % px_per_row
             bright_ratio = bright_cnt / len(view) if view else 0.0
             centroid_x = col_sum / bright_cnt if bright_cnt else None
+            luma_means.append(luma_sum / len(view) if view else 0.0)
 
         sweep = sweep_detected(
             prev_bright_ratio, prev_centroid_x, bright_ratio, centroid_x,
@@ -396,10 +409,26 @@ def analyze_video(video: str, args: argparse.Namespace) -> dict:
         "shiftFrac": args.sweep_shift_frac,
     }
     report["roi"] = roi_xywh
+
+    # 首个内容帧：平均亮度越过黑场阈值的首帧；pts 相对录屏起点，对齐 aa start 需结合
+    # 录屏启动时刻（measure-cold-start-frames.mjs 记录 startDelayMs）。
+    first_content: Optional[dict] = None
+    first_idx = first_content_frame_index(luma_means, args.black_threshold_luma)
+    if first_idx is not None and first_idx < len(pts):
+        first_content = {
+            "index": first_idx,
+            "ptsSec": round(pts[first_idx], 3),
+            "delayMsFromVideoStart": round(pts[first_idx] * 1000),
+            "meanLuma": round(luma_means[first_idx], 3),
+            "blackThresholdLuma": args.black_threshold_luma
+        }
+    report["firstContentFrame"] = first_content
+
     report["thresholds"] = {
         "diffThreshold": args.diff_threshold,
         "droppedFactor": args.dropped_factor,
         "maxWidth": args.max_width,
+        "blackThresholdLuma": args.black_threshold_luma,
     }
     return report
 
@@ -432,6 +461,10 @@ def _self_test() -> int:
     check("质心位移足够大算扫光", sweep_detected(0.05, 100.0, 0.05, 200.0, 0.01, 0.05, 320))
     check("高亮比例不足不算扫光", not sweep_detected(None, None, 0.002, 100.0, 0.01, 0.05, 320))
 
+    # 3b. 首个内容帧索引：全暗返回 None，越过阈值取首帧
+    check("全暗首帧为 None", first_content_frame_index([2.0, 5.0, 10.0], 18.0) is None)
+    check("首个越阈帧索引", first_content_frame_index([2.0, 5.0, 20.0, 30.0], 18.0) == 2)
+
     # 4. ffmpeg 端到端：合成短片并分析
     ffmpeg = resolve_ffmpeg()
     if ffmpeg is None:
@@ -452,6 +485,7 @@ def _self_test() -> int:
                     roi=None, diff_threshold=6, bright_threshold=230,
                     sweep_min_ratio=0.008, sweep_shift_frac=0.05,
                     max_width=320, dropped_factor=1.5,
+                    black_threshold_luma=18.0, start_epoch_ms=None,
                 )
                 report = analyze_video(clip, args)
                 check("端到端帧数 ≥ 50", report["frames"]["count"] >= 50)
@@ -492,6 +526,10 @@ def main() -> int:
                         help="抽帧缩放最大宽度（限制内存，默认 640）")
     parser.add_argument("--dropped-factor", type=float, default=1.5,
                         help="掉帧判定：标称间隔 × 因子（默认 1.5）")
+    parser.add_argument("--black-threshold-luma", type=float, default=18.0,
+                        help="首个内容帧平均亮度阈值（luma 0–255，默认 18）")
+    parser.add_argument("--start-epoch-ms", type=float, default=None,
+                        help="aa start 的 epoch 毫秒（仅记录对齐参考；首帧延迟仍以录屏起点 pts 为准）")
     parser.add_argument("--self-test", action="store_true", help="运行纯函数 + 端到端自测")
     args = parser.parse_args()
 

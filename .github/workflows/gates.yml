@@ -867,15 +867,6 @@ jobs:
       - name: 门禁 · check-cloud-import（宿主导入：zstd 首帧改写 · 工作区合并 · 不覆盖本机）
         if: ${{ !cancelled() }}
         run: node tools/check-cloud-import.mjs
-      - name: 门禁 · check-sync-engine（上传/拉取/导入/登录状态机收敛）
-        if: ${{ !cancelled() }}
-        run: node tools/check-sync-engine.mjs
-      - name: 门禁 · check-sync-contract（12 列云侧契约自洽）
-        if: ${{ !cancelled() }}
-        run: node tools/check-sync-contract.mjs
-      - name: 门禁 · check-cloud-sync-plugin（云同步分区与三端壳桥启用态 · 带变异体）
-        if: ${{ !cancelled() }}
-        run: node tools/check-cloud-sync-plugin.mjs --self-test
 
       - name: 自检 · check-bundled-core-rollback
         if: ${{ !cancelled() }}
@@ -3352,6 +3343,22 @@ jobs:
       - name: 门禁 · check-sync-engine（云同步引擎 / 任务 / 设置面板行为）
         if: ${{ !cancelled() }}
         run: node tools/check-sync-engine.mjs
+
+      - name: 门禁 · check-runtime-fixes-anchors（启动期核心补丁锚点命中 · 带变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-runtime-fixes-anchors.mjs
+
+      - name: 自检 · check-runtime-fixes-anchors
+        if: ${{ !cancelled() }}
+        run: node tools/check-runtime-fixes-anchors.mjs --self-test
+
+      - name: 门禁 · check-feature-batch-20261221（F1/F3/F4/F6 批次 + 闪控球回归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-feature-batch-20261221.mjs
+
+      - name: 门禁 · check-mobile-ui（手机鸿蒙原生移动 UI 垂直线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-mobile-ui.mjs
 
 - name: 门禁 · check-tar-extract（tar 解压路径穿越 / 符号链接等安全用例）
   if: ${{ !cancelled() }}

@@ -18,10 +18,11 @@
  *   node tools/perf/measure-cold-start-frames.mjs --self-test
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveDevecoRoot } from '../lib/deveco-home.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -64,10 +65,17 @@ function firstContentOffsetMs(intervals, videoStartMs = 0) {
 function resolveHdc() {
   const fromEnv = process.env.DSHM_HDC;
   if (fromEnv && existsSync(fromEnv)) return fromEnv;
-  const candidates = [
-    join(process.env.USERPROFILE ?? '', 'AppData/Local/Huawei/Sdk/default/openharmony/toolchains/hdc.exe'),
-    'C:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/toolchains/hdc.exe'
-  ];
+  const roots = [
+    process.env.DEVECO_HOME,
+    resolveDevecoRoot(),
+    join(process.env.USERPROFILE ?? '', 'AppData/Local/Huawei/Sdk'),
+  ].filter((root) => typeof root === 'string' && root.length > 0);
+  const candidates = [];
+  for (const root of roots) {
+    candidates.push(join(root, 'sdk', 'default', 'openharmony', 'toolchains', 'hdc.exe'));
+    candidates.push(join(root, 'default', 'openharmony', 'toolchains', 'hdc.exe'));
+    candidates.push(join(root, 'openHarmony', 'Sdk', 'toolchains', 'hdc.exe'));
+  }
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
   }
@@ -91,11 +99,29 @@ function listTargets() {
     .filter((line) => line.length > 0 && line !== '[Empty]');
 }
 
-/** 本地是否有 ffmpeg（PATH 或常见 SDK 位）；只用于决定能否离线解析录屏。 */
+/**
+ * 本地 ffmpeg 解析：环境变量 DSHM_FFMPEG_EXE 优先；其次 pylibs 自带 imageio_ffmpeg
+ * 二进制（与 analyze-screenrecord.py 同一套 pylibs 目录）；最后回退 PATH。
+ * 只用于决定能否离线解析录屏；缺失时保留录屏产物并标注，不伪造首帧。
+ */
 function resolveFfmpeg() {
+  const envExe = process.env.DSHM_FFMPEG_EXE;
+  if (envExe && existsSync(envExe)) return { exe: envExe, source: 'env' };
+  const pylibs = [
+    process.env.DSHM_PYLIBS,
+    'D:\\Temp\\dshm-r206-tools\\pylibs',
+    join(ROOT, 'tools', 'perf', '_pylibs')
+  ].filter(Boolean);
+  for (const dir of pylibs) {
+    const binDir = join(dir, 'imageio_ffmpeg', 'binaries');
+    try {
+      const hits = readdirSync(binDir).filter((f) => /^ffmpeg-.*\.exe$/.test(f));
+      if (hits.length > 0) return { exe: join(binDir, hits[0]), source: 'pylibs-imageio' };
+    } catch { /* 目录不存在则跳过 */ }
+  }
   try {
     execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
-    return 'ffmpeg';
+    return { exe: 'ffmpeg', source: 'path' };
   } catch {
     return null;
   }
@@ -112,7 +138,7 @@ function analyzeVideo(localVideo, opts) {
   }
   let log = '';
   try {
-    execFileSync(ffmpeg, ['-i', localVideo, '-vf', 'blackdetect=black_thresh=0.92', '-f', 'null', '-'], {
+    execFileSync(ffmpeg.exe, ['-i', localVideo, '-vf', 'blackdetect=black_thresh=0.92', '-f', 'null', '-'], {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
     });
   } catch (err) {
@@ -122,6 +148,7 @@ function analyzeVideo(localVideo, opts) {
   return {
     firstFrameDelayMs: firstContentOffsetMs(intervals, 0),
     source: 'screenrecord-blackdetect',
+    ffmpegSource: ffmpeg.source,
     blackIntervals: intervals
   };
 }

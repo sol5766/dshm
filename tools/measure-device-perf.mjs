@@ -34,11 +34,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveDevecoRoot } from './lib/deveco-home.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const LOG_FILES = ['node-output.log', 'dshm-host.log'];
 const LOG_DIR = (bundle) => `/data/app/el2/100/base/${bundle}/haps/entry/files`;
+/** 端侧启动分段标记 JSONL 目录（platform/diagnostics/StartupMarks.ets 落盘）。 */
+const STARTUP_MARK_DIR = (bundle) => `${LOG_DIR(bundle)}/dsh/logs/startup`;
 
 const DEFAULTS = {
   device: '7ZU0226403000317',
@@ -112,14 +115,21 @@ function parseArgs(argv) {
   return opts;
 }
 
-/** 解析 hdc 路径：环境变量优先，其次探测常见 SDK 安装位。 */
+/** 解析 hdc 路径：环境变量优先，其次统一解析口给出的 DevEco/CLT 根，再探测用户目录 SDK，最后 PATH。 */
 function resolveHdc() {
   const fromEnv = process.env.DSHM_HDC;
   if (fromEnv && existsSync(fromEnv)) return fromEnv;
-  const candidates = [
-    join(process.env.USERPROFILE ?? '', 'AppData/Local/Huawei/Sdk/default/openharmony/toolchains/hdc.exe'),
-    'C:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/toolchains/hdc.exe'
-  ];
+  const roots = [
+    process.env.DEVECO_HOME,
+    resolveDevecoRoot(),
+    join(process.env.USERPROFILE ?? '', 'AppData/Local/Huawei/Sdk'),
+  ].filter((root) => typeof root === 'string' && root.length > 0);
+  const candidates = [];
+  for (const root of roots) {
+    candidates.push(join(root, 'sdk', 'default', 'openharmony', 'toolchains', 'hdc.exe'));
+    candidates.push(join(root, 'default', 'openharmony', 'toolchains', 'hdc.exe'));
+    candidates.push(join(root, 'openHarmony', 'Sdk', 'toolchains', 'hdc.exe'));
+  }
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
   }
@@ -233,6 +243,7 @@ function readyAllowed(verdict, strictReady) {
 const FIRST_FRAME_PATTERNS = [
   { source: 'render-first-frame', re: /drawFrame|render_service.*(first|frame)|FirstFrame|first-frame|firstFrame/i },
   { source: 'window-stage', re: /onWindowStageCreate|WindowStageCreate|windowStage ready|window shown/i },
+  { source: 'startup-marks', re: /DSHM-STARTUP S3|DSHM-TRACE (ArkUI 工作区和会话列表可见|ArkWeb 内容可见帧)|loadContent 回调到达/i },
   { source: 'app-ready', re: /\bREADY\b|FIRST_FRAME|history ready|core ready/i }
 ];
 
@@ -275,6 +286,92 @@ function parseFirstFrame(lines, startWallMs) {
 /** 读取设备侧 hilog 持久缓冲（只读 dump）。 */
 function readHilogDump(opts) {
   return runHdc(['shell', 'hilog -p'], opts);
+}
+
+/* ── 启动分段标记 JSONL（端侧打点，纯函数，可自测） ──────────────────────── */
+
+/** 解析 JSONL 文本为标记对象；跳过空行与坏行。 */
+function parseStartupMarkLines(text) {
+  const out = [];
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.length === 0) continue;
+    try {
+      const obj = JSON.parse(line);
+      if (obj && typeof obj.epochMs === 'number' && typeof obj.id === 'string') out.push(obj);
+    } catch { /* 坏行忽略，保留其余标记 */ }
+  }
+  return out;
+}
+
+/** 从 `ls` 输出抽取 `<originMs>-<pid>.jsonl`，按 originMs 新→旧排序。 */
+function parseStartupMarkFiles(listing) {
+  const re = /(\d+)-(\d+)\.jsonl/g;
+  const files = [];
+  let match;
+  while ((match = re.exec(String(listing ?? ''))) !== null) {
+    files.push({ originMs: Number(match[1]), pid: Number(match[2]), file: `${match[1]}-${match[2]}.jsonl` });
+  }
+  return files.sort((a, b) => b.originMs - a.originMs);
+}
+
+/**
+ * 选取首帧标记：phase=S_first_frame（id S3/S3F），epochMs 不早于启动起点；
+ * 多类命中取最早，返回相对 startWallMs 的延迟。
+ */
+function firstFrameFromMarks(marks, startWallMs) {
+  let best = null;
+  for (const mark of marks) {
+    const isFrame = mark.phase === 'S_first_frame' || mark.id === 'S3' || mark.id === 'S3F';
+    if (!isFrame) continue;
+    const at = Number(mark.epochMs);
+    if (!Number.isFinite(at) || at < startWallMs) continue;
+    const delayMs = Math.round(at - startWallMs);
+    if (best === null || delayMs < best.delayMs) {
+      best = {
+        delayMs,
+        source: 'startup-marks-jsonl',
+        key: String(mark.key ?? ''),
+        pid: typeof mark.pid === 'number' ? mark.pid : null,
+        epochMs: at,
+        line: JSON.stringify(mark)
+      };
+    }
+  }
+  return best;
+}
+
+/** 汇总各阶段相对启动起点的延迟（ms）；缺失或早于起点的阶段记 null。 */
+function summarizeMarks(marks, startWallMs) {
+  const want = ['S0', 'S1', 'S2', 'S3', 'S3F', 'S4', 'S5', 'S6', 'S7'];
+  const byId = new Map();
+  for (const mark of marks) {
+    if (!byId.has(mark.id)) byId.set(mark.id, mark);
+  }
+  const summary = {};
+  for (const id of want) {
+    const mark = byId.get(id);
+    if (mark && Number.isFinite(mark.epochMs) && mark.epochMs >= startWallMs) {
+      summary[id] = { delayMs: Math.round(mark.epochMs - startWallMs), key: String(mark.key ?? '') };
+    } else {
+      summary[id] = null;
+    }
+  }
+  return summary;
+}
+
+/** 列出设备上的启动标记文件（新→旧）；目录缺失/不可读返回空数组。 */
+function listStartupMarkFiles(opts) {
+  const listing = runHdc(['shell', `ls ${STARTUP_MARK_DIR(opts.bundle)}`], opts);
+  return parseStartupMarkFiles(listing);
+}
+
+/** 读取最新一轮启动的标记 JSONL；文件不可读时返回空标记列表。 */
+function readStartupMarks(opts) {
+  const files = listStartupMarkFiles(opts);
+  if (files.length === 0) return { marks: [], files };
+  const text = runHdc(['shell', `cat ${STARTUP_MARK_DIR(opts.bundle)}/${files[0].file}`], opts);
+  return { marks: parseStartupMarkLines(text), files };
 }
 
 /* ── 样本统计（纯函数，可自测） ────────────────────────────────────────── */
@@ -466,9 +563,17 @@ function coldStart(opts) {
   }
 
   let firstFrame = null;
+  let startupMarksSummary = null;
   if (opts.firstFrame) {
-    const dump = readHilogDump(opts);
-    firstFrame = parseFirstFrame(dump.split(/\r?\n/), t0);
+    // 端侧 JSONL 标记优先：S3/S3F 由 EntryAbility/页面首帧回调落盘，带 epochMs 与进程内 ts；
+    // 缺失时回退 hilog dump 正则匹配，两者都未命中记 marker-not-found，不伪造首帧。
+    const deviceMarks = readStartupMarks(opts);
+    startupMarksSummary = summarizeMarks(deviceMarks.marks, t0);
+    firstFrame = firstFrameFromMarks(deviceMarks.marks, t0);
+    if (firstFrame === null) {
+      const dump = readHilogDump(opts);
+      firstFrame = parseFirstFrame(dump.split(/\r?\n/), t0);
+    }
   }
 
   const layout = dumpLayout(opts, 'cold-start');
@@ -481,14 +586,15 @@ function coldStart(opts) {
     readyStrict: opts.strictReady,
     readyNote,
     firstFrameMeasurement: opts.firstFrame
-      ? (firstFrame === null ? 'marker-not-found' : 'hilog-first-frame')
+      ? (firstFrame === null ? 'marker-not-found' : firstFrame.source)
       : 'not-measured-directly',
     firstFrameDelayMs: firstFrame === null ? null : firstFrame.delayMs,
     firstFrameSource: firstFrame === null ? null : firstFrame.source,
     firstFrameLine: firstFrame === null ? null : firstFrame.line,
+    startupMarks: startupMarksSummary,
     limitations: [
       '就绪为持久日志标记，不等于首帧上屏；首帧需截图时间戳或帧采样面板复核',
-      'hilog 首帧标记依赖渲染 / 窗口阶段日志落盘；未命中记 marker-not-found，需 screenrecord 帧检测复核',
+      'JSONL 首帧标记取 loadContent 回调 / 页面可见帧打点；hilog 标记依赖渲染 / 窗口阶段日志落盘；未命中记 marker-not-found，需 screenrecord 帧检测复核',
       '日志被轮转 / 重写时，增量匹配会打 truncated/rotated 标记，判读从宽但需人工复核'
     ],
     baseline: baseline.map((b) => ({ name: b.name, exists: b.exists, size: b.size })),
@@ -542,6 +648,38 @@ function sessionSwitch(opts) {
     switchMarker,
     switchNote,
     rounds
+  };
+}
+
+/**
+ * 只读诊断阶段：读取最新一轮启动标记 JSONL，相对 S0（origin）epoch 给出各阶段延迟；
+ * 不发起 force-stop / aa start，不触碰前台应用。用于在设备繁忙时验证打点与读取链路。
+ */
+function marksPhase(opts) {
+  const deviceMarks = readStartupMarks(opts);
+  const marks = deviceMarks.marks;
+  const origin = marks.find((m) => m.id === 'S0')?.epochMs ?? (marks[0]?.epochMs ?? null);
+  const list = marks.map((m) => ({
+    id: m.id,
+    phase: m.phase,
+    key: String(m.key ?? ''),
+    pid: typeof m.pid === 'number' ? m.pid : null,
+    epochMs: m.epochMs,
+    delayMsFromOrigin: origin === null ? null : Math.round(m.epochMs - origin)
+  }));
+  const frame = origin === null ? null : firstFrameFromMarks(marks, origin);
+  return {
+    phase: 'marks',
+    source: 'startup-marks-jsonl',
+    file: deviceMarks.files[0]?.file ?? null,
+    originEpochMs: origin,
+    marks: list,
+    firstFrame: frame === null ? null : {
+      delayMsFromOrigin: frame.delayMs,
+      key: frame.key,
+      pid: frame.pid,
+      epochMs: frame.epochMs
+    }
   };
 }
 
@@ -712,6 +850,29 @@ function runSelfTest() {
   const ffNone = parseFirstFrame(['[epoch:1699999999000] older line'], t0);
   check('selftest/firstframe-none: 起点前无首帧标记返回 null', ffNone === null);
 
+  // 11. 启动标记 JSONL：坏行跳过、起点前残留忽略、首帧取最早、阶段汇总缺失记 null。
+  const marksText = [
+    '{"id":"S0","phase":"S_process","key":"onCreate_enter","pid":4242,"ts":1,"epochMs":1700000000000}',
+    '{"id":"S2","phase":"S_window","key":"window_stage_create","pid":4242,"ts":20,"epochMs":1700000000020}',
+    '{"id":"S3","phase":"S_first_frame","key":"load_content_callback","pid":4242,"ts":94,"epochMs":1700000000094}',
+    '{"id":"S3F","phase":"S_first_frame","key":"first_painted_frame","pid":4242,"ts":130,"epochMs":1700000000130}',
+    '{"id":"S5","phase":"S_host","key":"host_ready","pid":4242,"ts":400,"epochMs":1700000000400}',
+    'this line is not json'
+  ].join('\n');
+  const marks = parseStartupMarkLines(marksText);
+  check('selftest/marks-lines: 坏行跳过，有效标记 5 条', marks.length === 5);
+  const ffMark = firstFrameFromMarks(marks, t0);
+  check('selftest/marks-firstframe: JSONL 首帧取最早 S3', ffMark !== null && ffMark.delayMs === 94);
+  check('selftest/marks-source: 来源为 startup-marks-jsonl', ffMark !== null && ffMark.source === 'startup-marks-jsonl');
+  const staleMarks = [{ id: 'S3', phase: 'S_first_frame', epochMs: 1699999999000, key: 'stale' }];
+  check('selftest/marks-stale: 起点前残留标记忽略', firstFrameFromMarks(staleMarks, t0) === null);
+  const marksSummary = summarizeMarks(marks, t0);
+  check('selftest/marks-summary: S3 延迟 94ms', marksSummary.S3 !== null && marksSummary.S3.delayMs === 94);
+  check('selftest/marks-summary: S3F 延迟 130ms', marksSummary.S3F !== null && marksSummary.S3F.delayMs === 130);
+  check('selftest/marks-summary: 缺失阶段为 null', marksSummary.S6 === null);
+  const files = parseStartupMarkFiles('total 12\n1700000000000-100.jsonl\n1700000005000-200.jsonl');
+  check('selftest/marks-files: 文件按 originMs 新→旧排序', files.length === 2 && files[0].pid === 200);
+
   if (failures.length > 0) {
     console.error(`自检失败：${failures.length} 项未通过：`);
     for (const f of failures) console.error(`✗ ${f}`);
@@ -747,6 +908,7 @@ function main() {
   }
   if (opts.phase === 'all' || opts.phase === 'scroll') phases.push(scrollPhase(opts));
   if (opts.phase === 'all' || opts.phase === 'session-switch') phases.push(sessionSwitch(opts));
+  if (opts.phase === 'marks') phases.push(marksPhase(opts));
 
   const report = {
     capturedAt: new Date().toISOString(),

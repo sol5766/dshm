@@ -38,7 +38,8 @@ node tools/measure-device-perf.mjs --device 7ZU0226403000317 --phase cold-start 
 
 - **就绪口径（r205-p3 修正）**：启动前先记录 `node-output.log` / `dshm-host.log` 的基线文本；拉起后只在本次启动新增的日志内容上匹配 ready 标记，上一轮残留的旧 `READY` 行不再计入。日志被轮转 / 重写时，增量结果带 `truncated` / `rotated` 标记，判读从宽但需人工复核。
 - **严格模式**：加 `--strict-ready` 后，基线缺失或日志轮转 / 截断时不把现有内容判成本次就绪（`readySource=baseline-invalid`）。
-- 记录：进程出现延迟、就绪标记延迟、冷启后管理槽 / 行槽承载面计数。报告内 `readySource`、`readyNote`、`limitations` 标明来源与限制；**首帧未直接测量**，需配合 `snapshot_display` 截图时间戳或帧采样面板复核，脚本不臆造帧率。
+- **首帧口径（r221-p3）**：端侧 `StartupMarks` 把 S3（`load_content_callback`）与 S3F（页面可见帧回调）连同 `epochMs` 落盘到 `files/dsh/logs/startup/<originMs>-<pid>.jsonl`。采集脚本优先读取最新一轮 JSONL，取最早的 `S_first_frame` 标记相对 `aa start` 墙钟算 `firstFrameDelayMs`（`firstFrameSource=startup-marks-jsonl`）；JSONL 缺失时回退 hilog dump 正则匹配，两者都未命中记 `marker-not-found`，不臆造首帧。报告同时给 `startupMarks` 各阶段延迟对照。
+- 记录：进程出现延迟、就绪标记延迟、冷启后管理槽 / 行槽承载面计数。报告内 `readySource`、`readyNote`、`limitations` 标明来源与限制；首帧以 JSONL 打点为准，仍需配合 `snapshot_display` 截图时间戳或录屏帧采样复核，脚本不臆造帧率。
 
 ### 3.2 稳态 CPU 与内存
 
@@ -79,7 +80,7 @@ JSON 报告落在 `dist/perf/perf-<时间戳>.json`，含各阶段样本、布�
 
 | 指标 | 定义 | 初始判据（平板） | 采集点 |
 |---|---|---|---|
-| 冷启首帧 | `aa start` → 本次启动新增日志内容中出现就绪标记的墙钟（旧日志基线不计入；首帧需截图复核） | ≤ 2500 ms（二次暖启 ≤ 1500 ms） | 3.1 |
+| 冷启首帧 | `aa start` → 端侧 JSONL 首帧标记（S3/S3F `epochMs`）的墙钟；JSONL 缺失时回退 hilog 就绪标记（旧日志基线不计入；首帧需截图 / 录屏复核） | ≤ 2500 ms（二次暖启 ≤ 1500 ms） | 3.1 |
 | 稳态 CPU | 空闲期 `/proc/<pid>/stat` utime+stime 折算占比均值 | ≤ 8% | 3.2 稳态段 |
 | 滚动 CPU | 长历史滚动段 CPU 峰值 | ≤ 25% | 3.3 滚动段 |
 | RSS 增长 | 切会话后 RSS 均值相对上一轮稳态的幅度 | 绝对值 ≤ 15% | 3.4 |
@@ -109,6 +110,7 @@ JSON 报告落在 `dist/perf/perf-<时间戳>.json`，含各阶段样本、布�
 
 ## 7. 自测与离线门禁
 
-- 采集器纯函数自测（不连设备）：`node tools/measure-device-perf.mjs --self-test`，覆盖日志增量匹配、严格模式判定、样本统计、阈值判定、布局挂载计数。
+- 采集器纯函数自测（不连设备）：`node tools/measure-device-perf.mjs --self-test`，覆盖日志增量匹配、严格模式判定、样本统计、阈值判定、布局挂载计数、启动标记 JSONL 解析 / 首帧选取 / 阶段汇总。
+- 录屏抽帧自测：`python tools/perf/analyze-screenrecord.py --self-test`，覆盖分位 / 掉帧 / 扫光判定与首个内容帧（`firstContentFrame`）索引；`measure-cold-start-frames.mjs --self-test` 覆盖 blackdetect 区间解析与首帧偏移对齐，ffmpeg 优先取 `DSHM_FFMPEG_EXE`，其次 pylibs `imageio_ffmpeg` 二进制，再回退 PATH。
 - 离线门禁主跑：`node tools/check-p3-performance-redundancy.mjs`；变异体自检：`node tools/check-p3-performance-redundancy.mjs --self-test`（12 个变异体必须逐条判红）。
 - 真机首帧 / 帧率 / CPU / 内存 / 挂载计数 / 回收仍以上述真机剖面为准，离线门禁不能替代真机验收。
