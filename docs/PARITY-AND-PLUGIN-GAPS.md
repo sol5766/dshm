@@ -259,3 +259,8 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - **方法**：QA 最大化后侧栏展开 workspace，主栏为会话 A `session-7c0786…`；长按另一会话行 B `session-c3ab4eec…` 弹出上下文菜单（`r217-ctx2.json`），点击「在右侧打开」（首次点击未生效，确认主栏 sessionId 与目标会话关系后重试成功）。
 - **真机结果**：右坞打开，布局出现 `desktopOpenOriginalSessionPanel "原版会话面板"` 与工作目录 `D:\Temp\dshm-r206-host\dsh\home`，主栏仍保持 A 的「R211 mock smoke from RPC」消息，形成主栏 A + 右坞 B 面板同屏（`r217-after-open-right.json`、`r217-after-open-right.png`）。说明真实 UI 会话菜单路径可在混合壳打开目标会话右坞面板。
 - **未完成**：右坞 B 的跨右坞 replay/delayed/submit 正反例未执行；S5 右坞提交成功后的草稿/附件/actions 重建清场、P1.2/P2/P3 与全量 56 门本轮未推进，§三仍不勾。
+
+### R218 补记（S4 右坞 B 面板展开，跨右坞正反例仍未执行）
+
+- 在 R215 主栏 A + 右坞 B 基础上点击 `desktopOpenOriginalSessionPanel "原版会话面板"`，右坞 B 展开为原生会话环境/上下文面板：显示 `workspace D:\Temp\dshm-r206-host\dsh\home`、`上下文 22 / 1.0M tokens (0.0%)`、`增量 0 工具 0 命令 0 技能 0 子 Agent`，带「关闭」按钮；主栏仍保持 A（`r218-right-panel.png`、`r218-right-panel.json`）。这证明真实 UI 路径可让主栏 A 与右坞 B 会话面板同时呈现。
+- **未完成**：探针2 面板在该状态下未出现在布局中（布局只余主栏 `desktopComposerCommands`），未能点击捕获/重放/延迟/提交按钮；因此一次性令牌跨会话重放拒绝、延迟旧目标撤销与 S5 成功清场仍未取得真机正反例，S4/S5 不判通过。P1.2/P2/P3 与全量 56 门本轮未推进，§三仍不勾。
