@@ -599,6 +599,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-plus-menu-command-merge-r202.mjs --self-test
 
+      - name: 门禁 · check-palette-keyboard-focus-r211（命令面板物理键盘焦点：容器 onKeyEvent / 行可聚焦 / 弹层可聚焦 / 窄窗宽度）
+        if: ${{ !cancelled() }}
+        run: node tools/check-palette-keyboard-focus-r211.mjs
+
+      - name: 自检 · check-palette-keyboard-focus-r211（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-palette-keyboard-focus-r211.mjs --self-test
+
       - name: 门禁 · native-plugin-assistant-actions --self-test（原版 TurnTailNodeView 分支：轮次尾部与消息动作同卡 + V1/V2→V3 迁移 + fail-loud）
         if: ${{ !cancelled() }}
         run: node tools/lib/native-plugin-assistant-actions.mjs --self-test

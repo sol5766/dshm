@@ -68,6 +68,9 @@ export struct DesktopCommandPalette {
   onKey: (event: KeyEvent) => boolean = (_event: KeyEvent): boolean => false;
   private announcedError: string = '';
   private searchPreview: string = '';
+  /** 面板挂载后首轮焦点调度定时器与轮次守卫：过期轮次的延时回调不得覆盖新一轮焦点。 */
+  private focusTimer: number = -1;
+  private focusRevision: number = 0;
 
   /** TextInput 的 previewText 表示 IME 正在组字；非空时保护候选键不被弹层消费。 */
   private onSearchChange(value: string, preview?: PreviewText): void {
@@ -88,6 +91,81 @@ export struct DesktopCommandPalette {
   private onSearchKey(event: KeyEvent): boolean {
     if (this.searchPreview.length > 0 && this.searchGuard(event.keyCode)) { return false; }
     return this.onKey(event);
+  }
+
+  /** 行内按钮的焦点 key：与 OptionRow / ReferenceRow 上的 .key 一一对应。 */
+  private rowFocusKey(index: number): string {
+    if (this.viewMode === 'reference') { return 'desktopPaletteChoice-' + index; }
+    const row: DesktopPaletteRow | undefined = this.rows[index];
+    return row === undefined ? '' : 'desktopSlashOption-' + row.id;
+  }
+
+  /** 面板挂载后首个可聚焦控件：model/permission 自带搜索框，其余模式落首行。 */
+  private firstFocusKey(): string {
+    if (this.viewMode === 'model' || this.viewMode === 'permission') { return 'desktopSlashSearch'; }
+    return this.rowFocusKey(0);
+  }
+
+  private clearFocusTimer(): void {
+    if (this.focusTimer !== -1) { clearTimeout(this.focusTimer); }
+    this.focusTimer = -1;
+  }
+
+  aboutToDisappear(): void { this.clearFocusTimer(); }
+
+  /**
+   * 面板挂载后把焦点落到首个可聚焦控件。commands/reference 的筛选仍由输入卡承担，
+   * 打开后保留输入卡焦点、不把焦点拉进面板；model/permission 面板自带搜索框，落进搜索框。
+   * 过期轮次 / 已卸载时不覆盖新一轮焦点。
+   */
+  private schedulePanelFocus(): void {
+    this.clearFocusTimer();
+    if (this.viewMode !== 'model' && this.viewMode !== 'permission') { return; }
+    const revision: number = ++this.focusRevision;
+    let timerId: number = -1;
+    timerId = setTimeout((): void => {
+      this.focusTimer = -1;
+      if (this.focusRevision !== revision) { return; }
+      const target: string = this.firstFocusKey();
+      if (target.length === 0) { return; }
+      try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}
+    }, 0);
+    this.focusTimer = timerId;
+  }
+
+  /** 键盘导航后把焦点环跟随高亮行；弹层已关闭 / 行不可用时静默落空。 */
+  private focusHighlightedRow(): void {
+    const target: string = this.rowFocusKey(this.highlight);
+    if (target.length === 0) { return; }
+    try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}
+  }
+
+  /**
+   * 容器级键盘兜底：行按钮持有焦点（或 Tab 进入面板）后，按键不再回落输入卡；
+   * Tab / 方向键 / Enter / Escape 统一转交父级 paletteKey 动作，高亮与滚动仍由父级维护。
+   * 组字保护沿用搜索框口径：IME 预编辑期间不消费受保护键。
+   */
+  private containerKey(event: KeyEvent): boolean {
+    if (this.searchPreview.length > 0 && this.searchGuard(event.keyCode)) { return false; }
+    const confirm = event.type === KeyType.Down &&
+      (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER);
+    if (confirm && (this.viewMode === 'commands' || this.viewMode === 'reference') && !this.loading) {
+      const row: DesktopPaletteRow | undefined = this.rows[this.highlight];
+      if (row !== undefined && row.disabled !== true) {
+        if (this.viewMode === 'reference' && row.drill === true) { this.onDrill(row.id); }
+        else { this.onPick(row.id); }
+        return true;
+      }
+    }
+    const consumed: boolean = this.onKey(event);
+    if (!consumed || event.type !== KeyType.Down) { return consumed; }
+    const navigated: boolean = event.keyCode === KeyCode.KEYCODE_DPAD_UP ||
+      event.keyCode === KeyCode.KEYCODE_DPAD_DOWN || event.keyCode === KeyCode.KEYCODE_DPAD_LEFT ||
+      event.keyCode === KeyCode.KEYCODE_DPAD_RIGHT || event.keyCode === KeyCode.KEYCODE_ENTER ||
+      event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER || event.keyCode === KeyCode.KEYCODE_TAB;
+    if (!navigated) { return consumed; }
+    this.focusHighlightedRow();
+    return consumed;
   }
 
   private modelFailureName(failure: DesktopModelFailure): ResourceStr {
@@ -242,7 +320,7 @@ export struct DesktopCommandPalette {
           }.width('100%')
         }.key('desktopPaletteChoice-' + index).layoutWeight(1).height(34)
           .padding({ left: 8, right: row.drill === true ? 0 : 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
-          .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)
+          .focusOnTouch(false).focusable(true).focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => {
             if (hovered && this.highlight !== index) { this.onHighlight(index); }
@@ -370,7 +448,7 @@ export struct DesktopCommandPalette {
       }.key('desktopSlashOption-' + row.id).width('100%').height(this.optionHeight())
         .padding(this.optionPadding()).borderRadius(Radius.M)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .enabled(row.disabled !== true)
+        .enabled(row.disabled !== true).focusable(row.disabled !== true)
         .opacity(row.disabled === true ? 0.4 : 1)
         .accessibilitySelected(this.highlight === index)
         .backgroundColor(this.highlight === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -543,5 +621,9 @@ export struct DesktopCommandPalette {
     // WebUI 卡宽 = 输入卡宽（MenuView.module.css `.menu` 的 left:0/right:0），下限 220、
     // 上限不越过父容器。宽度优先取宿主实测的输入卡正文宽度，未测到前退回百分比。
     .constraintSize({ minWidth: 220, maxWidth: '100%' }).padding(4)
+    // 容器级键盘兜底：行按钮持有焦点或 Tab 进入面板后，Tab/方向/Enter/Escape 在面板内闭环。
+    .focusable(true)
+    .onAppear((): void => { this.schedulePanelFocus(); })
+    .onKeyEvent((event: KeyEvent): boolean => this.containerKey(event))
   }
 }
