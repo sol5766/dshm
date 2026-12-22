@@ -115,11 +115,12 @@ export function controlMaterial(): uiMaterial.ImmersiveMaterial | undefined {
 }
 
 /**
- * 系统自适应沉浸材质（API 26）：不指定档位、不赋色，由系统沉浸光感配置与设备算力档位
- * 决定材质强度（对应 HDS 的 ADAPTIVE 语义）。用于抽屉/半模态等浮层，避免写死 THICK 或
- * 用 materialColor 把系统光感滤镜/折射盖掉。
+ * 系统自适应沉浸材质（API 26）：不指定档位，由系统沉浸光感配置与设备算力档位决定材质
+ * 强度（对应 HDS 的 ADAPTIVE 语义）。用于抽屉/半模态等浮层，避免写死档位。
+ * 可选 materialColor 只用于小幅调节浮层实心度；透明度不能太低，否则会盖掉材质滤镜/高光。
  */
-export function adaptiveMaterial(interactive: boolean): uiMaterial.ImmersiveMaterial | undefined {
+export function adaptiveMaterial(interactive: boolean,
+  materialColor: string = ''): uiMaterial.ImmersiveMaterial | undefined {
   if (deviceInfo.sdkApiVersion < 26) {
     return undefined;
   }
@@ -132,6 +133,9 @@ export function adaptiveMaterial(interactive: boolean): uiMaterial.ImmersiveMate
       applyShadow: true,
       interactive: interactive
     };
+    if (materialColor.length > 0) {
+      opts.materialColor = materialColor;
+    }
     return new uiMaterial.ImmersiveMaterial(opts);
   } catch (e) {
     return undefined;

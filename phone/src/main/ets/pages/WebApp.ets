@@ -5468,7 +5468,7 @@ struct WebApp {
   /**
    * 界面风格面板的 sheet 参数：与关于面板同源——手机（窗口 <600vp）是铺满宽度的
    * 底部半模态（不传 width，由 detents 定高），大屏才保留 360 宽的居中弹窗。
-   * 沉浸光感材质复用 aboutSheetMaterial()（系统自适应、不赋色），系统拖拽条关掉，
+   * 沉浸光感材质复用 aboutSheetMaterial()（系统自适应档位，低透明度底色略增实心度），系统拖拽条关掉，
    * 底部形态由面板自画指示条，文字深浅跟 systemAppearance（材质同侧）走。
    */
   private styleSheetOptions(): SheetOptions {
@@ -8755,8 +8755,8 @@ struct WebApp {
    *   自画（dragHandle，随应用外观取色）。
    * - 居中样式：保留 360×448 的紧凑弹窗（此形态下 MEDIUM / LARGE 档位无效，height 生效）。
    *
-   * 材质：沉浸光感（系统自适应档位、不赋色）——不写死档位，让系统按沉浸光感配置决定强度，
-   * 保留完整材质滤镜/折射/高光；`materialColor` 哪怕留一成透明度也会把光感盖成接近纯白
+   * 材质：沉浸光感（系统自适应档位）——不写死档位，让系统按沉浸光感配置决定强度；
+   * 仅用低透明度底色小幅提高浮层实心度，保留材质滤镜/折射/高光；高不透明度会盖掉光感
    * （2026-12-21 真机：90% 白赋色下用户反馈"没感觉有沉浸光感"）。
    * 材质层自身深浅跟**当前显示外观**走，所以面板文字也按 `systemAppearance()` 取深浅（与材质同一侧），
    * 不再用赋色去硬掰应用外观；材质不可用（API<26 等）时 AboutPanel 退回实底兜底。
@@ -8777,16 +8777,19 @@ struct WebApp {
 
   /** 关于 sheet 的材质是否已构造过（含"判定为不可用"的结果，避免每帧重建材质对象）。 */
   private aboutMaterialBuilt: boolean = false;
+  private aboutMaterialDark: boolean = false;
   private aboutMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
 
   /**
-   * 关于/界面风格 sheet 的沉浸光感材质（系统自适应档位、不赋色，构造一次复用）：
+   * 关于/界面风格 sheet 的沉浸光感材质（系统自适应档位，低透明度底色让抽屉略实心）：
    * 返回 undefined = 挂不上（API<26 / 设备不支持），此时 AboutPanel 改用自带实底兜底（solidSurface）。
    */
   private aboutSheetMaterial(): uiMaterial.ImmersiveMaterial | undefined {
-    if (!this.aboutMaterialBuilt) {
+    const dark: boolean = this.aboutSheetDark();
+    if (!this.aboutMaterialBuilt || this.aboutMaterialDark !== dark) {
       this.aboutMaterialBuilt = true;
-      this.aboutMaterial = adaptiveMaterial(false);
+      this.aboutMaterialDark = dark;
+      this.aboutMaterial = adaptiveMaterial(false, dark ? '#80000000' : '#80FFFFFF');
     }
     return this.aboutMaterial;
   }

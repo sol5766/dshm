@@ -467,6 +467,7 @@ export struct MobileShell {
   @State private aboutOpen: boolean = false;
   private aboutReturnSettings: boolean = false;
   private sheetMaterialBuilt: boolean = false;
+  private sheetMaterialDark: boolean = false;
   private sheetMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
 
   aboutToAppear(): void {
@@ -2222,11 +2223,12 @@ export struct MobileShell {
     this.modelPickEffort = '';
   }
 
-  /** 浮层/半模态材质：交给系统沉浸光感配置决定强度（不写死档位、不赋色）。 */
+  /** 浮层/半模态材质：档位交给系统决定，仅用低透明度底色让抽屉略实心一点。 */
   private sheetSystemMaterial(): uiMaterial.ImmersiveMaterial | undefined {
-    if (!this.sheetMaterialBuilt) {
+    if (!this.sheetMaterialBuilt || this.sheetMaterialDark !== this.nativeDark) {
       this.sheetMaterialBuilt = true;
-      this.sheetMaterial = adaptiveMaterial(false);
+      this.sheetMaterialDark = this.nativeDark;
+      this.sheetMaterial = adaptiveMaterial(false, this.nativeDark ? '#80000000' : '#80FFFFFF');
     }
     return this.sheetMaterial;
   }
@@ -9724,8 +9726,8 @@ this.ComposerChip('camera', '拍照', false)
       /*
        * 弹层/半模态走系统接口（不铺内容区材质）：
        * API 26 + 应用级 UIMaterial.state=enable 时，bindSheet 自动获得材质、形变与流光；
-       * systemMaterial 使用系统自适应沉浸材质（不写死档位、不赋色），材质强度由系统
-       * 沉浸光感配置决定；低版本返回 undefined 时回退系统默认背景。
+       * systemMaterial 使用系统自适应沉浸材质（不写死档位，低透明度底色让浮层略实心），
+       * 材质强度仍由系统沉浸光感配置决定；低版本返回 undefined 时回退系统默认背景。
        */
       Column()
         .width(1)
