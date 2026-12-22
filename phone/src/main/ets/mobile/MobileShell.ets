@@ -3633,6 +3633,7 @@ export struct MobileShell {
         // 悬浮输入卡
         Column({ space: 10 }) {
           TextArea({ text: this.draft, placeholder: '需要帮你执行什么任务？' })
+            .accessibilityText('任务输入框')
             .fontSize(16)
             .fontColor(Light.TEXT)
             .placeholderColor(Light.TEXT_TERTIARY)
@@ -3654,6 +3655,8 @@ export struct MobileShell {
             .width(36)
             .height(36)
             .backgroundColor(Light.SURFACE_ALT)
+            .accessibilityText('新建会话')
+            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
             .onClick(() => {
               this.openNewSessionSheet();
             })
@@ -3691,6 +3694,7 @@ export struct MobileShell {
             .width(44)
             .height(44)
             .backgroundColor(Light.ACCENT)
+            .accessibilityText('发送消息')
             .enabled(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE)
             .opacity(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE ? 1 : 0.35)
             .onClick(() => {
@@ -3842,6 +3846,7 @@ export struct MobileShell {
       .width(44)
       .height(44)
       .backgroundColor(Light.ACCENT)
+      .accessibilityText('新建会话')
       .systemMaterial(tintedMaterial('thick', true,
         this.nativeDark ? '#996AA6FF' : '#990A59F7', true))
       .onClick(() => {
@@ -4120,6 +4125,7 @@ export struct MobileShell {
                 }
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
+                .accessibilityText(this.isReasoningExpanded(item.id) ? '思考过程，点击收起' : '思考过程，点击展开')
                 .onClick(() => {
                   this.toggleReasoning(item.id);
                 })
@@ -4440,6 +4446,7 @@ export struct MobileShell {
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
+            .accessibilityText(this.isReasoningExpanded(entry.id) ? '思考过程，点击收起' : '思考过程，点击展开')
             .onClick(() => {
               this.toggleReasoning(entry.id);
             })
@@ -4605,6 +4612,8 @@ export struct MobileShell {
         .height(38)
         .backgroundColor(Light.SURFACE)
         .border({ width: 1, color: Light.BORDER })
+        .accessibilityText('返回会话列表')
+        .responseRegion({ x: -3, y: -3, width: 44, height: 44 })
         .onClick(() => {
           this.closeDetail();
         })
@@ -4638,6 +4647,8 @@ export struct MobileShell {
         .width(36)
         .height(36)
         .backgroundColor(Light.SURFACE_ALT)
+        .accessibilityText('归档当前会话')
+        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
         .onClick(() => {
           this.archiveCurrentSession().catch((_err: Object) => {});
         })
@@ -4883,6 +4894,7 @@ this.ComposerChip('camera', '拍照', false)
         .scrollBar(BarState.Off)
         Row({ space: 10 }) {
           TextInput({ text: this.draft, placeholder: '给 DSH 发消息…' })
+            .accessibilityText('消息输入框')
             .fontSize(15)
             .fontColor(Light.TEXT)
             .placeholderColor(Light.TEXT_TERTIARY)
@@ -4905,6 +4917,7 @@ this.ComposerChip('camera', '拍照', false)
           .width(44)
           .height(44)
           .backgroundColor(Light.ACCENT)
+          .accessibilityText('发送消息')
           .enabled(this.draft.trim().length > 0 && !this.sending)
           .opacity(this.draft.trim().length > 0 && !this.sending ? 1 : 0.45)
           .onClick(() => {
@@ -5977,6 +5990,8 @@ this.ComposerChip('camera', '拍照', false)
             .width(34)
             .height(34)
             .backgroundColor(Light.SURFACE_ALT)
+            .accessibilityText('返回模型列表')
+            .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
             .onClick(() => {
               this.modelPickModel = '';
               this.modelPickProvider = '';
@@ -8829,6 +8844,8 @@ this.ComposerChip('camera', '拍照', false)
         .width(32)
         .height(32)
         .backgroundColor(Light.SURFACE_ALT)
+        .accessibilityText('关闭')
+        .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
         .onClick(() => { this.closeSheet(); })
       }
       .width('100%')
@@ -8910,6 +8927,8 @@ this.ComposerChip('camera', '拍照', false)
         .width(32)
         .height(32)
         .backgroundColor(Light.SURFACE_ALT)
+        .accessibilityText('关闭主机选择')
+        .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
         .onClick(() => {
           this.hostPickerOpen = false;
         })
