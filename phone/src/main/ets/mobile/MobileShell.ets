@@ -3601,6 +3601,19 @@ export struct MobileShell {
     }
   }
 
+  private greetingForHour(hour: number): string {
+    if (hour >= 5 && hour < 11) {
+      return '早上好';
+    }
+    if (hour >= 11 && hour < 13) {
+      return '中午好';
+    }
+    if (hour >= 13 && hour < 18) {
+      return '下午好';
+    }
+    return '晚上好';
+  }
+
   @Builder
   HomeMetaChip(label: string, kind: string) {
     Row({ space: 4 }) {
@@ -3640,18 +3653,9 @@ export struct MobileShell {
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.homeScroller) {
       Column({ space: 20 }) {
-        // 无品牌标识的简洁首页：用留白、细装饰线和清晰的输入卡构成主视觉
-        Column({ space: 10 }) {
-          Row()
-            .width(34)
-            .height(4)
-            .borderRadius(2)
-            .linearGradient({
-              angle: 90,
-              colors: [[Light.ACCENT, 0], [Light.RING_2, 1]]
-            })
-            .opacity(0.85)
-          Text('今天，想完成什么？')
+        // 无品牌标识的简洁首页：留白、分时问候与清晰的输入卡构成主视觉
+        Column({ space: 8 }) {
+          Text(`${this.greetingForHour(new Date().getHours())}，想完成什么？`)
             .fontSize(27)
             .fontWeight(600)
             .letterSpacing(0.4)
@@ -3663,7 +3667,7 @@ export struct MobileShell {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Center)
-        .padding({ top: 92, bottom: 4 })
+        .padding({ top: 100, bottom: 4 })
 
         // 悬浮输入卡
         Column({ space: 12 }) {
