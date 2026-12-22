@@ -289,10 +289,10 @@ struct AccountIntro {
           .fontColor($r('sys.color.font_secondary'))
           .width('100%')
 
-        SyncScopeLine({ text: '会话记录与附件', included: true })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_sessions'), included: true })
         SyncScopeLine({ text: '工作区元数据', included: true })
         SyncScopeLine({ text: '自建技能', included: true })
-        SyncScopeLine({ text: '插件清单（只记安装地址）', included: true })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_plugins'), included: true })
 
         Divider()
           .color($r('app.color.platform_divider'))
@@ -928,7 +928,7 @@ export struct CloudSyncSettings {
               .fontSize(Fs.TITLE_M)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text('华为账号与云同步')
+            Text($r('app.string.platform_sync_account_title'))
               .fontSize(Fs.CAPTION_XS)
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -984,7 +984,7 @@ export struct CloudSyncSettings {
               })
             } else {
               /* ── 账号与云服务 ───────────────────────────────────── */
-              SettingGroup({ title: '华为账号与云服务' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_account_group')) }) {
                 SettingLine({
                   title: this.engineState.displayName,
                   /* docs/378：账号副标题只读 accountLabel（昵称 / 匿名手机号 / 邮箱），不再展示内部代号。 */
@@ -1078,10 +1078,10 @@ export struct CloudSyncSettings {
                     .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
                 }
                 SettingLine({
-                  title: '同步已装插件',
+                  title: this.tr($r('app.string.platform_sync_plugins_title')),
                   subtitle: this.engineState.pluginCount > 0
                     ? `本机已装 ${this.engineState.pluginCount} 个用户插件，只记安装地址`
-                    : '本机没有安装用户插件',
+                    : this.tr($r('app.string.platform_sync_no_plugins_installed')),
                   showDivider: false
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
@@ -1095,7 +1095,7 @@ export struct CloudSyncSettings {
                     .onChange((on: boolean): void => {
                       this.pluginSyncOn = on;
                       if (on && this.engineState.pluginCount === 0) {
-                        this.setNotice('本机没有可同步的插件', true);
+                        this.setNotice(this.tr($r('app.string.platform_sync_nothing_to_sync')), true);
                       }
                     })
                     .enabled(!this.busy && this.engineState.pluginCount > 0)
@@ -1110,9 +1110,9 @@ export struct CloudSyncSettings {
               }
 
               /* ── 同步内容 ───────────────────────────────────────── */
-              SettingGroup({ title: '同步内容' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_content_group')) }) {
                 SettingLine({
-                  title: '会话记录与附件',
+                  title: this.tr($r('app.string.platform_sync_scope_sessions')),
                   subtitle: `${this.kindText('session')} · 本机${this.syncScopeText()}`,
                   showDivider: true
                 }) {
@@ -1235,18 +1235,18 @@ export struct CloudSyncSettings {
             }
 
             /* ── 同步范围（正反两面写清）────────────────────────── */
-            SettingGroup({ title: '同步范围' }) {
+            SettingGroup({ title: this.tr($r('app.string.platform_sync_scope_title')) }) {
               Column({ space: Sp.S }) {
-                SyncScopeLine({ text: '会话记录与附件', included: true })
+                SyncScopeLine({ text: $r('app.string.platform_sync_scope_sessions'), included: true })
                 SyncScopeLine({ text: '工作区元数据', included: true })
                 SyncScopeLine({ text: '自建技能', included: true })
-                SyncScopeLine({ text: '插件清单（只记安装地址）', included: true })
+                SyncScopeLine({ text: $r('app.string.platform_sync_scope_plugins'), included: true })
                 Divider()
                   .color($r('sys.color.comp_divider'))
                   .margin({ top: Sp.XS, bottom: Sp.XS })
-                SyncScopeLine({ text: '核心运行库与缓存', included: false })
-                SyncScopeLine({ text: '账号凭据与授权码', included: false })
-                SyncScopeLine({ text: '本机绝对路径', included: false })
+                SyncScopeLine({ text: $r('app.string.platform_sync_scope_runtime'), included: false })
+                SyncScopeLine({ text: $r('app.string.platform_sync_scope_credentials'), included: false })
+                SyncScopeLine({ text: $r('app.string.platform_sync_scope_paths'), included: false })
                 Text('数据归属于你的华为账号；退出登录后本机数据不受影响。')
                   .fontSize(Fs.CAPTION_XS)
                   .fontColor($r('sys.color.font_tertiary'))

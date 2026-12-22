@@ -227,7 +227,7 @@ export class SyncEngine {
       version: 0,
       sourcePath: '',
       assetName: 'plugin-manifest.json',
-      displayName: '插件清单',
+      displayName: t(undefined, $r('app.string.platform_sync_manifest_display_name'), "Plugin list"),
       bytes: json.length,
       updatedAt: Date.now(),
       deviceForm: '',

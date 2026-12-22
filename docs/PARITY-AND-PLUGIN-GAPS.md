@@ -335,3 +335,20 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - **门禁 R223**：`dist/acceptance/20261222-r223-gates/`：785 回放通过 750 / 失败 35；R222 fresh 转绿 9（cloudsync N8/CS-KEEP 退役旧桩并钉住 platform 委托、UsageCard usageColumn 锚点、Circle/Capsule 6+3 处理、mobile-ui 横滑改钉 JS `__DSHM_FLICK__`、bridge-parity 侧别对齐）；残留 fresh 3 调用/2 门：`check-bridge-parity`（phone-only openCloudSync 调用标志 RC vs R- 待产品确认）、`check-sync-localization`（87 处中文字面量待资源化迁移）；既有基线/环境 32 调用；R223 新现 0。
 - **构建与真机**：本轮改动仅 `phone/MobileShell.ets` 3 文本钮显式 Normal 与门禁脚本/文档；tablet 与 phone 构建待随后验证（日志 `dist/acceptance/20261222-r223-build/`）。
 - **§三 1–6 重评**：1 不勾（16/672 对，状态/视口/C 类仍缺）；2 不勾（narrow/wide/浮窗/恢复未齐）；3 不勾（S5 真实附件清场未闭环：合成回执被 Host 拒收；GUI 动作逐项点击已补 1 条回复）；4 不勾；5 不勾（真实切换/保活已测，滚动 CPU 峰值 51.8% 待观察、S3F 未命中）；6 不勾（残留 fresh 2 门/3 调用 + 既有环境 32）。
+
+**R224 补记（2026-12-23 Host 侧真实上传闭环；真机 S5 提交被凭据/Host 绑定阻塞，第二条回复动作未切到会话）**
+
+- **Host 侧真实上传正例**：隔离 Host 32921 + mock 39111，RPC `fileUploads/upload` 上传 101 B 真实文本成功，回执 `27df0651-ea90-48e4-b16e-2be6b7e3b76b`（`attachmentId sha256:c9c09e14…`，`r224-qa-note.txt` 101 B）；`session/prompt` 带该 file 片段 `accepted:true`；投影 turns 1 / steps 1 / decodeTokens 2，`tokenUsage` input1/output2；mock 日志 21→23（含文件只读副本注入 + 标题生成）；附件落盘 `home/attachments/v1/file-objects|files/c9/…`。证据 `dist/acceptance/20261222-r224-p2/`。结论：Host 附件链路可用；R223 合成回执被拒收是伪造回执未签发，非链路缺陷。
+- **协议口径**：端点 `fileUploads/upload`，NAMED 参数 `agentId, request`；请求 `{data: base64, name?}`；回执 `{receiptId, file:{attachmentId,name,bytes}}`；回执绑定签发会话，不可跨会话复用（`Wire.ets:1677-1733, 1703-1710, 446-448`）。
+- **离线门禁**：dock-submit 主跑 0、自检 7/7 判红；native-plugin-surface 0；runtime-fixes-anchors 0；core-openharmony-patches 279/0；manager-catalog 0（3 链接场景 Windows 跳过）；update-transaction 6/6；arkts-entry 0 error。
+- **真机本轮结果（被凭据/Host 绑定阻塞，非链路缺陷）**：P1.2 `r224-p12/DONE` 已就位后上机（QA 窗口 235，设备 `7ZU0226403000317`）。端侧 FilePicker 选真实文件 `qa-probe.txt`（1 KB）入暂存卡 `desktopDraftFile-a7943a25…`（`qa-probe.txt / TXT 7B`）；提交后上屏本地用户气泡 + [file]、三条上下文注入，红色失败 `MISSING_CREDENTIALAL`（deepseek-official 无 API key）。Host 核对：mock 仍 23 条、无端侧新附件、会话 `14fc922c…` 投影 null 且不在 `session/list`。提交尝试后 composer 暂存芯片已清，消息历史保留文件卡；「提交成功→草稿/附件/引用暂存清空→actions 重建后仍清场」正例未闭环。根因属环境/凭据与 Host profile 配置（QA 未绑到隔离 Host 32921），按边界未新增凭据、未改 Host/客户端。
+- **第二条回复动作未执行**：QA 会话历史在 ArkWeb，`ui layout` 不可枚举会话条目，未能切到 `d6737870-92ad-4ddc-8d50-7c096cfd4495`；`6db2eb7b…` 动作条（Copy/Like/Dislike/Fork/ReadAloud/Share/OriginalActions + 用量 3 tok + 用户 Copy ev-32）id/bounds 存档 `reply-6db2eb7b-actions-layout.json`，未逐个点击。同会话兄弟回复 `1a0fec94…` 动作条已在 R223/R220 取证。
+- **方案待授权**：合成回执走本地暂存，或探针先 `fileUploads/upload` 取真实回执，属方案变更，本轮仅记录方案未动代码。
+- **边界**：未改 `hostcore/plugins/**`、核心树、`core-recipe.json`、签名/凭据/版本号与 `docs/HANDOFF-20261214.md`；未提交推送；真实客户端未触碰，隔离 Home 数据未清。
+
+**R224 汇总（2026-12-23 并行轮）**
+
+- **P1.2 真机补帧**：`dist/acceptance/20261222-r224-p12/`：8 张注册真机帧（3 张 A 类 ok：g1-trigger-menu-root idle/selected dark、g3-settings-general idle dark；3 张 B 类证据：文档预览 PDF、composer typing、空态 Hero；2 张 C 类 message-bubbles 旁证），`pairs-r224.json` 672 格 = ok 17 / not-shot 259 / missing-webui 288 / blocked 108；validation 0 error 0 warning；`compare-pairs.py` 输出 `pairs=672 ok=17`（partial-diff 6、diff-or-state-mismatch 11、无 likely-match）。C 类 5 屏 108 格仍 blocked：现有 RPC 仅有 session/list，account/connectors/deliverables/changes/workspace/plugins/settings 端点 404，无法注入隔离样本；直接改 Host 主目录 zstd 会话 JSONL 触及真实数据边界未采用。
+- **R224 门禁**：`dist/acceptance/20261222-r224-gates/`：785 回放通过 751 / 失败 34；转绿 1：`check-bridge-parity`（按 `dshm-plugin-compat.js` 权威契约将 `openCloudSync` 标为 `DEVICE_ONLY + compat:true`，不强制三端调用标志一致，新增 tablet 漏登记回归臂）；`check-sync-localization` 已资源化 19/87（CloudSyncSettings 15、SyncEngine 1、UploadRunner 3），残留 68 处 CJK（ImportRunner 11、SyncPlanner 6、SyncStore 4、UploadRunner 19、CloudSyncSettings 28）；既有/环境 32 调用；R224 新现 0。
+- **构建与真机**：R224 仅平台同步资源化改动 + check-bridge-parity 门禁 + 文档；tablet/phone 构建与真机冒烟见 `dist/acceptance/20261222-r224-build/`。
+- **§三 1–6 重评**：1 不勾（17/672 对，交互态/视口/钻取/guide/toast/tooltip/C 类仍缺）；2 不勾（narrow/wide、浮窗、恢复未补齐）；3 不勾（Host 侧真实上传正例已过，但端侧真机提交成功清场被 MISSING_CREDENTIALAL/Host 绑定阻塞；第二条回复动作未切到会话；发布形态可信根未开放）；4 不勾；5 不勾（首帧/真实切换/保活已有，但滚动 CPU 51.8% 待观察、S3F 未命中、faultlog 受限）；6 不勾（sync-localization 残留 68 处 + 既有环境 32 调用）。2/4/5/6 均无完整勾选证据。

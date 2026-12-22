@@ -197,7 +197,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
     } catch (e) {
       task.check();
       results.push({ unitId: p.unitId, displayName: p.displayName, outcome: UnitOutcome.FAILED,
-        reason: `计算校验值失败：${errText(e as Object)}`, bytes: p.bytes });
+        reason: tf(undefined, $r('app.string.platform_sync_upload_checksum_failed'), [errText(e as Object)], "Failed to compute checksum: " + errText(e as Object)), bytes: p.bytes });
       progress.failed += 1;
       sink(copyOf(progress));
     }
@@ -425,13 +425,13 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
    * 保证上次失败的操作能幂等收敛。
    */
   progress.stage = UploadStage.CLOUD_SYNC;
-  progress.note = '正在同步到云端…';
+  progress.note = t(undefined, $r('app.string.platform_sync_syncing_to_cloud'), "Syncing to cloud…");
   progress.currentUnitId = '';
   sink(copyOf(progress));
   const syncRes = await runCloudSync(store, relationalStore.SyncMode.SYNC_MODE_NATIVE_FIRST,
     (schedule: number, code: number) => {
       if (!task.isCurrent()) { return; }
-      progress.note = `云端同步中（schedule=${schedule} code=${code}）`;
+      progress.note = tf(undefined, $r('app.string.platform_sync_upload_cloud_syncing'), [String(schedule), String(code)], `Syncing to cloud (schedule=${schedule} code=${code})`);
       sink(copyOf(progress));
     }, 120000, () => task.isCurrent());
   task.check();

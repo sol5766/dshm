@@ -53,7 +53,16 @@ const DEVICE_ONLY = {
   platformActiveHost: { sides: ['phone'], reason: '活动主机标识只在手机壳；桌面/平板按本机处理，不走原生活动主机' },
   platformActiveHostName: { sides: ['phone'], reason: '活动主机名只在手机壳；桌面/平板原生侧不维护主机名' },
   platformSetActiveHost: { sides: ['phone'], reason: '活动主机切换只在手机壳；桌面/平板不切活动主机' },
-  setHorizontalGesture: { sides: ['phone'], reason: '横向手势阻塞标记只在手机壳；桌面/平板不接管横向内容手势' }
+  setHorizontalGesture: { sides: ['phone'], reason: '横向手势阻塞标记只在手机壳；桌面/平板不接管横向内容手势' },
+  /* 三端保留兼容入口：compat manifest openCloudSync shells=['entry','phone','tablet']。
+     账号菜单注入垫片已按产品口径下线（entry 7139-7146 / tablet 7099-7106，脚本注册被注释），
+     实际云同步状态走 cloudSyncState/Action 两桥；壳内垫片调用标志不做三端一致约束（compat 豁免仅作用于 RC/R- 一致性，
+     登记侧别与单文件自洽仍强制）。 */
+  openCloudSync: {
+    sides: ['entry', 'phone', 'tablet'],
+    compat: true,
+    reason: '三端保留兼容桥；菜单注入垫片已下线，状态/动作走 cloudSyncState/Action，壳内调用标志免一致'
+  }
 };
 
 function readShell(file) {
@@ -103,8 +112,10 @@ function parity(shells) {
     rows.push(row);
     const expected = DEVICE_ONLY[name]?.sides ?? Object.keys(SHELLS);
     const actual = Object.keys(SHELLS).filter(side => shells[side].set.has(name));
+    const compat = DEVICE_ONLY[name]?.compat === true;
+    const callUniform = new Set(actual.map(side => row[side])).size <= 1;
     if (actual.length !== expected.length || expected.some(side => !actual.includes(side)) ||
-        new Set(actual.map(side => row[side])).size > 1) {
+        (!compat && !callUniform)) {
       problems.push(`${name}：期望 ${expected.join('/')}，实测 entry=${row.entry} phone=${row.phone} tablet=${row.tablet}`);
     }
   }
@@ -179,6 +190,13 @@ function selfTest() {
   const caughtExtra = parity({ entry, phone: extra, tablet }).problems.some((problem) => problem.includes('fakePhoneOnly'));
   if (!caughtExtra) {
     console.error('自检失败：未声明的单端能力没有判红');
+    return 1;
+  }
+  const dropCompat = { ...tablet, list: tablet.list.filter((name) => name !== 'openCloudSync') };
+  dropCompat.set = new Set(dropCompat.list);
+  const caughtCompat = parity({ entry, phone, tablet: dropCompat }).problems.some((problem) => problem.includes('openCloudSync'));
+  if (!caughtCompat) {
+    console.error('自检失败：兼容桥 openCloudSync 从一端漏登记后矩阵没有判红');
     return 1;
   }
   const ghost = { ...entry, calls: new Set([...entry.calls, 'ghostMethod']) };
