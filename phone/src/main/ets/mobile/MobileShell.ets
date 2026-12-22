@@ -2421,6 +2421,11 @@ export struct MobileShell {
     return name;
   }
 
+  private isDefaultModelOption(model: ModelOption): boolean {
+    return model.modelId.length > 0 && model.modelId === this.currentModelId
+      && model.provider === this.currentModelProvider;
+  }
+
   private permissionLabel(): string {
     const current: string = this.snap.permissionsCurrent;
     if (current.length === 0) {
@@ -6556,35 +6561,47 @@ this.ComposerChip('camera', '拍照', false)
   SettingsModelsContent() {
     Scroll() {
       Column({ space: 12 }) {
-        Row({ space: 10 }) {
+        Row({ space: 12 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
+          }
+          .width(42)
+          .height(42)
+          .borderRadius(14)
+          .backgroundColor(Light.ACCENT_SOFT)
+
           Column({ space: 3 }) {
             Text('默认模型')
-              .fontSize(12)
+              .fontSize(11)
               .fontColor(Light.TEXT_SECONDARY)
             Text(this.modelLabel())
-              .fontSize(16)
+              .fontSize(17)
               .fontWeight(FontWeight.Medium)
               .fontColor(Light.TEXT)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text('新会话默认使用，可在会话内单独切换')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           Button('选择')
             .fontSize(13)
+            .fontWeight(500)
             .height(36)
-            .padding({ left: 14, right: 14 })
-            .backgroundColor(Light.ACCENT)
-            .fontColor('#FFFFFF')
+            .padding({ left: 16, right: 16 })
+            .backgroundColor(Light.ACCENT_SOFT)
+            .fontColor(Light.ACCENT)
             .onClick(() => { this.openModelSheet('default'); })
         }
         .width('100%')
         .padding(14)
         .borderRadius(18)
-        .backgroundColor(Light.SURFACE_ALT)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
 
         if (this.settingsNote.length > 0) {
@@ -6598,44 +6615,108 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.ACCENT_SOFT_2)
         }
 
-        Button('+ 添加模型提供方（自定义 API 与模型）')
-          .fontSize(14)
-          .fontWeight(500)
-          .height(42)
-          .width('100%')
-          .backgroundColor(Light.ACCENT)
-          .fontColor('#FFFFFF')
-          .onClick(() => { this.openAddModelSheet(); })
+        Row({ space: 12 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(18)
+              .fontColor([Light.ACCENT])
+          }
+          .width(38)
+          .height(38)
+          .borderRadius(12)
+          .backgroundColor(Light.ACCENT_SOFT)
+          Column({ space: 2 }) {
+            Text('添加模型提供方')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+            Text('自定义 API 地址与模型目录')
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(14)
+            .fontColor([Light.TEXT_TERTIARY])
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => { this.openAddModelSheet(); })
 
         this.SectionTitle('可用模型与提供方', `${this.snap.models.length}`)
         if (this.snap.models.length === 0) {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
         } else {
-          ForEach(this.snap.models, (model: ModelOption) => {
-            Row({ space: 10 }) {
-              WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 17, color: Light.ACCENT, strokeWidth: 1.2 })
-              Column({ space: 2 }) {
-                Text(model.modelName.length > 0 ? model.modelName : model.modelId)
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Light.TEXT)
-                Text(model.providerName.length > 0 ? model.providerName : model.provider)
-                  .fontSize(12)
-                  .fontColor(Light.TEXT_SECONDARY)
+          Column() {
+            ForEach(this.snap.models, (model: ModelOption, index: number) => {
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 17, color: Light.ACCENT, strokeWidth: 1.2 })
+                }
+                .width(34)
+                .height(34)
+                .borderRadius(11)
+                .backgroundColor(Light.ACCENT_SOFT)
+
+                Column({ space: 2 }) {
+                  Text(model.modelName.length > 0 ? model.modelName : model.modelId)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Light.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(model.providerName.length > 0 ? model.providerName : model.provider)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                if (this.isDefaultModelOption(model)) {
+                  Text('默认')
+                    .fontSize(10)
+                    .fontWeight(500)
+                    .fontColor(Light.ACCENT)
+                    .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                    .borderRadius(8)
+                    .backgroundColor(Light.ACCENT_SOFT)
+                }
+                if (model.efforts.length > 0) {
+                  Text(`${model.efforts.length} 档`)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_TERTIARY)
+                }
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(13)
+                  .fontColor([Light.TEXT_TERTIARY])
               }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              if (model.efforts.length > 0) {
-                Text(`${model.efforts.length} 档`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_TERTIARY)
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+              .accessibilityText(`${model.modelName.length > 0 ? model.modelName : model.modelId}，${model.providerName.length > 0 ? model.providerName : model.provider}`)
+              .onClick(() => { this.openModelSheet('default'); })
+
+              if (index < this.snap.models.length - 1) {
+                Divider()
+                  .strokeWidth(0.5)
+                  .color(Light.DIVIDER)
+                  .margin({ left: 58, right: 12 })
               }
-            }
-            .width('100%')
-            .padding(10)
-            .borderRadius(14)
-            .backgroundColor(Light.SURFACE_ALT)
-          }, (model: ModelOption) => `set-model:${model.provider}/${model.modelId}`)
+            }, (model: ModelOption) => `set-model:${model.provider}/${model.modelId}`)
+          }
+          .width('100%')
+          .borderRadius(18)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
         }
         if (this.snap.providerCatalog.length > 0) {
           Text(`已注册提供方：${this.snap.providerCatalog.join(' · ')}`)
@@ -6645,41 +6726,77 @@ this.ComposerChip('camera', '拍照', false)
         }
         this.SectionTitle('模型提供方', `${this.snap.piAiProviders.length}`)
         if (this.snap.piAiProviders.length === 0) {
-          Text('未检测到自定义模型提供方路由；可在官方 DSH 界面的模型设置中新增。')
-            .fontSize(12)
-            .lineHeight(18)
-            .fontColor(Light.TEXT_TERTIARY)
-            .width('100%')
-        } else {
-          ForEach(this.snap.piAiProviders, (provider: PiAiProviderView) => {
-            Row({ space: 10 }) {
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
               SymbolGlyph($r('sys.symbol.link'))
-                .fontSize(16)
-                .fontColor([Light.ACCENT])
-              Column({ space: 2 }) {
-                Text(provider.displayName.length > 0 ? provider.displayName : provider.route)
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Light.TEXT)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(`${provider.api} · ${provider.baseURL.length > 0 ? provider.baseURL : '未配置端点'}`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(`${provider.models.length} 个模型 · 凭据 ${provider.apiKeyEnv.length > 0 ? provider.apiKeyEnv : '—'}`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_TERTIARY)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
+                .fontSize(17)
+                .fontColor([Light.TEXT_TERTIARY])
             }
-            .width('100%')
-            .padding(10)
-            .borderRadius(14)
+            .width(38)
+            .height(38)
+            .borderRadius(12)
             .backgroundColor(Light.SURFACE_ALT)
-          }, (provider: PiAiProviderView) => provider.route)
+            Text('未检测到自定义模型提供方路由；可在官方 DSH 界面的模型设置中新增。')
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(12)
+          .borderRadius(16)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
+          .alignItems(VerticalAlign.Center)
+        } else {
+          Column() {
+            ForEach(this.snap.piAiProviders, (provider: PiAiProviderView, index: number) => {
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  SymbolGlyph($r('sys.symbol.link'))
+                    .fontSize(17)
+                    .fontColor([Light.ACCENT])
+                }
+                .width(34)
+                .height(34)
+                .borderRadius(11)
+                .backgroundColor(Light.ACCENT_SOFT)
+
+                Column({ space: 2 }) {
+                  Text(provider.displayName.length > 0 ? provider.displayName : provider.route)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Light.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(`${provider.api} · ${provider.baseURL.length > 0 ? provider.baseURL : '未配置端点'}`)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(`${provider.models.length} 个模型 · 凭据 ${provider.apiKeyEnv.length > 0 ? provider.apiKeyEnv : '—'}`)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_TERTIARY)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+
+              if (index < this.snap.piAiProviders.length - 1) {
+                Divider()
+                  .strokeWidth(0.5)
+                  .color(Light.DIVIDER)
+                  .margin({ left: 58, right: 12 })
+              }
+            }, (provider: PiAiProviderView) => provider.route)
+          }
+          .width('100%')
+          .borderRadius(18)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
         }
       }
       .width('100%')
