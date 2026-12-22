@@ -254,6 +254,12 @@ export struct MobileShell {
   @State private materialSupported: boolean = false;
   @State @Watch('onChromeLayoutChanged') private tab: string = TAB_HOME;
   @State @Watch('onChromeLayoutChanged') private detailOpen: boolean = false;
+  /** 展开/收起的思考与工具行（按条目/工具 id 记录）。 */
+  @State private expandedReasons: string[] = [];
+  @State private expandedTools: string[] = [];
+  /** 会话详情是否停在底部；停在底部时新消息自动跟随，否则只提示有新内容。 */
+  @State private detailAtBottom: boolean = true;
+  @State private detailHasNew: boolean = false;
   @State private draft: string = '';
   @State private sending: boolean = false;
   @State private notice: string = '';
@@ -1283,9 +1289,49 @@ export struct MobileShell {
       const key: string = `${snapshot.selectedSessionId}:${snapshot.trajectory.length}`;
       if (key !== this.detailScrollKey) {
         this.detailScrollKey = key;
-        this.scrollConversationToBottom();
+        if (this.detailAtBottom) {
+          this.scrollConversationToBottom();
+        } else {
+          this.detailHasNew = true;
+        }
       }
     }
+  }
+
+  private isReasoningExpanded(id: string): boolean {
+    return this.expandedReasons.indexOf(id) >= 0;
+  }
+
+  private toggleReasoning(id: string): void {
+    const next: string[] = this.expandedReasons.slice();
+    const index: number = next.indexOf(id);
+    if (index >= 0) {
+      next.splice(index, 1);
+    } else {
+      next.push(id);
+    }
+    this.expandedReasons = next;
+  }
+
+  private isToolExpanded(id: string): boolean {
+    return this.expandedTools.indexOf(id) >= 0;
+  }
+
+  private toggleTool(id: string): void {
+    const next: string[] = this.expandedTools.slice();
+    const index: number = next.indexOf(id);
+    if (index >= 0) {
+      next.splice(index, 1);
+    } else {
+      next.push(id);
+    }
+    this.expandedTools = next;
+  }
+
+  private scrollConversationToBottomNow(): void {
+    this.detailAtBottom = true;
+    this.detailHasNew = false;
+    this.scrollConversationToBottom();
   }
 
   /** 打开会话与收到新消息时滚动到最新一条（历史记录从旧到新，打开即见当前进度）。 */
@@ -1717,6 +1763,8 @@ export struct MobileShell {
     this.stopReadAloud();
     this.detailOpen = true;
     this.detailScrollKey = '';
+    this.detailAtBottom = true;
+    this.detailHasNew = false;
     this.tab = fromTasks ? TAB_TASKS : TAB_SESSIONS;
     this.notice = '';
     this.featureSheetVisible = false;
@@ -4065,15 +4113,24 @@ export struct MobileShell {
                     .fontSize(10)
                     .fontWeight(500)
                     .fontColor(Light.TEXT_SECONDARY)
+                  Blank()
+                  Text(this.isReasoningExpanded(item.id) ? '收起' : '展开')
+                    .fontSize(10)
+                    .fontColor(Light.ACCENT)
                 }
+                .width('100%')
                 .alignItems(VerticalAlign.Center)
+                .onClick(() => {
+                  this.toggleReasoning(item.id);
+                })
                 Text(item.reasoning)
                   .fontSize(12)
                   .lineHeight(18)
                   .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(3)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .maxLines(this.isReasoningExpanded(item.id) ? 200 : 3)
+                  .textOverflow({ overflow: this.isReasoningExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
                   .width('100%')
+                  .copyOption(CopyOptions.LocalDevice)
               }
               .width('100%')
               .padding({ left: 9, right: 9, top: 7, bottom: 8 })
@@ -4290,6 +4347,12 @@ export struct MobileShell {
             .borderRadius(7)
             .backgroundColor(item.toolState === ToolState.FAILED ? Light.DANGER_SOFT
               : (item.toolState === ToolState.RUNNING ? Light.ACCENT_SOFT : Light.SURFACE))
+          if (item.toolOutput.length > 0 || item.toolArgs.length > 0) {
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(10)
+              .fontColor([Light.TEXT_TERTIARY])
+              .rotate({ angle: this.isToolExpanded(item.id) ? 90 : 0 })
+          }
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -4298,16 +4361,18 @@ export struct MobileShell {
             .fontSize(11)
             .lineHeight(16)
             .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(3)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .maxLines(this.isToolExpanded(item.id) ? 200 : 3)
+            .textOverflow({ overflow: this.isToolExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
             .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
         } else if (item.toolArgs.length > 0) {
           Text(item.toolArgs)
             .fontSize(11)
             .fontColor(Light.TEXT_TERTIARY)
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .maxLines(this.isToolExpanded(item.id) ? 200 : 2)
+            .textOverflow({ overflow: this.isToolExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
             .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
         }
       }
       .alignItems(HorizontalAlign.Start)
@@ -4319,6 +4384,9 @@ export struct MobileShell {
     .backgroundColor(Light.SURFACE_ALT)
     .border({ width: 1, color: Light.DIVIDER })
     .alignItems(VerticalAlign.Top)
+    .onClick(() => {
+      this.toggleTool(item.id);
+    })
   }
 
   @Builder
@@ -4365,15 +4433,24 @@ export struct MobileShell {
                 .fontSize(10)
                 .fontWeight(500)
                 .fontColor(Light.TEXT_SECONDARY)
+              Blank()
+              Text(this.isReasoningExpanded(entry.id) ? '收起' : '展开')
+                .fontSize(10)
+                .fontColor(Light.ACCENT)
             }
+            .width('100%')
             .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.toggleReasoning(entry.id);
+            })
             Text(entry.reasoning)
               .fontSize(12)
               .lineHeight(18)
               .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(4)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .maxLines(this.isReasoningExpanded(entry.id) ? 200 : 4)
+              .textOverflow({ overflow: this.isReasoningExpanded(entry.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
               .width('100%')
+              .copyOption(CopyOptions.LocalDevice)
           }
           .width('100%')
           .padding({ left: 9, right: 9, top: 7, bottom: 8 })
@@ -4658,8 +4735,38 @@ export struct MobileShell {
         .layoutWeight(1)
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .scrollBar(BarState.Off)
+        .onScrollIndex((_start: number, end: number, _center: number) => {
+          const total: number = this.conversationEntries().length + this.pendingForSelected().length;
+          const atBottom: boolean = total <= 0 || end >= total - 1;
+          if (atBottom !== this.detailAtBottom) {
+            this.detailAtBottom = atBottom;
+          }
+          if (atBottom && this.detailHasNew) {
+            this.detailHasNew = false;
+          }
+        })
         .onAppear(() => {
           this.scrollConversationToBottom();
+        })
+      }
+
+      if (this.detailHasNew) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(12)
+            .fontColor([Light.ACCENT])
+          Text('有新内容，回到底部')
+            .fontSize(12)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+        }
+        .height(32)
+        .padding({ left: 14, right: 14 })
+        .borderRadius(16)
+        .backgroundColor(Light.ACCENT_SOFT)
+        .border({ width: 1, color: Light.BORDER })
+        .onClick(() => {
+          this.scrollConversationToBottomNow();
         })
       }
 
