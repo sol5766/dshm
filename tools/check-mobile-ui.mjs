@@ -47,6 +47,7 @@ must(has(shell, 'quickSend') && has(shell, 'sendDraft') && has(shell, 'cancelTur
 must(has(shell, 'decideApproval') && has(shell, 'answerQuestion'), '待处理审批/提问可处理');
 must(has(shell, "startsWith('<system-reminder>')"), '会话区过滤系统注入的 system-reminder');
 must(has(shell, 'conversationEntries()') && has(shell, 'AssistantTurnCard') && has(shell, 'InlineToolRow'), '同轮助手多段输出合并到一张卡并收纳工具与思考');
+must(!has(shell, "Text('DSH 助手')"), '助手回答卡片不再显示「DSH 助手」角标');
 must(has(shell, 'conversationEntryHasContent') && has(shell, 'current.tools.push(item)') && has(shell, "if (item.reasoning.length > 0)"), '空内容助手消息不单独成卡，工具并入同轮卡片');
 must(has(shell, 'detailScroller') && has(shell, 'scrollToIndex(total - 1') && has(shell, 'scrollConversationToBottom'), '打开会话及新消息时自动滚到最新记录');
 must(has(shell, "from '@kit.UIDesignKit'"), '原生壳使用 HDS / ArkUI API 26 能力');

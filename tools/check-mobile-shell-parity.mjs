@@ -54,6 +54,7 @@ const PURE_SHARED = new Set([
 const PHONE_ONLY = new Set([
   'mobile/MobileHostClient.ets',
   'mobile/MobileShell.ets',
+  'mobile/WebUiIcon.ets',
 ]);
 
 /** 已知分叉：带形态适配或历史版本差异，允许两端不同，但必须两端都在。 */

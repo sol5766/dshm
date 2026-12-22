@@ -3898,10 +3898,6 @@ export struct MobileShell {
 
           Column({ space: 7 }) {
             Row({ space: 6 }) {
-              Text('DSH 助手')
-                .fontSize(11)
-                .fontWeight(600)
-                .fontColor(Light.ACCENT)
               if (item.model.length > 0) {
                 Text(item.model)
                   .fontSize(10)
@@ -4193,10 +4189,6 @@ export struct MobileShell {
 
       Column({ space: 7 }) {
         Row({ space: 6 }) {
-          Text('DSH 助手')
-            .fontSize(11)
-            .fontWeight(600)
-            .fontColor(Light.ACCENT)
           if (entry.model.length > 0) {
             Text(entry.model)
               .fontSize(10)
