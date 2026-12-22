@@ -3603,12 +3603,12 @@ export struct MobileShell {
     Column() {
       Stack({ alignContent: Alignment.Center }) {
         Column()
-          .width(166)
-          .height(166)
-          .borderRadius(83)
+          .width(150)
+          .height(150)
+          .borderRadius(75)
           .radialGradient({
             center: ['50%', '50%'],
-            radius: 83,
+            radius: 75,
             colors: [[Light.HERO_AURA_1, 0], ['#00000000', 1]]
           })
         Stack({ alignContent: Alignment.Center }) {
@@ -3622,10 +3622,10 @@ export struct MobileShell {
         .borderRadius(25)
         .backgroundColor(Light.HERO_INNER)
         .border({ width: 0.5, color: Light.TILE_BORDER })
-        .shadow({ radius: 24, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 10 })
+        .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
       }
-      .width(166)
-      .height(100)
+      .width(150)
+      .height(96)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
@@ -3672,6 +3672,7 @@ export struct MobileShell {
       Column({ space: 16 }) {
         // 轻量品牌头图：柔和光晕 + 品牌标，首页保持克制留白
         this.HomeLogoScene()
+
 
         Column({ space: 6 }) {
           Text('DSHM')
@@ -5930,7 +5931,7 @@ this.ComposerChip('camera', '拍照', false)
 
         this.SectionTitle('更多', '')
         Column() {
-          this.MeFeatureRow('settings', '设置中心', '外观、通用、权限、凭据、技能、预设、用量与诊断', 'settings')
+          this.MeFeatureRow('settings', '设置中心', '外观、通用、权限与扩展', 'settings')
         }
         .width('100%')
         .borderRadius(22)
