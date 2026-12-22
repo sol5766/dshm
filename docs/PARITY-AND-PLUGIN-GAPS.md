@@ -264,3 +264,10 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 - 在 R215 主栏 A + 右坞 B 基础上点击 `desktopOpenOriginalSessionPanel "原版会话面板"`，右坞 B 展开为原生会话环境/上下文面板：显示 `workspace D:\Temp\dshm-r206-host\dsh\home`、`上下文 22 / 1.0M tokens (0.0%)`、`增量 0 工具 0 命令 0 技能 0 子 Agent`，带「关闭」按钮；主栏仍保持 A（`r218-right-panel.png`、`r218-right-panel.json`）。这证明真实 UI 路径可让主栏 A 与右坞 B 会话面板同时呈现。
 - **未完成**：探针2 面板在该状态下未出现在布局中（布局只余主栏 `desktopComposerCommands`），未能点击捕获/重放/延迟/提交按钮；因此一次性令牌跨会话重放拒绝、延迟旧目标撤销与 S5 成功清场仍未取得真机正反例，S4/S5 不判通过。P1.2/P2/P3 与全量 56 门本轮未推进，§三仍不勾。
+
+### R219 补记（S5 右坞带载荷提交成功 + S4 重放/延迟正反例）
+
+- **形态**：主栏 A `session-7c0786…` + 右坞 B（native dock 原版会话面板关闭后回到可显示探针的形态，右坞仍显示 `desktopOpenOriginalSessionPanel`）；探针2 面板在主栏 composer 可见。
+- **S5 成功提交（带载荷）**：点击“捕获快照”取令牌后点击“提交（带附件/引用载荷）”，hilog 记录 `source:"fresh", mode:"valid", bridgePresent:true, snapshotLen:85, payloadLen:171, ok:true, reason:"submitted", captureSession:"session-7c0786…", captureRevision:13`（`r219-hilog2.txt`）。随后 Host mock 日志记录 `/v1/messages` 请求（含 `x-deepseek-harness-session-id: session-7c0786…`），Host 日志 `task-state: turn/end reason=completed turn=3`，真机主栏出现消息气泡「R205/R201 探针：右坞独立提交动作（附件/引用）」且布局中无“已恢复上次草稿”提示（`r219-after-submit2.json`/`.png`）。
+- **正反例**：提交后点击“重放过期快照”，hilog 记录 `source:"replay", ok:false, reason:"replay-rejected"`（`r219-replay-hilog.txt`）；将延迟输入设为 900 后点击“延迟提交”并立即点击“① 草稿落字”改变草稿修订，hilog 记录 `source:"delayed", ok:false, reason:"stale-rejected"`（`r219-delayed-hilog.txt`）。说明一次性令牌重放与延迟旧令牌均被拒发。
+- **边界**：本轮提交目标捕获自 session A（主栏），未在右坞 B 的独立 composer 上用 B 令牌执行提交/重放；附件引用与 actions 重建后的清场只核对到主栏草稿恢复提示消失与消息气泡生成，未逐项核验附件/引用暂存区与 actions 重建终态。P1.2/P2/P3/全量 56 门仍未推进，§三保持不勾。
