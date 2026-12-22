@@ -388,6 +388,113 @@ window.__ModuleLoader__.load({
 			 * 点「去开启」只跳对应权限页（辅助操作 = openPermissionOnSetting，
 			 * 截屏 = 应用信息页）。
 			 */
+			/**
+			 * 「设备与连接 → 控制设备 → 耳机语音」（2026-12-23，三端）。
+			 *
+			 * 原生桥：`__DSHM_BRIDGES__.headsetVoiceState()` / `headsetVoiceToggle('1'|'0')`。
+			 * 耳机语音控制器在 platform 共享层，实际听写/播放/后台任务都由原生完成；
+			 * 这里只做开关与状态展示。桥不可用时退回宿主 /dshm-headset/status 只读展示。
+			 */
+			function HeadsetVoiceCard() {
+				const [state, setState] = React.useState(null);
+				const [busy, setBusy] = React.useState(false);
+				const [note, setNote] = React.useState('');
+				const readState = () => {
+					try {
+						const bridge = globalThis.__DSHM_BRIDGES__;
+						if (bridge && typeof bridge.headsetVoiceState === 'function') {
+							const raw = bridge.headsetVoiceState();
+							const parsed = JSON.parse(String(raw || '{}'));
+							if (parsed && typeof parsed === 'object') {
+								setState(parsed);
+								setNote('');
+								return;
+							}
+						}
+					} catch (_) { /* 桥不可用时尝试宿主状态 */ }
+					fetch('/dshm-headset/status', { cache: 'no-store' }).then((response) => {
+						return response.ok ? response.json() : null;
+					}).then((result) => {
+						if (result && result.ok === true) setState(result);
+					}).catch(() => {});
+				};
+				React.useEffect(() => {
+					let active = true;
+					const tick = () => {
+						if (active) readState();
+					};
+					tick();
+					const timer = setInterval(tick, 1500);
+					const wake = () => { if (typeof document === 'undefined' || !document.hidden) tick(); };
+					if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake);
+					if (typeof window !== 'undefined') window.addEventListener('focus', wake);
+					return () => {
+						active = false;
+						clearInterval(timer);
+						if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake);
+						if (typeof window !== 'undefined') window.removeEventListener('focus', wake);
+					};
+				}, []);
+				const toggle = () => {
+					if (busy) return;
+					const bridge = globalThis.__DSHM_BRIDGES__;
+					if (!bridge || typeof bridge.headsetVoiceToggle !== 'function') {
+						setNote('当前环境不支持耳机语音原生控制');
+						return;
+					}
+					const enabled = !!(state && state.enabled === true);
+					setBusy(true);
+					setNote('');
+					try {
+						bridge.headsetVoiceToggle(enabled ? '0' : '1');
+						setNote(enabled ? '正在关闭耳机语音…' : '正在开启耳机语音…');
+						setTimeout(() => {
+							setBusy(false);
+							readState();
+						}, 600);
+					} catch (error) {
+						setBusy(false);
+						setNote('操作失败：' + String(error && error.message ? error.message : error));
+					}
+				};
+				const enabled = !!(state && state.enabled === true);
+				const phase = state && typeof state.phase === 'string' ? state.phase : 'disabled';
+				const phaseLabels = {
+					disabled: '已关闭',
+					idle: '等待耳机键',
+					listening: '正在听写',
+					transcribing: '正在识别',
+					thinking: '正在执行',
+					speaking: '正在播报',
+					error: '异常'
+				};
+				const sessionTitle = state && typeof state.sessionTitle === 'string' && state.sessionTitle.length > 0
+					? state.sessionTitle
+					: (state && typeof state.sessionId === 'string' && state.sessionId.length > 0 ? state.sessionId : '');
+				const errorText = state && typeof state.error === 'string' && state.error.length > 0 ? state.error : '';
+				const statusText = errorText.length > 0
+					? errorText
+					: ((phaseLabels[phase] || phase) + (sessionTitle.length > 0 ? ' · 当前会话：' + sessionTitle : ''));
+				return HCard({
+					title: '耳机语音',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							'开启后按一下耳机键开始听写，再按一下结束录音；识别完成后直接发送到当前选中会话，模型完成后自动播报回复。听写和播报之外不占用麦克风。'),
+						HRow({
+							title: '启用耳机语音',
+							desc: enabled ? '耳机键将由 DSHM 接管，直到关闭' : '关闭时耳机键保持系统/音乐 App 原有行为',
+							trailing: HSwitch({ on: enabled, disabled: busy }),
+							onClick: toggle
+						}),
+						jsx('p', {
+							className: 'dshm-cardNote',
+							style: { paddingBottom: 14 },
+							role: 'status'
+						}, note.length > 0 ? note : ('状态：' + statusText))
+					]
+				});
+			}
+
 			function CuaDeviceCard() {
 				const [cua, setCua] = React.useState(null);
 				const [busy, setBusy] = React.useState(false);
@@ -1763,6 +1870,7 @@ window.__ModuleLoader__.load({
 				);
 				const browserExtSection = desktopForm ? jsx(BrowserExtensionCard, null) : null;
 				const controlPane = jsx('div', { className: 'dshm-stack', role: 'tabpanel', 'aria-label': '控制设备' },
+					jsx(HeadsetVoiceCard, null),
 					cuaSection,
 					browserExtSection,
 					hostInner,

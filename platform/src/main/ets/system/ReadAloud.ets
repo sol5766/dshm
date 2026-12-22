@@ -207,6 +207,38 @@ export class ReadAloud {
     }
   }
 
+  /**
+   * 进入耳机语音模式前释放 TextReader/TTS 占用（2026-12-23）。
+   * 等待 TextReader.release 完成，确保其内部 AVSession 已销毁；否则随后的
+   * createAVSession 会报 session is existed（P0 实测 code=1010600011）。
+   */
+  async releaseForVoice(): Promise<void> {
+    this.stop();
+    if (this.textReaderInit !== null) {
+      try {
+        await this.textReaderInit;
+      } catch (_e) { /* ignore */ }
+    }
+    if (this.textReaderReady) {
+      try {
+        await TextReader.release();
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.debug(DOMAIN, TAG, 'TextReader.release 失败（耳机模式继续）：%{public}s',
+          err.message === undefined ? String(e) : err.message);
+      }
+    }
+    this.textReaderReady = false;
+    this.textReaderInit = null;
+    const engine: textToSpeech.TextToSpeechEngine | null = this.ttsEngine;
+    this.ttsEngine = null;
+    if (engine !== null) {
+      try {
+        engine.shutdown();
+      } catch (_e) { /* ignore */ }
+    }
+  }
+
   /** 设备是否有 TextReader 系统能力（按 syscap 判定，不猜型号） */
   private textReaderAvailable(): boolean {
     try {

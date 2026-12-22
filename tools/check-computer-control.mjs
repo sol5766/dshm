@@ -5,7 +5,7 @@
  * 钉住的是"接线与边界"这类会静默失效的缺陷：
  *   ① 文件桥路径/文件名与 :cua 启动链（host ↔ ArkTS ↔ EntryAbility）一致；
  *   ② op 白名单只有输入注入类原子动作，没有 shell/文件 destructive 动作；
- *   ③ computer_* 工具名在 host 与插件两侧完全一致（16 个），面板有开关/权限入口；
+ *   ③ computer_* 工具名在 host 与插件两侧完全一致（20 个），面板有开关/权限入口；
  *   ④ CONTROL_DEVICE 与 CUSTOM_SCREEN_CAPTURE 只进 entry（2in1）；
  *      tablet/phone 不启用电脑控制，不得声明；不申请替代型权限；
  *   ⑤ 发布 Profile 含 CONTROL_DEVICE；CUSTOM_SCREEN_CAPTURE 按 SDK 为 user_grant/normal；
@@ -14,16 +14,19 @@
  * 用法：node tools/check-computer-control.mjs [--self-test]
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
 
+const require = createRequire(import.meta.url);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SELF_TEST = process.argv.includes('--self-test');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 const EXPECTED_TOOLS = [
   'computer_request_access', 'computer_stop', 'computer_list_apps', 'computer_list_windows',
-  'computer_get_state', 'computer_click', 'computer_drag', 'computer_scroll',
+  'computer_get_state', 'computer_find_text', 'computer_zoom', 'computer_wait', 'computer_memory', 'computer_click', 'computer_drag', 'computer_scroll',
   'computer_type', 'computer_paste', 'computer_key', 'computer_perform_action',
   'computer_set_value', 'computer_select_text', 'computer_record_start', 'computer_record_stop',
 ];
@@ -161,8 +164,8 @@ function evaluate(f) {
   need(!/require\(['"]node:child_process['"]\)|spawn\(|exec\(/.test(f.host), 'B4 host 模块引入了任意命令执行');
 
   // ③ 工具名 / 面板
-  need(JSON.stringify(f.hostTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C1 host 工具名与 16 项契约不符：' + f.hostTools.join(','));
-  need(JSON.stringify(f.pluginTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C2 插件工具名与 16 项契约不符：' + f.pluginTools.join(','));
+  need(JSON.stringify(f.hostTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C1 host 工具名与契约不符：' + f.hostTools.join(','));
+  need(JSON.stringify(f.pluginTools) === JSON.stringify([...EXPECTED_TOOLS].sort()), 'C2 插件工具名与契约不符：' + f.pluginTools.join(','));
   need(f.plugin.includes("'/dshm-computer-control/tool'") && f.plugin.includes('DSHM_DEVICE_FORM')
     && f.plugin.includes('DSHM_ENTRY_MODULE'), 'C3 插件转发/桌面门禁缺失（需同时判定形态与 entry 安装包）');
   need(f.host.includes('DSHM_ENTRY_MODULE') && f.host.includes('DSHM_PC_MODE') && /supported\s*=\s*\(deviceForm\s*===\s*'desktop'\s*\|\|\s*pcMode\)\s*&&\s*entryModule\s*===\s*'entry'/.test(f.host),
@@ -199,7 +202,8 @@ function evaluate(f) {
   // ⑥ 技能单源与红线
   need(f.skill.length > 0 && !f.skillCopyInEntry, 'F1 技能文件缺失或 entry 出现副本');
   need(f.skill.includes('name: ohos-computer-use') && f.skill.includes('computer_get_state')
-    && f.skill.includes('computer_stop') && f.skill.includes('read_image'), 'F2 技能正文缺关键口径');
+    && f.skill.includes('computer_stop') && f.skill.includes('read_image')
+    && f.skill.includes('computer_zoom') && f.skill.includes('computer_wait'), 'F2 技能正文缺关键口径');
   need(!/\b(hdc|adb|uitest)\b/i.test(f.skill), 'F3 技能出现绕过工具面的调试通道指令');
 
   // ⑦ 嵌套 object schema 必须显式 additionalProperties（dsh-tools 0.3.0-rc.4 起严格校验，缺了会让整个插件 failed:true）
@@ -207,7 +211,86 @@ function evaluate(f) {
     'G1 TARGET 必须是带 x/y properties 且 additionalProperties:false 的对象 schema');
   need(/const APP_REF = \{[\s\S]{0,1000}?additionalProperties: false,[\s\S]{0,500}?properties: \{[\s\S]{0,300}?bundle_id: \{[\s\S]{0,300}?name: \{/.test(f.plugin),
     'G2 APP_REF 必须是带 bundle_id/name properties 且 additionalProperties:false 的对象 schema');
+
+  // ⑧ 校验/熔断/OCR 新能力
+  need(f.host.includes('function createCuaProgressGuard') && f.host.includes('progressGuard.check(toolName)')
+    && f.host.includes('progressGuard.recordFailure(code)'), 'H1 进度熔断未接入 CUA 执行包装');
+  need(f.host.includes("callBridge('screen_digest'") && f.host.includes('verifyScreenChange')
+    && f.host.includes('verify_change') && f.host.includes('execOpsWithVerify'), 'H2 动作画面校验链缺失');
+  need(f.host.includes("case 'computer_find_text'") && f.host.includes("callBridge('ocr_locate'")
+    && f.host.includes('scoreOcrCandidates'), 'H3 host 缺 computer_find_text/OCR 评分链');
+  need(f.service.includes("from '@kit.CoreVisionKit'") && f.service.includes("command.type === 'screen_digest'")
+    && f.service.includes("command.type === 'ocr_locate'") && f.service.includes('readPixelsToBuffer')
+    && f.service.includes('textRecognition.recognizeText'), 'H4 ArkTS 缺像素摘要或 CoreVisionKit OCR');
+  need(f.plugin.includes('computer_find_text') && f.plugin.includes('verify_change')
+    && f.plugin.includes('computer_zoom') && f.plugin.includes('computer_wait')
+    && f.plugin.includes('count = 20'), 'H5 插件缺 find_text/zoom/wait / verify_change 或工具计数未更新');
+  need(f.host.includes("case 'computer_memory'") && f.host.includes('createControlMemoryStore')
+    && f.host.includes('verification_required') && f.host.includes('MEMORY_MAX_ASPECT_DELTA')
+    && f.plugin.includes("add('computer_memory'") && f.plugin.includes('additionalProperties: false'),
+  'H6 已验证控件记忆（工具/持久化/比例校验）缺失');
+  need(f.host.includes("case 'computer_zoom'") && f.host.includes("callBridge('crop_image'")
+    && f.service.includes("command.type === 'crop_image'") && f.service.includes('cropSync')
+    && f.service.includes('ZOOM_MAX_SIDE') && f.plugin.includes("add('computer_zoom'")
+    && f.skill.includes('computer_zoom({x,y,width,height,zoom:2})')
+    && f.skill.includes('source_x = crop.x + zoom_x / scale'),
+  'H7 CUA 局部放大 chain（ArkTS crop_image / host computer_zoom / 技能换算）缺失');
+  need(f.host.includes("case 'computer_wait'") && f.host.includes('WAIT_TIMEOUT_MAX_MS')
+    && f.plugin.includes("add('computer_wait'") && f.skill.includes('computer_wait({timeout_ms:3000})'),
+  'H8 CUA 等待画面变化 computer_wait 缺失');
   return fails;
+}
+
+function runtimeTests() {
+  const cua = require(join(ROOT, 'hostcore/app/dshm-computer-control.cjs'));
+  let now = 1000;
+  const guard = cua.createCuaProgressGuard({ failureThreshold: 2, windowMs: 1000, cooldownMs: 5000, now: () => now });
+  assert.equal(guard.check('computer_click'), null);
+  assert.equal(guard.check('computer_stop'), null, 'stop 始终豁免');
+  guard.recordFailure('timeout');
+  assert.equal(guard.check('computer_click'), null, '低于阈值不熔断');
+  guard.recordFailure('helper_unavailable');
+  assert.equal(guard.snapshot().open, true);
+  assert.equal(guard.check('computer_click')?.code, 'cua_circuit_open');
+  assert.equal(guard.check('computer_stop'), null, '熔断时 stop 仍可用');
+  assert.equal(guard.check('computer_request_access'), null, '熔断时 request_access 仍可用');
+  now += 5001;
+  assert.equal(guard.check('computer_click'), null, '冷却结束自动恢复');
+  assert.equal(guard.recordFailure('invalid_request').totalHardFailures, 2, '可修复错误不计入硬失败');
+  assert.equal(cua.textSimilarity('保存更改', '保存更改'), 1);
+  assert.ok(cua.textSimilarity('保存', '保存更改') > 0.85);
+  const raw = {
+    lines: [
+      { text: '保存更改', x: 100, y: 40, width: 80, height: 30, words: [{ text: '保存更改', x: 100, y: 40, width: 80, height: 30 }] },
+      { text: '取消', x: 200, y: 40, width: 40, height: 30, words: [] },
+    ],
+  };
+  const matches = cua.scoreOcrCandidates(raw, '保存更改', 0.7, 5);
+  assert.equal(matches.length, 1);
+  assert.deepEqual(matches[0].target, { x: 140, y: 55 });
+  assert.equal(cua.scoreOcrCandidates(raw, '不存在的按钮', 0.7, 5).length, 0, '找不到必须返回空，不猜坐标');
+  const os = require('node:os');
+  const pth = require('node:path');
+  const fs = require('node:fs');
+  const memDir = fs.mkdtempSync(pth.join(os.tmpdir(), 'dshm-cua-memory-'));
+  try {
+    const mem = cua.createControlMemoryStore(pth.join(memDir, 'memory.json'));
+    mem.remember({
+      bundleId: 'com.example.app', label: '保存按钮',
+      relative: { x: 0.1, y: 0.2, width: 0.2, height: 0.1 }, aspect: 16 / 9,
+    });
+    const recalled = mem.recall({ bundleId: 'com.example.app', label: '保存按钮', width: 1600, height: 900 });
+    assert.equal(recalled.status, 'ok');
+    assert.deepEqual(recalled.target, { x: 320, y: 225 });
+    const mismatch = mem.recall({ bundleId: 'com.example.app', label: '保存按钮', width: 900, height: 1600 });
+    assert.equal(mismatch.status, 'mismatch');
+    assert.equal(mismatch.reusable, false);
+    assert.equal(mem.recall({ bundleId: 'com.example.app', label: '删除按钮', width: 1600, height: 900 }).status, 'not_found');
+    assert.equal(mem.forget({ bundleId: 'com.example.app', label: '保存按钮' }), 1);
+    assert.equal(mem.list('com.example.app').length, 0);
+  } finally {
+    fs.rmSync(memDir, { recursive: true, force: true });
+  }
 }
 
 if (SELF_TEST) {
@@ -231,6 +314,18 @@ if (SELF_TEST) {
     ['M10 request_access 又开始拉起 :cua', (f) => ({ ...f, host: f.host.replace('const snap = statusSnapshot();', 'writeStartRequest(); const snap = statusSnapshot();') })],
     ['M11 权限探针去掉心跳（30s 后老问题复现）', (f) => ({ ...f, launcher: f.launcher.replace('if (key === lastProbe && now - lastWriteAt < PERMISSION_PROBE_REFRESH_MS) {', 'if (key === lastProbe) {') })],
     ['M12 已授权仍写 permission.request', (f) => ({ ...f, host: f.host.replace('if (alreadyGranted) {', 'if (false && alreadyGranted) {') })],
+    ['M13 熔断不再拦截', (f) => ({ ...f, host: f.host.replace('progressGuard.check(toolName)', 'null') })],
+    ['M14 去掉动作画面校验', (f) => ({ ...f, host: f.host.replaceAll('execOpsWithVerify(', 'execOpsNoVerify(') })],
+    ['M15 去掉 find_text 工具', (f) => ({ ...f, host: f.host.replace("case 'computer_find_text'", "case 'computer_removed'") })],
+    ['M16 去掉 OCR 桥命令', (f) => ({ ...f, service: f.service.replace("command.type === 'ocr_locate'", "command.type === 'ocr_removed'") })],
+    ['M17 去掉像素摘要', (f) => ({ ...f, service: f.service.replaceAll('readPixelsToBuffer(', 'readNoPixels(') })],
+    ['M18 插件工具计数回退', (f) => ({ ...f, plugin: f.plugin.replace('count = 20', 'count = 19') })],
+    ['M19 去掉控件记忆', (f) => ({ ...f, host: f.host.replaceAll('createControlMemoryStore', 'createNoMemoryStore') })],
+    ['M20 去掉记忆比例校验', (f) => ({ ...f, host: f.host.replaceAll('MEMORY_MAX_ASPECT_DELTA', '999') })],
+    ['M21 去掉局部放大工具', (f) => ({ ...f, host: f.host.replace("case 'computer_zoom'", "case 'computer_removed'") })],
+    ['M22 去掉 ArkTS 裁剪桥命令', (f) => ({ ...f, service: f.service.replace("command.type === 'crop_image'", "command.type === 'crop_removed'") })],
+    ['M23 去掉等待变化工具', (f) => ({ ...f, host: f.host.replace("case 'computer_wait'", "case 'computer_removed'") })],
+    ['M24 技能去掉坐标换算', (f) => ({ ...f, skill: f.skill.replace('source_x = crop.x + zoom_x / scale', 'source_x = zoom_x') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {
@@ -241,6 +336,7 @@ if (SELF_TEST) {
     }
     passed += 1;
   }
+  runtimeTests();
   console.log(`OK：check-computer-control --self-test ${passed}/${mutations.length} 个变异体全部判红`);
   process.exit(0);
 }
@@ -250,4 +346,5 @@ if (fails.length > 0) {
   console.error('FAIL：' + fails.join('；'));
   process.exit(1);
 }
+runtimeTests();
 console.log(`OK：电脑控制 CUA 接线门禁通过（工具 ${EXPECTED_TOOLS.length}、op ${EXPECTED_OPS.length}、entry 权限 ${CUA_PERMS.length}、技能单源）`);

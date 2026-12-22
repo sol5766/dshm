@@ -289,7 +289,9 @@
          * platform/notify/MeetingKeepAlive 需要时另行降级处理。
          */
         "backgroundModes": [
-          "dataTransfer"
+          "dataTransfer",
+          "audioRecording",
+          "audioPlayback"
         ],
         "exported": true,
         "skills": [
@@ -360,6 +362,9 @@
         "label": "$string:BackgroundAbility_label",
         "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
+        "launchType": "singleton",
+        "excludeFromMissions": true,
+        "removeMissionAfterTerminate": true,
         "exported": true
       },
       {
@@ -391,6 +396,7 @@
         "startWindowIcon": "$media:cua_transparent",
         "startWindowBackground": "$color:cua_transparent",
         "launchType": "specified",
+        "removeMissionAfterTerminate": true,
         "exported": false,
         /*
          * 2026-11-23 Alt+Tab 修复：桌宠宿主是纯浮层，不应出现在最近任务/切换器里。

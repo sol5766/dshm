@@ -31,17 +31,91 @@ const READONLY_TOOLS = new Set([
   'computer_list_apps',
   'computer_list_windows',
   'computer_get_state',
+  'computer_find_text',
+  'computer_zoom',
+  'computer_wait',
   'computer_record_start',
   'computer_record_stop',
 ]);
 const MAX_ASK_CHARS = 2000;
 const MAX_REPLY_CHARS = 4000;
+const MAX_QUEUE_ITEMS = 8;
+const MAX_IMAGE_BASE64_CHARS = 6 * 1024 * 1024;
+const MAX_IMAGES_PER_PROMPT = 4;
+const IMAGE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const DUPLICATE_WINDOW_MS = 3000;
 const HEARTBEAT_TIMEOUT_MS = 15000;
+const INTERJECT_FALLBACK_MS = 2500;
 
 function truncate(text, max) {
   const value = String(text || '');
   if (value.length <= max) return value;
   return value.slice(0, max) + '…';
+}
+
+/* ── 连续语音的确定性前置路由（零模型成本，参考 Skydive utterance 规则） ── */
+
+const BACKCHANNEL_RE = /^(?:(?:嗯+|啊+|呃+|额+|哦+|噢+|喔+|哈+|呵+|嘿+|喂+|哎+|唉+|呐+|咦+|好的?|好吧|好呀|好嘞|好滴|好啦|好啊|嗯呐|嗯哼|行吧?|行啦|可以|对|对的|是|是的|谢谢|谢谢你|谢了|感谢|多谢|知道了|晓得了|明白了|懂了|了解|收到|没事|没问题|ok|okay|alright|allright|right|sure|fine|cool|yes|yep|yup|yeah+|yay|gotit|soundsgood|fair|thanks|thankyou|thx|hmm+|mm+|um+))+$/u;
+const HALLUCINATION_SOURCE = '(?:谢谢观看|感谢观看|谢谢收看|感谢收看|感谢大家的观看|感谢您的观看|欢迎观看|欢迎订阅|订阅(?:我的|本)?频道|点赞.{0,4}(?:订阅|关注|转发)|一键三连|请不吝点赞(?:订阅|关注|转发|打赏)*支持?|明镜与点点(?:栏目)?|字幕由.{0,16}提供|字幕制作.{0,12}(?:提供|制作)|我们下期再见|下期再见|谢谢大家的支持|thankyouforwatching|thanksforwatching|pleasesubscribe|likesubscribe)';
+const STOP_PHRASES = new Set([
+  '停', '停下', '停一下', '停止', '暂停', '算了', '取消', '不用了', '先这样', '可以了', '停下吧',
+  'stop', 'cancel', 'stopit', 'cancelthat',
+]);
+const STOP_RE = /^(?:请|先)?(?:停|停下|停止|暂停|取消|算了|不用了)(?:吧|一下|执行|任务|操作)?$/u;
+const INTERJECT_RE = /^(?:先别|先不要|别(?:打|做|关|再|动|点|弄|改|删|发送|打开|关闭|保存|继续|执行|按|选|切|退|停|急|忙|担心|紧张)|不要(?!紧|担心)|不对|错了|改成|换成|重新|撤销|不是这个|等等|wait|actually|instead|don'?t|dont|notthis)/u;
+const FILLER_PREFIX_RE = /^(?:嗯+|啊+|呃+|额+|哦+|噢+|喔+|那个|就是说|然后呢|好的?|好吧|可以|对的?|行吧?)[，,、\s]+/u;
+
+function normalizeUtterance(text) {
+  return String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function stripLeadingFillers(text) {
+  let value = String(text || '').trim();
+  while (FILLER_PREFIX_RE.test(value)) {
+    value = value.replace(FILLER_PREFIX_RE, '').trim();
+  }
+  return value;
+}
+
+function isHallucinationOnly(normalized) {
+  if (normalized.length === 0 || normalized.length > 60) return false;
+  const pattern = new RegExp(HALLUCINATION_SOURCE, 'giu');
+  if (!pattern.test(normalized)) return false;
+  const remainder = normalized.replace(new RegExp(HALLUCINATION_SOURCE, 'giu'), '');
+  return remainder.length === 0 || BACKCHANNEL_RE.test(remainder);
+}
+
+function isStopUtterance(normalized) {
+  return STOP_PHRASES.has(normalized) || STOP_RE.test(normalized);
+}
+
+function isInterjectUtterance(normalized) {
+  if (isStopUtterance(normalized)) return false;
+  return INTERJECT_RE.test(normalized);
+}
+
+/**
+ * 把一段最终转写分成 ignore / stop / interject / queue / ask。
+ * busy 时默认排队，只有明确纠偏词才打断；任何情况下明确停止词都只停当前任务。
+ */
+function classifyUtterance(text, options = {}) {
+  const raw = typeof text === 'string' ? text.trim() : '';
+  if (raw.length === 0) return { action: 'ignore', reason: 'empty', text: '' };
+  const normalized = normalizeUtterance(raw);
+  if (normalized.length === 0) return { action: 'ignore', reason: 'empty', text: raw };
+  if (BACKCHANNEL_RE.test(normalized)) return { action: 'ignore', reason: 'backchannel', text: raw };
+  if (isHallucinationOnly(normalized)) return { action: 'ignore', reason: 'hallucination', text: raw };
+  const cleaned = stripLeadingFillers(raw);
+  const cleanedNorm = normalizeUtterance(cleaned);
+  if (cleaned.length === 0 || cleanedNorm.length === 0 || BACKCHANNEL_RE.test(cleanedNorm)) {
+    return { action: 'ignore', reason: 'filler', text: raw };
+  }
+  if (isStopUtterance(cleanedNorm)) return { action: 'stop', reason: 'stop', text: cleaned };
+  if (options.busy === true) {
+    if (isInterjectUtterance(cleanedNorm)) return { action: 'interject', reason: 'interject', text: cleaned };
+    return { action: 'queue', reason: 'busy', text: cleaned };
+  }
+  return { action: 'ask', reason: 'command', text: cleaned };
 }
 
 function companionSupported(env = process.env) {
@@ -70,12 +144,16 @@ function modeInstruction(mode) {
     '你是 DSHM 的桌面语音伴随助手，正在通过语音与用户协作操作电脑。',
     '你只能使用电脑控制工具（computer_*）观察和操作本机，不要调用 shell/文件工具，也不要调用 cua 工具（它会额外弹审批）。',
     '观察屏幕的唯一方式：先调用 computer_get_state（include_screenshot=true），再调用 read_image 读取返回的 screenshot_path；坐标以返回的截图宽高为准。',
+    '需要按可见文字定位按钮/标签时，调用 computer_find_text({query})；只使用返回的 target 坐标，matches 为空时不要猜坐标。',
+    '需要看清小字/小图标时，调用 computer_zoom({x,y,width,height,zoom})，用 read_image 读取返回的 screenshot_path，并按返回的 mapping 换算回整屏坐标后再生效。',
+    '需要等待加载/弹窗时调用 computer_wait({timeout_ms})；不要靠反复截图轮询或反复点同一坐标。',
+    '关键操作（click/drag/scroll/type/paste/key）传 verify_change:true；若回执 changed:false 或 timeout，不要重复点击，先重新截图确认。',
     '始终用简体中文回复，最多 3 句，直接说结论或下一步，不要复述这些规则。',
   ].join('\n');
   if (mode === 'drive') {
     return prelude + '\n'
-      + '当前是「执行」模式：直接完成用户目标。先截图确认当前界面，再使用 computer_click / computer_drag / computer_scroll / computer_type / computer_paste / computer_key 操作；每次关键操作后重新截图确认结果。'
-      + '\n遇到支付、删除、发送消息、授权、关闭未保存内容等危险动作时，先停下用一句话向用户确认，不要擅自继续；完成后简短汇报。';
+      + '当前是「执行」模式：直接完成用户目标。先截图确认当前界面，再使用 computer_click / computer_drag / computer_scroll / computer_type / computer_paste / computer_key 操作；动作工具会返回 verify_change 回执，以回执与最新截图为准，不要固定盲等。确认控件效果后可用 computer_memory({op:"remember",verified:true}) 保存语义控件，后续先 computer_memory({op:"recall"})；返回 mismatch 时不要复用旧坐标。'
+      + '\n遇到支付、删除、发送消息、授权、关闭未保存内容等危险动作时，先停下用一句话向用户确认，不要擅自继续；多步任务完成前先重新截图对照目标核对，仍有遗漏就继续；完成后简短汇报。';
   }
   if (mode === 'guide') {
     return prelude + '\n'
@@ -86,9 +164,25 @@ function modeInstruction(mode) {
     + '当前是「预览」模式：禁止执行任何点击、输入、滚动、拖拽等写操作（宿主层也会拦截）。截图观察后，只说明你看到了什么、建议下一步做什么以及预期结果；不要操作。';
 }
 
-function buildPrompt(text, mode) {
+function buildPrompt(text, mode, hasImage = false, source = 'ask') {
   const label = MODE_LABELS[mode] || mode;
-  return `[DSHM 语音伴随 · ${label}]\n${modeInstruction(mode)}\n\n用户语音指令：${text}\n\n请简短回复。`;
+  const imageNote = hasImage ? '\n（用户附带了一张圈选的屏幕区域截图，请优先结合该区域理解指令。）' : '';
+  const sourceNote = source === 'interject'
+    ? '\n这是对当前任务的纠偏/插话：立即按新意图调整，保留已完成步骤，不要重做已完成内容，也不要把未执行的旧排队指令放在新意图之前。'
+    : (source === 'queue' ? '\n这是当前任务完成后补充的排队指令：先完成当前任务并保留已完成结果，再接着执行补充内容。' : '');
+  return `[DSHM 语音伴随 · ${label}]\n${modeInstruction(mode)}${imageNote}${sourceNote}\n\n用户语音指令：${text}\n\n请简短回复。`;
+}
+
+/** 校验客户端附带的圈选截图（base64 image block），不接受任意路径或额外字段。 */
+function normalizeImagePart(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const mediaType = typeof raw.mediaType === 'string' ? raw.mediaType.trim().toLowerCase() : '';
+  const data = typeof raw.data === 'string' ? raw.data.replace(/[\r\n]+/g, '').trim() : '';
+  if (!IMAGE_MEDIA_TYPES.has(mediaType) || data.length === 0 || data.length > MAX_IMAGE_BASE64_CHARS) return null;
+  if (!/^[A-Za-z0-9+/]+=*$/.test(data)) return null;
+  const name = typeof raw.name === 'string' && raw.name.trim().length > 0 ? truncate(raw.name.trim(), 80) : '';
+  return name.length > 0 ? { mediaType, data, name } : { mediaType, data };
 }
 
 /** 从 assistant/message 会话事件里提取文本块。 */
@@ -165,10 +259,46 @@ function registerCompanion(ctx, options) {
     userText: '',
     reply: '',
     error: '',
+    queue: [],
+    pendingInterject: null,
+    lastUtteranceNorm: '',
+    lastUtteranceAt: 0,
+    lastRoute: '',
+    routeMessage: '',
     updatedAt: Date.now(),
   };
   let lastSeenAt = 0;
   let interval = null;
+  let interjectTimer = null;
+
+  const clearInterjectTimer = () => {
+    if (interjectTimer !== null) {
+      clearTimeout(interjectTimer);
+      interjectTimer = null;
+    }
+  };
+  const clearQueue = () => {
+    state.queue.length = 0;
+    state.pendingInterject = null;
+    clearInterjectTimer();
+  };
+  const isBusy = () => state.phase === 'thinking' || state.pendingInterject !== null;
+  const setRoute = (route, message) => {
+    state.lastRoute = route;
+    state.routeMessage = message || '';
+    state.updatedAt = Date.now();
+  };
+  const rememberUtterance = (text, now) => {
+    state.lastUtteranceNorm = normalizeUtterance(text);
+    state.lastUtteranceAt = now;
+  };
+  const isDuplicateUtterance = (text, now) => {
+    const norm = normalizeUtterance(text);
+    if (norm.length === 0) return false;
+    if (state.queue.some((item) => normalizeUtterance(item.text) === norm)) return true;
+    if (state.pendingInterject && normalizeUtterance(state.pendingInterject.text) === norm) return true;
+    return state.lastUtteranceNorm === norm && now - state.lastUtteranceAt <= DUPLICATE_WINDOW_MS;
+  };
 
   const readHostToken = () => {
     try {
@@ -214,6 +344,9 @@ function registerCompanion(ctx, options) {
     userText: state.userText,
     reply: state.reply,
     error: state.error,
+    queueCount: state.queue.length,
+    route: state.lastRoute,
+    routeMessage: state.routeMessage,
     updatedAt: state.updatedAt,
   });
 
@@ -230,12 +363,17 @@ function registerCompanion(ctx, options) {
 
   function disarm(reason) {
     cancelActive(reason);
+    clearQueue();
     state.armed = false;
     state.sessionId = '';
     state.phase = 'idle';
     state.userText = '';
     state.reply = '';
     state.error = '';
+    state.lastUtteranceNorm = '';
+    state.lastUtteranceAt = 0;
+    state.lastRoute = '';
+    state.routeMessage = '';
     state.updatedAt = Date.now();
     if (reason) diag(`语音伴随：已退出（${reason}）`);
   }
@@ -275,12 +413,28 @@ function registerCompanion(ctx, options) {
         if (event.type === 'turn/end') {
           const reason = event.data && event.data.reason;
           const kind = reason && typeof reason.kind === 'string' ? reason.kind : 'completed';
+          if (state.pendingInterject !== null) {
+            const next = state.pendingInterject;
+            state.pendingInterject = null;
+            clearInterjectTimer();
+            setRoute('interject_submitted', '正在执行纠偏指令');
+            void startPromptSafely(next.text, next.mode, 'interject', next.image ? [next.image] : []);
+            return;
+          }
+          if (state.queue.length > 0 && kind !== 'aborted' && kind !== 'interrupted') {
+            const items = state.queue.splice(0, state.queue.length);
+            const merged = items.map((item) => item.text).join('\n');
+            const images = items.map((item) => item.image).filter((image) => image !== null && image !== undefined);
+            setRoute('queue_submitted', items.length > 1 ? `正在执行排队的 ${items.length} 条补充` : '正在执行排队的补充');
+            void startPromptSafely(merged, state.mode, 'queue', images);
+            return;
+          }
           if (kind === 'error') {
             state.phase = 'error';
-            const detail = reason && reason.error && typeof reason.error.message === 'string'
-              ? reason.error.message : (reason && typeof reason.message === 'string' ? reason.message : '本轮执行失败');
-            state.error = truncate(detail, 500);
+            state.error = truncate(reason && reason.error && typeof reason.error.message === 'string'
+              ? reason.error.message : (reason && typeof reason.message === 'string' ? reason.message : '本轮执行失败'), 500);
           } else if (kind === 'aborted' || kind === 'interrupted') {
+            clearQueue();
             state.phase = 'stopped';
           } else {
             state.phase = 'done';
@@ -295,16 +449,11 @@ function registerCompanion(ctx, options) {
     diag('语音伴随：订阅会话事件失败 ' + String(error && error.message ? error.message : error));
   }
 
-  async function ask(text, mode) {
+  async function submitPrompt(text, mode, source, images = []) {
     const sc = controller();
     if (!sc || typeof sc.create !== 'function' || typeof sc.prompt !== 'function') {
       const error = new Error('会话服务尚未就绪，请稍后重试');
       error.code = 'session_controller_unavailable';
-      throw error;
-    }
-    if (state.phase === 'thinking') {
-      const error = new Error('上一轮还在执行，请先点停止');
-      error.code = 'busy';
       throw error;
     }
     if (!state.sessionId) {
@@ -328,12 +477,26 @@ function registerCompanion(ctx, options) {
     state.reply = '';
     state.error = '';
     state.phase = 'thinking';
+    state.pendingInterject = null;
+    rememberUtterance(text, Date.now());
+    if (source === 'interject') {
+      setRoute('interject_submitted', '正在执行纠偏指令');
+    } else if (source === 'queue') {
+      setRoute('queue_submitted', state.routeMessage || '正在执行排队的补充');
+    } else {
+      setRoute('ask', '');
+    }
     state.updatedAt = Date.now();
+    const boundedImages = Array.isArray(images) ? images.slice(0, MAX_IMAGES_PER_PROMPT) : [];
+    const content = [{ type: 'text', text: buildPrompt(text, state.mode, boundedImages.length > 0, source) }];
+    for (const image of boundedImages) {
+      content.push({ type: 'image', mediaType: image.mediaType, data: image.data, ...(image.name ? { name: image.name } : {}) });
+    }
     const request = {
       requestId: `companion-${randomUUID()}`,
       sessionId: state.sessionId,
       mode: 'queue',
-      content: [{ type: 'text', text: buildPrompt(text, state.mode) }],
+      content,
     };
     try {
       await sc.prompt(request, new AbortController().signal);
@@ -343,6 +506,92 @@ function registerCompanion(ctx, options) {
       state.updatedAt = Date.now();
       throw error;
     }
+  }
+
+  async function startPromptSafely(text, mode, source, images = []) {
+    try {
+      await submitPrompt(text, mode, source, images);
+    } catch (error) {
+      const code = typeof error?.code === 'string' && error.code.length > 0 ? error.code : 'prompt_failed';
+      diag(`语音伴随：续发失败(${source}) code=${code}：${String(error && error.message ? error.message : error).slice(0, 200)}`);
+    }
+  }
+
+  function scheduleInterjectFallback() {
+    clearInterjectTimer();
+    interjectTimer = setTimeout(() => {
+      interjectTimer = null;
+      if (state.pendingInterject === null) return;
+      const next = state.pendingInterject;
+      state.pendingInterject = null;
+      void startPromptSafely(next.text, next.mode, 'interject', next.image ? [next.image] : []);
+    }, INTERJECT_FALLBACK_MS);
+    if (interjectTimer && typeof interjectTimer.unref === 'function') interjectTimer.unref();
+  }
+
+  function stopActive(routeMessage) {
+    clearQueue();
+    cancelActive('stop');
+    if (state.phase === 'thinking') state.phase = 'stopped';
+    state.updatedAt = Date.now();
+    setRoute('stop', routeMessage || '已停止当前任务并清空排队');
+  }
+
+  async function handleAsk(text, mode, image = null) {
+    const sc = controller();
+    if (!sc || typeof sc.create !== 'function' || typeof sc.prompt !== 'function') {
+      const error = new Error('会话服务尚未就绪，请稍后重试');
+      error.code = 'session_controller_unavailable';
+      throw error;
+    }
+    if (mode !== undefined && (typeof mode !== 'string' || !MODES.includes(mode))) {
+      const error = new Error('未知的伴随模式');
+      error.code = 'bad_mode';
+      throw error;
+    }
+    const now = Date.now();
+    const busy = isBusy();
+    const decision = classifyUtterance(text, { busy });
+    if (decision.action === 'ignore') {
+      setRoute('ignored', decision.reason === 'backchannel' ? '已忽略闲聊语音'
+        : (decision.reason === 'hallucination' ? '已忽略疑似识别噪声' : '未识别到有效指令'));
+      return;
+    }
+    if (decision.action !== 'stop' && isDuplicateUtterance(decision.text, now)) {
+      setRoute('ignored', '重复语音已忽略');
+      return;
+    }
+    if (decision.action === 'stop') {
+      stopActive();
+      return;
+    }
+    if (decision.action === 'interject' && busy) {
+      clearQueue();
+      state.pendingInterject = { text: decision.text, mode, image };
+      state.phase = 'thinking';
+      state.userText = truncate(decision.text, MAX_ASK_CHARS);
+      state.reply = '';
+      state.error = '';
+      rememberUtterance(decision.text, now);
+      setRoute('interject', '正在中断当前任务并执行纠偏指令');
+      cancelActive('interject');
+      scheduleInterjectFallback();
+      return;
+    }
+    if (decision.action === 'queue' && busy) {
+      if (state.queue.length >= MAX_QUEUE_ITEMS) {
+        setRoute('queue_full', `语音补充已排满（最多 ${MAX_QUEUE_ITEMS} 条）`);
+        return;
+      }
+      const queuedText = truncate(decision.text, MAX_ASK_CHARS);
+      state.queue.push({ text: queuedText, image });
+      rememberUtterance(queuedText, now);
+      setRoute('queued', `已记下，当前任务完成后接着做（已排队 ${state.queue.length} 条）`);
+      return;
+    }
+    /* 空闲新指令：清掉任何陈旧队列，立即开新一轮。 */
+    clearQueue();
+    await submitPrompt(decision.text, mode, 'ask', image ? [image] : []);
   }
 
   const toolGate = (toolName) => gateDecision(state.mode, state.armed, toolName);
@@ -377,7 +626,7 @@ function registerCompanion(ctx, options) {
           if (!String(request.headers['content-type'] || '').startsWith('application/json')) {
             sendJson(response, 415, { ok: false, code: 'content_type' }); return;
           }
-          const body = await readJsonBody(request, 64 * 1024);
+          const body = await readJsonBody(request, 8 * 1024 * 1024);
           const action = typeof body.action === 'string' ? body.action.trim() : '';
           lastSeenAt = Date.now();
           if (action === 'mode' || action === 'arm') {
@@ -401,8 +650,19 @@ function registerCompanion(ctx, options) {
             if (body.mode !== undefined && (typeof body.mode !== 'string' || !MODES.includes(body.mode))) {
               sendJson(response, 400, { ok: false, code: 'bad_mode', message: '未知的伴随模式' }); return;
             }
+            let image = null;
+            if (body.image !== undefined && body.image !== null) {
+              image = normalizeImagePart(body.image);
+              if (image === null) {
+                sendJson(response, 400, {
+                  ...snapshot(), ok: false, code: 'bad_image',
+                  message: '图片附件格式不支持或过大（仅支持 jpeg/png/webp，base64 <= 6MB）',
+                });
+                return;
+              }
+            }
             try {
-              await ask(text, body.mode);
+              await handleAsk(text, body.mode, image);
               sendJson(response, 200, snapshot());
             } catch (error) {
               const code = typeof error?.code === 'string' && error.code.length > 0 ? error.code : 'prompt_failed';
@@ -413,9 +673,7 @@ function registerCompanion(ctx, options) {
             return;
           }
           if (action === 'stop') {
-            cancelActive('stop');
-            if (state.phase === 'thinking') state.phase = 'stopped';
-            state.updatedAt = Date.now();
+            stopActive('已停止当前任务并清空排队');
             sendJson(response, 200, snapshot());
             return;
           }
@@ -459,8 +717,15 @@ module.exports = {
   gateDecision,
   modeInstruction,
   buildPrompt,
+  normalizeImagePart,
   extractAssistantText,
+  classifyUtterance,
+  normalizeUtterance,
+  stripLeadingFillers,
+  isInterjectUtterance,
+  isStopUtterance,
   MODES,
   MODE_LABELS,
   READONLY_TOOLS,
+  MAX_QUEUE_ITEMS,
 };

@@ -99,6 +99,7 @@ import {
   pickFolder,
   takePhoto,
   ReadAloud,
+  HeadsetVoiceController,
   shareText,
   PickOutcome,
   immersiveMaterialSupported,
@@ -389,6 +390,8 @@ export struct MobileShell {
   private readTimer: number = -1;
   private taskPollTimer: number = -1;
   @State private featureSheetVisible: boolean = false;
+  /** 耳机语音状态 JSON（由 platform/HeadsetVoiceController 写入 AppStorage） */
+  @StorageProp('dshHeadsetVoiceStatus') private headsetVoiceStatus: string = '';
 
   aboutToAppear(): void {
     NATIVE_DARK = this.nativeDark;
@@ -927,6 +930,67 @@ export struct MobileShell {
     }
   }
 
+  /** 把当前选中会话同步到 AppStorage，供耳机语音发送/展示使用（与 WebApp 的 reportActiveSession 同键）。 */
+  private publishActiveSession(snapshot: HubSnapshot): void {
+    try {
+      const sid: string = snapshot.selectedSessionId;
+      const item: SessionListItem | undefined = this.selectedSession();
+      const title: string = item !== undefined ? this.sessionTitle(item) : '';
+      if (AppStorage.get<string>('dshActiveSessionId') !== sid) {
+        AppStorage.setOrCreate<string>('dshActiveSessionId', sid);
+      }
+      if (AppStorage.get<string>('dshActiveSessionTitle') !== title) {
+        AppStorage.setOrCreate<string>('dshActiveSessionTitle', title);
+      }
+    } catch (_e) { /* ignore */ }
+  }
+
+  private headsetVoiceEnabled(json: string): boolean {
+    if (json.length === 0) {
+      return false;
+    }
+    try {
+      const parsed: Record<string, Object> = JSON.parse(json) as Record<string, Object>;
+      return parsed['enabled'] === true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  private headsetVoiceText(json: string): string {
+    if (json.length === 0) {
+      return '状态：已关闭';
+    }
+    try {
+      const parsed: Record<string, Object> = JSON.parse(json) as Record<string, Object>;
+      const error: string = typeof parsed['error'] === 'string' ? parsed['error'] as string : '';
+      if (error.length > 0) {
+        return error;
+      }
+      const phase: string = typeof parsed['phase'] === 'string' ? parsed['phase'] as string : '';
+      const phaseLabels: Record<string, string> = {
+        'disabled': '已关闭',
+        'idle': '等待耳机键',
+        'listening': '正在听写',
+        'transcribing': '正在识别',
+        'thinking': '正在执行',
+        'speaking': '正在播报',
+        'error': '异常'
+      };
+      const label: string = phaseLabels[phase] !== undefined ? phaseLabels[phase] : '已关闭';
+      const title: string = typeof parsed['sessionTitle'] === 'string' ? parsed['sessionTitle'] as string : '';
+      return title.length > 0 ? `${label} · 当前会话：${title}` : label;
+    } catch (_e) {
+      return '状态：已关闭';
+    }
+  }
+
+  private toggleHeadsetVoice(on: boolean): void {
+    try {
+      HeadsetVoiceController.sharedInstance().toggle(on ? '1' : '0');
+    } catch (_e) { /* ignore */ }
+  }
+
   private openDeviceControlSheet(): void {
     this.deviceNote = '';
     this.deviceBusy = false;
@@ -1173,6 +1237,7 @@ export struct MobileShell {
   private applySnapshot(snapshot: HubSnapshot): void {
     const selectionChanged: boolean = snapshot.selectedSessionId !== this.lastSelectedSession;
     this.snap = snapshot;
+    this.publishActiveSession(snapshot);
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
     if (selectionChanged) {
       this.lastSelectedSession = snapshot.selectedSessionId;
@@ -7790,6 +7855,40 @@ this.ComposerChip('camera', '拍照', false)
   DeviceControlSheetContent() {
     Scroll() {
       Column({ space: 12 }) {
+        Column({ space: 8 }) {
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text('耳机语音')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Light.TEXT)
+              Text('按一下耳机键开始听写，再按一下结束并发送到当前会话；模型完成后自动播报')
+                .fontSize(11)
+                .lineHeight(16)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.headsetVoiceEnabled(this.headsetVoiceStatus) })
+              .selectedColor(Light.ACCENT)
+              .onChange((isOn: boolean) => {
+                this.toggleHeadsetVoice(isOn);
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Text(this.headsetVoiceText(this.headsetVoiceStatus))
+            .fontSize(11)
+            .lineHeight(16)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
         Column({ space: 10 }) {
           Row({ space: 8 }) {
             Circle({ width: 8, height: 8 })

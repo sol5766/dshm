@@ -76,6 +76,7 @@ import {
   isHandheldForm,
   FormFactor,
   KeepAlive,
+  HeadsetVoiceController,
   KEY_THEME_MODE,
   LocalPrefs,
   NotificationCenter,
@@ -930,6 +931,9 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     /* 网络自愈要尽早：见 bindDefaultNetwork 头注。 */
     this.bindDefaultNetwork();
+    try {
+      HeadsetVoiceController.sharedInstance().attach(this.context);
+    } catch (_e) { /* 耳机语音不可用不影响启动 */ }
     /*
      * 启动分段标记 S0（docs/201 §3-P2 / §6-A1）。
      * 【为什么是第一行】这里是"能力入口"，之后的每一段都要相对它计时；
@@ -3205,6 +3209,10 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     if (this.launchParams.kind === WindowKind.MAIN) {
       writeAppLifecycle(this.context.filesDir, false, 'onBackground');
       FloatingBallService.noteMainBackground();
+      if (!isHandheldForm()) {
+        // 启动期只挂托盘图标；真正切后台/收后台时才拉起独立托盘进程，避免启动后多出第二个进程。
+        StatusBarTray.ensureBackground(this.context);
+      }
     }
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）
     /* 第二个参数 false = "正在离开前台"：手持档在这条链上一律不碰系统状态栏（见函数头注）。 */
@@ -3438,6 +3446,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     writeWindowCloseDiag(this.context.filesDir, `${source} 拦截成功：最小化到后台（不终止应用）`);
     return target.minimize().then((): boolean => {
       hilog.info(DOMAIN, TAG, '关闭请求已改为最小化到后台（任务与连接保留）');
+      StatusBarTray.ensureBackground(this.context);
       return true;
     }).catch((err: BusinessError): boolean => {
       hilog.warn(DOMAIN, TAG, '最小化失败，按系统默认关窗：%{public}s', err.message);
@@ -3476,11 +3485,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       return;
     }
     StatusBarTray.install(ctx).then(() => {
-      hilog.info(DOMAIN, TAG, '托盘图标已就绪，左键可唤回主窗');
-      // 顺序不能反：`NEW_PROCESS_ATTACH_TO_STATUS_BAR_ITEM` 的前提是"应用已有状态栏图标"
-      setTimeout(() => {
-        StatusBarTray.hold(ctx);
-      }, 300);
+      hilog.info(DOMAIN, TAG, '托盘图标已就绪，左键可唤回主窗；后台 Ability 在首次进入后台时按需拉起');
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG, '托盘图标初始化失败（降级：少一个唤回入口）：%{public}s', err.message);
     });

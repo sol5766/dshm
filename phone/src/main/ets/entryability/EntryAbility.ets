@@ -77,6 +77,7 @@ import {
   HostStore,
   isHandheldForm,
   KeepAlive,
+  HeadsetVoiceController,
   KEY_ACTIVE_HOST_ID,
   KEY_ACTIVE_HOST_NAME,
   KEY_APP_FOREGROUND,
@@ -754,6 +755,9 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     this.handleAuthReturnWant(want);
+    try {
+      HeadsetVoiceController.sharedInstance().attach(this.context);
+    } catch (_e) { /* 耳机语音不可用不影响启动 */ }
     /*
      * 1.1.4 手机 HAP 名为 entry，1.1.6 改为 phone；必须先合并旧模块目录，
      * 否则下面任何一次 `filesDir/...` 写入都会把新的空目录固化成"正常首启"。

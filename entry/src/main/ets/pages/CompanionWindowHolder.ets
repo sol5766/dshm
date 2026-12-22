@@ -28,6 +28,11 @@ export class CompanionWindowHolder {
   private static lastY: number = Number.NaN;
   private static lastW: number = Number.NaN;
   private static lastH: number = Number.NaN;
+  private static lassoActive: boolean = false;
+  private static lassoLeft: number = 0;
+  private static lassoTop: number = 0;
+  private static lassoW: number = 0;
+  private static lassoH: number = 0;
 
   static attach(host: window.Window, sub: window.Window,
     screenW: number, screenH: number, density: number): void {
@@ -42,6 +47,7 @@ export class CompanionWindowHolder {
     CompanionWindowHolder.lastY = Number.NaN;
     CompanionWindowHolder.lastW = Number.NaN;
     CompanionWindowHolder.lastH = Number.NaN;
+    CompanionWindowHolder.lassoActive = false;
   }
 
   static detach(): void {
@@ -49,6 +55,7 @@ export class CompanionWindowHolder {
     CompanionWindowHolder.sub = undefined;
     CompanionWindowHolder.interacting = false;
     CompanionWindowHolder.pinned = false;
+    CompanionWindowHolder.lassoActive = false;
   }
 
   private static currentRect(): window.Rect | undefined {
@@ -159,6 +166,63 @@ export class CompanionWindowHolder {
 
   static endResize(): void {
     CompanionWindowHolder.interacting = false;
+  }
+
+  /** 进入圈选：记住原悬浮条位置，把子窗铺满整屏承载透明圈选层。 */
+  static async enterLasso(): Promise<boolean> {
+    const sub: window.Window | undefined = CompanionWindowHolder.sub;
+    const rect: window.Rect | undefined = CompanionWindowHolder.currentRect();
+    if (sub === undefined || rect === undefined || CompanionWindowHolder.screenW <= 0 || CompanionWindowHolder.screenH <= 0) {
+      return false;
+    }
+    CompanionWindowHolder.lassoLeft = rect.left;
+    CompanionWindowHolder.lassoTop = rect.top;
+    CompanionWindowHolder.lassoW = rect.width;
+    CompanionWindowHolder.lassoH = rect.height;
+    try {
+      await sub.resize(CompanionWindowHolder.screenW, CompanionWindowHolder.screenH);
+      await sub.moveWindowTo(0, 0);
+      CompanionWindowHolder.lassoActive = true;
+      return true;
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, '进入圈选失败 code=%{public}d %{public}s', err.code, err.message);
+      return false;
+    }
+  }
+
+  /** 截屏前把子窗缩成右下角 8x8 透明块，避免把圈选 UI 拍进截图。 */
+  static async shrinkForCapture(): Promise<boolean> {
+    const sub: window.Window | undefined = CompanionWindowHolder.sub;
+    if (sub === undefined) return false;
+    try {
+      await sub.resize(8, 8);
+      await sub.moveWindowTo(Math.max(0, CompanionWindowHolder.screenW - 8),
+        Math.max(0, CompanionWindowHolder.screenH - 8));
+      return true;
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, '圈选缩窗失败 code=%{public}d %{public}s', err.code, err.message);
+      return false;
+    }
+  }
+
+  /** 结束圈选/截屏后恢复悬浮条原来的位置与大小。 */
+  static async restoreLasso(): Promise<void> {
+    const sub: window.Window | undefined = CompanionWindowHolder.sub;
+    if (sub === undefined) return;
+    try {
+      if (CompanionWindowHolder.lassoW > 0 && CompanionWindowHolder.lassoH > 0) {
+        await sub.resize(CompanionWindowHolder.lassoW, CompanionWindowHolder.lassoH);
+        await sub.moveWindowTo(CompanionWindowHolder.lassoLeft, CompanionWindowHolder.lassoTop);
+      }
+      await sub.showWindow();
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, '恢复悬浮条失败 code=%{public}d %{public}s', err.code, err.message);
+    } finally {
+      CompanionWindowHolder.lassoActive = false;
+    }
   }
 
   /** 切换手动置顶；失败返回当前状态。 */

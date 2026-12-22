@@ -5,7 +5,9 @@ import { http } from '@kit.NetworkKit';
 import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { uiMaterial } from '@kit.ArkUI';
+import { screenshot, uiMaterial } from '@kit.ArkUI';
+import { image } from '@kit.ImageKit';
+import { util } from '@kit.ArkTS';
 import { ReadAloud, LocalPrefs, tintedMaterial } from 'platform';
 import { Fs, HarmonyColor, Lh, Radius, Sp } from 'appstate';
 import { SystemSpeechRecognizer } from '../speech/SystemSpeechRecognizer';
@@ -39,15 +41,25 @@ interface CompanionStatus {
   userText?: string;
   reply?: string;
   error?: string;
+  queueCount?: number;
+  route?: string;
+  routeMessage?: string;
   code?: string;
   message?: string;
   updatedAt?: number;
+}
+
+interface CompanionImagePart {
+  mediaType: string;
+  data: string;
+  name: string;
 }
 
 interface CompanionControlBody {
   action: string;
   mode?: string;
   text?: string;
+  image?: CompanionImagePart;
 }
 
 /** 识别事件只回调两个纯函数，避免页面 struct 作为类型跨模块引用。 */
@@ -100,6 +112,14 @@ struct CompanionOverlay {
   @State private speaking: boolean = false;
   @State private pinned: boolean = false;
   @State private speakEnabled: boolean = true;
+  @State private queueCount: number = 0;
+  @State private routeMessage: string = '';
+  @State private selecting: boolean = false;
+  @State private selLeft: number = 0;
+  @State private selTop: number = 0;
+  @State private selWidth: number = 0;
+  @State private selHeight: number = 0;
+  @State private lassoReady: boolean = false;
 
   private abilityCtx: common.UIAbilityContext | undefined = undefined;
   private waitingSpeechEnd: boolean = false;
@@ -124,6 +144,11 @@ struct CompanionOverlay {
   private hostError: string = '';
   private pendingAsk: Promise<void> | null = null;
   private opacitySaveTimer: number = -1;
+  private selStartX: number = 0;
+  private selStartY: number = 0;
+  private pendingImageData: string = '';
+  private pendingImageType: string = 'image/jpeg';
+  private pendingImageName: string = '';
   private readAloud: ReadAloud = ReadAloud.sharedInstance();
 
   /* 沉浸光感材质（API 26 uiMaterial）：不支持时 helper 返回 undefined，由系统表面色兜底。 */
@@ -276,13 +301,17 @@ struct CompanionOverlay {
     }
   }
 
-  private async postControl(action: string, mode: string = '', text: string = ''): Promise<CompanionStatus | null> {
+  private async postControl(action: string, mode: string = '', text: string = '',
+    imagePart?: CompanionImagePart): Promise<CompanionStatus | null> {
     const body: CompanionControlBody = { action: action };
     if (mode.length > 0) {
       body.mode = mode;
     }
     if (text.length > 0) {
       body.text = text;
+    }
+    if (imagePart !== undefined) {
+      body.image = imagePart;
     }
     return this.httpJson('/dshm-companion/control', http.RequestMethod.POST, JSON.stringify(body));
   }
@@ -335,6 +364,8 @@ struct CompanionOverlay {
     this.userText = typeof status.userText === 'string' ? status.userText : '';
     const reply: string = typeof status.reply === 'string' ? status.reply : '';
     this.reply = reply;
+    this.queueCount = typeof status.queueCount === 'number' && status.queueCount > 0 ? status.queueCount : 0;
+    this.routeMessage = typeof status.routeMessage === 'string' ? status.routeMessage : '';
     let nextHostError: string = '';
     if (typeof status.error === 'string' && status.error.length > 0) {
       nextHostError = status.error;
@@ -352,14 +383,19 @@ struct CompanionOverlay {
     } else {
       this.errorText = '';
     }
-    if (this.armed && this.phase === 'done' && !this.busy) {
-      if (reply.length > 0 && reply !== this.lastSpokenReply) {
-        this.lastSpokenReply = reply;
-        const started: boolean = this.speak(reply);
-        if (!started) {
+    if (this.armed && !this.busy && !this.speaking && !this.waitingSpeechEnd) {
+      if (this.phase === 'done') {
+        if (reply.length > 0 && reply !== this.lastSpokenReply) {
+          this.lastSpokenReply = reply;
+          const started: boolean = this.speak(reply);
+          if (!started) {
+            this.scheduleAutoListen(AUTO_LISTEN_DELAY_MS);
+          }
+        } else if (previousPhase !== 'done') {
           this.scheduleAutoListen(AUTO_LISTEN_DELAY_MS);
         }
-      } else if (previousPhase !== 'done' && !this.speaking && !this.waitingSpeechEnd) {
+      } else if (this.phase === 'thinking') {
+        /* 执行期间仍保持连续收音：新语音由宿主路由为排队/纠偏/停止/忽略。 */
         this.scheduleAutoListen(AUTO_LISTEN_DELAY_MS);
       }
     }
@@ -449,13 +485,13 @@ struct CompanionOverlay {
       if (this.closed || !this.connected || !this.armed) {
         return;
       }
-      if (this.listening || this.starting || this.busy || this.voiceBusy || this.phase === 'thinking') {
+      if (this.listening || this.starting || this.busy || this.voiceBusy) {
         return;
       }
       if (this.speaking || this.waitingSpeechEnd) {
         return;
       }
-      if (this.phase !== 'done') {
+      if (this.phase !== 'done' && this.phase !== 'thinking') {
         return;
       }
       void this.startTalk();
@@ -590,10 +626,6 @@ struct CompanionOverlay {
       this.waitingSpeechEnd = false;
       this.speaking = false;
       void this.startTalk();
-      return;
-    }
-    if (this.phase === 'thinking') {
-      this.setLocalError('上一轮还在执行，请先点停止');
       return;
     }
     void this.startTalk();
@@ -855,7 +887,15 @@ struct CompanionOverlay {
     this.busy = true;
     this.clearErrors();
     try {
-      const status: CompanionStatus | null = await this.postControl('ask', this.mode, text);
+      let imagePart: CompanionImagePart | undefined = undefined;
+      if (this.pendingImageData.length > 0) {
+        imagePart = {
+          mediaType: this.pendingImageType,
+          data: this.pendingImageData,
+          name: this.pendingImageName,
+        };
+      }
+      const status: CompanionStatus | null = await this.postControl('ask', this.mode, text, imagePart);
       if (this.closed) {
         return;
       }
@@ -864,6 +904,9 @@ struct CompanionOverlay {
         return;
       }
       this.connected = true;
+      if (status.route !== 'ignored') {
+        this.clearPendingImage();
+      }
       this.applyStatus(status);
     } finally {
       this.busy = false;
@@ -880,6 +923,7 @@ struct CompanionOverlay {
     this.speaking = false;
     this.cancelRecording();
     this.readAloud.stop();
+    this.clearPendingImage();
     const status: CompanionStatus | null = await this.postControl('stop');
     if (status !== null && !this.closed) {
       this.connected = true;
@@ -933,8 +977,13 @@ struct CompanionOverlay {
     this.closed = true;
     this.waitingSpeechEnd = false;
     this.speaking = false;
+    this.clearPendingImage();
     this.stopTimers();
     this.cancelRecording();
+    if (this.selecting) {
+      this.selecting = false;
+      void CompanionWindowHolder.restoreLasso().catch((): void => {});
+    }
     this.readAloud.setFinishHook(undefined);
     this.readAloud.stop();
     /* 正在发送的 ask 先等它落地，再发 close，避免乱序重武装。 */
@@ -964,7 +1013,7 @@ struct CompanionOverlay {
       return '正在播报，点击说话';
     }
     if (this.phase === 'thinking') {
-      return '正在思考…';
+      return '正在执行，点击插话';
     }
     return '点击说话';
   }
@@ -1039,7 +1088,7 @@ struct CompanionOverlay {
       return '准备麦克风';
     }
     if (this.phase === 'thinking') {
-      return '正在执行';
+      return this.queueCount > 0 ? `正在执行 · 排队 ${this.queueCount} 条` : '正在执行';
     }
     if (this.phase === 'done') {
       return '已完成';
@@ -1057,8 +1106,11 @@ struct CompanionOverlay {
     if (this.listening) {
       return this.liveText.length > 0 ? '识别中：' + this.liveText : '正在听，请说话…';
     }
+    if (this.lassoReady) {
+      return this.userText.length > 0 ? `已圈选区域 · 你：${this.userText}` : '已圈选屏幕区域，请说指令';
+    }
     if (this.userText.length > 0) {
-      return '你：' + this.userText;
+      return this.queueCount > 0 ? `你：${this.userText}（排队 ${this.queueCount} 条）` : '你：' + this.userText;
     }
     return '语音伴随 · 默认预览只看屏幕不动手';
   }
@@ -1076,8 +1128,11 @@ struct CompanionOverlay {
     if (this.starting) {
       return '正在准备麦克风…';
     }
+    if (this.lassoReady) {
+      return '已附带圈选截图，说下一句指令时会一起发给助手。';
+    }
     if (this.phase === 'thinking') {
-      return '正在观察屏幕并思考…';
+      return this.routeMessage.length > 0 ? this.routeMessage : '正在观察屏幕并思考…';
     }
     if (this.phase === 'stopped') {
       return this.reply.length > 0 ? this.reply : '已停止本轮';
@@ -1086,6 +1141,245 @@ struct CompanionOverlay {
       return this.reply;
     }
     return '切换到「引导」获取分步提示，或切到「执行」让它代你操作。';
+  }
+
+  private wait(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => setTimeout(resolve, ms));
+  }
+
+  private clearPendingImage(): void {
+    this.pendingImageData = '';
+    this.pendingImageType = 'image/jpeg';
+    this.pendingImageName = '';
+    this.lassoReady = false;
+  }
+
+  private viewportW(): number {
+    return CompanionWindowHolder.density > 0 ? CompanionWindowHolder.screenW / CompanionWindowHolder.density : 0;
+  }
+
+  private viewportH(): number {
+    return CompanionWindowHolder.density > 0 ? CompanionWindowHolder.screenH / CompanionWindowHolder.density : 0;
+  }
+
+  /** 进入全屏圈选：先停当前录音/播报，避免与选择手势冲突。 */
+  private startLasso(): void {
+    if (this.voiceBusy || this.selecting) {
+      return;
+    }
+    this.opacityOpen = false;
+    this.cancelAutoListen();
+    this.cancelSpeechWait();
+    this.waitingSpeechEnd = false;
+    this.speaking = false;
+    this.cancelRecording();
+    this.readAloud.stop();
+    this.selLeft = 0;
+    this.selTop = 0;
+    this.selWidth = 0;
+    this.selHeight = 0;
+    this.selecting = true;
+    CompanionWindowHolder.enterLasso().then((ok: boolean): void => {
+      if (!ok && !this.closed) {
+        this.selecting = false;
+        this.setLocalError('无法进入圈选模式');
+      }
+    }).catch((): void => {
+      if (!this.closed) {
+        this.selecting = false;
+        this.setLocalError('无法进入圈选模式');
+      }
+    });
+  }
+
+  private cancelLasso(): void {
+    if (!this.selecting) {
+      return;
+    }
+    this.selecting = false;
+    this.selWidth = 0;
+    this.selHeight = 0;
+    CompanionWindowHolder.restoreLasso().then((): void => {
+      if (!this.closed && this.armed && !this.busy && !this.speaking && !this.waitingSpeechEnd) {
+        this.scheduleAutoListen(AUTO_LISTEN_DELAY_MS);
+      }
+    }).catch((): void => {});
+  }
+
+  private onLassoTouch(event: TouchEvent): void {
+    const touches = event.touches.length > 0 ? event.touches : event.changedTouches;
+    if (touches.length === 0) {
+      return;
+    }
+    const x: number = touches[0].windowX;
+    const y: number = touches[0].windowY;
+    if (event.type === TouchType.Down) {
+      if (x >= this.viewportW() - 90 && y <= 64) {
+        this.cancelLasso();
+        return;
+      }
+      this.selStartX = x;
+      this.selStartY = y;
+      this.selLeft = x;
+      this.selTop = y;
+      this.selWidth = 0;
+      this.selHeight = 0;
+      return;
+    }
+    if (event.type === TouchType.Move) {
+      const cx = Math.min(this.viewportW(), Math.max(0, x));
+      const cy = Math.min(this.viewportH(), Math.max(0, y));
+      this.selLeft = Math.min(this.selStartX, cx);
+      this.selTop = Math.min(this.selStartY, cy);
+      this.selWidth = Math.abs(cx - this.selStartX);
+      this.selHeight = Math.abs(cy - this.selStartY);
+      return;
+    }
+    if (event.type === TouchType.Up) {
+      if (this.selWidth >= 16 && this.selHeight >= 16) {
+        void this.finishLasso();
+      }
+      return;
+    }
+    if (event.type === TouchType.Cancel) {
+      this.cancelLasso();
+    }
+  }
+
+  /** 完成圈选：缩窗避开截图 -> 截屏 -> 裁剪区域 -> base64 暂存为下一条消息附件。 */
+  private async finishLasso(): Promise<void> {
+    const density: number = CompanionWindowHolder.density > 0 ? CompanionWindowHolder.density : 3;
+    const left: number = Math.min(this.viewportW(), Math.max(0, this.selLeft));
+    const top: number = Math.min(this.viewportH(), Math.max(0, this.selTop));
+    const width: number = Math.min(this.viewportW() - left, Math.max(0, this.selWidth));
+    const height: number = Math.min(this.viewportH() - top, Math.max(0, this.selHeight));
+    this.selWidth = 0;
+    this.selHeight = 0;
+    let pixelMap: image.PixelMap | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    try {
+      const shrunk: boolean = await CompanionWindowHolder.shrinkForCapture();
+      if (!shrunk) {
+        throw new Error('无法临时隐藏圈选层');
+      }
+      await this.wait(140);
+      pixelMap = await screenshot.capture({ displayId: 0 });
+      const info = await pixelMap.getImageInfo();
+      const screenW: number = CompanionWindowHolder.screenW > 0 ? CompanionWindowHolder.screenW : info.size.width;
+      const screenH: number = CompanionWindowHolder.screenH > 0 ? CompanionWindowHolder.screenH : info.size.height;
+      const scaleX: number = info.size.width / screenW;
+      const scaleY: number = info.size.height / screenH;
+      const rx: number = Math.min(info.size.width - 1, Math.max(0, Math.round(left * density * scaleX)));
+      const ry: number = Math.min(info.size.height - 1, Math.max(0, Math.round(top * density * scaleY)));
+      const rw: number = Math.min(info.size.width - rx, Math.max(1, Math.round(width * density * scaleX)));
+      const rh: number = Math.min(info.size.height - ry, Math.max(1, Math.round(height * density * scaleY)));
+      const region: image.Region = { x: rx, y: ry, size: { width: rw, height: rh } };
+      pixelMap.cropSync(region);
+      packer = image.createImagePacker();
+      const packOption: image.PackingOption = { format: 'image/jpeg', quality: 80 };
+      const buffer: ArrayBuffer = await packer.packToData(pixelMap, packOption);
+      const bytes: Uint8Array = new Uint8Array(buffer);
+      this.pendingImageData = new util.Base64Helper().encodeToStringSync(bytes);
+      this.pendingImageType = 'image/jpeg';
+      this.pendingImageName = `lasso-${Date.now()}.jpg`;
+      this.lassoReady = true;
+      this.setLocalError('');
+    } catch (e) {
+      const err = e as BusinessError;
+      this.clearPendingImage();
+      this.setLocalError('圈选截图失败：' + (err.message ?? String(e)));
+    } finally {
+      if (packer !== undefined) {
+        try {
+          await packer.release();
+        } catch (_e) { /* ignore */ }
+      }
+      if (pixelMap !== undefined) {
+        try {
+          await pixelMap.release();
+        } catch (_e) { /* ignore */ }
+      }
+      await CompanionWindowHolder.restoreLasso().catch((): void => {});
+      this.selecting = false;
+    }
+    if (!this.closed && this.lassoReady && this.armed && !this.busy && !this.speaking && !this.waitingSpeechEnd) {
+      this.scheduleAutoListen(AUTO_LISTEN_DELAY_MS);
+    }
+  }
+
+  @Builder
+  selectionLayer() {
+    Stack() {
+      if (this.selWidth > 0 && this.selHeight > 0) {
+        Row()
+          .position({ x: 0, y: 0 })
+          .width('100%')
+          .height(this.selTop)
+          .backgroundColor('#55000000')
+          .hitTestBehavior(HitTestMode.None)
+        Row()
+          .position({ x: 0, y: this.selTop + this.selHeight })
+          .width('100%')
+          .height(Math.max(0, this.viewportH() - this.selTop - this.selHeight))
+          .backgroundColor('#55000000')
+          .hitTestBehavior(HitTestMode.None)
+        Row()
+          .position({ x: 0, y: this.selTop })
+          .width(this.selLeft)
+          .height(this.selHeight)
+          .backgroundColor('#55000000')
+          .hitTestBehavior(HitTestMode.None)
+        Row()
+          .position({ x: this.selLeft + this.selWidth, y: this.selTop })
+          .width(Math.max(0, this.viewportW() - this.selLeft - this.selWidth))
+          .height(this.selHeight)
+          .backgroundColor('#55000000')
+          .hitTestBehavior(HitTestMode.None)
+        Row()
+          .position({ x: this.selLeft, y: this.selTop })
+          .width(this.selWidth)
+          .height(this.selHeight)
+          .border({ width: 2, color: HarmonyColor.BRAND })
+          .backgroundColor(Color.Transparent)
+          .hitTestBehavior(HitTestMode.None)
+      } else {
+        Row()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#55000000')
+          .hitTestBehavior(HitTestMode.None)
+      }
+      Row() {
+        Text('拖动框选屏幕区域，松手确认')
+          .fontSize(Fs.CAPTION)
+          .fontColor('#FFFFFF')
+          .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
+          .borderRadius(Radius.M)
+          .backgroundColor('#99000000')
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      .position({ x: 0, y: 22 })
+      .hitTestBehavior(HitTestMode.None)
+      Row() {
+        Text('取消')
+          .fontSize(Fs.CAPTION)
+          .fontColor('#FFFFFF')
+          .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
+          .borderRadius(Radius.M)
+          .backgroundColor('#99000000')
+      }
+      .width(72)
+      .justifyContent(FlexAlign.Center)
+      .position({ x: Math.max(0, this.viewportW() - 84), y: 16 })
+      .hitTestBehavior(HitTestMode.None)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Color.Transparent)
+    .onTouch((event: TouchEvent): void => {
+      this.onLassoTouch(event);
+    })
   }
 
   @Builder
@@ -1342,10 +1636,26 @@ struct CompanionOverlay {
       .justifyContent(FlexAlign.Center)
       .borderRadius(Radius.L)
       .backgroundColor(this.talkColor())
-      .opacity(this.busy || this.starting || this.phase === 'thinking' || this.voiceBusy ? 0.55 : 1)
+      .opacity(this.busy || this.starting || this.voiceBusy ? 0.55 : 1)
       .systemMaterial(this.primaryMaterial)
       .onClick((): void => {
         this.toggleTalk();
+      })
+
+      Row({ space: 4 }) {
+        Text(this.lassoReady ? '已圈选' : '圈选')
+          .fontSize(Fs.CAPTION)
+          .fontWeight(this.lassoReady ? 600 : 400)
+          .fontColor(this.lassoReady ? HarmonyColor.ON_BRAND_TEXT : HarmonyColor.TEXT_PRIMARY)
+      }
+      .height(40)
+      .padding({ left: Sp.S, right: Sp.S })
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(Radius.L)
+      .backgroundColor(this.lassoReady ? HarmonyColor.BRAND : HarmonyColor.SURFACE_TERTIARY)
+      .opacity(this.voiceBusy || this.selecting ? 0.45 : 1)
+      .onClick((): void => {
+        this.startLasso();
       })
 
       Row({ space: 4 }) {
@@ -1374,61 +1684,70 @@ struct CompanionOverlay {
   }
 
   build() {
-    Stack({ alignContent: Alignment.BottomEnd }) {
-      /* 背景层单独承载材质与透明度：文字/按钮保持不透明，只让卡片背景变透。 */
-      Row()
-        .width('100%')
-        .height('100%')
-        .borderRadius(20)
-        .backgroundColor(HarmonyColor.SURFACE_RAISED)
-        .border({ width: 1, color: HarmonyColor.DIVIDER })
-        .shadow({ radius: 16, color: '#26000000', offsetX: 0, offsetY: 6 })
-        .systemMaterial(this.panelMaterial)
-        .opacity(this.opacityPercent / 100)
-        .hitTestBehavior(HitTestMode.None)
+    Stack() {
+      if (this.selecting) {
+        this.selectionLayer()
+      } else {
+        Stack({ alignContent: Alignment.BottomEnd }) {
+          /* 背景层单独承载材质与透明度：文字/按钮保持不透明，只让卡片背景变透。 */
+          Row()
+            .width('100%')
+            .height('100%')
+            .borderRadius(20)
+            .backgroundColor(HarmonyColor.SURFACE_RAISED)
+            .border({ width: 1, color: HarmonyColor.DIVIDER })
+            .shadow({ radius: 16, color: '#26000000', offsetX: 0, offsetY: 6 })
+            .systemMaterial(this.panelMaterial)
+            .opacity(this.opacityPercent / 100)
+            .hitTestBehavior(HitTestMode.None)
 
-      Column({ space: Sp.S }) {
-        this.headerBar()
-        this.settingsBar()
-        Stack() {
-          this.contentPanel()
-          if (this.opacityOpen) {
-            this.opacityPanel()
+          Column({ space: Sp.S }) {
+            this.headerBar()
+            this.settingsBar()
+            Stack() {
+              this.contentPanel()
+              if (this.opacityOpen) {
+                this.opacityPanel()
+              }
+            }
+            .width('100%')
+            .layoutWeight(1)
+            this.actionBar()
           }
+          .width('100%')
+          .height('100%')
+          .padding(Sp.M)
+
+          /* 右下角缩放手柄：拖动改变窗口宽高。 */
+          Stack() {
+            SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+              .fontSize(12)
+              .fontColor([HarmonyColor.TEXT_TERTIARY])
+          }
+          .width(24)
+          .height(24)
+          .borderRadius(12)
+          .gesture(
+            PanGesture({ direction: PanDirection.All, distance: 2 })
+              .onActionStart((): void => {
+                CompanionWindowHolder.beginResize();
+              })
+              .onActionUpdate((event: GestureEvent): void => {
+                CompanionWindowHolder.updateResize(event.offsetX, event.offsetY);
+              })
+              .onActionEnd((): void => {
+                CompanionWindowHolder.endResize();
+              })
+          )
         }
         .width('100%')
-        .layoutWeight(1)
-        this.actionBar()
+        .height('100%')
+        .padding(4)
+        .backgroundColor(Color.Transparent)
       }
-      .width('100%')
-      .height('100%')
-      .padding(Sp.M)
-
-      /* 右下角缩放手柄：拖动改变窗口宽高。 */
-      Stack() {
-        SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
-          .fontSize(12)
-          .fontColor([HarmonyColor.TEXT_TERTIARY])
-      }
-      .width(24)
-      .height(24)
-      .borderRadius(12)
-      .gesture(
-        PanGesture({ direction: PanDirection.All, distance: 2 })
-          .onActionStart((): void => {
-            CompanionWindowHolder.beginResize();
-          })
-          .onActionUpdate((event: GestureEvent): void => {
-            CompanionWindowHolder.updateResize(event.offsetX, event.offsetY);
-          })
-          .onActionEnd((): void => {
-            CompanionWindowHolder.endResize();
-          })
-      )
     }
     .width('100%')
     .height('100%')
-    .padding(4)
     .backgroundColor(Color.Transparent)
   }
 }

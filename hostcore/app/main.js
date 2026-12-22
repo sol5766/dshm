@@ -49,6 +49,8 @@ const deviceControl = require('./dshm-device-control.cjs');
 const computerControl = require('./dshm-computer-control.cjs');
 // 语音/屏幕伴随模式（方案 B 第一版）：按模式给 CUA 加只读门禁（见 dshm-companion.cjs 头注）。
 const companion = require('./dshm-companion.cjs');
+// 耳机语音助手：耳机键听写→发送当前会话→自动播报（见 dshm-headset.cjs 头注）。
+const headset = require('./dshm-headset.cjs');
 const floatingBall = require('./dshm-floating.cjs');
 // 远程连接：Hostkit 配对页与端到端隧道（自有实现，MIT/Apache）。
 const remotePc = require('./dshm-remote.cjs');
@@ -9896,6 +9898,12 @@ async function start() {
     companionBridge = companion.registerCompanion(ctx, { home: HOME_DIR, workspace: WORKSPACE_DIR, diag });
   } catch (e) {
     diag('语音伴随：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  /* 耳机语音助手（2026-12-23，三端）：/dshm-headset/status|control。 */
+  try {
+    headset.registerHeadset(ctx, { home: HOME_DIR, diag });
+  } catch (e) {
+    diag('耳机语音：注册异常 ' + String(e && e.message ? e.message : e));
   }
   /* 电脑控制 CUA（2026-12-16，仅 2in1）：/dshm-computer-control/{status,settings,tool}。 */
   try {

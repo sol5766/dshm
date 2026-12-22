@@ -227,45 +227,97 @@ function apply(ctx) {
       app_ref: APP_REF,
       include_screenshot: { type: 'boolean', description: '是否截屏并返回 screenshot_path / capture 元数据' },
     });
+  add('computer_find_text',
+    '用系统 OCR 在当前屏幕上按可见文字定位按钮/标签，返回 matches[].target（可直接作为 computer_click 的 target，image 坐标）。找不到返回 matches=[]，绝不编造坐标。',
+    {
+      query: { type: 'string', required: true, description: '要找的可见文字（1-200 字符，如「保存更改」）' },
+      min_score: { type: 'number', description: '最低匹配分 0-1，默认 0.72' },
+      max_results: { type: 'integer', description: '最多返回条数 1-20，默认 5' },
+    });
+  add('computer_zoom',
+    '在最新整屏截图上截取一块小区域并放大（长边最多 1600），用于看清小字、小图标或密集控件。返回 screenshot_path（用 read_image 查看）、crop（整屏 image 坐标）与 scale；点击前按 source_x = crop.x + zoom_x / scale、source_y = crop.y + zoom_y / scale 换算回整屏截图坐标。',
+    {
+      x: { type: 'number', required: true, description: '裁剪区域左上角 x（最新整屏截图 image 坐标）' },
+      y: { type: 'number', required: true, description: '裁剪区域左上角 y（最新整屏截图 image 坐标）' },
+      width: { type: 'number', required: true, description: '裁剪区域宽度（image 像素）' },
+      height: { type: 'number', required: true, description: '裁剪区域高度（image 像素）' },
+      zoom: { type: 'number', description: '放大倍数 1-4，默认 2；输出长边最多 1600' },
+    });
+  add('computer_wait',
+    '事件驱动等待：等当前屏幕出现真实变化并稳定（最长 10000ms），适合加载、弹窗、启动后等待；返回 changed/stable/timed_out/polls/wait_ms。若 unchanged 不要盲目重复等待或重复点击，先重新截图确认。',
+    {
+      timeout_ms: { type: 'integer', description: '最长等待毫秒 300-10000，默认 3000' },
+    });
+  const RECT = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      x: { type: 'number', required: true, description: '截图 image 坐标 x' },
+      y: { type: 'number', required: true, description: '截图 image 坐标 y' },
+      width: { type: 'number', required: true, description: '控件宽度' },
+      height: { type: 'number', required: true, description: '控件高度' },
+    },
+  };
+  add('computer_memory',
+    '已验证控件记忆（只存语义标签与相对几何，不保存输入内容）：remember（必须 verified:true 且先有截图）、recall（返回相对当前截图的 target）、list、forget。屏幕比例变化超过 15% 时拒绝复用旧坐标。',
+    {
+      op: { type: 'string', enum: ['remember', 'recall', 'list', 'forget'], description: '操作类型' },
+      label: { type: 'string', description: '语义控件标签，如「保存按钮」' },
+      rect: RECT,
+      app_ref: APP_REF,
+      verified: { type: 'boolean', description: 'remember 时必须为 true（确认已看到实际效果）' },
+    });
+  const VERIFY_OPTIONS = {
+    verify_change: { type: 'boolean', description: '设为 true 时等待画面真实变化并返回 verification(changed/stable/timeout) 回执；默认 false' },
+    verify_timeout_ms: { type: 'integer', description: 'verify_change 最长等待毫秒，300-10000，默认 2000' },
+  };
   add('computer_click',
-    '按最近一次截图的 image 坐标点击/双击/右键。鼠标按钮 left|right|middle，click_count 1-3，可用 modifiers（如 Ctrl+Shift）。危险动作（删除/支付/发送/授权）请先向用户确认。',
+    '按最近一次截图的 image 坐标点击/双击/右键。鼠标按钮 left|right|middle，click_count 1-3，可用 modifiers（如 Ctrl+Shift）。危险动作（删除/支付/发送/授权）请先向用户确认。关键操作建议传 verify_change:true。',
     {
       target: TARGET,
       mouse_button: { type: 'string', enum: ['left', 'right', 'middle'], description: '鼠标按钮，默认 left' },
       click_count: { type: 'integer', description: '点击次数 1-3，默认 1' },
       modifiers: { type: 'string', description: '修饰键和弦，如 Ctrl+Shift' },
       strategy: { type: 'string', enum: ['auto', 'a11y', 'event'], description: 'a11y 在本平台不可用；默认 auto' },
+      ...VERIFY_OPTIONS,
     });
   add('computer_drag',
-    '按最近一次截图的 image 坐标从 from_target 拖拽到 to，可带修饰键；常用于移动文件/选中文本。',
+    '按最近一次截图的 image 坐标从 from_target 拖拽到 to，可带修饰键；常用于移动文件/选中文本。关键操作建议传 verify_change:true。',
     {
       from_target: TARGET,
       to: TARGET,
       modifiers: { type: 'string', description: '修饰键和弦，如 Shift' },
+      ...VERIFY_OPTIONS,
     });
   add('computer_scroll',
-    '在指定截图坐标处滚动。scroll_direction=up|down|left|right，scroll_amount 为页数（1 页约 3 格）。',
+    '在指定截图坐标处滚动。scroll_direction=up|down|left|right，scroll_amount 为页数（1 页约 3 格）。关键滚动建议传 verify_change:true。',
     {
       target: TARGET,
       scroll_direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: '滚动方向' },
       scroll_amount: { type: 'number', description: '页数，默认 1' },
+      ...VERIFY_OPTIONS,
     });
   add('computer_type',
-    '向当前焦点输入文本。默认走剪贴板粘贴（会覆盖用户剪贴板，需提示）；strategy=event 才逐字符发键且仅支持 ASCII。输入后请重新截屏验证。',
+    '向当前焦点输入文本。默认走剪贴板粘贴（会覆盖用户剪贴板，需提示）；strategy=event 才逐字符发键且仅支持 ASCII。可传 verify_change:true 等待输入后的画面变化回执。',
     {
       text: { type: 'string', required: true, description: '要输入的文本（1-5000 字符）' },
       target: TARGET,
       strategy: { type: 'string', enum: ['paste', 'event'], description: '输入策略，默认 paste' },
+      ...VERIFY_OPTIONS,
     });
   add('computer_paste',
-    '把文本写入剪贴板并发送到当前焦点（优先系统 PASTE 键，失败回退 Ctrl+V）。会覆盖用户剪贴板；发送后重新截屏确认。',
-    { text: { type: 'string', required: true, description: '要粘贴的文本（1-5000 字符）' } });
+    '把文本写入剪贴板并发送到当前焦点（优先系统 PASTE 键，失败回退 Ctrl+V）。会覆盖用户剪贴板；可传 verify_change:true 确认画面变化。',
+    {
+      text: { type: 'string', required: true, description: '要粘贴的文本（1-5000 字符）' },
+      ...VERIFY_OPTIONS,
+    });
   add('computer_key',
-    '发送键盘按键或和弦，如 Ctrl+A、Alt+F4、Return。可 repeat（1-100）与 hold_seconds（0-10）长按。',
+    '发送键盘按键或和弦，如 Ctrl+A、Alt+F4、Return。可 repeat（1-100）与 hold_seconds（0-10）长按。可传 verify_change:true 确认画面变化。',
     {
       text: { type: 'string', required: true, description: '按键/和弦，如 Ctrl+A' },
       repeat: { type: 'integer', description: '重复次数，默认 1' },
       hold_seconds: { type: 'number', description: '按住时长秒，默认 0' },
+      ...VERIFY_OPTIONS,
     });
   add('computer_perform_action',
     '本平台不可用：没有无障碍树，语义动作（按元素索引执行）无法完成；改用 computer_click 坐标点击。',
@@ -285,7 +337,7 @@ function apply(ctx) {
   add('computer_record_stop',
     '停止当前截屏帧流录制，返回会话 id、目录、帧数、字节数与时长。',
     {});
-  globalThis.__DSHM_CUA_TOOLS__.count = 16;
+  globalThis.__DSHM_CUA_TOOLS__.count = 20;
 }
 
 export { apply, name, inject };

@@ -140,6 +140,8 @@ FILES.push('dshm-device-control.cjs');
 FILES.push('dshm-computer-control.cjs');
 // 语音/屏幕伴随模式（2026-12-22）：main.js 顶层 require；漏掉会被 try/catch 吞成 diag，伴随模式静默不可用。
 FILES.push('dshm-companion.cjs');
+// 耳机语音助手（2026-12-23）：main.js 顶层 require；漏掉会被 try/catch 吞成 diag。
+FILES.push('dshm-headset.cjs');
 FILES.push('dshm-floating.cjs');
 FILES.push('dshm-cloud-import.cjs');
 FILES.push('dshm-remote.cjs');

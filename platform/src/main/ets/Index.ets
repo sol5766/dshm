@@ -17,6 +17,10 @@ export { NotificationCenter, priorityAllowsBypassDnd, stableId } from './notify/
 export { NotifyPriority, NotifySlot } from './notify/NotifyTypes';
 export type { NotificationDraft, NotifyFacts, NotifyRoute } from './notify/NotifyTypes';
 
+// ── 耳机语音（AVSession + Core Speech Kit + 自动播报） ──
+export { HeadsetVoiceController } from './voice/HeadsetVoiceController';
+export type { HeadsetVoiceStatus } from './voice/HeadsetVoiceController';
+
 // ── 后台保活 ──
 export { BackgroundTransfer } from './notify/BackgroundTransfer';
 export { gripHandednessSupported, watchGripHandedness } from './system/GripHandedness';

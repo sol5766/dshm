@@ -77,6 +77,30 @@ async function runtimeTests() {
     data: { message: { content: [{ type: 'text', text: '第一步' }, { type: 'tool-call' }, { type: 'text', text: '第二步' }] } },
   }), '第一步\n第二步');
 
+  /* —— 连续语音确定性路由 —— */
+  assert.equal(companion.classifyUtterance('嗯').action, 'ignore');
+  assert.equal(companion.classifyUtterance('谢谢观看').action, 'ignore');
+  assert.equal(companion.classifyUtterance('好的，谢谢').action, 'ignore');
+  assert.equal(companion.classifyUtterance('停').action, 'stop');
+  assert.equal(companion.classifyUtterance('停下吧').action, 'stop');
+  assert.equal(companion.classifyUtterance('不要保存，改成关闭', { busy: true }).action, 'interject');
+  assert.equal(companion.classifyUtterance('识别一下', { busy: true }).action, 'queue');
+  assert.equal(companion.classifyUtterance('识别一下', { busy: false }).action, 'ask');
+  assert.equal(companion.classifyUtterance('然后打开设置', { busy: true }).action, 'queue');
+  assert.equal(companion.classifyUtterance('好的，打开设置').text, '打开设置');
+  assert.equal(companion.classifyUtterance('区别在哪里', { busy: true }).action, 'queue');
+  assert.equal(companion.gateDecision('dry-run', true, 'computer_find_text'), null, '只读模式允许文字定位');
+  assert.equal(companion.gateDecision('dry-run', true, 'computer_zoom'), null, '只读模式允许局部放大');
+  assert.equal(companion.gateDecision('dry-run', true, 'computer_wait'), null, '只读模式允许等待画面');
+  assert.ok(companion.buildPrompt('改一下', 'drive', false, 'interject').includes('保留已完成步骤'), '纠偏提示需保留进度');
+  assert.ok(companion.buildPrompt('接着做', 'drive', false, 'queue').includes('排队指令'), '排队提示需保留成果');
+  assert.deepEqual(companion.normalizeImagePart({
+    mediaType: 'image/jpeg', data: 'aGVsbG8=', name: 'lasso.jpg',
+  }), { mediaType: 'image/jpeg', data: 'aGVsbG8=', name: 'lasso.jpg' });
+  assert.equal(companion.normalizeImagePart({ mediaType: 'image/gif', data: 'aGVsbG8=' }), null, '只接受 jpeg/png/webp');
+  assert.equal(companion.normalizeImagePart({ mediaType: 'image/jpeg', data: 'not base64!' }), null);
+  assert.equal(companion.normalizeImagePart({ mediaType: 'image/jpeg', data: '' }), null);
+
   /* —— 宿主路由 + CUA 门禁联动（真实 register 函数，假 ctx/webServer/sessionController） —— */
   const home = join(ROOT, 'dist', 'localtest', `companion-gate-${process.pid}`);
   const workspace = join(home, 'workspace');
@@ -181,16 +205,80 @@ async function runtimeTests() {
     let snap = (await invoke(statusRoute, fakeReq({ headers: auth }))).json;
     assert.equal(snap.reply, '');
 
-    const busy = await invoke(controlRoute, fakeReq({
+    const ignored = await invoke(controlRoute, fakeReq({
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'ask', text: '嗯' }),
+    }));
+    assert.equal(ignored.status, 200);
+    assert.equal(ignored.json.route, 'ignored');
+    assert.equal(ignored.json.phase, 'thinking');
+    assert.equal(prompts.length, 1, '闲聊语音不得新建回合');
+
+    const duplicate = await invoke(controlRoute, fakeReq({
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'ask', text: '帮我打开设置' }),
+    }));
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.json.route, 'ignored');
+    assert.equal(prompts.length, 1, '重复语音不得重复提交');
+
+    const queued1 = await invoke(controlRoute, fakeReq({
       method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'ask', text: '再问一句' }),
     }));
-    assert.equal(busy.status, 409);
-    assert.equal(busy.json.code, 'busy');
+    assert.equal(queued1.status, 200);
+    assert.equal(queued1.json.phase, 'thinking');
+    assert.equal(queued1.json.route, 'queued');
+    assert.equal(queued1.json.queueCount, 1);
+    assert.ok(queued1.json.routeMessage.includes('排队 1 条'));
+    assert.equal(prompts.length, 1, '执行中补充默认排队而非抢占取消');
+
+    const queuedDup = await invoke(controlRoute, fakeReq({
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'ask', text: '再问一句' }),
+    }));
+    assert.equal(queuedDup.json.route, 'ignored');
+    assert.equal(queuedDup.json.queueCount, 1);
+
+    const queued2 = await invoke(controlRoute, fakeReq({
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'ask', text: '并且保存好' }),
+    }));
+    assert.equal(queued2.json.route, 'queued');
+    assert.equal(queued2.json.queueCount, 2);
+    assert.equal(prompts.length, 1);
 
     for (const handler of events) {
       handler({ id: 'companion-session-1' }, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '请点击左上角设置' }] } } });
       handler({ id: 'companion-session-1' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(prompts.length, 2, 'turn/end 后应自动执行排队补充');
+    assert.ok(prompts[1].request.content[0].text.includes('再问一句\n并且保存好'), '排队补充应合并为一条消息');
+    snap = (await invoke(statusRoute, fakeReq({ headers: auth }))).json;
+    assert.equal(snap.phase, 'thinking');
+    assert.equal(snap.queueCount, 0);
+    assert.ok(snap.userText.includes('再问一句'));
+
+    const interjected = await invoke(controlRoute, fakeReq({
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'ask', text: '不要保存，改成关闭' }),
+    }));
+    assert.equal(interjected.status, 200);
+    assert.equal(interjected.json.route, 'interject');
+    assert.equal(interjected.json.queueCount, 0);
+    assert.equal(cancels.length, 1, '明确纠偏才取消旧回合');
+    assert.equal(prompts.length, 2, '旧回合结束前不得并发提交纠偏');
+    for (const handler of events) {
+      handler({ id: 'companion-session-1' }, { type: 'turn/end', data: { turn: 2, reason: { kind: 'aborted' } } });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(prompts.length, 3, '旧回合结束后应提纠偏指令');
+    assert.ok(prompts[2].request.content[0].text.includes('不要保存，改成关闭'));
+
+    for (const handler of events) {
+      handler({ id: 'companion-session-1' }, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '请点击左上角设置' }] } } });
+      handler({ id: 'companion-session-1' }, { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } });
     }
     snap = (await invoke(statusRoute, fakeReq({ headers: auth }))).json;
     assert.equal(snap.reply, '请点击左上角设置');
@@ -208,8 +296,9 @@ async function runtimeTests() {
       body: JSON.stringify({ action: 'stop' }),
     }));
     assert.equal(stopped.json.ok, true);
-    assert.equal(cancels.length, 1);
-    assert.equal(cancels[0].sessionId, 'companion-session-1');
+    assert.equal(cancels.length, 2);
+    assert.equal(cancels[1].sessionId, 'companion-session-1');
+    assert.equal(stopped.json.queueCount, 0);
 
     const closed = await invoke(controlRoute, fakeReq({
       method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
@@ -220,13 +309,31 @@ async function runtimeTests() {
     assert.equal(closed.json.phase, 'idle');
     assert.equal(bridge.toolGate('computer_click'), null, '关闭伴随不得残留门禁');
 
-    /* 再次 ask 必须新建会话（close 已清空 sessionId）。 */
+    const badImage = await invoke(controlRoute, fakeReq({
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'ask', text: '看这里', image: { mediaType: 'image/gif', data: 'aGVsbG8=' } }),
+    }));
+    assert.equal(badImage.status, 400);
+    assert.equal(badImage.json.code, 'bad_image');
+    assert.equal(created.length, 1, '非法附件不得创建会话');
+
+    /* 再次 ask 必须新建会话（close 已清空 sessionId），并携带圈选截图 image block。 */
     const again = await invoke(controlRoute, fakeReq({
       method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'ask', text: '再来一次' }),
+      body: JSON.stringify({
+        action: 'ask', text: '看看圈选区域',
+        image: { mediaType: 'image/jpeg', data: 'aGVsbG8=', name: 'lasso.jpg' },
+      }),
     }));
     assert.equal(again.status, 200);
     assert.equal(created.length, 2);
+    const lastPrompt = prompts[prompts.length - 1].request;
+    assert.equal(lastPrompt.content.length, 2);
+    assert.equal(lastPrompt.content[1].type, 'image');
+    assert.equal(lastPrompt.content[1].mediaType, 'image/jpeg');
+    assert.equal(lastPrompt.content[1].data, 'aGVsbG8=');
+    assert.equal(lastPrompt.content[1].name, 'lasso.jpg');
+    assert.ok(lastPrompt.content[0].text.includes('圈选的屏幕区域截图'));
     bridge.dispose();
   } finally {
     if (oldEnv.form === undefined) delete process.env.DSHM_DEVICE_FORM; else process.env.DSHM_DEVICE_FORM = oldEnv.form;
@@ -269,6 +376,17 @@ function evaluate(f) {
   need(f.host.includes("path: '/dshm-companion/status'") && f.host.includes("path: '/dshm-companion/control'"), 'A5 伴随路由缺失');
   need(f.host.includes("code: 'companion_readonly'"), 'A6 只读拦截错误码缺失');
   need(f.host.includes('HEARTBEAT_TIMEOUT_MS') && f.host.includes("disarm('heartbeat-timeout')"), 'A7 心跳超时自动解除武装缺失');
+  need(f.host.includes('function classifyUtterance') && f.host.includes('MAX_QUEUE_ITEMS')
+    && f.host.includes('pendingInterject') && f.host.includes("setRoute('queue_submitted'")
+    && f.host.includes("if (state.queue.length > 0 && kind !== 'aborted' && kind !== 'interrupted')")
+    && f.host.includes("setRoute('interject_submitted'"), 'A10 语音路由/软队列/纠偏续发缺失');
+  need(f.host.includes("'computer_find_text'") && f.host.includes('verify_change:true')
+      && f.host.includes("'computer_zoom'") && f.host.includes("'computer_wait'")
+      && f.host.includes('computer_zoom({x,y,width,height,zoom})') && f.host.includes('sourceNote')
+      && f.host.includes('这是对当前任务的纠偏/插话'), 'A11 伴随提示词/只读白名单未纳入文字定位/缩放/等待与动作校验');
+  need(f.host.includes('function normalizeImagePart') && f.host.includes('MAX_IMAGE_BASE64_CHARS')
+    && f.host.includes("type: 'image'") && f.host.includes('readJsonBody(request, 8 * 1024 * 1024)'),
+  'A12 圈选截图附件（校验/图片 block/请求体上限）缺失');
   need(f.place.includes("FILES.push('dshm-companion.cjs')") && f.sync.includes("'dshm-companion.cjs'"), 'A8 resfile 同步清单缺伴随模块');
   need(f.resfileApp.includes('registerCompanion') && f.resfileApp.includes("path: '/dshm-companion/control'"), 'A9 resfile 快照未同步伴随模块');
   need(f.moduleEntry.includes('"name": "CompanionAbility"') && f.moduleEntry.includes('CompanionAbility.ets'), 'B1 entry 未声明 CompanionAbility');
@@ -292,6 +410,10 @@ function evaluate(f) {
   'B7d 伴随界面未完整接入沉浸光感/鸿蒙原生视觉');
   need(f.overlay.includes('this.settingsBar()') && !f.overlay.includes('this.modeSelector()')
     && !f.overlay.includes('this.voiceSelector()'), 'B7e 模式/音色设置未合并为紧凑单栏');
+  need(f.overlay.includes('queueCount') && f.overlay.includes('routeMessage')
+    && f.overlay.includes("this.phase === 'thinking'") && f.overlay.includes('正在执行，点击插话')
+    && f.overlay.includes("this.phase !== 'done' && this.phase !== 'thinking'"),
+  'B7j 执行中连续收音/排队提示未接入');
   need(f.overlay.includes('setFinishHook(') && f.overlay.includes('onSpeechFinished')
     && f.overlay.includes('this.scheduleAutoListen(') && f.overlay.includes('POLL_MS: number = 300'),
   'B7g 连续对话/自动收音/响应提速未接入');
@@ -300,6 +422,12 @@ function evaluate(f) {
     && f.windowHolder.includes('togglePinned') && f.ability.includes('setWindowTopmost(false)')
     && f.overlay.includes('CompanionWindowHolder.beginMove') && f.overlay.includes('CompanionWindowHolder.beginResize')
     && f.overlay.includes('togglePin'), 'B7h 拖动/缩放/手动置顶未接入');
+  need(f.windowHolder.includes('enterLasso') && f.windowHolder.includes('shrinkForCapture')
+    && f.windowHolder.includes('restoreLasso') && f.overlay.includes('startLasso')
+    && f.overlay.includes('finishLasso') && f.overlay.includes('selectionLayer')
+    && f.overlay.includes('screenshot.capture') && f.overlay.includes('cropSync')
+    && f.overlay.includes('lassoReady') && f.overlay.includes('pendingImageData')
+    && f.overlay.includes('Base64Helper'), 'B7k 圈选截图/裁剪/base64 附件未接入');
   need(f.overlay.includes('opacityPercent') && f.overlay.includes('this.setOpacity(value)')
     && f.overlay.includes('Slider(') && f.localPrefs.includes('PREF_KEY_COMPANION_OPACITY')
     && f.localPrefs.includes('saveCompanionOpacity'), 'B7f 伴随界面缺背景透明度调节/持久化');
@@ -346,6 +474,12 @@ if (SELF_TEST) {
     ['M16 恢复默认置顶', (f) => ({ ...f, ability: f.ability.replace('await host.setWindowTopmost(false);', 'await host.setWindowTopmost(true);') })],
     ['M17 播报关闭失效', (f) => ({ ...f, overlay: f.overlay.replace('this.closed || !this.speakEnabled', 'this.closed') })],
     ['M18 去掉播报开关入口', (f) => ({ ...f, overlay: f.overlay.replaceAll('this.toggleSpeak()', 'this.togglePin()') })],
+    ['M19 去掉排队续发', (f) => ({ ...f, host: f.host.replace('if (state.queue.length > 0 && kind !==', 'if (false && state.queue.length > 0 && kind !==') })],
+    ['M20 执行中不能继续收音', (f) => ({ ...f, overlay: f.overlay.replace("this.phase !== 'done' && this.phase !== 'thinking'", "this.phase !== 'done'") })],
+    ['M21 去掉圈选裁剪', (f) => ({ ...f, overlay: f.overlay.replace('pixelMap.cropSync(region);', '') })],
+    ['M22 去掉图片 block', (f) => ({ ...f, host: f.host.replace("type: 'image'", "type: 'text'") })],
+    ['M23 去掉圈选缩窗', (f) => ({ ...f, windowHolder: f.windowHolder.replace('static async shrinkForCapture(): Promise<boolean>', 'static async noCapture(): Promise<boolean>') })],
+    ['M24 纠偏提示丢失保留进度', (f) => ({ ...f, host: f.host.replace('这是对当前任务的纠偏/插话', '继续执行') })],
   ];
   for (const [label, mutate] of mutations) {
     const mutated = mutate(base);
