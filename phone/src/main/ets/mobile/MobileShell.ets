@@ -6826,10 +6826,16 @@ this.ComposerChip('camera', '拍照', false)
         } else {
           ForEach(this.snap.credentials, (cred: CredentialItem) => {
             Column({ space: 8 }) {
-              Row({ space: 10 }) {
-                SymbolGlyph($r('sys.symbol.key'))
-                  .fontSize(16)
-                  .fontColor([cred.configured ? Light.SUCCESS : Light.TEXT_TERTIARY])
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  SymbolGlyph($r('sys.symbol.key'))
+                    .fontSize(16)
+                    .fontColor([cred.configured ? Light.SUCCESS : Light.TEXT_TERTIARY])
+                }
+                .width(34)
+                .height(34)
+                .borderRadius(11)
+                .backgroundColor(cred.configured ? Light.SUCCESS_SOFT : Light.SURFACE_ALT)
                 Column({ space: 2 }) {
                   Text(cred.ref)
                     .fontSize(14)
@@ -6892,7 +6898,8 @@ this.ComposerChip('camera', '拍照', false)
             .width('100%')
             .padding(12)
             .borderRadius(16)
-            .backgroundColor(Light.SURFACE_ALT)
+            .backgroundColor(Light.SURFACE)
+            .border({ width: 1, color: Light.BORDER })
           }, (cred: CredentialItem) => cred.ref)
         }
       }
@@ -6972,30 +6979,51 @@ this.ComposerChip('camera', '拍照', false)
           this.WebEmptyCard(WebUiGlyph.PLUGIN, '暂无插件',
             '这里只显示官方实验性插件和用户自行安装的插件。')
         } else {
-          ForEach(this.visiblePlugins(), (plugin: PluginItem) => {
-            Row({ space: 10 }) {
-              Image($r('app.media.webui_plugin_row'))
-                .width(26)
-                .height(26)
-                .opacity(plugin.enabled ? 1 : 0.45)
-              Column({ space: 2 }) {
-                Text(plugin.moduleName)
-                  .fontSize(13)
-                  .fontColor(Light.TEXT)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(`${plugin.enabled ? '已启用' : '未启用'}${plugin.phase.length > 0 ? ' · ' + plugin.phase : ''}${this.experimentalPluginModules().indexOf(plugin.moduleName) >= 0 ? ' · 官方实验性' : ' · 用户安装'}`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_SECONDARY)
+          Column() {
+            ForEach(this.visiblePlugins(), (plugin: PluginItem, index: number) => {
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  Image($r('app.media.webui_plugin_row'))
+                    .width(24)
+                    .height(24)
+                    .opacity(plugin.enabled ? 1 : 0.45)
+                }
+                .width(34)
+                .height(34)
+                .borderRadius(11)
+                .backgroundColor(Light.ACCENT_SOFT)
+
+                Column({ space: 2 }) {
+                  Text(plugin.moduleName)
+                    .fontSize(13)
+                    .fontColor(Light.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(`${plugin.enabled ? '已启用' : '未启用'}${plugin.phase.length > 0 ? ' · ' + plugin.phase : ''}${this.experimentalPluginModules().indexOf(plugin.moduleName) >= 0 ? ' · 官方实验性' : ' · 用户安装'}`)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
               }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-            }
-            .width('100%')
-            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-            .borderRadius(14)
-            .backgroundColor(Light.SURFACE_ALT)
-          }, (plugin: PluginItem) => plugin.entryId)
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+
+              if (index < this.visiblePlugins().length - 1) {
+                Divider()
+                  .strokeWidth(0.5)
+                  .color(Light.DIVIDER)
+                  .margin({ left: 58, right: 12 })
+              }
+            }, (plugin: PluginItem) => plugin.entryId)
+          }
+          .width('100%')
+          .borderRadius(18)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
         }
         Text('仅显示官方实验性插件与用户自行安装的插件；基础运行模块不在此列出。')
           .fontSize(11)
@@ -7026,26 +7054,52 @@ this.ComposerChip('camera', '拍照', false)
         if (this.snap.skills.length === 0) {
           this.EmptyCard($r('sys.symbol.lightbulb'), '暂无技能', '当前 Host 没有返回技能清单。')
         } else {
-          ForEach(this.snap.skills, (skill: SkillRow) => {
-            Column({ space: 4 }) {
-              Text(skill.name)
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-              if (skill.description.length > 0) {
-                Text(skill.description)
-                  .fontSize(12)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(3)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Column() {
+            ForEach(this.snap.skills, (skill: SkillRow, index: number) => {
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  SymbolGlyph($r('sys.symbol.lightbulb'))
+                    .fontSize(17)
+                    .fontColor([Light.ACCENT])
+                }
+                .width(34)
+                .height(34)
+                .borderRadius(11)
+                .backgroundColor(Light.ACCENT_SOFT)
+
+                Column({ space: 3 }) {
+                  Text(skill.name)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Light.TEXT)
+                  if (skill.description.length > 0) {
+                    Text(skill.description)
+                      .fontSize(11)
+                      .lineHeight(16)
+                      .fontColor(Light.TEXT_SECONDARY)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
               }
-            }
-            .width('100%')
-            .padding(12)
-            .borderRadius(16)
-            .backgroundColor(Light.SURFACE_ALT)
-            .alignItems(HorizontalAlign.Start)
-          }, (skill: SkillRow) => `${skill.provider}/${skill.name}`)
+              .width('100%')
+              .padding(12)
+              .alignItems(VerticalAlign.Top)
+
+              if (index < this.snap.skills.length - 1) {
+                Divider()
+                  .strokeWidth(0.5)
+                  .color(Light.DIVIDER)
+                  .margin({ left: 58, right: 12 })
+              }
+            }, (skill: SkillRow) => `${skill.provider}/${skill.name}`)
+          }
+          .width('100%')
+          .borderRadius(18)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 1, color: Light.BORDER })
         }
       }
       .width('100%')
@@ -7082,10 +7136,16 @@ this.ComposerChip('camera', '拍照', false)
         } else {
           ForEach(this.snap.presets, (preset: AgentPresetRow) => {
             Column({ space: 8 }) {
-              Row({ space: 10 }) {
-                SymbolGlyph($r('sys.symbol.person_2'))
-                  .fontSize(16)
-                  .fontColor([Light.ACCENT])
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  SymbolGlyph($r('sys.symbol.person_2'))
+                    .fontSize(17)
+                    .fontColor([Light.ACCENT])
+                }
+                .width(34)
+                .height(34)
+                .borderRadius(11)
+                .backgroundColor(Light.ACCENT_SOFT)
                 Column({ space: 2 }) {
                   Row({ space: 6 }) {
                     Text(preset.name.length > 0 ? preset.name : preset.id)
@@ -7221,8 +7281,9 @@ this.ComposerChip('camera', '拍照', false)
             }
             .width('100%')
             .padding(12)
-            .borderRadius(14)
-            .backgroundColor(Light.SURFACE_ALT)
+            .borderRadius(16)
+            .backgroundColor(Light.SURFACE)
+            .border({ width: 1, color: Light.BORDER })
             .alignItems(HorizontalAlign.Start)
           }, (preset: AgentPresetRow) => preset.id)
         }
@@ -7439,9 +7500,9 @@ this.ComposerChip('camera', '拍照', false)
           ForEach(this.generalGroups(), (group: SettingGroup) => {
             Column({ space: 8 }) {
               Text(group.title)
-                .fontSize(13)
+                .fontSize(15)
                 .fontWeight(600)
-                .fontColor(Light.TEXT_SECONDARY)
+                .fontColor(Light.TEXT)
                 .width('100%')
                 .padding({ left: 4, right: 4 })
               ForEach(group.items, (item: SettingItem) => {
