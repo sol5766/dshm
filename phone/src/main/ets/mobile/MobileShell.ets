@@ -429,6 +429,7 @@ export struct MobileShell {
   private connectedKey: string = '';
   private cachedLocalWorkspace: string = '';
   private cachedLocalWorkspaceRead: boolean = false;
+  private hostsInflight: boolean = false;
   private switching: boolean = false;
   private connectGeneration: number = 0;
   private lastSelectedSession: string = '';
@@ -1506,15 +1507,24 @@ export struct MobileShell {
     if (!this.hostClient.isConfigured()) {
       return;
     }
+    // 单飞：激活/回前台/URL 变化可能同时触发多次主机列表请求，避免旧响应覆盖新状态。
+    if (this.hostsInflight) {
+      return;
+    }
+    this.hostsInflight = true;
     this.hostsLoading = true;
-    const result = await this.hostClient.listHosts();
-    this.hostsLoading = false;
-    if (result.ok) {
-      this.hosts = result.hosts;
-      this.localName = result.localName.length > 0 ? result.localName : '本机';
-      this.hostsError = '';
-    } else {
-      this.hostsError = result.error;
+    try {
+      const result = await this.hostClient.listHosts();
+      if (result.ok) {
+        this.hosts = result.hosts;
+        this.localName = result.localName.length > 0 ? result.localName : '本机';
+        this.hostsError = '';
+      } else {
+        this.hostsError = result.error;
+      }
+    } finally {
+      this.hostsInflight = false;
+      this.hostsLoading = false;
     }
   }
 
