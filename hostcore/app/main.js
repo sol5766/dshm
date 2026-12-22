@@ -6524,6 +6524,14 @@ function registerCardState(ctx) {
     };
     setTimeout(backfillUsage, 8000);
 
+    /*
+     * 任务活跃态必须在 `if (typeof ctx.on === 'function')` 之外声明：
+     * 下方 30s `sessionCleanupTimer` 在块外读取它们；若只声明在 if 块内，用户一发起
+     * 任务（current.sessionId 非空）定时器就会抛 ReferenceError: activeTasks is not
+     * defined，未捕获异常拖垮 Host 进程，表现为左下角「重新连接中」且诊断/任务全断。
+     */
+    let taskActive = false;
+    const activeTasks = new Map();
     if (typeof ctx.on === 'function') {
       /*
        * ── 任务状态文件（2026-11-04，任务完成通知/提示音的触发源）─────────────────
@@ -6541,9 +6549,7 @@ function registerCardState(ctx) {
        */
       const taskStateFile = path.join(HOME_DIR, 'task-state.json');
       let taskSeq = 0;
-      let taskActive = false;
       const tasks = new Map();
-      const activeTasks = new Map();
       const closedTasks = new Set();
       const CLOSED_TASK_LIMIT = 1024;
       /*
