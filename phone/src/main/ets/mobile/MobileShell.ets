@@ -6617,8 +6617,8 @@ this.ComposerChip('camera', '拍照', false)
 
         Row({ space: 12 }) {
           Stack({ alignContent: Alignment.Center }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(18)
+            SymbolGlyph($r('sys.symbol.plus_circle'))
+              .fontSize(19)
               .fontColor([Light.ACCENT])
           }
           .width(38)
