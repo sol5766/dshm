@@ -176,11 +176,11 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 | 勾选项 | 结论 | 依据 / 缺口 |
 | --- | --- | --- |
-| 1 成对截图（同主题/尺寸/缩放/数据/模态） | 部分，不勾 | 最大化口径解决；G3 插件列表/设置模态首轮 4 对（3 ok + 1 blocked）；其余组与逐屏状态/窄窗补拍未做。`dist/subagents/p12-compare-report.md` |
+| 1 成对截图（同主题/尺寸/缩放/数据/模态） | 部分，不勾 | 最大化口径解决；G3 插件列表深/浅色、设置模态浅/跟随深、g1 根菜单、g2 guide/files 共 9 对 = 7 ok + 2 blocked（M4 宿主设置壳页、M8 空态 Hero 缺 fixture）；M9 浅色插件列表 `partial-diff`（均值 5.015、超阈值占比 0.04542）；其余组与逐屏状态/窄窗补拍未做。`dist/subagents/p12-compare-report.md` |
 | 2 可缩放窗口实测（常宽/窄窗/分屏/浮窗/恢复） | 部分，不勾 | R193 256–768 计算/夹具与 `check-window-mode` 过；真机系统窗口 resize 全链路未测。 |
-| 3 逐个真实原包全生命周期 | 部分，不勾 | 离线 56 门禁 46 绿/10 红、23 自检全绿；R204 探针卸载重启正例；真实原包端到端与多插件并存/升级未做。`dist/subagents/p2-matrix-report.md` |
-| 4 沉浸材质/叠加/遮挡/响应区域 | 部分，不勾 | `check-settings-immersive-r42`/`check-plugin-surface-visuals` 过；`check-immersive-material` 红（5 弹窗仅 4 挂 `dialogMaterial()`）；真机遮挡/命中未验。 |
-| 5 冷启/首挂/滚动/切会话帧率·CPU·内存·保活 | 部分，不勾 | 新真机 steady `29.1%`/峰值 `67.6%`、RSS 738MB、scroll 峰值 `60.3%`；首帧仍 `not-measured-directly`，保活回收与预算未闭环。 |
+| 3 逐个真实原包全生命周期 | 部分，不勾 | 前次 56 门 46 绿/10 红；本轮 R1–R10 主跑与自检均退出 0；本地闭环 56 门 47 通过/9 既有失败，隔离 Host/7 样本注入/严格安装探针通过；R204/probe2 探针卸载重启正例；真实原包端到端 8 类与多插件并存/升级未做。`dist/subagents/p2-redfix-report.md`、`p2-local-loop-report.md` |
+| 4 沉浸材质/叠加/遮挡/响应区域 | 部分，不勾 | `check-settings-immersive-r42`/`check-plugin-surface-visuals` 过；`check-immersive-material` 本轮补 `dialogMaterial()` 后主跑/自检 0；真机遮挡/命中/材质逐屏未验。 |
+| 5 冷启/首挂/滚动/切会话帧率·CPU·内存·保活 | 部分，不勾 | 本轮重装后 steady CPU 均值 `45.3%`/`39.4%`（旧 `29.1%`）、scroll 峰值 `45.5%`/右坞长历史 `56.2%`（旧 `60.3%`），仍均判红；`--first-frame` 记 `marker-not-found`，未直接测到首帧，ffmpeg 缺失未做录屏抽帧；保活回收与预算未闭环。`dist/acceptance/20261222-p3-opt/perf/` |
 | 6 保留回归记录 | 部分，不勾 | 既有 R194 762 项记录留档；本轮 56+23 离线门禁落盘 `p2-evidence*.json`；14 红/环境阻塞未清，未重跑全量。 |
 | 7 跳过物理旋转/PC 发布 Profile | 保持跳过 | 无需动作；不计为通过。 |
 
@@ -195,3 +195,10 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 本清单已补记截至 R204 的可见证据：R196–R204 的离线实现与真机正例见上表；R203 补 R200 常驻侧栏行、R204 补纯右槽 ready 修复 + 右坞真实附件/引用载荷 + 中文提交、R198 outline 真实 DOM 原生镜像渲染、合并 R198/P1.1/P1.2 三个独立工作树提交并取得 P3 首份真机剖面与采集器修复（`dist/acceptance/20261221-r202-device/`）。R204 结束已通过插件页卸载并重启核验：`@local/dsh-r202-probe`、`@local/r203-dock-probe`、`@local/r203-r198-outline-probe` 均不在已安装列表，`@local/dsh-deveco-code` 与 `dsh-hooks` 保留，未卸载应用/清数据；设备自建测试附件 `r201-attach-probe.txt` 已删除。鼠标滚轮/实体键盘、P1.1 内联授权、P1.2 真机逐屏配对、P2 原包矩阵、两处原版回退真机前置条件与 R199 扫光帧率仍待补，不将离线门禁等同于真机验收。
 
 2026-12-22 同步 `origin/main`（e483af0d，1.2.1 / 1010042、core dshm.47）并解决 63 个冲突；补齐 resfile host app 放置、修复 `dshm-user-rows.js` `keyOf` 未定义与跨 HAP ResourceStr 解析问题后，tablet/phone 构建成功，QA 包已同批安装 HSP/HAP 覆盖更新且真机进程/render 正常，首页与插件页截图/布局见 `dist/acceptance/20261222-main-merge-smoke/qa-home-ok.png`、`qa-layout-ok.json`，记录见 [交接](HANDOFF-20261219-main-merge.md)「同步源仓库 origin/main（2026-12-22）」。清单剩余真机/配对/性能项未因同步改变状态。
+
+### R205 续推补记（2026-12-22 第二轮）
+
+- **P2 离线红门**：R1–R10 十个门禁主跑与 `--self-test` 本轮均退出 0；报告 `dist/subagents/p2-redfix-report.md`。Windows 下 R1/R6 链接/事务场景因 `cpSync` 不能保留 junction/symlink 跳过，需 OHOS/Linux 复跑；56 门全量未重跑。R3 仍留 2 个 `PLUGIN_MIGRATION_PENDING`（host-switch、remote-pc-entry），属迁移缺口而非假绿。§三矩阵仍不勾，因原包真机 8 类生命周期（真实安装落位、ArkWeb 渲染、真实消息/动作、启停显隐与桥接卸载、卸载清理、冷启性能、多窗恢复、凭据/网络）未闭环。
+- **P3 优化与首帧**：`WebClipboard.ets` 垫片静止不再 900ms 全树扫描（静态/事件门控 + 5 拍兜底），`tools/check-web-touch-scrollbar.mjs` 主跑/自检 0（新增 2 变异体）；`measure-device-perf.mjs --first-frame` 新增首帧标记解析，`measure-cold-start-frames.mjs` 新增录屏帧检测及自检；相关 14 项脚本 PASS。本轮 tablet 重装后真机复测：steady CPU 均值 `45.3%`/`39.4%`（仍判红，未优于旧基线 `29.1%`）；scroll 主区峰值 `45.5%`、右坞长历史峰值 `56.2%`（旧 `60.3%`，仍高于 25% 阈值）；`cold-start --first-frame` 得 `readyDelayMs=567`（persistent log）而 `firstFrameMeasurement=marker-not-found`，本机无 ffmpeg 未做录屏抽帧。证据 `dist/subagents/p3-opt-report.md`、`dist/acceptance/20261222-p3-opt/perf/`。冷启首帧未被直接测到，性能预算未闭环。
+- **R201 probe2 真机与本地 Host**：`@local/r205-r201-probe2` 经 storage 路径成功安装启用；① 主栏草稿落字 `insertOk:true`、`insertTextLen:24` 且可见 `R201-PROBE2 草稿落字（独立草稿通道）`；② 桥无受控组字态 API（`preeditApiPresent:false`），DOM 合成 composition 不触达原生输入，替代断言为真实中文 IME 真机臂；③ 目标 `session-5ce…` 切入右坞会话并显示该会话绑定；S5 右坞提交桥 `capture ok→submit accepted`、`ok:true,reason:"submitted"`、Host 发 `/api/session/prompt`，但 provider 无 API key 失败而保留草稿，成功清场仍缺可用 provider。证据 `dist/qa-probe2-draft.json`、`qa-probe2-comp3.json`、`qa-probe2-dock-panel.json`、`qa-probe2-s5submit-newhap.json`；报告 `dist/subagents/r201-probe2-localhost-report.md`、`p2-local-loop-report.md`。探针已卸载并重启核验不在插件列表，导入源目录 `plugin-imports/r203-dock-probe` 受 hdc shell 权限限制未删除。
+- **P1.1 / P1.2 补帧**：最大化浅色真实插件列表已重新抓取覆盖；另拍设置模态浅/深、g1 根菜单（含两条回退入口）、g2 guide/files、g4 会话空态（含右坞 hello-r204，非纯 hero）；P1.2 最大化配对 9 对 = 7 ok + 2 blocked（新增 M9 浅色插件列表 `partial-diff`，均值 5.015、超阈值占比 0.04542），清单与报告在 `dist/acceptance/20261222-p1-2-compare/`、`dist/subagents/p12-compare-report.md`。P1.1 标题/别名/图标/禁用态、回退入口逐项路由、长列表/窄窗/实体键盘/IME、多插件卸载刷新仍未全量完成；P1.2 其他组/状态/窄窗仍缺，§三第 1 项不勾。两处回退真机阻塞与时间线保留仍按原边界。
