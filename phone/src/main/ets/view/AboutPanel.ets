@@ -88,6 +88,7 @@ export struct AboutPanel {
   /** `@deepseek-ai/*`（随 dsh 核心分发的上游组件）单独成组，默认收起。 */
   @State private upstreamRows: string[] = [];
   @State private copyleftRows: string[] = [];
+  @State private designRefRows: string[] = [];
   @State private selfLibsLine: string = '';
   @State private links: SupportLink[] = [];
   onLink: (url: string) => void = (_url: string): void => {};
@@ -187,6 +188,27 @@ export struct AboutPanel {
       this.nativeRows = this.rowsOf(root['nativeLibs'], false);
       this.ohpmRows = this.rowsOf(root['ohpm'], true);
       this.splitNpm(root['npm']);
+
+      const refs = root['designReferences'] as Object[];
+      if (refs !== null && refs !== undefined && refs.length > 0) {
+        const rows: string[] = [];
+        for (let i = 0; i < refs.length; i++) {
+          const r = refs[i] as Record<string, Object>;
+          const name = r['name'] as string;
+          const ver = r['version'] as string;
+          const lic = r['license'] as string;
+          const copy = r['copyright'] as string;
+          const src = r['source'] as string;
+          const note = r['note'] as string;
+          const shownName = name !== null && name !== undefined ? name : '（未知）';
+          const shownVer = ver !== null && ver !== undefined && ver.length > 0 ? ` ${ver}` : '';
+          const shownCopy = copy !== null && copy !== undefined && copy.length > 0 ? `（${copy}）` : '';
+          const shownSrc = src !== null && src !== undefined && src.length > 0 ? `\n    来源：${src}` : '';
+          const shownNote = note !== null && note !== undefined && note.length > 0 ? `\n    说明：${note}` : '';
+          rows.push(`${shownName}${shownVer} - ${lic}${shownCopy}${shownSrc}${shownNote}`);
+        }
+        this.designRefRows = rows;
+      }
 
       const copyleft = root['copyleft'] as Object[];
       if (copyleft !== null && copyleft !== undefined) {
@@ -535,7 +557,16 @@ export struct AboutPanel {
             .width('100%')
             .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
           this.NumberedList(this.npmRows)
-          Text('以上为随包全部第三方开源组件；本应用未使用上述清单之外的第三方开源库。')
+          if (this.designRefRows.length > 0) {
+            Text(`设计参考（未随包分发源码或二进制，${this.designRefRows.length} 项）`)
+              .fontSize(Fs.CAPTION) /* was 12 */
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.txtPrimary())
+              .width('100%')
+              .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+            this.NumberedList(this.designRefRows)
+          }
+          Text('以上为随包全部第三方开源组件（设计参考未随包分发）；本应用未使用上述清单之外的第三方开源库。')
             .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
             .fontColor(this.txtSecondary())
             .width('100%')

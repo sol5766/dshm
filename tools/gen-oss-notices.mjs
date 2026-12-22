@@ -171,6 +171,21 @@ const NATIVE_LIBS = {
   'libsharpyuv.so': { project: 'libwebp (sharpyuv)', license: 'BSD-3-Clause' },
 };
 
+/**
+ * 设计参考（非随包组件）：只借鉴交互/架构思路，不包含其源码或二进制。
+ * 仍按合规口径在声明里单列名称、版本、许可证、版权与上游地址。
+ */
+const DESIGN_REFERENCES = [
+  {
+    name: 'Freefall',
+    version: 'v0.3.0',
+    license: 'MIT License',
+    copyright: 'Copyright (c) 2026 Freefall contributors',
+    source: 'https://github.com/walidboulanouar/freefall',
+    note: '语音/屏幕伴随与悬浮助手交互方案的设计参考；DSHM 使用自有 ArkTS / Node 实现，未随包分发其源码或二进制。',
+  },
+];
+
 /** 随包运行时 / 工具 / VM 件：`evidence` 是"它到底在不在包里"的判据，不存在即不登记。 */
 const RUNTIME_COMPONENTS = [
   {
@@ -544,6 +559,7 @@ function build() {
       nativeLibs: native.third,
       nativeLibsSource: { dirCount: native.sourceCount, builtApp: native.shippedFrom, builtCount: native.shippedCount },
       selfLibs: native.self,
+      designReferences: DESIGN_REFERENCES,
       copyleft,
       support: SUPPORT,
       droppedRuntimes: dropped,
@@ -582,7 +598,15 @@ function renderTxt(d) {
   lines.push(`  （3）核心树 npm 依赖（共 ${npmRows.length} 个包）`);
   for (const r of npmRows) lines.push(`  ${i++}. ${r}`);
   lines.push('');
-  lines.push('  以上为随包全部第三方开源组件；本应用未使用上述清单之外的第三方开源库。');
+  lines.push('  （4）设计参考（未随包分发源码或二进制）');
+  let refIndex = 1;
+  for (const r of d.designReferences || []) {
+    lines.push(`  ${refIndex++}. ${r.name}${r.version ? ` ${r.version}` : ''} - ${r.license}（${r.copyright}）`);
+    lines.push(`     来源：${r.source}`);
+    if (r.note) lines.push(`     说明：${r.note}`);
+  }
+  lines.push('');
+  lines.push('  以上（1）–（3）为随包全部第三方开源组件；（4）仅作设计参考、不随包分发；本应用未使用上述清单之外的第三方开源库。');
   lines.push('');
   lines.push('三、许可证分布（核心树 npm 依赖）');
   for (const s of d.summary) lines.push(`  ${s.license}：${s.count} 个`);
@@ -591,6 +615,9 @@ function renderTxt(d) {
   lines.push(`  DSHM 应用与鸿蒙适配：${d.app.license}，${d.app.copyright}`);
   lines.push(`  上游 DeepSeek Harness：${d.upstream.license}，${d.upstream.copyright}`);
   lines.push(`  上游源码：${d.upstream.source}`);
+  for (const r of d.designReferences || []) {
+    lines.push(`  设计参考 ${r.name}：${r.license}，${r.copyright}，${r.source}`);
+  }
   lines.push('  采用 GPL / LGPL / MPL 等需要提供源码的组件，逐一列明上游获取地址：');
   const seen = new Set();
   for (const c of d.copyleft) {
@@ -699,5 +726,6 @@ console.log(`开源组件声明已生成（核心 ${CORE}）：`);
 console.log(`  npm 组件      ${data.npm.length} 个（许可证种类 ${data.summary.length}）`);
 console.log(`  随包运行时    ${data.runtimes.length} 项${data.droppedRuntimes.length > 0 ? `（未随包未登记：${data.droppedRuntimes.join('、')}）` : ''}`);
 console.log(`  随包原生库    ${data.nativeLibs.length} 个第三方 + ${data.selfLibs.length} 个自有件`);
+console.log(`  设计参考      ${data.designReferences.length} 项${data.designReferences.length > 0 ? `（${data.designReferences.map((r) => r.name).join('、')}）` : ''}`);
 console.log(`  需给源码的    ${data.copyleft.length} 条`);
 console.log(`  输出          ${OUT_MODULES.map((m) => m + '/…/' + basename(outJsonOf(m))).join('、')}（json sha256 前 16 位 ${sha}）`);

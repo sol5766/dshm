@@ -1,6 +1,6 @@
 {
   "$comment": "DSHM 端侧 dsh 核心树的配方（唯一事实来源）。tools/pack-core.mjs 读它来物化、裁剪、校验、打包。改版本/换移植件都只改这里。",
-  "coreVersion": "0.3.0-rc.4+dshm.47",
+  "coreVersion": "0.3.0-rc.4+dshm.50",
   "dependencies": {
     "@deepseek-ai/libreoffice-kit-wasm": "0.2.4"
   },

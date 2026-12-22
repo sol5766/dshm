@@ -40,13 +40,13 @@ import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { picker, fileUri } from '@kit.CoreFileKit';
-import { common, ConfigurationConstant, bundleManager } from '@kit.AbilityKit';
+import { common, ConfigurationConstant, bundleManager, Want } from '@kit.AbilityKit';
 // `PermissionRequestResult` / `Permissions` 是 AbilityKit 的**顶层**导出，
 // 不在 `abilityAccessCtrl` 命名空间下（实测编译报错 "has no exported member"）。
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, router, window, uiMaterial, ComponentContent } from '@kit.ArkUI';
+import { curves, router, window, uiMaterial, ComponentContent, KeyboardAvoidMode } from '@kit.ArkUI';
 import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LOADED, DESKTOP_WEB_START, DesktopHostStartupStage,
   DESKTOP_WORKBENCH_PAINTED_EVENT, DESKTOP_WORKBENCH_PAINT_OBSERVER, DESKTOP_WORKBENCH_PAINT_PREFIX,
@@ -73,8 +73,7 @@ import {
   readWebClipboardPayload,
   requestClipboardReadPermission,
   WEB_CLIPBOARD_PASTE_SHIM_JS,
-  WEB_MOUSE_SELECTION_SHIM_JS,
-  WEB_TOUCH_SCROLLBAR_SHIM_JS
+  WEB_MOUSE_SELECTION_SHIM_JS
 } from 'platform';
 import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
@@ -2714,6 +2713,7 @@ const CAMERA_SHIM_JS: string = `
     return btn;
   }
   function ensureButtons() {
+    if (document.getElementById('dshm-take-photo')) { return; }
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
     var host = plus.parentElement;
@@ -2722,7 +2722,11 @@ const CAMERA_SHIM_JS: string = `
   }
   function start() {
     ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
+    var pending = 0;
+    var observer = new MutationObserver(function () {
+      if (pending !== 0) { return; }
+      pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200);
+    });
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     setInterval(ensureButtons, 1500);
   }
@@ -3394,7 +3398,7 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   }
   function schedule() {
     if (stopped || document.visibilityState === 'hidden' || pending !== 0) { return; }
-    pending = setTimeout(function () { pending = 0; tick(); }, 0);
+    pending = setTimeout(function () { pending = 0; tick(); }, 250);
   }
   function pause() {
     if (observer !== null) { observer.disconnect(); }
@@ -5361,7 +5365,7 @@ struct WebApp {
     }
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
-  private readAloud: ReadAloud = new ReadAloud();
+  private readAloud: ReadAloud = ReadAloud.sharedInstance();
   /** 外观跟随桥（报告 5 §2.2）：web 侧观测到明暗变化 → 同步回调这里 */
   private themeBridge: DshThemeBridge = new DshThemeBridge((mode: string): void => {
     this.applySystemBarTheme(mode);
@@ -5405,6 +5409,8 @@ struct WebApp {
     }
     ,'openWebAccountMenu': (id: number, x: number, y: number, settings: string, feedback: string,
       account: string): boolean => this.openWebAccountMenu(id, x, y, [settings, feedback, account])
+    /* 语音/屏幕伴随悬浮条（2026-12-22，PC/2in1）：网页菜单兜底入口调用，交给原生 CompanionAbility。 */
+    ,'openCompanion': (): string => this.openCompanionFromBridge()
     /*
      * 形态读数（2026-10-09）：侧栏垫片用它决定要不要开"移动端抽屉"（SIDEBAR_SHIM_JS §B）。
      * 【为什么必须由原生回答】手持档判据只有一处真源（platform.isHandheldForm()，
@@ -6586,8 +6592,6 @@ struct WebApp {
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
     /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
     { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
-    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
-    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
     /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
     { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
@@ -6643,6 +6647,13 @@ struct WebApp {
   private hmsE2eDetail: string = '';
 
   aboutToAppear(): void {
+    /* 移动端输入框/软键盘避让用 RESIZE：默认 OFFSET 会整页平移，收起输入法时容易停在中间再回落；
+       RESIZE 直接改变页面高度，输入框贴底跟随键盘，删除/收起时不再二次回弹。 */
+    if (this.handheld) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+      } catch (_e) { /* 低版本或非页面上下文忽略，保持系统默认 */ }
+    }
     this.keyboardMonitoring = true;
     this.refreshPhysicalKeyboard();
     try { inputDevice.on('change', this.keyboardChanged); } catch (e) {}
@@ -8978,6 +8989,14 @@ struct WebApp {
       });
       // 原菜单的三个索引始终由网页处理。关于只关闭原菜单，不触发登录或退出。
       items.push({
+        label: '语音伴随',
+        startIcon: this.accountMenuCompanionIcon(),
+        run: (): void => {
+          this.selectWebAccountMenuItem(id, -1);
+          this.launchCompanion();
+        }
+      });
+      items.push({
         label: '关于DSHM',
         startIcon: this.accountMenuAboutIcon(),
         run: (): void => {
@@ -9037,6 +9056,41 @@ struct WebApp {
   /** 关于DSHM 图标：复用 DSH 原生 info-outline 的 1px 描边风格。 */
   private accountMenuAboutIcon(): Resource {
     return this.themeMode === 'dark' ? $r('app.media.dsh_account_info_dark') : $r('app.media.dsh_account_info_light');
+  }
+
+  /** 语音伴随图标：与账号菜单其它项同风格 1px 描边麦克风。 */
+  private accountMenuCompanionIcon(): Resource {
+    return this.themeMode === 'dark' ? $r('app.media.dsh_account_mic_dark') : $r('app.media.dsh_account_mic_light');
+  }
+
+  /** Web 菜单兜底入口：只接受本机官方页面的调用。 */
+  private openCompanionFromBridge(): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return '';
+    }
+    return this.launchCompanion() ? 'ok' : '';
+  }
+
+  /** 拉起语音伴随悬浮条（CompanionAbility）；失败返回 false 并记日志。 */
+  private launchCompanion(): boolean {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      if (ctx === undefined) {
+        return false;
+      }
+      const want: Want = {
+        bundleName: ctx.abilityInfo.bundleName,
+        abilityName: 'CompanionAbility',
+        moduleName: ctx.abilityInfo.moduleName
+      };
+      ctx.startAbility(want).catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, '启动语音伴随失败 code=%{public}d %{public}s', err.code, err.message);
+      });
+      return true;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '启动语音伴随异常：%{public}s', (e as BusinessError).message ?? String(e));
+      return false;
+    }
   }
 
   private selectWebAccountMenuItem(id: number, action: number): void {
@@ -9690,7 +9744,7 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'openCompanion', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)

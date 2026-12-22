@@ -80,7 +80,7 @@ function facts() {
   const moduleEntry = read('entry/src/main/module.json5');
   const buildProfile = existsSync(join(ROOT, 'build-profile.json5')) ? read('build-profile.json5') : '';
   const skill = existsSync(join(ROOT, SKILL)) ? read(SKILL) : '';
-  const profilePath = './signing/release/dshm1216Release.p7b';
+  const profilePath = './signing/release/DSHM1222Release.p7b';
   const profileRaw = existsSync(join(ROOT, profilePath)) ? readFileSync(join(ROOT, profilePath)).toString('latin1') : '';
   return {
     host, service, main, plugin, panel, cuaAdapter, entryAbility, launcher, moduleEntry, buildProfile, skill,
@@ -144,7 +144,10 @@ function evaluate(f) {
       'A14 主进程未处理 permission.request 直接打开系统设置页');
     need(f.launcher.includes('already granted; skip settings'),
       'A14b 主进程权限请求消费端也要对已授权项短路');
-    need(f.cuaAdapter.includes('skip_window_layout: true')
+    need(f.host.includes("com.haitai.htbrowser") && f.cuaAdapter.includes("com.haitai.htbrowser")
+    && f.host.includes("com.tencent.wechat.pc") && f.cuaAdapter.includes("com.tencent.wechat.pc"),
+    'A20 CUA 应用候选需覆盖海泰浏览器/微信（findApps/getApp 可发现）');
+  need(f.cuaAdapter.includes('skip_window_layout: true')
       && f.cuaAdapter.includes("callHostTool('computer_request_access', {})")
       && f.cuaAdapter.includes('if (granted) return;'),
       'A15 官方 CUA adapter 需跳过重复 window_layout、快速门禁并避免已授权时重开设置页');
@@ -187,7 +190,7 @@ function evaluate(f) {
 
   // ⑤ Profile / 构建配置
   if (f.buildProfile.length > 0) {
-    need(f.buildProfile.includes('./signing/release/dshm1216Release.p7b'), 'E1 release signingConfig 未指向新 Profile');
+    need(f.buildProfile.includes('./signing/release/DSHM1222Release.p7b'), 'E1 release signingConfig 未指向新 Profile');
   }
   if (f.profileRaw.length > 0) {
     need(f.profileRaw.includes('CONTROL_DEVICE'), 'E2 新发布 Profile 的 allowed-acls 不含 CONTROL_DEVICE');

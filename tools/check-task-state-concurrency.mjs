@@ -43,7 +43,10 @@ export function harness(text, previous = null) {
     },
   };
   vm.createContext(context);
-  vm.runInContext(text.slice(start, end) + '\nthis.running = () => taskActive;' +
+  /* taskActive / activeTasks 在 main.js 中提升到 `if (typeof ctx.on === 'function')` 之外，
+     供块外 30s sessionCleanupTimer 读取；本切片从 taskStateFile 开始，故补上这两项声明。 */
+  vm.runInContext('let taskActive = false;\nconst activeTasks = new Map();\n'
+    + text.slice(start, end) + '\nthis.running = () => taskActive;' +
     '\nthis.retained = () => ({ open: tasks.size, active: activeTasks.size, closed: closedTasks.size,' +
     ' running: [...tasks.values()].filter(task => task.active).length });' +
     '\nthis.closedKeys = () => [...closedTasks];', context);

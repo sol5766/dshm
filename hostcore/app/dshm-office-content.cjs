@@ -354,27 +354,48 @@ function register(ctx, pythonProcess, options = {}) {
     for (const [id, record] of downloads) if (record.expiresAt < now) downloads.delete(id);
   };
 
-  const workspaceRoot = () => {
-    const granted = globalThis.__DSHM_PYTHON_UML__?.workspace?.();
-    if (typeof granted !== 'string' || !path.isAbsolute(granted)) throw Object.assign(new Error('An authorized workspace is required'), { status: 403 });
-    let root;
-    try { root = fs.realpathSync(granted); } catch { throw Object.assign(new Error('An authorized workspace is required'), { status: 403 }); }
-    if (root === '/' || !fs.statSync(root).isDirectory()) throw Object.assign(new Error('An authorized workspace is required'), { status: 403 });
-    return root;
+  const authorizedRoots = () => {
+    const raw = [];
+    const umlGrant = globalThis.__DSHM_PYTHON_UML__?.workspace?.();
+    if (typeof umlGrant === 'string' && path.isAbsolute(umlGrant)) {
+      raw.push(umlGrant);
+    } else {
+      if (typeof options.workspace === 'string' && path.isAbsolute(options.workspace)) raw.push(options.workspace);
+      if (Array.isArray(options.roots)) {
+        for (const candidate of options.roots) {
+          if (typeof candidate === 'string' && path.isAbsolute(candidate)) raw.push(candidate);
+        }
+      }
+    }
+    const roots = [];
+    for (const value of raw) {
+      let real;
+      try { real = fs.realpathSync(value); } catch { continue; }
+      if (real === '/' || roots.includes(real)) continue;
+      try { if (fs.statSync(real).isDirectory()) roots.push(real); } catch { /* 不是目录则跳过 */ }
+    }
+    return roots;
   };
 
-  const sourceFile = (root, value) => {
+  const requireRoots = () => {
+    const roots = authorizedRoots();
+    if (roots.length === 0) throw Object.assign(new Error('An authorized workspace is required'), { status: 403 });
+    return roots;
+  };
+
+  const sourceFile = (value) => {
     if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096 || /[\0\r\n]/.test(value)) throw Object.assign(new Error('Invalid document path'), { status: 400 });
     const lexical = path.resolve(value);
-    if (!inside(root, lexical)) throw Object.assign(new Error('Document is outside the authorized workspace'), { status: 403 });
     let target;
     try { target = fs.realpathSync(lexical); } catch { throw Object.assign(new Error('Document not found'), { status: 404 }); }
-    if (!inside(root, target)) throw Object.assign(new Error('Document is outside the authorized workspace'), { status: 403 });
+    const roots = requireRoots();
+    const root = roots.find((candidate) => inside(candidate, lexical) && inside(candidate, target));
+    if (root === undefined) throw Object.assign(new Error('Document is outside the authorized workspace'), { status: 403 });
     if (!EXTENSIONS.has(path.extname(target).toLowerCase())) throw Object.assign(new Error('Only DOCX, XLSX and PPTX files are supported'), { status: 415 });
     const stat = fs.statSync(target);
     if (!stat.isFile()) throw Object.assign(new Error('Document not found'), { status: 404 });
     if (stat.size > MAX_FILE_SIZE) throw Object.assign(new Error('Document exceeds the 64 MiB size limit'), { status: 413 });
-    return target;
+    return { root, target };
   };
 
   const processDocument = async (root, action, filename, payload, signal) => {
@@ -404,10 +425,11 @@ function register(ctx, pythonProcess, options = {}) {
     if (!record) { sendJson(response, 404, { ok: false, error: 'download expired' }); return; }
     let stream;
     try {
-      const root = workspaceRoot();
+      const roots = requireRoots();
       const file = fs.realpathSync(record.path);
       const stat = fs.statSync(file);
-      if (!inside(root, file) || file === record.source || !stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_SIZE || path.extname(file).toLowerCase() !== path.extname(record.source).toLowerCase()) {
+      const insideRoot = roots.some((candidate) => inside(candidate, file));
+      if (!insideRoot || file === record.source || !stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_SIZE || path.extname(file).toLowerCase() !== path.extname(record.source).toLowerCase()) {
         sendJson(response, 404, { ok: false, error: 'download unavailable' }); return;
       }
       const extension = path.extname(file).toLowerCase();
@@ -445,8 +467,9 @@ function register(ctx, pythonProcess, options = {}) {
       response.once('close', abort);
       try {
         const body = await readBody(request);
-        const root = workspaceRoot();
-        const filename = sourceFile(root, body.path);
+        const source = sourceFile(body.path);
+        const root = source.root;
+        const filename = source.target;
         const action = body.action;
         if (action !== 'read' && action !== 'edit') { sendJson(response, 400, { ok: false, error: 'Invalid document action' }); return; }
         const payload = {};
@@ -518,8 +541,9 @@ function register(ctx, pythonProcess, options = {}) {
       try {
         const body = await readBody(request);
         const action = body.action;
-        const root = workspaceRoot();
-        const filename = sourceFile(root, body.path);
+        const source = sourceFile(body.path);
+        const root = source.root;
+        const filename = source.target;
         if (action === 'reveal') {
           const anchor = typeof body.anchor === 'string' ? body.anchor.slice(0, 300) : '';
           const quote = typeof body.quote === 'string' ? body.quote.slice(0, 1000) : '';

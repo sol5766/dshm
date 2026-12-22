@@ -19,9 +19,11 @@ const tablet = [...largeScreen, 'FILE_ACCESS_PERSIST', ...largeScreenTools, ...f
 /* 2026-12-16：电脑控制 CUA 的辅助操作（CONTROL_DEVICE）仅 entry/2in1：manual_settings 受限权限
    （Profile ACL 已含，AGC eligible 仅 2in1）；截屏权限也只在 entry 声明。 */
 const entryOnlyComputerControl = ['CONTROL_DEVICE'];
+/* 2026-12-22：PC/2in1 本地应用调测（仅 entry；Release Profile DSHM1222 已含 ACL）。 */
+const entryOnlyDevDebug = ['ALLOW_USE_BM', 'LOCAL_DEBUG_OTHER_APPS'];
 const entry = [...largeScreen, 'ALLOW_EXTERNAL_NATIVE_CODE', 'FILE_ACCESS_PERSIST', 'CUSTOM_SANDBOX',
   'kernel.IGNORE_LIBRARY_VALIDATION', 'kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY', ...entryTools, ...floatingBall,
-  'DETECT_GESTURE', ...entryOnlyComputerControl, ...screenCapture, 'SET_WINDOW_TRANSPARENT'];
+  'DETECT_GESTURE', ...entryOnlyComputerControl, ...screenCapture, 'SET_WINDOW_TRANSPARENT', ...entryOnlyDevDebug];
 const qualify = names => names.map(name => `ohos.permission.${name}`);
 export const permissions = { entry: qualify(entry), tablet: qualify(tablet), phone: qualify(phone), hostruntime: [] };
 

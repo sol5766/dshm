@@ -1,5 +1,5 @@
 import { type TransportStats } from '@dsh-remote/protocol';
-import { RtcDataChannelTransport, type RtcConnectionDetails, type RtcPathMode, type RtcSelectedTransport } from './rtc-data-channel.js';
+import { RtcDataChannelTransport, type RtcConnectionDetails, type RtcPathMode, type RtcSelectedTransport } from './rtc.js';
 import type { RemoteTransport } from './transport.js';
 export interface SequencedOutboundTransport extends RemoteTransport {
     readonly isSequencedUpgradeLeg: true;

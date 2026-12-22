@@ -234,6 +234,9 @@ function selfTest() {
     'perm_screen_capture_reason',
     /* 2026-12-19：SET_WINDOW_TRANSPARENT（entry/tablet 追加在末尾，normal/system_grant）。 */
     'perm_window_transparent_reason',
+    /* 2026-12-22：PC/2in1 本地应用调测权限（ALLOW_USE_BM / LOCAL_DEBUG_OTHER_APPS，仅 entry）。 */
+    'perm_allow_use_bm_reason',
+    'perm_local_debug_other_apps_reason',
   ]
   const strEntries = new Map(reasonKeys.map((key) => [key, 'x']))
   const reason = (i) => [...strEntries.keys()][i]

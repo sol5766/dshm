@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-20T15:09:10.336Z",
-  "coreVersion": "0.3.0-rc.4+dshm.47",
+  "generatedAt": "2026-12-22T14:35:54.855Z",
+  "coreVersion": "0.3.0-rc.4+dshm.50",
   "app": {
     "name": "DSHM",
     "license": "MIT License",
@@ -2806,7 +2806,7 @@
     },
     {
       "name": "ds-harness-remote",
-      "version": "0.6.11",
+      "version": "0.6.12",
       "license": "MIT"
     },
     {
@@ -3949,7 +3949,7 @@
   ],
   "nativeLibsSource": {
     "dirCount": 53,
-    "builtApp": "DSHM-beta-1.2.1-1010042-20261220T140859/DSHM-beta-1.2.1-1010042-combined-debug.app",
+    "builtApp": "DSHM-beta-1.2.1-1010042-20261222T141505/DSHM-beta-1.2.1-1010042-combined-debug.app",
     "builtCount": 60
   },
   "selfLibs": [
@@ -3958,6 +3958,16 @@
     "libentryprobe.so",
     "libpython_runner.so",
     "libsystem.so"
+  ],
+  "designReferences": [
+    {
+      "name": "Freefall",
+      "version": "v0.3.0",
+      "license": "MIT License",
+      "copyright": "Copyright (c) 2026 Freefall contributors",
+      "source": "https://github.com/walidboulanouar/freefall",
+      "note": "语音/屏幕伴随与悬浮助手交互方案的设计参考；DSHM 使用自有 ArkTS / Node 实现，未随包分发其源码或二进制。"
+    }
   ],
   "copyleft": [
     {

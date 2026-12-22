@@ -16,7 +16,7 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 
 **它不是 PC 上 dsh 的遥控器**，也不需要在电脑上常驻任何服务：装上即用，数据只在本机应用沙箱内。
 
-**当前版本**：`1.2.1 / 1010042`，端侧核心 `0.3.0-rc.4+dshm.47`（真源分别为 `AppScope/app.json5` 与 `hostcore/core-recipe.json`）。
+**当前版本**：`1.2.1 / 1010042`，端侧核心 `0.3.0-rc.4+dshm.50`（真源分别为 `AppScope/app.json5` 与 `hostcore/core-recipe.json`）。
 
 支持 HarmonyOS 手机 / 折叠屏 / 平板 / 2in1。三端各自独立 HAP（2026-12-01 起，经 AGC 包解析实测）：**`entry` = 2in1**、**`tablet` = 平板**、**`phone` = 手机**，共享 `hostruntime` HSP。三端各自改各自的：平板与手机（移动端）ArkTS 壳保持一致，entry（PC/2in1）不向移动端同步；共性功能三端同步落地。
 
@@ -47,10 +47,10 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 
 具体落成四件事：
 
-- **运行时不依赖系统，随包分发。** HAP 内自带 Node 运行时与全部原生库，构建期完成自签名以进入应用签名域。当前 AGC 合并 .app 约 636 MB（2026-12-21 的 1.2.1 / 1010042 构建，667,197,813 字节；2026-11-06 瘦身后的旧读数 566 MB 已作废），换来"装上就能跑，不必先配环境"。
+- **运行时不依赖系统，随包分发。** HAP 内自带 Node 运行时与全部原生库，构建期完成自签名以进入应用签名域。当前 AGC 合并 .app 约 637 MB（2026-12-22 的 1.2.1 / 1010042 构建，667,633,794 字节；2026-11-06 瘦身后的旧读数 566 MB 已作废），换来"装上就能跑，不必先配环境"。
 - **核心树可切换、可回滚。** dsh 核心树以归档形式随包分发，首次启动解包进应用数据目录下的版本仓库（`dsh/cores/<version>`），通过激活事务切换版本，失败可回滚 ⇒ **升级上游 = 换一个核心归档**，App 代码不动。
 - **宿主重写，界面不重写。** 界面内容仍是官方 Web 前端；ArkUI 侧只承担平台宿主职责，设计令牌从官方 `--dsw-*` 映射到鸿蒙语义色与系统符号，不做 Web CSS 的像素级翻译——官方主题更新时不需要重做整套界面。
-- **上架友好、数据保全优先。** 权限面为 **entry 26 条 / tablet 19 条 / phone 11 条**（entry 与 tablet 自 2026-12-20 起含 `DETECT_GESTURE`、自 2026-12-21 起含 `SET_WINDOW_TRANSPARENT`，均为普通 `normal/system_grant` 权限、无需 ACL；其余含已审批 ACL：`ALLOW_EXTERNAL_NATIVE_CODE`、`FILE_ACCESS_PERSIST`、`CUSTOM_SANDBOX`、`READ_PASTEBOARD`、三个目录读写、`kernel.ALLOW_WRITABLE_CODE_MEMORY` 与 `USE_FLOAT_BALL`；2026-12-15 全盘权限评审通过，`ACCESS_USER_FULL_DISK` 仅 entry/2in1 声明），逐项见 `entry/src/main/module.json5`、`tablet/src/main/module.json5` 与 `phone/src/main/module.json5`；**不接受**任何未获批的受限条目。装机一律 `hdc install -r` 覆盖安装，应用数据原地保留（详见下文「真机数据保全」）。
+- **上架友好、数据保全优先。** 权限面为 **entry 28 条 / tablet 19 条 / phone 11 条**（entry 与 tablet 自 2026-12-20 起含 `DETECT_GESTURE`、自 2026-12-21 起含 `SET_WINDOW_TRANSPARENT`，均为普通 `normal/system_grant` 权限、无需 ACL；其余含已审批 ACL：`ALLOW_EXTERNAL_NATIVE_CODE`、`FILE_ACCESS_PERSIST`、`CUSTOM_SANDBOX`、`READ_PASTEBOARD`、三个目录读写、`kernel.ALLOW_WRITABLE_CODE_MEMORY` 与 `USE_FLOAT_BALL`；2026-12-15 全盘权限评审通过，`ACCESS_USER_FULL_DISK` 仅 entry/2in1 声明；2026-12-22 起新增 `ALLOW_USE_BM`（`bm` 包管理）与 `LOCAL_DEBUG_OTHER_APPS`（`aa` 调试）两项仅 entry/PC 的已审批 ACL，release Profile 为 `DSHM1222Release.p7b`），逐项见 `entry/src/main/module.json5`、`tablet/src/main/module.json5` 与 `phone/src/main/module.json5`；**不接受**任何未获批的受限条目。装机一律 `hdc install -r` 覆盖安装，应用数据原地保留（详见下文「真机数据保全」）。
 
 端侧与官方的逐项对照（哪些对齐、哪些存在边界）由 `tools/check-parity.mjs` 强制维护。
 
@@ -73,7 +73,7 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 | **插件** | 查看随包插件清单与运行阶段；按行启用/禁用，并可恢复部署默认 |
 | **核心版本** | 同时安装多个核心版本，一键**切换 / 回滚**（停旧起新，逐版本校验后激活） |
 | **多语言** | 界面文案跟随系统语言，默认中文 |
-| **上架友好** | 权限面 **entry 26 / tablet 19 / phone 11**（全盘、电脑控制仅 entry/2in1 声明；桌宠透明窗权限 `SET_WINDOW_TRANSPARENT` 仅 entry/tablet），由 `node tools/check-permission-surface.mjs` **三端逐条**强制（含顺序与 reason 字符串）；PC / 平板按授权开启 JIT，手机按 `jitless` 运行 |
+| **上架友好** | 权限面 **entry 28 / tablet 19 / phone 11**（全盘、电脑控制与 `ALLOW_USE_BM` / `LOCAL_DEBUG_OTHER_APPS` 仅 entry/2in1 声明；桌宠透明窗权限 `SET_WINDOW_TRANSPARENT` 仅 entry/tablet），由 `node tools/check-permission-surface.mjs` **三端逐条**强制（含顺序与 reason 字符串）；PC / 平板按授权开启 JIT，手机按 `jitless` 运行 |
 
 ## 架构
 
@@ -208,7 +208,7 @@ hdc install -r <hap>（hdc 随 DevEco Command Line Tools 提供）
 ## 设计原则
 
 1. **不 fork、不魔改 dsh**：端侧差异只通过 dsh 自己的组合面（profile / `cordis.patch.yml` / bundle）表达。
-2. **JIT 只按平台授权启用**：`kernel.ALLOW_WRITABLE_CODE_MEMORY` 已在 entry 与 tablet 声明并获 Profile 授权，PC / 平板在权限实际授予时开启 JIT，手机与其余情况回退 `--jitless`（这是 `--jitless` 仍然保留的原因）。当前权限面 entry 26 / tablet 19 / phone 11；全盘权限仅 entry/2in1 声明；**不新增未获批的受限条目**（声明了也拿不到，反而让整包按 `PERMISSION_ACL_RULE` 拒装）。
+2. **JIT 只按平台授权启用**：`kernel.ALLOW_WRITABLE_CODE_MEMORY` 已在 entry 与 tablet 声明并获 Profile 授权，PC / 平板在权限实际授予时开启 JIT，手机与其余情况回退 `--jitless`（这是 `--jitless` 仍然保留的原因）。当前权限面 entry 28 / tablet 19 / phone 11；全盘权限与 PC 开发权限（`ALLOW_USE_BM` / `LOCAL_DEBUG_OTHER_APPS`）仅 entry/2in1 声明；**不新增未获批的受限条目**（声明了也拿不到，反而让整包按 `PERMISSION_ACL_RULE` 拒装）。
 3. **界面不撒谎**：失败必须给出下一步；空态说明"可以做什么"；不可用的动作把原因写在旁边，而不是给一个点了没反应的入口。
 4. **上游知识只出现在 `dshcompat`**：字段名、端点形状、事件类型集中一处，升级上游时改一个地方。
 5. **产品语义跟 Web，视觉与交互用鸿蒙原生**：信息架构与行为对齐官方 Web（对等矩阵逐行登记），

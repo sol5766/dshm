@@ -11,6 +11,8 @@
  * `{ skipped: true }`，不启动任何子进程、不读写快照，手机/平板行为保持不变。
  * 【安全】探针只执行只读版本命令与 `devecocli auth status`；不构建、不安装、不签名；
  * 子进程环境剔除凭据类变量；输出截断，不打印 token 或整份环境。
+ * 【权限读数】环境检测另读 ArkTS 主进程写的 `<filesDir>/computer-control/permission-probe.json`，
+ * 暴露 bm（ALLOW_USE_BM）与 aa（LOCAL_DEBUG_OTHER_APPS）两项 PC 开发权限；仅读文件，不主动申请。
  */
 
 const fs = require('node:fs');
@@ -40,6 +42,8 @@ const BREW_TOOL_PROBES = [
   ['ninja', ['--version']],
 ];
 const MAX_OUTPUT = 64 * 1024;
+const PERMISSION_PROBE_FILE = 'permission-probe.json';
+const PERMISSION_PROBE_STALE_MS = 30 * 1000;
 
 function isDesktopForm(formOrEnv) {
   const form = typeof formOrEnv === 'object' && formOrEnv !== null
@@ -54,6 +58,59 @@ function readJsonFile(file) {
   } catch (e) {
     return { ok: false, error: String(e && e.message ? e.message : e).slice(0, 160) };
   }
+}
+
+/** HOME_DIR = <filesDir>/dsh/home；ArkTS 主进程探针写 <filesDir>/computer-control/。 */
+function permissionProbeFileFor(home) {
+  const base = String(home || '').trim();
+  if (!base) return '';
+  return path.resolve(base, '../../', 'computer-control', PERMISSION_PROBE_FILE);
+}
+
+/**
+ * 读取主进程权限探针里的两项 PC 开发权限读数（只读、fail-closed）。
+ * 文件缺失/非法/超过 30 秒未心跳都按未就绪处理，避免把过期授权显示成可用。
+ */
+function readDevPermissionProbe(home, now = Date.now()) {
+  const probeFile = permissionProbeFileFor(home);
+  const empty = {
+    available: false,
+    fresh: false,
+    probeFile,
+    updatedAt: 0,
+    allowUseBm: false,
+    localDebugOtherApps: false,
+    controlDevice: false,
+    screenCapture: false,
+    permission: 'unknown',
+    devPermission: 'unknown',
+  };
+  if (!probeFile) return empty;
+  const parsed = readJsonFile(probeFile);
+  if (!parsed.ok || !parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+    return empty;
+  }
+  const updatedAt = Number(parsed.value.updatedAt) || 0;
+  const fresh = updatedAt > 0 && Number.isFinite(updatedAt) && now - updatedAt <= PERMISSION_PROBE_STALE_MS;
+  const perms = parsed.value.permissions && typeof parsed.value.permissions === 'object' && !Array.isArray(parsed.value.permissions)
+    ? parsed.value.permissions
+    : {};
+  const controlDevice = fresh && perms.controlDevice === true;
+  const screenCapture = fresh && perms.screenCapture === true;
+  const allowUseBm = fresh && perms.allowUseBm === true;
+  const localDebugOtherApps = fresh && perms.localDebugOtherApps === true;
+  return {
+    available: true,
+    fresh,
+    probeFile,
+    updatedAt,
+    allowUseBm,
+    localDebugOtherApps,
+    controlDevice,
+    screenCapture,
+    permission: !fresh ? 'stale' : (controlDevice && screenCapture ? 'granted' : 'needs-grant'),
+    devPermission: !fresh ? 'stale' : (allowUseBm && localDebugOtherApps ? 'granted' : 'needs-grant'),
+  };
 }
 
 /** 文件/目录是否存在、可读、可执行（access 用 X_OK，不改变任何文件）。 */
@@ -660,6 +717,7 @@ async function probePcToolchain(options = {}) {
     note: hdcPath.length > 0 ? 'PATH 中找到 hdc（仅探测，未执行）' : 'DSHM 当前未提供 hdc 开发客户端（P1 接入）',
   };
   const ready = Boolean(node.probe && node.probe.ok && (hvigor.readable || devecocli.readable));
+  const permissions = readDevPermissionProbe(home, options.now);
   const result = {
     ok: ready,
     probeCompleted: true,
@@ -667,6 +725,7 @@ async function probePcToolchain(options = {}) {
     probedAt: new Date().toISOString(),
     probeCwd,
     shellEnv: snapshot ? shellEnv.snapshotSummary(snapshot) : null,
+    permissions,
     clt,
     node,
     hvigor,
@@ -695,6 +754,8 @@ async function probeAndRecordPcToolchain(options = {}) {
       `devecocli=${result.devecocli.auth.state}`,
       `brew=${result.brew.exists ? 'YES' : 'NO'}`,
       `sdk=${result.sdk.apiVersion || '?'}`,
+      `bm=${result.permissions.allowUseBm ? 'OK' : 'NO'}`,
+      `aa=${result.permissions.localDebugOtherApps ? 'OK' : 'NO'}`,
     ];
     options.diag(`PC 工具链探针：${parts.join(' ')}`);
   }
@@ -711,6 +772,7 @@ module.exports = {
   probePcToolchain,
   probeSpawnEnv,
   probeWorkingDir,
+  readDevPermissionProbe,
   readSdkPackageInfo,
   resolveClt,
   resolveDevecocli,

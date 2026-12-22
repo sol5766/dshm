@@ -65,7 +65,11 @@ const EXPECTED_APP_ID = '6917614360926110054';
 /** 当前正式包名。 */
 const EXPECTED_BUNDLE = 'com.dshm.dshclient';
 
-/** 发布 Profile 必须覆盖的 10 条 ACL（2026-12-15 全盘权限评审通过、仅 entry/2in1 声明；2026-11-30 JIT；2026-12-07 USE_FLOAT_BALL）。 */
+/**
+ * 发布 Profile 必须覆盖的 ACL（2026-12-22 更新：DSHM1222 共 14 条）。
+ * 新增 CONTROL_DEVICE（CUA 辅助操作）与 ALLOW_USE_BM / LOCAL_DEBUG_OTHER_APPS（PC/2in1 本地调测）；
+ * CUSTOM_SCREEN_RECORDING 为 AGC 历史残留 ACL（本仓不声明，放行）。
+ */
 const EXPECTED_RELEASE_ACLS = [
   'ohos.permission.ACCESS_USER_FULL_DISK',
   'ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE',
@@ -77,10 +81,15 @@ const EXPECTED_RELEASE_ACLS = [
   'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
   'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY',
   'ohos.permission.USE_FLOAT_BALL',
+  'ohos.permission.CONTROL_DEVICE',
+  'ohos.permission.ALLOW_USE_BM',
+  'ohos.permission.LOCAL_DEBUG_OTHER_APPS',
 ];
 
-/** AGC 侧历史已授予、但本仓当前不声明的 Profile 残留 ACL（当前为空）。 */
-const KNOWN_PROFILE_RESIDUAL_ACLS = new Set();
+/** AGC 侧历史已授予、但本仓当前不声明的 Profile 残留 ACL。 */
+const KNOWN_PROFILE_RESIDUAL_ACLS = new Set([
+  'ohos.permission.CUSTOM_SCREEN_RECORDING',
+]);
 
 /* ───────────── P7B 解析（纯函数，供自检注入） ───────────── */
 

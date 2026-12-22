@@ -217,9 +217,12 @@ function transportSendError(error) {
 export * from './remote-gateway.js';
 export * from './harness-alpha-client.js';
 export * from './codex-client.js';
+export * from './codex-subagent.js';
+export { isImageBase64, isInlineImageUrl } from './inline-image.js';
 export * from './codex-usage.js';
 export * from './acp-client.js';
 export * from './transport-upgrader.js';
 export * from './attention-client.js';
 export * from './push-target-client.js';
+export { WorkspaceDownloads } from './workspace-download.js';
 //# sourceMappingURL=index.js.map

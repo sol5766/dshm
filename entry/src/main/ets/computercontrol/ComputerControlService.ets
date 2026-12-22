@@ -46,6 +46,9 @@ const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
 // 屏幕捕获（impl-06）：AVScreenCapture 的自定义录制要求该 user_grant 权限；缺失时取帧
 // 调用永不返回（系统日志 Verify custom screen recording failed）。
 const SCREEN_CAPTURE_PERMISSION: Permissions = 'ohos.permission.CUSTOM_SCREEN_CAPTURE';
+// PC 开发全流程权限：状态只用于诊断/环境检测展示，不参与电脑控制门禁。
+const ALLOW_USE_BM_PERMISSION: Permissions = 'ohos.permission.ALLOW_USE_BM';
+const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS';
 // 拉起应用时的默认 entry ability（鸿蒙应用约定；可用 launch 参数覆盖）。
 const DEFAULT_LAUNCH_ABILITY: string = 'EntryAbility';
 
@@ -158,6 +161,8 @@ interface BridgeAckError {
 interface ControlPermissions {
   controlDevice: boolean;
   screenCapture: boolean;
+  allowUseBm: boolean;
+  localDebugOtherApps: boolean;
 }
 
 interface ControlStatus {
@@ -322,7 +327,7 @@ export class ComputerControlService {
   private status: ControlStatus = {
     apiAvailable: false,
     permission: 'unknown',
-    permissions: { controlDevice: false, screenCapture: false },
+    permissions: { controlDevice: false, screenCapture: false, allowUseBm: false, localDebugOtherApps: false },
     bridgeAlive: false,
     capture: 'unsupported',
     updatedAt: 0,
@@ -1184,7 +1189,9 @@ export class ComputerControlService {
     const previous = this.status.permissions;
     const unchanged = previous !== undefined &&
       previous.controlDevice === next.controlDevice &&
-      previous.screenCapture === next.screenCapture;
+      previous.screenCapture === next.screenCapture &&
+      previous.allowUseBm === next.allowUseBm &&
+      previous.localDebugOtherApps === next.localDebugOtherApps;
     if (unchanged) {
       return;
     }
@@ -1228,7 +1235,7 @@ export class ComputerControlService {
 
   private probePermissions(): ControlPermissions {
     const denied: ControlPermissions = {
-      controlDevice: false, screenCapture: false,
+      controlDevice: false, screenCapture: false, allowUseBm: false, localDebugOtherApps: false,
     };
     const ctx = this.contextForPermission;
     if (ctx === undefined) {
@@ -1245,6 +1252,8 @@ export class ComputerControlService {
       return {
         controlDevice: atManager.checkAccessTokenSync(tokenId, CONTROL_DEVICE_PERMISSION) === 0,
         screenCapture: atManager.checkAccessTokenSync(tokenId, SCREEN_CAPTURE_PERMISSION) === 0,
+        allowUseBm: atManager.checkAccessTokenSync(tokenId, ALLOW_USE_BM_PERMISSION) === 0,
+        localDebugOtherApps: atManager.checkAccessTokenSync(tokenId, LOCAL_DEBUG_OTHER_APPS_PERMISSION) === 0,
       };
     } catch (err) {
       hilog.warn(0x0000, TAG, 'probe permissions failed: %{public}s', JSON.stringify(err));

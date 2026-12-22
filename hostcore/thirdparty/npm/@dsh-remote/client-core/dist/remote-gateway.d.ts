@@ -1,10 +1,11 @@
-import { type RemoteWorkspaceTypeDescription, type RemoteCompactionStatusParams, type RemoteCompactionStatusResult, type RemoteCompactionSubmitParams, type RemoteCompactionSubmitResult } from '@dsh-remote/protocol';
+import { type SessionListArchivedFilter, type RemoteWorkspaceTypeDescription, type RemoteCompactionStatusParams, type RemoteCompactionStatusResult, type RemoteCompactionSubmitParams, type RemoteCompactionSubmitResult } from '@dsh-remote/protocol';
 import type { RemoteClientCore, RemoteRpcOptions } from './index.js';
 export declare function canReplayOversizedResponse(endpoint: string, payload?: unknown): boolean;
 /** Gateway call options; `maxResponseBytes` caps what a transferred response may allocate locally. */
 export interface RemoteGatewayOptions extends RemoteRpcOptions {
     maxResponseBytes?: number;
     chunkTimeoutMs?: number;
+    archivedFilter?: SessionListArchivedFilter;
 }
 export interface RemoteHostFeatures {
     commandList: boolean;
@@ -14,7 +15,10 @@ export interface RemoteHostFeatures {
     sessionFormat?: 3;
     remoteTransfer: boolean;
     sessionEvents: boolean;
+    sessionListArchiveFilter: boolean;
     pluginRoute: boolean;
+    agentBackends?: true;
+    agentsOnly?: true;
     capabilities: readonly string[];
     workspaceTypes?: readonly RemoteWorkspaceTypeDescription[];
     sameLinkIpv6Endpoints?: readonly string[];

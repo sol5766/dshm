@@ -1,5 +1,5 @@
 import type { RemoteClientCore } from './index.js';
-import { type RemoteCompactionState, type RemoteCompactionStatusResult, type RemoteCompactionSubmitResult } from '@dsh-remote/protocol';
+import { type SessionListArchivedFilter, type RemoteCompactionState, type RemoteCompactionStatusResult, type RemoteCompactionSubmitResult } from '@dsh-remote/protocol';
 export interface HarnessAlphaHostInfo {
     clientVersion?: string;
     harnessVersion?: string;
@@ -373,6 +373,7 @@ export interface HarnessHistoryEntry {
     };
 }
 export interface HarnessSessionHistoryPage {
+    compactOldestSeq?: number;
     events: HarnessHistoryEntry[];
     hasMore: boolean;
     throughSeq?: number;
@@ -381,6 +382,8 @@ export declare class HarnessAlphaClient {
     private readonly host;
     private readonly onFrame?;
     private readonly compactionPersistence?;
+    /** Large detail projection owned by the active view, never by the catalog cache. */
+    private readonly followOnlyProjection?;
     readonly mode: "remote";
     private readonly questions;
     private readonly gateway;
@@ -394,16 +397,22 @@ export declare class HarnessAlphaClient {
     private followGeneration;
     private sessionListEpoch;
     private sessionListSeq;
-    private latestAppliedSessionListSeq;
-    private pendingSessionList?;
+    private readonly latestAppliedSessionListSeqByFilter;
+    private readonly settledSessionLists;
+    private readonly pendingSessionLists;
     private eventClientId?;
     private eventHostHome?;
     private hasLoadedSessionList;
-    constructor(core: RemoteClientCore, host?: HarnessAlphaHostInfo, onFrame?: ((frame: HarnessClientFrame) => void) | undefined, compactionPersistence?: RemoteCompactionPersistence | undefined);
+    constructor(core: RemoteClientCore, host?: HarnessAlphaHostInfo, onFrame?: ((frame: HarnessClientFrame) => void) | undefined, compactionPersistence?: RemoteCompactionPersistence | undefined, 
+    /** Large detail projection owned by the active view, never by the catalog cache. */
+    followOnlyProjection?: string | undefined);
     start(): void;
     close(notifyRemote?: boolean): Promise<void>;
     private invalidateSessionListInFlight;
-    sessionList(): Promise<HarnessRemoteSession[]>;
+    supportsSessionListArchiveFilter(): boolean;
+    sessionList(options?: {
+        archivedFilter?: SessionListArchivedFilter;
+    }): Promise<HarnessRemoteSession[]>;
     sessionCreate(workspaceId?: string, cwd?: string): Promise<{
         sessionId: string;
     }>;
@@ -481,6 +490,13 @@ export declare class HarnessAlphaClient {
      * the plain session form is rejected with `session/agent-busy`.
      */
     private sessionAddress;
+    searchSessionBodies(query: string, signal?: AbortSignal): Promise<{
+        items: Array<{
+            sessionId: string;
+            snippet: string;
+        }>;
+        hasMore: boolean;
+    }>;
     sessionHistory(sessionId: string, beforeSeq?: number, maxMessages?: number, parentSessionId?: string): Promise<HarnessSessionHistoryPage>;
     /**
      * Read another session's recent history without closing or displacing the
@@ -550,6 +566,10 @@ export declare class HarnessAlphaClient {
     private routeEventFrame;
     private routeForwardedEvent;
     private routeWaterfall;
+    private watchQuestionTimeout;
+    /** Only a user gesture can stop a blocking deadline. Observation never claims the answer. */
+    holdQuestionTimeout(eventId: string, sessionId: string): Promise<void>;
+    private clearQuestionTimeout;
     private republishPendingSessionInteractions;
     private cancelRemoteEvent;
     private routeControlFrame;
