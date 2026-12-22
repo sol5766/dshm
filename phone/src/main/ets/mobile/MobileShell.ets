@@ -109,6 +109,7 @@ import type { PickedFile, PickedFolder } from 'platform';
 import { MobileHostClient } from './MobileHostClient';
 import type { MobileHostInfo } from './MobileHostClient';
 import { permissionWebGlyph, WebUiGlyph, WebUiIcon } from './WebUiIcon';
+import { MarkdownView } from './MarkdownView';
 
 const TAB_HOME: string = 'home';
 const TAB_SESSIONS: string = 'sessions';
@@ -3940,12 +3941,15 @@ export struct MobileShell {
               .alignItems(HorizontalAlign.Start)
             }
             if (item.body.length > 0) {
-              Text(item.body)
-                .fontSize(15)
-                .lineHeight(23)
-                .fontColor(Light.TEXT)
+              MarkdownView({
+                text: item.body,
+                textColor: Light.TEXT,
+                secondaryColor: Light.TEXT_SECONDARY,
+                accentColor: Light.ACCENT,
+                codeBackground: Light.SURFACE_ALT,
+                dividerColor: Light.DIVIDER
+              })
                 .width('100%')
-                .copyOption(CopyOptions.LocalDevice)
             } else if (item.reasoning.length === 0) {
               Text(item.streaming ? '正在思考…' : '（空消息）')
                 .fontSize(13)
@@ -4242,12 +4246,15 @@ export struct MobileShell {
         }
 
         if (entry.body.length > 0) {
-          Text(entry.body)
-            .fontSize(15)
-            .lineHeight(23)
-            .fontColor(Light.TEXT)
+          MarkdownView({
+            text: entry.body,
+            textColor: Light.TEXT,
+            secondaryColor: Light.TEXT_SECONDARY,
+            accentColor: Light.ACCENT,
+            codeBackground: Light.SURFACE_ALT,
+            dividerColor: Light.DIVIDER
+          })
             .width('100%')
-            .copyOption(CopyOptions.LocalDevice)
         } else if (entry.tools.length === 0 && entry.errors.length === 0) {
           Text(entry.streaming ? '正在思考…' : '（无文本回复）')
             .fontSize(13)
