@@ -46,6 +46,8 @@ function makeEnvironment() {
   const allElements = [];
   const observers = [];
   const winListeners = new Map();
+  const intervalCallbacks = [];
+  let queryAllCalls = 0;
   let nextTimer = 1;
   const timers = new Map();
   class FakeElement {
@@ -99,7 +101,7 @@ function makeEnvironment() {
     documentElement,
     head,
     body: documentElement,
-    querySelectorAll() { return allElements.slice(); },
+    querySelectorAll() { queryAllCalls += 1; return allElements.slice(); },
     elementFromPointResult: null,
     elementFromPoint() { return this.elementFromPointResult; },
     createElement(tag) { return new FakeElement(tag); },
@@ -128,6 +130,8 @@ function makeEnvironment() {
     console: { info() {}, warn() {}, error() {}, log() {} },
     setTimeout(fn, ms) { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
+    setInterval(fn, ms) { intervalCallbacks.push({ fn, ms }); return intervalCallbacks.length; },
+    clearInterval() { /* 周期回调由桩持有 */ },
     getComputedStyle(el) {
       return {
         borderLeftWidth: (el.border.left || 0) + 'px',
@@ -149,7 +153,9 @@ function makeEnvironment() {
       t.fn();
     }
   }
-  return { context, document, documentElement, emit, runTimers, timers, styles, FakeElement, observers, window };
+  function fireInterval() { for (const entry of intervalCallbacks) entry.fn(); }
+  return { context, document, documentElement, emit, runTimers, timers, styles, FakeElement, observers, window,
+    intervalCallbacks, fireInterval, getQueryAllCalls: () => queryAllCalls };
 }
 
 function makeScroll(FakeElement, kind) {
@@ -200,6 +206,15 @@ function exercise(body, options = {}) {
 
   const vertical = makeScroll(env.FakeElement, 'vertical');
   const horizontal = makeScroll(env.FakeElement, 'horizontal');
+
+  // 0) 静止周期节拍只回收断连覆盖层，不遍历 DOM；滚动 / 悬停置脏后下一节拍才全量扫描。
+  assert(body.includes('function periodicTick()') && body.includes('function engaged()')
+    && body.includes('FULL_SCAN_EVERY'), '周期节拍 / 交互态判定 / 兜底扫描节拍缺失');
+  env.fireInterval();
+  assert.equal(env.getQueryAllCalls(), 0, '静止周期节拍不应调用 querySelectorAll');
+  env.emit('scroll', { target: vertical });
+  env.fireInterval();
+  assert(env.getQueryAllCalls() > 0, '滚动事件后周期节拍应解锁全量扫描');
 
   // 1) 动态插入的容器：仅靠文档级 scroll 捕获即可激活，静止后自动缩回。
   env.emit('scroll', { target: vertical });
@@ -478,7 +493,12 @@ if (process.argv.includes('--self-test')) {
     ['自绘 thumb 缺丝滑过渡缓动', body.replace('width .22s cubic-bezier(.22,.61,.36,1)', 'width 0s linear')],
     ['宽表 hover 不即时建横向层', body.replace("            ensureOverlay(el, 'x');\n", '')],
     ['滚动宿主不注册 ResizeObserver', body.replace('    observeLayout(el);\n    placeOverlay(el, node, axis);', '    placeOverlay(el, node, axis);')],
-    ['window.resize 不立即刷新覆盖层', body.replace("      window.addEventListener('resize', function () { refreshOverlays(); });\n", '')]
+    ['window.resize 不立即刷新覆盖层', body.replace("      window.addEventListener('resize', function () { refreshOverlays(); });\n", '')],
+    ['静止节拍仍全量遍历 DOM（门控被去掉）', body.replace(
+      'if (engaged() || layoutDirty || idleScanTicks >= FULL_SCAN_EVERY) {',
+      'if (true) {')],
+    ['周期节拍绕过 periodicTick 直连全量扫描', body.replace(
+      'setInterval(periodicTick, 900);', 'setInterval(refreshOverlays, 900);')]
   ];
   for (const [name, mutated] of mutations) {
     assert.notEqual(mutated, body, '变异体没有生效：' + name);

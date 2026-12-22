@@ -51,6 +51,9 @@ const DEFAULTS = {
   readyMarker: 'READY|FIRST_FRAME|history ready|core ready',
   // 严格就绪模式：基线缺失 / 日志被轮转截断时，不把现有内容判成本次启动就绪。
   strictReady: false,
+  // 冷启首帧直接测量：启动后抓 hilog 缓冲，按窗口 / 渲染首帧标记算墙钟延迟；
+  // 缺省关闭以保持既有口径，首帧标记未命中时记 marker-not-found，不伪造首帧。
+  firstFrame: false,
   // 滚动阶段：滑动次数、单次滑动时长 ms、两次滑动间隔 ms；坐标缺省按屏幕尺寸百分比
   // 落在内容区中段（避开顶栏 / 侧栏边缘），可用绝对坐标参数覆盖。
   scrollSwipes: 10,
@@ -93,6 +96,7 @@ function parseArgs(argv) {
     else if (arg === '--ready-marker') { opts.readyMarker = next(); i += 1; }
     else if (arg === '--phase') { opts.phase = next(); i += 1; }
     else if (arg === '--strict-ready') { opts.strictReady = true; }
+    else if (arg === '--first-frame') { opts.firstFrame = true; }
     else if (arg === '--switch-action') { opts.switchAction = next(); i += 1; }
     else if (arg === '--scroll-swipes') { opts.scrollSwipes = num(next()); i += 1; }
     else if (arg === '--scroll-duration') { opts.scrollDuration = num(next()); i += 1; }
@@ -218,6 +222,59 @@ function matchReadyMarker(incremental, markerSource) {
 function readyAllowed(verdict, strictReady) {
   const invalid = verdict.truncated || verdict.rotated;
   return verdict.matched && (!strictReady || !invalid);
+}
+
+/* ── 冷启首帧标记解析（纯函数，可自测） ────────────────────────────────── */
+
+/**
+ * 首帧标记正则按可信度排序：渲染层首帧 > 窗口阶段 > 应用就绪标记。
+ * 正则只做离线匹配，不依赖具体厂商日志原文；未命中记 marker-not-found。
+ */
+const FIRST_FRAME_PATTERNS = [
+  { source: 'render-first-frame', re: /drawFrame|render_service.*(first|frame)|FirstFrame|first-frame|firstFrame/i },
+  { source: 'window-stage', re: /onWindowStageCreate|WindowStageCreate|windowStage ready|window shown/i },
+  { source: 'app-ready', re: /\bREADY\b|FIRST_FRAME|history ready|core ready/i }
+];
+
+/** 从一行 hilog / hitrace 文本取墙钟毫秒；支持 [epoch:ms] 与 `MM-DD HH:mm:ss.SSS` 两种时间戳。 */
+function lineEpochMs(line) {
+  const epoch = /\[epoch:(\d+)\]/.exec(line);
+  if (epoch) return Number(epoch[1]);
+  const tod = /(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3})/.exec(line);
+  if (tod) {
+    const today = new Date();
+    return new Date(today.getFullYear(), Number(tod[1]) - 1, Number(tod[2]),
+      Number(tod[3]), Number(tod[4]), Number(tod[5]), Number(tod[6])).getTime();
+  }
+  return null;
+}
+
+/**
+ * 在启动后的日志增量里定位最早的首帧标记，返回相对 startWallMs 的延迟（毫秒）。
+ * 早于起点的行（上一轮残留）忽略；多类标记命中取最早，保留来源与原文片段。
+ */
+function parseFirstFrame(lines, startWallMs) {
+  let best = null;
+  for (const raw of lines) {
+    const line = String(raw ?? '');
+    const at = lineEpochMs(line);
+    if (at === null || at < startWallMs) continue;
+    for (const { source, re } of FIRST_FRAME_PATTERNS) {
+      if (re.test(line)) {
+        const delayMs = Math.round(at - startWallMs);
+        if (best === null || delayMs < best.delayMs) {
+          best = { delayMs, source, line: line.trim().slice(0, 200) };
+        }
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/** 读取设备侧 hilog 持久缓冲（只读 dump）。 */
+function readHilogDump(opts) {
+  return runHdc(['shell', 'hilog -p'], opts);
 }
 
 /* ── 样本统计（纯函数，可自测） ────────────────────────────────────────── */
@@ -408,6 +465,12 @@ function coldStart(opts) {
     }
   }
 
+  let firstFrame = null;
+  if (opts.firstFrame) {
+    const dump = readHilogDump(opts);
+    firstFrame = parseFirstFrame(dump.split(/\r?\n/), t0);
+  }
+
   const layout = dumpLayout(opts, 'cold-start');
   return {
     phase: 'cold-start',
@@ -417,9 +480,15 @@ function coldStart(opts) {
     readySource,
     readyStrict: opts.strictReady,
     readyNote,
-    firstFrameMeasurement: 'not-measured-directly',
+    firstFrameMeasurement: opts.firstFrame
+      ? (firstFrame === null ? 'marker-not-found' : 'hilog-first-frame')
+      : 'not-measured-directly',
+    firstFrameDelayMs: firstFrame === null ? null : firstFrame.delayMs,
+    firstFrameSource: firstFrame === null ? null : firstFrame.source,
+    firstFrameLine: firstFrame === null ? null : firstFrame.line,
     limitations: [
       '就绪为持久日志标记，不等于首帧上屏；首帧需截图时间戳或帧采样面板复核',
+      'hilog 首帧标记依赖渲染 / 窗口阶段日志落盘；未命中记 marker-not-found，需 screenrecord 帧检测复核',
       '日志被轮转 / 重写时，增量匹配会打 truncated/rotated 标记，判读从宽但需人工复核'
     ],
     baseline: baseline.map((b) => ({ name: b.name, exists: b.exists, size: b.size })),
@@ -629,12 +698,26 @@ function runSelfTest() {
   check('selftest/cpu-short-elapsed: 500ms 内 50 ticks = 100%', cpuPercent(
     { utime: 10, stime: 0, at: 1000 }, { utime: 40, stime: 20, at: 1500 }, 500) === 100);
 
+  // 10. 首帧标记解析：早于起点的残留行忽略；多类命中取最早；未命中返回 null。
+  const t0 = 1_700_000_000_000;
+  const ffLines = [
+    '[epoch:1699999999000] old READY stale',
+    `[epoch:${t0 + 120}] app history ready`,
+    `[epoch:${t0 + 60}] render drawFrame first present`,
+    `[epoch:${t0 + 300}] onWindowStageCreate`
+  ];
+  const ff = parseFirstFrame(ffLines, t0);
+  check('selftest/firstframe-earliest: 取最早首帧标记', ff !== null && ff.delayMs === 60);
+  check('selftest/firstframe-source: 命中渲染层来源', ff !== null && ff.source === 'render-first-frame');
+  const ffNone = parseFirstFrame(['[epoch:1699999999000] older line'], t0);
+  check('selftest/firstframe-none: 起点前无首帧标记返回 null', ffNone === null);
+
   if (failures.length > 0) {
     console.error(`自检失败：${failures.length} 项未通过：`);
     for (const f of failures) console.error(`✗ ${f}`);
     process.exit(3);
   }
-  console.log('自检通过：日志增量匹配、严格模式判定、样本统计、阈值判定、布局挂载计数全部通过。');
+  console.log('自检通过：日志增量匹配、严格模式判定、样本统计、阈值判定、布局挂载计数、首帧标记解析全部通过。');
 }
 
 /* ── 主流程 ────────────────────────────────────────────────────────────── */

@@ -440,7 +440,8 @@ export function buildWebClipboardPasteScript(payload: WebClipboardPayload): stri
  * document-start 全局滚动条：ArkWeb 原生滚动条在合成器层先吃掉 pointerdown，只加宽
  * CSS 视觉并不能让它真正可拖。因此隐藏原生 ::-webkit-scrollbar，给每个确实可滚的
  * 容器铺右侧/底部透明命中层并自绘 thumb；拖动由 pointermove 换算 scrollTop/scrollLeft。
- * 滚动/按住时 thumb 加粗、空闲 650ms 缩回；静态/动态容器由周期轻量扫描和 scroll 事件补齐。
+ * 滚动/按住时 thumb 加粗、空闲 650ms 缩回；静态/动态容器由事件驱动扫描补齐，
+ * 周期节拍静止时只回收断连覆盖层（避免每拍 querySelectorAll('*')），到兜底节拍才全量遍历。
  */
 export const WEB_TOUCH_SCROLLBAR_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_TOUCH_SCROLLBAR__) { return; }
@@ -457,9 +458,16 @@ export const WEB_TOUCH_SCROLLBAR_SHIM_JS: string = `(function () {
   var overlays = [];
   var refreshTimer = 0;
   var sizeObserver = null;
+  /* 布局在两次周期扫描之间发生过变化（滚动 / 悬停 / 缩放 / ResizeObserver 标记）：
+     周期回调解锁全量 DOM 扫描；静止无变化时只做断连覆盖层回收，避免每拍 querySelectorAll('*')。 */
+  var layoutDirty = false;
+  var idleScanTicks = 0;
+  /* 静止兜底：即使没有任何事件，每隔 N 个周期仍做一次全量扫描，补上事件漏报的新滚动容器。 */
+  var FULL_SCAN_EVERY = 5;
   try {
     if (typeof ResizeObserver === 'function') {
       sizeObserver = new ResizeObserver(function (entries) {
+        layoutDirty = true;
         var rootChanged = false;
         for (var i = 0; i < entries.length; i++) {
           var target = entries[i].target;
@@ -758,20 +766,38 @@ export const WEB_TOUCH_SCROLLBAR_SHIM_JS: string = `(function () {
       }
     } catch (eHost) { /* 节点移除/布局切换 */ }
   }
+  function engaged() { return active !== null || hovered !== null || drag !== null || pressed; }
+
+  function pruneOverlays() {
+    for (var i = overlays.length - 1; i >= 0; i--) {
+      var item = overlays[i];
+      if (!item.host.isConnected || !item.node.isConnected) {
+        try { item.node.parentElement.removeChild(item.node); } catch (eRemove) { /* 已移除 */ }
+        if (hovered === item.host) { hovered = null; }
+        overlays.splice(i, 1);
+      }
+    }
+  }
+
   function refreshOverlays() {
     try {
-      for (var i = overlays.length - 1; i >= 0; i--) {
-        var item = overlays[i];
-        if (!item.host.isConnected || !item.node.isConnected) {
-          try { item.node.parentElement.removeChild(item.node); } catch (eRemove) { /* 已移除 */ }
-          if (hovered === item.host) { hovered = null; }
-          overlays.splice(i, 1);
-        }
-      }
+      pruneOverlays();
       if (typeof document.querySelectorAll !== 'function') { return; }
       var all = document.querySelectorAll('*');
       for (var j = 0; j < all.length; j++) { refreshHost(all[j]); }
     } catch (eRefresh) { /* 布局切换/节点移除中：下个节拍重试 */ }
+  }
+
+  /* 周期节拍：静止时只回收断连覆盖层；有交互 / 布局脏标记 / 到兜底全量扫描节拍才遍历 DOM。 */
+  function periodicTick() {
+    pruneOverlays();
+    if (engaged() || layoutDirty || idleScanTicks >= FULL_SCAN_EVERY) {
+      layoutDirty = false;
+      idleScanTicks = 0;
+      refreshOverlays();
+    } else {
+      idleScanTicks++;
+    }
   }
   function scheduleRefresh() {
     if (refreshTimer !== 0) { return; }
@@ -861,6 +887,7 @@ export const WEB_TOUCH_SCROLLBAR_SHIM_JS: string = `(function () {
     var t = e.target;
     var el = t === document ? (document.scrollingElement || document.documentElement) : rootOf(t);
     if (el === null) { return; }
+    layoutDirty = true;
     activate(el);
     scheduleRefresh();
   }
@@ -869,6 +896,7 @@ export const WEB_TOUCH_SCROLLBAR_SHIM_JS: string = `(function () {
   document.addEventListener('pointerup', onPointerUp, true);
   document.addEventListener('pointercancel', onPointerUp, true);
   document.addEventListener('pointerover', function (e) {
+    layoutDirty = true;
     revealScrollUnderPointer(e.target, e);
   }, true);
   document.addEventListener('scroll', onScroll, { capture: true, passive: true });
@@ -889,7 +917,7 @@ export const WEB_TOUCH_SCROLLBAR_SHIM_JS: string = `(function () {
     }
   } catch (eResize) { /* 无窗口事件环境 */ }
   try {
-    if (typeof setInterval === 'function') { setInterval(refreshOverlays, 900); }
+    if (typeof setInterval === 'function') { setInterval(periodicTick, 900); }
   } catch (eInterval) { /* 无定时器环境 */ }
   scheduleRefresh();
   globalThis.__DSHM_TOUCH_SCROLLBAR__ = {
