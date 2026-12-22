@@ -90,32 +90,32 @@ export struct WebUiIcon {
     Stack({ alignContent: Alignment.Center }) {
       Shape() {
         if (this.glyph === WebUiGlyph.MODEL) {
-          Path().commands(DATA_CYLINDER).fillOpacity(0)
-          Path().commands(DATA_BODY).fillOpacity(0)
-          Path().commands(DATA_GEAR).fillOpacity(0)
+          Path().commands(DATA_CYLINDER).fillOpacity(0).stroke(this.color)
+          Path().commands(DATA_BODY).fillOpacity(0).stroke(this.color)
+          Path().commands(DATA_GEAR).fillOpacity(0).stroke(this.color)
         } else if (this.glyph === WebUiGlyph.PLUGIN) {
-          Path().commands(PLUGIN_PETAL_1).fillOpacity(0)
-          Path().commands(PLUGIN_PETAL_2).fillOpacity(0)
-          Path().commands(PLUGIN_PETAL_3).fillOpacity(0)
-          Path().commands(PLUGIN_PETAL_4).fillOpacity(0)
+          Path().commands(PLUGIN_PETAL_1).fillOpacity(0).stroke(this.color)
+          Path().commands(PLUGIN_PETAL_2).fillOpacity(0).stroke(this.color)
+          Path().commands(PLUGIN_PETAL_3).fillOpacity(0).stroke(this.color)
+          Path().commands(PLUGIN_PETAL_4).fillOpacity(0).stroke(this.color)
         } else if (this.glyph === WebUiGlyph.SETTINGS) {
-          Path().commands(SETTINGS_CENTER).fillOpacity(0)
-          Path().commands(SETTINGS_GEAR).fillOpacity(0)
+          Path().commands(SETTINGS_CENTER).fillOpacity(0).stroke(this.color)
+          Path().commands(SETTINGS_GEAR).fillOpacity(0).stroke(this.color)
         } else if (this.glyph === WebUiGlyph.PERMISSION_READ_ONLY) {
-          Path().commands(PERMISSION_READ_ONLY_CHECK).fillOpacity(0)
-          Path().commands(PERMISSION_SHIELD).fillOpacity(0)
+          Path().commands(PERMISSION_READ_ONLY_CHECK).fillOpacity(0).stroke(this.color)
+          Path().commands(PERMISSION_SHIELD).fillOpacity(0).stroke(this.color)
         } else if (this.glyph === WebUiGlyph.PERMISSION_WORKSPACE_WRITE) {
-          Path().commands(PERMISSION_WORKSPACE_SHIELD).fillOpacity(0)
-          Path().commands(PERMISSION_WORKSPACE_LINES).fillOpacity(0)
-          Path().commands(PERMISSION_WORKSPACE_PENCIL).fillOpacity(0)
+          Path().commands(PERMISSION_WORKSPACE_SHIELD).fillOpacity(0).stroke(this.color)
+          Path().commands(PERMISSION_WORKSPACE_LINES).fillOpacity(0).stroke(this.color)
+          Path().commands(PERMISSION_WORKSPACE_PENCIL).fillOpacity(0).stroke(this.color)
         } else if (this.glyph === WebUiGlyph.PERMISSION_FULL_ACCESS) {
-          Path().commands(PERMISSION_SHIELD).fillOpacity(0)
-          Path().commands(PERMISSION_FULL_ACCESS_MARK).fillOpacity(0)
+          Path().commands(PERMISSION_SHIELD).fillOpacity(0).stroke(this.color)
+          Path().commands(PERMISSION_FULL_ACCESS_MARK).fillOpacity(0).stroke(this.color)
         } else if (this.glyph === WebUiGlyph.PERMISSION_AUTO_REVIEW) {
-          Path().commands(PERMISSION_SHIELD).fillOpacity(0)
-          Path().commands(PERMISSION_AUTO_REVIEW_MARK).fillOpacity(0)
+          Path().commands(PERMISSION_SHIELD).fillOpacity(0).stroke(this.color)
+          Path().commands(PERMISSION_AUTO_REVIEW_MARK).fillOpacity(0).stroke(this.color)
         } else {
-          Path().commands(SHIELD_OUTLINE).fillOpacity(0)
+          Path().commands(SHIELD_OUTLINE).fillOpacity(0).stroke(this.color)
         }
       }
       .width('16px')
