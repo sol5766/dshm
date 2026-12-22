@@ -221,3 +221,10 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 隔离 Host 干净 profile 同时启用 `dsh-context@0.95.1` + `@dr-co/dsh-assistants@0.9.15` 时 landing 稳态 CPU **7.7%**（≤8%），证据 `dist/acceptance/20261222-r207/perf-steady-multi/perf-2026-12-22T09-51-03-505Z.json`；滚动峰值/RSS/切会话/保活预算仍未重测。
 - 设备遗留探针导入目录 `plugin-imports/r203-dock-probe` 已 `rm -rf` 清理并复查不存在。报告 `dist/subagents/r207-p3-cleanup-report.md`。
 
+
+
+### R210 补记（P1.1 刷新修复 + S4/S5 工程复测）
+
+- **P1.1 代码修复**：`DesktopWorkspaceData.ets` 在 `EVENT_PLUGIN_MANAGER_CHANGED` 分支新增 `conversation.invalidateCommands()` 与 dock 会话命令目录作废，补齐插件启停/安装后命令目录缓存不刷新的缺口；`devecocli build --product tablet` 退出 0（`dist/acceptance/20261222-r208/build-tablet-r210b.log`），HSP/HAP `install -r` 覆盖安装 QA 成功并启动。另核对 `DesktopMainConversationHost` 的 `pluginEpoch` 已由调用方传 `skinPluginManagerEpoch`，未改该链路。probe3 OFF→ON 同会话恢复仍需按 Host HMR/重启条件真机复核。
+- **P1.1 其他阻塞（最小证据）**：窄窗无系统 CLI 通道（无 `wm`/`windowmanager`、`devecocli ui window` 仅 list，需人工分屏）；方向键/Tab/Enter 失效因 `DesktopCommandPalette.ets` 根 Column/List 未挂 `onKeyEvent`、焦点停在 `rootWebArea`（建议面板根补键盘事件并在 onAppear 请求焦点）；设备本地 probe3 落盘被 shell 权限与 `stageLocalPackage` 限制拒绝；两回退槽缺授权 browse/投屏帧源。
+- **R201 S4/S5 R210**：probe2 三处副本改为循环尝试全部右坞 kind（SHA256 前 16 位 `0B7906FD8E282C0B`），真机日志出现 `triedKinds` 11 项与 `firstSuccessKind`；但 A 捕获成功后切 B2 时 11 种 kind 均返回 false、`openTabInResult:false`，右坞类别表未采纳主栏合成会话，S4 仍阻塞。S5 起本地 mock（`127.0.0.1:39111`，OpenAI+Anthropic 双线路），外部 Host 注入 `DEEPSEEK_BASE_URL`/`DEEPSEEK_API_KEY` 后 `credentials/describe` 显示 `configured:true, source:env`，真机桥提交 `ok:true/reason:"submitted"`，但 Host turn 因 `Cannot find the native Koffi module` 失败（核心仅带 linux/openharmony `.node`，缺 win32/x64），mock 未收到 Host 请求，成功清场仍未正向验证。证据 `dist/acceptance/20261222-r208-s4s5/`，报告 `dist/subagents/r208-s4s5-report.md` §15。

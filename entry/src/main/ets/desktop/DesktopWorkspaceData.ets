@@ -441,6 +441,8 @@ export class DesktopWorkspaceData {
           this.dockConversations?.forEach((binding: DesktopDockConversation): void => binding.conversation.invalidateCommands());
         }
         if (event === EVENT_PLUGIN_MANAGER_CHANGED) {
+          this.conversation.invalidateCommands();
+          this.dockConversations?.forEach((binding: DesktopDockConversation): void => binding.conversation.invalidateCommands());
           this.invalidateSkills();
           this.onPluginManagerChanged();
         }
