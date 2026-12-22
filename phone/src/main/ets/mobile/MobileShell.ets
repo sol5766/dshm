@@ -240,6 +240,8 @@ export struct MobileShell {
   /** 应用外观是否深色（仅作占位，视觉主要用系统语义色） */
   /** 底部系统避让高度（vp）；WebApp 已持有该读数，原生壳沿用同一安全区 */
   @Prop bottomInset: number = 0;
+  /** 软键盘是否打开（由 WebApp 的 avoidAreaChange 同步）；打开时隐藏底部四页签 */
+  @Prop keyboardOpen: boolean = false;
   /** 切换到另一套界面风格（由 WebApp 落盘并切换可见性） */
   onSwitchStyle: (style: string) => void = (_style: string): void => {};
   /** 通知宿主重新断言状态栏外观（明亮/暗黑主题切换后同步系统栏） */
@@ -9626,7 +9628,8 @@ this.ComposerChip('camera', '拍照', false)
             .barOverlap(true)
             .vertical(false)
             .barPosition(BarPosition.End)
-            .barFloatingStyle({
+            .barHeight(this.keyboardOpen ? 0 : 56)
+            .barFloatingStyle(this.keyboardOpen ? undefined : {
               barBottomMargin: 14,
               adaptToHandedness: true,
               systemMaterialEffect: {

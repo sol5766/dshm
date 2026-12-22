@@ -2260,9 +2260,7 @@ const CAMERA_SHIM_JS: string = `
       + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
       + '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>'
       + '<circle cx="12" cy="13" r="4"/></svg>';
-    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
-      + 'display:inline-flex;align-items:center;justify-content:center;'
-      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
+    btn.style.cssText = actionButtonStyle();
     btn.addEventListener('click', function () {
       try {
         var bridges = window.__DSHM_BRIDGES__;
@@ -2280,13 +2278,54 @@ const CAMERA_SHIM_JS: string = `
     });
     return btn;
   }
+
+  function ensureExtraRow(plus) {
+    var card = null;
+    try { card = plus.closest ? plus.closest('[data-composer-card]') : null; } catch (e) { card = null; }
+    if (!card) { return null; }
+    var existing = document.getElementById('dshm-extra-actions');
+    if (existing && card.contains(existing)) { return existing; }
+    if (existing && existing.parentElement) { existing.parentElement.removeChild(existing); }
+    var row = plus.parentElement;
+    while (row && row.parentElement !== card) { row = row.parentElement; }
+    if (!row || row.parentElement !== card) { return null; }
+    var extra = document.createElement('div');
+    extra.id = 'dshm-extra-actions';
+    /* 第二行只放 DSHM 新增动作；官方第一行（+ / 权限 / 模型 / 发送）保持不动。
+       负 margin 抵消卡片 12px gap 与第一行底部 padding，视觉间隙约 6px；左 padding 与第一行对齐。 */
+    extra.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;'
+      + 'width:100%;box-sizing:border-box;padding:0 8px 8px;margin-top:-14px;';
+    row.parentElement.insertBefore(extra, row.nextSibling);
+    return extra;
+  }
+  function actionButtonStyle() {
+    return 'margin:0;padding:6px;border:0;border-radius:8px;'
+      + 'background:var(--dsw-specific-selector,transparent);'
+      + 'display:inline-flex;align-items:center;justify-content:center;'
+      + 'width:30px;height:30px;box-sizing:border-box;cursor:pointer;color:inherit;flex:none;';
+  }
+
   function ensureButtons() {
-    if (document.getElementById('dshm-take-photo')) { return; }
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
-    var host = plus.parentElement;
-    if (host.querySelector('#dshm-take-photo')) { return; }
-    host.insertBefore(makeButton(), plus.nextSibling);
+    var extra = ensureExtraRow(plus);
+    if (extra === null) {
+      if (!document.getElementById('dshm-take-photo')) {
+        plus.parentElement.insertBefore(makeButton(), plus.nextSibling);
+      }
+      return;
+    }
+    var btn = document.getElementById('dshm-take-photo');
+    if (!btn) {
+      btn = makeButton();
+      var docBtn = extra.querySelector('#dshm-scan-doc');
+      if (docBtn) { extra.insertBefore(btn, docBtn); } else { extra.appendChild(btn); }
+      return;
+    }
+    if (btn.parentElement !== extra) {
+      var anchor = extra.querySelector('#dshm-scan-doc');
+      if (anchor) { extra.insertBefore(btn, anchor); } else { extra.appendChild(btn); }
+    }
   }
   function start() {
     ensureButtons();
@@ -4296,10 +4335,7 @@ const SCAN_SHIM_JS: string = `
     btn.title = title;
     btn.setAttribute('aria-label', title);
     btn.innerHTML = iconSvg(mode);
-    /* 无边框、无背景，由 16px 图标本身决定视觉尺寸，与输入区其他工具图标统一 */
-    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
-      + 'display:inline-flex;align-items:center;justify-content:center;'
-      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
+    btn.style.cssText = actionButtonStyle();
     btn.addEventListener('click', function () {
       try {
         var bridges = window.__DSHM_BRIDGES__;
@@ -4317,18 +4353,63 @@ const SCAN_SHIM_JS: string = `
     });
     return btn;
   }
+
+  function ensureExtraRow(plus) {
+    var card = null;
+    try { card = plus.closest ? plus.closest('[data-composer-card]') : null; } catch (e) { card = null; }
+    if (!card) { return null; }
+    var existing = document.getElementById('dshm-extra-actions');
+    if (existing && card.contains(existing)) { return existing; }
+    if (existing && existing.parentElement) { existing.parentElement.removeChild(existing); }
+    var row = plus.parentElement;
+    while (row && row.parentElement !== card) { row = row.parentElement; }
+    if (!row || row.parentElement !== card) { return null; }
+    var extra = document.createElement('div');
+    extra.id = 'dshm-extra-actions';
+    /* 第二行只放 DSHM 新增动作；官方第一行（+ / 权限 / 模型 / 发送）保持不动。
+       负 margin 抵消卡片 12px gap 与第一行底部 padding，视觉间隙约 6px；左 padding 与第一行对齐。 */
+    extra.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;'
+      + 'width:100%;box-sizing:border-box;padding:0 8px 8px;margin-top:-14px;';
+    row.parentElement.insertBefore(extra, row.nextSibling);
+    return extra;
+  }
+  function actionButtonStyle() {
+    return 'margin:0;padding:6px;border:0;border-radius:8px;'
+      + 'background:var(--dsw-specific-selector,transparent);'
+      + 'display:inline-flex;align-items:center;justify-content:center;'
+      + 'width:30px;height:30px;box-sizing:border-box;cursor:pointer;color:inherit;flex:none;';
+  }
+
   /*
    * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
    * 用 MutationObserver 监听 DOM 变化，按钮不在就重新插入；再配一个低频定时轮询兜底。
+   * 新增动作统一追加到 #dshm-extra-actions 第二行，不再挤占官方第一行（避免模型选择被挤到下一行）。
    */
   function ensureButtons() {
-    if (document.getElementById('dshm-scan-doc')) { return; }
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
-    var host = plus.parentElement;
-    if (host.querySelector('#dshm-scan-doc')) { return; }
-    host.insertBefore(makeButton('dshm-scan-doc', '扫描文档', 0), plus.nextSibling);
-    host.insertBefore(makeButton('dshm-scan-sheet', '提取表格', 1), plus.nextSibling);
+    var extra = ensureExtraRow(plus);
+    if (extra === null) {
+      /* 官方 DOM 结构变化时的回退：保持旧行为，至少保留入口。 */
+      var host = plus.parentElement;
+      if (!document.getElementById('dshm-scan-doc')) {
+        host.insertBefore(makeButton('dshm-scan-doc', '扫描文档', 0), plus.nextSibling);
+      }
+      if (!document.getElementById('dshm-scan-sheet')) {
+        host.insertBefore(makeButton('dshm-scan-sheet', '提取表格', 1), plus.nextSibling);
+      }
+      return;
+    }
+    var docBtn = document.getElementById('dshm-scan-doc');
+    var sheetBtn = document.getElementById('dshm-scan-sheet');
+    if (docBtn && docBtn.parentElement !== extra) { extra.appendChild(docBtn); }
+    if (sheetBtn && sheetBtn.parentElement !== extra) { extra.appendChild(sheetBtn); }
+    if (!document.getElementById('dshm-scan-doc')) {
+      extra.appendChild(makeButton('dshm-scan-doc', '扫描文档', 0));
+    }
+    if (!document.getElementById('dshm-scan-sheet')) {
+      extra.appendChild(makeButton('dshm-scan-sheet', '提取表格', 1));
+    }
   }
   function start() {
     ensureButtons();
@@ -4723,6 +4804,8 @@ struct WebApp {
   private lastWebAreaHeight: number = -1;
   /** 软键盘是否占用底部区域；键盘期间禁止补发 resize，避免 xterm 反复重排 */
   private keyboardVisible: boolean = false;
+  /** 同步给鸿蒙原生壳：键盘弹出时隐藏底部四页签，避免被键盘顶起占位 */
+  @State private shellKeyboardOpen: boolean = false;
   /** 主窗几何变化：与 EntryAbility 的几何记忆监听并存，只负责页面视口回正 */
   private onWindowGeometryChanged: () => void = (): void => {
     this.applyWindowWidth(this.decorWin);
@@ -7341,6 +7424,7 @@ struct WebApp {
         return;
       }
       this.keyboardVisible = visible;
+      this.shellKeyboardOpen = visible;
       this.applyWebKeyboardState(visible);
       if (visible && this.viewportReconcileTimer >= 0) {
         clearTimeout(this.viewportReconcileTimer);
@@ -9311,6 +9395,7 @@ struct WebApp {
           launchUrl: this.launchUrl,
           hostBootError: this.hostBootError,
           bottomInset: this.bottomInsetVp,
+          keyboardOpen: this.shellKeyboardOpen,
           onSwitchStyle: (style: string): void => { this.applyUiStyle(style); },
           onNeedLightChrome: (): void => { this.applyNativeLightChrome(); },
           onOpenCloudSync: (): void => {
