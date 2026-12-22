@@ -62,7 +62,7 @@ import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
 import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
-import { copyText, hapticTap, dialogMaterial, immersiveMaterialSupported, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import { copyText, hapticTap, dialogMaterial, adaptiveMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
 import {
   buildWebClipboardPasteScript,
   readWebClipboardPayload,
@@ -5468,7 +5468,7 @@ struct WebApp {
   /**
    * 界面风格面板的 sheet 参数：与关于面板同源——手机（窗口 <600vp）是铺满宽度的
    * 底部半模态（不传 width，由 detents 定高），大屏才保留 360 宽的居中弹窗。
-   * 沉浸光感材质复用 aboutSheetMaterial()（THICK、不赋色），系统拖拽条关掉，
+   * 沉浸光感材质复用 aboutSheetMaterial()（系统自适应、不赋色），系统拖拽条关掉，
    * 底部形态由面板自画指示条，文字深浅跟 systemAppearance（材质同侧）走。
    */
   private styleSheetOptions(): SheetOptions {
@@ -8755,8 +8755,9 @@ struct WebApp {
    *   自画（dragHandle，随应用外观取色）。
    * - 居中样式：保留 360×448 的紧凑弹窗（此形态下 MEDIUM / LARGE 档位无效，height 生效）。
    *
-   * 材质：沉浸光感（THICK，不赋色）——保留完整材质滤镜/折射/高光；`materialColor` 哪怕留一成
-   * 透明度也会把光感盖成接近纯白（2026-12-21 真机：90% 白赋色下用户反馈"没感觉有沉浸光感"）。
+   * 材质：沉浸光感（系统自适应档位、不赋色）——不写死档位，让系统按沉浸光感配置决定强度，
+   * 保留完整材质滤镜/折射/高光；`materialColor` 哪怕留一成透明度也会把光感盖成接近纯白
+   * （2026-12-21 真机：90% 白赋色下用户反馈"没感觉有沉浸光感"）。
    * 材质层自身深浅跟**当前显示外观**走，所以面板文字也按 `systemAppearance()` 取深浅（与材质同一侧），
    * 不再用赋色去硬掰应用外观；材质不可用（API<26 等）时 AboutPanel 退回实底兜底。
    */
@@ -8779,13 +8780,13 @@ struct WebApp {
   private aboutMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
 
   /**
-   * 关于 sheet 的沉浸光感材质（THICK、不赋色，构造一次复用）：返回 undefined = 挂不上
-   * （API<26 / 设备不支持），此时 AboutPanel 改用自带实底兜底（solidSurface）。
+   * 关于/界面风格 sheet 的沉浸光感材质（系统自适应档位、不赋色，构造一次复用）：
+   * 返回 undefined = 挂不上（API<26 / 设备不支持），此时 AboutPanel 改用自带实底兜底（solidSurface）。
    */
   private aboutSheetMaterial(): uiMaterial.ImmersiveMaterial | undefined {
     if (!this.aboutMaterialBuilt) {
       this.aboutMaterialBuilt = true;
-      this.aboutMaterial = immersiveMaterialSupported() ? dialogMaterial() : undefined;
+      this.aboutMaterial = adaptiveMaterial(false);
     }
     return this.aboutMaterial;
   }

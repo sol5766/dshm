@@ -9,7 +9,7 @@
  * 首期覆盖：首页、会话列表、会话详情/输入区、待处理与运行中任务、我的（风格/主机/连接）。
  */
 
-import { bundleManager, common, ConfigurationConstant } from '@kit.AbilityKit';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import fs from '@ohos.file.fs';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { LengthMetrics, SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI';
@@ -102,7 +102,11 @@ import {
   ReadAloud,
   shareText,
   PickOutcome,
+  adaptiveMaterial,
+  dialogMaterial,
   immersiveMaterialSupported,
+  isOpenableUrl,
+  openExternalUrl,
   tintedMaterial,
   UiStyle
 } from 'platform';
@@ -111,6 +115,7 @@ import { MobileHostClient } from './MobileHostClient';
 import type { MobileHostInfo } from './MobileHostClient';
 import { permissionWebGlyph, WebUiGlyph, WebUiIcon } from './WebUiIcon';
 import { MarkdownView } from './MarkdownView';
+import { AboutPanel } from '../view/AboutPanel';
 
 const TAB_HOME: string = 'home';
 const TAB_SESSIONS: string = 'sessions';
@@ -373,7 +378,6 @@ export struct MobileShell {
   @State private openedGroupArchived: boolean = false;
   @State private archivedGroups: SessionGroup[] = [];
 
-  @State private appVersion: string = '';
   /** 正在朗读的助手卡 entry id（空 = 未朗读） */
   @State private readingEntryId: string = '';
 
@@ -452,6 +456,11 @@ export struct MobileShell {
   private readTimer: number = -1;
   private taskPollTimer: number = -1;
   @State private featureSheetVisible: boolean = false;
+  /** 关于 DSHM 独立浮层（与 Web 壳同一份 AboutPanel，从设置中心最后一项进入）。 */
+  @State private aboutOpen: boolean = false;
+  private aboutReturnSettings: boolean = false;
+  private sheetMaterialBuilt: boolean = false;
+  private sheetMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
 
   aboutToAppear(): void {
     NATIVE_DARK = this.nativeDark;
@@ -464,13 +473,6 @@ export struct MobileShell {
     this.prefs.attach(getContext(this) as common.UIAbilityContext).then(async () => {
       // 预加载界面风格/主机偏好（EntryAbility 已发布初始值；这里只确保本地偏好库已打开）
     }).catch((_err: Object) => {});
-    try {
-      const info: bundleManager.BundleInfo =
-        bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-      this.appVersion = info.versionName;
-    } catch (e) {
-      this.appVersion = '';
-    }
     if (this.launchUrl.length > 0) {
       this.onLaunchUrlChanged();
     }
@@ -2213,6 +2215,114 @@ export struct MobileShell {
     this.modelPickEffort = '';
   }
 
+  /** 浮层/半模态材质：交给系统沉浸光感配置决定强度（不写死档位、不赋色）。 */
+  private sheetSystemMaterial(): uiMaterial.ImmersiveMaterial | undefined {
+    if (!this.sheetMaterialBuilt) {
+      this.sheetMaterialBuilt = true;
+      this.sheetMaterial = adaptiveMaterial(false);
+    }
+    return this.sheetMaterial;
+  }
+
+  /** 关于浮层：与 Web 壳同源的底部半模态，中/大两档停靠，材质交给系统决定强度。 */
+  private aboutSheetOptions(): SheetOptions {
+    return {
+      preferType: SheetType.BOTTOM,
+      height: 448,
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      dragBar: false,
+      showClose: false,
+      systemMaterial: this.sheetSystemMaterial(),
+      onDisappear: (): void => { this.onAboutDisappear(); }
+    };
+  }
+
+  private themeModeText(): string {
+    if (this.themeModeSetting === 'light') {
+      return '浅色';
+    }
+    if (this.themeModeSetting === 'dark') {
+      return '深色';
+    }
+    return '跟随系统';
+  }
+
+  /** 当前运行的 dsh 核心版本：core 目录名（与 Web 壳关于页同口径）。 */
+  private dshCoreVersion(): string {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const names: string[] = fs.listFileSync(`${ctx.filesDir}/dsh/cores`);
+      const versions: string[] = [];
+      for (let i = 0; i < names.length; i++) {
+        const n: string = names[i];
+        if (!n.endsWith('.staging') && !n.startsWith('.')) {
+          versions.push(n);
+        }
+      }
+      if (versions.length === 0) {
+        return '（核心树为空）';
+      }
+      versions.sort();
+      return versions[versions.length - 1];
+    } catch (e) {
+      return '（未知）';
+    }
+  }
+
+  /** 设置中心最后一项 → 专门的关于浮层；关闭后回到设置中心首页。 */
+  private openAboutFromSettings(): void {
+    this.aboutReturnSettings = true;
+    this.closeSheet();
+    setTimeout((): void => {
+      this.aboutOpen = true;
+    }, 280);
+  }
+
+  private closeAbout(): void {
+    this.aboutOpen = false;
+  }
+
+  private onAboutDisappear(): void {
+    this.aboutOpen = false;
+    if (this.aboutReturnSettings) {
+      this.aboutReturnSettings = false;
+      setTimeout((): void => {
+        if (this.active) {
+          this.showSheet('settings');
+        }
+      }, 280);
+    }
+  }
+
+  private openAboutLink(url: string): void {
+    const target: string = url.trim();
+    if (!isOpenableUrl(target)) {
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: '打开外部浏览器？',
+      message: target,
+      autoCancel: true,
+      systemMaterial: dialogMaterial(),
+      primaryButton: {
+        value: '取消',
+        action: (): void => {
+        }
+      },
+      secondaryButton: {
+        value: '打开',
+        action: (): void => {
+          openExternalUrl(target).then((ok: boolean): void => {
+            if (!ok) {
+              this.notice = '无法打开外部浏览器，请确认已安装浏览器';
+            }
+          }).catch((_err: Object): void => {
+          });
+        }
+      }
+    });
+  }
+
   private sheetHasHeader(): boolean {
     // 所有原生浮层统一使用顶部标题 + 副标题 + 关闭按钮，避免不同面板头部样式不一致。
     return this.sheet.length > 0;
@@ -2314,6 +2424,9 @@ export struct MobileShell {
   }
 
   private settingsPageTitle(): string {
+    if (this.settingsTab === 'appearance') {
+      return '外观与个性化';
+    }
     if (this.settingsTab === 'general') {
       return '通用设置';
     }
@@ -2342,6 +2455,9 @@ export struct MobileShell {
   }
 
   private settingsPageSubtitle(): string {
+    if (this.settingsTab === 'appearance') {
+      return '主题与界面风格';
+    }
     if (this.settingsTab === 'general') {
       return 'Host 提供的通用设置分组';
     }
@@ -5681,7 +5797,7 @@ this.ComposerChip('camera', '拍照', false)
                 .backgroundColor(Light.ACCENT_SOFT)
             }
             .alignItems(VerticalAlign.Center)
-            Text(this.appVersion.length > 0 ? `版本 ${this.appVersion} · ${this.activeHostLabel()}` : this.activeHostLabel())
+            Text(`当前主机：${this.activeHostLabel()}`)
               .fontSize(13)
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
@@ -5729,37 +5845,12 @@ this.ComposerChip('camera', '拍照', false)
 
         this.SectionTitle('更多', '')
         Column() {
-          this.MeFeatureRow('settings', '设置中心', '通用、权限、凭据、技能、预设、用量与诊断', 'settings')
+          this.MeFeatureRow('settings', '设置中心', '外观、通用、权限、凭据、技能、预设、用量与诊断', 'settings')
         }
         .width('100%')
         .borderRadius(20)
         .backgroundColor(Light.SURFACE)
         .border({ width: 1, color: Light.BORDER })
-
-        this.SectionTitle('主题', '')
-        Row({ space: 4 }) {
-          this.ThemeChoice('system', '跟随系统')
-          this.ThemeChoice('light', '浅色')
-          this.ThemeChoice('dark', '深色')
-        }
-        .width('100%')
-        .padding(4)
-        .borderRadius(18)
-        .backgroundColor(Light.TRACK_BG)
-
-        this.SectionTitle('界面风格', '')
-        Row({ space: 12 }) {
-          this.StyleCard(UiStyle.HARMONY, '鸿蒙原生', '更轻快，适合手机日常使用')
-          this.StyleCard(UiStyle.DSH, '官方 DSH', '保留完整官方 Web 界面')
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
-        Text('切换风格不会重启 Host，也不会丢失当前会话；每台设备独立保存。')
-          .fontSize(12)
-          .lineHeight(17)
-          .fontColor(Light.TEXT_TERTIARY)
-          .width('100%')
-          .padding({ left: 4, right: 4 })
 
         Row({ space: 8 }) {
           Text('主机')
@@ -6496,7 +6587,16 @@ this.ComposerChip('camera', '拍照', false)
   SettingsHubRow(iconKind: string, title: string, subtitle: string, page: string) {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
-        if (iconKind === 'model') {
+        if (iconKind === 'appearance') {
+          SymbolGlyph($r('sys.symbol.picture'))
+            .fontSize(18)
+            .fontColor([Light.ACCENT])
+        } else if (iconKind === 'about') {
+          Image($r('app.media.logo_dark'))
+            .width(20)
+            .height(20)
+            .objectFit(ImageFit.Contain)
+        } else if (iconKind === 'model') {
           WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
         } else if (iconKind === 'plugin') {
           WebUiIcon({ glyph: WebUiGlyph.PLUGIN, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
@@ -6554,7 +6654,13 @@ this.ComposerChip('camera', '拍照', false)
     .padding({ left: 14, right: 14 })
     .alignItems(VerticalAlign.Center)
     .accessibilityText(`${title}，${subtitle}`)
-    .onClick(() => { this.settingsTab = page; })
+    .onClick(() => {
+      if (page === 'about') {
+        this.openAboutFromSettings();
+      } else {
+        this.settingsTab = page;
+      }
+    })
   }
 
   @Builder
@@ -7870,6 +7976,15 @@ this.ComposerChip('camera', '拍照', false)
   SettingsHubContent() {
     Scroll() {
       Column({ space: 12 }) {
+        this.SectionTitle('外观与个性化', '')
+        Column() {
+          this.SettingsHubRow('appearance', '主题与界面风格', `${this.themeModeText()} · 鸿蒙原生`, 'appearance')
+        }
+        .width('100%')
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
         this.SectionTitle('模型与对话', '')
         Column() {
           this.SettingsHubRow('models', '模型设置', `默认 ${this.modelLabel()}`, 'models')
@@ -7909,6 +8024,15 @@ this.ComposerChip('camera', '拍照', false)
         .backgroundColor(Light.SURFACE)
         .border({ width: 1, color: Light.BORDER })
 
+        this.SectionTitle('关于', '')
+        Column() {
+          this.SettingsHubRow('about', '关于 DSHM', '版本、核心版本与开源组件声明', 'about')
+        }
+        .width('100%')
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
         Text('设置变更会直接同步到当前 Host；返回后继续操作当前会话。')
           .fontSize(11)
           .lineHeight(16)
@@ -7927,9 +8051,70 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  SettingsAppearanceContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        this.SectionTitle('主题', '')
+        Column({ space: 10 }) {
+          Row({ space: 4 }) {
+            this.ThemeChoice('system', '跟随系统')
+            this.ThemeChoice('light', '浅色')
+            this.ThemeChoice('dark', '深色')
+          }
+          .width('100%')
+          .padding(4)
+          .borderRadius(18)
+          .backgroundColor(Light.TRACK_BG)
+          Text('选择「跟随系统」时，会随设备深浅色自动切换。')
+            .fontSize(12)
+            .lineHeight(17)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+            .padding({ left: 4, right: 4 })
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+
+        this.SectionTitle('界面风格', '')
+        Column({ space: 10 }) {
+          Row({ space: 12 }) {
+            this.StyleCard(UiStyle.HARMONY, '鸿蒙原生', '更轻快，适合手机日常使用')
+            this.StyleCard(UiStyle.DSH, '官方 DSH', '保留完整官方 Web 界面')
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+          Text('切换风格不会重启 Host，也不会丢失当前会话；每台设备独立保存。')
+            .fontSize(12)
+            .lineHeight(17)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+            .padding({ left: 4, right: 4 })
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(20)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 1, color: Light.BORDER })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
   SettingsSheetContent() {
     if (this.settingsTab.length === 0) {
       this.SettingsHubContent()
+    } else if (this.settingsTab === 'appearance') {
+      this.SettingsAppearanceContent()
     } else if (this.settingsTab === 'general') {
       this.SettingsGeneralContent()
     } else if (this.settingsTab === 'permissions') {
@@ -9020,6 +9205,20 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  ProjectAboutSheet() {
+    WithTheme({ colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      AboutPanel({
+        coreVersion: this.dshCoreVersion(),
+        themeDark: this.nativeDark,
+        dragHandle: true,
+        solidSurface: this.sheetSystemMaterial() === undefined,
+        onLink: (url: string): void => this.openAboutLink(url),
+        onClose: (): void => { this.closeAbout(); }
+      })
+    }
+  }
+
+  @Builder
   FeatureSheetLayer() {
     Column({ space: 8 }) {
       Row()
@@ -9404,7 +9603,8 @@ this.ComposerChip('camera', '拍照', false)
       /*
        * 弹层/半模态走系统接口（不铺内容区材质）：
        * API 26 + 应用级 UIMaterial.state=enable 时，bindSheet 自动获得材质、形变与流光；
-       * systemMaterial 传入 THICK 档，低版本返回 undefined 时回退系统默认背景。
+       * systemMaterial 使用系统自适应沉浸材质（不写死档位、不赋色），材质强度由系统
+       * 沉浸光感配置决定；低版本返回 undefined 时回退系统默认背景。
        */
       Column()
         .width(1)
@@ -9416,8 +9616,7 @@ this.ComposerChip('camera', '拍照', false)
           height: 540,
           dragBar: false,
           showClose: false,
-          // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
-          systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
+          systemMaterial: this.sheetSystemMaterial(),
           onDisappear: () => { this.hostPickerOpen = false; }
         })
 
@@ -9431,10 +9630,16 @@ this.ComposerChip('camera', '拍照', false)
           height: 620,
           dragBar: false,
           showClose: false,
-          // 明亮版统一浅色玻璃：不随系统深色模式变成深灰材质
-          systemMaterial: tintedMaterial('thick', false, this.nativeDark ? '#D9000000' : '#E6FFFFFF', true),
+          systemMaterial: this.sheetSystemMaterial(),
           onDisappear: () => { this.closeSheet(); }
         })
+
+      Column()
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), this.aboutSheetOptions())
     }
     .width('100%')
     .height('100%')
