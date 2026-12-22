@@ -3285,13 +3285,15 @@ export class SessionHub {
       return;
     }
     if (type === 'assistant-stream') {
-      // 进行中的助手输出：当前只用于把「运行中」点亮，逐块文本渲染待事件契约确认后接入
+      // 进行中的助手输出：当前只用于把「运行中」点亮，逐块文本渲染待事件契约确认后接入。
+      // 只在运行态真的翻转时 notify：逐块帧不携带已渲染的正文，每帧通知会让所有监听方
+      // 反复重建快照与列表（原生壳实测每帧都会重扫会话）。
       if (!this.running) {
         this.captureRunStart('');
+        this.running = true;
+        this.startRunWatch();
+        this.notify();
       }
-      this.running = true;
-      this.startRunWatch();
-      this.notify();
       return;
     }
     this.noteUnknown(`follow:${type}`);

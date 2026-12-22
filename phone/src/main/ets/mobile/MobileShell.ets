@@ -139,6 +139,8 @@ interface ConversationEntry {
   tools: TrajectoryItem[];
   errors: string;
   item: TrajectoryItem;
+  /** ForEach 键（含内容摘要；构建条目时算一次，避免每次渲染重复哈希全文） */
+  key: string;
 }
 
 let NATIVE_DARK: boolean = false;
@@ -377,10 +379,35 @@ export struct MobileShell {
       this.snapshotDirty = true;
       return;
     }
-    this.applySnapshot(snapshot);
+    // 合并短时间内的多次快照通知（事件流/流式帧），按约一帧的节奏批量刷新 UI。
+    this.pendingSnapshot = snapshot;
+    if (this.snapshotFlushTimer >= 0) {
+      return;
+    }
+    this.snapshotFlushTimer = setTimeout((): void => {
+      this.snapshotFlushTimer = -1;
+      const next: HubSnapshot | undefined = this.pendingSnapshot;
+      this.pendingSnapshot = undefined;
+      if (next === undefined) {
+        return;
+      }
+      if (!this.active || !this.appForegroundActive) {
+        this.snapshotDirty = true;
+        return;
+      }
+      this.applySnapshot(next);
+    }, 80);
   };
+  private pendingSnapshot: HubSnapshot | undefined = undefined;
+  private snapshotFlushTimer: number = -1;
   /** 隐藏/后台期间跳过的快照更新标记：重新激活时一次性补齐。 */
   private snapshotDirty: boolean = false;
+  /** 对话条目/待处理项派生缓存：每次快照刷新只计算一次。 */
+  private cachedEntries: ConversationEntry[] = [];
+  private entriesReady: boolean = false;
+  private cachedPending: PendingItem[] = [];
+  private pendingReady: boolean = false;
+  private detailScrollTimer: number = -1;
   private connectedKey: string = '';
   private cachedLocalWorkspace: string = '';
   private cachedLocalWorkspaceRead: boolean = false;
@@ -539,6 +566,15 @@ export struct MobileShell {
 
   aboutToDisappear(): void {
     this.hub.unsubscribe(this.listener);
+    if (this.snapshotFlushTimer >= 0) {
+      clearTimeout(this.snapshotFlushTimer);
+      this.snapshotFlushTimer = -1;
+    }
+    this.pendingSnapshot = undefined;
+    if (this.detailScrollTimer >= 0) {
+      clearTimeout(this.detailScrollTimer);
+      this.detailScrollTimer = -1;
+    }
     if (this.taskPollTimer >= 0) {
       clearInterval(this.taskPollTimer);
       this.taskPollTimer = -1;
@@ -1138,8 +1174,7 @@ export struct MobileShell {
     }
     if (this.active) {
       // 隐藏/后台期间 listener 只置脏标记；重新显示时一次性补齐最新快照。
-      this.snapshotDirty = false;
-      this.applySnapshot(this.hub.snapshot());
+      this.flushSnapshotNow();
       if (this.launchUrl.length > 0) {
         this.hostClient.configure(this.launchUrl);
         this.loadHosts();
@@ -1151,9 +1186,28 @@ export struct MobileShell {
 
   /** 回到前台：补上后台期间跳过的快照更新（不重新订阅/不重建连接）。 */
   private onForegroundActiveChanged(): void {
-    if (!this.appForegroundActive || !this.active) {
+    if (!this.appForegroundActive) {
+      if (this.snapshotFlushTimer >= 0) {
+        clearTimeout(this.snapshotFlushTimer);
+        this.snapshotFlushTimer = -1;
+      }
+      this.pendingSnapshot = undefined;
+      this.snapshotDirty = true;
       return;
     }
+    if (!this.active) {
+      return;
+    }
+    this.flushSnapshotNow();
+  }
+
+  /** 立即消费最新 Hub 快照（取消尚未触发的节流定时器）。 */
+  private flushSnapshotNow(): void {
+    if (this.snapshotFlushTimer >= 0) {
+      clearTimeout(this.snapshotFlushTimer);
+      this.snapshotFlushTimer = -1;
+    }
+    this.pendingSnapshot = undefined;
     this.snapshotDirty = false;
     this.applySnapshot(this.hub.snapshot());
   }
@@ -1194,6 +1248,8 @@ export struct MobileShell {
 
   private applySnapshot(snapshot: HubSnapshot): void {
     const selectionChanged: boolean = snapshot.selectedSessionId !== this.lastSelectedSession;
+    this.entriesReady = false;
+    this.pendingReady = false;
     this.snap = snapshot;
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
     if (selectionChanged) {
@@ -1213,7 +1269,12 @@ export struct MobileShell {
 
   /** 打开会话与收到新消息时滚动到最新一条（历史记录从旧到新，打开即见当前进度）。 */
   private scrollConversationToBottom(): void {
-    setTimeout((): void => {
+    if (this.detailScrollTimer >= 0) {
+      clearTimeout(this.detailScrollTimer);
+      this.detailScrollTimer = -1;
+    }
+    this.detailScrollTimer = setTimeout((): void => {
+      this.detailScrollTimer = -1;
       if (!this.detailOpen) {
         return;
       }
@@ -2672,7 +2733,8 @@ export struct MobileShell {
       streaming: false,
       tools: [],
       errors: '',
-      item: item
+      item: item,
+      key: ''
     };
   }
 
@@ -2692,6 +2754,10 @@ export struct MobileShell {
    * 把可变的正文/思考/错误/流式状态与工具状态一起纳入哈希，内容推进时键随之变化。
    */
   private conversationEntryKey(entry: ConversationEntry): string {
+    return entry.key.length > 0 ? entry.key : this.conversationEntryHash(entry);
+  }
+
+  private conversationEntryHash(entry: ConversationEntry): string {
     let raw: string = entry.role + '|' + entry.body + '|' + entry.reasoning + '|' + entry.errors
       + '|' + (entry.streaming ? '1' : '0');
     for (let i = 0; i < entry.tools.length; i++) {
@@ -2720,6 +2786,9 @@ export struct MobileShell {
    * 空内容助手事件（只有 tool-call 块）不单独成卡；对应工具卡直接并入同一轮。
    */
   private conversationEntries(): ConversationEntry[] {
+    if (this.entriesReady) {
+      return this.cachedEntries;
+    }
     const out: ConversationEntry[] = [];
     let current: ConversationEntry | undefined = undefined;
     for (let i = 0; i < this.snap.trajectory.length; i++) {
@@ -2788,6 +2857,11 @@ export struct MobileShell {
     if (current !== undefined && this.conversationEntryHasContent(current)) {
       out.push(current);
     }
+    for (let i = 0; i < out.length; i++) {
+      out[i].key = this.conversationEntryHash(out[i]);
+    }
+    this.cachedEntries = out;
+    this.entriesReady = true;
     return out;
   }
 
@@ -4100,6 +4174,9 @@ export struct MobileShell {
   }
 
   private pendingForSelected(): PendingItem[] {
+    if (this.pendingReady) {
+      return this.cachedPending;
+    }
     const out: PendingItem[] = [];
     const sid: string = this.snap.selectedSessionId;
     for (let i = 0; i < this.snap.pending.length; i++) {
@@ -4108,6 +4185,8 @@ export struct MobileShell {
         out.push(item);
       }
     }
+    this.cachedPending = out;
+    this.pendingReady = true;
     return out;
   }
 
