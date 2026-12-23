@@ -608,6 +608,7 @@ export struct MobileShell {
   @State private newModelEffort: string = '';
   @State private creatingSession: boolean = false;
   @State private sessionQuery: string = '';
+  @State private sessionSearchOpen: boolean = false;
   @State private showArchived: boolean = false;
   @State private openedGroupCwd: string = '';
   @State private openedGroupArchived: boolean = false;
@@ -6474,23 +6475,131 @@ export struct MobileShell {
    * 放在 TabContent 内容区里的 systemMaterial 不会渲染材质。
    */
   @Builder
-  SessionsSearchHeader() {
-    Row({ space: 10 }) {
-      Search({ value: this.sessionQuery, placeholder: '搜索会话标题或工作区' })
+  SessionsHeaderRow() {
+    Row({ space: 8 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Row({ space: 4 }) {
+          Text(`会话 ${this.activeSessionCount()}`)
+            .fontSize(13)
+            .fontWeight(this.showArchived ? FontWeight.Regular : FontWeight.Medium)
+            .fontColor(this.showArchived ? Light.TEXT_SECONDARY : Light.TEXT)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 40 })
+            .borderRadius(12)
+            .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
+            .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .onClick(() => { this.showArchived = false; })
+          Text(`归档 ${this.snap.archivedSessionIds.length}`)
+            .fontSize(13)
+            .fontWeight(this.showArchived ? FontWeight.Medium : FontWeight.Regular)
+            .fontColor(this.showArchived ? Light.TEXT : Light.TEXT_SECONDARY)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 40 })
+            .borderRadius(12)
+            .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
+            .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .onClick(() => { this.showArchived = true; })
+        }
+        .width('100%')
+        .height(42)
+        .padding(4)
+        .borderRadius(16)
+        .backgroundColor(Light.TRACK_BG)
+        .systemMaterial(tintedMaterial('thin', true,
+          this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+        .scale({ x: this.sessionSearchOpen ? 0.93 : 1, y: this.sessionSearchOpen ? 0.93 : 1 })
+        .translate({ x: this.sessionSearchOpen ? -16 : 0 })
+        .opacity(this.sessionSearchOpen ? 0 : 1)
+        .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
+        .hitTestBehavior(this.sessionSearchOpen ? HitTestMode.None : HitTestMode.Default)
+
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(15)
+            .fontColor([Light.TEXT_TERTIARY])
+          TextInput({ text: this.sessionQuery, placeholder: '搜索会话标题或工作区' })
+            .id('sessionSearchInput')
+            .fontSize(13)
+            .fontColor(Light.TEXT)
+            .placeholderColor(Light.TEXT_TERTIARY)
+            .backgroundColor(Color.Transparent)
+            .borderRadius(0)
+            .padding({ left: 0, right: 0, top: 0, bottom: 0 })
+            .height(40)
+            .layoutWeight(1)
+            .enterKeyType(EnterKeyType.Search)
+            .caretColor(Light.ACCENT)
+            .onChange((value: string) => {
+              this.sessionQuery = value;
+              this.onSessionQueryChanged();
+            })
+          if (this.sessionQuery.length > 0) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.xmark'))
+                .fontSize(12)
+                .fontColor([Light.TEXT_SECONDARY])
+            }
+            .width(24)
+            .height(24)
+            .borderRadius(12)
+            .backgroundColor(Light.SURFACE_ALT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+            .onClick(() => {
+              this.sessionQuery = '';
+              this.onSessionQueryChanged();
+            })
+          }
+        }
         .width('100%')
         .height(44)
+        .padding({ left: 12, right: 8 })
+        .borderRadius(22)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
-        .borderRadius(22)
-        .placeholderColor(Light.TEXT_TERTIARY)
-        .fontColor(Light.TEXT)
-        .layoutWeight(1)
         .systemMaterial(tintedMaterial('thick', true,
           this.nativeDark ? '#80000000' : '#99FFFFFF', true))
-        .onChange((value: string) => {
-          this.sessionQuery = value;
-          this.onSessionQueryChanged();
-        })
+        .opacity(this.sessionSearchOpen ? 1 : 0)
+        .scale({ x: this.sessionSearchOpen ? 1 : 0.88, y: 1 })
+        .translate({ x: this.sessionSearchOpen ? 0 : 18 })
+        .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
+        .hitTestBehavior(this.sessionSearchOpen ? HitTestMode.Default : HitTestMode.None)
+      }
+      .layoutWeight(1)
+      .height(44)
+
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r(this.sessionSearchOpen ? 'sys.symbol.xmark' : 'sys.symbol.magnifyingglass'))
+          .fontSize(this.sessionSearchOpen ? 17 : 19)
+          .fontColor([this.sessionSearchOpen ? Light.ACCENT : Light.ICON])
+      }
+      .width(44)
+      .height(44)
+      .backgroundColor(Light.SURFACE)
+      .border({ width: 0.5, color: Light.TILE_BORDER })
+      .systemMaterial(tintedMaterial('thick', true,
+        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.93 })
+      .accessibilityText(this.sessionSearchOpen ? '关闭搜索' : '搜索会话')
+      .onClick(() => {
+        if (this.sessionSearchOpen) {
+          this.sessionSearchOpen = false;
+          this.getUIContext().getFocusController().clearFocus();
+          if (this.sessionQuery.length > 0) {
+            this.sessionQuery = '';
+            this.onSessionQueryChanged();
+          }
+        } else {
+          this.sessionSearchOpen = true;
+          setTimeout(() => {
+            focusControl.requestFocus('sessionSearchInput');
+          }, 260);
+        }
+      })
+
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.plus'))
           .fontSize(22)
@@ -6499,9 +6608,9 @@ export struct MobileShell {
       .width(44)
       .height(44)
       .backgroundColor($r('sys.color.brand'))
-      .accessibilityText('新建会话')
       .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+      .accessibilityText('新建会话')
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
       })
@@ -6510,48 +6619,6 @@ export struct MobileShell {
     .padding({ left: 16, right: 16, top: 6, bottom: 6 })
     .alignItems(VerticalAlign.Center)
   }
-
-  @Builder
-  SessionsSegmentHeader() {
-    Column() {
-      Row({ space: 4 }) {
-        Text(`会话 ${this.activeSessionCount()}`)
-          .fontSize(13)
-          .fontWeight(this.showArchived ? FontWeight.Regular : FontWeight.Medium)
-          .fontColor(this.showArchived ? Light.TEXT_SECONDARY : Light.TEXT)
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .constraintSize({ minHeight: 44 })
-          .borderRadius(12)
-          .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
-          .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-          .onClick(() => { this.showArchived = false; })
-        Text(`归档 ${this.snap.archivedSessionIds.length}`)
-          .fontSize(13)
-          .fontWeight(this.showArchived ? FontWeight.Medium : FontWeight.Regular)
-          .fontColor(this.showArchived ? Light.TEXT : Light.TEXT_SECONDARY)
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-          .constraintSize({ minHeight: 44 })
-          .borderRadius(12)
-          .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
-          .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-          .onClick(() => { this.showArchived = true; })
-      }
-      .width('100%')
-      .height(42)
-      .padding(4)
-      .borderRadius(16)
-      .backgroundColor(Light.TRACK_BG)
-      .systemMaterial(tintedMaterial('thin', true,
-        this.nativeDark ? '#66000000' : '#80FFFFFF', false))
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 2, bottom: 6 })
-  }
-
   private async archiveSessionFromList(item: SessionListItem): Promise<void> {
     const note: ActionNotice = await this.hub.archiveSession(item.id);
     if (note.code === 'session.archived') {
@@ -6639,7 +6706,7 @@ export struct MobileShell {
             this.snap.lastError.length > 0 ? this.snap.lastError : '连接就绪后，这里会列出当前主机的全部会话。')
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 120, bottom: 110 })
+        .padding({ left: 16, right: 16, top: 78, bottom: 110 })
       }
       .width('100%')
       .height('100%')
@@ -6666,7 +6733,7 @@ export struct MobileShell {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 16, right: 16, top: 120, bottom: 110 })
+      .padding({ left: 16, right: 16, top: 78, bottom: 110 })
       .sticky(StickyStyle.Header)
       .edgeEffect(EdgeEffect.Spring)
       .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
@@ -15237,11 +15304,7 @@ this.ComposerChip('camera', '拍照', false)
           },
           content: {
             // 会话页搜索框、新建按钮、会话/归档切换滑块：放进标题栏的沉浸光感生效区域
-            stackBuilder: (): void => this.SessionsSearchHeader(),
-            bottomBuilder: {
-              builder: (): void => this.SessionsSegmentHeader(),
-              height: 50
-            }
+            stackBuilder: (): void => this.SessionsHeaderRow(),
           }
         })
       }
