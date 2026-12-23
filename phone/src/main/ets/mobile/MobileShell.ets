@@ -11,6 +11,7 @@
 
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import fs from '@ohos.file.fs';
+import { vibrator } from '@kit.SensorServiceKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { LengthMetrics, SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI';
 import {
@@ -108,7 +109,6 @@ import {
   immersiveMaterialSupported,
   isOpenableUrl,
   openExternalUrl,
-  hapticTap,
   tintedMaterial,
   UiStyle
 } from 'platform';
@@ -503,6 +503,14 @@ export struct MobileShell {
   private lastSelectedSession: string = '';
   private hdsStack: NavPathStack = new NavPathStack();
   private hdsTabs: HdsTabsController = new HdsTabsController();
+  /** 长按页签后再滑动时的拖选状态；普通点按不触发震动。 */
+  private tabScrubActive: boolean = false;
+  private tabScrubIndex: number = -1;
+  private tabPressTimer: number = -1;
+  private tabPressIndex: number = -1;
+  private tabPressStartX: number = 0;
+  private tabPressStartY: number = 0;
+  private tabOverlayWidth: number = 0;
   private homeScroller: Scroller = new Scroller();
   private sessionsScroller: Scroller = new Scroller();
   private tasksScroller: Scroller = new Scroller();
@@ -3504,6 +3512,134 @@ export struct MobileShell {
     try {
       this.hdsTabs.changeIndex(this.currentTabIndex());
     } catch (e) { /* 首次渲染前控制器未绑定 */ }
+  }
+
+  /** 长按拖选页签的触感：预置偏硬效果更易感知，不支持时退回短时振动。 */
+  private tabScrubHaptic(): void {
+    try {
+      const effect: vibrator.VibratePreset = {
+        type: 'preset',
+        effectId: vibrator.HapticFeedback.EFFECT_HARD
+      };
+      vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {
+        this.tabTimeHaptic();
+      });
+    } catch (err) {
+      this.tabTimeHaptic();
+    }
+  }
+
+  private tabTimeHaptic(): void {
+    try {
+      const effect: vibrator.VibrateTime = { type: 'time', duration: 30 };
+      vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {});
+    } catch (err) { /* 无马达或触感关闭时静默 */ }
+  }
+
+  private clearTabPressTimer(): void {
+    if (this.tabPressTimer >= 0) {
+      clearTimeout(this.tabPressTimer);
+      this.tabPressTimer = -1;
+    }
+  }
+
+  /** 悬浮页签栏四个页签项的横向命中区间（与 HdsTabs 默认底栏布局一致）。 */
+  private tabIndexFromOverlayX(x: number): number {
+    if (this.tabOverlayWidth <= 0) {
+      return -1;
+    }
+    const nx: number = x / this.tabOverlayWidth;
+    if (nx < 0.09 || nx > 0.91) {
+      return -1;
+    }
+    const raw: number = Math.floor((nx - 0.1106) / 0.1945);
+    if (raw < 0) {
+      return 0;
+    }
+    if (raw > 3) {
+      return 3;
+    }
+    return raw;
+  }
+
+  private endTabScrub(): void {
+    if (!this.tabScrubActive) {
+      return;
+    }
+    this.tabScrubActive = false;
+    this.tabScrubIndex = -1;
+  }
+
+  /**
+   * 页签栏透明触控层：普通点按直接切换不震动；长按约 320ms 进入拖选后，
+   * 进入拖选和滑过每个页签项时给出可感知的短振反馈。
+   */
+  private onTabOverlayTouch(event: TouchEvent): void {
+    let touch: TouchObject | undefined = undefined;
+    if (event.touches.length > 0) {
+      touch = event.touches[0];
+    } else if (event.changedTouches.length > 0) {
+      touch = event.changedTouches[0];
+    }
+    if (touch === undefined) {
+      return;
+    }
+    if (event.type === TouchType.Down) {
+      this.clearTabPressTimer();
+      this.tabScrubActive = false;
+      this.tabScrubIndex = -1;
+      this.tabPressStartX = touch.x;
+      this.tabPressStartY = touch.y;
+      this.tabPressIndex = this.tabIndexFromOverlayX(touch.x);
+      if (this.tabPressIndex < 0) {
+        return;
+      }
+      this.tabPressTimer = setTimeout((): void => {
+        this.tabPressTimer = -1;
+        if (this.tabPressIndex < 0) {
+          return;
+        }
+        this.tabScrubActive = true;
+        this.tabScrubIndex = this.tabPressIndex;
+        this.tabScrubHaptic();
+        if (this.tabScrubIndex !== this.currentTabIndex()) {
+          this.switchTab(this.tabFromIndex(this.tabScrubIndex));
+        }
+      }, 320);
+    } else if (event.type === TouchType.Move) {
+      if (this.tabScrubActive) {
+        const nextIndex: number = this.tabIndexFromOverlayX(touch.x);
+        if (nextIndex >= 0 && nextIndex !== this.tabScrubIndex) {
+          this.tabScrubIndex = nextIndex;
+          this.tabScrubHaptic();
+          if (nextIndex !== this.currentTabIndex()) {
+            this.switchTab(this.tabFromIndex(nextIndex));
+          }
+        }
+      } else {
+        const dx: number = touch.x - this.tabPressStartX;
+        const dy: number = touch.y - this.tabPressStartY;
+        if (dx * dx + dy * dy > 400) {
+          this.clearTabPressTimer();
+          this.tabPressIndex = -1;
+        }
+      }
+    } else if (event.type === TouchType.Up) {
+      this.clearTabPressTimer();
+      if (this.tabScrubActive) {
+        this.endTabScrub();
+      } else {
+        const idx: number = this.tabPressIndex;
+        this.tabPressIndex = -1;
+        if (idx >= 0 && idx !== this.currentTabIndex()) {
+          this.switchTab(this.tabFromIndex(idx));
+        }
+      }
+    } else if (event.type === TouchType.Cancel) {
+      this.clearTabPressTimer();
+      this.tabPressIndex = -1;
+      this.endTabScrub();
+    }
   }
 
   @Builder
@@ -9980,6 +10116,7 @@ this.ComposerChip('camera', '拍照', false)
           if (this.detailOpen) {
             this.ConversationView()
           } else {
+            Stack({ alignContent: Alignment.Bottom }) {
             HdsTabs({ controller: this.hdsTabs, index: this.currentTabIndex() }) {
               TabContent() {
                 this.HomeTab()
@@ -10036,13 +10173,29 @@ this.ComposerChip('camera', '拍照', false)
               }
             })
             .onChange((index: number) => {
-              const nextTab: string = this.tabFromIndex(index);
-              const switched: boolean = nextTab !== this.tab;
-              this.tab = nextTab;
-              if (switched) {
-                hapticTap().catch((_err: Object): void => {});
-              }
+              this.tab = this.tabFromIndex(index);
             })
+            if (!this.keyboardOpen) {
+              Row() {
+                Blank()
+              }
+                .width('100%')
+                .height(60)
+                .margin({ bottom: 16 })
+                .backgroundColor(Color.Transparent)
+                .onAreaChange((_oldValue: Area, newValue: Area) => {
+                  const w: number = Number(newValue.width);
+                  if (Number.isFinite(w) && w > 0) {
+                    this.tabOverlayWidth = w;
+                  }
+                })
+                .onTouch((event: TouchEvent) => {
+                  this.onTabOverlayTouch(event);
+                })
+            }
+            }
+            .width('100%')
+            .height('100%')
           }
         }
         .width('100%')
