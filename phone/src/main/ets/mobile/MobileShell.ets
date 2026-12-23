@@ -157,6 +157,13 @@ interface ConversationEntry {
   key: string;
 }
 
+/** 模型选择列表按提供商分组 */
+interface ModelProviderGroup {
+  key: string;
+  label: string;
+  models: ModelOption[];
+}
+
 let NATIVE_DARK: boolean = false;
 const EFFORT_STAR_IDS: number[] = [
   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
@@ -3230,6 +3237,30 @@ export struct MobileShell {
     }
     return model.modelId.length > 0 && model.modelId === this.currentModelId
       && model.provider === this.currentModelProvider;
+  }
+
+  private modelProviderGroups(): ModelProviderGroup[] {
+    const groups: ModelProviderGroup[] = [];
+    for (let i: number = 0; i < this.snap.models.length; i++) {
+      const model: ModelOption = this.snap.models[i];
+      const key: string = model.provider.length > 0 ? model.provider
+        : (model.providerName.length > 0 ? model.providerName : 'default');
+      let found: number = -1;
+      for (let j: number = 0; j < groups.length; j++) {
+        if (groups[j].key === key) {
+          found = j;
+          break;
+        }
+      }
+      if (found < 0) {
+        const label: string = model.providerName.length > 0 ? model.providerName
+          : (model.provider.length > 0 ? model.provider : '默认提供商');
+        groups.push({ key: key, label: label, models: [] });
+        found = groups.length - 1;
+      }
+      groups[found].models.push(model);
+    }
+    return groups;
   }
 
   private permissionLabel(): string {
@@ -8708,29 +8739,7 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
-  ModelSelectionMark(selected: boolean) {
-    if (selected) {
-      Stack({ alignContent: Alignment.Center }) {
-        Row()
-          .width(22)
-          .height(22)
-          .borderRadius(11)
-          .linearGradient({
-            angle: 135,
-            colors: [['#4F7BFF', 0], ['#8B6DFF', 1]]
-          })
-          .shadow({ radius: 7, color: '#332A5CE6', offsetX: 0, offsetY: 2 })
-        SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(11)
-          .fontColor(['#FFFFFF'])
-      }
-      .width(22)
-      .height(22)
-    }
-  }
-
-  @Builder
-  ModelOptionCard(model: ModelOption, last: boolean) {
+  ModelOptionRow(model: ModelOption, last: boolean) {
     Column() {
       Row({ space: 12 }) {
         Text(model.modelName.length > 0 ? model.modelName : model.modelId)
@@ -8741,11 +8750,19 @@ this.ComposerChip('camera', '拍照', false)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
 
-        this.ModelSelectionMark(this.isModelRowSelected(model))
+        if (this.isModelRowSelected(model)) {
+          Text('默认')
+            .fontSize(11)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+            .borderRadius(11)
+            .backgroundColor(NATIVE_DARK ? '#24365E' : '#E6EEFF')
+        }
       }
       .width('100%')
-      .height(62)
-      .padding({ left: 18, right: 18 })
+      .height(58)
+      .padding({ left: 18, right: 16 })
       .linearGradient({
         angle: 120,
         colors: this.isModelRowSelected(model)
@@ -8772,7 +8789,7 @@ this.ComposerChip('camera', '拍照', false)
   @Builder
   ModelListPage() {
     Scroll() {
-      Column({ space: 12 }) {
+      Column({ space: 16 }) {
         if (this.snap.models.length === 0) {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
@@ -8803,17 +8820,29 @@ this.ComposerChip('camera', '拍照', false)
           .width('100%')
           .padding({ left: 2, top: 2 })
 
-          Column() {
-            ForEach(this.snap.models, (model: ModelOption, index: number) => {
-              this.ModelOptionCard(model, index === this.snap.models.length - 1)
-            }, (model: ModelOption) => `${model.provider}/${model.modelId}`)
-          }
-          .width('100%')
-          .borderRadius(22)
-          .clip(true)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
-          .border({ width: 0.8, color: Light.BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          ForEach(this.modelProviderGroups(), (group: ModelProviderGroup) => {
+            Column({ space: 8 }) {
+              Text(group.label)
+                .fontSize(12)
+                .fontWeight(600)
+                .fontColor(Light.TEXT_SECONDARY)
+                .padding({ left: 4 })
+
+              Column() {
+                ForEach(group.models, (model: ModelOption, index: number) => {
+                  this.ModelOptionRow(model, index === group.models.length - 1)
+                }, (model: ModelOption) => `pick:${group.key}/${model.provider}/${model.modelId}`)
+              }
+              .width('100%')
+              .borderRadius(22)
+              .clip(true)
+              .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+              .border({ width: 0.8, color: Light.BORDER })
+              .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+          }, (group: ModelProviderGroup) => `provider:${group.key}`)
         }
       }
       .width('100%')
