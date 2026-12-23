@@ -157,6 +157,12 @@ interface ConversationEntry {
 }
 
 let NATIVE_DARK: boolean = false;
+const EFFORT_STAR_IDS: number[] = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
+];
+const EFFORT_TRACK_HEIGHT: number = 28;
+const EFFORT_THUMB_SIZE: number = 36;
+const EFFORT_STAR_CYCLE_MS: number = 3000;
 
 /**
  * 原生界面主题色板：明亮/暗黑两套，由主题模式解析后的 NATIVE_DARK 实时取值。
@@ -368,13 +374,13 @@ export struct MobileShell {
   @State private modelPickName: string = '';
   @State private modelPickEfforts: string[] = [];
   @State private modelPickEffort: string = '';
-  @State private modelPickDefaultEffort: string = '';
   /** 思考强度滑块连续位置（0..档位数-1），松手后弹簧吸附到整数档位。 */
   @State private modelPickEffortPos: number = 0;
   @State private effortSliderWidth: number = 0;
   @State private effortDragging: boolean = false;
-  @State private effortResetTurn: number = 0;
   @State private effortLabelScale: number = 1;
+  @State private effortStarPhase: number = 0;
+  private effortStarTimer: number = -1;
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
   @State private modelTarget: string = 'session';
@@ -720,6 +726,7 @@ export struct MobileShell {
       this.floatingPollTimer = -1;
     }
     this.stopReadAloud();
+    this.stopEffortStarTimer();
     try {
       this.readAloud.release();
     } catch (e) { /* 已释放 */ }
@@ -3150,17 +3157,17 @@ export struct MobileShell {
   }
 
   private clearModelPickSubpage(): void {
+    this.stopEffortStarTimer();
     this.modelPickModel = '';
     this.modelPickProvider = '';
     this.modelPickName = '';
     this.modelPickEfforts = [];
     this.modelPickEffort = '';
-    this.modelPickDefaultEffort = '';
     this.modelPickEffortPos = 0;
     this.effortSliderWidth = 0;
     this.effortDragging = false;
     this.effortLabelScale = 1;
-    this.effortResetTurn = 0;
+    this.effortStarPhase = 0;
   }
 
   private openModelSheet(target: string = 'session'): void {
@@ -3178,13 +3185,13 @@ export struct MobileShell {
       this.modelPickName = model.modelName.length > 0 ? model.modelName : model.modelId;
       this.modelPickEfforts = efforts.slice();
       const defaultEffort: string = model.defaultEffort.length > 0 ? model.defaultEffort : efforts[0];
-      this.modelPickDefaultEffort = defaultEffort;
       this.modelPickEffort = defaultEffort;
       this.modelPickEffortPos = Math.max(0, efforts.indexOf(defaultEffort));
       this.effortSliderWidth = 0;
       this.effortDragging = false;
       this.effortLabelScale = 1;
-      this.effortResetTurn = 0;
+      this.effortStarPhase = 0;
+      this.stopEffortStarTimer();
       return;
     }
     const effort: string = efforts.length === 1 ? efforts[0] : (model.defaultEffort.length > 0 ? model.defaultEffort : '');
@@ -3241,7 +3248,7 @@ export struct MobileShell {
 
   private effortThumbX(): number {
     const width: number = Math.max(0, this.effortSliderWidth);
-    return width * this.effortSliderRatio() - 14;
+    return width * this.effortSliderRatio() - EFFORT_THUMB_SIZE / 2;
   }
 
   private effortStopX(index: number): number {
@@ -3250,8 +3257,68 @@ export struct MobileShell {
     if (max <= 0 || width <= 12) {
       return 0;
     }
-    const raw: number = width * index / max - 2;
-    return Math.max(4, Math.min(width - 8, raw));
+    const raw: number = width * index / max - 2.5;
+    return Math.max(9, Math.min(width - 14, raw));
+  }
+
+  /** 当前是否处于该模型的最高思考档位（DeepSeek 为 max），用于触发 Codex 紫蓝星尘效果。 */
+  private isModelPickMaxEffort(): boolean {
+    const max: number = this.effortSliderMax();
+    return max > 0 && this.modelPickEffort === this.modelPickEfforts[max];
+  }
+
+  private stopEffortStarTimer(): void {
+    if (this.effortStarTimer >= 0) {
+      clearInterval(this.effortStarTimer);
+      this.effortStarTimer = -1;
+    }
+  }
+
+  private syncEffortStarTimer(): void {
+    if (!this.isModelPickMaxEffort()) {
+      this.stopEffortStarTimer();
+      return;
+    }
+    if (this.effortStarTimer >= 0) {
+      return;
+    }
+    this.effortStarTimer = setInterval((): void => {
+      this.effortStarPhase = (this.effortStarPhase + 16 / EFFORT_STAR_CYCLE_MS) % 1;
+    }, 16);
+  }
+
+  private effortStarRandom(index: number, salt: number): number {
+    const raw: number = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
+    return raw - Math.floor(raw);
+  }
+
+  private effortStarSize(index: number): number {
+    return 2 + this.effortStarRandom(index, 2.17) * 2.4;
+  }
+
+  private effortStarProgress(index: number): number {
+    return (this.effortStarPhase + index / EFFORT_STAR_IDS.length) % 1;
+  }
+
+  private effortStarX(index: number): number {
+    const width: number = Math.max(0, this.effortSliderWidth);
+    const size: number = this.effortStarSize(index);
+    return Math.max(0, Math.min(width - size, this.effortStarProgress(index) * width - size / 2));
+  }
+
+  private effortStarY(index: number): number {
+    const available: number = EFFORT_TRACK_HEIGHT - 9;
+    return 4.5 + this.effortStarRandom(index, 1.31) * available;
+  }
+
+  private effortStarOpacity(index: number): number {
+    if (this.effortSliderWidth <= 0) {
+      return 0;
+    }
+    const progress: number = this.effortStarProgress(index);
+    const edgeFade: number = Math.min(1, Math.min(progress / 0.1, (1 - progress) / 0.1));
+    const twinkle: number = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(2 * Math.PI * (this.effortStarPhase * 2 + index * 0.41)));
+    return Math.max(0, Math.min(1, edgeFade * twinkle));
   }
 
   private pulseEffortLabel(): void {
@@ -3284,6 +3351,7 @@ export struct MobileShell {
     if (changed) {
       this.pulseEffortLabel();
     }
+    this.syncEffortStarTimer();
   }
 
   private snapEffortSlider(): void {
@@ -3308,27 +3376,6 @@ export struct MobileShell {
     }
     const ratio: number = Math.max(0, Math.min(1, event.x / width));
     this.updateEffortSelection(ratio * max, true);
-  }
-
-  private isModelPickEffortDefault(): boolean {
-    const fallback: string = this.modelPickEfforts[0] ?? '';
-    const target: string = this.modelPickDefaultEffort.length > 0 ? this.modelPickDefaultEffort : fallback;
-    return this.modelPickEffort === target;
-  }
-
-  private resetModelPickEffort(): void {
-    const max: number = this.effortSliderMax();
-    if (max <= 0) {
-      return;
-    }
-    const fallback: string = this.modelPickEfforts[0] ?? '';
-    const target: string = this.modelPickDefaultEffort.length > 0 ? this.modelPickDefaultEffort : fallback;
-    const idx: number = Math.max(0, this.modelPickEfforts.indexOf(target));
-    const nextTurn: number = this.effortResetTurn + 360;
-    this.getUIContext().animateTo({ curve: curves.springMotion(0.42, 0.8) }, () => {
-      this.effortResetTurn = nextTurn;
-    });
-    this.updateEffortSelection(idx, true);
   }
 
   private async applyModelSelection(provider: string, modelId: string, name: string, effort: string): Promise<void> {
@@ -7790,93 +7837,126 @@ this.ComposerChip('camera', '拍照', false)
     })
   }
 
-  /** Codex 风格思考强度滑块：顶部档位标签 + 复位按钮，下方蓝色轨道、档位圆点与白色大滑块。 */
+  /** Codex 风格思考强度滑块：顶部档位标签 + 模型名，下方宽轨道；最高档淡入蓝紫渐变与流动星尘。 */
   @Builder
   EffortSliderCard() {
-    Column({ space: 8 }) {
-      Row({ space: 8 }) {
-        Blank()
-          .width(34)
-        Column({ space: 3 }) {
-          Text(this.effortDisplayName(this.modelPickEffort))
-            .fontSize(16)
-            .fontWeight(600)
-            .fontColor(Light.ACCENT)
-            .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-            .borderRadius(10)
-            .backgroundColor(NATIVE_DARK ? '#20304A' : '#EEF1F6')
-            .scale({ x: this.effortLabelScale, y: this.effortLabelScale })
-            .animation({ duration: 120, curve: Curve.EaseOut })
+    Column({ space: 10 }) {
+      Column({ space: 3 }) {
+        Text(this.effortDisplayName(this.modelPickEffort))
+          .fontSize(18)
+          .fontWeight(600)
+          .fontColor(this.isModelPickMaxEffort() ? '#b06dff' : Light.ACCENT)
+          .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+          .borderRadius(10)
+          .backgroundColor(this.isModelPickMaxEffort()
+            ? (NATIVE_DARK ? '#3A2358' : '#F1E8FF')
+            : (NATIVE_DARK ? '#20304A' : '#EEF1F6'))
+          .animation({ duration: 340, curve: Curve.EaseOut })
+          .scale({ x: this.effortLabelScale, y: this.effortLabelScale })
+          .animation({ duration: 120, curve: Curve.EaseOut })
+        Stack({ alignContent: Alignment.Center }) {
           Text(`${this.modelPickName} ›`)
-            .fontSize(12)
+            .fontSize(13)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .opacity(this.isModelPickMaxEffort() ? 0 : 1)
+            .animation({ duration: 240, curve: Curve.EaseOut })
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .accessibilityText('更换模型')
-            .onClick(() => { this.clearModelPickSubpage(); })
+            .onClick(() => {
+              if (!this.isModelPickMaxEffort()) {
+                this.clearModelPickSubpage();
+              }
+            })
+          Text('使用额度消耗更快')
+            .fontSize(13)
+            .fontColor('#b06dff')
+            .opacity(this.isModelPickMaxEffort() ? 1 : 0)
+            .animation({ duration: 240, curve: Curve.EaseOut })
+            .hitTestBehavior(HitTestMode.None)
         }
-        .alignItems(HorizontalAlign.Center)
-        .layoutWeight(1)
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.arrow_counterclockwise'))
-            .fontSize(17)
-            .fontColor([this.isModelPickEffortDefault() ? Light.TEXT_TERTIARY : Light.TEXT_SECONDARY])
-            .rotate({ angle: this.effortResetTurn })
-        }
-        .width(34)
-        .height(34)
-        .backgroundColor(Color.Transparent)
-        .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
-        .accessibilityText('恢复默认思考强度')
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
-        .onClick(() => { this.resetModelPickEffort(); })
+        .width('100%')
+        .height(20)
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
+      .alignItems(HorizontalAlign.Center)
 
       Column() {
         Stack({ alignContent: Alignment.Start }) {
           Row()
             .width('100%')
-            .height(12)
-            .borderRadius(6)
+            .height(EFFORT_TRACK_HEIGHT)
+            .borderRadius(EFFORT_TRACK_HEIGHT / 2)
             .backgroundColor(NATIVE_DARK ? '#2B2E38' : '#E9EBF0')
-            .position({ x: 0, y: 16 })
+            .position({ x: 0, y: 14 })
+            .hitTestBehavior(HitTestMode.None)
           Row()
             .width(this.effortFillWidth())
-            .height(12)
-            .borderRadius(6)
+            .height(EFFORT_TRACK_HEIGHT)
+            .borderRadius(EFFORT_TRACK_HEIGHT / 2)
             .linearGradient({
               angle: 90,
-              colors: [[Light.ACCENT, 0], ['#4C8DFF', 1]]
+              colors: [[NATIVE_DARK ? '#1F73E8' : '#0169cc', 0], ['#4C8DFF', 1]]
             })
-            .position({ x: 0, y: 16 })
+            .position({ x: 0, y: 14 })
+            .hitTestBehavior(HitTestMode.None)
+          Row()
+            .width(this.effortFillWidth())
+            .height(EFFORT_TRACK_HEIGHT)
+            .borderRadius(EFFORT_TRACK_HEIGHT / 2)
+            .linearGradient({
+              angle: 90,
+              colors: [['#2b4cc2', 0], ['#ac72ff', 0.55], ['#9273f8', 1]]
+            })
+            .opacity(this.isModelPickMaxEffort() ? 1 : 0)
+            .animation({ duration: 340, curve: Curve.EaseOut })
+            .position({ x: 0, y: 14 })
+            .hitTestBehavior(HitTestMode.None)
           ForEach(this.modelPickEfforts, (effort: string, index: number) => {
             Row()
-              .width(4)
-              .height(4)
-              .borderRadius(2)
+              .width(5)
+              .height(5)
+              .borderRadius(2.5)
               .backgroundColor(index <= Math.round(this.modelPickEffortPos)
-                ? '#A6FFFFFF' : (NATIVE_DARK ? '#80FFFFFF' : '#66000000'))
-              .position({ x: this.effortStopX(index), y: 20 })
+                ? '#CCFFFFFF' : (NATIVE_DARK ? '#80FFFFFF' : '#66000000'))
+              .position({ x: this.effortStopX(index), y: 25.5 })
+              .hitTestBehavior(HitTestMode.None)
           }, (effort: string) => effort)
+          Stack({ alignContent: Alignment.TopStart }) {
+            ForEach(EFFORT_STAR_IDS, (id: number) => {
+              Row()
+                .width(this.effortStarSize(id))
+                .height(this.effortStarSize(id))
+                .borderRadius(this.effortStarSize(id) / 2)
+                .backgroundColor('#FFFFFF')
+                .opacity(this.effortStarOpacity(id))
+                .position({ x: this.effortStarX(id), y: this.effortStarY(id) })
+            }, (id: number) => String(id))
+          }
+          .width('100%')
+          .height(EFFORT_TRACK_HEIGHT)
+          .opacity(this.isModelPickMaxEffort() ? 1 : 0)
+          .animation({ duration: 340, curve: Curve.EaseOut })
+          .position({ x: 0, y: 14 })
+          .hitTestBehavior(HitTestMode.None)
           Row()
-            .width(28)
-            .height(28)
-            .borderRadius(14)
+            .width(EFFORT_THUMB_SIZE)
+            .height(EFFORT_THUMB_SIZE)
+            .borderRadius(EFFORT_THUMB_SIZE / 2)
             .backgroundColor('#FFFFFF')
-            .border({ width: 0.5, color: '#14000000' })
-            .shadow({ radius: 8, color: '#26000000', offsetX: 0, offsetY: 2 })
+            .border({ width: 0.5, color: NATIVE_DARK ? '#26FFFFFF' : '#14000000' })
+            .shadow({ radius: 10, color: '#2E000000', offsetX: 0, offsetY: 2 })
             .scale({
               x: this.effortDragging ? 1.12 : 1,
               y: this.effortDragging ? 1.12 : 1
             })
             .animation({ duration: 140, curve: Curve.EaseOut })
-            .position({ x: this.effortThumbX(), y: 8 })
+            .position({ x: this.effortThumbX(), y: 10 })
+            .hitTestBehavior(HitTestMode.None)
         }
         .width('100%')
-        .height(44)
+        .height(56)
         .accessibilityText(`思考强度滑块，当前${this.effortDisplayName(this.modelPickEffort)}`)
         .onAreaChange((_oldArea: Area, newArea: Area) => {
           const nextWidth: number = Number(newArea.width);
@@ -7907,15 +7987,21 @@ this.ComposerChip('camera', '拍照', false)
         })
       }
       .width('100%')
-      .padding({ left: 14, right: 14 })
+      .padding({ left: 16, right: 16 })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+    .padding({ left: 14, right: 14, top: 14, bottom: 12 })
     .borderRadius(24)
     .backgroundColor(Light.SURFACE)
     .systemMaterial(tintedMaterial('thin', true, NATIVE_DARK ? '#66000000' : '#E6FFFFFF', false))
     .border({ width: 0.5, color: Light.CARD_BORDER })
     .shadow({ radius: 24, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 10 })
+    .onAppear(() => {
+      this.syncEffortStarTimer();
+    })
+    .onDisAppear(() => {
+      this.stopEffortStarTimer();
+    })
   }
 
   @Builder
