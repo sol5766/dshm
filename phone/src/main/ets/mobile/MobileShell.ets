@@ -2772,10 +2772,15 @@ export struct MobileShell {
     this.featureSheetVisible = true;
   }
 
-  /** 交互式关闭（下滑/侧滑/点遮罩/返回键）时先标记收起中，再放行原生关闭。 */
-  private onFeatureSheetWillDismiss(action: DismissSheetAction): void {
+  /**
+   * 交互式关闭（下滑/侧滑/点遮罩/返回键）开始收起时标记收起中。
+   *
+   * 不挂 onWillDismiss：声明它后必须调用 action.dismiss()，系统会丢弃当前拖拽位移、
+   * 从完全展开位置重新播放关闭动画，表现为浮窗先向上弹一下再向下关闭。
+   * 改用 onWillDisappear 只记录时序，让 bindSheet 沿用用户松手时的位移与速度自然下滑。
+   */
+  private onFeatureSheetWillDisappear(): void {
     this.sheetDismissing = true;
-    action.dismiss();
   }
 
   /** 关闭动画结束回调：若收起期间有新请求，等原生彻底结束后再弹出新浮层。 */
@@ -11292,7 +11297,7 @@ this.ComposerChip('camera', '拍照', false)
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
-          onWillDismiss: (action: DismissSheetAction): void => { this.onFeatureSheetWillDismiss(action); },
+          onWillDisappear: (): void => { this.onFeatureSheetWillDisappear(); },
           onDisappear: () => { this.onFeatureSheetDisappear(); }
         })
 
