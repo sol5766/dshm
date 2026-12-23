@@ -519,6 +519,9 @@ export struct MobileShell {
   private sheetMaterialBuilt: boolean = false;
   private sheetMaterialDark: boolean = false;
   private sheetMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
+  /** 半模态是否处于收起动画中；此期间的新打开请求挂起，等收起结束再呈现。 */
+  private sheetDismissing: boolean = false;
+  private pendingSheet: string = '';
 
   aboutToAppear(): void {
     NATIVE_DARK = this.nativeDark;
@@ -810,8 +813,7 @@ export struct MobileShell {
       this.hub.loadStaticFacts().catch((_err: Object) => {});
     }
     this.settingsTab = tab;
-    this.sheet = 'settings';
-    this.featureSheetVisible = true;
+    this.showSheet('settings');
   }
 
   private openPluginsSheet(): void {
@@ -1929,8 +1931,11 @@ export struct MobileShell {
     this.detailHasNew = false;
     this.tab = fromTasks ? TAB_TASKS : TAB_SESSIONS;
     this.notice = '';
+    if (this.featureSheetVisible) {
+      this.sheetDismissing = true;
+    }
     this.featureSheetVisible = false;
-    this.sheet = '';
+    this.resetSheetState();
     this.hub.selectSession(item.id).then((): void => {
       // commandsFor 在 selectSession 内异步拉取命令目录后才有值，稍等再读目标
       setTimeout((): void => {
@@ -2345,24 +2350,56 @@ export struct MobileShell {
     if (name === 'settings' && this.settingsTab.length === 0) {
       this.settingsTab = 'appearance';
     }
+    if (this.featureSheetVisible) {
+      this.sheet = name;
+      return;
+    }
+    if (this.sheetDismissing) {
+      // 上一个浮层仍在收起动画中：挂起请求，待 onDisappear 后再真正弹出
+      this.pendingSheet = name;
+      return;
+    }
     this.sheet = name;
     this.featureSheetVisible = true;
   }
 
-  /** 关闭动画结束回调：若期间又打开了新的浮层，旧的消失回调不能把新浮层关掉。 */
+  /** 交互式关闭（下滑/侧滑/点遮罩/返回键）时先标记收起中，再放行原生关闭。 */
+  private onFeatureSheetWillDismiss(action: DismissSheetAction): void {
+    this.sheetDismissing = true;
+    action.dismiss();
+  }
+
+  /** 关闭动画结束回调：若收起期间有新请求，等原生彻底结束后再弹出新浮层。 */
   private onFeatureSheetDisappear(): void {
+    this.sheetDismissing = false;
+    if (this.pendingSheet.length > 0) {
+      const next: string = this.pendingSheet;
+      this.pendingSheet = '';
+      this.sheet = next;
+      setTimeout((): void => {
+        this.featureSheetVisible = true;
+      }, 16);
+      return;
+    }
     if (!this.featureSheetVisible) {
-      this.closeSheet();
+      this.resetSheetState();
     }
   }
 
   private closeSheet(): void {
+    if (this.featureSheetVisible) {
+      this.sheetDismissing = true;
+    }
+    this.featureSheetVisible = false;
+    this.resetSheetState();
+  }
+
+  private resetSheetState(): void {
     this.stopOssPairPoll();
     if (this.floatingPollTimer >= 0) {
       clearInterval(this.floatingPollTimer);
       this.floatingPollTimer = -1;
     }
-    this.featureSheetVisible = false;
     this.sheet = '';
     this.settingsTab = '';
     this.modelPickModel = '';
@@ -10067,6 +10104,7 @@ this.ComposerChip('camera', '拍照', false)
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
+          onWillDismiss: (action: DismissSheetAction): void => { this.onFeatureSheetWillDismiss(action); },
           onDisappear: () => { this.onFeatureSheetDisappear(); }
         })
 
