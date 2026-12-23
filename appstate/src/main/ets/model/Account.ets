@@ -2,7 +2,7 @@
  * DeepSeek 账号投影：把 Host 的 account/getState、account/getProfile、account/getBalance
  * 结果收敛为原生界面可直接消费的只读快照（字段口径对齐官方 WebUI 账号页）。
  */
-import { getArray, getRecord, getString } from 'connection';
+import { getArray, getNumber, getRecord, getString } from 'connection';
 
 export interface AccountWallet {
   currency: string;
@@ -23,6 +23,11 @@ export interface AccountOverview {
   balanceLoaded: boolean;
   profileFailed: boolean;
   balanceFailed: boolean;
+  /** 浏览器登录尝试（来自 account/getState 的 attempt，只含公开字段）。 */
+  loginAttemptId: string;
+  loginPhase: string;
+  loginAuthorizeUrl: string;
+  loginExpiresAt: number;
 }
 
 export const ACCOUNT_SIGNED_IN_LABEL: string = '已登录 DeepSeek';
@@ -41,7 +46,11 @@ export function emptyAccountOverview(): AccountOverview {
     profileLoaded: false,
     balanceLoaded: false,
     profileFailed: false,
-    balanceFailed: false
+    balanceFailed: false,
+    loginAttemptId: '',
+    loginPhase: '',
+    loginAuthorizeUrl: '',
+    loginExpiresAt: 0
   };
 }
 
@@ -89,6 +98,13 @@ export function projectAccountOverview(stateValue: Object | undefined,
     if (out.usageUrl.length > 0) {
       out.accountInfoUrl = originRoot(out.usageUrl);
     }
+  }
+  const attempt: Object | undefined = getRecord(stateValue, 'attempt');
+  if (attempt !== undefined) {
+    out.loginAttemptId = getString(attempt, 'id') ?? '';
+    out.loginPhase = getString(attempt, 'phase') ?? '';
+    out.loginAuthorizeUrl = getString(attempt, 'authorizeUrl') ?? '';
+    out.loginExpiresAt = getNumber(attempt, 'expiresAt') ?? 0;
   }
   if (!out.signedIn) {
     return out;

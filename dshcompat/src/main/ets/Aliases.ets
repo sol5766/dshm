@@ -127,6 +127,10 @@ export const ACCOUNT_GET_PROFILE_ENDPOINT: string = 'account/getProfile';
 export const ACCOUNT_GET_BALANCE_ENDPOINT: string = 'account/getBalance';
 /** 退出登录（参数 {client}） */
 export const ACCOUNT_SIGN_OUT_ENDPOINT: string = 'account/signOut';
+/** 开始浏览器登录（参数 {client, callbackOrigin, loginSource}） */
+export const ACCOUNT_START_SIGN_IN_ENDPOINT: string = 'account/startSignIn';
+/** 取消登录尝试（参数 {attemptId}） */
+export const ACCOUNT_CANCEL_SIGN_IN_ENDPOINT: string = 'account/cancelSignIn';
 /** 是否有正在使用账号凭据的任务（无参数） */
 export const ACCOUNT_HAS_RUNNING_TASKS_ENDPOINT: string = 'account/hasRunningAccountTasks';
 /** 凭据描述 */

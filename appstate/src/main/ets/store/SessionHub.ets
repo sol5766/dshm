@@ -42,6 +42,8 @@ import {
   ACCOUNT_GET_PROFILE_ENDPOINT,
   ACCOUNT_GET_BALANCE_ENDPOINT,
   ACCOUNT_SIGN_OUT_ENDPOINT,
+  ACCOUNT_START_SIGN_IN_ENDPOINT,
+  ACCOUNT_CANCEL_SIGN_IN_ENDPOINT,
   ACCOUNT_HAS_RUNNING_TASKS_ENDPOINT,
   APPROVAL_ALLOWED_ONCE,
   APPROVAL_REJECTED,
@@ -546,6 +548,8 @@ export class SessionHub {
   private static readonly STARTUP_GRACE_MS: number = 12000;
   private hostName: string = '';
   private authority: string = '';
+  /** 浏览器登录回调应回到的 Host origin（不含路径前缀，如 http://127.0.0.1:3131）。 */
+  private accountCallbackOrigin: string = '';
   private sessions: SessionListItem[] = [];
   private pendingList: PendingItem[] = [];
   private trajectoryList: TrajectoryItem[] = [];
@@ -813,6 +817,7 @@ export class SessionHub {
     }
     this.hostName = cfg.name;
     this.authority = cfg.authority;
+    this.accountCallbackOrigin = `${cfg.scheme}://${cfg.authority}`;
     this.lastError = '';
     this.notify();
     return true;
@@ -4844,6 +4849,56 @@ export class SessionHub {
     }
 
     return projectAccountOverview(stateResult.value, profileValue, balanceValue);
+  }
+
+  /** 启动 DeepSeek 浏览器登录；返回含登录尝试信息与 authorizeUrl 的新状态。 */
+  async startAccountSignIn(): Promise<AccountOverview> {
+    if (this.accountCallbackOrigin.length === 0) {
+      this.record('account/startSignIn fail no-origin');
+      return emptyAccountOverview();
+    }
+    const body: Record<string, Object> = {};
+    body['client'] = this.accountClientMetadata();
+    body['callbackOrigin'] = this.accountCallbackOrigin;
+    body['loginSource'] = 'web';
+    const args: Object | undefined = argsFor(ACCOUNT_START_SIGN_IN_ENDPOINT, body as Object);
+    if (args === undefined) {
+      return emptyAccountOverview();
+    }
+    const result: RpcResult = await this.conn.call(ACCOUNT_START_SIGN_IN_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      this.record(`account/startSignIn fail ${f === undefined ? '?' : f.code}`);
+      return emptyAccountOverview();
+    }
+    const status: string = getString(result.value, 'status') ?? '';
+    this.record(`account/startSignIn ${status.length > 0 ? status : '(empty)'}`);
+    if (status === 'credential-stored') {
+      return this.loadAccountOverview();
+    }
+    return projectAccountOverview(result.value, undefined, undefined);
+  }
+
+  /** 取消正在等待的浏览器登录尝试；返回取消后的账号状态。 */
+  async cancelAccountSignIn(attemptId: string): Promise<AccountOverview> {
+    const body: Record<string, Object> = {};
+    body['attemptId'] = attemptId;
+    const args: Object | undefined = argsFor(ACCOUNT_CANCEL_SIGN_IN_ENDPOINT, body as Object);
+    if (args === undefined) {
+      return emptyAccountOverview();
+    }
+    const result: RpcResult = await this.conn.call(ACCOUNT_CANCEL_SIGN_IN_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      this.record(`account/cancelSignIn fail ${f === undefined ? '?' : f.code}`);
+      return emptyAccountOverview();
+    }
+    const status: string = getString(result.value, 'status') ?? '';
+    this.record(`account/cancelSignIn ${status.length > 0 ? status : '(empty)'}`);
+    if (status === 'credential-stored') {
+      return this.loadAccountOverview();
+    }
+    return projectAccountOverview(result.value, undefined, undefined);
   }
 
   /** 是否有正在使用账号凭据的任务（退出登录前用于提示影响范围）。 */
