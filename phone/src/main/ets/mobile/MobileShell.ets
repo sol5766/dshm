@@ -657,6 +657,8 @@ export struct MobileShell {
   private readTimer: number = -1;
   private taskPollTimer: number = -1;
   @State private featureSheetVisible: boolean = false;
+  /** 首页输入区承载层宽度：随窗口变化，确保横向页签底栏材质区贴合输入卡。 */
+  @State private homeComposerWidth: number = 380;
   /** 耳机语音状态 JSON（由 platform/HeadsetVoiceController 写入 AppStorage） */
   @StorageProp('dshHeadsetVoiceStatus') private headsetVoiceStatus: string = '';
   /** 关于 DSHM 独立浮层（与 Web 壳同一份 AboutPanel，从设置页最后一项进入）。 */
@@ -4412,6 +4414,15 @@ export struct MobileShell {
     return this.composerRevealStep > index ? 0 : 18;
   }
 
+  private homeComposerHasExtras(): boolean {
+    return this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0;
+  }
+
+  /** 首页输入卡 + 元信息工具条的占位高度，供内容区保持原有排布。 */
+  private homeComposerBlockHeight(): number {
+    return this.homeComposerHasExtras() ? 290 : 244;
+  }
+
   private homeCanSend(): boolean {
     return (this.draft.trim().length > 0 || this.homeStagedFiles.length > 0)
       && !this.sending && this.snap.phase === HubPhase.LIVE;
@@ -5416,26 +5427,8 @@ export struct MobileShell {
   }
 
   @Builder
-  HomeTab() {
-    Stack({ alignContent: Alignment.TopStart }) {
-    Scroll(this.homeScroller) {
-      Column({ space: 20 }) {
-        // 无品牌标识的简洁首页：留白、分时问候与清晰的输入卡构成主视觉
-        Column({ space: 8 }) {
-          Text(`${this.greetingForHour(new Date().getHours())}，想完成什么？`)
-            .fontSize(27)
-            .fontWeight(600)
-            .letterSpacing(0.4)
-            .fontColor(Light.TEXT)
-          Text('对话、文件与任务，一个入口完成')
-            .fontSize(14)
-            .letterSpacing(0.3)
-            .fontColor(Light.TEXT_SECONDARY)
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Center)
-        .padding({ top: 100, bottom: 4 })
-
+  HomeComposerBlock() {
+    Column({ space: 20 }) {
         // 悬浮输入卡
         Column({ space: 12 }) {
           TextArea({ text: $$this.draft, placeholder: '描述你想完成的任务…' })
@@ -5626,6 +5619,7 @@ export struct MobileShell {
             .width(46)
             .height(46)
             .backgroundColor(Light.ACCENT)
+            .systemMaterial(tintedMaterial('thick', true, '#992A5CE6', true))
             .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 5 })
             .accessibilityText('发送消息')
             .enabled(this.homeCanSend())
@@ -5663,6 +5657,81 @@ export struct MobileShell {
         .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Center)
+  }
+
+
+  @Builder
+  HomeComposerTabBar() {
+    Column() {
+      this.HomeComposerBlock()
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  /**
+   * 沉浸光感材质仅对导航标题栏 / 横向 Tabs 底部 TabBar 生效。
+   * 用一个单页签、透明背板的 HdsTabs 作为承载层，把输入卡放进底部 TabBar 区域；
+   * 外层再按视口居中，从而在不移动内容区结构的前提下获得真实系统材质。
+   */
+  @Builder
+  HomeComposerOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      HdsTabs() {
+        TabContent() {
+        }
+        .tabBar(this.HomeComposerTabBar())
+      }
+      .width(this.homeComposerWidth)
+      .height(290)
+      .vertical(false)
+      .barPosition(BarPosition.End)
+      .barHeight(290)
+      .barBackgroundColor(Color.Transparent)
+      .barBackgroundBlurStyle(BlurStyle.NONE)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ bottom: this.keyboardOpen ? 0 : 160 })
+    .hitTestBehavior(HitTestMode.Transparent)
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      const next: number = Math.max(300, Number(newArea.width) - 36);
+      if (Math.abs(next - this.homeComposerWidth) > 1) {
+        this.homeComposerWidth = next;
+      }
+    })
+  }
+
+  @Builder
+  HomeTab() {
+    Stack({ alignContent: Alignment.TopStart }) {
+    Scroll(this.homeScroller) {
+      Column({ space: 20 }) {
+        // 无品牌标识的简洁首页：留白、分时问候与清晰的输入卡构成主视觉
+        Column({ space: 8 }) {
+          Text(`${this.greetingForHour(new Date().getHours())}，想完成什么？`)
+            .fontSize(27)
+            .fontWeight(600)
+            .letterSpacing(0.4)
+            .fontColor(Light.TEXT)
+          Text('对话、文件与任务，一个入口完成')
+            .fontSize(14)
+            .letterSpacing(0.3)
+            .fontColor(Light.TEXT_SECONDARY)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+        .padding({ top: 100, bottom: 4 })
+
+        // 输入区由横向页签底栏承载层渲染，保持原高度占位
+        Column()
+          .width('100%')
+          .height(this.homeComposerBlockHeight())
 
         if (this.launchUrl.length === 0) {
           Row({ space: 10 }) {
@@ -13059,6 +13128,9 @@ this.ComposerChip('camera', '拍照', false)
                 this.tabScrubHaptic();
               }
             })
+            if (this.tab === TAB_HOME && !this.detailOpen) {
+              this.HomeComposerOverlay()
+            }
             if (!this.keyboardOpen) {
               Row()
                 .width('100%')
