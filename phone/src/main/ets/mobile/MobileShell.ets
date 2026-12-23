@@ -3442,11 +3442,9 @@ export struct MobileShell {
     }
     this.modelPickEffort = target;
     this.modelPickEffortPos = Math.max(0, efforts.indexOf(target));
-    this.effortSliderWidth = 0;
     this.effortDragging = false;
     this.effortLabelScale = 1;
     this.effortStarPhase = 0;
-    this.effortStarCanvasReady = false;
     this.resetEffortTitleState();
     this.scheduleEffortHintMorph();
     return true;
