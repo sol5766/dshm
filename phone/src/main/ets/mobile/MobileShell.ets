@@ -8708,86 +8708,234 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  ModelSelectionMark(selected: boolean) {
+    Stack({ alignContent: Alignment.Center }) {
+      if (selected) {
+        Row()
+          .width(24)
+          .height(24)
+          .borderRadius(12)
+          .linearGradient({
+            angle: 135,
+            colors: [[NATIVE_DARK ? '#5B8CFF' : '#4F7BFF', 0], ['#8B6DFF', 1]]
+          })
+          .shadow({ radius: 8, color: NATIVE_DARK ? '#4D8B6DFF' : '#332A5CE6', offsetX: 0, offsetY: 2 })
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(12)
+          .fontColor(['#FFFFFF'])
+      } else {
+        Row()
+          .width(24)
+          .height(24)
+          .borderRadius(12)
+          .backgroundColor(NATIVE_DARK ? '#14FFFFFF' : '#0A0F172A')
+          .border({ width: 1.2, color: Light.BORDER })
+      }
+    }
+    .width(24)
+    .height(24)
+  }
+
+  @Builder
+  ModelOptionCard(model: ModelOption) {
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        WebUiIcon({
+          glyph: WebUiGlyph.MODEL,
+          iconSize: 20,
+          color: this.isModelRowSelected(model) ? Light.ACCENT : Light.ICON,
+          strokeWidth: 1.25
+        })
+      }
+      .width(44)
+      .height(44)
+      .borderRadius(15)
+      .linearGradient({
+        angle: 145,
+        colors: this.isModelRowSelected(model)
+          ? (NATIVE_DARK
+            ? [['#20315A', 0], ['#2B2252', 1]]
+            : [['#E6F0FF', 0], ['#EFE8FF', 1]])
+          : [[Light.TILE_BG, 0], [Light.TILE_BG, 1]]
+      })
+      .border({
+        width: 0.8,
+        color: this.isModelRowSelected(model)
+          ? (NATIVE_DARK ? '#3D5B9E' : '#D4E0FF')
+          : Light.TILE_BORDER
+      })
+      .shadow({
+        radius: 10,
+        color: this.isModelRowSelected(model)
+          ? (NATIVE_DARK ? '#332F5BD8' : '#1F5B8CFF')
+          : Light.SHADOW_SOFT,
+        offsetX: 0,
+        offsetY: 3
+      })
+
+      Column({ space: 5 }) {
+        Text(model.modelName.length > 0 ? model.modelName : model.modelId)
+          .fontSize(16)
+          .fontWeight(600)
+          .fontColor(Light.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+
+        Text(model.description.length > 0 ? model.description : model.modelId)
+          .fontSize(12)
+          .lineHeight(17)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+
+        Row({ space: 6 }) {
+          Row({ space: 5 }) {
+            Row()
+              .width(5)
+              .height(5)
+              .borderRadius(2.5)
+              .backgroundColor(this.isModelRowSelected(model) ? Light.ACCENT : Light.TEXT_TERTIARY)
+            Text(model.providerName.length > 0 ? model.providerName : model.provider)
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .borderRadius(9)
+          .backgroundColor(NATIVE_DARK ? '#232733' : '#F2F4F9')
+
+          if (model.efforts.length > 0) {
+            Text(`${model.efforts.length} 档强度`)
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .borderRadius(9)
+              .backgroundColor(NATIVE_DARK ? '#20222A' : '#F6F7FA')
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      this.ModelSelectionMark(this.isModelRowSelected(model))
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 13, bottom: 13 })
+    .borderRadius(20)
+    .linearGradient({
+      angle: 135,
+      colors: this.isModelRowSelected(model)
+        ? (NATIVE_DARK
+          ? [['#1C2942', 0], ['#231F3C', 1]]
+          : [['#F3F7FF', 0], ['#F9F4FF', 1]])
+        : (NATIVE_DARK
+          ? [['#181A21', 0], ['#181A21', 1]]
+          : [['#FFFFFF', 0], ['#FFFFFF', 1]])
+    })
+    .border({
+      width: this.isModelRowSelected(model) ? 1 : 0.8,
+      color: this.isModelRowSelected(model)
+        ? (NATIVE_DARK ? '#4D7AA8FF' : '#33648CFF')
+        : Light.BORDER
+    })
+    .shadow({
+      radius: this.isModelRowSelected(model) ? 18 : 12,
+      color: this.isModelRowSelected(model)
+        ? (NATIVE_DARK ? '#3D2A5CE6' : '#1F5B8CFF')
+        : Light.SHADOW_SOFT,
+      offsetX: 0,
+      offsetY: this.isModelRowSelected(model) ? 8 : 4
+    })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+    .onClick(() => { this.pickModel(model); })
+  }
+
+  @Builder
   ModelListPage() {
     Scroll() {
-      Column({ space: 10 }) {
+      Column({ space: 12 }) {
         if (this.snap.models.length === 0) {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
           if (this.modelPickModel.length > 0) {
-            Row({ space: 8 }) {
-              Button({ type: ButtonType.Circle }) {
+            Row({ space: 11 }) {
+              Stack({ alignContent: Alignment.Center }) {
                 SymbolGlyph($r('sys.symbol.chevron_left'))
-                  .fontSize(16)
+                  .fontSize(17)
                   .fontColor([Light.TEXT])
               }
-              .width(34)
-              .constraintSize({ minHeight: 44 })
-              .backgroundColor(Light.SURFACE_ALT)
+              .width(36)
+              .height(36)
+              .borderRadius(18)
+              .backgroundColor(this.nativeDark ? '#242731' : '#FFFFFF')
+              .border({ width: 0.8, color: Light.TILE_BORDER })
+              .shadow({ radius: 10, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 3 })
               .accessibilityText('返回思考强度')
-              .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+              .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
               .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => {
                 this.closeModelPickList();
               })
+
               Column({ space: 2 }) {
+                Text('当前模型')
+                  .fontSize(11)
+                  .fontWeight(600)
+                  .fontColor(Light.TEXT_TERTIARY)
                 Text(this.modelPickName)
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Medium)
+                  .fontSize(16)
+                  .fontWeight(600)
                   .fontColor(Light.TEXT)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text('选择模型')
-                  .fontSize(12)
-                  .fontColor(Light.TEXT_SECONDARY)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
+
+              Text(`${this.snap.models.length} 个可用`)
+                .fontSize(11)
+                .fontWeight(500)
+                .fontColor(Light.ACCENT)
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .borderRadius(11)
+                .backgroundColor(this.nativeDark ? '#1D2A44' : '#ECF2FF')
             }
             .width('100%')
+            .padding({ left: 2, right: 2, top: 2, bottom: 4 })
             .alignItems(VerticalAlign.Center)
           }
-          ForEach(this.snap.models, (model: ModelOption) => {
-            Row({ space: 12 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 19, color: Light.ACCENT, strokeWidth: 1.2 })
-              }
-              .width(40)
-              .height(40)
-              .borderRadius(13)
-              .backgroundColor(Light.ACCENT_SOFT)
-              Column({ space: 3 }) {
-                Text(model.modelName.length > 0 ? model.modelName : model.modelId)
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Light.TEXT)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(model.providerName.length > 0
-                  ? `${model.providerName}${model.description.length > 0 ? ' · ' + model.description : ''}`
-                  : (model.description.length > 0 ? model.description : model.modelId))
-                  .fontSize(12)
-                  .lineHeight(17)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              if (this.isModelRowSelected(model)) {
-                SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                  .fontSize(18)
-                  .fontColor([Light.ACCENT])
-              }
-            }
+
+          Row() {
+            Text('可切换模型')
+              .fontSize(12)
+              .fontWeight(600)
+              .fontColor(Light.TEXT_SECONDARY)
+            Blank()
+            Text('点按即可切换')
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+          }
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+
+          Column({ space: 12 }) {
+            ForEach(this.snap.models, (model: ModelOption) => {
+              this.ModelOptionCard(model)
+            }, (model: ModelOption) => `${model.provider}/${model.modelId}`)
+          }
+          .width('100%')
+
+          Text('切换模型后会返回思考强度设置')
+            .fontSize(11)
+            .fontColor(Light.TEXT_TERTIARY)
             .width('100%')
-            .padding(12)
-            .borderRadius(16)
-            .backgroundColor(this.isModelRowSelected(model)
-              ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-            .onClick(() => { this.pickModel(model); })
-          }, (model: ModelOption) => `${model.provider}/${model.modelId}`)
+            .textAlign(TextAlign.Center)
+            .padding({ top: 2, bottom: 4 })
         }
       }
       .width('100%')
