@@ -9359,22 +9359,32 @@ this.ComposerChip('camera', '拍照', false)
             .color(Light.DIVIDER)
             .margin({ left: 14, right: 14 })
 
-          Column({ space: 10 }) {
-            Row({ space: 8 }) {
-              Scroll() {
-                Row({ space: 8 }) {
-                  this.HostChip(LOCAL_HOST_ID, this.localName, 'online')
-                  ForEach(this.hosts, (host: MobileHostInfo) => {
-                    this.HostChip(host.id, host.name, host.status)
-                  }, (host: MobileHostInfo) => host.id)
-                }
-                .justifyContent(FlexAlign.Start)
+          Column({ space: 8 }) {
+            Row({ space: 7 }) {
+              Circle({ width: 7, height: 7 })
+                .fill(this.phaseColor())
+              Text(this.activeHostLabel())
+                .fontSize(13)
+                .fontWeight(600)
+                .fontColor(Light.TEXT)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 110 })
+              Text(`· ${this.phaseLabel()}`)
+                .fontSize(12)
+                .fontWeight(500)
+                .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
+                .maxLines(1)
+              if (this.snap.authority.length > 0) {
+                Text(`· ${this.snap.authority}`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_TERTIARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              } else {
+                Blank()
               }
-              .align(Alignment.Start)
-              .layoutWeight(1)
-              .scrollable(ScrollDirection.Horizontal)
-              .scrollBar(BarState.Off)
-              .edgeEffect(EdgeEffect.Spring)
               Text('管理')
                 .fontSize(12)
                 .fontWeight(500)
@@ -9399,54 +9409,6 @@ this.ComposerChip('camera', '拍照', false)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
 
-            Row({ space: 7 }) {
-              Circle({ width: 7, height: 7 })
-                .fill(this.phaseColor())
-              Text(this.phaseLabel())
-                .fontSize(12)
-                .fontWeight(600)
-                .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
-              if (this.snap.authority.length > 0) {
-                Text(`· ${this.snap.authority}`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_TERTIARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-              } else {
-                Blank()
-              }
-              Text('刷新')
-                .fontSize(11)
-                .fontWeight(500)
-                .fontColor(Light.TEXT_SECONDARY)
-                .height(30)
-                .padding({ left: 11, right: 11 })
-                .borderRadius(15)
-                .backgroundColor(Light.TILE_BG)
-                .border({ width: 0.5, color: Light.TILE_BORDER })
-                .textAlign(TextAlign.Center)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => {
-                  this.loadHosts().catch((_err: Object) => {});
-                })
-              Text('重连')
-                .fontSize(11)
-                .fontWeight(600)
-                .fontColor(Light.ACCENT)
-                .height(30)
-                .padding({ left: 11, right: 11 })
-                .borderRadius(15)
-                .backgroundColor(Light.ACCENT_SOFT)
-                .textAlign(TextAlign.Center)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => {
-                  this.startOrRefresh(true).catch((_err: Object) => {});
-                })
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-
             if (this.snap.lastError.length > 0) {
               Text(this.snap.lastError)
                 .fontSize(12)
@@ -9458,7 +9420,7 @@ this.ComposerChip('camera', '拍照', false)
             }
           }
           .width('100%')
-          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
@@ -15136,6 +15098,35 @@ this.ComposerChip('camera', '拍照', false)
               .width('100%')
               .padding({ left: 4, right: 4 })
           }
+
+          Row({ space: 8 }) {
+            Button('刷新主机')
+              .fontSize(13)
+              .fontWeight(500)
+              .fontColor(Light.TEXT)
+              .height(40)
+              .layoutWeight(1)
+              .backgroundColor(Light.TILE_BG)
+              .border({ width: 0.5, color: Light.TILE_BORDER })
+              .borderRadius(14)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+              .onClick(() => {
+                this.loadHosts().catch((_err: Object) => {});
+              })
+            Button('重新连接')
+              .fontSize(13)
+              .fontWeight(600)
+              .fontColor(Light.ACCENT)
+              .height(40)
+              .layoutWeight(1)
+              .backgroundColor(Light.ACCENT_SOFT)
+              .borderRadius(14)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+              .onClick(() => {
+                this.startOrRefresh(true).catch((_err: Object) => {});
+              })
+          }
+          .width('100%')
 
           Button() {
             Row({ space: 6 }) {
