@@ -6063,12 +6063,12 @@ export struct MobileShell {
             Button({ type: ButtonType.Circle }) {
               SymbolGlyph($r('sys.symbol.arrow_up'))
                 .fontSize(19)
-                .fontColor([Light.ON_ACCENT])
+                .fontColor([Color.White])
             }
             .width(46)
             .height(46)
-            .backgroundColor(Light.ACCENT)
-            .systemMaterial(tintedMaterial('thick', true, '#992A5CE6', true))
+            .backgroundColor($r('sys.color.brand'))
+            .systemMaterial(tintedMaterial('thick', true, '#CC0A59F7', true))
             .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 5 })
             .accessibilityText('发送消息')
             .enabled(this.homeCanSend())
@@ -6108,6 +6108,7 @@ export struct MobileShell {
         .alignItems(VerticalAlign.Center)
     }
     .width('100%')
+    .constraintSize({ minHeight: 310 })
     .alignItems(HorizontalAlign.Center)
   }
 
@@ -6137,16 +6138,16 @@ export struct MobileShell {
         .tabBar(this.HomeComposerTabBar())
       }
       .width(this.homeComposerWidth)
-      .height(290)
+      .height(340)
       .vertical(false)
       .barPosition(BarPosition.End)
-      .barHeight(290)
+      .barHeight(340)
       .barBackgroundColor(Color.Transparent)
       .barBackgroundBlurStyle(BlurStyle.NONE)
     }
     .width('100%')
     .height('100%')
-    .padding({ bottom: this.keyboardOpen ? 0 : 160 })
+    .padding({ bottom: this.keyboardOpen ? 0 : 110 })
     .translate({ y: this.keyboardOpen ? 0 : -this.homeScrollY })
     .hitTestBehavior(HitTestMode.Transparent)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
@@ -6305,14 +6306,13 @@ export struct MobileShell {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.plus'))
           .fontSize(22)
-          .fontColor([Light.ON_ACCENT])
+          .fontColor([Color.White])
       }
       .width(44)
       .height(44)
-      .backgroundColor(Light.ACCENT)
+      .backgroundColor($r('sys.color.brand'))
       .accessibilityText('新建会话')
-      .systemMaterial(tintedMaterial('thick', true,
-        this.nativeDark ? '#997AA7FF' : '#992A5CE6', true))
+      .systemMaterial(tintedMaterial('thick', true, '#CC0A59F7', true))
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
@@ -9689,7 +9689,7 @@ this.ComposerChip('camera', '拍照', false)
             LoadingProgress()
               .width(18)
               .height(18)
-              .color(Light.ACCENT)
+              .color(Color.White)
           } else if (this.modelDefaultDone) {
             SymbolGlyph($r('sys.symbol.checkmark'))
               .fontSize(15)
@@ -9698,7 +9698,7 @@ this.ComposerChip('camera', '拍照', false)
           Text(this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认'))
             .fontSize(15)
             .fontWeight(600)
-            .fontColor(this.modelDefaultDone ? Light.SUCCESS : Light.ACCENT)
+            .fontColor(this.modelDefaultDone ? Light.SUCCESS : Color.White)
         }
         .height('100%')
         .alignItems(VerticalAlign.Center)
@@ -9708,12 +9708,11 @@ this.ComposerChip('camera', '拍照', false)
         .padding(0)
         .backgroundColor(this.modelDefaultDone
           ? (this.nativeDark ? '#332F9E63' : '#CCEAF6EF')
-          : (this.nativeDark ? '#332F6BFF' : '#99FFFFFF'))
+          : $r('sys.color.brand'))
         .systemMaterial(this.modelDefaultDone ? undefined : tintedMaterial('thick', true,
-          this.nativeDark ? '#66000000' : '#99FFFFFF', true))
-        .border({ width: 0.8, color: this.modelDefaultDone
-          ? (this.nativeDark ? '#6657C99A' : '#AA2F9E63')
-          : (this.nativeDark ? '#4D6EA8FF' : '#CCFFFFFF') })
+          '#CC0A59F7', true))
+        .border({ width: this.modelDefaultDone ? 0.8 : 0, color: this.modelDefaultDone
+          ? (this.nativeDark ? '#6657C99A' : '#AA2F9E63') : Color.Transparent })
         .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
         .onClick(() => {
