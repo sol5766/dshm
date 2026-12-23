@@ -462,6 +462,16 @@ export struct MobileShell {
   private desiredEffort: string = '';
   private desiredMode: string = '';
   private lastSavedKey: string = '';
+  /** 乐观更新：先刷新 UI，再等 Host 确认；失败时回滚到最近一次 Host 确认值并提示。 */
+  private lastGoodProvider: string = '';
+  private lastGoodModelId: string = '';
+  private lastGoodName: string = '';
+  private lastGoodEffort: string = '';
+  @State private optimisticDefaultActive: boolean = false;
+  private optimisticDefaultProvider: string = '';
+  private optimisticDefaultModelId: string = '';
+  private optimisticDefaultName: string = '';
+  private optimisticDefaultEffort: string = '';
   @State private modelDefaultBusy: boolean = false;
   @State private modelDefaultDone: boolean = false;
   private modelDefaultCloseTimer: number = -1;
@@ -2056,6 +2066,10 @@ export struct MobileShell {
       }
     }
     this.currentModelName = name;
+    this.lastGoodProvider = def.provider;
+    this.lastGoodModelId = def.modelId;
+    this.lastGoodName = name;
+    this.lastGoodEffort = def.effort;
   }
 
   private isSubagentSession(item: SessionListItem): boolean {
@@ -3332,6 +3346,10 @@ export struct MobileShell {
   }
 
   private defaultModelLabel(): string {
+    if (this.optimisticDefaultActive) {
+      const oname: string = this.optimisticDefaultName.length > 0 ? this.optimisticDefaultName : this.optimisticDefaultModelId;
+      return this.optimisticDefaultEffort.length > 0 ? `${oname} · ${this.optimisticDefaultEffort}` : oname;
+    }
     const def = this.snap.defaultSelection;
     if (def !== undefined && def.modelId.length > 0) {
       let name: string = def.modelId;
@@ -3348,6 +3366,9 @@ export struct MobileShell {
   }
 
   private defaultModelName(): string {
+    if (this.optimisticDefaultActive) {
+      return this.optimisticDefaultName.length > 0 ? this.optimisticDefaultName : this.optimisticDefaultModelId;
+    }
     const def = this.snap.defaultSelection;
     if (def !== undefined && def.modelId.length > 0) {
       for (let i: number = 0; i < this.snap.models.length; i++) {
@@ -3362,6 +3383,9 @@ export struct MobileShell {
   }
 
   private defaultModelEffortLabel(): string {
+    if (this.optimisticDefaultActive) {
+      return this.optimisticDefaultEffort.length > 0 ? this.effortDisplayName(this.optimisticDefaultEffort) : '';
+    }
     const def = this.snap.defaultSelection;
     return def !== undefined && def.effort.length > 0 ? this.effortDisplayName(def.effort) : '';
   }
@@ -3369,6 +3393,9 @@ export struct MobileShell {
   private isDefaultModelOption(model: ModelOption): boolean {
     if (model.modelId.length === 0) {
       return false;
+    }
+    if (this.optimisticDefaultActive) {
+      return model.modelId === this.optimisticDefaultModelId && model.provider === this.optimisticDefaultProvider;
     }
     const def = this.snap.defaultSelection;
     if (def !== undefined && def.modelId.length > 0) {
@@ -3645,7 +3672,11 @@ export struct MobileShell {
     let modelId: string = this.currentModelId;
     let effort: string = this.currentModelEffort;
     const def = this.snap.defaultSelection;
-    if (target === 'default' && def !== undefined && def.modelId.length > 0) {
+    if (target === 'default' && this.optimisticDefaultActive) {
+      provider = this.optimisticDefaultProvider;
+      modelId = this.optimisticDefaultModelId;
+      effort = this.optimisticDefaultEffort;
+    } else if (target === 'default' && def !== undefined && def.modelId.length > 0) {
       // 从“模型设置 → 更换”进入时，以 Host 的默认模型作为草稿起点，不受首页当前会话选择影响。
       provider = def.provider;
       modelId = def.modelId;
@@ -3931,9 +3962,9 @@ export struct MobileShell {
     const wasMax: boolean = this.isModelPickMaxEffort();
     if (changed) {
       this.modelPickEffort = effort;
-      if (this.modelTarget === 'session') {
-        this.syncActiveModelFromPick();
-      }
+      const mode: string = this.modelTarget === 'session' ? 'session' : 'default';
+      this.previewModelSelection(this.modelPickProvider, this.modelPickModel,
+        this.modelPickName, effort, mode);
       this.effortHaptic();
       this.onEffortTitleChanged(wasMax);
     }
@@ -4012,6 +4043,7 @@ export struct MobileShell {
     this.desiredEffort = effort;
     this.desiredMode = mode;
     this.desiredKey = `${mode}|${provider}|${modelId}|${effort}`;
+    this.previewModelSelection(provider, modelId, name, effort, mode);
     this.saveChain = this.saveChain.then(async (): Promise<void> => {
       await this.drainDesiredModelSave();
     }).catch((_err: Object): void => {});
@@ -4041,7 +4073,11 @@ export struct MobileShell {
       const note: ActionNotice = await this.hub.selectSessionModel(provider, modelId, effort);
       const err: string = this.actionError(note, ['model.selected']);
       if (err.length > 0) {
-        if (mode === 'both') {
+        if (this.desiredKey === key) {
+          if (mode === 'both') {
+            this.optimisticDefaultActive = false;
+          }
+          this.restoreLastGoodModel();
           this.notice = `切换模型失败：${err}`;
         }
         return;
@@ -4050,18 +4086,61 @@ export struct MobileShell {
     if (mode === 'default' || mode === 'both') {
       const message: string = await this.hub.setDefaultModel(provider, modelId, effort);
       if (message.indexOf('默认模型已设为') !== 0) {
-        this.notice = message;
+        if (this.desiredKey === key) {
+          this.optimisticDefaultActive = false;
+          this.restoreLastGoodModel();
+          this.notice = message.length > 0 ? message : '设置默认模型失败';
+        }
         return;
       }
     }
     this.lastSavedKey = key;
+    this.lastGoodProvider = provider;
+    this.lastGoodModelId = modelId;
+    this.lastGoodName = name;
+    this.lastGoodEffort = effort;
     if (this.desiredKey === key) {
+      if (mode === 'default' || mode === 'both') {
+        this.optimisticDefaultActive = false;
+      }
       this.syncCurrentModelFromDesired();
-    } else {
-      this.currentModelProvider = provider;
-      this.currentModelId = modelId;
-      this.currentModelName = name;
-      this.currentModelEffort = effort;
+    }
+  }
+
+  /** 乐观刷新：模型选择/强度调整先立即反映到 UI，再等待 Host 确认或在失败时回滚。 */
+  private previewModelSelection(provider: string, modelId: string, name: string,
+    effort: string, mode: string): void {
+    if (mode === 'local') {
+      return;
+    }
+    const displayName: string = name.length > 0 ? name : modelId;
+    if (mode === 'default' || mode === 'both') {
+      this.optimisticDefaultProvider = provider;
+      this.optimisticDefaultModelId = modelId;
+      this.optimisticDefaultName = displayName;
+      this.optimisticDefaultEffort = effort;
+      this.optimisticDefaultActive = true;
+    }
+    this.currentModelProvider = provider;
+    this.currentModelId = modelId;
+    this.currentModelName = displayName;
+    this.currentModelEffort = effort;
+  }
+
+  private restoreLastGoodModel(): void {
+    if (this.lastGoodModelId.length > 0) {
+      this.currentModelProvider = this.lastGoodProvider;
+      this.currentModelId = this.lastGoodModelId;
+      this.currentModelName = this.lastGoodName;
+      this.currentModelEffort = this.lastGoodEffort;
+      return;
+    }
+    const def = this.snap.defaultSelection;
+    if (def !== undefined && def.modelId.length > 0) {
+      this.currentModelProvider = def.provider;
+      this.currentModelId = def.modelId;
+      this.currentModelName = def.modelId;
+      this.currentModelEffort = def.effort;
     }
   }
 
