@@ -10,6 +10,7 @@
  */
 
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { webview } from '@kit.ArkWeb';
 import fs from '@ohos.file.fs';
 import { vibrator } from '@kit.SensorServiceKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
@@ -347,10 +348,14 @@ export struct MobileShell {
   @State private accountNote: string = '';
   @State private accountSignOutBusy: boolean = false;
   @State private accountSignInBusy: boolean = false;
-  /** 用户主动发起的浏览器登录流程（用于自动打开授权页一次）。 */
+  /** 用户主动发起的登录流程（用于自动打开发送授权页一次）。 */
   private accountSignInFlow: boolean = false;
   private accountAutoOpenUrl: string = '';
   private accountPollTimer: number = -1;
+  /** 内嵌 DeepSeek 登录页：系统浏览器无法访问应用内 127.0.0.1 回调端口，改由应用内 WebView 完成授权。 */
+  @State private accountWebUrl: string = '';
+  @State private accountWebLoading: boolean = false;
+  private accountWebController: webview.WebviewController = new webview.WebviewController();
   /** 功能 Sheet：'' | model | permission | commands | files */
   @State private sheet: string = '';
   @State private currentModelProvider: string = '';
@@ -855,6 +860,7 @@ export struct MobileShell {
     if (overview.signedIn) {
       this.accountSignInFlow = false;
       this.accountAutoOpenUrl = '';
+      this.closeAccountWeb();
       this.stopAccountPoll();
       if (!wasSignedIn) {
         this.accountNote = '已登录 DeepSeek';
@@ -873,6 +879,7 @@ export struct MobileShell {
     if (phase === 'failed' || phase === 'expired') {
       this.accountSignInFlow = false;
       this.accountAutoOpenUrl = '';
+      this.closeAccountWeb();
       this.stopAccountPoll();
       this.accountNote = phase === 'expired' ? '登录已超时，请重新尝试' : '登录失败，请重试';
       return;
@@ -911,6 +918,11 @@ export struct MobileShell {
     }, 1200);
   }
 
+  private closeAccountWeb(): void {
+    this.accountWebUrl = '';
+    this.accountWebLoading = false;
+  }
+
   private stopAccountPoll(): void {
     if (this.accountPollTimer >= 0) {
       clearInterval(this.accountPollTimer);
@@ -935,6 +947,7 @@ export struct MobileShell {
       }
       if (overview.loginAttemptId.length === 0) {
         this.accountSignInFlow = false;
+        this.closeAccountWeb();
         this.accountNote = this.snap.phase === HubPhase.LIVE
           ? '暂时无法启动登录，请稍后重试'
           : '请先连接主机后再登录 DeepSeek';
@@ -944,6 +957,10 @@ export struct MobileShell {
       this.accountLoaded = true;
       this.accountEntered = false;
       this.accountSignInFlow = true;
+      if (overview.loginAuthorizeUrl.length > 0) {
+        this.accountAutoOpenUrl = overview.loginAuthorizeUrl;
+        this.launchAccountSignInUrl(overview.loginAuthorizeUrl);
+      }
       this.startAccountPoll();
     }).catch((_err: Object): void => {
       this.accountSignInBusy = false;
@@ -967,17 +984,27 @@ export struct MobileShell {
   }
 
   private launchAccountSignInUrl(url: string): void {
-    if (!isOpenableUrl(url)) {
+    if (url.indexOf('https://') !== 0 && url.indexOf('http://') !== 0) {
       this.accountNote = '登录链接无效，请重新尝试';
       return;
     }
-    openExternalUrl(url).then((ok: boolean): void => {
-      if (!ok) {
-        this.accountNote = '无法打开浏览器，可稍后点击“打开登录页”重试';
+    this.accountNote = '';
+    if (this.accountWebUrl.length === 0) {
+      this.accountWebController = new webview.WebviewController();
+      this.accountWebUrl = url;
+    } else if (this.accountWebUrl !== url) {
+      try {
+        this.accountWebController.loadUrl(url);
+      } catch (_err) {
+        this.accountWebUrl = url;
       }
-    }).catch((_err: Object): void => {
-      this.accountNote = '无法打开浏览器，可稍后点击“打开登录页”重试';
-    });
+    }
+    this.accountWebLoading = true;
+  }
+
+  /** 是否正在展示内嵌登录页（账号管理抽屉切换到 Web 登录视图）。 */
+  private accountWebVisible(): boolean {
+    return this.sheet === 'account' && this.accountWebUrl.length > 0;
   }
 
   private cancelAccountSignIn(): void {
@@ -985,6 +1012,7 @@ export struct MobileShell {
       return;
     }
     const attemptId: string = this.account.loginAttemptId;
+    this.closeAccountWeb();
     this.accountSignInFlow = false;
     this.accountAutoOpenUrl = '';
     if (attemptId.length === 0) {
@@ -2741,6 +2769,7 @@ export struct MobileShell {
   }
 
   private resetSheetState(): void {
+    this.closeAccountWeb();
     this.stopOssPairPoll();
     if (this.floatingPollTimer >= 0) {
       clearInterval(this.floatingPollTimer);
@@ -2892,7 +2921,7 @@ export struct MobileShell {
       return '新建会话';
     }
     if (this.sheet === 'account') {
-      return '账号管理';
+      return this.accountWebVisible() ? '登录 DeepSeek' : '账号管理';
     }
     return '';
   }
@@ -2943,6 +2972,9 @@ export struct MobileShell {
       return '选择工作区与模型后创建新会话';
     }
     if (this.sheet === 'account') {
+      if (this.accountWebVisible()) {
+        return '完成授权后自动返回账号管理';
+      }
       return this.account.signedIn ? 'DeepSeek 账号、余额与登录状态' : 'DeepSeek 账号';
     }
     return '';
@@ -3012,10 +3044,14 @@ export struct MobileShell {
 
   /** 浮层头部是否需要返回按钮（添加模型返回模型设置）。 */
   private sheetCanGoBack(): boolean {
-    return this.sheet === 'addmodel';
+    return this.sheet === 'addmodel' || this.accountWebVisible();
   }
 
   private sheetGoBack(): void {
+    if (this.accountWebVisible()) {
+      this.closeAccountWeb();
+      return;
+    }
     if (this.sheet === 'addmodel') {
       this.sheet = 'modelsettings';
     }
@@ -6933,13 +6969,13 @@ this.ComposerChip('camera', '拍照', false)
             .borderRadius(28)
             .backgroundColor(Light.ACCENT_SOFT)
             .border({ width: 0.5, color: Light.TILE_BORDER })
-            Text(this.accountLoginActive() ? '等待浏览器登录' : '登录 DeepSeek')
+            Text(this.accountLoginActive() ? '等待完成登录' : '登录 DeepSeek')
               .fontSize(17)
               .fontWeight(600)
               .fontColor(Light.TEXT)
             Text(this.accountLoginActive()
               ? (this.account.loginAuthorizeUrl.length > 0
-                ? '已在浏览器打开 DeepSeek 登录页，完成授权后会自动回到当前账号。'
+                ? '请在新窗口完成 DeepSeek 授权，完成后会自动返回当前账号。'
                 : '正在准备登录页面，请稍候…')
               : '登录后可同步头像、昵称与余额，并可在账号管理中查看用量与充值。')
               .fontSize(12)
@@ -7041,6 +7077,51 @@ this.ComposerChip('camera', '拍照', false)
     }
     .width('100%')
     .layoutWeight(1)
+  }
+
+  /**
+   * 内嵌 DeepSeek 授权页。
+   * 系统浏览器与应用分属不同回环网络，浏览器无法访问 Host 在应用内的
+   * 127.0.0.1:${port}/oauth/callback；放进应用内 ArkWeb 后，回调请求能直接到达 Host。
+   */
+  @Builder
+  AccountWebLoginContent() {
+    Stack({ alignContent: Alignment.Center }) {
+      Web({ src: this.accountWebUrl, controller: this.accountWebController })
+        .width('100%')
+        .height('100%')
+        .javaScriptAccess(true)
+        .domStorageAccess(true)
+        .fileAccess(false)
+        .darkMode(WebDarkMode.Auto)
+        .backgroundColor(this.nativeDark ? '#14151A' : '#FFFFFF')
+        .onPageBegin((_event: OnPageBeginEvent) => {
+          this.accountWebLoading = true;
+        })
+        .onPageEnd((event: OnPageEndEvent) => {
+          this.accountWebLoading = false;
+          const url: string = event && typeof event.url === 'string' ? event.url : '';
+          if (url.indexOf('/oauth/callback') >= 0 || url.indexOf('/dsh/authorized') >= 0) {
+            this.refreshAccountHeader();
+          }
+        })
+        .onErrorReceive((_event: OnErrorReceiveEvent) => {
+          this.accountWebLoading = false;
+        })
+      if (this.accountWebLoading) {
+        LoadingProgress()
+          .width(28)
+          .height(28)
+          .color(Light.ACCENT)
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .margin({ left: 14, right: 14, bottom: 6 })
+    .borderRadius(18)
+    .clip(true)
+    .backgroundColor(this.nativeDark ? '#14151A' : '#FFFFFF')
   }
 
   @Builder
@@ -7295,7 +7376,7 @@ this.ComposerChip('camera', '拍照', false)
                     .fontSize(14)
                     .fontWeight(600)
                     .fontColor(Light.TEXT)
-                  Text(this.accountLoginActive() ? '正在等待浏览器登录…' : '登录后同步昵称与余额')
+                  Text(this.accountLoginActive() ? '正在等待完成登录…' : '登录后同步昵称与余额')
                     .fontSize(11)
                     .lineHeight(15)
                     .fontColor(Light.TEXT_SECONDARY)
@@ -10765,7 +10846,7 @@ this.ComposerChip('camera', '拍照', false)
       .padding({ left: 18, right: 18, top: 0 })
       .alignItems(VerticalAlign.Center)
 
-      if (this.notice.length > 0) {
+      if (this.notice.length > 0 && !this.accountWebVisible()) {
         Column() {
           this.StatusHint()
         }
@@ -10801,7 +10882,11 @@ this.ComposerChip('camera', '拍照', false)
       } else if (this.sheet === 'workspaceSessions') {
         this.WorkspaceSessionsContent()
       } else if (this.sheet === 'account') {
-        this.AccountSheetContent()
+        if (this.accountWebVisible()) {
+          this.AccountWebLoginContent()
+        } else {
+          this.AccountSheetContent()
+        }
       }
     }
     .width('100%')
@@ -11154,7 +11239,7 @@ this.ComposerChip('camera', '拍照', false)
         .hitTestBehavior(HitTestMode.None)
         .bindSheet($$this.featureSheetVisible, this.FeatureSheetLayer(), {
           preferType: SheetType.BOTTOM,
-          height: 620,
+          height: this.accountWebVisible() ? 760 : 620,
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
