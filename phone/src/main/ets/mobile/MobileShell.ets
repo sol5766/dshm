@@ -10,6 +10,7 @@
  */
 
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { displaySync } from '@kit.ArkGraphics2D';
 import { webview } from '@kit.ArkWeb';
 import fs from '@ohos.file.fs';
 import { vibrator } from '@kit.SensorServiceKit';
@@ -163,6 +164,41 @@ const EFFORT_STAR_IDS: number[] = [
 const EFFORT_TRACK_HEIGHT: number = 28;
 const EFFORT_THUMB_SIZE: number = 36;
 const EFFORT_STAR_CYCLE_MS: number = 1500;
+
+class EffortStarSpec {
+  size: number = 2;
+  yRatio: number = 0;
+  offset: number = 0;
+  twinkle: number = 0;
+
+  constructor(size: number, yRatio: number, offset: number, twinkle: number) {
+    this.size = size;
+    this.yRatio = yRatio;
+    this.offset = offset;
+    this.twinkle = twinkle;
+  }
+}
+
+function effortStarHash(index: number, salt: number): number {
+  const raw: number = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
+  return raw - Math.floor(raw);
+}
+
+/** 预生成 20 颗星尘的尺寸/纵向位置/相位，逐帧只做轻量坐标与透明度计算。 */
+function buildEffortStarSpecs(): EffortStarSpec[] {
+  const out: EffortStarSpec[] = [];
+  for (let i: number = 0; i < EFFORT_STAR_IDS.length; i++) {
+    out.push(new EffortStarSpec(
+      2 + effortStarHash(i, 2.17) * 2.4,
+      effortStarHash(i, 1.31),
+      i / EFFORT_STAR_IDS.length,
+      i * 0.41
+    ));
+  }
+  return out;
+}
+
+const EFFORT_STAR_SPECS: EffortStarSpec[] = buildEffortStarSpecs();
 
 /**
  * 原生界面主题色板：明亮/暗黑两套，由主题模式解析后的 NATIVE_DARK 实时取值。
@@ -371,6 +407,8 @@ export struct MobileShell {
   @State private currentModelEffort: string = '';
   @State private modelPickProvider: string = '';
   @State private modelPickModel: string = '';
+  /** 选择模型列表是否展开；false 时浮层首页直接显示当前模型的思考强度滑块。 */
+  @State private modelPickShowList: boolean = false;
   @State private modelPickName: string = '';
   @State private modelPickEfforts: string[] = [];
   @State private modelPickEffort: string = '';
@@ -386,7 +424,10 @@ export struct MobileShell {
   private effortStarCanvasReady: boolean = false;
   private effortStarPhase: number = 0;
   private effortStarLastTick: number = 0;
-  private effortStarTimer: number = -1;
+  private effortStarRunning: boolean = false;
+  private effortStarFallbackTimer: number = -1;
+  private effortStarSync: displaySync.DisplaySync | undefined = undefined;
+  private effortStarFrameListener: ((info: displaySync.IntervalInfo) => void) | undefined = undefined;
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
   @State private modelTarget: string = 'session';
@@ -3154,6 +3195,15 @@ export struct MobileShell {
       && model.provider === this.currentModelProvider;
   }
 
+  /** 模型列表高亮：优先对应当前浮层里正在预览的模型，避免改动未确认时勾选跳到旧模型。 */
+  private isModelRowSelected(model: ModelOption): boolean {
+    if (this.modelPickModel.length > 0) {
+      return model.provider === this.modelPickProvider && model.modelId === this.modelPickModel;
+    }
+    return model.modelId.length > 0 && model.modelId === this.currentModelId
+      && model.provider === this.currentModelProvider;
+  }
+
   private permissionLabel(): string {
     const current: string = this.snap.permissionsCurrent;
     if (current.length === 0) {
@@ -3164,6 +3214,7 @@ export struct MobileShell {
 
   private clearModelPickSubpage(): void {
     this.stopEffortStarTimer();
+    this.modelPickShowList = false;
     this.modelPickModel = '';
     this.modelPickProvider = '';
     this.modelPickName = '';
@@ -3177,31 +3228,85 @@ export struct MobileShell {
     this.effortStarCanvasReady = false;
   }
 
+  private findModelOption(provider: string, modelId: string): ModelOption | undefined {
+    if (provider.length === 0 || modelId.length === 0) {
+      return undefined;
+    }
+    for (let i: number = 0; i < this.snap.models.length; i++) {
+      const model: ModelOption = this.snap.models[i];
+      if (model.provider === provider && model.modelId === modelId) {
+        return model;
+      }
+    }
+    return undefined;
+  }
+
+  /** 填充思考强度页数据；preferredEffort 无效时回退到模型默认档位。 */
+  private enterModelPick(model: ModelOption, preferredEffort: string): boolean {
+    const efforts: string[] = model.efforts.slice();
+    if (efforts.length === 0 && preferredEffort.length > 0) {
+      efforts.push(preferredEffort);
+    }
+    if (efforts.length === 0 && model.defaultEffort.length > 0) {
+      efforts.push(model.defaultEffort);
+    }
+    if (efforts.length === 0) {
+      return false;
+    }
+    this.stopEffortStarTimer();
+    this.modelPickProvider = model.provider;
+    this.modelPickModel = model.modelId;
+    this.modelPickName = model.modelName.length > 0 ? model.modelName : model.modelId;
+    this.modelPickEfforts = efforts;
+    let target: string = preferredEffort;
+    if (target.length === 0 || efforts.indexOf(target) < 0) {
+      target = model.defaultEffort.length > 0 && efforts.indexOf(model.defaultEffort) >= 0
+        ? model.defaultEffort : efforts[0];
+    }
+    this.modelPickEffort = target;
+    this.modelPickEffortPos = Math.max(0, efforts.indexOf(target));
+    this.effortSliderWidth = 0;
+    this.effortDragging = false;
+    this.effortLabelScale = 1;
+    this.effortStarPhase = 0;
+    this.effortStarCanvasReady = false;
+    return true;
+  }
+
+  /** 打开模型浮层：首页直接展示当前模型的思考强度滑块，点当前模型才进入模型列表。 */
   private openModelSheet(target: string = 'session'): void {
     this.modelTarget = target;
     this.clearModelPickSubpage();
     this.notice = '';
+    let provider: string = this.currentModelProvider;
+    let modelId: string = this.currentModelId;
+    let effort: string = this.currentModelEffort;
+    const def = this.snap.defaultSelection;
+    if ((provider.length === 0 || modelId.length === 0) && def !== undefined) {
+      provider = def.provider;
+      modelId = def.modelId;
+      effort = def.effort;
+    }
+    let current: ModelOption | undefined = this.findModelOption(provider, modelId);
+    if (current === undefined && this.snap.models.length > 0) {
+      current = this.snap.models[0];
+      effort = '';
+    }
+    let seeded: boolean = false;
+    if (current !== undefined) {
+      seeded = this.enterModelPick(current, effort);
+    }
+    this.modelPickShowList = !seeded;
     this.showSheet('model');
   }
 
   private pickModel(model: ModelOption): void {
-    const efforts: string[] = model.efforts;
-    if (efforts.length > 1) {
-      this.modelPickProvider = model.provider;
-      this.modelPickModel = model.modelId;
-      this.modelPickName = model.modelName.length > 0 ? model.modelName : model.modelId;
-      this.modelPickEfforts = efforts.slice();
-      const defaultEffort: string = model.defaultEffort.length > 0 ? model.defaultEffort : efforts[0];
-      this.modelPickEffort = defaultEffort;
-      this.modelPickEffortPos = Math.max(0, efforts.indexOf(defaultEffort));
-      this.effortSliderWidth = 0;
-      this.effortDragging = false;
-      this.effortLabelScale = 1;
-      this.effortStarPhase = 0;
-      this.stopEffortStarTimer();
+    const sameDraft: boolean = model.provider === this.modelPickProvider && model.modelId === this.modelPickModel;
+    if (this.enterModelPick(model, sameDraft ? this.modelPickEffort : model.defaultEffort)) {
+      this.modelPickShowList = false;
       return;
     }
-    const effort: string = efforts.length === 1 ? efforts[0] : (model.defaultEffort.length > 0 ? model.defaultEffort : '');
+    const effort: string = model.efforts.length === 1 ? model.efforts[0] : (model.defaultEffort.length > 0 ? model.defaultEffort : '');
     this.applyModelSelection(model.provider, model.modelId,
       model.modelName.length > 0 ? model.modelName : model.modelId, effort);
   }
@@ -3279,25 +3384,44 @@ export struct MobileShell {
     return key === 'off' || key === 'none';
   }
 
+  private ensureEffortStarSync(): displaySync.DisplaySync {
+    if (this.effortStarSync === undefined) {
+      const created: displaySync.DisplaySync = displaySync.create();
+      try {
+        created.setExpectedFrameRateRange({ expected: 60, min: 30, max: 60 });
+      } catch (e) { /* 跟随应用当前帧率 */ }
+      this.effortStarSync = created;
+    }
+    const sync: displaySync.DisplaySync = this.effortStarSync;
+    if (this.effortStarFrameListener === undefined) {
+      const listener: (info: displaySync.IntervalInfo) => void = (info: displaySync.IntervalInfo): void => {
+        this.onEffortStarFrame(info);
+      };
+      this.effortStarFrameListener = listener;
+      sync.on('frame', listener);
+    }
+    return sync;
+  }
+
   private stopEffortStarTimer(): void {
-    if (this.effortStarTimer >= 0) {
-      clearInterval(this.effortStarTimer);
-      this.effortStarTimer = -1;
+    if (this.effortStarRunning && this.effortStarSync !== undefined) {
+      try {
+        this.effortStarSync.stop();
+      } catch (e) { /* 已停止 */ }
+    }
+    this.effortStarRunning = false;
+    if (this.effortStarFallbackTimer >= 0) {
+      clearInterval(this.effortStarFallbackTimer);
+      this.effortStarFallbackTimer = -1;
     }
     this.effortStarLastTick = 0;
   }
 
-  private syncEffortStarTimer(): void {
-    if (!this.isModelPickMaxEffort()) {
-      this.stopEffortStarTimer();
+  private startEffortStarFallback(): void {
+    if (this.effortStarFallbackTimer >= 0) {
       return;
     }
-    if (this.effortStarTimer >= 0) {
-      return;
-    }
-    this.effortStarLastTick = 0;
-    this.drawEffortStars();
-    this.effortStarTimer = setInterval((): void => {
+    this.effortStarFallbackTimer = setInterval((): void => {
       if (!this.active || !this.appForegroundActive) {
         this.effortStarLastTick = 0;
         return;
@@ -3311,16 +3435,44 @@ export struct MobileShell {
     }, 16);
   }
 
-  private effortStarRandom(index: number, salt: number): number {
-    const raw: number = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
-    return raw - Math.floor(raw);
+  /** 优先跟随 VSync（DisplaySync）驱动星尘，避免 setInterval 与屏幕刷新错拍产生轻微卡顿。 */
+  private syncEffortStarTimer(): void {
+    if (!this.isModelPickMaxEffort()) {
+      this.stopEffortStarTimer();
+      return;
+    }
+    if (this.effortStarRunning) {
+      return;
+    }
+    this.effortStarLastTick = 0;
+    this.drawEffortStars();
+    try {
+      const sync: displaySync.DisplaySync = this.ensureEffortStarSync();
+      sync.start();
+      this.effortStarRunning = true;
+    } catch (e) {
+      this.effortStarRunning = false;
+      this.startEffortStarFallback();
+    }
   }
 
-  private effortStarSize(index: number): number {
-    return 2 + this.effortStarRandom(index, 2.17) * 2.4;
+  private onEffortStarFrame(info: displaySync.IntervalInfo): void {
+    if (!this.effortStarRunning) {
+      return;
+    }
+    if (!this.active || !this.appForegroundActive) {
+      this.effortStarLastTick = 0;
+      return;
+    }
+    const nowMs: number = info.timestamp / 1000000;
+    const elapsed: number = this.effortStarLastTick > 0
+      ? Math.max(1, Math.min(50, nowMs - this.effortStarLastTick)) : 16.67;
+    this.effortStarLastTick = nowMs;
+    this.effortStarPhase = (this.effortStarPhase + elapsed / EFFORT_STAR_CYCLE_MS) % 1;
+    this.drawEffortStars();
   }
 
-  /** 单块 Canvas 自绘星尘，避免每帧更新 20 个 ArkUI 节点导致掉帧。 */
+  /** 单块 Canvas 按 VSync 自绘星尘，预计算布局，逐帧只做坐标与透明度更新。 */
   private drawEffortStars(): void {
     if (!this.effortStarCanvasReady) {
       return;
@@ -3333,16 +3485,16 @@ export struct MobileShell {
       return;
     }
     ctx.fillStyle = '#FFFFFF';
-    for (let i: number = 0; i < EFFORT_STAR_IDS.length; i++) {
-      const progress: number = (this.effortStarPhase + i / EFFORT_STAR_IDS.length) % 1;
-      const size: number = this.effortStarSize(i);
-      const radius: number = size / 2;
+    for (let i: number = 0; i < EFFORT_STAR_SPECS.length; i++) {
+      const spec: EffortStarSpec = EFFORT_STAR_SPECS[i];
+      const progress: number = (this.effortStarPhase + spec.offset) % 1;
+      const radius: number = spec.size / 2;
       const centerX: number = Math.max(radius, Math.min(width - radius, progress * width));
       const centerY: number = radius + 3
-        + this.effortStarRandom(i, 1.31) * Math.max(1, height - 2 * radius - 6);
+        + spec.yRatio * Math.max(1, height - 2 * radius - 6);
       const edgeFade: number = Math.min(1, Math.min(progress / 0.1, (1 - progress) / 0.1));
       const twinkle: number = 0.45 + 0.55
-        * (0.5 + 0.5 * Math.sin(2 * Math.PI * (this.effortStarPhase * 2 + i * 0.41)));
+        * (0.5 + 0.5 * Math.sin(2 * Math.PI * (this.effortStarPhase * 2 + spec.twinkle)));
       ctx.globalAlpha = Math.max(0, Math.min(1, edgeFade * twinkle));
       ctx.beginPath();
       ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
@@ -7918,12 +8070,7 @@ this.ComposerChip('camera', '拍照', false)
             .opacity(this.isModelPickMaxEffort() ? 0 : 1)
             .animation({ duration: 240, curve: Curve.EaseOut })
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-            .accessibilityText('更换模型')
-            .onClick(() => {
-              if (!this.isModelPickMaxEffort()) {
-                this.clearModelPickSubpage();
-              }
-            })
+            .hitTestBehavior(HitTestMode.None)
           Text('使用额度消耗更快')
             .fontSize(13)
             .fontColor('#b06dff')
@@ -7933,6 +8080,10 @@ this.ComposerChip('camera', '拍照', false)
         }
         .width('100%')
         .height(20)
+        .accessibilityText('更换模型')
+        .onClick(() => {
+          this.modelPickShowList = true;
+        })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Center)
@@ -8065,39 +8216,7 @@ this.ComposerChip('camera', '拍照', false)
   ModelSheetContent() {
     Scroll() {
       Column({ space: 10 }) {
-        if (this.modelPickModel.length > 0) {
-          Row({ space: 8 }) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(16)
-                .fontColor([Light.TEXT])
-            }
-            .width(34)
-            .constraintSize({ minHeight: 44 })
-            .backgroundColor(Light.SURFACE_ALT)
-            .accessibilityText('返回模型列表')
-            .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => {
-              this.clearModelPickSubpage();
-            })
-            Column({ space: 2 }) {
-              Text(this.modelPickName)
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text('选择思考强度')
-                .fontSize(12)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
+        if (!this.modelPickShowList && this.modelPickModel.length > 0) {
           this.EffortSliderCard()
 
           Button('使用此模型')
@@ -8115,6 +8234,39 @@ this.ComposerChip('camera', '拍照', false)
         } else if (this.snap.models.length === 0) {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
+          if (this.modelPickModel.length > 0) {
+            Row({ space: 8 }) {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.chevron_left'))
+                  .fontSize(16)
+                  .fontColor([Light.TEXT])
+              }
+              .width(34)
+              .constraintSize({ minHeight: 44 })
+              .backgroundColor(Light.SURFACE_ALT)
+              .accessibilityText('返回思考强度')
+              .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+              .onClick(() => {
+                this.modelPickShowList = false;
+              })
+              Column({ space: 2 }) {
+                Text(this.modelPickName)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text('选择模型')
+                  .fontSize(12)
+                  .fontColor(Light.TEXT_SECONDARY)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
           ForEach(this.snap.models, (model: ModelOption) => {
             Row({ space: 12 }) {
               Stack({ alignContent: Alignment.Center }) {
@@ -8142,7 +8294,7 @@ this.ComposerChip('camera', '拍照', false)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
-              if (this.currentModelProvider === model.provider && this.currentModelId === model.modelId) {
+              if (this.isModelRowSelected(model)) {
                 SymbolGlyph($r('sys.symbol.checkmark_circle'))
                   .fontSize(18)
                   .fontColor([Light.ACCENT])
@@ -8151,7 +8303,7 @@ this.ComposerChip('camera', '拍照', false)
             .width('100%')
             .padding(12)
             .borderRadius(16)
-            .backgroundColor(this.currentModelProvider === model.provider && this.currentModelId === model.modelId
+            .backgroundColor(this.isModelRowSelected(model)
               ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.pickModel(model); })
