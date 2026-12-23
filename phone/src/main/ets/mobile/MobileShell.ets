@@ -428,6 +428,16 @@ export struct MobileShell {
   private effortStarFallbackTimer: number = -1;
   private effortStarSync: displaySync.DisplaySync | undefined = undefined;
   private effortStarFrameListener: ((info: displaySync.IntervalInfo) => void) | undefined = undefined;
+  private effortAutoSaveTimer: number = -1;
+  /** 模型设置串行写入队列：自动保存与“设为默认”共用，避免并发写设置 revision 冲突。 */
+  private saveChain: Promise<void> = Promise.resolve();
+  private desiredKey: string = '';
+  private desiredProvider: string = '';
+  private desiredModelId: string = '';
+  private desiredName: string = '';
+  private desiredEffort: string = '';
+  private desiredMode: string = '';
+  private lastSavedKey: string = '';
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
   @State private modelTarget: string = 'session';
@@ -3253,6 +3263,7 @@ export struct MobileShell {
     if (efforts.length === 0) {
       return false;
     }
+    this.cancelEffortAutoSave();
     this.stopEffortStarTimer();
     this.modelPickProvider = model.provider;
     this.modelPickModel = model.modelId;
@@ -3555,6 +3566,7 @@ export struct MobileShell {
     }
     if (changed) {
       this.pulseEffortLabel();
+      this.scheduleEffortAutoSave();
     }
     this.syncEffortStarTimer();
   }
@@ -3583,28 +3595,109 @@ export struct MobileShell {
     this.updateEffortSelection(ratio * max, true);
   }
 
-  private async applyModelSelection(provider: string, modelId: string, name: string, effort: string): Promise<void> {
-    if (this.modelTarget === 'default') {
+  private cancelEffortAutoSave(): void {
+    if (this.effortAutoSaveTimer >= 0) {
+      clearTimeout(this.effortAutoSaveTimer);
+      this.effortAutoSaveTimer = -1;
+    }
+  }
+
+  /** 拖动/点选滑块后稍等片刻自动保存，避免连续跨档时重复发起请求。 */
+  private scheduleEffortAutoSave(): void {
+    if (this.modelPickModel.length === 0 || this.modelPickEffort.length === 0) {
+      return;
+    }
+    this.cancelEffortAutoSave();
+    const provider: string = this.modelPickProvider;
+    const modelId: string = this.modelPickModel;
+    const name: string = this.modelPickName;
+    const effort: string = this.modelPickEffort;
+    const mode: string = this.modelTarget === 'default' ? 'default' : 'session';
+    this.effortAutoSaveTimer = setTimeout(() => {
+      this.effortAutoSaveTimer = -1;
+      this.enqueueModelPersist(provider, modelId, name, effort, mode).catch((_err: Object) => {});
+    }, 220);
+  }
+
+  /**
+   * 把一次模型写入挂到串行队列。队列每一步执行时读取最新目标值，
+   * 因此连续拖动只会落盘最后一次；自动保存与“设为默认”也不会并发写 revision。
+   */
+  private enqueueModelPersist(provider: string, modelId: string, name: string,
+    effort: string, mode: string): Promise<void> {
+    this.desiredProvider = provider;
+    this.desiredModelId = modelId;
+    this.desiredName = name;
+    this.desiredEffort = effort;
+    this.desiredMode = mode;
+    this.desiredKey = `${mode}|${provider}|${modelId}|${effort}`;
+    this.saveChain = this.saveChain.then(async (): Promise<void> => {
+      await this.drainDesiredModelSave();
+    }).catch((_err: Object): void => {});
+    return this.saveChain;
+  }
+
+  private async drainDesiredModelSave(): Promise<void> {
+    if (this.desiredKey.length === 0) {
+      return;
+    }
+    if (this.desiredKey === this.lastSavedKey) {
+      this.syncCurrentModelFromDesired();
+      return;
+    }
+    const key: string = this.desiredKey;
+    const provider: string = this.desiredProvider;
+    const modelId: string = this.desiredModelId;
+    const name: string = this.desiredName;
+    const effort: string = this.desiredEffort;
+    const mode: string = this.desiredMode;
+    if (mode === 'session' || mode === 'both') {
+      const note: ActionNotice = await this.hub.selectSessionModel(provider, modelId, effort);
+      const err: string = this.actionError(note, ['model.selected']);
+      if (err.length > 0) {
+        if (mode === 'both') {
+          this.notice = `切换模型失败：${err}`;
+        }
+        return;
+      }
+    }
+    if (mode === 'default' || mode === 'both') {
       const message: string = await this.hub.setDefaultModel(provider, modelId, effort);
-      this.notice = message;
+      if (message.indexOf('默认模型已设为') !== 0) {
+        this.notice = message;
+        return;
+      }
+    }
+    this.lastSavedKey = key;
+    if (this.desiredKey === key) {
+      this.syncCurrentModelFromDesired();
+    } else {
+      this.currentModelProvider = provider;
+      this.currentModelId = modelId;
+      this.currentModelName = name;
+      this.currentModelEffort = effort;
+    }
+  }
+
+  private syncCurrentModelFromDesired(): void {
+    this.currentModelProvider = this.desiredProvider;
+    this.currentModelId = this.desiredModelId;
+    this.currentModelName = this.desiredName;
+    this.currentModelEffort = this.desiredEffort;
+  }
+
+  private async applyModelSelection(provider: string, modelId: string, name: string, effort: string): Promise<void> {
+    this.cancelEffortAutoSave();
+    const mode: string = this.modelTarget === 'default' ? 'default' : 'both';
+    const key: string = `${mode}|${provider}|${modelId}|${effort}`;
+    await this.enqueueModelPersist(provider, modelId, name, effort, mode);
+    if (this.lastSavedKey === key) {
       this.currentModelProvider = provider;
       this.currentModelId = modelId;
       this.currentModelName = name;
       this.currentModelEffort = effort;
       this.closeSheet();
-      return;
     }
-    const note: ActionNotice = await this.hub.selectSessionModel(provider, modelId, effort);
-    const err: string = this.actionError(note, ['model.selected']);
-    if (err.length > 0) {
-      this.notice = `切换模型失败：${err}`;
-      return;
-    }
-    this.currentModelProvider = provider;
-    this.currentModelId = modelId;
-    this.currentModelName = name;
-    this.currentModelEffort = effort;
-    this.closeSheet();
   }
 
   private openPermissionSheet(target: string = ''): void {
@@ -7158,7 +7251,8 @@ this.ComposerChip('camera', '拍照', false)
           .fontWeight(500)
           .letterSpacing(0.1)
           .fontColor(Light.TEXT)
-        Text(iconKind === 'appearance' ? `${this.themeModeLabel} · 鸿蒙原生` : subtitle)
+        Text(iconKind === 'appearance' ? `${this.themeModeLabel} · 鸿蒙原生`
+          : (iconKind === 'model' ? `默认 ${this.modelLabel()}` : subtitle))
           .fontSize(12)
           .lineHeight(17)
           .fontColor(Light.TEXT_SECONDARY)
@@ -8213,24 +8307,35 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  ModelDefaultButton() {
+    Column() {
+      Button('设为默认')
+        .fontSize(15)
+        .fontWeight(600)
+        .height(50)
+        .width('100%')
+        .fontColor(Light.ACCENT)
+        .backgroundColor(this.nativeDark ? '#332F6BFF' : '#99FFFFFF')
+        .systemMaterial(tintedMaterial('thick', true,
+          this.nativeDark ? '#66000000' : '#99FFFFFF', true))
+        .border({ width: 0.8, color: this.nativeDark ? '#4D6EA8FF' : '#CCFFFFFF' })
+        .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+        .onClick(() => {
+          this.applyModelSelection(this.modelPickProvider, this.modelPickModel,
+            this.modelPickName, this.modelPickEffort).catch((_err: Object) => {});
+        })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+  }
+
+  @Builder
   ModelSheetContent() {
     Scroll() {
       Column({ space: 10 }) {
         if (!this.modelPickShowList && this.modelPickModel.length > 0) {
           this.EffortSliderCard()
-
-          Button('使用此模型')
-            .fontSize(14)
-            .fontWeight(500)
-            .height(44)
-            .width('100%')
-            .backgroundColor(Light.ACCENT)
-            .fontColor(Light.ON_ACCENT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-            .onClick(() => {
-              this.applyModelSelection(this.modelPickProvider, this.modelPickModel,
-                this.modelPickName, this.modelPickEffort).catch((_err: Object) => {});
-            })
         } else if (this.snap.models.length === 0) {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
@@ -11509,6 +11614,9 @@ this.ComposerChip('camera', '拍照', false)
         } else {
           this.AccountSheetContent()
         }
+      }
+      if (this.sheet === 'model' && !this.modelPickShowList && this.modelPickModel.length > 0) {
+        this.ModelDefaultButton()
       }
     }
     .width('100%')
