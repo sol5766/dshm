@@ -379,7 +379,13 @@ export struct MobileShell {
   @State private effortSliderWidth: number = 0;
   @State private effortDragging: boolean = false;
   @State private effortLabelScale: number = 1;
-  @State private effortStarPhase: number = 0;
+  private effortStarSettings: RenderingContextSettings = new RenderingContextSettings(true);
+  private effortStarCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.effortStarSettings);
+  private effortStarCanvasWidth: number = 0;
+  private effortStarCanvasHeight: number = EFFORT_TRACK_HEIGHT;
+  private effortStarCanvasReady: boolean = false;
+  private effortStarPhase: number = 0;
+  private effortStarLastTick: number = 0;
   private effortStarTimer: number = -1;
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
@@ -3168,6 +3174,7 @@ export struct MobileShell {
     this.effortDragging = false;
     this.effortLabelScale = 1;
     this.effortStarPhase = 0;
+    this.effortStarCanvasReady = false;
   }
 
   private openModelSheet(target: string = 'session'): void {
@@ -3277,6 +3284,7 @@ export struct MobileShell {
       clearInterval(this.effortStarTimer);
       this.effortStarTimer = -1;
     }
+    this.effortStarLastTick = 0;
   }
 
   private syncEffortStarTimer(): void {
@@ -3287,8 +3295,19 @@ export struct MobileShell {
     if (this.effortStarTimer >= 0) {
       return;
     }
+    this.effortStarLastTick = 0;
+    this.drawEffortStars();
     this.effortStarTimer = setInterval((): void => {
-      this.effortStarPhase = (this.effortStarPhase + 16 / EFFORT_STAR_CYCLE_MS) % 1;
+      if (!this.active || !this.appForegroundActive) {
+        this.effortStarLastTick = 0;
+        return;
+      }
+      const now: number = Date.now();
+      const elapsed: number = this.effortStarLastTick > 0
+        ? Math.max(1, Math.min(60, now - this.effortStarLastTick)) : 16;
+      this.effortStarLastTick = now;
+      this.effortStarPhase = (this.effortStarPhase + elapsed / EFFORT_STAR_CYCLE_MS) % 1;
+      this.drawEffortStars();
     }, 16);
   }
 
@@ -3301,29 +3320,57 @@ export struct MobileShell {
     return 2 + this.effortStarRandom(index, 2.17) * 2.4;
   }
 
-  private effortStarProgress(index: number): number {
-    return (this.effortStarPhase + index / EFFORT_STAR_IDS.length) % 1;
-  }
-
-  private effortStarX(index: number): number {
-    const width: number = Math.max(0, this.effortSliderWidth);
-    const size: number = this.effortStarSize(index);
-    return Math.max(0, Math.min(width - size, this.effortStarProgress(index) * width - size / 2));
-  }
-
-  private effortStarY(index: number): number {
-    const available: number = EFFORT_TRACK_HEIGHT - 9;
-    return 4.5 + this.effortStarRandom(index, 1.31) * available;
-  }
-
-  private effortStarOpacity(index: number): number {
-    if (this.effortSliderWidth <= 0) {
-      return 0;
+  /** 单块 Canvas 自绘星尘，避免每帧更新 20 个 ArkUI 节点导致掉帧。 */
+  private drawEffortStars(): void {
+    if (!this.effortStarCanvasReady) {
+      return;
     }
-    const progress: number = this.effortStarProgress(index);
-    const edgeFade: number = Math.min(1, Math.min(progress / 0.1, (1 - progress) / 0.1));
-    const twinkle: number = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(2 * Math.PI * (this.effortStarPhase * 2 + index * 0.41)));
-    return Math.max(0, Math.min(1, edgeFade * twinkle));
+    const width: number = this.effortStarCanvasWidth;
+    const height: number = this.effortStarCanvasHeight > 0 ? this.effortStarCanvasHeight : EFFORT_TRACK_HEIGHT;
+    const ctx: CanvasRenderingContext2D = this.effortStarCtx;
+    ctx.clearRect(0, 0, width, height);
+    if (!this.isModelPickMaxEffort() || width <= 0) {
+      return;
+    }
+    ctx.fillStyle = '#FFFFFF';
+    for (let i: number = 0; i < EFFORT_STAR_IDS.length; i++) {
+      const progress: number = (this.effortStarPhase + i / EFFORT_STAR_IDS.length) % 1;
+      const size: number = this.effortStarSize(i);
+      const radius: number = size / 2;
+      const centerX: number = Math.max(radius, Math.min(width - radius, progress * width));
+      const centerY: number = radius + 3
+        + this.effortStarRandom(i, 1.31) * Math.max(1, height - 2 * radius - 6);
+      const edgeFade: number = Math.min(1, Math.min(progress / 0.1, (1 - progress) / 0.1));
+      const twinkle: number = 0.45 + 0.55
+        * (0.5 + 0.5 * Math.sin(2 * Math.PI * (this.effortStarPhase * 2 + i * 0.41)));
+      ctx.globalAlpha = Math.max(0, Math.min(1, edgeFade * twinkle));
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** 思考强度档位切换触感：优先偏硬预置效果，退回较长短振，尽量明显。 */
+  private effortHaptic(): void {
+    try {
+      const effect: vibrator.VibratePreset = {
+        type: 'preset',
+        effectId: vibrator.HapticFeedback.EFFECT_HARD
+      };
+      vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {
+        this.effortTimeHaptic();
+      });
+    } catch (err) {
+      this.effortTimeHaptic();
+    }
+  }
+
+  private effortTimeHaptic(): void {
+    try {
+      const effect: vibrator.VibrateTime = { type: 'time', duration: 40 };
+      vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {});
+    } catch (err) { /* 无马达或触感关闭时静默 */ }
   }
 
   private pulseEffortLabel(): void {
@@ -3345,6 +3392,7 @@ export struct MobileShell {
     const changed: boolean = effort.length > 0 && effort !== this.modelPickEffort;
     if (changed) {
       this.modelPickEffort = effort;
+      this.effortHaptic();
     }
     if (animateToStop) {
       this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
@@ -7932,23 +7980,22 @@ this.ComposerChip('camera', '拍照', false)
               .position({ x: this.effortStopX(index), y: 25.5 })
               .hitTestBehavior(HitTestMode.None)
           }, (effort: string) => effort)
-          Stack({ alignContent: Alignment.TopStart }) {
-            ForEach(EFFORT_STAR_IDS, (id: number) => {
-              Row()
-                .width(this.effortStarSize(id))
-                .height(this.effortStarSize(id))
-                .borderRadius(this.effortStarSize(id) / 2)
-                .backgroundColor('#FFFFFF')
-                .opacity(this.effortStarOpacity(id))
-                .position({ x: this.effortStarX(id), y: this.effortStarY(id) })
-            }, (id: number) => String(id))
-          }
-          .width('100%')
-          .height(EFFORT_TRACK_HEIGHT)
-          .opacity(this.isModelPickMaxEffort() ? 1 : 0)
-          .animation({ duration: 340, curve: Curve.EaseOut })
-          .position({ x: 0, y: 14 })
-          .hitTestBehavior(HitTestMode.None)
+          Canvas(this.effortStarCtx)
+            .width('100%')
+            .height(EFFORT_TRACK_HEIGHT)
+            .opacity(this.isModelPickMaxEffort() ? 1 : 0)
+            .animation({ duration: 340, curve: Curve.EaseOut })
+            .position({ x: 0, y: 14 })
+            .hitTestBehavior(HitTestMode.None)
+            .onReady(() => {
+              this.effortStarCanvasReady = true;
+              this.drawEffortStars();
+            })
+            .onAreaChange((_oldArea: Area, newArea: Area) => {
+              this.effortStarCanvasWidth = Number(newArea.width);
+              this.effortStarCanvasHeight = Number(newArea.height);
+              this.drawEffortStars();
+            })
           Row()
             .width(EFFORT_THUMB_SIZE)
             .height(EFFORT_THUMB_SIZE)
@@ -8010,6 +8057,7 @@ this.ComposerChip('camera', '拍照', false)
     })
     .onDisAppear(() => {
       this.stopEffortStarTimer();
+      this.effortStarCanvasReady = false;
     })
   }
 
