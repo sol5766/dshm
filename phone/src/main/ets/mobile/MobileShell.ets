@@ -424,13 +424,13 @@ export struct MobileShell {
   /** 模型名/“使用额度消耗更快”标题的墨汁晕染过渡状态。 */
   @State private effortHintOpacity: number = 0;
   @State private effortHintScale: number = 1;
-  @State private effortHintBlur: number = 0;
   @State private effortModelOpacity: number = 1;
   @State private effortModelScale: number = 1;
-  @State private effortModelBlur: number = 0;
+  @State private effortModelShift: number = 0;
   @State private effortInkOpacity: number = 0;
   @State private effortInkSpread: number = 0;
   private effortHintTimer: number = -1;
+  private effortRevealTimer: number = -1;
   private effortInkFadeTimer: number = -1;
   private effortTitleGen: number = 0;
   private effortStarSettings: RenderingContextSettings = new RenderingContextSettings(true);
@@ -3246,6 +3246,10 @@ export struct MobileShell {
       clearTimeout(this.effortHintTimer);
       this.effortHintTimer = -1;
     }
+    if (this.effortRevealTimer >= 0) {
+      clearTimeout(this.effortRevealTimer);
+      this.effortRevealTimer = -1;
+    }
     if (this.effortInkFadeTimer >= 0) {
       clearTimeout(this.effortInkFadeTimer);
       this.effortInkFadeTimer = -1;
@@ -3258,9 +3262,8 @@ export struct MobileShell {
     this.effortInkOpacity = 0;
     this.effortInkSpread = 0;
     this.effortHintScale = 1;
-    this.effortHintBlur = 0;
     this.effortModelScale = 1;
-    this.effortModelBlur = 0;
+    this.effortModelShift = 0;
     if (this.isModelPickMaxEffort()) {
       this.effortHintOpacity = 1;
       this.effortModelOpacity = 0;
@@ -3268,6 +3271,18 @@ export struct MobileShell {
       this.effortHintOpacity = 0;
       this.effortModelOpacity = 1;
     }
+  }
+
+  /** 直接展示模型名与箭头，不播提示和晕染（用于从子页面返回）。 */
+  private showEffortModelTitleDirect(): void {
+    this.clearEffortTitleTimers();
+    this.effortInkOpacity = 0;
+    this.effortInkSpread = 0;
+    this.effortHintOpacity = 0;
+    this.effortHintScale = 1;
+    this.effortModelOpacity = 1;
+    this.effortModelScale = 1;
+    this.effortModelShift = 0;
   }
 
   private scheduleEffortHintMorph(): void {
@@ -3288,34 +3303,46 @@ export struct MobileShell {
     }, EFFORT_HINT_DELAY_MS);
   }
 
-  /** 墨汁晕染：提示文字先放大变虚，彩色墨晕从中心向外扩散淡出，同时模型名从墨色中清晰浮现。 */
+  /** 墨汁晕染：墨滴先从中心洇开，旧提示被墨色吞没淡出，随后模型名从墨晕中浮现并收拢清晰。 */
   private playEffortHintMorph(gen: number): void {
     const ui = this.getUIContext();
     this.effortInkSpread = 0;
     this.effortInkOpacity = 0;
-    this.effortHintBlur = 0;
-    this.effortModelBlur = 8;
+    this.effortModelOpacity = 0;
+    this.effortModelScale = 0.92;
+    this.effortModelShift = 4;
+    this.effortHintOpacity = 1;
+    this.effortHintScale = 1;
     ui.animateTo({ duration: 150, curve: Curve.EaseOut }, () => {
       this.effortInkOpacity = 1;
     });
-    ui.animateTo({ duration: 640, curve: Curve.EaseOut }, () => {
+    ui.animateTo({ duration: 840, curve: Curve.EaseOut }, () => {
       this.effortInkSpread = 1;
-      this.effortHintOpacity = 0;
-      this.effortHintScale = 1.16;
-      this.effortHintBlur = 10;
-      this.effortModelOpacity = 1;
-      this.effortModelScale = 1;
-      this.effortModelBlur = 0;
     });
+    ui.animateTo({ duration: 250, curve: Curve.EaseIn }, () => {
+      this.effortHintOpacity = 0;
+      this.effortHintScale = 0.9;
+    });
+    this.effortRevealTimer = setTimeout((): void => {
+      this.effortRevealTimer = -1;
+      if (gen !== this.effortTitleGen) {
+        return;
+      }
+      ui.animateTo({ duration: 380, curve: Curve.EaseOut }, () => {
+        this.effortModelOpacity = 1;
+        this.effortModelScale = 1;
+        this.effortModelShift = 0;
+      });
+    }, 180);
     this.effortInkFadeTimer = setTimeout((): void => {
       this.effortInkFadeTimer = -1;
       if (gen !== this.effortTitleGen) {
         return;
       }
-      ui.animateTo({ duration: 360, curve: Curve.EaseOut }, () => {
+      ui.animateTo({ duration: 460, curve: Curve.EaseOut }, () => {
         this.effortInkOpacity = 0;
       });
-    }, 380);
+    }, 420);
   }
 
   private onEffortTitleChanged(wasMax: boolean): void {
@@ -3327,10 +3354,9 @@ export struct MobileShell {
     this.clearEffortTitleTimers();
     this.effortInkOpacity = 0;
     this.effortInkSpread = 0;
-    this.effortHintBlur = 0;
     this.effortHintScale = 1;
     this.effortModelScale = 1;
-    this.effortModelBlur = 0;
+    this.effortModelShift = 0;
     if (wasMax && this.effortHintOpacity > 0) {
       this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
         this.effortHintOpacity = 0;
@@ -3350,8 +3376,7 @@ export struct MobileShell {
 
   private closeModelPickList(): void {
     this.modelPickShowList = false;
-    this.resetEffortTitleState();
-    this.scheduleEffortHintMorph();
+    this.showEffortModelTitleDirect();
     this.syncEffortStarTimer();
   }
 
@@ -3360,10 +3385,9 @@ export struct MobileShell {
     this.clearEffortTitleTimers();
     this.effortHintOpacity = 0;
     this.effortHintScale = 1;
-    this.effortHintBlur = 0;
     this.effortModelOpacity = 1;
     this.effortModelScale = 1;
-    this.effortModelBlur = 0;
+    this.effortModelShift = 0;
     this.effortInkOpacity = 0;
     this.effortInkSpread = 0;
     this.modelPickShowList = false;
@@ -3459,6 +3483,8 @@ export struct MobileShell {
     const sameDraft: boolean = model.provider === this.modelPickProvider && model.modelId === this.modelPickModel;
     if (this.enterModelPick(model, sameDraft ? this.modelPickEffort : model.defaultEffort)) {
       this.modelPickShowList = false;
+      this.showEffortModelTitleDirect();
+      this.syncEffortStarTimer();
       return;
     }
     const effort: string = model.efforts.length === 1 ? model.efforts[0] : (model.defaultEffort.length > 0 ? model.defaultEffort : '');
@@ -8334,83 +8360,120 @@ this.ComposerChip('camera', '拍照', false)
           .scale({ x: this.effortLabelScale, y: this.effortLabelScale })
           .animation({ duration: 120, curve: Curve.EaseOut })
         Stack({ alignContent: Alignment.Center }) {
-          // 墨汁晕染：多枚柔边墨团在文字切换瞬间由中心向外化开、变淡，像墨滴在宣纸上洇散
+          // 墨汁晕染底层：墨心先浓、随后向两侧洇开成柔边云团，并甩出细小墨滴
           Column()
-            .width(54)
+            .width(96)
+            .height(34)
+            .borderRadius(17)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 17,
+              colors: [['#B3B06DFF', 0], ['#00B06DFF', 1]]
+            })
+            .opacity(this.effortInkOpacity * 0.9)
+            .scale({
+              x: 0.18 + this.effortInkSpread * 1.45,
+              y: 0.18 + this.effortInkSpread * 0.9
+            })
+            .offset({ x: 0, y: 1 })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(68)
+            .height(32)
+            .borderRadius(16)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 16,
+              colors: [['#A66C8CFF', 0], ['#006C8CFF', 1]]
+            })
+            .opacity(this.effortInkOpacity * 0.85)
+            .scale({
+              x: 0.14 + this.effortInkSpread * 1.25,
+              y: 0.14 + this.effortInkSpread * 0.95
+            })
+            .offset({
+              x: -38 - this.effortInkSpread * 44,
+              y: -2 - this.effortInkSpread * 4
+            })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(64)
             .height(30)
             .borderRadius(15)
             .radialGradient({
               center: ['50%', '50%'],
               radius: 15,
-              colors: [['#99B06DFF', 0], ['#00B06DFF', 1]]
+              colors: [['#9E9273F8', 0], ['#009273F8', 1]]
             })
-            .opacity(this.effortInkOpacity * 0.85)
+            .opacity(this.effortInkOpacity * 0.82)
             .scale({
-              x: 0.22 + this.effortInkSpread * 1.15,
-              y: 0.22 + this.effortInkSpread * 0.82
-            })
-            .offset({ x: 0, y: 1 })
-            .hitTestBehavior(HitTestMode.None)
-          Column()
-            .width(40)
-            .height(24)
-            .borderRadius(12)
-            .radialGradient({
-              center: ['50%', '50%'],
-              radius: 12,
-              colors: [['#8C6C8CFF', 0], ['#006C8CFF', 1]]
-            })
-            .opacity(this.effortInkOpacity * 0.8)
-            .scale({
-              x: 0.18 + this.effortInkSpread * 1.35,
-              y: 0.18 + this.effortInkSpread * 0.95
+              x: 0.14 + this.effortInkSpread * 1.25,
+              y: 0.14 + this.effortInkSpread * 0.92
             })
             .offset({
-              x: -32 - this.effortInkSpread * 26,
-              y: -2 - this.effortInkSpread * 4
-            })
-            .hitTestBehavior(HitTestMode.None)
-          Column()
-            .width(38)
-            .height(22)
-            .borderRadius(11)
-            .radialGradient({
-              center: ['50%', '50%'],
-              radius: 11,
-              colors: [['#859273F8', 0], ['#009273F8', 1]]
-            })
-            .opacity(this.effortInkOpacity * 0.78)
-            .scale({
-              x: 0.18 + this.effortInkSpread * 1.28,
-              y: 0.18 + this.effortInkSpread * 0.9
-            })
-            .offset({
-              x: 34 + this.effortInkSpread * 24,
+              x: 38 + this.effortInkSpread * 46,
               y: 1 + this.effortInkSpread * 3
             })
             .hitTestBehavior(HitTestMode.None)
           Column()
-            .width(10)
-            .height(10)
-            .borderRadius(5)
-            .backgroundColor('#BFB06DFF')
-            .opacity(this.effortInkOpacity * 0.75)
-            .scale({ x: this.effortInkSpread * 1.2, y: this.effortInkSpread * 1.2 })
+            .width(24)
+            .height(16)
+            .borderRadius(8)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 8,
+              colors: [['#996A46E8', 0], ['#006A46E8', 1]]
+            })
+            .opacity(this.effortInkOpacity * 0.55)
+            .scale({ x: this.effortInkSpread, y: this.effortInkSpread })
+            .offset({ x: -6 - this.effortInkSpread * 4, y: 0 })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(14)
+            .height(12)
+            .borderRadius(7)
+            .backgroundColor('#CCB06DFF')
+            .opacity(this.effortInkOpacity * 0.8)
+            .scale({ x: this.effortInkSpread, y: this.effortInkSpread })
             .offset({
-              x: -58 - this.effortInkSpread * 38,
-              y: -9 - this.effortInkSpread * 7
+              x: -64 - this.effortInkSpread * 52,
+              y: -8 - this.effortInkSpread * 8
+            })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(11)
+            .height(9)
+            .borderRadius(5.5)
+            .backgroundColor('#C49273F8')
+            .opacity(this.effortInkOpacity * 0.78)
+            .scale({ x: this.effortInkSpread, y: this.effortInkSpread })
+            .offset({
+              x: 62 + this.effortInkSpread * 48,
+              y: 7 + this.effortInkSpread * 6
+            })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(7)
+            .height(7)
+            .borderRadius(3.5)
+            .backgroundColor('#BF6C8CFF')
+            .opacity(this.effortInkOpacity * 0.72)
+            .scale({ x: this.effortInkSpread, y: this.effortInkSpread })
+            .offset({
+              x: -24 - this.effortInkSpread * 16,
+              y: -10 - this.effortInkSpread * 10
             })
             .hitTestBehavior(HitTestMode.None)
           Column()
             .width(8)
             .height(8)
             .borderRadius(4)
-            .backgroundColor('#A69273F8')
+            .backgroundColor('#B39273F8')
             .opacity(this.effortInkOpacity * 0.72)
-            .scale({ x: this.effortInkSpread * 1.15, y: this.effortInkSpread * 1.15 })
+            .scale({ x: this.effortInkSpread, y: this.effortInkSpread })
             .offset({
-              x: 56 + this.effortInkSpread * 34,
-              y: 8 + this.effortInkSpread * 6
+              x: 28 + this.effortInkSpread * 22,
+              y: 9 + this.effortInkSpread * 7
             })
             .hitTestBehavior(HitTestMode.None)
           Text(`${this.modelPickName} ›`)
@@ -8420,7 +8483,7 @@ this.ComposerChip('camera', '拍照', false)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .opacity(this.effortModelOpacity)
             .scale({ x: this.effortModelScale, y: this.effortModelScale })
-            .blur(this.effortModelBlur)
+            .translate({ x: 0, y: this.effortModelShift })
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .hitTestBehavior(HitTestMode.None)
           Text('使用额度消耗更快')
@@ -8428,7 +8491,41 @@ this.ComposerChip('camera', '拍照', false)
             .fontColor('#b06dff')
             .opacity(this.effortHintOpacity)
             .scale({ x: this.effortHintScale, y: this.effortHintScale })
-            .blur(this.effortHintBlur)
+            .hitTestBehavior(HitTestMode.None)
+          // 墨色薄雾覆在文字上，旧字和新字交替时由墨晕自然遮接，不使用模糊
+          Column()
+            .width(84)
+            .height(24)
+            .borderRadius(12)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 12,
+              colors: [['#73B06DFF', 0], ['#00B06DFF', 1]]
+            })
+            .opacity(this.effortInkOpacity * 0.62)
+            .scale({
+              x: 0.2 + this.effortInkSpread * 1.3,
+              y: 0.2 + this.effortInkSpread * 0.85
+            })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(48)
+            .height(18)
+            .borderRadius(9)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 9,
+              colors: [['#666C8CFF', 0], ['#006C8CFF', 1]]
+            })
+            .opacity(this.effortInkOpacity * 0.5)
+            .scale({
+              x: 0.18 + this.effortInkSpread * 1.2,
+              y: 0.18 + this.effortInkSpread * 0.9
+            })
+            .offset({
+              x: -26 - this.effortInkSpread * 28,
+              y: -1 - this.effortInkSpread * 2
+            })
             .hitTestBehavior(HitTestMode.None)
         }
         .width('100%')
