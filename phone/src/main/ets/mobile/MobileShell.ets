@@ -6192,15 +6192,15 @@ export struct MobileShell {
                   .color(Light.ACCENT)
               } else {
                 SymbolGlyph($r('sys.symbol.plus'))
-                  .fontSize(19)
+                  .fontSize(18)
                   .fontColor([this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
                     ? Light.ACCENT : Light.ICON])
                   .rotate({ angle: this.featureSheetVisible && this.sheet === 'composer' ? 45 : 0 })
                   .animation({ duration: 280, curve: curves.springMotion(0.34, 0.82) })
               }
             }
-            .width(36)
-            .height(36)
+            .width(40)
+            .height(40)
             .backgroundColor(this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
               ? Light.ACCENT_SOFT : Light.TILE_BG)
             .systemMaterial(tintedMaterial('thin', true,
@@ -6208,7 +6208,7 @@ export struct MobileShell {
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .animation({ duration: 240, curve: Curve.EaseOut })
             .accessibilityText('添加内容或指令')
-            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+            .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
               this.openComposerSheet();
@@ -6225,15 +6225,15 @@ export struct MobileShell {
                 .fontColor(Light.TEXT)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 160 })
+                .constraintSize({ maxWidth: 170 })
               SymbolGlyph($r('sys.symbol.chevron_right'))
                 .fontSize(11)
                 .fontColor([Light.TEXT_TERTIARY])
                 .rotate({ angle: 90 })
             }
-            .height(36)
-            .padding({ left: 11, right: 10 })
-            .borderRadius(18)
+            .height(40)
+            .padding({ left: 12, right: 10 })
+            .borderRadius(20)
             .backgroundColor(Light.SURFACE_ALT)
             .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
             .border({ width: 0.5, color: Light.TILE_BORDER })
@@ -6245,20 +6245,21 @@ export struct MobileShell {
 
             Button({ type: ButtonType.Circle }) {
               SymbolGlyph($r('sys.symbol.arrow_up'))
-                .fontSize(19)
+                .fontSize(18)
                 .fontColor([Color.White])
             }
-            .width(46)
-            .height(46)
+            .width(40)
+            .height(40)
             .backgroundColor($r('sys.color.brand'))
             .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
-            .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 5 })
+            .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
             .accessibilityText('发送消息')
             .enabled(this.homeCanSend())
             .opacity(this.homeCanSend() ? 1 : 0.35)
             .scale({ x: this.homeCanSend() ? 1 : 0.92, y: this.homeCanSend() ? 1 : 0.92 })
             .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
             .onClick(() => {
               this.quickSend().catch((_err: Object) => {});
             })
