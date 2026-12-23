@@ -162,7 +162,7 @@ const EFFORT_STAR_IDS: number[] = [
 ];
 const EFFORT_TRACK_HEIGHT: number = 28;
 const EFFORT_THUMB_SIZE: number = 36;
-const EFFORT_STAR_CYCLE_MS: number = 3000;
+const EFFORT_STAR_CYCLE_MS: number = 1500;
 
 /**
  * 原生界面主题色板：明亮/暗黑两套，由主题模式解析后的 NATIVE_DARK 实时取值。
@@ -3265,6 +3265,11 @@ export struct MobileShell {
   private isModelPickMaxEffort(): boolean {
     const max: number = this.effortSliderMax();
     return max > 0 && this.modelPickEffort === this.modelPickEfforts[max];
+  }
+
+  private isModelPickOffEffort(): boolean {
+    const key: string = this.modelPickEffort.trim().toLowerCase();
+    return key === 'off' || key === 'none';
   }
 
   private stopEffortStarTimer(): void {
@@ -7845,7 +7850,9 @@ this.ComposerChip('camera', '拍照', false)
         Text(this.effortDisplayName(this.modelPickEffort))
           .fontSize(18)
           .fontWeight(600)
-          .fontColor(this.isModelPickMaxEffort() ? '#b06dff' : Light.ACCENT)
+          .fontColor(this.isModelPickMaxEffort()
+            ? '#b06dff'
+            : (this.isModelPickOffEffort() ? (NATIVE_DARK ? '#9AA3B2' : '#4B5563') : Light.ACCENT))
           .padding({ left: 12, right: 12, top: 5, bottom: 5 })
           .borderRadius(10)
           .backgroundColor(this.isModelPickMaxEffort()
@@ -7920,6 +7927,8 @@ this.ComposerChip('camera', '拍照', false)
               .borderRadius(2.5)
               .backgroundColor(index <= Math.round(this.modelPickEffortPos)
                 ? '#CCFFFFFF' : (NATIVE_DARK ? '#80FFFFFF' : '#66000000'))
+              .opacity(this.isModelPickMaxEffort() ? 0 : 1)
+              .animation({ duration: 240, curve: Curve.EaseOut })
               .position({ x: this.effortStopX(index), y: 25.5 })
               .hitTestBehavior(HitTestMode.None)
           }, (effort: string) => effort)
