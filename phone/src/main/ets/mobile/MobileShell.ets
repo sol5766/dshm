@@ -1944,8 +1944,9 @@ export struct MobileShell {
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
     if (selectionChanged) {
       this.lastSelectedSession = snapshot.selectedSessionId;
-      this.syncDefaultModel(snapshot);
-    } else if (this.currentModelId.length === 0 && snapshot.defaultSelection !== undefined) {
+    }
+    // 默认模型只在 App 启动（当前选择尚为空）时作为初始选择，之后保留用户当前选中的模型。
+    if (this.currentModelId.length === 0 && snapshot.defaultSelection !== undefined) {
       this.syncDefaultModel(snapshot);
     }
     if (this.detailOpen) {
@@ -2462,10 +2463,17 @@ export struct MobileShell {
   private openNewSessionSheet(): void {
     this.notice = '';
     const def = this.snap.defaultSelection;
-    this.newModelProvider = def === undefined ? '' : def.provider;
-    this.newModelId = def === undefined ? '' : def.modelId;
-    this.newModelEffort = def === undefined ? '' : def.effort;
-    this.newModelName = this.newModelId.length > 0 ? this.newModelId : '';
+    if (this.currentModelProvider.length > 0 && this.currentModelId.length > 0) {
+      this.newModelProvider = this.currentModelProvider;
+      this.newModelId = this.currentModelId;
+      this.newModelEffort = this.currentModelEffort;
+      this.newModelName = this.currentModelName.length > 0 ? this.currentModelName : this.currentModelId;
+    } else {
+      this.newModelProvider = def === undefined ? '' : def.provider;
+      this.newModelId = def === undefined ? '' : def.modelId;
+      this.newModelEffort = def === undefined ? '' : def.effort;
+      this.newModelName = this.newModelId.length > 0 ? this.newModelId : '';
+    }
     for (let i = 0; i < this.snap.models.length; i++) {
       const m: ModelOption = this.snap.models[i];
       if (m.provider === this.newModelProvider && m.modelId === this.newModelId) {
@@ -2826,6 +2834,9 @@ export struct MobileShell {
       this.notice = fresh.lastError.length > 0 ? fresh.lastError : '新建会话失败';
       return;
     }
+    if (this.currentModelProvider.length > 0 && this.currentModelId.length > 0) {
+      await this.hub.selectSessionModel(this.currentModelProvider, this.currentModelId, this.currentModelEffort);
+    }
     const ok: boolean = await this.hub.sendPrompt(text);
     this.sending = false;
     if (ok) {
@@ -3067,7 +3078,7 @@ export struct MobileShell {
   private sheetSubtitle(): string {
     if (this.sheet === 'model') {
       return this.modelTarget === 'default'
-        ? '选择新会话默认使用的模型与推理强度'
+        ? '切换当前使用的模型与推理强度'
         : '选择当前会话使用的模型与推理强度';
     }
     if (this.sheet === 'permission') {
@@ -3227,6 +3238,22 @@ export struct MobileShell {
       return `${name} · ${this.currentModelEffort}`;
     }
     return name;
+  }
+
+  private defaultModelLabel(): string {
+    const def = this.snap.defaultSelection;
+    if (def !== undefined && def.modelId.length > 0) {
+      let name: string = def.modelId;
+      for (let i: number = 0; i < this.snap.models.length; i++) {
+        const m: ModelOption = this.snap.models[i];
+        if (m.provider === def.provider && m.modelId === def.modelId) {
+          name = m.modelName.length > 0 ? m.modelName : m.modelId;
+          break;
+        }
+      }
+      return def.effort.length > 0 ? `${name} · ${def.effort}` : name;
+    }
+    return this.modelLabel();
   }
 
   private isDefaultModelOption(model: ModelOption): boolean {
@@ -3530,6 +3557,7 @@ export struct MobileShell {
     const sameDraft: boolean = model.provider === this.modelPickProvider && model.modelId === this.modelPickModel;
     if (this.enterModelPick(model, sameDraft ? this.modelPickEffort : model.defaultEffort)) {
       this.modelPickShowList = false;
+      this.syncActiveModelFromPick();
       this.showEffortModelTitleDirect();
       this.syncEffortStarTimer();
       if (this.modelTarget === 'session') {
@@ -3783,6 +3811,7 @@ export struct MobileShell {
     const wasMax: boolean = this.isModelPickMaxEffort();
     if (changed) {
       this.modelPickEffort = effort;
+      this.syncActiveModelFromPick();
       this.effortHaptic();
       this.onEffortTitleChanged(wasMax);
     }
@@ -3872,9 +3901,7 @@ export struct MobileShell {
       return;
     }
     if (this.desiredKey === this.lastSavedKey) {
-      if (this.desiredMode !== 'local') {
-        this.syncCurrentModelFromDesired();
-      }
+      this.syncCurrentModelFromDesired();
       return;
     }
     const key: string = this.desiredKey;
@@ -3885,6 +3912,7 @@ export struct MobileShell {
     const mode: string = this.desiredMode;
     if (mode === 'local') {
       this.lastSavedKey = key;
+      this.syncCurrentModelFromDesired();
       return;
     }
     if (mode === 'session' || mode === 'both') {
@@ -3920,6 +3948,14 @@ export struct MobileShell {
     this.currentModelId = this.desiredModelId;
     this.currentModelName = this.desiredName;
     this.currentModelEffort = this.desiredEffort;
+  }
+
+  /** 切换模型或调整思考强度后立即更新当前选中模型（不改变默认模型）。 */
+  private syncActiveModelFromPick(): void {
+    this.currentModelProvider = this.modelPickProvider;
+    this.currentModelId = this.modelPickModel;
+    this.currentModelName = this.modelPickName;
+    this.currentModelEffort = this.modelPickEffort;
   }
 
   private async applyModelSelection(provider: string, modelId: string, name: string, effort: string): Promise<boolean> {
@@ -7524,7 +7560,7 @@ this.ComposerChip('camera', '拍照', false)
           .letterSpacing(0.1)
           .fontColor(Light.TEXT)
         Text(iconKind === 'appearance' ? `${this.themeModeLabel} · 鸿蒙原生`
-          : (iconKind === 'model' ? `默认 ${this.modelLabel()}` : subtitle))
+          : (iconKind === 'model' ? `当前 ${this.modelLabel()}` : subtitle))
           .fontSize(12)
           .lineHeight(17)
           .fontColor(Light.TEXT_SECONDARY)
@@ -8304,7 +8340,7 @@ this.ComposerChip('camera', '拍照', false)
 
         this.SectionTitle('模型与对话', '')
         Column() {
-          this.MeFeatureRow('model', '模型设置', `默认 ${this.modelLabel()}`, 'models')
+          this.MeFeatureRow('model', '模型设置', `当前 ${this.modelLabel()}`, 'models')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
           this.MeFeatureRow('presets', 'Agent 预设', `${this.snap.presets.length} 个预设`, 'presets')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
@@ -9476,14 +9512,14 @@ this.ComposerChip('camera', '拍照', false)
               .fontSize(12)
               .letterSpacing(0.4)
               .fontColor(Light.TEXT_SECONDARY)
-            Text(this.modelLabel())
+            Text(this.defaultModelLabel())
               .fontSize(17)
               .fontWeight(600)
               .letterSpacing(0.1)
               .fontColor(Light.TEXT)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text('新会话默认使用，可在会话内单独切换')
+            Text('仅决定 App 启动时默认选择的模型')
               .fontSize(11)
               .fontColor(Light.TEXT_TERTIARY)
               .maxLines(1)
