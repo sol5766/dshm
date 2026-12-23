@@ -59,6 +59,8 @@ const PREF_KEY_UI_STYLE: string = 'uiStyle';
 /** 界面风格默认策略版本：2 = 新装与升级统一默认官方 DSH 原生界面（旧版自动落盘的鸿蒙原生一次性归一） */
 const PREF_KEY_UI_STYLE_POLICY: string = 'uiStylePolicyVersion';
 const PREF_KEY_ACTIVE_HOST: string = 'activeHost';
+/** 启动缓存：默认模型 / 默认工作空间 / 默认权限（JSON，见 MobileDefaultsCache） */
+const PREF_KEY_MOBILE_DEFAULTS_CACHE: string = 'mobileDefaultsCache';
 /** 语音伴随悬浮条播报音色：female / male / online（2026-12-22） */
 const PREF_KEY_COMPANION_VOICE: string = 'companionVoice';
 /** 语音伴随悬浮条背景透明度百分比（35-100，2026-12-22） */
@@ -87,6 +89,22 @@ export const KEY_ACTIVE_HOST_NAME: string = 'dshmActiveHostName';
 export interface ActiveHostChoice {
   id: string;
   name: string;
+}
+
+/**
+ * 移动端启动缓存：把最近一次与 Host 对齐的默认模型 / 默认工作空间 / 默认权限
+ * 存在本机，App 启动首帧即可展示；Host 加载完成后由调用方重新核对并回写。
+ */
+export interface MobileDefaultsCache {
+  modelProvider: string;
+  modelId: string;
+  modelName: string;
+  modelEffort: string;
+  workspacePath: string;
+  workspaceId: string;
+  workspaceName: string;
+  permissionPreset: string;
+  permissionLabel: string;
 }
 
 /** 把任意输入收窄为界面风格；未知值回退到 fallback（默认官方 DSH 界面） */
@@ -122,6 +140,8 @@ export const KEY_NATIVE_DARK: string = 'dshmNativeDark';
 export const KEY_APP_FOREGROUND: string = 'dshForegroundTick';
 /** 应用是否处于前台（布尔；后台时原生壳暂停 UI 快照刷新与任务页轮询） */
 export const KEY_APP_FOREGROUND_ACTIVE: string = 'dshForegroundActive';
+/** 是否正在等待系统浏览器完成 DeepSeek 授权回调（后台期间据此临时保活 Host）。 */
+export const KEY_ACCOUNT_BROWSER_LOGIN: string = 'dshAccountBrowserLogin';
 
 /**
  * 把主题模式**真正应用到系统**（D1 §7.6.5 判据：1 秒内生效）。
@@ -445,6 +465,55 @@ export class LocalPrefs {
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'saveActiveHost failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取移动端启动缓存；无记录或解析失败返回 undefined。 */
+  async loadMobileDefaultsCache(): Promise<MobileDefaultsCache | undefined> {
+    if (this.store === undefined) {
+      return undefined;
+    }
+    try {
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_MOBILE_DEFAULTS_CACHE, '');
+      const text: string = typeof raw === 'string' ? raw : '';
+      if (text.length === 0) {
+        return undefined;
+      }
+      const parsed = JSON.parse(text) as MobileDefaultsCache;
+      if (parsed === null || parsed === undefined) {
+        return undefined;
+      }
+      return {
+        modelProvider: typeof parsed.modelProvider === 'string' ? parsed.modelProvider : '',
+        modelId: typeof parsed.modelId === 'string' ? parsed.modelId : '',
+        modelName: typeof parsed.modelName === 'string' ? parsed.modelName : '',
+        modelEffort: typeof parsed.modelEffort === 'string' ? parsed.modelEffort : '',
+        workspacePath: typeof parsed.workspacePath === 'string' ? parsed.workspacePath : '',
+        workspaceId: typeof parsed.workspaceId === 'string' ? parsed.workspaceId : '',
+        workspaceName: typeof parsed.workspaceName === 'string' ? parsed.workspaceName : '',
+        permissionPreset: typeof parsed.permissionPreset === 'string' ? parsed.permissionPreset : '',
+        permissionLabel: typeof parsed.permissionLabel === 'string' ? parsed.permissionLabel : ''
+      };
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadMobileDefaultsCache failed: %{public}s', e.message);
+      return undefined;
+    }
+  }
+
+  /** 写入移动端启动缓存（最佳努力；失败只记诊断日志）。 */
+  async saveMobileDefaultsCache(cache: MobileDefaultsCache): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      await this.store.put(PREF_KEY_MOBILE_DEFAULTS_CACHE, JSON.stringify(cache));
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveMobileDefaultsCache failed: %{public}s', e.message);
       return false;
     }
   }

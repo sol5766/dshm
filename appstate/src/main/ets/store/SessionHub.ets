@@ -31,11 +31,20 @@
 
 import { Connection } from 'connection';
 import { SessionJob } from '../model/Jobs';
+import { emptyAccountOverview, projectAccountOverview } from '../model/Account';
+import type { AccountOverview } from '../model/Account';
 import { ConnectionState } from 'connection';
 import { MAX_ATTACHMENT_BYTES } from 'platform';
 import type { DiagnosticReport, EventSink, HostFacts, RemoteFailure, RpcResult, StreamSink } from 'connection';
 import { EVENTS_RESULT_ENDPOINT, getArray, getBoolean, getNumber, getRecord, getString, readPath } from 'connection';
 import {
+  ACCOUNT_GET_STATE_ENDPOINT,
+  ACCOUNT_GET_PROFILE_ENDPOINT,
+  ACCOUNT_GET_BALANCE_ENDPOINT,
+  ACCOUNT_SIGN_OUT_ENDPOINT,
+  ACCOUNT_START_SIGN_IN_ENDPOINT,
+  ACCOUNT_CANCEL_SIGN_IN_ENDPOINT,
+  ACCOUNT_HAS_RUNNING_TASKS_ENDPOINT,
   APPROVAL_ALLOWED_ONCE,
   APPROVAL_REJECTED,
   argsFor,
@@ -91,9 +100,11 @@ import {
   WORKSPACE_FOLLOW_ENDPOINT,
   WORKSPACE_DELETE_ENDPOINT,
   WORKSPACE_ARCHIVE_SESSION_ENDPOINT,
+  WORKSPACE_UNARCHIVE_SESSION_ENDPOINT,
   SKILLS_LIST_ENDPOINT,
   WORKSPACE_FILES_CHANGES_ENDPOINT,
   GOALS_GET_ENDPOINT,
+  GOALS_CREATE_ENDPOINT,
   MESSAGE_FEEDBACK_DELETE_ENDPOINT,
   MESSAGE_FEEDBACK_LIST_ENDPOINT,
   MESSAGE_FEEDBACK_PUT_ENDPOINT,
@@ -539,6 +550,8 @@ export class SessionHub {
   private static readonly STARTUP_GRACE_MS: number = 12000;
   private hostName: string = '';
   private authority: string = '';
+  /** 浏览器登录回调应回到的 Host origin（不含路径前缀，如 http://127.0.0.1:3131）。 */
+  private accountCallbackOrigin: string = '';
   private sessions: SessionListItem[] = [];
   private pendingList: PendingItem[] = [];
   private trajectoryList: TrajectoryItem[] = [];
@@ -806,6 +819,7 @@ export class SessionHub {
     }
     this.hostName = cfg.name;
     this.authority = cfg.authority;
+    this.accountCallbackOrigin = `${cfg.scheme}://${cfg.authority}`;
     this.lastError = '';
     this.notify();
     return true;
@@ -3568,6 +3582,40 @@ export class SessionHub {
     return notice('session.archived');
   }
 
+
+  /**
+   * 取消归档一个会话：请求 {sessionId}，回复完整归档集合。
+   */
+  async unarchiveSession(sessionId: string): Promise<ActionNotice> {
+    if (sessionId.length === 0) {
+      return notice('unarchive.no-session');
+    }
+    if (!this.unaryReady) {
+      return noticeWith('offline', 'action', 'session.unarchive');
+    }
+    const inner: Record<string, Object> = {};
+    inner['sessionId'] = sessionId;
+    const args: Object | undefined = argsFor(WORKSPACE_UNARCHIVE_SESSION_ENDPOINT, inner as Object);
+    if (args === undefined) {
+      return noticeWith('contract.missing', 'endpoint', WORKSPACE_UNARCHIVE_SESSION_ENDPOINT);
+    }
+    const result: RpcResult = await this.conn.call(WORKSPACE_UNARCHIVE_SESSION_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      this.record(`workspace/unarchiveSession fail ${code}`);
+      return noticeWith('unarchive.failed', 'reason',
+        friendlyFailure(code, f === undefined ? '' : f.message));
+    }
+    const value: Object | undefined = result.value;
+    if (value !== undefined) {
+      this.archivedIds = getStringArray(value, 'archivedSessionIds');
+    }
+    this.record(`unarchive ok ${sessionId.substring(0, 12)}（归档集 ${this.archivedIds.length}）`);
+    this.notify();
+    return notice('session.unarchived');
+  }
+
   /**
    * **复制**一个预设（E169：官方唯一的创建入口）。
    *
@@ -3932,6 +3980,44 @@ export class SessionHub {
     this.goalNote = parsed.length === 0 ? '该会话当前没有长期目标。' : '';
     this.record('goals/get ok len=' + parsed.length);
     this.notify();
+  }
+
+  /** 创建当前会话的长期目标（官方 `goals/create` 路径）。 */
+  async createGoal(objective: string): Promise<ActionNotice> {
+    const text: string = objective.trim();
+    if (!this.unaryReady) {
+      return noticeWith('offline', 'action', 'goal.create');
+    }
+    const agent: string = this.commandsFor.length > 0 ? this.commandsFor : this.selectedSessionId;
+    if (agent.length === 0) {
+      return notice('goal.needs-session');
+    }
+    if (text.length === 0) {
+      return noticeWith('goal.empty', 'action', 'goal.create');
+    }
+    const request: Record<string, string> = { 'objective': text };
+    const inner: Record<string, Object> = {
+      'agentId': agent,
+      'request': request as Object
+    };
+    const args: Object | undefined = argsFor(GOALS_CREATE_ENDPOINT, inner as Object);
+    if (args === undefined) {
+      return noticeWith('contract.missing', 'endpoint', GOALS_CREATE_ENDPOINT);
+    }
+    const result: RpcResult = await this.conn.call(GOALS_CREATE_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      const why: string = friendlyFailure(code, f === undefined ? '' : f.message);
+      this.record('goals/create fail ' + code + ' ' + (f === undefined ? '' : f.message));
+      return noticeWith('goal.failed', 'reason', why);
+    }
+    const parsed: string | undefined = goalTextFromReply(result.value);
+    this.goalText = parsed !== undefined && parsed.length > 0 ? parsed : text;
+    this.goalNote = '';
+    this.record('goals/create ok len=' + this.goalText.length);
+    this.notify();
+    return noticeWith('goal.created', 'objective', this.goalText);
   }
 
   /**
@@ -4771,6 +4857,154 @@ export class SessionHub {
     const failed: boolean = kind === 'error';
     const sessionId: string = this.selectedSessionId;
     hooks.onTurn(notifyInputForTurn(sessionId, this.titleOf(sessionId), this.hostName, failed));
+  }
+
+  // ───────────────────────── DeepSeek 账号（我的页顶部卡片 + 账号管理浮层） ─────────────────────────
+
+  /** profile/balance/signOut 共用的客户端身份元数据（对齐官方 accountClientMetadata）。 */
+  private accountClientMetadata(): Object {
+    const client: Record<string, Object> = {};
+    client['version'] = 'dshm-harmony';
+    client['locale'] = 'zh-CN';
+    client['timezoneOffsetSeconds'] = -new Date().getTimezoneOffset() * 60;
+    return client as Object;
+  }
+
+  /**
+   * 读取账号概览：状态 → 资料 → 余额。
+   *
+   * 任一查询失败都不抛异常：界面按已确认的部分展示、失败项回退到「前往开放平台查看」。
+   * 未登录时只返回 signedIn=false，不再请求资料与余额。
+   */
+  async loadAccountOverview(): Promise<AccountOverview> {
+    const empty: Record<string, Object> = {};
+    const stateArgs: Object | undefined = argsFor(ACCOUNT_GET_STATE_ENDPOINT, empty as Object);
+    if (stateArgs === undefined) {
+      return emptyAccountOverview();
+    }
+    const stateResult: RpcResult = await this.conn.call(ACCOUNT_GET_STATE_ENDPOINT, stateArgs);
+    if (!stateResult.ok) {
+      const f = stateResult.error;
+      this.record(`account/getState fail ${f === undefined ? '?' : f.code}`);
+      return emptyAccountOverview();
+    }
+    const status: string = getString(stateResult.value, 'status') ?? '';
+    this.record(`account/getState ${status.length > 0 ? status : '(empty)'}`);
+    if (status !== 'credential-stored') {
+      return projectAccountOverview(stateResult.value, undefined, undefined);
+    }
+
+    const body: Record<string, Object> = {};
+    body['client'] = this.accountClientMetadata();
+    let profileValue: Object | undefined = undefined;
+    const profileArgs: Object | undefined = argsFor(ACCOUNT_GET_PROFILE_ENDPOINT, body as Object);
+    if (profileArgs !== undefined) {
+      const profileResult: RpcResult = await this.conn.call(ACCOUNT_GET_PROFILE_ENDPOINT, profileArgs);
+      if (profileResult.ok) {
+        profileValue = profileResult.value;
+        this.record('account/getProfile ok');
+      } else {
+        const f = profileResult.error;
+        this.record(`account/getProfile fail ${f === undefined ? '?' : f.code}`);
+      }
+    }
+
+    let balanceValue: Object | undefined = undefined;
+    const balanceArgs: Object | undefined = argsFor(ACCOUNT_GET_BALANCE_ENDPOINT, body as Object);
+    if (balanceArgs !== undefined) {
+      const balanceResult: RpcResult = await this.conn.call(ACCOUNT_GET_BALANCE_ENDPOINT, balanceArgs);
+      if (balanceResult.ok) {
+        balanceValue = balanceResult.value;
+        this.record('account/getBalance ok');
+      } else {
+        const f = balanceResult.error;
+        this.record(`account/getBalance fail ${f === undefined ? '?' : f.code}`);
+      }
+    }
+
+    return projectAccountOverview(stateResult.value, profileValue, balanceValue);
+  }
+
+  /** 启动 DeepSeek 浏览器登录；返回含登录尝试信息与 authorizeUrl 的新状态。 */
+  async startAccountSignIn(): Promise<AccountOverview> {
+    if (this.accountCallbackOrigin.length === 0) {
+      this.record('account/startSignIn fail no-origin');
+      return emptyAccountOverview();
+    }
+    const body: Record<string, Object> = {};
+    body['client'] = this.accountClientMetadata();
+    body['callbackOrigin'] = this.accountCallbackOrigin;
+    body['loginSource'] = 'web';
+    const args: Object | undefined = argsFor(ACCOUNT_START_SIGN_IN_ENDPOINT, body as Object);
+    if (args === undefined) {
+      return emptyAccountOverview();
+    }
+    const result: RpcResult = await this.conn.call(ACCOUNT_START_SIGN_IN_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      this.record(`account/startSignIn fail ${f === undefined ? '?' : f.code}`);
+      return emptyAccountOverview();
+    }
+    const status: string = getString(result.value, 'status') ?? '';
+    this.record(`account/startSignIn ${status.length > 0 ? status : '(empty)'}`);
+    if (status === 'credential-stored') {
+      return this.loadAccountOverview();
+    }
+    return projectAccountOverview(result.value, undefined, undefined);
+  }
+
+  /** 取消正在等待的浏览器登录尝试；返回取消后的账号状态。 */
+  async cancelAccountSignIn(attemptId: string): Promise<AccountOverview> {
+    const body: Record<string, Object> = {};
+    body['attemptId'] = attemptId;
+    const args: Object | undefined = argsFor(ACCOUNT_CANCEL_SIGN_IN_ENDPOINT, body as Object);
+    if (args === undefined) {
+      return emptyAccountOverview();
+    }
+    const result: RpcResult = await this.conn.call(ACCOUNT_CANCEL_SIGN_IN_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      this.record(`account/cancelSignIn fail ${f === undefined ? '?' : f.code}`);
+      return emptyAccountOverview();
+    }
+    const status: string = getString(result.value, 'status') ?? '';
+    this.record(`account/cancelSignIn ${status.length > 0 ? status : '(empty)'}`);
+    if (status === 'credential-stored') {
+      return this.loadAccountOverview();
+    }
+    return projectAccountOverview(result.value, undefined, undefined);
+  }
+
+  /** 是否有正在使用账号凭据的任务（退出登录前用于提示影响范围）。 */
+  async hasRunningAccountTasks(): Promise<boolean> {
+    const empty: Record<string, Object> = {};
+    const args: Object | undefined = argsFor(ACCOUNT_HAS_RUNNING_TASKS_ENDPOINT, empty as Object);
+    if (args === undefined) {
+      return false;
+    }
+    const result: RpcResult = await this.conn.call(ACCOUNT_HAS_RUNNING_TASKS_ENDPOINT, args);
+    if (!result.ok) {
+      return false;
+    }
+    return JSON.stringify(result.value) === 'true';
+  }
+
+  /** 退出本机保存的 DeepSeek 账号凭据；不会删除数据。 */
+  async signOutAccount(): Promise<boolean> {
+    const body: Record<string, Object> = {};
+    body['client'] = this.accountClientMetadata();
+    const args: Object | undefined = argsFor(ACCOUNT_SIGN_OUT_ENDPOINT, body as Object);
+    if (args === undefined) {
+      return false;
+    }
+    const result: RpcResult = await this.conn.call(ACCOUNT_SIGN_OUT_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      this.record(`account/signOut fail ${f === undefined ? '?' : f.code}`);
+      return false;
+    }
+    this.record('account/signOut ok');
+    return true;
   }
 
   private record(line: string): void {

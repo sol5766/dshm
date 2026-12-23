@@ -85,7 +85,7 @@ export { FloatingBallService, fetchFloatingStatus } from './system/FloatingBall'
 export { OcrService } from './system/OcrService';
 export type { FloatingStatus } from './system/FloatingBall';
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
-export { immersiveMaterialOf, immersiveMaterialSupported, dialogMaterial, shellMaterial, controlMaterial, adaptiveMaterial, tintedMaterial } from './ui/ImmersiveMaterialKit';
+export { immersiveMaterialOf, immersiveMaterialSupported, dialogMaterial, shellMaterial, controlMaterial, adaptiveMaterial, tintedMaterial, actionButtonMaterial } from './ui/ImmersiveMaterialKit';
 
 // ── 输入设备采集（P3：输入模态的**真实事实**来源；SDK 枚举，不靠形态猜） ──
 export { readInputSources, watchInputSources } from './system/InputDevices';
@@ -98,6 +98,7 @@ export {
   KEY_LOCAL_HOST_WORKSPACE,
   KEY_APP_FOREGROUND,
   KEY_APP_FOREGROUND_ACTIVE,
+  KEY_ACCOUNT_BROWSER_LOGIN,
   KEY_THEME_MODE,
   KEY_NATIVE_DARK,
   KEY_UI_STYLE,
@@ -109,7 +110,7 @@ export {
   UiStyle,
   uiStyleOf
 } from './system/LocalPrefs';
-export type { ActiveHostChoice } from './system/LocalPrefs';
+export type { ActiveHostChoice, MobileDefaultsCache } from './system/LocalPrefs';
 export {
   // 【2026-10-03】启动期**幂等认领**本应用在公共 Download 下的专属目录
   //（DOWNLOAD 模式、无 UI、每次启动重认一次）。结果经 `buildHostEnv()` 的
@@ -120,6 +121,7 @@ export {
   MAX_ATTACHMENT_BYTES,
   PickOutcome,
   pickDocument,
+  pickImage,
   pickFolder,
   // 【2026-10-03】"用户可见目录 + agent 可读写删"用到的两件设备能力
   // （见 dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md）。

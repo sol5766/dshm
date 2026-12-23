@@ -143,6 +143,33 @@ export function adaptiveMaterial(interactive: boolean,
 }
 
 /**
+ * 半模态等系统浮层内的主操作按钮材质（API 26）：THICK + 交互形变 + 触点光感 + 彩色材质层。
+ * 官方约束：Button 的 systemMaterial 需开启 interactive / lightEffect 才带系统形变与光感反馈；
+ * 不再叠加自定义按压缩放、描边或光圈，避免遮挡材质滤镜。
+ */
+export function actionButtonMaterial(materialColor: string):
+  uiMaterial.ImmersiveMaterial | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    if (typeof uiMaterial.isImmersiveMaterialSupported === 'function'
+      && !uiMaterial.isImmersiveMaterialSupported()) {
+      return undefined;
+    }
+    return new uiMaterial.ImmersiveMaterial({
+      style: uiMaterial.ImmersiveStyle.THICK,
+      materialColor: materialColor,
+      applyShadow: true,
+      interactive: true,
+      lightEffect: { color: '#66FFFFFF' }
+    });
+  } catch (e) {
+    return undefined;
+  }
+}
+
+/**
  * 带色调/交互参数的原生沉浸材质（API 26），供原生移动界面统一使用。
  * 风格参数用中性字符串表达，调用方不需要接触 `uiMaterial` 枚举（避免低版本求值崩溃）。
  */

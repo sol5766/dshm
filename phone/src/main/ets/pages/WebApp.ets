@@ -5569,7 +5569,7 @@ struct WebApp {
     const wide: boolean = this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP;
     const opts: SheetOptions = {
       preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
-      height: wide ? 420 : 400,
+      height: wide ? 360 : 320,
       showClose: false, dragBar: false,
       systemMaterial: this.aboutSheetMaterial(),
       onDisappear: (): void => { this.styleSheetOpen = false; }
@@ -5580,141 +5580,47 @@ struct WebApp {
     return opts;
   }
 
+  /** 界面风格选项：纯文字极简卡片，无图标；当前项仅保留强调色边框和「当前」标签。 */
   @Builder
   StyleOptionCard(style: string, title: string, desc: string) {
-    Row({ space: Sp.M }) {
-      Stack({ alignContent: Alignment.Center }) {
-        if (style === 'harmony') {
-          Column({ space: 4 }) {
-            Row({ space: 4 }) {
-              Circle({ width: 6, height: 6 })
-                .fill($r('sys.color.brand'))
-              Row()
-                .width(24)
-                .height(5)
-                .borderRadius(Radius.XS)
-                .backgroundColor(this.aboutSheetDark() ? '#3A4A63' : '#CBD8EE')
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-            Row()
-              .width('100%')
-              .height(12)
-              .borderRadius(Radius.S)
-              .backgroundColor(this.aboutSheetDark() ? '#263A59' : '#D8E4F8')
-            Row({ space: 4 }) {
-              Row()
-                .width('56%')
-                .height(6)
-                .borderRadius(Radius.XS)
-                .backgroundColor($r('sys.color.brand'))
-              Blank()
-              Circle({ width: 10, height: 10 })
-                .fill($r('sys.color.brand'))
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-          }
-          .width('100%')
-          .height('100%')
-          .padding(Sp.S)
-          .borderRadius(Radius.M)
-          .backgroundColor(this.aboutSheetDark() ? '#18243A' : '#EEF4FF')
-        } else {
-          Column({ space: 4 }) {
-            Row({ space: 4 }) {
-              Circle({ width: 6, height: 6 })
-                .fill('#6EA2FF')
-              Row()
-                .width(22)
-                .height(5)
-                .borderRadius(Radius.XS)
-                .backgroundColor('#3A4356')
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-            Row()
-              .width('100%')
-              .height(12)
-              .borderRadius(Radius.S)
-              .backgroundColor('#2A3140')
-            Row({ space: 4 }) {
-              Row()
-                .width('50%')
-                .height(6)
-                .borderRadius(Radius.XS)
-                .backgroundColor('#3A4356')
-              Blank()
-              Circle({ width: 10, height: 10 })
-                .fill('#6EA2FF')
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-          }
-          .width('100%')
-          .height('100%')
-          .padding(Sp.S)
-          .borderRadius(Radius.M)
-          .backgroundColor('#1D2433')
-        }
-      }
-      .width(64)
-      .height(64)
-      .borderRadius(Radius.M)
-      .clip(true)
-
-      Column({ space: 4 }) {
-        Row({ space: 6 }) {
-          Text(title)
-            .fontSize(Fs.BODY)
+    Column({ space: 5 }) {
+      Row({ space: Sp.S }) {
+        Text(title)
+          .fontSize(Fs.BODY)
+          .fontWeight(600)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (this.uiStyle === style) {
+          Text('当前')
+            .fontSize(Fs.CAPTION)
             .fontWeight(600)
-            .fontColor($r('sys.color.font_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          if (this.uiStyle === style) {
-            Text('当前')
-              .fontSize(Fs.CAPTION)
-              .fontWeight(600)
-              .fontColor($r('sys.color.brand'))
-              .padding({ left: Sp.S, right: Sp.S, top: 2, bottom: 2 })
-              .borderRadius(Radius.S)
-              .backgroundColor($r('sys.color.background_primary'))
-          }
+            .fontColor($r('sys.color.brand'))
+            .padding({ left: Sp.S, right: Sp.S, top: 2, bottom: 2 })
+            .borderRadius(Radius.S)
+            .backgroundColor($r('sys.color.background_primary'))
         }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      Text(desc)
+        .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * 1.45)
+        .fontColor($r('sys.color.font_secondary'))
         .width('100%')
-        .alignItems(VerticalAlign.Center)
-        Text(desc)
-          .fontSize(Fs.CAPTION)
-          .lineHeight(Fs.CAPTION * 1.45)
-          .fontColor($r('sys.color.font_secondary'))
-          .width('100%')
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      if (this.uiStyle === style) {
-        SymbolGlyph($r('sys.symbol.checkmark_circle'))
-          .fontSize(20)
-          .fontColor([$r('sys.color.brand')])
-      } else {
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([$r('sys.color.font_tertiary')])
-      }
     }
     .width('100%')
-    .padding(Sp.M)
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: Sp.M })
     .borderRadius(Radius.L)
     .backgroundColor($r('sys.color.background_secondary'))
     .border({
       width: this.uiStyle === style ? 1.5 : 1,
       color: this.uiStyle === style ? $r('sys.color.brand') : $r('sys.color.comp_divider')
     })
-    .alignItems(VerticalAlign.Center)
     .onClick(() => { this.applyUiStyle(style); })
   }
-
   @Builder
   UiStyleSheet() {
     WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {

@@ -82,6 +82,7 @@ import {
   KEY_ACTIVE_HOST_NAME,
   KEY_APP_FOREGROUND,
   KEY_APP_FOREGROUND_ACTIVE,
+  KEY_ACCOUNT_BROWSER_LOGIN,
   KEY_LOCAL_HOST_WORKSPACE,
   KEY_NATIVE_DARK,
   KEY_THEME_MODE,
@@ -153,6 +154,8 @@ let restartWatcherStarted: boolean = false;
  * 早于任何 Web 组件初始化、只能 UI 线程同步调用"。多窗口实例下用实例字段会重复调用。
  */
 let webEngineWarmed: boolean = false;
+/** 引擎已成功初始化。原生界面（不预热 ArkWeb）收到 onMemoryLevel 时不能直接调 trim，否则会在未初始化的 NWeb 上空指针崩溃。 */
+let webEngineReady: boolean = false;
 
 /** 窗口几何落盘的最小间隔（ms）。拖动窗口会以帧级频率触发几何变化，直写会打爆 preferences。 */
 const GEOMETRY_SAVE_INTERVAL_MS: number = 500;
@@ -1500,7 +1503,7 @@ export default class EntryAbility extends UIAbility {
     hilog.warn(DOMAIN, TAG, '系统内存压力= %{public}s（level=%{public}d）', name, level as number);
     writeMemDiag(this.context.filesDir, `onMemoryLevel=${name} level=${level as number}`);
     try {
-      if (deviceInfo.sdkApiVersion >= 14) {
+      if (deviceInfo.sdkApiVersion >= 14 && webEngineReady) {
         const pl: webview.PressureLevel = critical
           ? webview.PressureLevel.MEMORY_PRESSURE_LEVEL_CRITICAL
           : webview.PressureLevel.MEMORY_PRESSURE_LEVEL_MODERATE;
@@ -2297,6 +2300,7 @@ export default class EntryAbility extends UIAbility {
     const t0: number = Date.now();
     try {
       webview.WebviewController.initializeWebEngine();
+      webEngineReady = true;
       hilog.warn(DOMAIN, TAG, 'DSHM-TRACE ArkWeb 引擎预热完成（%{public}d ms，与宿主启动并行）',
         Date.now() - t0);
     } catch (e) {
@@ -2600,16 +2604,30 @@ export default class EntryAbility extends UIAbility {
    * 【为什么放在 onBackground 而不是 onCreate】官方明文建议；且用户在 2026-10-16 明确反馈
    * 常驻通知"很吓人"。
    */
+  /** 系统浏览器授权期间，即便没有运行中的任务也要临时保活 Host，确保 127.0.0.1 回调可达。 */
+  private accountBrowserLoginPending(): boolean {
+    return AppStorage.get<boolean>(KEY_ACCOUNT_BROWSER_LOGIN) === true;
+  }
+
+  /** 手持档是否需要保活：有在跑的任务，或正在等待系统浏览器登录回调。 */
+  private handheldKeepAliveWanted(): boolean | undefined {
+    const taskRunning: boolean | undefined = this.readCardStateRunning();
+    if (this.accountBrowserLoginPending()) {
+      return true;
+    }
+    return taskRunning;
+  }
+
   private maybeAcquireHandheldKeepAlive(): void {
     this.startCardStateWatch();
-    const running: boolean | undefined = this.readCardStateRunning();
+    const running: boolean | undefined = this.handheldKeepAliveWanted();
     this.reconcileHandheldKeepAlive(running);
     // 发出消息立即切走时，Host 的卡片写入会合并 500ms。只在首读尚未运行时提前复查一次。
     if (running !== true && this.cardStateTimer >= 0 && this.earlyStateTimer < 0) {
       this.earlyStateTimer = setTimeout((): void => {
         this.earlyStateTimer = -1;
         if (this.appBackgrounded) {
-          this.reconcileHandheldKeepAlive(this.readCardStateRunning());
+          this.reconcileHandheldKeepAlive(this.handheldKeepAliveWanted());
         }
       }, 650);
     }
@@ -2620,7 +2638,7 @@ export default class EntryAbility extends UIAbility {
       return;
     }
     this.cardStateTimer = setInterval((): void => {
-      this.reconcileHandheldKeepAlive(this.readCardStateRunning());
+      this.reconcileHandheldKeepAlive(this.handheldKeepAliveWanted());
     }, HANDHELD_CARD_STATE_POLL_MS);
   }
 
@@ -2811,7 +2829,8 @@ export default class EntryAbility extends UIAbility {
     /* 第二个参数 false = "正在离开前台"：手持档在这条链上一律不碰系统状态栏（见函数头注）。 */
     this.reassertWindowChrome('background', false);
     // 只在进入后台时读取本机选择；关闭后也不启动轮询或走异常补申请。
-    if (!BackgroundTransfer.enabled()) {
+    // 系统浏览器 OAuth 登录等待期间例外：Host 必须留在后台响应 127.0.0.1 回调。
+    if (!BackgroundTransfer.enabled() && !this.accountBrowserLoginPending()) {
       this.stopCardStateWatch();
       this.keepAlive.noteBackground(false);
       this.releaseHandheldKeepAlive();
