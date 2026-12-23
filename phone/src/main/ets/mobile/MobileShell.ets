@@ -164,6 +164,8 @@ const EFFORT_STAR_IDS: number[] = [
 const EFFORT_TRACK_HEIGHT: number = 28;
 const EFFORT_THUMB_SIZE: number = 36;
 const EFFORT_STAR_CYCLE_MS: number = 1500;
+/** 最高档先展示“使用额度消耗更快”的停留时长，随后墨汁晕染回模型名与箭头。 */
+const EFFORT_HINT_DELAY_MS: number = 1700;
 
 class EffortStarSpec {
   size: number = 2;
@@ -399,6 +401,8 @@ export struct MobileShell {
   @State private accountWebUrl: string = '';
   @State private accountWebLoading: boolean = false;
   private accountWebController: webview.WebviewController = new webview.WebviewController();
+  /** 账号管理子页（应用内登录）是否已挂载，用于退出时保留滑动动画。 */
+  @State private accountWebPresent: boolean = false;
   /** 功能 Sheet：'' | model | permission | commands | files */
   @State private sheet: string = '';
   @State private currentModelProvider: string = '';
@@ -417,6 +421,18 @@ export struct MobileShell {
   @State private effortSliderWidth: number = 0;
   @State private effortDragging: boolean = false;
   @State private effortLabelScale: number = 1;
+  /** 模型名/“使用额度消耗更快”标题的墨汁晕染过渡状态。 */
+  @State private effortHintOpacity: number = 0;
+  @State private effortHintScale: number = 1;
+  @State private effortHintBlur: number = 0;
+  @State private effortModelOpacity: number = 1;
+  @State private effortModelScale: number = 1;
+  @State private effortModelBlur: number = 0;
+  @State private effortInkOpacity: number = 0;
+  @State private effortInkSpread: number = 0;
+  private effortHintTimer: number = -1;
+  private effortInkFadeTimer: number = -1;
+  private effortTitleGen: number = 0;
   private effortStarSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private effortStarCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.effortStarSettings);
   private effortStarCanvasWidth: number = 0;
@@ -1094,6 +1110,7 @@ export struct MobileShell {
     }
     this.setAccountBrowserLogin(false);
     this.accountNote = note;
+    this.accountWebPresent = true;
     if (this.accountWebUrl.length === 0) {
       this.accountWebController = new webview.WebviewController();
       this.accountWebUrl = url;
@@ -2882,6 +2899,7 @@ export struct MobileShell {
 
   private resetSheetState(): void {
     this.closeAccountWeb();
+    this.accountWebPresent = false;
     this.setAccountBrowserLogin(false);
     this.stopOssPairPoll();
     if (this.floatingPollTimer >= 0) {
@@ -3222,8 +3240,132 @@ export struct MobileShell {
     return permissionLabelOf(current, this.snap.permissionOptions);
   }
 
+  private clearEffortTitleTimers(): void {
+    this.effortTitleGen++;
+    if (this.effortHintTimer >= 0) {
+      clearTimeout(this.effortHintTimer);
+      this.effortHintTimer = -1;
+    }
+    if (this.effortInkFadeTimer >= 0) {
+      clearTimeout(this.effortInkFadeTimer);
+      this.effortInkFadeTimer = -1;
+    }
+  }
+
+  /** 重置思考强度标题：最高档先显示“使用额度消耗更快”，其余档位直接显示模型名与箭头。 */
+  private resetEffortTitleState(): void {
+    this.clearEffortTitleTimers();
+    this.effortInkOpacity = 0;
+    this.effortInkSpread = 0;
+    this.effortHintScale = 1;
+    this.effortHintBlur = 0;
+    this.effortModelScale = 1;
+    this.effortModelBlur = 0;
+    if (this.isModelPickMaxEffort()) {
+      this.effortHintOpacity = 1;
+      this.effortModelOpacity = 0;
+    } else {
+      this.effortHintOpacity = 0;
+      this.effortModelOpacity = 1;
+    }
+  }
+
+  private scheduleEffortHintMorph(): void {
+    this.clearEffortTitleTimers();
+    if (!this.isModelPickMaxEffort()) {
+      return;
+    }
+    const gen: number = this.effortTitleGen;
+    this.effortHintTimer = setTimeout((): void => {
+      this.effortHintTimer = -1;
+      if (gen !== this.effortTitleGen) {
+        return;
+      }
+      if (this.sheet !== 'model' || this.modelPickShowList || !this.isModelPickMaxEffort()) {
+        return;
+      }
+      this.playEffortHintMorph(gen);
+    }, EFFORT_HINT_DELAY_MS);
+  }
+
+  /** 墨汁晕染：提示文字先放大变虚，彩色墨晕从中心向外扩散淡出，同时模型名从墨色中清晰浮现。 */
+  private playEffortHintMorph(gen: number): void {
+    const ui = this.getUIContext();
+    this.effortInkSpread = 0;
+    this.effortInkOpacity = 0;
+    this.effortHintBlur = 0;
+    this.effortModelBlur = 8;
+    ui.animateTo({ duration: 150, curve: Curve.EaseOut }, () => {
+      this.effortInkOpacity = 1;
+    });
+    ui.animateTo({ duration: 640, curve: Curve.EaseOut }, () => {
+      this.effortInkSpread = 1;
+      this.effortHintOpacity = 0;
+      this.effortHintScale = 1.16;
+      this.effortHintBlur = 10;
+      this.effortModelOpacity = 1;
+      this.effortModelScale = 1;
+      this.effortModelBlur = 0;
+    });
+    this.effortInkFadeTimer = setTimeout((): void => {
+      this.effortInkFadeTimer = -1;
+      if (gen !== this.effortTitleGen) {
+        return;
+      }
+      ui.animateTo({ duration: 360, curve: Curve.EaseOut }, () => {
+        this.effortInkOpacity = 0;
+      });
+    }, 380);
+  }
+
+  private onEffortTitleChanged(wasMax: boolean): void {
+    if (this.isModelPickMaxEffort()) {
+      this.resetEffortTitleState();
+      this.scheduleEffortHintMorph();
+      return;
+    }
+    this.clearEffortTitleTimers();
+    this.effortInkOpacity = 0;
+    this.effortInkSpread = 0;
+    this.effortHintBlur = 0;
+    this.effortHintScale = 1;
+    this.effortModelScale = 1;
+    this.effortModelBlur = 0;
+    if (wasMax && this.effortHintOpacity > 0) {
+      this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+        this.effortHintOpacity = 0;
+        this.effortModelOpacity = 1;
+      });
+    } else {
+      this.effortHintOpacity = 0;
+      this.effortModelOpacity = 1;
+    }
+  }
+
+  private openModelPickList(): void {
+    this.clearEffortTitleTimers();
+    this.stopEffortStarTimer();
+    this.modelPickShowList = true;
+  }
+
+  private closeModelPickList(): void {
+    this.modelPickShowList = false;
+    this.resetEffortTitleState();
+    this.scheduleEffortHintMorph();
+    this.syncEffortStarTimer();
+  }
+
   private clearModelPickSubpage(): void {
     this.stopEffortStarTimer();
+    this.clearEffortTitleTimers();
+    this.effortHintOpacity = 0;
+    this.effortHintScale = 1;
+    this.effortHintBlur = 0;
+    this.effortModelOpacity = 1;
+    this.effortModelScale = 1;
+    this.effortModelBlur = 0;
+    this.effortInkOpacity = 0;
+    this.effortInkSpread = 0;
     this.modelPickShowList = false;
     this.modelPickModel = '';
     this.modelPickProvider = '';
@@ -3281,6 +3423,8 @@ export struct MobileShell {
     this.effortLabelScale = 1;
     this.effortStarPhase = 0;
     this.effortStarCanvasReady = false;
+    this.resetEffortTitleState();
+    this.scheduleEffortHintMorph();
     return true;
   }
 
@@ -3553,9 +3697,11 @@ export struct MobileShell {
     const snapped: number = Math.max(0, Math.min(max, Math.round(clampedPos)));
     const effort: string = this.modelPickEfforts[snapped] ?? '';
     const changed: boolean = effort.length > 0 && effort !== this.modelPickEffort;
+    const wasMax: boolean = this.isModelPickMaxEffort();
     if (changed) {
       this.modelPickEffort = effort;
       this.effortHaptic();
+      this.onEffortTitleChanged(wasMax);
     }
     if (animateToStop) {
       this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
@@ -7301,6 +7447,17 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  DefaultAccountAvatar(size: number) {
+    Image($r('app.media.ic_user_portrait'))
+      .width(size)
+      .height(size)
+      .objectFit(ImageFit.Cover)
+      .borderRadius(size / 2)
+      .border({ width: 0.5, color: Light.TILE_BORDER })
+      .clip(true)
+  }
+
+  @Builder
   AccountAvatar(size: number) {
     Stack({ alignContent: Alignment.Center }) {
       SymbolGlyph($r('sys.symbol.person_fill'))
@@ -7506,16 +7663,7 @@ this.ComposerChip('camera', '拍照', false)
             })
         } else {
           Column({ space: 12 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.person_fill'))
-                .fontSize(26)
-                .fontColor([Light.ACCENT])
-            }
-            .width(56)
-            .height(56)
-            .borderRadius(28)
-            .backgroundColor(Light.ACCENT_SOFT)
-            .border({ width: 0.5, color: Light.TILE_BORDER })
+            this.DefaultAccountAvatar(56)
             Text(this.accountLoginActive() ? '等待完成登录' : '登录 DeepSeek')
               .fontSize(17)
               .fontWeight(600)
@@ -7682,6 +7830,45 @@ this.ComposerChip('camera', '拍照', false)
     .borderRadius(18)
     .clip(true)
     .backgroundColor(this.nativeDark ? '#14151A' : '#FFFFFF')
+  }
+
+  /** 账号管理 <-> 应用内登录 子页滑动容器：两页同时层叠，前进从左滑入/旧页左移淡出，返回反向。 */
+  @Builder
+  AccountSheetStack() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.AccountSheetContent()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.accountWebVisible() ? '-28%' : '0%' })
+      .scale({
+        x: this.accountWebVisible() ? 0.96 : 1,
+        y: this.accountWebVisible() ? 0.96 : 1
+      })
+      .opacity(this.accountWebVisible() ? 0 : 1)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.accountWebVisible() ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+
+      if (this.accountWebPresent) {
+        Column() {
+          this.AccountWebLoginContent()
+        }
+        .width('100%')
+        .height('100%')
+        .translate({ x: this.accountWebVisible() ? '0%' : '28%' })
+        .scale({
+          x: this.accountWebVisible() ? 1 : 0.96,
+          y: this.accountWebVisible() ? 1 : 0.96
+        })
+        .opacity(this.accountWebVisible() ? 1 : 0)
+        .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+        .hitTestBehavior(this.accountWebVisible() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
   }
 
   @Builder
@@ -7920,16 +8107,7 @@ this.ComposerChip('camera', '拍照', false)
               .animation({ duration: 280, curve: Curve.EaseOut })
             } else {
               Row({ space: 10 }) {
-                Stack({ alignContent: Alignment.Center }) {
-                  SymbolGlyph($r('sys.symbol.person_fill'))
-                    .fontSize(16)
-                    .fontColor([Light.ACCENT])
-                }
-                .width(36)
-                .height(36)
-                .borderRadius(18)
-                .backgroundColor(Light.ACCENT_SOFT)
-                .border({ width: 0.5, color: Light.TILE_BORDER })
+                this.DefaultAccountAvatar(36)
 
                 Column({ space: 2 }) {
                   Text('DeepSeek 账号')
@@ -8156,27 +8334,108 @@ this.ComposerChip('camera', '拍照', false)
           .scale({ x: this.effortLabelScale, y: this.effortLabelScale })
           .animation({ duration: 120, curve: Curve.EaseOut })
         Stack({ alignContent: Alignment.Center }) {
+          // 墨汁晕染：多枚柔边墨团在文字切换瞬间由中心向外化开、变淡，像墨滴在宣纸上洇散
+          Column()
+            .width(54)
+            .height(30)
+            .borderRadius(15)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 15,
+              colors: [['#99B06DFF', 0], ['#00B06DFF', 1]]
+            })
+            .opacity(this.effortInkOpacity * 0.85)
+            .scale({
+              x: 0.22 + this.effortInkSpread * 1.15,
+              y: 0.22 + this.effortInkSpread * 0.82
+            })
+            .offset({ x: 0, y: 1 })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(40)
+            .height(24)
+            .borderRadius(12)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 12,
+              colors: [['#8C6C8CFF', 0], ['#006C8CFF', 1]]
+            })
+            .opacity(this.effortInkOpacity * 0.8)
+            .scale({
+              x: 0.18 + this.effortInkSpread * 1.35,
+              y: 0.18 + this.effortInkSpread * 0.95
+            })
+            .offset({
+              x: -32 - this.effortInkSpread * 26,
+              y: -2 - this.effortInkSpread * 4
+            })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(38)
+            .height(22)
+            .borderRadius(11)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 11,
+              colors: [['#859273F8', 0], ['#009273F8', 1]]
+            })
+            .opacity(this.effortInkOpacity * 0.78)
+            .scale({
+              x: 0.18 + this.effortInkSpread * 1.28,
+              y: 0.18 + this.effortInkSpread * 0.9
+            })
+            .offset({
+              x: 34 + this.effortInkSpread * 24,
+              y: 1 + this.effortInkSpread * 3
+            })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(10)
+            .height(10)
+            .borderRadius(5)
+            .backgroundColor('#BFB06DFF')
+            .opacity(this.effortInkOpacity * 0.75)
+            .scale({ x: this.effortInkSpread * 1.2, y: this.effortInkSpread * 1.2 })
+            .offset({
+              x: -58 - this.effortInkSpread * 38,
+              y: -9 - this.effortInkSpread * 7
+            })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(8)
+            .height(8)
+            .borderRadius(4)
+            .backgroundColor('#A69273F8')
+            .opacity(this.effortInkOpacity * 0.72)
+            .scale({ x: this.effortInkSpread * 1.15, y: this.effortInkSpread * 1.15 })
+            .offset({
+              x: 56 + this.effortInkSpread * 34,
+              y: 8 + this.effortInkSpread * 6
+            })
+            .hitTestBehavior(HitTestMode.None)
           Text(`${this.modelPickName} ›`)
             .fontSize(13)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .opacity(this.isModelPickMaxEffort() ? 0 : 1)
-            .animation({ duration: 240, curve: Curve.EaseOut })
+            .opacity(this.effortModelOpacity)
+            .scale({ x: this.effortModelScale, y: this.effortModelScale })
+            .blur(this.effortModelBlur)
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .hitTestBehavior(HitTestMode.None)
           Text('使用额度消耗更快')
             .fontSize(13)
             .fontColor('#b06dff')
-            .opacity(this.isModelPickMaxEffort() ? 1 : 0)
-            .animation({ duration: 240, curve: Curve.EaseOut })
+            .opacity(this.effortHintOpacity)
+            .scale({ x: this.effortHintScale, y: this.effortHintScale })
+            .blur(this.effortHintBlur)
             .hitTestBehavior(HitTestMode.None)
         }
         .width('100%')
         .height(20)
         .accessibilityText('更换模型')
         .onClick(() => {
-          this.modelPickShowList = true;
+          this.openModelPickList();
         })
       }
       .width('100%')
@@ -8328,15 +8587,36 @@ this.ComposerChip('camera', '拍照', false)
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
+        duration: 320,
+        curve: curves.springMotion(0.34, 0.86)
+      })))
   }
 
   @Builder
-  ModelSheetContent() {
+  ModelSliderPage() {
     Scroll() {
       Column({ space: 10 }) {
-        if (!this.modelPickShowList && this.modelPickModel.length > 0) {
+        if (this.modelPickModel.length > 0) {
           this.EffortSliderCard()
-        } else if (this.snap.models.length === 0) {
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 20 })
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  ModelListPage() {
+    Scroll() {
+      Column({ space: 10 }) {
+        if (this.snap.models.length === 0) {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
           if (this.modelPickModel.length > 0) {
@@ -8353,7 +8633,7 @@ this.ComposerChip('camera', '拍照', false)
               .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
               .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => {
-                this.modelPickShowList = false;
+                this.closeModelPickList();
               })
               Column({ space: 2 }) {
                 Text(this.modelPickName)
@@ -8419,10 +8699,46 @@ this.ComposerChip('camera', '拍照', false)
       .padding({ left: 16, right: 16, bottom: 20 })
     }
     .width('100%')
-    .layoutWeight(1)
+    .height('100%')
     .align(Alignment.TopStart)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  ModelSheetContent() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.ModelSliderPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.modelPickShowList ? '-28%' : '0%' })
+      .scale({
+        x: this.modelPickShowList ? 0.96 : 1,
+        y: this.modelPickShowList ? 0.96 : 1
+      })
+      .opacity(this.modelPickShowList ? 0 : 1)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.modelPickShowList ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+
+      Column() {
+        this.ModelListPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.modelPickShowList ? '0%' : '28%' })
+      .scale({
+        x: this.modelPickShowList ? 1 : 0.96,
+        y: this.modelPickShowList ? 1 : 0.96
+      })
+      .opacity(this.modelPickShowList ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.modelPickShowList ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
   }
 
   private permissionCanEdit(): boolean {
@@ -11108,6 +11424,43 @@ this.ComposerChip('camera', '拍照', false)
       })
   }
 
+  /** 模型设置 <-> 添加模型提供方 子页滑动容器。 */
+  @Builder
+  ModelsSettingsStack() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.SettingsModelsContent()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.sheet === 'addmodel' ? '-28%' : '0%' })
+      .scale({
+        x: this.sheet === 'addmodel' ? 0.96 : 1,
+        y: this.sheet === 'addmodel' ? 0.96 : 1
+      })
+      .opacity(this.sheet === 'addmodel' ? 0 : 1)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.sheet === 'addmodel' ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+
+      Column() {
+        this.AddModelSheetContent()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.sheet === 'addmodel' ? '0%' : '28%' })
+      .scale({
+        x: this.sheet === 'addmodel' ? 1 : 0.96,
+        y: this.sheet === 'addmodel' ? 1 : 0.96
+      })
+      .opacity(this.sheet === 'addmodel' ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.sheet === 'addmodel' ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
+  }
+
   @Builder
   AddModelSheetContent() {
     Scroll() {
@@ -11594,8 +11947,8 @@ this.ComposerChip('camera', '拍照', false)
         this.NewSessionSheetContent()
       } else if (this.sheet === 'workspace') {
         this.WorkspaceSheetContent()
-      } else if (this.sheet === 'modelsettings') {
-        this.SettingsModelsContent()
+      } else if (this.sheet === 'modelsettings' || this.sheet === 'addmodel') {
+        this.ModelsSettingsStack()
       } else if (this.sheet === 'plugins') {
         this.SettingsPluginsContent()
       } else if (this.sheet === 'pairing') {
@@ -11604,16 +11957,10 @@ this.ComposerChip('camera', '拍照', false)
         this.DeviceControlSheetContent()
       } else if (this.sheet === 'harmony') {
         this.HarmonySheetContent()
-      } else if (this.sheet === 'addmodel') {
-        this.AddModelSheetContent()
       } else if (this.sheet === 'workspaceSessions') {
         this.WorkspaceSessionsContent()
       } else if (this.sheet === 'account') {
-        if (this.accountWebVisible()) {
-          this.AccountWebLoginContent()
-        } else {
-          this.AccountSheetContent()
-        }
+        this.AccountSheetStack()
       }
       if (this.sheet === 'model' && !this.modelPickShowList && this.modelPickModel.length > 0) {
         this.ModelDefaultButton()
