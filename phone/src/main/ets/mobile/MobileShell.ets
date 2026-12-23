@@ -277,6 +277,8 @@ export struct MobileShell {
   /** 会话详情是否停在底部；停在底部时新消息自动跟随，否则只提示有新内容。 */
   @State private detailAtBottom: boolean = true;
   @State private detailHasNew: boolean = false;
+  /** 流式输出指示点的呼吸系数（0.28~1），由关键帧动画循环驱动。 */
+  @State private streamDotPulse: number = 1;
   @State private draft: string = '';
   @State private sending: boolean = false;
   @State private notice: string = '';
@@ -4495,6 +4497,7 @@ export struct MobileShell {
               .fontSize(10)
               .fontColor([Light.TEXT_TERTIARY])
               .rotate({ angle: this.isToolExpanded(item.id) ? 90 : 0 })
+              .animation({ duration: 200, curve: Curve.FastOutSlowIn })
           }
         }
         .width('100%')
@@ -4650,14 +4653,25 @@ export struct MobileShell {
         }
 
         if (entry.streaming) {
-          Row({ space: 5 }) {
-            Circle({ width: 5, height: 5 })
+          Row({ space: 6 }) {
+            Circle({ width: 6, height: 6 })
               .fill(Light.ACCENT)
+              .opacity(this.streamDotPulse)
+              .scale({ x: 0.75 + 0.35 * this.streamDotPulse, y: 0.75 + 0.35 * this.streamDotPulse })
             Text('正在输出…')
               .fontSize(11)
               .fontColor(Light.TEXT_TERTIARY)
+              .opacity(0.55 + 0.45 * this.streamDotPulse)
           }
           .alignItems(VerticalAlign.Center)
+          .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+            .combine(TransitionEffect.translate({ y: 6 }).animation({ duration: 220, curve: Curve.EaseOut })))
+          .onAppear(() => {
+            this.getUIContext().keyframeAnimateTo({ delay: -400, iterations: -1 }, [
+              { duration: 620, curve: Curve.EaseInOut, event: () => { this.streamDotPulse = 0.28; } },
+              { duration: 620, curve: Curve.EaseInOut, event: () => { this.streamDotPulse = 1; } }
+            ]);
+          })
         }
 
         if (!entry.streaming && entry.body.trim().length > 0) {
@@ -4922,6 +4936,8 @@ export struct MobileShell {
         .backgroundColor(Light.ACCENT_SOFT)
         .border({ width: 0.5, color: Light.BORDER })
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut })
+          .combine(TransitionEffect.translate({ y: 8 }).animation({ duration: 200, curve: Curve.EaseOut })))
         .onClick(() => {
           this.scrollConversationToBottomNow();
         })
@@ -6840,6 +6856,7 @@ this.ComposerChip('camera', '拍照', false)
                     .fontSize(12)
                     .fontColor([Light.TEXT_TERTIARY])
                     .rotate({ angle: row.node.loaded ? 90 : 0 })
+                    .animation({ duration: 200, curve: Curve.FastOutSlowIn })
                 }
               }
               .width('100%')
