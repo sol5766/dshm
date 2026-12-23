@@ -10,7 +10,8 @@ function extract(text,key) {
 }
 function replay(workspace) {
   const methods=['cancelSurfaceRoundTimers','cancelSurfaceRound','startSurfaceRound','acceptSurfaceProbeSnapshot',
-    'noteSurfaceRoundProgress','samePanelRows','sameSurfaceSections','refreshLatePanelRows','resetSurfaceSettle'];
+    'noteSurfaceRoundProgress','samePanelRows','sameSurfaceSections','refreshLatePanelRows','resetSurfaceSettle',
+    'resetShellProbeSettle'];
   let n=0,now=0;
   const pending=new Map(),events=[],writes=[];
   const page=runInNewContext(stripTypeScriptTypes('new (class {\n'+methods.map(k=>extract(workspace,k)).join('\n')+'\n})()'),{

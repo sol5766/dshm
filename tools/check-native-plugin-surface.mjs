@@ -515,7 +515,8 @@ async function checkUserBeforeDismiss(src = nativeSurface, workspace = workspace
     methodBodyOf(workspace, 'onBackPress(): boolean {') + '}\n} new Shell()'));
   Object.assign(shell, { accountDialog: -1, quotaDialogToken: -1, settingsOpen: false, panel: 'session',
     accountOnboarding: { visible: false }, pluginShellVisible: () => true, pageVisible: true, pageActive: true,
-    rightDock: {}, dismissSessionEnvironment: () => false, userBeforeDismissRequest: 0, pluginShellTargetKind: mode });
+    rightDock: {}, dismissSessionEnvironment: () => false, userBeforeDismissRequest: 0, pluginShellTargetKind: mode,
+    tabletNarrowDrawer: () => false, sidebarDrawerOpen: false, closeSidebarDrawer: () => {} });
   assert.equal(shell.onBackPress(), true, 'system Back routes to the user-before surface');
   assert.equal(shell.userBeforeDismissRequest, 1);
   shell.pluginShellTargetKind = 'assistant-actions';

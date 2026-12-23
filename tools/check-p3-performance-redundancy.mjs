@@ -43,7 +43,9 @@ const FILES = {
   pane: 'entry/src/main/ets/desktop/DesktopConversationPane.ets',
   region: 'entry/src/main/ets/desktop/DesktopConversationRegionSurface.ets',
   conv: 'entry/src/main/ets/desktop/DesktopConversation.ets',
-  startup: 'hostcore/app/startup-work.cjs'
+  startup: 'hostcore/app/startup-work.cjs',
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  skin: 'entry/src/main/ets/desktop/DesktopOriginalSkin.ets'
 };
 
 function read(rel) {
@@ -101,7 +103,7 @@ function countOccurrences(text, needle) {
 
 function judge(input) {
   const problems = [];
-  const { mirror, manager, sidebar, pane, region, conv, startup } = input;
+  const { mirror, manager, sidebar, pane, region, conv, startup, workspace, skin } = input;
 
   for (const [key, rel] of Object.entries(FILES)) {
     if (!input[key]) problems.push(`✗ 缺少文件：${rel}`);
@@ -251,6 +253,50 @@ function judge(input) {
     problems.push('✗ H4 正文回退面未按会话 id 卸载：切会话后旧会话的正文 ArkWeb 面必须随 sessionId 不匹配而撤掉');
   }
 
+  /* ── I. R235-P3 长历史稳态：无真实可见贡献的承载面条件挂载，静默窗结束整棵卸载 ── */
+  // I1 P 整壳探针：报到 + 静默窗收口卸载；新一轮 / 换宿主 / 插件变更重新武装重建。
+  if (!workspace.includes('@State private shellProbeSettled: boolean = false;')) {
+    problems.push('✗ I1 P 探针缺少收口态 shellProbeSettled：报到后静默窗结束无法整棵卸载 1vp 探测面');
+  }
+  if (!workspace.includes('private armShellProbeSettle(): void {') ||
+    !workspace.includes('private resetShellProbeSettle(): void {')) {
+    problems.push('✗ I1 P 探针缺少静默窗计时 / 复位方法：慢插件晚报到后无法重建探测面');
+  }
+  const shellSuppressed = methodBlock(workspace, 'private surfaceShellProbeSuppressed(): boolean {');
+  if (!shellSuppressed.includes('if (this.shellProbeSettled) { return true; }')) {
+    problems.push('✗ I1 P 探针抑制闸未并入收口态：静默窗结束后 P 面仍会常驻挂载');
+  }
+  if (!workspace.includes('this.armShellProbeSettle();')) {
+    problems.push('✗ I1 P 探针槽位报到后未推静默窗：报到到达即应收口计时');
+  }
+  for (const resetPoint of ['private startSurfaceRound(): void {', 'private resetSurfaceCacheState(): void {',
+    'private invalidateSurfaceCacheForPluginChange(): void {', 'private rearmSidebarSlotProbe(): void {']) {
+    const block = methodBlock(workspace, resetPoint);
+    if (block && !block.includes('this.resetShellProbeSettle();')) {
+      problems.push(`✗ I1 收口态未在 ${resetPoint.slice(8, -11)} 复位：新一轮 / 换宿主 / 插件变更后 P 探针无法重建`);
+    }
+  }
+  // I2 侧栏行投影：窄窗抽屉关闭 / 面板非可见时投影目标行不可见，不得挂整页宿主。
+  const projectionTarget = methodBlock(workspace, 'private rowProjectionTarget(): string {');
+  if (!projectionTarget.includes('this.tabletNarrowDrawer() && !this.sidebarDrawerOpen')) {
+    problems.push('✗ I2 行投影未判窄窗抽屉关闭：抽屉收起后不可见行仍会挂整页投影宿主');
+  }
+  // I3 会话工具浮层：仅真实打开且面板可见时挂载；embedded / 不可见不挂整页宿主。
+  if (!pane.includes('if (this.pluginToolsOpen && (!this.embedded || this.pageVisible)) {')) {
+    problems.push('✗ I3 会话工具浮层缺少可见性闸：非可见态仍会挂载插件工具整页宿主');
+  }
+  // I4 皮肤采集器：探针 Web 只在采样/预览需要期间挂载，结束后随 webMounted 卸载（已采状态保留）。
+  if (!skin.includes('if (this.webMounted) {')) {
+    problems.push('✗ I4 皮肤采集器未按 webMounted 条件挂载：采样结束后探针 ArkWeb 未整棵卸载');
+  }
+  // I5 右坞：坞收起整棵撤掉；非活动 CHAT/PLUGIN 页签只留页签骨架，宿主面按活动态挂载。
+  if (!workspace.includes('if (this.dockBranchVisible() && this.rightDock.expanded) {')) {
+    problems.push('✗ I5 右坞未按展开态条件挂载：坞收起后坞内 ArkWeb 承载面未整棵卸载');
+  }
+  if (!workspace.includes('this.rightDock.panes[index]?.active === tab.id) {')) {
+    problems.push('✗ I5 坞页签宿主未按活动态挂载：非活动页签仍常驻整棵会话/插件宿主');
+  }
+
   return problems;
 }
 
@@ -315,7 +361,29 @@ if (process.argv.includes('--self-test')) {
       s.replace('Web({ src: \'about:blank\', controller: this.controller, incognitoMode: true })',
         'Web({ src: \'about:blank\', controller: this.controller, incognitoMode: true }).enabled(false)')), /H3/],
     ['H4 正文面去掉会话 id 卸载闸', mutate('pane', (s) =>
-      s.replaceAll('this.regionBodySession === this.sessionId', 'this.regionBodyMounted')), /H4/]
+      s.replaceAll('this.regionBodySession === this.sessionId', 'this.regionBodyMounted')), /H4/],
+    ['I1 P 探针收口态被移除', mutate('workspace', (s) =>
+      s.replace('@State private shellProbeSettled: boolean = false;',
+        '/* shellProbeSettled removed */')), /I1/],
+    ['I1 P 探针抑制闸丢收口分支', mutate('workspace', (s) =>
+      s.replace('if (this.shellProbeSettled) { return true; }', '/* settled gate removed */')), /I1/],
+    ['I1 P 探针报到后不推静默窗', mutate('workspace', (s) =>
+      s.replace('this.armShellProbeSettle();', '/* settle armed on report removed */')), /I1/],
+    ['I1 P 探针新一轮不复员收口态', mutate('workspace', (s) =>
+      methodBlock(s, 'private startSurfaceRound(): void {').replace('this.resetShellProbeSettle();',
+        '/* resetShellProbeSettle removed */')), /I1/],
+    ['I2 行投影丢抽屉关闭闸', mutate('workspace', (s) =>
+      methodBlock(s, 'private rowProjectionTarget(): string {')
+        .replace('if (this.tabletNarrowDrawer() && !this.sidebarDrawerOpen) { return \'\'; }',
+          '/* drawer guard removed */')), /I2/],
+    ['I3 工具浮层丢可见性闸', mutate('pane', (s) =>
+      s.replace('if (this.pluginToolsOpen && (!this.embedded || this.pageVisible)) {',
+        'if (this.pluginToolsOpen) {')), /I3/],
+    ['I4 皮肤采集器丢 webMounted 挂载闸', mutate('skin', (s) =>
+      s.replace('if (this.webMounted) {', '/* webMounted gate removed */\n      if (true) {')), /I4/],
+    ['I5 右坞丢展开态挂载闸', mutate('workspace', (s) =>
+      s.replace('if (this.dockBranchVisible() && this.rightDock.expanded) {',
+        'if (this.dockBranchVisible()) {')), /I5/]
   ];
 
   let missed = 0;

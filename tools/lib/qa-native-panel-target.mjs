@@ -17,7 +17,8 @@ function checkWorkspacePanelActions(page, native, validate) {
     { $r: key => key, Color: { Transparent: 'clear' } });
   Object.assign(p, { panel: 'session', data: owner, hostUrl: 'https://host.invalid/', pageActive: true, pageVisible: true,
     sidebarPanelSlots: [], compatibleClientPlugins: true, switching: false, sidebarRootSlotReady: false, hoverPointer: true, hoveredChromeButton: '',
-    cordisPanelPlugin: 'old', sidebarPanelTarget: '', armPluginBootstrapSettle() {}, openPlugins(){ this.panel = 'plugins'; } });
+    cordisPanelPlugin: 'old', sidebarPanelTarget: '', armPluginBootstrapSettle() {}, openPlugins(){ this.panel = 'plugins'; },
+    tabletNarrowDrawer: () => false, sidebarDrawerOpen: false, closeSidebarDrawer: () => {} });
   const row = (id, flag = true) => ({ panelId: id, label: id, icon: flag, trailing: false });
   const rows = [row('first'), row('second'), row('first'), row('dummy',false), row('dshm-floating-ball',false),
     row('dshm-device-control',false), row('sidebar.footer'), row(' padded'), row('plugins',false)];

@@ -1314,6 +1314,12 @@ struct DesktopWorkspace {
   /** R31-1（R30-2 #3）：超时 / 不完整轮的补轮定时器与已用次数（-1 = 空闲）。 */
   private surfaceRoundRetryTimer: number = -1;
   private surfaceRoundRetryCount: number = 0;
+  /**
+   * R235-P3：P 整壳探针报到完成 + 静默窗结束后整棵卸载（不 enabled(false)、不遮罩假装）。
+   * 新一轮 / 换宿主 / 插件启停升级 / 回前台重新武装；inspector 清单在途期间保持挂载。
+   */
+  @State private shellProbeSettled: boolean = false;
+  private shellProbeSettleTimer: number = -1;
   /** 清单不可用后的一次性延迟重试（每条 refresh 链最多 1 次）。 */
   private surfaceManifestRetryTimer: number = -1;
   private surfaceManifestRetryUsed: boolean = false;
@@ -2368,6 +2374,10 @@ struct DesktopWorkspace {
       clearTimeout(this.pluginBootstrapSettleTimer);
       this.pluginBootstrapSettleTimer = -1;
     }
+    if (this.shellProbeSettleTimer !== -1) {
+      clearTimeout(this.shellProbeSettleTimer);
+      this.shellProbeSettleTimer = -1;
+    }
     if (this.externalDirectoryFocusTimer >= 0) {
       clearTimeout(this.externalDirectoryFocusTimer);
       this.externalDirectoryFocusTimer = -1;
@@ -3009,6 +3019,7 @@ struct DesktopWorkspace {
     if (!this.pageActive) { return; }
     this.pluginCatalogBootstrapDone = false;
     this.pluginCatalogBootstrapArmed = true;
+    this.resetShellProbeSettle();
   }
 
   /** 静默 4 秒没收尾就卸掉自举面；25 秒硬上限在 aboutToAppear 里兜底。 */
@@ -3018,6 +3029,26 @@ struct DesktopWorkspace {
       this.pluginBootstrapSettleTimer = -1;
       this.pluginCatalogBootstrapDone = true;
     }, 4000);
+  }
+
+  /**
+   * R235-P3：P 探针每收到一份槽位报到就把静默窗往后推；窗内无新报到且 inspector 不在途，
+   * 到点整棵卸载 P 面。inspector 清单 / 预检在途时不允许收口，保留检查器探针。
+   */
+  private armShellProbeSettle(): void {
+    if (this.shellProbeSettleTimer !== -1) { clearTimeout(this.shellProbeSettleTimer); }
+    this.shellProbeSettleTimer = setTimeout((): void => {
+      this.shellProbeSettleTimer = -1;
+      if (this.surfaceManifestHasInspector || this.inspectorRequested) { return; }
+      this.shellProbeSettled = true;
+    }, SURFACE_ROUND_SETTLE_MS);
+  }
+
+  /** R235-P3：新一轮 / 换宿主 / 插件变更 / 重新武装时复位 P 探针收口态（清定时器并允许重建）。 */
+  private resetShellProbeSettle(): void {
+    if (this.shellProbeSettleTimer !== -1) { clearTimeout(this.shellProbeSettleTimer); }
+    this.shellProbeSettleTimer = -1;
+    this.shellProbeSettled = false;
   }
 
   /** 放行冷启自举面：等首帧与首段对话落定 800ms，别和它们抢渲染线程。 */
@@ -3242,6 +3273,8 @@ struct DesktopWorkspace {
 
   /** P（整壳槽探针 / 实验 inspector）抑制：清单 clientEntries 含官方 inspector 时保留预检。 */
   private surfaceShellProbeSuppressed(): boolean {
+    // R235-P3：报到完成 + 静默窗结束即整棵卸载（与 R29-1 稳态抑制并列收口；可被新一轮重建）。
+    if (this.shellProbeSettled) { return true; }
     if (!this.surfaceProbeSuppressed()) { return false; }
     return !this.surfaceManifestHasInspector;
   }
@@ -3269,6 +3302,10 @@ struct DesktopWorkspace {
   }
 
   private cancelSurfaceRoundTimers(): void {
+    if (this.shellProbeSettleTimer !== -1) {
+      clearTimeout(this.shellProbeSettleTimer);
+      this.shellProbeSettleTimer = -1;
+    }
     if (this.surfaceRoundSettleTimer !== -1) {
       clearTimeout(this.surfaceRoundSettleTimer);
       this.surfaceRoundSettleTimer = -1;
@@ -3340,6 +3377,7 @@ struct DesktopWorkspace {
   /** 清空运行时状态。只有首次绑定能保留待校验的落盘记录，换宿主或重连仍强制作废。 */
   private resetSurfaceCacheState(): void {
     this.cancelSurfaceRound();
+    this.resetShellProbeSettle();
     this.cancelSurfaceManifestRetry();
     this.surfaceManifestRetryUsed = false;
     this.surfaceManifestKnown = false;
@@ -3361,6 +3399,7 @@ struct DesktopWorkspace {
     this.resetSecurityCenter();
     this.checkSecurityCenter();
     this.cancelSurfaceRound();
+    this.resetShellProbeSettle();
     this.cancelSurfaceManifestRetry();
     this.surfaceManifestRetryUsed = false;
     this.surfaceRoundRetryCount = 0;
@@ -3462,6 +3501,7 @@ struct DesktopWorkspace {
   /** 开一轮刷新（每次未命中 / 失效只此一轮）：A 与 P 各探一次，12s 硬超时收口。 */
   private startSurfaceRound(): void {
     this.cancelSurfaceRound();
+    this.resetShellProbeSettle();
     this.cancelSurfaceManifestRetry();
     const round: number = ++this.surfaceRoundSerial;
     this.surfaceRoundId = round;
@@ -17852,6 +17892,8 @@ struct DesktopWorkspace {
     const value: string = modes.join(',');
     if (value !== this.shellSlotModes) { this.shellSlotModes = value; }
     if (!modes.includes(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) { this.shellBottomMeasured = 0; }
+    // R235-P3：槽位报到到达即推静默窗；窗内无新报到再收口卸载 P 面。
+    this.armShellProbeSettle();
   }
 
   private shellBarsVisible(): boolean {
@@ -18364,6 +18406,8 @@ private SidebarDrawerScrim() {
   private rowProjectionTarget(): string {
     if (!this.pluginShellLaunchable() || this.pluginShellVisible()) { return ''; }
     if (this.sidebarCollapsed || this.rowProjectionDragging()) { return ''; }
+    // R235-P3：窄窗抽屉关闭时侧栏不可见，投影目标行不可见，不挂整页宿主。
+    if (this.tabletNarrowDrawer() && !this.sidebarDrawerOpen) { return ''; }
     const live: string = this.rowProjectionLiveRow();
     const id: string = live.length > 0 ? live : this.rowProjectionAnchor;
     if (id.length === 0 || this.rowProjectionMenuOpen(id) ||

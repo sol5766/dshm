@@ -9619,7 +9619,8 @@ export struct DesktopConversationPane {
           .accessibilityLevel('no-hide-descendants')
       }
       // 会话头部「插件工具」浮层：盖住正文但不动会话本身；点空白处或 Esc 收起，关闭即销毁宿主。
-      if (this.pluginToolsOpen) {
+      // R235-P3：仅真实打开且面板可见时挂载；embedded / 不可见状态不挂整页宿主。
+      if (this.pluginToolsOpen && (!this.embedded || this.pageVisible)) {
         Blank().key('desktopSessionPluginToolsOutside').width('100%').height('100%')
           // Block：浮层是"看完就收起"的一次性工具页，点空白只收起，不把这一下透给底下的会话。
           .backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.Block)
