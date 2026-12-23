@@ -56,7 +56,7 @@ must(has(shell, "from '@kit.UIDesignKit'"), '原生壳使用 HDS / ArkUI API 26 
 must(has(shell, '@Watch(\'onAppForeground\')') && has(shell, 'resumeAfterForeground()'), '回前台补拉当前会话历史与运行态（补齐后台期间完成的消息）');
 must(has(shell, 'bottomInset') && has(shell, 'align(Alignment.TopStart)'), '首期布局处理底部安全区与顶对齐');
 must(has(shell, 'selectSessionModel') && has(shell, 'ModelSheetContent') && has(shell, 'modelPickEfforts'), '原生会话支持模型与推理强度选择');
-must(has(shell, 'setSessionPermission') && has(shell, 'PermissionSheetContent') && has(shell, 'refreshPermissionCatalog'), '原生会话支持权限预设选择');
+must(has(shell, 'openPermissionSheet') && has(shell, 'PermissionSheetContent') && has(shell, 'refreshPermissionCatalog') && has(shell, 'setDefaultPermission'), '原生会话支持权限预设选择');
 must(has(shell, 'executeCommand') && has(shell, 'CommandSheetContent') && has(shell, 'findCommandForText'), '原生输入区支持斜杠命令面板与直接执行');
 must(has(shell, 'openWorkspace') && has(shell, 'toggleDirectory') && has(shell, 'openFile') && has(shell, 'FilesSheetContent'), '原生会话支持工作区文件树与文本预览');
 must(has(shell, 'pickDocument') && has(shell, 'attachLocalFile') && has(shell, 'removeAttachment'), '原生输入区支持附件选择/上传/移除');
@@ -84,11 +84,13 @@ must(has(shell, '.titleBar({') && has(shell, 'MaterialType.IMMERSIVE') && has(sh
 must(has(shell, 'bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])'), '标题栏绑定四页滚动容器');
 must(has(shell, 'ScrollEffectType.IMMERSIVE_GRADIENT_BLUR') && has(shell, 'maskExtraHeight: 0') && has(shell, 'BlurStrategy.ENABLE'), '四页滚动统一为无黑边浅色沉浸模糊标题栏');
 must(has(shell, 'pickFolder') && has(shell, 'refreshWorkspaceRegistry') && has(shell, 'WorkspaceSheetContent'), '原生工作空间支持选择/创建并刷新注册表');
-must(has(shell, 'permissionTarget') && has(shell, 'setDefaultPermission') && has(shell, 'setSessionPermission') && has(shell, 'permissionNeedsConfirm'), '权限弹层支持默认/会话权限修改与风险确认');
+must(has(shell, 'permissionTarget') && has(shell, 'choosePermission') && has(shell, 'applyPermission') && has(shell, 'permissionNeedsConfirm') && has(shell, 'permissionConfirmOpen'), '权限弹层支持新会话默认权限选择与风险确认');
 must(has(shell, 'runningSubagentSessions') && has(shell, 'subagentTrajectoryItems') && has(shell, 'isSubagentSession'), '任务页展示运行中会话与子智能体内容');
 must(has(shell, 'SettingsGeneralContent') && has(shell, 'SettingsPermissionsContent') && has(shell, 'SettingsUsageContent') && has(shell, 'SettingsDiagnosticsContent'), '设置中心接入通用设置、权限、用量与诊断');
-must(has(shell, '.hideTitleBar(this.tab !== TAB_SESSIONS || this.detailOpen)') && has(shell, "Image($r('app.media.logo_dark'))") && has(shell, 'stackBuilder:') && has(shell, 'bottomBuilder:'), '四个主页面无左上标题并以 logo 作为头像，会话页标题栏只承载材质控件');
-must(!has(shell, '.systemMaterial(this.'), '内容区普通组件不再误挂无效 systemMaterial（官方生效范围约束）');
+must(has(shell, '.hideTitleBar(this.tab !== TAB_SESSIONS || this.detailOpen)') && has(shell, 'stackBuilder:') && has(shell, 'SessionsHeaderRow()') && has(shell, "Image($r('app.media.logo_dark'))") && !has(shell, 'bottomBuilder:'), '四个主页面隐藏标题栏，会话页标题栏只承载单行搜索/新建控件与材质');
+const invalidMaterialUses = shell.split('\n').filter((line) => line.includes('.systemMaterial(this.')
+  && !line.includes('modelDefaultDone') && !line.includes('permissionDone'));
+must(invalidMaterialUses.length === 0, '内容区普通组件不再误挂无效 systemMaterial（仅 Sheet 主按钮条件材质例外）');
 must(has(shell, '.bindSheet($$this.hostPickerOpen') && has(shell, '.bindSheet($$this.featureSheetVisible'), '主机选择与功能面板改为系统原生 bindSheet');
 must(has(shell, 'systemMaterial: this.sheetSystemMaterial()') && has(materialKit, 'export function adaptiveMaterial') && has(shell, 'adaptiveMaterial(false, this.nativeDark ?'), '原生抽屉浮层使用系统自适应沉浸材质（不写死档位，仅轻微调节实心度）');
 must(has(shell, 'SettingsAppearanceContent') && has(shell, "'外观与个性化'") && has(shell, 'openAboutFromSettings') && has(shell, 'ProjectAboutSheet'), '设置中心含外观与个性化分类与独立关于页');
@@ -99,9 +101,9 @@ must(has(shell, 'linearGradient') && has(shell, 'radialGradient'), '背景氛围
 must(has(shell, 'detectHosts') && has(shell, 'hostsChecking') && has(shell, '检测在线并连接'), '远端主机支持在线检测并自动连接');
 must(has(shell, 'visiblePlugins') && has(shell, 'experimentalPluginModules') && has(shell, '用户自行安装'), '插件列表只显示官方实验性插件与用户自行安装插件');
 const purePlusCount = shell.split("SymbolGlyph($r('sys.symbol.plus'))").length - 1;
-must(purePlusCount === 2 && has(shell, "MeFeatureRow('pair', '新增主机'"), '首页与会话页新建按钮使用纯加号（新增主机入口保留带圈加号）');
+must(purePlusCount >= 2 && has(shell, "SymbolGlyph($r('sys.symbol.plus_circle'))") && has(shell, "MeFeatureRow('pair', '新增主机'") && has(shell, ".accessibilityText('新建会话')"), '首页与会话页新建按钮使用纯加号（新增主机入口保留带圈加号）');
 const webIcon = read('phone/src/main/ets/mobile/WebUiIcon.ets');
-must(has(shell, "from './WebUiIcon'") && has(shell, 'WebUiGlyph.MODEL') && has(shell, 'WebUiGlyph.PLUGIN') && has(shell, 'WebUiGlyph.SETTINGS') && has(shell, 'permissionWebGlyph(opt.value)') && has(shell, 'app.media.webui_plugin_row') && has(webIcon, 'plugin-pinwheel-outline') && has(webIcon, 'data-outline') && has(webIcon, 'settings-outline') && has(webIcon, 'PermissionIcon.tsx') && existsSync(join(ROOT, 'phone/src/main/resources/base/media/webui_plugin_row.svg')), '模型/会话模式/插件/设置使用 WebUI 原始自定义图标路径（非系统符号）');
+must(has(shell, "from './WebUiIcon'") && has(shell, 'WebUiGlyph.MODEL') && has(shell, 'WebUiGlyph.PLUGIN') && has(shell, 'WebUiGlyph.SETTINGS') && has(shell, 'permissionWebGlyph(') && has(shell, 'app.media.webui_plugin_row') && has(webIcon, 'plugin-pinwheel-outline') && has(webIcon, 'data-outline') && has(webIcon, 'settings-outline') && has(webIcon, 'PermissionIcon.tsx') && existsSync(join(ROOT, 'phone/src/main/resources/base/media/webui_plugin_row.svg')), '模型/会话模式/插件/设置使用 WebUI 原始自定义图标路径（非系统符号）');
 must(!has(shell, 'sys.symbol.AI_model') && !has(shell, 'sys.symbol.checkmark_shield') && !has(shell, 'sys.symbol.puzzle') && !has(shell, 'sys.symbol.gearshape'), '已移除对应的系统图标近似替代');
 must(has(shell, "'@deepseek-ai/dsh-experimental-session-inspector'") && has(shell, "'@deepseek-ai/dsh-terminal-panel'") && !has(shell, 'dsh-experimental-terminal-bundle'), '官方实验性插件按实际模块名匹配（非 bundle 别名）');
 must(has(shell, 'const enabled: boolean | undefined = getBoolean(body, \'enabled\')') && has(shell, 'const phase: string | undefined = getString(body, \'state\')'), '悬浮球设置回包按字段局部更新，不覆盖运行态');

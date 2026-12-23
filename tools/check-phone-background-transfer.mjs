@@ -61,12 +61,14 @@ const env = {
     setOrCreate(key, value) { store.set(key, value); },
   },
   KEY_APP_FOREGROUND_ACTIVE: 'dshForegroundActive',
+  KEY_ACCOUNT_BROWSER_LOGIN: 'dshAccountBrowserLogin',
   WindowKind: { MAIN: 1 }, hilog: { info() {}, warn() {} }, DOMAIN: 1, TAG: 'test',
   setTimeout(fn, ms) { timers.set(ms, fn); return ms; },
   setInterval(fn, ms) { timers.set(ms, fn); return ms; },
   clearTimeout(id) { timers.delete(id); }, clearInterval(id) { timers.delete(id); },
 };
-const ability = vm.runInNewContext(ts('new class {\n' + ['onBackground', 'private maybeAcquireHandheldKeepAlive',
+const ability = vm.runInNewContext(ts('new class {\n' + ['onBackground', 'private accountBrowserLoginPending',
+  'private handheldKeepAliveWanted', 'private maybeAcquireHandheldKeepAlive',
   'private startCardStateWatch', 'private stopCardStateWatch'].map(n => method(entry, n)).join('\n') + '\n}'), env);
 let running = false;
 const observations = [];
