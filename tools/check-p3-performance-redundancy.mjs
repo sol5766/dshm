@@ -23,6 +23,8 @@
  *   E 切会话回收：会话模型与面板在消失/关闭时撤销 follow / 投影流订阅并清历史定时器；
  *      不留迟到回调触碰已销毁组件。
  *   F 冷启单飞（startup-work.cjs）：延后任务按 key 单飞，done 守卫跳过，不并发重复执行。
+ *   H 区域 ArkWeb 面回收：卸载/换会话即停表撤导航；旧会话正文面按 sessionId 不匹配撤掉；
+ *      隐藏面只摘焦点/命中/读屏，不用 enabled(false) 冻结 ArkWeb。
  *
  * 用法：
  *   node tools/check-p3-performance-redundancy.mjs
@@ -39,6 +41,7 @@ const FILES = {
   manager: 'entry/src/main/ets/desktop/DesktopPluginManagerSlot.ets',
   sidebar: 'entry/src/main/ets/desktop/DesktopSidebarSlotMount.ets',
   pane: 'entry/src/main/ets/desktop/DesktopConversationPane.ets',
+  region: 'entry/src/main/ets/desktop/DesktopConversationRegionSurface.ets',
   conv: 'entry/src/main/ets/desktop/DesktopConversation.ets',
   startup: 'hostcore/app/startup-work.cjs'
 };
@@ -98,7 +101,7 @@ function countOccurrences(text, needle) {
 
 function judge(input) {
   const problems = [];
-  const { mirror, manager, sidebar, pane, conv, startup } = input;
+  const { mirror, manager, sidebar, pane, region, conv, startup } = input;
 
   for (const [key, rel] of Object.entries(FILES)) {
     if (!input[key]) problems.push(`✗ 缺少文件：${rel}`);
@@ -227,6 +230,27 @@ function judge(input) {
     problems.push('✗ G1 滚动休眠缺定时恢复：停止滚动后必须结束休眠窗口并恢复区域面');
   }
 
+  /* ── H. 区域 ArkWeb 面回收：卸载/换会话即停表撤导航，旧会话正文面不残留 ── */
+  const regionDisappear = methodBlock(region, 'aboutToDisappear(): void {');
+  if (regionDisappear) {
+    if (!regionDisappear.includes('this.cancelNavigate();')) {
+      problems.push('✗ H1 区域面消失未撤待导航回调：卸载/切会话后不得残留 navigate 定时器回写旧文档');
+    }
+    if (!regionDisappear.includes('this.stopPolling();')) {
+      problems.push('✗ H1 区域面消失未停快照轮询：离开会话后不得再发 snapshotScript 或登记下一拍');
+    }
+  }
+  const regionReload = methodBlock(region, 'private reload(): void {');
+  if (regionReload && !regionReload.includes('this.stopPolling();')) {
+    problems.push('✗ H2 区域面换会话/重载未先停旧轮询：旧文档的拍次不得带进新文档');
+  }
+  if (/\.enabled\(\s*(false|this\.pageActive\(\)|this\.visible\(\))\s*\)/.test(region)) {
+    problems.push('✗ H3 区域隐藏面用 enabled 门控冻结 ArkWeb：隐藏态只能摘焦点/命中/读屏，enabled(false) 会冻结文档加载');
+  }
+  if (!pane.includes('this.regionBodySession === this.sessionId')) {
+    problems.push('✗ H4 正文回退面未按会话 id 卸载：切会话后旧会话的正文 ArkWeb 面必须随 sessionId 不匹配而撤掉');
+  }
+
   return problems;
 }
 
@@ -282,7 +306,16 @@ if (process.argv.includes('--self-test')) {
       s.replace('if (!tasks.has(key)) tasks.set(key, { run, available, done: false });',
         'tasks.set(key, { run, available, done: false });')), /F1/],
     ['G1 滚动休眠条件被移除', mutate('pane', (s) =>
-      s.replace('!this.transcriptScrolling &&', '')), /G1/]
+      s.replace('!this.transcriptScrolling &&', '')), /G1/],
+    ['H1 区域面消失不停轮询', mutate('region', (s) =>
+      methodBlock(s, 'aboutToDisappear(): void {').replace('this.stopPolling();', '/* stopPolling removed */')), /H1/],
+    ['H2 区域面换会话不停旧轮询', mutate('region', (s) =>
+      methodBlock(s, 'private reload(): void {').replace('this.stopPolling();', '/* stopPolling removed */')), /H2/],
+    ['H3 区域隐藏面回退 enabled 冻结', mutate('region', (s) =>
+      s.replace('Web({ src: \'about:blank\', controller: this.controller, incognitoMode: true })',
+        'Web({ src: \'about:blank\', controller: this.controller, incognitoMode: true }).enabled(false)')), /H3/],
+    ['H4 正文面去掉会话 id 卸载闸', mutate('pane', (s) =>
+      s.replaceAll('this.regionBodySession === this.sessionId', 'this.regionBodyMounted')), /H4/]
   ];
 
   let missed = 0;

@@ -1492,6 +1492,11 @@ struct DesktopWorkspace {
   @State private sidebarHandleWidth: number = SIDEBAR_HANDLE_WIDTH;
   @State private sidebarWidth: number = 280;
   /**
+   * 普通平板窄窗（<1024）官方抽屉是否展开。仅 `tabletNarrowDrawer()` 为真时受控；
+   * 抽屉默认收起，由 leading 侧栏钮 / 把手打开，遮罩点击、BACK、ESC 或选定会话后关闭。
+   */
+  @State private sidebarDrawerOpen: boolean = false;
+  /**
    * 侧栏页脚投影的实测高度（vp，0 = 槽位没有第三方内容）。由 `DesktopNativePluginSurface`
    * 的 `onFooterHeight` 回填：侧栏在账号行之上让出同高空间，投影层本身绝对定位在这一段里。
    */
@@ -2622,6 +2627,7 @@ struct DesktopWorkspace {
   }
 
   onBackPress(): boolean {
+    if (this.tabletNarrowDrawer() && this.sidebarDrawerOpen) { this.closeSidebarDrawer(); return true; }
     if (this.securityVisit) { this.closeSecurityCenter(this.securityVisit); return true; }
     if (this.externalDirectoryVisit > 0) { this.closeExternalDirectory(); return true; }
     const sidebarMenu = this.sidebarRowContext;
@@ -2973,6 +2979,7 @@ struct DesktopWorkspace {
   private panelSelected(id: string): void {
     if (this.panel !== 'plugin-panels' || this.cordisPanelPlugin || !id || desktopSidebarPanelId(id) !== id) { return; }
     if (this.sidebarPanelTarget !== id) { this.sidebarPanelTarget = id; }
+    this.closeSidebarDrawer();
   }
 
   private sidebarPanelActive(id: string): boolean {
@@ -9993,6 +10000,7 @@ struct DesktopWorkspace {
     if (changing && this.ready) { this.filterGroups(); }
     // Selection is the target: a pending intent on another session is dropped.
     this.syncDraftSend();
+    this.closeSidebarDrawer();
   }
 
   private openSubagent(entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[], aside: boolean = false): void {
@@ -14266,6 +14274,35 @@ struct DesktopWorkspace {
     return Math.max(0, Math.min(320, available));
   }
 
+  /**
+   * 普通平板窄窗：tablet 形态且宽度 <1024，侧栏走官方抽屉浮层。
+   * >=1024 的常驻侧栏与 PC / 2in1 / Edge 档常驻侧栏不受此分支影响（AGENTS.md 三端归属）。
+   */
+  private tabletNarrowDrawer(): boolean {
+    return this.tabletWorkbench && this.workbenchWidth > 0 &&
+      this.workbenchWidth < SIDEBAR_AUTO_COLLAPSE_WIDTH;
+  }
+
+  /** 打开普通平板窄窗侧栏抽屉；非抽屉档位直接忽略。 */
+  private openSidebarDrawer(): void {
+    if (!this.tabletNarrowDrawer()) { return; }
+    if (!this.sidebarDrawerOpen) { this.sidebarDrawerOpen = true; }
+  }
+
+  /** 收起普通平板窄窗侧栏抽屉。 */
+  private closeSidebarDrawer(): void {
+    if (this.sidebarDrawerOpen) { this.sidebarDrawerOpen = false; }
+  }
+
+  /**
+   * 窄平板抽屉档 leading 行可见性。opener 与第三方 `shell.leading` 槽位注册解耦：
+   * stock 包内 leading 槽位无内置 winner、探针未注册时，抽屉入口仍需可见；
+   * 仅保留 `shellBarsVisible()` 这一工作台整体可用性门控。
+   */
+  private tabletDrawerLeadingVisible(): boolean {
+    return this.tabletNarrowDrawer() && this.shellBarsVisible();
+  }
+
   private shellLeadingVisible(): boolean {
     return this.workbenchWidth < 768 && this.workbenchWidth > 184 && this.shellBarsVisible() &&
       this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING);
@@ -17944,18 +17981,114 @@ struct DesktopWorkspace {
         Column() {
           if (!this.tabletWorkbench) {
             this.TopBar()
+          } else if (this.tabletDrawerLeadingVisible()) {
+            // 窄平板抽屉档：opener 直接挂载，不依赖 shell.leading 第三方槽位是否注册 winner；
+            // 已注册 leading 槽位时再并列 ShellLeading。
+            Row() {
+              this.SidebarDrawerOpener()
+              if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING)) { this.ShellLeading() }
+            }.width('100%').hitTestBehavior(HitTestMode.Transparent)
           } else if (this.shellLeadingVisible()) {
             // 普通平板无 PC 标题栏。仅注册了交互槽的窄窗才为其预留位置。
-            Row() { this.ShellLeading() }.width('100%').hitTestBehavior(HitTestMode.Transparent)
+            Row() {
+              this.ShellLeading()
+            }.width('100%').hitTestBehavior(HitTestMode.Transparent)
           }
-          Row() {
+          if (this.tabletNarrowDrawer()) {
+            this.SidebarDrawerContainer()
+          } else {
+            Row() {
             if (this.panel !== 'session' || !this.dockFullscreen()) {
               this.Sidebar()
               // 手柄常驻但宽度随轨道过渡收缩到 0；避免收起末端再摘除节点造成 7vp 跳变。
               this.SidebarResizeHandle()
             }
-            // WebUI AppFrame.module.css:34-38 `.centerCol{border-radius:16px 0 0 0}`：内容列左上 16vp 圆角；
-            // 圆角缺口露出下条 Row 的外壳底色（:27-32 整窗外壳是 sidebar-fill）。
+              this.WorkbenchContentColumn()
+            }
+            .width('100%').layoutWeight(1)
+            .backgroundColor($r('app.color.workspace_sidebar'))
+          }
+        }
+        .width('100%').height('100%').padding({ bottom: this.shellBottomInset() })
+        .backgroundColor($r('app.color.workspace_canvas'))
+        .onTouch((event: TouchEvent): void => { if (event.type === TouchType.Down) { this.blurFloat(); } })
+        .onMouse((event: MouseEvent): void => { if (event.action === MouseAction.Press) { this.blurFloat(); } })
+        if (this.panel === 'session' && this.sessionId && this.data !== undefined) {
+          ForEach(this.rightDock.floats, (panel: DesktopDockFloat): void => {
+            this.FloatingDockPane(panel)
+          }, (panel: DesktopDockFloat): string => this.sessionId + ':' + panel.tab.id)
+        }
+        if (this.sessionDrag !== undefined && this.canDropSessionRight(this.sessionDrag)) {
+          if (this.rightDock.expanded) {
+            this.SessionDropZone(0, this.sessionDropRect(this.dockPaneBounds.get(0), false),
+              this.rightDock.panes.length > 1)
+            if (this.rightDock.panes.length > 1) {
+              this.SessionDropZone(1, this.sessionDropRect(this.dockPaneBounds.get(1), false), true)
+            }
+          } else {
+            this.SessionDropZone(this.rightDock.focus, this.sessionDropRect(this.sessionContentBounds, true), false)
+          }
+        }
+        if (this.pageVisible && !this.shortcutsOpen && !this.settingsOpen) {
+          Row() {
+            ForEach(this.shortcutBindings, (row: DesktopShortcutRow): void => {
+              // 双主键在这里挂不上（keyboardShortcut 只认单键），交给 onKeyEvent 里的 tracker。
+              if (!row.occupiedBy && !desktopShortcutIsChord(row.binding) && row.binding.code !== 0 &&
+                row.binding.code !== KeyCode.KEYCODE_ENTER &&
+                row.id !== DesktopShortcut.NEW_TERMINAL && row.id !== DesktopShortcut.FILES &&
+                row.id !== DesktopShortcut.OPEN_LOCAL &&
+                !desktopShortcutIsDockCommand(row.id)) {
+                Button().width(0).height(0).focusable(false).accessibilityLevel('no')
+                  .keyboardShortcut(desktopShortcutValue(row.binding), desktopShortcutModifiers(row.binding),
+                    (): void => { this.workspaceShortcut(row.id); }).hoverEffect(HoverEffect.Auto)
+              }
+            }, (row: DesktopShortcutRow): string => row.id + row.occupiedBy + JSON.stringify(row.binding))
+          }.width(0).height(0).visibility(Visibility.Hidden).accessibilityLevel('no')
+        }
+        DesktopShortcutDialog({ show: this.shortcutsOpen, panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 48)),
+          locale: this.sessionMenuLanguage,
+          onClose: (): void => { this.shortcutsOpen = false; this.resetShortcutChord(); }, onChanged: (): void => this.reloadShortcutBindings() })
+        if (this.archiveNotice !== undefined) {
+          this.ArchiveNoticeContent(this.archiveNotice)
+        }
+        if (this.quotaToastToken >= 0 || this.accountSessionToasts.length > 0) {
+          Column({ space: 8 }) {
+            if (this.quotaToastToken >= 0) { DesktopQuotaToast({ fading: this.quotaToastFading }) }
+            ForEach(this.accountSessionToasts, (toast: DesktopAccountSessionToast): void => {
+              Column() {
+                DesktopQuotaToast({ message: toast.notice === DesktopAccountSessionNotice.SESSION_EXPIRED ?
+                  $r('app.string.desktop_account_session_expired') : $r('app.string.desktop_account_model_sign_in_required'),
+                  fading: this.accountSessionToastFading(toast.token), showWarningIcon: false })
+              }.key(toast.notice === DesktopAccountSessionNotice.SESSION_EXPIRED ?
+                'desktopAccountSessionExpiredNotice' : 'desktopAccountModelSignInRequiredNotice')
+            }, (toast: DesktopAccountSessionToast): string => String(toast.token))
+          }.width('100%').height('100%').padding({ top: 40, left: 24, right: 24 })
+            .alignItems(HorizontalAlign.Center).hitTestBehavior(HitTestMode.None)
+        }
+        if (this.workspaceDropCue !== undefined) { this.WorkspaceDropMarker(this.workspaceDropCue) }
+        if (this.workspaceDragTitle) {
+          this.DockDragPreview(this.workspaceDragTitle)
+        } else if (this.sessionDrag !== undefined) {
+          this.DockDragPreview(this.sessionDrag.session.title)
+        } else if (this.dockDragTitle) {
+          this.DockDragPreview(this.dockDragTitle)
+        }
+      }
+      .width('100%').height('100%')
+      .visibility(this.accountOnboarding.visible && !this.retainOnboardingPreview() ? Visibility.Hidden : Visibility.Visible)
+      .enabled(!this.accountOnboarding.visible)
+      .accessibilityLevel(this.accountOnboarding.visible ? 'no-hide-descendants' : 'auto')
+  }
+
+  /**
+   * 原版插件**全局菜单**浮层：工作台顶层、铺满整个工作台视口，内部就是一份同源 ArkWeb 宿主。
+   *
+   * 【为什么放在顶层 Stack】浮层要盖住侧栏 / 顶栏 / 右坞这些原生骨架，但原生会话、菜单与
+   * 沉浸材质一律不动；只有页面就绪后，这一层才接管指针。
+   * 【为什么 `if` 包住】宿主带 WebView：关闭 / 切会话 / 页面隐藏即整棵销毁，不常驻。
+   */
+@Builder
+private WorkbenchContentColumn() {
             Column() {
               if (this.panel === 'plugins' && this.ready && this.data !== undefined) {
                 Stack({ alignContent: Alignment.TopStart }) {
@@ -18082,88 +18215,37 @@ struct DesktopWorkspace {
             }
             .layoutWeight(1).height('100%').backgroundColor($r('app.color.workspace_canvas'))
             .borderRadius({ topLeft: this.tabletWorkbench ? 0 : 16 }).clip(true)
-          }
-          .width('100%').layoutWeight(1)
-          .backgroundColor($r('app.color.workspace_sidebar'))
-        }
-        .width('100%').height('100%').padding({ bottom: this.shellBottomInset() })
-        .backgroundColor($r('app.color.workspace_canvas'))
-        .onTouch((event: TouchEvent): void => { if (event.type === TouchType.Down) { this.blurFloat(); } })
-        .onMouse((event: MouseEvent): void => { if (event.action === MouseAction.Press) { this.blurFloat(); } })
-        if (this.panel === 'session' && this.sessionId && this.data !== undefined) {
-          ForEach(this.rightDock.floats, (panel: DesktopDockFloat): void => {
-            this.FloatingDockPane(panel)
-          }, (panel: DesktopDockFloat): string => this.sessionId + ':' + panel.tab.id)
-        }
-        if (this.sessionDrag !== undefined && this.canDropSessionRight(this.sessionDrag)) {
-          if (this.rightDock.expanded) {
-            this.SessionDropZone(0, this.sessionDropRect(this.dockPaneBounds.get(0), false),
-              this.rightDock.panes.length > 1)
-            if (this.rightDock.panes.length > 1) {
-              this.SessionDropZone(1, this.sessionDropRect(this.dockPaneBounds.get(1), false), true)
-            }
-          } else {
-            this.SessionDropZone(this.rightDock.focus, this.sessionDropRect(this.sessionContentBounds, true), false)
-          }
-        }
-        if (this.pageVisible && !this.shortcutsOpen && !this.settingsOpen) {
-          Row() {
-            ForEach(this.shortcutBindings, (row: DesktopShortcutRow): void => {
-              // 双主键在这里挂不上（keyboardShortcut 只认单键），交给 onKeyEvent 里的 tracker。
-              if (!row.occupiedBy && !desktopShortcutIsChord(row.binding) && row.binding.code !== 0 &&
-                row.binding.code !== KeyCode.KEYCODE_ENTER &&
-                row.id !== DesktopShortcut.NEW_TERMINAL && row.id !== DesktopShortcut.FILES &&
-                row.id !== DesktopShortcut.OPEN_LOCAL &&
-                !desktopShortcutIsDockCommand(row.id)) {
-                Button().width(0).height(0).focusable(false).accessibilityLevel('no')
-                  .keyboardShortcut(desktopShortcutValue(row.binding), desktopShortcutModifiers(row.binding),
-                    (): void => { this.workspaceShortcut(row.id); }).hoverEffect(HoverEffect.Auto)
-              }
-            }, (row: DesktopShortcutRow): string => row.id + row.occupiedBy + JSON.stringify(row.binding))
-          }.width(0).height(0).visibility(Visibility.Hidden).accessibilityLevel('no')
-        }
-        DesktopShortcutDialog({ show: this.shortcutsOpen, panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 48)),
-          locale: this.sessionMenuLanguage,
-          onClose: (): void => { this.shortcutsOpen = false; this.resetShortcutChord(); }, onChanged: (): void => this.reloadShortcutBindings() })
-        if (this.archiveNotice !== undefined) {
-          this.ArchiveNoticeContent(this.archiveNotice)
-        }
-        if (this.quotaToastToken >= 0 || this.accountSessionToasts.length > 0) {
-          Column({ space: 8 }) {
-            if (this.quotaToastToken >= 0) { DesktopQuotaToast({ fading: this.quotaToastFading }) }
-            ForEach(this.accountSessionToasts, (toast: DesktopAccountSessionToast): void => {
-              Column() {
-                DesktopQuotaToast({ message: toast.notice === DesktopAccountSessionNotice.SESSION_EXPIRED ?
-                  $r('app.string.desktop_account_session_expired') : $r('app.string.desktop_account_model_sign_in_required'),
-                  fading: this.accountSessionToastFading(toast.token), showWarningIcon: false })
-              }.key(toast.notice === DesktopAccountSessionNotice.SESSION_EXPIRED ?
-                'desktopAccountSessionExpiredNotice' : 'desktopAccountModelSignInRequiredNotice')
-            }, (toast: DesktopAccountSessionToast): string => String(toast.token))
-          }.width('100%').height('100%').padding({ top: 40, left: 24, right: 24 })
-            .alignItems(HorizontalAlign.Center).hitTestBehavior(HitTestMode.None)
-        }
-        if (this.workspaceDropCue !== undefined) { this.WorkspaceDropMarker(this.workspaceDropCue) }
-        if (this.workspaceDragTitle) {
-          this.DockDragPreview(this.workspaceDragTitle)
-        } else if (this.sessionDrag !== undefined) {
-          this.DockDragPreview(this.sessionDrag.session.title)
-        } else if (this.dockDragTitle) {
-          this.DockDragPreview(this.dockDragTitle)
-        }
-      }
-      .width('100%').height('100%')
-      .visibility(this.accountOnboarding.visible && !this.retainOnboardingPreview() ? Visibility.Hidden : Visibility.Visible)
-      .enabled(!this.accountOnboarding.visible)
-      .accessibilityLevel(this.accountOnboarding.visible ? 'no-hide-descendants' : 'auto')
+}
+
+@Builder
+private SidebarDrawerContainer() {
+  SideBarContainer(SideBarContainerType.Overlay) {
+    this.Sidebar()
+    this.WorkbenchContentColumn()
+  }
+  .showSideBar(this.sidebarDrawerOpen)
+  .onChange((open: boolean): void => { this.sidebarDrawerOpen = open; })
+  .sideBarWidth(this.sidebarWidth)
+  .minSideBarWidth(SIDEBAR_MIN_WIDTH)
+  .maxSideBarWidth(SIDEBAR_MAX_WIDTH)
+  .sideBarPosition(SideBarPosition.Start)
+  .showControlButton(false)
+  .autoHide(false)
+}
+
+  @Builder
+  private SidebarDrawerOpener() {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Image($r('app.media.sidebar_toggle')).width(18).height(18).supportSvg2(true)
+        .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
+    }
+    .width(36).height(36).borderRadius(12).padding(0)
+    .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false).focusBox(desktopFocusBox())
+    .onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })
+    .accessibilityText($r('app.string.desktop_experiment_expand_sidebar'))
+    .onClick((): void => { this.openSidebarDrawer(); }).hoverEffect(HoverEffect.None)
   }
 
-  /**
-   * 原版插件**全局菜单**浮层：工作台顶层、铺满整个工作台视口，内部就是一份同源 ArkWeb 宿主。
-   *
-   * 【为什么放在顶层 Stack】浮层要盖住侧栏 / 顶栏 / 右坞这些原生骨架，但原生会话、菜单与
-   * 沉浸材质一律不动；只有页面就绪后，这一层才接管指针。
-   * 【为什么 `if` 包住】宿主带 WebView：关闭 / 切会话 / 页面隐藏即整棵销毁，不常驻。
-   */
   @Builder
   private PluginShellOverlay(shellSerial: number, shellTarget: string, shellKind: string,
     shellOwner: DesktopWorkspaceData | undefined, shellHost: string, inlineSerial: number) {
@@ -18782,6 +18864,12 @@ struct DesktopWorkspace {
         }
         return false;
       }
+      if (this.tabletNarrowDrawer() && this.sidebarDrawerOpen && event.type === KeyType.Down &&
+        event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+        this.closeSidebarDrawer();
+        event.stopPropagation();
+        return true;
+      }
       if (this.retainOnboardingPreview()) { event.stopPropagation(); return true; }
       this.noteKeyboardModality(event);
       if (this.desktopFontSizeShortcut(event)) { return true; }
@@ -18865,10 +18953,14 @@ struct DesktopWorkspace {
       const nextTrack = this.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
       if (this.sidebarTrackWidth !== nextTrack) { this.sidebarTrackWidth = nextTrack; }
       const narrow: boolean = Number(area.width) > 0 && Number(area.width) < SIDEBAR_AUTO_COLLAPSE_WIDTH;
+      // 普通平板窄窗走官方抽屉：侧栏不折叠成轨道，抽屉默认收起；离开窄窗档位时关闭抽屉。
+      const drawerMode: boolean = this.tabletWorkbench && Number(area.width) > 0 &&
+        Number(area.width) < SIDEBAR_AUTO_COLLAPSE_WIDTH;
       if (narrow !== this.sidebarAutoCollapsed) {
         this.sidebarAutoCollapsed = narrow;
-        this.setSidebarCollapsedNow(narrow ? true : this.sidebarManualCollapsed);
+        this.setSidebarCollapsedNow(drawerMode ? false : (narrow ? true : this.sidebarManualCollapsed));
       }
+      if (!drawerMode && this.sidebarDrawerOpen) { this.sidebarDrawerOpen = false; }
       // 初始宽 0.45 ×（窗口 − 侧栏），对齐 columns.ts 的 RIGHTBAR_DEFAULT_RATIO；上限交给 clampDockWidth 的可用宽度。
       this.defaultDockWidth = Math.max(DOCK_MIN_WIDTH, (Number(area.width) - this.sidebarWidth) * 0.45);
     })
