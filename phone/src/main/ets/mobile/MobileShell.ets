@@ -556,6 +556,8 @@ export struct MobileShell {
   @State private pairingNote: string = '';
   @State private pairingBusy: boolean = false;
   @State private scanning: boolean = false;
+  /** 新增主机子页：'' 主列表 | scan 扫码 | link 粘贴链接 | local 本机配对码 */
+  @State private pairingPage: string = '';
   @State private ossCode: string = '';
   @State private pairIncludeToken: boolean = true;
   @State private hostPairRunning: boolean = false;
@@ -1587,6 +1589,7 @@ export struct MobileShell {
     this.ossCode = '';
     this.pairingBusy = false;
     this.scanning = false;
+    this.pairingPage = '';
     this.stopOssPairPoll();
     this.showSheet('pairing');
     this.hostClient.hostPairState().then((res): void => {
@@ -1594,6 +1597,19 @@ export struct MobileShell {
         this.applyHostPairSnapshot(res.body);
       }
     }).catch((_err: Object) => {});
+  }
+
+  private openPairingPage(page: string): void {
+    this.pairingPage = page;
+    this.pairingNote = '';
+  }
+
+  private backPairingPage(): void {
+    if (this.pairingBusy || this.scanning) {
+      return;
+    }
+    this.pairingPage = '';
+    this.pairingNote = '';
   }
 
   private async scanPairing(): Promise<void> {
@@ -3483,7 +3499,16 @@ export struct MobileShell {
       return '查看已安装插件的启用状态与运行阶段';
     }
     if (this.sheet === 'pairing') {
-      return '扫码连接其他设备，或生成本机配对二维码';
+      if (this.pairingPage === 'scan') {
+        return '扫描其他设备「被远程连接」的二维码';
+      }
+      if (this.pairingPage === 'link') {
+        return '粘贴配对链接并填写启动令牌';
+      }
+      if (this.pairingPage === 'local') {
+        return '让其他设备扫描二维码或输入配对码连接本机';
+      }
+      return '选择一种方式连接其他设备或本机';
     }
     if (this.sheet === 'devicecontrol') {
       return '无线调试授权与本机操作开关';
@@ -12610,244 +12635,499 @@ this.ComposerChip('camera', '拍照', false)
     .scrollBar(BarState.Off)
   }
 
+  private onPairingPrimaryAction(): void {
+    if (this.pairingPage === 'link') {
+      this.handlePairingText(this.pairingUri).catch((_err: Object) => {});
+      return;
+    }
+    if (this.pairingPage === 'local') {
+      this.generateHostPairing().catch((_err: Object) => {});
+      return;
+    }
+    if (this.pairingPage.length === 0) {
+      this.pairingPage = 'scan';
+      this.pairingNote = '';
+    }
+    this.scanPairing().catch((_err: Object) => {});
+  }
+
   @Builder
-  PairingSheetContent() {
+  PairingMethodRow(title: string, subtitle: string, page: string, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
+          Text(title)
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(subtitle)
+            .fontSize(11)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => {
+        this.openPairingPage(page);
+      })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  PairingBackRow() {
+    Row() {
+      Row({ space: 5 }) {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(15)
+          .fontColor([Light.TEXT_SECONDARY])
+        Text('新增主机')
+          .fontSize(13)
+          .fontWeight(500)
+          .fontColor(Light.TEXT_SECONDARY)
+      }
+      .height(36)
+      .padding({ left: 9, right: 13, top: 0, bottom: 0 })
+      .borderRadius(18)
+      .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
+      .border({ width: 0.8, color: Light.TILE_BORDER })
+      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
+      .accessibilityText('返回新增主机')
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+      .onClick(() => { this.backPairingPage(); })
+      Blank()
+    }
+    .width('100%')
+    .padding({ left: 2, right: 2, top: 2 })
+  }
+
+  @Builder
+  PairingNoteCard() {
+    Row({ space: 8 }) {
+      SymbolGlyph($r('sys.symbol.lightbulb'))
+        .fontSize(15)
+        .fontColor([Light.ACCENT])
+      Text(this.pairingNote)
+        .fontSize(12)
+        .lineHeight(18)
+        .fontColor(Light.TEXT_SECONDARY)
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(12)
+    .borderRadius(16)
+    .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+    .alignItems(VerticalAlign.Top)
+  }
+
+  @Builder
+  PairingHomePage() {
     Scroll() {
       Column({ space: 12 }) {
-        Column({ space: 10 }) {
-          Row({ space: 10 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.link'))
-                .fontSize(17)
-                .fontColor([Light.ACCENT])
-            }
-            .width(38)
-            .height(38)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT)
-            Column({ space: 2 }) {
-              Text('扫码添加主机')
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-              Text('扫描其他设备「被远程连接」的二维码，或粘贴配对链接')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-                .maxLines(2)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          Button(this.scanning ? '正在打开扫码…' : '扫码配对')
-            .fontSize(14)
-            .fontWeight(500)
-            .constraintSize({ minHeight: 44 })
-            .width('100%')
-            .backgroundColor(Light.ACCENT)
-            .fontColor(Light.ON_ACCENT)
-            .enabled(!this.scanning && !this.pairingBusy)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-            .onClick(() => {
-              this.scanPairing().catch((_err: Object) => {});
-            })
-
-          TextInput({ text: this.pairingUri, placeholder: '粘贴 dshkit://pair?... 或 https://.../pair#v1...' })
-            .fontSize(12)
-            .fontColor(Light.TEXT)
-            .placeholderColor(Light.TEXT_TERTIARY)
-            .backgroundColor(Light.SURFACE_ALT)
-            .borderRadius(12)
-            .height(40)
-            .width('100%')
-            .onChange((value: string) => { this.pairingUri = value; })
-
-          TextInput({ text: this.pairingToken, placeholder: 'PC 启动令牌（配对URI未含 dshToken 时填写）' })
-            .type(InputType.Password)
-            .fontSize(12)
-            .fontColor(Light.TEXT)
-            .placeholderColor(Light.TEXT_TERTIARY)
-            .backgroundColor(Light.SURFACE_ALT)
-            .borderRadius(12)
-            .constraintSize({ minHeight: 44 })
-            .width('100%')
-            .onChange((value: string) => { this.pairingToken = value; })
-
-          Button(this.pairingBusy ? '正在处理…' : '连接 / 配对')
-            .fontSize(13)
-            .constraintSize({ minHeight: 44 })
-            .width('100%')
-            .backgroundColor(Light.ACCENT_SOFT)
-            .fontColor(Light.ACCENT)
-            .enabled(!this.pairingBusy && this.pairingUri.trim().length > 0)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-            .onClick(() => {
-              this.handlePairingText(this.pairingUri).catch((_err: Object) => {});
-            })
-
-          if (this.ossCode.length > 0) {
-            Column({ space: 4 }) {
-              Text('8 位验证码')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-              Text(this.ossCode)
-                .fontSize(28)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(Light.TEXT)
-                .letterSpacing(4)
-              Text('请把这个验证码告诉对方，并在对方设备上确认绑定')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-                .textAlign(TextAlign.Center)
-            }
-            .width('100%')
-            .padding(12)
-            .borderRadius(14)
-            .backgroundColor(Light.ACCENT_SOFT_2)
-            .alignItems(HorizontalAlign.Center)
-          }
-        }
-        .width('100%')
-        .padding(14)
-        .borderRadius(18)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-
-        Column({ space: 10 }) {
-          Row({ space: 10 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.folder'))
-                .fontSize(17)
-                .fontColor([Light.ACCENT])
-            }
-            .width(38)
-            .height(38)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT)
-            Column({ space: 2 }) {
-              Text('本机配对码')
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-              Text('让其他设备扫描二维码或输入配对码连接本机')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text('包含启动令牌')
-                .fontSize(13)
-                .fontColor(Light.TEXT)
-              Text('仅分享给可信设备，扫码后可直连')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.pairIncludeToken })
-              .selectedColor(Light.ACCENT)
-              .onChange((isOn: boolean) => { this.pairIncludeToken = isOn; })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          if (this.hostPairRunning && this.hostPairUri.length > 0) {
-            Column({ space: 8 }) {
-              QRCode(this.hostPairUri)
-                .width(176)
-                .height(176)
-              if (this.hostPairCode.length > 0) {
-                Text(`配对码 ${this.hostPairCode}`)
-                  .fontSize(22)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(Light.TEXT)
-                  .letterSpacing(2)
-              }
-              if (this.hostPairExpires > 0) {
-                Text(`有效期至 ${this.clockLabel(this.hostPairExpires)}`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_TERTIARY)
-              }
-              Row({ space: 8 }) {
-                Button(this.pairingBusy ? '处理中…' : '刷新配对码')
-                  .fontSize(12)
-                  .constraintSize({ minHeight: 44 })
-                  .layoutWeight(1)
-                  .backgroundColor(Light.ACCENT_SOFT)
-                  .fontColor(Light.ACCENT)
-                  .enabled(!this.pairingBusy)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                  .onClick(() => { this.generateHostPairing().catch((_err: Object) => {}); })
-                Button('停止被连接')
-                  .fontSize(12)
-                  .constraintSize({ minHeight: 44 })
-                  .layoutWeight(1)
-                  .backgroundColor(Light.SURFACE_ALT)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .enabled(!this.pairingBusy)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                  .onClick(() => { this.stopHostPairing().catch((_err: Object) => {}); })
-              }
-              .width('100%')
-            }
-            .width('100%')
-            .padding(12)
-            .borderRadius(16)
-            .backgroundColor(Light.HERO_INNER)
-            .alignItems(HorizontalAlign.Center)
-          } else {
-            Button(this.pairingBusy ? '正在生成…' : '生成配对二维码')
-              .fontSize(14)
-              .fontWeight(500)
-              .constraintSize({ minHeight: 44 })
-              .width('100%')
-              .backgroundColor(Light.ACCENT)
-              .fontColor(Light.ON_ACCENT)
-              .enabled(!this.pairingBusy)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-              .onClick(() => { this.generateHostPairing().catch((_err: Object) => {}); })
-          }
-        }
-        .width('100%')
-        .padding(14)
-        .borderRadius(18)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-
         if (this.pairingNote.length > 0) {
-          Text(this.pairingNote)
-            .fontSize(12)
-            .lineHeight(18)
-            .fontColor(Light.TEXT_SECONDARY)
-            .width('100%')
-            .padding(10)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT_2)
+          this.PairingNoteCard()
         }
+
+        Column() {
+          this.PairingMethodRow('扫码配对', '扫描其他设备「被远程连接」的二维码', 'scan', false)
+          this.PairingMethodRow('粘贴配对链接',
+            '粘贴 dshkit:// 或 https:// 配对链接', 'link', false)
+          this.PairingMethodRow('本机配对码',
+            '让其他设备扫描二维码或输入配对码连接本机', 'local', true)
+        }
+        .width('100%')
+        .borderRadius(22)
+        .clip(true)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .opacity(this.sheetReveal ? 1 : 0)
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
+
         Text('配对成功后，主机会出现在「主机」列表，可直接切换并接管远端会话。')
           .fontSize(11)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
+          .padding({ left: 4, right: 4 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 16 })
     }
     .width('100%')
-    .layoutWeight(1)
+    .height('100%')
+    .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
+
+  @Builder
+  PairingDetailPage() {
+    Scroll() {
+      Column({ space: 14 }) {
+        this.PairingBackRow()
+
+        if (this.pairingPage === 'scan') {
+          Column({ space: 16 }) {
+            Text('扫码添加主机')
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .width('100%')
+            Text('扫描其他设备「被远程连接」的二维码')
+              .fontSize(13)
+              .lineHeight(21)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+
+            if (this.ossCode.length > 0) {
+              Column({ space: 5 }) {
+                Text('8 位验证码')
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+                Text(this.ossCode)
+                  .fontSize(28)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(Light.TEXT)
+                  .letterSpacing(4)
+                Text('请把这个验证码告诉对方，并在对方设备上确认绑定')
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .textAlign(TextAlign.Center)
+              }
+              .width('100%')
+              .padding(14)
+              .borderRadius(16)
+              .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+              .alignItems(HorizontalAlign.Center)
+            }
+            if (this.pairingNote.length > 0) {
+              this.PairingNoteCard()
+            }
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .borderRadius(26)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
+          .alignItems(HorizontalAlign.Start)
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
+        } else if (this.pairingPage === 'link') {
+          Column({ space: 14 }) {
+            Text('粘贴配对链接')
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .width('100%')
+            TextInput({
+              text: this.pairingUri,
+              placeholder: '粘贴 dshkit://pair?... 或 https://.../pair#v1...'
+            })
+              .fontSize(13)
+              .fontColor(Light.TEXT)
+              .placeholderColor(Light.TEXT_TERTIARY)
+              .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+              .borderRadius(14)
+              .height(46)
+              .padding({ left: 14, right: 14 })
+              .width('100%')
+              .onChange((value: string) => { this.pairingUri = value; })
+            TextInput({
+              text: this.pairingToken,
+              placeholder: 'PC 启动令牌（配对URI未含 dshToken 时填写）'
+            })
+              .type(InputType.Password)
+              .fontSize(13)
+              .fontColor(Light.TEXT)
+              .placeholderColor(Light.TEXT_TERTIARY)
+              .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+              .borderRadius(14)
+              .height(46)
+              .padding({ left: 14, right: 14 })
+              .width('100%')
+              .onChange((value: string) => { this.pairingToken = value; })
+            if (this.pairingNote.length > 0) {
+              this.PairingNoteCard()
+            }
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .borderRadius(26)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
+          .alignItems(HorizontalAlign.Start)
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
+        } else {
+          Column({ space: 12 }) {
+            Text('本机配对码')
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .width('100%')
+
+            Row({ space: 10 }) {
+              Column({ space: 3 }) {
+                Text('包含启动令牌')
+                  .fontSize(14)
+                  .fontWeight(600)
+                  .fontColor(Light.TEXT)
+                Text('仅分享给可信设备，扫码后可直连')
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.pairIncludeToken })
+                .selectedColor(Light.ACCENT)
+                .onChange((isOn: boolean) => { this.pairIncludeToken = isOn; })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+            .borderRadius(16)
+            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.hostPairRunning && this.hostPairUri.length > 0) {
+              Column({ space: 10 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  QRCode(this.hostPairUri)
+                    .width(144)
+                    .height(144)
+                }
+                .padding(8)
+                .borderRadius(18)
+                .backgroundColor('#FFFFFF')
+                if (this.hostPairCode.length > 0) {
+                  Text(`配对码 ${this.hostPairCode}`)
+                    .fontSize(22)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Light.TEXT)
+                    .letterSpacing(2)
+                }
+                if (this.hostPairExpires > 0) {
+                  Text(`有效期至 ${this.clockLabel(this.hostPairExpires)}`)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_TERTIARY)
+                }
+              }
+              .width('100%')
+              .padding({ top: 2, bottom: 0 })
+              .alignItems(HorizontalAlign.Center)
+            }
+            if (this.pairingNote.length > 0) {
+              this.PairingNoteCard()
+            }
+          }
+          .width('100%')
+          .padding({ left: 18, right: 18, top: 18, bottom: 16 })
+          .borderRadius(26)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
+          .alignItems(HorizontalAlign.Start)
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
+        }
+
+        Text('配对成功后，主机会出现在「主机」列表，可直接切换并接管远端会话。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 16 })
+    }
+    .width('100%')
+    .height('100%')
     .align(Alignment.TopStart)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
+  @Builder
+  PairingActionTabBar() {
+    Column() {
+      if (this.pairingPage === 'local' && this.hostPairRunning && this.hostPairUri.length > 0) {
+        Row({ space: 10 }) {
+          Button() {
+            Row({ space: 8 }) {
+              if (this.pairingBusy) {
+                LoadingProgress()
+                  .width(18)
+                  .height(18)
+                  .color(Color.White)
+              }
+              Text(this.pairingBusy ? '处理中…' : '刷新配对码')
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor(Color.White)
+            }
+            .height('100%')
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+          }
+            .height(50)
+            .layoutWeight(1)
+            .padding(0)
+            .backgroundColor(Color.Transparent)
+            .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+            .enabled(!this.pairingBusy)
+            .opacity(this.pairingBusy ? 0.65 : 1)
+            .onClick(() => { this.generateHostPairing().catch((_err: Object) => {}); })
+
+          Button() {
+            Text('停止被连接')
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(this.nativeDark ? Light.TEXT : '#1F2937')
+          }
+            .height(50)
+            .layoutWeight(1)
+            .padding(0)
+            .backgroundColor(Color.Transparent)
+            .systemMaterial(actionButtonMaterial(this.systemNeutralTint()))
+            .enabled(!this.pairingBusy)
+            .opacity(this.pairingBusy ? 0.5 : 1)
+            .onClick(() => { this.stopHostPairing().catch((_err: Object) => {}); })
+        }
+        .width('100%')
+        .height('100%')
+        .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+        .alignItems(VerticalAlign.Center)
+      } else {
+        Button() {
+          Row({ space: 8 }) {
+            if (this.pairingPage === 'link'
+              ? this.pairingBusy
+              : (this.pairingPage === 'local' ? this.pairingBusy : (this.scanning || this.pairingBusy))) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Color.White)
+            }
+            Text(this.pairingPage === 'link'
+              ? (this.pairingBusy ? '正在处理…' : '连接 / 配对')
+              : (this.pairingPage === 'local'
+                ? (this.pairingBusy ? '正在生成…' : '生成配对二维码')
+                : (this.scanning ? '正在打开扫码…' : '扫码配对')))
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(Color.White)
+          }
+          .height('100%')
+          .alignItems(VerticalAlign.Center)
+          .justifyContent(FlexAlign.Center)
+        }
+          .height(50)
+          .width('100%')
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+          .enabled(this.pairingPage === 'link'
+            ? (!this.pairingBusy && this.pairingUri.trim().length > 0)
+            : (this.pairingPage === 'local'
+              ? !this.pairingBusy : (!this.scanning && !this.pairingBusy)))
+          .opacity(this.pairingPage === 'link'
+            ? (!this.pairingBusy && this.pairingUri.trim().length > 0 ? 1 : 0.55)
+            : (this.pairingPage === 'local'
+              ? (this.pairingBusy ? 0.65 : 1) : (!this.scanning && !this.pairingBusy ? 1 : 0.65)))
+          .onClick(() => { this.onPairingPrimaryAction(); })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  PairingActionButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.PairingActionTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+  }
+
+  @Builder
+  PairingSheetContent() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.PairingHomePage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.pairingPage.length > 0 ? '-28%' : '0%' })
+      .scale({
+        x: this.pairingPage.length > 0 ? 0.96 : 1,
+        y: this.pairingPage.length > 0 ? 0.96 : 1
+      })
+      .opacity(this.pairingPage.length > 0 ? 0 : 1)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.pairingPage.length > 0
+        ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+
+      Column() {
+        this.PairingDetailPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.pairingPage.length > 0 ? '0%' : '28%' })
+      .scale({
+        x: this.pairingPage.length > 0 ? 1 : 0.96,
+        y: this.pairingPage.length > 0 ? 1 : 0.96
+      })
+      .opacity(this.pairingPage.length > 0 ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.pairingPage.length > 0
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
+  }
   @Builder
   DeviceControlSheetContent() {
     Scroll() {
@@ -13968,6 +14248,8 @@ this.ComposerChip('camera', '拍照', false)
         this.PermissionConfirmButtonBar()
       } else if (this.sheet === 'workspace') {
         this.WorkspaceActionButton()
+      } else if (this.sheet === 'pairing') {
+        this.PairingActionButton()
       }
     }
     .width('100%')
