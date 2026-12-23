@@ -100,6 +100,7 @@ import {
   WORKSPACE_FOLLOW_ENDPOINT,
   WORKSPACE_DELETE_ENDPOINT,
   WORKSPACE_ARCHIVE_SESSION_ENDPOINT,
+  WORKSPACE_UNARCHIVE_SESSION_ENDPOINT,
   SKILLS_LIST_ENDPOINT,
   WORKSPACE_FILES_CHANGES_ENDPOINT,
   GOALS_GET_ENDPOINT,
@@ -3579,6 +3580,40 @@ export class SessionHub {
     this.record(`archive ok ${sessionId.substring(0, 12)}（归档集 ${this.archivedIds.length}）`);
     this.notify();
     return notice('session.archived');
+  }
+
+
+  /**
+   * 取消归档一个会话：请求 {sessionId}，回复完整归档集合。
+   */
+  async unarchiveSession(sessionId: string): Promise<ActionNotice> {
+    if (sessionId.length === 0) {
+      return notice('unarchive.no-session');
+    }
+    if (!this.unaryReady) {
+      return noticeWith('offline', 'action', 'session.unarchive');
+    }
+    const inner: Record<string, Object> = {};
+    inner['sessionId'] = sessionId;
+    const args: Object | undefined = argsFor(WORKSPACE_UNARCHIVE_SESSION_ENDPOINT, inner as Object);
+    if (args === undefined) {
+      return noticeWith('contract.missing', 'endpoint', WORKSPACE_UNARCHIVE_SESSION_ENDPOINT);
+    }
+    const result: RpcResult = await this.conn.call(WORKSPACE_UNARCHIVE_SESSION_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      this.record(`workspace/unarchiveSession fail ${code}`);
+      return noticeWith('unarchive.failed', 'reason',
+        friendlyFailure(code, f === undefined ? '' : f.message));
+    }
+    const value: Object | undefined = result.value;
+    if (value !== undefined) {
+      this.archivedIds = getStringArray(value, 'archivedSessionIds');
+    }
+    this.record(`unarchive ok ${sessionId.substring(0, 12)}（归档集 ${this.archivedIds.length}）`);
+    this.notify();
+    return notice('session.unarchived');
   }
 
   /**

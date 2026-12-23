@@ -609,6 +609,11 @@ export struct MobileShell {
   @State private creatingSession: boolean = false;
   @State private sessionQuery: string = '';
   @State private sessionSearchOpen: boolean = false;
+  @State private archiveToastVisible: boolean = false;
+  @State private archiveToastText: string = '';
+  @State private archiveToastId: string = '';
+  @State private pendingArchivedIds: string[] = [];
+  @State private pendingUnarchivedIds: string[] = [];
   @State private showArchived: boolean = false;
   @State private openedGroupCwd: string = '';
   @State private openedGroupArchived: boolean = false;
@@ -664,7 +669,7 @@ export struct MobileShell {
   private derivedSubagentTrajectory: TrajectoryItem[] = [];
   private derivedVisiblePlugins: PluginItem[] = [];
   private derivedGeneralGroups: SettingGroup[] = [];
-  private activeSessionCountValue: number = 0;
+  @State private activeSessionCountValue: number = 0;
   private openedGroupCacheKey: string = '';
   private openedGroupCache: SessionListItem[] = [];
   private fileTreeCache: FileTreeRow[] = [];
@@ -673,6 +678,9 @@ export struct MobileShell {
   private lastGroupsArchived: string[] | undefined = undefined;
   private lastGroupsWorkspace: WorkspaceRow[] | undefined = undefined;
   private lastGroupsQuery: string = '';
+  private lastGroupsOverride: string = '';
+  private lastGroupsArchivedKey: string = '';
+  private archiveToastGen: number = 0;
   private connectedKey: string = '';
   private cachedLocalWorkspace: string = '';
   private cachedLocalWorkspaceRead: boolean = false;
@@ -695,7 +703,7 @@ export struct MobileShell {
   /** 代码主动调用 changeIndex 切换页签时置位，避免把程序切换当成滑动而震动。 */
   private tabSwitchProgrammatic: boolean = false;
   private homeScroller: Scroller = new Scroller();
-  private sessionsScroller: Scroller = new Scroller();
+  private sessionsScroller: ListScroller = new ListScroller();
   private tasksScroller: Scroller = new Scroller();
   private meScroller: Scroller = new Scroller();
   private detailScroller: Scroller = new Scroller();
@@ -2433,15 +2441,21 @@ export struct MobileShell {
   }
 
   private rebuildGroups(sessions: SessionListItem[], archivedIds: string[]): void {
+    const overrideKey: string = `${this.pendingArchivedIds.join(',')}|${this.pendingUnarchivedIds.join(',')}`;
+    const archivedKey: string = archivedIds.join('|');
     if (this.lastGroupsSessions === sessions && this.lastGroupsArchived === archivedIds
       && this.lastGroupsWorkspace === this.snap.workspaceRows
-      && this.lastGroupsQuery === this.sessionQuery) {
+      && this.lastGroupsQuery === this.sessionQuery
+      && this.lastGroupsOverride === overrideKey
+      && this.lastGroupsArchivedKey === archivedKey) {
       return;
     }
     this.lastGroupsSessions = sessions;
     this.lastGroupsArchived = archivedIds;
     this.lastGroupsWorkspace = this.snap.workspaceRows;
     this.lastGroupsQuery = this.sessionQuery;
+    this.lastGroupsOverride = overrideKey;
+    this.lastGroupsArchivedKey = archivedKey;
     const activeGroups: SessionGroup[] = [];
     const archivedGroups: SessionGroup[] = [];
     const query: string = this.sessionQuery.trim().toLowerCase();
@@ -2472,7 +2486,10 @@ export struct MobileShell {
       if (this.isSubagentSession(item)) {
         continue;
       }
-      const isArchived: boolean = archivedIds.indexOf(item.id) >= 0;
+      const listedArchived: boolean = archivedIds.indexOf(item.id) >= 0;
+      const isArchived: boolean = this.pendingArchivedIds.indexOf(item.id) >= 0
+        ? true
+        : (this.pendingUnarchivedIds.indexOf(item.id) >= 0 ? false : listedArchived);
       if (query.length > 0) {
         const haystack: string = `${this.sessionTitle(item)} ${item.cwd}`.toLowerCase();
         if (haystack.indexOf(query) < 0) {
@@ -6485,8 +6502,8 @@ export struct MobileShell {
             .fontColor(this.showArchived ? Light.TEXT_SECONDARY : Light.TEXT)
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
-            .constraintSize({ minHeight: 40 })
-            .borderRadius(12)
+            .height(36)
+            .borderRadius(18)
             .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
             .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
@@ -6497,17 +6514,17 @@ export struct MobileShell {
             .fontColor(this.showArchived ? Light.TEXT : Light.TEXT_SECONDARY)
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
-            .constraintSize({ minHeight: 40 })
-            .borderRadius(12)
+            .height(36)
+            .borderRadius(18)
             .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
             .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => { this.showArchived = true; })
         }
         .width('100%')
-        .height(42)
+        .height(44)
         .padding(4)
-        .borderRadius(16)
+        .borderRadius(22)
         .backgroundColor(Light.TRACK_BG)
         .systemMaterial(tintedMaterial('thin', true,
           this.nativeDark ? '#66000000' : '#80FFFFFF', false))
@@ -6565,6 +6582,8 @@ export struct MobileShell {
         .opacity(this.sessionSearchOpen ? 1 : 0)
         .scale({ x: this.sessionSearchOpen ? 1 : 0.88, y: 1 })
         .translate({ x: this.sessionSearchOpen ? 0 : 18 })
+        .visibility(this.sessionSearchOpen ? Visibility.Visible : Visibility.Hidden)
+        .enabled(this.sessionSearchOpen)
         .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
         .hitTestBehavior(this.sessionSearchOpen ? HitTestMode.Default : HitTestMode.None)
       }
@@ -6620,15 +6639,64 @@ export struct MobileShell {
     .alignItems(VerticalAlign.Center)
   }
   private async archiveSessionFromList(item: SessionListItem): Promise<void> {
-    const note: ActionNotice = await this.hub.archiveSession(item.id);
+    const sid: string = item.id;
+    const title: string = this.sessionTitle(item);
+    const applyOptimisticHide = (): void => {
+      this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
+      if (this.pendingArchivedIds.indexOf(sid) < 0) {
+        this.pendingArchivedIds = this.pendingArchivedIds.concat([sid]);
+      }
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+    };
+    this.sessionsScroller.closeAllSwipeActions({ onFinish: applyOptimisticHide });
+    setTimeout(applyOptimisticHide, 200);
+    const note: ActionNotice = await this.hub.archiveSession(sid);
     if (note.code === 'session.archived') {
-      this.notice = `已归档「${this.sessionTitle(item)}」`;
+      this.archiveToastGen++;
+      const gen: number = this.archiveToastGen;
+      this.archiveToastId = sid;
+      this.archiveToastText = `已归档「${title}」`;
+      this.archiveToastVisible = true;
+      setTimeout(() => {
+        if (gen === this.archiveToastGen) {
+          this.archiveToastVisible = false;
+        }
+      }, 4500);
     } else {
+      this.pendingArchivedIds = this.pendingArchivedIds.filter((id: string): boolean => id !== sid);
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
       const reason: string = note.params['reason'] ?? note.code;
       this.notice = `归档失败：${reason}`;
     }
   }
 
+  private undoArchiveSession(): void {
+    const sid: string = this.archiveToastId;
+    if (sid.length === 0) {
+      return;
+    }
+    this.archiveToastGen++;
+    this.archiveToastVisible = false;
+    this.pendingArchivedIds = this.pendingArchivedIds.filter((id: string): boolean => id !== sid);
+    if (this.pendingUnarchivedIds.indexOf(sid) < 0) {
+      this.pendingUnarchivedIds = this.pendingUnarchivedIds.concat([sid]);
+    }
+    this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+    this.hub.unarchiveSession(sid).then((note: ActionNotice) => {
+      if (note.code !== 'session.unarchived') {
+        const reason: string = note.params['reason'] ?? note.code;
+        this.notice = `撤销归档失败：${reason}`;
+        this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
+      } else {
+        this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
+      }
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+    }).catch((_err: Object) => {
+      this.notice = '撤销归档失败';
+      this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+    });
+  }
   private sessionSwipeAction(item: SessionListItem): SwipeActionOptions {
     if (this.showArchived) {
       return {};
@@ -6729,7 +6797,7 @@ export struct MobileShell {
               .swipeAction(this.sessionSwipeAction(item))
             }, (item: SessionListItem) => `session:${item.id}`)
           }
-        }, (group: SessionGroup) => `${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}`)
+        }, (group: SessionGroup) => `${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}|${this.groupsVersion}`)
       }
       .width('100%')
       .height('100%')
@@ -6739,6 +6807,56 @@ export struct MobileShell {
       .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
       .scrollBar(BarState.Off)
     }
+      Column() {
+        Blank()
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.archivebox'))
+            .fontSize(16)
+            .fontColor([Light.ACCENT])
+          Text(this.archiveToastText)
+            .fontSize(13)
+            .fontWeight(500)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Row() {
+            Text('撤销')
+              .fontSize(12)
+              .fontWeight(600)
+              .fontColor(Light.ACCENT)
+          }
+          .height(32)
+          .padding({ left: 13, right: 13 })
+          .borderRadius(16)
+          .backgroundColor(Light.ACCENT_SOFT)
+          .alignItems(VerticalAlign.Center)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+          .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
+          .onClick(() => {
+            this.undoArchiveSession();
+          })
+        }
+        .width('100%')
+        .height(50)
+        .padding({ left: 14, right: 8 })
+        .borderRadius(25)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 0.5, color: Light.TILE_BORDER })
+        .shadow({ radius: 22, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 8 })
+        .systemMaterial(tintedMaterial('thick', true,
+          this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+        .alignItems(VerticalAlign.Center)
+        .opacity(this.archiveToastVisible ? 1 : 0)
+        .translate({ y: this.archiveToastVisible ? 0 : 16 })
+        .scale({ x: this.archiveToastVisible ? 1 : 0.97, y: this.archiveToastVisible ? 1 : 0.97 })
+        .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
+        .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, bottom: 92 })
+      .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .height('100%')

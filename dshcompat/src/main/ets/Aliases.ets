@@ -177,6 +177,10 @@ export const WORKSPACE_DELETE_ENDPOINT: string = 'workspace/delete';
  * 官方语义是"注册表全局归档集"：客户端按它把会话从常规列表里过滤掉。
  */
 export const WORKSPACE_ARCHIVE_SESSION_ENDPOINT: string = 'workspace/archiveSession';
+/**
+ * 取消归档一个会话（请求 {sessionId}，回复 {archivedSessionIds}——完整归档集合）。
+ */
+export const WORKSPACE_UNARCHIVE_SESSION_ENDPOINT: string = 'workspace/unarchiveSession';
 
 /**
  * 技能清单（E135）。请求 `{request:{scope?}}`（REQUEST 形态），回复为技能摘要列表。
