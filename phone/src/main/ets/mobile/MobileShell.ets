@@ -503,14 +503,14 @@ export struct MobileShell {
   private lastSelectedSession: string = '';
   private hdsStack: NavPathStack = new NavPathStack();
   private hdsTabs: HdsTabsController = new HdsTabsController();
-  /** 长按页签后再滑动时的拖选状态；普通点按不触发震动。 */
+  /** 被动监听页签栏长按拖选，只负责触觉反馈；切换与动画全部交给 HdsTabs 原生逻辑。 */
   private tabScrubActive: boolean = false;
   private tabScrubIndex: number = -1;
   private tabPressTimer: number = -1;
   private tabPressIndex: number = -1;
   private tabPressStartX: number = 0;
   private tabPressStartY: number = 0;
-  private tabOverlayWidth: number = 0;
+  private tabBarMonitorWidth: number = 0;
   private homeScroller: Scroller = new Scroller();
   private sessionsScroller: Scroller = new Scroller();
   private tasksScroller: Scroller = new Scroller();
@@ -3544,11 +3544,11 @@ export struct MobileShell {
   }
 
   /** 悬浮页签栏四个页签项的横向命中区间（与 HdsTabs 默认底栏布局一致）。 */
-  private tabIndexFromOverlayX(x: number): number {
-    if (this.tabOverlayWidth <= 0) {
+  private tabIndexFromBarX(x: number): number {
+    if (this.tabBarMonitorWidth <= 0) {
       return -1;
     }
-    const nx: number = x / this.tabOverlayWidth;
+    const nx: number = x / this.tabBarMonitorWidth;
     if (nx < 0.09 || nx > 0.91) {
       return -1;
     }
@@ -3571,10 +3571,11 @@ export struct MobileShell {
   }
 
   /**
-   * 页签栏透明触控层：普通点按直接切换不震动；长按约 320ms 进入拖选后，
-   * 进入拖选和滑过每个页签项时给出可感知的短振反馈。
+   * 页签栏被动触摸监听：不拦截、不消费事件，不主动切换页面，
+   * 因此 HdsTabs 原生的点按跳转、长按光圈跟随和页面切换动画都保持原样。
+   * 仅在页签栏区域长按进入拖选以及滑过相邻页签项时给出可感知的短振反馈。
    */
-  private onTabOverlayTouch(event: TouchEvent): void {
+  private onTabBarTouchObserve(event: TouchEvent): void {
     let touch: TouchObject | undefined = undefined;
     if (event.touches.length > 0) {
       touch = event.touches[0];
@@ -3588,9 +3589,14 @@ export struct MobileShell {
       this.clearTabPressTimer();
       this.tabScrubActive = false;
       this.tabScrubIndex = -1;
+      this.tabPressIndex = -1;
+      /* 只观察底部悬浮页签栏区域，内容区的滚动与长按不触发触觉反馈。 */
+      if (this.keyboardOpen) {
+        return;
+      }
       this.tabPressStartX = touch.x;
       this.tabPressStartY = touch.y;
-      this.tabPressIndex = this.tabIndexFromOverlayX(touch.x);
+      this.tabPressIndex = this.tabIndexFromBarX(touch.x);
       if (this.tabPressIndex < 0) {
         return;
       }
@@ -3602,19 +3608,13 @@ export struct MobileShell {
         this.tabScrubActive = true;
         this.tabScrubIndex = this.tabPressIndex;
         this.tabScrubHaptic();
-        if (this.tabScrubIndex !== this.currentTabIndex()) {
-          this.switchTab(this.tabFromIndex(this.tabScrubIndex));
-        }
       }, 320);
     } else if (event.type === TouchType.Move) {
       if (this.tabScrubActive) {
-        const nextIndex: number = this.tabIndexFromOverlayX(touch.x);
+        const nextIndex: number = this.tabIndexFromBarX(touch.x);
         if (nextIndex >= 0 && nextIndex !== this.tabScrubIndex) {
           this.tabScrubIndex = nextIndex;
           this.tabScrubHaptic();
-          if (nextIndex !== this.currentTabIndex()) {
-            this.switchTab(this.tabFromIndex(nextIndex));
-          }
         }
       } else {
         const dx: number = touch.x - this.tabPressStartX;
@@ -3624,18 +3624,7 @@ export struct MobileShell {
           this.tabPressIndex = -1;
         }
       }
-    } else if (event.type === TouchType.Up) {
-      this.clearTabPressTimer();
-      if (this.tabScrubActive) {
-        this.endTabScrub();
-      } else {
-        const idx: number = this.tabPressIndex;
-        this.tabPressIndex = -1;
-        if (idx >= 0 && idx !== this.currentTabIndex()) {
-          this.switchTab(this.tabFromIndex(idx));
-        }
-      }
-    } else if (event.type === TouchType.Cancel) {
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
       this.clearTabPressTimer();
       this.tabPressIndex = -1;
       this.endTabScrub();
@@ -10176,26 +10165,22 @@ this.ComposerChip('camera', '拍照', false)
               this.tab = this.tabFromIndex(index);
             })
             if (!this.keyboardOpen) {
-              Row() {
-                Blank()
-              }
+              Row()
                 .width('100%')
-                .height(60)
-                .margin({ bottom: 16 })
+                .height(110)
                 .backgroundColor(Color.Transparent)
-                .onAreaChange((_oldValue: Area, newValue: Area) => {
-                  const w: number = Number(newValue.width);
-                  if (Number.isFinite(w) && w > 0) {
-                    this.tabOverlayWidth = w;
-                  }
-                })
+                /* 仅被动旁听，不消费事件：HdsTabs 原生点击、长按滑动和切换动画照常工作。 */
+                .hitTestBehavior(HitTestMode.Transparent)
                 .onTouch((event: TouchEvent) => {
-                  this.onTabOverlayTouch(event);
+                  this.onTabBarTouchObserve(event);
                 })
             }
             }
             .width('100%')
             .height('100%')
+            .onAreaChange((_oldArea: Area, newArea: Area) => {
+              this.tabBarMonitorWidth = Number(newArea.width);
+            })
           }
         }
         .width('100%')
