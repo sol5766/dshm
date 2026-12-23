@@ -5487,9 +5487,7 @@ export struct MobileShell {
                 }, (file: PickedFile, index: number) => `staged:${index}:${file.name}:${file.bytes}`)
                 if (this.homePlanNext) {
                   Row({ space: 5 }) {
-                    SymbolGlyph($r('sys.symbol.list_bullet'))
-                      .fontSize(13)
-                      .fontColor([Light.ACCENT])
+                    WebUiIcon({ glyph: WebUiGlyph.PLAN, iconSize: 13, color: Light.ACCENT, strokeWidth: 1.15 })
                     Text('计划模式')
                       .fontSize(12)
                       .fontWeight(600)
@@ -5517,9 +5515,7 @@ export struct MobileShell {
                 }
                 if (this.homeGoalNext.length > 0) {
                   Row({ space: 5 }) {
-                    SymbolGlyph($r('sys.symbol.lightbulb'))
-                      .fontSize(13)
-                      .fontColor([Light.ACCENT])
+                    WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 13, color: Light.ACCENT, strokeWidth: 1.15 })
                     Text(`目标 · ${this.homeGoalNext}`)
                       .fontSize(12)
                       .fontWeight(600)
@@ -6724,9 +6720,7 @@ export struct MobileShell {
 
       if (this.snap.goalText.length > 0) {
         Row({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.lightbulb'))
-            .fontSize(15)
-            .fontColor([Light.ACCENT])
+          WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: Light.ACCENT, strokeWidth: 1.15 })
           Column({ space: 1 }) {
             Text('当前目标')
               .fontSize(11)
@@ -8788,10 +8782,10 @@ this.ComposerChip('camera', '拍照', false)
         SymbolGlyph($r('sys.symbol.picture'))
           .fontSize(14)
           .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
-      } else {
-        SymbolGlyph($r('sys.symbol.list_bullet'))
-          .fontSize(14)
-          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
+      } else if (kind === 'plan') {
+        WebUiIcon({ glyph: WebUiGlyph.PLAN, iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
+      } else if (kind === 'goal') {
+        WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
       }
       Text(label)
         .fontSize(12)
@@ -9677,13 +9671,9 @@ this.ComposerChip('camera', '拍照', false)
     Row({ space: 11 }) {
       Stack({ alignContent: Alignment.Center }) {
         if (kind === 'plan') {
-          SymbolGlyph($r('sys.symbol.list_bullet'))
-            .fontSize(18)
-            .fontColor([this.homePlanNext ? Light.ACCENT : Light.TEXT_SECONDARY])
+          WebUiIcon({ glyph: WebUiGlyph.PLAN, iconSize: 18, color: this.homePlanNext ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
         } else if (kind === 'goal') {
-          SymbolGlyph($r('sys.symbol.lightbulb'))
-            .fontSize(18)
-            .fontColor([this.homeGoalNext.length > 0 ? Light.ACCENT : Light.TEXT_SECONDARY])
+          WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 18, color: this.homeGoalNext.length > 0 ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
         } else {
           SymbolGlyph($r('sys.symbol.code'))
             .fontSize(18)
@@ -9792,9 +9782,7 @@ this.ComposerChip('camera', '拍照', false)
     Column({ space: 14 }) {
       Row({ space: 11 }) {
         Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.lightbulb'))
-            .fontSize(20)
-            .fontColor([Light.ACCENT])
+          WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 20, color: Light.ACCENT, strokeWidth: 1.15 })
         }
         .width(42)
         .height(42)
