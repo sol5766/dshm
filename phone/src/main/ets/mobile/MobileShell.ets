@@ -659,6 +659,10 @@ export struct MobileShell {
   @State private featureSheetVisible: boolean = false;
   /** 首页输入区承载层宽度：随窗口变化，确保横向页签底栏材质区贴合输入卡。 */
   @State private homeComposerWidth: number = 380;
+  /** 首页/会话的纵向滚动偏移：让材质承载层和会话栏跟着内容一起滚动。 */
+  @State private homeScrollY: number = 0;
+  @State private detailScrollY: number = 0;
+  @State private detailHeaderHeight: number = 62;
   /** 耳机语音状态 JSON（由 platform/HeadsetVoiceController 写入 AppStorage） */
   @StorageProp('dshHeadsetVoiceStatus') private headsetVoiceStatus: string = '';
   /** 关于 DSHM 独立浮层（与 Web 壳同一份 AboutPanel，从设置页最后一项进入）。 */
@@ -2448,6 +2452,7 @@ export struct MobileShell {
 
   private openSession(item: SessionListItem, fromTasks: boolean = false): void {
     this.stopReadAloud();
+    this.detailScrollY = 0;
     this.detailOpen = true;
     this.detailScrollKey = '';
     this.detailAtBottom = true;
@@ -2527,6 +2532,7 @@ export struct MobileShell {
       }
       this.closeSheet();
       this.tab = TAB_SESSIONS;
+      this.detailScrollY = 0;
       this.detailOpen = true;
     } finally {
       this.creatingSession = false;
@@ -2901,6 +2907,7 @@ export struct MobileShell {
       this.homeGoalNext = '';
       this.homePlanNext = false;
       this.tab = TAB_SESSIONS;
+      this.detailScrollY = 0;
       this.detailOpen = true;
     } else {
       const fresh: HubSnapshot = this.hub.snapshot();
@@ -5698,6 +5705,7 @@ export struct MobileShell {
     .width('100%')
     .height('100%')
     .padding({ bottom: this.keyboardOpen ? 0 : 160 })
+    .translate({ y: this.keyboardOpen ? 0 : -this.homeScrollY })
     .hitTestBehavior(HitTestMode.Transparent)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
       const next: number = Math.max(300, Number(newArea.width) - 36);
@@ -5813,6 +5821,10 @@ export struct MobileShell {
       const scrolled: boolean = yOffset > 6;
       if (scrolled !== this.homeScrolled) {
         this.homeScrolled = scrolled;
+      }
+      const current: number = this.homeScroller.currentOffset().yOffset;
+      if (Math.abs(current - this.homeScrollY) > 0.25) {
+        this.homeScrollY = current;
       }
     })
     if (this.homeScrolled) {
@@ -6705,7 +6717,7 @@ export struct MobileShell {
   }
 
   @Builder
-  ConversationView() {
+  ConversationHeader() {
     Column() {
       Row({ space: 10 }) {
         Button({ type: ButtonType.Circle }) {
@@ -6811,7 +6823,14 @@ export struct MobileShell {
         .border({ width: { bottom: 1 }, color: Light.BORDER })
         .alignItems(VerticalAlign.Top)
       }
+    }
+    .width('100%')
+  }
 
+  @Builder
+  ConversationView() {
+    Column() {
+      Stack({ alignContent: Alignment.TopStart }) {
       if (this.snap.trajectory.length === 0) {
         Column({ space: 12 }) {
           Stack({ alignContent: Alignment.Center }) {
@@ -6832,7 +6851,7 @@ export struct MobileShell {
             .fontColor(Light.TEXT_SECONDARY)
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
       } else {
@@ -6849,10 +6868,16 @@ export struct MobileShell {
           }, (item: PendingItem) => `pending:${item.id}`)
         }
         .width('100%')
-        .layoutWeight(1)
-        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .height('100%')
+        .padding({ left: 16, right: 16, top: this.detailHeaderHeight + 12, bottom: 12 })
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
+        .onScroll((_xOffset: number, _yOffset: number): void => {
+          const current: number = this.detailScroller.currentOffset().yOffset;
+          if (Math.abs(current - this.detailScrollY) > 0.25) {
+            this.detailScrollY = current;
+          }
+        })
         .onScrollIndex((_start: number, end: number, _center: number) => {
           const total: number = this.conversationEntries().length + this.pendingForSelected().length;
           const atBottom: boolean = total <= 0 || end >= total - 1;
@@ -6867,6 +6892,22 @@ export struct MobileShell {
           this.scrollConversationToBottom();
         })
       }
+
+      Column() {
+        this.ConversationHeader()
+      }
+      .width('100%')
+      .translate({ y: -this.detailScrollY })
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        const next: number = Number(newArea.height);
+        if (next > 0 && Math.abs(next - this.detailHeaderHeight) > 0.5) {
+          this.detailHeaderHeight = next;
+        }
+      })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .clip(true)
 
       if (this.detailHasNew) {
         Row({ space: 5 }) {
