@@ -232,6 +232,43 @@ interface FileTreeRow {
   depth: number;
 }
 
+/**
+ * 可点击行的按压反馈容器：把按压态与背景色动画收敛在独立小组件内，
+ * 避免整页 @State 变更触发 MobileShell.build() 全量重走造成点击延迟或丢点。
+ */
+@Component
+struct PressSurface {
+  @Prop radius: number = 0;
+  @Prop baseColor: string = '#00000000';
+  @Prop weight: number = 0;
+  @State private pressed: boolean = false;
+  @BuilderParam content: () => void = this.emptyContent;
+
+  @Builder
+  emptyContent() {
+  }
+
+  build() {
+    Row() {
+      this.content()
+    }
+    .width('100%')
+    .layoutWeight(this.weight)
+    .alignItems(VerticalAlign.Center)
+    .borderRadius(this.radius)
+    .backgroundColor(this.pressed ? Light.PRESS_BG : this.baseColor)
+    .animation({ duration: 140, curve: Curve.EaseOut })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.pressed = true;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressed = false;
+      }
+    })
+  }
+}
+
 @Component
 export struct MobileShell {
   /** 当前是否显示原生界面（由 WebApp 按界面风格传入）；隐藏时保留状态 */
@@ -279,8 +316,6 @@ export struct MobileShell {
   @State private detailHasNew: boolean = false;
   /** 流式输出指示点的呼吸系数（0.28~1），由关键帧动画循环驱动。 */
   @State private streamDotPulse: number = 1;
-  /** 当前被按下的行键（用于可控按压底色，抬手/取消即清空，避免 stateStyles 残留）。 */
-  @State private pressedRowKey: string = '';
   @State private draft: string = '';
   @State private sending: boolean = false;
   @State private notice: string = '';
@@ -2310,6 +2345,13 @@ export struct MobileShell {
     this.featureSheetVisible = true;
   }
 
+  /** 关闭动画结束回调：若期间又打开了新的浮层，旧的消失回调不能把新浮层关掉。 */
+  private onFeatureSheetDisappear(): void {
+    if (!this.featureSheetVisible) {
+      this.closeSheet();
+    }
+  }
+
   private closeSheet(): void {
     this.stopOssPairPoll();
     if (this.floatingPollTimer >= 0) {
@@ -3521,6 +3563,7 @@ export struct MobileShell {
 
   @Builder
   SessionRow(item: SessionListItem) {
+    PressSurface({ radius: 22, baseColor: '#00000000', weight: 0 }) {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
         SymbolGlyph($r('sys.symbol.doc_text'))
@@ -3575,19 +3618,10 @@ export struct MobileShell {
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(22)
-    .backgroundColor(this.pressedRowKey === `session:${item.id}` ? Light.PRESS_BG : Color.Transparent)
-    .animation({ duration: 140, curve: Curve.EaseOut })
-    .onTouch((event: TouchEvent) => {
-      if (event.type === TouchType.Down) {
-        this.pressedRowKey = `session:${item.id}`;
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.pressedRowKey = '';
-      }
-    })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.openSession(item);
     })
+    }
   }
 
   @Builder
@@ -3702,6 +3736,7 @@ export struct MobileShell {
 
   @Builder
   HomeMetaChip(label: string, kind: string) {
+    PressSurface({ radius: 14, baseColor: '#00000000', weight: 1 }) {
     Row({ space: 4 }) {
       if (kind === 'host') {
         SymbolGlyph($r('sys.symbol.link'))
@@ -3730,19 +3765,10 @@ export struct MobileShell {
     .constraintSize({ minHeight: 44 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(14)
-    .backgroundColor(this.pressedRowKey === `home-meta:${kind}` ? Light.PRESS_BG : Color.Transparent)
-    .animation({ duration: 140, curve: Curve.EaseOut })
-    .onTouch((event: TouchEvent) => {
-      if (event.type === TouchType.Down) {
-        this.pressedRowKey = `home-meta:${kind}`;
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.pressedRowKey = '';
-      }
-    })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.onHomeMeta(kind);
     })
+    }
   }
 
   @Builder
@@ -4320,6 +4346,7 @@ export struct MobileShell {
             .alignItems(VerticalAlign.Center)
             if (item.reasoning.length > 0) {
               Column({ space: 3 }) {
+                PressSurface({ radius: 10, baseColor: '#00000000', weight: 0 }) {
                 Row({ space: 4 }) {
                   SymbolGlyph($r('sys.symbol.lightbulb'))
                     .fontSize(11)
@@ -4337,19 +4364,10 @@ export struct MobileShell {
                 .alignItems(VerticalAlign.Center)
                 .accessibilityText(this.isReasoningExpanded(item.id) ? '思考过程，点击收起' : '思考过程，点击展开')
                 .borderRadius(10)
-                .backgroundColor(this.pressedRowKey === `reason-t:${item.id}` ? Light.PRESS_BG : Color.Transparent)
-                .animation({ duration: 140, curve: Curve.EaseOut })
-                .onTouch((event: TouchEvent) => {
-                  if (event.type === TouchType.Down) {
-                    this.pressedRowKey = `reason-t:${item.id}`;
-                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                    this.pressedRowKey = '';
-                  }
-                })
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => {
                   this.toggleReasoning(item.id);
                 })
+                }
                 Text(item.reasoning)
                   .fontSize(12)
                   .lineHeight(18)
@@ -4654,6 +4672,7 @@ export struct MobileShell {
 
         if (entry.reasoning.length > 0) {
           Column({ space: 3 }) {
+            PressSurface({ radius: 10, baseColor: '#00000000', weight: 0 }) {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.lightbulb'))
                 .fontSize(11)
@@ -4671,19 +4690,10 @@ export struct MobileShell {
             .alignItems(VerticalAlign.Center)
             .accessibilityText(this.isReasoningExpanded(entry.id) ? '思考过程，点击收起' : '思考过程，点击展开')
             .borderRadius(10)
-            .backgroundColor(this.pressedRowKey === `reason-a:${entry.id}` ? Light.PRESS_BG : Color.Transparent)
-            .animation({ duration: 140, curve: Curve.EaseOut })
-            .onTouch((event: TouchEvent) => {
-              if (event.type === TouchType.Down) {
-                this.pressedRowKey = `reason-a:${entry.id}`;
-              } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                this.pressedRowKey = '';
-              }
-            })
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.toggleReasoning(entry.id);
             })
+            }
             Text(entry.reasoning)
               .fontSize(12)
               .lineHeight(18)
@@ -5505,6 +5515,7 @@ this.ComposerChip('camera', '拍照', false)
           Column() {
             ForEach(this.mainRunningSessions(), (item: SessionListItem, index: number) => {
               Column() {
+                PressSurface({ radius: 20, baseColor: '#00000000', weight: 0 }) {
                 Row({ space: 12 }) {
                   Stack({ alignContent: Alignment.Center }) {
                     SymbolGlyph($r('sys.symbol.doc_text'))
@@ -5553,17 +5564,8 @@ this.ComposerChip('camera', '拍照', false)
                 .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                 .alignItems(VerticalAlign.Center)
                 .borderRadius(20)
-                .backgroundColor(this.pressedRowKey === `task-run:${item.id}` ? Light.PRESS_BG : Color.Transparent)
-                .animation({ duration: 140, curve: Curve.EaseOut })
-                .onTouch((event: TouchEvent) => {
-                  if (event.type === TouchType.Down) {
-                    this.pressedRowKey = `task-run:${item.id}`;
-                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                    this.pressedRowKey = '';
-                  }
-                })
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => { this.openSession(item, true); })
+                }
                 if (index < this.mainRunningSessions().length - 1) {
                   Divider()
                     .strokeWidth(0.5)
@@ -5589,6 +5591,7 @@ this.ComposerChip('camera', '拍照', false)
             Column() {
               ForEach(this.runningSubagentSessions(), (item: SessionListItem, index: number) => {
                 Column() {
+                  PressSurface({ radius: 20, baseColor: '#00000000', weight: 0 }) {
                   Row({ space: 12 }) {
                     Stack({ alignContent: Alignment.Center }) {
                       SymbolGlyph($r('sys.symbol.person_2'))
@@ -5633,17 +5636,8 @@ this.ComposerChip('camera', '拍照', false)
                   .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                   .alignItems(VerticalAlign.Center)
                   .borderRadius(20)
-                  .backgroundColor(this.pressedRowKey === `task-sub:${item.id}` ? Light.PRESS_BG : Color.Transparent)
-                  .animation({ duration: 140, curve: Curve.EaseOut })
-                  .onTouch((event: TouchEvent) => {
-                    if (event.type === TouchType.Down) {
-                      this.pressedRowKey = `task-sub:${item.id}`;
-                    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                      this.pressedRowKey = '';
-                    }
-                  })
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                   .onClick(() => { this.openSubagentParent(item); })
+                  }
                   if (index < this.runningSubagentSessions().length - 1 && this.subagentTrajectoryItems().length === 0) {
                     Divider()
                       .strokeWidth(0.5)
@@ -5761,6 +5755,7 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   StyleCard(style: string, title: string, desc: string) {
+    PressSurface({ radius: 20, baseColor: style === UiStyle.HARMONY ? Light.ACCENT_SOFT : Light.SURFACE_ALT, weight: 1 }) {
     Column({ space: 10 }) {
       if (style === UiStyle.HARMONY) {
         // 鸿蒙原生预览
@@ -5868,8 +5863,6 @@ this.ComposerChip('camera', '拍照', false)
     .layoutWeight(1)
     .padding(12)
     .borderRadius(20)
-    .backgroundColor(this.pressedRowKey === `style:${style}` ? Light.PRESS_BG
-      : (style === UiStyle.HARMONY ? Light.ACCENT_SOFT : Light.SURFACE_ALT))
     .border({ width: style === UiStyle.HARMONY ? 1.2 : 0.5,
       color: style === UiStyle.HARMONY ? Light.ACCENT : Light.BORDER })
     .shadow({
@@ -5878,13 +5871,12 @@ this.ComposerChip('camera', '拍照', false)
       offsetX: 0,
       offsetY: 4
     })
-    .animation({ duration: 140, curve: Curve.EaseOut })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       if (style !== UiStyle.HARMONY) {
         this.switchStyle(style).catch((_err: Object) => {});
       }
     })
+    }
   }
 
   @Builder
@@ -5988,6 +5980,7 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   MeFeatureRow(iconKind: string, title: string, subtitle: string, action: string) {
+    PressSurface({ radius: 22, baseColor: '#00000000', weight: 0 }) {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
         if (iconKind === 'model') {
@@ -6077,17 +6070,8 @@ this.ComposerChip('camera', '拍照', false)
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(22)
-    .backgroundColor(this.pressedRowKey === `me:${action}` ? Light.PRESS_BG : Color.Transparent)
-    .animation({ duration: 140, curve: Curve.EaseOut })
-    .onTouch((event: TouchEvent) => {
-      if (event.type === TouchType.Down) {
-        this.pressedRowKey = `me:${action}`;
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.pressedRowKey = '';
-      }
-    })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => { this.onMeFeature(action); })
+    }
   }
 
   @Builder
@@ -6978,6 +6962,7 @@ this.ComposerChip('camera', '拍照', false)
         Scroll() {
           Column({ space: 2 }) {
             ForEach(this.fileTreeRows(), (row: FileTreeRow) => {
+              PressSurface({ radius: 12, baseColor: '#00000000', weight: 0 }) {
               Row({ space: 7 }) {
                 SymbolGlyph(row.node.kind === NodeKind.DIRECTORY ? $r('sys.symbol.folder') : $r('sys.symbol.doc_text'))
                   .fontSize(16)
@@ -7009,17 +6994,8 @@ this.ComposerChip('camera', '拍照', false)
               .padding({ left: 16 + row.depth * 16, right: 16 })
               .alignItems(VerticalAlign.Center)
               .borderRadius(12)
-              .backgroundColor(this.pressedRowKey === `file:${row.node.path}` ? Light.PRESS_BG : Color.Transparent)
-              .animation({ duration: 140, curve: Curve.EaseOut })
-              .onTouch((event: TouchEvent) => {
-                if (event.type === TouchType.Down) {
-                  this.pressedRowKey = `file:${row.node.path}`;
-                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                  this.pressedRowKey = '';
-                }
-              })
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
               .onClick(() => { this.tapFileNode(row.node); })
+              }
             }, (row: FileTreeRow) => `${row.node.path}|${row.node.loaded ? '1' : '0'}`)
           }
           .width('100%')
@@ -7101,6 +7077,7 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.ACCENT_SOFT_2)
         }
 
+        PressSurface({ radius: 20, baseColor: Light.SURFACE, weight: 0 }) {
         Row({ space: 12 }) {
           Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph($r('sys.symbol.plus_circle'))
@@ -7133,12 +7110,10 @@ this.ComposerChip('camera', '拍照', false)
         .width('100%')
         .padding({ left: 14, right: 12, top: 12, bottom: 12 })
         .borderRadius(20)
-        .backgroundColor(this.pressedRowKey === 'add-model' ? Light.PRESS_BG : Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
-        .animation({ duration: 140, curve: Curve.EaseOut })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
         .onClick(() => { this.openAddModelSheet(); })
+        }
 
         this.SectionTitle('可用模型与提供方', `${this.snap.models.length}`)
         if (this.snap.models.length === 0) {
@@ -9486,6 +9461,7 @@ this.ComposerChip('camera', '拍照', false)
 
         this.SectionTitle('DSH 工作区', `${this.pickerWorkspaceRows().length}`)
         Column({ space: 6 }) {
+          PressSurface({ radius: 14, baseColor: this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT, weight: 0 }) {
           Row({ space: 10 }) {
             Stack({ alignContent: Alignment.Center }) {
               SymbolGlyph($r('sys.symbol.folder'))
@@ -9517,12 +9493,9 @@ this.ComposerChip('camera', '拍照', false)
           .width('100%')
           .padding(11)
           .borderRadius(14)
-          .backgroundColor(this.pressedRowKey === 'ws-default' ? Light.PRESS_BG
-          : (this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT))
           .alignItems(VerticalAlign.Center)
-          .animation({ duration: 140, curve: Curve.EaseOut })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
           .onClick(() => { this.selectDefaultWorkspace(); })
+          }
 
           ForEach(this.pickerWorkspaceRows(), (row: WorkspaceRow) => {
             Row({ space: 10 }) {
@@ -10034,7 +10007,7 @@ this.ComposerChip('camera', '拍照', false)
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
-          onDisappear: () => { this.closeSheet(); }
+          onDisappear: () => { this.onFeatureSheetDisappear(); }
         })
 
       Column()
