@@ -8108,6 +8108,121 @@ this.ComposerChip('camera', '拍照', false)
 
   // ───────────────────────── 我的 ─────────────────────────
 
+  /** 鸿蒙原生标志物：天空蓝渐变玻璃底 + 轨道环与发光核心。 */
+  @Builder
+  StyleMarkHarmony() {
+    Stack() {
+      Circle({ width: 58, height: 58 })
+        .fill('#33FFFFFF')
+        .blur(10)
+        .position({ x: -14, y: -18 })
+      Circle({ width: 36, height: 36 })
+        .fill('#3D6BFF')
+        .opacity(0.55)
+        .blur(12)
+        .position({ x: 22, y: 24 })
+      Row()
+        .width(46)
+        .height(16)
+        .borderRadius(99)
+        .border({ width: 1.6, color: '#BFFFFFFF' })
+        .rotate({ angle: -26 })
+        .position({ x: 9, y: 24 })
+      Row()
+        .width(38)
+        .height(13)
+        .borderRadius(99)
+        .border({ width: 1, color: '#70FFFFFF' })
+        .rotate({ angle: 34 })
+        .position({ x: 13, y: 26 })
+      Circle({ width: 23, height: 23 })
+        .fill('#F4FAFF')
+        .shadow({ radius: 10, color: '#80083A9C', offsetX: 0, offsetY: 3 })
+        .position({ x: 20.5, y: 20.5 })
+      Circle({ width: 13, height: 13 })
+        .fill('#8FD4FF')
+        .opacity(0.85)
+        .position({ x: 25.5, y: 25.5 })
+      Circle({ width: 6, height: 6 })
+        .fill('#7A5CFF')
+        .position({ x: 29, y: 29 })
+      Circle({ width: 7, height: 7 })
+        .fill('#FFF3B0')
+        .shadow({ radius: 7, color: '#CCFFE68A', offsetX: 0, offsetY: 0 })
+        .position({ x: 45, y: 14 })
+    }
+    .width(64)
+    .height(64)
+    .borderRadius(19)
+    .clip(true)
+    .border({ width: 1, color: '#55FFFFFF' })
+    .linearGradient({
+      angle: 135,
+      colors: [['#37C8FF', 0], ['#0A59F7', 0.56], ['#5B45FF', 1]]
+    })
+    .shadow({ radius: 16, color: '#380A59F7', offsetX: 0, offsetY: 6 })
+  }
+
+  /** 官方 DSH 标志物：深色玻璃浏览器窗 + 渐变终端提示符。 */
+  @Builder
+  StyleMarkDsh() {
+    Stack() {
+      Circle({ width: 48, height: 48 })
+        .fill('#55317AF7')
+        .blur(10)
+        .position({ x: 24, y: -16 })
+      Circle({ width: 34, height: 34 })
+        .fill('#44FF7AA8')
+        .blur(12)
+        .position({ x: -12, y: 38 })
+      Row({ space: 4 }) {
+        Circle({ width: 5, height: 5 }).fill('#FF7A8A')
+        Circle({ width: 5, height: 5 }).fill('#FFC46B')
+        Circle({ width: 5, height: 5 }).fill('#6BE3C2')
+      }
+      .position({ x: 10, y: 10 })
+      Row()
+        .width(17)
+        .height(4)
+        .borderRadius(2)
+        .backgroundColor('#33FFFFFF')
+        .position({ x: 37, y: 10.5 })
+      Row()
+        .width(15)
+        .height(4)
+        .borderRadius(2)
+        .backgroundColor('#7DD3FC')
+        .shadow({ radius: 5, color: '#887DD3FC', offsetX: 0, offsetY: 0 })
+        .rotate({ angle: 42 })
+        .position({ x: 15, y: 31 })
+      Row()
+        .width(15)
+        .height(4)
+        .borderRadius(2)
+        .backgroundColor('#93C5FD')
+        .shadow({ radius: 5, color: '#8893C5FD', offsetX: 0, offsetY: 0 })
+        .rotate({ angle: -42 })
+        .position({ x: 15, y: 41 })
+      Row()
+        .width(14)
+        .height(4)
+        .borderRadius(2)
+        .backgroundColor('#FFAE72')
+        .shadow({ radius: 6, color: '#99FF9E6B', offsetX: 0, offsetY: 0 })
+        .position({ x: 34, y: 47 })
+    }
+    .width(64)
+    .height(64)
+    .borderRadius(19)
+    .clip(true)
+    .border({ width: 1, color: '#40FFFFFF' })
+    .linearGradient({
+      angle: 145,
+      colors: [['#17233D', 0], ['#10172B', 0.58], ['#211B42', 1]]
+    })
+    .shadow({ radius: 16, color: '#4010172B', offsetX: 0, offsetY: 6 })
+  }
+
   @Builder
   StyleCard(style: string, title: string, desc: string) {
     PressSurface({
@@ -8121,82 +8236,16 @@ this.ComposerChip('camera', '拍照', false)
       }
     }) {
     Column({ space: 10 }) {
-      if (style === UiStyle.HARMONY) {
-        // 鸿蒙原生预览
-        Column({ space: 5 }) {
-          Row({ space: 5 }) {
-            Circle({ width: 7, height: 7 })
-              .fill(Light.ACCENT)
-            Row()
-              .width(32)
-              .height(5)
-              .borderRadius(3)
-              .backgroundColor(Light.TILE_BORDER)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Row()
-            .width('100%')
-            .height(15)
-            .borderRadius(8)
-            .backgroundColor(Light.SURFACE_ALT)
-          Row({ space: 5 }) {
-            Row()
-              .width('55%')
-              .height(7)
-              .borderRadius(4)
-              .backgroundColor(Light.ACCENT_SOFT)
-            Blank()
-            Circle({ width: 11, height: 11 })
-              .fill(Light.ACCENT)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
+      Stack({ alignContent: Alignment.Center }) {
+        if (style === UiStyle.HARMONY) {
+          this.StyleMarkHarmony()
+        } else {
+          this.StyleMarkDsh()
         }
-        .width('100%')
-        .height(64)
-        .padding(10)
-        .borderRadius(14)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.TILE_BORDER })
-      } else {
-        // 官方 Web 预览
-        Column({ space: 5 }) {
-          Row({ space: 5 }) {
-            Circle({ width: 7, height: 7 })
-              .fill('#6E9BFF')
-            Row()
-              .width(28)
-              .height(5)
-              .borderRadius(3)
-              .backgroundColor('#3A4356')
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Row()
-            .width('100%')
-            .height(15)
-            .borderRadius(8)
-            .backgroundColor('#2A3140')
-          Row({ space: 5 }) {
-            Row()
-              .width('48%')
-              .height(7)
-              .borderRadius(4)
-              .backgroundColor('#3A4356')
-            Blank()
-            Circle({ width: 11, height: 11 })
-              .fill('#6E9BFF')
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .height(64)
-        .padding(10)
-        .borderRadius(14)
-        .backgroundColor('#1D2433')
       }
+      .width('100%')
+      .height(64)
+      .accessibilityText(style === UiStyle.HARMONY ? '鸿蒙原生标志' : '官方 DSH 标志')
 
       Row({ space: 6 }) {
         Text(title)
