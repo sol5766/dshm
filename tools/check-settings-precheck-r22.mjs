@@ -512,8 +512,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       ['设置页目录变化不触发再探测', FILES.settings,
         `    // 第三方分区目录变化往往伴随插件启停 / 升级：先请求一次合并后的再探测。
     this.requestDomainRefresh();
+    this.pruneHoveredNav();
     const id: string = this.pluginSectionIdOf(this.section);`,
-        '    const id: string = this.pluginSectionIdOf(this.section);', /目录变化/],
+        `    this.pruneHoveredNav();
+    const id: string = this.pluginSectionIdOf(this.section);`, /目录变化/],
       ['设置页未监听可见性恢复', FILES.settings,
         `      .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, _ratio: number): void => {
         this.onDomainPanelVisibility(isVisible);

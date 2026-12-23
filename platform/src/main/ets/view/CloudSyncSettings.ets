@@ -260,11 +260,11 @@ struct AccountIntro {
            * 云同步设置页头部不需要图标即可读，删掉，避免再引入跨模块资源依赖。
            */
           Column({ space: Sp.XS }) {
-            Text('把数据备份到华为云空间')
+            Text($r('app.string.platform_sync_cloud_backup_title'))
               .fontSize(Fs.TITLE_M)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text('会话、附件、工作区与自建技能随华为账号流转')
+            Text($r('app.string.platform_sync_account_scope_subtitle'))
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary'))
           }
@@ -273,7 +273,7 @@ struct AccountIntro {
         }
         .width('100%')
 
-        Text('登录华为账号后，可将本机数据备份到云端；换一台设备登录同一账号即可恢复并继续之前的工作。')
+        Text($r('app.string.platform_sync_backup_desc'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .lineHeight(Fs.CAPTION * 1.6)
@@ -290,8 +290,8 @@ struct AccountIntro {
           .width('100%')
 
         SyncScopeLine({ text: $r('app.string.platform_sync_scope_sessions'), included: true })
-        SyncScopeLine({ text: '工作区元数据', included: true })
-        SyncScopeLine({ text: '自建技能', included: true })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_workspace_meta'), included: true })
+        SyncScopeLine({ text: $r('app.string.platform_sync_scope_custom_skill'), included: true })
         SyncScopeLine({ text: $r('app.string.platform_sync_scope_plugins'), included: true })
 
         Divider()
@@ -330,7 +330,7 @@ struct AccountIntro {
          * （`authentication` 静默授权由系统账号状态决定，不弹协议页）。若继续写
          * "登录即表示同意……"，等于替用户确认了一件他没点过的事 ⇒ 改成陈述事实。
          */
-        Text('登录仅用于确认同步归属；读取昵称或脱敏手机号/邮箱时会单独请求 profile 授权，可拒绝')
+        Text($r('app.string.platform_sync_sign_in_scope_note'))
           .fontSize(Fs.CAPTION_XS)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -924,7 +924,7 @@ export struct CloudSyncSettings {
             })
             .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
           Column({ space: 2 }) {
-            Text('云备份')
+            Text($r('app.string.platform_sync_cloud_backup'))
               .fontSize(Fs.TITLE_M)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
@@ -988,10 +988,10 @@ export struct CloudSyncSettings {
                 SettingLine({
                   title: this.engineState.displayName,
                   /* docs/378：账号副标题只读 accountLabel（昵称 / 匿名手机号 / 邮箱），不再展示内部代号。 */
-                  subtitle: `华为账号 ${this.engineState.accountLabel}`,
+                  subtitle: this.trf($r('app.string.platform_sync_account_line'), [this.engineState.accountLabel]),
                   showDivider: true
                 }) {
-                  Button('退出登录')
+                  Button($r('app.string.platform_sync_sign_out_login'))
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .id('cloudSyncSignOut')
@@ -1019,12 +1019,12 @@ export struct CloudSyncSettings {
               }
 
               /* ── 备份与恢复 ─────────────────────────────────────── */
-              SettingGroup({ title: '备份与恢复' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_backup_restore_group')) }) {
                 SettingLine({
-                  title: '开启云备份',
+                  title: this.tr($r('app.string.platform_sync_cloud_backup_enable')),
                   subtitle: this.engineState.enabled
-                    ? '已开启 · 数据变更后可同步到云端'
-                    : '已关闭 · 仅保存在本机，不会上传'
+                    ? this.tr($r('app.string.platform_sync_backup_on'))
+                    : this.tr($r('app.string.platform_sync_backup_off'))
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.engineState.enabled })
                     /* AR-14：开关自身可读名（标题在相邻 SettingLine，不合并则开关匿名） */
@@ -1040,12 +1040,12 @@ export struct CloudSyncSettings {
                     .enabled(!this.busy)
                 }
                 SettingLine({
-                  title: '备份本机数据',
+                  title: this.tr($r('app.string.platform_sync_backup_local')),
                   subtitle: this.engineState.lastSyncText.length > 0
-                    ? `上次同步：${this.engineState.lastSyncText}`
-                    : '尚未同步过 · 仅更新本设备的云端备份'
+                    ? this.trf($r('app.string.platform_sync_last_sync'), [this.engineState.lastSyncText])
+                    : this.tr($r('app.string.platform_sync_never_synced_backup'))
                 }) {
-                  Button(this.busy ? '处理中…' : '立即备份')
+                  Button(this.busy ? $r('app.string.platform_sync_busy') : $r('app.string.platform_sync_backup_now'))
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .id('cloudSyncUpload')
@@ -1060,10 +1060,10 @@ export struct CloudSyncSettings {
                     .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
                 }
                 SettingLine({
-                  title: '从云端恢复',
-                  subtitle: '拉取并导入本机缺少的内容；已有不同内容的文件不会被覆盖'
+                  title: this.tr($r('app.string.platform_sync_restore_from_cloud')),
+                  subtitle: this.tr($r('app.string.platform_sync_restore_missing_desc'))
                 }) {
-                  Button(this.busy ? '处理中…' : '恢复')
+                  Button(this.busy ? $r('app.string.platform_sync_busy') : $r('app.string.platform_sync_restore_now'))
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .id('cloudSyncPull')
@@ -1080,7 +1080,7 @@ export struct CloudSyncSettings {
                 SettingLine({
                   title: this.tr($r('app.string.platform_sync_plugins_title')),
                   subtitle: this.engineState.pluginCount > 0
-                    ? `本机已装 ${this.engineState.pluginCount} 个用户插件，只记安装地址`
+                    ? this.trf($r('app.string.platform_sync_installed_count_note'), [String(this.engineState.pluginCount)])
                     : this.tr($r('app.string.platform_sync_no_plugins_installed')),
                   showDivider: false
                 }) {
@@ -1113,20 +1113,20 @@ export struct CloudSyncSettings {
               SettingGroup({ title: this.tr($r('app.string.platform_sync_content_group')) }) {
                 SettingLine({
                   title: this.tr($r('app.string.platform_sync_scope_sessions')),
-                  subtitle: `${this.kindText('session')} · 本机${this.syncScopeText()}`,
+                  subtitle: this.trf($r('app.string.platform_sync_session_subtitle'), [this.kindText('session'), this.syncScopeText()]),
                   showDivider: true
                 }) {
                   Text('')
                 }
                 SettingLine({
-                  title: '工作区元数据',
+                  title: this.tr($r('app.string.platform_sync_scope_workspace_meta')),
                   subtitle: this.kindText('workspace'),
                   showDivider: true
                 }) {
                   Text('')
                 }
                 SettingLine({
-                  title: '自建技能',
+                  title: this.tr($r('app.string.platform_sync_scope_custom_skill')),
                   subtitle: this.kindText('skill'),
                   showDivider: true
                 }) {
@@ -1144,7 +1144,7 @@ export struct CloudSyncSettings {
               }
 
               /* ── 插件恢复（逐项勾选，不自动安装）───────────────── */
-              SettingGroup({ title: '插件恢复' }) {
+              SettingGroup({ title: this.tr($r('app.string.platform_sync_plugin_restore_group')) }) {
                 SettingLine({
                   title: this.tr($r('app.string.platform_sync_installed_title')),
                   subtitle: this.engineState.pluginCount > 0
@@ -1238,8 +1238,8 @@ export struct CloudSyncSettings {
             SettingGroup({ title: this.tr($r('app.string.platform_sync_scope_title')) }) {
               Column({ space: Sp.S }) {
                 SyncScopeLine({ text: $r('app.string.platform_sync_scope_sessions'), included: true })
-                SyncScopeLine({ text: '工作区元数据', included: true })
-                SyncScopeLine({ text: '自建技能', included: true })
+                SyncScopeLine({ text: $r('app.string.platform_sync_scope_workspace_meta'), included: true })
+                SyncScopeLine({ text: $r('app.string.platform_sync_scope_custom_skill'), included: true })
                 SyncScopeLine({ text: $r('app.string.platform_sync_scope_plugins'), included: true })
                 Divider()
                   .color($r('sys.color.comp_divider'))
@@ -1247,7 +1247,7 @@ export struct CloudSyncSettings {
                 SyncScopeLine({ text: $r('app.string.platform_sync_scope_runtime'), included: false })
                 SyncScopeLine({ text: $r('app.string.platform_sync_scope_credentials'), included: false })
                 SyncScopeLine({ text: $r('app.string.platform_sync_scope_paths'), included: false })
-                Text('数据归属于你的华为账号；退出登录后本机数据不受影响。')
+                Text($r('app.string.platform_sync_data_note_account'))
                   .fontSize(Fs.CAPTION_XS)
                   .fontColor($r('sys.color.font_tertiary'))
                   .width('100%')

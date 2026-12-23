@@ -265,7 +265,7 @@ export function planSessions(sessionsRoot: string): PlanResult {
       continue;
     }
     if (entry.generations.length === 0) {
-      out.skipped.push(`跳过 ${entry.id}（无规范代际）`);
+      out.skipped.push(tf(undefined, $r('app.string.platform_sync_plan_skip_no_generation'), [entry.id], "Skipped " + entry.id + " (no canonical generation)"));
       continue;
     }
     const wsId: string = workspaceIdOfProjectKey(pk);
@@ -282,7 +282,7 @@ export function planSessions(sessionsRoot: string): PlanResult {
     }
     const safeId: string = encodeSegmentOf(entry.id);
     if (safeId.length === 0) {
-      out.skipped.push(`跳过 ${entry.id}（会话 ID 无法编码）`);
+      out.skipped.push(tf(undefined, $r('app.string.platform_sync_plan_skip_id_unencodable'), [entry.id], "Skipped " + entry.id + " (session ID cannot be encoded)"));
       continue;
     }
     out.plans.push({
@@ -453,18 +453,18 @@ export function planWorkspaces(sessionsRoot: string, registryPath: string): Plan
     }
     text = fs.readTextSync(regPath);
   } catch (e) {
-    out.skipped.push('工作区注册表不可读');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_registry_unreadable'), "Workspace registry is unreadable"));
     return out;
   }
   let parsed: Record<string, Object> | null = null;
   try {
     parsed = JSON.parse(text) as Record<string, Object>;
   } catch (e) {
-    out.skipped.push('工作区注册表不是合法 JSON');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_registry_bad_json'), "Workspace registry is not valid JSON"));
     return out;
   }
   if (parsed === null || typeof parsed !== 'object') {
-    out.skipped.push('工作区注册表结构异常');
+    out.skipped.push(t(undefined, $r('app.string.platform_sync_plan_registry_bad_shape'), "Workspace registry has an invalid shape"));
     return out;
   }
   const globalObj: Object | undefined = parsed['global'];
@@ -496,7 +496,7 @@ export function planWorkspaces(sessionsRoot: string, registryPath: string): Plan
     }
     const pk: string = projectKeyOf(pathText);
     if (pk.length === 0 || isExcludedPath(pk)) {
-      out.skipped.push(`跳过工作区 ${titleText}（路径非法）`);
+      out.skipped.push(tf(undefined, $r('app.string.platform_sync_plan_skip_workspace_bad_path'), [titleText], "Skipped workspace " + titleText + " (invalid path)"));
       continue;
     }
     const wsId: string = workspaceIdOfProjectKey(pk);

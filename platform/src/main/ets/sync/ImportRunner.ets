@@ -243,11 +243,11 @@ function parseHostResponse(text: string): HostResponse {
   try {
     parsed = JSON.parse(text) as Record<string, Object>;
   } catch (e) {
-    res.error = '宿主返回的不是合法 JSON';
+    res.error = t(undefined, $r('app.string.platform_sync_import_host_invalid_json'), "Host response is not valid JSON");
     return res;
   }
   if (parsed === null || typeof parsed !== 'object') {
-    res.error = '宿主返回结构异常';
+    res.error = t(undefined, $r('app.string.platform_sync_import_host_bad_shape'), "Host response has an invalid shape");
     return res;
   }
   res.ok = parsed['ok'] === true;
@@ -294,12 +294,13 @@ async function callHostImport(origin: string, home: string, payload: string): Pr
     });
     const code: number = Number(response.responseCode);
     if (code !== 200) {
-      return { ok: false, error: `宿主导入接口返回 HTTP ${code}`, needsRestart: false, outcomes: [] };
+      return { ok: false, error: tf(undefined, $r('app.string.platform_sync_import_host_http'), [String(code)], "Host import interface returned HTTP " + code), needsRestart: false, outcomes: [] };
     }
     return parseHostResponse(String(response.result ?? ''));
   } catch (e) {
     const be: BusinessError = e as BusinessError;
-    return { ok: false, error: `调用宿主导入接口失败：${be.message !== undefined ? be.message : String(e)}`, needsRestart: false, outcomes: [] };
+    const hostMsg: string = be.message !== undefined ? be.message : String(e);
+    return { ok: false, error: tf(undefined, $r('app.string.platform_sync_import_host_call_failed'), [hostMsg], "Failed to call the host import interface: " + hostMsg), needsRestart: false, outcomes: [] };
   } finally {
     request.destroy();
   }
@@ -447,14 +448,14 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
         shaCache.set(c.assetPath, actual);
       }
       if (actual !== expectedSha) {
-        outcomes.push(derive(base, UnitOutcome.FAILED, '资产摘要与记录不一致', ''));
+        outcomes.push(derive(base, UnitOutcome.FAILED, t(undefined, $r('app.string.platform_sync_import_asset_digest_mismatch'), "Asset digest does not match the record"), ''));
         progress.failed += 1;
         sink(copyOf(progress));
         continue;
       }
     } catch (e) {
       task.check();
-      outcomes.push(derive(base, UnitOutcome.FAILED, `资产摘要计算失败：${errText(e as Object)}`, ''));
+      outcomes.push(derive(base, UnitOutcome.FAILED, tf(undefined, $r('app.string.platform_sync_import_asset_digest_failed'), [errText(e as Object)], "Failed to compute asset digest: " + errText(e as Object)), ''));
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
@@ -540,13 +541,13 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
       for (let i: number = 0; i < hostItems.length; i++) {
         const item: HostImportItem = hostItems[i];
         outcomes.push({ unitId: item.unitId, sessionId: item.sessionId, version: item.version,
-          outcome: UnitOutcome.FAILED, reason: '宿主导入接口未就绪（无法改写会话头与合并工作区）', targetPath: '' });
+          outcome: UnitOutcome.FAILED, reason: t(undefined, $r('app.string.platform_sync_import_host_not_ready'), "Host import interface is not ready (cannot rewrite session header or merge workspace)"), targetPath: '' });
         progress.failed += 1;
       }
       sink(copyOf(progress));
     } else {
       progress.stage = ImportStage.STAGE;
-      progress.note = `正在落盘 ${hostItems.length + wsRequest.length} 项…`;
+      progress.note = tf(undefined, $r('app.string.platform_sync_import_writing_count'), [String(hostItems.length + wsRequest.length)], "Writing " + (hostItems.length + wsRequest.length) + " item(s) to disk…");
       sink(copyOf(progress));
       let payload: string = '{"items":[';
       for (let i: number = 0; i < hostItems.length; i++) {
@@ -570,7 +571,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
         for (let i: number = 0; i < hostItems.length; i++) {
           const item: HostImportItem = hostItems[i];
           outcomes.push({ unitId: item.unitId, sessionId: item.sessionId, version: item.version,
-            outcome: UnitOutcome.FAILED, reason: hostRes.error.length > 0 ? hostRes.error : '宿主导入失败', targetPath: '' });
+            outcome: UnitOutcome.FAILED, reason: hostRes.error.length > 0 ? hostRes.error : t(undefined, $r('app.string.platform_sync_import_host_failed'), "Host import failed"), targetPath: '' });
           progress.failed += 1;
         }
         sink(copyOf(progress));
@@ -604,7 +605,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
           const got: ImportOutcome | undefined = hostMap.get(item.unitId);
           if (got === undefined) {
             outcomes.push({ unitId: item.unitId, sessionId: item.sessionId, version: item.version,
-              outcome: UnitOutcome.FAILED, reason: '宿主未返回该项结果', targetPath: '' });
+              outcome: UnitOutcome.FAILED, reason: t(undefined, $r('app.string.platform_sync_import_host_missing_item'), "The host did not return the result for this item"), targetPath: '' });
             progress.failed += 1;
           } else {
             outcomes.push({
@@ -636,7 +637,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     : tf(undefined, $r('app.string.platform_sync_import_done'), [String(progress.succeeded), String(progress.skipped), String(failedCount)], "'Import complete: ' + progress.succeeded + ' new, ' + progress.skipped + ' skipped (already exist), ' + failedCount + ' failed'");
   if (firstFailure !== undefined) { progress.note += tf(undefined, $r('app.string.platform_sync_import_first_failure'), [firstFailure.reason], "'; first failure reason: ' + firstFailure.reason"); }
   if (unmapped > 0) { progress.note += tf(undefined, $r('app.string.platform_sync_import_unmapped_suffix'), [String(unmapped)], "'; ' + unmapped + ' item(s) unmapped; select or create the matching workspace before pulling"); }
-  if (needsRestartFlag) { progress.note += '；已写入工作区注册表，需冷重启应用后生效'; }
+  if (needsRestartFlag) { progress.note += t(undefined, $r('app.string.platform_sync_import_workspace_restart_suffix'), "; written to the workspace registry; restart the app to take effect"); }
   sink(copyOf(progress));
 
   return {

@@ -2115,6 +2115,8 @@ struct DesktopWorkspace {
     this.syncReading();
   };
   private measured: boolean = false;
+  /** 侧栏本轮是否曾上屏可见；ready 翻真后据此补发可见帧打点（首帧早于数据就绪时回调不会重触发）。 */
+  private sidebarSeenVisible: boolean = false;
   aboutToAppear(): void {
     this.active = true;
     // 本窗是会话子窗：先把目标 id 挪到启动种子，选中前不要让它冒充「当前已选会话」。
@@ -6294,6 +6296,9 @@ struct DesktopWorkspace {
       // R38-1：宿主就绪（ready 翻真）后按门禁排队 opacity(0) 空闲预热（零第三方 / 未可见不排）。
       this.prewarmTimingLog('hostReady', 'confirmed=' + (this.compatibleClientPluginsConfirmed ? 1 : 0));
       this.scheduleSettingsOverlayPrewarm();
+      // S3F 补发：首帧早于数据就绪时可见区回调不会在 ready 后重触发；这里按本轮缓存的
+      // 侧栏可见状态重评一次，工作区可见帧打点不再被时序漏掉（startupMarks 按 id 幂等）。
+      this.markSidebarVisible(this.sidebarSeenVisible);
     }
   }
 
@@ -13841,6 +13846,7 @@ struct DesktopWorkspace {
   }
 
   private markSidebarVisible(ready: boolean): void {
+    if (ready) { this.sidebarSeenVisible = true; }
     if (ready && !this.measured && (this.ready || this.workbenchSeedModel() !== undefined)) {
       this.measured = true;
       hilog.warn(DOMAIN, TAG, 'DSHM-TRACE ArkUI 工作区和会话列表可见');

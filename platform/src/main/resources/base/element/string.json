@@ -1403,6 +1403,262 @@
     {
       "name": "platform_sync_contract_text_ddl_title",
       "value": "本地建表 DDL（由本契约生成，勿手改）："
+    },
+    {
+      "name": "platform_sync_import_host_invalid_json",
+      "value": "宿主返回的不是合法 JSON"
+    },
+    {
+      "name": "platform_sync_import_host_bad_shape",
+      "value": "宿主返回结构异常"
+    },
+    {
+      "name": "platform_sync_import_host_http",
+      "value": "宿主导入接口返回 HTTP %1$s"
+    },
+    {
+      "name": "platform_sync_import_host_call_failed",
+      "value": "调用宿主导入接口失败：%1$s"
+    },
+    {
+      "name": "platform_sync_import_asset_digest_mismatch",
+      "value": "资产摘要与记录不一致"
+    },
+    {
+      "name": "platform_sync_import_asset_digest_failed",
+      "value": "资产摘要计算失败：%1$s"
+    },
+    {
+      "name": "platform_sync_import_host_not_ready",
+      "value": "宿主导入接口未就绪（无法改写会话头与合并工作区）"
+    },
+    {
+      "name": "platform_sync_import_writing_count",
+      "value": "正在落盘 %1$s 项…"
+    },
+    {
+      "name": "platform_sync_import_host_failed",
+      "value": "宿主导入失败"
+    },
+    {
+      "name": "platform_sync_import_host_missing_item",
+      "value": "宿主未返回该项结果"
+    },
+    {
+      "name": "platform_sync_import_workspace_restart_suffix",
+      "value": "；已写入工作区注册表，需冷重启应用后生效"
+    },
+    {
+      "name": "platform_sync_plan_skip_no_generation",
+      "value": "跳过 %1$s（无规范代际）"
+    },
+    {
+      "name": "platform_sync_plan_skip_id_unencodable",
+      "value": "跳过 %1$s（会话 ID 无法编码）"
+    },
+    {
+      "name": "platform_sync_plan_registry_unreadable",
+      "value": "工作区注册表不可读"
+    },
+    {
+      "name": "platform_sync_plan_registry_bad_json",
+      "value": "工作区注册表不是合法 JSON"
+    },
+    {
+      "name": "platform_sync_plan_registry_bad_shape",
+      "value": "工作区注册表结构异常"
+    },
+    {
+      "name": "platform_sync_plan_skip_workspace_bad_path",
+      "value": "跳过工作区 %1$s（路径非法）"
+    },
+    {
+      "name": "platform_sync_update_unit_no_row",
+      "value": "更新单元失败：同步表中没有对应行"
+    },
+    {
+      "name": "platform_sync_delete_units_failed",
+      "value": "删除单元失败（已删 %1$s）：%2$s"
+    },
+    {
+      "name": "platform_sync_load_snapshot_failed",
+      "value": "读取同步表快照失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_tmp_file_failed",
+      "value": "写临时文件失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_missing_source",
+      "value": "缺少源文件路径"
+    },
+    {
+      "name": "platform_sync_upload_verifying_local",
+      "value": "校验本机文件 %1$s/%2$s：%3$s"
+    },
+    {
+      "name": "platform_sync_upload_fetching_records",
+      "value": "正在拉取云端同步记录…"
+    },
+    {
+      "name": "platform_sync_upload_declare_failed",
+      "value": "声明云端分布式表失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_pulling_progress",
+      "value": "拉取云端记录中（schedule=%1$s code=%2$s）"
+    },
+    {
+      "name": "platform_sync_upload_pull_records_failed",
+      "value": "拉取云端同步记录失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_read_table_failed",
+      "value": "读取同步表失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_content_unchanged",
+      "value": "内容未变"
+    },
+    {
+      "name": "platform_sync_upload_pull_newer",
+      "value": "云端已有更新版本（本机未改，可拉取）"
+    },
+    {
+      "name": "platform_sync_upload_conflict_both",
+      "value": "本机与云端都有修改（不覆盖）"
+    },
+    {
+      "name": "platform_sync_upload_staged_sha_mismatch",
+      "value": "暂存副本校验值与本机不一致"
+    },
+    {
+      "name": "platform_sync_upload_cleanup_stale",
+      "value": "清理本机已删除的 %1$s 项…"
+    },
+    {
+      "name": "platform_sync_upload_stale_display_name",
+      "value": "删除过期项"
+    },
+    {
+      "name": "platform_sync_upload_counts",
+      "value": "新增 %1$s / 更新 %2$s / 删除 %3$s / 跳过 %4$s"
+    },
+    {
+      "name": "platform_sync_upload_counts_conflict",
+      "value": "冲突 %1$s"
+    },
+    {
+      "name": "platform_sync_upload_counts_pulled_newer",
+      "value": "云端较新 %1$s"
+    },
+    {
+      "name": "platform_sync_upload_summary_pushed",
+      "value": "完成：%1$s（%2$s）%3$s"
+    },
+    {
+      "name": "platform_sync_upload_not_pushed_suffix",
+      "value": "；未推送"
+    },
+    {
+      "name": "platform_sync_upload_summary_failed",
+      "value": "完成：%1$s；失败 %2$s"
+    },
+    {
+      "name": "platform_sync_upload_local_written_failed",
+      "value": "本地已写入：%1$s，但云端同步未成功：%2$s"
+    },
+    {
+      "name": "platform_sync_cloud_backup_title",
+      "value": "把数据备份到华为云空间"
+    },
+    {
+      "name": "platform_sync_account_scope_subtitle",
+      "value": "会话、附件、工作区与自建技能随华为账号流转"
+    },
+    {
+      "name": "platform_sync_backup_desc",
+      "value": "登录华为账号后，可将本机数据备份到云端；换一台设备登录同一账号即可恢复并继续之前的工作。"
+    },
+    {
+      "name": "platform_sync_scope_workspace_meta",
+      "value": "工作区元数据"
+    },
+    {
+      "name": "platform_sync_scope_custom_skill",
+      "value": "自建技能"
+    },
+    {
+      "name": "platform_sync_sign_in_scope_note",
+      "value": "登录仅用于确认同步归属；读取昵称或脱敏手机号/邮箱时会单独请求 profile 授权，可拒绝"
+    },
+    {
+      "name": "platform_sync_cloud_backup",
+      "value": "云备份"
+    },
+    {
+      "name": "platform_sync_sign_out_login",
+      "value": "退出登录"
+    },
+    {
+      "name": "platform_sync_backup_restore_group",
+      "value": "备份与恢复"
+    },
+    {
+      "name": "platform_sync_cloud_backup_enable",
+      "value": "开启云备份"
+    },
+    {
+      "name": "platform_sync_backup_on",
+      "value": "已开启 · 数据变更后可同步到云端"
+    },
+    {
+      "name": "platform_sync_backup_off",
+      "value": "已关闭 · 仅保存在本机，不会上传"
+    },
+    {
+      "name": "platform_sync_backup_local",
+      "value": "备份本机数据"
+    },
+    {
+      "name": "platform_sync_last_sync",
+      "value": "上次同步：%1$s"
+    },
+    {
+      "name": "platform_sync_never_synced_backup",
+      "value": "尚未同步过 · 仅更新本设备的云端备份"
+    },
+    {
+      "name": "platform_sync_backup_now",
+      "value": "立即备份"
+    },
+    {
+      "name": "platform_sync_restore_from_cloud",
+      "value": "从云端恢复"
+    },
+    {
+      "name": "platform_sync_restore_missing_desc",
+      "value": "拉取并导入本机缺少的内容；已有不同内容的文件不会被覆盖"
+    },
+    {
+      "name": "platform_sync_restore_now",
+      "value": "恢复"
+    },
+    {
+      "name": "platform_sync_installed_count_note",
+      "value": "本机已装 %1$s 个用户插件，只记安装地址"
+    },
+    {
+      "name": "platform_sync_session_subtitle",
+      "value": "%1$s · 本机%2$s"
+    },
+    {
+      "name": "platform_sync_plugin_restore_group",
+      "value": "插件恢复"
+    },
+    {
+      "name": "platform_sync_data_note_account",
+      "value": "数据归属于你的华为账号；退出登录后本机数据不受影响。"
     }
   ]
 }

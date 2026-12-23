@@ -600,12 +600,12 @@ export async function updateUnit(store: relationalStore.RdbStore,
     const changed: number = await store.update(bucket, predicates);
     task.check();
     if (changed === 0) {
-      return fail<boolean>('更新单元失败：同步表中没有对应行');
+      return fail<boolean>(t(undefined, $r('app.string.platform_sync_update_unit_no_row'), "Failed to update unit: no matching row in the sync table"));
     }
     await recordLocalAsset(store, unit.unitId, asset.path, unit.sha256, String(asset.size));
     return okOf(true);
   } catch (e) {
-    return fail<boolean>(`更新单元失败：${errText(e as Object)}`);
+    return fail<boolean>(tf(undefined, $r('app.string.platform_sync_write_unit_failed'), [errText(e as Object)], "Failed to write unit: " + errText(e as Object)));
   }
 }
 
@@ -628,7 +628,7 @@ export async function deleteUnits(store: relationalStore.RdbStore,
     }
     return okOf(deleted);
   } catch (e) {
-    return fail<number>(`删除单元失败（已删 ${deleted}）：${errText(e as Object)}`);
+    return fail<number>(tf(undefined, $r('app.string.platform_sync_delete_units_failed'), [String(deleted), errText(e as Object)], "Failed to delete unit(s) (deleted " + deleted + "): " + errText(e as Object)));
   }
 }
 
@@ -671,7 +671,7 @@ export async function loadUnitSnapshot(store: relationalStore.RdbStore): Promise
     }
     return okOf(out);
   } catch (e) {
-    return fail<SyncRow[]>(`读取同步表快照失败：${errText(e as Object)}`);
+    return fail<SyncRow[]>(tf(undefined, $r('app.string.platform_sync_load_snapshot_failed'), [errText(e as Object)], "Failed to read the sync table snapshot: " + errText(e as Object)));
   }
 }
 
