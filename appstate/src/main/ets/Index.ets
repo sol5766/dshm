@@ -4,6 +4,15 @@
  * 上层（entry 页面与视图）只应通过本入口导入。
  */
 
+// ── DeepSeek 账号（Host account/* 投影，对齐 WebUI 账号页）──
+export {
+  ACCOUNT_SIGNED_IN_LABEL,
+  emptyAccountOverview,
+  formatAccountBalance,
+  projectAccountOverview
+} from './model/Account';
+export type { AccountOverview, AccountWallet } from './model/Account';
+
 // ── Web 权限裁决（纯逻辑，可单测）──
 export { isLoopbackOrigin, shouldGrantWebPermission, AUDIO_CAPTURE_RESOURCE } from './model/WebPermission';
 

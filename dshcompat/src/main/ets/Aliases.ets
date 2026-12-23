@@ -117,6 +117,18 @@ export const MODEL_CATALOG_ENDPOINT: string = 'models/catalog';
 export const LEGACY_MODEL_CATALOG_ENDPOINT: string = 'session/modelCatalog';
 /** 插件清单（无参数，只读） */
 export const PLUGIN_INVENTORY_ENDPOINT: string = 'pluginInventory/list';
+
+// ── DeepSeek 账号（Host 账号服务；profile/balance/signOut 需传 client 元数据）──
+/** 账号状态（无参数） */
+export const ACCOUNT_GET_STATE_ENDPOINT: string = 'account/getState';
+/** 账号资料（参数 {client}） */
+export const ACCOUNT_GET_PROFILE_ENDPOINT: string = 'account/getProfile';
+/** 账号余额（参数 {client}） */
+export const ACCOUNT_GET_BALANCE_ENDPOINT: string = 'account/getBalance';
+/** 退出登录（参数 {client}） */
+export const ACCOUNT_SIGN_OUT_ENDPOINT: string = 'account/signOut';
+/** 是否有正在使用账号凭据的任务（无参数） */
+export const ACCOUNT_HAS_RUNNING_TASKS_ENDPOINT: string = 'account/hasRunningAccountTasks';
 /** 凭据描述 */
 export const CREDENTIALS_DESCRIBE_ENDPOINT: string = 'credentials/describe';
 /**

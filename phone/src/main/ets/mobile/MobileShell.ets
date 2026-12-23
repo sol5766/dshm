@@ -37,6 +37,8 @@ import {
   checkProtocol,
   checkRoute,
   deriveKeyRef,
+  emptyAccountOverview,
+  formatAccountBalance,
   makeItem,
   parseSettingInput,
   piAiRoutePath,
@@ -55,6 +57,8 @@ import {
   TrajectoryKind
 } from 'appstate';
 import type {
+  AccountOverview,
+  AccountWallet,
   ActionNotice,
   AgentPresetRow,
   AttachOutcome,
@@ -334,6 +338,14 @@ export struct MobileShell {
   @State private hostPickerOpen: boolean = false;
   @State private connectBusy: boolean = false;
 
+  /** 已登录 DeepSeek 账号概览（我的页顶部卡片 + 账号管理浮层） */
+  @State private account: AccountOverview = emptyAccountOverview();
+  @State private accountLoading: boolean = false;
+  @State private accountLoaded: boolean = false;
+  @State private accountEntered: boolean = false;
+  @State private accountAvatarFailed: boolean = false;
+  @State private accountNote: string = '';
+  @State private accountSignOutBusy: boolean = false;
   /** 功能 Sheet：'' | model | permission | commands | files */
   @State private sheet: string = '';
   @State private currentModelProvider: string = '';
@@ -743,6 +755,9 @@ export struct MobileShell {
     if (!this.active || this.launchUrl.length === 0) {
       return;
     }
+    if (this.tab === TAB_ME) {
+      this.refreshAccountHeader();
+    }
     this.hub.resumeAfterForeground().then((): void => {
       if (this.detailOpen) {
         this.detailScrollKey = '';
@@ -806,6 +821,163 @@ export struct MobileShell {
   }
 
   // ───────────────────────── 功能面板：模型 / 插件 / 会话模式 / 主机 / 设备 / 鸿蒙特性 ─────────────────────────
+
+  // ───────────────────────── DeepSeek 账号（我的页顶部卡片 + 账号管理浮层） ─────────────────────────
+
+  /** 拉取账号状态/资料/余额；用于连接成功、进入“我的”页和打开账号管理时。 */
+  private refreshAccountHeader(): void {
+    if (this.accountLoading) {
+      return;
+    }
+    this.accountLoading = true;
+    const wasSignedIn: boolean = this.account.signedIn;
+    this.hub.loadAccountOverview().then((overview: AccountOverview): void => {
+      if (overview.avatarUrl !== this.account.avatarUrl) {
+        this.accountAvatarFailed = false;
+      }
+      this.account = overview;
+      this.accountLoaded = true;
+      this.accountLoading = false;
+      if (overview.signedIn && !wasSignedIn) {
+        this.accountEntered = false;
+        setTimeout((): void => {
+          this.accountEntered = true;
+        }, 24);
+      } else if (overview.signedIn) {
+        this.accountEntered = true;
+      } else {
+        this.accountEntered = false;
+      }
+    }).catch((_err: Object): void => {
+      this.accountLoading = false;
+      this.accountLoaded = true;
+    });
+  }
+
+  private accountDisplayName(): string {
+    if (this.account.name.length > 0) {
+      return this.account.name;
+    }
+    return '已登录 DeepSeek';
+  }
+
+  private accountSubtitle(): string {
+    if (this.account.contact.length > 0) {
+      return this.account.contact;
+    }
+    if (this.accountLoading && !this.account.profileLoaded) {
+      return '正在读取账号信息…';
+    }
+    if (this.account.profileFailed) {
+      return '账号资料暂不可用';
+    }
+    return 'DeepSeek 账号';
+  }
+
+  private walletListText(wallets: AccountWallet[]): string {
+    const parts: string[] = [];
+    for (let i = 0; i < wallets.length; i++) {
+      const wallet: AccountWallet = wallets[i];
+      parts.push(formatAccountBalance(wallet.balance, wallet.currency));
+    }
+    return parts.join(' · ');
+  }
+
+  private rechargeBalanceText(): string {
+    const text: string = this.walletListText(this.account.rechargeWallets);
+    if (text.length > 0) {
+      return text;
+    }
+    if (!this.account.balanceLoaded) {
+      return this.accountLoading ? '读取中…' : '前往开放平台查看';
+    }
+    return '前往开放平台查看';
+  }
+
+  private bonusBalanceText(): string {
+    const text: string = this.walletListText(this.account.bonusWallets);
+    if (text.length > 0) {
+      return text;
+    }
+    return this.account.balanceLoaded ? '' : (this.accountLoading ? '读取中…' : '前往开放平台查看');
+  }
+
+  private showBonusBalanceRow(): boolean {
+    return this.account.bonusWallets.length > 0 || !this.account.balanceLoaded;
+  }
+
+  private openAccountSheet(): void {
+    this.accountNote = '';
+    this.notice = '';
+    this.refreshAccountHeader();
+    this.showSheet('account');
+  }
+
+  private openAccountLink(url: string): void {
+    if (url.length === 0) {
+      this.accountNote = '暂未获取到开放平台入口';
+      return;
+    }
+    this.openAboutLink(url);
+  }
+
+  private confirmAccountSignOut(): void {
+    if (this.accountSignOutBusy) {
+      return;
+    }
+    this.accountSignOutBusy = true;
+    this.hub.hasRunningAccountTasks().then((running: boolean): void => {
+      this.accountSignOutBusy = false;
+      this.showAccountSignOutDialog(running);
+    }).catch((_err: Object): void => {
+      this.accountSignOutBusy = false;
+      this.showAccountSignOutDialog(false);
+    });
+  }
+
+  private showAccountSignOutDialog(running: boolean): void {
+    this.getUIContext().showAlertDialog({
+      title: '退出登录？',
+      message: running
+        ? '当前有任务正在执行，退出登录会打断这些任务，是否继续？'
+        : '退出登录不会丢失任何数据，你仍可以登录此账号。',
+      autoCancel: true,
+      systemMaterial: dialogMaterial(),
+      primaryButton: {
+        value: '取消',
+        action: (): void => {
+        }
+      },
+      secondaryButton: {
+        value: '退出登录',
+        action: (): void => {
+          this.performAccountSignOut();
+        }
+      }
+    });
+  }
+
+  private performAccountSignOut(): void {
+    if (this.accountSignOutBusy) {
+      return;
+    }
+    this.accountSignOutBusy = true;
+    this.accountNote = '';
+    this.hub.signOutAccount().then((ok: boolean): void => {
+      this.accountSignOutBusy = false;
+      if (!ok) {
+        this.accountNote = '退出登录失败，请稍后重试';
+        return;
+      }
+      this.account = emptyAccountOverview();
+      this.accountAvatarFailed = false;
+      this.accountEntered = false;
+      this.accountNote = '已退出 DeepSeek 账号';
+    }).catch((_err: Object): void => {
+      this.accountSignOutBusy = false;
+      this.accountNote = '退出登录失败，请稍后重试';
+    });
+  }
 
   private openModelsSheet(): void {
     this.settingsNote = '';
@@ -1755,6 +1927,7 @@ export struct MobileShell {
       }
       return;
     }
+    this.refreshAccountHeader();
     const localWs: string = this.localWorkspacePath();
     if (this.activeHostId.length === 0 && localWs.length > 0
       && this.selectedWorkspacePath.length === 0) {
@@ -2558,6 +2731,9 @@ export struct MobileShell {
     if (this.sheet === 'new') {
       return '新建会话';
     }
+    if (this.sheet === 'account') {
+      return '账号管理';
+    }
     return '';
   }
 
@@ -2605,6 +2781,9 @@ export struct MobileShell {
     }
     if (this.sheet === 'new') {
       return '选择工作区与模型后创建新会话';
+    }
+    if (this.sheet === 'account') {
+      return this.account.signedIn ? 'DeepSeek 账号、余额与登录状态' : 'DeepSeek 账号';
     }
     return '';
   }
@@ -3513,6 +3692,9 @@ export struct MobileShell {
     this.notice = '';
     if (tab === TAB_TASKS) {
       this.hub.refreshSessions().catch((_err: Object): void => {});
+    }
+    if (tab === TAB_ME) {
+      this.refreshAccountHeader();
     }
     const nextIndex: number = this.currentTabIndex();
     if (prevIndex === nextIndex) {
@@ -6343,6 +6525,240 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  AccountAvatar(size: number) {
+    Stack({ alignContent: Alignment.Center }) {
+      SymbolGlyph($r('sys.symbol.person_fill'))
+        .fontSize(size * 0.44)
+        .fontColor([Light.ACCENT])
+      if (this.account.avatarUrl.length > 0 && !this.accountAvatarFailed) {
+        Image(this.account.avatarUrl)
+          .width(size)
+          .height(size)
+          .objectFit(ImageFit.Cover)
+          .borderRadius(size / 2)
+          .backgroundColor(Light.ACCENT_SOFT)
+          .onError(() => {
+            this.accountAvatarFailed = true;
+          })
+      }
+    }
+    .width(size)
+    .height(size)
+    .borderRadius(size / 2)
+    .backgroundColor(Light.ACCENT_SOFT)
+    .border({ width: 0.5, color: Light.TILE_BORDER })
+    .clip(true)
+  }
+
+  @Builder
+  AccountSheetContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        if (this.account.signedIn) {
+          Column({ space: 12 }) {
+            Row({ space: 14 }) {
+              this.AccountAvatar(56)
+              Column({ space: 4 }) {
+                Text(this.accountDisplayName())
+                  .fontSize(18)
+                  .fontWeight(600)
+                  .letterSpacing(0.1)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(this.accountSubtitle())
+                  .fontSize(12)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.account.accountInfoUrl.length > 0) {
+              Divider().strokeWidth(0.5).color(Light.DIVIDER)
+              Row({ space: 8 }) {
+                Text('更多账号信息')
+                  .fontSize(14)
+                  .fontWeight(500)
+                  .fontColor(Light.TEXT)
+                  .layoutWeight(1)
+                Text('开放平台')
+                  .fontSize(12)
+                  .fontColor(Light.TEXT_TERTIARY)
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(12)
+                  .fontColor([Light.TEXT_TERTIARY])
+              }
+              .width('100%')
+              .constraintSize({ minHeight: 44 })
+              .alignItems(VerticalAlign.Center)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
+              .onClick(() => {
+                this.openAccountLink(this.account.accountInfoUrl);
+              })
+            }
+          }
+          .width('100%')
+          .padding(16)
+          .borderRadius(22)
+          .linearGradient({
+            angle: 135,
+            colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
+          })
+          .border({ width: 0.5, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+
+          Column({ space: 12 }) {
+            Row({ space: 8 }) {
+              Text('充值余额')
+                .fontSize(14)
+                .fontColor(Light.TEXT_SECONDARY)
+                .layoutWeight(1)
+              Text(this.rechargeBalanceText())
+                .fontSize(16)
+                .fontWeight(600)
+                .fontColor(Light.TEXT)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.showBonusBalanceRow()) {
+              Divider().strokeWidth(0.5).color(Light.DIVIDER)
+              Row({ space: 8 }) {
+                Text('赠金余额')
+                  .fontSize(14)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .layoutWeight(1)
+                Text(this.bonusBalanceText())
+                  .fontSize(15)
+                  .fontWeight(500)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+            }
+
+            Divider().strokeWidth(0.5).color(Light.DIVIDER)
+            Row({ space: 8 }) {
+              Text('更多')
+                .fontSize(13)
+                .fontColor(Light.TEXT_SECONDARY)
+                .layoutWeight(1)
+              Text('查询用量')
+                .fontSize(13)
+                .fontWeight(500)
+                .fontColor(Light.ACCENT)
+                .constraintSize({ minHeight: 44 })
+                .padding({ left: 8, right: 8 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => {
+                  this.openAccountLink(this.account.usageUrl);
+                })
+              Text('去充值')
+                .fontSize(13)
+                .fontWeight(600)
+                .fontColor(Light.ACCENT)
+                .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+                .borderRadius(12)
+                .backgroundColor(Light.ACCENT_SOFT)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => {
+                  this.openAccountLink(this.account.topUpUrl);
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .padding(16)
+          .borderRadius(22)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 0.5, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+
+          Button(this.accountSignOutBusy ? '正在退出…' : '退出登录')
+            .fontSize(14)
+            .fontWeight(500)
+            .constraintSize({ minHeight: 44 })
+            .width('100%')
+            .backgroundColor(Light.DANGER_SOFT)
+            .fontColor(Light.DANGER)
+            .enabled(!this.accountSignOutBusy)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .onClick(() => {
+              this.confirmAccountSignOut();
+            })
+        } else {
+          Column({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.person_fill'))
+                .fontSize(26)
+                .fontColor([Light.TEXT_TERTIARY])
+            }
+            .width(56)
+            .height(56)
+            .borderRadius(28)
+            .backgroundColor(Light.TILE_BG)
+            Text('当前未登录 DeepSeek')
+              .fontSize(16)
+              .fontWeight(600)
+              .fontColor(Light.TEXT)
+            Text('登录 DeepSeek 账号后，可在这里查看头像、昵称与余额。')
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .textAlign(TextAlign.Center)
+            Button('关闭')
+              .fontSize(14)
+              .fontWeight(500)
+              .constraintSize({ minHeight: 44 })
+              .width('100%')
+              .margin({ top: 4 })
+              .backgroundColor(Light.ACCENT)
+              .fontColor(Light.ON_ACCENT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+              .onClick(() => {
+                this.closeSheet();
+              })
+          }
+          .width('100%')
+          .padding(20)
+          .borderRadius(22)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 0.5, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        }
+
+        if (this.accountNote.length > 0) {
+          Text(this.accountNote)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+            .padding(10)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 20 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
   MeTab() {
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.meScroller) {
@@ -6360,58 +6776,265 @@ this.ComposerChip('camera', '拍照', false)
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         .padding({ left: 4, top: 4, bottom: 2 })
-        // 品牌与当前主机：低饱和渐变玻璃卡，弱化版本与状态信息的存在感
-        Row({ space: 14 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            Image($r('app.media.logo_dark'))
-              .width(42)
-              .height(42)
-              .objectFit(ImageFit.Contain)
-          }
-          .width(54)
-          .height(54)
-          .borderRadius(17)
-          .backgroundColor(Light.HERO_INNER)
-          .border({ width: 0.5, color: Light.TILE_BORDER })
-          .shadow({ radius: 16, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        // 品牌、主机、连接与账号：整合为一张低饱和渐变玻璃主卡，带柔和环境光晕
+        Stack({ alignContent: Alignment.TopStart }) {
+          Column()
+            .width(220)
+            .height(220)
+            .borderRadius(110)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 110,
+              colors: [[Light.HERO_AURA_1, 0], ['#00000000', 1]]
+            })
+            .position({ x: 190, y: -120 })
+            .hitTestBehavior(HitTestMode.None)
+          Column()
+            .width(200)
+            .height(200)
+            .borderRadius(100)
+            .radialGradient({
+              center: ['50%', '50%'],
+              radius: 100,
+              colors: [[Light.HERO_AURA_3, 0], ['#00000000', 1]]
+            })
+            .position({ x: -90, y: 250 })
+            .hitTestBehavior(HitTestMode.None)
 
-          Column({ space: 5 }) {
-            Row({ space: 8 }) {
-              Text('DSHM')
-                .fontSize(22)
-                .fontWeight(600)
-                .letterSpacing(0.3)
-                .fontColor(Light.TEXT)
-              Text('鸿蒙原生')
-                .fontSize(11)
-                .fontWeight(500)
-                .letterSpacing(0.6)
-                .fontColor(Light.ACCENT)
-                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                .borderRadius(10)
-                .backgroundColor(Light.ACCENT_SOFT)
+          Column({ space: 14 }) {
+            Row({ space: 14 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                Image($r('app.media.logo_dark'))
+                  .width(42)
+                  .height(42)
+                  .objectFit(ImageFit.Contain)
+              }
+              .width(54)
+              .height(54)
+              .borderRadius(17)
+              .backgroundColor(Light.HERO_INNER)
+              .border({ width: 0.5, color: Light.TILE_BORDER })
+              .shadow({ radius: 16, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+
+              Column({ space: 5 }) {
+                Row({ space: 8 }) {
+                  Text('DSHM')
+                    .fontSize(22)
+                    .fontWeight(600)
+                    .letterSpacing(0.3)
+                    .fontColor(Light.TEXT)
+                  Text('鸿蒙原生')
+                    .fontSize(11)
+                    .fontWeight(500)
+                    .letterSpacing(0.6)
+                    .fontColor(Light.ACCENT)
+                    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                    .borderRadius(10)
+                    .backgroundColor(Light.ACCENT_SOFT)
+                }
+                .alignItems(VerticalAlign.Center)
+                Text(`当前主机 · ${this.activeHostLabel()}`)
+                  .fontSize(12)
+                  .letterSpacing(0.2)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
             }
+            .width('100%')
             .alignItems(VerticalAlign.Center)
-            Text(`当前主机 · ${this.activeHostLabel()}`)
-              .fontSize(12)
-              .letterSpacing(0.2)
-              .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+            // 主机分组：列出本机与已配对远端主机，管理入口保留
+            Row({ space: 8 }) {
+              Text('主机')
+                .fontSize(12)
+                .fontWeight(600)
+                .letterSpacing(1.2)
+                .fontColor(Light.TEXT_SECONDARY)
+                .layoutWeight(1)
+              Text('管理')
+                .fontSize(12)
+                .fontWeight(500)
+                .fontColor(Light.ACCENT)
+                .padding({ left: 8, right: 4, top: 8, bottom: 8 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => {
+                  this.openHostPicker();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Column({ space: 2 }) {
+              this.HostRow(LOCAL_HOST_ID, this.localName, '', 'online')
+              ForEach(this.hosts, (host: MobileHostInfo) => {
+                this.HostRow(host.id, host.name, host.provider, host.status)
+              }, (host: MobileHostInfo) => host.id)
+              if (this.hosts.length === 0) {
+                Text(this.hostsLoading ? '正在读取已配对主机…' : (this.hostsError.length > 0 ? this.hostsError : '暂无已配对的远端主机'))
+                  .fontSize(12)
+                  .fontColor(this.hostsError.length > 0 ? Light.DANGER : Light.TEXT_TERTIARY)
+                  .width('100%')
+                  .padding(12)
+              }
+            }
+            .width('100%')
+            .padding(6)
+            .borderRadius(18)
+            .backgroundColor(Light.HERO_INNER)
+            .border({ width: 0.5, color: Light.TILE_BORDER })
+
+            // 连接分组：连接阶段、authority、错误与快捷操作
+            Column({ space: 10 }) {
+              Row({ space: 8 }) {
+                Text('连接')
+                  .fontSize(12)
+                  .fontWeight(600)
+                  .letterSpacing(1.2)
+                  .fontColor(Light.TEXT_SECONDARY)
+                Circle({ width: 8, height: 8 })
+                  .fill(this.phaseColor())
+                Text(this.phaseLabel())
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
+                Blank()
+                if (this.snap.authority.length > 0) {
+                  Text(this.snap.authority)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_TERTIARY)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .constraintSize({ maxWidth: 140 })
+                }
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              if (this.snap.lastError.length > 0) {
+                Text(this.snap.lastError)
+                  .fontSize(12)
+                  .lineHeight(18)
+                  .fontColor(Light.DANGER)
+                  .width('100%')
+                  .maxLines(3)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              Row({ space: 8 }) {
+                Button('刷新主机')
+                  .fontSize(13)
+                  .fontWeight(500)
+                  .constraintSize({ minHeight: 42 })
+                  .layoutWeight(1)
+                  .backgroundColor(Light.HERO_INNER)
+                  .fontColor(Light.TEXT)
+                  .border({ width: 0.5, color: Light.TILE_BORDER })
+                  .borderRadius(14)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                  .onClick(() => {
+                    this.loadHosts().catch((_err: Object) => {});
+                  })
+                Button('重新连接')
+                  .fontSize(13)
+                  .fontWeight(500)
+                  .constraintSize({ minHeight: 42 })
+                  .layoutWeight(1)
+                  .backgroundColor(Light.ACCENT_SOFT)
+                  .fontColor(Light.ACCENT)
+                  .borderRadius(14)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                  .onClick(() => {
+                    this.startOrRefresh(true).catch((_err: Object) => {});
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(18)
+            .backgroundColor(Light.HERO_INNER)
+            .border({ width: 0.5, color: Light.TILE_BORDER })
+
+            // 账号管理：已登录 DeepSeek 时展示头像、昵称与详情入口
+            if (this.account.signedIn) {
+              Column({ space: 8 }) {
+                Row({ space: 8 }) {
+                  Text('账号')
+                    .fontSize(12)
+                    .fontWeight(600)
+                    .letterSpacing(1.2)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .layoutWeight(1)
+                  Text('账号管理')
+                    .fontSize(12)
+                    .fontWeight(500)
+                    .fontColor(Light.ACCENT)
+                    .padding({ left: 8, right: 4, top: 8, bottom: 8 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .onClick(() => {
+                      this.openAccountSheet();
+                    })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                PressSurface({
+                  radius: 16,
+                  baseColor: Light.HERO_INNER,
+                  weight: 0,
+                  onTap: () => {
+                    this.openAccountSheet();
+                  }
+                }) {
+                  Row({ space: 12 }) {
+                    this.AccountAvatar(42)
+                    Column({ space: 3 }) {
+                      Text(this.accountDisplayName())
+                        .fontSize(15)
+                        .fontWeight(600)
+                        .fontColor(Light.TEXT)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(this.accountSubtitle())
+                        .fontSize(11)
+                        .lineHeight(15)
+                        .fontColor(Light.TEXT_SECONDARY)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(12)
+                      .fontColor([Light.TEXT_TERTIARY])
+                  }
+                  .width('100%')
+                  .padding({ left: 10, right: 10, top: 10, bottom: 10 })
+                  .borderRadius(16)
+                  .border({ width: 0.5, color: Light.TILE_BORDER })
+                  .alignItems(VerticalAlign.Center)
+                }
+              }
+              .width('100%')
+              .opacity(this.accountEntered ? 1 : 0)
+              .translate({ y: this.accountEntered ? 0 : 8 })
+              .animation({ duration: 280, curve: Curve.EaseOut })
+            }
           }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 16, bottom: 16 })
           .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
         }
         .width('100%')
-        .padding({ left: 18, right: 18, top: 18, bottom: 18 })
         .borderRadius(24)
+        .clip(true)
         .linearGradient({
           angle: 135,
           colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
         })
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 22, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
-        .alignItems(VerticalAlign.Center)
 
         // 设置项直接整合在设置页（我的）内，不再经过设置中心抽屉首页。
         this.SectionTitle('外观与个性化', '')
@@ -6478,106 +7101,6 @@ this.ComposerChip('camera', '拍照', false)
           this.MeFeatureRow('harmony', '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
         }
         .width('100%')
-        .borderRadius(22)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
-        Row({ space: 8 }) {
-          Text('主机')
-            .fontSize(12)
-            .fontWeight(600)
-            .letterSpacing(1.2)
-            .fontColor(Light.TEXT_TERTIARY)
-            .layoutWeight(1)
-          Text('管理')
-            .fontSize(12)
-            .fontWeight(500)
-            .fontColor(Light.ACCENT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => {
-              this.openHostPicker();
-            })
-        }
-        .width('100%')
-        .padding({ left: 4, right: 4 })
-        .alignItems(VerticalAlign.Center)
-
-        Column({ space: 2 }) {
-          this.HostRow(LOCAL_HOST_ID, this.localName, '', 'online')
-          ForEach(this.hosts, (host: MobileHostInfo) => {
-            this.HostRow(host.id, host.name, host.provider, host.status)
-          }, (host: MobileHostInfo) => host.id)
-          if (this.hosts.length === 0) {
-            Text(this.hostsLoading ? '正在读取已配对主机…' : (this.hostsError.length > 0 ? this.hostsError : '暂无已配对的远端主机'))
-              .fontSize(12)
-              .fontColor(this.hostsError.length > 0 ? Light.DANGER : Light.TEXT_TERTIARY)
-              .width('100%')
-              .padding(12)
-          }
-        }
-        .width('100%')
-        .padding(6)
-        .borderRadius(22)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
-        this.SectionTitle('连接', '')
-        Column({ space: 12 }) {
-          Row({ space: 8 }) {
-            Circle({ width: 8, height: 8 })
-              .fill(this.phaseColor())
-            Text(this.phaseLabel())
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
-            Blank()
-            if (this.snap.authority.length > 0) {
-              Text(this.snap.authority)
-                .fontSize(12)
-                .fontColor(Light.TEXT_TERTIARY)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 160 })
-            }
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          if (this.snap.lastError.length > 0) {
-            Text(this.snap.lastError)
-              .fontSize(12)
-              .lineHeight(18)
-              .fontColor(Light.DANGER)
-              .width('100%')
-              .maxLines(3)
-          }
-          Row({ space: 10 }) {
-            Button('刷新主机')
-              .fontSize(14)
-              .constraintSize({ minHeight: 44 })
-              .layoutWeight(1)
-              .backgroundColor(Light.SURFACE_ALT)
-              .fontColor(Light.TEXT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => {
-                this.loadHosts().catch((_err: Object) => {});
-              })
-            Button('重新连接')
-              .fontSize(14)
-              .constraintSize({ minHeight: 44 })
-              .layoutWeight(1)
-              .backgroundColor(Light.ACCENT_SOFT)
-              .fontColor(Light.ACCENT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => {
-                this.startOrRefresh(true).catch((_err: Object) => {});
-              })
-          }
-          .width('100%')
-        }
-        .width('100%')
-        .padding(16)
         .borderRadius(22)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
@@ -9963,6 +10486,8 @@ this.ComposerChip('camera', '拍照', false)
         this.AddModelSheetContent()
       } else if (this.sheet === 'workspaceSessions') {
         this.WorkspaceSessionsContent()
+      } else if (this.sheet === 'account') {
+        this.AccountSheetContent()
       }
     }
     .width('100%')
@@ -10193,8 +10718,12 @@ this.ComposerChip('camera', '拍照', false)
             .onChange((index: number) => {
               const programmatic: boolean = this.tabSwitchProgrammatic;
               const fromTabBar: boolean = Date.now() - this.lastTabBarTouchAt < 400;
+              const prevTab: string = this.tab;
               this.tabSwitchProgrammatic = false;
               this.tab = this.tabFromIndex(index);
+              if (this.tab === TAB_ME && prevTab !== TAB_ME) {
+                this.refreshAccountHeader();
+              }
               /* 页签栏自身的点按/滑动已由旁听层处理；内容区横滑翻页时补一次触觉反馈。 */
               if (!programmatic && !fromTabBar) {
                 this.tabScrubHaptic();
