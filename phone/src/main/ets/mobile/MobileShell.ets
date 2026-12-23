@@ -241,6 +241,7 @@ struct PressSurface {
   @Prop radius: number = 0;
   @Prop baseColor: string = '#00000000';
   @Prop weight: number = 0;
+  onTap: () => void = () => {};
   @State private pressed: boolean = false;
   @BuilderParam content: () => void = this.emptyContent;
 
@@ -259,6 +260,9 @@ struct PressSurface {
     .backgroundColor(this.pressed ? Light.PRESS_BG : this.baseColor)
     .animation({ duration: 140, curve: Curve.EaseOut })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+    .onClick(() => {
+      this.onTap();
+    })
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         this.pressed = true;
@@ -3563,7 +3567,14 @@ export struct MobileShell {
 
   @Builder
   SessionRow(item: SessionListItem) {
-    PressSurface({ radius: 22, baseColor: '#00000000', weight: 0 }) {
+    PressSurface({
+      radius: 22,
+      baseColor: '#00000000',
+      weight: 0,
+      onTap: () => {
+        this.openSession(item);
+      }
+    }) {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
         SymbolGlyph($r('sys.symbol.doc_text'))
@@ -3618,9 +3629,6 @@ export struct MobileShell {
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(22)
-    .onClick(() => {
-      this.openSession(item);
-    })
     }
   }
 
@@ -3736,7 +3744,14 @@ export struct MobileShell {
 
   @Builder
   HomeMetaChip(label: string, kind: string) {
-    PressSurface({ radius: 14, baseColor: '#00000000', weight: 1 }) {
+    PressSurface({
+      radius: 14,
+      baseColor: '#00000000',
+      weight: 1,
+      onTap: () => {
+        this.onHomeMeta(kind);
+      }
+    }) {
     Row({ space: 4 }) {
       if (kind === 'host') {
         SymbolGlyph($r('sys.symbol.link'))
@@ -3765,9 +3780,6 @@ export struct MobileShell {
     .constraintSize({ minHeight: 44 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(14)
-    .onClick(() => {
-      this.onHomeMeta(kind);
-    })
     }
   }
 
@@ -4346,7 +4358,14 @@ export struct MobileShell {
             .alignItems(VerticalAlign.Center)
             if (item.reasoning.length > 0) {
               Column({ space: 3 }) {
-                PressSurface({ radius: 10, baseColor: '#00000000', weight: 0 }) {
+                PressSurface({
+                  radius: 10,
+                  baseColor: '#00000000',
+                  weight: 0,
+                  onTap: () => {
+                    this.toggleReasoning(item.id);
+                  }
+                }) {
                 Row({ space: 4 }) {
                   SymbolGlyph($r('sys.symbol.lightbulb'))
                     .fontSize(11)
@@ -4364,9 +4383,6 @@ export struct MobileShell {
                 .alignItems(VerticalAlign.Center)
                 .accessibilityText(this.isReasoningExpanded(item.id) ? '思考过程，点击收起' : '思考过程，点击展开')
                 .borderRadius(10)
-                .onClick(() => {
-                  this.toggleReasoning(item.id);
-                })
                 }
                 Text(item.reasoning)
                   .fontSize(12)
@@ -4672,7 +4688,14 @@ export struct MobileShell {
 
         if (entry.reasoning.length > 0) {
           Column({ space: 3 }) {
-            PressSurface({ radius: 10, baseColor: '#00000000', weight: 0 }) {
+            PressSurface({
+              radius: 10,
+              baseColor: '#00000000',
+              weight: 0,
+              onTap: () => {
+                this.toggleReasoning(entry.id);
+              }
+            }) {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.lightbulb'))
                 .fontSize(11)
@@ -4690,9 +4713,6 @@ export struct MobileShell {
             .alignItems(VerticalAlign.Center)
             .accessibilityText(this.isReasoningExpanded(entry.id) ? '思考过程，点击收起' : '思考过程，点击展开')
             .borderRadius(10)
-            .onClick(() => {
-              this.toggleReasoning(entry.id);
-            })
             }
             Text(entry.reasoning)
               .fontSize(12)
@@ -5515,7 +5535,14 @@ this.ComposerChip('camera', '拍照', false)
           Column() {
             ForEach(this.mainRunningSessions(), (item: SessionListItem, index: number) => {
               Column() {
-                PressSurface({ radius: 20, baseColor: '#00000000', weight: 0 }) {
+                PressSurface({
+                  radius: 20,
+                  baseColor: '#00000000',
+                  weight: 0,
+                  onTap: () => {
+                    this.openSession(item, true);
+                  }
+                }) {
                 Row({ space: 12 }) {
                   Stack({ alignContent: Alignment.Center }) {
                     SymbolGlyph($r('sys.symbol.doc_text'))
@@ -5564,7 +5591,6 @@ this.ComposerChip('camera', '拍照', false)
                 .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                 .alignItems(VerticalAlign.Center)
                 .borderRadius(20)
-                .onClick(() => { this.openSession(item, true); })
                 }
                 if (index < this.mainRunningSessions().length - 1) {
                   Divider()
@@ -5591,7 +5617,14 @@ this.ComposerChip('camera', '拍照', false)
             Column() {
               ForEach(this.runningSubagentSessions(), (item: SessionListItem, index: number) => {
                 Column() {
-                  PressSurface({ radius: 20, baseColor: '#00000000', weight: 0 }) {
+                  PressSurface({
+                    radius: 20,
+                    baseColor: '#00000000',
+                    weight: 0,
+                    onTap: () => {
+                      this.openSubagentParent(item);
+                    }
+                  }) {
                   Row({ space: 12 }) {
                     Stack({ alignContent: Alignment.Center }) {
                       SymbolGlyph($r('sys.symbol.person_2'))
@@ -5636,7 +5669,6 @@ this.ComposerChip('camera', '拍照', false)
                   .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                   .alignItems(VerticalAlign.Center)
                   .borderRadius(20)
-                  .onClick(() => { this.openSubagentParent(item); })
                   }
                   if (index < this.runningSubagentSessions().length - 1 && this.subagentTrajectoryItems().length === 0) {
                     Divider()
@@ -5755,7 +5787,16 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   StyleCard(style: string, title: string, desc: string) {
-    PressSurface({ radius: 20, baseColor: style === UiStyle.HARMONY ? Light.ACCENT_SOFT : Light.SURFACE_ALT, weight: 1 }) {
+    PressSurface({
+      radius: 20,
+      baseColor: style === UiStyle.HARMONY ? Light.ACCENT_SOFT : Light.SURFACE_ALT,
+      weight: 1,
+      onTap: () => {
+        if (style !== UiStyle.HARMONY) {
+        this.switchStyle(style).catch((_err: Object) => {});
+        }
+      }
+    }) {
     Column({ space: 10 }) {
       if (style === UiStyle.HARMONY) {
         // 鸿蒙原生预览
@@ -5871,11 +5912,6 @@ this.ComposerChip('camera', '拍照', false)
       offsetX: 0,
       offsetY: 4
     })
-    .onClick(() => {
-      if (style !== UiStyle.HARMONY) {
-        this.switchStyle(style).catch((_err: Object) => {});
-      }
-    })
     }
   }
 
@@ -5980,7 +6016,14 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   MeFeatureRow(iconKind: string, title: string, subtitle: string, action: string) {
-    PressSurface({ radius: 22, baseColor: '#00000000', weight: 0 }) {
+    PressSurface({
+      radius: 22,
+      baseColor: '#00000000',
+      weight: 0,
+      onTap: () => {
+        this.onMeFeature(action);
+      }
+    }) {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
         if (iconKind === 'model') {
@@ -6070,7 +6113,6 @@ this.ComposerChip('camera', '拍照', false)
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(22)
-    .onClick(() => { this.onMeFeature(action); })
     }
   }
 
@@ -6962,7 +7004,14 @@ this.ComposerChip('camera', '拍照', false)
         Scroll() {
           Column({ space: 2 }) {
             ForEach(this.fileTreeRows(), (row: FileTreeRow) => {
-              PressSurface({ radius: 12, baseColor: '#00000000', weight: 0 }) {
+              PressSurface({
+                radius: 12,
+                baseColor: '#00000000',
+                weight: 0,
+                onTap: () => {
+                  this.tapFileNode(row.node);
+                }
+              }) {
               Row({ space: 7 }) {
                 SymbolGlyph(row.node.kind === NodeKind.DIRECTORY ? $r('sys.symbol.folder') : $r('sys.symbol.doc_text'))
                   .fontSize(16)
@@ -6994,7 +7043,6 @@ this.ComposerChip('camera', '拍照', false)
               .padding({ left: 16 + row.depth * 16, right: 16 })
               .alignItems(VerticalAlign.Center)
               .borderRadius(12)
-              .onClick(() => { this.tapFileNode(row.node); })
               }
             }, (row: FileTreeRow) => `${row.node.path}|${row.node.loaded ? '1' : '0'}`)
           }
@@ -7077,7 +7125,14 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.ACCENT_SOFT_2)
         }
 
-        PressSurface({ radius: 20, baseColor: Light.SURFACE, weight: 0 }) {
+        PressSurface({
+          radius: 20,
+          baseColor: Light.SURFACE,
+          weight: 0,
+          onTap: () => {
+            this.openAddModelSheet();
+          }
+        }) {
         Row({ space: 12 }) {
           Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph($r('sys.symbol.plus_circle'))
@@ -7112,7 +7167,6 @@ this.ComposerChip('camera', '拍照', false)
         .borderRadius(20)
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
-        .onClick(() => { this.openAddModelSheet(); })
         }
 
         this.SectionTitle('可用模型与提供方', `${this.snap.models.length}`)
@@ -9461,7 +9515,14 @@ this.ComposerChip('camera', '拍照', false)
 
         this.SectionTitle('DSH 工作区', `${this.pickerWorkspaceRows().length}`)
         Column({ space: 6 }) {
-          PressSurface({ radius: 14, baseColor: this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT, weight: 0 }) {
+          PressSurface({
+            radius: 14,
+            baseColor: this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT,
+            weight: 0,
+            onTap: () => {
+              this.selectDefaultWorkspace();
+            }
+          }) {
           Row({ space: 10 }) {
             Stack({ alignContent: Alignment.Center }) {
               SymbolGlyph($r('sys.symbol.folder'))
@@ -9494,7 +9555,6 @@ this.ComposerChip('camera', '拍照', false)
           .padding(11)
           .borderRadius(14)
           .alignItems(VerticalAlign.Center)
-          .onClick(() => { this.selectDefaultWorkspace(); })
           }
 
           ForEach(this.pickerWorkspaceRows(), (row: WorkspaceRow) => {
