@@ -126,9 +126,11 @@ function runMutationTests(base) {
       name: 'methodList 漏掉新桥（必须判红）',
       mutate: (s) => {
         const app = s.webApps[0]
+        // 源码里 methodList 跨多行：'openFilePreview' 与 'openFileLocation' 不在同一行，
+        // 锚点按实际邻接项 'openFileLocation', 'writeGlassDiag' 定位（夹具锚点滞后）。
         app.source = app.source.replace(
-          "'openFilePreview', 'openFileLocation',",
-          "'openFilePreview',",
+          "'openFileLocation', 'writeGlassDiag'",
+          "'writeGlassDiag'",
         )
       },
     },

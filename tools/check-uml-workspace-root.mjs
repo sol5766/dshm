@@ -65,12 +65,14 @@ expect(WEBAPP, /await clearUmlWorkspaceRootOnConflict\(ctx, path\)/, 'WebApp 兜
 // 3) spawn 前经 env 交给 Host。
 expect(PORT, /DSHM_UML_ROOT_FILE=\$\{umlRootFile\}/, 'buildHostEnv 写 DSHM_UML_ROOT_FILE');
 expect(RUNTIME, /dshm-uml-root\.json/, 'NodeRuntime 指向同一 filesDir 状态文件');
-const hostEnvArgs = /buildHostEnv\([^;]*this\.compileCacheDir,\s*umlRootFile,\s*entryModule\)/;
+// buildHostEnv 尾部后来追加了 pcMode 实参；正则与变异锚点都要覆盖这个尾参（锚点滞后）。
+const hostEnvArgs = /buildHostEnv\([^;]*this\.compileCacheDir,\s*umlRootFile,\s*entryModule(?:\s*,\s*\w+)*\)/;
 expect(RUNTIME, hostEnvArgs, 'NodeRuntime 把状态文件和入口形态按顺序传给 buildHostEnv');
 if (process.argv.includes('--self-test')) {
   const src = read(RUNTIME);
-  for (const args of ['entryModule', 'entryModule, umlRootFile']) {
-    const changed = src.replace('umlRootFile, entryModule);', args + ');');
+  const hostEnvCallTail = 'umlRootFile, entryModule, pcMode);';
+  for (const args of ['entryModule, pcMode', 'entryModule, umlRootFile, pcMode']) {
+    const changed = src.replace(hostEnvCallTail, args + ');');
     if (changed === src || hostEnvArgs.test(changed)) problems.push('未检测出 UML 根路径遗漏或参数错位');
   }
 }

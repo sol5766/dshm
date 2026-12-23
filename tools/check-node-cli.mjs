@@ -143,12 +143,16 @@ try {
     DSH_NODE: '/configured/node',
     PATH: '/usr/bin:/bin',
   }, '/storage/Users/currentUser/Download/com.dshm.dshclient');
+  // 候选路径在 win32 宿主上是反斜杠、二进制名 node.exe；归一化到 POSIX 斜杠后按平台
+  // 后缀核对（设备 POSIX 上仍是 node）。根目录与布局断言不变，不跳过任何候选检查。
+  const normCandidates = candidates.map((c) => c.replace(/\\/g, '/'));
+  const nodeBin = process.platform === 'win32' ? 'node.exe' : 'node';
   check('显式 DSH_NODE 优先', candidates[0] === '/configured/node');
-  check('发现 Harmonybrew Node', candidates.includes('/storage/Users/currentUser/.harmonybrew/opt/node/bin/node'));
+  check('发现 Harmonybrew Node', normCandidates.includes(`/storage/Users/currentUser/.harmonybrew/opt/node/bin/${nodeBin}`));
   check('发现公共目录 node-brew',
-    candidates.includes('/storage/Users/currentUser/Download/com.dshm.dshclient/node-brew'));
+    normCandidates.includes('/storage/Users/currentUser/Download/com.dshm.dshclient/node-brew'));
   check('发现 node-brew/bin/node',
-    candidates.includes('/storage/Users/currentUser/Download/com.dshm.dshclient/node-brew/bin/node'));
+    normCandidates.includes(`/storage/Users/currentUser/Download/com.dshm.dshclient/node-brew/bin/${nodeBin}`));
 
   const main = readFileSync(join(ROOT, 'hostcore', 'app', 'main.js'), 'utf8');
   const bundleAt = main.indexOf('nodeRuntimeProvision.ensureBundledNodeCli');

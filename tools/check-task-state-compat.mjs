@@ -31,6 +31,8 @@ export function judge(text) {
     const logs = [];
     const context = {
       path, HOME_DIR: '/files/dsh/home', SANDBOX_HOME: '/files', DSH_BASE: '',
+      // taskActive 声明在 `if (ctx.on)` 块之外，切片起点在块内；VM 上下文补这份状态。
+      taskActive: false,
       diag: message => logs.push(message),
       fs: {
         constants: { W_OK: 2 },
