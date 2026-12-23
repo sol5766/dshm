@@ -14295,6 +14295,16 @@ struct DesktopWorkspace {
   }
 
   /**
+   * 切换普通平板窄窗侧栏抽屉：收起时展开、展开时收起；非抽屉档位直接忽略。
+   * opener 点击走 toggle；`openSidebarDrawer` / `closeSidebarDrawer` 保留供 BACK / ESC /
+   * 遮罩点击 / 选定会话收口等既有路径调用，语义不变。
+   */
+  private toggleSidebarDrawer(): void {
+    if (!this.tabletNarrowDrawer()) { return; }
+    this.sidebarDrawerOpen = !this.sidebarDrawerOpen;
+  }
+
+  /**
    * 窄平板抽屉档 leading 行可见性。opener 与第三方 `shell.leading` 槽位注册解耦：
    * stock 包内 leading 槽位无内置 winner、探针未注册时，抽屉入口仍需可见；
    * 仅保留 `shellBarsVisible()` 这一工作台整体可用性门控。
@@ -18221,7 +18231,13 @@ private WorkbenchContentColumn() {
 private SidebarDrawerContainer() {
   SideBarContainer(SideBarContainerType.Overlay) {
     this.Sidebar()
-    this.WorkbenchContentColumn()
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.WorkbenchContentColumn()
+      if (this.sidebarDrawerOpen && this.tabletNarrowDrawer()) {
+        this.SidebarDrawerScrim()
+      }
+    }
+    .width('100%').height('100%')
   }
   .showSideBar(this.sidebarDrawerOpen)
   .onChange((open: boolean): void => { this.sidebarDrawerOpen = open; })
@@ -18233,6 +18249,24 @@ private SidebarDrawerContainer() {
   .autoHide(false)
 }
 
+/**
+ * 窄平板抽屉遮罩命中层：盖在主面 / ArkWeb 之上、官方侧栏之下。
+ * R233 实测主面 ArkWeb 处于最上层拦截了内置 scrim 指针，源码此前无自定义遮罩；
+ * 这里自绘一块全尺寸半透明遮罩消费点击并收起抽屉。关闭态不挂载遮罩，主面保持可交互。
+ */
+@Builder
+private SidebarDrawerScrim() {
+  Column()
+    .width('100%').height('100%')
+    .backgroundColor($r('app.color.desktop_back_native_scrim'))
+    // Block：遮罩点按只收起抽屉，不把指针透给底下的 ArkWeb。
+    .hitTestBehavior(HitTestMode.Block)
+    .onClick((): void => { this.closeSidebarDrawer(); })
+    .id('desktopSidebarDrawerScrim')
+    .accessibilityText($r('app.string.desktop_experiment_collapse_sidebar'))
+    .accessibilityLevel('auto')
+}
+
   @Builder
   private SidebarDrawerOpener() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -18242,8 +18276,9 @@ private SidebarDrawerContainer() {
     .width(36).height(36).borderRadius(12).padding(0)
     .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false).focusBox(desktopFocusBox())
     .onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })
-    .accessibilityText($r('app.string.desktop_experiment_expand_sidebar'))
-    .onClick((): void => { this.openSidebarDrawer(); }).hoverEffect(HoverEffect.None)
+    .accessibilityText(this.sidebarDrawerOpen ? $r('app.string.desktop_experiment_collapse_sidebar') :
+      $r('app.string.desktop_experiment_expand_sidebar'))
+    .onClick((): void => { this.toggleSidebarDrawer(); }).hoverEffect(HoverEffect.None)
   }
 
   @Builder

@@ -383,7 +383,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-dual-shell-parity.mjs && node tools/check-dual-shell-parity.mjs --self-test
 
-      - name: 门禁 · check-entry-tablet-drawer（普通平板 <1024 官方抽屉：受控开合 / BACK·ESC 先收 / opener 与 leading 槽位解耦 / 选中收起 · 12 个变异体）
+      - name: 门禁 · check-entry-tablet-drawer（普通平板 <1024 官方抽屉：受控开合 / BACK·ESC 先收 / opener 解耦·toggle·文案切换 / 遮罩命中层 / 选中收起 · 18 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-entry-tablet-drawer.mjs && node tools/check-entry-tablet-drawer.mjs --self-test
 

@@ -15,7 +15,9 @@
  *   4. ESC（页面 onKeyEvent）先收抽屉；
  *   5. 顶栏 leading 有官方抽屉 opener，且与第三方 shell.leading 槽位注册解耦；
  *   6. 选定会话 / 主区面板后自动收起抽屉；
- *   7. >=1024 常驻侧栏与折叠阈值常量保留，抽屉档位不误伤 PC 档。
+ *   7. >=1024 常驻侧栏与折叠阈值常量保留，抽屉档位不误伤 PC 档；
+ *   8. opener 点击走 toggle（展开收起、收起展开），读屏文案随开合切换；
+ *   9. 遮罩命中层：条件挂在 SideBarContainer 内容子内，Block 拦截指针，点击收起，带 id / 读屏文案。
  *
  * 用法：node tools/check-entry-tablet-drawer.mjs [--self-test]
  */
@@ -94,18 +96,67 @@ export function judge(text) {
     problems.push('entry: ESC 键没有先收抽屉（快捷键 / 焦点环境漏到关闭窗口）');
   }
 
-  // 5. leading opener：抽屉钮 + 打开方法都在
+  // 5. leading opener：抽屉钮、toggle 开合、随状态切换的读屏文案
   if (!text.includes('private SidebarDrawerOpener()')) {
     problems.push('entry: 缺窄平板抽屉 opener 钮（SidebarDrawerOpener）');
   }
   if (!text.includes('this.SidebarDrawerOpener()')) {
     problems.push('entry: leading 行没有挂抽屉 opener 钮');
   }
-  if (!text.includes('private openSidebarDrawer()') || !text.includes('this.openSidebarDrawer()')) {
-    problems.push('entry: 缺抽屉打开方法（openSidebarDrawer）或未被调用');
+  if (!text.includes('private openSidebarDrawer()')) {
+    problems.push('entry: 缺抽屉打开方法（openSidebarDrawer 语义保留）');
   }
 
-  // 5b. opener 与第三方 shell.leading 槽位注册解耦（R233 真机回归根因：
+  const openerBody = braceBody(text, 'private SidebarDrawerOpener() {');
+  if (openerBody === null) {
+    problems.push('entry: 找不到 SidebarDrawerOpener 构建体（无法核对 toggle / 读屏文案）');
+  } else {
+    const toggleBody = braceBody(text, 'private toggleSidebarDrawer(): void {');
+    if (toggleBody === null || !toggleBody.body.includes('this.sidebarDrawerOpen = !this.sidebarDrawerOpen')) {
+      problems.push('entry: 缺 toggleSidebarDrawer() 翻转方法（opener 仍是 open-only，二次点击不收起）');
+    }
+    if (!/this\.toggleSidebarDrawer\(\)/.test(openerBody.body)) {
+      problems.push('entry: opener 点击未走 toggle（toggleSidebarDrawer / sidebarDrawerOpen 分支），仍是 open-only');
+    }
+    if (!/this\.sidebarDrawerOpen \? \$r\('app\.string\.desktop_experiment_collapse_sidebar'\)\s*:/.test(openerBody.body) ||
+        !openerBody.body.includes('app.string.desktop_experiment_expand_sidebar')) {
+      problems.push('entry: opener accessibilityText 未随 sidebarDrawerOpen 切换（展开/收起文案静态化）');
+    }
+  }
+
+  // 5b. 遮罩命中层：挂在 SideBarContainer 内容子（主面 ArkWeb 之上、侧栏之下），
+  // 条件随开合挂载，Block 拦截指针，点击收起抽屉，带稳定 id 与读屏文案。
+  const drawerContainer = braceBody(text, 'private SidebarDrawerContainer() {');
+  const scrimBody = braceBody(text, 'private SidebarDrawerScrim() {');
+  if (drawerContainer === null) {
+    problems.push('entry: 找不到 SidebarDrawerContainer 构建体（无法核对遮罩命中层位置）');
+  }
+  if (scrimBody === null) {
+    problems.push('entry: 缺抽屉遮罩命中层（SidebarDrawerScrim；官方内置 scrim 被 ArkWeb 拦截指针）');
+  } else {
+    if (!scrimBody.body.includes('HitTestMode.Block')) {
+      problems.push('entry: 遮罩未用 HitTestMode.Block 拦截指针（点击穿透到 ArkWeb，不收抽屉）');
+    }
+    if (!/\.onClick\(\(\): void => \{ this\.closeSidebarDrawer\(\); \}\)/.test(scrimBody.body)) {
+      problems.push('entry: 遮罩点击未收起抽屉（缺 closeSidebarDrawer 的 onClick）');
+    }
+    if (!scrimBody.body.includes(".id('desktopSidebarDrawerScrim')")) {
+      problems.push('entry: 遮罩缺稳定布局树 id（desktopSidebarDrawerScrim）');
+    }
+    if (!scrimBody.body.includes('app.string.desktop_experiment_collapse_sidebar')) {
+      problems.push('entry: 遮罩缺可读无障碍文案');
+    }
+  }
+  if (drawerContainer !== null) {
+    if (!/if \(this\.sidebarDrawerOpen && this\.tabletNarrowDrawer\(\)\)/.test(drawerContainer.body)) {
+      problems.push('entry: 遮罩未随 sidebarDrawerOpen 条件挂载（关闭态仍挡主面 / 打开态漏挂）');
+    }
+    if (!drawerContainer.body.includes('this.SidebarDrawerScrim()')) {
+      problems.push('entry: 遮罩未挂在 SideBarContainer 内容子内（不在主面 ArkWeb 之上）');
+    }
+  }
+
+  // 5c. opener 与第三方 shell.leading 槽位注册解耦（R233 真机回归根因：
   // stock 包 leading 槽位无内置 winner、探针未注册时，旧实现把 opener 压在
   // shellLeadingVisible() 分支内，导致抽屉入口整体消失）。
   const helper = braceBody(text, 'private tabletDrawerLeadingVisible(): boolean {');
@@ -241,6 +292,27 @@ const arms = [
     "              if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING)) { this.ShellLeading() }",
     "              if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING)) { this.SidebarDrawerOpener() }\n" +
     "              this.ShellLeading()")],
+  ['opener 回退 open-only（二次点击不收起）', () => mutate(entry,
+    '.onClick((): void => { this.toggleSidebarDrawer(); }).hoverEffect(HoverEffect.None)',
+    '.onClick((): void => { this.openSidebarDrawer(); }).hoverEffect(HoverEffect.None)')],
+  ['去掉遮罩命中层（不挂 SidebarDrawerScrim）', () => mutate(entry,
+    "      if (this.sidebarDrawerOpen && this.tabletNarrowDrawer()) {\n" +
+    "        this.SidebarDrawerScrim()\n" +
+    "      }\n",
+    '')],
+  ['遮罩去掉点击收起（无 closeSidebarDrawer onClick）', () => mutate(entry,
+    '    .onClick((): void => { this.closeSidebarDrawer(); })\n',
+    '')],
+  ['遮罩挂载条件去掉 sidebarDrawerOpen（关闭态仍挡主面）', () => mutate(entry,
+    'if (this.sidebarDrawerOpen && this.tabletNarrowDrawer()) {',
+    'if (this.tabletNarrowDrawer()) {')],
+  ['遮罩退化为透明命中（不 Block 拦截指针）', () => mutate(entry,
+    '.hitTestBehavior(HitTestMode.Block)',
+    '.hitTestBehavior(HitTestMode.Transparent)')],
+  ['opener 读屏文案静态化（不随开合切换）', () => mutate(entry,
+    "    .accessibilityText(this.sidebarDrawerOpen ? $r('app.string.desktop_experiment_collapse_sidebar') :\n" +
+    "      $r('app.string.desktop_experiment_expand_sidebar'))\n",
+    "    .accessibilityText($r('app.string.desktop_experiment_expand_sidebar'))\n")],
 ];
 
 let failures = 0;
