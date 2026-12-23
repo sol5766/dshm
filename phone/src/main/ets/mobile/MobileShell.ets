@@ -5550,6 +5550,8 @@ export struct MobileShell {
                 }
               }
               .padding({ left: 1, right: 1 })
+              .constraintSize({ minWidth: '100%' })
+              .justifyContent(FlexAlign.Start)
             }
             .width('100%')
             .height(34)
