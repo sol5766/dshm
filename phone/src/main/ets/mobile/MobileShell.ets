@@ -6071,7 +6071,7 @@ export struct MobileShell {
             .placeholderColor(Light.TEXT_TERTIARY)
             .backgroundColor(Color.Transparent)
             .borderRadius(0)
-            .padding(0)
+            .padding({ left: 4, right: 4 })
             .height(88)
             .width('100%')
 
@@ -6268,7 +6268,7 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
         }
       .width('100%')
-      .padding({ left: 18, right: 18, top: 18, bottom: 16 })
+      .padding({ left: 14, right: 14, top: 18, bottom: 12 })
       .borderRadius(28)
       .backgroundColor(Light.CARD)
       .border({ width: 0.5, color: Light.CARD_BORDER })
