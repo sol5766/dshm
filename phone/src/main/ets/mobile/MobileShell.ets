@@ -4019,6 +4019,7 @@ export struct MobileShell {
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onScroll((_xOffset: number, yOffset: number): void => {
       const scrolled: boolean = yOffset > 6;
@@ -4213,6 +4214,7 @@ export struct MobileShell {
       .width('100%')
       .height('100%')
       .align(Alignment.TopStart)
+      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
       .scrollBar(BarState.Off)
     } else {
       List({ space: 10, scroller: this.sessionsScroller }) {
@@ -4237,6 +4239,7 @@ export struct MobileShell {
       .padding({ left: 16, right: 16, top: 120, bottom: 110 })
       .sticky(StickyStyle.Header)
       .edgeEffect(EdgeEffect.Spring)
+      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
       .scrollBar(BarState.Off)
     }
     }
@@ -5062,6 +5065,7 @@ export struct MobileShell {
         .width('100%')
         .layoutWeight(1)
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
         .onScrollIndex((_start: number, end: number, _center: number) => {
           const total: number = this.conversationEntries().length + this.pendingForSelected().length;
@@ -5195,6 +5199,7 @@ export struct MobileShell {
           .width('100%')
           .height(34)
           .scrollable(ScrollDirection.Horizontal)
+          .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
           .scrollBar(BarState.Off)
         }
         Scroll() {
@@ -5214,6 +5219,7 @@ this.ComposerChip('camera', '拍照', false)
         .width('100%')
         .height(36)
         .scrollable(ScrollDirection.Horizontal)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
         .scrollBar(BarState.Off)
         Row({ space: 10 }) {
           TextInput({ text: $$this.draft, placeholder: '给 DSH 发消息…' })
@@ -5802,6 +5808,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onScroll((_xOffset: number, yOffset: number): void => {
       const scrolled: boolean = yOffset > 6;
@@ -6437,6 +6444,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onScroll((_xOffset: number, yOffset: number): void => {
       const scrolled: boolean = yOffset > 6;
@@ -6617,6 +6625,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -6878,6 +6887,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -6936,6 +6946,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -7089,6 +7100,7 @@ this.ComposerChip('camera', '拍照', false)
         .width('100%')
         .layoutWeight(1)
         .align(Alignment.TopStart)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
       }
     }
@@ -7362,6 +7374,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -7470,6 +7483,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -7599,6 +7613,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -7669,6 +7684,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -7866,6 +7882,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -7961,6 +7978,7 @@ this.ComposerChip('camera', '拍照', false)
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
         .scrollBar(BarState.Off)
       } else if (item.kind === SettingKind.CHOICE && item.options.length > 0) {
         Scroll() {
@@ -7985,6 +8003,7 @@ this.ComposerChip('camera', '拍照', false)
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
         .scrollBar(BarState.Off)
       }
 
@@ -8093,6 +8112,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -8228,6 +8248,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -8339,6 +8360,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -8441,6 +8463,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -8502,6 +8525,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -8637,6 +8661,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -8874,6 +8899,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -9034,6 +9060,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -9264,6 +9291,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -9446,6 +9474,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -9500,6 +9529,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -9659,6 +9689,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
