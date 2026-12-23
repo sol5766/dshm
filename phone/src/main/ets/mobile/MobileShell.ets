@@ -279,6 +279,8 @@ export struct MobileShell {
   @State private detailHasNew: boolean = false;
   /** 流式输出指示点的呼吸系数（0.28~1），由关键帧动画循环驱动。 */
   @State private streamDotPulse: number = 1;
+  /** 当前被按下的行键（用于可控按压底色，抬手/取消即清空，避免 stateStyles 残留）。 */
+  @State private pressedRowKey: string = '';
   @State private draft: string = '';
   @State private sending: boolean = false;
   @State private notice: string = '';
@@ -3572,7 +3574,16 @@ export struct MobileShell {
     .constraintSize({ minHeight: 66 })
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
-    .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+    .borderRadius(22)
+    .backgroundColor(this.pressedRowKey === `session:${item.id}` ? Light.PRESS_BG : Color.Transparent)
+    .animation({ duration: 140, curve: Curve.EaseOut })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.pressedRowKey = `session:${item.id}`;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedRowKey = '';
+      }
+    })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.openSession(item);
@@ -3718,7 +3729,16 @@ export struct MobileShell {
     .layoutWeight(1)
     .constraintSize({ minHeight: 44 })
     .alignItems(VerticalAlign.Center)
-    .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+    .borderRadius(14)
+    .backgroundColor(this.pressedRowKey === `home-meta:${kind}` ? Light.PRESS_BG : Color.Transparent)
+    .animation({ duration: 140, curve: Curve.EaseOut })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.pressedRowKey = `home-meta:${kind}`;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedRowKey = '';
+      }
+    })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.onHomeMeta(kind);
@@ -4316,7 +4336,16 @@ export struct MobileShell {
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
                 .accessibilityText(this.isReasoningExpanded(item.id) ? '思考过程，点击收起' : '思考过程，点击展开')
-                .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+                .borderRadius(10)
+                .backgroundColor(this.pressedRowKey === `reason-t:${item.id}` ? Light.PRESS_BG : Color.Transparent)
+                .animation({ duration: 140, curve: Curve.EaseOut })
+                .onTouch((event: TouchEvent) => {
+                  if (event.type === TouchType.Down) {
+                    this.pressedRowKey = `reason-t:${item.id}`;
+                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                    this.pressedRowKey = '';
+                  }
+                })
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => {
                   this.toggleReasoning(item.id);
@@ -4641,7 +4670,16 @@ export struct MobileShell {
             .width('100%')
             .alignItems(VerticalAlign.Center)
             .accessibilityText(this.isReasoningExpanded(entry.id) ? '思考过程，点击收起' : '思考过程，点击展开')
-            .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+            .borderRadius(10)
+            .backgroundColor(this.pressedRowKey === `reason-a:${entry.id}` ? Light.PRESS_BG : Color.Transparent)
+            .animation({ duration: 140, curve: Curve.EaseOut })
+            .onTouch((event: TouchEvent) => {
+              if (event.type === TouchType.Down) {
+                this.pressedRowKey = `reason-a:${entry.id}`;
+              } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                this.pressedRowKey = '';
+              }
+            })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.toggleReasoning(entry.id);
@@ -5514,7 +5552,16 @@ this.ComposerChip('camera', '拍照', false)
                 .width('100%')
                 .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                 .alignItems(VerticalAlign.Center)
-                .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+                .borderRadius(20)
+                .backgroundColor(this.pressedRowKey === `task-run:${item.id}` ? Light.PRESS_BG : Color.Transparent)
+                .animation({ duration: 140, curve: Curve.EaseOut })
+                .onTouch((event: TouchEvent) => {
+                  if (event.type === TouchType.Down) {
+                    this.pressedRowKey = `task-run:${item.id}`;
+                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                    this.pressedRowKey = '';
+                  }
+                })
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => { this.openSession(item, true); })
                 if (index < this.mainRunningSessions().length - 1) {
@@ -5585,7 +5632,16 @@ this.ComposerChip('camera', '拍照', false)
                   .width('100%')
                   .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                   .alignItems(VerticalAlign.Center)
-                  .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+                  .borderRadius(20)
+                  .backgroundColor(this.pressedRowKey === `task-sub:${item.id}` ? Light.PRESS_BG : Color.Transparent)
+                  .animation({ duration: 140, curve: Curve.EaseOut })
+                  .onTouch((event: TouchEvent) => {
+                    if (event.type === TouchType.Down) {
+                      this.pressedRowKey = `task-sub:${item.id}`;
+                    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                      this.pressedRowKey = '';
+                    }
+                  })
                   .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                   .onClick(() => { this.openSubagentParent(item); })
                   if (index < this.runningSubagentSessions().length - 1 && this.subagentTrajectoryItems().length === 0) {
@@ -5812,7 +5868,8 @@ this.ComposerChip('camera', '拍照', false)
     .layoutWeight(1)
     .padding(12)
     .borderRadius(20)
-    .backgroundColor(style === UiStyle.HARMONY ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+    .backgroundColor(this.pressedRowKey === `style:${style}` ? Light.PRESS_BG
+      : (style === UiStyle.HARMONY ? Light.ACCENT_SOFT : Light.SURFACE_ALT))
     .border({ width: style === UiStyle.HARMONY ? 1.2 : 0.5,
       color: style === UiStyle.HARMONY ? Light.ACCENT : Light.BORDER })
     .shadow({
@@ -5821,7 +5878,7 @@ this.ComposerChip('camera', '拍照', false)
       offsetX: 0,
       offsetY: 4
     })
-    .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+    .animation({ duration: 140, curve: Curve.EaseOut })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       if (style !== UiStyle.HARMONY) {
@@ -6019,7 +6076,16 @@ this.ComposerChip('camera', '拍照', false)
     .constraintSize({ minHeight: 62 })
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
-    .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+    .borderRadius(22)
+    .backgroundColor(this.pressedRowKey === `me:${action}` ? Light.PRESS_BG : Color.Transparent)
+    .animation({ duration: 140, curve: Curve.EaseOut })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.pressedRowKey = `me:${action}`;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedRowKey = '';
+      }
+    })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => { this.onMeFeature(action); })
   }
@@ -6942,7 +7008,16 @@ this.ComposerChip('camera', '拍照', false)
               .constraintSize({ minHeight: 44 })
               .padding({ left: 16 + row.depth * 16, right: 16 })
               .alignItems(VerticalAlign.Center)
-              .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+              .borderRadius(12)
+              .backgroundColor(this.pressedRowKey === `file:${row.node.path}` ? Light.PRESS_BG : Color.Transparent)
+              .animation({ duration: 140, curve: Curve.EaseOut })
+              .onTouch((event: TouchEvent) => {
+                if (event.type === TouchType.Down) {
+                  this.pressedRowKey = `file:${row.node.path}`;
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.pressedRowKey = '';
+                }
+              })
               .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
               .onClick(() => { this.tapFileNode(row.node); })
             }, (row: FileTreeRow) => `${row.node.path}|${row.node.loaded ? '1' : '0'}`)
@@ -7058,10 +7133,10 @@ this.ComposerChip('camera', '拍照', false)
         .width('100%')
         .padding({ left: 14, right: 12, top: 12, bottom: 12 })
         .borderRadius(20)
-        .backgroundColor(Light.SURFACE)
+        .backgroundColor(this.pressedRowKey === 'add-model' ? Light.PRESS_BG : Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
-        .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+        .animation({ duration: 140, curve: Curve.EaseOut })
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
         .onClick(() => { this.openAddModelSheet(); })
 
@@ -9336,7 +9411,7 @@ this.ComposerChip('camera', '拍照', false)
                 }
               }
               .width('100%')
-              .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+
               .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
               .onClick(() => { this.openSession(item); })
             }, (item: SessionListItem) => item.id)
@@ -9442,9 +9517,10 @@ this.ComposerChip('camera', '拍照', false)
           .width('100%')
           .padding(11)
           .borderRadius(14)
-          .backgroundColor(this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
+          .backgroundColor(this.pressedRowKey === 'ws-default' ? Light.PRESS_BG
+          : (this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT))
           .alignItems(VerticalAlign.Center)
-          .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+          .animation({ duration: 140, curve: Curve.EaseOut })
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
           .onClick(() => { this.selectDefaultWorkspace(); })
 
