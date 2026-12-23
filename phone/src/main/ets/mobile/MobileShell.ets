@@ -163,6 +163,7 @@ class Light {
   static get ACCENT_DARK(): string { return NATIVE_DARK ? '#4F7FE0' : '#1E46BE'; }
   static get BUBBLE(): string { return NATIVE_DARK ? '#2F5BD8' : '#2A5CE6'; }
   static get ACCENT_SOFT(): string { return NATIVE_DARK ? '#182130' : '#EDF2FA'; }
+  static get ON_ACCENT(): string { return NATIVE_DARK ? '#0B1220' : '#FFFFFF'; }
   static get ACCENT_SOFT_2(): string { return NATIVE_DARK ? '#12161E' : '#F6F8FC'; }
   static get TEXT(): string { return NATIVE_DARK ? '#F4F5F7' : '#12151B'; }
   static get TEXT_SECONDARY(): string { return NATIVE_DARK ? '#A0A6B2' : '#667085'; }
@@ -3796,7 +3797,7 @@ export struct MobileShell {
             Button({ type: ButtonType.Circle }) {
               SymbolGlyph($r('sys.symbol.arrow_up'))
                 .fontSize(19)
-                .fontColor(['#FFFFFF'])
+                .fontColor([Light.ON_ACCENT])
             }
             .width(46)
             .height(46)
@@ -3951,7 +3952,7 @@ export struct MobileShell {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.plus'))
           .fontSize(22)
-          .fontColor(['#FFFFFF'])
+          .fontColor([Light.ON_ACCENT])
       }
       .width(44)
       .height(44)
@@ -4138,7 +4139,7 @@ export struct MobileShell {
             .height(38)
             .layoutWeight(1)
             .backgroundColor(Light.ACCENT)
-            .fontColor('#FFFFFF')
+            .fontColor(Light.ON_ACCENT)
             .onClick(() => {
               this.decidePending(item, true);
             })
@@ -4699,7 +4700,7 @@ export struct MobileShell {
           .fontColor('#FFFFFF')
           .padding({ left: 14, right: 14, top: 11, bottom: 11 })
           .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: 18, bottomRight: 4 })
-          .backgroundColor(Light.ACCENT)
+          .backgroundColor(Light.BUBBLE)
           .constraintSize({ maxWidth: '80%' })
           .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
       }
@@ -5022,7 +5023,7 @@ this.ComposerChip('camera', '拍照', false)
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.arrow_up'))
               .fontSize(19)
-              .fontColor(['#FFFFFF'])
+              .fontColor([Light.ON_ACCENT])
           }
           .width(44)
           .height(44)
@@ -5731,7 +5732,7 @@ this.ComposerChip('camera', '拍照', false)
             Text('当前')
               .fontSize(10)
               .fontWeight(600)
-              .fontColor('#FFFFFF')
+              .fontColor(Light.ON_ACCENT)
               .padding({ left: 6, right: 6, top: 1, bottom: 1 })
               .borderRadius(7)
               .backgroundColor(Light.ACCENT)
@@ -6280,7 +6281,7 @@ this.ComposerChip('camera', '拍照', false)
             .height(44)
             .width('100%')
             .backgroundColor(Light.ACCENT)
-            .fontColor('#FFFFFF')
+            .fontColor(Light.ON_ACCENT)
             .onClick(() => {
               this.applyModelSelection(this.modelPickProvider, this.modelPickModel,
                 this.modelPickName, this.modelPickEffort).catch((_err: Object) => {});
@@ -6482,7 +6483,7 @@ this.ComposerChip('camera', '拍照', false)
                 .height(38)
                 .layoutWeight(1)
                 .backgroundColor(Light.DANGER)
-                .fontColor('#FFFFFF')
+                .fontColor(Light.ON_ACCENT)
                 .enabled(this.permissionAck && !this.permissionBusy)
                 .onClick(() => {
                   this.applyPermission(this.permissionPending).catch((_err: Object) => {});
@@ -7129,7 +7130,7 @@ this.ComposerChip('camera', '拍照', false)
                     .fontSize(12)
                     .height(40)
                     .backgroundColor(Light.ACCENT)
-                    .fontColor('#FFFFFF')
+                    .fontColor(Light.ON_ACCENT)
                     .enabled(!this.credentialBusy && this.credentialDraft.length > 0)
                     .onClick(() => { this.saveCredential().catch((_err: Object) => {}); })
                   Button('取消')
@@ -7482,7 +7483,7 @@ this.ComposerChip('camera', '拍照', false)
                       .height(36)
                       .layoutWeight(1)
                       .backgroundColor(Light.ACCENT)
-                      .fontColor('#FFFFFF')
+                      .fontColor(Light.ON_ACCENT)
                       .enabled(this.presetCopyId.trim().length > 0 && this.presetCopyName.trim().length > 0)
                       .onClick(() => { this.confirmCopyPreset().catch((_err: Object) => {}); })
                   }
@@ -7679,7 +7680,7 @@ this.ComposerChip('camera', '拍照', false)
             .fontSize(12)
             .height(38)
             .backgroundColor(Light.ACCENT)
-            .fontColor('#FFFFFF')
+            .fontColor(Light.ON_ACCENT)
             .enabled(!this.settingBusy)
             .onClick(() => { this.saveSettingEdit(item).catch((_err: Object) => {}); })
           Button('取消')
@@ -8291,7 +8292,7 @@ this.ComposerChip('camera', '拍照', false)
           .height(44)
           .width('100%')
           .backgroundColor(Light.ACCENT)
-          .fontColor('#FFFFFF')
+          .fontColor(Light.ON_ACCENT)
           .enabled(!this.creatingSession)
           .onClick(() => {
             this.confirmNewSession().catch((_err: Object) => {});
@@ -8343,7 +8344,7 @@ this.ComposerChip('camera', '拍照', false)
             .height(42)
             .width('100%')
             .backgroundColor(Light.ACCENT)
-            .fontColor('#FFFFFF')
+            .fontColor(Light.ON_ACCENT)
             .enabled(!this.scanning && !this.pairingBusy)
             .onClick(() => {
               this.scanPairing().catch((_err: Object) => {});
@@ -8502,7 +8503,7 @@ this.ComposerChip('camera', '拍照', false)
               .height(42)
               .width('100%')
               .backgroundColor(Light.ACCENT)
-              .fontColor('#FFFFFF')
+              .fontColor(Light.ON_ACCENT)
               .enabled(!this.pairingBusy)
               .onClick(() => { this.generateHostPairing().catch((_err: Object) => {}); })
           }
@@ -8630,7 +8631,7 @@ this.ComposerChip('camera', '拍照', false)
             .height(42)
             .width('100%')
             .backgroundColor(Light.ACCENT)
-            .fontColor('#FFFFFF')
+            .fontColor(Light.ON_ACCENT)
             .enabled(!this.deviceBusy && !this.deviceAuthorized)
             .onClick(() => { this.authorizeDevice().catch((_err: Object) => {}); })
           Row({ space: 10 }) {
@@ -8743,7 +8744,7 @@ this.ComposerChip('camera', '拍照', false)
             .height(42)
             .width('100%')
             .backgroundColor(Light.ACCENT)
-            .fontColor('#FFFFFF')
+            .fontColor(Light.ON_ACCENT)
             .onClick(() => { this.openNativeCloudSync(); })
         }
         .width('100%')
@@ -9084,7 +9085,7 @@ this.ComposerChip('camera', '拍照', false)
             .height(42)
             .layoutWeight(1)
             .backgroundColor(Light.ACCENT)
-            .fontColor('#FFFFFF')
+            .fontColor(Light.ON_ACCENT)
             .enabled(!this.addModelBusy)
             .onClick(() => { this.submitAddModel().catch((_err: Object) => {}); })
         }
@@ -9191,7 +9192,7 @@ this.ComposerChip('camera', '拍照', false)
           .height(42)
           .width('100%')
           .backgroundColor(Light.ACCENT)
-          .fontColor('#FFFFFF')
+          .fontColor(Light.ON_ACCENT)
           .enabled(!this.workspacePicking)
           .onClick(() => {
             this.pickNewWorkspace().catch((_err: Object) => {});
