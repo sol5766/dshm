@@ -5569,7 +5569,7 @@ struct WebApp {
     const wide: boolean = this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP;
     const opts: SheetOptions = {
       preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
-      height: wide ? 420 : 400,
+      height: wide ? 360 : 320,
       showClose: false, dragBar: false,
       systemMaterial: this.aboutSheetMaterial(),
       onDisappear: (): void => { this.styleSheetOpen = false; }
@@ -5580,131 +5580,47 @@ struct WebApp {
     return opts;
   }
 
-  /** 鸿蒙原生标志物：简洁圆角蓝底 + 极细白色星环与圆点。 */
-  @Builder
-  StyleMarkHarmony() {
-    Stack({ alignContent: Alignment.Center }) {
-      Circle({ width: 28, height: 28 })
-        .fill(Color.Transparent)
-        .stroke('#F2FFFFFF')
-        .strokeWidth(3)
-      Circle({ width: 8, height: 8 })
-        .fill('#F2FFFFFF')
-    }
-    .width(64)
-    .height(64)
-    .borderRadius(18)
-    .linearGradient({
-      angle: 160,
-      colors: [['#3A82FF', 0], ['#0A59F7', 1]]
-    })
-  }
-
-  /** 官方 DSH 标志物：简洁深灰圆角底 + 极细终端提示符。 */
-  @Builder
-  StyleMarkDsh() {
-    Stack() {
-      Row()
-        .width(14)
-        .height(3.4)
-        .borderRadius(2)
-        .backgroundColor('#F4F7FF')
-        .rotate({ angle: 42 })
-        .position({ x: 18, y: 26 })
-      Row()
-        .width(14)
-        .height(3.4)
-        .borderRadius(2)
-        .backgroundColor('#F4F7FF')
-        .rotate({ angle: -42 })
-        .position({ x: 18, y: 36 })
-      Row()
-        .width(11)
-        .height(3.4)
-        .borderRadius(2)
-        .backgroundColor('#5AA2FF')
-        .position({ x: 37, y: 41 })
-    }
-    .width(64)
-    .height(64)
-    .borderRadius(18)
-    .border({ width: 1, color: '#18FFFFFF' })
-    .linearGradient({
-      angle: 160,
-      colors: [['#323947', 0], ['#1C212B', 1]]
-    })
-  }
-
+  /** 界面风格选项：纯文字极简卡片，无图标；当前项仅保留强调色边框和「当前」标签。 */
   @Builder
   StyleOptionCard(style: string, title: string, desc: string) {
-    Row({ space: Sp.M }) {
-      Stack({ alignContent: Alignment.Center }) {
-        if (style === 'harmony') {
-          this.StyleMarkHarmony()
-        } else {
-          this.StyleMarkDsh()
-        }
-      }
-      .width(64)
-      .height(64)
-      .scale({
-        x: this.uiStyle === style ? 1.04 : 1,
-        y: this.uiStyle === style ? 1.04 : 1
-      })
-      .animation({ duration: 280, curve: Curve.EaseOut })
-
-      Column({ space: 4 }) {
-        Row({ space: 6 }) {
-          Text(title)
-            .fontSize(Fs.BODY)
+    Column({ space: 5 }) {
+      Row({ space: Sp.S }) {
+        Text(title)
+          .fontSize(Fs.BODY)
+          .fontWeight(600)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (this.uiStyle === style) {
+          Text('当前')
+            .fontSize(Fs.CAPTION)
             .fontWeight(600)
-            .fontColor($r('sys.color.font_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          if (this.uiStyle === style) {
-            Text('当前')
-              .fontSize(Fs.CAPTION)
-              .fontWeight(600)
-              .fontColor($r('sys.color.brand'))
-              .padding({ left: Sp.S, right: Sp.S, top: 2, bottom: 2 })
-              .borderRadius(Radius.S)
-              .backgroundColor($r('sys.color.background_primary'))
-          }
+            .fontColor($r('sys.color.brand'))
+            .padding({ left: Sp.S, right: Sp.S, top: 2, bottom: 2 })
+            .borderRadius(Radius.S)
+            .backgroundColor($r('sys.color.background_primary'))
         }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      Text(desc)
+        .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * 1.45)
+        .fontColor($r('sys.color.font_secondary'))
         .width('100%')
-        .alignItems(VerticalAlign.Center)
-        Text(desc)
-          .fontSize(Fs.CAPTION)
-          .lineHeight(Fs.CAPTION * 1.45)
-          .fontColor($r('sys.color.font_secondary'))
-          .width('100%')
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      if (this.uiStyle === style) {
-        SymbolGlyph($r('sys.symbol.checkmark_circle'))
-          .fontSize(20)
-          .fontColor([$r('sys.color.brand')])
-      } else {
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([$r('sys.color.font_tertiary')])
-      }
     }
     .width('100%')
-    .padding(Sp.M)
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: Sp.M })
     .borderRadius(Radius.L)
     .backgroundColor($r('sys.color.background_secondary'))
     .border({
       width: this.uiStyle === style ? 1.5 : 1,
       color: this.uiStyle === style ? $r('sys.color.brand') : $r('sys.color.comp_divider')
     })
-    .alignItems(VerticalAlign.Center)
     .onClick(() => { this.applyUiStyle(style); })
   }
-
   @Builder
   UiStyleSheet() {
     WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {

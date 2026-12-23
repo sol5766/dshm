@@ -8108,125 +8108,61 @@ this.ComposerChip('camera', '拍照', false)
 
   // ───────────────────────── 我的 ─────────────────────────
 
-  /** 鸿蒙原生标志物：简洁圆角蓝底 + 极细白色星环与圆点。 */
-  @Builder
-  StyleMarkHarmony() {
-    Stack({ alignContent: Alignment.Center }) {
-      Circle({ width: 28, height: 28 })
-        .fill(Color.Transparent)
-        .stroke('#F2FFFFFF')
-        .strokeWidth(3)
-      Circle({ width: 8, height: 8 })
-        .fill('#F2FFFFFF')
-    }
-    .width(64)
-    .height(64)
-    .borderRadius(18)
-    .linearGradient({
-      angle: 160,
-      colors: [['#3A82FF', 0], ['#0A59F7', 1]]
-    })
-  }
-
-  /** 官方 DSH 标志物：简洁深灰圆角底 + 极细终端提示符。 */
-  @Builder
-  StyleMarkDsh() {
-    Stack() {
-      Row()
-        .width(14)
-        .height(3.4)
-        .borderRadius(2)
-        .backgroundColor('#F4F7FF')
-        .rotate({ angle: 42 })
-        .position({ x: 18, y: 26 })
-      Row()
-        .width(14)
-        .height(3.4)
-        .borderRadius(2)
-        .backgroundColor('#F4F7FF')
-        .rotate({ angle: -42 })
-        .position({ x: 18, y: 36 })
-      Row()
-        .width(11)
-        .height(3.4)
-        .borderRadius(2)
-        .backgroundColor('#5AA2FF')
-        .position({ x: 37, y: 41 })
-    }
-    .width(64)
-    .height(64)
-    .borderRadius(18)
-    .border({ width: 1, color: '#18FFFFFF' })
-    .linearGradient({
-      angle: 160,
-      colors: [['#323947', 0], ['#1C212B', 1]]
-    })
-  }
-
+  /** 界面风格卡片：纯文字信息，无图形装饰；当前项用强调色边框与文字标签区分。 */
   @Builder
   StyleCard(style: string, title: string, desc: string) {
     PressSurface({
-      radius: 20,
+      radius: 18,
       baseColor: style === UiStyle.HARMONY ? Light.ACCENT_SOFT : Light.SURFACE_ALT,
       weight: 1,
       onTap: () => {
         if (style !== UiStyle.HARMONY) {
-        this.switchStyle(style).catch((_err: Object) => {});
+          this.switchStyle(style).catch((_err: Object) => {});
         }
       }
     }) {
-    Column({ space: 10 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        if (style === UiStyle.HARMONY) {
-          this.StyleMarkHarmony()
-        } else {
-          this.StyleMarkDsh()
+      Column({ space: 5 }) {
+        Row({ space: 6 }) {
+          Text(title)
+            .fontSize(14)
+            .fontWeight(600)
+            .letterSpacing(0.2)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (style === UiStyle.HARMONY) {
+            Text('当前')
+              .fontSize(11)
+              .fontWeight(600)
+              .fontColor(Light.ACCENT)
+          }
         }
-      }
-      .width('100%')
-      .height(64)
-      .accessibilityText(style === UiStyle.HARMONY ? '鸿蒙原生标志' : '官方 DSH 标志')
-
-      Row({ space: 6 }) {
-        Text(title)
-          .fontSize(14)
-          .fontWeight(600)
-          .letterSpacing(0.2)
-          .fontColor(Light.TEXT)
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (style === UiStyle.HARMONY) {
-          SymbolGlyph($r('sys.symbol.checkmark_circle'))
-            .fontSize(16)
-            .fontColor([Light.ACCENT])
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Text(desc)
-        .fontSize(11)
-        .lineHeight(16)
-        .fontColor(Light.TEXT_SECONDARY)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-    }
-    .layoutWeight(1)
-    .padding(12)
-    .borderRadius(20)
-    .border({ width: style === UiStyle.HARMONY ? 1.2 : 0.5,
-      color: style === UiStyle.HARMONY ? Light.ACCENT : Light.BORDER })
-    .shadow({
-      radius: style === UiStyle.HARMONY ? 14 : 8,
-      color: style === UiStyle.HARMONY ? Light.SHADOW_SOFT : '#00000000',
-      offsetX: 0,
-      offsetY: 4
-    })
+        .alignItems(VerticalAlign.Center)
+        Text(desc)
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 15, bottom: 15 })
+      .borderRadius(18)
+      .border({
+        width: style === UiStyle.HARMONY ? 1.2 : 0.5,
+        color: style === UiStyle.HARMONY ? Light.ACCENT : Light.BORDER
+      })
+      .shadow({
+        radius: style === UiStyle.HARMONY ? 12 : 0,
+        color: style === UiStyle.HARMONY ? Light.SHADOW_SOFT : '#00000000',
+        offsetX: 0,
+        offsetY: 4
+      })
     }
   }
-
   @Builder
   HostRow(id: string, name: string, provider: string, status: string) {
     Row({ space: 10 }) {
@@ -12313,7 +12249,7 @@ this.ComposerChip('camera', '拍照', false)
         this.SectionTitle('界面风格', '')
         Column({ space: 12 }) {
           Row({ space: 12 }) {
-            this.StyleCard(UiStyle.HARMONY, '鸿蒙原生', '更轻快，适合手机日常使用')
+            this.StyleCard(UiStyle.HARMONY, '鸿蒙原生', '更轻快，适合日常使用')
             this.StyleCard(UiStyle.DSH, '官方 DSH', '保留完整官方 Web 界面')
           }
           .width('100%')
