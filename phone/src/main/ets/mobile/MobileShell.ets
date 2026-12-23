@@ -2760,7 +2760,7 @@ export struct MobileShell {
     if (!this.sheetMaterialBuilt || this.sheetMaterialDark !== this.nativeDark) {
       this.sheetMaterialBuilt = true;
       this.sheetMaterialDark = this.nativeDark;
-      this.sheetMaterial = adaptiveMaterial(false, this.nativeDark ? '#80000000' : '#80FFFFFF');
+      this.sheetMaterial = adaptiveMaterial(false, this.nativeDark ? '#4D000000' : '#4DFFFFFF');
     }
     return this.sheetMaterial;
   }
@@ -6745,6 +6745,31 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   AccountSheetContent() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 柔和环境光晕：垫在玻璃卡片下方，让账号管理浮窗也有沉浸光感层次
+      Column()
+        .width(220)
+        .height(220)
+        .borderRadius(110)
+        .radialGradient({
+          center: ['50%', '50%'],
+          radius: 110,
+          colors: [[Light.HERO_AURA_1, 0], ['#00000000', 1]]
+        })
+        .position({ x: 150, y: -110 })
+        .hitTestBehavior(HitTestMode.None)
+      Column()
+        .width(190)
+        .height(190)
+        .borderRadius(95)
+        .radialGradient({
+          center: ['50%', '50%'],
+          radius: 95,
+          colors: [[Light.HERO_AURA_3, 0], ['#00000000', 1]]
+        })
+        .position({ x: -90, y: 240 })
+        .hitTestBehavior(HitTestMode.None)
+
     Scroll() {
       Column({ space: 12 }) {
         if (this.account.signedIn) {
@@ -6804,6 +6829,8 @@ this.ComposerChip('camera', '拍照', false)
           })
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          .systemMaterial(tintedMaterial('thin', false,
+            this.nativeDark ? '#4D000000' : '#4DFFFFFF', false))
 
           Column({ space: 12 }) {
             Row({ space: 8 }) {
@@ -6873,7 +6900,12 @@ this.ComposerChip('camera', '拍照', false)
           .width('100%')
           .padding(16)
           .borderRadius(22)
-          .backgroundColor(Light.SURFACE)
+          .linearGradient({
+            angle: 135,
+            colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
+          })
+          .systemMaterial(tintedMaterial('thin', false,
+            this.nativeDark ? '#4D000000' : '#4DFFFFFF', false))
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
@@ -6975,9 +7007,14 @@ this.ComposerChip('camera', '拍照', false)
           .width('100%')
           .padding(20)
           .borderRadius(22)
-          .backgroundColor(Light.SURFACE)
+          .linearGradient({
+            angle: 135,
+            colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
+          })
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          .systemMaterial(tintedMaterial('thin', false,
+            this.nativeDark ? '#4D000000' : '#4DFFFFFF', false))
         }
 
         if (this.accountNote.length > 0) {
@@ -6989,16 +7026,21 @@ this.ComposerChip('camera', '拍照', false)
             .padding(10)
             .borderRadius(12)
             .backgroundColor(Light.ACCENT_SOFT_2)
+            .systemMaterial(tintedMaterial('thin', false,
+              this.nativeDark ? '#4D000000' : '#4DFFFFFF', false))
         }
       }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 20 })
     }
     .width('100%')
-    .layoutWeight(1)
+    .height('100%')
     .align(Alignment.TopStart)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .layoutWeight(1)
   }
 
   @Builder
@@ -10674,6 +10716,8 @@ this.ComposerChip('camera', '拍照', false)
           .width(34)
           .constraintSize({ minHeight: 44 })
           .backgroundColor(Light.TILE_BG)
+          .systemMaterial(tintedMaterial('thin', true,
+            this.nativeDark ? '#66000000' : '#80FFFFFF', false))
           .border({ width: 0.5, color: Light.TILE_BORDER })
           .accessibilityText('返回')
           .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
@@ -10709,6 +10753,8 @@ this.ComposerChip('camera', '拍照', false)
         .width(34)
         .constraintSize({ minHeight: 44 })
         .backgroundColor(Light.TILE_BG)
+        .systemMaterial(tintedMaterial('thin', true,
+          this.nativeDark ? '#66000000' : '#80FFFFFF', false))
         .border({ width: 0.5, color: Light.TILE_BORDER })
         .accessibilityText('关闭')
         .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
