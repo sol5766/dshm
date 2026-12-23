@@ -352,7 +352,7 @@ export struct MobileShell {
   private accountSignInFlow: boolean = false;
   private accountAutoOpenUrl: string = '';
   private accountPollTimer: number = -1;
-  /** 内嵌 DeepSeek 登录页：系统浏览器无法访问应用内 127.0.0.1 回调端口，改由应用内 WebView 完成授权。 */
+  /** 内嵌 DeepSeek 登录页：回调地址同为 127.0.0.1，但系统浏览器切后台后 Host 可能被挂起/回收；放在应用内 ArkWeb 中可保持前台直接命中回调。 */
   @State private accountWebUrl: string = '';
   @State private accountWebLoading: boolean = false;
   private accountWebController: webview.WebviewController = new webview.WebviewController();
@@ -7081,8 +7081,9 @@ this.ComposerChip('camera', '拍照', false)
 
   /**
    * 内嵌 DeepSeek 授权页。
-   * 系统浏览器与应用分属不同回环网络，浏览器无法访问 Host 在应用内的
-   * 127.0.0.1:${port}/oauth/callback；放进应用内 ArkWeb 后，回调请求能直接到达 Host。
+   * 回环地址本身是同一个 Host origin，WebUI 走系统浏览器时也同样回到 127.0.0.1；
+   * 但系统浏览器进入前台后，DSHM 退后台可能被挂起/回收，导致回调访问 127.0.0.1 超时无响应。
+   * 放进应用内 ArkWeb 后，授权页与 Host 都在同一前台应用内，回调请求可直接到达 Host。
    */
   @Builder
   AccountWebLoginContent() {
