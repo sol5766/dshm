@@ -105,6 +105,7 @@ import {
   themeModeOf,
   ThemeMode,
   pickDocument,
+  pickImage,
   pickFolder,
   takePhoto,
   ReadAloud,
@@ -467,6 +468,16 @@ export struct MobileShell {
   private modelDefaultGen: number = 0;
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
+  /** 首页输入卡暂存的本地附件（发送时才创建会话并上传）。 */
+  @State private homeStagedFiles: PickedFile[] = [];
+  @State private homeAttachBusy: boolean = false;
+  /** 首页下一条新会话的会话指令：计划模式与长期目标。 */
+  @State private homePlanNext: boolean = false;
+  @State private homeGoalNext: string = '';
+  @State private homeGoalDraft: string = '';
+  /** 添加菜单逐项入场进度（0..6）。 */
+  @State private composerRevealStep: number = 0;
+  private composerRevealTimer: number = -1;
   @State private modelTarget: string = 'session';
   /** 设置子页标识（设置项已整合到“我的”页，不再有抽屉里的设置中心首页）。 */
   @State private settingsTab: string = '';
@@ -2817,7 +2828,8 @@ export struct MobileShell {
 
   private async quickSend(): Promise<void> {
     const text: string = this.draft.trim();
-    if (text.length === 0 || this.sending) {
+    const hasFiles: boolean = this.homeStagedFiles.length > 0;
+    if ((text.length === 0 && !hasFiles) || this.sending) {
       return;
     }
     this.sending = true;
@@ -2837,10 +2849,55 @@ export struct MobileShell {
     if (this.currentModelProvider.length > 0 && this.currentModelId.length > 0) {
       await this.hub.selectSessionModel(this.currentModelProvider, this.currentModelId, this.currentModelEffort);
     }
-    const ok: boolean = await this.hub.sendPrompt(text);
+    if (this.homeGoalNext.trim().length > 0) {
+      const goalText: string = this.homeGoalNext.trim();
+      const goalNote: ActionNotice = await this.hub.createGoal(goalText);
+      let goalErr: string = this.actionError(goalNote, ['goal.created']);
+      if (goalErr.length > 0) {
+        const cmdNote: ActionNotice = await this.hub.executeCommand(`/goal ${goalText}`);
+        goalErr = this.actionError(cmdNote, ['command.executed']);
+        if (goalErr.length === 0) {
+          this.hub.refreshGoal().catch((_err: Object) => {});
+        }
+      }
+      if (goalErr.length > 0) {
+        this.sending = false;
+        this.notice = `设置目标失败：${goalErr}`;
+        return;
+      }
+      this.homeGoalNext = '';
+    }
+    if (this.homePlanNext) {
+      const planNote: ActionNotice = await this.hub.executeCommand('/plan');
+      const planErr: string = this.actionError(planNote, ['command.executed']);
+      if (planErr.length > 0) {
+        this.sending = false;
+        this.notice = `开启计划模式失败：${planErr}`;
+        return;
+      }
+      this.homePlanNext = false;
+    }
+    const remaining: PickedFile[] = this.homeStagedFiles.slice();
+    for (let i = 0; i < remaining.length; i++) {
+      const file: PickedFile = remaining[i];
+      const outcome: AttachOutcome = await this.hub.attachLocalFile(file.name, file.base64,
+        file.bytes, file.mediaType);
+      if (!outcome.ok) {
+        this.homeStagedFiles = remaining.slice(i);
+        this.sending = false;
+        this.notice = `附件「${file.name}」添加失败：${outcome.reason}`;
+        return;
+      }
+      this.homeStagedFiles = remaining.slice(i + 1);
+    }
+    const promptText: string = text.length > 0 ? text : '请查看附件';
+    const ok: boolean = await this.hub.sendPrompt(promptText);
     this.sending = false;
     if (ok) {
       this.draft = '';
+      this.homeStagedFiles = [];
+      this.homeGoalNext = '';
+      this.homePlanNext = false;
       this.tab = TAB_SESSIONS;
       this.detailOpen = true;
     } else {
@@ -2928,6 +2985,11 @@ export struct MobileShell {
       clearInterval(this.floatingPollTimer);
       this.floatingPollTimer = -1;
     }
+    if (this.composerRevealTimer >= 0) {
+      clearInterval(this.composerRevealTimer);
+      this.composerRevealTimer = -1;
+    }
+    this.composerRevealStep = 0;
     this.sheet = '';
     this.settingsTab = '';
     this.clearModelPickSubpage();
@@ -3060,6 +3122,12 @@ export struct MobileShell {
     if (this.sheet === 'commands') {
       return '斜杠命令';
     }
+    if (this.sheet === 'composer') {
+      return '添加';
+    }
+    if (this.sheet === 'goal') {
+      return '设置目标';
+    }
     if (this.sheet === 'files') {
       return '工作区文件';
     }
@@ -3110,6 +3178,12 @@ export struct MobileShell {
     }
     if (this.sheet === 'commands') {
       return '点选后填入输入框，补充参数后发送执行';
+    }
+    if (this.sheet === 'composer') {
+      return '为下一条任务添加内容或会话指令';
+    }
+    if (this.sheet === 'goal') {
+      return '设定新会话要持续推进的长期目标';
     }
     if (this.sheet === 'files') {
       return '浏览当前会话工作区并预览文本文件';
@@ -3193,7 +3267,7 @@ export struct MobileShell {
 
   /** 浮层头部是否需要返回按钮（添加模型返回模型设置）。 */
   private sheetCanGoBack(): boolean {
-    return this.sheet === 'addmodel' || this.accountWebVisible();
+    return this.sheet === 'addmodel' || this.sheet === 'goal' || this.accountWebVisible();
   }
 
   private sheetGoBack(): void {
@@ -3203,6 +3277,11 @@ export struct MobileShell {
     }
     if (this.sheet === 'addmodel') {
       this.sheet = 'modelsettings';
+      return;
+    }
+    if (this.sheet === 'goal') {
+      this.sheet = 'composer';
+      this.startComposerReveal();
     }
   }
 
@@ -4303,6 +4382,135 @@ export struct MobileShell {
     }
   }
 
+  private openComposerSheet(): void {
+    this.notice = '';
+    this.showSheet('composer');
+    this.startComposerReveal();
+  }
+
+  private startComposerReveal(): void {
+    if (this.composerRevealTimer >= 0) {
+      clearInterval(this.composerRevealTimer);
+      this.composerRevealTimer = -1;
+    }
+    this.composerRevealStep = 0;
+    this.composerRevealTimer = setInterval((): void => {
+      if (this.composerRevealStep >= 6) {
+        clearInterval(this.composerRevealTimer);
+        this.composerRevealTimer = -1;
+        return;
+      }
+      this.composerRevealStep = this.composerRevealStep + 1;
+    }, 46);
+  }
+
+  private composerRevealOpacity(index: number): number {
+    return this.composerRevealStep > index ? 1 : 0;
+  }
+
+  private composerRevealOffset(index: number): number {
+    return this.composerRevealStep > index ? 0 : 18;
+  }
+
+  private homeCanSend(): boolean {
+    return (this.draft.trim().length > 0 || this.homeStagedFiles.length > 0)
+      && !this.sending && this.snap.phase === HubPhase.LIVE;
+  }
+
+  private homeStagedMeta(file: PickedFile): string {
+    const kind: string = file.mediaType.indexOf('image/') === 0 ? '图片' : '文件';
+    if (file.bytes < 1024) {
+      return `${kind} · ${file.bytes} B`;
+    }
+    if (file.bytes < 1024 * 1024) {
+      return `${kind} · ${Math.round(file.bytes / 1024)} KB`;
+    }
+    return `${kind} · ${(file.bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  private isImageStaged(file: PickedFile): boolean {
+    return file.mediaType.indexOf('image/') === 0;
+  }
+
+  private addHomeStaged(picked: PickedFile): void {
+    const next: PickedFile[] = this.homeStagedFiles.slice();
+    next.push(picked);
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.86) }, (): void => {
+      this.homeStagedFiles = next;
+    });
+    this.notice = `已添加「${picked.name}」`;
+  }
+
+  private removeHomeStaged(index: number): void {
+    if (index < 0 || index >= this.homeStagedFiles.length) {
+      return;
+    }
+    const next: PickedFile[] = this.homeStagedFiles.slice();
+    next.splice(index, 1);
+    this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut }, (): void => {
+      this.homeStagedFiles = next;
+    });
+  }
+
+  private async pickHomeStaged(kind: string): Promise<void> {
+    if (this.homeAttachBusy) {
+      return;
+    }
+    this.closeSheet();
+    this.homeAttachBusy = true;
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      let picked: PickedFile;
+      if (kind === 'file') {
+        picked = await pickDocument(ctx);
+      } else if (kind === 'image') {
+        picked = await pickImage(ctx);
+      } else {
+        picked = await takePhoto(ctx);
+      }
+      if (picked.outcome === PickOutcome.CANCELLED) {
+        return;
+      }
+      if (picked.outcome === PickOutcome.TOO_LARGE || picked.outcome === PickOutcome.FAILED) {
+        this.notice = picked.reason.length > 0 ? picked.reason : '选择失败';
+        return;
+      }
+      this.addHomeStaged(picked);
+    } catch (e) {
+      this.notice = '添加内容失败';
+    } finally {
+      this.homeAttachBusy = false;
+    }
+  }
+
+  private toggleHomePlanNext(): void {
+    const next: boolean = !this.homePlanNext;
+    this.homePlanNext = next;
+    this.closeSheet();
+    this.notice = next ? '已开启计划模式：新会话会先规划再执行' : '已关闭计划模式';
+  }
+
+  private openHomeGoalEditor(): void {
+    this.homeGoalDraft = this.homeGoalNext;
+    this.sheet = 'goal';
+  }
+
+  private submitHomeGoal(): void {
+    const text: string = this.homeGoalDraft.trim();
+    if (text.length === 0) {
+      return;
+    }
+    this.homeGoalNext = text;
+    this.homeGoalDraft = '';
+    this.closeSheet();
+    this.notice = `已设定目标「${text}」，发送后生效`;
+  }
+
+  private clearHomeGoal(): void {
+    this.homeGoalNext = '';
+    this.homeGoalDraft = '';
+  }
+
   private async togglePlan(): Promise<void> {
     if (this.snap.selectedSessionId.length === 0) {
       this.notice = '请先选择一个会话';
@@ -5242,21 +5450,145 @@ export struct MobileShell {
             .height(88)
             .width('100%')
 
+          if (this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0) {
+            Scroll() {
+              Row({ space: 8 }) {
+                ForEach(this.homeStagedFiles, (file: PickedFile, index: number) => {
+                  Row({ space: 5 }) {
+                    SymbolGlyph($r(this.isImageStaged(file) ? 'sys.symbol.picture' : 'sys.symbol.doc_text'))
+                      .fontSize(13)
+                      .fontColor([Light.ACCENT])
+                    Text(file.name)
+                      .fontSize(12)
+                      .fontWeight(500)
+                      .fontColor(Light.TEXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .constraintSize({ maxWidth: 140 })
+                    SymbolGlyph($r('sys.symbol.xmark'))
+                      .fontSize(11)
+                      .fontColor([Light.TEXT_TERTIARY])
+                  }
+                  .height(32)
+                  .padding({ left: 9, right: 8 })
+                  .borderRadius(16)
+                  .backgroundColor(Light.ACCENT_SOFT)
+                  .border({ width: 0.5, color: this.nativeDark ? '#334F7FE0' : '#332A5CE6' })
+                  .alignItems(VerticalAlign.Center)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+                  .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+                    .combine(TransitionEffect.scale({ x: 0.86, y: 0.86 }).animation({
+                      duration: 300,
+                      curve: curves.springMotion(0.34, 0.82)
+                    })))
+                  .onClick(() => {
+                    this.removeHomeStaged(index);
+                  })
+                }, (file: PickedFile, index: number) => `staged:${index}:${file.name}:${file.bytes}`)
+                if (this.homePlanNext) {
+                  Row({ space: 5 }) {
+                    SymbolGlyph($r('sys.symbol.list_bullet'))
+                      .fontSize(13)
+                      .fontColor([Light.ACCENT])
+                    Text('计划模式')
+                      .fontSize(12)
+                      .fontWeight(600)
+                      .fontColor(Light.ACCENT)
+                    SymbolGlyph($r('sys.symbol.xmark'))
+                      .fontSize(11)
+                      .fontColor([Light.ACCENT])
+                  }
+                  .height(32)
+                  .padding({ left: 9, right: 8 })
+                  .borderRadius(16)
+                  .backgroundColor(Light.ACCENT_SOFT)
+                  .alignItems(VerticalAlign.Center)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+                  .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+                    .combine(TransitionEffect.scale({ x: 0.86, y: 0.86 }).animation({
+                      duration: 300,
+                      curve: curves.springMotion(0.34, 0.82)
+                    })))
+                  .onClick(() => {
+                    this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+                      this.homePlanNext = false;
+                    });
+                  })
+                }
+                if (this.homeGoalNext.length > 0) {
+                  Row({ space: 5 }) {
+                    SymbolGlyph($r('sys.symbol.lightbulb'))
+                      .fontSize(13)
+                      .fontColor([Light.ACCENT])
+                    Text(`目标 · ${this.homeGoalNext}`)
+                      .fontSize(12)
+                      .fontWeight(600)
+                      .fontColor(Light.ACCENT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .constraintSize({ maxWidth: 150 })
+                    SymbolGlyph($r('sys.symbol.xmark'))
+                      .fontSize(11)
+                      .fontColor([Light.ACCENT])
+                  }
+                  .height(32)
+                  .padding({ left: 9, right: 8 })
+                  .borderRadius(16)
+                  .backgroundColor(Light.ACCENT_SOFT)
+                  .alignItems(VerticalAlign.Center)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+                  .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+                    .combine(TransitionEffect.scale({ x: 0.86, y: 0.86 }).animation({
+                      duration: 300,
+                      curve: curves.springMotion(0.34, 0.82)
+                    })))
+                  .onClick(() => {
+                    this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+                      this.clearHomeGoal();
+                    });
+                  })
+                }
+              }
+              .padding({ left: 1, right: 1 })
+            }
+            .width('100%')
+            .height(34)
+            .scrollable(ScrollDirection.Horizontal)
+            .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })
+            .scrollBar(BarState.Off)
+            .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+              .combine(TransitionEffect.translate({ y: -6 }).animation({ duration: 260, curve: Curve.EaseOut })))
+          }
+
           Row({ space: 10 }) {
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.plus'))
-                .fontSize(19)
-                .fontColor([Light.ICON])
+              if (this.homeAttachBusy) {
+                LoadingProgress()
+                  .width(18)
+                  .height(18)
+                  .color(Light.ACCENT)
+              } else {
+                SymbolGlyph($r('sys.symbol.plus'))
+                  .fontSize(19)
+                  .fontColor([this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
+                    ? Light.ACCENT : Light.ICON])
+                  .rotate({ angle: this.sheet === 'composer' ? 45 : 0 })
+                  .animation({ duration: 280, curve: curves.springMotion(0.34, 0.82) })
+              }
             }
             .width(36)
             .height(36)
-            .backgroundColor(Light.TILE_BG)
+            .backgroundColor(this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
+              ? Light.ACCENT_SOFT : Light.TILE_BG)
+            .systemMaterial(tintedMaterial('thin', true,
+              this.nativeDark ? '#66000000' : '#80FFFFFF', false))
             .border({ width: 0.5, color: Light.TILE_BORDER })
-            .accessibilityText('新建会话')
+            .animation({ duration: 240, curve: Curve.EaseOut })
+            .accessibilityText('添加内容或指令')
             .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
-              this.openNewSessionSheet();
+              this.openComposerSheet();
             })
 
             Blank()
@@ -5298,8 +5630,10 @@ export struct MobileShell {
             .backgroundColor(Light.ACCENT)
             .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 5 })
             .accessibilityText('发送消息')
-            .enabled(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE)
-            .opacity(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE ? 1 : 0.35)
+            .enabled(this.homeCanSend())
+            .opacity(this.homeCanSend() ? 1 : 0.35)
+            .scale({ x: this.homeCanSend() ? 1 : 0.92, y: this.homeCanSend() ? 1 : 0.92 })
+            .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
               this.quickSend().catch((_err: Object) => {});
@@ -8811,12 +9145,12 @@ this.ComposerChip('camera', '拍照', false)
           } else if (this.modelDefaultDone) {
             SymbolGlyph($r('sys.symbol.checkmark'))
               .fontSize(15)
-              .fontColor([Light.ACCENT])
+              .fontColor([Light.SUCCESS])
           }
           Text(this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认'))
             .fontSize(15)
             .fontWeight(600)
-            .fontColor(Light.ACCENT)
+            .fontColor(this.modelDefaultDone ? Light.SUCCESS : Light.ACCENT)
         }
         .height('100%')
         .alignItems(VerticalAlign.Center)
@@ -8824,10 +9158,14 @@ this.ComposerChip('camera', '拍照', false)
         .height(50)
         .width('100%')
         .padding(0)
-        .backgroundColor(this.nativeDark ? '#332F6BFF' : '#99FFFFFF')
-        .systemMaterial(tintedMaterial('thick', true,
+        .backgroundColor(this.modelDefaultDone
+          ? (this.nativeDark ? '#332F9E63' : '#CCEAF6EF')
+          : (this.nativeDark ? '#332F6BFF' : '#99FFFFFF'))
+        .systemMaterial(this.modelDefaultDone ? undefined : tintedMaterial('thick', true,
           this.nativeDark ? '#66000000' : '#99FFFFFF', true))
-        .border({ width: 0.8, color: this.nativeDark ? '#4D6EA8FF' : '#CCFFFFFF' })
+        .border({ width: 0.8, color: this.modelDefaultDone
+          ? (this.nativeDark ? '#6657C99A' : '#AA2F9E63')
+          : (this.nativeDark ? '#4D6EA8FF' : '#CCFFFFFF') })
         .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
         .onClick(() => {
@@ -9274,6 +9612,255 @@ this.ComposerChip('camera', '拍照', false)
     .align(Alignment.TopStart)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  ComposerTile(index: number, kind: string, label: string, desc: string) {
+    Column({ space: 5 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (kind === 'file') {
+          SymbolGlyph($r('sys.symbol.doc_text'))
+            .fontSize(20)
+            .fontColor([Light.ACCENT])
+        } else if (kind === 'image') {
+          SymbolGlyph($r('sys.symbol.picture'))
+            .fontSize(20)
+            .fontColor([Light.ACCENT])
+        } else {
+          SymbolGlyph($r('sys.symbol.camera'))
+            .fontSize(20)
+            .fontColor([Light.ACCENT])
+        }
+      }
+      .width(44)
+      .height(44)
+      .borderRadius(15)
+      .backgroundColor(Light.ACCENT_SOFT)
+      .border({ width: 0.5, color: this.nativeDark ? '#334F7FE0' : '#1F2A5CE6' })
+
+      Text(label)
+        .fontSize(14)
+        .fontWeight(600)
+        .fontColor(Light.TEXT)
+        .maxLines(1)
+      Text(desc)
+        .fontSize(11)
+        .fontColor(Light.TEXT_TERTIARY)
+        .maxLines(1)
+    }
+    .layoutWeight(1)
+    .height(112)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .borderRadius(20)
+    .backgroundColor(Light.SURFACE_ALT)
+    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+    .border({ width: 0.5, color: Light.TILE_BORDER })
+    .shadow({ radius: 12, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+    .opacity(this.composerRevealOpacity(index))
+    .translate({ y: this.composerRevealOffset(index) })
+    .animation({ duration: 360, curve: curves.springMotion(0.36, 0.86) })
+    .onClick(() => {
+      if (kind === 'commands') {
+        this.startComposerReveal();
+      } else {
+        this.pickHomeStaged(kind).catch((_err: Object) => {});
+      }
+    })
+  }
+
+  @Builder
+  ComposerActionRow(index: number, kind: string, label: string, desc: string) {
+    Row({ space: 11 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (kind === 'plan') {
+          SymbolGlyph($r('sys.symbol.list_bullet'))
+            .fontSize(18)
+            .fontColor([this.homePlanNext ? Light.ACCENT : Light.TEXT_SECONDARY])
+        } else if (kind === 'goal') {
+          SymbolGlyph($r('sys.symbol.lightbulb'))
+            .fontSize(18)
+            .fontColor([this.homeGoalNext.length > 0 ? Light.ACCENT : Light.TEXT_SECONDARY])
+        } else {
+          SymbolGlyph($r('sys.symbol.code'))
+            .fontSize(18)
+            .fontColor([Light.TEXT_SECONDARY])
+        }
+      }
+      .width(40)
+      .height(40)
+      .borderRadius(14)
+      .backgroundColor(kind === 'plan' && this.homePlanNext
+        || kind === 'goal' && this.homeGoalNext.length > 0 ? Light.ACCENT_SOFT : Light.TILE_BG)
+      .animation({ duration: 240, curve: Curve.EaseOut })
+
+      Column({ space: 2 }) {
+        Text(label)
+          .fontSize(14)
+          .fontWeight(600)
+          .fontColor(Light.TEXT)
+        Text(desc)
+          .fontSize(11)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (kind === 'plan') {
+        Text(this.homePlanNext ? '已开启' : '关闭')
+          .fontSize(12)
+          .fontWeight(600)
+          .fontColor(this.homePlanNext ? Light.ACCENT : Light.TEXT_TERTIARY)
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .borderRadius(12)
+          .backgroundColor(this.homePlanNext ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+          .animation({ duration: 220, curve: Curve.EaseOut })
+      } else {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+    }
+    .width('100%')
+    .height(58)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(17)
+    .backgroundColor(Light.SURFACE_ALT)
+    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+    .border({ width: 0.5, color: Light.TILE_BORDER })
+    .alignItems(VerticalAlign.Center)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+    .opacity(this.composerRevealOpacity(index))
+    .translate({ y: this.composerRevealOffset(index) })
+    .animation({ duration: 360, curve: curves.springMotion(0.36, 0.86) })
+    .onClick(() => {
+      if (kind === 'plan') {
+        this.toggleHomePlanNext();
+      } else if (kind === 'goal') {
+        this.openHomeGoalEditor();
+      } else {
+        this.openCommandsSheet();
+      }
+    })
+  }
+
+  @Builder
+  ComposerMenuSheetContent() {
+    Column({ space: 12 }) {
+      Text('添加内容')
+        .fontSize(12)
+        .fontWeight(600)
+        .letterSpacing(0.5)
+        .fontColor(Light.TEXT_SECONDARY)
+        .width('100%')
+      Row({ space: 10 }) {
+        this.ComposerTile(0, 'file', '文件', '任意格式')
+        this.ComposerTile(1, 'image', '图片', '从相册选择')
+        this.ComposerTile(2, 'photo', '拍照', '相机拍摄')
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Text('会话指令')
+        .fontSize(12)
+        .fontWeight(600)
+        .letterSpacing(0.5)
+        .fontColor(Light.TEXT_SECONDARY)
+        .width('100%')
+        .margin({ top: 2 })
+      Column({ space: 8 }) {
+        this.ComposerActionRow(3, 'plan', '计划模式',
+          this.homePlanNext ? '新会话会先制定计划再执行' : '先规划步骤，再开始执行')
+        this.ComposerActionRow(4, 'goal', '目标',
+          this.homeGoalNext.length > 0 ? `已设定：${this.homeGoalNext}` : '设定新会话的长期目标')
+        this.ComposerActionRow(5, 'commands', '斜杠命令', '选择 Host 提供的命令并填入输入框')
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, bottom: 20 })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  HomeGoalSheetContent() {
+    Column({ space: 14 }) {
+      Row({ space: 11 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.lightbulb'))
+            .fontSize(20)
+            .fontColor([Light.ACCENT])
+        }
+        .width(42)
+        .height(42)
+        .borderRadius(14)
+        .backgroundColor(Light.ACCENT_SOFT)
+        Column({ space: 2 }) {
+          Text('长期目标')
+            .fontSize(14)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+          Text('目标会附加到新会话，Agent 会围绕它持续推进')
+            .fontSize(11)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(2)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      TextArea({ text: $$this.homeGoalDraft, placeholder: '例如：持续优化移动端性能与交互体验' })
+        .fontSize(15)
+        .lineHeight(22)
+        .fontColor(Light.TEXT)
+        .placeholderColor(Light.TEXT_TERTIARY)
+        .backgroundColor(Light.SURFACE_ALT)
+        .borderRadius(18)
+        .border({ width: 0.5, color: Light.TILE_BORDER })
+        .padding(14)
+        .height(108)
+        .width('100%')
+
+      Button() {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(15)
+            .fontColor([Light.ON_ACCENT])
+          Text('设定目标')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Light.ON_ACCENT)
+        }
+        .height('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+      .height(50)
+      .width('100%')
+      .padding(0)
+      .backgroundColor(Light.ACCENT)
+      .systemMaterial(tintedMaterial('thick', true,
+        this.nativeDark ? '#997AA7FF' : '#992A5CE6', true))
+      .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
+      .enabled(this.homeGoalDraft.trim().length > 0)
+      .opacity(this.homeGoalDraft.trim().length > 0 ? 1 : 0.4)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+      .onClick(() => {
+        this.submitHomeGoal();
+      })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, bottom: 20 })
+    .alignItems(HorizontalAlign.Center)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ x: 24 }).animation({
+        duration: 300,
+        curve: curves.springMotion(0.34, 0.86)
+      })))
   }
 
   @Builder
@@ -12212,6 +12799,10 @@ this.ComposerChip('camera', '拍照', false)
         this.PermissionSheetContent()
       } else if (this.sheet === 'commands') {
         this.CommandSheetContent()
+      } else if (this.sheet === 'composer') {
+        this.ComposerMenuSheetContent()
+      } else if (this.sheet === 'goal') {
+        this.HomeGoalSheetContent()
       } else if (this.sheet === 'files') {
         this.FilesSheetContent()
       } else if (this.sheet === 'settings') {
@@ -12589,7 +13180,9 @@ this.ComposerChip('camera', '拍照', false)
         .hitTestBehavior(HitTestMode.None)
         .bindSheet($$this.featureSheetVisible, this.FeatureSheetLayer(), {
           preferType: SheetType.BOTTOM,
-          height: this.accountWebVisible() ? 760 : 620,
+          height: this.sheet === 'composer'
+            ? 566
+            : (this.sheet === 'goal' ? 420 : (this.accountWebVisible() ? 760 : 620)),
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),

@@ -241,6 +241,8 @@ export const WORKSPACE_FILES_CHANGES_ENDPOINT: string = 'workspaceFiles/changes'
 export const FILE_UPLOAD_ENDPOINT: string = 'fileUploads/upload';
 /** 读取单个目标 */
 export const GOALS_GET_ENDPOINT: string = 'goals/get';
+/** 创建目标 */
+export const GOALS_CREATE_ENDPOINT: string = 'goals/create';
 /** 记录会话反馈 */
 export const SESSION_FEEDBACK_RECORD_ENDPOINT: string = 'sessionFeedback/record';
 

@@ -103,6 +103,7 @@ import {
   SKILLS_LIST_ENDPOINT,
   WORKSPACE_FILES_CHANGES_ENDPOINT,
   GOALS_GET_ENDPOINT,
+  GOALS_CREATE_ENDPOINT,
   MESSAGE_FEEDBACK_DELETE_ENDPOINT,
   MESSAGE_FEEDBACK_LIST_ENDPOINT,
   MESSAGE_FEEDBACK_PUT_ENDPOINT,
@@ -3944,6 +3945,44 @@ export class SessionHub {
     this.goalNote = parsed.length === 0 ? '该会话当前没有长期目标。' : '';
     this.record('goals/get ok len=' + parsed.length);
     this.notify();
+  }
+
+  /** 创建当前会话的长期目标（官方 `goals/create` 路径）。 */
+  async createGoal(objective: string): Promise<ActionNotice> {
+    const text: string = objective.trim();
+    if (!this.unaryReady) {
+      return noticeWith('offline', 'action', 'goal.create');
+    }
+    const agent: string = this.commandsFor.length > 0 ? this.commandsFor : this.selectedSessionId;
+    if (agent.length === 0) {
+      return notice('goal.needs-session');
+    }
+    if (text.length === 0) {
+      return noticeWith('goal.empty', 'action', 'goal.create');
+    }
+    const request: Record<string, string> = { 'objective': text };
+    const inner: Record<string, Object> = {
+      'agentId': agent,
+      'request': request as Object
+    };
+    const args: Object | undefined = argsFor(GOALS_CREATE_ENDPOINT, inner as Object);
+    if (args === undefined) {
+      return noticeWith('contract.missing', 'endpoint', GOALS_CREATE_ENDPOINT);
+    }
+    const result: RpcResult = await this.conn.call(GOALS_CREATE_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      const why: string = friendlyFailure(code, f === undefined ? '' : f.message);
+      this.record('goals/create fail ' + code + ' ' + (f === undefined ? '' : f.message));
+      return noticeWith('goal.failed', 'reason', why);
+    }
+    const parsed: string | undefined = goalTextFromReply(result.value);
+    this.goalText = parsed !== undefined && parsed.length > 0 ? parsed : text;
+    this.goalNote = '';
+    this.record('goals/create ok len=' + this.goalText.length);
+    this.notify();
+    return noticeWith('goal.created', 'objective', this.goalText);
   }
 
   /**
